@@ -46,6 +46,11 @@ namespace nola::diag
             std::lock_guard<std::mutex> lk(mu_);
             sink_ = std::move(sink);
         }
+        void set_summary_sink(Sink sink)
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            summary_sink_ = std::move(sink);
+        }
         void set_enabled(bool on)
         {
             enabled_.store(on, std::memory_order_relaxed);
@@ -138,7 +143,7 @@ namespace nola::diag
             {
                 std::lock_guard<std::mutex> lk(mu_);
                 if (m_.empty()) return;
-                sink = sink_;
+                sink = summary_sink_ ? summary_sink_ : sink_;
                 if (!sink) return;
                 uint64_t total = 0, logged = 0, suppressed = 0, keys = 0;
                 bool haveFirst = false;
@@ -172,6 +177,7 @@ namespace nola::diag
       private:
         mutable std::mutex mu_;
         Sink sink_;
+        Sink summary_sink_;
         std::atomic<bool> enabled_{false};
         std::map<std::string, Entry> m_;
     };
@@ -183,6 +189,7 @@ namespace nola::diag
     }
 
     inline void set_log(Sink sink) { gate().set_sink(std::move(sink)); }
+    inline void set_summary_log(Sink sink) { gate().set_summary_sink(std::move(sink)); }
     inline void set_enabled(bool on) { gate().set_enabled(on); }
     inline bool enabled() { return gate().enabled(); }
     inline bool empty() { return gate().empty(); }

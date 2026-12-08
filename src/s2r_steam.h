@@ -222,6 +222,7 @@ namespace s2r::steam
     };
 
     using LogFn = std::function<void(const std::string&)>;
+    using LogLvlFn = std::function<void(uint8_t, const std::string&)>;
     using FailFn = std::function<void()>;
     using EventFn = std::function<void(const Event&)>;
 
@@ -232,6 +233,7 @@ namespace s2r::steam
         ~Link();
         Link(const Link&) = delete;
         Link& operator=(const Link&) = delete;
+        void set_log_lvl(LogLvlFn fn);
         bool start(const Config& c, LogFn log, FailFn on_fail, EventFn on_event = {});
         void stop();
         bool stop_bounded();

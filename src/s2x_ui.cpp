@@ -42,7 +42,7 @@ namespace x0::in
 
         void ui_log(const std::string& s)
         {
-            if (++g_uiErr <= 20) log("NOLA x0 screen_text: " + s);
+            log_every(LogLevel::Warn, "x0.screen_text", 10.0, "NOLA x0 screen_text: " + s);
         }
 
         Ref local_pc()

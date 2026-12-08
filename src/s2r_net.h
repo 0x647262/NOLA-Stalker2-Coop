@@ -337,6 +337,7 @@ namespace s2r
     };
 
     using LogFn = std::function<void(const std::string&)>;
+    using LogLvlFn = std::function<void(uint8_t, const std::string&)>;
 
     class Net
     {
@@ -345,6 +346,7 @@ namespace s2r
         ~Net();
         Net(const Net&) = delete;
         Net& operator=(const Net&) = delete;
+        void set_log_lvl(LogLvlFn fn);
         bool start(const Config& c, LogFn log);
         void stop();
         bool running() const;

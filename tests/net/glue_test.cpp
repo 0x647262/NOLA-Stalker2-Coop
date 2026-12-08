@@ -49,12 +49,16 @@ namespace x0
     }
     const std::wstring& bridge_dir() { return stub::dir; }
     std::wstring bridge_file(std::wstring_view name) { return stub::dir + std::wstring(name); }
+    LogLevel log_level() { return LogLevel::Debug; }
+    void set_log_level(LogLevel) {}
+    bool log_enabled(LogLevel) { return true; }
     void log(std::string_view text)
     {
         stub::logs.emplace_back(text);
         std::printf("LOG %.*s\n", (int)text.size(), text.data());
         std::fflush(stdout);
     }
+    void log(LogLevel, std::string_view text) { log(text); }
     void logf(const char* fmt, ...)
     {
         char b[1024];
@@ -64,6 +68,28 @@ namespace x0
         va_end(ap);
         log(b);
     }
+    void logf(LogLevel, const char* fmt, ...)
+    {
+        char b[1024];
+        va_list ap;
+        va_start(ap, fmt);
+        std::vsnprintf(b, sizeof b, fmt, ap);
+        va_end(ap);
+        log(b);
+    }
+    void log_every(std::string_view, double, std::string_view text) { log(text); }
+    void log_every(LogLevel, std::string_view, double, std::string_view text) { log(text); }
+    void log_everyf(LogLevel, std::string_view, double, const char* fmt, ...)
+    {
+        char b[1024];
+        va_list ap;
+        va_start(ap, fmt);
+        std::vsnprintf(b, sizeof b, fmt, ap);
+        va_end(ap);
+        log(b);
+    }
+    bool log_n(int& c, int m, std::string_view text) { if (++c > m) return false; log(text); return true; }
+    bool log_n(LogLevel, int& c, int m, std::string_view text) { return log_n(c, m, text); }
     int64_t fi(std::string_view key, int64_t def)
     {
         auto it = stub::flags.find(std::string(key));

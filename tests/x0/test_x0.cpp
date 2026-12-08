@@ -744,8 +744,29 @@ static void t_state(const std::wstring& dir)
 static void t_log()
 {
     g_log.clear();
+    set_log_level(LogLevel::Info);
+    check(log_level() == LogLevel::Info && !log_enabled(LogLevel::Debug) && log_enabled(LogLevel::Info) && log_enabled(LogLevel::Warn), "log_level default info");
     log("hello");
     check(!g_log.empty() && g_log.back() == "[NOLA:host] hello", "log line format");
+    log(LogLevel::Debug, "suppressed_dbg");
+    check(g_log.size() == 1, "debug suppressed at info");
+    log(LogLevel::Warn, "warn_msg");
+    check(g_log.back() == "[NOLA:host] [WARN] warn_msg", "warn tag format");
+    log(LogLevel::Error, "err_msg");
+    check(g_log.back() == "[NOLA:host] [ERR] err_msg", "err tag format");
+    int dbgCnt = 0;
+    check(!log_n(LogLevel::Debug, dbgCnt, 1, "not_counted") && dbgCnt == 0, "log_n does not burn counter when level disabled");
+    set_log_level(LogLevel::Debug);
+    check(log_n(LogLevel::Debug, dbgCnt, 1, "now_counted") && dbgCnt == 1 && g_log.back() == "[NOLA:host] [DBG] now_counted", "debug tag format & counter");
+    std::string big(2600, 'x');
+    logf(LogLevel::Info, "BIG:%s:END", big.c_str());
+    check(g_log.back().size() > 2600 && g_log.back().find(":END") != std::string::npos, "logf >2048 B dynamic buffer");
+    std::vector<std::pair<LogLevel, std::string>> lvlGot;
+    in::log_sink().out_lvl = [&](LogLevel lv, const std::string& ln) { lvlGot.push_back({lv, ln}); };
+    log(LogLevel::Warn, "via_out_lvl");
+    in::log_sink().out_lvl = nullptr;
+    check(lvlGot.size() == 1 && lvlGot[0].first == LogLevel::Warn && lvlGot[0].second == "[NOLA:host] [WARN] via_out_lvl", "out_lvl dispatch");
+    set_log_level(LogLevel::Info);
     int n = 0;
     log_n(n, 2, "a");
     log_n(n, 2, "a");
@@ -778,8 +799,11 @@ static void t_diag()
     // Overflow cap keeps table bounded and normalizes cause to overflow.
     for (int i = 0; i < 4200; ++i)
         nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001, [&] { return "NOLA ovf " + std::to_string(i); });
+    // Summary still emits even when min log level is Warn.
+    set_log_level(LogLevel::Warn);
     nola::diag::summary();
-    check(!g_log.empty() && g_log.back().find("NOLA diag summary") != std::string::npos && g_log.back().find("unique=4096") != std::string::npos, "diag summary caps keys at kMaxKeys");
+    check(!g_log.empty() && g_log.back().find("NOLA diag summary") != std::string::npos && g_log.back().find("unique=4096") != std::string::npos, "diag summary caps keys at kMaxKeys and emits under Warn");
+    set_log_level(LogLevel::Info);
     nola::diag::set_enabled(false);
     nola::diag::reset();
     g_log.clear();

@@ -266,7 +266,7 @@ void Session::peerTick() {
         if (P.state == "up") {
             P.state = "silent";
             P.silentAt = now;
-            log(fmt("NOLA PEER SILENT: sem snapshot novo ha %d s (travas soltas, corpo/alvo escondidos, espelhos removidos)", (int)F("peersilent", 10)));
+            env_.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT: sem snapshot novo ha %d s (travas soltas, corpo/alvo escondidos, espelhos removidos)", (int)F("peersilent", 10)));
             env_.onPeerSilent();
             if (!r.left) env_.screen("s2m_session_peer", tx(T::sess_peer_silent), 0);
         }
@@ -279,7 +279,7 @@ void Session::peerTick() {
                 env_.screenClear("s2m_session_peer");
                 return;
             }
-            log(fmt("NOLA PEER LEFT (#%d): %s depois de %.0f s em silencio; jogo segue sozinho", P.lefts, r.bye ? "o outro jogo fechou (BYE)" : "sem resposta (peerleft)", now - P.silentAt));
+            env_.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT (#%d): %s depois de %.0f s em silencio; jogo segue sozinho", P.lefts, r.bye ? "o outro jogo fechou (BYE)" : "sem resposta (peerleft)", now - P.silentAt));
             if (env_.maxClients() > 1) log(fmt("NOLA PEER view 0 = pid %d left; players %d of %d", env_.viewPid(0), playersUp(), env_.maxClients() + 1));
             env_.screenClear("s2m_session_peer");
             env_.screen("s2m_session_peer", leftMsg(env_.viewPid(0)), F("peerleftmsg", 10));
@@ -376,7 +376,7 @@ void Session::viewsTick() {
             if (P.state == "up") {
                 P.state = "silent";
                 P.silentAt = now;
-                log(fmt("NOLA PEER SILENT pid=%d (view %d): no new snapshot for %d s; players %d of %d", pid, v, (int)F("peersilent", 10), playersUp(), env_.maxClients() + 1));
+                env_.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT pid=%d (view %d): no new snapshot for %d s; players %d of %d", pid, v, (int)F("peersilent", 10), playersUp(), env_.maxClients() + 1));
                 if (!r.left) env_.screen(scr.c_str(), fmt(tx(T::sess_view_silent).c_str(), pid), 0);
             }
             if (P.state == "silent" && have && r.left) {
@@ -388,7 +388,7 @@ void Session::viewsTick() {
                     env_.screenClear(scr.c_str());
                     continue;
                 }
-                log(fmt("NOLA PEER LEFT pid=%d (view %d, #%d): %s after %.0f s silent; players %d of %d", pid, v, P.lefts, r.bye ? "that game closed (BYE)" : "no answer (peerleft)",
+                env_.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT pid=%d (view %d, #%d): %s after %.0f s silent; players %d of %d", pid, v, P.lefts, r.bye ? "that game closed (BYE)" : "no answer (peerleft)",
                     now - P.silentAt, playersUp(), env_.maxClients() + 1));
                 env_.screenClear(scr.c_str());
                 env_.screen(scr.c_str(), leftMsg(pid), F("peerleftmsg", 10));

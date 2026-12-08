@@ -97,10 +97,10 @@ namespace
 
     bool live() { return g_state.load(std::memory_order_acquire) == 2 && g_on.load(std::memory_order_relaxed); }
 
-    void put(uint8_t kind, uint8_t fam, int peer, std::string_view tag, uint32_t seq, uint32_t hash, uint32_t size, uint16_t aux, std::string_view text)
+    void put(uint8_t kind, uint8_t fam, int peer, std::string_view tag, uint32_t seq, uint32_t hash, uint32_t size, uint16_t aux, std::string_view text, uint8_t level = 1)
     {
         Clock c = clk();
-        g_ring.put(c.qpc, c.wall_us, kind, fam, peer, tag, seq, hash, size, aux, text);
+        g_ring.put(c.qpc, c.wall_us, kind, fam, peer, tag, seq, hash, size, aux, text, level);
     }
 
     std::string w2u(const std::wstring& w)
@@ -354,7 +354,7 @@ namespace
         if (queued) g_ioCv.notify_one();
         else
             x0::post([r = std::string(reason)] {
-                x0::logf("NOLA fr: dump skipped (async queue busy) reason=%s", r.c_str());
+                x0::logf(x0::LogLevel::Warn, "NOLA fr: dump skipped (async queue busy) reason=%s", r.c_str());
             });
     }
 
@@ -415,7 +415,7 @@ namespace
         if (!ok)
         {
             g_state = 3;
-            x0::logf("NOLA fr: flight recorder NOT started (file %s, error %lu)", w2u(g_path).c_str(), GetLastError());
+            x0::logf(x0::LogLevel::Warn, "NOLA fr: flight recorder NOT started (file %s, error %lu)", w2u(g_path).c_str(), GetLastError());
             return;
         }
         g_on = true;
@@ -546,7 +546,9 @@ namespace x0::fr
         put(k_log, fam < f_count ? fam : f_other, -1, tag, 0, fnv(text), (uint32_t)text.size(), 0, text);
     }
 
-    void on_log(std::string_view line)
+    bool active() { return live(); }
+
+    void on_log(std::string_view line, uint8_t lvl)
     {
         if (!live()) return;
         std::string_view s = line;
@@ -563,7 +565,7 @@ namespace x0::fr
         if (w == "NOLA") w = word(s);
         else if (w == "S2NET") { net = true; w = word(s); }
         Fam f = net ? f_net : fam_of(w);
-        put(k_log, f, -1, w, 0, fnv(line), (uint32_t)line.size(), 0, line);
+        put(k_log, f, -1, w, 0, fnv(line), (uint32_t)line.size(), 0, line, lvl);
         if (f == f_inv)
         {
             std::string_view rest = s;

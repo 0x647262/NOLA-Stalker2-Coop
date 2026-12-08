@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -54,6 +55,7 @@ public:
     // the game environment overrides it with the precise system clock.
     virtual long long wallMs() { return unixTime() * 1000; }
     virtual void log(const std::string& line) = 0;
+    virtual void log(nola::LogLevel, const std::string& line) { log(line); }
     virtual void screen(const char*, const std::string&, double) {}
     virtual void screenClear(const char*) {}
     virtual bool host() = 0;

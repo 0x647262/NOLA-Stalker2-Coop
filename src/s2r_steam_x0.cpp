@@ -46,6 +46,10 @@ namespace s2r
         {
             x0::post([s] { x0::log(s); });
         }
+        void say_lvl(uint8_t lv, const std::string& s)
+        {
+            x0::post([lv, s] { x0::log(static_cast<x0::LogLevel>(lv), s); });
+        }
 
         steam::Net wanted()
         {
@@ -53,7 +57,7 @@ namespace s2r
             steam::Net n = steam::Net::auto_net;
             if (!steam::parse_net(v, n))
             {
-                if (!g_badnet) x0::logf("S2NET net=%s is not auto, steam, eos or ip: using auto", v.c_str());
+                if (!g_badnet) x0::logf(x0::LogLevel::Warn, "S2NET net=%s is not auto, steam, eos or ip: using auto", v.c_str());
                 g_badnet = true;
                 n = steam::Net::auto_net;
             }
@@ -243,6 +247,7 @@ namespace s2r
             if (host) ho = host_opts();
             std::lock_guard<std::mutex> g(g_smu);
             if (!g_link) g_link = new steam::Link();
+            g_link->set_log_lvl(say_lvl);
             if (!g_link->start(sc, say, on_fail, on_event))
             {
                 g_failed = true;

@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ public:
     virtual bool isHost() = 0;
     virtual bool coop() { return true; }
     virtual void log(const std::string& line) = 0;
+    virtual void log(nola::LogLevel, const std::string& line) { log(line); }
     virtual bool readFile(const char* name, std::string& out) = 0;
 
     virtual bool localPawn(Id& id, V3& at) = 0;

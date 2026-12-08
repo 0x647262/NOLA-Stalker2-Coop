@@ -185,6 +185,7 @@ namespace s2m_quest
         bool host() { return E->host(); }
         double now() { return E->now(); }
         void log(const std::string& s) { E->log(s); }
+        void log(nola::LogLevel lvl, const std::string& s) { E->log(lvl, s); }
         std::string part(const char* tag)
         {
             std::string s;
@@ -6283,6 +6284,7 @@ namespace s2m_quest
             }
             void fset(const char* key, double v, const char* why) override { x0::fset(key, x0::Val::I(static_cast<int64_t>(v)), why); }
             void log(const std::string& line) override { x0::log(line); }
+            void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
             void screen(const char* id, const std::string& text, double secs) override { x0::ui_msg(id, text, secs); }
             bool part(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
             int peer_state() override { return static_cast<int>(x0::peer().state); }

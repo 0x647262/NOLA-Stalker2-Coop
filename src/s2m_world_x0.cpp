@@ -124,6 +124,7 @@ class XEnv : public Env
     }
     bool is_host() override { return x0::is_host(); }
     void log(const std::string& line) override { x0::log(line); }
+    void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
     bool remote(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
     bool peer_loopback() override { return x0::peer().loopback; }
     int peer_sessions() override { return x0::peer().sessions; }

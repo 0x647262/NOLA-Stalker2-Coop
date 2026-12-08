@@ -27,13 +27,28 @@ namespace x0::in
         bool g_tickOn = false;
         bool g_coopLua = false;
         bool g_sinkOn = false;
+    }
 
-        void sink_init()
-        {
-            if (g_sinkOn) return;
-            g_sinkOn = true;
-            log_sink().out = [](const std::string& line) { Output::send<LogLevel::Default>(STR("{}\n"), u2w(line)); };
-        }
+    void sink_init()
+    {
+        if (g_sinkOn) return;
+        g_sinkOn = true;
+        auto& s = log_sink();
+        s.out = [](const std::string& line) { Output::send<RC::LogLevel::Default>(STR("{}\n"), u2w(line)); };
+        s.out_lvl = [](x0::LogLevel lvl, const std::string& line) {
+            std::wstring w = u2w(line);
+            switch (lvl)
+            {
+            case x0::LogLevel::Debug: Output::send<RC::LogLevel::Verbose>(STR("{}\n"), w); break;
+            case x0::LogLevel::Warn: Output::send<RC::LogLevel::Warning>(STR("{}\n"), w); break;
+            case x0::LogLevel::Error: Output::send<RC::LogLevel::Error>(STR("{}\n"), w); break;
+            default: Output::send<RC::LogLevel::Default>(STR("{}\n"), w); break;
+            }
+        };
+    }
+
+    namespace
+    {
 
         int lua_port(const LuaMadeSimple::Lua& lua)
         {
@@ -123,7 +138,7 @@ namespace x0
                 catch (...)
                 {
                     static int n = 0;
-                    if (++n <= 5) log("NOLA x0 tick: exception");
+                    if (++n <= 5) log(LogLevel::Error, "NOLA x0 tick: exception");
                 }
             },
             {false, false, STR("NolaNative"), STR("x0tick")}));

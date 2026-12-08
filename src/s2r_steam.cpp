@@ -492,6 +492,7 @@ namespace s2r::steam
 
         Config cfg;
         LogFn log;
+        LogLvlFn log_lvl;
         FailFn on_fail;
         EventFn on_ev;
         Api api;
@@ -550,17 +551,20 @@ namespace s2r::steam
         std::atomic<uint64_t> invites{0}, joins{0};
         std::unordered_map<std::string, double> last_warn;
 
-        void say(const std::string& m)
+        void emit_log(uint8_t lv, const std::string& m)
         {
-            if (log) log("S2NET steam: " + m);
+            std::string full = "S2NET steam: " + m;
+            if (log_lvl) log_lvl(lv, full);
+            else if (log) log(full);
         }
+        void say(const std::string& m) { emit_log(1, m); }
         void warn(const char* key, const std::string& m)
         {
             double t = now_s();
             auto it = last_warn.find(key);
             if (it != last_warn.end() && t - it->second < 5) return;
             last_warn[key] = t;
-            say(m);
+            emit_log(2, m);
         }
         void emit(Event e)
         {
@@ -1686,6 +1690,8 @@ namespace s2r::steam
             p_.release();
         }
     }
+
+    void Link::set_log_lvl(LogLvlFn fn) { p_->log_lvl = std::move(fn); }
 
     bool Link::start(const Config& c, LogFn log, FailFn on_fail, EventFn on_event)
     {

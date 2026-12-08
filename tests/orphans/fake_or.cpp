@@ -294,7 +294,43 @@ namespace x0
     const std::string& role() { return fo::W().role; }
     bool is_host() { return fo::W().role == "host"; }
     bool is_client() { return fo::W().role == "client"; }
+    LogLevel log_level() { return LogLevel::Debug; }
+    void set_log_level(LogLevel) {}
+    bool log_enabled(LogLevel) { return true; }
+    void io_urgent(const char*) {}
     void log(std::string_view text) { fo::tr("log " + std::string(text)); }
+    void log(LogLevel, std::string_view text) { log(text); }
+    void logf(const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void logf(LogLevel, const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void log_every(std::string_view, double, std::string_view text) { log(text); }
+    void log_every(LogLevel, std::string_view, double, std::string_view text) { log(text); }
+    void log_everyf(LogLevel, std::string_view, double, const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    bool log_n(int& c, int m, std::string_view text) { if (++c > m) return false; log(text); return true; }
+    bool log_n(LogLevel, int& c, int m, std::string_view text) { return log_n(c, m, text); }
 
     double Val::num() const { return k == i ? (double)iv : k == f ? fv : k == s ? std::strtod(sv.c_str(), nullptr) : 0; }
     int64_t Val::integer() const { return k == i ? iv : (int64_t)num(); }

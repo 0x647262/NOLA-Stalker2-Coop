@@ -138,6 +138,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
 | `nlogdebug` | `0` | Writes extra keyed diagnostic lines to `UE4SS.log` for bug reports (the same switch toggled by `nola logging debug` / `nola logging off` in the UE4SS console). | Normal, quieter logging (recommended unless you are troubleshooting a bug). |
+| `nloglvl` | `info` | Minimum log severity written to `UE4SS.log`: `debug`, `info`, `warn`, `error`, or `silent` (`off`). Toggled in console via `nola logging <mode>`. | `info` (default) writes `Info`, `Warn`, and `Error` lines while suppressing `Debug` traces. |
 | `tphost` | `0` | Host: when `1`, allows a connected joiner to run `nola debug tphosttome` in the console to teleport the host to their position. | `0` (default) = host refuses remote teleport requests from joiners. |
 | `modstrict` 🔗 | `0` | When `1`, shows a prominent warning banner if host and client `~mods` pak manifests differ. | `0` (default) = log-only notice on mod mismatch. |
 | `flightrec` | `0` | Opt-in binary flight recorder (memory-mapped ring under `%LOCALAPPDATA%\Stalker2\Saved\NOLA\nola_debug\`, Ctrl+F11 dump). | `0` (default) = off, zero disk/memory overhead. |

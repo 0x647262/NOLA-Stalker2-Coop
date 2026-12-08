@@ -73,12 +73,14 @@ namespace
     int g_shN[x0::kMaxClients] = {};
     bool g_inv = false;
     bool multi() { return x0::max_clients() > 1; }
-    void LOG(const std::string& s)
+    void LOG(x0::LogLevel lvl, const std::string& s)
     {
-        if (g_inv && multi()) x0::log(s + " [pid " + std::to_string(x0::view_pid(g_cv)) + "]");
-        else x0::log(s);
+        if (g_inv && multi()) x0::log(lvl, s + " [pid " + std::to_string(x0::view_pid(g_cv)) + "]");
+        else x0::log(lvl, s);
     }
-    const lg::Ctx C{&FL, &FS, &LOG};
+    void LOG(const std::string& s) { LOG(x0::LogLevel::Info, s); }
+    void LOG_LVL(uint8_t lv, const std::string& s) { LOG(static_cast<x0::LogLevel>(lv), s); }
+    const lg::Ctx C{&FL, &FS, &LOG, &LOG_LVL};
 
     std::wstring W(const std::string& s)
     {

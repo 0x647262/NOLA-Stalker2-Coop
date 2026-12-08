@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "nola_diag.h"
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -600,6 +601,7 @@ namespace x0
             if (g_notify_init) return;
             g_notify_init = true;
             in::flags_set_notify([](const std::string& k, const Val& a, const Val& b) {
+                if (k == "nloglvl" || k == "nlogdebug") in::sync_log_flags();
                 auto& cbs = flag_cbs();
                 for (size_t i = 0; i < cbs.size(); ++i)
                 {
@@ -607,7 +609,7 @@ namespace x0
                     if (!(c.key.empty() || c.key == k)) continue;
                     if (c.m != Mod::x0 && !port(c.m)) continue;
                     try { c.cb(k, a, b); }
-                    catch (...) { log("NOLA x0 flags: on_flag callback of " + std::string(mod_name(c.m)) + " threw for " + k); }
+                    catch (...) { log(LogLevel::Error, "NOLA x0 flags: on_flag callback of " + std::string(mod_name(c.m)) + " threw for " + k); }
                 }
             });
         }
@@ -736,14 +738,49 @@ namespace x0::in
         return F.hc_keys();
     }
 
+    void sync_log_flags()
+    {
+        static LogLevel lastValid = LogLevel::Info;
+        static std::string lastBad;
+        auto& F = flags();
+        int64_t dbg = 0;
+        std::string lvlStr = "info";
+        {
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            if (const Val* v = F.find("nlogdebug")) dbg = v->integer();
+            if (const Val* v = F.find("nloglvl")) lvlStr = v->str();
+        }
+        LogLevel parsed = lastValid;
+        if (!lvlStr.empty())
+        {
+            if (::nola::parse_log_level(lvlStr, parsed))
+            {
+                lastValid = parsed;
+                lastBad.clear();
+            }
+            else if (lvlStr != lastBad)
+            {
+                lastBad = lvlStr;
+                logf(LogLevel::Warn, "NOLA x0 flags: invalid nloglvl='%s' (expected debug|info|warn|error|silent); keeping %s",
+                     lvlStr.c_str(), ::nola::log_level_name(lastValid));
+            }
+        }
+        const bool diagOn = (dbg != 0) || (parsed == LogLevel::Debug);
+        const LogLevel eff = (dbg != 0) ? LogLevel::Debug : parsed;
+        ::nola::diag::set_enabled(diagOn);
+        set_log_level(eff);
+    }
+
     void flags_poll(double t, bool force)
     {
         ensure_notify();
         auto& F = flags();
+        bool loadedNow = false;
         if (!g_tablesLoaded)
         {
             g_tablesLoaded = true;
             load_default_tables(F, &flag_logs());
+            loadedNow = true;
         }
         if (!g_loaded)
         {
@@ -783,6 +820,7 @@ namespace x0::in
             if (read_text(bridge_file(L"flags.txt"), text)) F.apply_text(text, &flag_logs(), g_applied && Flag{"cpp_port"}.i() == 1);
             if (!g_applied) { g_applied = true; if (Flag{"cpp_port"}.i() == 1) flag_logs().push_back(summary_line()); }
         }
+        if (loadedNow || read) sync_log_flags();
         flush_logs();
     }
 }

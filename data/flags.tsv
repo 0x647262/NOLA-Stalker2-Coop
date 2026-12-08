@@ -501,6 +501,7 @@ netsteamwait	f	60			internal	0
 newgame	i	1			internal	0
 newgamesecs	i	600			internal	0
 nlogdebug	i	0			dev	0
+nloglvl	s	info			dev	0
 nodamage	i	0			internal	0
 nolabcast	i	1			internal	0
 nolascan	i	1500			internal	0

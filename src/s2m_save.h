@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -121,6 +122,7 @@ namespace s2m_save
         virtual bool isHost() = 0;
         virtual bool coop() { return true; }
         virtual void log(const std::string& line) = 0;
+        virtual void log(nola::LogLevel, const std::string& line) { log(line); }
         virtual void screen(const char*, const std::string&, double) {}
         virtual void screenClear(const char*) {}
         virtual bool readText(const std::string& name, std::string& out) = 0;

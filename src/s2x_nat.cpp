@@ -79,7 +79,7 @@ int g_dupfix = -1;
 
         void err(const char* where)
         {
-            if (++g_err <= 5) logf("NOLA natnpc erro (%s): exception", where);
+            if (++g_err <= 5) logf(LogLevel::Error, "NOLA natnpc erro (%s): exception", where);
         }
 
         bool mc_mode() { return hub() && views() > 1 && fi("natmc", 1) == 1; }
@@ -193,188 +193,188 @@ int g_dupfix = -1;
             {
                 g_a1l = a1l; g_a1p = a1p; g_a1h = a1h; g_a1a = a1a;
                 s2nat::cfg_a1(a1l, a1p, a1h, a1a);
-                logf("NOLA natnpc a1 flags: natlookst=%d natpark=%d nathys=%.2f natparkage=%.1f", a1l, a1p, a1h, a1a);
+                logf(LogLevel::Debug, "NOLA natnpc a1 flags: natlookst=%d natpark=%d nathys=%.2f natparkage=%.1f", a1l, a1p, a1h, a1a);
             }
             int m1[4] = {(int)fi("natmut", 1), (int)fi("natadopt_kept", 1), (int)fi("offanim", 1), (int)fi("offvb", 1)};
             if (!std::equal(m1, m1 + 4, g_m1))
             {
                 std::copy(m1, m1 + 4, g_m1);
                 s2nat::cfg_m1(m1[0], m1[1], m1[2], m1[3]);
-                logf("NOLA natnpc m1 flags: natmut=%d natadopt_kept=%d offanim=%d offvb=%d", m1[0], m1[1], m1[2], m1[3]);
+                logf(LogLevel::Debug, "NOLA natnpc m1 flags: natmut=%d natadopt_kept=%d offanim=%d offvb=%d", m1[0], m1[1], m1[2], m1[3]);
             }
             int wp[2] = {(int)fi("natwpnsid", 0), (int)fi("natwpnarm", 1)};
             if (wp[0] != g_wp[0] || wp[1] != g_wp[1])
             {
                 g_wp[0] = wp[0]; g_wp[1] = wp[1];
                 s2nat::cfg_wpn(wp[0], wp[1]);
-                logf("NOLA natnpc wpn flags: natwpnsid=%d natwpnarm=%d", wp[0], wp[1]);
+                logf(LogLevel::Debug, "NOLA natnpc wpn flags: natwpnsid=%d natwpnarm=%d", wp[0], wp[1]);
             }
             int cpd = std::clamp((int)fi("natcpdmg", 2), 0, 2) | (fi("natcphp", 1) == 1 ? 4 : 0);
             if (cpd != g_cpd)
             {
                 g_cpd = cpd;
                 s2nat::cfg_cpd(cpd & 3, (cpd >> 2) & 1);
-                logf("NOLA natcpdmg: natcpdmg=%d natcphp=%d (1 = dano nativo local nas copias vivas descartado no cliente, 2 = so reacao e sangue com dano 0.01; natcphp 1 = HP da copia segue o HP do host)", cpd & 3, (cpd >> 2) & 1);
+                logf(LogLevel::Debug, "NOLA natcpdmg: natcpdmg=%d natcphp=%d (1 = dano nativo local nas copias vivas descartado no cliente, 2 = so reacao e sangue com dano 0.01; natcphp 1 = HP da copia segue o HP do host)", cpd & 3, (cpd >> 2) & 1);
             }
             int cov = fi("natcover", 1) == 1 ? 1 : 0;
             if (cov != g_cov)
             {
                 g_cov = cov;
                 s2nat::cfg_cover(cov);
-                logf("NOLA natcover: natcover=%d (1 = copia segue a cobertura do host, escrita so em bloco de cobertura valido)", cov);
+                logf(LogLevel::Debug, "NOLA natcover: natcover=%d (1 = copia segue a cobertura do host, escrita so em bloco de cobertura valido)", cov);
             }
             int msec = fi("natmsec", 1) == 1 ? 1 : 0;
             if (msec != g_msec)
             {
                 g_msec = msec;
                 s2nat::cfg_msec(msec);
-                logf("NOLA natmsec: natmsec=%d (1 = copia toca a montagem na velocidade e com as secoes seguintes do host)", msec);
+                logf(LogLevel::Debug, "NOLA natmsec: natmsec=%d (1 = copia toca a montagem na velocidade e com as secoes seguintes do host)", msec);
             }
             int mre = fi("natmre", 1) == 1 ? 1 : 0;
             if (mre != g_mre)
             {
                 g_mre = mre;
                 s2nat::cfg_mre(mre);
-                logf("NOLA natmre: natmre=%d (1 = host reenvia a montagem ativa para copias que perderam a janela natmwin)", mre);
+                logf(LogLevel::Debug, "NOLA natmre: natmre=%d (1 = host reenvia a montagem ativa para copias que perderam a janela natmwin)", mre);
             }
             int gmr = fi("natgenmre", 1) == 1 ? 1 : 0;
             if (gmr != g_gmr)
             {
                 g_gmr = gmr;
                 s2nat::cfg_genmre(gmr);
-                logf("NOLA natgenmre: natgenmre=%d (1 = copia refeita pelo natgen volta a tocar a montagem do host)", gmr);
+                logf(LogLevel::Debug, "NOLA natgenmre: natgenmre=%d (1 = copia refeita pelo natgen volta a tocar a montagem do host)", gmr);
             }
             int mlp = fi("natmloop", 1) == 1 ? 1 : 0;
             if (mlp != g_mlp)
             {
                 g_mlp = mlp;
                 s2nat::cfg_mloop(mlp);
-                logf("NOLA natmloop: natmloop=%d (1 = secao que termina no host fica em laco na copia, nao segue o link original)", mlp);
+                logf(LogLevel::Debug, "NOLA natmloop: natmloop=%d (1 = secao que termina no host fica em laco na copia, nao segue o link original)", mlp);
             }
             int msq = fi("natmsecq", 1) == 1 ? 1 : 0;
             if (msq != g_msq)
             {
                 g_msq = msq;
                 s2nat::cfg_msecq(msq);
-                logf("NOLA natmsecq: natmsecq=%d (1 = a secao da copia e escolhida com tolerancia de 1 ms, a precisao com que o host envia a posicao; 0 = 0.1 ms)", msq);
+                logf(LogLevel::Debug, "NOLA natmsecq: natmsecq=%d (1 = a secao da copia e escolhida com tolerancia de 1 ms, a precisao com que o host envia a posicao; 0 = 0.1 ms)", msq);
             }
             int mkp = fi("natmkeep", 1) == 1 ? 1 : 0;
             if (mkp != g_mkp)
             {
                 g_mkp = mkp;
                 s2nat::cfg_mkeep(mkp);
-                logf("NOLA natmkeep: natmkeep=%d (1 = montagem de arma da copia nao para a montagem do corpo, como no host)", mkp);
+                logf(LogLevel::Debug, "NOLA natmkeep: natmkeep=%d (1 = montagem de arma da copia nao para a montagem do corpo, como no host)", mkp);
             }
             int mov = fi("natmovl", 1) == 1 ? 1 : 0;
             if (mov != g_mov)
             {
                 g_mov = mov;
                 s2nat::cfg_movl(mov);
-                logf("NOLA natmovl: natmovl=%d (1 = o host envia todas as montagens ativas do corpo e a copia toca o mesmo conjunto, sem perder a cobertura na recarga)", mov);
+                logf(LogLevel::Debug, "NOLA natmovl: natmovl=%d (1 = o host envia todas as montagens ativas do corpo e a copia toca o mesmo conjunto, sem perder a cobertura na recarga)", mov);
             }
             int rmo = fi("natrmoff", 1) == 1 ? 1 : 0;
             if (rmo != g_rmo)
             {
                 g_rmo = rmo;
                 s2nat::cfg_rmoff(rmo);
-                logf("NOLA natrmoff: natrmoff=%d (1 = copia sem movimento de raiz nem motion warping local, so a posicao do host move o corpo)", rmo);
+                logf(LogLevel::Debug, "NOLA natrmoff: natrmoff=%d (1 = copia sem movimento de raiz nem motion warping local, so a posicao do host move o corpo)", rmo);
             }
             int nvw = fi("natnavw", 1) == 1 ? 1 : 0;
             if (nvw != g_nvw)
             {
                 g_nvw = nvw;
                 s2nat::cfg_navw(nvw);
-                logf("NOLA natnavw: natnavw=%d (1 = the game's async NavWalking capsule placement skips a client copy whose position comes from the host, 0 = old behaviour)", nvw);
+                logf(LogLevel::Debug, "NOLA natnavw: natnavw=%d (1 = the game's async NavWalking capsule placement skips a client copy whose position comes from the host, 0 = old behaviour)", nvw);
             }
             int wph = fi("natwpnhid", 1) == 1 ? 1 : 0;
             if (wph != g_wph)
             {
                 g_wph = wph;
                 s2nat::cfg_wpnhid(wph);
-                logf("NOLA natwpnhid: natwpnhid=%d (1 = the weapon in hand and its parts hide and show together with a hidden client copy, 0 = old behaviour)", wph);
+                logf(LogLevel::Debug, "NOLA natwpnhid: natwpnhid=%d (1 = the weapon in hand and its parts hide and show together with a hidden client copy, 0 = old behaviour)", wph);
             }
             int lsc = fi("natlooksec", 1) == 1 ? 1 : 0;
             if (lsc != g_lsc)
             {
                 g_lsc = lsc;
                 s2nat::cfg_looksec(lsc);
-                logf("NOLA natlooksec: natlooksec=%d (1 = the look carries hidden material sections per LOD and custom primitive data per part, the copy applies and counts them, and parts the client generator did not build count as differences; 0 = old behaviour)", lsc);
+                logf(LogLevel::Debug, "NOLA natlooksec: natlooksec=%d (1 = the look carries hidden material sections per LOD and custom primitive data per part, the copy applies and counts them, and parts the client generator did not build count as differences; 0 = old behaviour)", lsc);
             }
             int mlk = fi("natmutlook", 1) == 1 ? 1 : 0;
             if (mlk != g_mlk)
             {
                 g_mlk = mlk;
                 s2nat::cfg_mutlook(mlk);
-                logf("NOLA natmutlook: natmutlook=%d (1 = the host sends the mutant look and the client copy takes its meshes, materials, sections and custom primitive data, e.g. the coat tone; 0 = old behaviour)", mlk);
+                logf(LogLevel::Debug, "NOLA natmutlook: natmutlook=%d (1 = the host sends the mutant look and the client copy takes its meshes, materials, sections and custom primitive data, e.g. the coat tone; 0 = old behaviour)", mlk);
             }
             int gmk = fi("natgenmk", 1) == 1 ? 1 : 0;
             if (gmk != g_gmk)
             {
                 g_gmk = gmk;
                 s2nat::cfg_genmk(gmk);
-                logf("NOLA natgenmk: natgenmk=%d (1 = parts the client mesh generator did not build, e.g. attaches above the client's mg.MaxAttaches, are created on the copy from the host part list; 0 = old behaviour, they only count as differences)", gmk);
+                logf(LogLevel::Debug, "NOLA natgenmk: natgenmk=%d (1 = parts the client mesh generator did not build, e.g. attaches above the client's mg.MaxAttaches, are created on the copy from the host part list; 0 = old behaviour, they only count as differences)", gmk);
             }
             int msc = fi("natmidsc", 1) == 1 ? 1 : 0;
             if (msc != g_msc)
             {
                 g_msc = msc;
                 s2nat::cfg_midsc(msc);
-                logf("NOLA natmidsc: natmidsc=%d (1 = the look carries the damage and gore scalar parameters of the dynamic material instances (e.g. Damage_Intensity) and the copy sets them, so a corpse keeps the host's gore look; 0 = old behaviour)", msc);
+                logf(LogLevel::Debug, "NOLA natmidsc: natmidsc=%d (1 = the look carries the damage and gore scalar parameters of the dynamic material instances (e.g. Damage_Intensity) and the copy sets them, so a corpse keeps the host's gore look; 0 = old behaviour)", msc);
             }
             int lre = (int)fi("natlookre", 0);
             if (lre != g_lre)
             {
                 g_lre = lre;
-                if (lre != 0) logf("NOLA natlookre: natlookre=%d copias=%d (dev: every live client copy applies its look once more now; set a new nonzero value to repeat)", lre, s2nat::cfg_lookre());
+                if (lre != 0) logf(LogLevel::Debug, "NOLA natlookre: natlookre=%d copias=%d (dev: every live client copy applies its look once more now; set a new nonzero value to repeat)", lre, s2nat::cfg_lookre());
             }
             int nd = fi("natdmg", 0) == 1 ? 1 : 0;
             if (nd != g_nd)
             {
                 g_nd = nd;
                 s2nat::cfg_dmg(nd);
-                logf("NOLA natdmg: natdmg=%d captura_no_host=%d", nd, s2nat::nd_on());
+                logf(LogLevel::Debug, "NOLA natdmg: natdmg=%d captura_no_host=%d", nd, s2nat::nd_on());
             }
             int mc = fi("natmc", 1) == 1 ? 1 : 0;
             if (mc != g_mc)
             {
                 g_mc = mc;
                 s2nat::cfg_mc(mc);
-                logf("NOLA natmc: natmc=%d (1 = varios jogadores no host: relevancia por uniao, NN pessoal por view)", mc);
+                logf(LogLevel::Debug, "NOLA natmc: natmc=%d (1 = varios jogadores no host: relevancia por uniao, NN pessoal por view)", mc);
             }
             int ng = (int)std::clamp<int64_t>(fi("natgait", 1), 0, 2);
             if (ng != g_gait)
             {
                 g_gait = ng;
                 s2nat::cfg_gait(ng);
-                logf("NOLA natgait: natgait=%d (0 = limiares humanos, 1 = limiares da classe do mutante, 2 = marcha do host)", ng);
+                logf(LogLevel::Debug, "NOLA natgait: natgait=%d (0 = limiares humanos, 1 = limiares da classe do mutante, 2 = marcha do host)", ng);
             }
             int na = (int)std::clamp<int64_t>(fi("natmab", 3), 0, 3);
             if (na != g_mab)
             {
                 g_mab = na;
                 s2nat::cfg_mab(na);
-                logf("NOLA natmab: natmab=%d (bit 1 = montagens de ataque/habilidade do mutante + raiz travada no kin, bit 2 = invisibilidade do host)", na);
+                logf(LogLevel::Debug, "NOLA natmab: natmab=%d (bit 1 = montagens de ataque/habilidade do mutante + raiz travada no kin, bit 2 = invisibilidade do host)", na);
             }
             int ck = fi("natcloak", 1) == 1 ? 1 : 0;
             if (ck != g_cloak)
             {
                 g_cloak = ck;
                 s2nat::cfg_cloak(ck);
-                logf("NOLA natcloak: natcloak=%d (1 = host envia o valor atual da invisibilidade do sugador; cliente iguala a copia e reaplica o material com a funcao do jogo)", ck);
+                logf(LogLevel::Debug, "NOLA natcloak: natcloak=%d (1 = host envia o valor atual da invisibilidade do sugador; cliente iguala a copia e reaplica o material com a funcao do jogo)", ck);
             }
             int cp = fi("natcopy", 1) == 1 ? 1 : 0;
             if (cp != g_copy)
             {
                 g_copy = cp;
                 s2nat::cfg_copy(cp);
-                logf("NOLA natcopy: natcopy=%d (1 = the client spawns every generic human copy from the pak prototype Nola_NpcCopy: faction NolaCopy neutral to all, zero-stimulus threat, NoVision; combat only from the host bits)", cp);
+                logf(LogLevel::Debug, "NOLA natcopy: natcopy=%d (1 = the client spawns every generic human copy from the pak prototype Nola_NpcCopy: faction NolaCopy neutral to all, zero-stimulus threat, NoVision; combat only from the host bits)", cp);
             }
             int sy = (fi("natlegs", 1) == 1 ? 1 : 0) | (fi("natmbh", 1) == 1 ? 2 : 0) | (fi("natqgsafe", 1) == 1 ? 4 : 0) | (fi("natlostfix", 1) == 1 ? 8 : 0) | (fi("nateqfix", 1) == 1 ? 16 : 0);
             if (sy != g_sync)
             {
                 g_sync = sy;
                 s2nat::cfg_sync(sy & 1, (sy >> 1) & 1, (sy >> 2) & 1, (sy >> 3) & 1, (sy >> 4) & 1);
-                logf("NOLA natsync i16e7: natlegs=%d natmbh=%d natqgsafe=%d natlostfix=%d nateqfix=%d (legs = per-copy leg/slide metric, mbh = host sends human movement behaviour and the copy orders that gait, qgsafe = quest guid read only on live non-pooled pawns and never retried after a throw, lostfix = lost spawned copy destroyed and capped per host uid, eqfix = weapon switch with no effect stops repeating)",
+                logf(LogLevel::Debug, "NOLA natsync i16e7: natlegs=%d natmbh=%d natqgsafe=%d natlostfix=%d nateqfix=%d (legs = per-copy leg/slide metric, mbh = host sends human movement behaviour and the copy orders that gait, qgsafe = quest guid read only on live non-pooled pawns and never retried after a throw, lostfix = lost spawned copy destroyed and capped per host uid, eqfix = weapon switch with no effect stops repeating)",
                      sy & 1, (sy >> 1) & 1, (sy >> 2) & 1, (sy >> 3) & 1, (sy >> 4) & 1);
             }
             int lo = (fi("natkinmv", 1) == 1 ? 1 : 0) | (fi("nateqsync", 1) == 1 ? 2 : 0) | (fi("natturn", 1) == 1 ? 4 : 0);
@@ -382,7 +382,7 @@ int g_dupfix = -1;
             {
                 g_loco = lo;
                 s2nat::cfg_loco(lo & 1, (lo >> 1) & 1, (lo >> 2) & 1);
-                logf("NOLA natloco i16e7b: natturn=%d natkinmv=%d nateqsync=%d (turn = a stopped copy turns through the stock MoveTo end rotation so the turn-in-place animation plays; kinmv = under natkin a copy keeps one long MoveTo along the host heading, re-ordered only on gait change, turn, near target or host stop; eqsync = a host weapon change runs the copy's own ChangeMainHandWeapon at once and host montages are not mirrored while the copy changes weapon)",
+                logf(LogLevel::Debug, "NOLA natloco i16e7b: natturn=%d natkinmv=%d nateqsync=%d (turn = a stopped copy turns through the stock MoveTo end rotation so the turn-in-place animation plays; kinmv = under natkin a copy keeps one long MoveTo along the host heading, re-ordered only on gait change, turn, near target or host stop; eqsync = a host weapon change runs the copy's own ChangeMainHandWeapon at once and host montages are not mirrored while the copy changes weapon)",
                      (lo >> 2) & 1, lo & 1, (lo >> 1) & 1);
             }
             int kc = (fi("natkin", 1) == 1 ? 1 : 0) | (fi("natkinord", 1) == 1 ? 2 : 0) | (fi("natkinstop", 0) == 1 ? 4 : 0) | (fi("natkinreq", 1) == 1 ? 8 : 0) | (fi("natkinpin", 1) == 1 ? 16 : 0);
@@ -390,147 +390,147 @@ int g_dupfix = -1;
             {
                 g_kinc = kc;
                 s2nat::cfg_kin(kc & 1, (kc >> 1) & 1, (kc >> 2) & 1, (kc >> 3) & 1, (kc >> 4) & 1);
-                logf("NOLA natkincfg: natkin=%d natkinord=%d natkinstop=%d natkinreq=%d natkinpin=%d", kc & 1, (kc >> 1) & 1, (kc >> 2) & 1, (kc >> 3) & 1, (kc >> 4) & 1);
+                logf(LogLevel::Debug, "NOLA natkincfg: natkin=%d natkinord=%d natkinstop=%d natkinreq=%d natkinpin=%d", kc & 1, (kc >> 1) & 1, (kc >> 2) & 1, (kc >> 3) & 1, (kc >> 4) & 1);
             }
             int gc = fi("natgaitcp", 1) == 1 ? 1 : 0;
             if (gc != g_gaitc)
             {
                 g_gaitc = gc;
                 s2nat::cfg_gaitcp(gc);
-                logf("NOLA natgaitcp: natgaitcp=%d (1 = the stock locomotion gait selector exe+0x239895c returns the host gait for adopted copies, so the copy's state tags [rec+0x250] and motion-matching tag follow the host instead of its own idle AI path)", gc);
+                logf(LogLevel::Debug, "NOLA natgaitcp: natgaitcp=%d (1 = the stock locomotion gait selector exe+0x239895c returns the host gait for adopted copies, so the copy's state tags [rec+0x250] and motion-matching tag follow the host instead of its own idle AI path)", gc);
             }
             int kv = fi("natloco", 1) == 1 ? 1 : 0;
             if (kv != g_kinv)
             {
                 g_kinv = kv;
                 s2nat::cfg_loco_host(kv);
-                logf("NOLA natloco: natloco=%d (1 = the stock locomotion updater exe+0x2397454 is skipped for kin copies and the motion-matching tag Locomotion.<Relax|Combat>.Default.<Stand|Crouch>.<Idle|Walk|Run|Sprint>, the state tags [rec+0x250] and the speed (PoseSearch block [agent+0xac8]+0x620: +0xb8 tag, +0xc8 speed) come from the host instead of the copy's own AI path, which never exists under natkin)", kv);
+                logf(LogLevel::Debug, "NOLA natloco: natloco=%d (1 = the stock locomotion updater exe+0x2397454 is skipped for kin copies and the motion-matching tag Locomotion.<Relax|Combat>.Default.<Stand|Crouch>.<Idle|Walk|Run|Sprint>, the state tags [rec+0x250] and the speed (PoseSearch block [agent+0xac8]+0x620: +0xb8 tag, +0xc8 speed) come from the host instead of the copy's own AI path, which never exists under natkin)", kv);
             }
             int lp = fi("natlocoprm", 1) == 1 ? 1 : 0;
             if (lp != g_lprm)
             {
                 g_lprm = lp;
                 s2nat::cfg_loco_prm(lp);
-                logf("NOLA natlocoprm: natlocoprm=%d (1 = under natloco a kin copy still runs the stock gait speed read exe+0x8ea172 on [rec+0x668] MovementParams, which recomputes the dirty params (+0x1e8) from the class; 0 = the copy keeps the unrecomputed defaults Walk 600 Run 1200 Sprint 1800)", lp);
+                logf(LogLevel::Debug, "NOLA natlocoprm: natlocoprm=%d (1 = under natloco a kin copy still runs the stock gait speed read exe+0x8ea172 on [rec+0x668] MovementParams, which recomputes the dirty params (+0x1e8) from the class; 0 = the copy keeps the unrecomputed defaults Walk 600 Run 1200 Sprint 1800)", lp);
             }
             int lf = fi("natlocofl", 1) == 1 ? 1 : 0;
             if (lf != g_lfl)
             {
                 g_lfl = lf;
                 s2nat::cfg_loco_fl(lf);
-                logf("NOLA natlocofl: natlocofl=%d (1 = the stock locomotion updater runs first on a kin copy and natloco then replaces only the gait of the tag it chose (Default or Strafe), the state bits and the speed from the host, and the PoseSearch block is found for mutants as well; 0 = the old path that skips the stock updater and always writes Default)", lf);
+                logf(LogLevel::Debug, "NOLA natlocofl: natlocofl=%d (1 = the stock locomotion updater runs first on a kin copy and natloco then replaces only the gait of the tag it chose (Default or Strafe), the state bits and the speed from the host, and the PoseSearch block is found for mutants as well; 0 = the old path that skips the stock updater and always writes Default)", lf);
             }
             int tj = fi("nattraj", 1) == 1 ? 1 : 0;
             if (tj != g_traj)
             {
                 g_traj = tj;
                 s2nat::cfg_traj(tj);
-                logf("NOLA nattraj: nattraj=%d (1 = after the stock PoseSearch trajectory builder exe+0x237106c runs on a moving kin copy, the motion-matching query trajectory gets 30 future samples over 1.0 s from the host velocity (the copy has no AI path, so stock builds none) and bForcedIdling is cleared while the host moves; 0 = the copy keeps the stock trajectory with history only)", tj);
+                logf(LogLevel::Debug, "NOLA nattraj: nattraj=%d (1 = after the stock PoseSearch trajectory builder exe+0x237106c runs on a moving kin copy, the motion-matching query trajectory gets 30 future samples over 1.0 s from the host velocity (the copy has no AI path, so stock builds none) and bForcedIdling is cleared while the host moves; 0 = the copy keeps the stock trajectory with history only)", tj);
             }
             int tjv = fi("nattrajv", 1) == 1 ? 1 : 0;
             if (tjv != g_trajv)
             {
                 g_trajv = tjv;
                 s2nat::cfg_traj_v(tjv);
-                logf("NOLA nattrajv: nattrajv=%d (1 = after the stock PoseSearch trajectory builder runs on a kin copy, the sample velocities (+0x40) are written: past samples from their own position deltas, current and future samples from the host velocity; the copy is placed kinematically so its CMC velocity is 0 and stock writes velocity 0 on every sample, which makes motion matching pick idle clips at run; 0 = the copy keeps the stock zero velocities)", tjv);
+                logf(LogLevel::Debug, "NOLA nattrajv: nattrajv=%d (1 = after the stock PoseSearch trajectory builder runs on a kin copy, the sample velocities (+0x40) are written: past samples from their own position deltas, current and future samples from the host velocity; the copy is placed kinematically so its CMC velocity is 0 and stock writes velocity 0 on every sample, which makes motion matching pick idle clips at run; 0 = the copy keeps the stock zero velocities)", tjv);
             }
             int lsf = fi("natlocosf", 1) == 1 ? 1 : 0;
             if (lsf != g_losf)
             {
                 g_losf = lsf;
                 s2nat::cfg_loco_sf(lsf);
-                logf("NOLA natlocosf: natlocosf=%d (1 = under natlocofl a copy whose stock tag is Strafe gets the Default family when the host is not in combat or runs/sprints, because DefaultGameplayTags.ini has Strafe tags only for Combat Idle/Walk; 0 = the copy keeps Strafe and gets the nonexistent Locomotion.*.Strafe.*.Run/Sprint tag, which plays stand_idle at run)", lsf);
+                logf(LogLevel::Debug, "NOLA natlocosf: natlocosf=%d (1 = under natlocofl a copy whose stock tag is Strafe gets the Default family when the host is not in combat or runs/sprints, because DefaultGameplayTags.ini has Strafe tags only for Combat Idle/Walk; 0 = the copy keeps Strafe and gets the nonexistent Locomotion.*.Strafe.*.Run/Sprint tag, which plays stand_idle at run)", lsf);
             }
             int tjo = fi("nattrajown", 0) == 1 ? 1 : 0;
             if (tjo != g_trajown)
             {
                 g_trajown = tjo;
                 s2nat::cfg_traj_own(tjo);
-                logf("NOLA nattrajown: nattrajown=%d (1 = after the stock PoseSearch trajectory builder runs on a kin copy, the future samples it built from the copy's own AI path (our MoveTo orders, outrun by the kinematic placement) are dropped, and a moving copy gets the host-velocity future instead; 0 = the copy keeps that stock future, which can point away from the host's motion)", tjo);
+                logf(LogLevel::Debug, "NOLA nattrajown: nattrajown=%d (1 = after the stock PoseSearch trajectory builder runs on a kin copy, the future samples it built from the copy's own AI path (our MoveTo orders, outrun by the kinematic placement) are dropped, and a moving copy gets the host-velocity future instead; 0 = the copy keeps that stock future, which can point away from the host's motion)", tjo);
             }
             int cpv = fi("natcpvel", 1) == 1 ? 1 : 0;
             if (cpv != g_cpvel)
             {
                 g_cpvel = cpv;
                 s2nat::cfg_cp_vel(cpv);
-                logf("NOLA natcpvel: natcpvel=%d (1 = before the stock PoseSearch trajectory builder exe+0x237106c runs on a kin copy, the velocity it reads ([traj+0x150] = CharacterMovement, +0x12d0, written by FUN_14216c84e from CMC.Velocity, which is 0 on a kinematically placed copy) gets the host velocity, so the current, past and predicted samples carry the host motion for every PoseSearch class; 0 = the builder reads the copy's own zero velocity)", cpv);
+                logf(LogLevel::Debug, "NOLA natcpvel: natcpvel=%d (1 = before the stock PoseSearch trajectory builder exe+0x237106c runs on a kin copy, the velocity it reads ([traj+0x150] = CharacterMovement, +0x12d0, written by FUN_14216c84e from CMC.Velocity, which is 0 on a kinematically placed copy) gets the host velocity, so the current, past and predicted samples carry the host motion for every PoseSearch class; 0 = the builder reads the copy's own zero velocity)", cpv);
             }
             int pr = fi("natprops", 1) == 1 ? 1 : 0;
             if (pr != g_props)
             {
                 g_props = pr;
                 s2nat::cfg_props(pr);
-                logf("NOLA natprops: natprops=%d (1 = the host sends whether each NPC holds contextual-action props (unit+0x678 attachment map, cb bits 21/22); a copy that still holds props 0.6 s after the host has none destroys them, so montage attach notifies that never reached their detach no longer leave items on copies)", pr);
+                logf(LogLevel::Debug, "NOLA natprops: natprops=%d (1 = the host sends whether each NPC holds contextual-action props (unit+0x678 attachment map, cb bits 21/22); a copy that still holds props 0.6 s after the host has none destroys them, so montage attach notifies that never reached their detach no longer leave items on copies)", pr);
             }
             int dfx = fi("natdupfix", 1) == 1 ? 1 : 0;
             if (dfx != g_dupfix)
             {
                 g_dupfix = dfx;
                 s2nat::cfg_dupfix(dfx);
-                logf("NOLA natdup: natdupfix=%d (1 = um NPC do host tem no maximo um corpo visivel no cliente: quando o corpo nativo da uid aparece depois da copia criada, a copia sai e o corpo nativo e adotado; se a adocao e recusada a copia sai e o nativo fica visivel; um nativo morto com o NPC vivo no host e escondido; o censo nao conta um corpo nativo escondido como duplicata da copia)", dfx);
+                logf(LogLevel::Debug, "NOLA natdup: natdupfix=%d (1 = um NPC do host tem no maximo um corpo visivel no cliente: quando o corpo nativo da uid aparece depois da copia criada, a copia sai e o corpo nativo e adotado; se a adocao e recusada a copia sai e o nativo fica visivel; um nativo morto com o NPC vivo no host e escondido; o censo nao conta um corpo nativo escondido como duplicata da copia)", dfx);
             }
             int wl = fi("natwpnlocal", 1) == 1 ? 1 : 0;
             if (wl != g_wpnl)
             {
                 g_wpnl = wl;
                 s2nat::cfg_wpnlocal(wl);
-                logf("NOLA natwpnlocal: natwpnlocal=%d (1 = adopted copies refuse the game's own ChangeMainHandWeapon calls, only the host-driven weapon swap runs)", wl);
+                logf(LogLevel::Debug, "NOLA natwpnlocal: natwpnlocal=%d (1 = adopted copies refuse the game's own ChangeMainHandWeapon calls, only the host-driven weapon swap runs)", wl);
             }
             int nv = fi("npcvis", 1) == 1 ? 1 : 0;
             if (nv != g_nv)
             {
                 g_nv = nv;
                 s2nat::cfg_vis(nv);
-                logf("NOLA npcvis: npcvis=%d (1 = a client copy follows the host NPC bHidden, a copy whose host NPC died but stays alive is removed, a hidden local NPC that shows up again is hidden again)", nv);
+                logf(LogLevel::Debug, "NOLA npcvis: npcvis=%d (1 = a client copy follows the host NPC bHidden, a copy whose host NPC died but stays alive is removed, a hidden local NPC that shows up again is hidden again)", nv);
             }
             int qg = fi("natqg", 1) == 1 ? 1 : 0;
             if (qg != g_qg)
             {
                 g_qg = qg;
                 s2nat::cfg_qg(qg);
-                logf("NOLA natqg: natqg=%d (1 = host natnpc rows carry the quest placeholder guid; the client adopts its own quest actor with the same guid when its uid differs from the host uid)", qg);
+                logf(LogLevel::Debug, "NOLA natqg: natqg=%d (1 = host natnpc rows carry the quest placeholder guid; the client adopts its own quest actor with the same guid when its uid differs from the host uid)", qg);
             }
             int fdv = fi("natfd", 1) == 1 ? 1 : 0;
             if (fdv != g_fd)
             {
                 g_fd = fdv;
                 s2nat::cfg_fd(fdv);
-                logf("NOLA natfd: natfd=%d (1 = a host NPC that dies before it was listed, or after it left the list, is listed dead and every client makes one copy at the host corpse; 0 = such a corpse never reaches the clients)", fdv);
+                logf(LogLevel::Debug, "NOLA natfd: natfd=%d (1 = a host NPC that dies before it was listed, or after it left the list, is listed dead and every client makes one copy at the host corpse; 0 = such a corpse never reaches the clients)", fdv);
             }
             int dav = fi("natdeadall", 1) == 1 ? 1 : 0;
             if (dav != g_da)
             {
                 g_da = dav;
                 s2nat::cfg_deadall(dav);
-                logf("NOLA natdeadall: natdeadall=%d (1 = every dead non-quest NPC inside the list radius of a player is listed dead, 2 per scan, so every client makes one copy at the host corpse even for corpses older than the list (hot reload, save load, batch return); 0 = old natfd rule, only a corpse seen alive within 10 s or one lone fresh corpse)", dav);
+                logf(LogLevel::Debug, "NOLA natdeadall: natdeadall=%d (1 = every dead non-quest NPC inside the list radius of a player is listed dead, 2 per scan, so every client makes one copy at the host corpse even for corpses older than the list (hot reload, save load, batch return); 0 = old natfd rule, only a corpse seen alive within 10 s or one lone fresh corpse)", dav);
             }
             int hk = fi("nathotkeep", 1) == 1 ? 1 : 0;
             if (hk != g_hk)
             {
                 g_hk = hk;
                 s2nat::cfg_hotkeep(hk);
-                logf("NOLA nathotkeep: nathotkeep=%d (1 = on a DLL hot reload the client hands its dead spawned copies to the next generation, which adopts them from the host dead rows without a spawn, and releases its live copies and twins; 0 = old behaviour, the old generation leaves every copy in the world and the new one spawns a second body)", hk);
+                logf(LogLevel::Debug, "NOLA nathotkeep: nathotkeep=%d (1 = on a DLL hot reload the client hands its dead spawned copies to the next generation, which adopts them from the host dead rows without a spawn, and releases its live copies and twins; 0 = old behaviour, the old generation leaves every copy in the world and the new one spawns a second body)", hk);
             }
             int dk = fi("natdeadkeep", 1) == 1 ? 1 : 0;
             if (dk != g_dk)
             {
                 g_dk = dk;
                 s2nat::cfg_deadkeep(dk);
-                logf("NOLA natdeadkeep: natdeadkeep=%d (1 = every dead copy body is in the clhostgc keep list, so the client's stock corpse test keeps it online and only the host decides when it leaves; 0 = keep list holds loot corpses only)", dk);
+                logf(LogLevel::Debug, "NOLA natdeadkeep: natdeadkeep=%d (1 = every dead copy body is in the clhostgc keep list, so the client's stock corpse test keeps it online and only the host decides when it leaves; 0 = keep list holds loot corpses only)", dk);
             }
             int dp = fi("natdeadpos", 1) == 1 ? 1 : 0;
             if (dp != g_dp)
             {
                 g_dp = dp;
                 s2nat::cfg_deadpos(dp);
-                logf("NOLA natdeadpos: natdeadpos=%d (1 = the host sends the pelvis position of a dead NPC, a client dead copy lying farther than its body length from it is re-made at the host corpse, a local actor flagged Garbage or Unreachable is no local body so a copy lost far away is re-made, and a released dead copy is hidden; 0 = old behaviour)", dp);
+                logf(LogLevel::Debug, "NOLA natdeadpos: natdeadpos=%d (1 = the host sends the pelvis position of a dead NPC, a client dead copy lying farther than its body length from it is re-made at the host corpse, a local actor flagged Garbage or Unreachable is no local body so a copy lost far away is re-made, and a released dead copy is hidden; 0 = old behaviour)", dp);
             }
             int wd = fi("natwide", 1) == 1 ? 1 : 0;
             if (wd != g_wd)
             {
                 g_wd = wd;
                 s2nat::cfg_wide(wd);
-                logf("NOLA natwide: natwide=%d (1 = the host lists every live NPC within natr of each player with no count cap, so every host NPC near a player has a client copy; 0 = old cap of the 8 nearest)", wd);
+                logf(LogLevel::Debug, "NOLA natwide: natwide=%d (1 = the host lists every live NPC within natr of each player with no count cap, so every host NPC near a player has a client copy; 0 = old cap of the 8 nearest)", wd);
             }
             int fr = fi("natfar", 1) == 1 ? 1 : 0;
             double frd = fd("natfardead", 4500.0);
@@ -538,14 +538,14 @@ int g_dupfix = -1;
             {
                 g_far = fr; g_farDead = frd;
                 s2nat::cfg_far(fr, frd);
-                logf("NOLA natfar: natfar=%d natfardead=%.0f (1 = the host lists a corpse while its actor exists; the client makes a copy only inside the radius where its own game keeps the model, 0.9 x the live A-Life radius for a live NPC and natfardead cm for a corpse (stock corpse ring 50 m, CorpseOfflineTimeConditionSquaredDistance); a copy the game destroys beyond that radius does not count toward natlostmax and is made again when the player comes back; 0 = natdead host timer, every loss counts)", fr, frd);
+                logf(LogLevel::Debug, "NOLA natfar: natfar=%d natfardead=%.0f (1 = the host lists a corpse while its actor exists; the client makes a copy only inside the radius where its own game keeps the model, 0.9 x the live A-Life radius for a live NPC and natfardead cm for a corpse (stock corpse ring 50 m, CorpseOfflineTimeConditionSquaredDistance); a copy the game destroys beyond that radius does not count toward natlostmax and is made again when the player comes back; 0 = natdead host timer, every loss counts)", fr, frd);
             }
             int rh = fi("natrhost", 1) == 1 ? 1 : 0;
             if (rh != g_rh)
             {
                 g_rh = rh;
                 s2nat::cfg_rhost(rh);
-                logf("NOLA natrhost: natrhost=%d (1 = host lists every NPC within its own live A-Life offline radius of the host player or of a client, and the client drops a copy as soon as a host snapshot leaves it out; 0 = fixed natr around clients, natlost timer)", rh);
+                logf(LogLevel::Debug, "NOLA natrhost: natrhost=%d (1 = host lists every NPC within its own live A-Life offline radius of the host player or of a client, and the client drops a copy as soon as a host snapshot leaves it out; 0 = fixed natr around clients, natlost timer)", rh);
             }
             int cpcap = (int)std::clamp<int64_t>(fi("natcpcap", 256), 64, 512);
             if (cpcap != g_cpcap)
@@ -572,7 +572,7 @@ int g_dupfix = -1;
             if (ci != g_ci || cs != g_cs)
             {
                 g_ci = ci; g_cs = cs;
-                logf("NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
+                logf(LogLevel::Debug, "NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
             }
             if ((!is_host() || fi("natnpc", 0) != 1) && (g_hostWasOn || g_hostMcWasOn))
             {

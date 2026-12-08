@@ -104,12 +104,47 @@ namespace x0
         return g_host ? h : c;
     }
     bool port(Mod) { return true; }
+    LogLevel log_level() { return LogLevel::Debug; }
+    void set_log_level(LogLevel) {}
+    bool log_enabled(LogLevel) { return true; }
     void log(std::string_view t)
     {
         char b[32];
         std::snprintf(b, sizeof b, "L %lld ", g_ms);
         emit(std::string(b) + std::string(t));
     }
+    void log(LogLevel, std::string_view t) { log(t); }
+    void logf(const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void logf(LogLevel, const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void log_every(std::string_view, double, std::string_view t) { log(t); }
+    void log_every(LogLevel, std::string_view, double, std::string_view t) { log(t); }
+    void log_everyf(LogLevel, std::string_view, double, const char* fmt, ...)
+    {
+        char b[2048];
+        va_list a;
+        va_start(a, fmt);
+        std::vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    bool log_n(int& c, int m, std::string_view t) { if (++c > m) return false; log(t); return true; }
+    bool log_n(LogLevel, int& c, int m, std::string_view t) { return log_n(c, m, t); }
     bool rpart(std::string_view tag, std::string& out)
     {
         if (tag != "LK" || !g_peer_set) return false;

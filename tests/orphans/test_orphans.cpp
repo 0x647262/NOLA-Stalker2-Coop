@@ -310,6 +310,10 @@ static int run_console()
     if (!s2m_console::handle("nola logging debug", &reply) || !nola::diag::enabled() || reply.find("ON") == std::string::npos || reply.find('\n') == std::string::npos) return 2;
     if (!s2m_console::handle("nola logging status", &reply) || reply.find("ON") == std::string::npos) return 3;
     if (!s2m_console::handle("nola logging off", &reply) || nola::diag::enabled() || reply.find('\n') == std::string::npos) return 4;
+    if (!s2m_console::handle("nola logging warn", &reply) || reply.find("level: warn") == std::string::npos) return 11;
+    if (!s2m_console::handle("nola logging silent", &reply) || reply.find("level: silent") == std::string::npos) return 12;
+    if (!s2m_console::handle("nola logging level error", &reply) || reply.find("level: error") == std::string::npos) return 13;
+    if (!s2m_console::handle("nola logging info", &reply) || reply.find("level: info") == std::string::npos) return 14;
     if (!s2m_console::handle("nola ccc", &reply) || reply.find("nola host") == std::string::npos) return 5;
     if (!s2m_console::handle("nola help", &reply) || reply.find("NOLA console commands:") == std::string::npos || reply.find('\n') == std::string::npos) return 6;
     if (!s2m_console::handle("nola help join", &reply) || reply.find("[filter]") == std::string::npos) return 7;

@@ -71,6 +71,7 @@ void s2n_join_register(RC::LuaMadeSimple::Lua& l);
 void s2n_rel_register(RC::LuaMadeSimple::Lua& l);
 namespace x0
 {
+    namespace in { void sink_init(); }
     void dll_register_lua(void* lua_state_wrapper);
     void dll_unreal_init();
     void dll_lua_mod_started(const wchar_t* mod_name);
@@ -160,6 +161,7 @@ static auto buildchk_pass() -> bool
 
 static auto make_mod() -> RC::CppUserModBase*
 {
+    x0::in::sink_init();
     if (!buildchk_pass()) return new NolaOff();
     return new NolaNative();
 }

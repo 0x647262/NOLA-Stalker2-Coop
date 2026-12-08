@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -52,6 +53,7 @@ class Env
     virtual double flag(const char* name, double def) = 0;
     virtual bool is_host() = 0;
     virtual void log(const std::string& line) = 0;
+    virtual void log(nola::LogLevel, const std::string& line) { log(line); }
     virtual bool remote(const char* tag, std::string& out) = 0;
     virtual bool peer_loopback() = 0;
     virtual int peer_sessions() = 0;

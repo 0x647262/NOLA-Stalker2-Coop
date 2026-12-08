@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -46,6 +47,7 @@ namespace s2m_items
         virtual bool fhas(const char* key) = 0;
         virtual std::string fstr(const char* key, const std::string& def) = 0;
         virtual void log(const std::string& line) = 0;
+        virtual void log(nola::LogLevel, const std::string& line) { log(line); }
 
         virtual bool part(const char* tag, std::string& out) = 0;
         virtual bool peerLoopback() = 0;

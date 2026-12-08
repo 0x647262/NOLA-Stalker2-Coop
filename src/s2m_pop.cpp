@@ -1043,7 +1043,7 @@ void tick1000()
         catch (...)
         {
             if (++cnt <= 5 || cnt % 50 == 0)
-                g_env->log(std::string("NOLA alife: ") + name + " threw exception (#" + std::to_string(cnt) + ")");
+                g_env->log(nola::LogLevel::Error, std::string("NOLA alife: ") + name + " threw exception (#" + std::to_string(cnt) + ")");
         }
     };
     static int eOrph = 0, eAlife = 0, eQf = 0;

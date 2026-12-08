@@ -6,6 +6,7 @@
 #include "s2m_menu_logic.h"
 #include "s2m_travel.h"
 #include "s2m_vault.h"
+namespace x0::in { void sync_log_flags(); }
 namespace s2m_menu { std::string console(std::string_view full); }
 namespace s2m_console { std::string config_command(std::string_view full); std::string peers_command(const std::vector<std::string>& parts); std::string debug_command(const std::vector<std::string>& parts); std::string perf_command(std::string_view action); }
 extern "C" void s2m_session_clock_ping();
@@ -85,11 +86,13 @@ namespace s2m_console
         if (t == "logging")
         {
             return "NOLA logging:\n"
+                   "  nola logging <mode>     set log level: debug | info | warn | error | silent\n"
+                   "  nola logging level <m>  same as above (also accepts off/none for silent)\n"
                    "  nola logging debug      enable keyed diagnostics and persist it\n"
                    "  nola logging off        disable diagnostics, dump totals and persist off\n"
-                   "  nola logging status     show whether diagnostics are ON or OFF\n"
+                   "  nola logging status     show active level and diagnostics state (ON/OFF)\n"
                    "  nola logging dump       write current keyed totals to UE4SS.log\n"
-                   "Diagnostics persist in flags.txt as nlogdebug and go to UE4SS.log.";
+                   "Settings persist in flags.txt as nloglvl / nlogdebug and write to UE4SS.log.";
         }
         if (t == "difficulty")
         {
@@ -228,9 +231,16 @@ namespace s2m_console
         if (sub == "logging")
         {
             const std::string action = parts.size() >= 3 ? lower(parts[2]) : "";
+            auto curLevelName = []() -> const char* {
+#ifndef S2M_CONSOLE_PURE
+                return nola::log_level_name(x0::log_level());
+#else
+                return nola::diag::enabled() ? "debug" : "info";
+#endif
+            };
             if (action.empty() || action == "status")
             {
-                say(std::string("NOLA diagnostics:\n  state: ") + (nola::diag::enabled() ? "ON" : "OFF") + "\n  output: UE4SS.log\n  clear: nola logging off");
+                say(std::string("NOLA diagnostics:\n  level: ") + curLevelName() + "\n  state: " + (nola::diag::enabled() ? "ON" : "OFF") + "\n  output: UE4SS.log\n  clear: nola logging off");
                 return true;
             }
             if (action == "help")
@@ -259,10 +269,11 @@ namespace s2m_console
                 nola::diag::set_enabled(true);
                 std::string saved = "test build (not persisted)";
 #ifndef S2M_CONSOLE_PURE
+                x0::set_log_level(x0::LogLevel::Debug);
                 std::string out = config_command("nola config set nlogdebug 1");
                 saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
-                say("NOLA diagnostics:\n  state: ON\n  output: UE4SS.log\n  persistent: " + saved + "\n  disable: nola logging off");
+                say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: UE4SS.log\n  persistent: " + saved + "\n  disable: nola logging off");
                 return true;
             }
             if (action == "off" || action == "0")
@@ -274,10 +285,45 @@ namespace s2m_console
                 std::string saved = "test build (not persisted)";
 #ifndef S2M_CONSOLE_PURE
                 std::string out = config_command("nola config set nlogdebug 0");
+                nola::LogLevel cfgLvl = nola::LogLevel::Info;
+                if (nola::parse_log_level(x0::fs("nloglvl", "info"), cfgLvl) && cfgLvl == nola::LogLevel::Debug)
+                    out = config_command("nola config set nloglvl info");
+                x0::in::sync_log_flags();
                 saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
-                say(had ? "NOLA diagnostics:\n  state: OFF\n  dumped: keyed totals to UE4SS.log\n  persistent: " + saved + "\n  enable: nola logging debug"
-                        : "NOLA diagnostics:\n  state: OFF\n  persistent: " + saved + "\n  enable: nola logging debug");
+                say(had ? std::string("NOLA diagnostics:\n  level: ") + curLevelName() + "\n  state: OFF\n  dumped: keyed totals to UE4SS.log\n  persistent: " + saved + "\n  enable: nola logging debug"
+                        : std::string("NOLA diagnostics:\n  level: ") + curLevelName() + "\n  state: OFF\n  persistent: " + saved + "\n  enable: nola logging debug");
+                return true;
+            }
+            std::string modeArg = (action == "level" && parts.size() >= 4) ? lower(parts[3]) : action;
+            nola::LogLevel targetLvl = nola::LogLevel::Info;
+            if ((action == "level" && parts.size() >= 4 && nola::parse_log_level(modeArg, targetLvl)) ||
+                (action != "level" && action != "off" && nola::parse_log_level(modeArg, targetLvl)))
+            {
+                const char* cname = nola::log_level_name(targetLvl);
+                if (targetLvl == nola::LogLevel::Debug)
+                {
+                    nola::diag::set_enabled(true);
+                    std::string saved = "test build (not persisted)";
+#ifndef S2M_CONSOLE_PURE
+                    x0::set_log_level(x0::LogLevel::Debug);
+                    std::string out = config_command("nola config set nloglvl debug");
+                    saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
+#endif
+                    say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: UE4SS.log\n  persistent: " + saved + "\n  disable: nola logging off");
+                    return true;
+                }
+                bool was = nola::diag::enabled();
+                if (was && !nola::diag::empty()) nola::diag::summary();
+                nola::diag::set_enabled(false);
+                std::string saved = "test build (not persisted)";
+#ifndef S2M_CONSOLE_PURE
+                if (x0::fi("nlogdebug", 0) != 0) config_command("nola config set nlogdebug 0");
+                std::string out = config_command(std::string("nola config set nloglvl ") + cname);
+                x0::in::sync_log_flags();
+                saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
+#endif
+                say(std::string("NOLA diagnostics:\n  level: ") + cname + "\n  state: OFF\n  output: UE4SS.log\n  persistent: " + saved);
                 return true;
             }
             say(nola_help("logging"));
@@ -1526,10 +1572,7 @@ namespace
     {
         bool ok = true;
         std::string err;
-        nola::diag::set_enabled(x0::Flag{"nlogdebug"}.i() != 0);
-        x0::on_flag(x0::Mod::x0, "nlogdebug", [](const std::string&, const x0::Val&, const x0::Val& after) {
-            nola::diag::set_enabled(after.integer() != 0);
-        });
+        x0::in::sync_log_flags();
         s2m_console::dbg_init();
         try
         {

@@ -4197,6 +4197,7 @@ namespace s2r
     {
         Config cfg;
         LogFn log;
+        LogLvlFn log_lvl;
         std::thread th;
         std::atomic<bool> stop{false};
         std::atomic<bool> alive{false};
@@ -4238,6 +4239,8 @@ namespace s2r
         stop();
         if (p_->wake) CloseHandle(p_->wake);
     }
+
+    void Net::set_log_lvl(LogLvlFn fn) { p_->log_lvl = std::move(fn); }
 
     bool Net::start(const Config& c, LogFn log)
     {
@@ -4405,10 +4408,13 @@ namespace s2r
 
     void Net::Impl::run()
     {
-        auto say = [&](const std::string& s)
+        auto emit_log = [&](uint8_t lv, const std::string& s)
         {
-            if (log) log(s);
+            if (log_lvl) log_lvl(lv, s);
+            else if (log) log(s);
         };
+        auto say = [&](const std::string& s) { emit_log(1, s); };
+        auto err_log = [&](const std::string& s) { emit_log(3, s); };
         std::unordered_map<std::string, double> last_warn;
         auto warn = [&](const char* key, const std::string& msg)
         {
@@ -4416,14 +4422,14 @@ namespace s2r
             auto it = last_warn.find(key);
             if (it != last_warn.end() && t - it->second < 5) return;
             last_warn[key] = t;
-            say("RELAY ERROR: " + msg);
+            emit_log(2, "RELAY ERROR: " + msg);
         };
         try
         {
             WSADATA wsa;
             if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
             {
-                say("RELAY ERROR: WSAStartup failed");
+                err_log("RELAY ERROR: WSAStartup failed");
                 alive = false;
                 return;
             }
@@ -5272,11 +5278,11 @@ namespace s2r
         }
         catch (const std::exception& ex)
         {
-            say(std::string("RELAY ERROR: net thread stopped: ") + ex.what());
+            err_log(std::string("RELAY ERROR: net thread stopped: ") + ex.what());
         }
         catch (...)
         {
-            say("RELAY ERROR: net thread stopped: unknown exception");
+            err_log("RELAY ERROR: net thread stopped: unknown exception");
         }
         alive = false;
     }

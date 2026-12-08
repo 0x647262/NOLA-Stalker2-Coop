@@ -22,9 +22,15 @@ namespace m01::lg
         double (*fl)(const char* key, double def) = nullptr;
         std::string (*fstr)(const char* key) = nullptr;
         void (*log)(const std::string& line) = nullptr;
+        void (*log_lvl)(uint8_t lvl, const std::string& line) = nullptr;
         double f(const char* k, double d) const { return fl ? fl(k, d) : d; }
         std::string s(const char* k) const { return fstr ? fstr(k) : std::string("nil"); }
         void say(const std::string& t) const { if (log) log(t); }
+        void say(uint8_t lv, const std::string& t) const
+        {
+            if (log_lvl) log_lvl(lv, t);
+            else if (log) log(t);
+        }
     };
 
     inline std::string fmt(const char* f, ...)

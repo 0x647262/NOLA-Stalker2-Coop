@@ -266,7 +266,7 @@ extern "C" bool s2m_trace_line(double ax, double ay, double az, double bx, doubl
         if (impactZ) *impactZ = imp.z;
         return true;
     }
-    catch (...) { x0::log_every("trace_line", 10.0, "NOLA x0: s2m_trace_line threw exception"); return false; }
+    catch (...) { x0::log_every(x0::LogLevel::Error, "trace_line", 10.0, "NOLA x0: s2m_trace_line threw exception"); return false; }
 }
 
 extern "C" unsigned long long s2m_travel_spawn_source(double x, double y, double z)

@@ -265,6 +265,7 @@ class XEnv : public Env
     long long unixTime() override { return x0::wall_ms() / 1000; }
     long long wallMs() override { return x0::wall_ms(); }
     void log(const std::string& l) override { x0::log(l); }
+    void log(nola::LogLevel lvl, const std::string& l) override { x0::log(lvl, l); }
     void screen(const char* id, const std::string& t, double s) override { x0::ui_msg(id, t, s); }
     void screenClear(const char* id) override { x0::screen_text_clear(id); }
     bool host() override { return x0::is_host(); }

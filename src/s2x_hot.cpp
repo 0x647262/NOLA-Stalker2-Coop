@@ -36,7 +36,22 @@ namespace x0::hot
     {
         bool g_down = false;
 
-        void say(const std::wstring& w) { Output::send<LogLevel::Normal>(STR("{}\n"), w); }
+        std::string w2u_hot(const std::wstring& w)
+        {
+            if (w.empty()) return {};
+            int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+            if (n <= 0) return {};
+            std::string s((size_t)n, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+            return s;
+        }
+        void say(x0::LogLevel lvl, const std::wstring& w)
+        {
+            std::string s = w2u_hot(w);
+            if (s.rfind("NOLA ", 0) == 0) x0::log(lvl, s);
+            else x0::log(lvl, "NOLA hot: " + s);
+        }
+        void say(const std::wstring& w) { say(x0::LogLevel::Info, w); }
         std::wstring wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
         bool alive(const Reg::Ufn& u)
@@ -68,9 +83,9 @@ namespace x0::hot
         g_down = true;
         int n = 0;
         int errs = 0;
-        try { s2r::x0_stop(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in x0_stop"); }
-        try { s2r::steam_stop_exit(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in steam_stop_exit"); }
-        try { s2m_downview_unload(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in downview_unload"); }
+        try { s2r::x0_stop(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in x0_stop"); }
+        try { s2r::steam_stop_exit(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in steam_stop_exit"); }
+        try { s2m_downview_unload(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in downview_unload"); }
         std::vector<std::function<void()>> d;
         std::vector<uint64_t> c;
         std::vector<Reg::Ufn> u;
@@ -98,8 +113,8 @@ namespace x0::hot
             }
             try { UObjectGlobals::UnregisterHook(r.f, r.ids); ++n; } catch (...) { ++errs; }
         }
-        if (gone) say(L"NOLA hot reload: " + std::to_wstring(gone) + L" hooked UFunctions were already gone (GC): not unregistered");
-        if (errs) say(L"NOLA hot reload: " + std::to_wstring(errs) + L" shutdown exception(s) caught");
+        if (gone) say(x0::LogLevel::Warn, L"NOLA hot reload: " + std::to_wstring(gone) + L" hooked UFunctions were already gone (GC): not unregistered");
+        if (errs) say(x0::LogLevel::Error, L"NOLA hot reload: " + std::to_wstring(errs) + L" shutdown exception(s) caught");
         for (auto it = h.rbegin(); it != h.rend(); ++it)
             if ((*it)->isHooked() && (*it)->unHook()) ++n;
         return n;

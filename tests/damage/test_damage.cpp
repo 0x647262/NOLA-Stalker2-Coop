@@ -275,10 +275,18 @@ namespace x0
     bool is_host() { return ROLE == "host"; }
     bool on_game_thread() { return GT; }
     bool is_client() { return ROLE == "client"; }
+    LogLevel log_level() { return LogLevel::Debug; }
+    void set_log_level(LogLevel) {}
+    bool log_enabled(LogLevel) { return true; }
     void log(std::string_view text)
     {
         if (LOGON) out("LOG " + std::string(text));
     }
+    void log(LogLevel, std::string_view text) { log(text); }
+    void log_every(std::string_view, double, std::string_view text) { log(text); }
+    void log_every(LogLevel, std::string_view, double, std::string_view text) { log(text); }
+    bool log_n(int& c, int m, std::string_view text) { if (++c > m) return false; log(text); return true; }
+    bool log_n(LogLevel, int& c, int m, std::string_view text) { return log_n(c, m, text); }
     std::vector<std::string> UIREC;
     void ui_msg(std::string_view id, std::string_view text, double secs)
     {
@@ -297,6 +305,24 @@ namespace x0
         UIREC.push_back("TOPCLEAR " + std::string(id));
     }
     void logf(const char* fmt, ...)
+    {
+        char b[4096];
+        va_list a;
+        va_start(a, fmt);
+        vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void logf(LogLevel, const char* fmt, ...)
+    {
+        char b[4096];
+        va_list a;
+        va_start(a, fmt);
+        vsnprintf(b, sizeof b, fmt, a);
+        va_end(a);
+        log(b);
+    }
+    void log_everyf(LogLevel, std::string_view, double, const char* fmt, ...)
     {
         char b[4096];
         va_list a;

@@ -7,6 +7,7 @@
 #include "s2m_savefile.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
+#include "nola_loglevel.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <cwctype>
 #include <deque>
+#include <mutex>
 #include <new>
 #include <string>
 #include <unordered_map>
@@ -52,6 +54,7 @@ namespace x0
     int64_t fi(std::string_view key, int64_t def);
     void post(std::function<void()> fn);
     const std::string& role();
+    void log(nola::LogLevel lvl, std::string_view text);
 }
 namespace s2m_quest
 {
@@ -77,18 +80,24 @@ namespace s2n_join
         MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
         return w;
     }
+    static std::mutex g_lastMu;
     static std::string g_last;
     static std::atomic<bool> g_workerStopping{false};
-    static auto note(const std::string& s) -> void
+    static auto note_lvl(nola::LogLevel lvl, const std::string& s) -> void
     {
-        g_last = s;
-        S2FR(x0::fr::on_log("S2SX " + s));
+        {
+            std::lock_guard<std::mutex> lk(g_lastMu);
+            g_last = s;
+        }
 #ifndef S2N_JOIN_TEST
-        Output::send<LogLevel::Default>(STR("[NOLA:{}] S2SX: {}\n"), widen(x0::role()), widen(s));
+        x0::log(lvl, "S2SX: " + s);
 #else
+        (void)lvl;
+        S2FR(x0::fr::on_log("S2SX " + s));
         std::printf("S2SX: %s\n", s.c_str());
 #endif
     }
+    static auto note(const std::string& s) -> void { note_lvl(nola::LogLevel::Info, s); }
     static auto note_async(std::string s) -> void
     {
 #ifndef S2N_JOIN_TEST
@@ -1168,14 +1177,20 @@ namespace s2n_join
         lua.set_bool(undo(br, g));
         return 1;
     }
-    static auto lua_status(const LuaMadeSimple::Lua& lua) -> int { lua.set_string("s2n_join b167: " + g_last); return 1; }
+    static auto lua_status(const LuaMadeSimple::Lua& lua) -> int
+    {
+        std::string last;
+        { std::lock_guard<std::mutex> lk(g_lastMu); last = g_last; }
+        lua.set_string("s2n_join b167: " + last);
+        return 1;
+    }
 
     template <int (*F)(const LuaMadeSimple::Lua&)>
     auto guarded(const LuaMadeSimple::Lua& lua) -> int
     {
         try { return F(lua); }
-        catch (const std::exception& ex) { g_last = std::string("excecao: ") + ex.what(); lua.set_nil(); return 1; }
-        catch (...) { g_last = "excecao"; lua.set_nil(); return 1; }
+        catch (const std::exception& ex) { { std::lock_guard<std::mutex> lk(g_lastMu); g_last = std::string("excecao: ") + ex.what(); } lua.set_nil(); return 1; }
+        catch (...) { { std::lock_guard<std::mutex> lk(g_lastMu); g_last = "excecao"; } lua.set_nil(); return 1; }
     }
 #endif
 }

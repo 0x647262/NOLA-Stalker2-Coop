@@ -277,8 +277,12 @@ namespace x0::in
     struct LogSink
     {
         std::function<void(const std::string&)> out;
+        std::function<void(LogLevel, const std::string&)> out_lvl;
     };
     LogSink& log_sink();
+    void sink_init();
+    void log_direct(LogLevel lvl, std::string_view text);
+    void sync_log_flags();
     void set_role_for_test(const std::string& r, const std::wstring& dir);
     bool dev_locked(std::string_view k);
 

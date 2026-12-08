@@ -1386,7 +1386,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every("lock_trig_deny", 10.0, "NOLA lock: trig_deny threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_trig_deny", 10.0, "NOLA lock: trig_deny threw exception");
             return false;
         }
     }
@@ -1400,7 +1400,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every("lock_trig_entered", 10.0, "NOLA lock: trig_entered threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_trig_entered", 10.0, "NOLA lock: trig_entered threw exception");
         }
     }
 
@@ -1413,7 +1413,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every("lock_use_deny", 10.0, "NOLA lock: use_deny threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_use_deny", 10.0, "NOLA lock: use_deny threw exception");
             return false;
         }
     }

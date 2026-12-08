@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 
 RE_TS = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]")
 RE_ROLE = re.compile(r"\[NOLA:(host|client)\]")
+RE_LVL_TAG = re.compile(r"\[NOLA:(?:host|client)\]\s+\[(DBG|WARN|ERR)\]")
 RE_FRAMEGAP = re.compile(
     r"NOLA framegap 10 s: frames=(\d+) frame_gap_max=([\d.]+) ms"
     r"(?: bkt=<16:(\d+),33:(\d+),50:(\d+),100:(\d+),100\+:(\d+) nola_avg=([\d.]+) ms nola_max=([\d.]+) ms)?"
@@ -107,6 +108,7 @@ class PeerDigest:
     sdr_min_qual: float = 1.0
 
     errors: Counter = field(default_factory=Counter)
+    lvl_counts: Counter = field(default_factory=Counter)
 
 
 def _parse_top_list(blob: str, dest: dict[str, float]) -> None:
@@ -131,6 +133,10 @@ def parse_log(path: str) -> PeerDigest:
                 rm = RE_ROLE.search(line)
                 if rm:
                     d.role = rm.group(1)
+
+            lm = RE_LVL_TAG.search(line)
+            if lm:
+                d.lvl_counts[lm.group(1)] += 1
 
             cm = RE_CLOCK.search(line)
             if cm:
@@ -300,6 +306,10 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         avg_p = sum(d.sdr_pings) / len(d.sdr_pings)
         print(f"STEAM SDR: ping avg={avg_p:.0f}ms max={max(d.sdr_pings)}ms min_qual={d.sdr_min_qual:.2f}")
 
+    if d.lvl_counts:
+        parts = [f"{k}={d.lvl_counts[k]}" for k in ("ERR", "WARN", "DBG") if d.lvl_counts[k]]
+        if parts:
+            print("LOG LEVELS: " + ", ".join(parts))
     if d.errors:
         print("ANOMALIES / ERRORS: " + ", ".join(f"{k}={v}" for k, v in d.errors.most_common(10)))
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -34,6 +35,7 @@ struct Env {
     virtual double now() = 0;
     virtual long long unixTime() = 0;
     virtual void log(const std::string& line) = 0;
+    virtual void log(nola::LogLevel, const std::string& line) { log(line); }
     virtual bool flag(const char* name, double& out) = 0;
     virtual bool peerUp() = 0;
     virtual bool x1part(const char* tag, std::string& out) = 0;

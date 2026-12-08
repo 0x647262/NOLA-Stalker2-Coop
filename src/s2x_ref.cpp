@@ -154,7 +154,7 @@ namespace x0::in
         std::lock_guard<std::mutex> g(g_hmu);
         if (g_hq.size() >= 4096)
         {
-            if (++g_hdrop == 1) log("NOLA x0 hooks: queue overflow (4096); first hook callback dropped");
+            if (++g_hdrop == 1) log(LogLevel::Warn, "NOLA x0 hooks: queue overflow (4096); first hook callback dropped");
             return;
         }
         g_hq.push_back({id, r});
@@ -787,7 +787,7 @@ namespace x0
         {
             if (!seh_pe(o, static_cast<UFunction*>(fn_), buf_))
             {
-                if (++g_peFail == 1) log("NOLA x0 call: first ProcessEvent SEH fault (further faults counted in status60/perf)");
+                if (++g_peFail == 1) log(LogLevel::Error, "NOLA x0 call: first ProcessEvent SEH fault (further faults counted in status60/perf)");
                 bad_ = true;
                 return false;
             }

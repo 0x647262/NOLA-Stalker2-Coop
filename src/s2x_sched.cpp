@@ -147,7 +147,7 @@ namespace x0
         std::lock_guard<std::mutex> g(S.qmu);
         if (S.posted.size() >= 4096)
         {
-            if (++S.dropped == 1) log("NOLA x0 post: queue overflow (4096); first cross-thread callback dropped");
+            if (++S.dropped == 1) log(LogLevel::Warn, "NOLA x0 post: queue overflow (4096); first cross-thread callback dropped");
             return;
         }
         S.posted.push_back(std::move(fn));
@@ -265,21 +265,21 @@ namespace x0::in
             ++errs;
             char b[400];
             std::snprintf(b, sizeof b, "NOLA x0 error %s/%s #%d: %s", mod_name(m), what, errs, e.what());
-            if (errs <= errmax) log(b);
+            if (errs <= errmax) log(LogLevel::Error, b);
         }
         catch (...)
         {
             ++errs;
             char b[200];
             std::snprintf(b, sizeof b, "NOLA x0 error %s/%s #%d: exception", mod_name(m), what, errs);
-            if (errs <= errmax) log(b);
+            if (errs <= errmax) log(LogLevel::Error, b);
         }
         if (errs >= errmax)
         {
             off = true;
             char b[200];
             std::snprintf(b, sizeof b, "NOLA x0 %s/%s switched OFF after %d errors", mod_name(m), what, errs);
-            log(b);
+            log(LogLevel::Error, b);
         }
         return false;
     }
@@ -806,7 +806,7 @@ namespace x0::in
                 else ++g_fgBkt[4];
                 static const Flag f_stallms{"stallms", 250.0};
                 if (gapMs >= f_stallms.d())
-                    logf("NOLA stall: gap=%.0f ms mod_prev=%.1f ms top=%s %.1f ms nat_prev=%.1f ms nat_top=%s %.1f ms",
+                    logf(LogLevel::Warn, "NOLA stall: gap=%.0f ms mod_prev=%.1f ms top=%s %.1f ms nat_prev=%.1f ms nat_top=%s %.1f ms",
                          gapMs, g_prevMod, g_prevTop.empty() ? "-" : g_prevTop.c_str(), g_prevTopMs,
                          g_prevNat, g_prevNatTop.empty() ? "-" : g_prevNatTop.c_str(), g_prevNatTopMs);
             }

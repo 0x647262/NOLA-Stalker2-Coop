@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_loglevel.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -62,6 +63,7 @@ namespace s2m_quest
         virtual std::string fls(const char* key) = 0;
         virtual void fset(const char* key, double v, const char* why) = 0;
         virtual void log(const std::string& line) = 0;
+        virtual void log(nola::LogLevel, const std::string& line) { log(line); }
         virtual void screen(const char*, const std::string&, double) {}
 
         virtual bool part(const char* tag, std::string& out) = 0;

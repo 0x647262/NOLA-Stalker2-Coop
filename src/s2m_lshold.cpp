@@ -215,7 +215,7 @@ namespace
     void del_free(Del* d)
     {
         auto fr = reinterpret_cast<FreeFn>(exe() + kFree);
-        if (!del_free_seh(d, fr)) x0::log("NOLA lshold: del_free exception while releasing held load delegate");
+        if (!del_free_seh(d, fr)) x0::log(x0::LogLevel::Error, "NOLA lshold: del_free exception while releasing held load delegate");
         d->data = nullptr;
         d->size = 0;
     }
@@ -435,7 +435,7 @@ namespace
         std::wstring br = x0::bridge_dir();
         if (!s2n_join_api_want(&br, &reqId))
         {
-            x0::logf("NOLA lshold: sx_want.txt write failed for request %s: releasing stock client save immediately", reqId.c_str());
+            x0::logf(x0::LogLevel::Error, "NOLA lshold: sx_want.txt write failed for request %s: releasing stock client save immediately", reqId.c_str());
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
             return;
         }

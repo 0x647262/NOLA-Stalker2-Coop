@@ -240,6 +240,7 @@ public:
     bool isHost() override { return x0::is_host(); }
     bool coop() override { return x0::coop(); }
     void log(const std::string& line) override { x0::log(line); }
+    void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
     void screen(const char* id, const std::string& t, double s) override { x0::ui_msg(id, t, s); }
     void screenClear(const char* id) override { x0::screen_text_clear(id); }
     bool readText(const std::string& name, std::string& out) override { return x0::table(name, out); }

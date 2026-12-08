@@ -529,7 +529,7 @@ namespace
         {
             decOk = false;
         }
-        if (!decOk) x0::log_every("qbranch_ref", 10.0, "NOLA qbranch: SEH exception decrementing trigger refcount");
+        if (!decOk) x0::log_every(x0::LogLevel::Error, "qbranch_ref", 10.0, "NOLA qbranch: SEH exception decrementing trigger refcount");
     }
 
     void te_call(TeRaw& r)

@@ -90,10 +90,13 @@ namespace
         MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
         return w;
     }
+    auto logl(x0::LogLevel lvl, const std::string& s) -> void
+    {
+        x0::log(lvl, s);
+    }
     auto logl(const std::string& s) -> void
     {
-        S2FR(x0::fr::on_log(s));
-        Output::send<LogLevel::Default>(STR("[NOLA:{}] {}\n"), u2w(x0::role()), u2w(s));
+        x0::log(x0::LogLevel::Info, s);
     }
     auto wall_ms_now() -> long long
     {

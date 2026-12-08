@@ -97,7 +97,8 @@ namespace frc
         int8_t peer;
         uint8_t kind;
         uint8_t fam;
-        uint8_t pad[3];
+        uint8_t level;
+        uint8_t pad[2];
         char tag[8];
         char text[76];
     };
@@ -165,7 +166,7 @@ namespace frc
         uint64_t count() const { return hdr_ ? std::atomic_ref<uint64_t>(hdr_->next).load(std::memory_order_acquire) : 0; }
 
         void put(uint64_t qpc, int64_t wall_us, uint8_t kind, uint8_t fam, int peer, std::string_view tag, uint32_t seq, uint32_t hash, uint32_t size, uint16_t aux,
-                 std::string_view text)
+                 std::string_view text, uint8_t level = 1)
         {
             if (!hdr_) return;
             uint64_t i = std::atomic_ref<uint64_t>(hdr_->next).fetch_add(1, std::memory_order_acq_rel);
@@ -181,7 +182,8 @@ namespace frc
             r.peer = (int8_t)(peer < -128 ? -128 : peer > 127 ? 127 : peer);
             r.kind = kind;
             r.fam = fam;
-            r.pad[0] = r.pad[1] = r.pad[2] = 0;
+            r.level = level;
+            r.pad[0] = r.pad[1] = 0;
             put_str(r.tag, sizeof r.tag, tag);
             put_str(r.text, sizeof r.text, text);
             std::atomic_ref<uint64_t>(r.n).store(i + 1, std::memory_order_release);

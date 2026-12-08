@@ -93,6 +93,7 @@ public:
     bool isHost() override { return x0::is_host(); }
     bool coop() override { return x0::coop(); }
     void log(const std::string& l) override { x0::log(l); }
+    void log(nola::LogLevel lvl, const std::string& l) override { x0::log(lvl, l); }
     bool readFile(const char* name, std::string& out) override
     {
         if (x0::data(name, out)) return true;

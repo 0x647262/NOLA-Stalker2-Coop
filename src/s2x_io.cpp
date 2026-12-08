@@ -24,8 +24,12 @@ namespace x0
             DiagLogSink()
             {
                 ::nola::diag::set_log([](const std::string& s) {
-                    if (in::off_game_thread()) post([s] { log(s); });
-                    else log(s);
+                    if (in::off_game_thread()) post([s] { in::log_direct(LogLevel::Debug, s); });
+                    else in::log_direct(LogLevel::Debug, s);
+                });
+                ::nola::diag::set_summary_log([](const std::string& s) {
+                    if (in::off_game_thread()) post([s] { in::log_direct(LogLevel::Info, s); });
+                    else in::log_direct(LogLevel::Info, s);
                 });
             }
         } g_diagLogSink;
@@ -470,32 +474,105 @@ namespace x0
     }
     std::wstring bridge_file(std::wstring_view name) { return bridge_dir() + std::wstring(name); }
 
-    void log(std::string_view text)
+    namespace
     {
-        S2FR(fr::on_log(text));
-        std::string line = "[NOLA:" + role() + "] " + std::string(text);
-        static std::mutex g_logMu;
-        std::lock_guard<std::mutex> lk(g_logMu);
-        auto& s = in::log_sink();
-        if (s.out) s.out(line);
-        else
+        std::atomic<uint8_t> g_minLogLevel{static_cast<uint8_t>(LogLevel::Info)};
+
+        bool should_format(LogLevel lvl)
         {
-            std::fwrite(line.data(), 1, line.size(), stdout);
-            std::fputc('\n', stdout);
+            return log_enabled(lvl) || (lvl >= LogLevel::Info && fr::active());
         }
+
+        const char* lvl_prefix(LogLevel lvl)
+        {
+            switch (lvl)
+            {
+            case LogLevel::Debug: return "[DBG] ";
+            case LogLevel::Warn: return "[WARN] ";
+            case LogLevel::Error: return "[ERR] ";
+            default: return "";
+            }
+        }
+
+        void emit_line(LogLevel lvl, std::string_view text, bool bypass_filter)
+        {
+            if (lvl >= LogLevel::Info || bypass_filter || log_enabled(LogLevel::Debug))
+                S2FR(fr::on_log(text, static_cast<uint8_t>(lvl)));
+            if (!bypass_filter && !log_enabled(lvl)) return;
+            std::string line = "[NOLA:" + role() + "] " + lvl_prefix(lvl) + std::string(text);
+            static std::mutex g_logMu;
+            std::lock_guard<std::mutex> lk(g_logMu);
+            auto& s = in::log_sink();
+            if (s.out_lvl) s.out_lvl(lvl, line);
+            else if (s.out) s.out(line);
+            else
+            {
+                std::fwrite(line.data(), 1, line.size(), stdout);
+                std::fputc('\n', stdout);
+            }
+        }
+
+        void vlogf_to(LogLevel lvl, std::string_view every_key, double every_secs, const char* fmt, va_list a)
+        {
+            char b[2048];
+            va_list a2;
+            va_copy(a2, a);
+            int n = std::vsnprintf(b, sizeof b, fmt, a);
+            if (n < 0)
+            {
+                va_end(a2);
+                return;
+            }
+            std::string_view view;
+            std::string dyn;
+            if ((size_t)n < sizeof b)
+            {
+                va_end(a2);
+                view = std::string_view(b, (size_t)n);
+            }
+            else
+            {
+                dyn.resize((size_t)n + 1);
+                int n2 = std::vsnprintf(dyn.data(), dyn.size(), fmt, a2);
+                va_end(a2);
+                if (n2 < 0) return;
+                view = std::string_view(dyn.data(), (size_t)std::min<int>(n2, (int)dyn.size() - 1));
+            }
+            if (every_key.empty()) emit_line(lvl, view, false);
+            else log_every(lvl, every_key, every_secs, view);
+        }
+    }
+
+    namespace in
+    {
+        void log_direct(LogLevel lvl, std::string_view text) { emit_line(lvl, text, true); }
+    }
+
+    LogLevel log_level() { return static_cast<LogLevel>(g_minLogLevel.load(std::memory_order_relaxed)); }
+    void set_log_level(LogLevel lvl) { g_minLogLevel.store(static_cast<uint8_t>(lvl), std::memory_order_relaxed); }
+    bool log_enabled(LogLevel lvl) { return static_cast<uint8_t>(lvl) >= g_minLogLevel.load(std::memory_order_relaxed); }
+
+    void log(LogLevel lvl, std::string_view text) { emit_line(lvl, text, false); }
+    void log(std::string_view text) { emit_line(LogLevel::Info, text, false); }
+    void logf(LogLevel lvl, const char* fmt, ...)
+    {
+        if (!should_format(lvl)) return;
+        va_list a;
+        va_start(a, fmt);
+        vlogf_to(lvl, {}, 0.0, fmt, a);
+        va_end(a);
     }
     void logf(const char* fmt, ...)
     {
-        char b[2048];
+        if (!should_format(LogLevel::Info)) return;
         va_list a;
         va_start(a, fmt);
-        int n = std::vsnprintf(b, sizeof b, fmt, a);
+        vlogf_to(LogLevel::Info, {}, 0.0, fmt, a);
         va_end(a);
-        if (n < 0) return;
-        log(std::string_view(b, (size_t)std::min<int>(n, (int)sizeof b - 1)));
     }
-    void log_every(std::string_view key, double secs, std::string_view text)
+    void log_every(LogLevel lvl, std::string_view key, double secs, std::string_view text)
     {
+        if (!should_format(lvl)) return;
         static std::mutex g_everyMu;
         static std::unordered_map<std::string, std::pair<double, int>> m;
         int dropped = 0;
@@ -508,14 +585,31 @@ namespace x0
             e.first = t == 0 ? 1e-9 : t;
             e.second = 0;
         }
-        if (dropped > 0) log(std::string(text) + " (+" + std::to_string(dropped) + " dropped)");
-        else log(text);
+        if (dropped > 0) emit_line(lvl, std::string(text) + " (+" + std::to_string(dropped) + " dropped)", false);
+        else emit_line(lvl, text, false);
+    }
+    void log_every(std::string_view key, double secs, std::string_view text)
+    {
+        log_every(LogLevel::Info, key, secs, text);
+    }
+    void log_everyf(LogLevel lvl, std::string_view key, double secs, const char* fmt, ...)
+    {
+        if (!should_format(lvl)) return;
+        va_list a;
+        va_start(a, fmt);
+        vlogf_to(lvl, key, secs, fmt, a);
+        va_end(a);
+    }
+    bool log_n(LogLevel lvl, int& counter, int max, std::string_view text)
+    {
+        if (!should_format(lvl)) return false;
+        if (++counter > max) return false;
+        emit_line(lvl, text, false);
+        return true;
     }
     bool log_n(int& counter, int max, std::string_view text)
     {
-        if (++counter > max) return false;
-        log(text);
-        return true;
+        return log_n(LogLevel::Info, counter, max, text);
     }
 
     bool read_bin(const std::wstring& path, std::string& out) { return in::read_all(path, out); }

@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "nola_loglevel.h"
 
 namespace RC::Unreal
 {
@@ -46,10 +47,27 @@ namespace x0
     const std::wstring& bridge_dir();
     std::wstring bridge_file(std::wstring_view name);
 
+    using LogLevel = ::nola::LogLevel;
+    LogLevel log_level();
+    void set_log_level(LogLevel lvl);
+    bool log_enabled(LogLevel lvl);
+
     void log(std::string_view text);
+    void log(LogLevel lvl, std::string_view text);
     void logf(const char* fmt, ...);
+    void logf(LogLevel lvl, const char* fmt, ...);
     void log_every(std::string_view key, double secs, std::string_view text);
+    void log_every(LogLevel lvl, std::string_view key, double secs, std::string_view text);
+    void log_everyf(LogLevel lvl, std::string_view key, double secs, const char* fmt, ...);
     bool log_n(int& counter, int max, std::string_view text);
+    bool log_n(LogLevel lvl, int& counter, int max, std::string_view text);
+
+#define NOLA_LOG_DEBUG(...)                                  \
+    do                                                       \
+    {                                                        \
+        if (::x0::log_enabled(::x0::LogLevel::Debug))        \
+            ::x0::logf(::x0::LogLevel::Debug, __VA_ARGS__);  \
+    } while (0)
 
     struct Val
     {

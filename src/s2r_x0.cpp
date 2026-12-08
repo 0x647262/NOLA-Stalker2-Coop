@@ -66,6 +66,10 @@ namespace s2r
         {
             x0::post([s] { x0::log(s); });
         }
+        void say_lvl(uint8_t lv, const std::string& s)
+        {
+            x0::post([lv, s] { x0::log(static_cast<x0::LogLevel>(lv), s); });
+        }
 
         using PreExitFn = void (*)(void*);
         uint64_t g_peTramp = 0;
@@ -201,6 +205,7 @@ namespace s2r
             x0::log("S2NET relay in the DLL not started: netpeer is empty");
             return false;
         }
+        n.set_log_lvl(say_lvl);
         bool ok = n.start(c, say);
         g_pstart = clock_s();
         x0::logf("S2NET relay in the DLL %s: role=%s listen=%d peer=%s:%d files=%d loop=%d ms", ok ? "started" : "NOT started (bad port)", c.role.c_str(), c.listen,

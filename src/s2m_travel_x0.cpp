@@ -34,6 +34,7 @@ class XEnv : public s2t::Env
     double now() override { return x0::now(); }
     long long unixTime() override { return x0::wall_ms() / 1000; }
     void log(const std::string& line) override { x0::log(line); }
+    void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
     bool flag(const char* name, double& out) override
     {
         x0::Val v = x0::flag(name);

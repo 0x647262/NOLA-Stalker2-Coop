@@ -1313,7 +1313,7 @@ namespace s2m::damage
                 const double hmax = wnd ? 120.0 : 95.0;
                 if (dh <= rmax && std::fabs(hz - q.z) <= hmax && t < bt) { best = o; bt = t; bh = hz - q.z; }
             }
-            if (!best) { x0::logf("SHOT seq=%lld hit=nenhum (testados=%d)%s", (long long)seq, n, multi() ? (" de " + pname(x0::view_pid(g_sv))).c_str() : ""); return; }
+            if (!best) { x0::logf(x0::LogLevel::Debug, "SHOT seq=%lld hit=nenhum (testados=%d)%s", (long long)seq, n, multi() ? (" de " + pname(x0::view_pid(g_sv))).c_str() : ""); return; }
             if (g_links.shot_deny ? g_links.shot_deny(best) : s2m_lock::shot_deny(best)) return;
             std::string sid = after_last(x0::full_name(best), ".");
             double h0 = hp_of(best, -1), h1 = -1;
@@ -1412,7 +1412,7 @@ namespace s2m::damage
             rep_after(best, sid, h0, h1, okD, g_sv);
             const int64_t tFx = x0::wall_ms();
             const int shotSes = (g_sv > 0 && g_sv < x0::kMaxClients) ? VL[g_sv].ses : g_peerSes;
-            x0::logf("SHOT(core) seq=%lld hit=%s attacker_uid=%lld target_uid=%lld session=%lld dist=%.1fm altura=%.0f osso=%s dano=%.1f hp %.1f -> %.1f maxhp=%.1f ok=%s %s%s%s", (long long)seq, sid.c_str(),
+            x0::logf(x0::LogLevel::Debug, "SHOT(core) seq=%lld hit=%s attacker_uid=%lld target_uid=%lld session=%lld dist=%.1fm altura=%.0f osso=%s dano=%.1f hp %.1f -> %.1f maxhp=%.1f ok=%s %s%s%s", (long long)seq, sid.c_str(),
                      hasShotUid ? (long long)shotUid : 0LL, hasTargetUid ? (long long)targetUid : 0LL, (long long)shotSes, bt / 100, bh, bone_txt(bone), dmg, h0, h1, mh0, tf(okD), okD ? "" : "chamada recusada",
                      multi() ? (" de " + pname(x0::view_pid(g_sv))).c_str() : "", nola::time::st(tFx).c_str());
             if (ageMs >= 0 || sendWall >= 0)
@@ -1424,10 +1424,10 @@ namespace s2m::damage
                 const int64_t steady = (int64_t)std::llround(x0::now() * 1000.0);
                 const int64_t steadyRecv = (int64_t)std::llround(nowS * 1000.0);
                 if (sok && rok && fok)
-                    x0::logf("SHOT time: seq=%lld sentinel_send=%lld sentinel_recv=%lld sentinel_fx=%lld delta_recv=%lld delta_fx=%lld queue_age=%lld steady_recv_fx=%lld",
+                    x0::logf(x0::LogLevel::Debug, "SHOT time: seq=%lld sentinel_send=%lld sentinel_recv=%lld sentinel_fx=%lld delta_recv=%lld delta_fx=%lld queue_age=%lld steady_recv_fx=%lld",
                              (long long)seq, ss, sr, sf, sr - ss, sf - ss, (long long)ageMs, steady - steadyRecv);
                 else
-                    x0::logf("SHOT time: seq=%lld sentinel_send=omitted sentinel_recv=%s sentinel_fx=%s queue_age=%lld steady_recv_fx=%lld",
+                    x0::logf(x0::LogLevel::Debug, "SHOT time: seq=%lld sentinel_send=omitted sentinel_recv=%s sentinel_fx=%s queue_age=%lld steady_recv_fx=%lld",
                              (long long)seq, rok ? std::to_string(sr).c_str() : "omitted", fok ? std::to_string(sf).c_str() : "omitted",
                              (long long)ageMs, steady - steadyRecv);
             }
@@ -1620,10 +1620,10 @@ namespace s2m::damage
                                         ";a" + std::to_string((long long)age) + ";w" + std::to_string((long long)sendMs)});
             }
             SO.shotMs.clear();
-            x0::logf("SHOT real: %d disparo(s), seq ate %lld, arma=%s (%s) origem %.0f,%.0f,%.0f dir %.3f,%.3f,%.3f", n, (long long)SO.seq,
+            x0::logf(x0::LogLevel::Debug, "SHOT real: %d disparo(s), seq ate %lld, arma=%s (%s) origem %.0f,%.0f,%.0f dir %.3f,%.3f,%.3f", n, (long long)SO.seq,
                      hasHw && !hw.sid.empty() ? calKey.c_str() : wname.c_str(),
                      srcKind, o.x, o.y, o.z, d.x, d.y, d.z);
-            if (sendMs > oldest) x0::logf("SHOT time: %d disparo(s), tiro->envio ate %lld ms%s", n, (long long)(sendMs - oldest), nola::time::st(sendMs).c_str());
+            if (sendMs > oldest) x0::logf(x0::LogLevel::Debug, "SHOT time: %d disparo(s), tiro->envio ate %lld ms%s", n, (long long)(sendMs - oldest), nola::time::st(sendMs).c_str());
         }
 
         std::string shots_field()
