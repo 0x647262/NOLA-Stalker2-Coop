@@ -1545,7 +1545,7 @@ namespace x0::in
                     size_t sc = hc.find(';');
                     std::string rest = sc == std::string_view::npos ? std::string() : std::string(hc.substr(sc + 1));
                     static std::string sum;
-                    flags().hc_adopt(rest, kHcKeys, nullptr, peer.p.id, sum);
+                    flags().hc_adopt(rest, hc_keys(), nullptr, peer.p.id, sum);
                 }
             }
             else if (fi("hostcfg", 0) != 1 && !port(Mod::session) && !flags().ad.empty()) flags().hc_give_back("hostcfg=0", "", nullptr);
@@ -1604,7 +1604,7 @@ namespace x0::in
                 size_t sc = hc.find(';');
                 std::string rest = sc == std::string::npos ? std::string() : hc.substr(sc + 1);
                 static std::string sum;
-                flags().hc_adopt(rest, kHcKeys, nullptr, peer.p.id, sum);
+                flags().hc_adopt(rest, hc_keys(), nullptr, peer.p.id, sum);
             }
         }
         else if (fi("hostcfg", 0) != 1 && !port(Mod::session) && !flags().ad.empty()) flags().hc_give_back("hostcfg=0", "", nullptr);

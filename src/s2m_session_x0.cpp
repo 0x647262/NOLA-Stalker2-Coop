@@ -650,6 +650,7 @@ class XEnv : public Env
     {
         return x0::world();
     }
+    std::string hcKeys() override { return x0::in::hc_keys(); }
     bool gamePaused(bool& paused) override
     {
         Ref w = worldRef();
@@ -758,8 +759,8 @@ X0_MODULE(session)
             s->hcSetOwn(key, v);
         }
     });
-    const char* keys = Session::kHcKeys;
-    std::string k(keys);
+    std::string k = x0::in::hc_keys();
+    if (k.empty()) k = Session::kHcKeys;
     size_t i = 0;
     while (i < k.size())
     {

@@ -129,14 +129,9 @@ namespace x0
 
 namespace x0::in
 {
-    const char* const kHcKeys =
-        "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror qirm qdrop n7 dmir dmirpick cjoin "
-        "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync artperplayer idrop qshare "
-        "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync iamir vendmir vendone npsmove "
-        "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict";
-
     static FlagNotify g_notify;
     static HcAdoptHook g_hc_hook;
+    static bool g_tablesLoaded = false;
     void flags_set_notify(FlagNotify n) { g_notify = std::move(n); }
     void flags_set_hc_hook(HcAdoptHook h)
     {
@@ -518,6 +513,25 @@ namespace x0::in
         return (int)notes.size();
     }
 
+    std::string Flags::hc_keys() const
+    {
+        std::vector<std::string> keys;
+        {
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            keys.reserve(128);
+            for (const auto& [k, e] : m)
+                if (e.hc) keys.push_back(k);
+        }
+        std::sort(keys.begin(), keys.end());
+        std::string out;
+        for (size_t i = 0; i < keys.size(); ++i)
+        {
+            if (i) out += ' ';
+            out += keys[i];
+        }
+        return out;
+    }
+
     bool load_default_tables(Flags& f, std::vector<std::string>* logs)
     {
         std::string text;
@@ -711,14 +725,29 @@ namespace x0
 
 namespace x0::in
 {
+    std::string hc_keys()
+    {
+        auto& F = flags();
+        if (!g_tablesLoaded)
+        {
+            g_tablesLoaded = true;
+            load_default_tables(F, &flag_logs());
+        }
+        return F.hc_keys();
+    }
+
     void flags_poll(double t, bool force)
     {
         ensure_notify();
         auto& F = flags();
+        if (!g_tablesLoaded)
+        {
+            g_tablesLoaded = true;
+            load_default_tables(F, &flag_logs());
+        }
         if (!g_loaded)
         {
             g_loaded = true;
-            load_default_tables(F, &flag_logs());
             force = true;
         }
         bool read = force;

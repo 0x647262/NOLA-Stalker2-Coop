@@ -97,11 +97,10 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
         rk = (d.get("__attrs__") or {}).get("refkey", "")
         is_qi = isinstance(iqi, str) and iqi.lower() == "true"
         is_iqp = isinstance(iqp, str) and iqp.lower() == "true"
-        if is_qi:
-            all_is_quest_true.add(sid)
         if _is_template(sid):
             continue
         if is_qi:
+            all_is_quest_true.add(sid)
             questflag.add(sid)
         elif is_iqp:
             iqp_only.add(sid)

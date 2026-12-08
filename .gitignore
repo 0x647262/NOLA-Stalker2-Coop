@@ -21,6 +21,7 @@ cppbuild/*.log
 __pycache__/
 *.pyc
 tests/**/out/work/
+tests/*/out/
 tests/**/build/
 tests/.run/
 tests/natlayer/out/

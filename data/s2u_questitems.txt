@@ -171,7 +171,6 @@ Pripyat_Vysokopoverhivka_Teleport_Key_DoorNew
 ProjectControllerDocs
 PromzonaArmyStorageKey
 QuestArtifactCrystalThorn
-QuestItemTemplate
 QuestItem_Case_Blue
 QuestItem_Case_Diplomat
 QuestItem_Case_Mil
@@ -274,15 +273,6 @@ Scanner_E05
 ShahPDA
 StrangePDA
 SuppressorDevice
-Tamplate_Key_Chest
-Tamplate_Key_DoorNew
-Tamplate_Key_DoorOld
-Tamplate_Key_Padlock
-TemplateQuestArmor
-TemplateQuestArtifact
-TemplateQuestConsumable
-TemplateQuestDetector
-TemplateQuestWeapon
 Terricon_DrabadanPDA
 Terricon_GuronPDA
 Terricon_KonderPDA

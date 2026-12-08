@@ -126,6 +126,7 @@ public:
     virtual bool gamePaused(bool& paused) = 0;
     virtual bool setGamePaused(bool paused, bool& ret) = 0;
     virtual bool inCinematic() = 0;
+    virtual std::string hcKeys() { return {}; }
 };
 using Env = SessionEnv;
 

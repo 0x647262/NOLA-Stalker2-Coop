@@ -72,9 +72,10 @@ namespace x0::in
         bool set(std::string_view k, const Val& v, std::vector<std::string>* logs, std::string_view why);
         int hc_adopt(std::string_view rest, const std::string& hc_keys, std::vector<std::string>* logs, const std::string& peer_id, std::string& sum_key);
         void hc_give_back(std::string_view why, std::string_view only, std::vector<std::string>* logs);
+        std::string hc_keys() const;
     };
     Flags& flags();
-    extern const char* const kHcKeys;
+    std::string hc_keys();
     bool load_default_tables(Flags& f, std::vector<std::string>* logs);
     int flags_role_switch(Flags& f, const std::string& to, std::vector<std::string>* logs);
 

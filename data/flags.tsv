@@ -59,6 +59,7 @@ build_md5	s				internal	0
 buildchk	i	1			user	0
 campaign	s				internal	0
 cbusy	i	1			internal	1
+cbusymax	i	600			internal	0
 cdeposit	i	1			internal	1
 censusobj	i	1			dev	0
 censusr	f	5000			dev	0
@@ -81,12 +82,14 @@ cinejump	i	3000			internal	0
 cinemax	i	180			internal	0
 cinesleep	i	0			internal	0
 cinetest	i	0			dev	0
+cjdelay	f	0.7			internal	0
 cjoff	i	150			internal	0
 cjoin	i	1			internal	1
 cjoinm	i	1500			internal	0
 clammo	i	2			internal	0
 clcopy	i	1			internal	0
 cldmgsrc	i	1			internal	0
+clgcmax	i	32			internal	0
 clgone	i	4			internal	0
 clholdmax	i	120			internal	0
 clhostgc	i	1			internal	0
@@ -96,13 +99,17 @@ clkeep	i	1			internal	0
 clkeepmax	i	12			internal	0
 clkgap	f	30			internal	0
 clkrttmax	f	1500			internal	0
+cllate	i	1			internal	0
 cllease	i	3			internal	0
 cllog	i	0			dev	0
 clmax	i	6			internal	0
 clmir	i	1			internal	0
 clnat	i	1			internal	0
+clnatwait	i	5			internal	0
 clnoint	i	1			internal	0
 cloot	i	1			internal	0
+clpollr	i	600			internal	0
+clpolls	f	1.0			internal	0
 clqconf	f	2			internal	0
 clqsave	i	1			internal	0
 clqwait	f	12			internal	0
@@ -134,6 +141,7 @@ cpp_save	i	1			internal	0
 cpp_session	i	1			internal	0
 cpp_travel	i	1			internal	0
 cpp_world	i	1			internal	0
+crowsretry	i	30			internal	0
 csave	i	1			internal	0
 cscalm	i	15			internal	0
 csconfirm	i	5			internal	0
@@ -173,7 +181,6 @@ dmgmode	i	1			internal	0
 dmgscale	i	1			internal	0
 dmgspawn	i	3			internal	0
 dmgtest	i	0			dev	0
-dmir	i	0			internal	1
 dobj	i	1			internal	1
 dobjexp	i	0			internal	0
 dobjfast	i	1			internal	0
@@ -245,6 +252,7 @@ godown	i	1			internal	0
 godtest	i	0			dev	0
 godtoggle	i	0			internal	0
 ground	i	1			internal	1
+gsweepr	f	25000.0			internal	0
 hckey	f	2.5			internal	0
 hidnpc	i	1			internal	0
 hidnpcd	i	0			internal	0
@@ -254,10 +262,26 @@ hostcfg	i	1			internal	0
 hostinvsave	i	1			internal	0
 hotreload	i	0			dev	0
 hz	i	10			internal	0
-iamir	i	0			internal	1
 icmax	i	1000			internal	0
 icontr	i	300			internal	0
 idrop	i	1			internal	1
+idropbase	f	1.5			internal	0
+idropfix	f	0.8			internal	0
+idropgrp	i	1			internal	0
+idropidle	i	60			internal	0
+idropmax	i	60			internal	0
+idropnear	i	600			internal	0
+idroppeak	i	1			internal	0
+idropr	i	500			internal	0
+idroprb	i	1			internal	0
+idroprbsec	i	3			internal	0
+idropscan	f	0.5			internal	0
+idropsettle	f	1.0			internal	0
+idropspawn	i	4000			internal	0
+idropui	i	1			internal	0
+idropverdict	i	12			internal	0
+idropwin	i	6			internal	0
+idropz	i	30			internal	0
 ien	i	1			internal	1
 ienanim	i	1			internal	1
 ienecho	f	10			internal	0
@@ -487,7 +511,6 @@ nopause	i	1			user	1
 npcine	i	1			internal	0
 npcvis	i	1			internal	0
 npmax	i	10			internal	0
-npsmove	i	1			internal	1
 npwait	i	3			internal	0
 nrdoor	i	1			internal	0
 nsbhold	f	0.5			internal	0
@@ -652,6 +675,7 @@ pcompass	i	1			user	0
 pcompexpl	i	1			internal	0
 peerbye	i	1			internal	0
 peerleft	f	60			internal	0
+peerleftmsg	i	10			internal	0
 peersilent	i	10			internal	0
 playergod	i	0			dev	0
 ptake	i	1			internal	1
@@ -716,15 +740,33 @@ pwtrig	i	1			internal	0
 pwtx	f	2.5			internal	0
 pwty	f	-1.3			internal	0
 pwtz	f	-0.6			internal	0
+qbff	i	1			internal	0
 qbgate	i	1			internal	0
+qbhold	i	120			internal	0
+qbholddlg	i	300			internal	0
+qbkeep	i	900			internal	0
+qbkeypulse	f	0.15			internal	0
+qbmaxhz	i	16			internal	0
 qbmirror	i	1			internal	0
+qbn	i	48			internal	0
 qbootdedupe	i	1			internal	0
 qbootwin	i	30			internal	0
+qbper	i	4			internal	0
+qbperiod	f	2.5			internal	0
 qbranch	i	1			internal	0
+qbretry	i	5			internal	0
+qbsettle	i	10			internal	0
+qbtries	i	3			internal	0
+qbwait	i	10			internal	0
 qcatch	i	1			internal	0
 qcatchadd	i	1			internal	0
+qcatchgap	i	5			internal	0
 qcatchitem	f	30			internal	0
+qcatchkeep	i	600			internal	0
+qcatchn	i	32			internal	0
 qcatchs2c	i	1			internal	0
+qcatchsettle	i	30			internal	0
+qcatchtry	i	3			internal	0
 qcatchup	i	60			internal	0
 qcatchwait	i	25			internal	0
 qclivendonly	i	0		1	internal	0
@@ -737,8 +779,10 @@ qdead	i	1			internal	0
 qdepthguard	i	1			internal	0
 qdist	i	1			internal	0
 qdisthold	i	1			internal	0
+qdistre	i	2			internal	0
 qdiv	i	1			internal	0
 qdivfix	i	1			internal	0
+qdivgap	i	90			internal	0
 qdivj	i	0			internal	0
 qdivkeep	i	600			internal	0
 qdivlog	i	30			dev	0
@@ -762,6 +806,10 @@ qfallr	i	400			internal	0
 qfallup	i	5			internal	0
 qfallwin	i	8			internal	0
 qgap	i	1			internal	0
+qgloadw	i	8			internal	0
+qgsec	f	0.5			internal	0
+qgslow	i	2			internal	0
+qgwin	i	2			internal	0
 qhact	i	1			internal	0
 qhbudget	i	20			internal	0
 qhmax	i	100			internal	0
@@ -776,7 +824,9 @@ qhstale	i	1			internal	0
 qhzrate	i	1			internal	0
 qigive	i	1			internal	0
 qihostauth	i	1			internal	0
+qilivebit	i	1			internal	0
 qimirror	i	1			internal	1
+qinatrm	i	1			internal	0
 qiper	i	80			internal	0
 qir	i	400			internal	0
 qire	i	20			internal	0
@@ -785,6 +835,7 @@ qisec	f	0.5			internal	0
 qitem	i	0			internal	1
 qlisten	i	1			internal	0
 qlsettle	i	60			internal	0
+qmagr	i	0			internal	0
 qmload	i	1			internal	0
 qmloadw	i	8			internal	0
 qmre	i	1			internal	0
@@ -800,8 +851,11 @@ qnkeep	i	1			internal	0
 qnode	i	0		1	internal	0
 qnodlg	i	1			internal	0
 qnohold	i	0			internal	0
+qnretry	i	1			internal	0
+qnretrygap	i	1			internal	0
 qnrwin	f	12			internal	0
 qnsrc	i	0			internal	0
+qntries	i	3			internal	0
 qobjsync	i	1			internal	0
 qonce	i	1			internal	0
 qpick	i	1			internal	1
@@ -836,6 +890,8 @@ qscenewait	f	8			internal	0
 qshare	i	1			internal	1
 qskipcatch	i	1			internal	0
 qskiplock	i	1			internal	0
+qsperiod	f	1.2			internal	0
+qspulse	f	0.25			internal	0
 qsync	i	1			internal	1
 qtest	i	0			dev	0
 qtrigin	i	1			internal	0
@@ -862,6 +918,7 @@ revmsg	i	1			internal	0
 revnobag	i	1			internal	0
 revwait	i	3			internal	1
 rolemute	i	1			internal	0
+rolereset	i	1			internal	0
 rolesave	i	1			internal	0
 rotate	i	1			internal	0
 rvder	i	1			internal	0
@@ -947,6 +1004,7 @@ tpfback	i	100			internal	0
 tpfit	i	1			internal	0
 tpfloor	i	1			internal	0
 tpfring	i	150			internal	0
+tpfsr	i	2000			internal	0
 tpfwait	i	40			internal	0
 tphost	i	0			user	0
 trigjoin	i	1			internal	0
@@ -954,7 +1012,6 @@ trigmargin	i	150			internal	0
 trignear	i	40000			internal	0
 trigre	i	30			internal	0
 trigself	i	1			internal	0
-tsync	i	0			internal	1
 uimaxlife	f	120			internal	0
 uimsg	i	1			internal	0
 uiq	i	1			internal	0

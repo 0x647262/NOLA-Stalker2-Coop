@@ -149,9 +149,9 @@ bool isFlagKeyChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 std::string Val::str() const { return t == 2 ? s : ns(n); }
 
 const char* Session::kHcKeys =
-    "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror qirm qdrop n7 dmir dmirpick cjoin "
-    "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync artperplayer idrop qshare "
-    "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync iamir vendmir vendone npsmove "
+    "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror qirm qdrop n7 cjoin "
+    "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake lootshare lscont sstash sharedstash artsync artperplayer idrop qshare "
+    "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync vendmir vendone "
     "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict";
 
 Session::Session(Env& env) : env_(env) {}
@@ -1514,7 +1514,8 @@ std::string Session::outHc() {
     if (env_.host()) {
         if (!hc_.hasOut || now - hc_.outAt >= 1) {
             std::string t;
-            std::string keys = kHcKeys;
+            std::string keys = env_.hcKeys();
+            if (keys.empty()) keys = kHcKeys;
             size_t i = 0;
             while (i < keys.size()) {
                 size_t j = keys.find(' ', i);
@@ -1837,7 +1838,8 @@ void Session::hcAdopt(const std::string& rest) {
     struct SyncGuard { bool& f; bool prev; SyncGuard(bool& x) : f(x), prev(x) { f = true; } ~SyncGuard() { f = prev; } } sg(hc_.inSync);
     std::map<std::string, bool> set, seen;
     {
-        std::string keys = kHcKeys;
+        std::string keys = env_.hcKeys();
+        if (keys.empty()) keys = kHcKeys;
         size_t i = 0;
         while (i < keys.size()) {
             size_t j = keys.find(' ', i);
