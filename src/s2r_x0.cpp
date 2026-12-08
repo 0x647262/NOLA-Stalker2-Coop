@@ -325,11 +325,12 @@ namespace s2r
             std::lock_guard<std::mutex> g(g_mu);
             was = g_mode;
         }
-        if (mode == 0 && was != 0)
+        if (was != 0 && was != mode)
         {
             bool ok = x0_bye(300);
             S2FR(x0::fr::session_end("coop_end"));
-            x0::logf("S2NET NOLA: co-op %s ended: BYE ok=%s, relay stopped, solo game", was == 1 ? "host" : "join", ok ? "true" : "false");
+            x0::logf("S2NET NOLA: co-op %s ended: BYE ok=%s%s", was == 1 ? "host" : "join", ok ? "true" : "false",
+                     mode == 0 ? ", relay stopped, solo game" : ", switching session");
         }
         {
             std::lock_guard<std::mutex> g(g_mu);
@@ -337,7 +338,11 @@ namespace s2r
             g_speer = mode == 2 ? peer : std::string();
             g_sport = mode == 2 ? port : 0;
         }
-        if (was != mode) x0::coop_session_reset();
+        if (was != mode)
+        {
+            x0_stop();
+            x0::coop_session_reset();
+        }
         // The Steam link opens its relay port before set_session_role runs below, so pass the
         // session-role listen port explicitly instead of reading the stale boot role.
         const int listen = x0_config_role(mode == 1).listen;
@@ -355,6 +360,31 @@ namespace s2r
         bool ok = x0_start();
         if (!ok) why = nola_text::tx(nola_text::T::why_relay);
         return ok;
+    }
+
+    void x0_stop_relay_keep_steam()
+    {
+        int was = 0;
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            was = g_mode;
+        }
+        if (was != 0)
+        {
+            bool ok = x0_bye(300);
+            S2FR(x0::fr::session_end("coop_end"));
+            x0::logf("S2NET NOLA: co-op %s relay stopped (keeping Steam lobby): BYE ok=%s", was == 1 ? "host" : "join", ok ? "true" : "false");
+        }
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            g_mode = 0;
+            g_speer.clear();
+            g_sport = 0;
+        }
+        x0_stop();
+        if (was != 0) x0::coop_session_reset();
+        if (x0::fi("menurole", 1) == 1) x0::set_session_role("", "co-op relay stopped (keeping Steam lobby)");
+        if (!menu_on()) x0_start();
     }
 
     int x0_session_mode()

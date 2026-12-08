@@ -60,7 +60,7 @@ jobs:
           New-Item -ItemType Directory -Force $game, 'D:\modding\cpp' | Out-Null
           New-Item -ItemType Junction -Path "$game\ModWork" -Target "$PWD\modwork" | Out-Null
           New-Item -ItemType Junction -Path 'D:\modding\cpp\S2CoopPort' -Target "$PWD" | Out-Null
-          Get-Item "$game\ModWork\s2coop\Mods\S2CoopAlife\Scripts\s2core.lua", 'D:\modding\cpp\S2CoopPort\data\s2u_vendor.tsv' | ForEach-Object FullName
+          Get-Item "$game\ModWork\s2coop\tools\s2fake\s2proto.py", 'D:\modding\cpp\S2CoopPort\data\s2u_vendor.tsv' | ForEach-Object FullName
 
       - name: Offline suites vs tests/baseline.tsv
         shell: pwsh

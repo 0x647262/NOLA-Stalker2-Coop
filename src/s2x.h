@@ -235,6 +235,7 @@ namespace x0
     bool save_store_ready();
     bool save_store_switching();
     int save_store_has_save();
+    int save_store_campaign_slot();
     void save_store_world_exit();
     enum class CoopMode : uint8_t { none = 0, host = 1, join = 2 };
     CoopMode coop_mode();

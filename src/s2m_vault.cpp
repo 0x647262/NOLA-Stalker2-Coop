@@ -1953,6 +1953,18 @@ namespace
             if (x0::is_host()) host_tick();
             else if (x0::is_client()) client_tick();
         });
+        x0::on_role(x0::Mod::save, [](const std::string&, const std::string&) {
+            const uint64_t hSeq = H.nextSeq;
+            const uint64_t cSeq = C.nextSeq;
+            std::string ckey = std::move(C.ckey);
+            H = HostState{};
+            H.nextSeq = hSeq;
+            C = ClientState{};
+            C.nextSeq = cSeq;
+            C.ckey = std::move(ckey);
+            x0::screen_text_clear("vault");
+            x0::screen_text_clear("stash");
+        });
         x0::status(x0::Mod::save, [] {
             std::string st;
             if (!stash_on()) st = " sharedstash=0";
@@ -2101,6 +2113,6 @@ bool client_upload_busy()
 
 bool client_restore_pending()
 {
-    return enabled() && C.rs != RState::none;
+    return x0::is_client() && enabled() && C.rs != RState::none;
 }
 }

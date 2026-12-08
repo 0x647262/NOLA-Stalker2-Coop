@@ -232,6 +232,7 @@ namespace s2m_save
     Env* env();
     QState& qs();
     void reset();
+    void roleChanged();
     void setLootSids(std::vector<std::string> sids);
     const std::vector<std::string>& lootSids();
 

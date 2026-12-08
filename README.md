@@ -19,7 +19,7 @@
 
 NOLA is a fan-made co-op mod for S.T.A.L.K.E.R. 2: Heart of Chornobyl. One player hosts and runs the Zone. Up to five players (the host plus four friends) share that world: you see each other, fight the same enemies, loot the same bodies, follow the same story, and pick each other up when you go down.
 
-The host's world is the real one: the host decides what the A-Life, the NPCs, the weather and the quests do. Everyone else joins that world and keeps their own character (gear, condition, attachments and health). If you do not press the co-op buttons, the game plays like normal solo STALKER 2.
+The host's world is the real one: the host decides what the A-Life, the NPCs, the weather and the quests do. Everyone else joins that world and keeps their own character (gear, condition, attachments and health). With drop-in hosting on by default (`hostdefault=1`), your normal save is ready to host as soon as you load in — press **Home** whenever you want to invite friends, or use **Join co-op** in the main menu to join someone else.
 
 NOLA is free and open source under the [GPL-3.0 licence](LICENSE).
 
@@ -30,7 +30,7 @@ NOLA is free and open source under the [GPL-3.0 licence](LICENSE).
 - One shared Zone: same NPCs, enemies, loot and story, run by the host.
 - Every player keeps their **own character**.
 - Downed and revive, friendly fire, and everyone loads together with the host.
-- Solo play is unchanged when you don't press the co-op buttons.
+- Drop-in hosting by default: load your normal save (`hostcoopsave=0`) and press **Home** anytime to invite friends, or click **Join co-op** in the main menu.
 
 ## Play
 
@@ -78,7 +78,7 @@ NOLA is made by one person, so every bit of help counts. You don't need to know 
 - Your **NOLA version** (for example v1.5.2) and your **game build** (Steam → right-click the game → Properties → Updates).
 - The **UE4SS.log** from **every player**. It's in `Stalker2\Binaries\Win64\ue4ss\` inside the game folder. Drag the file into the issue.
 - For deeper detail, open the UE4SS console and run `nola logging debug`; keyed diagnostic lines are off by default and appear in `UE4SS.log` after that. Use `nola logging off` to stop and `nola logging status` to check.
-- Console session shortcuts: `nola host` and `nola join [filter]` use the same actions as the Host co-op and Join co-op menu entries; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
+- Console session shortcuts: `nola host` and `nola join [filter]` control hosting and the Join co-op flow; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
 - Config: `nola config list`, `nola config list all`, `nola config get <key>`, `nola config set <key> <value>`, and `nola config reload` operate on `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`; `nola config cli` lists startup-only command-line options.
 - A **screenshot or short video** if it's something you can see.
 

@@ -261,11 +261,12 @@ int main(int argc, char** argv)
     std::printf("%s menurole=0: join refused on a host install (%s)\n", bad ? "OK" : "FAIL", why.c_str());
     if (!bad) rc = 1;
     stub::flags.erase("menurole");
-    bool on = s2r::x0_session(1, "", 0, why) && s2r::x0_active() && s2r::x0_session_mode() == 1 && x0::g_resets == 1 && stub::role == "host";
+    int r_sess = x0::g_resets;
+    bool on = s2r::x0_session(1, "", 0, why) && s2r::x0_active() && s2r::x0_session_mode() == 1 && x0::g_resets == r_sess + 1 && stub::role == "host";
     bool sl = x0::g_steam_listen == std::atoi(listen.c_str());
     std::printf("%s host session starts the relay and opens Steam on the session-role listen port\n", on && sl ? "OK" : "FAIL");
     if (!on || !sl) rc = 1;
-    bool off = s2r::x0_session(0, "", 0, why) && !s2r::x0_active() && s2r::x0_dormant() && x0::g_resets == 2;
+    bool off = s2r::x0_session(0, "", 0, why) && !s2r::x0_active() && s2r::x0_dormant() && x0::g_resets == r_sess + 2;
     std::printf("%s session end: relay stopped, dormant again\n", off ? "OK" : "FAIL");
     if (!off) rc = 1;
     bool cj = s2r::x0_session(2, "127.0.0.1", std::atoi(listen.c_str()), why) && s2r::x0_active() && s2r::x0_session_peer() == "127.0.0.1:" + listen && stub::role == "client";
@@ -296,6 +297,31 @@ int main(int argc, char** argv)
     std::printf("%s steam listen port follows session role without netlisten override (host=%d client=%d)\n",
                 hOnClientBoot && cOnHostBoot ? "OK" : "FAIL", hc.listen, sc.listen);
     if (!hOnClientBoot || !cOnHostBoot) rc = 1;
+    // Direct 1 -> 2 -> 0 transition sends BYE on 1 -> 2 and resets exactly once per transition (no double reset).
+    stub::role = "host";
+    int r0 = x0::g_resets;
+    bool s1 = s2r::x0_session(1, "", 0, why) && s2r::x0_active() && s2r::x0_session_mode() == 1 && x0::g_resets == r0 + 1;
+    size_t l0 = stub::logs.size();
+    bool s12 = s2r::x0_session(2, "127.0.0.1", hc.listen, why) && s2r::x0_active() && s2r::x0_session_mode() == 2 && stub::role == "client" && x0::g_resets == r0 + 2;
+    bool bye12 = false;
+    for (size_t k = l0; k < stub::logs.size(); ++k)
+        if (stub::logs[k].find("co-op host ended: BYE") != std::string::npos) bye12 = true;
+    size_t l1 = stub::logs.size();
+    bool s20 = s2r::x0_session(0, "", 0, why) && !s2r::x0_active() && s2r::x0_dormant() && x0::g_resets == r0 + 3;
+    bool bye20 = false;
+    for (size_t k = l1; k < stub::logs.size(); ++k)
+        if (stub::logs[k].find("co-op join ended: BYE") != std::string::npos) bye20 = true;
+    std::printf("%s direct 1->2->0 sends BYE on 1->2 and keeps g_resets exact (s1=%d s12=%d bye12=%d s20=%d bye20=%d resets=%d)\n",
+                s1 && s12 && bye12 && s20 && bye20 ? "OK" : "FAIL", (int)s1, (int)s12, (int)bye12, (int)s20, (int)bye20, x0::g_resets - r0);
+    if (!s1 || !s12 || !bye12 || !s20 || !bye20) rc = 1;
+    // x0_stop_relay_keep_steam stops host relay without calling steam_session.
+    int r1 = x0::g_resets;
+    bool hk = s2r::x0_session(1, "", 0, why) && s2r::x0_active() && x0::g_resets == r1 + 1;
+    x0::g_steam_listen = 99999;
+    s2r::x0_stop_relay_keep_steam();
+    bool ks = hk && !s2r::x0_active() && s2r::x0_dormant() && s2r::x0_session_mode() == 0 && x0::g_steam_listen == 99999 && x0::g_resets == r1 + 2;
+    std::printf("%s x0_stop_relay_keep_steam stops relay without calling steam_session\n", ks ? "OK" : "FAIL");
+    if (!ks) rc = 1;
     stub::role = "host";
     pump();
     std::printf("GLUE %s\n", rc ? "FAIL" : "OK");

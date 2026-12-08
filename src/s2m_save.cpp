@@ -2142,6 +2142,28 @@ namespace s2m_save
         pairSerial = 0;
         uiDeferSerial = 0;
     }
+    void roleChanged()
+    {
+        if (E)
+        {
+            if (Q.csWait && Q.csWait->emHeld)
+            {
+                Q.csWait->emHeld = false;
+                E->emSaveEnd("role changed");
+            }
+            E->leashDrop("join_park", "role changed");
+            if (N.wsp && N.wsp->run) E->wspCancel();
+        }
+        const uint64_t nextWpGen = N.wpGen + 1;
+        Q = QState{};
+        N = N7{};
+        N.wpGen = nextWpGen;
+        V = Sv{};
+        J = Join{};
+        KT = Kit{};
+        pairSerial = 0;
+        uiDeferSerial = 0;
+    }
     void setLootSids(std::vector<std::string> sids) { LOOT = std::move(sids); }
     const std::vector<std::string>& lootSids() { return LOOT; }
 

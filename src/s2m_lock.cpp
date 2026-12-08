@@ -1304,6 +1304,38 @@ namespace s2m_lock
                 }
             }
         }
+
+        void role_changed()
+        {
+            if (!off.empty()) ld_blk_free("role changed");
+            if (has_av)
+            {
+                Ref vw = W.dialog_view();
+                if (has(vw)) ld_hide(vw, false, "role changed");
+                has_av = false;
+            }
+            if (vt.has_av)
+            {
+                Ref vw = W.vend_view();
+                if (has(vw)) vend_show(vw, "role changed");
+            }
+            vt = VendTrade{};
+            mine.reset();
+            pk.reset();
+            has_tie = false;
+            tie_seq = 0;
+            lo.reset();
+            lo_first.clear();
+            log_at.clear();
+            dlg.reset();
+            kc.clear();
+            ch_log_at.clear();
+            offk.clear();
+            led_has_addr = false;
+            led_addr = 0;
+            led_passes.clear();
+            g_mq = MqSeen{};
+        }
     };
 
     namespace detail
@@ -1347,6 +1379,7 @@ namespace s2m_lock
         bool Engine::use_deny(const x0::Ref& obj, std::string_view key) { return p_->use_deny(obj, key); }
         std::string Engine::story_guid(const x0::Ref& npc) { return p_->ch_prot(npc); }
         void Engine::set_beds_probe(std::function<bool()> fn) { g_beds_probe = std::move(fn); }
+        void Engine::role_changed() { p_->role_changed(); }
         void bind(Engine* e) { g_eng = e; }
     }
 
@@ -1876,6 +1909,12 @@ X0_MODULE(lock)
     static s2m_lock::detail::Engine engine(s2m_lock::g_world);
     s2m_lock::g_engine = &engine;
     s2m_lock::detail::bind(&engine);
+    x0::on_role(Mod::lock, [](const std::string&, const std::string&) {
+        s2m_lock::g_engine->role_changed();
+        s2m_lock::g_world.vw_ = {};
+        s2m_lock::g_world.vw_at_ = -99;
+        s2m_lock::g_vtd.active = false;
+    });
     x0::every(Mod::lock, "vendTrade", Rate::t100, [] { s2m_lock::g_engine->vend_trade_tick(); });
     x0::every(Mod::lock, "vendTapDiag", Rate::t100, [] { s2m_lock::vend_tap_diag_tick(); });
     x0::every(Mod::lock, "ldTick", Rate::t100, [] { s2m_lock::g_engine->ld_tick(); });

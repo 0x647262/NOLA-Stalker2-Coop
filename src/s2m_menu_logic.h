@@ -68,9 +68,13 @@ namespace nola
         return p;
     }
 
-    inline std::vector<int> shown(bool both, bool host, bool client)
+    inline std::vector<int> shown(bool both, bool host, bool client, bool hostDefault = false)
     {
-        if (both) return {1, 2};
+        if (both)
+        {
+            if (hostDefault) return {2};
+            return {1, 2};
+        }
         if (host) return {1};
         if (client) return {2};
         return {};

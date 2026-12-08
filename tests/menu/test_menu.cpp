@@ -68,6 +68,12 @@ static void test_both()
     check(nola::shown(false, true, false) == std::vector<int>{1}, "both: menurole=0 host boot: Host only (old)");
     check(nola::shown(false, false, true) == std::vector<int>{2}, "both: menurole=0 client boot: Join only (old)");
     check(nola::shown(false, false, false).empty(), "both: menurole=0 no role: no entry (old)");
+    check(nola::shown(true, false, true, true) == std::vector<int>{2}, "both: hostDefault=1 menurole=1 client boot: Join only");
+    check(nola::shown(true, true, false, true) == std::vector<int>{2}, "both: hostDefault=1 menurole=1 host boot: Join only");
+    check(nola::shown(true, false, false, true) == std::vector<int>{2}, "both: hostDefault=1 menurole=1 no role: Join only");
+    check(nola::shown(false, true, false, true) == std::vector<int>{1}, "both: hostDefault=1 menurole=0 host boot: Host only preserved");
+    check(nola::shown(false, false, true, true) == std::vector<int>{2}, "both: hostDefault=1 menurole=0 client boot: Join only preserved");
+    check(nola::shown(false, false, false, true).empty(), "both: hostDefault=1 menurole=0 no role: no entry preserved");
     std::vector<nola::Entry> mm = {{"LoadLastSaveAction", "sid_cont"}, {"GotoViewAction", "sid_new"}, {"QuitAction", "sid_exit"}};
     nola::Plan p = nola::plan(mm, nola::shown(true, false, false)[0]);
     check(p.at == 1 && p.tmpl == 1, "both: block starts right after Continue, New Game style");
@@ -155,6 +161,9 @@ static void test_texts()
     check(E(T::popup_full) == "{name}'s channel is full ({n}/{max} stalkers). No room for one more." && E(T::popup_fail) == "The Zone jammed the signal. Co-op could not start.", "popup texts");
     check(nola::fmt("{name} {n}", "{max}", 3, 0) == "{max} 3", "fmt: a host name with a key inside is not expanded again");
     check(P(T::popup_fail) == "A Zona embaralhou o sinal. O co-op n\xc3\xa3o p\xc3\xb4" "de come\xc3\xa7" "ar.", "texts: pt-BR accents not eaten by hex escapes");
+    check(!E(T::say_host_ready).empty() && !P(T::say_host_ready).empty() && !nola_text::tx(T::say_host_ready, nola_text::Lang::es).empty(), "texts: say_host_ready present in EN/PT/ES");
+    check(!E(T::popup_join_off_host).empty() && !P(T::popup_join_off_host).empty() && !nola_text::tx(T::popup_join_off_host, nola_text::Lang::es).empty(), "texts: popup_join_off_host present in EN/PT/ES");
+    check(!E(T::steam_invite_need_world).empty() && !P(T::steam_invite_need_world).empty() && !nola_text::tx(T::steam_invite_need_world, nola_text::Lang::es).empty(), "texts: steam_invite_need_world present in EN/PT/ES");
 }
 
 static void test_wire()

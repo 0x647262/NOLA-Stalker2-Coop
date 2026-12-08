@@ -36,9 +36,11 @@ file	s2u_qdrop.tsv	a	s2m_quest.cpp data			quest drop table
 file	s2c_skip.txt	a	s2m_quest.cpp data			client quest skip list
 file	flags.txt	b	s2x_flags.cpp flags_poll			user config overrides in %LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt
 file	taken.txt	b	s2m_items.cpp			shared taken list
-file	taken_mine.txt	b	s2m_items.cpp			own taken list
+file	taken_mine.txt	b	s2m_items.cpp			own taken list (host)
+file	client_taken_mine.txt	b	s2m_items.cpp			own taken list (client)
 file	art_taken.txt	b	s2m_items.cpp			artifacts taken
-file	qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items
+file	qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items (host)
+file	client_qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items (client)
 file	ss_box.txt	b	s2m_items.cpp			shared stash box
 file	stash_ledger.txt	b	s2m_items.cpp			host stash ledger
 file	client_applied.txt	b	s2m_save.cpp, s2m_lshold.cpp, s2n_join.cpp			client applied snapshot
@@ -48,6 +50,7 @@ file	n7sv_backup.txt	b	s2m_save.cpp			save pair backup
 file	n7ap_*.txt	b	s2m_save.cpp			applied save per campaign
 file	quest_log.txt	b	s2m_quest.cpp, s2n_join.cpp			quest log
 file	quest_log.id	b	s2m_quest.cpp, s2n_join.cpp			quest log campaign id
+file	quest_log.slot	b	s2m_quest.cpp			quest log active campaign slot
 file	s2_blk_ledger.txt	b	s2m_lock.cpp			blocked object ledger
 file	farlook.txt	b	s2m_bodies.cpp			far body look captured from the live puppet
 file	nola_lasthost.txt	b	s2m_menu.cpp			last host for the join menu

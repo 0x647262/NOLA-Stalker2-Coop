@@ -11,7 +11,7 @@ namespace s2r
 {
     struct SteamNote
     {
-        enum class Kind : uint8_t { hosting = 0, closed, member_in, member_out, joined, join_fail, none, host_left, unavailable };
+        enum class Kind : uint8_t { hosting = 0, closed, member_in, member_out, joined, join_fail, none, host_left, unavailable, join_deferred };
         Kind kind = Kind::none;
         uint64_t lobby = 0, id = 0;
         std::string name;
@@ -22,6 +22,8 @@ namespace s2r
 
     void steam_menu(SteamNoteFn fn);
     bool steam_find();
+    void steam_join(uint64_t lobby);
+    void steam_set_live_peer(bool v);
     void steam_session(int mode, const std::string& peer, int port, int listen_port = 0);
     bool steam_host_peer(std::string& host, int& port);
     void steam_stop();
@@ -201,7 +203,7 @@ namespace s2r::steam
 
     struct Event
     {
-        enum class Kind : uint8_t { ready = 0, hosting, closed, member_in, member_out, joined, join_fail, found, host_left };
+        enum class Kind : uint8_t { ready = 0, hosting, closed, member_in, member_out, joined, join_fail, found, host_left, join_deferred };
         Kind kind = Kind::ready;
         uint64_t lobby = 0, id = 0;
         std::string name;
@@ -242,6 +244,7 @@ namespace s2r::steam
         int port() const;
         int net_port() const;
         void set_relay_port(int p);
+        void set_live_peer(bool v);
         void host_open(const HostOpts& o);
         void host_close();
         void host_limit(int members, bool multi);

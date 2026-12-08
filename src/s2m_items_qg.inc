@@ -5,7 +5,7 @@
             Q.loaded = true;
             Q.mine.clear();
             std::string text;
-            if (E().readText("qshare_mine.txt", text))
+            if (E().readText(qgMineFile(), text))
             {
                 for (auto& l : lines(text))
                 {
@@ -19,7 +19,7 @@
                 Q.fresh = true;
                 Q.freshAt = -1e9;
                 Q.freshCid = false;
-                E().writeText("qshare_mine.txt", "");
+                E().writeText(qgMineFile(), "");
             }
             LOG(sf("NOLA qshare: %d marcas lidas de qshare_mine.txt%s", (int)Q.mine.size(), Q.fresh ? " (arquivo novo: as chaves que ja estao no livro agora contam como antigas)" : ""));
         }
@@ -28,7 +28,7 @@
             Qg& Q = S().qg;
             std::string m = tag + "|" + k;
             if (!Q.mine.insert(m).second) return;
-            E().appendText("qshare_mine.txt", m + "\n");
+            E().appendText(qgMineFile(), m + "\n");
         }
         void qgReset(const char* why)
         {

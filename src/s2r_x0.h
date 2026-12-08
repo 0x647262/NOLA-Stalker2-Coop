@@ -25,6 +25,7 @@ namespace s2r
     bool x0_roster(Roster& r);
     int x0_x1_budget(int view);
     bool x0_session(int mode, const std::string& peer, int port, std::string& why);
+    void x0_stop_relay_keep_steam();
     int x0_session_mode();
     std::string x0_session_peer();
     bool x0_dormant();

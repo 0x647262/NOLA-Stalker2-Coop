@@ -846,6 +846,7 @@ namespace
 X0_MODULE(save)
 {
     s2m_save::bind(&s2m_save::g_xenv);
+    x0::on_role(x0::Mod::save, [](const std::string&, const std::string&) { s2m_save::roleChanged(); });
     s2m::damage::links().die_follow = [] { if (s2m_save::depsOk()) s2m_save::n7DieFollow(); };
     x0::on_tag(x0::Mod::save, "GO", [](std::string_view v, const x0::Snap&) { if (s2m_save::depsOk()) s2m_save::n7Go(std::string(v)); });
     x0::every(x0::Mod::save, "saveJoin", x0::Rate::t100, [] {

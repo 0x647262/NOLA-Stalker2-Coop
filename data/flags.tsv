@@ -259,6 +259,8 @@ hidnpcd	i	0			internal	0
 hidnpchp	i	4999			internal	0
 hidnpcvia	i	1			internal	0
 hostcfg	i	1			internal	0
+hostcoopsave	i	0			internal	0
+hostdefault	i	1			internal	0
 hostinvsave	i	1			internal	0
 hotreload	i	0			dev	0
 hz	i	10			internal	0
@@ -958,7 +960,7 @@ sstash	i	0			internal	1
 stallms	i	250			internal	0
 steamdev	i	0			internal	0
 steamexitstop	i	1			internal	0
-steaminvite	i	1			internal	0
+steaminvite	i	0			internal	0
 steamjoin	i	1			internal	0
 steamtag	s	nola-dev			internal	0
 sxhsave	i	1			internal	0

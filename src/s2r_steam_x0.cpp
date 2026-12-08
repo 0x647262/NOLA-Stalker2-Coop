@@ -5,6 +5,7 @@
 
 #include "s2r_steam.h"
 
+#include "s2m_text.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include "s2x.h"
@@ -25,6 +26,7 @@ namespace s2r
         bool g_invited = false;
         bool g_badnet = false;
         bool g_cppNetOff = false;
+        bool g_livePeer = false;
         steam::Net g_wanted = steam::Net::auto_net;
         steam::Net g_resolved = steam::Net::ip;
         std::string g_routeWhy;
@@ -117,7 +119,7 @@ namespace s2r
             {
                 n.kind = SteamNote::Kind::hosting;
                 note(n);
-                if (x0::fi("steaminvite", 1) == 1 && !g_invited)
+                if (x0::fi("steaminvite", 0) == 1 && !g_invited)
                 {
                     g_invited = true;
                     if (steam::Link* l = link_ready()) l->invite();
@@ -169,6 +171,7 @@ namespace s2r
                 }
                 return;
             case K::host_left: n.kind = SteamNote::Kind::host_left; note(n); return;
+            case K::join_deferred: n.kind = SteamNote::Kind::join_deferred; note(n); return;
             }
         }
 
@@ -254,6 +257,7 @@ namespace s2r
                 x0::log("S2NET steam: not available this session: LAN co-op only");
                 return;
             }
+            g_link->set_live_peer(g_livePeer);
             if (host) g_link->host_open(ho);
             x0::log("S2NET steam: Steam co-op service on (lobbies, invites, Join Game; LAN co-op stays on too)");
         }
@@ -272,6 +276,20 @@ namespace s2r
         o.tag = x0::fs("steamtag", "nola-dev");
         l->find(o);
         return true;
+    }
+
+    void steam_join(uint64_t lobby)
+    {
+        if (!lobby) return;
+        steam::Link* l = link_ready();
+        if (l) l->join(lobby);
+    }
+
+    void steam_set_live_peer(bool v)
+    {
+        std::lock_guard<std::mutex> g(g_smu);
+        g_livePeer = v;
+        if (g_link) g_link->set_live_peer(v);
     }
 
     void steam_session(int mode, const std::string& peer, int port, int listen_port)
@@ -327,21 +345,32 @@ namespace s2r
 
     void steam_invite()
     {
-        std::lock_guard<std::mutex> g(g_smu);
-        if (!g_link || !g_link->running())
+        steam::Link* l = nullptr;
         {
-            if (g_cppNetOff)
-                x0::log("S2NET steam: invite: Steam co-op is off (cpp_net=0)");
-            else if (g_resolved == steam::Net::eos)
-                x0::log("S2NET steam: invite: EOS transport is not yet implemented (LAN/IP co-op only)");
-            else if (g_resolved == steam::Net::ip)
-                x0::logf("S2NET steam: invite: Steam co-op is off (%s; LAN/IP co-op only)",
-                         g_wanted == steam::Net::auto_net ? "auto->ip: no Steam SDK" : "net=ip");
-            else
-                x0::log("S2NET steam: invite: Steam co-op is not available this session (LAN/IP co-op only)");
+            std::lock_guard<std::mutex> g(g_smu);
+            if (!g_link || !g_link->running())
+            {
+                if (g_cppNetOff)
+                    x0::log("S2NET steam: invite: Steam co-op is off (cpp_net=0)");
+                else if (g_resolved == steam::Net::eos)
+                    x0::log("S2NET steam: invite: EOS transport is not yet implemented (LAN/IP co-op only)");
+                else if (g_resolved == steam::Net::ip)
+                    x0::logf("S2NET steam: invite: Steam co-op is off (%s; LAN/IP co-op only)",
+                             g_wanted == steam::Net::auto_net ? "auto->ip: no Steam SDK" : "net=ip");
+                else
+                    x0::log("S2NET steam: invite: Steam co-op is not available this session (LAN/IP co-op only)");
+                return;
+            }
+            l = g_link;
+        }
+        if (!l->hosting() && x0_session_mode() == 0 && x0::fi("hostdefault", 1) == 1)
+        {
+            std::string msg = nola_text::tx(nola_text::T::steam_invite_need_world);
+            x0::log("S2NET steam: invite: " + msg);
+            x0::ui_msg("nola", msg, 6);
             return;
         }
-        g_link->invite();
+        l->invite();
     }
 
     std::string steam_status()
@@ -401,7 +430,7 @@ namespace s2r
                 bool run = false;
                 {
                     std::lock_guard<std::mutex> g(g_smu);
-                    run = g_link && g_link->running();
+                    run = g_link && g_link->running() && !g_failed;
                 }
                 if (!run) restart();
             });

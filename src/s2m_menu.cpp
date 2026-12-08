@@ -158,6 +158,8 @@ namespace
     bool g_busy = false;
     nola::Toggle g_toggle;
     bool g_relay = false;
+    bool g_forcedOff = false;
+    bool g_hostFailWorld = false;
     uint64_t g_full0 = 0;
     int g_fullN = 0;
     int g_fullMax = 0;
@@ -273,8 +275,29 @@ namespace
     }
 
     void on_click(int which);
+    void relabel(int which);
     bool pawn();
     void settle(const char* why, std::function<void()> then, int tries = 40);
+
+    bool host_default_on()
+    {
+        return F_menu.on() && x0::fi("hostdefault", 1) == 1 && (x0::fi("menurole", 1) == 1 || x0::is_host());
+    }
+
+    x0::SaveStore default_host_store()
+    {
+        return x0::fi("hostcoopsave", 0) == 1 ? x0::SaveStore::coop : x0::SaveStore::normal;
+    }
+
+    x0::SaveStore host_store()
+    {
+        return host_default_on() ? default_host_store() : x0::SaveStore::coop;
+    }
+
+    nola::Mode default_mode()
+    {
+        return (!g_forcedOff && host_default_on()) ? nola::Mode::host : nola::Mode::none;
+    }
 
     const char* store_name(x0::SaveStore st) { return st == x0::SaveStore::coop ? "coop" : "normal"; }
 
@@ -372,6 +395,8 @@ namespace
     bool g_noPawnSeen = false;
     s2r::SteamNote g_sjoin;
     bool g_sjoinOn = false;
+    s2r::SteamNote g_sdefer{};
+    bool g_sdeferOn = false;
     bool g_sfind = false;
     int g_sfindGen = 0;
     double g_sfindAt = 0;
@@ -382,29 +407,57 @@ namespace
         x0::ui_session_end();
     }
 
-    void end_session(const char* why, bool settleIt = true)
+    void park_at_menu(const char* why, bool keepPendingSteamJoin, bool settleIt = true)
     {
         ui_end();
         ++g_clicks;
+        if (g_sfind) g_busy = false;
         g_sfind = false;
-        g_sjoinOn = false;
-        bool had = g_mode != nola::Mode::none;
-        g_mode = nola::Mode::none;
         g_world = false;
+        const bool wasRelay = g_relay;
         g_relay = false;
+        g_hostFailWorld = false;
         g_joinAt = -1;
         g_peerSeen = false;
-        x0::save_store_want(x0::SaveStore::normal);
-        if (settleIt && !pawn()) settle(why, nullptr);
-        if (!had && s2r::x0_session_mode() == 0) return;
-        nola::diag::note("C5|end", why, x0::now(), [&] {
-            return "NOLA C5 end_session '" + std::string(why) + "' at click generation #" + std::to_string(g_clicks.load()) + "; a pending scan/join must not resurrect the session";
-        });
-        x0::logf("NOLA menu: co-op off (%s): back to a normal solo game", why);
-        x0::post([] {
+        if (!keepPendingSteamJoin)
+        {
+            g_sjoinOn = false;
+            g_sdeferOn = false;
+        }
+        s2r::steam_set_live_peer(false);
+        const int sm = s2r::x0_session_mode();
+        const bool hadActive = sm != 0;
+        if (keepPendingSteamJoin && g_sjoinOn)
+        {
+            if (hadActive || wasRelay)
+            {
+                nola::diag::note("C5|end", why, x0::now(), [&] {
+                    return "NOLA C5 park_at_menu '" + std::string(why) + "' (keeping pending Steam join) at click generation #" + std::to_string(g_clicks.load());
+                });
+                x0::logf("NOLA menu: co-op relay stopped (%s): keeping joined Steam lobby", why);
+                s2r::x0_stop_relay_keep_steam();
+            }
+        }
+        else if (hadActive)
+        {
+            nola::diag::note("C5|end", why, x0::now(), [&] {
+                return "NOLA C5 park_at_menu '" + std::string(why) + "' at click generation #" + std::to_string(g_clicks.load()) + "; a pending scan/join must not resurrect the session";
+            });
+            x0::logf("NOLA menu: co-op session stopped (%s)", why);
             std::string w;
             s2r::x0_session(0, "", 0, w);
-        });
+        }
+        g_mode = default_mode();
+        x0::save_store_want(g_mode == nola::Mode::host ? default_host_store() : x0::SaveStore::normal);
+        relabel(2);
+        if (!host_default_on()) relabel(1);
+        if (settleIt && !pawn() && x0::save_store_switching()) settle(why, nullptr);
+    }
+
+    void force_off(const char* why)
+    {
+        g_forcedOff = true;
+        park_at_menu(why, false, true);
     }
 
     struct Prep
@@ -434,8 +487,18 @@ namespace
         int64_t model = weak_get(pair);
         if (!model) return false;
         ++g_builds;
-        if (g_world && g_mode != nola::Mode::none) end_session("main menu");
+        if (g_world)
+        {
+            park_at_menu("main menu", true, false);
+            if (g_sdeferOn)
+            {
+                uint64_t lb = g_sdefer.lobby;
+                g_sdeferOn = false;
+                s2r::steam_join(lb);
+            }
+        }
         if (g_mode == nola::Mode::none) x0::save_store_want(x0::SaveStore::normal);
+        else if (g_mode == nola::Mode::host) x0::save_store_want(host_store());
         g_builtStore = x0::save_store();
         g_builtSwitching = x0::save_store_switching();
         if (g_builtSwitching)
@@ -470,7 +533,7 @@ namespace
                 rd_seh(a.d + size_t(i) * kBtnSize + kBtnAct, &c, 8);
                 g_cont = x0::Ref::addr(c);
             }
-        std::vector<int> ws = nola::shown(x0::fi("menurole", 1) == 1, x0::is_host(), x0::is_client());
+        std::vector<int> ws = nola::shown(x0::fi("menurole", 1) == 1, x0::is_host(), x0::is_client(), host_default_on());
         nola::Plan pl = nola::plan(es, ws.empty() ? 0 : ws[0]);
         if (pl.at < 0) return false;
         size_t k = ws.size();
@@ -1147,6 +1210,39 @@ namespace
         popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
     }
 
+    bool begin_join(const std::string& ip, int port, const std::string& name, int n, int max, uint64_t lobby, const char* via, bool fromSteam)
+    {
+        std::string why;
+        if (!s2r::x0_session(2, ip, port, why))
+        {
+            g_mode = default_mode();
+            relabel(2);
+            if (!host_default_on()) relabel(1);
+            popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (" + why + ")");
+            return false;
+        }
+        g_forcedOff = false;
+        g_mode = nola::Mode::join;
+        g_relay = true;
+        g_hostFailWorld = false;
+        g_joinAt = x0::now();
+        g_peerSeen = false;
+        s2r::Stats st;
+        g_full0 = s2r::x0_stats(st) ? st.full_rx : 0;
+        g_fullN = n;
+        g_fullMax = max;
+        if (!fromSteam) x0::write_text(last_file(), ip + ":" + std::to_string(port) + "\n");
+        relabel(2);
+        if (!host_default_on()) relabel(1);
+        if (fromSteam)
+            x0::logf("NOLA menu: joining %s via Steam lobby %llu (%d/%d players, %s)", name.c_str(), (unsigned long long)lobby, n, max, via);
+        else
+            x0::logf("NOLA menu: joining %s at %s:%d (%d/%d players, %s)", name.c_str(), ip.c_str(), port, n, max, via);
+        x0::save_store_want(x0::SaveStore::coop);
+        join_continue(name, n, max, 40);
+        return true;
+    }
+
     void join_result(const Scan& s, int gen)
     {
         g_busy = false;
@@ -1163,29 +1259,21 @@ namespace
                    (s.err.empty() ? "" : ", error " + s.err);
         });
         nola::Pick pk = nola::choose(s.hosts, s.pref);
-        if (pk.why == nola::Why::none) { popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_no_host)); return; }
+        if (pk.why == nola::Why::none)
+        {
+            g_mode = default_mode();
+            popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_no_host));
+            return;
+        }
         if (pk.why == nola::Why::full)
         {
+            g_mode = default_mode();
             const auto& h = s.hosts[0];
             popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_full), h.name, h.n, h.max));
             return;
         }
         const auto& h = s.hosts[(size_t)pk.i];
-        std::string why;
-        if (!s2r::x0_session(2, h.ip, h.port, why)) { popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (" + why + ")"); return; }
-        g_mode = nola::Mode::join;
-        g_relay = true;
-        g_joinAt = x0::now();
-        g_peerSeen = false;
-        s2r::Stats st;
-        g_full0 = s2r::x0_stats(st) ? st.full_rx : 0;
-        g_fullN = h.n;
-        g_fullMax = h.max;
-        x0::write_text(last_file(), h.addr() + "\n");
-        relabel(2);
-        x0::logf("NOLA menu: joining %s at %s (%d/%d players)", h.name.c_str(), h.addr().c_str(), h.n, h.max);
-        x0::save_store_want(x0::SaveStore::coop);
-        join_continue(h.name, h.n, h.max, 40);
+        begin_join(h.ip, h.port, h.name, h.n, h.max, 0, "LAN", false);
     }
 
     void start_join(const std::string& forced)
@@ -1212,20 +1300,7 @@ namespace
     void steam_connect(const s2r::SteamNote& n)
     {
         g_sjoinOn = false;
-        std::string why;
-        if (!s2r::x0_session(2, "127.0.0.1", n.port, why)) { popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (" + why + ")"); return; }
-        g_mode = nola::Mode::join;
-        g_relay = true;
-        g_joinAt = x0::now();
-        g_peerSeen = false;
-        s2r::Stats st;
-        g_full0 = s2r::x0_stats(st) ? st.full_rx : 0;
-        g_fullN = n.n;
-        g_fullMax = n.max;
-        relabel(2);
-        x0::logf("NOLA menu: joining %s via Steam lobby %llu (%d/%d players)", n.name.c_str(), (unsigned long long)n.lobby, n.n, n.max);
-        x0::save_store_want(x0::SaveStore::coop);
-        join_continue(n.name, n.n, n.max, 40);
+        begin_join("127.0.0.1", n.port, n.name, n.n, n.max, n.lobby, n.why.empty() ? "Steam" : n.why.c_str(), true);
     }
 
     void steam_note(const s2r::SteamNote& n)
@@ -1233,6 +1308,7 @@ namespace
         using K = s2r::SteamNote::Kind;
         std::string m = nola_steam::text(n, nola_text::cur(), x0::fi("steamdev", 0) == 1);
         x0::logf("NOLA NOLA steam: note %d %s lobby %llu%s%s", (int)n.kind, n.name.c_str(), (unsigned long long)n.lobby, m.empty() ? "" : ": ", m.c_str());
+        if (n.kind == K::host_left && g_sjoinOn && n.lobby == g_sjoin.lobby) g_sjoinOn = false;
         if (n.kind == K::none || n.kind == K::unavailable)
         {
             bool f = g_sfind;
@@ -1249,7 +1325,16 @@ namespace
         {
             if (g_sfind) g_busy = false;
             g_sfind = false;
+            if (g_mode != nola::Mode::join) g_mode = default_mode();
             popup(tx(nola_text::T::popup_title_join), m);
+            return;
+        }
+        if (n.kind == K::join_deferred)
+        {
+            g_sdefer = n;
+            g_sdeferOn = true;
+            say(nola_steam::fill(tx(nola_text::T::steam_quit_to_join), n), 10);
+            x0::logf("NOLA menu: Steam join to %s (lobby %llu) deferred while hosting active peer(s); will join on exit to main menu", n.name.c_str(), (unsigned long long)n.lobby);
             return;
         }
         if (n.kind == K::joined)
@@ -1268,6 +1353,7 @@ namespace
             steam_connect(n);
             return;
         }
+        if (n.kind == K::hosting && host_default_on() && x0::fi("steamdev", 0) != 1) return;
         if (!m.empty()) say(m, 8);
     }
 
@@ -1309,30 +1395,30 @@ namespace
             x0::logf("NOLA menu: menu entry %s click ignored: the co-op switch is still running", which == 1 ? "host" : "join");
             return;
         }
-        if (nola::click(g_mode, which).end_first)
-        {
-            end_session(which == 1 ? "Host co-op picked while joining" : "Join co-op picked while hosting", which == 2);
-            relabel(which == 1 ? 2 : 1);
-        }
+        nola::Step st = nola::click(g_mode, which);
         if (which == 1)
         {
-            if (g_mode == nola::Mode::host)
+            if (st.disarm)
             {
                 g_toggle.begin();
-                end_session("host entry clicked again", false);
+                if (host_default_on()) g_forcedOff = true;
+                park_at_menu("host entry clicked again", false, false);
                 relabel(1);
                 settle("host entry clicked again", [] { popup(tx(nola_text::T::popup_title_host), tx(nola_text::T::popup_host_off)); });
                 return;
             }
+            if (st.end_first) park_at_menu("Host co-op picked while joining", false, false);
+            g_forcedOff = false;
             g_toggle.begin();
             g_mode = nola::Mode::host;
             g_world = false;
             g_relay = false;
+            g_hostFailWorld = false;
             if (x0::fi("menurole", 1) == 1)
                 x0::post([] {
                     if (g_mode == nola::Mode::host) x0::set_session_role("host", "Host co-op picked in the main menu");
                 });
-            x0::save_store_want(x0::SaveStore::coop);
+            x0::save_store_want(host_store());
             relabel(1);
             settle("host entry", [] {
                 if (g_mode == nola::Mode::host)
@@ -1340,13 +1426,28 @@ namespace
             });
             return;
         }
-        if (g_mode == nola::Mode::join)
+        if (st.disarm)
         {
             g_toggle.begin();
-            end_session("join entry clicked again", false);
+            park_at_menu("join entry clicked again", false, false);
             relabel(2);
-            settle("join entry clicked again", [] { popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_join_off)); });
+            settle("join entry clicked again", [] {
+                popup(tx(nola_text::T::popup_title_join), tx(host_default_on() ? nola_text::T::popup_join_off_host : nola_text::T::popup_join_off));
+            });
             return;
+        }
+        if (st.end_first)
+        {
+            if (!host_default_on()) park_at_menu("Join co-op picked while hosting", false, true);
+            else if (s2r::x0_session_mode() != 0 || g_relay)
+            {
+                std::string w;
+                s2r::x0_session(0, "", 0, w);
+                g_relay = false;
+                g_world = false;
+                g_hostFailWorld = false;
+                s2r::steam_set_live_peer(false);
+            }
         }
         if (!steam_join_click()) start_join("");
     }
@@ -1356,6 +1457,7 @@ namespace
     void tick()
     {
         if (!g_det && !g_tried) return;
+        s2r::steam_set_live_peer(x0::coop());
         if (g_title.valid() || g_titleOv.valid() || (g_sv.valid() && g_titleErrs < 5)) ensure_title();
         steam_tick();
         if (x0::ui_session_blocked())
@@ -1374,12 +1476,21 @@ namespace
             g_world = true;
             x0::logf("NOLA menu: world loaded in co-op %s mode", nola::mode_name(g_mode));
         }
-        if (g_mode == nola::Mode::host && g_world && !g_relay)
+        if (g_mode == nola::Mode::host && g_world && !g_relay && !g_hostFailWorld)
         {
             std::string why;
             g_relay = s2r::x0_session(1, "", 0, why);
-            say(g_relay ? tx(nola_text::T::say_host_open) : nola::fmt(tx(nola_text::T::say_fail), "", 0, 0, why), 8);
-            if (!g_relay) end_session("host relay not started");
+            if (g_relay)
+            {
+                say(tx(host_default_on() ? nola_text::T::say_host_ready : nola_text::T::say_host_open), host_default_on() ? 4 : 8);
+            }
+            else
+            {
+                g_hostFailWorld = true;
+                x0::logf("NOLA menu: host relay failed to start in this world: %s", why.c_str());
+                say(nola::fmt(tx(nola_text::T::say_fail), "", 0, 0, why), 8);
+                if (!host_default_on()) park_at_menu("host relay not started", false, true);
+            }
             return;
         }
         if (g_mode == nola::Mode::join && g_relay)
@@ -1389,7 +1500,7 @@ namespace
             {
                 say(nola::fmt(tx(nola_text::T::say_full), "host", g_fullN, g_fullMax), 10);
                 x0::log("NOLA menu: the host answered FULL: co-op join ended");
-                end_session("host full");
+                park_at_menu("host full", false, true);
                 return;
             }
             if (!g_peerSeen && x0::coop())
@@ -1413,8 +1524,13 @@ namespace
                  nola::mode_name(g_mode), x0::save_store() == x0::SaveStore::coop ? "coop" : "normal");
         x0::save_store_world_exit();
         ui_end();
-        if (g_mode != nola::Mode::none) end_session("world exit");
-        else x0::save_store_want(x0::SaveStore::normal);
+        park_at_menu("world exit", true, false);
+        if (g_sdeferOn)
+        {
+            uint64_t lb = g_sdefer.lobby;
+            g_sdeferOn = false;
+            s2r::steam_join(lb);
+        }
     }
 
     void flow_detour(int64_t gf, uint8_t req)
@@ -1555,7 +1671,27 @@ namespace
     {
         std::string v = a.size() > 1 ? a[1] : "status";
         for (char& ch : v) ch = (char)std::tolower((unsigned char)ch);
-        if (v == "host") { on_click(1); return status_line(); }
+        if (v == "host")
+        {
+            g_forcedOff = false;
+            if (!host_default_on())
+            {
+                on_click(1);
+                return status_line();
+            }
+            if (g_mode == nola::Mode::join)
+            {
+                park_at_menu("console host", false, false);
+            }
+            else
+            {
+                g_mode = nola::Mode::host;
+                g_hostFailWorld = false;
+                x0::save_store_want(default_host_store());
+                relabel(2);
+            }
+            return status_line();
+        }
         if (v == "join")
         {
             if (g_mode == nola::Mode::join) on_click(2);
@@ -1565,8 +1701,16 @@ namespace
                 if (!g_toggle.accept()) return "co-op switch still running";
                 if (g_mode == nola::Mode::host)
                 {
-                    end_session("nola join command while hosting");
-                    relabel(1);
+                    if (!host_default_on()) park_at_menu("nola join command while hosting", false, true);
+                    else if (s2r::x0_session_mode() != 0 || g_relay)
+                    {
+                        std::string w;
+                        s2r::x0_session(0, "", 0, w);
+                        g_relay = false;
+                        g_world = false;
+                        g_hostFailWorld = false;
+                        s2r::steam_set_live_peer(false);
+                    }
                 }
                 std::string f = a.size() > 2 ? a[2] : "";
                 if (f.empty()) { if (!steam_join_click()) start_join(""); }
@@ -1574,7 +1718,7 @@ namespace
             }
             return status_line();
         }
-        if (v == "off") { end_session("nola off command"); return status_line(); }
+        if (v == "off") { force_off("nola off command"); return status_line(); }
         if (v == "scan")
         {
             std::thread([f = a.size() > 2 ? a[2] : std::string()] {
@@ -1590,6 +1734,9 @@ namespace
 
     void menu_init()
     {
+        g_mode = default_mode();
+        if (g_mode == nola::Mode::host && default_host_store() == x0::SaveStore::coop)
+            x0::save_store_want(x0::SaveStore::coop);
         x0::every(x0::Mod::session, "nolamenu1000", x0::Rate::t1000, [] {
             install();
             tick();

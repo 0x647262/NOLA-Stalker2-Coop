@@ -91,6 +91,7 @@ namespace s2m_quest
         virtual int64_t unix_time() = 0;
         virtual int rnd(int lo, int hi) = 0;
         virtual std::optional<double> game_secs() = 0;
+        virtual std::string campaign_slot() { return {}; }
 
         virtual Id pawn() = 0;
         virtual Id pawn_pc() = 0;
@@ -167,6 +168,7 @@ namespace s2m_quest
     void bind(Env* env);
     Env* env();
     void reset();
+    void role_changed();
 
     void tick100();
     void tick100_rb();

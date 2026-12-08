@@ -408,4 +408,17 @@ namespace x0
         if (!call_newest(cm, save)) return -1;
         return save ? 1 : 0;
     }
+
+    int save_store_campaign_slot()
+    {
+        St& s = S();
+        if (!s.tried) install();
+        uint64_t cm = global(kCmGlobal);
+        if (!s.codeOk || !cm || s.pending || save_store_switching()) return -1;
+        int32_t n = 0, cur = -1;
+        if (!rd_seh(reinterpret_cast<void*>(cm + kCmCount), &n, 4)) return -1;
+        if (!rd_seh(reinterpret_cast<void*>(cm + kCmCur), &cur, 4)) return -1;
+        if (n <= 0 || cur < 0 || cur >= n) return -1;
+        return static_cast<int>(cur);
+    }
 }

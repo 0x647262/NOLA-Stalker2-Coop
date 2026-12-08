@@ -1483,6 +1483,56 @@ int roleSwitch()
         reset();
         bind(nullptr);
     }
+    // Host -> Client (tkReset) -> Host preserves host taken_mine.txt and qshare_mine.txt
+    {
+        std::filesystem::path iso = std::filesystem::temp_directory_path() / "nola_items_sidecar_iso";
+        std::error_code ec;
+        std::filesystem::remove_all(iso, ec);
+        std::filesystem::create_directories(iso);
+        std::string iroot = iso.string() + "\\";
+        auto iput = [&](const char* n, const std::string& t) { std::ofstream(iroot + n, std::ios::binary | std::ios::trunc) << t; };
+        iput("taken.txt", "item@100,200,300;BP_ItemContainer_C;Bandage\n");
+        iput("taken_mine.txt", "item@100,200,300;BP_ItemContainer_C;Bandage\n");
+        iput("qshare_mine.txt", "c|cAB12;EchoE01\n");
+        g_root = iroot;
+        Fake F;
+        F.isHost = true;
+        F.fl["taken"] = FlagV{true, 1, ""};
+        F.fl["takenown"] = FlagV{true, 1, ""};
+        F.fl["loot"] = FlagV{true, 1, ""};
+        F.fl["qshare"] = FlagV{true, 1, ""};
+        bind(&F);
+        reset();
+        F.t = 1.0;
+        tick100();
+        // Switch to Client and trigger tkReset via host campaign change in #X
+        F.isHost = false;
+        roleChanged();
+        F.parts["X"] = "=campA|item@10,20,30;BP_ItemContainer_C;Bread";
+        F.t = 2.0;
+        tick100();
+        F.parts["X"] = "=campB|item@40,50,60;BP_ItemContainer_C;Vodka";
+        F.t = 3.0;
+        tick100();
+        check(slurp(iroot + "taken_mine.txt").find("item@100,200,300;BP_ItemContainer_C;Bandage") != std::string::npos,
+              "sidecar: client tkReset preserves host taken_mine.txt");
+        check(slurp(iroot + "qshare_mine.txt").find("c|cAB12;EchoE01") != std::string::npos,
+              "sidecar: client tkReset preserves host qshare_mine.txt");
+        check(std::filesystem::exists(iso / "client_taken_mine.txt") && std::filesystem::exists(iso / "client_qshare_mine.txt"),
+              "sidecar: client tkReset writes client_taken_mine.txt and client_qshare_mine.txt");
+        // Switch back to Host and verify host sidecars remain intact
+        F.parts.clear();
+        F.isHost = true;
+        roleChanged();
+        F.t = 4.0;
+        tick100();
+        check(slurp(iroot + "taken_mine.txt").find("item@100,200,300;BP_ItemContainer_C;Bandage") != std::string::npos &&
+              slurp(iroot + "qshare_mine.txt").find("c|cAB12;EchoE01") != std::string::npos,
+              "sidecar: Host -> Client (tkReset) -> Host keeps host sidecars intact");
+        reset();
+        bind(nullptr);
+        std::filesystem::remove_all(iso, ec);
+    }
     std::printf("role: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }

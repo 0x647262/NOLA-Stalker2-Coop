@@ -36,6 +36,7 @@ namespace stub
     std::wstring dir;
     std::mutex lmu;
     std::vector<std::string> logs;
+    std::string last_ui;
     int resets = 0;
 }
 
@@ -131,6 +132,7 @@ void after(Mod, double, std::function<void()>) {}
     bool data(std::string_view, std::string&) { return false; }
     void coop_session_reset() { ++stub::resets; }
     void ui_session_begin() {}
+    void ui_msg(std::string_view, std::string_view text, double) { stub::last_ui = std::string(text); }
 }
 
 static void pump()
@@ -268,6 +270,12 @@ int main()
     });
     check("Steam service ready at the main menu, no lobby yet (role chosen in the menu)", wait_for([&] { return st_is("ready"); }, 5) && w.lobbies.empty(), s2r::steam_status());
 
+    stub::last_ui.clear();
+    stub::keys[VK_HOME]();
+    pump();
+    check("Home key at main menu (hostdefault=1, not hosting yet) -> friendly toast, no invite dialog",
+          !stub::last_ui.empty() && stub::last_ui.find("Load a save") != std::string::npos && w.invites.empty(), stub::last_ui);
+
     std::string why;
     bool hs = s2r::x0_session(1, "", 0, why);
     bool hup = wait_for([&] { return st_is("hosting") && notes.find(s2r::SteamNote::Kind::hosting); }, 5);
@@ -284,7 +292,9 @@ int main()
         check("Host co-op (x0_session 1) -> lobby for maxclients+1 = 2, public with nola_dev tag (steamdev=1), hosting note 1/2",
               hs && hup && L.max == 2 && L.type == 2 && L.data["nola_dev"] == "glue" && L.data["nola"] == "2" && hn.n == 1 && hn.max == 2 && hn.lobby == lobby, s2r::steam_status());
     }
-    check("steaminvite=1 -> invite dialog opened once on hosting", wait_for([&] { return w.invites.size() == 1; }, 2));
+    Sleep(100);
+    pump();
+    check("steaminvite=0 (default) -> invite dialog NOT auto-opened on hosting", w.invites.empty());
     check("relay host on netpeer while no Steam member (LAN co-op unchanged)", s2r::x0_active() && peer_is("127.0.0.9"), s2r::x0_status());
 
     {
@@ -305,7 +315,7 @@ int main()
           s2r::x0_status());
 
     stub::keys[VK_HOME]();
-    check("Home key opens the invite dialog", wait_for([&] { return w.invites.size() == 2; }, 2));
+    check("Home key opens the invite dialog", wait_for([&] { return w.invites.size() == 1; }, 2));
     std::string st = stub::cmds["steam"]({"steam", "status"});
     check("steam status command", st.rfind("steam hosting", 0) == 0, st);
 
@@ -327,6 +337,15 @@ int main()
     bool closed = wait_for([&] { return notes.find(s2r::SteamNote::Kind::closed) && st_is("ready"); }, 3);
     check("end co-op (x0_session 0) -> lobby closed, Steam back to ready, relay dormant", closed && !w.lobbies.count(lobby) && s2r::x0_dormant() && !s2r::x0_active(),
           s2r::steam_status());
+
+    stub::flags["steaminvite"] = "1";
+    notes.clear();
+    s2r::x0_session(1, "", 0, why);
+    bool hup2 = wait_for([&] { return st_is("hosting") && notes.find(s2r::SteamNote::Kind::hosting); }, 5);
+    check("steaminvite=1 -> invite dialog auto-opened once on hosting", hup2 && wait_for([&] { return w.invites.size() == 2; }, 2));
+    stub::flags.erase("steaminvite");
+    s2r::x0_session(0, "", 0, why);
+    wait_for([&] { return st_is("ready"); }, 3);
 
     stub::role = "client";
     stub::boot = "client";
@@ -358,6 +377,71 @@ int main()
     s2r::SteamNote fj;
     bool fjd = wait_for([&] { return notes.find(s2r::SteamNote::Kind::joined, &fj); }, 3);
     check("Join co-op with no invite -> steam_find searches the tagged lobbies and joins", fq && fjd && fj.lobby == hl && fj.why == "find", s2r::steam_status());
+    s2r::x0_session(0, "", 0, why);
+    wait_for([&] { return st_is("ready"); }, 3);
+
+    // Passive solo host (0 peers): callback 333 silently closes own host lobby and joins friend's lobby.
+    s2r::steam_set_live_peer(false);
+    notes.clear();
+    s2r::x0_session(1, "", 0, why);
+    bool ph = wait_for([&] { return st_is("hosting") && notes.find(s2r::SteamNote::Kind::hosting); }, 5);
+    notes.clear();
+    {
+        std::string d(16, '\0');
+        std::memcpy(d.data(), &hl, 8);
+        std::memcpy(d.data() + 8, &S_ID, 8);
+        A.post(333, d.data(), 16);
+    }
+    s2r::SteamNote pj;
+    bool pjd = wait_for([&] { return notes.find(s2r::SteamNote::Kind::joined, &pj); }, 3);
+    check("passive solo host + invite (333) -> silently closes own host lobby (no closed note) and joins friend's lobby",
+          ph && pjd && pj.lobby == hl && !notes.find(s2r::SteamNote::Kind::closed) && w.member_of(hl, A_ID), s2r::steam_status());
+    // Stop only host relay while keeping the newly joined Steam lobby!
+    s2r::x0_stop_relay_keep_steam();
+    Sleep(50);
+    pump();
+    check("x0_stop_relay_keep_steam stops host relay without leaving the joined Steam lobby",
+          !s2r::x0_active() && s2r::x0_dormant() && st_is("joined") && w.member_of(hl, A_ID), s2r::steam_status());
+    s2r::x0_session(0, "", 0, why);
+    wait_for([&] { return st_is("ready"); }, 3);
+
+    // Passive solo host + steam_find() -> silently closes own host lobby and finds/joins friend's lobby.
+    notes.clear();
+    s2r::x0_session(1, "", 0, why);
+    bool ph2 = wait_for([&] { return st_is("hosting") && notes.find(s2r::SteamNote::Kind::hosting); }, 5);
+    notes.clear();
+    bool pfq = s2r::steam_find();
+    s2r::SteamNote pfj;
+    bool pfjd = wait_for([&] { return notes.find(s2r::SteamNote::Kind::joined, &pfj); }, 3);
+    check("passive solo host + steam_find -> silently closes own host lobby and joins friend's lobby",
+          ph2 && pfq && pfjd && pfj.lobby == hl && !notes.find(s2r::SteamNote::Kind::closed), s2r::steam_status());
+    s2r::x0_session(0, "", 0, why);
+    wait_for([&] { return st_is("ready"); }, 3);
+
+    // Active host with live LAN peer + callback 333 -> keeps host lobby alive and emits join_deferred; then x0_session(0) + steam_join(hl) joins!
+    notes.clear();
+    s2r::x0_session(1, "", 0, why);
+    bool ph3 = wait_for([&] { return st_is("hosting") && notes.find(s2r::SteamNote::Kind::hosting); }, 5);
+    s2r::steam_set_live_peer(true);
+    notes.clear();
+    {
+        std::string d(16, '\0');
+        std::memcpy(d.data(), &hl, 8);
+        std::memcpy(d.data() + 8, &S_ID, 8);
+        A.post(333, d.data(), 16);
+    }
+    s2r::SteamNote def;
+    bool gotDef = wait_for([&] { return notes.find(s2r::SteamNote::Kind::join_deferred, &def); }, 3);
+    check("host with live_peer + invite (333) -> stays hosting and emits join_deferred",
+          ph3 && gotDef && def.lobby == hl && def.id == S_ID && st_is("hosting"), s2r::steam_status());
+    s2r::steam_set_live_peer(false);
+    notes.clear();
+    s2r::x0_session(0, "", 0, why);
+    s2r::steam_join(hl);
+    s2r::SteamNote dj;
+    bool djd = wait_for([&] { return notes.find(s2r::SteamNote::Kind::joined, &dj); }, 3);
+    check("deferred steam_join after x0_session(0) -> closes host lobby and joins friend's lobby",
+          djd && dj.lobby == hl && w.member_of(hl, A_ID), s2r::steam_status());
     s2r::x0_session(0, "", 0, why);
     wait_for([&] { return st_is("ready"); }, 3);
     {

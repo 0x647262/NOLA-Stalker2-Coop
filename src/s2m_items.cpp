@@ -155,6 +155,8 @@ namespace s2m_items
         bool FON(const char* k) { return E().fnum(k, 0) == 1; }
         bool HOST() { return E().host(); }
         const char* ROLE() { return HOST() ? "host" : "client"; }
+        inline const char* mineFile() { return HOST() ? "taken_mine.txt" : "client_taken_mine.txt"; }
+        inline const char* qgMineFile() { return HOST() ? "qshare_mine.txt" : "client_qshare_mine.txt"; }
         void LOG(const std::string& s) { E().log(s); }
         double NOW() { return E().now(); }
 std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() * 1000.0)); }
@@ -1506,7 +1508,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (T.mineLoaded) return T.mine;
             T.mineLoaded = true;
             std::string text;
-            if (E().readText("taken_mine.txt", text))
+            if (E().readText(mineFile(), text))
             {
                 for (auto& l : lines(text)) { std::string k = stripWs(l); if (!k.empty()) T.mine.insert(k); }
             }
@@ -1523,7 +1525,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         ++n;
                         out += k + "\n";
                     }
-                E().writeText("taken_mine.txt", out);
+                E().writeText(mineFile(), out);
                 LOG("NOLA TAKEN: taken_mine.txt criado de taken.txt (" + std::to_string(n) + " chaves contam como minhas: migracao)");
             }
             return T.mine;
@@ -1533,7 +1535,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             auto& M2 = mineSet();
             if (M2.count(key)) return;
             M2.insert(key);
-            E().appendText("taken_mine.txt", key + "\n");
+            E().appendText(mineFile(), key + "\n");
         }
         bool takenAdd(const std::string& key)
         {
@@ -1564,7 +1566,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.tk.mine.clear();
             st.tk.mineLoaded = true;
             if (HOST()) takenLoad();
-            else E().writeText("taken_mine.txt", "");
+            else E().writeText(mineFile(), "");
             st.ss = Ss{};
             if (!HOST()) E().writeText("ss_box.txt", "");
             st.loot.xi = 0;
@@ -1576,7 +1578,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.qg.mine.clear();
             st.qg.loaded = true;
             st.qg.fresh = false;
-            E().writeText("qshare_mine.txt", "");
+            E().writeText(qgMineFile(), "");
             st.tList.clear();
             st.tOut.reset();
             gClear();
@@ -7433,15 +7435,41 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
     void roleChanged()
     {
         if (!g_env || !g_st) return;
-        Taken& T = S().tk;
+        State& st = S();
+        Taken& T = st.tk;
         T.loaded = false;
+        T.set.clear();
+        T.list.clear();
+        ++T.gen;
         T.mineLoaded = false;
         T.mine.clear();
+        T.cid.reset();
+        st.loot = Loot{};
+        st.tList.clear();
+        st.tOut.reset();
+        st.ls.canon.clear();
+        st.ls.mine.clear();
+        st.ls.cb.clear();
+        st.ls.done.clear();
+        st.ls.rc.clear();
+        st.ls.emp.clear();
+        st.ls.nog.clear();
+        st.ls.ix = 0;
+        st.ls.crd.reset();
+        st.ls.worldEpoch = 0;
+        st.mc = Mc{};
+        st.lock = Lock{};
+        st.it.list.clear();
+        st.it.seen.clear();
+        st.it.pruneAt.reset();
+        st.it.run.clear();
         gClear();
         dropClear("role changed");
-        if (S().cl) clOff(*S().cl);
+        if (st.cl) clOff(*st.cl);
         E().setDeadMarkers({});
-        S().qg.loaded = false;
+        st.qg.loaded = false;
+        st.qg.mine.clear();
+        st.qg.pAddr.reset();
         qgReset("papel mudou");
         LOG(std::string("NOLA TAKEN: role is now ") + ROLE() + ": the taken list reloads for this role");
         if (F("rolereset", 1) != 1) return;

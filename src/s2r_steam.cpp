@@ -513,7 +513,7 @@ namespace s2r::steam
         std::atomic<uint64_t> self_id{0}, lobby_id{0}, peer_id{0};
         std::atomic<void*> msgs{nullptr};
         std::atomic<bool> ready{false}, unhook_req{false}, unhook_done{false}, failed{false};
-        std::atomic<bool> host_on{false}, multi_on{false};
+        std::atomic<bool> host_on{false}, multi_on{false}, live_peer{false};
         std::atomic<int> relay_port{0}, lmax{0};
         std::atomic<uint64_t> pumps{0};
         std::atomic<DWORD> pump_tid{0};
@@ -834,7 +834,7 @@ namespace s2r::steam
             uint64_t lb = lobby_id.load();
             if (!want_host)
             {
-                say("invite: this game is not hosting a co-op session (pick Host co-op first)");
+                say("invite: this game is not hosting a co-op session (load a save to open co-op hosting)");
                 return;
             }
             if (!lb)
@@ -890,7 +890,7 @@ namespace s2r::steam
                     hopt.multi ? "one loopback socket per member" : "one member"));
         }
 
-        void do_host_close(const char* why, bool reopen = false)
+        void do_host_close(const char* why, bool reopen = false, bool silent = false)
         {
             if (!want_host) return;
             if (creating)
@@ -910,6 +910,7 @@ namespace s2r::steam
             multi_on.store(false);
             st.store(State::ready);
             say(fmt("hosting closed%s%s: %s", lb ? ", left lobby " : "", lb ? std::to_string(lb).c_str() : "", why));
+            if (silent) return;
             Event e;
             e.kind = Event::Kind::closed;
             e.lobby = lb;
@@ -965,8 +966,24 @@ namespace s2r::steam
             if (!lb) return;
             if (want_host)
             {
-                say(fmt("join request for lobby %llu ignored: this game is hosting a co-op session", (unsigned long long)lb));
-                return;
+                if (lb == lobby_id.load())
+                {
+                    say(fmt("join request for lobby %llu ignored: this game is hosting a co-op session", (unsigned long long)lb));
+                    return;
+                }
+                if (!cur_mem.empty() || live_peer.load())
+                {
+                    say(fmt("join request for lobby %llu ignored: this game is hosting a co-op session", (unsigned long long)lb));
+                    Event e;
+                    e.kind = Event::Kind::join_deferred;
+                    e.lobby = lb;
+                    e.id = from;
+                    e.name = from ? name_of(from) : std::string();
+                    e.why = via ? via : "";
+                    emit(e);
+                    return;
+                }
+                do_host_close("joining another game", false, true);
             }
             if (lb == lobby_id.load() && st.load() == State::joined)
             {
@@ -1028,12 +1045,8 @@ namespace s2r::steam
 
         void do_find(const FindOpts& o)
         {
-            if (want_host)
-            {
-                say("find: this game is hosting a co-op session");
-                join_failed(0, ENTER_NOT_ALLOWED, "this game is hosting a co-op session");
-                return;
-            }
+            uint64_t self_lb = want_host ? lobby_id.load() : 0;
+            if (want_host) do_host_close("searching for co-op hosts", false, true);
             if (st.load() == State::joined && lobby_id.load())
             {
                 do_join(lobby_id.load(), 0, "find");
@@ -1062,7 +1075,7 @@ namespace s2r::steam
                     if (!id || !api.FriendGamePlayed(fr, id, &g)) continue;
                     if ((uint32_t)(g.game & 0xffffff) != app) continue;
                     ++playing;
-                    if (!g.lobby || has(cands, g.lobby)) continue;
+                    if (!g.lobby || g.lobby == self_lb || g.lobby == lobby_id.load() || has(cands, g.lobby)) continue;
                     cands.push_back(g.lobby);
                     say(fmt("friend %s (%llu) is in lobby %llu", name_of(id).c_str(), (unsigned long long)id, (unsigned long long)g.lobby));
                 }
@@ -1723,6 +1736,7 @@ namespace s2r::steam
         I.peer_id = 0;
         I.host_on = false;
         I.multi_on = false;
+        I.live_peer = false;
         I.relay_port = c.net_port;
         I.lmax = 0;
         I.msgs = nullptr;
@@ -1879,6 +1893,7 @@ namespace s2r::steam
             I.lobby_id = 0;
             I.host_on = false;
             I.multi_on = false;
+            I.live_peer = false;
             I.want_host = false;
         }
         return joined;
@@ -1892,6 +1907,8 @@ namespace s2r::steam
     {
         if (port > 0 && port <= 65535) p_->relay_port.store(port);
     }
+
+    void Link::set_live_peer(bool v) { p_->live_peer.store(v); }
 
     void Link::host_open(const HostOpts& o)
     {

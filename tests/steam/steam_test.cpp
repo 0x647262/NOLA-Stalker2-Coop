@@ -634,6 +634,22 @@ int main()
         A.post(333, d.data(), 16);
     }
     check("hosting game ignores a join request (333)", wait_for([&] { return la.has("ignored: this game is hosting a co-op session"); }, 2) && LA.lobby() == lobby);
+    {
+        uint64_t ext = w.be.create_lobby(&w, S_ID, 2, 4);
+        w.be.set_data(&w, S_ID, ext, "nola", "2");
+        w.be.set_data(&w, S_ID, ext, "host", std::to_string(S_ID).c_str());
+        w.be.set_data(&w, S_ID, ext, "name", "Stranger");
+        ea.clear();
+        std::string d(16, '\0');
+        std::memcpy(d.data(), &ext, 8);
+        std::memcpy(d.data() + 8, &S_ID, 8);
+        A.post(333, d.data(), 16);
+        st::Event def;
+        bool deferred = wait_for([&] { return ea.find(st::Event::Kind::join_deferred, &def); }, 2);
+        check("hosting game with active peer defers join request (333) for another lobby", deferred && def.lobby == ext && def.id == S_ID && def.name == "Stranger" && LA.lobby() == lobby);
+        std::lock_guard<std::recursive_mutex> g(w.mu);
+        w.lobbies.erase(ext);
+    }
     A.init(&w.be, A_ID, 1, 1, 0);
     LA.invite();
     check("overlay off -> invite still called, user told about Join Game", wait_for([&] { return la.has("Steam overlay is off"); }, 2) && w.invites.size() == 2);

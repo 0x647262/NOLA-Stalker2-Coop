@@ -105,6 +105,13 @@ struct World : Env
     int wspCancelN = 0;
     int saveInfoN = 0;
     int wpLastN = 0;
+    int emSaveEndN = 0;
+    int joinParkDropN = 0;
+    int eqReads = 0;
+    bool wpAsync = false;
+    uint64_t wpStartSeq = 0;
+    int wpPollN = 0;
+    int vaultLoadN = 0;
     bool wpTakeOk = false;
     int wpTakeKh = -1, wpTakeHs = -1;
     std::string wpTakeCid;
@@ -140,6 +147,7 @@ struct World : Env
     void log(const std::string& line) override { *out << "LOG " << mask(line) << "\n"; }
     bool readText(const std::string& name, std::string& o) override
     {
+        if (name == "s2u_equip.tsv") ++eqReads;
         std::string d;
         if (!rawRead(br(name), d)) return false;
         o.clear();
@@ -241,6 +249,23 @@ struct World : Env
         file = wpFile; cid = wpCid; k = wpKh; hs = wpHs;
         return true;
     }
+    bool wpFreezeStart(int, int, const std::string&, uint64_t& seq, std::string& guid, std::string& err) override
+    {
+        if (!wpAsync) { err = "unsupported"; return false; }
+        seq = ++wpStartSeq;
+        guid.clear();
+        return true;
+    }
+    bool wpFreezePoll(uint64_t, bool& done, bool& ok, std::string& guid, std::string& err) override
+    {
+        ++wpPollN;
+        done = false;
+        ok = false;
+        guid.clear();
+        err.clear();
+        return true;
+    }
+    void vaultHostLoad(const std::string&) override { ++vaultLoadN; }
     bool wspStart(const std::string&, const std::string& guid, const std::string& file, bool own, bool strip, std::string&) override
     {
         stub("wspStart " + guid + " " + file + (own ? " own" : " hostpos") + (strip ? " strip" : ""));
@@ -354,8 +379,13 @@ struct World : Env
     bool cineJoinBusy() override { return frozen || rcine; }
     bool downed() override { return down; }
     bool emNoSave() override { return emns; }
+    void emSaveEnd(const char*) override { ++emSaveEndN; }
     void leashSet(const std::string& name, double m, double secs, const std::string& why, bool hard) override { stub("lrSet " + name + " " + why); }
-    void leashDrop(const std::string& name, const std::string& why) override { stub("lrDrop " + name + " " + why); }
+    void leashDrop(const std::string& name, const std::string& why) override
+    {
+        if (name == "join_park") ++joinParkDropN;
+        stub("lrDrop " + name + " " + why);
+    }
     bool leashPull(const std::string& name, double m, double secs, const std::string& why) override
     {
         stub("lrPull " + name + " " + why);
@@ -376,6 +406,7 @@ static int runUnitTests()
     int fails = 0;
     auto chk = [&](bool ok, const char* what) {
         std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        std::fflush(stdout);
         if (!ok) ++fails;
     };
     const fs::path base = fs::temp_directory_path() / "s2m_save_unit_w14_w35";
@@ -400,6 +431,7 @@ static int runUnitTests()
         w.flags["sxjoin"] = 1;
         w.flags["wpkg"] = 1;
         w.flags["wsplice"] = 1;
+        w.flags["hostinvsave"] = 0;
         w.t = 1.0;
         w.pw = 1000;
         w.pst = 1;
@@ -599,6 +631,102 @@ static int runUnitTests()
         w.wspSt = "none";
         tick100(); // csTick -> record -> svRec -> wakes wspTick immediately on same tick!
         chk(w.wspSt == "run", "svRec wakes wspTick immediately on same tick to start splice");
+    }
+
+    // 5. roleChanged() releases emSaveEnd + leashDrop("join_park"), cancels wsp, bumps wpGen, preserves EQ
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t5_role_changed", sink);
+        w.flags["n7eq"] = 1;
+        w.flags["n7sv"] = 0;
+        w.flags["n7keeploot"] = 1;
+        w.flags["leashown"] = 1;
+        w.flags["hostinvsave"] = 0;
+        rawWrite(w.root / "B" / "s2u_equip.tsv", "GunPM\tw\tA918\t8\n");
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({"GunPM", "A918"});
+        // Load EQ table once via client n7Follow -> n7Stage(load -> settle -> n7Diff -> n7EqTab)
+        w.inv["GunPM"] = 1;
+        w.t = 1.0;
+        tick100(); // init sess
+        w.t = 2.0;
+        tick100(); // init cid/hl=0
+        n7DieFollow();
+        w.t = 3.0;
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc"; // hl=1 triggers n7Follow
+        tick100();
+        w.pw = 200; // new pawn loaded
+        w.inv.erase("GunPM");
+        qs().rbWait.reset();
+        w.t = 4.0;
+        tick100(); // load -> settle
+        w.t = 30.0; // past n7settle -> runs n7Diff -> loads EQ
+        tick100();
+        int eqBefore = w.eqReads;
+        chk(eqBefore == 1, "roleChanged setup: s2u_equip.tsv loaded once");
+
+        // Arm csWait with emHeld=true and join_park leash
+        qs().csWait.emplace();
+        qs().csWait->at = w.t;
+        qs().csWait->emHeld = true;
+        w.pst = 2; // silent -> joinTick sets join_park
+        w.joinParkDropN = 0;
+        w.emSaveEndN = 0;
+        joinTick();
+        roleChanged();
+        chk(w.emSaveEndN == 1, "roleChanged: releases emSaveEnd when csWait->emHeld was true");
+        chk(w.joinParkDropN >= 1, "roleChanged: calls leashDrop(\"join_park\")");
+        chk(!qs().csWait.has_value(), "roleChanged: clears QState::csWait");
+
+        // Verify EQ table was preserved (re-running n7Diff does NOT re-read s2u_equip.tsv)
+        w.pst = 1;
+        w.pw = 300;
+        w.inv["GunPM"] = 1;
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        tick100();
+        w.t += 1.0;
+        tick100();
+        n7DieFollow();
+        w.t += 2.0;
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        tick100();
+        w.pw = 400;
+        w.inv.erase("GunPM");
+        qs().rbWait.reset();
+        w.t += 1.0;
+        tick100();
+        w.t += 30.0;
+        tick100();
+        chk(w.eqReads == eqBefore, "roleChanged: preserves EQ table without re-reading s2u_equip.tsv");
+
+        // Verify host async wpFreeze job is dropped & wpGen bumped on roleChanged()
+        w.host = true;
+        w.wpAsync = true;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.pw = 500;
+        w.kh = 3;
+        roleChanged();
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        w.t += 1.0;
+        tick100(); // arms N.pend
+        w.t += 12.0;
+        tick100(); // starts async wpFreezeStart (seq=1)
+        chk(w.wpStartSeq == 1, "roleChanged setup: host async wpFreezeStart enqueued");
+        w.wpPollN = 0;
+        roleChanged(); // clears wpJobs + bumps wpGen
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        w.t += 1.0;
+        tick100(); // fresh host session must not poll stale seq=1
+        chk(w.wpPollN == 0 && w.vaultLoadN == 0, "roleChanged: drops stale host wpJobs and bumps wpGen");
     }
 
     fs::remove_all(base, ec);

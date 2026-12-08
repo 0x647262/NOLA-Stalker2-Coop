@@ -78,3 +78,7 @@ rev_nomedkit	You need a medkit to revive %s	Você precisa de um medkit para rean
 rev_sent	Reviving %s…	Reanimando %s…	Reanimando a %s…
 rev_done	Revived by %s!	Reanimado por %s!	¡Reanimado por %s!
 rev_partner	your partner	seu parceiro	tu compañero
+say_host_ready	Co-op hosting ready — friends can join anytime	Co-op pronto — amigos podem entrar a qualquer momento	Co-op listo — tus amigos pueden unirse en cualquier momento
+popup_join_off_host	Stopped listening for co-op calls. Back to your own Zone and saves.	Você parou de ouvir pedidos de co-op. De volta à sua própria Zona e aos seus saves.	Dejaste de escuchar pedidos de co-op. De vuelta a tu propia Zona y a tus partidas.
+steam_invite_need_world	Load a save first — co-op hosting opens automatically once in-world.	Carregue um save primeiro — o co-op abre automaticamente ao entrar no mundo.	Carga una partida primero — el co-op se abre automáticamente al entrar al mundo.
+sess_modstrict	Mods differ from your partner (~mods mismatch; modstrict=1). Install identical mods on every PC!	Os mods diferem do seu parceiro (~mods diferentes; modstrict=1). Instale os mesmos mods em todos os PCs!	Los mods difieren de tu compañero (~mods distintos; modstrict=1). ¡Instalen los mismos mods en todas las PC!

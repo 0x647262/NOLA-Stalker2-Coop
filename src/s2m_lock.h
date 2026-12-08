@@ -126,6 +126,7 @@ namespace s2m_lock
             bool use_deny(const x0::Ref& obj, std::string_view key);
             std::string story_guid(const x0::Ref& npc);
             void set_beds_probe(std::function<bool()> fn);
+            void role_changed();
 
           private:
             struct Impl;

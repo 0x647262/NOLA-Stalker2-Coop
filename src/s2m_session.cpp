@@ -518,7 +518,7 @@ void Session::modCheck(Peer& p, const std::string& who) {
             const bool strict = F("modstrict", 0) == 1;
             log(who + (strict ? " ERRO: mod set differs (modstrict=1; here " : " AVISO: mod set differs (here ") + mine + ", there " + p.manifest +
                 (strict ? "): host and client must run identical ~mods" : "): reporting only; SID/class differences fall back to the whitelist"));
-            if (strict) env_.screen("s2m_session_modstrict", "NOLA MODS MISMATCH: host and client ~mods differ (modstrict=1)", 20);
+            if (strict) env_.screen("s2m_session_modstrict", tx(T::sess_modstrict), 20);
         }
         // #MH arrives in a short burst after the peer session starts; retry once it does.
         if (p.detail.empty()) return;

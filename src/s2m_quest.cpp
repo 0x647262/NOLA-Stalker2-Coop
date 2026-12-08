@@ -549,6 +549,7 @@ namespace s2m_quest
             std::optional<std::string> cid;
             std::optional<long long> gen;
             std::optional<std::string> campTag;
+            std::optional<std::string> campSlot;
             std::optional<Id> rbAddr;
             std::optional<double> rbCheckAt;
             std::optional<long long> rbSeen;
@@ -3550,7 +3551,7 @@ namespace s2m_quest
             qlogLoad();
             std::string old = campId();
             size_t n = Q.log.size();
-            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt", "stash_ledger.txt", "ss_box.txt", "rw_ledger.txt"})
+            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt", "stash_ledger.txt", "rw_ledger.txt"})
             {
                 if (E->exists(p))
                 {
@@ -3572,6 +3573,11 @@ namespace s2m_quest
             Q.pend.reset();
             Q.cu.reset();
             for (auto& c : Q.cuv) c.cu.reset();
+            g_qlogBase.reset();
+            Q.rbLast.reset();
+            Q.rbHits = 0;
+            Q.rbCheckAt.reset();
+            SQ().rbCheckPending = false;
             std::string nw = campId();
             try { E->campaign_rotated(); } catch (...) {}
             log(F("NOLA campanha: nova campanha cooperativa (%s): %s -> %s; %d eventos e taken/art_taken antigos guardados como *.%s", why.c_str(), old.c_str(), nw.c_str(),
@@ -3594,6 +3600,30 @@ namespace s2m_quest
             campRotateI("flag campaign=" + want);
             Q.campTag = want;
             E->write("quest_log.camp", want + "\n");
+        }
+
+        void slotFlag()
+        {
+            if (!host() || E->pawn_pc() == 0 || !E->fls("campaign").empty()) return;
+            std::string cur = E->campaign_slot();
+            if (cur.empty()) return;
+            Qs& Q = S.qs;
+            if (!Q.campSlot)
+            {
+                std::string text;
+                bool had = false;
+                Q.campSlot = E->read("quest_log.slot", text) ? firstLine(text, had) : std::string();
+            }
+            if (Q.campSlot->empty())
+            {
+                Q.campSlot = cur;
+                E->write("quest_log.slot", cur + "\n");
+                return;
+            }
+            if (cur == *Q.campSlot) return;
+            campRotateI("slot de campanha mudou");
+            Q.campSlot = cur;
+            E->write("quest_log.slot", cur + "\n");
         }
 
         void qpCmd(const std::vector<std::string>& t);
@@ -3754,6 +3784,7 @@ namespace s2m_quest
         void questRollback()
         {
             if (!host() || fl("qsync", 0) != 1) return;
+            try { slotFlag(); } catch (...) {}
             Qs& Q = S.qs;
             qlogLoad();
             auto gs = E->game_secs();
@@ -4434,6 +4465,7 @@ namespace s2m_quest
             if (host())
             {
                 try { campFlag(); } catch (...) {}
+                try { slotFlag(); } catch (...) {}
                 if (fl("qrollback", 0) != 1) return;
                 Id addr = E->pawn_pc();
                 if (!addr) return;
@@ -5863,6 +5895,80 @@ namespace s2m_quest
         if (E) E->reset_qg();
     }
 
+    void role_changed()
+    {
+        if (E)
+        {
+            E->trig_hold_set({});
+            E->reset_qg();
+        }
+        bool trigLoaded = S.trig && S.trig->rowsLoaded;
+        std::vector<TrigRow> trigRowsSaved;
+        if (trigLoaded) trigRowsSaved = std::move(S.trig->rows);
+
+        int qdrLoaded = S.qdrLoaded;
+        QdrTab qdrtSaved = std::move(S.qdrt);
+        auto qskipSaved = std::move(S.qskip);
+
+        int qcLoaded = S.qc ? S.qc->loaded : 0;
+        std::map<std::string, QcRow> qcTab;
+        std::map<uint32_t, std::string> qcByH;
+        if (qcLoaded > 0)
+        {
+            qcTab = std::move(S.qc->tab);
+            qcByH = std::move(S.qc->byH);
+        }
+
+        int qbLoaded = S.qb ? S.qb->loaded : 0;
+        std::map<std::string, QbNode> qbTab;
+        std::map<uint32_t, std::string> qbByH;
+        std::map<std::string, std::string> qbAns, qbLcN, qbLcA;
+        std::map<uint32_t, std::string> qbAnsH;
+        if (qbLoaded > 0)
+        {
+            qbTab = std::move(S.qb->tab);
+            qbByH = std::move(S.qb->byH);
+            qbAns = std::move(S.qb->ans);
+            qbAnsH = std::move(S.qb->ansH);
+            qbLcN = std::move(S.qb->lcN);
+            qbLcA = std::move(S.qb->lcA);
+        }
+
+        S = State();
+        g_qlogBase.reset();
+        g_qdropKey.reset();
+        g_cuApply = false;
+
+        if (trigLoaded)
+        {
+            S.trig.emplace();
+            S.trig->rowsLoaded = true;
+            S.trig->rows = std::move(trigRowsSaved);
+        }
+        S.qdrLoaded = qdrLoaded;
+        S.qdrt = std::move(qdrtSaved);
+        S.qskip = std::move(qskipSaved);
+        if (qcLoaded != 0)
+        {
+            S.qc.emplace();
+            S.qc->loaded = qcLoaded;
+            S.qc->tab = std::move(qcTab);
+            S.qc->byH = std::move(qcByH);
+        }
+        if (qbLoaded != 0)
+        {
+            S.qb.emplace();
+            S.qb->loaded = qbLoaded;
+            S.qb->tab = std::move(qbTab);
+            S.qb->byH = std::move(qbByH);
+            S.qb->ans = std::move(qbAns);
+            S.qb->ansH = std::move(qbAnsH);
+            S.qb->lcN = std::move(qbLcN);
+            S.qb->lcA = std::move(qbLcA);
+        }
+        if (E) log(std::string("NOLA quest: role changed to ") + (host() ? "host" : "client") + " -> volatile session state reset");
+    }
+
     void tick100()
     {
         tick100_rb();
@@ -6323,6 +6429,12 @@ namespace s2m_quest
                 if (!tm || !x0::prop<double>(tm, "GameTimeSeconds", v)) return std::nullopt;
                 return v;
             }
+            std::string campaign_slot() override
+            {
+                int slot = x0::save_store_campaign_slot();
+                if (slot < 0) return {};
+                return std::string(x0::save_store() == x0::SaveStore::coop ? "coop:" : "normal:") + std::to_string(slot);
+            }
 
             Id pawn() override
             {
@@ -6640,6 +6752,7 @@ X0_MODULE(quest)
 {
     static s2m_quest::ProdEnv env;
     s2m_quest::bind(&env);
+    x0::on_role(x0::Mod::quest, [](const std::string&, const std::string&) { s2m_quest::role_changed(); });
     s2m_quest::g_sb.scene_take = &s2m_solo_scene_take;
     s2m_quest::g_sb.in_vendor = &s2m_lock::in_vendor;
     s2m_quest::g_sb.dlg_active = &s2m_qbranch::dlg_active;

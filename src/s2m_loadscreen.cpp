@@ -108,7 +108,7 @@ namespace
         uint8_t b[2] = {};
         bool wait = gf && rd_seh(reinterpret_cast<const void*>(gf + 0x31), b, 2) && lsx::waits(b[0], b[1]);
         const x0::Peer& p = x0::peer();
-        return lsx::decide(F_lsskip.i(), x0::is_client(), p.state == x0::Peer::up, p.state == x0::Peer::silent, p.left, wait, x0::is_host() && F_lshostskip.i() == 1 && s2r::x0_active());
+        return lsx::decide(F_lsskip.i(), x0::is_client(), p.state == x0::Peer::up, p.state == x0::Peer::silent, p.left, wait, x0::is_host() && F_lshostskip.i() == 1 && x0::coop());
     }
 
     bool relay_rx(uint64_t& rx)

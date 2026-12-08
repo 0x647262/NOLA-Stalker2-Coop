@@ -77,3 +77,7 @@ X(rev_nomedkit, "You need a medkit to revive %s", "Voc\303\252 precisa de um med
 X(rev_sent, "Reviving %s\342\200\246", "Reanimando %s\342\200\246", "Reanimando a %s\342\200\246")
 X(rev_done, "Revived by %s!", "Reanimado por %s!", "\302\241Reanimado por %s!")
 X(rev_partner, "your partner", "seu parceiro", "tu compa\303\261ero")
+X(say_host_ready, "Co-op hosting ready \342\200\224 friends can join anytime", "Co-op pronto \342\200\224 amigos podem entrar a qualquer momento", "Co-op listo \342\200\224 tus amigos pueden unirse en cualquier momento")
+X(popup_join_off_host, "Stopped listening for co-op calls. Back to your own Zone and saves.", "Voc\303\252 parou de ouvir pedidos de co-op. De volta \303\240 sua pr\303\263pria Zona e aos seus saves.", "Dejaste de escuchar pedidos de co-op. De vuelta a tu propia Zona y a tus partidas.")
+X(steam_invite_need_world, "Load a save first \342\200\224 co-op hosting opens automatically once in-world.", "Carregue um save primeiro \342\200\224 o co-op abre automaticamente ao entrar no mundo.", "Carga una partida primero \342\200\224 el co-op se abre autom\303\241ticamente al entrar al mundo.")
+X(sess_modstrict, "Mods differ from your partner (~mods mismatch; modstrict=1). Install identical mods on every PC!", "Os mods diferem do seu parceiro (~mods diferentes; modstrict=1). Instale os mesmos mods em todos os PCs!", "Los mods difieren de tu compa\303\261ero (~mods distintos; modstrict=1). \302\241Instalen los mismos mods en todas las PC!")
