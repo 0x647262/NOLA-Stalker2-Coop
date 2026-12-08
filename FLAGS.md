@@ -50,13 +50,16 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
 | `doors` 🔗 | `1` | When one player opens or closes a door, it moves for the others too. | Doors are no longer copied. Each player sees their own door state. |
-| `lockbrk` 🔗 | `1` | A padlock that one player breaks is broken for the others too. | Each player has to break the padlock themselves. |
+| `doorrot` | `1` | Copies swinging door rotation angles from the host so doors stay lined up between players. | Only open/closed door triggers are copied, not the exact swing angle. |
+| `lockbrk` 🔗 | `1` | A padlock that one player breaks is broken for the others too. Uses dynamic UE reflection at runtime (no static `s2u_lockbrk.tsv` table needed). | Each player has to break the padlock themselves. |
 | `dobj` 🔗 | `1` | Breakable objects (props you can smash) that one player breaks are broken for the others too. | Smashed objects are not copied. Each player sees them broken only on the PC where they were smashed. (This works together with `dobjgen`, which also needs to stay `1`.) |
 | `ien` 🔗 | `1` | Switches, levers and other things you can use are copied between players. | They are no longer copied, so one player can switch something and the others do not see it. |
 | `anomsync` 🔗 | `1` | When a player triggers an anomaly, it also goes off for the other player. | Anomalies only react to the players on the PC where they are. |
 | `idrop` 🔗 | `1` | An item that one player drops on the ground lies on the ground for everybody. | Dropped items stay only on your own PC. |
 | `ground` 🔗 | `1` | When one player picks up an item lying on the ground, it disappears for the other players. | The same item can be picked up again by the other player. |
 | `lootshare` 🔗 | `1` | A dead body has one shared list of loot, so every player sees the same items on it. | Each player can see a different list on the same body. |
+| `sharedstash` 🔗 | `1` | Shared player stash with 1-at-a-time locking, so everyone shares the hub stash safely without item duplication. Supersedes the legacy `sstash` setting (while `sharedstash=1`, `sstash` is ignored). | Turns off the locked shared stash. Each player uses their own stash (or falls back to legacy `sstash` if enabled). |
+| `artsync` 🔗 | `2` | Count-based artifact sync across anomaly fields. `2` = shared field count (picking an artifact closes that field for other players during its cooldown). `0` = fully independent per-player artifacts. | Not just an on/off switch: set `0` so every player can loot artifacts from the same field independently, or `2` for shared counts. |
 | `emsync` 🔗 | `1` | Emissions follow the host. | Each PC runs its own emission schedule. |
 | `wxfollow` | `1` | Joiners: when the host's weather changes, yours changes to match. | Your weather can be different from the host's. |
 | `nopause` 🔗 | `1` | Opening the pause menu does not freeze the game, so nobody can stop the world for everybody else. | The game pauses on your PC when you open the menu, like in solo play. |
@@ -65,6 +68,9 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `wshot` | `1` | The host sends NPC gunshots to the joiners. | Joiners do not get those shots. |
 | `wvoice` | `1` | NPC voice lines are sent to the joiners and played there. | Joiners do not hear those voices. |
 | `wsfx` | `1` | Joiners: the relayed NPC shots and voices are played on your PC, with the gun sound and a muzzle flash. `2` also adds the bullet trace. | You do not hear or see them. |
+| `padetbeep` | `1` | Plays Wwise audio when a remote player's artifact detector beeps. | You do not hear other players' artifact detector beeps. |
+| `padetanombeep` | `1` | Plays Wwise audio when a remote player's anomaly detector beeps. | You do not hear other players' anomaly detector beeps. |
+| `paguitar` | `1` | Plays Wwise audio when a remote player plays the campfire guitar. | You do not hear other players' guitar music. |
 
 ## Story and quests
 
@@ -87,6 +93,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 |---|---|---|---|
 | `coopsaves` | `1` | ⚠️ Co-op games are saved in their own place, so your normal solo saves are not touched. | Co-op would use your normal save slots, so a co-op game can end up mixed with your solo saves. Please don't. |
 | `csaveseed` | `1` | The first time co-op opens an empty co-op save folder, NOLA copies your normal saves into it once, so campaigns from before v1.3.1 show in co-op. Your normal saves are not changed. | Old co-op campaigns saved before v1.3.1 stay only in the normal save folder and don't show in co-op. |
+| `puparmor` | `1` | Copies each remote player's worn armor onto their puppet, so you see the suit they are wearing. | Remote players keep the default puppet look instead of updating to match their armor. |
 | `csave`, `csmenu`, `csexit`, `cswc` | `1` | ⚠️ **Don't change.** Part of the co-op save system, and the fix for the false "corrupt save" popup. | Saving in co-op can go wrong, and the false "file is corrupted" popup can come back. |
 | `n7` 🔗 | `1` | ⚠️ **Don't change.** This is how a joiner keeps their own character (gear, health, quick slots) in the host's world. | Joiners may not keep their own character. |
 | `sxjoin`, `wsplice`, `wspair`, `wstrip`, `wspos`, `wpkg` | `1` | ⚠️ **Don't change.** These put the joiner's character into the host's world when they join. | Joining can fail or leave you with the wrong character. |
@@ -99,6 +106,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `ffscale` 🔗 | `1.0` | How strong friendly fire is. `1.0` = full damage, `0.5` = half, `2.0` = double. | `0` = no damage between players (the same as `friendlyfire=0`). |
 | `dmgin` | `1` | A joiner's bullets hurt the host's enemies. | A joiner's bullets stop hurting enemies. |
 | `meleesync` | `1` | A joiner's knife and melee hits hurt the host's enemies. | A joiner's melee hits stop hurting enemies. |
+| `ndlos` | `1` | Joiners: runs a local line-of-sight check when you are far from the host (beyond 120 m) and blocks remote NPC shots that pass through solid walls on your PC (prevents unloaded-building wallbangs). | Remote NPC bullet damage from the host is applied without checking local line of sight. |
 | `lifeguard` 🔗 | `1` | ⚠️ The "downed" system. At low health you drop to the ground instead of dying, and a teammate can pick you up. | There is no downed state, you die in the normal way. Friendly fire and the other downed settings below stop working. |
 | `downhp` 🔗 | `15` | The health level at which you go down. | Not a switch. A lower number means you have to be closer to death before you go down. |
 | `downsecs` 🔗 | `300` | How many seconds you can stay down (the bleed-out time). `0` = no timer: you stay down until a teammate revives you. | Not a switch. Set `0` to disable the bleed-out timer, or another number of seconds (for example `30`). |
@@ -127,6 +135,13 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 |---|---|---|---|
 | `nolatitle` | `1` | The small NOLA logo in the main menu. | The logo is hidden. |
 | `nolatitleimg` | `1` | The picture of the logo. | The logo is hidden (same as `nolatitle=0`). |
+
+## Diagnostics and debug
+
+| Setting | Default | What it does | What happens if you turn it off |
+|---|---|---|---|
+| `nlogdebug` | `0` | Writes extra keyed diagnostic lines to `UE4SS.log` for bug reports (the same switch toggled by `nola logging debug` / `nola logging off` in the UE4SS console). | Normal, quieter logging (recommended unless you are troubleshooting a bug). |
+| `tphost` | `1` | Host: allows a connected joiner to run `nola debug tphosttome` in the console to teleport the host to their position. | The host refuses `nola debug tphosttome` requests from joiners. |
 
 ## If something goes wrong
 

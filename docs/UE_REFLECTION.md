@@ -1,0 +1,206 @@
+# UE5 Reflection & MSVC (`vcvars64`) Contributor Guide
+
+[← Back to DEVELOPING.md](../DEVELOPING.md) · [AGENTS.md](../AGENTS.md) · [DATA_DESIGN.md](DATA_DESIGN.md)
+
+This guide documents two core engineering workflows used throughout NOLA:
+1. **UE5 Reflection via `x0` / RE-UE4SS** — how to inspect and drive S.T.A.L.K.E.R. 2 actors, components, properties, and UFunctions safely with zero EXE offsets.
+2. **MSVC / `vcvars64.bat` Tooling** — how to invoke `cl.exe`, `rc.exe`, `dumpbin.exe`, CMake, and standalone offline test binaries cleanly from Windows shells without hard-coding Visual Studio paths.
+
+---
+
+## Part 1: UE5 Reflection Methodology
+
+### 1.1 The 3-Tier Access Ladder
+
+Always pick the lowest-fragility mechanism that can actually read the data you need:
+
+| Tier | Mechanism | Patch Resilience | Use When |
+|---|---|---|---|
+| **1 (Preferred)** | Pure `x0::*` UE reflection (`src/s2x_ref.cpp`) | **Highest** (0 EXE RVAs) | Target is a live `UObject` / `AActor` / `UActorComponent` exposing reflected `UPROPERTY` fields, `UFunction`s, or `UClass` metadata (e.g. `find_brk_event`, `anom_shape_bounds`, `K2_GetComponentsByClass`, `DoorView`). |
+| **2** | `.cfg`-generated static TSVs (`tools/s2cfg.py` → `data/*.tsv`) | **High** (0 EXE RVAs; regenerated in seconds) | Data is offline/unloaded (World Partition streamed-out triggers, pre-dialog vendor checks, raw `.sav` splicing, multi-hop quest graphs) or lives only in non-reflected GSC prototype `.cfg`s. See [DATA_DESIGN.md](DATA_DESIGN.md). |
+| **3 (Last resort)** | Native EXE hooks / struct offsets (`src/s2n_*`, `s2x_istate_nat.cpp`) | **Fragile** (breaks on `.exe` updates) | Runtime state lives strictly inside non-reflected GSC C++ managers (`ScenarioManager`, `TriggerManager`, item pool `0xa74b120`, `UAISwarmComponent::SimulatePart2`). **Every RVA must be registered in `data/buildchk.tsv`** and regenerated into `src/s2x_buildchk_tab.inc`. |
+
+---
+
+### 1.2 Core `x0` Reflection API (`src/s2x.h`, `src/s2x_ref.cpp`)
+
+Never store or dereference raw `UObject*` pointers across ticks. Always go through `x0::Ref`:
+
+```cpp
+// Safe handles (verified via SEH GetInternalIndex + FUObjectArray slot/serial/dead-flags)
+x0::Ref r = x0::Ref::of(rawUObjectPtr);   // or x0::Ref::addr(uint64Address)
+if (!r.valid()) return;                    // also: if (!r) return;
+uint64_t a = r.address();
+```
+
+#### Actor, Component & Singleton Discovery
+```cpp
+// All loaded instances of a class (optional ttl_s caches the scan; avoid hot unthrottled scans)
+std::vector<x0::Ref> doors = x0::all_of(L"DoorView", 1.0);
+x0::Ref pc   = x0::first_of(L"PlayerController");
+x0::Ref med  = x0::find_path(L"/Script/Stalker2.Default__CppMediator");
+x0::Ref ksl  = x0::find_path(L"/Script/Engine.Default__KismetSystemLibrary");
+
+// Type checks & naming (is_a walks GetSuperStruct() and caches per UClass*)
+if (x0::is_a(actor, L"BP_Trap_Grenade_C")) return;
+std::string cls  = x0::class_name(actor);  // e.g. "BP_Padlock_Prototype_01_C"
+std::string name = x0::obj_name(actor);    // instance name
+std::string full = x0::full_name(actor);
+```
+
+#### Enumerating Components (`K2_GetComponentsByClass`)
+Use `K2_GetComponentsByClass` instead of guessing component property names when a class can hold multiple components (audio, shapes, meshes):
+```cpp
+x0::Ref cls = x0::find_path(L"/Script/Engine.SphereComponent");
+x0::Call c(actor, L"K2_GetComponentsByClass");
+c.o(L"ComponentClass", cls);
+if (c.run())
+{
+    // rarr() copies UObject* elements into x0::Ref and frees UE's returned TArray buffer via FMemory::Free
+    for (const x0::Ref& comp : c.rarr())
+    {
+        if (!comp.valid()) continue;
+        double rad = x0::call_d(comp, L"GetScaledSphereRadius", 0.0);
+    }
+}
+```
+
+#### Property Reads & Writes (Dotted Paths)
+`x0::prop<T>` and `x0::prop_set<T>` walk `UStruct::ForEachProperty()` across `GetSuperStruct()`, cache the resolved `FProperty*` per `UStruct*`, and support nested struct/object paths:
+```cpp
+bool broken = false;
+x0::prop<bool>(actor, "bBroken", broken);
+
+x0::Ref mesh;
+if (x0::prop<x0::Ref>(pawn, "Mesh", mesh) && mesh.valid())
+    x0::prop_set<bool>(mesh, "bPauseAnims", true);
+
+// Low-level offset inspection (cached):
+int64_t off = x0::prop_off(actor, "Guid.A");
+```
+
+#### UFunction Invocation (`x0::Call`)
+`x0::Call` resolves `GetFunctionByNameInChain` (cached per `UClass*`), allocates a zero-initialized `alignas(16) uint8_t buf_[0x600]`, packs named parameters, runs `ProcessEvent`, and reads outputs:
+```cpp
+x0::Call c(ksl, L"LineTraceSingle");
+c.o(L"WorldContextObject", ctx)
+ .v(L"Start", startPos)
+ .v(L"End", endPos)
+ .i(L"TraceChannel", 0)
+ .b(L"bTraceComplex", false)
+ .i(L"DrawDebugType", 0)
+ .b(L"bIgnoreSelf", true)
+ .f(L"DrawTime", 0.f);
+if (c.run() && c.rb())
+{
+    x0::Vec3 impact;
+    c.rv(impact, L"OutHit.ImpactPoint");
+}
+```
+Available builders: `.i()`, `.f()`, `.d()`, `.b()`, `.o()`, `.n()` (`FName`), `.v()` (`Vec3`), `.r()` (`Rot`), `.s()` (`FString`, automatically freed in `~Call()`), `.raw()`, `.xf()`.
+Return/out-param readers: `rb()`, `ri()`, `rf()`, `rd()`, `ro()`, `rv()`, `rr()`, `rs()`, `rarr()`, `rraw()`, `rn()`.
+Zero-arg shortcuts: `x0::call0`, `x0::call_b`, `x0::call_d`, `x0::call_o`, `x0::call_v`.
+
+---
+
+### 1.3 Dynamic `UClass` / `UFunction` Introspection (Pattern & Traps)
+
+When replacing a static class-to-callback table (as done for `s2u_lockbrk.tsv` in `x0::find_brk_event`, `src/s2x_ref.cpp`):
+
+1. **Iterate the inheritance chain via `ForEachFunctionInChain()`**:
+   ```cpp
+   UClass* c = o->GetClassPrivate();
+   for (UFunction* f : c->ForEachFunctionInChain()) { ... }
+   ```
+2. **Validate parameters BEFORE invoking with zeroed `x0::Call` buffers**:
+   - `x0::Call` accepts any `UFunction` with `0 <= f->GetPropertiesSize() <= 0x600` and zero-fills `buf_`.
+   - Zero-filling is safe for POD/pointer parameters (e.g. `BP_Wire_C`'s `SignalReceiverComponentReceiveSignature__DelegateSignature` takes an 8-byte `UObject* DataObject` — checking `GetPropertiesSize() == 0` would falsely reject it!).
+   - Zero-filling is **unsafe** for non-POD containers (`FString`, `TArray`, `TMap`, `FSet`, `FText`).
+   - **UE4SS header trap**: `CastField<FStrProperty>(p)` fails MSVC concept compilation in `s2x_ref.cpp` because `FStrProperty`/`FArrayProperty`/`FMapProperty`/`FSetProperty` are forward-declared in `<Unreal/CoreUObject/UObject/UnrealType.hpp>`. Instead, inspect the property's class name directly (the exact idiom used by `prop_kind` in `src/s2x_ref.cpp`):
+     ```cpp
+     for (FProperty* p : f->ForEachProperty())
+     {
+         if (!p || !(p->GetPropertyFlags() & CPF_Parm)) continue;
+         std::wstring pcn(p->GetClass().GetFName().ToString());
+         if (pcn == L"StrProperty" || pcn == L"ArrayProperty" ||
+             pcn == L"MapProperty" || pcn == L"SetProperty" || pcn == L"TextProperty")
+             return false;
+     }
+     ```
+3. **Guard against dangerous delegate matches**: Reflection finds *every* class implementing a pattern — always verify whether subclasses have destructive handlers (e.g. `BP_Trap_Grenade_C` and `BP_Trap_Shotgun_C` also bind `OnDamageAccumulated`; invoking it remotely detonates traps instead of disarming them).
+
+---
+
+### 1.4 GC, Threading, Caching & SEH Rules
+
+- **Game thread only**: Never call `x0::all_of`, `x0::prop`, `x0::Call`, or `ProcessEvent` from background worker threads (relay, save `HostWorker`, scan threads). Guard entry points with `x0::on_game_thread()` and marshal callbacks back via `x0::post(...)`.
+- **Invalidate `UClass*` / `UStruct*` caches on map change**: Clear per-class reflection caches inside `clear_caches()` (triggered when `x0::local_world_epoch()` increments) so unloaded Blueprint `UClass*` pointers can never alias freshly allocated classes after GC.
+- **SEH leaf helpers only**: MSVC forbids C++ objects with destructors (`std::string`, `std::vector`) inside `__try`/`__except`. Keep SEH reads in tiny POD leaf functions (`rd_seh`, `ctListSeh`, `invReadableSeh`).
+- **MSVC 32-bit `long` clamp trap**: On Windows, `std::lround` returns 32-bit `long`. Always clamp as `double` **before** calling `std::lround` (`(int)std::lround(std::clamp(v, 50.0, 1200.0))`) so huge floats cannot overflow to `LONG_MIN`.
+- **Verify reflection assumptions against the live game**: Never assume a UE property exists or has a convenient type without verifying in-game or in `tests/callcheck/CALLS.tsv`:
+  - `CppMediator::GetPrototypeID(Actor)` returns an `int32_t` hash, **not** an `FString` SID.
+  - `Guid.A/B/C/D` exists on `InteractableObject` / `PlayerStash`, **not** on `BP_AI_Human_C` (`DeadBody`).
+  - `CharacterMovement->MaxWalkSpeed` is a single mutable current-speed float (overwritten by NOLA every tick), **not** static `{walk, run, sprint}` gait thresholds.
+  - `AActor::GetActorBounds` includes Niagara VFX plumes (useless for anomaly trigger cylinders — use `UShapeComponent`).
+
+---
+
+## Part 2: MSVC Toolchain & `vcvars64.bat` Workflow
+
+### 2.1 Why `vcvars64.bat` Is Required
+
+Windows PowerShell and standard `cmd.exe` terminals do **not** put MSVC on `PATH` or populate `INCLUDE` / `LIB` / Windows SDK variables by default. Running `vcvars64.bat` initializes the x64 native build environment for:
+- `cl.exe` (MSVC C++20 compiler)
+- `link.exe` / `lib.exe` (linker & librarian)
+- `rc.exe` (Win32 resource compiler for `src/s2x_data.rc` embedded RCDATA tables)
+- `dumpbin.exe` (PE export/import/section inspection)
+- `cmake` / `ninja` / `msbuild`
+
+### 2.2 Portable Discovery via `tests/_vsenv.cmd`
+
+Never hard-code `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\...` in new scripts — contributors use different editions (Community, Professional, Enterprise, BuildTools) and newer Visual Studio releases (VS 2022 / VS 18).
+
+Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat`:
+
+```bat
+call tests\_vsenv.cmd || exit /b 1
+cl /nologo /EHsc /std:c++20 /O2 /W3 ...
+```
+
+### 2.3 Critical PowerShell Gotcha (Environment Persistence)
+
+Running `cmd /c "call vcvars64.bat"` in PowerShell **discards** all environment variables as soon as `cmd.exe` exits — the next command in PowerShell will still fail with `'cl' is not recognized`.
+
+Always chain the environment setup and the compiler/tool invocation inside **one** `cmd /c` call (or run a `.cmd`/`.bat` wrapper):
+
+```powershell
+# Compile and run a single offline C++ test cleanly from PowerShell 5.1:
+cmd /c "call tests\_vsenv.cmd && cl /nologo /EHsc /std:c++20 /O2 /Isrc tests\wsplice\test_cap.cpp src\s2m_wsplice.cpp /Fe:tests\wsplice\test_cap.exe && tests\wsplice\test_cap.exe"
+
+# Syntax/compile-check a single pure logic header or standalone test without a full DLL build:
+cmd /c "call tests\_vsenv.cmd && cl /nologo /EHsc /std:c++20 /Zs /W3 /Isrc src\s2r_budget_logic.h"
+
+# Inspect PE exports or delay-load imports (e.g. verifying AK::SoundEngine::PostEvent or steam_api64):
+cmd /c "call tests\_vsenv.cmd && dumpbin /exports Stalker2-Win64-Shipping.exe | findstr PostEvent"
+cmd /c "call tests\_vsenv.cmd && dumpbin /imports NolaNative.dll | findstr /i steam"
+```
+
+### 2.4 Full DLL & Fast Incremental Builds
+
+| Workflow | Command | Notes |
+|---|---|---|
+| **Standard full build** | `cppbuild\build.bat` | Visual Studio generator (`Game__Shipping__Win64`), compiles RE-UE4SS + `NolaNative.dll`. |
+| **Fast incremental build** | `tools\nola_build_fast.bat <cppbuild> <ue4ss_build>` | Ninja + `sccache` + prebuilt UE4SS `.lib` cache; skips rebuilding UE4SS and links only `NolaNative.dll` in seconds. |
+| **Cached local build** | `tools\nola_build_cached.bat` | Wrapper driving the fast Ninja + `sccache` flow. |
+| **Offline test suite** | `powershell -File tools\run_tests.ps1 --all --jobs 4` | Calls `tests/_vsenv.cmd` inside each C++ test's `build_*.bat` automatically. |
+| **C# installer check** | `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /t:exe /out:%TEMP%\NolaSetup.exe modwork\s2coop\tools\installer\NolaSetup.cs` | Verifies `NolaSetup.cs` compiles cleanly with zero extra SDKs. |
+
+### 2.5 Common MSVC Build Pitfalls in NOLA
+
+1. **`<windows.h>` `near` / `far` / `min` / `max` macro collisions**:
+   - Always define `NOMINMAX` before `<windows.h>`.
+   - Windows headers define `#define near` and `#define far` (empty legacy 16-bit macros), which break local variables or struct fields named `near` / `far` (as happened in `src/s2m_throw.cpp`). Include pure `*_logic.h` headers *before* `<windows.h>`, or `#undef near` / `#undef far` immediately after `<windows.h>`.
+2. **`RCDATA` table dependency tracking**:
+   - `src/CMakeLists.txt` parses `src/s2x_data.rc` at configure time to register `OBJECT_DEPENDS` on every embedded `data/*` file. If you add/remove a file in `data/`, update `src/s2x_data.rc` (via `tools/gen_x0_data.py --rc`) so CMake reconfigures and re-embeds resources.
+3. **PowerShell 5.1 command chaining**:
+   - Windows ships PowerShell 5.1 by default, which does **not** support `&&` or `||` outside `cmd /c "..."`. Use `;` and check `$LASTEXITCODE` in PowerShell scripts.

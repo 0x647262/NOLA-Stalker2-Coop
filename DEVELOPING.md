@@ -2,9 +2,11 @@
 
 [← Back to the overview](README.md)
 
+For module boundaries, contributor invariants and sharp edges, read [AGENTS.md](AGENTS.md).
+
 ## Requirements
 
-- Windows 10/11 x64 and your own copy of S.T.A.L.K.E.R. 2 on Steam (game build 26123434 for v1.3.x).
+- Windows 10/11 x64 and your own copy of S.T.A.L.K.E.R. 2 on Steam (game build 26123434).
 - Visual Studio 2022 Build Tools (MSVC, CMake, Ninja) and Rust stable (MSVC toolchain), both needed by RE-UE4SS.
 - A [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) checkout (tested at `5e62799`).
 - [uv](https://docs.astral.sh/uv/) for the Python tools and tests, Node.js 20+ for the RE helper scripts.
@@ -35,7 +37,16 @@ cppbuild\build.bat
 
 The output is `cppbuild\Output\...\Game__Shipping__Win64\` (`main.dll`). `tools\nola_build_fast.bat` and `tools\nola_build_cached.bat` do incremental builds, and `tools\build_rel.ps1` makes a release build.
 
-The DLL embeds the tables in `data/`. If you change a generator's input, regenerate its table first: `uv run --no-project python -I tools\gen_<table>.py`. How runtime tables work is in [docs/RELEASE.md](docs/RELEASE.md).
+The DLL embeds the tables in `data/`. Most tables are generated from unpacked STALKER 2.1 `.cfg` files by `tools\gen_*.py` on top of the shared parser `tools\s2cfg.py`, which supports both **monolithic** `.cfg` dumps (`GameData\*.cfg`, via `--gamedata <path>` or `S2_GAMEDATA`) and **split ZoneKit** dumps (`GameData\<Group>\**\*.cfg`, via `--gamedata <path>` or `S2_ZONEKIT`):
+
+```
+uv run --no-project python -I tools\gen_<table>.py --gamedata <path>
+uv run --no-project python -I tools\gen_<table>.py --gamedata <path> --check
+```
+
+Pass `--check` (supported by most generators) to diff against the committed table without overwriting it. Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and cannot be regenerated from a `.cfg` dump alone: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
+
+How runtime tables are embedded and refreshed for a new game patch is in [docs/RELEASE.md](docs/RELEASE.md) and [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md).
 
 ## Run the tests
 
@@ -72,8 +83,13 @@ Use what you learn to write your own code. Don't commit decompiler output (see [
 
 ## Design notes
 
-- [docs/RELEASE.md](docs/RELEASE.md): what a release contains and how runtime tables are embedded.
-- [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md): how the Steam connection works.
+- [docs/RELEASE.md](docs/RELEASE.md): what a release contains, how runtime tables are embedded, and how to regenerate tables for a new game patch.
+- [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md): static table architecture, `.cfg` vs `.uasset` sources, and runtime UE reflection boundaries.
+- [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md): `x0` UE5 reflection playbook, dynamic `UClass`/`UFunction` scanning, GC/SEH rules, and MSVC `vcvars64` build/test workflows.
+- [docs/SYNC_ARCHITECTURE.md](docs/SYNC_ARCHITECTURE.md): multiplayer synchronization architecture across subsystems.
+- [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md): how the Steam P2P connection and loopback shim work.
+- [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md): planned cross-store Epic Online Services (EOS) P2P and lobby route.
+- [docs/WORLD_PARTITION_STREAMING_SOURCE.md](docs/WORLD_PARTITION_STREAMING_SOURCE.md): distant-player World Partition streaming design and client-side LOS mitigation (`ndlos`).
 
 ---
 

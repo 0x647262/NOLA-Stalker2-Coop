@@ -56,14 +56,14 @@ This repository holds the full source of the mod: the native UE4SS C++ mod, the 
 | `src/` | The native mod (`main.dll`), C++ on top of [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) |
 | `cppbuild/` | CMake build of the DLL |
 | `data/` | Tables the DLL embeds (IDs and rules, no game text) |
-| `tools/` | Generators for the data tables, build and test helpers |
+| `tools/` | Generators for the data tables (`tools/s2cfg.py` and STALKER 2.1 `.cfg` generators), build and test helpers |
 | `tests/` | Offline tests, run by CI on every pull request |
 | `assets/` | NOLA's own art (title logo) |
 | `modwork/` | Pak build, release builder, installer, Lua side, dev tools |
 | `re/` | Ghidra scripts and the name database builder (you generate the data from your own game) |
-| `docs/` | Design notes |
+| `docs/` | Design notes ([release & tables](docs/RELEASE.md), [data design](docs/DATA_DESIGN.md), [UE reflection & MSVC](docs/UE_REFLECTION.md), [sync architecture](docs/SYNC_ARCHITECTURE.md), [Steam](docs/STEAM_DESIGN.md), [EOS](docs/EPIC_DESIGN.md), [World Partition](docs/WORLD_PARTITION_STREAMING_SOURCE.md)) |
 
-Building, testing and the folder setup are in [DEVELOPING.md](DEVELOPING.md).
+Building, testing and the folder setup are in [DEVELOPING.md](DEVELOPING.md). Contributor architecture notes and invariants (also used by AI coding assistants) are in [AGENTS.md](AGENTS.md).
 
 ## How to contribute
 

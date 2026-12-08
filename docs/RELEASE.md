@@ -26,6 +26,22 @@ One row for every file the DLL opens and every dev-only flag.
 
 Order of `x0::table`: the bridge file wins when it exists (dev override, per-PC copy); otherwise the embedded copy (flag `taball`, default 1; 0 = bridge only, the RC1 behaviour). `tabText` in s2m_items is the same order for the container tables (flag `contall`).
 
+## Regenerating tables for a new game patch
+
+The `.cfg`-driven generators in `tools/gen_*.py` share `tools/s2cfg.py`, which reads both **monolithic** `.cfg` dumps (`GameData/*.cfg`) and **split ZoneKit** dumps (`GameData/<Group>/**/*.cfg`). Point them at your unpacked game data with `--gamedata <path>` (or set `S2_GAMEDATA` / `S2_ZONEKIT`):
+
+```
+uv run --no-project python -I tools/gen_<table>.py --gamedata <path> --check
+uv run --no-project python -I tools/gen_<table>.py --gamedata <path>
+```
+
+Use `--check` first to preview diffs without writing, then regenerate and run `uv run --no-project python -I tools/gen_x0_data.py --rc` if the set of embedded tables changed.
+
+- **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and require asset exports to rebuild.
+- **Retired tables:** `s2u_lockbrk.tsv` was replaced by pure UE reflection (`x0::find_brk_event`), so no static lock-break table is needed. `s2u_dlg_header.tsv`, `s2u_qpick.tsv`, and `s2u_basekit.txt` were removed.
+
+See [DATA_DESIGN.md](DATA_DESIGN.md) for the full table inventory and data architecture.
+
 ## Dev-only inputs and flags (class c)
 
 Dev inputs (`role.txt`, `state.json`, `s2cmd.txt`, `relay_record.txt`, the `s2x_data\` loose override) are compiled only when `S2X_RELEASE` is off. A release build (`S2X_RELEASE=ON`) locks every class c flag to its default: flags.txt, `fset` and the host cannot turn them on. A new dev input gets a class c row with a marker and an `#ifndef S2X_RELEASE` guard.
