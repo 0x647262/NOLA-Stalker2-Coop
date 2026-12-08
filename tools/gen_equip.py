@@ -47,11 +47,11 @@ def build(gd: str) -> Tuple[List[Tuple[str, str, str, str]], List[Tuple[str, str
     armor_gen_rows: List[Tuple[str, str]] = []
 
     for key, node in items.items():
-        if key.startswith("[") or "Template" in key:
+        if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
-        if refurl and refurl != "../ItemPrototypes.cfg":
+        if refurl and refurl != "../ItemPrototypes.cfg" and not refurl.startswith("@BaseGame/ItemPrototypes"):
             continue
         item_type = s2cfg.resolve_get(items, key, "Type", default="")
         kind = TYPE_TO_KIND.get(item_type)

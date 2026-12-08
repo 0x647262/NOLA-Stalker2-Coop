@@ -142,6 +142,7 @@ def main():
     ap.add_argument("--pak", default="", help="Path to zzzzzz_Nola_P.pak (overrides --pak-dir)")
     ap.add_argument("--pak-dir", default="", help="Folder containing zzzzzz_Nola_P.pak (defaults to <game-dir>/Stalker2/Content/Paks/~mods)")
     ap.add_argument("--no-pak", action="store_true", help="Skip staging paks (DLL/UE4SS only)")
+    ap.add_argument("--data", default=DATA_DIR, help="Data dir used to verify embedded tables (defaults to repo data/)")
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME), help="STALKER 2 install dir fallback")
     ap.add_argument("--keep-pdb-path", action="store_true", help="Do not neutralize embedded PDB path in main.dll")
     a = ap.parse_args()
@@ -185,7 +186,7 @@ def main():
         die("invalid PNG title art: " + TITLE_SRC)
 
     dll_bytes = open(a.dll, "rb").read()
-    emb_count = verify_embedded_tables(dll_bytes, DATA_DIR)
+    emb_count = verify_embedded_tables(dll_bytes, a.data)
     if not a.keep_pdb_path:
         dll_bytes, _ = pe_pdb_patch(dll_bytes)
 
@@ -252,6 +253,10 @@ def main():
             if not staged_paks:
                 print("WARN: no NOLA pak found (use --pak or build nola_pak target)")
 
+    mod_manifest = os.path.join(a.data, "mod_build_manifest.txt")
+    if os.path.isfile(mod_manifest):
+        shutil.copy2(mod_manifest, os.path.join(st_root, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative", "mod_build_manifest.txt"))
+
     # Collect relative file list + SHA256
     staged = []
     for root, _, fs in os.walk(st_root):
@@ -265,6 +270,9 @@ def main():
     with open(sums_path, "w", encoding="ascii", newline="\n") as fh:
         for rel, _, _, h in staged:
             fh.write("%s  %s\n" % (h, rel))
+
+    if os.path.isfile(mod_manifest):
+        shutil.copy2(mod_manifest, os.path.join(os.path.dirname(out_root), "mod_build_manifest.txt"))
 
     if a.zip_path:
         zp = os.path.abspath(a.zip_path)

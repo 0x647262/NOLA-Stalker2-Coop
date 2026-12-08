@@ -36,10 +36,18 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
    - Bootstraps `repak.exe` via `cargo` if not cached.
    - Unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`.
    - Decodes `.cfg.bin` → plain `.cfg` via `tools/bin2cfg.py`.
-   - Runs all 22 `.cfg`-driven `tools/gen_*.py` generators + `tools/gen_x0_data.py --rc`.
+   - Runs all `.cfg`-driven `tools/gen_*.py` generators + `tools/gen_x0_data.py --rc`.
 2. Run `uv run --no-project python -I tools/check_exe_sigs.py` (CMake `nola_check_exe` target) to statically verify all 6 `UE4SS_Signatures/*.lua` AOB patterns against the updated `Stalker2-Win64-Shipping.exe`.
 3. Run `uv run --no-project python -I tools/gen_pak.py` (CMake `nola_pak` target) to regenerate `zzzzzz_Nola_P.pak` from decoded `.cfg`s + `paksrc/static/` and verify with `modwork/s2coop/tools/check_pak_nodes.py`.
 4. Build `NolaNative` (+ `UE4SS` + `proxy`) and run `uv run --no-project python -I tools/stage_dist.py` (CMake `nola_dist` target) to emit the drop-in `Stalker2\` folder and `.zip`.
+
+## Building a mod-integrated package (`-DNOLA_MODS_DIR`)
+
+To integrate a user's `~mods` folder (e.g. item/weapon/stash/balance overhauls) without modifying tracked `data/`:
+
+- Configure CMake with `-DNOLA_MODS_DIR="<path-to-~mods>"` (and optional `-DNOLA_MOD_QUESTS=off|<QuestSID1,QuestSID2>`).
+- `tools/mod_overlay.py` unpacks non-NOLA `.pak`s in UE5 `_P` precedence order, overlays `{bpatch}`/`{bskipref}`/`{refkey}`/`removenode`/`[*]` patches onto a build-dir merged `GameData`, and writes regenerated tables, `s2n_vend.inc`, `s2x_data.rc`, and `mod_build_manifest.txt` into `${CMAKE_BINARY_DIR}/mod_data/`.
+- `NolaNative` compiles with `-DNOLA_VEND_INC` and the staged `s2x_data.rc`, and `stage_dist.py --data "${CMAKE_BINARY_DIR}/mod_data"` verifies all 36 embedded tables against the modded outputs and copies `mod_build_manifest.txt` alongside `SHA256SUMS.txt`.
 
 - **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and remain pinned unless regenerated from asset exports.
 

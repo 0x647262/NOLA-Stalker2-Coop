@@ -306,10 +306,11 @@ def write_text(path, text):
         fh.write(text)
 
 
-def generate_stage(gamedata, data_dir, stage_root):
+def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allow_mod_quests=None):
     gd_out = os.path.join(stage_root, GAMEDATA_REL)
     qnp_out = os.path.join(gd_out, "QuestNodePrototypes")
     os.makedirs(qnp_out, exist_ok=True)
+    allow_mod_quests = allow_mod_quests or set()
 
     # 1. Copy static NOLA prototypes (avatar, puppet, downed, npccopy, relation)
     static_count = 0
@@ -345,6 +346,9 @@ def generate_stage(gamedata, data_dir, stage_root):
         nt = props.get("NodeType", "")
         qsid = props.get("QuestSID", "").strip()
         if not qsid or not nt:
+            continue
+        if vanilla_quest_sids is not None and sid not in vanilla_quest_sids and qsid not in allow_mod_quests:
+            counts["mod_quest_skipped"] += 1
             continue
         bf = props.get("BrokenGameDataFilter", "").strip()
         rep = props.get("Repeatable", "").strip().lower() == "true"
@@ -552,9 +556,12 @@ def main():
     ap = argparse.ArgumentParser(description="Generate zzzzzz_Nola_P.pak from GameData configs + data/*.tsv + paksrc/static.")
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME))
     ap.add_argument("--gamedata", default="", help="Decoded GameData folder (defaults to .tools/gamedata/cfg/.../GameData)")
+    ap.add_argument("--mods-dir", default="", help="Optional third-party ~mods directory (uses merged GameData + filters new mod quests)")
+    ap.add_argument("--mod-quests", default="off", help="Brand-new modded QuestSIDs to mirror: 'off' (default) or comma-separated QuestSID allowlist")
     ap.add_argument("--data", default=DATA_DIR)
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "zzzzzz_Nola_P.pak"))
     ap.add_argument("--skip-verify", action="store_true")
+    ap.add_argument("--skip-bad-bin", action="store_true")
     a = ap.parse_args()
 
     sys.path.insert(0, TOOLS)
@@ -562,7 +569,22 @@ def main():
     repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
 
     gd = a.gamedata
-    if not gd:
+    vanilla_q_sids = None
+    allow_mod_quests = set()
+    if a.mod_quests and a.mod_quests.strip().lower() != "off":
+        allow_mod_quests = {x.strip() for x in a.mod_quests.split(",") if x.strip()}
+
+    if a.mods_dir:
+        merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
+        if not gd:
+            base_gd = os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData")
+            if not os.path.isdir(base_gd):
+                import refresh_gamedata
+                base_gd = refresh_gamedata.unpack_and_decode(repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata"))
+            import mod_overlay
+            mod_overlay.merge_mods_into_gamedata(base_gd, a.mods_dir, out_gamedata=merged_gd, dry_run=False, skip_bad_bin=a.skip_bad_bin)
+            gd = merged_gd
+    elif not gd:
         cached = os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData")
         if os.path.isdir(cached):
             gd = cached
@@ -570,11 +592,20 @@ def main():
             import refresh_gamedata
             gd = refresh_gamedata.unpack_and_decode(repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata"))
 
+    for cand in (
+        os.path.join(os.path.dirname(os.path.abspath(gd)), "vanilla_quest_sids.txt"),
+        os.path.join(os.path.abspath(a.data), "vanilla_quest_sids.txt"),
+    ):
+        if os.path.isfile(cand):
+            with open(cand, encoding="utf-8") as fh:
+                vanilla_q_sids = {ln.strip() for ln in fh if ln.strip()}
+            break
+
     work = tempfile.mkdtemp(prefix="nola_pak_")
     try:
         stage = os.path.join(work, "zzzzzz_Nola_P")
         os.makedirs(stage)
-        st_n, counts = generate_stage(gd, a.data, stage)
+        st_n, counts = generate_stage(gd, a.data, stage, vanilla_quest_sids=vanilla_q_sids, allow_mod_quests=allow_mod_quests)
         print("Staged %d static cfgs + nodes: %s" % (st_n, dict(sorted(counts.items()))))
 
         if not a.skip_verify:

@@ -1,0 +1,739 @@
+"""STALKER 2 mod .pak overlay and {bpatch} AST merger for NOLA generators.
+
+Unpacks third-party mod .pak files in UE5 mount precedence order (non-_P paks first,
+then _P patch paks, alphabetical within each tier; skipping NOLA's own zzzzzz_Nola*.pak),
+discovers configs across all 3 STALKER 2 mod roots:
+  - Stalker2/Content/GameLite/GameData/**
+  - Stalker2/Content/GameLite/DLCGameData/**
+  - Stalker2/Mods/<Plugin>/Content/GameLite/ModGameData/<Plugin>/**
+including *.cfg, *.cfg.bin, and *.cfg_patch* files.
+
+Preserves subtable paths (e.g. WeaponData/WeaponGeneralSetupPrototypes,
+WeaponData/CharacterWeaponSettingsPrototypes, ItemPrototypes/QuestItemPrototypes),
+applies STALKER 2 {bpatch} / {bskipref} / {refkey} / removenode / [*] semantics on a
+nested struct AST with subtable-scoped refkey resolution, and writes a clean merged
+GameData tree (with DLC folded in and no duplicate sibling DLCGameData).
+"""
+import argparse
+import collections
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(TOOLS)
+
+STRUCT_BEGIN_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?\s*$")
+REMOVE_COLON_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*removenode\s*$", re.I)
+KV_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*=\s*(.*)$")
+IDX_RE = re.compile(r"^\[(\d+)\]$")
+
+# Subtables whose files live under a subfolder and MUST stay distinct (never flattened together!)
+SUBTABLE_PATTERNS = (
+    ("WeaponData/WeaponGeneralSetupPrototypes", ("weapongeneralsetupprototypes", "weapongeneralsetup")),
+    ("WeaponData/CharacterWeaponSettingsPrototypes", ("characterweaponsettingsprototypes", "characterweaponsettings")),
+    ("WeaponData/WeaponAttributesPrototypes", ("weaponattributesprototypes", "weaponattributes")),
+    ("ItemPrototypes/QuestItemPrototypes", ("questitemprototypes",)),
+)
+
+# Canonical top-level groups mapped to their output subpath under GameData/
+TOP_GROUPS = {
+    "ItemPrototypes",
+    "ItemGeneratorPrototypes",
+    "QuestNodePrototypes",
+    "QuestPrototypes",
+    "EffectPrototypes",
+    "ObjPrototypes",
+    "NPCPrototypes",
+    "TradePrototypes",
+    "StashPrototypes",
+    "DialogPrototypes",
+    "DialogChainPrototypes",
+    "GlobalVariablePrototypes",
+    "JournalQuestPrototypes",
+    "DifficultyPrototypes",
+    "AnomalyPrototypes",
+    "ArtifactSpawnerPrototypes",
+    "SpawnActorPrototypes",
+    "DestructibleObjectPrototypes",
+    "MeshGeneratorPrototypes",
+    "MeshPrototypes",
+    "RelationPrototypes",
+    "AIPrototypes",
+    "ALifePrototypes",
+    "PackOfItemsGroupPrototypes",
+    "UpgradePrototypes",
+    "NotePrototypes",
+    "BackpackPrototypes",
+    "DialogPoolPrototypes",
+}
+
+ALL_SUBTABLES = [st for st, _ in SUBTABLE_PATTERNS] + sorted(TOP_GROUPS)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def strip_inline_comment(line):
+    """Strip // comments while preserving single/double-quoted strings and UE asset paths."""
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        c = line[i]
+        if c == "'" and not in_dq:
+            in_sq = not in_sq
+        elif c == '"' and not in_sq:
+            in_dq = not in_dq
+        elif c == "/" and not in_sq and not in_dq and i + 1 < n and line[i + 1] == "/":
+            if i == 0 or line[i - 1] != ":":
+                return line[:i].rstrip()
+        i += 1
+    return line.rstrip()
+
+
+def parse_meta(meta_str):
+    meta = {"bpatch": False, "bskipref": False, "refurl": None, "refkey": None}
+    if not meta_str:
+        return meta
+    for part in meta_str.split(";"):
+        t = part.strip()
+        if not t:
+            continue
+        low = t.lower()
+        if low == "bpatch":
+            meta["bpatch"] = True
+        elif low == "bskipref":
+            meta["bskipref"] = True
+        elif "=" in t:
+            k, v = t.split("=", 1)
+            kl = k.strip().lower()
+            if kl in ("refurl", "refkey"):
+                meta[kl] = v.strip()
+    return meta
+
+
+def is_cfg_filename(fn):
+    low = fn.lower()
+    return low.endswith(".cfg") or ".cfg_patch" in low
+
+
+def normalize_wildcards(node):
+    """Replace internal [*#N] keys with sequential [0], [1], ... in a newly added struct tree."""
+    new_items = collections.OrderedDict()
+    mx = -1
+    for k in node.items:
+        m = IDX_RE.match(k)
+        if m:
+            mx = max(mx, int(m.group(1)))
+    for k, v in node.items.items():
+        if k.startswith("[*#"):
+            mx += 1
+            nk = f"[{mx}]"
+        else:
+            nk = k
+        if isinstance(v, CfgStruct):
+            c = v.clone()
+            c.name = nk
+            c.meta["bpatch"] = False
+            c.meta["bskipref"] = False
+            normalize_wildcards(c)
+            new_items[nk] = c
+        else:
+            new_items[nk] = v
+    node.items = new_items
+    return node
+
+
+class CfgStruct:
+    __slots__ = ("name", "meta", "items")
+
+    def __init__(self, name, meta=None):
+        self.name = name
+        self.meta = meta or {"bpatch": False, "bskipref": False, "refurl": None, "refkey": None}
+        self.items = collections.OrderedDict()
+
+    def clone(self):
+        c = CfgStruct(self.name, dict(self.meta))
+        for k, v in self.items.items():
+            c.items[k] = v.clone() if isinstance(v, CfgStruct) else v
+        return c
+
+    def next_index(self):
+        mx = -1
+        for k in self.items:
+            m = IDX_RE.match(k)
+            if m:
+                mx = max(mx, int(m.group(1)))
+        return f"[{mx + 1}]"
+
+
+def parse_cfg_text(text):
+    """Parse a STALKER 2 .cfg file into an ordered list of top-level (name, CfgStruct | '__REMOVE__')."""
+    roots = []
+    stack = []
+    anon_counter = 0
+
+    for raw in text.splitlines():
+        line = strip_inline_comment(raw).strip()
+        if not line:
+            continue
+        if line == "struct.end":
+            if stack:
+                finished = stack.pop()
+                if not stack:
+                    roots.append((finished.name, finished))
+            continue
+
+        m = STRUCT_BEGIN_RE.match(line)
+        if m:
+            key, meta_s = m.group(1), m.group(2)
+            node = CfgStruct(key, parse_meta(meta_s))
+            if stack:
+                parent = stack[-1]
+                store_key = key
+                if key == "[*]":
+                    anon_counter += 1
+                    store_key = f"[*#{anon_counter}]"
+                parent.items[store_key] = node
+            stack.append(node)
+            continue
+
+        rm = REMOVE_COLON_RE.match(line)
+        if rm:
+            key = rm.group(1)
+            if stack:
+                stack[-1].items[key] = "__REMOVE__"
+            else:
+                roots.append((key, "__REMOVE__"))
+            continue
+
+        km = KV_RE.match(line)
+        if km and stack:
+            k, v = km.group(1), km.group(2).strip()
+            if v.lower() == "removenode":
+                stack[-1].items[k] = "__REMOVE__"
+            else:
+                store_key = k
+                if k == "[*]":
+                    anon_counter += 1
+                    store_key = f"[*#{anon_counter}]"
+                stack[-1].items[store_key] = v
+    return roots
+
+
+def render_struct(node, indent=0):
+    pad = "   " * indent
+    m_parts = []
+    if node.meta.get("refurl"):
+        m_parts.append("refurl=" + node.meta["refurl"])
+    if node.meta.get("refkey"):
+        m_parts.append("refkey=" + node.meta["refkey"])
+    m_str = (" {" + ";".join(m_parts) + "}") if m_parts else ""
+    lines = [f"{pad}{node.name} : struct.begin{m_str}"]
+    for k, v in node.items.items():
+        if v == "__REMOVE__":
+            continue
+        if isinstance(v, CfgStruct):
+            v_out = v
+            if v_out.name != k:
+                v_out = v.clone()
+                v_out.name = k
+            lines.extend(render_struct(v_out, indent + 1))
+        else:
+            if v == "":
+                lines.append(f"{pad}   {k} =")
+            else:
+                lines.append(f"{pad}   {k} = {v}")
+    lines.append(f"{pad}struct.end")
+    return lines
+
+
+def apply_bpatch(target, patch, stats):
+    """Apply STALKER 2 {bpatch} AST overlay from `patch` onto `target` in-place."""
+    for raw_k, val in patch.items.items():
+        is_wildcard = raw_k.startswith("[*#")
+        if val == "__REMOVE__":
+            if raw_k in target.items:
+                del target.items[raw_k]
+                stats["removenode"] += 1
+            continue
+
+        if is_wildcard:
+            nk = target.next_index()
+            if isinstance(val, CfgStruct):
+                c = val.clone()
+                c.name = nk
+                c.meta["bpatch"] = False
+                c.meta["bskipref"] = False
+                normalize_wildcards(c)
+                target.items[nk] = c
+            else:
+                target.items[nk] = val
+            stats["wildcard_append"] += 1
+            continue
+
+        if isinstance(val, CfgStruct):
+            if val.meta.get("bskipref"):
+                c = val.clone()
+                c.meta["bpatch"] = False
+                c.meta["bskipref"] = False
+                normalize_wildcards(c)
+                target.items[raw_k] = c
+                stats["bskipref_replace"] += 1
+            elif isinstance(target.items.get(raw_k), CfgStruct):
+                apply_bpatch(target.items[raw_k], val, stats)
+            else:
+                c = val.clone()
+                c.meta["bpatch"] = False
+                c.meta["bskipref"] = False
+                normalize_wildcards(c)
+                target.items[raw_k] = c
+        else:
+            target.items[raw_k] = val
+            stats["scalar_patch"] += 1
+
+
+def merge_inherited_struct(parent, child):
+    """In S2 refkey inheritance, child structs WITHOUT bskipref merge into parent sub-structs."""
+    out = parent.clone()
+    out.name = child.name
+    for raw_k, val in child.items.items():
+        if val == "__REMOVE__":
+            out.items.pop(raw_k, None)
+            continue
+        if raw_k.startswith("[*#"):
+            nk = out.next_index()
+            if isinstance(val, CfgStruct):
+                c = val.clone()
+                c.name = nk
+                normalize_wildcards(c)
+                out.items[nk] = c
+            else:
+                out.items[nk] = val
+            continue
+        if isinstance(val, CfgStruct):
+            if val.meta.get("bskipref") or not isinstance(out.items.get(raw_k), CfgStruct):
+                c = val.clone()
+                c.meta["bpatch"] = False
+                c.meta["bskipref"] = False
+                normalize_wildcards(c)
+                out.items[raw_k] = c
+            else:
+                out.items[raw_k] = merge_inherited_struct(out.items[raw_k], val)
+        else:
+            out.items[raw_k] = val
+    return out
+
+
+def classify_subtable(rel_path):
+    """Map any of the 3 STALKER 2 config root paths to its exact subtable key."""
+    p = rel_path.replace("\\", "/")
+    low = p.lower()
+    fname = os.path.basename(low)
+    stem = fname.split(".cfg", 1)[0]
+
+    # 1. Exact subtables that MUST stay separate from parent directory
+    for subtable, needles in SUBTABLE_PATTERNS:
+        if any(n in stem or n in low for n in needles):
+            return subtable
+
+    # 2. WeaponData files without explicit subtable filename: infer by directory + keywords
+    if "/weapondata/" in low or low.startswith("weapondata/"):
+        if "character" in stem or "settings" in stem:
+            return "WeaponData/CharacterWeaponSettingsPrototypes"
+        if "attr" in stem:
+            return "WeaponData/WeaponAttributesPrototypes"
+        return "WeaponData/WeaponGeneralSetupPrototypes"
+
+    # 3. Canonical top-level groups
+    parts = [x for x in p.split("/") if x]
+    for seg in parts:
+        base = seg.split(".cfg", 1)[0] if ".cfg" in seg.lower() else seg
+        if base in TOP_GROUPS:
+            return base
+    return None
+
+
+def refurl_to_subtable(refurl, default_subtable):
+    if not refurl:
+        return default_subtable
+    st = classify_subtable(refurl)
+    return st or default_subtable
+
+
+def pak_sort_key(path):
+    """UE5 FPakPlatformFile order: non-_P base/NC/OC paks first, then _P patch paks, alphabetical within each."""
+    base = os.path.basename(path).lower()
+    stem = base[:-4] if base.endswith(".pak") else base
+    is_p = 1 if stem.endswith("_p") else 0
+    return (is_p, base, path.lower())
+
+
+def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
+    """Unpack all non-NOLA .pak files in mods_dir in UE5 precedence order."""
+    paks = []
+    for root, _, fs in os.walk(mods_dir):
+        for fn in fs:
+            if not fn.lower().endswith(".pak"):
+                continue
+            low = fn.lower()
+            if low.startswith("zzzzzz_nola") or low.startswith("zzzzzzz_nola"):
+                continue
+            paks.append(os.path.join(root, fn))
+    paks.sort(key=pak_sort_key)
+
+    pak_manifest = []
+    mod_cfgs = []  # (pak_name, subtable, rel_path, text)
+    for idx, pak in enumerate(paks):
+        sz = os.path.getsize(pak)
+        pname = os.path.basename(pak)
+        pak_manifest.append((pname, sz, sha256_file(pak)))
+        if sz <= 500:
+            continue
+        u_dir = os.path.join(work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}")
+        os.makedirs(u_dir, exist_ok=True)
+        r = subprocess.run([repak, "unpack", "-q", "-f", "-o", u_dir, pak], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("ERROR: repak unpack failed on %s: %s" % (pname, (r.stderr or r.stdout).strip()[:200]))
+
+        has_bin = any(
+            f.lower().endswith(".cfg.bin")
+            for _, _, fs in os.walk(u_dir)
+            for f in fs
+        )
+        if has_bin:
+            br = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir], capture_output=True, text=True)
+            if br.returncode != 0:
+                msg = "bin2cfg failed on %s: %s" % (pname, (br.stderr or br.stdout).strip()[-200:])
+                if skip_bad_bin:
+                    print("WARN:", msg, file=sys.stderr)
+                else:
+                    sys.exit("ERROR: " + msg)
+
+        for rdir, _, fs in os.walk(u_dir):
+            for fn in sorted(fs):
+                if not is_cfg_filename(fn):
+                    continue
+                full = os.path.join(rdir, fn)
+                rel = os.path.relpath(full, u_dir).replace("\\", "/")
+                if "gamelite/" not in rel.lower():
+                    continue
+                sub = classify_subtable(rel)
+                if not sub:
+                    continue
+                txt = open(full, encoding="utf-8-sig", errors="replace").read()
+                mod_cfgs.append((pname, sub, rel, txt))
+    return pak_manifest, mod_cfgs
+
+
+def base_files_for_subtable(gamedata, subtable):
+    """Collect all stock + DLCGameData files belonging to `subtable`."""
+    files = []
+    gl_root = os.path.dirname(gamedata)
+    roots = [gamedata]
+    dlc_root = os.path.join(gl_root, "DLCGameData")
+    if os.path.isdir(dlc_root):
+        for dlc in sorted(os.listdir(dlc_root)):
+            dp = os.path.join(dlc_root, dlc)
+            if os.path.isdir(dp):
+                roots.append(dp)
+
+    if "/" in subtable:
+        # Subtable like WeaponData/WeaponGeneralSetupPrototypes or ItemPrototypes/QuestItemPrototypes
+        parts = subtable.split("/")
+        for root in roots:
+            mono = os.path.join(root, *parts) + ".cfg"
+            sub = os.path.join(root, *parts)
+            if os.path.isfile(mono):
+                files.append(mono)
+            if os.path.isdir(sub):
+                for r, _, fs in os.walk(sub):
+                    for fn in sorted(fs):
+                        if fn.lower().endswith(".cfg"):
+                            files.append(os.path.join(r, fn))
+    else:
+        for root in roots:
+            mono = os.path.join(root, subtable + ".cfg")
+            sub = os.path.join(root, subtable)
+            if os.path.isfile(mono):
+                files.append(mono)
+            if os.path.isdir(sub):
+                for r, _, fs in os.walk(sub):
+                    for fn in sorted(fs):
+                        if not fn.lower().endswith(".cfg"):
+                            continue
+                        full = os.path.join(r, fn)
+                        # Keep QuestItemPrototypes.cfg out of base ItemPrototypes!
+                        if subtable == "ItemPrototypes" and fn.lower() == "questitemprototypes.cfg":
+                            continue
+                        files.append(full)
+    return files
+
+
+def load_subtables(gamedata, subtables):
+    """Load ONLY the requested subtables (lazy loading) into {subtable: OrderedDict(sid -> CfgStruct)}."""
+    db = {}
+    for st in subtables:
+        store = collections.OrderedDict()
+        for fp in base_files_for_subtable(gamedata, st):
+            txt = open(fp, encoding="utf-8-sig", errors="replace").read()
+            for name, node in parse_cfg_text(txt):
+                if node == "__REMOVE__":
+                    store.pop(name, None)
+                else:
+                    store[name] = node
+        db[st] = store
+    return db
+
+
+def is_template_or_patch_sid(sid):
+    low = sid.lower()
+    if "template" in low:
+        return True
+    if low.endswith("patch") or low.endswith("_patch") or "basepatch" in low:
+        return True
+    return False
+
+
+def resolve_refkey_scoped(node, subtable, db, patch_templates=None, depth=0):
+    """Resolve refkey inheritance scoped to refurl's subtable (then current subtable) without wiping refkey."""
+    rk = node.meta.get("refkey")
+    if not rk or depth > 8:
+        c = node.clone()
+        normalize_wildcards(c)
+        return c
+
+    tgt_sub = refurl_to_subtable(node.meta.get("refurl"), subtable)
+    parent = None
+    if tgt_sub in db and rk in db[tgt_sub]:
+        parent = db[tgt_sub][rk]
+    elif subtable in db and rk in db[subtable]:
+        parent = db[subtable][rk]
+    elif patch_templates and rk in patch_templates.get(subtable, {}):
+        parent = patch_templates[subtable][rk]
+
+    if parent is None or parent is node:
+        c = node.clone()
+        normalize_wildcards(c)
+        return c
+
+    resolved_parent = resolve_refkey_scoped(parent, tgt_sub, db, patch_templates, depth + 1)
+    merged = merge_inherited_struct(resolved_parent, node)
+    # Preserve refkey so downstream generators (gen_weapons_main chain depth, gen_loot_sids MoneyCardTemplate)
+    # keep accurate inheritance chains! Normalize @BaseGame/... refurl to canonical form only when target is same group.
+    merged.meta = dict(node.meta)
+    merged.meta["bpatch"] = False
+    merged.meta["bskipref"] = False
+    if merged.meta.get("refurl") and tgt_sub == subtable:
+        merged.meta["refurl"] = None
+    return merged
+
+
+def apply_bpatch_with_templates(tgt, patch, subtable, patch_templates, stats, seen=None):
+    """Apply a {bpatch} block, first applying any refkey patch template chain."""
+    if seen is None:
+        seen = set()
+    rk = patch.meta.get("refkey")
+    if rk and rk not in seen:
+        tpl = patch_templates.get(subtable, {}).get(rk)
+        if tpl is not None and tpl is not patch:
+            seen.add(rk)
+            apply_bpatch_with_templates(tgt, tpl, subtable, patch_templates, stats, seen)
+    apply_bpatch(tgt, patch, stats)
+
+
+def write_subtable(out_gamedata, subtable, store):
+    """Write merged subtable preserving exact subpath layout (never flattening WeaponData or QuestItemPrototypes!)."""
+    if "/" in subtable:
+        parts = subtable.split("/")
+        out_path = os.path.join(out_gamedata, *parts) + ".cfg"
+        sub_dir = os.path.join(out_gamedata, *parts)
+        if os.path.isdir(sub_dir):
+            shutil.rmtree(sub_dir)
+    else:
+        out_path = os.path.join(out_gamedata, subtable + ".cfg")
+        sub_dir = os.path.join(out_gamedata, subtable)
+        if subtable == "ItemPrototypes" and os.path.isdir(sub_dir):
+            # Preserve ItemPrototypes/QuestItemPrototypes.cfg if split dir existed
+            for fn in os.listdir(sub_dir):
+                if fn.lower() != "questitemprototypes.cfg":
+                    p = os.path.join(sub_dir, fn)
+                    if os.path.isdir(p):
+                        shutil.rmtree(p)
+                    else:
+                        os.remove(p)
+        elif os.path.isdir(sub_dir):
+            shutil.rmtree(sub_dir)
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    lines = []
+    for _, node in store.items():
+        lines.extend(render_struct(node, 0))
+    with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run=False, skip_bad_bin=False):
+    sys.path.insert(0, TOOLS)
+    import repak_bootstrap
+    repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
+
+    work = tempfile.mkdtemp(prefix="nola_modov_")
+    try:
+        pak_manifest, mod_cfgs = collect_mod_cfgs(mods_dir, repak, work, skip_bad_bin=skip_bad_bin)
+
+        # Lazy loading: only load subtables actually touched by mods (plus QuestNodePrototypes if writing merged output)
+        touched = sorted({sub for _, sub, _, _ in mod_cfgs})
+        load_list = list(touched)
+        if not dry_run and out_gamedata:
+            # Discover and fold ALL DLCGameData subtables into out_gamedata so no sibling DLCGameData copy is needed
+            dlc_root = os.path.join(os.path.dirname(os.path.abspath(base_gamedata)), "DLCGameData")
+            if os.path.isdir(dlc_root):
+                for r, _, fs in os.walk(dlc_root):
+                    for fn in fs:
+                        if not fn.lower().endswith(".cfg"):
+                            continue
+                        rel = os.path.relpath(os.path.join(r, fn), dlc_root).replace("\\", "/")
+                        st = classify_subtable(rel)
+                        if st and st not in load_list:
+                            load_list.append(st)
+            if "QuestNodePrototypes" not in load_list:
+                load_list.append("QuestNodePrototypes")
+
+        if "ItemPrototypes/QuestItemPrototypes" in load_list and "ItemPrototypes" not in load_list:
+            load_list.append("ItemPrototypes")
+
+        db = load_subtables(base_gamedata, load_list)
+        vanilla_quest_sids = set(db.get("QuestNodePrototypes", {}).keys())
+
+        stats = collections.Counter()
+        new_by_sub = collections.defaultdict(list)
+        patched_by_sub = collections.defaultdict(set)
+        replaced_by_sub = collections.defaultdict(set)
+        missing_bpatch = collections.defaultdict(list)
+        patch_templates = collections.defaultdict(dict)  # subtable -> {sid -> CfgStruct}
+
+        for pname, sub, rel, txt in mod_cfgs:
+            store = db.setdefault(sub, collections.OrderedDict())
+            for name, node in parse_cfg_text(txt):
+                if node == "__REMOVE__":
+                    if name in store:
+                        del store[name]
+                        stats["root_removed"] += 1
+                    continue
+
+                # Index every mod struct in patch_templates so sibling {bpatch; refkey=...} blocks find it
+                patch_templates[sub][name] = node
+
+                if node.meta.get("bpatch"):
+                    tgt = store.get(name)
+                    tgt_sub = sub
+                    if tgt is None and sub == "ItemPrototypes/QuestItemPrototypes" and name in db.get("ItemPrototypes", {}):
+                        tgt = db["ItemPrototypes"][name]
+                        tgt_sub = "ItemPrototypes"
+                    if tgt is None:
+                        if is_template_or_patch_sid(name):
+                            stats["bpatch_template_only"] += 1
+                        else:
+                            missing_bpatch[sub].append((pname, name))
+                            stats["bpatch_unmatched"] += 1
+                        continue
+                    apply_bpatch_with_templates(tgt, node, sub, patch_templates, stats)
+                    patched_by_sub[tgt_sub].add(name)
+                    stats["bpatch_applied"] += 1
+                else:
+                    existed = name in store
+                    resolved = resolve_refkey_scoped(node, sub, db, patch_templates)
+                    store[name] = resolved
+                    if existed:
+                        replaced_by_sub[sub].add(name)
+                        stats["full_replaced"] += 1
+                    else:
+                        ty = resolved.items.get("Type") or resolved.items.get("NodeType") or ""
+                        new_by_sub[sub].append((name, pname, ty if isinstance(ty, str) else ""))
+                        stats["new_proto"] += 1
+
+        report = {
+            "paks_found": len(pak_manifest),
+            "pak_manifest": pak_manifest,
+            "mod_cfgs_read": len(mod_cfgs),
+            "subtables_touched": touched,
+            "stats": dict(stats),
+            "new_by_sub": {g: v for g, v in new_by_sub.items()},
+            "patched_counts": {g: len(v) for g, v in patched_by_sub.items()},
+            "replaced_counts": {g: len(v) for g, v in replaced_by_sub.items()},
+            "missing_bpatch": {g: v for g, v in missing_bpatch.items()},
+        }
+
+        if not dry_run and out_gamedata:
+            out_gd = os.path.abspath(out_gamedata)
+            if os.path.isdir(out_gd):
+                shutil.rmtree(out_gd)
+            # Copy base GameData ONLY (do NOT copy sibling DLCGameData — DLC is already folded into loaded subtables!)
+            shutil.copytree(base_gamedata, out_gd)
+            # Fold any remaining base DLCGameData files for untouched subtables into out_gd? No: only copy untouched DLC
+            # if a generator specifically expects it; all touched + Quest/Item/WeaponData subtables are already folded in db!
+            for sub, store in db.items():
+                write_subtable(out_gd, sub, store)
+
+            # Record vanilla QuestNodePrototypes SIDs and mod pak manifest next to out_gamedata
+            meta_dir = os.path.dirname(out_gd)
+            with open(os.path.join(meta_dir, "vanilla_quest_sids.txt"), "w", encoding="utf-8", newline="\n") as fh:
+                for s in sorted(vanilla_quest_sids):
+                    fh.write(s + "\n")
+            with open(os.path.join(meta_dir, "mod_build_manifest.txt"), "w", encoding="utf-8", newline="\n") as fh:
+                for pname, sz, h in pak_manifest:
+                    fh.write(f"{h}  {sz}  {pname}\n")
+
+        return report
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def print_report(rep):
+    print("MOD OVERLAY SUMMARY")
+    print(f"  paks scanned      : {rep['paks_found']}")
+    print(f"  mod .cfg read     : {rep['mod_cfgs_read']}")
+    print(f"  subtables touched : {len(rep['subtables_touched'])} ({', '.join(rep['subtables_touched'])})")
+    st = rep["stats"]
+    print(f"  new prototypes    : {st.get('new_proto', 0)}")
+    print(f"  bpatch applied    : {st.get('bpatch_applied', 0)} (scalar={st.get('scalar_patch', 0)}, bskipref={st.get('bskipref_replace', 0)}, removenode={st.get('removenode', 0)}, wildcard={st.get('wildcard_append', 0)})")
+    print(f"  full replacements : {st.get('full_replaced', 0)}")
+    print(f"  bpatch templates  : {st.get('bpatch_template_only', 0)}")
+    print(f"  bpatch unmatched  : {st.get('bpatch_unmatched', 0)}")
+    for sub in sorted(set(rep["new_by_sub"]) | set(rep["patched_counts"]) | set(rep["replaced_counts"])):
+        nw = rep["new_by_sub"].get(sub, [])
+        pt = rep["patched_counts"].get(sub, 0)
+        rp = rep["replaced_counts"].get(sub, 0)
+        print(f"  [{sub}] new={len(nw)} bpatched={pt} replaced={rp}")
+        if nw:
+            by_ty = collections.Counter(t or "(template/other)" for _, _, t in nw)
+            print("    new by type:", dict(by_ty.most_common(8)))
+            print("    samples    :", [s for s, _, _ in nw[:8]])
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Overlay STALKER 2 mod paks ({bpatch} + new protos) onto decoded GameData.")
+    ap.add_argument("--gamedata", default=os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData"))
+    ap.add_argument("--mods-dir", required=True, help="Directory of mod .pak files (e.g. ~mods)")
+    ap.add_argument("--out", default="", help="Output merged GameData directory (omit with --dry-run)")
+    ap.add_argument("--dry-run", action="store_true", help="Analyze and print report without writing merged files")
+    ap.add_argument("--skip-bad-bin", action="store_true", help="Warn instead of failing if a mod .cfg.bin fails decode")
+    a = ap.parse_args()
+    rep = merge_mods_into_gamedata(a.gamedata, a.mods_dir, out_gamedata=a.out or None, dry_run=a.dry_run, skip_bad_bin=a.skip_bad_bin)
+    print_report(rep)
+
+
+if __name__ == "__main__":
+    main()

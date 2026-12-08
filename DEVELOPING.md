@@ -41,10 +41,19 @@ The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` 
 
 When S.T.A.L.K.E.R. 2 updates, the CMake/Python tooling can regenerate tables, verify UE4SS EXE signatures, rebuild the pak, and stage a drop-in `Stalker2\` folder + zip:
 
-- `tools\refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools\bin2cfg.py`, and runs the 22 `.cfg`-driven `tools\gen_*.py` scripts + `gen_x0_data.py --rc`.
+- `tools\refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools\bin2cfg.py`, and runs the `.cfg`-driven `tools\gen_*.py` scripts + `gen_x0_data.py --rc`. Pass `--mods-dir <~mods>` and `--out-data <dir>` to overlay third-party mod `.pak`s (via `tools\mod_overlay.py`, supporting `{bpatch}`, `{bskipref}`, `{refkey}`, `removenode`, `[*]`, `.cfg_patch*`, and UE5 `_P.pak` load order) without mutating tracked `data/`.
 - `tools\check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
-- `tools\gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`.
-- `tools\stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`.
+- `tools\gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`. Brand-new modded utility quests are skipped by default (`--mod-quests=off`, or pass a comma-separated QuestSID allowlist).
+- `tools\stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`. Pass `--data <dir>` when verifying a modded build.
+
+To build a custom mod-integrated DLL and pak with CMake (kept isolated in `${CMAKE_BINARY_DIR}/mod_data/` so repo `data/` stays clean):
+
+```
+cmake -DNOLA_MODS_DIR="C:/path/to/~mods" ...
+cmake --build <build_dir> --target nola_refresh_data NolaNative nola_pak nola_dist
+```
+
+Optional `-DNOLA_MOD_QUESTS=QuestA,QuestB` mirrors specific brand-new modded quests into `zzzzzz_Nola_P.pak` (default `off`). All players (host and clients) must use the same mod-integrated build; NOLA's `#HM` / `#HC` handshake checks verify parity.
 
 The DLL embeds the tables in `data/`. Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
 

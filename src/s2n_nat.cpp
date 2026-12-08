@@ -621,7 +621,11 @@ namespace
 
     struct VRow { double x, y, z; const char* kind; const char* sid; };
     const VRow kVend[] = {
+#ifdef NOLA_VEND_INC
+#include NOLA_VEND_INC
+#else
 #include "s2n_vend.inc"
+#endif
     };
     struct VPos { UObject* o; double x, y, z; };
     auto vend_pick(const std::vector<VPos>& live, const std::vector<s2nmc::Pt>& cs, double R, std::unordered_set<UObject*>& out) -> int
