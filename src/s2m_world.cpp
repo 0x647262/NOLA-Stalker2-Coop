@@ -493,7 +493,10 @@ bool World::lock_on() { return env_.flag("lockbrk", 1) == 1; }
 
 std::string World::brk_event(Ref o)
 {
+    std::string ev = env_.brk_event(o);
+    if (!ev.empty()) return ev;
     load();
+    if (tab_.lockbrk.empty()) return {};
     auto it = tab_.lockbrk.find(env_.class_name(o));
     return it == tab_.lockbrk.end() ? std::string() : it->second;
 }
@@ -2664,9 +2667,20 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
     }
     else
     {
-        row.r = std::min(row.r, 500);
+        int sr = 0, sh = 0;
+        bool fromShape = env_.anom_shape_bounds(actor, sr, sh);
+        if (fromShape)
+        {
+            row.r = sr;
+            row.h = sh;
+        }
+        else
+        {
+            row.r = std::min(row.r, 500);
+        }
         if (A.unseenLogged.insert(c).second)
-            env_.log(fmt("NOLA ANOM: classe nao listada vista no hook (%s): fallback cd=%d h=%d r=%d", c.c_str(), row.cd, row.h, row.r));
+            env_.log(fmt("NOLA ANOM: classe nao listada vista no hook (%s): fallback cd=%d h=%d r=%d%s",
+                         c.c_str(), row.cd, row.h, row.r, fromShape ? " (shape)" : ""));
     }
     double cd = std::max((double)row.cd, env_.flag("anomcd", 3));
     std::string key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
@@ -2717,19 +2731,20 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             double x = (double)lx, y = (double)ly, z = (double)lz;
             AnomalyRow row{3, 200, 250, c};
             auto it = tab_.anomaly.find(c);
-            if (it != tab_.anomaly.end())
+            const bool unlisted = (it == tab_.anomaly.end());
+            if (!unlisted)
             {
                 row = it->second;
             }
             else
             {
                 row.r = std::min(row.r, 500);
-                if (A.unseenLogged.insert(c).second)
-                    env_.log(fmt("NOLA ANOM: classe nao listada recebida (%s): fallback cd=%d h=%d r=%d", c.c_str(), row.cd, row.h, row.r));
             }
             const bool isClicker = c.find("Clicker") != std::string::npos;
             if (isClicker)
             {
+                if (unlisted && A.unseenLogged.insert(c).second)
+                    env_.log(fmt("NOLA ANOM: classe nao listada recebida (%s): fallback cd=%d h=%d r=%d", c.c_str(), row.cd, row.h, row.r));
                 const Vec3 loc{x, y, z};
                 Vec3 pp;
                 int64_t pid = 0;
@@ -2878,6 +2893,19 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 if (oc != c) continue;
                 if (nearestCls2 < 0 || d < nearestCls2) nearestCls2 = d;
                 if (d < bd) { best = o; bd = d; }
+            }
+            if (unlisted)
+            {
+                int sr = 0, sh = 0;
+                bool fromShape = best && env_.anom_shape_bounds(best, sr, sh);
+                if (fromShape)
+                {
+                    row.r = sr;
+                    row.h = sh;
+                }
+                if (A.unseenLogged.insert(c).second)
+                    env_.log(fmt("NOLA ANOM: classe nao listada recebida (%s): fallback cd=%d h=%d r=%d%s",
+                                 c.c_str(), row.cd, row.h, row.r, fromShape ? " (shape)" : ""));
             }
             if (best)
             {

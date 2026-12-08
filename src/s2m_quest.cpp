@@ -583,11 +583,6 @@ namespace s2m_quest
             double leadUntil = -1e9, pruneAt = 0;
             int nsent = 0, ran = 0, dup = 0, div = 0, skip = 0, nolead = 0;
         };
-        struct QpTab
-        {
-            std::map<std::string, std::map<long long, std::string>> pin;
-            std::string dialogs = "nil", pins = "nil";
-        };
 
         struct Qdh
         {
@@ -784,8 +779,6 @@ namespace s2m_quest
             std::optional<Qd> qd;
             Qs qs;
             std::optional<Qp> qp;
-            int qpLoaded = 0;
-            QpTab qpt;
             std::optional<Qdh> qdh;
             int qdrLoaded = 0;
             QdrTab qdrt;
@@ -4573,45 +4566,6 @@ namespace s2m_quest
             return *S.qp;
         }
 
-        QpTab* qpTab()
-        {
-            if (S.qpLoaded != 0) return S.qpLoaded > 0 ? &S.qpt : nullptr;
-            S.qpLoaded = -1;
-            std::string text, err;
-            if (!E->data("s2u_qpick.tsv", text))
-            {
-                log("NOLA qpick: falta s2u_qpick.lua na ponte");
-                return nullptr;
-            }
-            std::vector<D1Row> rows;
-            if (!d1_parse(text, rows, err))
-            {
-                log("NOLA qpick: s2u_qpick.lua erro " + err);
-                return nullptr;
-            }
-            QpTab T;
-            bool hasPin = false;
-            for (auto& r : rows)
-            {
-                if (r.key.size() >= 3 && r.key[0] == "pin")
-                {
-                    T.pin[r.key[1]][std::atoll(r.key[2].c_str())] = r.v;
-                    hasPin = true;
-                }
-                else if (r.key.size() >= 2 && r.key[0] == "stats" && r.key[1] == "dialogs") T.dialogs = r.v;
-                else if (r.key.size() >= 2 && r.key[0] == "stats" && r.key[1] == "pins") T.pins = r.v;
-            }
-            if (!hasPin)
-            {
-                log("NOLA qpick: s2u_qpick.lua erro sem pin");
-                return nullptr;
-            }
-            S.qpt = std::move(T);
-            S.qpLoaded = 1;
-            log(F("NOLA qpick: tabela carregada (%s dialogos, %s pinos)", S.qpt.dialogs.c_str(), S.qpt.pins.c_str()));
-            return &S.qpt;
-        }
-
         void qpCmd(const std::vector<std::string>& t)
         {
             if (fl("qpick", 0) != 1) return;
@@ -4644,16 +4598,7 @@ namespace s2m_quest
                 log(F("NOLA qpick: pino %s #%s rodou no cliente: nao enviado (qbranch: so o host escolhe e o cliente segue o host)", t[1].c_str(), ks.c_str()));
                 return;
             }
-            if (!(E->lead_dlg() || tn <= P.leadUntil))
-            {
-                P.nolead += 1;
-                log(F("NOLA qpick: pino %s #%s rodou no cliente sem o cliente liderar o dialogo: nao enviado (o host roda o seu)", t[1].c_str(), ks.c_str()));
-                return;
-            }
-            P.seq += 1;
-            P.nsent += 1;
-            P.out.push_back({std::to_string(P.seq) + "," + t[1] + "," + ks, tn});
-            log(F("NOLA qpick: pino %s #%s escolhido aqui (o cliente lidera): enviado ao host (seq %lld)", t[1].c_str(), ks.c_str(), P.seq));
+            log(F("NOLA qpick: pino %s #%s rodou no cliente: nao enviado (s2u_qpick removido; qbranch controla dialogos)", t[1].c_str(), ks.c_str()));
         }
 
         bool qpSkipI(const std::optional<std::string>& sid)
@@ -4688,70 +4633,6 @@ namespace s2m_quest
                 }
             P.out = keep;
             return r.empty() ? std::string() : "#QP:" + join(r, "|");
-        }
-
-        bool qpRun(Qp& P, const QpQ& it, double t)
-        {
-            QpTab* T = qpTab();
-            const std::string* row = nullptr;
-            if (T)
-            {
-                auto a = T->pin.find(it.sid);
-                if (a != T->pin.end())
-                {
-                    auto b = a->second.find(it.k);
-                    if (b != a->second.end()) row = &b->second;
-                }
-            }
-            if (!row)
-            {
-                log(F("NOLA qpick: origem c %s pino %lld seq=%s fora da tabela: nada feito", it.sid.c_str(), it.k, it.seq.c_str()));
-                return true;
-            }
-            if (!E->aa_present())
-            {
-                if (t - it.at < fl("qpmax", 120)) return false;
-                log("NOLA qpick: CustomConsoleManagerAA ausente: pino " + it.key + " perdido");
-                return true;
-            }
-            int ns = 0, nx = 0, bad = 0;
-            std::vector<std::string> names;
-            const std::string& s = *row;
-            for (size_t i = 0; i < s.size(); ++i)
-            {
-                if (s[i] != '!') continue;
-                size_t j = i + 1;
-                while (j < s.size() && !lspace(s[j])) ++j;
-                if (j > i + 1)
-                {
-                    std::string e;
-                    if (E->aa("XExcludeQuestNodeBySID", s.substr(i + 1, j - i - 1), e) == call_ok) ++nx;
-                    else ++bad;
-                    i = j - 1;
-                }
-            }
-            std::string sp = " " + s;
-            for (size_t i = 0; i + 1 < sp.size();)
-            {
-                if (sp[i] == ' ' && sp[i + 1] != '!' && !lspace(sp[i + 1]))
-                {
-                    size_t j = i + 1;
-                    while (j < sp.size() && !lspace(sp[j])) ++j;
-                    std::string tok = sp.substr(i + 1, j - i - 1), e;
-                    if (E->aa("XStartQuestNodeBySID", tok, e) == call_ok)
-                    {
-                        ++ns;
-                        names.push_back(tok);
-                    }
-                    else ++bad;
-                    i = j;
-                }
-                else ++i;
-            }
-            P.ran += 1;
-            log(F("NOLA qpick: origem c %s pino %lld seq=%s -> host XStartQuestNodeBySID %d [%s], XExclude %d, erros %d", it.sid.c_str(), it.k, it.seq.c_str(), ns,
-                  join(names, " ").c_str(), nx, bad));
-            return true;
         }
 
         void qpTick()
@@ -4805,7 +4686,10 @@ namespace s2m_quest
                         log(F("NOLA qpick: DIVERGENCIA origem c %s pino %lld seq=%s: o host rodou outro pino desse dialogo: nada repetido", it.sid.c_str(), it.k, it.seq.c_str()));
                     }
                     else if (t - it.at >= fl("qpwait", 8) && !(E->host_dlg_open() && t - it.at < fl("qpmax", 120)))
-                        done = qpRun(P, it, t);
+                    {
+                        done = true;
+                        log(F("NOLA qpick: origem c %s pino %lld seq=%s: s2u_qpick removido (qbranch controla dialogos): nada feito", it.sid.c_str(), it.k, it.seq.c_str()));
+                    }
                     if (!done) keep.push_back(it);
                 }
                 P.q = keep;
@@ -5165,7 +5049,6 @@ namespace s2m_quest
             if (qgDead(pw, true).skip) return;
             size_t nL = T.list.size();
             if (nL == 0) return;
-            QiSnap snap(pw);
             if (fl("qilivebit", 1) == 1)
             {
                 std::vector<std::string> liveQ;
@@ -5178,6 +5061,7 @@ namespace s2m_quest
                             nL = T.list.size();
                         }
             }
+            QiSnap snap(pw);
             std::set<std::string> look;
             std::vector<std::string> order;
             auto add = [&](const std::string& sid) {
@@ -5434,11 +5318,19 @@ namespace s2m_quest
                         Q.seq += 1;
                         Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
                         std::string rm = "remocao desligada (qirm=0)";
-                        if (fl("qirm", 1) == 1 && !T->norm.count(sid))
+                        if (fl("qirm", 1) == 1)
                         {
-                            std::string e;
-                            bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
-                            rm = "S2QI_" + sid + " ok=" + tf(ok) + (ok ? "" : " " + e);
+                            int done = 0;
+                            if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, n, done) && done >= n)
+                                rm = F("nat_rm -%d ok=true", done);
+                            else if (T->norm.count(sid))
+                                rm = "sem no de remocao (item fora do kit)";
+                            else
+                            {
+                                std::string e;
+                                bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
+                                rm = "S2QI_" + sid + " ok=" + tf(ok) + (ok ? "" : " " + e);
+                            }
                         }
                         else if (T->norm.count(sid)) rm = "sem no de remocao (item fora do kit)";
                         log(F("NOLA qitem: item de missao no cliente: %s x%d%s -> %s; enviado ao host (seq %lld)", sid.c_str(), n, had ? " (de novo)" : "", rm.c_str(), Q.seq));

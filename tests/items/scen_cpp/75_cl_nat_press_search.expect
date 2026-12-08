@@ -1,7 +1,7 @@
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 STUB inter BP_AI_Human_C_8 0
 STUB natown BP_AI_Human_C_8 1
-LOG NOLA persist: 0 itens de slot em s2u_equip.tsv, kit base vestido: 0
+LOG NOLA persist: 0 itens de slot em s2u_equip.tsv
 LOG NOLA cloot: s2u_equip.tsv ausente ou vazio: pentes das armas nao previstos (clammo so acerta a municao solta)
 LOG NOLA cloot: BP_AI_Human_C_7: o corpo nativo BP_AI_Human_C_8 (uid=801) vira o corpo de saque, sem corpo extra (clnat): tirados=0 criados=0 lista=EcoMedkit*1
 STUB inter BP_AI_Human_C_8 0

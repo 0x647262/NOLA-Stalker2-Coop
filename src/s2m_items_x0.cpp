@@ -27,6 +27,7 @@ extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out);
 #include <random>
 #include <string>
 #include <tuple>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -127,6 +128,7 @@ struct NatRaw
     int len;
     int n;
     uint8_t fl;
+    uint8_t q;
 };
 using CtCreateFn = void(__fastcall*)(void*, uint32_t*, uint32_t, int*, int, float);
 using CtPostFn = void(__fastcall*)(void*);
@@ -210,6 +212,7 @@ bool ctListSeh(uintptr_t ctr, NatRaw* out, int cap, int& n)
             o.len = len - 1;
             o.n = *reinterpret_cast<volatile int*>(r + 0x44);
             o.fl = *reinterpret_cast<volatile uint8_t*>(r + 0x40);
+            o.q = (*reinterpret_cast<volatile uint8_t*>(r + 0x41) & 0x02) != 0 ? 1 : 0;
         }
         return true;
     }
@@ -282,6 +285,8 @@ class XEnv : public Env
     long long clNtSkip_ = 0;
     double clNtSkipLogAt_ = -1e9;
     uint64_t invKeyGen_ = 0;
+    uint64_t liveQuestEpoch_ = 0;
+    std::unordered_set<std::string> liveQuestSids_;
     void bumpInvKey() { ++invKeyGen_; }
 
     Obj to_s(const x0::Ref& r)
@@ -509,6 +514,12 @@ class XEnv : public Env
                 return "NOLA P1 natItems: buffer " + std::string(grow ? "grown" : "reused") + " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
             });
         int skipped = 0;
+        uint64_t ep = x0::local_world_epoch();
+        if (ep != liveQuestEpoch_)
+        {
+            liveQuestEpoch_ = ep;
+            liveQuestSids_.clear();
+        }
         for (int i = 0; i < n; ++i)
         {
             const NatRaw& r = buf[(size_t)i];
@@ -517,6 +528,7 @@ class XEnv : public Env
             std::string sid;
             sid.reserve((size_t)r.len);
             for (int k = 0; k < r.len; ++k) sid += (char)(r.s[k] < 128 ? r.s[k] : '?');
+            if (r.q) liveQuestSids_.insert(sid);
             out[sid] += r.n;
         }
         if (!all && where == 0 && skipped > 0)
@@ -921,6 +933,16 @@ class XEnv : public Env
         if (!x0::port(x0::Mod::quest)) return false;
         x0::Ref x = to_x(pawn);
         return x.valid() && s2m_quest::qi_host_keep(id, x.address());
+    }
+    bool isLiveQuest(const std::string& sid) override
+    {
+        uint64_t ep = x0::local_world_epoch();
+        if (ep != liveQuestEpoch_)
+        {
+            liveQuestEpoch_ = ep;
+            liveQuestSids_.clear();
+        }
+        return liveQuestSids_.count(sid) != 0 || (x0::port(x0::Mod::quest) && s2m_quest::qi_table_on() && s2m_quest::is_quest_item(sid));
     }
 
     bool mc() override { return x0::max_clients() > 1 && (x0::is_host() ? x0::hub() : x0::roster().on); }

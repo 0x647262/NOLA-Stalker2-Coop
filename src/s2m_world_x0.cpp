@@ -13,6 +13,7 @@
 #include "s2m_lock.h"
 #include "s2m_qobj.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -75,6 +76,7 @@ class XEnv : public Env
     x0::Ref clickerEv_;
     x0::Ref clickerPawn_;
     x0::Ref clickerWorld_;
+    std::unordered_map<std::string, std::pair<bool, std::pair<int, int>>> anomShapeCache_;
 
     Ref to_s(const x0::Ref& r)
     {
@@ -428,6 +430,7 @@ class XEnv : public Env
         clickerEv_.reset();
         clickerPawn_.reset();
         clickerWorld_.reset();
+        anomShapeCache_.clear();
     }
     void clicker_cache_assets(Ref ns, Ref ev) override
     {
@@ -503,6 +506,86 @@ class XEnv : public Env
                 sfxOk = c.run();
             }
         }
+        return true;
+    }
+    std::string brk_event(Ref r) override
+    {
+        x0::Ref x = to_x(r);
+        return x.valid() ? x0::find_brk_event(x) : std::string();
+    }
+    bool anom_shape_bounds(Ref r, int& out_r, int& out_h) override
+    {
+        x0::Ref a = to_x(r);
+        if (!a.valid()) return false;
+        std::string cls = x0::class_name(a);
+        if (!cls.empty())
+        {
+            auto it = anomShapeCache_.find(cls);
+            if (it != anomShapeCache_.end())
+            {
+                if (!it->second.first) return false;
+                out_r = it->second.second.first;
+                out_h = it->second.second.second;
+                return true;
+            }
+        }
+        auto comps = [&](const wchar_t* path) -> std::vector<x0::Ref> {
+            x0::Ref k = x0::find_path(path);
+            if (!k.valid()) return {};
+            x0::Call c(a, L"K2_GetComponentsByClass");
+            c.o(L"ComponentClass", k);
+            return c.run() ? c.rarr() : std::vector<x0::Ref>{};
+        };
+        double bestR = 0.0, bestH = 0.0;
+        bool found = false;
+        for (const x0::Ref& c : comps(L"/Script/Engine.SphereComponent"))
+        {
+            if (!c.valid()) continue;
+            double rad = x0::call_d(c, L"GetScaledSphereRadius", 0.0);
+            if (std::isfinite(rad) && rad > 1.0)
+            {
+                bestR = std::max(bestR, rad);
+                bestH = std::max(bestH, rad);
+                found = true;
+            }
+        }
+        for (const x0::Ref& c : comps(L"/Script/Engine.CapsuleComponent"))
+        {
+            if (!c.valid()) continue;
+            double rad = x0::call_d(c, L"GetScaledCapsuleRadius", 0.0);
+            double hh = x0::call_d(c, L"GetScaledCapsuleHalfHeight", 0.0);
+            if (std::isfinite(rad) && rad > 1.0 && std::isfinite(hh) && hh > 1.0)
+            {
+                bestR = std::max(bestR, rad);
+                bestH = std::max(bestH, hh);
+                found = true;
+            }
+        }
+        for (const x0::Ref& c : comps(L"/Script/Engine.BoxComponent"))
+        {
+            if (!c.valid()) continue;
+            x0::Vec3 ext{};
+            if (x0::call_v(c, L"GetScaledBoxExtent", ext) &&
+                std::isfinite(ext.x) && std::isfinite(ext.y) && std::isfinite(ext.z))
+            {
+                double rad = std::max(std::fabs(ext.x), std::fabs(ext.y));
+                double hh = std::fabs(ext.z);
+                if (rad > 1.0 && hh > 1.0)
+                {
+                    bestR = std::max(bestR, rad);
+                    bestH = std::max(bestH, hh);
+                    found = true;
+                }
+            }
+        }
+        if (!found)
+        {
+            if (!cls.empty()) anomShapeCache_.emplace(cls, std::make_pair(false, std::make_pair(0, 0)));
+            return false;
+        }
+        out_r = (int)std::lround(std::clamp(bestR, 50.0, 1200.0));
+        out_h = (int)std::lround(std::clamp(bestH, 20.0, 800.0));
+        if (!cls.empty()) anomShapeCache_.emplace(cls, std::make_pair(true, std::make_pair(out_r, out_h)));
         return true;
     }
 };

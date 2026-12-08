@@ -1,10 +1,16 @@
+import argparse
 import os
 import re
 import sys
 from collections import defaultdict
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GD = r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData"
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+GD = s2cfg.default_gamedata()
 OUT = os.path.join(ROOT, "data", "s2u_qbranch.tsv")
 COV = os.path.join(ROOT, "data", "s2u_qbranch_cov.tsv")
 QITEMS = os.path.join(ROOT, "data", "s2u_qitems.tsv")
@@ -26,8 +32,7 @@ FREE_ACTS = {"None", "TerminateDialog", "TimedAnswer", "FastTravel", "OpenTradeM
 TRADE_ACTS = {"OpenTradeMenu", "OpenUpgradeMenu", "FastTravel", "Heal", "Bribe", "GetMoney", "ShowMoney", "GiveMedkit", "Reward", "Eat", "Drink"}
 
 
-def tree(path):
-    out = []
+def iter_trees(path):
     with open(path, encoding="utf-8-sig", errors="replace") as f:
         stack = []
         for ln in f:
@@ -36,18 +41,17 @@ def tree(path):
                 node = [m.group(1), []]
                 if stack:
                     stack[-1][1].append(node)
-                else:
-                    out.append(node)
                 stack.append(node)
                 continue
             if CLOSE.match(ln):
                 if stack:
-                    stack.pop()
+                    done = stack.pop()
+                    if not stack:
+                        yield done
                 continue
             m = KV.match(ln)
             if m and stack:
                 stack[-1][1].append([m.group(1), m.group(2)])
-    return out
 
 
 def get(t, k, d=None):
@@ -89,11 +93,9 @@ def bridge_reads(t, out):
 
 def quests(gd, reads):
     nodes = {}
-    qd = os.path.join(gd, "QuestNodePrototypes")
-    for fn in sorted(os.listdir(qd)):
-        if not fn.endswith(".cfg"):
-            continue
-        for t in tree(os.path.join(qd, fn)):
+    for path in s2cfg.cfg_sources(gd, "QuestNodePrototypes"):
+        fn = os.path.basename(path)
+        for t in iter_trees(path):
             bridge_reads(t, reads)
             sid = get(t, "SID")
             ty = (get(t, "NodeType") or "").split("::")[-1]
@@ -138,11 +140,9 @@ def act_tokens(t, qitems):
 
 def dialogs(gd, reads, qitems):
     ph = {}
-    dd = os.path.join(gd, "DialogPrototypes")
-    for fn in sorted(os.listdir(dd)):
-        if not fn.endswith(".cfg"):
-            continue
-        for t in tree(os.path.join(dd, fn)):
+    for path in s2cfg.cfg_sources(gd, "DialogPrototypes"):
+        fn = os.path.basename(path)
+        for t in iter_trees(path):
             bridge_reads(t, reads)
             sid = get(t, "SID")
             if not sid:
@@ -182,12 +182,21 @@ def is_if(d):
     return any(o[0] in ("True", "False") for o in d["o"])
 
 
-def main():
-    gd = sys.argv[1] if len(sys.argv) > 1 else GD
-    out = sys.argv[2] if len(sys.argv) > 2 else OUT
-    cov = sys.argv[3] if len(sys.argv) > 3 else COV
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate s2u_qbranch.tsv and s2u_qbranch_cov.tsv from GameData")
+    ap.add_argument("pos_gd", nargs="?", default=None)
+    ap.add_argument("pos_out", nargs="?", default=None)
+    ap.add_argument("pos_cov", nargs="?", default=None)
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--cov", default=None)
+    ap.add_argument("--qitems", default=QITEMS)
+    a = ap.parse_args(argv)
+    gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GD)
+    out = a.out or a.pos_out or OUT
+    cov = a.cov or a.pos_cov or (os.path.join(os.path.dirname(os.path.abspath(out)), "s2u_qbranch_cov.tsv") if a.out and not a.cov else COV)
     reads = defaultdict(set)
-    qitems = load_qitems(QITEMS)
+    qitems = load_qitems(a.qitems)
     N = quests(gd, reads)
     P = dialogs(gd, reads, qitems)
     succ = defaultdict(lambda: defaultdict(set))
@@ -355,9 +364,13 @@ def main():
         seen.add(key)
         uniq.append(a)
     cnt["A"] = len(uniq)
+    if os.path.dirname(os.path.abspath(out)):
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(rows)
         f.writelines(uniq)
+    if os.path.dirname(os.path.abspath(cov)):
+        os.makedirs(os.path.dirname(os.path.abspath(cov)), exist_ok=True)
     with open(cov, "w", encoding="utf-8", newline="\n") as f:
         f.write("family\tchain\tchoice\tanswer\tverdict\teffects\tsig\n")
         f.writelines(covrows)

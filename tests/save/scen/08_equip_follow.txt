@@ -18,7 +18,6 @@ inv AArtifactWeirdBall 1
 qtab A012A
 peer up 1 1
 file B/s2u_equip.tsv GunAK74_Korshunov_ST\tweapon\tA545A\t30\nAArtifactWeirdBall\tartifact\t\t\nbad line\tx\nGunAK74_MagDefault\tmag\tA545A\t30\textra\n
-file B/s2u_basekit.txt GunAK74_Korshunov_ST\n  A545A\n
 file B/client_applied.txt #S2CA 1 c6ad219ea28b4\nW\tc6ad219ea28b4\n2\tJ,q1,n1,go,s1\n
 part B 5,2,c6ad219ea28b4,0,0,2,abc
 tick

@@ -114,6 +114,7 @@ namespace x0
     std::string full_name(const Ref& r);
     std::string obj_name(const Ref& r);
     bool is_a(const Ref& r, const wchar_t* cls);
+    std::string find_brk_event(const Ref& r);
 
     struct Vec3 { double x = 0, y = 0, z = 0; };
     struct Rot { double pitch = 0, yaw = 0, roll = 0; };

@@ -1,10 +1,16 @@
+import argparse
 import os
 import re
 import sys
 from collections import Counter
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GD = os.environ.get("S2_ZONEKIT", r"D:\modding\zk_keep") + r"\Stalker2\Content\GameLite\GameData\QuestNodePrototypes"
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+GD = s2cfg.default_gamedata()
 OUT = os.path.join(ROOT, "data", "s2u_lockbehind.tsv")
 TRIG = os.path.join(ROOT, "data", "s2u_triggers.tsv")
 
@@ -84,11 +90,11 @@ def classify(sid):
     return "unknown"
 
 
-def trigger_sids():
+def trigger_sids(trig_path=TRIG):
     out = set()
-    if not os.path.exists(TRIG):
+    if not os.path.exists(trig_path):
         return out
-    with open(TRIG, encoding="utf-8") as h:
+    with open(trig_path, encoding="utf-8") as h:
         for ln in h:
             c = ln.rstrip("\n").split("\t")
             if len(c) >= 11 and len(c[10]) == 32:
@@ -96,7 +102,7 @@ def trigger_sids():
     return out
 
 
-def rows_of(nodes, geo):
+def rows_of(nodes, geo, full=False):
     rows = []
     for n in nodes.values():
         if n["type"] not in SEAL_TYPES:
@@ -108,18 +114,41 @@ def rows_of(nodes, geo):
             kind = classify(n["sid"]) if n["type"] == "SendSignal" else "restrictor"
             if kind == "open":
                 continue
-            rows.append((n["q"], t["sid"], n["sid"], t["guid"], n["recv"], kind, "1" if t["sid"] in geo else "0"))
+            has_geo = "1" if t["sid"] in geo else "0"
+            if not full and (kind not in ("close", "restrictor") or has_geo != "1" or len(t["guid"]) != 32):
+                continue
+            rows.append((n["q"], t["sid"], n["sid"], t["guid"], n["recv"], kind, has_geo))
     return sorted(set(rows))
 
 
-def main():
-    gd = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else GD
+def quest_paths(gd):
+    if os.path.isfile(gd):
+        return [gd]
+    paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
+    if not paths and os.path.isdir(gd):
+        paths = [os.path.join(gd, f) for f in sorted(os.listdir(gd)) if f.endswith(".cfg")]
+    return paths
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate s2u_lockbehind.tsv from QuestNodePrototypes")
+    ap.add_argument("pos_gd", nargs="?", default=None)
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
+    ap.add_argument("--trig", default=TRIG)
+    ap.add_argument("--out", default=OUT)
+    ap.add_argument("--full", action="store_true", help="Emit unfiltered rows (including unknown/off/geo=0)")
+    ap.add_argument("--stats", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    a = ap.parse_args(argv)
+    gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GD)
+    paths = quest_paths(gd)
+    if not paths:
+        sys.exit("no QuestNodePrototypes found under " + gd)
     nodes = {}
-    for f in sorted(os.listdir(gd)):
-        if f.endswith(".cfg"):
-            parse(os.path.join(gd, f), nodes)
-    geo = trigger_sids()
-    if "--stats" in sys.argv:
+    for p in paths:
+        parse(p, nodes)
+    geo = trigger_sids(a.trig)
+    if a.stats:
         succ = Counter()
         for n in nodes.values():
             for src in n["from"]:
@@ -129,14 +158,22 @@ def main():
         for k, v in succ.most_common():
             print("%6d %s" % (v, k))
         return
-    rows = rows_of(nodes, geo)
-    with open(OUT, "w", encoding="utf-8", newline="\n") as o:
-        o.write("quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n")
-        for r in rows:
-            o.write("\t".join(r) + "\n")
+    rows = rows_of(nodes, geo, full=a.full)
+    txt = "quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n" + "".join("\t".join(r) + "\n" for r in rows)
+    if a.check:
+        cur = open(a.out, encoding="utf-8", newline="").read() if os.path.exists(a.out) else ""
+        if cur != txt:
+            print("DIFF " + a.out)
+            sys.exit(1)
+        print("OK " + a.out)
+    else:
+        if os.path.dirname(os.path.abspath(a.out)):
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as o:
+            o.write(txt)
     kinds = Counter(r[5] for r in rows)
-    print("%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d ambiguous=%d unknown=%d; without trigger geometry=%d" % (
-        len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), OUT, kinds["close"], kinds["ambiguous"], kinds["unknown"],
+    print("%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d restrictor=%d ambiguous=%d unknown=%d; without trigger geometry=%d" % (
+        len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out, kinds["close"], kinds["restrictor"], kinds["ambiguous"], kinds["unknown"],
         sum(1 for r in rows if r[6] == "0")))
 
 

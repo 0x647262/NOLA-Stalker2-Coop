@@ -1,11 +1,17 @@
+import argparse
 import glob
 import os
 import re
 import sys
 from collections import Counter, defaultdict
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GD = os.environ.get("S2_ZONEKIT", r"D:\modding\zk_keep") + r"\Stalker2\Content\GameLite\GameData\QuestNodePrototypes"
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+GD = s2cfg.default_gamedata()
 PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
 OUT = os.path.join(ROOT, "data", "qmute_client.txt")
 SEED = os.path.join(ROOT, "tools", "qmute_seed.txt")
@@ -64,15 +70,29 @@ def parse(path, out):
 
 def load(root):
     nodes = {}
-    for p in sorted(glob.glob(os.path.join(root, "**", "*.cfg"), recursive=True)):
+    if os.path.isfile(root):
+        parse(root, nodes)
+        return nodes
+    paths = s2cfg.cfg_sources(root, "QuestNodePrototypes")
+    if not paths and os.path.isdir(root):
+        paths = sorted(glob.glob(os.path.join(root, "**", "*.cfg"), recursive=True))
+    for p in paths:
         parse(p, nodes)
     return nodes
 
 
-def main():
-    nodes = load(GD)
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate qmute_client.txt from QuestNodePrototypes")
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=GD)
+    ap.add_argument("--paksrc", default=PAKSRC)
+    ap.add_argument("--seed", default=SEED)
+    ap.add_argument("--out", default=OUT)
+    ap.add_argument("--check", action="store_true")
+    a = ap.parse_args(argv)
+    gd = s2cfg.normalize_gamedata(a.gamedata)
+    nodes = load(gd)
     if not nodes:
-        sys.exit("no GameData quest nodes under " + GD)
+        sys.exit("no GameData quest nodes under " + gd)
     byq = defaultdict(list)
     for s, d in nodes.items():
         byq[d["q"]].append(s)
@@ -112,8 +132,8 @@ def main():
                 stack.append(c)
 
     seed = []
-    if os.path.exists(SEED):
-        with open(SEED, encoding="utf-8") as f:
+    if a.seed and os.path.exists(a.seed):
+        with open(a.seed, encoding="utf-8") as f:
             seed = [ln.strip() for ln in f if ln.strip()]
     low = {k.lower(): k for k in nodes}
     uncovered = []
@@ -125,9 +145,9 @@ def main():
     extra_front = sorted(set(frontier) - set(seed))
 
     pak = {}
-    if os.path.isdir(PAKSRC):
-        for d in sorted(os.listdir(PAKSRC)):
-            tmp = load(os.path.join(PAKSRC, d))
+    if a.paksrc and os.path.isdir(a.paksrc):
+        for d in sorted(os.listdir(a.paksrc)):
+            tmp = load(os.path.join(a.paksrc, d))
             for s, n in tmp.items():
                 n["dir"] = d
                 pak[s] = n
@@ -168,11 +188,21 @@ def main():
     desc = {"S": "cena de dialogo sem NPC no no, o host abre e os clientes seguem", "T": "dialogo de NPC forcado, o host abre e os clientes seguem", "V": "cutscene de video ou sequencia, o host inicia e os clientes seguem"}
     for s in sorted(scn):
         rows.append("%s\t%s\t%s\n" % (scn[s], s, desc[scn[s]]))
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(rows)
+    out_txt = "".join(rows)
+    if a.check:
+        cur = open(a.out, encoding="utf-8", newline="").read() if os.path.exists(a.out) else ""
+        if cur != out_txt:
+            print("DIFF " + a.out)
+            sys.exit(1)
+        print("OK " + a.out)
+    else:
+        if os.path.dirname(os.path.abspath(a.out)):
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(out_txt)
 
     fam = Counter(v if not v.startswith("dentro") else "dentro" for v in muted.values())
-    print("%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s" % (len(nodes), len(quests), len(live), len(muted), dict(fam), len(frontier), len(dlg), dict(Counter(scn.values())), OUT))
+    print("%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s" % (len(nodes), len(quests), len(live), len(muted), dict(fam), len(frontier), len(dlg), dict(Counter(scn.values())), a.out))
     print("seed %d: covered %d, uncovered %d %s; frontier not in seed %d %s" % (len(seed), len(seed) - len(uncovered), len(uncovered), uncovered[:8], len(extra_front), extra_front[:8]))
     print("NOLA paksrc nodes inside muted quests (dir, suffix): " + " ".join("%s/%s=%d" % (k[0], k[1], v) for k, v in sorted(inside.items())))
 

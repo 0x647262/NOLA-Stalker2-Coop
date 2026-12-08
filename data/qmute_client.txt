@@ -1321,6 +1321,7 @@ D	E02_MQ02_C02_SetDialog_E02_MQ02_hara_0_InfoTopic_1	SetDialog de missao so do h
 D	E02_MQ02_C02_SetDialog_E02_MQ02_hara_0_ResumeComment	SetDialog de missao so do host
 D	E02_MQ02_C03_Dialog_Kosoy	SetDialog de missao so do host
 D	E02_MQ02_C03_Dialog_Kosoy_New	SetDialog de missao so do host
+D	E02_MQ02_C03_Dialog_Kosoy_STD1_34223	SetDialog de missao so do host
 D	E02_MQ02_C03_SetDialog_E02_MQ02_Comment_KosoyWarning	SetDialog de missao so do host
 D	E02_MQ02_C03_SetDialog_E02_MQ02_Dialog_KosoyPlayerWithArtifact	SetDialog de missao so do host
 D	E02_MQ02_C03_SetDialog_E02_MQ02_kosoj_NoArtefact	SetDialog de missao so do host
@@ -1982,6 +1983,7 @@ D	E04_MQ01_SetDialog_E04_MQ01_Dialog_NemojStopsSkif	SetDialog de missao so do ho
 D	E04_MQ01_SetDialog_E04_MQ01_Dialog_SavaGratitude	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_MQ01_Dialog_StriderAfterScaner	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_MQ01_Dialog_StriderAfterScaner_1	SetDialog de missao so do host
+D	E04_MQ01_SetDialog_E04_MQ01_Dialog_StriderAfterScaner_Fix	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_SQ01_Comment_LeaveAlready	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_SQ01_Comment_NoonChatterNearEntrance	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_SQ01_Comment_SavaNotice	SetDialog de missao so do host
@@ -1989,6 +1991,7 @@ D	E04_MQ01_SetDialog_E04_SQ01_Comment_SavaOnInteractThankful	SetDialog de missao
 D	E04_MQ01_SetDialog_E04_SQ01_Comment_SavaYell	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_SQ01_Comment_YouMayPass	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_E04_SQ01_Dialog_SkifNoonTalk_NoContainer	SetDialog de missao so do host
+D	E04_MQ01_SetDialog_E04_SQ01_Dialog_SkifNoonTalk_NoContainer_STD134219	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_General_army_0_NPC_Combat_Wounded_Grunt_HealReceive	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_General_bandits_0_NPC_Combat_Wounded_Grunt_HealReceive	SetDialog de missao so do host
 D	E04_MQ01_SetDialog_StalkerAtBaseWarning	SetDialog de missao so do host
@@ -2070,6 +2073,7 @@ D	E05_EQ03_SetDialog_kemarik_0_BusyTopic_1	SetDialog de missao so do host
 D	E05_EQ04_SetDialog_E05_EQ04_Dialog_Bob	SetDialog de missao so do host
 D	E05_MQ01_SetComment_BravoChatter	SetDialog de missao so do host
 D	E05_MQ01_SetComment_MadmanMumbling	SetDialog de missao so do host
+D	E05_MQ01_SetComment_MadmanMumbling_1	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_AlfaGapSaved_1	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_AlfaGapSaved_2	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_AlfaGapSaved_3	SetDialog de missao so do host
@@ -2107,10 +2111,12 @@ D	E05_MQ01_SetDialog_E05_MQ01_Dialog_KudravyjGivesStash	SetDialog de missao so d
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_SparkNextToBravo_1	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarBringSensors	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarOnIzumrudnoe	SetDialog de missao so do host
+D	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarOnIzumrudnoe_STD134224	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarTellsAfterRadio	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarTellsToGoToClaw	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ02_Dialog_KrivenkoCalls	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_Madman	SetDialog de missao so do host
+D	E05_MQ01_SetDialog_Madman_1	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_MedicVartaIkar	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_VartaAlpha_Breach	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_VartaAlpha_Cliff	SetDialog de missao so do host
@@ -2633,6 +2639,7 @@ D	E07_MQ03_Comment_ProceedToExit	SetDialog de missao so do host
 D	E07_MQ03_Comment_VartaTalking	SetDialog de missao so do host
 D	E07_MQ03_Dialog_TechnicianUnit	SetDialog de missao so do host
 D	E07_MQ03_Dialog_TechnicianUnit_1	SetDialog de missao so do host
+D	E07_MQ03_Dialog_TechnicianUnit_2	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_Comment_AR_GRPnotice	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_Comment_AR_GRPspawn	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_Comment_AR_SQD	SetDialog de missao so do host
@@ -2721,6 +2728,7 @@ D	E07_MQ06_SetDialog_E07_MQ06_Comment_Iskra_Background	SetDialog de missao so do
 D	E07_MQ06_SetDialog_E07_MQ06_Scar_Comment_NextStep	SetDialog de missao so do host
 D	E07_MQ06_SetDialog_E07_MQ06_Scar_Comment_WakeUp	SetDialog de missao so do host
 D	E07_MQ06_SetDialog_E07_MQ06_Scar_Dialog_BeforeDuga	SetDialog de missao so do host
+D	E07_MQ06_SetDialog_E07_MQ06_Scar_Dialog_BeforeDuga_1	SetDialog de missao so do host
 D	E07_MQ06_SetDialog_E07_MQ06_Scar_Dialog_KillFaust	SetDialog de missao so do host
 D	E07_MQ06_SetDialog_EQ146_Audiolog_FaustSermon	SetDialog de missao so do host
 D	E07_SQ01_KillHub_Se_rikoset_DefeatComment	SetDialog de missao so do host
@@ -2990,6 +2998,7 @@ D	E08_MQ04_SetDialog_E08_MQ04_Comment_ZotovIfRunWrongWay	SetDialog de missao so 
 D	E08_MQ04_SetDialog_E08_MQ04_Comment_Zotov_Call	SetDialog de missao so do host
 D	E08_MQ04_SetDialog_StartQuest	SetDialog de missao so do host
 D	E08_MQ04_SetDialog_StartQuest_1	SetDialog de missao so do host
+D	E08_MQ04_SetDialog_StartQuest_2	SetDialog de missao so do host
 D	E08_MQ04_SetDialog_ZotovCallAboutLiterE	SetDialog de missao so do host
 D	E08_MQ04_SetDialog_ZotovCallBeforeFirstExplosion	SetDialog de missao so do host
 D	E08_MQ04_SetDialog_ZotovCallNearDuga	SetDialog de missao so do host
@@ -5397,6 +5406,7 @@ D	SQ03_SetDialog_SQ03_Dialog_RosaAfterFight	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_RosaArrives	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_StalkersNotNow	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_SubbotaMeeting	SetDialog de missao so do host
+D	SQ03_SetDialog_SQ03_Dialog_SubbotaMeeting_1	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronAfterRadio	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronAsksHelp	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronPDA	SetDialog de missao so do host
@@ -6613,6 +6623,7 @@ T	E02_MQ02_C01_SetDialog_E02_MQ02_Dialog_LeansAntennaIsFixed	dialogo de NPC forc
 T	E02_MQ02_C02_SetDialog_E02_MQ02_Dialog_BanditsAboutCache	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E02_MQ02_C03_Dialog_Kosoy	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E02_MQ02_C03_Dialog_Kosoy_New	dialogo de NPC forcado, o host abre e os clientes seguem
+T	E02_MQ02_C03_Dialog_Kosoy_STD1_34223	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E02_MQ02_C03_SetDialog_kosoj_0_Combat_Start	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E02_MQ02_C03_SetDialog_kosoj_0_Combat_Start_1	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E02_MQ02_Dialog_RichterKosoyQuest_1	dialogo de NPC forcado, o host abre e os clientes seguem
@@ -6683,6 +6694,7 @@ T	E04_MQ01_SetDialog_E04_MQ01_Dialog_NemojStopsSkif	dialogo de NPC forcado, o ho
 T	E04_MQ01_SetDialog_E04_MQ01_Dialog_SavaGratitude	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E04_MQ01_SetDialog_E04_MQ01_Dialog_StriderAfterScaner_1	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E04_MQ01_SetDialog_E04_SQ01_Dialog_SkifNoonTalk_NoContainer	dialogo de NPC forcado, o host abre e os clientes seguem
+T	E04_MQ01_SetDialog_E04_SQ01_Dialog_SkifNoonTalk_NoContainer_STD134219	dialogo de NPC forcado, o host abre e os clientes seguem
 S	E04_MQ02_SetDialog_E04_MQ02_Audiolog_VartaTechnician_Incomplete	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 T	E04_MQ02_SetDialog_E04_MQ02_Dialog_RadioLodochkaHorsAzimut	dialogo de NPC forcado, o host abre e os clientes seguem
 T	E05_EQ01_Sequence_SetDialog_InnerGuardIkar_BeforeCombat	dialogo de NPC forcado, o host abre e os clientes seguem
@@ -6704,6 +6716,7 @@ T	E05_MQ01_SetDialog_E05_MQ01_Dialog_SparkNextToBravo_1	dialogo de NPC forcado, 
 T	E05_MQ01_SetDialog_E05_MQ01_Dialog_StarTellsToGoToClaw	dialogo de NPC forcado, o host abre e os clientes seguem
 S	E05_MQ01_SetDialog_E05_MQ02_Dialog_KrivenkoCalls	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 T	E05_MQ01_SetDialog_Madman	dialogo de NPC forcado, o host abre e os clientes seguem
+T	E05_MQ01_SetDialog_Madman_1	dialogo de NPC forcado, o host abre e os clientes seguem
 S	E05_MQ01_SetDialog_ZotovAboutFaustCall	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 T	E05_MQ02_SetDialog_E05_MQ02_Comment_ZveroboyGiftForHunting	dialogo de NPC forcado, o host abre e os clientes seguem
 S	E05_MQ02_SetDialog_E05_MQ02_Comment_Zveroboy_InvitesToTalk	cena de dialogo sem NPC no no, o host abre e os clientes seguem
@@ -6898,6 +6911,7 @@ S	E08_MQ04_SetDialog_CallVarta	cena de dialogo sem NPC no no, o host abre e os c
 S	E08_MQ04_SetDialog_E08_MQ04_Comment_ZotovIfRunWrongWay	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 S	E08_MQ04_SetDialog_E08_MQ04_Comment_Zotov_Call	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 T	E08_MQ04_SetDialog_StartQuest_1	dialogo de NPC forcado, o host abre e os clientes seguem
+T	E08_MQ04_SetDialog_StartQuest_2	dialogo de NPC forcado, o host abre e os clientes seguem
 S	E08_MQ04_SetDialog_ZotovCallAboutLiterE	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 S	E08_MQ04_SetDialog_ZotovCallBeforeFirstExplosion	cena de dialogo sem NPC no no, o host abre e os clientes seguem
 S	E08_MQ04_SetDialog_ZotovCallNearDuga	cena de dialogo sem NPC no no, o host abre e os clientes seguem

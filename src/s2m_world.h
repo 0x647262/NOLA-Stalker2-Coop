@@ -91,6 +91,8 @@ class Env
     virtual bool clicker_play_cached(const Vec3&, bool& fxOk, bool& sfxOk) { fxOk = false; sfxOk = false; return false; }
     virtual void clicker_cache_assets(Ref, Ref) {}
     virtual void clicker_cache_invalidate() {}
+    virtual std::string brk_event(Ref) { return {}; }
+    virtual bool anom_shape_bounds(Ref, int& out_r, int& out_h) { (void)out_r; (void)out_h; return false; }
 };
 
 struct ViewMerge

@@ -198,6 +198,17 @@ class FakeEnv : public Env
         out = ss.str();
         return true;
     }
+    std::string brk_event(Ref r) override
+    {
+        Obj* o = live(r);
+        if (!o) return {};
+        if (o->cls == "BP_Trap_Grenade_C" || o->cls == "BP_Trap_Shotgun_C") return {};
+        if (o->cls == "BP_Wire_C")
+            return "BndEvt__BP_trap_wire_SignalReceiver_Deactivation_K2Node_ComponentBoundEvent_4_SignalReceiverComponentReceiveSignature__DelegateSignature";
+        if (o->cls == "BP_Padlock_Prototype_01_C" || o->cls == "BP_Padlock_Prototype_02_C")
+            return "BndEvt__BP_Padlock_Prototype_01_DamageInteractable_K2Node_ComponentBoundEvent_0_OnDamageAccumulated__DelegateSignature";
+        return {};
+    }
     void list_class(const char* cls, std::vector<Ref>& out) override
     {
         out.clear();

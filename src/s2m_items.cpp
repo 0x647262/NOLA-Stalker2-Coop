@@ -762,6 +762,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::vector<std::string> qList;
             std::set<std::string> sidS;
             std::set<std::string> qSh;
+            std::set<std::string> modSidLogged;
             Qg qg;
             bool eqLoaded = false;
             std::map<std::string, pure::EqRow> eq;
@@ -834,7 +835,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         bool qs(const std::string& sid)
         {
             qtLoad();
-            return S().qS.count(sid) != 0 || S().qSh.count(sid) != 0;
+            return S().qS.count(sid) != 0 || S().qSh.count(sid) != 0 || E().isLiveQuest(sid);
         }
         bool qtOk()
         {
@@ -856,9 +857,27 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
         bool isOn();
         std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state = true);
+        bool isBuiltinNonLoot(const std::string& s)
+        {
+            if (s.empty()) return true;
+            static const std::set<std::string> kDeny = {
+                "Bolt", "PDA", "Flashlight", "Knife", "EmptyHand",
+                "Empty", "None", "Default", "Gun_SkifGun_HG", "EchoE01",
+            };
+            if (kDeny.count(s) != 0) return true;
+            return startsWith(s, "Template") || startsWith(s, "Test_") || startsWith(s, "Debug_");
+        }
         bool syncableSid(const std::string& s)
         {
-            return !qs(s) && (isSid(s) || (isOn() && s2x_is::sidOk(s)));
+            if (qs(s) || isBuiltinNonLoot(s)) return false;
+            if (isSid(s)) return true;
+            if (isOn() && s2x_is::sidOk(s))
+            {
+                if (S().modSidLogged.insert(s).second)
+                    LOG("NOLA items: syncing non-vanilla SID " + s);
+                return true;
+            }
+            return false;
         }
 
         Counts countAll(Obj o, bool all = true)
@@ -870,16 +889,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (E().natItems(o, 0, all, raw))
             {
                 for (auto& kv : raw)
-                    if (kv.second > 0 && isSid(kv.first)) t[kv.first] = kv.second;
+                    if (kv.second > 0 && syncableSid(kv.first)) t[kv.first] = kv.second;
                 return t;
             }
             for (auto& s : sids())
             {
+                if (!syncableSid(s)) continue;
                 long long n = 0;
                 if (E().count(o, s, n) && n > 0) t[s] = n;
             }
             return t;
         }
+        void clCount(Obj o, bool quest, Counts& t, Counts& q);
 
         bool wornCounts(Obj pw, Counts& out)
         {
@@ -888,7 +909,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::string s;
             if (!E().wornExtra(pw, s)) return false;
             for (auto& kv : s2m_worn::parse(s))
-                if (isSid(kv.second)) out[kv.second] += 1;
+                if (syncableSid(kv.second)) out[kv.second] += 1;
             return true;
         }
     }
@@ -1723,16 +1744,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             {
                                 double t0 = NOW();
                                 std::vector<std::string> items;
-                                Counts c = countAll(o, false);
-                                for (auto& s : sids()) { auto f = c.find(s); if (f != c.end()) items.push_back(s + "x" + lld(f->second)); }
+                                Counts c, qItems;
+                                bool wantQi = FI("qitem", 0) != 1 && FI("qimirror", 0) == 1;
+                                if (wantQi) clCount(o, true, c, qItems);
+                                else c = countAll(o, false);
+                                for (auto& kv : c)
+                                    if (kv.second > 0) items.push_back(kv.first + "x" + lld(kv.second));
                                 L.given.insert(id);
                                 bool hasQi = false;
                                 if (FI("qitem", 0) == 1) hasQi = E().qiCorpse(o, id);
-                                else if (FI("qimirror", 0) == 1)
-                                {
-                                    for (auto& kv : c)
-                                        if (kv.second > 0 && (qs(kv.first) || qsh(kv.first))) { hasQi = true; break; }
-                                }
+                                else if (wantQi) hasQi = !qItems.empty();
                                 if (hasQi) L.qkeep.insert(id);
                                 else takenAdd(corpseKey(o));
                                 L.replyQ.push_back(LootReply{sqn, id, join(items, "|"), std::nullopt});
@@ -3729,7 +3750,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             Counts r;
             for (auto& kv : c)
-                if (kv.second > 0 && isSid(kv.first) && !qs(kv.first)) r[kv.first] = kv.second;
+                if (kv.second > 0 && syncableSid(kv.first)) r[kv.first] = kv.second;
             return r;
         }
         void lsDelta(const std::string& sid, Counts& took, Counts& lost)
@@ -3897,7 +3918,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             for (auto& kv : want)
             {
-                if (qs(kv.first) || !isSid(kv.first)) continue;
+                if (!syncableSid(kv.first)) continue;
                 long long n = std::min<long long>(kv.second, g0(cur, kv.first));
                 if (n <= 0) continue;
                 long long done = 0, k = 0;
@@ -3954,7 +3975,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 Counts took, lost;
                 lsDelta(R.sid, took, lost);
                 for (auto& kv : took)
-                    if (isSid(kv.first) && !qs(kv.first)) full[kv.first] += kv.second;
+                    if (syncableSid(kv.first)) full[kv.first] += kv.second;
                 for (auto& kv : lost)
                 {
                     long long a = std::min<long long>(kv.second, g0(loot, kv.first));
@@ -3969,7 +3990,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         if (sg == 0 || s2 != R.sid || (!st.pt.applied.count(k) && !st.pt.base.count(k))) continue;
                         ++mk;
                         for (auto& it : xItems(items))
-                            if (isSid(it.sid) && !qs(it.sid)) full[it.sid] = g0(full, it.sid) - sg * it.n;
+                            if (syncableSid(it.sid)) full[it.sid] = g0(full, it.sid) - sg * it.n;
                     }
                 std::string Lst = lsEnc(full);
                 if (Lst == "-")
@@ -4080,7 +4101,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 Counts took, lost;
                 lsDelta(R.sid, took, lost);
                 for (auto& kv : took)
-                    if (isSid(kv.first) && !qs(kv.first)) full[kv.first] += kv.second;
+                    if (syncableSid(kv.first)) full[kv.first] += kv.second;
                 std::string Lst = lsEnc(full);
                 if (Lst == "-")
                 {
@@ -4393,7 +4414,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     std::vector<std::string> ilg;
                     for (auto& it : xItems(items))
                     {
-                        if (qs(it.sid) || !isSid(it.sid)) continue;
+                        if (!syncableSid(it.sid)) continue;
                         long long done = 0, kk = 0;
                         if (!s2x_is::ofSid(its, it.sid).empty())
                         {
@@ -4471,7 +4492,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 const std::string& it = kv.first;
                 long long lost = kv.second - g0(cur, it);
-                if (lost <= 0 || qs(it) || !isSid(it)) continue;
+                if (lost <= 0 || !syncableSid(it)) continue;
                 long long base = g0(*K.cfirst, it) + g0(K.ceq, it) - g0(K.cpre, it);
                 long long wd = K.clast ? std::max<long long>(0, g0(*K.clast, it) - base) : 0;
                 long long pt = hasPc ? std::max<long long>(0, g0(plast, it) - g0(pc, it)) : 0;
@@ -4918,9 +4939,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::vector<std::string> ops;
                 long long ghost = 0;
                 bool boxDirty = false;
-                for (auto& sid : sids())
+                std::set<std::string> keys;
+                for (auto& kv : before) keys.insert(kv.first);
+                for (auto& kv : after) keys.insert(kv.first);
+                for (auto& sid : keys)
                 {
-                    if (qs(sid) || qsh(sid)) continue;
+                    if (!syncableSid(sid) || qsh(sid)) continue;
                     long long d = g0(after, sid) - g0(before, sid);
                     if (d != 0 && FON("ssbox")) { boxAdd(sid, -d, false); boxDirty = true; }
                     if (d != 0)
@@ -5471,22 +5495,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     st.eq[f[0]] = r;
                     ++nList;
                 }
-            int nBase = 0;
-            std::string bk;
-            if (E().readText("s2u_basekit.txt", bk))
-            {
-                std::set<std::string> base;
-                for (auto& l : lines(bk))
-                {
-                    size_t i = 0;
-                    while (i < l.size() && isSp(l[i])) ++i;
-                    size_t j = i;
-                    while (j < l.size() && isW(l[j])) ++j;
-                    if (j > i) base.insert(l.substr(i, j - i));
-                }
-                nBase = (int)base.size();
-            }
-            LOG(sf("NOLA persist: %d itens de slot em s2u_equip.tsv, kit base vestido: %d", nList, nBase));
+            LOG(sf("NOLA persist: %d itens de slot em s2u_equip.tsv", nList));
             if (st.eq.empty()) LOG("NOLA cloot: s2u_equip.tsv ausente ou vazio: pentes das armas nao previstos (clammo so acerta a municao solta)");
             return st.eq;
         }
@@ -5568,7 +5577,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 {
                     if (kv.second <= 0) continue;
                     if (useQ && qs(kv.first)) q[kv.first] = kv.second;
-                    else if (isSid(kv.first)) t[kv.first] = kv.second;
+                    else if (syncableSid(kv.first)) t[kv.first] = kv.second;
                     else if (useQ && qsh(kv.first)) q[kv.first] = kv.second;
                 }
                 return;

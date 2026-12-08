@@ -3,46 +3,56 @@ import os
 import re
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAMEDATA = r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData"
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+GAMEDATA = s2cfg.default_gamedata()
 TAG = "Item.WoundedHeal"
 
 
-def parse_nodes(path):
+def parse_nodes(paths):
+    if isinstance(paths, str):
+        paths = [paths]
     nodes = {}
-    stack = []
-    cur = None
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith("//"):
-                continue
-            m = re.match(r"^(\S+)\s*:\s*struct\.begin\s*(\{[^}]*\})?", line)
-            if m:
-                if not stack:
-                    ref = re.search(r"refkey=([^;}\s]+)", m.group(2) or "")
-                    cur = {"ref": ref.group(1) if ref else None, "kv": {}, "lists": {}}
-                    nodes[m.group(1)] = cur
-                    stack.append(m.group(1))
-                else:
-                    stack.append(m.group(1))
-                    if len(stack) == 2:
-                        cur["lists"][m.group(1)] = []
-                continue
-            if line == "struct.end":
-                if stack:
-                    stack.pop()
-                continue
-            if cur is None or not stack:
-                continue
-            if len(stack) == 1:
-                kv = re.match(r"^(\w+)\s*=\s*(.*)$", line)
-                if kv:
-                    cur["kv"][kv.group(1)] = kv.group(2).strip()
-            elif len(stack) == 2:
-                it = re.match(r"^\[\d+\]\s*=\s*(.*)$", line)
-                if it:
-                    cur["lists"][stack[1]].append(it.group(1).strip())
+    for path in paths:
+        if not os.path.isfile(path):
+            continue
+        stack = []
+        cur = None
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("//"):
+                    continue
+                m = re.match(r"^(\S+)\s*:\s*struct\.begin\s*(\{[^}]*\})?", line)
+                if m:
+                    if not stack:
+                        ref = re.search(r"refkey=([^;}\s]+)", m.group(2) or "")
+                        cur = {"ref": ref.group(1) if ref else None, "kv": {}, "lists": {}}
+                        nodes[m.group(1)] = cur
+                        stack.append(m.group(1))
+                    else:
+                        stack.append(m.group(1))
+                        if len(stack) == 2:
+                            cur["lists"][m.group(1)] = []
+                    continue
+                if line == "struct.end":
+                    if stack:
+                        stack.pop()
+                    continue
+                if cur is None or not stack:
+                    continue
+                if len(stack) == 1:
+                    kv = re.match(r"^(\w+)\s*=\s*(.*)$", line)
+                    if kv:
+                        cur["kv"][kv.group(1)] = s2cfg.strip_comment(kv.group(2))
+                elif len(stack) == 2:
+                    it = re.match(r"^\[\d+\]\s*=\s*(.*)$", line)
+                    if it:
+                        cur["lists"][stack[1]].append(s2cfg.strip_comment(it.group(1)))
     return nodes
 
 
@@ -64,8 +74,16 @@ def num(s):
 
 
 def build(gd):
-    items = parse_nodes(os.path.join(gd, "ItemPrototypes", "ConsumablePrototypes.cfg"))
-    effects = parse_nodes(os.path.join(gd, "EffectPrototypes.cfg"))
+    gd = s2cfg.normalize_gamedata(gd)
+    consumable = os.path.join(gd, "ItemPrototypes", "ConsumablePrototypes.cfg")
+    item_paths = [consumable] if os.path.isfile(consumable) else s2cfg.cfg_sources(gd, "ItemPrototypes")
+    if not item_paths:
+        raise SystemExit("no ItemPrototypes found under " + gd)
+    effect_paths = s2cfg.cfg_sources(gd, "EffectPrototypes")
+    if not effect_paths:
+        raise SystemExit("no EffectPrototypes found under " + gd)
+    items = parse_nodes(item_paths)
+    effects = parse_nodes(effect_paths)
     sids = []
     for name in items:
         tags = resolve(items, name, "ItemTags", "lists")
@@ -108,6 +126,7 @@ def main(argv=None):
             else:
                 print("OK %s" % name)
         else:
+            os.makedirs(a.out, exist_ok=True)
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(txt)
             print("wrote %s (%d rows)" % (p, txt.count("\n") - 1))

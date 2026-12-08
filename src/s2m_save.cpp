@@ -210,7 +210,6 @@ namespace s2m_save
             bool none = false;
             std::map<std::string, EqEntry> tab;
             std::vector<std::string> list;
-            std::set<std::string> base;
         };
 
         Env* E = nullptr;
@@ -466,19 +465,7 @@ namespace s2m_save
                     EQ.list.push_back(c[0]);
                 }
             }
-            std::string b;
-            if (E->readText("s2u_basekit.txt", b))
-            {
-                for (auto& ln : lines(b))
-                {
-                    size_t i = 0;
-                    while (i < ln.size() && std::isspace((unsigned char)ln[i])) ++i;
-                    size_t j = i;
-                    while (j < ln.size() && (isw(ln[j]) || ln[j] == '_')) ++j;
-                    if (j > i) EQ.base.insert(ln.substr(i, j - i));
-                }
-            }
-            L(F("NOLA persist: %d itens de slot em s2u_equip.tsv, kit base vestido: %d", (int)EQ.list.size(), (int)EQ.base.size()));
+            L(F("NOLA persist: %d itens de slot em s2u_equip.tsv", (int)EQ.list.size()));
         }
         const std::map<std::string, EqEntry>* n7EqTab()
         {

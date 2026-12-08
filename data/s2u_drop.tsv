@@ -56,6 +56,9 @@ Battle_Svoboda_Armor	SM_fol_dol_01	999	Armor
 Battle_Varta_Armor	SM_fol_war_01	999	Armor
 Bear	SM_dev_detector_bear	1	Detector
 Beer	SM_cns_beer_c	999	Consumable
+Binoculars_01	SM_dev_Binocular_01	1	Binoculars
+Binoculars_02	SM_dev_Binocular_02	1	Binoculars
+Binoculars_03	SM_dev_Binocular_03	1	Binoculars
 BlinddogLoot	SM_bpt_Blinddog_NoseGland_01	300000	MutantLoot
 BloodsuckerLoot	SM_bpt_Bloodsucker_Tentacle_01	300000	MutantLoot
 BoarLoot	SM_bpt_Boar_Tusk_01	300000	MutantLoot
@@ -157,6 +160,7 @@ EN_Silen_1	SM_sc01_en_silen_1	999	Attach
 EN_Silen_2	SM_sc02_en_silen_2	999	Attach
 EN_Silen_3	SM_sc03_en_silen_3	999	Attach
 EN_Silen_4	SM_sc04_en_silen_4	999	Attach
+EN_SinMuz_1	SM_sp01_en_sinmuz_1_a	999	Attach
 EN_SinMuz_2	SM_sp02_en_sinmuz_2	999	Attach
 EN_SinMuz_3	SM_sp03_en_sinmuz_3	999	Attach
 EN_SinMuz_4	SM_sp04_en_sinmuz_4	999	Attach
@@ -343,6 +347,7 @@ GunGauss_MagIncreased	SM_sr_gauss_mag_increased_full	999	Attach
 GunGauss_SP	SM_Gauss	999	Weapon
 GunGauss_Scar_MagHuge	SM_sr_gauss_mag_increased_full	999	Attach
 GunGauss_Scar_SP	SM_Gauss	999	Weapon
+GunGonta_SP	SM_ThreeLine	999	Weapon
 GunGrim_GLaunch	SM_grim0_GLaunch	999	Attach
 GunGrim_MagDefault	SM_ar_grim0_mag_full	999	Attach
 GunGrim_MagIncreased	SM_ar_grim0_bigmag_full	999	Attach
@@ -412,6 +417,7 @@ GunSpitfire_MagDefault	SM_smg_aku_mag_skin_spitfire_full	999	Attach
 GunTOZ_Gonta	SM_Toz	999	Weapon
 GunTOZ_SG	SM_Toz	999	Weapon
 GunTank_MagLarge	SM_PKP_Mag_Large	999	Attach
+GunThreeLine_SP	SM_ThreeLine	999	Weapon
 GunThreeLine_Scope	SM_sr_threeline_scope	999	Attach
 GunUDP_HG	SM_udp	999	Weapon
 GunUDP_MagDefault	SM_pt_udp_mag_full	999	Attach

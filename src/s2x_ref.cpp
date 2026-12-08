@@ -445,6 +445,16 @@ namespace x0
             static std::unordered_map<const void*, WMap<UFunction*>> m;
             return m;
         }
+        std::unordered_map<const void*, std::string>& brk_event_cache()
+        {
+            static std::unordered_map<const void*, std::string> m;
+            return m;
+        }
+        std::unordered_set<std::string>& brk_event_logged()
+        {
+            static std::unordered_set<std::string> s;
+            return s;
+        }
         UFunction* fn_of(UObject* o, const wchar_t* name)
         {
             UClass* c = o->GetClassPrivate();
@@ -526,6 +536,66 @@ namespace x0
             if (kind) *kind = k;
             return pr;
         }
+    }
+
+    std::string find_brk_event(const Ref& r)
+    {
+        UObject* o = r.get();
+        if (!o) return {};
+        UClass* c = o->GetClassPrivate();
+        if (!c) return {};
+        auto& cache = brk_event_cache();
+        auto it = cache.find(c);
+        if (it != cache.end()) return it->second;
+        if (is_a(r, L"BP_Trap_Grenade_C") || is_a(r, L"BP_Trap_Shotgun_C"))
+        {
+            cache.emplace(c, std::string());
+            return {};
+        }
+        static constexpr const wchar_t* kWireDefuse =
+            L"BndEvt__BP_trap_wire_SignalReceiver_Deactivation_K2Node_ComponentBoundEvent_4_SignalReceiverComponentReceiveSignature__DelegateSignature";
+        auto brk_fn_callable = [](UFunction* f) -> bool {
+            if (!f) return false;
+            int32_t sz = f->GetPropertiesSize();
+            if (sz < 0 || sz > 0x600) return false;
+            for (FProperty* p : f->ForEachProperty())
+            {
+                if (!p || !(p->GetPropertyFlags() & CPF_Parm)) continue;
+                std::wstring pcn(p->GetClass().GetFName().ToString());
+                if (pcn == L"StrProperty" || pcn == L"ArrayProperty" ||
+                    pcn == L"MapProperty" || pcn == L"SetProperty" || pcn == L"TextProperty")
+                    return false;
+            }
+            return true;
+        };
+        std::string found;
+        if (is_a(r, L"BP_Wire_C"))
+        {
+            UFunction* f = fn_of(o, kWireDefuse);
+            if (brk_fn_callable(f))
+                found = w2u(kWireDefuse);
+        }
+        else
+        {
+            for (UFunction* f : c->ForEachFunctionInChain())
+            {
+                if (!brk_fn_callable(f)) continue;
+                std::wstring nm(f->GetName());
+                if (nm.rfind(L"BndEvt__", 0) == 0 && nm.find(L"OnDamageAccumulated") != std::wstring::npos)
+                {
+                    found = w2u(nm);
+                    break;
+                }
+            }
+        }
+        cache.emplace(c, found);
+        if (!found.empty())
+        {
+            std::string cls = w2u(c->GetName());
+            if (brk_event_logged().insert(cls).second)
+                log("NOLA lockbrk: reflected " + cls + " -> " + found);
+        }
+        return found;
     }
 
     Call::Call(const Ref& self, const wchar_t* fn) : self_(self)
@@ -809,6 +879,7 @@ namespace x0
         auto clear_caches = [] {
             is_a_cache().clear();
             fn_cache().clear();
+            brk_event_cache().clear();
             sub_in_cache().clear();
             po_cache().clear();
             find_in_cache().clear();

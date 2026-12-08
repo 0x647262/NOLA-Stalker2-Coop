@@ -4,8 +4,12 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+import s2cfg
+
 PORT = os.path.normpath(os.path.join(ROOT, ".."))
-CFG = r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData"
+CFG = s2cfg.default_gamedata()
 OUT = os.path.join(PORT, "data", "nat_classes.tsv")
 MONT = os.path.join(PORT, "tests", "nat", "mab_montages.tsv")
 ANY_MONT = re.compile(r"AnimMontage'(/Game/[^']*)'")
@@ -20,13 +24,7 @@ INVIS = (("ToInvisibleSeconds", "invis"), ("ToVisibleSeconds", "tovis"))
 
 
 def cfg_files(base):
-    out = [os.path.join(base, "ObjPrototypes.cfg")]
-    sub = os.path.join(base, "ObjPrototypes")
-    for dp, _, fs in os.walk(sub):
-        for f in sorted(fs):
-            if f.lower().endswith(".cfg"):
-                out.append(os.path.join(dp, f))
-    return [p for p in out if os.path.isfile(p)]
+    return s2cfg.cfg_sources(base, "ObjPrototypes")
 
 
 def kind_of(bp):
@@ -140,26 +138,28 @@ def resolved(s, field, cache):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cfg", default=CFG)
+    ap.add_argument("--cfg", "--gamedata", dest="cfg", default=CFG)
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--mont", default=MONT)
     a = ap.parse_args()
+    gd = s2cfg.normalize_gamedata(a.cfg)
     cache = {}
     cls = {}
-    for p in cfg_files(a.cfg):
+    obj_files = cfg_files(gd)
+    for p in obj_files:
         _, order = parse(p, cache)
         for s in order:
             for bp in s["bpall"]:
                 if kind_of(bp) in KINDS:
                     cls.setdefault(bp, {"own": [], "inh": []})
     par = set()
-    for p in cfg_files(a.cfg):
+    for p in obj_files:
         _, order = parse(p, cache)
         for s in order:
             q = parent(s, cache)
             if q is not None:
                 par.add(id(q))
-    for p in cfg_files(a.cfg):
+    for p in obj_files:
         _, order = parse(p, cache)
         for s in order:
             sid = s.get("sid") or s["name"]
@@ -185,6 +185,8 @@ def main():
         rows.append((name, kind_of(bp), sid, max(hps) if hps else 0.0, len(all_), sp, iv))
     order = {k: i for i, k in enumerate(KINDS)}
     rows.sort(key=lambda r: (order[r[1]], r[0]))
+    if os.path.dirname(os.path.abspath(a.out)):
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("k1\tk2\tt\tv\n")
         for name, kind, sid, hp, n, sp, iv in rows:
@@ -204,13 +206,14 @@ def main():
         print("%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s" % (name, kind, sid or "-", hp, n, "/".join("-" if v is None else "%g" % v for v in sp), inv))
     print("classes=%d out=%s" % (len(rows), a.out))
     mont = set()
-    for dp, _, fs in os.walk(os.path.join(a.cfg, "AbilityPrototypes")):
-        for fn in sorted(fs):
-            if fn.lower().endswith(".cfg"):
-                with open(os.path.join(dp, fn), encoding="utf-8-sig", errors="replace") as g:
-                    for ln in g:
-                        for m in ANY_MONT.finditer(ln):
-                            mont.add((fn[:-4], m.group(1)))
+    for p in s2cfg.cfg_sources(gd, "AbilityPrototypes"):
+        src_name = os.path.basename(p)[:-4]
+        with open(p, encoding="utf-8-sig", errors="replace") as g:
+            for ln in g:
+                for m in ANY_MONT.finditer(ln):
+                    mont.add((src_name, m.group(1)))
+    if os.path.dirname(os.path.abspath(a.mont)):
+        os.makedirs(os.path.dirname(os.path.abspath(a.mont)), exist_ok=True)
     with open(a.mont, "w", encoding="utf-8", newline="\n") as f:
         f.write("file\tmontage\n")
         for fn, p in sorted(mont):

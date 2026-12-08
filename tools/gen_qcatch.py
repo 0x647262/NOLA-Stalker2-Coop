@@ -1,9 +1,15 @@
+import argparse
 import os
 import re
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAMEDATA = r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData\QuestNodePrototypes"
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+GAMEDATA = s2cfg.default_gamedata()
 PICK = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc\QuestPick\QuestNodePrototypes"
 OUT = os.path.join(ROOT, "data", "s2u_qcatch.tsv")
 DEPTH = 3
@@ -69,18 +75,45 @@ def parse(path, nodes):
                     node["alts"][-1]["c"][-1][1] = v
 
 
-def milestones(pick):
+def milestones_from_paksrc(pick):
     out = []
+    if not pick or not os.path.isdir(pick):
+        return out
+    sub = os.path.join(pick, "QuestPick", "QuestNodePrototypes")
+    src = sub if os.path.isdir(sub) else pick
     rx = re.compile(r"ConsoleCommand\s*=\s*s2q L (\S+)")
-    for fn in sorted(os.listdir(pick)):
-        if not fn.endswith(".cfg"):
-            continue
-        with open(os.path.join(pick, fn), encoding="utf-8-sig", errors="replace") as f:
-            for ln in f:
-                m = rx.search(ln)
-                if m:
-                    out.append(m.group(1))
+    for dp, _, fs in os.walk(src):
+        for fn in sorted(fs):
+            if not fn.endswith(".cfg"):
+                continue
+            with open(os.path.join(dp, fn), encoding="utf-8-sig", errors="replace") as f:
+                for ln in f:
+                    m = rx.search(ln)
+                    if m:
+                        out.append(m.group(1))
     return out
+
+
+def milestones_from_file(path):
+    out = []
+    if not path or not os.path.isfile(path):
+        return out
+    with open(path, encoding="utf-8-sig") as f:
+        for ln in f:
+            s = ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            out.append(s.split("\t", 1)[0].split()[0])
+    return out
+
+
+def quest_paths(gd):
+    if os.path.isfile(gd):
+        return [gd]
+    paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
+    if not paths and os.path.isdir(gd):
+        paths = [os.path.join(gd, f) for f in sorted(os.listdir(gd)) if f.endswith(".cfg")]
+    return paths
 
 
 def dialog_gated(nodes, sid):
@@ -155,15 +188,34 @@ def djb2(s):
     return h
 
 
-def main():
-    gd =sys.argv[1] if len(sys.argv) > 1 else GAMEDATA
-    pick = sys.argv[2] if len(sys.argv) > 2 else PICK
-    out = sys.argv[3] if len(sys.argv) > 3 else OUT
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate s2u_qcatch.tsv from QuestNodePrototypes and milestone list")
+    ap.add_argument("pos_gd", nargs="?", default=None)
+    ap.add_argument("pos_pick", nargs="?", default=None)
+    ap.add_argument("pos_out", nargs="?", default=None)
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
+    ap.add_argument("--paksrc", default=None, help="QuestPick paksrc dir with ConsoleCommand = s2q L <sid>")
+    ap.add_argument("--milestones", default=None, help="File with milestone SIDs (column 0 per line); defaults to paksrc or existing data/s2u_qcatch.tsv")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--check", action="store_true")
+    a = ap.parse_args(argv)
+    gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GAMEDATA)
+    pick = a.paksrc or a.pos_pick or PICK
+    out = a.out or a.pos_out or OUT
+    paths = quest_paths(gd)
+    if not paths:
+        sys.exit("no QuestNodePrototypes found under " + gd)
     nodes = {}
-    for fn in sorted(os.listdir(gd)):
-        if fn.endswith(".cfg"):
-            parse(os.path.join(gd, fn), nodes)
-    ms = milestones(pick)
+    for p in paths:
+        parse(p, nodes)
+    if a.milestones:
+        ms = milestones_from_file(a.milestones)
+    else:
+        ms = milestones_from_paksrc(pick)
+        if not ms:
+            ms = milestones_from_file(OUT)
+    if not ms:
+        sys.exit("no milestones found (pass --paksrc or --milestones)")
     mile = set(ms)
     rows, miss, none, adds, gets = [], 0, 0, 0, 0
     for s in sorted(mile):
@@ -186,8 +238,18 @@ def main():
         if h in hs:
             raise SystemExit("djb2 collision: %s %s" % (hs[h], k))
         hs[h] = k
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(rows)
+    txt = "".join(rows)
+    if a.check:
+        cur = open(out, encoding="utf-8", newline="").read() if os.path.exists(out) else ""
+        if cur != txt:
+            print("DIFF " + out)
+            sys.exit(1)
+        print("OK " + out)
+    else:
+        if os.path.dirname(os.path.abspath(out)):
+            os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(txt)
     print("%d nodes, %d milestones, %d rows (%d ItemAdd to the player, %d item events), %d without, %d not in GameData -> %s" % (len(nodes), len(mile), len(rows), adds, gets, none, miss, out))
 
 

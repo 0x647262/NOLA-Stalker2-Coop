@@ -1214,7 +1214,8 @@ void dropTick()
         return;
     }
     Obj pw = E().pawn();
-    if (!VAL(pw) || !dropTbl()) return;
+    if (!VAL(pw)) return;
+    if (!dropTbl() && !isOn()) return;
     double now = NOW();
     std::string wk = E().worldKey();
     if (wk != D.wk)

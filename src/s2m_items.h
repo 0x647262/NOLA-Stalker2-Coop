@@ -143,6 +143,7 @@ namespace s2m_items
         virtual std::string gcStat() = 0;
         virtual bool qiCorpse(Obj corpse, const std::string& id) = 0;
         virtual bool qiHostKeep(const std::string& id, Obj pawn) = 0;
+        virtual bool isLiveQuest(const std::string&) { return false; }
 
         virtual std::string peerId() = 0;
         virtual std::string campaign() = 0;
