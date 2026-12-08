@@ -35,16 +35,18 @@ Pull requests that replace a hard-coded path with a relative one are welcome.
 cppbuild\build.bat
 ```
 
-The output is `cppbuild\Output\...\Game__Shipping__Win64\` (`main.dll`). `tools\nola_build_fast.bat` and `tools\nola_build_cached.bat` do incremental builds, and `tools\build_rel.ps1` makes a release build.
+The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` (staged as `main.dll` in the drop-in `Stalker2\` layout). All features ship in a single unified GPLv3 build with developer/diagnostic tools safe-off by default (`flightrec=0`, `hotreload=0`, `devinv=0`, `devwh=0`).
 
-The DLL embeds the tables in `data/`. Most tables are generated from unpacked STALKER 2.1 `.cfg` files by `tools\gen_*.py` on top of the shared parser `tools\s2cfg.py`, which supports both **monolithic** `.cfg` dumps (`GameData\*.cfg`, via `--gamedata <path>` or `S2_GAMEDATA`) and **split ZoneKit** dumps (`GameData\<Group>\**\*.cfg`, via `--gamedata <path>` or `S2_ZONEKIT`):
+## Automated game-patch refresh & drop-in packaging
 
-```
-uv run --no-project python -I tools\gen_<table>.py --gamedata <path>
-uv run --no-project python -I tools\gen_<table>.py --gamedata <path> --check
-```
+When S.T.A.L.K.E.R. 2 updates, the CMake/Python tooling can regenerate tables, verify UE4SS EXE signatures, rebuild the pak, and stage a drop-in `Stalker2\` folder + zip:
 
-Pass `--check` (supported by most generators) to diff against the committed table without overwriting it. Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and cannot be regenerated from a `.cfg` dump alone: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
+- `tools\refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools\bin2cfg.py`, and runs the 22 `.cfg`-driven `tools\gen_*.py` scripts + `gen_x0_data.py --rc`.
+- `tools\check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
+- `tools\gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`.
+- `tools\stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`.
+
+The DLL embeds the tables in `data/`. Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
 
 How runtime tables are embedded and refreshed for a new game patch is in [docs/RELEASE.md](docs/RELEASE.md) and [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md).
 
@@ -58,14 +60,15 @@ The runner reads `tests/suites.tsv` (one row per suite: steps, needed files, the
 
 Some suites need things you make yourself and never commit: a save from your own game, the game exe, a local decompile, or the quest node sources unpacked from your game's paks. They `SKIP` until you have them.
 
-## Paks and the release package
+## Paks and the drop-in release package
 
-- `modwork\s2coop\tools\build_paks.py` builds the `zzzzzz_*` override paks from `modwork\s2coop\paksrc\`. That folder holds files that start as copies of the game's own `.cfg` files, so it is **not** in this repository. Unpack the files you need from your own game, and only commit the scripts.
-- `modwork\s2coop\tools\build_release_cpp.py` assembles the release payload (UE4SS, the DLL, the paks and `flags.txt`) and the installer in `modwork\s2coop\tools\installer\`.
+- `paksrc\static\` tracks the 7 small NOLA-authored `.cfg` prototypes (`NolaPuppet`, `NolaDowned`, `NolaAvatar`, `NolaNpcCopy`, `NolaCopy`).
+- `tools\gen_pak.py` generates `zzzzzz_Nola_P.pak` from decoded game `.cfg` files + `paksrc\static\` using `repak` (V3) and verifies node counts via `modwork\s2coop\tools\check_pak_nodes.py`.
+- `tools\stage_dist.py` assembles the drop-in `Stalker2\` directory and `.zip` ready to extract onto any S.T.A.L.K.E.R. 2 install root.
 
 ## Install a dev build
 
-Copy the payload into `Stalker2\Binaries\Win64\` and the pak into `Stalker2\Content\Paks\~mods\`, like the [manual install](INSTALL.md). `tools\hotreload.ps1` swaps a new DLL into a running game.
+Extract the staged `Stalker2\` folder onto your game root, or copy `NolaNative.dll` directly to `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\dlls\main.dll`. `tools\hotreload.ps1` swaps a new DLL into a running game when `hotreload=1` is set in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`.
 
 For live debugging, [Game Crawler](https://github.com/Joaovitor404silva/Game-Crawler) (an in-process debugger with an MCP server) and its [Anomaly Scanner](https://github.com/Joaovitor404silva/Anomaly-Scanner) plugin work with NOLA.
 

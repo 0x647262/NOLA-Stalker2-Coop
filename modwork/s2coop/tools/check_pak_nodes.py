@@ -1,9 +1,10 @@
 import argparse, os, re, shutil, subprocess, sys, tempfile
 
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 GAME = "C:/Program Files (x86)/Steam/steamapps/common/S.T.A.L.K.E.R. 2 Heart of Chornobyl"
-PAKSRC = GAME + "/ModWork/s2coop/paksrc"
-DATA = "D:/modding/cpp/S2CoopPort/data"
-REPAK = os.environ.get("REPAK", "D:/modding/tools/repak/repak.exe")
+PAKSRC = os.path.join(REPO, "paksrc")
+DATA = os.path.join(REPO, "data")
+REPAK = os.environ.get("REPAK", os.path.join(REPO, ".tools", "repak", "bin", "repak.exe"))
 GD = "stalker2/content/gamelite/gamedata/"
 DEV_ONLY_SRC = {"client_nosave"}
 TOP = re.compile(r"^(\S+)\s*:\s*struct\.begin")

@@ -59,7 +59,7 @@ This repository holds the full source of the mod: the native UE4SS C++ mod, the 
 | `tools/` | Generators for the data tables (`tools/s2cfg.py` and STALKER 2.1 `.cfg` generators), build and test helpers |
 | `tests/` | Offline tests, run by CI on every pull request |
 | `assets/` | NOLA's own art (title logo) |
-| `modwork/` | Pak build, release builder, installer, Lua side, dev tools |
+| `modwork/` | Pak verification and offline simulation/dev tools |
 | `re/` | Ghidra scripts and the name database builder (you generate the data from your own game) |
 | `docs/` | Design notes ([release & tables](docs/RELEASE.md), [data design](docs/DATA_DESIGN.md), [UE reflection & MSVC](docs/UE_REFLECTION.md), [sync architecture](docs/SYNC_ARCHITECTURE.md), [Steam](docs/STEAM_DESIGN.md), [EOS](docs/EPIC_DESIGN.md), [World Partition](docs/WORLD_PARTITION_STREAMING_SOURCE.md)) |
 
@@ -79,7 +79,7 @@ NOLA is made by one person, so every bit of help counts. You don't need to know 
 - The **UE4SS.log** from **every player**. It's in `Stalker2\Binaries\Win64\ue4ss\` inside the game folder. Drag the file into the issue.
 - For deeper detail, open the UE4SS console and run `nola logging debug`; keyed diagnostic lines are off by default and appear in `UE4SS.log` after that. Use `nola logging off` to stop and `nola logging status` to check.
 - Console session shortcuts: `nola host` and `nola join [filter]` use the same actions as the Host co-op and Join co-op menu entries; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
-- Config: `nola config list`, `nola config get <key>`, `nola config set <key> <value>`, and `nola config reload` operate on `C:\nola_bridge\flags.txt`; `nola config cli` lists startup-only command-line options.
+- Config: `nola config list`, `nola config list all`, `nola config get <key>`, `nola config set <key> <value>`, and `nola config reload` operate on `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`; `nola config cli` lists startup-only command-line options.
 - A **screenshot or short video** if it's something you can see.
 
 Check [Known issues](KNOWN_ISSUES.md) first. Your bug might already be on the list.
