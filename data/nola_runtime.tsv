@@ -1,13 +1,7 @@
 kind	name	class	where	rows	marker	note
-file	nola_runtime.tsv	a	s2x_flags.cpp release_lock			this list; release builds read the class c flag rows from the embedded copy
-file	flags_s2core.tsv	a	s2x_flags.cpp load_default_tables			flag defaults; without it every Lua-era flag reads its code default
-file	flags_s2core_tail.tsv	a	s2x_flags.cpp load_default_tables			flag defaults (tail of the old core)
-file	flags_main.tsv	a	s2x_flags.cpp load_default_tables			flag defaults (main.lua)
-file	flags_main_extra.tsv	a	s2x_flags.cpp load_default_tables			flag defaults (main.lua extra)
-file	flags_x0.tsv	a	s2x_flags.cpp load_default_tables			C++ flag defaults; without it every new fix flag is off
-file	flags_role_host.tsv	a	s2x_flags.cpp role_defs_load			host role defaults
-file	flags_role_client.tsv	a	s2x_flags.cpp role_defs_load			client role defaults
-file	flags_dups.tsv	a	s2x_flags.cpp load_default_tables			duplicate-default audit log only
+file	nola_runtime.tsv	a	s2x_io.cpp			embedded runtime table manifest
+file	flags.tsv	a	s2x_flags.cpp load_default_tables			unified flag defaults, role overrides, scopes, and hostcfg metadata
+file	pup_armor_gen.tsv	a	s2m_bodies.cpp			puppet armor mesh/material overrides
 file	weapons_main.tsv	a	s2m_damage.cpp data_tsv			weapon damage parity table; remote hits use the fallback damage
 file	diff_weapon_mult_main.tsv	a	s2m_damage.cpp data_tsv			difficulty weapon multipliers
 file	revive_items.tsv	a	s2m_damage.cpp data_tsv			items that revive a downed player
@@ -21,7 +15,6 @@ file	s2u_cont.tsv	a	s2m_items.cpp tabText			container positions; without it the 
 file	s2u_contk.tsv	a	s2m_items.cpp tabText			container keys of the shared container list (ST3)
 file	s2u_artspawn.tsv	a	s2m_items.cpp readText			artifact spawner positions; without it artifacts picked by one player stay in the other world (artsync)
 file	s2u_equip.tsv	a	s2m_items.cpp readText, s2m_save.cpp readText			equipment kinds and ammo; without it the save mirror and loot share treat weapons and armor as plain items
-file	s2u_basekit.txt	a	s2m_items.cpp readText, s2m_save.cpp readText			start gear kept out of the shared loot and save mirror (Skif gun, Jemmy armor)
 file	s2u_kit.tsv	a	s2m_save.cpp readText			client post-tutorial start kit; without it the client gets nothing ("s2u_kit.tsv ausente; nada dado")
 file	s2u_trade.tsv	a	s2m_pop.cpp readFile			trader places; without it the A-Life keep zones around traders are empty and traders can despawn
 file	s2u_questitems.txt	a	s2n_join.cpp quest_set			quest item SIDs carried in the join snapshot; without it the join hands no quest items
@@ -34,17 +27,14 @@ file	s2u_actions.tsv	a	s2m_world.cpp read_data			interactable action table (door
 file	s2u_qobj.tsv	a	s2m_qobj.cpp table			mission objective actors by quest guid (qhostonly, qobjsync)
 file	s2u_anomaly.tsv	a	s2m_world.cpp read_data			anomaly sync table
 file	s2u_destruct.tsv	a	s2m_world.cpp read_data			destructible object table
-file	s2u_lockbrk.tsv	a	s2m_world.cpp read_data			lock break table
 file	s2u_wshot.tsv	a	s2m_wshot.cpp data_tsv			world shot table
 file	s2u_triggers.tsv	a	s2m_quest.cpp data			quest trigger table
 file	s2u_qevent.tsv	a	s2m_quest.cpp data			quest event table
 file	s2u_qcatch.tsv	a	s2m_quest.cpp data			quest catch-up table
 file	s2u_qbranch.tsv	a	s2m_quest.cpp data			quest branch table
-file	s2u_qpick.tsv	a	s2m_quest.cpp data			quest pickup table
 file	s2u_qdrop.tsv	a	s2m_quest.cpp data			quest drop table
 file	s2c_skip.txt	a	s2m_quest.cpp data			client quest skip list
-file	s2u_dlg_header.tsv	a	-			embedded since D1, no DLL reader
-file	flags.txt	b	s2x_flags.cpp flags_poll			written by the installer and by the player
+file	flags.txt	b	s2x_flags.cpp flags_poll			user config overrides in %LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt
 file	taken.txt	b	s2m_items.cpp			shared taken list
 file	taken_mine.txt	b	s2m_items.cpp			own taken list
 file	art_taken.txt	b	s2m_items.cpp			artifacts taken
@@ -87,27 +77,11 @@ file	s2cmd_out.txt	c	s2x_sched.cpp cmd_poll		w:s2cmd_out.txt	dev command output
 file	relay_record.txt	c	s2r_x0.cpp		w:relay_record.txt	packet recorder (telemetry)
 file	s2x_data\*	c	s2x_io.cpp data		w:s2x_data\	loose dev override of the embedded tables
 file	census.*	c	s2m_census.cpp census			dev world census output (devcmd census); the release census check (build_release_cpp.py CENSUS_NEEDLES) is the marker
-file	invariant*.tsv	c	s2m_census.cpp load_inv			dev invariant rules, loose override of the built-in s2m_census_inv.inc; the release census check is the marker
-flag	luacmd	c				dev Lua command channel
-flag	playergod	c				dev god mode
-flag	godtest	c				dev
-flag	debugkeys	c				dev keys
-flag	autowalk	c				dev
-flag	autocontinue	c				dev
-flag	cfollow	c				dev
-flag	pupmvlog	c				dev log
-flag	cinetest	c				dev
-flag	cptest	c				dev
-flag	ndtest	c				dev
-flag	emtest	c				dev
-flag	iprobe	c				dev
-flag	cinelog	c				dev log
-flag	autoload	c				dev
-flag	emreset	c				dev
-flag	dmgtest	c				dev
-flag	tgtdiag	c				dev
-flag	pupmvcr	c				dev
-flag	testgod	c				dev test god
-flag	devcmd	c			a:NOLA x0 devcmd	dev command channel
-flag	netrecord	c				packet recorder
+file	invariant*.tsv	b	s2m_census.cpp load_inv			optional invariant rules override
 file	s2u_lockbehind.tsv	a	s2m_lockbehind.cpp table			quest nodes that close a door behind the player, held until every connected player entered the trigger (lockbehind)
+file	*_stash.txt	b	s2m_vault.cpp			per-campaign shared stash state
+file	shared_stash.txt	b	s2m_vault.cpp			shared stash persistence file
+file	vault_cid.txt	b	s2m_vault.cpp			active vault campaign id
+file	rw_ledger.txt	b	s2m_quest.cpp			quest reward ledger
+file	rw_seen.txt	b	s2m_quest.cpp			quest reward seen marker
+file	s2u_lockbrk.tsv	c	s2m_world.cpp load_lockbrk			optional legacy override (replaced at runtime by UE reflection x0::find_brk_event)

@@ -254,7 +254,7 @@ namespace
             std::string cell;
             while (std::getline(ss, cell, '\t')) c.push_back(cell);
             if (c.size() < 3 || c[0].empty()) continue;
-            std::string k = c[0].substr(1);
+            std::string k = (c[0].size() > 1 && c[0][0] == 's' && (c.size() == 3)) ? c[0].substr(1) : c[0];
             if (c[1] == "i") FL[k] = x0::Val::I(std::strtoll(c[2].c_str(), nullptr, 10));
             else if (c[1] == "f") FL[k] = x0::Val::F(std::strtod(c[2].c_str(), nullptr));
             else FL[k] = x0::Val::S(c[2]);
@@ -632,8 +632,7 @@ int main(int argc, char** argv)
     if (argc >= 3 && std::string(argv[1]) == "--selftest")
     {
         data_dir = argv[2];
-        load_flags(data_dir + "\\flags_s2core.tsv");
-        load_flags(data_dir + "\\flags_main.tsv");
+        load_flags(data_dir + "\\flags.tsv");
         MED = add("med", "CppMediator /Script/Stalker2.Default__CppMediator", false);
         PC = add("pc", "PlayerController /Game:PersistentLevel.pc", false);
         BLD = add("build", "CustomConsoleManagerBuild /Game:PersistentLevel.build", false);
@@ -786,8 +785,8 @@ int main(int argc, char** argv)
         bool echoV0Ok = (mdCalls == 2 && RDS_CALLS == 2 && RDS_LAST_UID == 2001);
         ck(echoV1Ok && echoV0Ok, "W2.1c: 2-view #MD aggro echo attributes to view 1 (uid 2002) and keeps view 0 cooldown independent (uid 2001)");
 
-        // M1e: flags_x0.tsv defaults.
-        load_flags(data_dir + "\\flags_x0.tsv");
+        // M1e: flags.tsv defaults.
+        load_flags(data_dir + "\\flags.tsv");
         ck(FL["mdprimary"].integer() == 1 && FL["mdwin"].num() == 2.5 && FL["mdmaxr"].num() == 60000.0 &&
            FL["natdmax"].num() == 500.0 && FL["natdcap"].num() == 1000.0 && FL["qholdstall"].num() == 8.0,
            "M1e: flags_x0.tsv sets mdprimary=1, mdwin=2.5, mdmaxr=60000, natdmax=500, natdcap=1000, qholdstall=8");
@@ -958,8 +957,7 @@ int main(int argc, char** argv)
     }
     if (argc < 3) return 2;
     data_dir = argv[1];
-    load_flags(data_dir + "\\flags_s2core.tsv");
-    load_flags(data_dir + "\\flags_main.tsv");
+    load_flags(data_dir + "\\flags.tsv");
     MED = add("med", "CppMediator /Script/Stalker2.Default__CppMediator", false);
     PC = add("pc", "PlayerController /Game:PersistentLevel.pc", false);
     BLD = add("build", "CustomConsoleManagerBuild /Game:PersistentLevel.build", false);

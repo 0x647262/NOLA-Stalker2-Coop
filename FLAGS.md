@@ -8,17 +8,13 @@ You never have to touch this file to play. The defaults are the ones NOLA was te
 
 ## The settings file
 
-- **Where it is:** `C:\nola_bridge\flags.txt` (this is the default install location).
+- **Where it is:** `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt` (created automatically per Windows user; set env var `S2_BRIDGE` to override. Existing files in legacy `C:\nola_bridge\` are migrated automatically on first launch).
 - **How to edit it:**
-  1. Close the game.
-  2. Open `flags.txt` in Notepad.
-  3. Change the value after the `=`, for example `friendlyfire=1` becomes `friendlyfire=0`.
-  4. Save the file and start the game.
+  - In-game from the UE4SS console: `nola config list` (shows player options), `nola config list all`, `nola config get <key>`, `nola config set <key> <value>` (updates live and saves to `flags.txt`).
+  - Or edit `flags.txt` in Notepad while the game is closed — only add lines you want to override (every default is embedded inside `main.dll` from `data/flags.tsv`).
 - **Format:** one `key=value` per line, no spaces and no quotes.
 - **Values:** most settings are **1 = on** and **0 = off**. Some are numbers (seconds, a scale, a distance) or a word (like `auto`, `steam`, `eos` or `ip`).
-- **Make a backup first.** Copy `flags.txt` to something like `flags_backup.txt` before you change anything. If something goes wrong you can copy it back.
-- **Only change the lines on this page.** The file has many more lines. They are tuning values that the mod needs exactly as they are, so please leave them alone.
-- **The installer rewrites the file.** If you run `install.bat` or `NOLA-Setup.exe` again (reinstall or update), your changes are replaced by the defaults (`net=auto`, plus `netpeer` if passed). Keep your backup and copy your changes back afterwards.
+- **To reset to defaults:** delete or rename `flags.txt` (the DLL falls back to built-in defaults). Your saves are never touched.
 
 ## Do all players need the same settings?
 
@@ -32,7 +28,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
-| `net` | `auto` | How the PCs connect: `auto` (default — smart-selects Steam via `steam_api64.dll` or EOS via `EOSSDK-Win64-Shipping.dll` by shipped SDK DLL while keeping direct LAN/IP `nola join <ip>` / `nola scan` active), `steam` (Steam Friends only), `eos` (EOS only), or `ip` (direct LAN/VPN only). The installer writes `net=auto` for you by default. | Not an on/off switch. Leave on `auto` for the unified setup, or force `steam`, `eos`, or `ip`. |
+| `net` | `auto` | How the PCs connect: `auto` (default — smart-selects Steam via `steam_api64.dll` or EOS via `EOSSDK-Win64-Shipping.dll` by shipped SDK DLL while keeping direct LAN/IP `nola join <ip>` / `nola scan` active), `steam` (Steam Friends only), `eos` (EOS only), or `ip` (direct LAN/VPN only). | Not an on/off switch. Leave on `auto` for the unified setup, or force `steam`, `eos`, or `ip`. |
 | `netpeer` | none (optional) | Optional pre-seeded LAN/VPN host IP(s) for `auto` or `ip` mode, separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3` (manage live from the console with `nola peers`, `nola peers add <addr>`, `nola peers remove <#|addr>`, `nola peers join <#>`). Join co-op tries each one until a host answers; Host co-op ignores it, so every player can use the same list. Not needed for Steam Friends, or when joining in-game with `nola join <ip>` / `nola scan`. | Not an on/off switch. Leave unset or pass one or more comma-separated addresses. |
 | `maxclients` | `4` | How many other players the host accepts. The host plus 4 joiners is 5 players in total. | Use a smaller number for a smaller session. For example `2` means the host plus 2 friends. 4 is the most. |
 | `steaminvite` | `1` | Steam only: when you start hosting, the Steam invite window opens by itself so you can pick friends. | You open the invite window yourself by pressing **Home** in the world. |
@@ -58,8 +54,9 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `idrop` 🔗 | `1` | An item that one player drops on the ground lies on the ground for everybody. | Dropped items stay only on your own PC. |
 | `ground` 🔗 | `1` | When one player picks up an item lying on the ground, it disappears for the other players. | The same item can be picked up again by the other player. |
 | `lootshare` 🔗 | `1` | A dead body has one shared list of loot, so every player sees the same items on it. | Each player can see a different list on the same body. |
-| `sharedstash` 🔗 | `1` | Shared player stash with 1-at-a-time locking, so everyone shares the hub stash safely without item duplication. Supersedes the legacy `sstash` setting (while `sharedstash=1`, `sstash` is ignored). | Turns off the locked shared stash. Each player uses their own stash (or falls back to legacy `sstash` if enabled). |
+| `sharedstash` 🔗 | `1` | Shared player stash with 1-at-a-time locking, so everyone shares the hub stash safely without item duplication. Legacy `sstash` defaults to `0`. | Turns off the locked shared stash. Each player uses their own stash. |
 | `artsync` 🔗 | `2` | Count-based artifact sync across anomaly fields. `2` = shared field count (picking an artifact closes that field for other players during its cooldown). `0` = fully independent per-player artifacts. | Not just an on/off switch: set `0` so every player can loot artifacts from the same field independently, or `2` for shared counts. |
+| `artperplayer` 🔗 | `0` | When `1` (with `artsync=2`), each anomaly field spawns one artifact per connected player instead of a single shared spawn. | `0` = standard single-spawn shared field count. |
 | `emsync` 🔗 | `1` | Emissions follow the host. | Each PC runs its own emission schedule. |
 | `wxfollow` | `1` | Joiners: when the host's weather changes, yours changes to match. | Your weather can be different from the host's. |
 | `nopause` 🔗 | `1` | Opening the pause menu does not freeze the game, so nobody can stop the world for everybody else. | The game pauses on your PC when you open the menu, like in solo play. |
@@ -82,7 +79,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `ldblk` 🔗 | `1` | While one player is in a story conversation, the other player cannot talk to people nearby. Traders stay free. Needs `lead=1`. | The other player can talk to other people during your conversation. |
 | `qcatch` | `1` | If one player is behind in a mission, the missing steps are completed for them after a short wait. | A player who is behind stays behind. |
 | `qshare` 🔗 | `1` | A quest item picked up by one player is given to the other players too (once, no copies). | Only the player who picked it up gets the quest item. |
-| `qdrop` | `1` | Drop a quest item by holding **D** on it in the inventory. | You cannot drop quest items. |
+| `qdrop` 🔗 | `1` | Drop a quest item by holding **D** on it in the inventory (enabled for both host and clients). | You cannot drop quest items. |
 | `cine` 🔗 | `1` | The host's cutscenes and scenes are announced to everyone. Friendly fire is also paused during a cutscene. | Joiners are not told about the host's scenes. |
 | `cjoin` 🔗 | `1` | Before a story scene starts, a player who is far away is moved next to the other player (far means more than about 15 m). | Players who are far apart stay where they are when the scene starts. |
 | `ftfollow` 🔗 | `1` | When one player uses a guide's fast travel, the other is taken along. **Not tested in game yet**, see [Features](FEATURES.md). | Each player fast travels on their own. |
@@ -141,12 +138,14 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
 | `nlogdebug` | `0` | Writes extra keyed diagnostic lines to `UE4SS.log` for bug reports (the same switch toggled by `nola logging debug` / `nola logging off` in the UE4SS console). | Normal, quieter logging (recommended unless you are troubleshooting a bug). |
-| `tphost` | `1` | Host: allows a connected joiner to run `nola debug tphosttome` in the console to teleport the host to their position. | The host refuses `nola debug tphosttome` requests from joiners. |
+| `tphost` | `0` | Host: when `1`, allows a connected joiner to run `nola debug tphosttome` in the console to teleport the host to their position. | `0` (default) = host refuses remote teleport requests from joiners. |
+| `modstrict` 🔗 | `0` | When `1`, shows a prominent warning banner if host and client `~mods` pak manifests differ. | `0` (default) = log-only notice on mod mismatch. |
+| `flightrec` | `0` | Opt-in binary flight recorder (memory-mapped ring under `%LOCALAPPDATA%\Stalker2\Saved\NOLA\nola_debug\`, Ctrl+F11 dump). | `0` (default) = off, zero disk/memory overhead. |
+| `hotreload` | `0` | Opt-in developer DLL hot-reload stub (requires restart after setting in `flags.txt`). | `0` (default) = off. |
 
 ## If something goes wrong
 
-- **Put your backup back.** Close the game and copy your `flags_backup.txt` over `flags.txt`.
-- **Or reinstall.** Run `NOLA-Setup.exe` again. It writes a fresh `flags.txt` with the defaults. Your saves are not touched.
+- **Reset all settings:** Close the game and delete or rename `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`. Built-in defaults apply immediately and your saves are never touched.
 - **Still stuck?** [Open an issue](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/new) and tell us which line you changed. Please see the [README](README.md) for what to include.
 
 ---

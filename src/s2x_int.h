@@ -25,8 +25,10 @@ namespace x0::in
     {
         Val def;
         Val v;
+        std::string scope;
         bool lua_known = false;
         bool has_def = false;
+        bool hc = false;
         std::atomic<uint8_t> ak{0};
         std::atomic<int64_t> ai{0};
         std::atomic<double> ad{0.0};

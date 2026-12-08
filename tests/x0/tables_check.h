@@ -64,7 +64,7 @@ inline void tc_tables(const std::function<void(bool, const std::string&)>& check
         check(ok && rawok && tc_rows(t) > 0 && t == raw, "tables: " + c[1] + " rows " + std::to_string(tc_rows(t)) + " == embedded " + std::to_string(tc_rows(raw)));
         check(t.find('\r') == std::string::npos, "tables: " + c[1] + " has no CR");
     }
-    check(na >= 44, "tables: class a rows " + std::to_string(na));
+    check(na >= 35, "tables: class a rows " + std::to_string(na));
     auto names = x0::data_names();
     check((int)names.size() == na, "tables: embedded resources " + std::to_string(names.size()) + " == class a rows " + std::to_string(na));
     for (auto& n : names) check(listed.count(n) != 0, "tables: resource " + n + " is listed in nola_runtime.tsv");

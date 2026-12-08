@@ -134,7 +134,7 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("coopsaves", 0) == 1 && fs("coopsavedir") == "SaveGamesNOLA", "coop saves defaults");
     check(flag("zzunknown").k == Val::nil, "key without a default ignored (Lua FL[k] == nil)");
     check(flag("fpscap").k == Val::nil && flag("fpsenemy").k == Val::nil && flag("fpsver").k == Val::nil, "fpscap removed");
-    check(fi("clmir", 0) == 1 && fi("dmgin", 0) == 1 && fi("repsync", 0) == 1 && fi("lead", 0) == 1 && fi("playergod", 1) == 0 && fi("luacmd", 1) == 0, "release defaults");
+    check(fi("clmir", 0) == 1 && fi("dmgin", 0) == 1 && fi("repsync", 0) == 1 && fi("lead", 0) == 1 && fi("playergod", 1) == 0 && fi("flightrec", 1) == 0 && fi("hotreload", 1) == 0 && flag("luacmd").k == Val::nil, "default flags and safe-off dev tools");
     check(fi("offanim", 0) == 1 && fi("offvb", 0) == 1 && fi("b168off", 1) == 0, "M3 flag rows");
     check(fi("uiq", 0) == 1 && fi("uiqmax", 0) == 4, "U1 uiq flag rows");
     check(fd("uimaxlife", 0) == 120.0, "UM2 uimaxlife flag row");
@@ -228,7 +228,7 @@ static void t_role(const std::wstring& dir)
     check(sw && role() == "client" && is_client() && !is_host() && boot_role() == "host", "J3 runtime switch to client");
     check(cbs == 1 && cbTo == "client", "J3 role callback fired once");
     check(has_log("NOLA role: host -> client (test join; boot role host)"), "J3 role switch logged");
-    check(fi("alifeoff", -1) == 1 && fi("synctime", -1) == 1 && fi("syncthresh", -1) == 90 && fi("qnode", -1) == 1 && fi("emstart", -1) == 2, "J3 client role defaults applied");
+    check(fi("alifeoff", -1) == 1 && fi("synctime", -1) == 1 && fi("syncthresh", -1) == 300 && fi("qnode", -1) == 1 && fi("emstart", -1) == 2, "J3 client role defaults applied");
     check(fi("aiwatch", -1) == 0 && fi("relmir", -1) == 0 && fi("lockfirst", -1) == 0 && fi("qmrmhost", -1) == 0, "J3 host-only defaults back to base");
     flags_poll(41, true);
     check(fi("relfoe", -1) == 1, "J3 flags.txt value wins over the role default");

@@ -130,10 +130,10 @@ namespace x0
 namespace x0::in
 {
     const char* const kHcKeys =
-        "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror n7 dmir dmirpick cjoin "
-        "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync idrop qshare "
+        "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror qirm qdrop n7 dmir dmirpick cjoin "
+        "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync artperplayer idrop qshare "
         "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync iamir vendmir vendone npsmove "
-        "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale";
+        "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict";
 
     static FlagNotify g_notify;
     void flags_set_notify(FlagNotify n) { g_notify = std::move(n); }
@@ -144,24 +144,7 @@ namespace x0::in
         for (const auto& n : notes) g_notify(n.k, n.before, n.after);
     }
 
-    static std::set<std::string>& dev_lock()
-    {
-        static std::set<std::string> t;
-        static bool init = false;
-        if (init) return t;
-        init = true;
-#ifdef S2X_RELEASE
-        std::string text;
-        if (!data_res("nola_runtime.tsv", text)) return t;
-        for (auto& l : split(text, '\n', false))
-        {
-            auto c = split(l, '\t', true);
-            if (c.size() >= 3 && c[0] == "flag" && c[2] == "c") t.insert(c[1]);
-        }
-#endif
-        return t;
-    }
-    bool dev_locked(std::string_view k) { return dev_lock().count(std::string(k)) != 0; }
+    bool dev_locked(std::string_view) { return false; }
 
     Flags& flags()
     {
@@ -450,35 +433,13 @@ namespace x0::in
         return n;
     }
 
-    static bool tsv_val(const TsvRow& r, Val& v)
+    static bool parse_typed_val(std::string_view ty, std::string_view raw, Val& v)
     {
-        if (r.key.size() != 1 || r.ktype != "s") return false;
-        if (r.t == 'i') { Val t; if (!lua_tonumber(r.v, t)) return false; v = t; }
-        else if (r.t == 'f') { Val t; if (!lua_tonumber(r.v, t)) return false; v = Val::F(t.num()); }
-        else if (r.t == 's') v = Val::S(r.v);
-        else if (r.t == 'b') v = Val::I(r.v == "true" ? 1 : 0);
-        else return false;
-        return true;
-    }
-
-    static int load_tsv_defaults(Flags& f, std::string_view name, bool lua_known, std::vector<std::string>* logs)
-    {
-        std::vector<TsvRow> rows;
-        std::string err;
-        if (!data_tsv(name, rows, &err))
-        {
-            if (logs) logs->push_back("NOLA x0 flags: defaults " + std::string(name) + " not loaded: " + err);
-            return -1;
-        }
-        int n = 0;
-        for (auto& r : rows)
-        {
-            Val v;
-            if (!tsv_val(r, v)) continue;
-            f.set_default(r.key[0], v, lua_known);
-            ++n;
-        }
-        return n;
+        if (ty == "i") { Val t; if (!lua_tonumber(raw, t)) return false; v = Val::I(t.integer()); return true; }
+        if (ty == "f") { Val t; if (!lua_tonumber(raw, t)) return false; v = Val::F(t.num()); return true; }
+        if (ty == "s") { v = Val::S(std::string(raw)); return true; }
+        if (ty == "b") { v = Val::I(raw == "true" || raw == "1" ? 1 : 0); return true; }
+        return false;
     }
 
     struct RoleDefs
@@ -490,29 +451,6 @@ namespace x0::in
     {
         static RoleDefs d;
         return d;
-    }
-
-    static void role_defs_load(Flags& f)
-    {
-        RoleDefs& d = role_defs();
-        d = RoleDefs{};
-        for (int w = 0; w < 2; ++w)
-        {
-            std::vector<TsvRow> rows;
-            if (!data_tsv(w == 0 ? "flags_role_host.tsv" : "flags_role_client.tsv", rows, nullptr)) return;
-            for (auto& r : rows)
-            {
-                Val v;
-                if (tsv_val(r, v)) (w == 0 ? d.host : d.client)[r.key[0]] = v;
-            }
-        }
-        for (auto* m : {&d.host, &d.client})
-            for (auto& [k, v] : *m)
-            {
-                auto it = f.m.find(k);
-                d.base[k] = it != f.m.end() && it->second.has_def ? it->second.def : Val{};
-            }
-        d.ok = true;
     }
 
     int flags_role_switch(Flags& f, const std::string& to, std::vector<std::string>* logs)
@@ -568,29 +506,56 @@ namespace x0::in
 
     bool load_default_tables(Flags& f, std::vector<std::string>* logs)
     {
-        int a = load_tsv_defaults(f, "flags_s2core.tsv", true, logs);
-        int a2 = load_tsv_defaults(f, "flags_s2core_tail.tsv", true, logs);
-        if (a2 > 0) a += a2;
-        int b = load_tsv_defaults(f, "flags_main.tsv", true, logs);
-        int c = load_tsv_defaults(f, "flags_main_extra.tsv", true, logs);
-        int d = load_tsv_defaults(f, "flags_x0.tsv", false, logs);
-        role_defs_load(f);
+        std::string text;
+        if (!data("flags.tsv", text))
+        {
+            if (logs) logs->push_back("NOLA x0 flags: defaults flags.tsv not loaded");
+            return false;
+        }
+        RoleDefs& rd = role_defs();
+        rd = RoleDefs{};
         const std::string& ro = x0::role();
-        int e = ro == "host" || ro == "client" ? load_tsv_defaults(f, "flags_role_" + ro + ".tsv", false, logs) : 0;
-        std::vector<TsvRow> dups;
-        if (data_tsv("flags_dups.tsv", dups, nullptr))
-            for (auto& r : dups)
-                if (r.key.size() == 1 && logs) logs->push_back("NOLA x0 flags: default " + r.key[0] + " is set twice in the Lua source (" + r.v + "); the last one wins = " + f.ent(r.key[0]).v.str());
+        int total = 0, rdiff = 0, appliedRole = 0;
+        bool first = true;
+        for (auto& ln : split(text, '\n', false))
+        {
+            if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+            if (ln.empty()) continue;
+            if (first) { first = false; if (ln.rfind("key\t", 0) == 0) continue; }
+            auto c = split(ln, '\t', true);
+            if (c.size() < 3 || c[0].empty()) continue;
+            Val baseV;
+            if (!parse_typed_val(c[1], c[2], baseV)) continue;
+            const std::string& k = c[0];
+            f.set_default(k, baseV, true);
+            {
+                std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+                FlagEnt& e = f.ent(k);
+                e.scope = c.size() >= 6 && !c[5].empty() ? c[5] : "internal";
+                e.hc = c.size() >= 7 && c[6] == "1";
+            }
+            Val hv, cv;
+            bool hasH = c.size() >= 4 && !c[3].empty() && parse_typed_val(c[1], c[3], hv);
+            bool hasC = c.size() >= 5 && !c[4].empty() && parse_typed_val(c[1], c[4], cv);
+            if (hasH || hasC)
+            {
+                rd.base[k] = baseV;
+                if (hasH) rd.host[k] = hv;
+                if (hasC) rd.client[k] = cv;
+                ++rdiff;
+                if (ro == "host" && hasH) { f.set_default(k, hv, true); ++appliedRole; }
+                else if (ro == "client" && hasC) { f.set_default(k, cv, true); ++appliedRole; }
+            }
+            ++total;
+        }
+        rd.ok = true;
         if (logs)
         {
             char t[256];
-            std::snprintf(t, sizeof t, "NOLA x0 flags: defaults s2core=%d main=%d main_extra=%d x0=%d role %s=%d total=%d", a, b, c, d, ro.c_str(), e, (int)f.m.size());
+            std::snprintf(t, sizeof t, "NOLA x0 flags: loaded flags.tsv total=%d role_diffs=%d role=%s(%d)", total, rdiff, ro.c_str(), appliedRole);
             logs->push_back(t);
-#ifdef S2X_RELEASE
-            logs->push_back("NOLA x0 flags: release build, " + std::to_string(dev_lock().size()) + " dev flags locked to their defaults");
-#endif
         }
-        return a >= 0 && b >= 0;
+        return total > 0;
     }
 }
 

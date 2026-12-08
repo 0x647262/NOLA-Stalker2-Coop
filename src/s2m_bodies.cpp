@@ -4425,7 +4425,7 @@ namespace
         if (ms > Sx.msmax) Sx.msmax = ms;
         if (now - Sx.at >= 10)
         {
-            if (FL("nslog", 1) == 1 && Sx.dr > 0)
+            if (FL("nslog", 0) == 1 && Sx.dr > 0)
             {
                 LOG(fmt("NOLA nsmooth 10 s: boneco_comandos=%d comandos=%d amostras=%d smp20=%d T_ms=%.1f jit_ms=%.1f ff_v_med=%.0f erro_med=%.1f erro_max=%.0f cm snaps=%d criados=%d falhas=%d yaw=%s uro=%s cmoff_religado=%d | custo med=%.2f max=%.2f ms/tick",
                         Sx.pup, Sx.dr, Sx.smp, Sx.smp20,

@@ -163,15 +163,15 @@ namespace s2m_console
         if (t == "config" || t == "cfg")
         {
             return "NOLA config:\n"
-                   "  nola config list [prefix]       list current options\n"
+                   "  nola config list [all|prefix]   list user options (or all / matching prefix)\n"
                    "  nola config get <key>           show one option and its default\n"
                    "  nola config set <key> <value>   set live and append/update flags.txt\n"
                    "  nola config reload              re-read flags.txt now\n"
                    "  nola config file                show the flags.txt path\n"
                    "  nola config cli                 show startup-only command-line options\n"
-                   "Only options present in flags.txt can be changed live; dev-locked\n"
-                   "options are rejected. Host-config adoption may override a value\n"
-                   "until the host stops sending it.";
+                   "All known options can be changed live and persist to flags.txt.\n"
+                   "Host-config adoption may override a shared option while connected\n"
+                   "to a host.";
         }
         if (t == "debug" || t == "dbg")
         {
@@ -771,7 +771,7 @@ namespace s2m_console
             x0::logf("NOLA dbgrem: host rx view=%d peer=%s seq=%u TP dst=%.0f,%.0f,%.0f yaw=%.0f",
                      v, p.id.c_str(), seq, x, y, z, yaw);
 
-            if (x0::fi("tphost", 1) != 1)
+            if (x0::fi("tphost", 0) != 1)
             {
                 x0::logf("NOLA dbgrem: host TP seq=%u refused: disabled_by_tphost", seq);
                 reply_da(false, "disabled_by_tphost");
@@ -907,14 +907,22 @@ namespace s2m_console
         }
         if (sub == "list")
         {
-            const std::string prefix = a.size() > base + 1 ? lower(a[base + 1]) : "";
+            const std::string arg = a.size() > base + 1 ? lower(a[base + 1]) : "";
+            const bool showAll = (arg == "all");
+            const bool userOnly = arg.empty();
+            const std::string prefix = (showAll || userOnly) ? "" : arg;
             std::vector<std::string> rows;
             for (auto& [k, e] : F.m)
-                if (prefix.empty() || k.rfind(prefix, 0) == 0) rows.push_back("  " + k + "=" + e.v.str());
+            {
+                if (userOnly && e.scope != "user") continue;
+                if (!prefix.empty() && k.rfind(prefix, 0) != 0) continue;
+                rows.push_back("  " + k + "=" + e.v.str());
+            }
             std::sort(rows.begin(), rows.end());
-            std::string out = "NOLA config:\n";
+            std::string out = userOnly ? "NOLA config (user options):\n" : "NOLA config:\n";
             if (rows.empty()) out += "  no matching options\n";
             else for (auto& r : rows) { out += r; out += '\n'; }
+            if (userOnly) out += "  (use 'nola config list all' or 'nola config list <prefix>' to see all options)\n";
             out += "  file: " + file;
             return out;
         }

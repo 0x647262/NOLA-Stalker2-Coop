@@ -257,7 +257,7 @@ namespace
         int natfd = 1;
         int natdeadall = 1;
         int natdeadpos = 1;
-        int natlegs = 1;
+        int natlegs = 0;
         int natmbh = 1;
         int natqgsafe = 1;
         int natlostfix = 1;
@@ -3946,7 +3946,7 @@ namespace
                     g_propLookups = g_propHits = g_propMisses = 0;
                     g_propMissWho.clear();
                 }
-                if (C.natlegs || C.natmbh)
+                if (C.natlegs)
                 {
                     char bl[260];
                     snprintf(bl, sizeof bl, " | natmbh=%d humanos_andando marcha falhou=%d nenhuma=%d parado=%d andar=%d correr=%d sprint=%d trote=%d | sem_socket=%d custo med=%.1f max=%.1f us (n=%d)",
@@ -10025,7 +10025,7 @@ namespace
                              C.nathotkeep, C.natdeadkeep, dm, dmB, dm - dmB, nearN, extra, dr, K.hotBack, K.hotDrop, K.hotBad, (int)K.hotDead.size(), K.deadFlat, K.deadUp, K.deadNoRag, K.deadRagKickOk, K.deadRagKick, C.natdeadpos, K.deadRemade, K.garbRej, (int)std::lround(K.deadDistMax));
                     logl(db);
                 }
-                if (C.natlegs || C.natlostfix || C.nateqfix || C.natmbh)
+                if (C.natlegs)
                 {
                     char lb[1040];
                     snprintf(lb, sizeof lb, " | baixa(<0.5)=%d sem_marcha=%d vel_cmc_baixa=%d montagem=%d modo=%d | ok_com_marcha=%d | marcha_igual_host=%d/%d | natmbh=%d humanos_andando=%d marcha_do_host=%d difere_da_regra=%d | sem_socket=%d custo med=%.1f max=%.1f us (n=%d)"
@@ -10265,13 +10265,7 @@ namespace
     auto poll_path() -> void
     {
         g_poll.init = true;
-        wchar_t e[1024];
-        DWORD n = GetEnvironmentVariableW(L"S2_BRIDGE", e, 1024);
-        std::wstring dir;
-        if (n > 0 && n < 1024) dir = e;
-        if (dir.empty()) dir = L"C:\\nola_bridge\\";
-        if (dir.back() != L'\\' && dir.back() != L'/') dir += L'\\';
-        g_poll.path = dir + L"in.json";
+        g_poll.path = x0::bridge_file(L"in.json");
         logl("NOLA b176 natpoll: " + w2u(g_poll.path));
     }
     auto poll_in() -> void
@@ -11039,7 +11033,6 @@ namespace s2nat
         return client_api(mode, nn, nl, (double)me, (double)pup, (double)tgt, busy, via);
     }
     bool own(uint64_t a) { return own_api((double)a); }
-#ifndef S2X_RELEASE
     bool census_hk(int32_t uid) { return host_knows(uid); }
     void census_nat(std::vector<CenNat>& out, int& hu, int& hk_live)
     {
@@ -11105,7 +11098,6 @@ namespace s2nat
             out.push_back(c);
         }
     }
-#endif
     bool dead(const std::string& hid) { return dead_api(hid); }
     uint64_t actor(const std::string& nm, uint64_t& weapon, uint64_t& mesh)
     {

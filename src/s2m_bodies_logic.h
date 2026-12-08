@@ -1666,7 +1666,7 @@ namespace m01::lg
     };
     inline void sm_stat(const Ctx& C, SmStat& S, double recv, double now, double step)
     {
-        if (C.f("smoothlog", 1) != 1) return;
+        if (C.f("smoothlog", 0) != 1) return;
         if (!S.init) { S = SmStat{}; S.init = true; S.at = now; }
         if (!S.recv || *S.recv != recv)
         {
