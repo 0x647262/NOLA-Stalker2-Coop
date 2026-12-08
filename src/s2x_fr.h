@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string_view>
 
-#if defined(S2X_FR) && !defined(S2X_RELEASE)
+#if defined(S2X_FR)
 namespace x0::fr
 {
     void trigger(std::string_view reason);

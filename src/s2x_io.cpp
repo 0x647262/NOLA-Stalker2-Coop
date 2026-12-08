@@ -82,6 +82,66 @@ namespace x0::in
             DWORD a = GetFileAttributesW(p.c_str());
             return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
         }
+        bool dir_ok(const std::wstring& p)
+        {
+            DWORD a = GetFileAttributesW(p.c_str());
+            return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        }
+        void ensure_dir_tree(const std::wstring& dir)
+        {
+            if (dir.empty()) return;
+            std::wstring cur;
+            cur.reserve(dir.size());
+            for (size_t i = 0; i < dir.size(); ++i)
+            {
+                wchar_t c = dir[i];
+                cur.push_back(c);
+                if (c == L'\\' || c == L'/')
+                {
+                    if (cur.size() > 3) CreateDirectoryW(cur.c_str(), nullptr);
+                }
+            }
+            if (!cur.empty() && cur.back() != L'\\' && cur.back() != L'/') CreateDirectoryW(cur.c_str(), nullptr);
+        }
+        bool skip_migrate_name(const std::wstring& name)
+        {
+            std::wstring low = name;
+            for (auto& c : low) if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+            if (low == L"in.json" || low == L"out.json" || low == L"state.json" || low == L"s2cmd.txt") return true;
+            if (low.size() >= 4 && low.compare(low.size() - 4, 4, L".tmp") == 0) return true;
+            if (low.size() >= 4 && low.compare(low.size() - 4, 4, L".bak") == 0) return true;
+            if (low.find(L".bak-") != std::wstring::npos || low.find(L".pre-") != std::wstring::npos) return true;
+            return false;
+        }
+        void migrate_legacy_bridge(const std::wstring& dstDir)
+        {
+            const std::wstring legacy = L"C:\\nola_bridge\\";
+            if (_wcsicmp(dstDir.c_str(), legacy.c_str()) == 0) return;
+            if (!dir_ok(L"C:\\nola_bridge")) return;
+            const std::wstring marker = dstDir + L".migrated";
+            if (file_ok(marker)) return;
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((legacy + L"*").c_str(), &fd);
+            if (h != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                    std::wstring name(fd.cFileName);
+                    if (skip_migrate_name(name)) continue;
+                    CopyFileW((legacy + name).c_str(), (dstDir + name).c_str(), TRUE);
+                } while (FindNextFileW(h, &fd));
+                FindClose(h);
+            }
+            HANDLE mh = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (mh != INVALID_HANDLE_VALUE)
+            {
+                const char msg[] = "migrated from C:\\nola_bridge\\\n";
+                DWORD wr = 0;
+                WriteFile(mh, msg, (DWORD)(sizeof(msg) - 1), &wr, nullptr);
+                CloseHandle(mh);
+            }
+        }
         std::wstring env(const wchar_t* n, bool& has)
         {
             wchar_t b[2048];
@@ -96,13 +156,33 @@ namespace x0::in
             r.init = true;
             bool has = false;
             std::wstring e = env(L"S2_BRIDGE", has);
-            r.dir = has ? e : std::wstring(L"C:\\nola_bridge\\");
+            if (has)
+            {
+                r.dir = e;
+                if (!r.dir.empty() && r.dir.back() != L'\\' && r.dir.back() != L'/') r.dir.push_back(L'\\');
+                ensure_dir_tree(r.dir);
+            }
+            else
+            {
+                bool hasLocal = false;
+                std::wstring local = env(L"LOCALAPPDATA", hasLocal);
+                if (hasLocal && !local.empty())
+                {
+                    if (local.back() != L'\\' && local.back() != L'/') local.push_back(L'\\');
+                    r.dir = local + L"Stalker2\\Saved\\NOLA\\";
+                    ensure_dir_tree(r.dir);
+                    migrate_legacy_bridge(r.dir);
+                }
+                else
+                {
+                    r.dir = L"C:\\nola_bridge\\";
+                }
+            }
             std::wstring er = env(L"S2_ROLE", has);
             if (has) r.role = w2u(er);
             else
             {
                 r.role = "host";
-#ifndef S2X_RELEASE
                 std::string t;
                 if (read_text(r.dir + L"role.txt", t))
                 {
@@ -110,9 +190,8 @@ namespace x0::in
                     std::string l = t.substr(0, nl);
                     std::string o;
                     for (char c : l) if (!(c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f')) o += c;
-                    r.role = o;
+                    if (!o.empty()) r.role = o;
                 }
-#endif
             }
             r.cur = &r.role;
         }
@@ -494,18 +573,11 @@ namespace x0
 
     std::wstring data_file(std::wstring_view name)
     {
-#ifdef S2X_RELEASE
-        (void)name;
-        return {};
-#else
         return bridge_dir() + L"s2x_data\\" + std::wstring(name);
-#endif
     }
     bool data(std::string_view name, std::string& out)
     {
-#ifndef S2X_RELEASE
         if (in::read_all(data_file(in::u2w(name)), out)) return true;
-#endif
         return in::data_res(name, out);
     }
     bool data_tsv(std::string_view name, std::vector<TsvRow>& rows, std::string* err)
@@ -527,11 +599,7 @@ namespace x0
     }
     bool release_build()
     {
-#ifdef S2X_RELEASE
-        return true;
-#else
         return false;
-#endif
     }
     std::vector<std::string> data_names() { return in::data_res_names(); }
 }

@@ -106,11 +106,9 @@ namespace s2nat
     bool qi_npcadd(const std::string& sid);
     bool qr_npc(const std::string& sid, std::string& guid);
     std::string b164_status();
-#ifndef S2X_RELEASE
     struct CenNat { uint64_t a = 0; int32_t uid = 0; int kind = 0; int st = 0; bool shown = false; int32_t luid = 0; double hx = 0, hy = 0, hz = 0; int hp = 0; double age = -1; std::string sid; };
     void census_nat(std::vector<CenNat>& out, int& hu, int& hk_live);
     bool census_hk(int32_t uid);
-#endif
     void feed_mode(bool on);
     void feed(std::string text, double now);
 }

@@ -79,17 +79,7 @@ for f in sorted(thr):
 hot = open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8").read()
 for need in ("s2r::x0_stop()", "s2r::steam_stop_exit()", "s2m_downview_unload()", "UnregisterCallback", "UnregisterHook", "unHook()"):
     check(need in hot, "hot::shutdown_all calls %s" % need)
-cm = open(os.path.join(SRC, "CMakeLists.txt"), encoding="utf-8").read()
-blocks = re.findall(r"if\(NOT S2X_RELEASE\)(.*?)endif\(\)", cm, re.S)
-check(any("s2x_hot.cpp" in b for b in blocks), "s2x_hot.cpp is compiled only without S2X_RELEASE")
-rest = cm
-for b in blocks:
-    rest = rest.replace(b, "")
-check("s2x_hot.cpp" not in rest, "s2x_hot.cpp is not in the release source lists")
-dm = open(os.path.join(SRC, "dllmain.cpp"), encoding="utf-8").read()
-check(re.search(r"#ifndef S2X_RELEASE\s*\n\s*__declspec\(dllexport\) RC::CppUserModBase\* nola_hot_start", dm) is not None, "nola_hot_start export is dev only")
-hh = open(os.path.join(SRC, "s2x_hot.h"), encoding="utf-8").read()
-rel = hh.split("#ifdef S2X_RELEASE", 1)[1].split("#else", 1)[0]
-check("using Detour = PLH::x64Detour;" in rel and "return m;" in rel, "release: Detour is plain PLH::x64Detour and wrap returns the mod itself")
+hl = open(os.path.join(SRC, "s2x_hot_logic.h"), encoding="utf-8").read()
+check("bool on = false;" in hl, "hotreload defaults off (opt-in via flags.txt)")
 print("%s hot reload coverage: %d failures" % ("FAIL" if fails else "PASS", fails))
 sys.exit(1 if fails else 0)

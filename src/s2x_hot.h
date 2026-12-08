@@ -18,13 +18,6 @@ namespace RC::Unreal
 
 namespace x0::hot
 {
-#ifdef S2X_RELEASE
-    using Detour = PLH::x64Detour;
-    inline uint64_t cb(uint64_t id) { return id; }
-    inline std::pair<int, int> ufn(RC::Unreal::UFunction*, std::pair<int, int> ids) { return ids; }
-    inline void on_shutdown(std::function<void()>) {}
-    inline RC::CppUserModBase* wrap(RC::CppUserModBase* m) { return m; }
-#else
     class Detour;
     struct Reg
     {
@@ -79,5 +72,4 @@ namespace x0::hot
 
     RC::CppUserModBase* wrap(RC::CppUserModBase* m);
     int shutdown_all();
-#endif
 }

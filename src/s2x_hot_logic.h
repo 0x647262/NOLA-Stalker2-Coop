@@ -7,10 +7,8 @@
 #include <string_view>
 #include <vector>
 
-#ifndef S2X_RELEASE
 extern "C" __declspec(dllimport) int __stdcall SetEnvironmentVariableA(const char*, const char*);
 extern "C" __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char*, char*, unsigned long);
-#endif
 
 namespace x0::hot::logic
 {
@@ -24,7 +22,7 @@ namespace x0::hot::logic
 
     inline bool enabled(std::string_view flags)
     {
-        bool on = true;
+        bool on = false;
         size_t i = 0;
         while (i <= flags.size())
         {
@@ -156,7 +154,6 @@ namespace x0::hot::logic
 
     inline std::string env_name(const char* name) { return std::string("NOLA_HOT_") + name; }
 
-#ifndef S2X_RELEASE
     inline std::string env_get(const std::string& n)
     {
         unsigned long sz = ::GetEnvironmentVariableA(n.c_str(), nullptr, 0);
@@ -173,38 +170,27 @@ namespace x0::hot::logic
         if (g.empty() || g.size() > 9 || g.find_first_not_of("0123456789") != std::string::npos) return 0;
         return std::stoll(g);
     }
-#endif
 
     inline bool slot_matches(const void* at_slot, const void* f, int idx) { return f != nullptr && idx >= 0 && at_slot == f; }
 
     inline bool keep(const char* name, const std::string& v)
     {
-#ifdef S2X_RELEASE
-        (void)name;
-        (void)v;
-        return true;
-#else
+        if (cur_gen() <= 0) return true;
         constexpr size_t kMax = 32000;
         bool whole = v.size() <= kMax;
         std::string c = whole ? v : v.substr(0, v.rfind('\n', kMax));
         ::SetEnvironmentVariableA(env_name(name).c_str(), (std::to_string(cur_gen()) + "\n" + c).c_str());
         return whole;
-#endif
     }
 
     inline std::string take(const char* name)
     {
-#ifdef S2X_RELEASE
-        (void)name;
-        return {};
-#else
         std::string n = env_name(name);
         std::string o = env_get(n);
         size_t e = o.find('\n');
-        if (e == std::string::npos || e == 0 || e > 9 || o.find_first_not_of("0123456789") < e) return {};
+        if (e == std::string_view::npos || e == 0 || e > 9 || o.find_first_not_of("0123456789") < e) return {};
         if (std::stoll(o.substr(0, e)) >= cur_gen()) return {};
         ::SetEnvironmentVariableA(n.c_str(), nullptr);
         return o.substr(e + 1);
-#endif
     }
 }

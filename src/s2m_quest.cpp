@@ -4734,15 +4734,11 @@ namespace s2m_quest
 
         template <class T> void hotOut(T& X, const char* name)
         {
-#ifdef S2X_RELEASE
-            (void)X;
-            (void)name;
-#else
+            if (x0::hot::logic::cur_gen() <= 0) return;
             std::string p = x0::hot::logic::pack(X.seq, x0::hot::logic::keys_of(X.seen));
             if (p == X.hotKept) return;
             X.hotKept = p;
             if (!x0::hot::logic::keep(name, p)) log(F("NOLA hot: WARNING %s stash (%d bytes) over the environment limit, tail keys cut, some relay entries may apply again after the reload", name, static_cast<int>(p.size())));
-#endif
         }
 
         void qixIn(Qi& Q)
@@ -4758,9 +4754,7 @@ namespace s2m_quest
 
         void qixOut(Qi& Q)
         {
-#ifdef S2X_RELEASE
-            (void)Q;
-#else
+            if (x0::hot::logic::cur_gen() <= 0) return;
             x0::hot::logic::QiX x;
             x.based = Q.based;
             for (auto& [sid, s] : Q.sent) x.sent.emplace_back(sid, s.at, s.n);
@@ -4769,7 +4763,6 @@ namespace s2m_quest
             if (p == Q.hotKeptX) return;
             Q.hotKeptX = p;
             if (!x0::hot::logic::keep("QIX", p)) log(F("NOLA hot: WARNING QIX stash (%d bytes) over the environment limit, tail cut, a quest item baseline may be re-taken after the reload", static_cast<int>(p.size())));
-#endif
         }
 
         DeadRes qgDead(Id pw, bool rebase)

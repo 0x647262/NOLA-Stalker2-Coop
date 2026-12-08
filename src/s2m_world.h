@@ -194,7 +194,7 @@ class World
     void set_use_deny(UseDeny f) { use_deny_ = std::move(f); }
     std::string status();
     const Tables& tables() const { return tab_; }
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
     struct CenRow { std::string fam, key; int v = 0; };
     void census(std::vector<CenRow>& out) const;
 #endif

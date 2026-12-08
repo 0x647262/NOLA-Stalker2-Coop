@@ -1,4 +1,4 @@
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
 #include "s2x.h"
 #include "s2m_census_logic.h"
 #include "s2m_bodies.h"
@@ -347,8 +347,8 @@ namespace
     {
         St& s = S();
         double now = x0::now();
-        bool doInv = x0::fi("devinv", 1) >= 1 && now - s.invAt >= x0::fd("devinvsec", 5);
-        bool doWh = x0::fi("devwh", 1) == 1 && now - s.whAt >= x0::fd("devwhsec", 10);
+        bool doInv = x0::fi("devinv", 0) >= 1 && now - s.invAt >= x0::fd("devinvsec", 5);
+        bool doWh = x0::fi("devwh", 0) == 1 && now - s.whAt >= x0::fd("devwhsec", 10);
         if (!doInv && !doWh) return;
         if (!m01::body_gate()) return;
         std::vector<cen::Row> rows;

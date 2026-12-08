@@ -3039,7 +3039,7 @@ bool World::anom_quiet(double x, double y)
     return (x - q.x) * (x - q.x) + (y - q.y) * (y - q.y) < q.r * q.r;
 }
 
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
 void World::census(std::vector<CenRow>& out) const
 {
     for (auto& [k, s] : door_.seen) out.push_back({"door", k, s.open ? 1 : 0});

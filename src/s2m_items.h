@@ -9,7 +9,7 @@
 #include "s2m_save.h"
 #include "s2x_istate.h"
 
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
 namespace cen
 {
     struct Row;
@@ -230,7 +230,7 @@ namespace s2m_items
     std::string status();
     std::string statusExtra();
     std::string idropNow(const std::string& sid, long long n);
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
     void census(std::vector<cen::Row>& out);
 #endif
 

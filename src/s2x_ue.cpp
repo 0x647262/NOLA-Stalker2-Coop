@@ -155,9 +155,7 @@ namespace x0::in
                 { Call c(pawn, L"IsAlive"); if (c.run()) alive = c.rb(); }
             }
             std::string body = state_json(inw, hp ? &*hp : nullptr, mx ? &*mx : nullptr, alive ? &*alive : nullptr, g_hasLevel ? &g_level : nullptr, paused ? &*paused : nullptr);
-#ifndef S2X_RELEASE
-            write_atomic(bridge_file(L"state.json"), body);
-#endif
+            if (fi("devstate", 0) == 1) write_atomic(bridge_file(L"state.json"), body);
         }
     }
 

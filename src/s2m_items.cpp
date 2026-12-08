@@ -1,5 +1,5 @@
 #include "s2m_items.h"
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
 #include "s2m_census_logic.h"
 #endif
 #include "s2m_worn.h"
@@ -1652,9 +1652,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
 
         void lootHotOut(Loot& L)
         {
-#ifdef S2X_RELEASE
-            (void)L;
-#else
+            if (x0::hot::logic::cur_gen() <= 0) return;
             std::vector<std::string> keys;
             for (auto& kv : L.done) keys.push_back("d" + lld((long long)kv.first));
             for (auto& kv : L.applied) keys.push_back("a" + lld((long long)kv.first));
@@ -1664,7 +1662,6 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (p == L.hotKept) return;
             L.hotKept = p;
             if (!x0::hot::logic::keep("LOOT", p)) LOG(sf("NOLA hot: WARNING loot stash (%d bytes) over the environment limit, tail keys cut, some loot may be given again after the reload", (int)p.size()));
-#endif
         }
 
         void lootTickRun();
@@ -7779,7 +7776,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         const Loot& L = S().loot;
         return sf(" xBatch=%lld xSupp=%lld xPeak=%zu", L.xBatches, L.xSuppressed, L.xPeakBytes);
     }
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
     void census(std::vector<cen::Row>& out)
     {
         if (!g_env) return;

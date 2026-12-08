@@ -1,4 +1,4 @@
-#if defined(S2X_FR) && !defined(S2X_RELEASE)
+#if defined(S2X_FR)
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -315,7 +315,7 @@ namespace
         return f_other;
     }
 
-    void init()
+    void start_ring()
     {
         int z = 0;
         if (!g_state.compare_exchange_strong(z, 1)) return;
@@ -326,28 +326,41 @@ namespace
             x0::logf("NOLA fr: flight recorder NOT started (file %s, error %lu)", w2u(g_path).c_str(), GetLastError());
             return;
         }
-        g_on = x0::fi("flightrec", 1) == 1;
+        g_on = true;
         g_state = 2;
+        put(k_meta, f_session, -1, "start", 0, 0, 0, 0, std::string("role=") + x0::role());
+        x0::logf("NOLA fr: flight recorder on=%d file %s cap=%u records (%zu MB), dumps on crash (ring file), Ctrl+F11, devcmd fr dump, INV line, session end; log copy %s",
+                 (int)g_on.load(), w2u(g_path).c_str(), g_ring.cap(), g_ring.bytes() >> 20, g_logSrc.empty() ? "off" : w2u(g_logSrc).c_str());
+    }
+
+    void init()
+    {
+        static bool wired = false;
+        if (wired) return;
+        wired = true;
         x0::hot::on_shutdown([] {
             g_on = false;
             g_state = 3;
             std::lock_guard<std::mutex> g(g_mu);
             close_ring();
         });
-        x0::on_flag(x0::Mod::x0, "flightrec", [](const std::string&, const x0::Val&, const x0::Val& after) { g_on = after.integer() == 1; });
+        x0::on_flag(x0::Mod::x0, "flightrec", [](const std::string&, const x0::Val&, const x0::Val& after) {
+            bool want = after.integer() == 1;
+            if (want && g_state.load(std::memory_order_acquire) == 0) start_ring();
+            else g_on = want;
+        });
         x0::cmd(x0::Mod::x0, "fr", [](const std::vector<std::string>& a) { return cmd_fr(a); });
         x0::status(x0::Mod::x0, [] { return status_line(); });
         x0::key(x0::Mod::x0, VK_F11, [] { x0::fr::trigger("hotkey"); }, {VK_CONTROL});
         x0::every(x0::Mod::x0, "frLogCopy", x0::Rate::t1000, [] {
+            if (!live()) return;
             static double at = 0;
             double t = x0::now();
             if (t - at < 5) return;
             at = t;
             mirror_log();
         });
-        put(k_meta, f_session, -1, "start", 0, 0, 0, 0, std::string("role=") + x0::role());
-        x0::logf("NOLA fr: flight recorder on=%d file %s cap=%u records (%zu MB), dumps on crash (ring file), Ctrl+F11, devcmd fr dump, INV line, session end; log copy %s",
-                 (int)g_on.load(), w2u(g_path).c_str(), g_ring.cap(), g_ring.bytes() >> 20, g_logSrc.empty() ? "off" : w2u(g_logSrc).c_str());
+        if (x0::fi("flightrec", 0) == 1) start_ring();
     }
 
     void reg_init() { init(); }

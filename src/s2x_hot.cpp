@@ -299,9 +299,9 @@ namespace x0::hot
                     DeleteFileW(dst.c_str());
                     return;
                 }
-                auto start = reinterpret_cast<StartFn>(GetProcAddress(m, "nola_hot_start"));
-                auto uninst = reinterpret_cast<UninstFn>(GetProcAddress(m, "uninstall_mod"));
-                auto down = reinterpret_cast<DownFn>(GetProcAddress(m, "nola_hot_shutdown"));
+                auto start = reinterpret_cast<StartFn>(reinterpret_cast<void*>(GetProcAddress(m, "nola_hot_start")));
+                auto uninst = reinterpret_cast<UninstFn>(reinterpret_cast<void*>(GetProcAddress(m, "uninstall_mod")));
+                auto down = reinterpret_cast<DownFn>(reinterpret_cast<void*>(GetProcAddress(m, "nola_hot_shutdown")));
                 if (!start || !uninst || !down)
                 {
                     say(L"NOLA hot reload: FAILED token=" + wt + L": next.dll lacks nola_hot_start/uninstall_mod/nola_hot_shutdown (release DLL?); gen " + std::to_wstring(gen_) + L" keeps running");
@@ -403,9 +403,8 @@ namespace x0::hot
     RC::CppUserModBase* wrap(RC::CppUserModBase* m)
     {
         std::string flags;
-        if (x0::read_text(x0::bridge_file(L"flags.txt"), flags) && !logic::enabled(flags))
+        if (!x0::read_text(x0::bridge_file(L"flags.txt"), flags) || !logic::enabled(flags))
         {
-            say(L"NOLA hot reload: off (hotreload=0 in flags.txt)");
             return m;
         }
         return new Stub(m);

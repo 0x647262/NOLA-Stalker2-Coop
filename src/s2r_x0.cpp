@@ -141,9 +141,7 @@ namespace s2r
         c.dir = x0::bridge_dir();
         c.dx = x0::fd("netdx", 0);
         c.loss = x0::fd("netloss", 0);
-#ifndef S2X_RELEASE
         if (x0::fi("netrecord", 0) == 1) c.record = x0::bridge_file(L"relay_record.txt");
-#endif
         int64_t lp = x0::fi("netloop", 20);
         c.loop_ms = (int)(lp >= 1 && lp <= 1000 ? lp : 20);
         c.files = x0::fi("netfiles", 0) == 1;

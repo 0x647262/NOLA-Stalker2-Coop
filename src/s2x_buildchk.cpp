@@ -342,7 +342,7 @@ namespace bchk
         std::wstring m = L"NOLA needs game version " + widen(expect_text(e)) + L", this game is " + widen(found_text(r, e));
         if (r.ident && r.bad)
             m += L" with " + std::to_wstring(r.bad) + L" of " + std::to_wstring(r.total) + L" code signatures changed (another mod or tool may have patched the game)";
-        m += L".\n\nNOLA is off: no hooks were installed and the game runs without it.\n\nInstall the NOLA release made for this game version, or set flag buildchk=0 in C:\\nola_bridge\\flags.txt to skip this check at your own risk.";
+        m += L".\n\nNOLA is off: no hooks were installed and the game runs without it.\n\nInstall the NOLA release made for this game version, or set flag buildchk=0 in %LOCALAPPDATA%\\Stalker2\\Saved\\NOLA\\flags.txt to skip this check at your own risk.";
         return m;
     }
 

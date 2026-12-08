@@ -881,7 +881,7 @@ void anom_diag_summary(const World* w)
 }
 }
 
-#if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
+#if defined(S2X_DEVCMD)
 namespace s2m_world_cen
 {
     void census(std::vector<s2m::World::CenRow>& out)

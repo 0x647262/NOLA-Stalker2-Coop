@@ -167,8 +167,6 @@ static auto make_mod() -> RC::CppUserModBase*
 extern "C"
 {
     __declspec(dllexport) RC::CppUserModBase* start_mod() { return x0::hot::wrap(make_mod()); }
-#ifndef S2X_RELEASE
     __declspec(dllexport) RC::CppUserModBase* nola_hot_start() { return make_mod(); }
-#endif
     __declspec(dllexport) void uninstall_mod(RC::CppUserModBase* mod) { delete mod; }
 }
