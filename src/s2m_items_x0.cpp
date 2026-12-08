@@ -49,17 +49,18 @@ std::string N(const std::wstring& s)
     return r;
 }
 
-bool mem_ok(uintptr_t p, size_t n)
+bool invReadableSeh(uintptr_t a)
 {
-    if (!p) return false;
-    MEMORY_BASIC_INFORMATION mi{};
-    if (!VirtualQuery(reinterpret_cast<const void*>(p), &mi, sizeof mi)) return false;
-    if (mi.State != MEM_COMMIT) return false;
-    if (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) return false;
-    const DWORD rd = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    if (!(mi.Protect & rd)) return false;
-    uintptr_t end = reinterpret_cast<uintptr_t>(mi.BaseAddress) + mi.RegionSize;
-    return p + n <= end;
+    if (a < 0x10000) return false;
+    __try
+    {
+        uintptr_t p = *reinterpret_cast<volatile uintptr_t*>(a + 0x650);
+        if (p < 0x10000) return false;
+        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(p + 0x678);
+        (void)c;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 uint8_t* exeBase() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
@@ -280,6 +281,8 @@ class XEnv : public Env
     int meshNull_ = 0;
     long long clNtSkip_ = 0;
     double clNtSkipLogAt_ = -1e9;
+    uint64_t invKeyGen_ = 0;
+    void bumpInvKey() { ++invKeyGen_; }
 
     Obj to_s(const x0::Ref& r)
     {
@@ -594,14 +597,9 @@ class XEnv : public Env
     }
     bool invReadable(Obj o) override
     {
-
         x0::Ref x = to_x(o);
         if (!x.valid()) return false;
-        uintptr_t a = (uintptr_t)x.address();
-        if (!mem_ok(a + 0x650, sizeof(uintptr_t))) return false;
-        uintptr_t p = *reinterpret_cast<const uintptr_t*>(a + 0x650);
-        if (!p) return false;
-        return mem_ok(p + 0x678, sizeof(uintptr_t));
+        return invReadableSeh(static_cast<uintptr_t>(x.address()));
     }
     bool count(Obj pawn, const std::string& sid, long long& out) override
     {
@@ -947,6 +945,25 @@ class XEnv : public Env
         for (const auto& m : marks) out.push_back({m.key, m.x, m.y, m.z});
         s2m_pcompass::set_dead_markers(out);
     }
+    std::vector<Obj> invWidgets() override
+    {
+        std::vector<Obj> r;
+        for (const x0::Ref& x : x0::all_of(L"InventoryNew", 0.0))
+        {
+            if (!x.valid() || x0::obj_name(x).rfind("Default__", 0) == 0) continue;
+            Obj o = to_s(x);
+            if (o) r.push_back(o);
+        }
+        return r;
+    }
+    uint64_t invKeyGen() override { return invKeyGen_; }
+    uintptr_t widgetCtr(Obj widget) override
+    {
+        if (ctNative() != 1 || !s2x_isn::ready()) return 0;
+        x0::Ref x = to_x(widget);
+        if (!x.valid()) return 0;
+        return ctOf(static_cast<uintptr_t>(x.address()), 1);
+    }
     std::string peerId() override { return x0::peer().id; }
     std::string campaign() override { return x0::port(x0::Mod::quest) ? s2m_quest::camp_id() : std::string(); }
     bool cuOn() override { return x0::port(x0::Mod::save) && x0::port(x0::Mod::quest); }
@@ -976,6 +993,9 @@ X0_MODULE(items)
         if (on() && s2m_save::lootSids().empty() && !s2m_items::lootSids().empty()) s2m_save::setLootSids(s2m_items::lootSids());
     });
     x0::key(x0::Mod::items, 'G', [] { g_env.latch(); });
+    x0::key(x0::Mod::items, 'I', [] { g_env.bumpInvKey(); });
+    x0::key(x0::Mod::items, VK_TAB, [] { g_env.bumpInvKey(); });
+    x0::key(x0::Mod::items, 'F', [] { g_env.bumpInvKey(); });
     s2m::damage::links().item_take = [](const std::string& sid) { return on() && s2m_items::itemRemove("P", sid, "1", ""); };
     s2m::damage::links().item_refresh = [] { return on() ? s2m_items::refreshUI() : std::string("items off"); };
     s2m_quest::hooks().campaign_rotated = [] { if (on()) s2m_items::campaignRotated(); };
@@ -1018,20 +1038,7 @@ extern "C" bool s2m_items_open_stash(uintptr_t* outCtr, uint64_t* outWidget)
     if (outCtr) *outCtr = 0;
     if (outWidget) *outWidget = 0;
     if (ctNative() != 1 || !s2x_isn::ready()) return false;
-    auto mine = s2m_items::lockMine();
-    if (!mine || mine->find("PlayerStash") == std::string::npos) return false;
-    for (const x0::Ref& w : x0::all_of(L"InventoryNew"))
-    {
-        if (!w.valid() || x0::obj_name(w).rfind("Default__", 0) == 0) continue;
-        x0::Call c(w, L"IsVisible");
-        if (!c.run() || !c.rb()) continue;
-        uintptr_t ctr = ctOf(static_cast<uintptr_t>(w.address()), 1);
-        if (!ctr) continue;
-        if (outCtr) *outCtr = ctr;
-        if (outWidget) *outWidget = w.address();
-        return true;
-    }
-    return false;
+    return s2m_items::openStash(outCtr, outWidget);
 }
 
 extern "C" bool s2m_items_refresh_widget(uint64_t widgetAddr)

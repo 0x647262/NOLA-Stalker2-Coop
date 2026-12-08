@@ -220,12 +220,36 @@ public:
             }
         }
     }
+    void setPauseAnims(const x0::Ref& r, bool pause)
+    {
+        if (!r.valid()) return;
+        x0::Ref m;
+        if (!x0::prop<x0::Ref>(r, "Mesh", m) || !m.valid()) return;
+        if (x0::prop_set<bool>(m, "bPauseAnims", pause))
+        {
+            static int s_paOn = 0, s_paOff = 0;
+            int n = pause ? ++s_paOn : ++s_paOff;
+            if (n <= 20 || n % 100 == 0)
+                x0::logf("NOLA S1.2 bPauseAnims: actor=%s pause=%d #%d", x0::obj_name(r).c_str(), pause ? 1 : 0, n);
+        }
+    }
+    void unmuteAudio(Id p)
+    {
+        x0::Ref r = ref(p);
+        if (!r.valid()) return;
+        quietAudio(r, false);
+        setPauseAnims(r, false);
+    }
     bool setHidden(Id p, bool h) override
     {
         x0::Ref r = ref(p);
         if (!r.valid()) return false;
         bool ok = x0::Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run();
-        if (ok) quietAudio(r, h);
+        if (ok)
+        {
+            quietAudio(r, h);
+            setPauseAnims(r, h);
+        }
         return ok;
     }
     bool setCollision(Id p, bool on) override
@@ -376,6 +400,11 @@ public:
 XEnv g_xenv;
 
 }
+}
+
+extern "C" void s2m_pop_unmute_audio(uint64_t p)
+{
+    s2m_pop::g_xenv.unmuteAudio(p);
 }
 
 X0_MODULE(pop)

@@ -88,6 +88,9 @@ class Env
     virtual bool quest_obj(Ref) { return false; }
     virtual uint64_t actor_addr(Ref) { return 0; }
     virtual bool near_local_bolt(const Vec3&, double) { return false; }
+    virtual bool clicker_play_cached(const Vec3&, bool& fxOk, bool& sfxOk) { fxOk = false; sfxOk = false; return false; }
+    virtual void clicker_cache_assets(Ref, Ref) {}
+    virtual void clicker_cache_invalidate() {}
 };
 
 struct ViewMerge
@@ -195,7 +198,7 @@ class World
 #endif
 
   private:
-    struct DoorSeen { double y0 = 0; bool open = false; bool chg = false; };
+    struct DoorSeen { double y0 = 0; bool open = false; bool chg = false; double quiet_until = 0; bool has_y0 = true; };
     struct OutEnt { std::string key; bool open = false; double at = 0; };
     struct DoorPend { std::string st; double at = 0; int n = 0; };
     struct LockSeen { bool locked = false; bool chg = false; };
@@ -211,6 +214,12 @@ class World
         std::map<std::string, DoorPend> lpend;
         std::map<std::string, double> lans;
         double list_at = 0;
+        double rot_at = 0;
+        int rot = 0;
+        double rot_log_at = -1e9;
+        int rot_log_sup = 0;
+        double defer_log_at = -1e9;
+        int defer_log_sup = 0;
         std::optional<int> sess;
         std::optional<std::string> nl;
         std::optional<int64_t> pw;
@@ -252,6 +261,8 @@ class World
         double fx_at = 0;
         int fx_n = 0;
         int mesh_null = 0;
+        double crate_log_at = -1e9;
+        int crate_log_sup = 0;
     };
 
     struct IenApp { std::string w; double at = 0; };
@@ -308,6 +319,8 @@ class World
         int clickerRxLogSup = 0;
         double hookTxLogAt = -1e9;
         int hookTxLogSup = 0;
+        std::optional<int64_t> lastPid;
+        std::optional<std::string> lastLevel;
     };
 
     std::string key_of(const Vec3& q) const;

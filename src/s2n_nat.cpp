@@ -17,6 +17,7 @@
 #include "s2m_cgcmc_logic.h"
 #include "s2m_inter.h"
 #include "s2x.h"
+#include "s2x_buildchk.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
 #include "nola_time.h"
@@ -512,6 +513,21 @@ namespace
         uint8_t* d = reinterpret_cast<uint8_t*>(o) + p->GetOffset_Internal();
         return is_bool(p) ? static_cast<FBoolProperty*>(p)->GetPropertyValue(d) : (*d != 0);
     }
+    auto prop_set_bool(UObject* o, const wchar_t* n, bool v) -> bool
+    {
+        if (!o) return false;
+        FProperty* p = class_prop(o, n).prop;
+        if (!p) return false;
+        const bool isb = is_bool(p);
+        uint8_t* d = reinterpret_cast<uint8_t*>(o) + p->GetOffset_Internal();
+        __try
+        {
+            if (isb) static_cast<FBoolProperty*>(p)->SetPropertyValue(d, v);
+            else *d = v ? 1 : 0;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
 
     auto loc_of(UObject* a, double& x, double& y, double& z) -> bool { return c_vec(a, STR("K2_GetActorLocation"), x, y, z); }
     auto yaw_of(UObject* a) -> double { double p = 0, yw = 0, r = 0; c_vec(a, STR("K2_GetActorRotation"), p, yw, r); return yw; }
@@ -755,7 +771,9 @@ namespace
         c.i(arg, uid);
         return c.run();
     }
+    constexpr uint32_t kHostZombie = 1u << 14;
     long g_killGun = 0, g_killFall = 0;
+    int g_zSyncN = 0, g_zKillN = 0, g_zClrN = 0;
     thread_local int t_killBypass = 0;
     thread_local uintptr_t t_killEnt = 0;
     struct KillBypass
@@ -769,34 +787,75 @@ namespace
         __try { return *reinterpret_cast<uintptr_t*>(reinterpret_cast<uint8_t*>(a) + 0x650); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     }
-    auto kill_gun(UObject* a) -> bool
+    auto is_zombie_seh(UObject* a) -> bool
+    {
+        if (!a) return false;
+        __try
+        {
+            auto* ent = *reinterpret_cast<uint8_t**>(reinterpret_cast<uint8_t*>(a) + 0x650);
+            if (reinterpret_cast<uintptr_t>(ent) < 0x10000) return false;
+            return (ent[0x81] & 0x80u) != 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto set_zombie_seh(UObject* a, bool on) -> bool
+    {
+        if (!a) return false;
+        __try
+        {
+            auto* ent = *reinterpret_cast<uint8_t**>(reinterpret_cast<uint8_t*>(a) + 0x650);
+            if (reinterpret_cast<uintptr_t>(ent) < 0x10000) return false;
+            uint8_t prev = ent[0x81];
+            uint8_t next = on ? (uint8_t)(prev | 0x80u) : (uint8_t)(prev & ~0x80u);
+            if (next == prev) return false;
+            ent[0x81] = next;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto kill_gun(UObject* a, bool forceZombie = false) -> bool
     {
         if (!C.natdeathfx || !a) return false;
         float hp = c_float(a, STR("GetHP"), 0.f);
         Call c(a, STR("ReceiveDamageStruct"));
         uint8_t* d = c.at(STR("BriefDamageData"), 0);
         if (!d) return false;
+        const bool zombie = forceZombie || is_zombie_seh(a);
         *reinterpret_cast<float*>(d) = std::max(hp, 1.f) * 1000.f;
         *reinterpret_cast<uint32_t*>(d + 0x14) = 0xFFFFFFFEu;
         d[0x20] = 6;
-        d[0x21] = 2;
+        d[0x21] = zombie ? 46 : 2;
         uintptr_t ke = kill_ent_seh(a);
         if (!ke) return false;
         KillBypass kb(ke);
-        return c.run();
+        bool ok = c.run();
+        if (ok && zombie)
+        {
+            ++g_zKillN;
+            if (C.natlog && (g_zKillN <= 30 || g_zKillN % 50 == 0))
+                logl("NOLA natzombie: kill_gun StealthKill(src=46) actor=" + w2u(a->GetName()) + " alive_after=" + std::to_string(alive_of(a) ? 1 : 0) + " #" + std::to_string(g_zKillN));
+        }
+        return ok;
     }
-    auto kill_copy(WRef& r, UObject* a, int32_t uid, bool retry = false) -> bool
+    auto kill_copy(WRef& r, UObject* a, int32_t uid, bool retry = false, bool forceZombie = false) -> bool
     {
-        bool shot = !retry && kill_gun(a);
-        char kb[128];
+        const bool zombie = forceZombie || is_zombie_seh(a);
+        bool shot = !retry && kill_gun(a, zombie);
+        char kb[160];
         if (shot)
         {
             ++g_killGun;
-            snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=gun alive_after=%d hp_after=%.1f%s", (unsigned)uid, alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), ST().c_str());
+            snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=%s alive_after=%d hp_after=%.1f%s", (unsigned)uid, zombie ? "gun_stealthkill" : "gun", alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), ST().c_str());
             logl(kb);
             return true;
         }
         if (retry) ++g_killFall;
+        if (set_zombie_seh(a, false))
+        {
+            ++g_zClrN;
+            if (C.natlog && (g_zClrN <= 30 || g_zClrN % 50 == 0))
+                logl("NOLA natzombie: cleared IsZombie before XKillNpcByUID uid=" + std::to_string(uid) + " #" + std::to_string(g_zClrN));
+        }
         cc_uid(r, STR("CustomConsoleManagerDC"), STR("XKillNpcByUID"), STR("NpcUID"), uid);
         snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=fallback alive_after=%d%s", (unsigned)uid, alive_of(a) ? 1 : 0, ST().c_str());
         logl(kb);
@@ -979,12 +1038,6 @@ namespace
         double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
         g_wpnWinUs += us; g_wpnWinUsMax = std::max(g_wpnWinUsMax, us); g_wpnWinN = n; ++g_wpnWinSweeps;
     }
-    auto set_hidden(UObject* a, bool h) -> void
-    {
-        c_set_bool(a, STR("SetActorHiddenInGame"), STR("bNewHidden"), h);
-        c_set_bool(a, STR("SetActorEnableCollision"), STR("bNewActorEnableCollision"), !h);
-        wpn_sync(a, h);
-    }
     auto comps_of(UObject* a, const wchar_t* clsPath, std::vector<UObject*>& out) -> void
     {
         static std::unordered_map<std::wstring, WRef> clsCache;
@@ -995,6 +1048,66 @@ namespace
         Call c(a, STR("K2_GetComponentsByClass"));
         c.ob(STR("ComponentClass"), cls);
         if (c.run()) c.rarr(out);
+    }
+    int g_akMuteN = 0, g_akUnmuteN = 0, g_paRestN = 0, g_silentCorpseN = 0;
+    auto mute_ak(UObject* a, bool on) -> int
+    {
+        if (!a) return 0;
+        std::vector<UObject*> l;
+        comps_of(a, STR("/Script/AkAudio.AkComponent"), l);
+        int n = 0;
+        for (UObject* ak : l)
+        {
+            if (!ak) continue;
+            if (on)
+            {
+                Call v(ak, STR("SetOutputBusVolume")); v.fl(STR("BusVolume"), 0.0f); v.run();
+                Call s(ak, STR("Stop")); s.run();
+            }
+            else
+            {
+                Call tk(ak, STR("SetComponentTickEnabled")); tk.bl(STR("bEnabled"), true); tk.run();
+                Call ac(ak, STR("SetActive")); ac.bl(STR("bNewActive"), true).bl(STR("bReset"), false); ac.run();
+                Call v(ak, STR("SetOutputBusVolume")); v.fl(STR("BusVolume"), 1.0f); v.run();
+            }
+            ++n;
+        }
+        if (n > 0)
+        {
+            int tot = on ? ++g_akMuteN : ++g_akUnmuteN;
+            if (C.natlog && (tot <= 20 || tot % 100 == 0))
+            {
+                char b[220];
+                snprintf(b, sizeof b, "NOLA S1.1 mute_ak: actor=%s on=%d comps=%d #%d", w2u(a->GetName()).c_str(), on ? 1 : 0, n, tot);
+                logl(b);
+            }
+        }
+        return n;
+    }
+    auto set_pause_anims(UObject* a, bool pause) -> void
+    {
+        if (!a) return;
+        UObject* m = prop_obj(a, STR("Mesh"));
+        if (!m) return;
+        if (prop_bool(m, STR("bPauseAnims"), false) == pause) return;
+        if (prop_set_bool(m, STR("bPauseAnims"), pause))
+        {
+            ++g_paRestN;
+            if (C.natlog && (g_paRestN <= 20 || g_paRestN % 100 == 0))
+            {
+                char b[220];
+                snprintf(b, sizeof b, "NOLA S1.2 bPauseAnims: actor=%s pause=%d #%d", w2u(a->GetName()).c_str(), pause ? 1 : 0, g_paRestN);
+                logl(b);
+            }
+        }
+    }
+    auto set_hidden(UObject* a, bool h, bool unmute = true) -> void
+    {
+        c_set_bool(a, STR("SetActorHiddenInGame"), STR("bNewHidden"), h);
+        c_set_bool(a, STR("SetActorEnableCollision"), STR("bNewActorEnableCollision"), !h);
+        wpn_sync(a, h);
+        if (h) mute_ak(a, true);
+        else if (unmute && alive_of(a)) mute_ak(a, false);
     }
     std::unordered_set<uintptr_t> g_clown;
     std::unordered_map<const void*, bool> g_stockOwnedCache;
@@ -3288,6 +3401,7 @@ namespace
             float mh = s.maxHp > 0.f ? s.maxHp : 1.f;
             int hpp = s2nmc::hp_wire(hp, mh, g_cpHp == 1);
             if (s.mut) { fl |= 1024; ++H.nMutSent; }
+            else if (is_zombie_seh(o)) fl |= kHostZombie;
             bool wchg = false;
             UObject* wpnComp = nullptr;
             if (!s.mut)
@@ -3943,6 +4057,7 @@ namespace
         uint32_t relGen = 0;
         int killTry = 0;
         bool vend = false, catchUp = false, lostDead = false, hHid = false, qgAd = false;
+        float hpMax = 0.f;
         int fdLog = 0;
         double qgSeen = -1;
         double latAt = -1, nudgeAt = 0, csp = 0, oax = 0, oay = 0;
@@ -4904,6 +5019,7 @@ namespace
         uintptr_t cmc = 0;
         float vx = 0.f;
         float vy = 0.f;
+        float hpMax = 0.f;
     };
     struct CpPtrIdx
     {
@@ -4984,6 +5100,25 @@ namespace
         return false;
     }
     auto cp_has(uintptr_t e) -> bool { CpRow r; return cp_find_ent(e, r); }
+    auto cp_find_actor(uintptr_t actor, CpRow& out) -> bool
+    {
+        if (!actor) return false;
+        uint32_t id = 0;
+        uintptr_t ent = dd_ent_seh(reinterpret_cast<UObject*>(actor), &id);
+        if (ent && cp_find_ent(ent, out)) return true;
+        const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
+        const int n = std::min(s.n, kCpCap);
+        if (n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        for (int i = 0; i < n; ++i)
+        {
+            if (s.rows[i].a == actor)
+            {
+                out = s.rows[i];
+                return true;
+            }
+        }
+        return false;
+    }
     auto cp_uid_hits(int32_t uid) -> LONG
     {
         AcquireSRWLockShared(&g_cpLogLock);
@@ -5545,13 +5680,19 @@ namespace
         if (!g_wpDet->hook()) { delete g_wpDet; g_wpDet = nullptr; g_wpTramp = 0; g_wpState = "FALHOU"; return; }
         g_wiDet = new x0::hot::Detour((uint64_t)wi, (uint64_t)&wp_impl_detour, &g_wiTramp);
         if (g_wiDet->hook()) g_wpState = "on"; else { delete g_wiDet; g_wiDet = nullptr; g_wiTramp = 0; g_wpState = "so wrapper"; }
-    }    auto hp_mirror(const Ent& e, UObject* a) -> void
+    }    auto is_rat_swarm_cls(UObject* a) -> bool;
+    auto swarm_sync_actor(UObject* a, double hp, double mh, bool hostSide) -> void;
+    auto hp_mirror(const Ent& e, UObject* a) -> void
     {
-        if (!g_cpHp || !(e.h.fl & 1) || e.h.hp <= 0) return;
+        if (!(e.h.fl & 1) || e.h.hp <= 0) return;
+        const bool swarm = is_rat_swarm_cls(a);
+        if (!g_cpHp && !swarm) return;
         float mh = c_float(a, STR("GetMaxHP"), 0.f);
         float cur = c_float(a, STR("GetHP"), -1.f);
         if (mh <= 0 || cur < 0) return;
         double want = s2nmc::hp_want(e.h.hp, e.h.hpS, mh);
+        if (swarm) swarm_sync_actor(a, want, mh, false);
+        if (!g_cpHp) return;
         double err = std::fabs(cur - want);
         if (err < 1.0) return;
         g_cpHpErrMax = std::max(g_cpHpErrMax, err);
@@ -5681,6 +5822,184 @@ namespace
         InterlockedIncrement(&g_mdKept);
         InterlockedIncrement(&g_mdBySrc[r.src < 48 ? r.src : 47]);
     }
+    using Sp2Fn = void (*)(void*);
+    static constexpr uint32_t kRvaSwarmSim2 = 0x2552C4E;
+    uint64_t g_sp2Tramp = 0;
+    PLH::x64Detour* g_sp2Det = nullptr;
+    const char* g_sp2State = "nao instalado";
+    volatile LONG g_sp2Tx = 0, g_sp2TxRats = 0, g_sp2Zero = 0, g_sp2LastUid = 0, g_sp2LastDmgX100 = 0;
+    int g_sp2CliSync = 0, g_sp2HostSync = 0;
+    std::unordered_map<const void*, bool> g_ratSwarmClsCache;
+    uint64_t g_ratSwarmClsEpoch = 0;
+    auto is_rat_swarm_cls(UObject* a) -> bool
+    {
+        if (!a) return false;
+        uint64_t ep = x0::local_world_epoch();
+        if (ep && g_ratSwarmClsEpoch && ep != g_ratSwarmClsEpoch) g_ratSwarmClsCache.clear();
+        if (ep) g_ratSwarmClsEpoch = ep;
+        UClass* c = a->GetClassPrivate();
+        if (!c) return false;
+        auto it = g_ratSwarmClsCache.find(c);
+        if (it != g_ratSwarmClsCache.end()) return it->second;
+        bool yes = false;
+        for (UStruct* s = c; s; s = s->GetSuperStruct())
+        {
+            std::wstring n = s->GetName();
+            if (n.find(L"RatSwarm") != std::wstring::npos) { yes = true; break; }
+        }
+        g_ratSwarmClsCache[c] = yes;
+        return yes;
+    }
+    auto swarm_comp_of(UObject* a) -> UObject*
+    {
+        if (!a || !is_rat_swarm_cls(a)) return nullptr;
+        std::vector<UObject*> l;
+        comps_of(a, STR("/Script/Stalker2.AISwarmComponent"), l);
+        return l.empty() ? nullptr : l[0];
+    }
+    struct Sp2Read { int32_t curAlive = 0, killed = 0, killer = 0, total = 0; uintptr_t owner = 0; };
+    auto sp2_read_seh(void* swarm, Sp2Read& out) -> bool
+    {
+        if (reinterpret_cast<uintptr_t>(swarm) < 0x10000) return false;
+        __try
+        {
+            auto* s = reinterpret_cast<const uint8_t*>(swarm);
+            out.curAlive = *reinterpret_cast<const int32_t*>(s + 0x294);
+            out.killed   = *reinterpret_cast<const int32_t*>(s + 0x298);
+            out.killer   = *reinterpret_cast<const int32_t*>(s + 0x2A0);
+            out.total    = *reinterpret_cast<const int32_t*>(s + 0x2A8);
+            UObject* own = reinterpret_cast<UObject*>(swarm)->GetOuterPrivate();
+            out.owner    = reinterpret_cast<uintptr_t>(own);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto sp2_counts_seh(void* swarm, int32_t& curAlive, int32_t& total) -> bool
+    {
+        if (reinterpret_cast<uintptr_t>(swarm) < 0x10000) return false;
+        __try
+        {
+            auto* s = reinterpret_cast<const uint8_t*>(swarm);
+            curAlive = *reinterpret_cast<const int32_t*>(s + 0x294);
+            total    = *reinterpret_cast<const int32_t*>(s + 0x2A8);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto sp2_zero_killed_seh(void* swarm) -> void
+    {
+        __try { *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(swarm) + 0x298) = 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    auto swarm_set_alpha(void* swarm, int targetAlive) -> bool
+    {
+        if (!swarm || !g_sp2Tramp || reinterpret_cast<uintptr_t>(swarm) < 0x10000) return false;
+        __try
+        {
+            auto* s = reinterpret_cast<uint8_t*>(swarm);
+            int32_t curAlive = *reinterpret_cast<const int32_t*>(s + 0x294);
+            int32_t total    = *reinterpret_cast<const int32_t*>(s + 0x2A8);
+            if (curAlive <= 0 || total <= 0 || curAlive > total || total > 4096) return false;
+            if (targetAlive < 0) targetAlive = 0;
+            if (targetAlive >= curAlive) return false;
+            uint8_t* impactIdx = *reinterpret_cast<uint8_t* const*>(s + 0x8D0);
+            if (reinterpret_cast<uintptr_t>(impactIdx) < 0x10000) return false;
+            int32_t delta = curAlive - targetAlive;
+            std::memset(impactIdx + targetAlive, 0xFF, (size_t)delta);
+            *reinterpret_cast<int32_t*>(s + 0x298) = delta;
+            reinterpret_cast<Sp2Fn>(g_sp2Tramp)(swarm);
+            *reinterpret_cast<int32_t*>(s + 0x298) = 0;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto swarm_sync_actor(UObject* a, double hp, double mh, bool hostSide) -> void
+    {
+        if (!a || !g_sp2Tramp || hp <= 0.0 || mh <= 0.0) return;
+        UObject* sw = swarm_comp_of(a);
+        if (!sw) return;
+        int32_t curAlive = 0, total = 0;
+        if (!sp2_counts_seh(sw, curAlive, total) || total <= 0) return;
+        int targetAlive = (int)std::lround((hp / mh) * (double)total);
+        if (targetAlive < 1) targetAlive = 1;
+        if (targetAlive < curAlive && swarm_set_alpha(sw, targetAlive))
+        {
+            int n = hostSide ? ++g_sp2HostSync : ++g_sp2CliSync;
+            if (C.natlog && (n <= 30 || n % 50 == 0))
+            {
+                char b[240];
+                snprintf(b, sizeof b, "NOLA natswarm %s alpha: actor=%s hp=%.1f/%.1f alive=%d->%d/%d #%d",
+                         hostSide ? "host" : "client", w2u(a->GetName()).c_str(), hp, mh, curAlive, targetAlive, total, n);
+                logl(b);
+            }
+        }
+    }
+    void sp2_detour(void* swarm)
+    {
+        Sp2Read r{};
+        bool rdOk = sp2_read_seh(swarm, r);
+        CpRow row{};
+        bool isCopy = rdOk && r.owner && cp_find_actor(r.owner, row);
+        if (isCopy && r.killed > 0 && static_cast<uint32_t>(r.killer) == pl_id() && g_mdOn && row.u > 0)
+        {
+            int denom = r.total > 0 ? r.total : (r.curAlive > 0 ? r.curAlive : 1);
+            float hpMax = row.hpMax > 0.f ? row.hpMax : 60.f;
+            float dmg = ((float)r.killed / (float)denom) * hpMax;
+            if (r.killed >= r.curAlive && r.curAlive > 0) dmg += 1.0f;
+            if (dmg > 0.f && dmg <= 10000.f)
+            {
+                MRaw h{};
+                h.uid = row.u;
+                h.r.f[0] = dmg;
+                h.r.atk = pl_id();
+                h.r.ty = 6;
+                h.r.src = 4;
+                h.r.bi = 0;
+                h.r.bn = 0;
+                AcquireSRWLockExclusive(&g_mdLock);
+                if (g_mdQ.size() >= 128) { g_mdQ.erase(g_mdQ.begin()); InterlockedIncrement(&g_mdFull); }
+                g_mdQ.push_back(h);
+                ReleaseSRWLockExclusive(&g_mdLock);
+                InterlockedIncrement(&g_mdKept);
+                InterlockedIncrement(&g_mdBySrc[4]);
+                InterlockedIncrement(&g_sp2Tx);
+                InterlockedAdd(&g_sp2TxRats, r.killed);
+                InterlockedExchange(&g_sp2LastUid, row.u);
+                InterlockedExchange(&g_sp2LastDmgX100, (LONG)std::lround(dmg * 100.f));
+            }
+        }
+        reinterpret_cast<Sp2Fn>(g_sp2Tramp)(swarm);
+        if (isCopy)
+        {
+            sp2_zero_killed_seh(swarm);
+            if (r.killed > 0) InterlockedIncrement(&g_sp2Zero);
+        }
+    }
+    auto sp2_buildchk_ok(const uint8_t* base) -> bool
+    {
+        bchk::MemImage img(base);
+        uint16_t mz = 0;
+        uint32_t lfanew = 0, sig = 0, ts = 0;
+        if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D) return false;
+        if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000) return false;
+        if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550) return false;
+        if (!img.read(lfanew + 8, &ts, sizeof ts)) return false;
+        return ts == bchk::table().ts;
+    }
+    auto sp2_install(uint8_t* base) -> void
+    {
+        static const uint8_t kSp2[] = {
+            0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+            0x48, 0x81, 0xEC, 0x78, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0xBC, 0x24,
+            0x60, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0xB4
+        };
+        if (!sp2_buildchk_ok(base)) { g_sp2State = "buildchk falhou"; return; }
+        uint8_t* sp2 = base + kRvaSwarmSim2;
+        if (!mem_eq_seh(sp2, kSp2, sizeof kSp2)) { g_sp2State = "bytes diferentes (exe novo?)"; return; }
+        g_sp2Det = new x0::hot::Detour((uint64_t)sp2, (uint64_t)&sp2_detour, &g_sp2Tramp);
+        if (g_sp2Det->hook()) g_sp2State = "on";
+        else { delete g_sp2Det; g_sp2Det = nullptr; g_sp2Tramp = 0; g_sp2State = "FALHOU"; }
+    }
     struct SRaw { uint32_t atk = 0; float dmg = 0; uint8_t ty = 0, src = 0; int64_t ms = 0; };
     SRWLOCK g_dsLock = SRWLOCK_INIT;
     std::vector<SRaw> g_dsQ;
@@ -5756,6 +6075,16 @@ namespace
             {
                 char sb[220];
                 snprintf(sb, sizeof sb, "NOLA cpdamage summary: hits=%d last_uid=%d last_pre_prot=%.2f", cpLogTotal, cpLastUid, cpLastKeep);
+                logl(sb);
+            }
+            LONG spTx = InterlockedExchange(&g_sp2Tx, 0);
+            LONG spRats = InterlockedExchange(&g_sp2TxRats, 0);
+            LONG spZero = InterlockedExchange(&g_sp2Zero, 0);
+            if (spTx > 0 || spZero > 0)
+            {
+                char sb[240];
+                snprintf(sb, sizeof sb, "NOLA natswarm client tx 10s: events=%ld rats=%ld zeroed=%ld last_uid=%ld last_dmg=%.2f",
+                         spTx, spRats, spZero, (long)g_sp2LastUid, (double)g_sp2LastDmgX100 / 100.0);
                 logl(sb);
             }
             cpLogAt = ct; cpLogN = 0; cpLogTotal = 0;
@@ -6757,6 +7086,8 @@ namespace
         lu_install(base);
         tb_install(base);
         nw_install(base);
+        sp2_install(base);
+        logl(std::string("NOLA natswarm: UAISwarmComponent::SimulatePart2 0x2552c4e ") + g_sp2State);
         logl(std::string("NOLA natnavw: posicionador NavWalking assincrono 0x2167e2a ") + g_nwState + ", copia com posicao do host usa o reset de teleporte do jogo (CMC+0x12c8) e nao e movida pelo navmesh");
         logl(std::string("NOLA natloco: atualizador de locomocao 0x2397454 + tags 0x53671c/0x53677a ") + g_luState);
         logl(std::string("NOLA nattraj: construtor de trajetoria PoseSearch 0x237106c ") + g_tbState);
@@ -6858,6 +7189,47 @@ namespace
         return me && loc_of(me, mx, my, mz) ? std::hypot(x - mx, y - my) : -1.0;
     }
 
+    auto is_vend_inline(UObject* a) -> bool
+    {
+        if (!C.natvend || !a) return false;
+        int ci = cls_of(a);
+        if (ci < 0 || cls_mut(ci)) return false;
+        if (c_bool(a, STR("IsInThreat"), false)) return false;
+        if (K.vend.count(a) > 0) return true;
+        double x = 0, y = 0, z = 0;
+        if (!loc_of(a, x, y, z) || pooled(x, y)) return false;
+        const double vr2 = C.natvendr * C.natvendr;
+        for (const VRow& v : kVend)
+        {
+            double dx = x - v.x, dy = y - v.y;
+            double h2 = dx * dx + dy * dy;
+            if (h2 >= vr2) continue;
+            double dz = z - v.z;
+            if (std::fabs(dz) > 220.0) continue;
+            double da = h2 + 4.0 * dz * dz;
+            bool closer = false;
+            for (UObject* o : K.idxList)
+            {
+                if (!o || o == a || local_garbage(o) || is_pl(o)) continue;
+                uintptr_t oa = reinterpret_cast<uintptr_t>(o);
+                if (oa == g_inMe || oa == g_inPup || oa == g_inTgt) continue;
+                int oci = cls_of(o);
+                if (oci < 0 || cls_mut(oci)) continue;
+                if (!alive_of(o) || c_bool(o, STR("IsInThreat"), false)) continue;
+                double ox = 0, oy = 0, oz = 0;
+                if (!loc_of(o, ox, oy, oz) || pooled(ox, oy)) continue;
+                double odx = ox - v.x, ody = oy - v.y;
+                double oh2 = odx * odx + ody * ody;
+                if (oh2 >= vr2) continue;
+                double odz = oz - v.z;
+                if (std::fabs(odz) > 220.0) continue;
+                if (oh2 + 4.0 * odz * odz < da) { closer = true; break; }
+            }
+            if (!closer) return true;
+        }
+        return false;
+    }
+
     auto take(Ent& e, UObject* a, int how, double now, UObject* me, UObject* pup, UObject* tgt) -> void
     {
         e.body.set(a);
@@ -6868,14 +7240,30 @@ namespace
         e.how = how; e.st = LIVE; e.takeAt = now; e.shown = false; e.lookDone = 0; e.mism = -1; e.reapply = 0;
         if (e.h.fl & 1 && K.deadMask.erase(dm_key(e))) dm_note(e, "clear", now);
         e.hh = half_height(a);
+        e.hpMax = c_float(a, STR("GetMaxHP"), 0.f);
         e.ordAt = -100; e.ogait = 0; e.crouch = e.aim = false; e.killTry = 0;
         e.relMe = e.relPup = e.relTgt = nullptr;
-        e.vend = ((e.h.fl & 512) != 0) || (C.natvend && K.vend.count(a) > 0);
+        e.vend = ((e.h.fl & 512) != 0) || is_vend_inline(a);
         e.catchUp = false; e.lostDead = false; e.latAt = -1; e.ordN = 0;
         if (e.farLost) { e.farLost = false; ++g_lsBack; }
         e.mDone[0] = e.mDone[1] = 0; e.eqAt = e.eqChg = -100; e.wpnChk = now + 1.0; e.shAt = now; e.lsDone = -1; e.ows = -1; e.cbPrev = e.h.cb;
         e.eqWant = e.eqDead = -1; e.eqSeen = -2; e.lg = LegSt{};
         e.mDefer[0] = e.mDefer[1] = 0; e.turnAt = e.turnTry = -100; e.yawHoldAt = -1; e.turnOk = false; e.lgait = 0;
+        if (how == 1 || how == 3 || how == 4)
+        {
+            set_pause_anims(a, false);
+            if (e.h.fl & 1) mute_ak(a, false);
+        }
+        if ((e.h.fl & 1) && !e.h.mut())
+        {
+            bool wantZ = (e.h.fl & kHostZombie) != 0;
+            if (set_zombie_seh(a, wantZ))
+            {
+                ++g_zSyncN;
+                if (C.natlog && (g_zSyncN <= 40 || g_zSyncN % 50 == 0))
+                    logl("NOLA natzombie: take sync uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") how=" + std::to_string(how) + " IsZombie=" + (wantZ ? "1" : "0") + " #" + std::to_string(g_zSyncN));
+            }
+        }
         int sh = 0;
         bool uk = false;
         if (how == 3)
@@ -7146,21 +7534,28 @@ namespace
         cov_unmark(e);
         if (a && e.covMm0 >= 0) cover_mode(e, a, false);
         e.covMm0 = -1;
+        if (a && (e.st == DEAD || e.how == 1 || e.how == 2))
+        {
+            if (set_zombie_seh(a, false)) ++g_zClrN;
+        }
         if (a && e.how == 4)
         {
-            unkillable(e.luid, false);
-            shooter_on(a);
-            ai_on(a);
-            if (e.crouch) state_tag(e.luid, 1024, false);
-            if (e.aim) state_tag(e.luid, 8192, false);
-            e.crouch = e.aim = false;
-            if (e.mws0 > 0)
-                if (UObject* cmc = prop_obj(a, STR("CharacterMovement")))
-                {
-                    int o = off_of(cmc, STR("MaxWalkSpeed"));
-                    if (o >= 0) wr_f_seh(reinterpret_cast<uint8_t*>(cmc) + o, e.mws0);
-                }
-            if (UObject* bc = brain_of(a)) if (!c_bool(bc, STR("IsRunning"), true)) { Call c(bc, STR("RestartLogic")); c.run(); }
+            if (e.st != DEAD)
+            {
+                unkillable(e.luid, false);
+                shooter_on(a);
+                ai_on(a);
+                if (e.crouch) state_tag(e.luid, 1024, false);
+                if (e.aim) state_tag(e.luid, 8192, false);
+                e.crouch = e.aim = false;
+                if (e.mws0 > 0)
+                    if (UObject* cmc = prop_obj(a, STR("CharacterMovement")))
+                    {
+                        int o = off_of(cmc, STR("MaxWalkSpeed"));
+                        if (o >= 0) wr_f_seh(reinterpret_cast<uint8_t*>(cmc) + o, e.mws0);
+                    }
+                if (UObject* bc = brain_of(a)) if (!c_bool(bc, STR("IsRunning"), true)) { Call c(bc, STR("RestartLogic")); c.run(); }
+            }
             K.own.erase(reinterpret_cast<uintptr_t>(a));
             ++K.keptRel;
         }
@@ -7255,6 +7650,7 @@ namespace
             if (g.step == 0 && now - g.at >= 3)
             {
                 g.step = 1;
+                if (set_zombie_seh(a, false)) ++g_zClrN;
                 if (alive_of(a)) cc_uid(g_dc, STR("CustomConsoleManagerDC"), STR("XKillNpcByUID"), STR("NpcUID"), g.luid);
                 set_hidden(a, true);
                 interaction_off(a);
@@ -7382,7 +7778,7 @@ namespace
             for (auto it = g_in.begin(); it != g_in.end();)
             {
                 UObject* a = it->second.r.get();
-                if (!g_inOn || !a || is_ours(a) || !alive_of(a)) { ++g_inDrop; it = g_in.erase(it); continue; }
+                if (!g_inOn || !a || is_ours(a) || !alive_of(a) || is_vend_inline(a)) { ++g_inDrop; it = g_in.erase(it); continue; }
                 InE& e = it->second;
                 if (!e.uid && !e.asked) { e.asked = true; e.uid = std::max(0, guid_of(a)); }
                 double x, y, z;
@@ -7417,7 +7813,7 @@ namespace
         if (!on) { if (g_in.erase(a)) ++g_inDrop; return true; }
         if (!g_inOn || !is_real_fast(reinterpret_cast<void*>(a))) return false;
         UObject* o = reinterpret_cast<UObject*>(a);
-        if (is_ours(o) || a == g_inMe || a == g_inPup) return false;
+        if (is_ours(o) || a == g_inMe || a == g_inPup || is_vend_inline(o)) return false;
         auto it = g_in.find(a);
         if (it != g_in.end() && it->second.r.get() == o) { if (uid) it->second.uid = uid; return true; }
         InE e;
@@ -7774,7 +8170,7 @@ namespace
         auto visible = [&](UObject* a) -> void
         {
             if (host_hid(e)) { take(e, a, 1, now, me, pup, tgt); vis_log(e, "visible local body adopted hidden: the NPC is hidden on the host"); return; }
-            bool vendHere = C.natvend && K.vend.count(a) > 0;
+            bool vendHere = is_vend_inline(a);
             if (hv && vendHere) { take(e, a, 3, now, me, pup, tgt); return; }
             if (!hv && C.natkept == 1) { take(e, a, 3, now, me, pup, tgt); ++K.keptSoft; return; }
             if (!hv && C.natkept >= 2)
@@ -8787,6 +9183,16 @@ namespace
         bool soft = e.how == 3;
         bool mut = e.h.mut();
         bool kin = C.natkin && !soft && !e.vend;
+        if (!mut && (e.h.fl & 1))
+        {
+            bool wantZ = (e.h.fl & kHostZombie) != 0;
+            if (set_zombie_seh(a, wantZ))
+            {
+                ++g_zSyncN;
+                if (C.natlog && (g_zSyncN <= 40 || g_zSyncN % 50 == 0))
+                    logl("NOLA natzombie: sync uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") how=" + std::to_string(e.how) + " IsZombie=" + (wantZ ? "1" : "0") + " #" + std::to_string(g_zSyncN));
+            }
+        }
         if (!soft && !e.vend) rel_zero(e, me, pup, tgt);
         double x, y, z;
         if (!loc_of(a, x, y, z)) return;
@@ -9215,7 +9621,7 @@ namespace
                         for (UObject* o : K.idxList)
                         {
                             double x, y, z;
-                            if (!o || o == me || o == pup || o == tgt || is_pl(o) || !loc_of(o, x, y, z) || pooled(x, y)) continue;
+                            if (!o || o == me || o == pup || o == tgt || is_pl(o) || cls_mut(cls_of(o)) || c_bool(o, STR("IsInThreat"), false) || !loc_of(o, x, y, z) || pooled(x, y)) continue;
                             if ((x - mx) * (x - mx) + (y - my) * (y - my) > R2 || !alive_of(o)) continue;
                             lv.push_back({o, x, y, z});
                         }
@@ -9337,7 +9743,7 @@ namespace
                     e.body.reset(); e.st = NONE; e.shown = false; ++K.errs; K.lastErr = "corpo sumiu/pool";
                     ++it; continue;
                 }
-                if (!e.vend && C.natvend && a && K.vend.count(a) > 0) { e.vend = true; rm_mode_set(e, a, now, false); }
+                if (!e.vend && a && is_vend_inline(a)) { e.vend = true; rm_mode_set(e, a, now, false); }
                 {
                     auto ts = Clock::now();
                     show_if_ready(e, a, now);
@@ -9367,8 +9773,21 @@ namespace
                     e.covMm0 = -1;
                     unkillable(e.luid, false);
                     if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.f);
-                    bool byGun = kill_copy(g_dc, a, e.luid);
-                    if (!e.shown && !host_hid(e)) { set_hidden(a, false); e.shown = true; }
+                    const bool silentCorpse = (now - e.takeAt < 0.5) || !e.shown;
+                    if (silentCorpse)
+                    {
+                        mute_ak(a, true);
+                        ++g_silentCorpseN;
+                        if (C.natlog && (g_silentCorpseN <= 30 || g_silentCorpseN % 50 == 0))
+                        {
+                            char sb[260];
+                            snprintf(sb, sizeof sb, "NOLA S1.3 silent_corpse_kill: uid=%d (_%s) age=%.2f shown=%d #%d",
+                                     e.h.uid, e.h.nm.c_str(), now - e.takeAt, e.shown ? 1 : 0, g_silentCorpseN);
+                            logl(sb);
+                        }
+                    }
+                    bool byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0);
+                    if (!e.shown && !host_hid(e)) { set_hidden(a, false, false); e.shown = true; }
                     interaction_off(a);
                     e.st = DEAD; e.killAt = now; e.intAt = now; ++K.kills;
                     if (e.h.uid || e.lastUid)
@@ -9500,7 +9919,7 @@ namespace
                             }
                         }
                         if (e.killTry == 0 && now - e.killAt >= 2 && alive_of(a))
-                        { e.killTry = 1; unkillable(e.luid, false); if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.f); kill_copy(g_dc, a, e.luid, true); }
+                        { e.killTry = 1; unkillable(e.luid, false); if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.f); kill_copy(g_dc, a, e.luid, true, (e.h.fl & kHostZombie) != 0); }
                         else if (C.npcvis && e.killTry == 1 && now - e.killAt >= 6 && alive_of(a)) dead_out(e, a, now);
                     }
                 }
@@ -10021,7 +10440,7 @@ namespace
     }
     auto cp_refresh() -> void
     {
-        if (!g_ddDet && !g_gsDet && !g_luDet && !g_tbDet && !g_wpDet) return;
+        if (!g_ddDet && !g_gsDet && !g_luDet && !g_tbDet && !g_wpDet && !g_sp2Det) return;
         if (g_luDet) lu_tags();
         uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
         CpSnap& dst = g_cpRing[next];
@@ -10055,6 +10474,7 @@ namespace
             }
             r.vx = (float)e.h.vx;
             r.vy = (float)e.h.vy;
+            r.hpMax = e.hpMax > 0.f ? e.hpMax : 60.f;
             ++n;
         }
         if (trunc) g_profCpTrunc.fetch_add(1, std::memory_order_relaxed);
@@ -10836,6 +11256,16 @@ namespace s2nat
         int r = dd_apply_seh(reinterpret_cast<uint8_t*>(actor), &a, who);
         if (r > 0) InterlockedIncrement(&g_mdApOk);
         if (r < 0) InterlockedIncrement(&g_mdApExc);
+        if (r > 0)
+        {
+            UObject* act = reinterpret_cast<UObject*>(actor);
+            if (is_rat_swarm_cls(act))
+            {
+                float h1 = c_float(act, STR("GetHP"), -1.f);
+                float mh = c_float(act, STR("GetMaxHP"), 0.f);
+                if (h1 > 0.f && mh > 0.f) swarm_sync_actor(act, h1, mh, true);
+            }
+        }
         return r;
     }
     std::string md_status(bool& any)

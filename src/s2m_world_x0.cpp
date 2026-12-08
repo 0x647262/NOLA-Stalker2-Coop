@@ -71,6 +71,10 @@ class XEnv : public Env
     std::string gate_key_;
     x0::Ref level_w_;
     std::string level_name_;
+    x0::Ref clickerNs_;
+    x0::Ref clickerEv_;
+    x0::Ref clickerPawn_;
+    x0::Ref clickerWorld_;
 
     Ref to_s(const x0::Ref& r)
     {
@@ -106,6 +110,8 @@ class XEnv : public Env
             ++s.gen;
             free_.push_back((int32_t)i);
         }
+        if ((clickerNs_.raw && !clickerNs_.valid()) || (clickerEv_.raw && !clickerEv_.valid()))
+            clicker_cache_invalidate();
     }
 
     double now() override { return x0::now(); }
@@ -416,6 +422,89 @@ class XEnv : public Env
         }
         return false;
     }
+    void clicker_cache_invalidate() override
+    {
+        clickerNs_.reset();
+        clickerEv_.reset();
+        clickerPawn_.reset();
+        clickerWorld_.reset();
+    }
+    void clicker_cache_assets(Ref ns, Ref ev) override
+    {
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref pw;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid()) return;
+        x0::Ref w = x0::first_of(L"World");
+        if (!w.valid()) return;
+        x0::Ref xns = to_x(ns);
+        x0::Ref xev = to_x(ev);
+        clickerNs_ = xns.valid() ? xns : x0::Ref{};
+        clickerEv_ = xev.valid() ? xev : x0::Ref{};
+        clickerPawn_ = pw;
+        clickerWorld_ = w;
+    }
+    bool clicker_play_cached(const Vec3& loc, bool& fxOk, bool& sfxOk) override
+    {
+        fxOk = false;
+        sfxOk = false;
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref pw;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid())
+        {
+            clicker_cache_invalidate();
+            return false;
+        }
+        x0::Ref w = x0::first_of(L"World");
+        if (!w.valid() || !pw.same(clickerPawn_) || !w.same(clickerWorld_))
+        {
+            clicker_cache_invalidate();
+            return false;
+        }
+        if ((clickerNs_.raw && !clickerNs_.valid()) || (clickerEv_.raw && !clickerEv_.valid()))
+        {
+            clicker_cache_invalidate();
+            return false;
+        }
+        const bool hasNs = clickerNs_.valid();
+        const bool hasEv = clickerEv_.valid();
+        if (!hasNs && !hasEv) return false;
+        x0::Vec3 pp;
+        if (!x0::call_v(pw, L"K2_GetActorLocation", pp)) return false;
+        const double dx = loc.x - pp.x, dy = loc.y - pp.y, dz = loc.z - pp.z;
+        if (dx * dx + dy * dy + dz * dz > 4500.0 * 4500.0) return false;
+        if (hasNs)
+        {
+            x0::Ref lib = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
+            if (lib.valid())
+            {
+                x0::Call c(lib, L"SpawnSystemAtLocation");
+                c.o(L"WorldContextObject", pw)
+                    .o(L"SystemTemplate", clickerNs_)
+                    .v(L"Location", x0::Vec3{loc.x, loc.y, loc.z})
+                    .r(L"Rotation", x0::Rot{})
+                    .v(L"Scale", x0::Vec3{1, 1, 1})
+                    .b(L"bAutoDestroy", true)
+                    .b(L"bAutoActivate", true)
+                    .i(L"PoolingMethod", 0)
+                    .b(L"bPreCullCheck", true);
+                fxOk = c.run();
+            }
+        }
+        if (hasEv)
+        {
+            x0::Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
+            if (ak.valid())
+            {
+                x0::Call c(ak, L"PostEventAtLocation");
+                c.o(L"AkEvent", clickerEv_)
+                    .v(L"Location", x0::Vec3{loc.x, loc.y, loc.z})
+                    .r(L"Orientation", x0::Rot{})
+                    .o(L"WorldContextObject", pw);
+                sfxOk = c.run();
+            }
+        }
+        return true;
+    }
 };
 
 XEnv g_env;
@@ -461,6 +550,7 @@ struct AnomHookEv
 constexpr size_t kAnomQCap = 64;
 std::mutex g_anomQMu;
 std::vector<AnomHookEv> g_anomQ;
+std::atomic<bool> g_anomQHas{false};
 std::atomic<int> g_anomHookDrop{0};
 std::atomic<bool> g_anomHooksLive{false};
 std::atomic<bool> g_anomSyncOn{false};
@@ -525,6 +615,7 @@ void anom_q_push(const AnomHookEv& ev)
         return;
     }
     g_anomQ.push_back(ev);
+    g_anomQHas.store(true, std::memory_order_release);
 }
 
 void __fastcall clicker_set_state_detour(void* p, void* ns, void* sfx, uint8_t bExploding)
@@ -634,11 +725,17 @@ void anom_install_native_hooks()
 void anom_drain_queue(World* w)
 {
     if (!w) return;
+    if (!g_anomQHas.load(std::memory_order_acquire)) return;
     std::vector<AnomHookEv> batch;
     {
         std::lock_guard<std::mutex> lk(g_anomQMu);
-        if (g_anomQ.empty()) return;
+        if (g_anomQ.empty())
+        {
+            g_anomQHas.store(false, std::memory_order_release);
+            return;
+        }
         batch.swap(g_anomQ);
+        g_anomQHas.store(false, std::memory_order_release);
     }
     if (x0::fi("anomsync", 0) != 1) return;
     for (const AnomHookEv& ev : batch)

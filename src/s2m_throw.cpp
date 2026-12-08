@@ -3,6 +3,12 @@
 #include "s2x.h"
 #include "nola_diag.h"
 
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef near
+#undef far
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -71,6 +77,8 @@ namespace s2m_throw
         {
             std::set<uint64_t> seen;
             bool primed = false;
+            bool holdThr = false;
+            double eqAt = -1e9;
             std::vector<Own> own;
             int seq = 0;
             double scanAt = 0, hotUntil = 0;
@@ -244,19 +252,32 @@ namespace s2m_throw
         {
             if (x0::fi("thr", 1) != 1) return;
             double now = x0::now();
-            g.hotUntil = std::max(g.hotUntil, m01::last_th_at() + x0::fd("thrhot", 3));
-            bool holdThr = false;
-            Ref lp = local_pawn();
-            if (valid(lp))
+            const double thrHot = x0::fd("thrhot", 3);
+            g.hotUntil = std::max(g.hotUntil, m01::last_th_at() + thrHot);
+            const bool idle = g.primed && now >= g.hotUntil && g.own.empty();
+            if (!idle || now - g.eqAt >= 0.25)
             {
-                Call et(lp, L"GetMainHandEquipType");
-                int64_t t = et.run() ? et.ri() : -1;
-                holdThr = (t == 5 || t == 6);
+                g.eqAt = now;
+                bool ht = false;
+                Ref lp = local_pawn();
+                if (valid(lp))
+                {
+                    Call et(lp, L"GetMainHandEquipType");
+                    int64_t t = et.run() ? et.ri() : -1;
+                    ht = (t == 5 || t == 6);
+                }
+                g.holdThr = ht;
             }
-            bool hot = holdThr || now < g.hotUntil || !g.own.empty();
-            if (now >= g.scanAt)
+            const bool throwInput = (g.holdThr && (x0::key_down(VK_LBUTTON) || x0::key_down(VK_RBUTTON))) || x0::key_down('G');
+            if (throwInput) g.hotUntil = std::max(g.hotUntil, now + thrHot);
+            const bool hot = now < g.hotUntil || !g.own.empty() || throwInput;
+            if (hot && g.scanAt > now + 0.09) g.scanAt = now;
+            if (!g.primed || now >= g.scanAt)
             {
-                g.scanAt = now + (hot ? 0.09 : x0::fd("thridle", 0.5));
+                double idleInt = x0::fd("thridle", 0.5);
+                const bool fastTrig = x0::fd("pupmove", 0) > 0 && x0::fi("pupanim", 0) == 1 && x0::fi("pathr", 1) == 1;
+                if (fastTrig && idleInt < 3.5) idleInt = 3.5;
+                g.scanAt = now + (hot ? 0.09 : idleInt);
                 try { scan(now); }
                 catch (const std::exception& ex) { err("scan", ex.what()); }
             }

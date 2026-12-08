@@ -10,6 +10,12 @@
 #include <unordered_map>
 #include <unordered_set>
 
+extern "C" {
+void s2m_pop_unmute_noop(uint64_t) {}
+void s2m_pop_unmute_audio(uint64_t);
+}
+#pragma comment(linker, "/alternatename:s2m_pop_unmute_audio=s2m_pop_unmute_noop")
+
 namespace s2m_pop {
 
 namespace {
@@ -243,7 +249,7 @@ const std::unordered_map<Id, VEnt>& vendSet()
     if (g_vsValid && now >= g_vst && now - g_vst < 2) return g_vs;
     g_vst = now;
     ensureRows();
-    double r = g_cfg.vendr;
+    double r = std::min(g_cfg.vendr, 1500.0);
     double r2 = r * r;
     std::unordered_set<Id> skip;
     Id lpId; V3 lpAt;
@@ -255,18 +261,20 @@ const std::unordered_map<Id, VEnt>& vendSet()
     }
     std::unordered_map<size_t, std::pair<Id, double>> best;
     std::vector<Id> ps;
-    g_env->pawns(PawnClass::All, ps);
+    g_env->pawns(PawnClass::Humans, ps);
     for (Id p : ps) {
         if (!g_env->valid(p) || skip.count(p) || !g_env->alive(p)) continue;
+        if (g_env->inThreat(p) || g_env->focusIsLocal(p)) continue;
         V3 q;
         if (!g_env->loc(p, q)) continue;
         scanRows(q, r, [&](size_t i) {
             const VRow& v = g_rows[i];
-            double d = (q.x - v.x) * (q.x - v.x) + (q.y - v.y) * (q.y - v.y) + (q.z - v.z) * (q.z - v.z);
-            if (d < r2) {
-                auto it = best.find(i);
-                if (it == best.end() || d < it->second.second) best[i] = {p, d};
-            }
+            double dx = q.x - v.x, dy = q.y - v.y, dz = q.z - v.z;
+            double h2 = dx * dx + dy * dy;
+            if (h2 >= r2 || std::fabs(dz) > 220.0) return;
+            double d = h2 + 4.0 * dz * dz;
+            auto it = best.find(i);
+            if (it == best.end() || d < it->second.second) best[i] = {p, d};
         });
     }
     g_vs.clear();
@@ -474,6 +482,7 @@ void visCheck(Id o)
 
 void alifeTick()
 {
+    g_vsValid = false;
     bool want = g_cfg.alifeoff == 1 && g_env->coop();
     Id lp = 0;
     V3 lpAt;
@@ -534,7 +543,7 @@ void alifeTick()
         seen.insert(o);
         if (o == lp) continue;
         bool alive = g_env->alive(o);
-        if (A.hid.count(o) && (ownBody(o) || g_env->natOwn(o))) { hidDrop(o); inertSet(o, false); }
+        if (A.hid.count(o) && (ownBody(o) || g_env->natOwn(o))) { hidDrop(o); inertSet(o, false); if (alive && !g_env->hiddenFlag(o)) s2m_pop_unmute_audio(o); }
         if (A.hid.count(o) && !alive) {
             if (!g_env->hiddenFlag(o)) {
                 g_env->setHidden(o, true);

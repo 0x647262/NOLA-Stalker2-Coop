@@ -1,9 +1,26 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
+#define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#undef far
+#undef near
+
 #include "s2m_wshot.h"
 #include "s2m_bodies.h"
 #include "s2n_nat_api.h"
 #include "nola_diag.h"
 #include "nola_time.h"
 #include "s2m_wshot_fx_logic.h"
+
+#ifndef S2M_CONSOLE_PURE
+#include "s2x_hot.h"
+#include <Unreal/UObject.hpp>
+#include <Unreal/UObjectArray.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -643,6 +660,7 @@ namespace s2m_wshot
             {
                 if (hum.size() >= mx || hum.size() + oth.size() >= 40) break;
                 if (!valid(o) || skip.count(o.address())) continue;
+                if (!x0::call_b(o, L"IsAlive", true)) continue;
                 Vec3 q;
                 if (!loc(o, q)) continue;
                 bool near = false;
@@ -740,6 +758,7 @@ namespace s2m_wshot
             for (auto& e : W.vlist)
             {
                 if (!valid(e.o)) continue;
+                if (!x0::call_b(e.o, L"IsAlive", true)) continue;
                 W.s.vnpc++;
                 std::string key = addr_s(e.ad) + ":" + e.nm;
                 if (valid(e.fa) || valid(e.bi))
@@ -818,13 +837,55 @@ namespace s2m_wshot
             W.q = keep;
         }
 
-        Ref ws_asset(Ws& W, const std::string& p)
+        constexpr size_t kMaxRooted = 256;
+        std::vector<Ref> g_rooted;
+
+        void ws_pin(const Ref& a)
         {
+#ifndef S2M_CONSOLE_PURE
+            if (!valid(a) || g_rooted.size() >= kMaxRooted) return;
+            RC::Unreal::UObject* o = a.get();
+            if (!o) return;
+            RC::Unreal::FUObjectItem* it = RC::Unreal::FUObjectArray::IndexToObject(o->GetInternalIndex());
+            if (!it || it->GetUObject() != o) return;
+            if (it->IsRootSet()) return; // never pin/unroot engine-owned root-set assets (or already pinned)
+            it->SetRootSet();
+            g_rooted.push_back(a);
+#else
+            (void)a;
+#endif
+        }
+
+        void ws_unroot_all_i()
+        {
+#ifndef S2M_CONSOLE_PURE
+            for (const Ref& r : g_rooted)
+            {
+                if (RC::Unreal::UObject* o = r.get())
+                    if (RC::Unreal::FUObjectItem* it = RC::Unreal::FUObjectArray::IndexToObject(o->GetInternalIndex()))
+                        if (it->GetUObject() == o && it->IsRootSet())
+                            it->UnsetRootSet();
+            }
+#endif
+            g_rooted.clear();
+        }
+
+        Ref ws_asset(Ws& W, const std::string& p, bool pin = false)
+        {
+            const bool allowPin = pin && p.rfind("/Game/", 0) == 0 && p.find("VO_") == std::string::npos;
             auto it = W.ev.find(p);
-            if (it != W.ev.end() && valid(it->second)) return it->second;
+            if (it != W.ev.end() && valid(it->second))
+            {
+                if (allowPin) ws_pin(it->second);
+                return it->second;
+            }
             if (W.evMiss.count(p)) return {};
             Ref a = asset(p);
-            if (valid(a)) W.ev[p] = a;
+            if (valid(a))
+            {
+                W.ev[p] = a;
+                if (allowPin) ws_pin(a);
+            }
             else { W.ev.erase(p); W.evMiss.insert(p); }
             return a;
         }
@@ -1057,16 +1118,16 @@ namespace s2m_wshot
 
         bool ws_sil_sfx(Ws& W, const Ref& ak, const Ref& ev, const Vec3& L, const Rot& R, const Ref& wc)
         {
-            Ref swSil = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/Silencer/Silencer-True.Silencer-True");
+            Ref swSil = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/Silencer/Silencer-True.Silencer-True", true);
             if (!valid(swSil)) return false;
             Call sp(ak, L"SpawnAkComponentAtLocation");
             sp.o(L"WorldContextObject", wc).o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).b(L"AutoPost", false).b(L"AutoDestroy", true);
             Ref c = sp.run() ? sp.ro() : Ref{};
             if (!valid(c)) return false;
             Call(c, L"SetSwitch").o(L"SwitchValue", swSil).run();
-            Ref swTail = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/TailType/TailType-Tail_Silenced.TailType-Tail_Silenced");
+            Ref swTail = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/TailType/TailType-Tail_Silenced.TailType-Tail_Silenced", true);
             if (valid(swTail)) Call(c, L"SetSwitch").o(L"SwitchValue", swTail).run();
-            Ref rtpc = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC");
+            Ref rtpc = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC", true);
             if (valid(rtpc)) Call(c, L"SetRTPCValue").o(L"RTPCValue", rtpc).f(L"Value", 1.0f).i(L"InterpolationTimeMs", 0).run();
             W.vuid = W.vuid % 1000000 + 1;
             struct
@@ -1095,7 +1156,7 @@ namespace s2m_wshot
             W.bud++;
             const WsRow& row = shot_row(sk);
             auto fam = fam_of(row.fam);
-            Ref ev = ws_asset(W, PFX() + row.ev);
+            Ref ev = ws_asset(W, PFX() + row.ev, true);
             Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
             if (valid(ev))
             {
@@ -1116,13 +1177,13 @@ namespace s2m_wshot
             {
                 const bool small = row.fam == "H" || row.fam == "P";
                 ns = ws_asset(W, small ? "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Small.NS_MuzzleFlash_Silencer_Small"
-                                       : "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Medium.NS_MuzzleFlash_Silencer_Medium");
+                                       : "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Medium.NS_MuzzleFlash_Silencer_Medium", true);
             }
-            if (!valid(ns)) ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first);
+            if (!valid(ns)) ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first, true);
             if (valid(ns)) spawn_fx(nf, wc, ns, L, R);
             if (tr)
             {
-                Ref ts = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second + ".NS_Projectile_NPC_" + fam.second);
+                Ref ts = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second + ".NS_Projectile_NPC_" + fam.second, true);
                 if (valid(ts))
                 {
                     Rot TR = R;
@@ -1309,8 +1370,12 @@ namespace s2m_wshot
             if (x0::fi("wvoice", 0) < 1) return;
             auto g = W.vgap.find(e.nm);
             if (now - (g != W.vgap.end() ? g->second : -100) < 1.5) { W.s.cap++; return; }
+#ifndef S2M_CONSOLE_PURE
+            if (s2nat::dead(e.nm)) return;
+#endif
             Ref a, w, body;
             if (!target_i(e.nm, a, w, body)) { W.s.notgt++; return; }
+            if (!x0::call_b(a, L"IsAlive", true)) return;
             std::string pl = (!e.pl.empty() && e.pl[0] == '/') ? e.pl : (PFX() + e.pl);
             if (!has_dot_leaf(pl)) pl = pl + "." + last_seg(pl);
             Ref ev = ws_asset(W, pl);
@@ -1514,6 +1579,12 @@ namespace s2m_wshot
     }
 
     void reset() { g_ws.reset(); }
+    void unroot_all() { ws_unroot_all_i(); }
+}
+
+extern "C" void s2m_wshot_unroot_all()
+{
+    s2m_wshot::unroot_all();
 }
 
 namespace
@@ -1521,6 +1592,9 @@ namespace
     void wshot_init()
     {
         constexpr x0::Mod M = x0::Mod::npc;
+#ifndef S2M_CONSOLE_PURE
+        x0::hot::on_shutdown([] { s2m_wshot_unroot_all(); });
+#endif
         x0::own_tag(M, "WS", [] { return s2m_wshot::out_ws(); });
         x0::every(M, "wshotWs", x0::Rate::t50, [] { s2m_wshot::tick_ws(); }, x0::ord::t100_wsTick);
         x0::every(M, "wshotTr", x0::Rate::frame, [] { s2m_wshot::tick_tr(); });

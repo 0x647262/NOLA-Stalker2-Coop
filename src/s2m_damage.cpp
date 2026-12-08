@@ -3957,7 +3957,7 @@ namespace s2m::damage
             if (!npc) { md_refuse("npc nao achado no host", v, h); return false; }
             Ref body = m01::puppet(v), body2 = m01::target(v);
             std::string full = x0::full_name(npc);
-            if (npc.same(pawn) || (body.valid() && npc.same(body)) || (body2.valid() && npc.same(body2)) || m01::is_m1_body(npc) || !contains(full, "BP_AI_"))
+            if (npc.same(pawn) || (body.valid() && npc.same(body)) || (body2.valid() && npc.same(body2)) || m01::is_m1_body(npc) || (!contains(full, "BP_AI_") && !contains(full, "RatSwarm")))
             { md_refuse("alvo nao e NPC do host", v, h); return false; }
             if (!alive_of(npc)) { md_refuse("npc morto", v, h); return false; }
             if (g_links.shot_deny ? g_links.shot_deny(npc) : s2m_lock::shot_deny(npc)) { md_refuse("npc protegido", v, h); return false; }

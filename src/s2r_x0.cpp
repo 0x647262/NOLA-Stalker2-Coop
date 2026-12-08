@@ -15,6 +15,14 @@
 #include <polyhook2/Detour/x64Detour.hpp>
 #include "s2x_hot.h"
 
+extern "C" {
+void s2r_x0_no_void() {}
+void s2n_join_shutdown();
+void s2m_wshot_unroot_all();
+}
+#pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
+#pragma comment(linker, "/alternatename:s2m_wshot_unroot_all=s2r_x0_no_void")
+
 namespace s2r
 {
     namespace
@@ -98,6 +106,8 @@ namespace s2r
     {
         S2FR(x0::fr::session_end("quit"));
         nola::diag::summary();
+        s2n_join_shutdown();
+        s2m_wshot_unroot_all();
         if (x0::fi("peerbye", 1) == 1)
         {
             bool ok = x0_bye(300);

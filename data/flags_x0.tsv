@@ -426,3 +426,7 @@ sndlosr	f	12000
 shostinvsave	i	1
 ssharedstash	i	1
 stphost	i	1
+sdoorrot	i	1
+spadetbeep	i	1
+spadetanombeep	i	1
+spaguitar	i	1

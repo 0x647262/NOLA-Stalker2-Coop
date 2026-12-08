@@ -3723,12 +3723,13 @@ namespace s2r
                     if (hsz > k.hdr_over) k.hdr_over = hsz;
                     auto tx_wire = [&](const std::string& dg) -> bool
                     {
-                        if (nola::diag::enabled() && k.rx_max > 0 && dg.size() > k.rx_max)
+                        if (nola::diag::enabled() && dg.size() > proto::MTU_SAFE)
                         {
                             const uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 255;
-                            nola::diag::note("P1|net|oversize", "observed_max_rx_from_peer", p1_now(), [&] {
+                            nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
                                 return "NOLA net oversize: view=" + std::to_string(i) + " type=" + std::to_string((int)dt) +
-                                       " size=" + std::to_string(dg.size()) + " observed_max_rx_from_peer=" + std::to_string(k.rx_max);
+                                       " size=" + std::to_string(dg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
+                                       " peer_frag=" + std::to_string((int)k.peer_frag);
                             });
                         }
                         if (send(dg, k.addr))
@@ -4670,6 +4671,15 @@ namespace s2r
                                 }
                                 auto tx_wire = [&](const std::string& wdg) -> bool
                                 {
+                                    if (nola::diag::enabled() && wdg.size() > proto::MTU_SAFE)
+                                    {
+                                        const uint8_t dt = wdg.size() > 3 && wdg[0] == 'S' && wdg[1] == '2' ? (uint8_t)wdg[3] : 255;
+                                        nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
+                                            return "NOLA net oversize: view=0 type=" + std::to_string((int)dt) +
+                                                   " size=" + std::to_string(wdg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
+                                                   " peer_frag=" + std::to_string((int)peer_frag);
+                                        });
+                                    }
                                     bool ok = s != INVALID_SOCKET && peer_ok &&
                                               sendto(s, wdg.data(), (int)wdg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR;
                                     if (ok)

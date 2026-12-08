@@ -185,6 +185,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool loaded = false;
             std::set<std::string> set;
             std::vector<std::string> list;
+            uint64_t gen = 0;
             bool mineLoaded = false;
             std::set<std::string> mine;
             std::optional<std::string> cid;
@@ -259,6 +260,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string local, cls, mesh;
                 V3 pos;
             };
+            struct SweepKey
+            {
+                std::string raw, body, cls, mesh;
+                double x = 0, y = 0, z = 0;
+            };
             long long seq = 0;
             std::map<std::string, GCand> cand;
             std::vector<GOut> out;
@@ -266,11 +272,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::map<std::string, double> seen;
             std::vector<GPend> pend;
             std::map<std::string, Copy> used;
+            std::unordered_set<std::string> usedLocal;
             std::map<std::string, Copy> gone;
             std::string wk;
             double sweepAt = 0;
+            uint64_t sweepTkGen = UINT64_MAX;
+            std::vector<SweepKey> sweepKeys;
             double dupAt = -1e9;
             long long dupN = 0;
+            double unblockAt = -1e9;
+            long long unblockN = 0;
         };
         struct ContRow
         {
@@ -400,11 +411,19 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool done = false;
             std::optional<double> pd;
         };
+        struct ApTake
+        {
+            double until = 0;
+            int count = 0;
+            int myCount = 0;
+        };
         struct Ap
         {
             bool init = false;
             std::vector<ApPlace> places;
-            std::map<int, double> taken;
+            std::map<int, ApTake> taken;
+            std::map<int, int> myCount;
+            std::map<int, std::pair<int, double>> myPend;
             std::map<std::string, ApTrack> track;
             std::map<std::string, Obj> hid;
             std::map<std::string, std::map<std::string, std::vector<bool>>> was;
@@ -641,11 +660,24 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool hasBefore = false;
             bool baseKnown = false;
         };
+        struct InvUi
+        {
+            std::vector<Obj> ws;
+            double scanAt = -1e9;
+            uint64_t keyGen = 0;
+            Obj lastIa = 0;
+            int state = 0;
+            bool open = false;
+            Obj visWidget = 0;
+            Obj stashWidget = 0;
+            uintptr_t stashCtr = 0;
+        };
         struct Drop
         {
             bool loaded = false, armed = false, wasOpen = false, ever = false, snap = false;
             bool wornWarn = false;
             std::string snapEpoch;
+            std::string lastBody, lastRaw;
             long long snapSeq = 0, snapSeen = -1;
             double silentAt = -1e9;
             std::map<std::string, std::vector<std::string>> m2s;
@@ -715,6 +747,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Ls ls;
             Lock lock;
             bool lockOn = false;
+            InvUi invUi;
             Ss ss;
             Ap ap;
             std::optional<Cl> cl;
@@ -1425,6 +1458,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             T.loaded = true;
             T.set.clear();
             T.list.clear();
+            ++T.gen;
             S().pt.base.clear();
             if (!HOST()) return;
             std::string text;
@@ -1434,6 +1468,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     std::string k = stripWs(l);
                     if (!k.empty() && !T.set.count(k)) { T.set.insert(k); T.list.push_back(k); }
                 }
+            ++T.gen;
             S().pt.base = T.set;
             LOG("NOLA TAKEN: " + std::to_string(T.list.size()) + " chaves lidas de taken.txt");
         }
@@ -1479,6 +1514,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (key.empty() || T.set.count(key)) return false;
             T.set.insert(key);
             T.list.push_back(key);
+            ++T.gen;
             if (HOST()) E().appendText("taken.txt", key + "\n");
             LOG("NOLA TAKEN +" + key + " (total " + std::to_string(T.list.size()) + ")");
             return true;
@@ -1495,6 +1531,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             size_t n = st.tk.list.size();
             st.tk.set.clear();
             st.tk.list.clear();
+            ++st.tk.gen;
             st.tk.loaded = true;
             st.tk.mine.clear();
             st.tk.mineLoaded = true;
@@ -1537,6 +1574,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.ix = 0;
             L.crd.reset();
             st.ap.taken.clear();
+            st.ap.myCount.clear();
+            st.ap.myPend.clear();
             LOG(sf("NOLA TAKEN: %s: %d chaves da campanha anterior descartadas (chao, recipientes, lootshare, ptake, artefatos)", why.c_str(), (int)n));
         }
         std::string tkTag(const std::string& s, std::vector<std::string>& keys)
@@ -2006,11 +2045,62 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string prevMesh = old->second.mesh;
                 for (auto& kv : G.used) if (kv.second.local == previous) kv.second = copy;
                 G.gone.erase(previous);
+                G.usedLocal.erase(previous);
                 if (idx) idx->syncGoneErase(prevCls, prevMesh, previous);
             }
             G.used[key] = copy;
+            G.usedLocal.insert(m.local);
             G.gone[m.local] = copy;
             if (idx) idx->syncGoneAdd(copy);
+        }
+        GMatch gPickBest(const std::vector<GMatch>& copies, const V3& at, const std::string& key)
+        {
+            Ground& G = S().ground;
+            GMatch best;
+            double first = G_RADIUS + G_MARGIN + 1;
+            for (auto m : copies)
+            {
+                m.d = gDist(m.pos, at);
+                if (!(m.d <= G_RADIUS + G_MARGIN)) continue;
+                if (m.d < first - 1e-6 || (std::fabs(m.d - first) <= 1e-6 && m.o == 0 && best.o != 0))
+                {
+                    first = m.d;
+                    best = m;
+                }
+            }
+            if (first > G_RADIUS) return {};
+            double second = G_RADIUS + G_MARGIN + 1;
+            bool unblocked = false;
+            for (const auto& m : copies)
+            {
+                if (m.local == best.local) continue;
+                double d = gDist(m.pos, at);
+                if (!(d <= G_RADIUS + G_MARGIN)) continue;
+                if (best.o != 0 && m.o == 0 && d > first + 1e-6 && G.usedLocal.count(m.local))
+                {
+                    if (d - first <= G_MARGIN) unblocked = true;
+                    continue;
+                }
+                if (d < second) second = d;
+            }
+            if (!best.local.empty() && second - first <= G_MARGIN)
+            {
+                GMatch unsure;
+                unsure.ambiguous = true;
+                return unsure;
+            }
+            if (unblocked)
+            {
+                ++G.unblockN;
+                double now = NOW();
+                if (now - G.unblockAt >= 10.0)
+                {
+                    G.unblockAt = now;
+                    LOG(sf("NOLA GROUND_SIBLING_UNBLOCK %s: skipped already-bound gone sibling (d=%.1f cm, total=%lld)",
+                           key.c_str(), first, G.unblockN));
+                }
+            }
+            return best;
         }
         GMatch gFindSweep(double x, double y, double z, const std::string& cls, const std::string& mesh, GSweepIndex& idx)
         {
@@ -2089,23 +2179,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                 }
             }
-            GMatch best;
-            double first = G_RADIUS + G_MARGIN + 1, second = first;
-            for (auto m : copies)
-            {
-                m.d = gDist(m.pos, at);
-                if (!(m.d <= G_RADIUS + G_MARGIN)) continue;
-                if (m.d < first) { second = first; first = m.d; best = m; }
-                else if (m.d < second) second = m.d;
-            }
-            if (first > G_RADIUS) return {};
-            if (!best.local.empty() && second - first <= G_MARGIN)
-            {
-                GMatch unsure;
-                unsure.ambiguous = true;
-                return unsure;
-            }
-            return best;
+            return gPickBest(copies, at, key);
         }
         GMatch gFind(double x, double y, double z, const std::string& cls, const std::string& mesh, const std::vector<Obj>* pre = nullptr)
         {
@@ -2166,23 +2240,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     && gDist(kv.second.pos, at) <= G_RADIUS + G_MARGIN)
                     copies.push_back(GMatch{0, kv.first, kv.second.pos});
             }
-            GMatch best;
-            double first = G_RADIUS + G_MARGIN + 1, second = first;
-            for (auto m : copies)
-            {
-                m.d = gDist(m.pos, at);
-                if (!(m.d <= G_RADIUS + G_MARGIN)) continue;
-                if (m.d < first) { second = first; first = m.d; best = m; }
-                else if (m.d < second) second = m.d;
-            }
-            if (first > G_RADIUS) return {};
-            if (!best.local.empty() && second - first <= G_MARGIN)
-            {
-                GMatch unsure;
-                unsure.ambiguous = true;
-                return unsure;
-            }
-            return best;
+            return gPickBest(copies, at, key);
         }
         void gClear()
         {
@@ -2193,11 +2251,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             G.seen.clear();
             G.pend.clear();
             G.used.clear();
+            G.usedLocal.clear();
             G.gone.clear();
             G.wk.clear();
             G.sweepAt = 0;
+            G.sweepTkGen = UINT64_MAX;
+            G.sweepKeys.clear();
             G.dupAt = -1e9;
             G.dupN = 0;
+            G.unblockAt = -1e9;
+            G.unblockN = 0;
             S().mc.gown.clear();
         }
         bool gParse(const std::string& s, std::string xyz[3], std::string& cls, std::string& mesh)
@@ -2448,7 +2511,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                               GMatch{0, cc.local, V3{cc.x, cc.y, cc.z}});
                     std::string e = sf("%lld;%.0f,%.0f,%.0f;%s;%s", G.seq, cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str());
                     G.out.insert(G.out.begin(), GOut{e, now + 4});
-                    while (G.out.size() > 4) G.out.pop_back();
+                    while (G.out.size() > 8) G.out.pop_back();
                     for (auto it = G.takes.begin(); it != G.takes.end();) it = it->e == e ? G.takes.erase(it) : std::next(it);
                     G.takes.insert(G.takes.begin(), GTake{e, now + 10});
                     while (G.takes.size() > 8) G.takes.pop_back();
@@ -2553,68 +2616,93 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (FON("taken") && st.tk.loaded && now >= G.sweepAt)
             {
                 G.sweepAt = now + 5;
-                struct SweepKey
+                if (G.sweepTkGen != st.tk.gen)
                 {
-                    std::string raw, body, cls, mesh;
-                    double x = 0, y = 0, z = 0;
-                };
-                std::vector<SweepKey> keys;
-                std::unordered_map<std::string, std::unordered_set<std::string>> wantedMeshes;
-                for (const auto& k : st.tk.list)
-                {
-                    if (!startsWith(k, "item@")) continue;
-                    std::string body = k.substr(5);
-                    std::string xyz[3], cls, mesh;
-                    if (!gParse(body, xyz, cls, mesh)) continue;
-                    SweepKey sk;
-                    sk.raw = k;
-                    sk.body = std::move(body);
-                    sk.x = numOr(xyz[0], 0);
-                    sk.y = numOr(xyz[1], 0);
-                    sk.z = numOr(xyz[2], 0);
-                    sk.cls = std::move(cls);
-                    sk.mesh = std::move(mesh);
-                    wantedMeshes[sk.cls].insert(sk.mesh);
-                    keys.push_back(std::move(sk));
+                    G.sweepTkGen = st.tk.gen;
+                    G.sweepKeys.clear();
+                    for (const auto& k : st.tk.list)
+                    {
+                        if (!startsWith(k, "item@")) continue;
+                        std::string body = k.substr(5);
+                        std::string xyz[3], cls, mesh;
+                        if (!gParse(body, xyz, cls, mesh)) continue;
+                        Ground::SweepKey sk;
+                        sk.raw = k;
+                        sk.body = std::move(body);
+                        sk.x = numOr(xyz[0], 0);
+                        sk.y = numOr(xyz[1], 0);
+                        sk.z = numOr(xyz[2], 0);
+                        sk.cls = std::move(cls);
+                        sk.mesh = std::move(mesh);
+                        G.sweepKeys.push_back(std::move(sk));
+                    }
                 }
-                if (!keys.empty())
+                if (!G.sweepKeys.empty())
                 {
-                    GSweepIndex idx;
-                    for (const auto& cw : wantedMeshes)
+                    V3 pp{};
+                    const bool hasPp = E().loc(pw, pp);
+                    const double sweepR = F("gsweepr", 25000.0);
+                    const double sweepR2 = sweepR > 0.0 ? sweepR * sweepR : 0.0;
+                    const double actorR2 = sweepR > 0.0 ? sq(sweepR + G_RADIUS + G_MARGIN) : 0.0;
+                    std::vector<const Ground::SweepKey*> activeKeys;
+                    std::unordered_map<std::string, std::unordered_set<std::string>> wantedMeshes;
+                    activeKeys.reserve(G.sweepKeys.size());
+                    for (const auto& sk : G.sweepKeys)
                     {
-                        const std::string& cls = cw.first;
-                        const auto& meshes = cw.second;
-                        auto& byMesh = idx.byClsMesh[cls];
-                        for (Obj o : E().all(cls.c_str()))
+                        if (hasPp && sweepR2 > 0.0)
                         {
-                            if (!VAL(o) || dropHas(o)) continue;
-                            std::string m = meshOf(o);
-                            if (!meshes.count(m)) continue;
-                            bool hid = false;
-                            V3 q;
-                            if (!E().hidden(o, hid) || !E().loc(o, q) || gPos(q.x, q.y, q.z).empty()) continue;
-                            byMesh[m].push_back(GSweepActor{o, gLocal(o), q, hid});
+                            double dx = sk.x - pp.x, dy = sk.y - pp.y;
+                            if (dx * dx + dy * dy > sweepR2) continue;
                         }
+                        wantedMeshes[sk.cls].insert(sk.mesh);
+                        activeKeys.push_back(&sk);
                     }
-                    for (const auto& kv : G.gone)
+                    if (!activeKeys.empty())
                     {
-                        auto wi = wantedMeshes.find(kv.second.cls);
-                        if (wi != wantedMeshes.end() && wi->second.count(kv.second.mesh))
-                            idx.syncGoneAdd(kv.second);
-                    }
-                    for (const auto& sk : keys)
-                    {
-                        GMatch m = gFindSweep(sk.x, sk.y, sk.z, sk.cls, sk.mesh, idx);
-                        if (!m.local.empty())
+                        GSweepIndex idx;
+                        for (const auto& cw : wantedMeshes)
                         {
-                            if (m.o)
+                            const std::string& cls = cw.first;
+                            const auto& meshes = cw.second;
+                            auto& byMesh = idx.byClsMesh[cls];
+                            for (Obj o : E().all(cls.c_str()))
                             {
-                                if (!gHide(m.o)) continue;
-                                idx.markHidden(sk.cls, sk.mesh, m.local);
+                                if (!VAL(o) || dropHas(o)) continue;
+                                bool hid = false;
+                                if (!E().hidden(o, hid)) continue;
+                                V3 q;
+                                if (!E().loc(o, q) || gPos(q.x, q.y, q.z).empty()) continue;
+                                if (hasPp && actorR2 > 0.0)
+                                {
+                                    double dx = q.x - pp.x, dy = q.y - pp.y;
+                                    if (dx * dx + dy * dy > actorR2) continue;
+                                }
+                                std::string m = meshOf(o);
+                                if (!meshes.count(m)) continue;
+                                byMesh[m].push_back(GSweepActor{o, gLocal(o), q, hid});
                             }
-                            if (m.o || G.used.find(sk.body) == G.used.end())
-                                gRemember(sk.body, sk.cls, sk.mesh, m, &idx);
-                            if (m.o) LOG(sf("NOLA GROUND_SWEEP %s escondido (%.0f cm de %s)", E().name(m.o).c_str(), m.d, sk.raw.c_str()));
+                        }
+                        for (const auto& kv : G.gone)
+                        {
+                            auto wi = wantedMeshes.find(kv.second.cls);
+                            if (wi != wantedMeshes.end() && wi->second.count(kv.second.mesh))
+                                idx.syncGoneAdd(kv.second);
+                        }
+                        for (const Ground::SweepKey* skp : activeKeys)
+                        {
+                            const Ground::SweepKey& sk = *skp;
+                            GMatch m = gFindSweep(sk.x, sk.y, sk.z, sk.cls, sk.mesh, idx);
+                            if (!m.local.empty())
+                            {
+                                if (m.o)
+                                {
+                                    if (!gHide(m.o)) continue;
+                                    idx.markHidden(sk.cls, sk.mesh, m.local);
+                                }
+                                if (m.o || G.used.find(sk.body) == G.used.end())
+                                    gRemember(sk.body, sk.cls, sk.mesh, m, &idx);
+                                if (m.o) LOG(sf("NOLA GROUND_SWEEP %s escondido (%.0f cm de %s)", E().name(m.o).c_str(), m.d, sk.raw.c_str()));
+                            }
                         }
                     }
                 }
@@ -2880,17 +2968,31 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             itemRemoveI("P", sid, lld(n), "", false);
         }
         bool isOn() { return FON("istate"); }
+        void invUiScan(double now, bool force = false)
+        {
+            InvUi& U = S().invUi;
+            const uint64_t kg = E().invKeyGen();
+            const bool keyHit = (kg != U.keyGen);
+            bool anyInvalid = false;
+            for (Obj w : U.ws)
+            {
+                if (!VAL(w)) { anyInvalid = true; break; }
+            }
+            const bool stale = (now - U.scanAt >= 1.5);
+            if (force || stale || anyInvalid || keyHit)
+            {
+                U.ws = E().invWidgets();
+                U.scanAt = now;
+                U.keyGen = kg;
+            }
+        }
         int invWidgetState()
         {
-            auto ws = E().all("InventoryNew");
-            if (ws.empty())
-            {
-                Obj w = E().first("InventoryNew");
-                if (!VAL(w)) return 0;
-                ws.push_back(w);
-            }
+            InvUi& U = S().invUi;
+            invUiScan(NOW(), false);
             bool anyValid = false, anyReadable = false;
-            for (Obj w : ws)
+            Obj visW = 0;
+            for (Obj w : U.ws)
             {
                 if (!VAL(w)) continue;
                 anyValid = true;
@@ -2898,10 +3000,89 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (E().visible(w, v))
                 {
                     anyReadable = true;
-                    if (v) return 2;
+                    if (v)
+                    {
+                        visW = w;
+                        break;
+                    }
                 }
             }
-            return !anyValid ? 0 : (anyReadable ? 1 : 3);
+            int st = visW ? 2 : (!anyValid ? 0 : (anyReadable ? 1 : 3));
+            U.state = st;
+            U.open = (st == 2);
+            U.visWidget = visW;
+            if (visW) S().lock.widget = visW;
+            else if (!VAL(S().lock.widget) && !U.ws.empty() && VAL(U.ws.front())) S().lock.widget = U.ws.front();
+            return st;
+        }
+        void invUiTick()
+        {
+            InvUi& U = S().invUi;
+            double now = NOW();
+            Obj pw = E().pawn();
+            Obj ia = VAL(pw) ? interacted(pw) : 0;
+            bool iaHit = (ia != 0 && ia != U.lastIa);
+            U.lastIa = ia;
+            if (iaHit && (U.ws.empty() || now - U.scanAt >= 0.2)) invUiScan(now, true);
+            int st = invWidgetState();
+            if (st != 2 || !VAL(pw))
+            {
+                U.stashWidget = 0;
+                U.stashCtr = 0;
+                return;
+            }
+            bool iaIsStash = false;
+            bool iaKnownNonStash = false;
+            if (VAL(ia))
+            {
+                std::string c = firstTok(E().full(ia));
+                if (has(c, "PlayerStash")) iaIsStash = true;
+                else if (!c.empty()) iaKnownNonStash = true;
+            }
+            if (U.stashWidget != 0)
+            {
+                if (iaKnownNonStash || !VAL(U.stashWidget))
+                {
+                    U.stashWidget = 0;
+                    U.stashCtr = 0;
+                }
+                else
+                {
+                    bool vis = (U.stashWidget == U.visWidget);
+                    if (!vis) { bool v = false; vis = E().visible(U.stashWidget, v) && v; }
+                    if (!vis)
+                    {
+                        U.stashWidget = 0;
+                        U.stashCtr = 0;
+                    }
+                    else
+                    {
+                        uintptr_t ctr = E().widgetCtr(U.stashWidget);
+                        if (ctr) U.stashCtr = ctr;
+                    }
+                }
+            }
+            if (U.stashWidget == 0 && iaIsStash)
+            {
+                Obj bestW = U.visWidget;
+                uintptr_t bestCtr = 0;
+                for (Obj w : U.ws)
+                {
+                    if (!VAL(w)) continue;
+                    bool v = (w == U.visWidget);
+                    if (!v) { bool b = false; v = E().visible(w, b) && b; }
+                    if (!v) continue;
+                    uintptr_t c = E().widgetCtr(w);
+                    if (c)
+                    {
+                        bestW = w;
+                        bestCtr = c;
+                        break;
+                    }
+                }
+                U.stashWidget = bestW;
+                U.stashCtr = bestCtr;
+            }
         }
         std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state)
         {
@@ -3582,9 +3763,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
         Obj lootWin()
         {
+            InvUi& U = S().invUi;
+            if (VAL(U.visWidget)) return U.visWidget;
             Obj w = S().lock.widget;
-            if (!VAL(w)) w = E().first("InventoryNew");
-            return w;
+            if (VAL(w)) return w;
+            invWidgetState();
+            return VAL(U.visWidget) ? U.visWidget : S().lock.widget;
         }
         bool lsEqWin(const char* what, const std::string& name, Obj w, const Counts& cur, Counts t, const std::vector<std::string>& keys)
         {
@@ -4171,6 +4355,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (VAL(c)) E().closeLoot(c);
             }
             K.widget = 0;
+            S().invUi.stashWidget = 0;
+            S().invUi.stashCtr = 0;
             K.mine.reset();
             K.denied.reset();
             K.psid.reset();
@@ -4308,10 +4494,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     lockDropSnapshot(K, pw, "pawn vanished");
                 return;
             }
-            Obj w = K.widget;
-            if (!VAL(w)) { w = E().first("InventoryNew"); K.widget = w; }
-            bool open = false;
-            if (VAL(w)) { bool v = false; if (E().visible(w, v)) open = v; }
+            bool open = S().invUi.open;
+            if (!open && VAL(K.widget))
+            {
+                bool v = false;
+                if (E().visible(K.widget, v)) open = v;
+            }
             std::optional<std::string> id;
             Obj a = 0;
             if (open)
@@ -4322,7 +4510,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 {
                     std::string c = firstTok(E().full(a));
                     if (FON("sharedstash") && has(c, "PlayerStash"))
-                        id = "PlayerStash_Global";
+                        id.reset();
                     else
                         id = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);
                 }
@@ -4950,7 +5138,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         auto f = splitAll(l, '\t');
                         double u;
                         if (f.size() < 2 || !allOf(f[0], isD) || !numPrefix(f[1], u)) continue;
-                        P.taken[(int)numOr(f[0], 0)] = u;
+                        int place = (int)numOr(f[0], 0);
+                        int cnt = 1;
+                        int myC = 0;
+                        if (f.size() >= 3 && allOf(f[2], isD)) cnt = std::max(1, (int)numOr(f[2], 1));
+                        if (f.size() >= 4 && allOf(f[3], isD)) myC = std::max(0, (int)numOr(f[3], 0));
+                        P.taken[place] = ApTake{u, cnt, myC};
+                        if (myC > 0) P.myCount[place] = myC;
                     }
             }
             LOG("NOLA art2: " + std::to_string(P.places.size()) + " lugares de artefato em s2u_artspawn.tsv");
@@ -4964,7 +5158,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         void apSave(Ap& P)
         {
             std::string out;
-            for (auto& kv : P.taken) out += sf("%d\t%.0f\n", kv.first, kv.second);
+            for (auto& kv : P.taken)
+                out += sf("%d\t%.0f\t%d\t%d\n", kv.first, kv.second.until, kv.second.count, kv.second.myCount);
             E().writeText("art_taken.txt", out);
         }
         std::optional<int> apPlace(Ap& P, double x, double y)
@@ -4983,9 +5178,17 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (F("artsync", 0) != 2 || !HOST()) return false;
             Ap& P = apInit();
             if (i < 1 || i > (int)P.places.size()) return false;
-            P.taken[i] = apClock() + F("artcool", 5400);
+            ApTake& tk = P.taken[i];
+            tk.until = apClock() + F("artcool", 5400);
+            tk.count += 1;
+            if (who == "host")
+            {
+                P.myCount[i] += 1;
+                tk.myCount = P.myCount[i];
+            }
             apSave(P);
-            LOG(sf("NOLA art2: lugar %d (%s) esvaziado pelo %s; fechado para o outro jogador por %lld s de jogo", i, P.places[i - 1].sid.substr(0, 8).c_str(), who.c_str(), FI("artcool", 5400)));
+            LOG(sf("NOLA art2: lugar %d (%s) esvaziado pelo %s (n=%d); fechado para o outro jogador por %lld s de jogo",
+                   i, P.places[i - 1].sid.substr(0, 8).c_str(), who.c_str(), tk.count, FI("artcool", 5400)));
             return true;
         }
         std::string apOut()
@@ -4993,7 +5196,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Ap& P = apInit();
             if (!HOST()) return "";
             std::vector<std::string> t;
-            for (auto& kv : P.taken) t.push_back(std::to_string(kv.first));
+            for (auto& kv : P.taken)
+            {
+                if (kv.second.count > 1) t.push_back(std::to_string(kv.first) + ":" + std::to_string(kv.second.count));
+                else t.push_back(std::to_string(kv.first));
+            }
             return "#AL:" + join(t, ".");
         }
         void apSilence(Ap& P, const std::string& id, Obj o, bool on)
@@ -5053,10 +5260,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 double cool = F("artcool", 5400);
                 for (auto it = P.taken.begin(); it != P.taken.end();)
                 {
-                    if (gs >= it->second || it->second - gs > cool + 60)
+                    if (gs >= it->second.until || it->second.until - gs > cool + 60)
                     {
                         int i = it->first;
                         it = P.taken.erase(it);
+                        P.myCount.erase(i);
                         ch = true;
                         LOG("NOLA art2: lugar " + std::to_string(i) + " aberto de novo");
                     }
@@ -5069,17 +5277,38 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string sg;
                 if (PART("AL", sg))
                 {
-                    std::map<int, double> t;
-                    size_t i = 0;
-                    while (i < sg.size())
+                    std::map<int, ApTake> t;
+                    for (auto& tok : splitNE(sg, '.'))
                     {
-                        if (!isD(sg[i])) { ++i; continue; }
-                        size_t j = i;
-                        while (j < sg.size() && isD(sg[j])) ++j;
-                        t[(int)std::strtoll(sg.substr(i, j - i).c_str(), nullptr, 10)] = 1;
-                        i = j;
+                        size_t col = tok.find(':');
+                        std::string pStr = col == std::string::npos ? tok : tok.substr(0, col);
+                        if (pStr.empty() || !allOf(pStr, isD)) continue;
+                        int place = (int)std::strtoll(pStr.c_str(), nullptr, 10);
+                        int cnt = 1;
+                        if (col != std::string::npos)
+                        {
+                            std::string cStr = tok.substr(col + 1);
+                            if (!cStr.empty() && allOf(cStr, isD))
+                                cnt = std::max(1, (int)std::strtoll(cStr.c_str(), nullptr, 10));
+                        }
+                        t[place] = ApTake{1.0, cnt, 0};
                     }
-                    P.taken = t;
+                    for (const auto& kv : P.taken)
+                    {
+                        if (!t.count(kv.first))
+                        {
+                            P.myCount.erase(kv.first);
+                            P.myPend.erase(kv.first);
+                        }
+                    }
+                    P.taken = std::move(t);
+                    for (auto it = P.myPend.begin(); it != P.myPend.end();)
+                    {
+                        auto tit = P.taken.find(it->first);
+                        if ((tit != P.taken.end() && tit->second.count >= it->second.first) || now >= it->second.second)
+                            it = P.myPend.erase(it);
+                        else ++it;
+                    }
                 }
             }
             std::set<std::string> live;
@@ -5092,6 +5321,38 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 P.pp = ppv;
                 P.paddr = paddr;
             }
+            auto recordPickup = [&](const std::string& id, ApTrack& T, const char* how) {
+                T.done = true;
+                std::optional<std::string> why;
+                if (now < P.quiet) why = std::string("teleporte ou save carregado ha pouco");
+                else if (T.pd.value_or(1e9) > F("artreach", 600)) why = sf("eu estava a %.0f m dele", T.pd.value_or(0) / 100);
+                if (why)
+                {
+                    LOG("NOLA art2: artefato do lugar " + std::to_string(*T.place) + " " + how + ", mas nao conta como pego (" + *why + ")");
+                    return;
+                }
+                if (P.hid.count(id)) return;
+                int pl = *T.place;
+                if (host) artTaken(pl, "host");
+                else
+                {
+                    P.myCount[pl] += 1;
+                    auto tit = P.taken.find(pl);
+                    int curTot = tit != P.taken.end() ? tit->second.count : 0;
+                    auto pit = P.myPend.find(pl);
+                    int expTot = std::max(curTot, pit != P.myPend.end() ? pit->second.first : 0) + 1;
+                    P.myPend[pl] = {expTot, now + 5.0};
+                    itemSendI("A", std::to_string(pl), "x", "1", true);
+                }
+                LOG(sf("NOLA art2: peguei um artefato no lugar %d (%s, mine=%d)", pl, how, P.myCount[pl]));
+            };
+            struct LiveArt
+            {
+                std::string id;
+                Obj o;
+            };
+            std::map<int, std::vector<LiveArt>> byPlace;
+            std::vector<LiveArt> noPlace;
             for (Obj o : E().all("Artifact"))
             {
                 if (!VAL(o)) continue;
@@ -5103,49 +5364,86 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (std::fabs(q.x) + std::fabs(q.y) < 1000)
                 {
                     if (Tf != P.track.end() && Tf->second.place && !Tf->second.done)
-                    {
-                        ApTrack& T = Tf->second;
-                        T.done = true;
-                        std::optional<std::string> why;
-                        if (now < P.quiet) why = std::string("teleporte ou save carregado ha pouco");
-                        else if (T.pd.value_or(1e9) > F("artreach", 600)) why = sf("eu estava a %.0f m dele", T.pd.value_or(0) / 100);
-                        if (why) LOG("NOLA art2: artefato do lugar " + std::to_string(*T.place) + " sumiu, mas nao conta como pego (" + *why + ")");
-                        if (!why && !P.hid.count(id))
-                        {
-                            if (host) artTaken(*T.place, "host");
-                            else itemSendI("A", std::to_string(*T.place), "x", "1", true);
-                            LOG("NOLA art2: peguei um artefato no lugar " + std::to_string(*T.place));
-                        }
-                    }
+                        recordPickup(id, Tf->second, "sumiu");
                     continue;
                 }
                 ApTrack& T = P.track[id];
                 T.place = apPlace(P, q.x, q.y);
                 if (hasPp) T.pd = std::sqrt(sq(q.x - ppv.x) + sq(q.y - ppv.y) + sq(q.z - ppv.z)); else T.pd.reset();
-                bool closed = T.place && P.taken.count(*T.place);
-                if (closed && !P.hid.count(id))
-                {
-                    P.hid[id] = o;
-                    gHide(o);
-                    apSilence(P, id, o, true);
-                }
-                else if (!closed && P.hid.count(id))
-                {
-                    P.hid.erase(id);
-                    apSilence(P, id, o, false);
-                    E().setHidden(o, false);
-                    E().setCollision(o, true);
-                }
+                if (T.place) byPlace[*T.place].push_back(LiveArt{id, o});
+                else noPlace.push_back(LiveArt{id, o});
             }
             for (auto it = P.track.begin(); it != P.track.end();)
             {
                 if (!live.count(it->first))
                 {
+                    if (it->second.place && !it->second.done && !P.hid.count(it->first))
+                        recordPickup(it->first, it->second, "sumiu do mundo");
                     P.hid.erase(it->first);
                     P.was.erase(it->first);
                     it = P.track.erase(it);
                 }
                 else ++it;
+            }
+            for (const auto& a : noPlace)
+            {
+                if (P.hid.count(a.id))
+                {
+                    P.hid.erase(a.id);
+                    apSilence(P, a.id, a.o, false);
+                    E().setHidden(a.o, false);
+                    E().setCollision(a.o, true);
+                }
+            }
+            const bool perPlayer = FI("artperplayer", 0) == 1;
+            for (auto& kv : byPlace)
+            {
+                int place = kv.first;
+                auto& list = kv.second;
+                std::sort(list.begin(), list.end(), [](const LiveArt& a, const LiveArt& b) { return a.id < b.id; });
+                auto tit = P.taken.find(place);
+                int totalTaken = tit != P.taken.end() ? tit->second.count : 0;
+                if (!host)
+                {
+                    auto pit = P.myPend.find(place);
+                    if (pit != P.myPend.end() && now < pit->second.second)
+                        totalTaken = std::max(totalTaken, pit->second.first);
+                }
+                auto mit = P.myCount.find(place);
+                int mine = mit != P.myCount.end() ? mit->second : 0;
+                int hideTarget = std::max(0, totalTaken - mine);
+                if (perPlayer && mine >= 1) hideTarget = (int)list.size();
+                if (hideTarget > (int)list.size()) hideTarget = (int)list.size();
+
+                int curHid = 0;
+                for (const auto& a : list)
+                    if (P.hid.count(a.id)) ++curHid;
+
+                if (curHid < hideTarget)
+                {
+                    for (const auto& a : list)
+                    {
+                        if (curHid >= hideTarget) break;
+                        if (P.hid.count(a.id)) continue;
+                        P.hid[a.id] = a.o;
+                        gHide(a.o);
+                        apSilence(P, a.id, a.o, true);
+                        ++curHid;
+                    }
+                }
+                else if (curHid > hideTarget)
+                {
+                    for (size_t i = list.size(); i-- > 0 && curHid > hideTarget;)
+                    {
+                        const auto& a = list[i];
+                        if (!P.hid.count(a.id)) continue;
+                        P.hid.erase(a.id);
+                        apSilence(P, a.id, a.o, false);
+                        E().setHidden(a.o, false);
+                        E().setCollision(a.o, true);
+                        --curHid;
+                    }
+                }
             }
         }
 
@@ -7196,6 +7494,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 D.takes.clear();
                 D.snapEpoch.clear();
                 D.snapSeen = -1;
+                D.lastBody.clear();
+                D.lastRaw.clear();
             }
         }
         if (!HOST() && becameSilent)
@@ -7203,6 +7503,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             // A stale host registry must not keep hiding or respawning local items.
             // A fresh #IDS re-enables reconciliation.
             st.drop.snap = false;
+            st.drop.lastRaw.clear();
             st.drop.cl.clear();
             E().setDeadMarkers({});
         }
@@ -7213,6 +7514,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         if (!g_env) return;
         State& st = S();
         onPeer();
+        guarded("invUiTick", st.b6err, " erro ", [] { invUiTick(); });
         if (E().cuOn()) guarded("catchupIn", st.b6err, " erro: ", [] { catchupInI(); });
         guarded("itIn", st.b6err, " erro: ", [] { itIn(); });
         guarded("ssTick", st.b6err, " erro: ", [] { ssTick(); });
@@ -7362,7 +7664,29 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
     std::string stashNote(const std::string& ops) { return stashNoteI(ops); }
     bool runBusy() { return g_env && !S().it.run.empty(); }
     std::optional<std::string> lockMine() { return g_env ? S().lock.mine : std::nullopt; }
-    bool stashOpen() { return g_env && S().ss.open.has_value(); }
+    bool invOpen() { return g_env && S().invUi.open; }
+    bool stashOpen() { return g_env && (S().ss.open.has_value() || S().invUi.stashWidget != 0); }
+    bool openStash(uintptr_t* outCtr, uint64_t* outWidget)
+    {
+        if (outCtr) *outCtr = 0;
+        if (outWidget) *outWidget = 0;
+        if (!g_env) return false;
+        InvUi& U = S().invUi;
+        if (!U.open || !VAL(U.stashWidget)) return false;
+        bool vis = false;
+        if (!E().visible(U.stashWidget, vis) || !vis)
+        {
+            U.stashWidget = 0;
+            U.stashCtr = 0;
+            return false;
+        }
+        uintptr_t ctr = E().widgetCtr(U.stashWidget);
+        if (!ctr) return false;
+        U.stashCtr = ctr;
+        if (outCtr) *outCtr = ctr;
+        if (outWidget) *outWidget = E().addr(U.stashWidget);
+        return true;
+    }
     bool lootPending() { return g_env && S().cl && S().cl->pend.has_value(); }
     bool isLootBody(Obj o) { return g_env && clOwn(o); }
     bool lootBodySeen(Obj o)

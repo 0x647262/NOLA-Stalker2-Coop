@@ -1,4 +1,5 @@
 #include "s2m_strip.h"
+#include "s2m_pcompass_logic.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -2056,7 +2057,8 @@ namespace s2m_strip
                 if (v >> 27 == 6) rm.item.insert(v & kMask);
             const Sec& SM = P.secs[S_Marker];
             for (size_t i = 0; i < SM.recs.size(); ++i)
-                if (rm.U.count(SM.own[i])) rm.marker.insert(SM.recs[i].idx);
+                if (rm.U.count(SM.own[i]) || pcomp::synthetic(static_cast<int32_t>(SM.own[i])) || pcomp::is_dead_synthetic(static_cast<int32_t>(SM.own[i])))
+                    rm.marker.insert(SM.recs[i].idx);
             const Sec& SQ = P.secs[S_Squad];
             std::unordered_map<uint32_t, size_t> sqIdx;
             for (size_t i = 0; i < SQ.recs.size(); ++i) sqIdx[SQ.recs[i].idx] = i;

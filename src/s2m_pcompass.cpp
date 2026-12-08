@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -56,6 +57,14 @@ namespace
         int32_t uid = 0;
     };
 
+    struct ViewPos
+    {
+        bool has = false;
+        double x = 0, y = 0, z = 0;
+        double recreateAt = -1e9;
+        bool needRecreate = false;
+    };
+
     struct St
     {
         uint64_t mgr = 0;
@@ -69,6 +78,7 @@ namespace
         int moveLog = 0;
         double holdUntil = 0;
         int saves = 0;
+        ViewPos viewPos[pcomp::kViews]{};
 
         // Synthetic DeadBody (EMarkerType=14) compass markers on Client
         std::mutex deadMu;
@@ -85,7 +95,7 @@ namespace
         double deadLogAt = -1e9;
     };
     St g;
-    const double kSaveHold = 0.5;
+    const double kSaveHold = 2.0;
 
     uint64_t mgr()
     {
@@ -160,11 +170,17 @@ namespace
         x0::logf("NOLA pcompass: fade de 30 m do compasso %s para o tipo PartyLeader (exe+0x%x, exe+0x%x)", on ? "desligado" : "restaurado", kFade[0].rva, kFade[1].rva);
     }
 
-    int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t& firstUid)
+    bool del_seh(uint64_t m, int32_t uid);
+
+    int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], int32_t& firstUid)
     {
         int n = 0;
         firstUid = 0;
-        for (int v = 0; v < pcomp::kViews; ++v) recs[v] = 0;
+        for (int v = 0; v < pcomp::kViews; ++v)
+        {
+            recs[v] = 0;
+            counts[v] = 0;
+        }
         __try
         {
             int32_t cnt = *reinterpret_cast<int32_t*>(m + 0x188);
@@ -178,10 +194,39 @@ namespace
                 if (!n) firstUid = uid;
                 ++n;
                 int v = pcomp::view_of(uid);
-                if (v >= 0 && !recs[v]) recs[v] = rec;
+                if (v >= 0)
+                {
+                    if (!recs[v]) recs[v] = rec;
+                    ++counts[v];
+                }
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+        return n;
+    }
+
+    int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t& firstUid)
+    {
+        int counts[pcomp::kViews]{};
+        int n = find_recs_raw(m, recs, counts, firstUid);
+        if (n <= 0) return n;
+        bool wipedAny = false;
+        for (int v = 0; v < pcomp::kViews; ++v)
+        {
+            if (counts[v] > 1)
+            {
+                int32_t uid = pcomp::uid_for(v);
+                int dels = std::min(counts[v], 8);
+                int okDel = 0;
+                for (int k = 0; k < dels; ++k)
+                    if (del_seh(m, uid)) ++okDel;
+                x0::logf("NOLA pcompass: wiped %d/%d duplicate synthetic PartyLeader records view=%d uid=0x%x",
+                         okDel, counts[v], v, static_cast<uint32_t>(uid));
+                wipedAny = true;
+            }
+        }
+        if (wipedAny)
+            n = find_recs_raw(m, recs, counts, firstUid);
         return n;
     }
 
@@ -487,6 +532,7 @@ namespace
             g.fails = 0;
             g.deadFailed = false;
             g.deadFails = 0;
+            for (int v = 0; v < pcomp::kViews; ++v) g.viewPos[v] = {};
             for (int s = 0; s < pcomp::kMaxDead; ++s) g.deadSlots[s] = {};
             g.deadActive = 0;
             g.deadLastActive = -1;
@@ -509,7 +555,8 @@ namespace
             g.mgr = 0;
             return;
         }
-        bool held = x0::now() < g.holdUntil;
+        double now = x0::now();
+        bool held = now < g.holdUntil;
         bool gateOk = m01::body_gate();
         if (!g.failed)
         {
@@ -526,7 +573,7 @@ namespace
                     present[v] = recs[v] != 0;
                     if (held || v >= x0::kMaxClients || !m01::view_live(v)) continue;
                     const x0::Snap& s = x0::remote(v);
-                    if (!s.has_pos) continue;
+                    if (!s.ok || !s.has_pos || x0::peer(v).state != x0::Peer::up || !x0::in_world(s.x, s.y, s.z)) continue;
                     want[v] = true;
                     pos[v][0] = s.x;
                     pos[v][1] = s.y;
@@ -537,9 +584,11 @@ namespace
                 for (const pcomp::Op& op : ops)
                 {
                     int32_t uid = pcomp::uid_for(op.view);
+                    ViewPos& vp = g.viewPos[op.view];
                     if (!op.add)
                     {
                         if (!del_seh(m, uid)) { fail("del", op.view); ok = false; break; }
+                        vp = {};
                         x0::logf("NOLA pcompass: removido marcador PartyLeader do compasso view=%d uid=0x%x (parceiro ausente ou pcompass=0)", op.view, static_cast<uint32_t>(uid));
                         n = find_recs(m, recs, firstUid);
                         if (n < 0) { fail("leitura apos del", op.view); ok = false; break; }
@@ -556,15 +605,55 @@ namespace
                         rec = recs[op.view];
                         if (!state_seh(rec, st0, st1)) { fail("estado", op.view); ok = false; break; }
                     }
+                    bool bigJump = false;
+                    if (!op.fresh && vp.has)
+                    {
+                        double dx = pos[op.view][0] - vp.x;
+                        double dy = pos[op.view][1] - vp.y;
+                        double dz = pos[op.view][2] - vp.z;
+                        bigJump = (dx * dx + dy * dy + dz * dz) > (2500.0 * 2500.0);
+                    }
                     bool rebucket = false;
                     if (!place_seh(rec, pos[op.view], rebucket)) { fail("pos", op.view); ok = false; break; }
                     if (op.fresh)
-                        x0::logf("NOLA pcompass: criado marcador PartyLeader no compasso view=%d uid=0x%x estado=%d->%d pos=%.0f %.0f %.0f celula=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
-                    else if (rebucket && g.moveLog < 20)
                     {
-                        ++g.moveLog;
-                        x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                        vp.recreateAt = now;
+                        vp.needRecreate = false;
+                        x0::logf("NOLA pcompass: criado marcador PartyLeader no compasso view=%d uid=0x%x estado=%d->%d pos=%.0f %.0f %.0f celula=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
                     }
+                    else
+                    {
+                        if (bigJump || rebucket) vp.needRecreate = true;
+                        if (vp.needRecreate && (now - vp.recreateAt >= 1.0))
+                        {
+                            vp.recreateAt = now;
+                            vp.needRecreate = false;
+                            if (!del_seh(m, uid)) { fail("recreate-del", op.view); ok = false; break; }
+                            if (!add_seh(m, uid)) { fail("recreate-add", op.view); ok = false; break; }
+                            n = find_recs(m, recs, firstUid);
+                            if (n < 0 || !recs[op.view]) { fail("recreate-lookup", op.view); ok = false; break; }
+                            rec = recs[op.view];
+                            if (!state_seh(rec, st0, st1)) { fail("recreate-state", op.view); ok = false; break; }
+                            bool rb2 = false;
+                            if (!place_seh(rec, pos[op.view], rb2)) { fail("recreate-place", op.view); ok = false; break; }
+                            if (g.moveLog < 20)
+                            {
+                                ++g.moveLog;
+                                x0::logf("NOLA pcompass: marcador view=%d recriado (%s) -> celula %u pos=%.0f %.0f",
+                                         op.view, bigJump ? "jump>25m" : "rebucket",
+                                         pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                            }
+                        }
+                        else if (rebucket && g.moveLog < 20)
+                        {
+                            ++g.moveLog;
+                            x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                        }
+                    }
+                    vp.has = true;
+                    vp.x = pos[op.view][0];
+                    vp.y = pos[op.view][1];
+                    vp.z = pos[op.view][2];
                 }
                 if (ok)
                 {
@@ -608,6 +697,7 @@ namespace s2m_pcompass
 
 extern "C" void s2m_pcompass_before_save()
 {
+    if (!x0::on_game_thread()) return;
     g.holdUntil = x0::now() + kSaveHold;
     uint64_t m = mgr();
     if (!m) return;
@@ -618,7 +708,11 @@ extern "C" void s2m_pcompass_before_save()
         int32_t firstUid = 0;
         if (find_recs(m, recs, firstUid) >= 0)
             for (int v = 0; v < pcomp::kViews; ++v)
-                if (recs[v] && del_seh(m, pcomp::uid_for(v))) ++n;
+                if (recs[v] && del_seh(m, pcomp::uid_for(v)))
+                {
+                    ++n;
+                    g.viewPos[v] = {};
+                }
     }
     int dn = 0;
     if (!g.deadFailed)

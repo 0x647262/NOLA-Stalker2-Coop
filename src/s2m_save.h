@@ -129,7 +129,13 @@ namespace s2m_save
         virtual bool readAbs(const std::string& path, std::string& out, bool bin) = 0;
         virtual bool writeAbs(const std::string& path, const std::string& bytes) = 0;
         virtual bool statTail(const std::string& path, long long& size, std::string& tail16) = 0;
+        virtual void statTailInvalidate(const std::string& /*path*/) {}
         virtual bool saveInfo(std::string& dir, std::string& stamp, std::string& plat, std::string& newest) = 0;
+        virtual bool saveInfoNoNewest(std::string& dir, std::string& stamp, std::string& plat)
+        {
+            std::string nw;
+            return saveInfo(dir, stamp, plat, nw);
+        }
         virtual std::string saveList() = 0;
         virtual std::string saveFolder() { return "SaveGames"; }
         virtual std::string dateText() = 0;
@@ -148,6 +154,19 @@ namespace s2m_save
         virtual bool sxUndo(const std::string& guid) = 0;
         virtual bool wpFreeze(int, int, std::string&, std::string& err) { err = "unsupported"; return false; }
         virtual bool wpFreezeGuid(int hs, int kh, const std::string&, std::string& guid, std::string& err) { return wpFreeze(hs, kh, guid, err); }
+        virtual bool wpFreezeStart(int hs, int kh, const std::string& wantGuid, uint64_t& seq, std::string& guid, std::string& err)
+        {
+            seq = 0;
+            return wpFreezeGuid(hs, kh, wantGuid, guid, err);
+        }
+        virtual bool wpFreezePoll(uint64_t, bool& done, bool& ok, std::string& guid, std::string& err)
+        {
+            done = false;
+            ok = false;
+            guid.clear();
+            err.clear();
+            return false;
+        }
         virtual bool wpTake(const std::string&, int&, int&, std::string&, long long&, std::string& err) { err = "unsupported"; return false; }
         virtual bool wpLast(std::string&, std::string&, int&, int&) { return false; }
         virtual bool lsholdBusy() { return false; }
@@ -194,6 +213,7 @@ namespace s2m_save
         virtual int questsHeld() = 0;
         virtual bool cineFrozen() = 0;
         virtual bool cineJoinBusy() = 0;
+        virtual bool uiBusy() { return false; }
         virtual bool downed() = 0;
         virtual bool emNoSave() = 0;
         virtual void emSaveBegin(const char* /*why*/) {}

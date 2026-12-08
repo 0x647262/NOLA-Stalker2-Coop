@@ -1323,6 +1323,7 @@ namespace s2m_lock
         bool Engine::dlg_open() { return p_->dlg.has_value(); }
         bool Engine::in_scene() { return p_->dlg && p_->dlg->mode == "scene"; }
         bool Engine::in_vendor() { return p_->dlg && p_->dlg->mode == "vend"; }
+        bool Engine::vend_trade_open() { return p_->vt.on; }
         bool Engine::peer()
         {
             LockView v;
@@ -1359,6 +1360,7 @@ namespace s2m_lock
     bool host_dlg_open() { return live() && g_eng->dlg_open(); }
     bool in_scene() { return live() && g_eng->in_scene(); }
     bool in_vendor() { return live() && g_eng->in_vendor(); }
+    bool vend_trade_open() { return live() && g_eng->vend_trade_open(); }
     bool peer_leads() { return live() && g_eng->peer(); }
     int lead_owner_pid() { return live() ? g_eng->owner_pid() : -1; }
 

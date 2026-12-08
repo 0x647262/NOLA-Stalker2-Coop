@@ -2,6 +2,7 @@
 #include "s2m_vault.h"
 #include "s2x.h"
 #include "s2m_items.h"
+#include "s2m_lock.h"
 #include "s2m_quest.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <unordered_map>
 
 extern "C" bool s2m_solo_join_pass(int on, int* asked, int* allowed, unsigned* mask);
 extern "C" bool s2m_ls_before_load();
@@ -38,6 +40,8 @@ bool s2m_save_no_snap(const std::wstring*, uint64_t, const std::string*, const s
 bool s2m_save_no_flag() { return false; }
 bool s2m_save_no_wpfreeze(const std::wstring*, int, int, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wpfreeze_guid(const std::wstring*, int, int, const std::string*, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
+bool s2m_save_no_wpfreeze_start(const std::wstring*, int, int, const std::string*, uint64_t* seq, std::string*, std::string* err) { if (seq) *seq = 0; if (err) *err = "s2n_join without api"; return false; }
+bool s2m_save_no_wpfreeze_poll(uint64_t, bool* done, bool* ok, std::string*, std::string*) { if (done) *done = false; if (ok) *ok = false; return false; }
 void s2m_save_no_void() {}
 void s2m_save_no_void_cstr(const char*) {}
 bool s2m_save_no_wptake(const std::wstring*, const std::string*, int* kh, int* hs, std::string*, long long*, std::string* err) { *kh = -1; *hs = -1; *err = "s2n_join without api"; return false; }
@@ -68,6 +72,8 @@ bool s2n_join_api_undo(const std::wstring* br, const std::string* guid);
 bool s2n_join_api_snap(const std::wstring* br, uint64_t addr, const std::string* sids, const std::string* wc, std::string* id, int* n, double* money, std::string* hand, bool* reused, std::string* err);
 bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err);
 bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int kh, const std::string* wantGuid, std::string* guid, std::string* err);
+bool s2n_join_api_wpfreeze_start(const std::wstring* br, int hs, int kh, const std::string* wantGuid, uint64_t* seq, std::string* guid, std::string* err);
+bool s2n_join_api_wpfreeze_poll(uint64_t seq, bool* done, bool* ok, std::string* guid, std::string* err);
 bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh, int* hs, std::string* cid, long long* size, std::string* err);
 bool s2n_join_api_wplast(const std::wstring* br, std::string* file, std::string* cid, int* kh, int* hs);
 bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err);
@@ -82,6 +88,8 @@ void s2m_lshold_rearm();
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_guid=s2m_save_no_wpfreeze_guid")
+#pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_start=s2m_save_no_wpfreeze_start")
+#pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_poll=s2m_save_no_wpfreeze_poll")
 #pragma comment(linker, "/alternatename:s2n_save_api_info=s2m_save_no_info")
 #pragma comment(linker, "/alternatename:s2n_save_api_list=s2m_save_no_list")
 #pragma comment(linker, "/alternatename:s2n_save_api_folder=s2m_save_no_folder")
@@ -195,6 +203,15 @@ class XEnv : public Env {
 public:
     int invGuardN = 0;
     bool amWarn = false;
+    struct StatTailCacheEnt
+    {
+        uint64_t mtime = 0;
+        long long size = -1;
+        std::string tail16;
+    };
+    std::unordered_map<std::string, StatTailCacheEnt> statCache_;
+    uint64_t statHits_ = 0;
+    uint64_t statMisses_ = 0;
 
     x0::Ref pawnRef(Id a)
     {
@@ -234,6 +251,7 @@ public:
     }
     bool writeAbs(const std::string& path, const std::string& bytes) override
     {
+        statCache_.erase(path);
         std::wstring w = wide(path);
         if (!x0::write_bin(w, bytes, true))
         {
@@ -243,6 +261,7 @@ public:
             });
             return false;
         }
+        statCache_.erase(path);
         WIN32_FILE_ATTRIBUTE_DATA a;
         if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &a))
         {
@@ -262,12 +281,52 @@ public:
         }
         return true;
     }
+    void statTailInvalidate(const std::string& path) override
+    {
+        if (path.empty()) statCache_.clear();
+        else statCache_.erase(path);
+    }
     bool statTail(const std::string& path, long long& size, std::string& tail16) override
     {
-        HANDLE h = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        LARGE_INTEGER sz;
-        bool ok = GetFileSizeEx(h, &sz) != 0;
+        const std::wstring w = wide(path);
+        WIN32_FIND_DATAW fd{};
+        HANDLE fh = FindFirstFileW(w.c_str(), &fd);
+        if (fh == INVALID_HANDLE_VALUE)
+        {
+            statCache_.erase(path);
+            return false;
+        }
+        FindClose(fh);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            statCache_.erase(path);
+            return false;
+        }
+        const uint64_t mt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        const long long fsz = (long long)(((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+        auto it = statCache_.find(path);
+        if (it != statCache_.end() && it->second.mtime == mt && it->second.size == fsz)
+        {
+            size = it->second.size;
+            tail16 = it->second.tail16;
+            ++statHits_;
+            if (nola::diag::enabled())
+                nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
+                    return "NOLA P1 statTail cache: hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
+                           " entries=" + std::to_string(statCache_.size());
+                });
+            return true;
+        }
+        ++statMisses_;
+        HANDLE h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+        {
+            statCache_.erase(path);
+            return false;
+        }
+        LARGE_INTEGER sz{};
+        FILETIME ft{};
+        bool ok = GetFileSizeEx(h, &sz) != 0 && GetFileTime(h, nullptr, nullptr, &ft) != 0;
         tail16.clear();
         if (ok)
         {
@@ -283,12 +342,31 @@ public:
             }
         }
         CloseHandle(h);
+        if (ok)
+        {
+            if (statCache_.size() > 512) statCache_.clear();
+            const uint64_t hmt = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+            statCache_[path] = StatTailCacheEnt{hmt, size, tail16};
+        }
+        else
+        {
+            statCache_.erase(path);
+        }
+        if (nola::diag::enabled())
+            nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
+                return "NOLA P1 statTail cache: hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
+                       " entries=" + std::to_string(statCache_.size());
+            });
         return ok;
     }
     bool saveInfo(std::string& dir, std::string& stamp, std::string& plat, std::string& newest) override
     {
         newest.clear();
         return s2n_save_api_info(&dir, &stamp, &plat, &newest);
+    }
+    bool saveInfoNoNewest(std::string& dir, std::string& stamp, std::string& plat) override
+    {
+        return s2n_save_api_info(&dir, &stamp, &plat, nullptr);
     }
     std::string saveList() override
     {
@@ -393,6 +471,15 @@ public:
     {
         std::wstring b = br();
         return s2n_join_api_wpfreeze_guid(&b, hs, kh, wantGuid.empty() ? nullptr : &wantGuid, &guid, &err);
+    }
+    bool wpFreezeStart(int hs, int kh, const std::string& wantGuid, uint64_t& seq, std::string& guid, std::string& err) override
+    {
+        std::wstring b = br();
+        return s2n_join_api_wpfreeze_start(&b, hs, kh, wantGuid.empty() ? nullptr : &wantGuid, &seq, &guid, &err);
+    }
+    bool wpFreezePoll(uint64_t seq, bool& done, bool& ok, std::string& guid, std::string& err) override
+    {
+        return s2n_join_api_wpfreeze_poll(seq, &done, &ok, &guid, &err);
     }
     bool wpTake(const std::string& id, int& kh, int& hs, std::string& cid, long long& size, std::string& err) override
     {
@@ -611,6 +698,10 @@ public:
     int questsHeld() override { return m01::quests_held(); }
     bool cineFrozen() override { return s2m_travel_frozen(); }
     bool cineJoinBusy() override { return s2m_travel_frozen() || s2m_travel_remote_cine(); }
+    bool uiBusy() override
+    {
+        return s2m_lock::vend_trade_open() || s2m_lock::in_vendor() || s2m_lock::host_dlg_open() || s2m_items::invOpen();
+    }
     bool downed() override
     {
         auto& f = x0::iface().local_downed;

@@ -20,6 +20,7 @@ namespace s2m_lock
     bool host_dlg_open();
     bool in_scene();
     bool in_vendor();
+    bool vend_trade_open();
     x0::Ref dialog_on_screen(double ttl_s = -1);
     bool peer_leads();
     int lead_owner_pid();
@@ -116,6 +117,7 @@ namespace s2m_lock
             bool dlg_open();
             bool in_scene();
             bool in_vendor();
+            bool vend_trade_open();
             bool peer();
             std::string owner();
             bool shot_deny(const x0::Ref& npc);

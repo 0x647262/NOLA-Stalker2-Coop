@@ -133,6 +133,7 @@ namespace s2n_save
 #endif
 }
 
+// Pass newest == nullptr to skip scanning Data\*.sav when only dir/stamp/plat are needed.
 extern "C" bool s2n_save_api_info(std::string* dir, std::string* stamp, std::string* plat, std::string* newest)
 {
     const std::wstring& d = s2n_save::saved_dir();
@@ -148,7 +149,7 @@ extern "C" bool s2n_save_api_info(std::string* dir, std::string* stamp, std::str
 
 extern "C" bool s2n_save_api_list(std::string* out)
 {
-    std::wstring d = s2n_save::saved_dir();
+    const std::wstring& d = s2n_save::saved_dir();
     std::string st;
     std::wstring pl = d.empty() ? std::wstring() : s2n_save::scan(d, st);
     *out = s2n_save::data(d, pl, true);

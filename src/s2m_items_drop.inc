@@ -164,7 +164,12 @@ std::string dropHostAdd(int owner, long long seq, const std::string& tok, const 
 void dropClear(const char* why)
 {
     Drop& D = S().drop;
-    if (D.loc.empty() && D.ents.empty() && D.pre.empty() && D.cl.empty() && D.takes.empty()) return;
+    if (D.loc.empty() && D.ents.empty() && D.pre.empty() && D.cl.empty() && D.takes.empty())
+    {
+        D.lastBody.clear();
+        D.lastRaw.clear();
+        return;
+    }
     LOG(sf("NOLA idrop: state cleared (%s): %d local, %d registry, %d claims", why, (int)D.loc.size(), (int)D.ents.size(), (int)D.cl.size()));
     D.loc.clear();
     D.ents.clear();
@@ -185,6 +190,8 @@ void dropClear(const char* why)
     D.snapEpoch.clear();
     D.snapSeq = 0;
     D.snapSeen = -1;
+    D.lastBody.clear();
+    D.lastRaw.clear();
     D.ever = false;
 }
 void dropRegister(DPre& p, double now)
@@ -530,6 +537,7 @@ void dropSnapIn()
         return;
     }
     if (!PART("IDS", s) || s.empty()) return;
+    if (D.snap && s == D.lastRaw) return;
     std::vector<DEnt> ents;
     std::vector<DTake> takes;
     std::string epoch;
@@ -604,6 +612,7 @@ void dropSnapIn()
     D.ents = ents;
     D.takes = takes;
     D.snap = true;
+    D.lastRaw = s;
     nola::diag::note("A4|ids|apply", "applied", now, [&] {
         return "NOLA A4 #IDS applied seq=" + std::to_string(seq) + " epoch=" + epoch + " ents=" + std::to_string((int)ents.size()) + " takes=" + std::to_string((int)takes.size()) +
                " action=rebuild drop state" + ST();
@@ -771,6 +780,7 @@ bool dClaimHas(const std::string& id)
 void dropGone(Obj pw, double now)
 {
     Drop& D = S().drop;
+    if (D.loc.empty()) return;
     V3 pp;
     bool hp = E().loc(pw, pp);
     double nearR = F("idropnear", 600);
@@ -900,6 +910,7 @@ bool dropAdopt(DLoc& L)
 void dropSync(Obj pw, double now)
 {
     Drop& D = S().drop;
+    if (D.loc.empty() && D.ents.empty() && D.fail.empty()) return;
     int me = E().myPid();
     bool valid = HOST() || D.snap;
     if (valid)
@@ -1230,6 +1241,8 @@ void dropTick()
         D.snapEpoch.clear();
         D.snapSeq = 0;
         D.snapSeen = -1;
+        D.lastBody.clear();
+        D.lastRaw.clear();
         if (!D.wk.empty() && HOST() && dRbOn() && (!D.kept.empty() || !D.ents.empty()))
         {
             D.rbAt = now + F("idroprbsec", 3);
@@ -1257,56 +1270,59 @@ void dropTick()
     if (F("idroppeak", 1) == 1)
         for (auto& C : D.cl) if (!C.done) pk.insert(C.sid);
     Counts tb;
-    const bool readable = E().invReadable(pw);
-    if (nola::diag::enabled())
-        nola::diag::note("P1|drop|tb", readable ? "readable" : "unreadable", NOW(), [&] {
-            return std::string("NOLA P1 drop tb: inventory ") + (readable ? "readable" : "unreadable") + " want=" + std::to_string(want.size()) + " pk=" + std::to_string(pk.size());
-        });
-    if (readable && (!want.empty() || !pk.empty()))
+    if (!want.empty() || !pk.empty())
     {
-        Counts natCur;
-        const bool hasNat = E().natItems(pw, 0, true, natCur);
-        std::map<std::string, long long> wn;
-        const bool wornOk = wornCounts(pw, wn);
-        auto getCount = [&](const std::string& s, long long& out) -> bool {
-            if (hasNat)
-            {
-                auto it = natCur.find(s);
-                out = it == natCur.end() ? 0 : it->second;
-            }
-            else if (!dCountR(pw, s, out, readable))
-                return false;
-            if (wornOk) out += dWornN(wn, s);
-            return true;
-        };
-        for (auto& s : want)
+        const bool readable = E().invReadable(pw);
+        if (nola::diag::enabled())
+            nola::diag::note("P1|drop|tb", readable ? "readable" : "unreadable", NOW(), [&] {
+                return std::string("NOLA P1 drop tb: inventory ") + (readable ? "readable" : "unreadable") + " want=" + std::to_string(want.size()) + " pk=" + std::to_string(pk.size());
+            });
+        if (readable)
         {
-            long long c = 0;
-            if (getCount(s, c)) tb[s] = c;
-        }
-        for (auto& s : pk)
-        {
-            auto it = tb.find(s);
-            long long c = 0;
-            if (it != tb.end())
+            Counts natCur;
+            const bool hasNat = E().natItems(pw, 0, true, natCur);
+            std::map<std::string, long long> wn;
+            const bool wornOk = wornCounts(pw, wn);
+            auto getCount = [&](const std::string& s, long long& out) -> bool {
+                if (hasNat)
+                {
+                    auto it = natCur.find(s);
+                    out = it == natCur.end() ? 0 : it->second;
+                }
+                else if (!dCountR(pw, s, out, readable))
+                    return false;
+                if (wornOk) out += dWornN(wn, s);
+                return true;
+            };
+            for (auto& s : want)
             {
-                c = it->second;
-                if (nola::diag::enabled())
-                    nola::diag::note("P1|drop|tb", "reuse", NOW(), [&] {
-                        return "NOLA P1 drop tb: reused want count for pk sid=" + s + " n=" + std::to_string(c);
-                    });
+                long long c = 0;
+                if (getCount(s, c)) tb[s] = c;
             }
-            else if (!getCount(s, c))
-                continue;
-            else
+            for (auto& s : pk)
             {
-                tb[s] = c;
-                if (nola::diag::enabled())
-                    nola::diag::note("P1|drop|tb", "fallback", NOW(), [&] {
-                        return "NOLA P1 drop tb: pk-only sid=" + s + " n=" + std::to_string(c);
-                    });
+                auto it = tb.find(s);
+                long long c = 0;
+                if (it != tb.end())
+                {
+                    c = it->second;
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|drop|tb", "reuse", NOW(), [&] {
+                            return "NOLA P1 drop tb: reused want count for pk sid=" + s + " n=" + std::to_string(c);
+                        });
+                }
+                else if (!getCount(s, c))
+                    continue;
+                else
+                {
+                    tb[s] = c;
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|drop|tb", "fallback", NOW(), [&] {
+                            return "NOLA P1 drop tb: pk-only sid=" + s + " n=" + std::to_string(c);
+                        });
+                }
+                for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
             }
-            for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
         }
     }
     D.tb = tb;
@@ -1367,12 +1383,17 @@ std::string dropOutS()
     if (!g_env || !HOST() || !FON("idrop")) return "";
     Drop& D = S().drop;
     double now = NOW();
-    if (D.snapEpoch.empty()) D.snapEpoch = std::to_string((long long)(now * 1000.0)) + "-" + std::to_string((long long)E().addr(E().pawn()));
-    const long long vs = ++D.snapSeq;
-    std::string ver = "V;" + D.snapEpoch + ";" + std::to_string(vs);
     std::vector<std::string> r;
     for (auto& e : D.ents) r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, e.x, e.y, e.z, e.mesh.c_str()) + (e.st.empty() ? std::string() : ";" + e.st));
     for (auto& t : D.takes) if (now - t.t < 60) r.push_back(sf("T;%s;%d", t.id.c_str(), t.pid));
-    if (r.empty()) return D.ever ? "#IDS:" + ver : std::string();
-    return "#IDS:" + ver + "|" + join(r, "|");
+    if (r.empty() && !D.ever) return std::string();
+    if (D.snapEpoch.empty()) D.snapEpoch = std::to_string((long long)(now * 1000.0)) + "-" + std::to_string((long long)E().addr(E().pawn()));
+    std::string body = join(r, "|");
+    if (D.snapSeq == 0 || body != D.lastBody)
+    {
+        ++D.snapSeq;
+        D.lastBody = body;
+    }
+    std::string ver = "V;" + D.snapEpoch + ";" + std::to_string(D.snapSeq);
+    return body.empty() ? "#IDS:" + ver : "#IDS:" + ver + "|" + body;
 }

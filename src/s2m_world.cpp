@@ -94,6 +94,8 @@ void door_reset(DoorT& D, ViewMerge& vm_o)
     D.lpend.clear();
     D.lans.clear();
     D.list_at = 0;
+    D.rot_at = 0;
+    D.rot = 0;
     vm_o.m.clear();
 }
 
@@ -748,6 +750,19 @@ void World::door_tick()
         }
         double lim = (has_pn ? (pn.n < 10 ? 2 : 10) : 0);
         if (has_pn && pn.st == st && now - pn.at < lim) continue;
+        if (env_.flag("doorrot", 0) == 1 && !host)
+        {
+            bool fresh_local = false;
+            for (const auto& oe : D.out)
+            {
+                if ((oe.key == k || key_close(oe.key, k)) && now - oe.at < 2.0 && (oe.open ? "1" : "0") != st)
+                {
+                    fresh_local = true;
+                    break;
+                }
+            }
+            if (fresh_local) continue;
+        }
         if (!dfix) D.applied[k] = st;
         Ref hit = key_find(doorsOnce.get(env_, "DoorView"), k);
         if (hit)
@@ -765,8 +780,55 @@ void World::door_tick()
             bool has_y0 = door_leaf_yaw(hit, y0);
             bool ok = env_.call(hit, st == "1" ? "ForceOpenDoor" : "ForceCloseDoor", {});
             auto s0 = D.seen.find(lk);
-            if (s0 != D.seen.end()) { s0->second.open = (st == "1"); s0->second.chg = true; }
-            else if (has_y0) { DoorSeen ns; ns.y0 = y0; ns.open = (st == "1"); ns.chg = true; D.seen[lk] = ns; }
+            if (s0 != D.seen.end())
+            {
+                if (!s0->second.has_y0 && st == "1" && has_y0)
+                {
+                    s0->second.y0 = y0;
+                    s0->second.has_y0 = true;
+                }
+                s0->second.open = (st == "1");
+                s0->second.chg = true;
+                s0->second.quiet_until = now + 2.0;
+            }
+            else if (st == "0")
+            {
+                DoorSeen ns;
+                ns.y0 = y0;
+                ns.open = false;
+                ns.chg = true;
+                ns.quiet_until = now + 2.0;
+                ns.has_y0 = false;
+                D.seen[lk] = ns;
+                nola::diag::note("door|y0defer|" + lk, "defer", now, [&] {
+                    return fmt("NOLA door: %s ForceCloseDoor unseen -> defer y0 until +2.0s", lk.c_str());
+                });
+                if (env_.flag("doorrot", 0) != 0)
+                {
+                    if (now - D.defer_log_at >= 2.0)
+                    {
+                        int sup = D.defer_log_sup;
+                        D.defer_log_at = now;
+                        D.defer_log_sup = 0;
+                        std::string supStr = sup > 0 ? fmt(" (+%d suppressed)", sup) : std::string();
+                        env_.log(fmt("NOLA door: %s ForceCloseDoor unseen -> defer y0 (+2.0s%s)", lk.c_str(), supStr.c_str()));
+                    }
+                    else
+                    {
+                        ++D.defer_log_sup;
+                    }
+                }
+            }
+            else if (has_y0)
+            {
+                DoorSeen ns;
+                ns.y0 = y0;
+                ns.open = true;
+                ns.chg = true;
+                ns.quiet_until = now + 2.0;
+                ns.has_y0 = true;
+                D.seen[lk] = ns;
+            }
             env_.log(fmt("NOLA door: %s -> %s ok=%s %s", k.c_str(), st == "1" ? "ForceOpenDoor" : "ForceCloseDoor", tf(ok), ok ? "" : "erro"));
         }
         else if (dfix)
@@ -811,10 +873,36 @@ void World::door_tick()
             DoorSeen ns;
             ns.y0 = y;
             ns.open = false;
+            ns.has_y0 = true;
             D.seen[k] = ns;
             continue;
         }
         DoorSeen& s = sit->second;
+        if (now < s.quiet_until) continue;
+        if (!s.has_y0)
+        {
+            s.y0 = y;
+            s.has_y0 = true;
+            nola::diag::note("door|y0defer|" + k, "captured", now, [&] {
+                return fmt("NOLA door: %s deferred y0 captured=%.0f", k.c_str(), y);
+            });
+            if (env_.flag("doorrot", 0) != 0)
+            {
+                if (now - D.defer_log_at >= 2.0)
+                {
+                    int sup = D.defer_log_sup;
+                    D.defer_log_at = now;
+                    D.defer_log_sup = 0;
+                    std::string supStr = sup > 0 ? fmt(" (+%d suppressed)", sup) : std::string();
+                    env_.log(fmt("NOLA door: %s deferred y0 captured=%.0f%s", k.c_str(), y, supStr.c_str()));
+                }
+                else
+                {
+                    ++D.defer_log_sup;
+                }
+            }
+            continue;
+        }
         bool open = std::fabs(ang_diff(y, s.y0)) > 20;
         if (open != s.open)
         {
@@ -855,6 +943,68 @@ std::string World::out_o()
         }
     }
     door_.lout = std::move(lkeep);
+    if (env_.flag("doorrot", 0) == 1 && env_.is_host())
+    {
+        std::vector<std::string> pool;
+        pool.reserve(door_.seen.size() + door_.lseen.size());
+        for (const auto& [k, e] : door_.seen)
+        {
+            if (!e.open && !e.chg) continue;
+            bool in_out = false;
+            for (const auto& oe : door_.out) if (oe.key == k) { in_out = true; break; }
+            if (!in_out) pool.push_back(k + ";" + (e.open ? "1" : "0"));
+        }
+        if (lock_on())
+        {
+            for (const auto& [k, e] : door_.lseen)
+            {
+                if (!e.chg) continue;
+                bool in_out = false;
+                for (const auto& oe : door_.lout) if (oe.key == k) { in_out = true; break; }
+                if (!in_out) pool.push_back(k + ";" + (e.locked ? "l" : "u"));
+            }
+        }
+        const int n_pool = (int)pool.size();
+        if (n_pool > 0)
+        {
+            constexpr int kDoorRotBatch = 4;
+            const int n = std::min(n_pool, kDoorRotBatch);
+            bool advanced = false;
+            if (now - door_.rot_at >= 2.0)
+            {
+                door_.rot_at = now;
+                door_.rot = (door_.rot + n) % n_pool;
+                advanced = true;
+            }
+            else if (door_.rot >= n_pool)
+            {
+                door_.rot = 0;
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                if (!t.empty()) t += '|';
+                t += pool[(size_t)((door_.rot + i) % n_pool)];
+            }
+            if (advanced)
+            {
+                nola::diag::note("door|rot", "emit", now, [&] {
+                    return fmt("NOLA door: doorrot emit %d/%d idx=%d", n, n_pool, door_.rot);
+                });
+                if (now - door_.rot_log_at >= 30.0)
+                {
+                    int sup = door_.rot_log_sup;
+                    door_.rot_log_at = now;
+                    door_.rot_log_sup = 0;
+                    std::string supStr = sup > 0 ? fmt(" (+%d suppressed)", sup) : std::string();
+                    env_.log(fmt("NOLA door: doorrot %d/%d portas (idx=%d%s)", n, n_pool, door_.rot, supStr.c_str()));
+                }
+                else
+                {
+                    ++door_.rot_log_sup;
+                }
+            }
+        }
+    }
     if (t.empty()) return std::string();
     return "#O:" + t;
 }
@@ -873,6 +1023,8 @@ void World::dobj_reset()
     B.pend.clear();
     B.mine.clear();
     B.last_z.clear();
+    B.crate_log_at = -1e9;
+    B.crate_log_sup = 0;
     aux_of(this).dobj_cache.clear();
 }
 
@@ -942,7 +1094,8 @@ std::string World::dobj_hide(Ref o)
 bool World::dobj_hidden(Ref o)
 {
     bool h = false;
-    return env_.prop_bool(o, "bHidden", h) && h;
+    if (env_.prop_bool(o, "bHidden", h)) return h;
+    return env_.call_bool(o, "IsHidden", h) && h;
 }
 
 std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double now)
@@ -966,8 +1119,9 @@ std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double
             if (ev && env_.play_sound(o, ev)) r.push_back("som");
         }
     }
+    const bool loot_crate = (c.e && c.e->phases > 1);
     const std::string& k = c.k;
-    if (!ph && (k == "destroy" || k == "fx" || k == "?")) r.push_back(dobj_hide(o));
+    if (loot_crate || (!ph && (k == "destroy" || k == "fx" || k == "?"))) r.push_back(dobj_hide(o));
     else if (!e.mesh_asset.empty())
     {
         bool ok = false;
@@ -997,10 +1151,32 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
     DCls c = dg_info(o, name);
     double quiet = env_.flag("dobjquiet", 6);
     B.quiet[name] = now + quiet;
-    if (!ph)
+    const bool loot_crate = (c.e && c.e->phases > 1);
+    if (!ph || loot_crate)
     {
+        if (loot_crate) B.broken.insert(k);
         auto h = B.home.find(name);
         if (h != B.home.end()) B.broken.insert(h->second);
+    }
+    if (loot_crate)
+    {
+        std::string rep = dg_replay(o, c, std::nullopt, now);
+        nola::diag::note("dobj|crate|" + k, "no_loot", now, [&] {
+            return fmt("NOLA dobjgen: loot_crate %s -> %s no_loot=1", k.c_str(), rep.c_str());
+        });
+        if (now - B.crate_log_at >= 1.0)
+        {
+            int sup = B.crate_log_sup;
+            B.crate_log_at = now;
+            B.crate_log_sup = 0;
+            std::string supStr = sup > 0 ? fmt(" (+%d suppressed)", sup) : std::string();
+            env_.log(fmt("NOLA dobjgen: loot_crate %s -> %s no_loot=1%s", k.c_str(), rep.c_str(), supStr.c_str()));
+        }
+        else
+        {
+            ++B.crate_log_sup;
+        }
+        return c.k + " " + rep + " no_loot=1";
     }
     int m = (int)env_.flag("dobjfx", 0);
     if (c.k == "explode" && env_.flag("dobjexp", 0) != 1) m = 2;
@@ -1086,7 +1262,7 @@ bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, 
         auto it = aux.scan_by_name->find(name);
         if (it == aux.scan_by_name->end()) return false;
         Ref o = it->second;
-        if (!env_.valid(o)) return false;
+        if (!env_.valid(o) || dobj_hidden(o)) return false;
         if (!has_pos) return true;
         Vec3 q;
         if (!env_.location(o, q)) return false;
@@ -1104,7 +1280,7 @@ bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, 
     for (Ref o : *all)
     {
         ++g_dgAliveEntries;
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o) || dobj_hidden(o)) continue;
         if (dg_name(o) != name) continue;
         if (!has_pos) return true;
         Vec3 q;
@@ -1308,7 +1484,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         if (!cur.count(name) && !B.miss.count(name))
         {
             Vec3 still;
-            if (fast && env_.valid(v.ref) && env_.location(v.ref, still) && (still.x - v.x) * (still.x - v.x) + (still.y - v.y) * (still.y - v.y) <= 500.0 * 500.0) continue;
+            if (fast && env_.valid(v.ref) && !dobj_hidden(v.ref) && env_.location(v.ref, still) && (still.x - v.x) * (still.x - v.x) + (still.y - v.y) * (still.y - v.y) <= 500.0 * 500.0) continue;
             double dx = v.x - lpos.x, dy = v.y - lpos.y;
             if (dx * dx + dy * dy <= r2)
             {
@@ -1398,7 +1574,7 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     for (Ref o : all)
     {
         ++n_all;
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o) || dobj_hidden(o)) continue;
         const uint64_t rk = ref_key(o);
         auto cit = cache.find(rk);
         std::string name;
@@ -1486,7 +1662,7 @@ void World::dobj_poll(double now, const Vec3& lpos, double r2)
     std::map<std::string, DSeen> cur;
     for (auto& [name, v] : B.seen)
     {
-        if (!env_.valid(v.ref)) continue;
+        if (!env_.valid(v.ref) || dobj_hidden(v.ref)) continue;
         Vec3 q;
         if (!env_.location(v.ref, q)) continue;
         double dx = q.x - lpos.x, dy = q.y - lpos.y;
@@ -2235,14 +2411,29 @@ void World::anom_tick()
     Vec3 pp;
     int64_t pid = 0;
     if (!env_.local_pawn(pp, pid)) return;
+    {
+        bool changed = false;
+        if (!A.lastPid || *A.lastPid != pid)
+        {
+            if (A.lastPid) changed = true;
+            A.lastPid = pid;
+        }
+        std::string lvl;
+        if (env_.level_name(lvl))
+        {
+            if (A.lastLevel && *A.lastLevel != lvl) changed = true;
+            A.lastLevel = lvl;
+        }
+        if (changed) env_.clicker_cache_invalidate();
+    }
     double now = env_.now();
     if (tab_.have_anomaly)
     {
     const bool movedFar = !A.hasScanPos ||
-        ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) + (pp.y - A.scanPos.y) * (pp.y - A.scanPos.y) + (pp.z - A.scanPos.z) * (pp.z - A.scanPos.z)) > 500.0 * 500.0;
+        ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) + (pp.y - A.scanPos.y) * (pp.y - A.scanPos.y) + (pp.z - A.scanPos.z) * (pp.z - A.scanPos.z)) > 1000.0 * 1000.0;
     if (now >= A.list_at || movedFar)
     {
-        A.list_at = now + 2;
+        A.list_at = now + 4;
         A.hasScanPos = true;
         A.scanPos = pp;
         double R = env_.flag("anomr", 6000);
@@ -2539,6 +2730,54 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             const bool isClicker = c.find("Clicker") != std::string::npos;
             if (isClicker)
             {
+                const Vec3 loc{x, y, z};
+                Vec3 pp;
+                int64_t pid = 0;
+                const bool havePawn = env_.local_pawn(pp, pid);
+                const double pd2 = havePawn
+                    ? ((x - pp.x) * (x - pp.x) + (y - pp.y) * (y - pp.y) + (z - pp.z) * (z - pp.z))
+                    : 0.0;
+                if (havePawn && pd2 > 4500.0 * 4500.0)
+                {
+                    ++A.rxMiss;
+                    ++A.stats.rx_miss;
+                    if (now - A.clickerRxLogAt >= 1.0)
+                    {
+                        A.clickerRxLogAt = now;
+                        env_.log(fmt("NOLA ANOM: clicker rx %s fora de alcance (%.0fcm > 4500cm)",
+                                     ent.c_str(), std::sqrt(pd2)));
+                    }
+                    continue;
+                }
+                bool fxOk = false;
+                bool sfxOk = false;
+                if (env_.clicker_play_cached(loc, fxOk, sfxOk))
+                {
+                    if (fxOk || sfxOk)
+                    {
+                        ++A.rxOk;
+                        ++A.stats.clicker_rx;
+                    }
+                    else
+                    {
+                        ++A.rxMiss;
+                        ++A.stats.rx_miss;
+                    }
+                    if (now - A.clickerRxLogAt >= 0.5)
+                    {
+                        int sup = A.clickerRxLogSup;
+                        A.clickerRxLogAt = now;
+                        A.clickerRxLogSup = 0;
+                        std::string supStr = sup > 0 ? fmt(", +%d suppressed", sup) : std::string();
+                        env_.log(fmt("NOLA ANOM: clicker rx %s -> fx=%s sfx=%s (cached, dist=%.0fcm%s)",
+                                     ent.c_str(), tf(fxOk), tf(sfxOk), std::sqrt(pd2), supStr.c_str()));
+                    }
+                    else
+                    {
+                        ++A.clickerRxLogSup;
+                    }
+                    continue;
+                }
                 Ref best;
                 double bd = 4000.0 * 4000.0;
                 const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
@@ -2581,9 +2820,9 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                     }
                     continue;
                 }
-                const Vec3 loc{x, y, z};
-                const bool fxOk = hasNs ? env_.spawn_fx_at(best, ns, loc) : false;
-                const bool sfxOk = hasEv ? env_.play_sound_at(best, ev, loc) : false;
+                env_.clicker_cache_assets(hasNs ? ns : Ref{}, hasEv ? ev : Ref{});
+                fxOk = hasNs ? env_.spawn_fx_at(best, ns, loc) : false;
+                sfxOk = hasEv ? env_.play_sound_at(best, ev, loc) : false;
                 if (fxOk || sfxOk)
                 {
                     ++A.rxOk;

@@ -4,25 +4,32 @@
 #include <Windows.h>
 #include "s2n_peframe.h"
 #include "s2m_wpkg.h"
+#include "s2m_savefile.h"
 #include "s2x_fr.h"
+#include "nola_diag.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
+#include <deque>
 #include <new>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 extern "C" bool s2n_save_api_folder(std::wstring* out);
+extern "C" void s2n_join_shutdown();
 #ifndef S2N_JOIN_TEST
-#include <atomic>
+#include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include "s2m_oodle.h"
 #include "s2m_wsplice.h"
+#include "s2x_hot.h"
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
@@ -45,6 +52,7 @@ namespace x0
 {
     bool table_res(std::string_view name, std::string& out);
     int64_t fi(std::string_view key, int64_t def);
+    void post(std::function<void()> fn);
 }
 namespace s2m_quest
 {
@@ -71,6 +79,7 @@ namespace s2n_join
         return w;
     }
     static std::string g_last;
+    static std::atomic<bool> g_workerStopping{false};
     static auto note(const std::string& s) -> void
     {
         g_last = s;
@@ -79,6 +88,15 @@ namespace s2n_join
         Output::send<LogLevel::Default>(STR("[NolaNative] S2SX: {}\n"), widen(s));
 #else
         std::printf("S2SX: %s\n", s.c_str());
+#endif
+    }
+    static auto note_async(std::string s) -> void
+    {
+#ifndef S2N_JOIN_TEST
+        if (g_workerStopping.load(std::memory_order_acquire)) return;
+        x0::post([msg = std::move(s)] { note(msg); });
+#else
+        note(s);
 #endif
     }
     static auto read_file(const std::wstring& p, std::string& out, size_t maxBytes = 0) -> bool
@@ -105,9 +123,56 @@ namespace s2n_join
     }
     using s2m_wpkg::fnv64;
     using s2m_wpkg::hex16;
+    static std::atomic<uint64_t> g_tmpSeq{0};
+    static auto make_tmp_path(const std::wstring& p) -> std::wstring
+    {
+        wchar_t suf[80];
+        std::swprintf(suf, 80, L".tmp.%lu.%lu.%llu",
+                      (unsigned long)GetCurrentProcessId(),
+                      (unsigned long)GetCurrentThreadId(),
+                      (unsigned long long)g_tmpSeq.fetch_add(1, std::memory_order_relaxed));
+        return p + suf;
+    }
+    static auto replace_file_retry(const std::wstring& tmp, const std::wstring& dst, DWORD moveFlags) -> bool
+    {
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            if (MoveFileExW(tmp.c_str(), dst.c_str(), moveFlags)) return true;
+            DWORD err = GetLastError();
+            if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
+            {
+                if (ReplaceFileW(dst.c_str(), tmp.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr))
+                    return true;
+                Sleep(attempt < 3 ? 2 : 5);
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+    // Fast atomic replace for replaceable bridge cache files (no FlushFileBuffers, no WRITE_THROUGH, no readback).
+    static auto write_cache_atomic(const std::wstring& p, const std::string& data) -> bool
+    {
+        std::wstring t = make_tmp_path(p);
+        HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        size_t put = 0;
+        bool ok = true;
+        while (put < data.size())
+        {
+            DWORD w = 0;
+            DWORD want = (DWORD)std::min<size_t>(data.size() - put, 1 << 24);
+            if (!WriteFile(h, data.data() + put, want, &w, nullptr) || w == 0) { ok = false; break; }
+            put += w;
+        }
+        CloseHandle(h);
+        if (!ok || !replace_file_retry(t, p, MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(t.c_str()); return false; }
+        return true;
+    }
+    // Durable atomic replace with flush + readback verification for real save files and backups.
     static auto write_atomic(const std::wstring& p, const std::string& data) -> bool
     {
-        std::wstring t = p + L".sxtmp";
+        std::wstring t = make_tmp_path(p);
         HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) return false;
         size_t put = 0;
@@ -121,9 +186,24 @@ namespace s2n_join
         }
         if (ok) FlushFileBuffers(h);
         CloseHandle(h);
-        if (!ok || !MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(t.c_str()); return false; }
+        if (!ok || !replace_file_retry(t, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(t.c_str()); return false; }
         std::string back;
         return read_file(p, back) && back.size() == data.size() && fnv64(back.data(), back.size()) == fnv64(data.data(), data.size());
+    }
+    // Zero-copy save CRC32 verification (avoids .substr() copy of a 6+ MB save buffer).
+    static auto file_verify_crc(const std::string& file, std::string& err) -> bool
+    {
+        if (file.size() < 12) { err = "file too short"; return false; }
+        uint32_t stored = s2m_savefile::u32at(file, file.size() - 4);
+        uint32_t c = s2m_savefile::crc32(file.data(), file.size() - 4);
+        if (stored != c)
+        {
+            char b[96];
+            std::snprintf(b, sizeof b, "crc mismatch stored %08x computed %08x", stored, c);
+            err = b;
+            return false;
+        }
+        return true;
     }
     static auto trim(std::string s) -> std::string
     {
@@ -228,15 +308,188 @@ namespace s2n_join
 
     static std::string g_packed;
     static std::string g_refused;
-    static double g_hostAt = -1;
+    static double g_hostAt = -10.0;
     static std::string g_hostSt = "sem pedido";
     static auto host_do(const std::wstring& br, int kh) -> std::string;
+    static auto wp_freeze_do(const std::wstring& br, int hs, int kh, const std::string& wantGuid, std::string& guid, std::string& err) -> bool;
+
+#ifndef S2N_JOIN_TEST
+    struct HostWorker
+    {
+        struct Job
+        {
+            enum Kind : uint8_t { HostDo = 0, WpFreeze = 1 } kind = HostDo;
+            std::wstring br;
+            int hs = 0;
+            int kh = -1;
+            std::string wantGuid;
+            uint64_t seq = 0;
+        };
+        struct WpDone
+        {
+            bool ok = false;
+            std::string guid;
+            std::string err;
+            double ms = 0;
+            size_t qDepth = 0;
+        };
+        std::mutex mu;
+        std::condition_variable cv;
+        std::deque<Job> q;
+        std::thread th;
+        bool started = false;
+        bool stopping = false;
+        bool shutdownRegistered = false;
+        bool hostQueued = false;
+        int lastHostKh = -999999;
+        std::string hostSt = "sem pedido";
+        uint64_t wpNextSeq = 0;
+        uint64_t wpEvictedSeq = 0;
+        std::unordered_map<uint64_t, WpDone> wpDone;
+        std::deque<uint64_t> wpDoneOrder;
+        uint64_t hostRuns = 0;
+        uint64_t wpRuns = 0;
+        double hostLastMs = 0;
+        double hostMaxMs = 0;
+        double wpLastMs = 0;
+        double wpMaxMs = 0;
+        size_t maxQDepth = 0;
+        bool diagDirty = false;
+    };
+
+    static auto worker() -> HostWorker&
+    {
+        static HostWorker* w = new HostWorker();
+        return *w;
+    }
+
+    static auto worker_loop() -> void
+    {
+        HostWorker& w = worker();
+        for (;;)
+        {
+            HostWorker::Job j;
+            size_t qDepthAtPop = 0;
+            {
+                std::unique_lock<std::mutex> lk(w.mu);
+                w.cv.wait(lk, [&] { return w.stopping || !w.q.empty(); });
+                if (w.stopping) break;
+                qDepthAtPop = w.q.size();
+                j = std::move(w.q.front());
+                w.q.pop_front();
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            if (j.kind == HostWorker::Job::HostDo)
+            {
+                std::string st;
+                try { st = host_do(j.br, j.kh); }
+                catch (...) { st = "excecao"; }
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                std::lock_guard<std::mutex> lk(w.mu);
+                w.hostSt = std::move(st);
+                w.hostQueued = false;
+                ++w.hostRuns;
+                w.hostLastMs = ms;
+                if (ms > w.hostMaxMs) w.hostMaxMs = ms;
+                if (qDepthAtPop > w.maxQDepth) w.maxQDepth = qDepthAtPop;
+                w.diagDirty = true;
+            }
+            else
+            {
+                std::string guid, err;
+                bool ok = false;
+                try { ok = wp_freeze_do(j.br, j.hs, j.kh, j.wantGuid, guid, err); }
+                catch (...) { ok = false; err = "exception"; }
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                std::lock_guard<std::mutex> lk(w.mu);
+                w.wpDone[j.seq] = HostWorker::WpDone{ok, std::move(guid), std::move(err), ms, qDepthAtPop};
+                w.wpDoneOrder.push_back(j.seq);
+                while (w.wpDoneOrder.size() > 64)
+                {
+                    uint64_t old = w.wpDoneOrder.front();
+                    w.wpDoneOrder.pop_front();
+                    if (old > w.wpEvictedSeq) w.wpEvictedSeq = old;
+                    w.wpDone.erase(old);
+                }
+                ++w.wpRuns;
+                w.wpLastMs = ms;
+                if (ms > w.wpMaxMs) w.wpMaxMs = ms;
+                if (qDepthAtPop > w.maxQDepth) w.maxQDepth = qDepthAtPop;
+                w.diagDirty = true;
+            }
+        }
+    }
+
+    static auto worker_diag_flush_gt() -> void
+    {
+        if (!nola::diag::enabled()) return;
+        HostWorker& w = worker();
+        uint64_t hr = 0, wr = 0;
+        double hl = 0, hm = 0, wl = 0, wm = 0;
+        size_t mq = 0, cq = 0;
+        {
+            std::lock_guard<std::mutex> lk(w.mu);
+            if (!w.diagDirty) return;
+            w.diagDirty = false;
+            hr = w.hostRuns; wr = w.wpRuns;
+            hl = w.hostLastMs; hm = w.hostMaxMs;
+            wl = w.wpLastMs; wm = w.wpMaxMs;
+            mq = w.maxQDepth; cq = w.q.size();
+        }
+        nola::diag::note("P1|save|worker", "async_io", nola::diag::now(), [&] {
+            char b[256];
+            std::snprintf(b, sizeof b,
+                          "NOLA P1 join worker: host_do=%llu (last=%.1fms max=%.1fms) wpFreeze=%llu (last=%.1fms max=%.1fms) q=%zu max_q=%zu",
+                          (unsigned long long)hr, hl, hm, (unsigned long long)wr, wl, wm, cq, mq);
+            return std::string(b);
+        });
+    }
+#endif
+
     static auto host_tick(const std::wstring& br, int kh, double nowS) -> std::string
     {
+#ifdef S2N_JOIN_TEST
         if (nowS < g_hostAt + 1.0) return g_hostSt;
         g_hostAt = nowS;
         g_hostSt = host_do(br, kh);
         return g_hostSt;
+#else
+        HostWorker& w = worker();
+        std::string cur;
+        bool enqueue = false;
+        bool regShutdown = false;
+        {
+            std::lock_guard<std::mutex> lk(w.mu);
+            cur = w.hostSt;
+            if (!w.stopping && !w.hostQueued && (nowS >= g_hostAt + 1.0 || kh != w.lastHostKh))
+            {
+                g_hostAt = nowS;
+                w.lastHostKh = kh;
+                w.hostQueued = true;
+                HostWorker::Job j;
+                j.kind = HostWorker::Job::HostDo;
+                j.br = br;
+                j.kh = kh;
+                w.q.push_back(std::move(j));
+                if (w.q.size() > w.maxQDepth) w.maxQDepth = w.q.size();
+                if (!w.started)
+                {
+                    w.started = true;
+                    w.th = std::thread(worker_loop);
+                }
+                if (!w.shutdownRegistered)
+                {
+                    w.shutdownRegistered = true;
+                    regShutdown = true;
+                }
+                enqueue = true;
+            }
+        }
+        if (regShutdown) x0::hot::on_shutdown([] { s2n_join_shutdown(); });
+        if (enqueue) w.cv.notify_one();
+        worker_diag_flush_gt();
+        return cur;
+#endif
     }
     static int64_t g_bootMs = -1;
     static std::unordered_set<std::wstring> g_bootDone;
@@ -261,7 +514,7 @@ namespace s2n_join
         int64_t b = boot_ms();
         if (b < 0 || ft_ms(a.ftLastWriteTime) >= b) return;
         std::string req = first_line(p);
-        if (DeleteFileW(p.c_str())) note("request " + req + " in sx_req.txt was written before this game started (an earlier run): removed, not served");
+        if (DeleteFileW(p.c_str())) note_async("request " + req + " in sx_req.txt was written before this game started (an earlier run): removed, not served");
     }
     static auto host_do(const std::wstring& br, int kh) -> std::string
     {
@@ -275,7 +528,7 @@ namespace s2n_join
             if (kh < 0)
             {
                 std::string r = req + "/kh";
-                if (g_refused != r) { g_refused = r; note("world request " + req + ": the host loaded a save and has not saved since, so the frozen world may be of another save: refused until the host saves"); }
+                if (g_refused != r) { g_refused = r; note_async("world request " + req + ": the host loaded a save and has not saved since, so the frozen world may be of another save: refused until the host saves"); }
                 return "recusado: o host precisa salvar";
             }
             std::string log, out, err;
@@ -283,19 +536,19 @@ namespace s2n_join
             read_file(br + L"quest_log.txt", log);
             if (!s2m_wpkg::pack_world(br, req, log, std::string(), out, f, err))
             {
-                if (g_refused != req) { g_refused = req; note("world request " + req + ": " + err); }
+                if (g_refused != req) { g_refused = req; note_async("world request " + req + ": " + err); }
                 return "world refused: " + err;
             }
-            if (!write_atomic(br + L"sx_out.pkg", out)) { note("world request " + req + ": sx_out.pkg not written"); return "write error"; }
+            if (!write_cache_atomic(br + L"sx_out.pkg", out)) { note_async("world request " + req + ": sx_out.pkg not written"); return "write error"; }
             g_packed = req;
-            note("host world save " + f.guid.substr(0, 8) + " (save #" + std::to_string(f.hs) + ", kh=" + std::to_string(f.kh) + ", campaign " + f.cid + ", " +
+            note_async("host world save " + f.guid.substr(0, 8) + " (save #" + std::to_string(f.hs) + ", kh=" + std::to_string(f.kh) + ", campaign " + f.cid + ", " +
                  std::to_string(f.size) + " B) packed for world request " + req + " -> sx_out.pkg");
             return "packed world " + req;
         }
         if (kh < 0)
         {
             std::string r = req + "/kh";
-            if (g_refused != r) { g_refused = r; note("o cliente pediu o save do host (" + req + "), mas o host carregou um save e nao salvou depois: SALVE UMA VEZ (quick save) para o cliente entrar"); }
+            if (g_refused != r) { g_refused = r; note_async("o cliente pediu o save do host (" + req + "), mas o host carregou um save e nao salvou depois: SALVE UMA VEZ (quick save) para o cliente entrar"); }
             return "recusado: o host precisa salvar";
         }
         Pkg k;
@@ -309,21 +562,61 @@ namespace s2n_join
         int have = 0;
         if (k.guid.empty() || !read_file(dd + widen(k.guid) + L".sav", k.data) || k.data.size() < 1024)
         {
-            if (g_refused != req) { g_refused = req; note("pedido " + req + ": nenhum save do host legivel em " + narrow(dd)); }
+            if (g_refused != req) { g_refused = req; note_async("pedido " + req + ": nenhum save do host legivel em " + narrow(dd)); }
             return "sem save do host";
         }
         read_file(br + L"quest_log.txt", log);
         k.ap = build_ap(log, kh, k.cid, have);
         if (have < kh)
         {
-            if (g_refused != req + "/log") { g_refused = req + "/log"; note("pedido " + req + ": quest_log.txt tem " + std::to_string(have) + " eventos e kh=" + std::to_string(kh)); }
+            if (g_refused != req + "/log") { g_refused = req + "/log"; note_async("pedido " + req + ": quest_log.txt tem " + std::to_string(have) + " eventos e kh=" + std::to_string(kh)); }
             return "log curto";
         }
-        if (!write_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k))) { note("pedido " + req + ": sx_out.pkg nao gravou"); return "erro de escrita"; }
+        if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k))) { note_async("pedido " + req + ": sx_out.pkg nao gravou"); return "erro de escrita"; }
         g_packed = req;
-        note("save do host " + k.guid.substr(0, 8) + " (" + std::to_string(k.data.size()) + " B, kh=" + std::to_string(kh) + ", campanha " + k.cid +
+        note_async("save do host " + k.guid.substr(0, 8) + " (" + std::to_string(k.data.size()) + " B, kh=" + std::to_string(kh) + ", campanha " + k.cid +
              ") empacotado para o pedido " + req + " -> sx_out.pkg");
         return "empacotado " + req;
+    }
+
+    static auto wp_freeze_do(const std::wstring& br, int hs, int kh, const std::string& wantGuid, std::string& guid, std::string& err) -> bool
+    {
+        if (br.empty()) { err = "no bridge folder"; return false; }
+        std::wstring brs = br;
+        if (brs.back() != L'\\' && brs.back() != L'/') brs += L"\\";
+        std::wstring dd = data_dir();
+        std::string g;
+        if (wantGuid.size() == 32 && tok_ok(wantGuid))
+        {
+            WIN32_FILE_ATTRIBUTE_DATA a{};
+            if (GetFileAttributesExW((dd + widen(wantGuid) + L".sav").c_str(), GetFileExInfoStandard, &a)) g = wantGuid;
+        }
+        if (g.empty()) g = newest_guid(dd);
+        guid = g;
+        if (guid.empty()) { err = "no host save in " + narrow(dd); return false; }
+        if (guid.size() != 32 || !tok_ok(guid)) { err = "bad guid"; return false; }
+        if (kh < 0 || hs < 0) { err = "no kh/hs"; return false; }
+        std::string cid = first_line(brs + L"quest_log.id");
+        if (!tok_ok(cid)) cid.clear();
+        std::string d;
+        if (!read_file(dd + widen(guid) + L".sav", d) || d.size() < 1024)
+        {
+            err = "save " + guid.substr(0, 8) + " unreadable";
+            return false;
+        }
+        std::string ce;
+        if (!file_verify_crc(d, ce))
+        {
+            err = "save " + guid.substr(0, 8) + ": " + ce;
+            return false;
+        }
+        uint64_t h = fnv64(d.data(), d.size());
+        if (!write_cache_atomic(brs + L"wp_host.sav", d)) { err = "wp_host.sav not written"; return false; }
+        char hd[400];
+        std::snprintf(hd, sizeof hd, "#S2WP 1 guid=%s kh=%d hs=%d cid=%s size=%lld hash=%s\n",
+                      guid.c_str(), kh, hs, cid.empty() ? "-" : cid.c_str(), (long long)d.size(), hex16(h).c_str());
+        if (!write_cache_atomic(brs + L"wp_host.txt", hd)) { err = "wp_host.txt not written"; return false; }
+        return true;
     }
 
     static auto in_state(const std::wstring& br, const std::string& id, std::string& detail) -> std::string
@@ -361,7 +654,7 @@ namespace s2n_join
             return false;
         }
         std::string info = guid + ".sav <- save do host " + k.guid + " (pedido " + id + ", kh=" + std::to_string(k.kh) + ", campanha " + k.cid + "); original em sx_backup_" + guid + ".sav\n";
-        write_atomic(br + L"sx_backup.txt", info);
+        write_cache_atomic(br + L"sx_backup.txt", info);
         if (!write_atomic(br + L"client_applied.txt", k.ap) || !write_atomic(br + L"n7ap_" + widen(guid) + L".txt", k.ap))
         {
             write_atomic(tgt, old);
@@ -425,7 +718,7 @@ namespace s2n_join
         for (auto& it : s.items) o += "I\t" + it.first + "\t" + std::to_string(it.second) + "\n";
         if (s.hasWorn) o += "wv\t1\n";
         for (auto& it : s.worn) o += "W\t" + std::to_string(it.first) + "\t" + it.second + "\n";
-        return write_atomic(br + L"sx_snap.txt", o);
+        return write_cache_atomic(br + L"sx_snap.txt", o);
     }
     static auto quest_set(const std::wstring& br) -> std::unordered_set<std::string>
     {
@@ -847,7 +1140,7 @@ namespace s2n_join
         if (id.empty()) { DeleteFileW((br + L"sx_want.txt").c_str()); lua.set_bool(true); return 1; }
         if (!tok_ok(id)) { lua.set_bool(false); return 1; }
         DeleteFileW((br + L"sx_in.pkg").c_str());
-        lua.set_bool(write_atomic(br + L"sx_want.txt", id + "\n"));
+        lua.set_bool(write_cache_atomic(br + L"sx_want.txt", id + "\n"));
         return 1;
     }
     static auto lua_in(const LuaMadeSimple::Lua& lua) -> int
@@ -926,7 +1219,7 @@ extern "C" bool s2n_join_api_want(const std::wstring* br, const std::string* id)
         if (id->empty()) { DeleteFileW((*br + L"sx_want.txt").c_str()); return true; }
         if (!s2n_join::tok_ok(*id)) return false;
         DeleteFileW((*br + L"sx_in.pkg").c_str());
-        return s2n_join::write_atomic(*br + L"sx_want.txt", *id + "\n");
+        return s2n_join::write_cache_atomic(*br + L"sx_want.txt", *id + "\n");
     }
     catch (...) { return false; }
 }
@@ -958,20 +1251,7 @@ extern "C" bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int k
 {
     try
     {
-        if (br->empty()) { *err = "no bridge folder"; return false; }
-        std::wstring dd = s2n_join::data_dir();
-        std::string g;
-        if (wantGuid && wantGuid->size() == 32 && s2n_join::tok_ok(*wantGuid))
-        {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            if (GetFileAttributesExW((dd + s2n_join::widen(*wantGuid) + L".sav").c_str(), GetFileExInfoStandard, &a)) g = *wantGuid;
-        }
-        if (g.empty()) g = s2n_join::newest_guid(dd);
-        *guid = g;
-        if (guid->empty()) { *err = "no host save in " + s2n_join::narrow(dd); return false; }
-        std::string cid = s2n_join::first_line(*br + L"quest_log.id");
-        if (!s2n_join::tok_ok(cid)) cid.clear();
-        return s2m_wpkg::freeze(*br, dd + s2n_join::widen(*guid) + L".sav", *guid, hs, kh, cid, *err);
+        return s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string(), *guid, *err);
     }
     catch (...) { *err = "exception"; return false; }
 }
@@ -979,6 +1259,122 @@ extern "C" bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int k
 extern "C" bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err)
 {
     return s2n_join_api_wpfreeze_guid(br, hs, kh, nullptr, guid, err);
+}
+
+extern "C" bool s2n_join_api_wpfreeze_start(const std::wstring* br, int hs, int kh, const std::string* wantGuid, uint64_t* seq, std::string* guid, std::string* err)
+{
+    try
+    {
+        if (seq) *seq = 0;
+        if (guid) guid->clear();
+        if (err) err->clear();
+        if (!br || br->empty()) { if (err) *err = "no bridge folder"; return false; }
+#ifdef S2N_JOIN_TEST
+        std::string g, e;
+        bool ok = s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string(), g, e);
+        if (guid) *guid = std::move(g);
+        if (err) *err = std::move(e);
+        return ok;
+#else
+        s2n_join::HostWorker& w = s2n_join::worker();
+        uint64_t mySeq = 0;
+        bool regShutdown = false;
+        {
+            std::lock_guard<std::mutex> lk(w.mu);
+            if (w.stopping) { if (err) *err = "shutting down"; return false; }
+            mySeq = ++w.wpNextSeq;
+            s2n_join::HostWorker::Job j;
+            j.kind = s2n_join::HostWorker::Job::WpFreeze;
+            j.br = *br;
+            j.hs = hs;
+            j.kh = kh;
+            if (wantGuid) j.wantGuid = *wantGuid;
+            j.seq = mySeq;
+            w.q.push_back(std::move(j));
+            if (w.q.size() > w.maxQDepth) w.maxQDepth = w.q.size();
+            if (!w.started)
+            {
+                w.started = true;
+                w.th = std::thread(s2n_join::worker_loop);
+            }
+            if (!w.shutdownRegistered)
+            {
+                w.shutdownRegistered = true;
+                regShutdown = true;
+            }
+        }
+        if (regShutdown) x0::hot::on_shutdown([] { s2n_join_shutdown(); });
+        w.cv.notify_one();
+        if (seq) *seq = mySeq;
+        return true;
+#endif
+    }
+    catch (...) { if (err) *err = "exception"; return false; }
+}
+
+extern "C" bool s2n_join_api_wpfreeze_poll(uint64_t seq, bool* done, bool* ok, std::string* guid, std::string* err)
+{
+    try
+    {
+        if (done) *done = false;
+        if (ok) *ok = false;
+        if (guid) guid->clear();
+        if (err) err->clear();
+#ifdef S2N_JOIN_TEST
+        (void)seq;
+        return false;
+#else
+        if (seq == 0) return false;
+        s2n_join::HostWorker& w = s2n_join::worker();
+        bool found = false;
+        bool stillPending = false;
+        s2n_join::HostWorker::WpDone res;
+        {
+            std::lock_guard<std::mutex> lk(w.mu);
+            auto it = w.wpDone.find(seq);
+            if (it != w.wpDone.end())
+            {
+                res = std::move(it->second);
+                w.wpDone.erase(it);
+                found = true;
+            }
+            else if (!w.stopping && seq > w.wpEvictedSeq && seq <= w.wpNextSeq)
+            {
+                stillPending = true;
+            }
+        }
+        s2n_join::worker_diag_flush_gt();
+        if (found)
+        {
+            if (done) *done = true;
+            if (ok) *ok = res.ok;
+            if (guid) *guid = std::move(res.guid);
+            if (err) *err = std::move(res.err);
+            return true;
+        }
+        return stillPending;
+#endif
+    }
+    catch (...) { return false; }
+}
+
+extern "C" void s2n_join_shutdown()
+{
+    s2n_join::g_workerStopping.store(true, std::memory_order_release);
+#ifndef S2N_JOIN_TEST
+    s2n_join::HostWorker& w = s2n_join::worker();
+    std::thread toJoin;
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        w.stopping = true;
+        w.q.clear();
+        w.hostQueued = false;
+        toJoin = std::move(w.th);
+    }
+    w.cv.notify_all();
+    if (toJoin.joinable() && toJoin.get_id() != std::this_thread::get_id())
+        toJoin.join();
+#endif
 }
 
 extern "C" bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh, int* hs, std::string* cid, long long* size, std::string* err)

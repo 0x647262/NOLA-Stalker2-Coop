@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 
 namespace s2m_save
 {
@@ -168,6 +169,18 @@ namespace s2m_save
             int hsvKhA = -1;
             std::optional<std::string> hsvSigT;
             std::optional<std::string> hsvSigA;
+            struct WpJob
+            {
+                uint64_t seq = 0;
+                int hs = 0;
+                int kh = 0;
+                bool forLoad = false;
+                bool hadWant = false;
+                uint64_t gen = 0;
+            };
+            bool wpFreezing = false;
+            uint64_t wpGen = 0;
+            std::deque<WpJob> wpJobs;
         };
         struct Join
         {
@@ -209,6 +222,7 @@ namespace s2m_save
         EqTables EQ;
         std::vector<std::string> LOOT;
         uint64_t pairSerial = 0;
+        uint64_t uiDeferSerial = 0;
         int errs = 0;
         const char* CSFMT = "#S2CA 1";
 
@@ -360,10 +374,15 @@ namespace s2m_save
             if (!E->saveInfo(dir, stamp, plat, newest)) return false;
             return !dir.empty();
         }
+        bool svInfoNoNewest(std::string& dir, std::string& stamp, std::string& plat)
+        {
+            if (!E->saveInfoNoNewest(dir, stamp, plat)) return false;
+            return !dir.empty();
+        }
         std::optional<std::string> stampNow()
         {
-            std::string d, st, pl, nw;
-            if (!svInfo(d, st, pl, nw)) return std::nullopt;
+            std::string d, st, pl;
+            if (!svInfoNoNewest(d, st, pl)) return std::nullopt;
             return st;
         }
 
@@ -394,8 +413,8 @@ namespace s2m_save
 
         std::optional<std::string> n7Path()
         {
-            std::string d, st, pl, nw;
-            if (svInfo(d, st, pl, nw)) return d + (pl.empty() ? std::string("STEAM") : pl) + "\\" + E->saveFolder() + "\\CampaignsSave.sav";
+            std::string d, st, pl;
+            if (svInfoNoNewest(d, st, pl)) return d + (pl.empty() ? std::string("STEAM") : pl) + "\\" + E->saveFolder() + "\\CampaignsSave.sav";
             return std::nullopt;
         }
         std::string n7Tag(const std::optional<std::string>& p)
@@ -730,7 +749,7 @@ namespace s2m_save
             std::string g = firstGuid32(s);
             return g;
         }
-        void svRec(int n, const std::string& wp = "-")
+        void svRec(int n, const std::string& wp = "-", const std::string* apText = nullptr)
         {
             if (fl("n7sv") != 1 || !client()) return;
             Sv& v = svSt();
@@ -761,7 +780,8 @@ namespace s2m_save
                 if (!hg.empty()) r.hguid = hg;
                 v.rows.push_back(r);
                 std::string ap;
-                if (!E->readText("client_applied.txt", ap)) ap.clear();
+                if (apText) ap = *apText;
+                else if (!E->readText("client_applied.txt", ap)) ap.clear();
                 E->writeBin("n7ap_" + g + ".txt", ap);
                 v.dirty = false;
                 N.wspWake = true;
@@ -835,6 +855,7 @@ namespace s2m_save
         std::optional<Row> svPair(const std::optional<int>& K, const std::optional<std::string>& cid, const std::string& targetHguid = "")
         {
             Sv& v = svSt();
+            E->statTailInvalidate("");
             auto dir = svDir();
             if (!dir || !K || *K < 0) { L("NOLA n7sv: sem kh do host ou sem pasta de saves: XLoadLastSave normal"); return std::nullopt; }
             int k = *K;
@@ -912,12 +933,16 @@ namespace s2m_save
             }
             E->writeBin("n7sv_backup.sav", old);
             E->writeBin("n7sv_backup.txt", F("%s.sav, %d passos do host, copiado por cima em %s pelo save %s (%d passos)\n", targetGuid.c_str(), targetWas, E->dateText().c_str(), pick->guid.c_str(), pick->tot));
-            if (!E->writeAbs(*dir + targetGuid + ".sav", data) || svSig(*dir + targetGuid + ".sav") != std::optional<std::string>(pick->sig))
+            const std::string targetPath = *dir + targetGuid + ".sav";
+            bool wroteTarget = E->writeAbs(targetPath, data);
+            E->statTailInvalidate(targetPath);
+            if (!wroteTarget || svSig(targetPath) != std::optional<std::string>(pick->sig))
             {
                 nola::diag::note("D2|install|" + pick->guid, "install-verify-fail", E->now(), [&] {
                     return "NOLA D2 paired save copy onto " + sub8(targetGuid) + " failed or did not verify (sig " + sub8(pick->sig) + "); rolling back the original";
                 });
-                E->writeAbs(*dir + targetGuid + ".sav", old);
+                E->writeAbs(targetPath, old);
+                E->statTailInvalidate(targetPath);
                 L("NOLA n7sv: a copia por cima de " + sub8(targetGuid) + " nao conferiu: original devolvido; XLoadLastSave normal (antigo)");
                 svSave(v);
                 return std::nullopt;
@@ -1279,7 +1304,7 @@ namespace s2m_save
                     Row r;
                     r.seq = v.seq; r.guid = g; r.tot = kh;
                     std::optional<std::string> sg;
-                    if (dir) sg = svSig(*dir + g + ".sav");
+                    if (dir) { E->statTailInvalidate(*dir + g + ".sav"); sg = svSig(*dir + g + ".sav"); }
                     r.sig = sg ? *sg : "-";
                     r.cid = cid.empty() ? "-" : cid;
                     r.clk = t;
@@ -1604,18 +1629,76 @@ namespace s2m_save
             }
         }
 
-        std::string wpFreeze(const std::string& wantGuid = {})
+        void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, uint64_t gen, bool ok, const std::string& g, const std::string& e)
         {
-            if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh) return {};
-            std::string g, e;
-            if (E->wpFreezeGuid(N.hs, *N.kh, wantGuid, g, e))
+            if (ok)
             {
-                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: guid=%s%s", N.hs, *N.kh, g.c_str(),
-                    wantGuid.empty() ? "" : " (loaded save)"));
-                return g;
+                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: guid=%s%s", hs, kh, g.c_str(),
+                    hadWant ? " (loaded save)" : ""));
+                if (gen == N.wpGen && !g.empty())
+                {
+                    if (forLoad)
+                    {
+                        N.sxLd = false;
+                        E->vaultHostLoad(g);
+                    }
+                    else
+                    {
+                        E->vaultHostSave(g);
+                    }
+                }
             }
-            L(F("NOLA wpkg: host save #%d (kh=%d) NOT frozen: %s; clients get no world package for it", N.hs, *N.kh, e.c_str()));
-            return {};
+            else
+            {
+                L(F("NOLA wpkg: host save #%d (kh=%d) NOT frozen: %s; clients get no world package for it", hs, kh, e.c_str()));
+            }
+        }
+
+        void wpFreezePoll()
+        {
+            while (!N.wpJobs.empty())
+            {
+                const N7::WpJob& j = N.wpJobs.front();
+                bool done = false, ok = false;
+                std::string g, e;
+                if (!E->wpFreezePoll(j.seq, done, ok, g, e))
+                {
+                    N7::WpJob stale = j;
+                    N.wpJobs.pop_front();
+                    N.wpFreezing = !N.wpJobs.empty();
+                    wpFreezeFinish(stale.hs, stale.kh, stale.forLoad, stale.hadWant, stale.gen, false, {}, "worker result missing");
+                    continue;
+                }
+                if (!done) break;
+                N7::WpJob fin = j;
+                N.wpJobs.pop_front();
+                N.wpFreezing = !N.wpJobs.empty();
+                wpFreezeFinish(fin.hs, fin.kh, fin.forLoad, fin.hadWant, fin.gen, ok, g, e);
+            }
+            N.wpFreezing = !N.wpJobs.empty();
+        }
+
+        void wpFreezeBegin(const std::string& wantGuid, bool forLoad)
+        {
+            if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh) return;
+            uint64_t seq = 0;
+            std::string g, e;
+            const int hs = N.hs;
+            const int kh = *N.kh;
+            const bool hadWant = !wantGuid.empty();
+            const uint64_t gen = N.wpGen;
+            if (!E->wpFreezeStart(hs, kh, wantGuid, seq, g, e))
+            {
+                wpFreezeFinish(hs, kh, forLoad, hadWant, gen, false, g, e);
+                return;
+            }
+            if (seq == 0)
+            {
+                wpFreezeFinish(hs, kh, forLoad, hadWant, gen, true, g, e);
+                return;
+            }
+            N.wpJobs.push_back(N7::WpJob{seq, hs, kh, forLoad, hadWant, gen});
+            N.wpFreezing = true;
         }
 
         std::string wpAsk(int hs, int kh, const std::string& cid, bool ok, double t)
@@ -1680,6 +1763,7 @@ namespace s2m_save
             Sv& v = svSt();
             auto dir = svDir();
             if (!dir) return;
+            E->statTailInvalidate(*dir + W.guid + ".sav");
             auto s = svSig(*dir + W.guid + ".sav");
             if (!s) return;
             std::string hg = wpLastHostGuid();
@@ -1905,12 +1989,13 @@ namespace s2m_save
         void n7Host()
         {
             double t = now();
+            wpFreezePoll();
             std::string hst = fl("sxjoin") == 1 ? E->sxHost((N.sxLd || N.pend) ? -1 : (N.kh ? *N.kh : -1)) : std::string();
             Id pw = pawn();
             if (!valid(pw)) return;
             if (!N.path) N.path = n7Path();
             if (!N.addr) { N.addr = pw; N.pend = t; N.first = true; }
-            else if (pw != *N.addr) { N.addr = pw; N.pend = t; N.first = false; N.sxLd = true; N.sv.reset(); N.hsvKhT = -1; N.hsvSigT.reset(); N.hsvAt = -1; }
+            else if (pw != *N.addr) { N.addr = pw; N.pend = t; N.first = false; N.sxLd = true; N.sv.reset(); N.hsvKhT = -1; N.hsvSigT.reset(); N.hsvAt = -1; ++N.wpGen; }
             if (N.pend && t >= *N.pend + 11 && !Q.rbCheckPending && qlSettled())
             {
                 N.pend.reset();
@@ -1931,16 +2016,11 @@ namespace s2m_save
                     std::string want = (loadedGuid.size() == 32 && loadedGuid != "none")
                                            ? loadedGuid
                                            : ((N.hldGuid.size() == 32 && N.hldGuid != "none") ? N.hldGuid : std::string());
-                    std::string fg = wpFreeze(want);
-                    if (!fg.empty())
-                    {
-                        N.sxLd = false;
-                        E->vaultHostLoad(fg);
-                    }
+                    wpFreezeBegin(want, true);
                 }
                 return;
             }
-            if (N.sxLd && !N.pend && !N.sv && hst.rfind("recusado", 0) == 0 && fl("sxhsave", 1) == 1 && (N.hsvAt < 0 || t >= N.hsvAt + fl("sxhsavegap", 20)))
+            if (N.sxLd && !N.wpFreezing && !N.pend && !N.sv && hst.rfind("recusado", 0) == 0 && fl("sxhsave", 1) == 1 && (N.hsvAt < 0 || t >= N.hsvAt + fl("sxhsavegap", 20)))
             {
                 N.hsvAt = t;
                 N.hsvN += 1;
@@ -1986,8 +2066,7 @@ namespace s2m_save
                             N.hsvN, N.hs, t - N.hsvAt, N.hsvKhT, N.hsvKhA, *N.kh, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str(), ts(sigD).c_str()));
                         N.hsvKhT = -1;
                     }
-                    std::string fg = wpFreeze();
-                    if (!fg.empty()) E->vaultHostSave(fg);
+                    wpFreezeBegin("", false);
                 }
             }
         }
@@ -2008,6 +2087,16 @@ namespace s2m_save
             {
                 Q.n7Pair = Pair{};
                 if (!Q.cs1Warn) { Q.cs1Warn = true; L("NOLA csave1: o cliente e o host gravam na MESMA pasta de saves (D13): o cliente NAO salva (lance o cliente com -saveddirsuffix=client e com o Steam aberto)"); }
+                return false;
+            }
+            if (E->uiBusy())
+            {
+                if (uiDeferSerial != T.serial)
+                {
+                    uiDeferSerial = T.serial;
+                    L(F("NOLA csave1: host save #%d (serial %llu) autosave deferred while UI/upgrade/vendor/dialog/inventory is open",
+                        T.hs, (unsigned long long)T.serial));
+                }
                 return false;
             }
             return true;
@@ -2044,7 +2133,7 @@ namespace s2m_save
                 Q.n7SavedAt = now();
                 std::string wp = "-";
                 int k = cs1Rec(n, wp);
-                svRec(k, wp);
+                svRec(k, wp, &o);
             }
             Q.csSnap.reset();
             Q.csWait.reset();
@@ -2064,6 +2153,7 @@ namespace s2m_save
         KT = Kit{};
         EQ = EqTables{};
         pairSerial = 0;
+        uiDeferSerial = 0;
     }
     void setLootSids(std::vector<std::string> sids) { LOOT = std::move(sids); }
     const std::vector<std::string>& lootSids() { return LOOT; }

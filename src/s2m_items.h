@@ -161,6 +161,18 @@ namespace s2m_items
         virtual bool remoteV(int v, double& x, double& y, double& recv) = 0;
         virtual int viewSessions(int v) = 0;
         virtual void setDeadMarkers(const std::vector<DeadMark>&) {}
+        virtual std::vector<Obj> invWidgets()
+        {
+            auto ws = all("InventoryNew");
+            if (ws.empty())
+            {
+                Obj w = first("InventoryNew");
+                if (valid(w)) ws.push_back(w);
+            }
+            return ws;
+        }
+        virtual uint64_t invKeyGen() { return 0; }
+        virtual uintptr_t widgetCtr(Obj) { return 0; }
     };
 
     void bind(Env* env);
@@ -207,7 +219,9 @@ namespace s2m_items
     std::string stashNote(const std::string& ops);
     bool runBusy();
     std::optional<std::string> lockMine();
+    bool invOpen();
     bool stashOpen();
+    bool openStash(uintptr_t* outCtr, uint64_t* outWidget);
     bool lootPending();
     bool isLootBody(Obj o);
     bool lootBodySeen(Obj o);
