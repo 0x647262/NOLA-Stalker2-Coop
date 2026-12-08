@@ -13,6 +13,7 @@
 #include "s2n_nat_api.h"
 #include "s2m_cgc.h"
 #include "s2m_inter.h"
+#include "s2m_pcompass.h"
 #include "s2x_istate_nat.h"
 
 extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
@@ -277,6 +278,8 @@ class XEnv : public Env
     std::optional<double> latch_;
     std::mt19937 rng_{(unsigned)std::time(nullptr)};
     int meshNull_ = 0;
+    long long clNtSkip_ = 0;
+    double clNtSkipLogAt_ = -1e9;
 
     Obj to_s(const x0::Ref& r)
     {
@@ -502,14 +505,26 @@ class XEnv : public Env
             nola::diag::note("P1|items|natbuf", grow ? "grow" : "reuse", x0::now(), [&] {
                 return "NOLA P1 natItems: buffer " + std::string(grow ? "grown" : "reused") + " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
             });
+        int skipped = 0;
         for (int i = 0; i < n; ++i)
         {
             const NatRaw& r = buf[(size_t)i];
-            if ((!all && !(r.fl & 1)) || r.n <= 0) continue;
+            if (r.n <= 0) continue;
+            if (!all && !(r.fl & 1)) { ++skipped; continue; }
             std::string sid;
             sid.reserve((size_t)r.len);
             for (int k = 0; k < r.len; ++k) sid += (char)(r.s[k] < 128 ? r.s[k] : '?');
             out[sid] += r.n;
+        }
+        if (!all && where == 0 && skipped > 0)
+        {
+            clNtSkip_ += skipped;
+            double t = x0::now();
+            if (t - clNtSkipLogAt_ >= 10.0)
+            {
+                clNtSkipLogAt_ = t;
+                x0::logf("NOLA cloot: filtered non-takeable items on corpse read (last=%d total cl_nt_skip=%lld)", skipped, clNtSkip_);
+            }
         }
         return true;
     }
@@ -925,6 +940,13 @@ class XEnv : public Env
         return true;
     }
     int viewSessions(int v) override { return x0::peer(v).sessions; }
+    void setDeadMarkers(const std::vector<DeadMark>& marks) override
+    {
+        std::vector<s2m_pcompass::DeadMark> out;
+        out.reserve(marks.size());
+        for (const auto& m : marks) out.push_back({m.key, m.x, m.y, m.z});
+        s2m_pcompass::set_dead_markers(out);
+    }
     std::string peerId() override { return x0::peer().id; }
     std::string campaign() override { return x0::port(x0::Mod::quest) ? s2m_quest::camp_id() : std::string(); }
     bool cuOn() override { return x0::port(x0::Mod::save) && x0::port(x0::Mod::quest); }
@@ -984,7 +1006,36 @@ X0_MODULE(items)
     ex.loot_pending = [] { return on() && s2m_items::lootPending(); };
     ex.loot_body = [](const x0::Ref& r) { return on() && s2m_items::isLootBody(g_env.to_s(r)); };
     ex.loot_reshow = [](const x0::Ref& r) { if (on()) s2m_items::lootReshow(g_env.to_s(r)); };
-    x0::status(x0::Mod::items, [] { return s2m_items::status(); });
+    x0::status(x0::Mod::items, [] {
+        return s2m_items::status() + s2m_items::statusExtra() + " cl_nt_skip=" + std::to_string(g_env.clNtSkip_);
+    });
     x0::cmd(x0::Mod::items, "idropnow", [](const std::vector<std::string>& a) { return a.size() >= 3 ? s2m_items::idropNow(a[1], std::atoll(a[2].c_str())) : std::string("idropnow <sid> <n>"); });
     x0::cmd(x0::Mod::items, "items", [](const std::vector<std::string>&) { return s2m_items::status(); });
+}
+
+extern "C" bool s2m_items_open_stash(uintptr_t* outCtr, uint64_t* outWidget)
+{
+    if (outCtr) *outCtr = 0;
+    if (outWidget) *outWidget = 0;
+    if (ctNative() != 1 || !s2x_isn::ready()) return false;
+    auto mine = s2m_items::lockMine();
+    if (!mine || mine->find("PlayerStash") == std::string::npos) return false;
+    for (const x0::Ref& w : x0::all_of(L"InventoryNew"))
+    {
+        if (!w.valid() || x0::obj_name(w).rfind("Default__", 0) == 0) continue;
+        x0::Call c(w, L"IsVisible");
+        if (!c.run() || !c.rb()) continue;
+        uintptr_t ctr = ctOf(static_cast<uintptr_t>(w.address()), 1);
+        if (!ctr) continue;
+        if (outCtr) *outCtr = ctr;
+        if (outWidget) *outWidget = w.address();
+        return true;
+    }
+    return false;
+}
+
+extern "C" bool s2m_items_refresh_widget(uint64_t widgetAddr)
+{
+    if (!widgetAddr || ctNative() != 1) return false;
+    return ctRefreshSeh(static_cast<uintptr_t>(widgetAddr));
 }

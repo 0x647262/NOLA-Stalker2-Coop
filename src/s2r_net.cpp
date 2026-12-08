@@ -1999,24 +1999,187 @@ namespace s2r
             return out;
         }
 
+        bool frag_split(std::string_view dg, uint32_t msg_id, std::vector<std::string>& out)
+        {
+            out.clear();
+            if (dg.empty()) return false;
+            size_t total = (dg.size() + FRAG_SLICE - 1) / FRAG_SLICE;
+            if (total == 0 || total > FRAG_MAX_PARTS) return false;
+            out.reserve(total);
+            for (size_t i = 0; i < total; ++i)
+            {
+                size_t off = i * FRAG_SLICE;
+                size_t len = std::min(FRAG_SLICE, dg.size() - off);
+                std::string f;
+                f.reserve(FRAG_HDR + len);
+                f.append("S2", 2);
+                f.push_back((char)PROTO);
+                f.push_back((char)T_FRAG);
+                f.push_back((char)(msg_id & 0xFFu));
+                f.push_back((char)((msg_id >> 8) & 0xFFu));
+                f.push_back((char)((msg_id >> 16) & 0xFFu));
+                f.push_back((char)((msg_id >> 24) & 0xFFu));
+                f.push_back((char)(uint8_t)i);
+                f.push_back((char)(uint8_t)total);
+                f.append(dg.data() + off, len);
+                out.push_back(std::move(f));
+            }
+            return true;
+        }
+
+        void FragRing::evict_expired(double now)
+        {
+            for (auto& s : slots)
+            {
+                if (s.used && now - s.last_at > FRAG_TTL)
+                {
+                    s.used = false;
+                    s.parts.clear();
+                    ++rx_drop;
+                }
+            }
+        }
+
+        uint64_t FragRing::clear_incomplete()
+        {
+            uint64_t dropped = 0;
+            for (auto& s : slots)
+            {
+                if (s.used)
+                {
+                    s.used = false;
+                    s.parts.clear();
+                    ++rx_drop;
+                    ++dropped;
+                }
+            }
+            return dropped;
+        }
+
+        void FragRing::reset()
+        {
+            for (auto& s : slots) s = Slot{};
+            rx_ok = 0;
+            rx_drop = 0;
+            rx_bad = 0;
+        }
+
+        int FragRing::feed(std::string_view dg, double now, std::string& out)
+        {
+            if (dg.size() <= FRAG_HDR || dg[0] != 'S' || dg[1] != '2' || (uint8_t)dg[2] != PROTO || (uint8_t)dg[3] != T_FRAG)
+            {
+                ++rx_bad;
+                return -1;
+            }
+            uint32_t msg_id = (uint32_t)(uint8_t)dg[4] | ((uint32_t)(uint8_t)dg[5] << 8) | ((uint32_t)(uint8_t)dg[6] << 16) | ((uint32_t)(uint8_t)dg[7] << 24);
+            uint8_t idx = (uint8_t)dg[8];
+            uint8_t total = (uint8_t)dg[9];
+            size_t slice_len = dg.size() - FRAG_HDR;
+            if (total == 0 || total > FRAG_MAX_PARTS || idx >= total || slice_len == 0 || slice_len > FRAG_SLICE)
+            {
+                ++rx_bad;
+                return -1;
+            }
+            evict_expired(now);
+            Slot* target = nullptr;
+            for (auto& s : slots)
+            {
+                if (s.used && s.msg_id == msg_id)
+                {
+                    if (s.total != total)
+                    {
+                        ++rx_bad;
+                        return -1;
+                    }
+                    target = &s;
+                    break;
+                }
+            }
+            if (!target)
+            {
+                for (auto& s : slots)
+                {
+                    if (!s.used) { target = &s; break; }
+                }
+                if (!target)
+                {
+                    target = &slots[0];
+                    for (auto& s : slots)
+                        if (s.last_at < target->last_at) target = &s;
+                    ++rx_drop;
+                }
+                target->used = true;
+                target->msg_id = msg_id;
+                target->total = total;
+                target->got_mask = 0;
+                target->last_at = now;
+                target->parts.assign(total, std::string());
+            }
+            target->last_at = now;
+            uint64_t bit = uint64_t{1} << idx;
+            if (!(target->got_mask & bit))
+            {
+                target->parts[idx].assign(dg.data() + FRAG_HDR, slice_len);
+                target->got_mask |= bit;
+            }
+            uint64_t full_mask = (total == 64) ? ~uint64_t{0} : ((uint64_t{1} << total) - 1);
+            if (target->got_mask == full_mask)
+            {
+                size_t total_sz = 0;
+                for (const auto& p : target->parts) total_sz += p.size();
+                out.clear();
+                out.reserve(total_sz);
+                for (const auto& p : target->parts) out.append(p);
+                target->used = false;
+                target->parts.clear();
+                ++rx_ok;
+                return 1;
+            }
+            return 0;
+        }
+
+        template <class EmitWire>
+        inline bool send_maybe_frag(const std::string& dg, bool peer_frag, uint32_t& msg_seq, uint64_t* frag_tx_msg, uint64_t* frag_tx_dg, EmitWire&& emit_wire)
+        {
+            if (peer_frag && dg.size() > MTU_SAFE)
+            {
+                std::vector<std::string> frags;
+                uint32_t id = ++msg_seq;
+                if (frag_split(dg, id, frags))
+                {
+                    bool all_ok = true;
+                    for (const auto& f : frags)
+                        if (!emit_wire(f)) all_ok = false;
+                    if (frag_tx_msg) ++(*frag_tx_msg);
+                    if (frag_tx_dg) *frag_tx_dg += frags.size();
+                    return all_ok;
+                }
+            }
+            return emit_wire(dg);
+        }
+
         // Split and, while any header is above the diagnostic threshold, drop
         // optional/diagnostic x1 tags in the frozen priority order on the parsed
         // x1/vx1 strings (never mutating raw JSON text). The caller must call
         // begin_split() first; each retry rolls NPC/app send state back to that
         // snapshot so the final split is the one that is transmitted.
-        inline bool headers_over(const std::vector<std::string>& hdrs)
+        inline bool headers_over(const std::vector<std::string>& hdrs, const std::vector<bool>* no_budget = nullptr)
         {
-            for (const std::string& h : hdrs)
-                if (h.size() > MTU_SAFE) return true;
+            for (size_t i = 0; i < hdrs.size(); ++i)
+            {
+                if (no_budget && i < no_budget->size() && (*no_budget)[i]) continue;
+                if (hdrs[i].size() > MTU_SAFE) return true;
+            }
             return false;
         }
 
         inline Sender::Err split_budget(Sender& snd, std::string_view txt, double now, const std::vector<const AppCache*>& hv,
                                         std::vector<std::string>& common, std::vector<std::string>& hdrs,
-                                        std::string& msg, int& dropped, bool utf8_checked = false)
+                                        std::string& msg, int& dropped, bool utf8_checked = false,
+                                        const std::vector<bool>* no_budget = nullptr)
         {
             dropped = 0;
-            return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked);
+            return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked, no_budget);
         }
 
         Sender::Err Sender::split(std::string_view txt, double now, const AppCache& have, std::vector<std::string>& out, std::string& msg)
@@ -2033,7 +2196,8 @@ namespace s2r
         }
 
         Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<const AppCache*>& haves, std::vector<std::string>& common, std::vector<std::string>& hdrs,
-                                    std::string& msg, const std::vector<std::string>* strip_tags, int* budget_dropped, bool utf8_checked)
+                                    std::string& msg, const std::vector<std::string>* strip_tags, int* budget_dropped, bool utf8_checked,
+                                    const std::vector<bool>* no_budget)
         {
             common.clear();
             hdrs.assign(haves.size(), std::string());
@@ -2106,7 +2270,7 @@ namespace s2r
             V sid = get_or_null(m, "sid");
             sid_ = js::py_str(sid);
             V f = get_or_null(m, "f");
-            auto build_hdrs = [&](const std::vector<std::string>* st)
+            auto build_hdrs = [&](const std::vector<std::string>* st, bool skip_no_budget)
             {
                 for (size_t hi = 0; hi < haves.size(); ++hi)
                 {
@@ -2124,10 +2288,12 @@ namespace s2r
                     V mm = m;
                     mm.set("need", V::Str(std::move(joined)));
                     mm.set("ids", ids);
+                    mm.set("frag", V::Int(1));
                     if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) mm.set("x1", vx1.a[hi - 1]);
                     std::string x1v;
                     if (const V* xv = mm.get("x1"); xv && xv->t == V::string) x1v = xv->s;
-                    if (st && !st->empty() && !x1v.empty())
+                    const bool view_no_budget = skip_no_budget && no_budget && hi < no_budget->size() && (*no_budget)[hi];
+                    if (!view_no_budget && st && !st->empty() && !x1v.empty())
                     {
                         bool changedX1 = false;
                         for (const std::string& stg : *st)
@@ -2150,16 +2316,16 @@ namespace s2r
                     hdrs[hi] = pack(T_HDR, mm);
                 }
             };
-            build_hdrs(strip_tags);
-            if (budget_dropped && headers_over(hdrs))
+            build_hdrs(strip_tags, false);
+            if (budget_dropped && headers_over(hdrs, no_budget))
             {
                 std::vector<std::string> stripTags;
                 for (const std::string& tag : s2r_budget::present(txt))
                 {
                     stripTags.push_back(tag);
-                    build_hdrs(&stripTags);
+                    build_hdrs(&stripTags, true);
                     ++(*budget_dropped);
-                    if (!headers_over(hdrs)) break;
+                    if (!headers_over(hdrs, no_budget)) break;
                 }
             }
             static const char* SIG[7] = {"x", "y", "z", "yaw", "a", "s", "wp"};
@@ -2370,7 +2536,7 @@ namespace s2r
             };
             for (const auto& kv : hdr_.o)
             {
-                if (kv.first == "ids") continue;
+                if (kv.first == "ids" || kv.first == "frag") continue;
                 next_key(kv.first);
                 if (pid >= 0 && kv.first == "pid")
                 {
@@ -2986,6 +3152,13 @@ namespace s2r
             return v ? *v : V::Int(d);
         }
 
+        bool hdr_has_frag(const V& h)
+        {
+            const V* v = h.get("frag");
+            int64_t fv = 0;
+            return v && py_int(*v, fv) && fv >= 1;
+        }
+
         std::string roster_json(const Roster& r)
         {
             V o = V::Object();
@@ -3026,7 +3199,16 @@ namespace s2r
                 uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
                 uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
                 size_t hdr_over = 0;
+                bool peer_frag = false;
+                proto::FragRing frag_rx;
+                uint32_t frag_seq = 0;
+                uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
                 std::map<std::string, double> fwd;
+            };
+            struct PreFrag
+            {
+                proto::FragRing ring;
+                double last_at = 0;
             };
             struct Pkg
             {
@@ -3044,6 +3226,7 @@ namespace s2r
             std::function<void(const Roster&)> publish;
             std::vector<Conn> c;
             std::map<std::string, int> by_addr;
+            std::map<std::string, PreFrag> pre_frag;
             std::map<std::string, double> refused;
             std::string nonce;
             std::string sid;
@@ -3058,6 +3241,7 @@ namespace s2r
             uint64_t pkg_size = 0;
             proto::SxStats sxs;
             uint64_t peer_tx = 0, roster_tx = 0, full_tx = 0, app_fwd = 0, byes_rx = 0;
+            uint64_t pre_frag_rx_ok = 0, pre_frag_rx_drop = 0;
 
             explicit Hub(const Config& k) : cfg(k), max(std::clamp(k.maxclients, 1, proto::MAXV)), c((size_t)std::clamp(k.maxclients, 1, proto::MAXV)) {}
 
@@ -3131,10 +3315,95 @@ namespace s2r
             void rx(std::string_view data, const sockaddr_in& from, double now, Stats& st, uint64_t& tot_recv)
             {
                 std::string ak = addr_key(from);
-                bool s2 = data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO;
-                uint8_t typ = s2 ? (uint8_t)data[3] : 0;
                 auto it = by_addr.find(ak);
                 int i = it == by_addr.end() ? -1 : it->second;
+                std::string reasm;
+                bool from_frag = false;
+                size_t wire_sz = data.size();
+                if (proto::is_frag(data))
+                {
+                    proto::FragRing* ring = nullptr;
+                    if (i >= 0)
+                    {
+                        ring = &c[(size_t)i].frag_rx;
+                    }
+                    else
+                    {
+                        auto pfi = pre_frag.find(ak);
+                        if (pfi == pre_frag.end())
+                        {
+                            for (auto pe = pre_frag.begin(); pe != pre_frag.end();)
+                            {
+                                uint64_t d0 = pe->second.ring.rx_drop;
+                                pe->second.ring.evict_expired(now);
+                                uint64_t dd = pe->second.ring.rx_drop - d0;
+                                pre_frag_rx_drop += dd;
+                                st.frag_rx_drop += dd;
+                                if (now - pe->second.last_at > 1.0)
+                                {
+                                    uint64_t di = pe->second.ring.clear_incomplete();
+                                    pre_frag_rx_drop += di;
+                                    st.frag_rx_drop += di;
+                                    pe = pre_frag.erase(pe);
+                                }
+                                else ++pe;
+                            }
+                            if (pre_frag.size() >= 4)
+                            {
+                                auto oldest = pre_frag.begin();
+                                for (auto pe = pre_frag.begin(); pe != pre_frag.end(); ++pe)
+                                    if (pe->second.last_at < oldest->second.last_at) oldest = pe;
+                                uint64_t di = oldest->second.ring.clear_incomplete();
+                                pre_frag_rx_drop += di;
+                                st.frag_rx_drop += di;
+                                pre_frag.erase(oldest);
+                            }
+                            pfi = pre_frag.emplace(ak, PreFrag{}).first;
+                        }
+                        pfi->second.last_at = now;
+                        ring = &pfi->second.ring;
+                    }
+                    uint64_t ok0 = ring->rx_ok, drop0 = ring->rx_drop;
+                    int rc = ring->feed(data, now, reasm);
+                    uint64_t d_ok = ring->rx_ok - ok0;
+                    uint64_t d_drop = ring->rx_drop - drop0;
+                    st.frag_rx_ok += d_ok;
+                    st.frag_rx_drop += d_drop;
+                    if (i >= 0)
+                    {
+                        c[(size_t)i].frag_rx_ok += d_ok;
+                        c[(size_t)i].frag_rx_drop += d_drop;
+                    }
+                    else
+                    {
+                        pre_frag_rx_ok += d_ok;
+                        pre_frag_rx_drop += d_drop;
+                    }
+                    if (rc < 0)
+                    {
+                        st.badpeer++;
+                        warn("peer", "corrupt T_FRAG datagram");
+                        return;
+                    }
+                    if (i >= 0)
+                    {
+                        Conn& kc = c[(size_t)i];
+                        kc.peer_frag = true;
+                        kc.last_rx = now;
+                        kc.rx_max = std::max<uint64_t>(kc.rx_max, wire_sz);
+                    }
+                    if (rc == 0) return;
+                    if (proto::is_frag(reasm))
+                    {
+                        st.badpeer++;
+                        warn("peer", "nested T_FRAG datagram");
+                        return;
+                    }
+                    data = reasm;
+                    from_frag = true;
+                }
+                bool s2 = data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO;
+                uint8_t typ = s2 ? (uint8_t)data[3] : 0;
                 if (s2 && typ == proto::T_BYE)
                 {
                     if (i < 0) return;
@@ -3197,6 +3466,7 @@ namespace s2r
                             admit(j, from, ak, sid, now);
                             i = j;
                         }
+                        if (hdr_has_frag(obj)) c[(size_t)i].peer_frag = true;
                     }
                     else if (typ == proto::T_SXW)
                     {
@@ -3214,7 +3484,20 @@ namespace s2r
                 Conn& k = c[(size_t)i];
                 k.last_rx = now;
                 ++k.rx;
-                k.rx_max = std::max<uint64_t>(k.rx_max, data.size());
+                if (from_frag)
+                {
+                    k.peer_frag = true;
+                    k.rx_max = std::max<uint64_t>(k.rx_max, wire_sz);
+                    auto pfi = pre_frag.find(ak);
+                    if (pfi != pre_frag.end())
+                    {
+                        uint64_t di = pfi->second.ring.clear_incomplete();
+                        pre_frag_rx_drop += di;
+                        st.frag_rx_drop += di;
+                        pre_frag.erase(pfi);
+                    }
+                }
+                else k.rx_max = std::max<uint64_t>(k.rx_max, data.size());
                 if (!k.up)
                 {
                     k.up = true;
@@ -3255,6 +3538,7 @@ namespace s2r
                     if (k.asmb.hdr_n != h0)
                         if (const V* h = k.asmb.hdr())
                         {
+                            if (hdr_has_frag(*h)) k.peer_frag = true;
                             std::string sid = js::py_str(proto::get_or_null(*h, "sid"));
                             if (sid != k.sid)
                             {
@@ -3417,11 +3701,16 @@ namespace s2r
                     return proto::Sender::Err::none;
                 }
                 std::vector<const proto::AppCache*> hv((size_t)max, nullptr);
+                std::vector<bool> no_budget((size_t)max, false);
                 for (int i = 0; i < max; ++i)
-                    if (c[(size_t)i].used) hv[(size_t)i] = &c[(size_t)i].asmb.apps;
+                    if (c[(size_t)i].used)
+                    {
+                        hv[(size_t)i] = &c[(size_t)i].asmb.apps;
+                        no_budget[(size_t)i] = c[(size_t)i].peer_frag;
+                    }
                 std::vector<std::string> common, hdrs;
                 int dropped = 0;
-                auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true);
+                auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget);
                 if (e != proto::Sender::Err::none) return e;
                 sid = snd.sid();
                 if (dropped) { st.tag_drop += (uint64_t)dropped; st.last_drop += (uint64_t)dropped; }
@@ -3432,7 +3721,7 @@ namespace s2r
                     if (!k.used) continue;
                     const size_t hsz = hdrs[(size_t)i].size();
                     if (hsz > k.hdr_over) k.hdr_over = hsz;
-                    auto tx = [&](const std::string& dg)
+                    auto tx_wire = [&](const std::string& dg) -> bool
                     {
                         if (nola::diag::enabled() && k.rx_max > 0 && dg.size() > k.rx_max)
                         {
@@ -3460,8 +3749,14 @@ namespace s2r
                                 k.dg_n[dt]++;
                                 k.dg_max[dt] = std::max<uint64_t>(k.dg_max[dt], dg.size());
                             }
+                            return true;
                         }
-                        else st.senderr++;
+                        st.senderr++;
+                        return false;
+                    };
+                    auto tx = [&](const std::string& dg)
+                    {
+                        proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
                     };
                     tx(hdrs[(size_t)i]);
                     for (auto& d : common) tx(d);
@@ -3475,8 +3770,8 @@ namespace s2r
                 for (const auto& k : c)
                     if (k.used && k.up) ++up_n;
                 if (up_n < 2) return;
-                static const char* const K[] = {"f", "t", "x", "y", "z", "yaw", "vx", "vy"};
-                static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0};
+                static const char* const K[] = {"f", "t", "x", "y", "z", "yaw", "pt", "vx", "vy"};
+                static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0, 0};
                 for (auto& k : c)
                 {
                     if (!k.used || !k.up) continue;
@@ -3485,12 +3780,15 @@ namespace s2r
                     V po = V::Object();
                     po.set("pid", V::Int(k.pid));
                     po.set("sid", proto::get_or_null(*h, "sid"));
-                    for (size_t f = 0; f < 8; ++f) po.set(K[f], num_or(*h, K[f], D[f]));
+                    for (size_t f = 0; f < 9; ++f) po.set(K[f], num_or(*h, K[f], D[f]));
                     const V* x1 = h->get("x1");
                     po.set("x1", V::Str(x1_relay(x1 && x1->t == V::string ? std::string_view(x1->s) : std::string_view(), cfg.relay_tags)));
                     std::string dg = proto::pack(proto::T_PEER, po);
                     for (auto& j : c)
-                        if (&j != &k && j.used && j.up && send(dg, j.addr)) ++peer_tx;
+                        if (&j != &k && j.used && j.up &&
+                            proto::send_maybe_frag(dg, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
+                                                   [&](const std::string& wdg) { return send(wdg, j.addr); }))
+                            ++peer_tx;
                     k.peer_n = k.asmb.hdr_n;
                     k.peer_at = now;
                 }
@@ -3540,7 +3838,9 @@ namespace s2r
                                     nola::diag::note("P1|net|appcache|hit", "hit", p1_now(), [&] {
                                         return "NOLA P1 app cache hit: sender=" + std::to_string(k.pid) + " app=" + hh + " wire=" + std::to_string(pi->second.size());
                                     });
-                                if (send(pi->second, j.addr)) ++app_fwd;
+                                if (proto::send_maybe_frag(pi->second, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
+                                                           [&](const std::string& wdg) { return send(wdg, j.addr); }))
+                                    ++app_fwd;
                                 j.fwd[hh] = now;
                                 ++sent;
                                 break;
@@ -3600,6 +3900,9 @@ namespace s2r
                 {
                     Conn& k = c[(size_t)i];
                     if (!k.used) continue;
+                    uint64_t d0 = k.frag_rx.rx_drop;
+                    k.frag_rx.evict_expired(now);
+                    k.frag_rx_drop += (k.frag_rx.rx_drop - d0);
                     double age = now - k.last_rx;
                     if (k.up && age >= cfg.slot_silent)
                     {
@@ -3609,6 +3912,18 @@ namespace s2r
                         say(fmt("relay hub: pid %d silent: no datagram for %.0f s", k.pid, age));
                     }
                     if (!k.up && cfg.slot_left > 0 && age >= cfg.slot_left) drop(i, fmt("freed: no datagram for %.0f s", age));
+                }
+                for (auto pe = pre_frag.begin(); pe != pre_frag.end();)
+                {
+                    uint64_t d0 = pe->second.ring.rx_drop;
+                    pe->second.ring.evict_expired(now);
+                    pre_frag_rx_drop += (pe->second.ring.rx_drop - d0);
+                    if (now - pe->second.last_at > 1.0)
+                    {
+                        pre_frag_rx_drop += pe->second.ring.clear_incomplete();
+                        pe = pre_frag.erase(pe);
+                    }
+                    else ++pe;
                 }
                 for (auto it = refused.begin(); it != refused.end();)
                 {
@@ -3812,9 +4127,9 @@ namespace s2r
                 js::V m = js::V::Object();
                 m.set("v", js::V::Int(proto::PROTO));
                 m.set("sid", js::V::Str(sid));
-                static const char* const K[] = {"f", "t", "x", "y", "z", "vx", "vy", "yaw"};
-                static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0};
-                for (size_t k = 0; k < 8; ++k) m.set(K[k], num_or(obj, K[k], D[k]));
+                static const char* const K[] = {"f", "t", "x", "y", "z", "vx", "vy", "yaw", "pt"};
+                static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0, 0};
+                for (size_t k = 0; k < 9; ++k) m.set(K[k], num_or(obj, K[k], D[k]));
                 m.set("gt", js::V::Real(-1.0));
                 m.set("wt", js::V::Real(-1.0));
                 m.set("wx", js::V::Int(-1));
@@ -3860,6 +4175,9 @@ namespace s2r
         Roster ros;
         mutable std::mutex ms;
         Stats pub;
+        proto::FragRing frag_rx;
+        bool peer_frag = false;
+        uint32_t frag_seq = 0;
         void run();
     };
 
@@ -4115,6 +4433,9 @@ namespace s2r
             proto::Sender snd;
             proto::Assembler asmb;
             proto::SaveXfer sx(cfg.dir, say);
+            frag_rx.reset();
+            peer_frag = false;
+            frag_seq = 0;
             std::mt19937_64 rng(std::random_device{}());
             std::uniform_real_distribution<double> uni(0.0, 1.0);
             Stats st;
@@ -4325,9 +4646,10 @@ namespace s2r
                         else
                         {
                             std::vector<const proto::AppCache*> hv{&asmb.apps};
+                            std::vector<bool> no_budget{peer_frag};
                             std::vector<std::string> common, hdrs;
                             int dropped = 0;
-                            e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true);
+                            e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget);
                             if (dropped) { st.tag_drop += (uint64_t)dropped; st.last_drop += (uint64_t)dropped; }
                             dgs.clear();
                             if (e == proto::Sender::Err::none)
@@ -4346,32 +4668,33 @@ namespace s2r
                                     const size_t hsz = dgs[0].size();
                                     if (hsz > hdr_over_peer) hdr_over_peer = hsz;
                                 }
-                                for (auto& dg : dgs)
+                                auto tx_wire = [&](const std::string& wdg) -> bool
                                 {
                                     bool ok = s != INVALID_SOCKET && peer_ok &&
-                                              sendto(s, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR;
+                                              sendto(s, wdg.data(), (int)wdg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR;
                                     if (ok)
                                     {
                                         st.sent++;
                                         tot_sent++;
-                                        st.bytes += dg.size();
-                                        st.maxlen = std::max<uint64_t>(st.maxlen, dg.size());
-                                        if (dg.size() > proto::MTU_SAFE) st.big++;
-                                        uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
+                                        st.bytes += wdg.size();
+                                        st.maxlen = std::max<uint64_t>(st.maxlen, wdg.size());
+                                        if (wdg.size() > proto::MTU_SAFE) st.big++;
+                                        uint8_t dt = wdg.size() > 3 && wdg[0] == 'S' && wdg[1] == '2' ? (uint8_t)wdg[3] : 0;
                                         if (dt < proto::DG_TYPES)
                                         {
                                             st.dg_n[dt]++;
-                                            st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
+                                            st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], wdg.size());
                                         }
+                                        return true;
                                     }
-                                    else
-                                    {
-                                        st.senderr++;
-                                        int we = s == INVALID_SOCKET ? -1 : !peer_ok ? -2 : WSAGetLastError();
-                                        warn("send", fmt("sendto failed (%d bytes): %s", (int)dg.size(),
-                                                         we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
-                                    }
-                                }
+                                    st.senderr++;
+                                    int we = s == INVALID_SOCKET ? -1 : !peer_ok ? -2 : WSAGetLastError();
+                                    warn("send", fmt("sendto failed (%d bytes): %s", (int)wdg.size(),
+                                                     we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
+                                    return false;
+                                };
+                                for (auto& dg : dgs)
+                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg, tx_wire);
                             }
                             if (!cfg.record.empty()) fs::append(cfg.record, fs::text_mode(txt + "\n"));
                         }
@@ -4447,6 +4770,32 @@ namespace s2r
                             hub->rx(data, from, now, st, tot_recv);
                             continue;
                         }
+                        std::string reasm;
+                        bool from_frag = false;
+                        if (proto::is_frag(data))
+                        {
+                            uint64_t ok0 = frag_rx.rx_ok, drop0 = frag_rx.rx_drop;
+                            int rc = frag_rx.feed(data, now, reasm);
+                            st.frag_rx_ok += (frag_rx.rx_ok - ok0);
+                            st.frag_rx_drop += (frag_rx.rx_drop - drop0);
+                            if (rc < 0)
+                            {
+                                st.badpeer++;
+                                warn("peer", "corrupt T_FRAG datagram");
+                                continue;
+                            }
+                            peer_frag = true;
+                            rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
+                            if (rc == 0) continue;
+                            if (proto::is_frag(reasm))
+                            {
+                                st.badpeer++;
+                                warn("peer", "nested T_FRAG datagram");
+                                continue;
+                            }
+                            data = reasm;
+                            from_frag = true;
+                        }
                         if (data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO && (uint8_t)data[3] == proto::T_BYE)
                         {
                             uint8_t bt = 0;
@@ -4490,7 +4839,9 @@ namespace s2r
                         auto e = asmb.feed(data, now, msg, &ftyp);
                         if (e == proto::Assembler::Err::none)
                         {
-                            rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
+                            if (!from_frag) rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
+                            if (ftyp == proto::T_HDR)
+                                if (const js::V* h = asmb.hdr(); h && hdr_has_frag(*h)) peer_frag = true;
                             st.recv++;
                             tot_recv++;
                             if (ftyp == proto::T_NPC)
@@ -4556,6 +4907,9 @@ namespace s2r
                 }
                 else
                 {
+                    uint64_t fd0 = frag_rx.rx_drop;
+                    frag_rx.evict_expired(now);
+                    st.frag_rx_drop += (frag_rx.rx_drop - fd0);
                     try
                     {
                         sx.tick(now, sx_send);
@@ -4592,24 +4946,34 @@ namespace s2r
                 if (now - last_stat >= 10)
                 {
                     uint64_t stale = asmb.stale, apps_n = asmb.apps.size(), npcs_n = asmb.npc_count();
+                    uint64_t ftx_msg = st.frag_tx_msg, ftx_dg = st.frag_tx_dg, frx_ok = st.frag_rx_ok, frx_drop = st.frag_rx_drop;
                     if (hub)
                     {
                         stale = apps_n = npcs_n = 0;
+                        ftx_msg = ftx_dg = 0;
+                        frx_ok = hub->pre_frag_rx_ok;
+                        frx_drop = hub->pre_frag_rx_drop;
                         for (auto& k : hub->c)
                             if (k.used)
                             {
                                 stale += k.asmb.stale;
                                 apps_n += k.asmb.apps.size();
                                 npcs_n += k.asmb.npc_count();
+                                ftx_msg += k.frag_tx_msg;
+                                ftx_dg += k.frag_tx_dg;
+                                frx_ok += k.frag_rx_ok;
+                                frx_drop += k.frag_rx_drop;
                             }
                     }
-                    say(fmt("relay stats 10s: sent=%llu (%llu B, max %llu B, over %d B: %llu, tag_drop=%llu) recv=%llu dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
+                    say(fmt("relay stats 10s: sent=%llu (%llu B, max %llu B, over %d B: %llu, tag_drop=%llu) frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu%s recv=%llu dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
                             (unsigned long long)st.sent, (unsigned long long)st.bytes, (unsigned long long)st.maxlen, (int)proto::MTU_SAFE, (unsigned long long)st.big,
                             (unsigned long long)st.last_drop,
+                            (unsigned long long)ftx_msg, (unsigned long long)ftx_dg, (unsigned long long)frx_ok, (unsigned long long)frx_drop,
+                            hub ? "" : (peer_frag ? " peer_frag=1" : " peer_frag=0"),
                             (unsigned long long)st.recv, (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
                             (unsigned long long)st.senderr, (unsigned long long)st.badlocal, (unsigned long long)st.badpeer, (unsigned long long)apps_n,
                             (unsigned long long)npcs_n));
-                    static const char* DT[] = {"-", "HDR", "NPC", "APP", "SXW", "SXI", "SXC", "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR"};
+                    static const char* DT[] = {"-", "HDR", "NPC", "APP", "SXW", "SXI", "SXC", "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG"};
                     auto dgstr = [](const uint64_t* n, const uint64_t* mx, std::string& o) {
                         for (int i = 1; i < proto::DG_TYPES; ++i)
                             if (n[i]) o += std::string(o.empty() ? "" : ",") + DT[i] + ":" + std::to_string((unsigned long long)n[i]) + "/" + std::to_string((unsigned long long)mx[i]);
@@ -4623,36 +4987,44 @@ namespace s2r
                         {
                             auto& k = hub->c[(size_t)i];
                             if (!k.used) continue;
-                            int headroom = (int)proto::MTU_SAFE - (int)k.hdr_over;
-                            if (headroom < 0) headroom = 0;
+                            int headroom = k.peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS) : std::max(0, (int)proto::MTU_SAFE - (int)k.hdr_over);
                             std::string tp, tg;
                             dgstr(k.dg_n, k.dg_max, tp);
                             tagstr(i, tg);
                             size_t raw = snd.x1_len(i);
                             size_t raw_tags = 0;
                             for (auto& kv : snd.x1_tags(i)) raw_tags += kv.second;
-                            say(fmt("relay sizes 10s: client=%d pid=%d rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s", i, k.pid,
+                            say(fmt("relay sizes 10s: client=%d pid=%d peer_frag=%d frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s",
+                                    i, k.pid, k.peer_frag ? 1 : 0, (unsigned long long)k.frag_tx_msg, (unsigned long long)k.frag_tx_dg,
+                                    (unsigned long long)k.frag_rx_ok, (unsigned long long)k.frag_rx_drop,
                                     (unsigned long long)k.rx_max, (unsigned long long)k.tx_max, (unsigned long long)k.hdr_over, (int)proto::MTU_SAFE, (unsigned long long)k.tx_big, headroom,
                                     (unsigned long long)raw, (unsigned long long)raw_tags, tp.empty() ? "-" : tp.c_str(), tg.empty() ? "-" : tg.c_str()));
                             k.tx_n = 0;
                             k.tx_max = 0;
                             k.tx_big = 0;
+                            k.frag_tx_msg = 0;
+                            k.frag_tx_dg = 0;
+                            k.frag_rx_ok = 0;
+                            k.frag_rx_drop = 0;
                             std::fill(std::begin(k.dg_n), std::end(k.dg_n), 0);
                             std::fill(std::begin(k.dg_max), std::end(k.dg_max), 0);
                         }
+                        hub->pre_frag_rx_ok = 0;
+                        hub->pre_frag_rx_drop = 0;
                     }
                     else
                     {
-                        int headroom = (int)proto::MTU_SAFE - (int)hdr_over_peer;
-                        if (headroom < 0) headroom = 0;
+                        int headroom = peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS) : std::max(0, (int)proto::MTU_SAFE - (int)hdr_over_peer);
                         std::string tp, tg;
                         dgstr(st.dg_n, st.dg_max, tp);
                         tagstr(0, tg);
                         size_t raw = snd.x1_len(0);
                         size_t raw_tags = 0;
                         for (auto& kv : snd.x1_tags(0)) raw_tags += kv.second;
-                        say(fmt("relay sizes 10s: view=0 rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s", (unsigned long long)rxmax_peer,
-                                (unsigned long long)st.maxlen, (unsigned long long)hdr_over_peer, (int)proto::MTU_SAFE, (unsigned long long)st.big, headroom,
+                        say(fmt("relay sizes 10s: view=0 peer_frag=%d frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s",
+                                peer_frag ? 1 : 0, (unsigned long long)st.frag_tx_msg, (unsigned long long)st.frag_tx_dg,
+                                (unsigned long long)st.frag_rx_ok, (unsigned long long)st.frag_rx_drop,
+                                (unsigned long long)rxmax_peer, (unsigned long long)st.maxlen, (unsigned long long)hdr_over_peer, (int)proto::MTU_SAFE, (unsigned long long)st.big, headroom,
                                 (unsigned long long)raw, (unsigned long long)raw_tags, tp.empty() ? "-" : tp.c_str(), tg.empty() ? "-" : tg.c_str()));
                     }
                     snd.reset_x1_tags();
@@ -4707,12 +5079,20 @@ namespace s2r
                         pub.stale = 0;
                         pub.apps = 0;
                         pub.npcs = 0;
+                        pub.frag_tx_msg = 0;
+                        pub.frag_tx_dg = 0;
+                        pub.frag_rx_ok = hub->pre_frag_rx_ok;
+                        pub.frag_rx_drop = hub->pre_frag_rx_drop;
                         for (auto& k : hub->c)
                             if (k.used)
                             {
                                 pub.stale += k.asmb.stale;
                                 pub.apps += k.asmb.apps.size();
                                 pub.npcs += k.asmb.npc_count();
+                                pub.frag_tx_msg += k.frag_tx_msg;
+                                pub.frag_tx_dg += k.frag_tx_dg;
+                                pub.frag_rx_ok += k.frag_rx_ok;
+                                pub.frag_rx_drop += k.frag_rx_drop;
                             }
                         pub.byes_rx = hub->byes_rx;
                         pub.peer_tx = hub->peer_tx;
@@ -4731,13 +5111,15 @@ namespace s2r
                         {
                             auto& k = hub->c[(size_t)i];
                             if (!k.used) continue;
-                            pub.x1budget[i] = k.hdr_over < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - k.hdr_over) : 0;
+                            pub.x1budget[i] = k.peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)
+                                                          : (k.hdr_over < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - k.hdr_over) : 0);
                         }
                     }
                     else
                     {
                         pub.rxmax = rxmax_peer;
-                        pub.x1budget[0] = hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0;
+                        pub.x1budget[0] = peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)
+                                                    : (hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0);
                     }
                 }
                 double deadline = next_tick;

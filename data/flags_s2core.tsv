@@ -32,11 +32,11 @@ sautoload	i	0
 savacc	i	5000
 savframe	i	1
 savgain	i	30
-savjit	f	1
-savjitmax	f	0.15
+savjit	f	0.7
+savjitmax	f	0.04
 savlead	i	200
 savsnap	i	700
-savxtra	f	0.25
+savxtra	f	0.12
 savyawf	i	20
 sb164off	i	0
 sbodyoffdestroy	i	0
@@ -75,7 +75,7 @@ scllease	i	3
 scllog	i	1
 sclmax	i	6
 scloot	i	1
-sclr	i	2500
+sclr	i	4000
 sclrc	i	5
 sclsend	i	4000
 sclsid	s	Nola_RemoteTarget
@@ -316,8 +316,8 @@ snscap	i	0
 snsdead	i	3
 snsgain	i	7
 snsip	i	1
-snsipmax	f	0.5
-snsippad	f	0.05
+snsipmax	f	0.12
+snsippad	f	0.025
 snslog	i	1
 snsmooth	i	0
 snsnoback	i	1

@@ -1058,6 +1058,11 @@ bool Travel::ftRemote(double now, double maxAge, Vec3& out) {
 
 std::string Travel::ftLockNow() { return ftLock(env_->now()); }
 
+void Travel::ftSuppress(double secs) {
+    if (secs <= 0 || !env_) return;
+    ft_.selfUntil = std::max(ft_.selfUntil, env_->now() + secs);
+}
+
 std::string Travel::ftLock(double now) {
     if (env_->pcCinematicLocked()) return "cinematica";
     if (!env_->dialogValid() || now - ft_.dwAt > 2) {
@@ -1498,6 +1503,7 @@ bool s2m_travel_frozen() { return g_travel && g_travel->frozen(); }
 bool s2m_travel_god_held() { return g_travel && g_travel->godHeld(); }
 bool s2m_travel_tpf_busy() { return g_travel && g_travel->tpf().job.has_value(); }
 std::string s2m_travel_ft_lock() { return g_travel ? g_travel->ftLockNow() : std::string(); }
+void s2m_travel_suppress_ft(double secs) { if (g_travel) g_travel->ftSuppress(secs); }
 void s2m_travel_shutdown() { if (g_travel) g_travel->shutdown(); }
 double s2m_travel_leash_m() { return g_travel ? g_travel->leashM() : 350; }
 void s2m_travel_leash_check(const s2t::Remote& r, const s2t::Vec3& p) { if (g_travel) g_travel->leashCheck(r, p); }

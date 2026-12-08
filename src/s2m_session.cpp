@@ -149,7 +149,7 @@ std::string Val::str() const { return t == 2 ? s : ns(n); }
 
 const char* Session::kHcKeys =
     "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror n7 dmir dmirpick cjoin "
-    "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash artsync idrop qshare "
+    "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync idrop qshare "
     "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync iamir vendmir vendone npsmove "
     "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale";
 
@@ -200,6 +200,8 @@ void Session::tick1000() {
             settimeDone_ = st;
             setGameTime((st / 100) % 24, st % 100, 0, "flag settime", false);
         }
+    } else if (env_.host()) {
+        fastTime();
     }
 }
 
@@ -220,10 +222,15 @@ void Session::onSnapshot() {
                 double diff = std::fabs(tod - c.mine);
                 if (diff > 43200) diff = 86400 - diff;
                 bool ahead = lmod(tod - c.mine, 86400) > 43200;
-                if (!c.w && ahead && F("syncback", 0) != 1) {
+                if (ahead && F("syncback", 0) != 1) {
                     if (diff > F("syncthresh", 600) && env_.clock() > *c.at) {
                         *c.at = env_.clock() + F("syncgap", 30);
-                        log(fmt("TIME: sync %s ignorado, cliente adiantado %.0f s (voltar custaria um dia de jogo)", c.k, diff));
+                        if (c.w) {
+                            ++wtBackBlk_;
+                            log(fmt("TIME: sync wt ignorado, cliente adiantado %.0f s (evitou +24h) [#%d]", diff, wtBackBlk_));
+                        } else {
+                            log(fmt("TIME: sync %s ignorado, cliente adiantado %.0f s (voltar custaria um dia de jogo)", c.k, diff));
+                        }
                     }
                     continue;
                 }
@@ -458,14 +465,38 @@ std::string Session::outManifestDetail() {
     for (int v = 1; v < kViews; ++v) sk = sk * 31 + vpeer_[v].sessions;
     if (sk != mdSess_) {
         mdSess_ = sk;
-        mdBurstUntil_ = now + 5.0;
+        mdBurstStart_ = now;
+        mdPeriodicUntil_ = -1e9;
         mdNext_ = now + 30.0;
+        mdWasOn_ = false;
+        log(fmt("NOLA #MH: burst armed (3x0.20s at t=0,1,2s; periodic every 30s; total_tx=%d pulses=%d)", mdTxCount_, mdPulseCount_));
     }
-    const bool burst = now < mdBurstUntil_;
-    const bool periodic = now >= mdNext_;
-    if (!burst && !periodic) return {};
-    if (periodic) mdNext_ = now + 30.0;
-    return env_.modDetailForBudget(env_.modDetailBudget());
+    const double dt = now - mdBurstStart_;
+    const bool burst = dt >= 0.0 && ((dt < 0.20) || (dt >= 1.0 && dt < 1.20) || (dt >= 2.0 && dt < 2.20));
+    bool periodic = false;
+    if (now >= mdNext_) {
+        mdPeriodicUntil_ = now + 0.20;
+        mdNext_ = now + 30.0;
+        periodic = true;
+    } else if (now < mdPeriodicUntil_) {
+        periodic = true;
+    }
+    if (!burst && !periodic) {
+        mdWasOn_ = false;
+        return {};
+    }
+    std::string out = env_.modDetailForBudget(env_.modDetailBudget());
+    if (!out.empty()) {
+        ++mdTxCount_;
+        if (!mdWasOn_) {
+            mdWasOn_ = true;
+            ++mdPulseCount_;
+            if (!burst) {
+                log(fmt("NOLA #MH: periodic pulse #%d (total_tx=%d bytes=%d)", mdPulseCount_, mdTxCount_, (int)out.size()));
+            }
+        }
+    }
+    return out;
 }
 
 void Session::modCheck(Peer& p, const std::string& who) {
@@ -528,13 +559,75 @@ void Session::wxTick() {
     bool fresh = false;
     if (hasP && (!W.paddr || *W.paddr != paddr)) { W.paddr = paddr; fresh = true; W.done = false; wxLock(now, "pawn novo"); }
     if (peer_.sessions != W.sess) { W.sess = peer_.sessions; fresh = true; W.done = false; }
-    if (fresh) W.instant = true;
+    if (fresh) {
+        W.instant = true;
+        W.resetEm7Wave();
+        W.em7PrevHostOn = false;
+    }
+    const int rawRwx = rwx;
+    bool hostEmOn = false;
+    int curHostEmN = -1;
+    {
+        std::string e;
+        if (env_.x1part("E", e) && !e.empty()) {
+            if (e[0] == '1') hostEmOn = true;
+            if (e.size() >= 3 && isdigit((unsigned char)e[0]) && e[1] == ',') {
+                size_t i = 2;
+                while (i < e.size() && isdigit((unsigned char)e[i])) i++;
+                if (i > 2) curHostEmN = atoi(e.substr(2, i - 2).c_str());
+            }
+        }
+    }
+    const bool hostEmRose = hostEmOn && !W.em7PrevHostOn;
+    if (rawRwx != 7 && !(rawRwx == 8 && hostEmOn)) {
+        W.resetEm7Wave();
+    }
+    if (!fresh) {
+        if (mine == 7) {
+            if (!W.em7Active) {
+                W.em7Active = true;
+                W.em7Since = now;
+            }
+            if (hostEmOn) {
+                W.em7SawHostOn = true;
+                if (curHostEmN >= 0) W.em7DoneN = curHostEmN;
+            }
+        } else if (W.em7Active) {
+            if (now - W.em7Since >= 15.0) {
+                W.em7Done = true;
+                W.em7DoneAt = now;
+                if (hostEmOn) {
+                    W.em7SawHostOn = true;
+                    if (curHostEmN >= 0) W.em7DoneN = curHostEmN;
+                }
+                W.em7Active = false;
+            } else {
+                W.em7Active = false;
+                W.em7Since = 0.0;
+                W.em7SawHostOn = false;
+                W.em7DoneN = -1;
+            }
+        }
+        if (W.em7Done && hostEmOn) {
+            if (!W.em7SawHostOn && (now - W.em7DoneAt) < 30.0) {
+                W.em7SawHostOn = true;
+                if (curHostEmN >= 0) W.em7DoneN = curHostEmN;
+            } else if ((W.em7DoneN >= 0 && curHostEmN >= 0 && curHostEmN != W.em7DoneN)
+                       || (!W.em7SawHostOn && (now - W.em7DoneAt) >= 30.0)
+                       || (W.em7DoneN < 0 && W.em7SawHostOn && hostEmRose)) {
+                W.resetEm7Wave();
+                W.done = false;
+                W.retryAt = 0;
+            }
+        }
+    }
     if (now >= W.lockAt) {
         double cur;
         if (env_.getReqDur(cur) && cur < 1e8 && mine != 8 && mine != 7) wxLock(now, "o jogo escolheu de novo");
         else W.lockAt = now + 10;
     }
     if (rwx != W.host) { W.host = rwx; W.done = false; W.retried = false; W.checkAt.reset(); }
+    if (W.checkAt && W.checkWant == 7 && W.em7Done) W.checkAt.reset();
     if (W.checkAt && now >= *W.checkAt) {
         int want = W.checkWant;
         W.checkAt.reset();
@@ -557,7 +650,31 @@ void Session::wxTick() {
         W.done = false;
     }
     wxAt_ = now + 60;
-    if (rwx == 8) rwx = mine;
+    bool emNow = hostEmOn || env_.emissionActive() == 1;
+    if (rwx == 8) {
+        if (emNow) {
+            if (W.slot8Log != 1) {
+                W.slot8Log = 1;
+                log(fmt("NOLA clima: slot 8 (CalmBeforeEmission) ignorado (emNow=1 hostEm=%d mineEm=%d)", hostEmOn ? 1 : 0, env_.emissionActive() == 1 ? 1 : 0));
+            }
+            rwx = mine;
+        } else if (W.slot8Log != 2) {
+            W.slot8Log = 2;
+            log("NOLA clima: slot 8 (CalmBeforeEmission/DWO) sincronizado (emNow=0)");
+        }
+    } else {
+        W.slot8Log = 0;
+    }
+    if (W.em7Done && rwx == 7) {
+        if (W.checkAt && W.checkWant == 7) W.checkAt.reset();
+        if (mine != 7 && now - W.em7Log >= 10.0) {
+            W.em7Log = now;
+            log(fmt("NOLA wx: em7Done suprimiu XForceWeather(7) repetido (mine=%d hostEm=%d doneN=%d)",
+                    mine, hostEmOn ? 1 : 0, W.em7DoneN));
+        }
+        W.em7PrevHostOn = hostEmOn;
+        return;
+    }
     if (rwx == 7 && mine != 7) W.instant = true;
     bool hard = (mine == 7) != (rwx == 7);
     if (mine != rwx && now >= W.next && (!W.done || now >= W.retryAt)) {
@@ -574,16 +691,70 @@ void Session::wxTick() {
         W.checkAt = now + 2;
         W.checkWant = rwx;
         W.checkHow = how;
-        if (rwx != 7) wxLock(now, "depois da troca");
+        if (rwx != 7 && rwx != 8) wxLock(now, "depois da troca");
     }
+    W.em7PrevHostOn = hostEmOn;
 }
 
 void Session::emRelease(const std::string& why) {
     if (!em_.paused) return;
+    double now = env_.clock();
+    if (now < em_.releaseRetryAt) return;
     bool ok = env_.cmdEm("XResumeScheduledEmission");
-    em_.paused = false;
-    em_.addr.reset();
-    log("NOLA emission: agenda propria de volta (" + why + ") ok=" + tb(ok));
+    if (ok) {
+        em_.paused = false;
+        em_.saveHold = false;
+        em_.addr.reset();
+        em_.releaseRetryAt = 0;
+    } else {
+        em_.releaseRetryAt = now + 2.0;
+    }
+    log("NOLA emission: agenda propria de volta (" + why + ") ok=" + tb(ok) + (ok ? "" : " (mantido paused=1 para nova tentativa)"));
+}
+
+bool Session::emSaveBegin(const char* why) {
+    if (!em_.paused || em_.saveHold) return false;
+    double now = env_.clock();
+    bool ok = env_.cmdEm("XResumeScheduledEmission");
+    if (ok) {
+        em_.saveHold = true;
+        em_.saveHoldAt = now;
+    }
+    log(fmt("NOLA emission: emSaveBegin (%s) XResumeScheduledEmission ok=%s paused=%d hold=%d",
+            why && *why ? why : "save", tb(ok).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
+    return ok;
+}
+
+bool Session::emSaveEnd(const char* why) {
+    if (!em_.saveHold) return false;
+    double now = env_.clock();
+    double elapsedMs = std::max(0.0, (now - em_.saveHoldAt) * 1000.0);
+    bool ok = env_.cmdEm("XPauseScheduledEmission");
+    em_.saveHold = false;
+    em_.paused = ok;
+    if (!ok) em_.pauseRetryAt = now + 5.0;
+    log(fmt("NOLA emission: emSaveEnd (%s) elapsed=%.0fms XPauseScheduledEmission ok=%s paused=%d hold=%d",
+            why && *why ? why : "done", elapsedMs, tb(ok).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
+    return ok;
+}
+
+bool Session::emResumeManual() {
+    bool ok = env_.cmdEm("XResumeScheduledEmission");
+    if (ok) {
+        em_.paused = false;
+        em_.saveHold = false;
+        em_.addr.reset();
+        em_.releaseRetryAt = 0;
+    }
+    log(fmt("NOLA emission: manual emresume -> XResumeScheduledEmission ok=%s paused=%d hold=%d",
+            tb(ok).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
+    return ok;
+}
+
+std::string Session::status() const {
+    return fmt("session peer=%s em paused=%d hold=%d ron=%d retries=%d wt_back_blk=%d mh_tx=%d",
+               peer_.state.c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0, em_.ron ? 1 : 0,
+               em_.pauseRetries, wtBackBlk_, mdTxCount_);
 }
 
 std::string Session::outEm() {
@@ -628,12 +799,17 @@ void Session::emTick() {
             if (E.on || o) log("NOLA emission: host " + (o ? ("EMISSAO #" + std::to_string(E.n) + " comecou") : std::string("emissao terminou")));
             E.on = o;
         }
-        if (F("emtest", 0) != 1) return;
+        if (F("emtest", 0) != 1) {
+            if (E.paused) emRelease("papel host");
+            return;
+        }
     }
+    if (E.saveHold && now - E.saveHoldAt > 12.0) emSaveEnd("timeout 12s");
     uintptr_t addr;
     if (!env_.ioPawn(addr) && !env_.anyPawn(addr)) return;
     if (!E.addr || *E.addr != addr) {
         E.addr = addr;
+        E.saveHold = false;
         E.stopAt = 0;
         E.stops = 0;
         E.offAt = now - F("emgrace", 10);
@@ -642,7 +818,14 @@ void Session::emTick() {
         E.ran = false;
         if (F("emreset", 0) == 1) E.paused = emReset("pawn novo");
         else E.paused = env_.cmdEm("XPauseScheduledEmission");
+        if (!E.paused) E.pauseRetryAt = now + 5.0;
         log("NOLA emission: agenda propria de emissoes em pausa ok=" + tb(E.paused));
+    } else if (!E.paused && !E.saveHold && now >= E.pauseRetryAt) {
+        E.pauseRetryAt = now + 5.0;
+        ++E.pauseRetries;
+        if (F("emreset", 0) == 1) E.paused = emReset("nova tentativa");
+        else E.paused = env_.cmdEm("XPauseScheduledEmission");
+        log(fmt("NOLA emission: nova tentativa #%d de pausar agenda propria ok=%s", E.pauseRetries, tb(E.paused).c_str()));
     }
     std::string c;
     int n = 0;
@@ -723,7 +906,7 @@ void Session::emTick() {
         if (ron) {
             E.offAt.reset();
             E.stops = 0;
-            if (F("emstart", 0) == 1 && !mine && E.startedN != n) {
+            if (F("emstart", 0) == 1 && !mine && E.startedN != n && E.seenK != E.hk) {
                 E.startedN = n;
                 bool ok = env_.cmdEm("XStartEmission");
                 log("NOLA emission: host em emissao #" + std::to_string(n) + " -> XStartEmission (uma vez) ok=" + tb(ok) + " " + (ok ? "" : "false"));

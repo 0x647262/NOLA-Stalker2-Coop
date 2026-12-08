@@ -60,10 +60,44 @@ namespace s2r
     namespace proto
     {
         constexpr int PROTO = 2;
-        constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9, T_FULL = 10, T_DISC = 11, T_DISCR = 12;
+        constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9, T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13;
         constexpr int MAXV = 4;
-        constexpr size_t MTU_SAFE = 1200; // diagnostic threshold only: never enforced as an MTU
-        constexpr int DG_TYPES = 13;
+        constexpr size_t MTU_SAFE = 1200; // wire datagram size cap when peer supports T_FRAG (diagnostic threshold otherwise)
+        constexpr int DG_TYPES = 14;
+        constexpr size_t FRAG_HDR = 10; // "S2" | PROTO | T_FRAG | u32 msg_id (LE) | u8 idx | u8 total
+        constexpr size_t FRAG_SLICE = MTU_SAFE - FRAG_HDR; // 1190 B max payload per wire fragment
+        constexpr uint8_t FRAG_MAX_PARTS = 64;
+        constexpr int FRAG_RING_SLOTS = 8;
+        constexpr double FRAG_TTL = 0.25;
+
+        inline bool is_frag(std::string_view dg)
+        {
+            return dg.size() >= 4 && dg[0] == 'S' && dg[1] == '2' && (uint8_t)dg[2] == PROTO && (uint8_t)dg[3] == T_FRAG;
+        }
+        bool frag_split(std::string_view dg, uint32_t msg_id, std::vector<std::string>& out);
+
+        struct FragRing
+        {
+            struct Slot
+            {
+                bool used = false;
+                uint32_t msg_id = 0;
+                uint8_t total = 0;
+                uint64_t got_mask = 0;
+                double last_at = 0;
+                std::vector<std::string> parts;
+            };
+            std::array<Slot, FRAG_RING_SLOTS> slots{};
+            uint64_t rx_ok = 0;
+            uint64_t rx_drop = 0;
+            uint64_t rx_bad = 0;
+
+            // Returns 1 if reassembled message is ready in `out`, 0 if valid partial/duplicate, -1 if malformed.
+            int feed(std::string_view dg, double now, std::string& out);
+            void evict_expired(double now);
+            uint64_t clear_incomplete();
+            void reset();
+        };
 
         // Diagnostic only: per-tag payload sizes of an x1 line ("#TAG:payload#TAG:...").
         std::vector<std::pair<std::string, size_t>> x1_tag_sizes(std::string_view x1);
@@ -99,7 +133,8 @@ namespace s2r
             enum class Err : uint8_t { none = 0, json, proto, shape };
             Err split(std::string_view txt, double now, const AppCache& have, std::vector<std::string>& out, std::string& msg);
             Err split_n(std::string_view txt, double now, const std::vector<const AppCache*>& haves, std::vector<std::string>& common, std::vector<std::string>& hdrs,
-                        std::string& msg, const std::vector<std::string>* strip_tags = nullptr, int* budget_dropped = nullptr, bool utf8_checked = false);
+                        std::string& msg, const std::vector<std::string>* strip_tags = nullptr, int* budget_dropped = nullptr, bool utf8_checked = false,
+                        const std::vector<bool>* no_budget = nullptr);
             const std::set<std::string>& local_need() const { return local_need_; }
             const std::string& sid() const { return sid_; }
 
@@ -280,6 +315,7 @@ namespace s2r
         uint64_t peer_tx = 0, roster_tx = 0, full_tx = 0, peer_rx = 0, roster_rx = 0, full_rx = 0, app_fwd = 0;
         uint64_t disc_rx = 0, disc_tx = 0;
         uint64_t tag_drop = 0, last_drop = 0; // optional x1 tags removed by the all-tag budget
+        uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
         uint64_t rxmax = 0; // largest datagram received (non-hub: the single peer)
         uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
         int x1budget[proto::MAXV] = {}; // per-view x1 byte budget measured from that peer

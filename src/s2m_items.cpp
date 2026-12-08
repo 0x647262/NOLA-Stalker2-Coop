@@ -214,6 +214,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::deque<LootReply> replyQ;
             long long xi = 0;
             double xAt = 0;
+            double xWinAt = -1e9;
+            std::string xCached;
+            long long xBatches = 0;
+            long long xSuppressed = 0;
+            size_t xPeakBytes = 0;
             double reqSeen = 0;
             std::optional<double> latchUsed;
             bool hotIn = false;
@@ -382,6 +387,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool ylOk = false;
             bool boxLoaded = false;
             Counts box;
+            bool suppressedLog = false;
         };
         struct ApPlace
         {
@@ -822,13 +828,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             return !qs(s) && (isSid(s) || (isOn() && s2x_is::sidOk(s)));
         }
 
-        Counts countAll(Obj o)
+        Counts countAll(Obj o, bool all = true)
         {
             Counts t;
             if (!VAL(o)) return t;
             if (!E().invReadable(o)) { ++S().invGuard; return t; }
             Counts raw;
-            if (E().natItems(o, 0, true, raw))
+            if (E().natItems(o, 0, all, raw))
             {
                 for (auto& kv : raw)
                     if (kv.second > 0 && isSid(kv.first)) t[kv.first] = kv.second;
@@ -1497,6 +1503,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.ss = Ss{};
             if (!HOST()) E().writeText("ss_box.txt", "");
             st.loot.xi = 0;
+            st.loot.xWinAt = -1e9;
+            st.loot.xCached.clear();
             st.loot.given.clear();
             st.loot.qkeep.clear();
             qgReset(why.c_str());
@@ -1676,7 +1684,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             {
                                 double t0 = NOW();
                                 std::vector<std::string> items;
-                                Counts c = countAll(o);
+                                Counts c = countAll(o, false);
                                 for (auto& s : sids()) { auto f = c.find(s); if (f != c.end()) items.push_back(s + "x" + lld(f->second)); }
                                 L.given.insert(id);
                                 bool hasQi = false;
@@ -1819,17 +1827,60 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (HOST())
             {
                 auto& TL = st.tk.list;
-                std::vector<std::string> part;
                 std::string cid = E().campaign();
-                if (!cid.empty()) part.push_back("=" + cid);
-                if (!TL.empty())
+                if (cid.empty() && TL.empty())
                 {
-                    long long n = (long long)TL.size();
-                    L.xi = (L.xi % n) + 1;
-                    if (now - L.xAt >= 0.3) { L.xAt = now; L.xi = L.xi % n + 1; }
-                    for (long long i = 0; i <= std::min<long long>(3, n - 1); ++i) part.push_back(TL[(size_t)((L.xi + i - 1) % n)]);
+                    L.xCached.clear();
+                    L.xWinAt = -1e9;
                 }
-                if (!part.empty()) s += "#X:" + join(part, "|");
+                else
+                {
+                    constexpr double kXPulse = 0.25;
+                    constexpr double kXPeriod = 0.45;
+                    constexpr size_t kXMaxBytes = 400;
+                    const double elapsed = now - L.xWinAt;
+                    if (L.xWinAt < -1e8 || elapsed < 0 || elapsed >= kXPeriod)
+                    {
+                        std::vector<std::string> part;
+                        size_t bytes = 3; // "#X:"
+                        if (!cid.empty())
+                        {
+                            std::string cp = "=" + cid;
+                            bytes += cp.size();
+                            part.push_back(std::move(cp));
+                        }
+                        if (!TL.empty())
+                        {
+                            long long n = (long long)TL.size();
+                            if (L.xi < 0 || L.xi >= n) L.xi = 0;
+                            long long emitted = 0;
+                            long long maxTake = std::min<long long>(4, n);
+                            for (long long i = 0; i < maxTake; ++i)
+                            {
+                                const std::string& ent = TL[(size_t)((L.xi + i) % n)];
+                                size_t add = (part.empty() ? 0 : 1) + ent.size();
+                                if (emitted > 0 && bytes + add > kXMaxBytes) break;
+                                bytes += add;
+                                part.push_back(ent);
+                                ++emitted;
+                            }
+                            L.xi = (L.xi + emitted) % n;
+                        }
+                        L.xCached = part.empty() ? std::string() : ("#X:" + join(part, "|"));
+                        L.xWinAt = now;
+                        L.xAt = now;
+                        ++L.xBatches;
+                        if (L.xCached.size() > L.xPeakBytes) L.xPeakBytes = L.xCached.size();
+                    }
+                    if (now - L.xWinAt < kXPulse)
+                    {
+                        if (!L.xCached.empty()) s += L.xCached;
+                    }
+                    else
+                    {
+                        ++L.xSuppressed;
+                    }
+                }
                 if (!L.corpses.empty()) s += "#C:" + L.corpses;
                 auto& Q = L.replyQ;
                 if (!Q.empty())
@@ -3165,7 +3216,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (sid && lsRows().count(*sid)) return sid;
             return std::nullopt;
         }
-        Counts lsCount(Obj o) { return countAll(o); }
+        Counts lsCount(Obj o) { return countAll(o, false); }
         Ls& lsScan()
         {
             State& st = S();
@@ -4270,7 +4321,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (a && E().loc(a, q))
                 {
                     std::string c = firstTok(E().full(a));
-                    id = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);
+                    if (FON("sharedstash") && has(c, "PlayerStash"))
+                        id = "PlayerStash_Global";
+                    else
+                        id = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);
                 }
             }
             if (id && clIs(pw)) return;
@@ -4541,8 +4595,22 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             for (auto& s : nodeBits(prefix, sid, n)) S().it.run.push_back(s);
         }
+        bool sstashOn() { return FON("sstash") && !FON("sharedstash"); }
+        void ssNoteSuppressed()
+        {
+            if (FON("sstash") && FON("sharedstash") && !S().ss.suppressedLog)
+            {
+                S().ss.suppressedLog = true;
+                LOG("NOLA stash: legacy sstash suppressed (sharedstash=1)");
+            }
+        }
         std::string stashNoteI(const std::string& ops)
         {
+            if (FON("sharedstash"))
+            {
+                ssNoteSuppressed();
+                return "";
+            }
             Ss& Sx = ssInit();
             ssOps(Sx.led, ops);
             ssRecord(Sx, ops);
@@ -4553,7 +4621,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
         std::string ssOutI()
         {
-            if (!FON("sstash")) return "";
+            if (!sstashOn()) { ssNoteSuppressed(); return ""; }
             Ss& Sx = ssInit();
             double now = NOW();
             std::vector<ItOutE> keep;
@@ -4594,7 +4662,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
         void ssTick()
         {
-            if (!FON("sstash")) return;
+            if (!sstashOn())
+            {
+                ssNoteSuppressed();
+                S().ss.open.reset();
+                S().ss.out.clear();
+                S().mc.yr.clear();
+                return;
+            }
             State& st = S();
             Ss& Sx = ssInit();
             double now = NOW();
@@ -5132,6 +5207,33 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             return false;
         }
 
+        uint64_t fnv64(const std::string& s)
+        {
+            uint64_t h = 14695981039346656037ULL;
+            for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
+            return h ? h : 1;
+        }
+        void clPushDeadMarks(Cl& C)
+        {
+            if (HOST()) return;
+            std::vector<DeadMark> marks;
+            if (!C.silent)
+            {
+                for (const auto& kv : C.R)
+                {
+                    const ClR& R = kv.second;
+                    if (!R.gone && R.str != "-" && clVis(R.str))
+                        marks.push_back(DeadMark{fnv64(kv.first), R.x, R.y, R.z});
+                }
+            }
+            E().setDeadMarkers(marks);
+        }
+        double clRange()
+        {
+            double r = F("clr", 4000);
+            return r == 2500.0 ? 4000.0 : r;
+        }
+
         Cl& clSt()
         {
             State& st = S();
@@ -5140,6 +5242,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 if (st.cl->B.size() + st.cl->K.size() > 0) LOG(sf("NOLA cloot: mundo novo -> %d corpos de saque e %d corpos do host esquecidos sem tocar", (int)st.cl->B.size(), (int)st.cl->K.size()));
                 if (!st.cl->gcLast.empty() && st.cl->gcLast != "0") E().gcFeed(0, {});
+                E().setDeadMarkers({});
                 st.cl.reset();
             }
             if (!st.cl)
@@ -5161,7 +5264,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!E().invReadable(o)) { ++S().invGuard; return; }
             bool useQ = quest && qtOk();
             Counts raw;
-            if (E().natItems(o, 0, true, raw))
+            if (E().natItems(o, 0, false, raw))
             {
                 for (auto& kv : raw)
                 {
@@ -6088,6 +6191,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     else keep.push_back(tk);
                 }
                 C.T = keep;
+                clPushDeadMarks(C);
             }
             auto ad = clOpenAddr(lp);
             std::optional<std::string> hid, kind;
@@ -6319,7 +6423,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 const char* why = nullptr;
                 if (!W) why = "fora da lista";
                 else if (W->str == "-" || !clVis(W->str)) why = "vazio";
-                else if (d2(*W) > sq(F("clr", 2500) + 1500)) why = "longe";
+                else if (d2(*W) > sq(clRange() + 1500)) why = "longe";
                 else if (W->str != B.wstr && W->str != B.hstr && !W->block) why = "lista mudou; refeito";
                 if (why && B.nat && (!C.open || *C.open != hid) && (std::string(why) == "vazio" || std::string(why) == "lista mudou; refeito"))
                 {
@@ -6400,7 +6504,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool nat = !HOST() && clNatOn();
             if (!canSpawn && !nat) return;
             std::vector<std::pair<double, std::string>> cand;
-            double clr2 = sq(F("clr", 2500));
+            double clr2 = sq(clRange());
             for (auto& kv : w)
             {
                 const ClW& W = kv.second;
@@ -6659,6 +6763,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (o) E().setInteraction(o, true);
                 }
             if (!C.gcLast.empty() && C.gcLast != "0") E().gcFeed(0, {});
+            E().setDeadMarkers({});
             C.map.clear();
             C.mapOk = false;
             S().cl.reset();
@@ -7024,6 +7129,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         gClear();
         dropClear("role changed");
         if (S().cl) clOff(*S().cl);
+        E().setDeadMarkers({});
         S().qg.loaded = false;
         qgReset("papel mudou");
         LOG(std::string("NOLA TAKEN: role is now ") + ROLE() + ": the taken list reloads for this role");
@@ -7098,6 +7204,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             // A fresh #IDS re-enables reconciliation.
             st.drop.snap = false;
             st.drop.cl.clear();
+            E().setDeadMarkers({});
         }
     }
 
@@ -7199,7 +7306,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
     std::string outIDU() { return g_env ? outGuard([] { return dropOutU(); }) : ""; }
     std::string outGR() { return mcHostOut() && FON("ground") ? relOut("GR", S().mc.gr, 4) : ""; }
     std::string outUR() { return mcHostOut() && FON("itake") ? relOut("UR", S().mc.ur, F("resend", 6)) : ""; }
-    std::string outYR() { return mcHostOut() && FON("sstash") ? relOut("YR", S().mc.yr, 2) : ""; }
+    std::string outYR() { return mcHostOut() && sstashOn() ? relOut("YR", S().mc.yr, 2) : ""; }
     std::string outCLH()
     {
         if (!mcHostOut() || F("cloot", 0) != 1 || S().mc.co.empty()) return "";
@@ -7332,6 +7439,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
         }
         return s;
+    }
+    std::string statusExtra()
+    {
+        if (!g_env) return "";
+        const Loot& L = S().loot;
+        return sf(" xBatch=%lld xSupp=%lld xPeak=%zu", L.xBatches, L.xSuppressed, L.xPeakBytes);
     }
 #if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
     void census(std::vector<cen::Row>& out)

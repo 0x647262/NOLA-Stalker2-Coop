@@ -1486,6 +1486,11 @@ namespace s2m_save
             if (!(valid(pw) && pw == R.addr)) return;
             R.done = true;
             if (N.bootGo) { N.bootGo = false; L(F("NOLA n7boot: save pareado carregado (%d passos do host no registro, host %d)", R.n, kh)); return; }
+            if (fl("hostinvsave", 1) == 1)
+            {
+                L(F("NOLA n7boot: hostinvsave=1 ativo (%d passos, host %d): inventario gerido pelo cofre do host (sem troca para save local antigo)", R.n, kh));
+                return;
+            }
             BootRec Rc = R;
             if (sxBoot(cid, kh, Rc)) return;
             bool other = isOther(Rc, cid);
@@ -1569,6 +1574,11 @@ namespace s2m_save
                 return;
             }
             N.hldSeen = n;
+            if (fl("hostinvsave", 1) == 1)
+            {
+                L(F("NOLA n7: host comecou a carregar o save %s (inicio #%d, kh=%d): hostinvsave=1 espera o host terminar para buscar o save dele direto no lshold", guid.substr(0, 8).c_str(), n, kh));
+                return;
+            }
             if (fl("n7early") != 1) return;
             std::string g8 = guid.substr(0, 8);
             bool always = fl("n7always") == 1;
@@ -1594,18 +1604,23 @@ namespace s2m_save
             }
         }
 
-        void wpFreeze()
+        std::string wpFreeze(const std::string& wantGuid = {})
         {
-            if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh) return;
+            if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh) return {};
             std::string g, e;
-            if (E->wpFreeze(N.hs, *N.kh, g, e))
-                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: guid=%s", N.hs, *N.kh, g.c_str()));
-            else
-                L(F("NOLA wpkg: host save #%d (kh=%d) NOT frozen: %s; clients get no world package for it", N.hs, *N.kh, e.c_str()));
+            if (E->wpFreezeGuid(N.hs, *N.kh, wantGuid, g, e))
+            {
+                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: guid=%s%s", N.hs, *N.kh, g.c_str(),
+                    wantGuid.empty() ? "" : " (loaded save)"));
+                return g;
+            }
+            L(F("NOLA wpkg: host save #%d (kh=%d) NOT frozen: %s; clients get no world package for it", N.hs, *N.kh, e.c_str()));
+            return {};
         }
 
         std::string wpAsk(int hs, int kh, const std::string& cid, bool ok, double t)
         {
+            if (fl("hostinvsave", 1) == 1) return "";
             if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1) return "";
             if (!ok) { L(F("NOLA wpkg: host save #%d: no world package (same save folder as the host, D13)", hs)); return ""; }
             if (N.wp) L(F("NOLA wpkg: host save #%d supersedes the pending world package of save #%d", hs, N.wp->hs));
@@ -1688,6 +1703,7 @@ namespace s2m_save
 
         void wspTick(double t)
         {
+            if (fl("hostinvsave", 1) == 1) return;
             if (fl("wsplice", 1) != 1 || fl("wpkg", 1) != 1 || fl("n7sv") != 1 || fl("csave") != 1 || !client()) return;
             if (N.wsp && N.wsp->run)
             {
@@ -1873,6 +1889,13 @@ namespace s2m_save
                 else if (N.stage != "idle") L(F("NOLA n7: host carregou de novo (#%d) durante o retorno: o catch-up em curso segue o host", hl));
                 else if (!ok) L(F("NOLA n7: host voltou no tempo (carga #%d, geracao %lld) mas a pasta de saves e a MESMA dos dois jogos (D13): o cliente NAO recarrega (n7shared=0)", hl, g));
                 else if (fl("csave") != 1 || fl("qrollback") != 1) L("NOLA n7: host voltou no tempo mas o cliente precisa de csave=1 e qrollback=1: nada feito");
+                else if (fl("hostinvsave", 1) == 1)
+                {
+                    std::string err;
+                    E->lsholdRearm();
+                    bool ldo = E->loadLastSave(err);
+                    L(F("NOLA n7: host carregou save (#%d, hostinvsave=1): lshold rearmado + XLoadLastSave ok=%s%s%s", hl, ldo ? "true" : "false", err.empty() ? "" : " ", err.c_str()));
+                }
                 else n7FollowImpl();
             }
             else if (hl < N.hl) N.hl = hl;
@@ -1900,6 +1923,20 @@ namespace s2m_save
                     N.hl += 1;
                     auto gen = E->hostGen();
                     L(F("NOLA n7: host carregou um save (#%d): geracao %s, kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", *N.kh));
+                }
+                if (fl("hostinvsave", 1) == 1)
+                {
+                    std::string loadedGuid;
+                    E->loadBegins(loadedGuid);
+                    std::string want = (loadedGuid.size() == 32 && loadedGuid != "none")
+                                           ? loadedGuid
+                                           : ((N.hldGuid.size() == 32 && N.hldGuid != "none") ? N.hldGuid : std::string());
+                    std::string fg = wpFreeze(want);
+                    if (!fg.empty())
+                    {
+                        N.sxLd = false;
+                        E->vaultHostLoad(fg);
+                    }
                 }
                 return;
             }
@@ -1949,7 +1986,8 @@ namespace s2m_save
                             N.hsvN, N.hs, t - N.hsvAt, N.hsvKhT, N.hsvKhA, *N.kh, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str(), ts(sigD).c_str()));
                         N.hsvKhT = -1;
                     }
-                    wpFreeze();
+                    std::string fg = wpFreeze();
+                    if (!fg.empty()) E->vaultHostSave(fg);
                 }
             }
         }
@@ -1957,7 +1995,7 @@ namespace s2m_save
         bool cs1Due(bool frozen, double t)
         {
             const Pair T = Q.n7Pair;
-            if (T.kind != Pair::table || frozen || Q.rbWait || t < Q.csNext) return false;
+            if (T.kind != Pair::table || frozen || Q.rbWait || E->vaultRestorePending() || t < Q.csNext) return false;
             if (fl("cswc", 1) == 1 && !T.cid.empty() && Q.apW != std::optional<std::string>(T.cid))
             {
                 Q.n7Pair = Pair{};
@@ -2038,6 +2076,7 @@ namespace s2m_save
             if (Q.apAddr && !Q.ap.empty()) L("NOLA quest: pawn novo do cliente: contagem de eventos aplicados zerada (mundo voltou ao save base)");
             Q.apAddr = pw;
             Q.ap.clear();
+            if (Q.csWait && Q.csWait->emHeld) { Q.csWait->emHeld = false; E->emSaveEnd("pawn changed"); }
             Q.csDirty = false; Q.csSnap.reset(); Q.csWait.reset(); Q.csQueue.reset(); Q.csAhead.reset(); Q.csRefused.reset(); Q.apFresh = false; Q.apCid.reset(); Q.apW.reset();
             Q.csLoads += 1;
             Q.cuDone = false;
@@ -2376,16 +2415,22 @@ namespace s2m_save
                 auto s1 = stampNow();
                 if (!W.sig && !s1)
                 {
+                    if (W.emHeld) { W.emHeld = false; E->emSaveEnd("save blind"); }
                     if (!Q.csBlind) { Q.csBlind = true; L("NOLA csave: nao consigo ler o indice de saves (nil); registro sem verificacao"); }
                     record("sem verificacao");
                 }
                 else if (s1 != W.sig)
                 {
-                    if (!W.okAt) W.okAt = t;
+                    if (!W.okAt)
+                    {
+                        W.okAt = t;
+                        if (W.emHeld) { W.emHeld = false; E->emSaveEnd("save file changed"); }
+                    }
                     if (t >= *W.okAt + (Q.lvOn ? fl("clqconf", 2) : fl("csconfirm", 5))) record(Q.lvOn ? "saida: arquivo de saves mudou" : "arquivo de saves mudou");
                 }
                 else if (t >= W.at + fl("cswait", 10))
                 {
+                    if (W.emHeld) { W.emHeld = false; E->emSaveEnd("save refused/timeout"); }
                     Q.csRefused = (Q.csRefused ? *Q.csRefused : 0) + 1;
                     int rf = *Q.csRefused;
                     if (rf <= 3 || rf % 10 == 0)
@@ -2408,7 +2453,9 @@ namespace s2m_save
         {
             auto s0 = stampNow();
             std::string e;
+            E->emSaveBegin(Q.csLeave ? "csave leave" : "csave");
             bool ok = E->forcedAutoSave(e);
+            if (!ok) E->emSaveEnd("csave forcedAutoSave failed");
             if (!Q.csRefused) L("NOLA csave: XTriggerForcedAutoSave ok=" + tb(ok) + (Q.csLeave ? " (o outro lado saiu)" : "") + " " + (ok ? "" : e));
             Q.csNext = t;
             if (ok)
@@ -2416,7 +2463,7 @@ namespace s2m_save
                 Q.csDirty = false;
                 Q.csLeave = false;
                 CsWait w;
-                w.at = t; w.sig = s0; w.tag = Q.n7Pair;
+                w.at = t; w.sig = s0; w.tag = Q.n7Pair; w.emHeld = true;
                 Q.csWait = w;
                 Q.csSnap = applied();
             }
@@ -2450,10 +2497,12 @@ namespace s2m_save
         if (E->cineFrozen() || E->downed() || E->emNoSave()) { why = "cinematic, downed or no-save zone: no save"; return 0; }
         auto s0 = stampNow();
         std::string e;
-        if (!E->forcedAutoSave(e)) { why = "XTriggerForcedAutoSave failed: " + e; return 0; }
+        E->emSaveBegin("leaveAsk");
+        if (!E->forcedAutoSave(e)) { E->emSaveEnd("leaveAsk forcedAutoSave failed"); why = "XTriggerForcedAutoSave failed: " + e; return 0; }
         CsWait w;
         w.at = t;
         w.sig = s0;
+        w.emHeld = true;
         Q.csWait = w;
         Q.csSnap = applied();
         Q.csDirty = false;
@@ -2476,6 +2525,7 @@ namespace s2m_save
         }
         if (t >= Q.lvAt + fl("clqwait", 12))
         {
+            if (Q.csWait && Q.csWait->emHeld) { Q.csWait->emHeld = false; E->emSaveEnd("leaveWait timeout"); }
             Q.lvOn = false;
             L(F("NOLA clq: leave save not confirmed after %.0f s: the leave goes on", t - Q.lvAt));
             return false;
@@ -2580,6 +2630,22 @@ namespace s2m_save
         N.goSeq = seq;
         L("NOLA n7: #GO " + seq + " (" + kind + (who.empty() ? std::string() : ", pid " + who) + "): o grupo morreu; a proxima carga do host leva este cliente ao save pareado do host");
         n7DieFollow();
+    }
+
+    void vaultArchiveSave()
+    {
+        if (!E || !client() || fl("csave") != 1) return;
+        if (Q.csWait) return;
+        Pair p;
+        p.kind = Pair::table;
+        p.serial = ++pairSerial;
+        p.hs = N.hs;
+        p.kh = N.kh ? *N.kh : csCount();
+        p.cid = N.cid ? *N.cid : std::string();
+        p.at = now();
+        Q.n7Pair = p;
+        double soon = now() + 1.0;
+        if (Q.csNext > soon) Q.csNext = soon;
     }
 
     void tick100()

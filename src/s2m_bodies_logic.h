@@ -849,19 +849,25 @@ namespace m01::lg
         }
         return m;
     }
+    inline int mv_lval(const Mv& m)
+    {
+        if (!m.l || m.l->empty()) return 0;
+        char ch = (*m.l)[0];
+        return (ch >= '0' && ch <= '7') ? (ch - '0') : 0;
+    }
+    inline bool mv_ladder(const Mv& m) { return (mv_lval(m) & 3) == 1; }
+    inline bool mv_flash(const Mv& m) { return (mv_lval(m) & 4) != 0; }
     inline int mv_lean(const Mv& m)
     {
-        if (!m.l) return 0;
-        if (*m.l == "2") return -1;
-        if (*m.l == "3") return 1;
+        int v = mv_lval(m) & 3;
+        if (v == 2) return -1;
+        if (v == 3) return 1;
         return 0;
     }
-    inline int mv_lcode(bool ladder, int lean)
+    inline int mv_lcode(bool ladder, int lean, bool fl = false)
     {
-        if (ladder) return 1;
-        if (lean < 0) return 2;
-        if (lean > 0) return 3;
-        return 0;
+        int base = ladder ? 1 : (lean < 0 ? 2 : (lean > 0 ? 3 : 0));
+        return base | (fl ? 4 : 0);
     }
     struct LRot
     {
@@ -1166,7 +1172,7 @@ namespace m01::lg
             if (D.t && t > *D.t)
             {
                 double dt = t - *D.t;
-                if (dt >= 0.03 && dt <= 1)
+                if (dt >= 0.02 && dt <= 1)
                 {
                     vx = (r.x - *D.x) / dt;
                     vy = (r.y - *D.y) / dt;
@@ -1216,8 +1222,8 @@ namespace m01::lg
     struct NB
     {
         bool init = false;
-        double at = 0, lag = 0;
-        int ip = 0, fim = 0, cut = 0, slow = 0;
+        double at = 0, lag = 0, t_sum = 0, jit_sum = 0, ffv_sum = 0;
+        int ip = 0, fim = 0, cut = 0, slow = 0, ff_n = 0;
     };
     inline NB& nb_st(const Ctx& C, NB& B, double now)
     {
@@ -1225,14 +1231,22 @@ namespace m01::lg
         if (now - B.at >= 10)
         {
             if (B.ip > 0 || B.cut > 0 || B.slow > 0)
-                C.say(fmt("NOLA nsip 10 s: passos_interpolados=%d fim_do_caminho=%d atraso_med=%.0f ms recuos_cortados=%d recuos_lentos=%d (nsip=%s nsnoback=%s nscap=%s)",
-                          B.ip, B.fim, B.lag / std::max(1, B.ip) * 1000, B.cut, B.slow, C.s("nsip").c_str(), C.s("nsnoback").c_str(), C.s("nscap").c_str()));
+                C.say(fmt("NOLA nsip 10 s: passos_interpolados=%d fim_do_caminho=%d atraso_med=%.0f ms T_ms=%.1f jit_ms=%.1f ff_v_med=%.0f recuos_cortados=%d recuos_lentos=%d (nsip=%s nsnoback=%s nscap=%s)",
+                          B.ip, B.fim, B.lag / std::max(1, B.ip) * 1000,
+                          B.t_sum / std::max(1, B.ip) * 1000,
+                          B.jit_sum / std::max(1, B.ip) * 1000,
+                          B.ffv_sum / std::max(1, B.ff_n),
+                          B.cut, B.slow, C.s("nsip").c_str(), C.s("nsnoback").c_str(), C.s("nscap").c_str()));
             B.at = now;
             B.ip = 0;
             B.fim = 0;
             B.cut = 0;
             B.slow = 0;
             B.lag = 0;
+            B.t_sum = 0;
+            B.jit_sum = 0;
+            B.ffv_sum = 0;
+            B.ff_n = 0;
         }
         return B;
     }
@@ -1257,31 +1271,32 @@ namespace m01::lg
         else K.off = *K.off + (o - *K.off) * 0.02;
         {
             double j = std::max(0.0, o - *K.off);
-            K.jit = j > K.jit ? K.jit + (j - K.jit) * 0.5 : K.jit * 0.97;
+            K.jit = j > K.jit ? K.jit + (j - K.jit) * 0.4 : K.jit * 0.90;
         }
         if (hasL)
         {
-            double g = t - L.t, T = K.T.value_or(0.1);
+            double g = t - L.t, T = K.T.value_or(0.05);
             if (moved && g > std::max(2.5 * T, 0.4) && !(fresh && xcap > 0)) h.push_back({t - T, L.x, L.y, L.z});
-            else if (g > 0.03 && g < 0.6) K.T = T * 0.7 + g * 0.3;
+            else if (moved && g > 0.02 && g < 0.25) K.T = T * 0.7 + g * 0.3;
             if (moved) { K.dx = x - L.x; K.dy = y - L.y; K.mvAt = now; }
         }
         else K.mvAt = now;
         h.push_back({t, x, y, z});
         K.hAt = now;
-        while (h.size() > 5) h.erase(h.begin());
+        while (h.size() > 12) h.erase(h.begin());
     }
 
     struct PathPt
     {
         double x, y, z, g, dx, dy;
+        double vx = 0, vy = 0, vz = 0;
     };
     inline std::optional<PathPt> ns_path(const Ctx& C, NB& B, Mover& K, double now)
     {
         auto& h = K.h;
         size_t n = h.size();
         if (n == 0 || !K.off) return std::nullopt;
-        double D = std::min(std::max(K.T.value_or(0.1), 0.05), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
+        double D = std::min(std::max(K.T.value_or(0.05), 0.05), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
         double xtra = 0;
         if (K.av)
         {
@@ -1292,6 +1307,14 @@ namespace m01::lg
         NB& S = nb_st(C, B, now);
         S.ip = S.ip + 1;
         S.lag = S.lag + D;
+        S.t_sum += K.T.value_or(0.05);
+        S.jit_sum += K.jit;
+        double nsvmax = C.f("nsvmax", 1500);
+        auto clamp_v = [&](double& vx, double& vy, double& vz)
+        {
+            double sp = std::sqrt(vx * vx + vy * vy + vz * vz);
+            if (sp > nsvmax && sp > 0) { double sc = nsvmax / sp; vx *= sc; vy *= sc; vz *= sc; }
+        };
         const HPt& L = h[n - 1];
         if (n == 1 || rt >= L.t)
         {
@@ -1302,20 +1325,33 @@ namespace m01::lg
                 double xcap = C.f("nsxcap", 1.0);
                 if (K.fr && xcap > 0 && L.t > P.t && now - K.st > C.f("nsxstale", 0.25))
                 {
-                    double u = std::min(rt - L.t, xcap) / (L.t - P.t);
-                    return PathPt{L.x + (L.x - P.x) * u, L.y + (L.y - P.y) * u, L.z, 1, L.x - P.x, L.y - P.y};
+                    double dt = std::max(L.t - P.t, 0.02);
+                    double over = std::min(rt - L.t, xcap);
+                    double u = over / dt;
+                    double vx = (rt - L.t < xcap) ? (L.x - P.x) / dt : 0.0;
+                    double vy = (rt - L.t < xcap) ? (L.y - P.y) / dt : 0.0;
+                    double vz = 0.0;
+                    clamp_v(vx, vy, vz);
+                    return PathPt{L.x + (L.x - P.x) * u, L.y + (L.y - P.y) * u, L.z, 1, L.x - P.x, L.y - P.y, vx, vy, vz};
                 }
                 double gp = L.t - P.t;
                 bool rest = K.ts && *K.ts > L.t && (K.x - L.x) * (K.x - L.x) + (K.y - L.y) * (K.y - L.y) < 0.25;
-                if (xtra > 0 && !rest && gp > 0.03 && gp < 0.6)
+                if (xtra > 0 && !rest && gp > 0.02 && gp < 0.6)
                 {
-                    double over = std::min(rt - L.t, xtra), u = over / gp;
-                    double fade = 1 - over / (xtra + 0.05);
-                    return PathPt{L.x + (L.x - P.x) * u * fade, L.y + (L.y - P.y) * u * fade, L.z, 1, L.x - P.x, L.y - P.y};
+                    double cap_over = std::min(xtra, 0.5 * (xtra + 0.05));
+                    double over = std::min(rt - L.t, cap_over);
+                    double u = over / gp;
+                    double fade = 1.0 - over / (xtra + 0.05);
+                    double vscale = (rt - L.t < cap_over) ? std::max(0.0, 1.0 - 2.0 * over / (xtra + 0.05)) : 0.0;
+                    double vx = ((L.x - P.x) / gp) * vscale;
+                    double vy = ((L.y - P.y) / gp) * vscale;
+                    double vz = 0.0;
+                    clamp_v(vx, vy, vz);
+                    return PathPt{L.x + (L.x - P.x) * u * fade, L.y + (L.y - P.y) * u * fade, L.z, 1, L.x - P.x, L.y - P.y, vx, vy, vz};
                 }
-                return PathPt{L.x, L.y, L.z, 0.9, L.x - P.x, L.y - P.y};
+                return PathPt{L.x, L.y, L.z, 0.9, L.x - P.x, L.y - P.y, 0.0, 0.0, 0.0};
             }
-            return PathPt{L.x, L.y, L.z, 0.9, 0, 0};
+            return PathPt{L.x, L.y, L.z, 0.9, 0, 0, 0.0, 0.0, 0.0};
         }
         for (size_t i = n - 1; i >= 1; i--)
         {
@@ -1323,8 +1359,17 @@ namespace m01::lg
             if (rt >= P.t || i == 1)
             {
                 const HPt& Q = h[i];
-                double u = std::max(0.0, (rt - P.t) / (Q.t - P.t));
-                return PathPt{P.x + (Q.x - P.x) * u, P.y + (Q.y - P.y) * u, P.z + (Q.z - P.z) * u, 1, Q.x - P.x, Q.y - P.y};
+                double dt = std::max(Q.t - P.t, 0.02);
+                double u = std::max(0.0, (rt - P.t) / dt);
+                double vx = 0.0, vy = 0.0, vz = 0.0;
+                if (rt >= P.t)
+                {
+                    vx = (Q.x - P.x) / dt;
+                    vy = (Q.y - P.y) / dt;
+                    vz = (Q.z - P.z) / dt;
+                    clamp_v(vx, vy, vz);
+                }
+                return PathPt{P.x + (Q.x - P.x) * u, P.y + (Q.y - P.y) * u, P.z + (Q.z - P.z) * u, 1, Q.x - P.x, Q.y - P.y, vx, vy, vz};
             }
         }
         return std::nullopt;
@@ -1388,7 +1433,7 @@ namespace m01::lg
         }
         double dt = (K.ts && ts) ? (*ts - *K.ts) : 0;
         double vx2 = 0, vy2 = 0, vz2 = 0;
-        if (dt > 0.03 && dt < 1) { vx2 = dx / dt; vy2 = dy / dt; vz2 = dz / dt; }
+        if (dt > 0.02 && dt < 1) { vx2 = dx / dt; vy2 = dy / dt; vz2 = dz / dt; }
         double mx = C.f("nsvmax", 1500);
         if (vx2 * vx2 + vy2 * vy2 + vz2 * vz2 > mx * mx) { vx2 = 0; vy2 = 0; vz2 = 0; }
         K.x = x; K.y = y; K.z = z; K.vx = vx2; K.vy = vy2; K.vz = vz2; K.st = now; K.ts = ts;
@@ -1398,8 +1443,8 @@ namespace m01::lg
     struct NsS
     {
         double at = 0;
-        int n = 0, dr = 0, sn = 0, en = 0, mk = 0, fail = 0, pup = 0, smp = 0;
-        double es = 0, emax = 0, ms = 0, msmax = 0;
+        int n = 0, dr = 0, sn = 0, en = 0, mk = 0, fail = 0, pup = 0, smp = 0, smp20 = 0, ip_n = 0;
+        double es = 0, emax = 0, ms = 0, msmax = 0, t_sum = 0, jit_sum = 0, ffv_sum = 0;
     };
     inline NsS ns_s0(double now) { NsS s; s.at = now; return s; }
 
@@ -1445,7 +1490,19 @@ namespace m01::lg
         double f = std::max(0.0, std::min(1.0, (cap - age) / dtT));
         double k = std::min(C.f("nsgain", 7), 0.9 / dtT);
         double vx = K.vx * f + ex * k, vy = K.vy * f + ey * k, vz = K.vz * f + ez * k;
-        if (ip) { vx = ex * ip->g / 0.1; vy = ey * ip->g / 0.1; vz = ez * ip->g / 0.1; }
+        if (ip)
+        {
+            vx = ip->vx + ex * ip->g / 0.1;
+            vy = ip->vy + ey * ip->g / 0.1;
+            vz = ip->vz + ez * ip->g / 0.1;
+            double ffv = std::sqrt(ip->vx * ip->vx + ip->vy * ip->vy + ip->vz * ip->vz);
+            B.ffv_sum += ffv;
+            B.ff_n++;
+            S.t_sum += K.T.value_or(0.05);
+            S.jit_sum += K.jit;
+            S.ffv_sum += ffv;
+            S.ip_n++;
+        }
         if (C.f("nsnoback", 0) == 1)
         {
             std::optional<double> ddx = ip ? std::optional<double>(ip->dx) : K.dx;

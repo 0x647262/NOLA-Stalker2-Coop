@@ -5,12 +5,17 @@
 
 namespace pcomp
 {
+    constexpr uint8_t kDeadBody = 14;
     constexpr uint8_t kPartyLeader = 29;
     constexpr int kViews = 4;
+    constexpr int kMaxDead = 64;
     constexpr uint8_t kExplored = 3;
     constexpr uint32_t kUidBase = 0x0BB00000u;
+    constexpr uint32_t kDeadUidBase = 0x0BB10000u;
     constexpr uint32_t kUidNoObject = 0x8000000u;
     constexpr uint32_t kUidReserved = 0xfffffff0u;
+    constexpr double kDeadNativeDedupeCm = 200.0;
+    constexpr double kDeadMoveCm = 100.0;
     constexpr int kGridSide = 0x50;
     constexpr int kGridCells = kGridSide * kGridSide;
     constexpr double kGridCell = 10150.0;
@@ -29,6 +34,19 @@ namespace pcomp
     }
 
     inline int view_of(int32_t uid) { return synthetic(uid) ? static_cast<int>(static_cast<uint32_t>(uid) - kUidBase) : -1; }
+
+    inline int32_t dead_uid_for(int slot) { return static_cast<int32_t>(kDeadUidBase + static_cast<uint32_t>(slot)); }
+
+    inline bool is_dead_synthetic(int32_t uid)
+    {
+        uint32_t u = static_cast<uint32_t>(uid);
+        return u >= kDeadUidBase && u < kDeadUidBase + static_cast<uint32_t>(kMaxDead);
+    }
+
+    inline int dead_slot_of(int32_t uid)
+    {
+        return is_dead_synthetic(uid) ? static_cast<int>(static_cast<uint32_t>(uid) - kDeadUidBase) : -1;
+    }
 
     inline int grid_axis(double v)
     {

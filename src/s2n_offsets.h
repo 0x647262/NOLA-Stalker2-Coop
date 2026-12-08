@@ -9,6 +9,14 @@ namespace s2n::off
     inline constexpr uintptr_t kObjData = 0x650;
     inline constexpr uintptr_t kObjEquip = 0x678;
     inline constexpr uintptr_t kObjMeshGen = 0x690;
+
+    // Headlamp / UHeadFlashlightComponent (verified on Shipping build)
+    // ObjData+0x80 bit 7 = bForceFlashlightState: skips autonomous NPC AI toggles in
+    // UHeadFlashlightComponent::TickComponent (0x3d330e) and AObj::SwitchFlashlight (0x68969e2)
+    inline constexpr uintptr_t kObjForceFlashOff = 0x80;
+    inline constexpr uint8_t kObjForceFlashBit = 0x80;
+    // UHeadFlashlightComponent::bLightsOn (stays 0 during Emission malfunction even while IsEnabledFlashlight +0xc8 == 1)
+    inline constexpr uintptr_t kFlLightsOn = 0x134;
     inline constexpr uintptr_t kEqPackCtr = 0x1c0;
     inline constexpr uintptr_t kEqSlotBase = 0x1d8;
     inline constexpr uintptr_t kEqSlotStride = 0x18;

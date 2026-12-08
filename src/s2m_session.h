@@ -229,6 +229,13 @@ public:
     std::string headTimeFields();
     bool emNoSave() const { return em_.noSave; }
     bool emGod() const { return !em_.god.empty(); }
+    bool emPaused() const { return em_.paused; }
+    bool emSaveHeld() const { return em_.saveHold; }
+    bool emSaveBegin(const char* why = "save");
+    bool emSaveEnd(const char* why = "done");
+    bool emResumeManual();
+    int wtBackBlocked() const { return wtBackBlk_; }
+    std::string status() const;
     const Peer& peer() const { return peer_; }
     int errors() const { return errs_; }
     bool setGameTime(int h, int m, int s, const std::string& why, bool weather);
@@ -251,12 +258,35 @@ private:
         int setTo = -2;
         double next = 0;
         double retryAt = 0;
+        int slot8Log = 0;
+        bool em7Done = false;
+        bool em7Active = false;
+        bool em7SawHostOn = false;
+        bool em7PrevHostOn = false;
+        double em7Since = 0.0;
+        double em7DoneAt = 0.0;
+        int em7DoneN = -1;
+        double em7Log = -1e9;
+        void resetEm7Wave() {
+            em7Done = false;
+            em7Active = false;
+            em7SawHostOn = false;
+            em7Since = 0.0;
+            em7DoneAt = 0.0;
+            em7DoneN = -1;
+            em7Log = -1e9;
+        }
     };
     struct Em {
         int n = 0;
         std::optional<bool> on;
         double at = 0;
         bool paused = false;
+        bool saveHold = false;
+        double saveHoldAt = 0;
+        double pauseRetryAt = 0;
+        double releaseRetryAt = 0;
+        int pauseRetries = 0;
         std::optional<uintptr_t> addr;
         double stopAt = 0;
         int stops = 0;
@@ -431,10 +461,15 @@ private:
     double clkAt_ = -1e9;
     double wxAt_ = 0;
     double syncAtGt_ = 0, syncAtWt_ = 0;
+    int wtBackBlk_ = 0;
     int settimeDone_ = 0;
-    double mdBurstUntil_ = -1e9;
+    double mdBurstStart_ = -1e9;
+    double mdPeriodicUntil_ = -1e9;
     double mdNext_ = 0;
     int mdSess_ = -1;
+    int mdTxCount_ = 0;
+    int mdPulseCount_ = 0;
+    bool mdWasOn_ = false;
     bool cslp_ = false;
     int errs_ = 0;
     int errSleep_ = 0, errHc_ = 0, errNp_ = 0, errTick_ = 0;

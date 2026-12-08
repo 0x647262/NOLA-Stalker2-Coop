@@ -30,6 +30,12 @@ namespace s2m_items
         double x = 0, y = 0, z = 0;
     };
 
+    struct DeadMark
+    {
+        uint64_t key = 0;
+        double x = 0, y = 0, z = 0;
+    };
+
     class Env
     {
       public:
@@ -154,6 +160,7 @@ namespace s2m_items
         virtual bool partV(const char* tag, std::string& out, int v) = 0;
         virtual bool remoteV(int v, double& x, double& y, double& recv) = 0;
         virtual int viewSessions(int v) = 0;
+        virtual void setDeadMarkers(const std::vector<DeadMark>&) {}
     };
 
     void bind(Env* env);
@@ -206,6 +213,7 @@ namespace s2m_items
     bool lootBodySeen(Obj o);
     void lootReshow(Obj o);
     std::string status();
+    std::string statusExtra();
     std::string idropNow(const std::string& sid, long long n);
 #if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
     void census(std::vector<cen::Row>& out);

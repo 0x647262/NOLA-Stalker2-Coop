@@ -1,11 +1,24 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
 #include "s2x.h"
+#include "s2x_hot.h"
+#include "s2x_buildchk.h"
 #include "s2m_world.h"
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
 #include "s2m_qobj.h"
 
+#include <atomic>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -312,6 +325,35 @@ class XEnv : public Env
         c.o(L"AkEvent", ev).v(L"Location", loc).r(L"Orientation", rot).o(L"WorldContextObject", a);
         return c.run();
     }
+    bool spawn_fx_at(Ref ctx, Ref niagara, const Vec3& loc) override
+    {
+        x0::Ref a = to_x(ctx), ns = to_x(niagara);
+        x0::Ref lib = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
+        if (!a.valid() || !ns.valid() || !lib.valid()) return false;
+        x0::Call c(lib, L"SpawnSystemAtLocation");
+        c.o(L"WorldContextObject", a)
+            .o(L"SystemTemplate", ns)
+            .v(L"Location", x0::Vec3{loc.x, loc.y, loc.z})
+            .r(L"Rotation", x0::Rot{})
+            .v(L"Scale", x0::Vec3{1, 1, 1})
+            .b(L"bAutoDestroy", true)
+            .b(L"bAutoActivate", true)
+            .i(L"PoolingMethod", 0)
+            .b(L"bPreCullCheck", true);
+        return c.run();
+    }
+    bool play_sound_at(Ref ctx, Ref event, const Vec3& loc) override
+    {
+        x0::Ref a = to_x(ctx), ev = to_x(event);
+        x0::Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
+        if (!a.valid() || !ev.valid() || !ak.valid()) return false;
+        x0::Call c(ak, L"PostEventAtLocation");
+        c.o(L"AkEvent", ev)
+            .v(L"Location", x0::Vec3{loc.x, loc.y, loc.z})
+            .r(L"Orientation", x0::Rot{})
+            .o(L"WorldContextObject", a);
+        return c.run();
+    }
     void owned_components(Ref actor, const char* comp_class, std::vector<NamedRef>& out) override
     {
         out.clear();
@@ -344,10 +386,319 @@ class XEnv : public Env
         x0::Ref x = to_x(r);
         return x.valid() && s2m_qobj_is_objective(x);
     }
+    uint64_t actor_addr(Ref r) override
+    {
+        x0::Ref x = to_x(r);
+        return x.valid() ? x.address() : 0;
+    }
+    bool near_local_bolt(const Vec3& q, double radius) override
+    {
+        double th = m01::last_th_at();
+        if (th <= 0 || x0::now() - th > 6.0) return false;
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref pw;
+        if (pc.valid()) x0::prop<x0::Ref>(pc, "Pawn", pw);
+        static constexpr const wchar_t* kCls[2] = {L"Bolt", L"BP_Bolt_C"};
+        const double r2 = radius * radius;
+        for (const x0::Ref& b : x0::all_of_any(kCls, 2, 0.1))
+        {
+            if (!b.valid()) continue;
+            if (pw.valid() || pc.valid())
+            {
+                x0::Ref own = x0::call_o(b, L"GetOwner");
+                if (!own.valid()) own = x0::call_o(b, L"GetInstigator");
+                if (own.valid() && !(pw.valid() && own.same(pw)) && !(pc.valid() && own.same(pc))) continue;
+            }
+            x0::Vec3 v;
+            if (!x0::call_v(b, L"K2_GetActorLocation", v)) continue;
+            double dx = v.x - q.x, dy = v.y - q.y, dz = v.z - q.z;
+            if (dx * dx + dy * dy + dz * dz <= r2) return true;
+        }
+        return false;
+    }
 };
 
 XEnv g_env;
 std::unique_ptr<World> g_world;
+
+// Native anomaly hooks (binary-verified on Stalker2-Win64-Shipping.exe)
+constexpr uintptr_t kClickerSetParticleState = 0x06c4c73a;
+constexpr uintptr_t kAnomalyOnActivation = 0x033944c6;
+constexpr uintptr_t kAnomalyOnActive = 0x03119d6c;
+
+const uint8_t kClickerPro[24] = {
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
+    0x83, 0xEC, 0x50, 0x4C, 0x89, 0xC6, 0x48, 0x89,
+    0xD3, 0x48, 0x89, 0xCF, 0x48, 0x8B, 0x05, 0x6B,
+};
+const uint8_t kAnomActPro[24] = {
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE,
+    0x48, 0x8B, 0x15, 0x73, 0x77, 0xF3, 0x06, 0xE8,
+    0xC8, 0x7C, 0xD4, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
+};
+const uint8_t kAnomActivePro[24] = {
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE,
+    0x48, 0x8B, 0x15, 0xDD, 0x1E, 0x1B, 0x07, 0xE8,
+    0x22, 0x24, 0xFC, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
+};
+
+enum class AnomHookKind : uint8_t
+{
+    Clicker = 0,
+    Activation = 1,
+    Active = 2,
+};
+
+struct AnomHookEv
+{
+    uint64_t actor = 0;
+    double x = 0;
+    double y = 0;
+    double z = 0;
+    AnomHookKind kind = AnomHookKind::Clicker;
+};
+
+constexpr size_t kAnomQCap = 64;
+std::mutex g_anomQMu;
+std::vector<AnomHookEv> g_anomQ;
+std::atomic<int> g_anomHookDrop{0};
+std::atomic<bool> g_anomHooksLive{false};
+std::atomic<bool> g_anomSyncOn{false};
+
+using ClickerSetStateFn = void(__fastcall*)(void* p, void* ns, void* sfx, uint8_t bExploding);
+using AnomalyStateFn = void(__fastcall*)(void* anomalyActor);
+
+uint64_t g_anomClickerTramp = 0;
+uint64_t g_anomActTramp = 0;
+uint64_t g_anomActiveTramp = 0;
+x0::hot::Detour* g_anomClickerDet = nullptr;
+x0::hot::Detour* g_anomActDet = nullptr;
+x0::hot::Detour* g_anomActiveDet = nullptr;
+bool g_anomHooksTried = false;
+
+double g_anomStatAt = 0;
+World::AnomStats g_anomStatPrev{};
+int g_anomDropPrev = 0;
+
+bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
+{
+    __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool read_clicker_loc_seh(void* p, double& x, double& y, double& z)
+{
+    if (!p || reinterpret_cast<uintptr_t>(p) < 0x10000) return false;
+    __try
+    {
+        void* comp = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(p) + 0x10);
+        if (!comp || reinterpret_cast<uintptr_t>(comp) < 0x10000) return false;
+        const double* loc = reinterpret_cast<const double*>(reinterpret_cast<const uint8_t*>(comp) + 0x1F0);
+        x = loc[0];
+        y = loc[1];
+        z = loc[2];
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+bool buildchk_ident_ok(const uint8_t* base)
+{
+    bchk::MemImage img(base);
+    uint16_t mz = 0;
+    uint32_t lfanew = 0, sig = 0, ts = 0;
+    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D) return false;
+    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000) return false;
+    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550) return false;
+    if (!img.read(lfanew + 8, &ts, sizeof ts)) return false;
+    return ts == bchk::table().ts;
+}
+
+void anom_q_push(const AnomHookEv& ev)
+{
+    std::lock_guard<std::mutex> lk(g_anomQMu);
+    if (g_anomQ.size() >= kAnomQCap)
+    {
+        g_anomHookDrop.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    g_anomQ.push_back(ev);
+}
+
+void __fastcall clicker_set_state_detour(void* p, void* ns, void* sfx, uint8_t bExploding)
+{
+    bool captured = false;
+    double x = 0, y = 0, z = 0;
+    if (bExploding != 0 &&
+        g_anomHooksLive.load(std::memory_order_acquire) &&
+        g_anomSyncOn.load(std::memory_order_relaxed))
+    {
+        if (read_clicker_loc_seh(p, x, y, z) && std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
+            captured = true;
+    }
+    reinterpret_cast<ClickerSetStateFn>(g_anomClickerTramp)(p, ns, sfx, bExploding);
+    if (captured && g_anomHooksLive.load(std::memory_order_acquire))
+        anom_q_push(AnomHookEv{0, x, y, z, AnomHookKind::Clicker});
+}
+
+void __fastcall anom_activation_detour(void* anomalyActor)
+{
+    reinterpret_cast<AnomalyStateFn>(g_anomActTramp)(anomalyActor);
+    if (anomalyActor &&
+        g_anomHooksLive.load(std::memory_order_acquire) &&
+        g_anomSyncOn.load(std::memory_order_relaxed))
+    {
+        anom_q_push(AnomHookEv{reinterpret_cast<uint64_t>(anomalyActor), 0, 0, 0, AnomHookKind::Activation});
+    }
+}
+
+void __fastcall anom_active_detour(void* anomalyActor)
+{
+    reinterpret_cast<AnomalyStateFn>(g_anomActiveTramp)(anomalyActor);
+    if (anomalyActor &&
+        g_anomHooksLive.load(std::memory_order_acquire) &&
+        g_anomSyncOn.load(std::memory_order_relaxed))
+    {
+        anom_q_push(AnomHookEv{reinterpret_cast<uint64_t>(anomalyActor), 0, 0, 0, AnomHookKind::Active});
+    }
+}
+
+void anom_install_native_hooks()
+{
+    if (g_anomHooksTried) return;
+    g_anomHooksTried = true;
+    uint8_t* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    if (!base)
+    {
+        x0::log("NOLA ANOM: native hooks clicker=0 act=0 active=0 (buildchk=no_base)");
+        return;
+    }
+    const bool bcOk = buildchk_ident_ok(base);
+    const bool sigC = eq_seh(base + kClickerSetParticleState, kClickerPro, sizeof kClickerPro);
+    const bool sigAct = eq_seh(base + kAnomalyOnActivation, kAnomActPro, sizeof kAnomActPro);
+    const bool sigActive = eq_seh(base + kAnomalyOnActive, kAnomActivePro, sizeof kAnomActivePro);
+    if (sigC)
+    {
+        g_anomClickerDet = new x0::hot::Detour(
+            reinterpret_cast<uint64_t>(base + kClickerSetParticleState),
+            reinterpret_cast<uint64_t>(&clicker_set_state_detour),
+            &g_anomClickerTramp);
+        if (!g_anomClickerDet->hook())
+        {
+            delete g_anomClickerDet;
+            g_anomClickerDet = nullptr;
+            g_anomClickerTramp = 0;
+        }
+    }
+    if (sigAct)
+    {
+        g_anomActDet = new x0::hot::Detour(
+            reinterpret_cast<uint64_t>(base + kAnomalyOnActivation),
+            reinterpret_cast<uint64_t>(&anom_activation_detour),
+            &g_anomActTramp);
+        if (!g_anomActDet->hook())
+        {
+            delete g_anomActDet;
+            g_anomActDet = nullptr;
+            g_anomActTramp = 0;
+        }
+    }
+    if (sigActive)
+    {
+        g_anomActiveDet = new x0::hot::Detour(
+            reinterpret_cast<uint64_t>(base + kAnomalyOnActive),
+            reinterpret_cast<uint64_t>(&anom_active_detour),
+            &g_anomActiveTramp);
+        if (!g_anomActiveDet->hook())
+        {
+            delete g_anomActiveDet;
+            g_anomActiveDet = nullptr;
+            g_anomActiveTramp = 0;
+        }
+    }
+    if (g_anomClickerDet || g_anomActDet || g_anomActiveDet)
+    {
+        g_anomHooksLive.store(true, std::memory_order_release);
+        x0::hot::on_shutdown([] {
+            g_anomHooksLive.store(false, std::memory_order_release);
+            g_anomSyncOn.store(false, std::memory_order_relaxed);
+        });
+    }
+    x0::logf("NOLA ANOM: native hooks clicker=%d act=%d active=%d (buildchk=%s sig=%d/%d/%d)",
+             g_anomClickerDet ? 1 : 0, g_anomActDet ? 1 : 0, g_anomActiveDet ? 1 : 0,
+             bcOk ? "ok" : "mismatch", sigC ? 1 : 0, sigAct ? 1 : 0, sigActive ? 1 : 0);
+}
+
+void anom_drain_queue(World* w)
+{
+    if (!w) return;
+    std::vector<AnomHookEv> batch;
+    {
+        std::lock_guard<std::mutex> lk(g_anomQMu);
+        if (g_anomQ.empty()) return;
+        batch.swap(g_anomQ);
+    }
+    if (x0::fi("anomsync", 0) != 1) return;
+    for (const AnomHookEv& ev : batch)
+    {
+        switch (ev.kind)
+        {
+        case AnomHookKind::Clicker:
+            w->anom_clicker_hit(Vec3{ev.x, ev.y, ev.z});
+            break;
+        case AnomHookKind::Activation:
+        {
+            x0::Ref actor = x0::Ref::addr(ev.actor);
+            if (!actor.valid() || !x0::is_a(actor, L"Anomaly")) continue;
+            Ref s = g_env.to_s(actor);
+            if (s) w->anom_on_activate(s, "OnActivationStateStarted", false);
+            break;
+        }
+        case AnomHookKind::Active:
+        {
+            x0::Ref actor = x0::Ref::addr(ev.actor);
+            if (!actor.valid() || !x0::is_a(actor, L"Anomaly")) continue;
+            Ref s = g_env.to_s(actor);
+            if (s) w->anom_on_activate(s, "OnActiveStateStarted", true);
+            break;
+        }
+        }
+    }
+}
+
+void anom_diag_summary(const World* w)
+{
+    if (!w || x0::fi("anomsync", 0) != 1) return;
+    double now = x0::now();
+    if (g_anomStatAt <= 0)
+    {
+        g_anomStatAt = now;
+        return;
+    }
+    if (now - g_anomStatAt < 10.0) return;
+    g_anomStatAt = now;
+    const World::AnomStats& cur = w->anom_stats();
+    const int curDrop = g_anomHookDrop.load(std::memory_order_relaxed);
+    const int dClickTx = cur.clicker_tx - g_anomStatPrev.clicker_tx;
+    const int dClickRx = cur.clicker_rx - g_anomStatPrev.clicker_rx;
+    const int dActTx = cur.act_tx - g_anomStatPrev.act_tx;
+    const int dActRx = cur.act_rx - g_anomStatPrev.act_rx;
+    const int dActiveTx = cur.active_tx - g_anomStatPrev.active_tx;
+    const int dAmbSkip = cur.ambient_skip - g_anomStatPrev.ambient_skip;
+    const int dNoAsset = cur.no_asset_drop - g_anomStatPrev.no_asset_drop;
+    const int dDrop = curDrop - g_anomDropPrev;
+    const int dEcho = cur.hook_echo - g_anomStatPrev.hook_echo;
+    const int dFar = cur.hook_far - g_anomStatPrev.hook_far;
+    const int dMiss = cur.rx_miss - g_anomStatPrev.rx_miss;
+    g_anomStatPrev = cur;
+    g_anomDropPrev = curDrop;
+    if ((dClickTx | dClickRx | dActTx | dActRx | dActiveTx | dAmbSkip | dNoAsset | dDrop | dEcho | dFar | dMiss) == 0)
+        return;
+    x0::logf("NOLA ANOM 10s: clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
+             dClickTx, dClickRx, dActTx, dActRx, dActiveTx, dAmbSkip, dNoAsset, dDrop, dEcho, dFar, dMiss);
+}
 }
 
 #if !defined(S2X_RELEASE) && defined(S2X_DEVCMD)
@@ -368,13 +719,27 @@ X0_MODULE(world)
         x0::Ref x = g_env.to_x(hit);
         return x.valid() && s2m_lock::use_deny(x, key);
     });
-    x0::every(x0::Mod::world, "worldFrame", x0::Rate::frame, [w] { if (x0::port(x0::Mod::world)) w->frame(); });
-    x0::every(x0::Mod::world, "worldT100", x0::Rate::t100, [w] { if (x0::port(x0::Mod::world)) w->tick100(); });
+    x0::every(x0::Mod::world, "worldFrame", x0::Rate::frame, [w] {
+        if (!x0::port(x0::Mod::world)) return;
+        anom_drain_queue(w);
+        w->frame();
+    });
+    x0::every(x0::Mod::world, "worldT100", x0::Rate::t100, [w] {
+        const bool portOn = x0::port(x0::Mod::world);
+        g_anomSyncOn.store(portOn && x0::fi("anomsync", 0) == 1, std::memory_order_relaxed);
+        if (!portOn) return;
+        anom_install_native_hooks();
+        anom_drain_queue(w);
+        w->tick100();
+        anom_diag_summary(w);
+    });
     x0::every(x0::Mod::world, "worldPrune", x0::Rate::t1000, [] { g_env.prune(); });
     x0::own_tag(x0::Mod::world, "O", [w] { return w->out_o(); });
     x0::own_tag(x0::Mod::world, "Z", [w] { return w->out_z(); });
     x0::own_tag(x0::Mod::world, "P", [w] { return w->out_p(); });
     x0::own_tag(x0::Mod::world, "QO", [w] { return w->out_qo(); });
     x0::own_tag(x0::Mod::world, "AN", [w] { return w->out_an(); });
-    x0::status(x0::Mod::world, [w] { return w->status(); });
+    x0::status(x0::Mod::world, [w] {
+        return w->status() + " anom.hdrop=" + std::to_string(g_anomHookDrop.load(std::memory_order_relaxed));
+    });
 }

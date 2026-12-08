@@ -7,7 +7,7 @@ ssynctime	i	1
 ssyncweather	i	1
 staken	i	1
 salifeoff	i	1
-ssyncthresh	i	90
+ssyncthresh	i	300
 sqnode	i	1
 scine	i	1
 semsync	i	1

@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+namespace s2m_pcompass
+{
+    struct DeadMark
+    {
+        uint64_t key = 0;
+        double x = 0, y = 0, z = 0;
+    };
+
+    void set_dead_markers(const std::vector<DeadMark>& list);
+    void clear_dead_markers();
+}

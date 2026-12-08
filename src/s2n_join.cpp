@@ -954,19 +954,31 @@ extern "C" bool s2n_join_api_undo(const std::wstring* br, const std::string* gui
     catch (...) { return false; }
 }
 
-extern "C" bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err)
+extern "C" bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int kh, const std::string* wantGuid, std::string* guid, std::string* err)
 {
     try
     {
         if (br->empty()) { *err = "no bridge folder"; return false; }
         std::wstring dd = s2n_join::data_dir();
-        *guid = s2n_join::newest_guid(dd);
+        std::string g;
+        if (wantGuid && wantGuid->size() == 32 && s2n_join::tok_ok(*wantGuid))
+        {
+            WIN32_FILE_ATTRIBUTE_DATA a{};
+            if (GetFileAttributesExW((dd + s2n_join::widen(*wantGuid) + L".sav").c_str(), GetFileExInfoStandard, &a)) g = *wantGuid;
+        }
+        if (g.empty()) g = s2n_join::newest_guid(dd);
+        *guid = g;
         if (guid->empty()) { *err = "no host save in " + s2n_join::narrow(dd); return false; }
         std::string cid = s2n_join::first_line(*br + L"quest_log.id");
         if (!s2n_join::tok_ok(cid)) cid.clear();
         return s2m_wpkg::freeze(*br, dd + s2n_join::widen(*guid) + L".sav", *guid, hs, kh, cid, *err);
     }
     catch (...) { *err = "exception"; return false; }
+}
+
+extern "C" bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err)
+{
+    return s2n_join_api_wpfreeze_guid(br, hs, kh, nullptr, guid, err);
 }
 
 extern "C" bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh, int* hs, std::string* cid, long long* size, std::string* err)
@@ -1234,6 +1246,27 @@ extern "C" bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string* err)
         uint32_t ids[17] = {0};
         if (!s2n_join::eq_ids_raw(obj, ids) || ids[slot] < 0xfffffff0u) { *err = "o slot continua ocupado"; return false; }
         return true;
+    }
+    catch (...) { *err = "excecao"; return false; }
+}
+
+extern "C" bool s2n_join_api_equip_uid(uint64_t pawn, uint32_t uid, int slot, std::string* err)
+{
+    try
+    {
+        UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
+        if (!pw || uid == 0 || uid >= 0xfffffff0u || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, uid, slot ou api"; return false; }
+        {
+            s2n_join::Call pc(pw, STR("IsPlayerControlled"));
+            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+        }
+        uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
+        if (!obj) { *err = "sem inventario"; return false; }
+        if (!s2n_join::eq_on_raw(uid, (uint32_t)slot)) { *err = "excecao"; return false; }
+        uint32_t ids[17] = {0};
+        if (s2n_join::eq_ids_raw(obj, ids) && ids[slot] == uid) return true;
+        *err = "o jogo nao vestiu";
+        return false;
     }
     catch (...) { *err = "excecao"; return false; }
 }

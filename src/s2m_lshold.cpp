@@ -15,6 +15,7 @@
 #include "s2m_oodle.h"
 #include "s2m_quest.h"
 #include "s2m_strip.h"
+#include "s2m_vault.h"
 namespace s2m_strip
 {
     auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int;
@@ -80,6 +81,8 @@ namespace
     bool g_tried = false;
     bool g_pass = false;
     bool g_joined = false;
+    uint64_t g_rearmPawn = 0;
+    double g_rearmUntil = 0;
     int g_lbSeen = 0;
     std::string g_sess;
     int g_n = 0;
@@ -102,7 +105,7 @@ namespace
         double t0 = 0, logAt = 0, rxAt = 0, pollAt = 0;
         uint64_t rx = 0;
         bool splicing = false;
-        std::string ap, cid;
+        std::string ap, cid, hguid;
         int kh = -1, hs = -1;
         bool fresh = false;
     };
@@ -116,6 +119,8 @@ namespace
     void strip_load(Arr* raw)
     {
         std::string in(reinterpret_cast<const char*>(raw->data), (size_t)raw->num);
+        uint32_t ver = 0;
+        if (in.size() >= 4) std::memcpy(&ver, in.data(), 4);
         s2m_strip::Report rep;
         std::string err;
         int rc = -1;
@@ -128,20 +133,20 @@ namespace
         if (rc != s2m_strip::kOk)
         {
             g_stripLast = "refused " + std::to_string(rc);
-            x0::logf("NOLA ldstrip: save load not cleaned (strip code %d: %s, %llu ms): the save loads unchanged and the world sweep handles any saved co-op bodies", rc, err.c_str(), ms);
+            x0::logf("NOLA ldstrip: save load not cleaned (ver=0x%x, strip code %d: %s, %llu ms): the save loads unchanged and the world sweep handles any saved co-op bodies", ver, rc, err.c_str(), ms);
             return;
         }
         if (rep.removed[0] == 0 || rep.raw.empty())
         {
             g_stripLast = "clean";
-            x0::logf("NOLA ldstrip: save load has no co-op bodies (%llu ms)", ms);
+            x0::logf("NOLA ldstrip: save load clean (ver=0x%x, 0 co-op bodies, %llu ms)", ver, ms);
             return;
         }
         void* p = reinterpret_cast<MallocFn>(exe() + kMalloc)((uint64_t)rep.raw.size(), 0);
         if (!p)
         {
             g_stripLast = "malloc failed";
-            x0::log("NOLA ldstrip: FMemory::Malloc of the cleaned save failed: the save loads unchanged");
+            x0::logf("NOLA ldstrip: FMemory::Malloc of the cleaned save failed (ver=0x%x): the save loads unchanged", ver);
             return;
         }
         std::memcpy(p, rep.raw.data(), rep.raw.size());
@@ -151,7 +156,7 @@ namespace
         raw->max = (int32_t)rep.raw.size();
         g_stripBodies += (int)rep.removed[0];
         g_stripLast = rep.summary();
-        x0::logf("NOLA ldstrip: saved co-op bodies (Nola_ or old S2Coop_ units) removed from the save before it loads: %s, %zu -> %zu B raw, %llu ms", rep.summary().c_str(), in.size(),
+        x0::logf("NOLA ldstrip: saved co-op bodies (Nola_ or old S2Coop_ units) removed from the save before it loads (ver=0x%x): %s, %zu -> %zu B raw, %llu ms", ver, rep.summary().c_str(), in.size(),
                  rep.raw.size(), ms);
     }
 
@@ -175,10 +180,18 @@ namespace
             g_sess = k;
             if (!x0::is_client() || !s2r::x0_active()) return;
         }
-        if (!g_joined && !g_h.on && x0::peer().state == x0::Peer::up && x0::first_of(L"BP_Stalker2Character_C").valid())
+        if (!g_joined && !g_h.on && x0::peer().state == x0::Peer::up)
         {
-            g_joined = true;
-            x0::log("NOLA lshold: client is in the host's session: later loads keep the client's save bytes and wait at the end of the loading screen for the host world (lsgate)");
+            x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
+            if (pw.valid())
+            {
+                if (g_rearmUntil > 0 && x0::now() < g_rearmUntil && (g_rearmPawn == 0 || pw.address() == g_rearmPawn))
+                    return;
+                g_rearmUntil = 0;
+                g_rearmPawn = 0;
+                g_joined = true;
+                x0::log("NOLA lshold: client is in the host's session: later loads keep the client's save bytes and wait at the end of the loading screen for the host world (lsgate)");
+            }
         }
     }
 
@@ -248,7 +261,9 @@ namespace
         Arr a{static_cast<uint8_t*>(p), (int32_t)raw.size(), (int32_t)raw.size()};
         g_last = "host world " + g_h.id;
         x0::logf("NOLA lshold: host world of save #%d (kh=%d, campaign %s) %s: %s", g_h.hs, g_h.kh, g_h.cid.c_str(),
-                 g_h.fresh ? "loads with the host save's player (the client save is from another campaign)" : "loads with this client's own character", detail.c_str());
+                 g_h.fresh ? "loads with the host save's player (hostinvsave/other campaign)" : "loads with this client's own character", detail.c_str());
+        if (x0::fi("hostinvsave", 1) == 1 || x0::fi("sharedstash", 1) == 1)
+            s2m_vault::client_on_host_save_loaded(g_h.hguid, g_h.hs, g_h.kh);
         resume(a, g_h.fresh ? "host world" : "host world + own character");
     }
 
@@ -302,9 +317,11 @@ namespace
         bool apOk = x0::fi("lscrlf", 1) == 1 ? x0::read_text(br + L"client_applied.txt", ape) : s2m_wpkg::read_file(br + L"client_applied.txt", ape);
         if (!apOk) ape.clear();
         lsh::Ap a = lsh::parse_ap(ape);
-        g_h.fresh = lsh::is_other(a, k.cid, x0::fi("cswc", 1)) && x0::fi("sxscope", 1) == 1;
+        const bool hostInv = x0::fi("hostinvsave", 1) == 1;
+        g_h.fresh = hostInv || (lsh::is_other(a, k.cid, x0::fi("cswc", 1)) && x0::fi("sxscope", 1) == 1);
         g_h.ap = k.ap;
         g_h.cid = k.cid.empty() ? "-" : k.cid;
+        g_h.hguid = k.guid;
         g_h.kh = k.kh;
         g_h.hs = k.hs;
         if (!s2m_oodle::ready(e)) { release_stock("Oodle not ready: " + e); return; }
@@ -403,6 +420,8 @@ namespace
             return;
         }
         ++g_n;
+        g_rearmUntil = 0;
+        g_rearmPawn = 0;
         g_h = Hold{};
         g_h.on = true;
         g_h.del = *del;
@@ -465,3 +484,11 @@ namespace
 }
 
 extern "C" bool s2m_lshold_busy() { return g_h.on; }
+extern "C" void s2m_lshold_rearm()
+{
+    g_joined = false;
+    x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
+    g_rearmPawn = pw.valid() ? pw.address() : 0;
+    g_rearmUntil = x0::now() + 20.0;
+    x0::logf("NOLA lshold: rearmed for host reload (pawn=0x%llx, grace=20s)", (unsigned long long)g_rearmPawn);
+}

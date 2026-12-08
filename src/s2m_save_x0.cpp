@@ -1,4 +1,5 @@
 #include "s2m_save.h"
+#include "s2m_vault.h"
 #include "s2x.h"
 #include "s2m_items.h"
 #include "s2m_quest.h"
@@ -36,6 +37,9 @@ bool s2m_save_no_undo(const std::wstring*, const std::string*) { return false; }
 bool s2m_save_no_snap(const std::wstring*, uint64_t, const std::string*, const std::string*, std::string*, int*, double*, std::string*, bool*, std::string* err) { *err = "s2n_join sem api"; return false; }
 bool s2m_save_no_flag() { return false; }
 bool s2m_save_no_wpfreeze(const std::wstring*, int, int, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
+bool s2m_save_no_wpfreeze_guid(const std::wstring*, int, int, const std::string*, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
+void s2m_save_no_void() {}
+void s2m_save_no_void_cstr(const char*) {}
 bool s2m_save_no_wptake(const std::wstring*, const std::string*, int* kh, int* hs, std::string*, long long*, std::string* err) { *kh = -1; *hs = -1; *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wplast(const std::wstring*, std::string*, std::string*, int* kh, int* hs) { *kh = -1; *hs = -1; return false; }
 bool s2m_save_no_wspstart(const std::wstring*, const std::string*, const std::string*, const std::string*, bool, bool, std::string* err) { *err = "s2n_join without api"; return false; }
@@ -63,15 +67,21 @@ bool s2n_join_api_install(const std::wstring* br, const std::string* id, std::st
 bool s2n_join_api_undo(const std::wstring* br, const std::string* guid);
 bool s2n_join_api_snap(const std::wstring* br, uint64_t addr, const std::string* sids, const std::string* wc, std::string* id, int* n, double* money, std::string* hand, bool* reused, std::string* err);
 bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err);
+bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int kh, const std::string* wantGuid, std::string* guid, std::string* err);
 bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh, int* hs, std::string* cid, long long* size, std::string* err);
 bool s2n_join_api_wplast(const std::wstring* br, std::string* file, std::string* cid, int* kh, int* hs);
 bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err);
 bool s2n_join_api_wsppoll(std::string* state, std::string* detail);
 void s2n_join_api_wspcancel();
 bool s2m_session_em_nosave();
+void s2m_session_em_save_begin(const char* why);
+void s2m_session_em_save_end(const char* why);
 bool s2m_lshold_busy();
+void s2m_lshold_rearm();
 }
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
+#pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
+#pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_guid=s2m_save_no_wpfreeze_guid")
 #pragma comment(linker, "/alternatename:s2n_save_api_info=s2m_save_no_info")
 #pragma comment(linker, "/alternatename:s2n_save_api_list=s2m_save_no_list")
 #pragma comment(linker, "/alternatename:s2n_save_api_folder=s2m_save_no_folder")
@@ -84,6 +94,8 @@ bool s2m_lshold_busy();
 #pragma comment(linker, "/alternatename:s2n_join_api_undo=s2m_save_no_undo")
 #pragma comment(linker, "/alternatename:s2n_join_api_snap=s2m_save_no_snap")
 #pragma comment(linker, "/alternatename:s2m_session_em_nosave=s2m_save_no_flag")
+#pragma comment(linker, "/alternatename:s2m_session_em_save_begin=s2m_save_no_void_cstr")
+#pragma comment(linker, "/alternatename:s2m_session_em_save_end=s2m_save_no_void_cstr")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze=s2m_save_no_wpfreeze")
 #pragma comment(linker, "/alternatename:s2n_join_api_wptake=s2m_save_no_wptake")
 #pragma comment(linker, "/alternatename:s2n_join_api_wplast=s2m_save_no_wplast")
@@ -377,6 +389,11 @@ public:
         std::wstring b = br();
         return s2n_join_api_wpfreeze(&b, hs, kh, &guid, &err);
     }
+    bool wpFreezeGuid(int hs, int kh, const std::string& wantGuid, std::string& guid, std::string& err) override
+    {
+        std::wstring b = br();
+        return s2n_join_api_wpfreeze_guid(&b, hs, kh, wantGuid.empty() ? nullptr : &wantGuid, &guid, &err);
+    }
     bool wpTake(const std::string& id, int& kh, int& hs, std::string& cid, long long& size, std::string& err) override
     {
         std::wstring b = br();
@@ -541,6 +558,10 @@ public:
         return n;
     }
     bool lsholdBusy() override { return s2m_lshold_busy(); }
+    void lsholdRearm() override { s2m_lshold_rearm(); }
+    void vaultHostLoad(const std::string& guid) override { s2m_vault::host_on_load(guid); }
+    void vaultHostSave(const std::string& guid) override { s2m_vault::host_on_save(guid); }
+    bool vaultRestorePending() override { return s2m_vault::client_restore_pending(); }
 
     bool part(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
     int peerState() override
@@ -596,6 +617,8 @@ public:
         return f && f();
     }
     bool emNoSave() override { return s2m_session_em_nosave(); }
+    void emSaveBegin(const char* why) override { s2m_session_em_save_begin(why); }
+    void emSaveEnd(const char* why) override { s2m_session_em_save_end(why); }
     bool leaveStoreOk() override { return !x0::save_store_switching(); }
     void leashSet(const std::string& name, double m, double secs, const std::string& why, bool hard) override { s2m_travel_lr_set(name, m, secs, why, hard); }
     void leashDrop(const std::string& name, const std::string& why) override { s2m_travel_lr_drop(name, why); }
@@ -656,6 +679,8 @@ namespace
         }
         std::string why;
         int r = 0;
+        if (x0::is_client() && x0::fi("hostinvsave", 1) == 1)
+            s2m_vault::client_push_now("leave");
         try
         {
             if (s2m_save::depsOk()) r = s2m_save::leaveAsk(why);
@@ -665,6 +690,11 @@ namespace
         {
             r = 0;
             why = "exception";
+        }
+        if (!r && s2m_vault::client_upload_busy())
+        {
+            r = 1;
+            why = "waiting for host vault upload";
         }
         x0::logf("NOLA clq: %s: %s (%s)", g_qh[i].name, r ? "held until the client save is written" : "goes on now", why.c_str());
         if (!r) { qh_run(i, self); return; }
@@ -709,7 +739,9 @@ namespace
     {
         qh_install();
         if (!g_held.self) return;
-        if (s2m_save::depsOk() && s2m_save::leaveWait()) return;
+        const bool saveBusy = s2m_save::depsOk() && s2m_save::leaveWait();
+        const bool vaultBusy = s2m_vault::client_upload_busy() && (x0::now() - g_held.at < 5.0);
+        if (saveBusy || vaultBusy) return;
         Held h = g_held;
         g_held = Held{};
         x0::screen_text_clear("clq");

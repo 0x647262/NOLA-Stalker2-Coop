@@ -13,6 +13,7 @@
 #include "s2m_damage.h"
 #include "s2m_items.h"
 #include "s2m_worn.h"
+#include "s2n_offsets.h"
 #include "nola_diag.h"
 #include "nola_time.h"
 
@@ -402,6 +403,18 @@ namespace
         int walkN = 0;
         Ref cmcOff;
         int cmcN = 0;
+        Ref flComp, flSpot, flExtra, flBeam, flFor;
+        bool flOn = false;
+        bool flLocked = false;
+        bool flFallback = false;
+        bool flHadComp = false;
+        double flEmRetryAt = 0;
+        double flRedressAt = 0;
+        double flBindAt = 0;
+        double flFirstAt = 0;
+        double flStateLogAt = 0;
+        double flRebindLogAt = 0;
+        double flEmLogAt = 0;
     };
     struct LookE
     {
@@ -509,12 +522,22 @@ namespace
         double pupLogAt = -100;
         std::string pupLogCause;
     };
+    struct HlStat
+    {
+        int on = 0;
+        int off = 0;
+        int rebind = 0;
+        int emRetry = 0;
+        int lockFail = 0;
+        double at = 0;
+    };
     struct St
     {
         Pl pl[x0::kMaxClients];
         Gate wg;
         int cmoN = 0, cmoBack = 0;
         Ns ns;
+        HlStat hl;
         int dgN = 0;
         double dgSweepAt = 0;
         std::unordered_set<uint64_t> nocol;
@@ -678,11 +701,81 @@ namespace
         if (valid(F.actor)) hide_actor(F.actor, true);
         F.hidden = true;
     }
+    bool lock_npc_flashlight(uint64_t pawnAddr)
+    {
+        if (!pawnAddr) return false;
+        __try
+        {
+            uint8_t* objData = *reinterpret_cast<uint8_t* const*>(pawnAddr + s2n::off::kObjData);
+            if (!objData) return false;
+            objData[s2n::off::kObjForceFlashOff] |= s2n::off::kObjForceFlashBit;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+    bool read_fl_lights_on(uint64_t fcAddr, bool& outOn)
+    {
+        if (!fcAddr) return false;
+        __try
+        {
+            outOn = (*reinterpret_cast<const uint8_t*>(fcAddr + s2n::off::kFlLightsOn)) != 0;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+    void aim_flash(const Body& P, int view)
+    {
+        const x0::Snap& snap = x0::remote(view);
+        Rot r{snap.has_pt ? snap.pt : 0.0, P.yawF.value_or(P.yaw.value_or(0.0)), 0.0};
+        auto set_rot = [&](const Ref& c)
+        {
+            if (valid(c))
+                Call(c, L"K2_SetWorldRotation").r(L"NewRotation", r).b(L"bSweep", false).b(L"bTeleport", true).run();
+        };
+        set_rot(P.flSpot);
+        set_rot(P.flExtra);
+        set_rot(P.flBeam);
+    }
+    void pup_flash_reset(Body& B)
+    {
+        B.flComp.reset();
+        B.flSpot.reset();
+        B.flExtra.reset();
+        B.flBeam.reset();
+        B.flFor.reset();
+        B.flOn = false;
+        B.flLocked = false;
+        B.flFallback = false;
+        B.flHadComp = false;
+        B.flEmRetryAt = 0;
+        B.flRedressAt = 0;
+        B.flBindAt = 0;
+        B.flFirstAt = 0;
+        B.flStateLogAt = 0;
+        B.flRebindLogAt = 0;
+        B.flEmLogAt = 0;
+    }
+    void pup_flash_clear(Body& B)
+    {
+        if (valid(B.pawn) && (valid(B.flComp) || valid(pref(B.pawn, "FlashlightComponent"))))
+        {
+            if (B.flOn) S().hl.off++;
+            x0::call0(B.pawn, L"ForceTurnOffFlashlight");
+        }
+        pup_flash_reset(B);
+    }
     void kz_hold()
     {
         Pl& s = V();
         Body& P = s.pup;
         if (has(P.pawn) && !P.hidden && valid(P.pawn)) { P.hidden = true; hide_actor(P.pawn, true); }
+        if (P.flOn || has(P.flComp) || has(P.flFor) || P.flLocked) pup_flash_clear(P);
         if (has(s.far.actor) && !s.far.hidden.value_or(false)) far_hide(s.far);
     }
 
@@ -729,6 +822,7 @@ namespace
 
     void drop_body(Body& B)
     {
+        pup_flash_reset(B);
         B.pawn.reset();
         B.path.reset();
         B.setup = false;
@@ -1173,6 +1267,7 @@ namespace
         if (body_ok(P))
         {
             if (!g.hasFarLook) far_capture(P.pawn);
+            pup_flash_clear(P);
             if (!P.hidden) { P.hidden = true; hide_actor(P.pawn, true); }
             bool dok = false;
             if (P.uid && *P.uid > 0) dok = destroy_model(*P.uid);
@@ -1884,7 +1979,7 @@ namespace
         lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
         std::string sec = lg::pa_sector(r.yaw, vx, vy, speed);
         std::string fam = lg::pa_famc(C, P.wstr.value_or(""));
-        auto pk = lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", lg::pa_aim_mv(C, mv.a, fam, speed), mv.f && *mv.f == "1", turn, mv.l && *mv.l == "1");
+        auto pk = lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", lg::pa_aim_mv(C, mv.a, fam, speed), mv.f && *mv.f == "1", turn, lg::mv_ladder(mv));
         std::string st = lg::pa_pistol_run(C, pk.first, sec, speed, fam);
         lg::pa_hold(C, Q.pa, st, pk.second);
         P.paFace = *Q.pa.face;
@@ -2630,6 +2725,7 @@ namespace
     {
         Body& P = V().pup;
         if (!has(P.pawn)) return false;
+        pup_flash_clear(P);
         std::string how = "ja invalido", name = "?";
         bool ok = true;
         double now = x0::now();
@@ -3563,6 +3659,7 @@ namespace
             P.armorGen = wantGen;
             P.armorFails = 0;
             P.state.reset();
+            P.flRedressAt = now;
             S().hasFarLook = false;
             int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
             LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=1 meshes=%d->%d", eqs.c_str(), wantGen.c_str(), mBefore, mAfter));
@@ -3574,6 +3671,143 @@ namespace
             if (P.armorFails <= 3 || P.armorFails % 10 == 0)
                 LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=0 try=%d", eqs.c_str(), wantGen.c_str(), P.armorFails));
         }
+    }
+
+    void pup_flash(Body& P, const Far& F)
+    {
+        if (!valid(P.pawn)) { P.flOn = false; return; }
+        double now = x0::now();
+        lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
+        bool want = !P.hidden && !F.on && lg::mv_flash(mv);
+
+        // Per-pawn init / pawn swap detection
+        if (!P.flFor.same(P.pawn))
+        {
+            pup_flash_reset(P);
+            P.flFor = P.pawn;
+            P.flFirstAt = now;
+        }
+        if (!P.flLocked)
+        {
+            if (lock_npc_flashlight(P.pawn.address())) P.flLocked = true;
+            else S().hl.lockFail++;
+        }
+
+        // Cache keyed on FlashlightComponent Ref (survives puparmor redress async recreate)
+        Ref fc = pref(P.pawn, "FlashlightComponent");
+        bool fcChanged = !fc.same(P.flComp);
+        bool hadSpot = valid(P.flSpot);
+        bool needSub = valid(fc) && (
+            (want && !hadSpot) ||
+            (((P.flBindAt > 0 && now - P.flBindAt < 2.0) || (P.flRedressAt > 0 && now - P.flRedressAt < 2.0)) &&
+             (!hadSpot || !valid(P.flExtra) || !valid(P.flBeam)))
+        );
+        bool didRebind = false;
+        if (fcChanged)
+        {
+            P.flComp = fc;
+            if (valid(fc))
+            {
+                P.flBindAt = now;
+                P.flEmRetryAt = 0;
+                if (P.flHadComp)
+                {
+                    didRebind = true;
+                    S().hl.rebind++;
+                    if (lock_npc_flashlight(P.pawn.address())) P.flLocked = true;
+                    else { P.flLocked = false; S().hl.lockFail++; }
+                }
+                P.flHadComp = true;
+            }
+            else
+            {
+                P.flSpot.reset();
+                P.flExtra.reset();
+                P.flBeam.reset();
+            }
+        }
+        if (valid(fc) && (fcChanged || needSub))
+        {
+            if (fcChanged || !valid(P.flSpot))  P.flSpot  = pref(fc, "SpotLightComponent");
+            if (fcChanged || !valid(P.flExtra)) P.flExtra = pref(fc, "ExtraSpotLightComponent");
+            if (fcChanged || !valid(P.flBeam))  P.flBeam  = pref(fc, "FakeLightBeamComponent");
+            if (P.flFallback) P.flFallback = false;
+            if (didRebind || (!hadSpot && valid(P.flSpot))) P.flEmRetryAt = 0;
+        }
+        if (didRebind && now >= P.flRebindLogAt)
+        {
+            P.flRebindLogAt = now + 2.0;
+            LOG(fmt("NOLA headlamp: pid=%d rebind (fc=%d spot=%d extra=%d beam=%d lock=%d)",
+                    x0::view_pid(g_cv), valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
+                    valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0, P.flLocked ? 1 : 0));
+        }
+
+        // Graceful null handling when a mesh has no native FlashlightComponent
+        if (!valid(P.flComp))
+        {
+            P.flOn = false;
+            bool inGrace = (P.flFirstAt > 0 && now - P.flFirstAt < 2.0) ||
+                           (P.flRedressAt > 0 && now - P.flRedressAt < 2.0);
+            if (want && !inGrace && !P.flFallback)
+            {
+                P.flFallback = true;
+                LOG(fmt("NOLA headlamp: pid=%d no_fl_comp (lock=%d)", x0::view_pid(g_cv), P.flLocked ? 1 : 0));
+            }
+            return;
+        }
+
+        // Native edge-triggered toggle + post-Emission stuck-dark recovery
+        bool curOn = P.flOn;
+        bcall(P.pawn, L"IsEnabledFlashlight", curOn);
+        if (want != curOn)
+        {
+            bool ok = x0::call0(P.pawn, want ? L"ForceTurnOnFlashlight" : L"ForceTurnOffFlashlight");
+            if (ok)
+            {
+                P.flOn = want;
+                P.flEmRetryAt = want ? (now + 1.5) : 0.0;
+                if (want) S().hl.on++;
+                else S().hl.off++;
+                if (now >= P.flStateLogAt)
+                {
+                    P.flStateLogAt = now + ((S().hl.on + S().hl.off > 20) ? 2.0 : 0.25);
+                    LOG(fmt("NOLA headlamp: pid=%d %s (fc=%d spot=%d extra=%d beam=%d lock=%d)",
+                            x0::view_pid(g_cv), want ? "on" : "off",
+                            valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
+                            valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0,
+                            P.flLocked ? 1 : 0));
+                }
+            }
+        }
+        else
+        {
+            P.flOn = curOn;
+            if (want && curOn)
+            {
+                bool lightsOn = true;
+                bool readOk = read_fl_lights_on(P.flComp.address(), lightsOn);
+                if (!readOk && valid(P.flSpot))
+                {
+                    bool vis = true;
+                    if (bcall(P.flSpot, L"IsVisible", vis)) lightsOn = vis;
+                }
+                if (!lightsOn && now >= P.flEmRetryAt)
+                {
+                    P.flEmRetryAt = now + 1.5;
+                    x0::call0(P.pawn, L"ForceTurnOnFlashlight");
+                    S().hl.emRetry++;
+                    if (now >= P.flEmLogAt)
+                    {
+                        P.flEmLogAt = now + 5.0;
+                        LOG(fmt("NOLA headlamp: pid=%d em_retry (fc=%d spot=%d extra=%d beam=%d lock=%d)",
+                                x0::view_pid(g_cv), valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
+                                valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0, P.flLocked ? 1 : 0));
+                    }
+                }
+            }
+        }
+
+        if (want && P.flOn) aim_flash(P, g_cv);
     }
 
     void pup_tick()
@@ -3622,7 +3856,7 @@ namespace
             }
         }
         else if (F.on) { F.on = false; far_hide(F); }
-        if (F.on) { pup_diag("far"); far_tick(F, r, lp, now); return; }
+        if (F.on) { pup_flash(P, F); pup_diag("far"); far_tick(F, r, lp, now); return; }
         bool meshOk = true;
         if (FL("bodysafe", 1) == 1 && has(P.pawn) && (FL("kzsafe", 0) != 1 || valid(P.pawn)))
         {
@@ -3664,7 +3898,7 @@ namespace
             pup_down(P, dn && !away, why, now);
         }
         pup_diag(away ? ((life && *life == "d") ? "dead" : (remote_cine() ? "cine" : "away")) : "boneco");
-        if (away) return;
+        if (away) { pup_flash(P, F); return; }
         ab_tick(P);
         auto v = lg::r_vel(C, s.rvel, r, now);
         lg::PupStepIn in;
@@ -3699,6 +3933,7 @@ namespace
         vault_lift(P, now);
         pup_weapon(P);
         pup_armor(P);
+        pup_flash(P, F);
     }
 
     int g_hitN = 0;
@@ -3848,6 +4083,7 @@ namespace
             {
                 LOG("NOLA target: pawn invalido; sera recriado");
                 tg_note("invalido", -1);
+                pup_flash_reset(T);
                 T.pawn.reset();
                 T.path.reset();
                 T.setup = false;
@@ -3865,9 +4101,37 @@ namespace
             T.god = false;
             T.godAt = 0;
             T.deadAt.reset();
+            pup_flash_reset(T);
             tg_note("pronto", -1);
             bool okH = hide_actor(T.pawn, true);
             LOG(std::string("NOLA target: escondido ok=") + tf(okH));
+        }
+        // Prevent night AI from turning on a phantom floating headlamp on the invisible remote target pawn
+        if (!T.flFor.same(T.pawn))
+        {
+            pup_flash_reset(T);
+            T.flFor = T.pawn;
+        }
+        {
+            bool justLocked = false;
+            if (!T.flLocked)
+            {
+                if (lock_npc_flashlight(T.pawn.address()))
+                {
+                    T.flLocked = true;
+                    justLocked = true;
+                }
+                else
+                {
+                    S().hl.lockFail++;
+                }
+            }
+            Ref tfc = pref(T.pawn, "FlashlightComponent");
+            if (valid(tfc) && (justLocked || !tfc.same(T.flComp)))
+            {
+                T.flComp = tfc;
+                x0::call0(T.pawn, L"ForceTurnOffFlashlight");
+            }
         }
         if (FL("tgtgod", 0) == 1 && now >= T.godAt)
         {
@@ -3933,6 +4197,7 @@ namespace
             LOG(fmt("NOLA target: MORREU (hp %.1f, ref %s); sera recriado em 5 s", hp, ostrd(T.ref).c_str()));
             tg_note("morreu", hp);
             if (FL("bodysafe", 1) != 1) hide_actor(T.pawn, true);
+            pup_flash_clear(T);
             T.pawn.reset();
             T.path.reset();
             T.setup = false;
@@ -4143,8 +4408,12 @@ namespace
         {
             if (FL("nslog", 1) == 1 && Sx.dr > 0)
             {
-                LOG(fmt("NOLA nsmooth 10 s: boneco_comandos=%d comandos=%d amostras=%d erro_med=%.1f erro_max=%.0f cm snaps=%d criados=%d falhas=%d yaw=%s uro=%s cmoff_religado=%d | custo med=%.2f max=%.2f ms/tick",
-                        Sx.pup, Sx.dr, Sx.smp, Sx.es / std::max(1, Sx.en), Sx.emax, Sx.sn, Sx.mk, Sx.fail, FL("nsyaw", 0) == 1 ? "quadro" : "10Hz",
+                LOG(fmt("NOLA nsmooth 10 s: boneco_comandos=%d comandos=%d amostras=%d smp20=%d T_ms=%.1f jit_ms=%.1f ff_v_med=%.0f erro_med=%.1f erro_max=%.0f cm snaps=%d criados=%d falhas=%d yaw=%s uro=%s cmoff_religado=%d | custo med=%.2f max=%.2f ms/tick",
+                        Sx.pup, Sx.dr, Sx.smp, Sx.smp20,
+                        Sx.t_sum / std::max(1, Sx.ip_n) * 1000,
+                        Sx.jit_sum / std::max(1, Sx.ip_n) * 1000,
+                        Sx.ffv_sum / std::max(1, Sx.ip_n),
+                        Sx.es / std::max(1, Sx.en), Sx.emax, Sx.sn, Sx.mk, Sx.fail, FL("nsyaw", 0) == 1 ? "quadro" : "10Hz",
                         "false", s.cmoBack, Sx.ms / std::max(1, Sx.n), Sx.msmax));
             }
             N.s = lg::ns_s0(now);
@@ -4167,7 +4436,25 @@ namespace
             if (it != N.k.end())
             {
                 GM& g = it->second;
-                if (g.addr == P.pawn.address() && g.k.has && !g.k.stopped && g.k.at && now - *g.k.at <= 0.15) ns_drive(N, g, P.pawn, now);
+                if (g.addr == P.pawn.address())
+                {
+                    if (!s.pl[v].gone && !s.pl[v].far.on)
+                    {
+                        lg::RSnap r;
+                        if (remote_snap(r) && !(FL("kzsafe", 0) == 1 && !remote_in(r, "boneco")))
+                        {
+                            if (!g.k.rt || *g.k.rt != r.recv)
+                            {
+                                auto rv = lg::r_vel(C, s.pl[v].rvel, r, now);
+                                g.k.rt = r.recv;
+                                N.s.smp++;
+                                N.s.smp20++;
+                                lg::ns_sample(C, g.k, r.x + FL("avoffx", 0), r.y, pf_z(P, r), std::nullopt, r.t, r.recv, rv.first, rv.second, 0.0, false);
+                            }
+                        }
+                    }
+                    if (g.k.has && !g.k.stopped && g.k.at && now - *g.k.at <= 0.15) ns_drive(N, g, P.pawn, now);
+                }
             }
             if (yaw_frame(P, now) && P.yaw && !P.nsYaw)
             {
@@ -4185,12 +4472,14 @@ namespace
                 }
             }
             else { P.yawF.reset(); P.yawSent.reset(); }
+            if (P.flOn && !s.pl[v].far.on) aim_flash(P, v);
         }
     }
 
     bool body_remove(Body& B, const char* what)
     {
         if (!has(B.pawn)) return false;
+        pup_flash_clear(B);
         std::string how = "ja invalido", name = "?";
         bool ok = true;
         if (valid(B.pawn))
@@ -4411,14 +4700,17 @@ namespace
             else
             {
                 G.kill[role].push_back(now);
-                hide_actor(a.o, true);
-                bool okD = destroy_actor(a.o);
                 CvScope cv(a.v < 0 ? g_cv : a.v);
                 if (a.v < 0) g_inv = false;
                 Body& P = s.pl[a.v < 0 ? 0 : a.v].pup;
                 Body& T = s.pl[a.v < 0 ? 0 : a.v].tgt;
+                if (role == "boneco" && a.o.same(P.pawn)) pup_flash_clear(P);
+                else if (role == "alvo" && a.o.same(T.pawn)) pup_flash_clear(T);
+                hide_actor(a.o, true);
+                bool okD = destroy_actor(a.o);
                 if (role == "boneco")
                 {
+                    pup_flash_reset(P);
                     P.pawn.reset();
                     P.path.reset();
                     P.state.reset();
@@ -4429,6 +4721,7 @@ namespace
                 }
                 else if (role == "alvo")
                 {
+                    pup_flash_reset(T);
                     T.pawn.reset();
                     T.path.reset();
                     T.setup = false;
@@ -4507,6 +4800,7 @@ namespace
         }
         Wp.kill.push_back(now);
         std::string full = sfull(P.pawn);
+        pup_flash_clear(P);
         hide_actor(P.pawn, true);
         std::string how = "K2_DestroyActor";
         bool ok = false;
@@ -4625,6 +4919,21 @@ namespace
         }
         anim_fix();
         off_tick();
+        {
+            HlStat& h = S().hl;
+            double now = x0::now();
+            if (h.at == 0) h.at = now;
+            if (now - h.at >= 10.0)
+            {
+                if (h.on || h.off || h.rebind || h.emRetry || h.lockFail)
+                {
+                    LOG(fmt("NOLA headlamp 10 s: hl(on=%d off=%d rebind=%d em_retry=%d lock_fail=%d)",
+                            h.on, h.off, h.rebind, h.emRetry, h.lockFail));
+                    h.on = h.off = h.rebind = h.emRetry = h.lockFail = 0;
+                }
+                h.at = now;
+            }
+        }
     }
 
     std::string g_detPath;
@@ -4859,6 +5168,7 @@ namespace
         return lg::ac_token(C, g_acTx, now);
     }
     int g_lnTx = 0, g_lnN = 0;
+    bool g_flTx = false;
     std::string mv_str()
     {
         if (FL("pupmove", 0) <= 0) return "";
@@ -4896,7 +5206,14 @@ namespace
             }
             int l = (FL("paladder", 1) == 1 && bcall(pawn, L"IsClimbing", b) && b) ? 1 : 0;
             if (l) f = 0;
-            int lc = lg::mv_lcode(l == 1, ln);
+            bool fl = false;
+            bcall(pawn, L"IsEnabledFlashlight", fl);
+            if (fl != g_flTx)
+            {
+                g_flTx = fl;
+                LOG(fmt("NOLA flash: local %s", fl ? "on" : "off"));
+            }
+            int lc = lg::mv_lcode(l == 1, ln, fl);
             if (!at.empty()) return fmt("#MV:%d,%d,%d,%d,%s", c, a, f, lc, at.c_str());
             if (FL("paladder", 1) == 1 || lc) return fmt("#MV:%d,%d,%d,%d", c, a, f, lc);
             return fmt("#MV:%d,%d,%d", c, a, f);

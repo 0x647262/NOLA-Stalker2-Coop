@@ -9,6 +9,9 @@ namespace s2x_isn
 {
     auto ready() -> bool;
     auto groundCtr(uintptr_t actor) -> uintptr_t;
+    auto pawnCtr(uint64_t pawn) -> uintptr_t;
+    auto eq_uids(uintptr_t pawn, uint32_t ids[17]) -> bool;
+    auto is_quest_item(uint32_t uid) -> bool;
     auto list(uintptr_t ctr, bool takeOnly, bool state, std::vector<s2x_is::Inst>& out) -> bool;
     auto capture(uint32_t uid, s2x_is::IState& out) -> bool;
     auto create(uintptr_t ctr, const s2x_is::IState& st, long long n, uint32_t& uid) -> bool;

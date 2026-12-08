@@ -23,7 +23,9 @@
 
 extern "C" bool s2m_lock_dialog_shown();
 extern "C" unsigned long long s2m_lock_dialog_view();
+extern "C" bool s2m_lock_in_vendor();
 extern "C" bool s2m_qbranch_dlg_active();
+extern "C" bool s2m_qbranch_close_active_dlg();
 extern "C" void s2m_pcompass_before_save();
 extern "C" bool s2m_lockbehind_hold(const wchar_t* nodeLower);
 extern "C" bool s2m_lockbehind_on();
@@ -735,8 +737,33 @@ namespace
                 ok = c.run();
             }
             x0::logf("NOLA cena: cliente encerrou a cena %ls (%s) ok=%d", g_sc.node.c_str(), why, ok ? 1 : 0);
+            if (!g_sc.vid && s2m_qbranch_dlg_active() && std::strcmp(why, "start falhou") != 0 && !s2m_lock_in_vendor() && !s2m_travel_cine_on())
+            {
+                bool clrOk = aa && x0::call0(aa, L"XClearDialogQueue");
+                bool triedClose = false;
+                bool closeOk = false;
+                if (s2m_qbranch_dlg_active())
+                {
+                    triedClose = true;
+                    closeOk = s2m_qbranch_close_active_dlg();
+                }
+                int uiViews = 0;
+                bool uiCloseOk = false;
+                for (const x0::Ref& w : x0::all_of(L"W_DialogueView_C", 0.2))
+                {
+                    if (x0::call_b(w, L"IsInViewport", false))
+                    {
+                        ++uiViews;
+                        if (x0::call0(w, L"UIDialogClose")) uiCloseOk = true;
+                    }
+                }
+                x0::logf("NOLA cena: scene_end teardown (%s) XClearDialogQueue=%s close_active_dlg=%s ui_close=%s(views=%d) dlg_after=%d",
+                         why, clrOk ? "ok" : "fail", triedClose ? (closeOk ? "ok" : "fail") : "skip",
+                         uiViews ? (uiCloseOk ? "ok" : "fail") : "none", uiViews, s2m_qbranch_dlg_active() ? 1 : 0);
+            }
         }
         g_sc.node.clear();
+        g_sc.at = 0;
         g_sc.sawOpen = false;
         g_sc.vid = false;
         AcquireSRWLockExclusive(&g_mlk);
@@ -744,6 +771,7 @@ namespace
         g_scAllowQuest.clear();
         ReleaseSRWLockExclusive(&g_mlk);
         InterlockedExchange(&g_scActive, 0);
+        InterlockedExchange(&g_scHostOpen, 0);
     }
 
     void scene_tick()
@@ -814,6 +842,7 @@ namespace
         if (!on || !x0::is_client())
         {
             if (!g_sc.node.empty()) scene_end("fora de co-op ou sem papel de cliente");
+            InterlockedExchange(&g_scHostOpen, 0);
             scene_retry_clear();
             g_sc.seen = false;
             g_sc.t0 = 0;
@@ -826,6 +855,7 @@ namespace
         if (!x0::rpart("QS", t) || t.empty())
         {
             if (!g_sc.node.empty()) scene_end("host sem cena");
+            InterlockedExchange(&g_scHostOpen, 0);
             scene_retry_clear();
             if (x0::peer().state != x0::Peer::up) g_sc.t0 = now;
             else if (fresh && now - g_sc.t0 >= 3)
@@ -846,6 +876,7 @@ namespace
             sc_why("tag QS recebida mas ilegivel");
             return;
         }
+        InterlockedExchange(&g_scHostOpen, open ? 1 : 0);
         if (ep != g_sc.rxEp || seq != g_sc.rxSeq || open != g_sc.rxOpen || alive != g_sc.rxAlive)
         {
             g_sc.rxEp = ep;
@@ -973,6 +1004,7 @@ namespace
                 g_sc.retryAt = 0;
                 g_sc.gaveUp = false;
                 if (g_sc.vid) InterlockedExchange(&g_scActive, 0);
+                else InterlockedExchange(&g_scHostOpen, open ? 1 : 0);
             }
             return;
         }
@@ -1126,6 +1158,20 @@ extern "C" bool s2m_solo_scene_take()
 extern "C" bool s2m_solo_host_scene_open()
 {
     return g_scHostOpen != 0;
+}
+
+double s2m_solo_scene_start_at()
+{
+    return (!g_sc.node.empty() && !g_sc.vid) ? g_sc.at : 0.0;
+}
+
+std::string s2m_solo_scene_node()
+{
+    if (g_sc.node.empty() || g_sc.vid) return {};
+    std::string out;
+    out.reserve(g_sc.node.size());
+    for (wchar_t c : g_sc.node) out += (c > 0 && c < 0x80) ? static_cast<char>(c) : '?';
+    return out;
 }
 
 extern "C" bool s2m_solo_join_pass(int on, int* asked, int* allowed, unsigned* mask)

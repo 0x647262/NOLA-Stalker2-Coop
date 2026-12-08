@@ -131,7 +131,7 @@ namespace x0::in
 {
     const char* const kHcKeys =
         "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror n7 dmir dmirpick cjoin "
-        "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash artsync idrop qshare "
+        "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake tsync lootshare lscont sstash sharedstash artsync idrop qshare "
         "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync iamir vendmir vendone npsmove "
         "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale";
 

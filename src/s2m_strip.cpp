@@ -709,12 +709,20 @@ namespace s2m_strip
             auto c688(R& r) -> void
             {
                 r.sidref(); r.bstr(); r.bstr();
-                uint16_t n = r.u16();
-                if (n)
-                {
+                r.arr([&] {
                     r.sidref(); r.u8(); r.u8();
-                    throw Unk("6ca9c9c at " + hex8(r.p));
-                }
+                    r.arr([&] {
+                        r.sidref();
+                        uint32_t k = r.u32();
+                        switch (k)
+                        {
+                        case 0: r.u32(); break;
+                        case 1: r.sidref(); break;
+                        case 2: r.u8(); break;
+                        default: throw Unk("c688 var type " + hex8(k) + " at " + hex8(r.p - 4));
+                        }
+                    });
+                });
                 r.u32(); r.ref(); r.fname();
                 if (r.boolv()) d82d115(r);
             }

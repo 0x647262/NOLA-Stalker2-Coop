@@ -272,6 +272,7 @@ public:
     bool frozen() const { return cv_.fz.has_value(); }
     bool godHeld() const { return cv_.fz && !cv_.fz->god.empty(); }
     std::string ftLockNow();
+    void ftSuppress(double secs);
     void shutdown();
 
     double leashM();
@@ -389,6 +390,7 @@ bool s2m_travel_frozen();
 bool s2m_travel_god_held();
 bool s2m_travel_tpf_busy();
 std::string s2m_travel_ft_lock();
+void s2m_travel_suppress_ft(double secs);
 void s2m_travel_shutdown();
 double s2m_travel_leash_m();
 void s2m_travel_leash_check(const s2t::Remote& r, const s2t::Vec3& p);

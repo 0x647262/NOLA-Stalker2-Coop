@@ -28,8 +28,10 @@ struct Fake : Env {
     std::string detail;
     Clock clk;
     bool clkOk = true;
+    int readClockCalls = 0;
     int weather = 0;
     bool wxFail = false;
+    bool emOk = true;
     double reqDur = 5;
     int emActive = 0;
     uintptr_t pawn = 1000;
@@ -107,7 +109,7 @@ struct Fake : Env {
         if (b <= 0) return detail;
         return b >= 40 ? "F;BIG" : b >= 10 ? "G;MID" : "S;";
     }
-    bool readClock(Clock& c) override { if (!clkOk) return false; c = clk; return true; }
+    bool readClock(Clock& c) override { ++readClockCalls; if (!clkOk) return false; c = clk; return true; }
     int targetWeather() override { return weather; }
     bool getReqDur(double& d) override { d = reqDur; return true; }
     bool setReqDur(double d) override { reqDur = d; return true; }
@@ -119,7 +121,7 @@ struct Fake : Env {
         return SetTime::Ok;
     }
     bool cmdWeather(bool force, int w) override { calls.push_back(std::string(force ? "XForceWeather " : "XSwitchToWeather ") + std::to_string(w)); if (wxFail) return false; weather = w; return true; }
-    bool cmdEm(const char* fn) override { calls.push_back(fn); return true; }
+    bool cmdEm(const char* fn) override { calls.push_back(fn); return emOk; }
     bool cmdStartSleep() override { calls.push_back("XStartSleep"); return true; }
     bool cmdSkipHours(int h) override { calls.push_back("XSkipTimeHours " + std::to_string(h)); return true; }
     bool cmdUnkillable(const std::string& u, bool on) override { calls.push_back("Unkillable " + u + (on ? " 1" : " 0")); return godOk; }
@@ -265,11 +267,27 @@ static void tWeather() {
     CHECK(f.has("clima: host em 3, eu em 0 -> XForceWeather(3)"));
     CHECK(f.has("troca para 3 confirmada"));
     CHECK(f.reqDur == 1e9);
-    f.rwx = 8;
+    auto countLog = [&](const std::string& sub) { int n = 0; for (auto& l : f.lines) if (l.find(sub) != std::string::npos) ++n; return n; };
+    int locksBefore8 = countLog("seletor travado (depois da troca)");
+    f.rwx = 8; // DWO / non-emission: #E unset -> follows slot 8 without wxLock
     for (int i = 0; i < 10; i++) { keepFresh(f, 20.0 + i); run(f, s, 1); }
+    CHECK(f.weather == 8);
+    CHECK(countLog("seletor travado (depois da troca)") == locksBefore8);
+    CHECK(f.has("emNow=0"));
+    f.reqDur = 42;
+    for (int i = 0; i < 12; i++) { keepFresh(f, 30.0 + i); run(f, s, 1); }
+    CHECK(f.reqDur == 42);
+    f.rwx = 3;
+    for (int i = 0; i < 5; i++) { keepFresh(f, 45.0 + i); run(f, s, 1); }
     CHECK(f.weather == 3);
+    f.x1["E"] = "1,1";
+    f.rwx = 8; // Emission active on host -> skips slot 8
+    for (int i = 0; i < 10; i++) { keepFresh(f, 55.0 + i); run(f, s, 1); }
+    CHECK(f.weather == 3);
+    CHECK(f.has("emNow=1"));
+    f.x1.erase("E");
     f.rwx = 7;
-    for (int i = 0; i < 10; i++) { keepFresh(f, 40.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++) { keepFresh(f, 70.0 + i); run(f, s, 1); }
     CHECK(f.called("XForceWeather 7"));
     CHECK(f.has("clima de emissao so de um lado"));
 
@@ -292,6 +310,133 @@ static void tWeather() {
     CHECK(f2.has("nova tentativa em 15 s"));
 }
 
+static void tWeatherDoubleEmission() {
+    auto countCall = [](const Fake& fx, const std::string& name) {
+        int n = 0;
+        for (auto& c : fx.calls) if (c == name) ++n;
+        return n;
+    };
+    auto countLog = [](const Fake& fx, const std::string& sub) {
+        int n = 0;
+        for (auto& l : fx.lines) if (l.find(sub) != std::string::npos) ++n;
+        return n;
+    };
+
+    // (a) Run 8 root cause: Host sets rwx=7, #E lags 6.5s (0,0 -> 1,1).
+    // Client runs weather 7 (>15s), exits 7->6 while Host still rwx=7 -> suppressed!
+    {
+        Fake f; defaults(f);
+        Session s(f);
+        f.rwx = 3; f.weather = 3; f.x1["E"] = "0,0";
+        double rt = 2.0;
+        for (int i = 0; i < 3; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.rwx = 7;
+        for (int i = 0; i < 7; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 7);
+        f.x1["E"] = "1,1";
+        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        // Client naturally exits emission weather 7 -> 6 while Host is still rwx=7
+        f.weather = 6;
+        for (int i = 0; i < 22; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 6);
+        int supLogs = countLog(f, "NOLA wx: em7Done suprimiu XForceWeather(7) repetido");
+        CHECK(supLogs >= 2 && supLogs <= 4);
+
+        // (d) Host exits 7 -> 3 and later starts brand-new Emission #2 -> allowed!
+        f.rwx = 3; f.x1["E"] = "0,1";
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(f.weather == 3);
+        f.rwx = 7; f.x1["E"] = "1,2";
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(f.weather == 7);
+    }
+
+    // (a2) Lagging #E:0,0->1,1 arriving within 30s AFTER em7Done latched is absorbed
+    // (does not re-trigger), while a subsequent new emission #2 IS allowed.
+    {
+        Fake f; defaults(f);
+        Session s(f);
+        f.rwx = 7; f.weather = 3; f.x1["E"] = "0,0";
+        double rt = 2.0;
+        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 7);
+        f.weather = 6;
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        f.x1["E"] = "1,1"; // lagged #E flips ON 5s after latch -> absorbed
+        for (int i = 0; i < 10; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 6);
+        // Back-to-back emission #2 without rwx leaving 7 -> resets latch & fires!
+        f.x1["E"] = "0,1";
+        for (int i = 0; i < 2; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.x1["E"] = "1,2";
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(f.weather == 7);
+    }
+
+    // (b) fresh save reload while Host rwx=7 must NOT false-latch em7Done
+    {
+        Fake f; defaults(f);
+        Session s(f);
+        f.rwx = 7; f.weather = 3; f.x1["E"] = "1,1";
+        double rt = 2.0;
+        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 7);
+        // Simulate save reload: new pawn address and non-7 weather
+        f.pawn = 2000;
+        f.weather = 3;
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(f.weather == 7);
+    }
+
+    // (c) early flicker (<15s) clears em7Active/em7Since without latching
+    {
+        Fake f; defaults(f);
+        Session s(f);
+        f.rwx = 7; f.weather = 3; f.x1["E"] = "1,1";
+        double rt = 2.0;
+        for (int i = 0; i < 6; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.weather == 7);
+        // Flicker out after 6s (<15s) -> must NOT latch; must retry and clear stale em7Since
+        f.weather = 3;
+        for (int i = 0; i < 4; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(f.weather == 7);
+        // Stay 10s (<15s from new em7Since, even though >15s from first entry) and flicker again
+        for (int i = 0; i < 8; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.weather = 3;
+        for (int i = 0; i < 4; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(countCall(f, "XForceWeather 7") == 3);
+        CHECK(f.weather == 7);
+    }
+
+    // (e) emTick() emstart=1 guard: E.seenK == E.hk prevents re-starting same Host emission
+    {
+        Fake f; defaults(f);
+        f.setNum("emstart", 1);
+        Session s(f);
+        double rt = 2.0;
+        f.x1["E"] = "0,0"; f.emActive = 0;
+        for (int i = 0; i < 3; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        // Both Host and Client enter emission #1 (e.g. via weather 7)
+        f.x1["E"] = "1,1"; f.emActive = 1;
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        // Client emission finishes while Host #E is still 1,1 -> must NOT call XStartEmission!
+        f.emActive = 0;
+        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        CHECK(!f.called("XStartEmission"));
+    }
+}
+
 static void tSynctime() {
     Fake f; defaults(f);
     f.setNum("synctime", 1);
@@ -301,7 +446,7 @@ static void tSynctime() {
     f.clk.gs = 0;
     f.remoteGt = 10 * 3600;
     f.remoteWt = 10 * 3600;
-    f.clk.wt = 14 * 3600;
+    f.clk.wt = 8 * 3600;
     s.onSnapshot();
     CHECK(f.called("SetTime 10:0:0 g"));
     CHECK(f.called("SetTime 10:0:0 w"));
@@ -309,6 +454,14 @@ static void tSynctime() {
     f.calls.clear();
     s.onSnapshot();
     CHECK(f.calls.empty());
+
+    // Host calls fastTime() every 1 s in tick1000
+    Fake h; defaults(h);
+    h.isHost = true;
+    Session sh(h);
+    h.readClockCalls = 0;
+    for (int i = 0; i < 4; ++i) { h.t += 1.0; sh.tick1000(); }
+    CHECK(h.readClockCalls == 4);
 }
 
 static void tSynctimeAhead() {
@@ -320,15 +473,20 @@ static void tSynctimeAhead() {
     f.clk.gs = 150 * 3.0;
     f.remoteGt = 10 * 3600;
     f.remoteWt = 10 * 3600;
-    f.clk.wt = 10 * 3600;
+    f.clk.wt = 14 * 3600;
     s.onSnapshot();
     CHECK(!f.called("SetTime 10:0:0 g"));
+    CHECK(!f.called("SetTime 10:0:0 w"));
     CHECK(f.has("sync gt ignorado, cliente adiantado"));
+    CHECK(f.has("sync wt ignorado, cliente adiantado"));
+    CHECK(f.has("(evitou +24h)"));
+    CHECK(s.wtBackBlocked() == 1);
     f.setNum("syncback", 1);
     f.t += 31;
     f.ri.recv = f.t;
     s.onSnapshot();
     CHECK(f.called("SetTime 10:0:0 g"));
+    CHECK(f.called("SetTime 10:0:0 w"));
 }
 
 static void tSynctimeStale() {
@@ -807,14 +965,28 @@ static void tModDetailVariants() {
     Fake f; defaults(f);
     f.detail = "F;A=1;";
     Session s(f);
-    f.t = 100;
-    CHECK(!s.outManifestDetail().empty());          // initial burst
-    f.t = 104;
-    CHECK(!s.outManifestDetail().empty());
-    f.t = 106;
+    f.t = 100.0;
+    CHECK(!s.outManifestDetail().empty());          // pulse 1 start
+    f.t = 100.15;
+    CHECK(!s.outManifestDetail().empty());          // pulse 1 width
+    f.t = 100.5;
+    CHECK(s.outManifestDetail().empty());           // gap after pulse 1
+    f.t = 101.05;
+    CHECK(!s.outManifestDetail().empty());          // pulse 2
+    f.t = 101.5;
+    CHECK(s.outManifestDetail().empty());           // gap after pulse 2
+    f.t = 102.05;
+    CHECK(!s.outManifestDetail().empty());          // pulse 3
+    f.t = 104.0;
     CHECK(s.outManifestDetail().empty());           // burst over, next at +30 s
-    f.t = 131;
-    CHECK(!s.outManifestDetail().empty());
+    f.t = 106.0;
+    CHECK(s.outManifestDetail().empty());
+    f.t = 131.0;
+    CHECK(!s.outManifestDetail().empty());          // periodic pulse start
+    f.t = 131.15;
+    CHECK(!s.outManifestDetail().empty());          // periodic pulse 0.20s width
+    f.t = 131.3;
+    CHECK(s.outManifestDetail().empty());           // periodic pulse ended
 
     Fake b; defaults(b);
     b.detail = "F;BIG;";
@@ -1098,6 +1270,65 @@ static void tRegressions()
     CHECK(sg.outClockReplyView(1).rfind("#CR:good_n2,", 0) == 0);
 }
 
+static void tEmissionHygiene()
+{
+    Fake f; defaults(f);
+    f.emOk = false;
+    Session s(f);
+    // emSaveBegin is a no-op when !paused (never overrides story-quest pauses)
+    CHECK(!s.emSaveBegin("story"));
+    CHECK(!f.called("XResumeScheduledEmission"));
+    // Initial pause fails -> stays unpaused, retries after 5 s
+    run(f, s, 2);
+    CHECK(!s.emPaused());
+    f.emOk = true;
+    f.calls.clear();
+    for (int i = 0; i < 6; ++i) { keepFresh(f, 10.0 + i); run(f, s, 1); }
+    CHECK(s.emPaused());
+    CHECK(f.has("nova tentativa #1 de pausar agenda propria ok=true"));
+    // Save-time unpause / re-pause cycle
+    f.calls.clear();
+    CHECK(s.emSaveBegin("csave"));
+    CHECK(s.emSaveHeld());
+    CHECK(s.emPaused());
+    CHECK(f.called("XResumeScheduledEmission"));
+    f.t += 0.6;
+    f.calls.clear();
+    CHECK(s.emSaveEnd("save file changed"));
+    CHECK(!s.emSaveHeld());
+    CHECK(s.emPaused());
+    CHECK(f.called("XPauseScheduledEmission"));
+    CHECK(f.has("emSaveEnd (save file changed)"));
+    // 12 s safety timeout cap
+    f.calls.clear();
+    CHECK(s.emSaveBegin("csave"));
+    for (int i = 0; i < 14; ++i) { keepFresh(f, 30.0 + i); run(f, s, 1); }
+    CHECK(!s.emSaveHeld());
+    CHECK(s.emPaused());
+    CHECK(f.has("emSaveEnd (timeout 12s)"));
+    // emRelease keeps paused=true on failure and retries on success
+    f.emOk = false;
+    f.setNum("emsync", 0);
+    run(f, s, 0.5);
+    CHECK(s.emPaused());
+    f.emOk = true;
+    run(f, s, 2.5);
+    CHECK(!s.emPaused());
+    // Host role transition releases client pause
+    f.setNum("emsync", 1);
+    for (int i = 0; i < 2; ++i) { keepFresh(f, 60.0 + i); run(f, s, 1); }
+    CHECK(s.emPaused());
+    f.isHost = true;
+    run(f, s, 2);
+    CHECK(!s.emPaused());
+    CHECK(f.has("papel host"));
+    // Manual emresume + status string
+    CHECK(s.emResumeManual());
+    std::string st = s.status();
+    CHECK(st.find("em paused=0 hold=0 ron=0") != std::string::npos);
+    CHECK(st.find("wt_back_blk=") != std::string::npos);
+}
+
 int main() {
     tPeer();
     tManifest();
@@ -1107,7 +1338,9 @@ int main() {
     tEmissionProtect();
     tEmissionCineKeep();
     tEmissionHost();
+    tEmissionHygiene();
     tWeather();
+    tWeatherDoubleEmission();
     tSynctime();
     tSynctimeAhead();
     tSynctimeStale();

@@ -5,10 +5,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <unordered_set>
+#include <vector>
 
 #include "s2x_hot.h"
 
 #include "s2m_bodies.h"
+#include "s2m_pcompass.h"
 #include "s2m_pcompass_logic.h"
 #include "s2x.h"
 
@@ -39,6 +43,19 @@ namespace
     x0::Flag F_pcompass("pcompass");
     x0::Flag F_pcompexpl("pcompexpl");
 
+    struct DeadSlot
+    {
+        bool active = false;
+        uint64_t key = 0;
+        double x = 0, y = 0, z = 0;
+    };
+
+    struct NativeDead
+    {
+        float x = 0, y = 0, z = 0;
+        int32_t uid = 0;
+    };
+
     struct St
     {
         uint64_t mgr = 0;
@@ -52,6 +69,20 @@ namespace
         int moveLog = 0;
         double holdUntil = 0;
         int saves = 0;
+
+        // Synthetic DeadBody (EMarkerType=14) compass markers on Client
+        std::mutex deadMu;
+        std::vector<s2m_pcompass::DeadMark> wantDead;
+        DeadSlot deadSlots[pcomp::kMaxDead]{};
+        int deadFails = 0;
+        bool deadFailed = false;
+        int deadAdded = 0;
+        int deadDel = 0;
+        int deadActive = 0;
+        int deadNativeDedup = 0;
+        int deadLastActive = -1;
+        int deadLastDedup = -1;
+        double deadLogAt = -1e9;
     };
     St g;
     const double kSaveHold = 0.5;
@@ -154,16 +185,59 @@ namespace
         return n;
     }
 
-    bool add_seh(uint64_t m, int32_t uid)
+    int find_dead_recs_seh(uint64_t m, uint64_t synRecs[pcomp::kMaxDead], NativeDead* natBuf, int natCap, int& natOut)
+    {
+        int n = 0;
+        natOut = 0;
+        for (int s = 0; s < pcomp::kMaxDead; ++s) synRecs[s] = 0;
+        __try
+        {
+            int32_t cnt = *reinterpret_cast<int32_t*>(m + 0x188);
+            uint64_t arr = *reinterpret_cast<uint64_t*>(m + 0x180);
+            if (cnt <= 0 || cnt > 100000 || !arr) return 0;
+            for (int32_t i = 0; i < cnt; ++i)
+            {
+                uint64_t rec = *reinterpret_cast<uint64_t*>(arr + uint64_t(i) * 0x40 + 8);
+                if (!rec || *reinterpret_cast<uint8_t*>(rec + 0x81) != pcomp::kDeadBody) continue;
+                int32_t uid = *reinterpret_cast<int32_t*>(rec + 0x38);
+                ++n;
+                int sl = pcomp::dead_slot_of(uid);
+                if (sl >= 0)
+                {
+                    if (!synRecs[sl]) synRecs[sl] = rec;
+                }
+                else if (natBuf && natOut < natCap)
+                {
+                    float fx = *reinterpret_cast<float*>(rec + 0x20);
+                    float fy = *reinterpret_cast<float*>(rec + 0x24);
+                    float fz = *reinterpret_cast<float*>(rec + 0x28);
+                    if (std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fz))
+                    {
+                        natBuf[natOut].x = fx;
+                        natBuf[natOut].y = fy;
+                        natBuf[natOut].z = fz;
+                        natBuf[natOut].uid = uid;
+                        ++natOut;
+                    }
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+        return n;
+    }
+
+    bool add_type_seh(uint64_t m, int32_t uid, uint8_t markerType)
     {
         __try
         {
             uint32_t name = 0;
-            reinterpret_cast<AddFn>(exe() + kMarkAdd)(m, uid, pcomp::kPartyLeader, &name);
+            reinterpret_cast<AddFn>(exe() + kMarkAdd)(m, uid, markerType, &name);
             return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
+
+    bool add_seh(uint64_t m, int32_t uid) { return add_type_seh(m, uid, pcomp::kPartyLeader); }
 
     bool state_seh(uint64_t rec, int& st0, int& st1)
     {
@@ -221,6 +295,187 @@ namespace
                  g.failed ? ": marcador do parceiro desligado ate trocar de mundo" : "");
     }
 
+    void fail_dead(const char* what, int slot)
+    {
+        if (++g.deadFails >= 3) g.deadFailed = true;
+        x0::logf("NOLA pcompass: dead marker %s failed (%d/3, slot=%d uid=0x%x)%s", what, g.deadFails, slot,
+                 slot >= 0 ? static_cast<uint32_t>(pcomp::dead_uid_for(slot)) : 0u,
+                 g.deadFailed ? ": dead markers disabled until world change" : "");
+    }
+
+    void tick_dead(uint64_t m, bool on, bool held, bool gateOk)
+    {
+        if (g.deadFailed) return;
+        uint64_t synRecs[pcomp::kMaxDead]{};
+        NativeDead natBuf[256]{};
+        int natN = 0;
+        if (find_dead_recs_seh(m, synRecs, natBuf, 256, natN) < 0)
+            return fail_dead("scan", -1);
+
+        const bool allow = x0::is_client() && on && !held && x0::peer().state == x0::Peer::up;
+        if (!allow)
+        {
+            int removed = 0;
+            for (int s = 0; s < pcomp::kMaxDead; ++s)
+            {
+                if (synRecs[s])
+                {
+                    if (!del_seh(m, pcomp::dead_uid_for(s))) return fail_dead("del", s);
+                    ++g.deadDel;
+                    ++removed;
+                }
+                g.deadSlots[s] = {};
+            }
+            g.deadActive = 0;
+            g.deadNativeDedup = 0;
+            double now = x0::now();
+            if ((removed > 0 || g.deadLastActive > 0) && (now - g.deadLogAt >= 2.0 || removed > 0))
+            {
+                g.deadLastActive = 0;
+                g.deadLastDedup = 0;
+                g.deadLogAt = now;
+                x0::logf("NOLA pcompass: dead markers active=0 added=%d del=%d native_dedup=0 fails=%d",
+                         g.deadAdded, g.deadDel, g.deadFails);
+            }
+            return;
+        }
+
+        std::vector<s2m_pcompass::DeadMark> want;
+        {
+            std::lock_guard<std::mutex> l(g.deadMu);
+            want = g.wantDead;
+        }
+
+        const double dedup2 = pcomp::kDeadNativeDedupeCm * pcomp::kDeadNativeDedupeCm;
+        const double move2 = pcomp::kDeadMoveCm * pcomp::kDeadMoveCm;
+        std::vector<s2m_pcompass::DeadMark> filtered;
+        filtered.reserve(want.size());
+        std::unordered_set<uint64_t> wantKeys;
+        int dedupNow = 0;
+        for (const auto& dm : want)
+        {
+            if (dm.key == 0 || wantKeys.count(dm.key)) continue;
+            bool hasNative = false;
+            for (int i = 0; i < natN; ++i)
+            {
+                double dx = dm.x - static_cast<double>(natBuf[i].x);
+                double dy = dm.y - static_cast<double>(natBuf[i].y);
+                double dz = dm.z - static_cast<double>(natBuf[i].z);
+                if (dx * dx + dy * dy + dz * dz <= dedup2)
+                {
+                    hasNative = true;
+                    break;
+                }
+            }
+            if (hasNative)
+            {
+                ++dedupNow;
+                continue;
+            }
+            if ((int)filtered.size() >= pcomp::kMaxDead) break;
+            wantKeys.insert(dm.key);
+            filtered.push_back(dm);
+        }
+
+        // Pass 1: remove stale, deduped, or ghost synthetic DeadBody markers.
+        bool anyDel = false;
+        for (int s = 0; s < pcomp::kMaxDead; ++s)
+        {
+            if (synRecs[s])
+            {
+                if (!g.deadSlots[s].active || wantKeys.count(g.deadSlots[s].key) == 0)
+                {
+                    if (!del_seh(m, pcomp::dead_uid_for(s))) return fail_dead("del", s);
+                    ++g.deadDel;
+                    anyDel = true;
+                    synRecs[s] = 0;
+                    g.deadSlots[s] = {};
+                }
+            }
+            else if (g.deadSlots[s].active)
+            {
+                g.deadSlots[s] = {};
+            }
+        }
+        if (anyDel)
+        {
+            int dummyNat = 0;
+            if (find_dead_recs_seh(m, synRecs, nullptr, 0, dummyNat) < 0)
+                return fail_dead("scan-after-del", -1);
+        }
+
+        // Pass 2: update moved markers (>100 cm) or add fresh ones (up to 8/tick).
+        int freshThisTick = 0;
+        for (const auto& dm : filtered)
+        {
+            int found = -1;
+            for (int s = 0; s < pcomp::kMaxDead; ++s)
+            {
+                if (g.deadSlots[s].active && g.deadSlots[s].key == dm.key && synRecs[s] != 0)
+                {
+                    found = s;
+                    break;
+                }
+            }
+            double pos[3] = {dm.x, dm.y, dm.z};
+            if (found >= 0)
+            {
+                double dx = dm.x - g.deadSlots[found].x;
+                double dy = dm.y - g.deadSlots[found].y;
+                double dz = dm.z - g.deadSlots[found].z;
+                if (dx * dx + dy * dy + dz * dz > move2)
+                {
+                    bool rebucket = false;
+                    if (!place_seh(synRecs[found], pos, rebucket)) return fail_dead("move", found);
+                    g.deadSlots[found].x = dm.x;
+                    g.deadSlots[found].y = dm.y;
+                    g.deadSlots[found].z = dm.z;
+                }
+                continue;
+            }
+            if (!gateOk || freshThisTick >= 8) continue;
+            int freeSlot = -1;
+            for (int s = 0; s < pcomp::kMaxDead; ++s)
+            {
+                if (!g.deadSlots[s].active && synRecs[s] == 0)
+                {
+                    freeSlot = s;
+                    break;
+                }
+            }
+            if (freeSlot < 0) break;
+            int32_t uid = pcomp::dead_uid_for(freeSlot);
+            if (!add_type_seh(m, uid, pcomp::kDeadBody)) return fail_dead("add", freeSlot);
+            int dummyNat = 0;
+            if (find_dead_recs_seh(m, synRecs, nullptr, 0, dummyNat) < 0 || !synRecs[freeSlot])
+                return fail_dead("add-lookup", freeSlot);
+            int st0 = -1, st1 = -1;
+            if (!state_seh(synRecs[freeSlot], st0, st1)) return fail_dead("state", freeSlot);
+            bool rebucket = false;
+            if (!place_seh(synRecs[freeSlot], pos, rebucket)) return fail_dead("place", freeSlot);
+            g.deadSlots[freeSlot] = {true, dm.key, dm.x, dm.y, dm.z};
+            ++g.deadAdded;
+            ++freshThisTick;
+        }
+
+        int activeNow = 0;
+        for (int s = 0; s < pcomp::kMaxDead; ++s)
+            if (g.deadSlots[s].active && synRecs[s] != 0) ++activeNow;
+        g.deadActive = activeNow;
+        g.deadNativeDedup = dedupNow;
+        g.deadFails = 0;
+
+        double now = x0::now();
+        if ((activeNow != g.deadLastActive || dedupNow != g.deadLastDedup) && (now - g.deadLogAt >= 2.0 || activeNow == 0))
+        {
+            g.deadLastActive = activeNow;
+            g.deadLastDedup = dedupNow;
+            g.deadLogAt = now;
+            x0::logf("NOLA pcompass: dead markers active=%d added=%d del=%d native_dedup=%d fails=%d",
+                     activeNow, g.deadAdded, g.deadDel, dedupNow, g.deadFails);
+        }
+    }
+
     void tick()
     {
         uint64_t ep = x0::local_world_epoch();
@@ -230,13 +485,22 @@ namespace
             g.epoch = ep;
             g.failed = false;
             g.fails = 0;
+            g.deadFailed = false;
+            g.deadFails = 0;
+            for (int s = 0; s < pcomp::kMaxDead; ++s) g.deadSlots[s] = {};
+            g.deadActive = 0;
+            g.deadLastActive = -1;
+            g.deadLastDedup = -1;
+            {
+                std::lock_guard<std::mutex> l(g.deadMu);
+                g.wantDead.clear();
+            }
             if (m != g.mgr)
             {
                 g.mgr = m;
                 g.lastN = -2;
             }
         }
-        if (g.failed) return;
         bool on = F_pcompass.on();
         fade_apply(on);
         if (!world_ready()) return;
@@ -245,77 +509,135 @@ namespace
             g.mgr = 0;
             return;
         }
-        uint64_t recs[pcomp::kViews];
-        int32_t firstUid = 0;
-        int n = find_recs(m, recs, firstUid);
-        if (n < 0) return fail("leitura dos marcadores", -1);
-        pcomp::Flags present{}, want{};
-        double pos[pcomp::kViews][3]{};
         bool held = x0::now() < g.holdUntil;
-        for (int v = 0; v < pcomp::kViews; ++v)
-        {
-            present[v] = recs[v] != 0;
-            if (held || v >= x0::kMaxClients || !m01::view_live(v)) continue;
-            const x0::Snap& s = x0::remote(v);
-            if (!s.has_pos) continue;
-            want[v] = true;
-            pos[v][0] = s.x;
-            pos[v][1] = s.y;
-            pos[v][2] = s.z;
-        }
-        std::vector<pcomp::Op> ops = pcomp::plan(present, want, on);
         bool gateOk = m01::body_gate();
-        for (const pcomp::Op& op : ops)
+        if (!g.failed)
         {
-            int32_t uid = pcomp::uid_for(op.view);
-            if (!op.add)
+            uint64_t recs[pcomp::kViews];
+            int32_t firstUid = 0;
+            int n = find_recs(m, recs, firstUid);
+            if (n < 0) fail("leitura dos marcadores", -1);
+            else
             {
-                if (!del_seh(m, uid)) return fail("del", op.view);
-                x0::logf("NOLA pcompass: removido marcador PartyLeader do compasso view=%d uid=0x%x (parceiro ausente ou pcompass=0)", op.view, static_cast<uint32_t>(uid));
-                n = find_recs(m, recs, firstUid);
-                if (n < 0) return fail("leitura apos del", op.view);
-                continue;
-            }
-            if (op.fresh && !gateOk) continue;
-            uint64_t rec = recs[op.view];
-            int st0 = -1, st1 = -1;
-            if (op.fresh)
-            {
-                if (!add_seh(m, uid)) return fail("add", op.view);
-                n = find_recs(m, recs, firstUid);
-                if (n < 0 || !recs[op.view]) return fail("add (registro nao apareceu)", op.view);
-                rec = recs[op.view];
-                if (!state_seh(rec, st0, st1)) return fail("estado", op.view);
-            }
-            bool rebucket = false;
-            if (!place_seh(rec, pos[op.view], rebucket)) return fail("pos", op.view);
-            if (op.fresh)
-                x0::logf("NOLA pcompass: criado marcador PartyLeader no compasso view=%d uid=0x%x estado=%d->%d pos=%.0f %.0f %.0f celula=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
-            else if (rebucket && g.moveLog < 20)
-            {
-                ++g.moveLog;
-                x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                pcomp::Flags present{}, want{};
+                double pos[pcomp::kViews][3]{};
+                for (int v = 0; v < pcomp::kViews; ++v)
+                {
+                    present[v] = recs[v] != 0;
+                    if (held || v >= x0::kMaxClients || !m01::view_live(v)) continue;
+                    const x0::Snap& s = x0::remote(v);
+                    if (!s.has_pos) continue;
+                    want[v] = true;
+                    pos[v][0] = s.x;
+                    pos[v][1] = s.y;
+                    pos[v][2] = s.z;
+                }
+                std::vector<pcomp::Op> ops = pcomp::plan(present, want, on);
+                bool ok = true;
+                for (const pcomp::Op& op : ops)
+                {
+                    int32_t uid = pcomp::uid_for(op.view);
+                    if (!op.add)
+                    {
+                        if (!del_seh(m, uid)) { fail("del", op.view); ok = false; break; }
+                        x0::logf("NOLA pcompass: removido marcador PartyLeader do compasso view=%d uid=0x%x (parceiro ausente ou pcompass=0)", op.view, static_cast<uint32_t>(uid));
+                        n = find_recs(m, recs, firstUid);
+                        if (n < 0) { fail("leitura apos del", op.view); ok = false; break; }
+                        continue;
+                    }
+                    if (op.fresh && !gateOk) continue;
+                    uint64_t rec = recs[op.view];
+                    int st0 = -1, st1 = -1;
+                    if (op.fresh)
+                    {
+                        if (!add_seh(m, uid)) { fail("add", op.view); ok = false; break; }
+                        n = find_recs(m, recs, firstUid);
+                        if (n < 0 || !recs[op.view]) { fail("add (registro nao apareceu)", op.view); ok = false; break; }
+                        rec = recs[op.view];
+                        if (!state_seh(rec, st0, st1)) { fail("estado", op.view); ok = false; break; }
+                    }
+                    bool rebucket = false;
+                    if (!place_seh(rec, pos[op.view], rebucket)) { fail("pos", op.view); ok = false; break; }
+                    if (op.fresh)
+                        x0::logf("NOLA pcompass: criado marcador PartyLeader no compasso view=%d uid=0x%x estado=%d->%d pos=%.0f %.0f %.0f celula=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
+                    else if (rebucket && g.moveLog < 20)
+                    {
+                        ++g.moveLog;
+                        x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                    }
+                }
+                if (ok)
+                {
+                    g.fails = 0;
+                    tally(n, firstUid);
+                }
             }
         }
-        g.fails = 0;
-        tally(n, firstUid);
+        tick_dead(m, on, held, gateOk);
     }
 
-    void init() { x0::every(x0::Mod::bodies, "pcompass", x0::Rate::t100, [] { tick(); }); }
+    void init()
+    {
+        x0::every(x0::Mod::bodies, "pcompass", x0::Rate::t100, [] { tick(); });
+        x0::status(x0::Mod::bodies, [] {
+            return "pcompass: on=" + std::to_string(F_pcompass.on() ? 1 : 0) +
+                   " dead_active=" + std::to_string(g.deadActive) +
+                   " dead_add=" + std::to_string(g.deadAdded) +
+                   " dead_del=" + std::to_string(g.deadDel) +
+                   " dead_dedup=" + std::to_string(g.deadNativeDedup) +
+                   " dead_fails=" + std::to_string(g.deadFails);
+        });
+    }
     ::x0::ModReg g_reg(::x0::Mod::bodies, "pcompass", &init);
+}
+
+namespace s2m_pcompass
+{
+    void set_dead_markers(const std::vector<DeadMark>& list)
+    {
+        std::lock_guard<std::mutex> l(g.deadMu);
+        g.wantDead = list;
+    }
+
+    void clear_dead_markers()
+    {
+        std::lock_guard<std::mutex> l(g.deadMu);
+        g.wantDead.clear();
+    }
 }
 
 extern "C" void s2m_pcompass_before_save()
 {
     g.holdUntil = x0::now() + kSaveHold;
-    if (g.failed) return;
     uint64_t m = mgr();
     if (!m) return;
-    uint64_t recs[pcomp::kViews];
-    int32_t firstUid = 0;
-    if (find_recs(m, recs, firstUid) < 0) return;
     int n = 0;
-    for (int v = 0; v < pcomp::kViews; ++v)
-        if (recs[v] && del_seh(m, pcomp::uid_for(v))) ++n;
-    if (n && g.saves++ < 10) x0::logf("NOLA pcompass: %d marcador(es) PartyLeader retirados antes do save (voltam em %.1f s): o registro nao vai para o arquivo", n, kSaveHold);
+    if (!g.failed)
+    {
+        uint64_t recs[pcomp::kViews];
+        int32_t firstUid = 0;
+        if (find_recs(m, recs, firstUid) >= 0)
+            for (int v = 0; v < pcomp::kViews; ++v)
+                if (recs[v] && del_seh(m, pcomp::uid_for(v))) ++n;
+    }
+    int dn = 0;
+    if (!g.deadFailed)
+    {
+        uint64_t deadRecs[pcomp::kMaxDead]{};
+        int dummyNat = 0;
+        if (find_dead_recs_seh(m, deadRecs, nullptr, 0, dummyNat) >= 0)
+        {
+            for (int s = 0; s < pcomp::kMaxDead; ++s)
+            {
+                if (deadRecs[s] && del_seh(m, pcomp::dead_uid_for(s)))
+                {
+                    ++dn;
+                    g.deadSlots[s] = {};
+                }
+            }
+        }
+        g.deadActive = 0;
+    }
+    if ((n || dn) && g.saves++ < 10)
+        x0::logf("NOLA pcompass: %d PartyLeader + %d DeadBody marcador(es) retirados antes do save (voltam em %.1f s): o registro nao vai para o arquivo", n, dn, kSaveHold);
 }

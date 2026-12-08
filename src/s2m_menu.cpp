@@ -1504,20 +1504,50 @@ namespace
     std::string status_text()
     {
         const std::string peer = s2r::x0_session_peer();
-        return std::string("NOLA status:\n") +
-               "  mode: " + nola::mode_name(g_mode) + "\n" +
-               "  role: " + x0::role() + "\n" +
-               "  boot role: " + x0::boot_role() + "\n" +
-               "  menu role: " + std::to_string(x0::fi("menurole", 1)) + "\n" +
-               "  world: " + (g_world ? "1" : "0") + "\n" +
-               "  relay: " + (g_relay ? "1" : "0") + "\n" +
-               "  menu builds: " + std::to_string(g_builds) + "\n" +
-               "  menu entries added: " + std::to_string(g_added) + "\n" +
-               "  menu refreshes: " + std::to_string(g_refreshes) + "\n" +
-               "  clicks: " + std::to_string(g_clicks.load()) + "\n" +
-               "  title: " + (g_title.valid() ? "1" : "0") + "\n" +
-               "  title position: " + (g_title.valid() ? (g_titleSrc == 2 ? "badge" : g_titleSrc == 1 ? "last" : "stock") : "-") + "\n" +
-               "  peer: " + (peer.empty() ? "-" : peer);
+        std::string out = std::string("NOLA status:\n") +
+                          "  mode: " + nola::mode_name(g_mode) + "\n" +
+                          "  role: " + x0::role() + "\n" +
+                          "  boot role: " + x0::boot_role() + "\n" +
+                          "  menu role: " + std::to_string(x0::fi("menurole", 1)) + "\n" +
+                          "  world: " + (g_world ? "1" : "0") + "\n" +
+                          "  relay: " + (g_relay ? "1" : "0") + "\n" +
+                          "  menu builds: " + std::to_string(g_builds) + "\n" +
+                          "  menu entries added: " + std::to_string(g_added) + "\n" +
+                          "  menu refreshes: " + std::to_string(g_refreshes) + "\n" +
+                          "  clicks: " + std::to_string(g_clicks.load()) + "\n" +
+                          "  title: " + (g_title.valid() ? "1" : "0") + "\n" +
+                          "  title position: " + (g_title.valid() ? (g_titleSrc == 2 ? "badge" : g_titleSrc == 1 ? "last" : "stock") : "-") + "\n" +
+                          "  peer: " + (peer.empty() ? "-" : peer) + "\n" +
+                          "  my_pid: " + std::to_string(x0::my_pid());
+        int n = x0::hub() ? x0::views() : 1;
+        std::vector<std::string> rows;
+        for (int v = 0; v < n; ++v)
+        {
+            const x0::Peer& p = x0::peer(v);
+            const x0::Snap& s = x0::remote(v);
+            if (p.state == x0::Peer::none && !s.ok) continue;
+            int pid = x0::view_pid(v);
+            if (pid < 0) pid = p.pid;
+            const char* st = p.state == x0::Peer::up ? "up" : (p.state == x0::Peer::silent ? "silent" : "none");
+            char buf[256];
+            if (s.ok && s.has_pos)
+                std::snprintf(buf, sizeof buf, "    pid=%d view=%d role=%s sid=%s state=%s live=%d pos=%.0f,%.0f,%.0f",
+                              pid, v, p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(),
+                              p.sid.empty() ? "-" : p.sid.c_str(), st, p.live ? 1 : 0, s.x, s.y, s.z);
+            else
+                std::snprintf(buf, sizeof buf, "    pid=%d view=%d role=%s sid=%s state=%s live=%d pos=-",
+                              pid, v, p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(),
+                              p.sid.empty() ? "-" : p.sid.c_str(), st, p.live ? 1 : 0);
+            rows.emplace_back(buf);
+        }
+        if (rows.empty())
+            out += "\n  peers: none";
+        else
+        {
+            out += "\n  peers (" + std::to_string(rows.size()) + "):";
+            for (const auto& r : rows) out += "\n" + r;
+        }
+        return out;
     }
 
     std::string cmd(const std::vector<std::string>& a)

@@ -2232,14 +2232,19 @@ void World::anom_tick()
         if (tab_.have_anomaly) env_.log(fmt("NOLA b73: s2u_anomaly.tsv carregado, %d linhas", (int)tab_.anomaly.size()));
         else env_.log("NOLA b73: falta s2u_anomaly.tsv");
     }
-    if (!tab_.have_anomaly) return;
     Vec3 pp;
     int64_t pid = 0;
     if (!env_.local_pawn(pp, pid)) return;
     double now = env_.now();
-    if (now >= A.list_at)
+    if (tab_.have_anomaly)
+    {
+    const bool movedFar = !A.hasScanPos ||
+        ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) + (pp.y - A.scanPos.y) * (pp.y - A.scanPos.y) + (pp.z - A.scanPos.z) * (pp.z - A.scanPos.z)) > 500.0 * 500.0;
+    if (now >= A.list_at || movedFar)
     {
         A.list_at = now + 2;
+        A.hasScanPos = true;
+        A.scanPos = pp;
         double R = env_.flag("anomr", 6000);
         std::vector<AnomEnt> L;
         std::vector<Ref> objs;
@@ -2274,7 +2279,8 @@ void World::anom_tick()
         bool inside = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) <= a.r * a.r && std::fabs(pp.z - a.z) <= std::max(a.h, 200.0);
         auto st = A.sent.find(a.key);
         double last = st == A.sent.end() ? -1e9 : st->second;
-        if (inside && !A.inside.count(a.key) && now - last >= a.cd)
+        const bool isClicker = a.cls.find("Clicker") != std::string::npos;
+        if (!isClicker && inside && !A.inside.count(a.key) && now - last >= a.cd)
         {
             A.sent[a.key] = now;
             ++A.seq;
@@ -2284,6 +2290,7 @@ void World::anom_tick()
         }
         if (inside) A.inside[a.key] = true;
         else A.inside.erase(a.key);
+    }
     }
     if (nola::diag::enabled())
     {
@@ -2338,6 +2345,162 @@ void World::anom_tick()
         if (now - it->second > 30) it = A.seen.erase(it);
         else ++it;
     }
+    for (auto it = A.forcedUntil.begin(); it != A.forcedUntil.end();)
+    {
+        if (now >= it->second) it = A.forcedUntil.erase(it);
+        else ++it;
+    }
+    A.clickerSent.erase(
+        std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
+                       [now](const ClickerSent& s) { return now - s.at >= 1.0; }),
+        A.clickerSent.end());
+}
+
+void World::anom_clicker_hit(const Vec3& q)
+{
+    if (env_.flag("anomsync", 0) != 1) return;
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return;
+    Anom& A = anom_;
+    if (!anom_logged_)
+    {
+        anom_logged_ = true;
+        load();
+        if (tab_.have_anomaly) env_.log(fmt("NOLA b73: s2u_anomaly.tsv carregado, %d linhas", (int)tab_.anomaly.size()));
+        else env_.log("NOLA b73: falta s2u_anomaly.tsv");
+    }
+    Vec3 pp;
+    int64_t pid = 0;
+    if (!env_.local_pawn(pp, pid)) return;
+    const double dx = q.x - pp.x, dy = q.y - pp.y, dz = q.z - pp.z;
+    const double d2 = dx * dx + dy * dy + dz * dz;
+    const bool nearPlayer = d2 <= 1500.0 * 1500.0;
+    const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
+    if (!nearPlayer && !nearBolt)
+    {
+        ++A.hookFarSkip;
+        ++A.stats.hook_far;
+        return;
+    }
+    double now = env_.now();
+    constexpr double kClickerDedupSec = 0.3;
+    constexpr double kClickerDedupR2 = 150.0 * 150.0;
+    A.clickerSent.erase(
+        std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
+                       [now](const ClickerSent& s) { return now - s.at >= kClickerDedupSec; }),
+        A.clickerSent.end());
+    for (const auto& s : A.clickerSent)
+    {
+        const double cx = s.x - q.x, cy = s.y - q.y, cz = s.z - q.z;
+        if (cx * cx + cy * cy + cz * cz <= kClickerDedupR2) return;
+    }
+    A.clickerSent.push_back(ClickerSent{q.x, q.y, q.z, now});
+    ++A.seq;
+    ++A.hookTx;
+    ++A.stats.clicker_tx;
+    std::string key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
+    std::string e = fmt("%d;BP_ClickerAnomaly_C;%s", A.seq, key.c_str());
+    A.out.push_back(AnomOut{e, now + 3});
+    if (now - A.clickerTxLogAt >= 0.5)
+    {
+        int sup = A.clickerTxLogSup;
+        A.clickerTxLogAt = now;
+        A.clickerTxLogSup = 0;
+        std::string supStr = sup > 0 ? fmt(", +%d suppressed", sup) : std::string();
+        env_.log(fmt("NOLA ANOM: clicker tx %s (dist=%.0fcm%s%s)",
+                     e.c_str(), std::sqrt(d2), nearBolt ? ", bolt" : "", supStr.c_str()));
+    }
+    else
+    {
+        ++A.clickerTxLogSup;
+    }
+}
+
+void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
+{
+    if (env_.flag("anomsync", 0) != 1) return;
+    if (!env_.valid(actor)) return;
+    Anom& A = anom_;
+    if (!anom_logged_)
+    {
+        anom_logged_ = true;
+        load();
+        if (tab_.have_anomaly) env_.log(fmt("NOLA b73: s2u_anomaly.tsv carregado, %d linhas", (int)tab_.anomaly.size()));
+        else env_.log("NOLA b73: falta s2u_anomaly.tsv");
+    }
+    double now = env_.now();
+    uint64_t rawId = env_.actor_addr(actor);
+    uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(actor));
+    if (aid)
+    {
+        auto fit = A.forcedUntil.find(aid);
+        if (fit != A.forcedUntil.end() && now < fit->second)
+        {
+            ++A.hookSuppressedEcho;
+            ++A.stats.hook_echo;
+            return;
+        }
+    }
+    std::string fn = env_.full_name(actor);
+    if (fn.empty() || fn.find("Default__") != std::string::npos) return;
+    std::string c = first_token(fn);
+    if (c.empty() || !all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")) return;
+    if (c.find("Clicker") != std::string::npos || env_.class_chain_has(actor, "ClickerAnomaly", 4))
+        return;
+    auto it = tab_.anomaly.find(c);
+    if (is_active_state && it != tab_.anomaly.end() && it->second.cd == 0)
+    {
+        ++A.stats.ambient_skip;
+        return;
+    }
+    Vec3 pp;
+    int64_t pid = 0;
+    if (!env_.local_pawn(pp, pid)) return;
+    Vec3 q;
+    if (!env_.location(actor, q)) return;
+    const double d2 = (q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) + (q.z - pp.z) * (q.z - pp.z);
+    const bool nearPlayer = d2 <= 1500.0 * 1500.0;
+    const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
+    if (!nearPlayer && !nearBolt)
+    {
+        ++A.hookFarSkip;
+        ++A.stats.hook_far;
+        return;
+    }
+    AnomalyRow row{3, 200, 250, c};
+    if (it != tab_.anomaly.end())
+    {
+        row = it->second;
+    }
+    else
+    {
+        row.r = std::min(row.r, 500);
+        if (A.unseenLogged.insert(c).second)
+            env_.log(fmt("NOLA ANOM: classe nao listada vista no hook (%s): fallback cd=%d h=%d r=%d", c.c_str(), row.cd, row.h, row.r));
+    }
+    double cd = std::max((double)row.cd, env_.flag("anomcd", 3));
+    std::string key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
+    auto st = A.sent.find(key);
+    if (st != A.sent.end() && now - st->second < cd) return;
+    A.sent[key] = now;
+    ++A.seq;
+    ++A.hookTx;
+    if (is_active_state) ++A.stats.active_tx;
+    else ++A.stats.act_tx;
+    std::string e = fmt("%d;%s;%s", A.seq, c.c_str(), key.c_str());
+    A.out.push_back(AnomOut{e, now + 3});
+    if (now - A.hookTxLogAt >= 0.2)
+    {
+        int sup = A.hookTxLogSup;
+        A.hookTxLogAt = now;
+        A.hookTxLogSup = 0;
+        std::string supStr = sup > 0 ? fmt(", +%d suppressed", sup) : std::string();
+        env_.log(fmt("NOLA ANOM: hook(%s) ativou %s (dist=%.0fcm%s%s)",
+                     src && *src ? src : "?", e.c_str(), std::sqrt(d2), nearBolt ? ", bolt" : "", supStr.c_str()));
+    }
+    else
+    {
+        ++A.hookTxLogSup;
+    }
 }
 
 void World::anom_recv(const std::string& rem, const std::string& pre, double now)
@@ -2361,8 +2524,92 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             if (!all_of_set(p[0], "-0123456789") || !all_of_set(p[1], "-0123456789") || !all_of_set(p[2], "-0123456789")) continue;
             if (!parse_long(p[0], lx) || !parse_long(p[1], ly) || !parse_long(p[2], lz)) continue;
             double x = (double)lx, y = (double)ly, z = (double)lz;
-            auto row = tab_.anomaly.find(c);
-            if (row == tab_.anomaly.end()) continue;
+            AnomalyRow row{3, 200, 250, c};
+            auto it = tab_.anomaly.find(c);
+            if (it != tab_.anomaly.end())
+            {
+                row = it->second;
+            }
+            else
+            {
+                row.r = std::min(row.r, 500);
+                if (A.unseenLogged.insert(c).second)
+                    env_.log(fmt("NOLA ANOM: classe nao listada recebida (%s): fallback cd=%d h=%d r=%d", c.c_str(), row.cd, row.h, row.r));
+            }
+            const bool isClicker = c.find("Clicker") != std::string::npos;
+            if (isClicker)
+            {
+                Ref best;
+                double bd = 4000.0 * 4000.0;
+                const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
+                for (Ref o : objs)
+                {
+                    if (!env_.valid(o)) continue;
+                    std::string oc = first_token(env_.full_name(o));
+                    if (oc != c && !env_.class_chain_has(o, "ClickerAnomaly", 4)) continue;
+                    Vec3 q;
+                    if (!env_.location(o, q)) continue;
+                    double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
+                    if (d < bd) { best = o; bd = d; }
+                }
+                if (!best)
+                {
+                    ++A.stats.no_asset_drop;
+                    ++A.rxMiss;
+                    ++A.stats.rx_miss;
+                    if (now - A.clickerRxLogAt >= 1.0)
+                    {
+                        A.clickerRxLogAt = now;
+                        env_.log(fmt("NOLA ANOM: clicker rx %s sem ClickerAnomaly em 4000cm (no_asset_drop=%d)",
+                                     ent.c_str(), A.stats.no_asset_drop));
+                    }
+                    continue;
+                }
+                Ref ns, ev;
+                const bool hasNs = env_.prop_obj(best, "ExplosionParticle", ns);
+                const bool hasEv = env_.prop_obj(best, "ExplosionSoundEvent", ev);
+                if (!hasNs && !hasEv)
+                {
+                    ++A.stats.no_asset_drop;
+                    ++A.rxMiss;
+                    ++A.stats.rx_miss;
+                    if (now - A.clickerRxLogAt >= 1.0)
+                    {
+                        A.clickerRxLogAt = now;
+                        env_.log(fmt("NOLA ANOM: clicker rx %s sem ExplosionParticle/ExplosionSoundEvent (no_asset_drop=%d)",
+                                     ent.c_str(), A.stats.no_asset_drop));
+                    }
+                    continue;
+                }
+                const Vec3 loc{x, y, z};
+                const bool fxOk = hasNs ? env_.spawn_fx_at(best, ns, loc) : false;
+                const bool sfxOk = hasEv ? env_.play_sound_at(best, ev, loc) : false;
+                if (fxOk || sfxOk)
+                {
+                    ++A.rxOk;
+                    ++A.stats.clicker_rx;
+                }
+                else
+                {
+                    ++A.rxMiss;
+                    ++A.stats.rx_miss;
+                }
+                if (now - A.clickerRxLogAt >= 0.5)
+                {
+                    int sup = A.clickerRxLogSup;
+                    A.clickerRxLogAt = now;
+                    A.clickerRxLogSup = 0;
+                    std::string supStr = sup > 0 ? fmt(", +%d suppressed", sup) : std::string();
+                    env_.log(fmt("NOLA ANOM: clicker rx %s -> fx=%s sfx=%s (field=%.0fcm%s)",
+                                 ent.c_str(), tf(fxOk), tf(sfxOk), std::sqrt(bd), supStr.c_str()));
+                }
+                else
+                {
+                    ++A.clickerRxLogSup;
+                }
+                continue;
+            }
+            const double matchR = 300.0;
             bool mine = false;
             for (auto& [k, t] : A.sent)
             {
@@ -2372,19 +2619,25 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 std::string xs = k.substr(0, cm), ys = k.substr(cm + 1, c2 == std::string::npos ? std::string::npos : c2 - cm - 1);
                 long kx, ky;
                 if (!parse_long(xs, kx) || !parse_long(ys, ky)) continue;
-                if (now - t < 3 && ((double)kx - x) * ((double)kx - x) + ((double)ky - y) * ((double)ky - y) < 300.0 * 300.0) mine = true;
+                if (now - t < 3 && ((double)kx - x) * ((double)kx - x) + ((double)ky - y) * ((double)ky - y) < matchR * matchR) mine = true;
             }
             if (mine) { env_.log("NOLA ANOM: " + ent + " ja disparada por mim (eco)"); continue; }
             Ref best;
-            double bd = 300.0 * 300.0;
+            double bd = matchR * matchR;
+            double nearestCls2 = -1.0;
+            double nearestAny2 = -1.0;
+            std::string nearestAnyCls;
             const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
             for (Ref o : objs)
             {
                 if (!env_.valid(o)) continue;
-                if (first_token(env_.full_name(o)) != c) continue;
+                std::string oc = first_token(env_.full_name(o));
                 Vec3 q;
                 if (!env_.location(o, q)) continue;
                 double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
+                if (nearestAny2 < 0 || d < nearestAny2) { nearestAny2 = d; nearestAnyCls = oc; }
+                if (oc != c) continue;
+                if (nearestCls2 < 0 || d < nearestCls2) nearestCls2 = d;
                 if (d < bd) { best = o; bd = d; }
             }
             if (best)
@@ -2392,12 +2645,26 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 A.quiet.until = now + 3;
                 A.quiet.x = x;
                 A.quiet.y = y;
-                A.quiet.r = row->second.r + 300.0;
+                A.quiet.r = std::min(row.r, 500) + 300.0;
                 env_.note_anom_quiet(x, y, A.quiet.r, A.quiet.until);
+                uint64_t rawId = env_.actor_addr(best);
+                uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(best));
+                if (aid) A.forcedUntil[aid] = now + 5.0;
                 bool ok = env_.call(best, "ForceActivateOnce", {});
+                if (ok) { ++A.rxOk; ++A.stats.act_rx; }
+                else { ++A.rxMiss; ++A.stats.rx_miss; }
                 env_.log(fmt("NOLA ANOM: %s -> ForceActivateOnce a %.0f cm ok=%s %s", ent.c_str(), std::sqrt(bd), tf(ok), ok ? "" : "erro"));
             }
-            else env_.log("NOLA ANOM: " + ent + " sem essa anomalia a 3 m aqui (nao carregada ou nao existe neste PC)");
+            else
+            {
+                ++A.rxMiss;
+                ++A.stats.rx_miss;
+                std::string distStr = nearestCls2 >= 0
+                    ? fmt("dist_nearest=%.0fcm", std::sqrt(nearestCls2))
+                    : (nearestAny2 >= 0 ? fmt("dist_nearest=none_same_cls(any=%s@%.0fcm)", nearestAnyCls.c_str(), std::sqrt(nearestAny2))
+                                        : std::string("dist_nearest=none"));
+                env_.log(fmt("NOLA ANOM: %s sem essa anomalia a %.0f cm aqui (%s)", ent.c_str(), matchR, distStr.c_str()));
+            }
         }
     }
 }
@@ -2491,7 +2758,7 @@ std::string World::out_an()
     for (auto& o : A.out)
         if (now < o.until) { r.push_back(o.e); keep.push_back(o); }
     A.out = std::move(keep);
-    while (r.size() > 4) r.erase(r.begin());
+    while (r.size() > 10) r.erase(r.begin());
     if (r.empty()) return std::string();
     std::string s = "#AN:";
     for (size_t i = 0; i < r.size(); ++i) { if (i) s += '|'; s += r[i]; }
@@ -2516,9 +2783,12 @@ void World::census(std::vector<CenRow>& out) const
 
 std::string World::status()
 {
-    return fmt("world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d",
+    return fmt("world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d",
                (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(), (int)dobj_.broken.size(),
-               (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(), (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size());
+               (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(), (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(),
+               anom_.hookTx, anom_.hookSuppressedEcho, anom_.hookFarSkip, anom_.rxOk, anom_.rxMiss,
+               anom_.stats.clicker_tx, anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx,
+               anom_.stats.active_tx, anom_.stats.ambient_skip, anom_.stats.no_asset_drop);
 }
 
 }

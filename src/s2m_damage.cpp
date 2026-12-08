@@ -2884,133 +2884,137 @@ namespace s2m::damage
             if (hp < F_downhp.d()) force_hp(pw, F_downhp.d());
             LF.lastBleed = lnum(bleed_clear(pw));
             std::string why;
-            const x0::Snap& r = x0::remote();
-            char st = 0;
-            double rh, rm;
-            bool rl = parse_life(st, rh, rm);
-            if (multi()) go_alldown(now);
-            else if (F_bothdown.i() == 1 && F_bothdie.i() == 1 && !LF.both && rl && st == 'w' && (now - r.recv) < 2 && x0::peer().state == x0::Peer::up)
-            {
-                LF.both = true;
-                x0::logf("NOLA LIFE: OS DOIS CAIDOS (eu ha %.1f s, o outro tambem): ninguem pode reanimar, os dois morrem agora", now - LF.at);
-            }
-            if (LF.both) { bleed_out(pw, now); return; }
-            double rr = F_reviveradius.d();
             int standItem = 0;
             bool byReq = false;
             bool byNear = false;
             std::string byName;
-            if (F_reviveitem.i() == 1 && RV.req && now - RV.reqAt < F_revwait.d())
-            {
-                if (RV.reqWaitLog != RV.req)
-                {
-                    RV.reqWaitLog = RV.req;
-                    x0::logf("NOLA LIFE: pedido de reanimacao #%lld recebido: fica caido %.1f s enquanto o outro jogador aplica o medkit%s", (long long)RV.req, F_revwait.d(),
-                             nola::time::st(x0::wall_ms()).c_str());
-                }
-                DI.downUntil = std::max(DI.downUntil, now + 1);
-                return;
-            }
-            if (F_reviveitem.i() == 1)
-            {
-                if (RV.req && multi())
-                {
-                    double hdist = -1;
-                    int rv = RV.reqView;
-                    char st2 = 0;
-                    double rh2, rm2;
-                    bool rl2 = parse_life(st2, rh2, rm2, rv);
-                    RvProbe pr;
-                    bool inR = remote_near(pw, now, rr * 1.5, hdist, rv, &pr);
-                    double cdist = RV.reqDist;
-                    bool cliOk = cdist >= 0 && cdist <= rr + 1;
-                    bool aliveOk = rl2 && st2 == 'a';
-                    std::string who = pname(x0::view_pid(rv));
-                    Vec3 h = pr.has_lp ? pr.lp : Vec3{};
-                    Vec3 c = pr.best.ok ? Vec3{pr.best.x, pr.best.y, pr.best.z} : Vec3{};
-                    const std::string src = pr.best.ok ? pr.best.src : std::string("none");
-                    if (aliveOk && (inR || cliOk))
-                    {
-                        why = fmt("reanimado por %s com F + medkit, pedido #%lld a %.0f cm (host %.0f, cliente %.0f, %s)", who.c_str(), (long long)RV.req, hdist,
-                                  hdist, cdist, src.c_str());
-                        standItem = RV.reqItem;
-                        byReq = true;
-                        byName = who;
-                        rv_ack_set(rv, RV.req, x0::view_pid(rv), 1, hdist, cdist, h, c, src);
-                        x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO de %s (view=%d pid=%lld): host_dist=%.0f cli_dist=%.0f src=%s stato=%c %s%s", (long long)RV.req, who.c_str(),
-                                 rv, (long long)x0::view_pid(rv), hdist, cdist, src.c_str(), st2, pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
-                    }
-                    else
-                    {
-                        rv_ack_set(rv, RV.req, x0::view_pid(rv), 0, hdist, cdist, h, c, src);
-                        x0::logf("NOLA LIFE: REANIMAR pedido #%lld de %s (view=%d pid=%lld) RECUSADO: host_dist=%.0f (max %.0f) cli_dist=%.0f (max %.0f) estado=%c %s%s",
-                                 (long long)RV.req, who.c_str(), rv, (long long)x0::view_pid(rv), hdist, rr * 1.5, cdist, rr, rl2 ? st2 : '?', pr.str().c_str(),
-                                 nola::time::st(x0::wall_ms()).c_str());
-                    }
-                    RV.req = 0;
-                }
-                else if (RV.req)
-                {
-                    double hdist = -1;
-                    RvProbe pr;
-                    bool inR = remote_near(pw, now, rr * 1.5, hdist, 0, &pr);
-                    double cdist = RV.reqDist;
-                    bool cliOk = cdist >= 0 && cdist <= rr + 1;
-                    Vec3 h = pr.has_lp ? pr.lp : Vec3{};
-                    Vec3 c = pr.best.ok ? Vec3{pr.best.x, pr.best.y, pr.best.z} : Vec3{};
-                    const std::string src = pr.best.ok ? pr.best.src : std::string("none");
-                    if ((inR || cliOk) && rl && st == 'a')
-                    {
-                        why = fmt("reanimado pelo outro jogador com F + medkit, pedido #%lld a %.0f cm (%s)", (long long)RV.req, hdist, src.c_str());
-                        standItem = RV.reqItem;
-                        byReq = true;
-                        byName = rv_partner(-1);
-                        rv_ack_set(0, RV.req, x0::view_pid(0), 1, hdist, cdist, h, c, src);
-                        x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO (unico par): host_dist=%.0f cli_dist=%.0f src=%s %s%s", (long long)RV.req, hdist, cdist, src.c_str(),
-                                 pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
-                    }
-                    else
-                    {
-                        rv_ack_set(0, RV.req, x0::view_pid(0), 0, hdist, cdist, h, c, src);
-                        x0::logf("NOLA LIFE: REANIMAR pedido #%lld RECUSADO (unico par): host_dist=%.0f (max %.0f) estado=%c %s%s", (long long)RV.req, hdist, rr * 1.5,
-                                 rl ? st : '?', pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
-                    }
-                    RV.req = 0;
-                }
-            }
-            else if (multi())
-            {
-                if (any_alive_near(pw, now, rr))
-                {
-                    if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
-                    if (now - LF.nearAt >= F_revivesecs.d())
-                    {
-                        why = "reanimado por outro jogador";
-                        byNear = true;
-                        byName = rv_partner(-1);
-                    }
-                }
-                else LF.hasNear = false;
-            }
+            if (!peer_in()) why = "sem o outro jogador na sessao";
             else
             {
-                double nd = -1;
-                if (rl && st == 'a' && remote_near(pw, now, rr, nd, 0))
+                const x0::Snap& r = x0::remote();
+                char st = 0;
+                double rh, rm;
+                bool rl = parse_life(st, rh, rm);
+                if (multi()) go_alldown(now);
+                else if (F_bothdown.i() == 1 && F_bothdie.i() == 1 && !LF.both && rl && st == 'w' && (now - r.recv) < 2 && x0::peer().state == x0::Peer::up)
                 {
-                    if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
-                    if (now - LF.nearAt >= F_revivesecs.d())
+                    LF.both = true;
+                    x0::logf("NOLA LIFE: OS DOIS CAIDOS (eu ha %.1f s, o outro tambem): ninguem pode reanimar, os dois morrem agora", now - LF.at);
+                }
+                if (LF.both) { bleed_out(pw, now); return; }
+                double rr = F_reviveradius.d();
+                if (F_reviveitem.i() == 1 && RV.req && now - RV.reqAt < F_revwait.d())
+                {
+                    if (RV.reqWaitLog != RV.req)
                     {
-                        why = "reanimado por outro jogador";
-                        byNear = true;
-                        byName = rv_partner(-1);
+                        RV.reqWaitLog = RV.req;
+                        x0::logf("NOLA LIFE: pedido de reanimacao #%lld recebido: fica caido %.1f s enquanto o outro jogador aplica o medkit%s", (long long)RV.req, F_revwait.d(),
+                                 nola::time::st(x0::wall_ms()).c_str());
+                    }
+                    DI.downUntil = std::max(DI.downUntil, now + 1);
+                    return;
+                }
+                if (F_reviveitem.i() == 1)
+                {
+                    if (RV.req && multi())
+                    {
+                        double hdist = -1;
+                        int rv = RV.reqView;
+                        char st2 = 0;
+                        double rh2, rm2;
+                        bool rl2 = parse_life(st2, rh2, rm2, rv);
+                        RvProbe pr;
+                        bool inR = remote_near(pw, now, rr * 1.5, hdist, rv, &pr);
+                        double cdist = RV.reqDist;
+                        bool cliOk = cdist >= 0 && cdist <= rr + 1;
+                        bool aliveOk = rl2 && st2 == 'a';
+                        std::string who = pname(x0::view_pid(rv));
+                        Vec3 h = pr.has_lp ? pr.lp : Vec3{};
+                        Vec3 c = pr.best.ok ? Vec3{pr.best.x, pr.best.y, pr.best.z} : Vec3{};
+                        const std::string src = pr.best.ok ? pr.best.src : std::string("none");
+                        if (aliveOk && (inR || cliOk))
+                        {
+                            why = fmt("reanimado por %s com F + medkit, pedido #%lld a %.0f cm (host %.0f, cliente %.0f, %s)", who.c_str(), (long long)RV.req, hdist,
+                                      hdist, cdist, src.c_str());
+                            standItem = RV.reqItem;
+                            byReq = true;
+                            byName = who;
+                            rv_ack_set(rv, RV.req, x0::view_pid(rv), 1, hdist, cdist, h, c, src);
+                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO de %s (view=%d pid=%lld): host_dist=%.0f cli_dist=%.0f src=%s stato=%c %s%s", (long long)RV.req, who.c_str(),
+                                     rv, (long long)x0::view_pid(rv), hdist, cdist, src.c_str(), st2, pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
+                        }
+                        else
+                        {
+                            rv_ack_set(rv, RV.req, x0::view_pid(rv), 0, hdist, cdist, h, c, src);
+                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld de %s (view=%d pid=%lld) RECUSADO: host_dist=%.0f (max %.0f) cli_dist=%.0f (max %.0f) estado=%c %s%s",
+                                     (long long)RV.req, who.c_str(), rv, (long long)x0::view_pid(rv), hdist, rr * 1.5, cdist, rr, rl2 ? st2 : '?', pr.str().c_str(),
+                                     nola::time::st(x0::wall_ms()).c_str());
+                        }
+                        RV.req = 0;
+                    }
+                    else if (RV.req)
+                    {
+                        double hdist = -1;
+                        RvProbe pr;
+                        bool inR = remote_near(pw, now, rr * 1.5, hdist, 0, &pr);
+                        double cdist = RV.reqDist;
+                        bool cliOk = cdist >= 0 && cdist <= rr + 1;
+                        Vec3 h = pr.has_lp ? pr.lp : Vec3{};
+                        Vec3 c = pr.best.ok ? Vec3{pr.best.x, pr.best.y, pr.best.z} : Vec3{};
+                        const std::string src = pr.best.ok ? pr.best.src : std::string("none");
+                        if ((inR || cliOk) && rl && st == 'a')
+                        {
+                            why = fmt("reanimado pelo outro jogador com F + medkit, pedido #%lld a %.0f cm (%s)", (long long)RV.req, hdist, src.c_str());
+                            standItem = RV.reqItem;
+                            byReq = true;
+                            byName = rv_partner(-1);
+                            rv_ack_set(0, RV.req, x0::view_pid(0), 1, hdist, cdist, h, c, src);
+                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO (unico par): host_dist=%.0f cli_dist=%.0f src=%s %s%s", (long long)RV.req, hdist, cdist, src.c_str(),
+                                     pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
+                        }
+                        else
+                        {
+                            rv_ack_set(0, RV.req, x0::view_pid(0), 0, hdist, cdist, h, c, src);
+                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld RECUSADO (unico par): host_dist=%.0f (max %.0f) estado=%c %s%s", (long long)RV.req, hdist, rr * 1.5,
+                                     rl ? st : '?', pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
+                        }
+                        RV.req = 0;
                     }
                 }
-                else LF.hasNear = false;
-            }
-            if (why.empty() && F_downsecs.d() > 0 && now - LF.at >= F_downsecs.d())
-            {
-                if (F_downdie.i() == 1) { bleed_out(pw, now); return; }
-                why = "tempo";
+                else if (multi())
+                {
+                    if (any_alive_near(pw, now, rr))
+                    {
+                        if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
+                        if (now - LF.nearAt >= F_revivesecs.d())
+                        {
+                            why = "reanimado por outro jogador";
+                            byNear = true;
+                            byName = rv_partner(-1);
+                        }
+                    }
+                    else LF.hasNear = false;
+                }
+                else
+                {
+                    double nd = -1;
+                    if (rl && st == 'a' && remote_near(pw, now, rr, nd, 0))
+                    {
+                        if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
+                        if (now - LF.nearAt >= F_revivesecs.d())
+                        {
+                            why = "reanimado por outro jogador";
+                            byNear = true;
+                            byName = rv_partner(-1);
+                        }
+                    }
+                    else LF.hasNear = false;
+                }
+                if (why.empty() && F_downsecs.d() > 0 && now - LF.at >= F_downsecs.d())
+                {
+                    if (F_downdie.i() == 1) { bleed_out(pw, now); return; }
+                    why = "tempo";
+                }
             }
             if (!why.empty())
             {

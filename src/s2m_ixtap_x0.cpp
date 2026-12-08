@@ -24,7 +24,20 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 
+    bool rd_u8_seh(uintptr_t p, uint8_t& out)
+    {
+        __try { out = *reinterpret_cast<const uint8_t*>(p); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool rd_i32_seh(uintptr_t p, int32_t& out)
+    {
+        __try { std::memcpy(&out, reinterpret_cast<const void*>(p), 4); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
     using TapFn = void(__fastcall*)(int64_t);
+    using Ipu4Fn = void(__fastcall*)(int64_t, int64_t, int64_t, int64_t);
     uint64_t g_tramp = 0;
     uint64_t g_holdTramp = 0;
     uint64_t g_skipDlgTramp = 0;
@@ -44,6 +57,18 @@ namespace
     bool g_pend = false;
     uint64_t g_seq = 0;
     volatile LONG64 g_calls = 0, g_taps = 0, g_holdBlocks = 0, g_skipBlocks = 0;
+    volatile LONG64 g_lastHoldLogMs = 0, g_lastSkipLogMs = 0;
+
+    void log_block_rate(volatile LONG64& lastMs, const char* which, LONG64 total)
+    {
+        LONG64 nowMs = static_cast<LONG64>(GetTickCount64());
+        LONG64 prev = lastMs;
+        if (total <= 3 || nowMs - prev >= 5000)
+        {
+            if (InterlockedCompareExchange64(&lastMs, nowMs, prev) == prev)
+                x0::logf("NOLA ixtap: %s blocked (total=%lld)", which, (long long)total);
+        }
+    }
 
     int find_vtable_slot_seh(uintptr_t cdo, uintptr_t target)
     {
@@ -109,34 +134,37 @@ namespace
         reinterpret_cast<TapFn>(g_tramp)(ipu);
     }
 
-    void __fastcall hold_detour(int64_t ipu)
+    void __fastcall hold_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
-        if (g_gate && g_gate())
+        if ((a2 & 1) == 0 && g_gate && g_gate())
         {
-            InterlockedIncrement64(&g_holdBlocks);
+            LONG64 n = InterlockedIncrement64(&g_holdBlocks);
+            log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
             return;
         }
-        reinterpret_cast<TapFn>(g_holdTramp)(ipu);
+        reinterpret_cast<Ipu4Fn>(g_holdTramp)(a1, a2, a3, a4);
     }
 
-    void __fastcall skip_dlg_detour(int64_t ipu)
+    void __fastcall skip_dlg_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
         if (g_skipGate && g_skipGate())
         {
-            InterlockedIncrement64(&g_skipBlocks);
+            LONG64 n = InterlockedIncrement64(&g_skipBlocks);
+            log_block_rate(g_lastSkipLogMs, "SkipDialogIPU", n);
             return;
         }
-        reinterpret_cast<TapFn>(g_skipDlgTramp)(ipu);
+        reinterpret_cast<Ipu4Fn>(g_skipDlgTramp)(a1, a2, a3, a4);
     }
 
-    void __fastcall skip_cine_detour(int64_t ipu)
+    void __fastcall skip_cine_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
         if (g_skipGate && g_skipGate())
         {
-            InterlockedIncrement64(&g_skipBlocks);
+            LONG64 n = InterlockedIncrement64(&g_skipBlocks);
+            log_block_rate(g_lastSkipLogMs, "SkipCutsceneIPU", n);
             return;
         }
-        reinterpret_cast<TapFn>(g_skipCineTramp)(ipu);
+        reinterpret_cast<Ipu4Fn>(g_skipCineTramp)(a1, a2, a3, a4);
     }
 
     void install_extra_ipus(uintptr_t singleFn)
@@ -146,31 +174,71 @@ namespace
         if (!sc) return;
         g_extraTried = true;
         int slot = find_vtable_slot_seh(sc.address(), singleFn);
-        if (slot < 0)
+        if (slot < 3)
         {
-            x0::log("NOLA ixtap: Default__SingleClickIPU vtable slot not found; UHoldIPU/USkip* hooks skipped");
+            x0::logf("NOLA ixtap: Default__SingleClickIPU vtable slot invalid (%d); UHoldIPU/USkip* hooks skipped", slot);
             return;
         }
-        auto hook_cdo = [&](const wchar_t* path, const char* label, uintptr_t skip1, uintptr_t skip2, void(__fastcall* cb)(int64_t), PLH::x64Detour*& det, uint64_t& tr) -> uintptr_t {
+        const int pressSlot = slot - 3;
+        const uintptr_t base = reinterpret_cast<uintptr_t>(exe());
+        auto hook_cdo = [&](const wchar_t* path, const char* label, int targetSlot, bool followTailJmp,
+                            uintptr_t skip1, uintptr_t skip2, Ipu4Fn cb,
+                            PLH::x64Detour*& det, uint64_t& tr) -> uintptr_t {
             x0::Ref cdo = x0::find_path(path);
-            if (!cdo) return 0;
-            uintptr_t fn = read_vtable_slot_seh(cdo.address(), slot);
-            if (!fn || fn == singleFn || fn == skip1 || fn == skip2) return fn;
-            det = new x0::hot::Detour((uint64_t)fn, (uint64_t)cb, &tr);
+            if (!cdo)
+            {
+                x0::logf("NOLA ixtap: hook %s fail (slot %d, CDO not found)", label, targetSlot);
+                return 0;
+            }
+            uintptr_t fn = read_vtable_slot_seh(cdo.address(), targetSlot);
+            if (!fn)
+            {
+                x0::logf("NOLA ixtap: hook %s fail (slot %d, null vtable entry)", label, targetSlot);
+                return 0;
+            }
+            uintptr_t target = fn;
+            if (followTailJmp)
+            {
+                uint8_t op = 0;
+                int32_t disp = 0;
+                if (!rd_u8_seh(fn + 6, op) || op != 0xE9 || !rd_i32_seh(fn + 7, disp))
+                {
+                    x0::logf("NOLA ixtap: hook %s fail (slot %d, rva=0x%llx, expected E9 tail-jmp at +6 got 0x%02x)",
+                             label, targetSlot, (unsigned long long)(fn - base), (unsigned)op);
+                    return 0;
+                }
+                target = static_cast<uintptr_t>(static_cast<intptr_t>(fn + 11) + static_cast<intptr_t>(disp));
+            }
+            if (target == singleFn || target == skip1 || target == skip2)
+            {
+                x0::logf("NOLA ixtap: hook %s skipped (slot %d, target_rva=0x%llx shares existing hook)",
+                         label, targetSlot, (unsigned long long)(target - base));
+                return target;
+            }
+            uint8_t b0 = 0;
+            if (!rd_u8_seh(target, b0) || b0 == 0xC3 || b0 == 0xCC)
+            {
+                x0::logf("NOLA ixtap: hook %s fail (slot %d, vtable_rva=0x%llx, target_rva=0x%llx, stub byte=0x%02x)",
+                         label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base), (unsigned)b0);
+                return 0;
+            }
+            det = new x0::hot::Detour((uint64_t)target, (uint64_t)cb, &tr);
             if (!det->hook())
             {
                 delete det;
                 det = nullptr;
                 tr = 0;
-                x0::logf("NOLA ixtap: hook %s (slot %d) failed", label, slot);
+                x0::logf("NOLA ixtap: hook %s fail (slot %d, vtable_rva=0x%llx, target_rva=0x%llx, detour failed)",
+                         label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
                 return 0;
             }
-            x0::logf("NOLA ixtap: hook %s installed (slot %d, rva=0x%llx)", label, slot, (unsigned long long)(fn - (uintptr_t)exe()));
-            return fn;
+            x0::logf("NOLA ixtap: hook %s ok (slot %d, vtable_rva=0x%llx, target_rva=0x%llx)",
+                     label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
+            return target;
         };
-        uintptr_t holdFn = hook_cdo(L"/Script/Stalker2.Default__HoldIPU", "HoldIPU", 0, 0, &hold_detour, g_holdDet, g_holdTramp);
-        uintptr_t skipDlgFn = hook_cdo(L"/Script/Stalker2.Default__SkipDialogIPU", "SkipDialogIPU", holdFn, 0, &skip_dlg_detour, g_skipDlgDet, g_skipDlgTramp);
-        hook_cdo(L"/Script/Stalker2.Default__SkipCutsceneIPU", "SkipCutsceneIPU", holdFn, skipDlgFn, &skip_cine_detour, g_skipCineDet, g_skipCineTramp);
+        uintptr_t holdFn = hook_cdo(L"/Script/Stalker2.Default__HoldIPU", "HoldIPU", pressSlot, true, 0, 0, &hold_detour, g_holdDet, g_holdTramp);
+        uintptr_t skipDlgFn = hook_cdo(L"/Script/Stalker2.Default__SkipDialogIPU", "SkipDialogIPU", pressSlot, false, holdFn, 0, &skip_dlg_detour, g_skipDlgDet, g_skipDlgTramp);
+        hook_cdo(L"/Script/Stalker2.Default__SkipCutsceneIPU", "SkipCutsceneIPU", pressSlot, false, holdFn, skipDlgFn, &skip_cine_detour, g_skipCineDet, g_skipCineTramp);
     }
 }
 
@@ -229,8 +297,9 @@ namespace s2m_ixtap
     }
     std::string stat()
     {
-        char b[96];
-        snprintf(b, sizeof b, "toques=%lld com_alvo=%lld", (long long)g_calls, (long long)g_taps);
+        char b[160];
+        snprintf(b, sizeof b, "toques=%lld com_alvo=%lld hold_blk=%lld skip_blk=%lld",
+                 (long long)g_calls, (long long)g_taps, (long long)g_holdBlocks, (long long)g_skipBlocks);
         return b;
     }
 }

@@ -53,6 +53,10 @@ namespace
     const uint32_t kCallDlg2 = 0x1061e53;
     const uint32_t kDlgCur = 0x350;
     const uint32_t kWSid = 0x300;
+    const uint32_t kCloseDlg = 0x6b1e7c8;
+    const uint32_t kCanSkipDlg = 0x9b5f0a;
+    const uint32_t kCanSkipPhrase = 0xee5692;
+    const uint32_t kSkipPhrase = 0x30c9e58;
 
     using EndFn = void (*)(uint64_t, uint32_t*, uint32_t*);
     using PinFn = void (*)(uint64_t, uint32_t*, uint32_t*, uint32_t*);
@@ -61,6 +65,9 @@ namespace
     using MakeFn = uint32_t (*)(void*, void*, char, uint32_t);
     using HashFn = uint32_t (*)(const void*, uint64_t, uint32_t);
     using RelFn = void (*)(void*, uint32_t);
+    using CloseDlgFn = void(__fastcall*)(uint64_t);
+    using CanSkipFn = bool(__fastcall*)(uint64_t);
+    using SkipPhraseFn = void(__fastcall*)(uint64_t);
 
     struct Hook
     {
@@ -164,6 +171,35 @@ namespace
         uint64_t m = glob(kDlg), d = 0;
         if (m) rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8);
         return d;
+    }
+
+    bool code_ok_seh(uint32_t rva, uint8_t& b0)
+    {
+        b0 = 0;
+        if (!rd_seh(exe() + rva, &b0, 1)) return false;
+        return b0 != 0xC3 && b0 != 0xCC && b0 != 0x00 && b0 != 0xFF;
+    }
+
+    bool close_dlg_seh(uint64_t m)
+    {
+        __try
+        {
+            reinterpret_cast<CloseDlgFn>(exe() + kCloseDlg)(m);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    int skip_phrase_seh(uint64_t m)
+    {
+        __try
+        {
+            if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipDlg)(m)) return 1;
+            if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipPhrase)(m)) return 2;
+            reinterpret_cast<SkipPhraseFn>(exe() + kSkipPhrase)(m);
+            return 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     }
 
     struct Shown
@@ -281,6 +317,10 @@ namespace
             release(h);
             return;
         }
+        uint64_t d = cur_dlg();
+        if (d)
+            for (auto it = g_shown.begin(); it != g_shown.end();)
+                it = (it->second.dlg == d) ? g_shown.erase(it) : std::next(it);
         reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
     }
 
@@ -674,7 +714,11 @@ namespace s2m_qbranch
             err = "SID nao criado";
             return false;
         }
+        uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
         g_shown.erase(it);
+        if (d)
+            for (auto sit = g_shown.begin(); sit != g_shown.end();)
+                sit = (sit->second.dlg == d) ? g_shown.erase(sit) : std::next(sit);
         reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
         return true;
     }
@@ -722,9 +766,72 @@ namespace s2m_qbranch
     {
         return cur_dlg() != 0;
     }
+
+    bool close_active_dlg()
+    {
+        if (!x0::on_game_thread()) return false;
+        uint64_t m = glob(kDlg);
+        if (!m) return false;
+        uint64_t d = 0;
+        if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;
+        uint8_t b0 = 0;
+        if (!code_ok_seh(kCloseDlg, b0))
+        {
+            static bool s_badLogged = false;
+            if (!s_badLogged)
+            {
+                s_badLogged = true;
+                x0::logf("NOLA qbranch: close_active_dlg aborted: bad prologue byte 0x%02x at exe+0x%x", (unsigned)b0, kCloseDlg);
+            }
+            return false;
+        }
+        return close_dlg_seh(m);
+    }
+
+    bool skip_dialog_line()
+    {
+        if (!x0::on_game_thread()) return false;
+        uint64_t m = glob(kDlg);
+        if (!m) return false;
+        uint64_t d = 0;
+        if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;
+        uint8_t b1 = 0, b2 = 0, b3 = 0;
+        if (!code_ok_seh(kCanSkipDlg, b1) || !code_ok_seh(kCanSkipPhrase, b2) || !code_ok_seh(kSkipPhrase, b3))
+        {
+            static bool s_badSkipLogged = false;
+            if (!s_badSkipLogged)
+            {
+                s_badSkipLogged = true;
+                x0::logf("NOLA qbranch: skip_dialog_line aborted: bad prologue bytes (0x%02x/0x%02x/0x%02x)",
+                         (unsigned)b1, (unsigned)b2, (unsigned)b3);
+            }
+            return false;
+        }
+        return skip_phrase_seh(m) == 0;
+    }
+
+    bool has_shown_answers()
+    {
+        if (!g_showTr || !g_ansTr) return false;
+        uint64_t d = cur_dlg();
+        if (!d) return false;
+        for (const auto& kv : g_shown)
+        {
+            const Shown& s = kv.second;
+            uint32_t h = 0;
+            if (s.dlg == d && s.w && rd_seh(reinterpret_cast<void*>(s.w + kWSid), &h, 4) && h == s.h)
+                return true;
+        }
+        return false;
+    }
 }
 
 extern "C" bool s2m_qbranch_dlg_active()
 {
     return s2m_qbranch::dlg_active();
+}
+
+extern "C" bool s2m_qbranch_close_active_dlg()
+{
+    return s2m_qbranch::close_active_dlg();
 }

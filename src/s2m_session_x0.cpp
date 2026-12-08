@@ -674,6 +674,21 @@ std::unique_ptr<Session> g_session;
 
 extern "C" bool s2m_session_em_nosave() { return g_session && x0::port(x0::Mod::session) && g_session->emNoSave(); }
 extern "C" bool s2m_session_em_god() { return g_session && x0::port(x0::Mod::session) && g_session->emGod(); }
+extern "C" void s2m_session_em_save_begin(const char* why)
+{
+    if (g_session && x0::port(x0::Mod::session)) g_session->emSaveBegin(why);
+}
+extern "C" void s2m_session_em_save_end(const char* why)
+{
+    if (g_session && x0::port(x0::Mod::session)) g_session->emSaveEnd(why);
+}
+extern "C" bool s2m_session_em_resume_manual()
+{
+    if (g_session) return g_session->emResumeManual();
+    bool ok = g_env.cmdEm("XResumeScheduledEmission");
+    x0::log(std::string("NOLA emission: manual emresume (no session) -> XResumeScheduledEmission ok=") + (ok ? "true" : "false"));
+    return ok;
+}
 extern "C" void s2m_session_clock_ping() { if (g_session) g_session->clockPing(); }
 extern "C" bool s2m_session_hc_adopted(const char* key) { return g_session && key && g_session->hcAdopted(key); }
 extern "C" void s2m_session_clock_state(char* out, int n)
@@ -714,6 +729,7 @@ X0_MODULE(session)
     x0::own_tag(x0::Mod::session, "CR", [s] { std::string o = s->outClockReply(); return o.size() > 4 ? o.substr(4) : std::string(); });
     x0::own_tag_hub(x0::Mod::session, "CK", [s](int v) { std::string o = s->outClockView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
     x0::own_tag_hub(x0::Mod::session, "CR", [s](int v) { std::string o = s->outClockReplyView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
+    x0::status(x0::Mod::session, [s] { return s->status(); });
     const char* keys = Session::kHcKeys;
     std::string k(keys);
     size_t i = 0;

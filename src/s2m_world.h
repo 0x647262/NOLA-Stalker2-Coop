@@ -75,6 +75,8 @@ class Env
     virtual Ref asset(const char* path) = 0;
     virtual bool spawn_fx(Ref at, Ref niagara) = 0;
     virtual bool play_sound(Ref at, Ref event) = 0;
+    virtual bool spawn_fx_at(Ref, Ref, const Vec3&) { return false; }
+    virtual bool play_sound_at(Ref, Ref, const Vec3&) { return false; }
     virtual void owned_components(Ref actor, const char* comp_class, std::vector<NamedRef>& out) = 0;
     virtual bool set_anim_door_state(Ref actor, const char* comp_prop, int value) = 0;
     virtual void flush_out() {}
@@ -84,6 +86,8 @@ class Env
     virtual int view_sessions(int view) { return view == 0 ? peer_sessions() : 0; }
     virtual bool view_loopback(int view) { return view == 0 && peer_loopback(); }
     virtual bool quest_obj(Ref) { return false; }
+    virtual uint64_t actor_addr(Ref) { return 0; }
+    virtual bool near_local_bolt(const Vec3&, double) { return false; }
 };
 
 struct ViewMerge
@@ -160,6 +164,22 @@ class World
     void dobj_tick();
     void ien_tick();
     void anom_tick();
+    void anom_on_activate(Ref actor, const char* src, bool is_active_state = false);
+    void anom_clicker_hit(const Vec3& q);
+    struct AnomStats
+    {
+        int clicker_tx = 0;
+        int clicker_rx = 0;
+        int act_tx = 0;
+        int act_rx = 0;
+        int active_tx = 0;
+        int ambient_skip = 0;
+        int no_asset_drop = 0;
+        int hook_echo = 0;
+        int hook_far = 0;
+        int rx_miss = 0;
+    };
+    const AnomStats& anom_stats() const { return anom_.stats; }
     std::string out_o();
     std::string out_z();
     std::string out_p();
@@ -258,6 +278,7 @@ class World
     struct AnomEnt { std::string key; std::string cls; double x = 0, y = 0, z = 0, r = 0, h = 0, cd = 0; };
     struct AnomOut { std::string e; double until = 0; };
     struct AnomQuiet { double until = 0, x = 0, y = 0, r = 0; };
+    struct ClickerSent { double x = 0, y = 0, z = 0, at = 0; };
     struct Anom
     {
         int seq = 0;
@@ -267,9 +288,26 @@ class World
         double list_at = 0;
         std::unordered_map<std::string, bool> inside;
         std::unordered_map<std::string, double> sent;
+        std::vector<ClickerSent> clickerSent;
         AnomQuiet quiet;
         double diagAt = 0;
         std::string diagCause;
+        std::unordered_map<uintptr_t, double> forcedUntil;
+        std::unordered_set<std::string> unseenLogged;
+        bool hasScanPos = false;
+        Vec3 scanPos{};
+        int hookTx = 0;
+        int hookSuppressedEcho = 0;
+        int hookFarSkip = 0;
+        int rxOk = 0;
+        int rxMiss = 0;
+        AnomStats stats;
+        double clickerTxLogAt = -1e9;
+        int clickerTxLogSup = 0;
+        double clickerRxLogAt = -1e9;
+        int clickerRxLogSup = 0;
+        double hookTxLogAt = -1e9;
+        int hookTxLogSup = 0;
     };
 
     std::string key_of(const Vec3& q) const;

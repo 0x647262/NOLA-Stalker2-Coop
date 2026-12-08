@@ -42,6 +42,7 @@ namespace s2m_save
         std::optional<std::string> sig;
         Pair tag;
         std::optional<double> okAt;
+        bool emHeld = false;
     };
 
     struct RbWait
@@ -146,9 +147,14 @@ namespace s2m_save
         virtual bool sxInstall(const std::string& id, std::string& guid, int& kh, std::string& cid, std::string& err) = 0;
         virtual bool sxUndo(const std::string& guid) = 0;
         virtual bool wpFreeze(int, int, std::string&, std::string& err) { err = "unsupported"; return false; }
+        virtual bool wpFreezeGuid(int hs, int kh, const std::string&, std::string& guid, std::string& err) { return wpFreeze(hs, kh, guid, err); }
         virtual bool wpTake(const std::string&, int&, int&, std::string&, long long&, std::string& err) { err = "unsupported"; return false; }
         virtual bool wpLast(std::string&, std::string&, int&, int&) { return false; }
         virtual bool lsholdBusy() { return false; }
+        virtual void lsholdRearm() {}
+        virtual void vaultHostLoad(const std::string&) {}
+        virtual void vaultHostSave(const std::string&) {}
+        virtual bool vaultRestorePending() { return false; }
         virtual bool wspStart(const std::string&, const std::string&, const std::string&, bool, bool, std::string& err) { err = "unsupported"; return false; }
         virtual std::string wspPoll(std::string& detail) { detail.clear(); return "none"; }
         virtual void wspCancel() {}
@@ -190,6 +196,8 @@ namespace s2m_save
         virtual bool cineJoinBusy() = 0;
         virtual bool downed() = 0;
         virtual bool emNoSave() = 0;
+        virtual void emSaveBegin(const char* /*why*/) {}
+        virtual void emSaveEnd(const char* /*why*/) {}
         virtual bool leaveStoreOk() { return true; }
         virtual void leashSet(const std::string& name, double m, double secs, const std::string& why, bool hard) = 0;
         virtual void leashDrop(const std::string& name, const std::string& why) = 0;
@@ -224,6 +232,7 @@ namespace s2m_save
     bool joinPending();
     void n7DieFollow();
     void n7Go(const std::string& v);
+    void vaultArchiveSave();
     void tick100();
     void tick100_join();
     void tick100_mid();

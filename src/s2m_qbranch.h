@@ -11,4 +11,7 @@ namespace s2m_qbranch
     int trig_enter(const std::string& guid, uint64_t pawn, std::string& info, int mode = 0);
     void trig_hold_set(const std::set<std::string>& guids);
     bool dlg_active();
+    bool close_active_dlg();
+    bool skip_dialog_line();
+    bool has_shown_answers();
 }

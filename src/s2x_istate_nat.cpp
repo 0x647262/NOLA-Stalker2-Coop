@@ -899,6 +899,27 @@ namespace s2x_isn
         return false;
     }
 
+    auto pawnCtr(uint64_t pawn) -> uintptr_t
+    {
+        if (!pawn || !ready()) return 0;
+        __try
+        {
+            uintptr_t core = *reinterpret_cast<const uintptr_t*>(pawn + 0x650);
+            if (core < 0x10000) return 0;
+            uintptr_t obj = *reinterpret_cast<const uintptr_t*>(core + 0x678);
+            if (obj < 0x10000) return 0;
+            uintptr_t ctr = *reinterpret_cast<const uintptr_t*>(obj + 0x1c0);
+            return ctr < 0x10000 ? 0 : ctr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+
+    auto eq_uids(uintptr_t pawn, uint32_t ids[17]) -> bool
+    {
+        std::memset(ids, 0, sizeof(uint32_t) * 17);
+        return pawn && ready() && eqIdsRaw(pawn, ids);
+    }
+
     auto is_quest_item(uint32_t uid) -> bool
     {
         return ready() && isQuestRaw(uid);

@@ -1322,6 +1322,7 @@ namespace s2m_lock
         bool Engine::mine_dlg() { return p_->ld_mine() && p_->mine && p_->mine->why == "dlg"; }
         bool Engine::dlg_open() { return p_->dlg.has_value(); }
         bool Engine::in_scene() { return p_->dlg && p_->dlg->mode == "scene"; }
+        bool Engine::in_vendor() { return p_->dlg && p_->dlg->mode == "vend"; }
         bool Engine::peer()
         {
             LockView v;
@@ -1357,6 +1358,7 @@ namespace s2m_lock
     bool lead_dlg() { return live() && g_eng->mine_dlg(); }
     bool host_dlg_open() { return live() && g_eng->dlg_open(); }
     bool in_scene() { return live() && g_eng->in_scene(); }
+    bool in_vendor() { return live() && g_eng->in_vendor(); }
     bool peer_leads() { return live() && g_eng->peer(); }
     int lead_owner_pid() { return live() ? g_eng->owner_pid() : -1; }
 
@@ -1479,6 +1481,11 @@ namespace s2m_lock
 extern "C" bool s2m_lock_dialog_shown()
 {
     return static_cast<bool>(s2m_lock::dialog_on_screen(0.5));
+}
+
+extern "C" bool s2m_lock_in_vendor()
+{
+    return s2m_lock::in_vendor();
 }
 
 extern "C" unsigned long long s2m_lock_dialog_view()
@@ -1877,9 +1884,24 @@ X0_MODULE(lock)
     s2m_ixtap::skip_gate([]() -> bool {
         if (x0::is_host() || x0::fi("qskiplock", 1) != 1) return false;
         if (x0::peer().state != x0::Peer::up) return false;
-        if (s2m_lock::in_scene() && s2m_solo_host_scene_open()) return true;
-        if (s2m_travel_frozen() || s2m_travel_remote_cine()) return true;
-        return false;
+        const char* why = nullptr;
+        if ((s2m_lock::in_scene() || s2m_solo_scene_take()) && !s2m_lock::in_vendor() && s2m_solo_host_scene_open())
+            why = "scene";
+        else if (s2m_travel_frozen() || s2m_travel_remote_cine())
+            why = "cine";
+        if (!why) return false;
+        static double s_skipLogAt = -1e9;
+        static int s_skipLogN = 0;
+        ++s_skipLogN;
+        const double now = x0::now();
+        if (s_skipLogN <= 3 || now - s_skipLogAt >= 5.0)
+        {
+            s_skipLogAt = now;
+            x0::logf("NOLA lock: skip_gate blocked (%s) n=%d in_scene=%d scene_take=%d in_vendor=%d host_open=%d",
+                     why, s_skipLogN, s2m_lock::in_scene() ? 1 : 0, s2m_solo_scene_take() ? 1 : 0,
+                     s2m_lock::in_vendor() ? 1 : 0, s2m_solo_host_scene_open() ? 1 : 0);
+        }
+        return true;
     });
 }
 
