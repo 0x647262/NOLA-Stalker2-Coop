@@ -12,6 +12,7 @@
 #include "s2x.h"
 
 extern "C" void s2n_save_api_set_folder(const std::wstring* f);
+extern "C" bool s2n_save_api_info(std::string* dir, std::string* stamp, std::string* plat, std::string* newest);
 
 namespace
 {
@@ -286,11 +287,20 @@ namespace
                 rd_seh(reinterpret_cast<void*>(cm + kCmCur), &cur, 4);
                 x0::logf("NOLA csave: indice do store %s carregado (%d campanhas, atual %d)", csx::store_name(s.active), (int)n, (int)cur);
             }
-            else if (!s.timedOut && x0::now() - s.pendAt > 30)
+            else
             {
-                s.timedOut = true;
-                s.pending = false;
-                x0::logf("NOLA csave: indice do store %s ainda sem campanhas apos 30 s", csx::store_name(s.active));
+                double elapsed = x0::now() - s.pendAt;
+                bool absent = false;
+                std::string dir, stamp, plat, newest;
+                if (s2n_save_api_info(&dir, &stamp, &plat, &newest)) absent = plat.empty();
+                const double cap = absent ? 2.0 : 5.0;
+                if (!s.timedOut && elapsed >= cap)
+                {
+                    s.timedOut = true;
+                    s.pending = false;
+                    x0::logf("NOLA csave: indice do store %s sem campanhas apos %.1f s (%s)", csx::store_name(s.active), elapsed,
+                             absent ? "CampaignsSave.sav ausente" : "CampaignsSave.sav presente mas vazio");
+                }
             }
         }
         if (s.exiting && x0::now() - s.exitAt > 60 && x0::first_of(L"BP_Stalker2Character_C").valid())

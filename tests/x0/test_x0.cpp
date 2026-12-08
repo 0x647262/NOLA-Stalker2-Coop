@@ -257,7 +257,8 @@ static void t_sched()
     every(Mod::x0, "rbT", Rate::t100, [&] { seq.push_back("rb"); }, ord::t100_rbTick);
     every(Mod::x0, "itemsT100", Rate::t100, [&] { seq.push_back("cu"); });
     every(Mod::x0, "saveIn", Rate::t100, [&] { seq.push_back("qin"); });
-    int n100 = 0, n1000 = 0, nframe = 0, nthrow = 0;
+    int n50 = 0, n100 = 0, n1000 = 0, nframe = 0, nthrow = 0;
+    every(Mod::x0, "c50", Rate::t50, [&] { ++n50; });
     every(Mod::x0, "c100", Rate::t100, [&] { ++n100; });
     every(Mod::x0, "c1000", Rate::t1000, [&] { ++n1000; });
     every(Mod::x0, "cframe", Rate::frame, [&] { ++nframe; });
@@ -266,16 +267,24 @@ static void t_sched()
     every(Mod::bodies, "gated", Rate::frame, [&] { ++gated; });
     S.active = [](Mod m) { return m != Mod::bodies; };
     S.last = -1;
+    S.a50 = 0;
     S.a100 = 0;
     S.a1000 = 0;
+    S.ioUrgent = false;
+    S.ioUrgentAt = -1e9;
     double t = 100;
     S.tick(t);
     seq.clear();
-    n100 = n1000 = nframe = 0;
+    n50 = n100 = n1000 = nframe = 0;
     for (int i = 1; i <= 600; ++i) S.tick(t + i / 60.0);
     check(nframe == 600, "frame rows every tick");
+    check(n50 >= 199 && n50 <= 201, "t50 cadence " + std::to_string(n50));
     check(n100 >= 99 && n100 <= 101, "t100 cadence " + std::to_string(n100));
     check(n1000 >= 9 && n1000 <= 10, "t1000 cadence " + std::to_string(n1000));
+    int beforeUrg = n50;
+    io_urgent("test_kill");
+    S.tick(t + 10.02);
+    check(n50 == beforeUrg + 1, "io_urgent fires t50 on next frame");
     check(nthrow == 5, "thrower off after x0errmax " + std::to_string(nthrow));
     check(gated == 0, "inactive module rows skipped");
     check(seq.size() >= 6 && seq[0] == "join" && seq[1] == "rb" && seq[2] == "qin" && seq[3] == "cu" && seq[4] == "kit" && seq[5] == "qi", "row order join rb questIn catchupIn kit qi:" + [&] { std::string r; for (size_t i = 0; i < seq.size() && i < 6; ++i) r += " " + seq[i]; return r; }());
@@ -681,7 +690,7 @@ static void t_state(const std::wstring& dir)
     std::string rest = j.substr(c);
     std::string want = ",\"role\":\"host\",\"in_world\":true,\"dead\":false,\"health\":87.2,\"max_health\":100.0,\"level\":\"Zone_1\",\"paused\":false,\"mod_ver\":\"v37-b53-cpp\",\"autowalk\":0,\"god\":0,\"god_methods\":\"-\",\"god_layers\":\"none\",\"pawns\":null,\"npcs_scan\":null,\"mirrors\":null,\"mirror_errs\":null,\"game_tod\":null,\"weather_tod\":null,\"weather\":null,\"godtest\":null,\"proto_err\":null}";
     check(j.rfind("{\"t\":", 0) == 0 && rest == want, "state_json\n got  " + rest + "\n want " + want);
-    check(Flag{"rotate"}.i() == 1 && Flag{"avatarmode"}.s() == "npcpuppet" && Flag{"dobjsec"}.d() == 0.15 && Flag{"aimask"}.i() == 203647, "host role defaults from flags_role_host.tsv");
+    check(Flag{"rotate"}.i() == 1 && Flag{"avatarmode"}.s() == "npcpuppet" && Flag{"dobjsec"}.d() == 1.0 && Flag{"aimask"}.i() == 203647, "host role defaults from flags_role_host.tsv");
     std::string j2 = state_json(false, nullptr, nullptr, nullptr, nullptr, nullptr);
     check(j2.find("\"in_world\":false,\"dead\":null,\"health\":null,\"max_health\":null,\"level\":null,\"paused\":null") != std::string::npos, "state_json out of world");
 }
@@ -775,16 +784,96 @@ static void t_bye_and_reset()
     check(B.vw[0].peer.p.left && !B.vw[0].peer.p.bye, "bye regression: synthetic BYE marks peer left without bye");
     B.io_step(L, 12.0);
     check(B.vw[0].peer.p.left && B.vw[0].peer.p.state == Peer::silent, "bye regression: stale identical mb_last keeps peer left");
-    // Session reset clears p.live and has_first.
+    // Session reset clears p.live, has_first, NetRel, and Bridge caches.
     Bridge& gB = bridge();
     bool savedLive = gB.vw[0].peer.p.live;
     bool savedHF = gB.vw[0].peer.has_first;
     gB.vw[0].peer.p.live = true;
     gB.vw[0].peer.has_first = true;
+    std::string spid = "s9/n9";
+    gB.vw[0].nr.out("#J:ev9", 10.0, "#H:client,v1,b1,Medium,n9#AS:n9.1", &spid, true, "h9", 120, 40, 6, 300, false);
+    gB.rneed.insert("deadbeef");
+    gB.need["cafebabe"] = 10.0;
+    gB.lapps["11111111"] = Bridge::LApp{"t", "11111111", "{}", 10.0, 10.0};
+    gB.rapps["22222222"] = Bridge::RApp{"p", 10.0};
+    gB.put_text = "abc";
+    gB.put_h = "12345678";
+    gB.my_x1 = "#H:host";
+    gB.vx1.push_back("#H:host");
+    gB.proto_err = "old err";
     coop_session_reset();
     check(!gB.vw[0].peer.p.live && !gB.vw[0].peer.has_first, "coop_session_reset clears live and has_first");
+    check(!gB.vw[0].nr.has_pid && gB.vw[0].nr.p.empty() && gB.vw[0].nr.seen.empty() && gB.vw[0].x1_idx.empty(), "coop_session_reset clears NetRel and x1_idx");
+    check(gB.rneed.empty() && gB.need.empty() && gB.lapps.empty() && gB.rapps.empty() && gB.put_text.empty() && gB.put_h.empty() && gB.my_x1.empty() && gB.vx1.empty() && gB.proto_err.empty(),
+          "coop_session_reset clears Bridge caches");
     gB.vw[0].peer.p.live = savedLive;
     gB.vw[0].peer.has_first = savedHF;
+
+    // W2.7: view 0 empty must NOT starve views 1..nv-1, and chv must OR into io_step return value.
+    Bridge M;
+    M.sid = "hub-starve";
+    M.nonce = "hh01";
+    Roster mr;
+    mr.on = true;
+    mr.max = 3;
+    mr.seq = 1;
+    M.mbox.roster = [&](Roster& r) { r = mr; return true; };
+    M.mbox.on = [] { return true; };
+    M.mbox.put = [](std::string) {};
+    M.mbox.get = [](std::string&) { return false; }; // view 0 empty!
+    bool v1new = true, v2new = true;
+    M.mbox.vget = [&](int v, std::string& s) {
+        if (v == 1 && v1new) { v1new = false; s = "{\"v\":2,\"pid\":2,\"sid\":\"c2\",\"f\":1,\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:client,v1,b1,Medium,nn2#K:v1ok\"}"; return true; }
+        if (v == 2 && v2new) { v2new = false; s = "{\"v\":2,\"pid\":3,\"sid\":\"c3\",\"f\":1,\"t\":3.0,\"x\":4,\"y\":5,\"z\":6,\"x1\":\"#H:client,v1,b1,Medium,nn3#K:v2ok\"}"; return true; }
+        return false;
+    };
+    bool mchg = M.io_step(L, 20.0);
+    check(mchg && !M.vw[0].snap.ok && M.vw[1].snap.ok && M.vw[2].snap.ok && M.vw[1].snap.sid == "c2" && M.vw[2].snap.sid == "c3",
+          "W2.7 io_step processes views 1..nv-1 when view 0 is empty and ORs chv");
+    bool mchg2 = M.io_step(L, 20.1);
+    check(!mchg2, "W2.7 io_step returns false when no view changed");
+}
+
+static void t_w43_parser_and_idx()
+{
+    // Single-pass parse_snap with escaped quotes, nested objects/arrays containing decoy keys, and apps slice.
+    std::string js = "{\"v\":2,\"sid\":\"s\\\"1\",\"t\":12.5,\"x\":1.0,\"y\":2.0,\"z\":3.0,"
+                     "\"extra\":{\"x\":999,\"v\":9,\"nested\":[{\"z\":888},\"str}with]brackets\\\"\"]},"
+                     "\"apps\":[{\"a\":\"deadbeef\",\"mesh\":\"@x\",\"parts\":\"p1;p2\",\"mats\":\"\",\"statics\":\"\"}],"
+                     "\"npcs\":[{\"id\":\"n1\",\"x\":777,\"y\":666,\"z\":555}],"
+                     "\"x1\":\"leadW#H:host,v1,b1,Medium,n1#AB1:val1#low:val2\",\"pid\":2}";
+    Snap s;
+    std::string_view apps_slice;
+    size_t x1b = 0, x1e = 0;
+    bool ok = parse_snap(js, s, &apps_slice, &x1b, &x1e);
+    check(ok && s.v == 2 && s.sid == "s\\\"1" && s.x == 1.0 && s.y == 2.0 && s.z == 3.0 && s.pid == 2 && s.has_pos,
+          "W4.3 parse_snap handles escapes, nested values, and trailing keys");
+    auto apps = parse_apps_slice(apps_slice);
+    check(apps.size() == 1 && apps[0].a == "deadbeef" && apps[0].parts == "p1;p2", "W4.3 parse_snap apps_slice -> parse_apps_slice");
+    check(x1e > x1b && js.substr(x1b, x1e - x1b) == s.x1raw, "W4.3 parse_snap records exact x1 bounds");
+
+    // rpart via x1_idx for standard tags and fallback to x1_first for non-standard tags.
+    Bridge& B = bridge();
+    coop_session_reset();
+    bool ch = false;
+    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":1.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:hello#low:fallback\"}", 100.0, ch);
+    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:hello#low:fallback\"}", 100.1, ch);
+    std::string v1, v2, v3;
+    check(rpart("AB1", v1) && v1 == "hello", "W4.3 rpart standard tag via x1_idx");
+    check(rpart("low", v2) && v2 == "fallback", "W4.3 rpart non-standard tag falls back to x1_first");
+    check(rpart("@W", v3) && v3 == "W0", "W4.3 rpart @W lead");
+    coop_session_reset();
+
+    // NetRel simultaneous mx expiry deterministic ordering by insertion order `o`.
+    NetRel nr;
+    std::vector<std::string> nrlogs;
+    nr.logs = &nrlogs;
+    std::string pid = "sp/nn";
+    nr.out("#J:z_first|a_second|m_third", 1.0, "#H:c,v,b,M,nn#AS:nn.1", &pid, true, "hh", 10.0, 40, 6, 300, false);
+    nrlogs.clear();
+    nr.out("", 20.0, "#H:c,v,b,M,nn#AS:nn.1", &pid, true, "hh", 10.0, 40, 6, 300, false);
+    check(nrlogs.size() >= 3 && nrlogs[0].find("J=z_first") != std::string::npos && nrlogs[1].find("J=a_second") != std::string::npos && nrlogs[2].find("J=m_third") != std::string::npos,
+          "W4.3 NetRel simultaneous expiry sorted deterministically by o");
 }
 
 static void t_io_atomic(const std::wstring& dir)
@@ -865,6 +954,29 @@ static void t_csave()
     check(same_ci(L"SaveGamesNOLA", L"savegamesnola") && !same_ci(L"a", L"ab"), "csave case compare");
 }
 
+static void t_flag_atomics_and_reentry()
+{
+    Flag fi_t("test_atomic_i"), fd_t("test_atomic_d"), fs_t("test_atomic_s");
+    fset("test_atomic_i", Val::I(42), "t");
+    fset("test_atomic_d", Val::F(3.5), "t");
+    fset("test_atomic_s", Val::S("12.5"), "t");
+    check(fi_t.i() == 42 && fi_t.d() == 42.0, "Flag atomic int mirror");
+    check(fd_t.i() == 3 && fd_t.d() == 3.5, "Flag atomic double mirror");
+    check(fs_t.i() == 12 && fs_t.d() == 12.5 && fs_t.s() == "12.5", "Flag atomic numeric-string mirror + locked s()");
+    int nested_seen = 0;
+    bool added = false;
+    on_flag(Mod::x0, "test_reentry_a", [&](const std::string&, const Val&, const Val& after) {
+        if (!added)
+        {
+            added = true;
+            on_flag(Mod::x0, "test_reentry_b", [&](const std::string&, const Val&, const Val&) { ++nested_seen; });
+        }
+        fset("test_reentry_b", after, "nested");
+    });
+    fset("test_reentry_a", Val::I(7), "t");
+    check(nested_seen == 1 && Flag("test_reentry_b").i() == 7, "on_flag fires outside lock and handles re-entrant fset/on_flag");
+}
+
 int main(int argc, char** argv)
 {
     std::wstring dir = tmpdir();
@@ -880,6 +992,7 @@ int main(int argc, char** argv)
     t_diag();
     t_hash();
     t_bye_and_reset();
+    t_w43_parser_and_idx();
     t_sched();
     t_ref();
     t_data();
@@ -890,6 +1003,7 @@ int main(int argc, char** argv)
     t_hub_tag();
     t_views_ur();
     t_csave();
+    t_flag_atomics_and_reentry();
     t_io_atomic(dir);
     tc_tables(check, L"dev");
     remove_file(dir + L"flags.txt");

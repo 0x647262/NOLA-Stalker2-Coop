@@ -1,4 +1,6 @@
 #include "s2x_int.h"
+#include "nola_diag.h"
+#include "nola_time.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -131,6 +133,12 @@ namespace x0
         std::lock_guard<std::mutex> g(S.qmu);
         if (S.posted.size() >= 4096) { ++S.dropped; return; }
         S.posted.push_back(std::move(fn));
+    }
+    void io_urgent(const char* why)
+    {
+        auto& S = in::sched();
+        S.ioUrgent = true;
+        S.ioUrgentWhy = why ? why : "-";
     }
 
     int key(Mod m, int vk, std::function<void()> on_press, std::initializer_list<int> mods, bool debug)
@@ -266,11 +274,47 @@ namespace x0::in
         if (dt > 1) dt = 1;
         last = t;
         errmax = (int)std::max<int64_t>(1, fi("x0errmax", 5));
+        const bool io20 = fi("io20", 1) == 1;
+        const double step50 = io20 ? 0.05 : 0.1;
+        a50 += dt;
         a100 += dt;
         a1000 += dt;
+        bool do50 = a50 >= step50;
+        bool urgentFired = false;
+        if (!do50 && ioUrgent && (t - ioUrgentAt >= 0.016))
+        {
+            do50 = true;
+            urgentFired = true;
+            ioUrgent = false;
+            ioUrgentAt = t;
+            ++ioUrgentN;
+            a50 = 0;
+        }
+        else if (do50)
+        {
+            a50 -= step50 * (int)(a50 / step50);
+            if (ioUrgent) { ioUrgent = false; ioUrgentAt = t; }
+        }
         bool do100 = a100 >= 0.1, do1000 = a1000 >= 1.0;
         if (do100) a100 -= 0.1 * (int)(a100 / 0.1);
         if (do1000) a1000 -= 1.0 * (int)(a1000 / 1.0);
+        if (do50 && nola::diag::enabled())
+        {
+            nola::diag::note("SYNC|io|rate", io20 ? "20hz" : "10hz", t, [&] {
+                char b[220];
+                std::snprintf(b, sizeof b, "NOLA SYNC io: rate=%s step_ms=%.0f urgent_flushes=%lld last_why=%s%s",
+                              io20 ? "20Hz" : "10Hz", step50 * 1000.0, (long long)ioUrgentN,
+                              ioUrgentWhy.empty() ? "-" : ioUrgentWhy.c_str(), nola::time::st(wall_ms()).c_str());
+                return std::string(b);
+            });
+            if (urgentFired)
+                nola::diag::note("SYNC|io|urgent", ioUrgentWhy.empty() ? "-" : ioUrgentWhy, t, [&] {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "NOLA SYNC io urgent flush: why=%s count=%lld%s",
+                                  ioUrgentWhy.empty() ? "-" : ioUrgentWhy.c_str(), (long long)ioUrgentN, nola::time::st(wall_ms()).c_str());
+                    return std::string(b);
+                });
+        }
         std::deque<std::function<void()>> q;
         {
             std::lock_guard<std::mutex> g(qmu);
@@ -318,6 +362,7 @@ namespace x0::in
             size_t i = run[k];
             Row& r = rows[i];
             if (r.off) continue;
+            if (r.r == Rate::t50 && !do50) continue;
             if (r.r == Rate::t100 && !do100) continue;
             if (r.r == Rate::t1000 && !do1000) continue;
             if (r.m != Mod::x0 && !(active ? active(r.m) : port(r.m))) continue;
@@ -466,6 +511,12 @@ namespace x0::in
 #endif
     }
 
+    WorldEpochFn& world_epoch_fn()
+    {
+        static WorldEpochFn fn = nullptr;
+        return fn;
+    }
+
     void x0_tick_frame()
     {
         if (g_gameThread == 0) g_gameThread = GetCurrentThreadId();
@@ -488,11 +539,12 @@ namespace x0::in
             }
         }
         flags_poll(t, false);
+        if (auto fn = world_epoch_fn()) fn();
         if (!inited)
         {
             inited = true;
             run_mod_inits();
-            every(Mod::x0, "io", Rate::t100, [] { io_tick(); });
+            every(Mod::x0, "io", Rate::t50, [] { io_tick(); });
             every(Mod::x0, "state", Rate::t1000, [] { state_tick(); });
             every(Mod::x0, "status60", Rate::t1000, [] {
                 static double at = now();

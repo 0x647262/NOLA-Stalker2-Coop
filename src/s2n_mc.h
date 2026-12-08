@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -93,6 +94,9 @@ namespace s2nmc
         return out;
     }
 
+    template <class T, class = void> struct has_z : std::false_type {};
+    template <class T> struct has_z<T, std::void_t<decltype(std::declval<const T&>().z)>> : std::true_type {};
+
     template <class Row, class Live>
     int vend_rows(const Row* rows, size_t n, const std::vector<Live>& live, const std::vector<Pt>& cs, double R, double vendR, std::unordered_set<decltype(Live::o)>& out)
     {
@@ -105,11 +109,23 @@ namespace s2nmc
             if (near2(cs, v.x, v.y) > R2) continue;
             ++cnt;
             decltype(Live::o) best{};
-            double bd = vr2;
+            double bd = 1e300;
             for (const Live& p : live)
             {
-                double d = (p.x - v.x) * (p.x - v.x) + (p.y - v.y) * (p.y - v.y);
-                if (d < bd) { bd = d; best = p.o; }
+                double dx = p.x - v.x, dy = p.y - v.y;
+                double h2 = dx * dx + dy * dy;
+                if (h2 >= vr2) continue;
+                if constexpr (has_z<Live>::value && has_z<Row>::value)
+                {
+                    double dz = p.z - v.z;
+                    if (std::fabs(dz) > 220.0) continue;
+                    double d = h2 + 4.0 * dz * dz;
+                    if (d < bd) { bd = d; best = p.o; }
+                }
+                else
+                {
+                    if (h2 < bd) { bd = h2; best = p.o; }
+                }
             }
             if (best) out.insert(best);
         }

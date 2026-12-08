@@ -3016,6 +3016,7 @@ namespace s2r
                 bool used = false;
                 bool up = false;
                 bool dirty = false;
+                double npc_render_at = -1.0;
                 int pid = 0;
                 sockaddr_in addr{};
                 std::string akey, sid, last_sid, want_id;
@@ -3045,6 +3046,7 @@ namespace s2r
             std::map<std::string, int> by_addr;
             std::map<std::string, double> refused;
             std::string nonce;
+            std::string sid;
             bool roster_dirty = true;
             std::string world;
             double roster_at = -1e9, pkg_at = -1e9;
@@ -3232,14 +3234,24 @@ namespace s2r
                     return;
                 }
                 if (typ == proto::T_SXI || typ == proto::T_SXC || typ == proto::T_PEER || typ == proto::T_ROSTER || typ == proto::T_FULL) return;
+                static constexpr double kNpcCoalesceS = 0.003;
                 std::string msg;
                 uint64_t h0 = k.asmb.hdr_n;
-                auto e = k.asmb.feed(data, now, msg);
+                uint8_t ftyp = 0;
+                auto e = k.asmb.feed(data, now, msg, &ftyp);
                 if (e == proto::Assembler::Err::none)
                 {
                     st.recv++;
                     tot_recv++;
-                    k.dirty = true;
+                    if (ftyp == proto::T_NPC)
+                    {
+                        if (!k.dirty && k.npc_render_at < 0.0) k.npc_render_at = now + kNpcCoalesceS;
+                    }
+                    else
+                    {
+                        k.dirty = true;
+                        k.npc_render_at = -1.0;
+                    }
                     if (k.asmb.hdr_n != h0)
                         if (const V* h = k.asmb.hdr())
                         {
@@ -3372,6 +3384,38 @@ namespace s2r
 
             proto::Sender::Err out(proto::Sender& snd, const std::string& txt, double now, Stats& st, uint64_t& tot_sent, std::string& msg)
             {
+                auto extract_nonce = [&]
+                {
+                    size_t h = txt.find("#H:");
+                    if (h != std::string::npos)
+                    {
+                        size_t he = txt.find_first_of("#\"", h + 3);
+                        std::string hp = txt.substr(h + 3, he == std::string::npos ? std::string::npos : he - h - 3);
+                        size_t lc = hp.rfind(',');
+                        if (lc != std::string::npos) nonce = hp.substr(lc + 1);
+                    }
+                };
+                if (count() == 0)
+                {
+                    extract_nonce();
+                    size_t sp = txt.find("\"sid\"");
+                    if (sp != std::string::npos)
+                    {
+                        size_t i = sp + 5;
+                        while (i < txt.size() && (txt[i] == ' ' || txt[i] == '\t')) ++i;
+                        if (i < txt.size() && txt[i] == ':')
+                        {
+                            ++i;
+                            while (i < txt.size() && (txt[i] == ' ' || txt[i] == '\t')) ++i;
+                            if (i < txt.size() && txt[i] == '"')
+                            {
+                                size_t b = i + 1, e = txt.find('"', b);
+                                if (e != std::string::npos) sid.assign(txt, b, e - b);
+                            }
+                        }
+                    }
+                    return proto::Sender::Err::none;
+                }
                 std::vector<const proto::AppCache*> hv((size_t)max, nullptr);
                 for (int i = 0; i < max; ++i)
                     if (c[(size_t)i].used) hv[(size_t)i] = &c[(size_t)i].asmb.apps;
@@ -3379,15 +3423,9 @@ namespace s2r
                 int dropped = 0;
                 auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true);
                 if (e != proto::Sender::Err::none) return e;
+                sid = snd.sid();
                 if (dropped) { st.tag_drop += (uint64_t)dropped; st.last_drop += (uint64_t)dropped; }
-                size_t h = txt.find("#H:");
-                if (h != std::string::npos)
-                {
-                    size_t he = txt.find_first_of("#\"", h + 3);
-                    std::string hp = txt.substr(h + 3, he == std::string::npos ? std::string::npos : he - h - 3);
-                    size_t lc = hp.rfind(',');
-                    if (lc != std::string::npos) nonce = hp.substr(lc + 1);
-                }
+                extract_nonce();
                 for (int i = 0; i < max; ++i)
                 {
                     Conn& k = c[(size_t)i];
@@ -3433,6 +3471,10 @@ namespace s2r
 
             void fan_out(double now)
             {
+                int up_n = 0;
+                for (const auto& k : c)
+                    if (k.used && k.up) ++up_n;
+                if (up_n < 2) return;
                 static const char* const K[] = {"f", "t", "x", "y", "z", "yaw", "vx", "vy"};
                 static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0};
                 for (auto& k : c)
@@ -3595,17 +3637,29 @@ namespace s2r
             {
                 for (auto& k : c)
                 {
-                    if (!k.used || !k.dirty) continue;
+                    if (!k.used) continue;
+                    bool due = k.dirty || (k.npc_render_at >= 0.0 && now >= k.npc_render_at);
+                    if (!due) continue;
                     k.dirty = false;
+                    k.npc_render_at = -1.0;
                     std::string rin;
                     if (k.asmb.render(need, now, dx, rin, k.pid)) put(k.pid - 1, std::move(rin));
                 }
             }
 
+            double next_render_at() const
+            {
+                double best = -1.0;
+                for (const auto& k : c)
+                    if (k.used && !k.dirty && k.npc_render_at >= 0.0 && (best < 0.0 || k.npc_render_at < best))
+                        best = k.npc_render_at;
+                return best;
+            }
+
             void all_dirty()
             {
                 for (auto& k : c)
-                    if (k.used) k.dirty = true;
+                    if (k.used) { k.dirty = true; k.npc_render_at = -1.0; }
             }
 
             std::string line() const
@@ -3952,8 +4006,11 @@ namespace s2r
 
     void Net::put_world(std::string w)
     {
-        std::lock_guard<std::mutex> g(p_->mo);
-        p_->world_out = std::move(w);
+        {
+            std::lock_guard<std::mutex> g(p_->mo);
+            p_->world_out = std::move(w);
+        }
+        SetEvent(p_->wake);
     }
 
     Roster Net::roster() const
@@ -4005,6 +4062,7 @@ namespace s2r
             const bool hub_on = hubm.load();
             const bool client_on = cfg.role != "host";
             SOCKET s = INVALID_SOCKET;
+            WSAEVENT rx_ev = WSACreateEvent();
             double next_bind = 0;
             int bind_fails = 0;
             sockaddr_in peer{};
@@ -4049,6 +4107,7 @@ namespace s2r
                 BOOL off = FALSE;
                 DWORD ret = 0;
                 WSAIoctl(t, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
+                if (rx_ev != WSA_INVALID_EVENT) WSAEventSelect(t, rx_ev, FD_READ);
                 s = t;
                 if (bind_fails) say(fmt("relay: UDP %s:%d bound after %d failed tries", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, bind_fails));
                 return true;
@@ -4085,7 +4144,7 @@ namespace s2r
             if (!tmr) tmr = CreateWaitableTimerW(nullptr, FALSE, nullptr);
             std::wstring bd = cfg.dir;
             if (!bd.empty() && bd.back() != L'\\' && bd.back() != L'/') bd.push_back(L'\\');
-            const std::wstring out_path = bd + L"out.json", in_path = bd + L"in.json", in_tmp = bd + L"in.json.tmp";
+            const std::wstring out_path = bd + L"out.json", in_path = bd + L"in.json";
             auto put_file = [&](const std::wstring& path, const std::string& text)
             {
                 std::wstring tmp = path + L".tmp";
@@ -4097,10 +4156,34 @@ namespace s2r
                 }
                 return false;
             };
+            const double step_s = (double)cfg.loop_ms * 0.001;
+            static constexpr double kNpcCoalesceS = 0.003;
+            bool vfile_dirty[proto::MAXV] = {};
+            double vfile_next[proto::MAXV] = {};
+            std::string vfile_text[proto::MAXV];
+            auto view_path = [&](int v) -> std::wstring
+            {
+                return v == 0 ? in_path : bd + L"in_v" + std::to_wstring(v) + L".json";
+            };
             auto put_view = [&](int v, std::string rin, double now)
             {
                 bool wrote = true;
-                if (cfg.files) wrote = put_file(v == 0 ? in_path : bd + L"in_v" + std::to_wstring(v) + L".json", rin);
+                if (cfg.files)
+                {
+                    if (now >= vfile_next[v])
+                    {
+                        wrote = put_file(view_path(v), rin);
+                        vfile_next[v] = now + step_s;
+                        vfile_dirty[v] = false;
+                        vfile_text[v].clear();
+                    }
+                    else
+                    {
+                        vfile_text[v] = rin;
+                        vfile_dirty[v] = true;
+                        wrote = false;
+                    }
+                }
                 {
                     std::lock_guard<std::mutex> g(mi);
                     if (v == 0)
@@ -4177,10 +4260,16 @@ namespace s2r
                 return ros;
             };
             crx.put_view = put_view;
+            double next_tick = clock_s() + step_s;
+            bool first_iter = true;
+            bool dirty_now = false;
+            double npc_render_at = -1.0;
             while (!stop)
             {
                 double now = clock_s();
-                bool dirty = false;
+                bool tick_due = first_iter || now >= next_tick;
+                if (tick_due) next_tick = now + step_s;
+                first_iter = false;
                 if (s == INVALID_SOCKET && now >= next_bind)
                 {
                     next_bind = now + 5;
@@ -4194,7 +4283,10 @@ namespace s2r
                 }
                 std::string txt;
                 bool got = false;
-                if (cfg.files) got = fs::read(out_path, txt);
+                if (cfg.files)
+                {
+                    if (tick_due) got = fs::read(out_path, txt);
+                }
                 else
                 {
                     std::lock_guard<std::mutex> g(mo);
@@ -4293,13 +4385,15 @@ namespace s2r
                         {
                             last_need = snd.local_need();
                             has_last_need = true;
-                            dirty = true;
+                            dirty_now = true;
+                            npc_render_at = -1.0;
                             if (hub) hub->all_dirty();
                         }
                     }
                 }
                 if (s != INVALID_SOCKET)
                 {
+                    if (rx_ev != WSA_INVALID_EVENT) WSAResetEvent(rx_ev);
                     while (true)
                     {
                         sockaddr_in from{};
@@ -4335,7 +4429,8 @@ namespace s2r
                                 {
                                     disc::Info di;
                                     di.name = cfg.disc_name.empty() ? std::string("host") : cfg.disc_name;
-                                    di.id = snd.sid().empty() ? di.name + ":" + std::to_string(cfg.listen) : snd.sid();
+                                    const std::string& cur_sid = (hub && !hub->sid.empty()) ? hub->sid : snd.sid();
+                                    di.id = cur_sid.empty() ? di.name + ":" + std::to_string(cfg.listen) : cur_sid;
                                     di.port = cfg.listen;
                                     di.hub = hub != nullptr;
                                     di.max = hub ? hub->max + 1 : 2;
@@ -4391,13 +4486,22 @@ namespace s2r
                             continue;
                         }
                         std::string msg;
-                        auto e = asmb.feed(data, now, msg);
+                        uint8_t ftyp = 0;
+                        auto e = asmb.feed(data, now, msg, &ftyp);
                         if (e == proto::Assembler::Err::none)
                         {
                             rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                             st.recv++;
                             tot_recv++;
-                            dirty = true;
+                            if (ftyp == proto::T_NPC)
+                            {
+                                if (!dirty_now && npc_render_at < 0.0) npc_render_at = now + kNpcCoalesceS;
+                            }
+                            else
+                            {
+                                dirty_now = true;
+                                npc_render_at = -1.0;
+                            }
                             peer_seen = now;
                         }
                         else if (e == proto::Assembler::Err::proto)
@@ -4418,7 +4522,7 @@ namespace s2r
                     if (hub)
                     {
                         js::V bo = js::V::Object();
-                        bo.set("sid", js::V::Str(snd.sid()));
+                        bo.set("sid", js::V::Str(!hub->sid.empty() ? hub->sid : snd.sid()));
                         std::string dg = proto::pack(proto::T_BYE, bo);
                         for (auto& k : hub->c)
                             if (k.used)
@@ -4461,33 +4565,28 @@ namespace s2r
                         warn("sx", std::string("save transfer: ") + ex.what());
                     }
                 }
-                if (dirty && !hub)
+                if (!hub && (dirty_now || (npc_render_at >= 0.0 && now >= npc_render_at)))
                 {
+                    dirty_now = false;
+                    npc_render_at = -1.0;
                     std::string rin;
-                    if (asmb.render(snd.local_need(), now, cfg.dx, rin))
+                    if (asmb.render(snd.local_need(), now, cfg.dx, rin)) put_view(0, std::move(rin), now);
+                }
+                if (cfg.files)
+                {
+                    for (int v = 0; v < proto::MAXV; ++v)
                     {
-                        bool wrote = true;
-                        if (cfg.files)
+                        if (vfile_dirty[v] && now >= vfile_next[v])
                         {
-                            wrote = false;
-                            if (fs::write(in_tmp, rin))
-                                for (int k = 0; k < 5 && !wrote; ++k)
-                                {
-                                    wrote = fs::replace(in_tmp, in_path);
-                                    if (!wrote) Sleep(10);
-                                }
+                            if (put_file(view_path(v), vfile_text[v]))
+                            {
+                                st.written++;
+                                tot_written++;
+                            }
+                            vfile_text[v].clear();
+                            vfile_dirty[v] = false;
+                            vfile_next[v] = now + step_s;
                         }
-                        {
-                            std::lock_guard<std::mutex> g(mi);
-                            in_text = std::move(rin);
-                            in_seq++;
-                        }
-                        if (wrote)
-                        {
-                            st.written++;
-                            tot_written++;
-                        }
-                        last_in = now;
                     }
                 }
                 if (now - last_stat >= 10)
@@ -4641,19 +4740,47 @@ namespace s2r
                         pub.x1budget[0] = hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0;
                     }
                 }
-                double spent = clock_s() - now;
-                double wait_ms = (double)cfg.loop_ms - spent * 1000.0;
-                if (wait_ms < 1) wait_ms = 1;
-                LARGE_INTEGER due;
-                due.QuadPart = -(LONGLONG)(wait_ms * 10000.0);
-                if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE))
+                double deadline = next_tick;
+                if (!hub && npc_render_at >= 0.0 && npc_render_at < deadline) deadline = npc_render_at;
+                if (hub)
                 {
-                    HANDLE hs[2] = {wake, tmr};
-                    WaitForMultipleObjects(2, hs, FALSE, (DWORD)wait_ms + 50);
+                    double hr = hub->next_render_at();
+                    if (hr >= 0.0 && hr < deadline) deadline = hr;
                 }
-                else WaitForSingleObject(wake, (DWORD)wait_ms);
+                if (cfg.files)
+                {
+                    for (int v = 0; v < proto::MAXV; ++v)
+                        if (vfile_dirty[v] && vfile_next[v] < deadline) deadline = vfile_next[v];
+                }
+                double wait_ms = (deadline - clock_s()) * 1000.0;
+                if (wait_ms > 0.0)
+                {
+                    LARGE_INTEGER due;
+                    LONGLONG ticks = (LONGLONG)(wait_ms * 10000.0);
+                    if (ticks < 1000) ticks = 1000;
+                    due.QuadPart = -ticks;
+                    DWORD wto = (DWORD)wait_ms + 50;
+                    if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE))
+                    {
+                        HANDLE hs[3] = {wake, tmr, rx_ev};
+                        DWORD cnt = (s != INVALID_SOCKET && rx_ev != WSA_INVALID_EVENT) ? 3 : 2;
+                        WaitForMultipleObjects(cnt, hs, FALSE, wto);
+                    }
+                    else if (s != INVALID_SOCKET && rx_ev != WSA_INVALID_EVENT)
+                    {
+                        HANDLE hs[2] = {wake, rx_ev};
+                        WaitForMultipleObjects(2, hs, FALSE, (DWORD)std::max(1.0, wait_ms));
+                    }
+                    else WaitForSingleObject(wake, (DWORD)std::max(1.0, wait_ms));
+                }
+            }
+            if (cfg.files)
+            {
+                for (int v = 0; v < proto::MAXV; ++v)
+                    if (vfile_dirty[v]) put_file(view_path(v), vfile_text[v]);
             }
             if (s != INVALID_SOCKET) closesocket(s);
+            if (rx_ev != WSA_INVALID_EVENT) WSACloseEvent(rx_ev);
             if (tmr) CloseHandle(tmr);
             WSACleanup();
         }

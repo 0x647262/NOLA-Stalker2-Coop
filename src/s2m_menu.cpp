@@ -1130,7 +1130,8 @@ namespace
         else refresh_menu("join");
         int hs = x0::save_store_has_save();
         if (hs == 0) x0::log("NOLA menu: the co-op save store has no save to continue: no stock Continue, the player picks Load or New Game");
-        if (g_cont.valid() && hs != 0)
+        else if (hs < 0) x0::log("NOLA menu: co-op save store status unknown (hs=-1): skipping stock Continue to avoid loading a solo save");
+        if (g_cont.valid() && hs == 1)
         {
             void** vt = nullptr;
             ExecFn f = nullptr;

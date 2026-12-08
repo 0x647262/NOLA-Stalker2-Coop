@@ -700,6 +700,8 @@ X0_MODULE(session)
     x0::every(x0::Mod::session, "session1000", x0::Rate::t1000, [s] { if (x0::port(x0::Mod::session)) s->tick1000(); });
     x0::on_snap(x0::Mod::session, [s](const x0::Snap&) { if (x0::port(x0::Mod::session)) s->onSnapshot(); });
     x0::on_tag(x0::Mod::session, "HC", [s](std::string_view val, const x0::Snap&) { if (x0::port(x0::Mod::session)) s->onHc(std::string(val)); });
+    x0::on_tag_view(x0::Mod::session, "CK", [s](std::string_view val, const x0::Snap&, int v) { if (x0::port(x0::Mod::session)) s->onClock(v, std::string(val)); });
+    x0::on_tag_view(x0::Mod::session, "CR", [s](std::string_view val, const x0::Snap&, int v) { if (x0::port(x0::Mod::session)) s->onClockReply(v, std::string(val)); });
     x0::own_tag(x0::Mod::session, "H", [s] { return s->outHello().substr(3); });
     x0::own_tag(x0::Mod::session, "HM", [s] { return s->outManifest(); });
     x0::own_tag(x0::Mod::session, "MH", [s] { return s->outManifestDetail(); });

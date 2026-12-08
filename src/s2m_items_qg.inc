@@ -17,6 +17,8 @@
             else
             {
                 Q.fresh = true;
+                Q.freshAt = -1e9;
+                Q.freshCid = false;
                 E().writeText("qshare_mine.txt", "");
             }
             LOG(sf("NOLA qshare: %d marcas lidas de qshare_mine.txt%s", (int)Q.mine.size(), Q.fresh ? " (arquivo novo: as chaves que ja estao no livro agora contam como antigas)" : ""));
@@ -34,6 +36,9 @@
             Q.ix = 0;
             Q.led.clear();
             Q.todo.clear();
+            Q.rel.clear();
+            Q.freshAt = -1e9;
+            Q.freshCid = false;
             Q.seenC.clear();
             Q.win.reset();
             Q.g.reset();
@@ -87,8 +92,36 @@
             Qg& Q = st.qg;
             if (!st.tk.loaded) return;
             if (Q.ix > st.tk.list.size()) qgReset("lista de tiradas encolheu");
+            const double now = NOW();
+            const bool anyNew = Q.ix < st.tk.list.size();
             bool old = Q.fresh;
-            Q.fresh = false;
+            if (Q.fresh)
+            {
+                if (HOST())
+                {
+                    Q.fresh = false;
+                }
+                else
+                {
+                    if (st.tk.cid && !Q.freshCid)
+                    {
+                        Q.freshCid = true;
+                        Q.freshAt = now;
+                    }
+                    if (Q.freshCid)
+                    {
+                        if (now - Q.freshAt >= 2.0)
+                        {
+                            Q.fresh = false;
+                            old = false;
+                        }
+                        else if (anyNew)
+                        {
+                            Q.freshAt = now;
+                        }
+                    }
+                }
+            }
             while (Q.ix < st.tk.list.size())
             {
                 const std::string& k = st.tk.list[Q.ix++];
@@ -96,7 +129,7 @@
                 long long n = 0, tot = 0;
                 if (!qgParse(k, kind, src, sid, n, tot, who) || kind != "qg") continue;
                 Q.led[src + ";" + sid].push_back(k);
-                if (old)
+                if (old && !Q.mine.count("c|" + src + ";" + sid))
                 {
                     if (!Q.mine.count("o|" + k)) LOG("NOLA qshare: " + k + ": ja estava no livro quando esta PC comecou sem qshare_mine.txt: conta como antiga, nada criado");
                     qgMark("o", k);
@@ -171,6 +204,25 @@
         {
             State& st = S();
             Qg& Q = st.qg;
+            if (win)
+            {
+                auto it = Q.rel.find(*win);
+                if (it != Q.rel.end())
+                {
+                    std::vector<std::string> rkeep;
+                    for (auto& k : it->second)
+                    {
+                        std::string kind, src, sid, who;
+                        long long n = 0, tot = 0;
+                        if (!qgParse(k, kind, src, sid, n, tot, who)) continue;
+                        if (Q.mine.count("r|" + k)) continue;
+                        if (qgRelease(src, sid, n, win)) qgMark("r", k);
+                        else rkeep.push_back(k);
+                    }
+                    if (rkeep.empty()) Q.rel.erase(it);
+                    else it->second = std::move(rkeep);
+                }
+            }
             std::vector<std::string> keep;
             for (auto& k : Q.todo)
             {
@@ -214,7 +266,8 @@
                     qgMark("r", k);
                     rd = true;
                 }
-                if (!gd || !rd) keep.push_back(k);
+                if (!gd) keep.push_back(k);
+                else if (!rd) Q.rel[src].push_back(k);
             }
             Q.todo = keep;
         }

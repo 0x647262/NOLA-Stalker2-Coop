@@ -169,6 +169,11 @@ namespace s2m_throw::lg
             auto it = V.cm.find(e.seq);
             if (it == V.cm.end())
             {
+                if (V.maxSeq - e.seq > 500)
+                {
+                    V.done.clear();
+                    V.maxSeq = 0;
+                }
                 if (V.done.count(e.seq)) continue;
                 if (e.seq < V.maxSeq)
                 {

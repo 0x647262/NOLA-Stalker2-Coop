@@ -39,11 +39,11 @@ int main()
     lg::hold_arm(h, false, 4000);
     check(!h.held, "arm off");
     lg::hold_arm(h, true, 5000);
-    check(lg::hold_step(h, true, true, 50, 5005, 300, 15).find("50 nos") != std::string::npos && h.held, "high q holds");
-    check(lg::hold_step(h, true, true, 1, 5010, 300, 15).empty() && h.held, "low q starts stall timer");
-    check(lg::hold_step(h, true, true, 1, 5020, 300, 15).empty() && h.held, "still within stall window");
-    m = lg::hold_step(h, true, true, 1, 5025, 300, 15);
-    check(!h.held && m.find("qholdstall") != std::string::npos, "stalled low q releases early");
+    check(lg::hold_step(h, true, true, 50, 5005, 300, 8).find("50 nos") != std::string::npos && h.held, "high q holds");
+    check(lg::hold_step(h, true, true, 1, 5010, 300, 8).empty() && h.held, "low q starts stall timer");
+    check(lg::hold_step(h, true, true, 2, 5014, 300, 8).empty() && h.held, "low q bounce within 1..5 does not reset stall timer");
+    m = lg::hold_step(h, true, true, 1, 5018, 300, 8);
+    check(!h.held && m.find("qholdstall") != std::string::npos, "stalled low q releases early despite 1..5 bounce");
     std::printf("hold: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }

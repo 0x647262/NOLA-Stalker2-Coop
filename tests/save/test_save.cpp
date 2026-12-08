@@ -102,6 +102,13 @@ struct World : Env
     std::string wpFile, wpCid;
     int wpKh = -1, wpHs = -1;
     std::string wspSt = "none", wspD = "-";
+    int wspCancelN = 0;
+    int saveInfoN = 0;
+    int wpLastN = 0;
+    bool wpTakeOk = false;
+    int wpTakeKh = -1, wpTakeHs = -1;
+    std::string wpTakeCid;
+    long long wpTakeSz = 100;
 
     std::string mask(std::string s)
     {
@@ -174,6 +181,7 @@ struct World : Env
     }
     bool saveInfo(std::string& dir, std::string& st, std::string& plat, std::string& newest) override
     {
+        ++saveInfoN;
         if (!savedir) return false;
         dir = savedRoot();
         st = stamp ? *stamp : std::string();
@@ -220,8 +228,15 @@ struct World : Env
         stub("sxWant " + id);
         return true;
     }
+    bool wpTake(const std::string&, int& k, int& hs, std::string& cid, long long& sz, std::string& err) override
+    {
+        if (!wpTakeOk) { err = "unsupported"; return false; }
+        k = wpTakeKh; hs = wpTakeHs; cid = wpTakeCid; sz = wpTakeSz;
+        return true;
+    }
     bool wpLast(std::string& file, std::string& cid, int& k, int& hs) override
     {
+        ++wpLastN;
         if (!wpHave) return false;
         file = wpFile; cid = wpCid; k = wpKh; hs = wpHs;
         return true;
@@ -233,6 +248,11 @@ struct World : Env
         return true;
     }
     std::string wspPoll(std::string& d) override { d = wspD; return wspSt; }
+    void wspCancel() override
+    {
+        ++wspCancelN;
+        if (wspSt == "run") wspSt = "none";
+    }
     std::string sxIn(const std::string& id, std::string& d) override { d = sxInD; return sxInSt; }
     bool sxInstall(const std::string& id, std::string& g, int& k, std::string& cid, std::string& err) override
     {
@@ -351,8 +371,244 @@ static std::string rest(std::istringstream& is)
     return r;
 }
 
+static int runUnitTests()
+{
+    int fails = 0;
+    auto chk = [&](bool ok, const char* what) {
+        std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok) ++fails;
+    };
+    const fs::path base = fs::temp_directory_path() / "s2m_save_unit_w14_w35";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+
+    auto makeWorld = [&](const std::string& sub, std::ostringstream& sink) -> World {
+        World w;
+        w.root = base / sub;
+        w.out = &sink;
+        fs::create_directories(w.root / "B");
+        fs::create_directories(w.root / "saved" / "STEAM" / "SaveGames" / "Data");
+        w.host = false;
+        w.flags["csave"] = 1;
+        w.flags["n7"] = 1;
+        w.flags["n7sv"] = 1;
+        w.flags["n7eq"] = 0;
+        w.flags["qsync"] = 1;
+        w.flags["qrollback"] = 1;
+        w.flags["joinport"] = 0;
+        w.flags["kit"] = 0;
+        w.flags["sxjoin"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["wsplice"] = 1;
+        w.t = 1.0;
+        w.pw = 1000;
+        w.pst = 1;
+        w.psess = 1;
+        w.plive = true;
+        return w;
+    };
+
+    const std::string G1 = "11111111111111111111111111111111";
+    const std::string G2 = "22222222222222222222222222222222";
+    const std::string CID = "c6ad219ea28b4";
+
+    // 1. wspCancel on 120 s timeout
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t1_timeout", sink);
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100();
+        w.t = 3.0;
+        w.parts["B"] = "5,3," + CID + ",0,1,3,abc";
+        tick100();
+        for (int i = 0; i < 20; ++i) { tick100(); w.t += 1.0; }
+        w.stamp = "STEAM=2:2;NULL=-";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "DDDDDDDDDDDDDDDDDDDDDDDDDDDD-one-saved");
+        for (int i = 0; i < 8; ++i) { tick100(); w.t += 1.0; }
+        w.wpHave = true;
+        w.wpCid = CID;
+        w.wpKh = 3;
+        w.wpHs = 1;
+        w.wpFile = CID + "__" + (w.wants.empty() ? std::string("none") : w.wants[0]) + ".pkg";
+        tick100();
+        chk(w.wspSt == "run" && w.wspCancelN == 0, "wsp timeout: splice started");
+        w.t += 121.0;
+        tick100();
+        chk(w.wspCancelN == 1 && w.wspSt == "none", "wsp timeout: wspCancel called after 120s");
+    }
+
+    // 2. wspCancel in svPre + Row::wp persisted in svSave and copied in svPair
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t2_svpre_wp", sink);
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G2 + ".sav"), "BBBBBBBBBBBBBBBBBBBBBBBB-two");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100();
+        // Host save #1 (kh=3) -> client records G1 with wp=wants[0]
+        w.t = 3.0;
+        w.parts["B"] = "5,3," + CID + ",0,1,3,abc";
+        tick100();
+        for (int i = 0; i < 20; ++i) { tick100(); w.t += 1.0; }
+        w.stamp = "STEAM=2:2;NULL=-";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "DDDDDDDDDDDDDDDDDDDDDDDDDDDD-one-saved");
+        for (int i = 0; i < 8; ++i) { tick100(); w.t += 1.0; }
+        std::string pares1;
+        rawRead(w.root / "B" / "n7sv_pares.txt", pares1);
+        std::string req1 = w.wants.size() >= 1 ? w.wants[0] : "";
+        chk(!req1.empty() && pares1.find("\t" + req1) != std::string::npos, "svSave persists column 8 Row::wp");
+        // Host save #2 (kh=5) -> client records G2 with wp=wants[1]
+        w.parts["B"] = "5,5," + CID + ",0,2,5,abc";
+        tick100();
+        for (int i = 0; i < 2; ++i) { tick100(); w.t += 1.0; }
+        w.stamp = "STEAM=3:3;NULL=-";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G2 + ".sav"), "EEEEEEEEEEEEEEEEEEEEEEEEEEEE-two-saved");
+        for (int i = 0; i < 8; ++i) { tick100(); w.t += 1.0; }
+        std::string req2 = w.wants.size() >= 2 ? w.wants[1] : "";
+        // Start wsp on G2
+        w.wpHave = true;
+        w.wpCid = CID;
+        w.wpKh = 5;
+        w.wpHs = 2;
+        w.wpFile = CID + "__" + req2 + ".pkg";
+        tick100();
+        chk(w.wspSt == "run" && w.wspCancelN == 0, "svPre: splice running on G2 before rollback");
+        // Host rolls back to kh=3 (hl=1, gen=6)
+        w.parts["B"] = "6,3," + CID + ",1,2,3,abc";
+        w.t += 1.0;
+        tick100();
+        chk(w.wspCancelN >= 1, "svPre: wspCancel called before svPair/loadLastSave");
+        std::string pares2;
+        rawRead(w.root / "B" / "n7sv_pares.txt", pares2);
+        // G2 row should now carry req1 (copied from pick=G1)
+        bool g2HasReq1 = pares2.find(G2 + "\t3\t") != std::string::npos && pares2.find("\t" + req1) != std::string::npos && pares2.find("\t" + req2) == std::string::npos;
+        chk(g2HasReq1, "svPair copies r.wp = pick->wp and persists it");
+    }
+
+    // 3. svLoad backward compatibility (7-col & 8-col) restores Row::wp across restart
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t3_svload_wp", sink);
+        std::string sav1 = "AAAAAAAAAAAAAAAAAAAAAAAA-one-16bytes";
+        std::string sav2 = "BBBBBBBBBBBBBBBBBBBBBBBB-two-16bytes";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), sav1);
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G2 + ".sav"), sav2);
+        auto sigOf = [](const std::string& d) {
+            std::string tail = d.substr(d.size() - 16);
+            long long h = 0;
+            for (unsigned char c : tail) h = (h * 31 + c) % 2147483647LL;
+            return std::to_string(d.size()) + ":" + std::to_string(h);
+        };
+        std::string s1 = sigOf(sav1), s2 = sigOf(sav2);
+        std::string pares = "#N7SV 1\nR\t1\t" + G1 + "\t3\t" + s1 + "\t" + CID + "\t" + CID + "\n"
+                            "R\t2\t" + G2 + "\t3\t" + s2 + "\t" + CID + "\t" + CID + "\t91760000000001\n"
+                            "B\t" + G1 + "\t" + s1 + "\nB\t" + G2 + "\t" + s2 + "\nD\t0\n";
+        rawWrite(w.root / "B" / "n7sv_pares.txt", pares);
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",0,1,3,abc";
+        w.wpHave = true;
+        w.wpCid = CID;
+        w.wpKh = 3;
+        w.wpHs = 1;
+        w.wpFile = CID + "__91760000000001.pkg";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // session init
+        w.t += 1.0;
+        tick100(); // wspTick sees loaded 8-col Row::wp == 91760000000001
+        chk(w.wspSt == "run" && sink.str().find("wspStart " + G2) != std::string::npos, "svLoad restores column 8 Row::wp and stays backward-compat with 7-col rows");
+    }
+
+    // 4. W3.5 Part 1: wspTick 1.0s idle throttle, unchanged-file svDir skip, and immediate wakeup on wpTake/svRec
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t4_wsp_throttle", sink);
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100();
+        // Record G1 and complete splice
+        w.t = 3.0;
+        w.parts["B"] = "5,3," + CID + ",0,1,3,abc";
+        tick100();
+        for (int i = 0; i < 20; ++i) { tick100(); w.t += 1.0; }
+        w.stamp = "STEAM=2:2;NULL=-";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "DDDDDDDDDDDDDDDDDDDDDDDDDDDD-one-saved");
+        for (int i = 0; i < 8; ++i) { tick100(); w.t += 1.0; }
+        w.wpHave = true;
+        w.wpCid = CID;
+        w.wpKh = 3;
+        w.wpHs = 1;
+        w.wpFile = CID + "__" + w.wants[0] + ".pkg";
+        tick100();
+        w.wspSt = "done";
+        w.wspD = "ok";
+        w.t += 1.0;
+        tick100(); // completes splice
+        w.t += 1.0;
+        tick100(); // caches wspCheckedFile = file
+        // Now measure 20 idle ticks at 0.1s (2.0s total)
+        w.wpLastN = 0;
+        w.saveInfoN = 0;
+        for (int i = 0; i < 20; ++i)
+        {
+            w.t += 0.1;
+            tick100();
+        }
+        chk(w.wpLastN <= 3, "wspTick idle throttled to ~1 Hz (<=3 wpLast calls in 20 ticks)");
+        chk(w.saveInfoN == 0, "wspTick short-circuits unchanged file before calling svDir/saveInfo");
+
+        // Immediate wakeup on wpTake within 0.1s (< 1.0s throttle)
+        w.saveOk = false; // keep Q.csWait idle so wspTick isn't paused waiting for autosave
+        w.t += 0.1;
+        w.parts["B"] = "5,3," + CID + ",0,2,3,abc";
+        tick100(); // wpAsk creates REQ2
+        w.sxInSt = "ready";
+        w.wpTakeOk = true;
+        w.wpTakeKh = 3;
+        w.wpTakeHs = 2;
+        w.wpTakeCid = CID;
+        w.wpFile = CID + "__" + w.wants[1] + ".pkg";
+        int wpBefore = w.wpLastN;
+        w.t += 0.1; // well within 1.0s throttle!
+        tick100();  // wpTick calls wpTake -> wakes wspTick immediately on same tick!
+        chk(w.wpLastN == wpBefore + 1, "wpTake wakes wspTick immediately within 1.0s throttle");
+
+        // Immediate wakeup on svRec within 0.1s (< 1.0s throttle)
+        w.saveOk = true;
+        w.t += 0.1;
+        tick100(); // starts forcedAutoSave (Q.csWait active)
+        w.stamp = "STEAM=3:3;NULL=-";
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G2 + ".sav"), "EEEEEEEEEEEEEEEEEEEEEEEEEEEE-two-saved");
+        w.t += 0.1;
+        tick100(); // detects stamp change (sets W.okAt)
+        w.t += 5.0; // confirm delay passes (csconfirm=5)
+        w.wspSt = "none";
+        tick100(); // csTick -> record -> svRec -> wakes wspTick immediately on same tick!
+        chk(w.wspSt == "run", "svRec wakes wspTick immediately on same tick to start splice");
+    }
+
+    fs::remove_all(base, ec);
+    std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc >= 2 && std::string(argv[1]) == "--unit") return runUnitTests();
     if (argc < 4) { std::fprintf(stderr, "usage: test_save <scenario> <rootdir> <loot_sids.txt>\n"); return 2; }
     World w;
     w.root = argv[2];

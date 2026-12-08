@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -83,9 +84,9 @@ namespace x0
         bool on() const { return i() == 1; }
         const char* key() const { return key_; }
       private:
-        const Val* res() const;
+        const void* res() const;
         const char* key_;
-        mutable const Val* p_ = nullptr;
+        mutable std::atomic<const void*> p_{nullptr};
     };
 
     struct Ref
@@ -105,6 +106,7 @@ namespace x0
     };
 
     std::vector<Ref> all_of(const wchar_t* cls, double ttl_s = -1);
+    std::vector<Ref> all_of_any(const wchar_t* const* cls, size_t n, double ttl_s = 0);
     Ref first_of(const wchar_t* cls);
     uint64_t local_world_epoch();
     Ref find_path(const wchar_t* path);
@@ -266,7 +268,7 @@ namespace x0
     std::string look_put(const std::string& text);
     bool look_get(const std::string& hash, std::string& text);
 
-    enum class Rate : uint8_t { frame = 0, t100, t1000 };
+    enum class Rate : uint8_t { frame = 0, t100, t1000, t50 };
     namespace ord
     {
         enum : int
@@ -281,6 +283,7 @@ namespace x0
     int every(Mod m, const char* name, Rate r, std::function<void()> fn, int order);
     void after(Mod m, double secs, std::function<void()> fn);
     void post(std::function<void()> fn);
+    void io_urgent(const char* why);
 
     int key(Mod m, int vk, std::function<void()> on_press, std::initializer_list<int> mods = {}, bool debug = false);
     int key_hold(Mod m, int vk, double secs, std::function<void()> on_hold, std::function<void()> on_release = {});

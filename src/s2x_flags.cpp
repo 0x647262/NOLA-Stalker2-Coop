@@ -137,6 +137,12 @@ namespace x0::in
 
     static FlagNotify g_notify;
     void flags_set_notify(FlagNotify n) { g_notify = std::move(n); }
+    struct FlagNote { std::string k; Val before, after; };
+    static void fire_notes(const std::vector<FlagNote>& notes)
+    {
+        if (!g_notify) return;
+        for (const auto& n : notes) g_notify(n.k, n.before, n.after);
+    }
 
     static std::set<std::string>& dev_lock()
     {
@@ -168,7 +174,7 @@ namespace x0::in
         std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         auto it = m.find(k);
         if (it != m.end()) return it->second;
-        return m.emplace(std::string(k), FlagEnt{}).first->second;
+        return m.try_emplace(std::string(k)).first->second;
     }
     const Val* Flags::find(std::string_view k) const
     {
@@ -182,6 +188,7 @@ namespace x0::in
         FlagEnt& e = ent(k);
         e.def = v;
         e.v = v;
+        e.sync_atomics();
         e.has_def = true;
         e.lua_known = e.lua_known || lua_known;
     }
@@ -223,88 +230,98 @@ namespace x0::in
         return out;
     }
 
-    static Val coerce(const FlagEnt* e, const std::string& raw)
+    static Val coerce(const Val& cur, const Val& def, bool has_def, const std::string& raw)
     {
-        if (e && e->v.k == Val::s) return Val::S(raw);
+        if (cur.k == Val::s) return Val::S(raw);
         Val n;
-        if (e && e->v.k != Val::nil)
+        if (cur.k != Val::nil)
         {
             if (lua_tonumber(raw, n)) return n;
-            return e->v;
+            return cur;
         }
-        if (e && e->has_def && e->def.k == Val::s) return Val::S(raw);
+        if (has_def && def.k == Val::s) return Val::S(raw);
         if (lua_tonumber(raw, n)) return n;
         return Val::S(raw);
     }
 
     int Flags::apply_text(std::string_view text, std::vector<std::string>* logs, bool all)
     {
-        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
-        auto lines = parse_flags_text(text);
-        std::map<std::string, std::vector<std::pair<int, std::string>>> seen;
-        std::vector<std::string> order;
-        for (auto& l : lines)
-        {
-            auto& v = seen[l.k];
-            if (v.empty()) order.push_back(l.k);
-            v.push_back({l.line, l.v});
-        }
-        std::string sig;
-        std::vector<std::string> duplog;
-        for (auto& k : order)
-        {
-            auto& v = seen[k];
-            if (v.size() < 2) continue;
-            std::string t = k + " (";
-            for (size_t j = 0; j < v.size(); ++j) t += (j ? ", " : "") + std::string("line ") + std::to_string(v[j].first) + "=" + v[j].second;
-            t += ")";
-            sig += t + ";";
-            duplog.push_back(t);
-        }
-        if (sig != last_dup_sig)
-        {
-            last_dup_sig = sig;
-            if (logs) for (auto& d : duplog) logs->push_back("NOLA x0 flags: duplicate key in flags.txt: " + d + "; the last one wins");
-        }
         int changed = 0;
-        std::map<std::string, Val> first;
-        for (auto& l : lines)
+        std::vector<FlagNote> notes;
         {
-            auto it = m.find(l.k);
-            if (it == m.end() || !it->second.has_def || dev_locked(l.k)) continue;
-            FlagEnt& en = it->second;
-            bool adopted = ad.count(l.k) != 0;
-            auto oi = own.find(l.k);
-            Val cur = adopted && oi != own.end() ? oi->second : en.v;
-            FlagEnt tmp = en;
-            tmp.v = cur;
-            Val nv = coerce(&tmp, l.v);
-            if (nv == cur) continue;
-            if (logs && (all || !en.lua_known)) logs->push_back("AVATAR flags: " + l.k + " " + cur.str() + " -> " + nv.str());
-            if (adopted) { own[l.k] = nv; continue; }
-            if (!first.count(l.k)) first[l.k] = en.v;
-            en.v = nv;
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            auto lines = parse_flags_text(text);
+            std::map<std::string, std::vector<std::pair<int, std::string>>> seen;
+            std::vector<std::string> order;
+            for (auto& l : lines)
+            {
+                auto& v = seen[l.k];
+                if (v.empty()) order.push_back(l.k);
+                v.push_back({l.line, l.v});
+            }
+            std::string sig;
+            std::vector<std::string> duplog;
+            for (auto& k : order)
+            {
+                auto& v = seen[k];
+                if (v.size() < 2) continue;
+                std::string t = k + " (";
+                for (size_t j = 0; j < v.size(); ++j) t += (j ? ", " : "") + std::string("line ") + std::to_string(v[j].first) + "=" + v[j].second;
+                t += ")";
+                sig += t + ";";
+                duplog.push_back(t);
+            }
+            if (sig != last_dup_sig)
+            {
+                last_dup_sig = sig;
+                if (logs) for (auto& d : duplog) logs->push_back("NOLA x0 flags: duplicate key in flags.txt: " + d + "; the last one wins");
+            }
+            std::map<std::string, Val> first;
+            for (auto& l : lines)
+            {
+                auto it = m.find(l.k);
+                if (it == m.end() || !it->second.has_def || dev_locked(l.k)) continue;
+                FlagEnt& en = it->second;
+                bool adopted = ad.count(l.k) != 0;
+                auto oi = own.find(l.k);
+                Val cur = adopted && oi != own.end() ? oi->second : en.v;
+                Val nv = coerce(cur, en.def, en.has_def, l.v);
+                if (nv == cur) continue;
+                if (logs && (all || !en.lua_known)) logs->push_back("AVATAR flags: " + l.k + " " + cur.str() + " -> " + nv.str());
+                if (adopted) { own[l.k] = nv; continue; }
+                if (!first.count(l.k)) first[l.k] = en.v;
+                en.v = nv;
+                en.sync_atomics();
+            }
+            for (auto& [k, before] : first)
+            {
+                FlagEnt& en = m[k];
+                if (en.v == before) continue;
+                ++changed;
+                notes.push_back({k, before, en.v});
+            }
         }
-        for (auto& [k, before] : first)
-        {
-            FlagEnt& en = m[k];
-            if (en.v == before) continue;
-            ++changed;
-            if (g_notify) g_notify(k, before, en.v);
-        }
+        fire_notes(notes);
         return changed;
     }
 
     bool Flags::set(std::string_view k, const Val& v, std::vector<std::string>* logs, std::string_view why)
     {
-        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
-        FlagEnt& e = ent(k);
-        if (dev_locked(k) || (e.v == v && e.v.k == v.k)) return false;
-        Val before = e.v;
-        e.v = v;
-        if (logs) logs->push_back("NOLA x0 cfg: " + std::string(k) + " " + before.str() + " -> " + v.str() + " (" + std::string(why) + ")");
-        if (g_notify) g_notify(std::string(k), before, v);
-        return true;
+        FlagNote note;
+        bool changed = false;
+        {
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            FlagEnt& e = ent(k);
+            if (dev_locked(k) || (e.v == v && e.v.k == v.k)) return false;
+            Val before = e.v;
+            e.v = v;
+            e.sync_atomics();
+            if (logs) logs->push_back("NOLA x0 cfg: " + std::string(k) + " " + before.str() + " -> " + v.str() + " (" + std::string(why) + ")");
+            note = {std::string(k), std::move(before), v};
+            changed = true;
+        }
+        if (changed && g_notify) g_notify(note.k, note.before, note.after);
+        return changed;
     }
 
     static std::set<std::string> hc_set(const std::string& keys)
@@ -321,28 +338,28 @@ namespace x0::in
         return t;
     }
 
-    void Flags::hc_give_back(std::string_view why, std::string_view only, std::vector<std::string>* logs)
+    static void hc_give_back_locked(Flags& f, std::string_view why, std::string_view only, std::vector<std::string>* logs, std::vector<FlagNote>& notes)
     {
-        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         std::vector<std::string> ch;
-        for (auto it = ad.begin(); it != ad.end();)
+        for (auto it = f.ad.begin(); it != f.ad.end();)
         {
             if (only.empty() || only == it->first)
             {
                 const std::string k = it->first;
                 Val hv = it->second;
-                auto oi = own.find(k);
-                Val ov = oi == own.end() ? Val{} : oi->second;
-                if (oi != own.end())
+                auto oi = f.own.find(k);
+                Val ov = oi == f.own.end() ? Val{} : oi->second;
+                if (oi != f.own.end())
                 {
-                    FlagEnt& e = ent(k);
+                    FlagEnt& e = f.ent(k);
                     Val before = e.v;
                     e.v = ov;
-                    if (g_notify && before != ov) g_notify(k, before, ov);
+                    e.sync_atomics();
+                    if (before != ov) notes.push_back({k, std::move(before), ov});
                 }
                 ch.push_back(k + " " + hv.str() + " -> " + ov.str());
-                if (oi != own.end()) own.erase(oi);
-                it = ad.erase(it);
+                if (oi != f.own.end()) f.own.erase(oi);
+                it = f.ad.erase(it);
             }
             else ++it;
         }
@@ -355,65 +372,81 @@ namespace x0::in
         }
     }
 
+    void Flags::hc_give_back(std::string_view why, std::string_view only, std::vector<std::string>* logs)
+    {
+        std::vector<FlagNote> notes;
+        {
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            hc_give_back_locked(*this, why, only, logs, notes);
+        }
+        fire_notes(notes);
+    }
+
     int Flags::hc_adopt(std::string_view rest, const std::string& hc_keys, std::vector<std::string>* logs, const std::string& peer_id, std::string& sum_key)
     {
-        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
-        static std::string cached_keys;
-        static std::set<std::string> set;
-        if (cached_keys != hc_keys) { cached_keys = hc_keys; set = hc_set(hc_keys); }
-        std::set<std::string> seenk;
         int n = 0;
-        size_t i = 0;
-        while (i < rest.size())
+        std::vector<FlagNote> notes;
         {
-            size_t kb = i;
-            while (i < rest.size() && (is_w(rest[i]) || rest[i] == '_')) ++i;
-            if (i == kb || i >= rest.size() || rest[i] != '=') { i = kb + 1; continue; }
-            std::string k(rest.substr(kb, i - kb));
-            ++i;
-            size_t vb = i;
-            while (i < rest.size() && rest[i] != ';') ++i;
-            std::string v(rest.substr(vb, i - vb));
-            auto it = m.find(k);
-            if (!set.count(k) || it == m.end() || it->second.v.k == Val::nil || seenk.count(k)) continue;
-            Val cur = it->second.v;
-            Val hv;
-            if (cur.k == Val::s) hv = Val::S(v);
-            else if (!lua_tonumber(v, hv)) continue;
-            seenk.insert(k);
-            ++n;
-            auto oi = own.find(k);
-            if (ad.count(k) && oi != own.end() && hv == oi->second)
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            static std::string cached_keys;
+            static std::set<std::string> set;
+            if (cached_keys != hc_keys) { cached_keys = hc_keys; set = hc_set(hc_keys); }
+            std::set<std::string> seenk;
+            size_t i = 0;
+            while (i < rest.size())
             {
-                it->second.v = hv;
-                ad.erase(k);
-                own.erase(k);
-                if (logs) logs->push_back("NOLA hostcfg: " + k + " = " + hv.str() + " (igual ao flags.txt daqui; antes " + cur.str() + ")");
-                if (g_notify && cur != hv) g_notify(k, cur, hv);
+                size_t kb = i;
+                while (i < rest.size() && (is_w(rest[i]) || rest[i] == '_')) ++i;
+                if (i == kb || i >= rest.size() || rest[i] != '=') { i = kb + 1; continue; }
+                std::string k(rest.substr(kb, i - kb));
+                ++i;
+                size_t vb = i;
+                while (i < rest.size() && rest[i] != ';') ++i;
+                std::string v(rest.substr(vb, i - vb));
+                auto it = m.find(k);
+                if (!set.count(k) || it == m.end() || it->second.v.k == Val::nil || seenk.count(k)) continue;
+                Val cur = it->second.v;
+                Val hv;
+                if (cur.k == Val::s) hv = Val::S(v);
+                else if (!lua_tonumber(v, hv)) continue;
+                seenk.insert(k);
+                ++n;
+                auto oi = own.find(k);
+                if (ad.count(k) && oi != own.end() && hv == oi->second)
+                {
+                    it->second.v = hv;
+                    it->second.sync_atomics();
+                    ad.erase(k);
+                    own.erase(k);
+                    if (logs) logs->push_back("NOLA hostcfg: " + k + " = " + hv.str() + " (igual ao flags.txt daqui; antes " + cur.str() + ")");
+                    if (cur != hv) notes.push_back({k, cur, hv});
+                }
+                else if (cur != hv)
+                {
+                    if (!ad.count(k)) own[k] = cur;
+                    it->second.v = hv;
+                    it->second.sync_atomics();
+                    ad[k] = hv;
+                    if (logs) logs->push_back("NOLA hostcfg: " + k + " " + cur.str() + " -> " + hv.str() + " (valor do host; flags.txt daqui = " + own[k].str() + ")");
+                    notes.push_back({k, cur, hv});
+                }
             }
-            else if (cur != hv)
+            std::vector<std::string> gone;
+            for (auto& [k, v] : ad) if (!seenk.count(k)) gone.push_back(k);
+            for (auto& k : gone) hc_give_back_locked(*this, "o host nao manda mais " + k, k, logs, notes);
+            if (sum_key != peer_id)
             {
-                if (!ad.count(k)) own[k] = cur;
-                it->second.v = hv;
-                ad[k] = hv;
-                if (logs) logs->push_back("NOLA hostcfg: " + k + " " + cur.str() + " -> " + hv.str() + " (valor do host; flags.txt daqui = " + own[k].str() + ")");
-                if (g_notify) g_notify(k, cur, hv);
+                sum_key = peer_id;
+                if (logs)
+                {
+                    char b[256];
+                    std::snprintf(b, sizeof b, "NOLA hostcfg: %d flags compartilhadas recebidas do host (sessao %s); %d com o valor do host diferente de flags.txt daqui", n,
+                                  peer_id.empty() ? "nil" : peer_id.c_str(), (int)ad.size());
+                    logs->push_back(b);
+                }
             }
         }
-        std::vector<std::string> gone;
-        for (auto& [k, v] : ad) if (!seenk.count(k)) gone.push_back(k);
-        for (auto& k : gone) hc_give_back("o host nao manda mais " + k, k, logs);
-        if (sum_key != peer_id)
-        {
-            sum_key = peer_id;
-            if (logs)
-            {
-                char b[256];
-                std::snprintf(b, sizeof b, "NOLA hostcfg: %d flags compartilhadas recebidas do host (sessao %s); %d com o valor do host diferente de flags.txt daqui", n,
-                              peer_id.empty() ? "nil" : peer_id.c_str(), (int)ad.size());
-                logs->push_back(b);
-            }
-        }
+        fire_notes(notes);
         return n;
     }
 
@@ -484,51 +517,53 @@ namespace x0::in
 
     int flags_role_switch(Flags& f, const std::string& to, std::vector<std::string>* logs)
     {
-        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
-        RoleDefs& d = role_defs();
-        if (!d.ok) return 0;
-        const std::map<std::string, Val>* t = to == "host" ? &d.host : to == "client" ? &d.client : nullptr;
-        std::vector<std::pair<std::string, std::pair<Val, Val>>> moved;
-        std::vector<std::string> kept;
-        for (auto& [k, b] : d.base)
+        std::vector<FlagNote> notes;
         {
-            Val nd = b;
-            if (t)
+            std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            RoleDefs& d = role_defs();
+            if (!d.ok) return 0;
+            const std::map<std::string, Val>* t = to == "host" ? &d.host : to == "client" ? &d.client : nullptr;
+            std::vector<std::string> kept;
+            for (auto& [k, b] : d.base)
             {
-                auto it = t->find(k);
-                if (it != t->end()) nd = it->second;
+                Val nd = b;
+                if (t)
+                {
+                    auto it = t->find(k);
+                    if (it != t->end()) nd = it->second;
+                }
+                if (nd.k == Val::nil) continue;
+                FlagEnt& e = f.ent(k);
+                if (e.has_def && e.def == nd && e.def.k == nd.k) continue;
+                Val od = e.def;
+                bool adopted = f.ad.count(k) != 0;
+                bool follow = !adopted && (!e.has_def || e.v == od);
+                e.def = nd;
+                e.has_def = true;
+                if (adopted)
+                {
+                    auto oi = f.own.find(k);
+                    if (oi != f.own.end() && oi->second == od) oi->second = nd;
+                    kept.push_back(k + " (host value)");
+                    continue;
+                }
+                if (!follow) { kept.push_back(k + "=" + e.v.str()); continue; }
+                Val before = e.v;
+                e.v = nd;
+                e.sync_atomics();
+                notes.push_back({k, std::move(before), nd});
             }
-            if (nd.k == Val::nil) continue;
-            FlagEnt& e = f.ent(k);
-            if (e.has_def && e.def == nd && e.def.k == nd.k) continue;
-            Val od = e.def;
-            bool adopted = f.ad.count(k) != 0;
-            bool follow = !adopted && (!e.has_def || e.v == od);
-            e.def = nd;
-            e.has_def = true;
-            if (adopted)
+            if (logs)
             {
-                auto oi = f.own.find(k);
-                if (oi != f.own.end() && oi->second == od) oi->second = nd;
-                kept.push_back(k + " (host value)");
-                continue;
+                std::string a, b;
+                for (auto& n : notes) a += (a.empty() ? "" : ", ") + n.k + " " + n.before.str() + " -> " + n.after.str();
+                for (auto& k : kept) b += (b.empty() ? "" : ", ") + k;
+                logs->push_back("NOLA x0 flags: role " + to + " defaults: " + std::to_string(notes.size()) + " changed" + (a.empty() ? "" : " (" + a + ")") +
+                                (b.empty() ? "" : "; kept, set by flags.txt/cfg/host: " + b));
             }
-            if (!follow) { kept.push_back(k + "=" + e.v.str()); continue; }
-            Val before = e.v;
-            e.v = nd;
-            moved.push_back({k, {before, nd}});
         }
-        if (logs)
-        {
-            std::string a, b;
-            for (auto& [k, p] : moved) a += (a.empty() ? "" : ", ") + k + " " + p.first.str() + " -> " + p.second.str();
-            for (auto& k : kept) b += (b.empty() ? "" : ", ") + k;
-            logs->push_back("NOLA x0 flags: role " + to + " defaults: " + std::to_string(moved.size()) + " changed" + (a.empty() ? "" : " (" + a + ")") +
-                            (b.empty() ? "" : "; kept, set by flags.txt/cfg/host: " + b));
-        }
-        for (auto& [k, p] : moved)
-            if (g_notify) g_notify(k, p.first, p.second);
-        return (int)moved.size();
+        fire_notes(notes);
+        return (int)notes.size();
     }
 
     bool load_default_tables(Flags& f, std::vector<std::string>* logs)
@@ -572,8 +607,10 @@ namespace x0
             if (g_notify_init) return;
             g_notify_init = true;
             in::flags_set_notify([](const std::string& k, const Val& a, const Val& b) {
-                for (auto& c : flag_cbs())
+                auto& cbs = flag_cbs();
+                for (size_t i = 0; i < cbs.size(); ++i)
                 {
+                    const auto c = cbs[i];
                     if (!(c.key.empty() || c.key == k)) continue;
                     if (c.m != Mod::x0 && !port(c.m)) continue;
                     try { c.cb(k, a, b); }
@@ -646,14 +683,32 @@ namespace x0
         ensure_notify();
         flag_cbs().push_back({m, std::string(key), std::move(cb)});
     }
-    const Val* Flag::res() const
+    const void* Flag::res() const
     {
-        if (!p_) p_ = &in::flags().ent(key_).v;
-        return p_;
+        const void* p = p_.load(std::memory_order_acquire);
+        if (!p)
+        {
+            p = &in::flags().ent(key_);
+            p_.store(p, std::memory_order_release);
+        }
+        return p;
     }
-    int64_t Flag::i() const { const Val* v = res(); return v->k == Val::nil ? 0 : v->integer(); }
-    double Flag::d() const { const Val* v = res(); return v->k == Val::nil ? 0 : v->num(); }
-    std::string Flag::s() const { const Val* v = res(); return v->k == Val::nil ? std::string() : v->str(); }
+    int64_t Flag::i() const
+    {
+        const auto* e = static_cast<const in::FlagEnt*>(res());
+        return e->ak.load(std::memory_order_acquire) == Val::nil ? 0 : e->ai.load(std::memory_order_relaxed);
+    }
+    double Flag::d() const
+    {
+        const auto* e = static_cast<const in::FlagEnt*>(res());
+        return e->ak.load(std::memory_order_acquire) == Val::nil ? 0.0 : e->ad.load(std::memory_order_relaxed);
+    }
+    std::string Flag::s() const
+    {
+        const auto* e = static_cast<const in::FlagEnt*>(res());
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        return e->v.k == Val::nil ? std::string() : e->v.str();
+    }
 }
 
 namespace x0

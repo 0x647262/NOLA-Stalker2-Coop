@@ -2022,12 +2022,9 @@ namespace m01::lg
         }
         if (stall > 0 && q <= 5)
         {
-            if (q != h.last_q)
-            {
-                h.last_q = q;
-                h.same_at = now;
-            }
-            else if (h.same_at && now - *h.same_at >= stall)
+            h.last_q = q;
+            if (!h.same_at) h.same_at = now;
+            else if (now - *h.same_at >= stall)
             {
                 double st = now - *h.same_at;
                 h.held = false;

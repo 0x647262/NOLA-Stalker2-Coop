@@ -824,7 +824,7 @@ namespace
         bool stable = key.has_value() && now - G.since.value_or(now) >= FL("bodywait", 5);
         if (G.hold.held)
         {
-            std::string m = lg::hold_step(G.hold, FL("qhold", 1) == 1, stable, stable ? quests_pending() : 0, now, FL("qholdmax", 300), FL("qholdstall", 15));
+            std::string m = lg::hold_step(G.hold, FL("qhold", 1) == 1, stable, stable ? quests_pending() : 0, now, FL("qholdmax", 300), FL("qholdstall", 8));
             if (!m.empty()) LOG(m);
         }
         bool open = stable && !G.hold.held;
@@ -1142,16 +1142,15 @@ namespace
             P.path.reset();
             P.state.reset();
             P.pos = lg::PupPos{};
+            P.uid.reset();
             P.hidden = false;
-            if (!x0::is_host())
-            {
-                Body& T = s.tgt;
-                T.pawn.reset();
-                T.path.reset();
-                T.setup = false;
-            }
             LOG(x0::is_host() ? "NOLA farbody: referencia do boneco largada (alvo mantido ativo)"
-                              : "NOLA farbody: referencias do boneco e do alvo largadas (corpo escondido)");
+                              : "NOLA farbody: referencia do boneco largada (corpo escondido)");
+        }
+        if (!x0::is_host() && has(s.tgt.pawn))
+        {
+            body_remove(s.tgt, "alvo");
+            drop_body(s.tgt);
         }
         if (!g.hasFarLook)
         {

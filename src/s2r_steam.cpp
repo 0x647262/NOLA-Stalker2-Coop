@@ -463,8 +463,11 @@ namespace s2r::steam
         void set_peer(uint64_t id, const std::string& name)
         {
             peer_id.store(id);
-            std::lock_guard<std::mutex> g(pmu);
-            peer_name = name;
+            {
+                std::lock_guard<std::mutex> g(pmu);
+                peer_name = name;
+            }
+            if (wake) SetEvent(wake);
         }
         void publish_mem(const std::vector<uint64_t>& v)
         {
@@ -1255,6 +1258,15 @@ namespace s2r::steam
             uint64_t last_peer = 0;
             Identity pid{};
             Message* arr[32];
+            Stats last_pub{};
+            bool has_pub = false;
+            double last_pub_at = -1e9;
+            auto stats_same = [](const Stats& a, const Stats& b)
+            {
+                return a.sent == b.sent && a.sent_bytes == b.sent_bytes && a.recv == b.recv && a.recv_bytes == b.recv_bytes &&
+                       a.foreign == b.foreign && a.local_foreign == b.local_foreign && a.nopeer == b.nopeer && a.send_err == b.send_err &&
+                       a.sess_ok == b.sess_ok && a.sess_rej == b.sess_rej && a.last_err == b.last_err && a.socks == b.socks;
+            };
             auto close_sess = [&](void* ms, uint64_t id)
             {
                 if (!ms || !id) return;
@@ -1327,7 +1339,11 @@ namespace s2r::steam
                 bool mul = host_on.load() && multi_on.load();
                 if (pr != last_peer)
                 {
-                    if (last_peer && !(socks.count(last_peer) && socks[last_peer].close_at == 0)) close_sess(ms, last_peer);
+                    if (last_peer)
+                    {
+                        if (ms) pump_sock(s, ms, pid, true);
+                        if (!(socks.count(last_peer) && socks[last_peer].close_at == 0)) close_sess(ms, last_peer);
+                    }
                     last_peer = pr;
                     api.IdClear(&pid);
                     if (pr) api.IdSet(&pid, pr);
@@ -1425,6 +1441,7 @@ namespace s2r::steam
                     else if (t - it->second > 30) it = pending.erase(it);
                     else ++it;
                 }
+                if (ev != WSA_INVALID_EVENT) WSAResetEvent(ev);
                 pump_sock(s, ms, pid, pr != 0);
                 for (auto& [id, m] : socks) pump_sock(m.s, ms, m.id, true);
                 while (ms)
@@ -1452,19 +1469,32 @@ namespace s2r::steam
                     if (n < 32) break;
                 }
                 stt.socks = (int)socks.size();
-                publish(stt);
+                if (!has_pub || !stats_same(stt, last_pub) || t - last_pub_at >= 0.1)
+                {
+                    publish(stt);
+                    last_pub = stt;
+                    has_pub = true;
+                    last_pub_at = t;
+                }
+                const bool idle = ready.load() && pr == 0 && socks.empty() && pending.empty();
+                const int wait_ms = idle ? std::max(cfg.loop_ms, 20) : cfg.loop_ms;
                 LARGE_INTEGER due;
-                due.QuadPart = -(LONGLONG)cfg.loop_ms * 10000;
+                due.QuadPart = -(LONGLONG)wait_ms * 10000;
                 if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE))
                 {
                     HANDLE hs[3] = {wake, tmr, ev};
                     DWORD cnt = ev != WSA_INVALID_EVENT ? 3 : 2;
-                    WaitForMultipleObjects(cnt, hs, FALSE, (DWORD)cfg.loop_ms + 50);
+                    WaitForMultipleObjects(cnt, hs, FALSE, (DWORD)wait_ms + 50);
                 }
-                else WaitForSingleObject(wake, (DWORD)cfg.loop_ms);
-                if (ev != WSA_INVALID_EVENT) WSAResetEvent(ev);
+                else WaitForSingleObject(wake, (DWORD)wait_ms);
             }
             void* ms = msgs.load();
+            if (ms)
+            {
+                dst.sin_port = htons((u_short)relay_port.load());
+                if (last_peer) pump_sock(s, ms, pid, true);
+                for (auto& [id, m] : socks) pump_sock(m.s, ms, m.id, true);
+            }
             if (ms && last_peer) close_sess(ms, last_peer);
             for (auto& [id, m] : socks)
             {
@@ -1472,6 +1502,8 @@ namespace s2r::steam
                 closesocket(m.s);
             }
             socks.clear();
+            stt.socks = 0;
+            publish(stt);
             pub_ports();
             if (tmr) CloseHandle(tmr);
             if (ev != WSA_INVALID_EVENT) WSACloseEvent(ev);
@@ -1487,8 +1519,14 @@ namespace s2r::steam
 
     Link::~Link()
     {
-        stop();
-        if (p_ && p_->wake) CloseHandle(p_->wake);
+        if (halt(true))
+        {
+            if (p_ && p_->wake) CloseHandle(p_->wake);
+        }
+        else
+        {
+            p_.release();
+        }
     }
 
     bool Link::start(const Config& c, LogFn log, FailFn on_fail, EventFn on_event)
@@ -1670,12 +1708,15 @@ namespace s2r::steam
         if (I.alive.exchange(false)) I.say("stopped");
         I.st = State::off;
         I.ready = false;
-        I.msgs = nullptr;
-        I.peer_id = 0;
-        I.lobby_id = 0;
-        I.host_on = false;
-        I.multi_on = false;
-        I.want_host = false;
+        if (joined)
+        {
+            I.msgs = nullptr;
+            I.peer_id = 0;
+            I.lobby_id = 0;
+            I.host_on = false;
+            I.multi_on = false;
+            I.want_host = false;
+        }
         return joined;
     }
 

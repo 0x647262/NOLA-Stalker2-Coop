@@ -36,6 +36,7 @@ namespace s2nat
     void md_cfg(int on);
     std::vector<MdHit> md_take();
     uint64_t md_find(int32_t uid);
+    bool replicated_to(int view, int32_t uid);
     int md_apply(uint64_t actor, const MdHit& h, int64_t atk);
     std::string md_status(bool& any);
     void cfg_dmg(int on);

@@ -1,5 +1,6 @@
 #include "s2x_int.h"
 #include "s2n_nat_api.h"
+#include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
 #include "s2m_quest.h"
@@ -15,6 +16,8 @@ extern "C" bool s2n_nat_is_listed_addr(uint64_t a) { return s2nat::listed_addr(a
 extern "C" bool s2n_nat_is_listed_uid(int32_t uid) { return s2nat::listed(uid); }
 extern "C" bool s2n_nat_park_twin(uint64_t a, long long uid) { return s2nat::park_twin(a, (int32_t)uid); }
 extern "C" bool s2n_nat_inert(uint64_t a, long long uid, int on) { return s2nat::inert(a, (int32_t)uid, on); }
+extern "C" void s2n_nat_host_view_reset(int view);
+extern "C" bool s2n_hand_sid(char* out, int cap);
 
 namespace x0::in
 {
@@ -67,6 +70,8 @@ int g_props = -1;
 int g_dupfix = -1;
         int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_wd = -1, g_rh = -1, g_far = -1;
         double g_farDead = -1;
+        bool g_hostWasOn = false;
+        bool g_hostMcWasOn = false;
 
         uint64_t addr(const Ref& r) { return r.valid() ? r.address() : 0; }
         uint64_t local_pawn() { return addr(first_of(L"BP_Stalker2Character_C")); }
@@ -89,9 +94,19 @@ int g_dupfix = -1;
 
         std::string host_view_out(int v)
         {
-            if (!mc_mode() || fi("natnpc", 0) != 1 || !is_host()) return std::string();
+            if (!mc_mode() || fi("natnpc", 0) != 1 || !is_host())
+            {
+                if (v == 0 && g_hostMcWasOn)
+                {
+                    g_hostMcWasOn = false;
+                    try { s2nat::host_views(local_pawn(), {}); }
+                    catch (...) { err("host mc off"); }
+                }
+                return std::string();
+            }
             if (v == 0)
             {
+                g_hostMcWasOn = true;
                 std::vector<s2nat::Player> pl;
                 each_view([&](int w, const Snap& s, const Peer& p) {
                     if (!s.ok || !s.has_pos || p.state != Peer::up) return;
@@ -120,9 +135,29 @@ int g_dupfix = -1;
 
         std::string host_out()
         {
-            if (fi("natnpc", 0) != 1 || !is_host() || mc_mode()) return std::string();
+            if (fi("natnpc", 0) != 1 || !is_host() || mc_mode())
+            {
+                if (g_hostWasOn)
+                {
+                    g_hostWasOn = false;
+                    try { s2nat::host(0, 0, 0, 0, 0, 0, 0); }
+                    catch (...) { err("host off"); }
+                }
+                return std::string();
+            }
             const Snap& r = remote();
-            if (!r.ok || !r.has_pos) return std::string();
+            const Peer& p = peer();
+            if (!r.ok || !r.has_pos || p.state != Peer::up)
+            {
+                if (g_hostWasOn)
+                {
+                    g_hostWasOn = false;
+                    try { s2nat::host(0, 0, 0, 0, 0, 0, 0); }
+                    catch (...) { err("host disc"); }
+                }
+                return std::string();
+            }
+            g_hostWasOn = true;
             try { return s2nat::host(1, local_pawn(), r.x, r.y, r.z, addr(m01::puppet()), addr(m01::target())); }
             catch (...) { err("host"); return std::string(); }
         }
@@ -520,6 +555,11 @@ int g_dupfix = -1;
                 g_ci = ci; g_cs = cs;
                 logf("NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
             }
+            if ((!is_host() || fi("natnpc", 0) != 1) && (g_hostWasOn || g_hostMcWasOn))
+            {
+                if (g_hostWasOn) { g_hostWasOn = false; try { s2nat::host(0, 0, 0, 0, 0, 0, 0); } catch (...) { err("host off"); } }
+                if (g_hostMcWasOn) { g_hostMcWasOn = false; try { s2nat::host_views(local_pawn(), {}); } catch (...) { err("host mc off"); } }
+            }
             if (is_host()) return;
             if (!(br_on() && g_brAt >= 0 && now() - g_brAt < 0.35)) client(0);
         }
@@ -571,7 +611,8 @@ int g_dupfix = -1;
             load_classes();
             own_tag(Mod::x0, "NN", [] { return host_out(); });
             own_tag_view(Mod::x0, "NNV", [](int v) { return host_view_out(v); });
-            every(Mod::x0, "natCl", Rate::t100, [] { tick100(); }, ord::t100_natCl);
+            on_view_session(Mod::x0, [](int v, const Peer&) { if (is_host()) s2n_nat_host_view_reset(v); });
+            every(Mod::x0, "natCl", Rate::t50, [] { tick100(); }, ord::t100_natCl);
             every(Mod::x0, "natFeed", Rate::frame, [] { nat_feed_tick(); });
             auto& h = s2m_quest::hooks();
             h.qi_npcadd = [](std::string_view sid) { return s2nat::qi_npcadd(std::string(sid)); };
@@ -651,6 +692,10 @@ int g_dupfix = -1;
                 uint64_t a = s2nat::md_find((int32_t)uid);
                 return a ? Ref::addr(a) : Ref{};
             };
+            dl.md_replicated = [](int view, int64_t uid) {
+                if (uid <= 0 || uid > 0x7FFFFFFF) return false;
+                return s2nat::replicated_to(view, (int32_t)uid);
+            };
             dl.md_apply = [](const Ref& npc, const s2m::damage::MdHit& h, int64_t atk) {
                 if (!npc.valid()) return 0;
                 s2nat::MdHit x;
@@ -666,6 +711,51 @@ int g_dupfix = -1;
                 return s2nat::md_apply(npc.address(), x, atk);
             };
             dl.md_stat = [](bool& any) { return s2nat::md_status(any); };
+            dl.held_weapon = [](const Ref& pawn, s2m::damage::HeldWpn& out) {
+                out = {};
+                if (!pawn.valid()) return false;
+                static uint64_t cPawn = 0;
+                static double cAt = -1e9;
+                static bool cOk = false;
+                static s2m::damage::HeldWpn cVal{};
+                const uint64_t pa = pawn.address();
+                const double now = x0::now();
+                if (pa == cPawn && now - cAt < 0.20)
+                {
+                    if (!cOk) return false;
+                    out = cVal;
+                    return true;
+                }
+                cPawn = pa;
+                cAt = now;
+                char hb[128] = {};
+                if (!s2n_hand_sid(hb, (int)sizeof hb) || hb[0] == 0)
+                {
+                    cOk = false;
+                    return false;
+                }
+                std::string handSid(hb);
+                s2x_isn::HeldWpn hw;
+                if (s2x_isn::held_weapon(pa, handSid, hw))
+                {
+                    out.sid = std::move(hw.sid);
+                    out.ammoSid = std::move(hw.ammoSid);
+                    out.ammoType = hw.ammoType;
+                    out.cal = hw.cal;
+                    out.rounds = hw.rounds;
+                    out.mode = hw.mode;
+                    out.dur = hw.dur;
+                    out.hasAmmo = hw.hasAmmo;
+                    cVal = out;
+                    cOk = true;
+                    return true;
+                }
+                out.sid = std::move(handSid);
+                out.hasAmmo = false;
+                cVal = out;
+                cOk = true;
+                return true;
+            };
             on_flag(Mod::x0, "", [](const std::string&, const Val&, const Val&) { g_flagsDirty = true; });
             status(Mod::x0, [] { return s2nat::b164_status(); });
         }

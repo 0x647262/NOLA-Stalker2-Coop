@@ -608,7 +608,7 @@ snatgenmk	i	1
 snatmidsc	i	1
 snatlookre	i	0
 snatcopy	i	1
-snatlegs	i	1
+snatlegs	i	0
 snatmbh	i	1
 snatqgsafe	i	1
 snatlostfix	i	1

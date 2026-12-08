@@ -3207,7 +3207,7 @@ namespace s2m_quest
             qlogLoad();
             std::string old = campId();
             size_t n = Q.log.size();
-            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt"})
+            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt", "stash_ledger.txt", "ss_box.txt"})
             {
                 if (E->exists(p))
                 {
@@ -4598,6 +4598,20 @@ namespace s2m_quest
             return ok ? want : n;
         }
 
+        struct QiSnap
+        {
+            Id pw = 0;
+            std::map<std::string, int> nat;
+            bool has = false;
+            explicit QiSnap(Id p) : pw(p) { if (pw) has = E->inv_counts(pw, nat); }
+            int get(const std::string& sid) const
+            {
+                if (!has) return qiCount(pw, sid);
+                auto it = nat.find(sid);
+                return it != nat.end() ? it->second : 0;
+            }
+        };
+
         void qmTick(QiTab& T, Qi& Q, double t)
         {
             double set = fl("qmset", 3);
@@ -4638,6 +4652,7 @@ namespace s2m_quest
             if (qgDead(pw, true).skip) return;
             size_t nL = T.list.size();
             if (nL == 0) return;
+            QiSnap snap(pw);
             std::set<std::string> look;
             std::vector<std::string> order;
             auto add = [&](const std::string& sid) {
@@ -4650,8 +4665,12 @@ namespace s2m_quest
                 const std::string& sid = T.list[Q.i - 1];
                 if (!Q.based)
                 {
-                    int n = qiCount(pw, sid);
-                    if (Q.agr.count(sid)) n = qmTop(Q, sid, n, t);
+                    int n = snap.get(sid);
+                    if (Q.agr.count(sid))
+                    {
+                        n = qmTop(Q, sid, n, t);
+                        if (snap.has) snap.nat[sid] = n;
+                    }
                     if (n > 0) Q.sent[sid] = {t, n};
                     Q.bn += 1;
                     if (static_cast<size_t>(Q.bn) >= nL)
@@ -4668,7 +4687,7 @@ namespace s2m_quest
             for (auto& [sid, p] : Q.pend) add(sid);
             for (auto& sid : order)
             {
-                int n = qiCount(pw, sid);
+                int n = snap.get(sid);
                 auto si = Q.sent.find(sid);
                 int base = si != Q.sent.end() ? si->second.n : 0;
                 auto h = Q.hold.find(sid);
@@ -4729,12 +4748,13 @@ namespace s2m_quest
             if (qgDead(pw, true).skip) return;
             size_t nL = T.list.size();
             if (nL == 0) return;
+            QiSnap snap(pw);
             size_t lim = std::min(static_cast<size_t>(std::max(0.0, fl("qiper", 80))), nL);
             for (size_t k = 0; k < lim; ++k)
             {
                 Q.i = Q.i % nL + 1;
                 const std::string& sid = T.list[Q.i - 1];
-                int n = qiCount(pw, sid);
+                int n = snap.get(sid);
                 auto si = Q.sent.find(sid);
                 if (!Q.based)
                 {
@@ -4793,19 +4813,12 @@ namespace s2m_quest
             size_t nL = T->list.size();
             if (nL == 0) return;
             size_t lim = std::min(static_cast<size_t>(std::max(0.0, fl("qiper", 80))), nL);
-            std::map<std::string, int> natSnap;
-            bool hasNat = E->inv_counts(pw, natSnap);
+            QiSnap snap(pw);
             for (size_t k = 0; k < lim; ++k)
             {
                 Q.i = Q.i % nL + 1;
                 const std::string& sid = T->list[Q.i - 1];
-                int n = 0;
-                if (hasNat)
-                {
-                    auto ni = natSnap.find(sid);
-                    n = ni != natSnap.end() ? ni->second : 0;
-                }
-                else n = qiCount(pw, sid);
+                int n = snap.get(sid);
                 auto si = Q.sent.find(sid);
                 if (n > 0)
                 {
@@ -4961,9 +4974,10 @@ namespace s2m_quest
                 if (!hv) return;
                 std::map<std::string, int> held;
                 int nh = 0;
+                QiSnap snap(addr);
                 for (auto& sid : T->list)
                 {
-                    int n = qiCount(addr, sid);
+                    int n = snap.get(sid);
                     if (n > 0)
                     {
                         held[sid] = n;
@@ -5004,15 +5018,18 @@ namespace s2m_quest
                 log(F("NOLA qdrop: D segurado #%d: %d/%d itens de missao liberados (S2QD0)", Q.n, okN, n));
                 return;
             }
-            for (auto& [sid, n0] : Q.held)
             {
-                int n = qiCount(addr, sid);
-                if (n < n0)
+                QiSnap snap(addr);
+                for (auto& [sid, n0] : Q.held)
                 {
-                    Q.drops += 1;
-                    std::string why = F("%s largado segurando D (%d -> %d) #%d via %s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
-                    qdrEnd(Q, why);
-                    return;
+                    int n = snap.get(sid);
+                    if (n < n0)
+                    {
+                        Q.drops += 1;
+                        std::string why = F("%s largado segurando D (%d -> %d) #%d via %s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
+                        qdrEnd(Q, why);
+                        return;
+                    }
                 }
             }
             if (!w)
@@ -5563,11 +5580,13 @@ namespace s2m_quest
 #include "s2m_pop.h"
 #include "s2m_qbranch.h"
 #include "s2m_travel.h"
+#include "s2m_worn.h"
 
 extern "C" bool s2m_solo_quest_muted(const char* quest);
 extern "C" void s2m_lockbehind_tick();
 
 extern "C" bool s2m_ls_before_load();
+extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out);
 
 namespace s2m_quest
 {
@@ -5779,7 +5798,10 @@ namespace s2m_quest
                 if (!pw || pw != pawn()) return false;
                 s2m_items::Counts raw;
                 if (!s2m_items::natPawnCounts(raw)) return false;
-                for (auto& kv : raw)
+                std::string ws;
+                if (!s2n_join_api_worn_extra(pw, &ws)) return false;
+                for (const auto& kv : s2m_worn::parse(ws)) raw[kv.second] += 1;
+                for (const auto& kv : raw)
                     if (kv.second > 0) out[kv.first] = static_cast<int>(std::min<long long>(kv.second, INT_MAX));
                 return true;
             }

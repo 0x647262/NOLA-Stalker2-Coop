@@ -151,6 +151,7 @@ namespace s2m_save
         virtual bool lsholdBusy() { return false; }
         virtual bool wspStart(const std::string&, const std::string&, const std::string&, bool, bool, std::string& err) { err = "unsupported"; return false; }
         virtual std::string wspPoll(std::string& detail) { detail.clear(); return "none"; }
+        virtual void wspCancel() {}
 
         virtual Id localPawn() = 0;
         virtual bool hp(Id pawn, double& out) = 0;

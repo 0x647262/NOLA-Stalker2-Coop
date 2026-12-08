@@ -43,6 +43,7 @@ namespace s2x_isn
             uint8_t type;
             uint8_t cal;
             uint8_t mode;
+            int ammoSid;
             float dur;
             int rounds;
             int nA, nB, nAtt;
@@ -226,6 +227,7 @@ namespace s2x_isn
                         o.rounds = rd<int>(ws + 0x2dc);
                         o.cal = rd<uint8_t>(ws + 0x2a8);
                         o.mode = (uint8_t)fn<FnRec>(0x2ead6c6)(ws);
+                        o.ammoSid = rd<int>(ws + 0x144);
                     }
                     o.blk = rd<int>(data + 0x238);
                     for (int i = 0; i < 8; ++i) o.blk8[i] = rd<uint8_t>(data + 0x23c + i);
@@ -501,10 +503,55 @@ namespace s2x_isn
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
         }
 
+        int nameAnyRaw(int h, wchar_t* buf, int cap)
+        {
+            __try
+            {
+                if (h == 0) return 0;
+                uintptr_t tab = base() + kTab + (h < 0 ? 0x20090 : 0);
+                int u = (h >> 31) ^ h;
+                int cnt = rd<int>(tab + 0x20008);
+                if (u <= 0 || u >= cnt) return 0;
+                uintptr_t pg = rd<uintptr_t>(tab + static_cast<uintptr_t>(u >> 10) * 8);
+                if (!pg) return 0;
+                uintptr_t e = pg + static_cast<uintptr_t>(u & 0x3ff) * 0x20;
+                const wchar_t* s = rd<const wchar_t*>(e);
+                int len = rd<int>(e + 8);
+                if (!s || len < 2 || len - 1 > cap) return 0;
+                for (int k = 0; k < len - 1; ++k) buf[k] = s[k];
+                return len - 1;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        }
+
+        bool eqIdsRaw(uintptr_t pawn, uint32_t* ids)
+        {
+            __try
+            {
+                uintptr_t core = rd<uintptr_t>(pawn + 0x650);
+                if (core < 0x10000) return false;
+                uintptr_t obj = rd<uintptr_t>(core + 0x678);
+                if (obj < 0x10000) return false;
+                for (int s = 1; s <= 16; ++s)
+                    ids[s] = rd<uint32_t>(obj + 0x1d8 + static_cast<uintptr_t>(s) * 0x18);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        }
+
         std::string nm(int h)
         {
             wchar_t buf[128];
             int n = nameRaw(h, buf, 128);
+            std::string r;
+            for (int i = 0; i < n; ++i) r += (char)(buf[i] < 128 ? buf[i] : '?');
+            return r;
+        }
+
+        std::string nmAny(int h)
+        {
+            wchar_t buf[128];
+            int n = nameAnyRaw(h, buf, 128);
             std::string r;
             for (int i = 0; i < n; ++i) r += (char)(buf[i] < 128 ? buf[i] : '?');
             return r;
@@ -787,4 +834,83 @@ namespace s2x_isn
         if (!groundRaw(x, y, z, ctr)) return false;
         return create(ctr, st, 1, uid);
     }
+
+    auto held_weapon(uintptr_t pawn, const std::string& handSid, HeldWpn& out) -> bool
+    {
+        out = {};
+        if (!pawn || handSid.empty() || !ready()) return false;
+        uint32_t ids[17] = {};
+        if (!eqIdsRaw(pawn, ids)) return false;
+        auto r = std::make_unique<RS>();
+        for (int s = 1; s <= 16; ++s)
+        {
+            if (ids[s] == 0 || ids[s] >= 0xfffffff0u) continue;
+            if (!capRaw(ids[s], true, *r) || !r->weapon) continue;
+            std::string wsid = nmAny(r->sid);
+            if (wsid.empty() || wsid != handSid) continue;
+            out.sid = std::move(wsid);
+            out.dur = r->dur;
+            out.hasAmmo = r->hasAmmo != 0;
+            out.ammoType = r->type;
+            out.cal = r->cal;
+            out.rounds = r->rounds;
+            out.mode = r->mode;
+            if (r->ammoSid != 0) out.ammoSid = nmAny(r->ammoSid);
+            for (int i = 0; i < r->nAtt; ++i)
+            {
+                std::string as = nmAny(r->att[i]);
+                for (char& c : as) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+                if (as.find("silen") != std::string::npos || as.find("suppr") != std::string::npos)
+                {
+                    out.suppressed = true;
+                    break;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+}
+
+static uintptr_t pawnCtrSeh(uint64_t pawn)
+{
+    __try
+    {
+        uintptr_t core = *reinterpret_cast<const uintptr_t*>(pawn + 0x650);
+        if (core < 0x10000) return 0;
+        uintptr_t obj = *reinterpret_cast<const uintptr_t*>(core + 0x678);
+        if (obj < 0x10000) return 0;
+        uintptr_t ctr = *reinterpret_cast<const uintptr_t*>(obj + 0x1c0);
+        return ctr < 0x10000 ? 0 : ctr;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+extern "C" bool s2x_isn_create_in_pawn(uint64_t pawn, const std::string* sid, uint32_t* uid)
+{
+    if (!pawn || !sid || sid->empty() || !uid) return false;
+    *uid = 0;
+    try
+    {
+        if (!s2x_isn::ready()) return false;
+        uintptr_t ctr = pawnCtrSeh(pawn);
+        if (!ctr) return false;
+        s2x_is::IState st;
+        st.sid = *sid;
+        st.hasDur = true;
+        st.dur = s2x_is::durOf(1.0f);
+        return s2x_isn::create(ctr, st, 1, *uid) && *uid != 0;
+    }
+    catch (...) { return false; }
+}
+
+extern "C" bool s2x_isn_hand_suppressed(uint64_t pawn, const char* handSid)
+{
+    if (!pawn || !handSid || !handSid[0]) return false;
+    try
+    {
+        s2x_isn::HeldWpn hw;
+        return s2x_isn::held_weapon(static_cast<uintptr_t>(pawn), std::string(handSid), hw) && hw.suppressed;
+    }
+    catch (...) { return false; }
 }

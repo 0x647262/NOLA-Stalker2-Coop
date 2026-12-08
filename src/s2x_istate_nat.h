@@ -15,4 +15,17 @@ namespace s2x_isn
     auto remove(uintptr_t ctr, uint32_t uid, long long n, long long& done) -> bool;
     auto apply(uint32_t uid, const s2x_is::IState& st, std::string& how) -> bool;
     auto spawn(const s2x_is::IState& st, double x, double y, double z, uint32_t& uid) -> bool;
+    struct HeldWpn
+    {
+        std::string sid;
+        std::string ammoSid;
+        uint8_t ammoType = 0;
+        uint8_t cal = 0;
+        int rounds = 0;
+        uint8_t mode = 0;
+        float dur = 0.f;
+        bool hasAmmo = false;
+        bool suppressed = false;
+    };
+    auto held_weapon(uintptr_t pawn, const std::string& handSid, HeldWpn& out) -> bool;
 }

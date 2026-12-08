@@ -14,6 +14,10 @@
 #include "s2m_lshold_logic.h"
 #include "s2m_oodle.h"
 #include "s2m_strip.h"
+namespace s2m_strip
+{
+    auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int;
+}
 #include "s2m_wpkg.h"
 #include "s2m_wsplice.h"
 #include "s2r_net.h"
@@ -82,6 +86,7 @@ namespace
     struct Job
     {
         std::mutex m;
+        uint64_t gen = 0;
         int st = 0;
         std::string raw, detail;
     };
@@ -114,7 +119,7 @@ namespace
         std::string err;
         int rc = -1;
         auto t0 = GetTickCount64();
-        try { rc = s2m_strip::strip(in, rep, err); }
+        try { rc = s2m_strip::strip(in, rep, err, false); }
         catch (const std::exception& x) { err = std::string("exception: ") + x.what(); }
         catch (...) { err = "exception"; }
         unsigned long long ms = GetTickCount64() - t0;
@@ -196,6 +201,14 @@ namespace
         obj[0x18] = (uint8_t)(g_h.code & 0xff);
         Del* d = reinterpret_cast<Del*>(obj + 8);
         double held = x0::now() - g_h.t0;
+        {
+            std::lock_guard<std::mutex> l(g_job.m);
+            ++g_job.gen;
+            g_job.st = 0;
+            g_job.raw.clear();
+            g_job.detail.clear();
+        }
+        g_h.splicing = false;
         g_h.on = false;
         g_h.del = Del{};
         g_h.raw = Arr{};
@@ -238,7 +251,7 @@ namespace
         resume(a, g_h.fresh ? "host world" : "host world + own character");
     }
 
-    void work(std::string rc, std::string world, bool fresh, bool own, bool strip)
+    void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip)
     {
         std::string raw, err, d;
         s2m_savefile::Opt o;
@@ -263,6 +276,7 @@ namespace
         catch (const std::exception& x) { d = std::string("exception: ") + x.what(); }
         catch (...) { d = "exception"; }
         std::lock_guard<std::mutex> l(g_job.m);
+        if (myGen != g_job.gen) return;
         g_job.raw = std::move(raw);
         g_job.detail = d;
         g_job.st = st;
@@ -292,8 +306,10 @@ namespace
         g_h.hs = k.hs;
         if (!s2m_oodle::ready(e)) { release_stock("Oodle not ready: " + e); return; }
         std::string rc(reinterpret_cast<const char*>(g_h.raw.data), (size_t)g_h.raw.num);
+        uint64_t myGen = 0;
         {
             std::lock_guard<std::mutex> l(g_job.m);
+            myGen = ++g_job.gen;
             g_job.st = 0;
             g_job.raw.clear();
             g_job.detail.clear();
@@ -301,7 +317,7 @@ namespace
         g_h.splicing = true;
         x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s", k.id.c_str(), k.hs, k.kh,
                  g_h.cid.c_str(), k.data.size(), a.cid ? a.cid->c_str() : "-", a.n, g_h.fresh ? "other campaign, the host save's player is used" : "splice with this client's character");
-        std::thread(work, std::move(rc), std::move(k.data), g_h.fresh, x0::fi("wspos", 1) == 1, x0::fi("wstrip", 1) == 1).detach();
+        std::thread(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, x0::fi("wspos", 1) == 1, x0::fi("wstrip", 1) == 1).detach();
     }
 
     void tick()

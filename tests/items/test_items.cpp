@@ -1831,6 +1831,172 @@ static int a4Logic()
     return fails - before;
 }
 
+static int run4Fixes()
+{
+    int before = fails;
+    struct R4World : public GroundWorld
+    {
+        int spawnCalls = 0;
+        int stateTrueBp = 0;
+        int stateFalseBp = 0;
+        std::map<std::string, uint64_t> natBodies;
+        bool dataText(const std::string& n, std::string& out) override
+        {
+            if (n == "s2u_drop.tsv")
+            {
+                out = "sid\tmesh\nGun_Lynx_SR\tSM_svm\n";
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tGun_Lynx_SR\ni2\ts\tA919D\ni3\ts\tBread\n";
+                return true;
+            }
+            return false;
+        }
+        bool spawnItem(const std::string& sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        bool natSpawnI(const s2x_is::IState& s, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            return GroundWorld::natSpawnI(s, x, y, z);
+        }
+        bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst>& out) override
+        {
+            if (o == ME && where == 0)
+            {
+                if (state) ++stateTrueBp;
+                else ++stateFalseBp;
+            }
+            return GroundWorld::natInst(o, where, state, out);
+        }
+        bool worn(Obj o, std::string& out) override
+        {
+            if (useWornExtra)
+            {
+                out = wornVal;
+                return true;
+            }
+            return GroundWorld::worn(o, out);
+        }
+        bool wornExtra(Obj o, std::string& out) override
+        {
+            if (useWornExtra)
+            {
+                out = extraWornStr;
+                return true;
+            }
+            return GroundWorld::wornExtra(o, out);
+        }
+        bool useWornExtra = false;
+        std::string wornVal;
+        std::string extraWornStr;
+        bool natOn() override { return !natBodies.empty(); }
+        uint64_t natBody(const std::string& hid, int& st) override
+        {
+            auto it = natBodies.find(hid);
+            if (it == natBodies.end()) return 0;
+            st = 3;
+            return it->second;
+        }
+    };
+
+    // Fix 1 + Fix 3 + Fix 4: pre-join drop adoption, state=false D.tbi scan, and range-gated stream-out respawn.
+    {
+        R4World w;
+        w.isHost = false;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["istate"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.vis = false;
+        w.acts[0].inv["Gun_Lynx_SR"] = 1;
+        int existing = w.item(5020, "SM_svm", "BP_StaticItemContainer_C");
+        w.acts[existing].inv["Gun_Lynx_SR"] = 1;
+        w.parts["IDS"] = "V;ep1;1|E;0.0.1;0;1;Gun_Lynx_SR;1;5000;300;10;SM_svm";
+        w.step(1.0);
+        w.step(1.5);
+        check(w.spawnCalls == 0, "R4-1: pre-join drop adopts existing ground container without spawning duplicate");
+        check(w.stateTrueBp == 0 && w.stateFalseBp > 0, "R4-3: dropTick D.tbi reads backpack with state=false (zero state=true captures)");
+
+        w.acts[0].pos = {50000, 0, 0};
+        w.acts[existing].live = false;
+        w.step(2.0);
+        w.step(5.0);
+        w.step(10.0);
+        check(w.spawnCalls == 0, "R4-4a: streamed-out drop does not respawn while player is out of range");
+
+        w.acts[0].pos = {5000, 100, 0};
+        w.step(13.0);
+        check(w.spawnCalls == 1, "R4-4b: streamed-out drop respawns once player returns within idropspawn");
+    }
+
+    // Fix 2: client passive corpse recount emits #CLT when items are taken locally without InventoryNew visible.
+    {
+        R4World w;
+        w.isHost = false;
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clnat"] = FlagV{true, 1, ""};
+        w.fl["cllog"] = FlagV{true, 1, ""};
+        w.vis = false;
+        Act body;
+        body.name = "BP_AI_Human_C_local1";
+        body.cls = "BP_AI_Human_C";
+        body.pos = {5100, 100, 0};
+        body.alive = false;
+        body.lb = true;
+        body.uid = 2798;
+        body.inv["A919D"] = 5;
+        body.inv["Bread"] = 1;
+        w.acts.push_back(body);
+        int bi = (int)w.acts.size() - 1;
+        w.byName[body.name] = bi;
+        w.order.push_back(bi);
+        w.natBodies["BP_AI_Human_C_host1"] = w.addr(w.objOf(bi));
+        w.parts["CL"] = "BP_AI_Human_C_host1,5100,100,0,2798,1,0,A919D*5.Bread*1";
+        w.step(1.0);
+        w.step(2.0);
+        w.step(3.0);
+        w.acts[bi].inv.erase("Bread");
+        w.step(4.5);
+        std::string clOut = outCl();
+        check(clOut.find("#CLT:") != std::string::npos && clOut.find("BP_AI_Human_C_host1") != std::string::npos &&
+              clOut.find("A919D*5") != std::string::npos && clOut.find("Bread") == std::string::npos,
+              "R4-2: client passive corpse recount detects local take without InventoryNew and emits #CLT");
+    }
+
+    // Run5 Fix 1: wornExtra excludes equipped weapons already in backpack container so drop does not double-count x2.
+    {
+        R4World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.useWornExtra = true;
+        w.wornVal = "2=Gun_Lynx_SR";
+        w.extraWornStr = "";
+        w.acts[0].pos = {5000, 300, 10};
+        w.acts[0].inv["Gun_Lynx_SR"] = 1;
+        w.vis = false;
+        w.step(1.0);
+        w.vis = true;
+        w.step(2.0);
+        w.acts[0].inv.erase("Gun_Lynx_SR");
+        w.wornVal.clear();
+        int gi = w.item(5020, "SM_svm", "BP_StaticItemContainer_C");
+        w.acts[gi].inv["Gun_Lynx_SR"] = 1;
+        w.step(3.0);
+        w.step(4.0);
+        std::string ids = outIDS();
+        check(ids.find("Gun_Lynx_SR;1;") != std::string::npos && ids.find("Gun_Lynx_SR;2;") == std::string::npos,
+              "R5-1: equipped weapon present in backpack drops as x1 (no x2 double-count via wornExtra)");
+    }
+
+    std::printf("run4 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char** argv)
 {
     if (argc >= 5) return runScenario(argv[1], argv[2], argv[3], argv[4]);
@@ -1838,5 +2004,6 @@ int main(int argc, char** argv)
     int r = roleSwitch();
     int g = groundIdentity();
     int a = a4Logic();
-    return u || r || g || a ? 1 : 0;
+    int r4 = run4Fixes();
+    return u || r || g || a || r4 ? 1 : 0;
 }

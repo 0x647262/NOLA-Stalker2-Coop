@@ -44,7 +44,8 @@ namespace
     m01::Dmg DMGV[x0::kMaxClients];
     std::map<std::string, x0::ProducerV> TAGV;
     x0::Iface IF;
-    int MED = -1, PC = -1, ME = -1, TGT = -1, PUP = -1, BLD = -1, RK = -1, MH = -1;
+    int MED = -1, PC = -1, ME = -1, TGT = -1, PUP = -1, BLD = -1, RK = -1, MH = -1, CAM = -1, WPN = -1;
+    std::function<void(const x0::Ref&)> SHOT_HOOK;
     bool OTHERGOD = false;
     std::map<std::string, int> INV;
     std::function<void()> KEYF;
@@ -68,6 +69,8 @@ namespace
     bool FFHOOK = true;
     std::vector<s2m::damage::MdHit> MDQ;
     bool MDHOOK = true;
+    int RDS_CALLS = 0;
+    int64_t RDS_LAST_UID = -999;
 
     std::string ws2s(const wchar_t* w)
     {
@@ -152,6 +155,8 @@ namespace
         {
             double d = c.num["BriefDamageData.Damage"];
             auto u = c.num.find("BriefDamageData.AttackerUID.UID");
+            RDS_CALLS++;
+            RDS_LAST_UID = u == c.num.end() ? -1 : (int64_t)u->second;
             std::string us = u == c.num.end() ? "-" : std::to_string((long long)u->second);
             out("CALL " + o.id + " RDS dmg=" + f2("%.2f", d) + " ap=" + f2("%.2f", c.num["BriefDamageData.ArmorPiercing"]) + " uid=" + us + " bone=" +
                 c.nm["BriefDamageData.BoneHit"] + " type=" + std::to_string((int)c.num["BriefDamageData.DamageType"]) + " src=" +
@@ -195,7 +200,9 @@ namespace
             c.robj = a >= 0 ? W[a].focus : -1;
             return true;
         }
-        if (f == "GetOwner") { c.robj = -1; return true; }
+        if (f == "GetOwner") { c.robj = (i == WPN) ? ME : -1; return true; }
+        if (f == "GetCameraLocation" && i == CAM) { c.rvec = {o.x, o.y, o.z}; return true; }
+        if (f == "GetCameraRotation" && i == CAM) { c.rrot = {0, 0, 0}; return true; }
         if (f == "GetItemsCountInInventory" && i == MED)
         {
             std::string sid = c.nm["ItemName"];
@@ -328,7 +335,7 @@ namespace x0
         auto it = FL.find(std::string(key));
         return it == FL.end() ? def : it->second.integer();
     }
-    const Val* Flag::res() const
+    const void* Flag::res() const
     {
         static Val nil;
         auto it = FL.find(key_);
@@ -336,10 +343,10 @@ namespace x0
     }
     int64_t Flag::i() const
     {
-        return res()->integer();
+        return static_cast<const Val*>(res())->integer();
     }
-    double Flag::d() const { return res()->num(); }
-    std::string Flag::s() const { return res()->str(); }
+    double Flag::d() const { return static_cast<const Val*>(res())->num(); }
+    std::string Flag::s() const { return static_cast<const Val*>(res())->str(); }
 
     UObject* Ref::get() const
     {
@@ -431,6 +438,7 @@ namespace x0
         if (i < 0) return false;
         std::string p = path;
         if (p == "Pawn" && i == PC) { out = ref_of(ME); return true; }
+        if (p == "PlayerCameraManager" && i == PC && CAM >= 0) { out = ref_of(CAM); return true; }
         if (p == "CharacterMovement" && W[i].cm >= 0) { out = ref_of(W[i].cm); return true; }
         if (p == "CapsuleComponent" && W[i].cap >= 0) { out = ref_of(W[i].cap); return true; }
         return false;
@@ -491,7 +499,8 @@ namespace x0
     void on_tag_view(Mod, std::string_view tag, std::function<void(std::string_view, const Snap&, int)> cb) { ONTAGV[std::string(tag)] = std::move(cb); }
     bool own_tag(Mod, std::string_view tag, Producer p) { TAGS[std::string(tag)] = std::move(p); return true; }
     int every(Mod, const char* name, Rate, std::function<void()> fn) { ROWS[name] = std::move(fn); return 1; }
-    int hook(Mod, const wchar_t*, bool, std::function<void(const Ref&)>) { return 1; }
+    void io_urgent(const char*) {}
+    int hook(Mod, const wchar_t*, bool, std::function<void(const Ref&)> fn) { if (!SHOT_HOOK) SHOT_HOOK = std::move(fn); return 1; }
     int key(Mod, int vk, std::function<void()> on_press, std::initializer_list<int>, bool)
     {
         if (vk == 'F') KEYF = std::move(on_press);
@@ -692,6 +701,258 @@ int main(int argc, char** argv)
         ROWS["md"]();
         std::string mdOut = TAGS["MD"]();
         ck(mdOut.find(",424242,") != std::string::npos, "HIGH-3: client melee MD emits without stealing shotCtx");
+        // W2.1 (a): rapid-fire 2-shot burst (dt=80ms, distinct shotSeq) -> both match, zero fallback double damage.
+        ROLE = "host";
+        NVIEWS = 1;
+        MAXC = 1;
+        HUB = false;
+        PEER.state = x0::Peer::up;
+        PEER.sessions = 1;
+        SNAP.ok = true;
+        W[npc].hp = 100; W[npc].mx = 100; W[npc].alive = true; W[npc].x = 1000; W[npc].y = 0; W[npc].z = 0;
+        FL["meleesync"] = x0::Val::I(1);
+        FL["repsync"] = x0::Val::I(0);
+        FL["shotlag"] = x0::Val::I(0);
+        mdCalls = 0;
+        RDS_CALLS = 0;
+        NOW = 30.00; SNAP.recv = 30.00;
+        SNAP.shots = "101;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "101,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,101";
+        ROWS["md"]();
+        NOW = 30.08; SNAP.recv = 30.08;
+        SNAP.shots = "102;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "102,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,102";
+        ROWS["md"]();
+        X1.erase("MD");
+        NOW = 32.00; SNAP.recv = 32.00;
+        ROWS["md"]();
+        ck(mdCalls == 2 && RDS_CALLS == 0, "W2.1a: rapid-fire 2-shot burst (dt=80ms, distinct shotSeq) matches both with zero fallback double damage");
+        // W2.1 (b): legacy shotSeq=-1 rapid-fire burst (hits==0 preference) -> zero double damage.
+        mdCalls = 0;
+        RDS_CALLS = 0;
+        NOW = 40.00; SNAP.recv = 40.00;
+        SNAP.shots = "201;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "201,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso";
+        ROWS["md"]();
+        NOW = 40.08; SNAP.recv = 40.08;
+        SNAP.shots = "202;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "202,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso";
+        ROWS["md"]();
+        X1.erase("MD");
+        NOW = 42.00; SNAP.recv = 42.00;
+        ROWS["md"]();
+        ck(mdCalls == 2 && RDS_CALLS == 0, "W2.1b: legacy shotSeq=-1 rapid-fire burst prefers hits==0 with zero fallback double damage");
+        // W2.1 (c): 2-view #MD aggro echo attributes to view 1 (not view 0) and tracks per-view cooldowns independently.
+        NVIEWS = 2;
+        MAXC = 2;
+        HUB = true;
+        MYPID = 0;
+        PEERV[0].state = x0::Peer::up; PEERV[0].sessions = 1; PEERV[0].id = "c0";
+        PEERV[1].state = x0::Peer::up; PEERV[1].sessions = 1; PEERV[1].id = "c1";
+        SNAPV[0].ok = true; SNAPV[0].recv = 50.0;
+        SNAPV[1].ok = true; SNAPV[1].recv = 50.0;
+        NOW = 50.0;
+        W[ME].uid = 1001;
+        int tgt0 = add("tgt0", "BP_AI_Human_C /Game:PersistentLevel.tgt0", true);
+        W[tgt0].uid = 2001;
+        int tgt1 = add("tgt1", "BP_AI_Human_C /Game:PersistentLevel.tgt1", true);
+        W[tgt1].uid = 2002;
+        TGT = tgt0; PARKED = false;
+        TGTV[1] = tgt1; PARKV[1] = false;
+        W[npc].hp = 100; W[npc].mx = 100; W[npc].alive = true; W[npc].focus = -1;
+        FL["repsync"] = x0::Val::I(1);
+        FL["shotattr"] = x0::Val::I(1);
+        FL["repfoe"] = x0::Val::I(1);
+        FL["repecho"] = x0::Val::F(1.0);
+        FL["repechocd"] = x0::Val::F(5.0);
+        mdCalls = 0;
+        RDS_CALLS = 0;
+        RDS_LAST_UID = -999;
+        X1V[0].erase("MD");
+        X1V[1]["MD"] = "301,424242,10,1,0.5,0,0,6,11,1,0,0,0,0,0,0,0,0,Torso";
+        ROWS["md"]();
+        bool echoV1Ok = (mdCalls == 1 && RDS_CALLS == 1 && RDS_LAST_UID == 2002);
+        X1V[1].erase("MD");
+        X1V[0]["MD"] = "302,424242,10,1,0.5,0,0,6,11,1,0,0,0,0,0,0,0,0,Torso";
+        ROWS["md"]();
+        bool echoV0Ok = (mdCalls == 2 && RDS_CALLS == 2 && RDS_LAST_UID == 2001);
+        ck(echoV1Ok && echoV0Ok, "W2.1c: 2-view #MD aggro echo attributes to view 1 (uid 2002) and keeps view 0 cooldown independent (uid 2001)");
+
+        // M1e: flags_x0.tsv defaults.
+        load_flags(data_dir + "\\flags_x0.tsv");
+        ck(FL["mdprimary"].integer() == 1 && FL["mdwin"].num() == 2.5 && FL["mdmaxr"].num() == 60000.0 &&
+           FL["natdmax"].num() == 500.0 && FL["natdcap"].num() == 1000.0 && FL["qholdstall"].num() == 8.0,
+           "M1e: flags_x0.tsv sets mdprimary=1, mdwin=2.5, mdmaxr=60000, natdmax=500, natdcap=1000, qholdstall=8");
+
+        // M1a: client pellet coalescer merges 8 shotgun pellets on same (uid, shotSeq, bone, ty, src).
+        ROLE = "client";
+        NVIEWS = 1; MAXC = 1; HUB = false;
+        PEER.state = x0::Peer::up; PEER.sessions = 5; PEER.id = "m1";
+        SNAP.ok = true; SNAP.recv = 100.0; NOW = 100.0;
+        FL["meleesync"] = x0::Val::I(1);
+        FL["shotdetect"] = x0::Val::I(1);
+        CAM = add("cam", "PlayerCameraManager /Game:PersistentLevel.cam", false);
+        WPN = add("wpn", "Weapon /Game:PersistentLevel.wpn", false);
+        W[CAM].x = 0; W[CAM].y = 0; W[CAM].z = 0;
+        s2m::damage::HeldWpn mockHw{};
+        mockHw.sid = "GunM860_ST"; mockHw.ammoSid = "A12D"; mockHw.ammoType = 1; mockHw.cal = 4; mockHw.rounds = 6; mockHw.hasAmmo = true;
+        s2m::damage::links().held_weapon = [&](const x0::Ref&, s2m::damage::HeldWpn& out) { out = mockHw; return true; };
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        MDQ.clear();
+        for (int k = 0; k < 8; ++k)
+        {
+            s2m::damage::MdHit p{};
+            p.uid = 424242; p.f[0] = 15.0; p.f[1] = 2.0; p.f[2] = 1.2; p.f[3] = 5.0; p.f[4] = 0.2;
+            p.ty = 6; p.src = 2; p.b7a = 1; p.bone = "jnt_spine_02";
+            MDQ.push_back(p);
+        }
+        ROWS["md"]();
+        std::string coalOut = TAGS["MD"]();
+        // Expect exactly 1 entry (no ';' separator) after "#MD:" with dmg=120, arm=16, ap=1.2, bleed=40, chance=1-0.8^8
+        bool coalSingle = coalOut.rfind("#MD:", 0) == 0 && coalOut.find(';') == std::string::npos;
+        std::vector<std::string> cp;
+        if (coalSingle)
+        {
+            std::stringstream css(coalOut.substr(4));
+            std::string tok;
+            while (std::getline(css, tok, ',')) cp.push_back(tok);
+        }
+        double cDmg = cp.size() >= 7 ? std::strtod(cp[2].c_str(), nullptr) : -1;
+        double cArm = cp.size() >= 7 ? std::strtod(cp[3].c_str(), nullptr) : -1;
+        double cAp = cp.size() >= 7 ? std::strtod(cp[4].c_str(), nullptr) : -1;
+        double cBld = cp.size() >= 7 ? std::strtod(cp[5].c_str(), nullptr) : -1;
+        double cCh = cp.size() >= 7 ? std::strtod(cp[6].c_str(), nullptr) : -1;
+        double expectCh = 1.0 - std::pow(0.8, 8);
+        ck(coalSingle && std::fabs(cDmg - 120.0) < 0.01 && std::fabs(cArm - 16.0) < 0.01 &&
+           std::fabs(cAp - 1.2) < 0.01 && std::fabs(cBld - 40.0) < 0.01 && std::fabs(cCh - expectCh) < 1e-4,
+           "M1a: 8 shotgun pellets coalesce into 1 #MD hit (dmg=120, arm=16, ap=1.2, bleed=40, chance=1-0.8^8)");
+
+        // M1d: held_weapon + exact ammoSid + g_mdLearn self-calibration (FMJ vs AP isolation, jnt_head ignored).
+        NOW = 102.0; SNAP.recv = 102.0;
+        mockHw.sid = "GunAK74_ST"; mockHw.ammoSid = "A545D"; mockHw.ammoType = 1; mockHw.cal = 2; mockHw.rounds = 30;
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        MDQ.clear();
+        {
+            s2m::damage::MdHit b{};
+            b.uid = 424242; b.f[0] = 44.5; b.f[1] = 1.0; b.f[2] = 1.5; b.f[3] = 12.0; b.f[4] = 0.35;
+            b.ty = 6; b.src = 2; b.bone = "jnt_spine_02";
+            MDQ.push_back(b);
+        }
+        ROWS["md"]();
+        // Headshot must NOT overwrite GunAK74_ST:A545D
+        NOW = 103.0; SNAP.recv = 103.0;
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        MDQ.clear();
+        {
+            s2m::damage::MdHit hs{};
+            hs.uid = 424242; hs.f[0] = 999.0; hs.f[2] = 9.9; hs.ty = 6; hs.src = 2; hs.bone = "jnt_head";
+            MDQ.push_back(hs);
+        }
+        ROWS["md"]();
+        // Advance > 1.5s so prior SO.q entries expire, then fire again with A545D -> should emit calibrated 44.50;1.50
+        NOW = 105.0; SNAP.recv = 105.0;
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        std::string fmjShot = TAGS["@shots"] ? TAGS["@shots"]() : std::string();
+        bool fmjCalOk = fmjShot.find(";44.50;1.50;") != std::string::npos;
+        // Switch to AP ammo (A545A) -> must NOT inherit FMJ's 44.50, then learns its own 58.00;3.20
+        NOW = 107.0; SNAP.recv = 107.0;
+        mockHw.ammoSid = "A545A"; mockHw.ammoType = 2;
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        std::string apPreShot = TAGS["@shots"] ? TAGS["@shots"]() : std::string();
+        bool apIsolated = apPreShot.find(";44.50;1.50;") == std::string::npos;
+        MDQ.clear();
+        {
+            s2m::damage::MdHit ap{};
+            ap.uid = 424242; ap.f[0] = 58.0; ap.f[2] = 3.2; ap.f[3] = 18.0; ap.f[4] = 0.5;
+            ap.ty = 6; ap.src = 2; ap.bone = "jnt_spine_02";
+            MDQ.push_back(ap);
+        }
+        ROWS["md"]();
+        NOW = 109.0; SNAP.recv = 109.0;
+        if (SHOT_HOOK) SHOT_HOOK(ref_of(WPN));
+        std::string apCalShot = TAGS["@shots"] ? TAGS["@shots"]() : std::string();
+        bool apCalOk = apCalShot.find(";58.00;3.20;") != std::string::npos;
+        ck(fmjCalOk && apIsolated && apCalOk, "M1d: g_mdLearn keys by weaponSid:ammoSid, ignores jnt_head, isolates FMJ vs AP");
+
+        // M1b: host ballistics-tolerant envelope validator (250m drop accept; behind/up/stale/budget reject).
+        ROLE = "host";
+        NVIEWS = 1; MAXC = 1; HUB = false;
+        PEER.state = x0::Peer::up; PEER.sessions = 6; PEER.id = "m1h";
+        SNAP.ok = true; SNAP.recv = 200.0; NOW = 200.0;
+        FL["meleesync"] = x0::Val::I(1);
+        FL["mdprimary"] = x0::Val::I(1);
+        FL["mdwin"] = x0::Val::F(2.5);
+        FL["mdmaxr"] = x0::Val::F(60000.0);
+        FL["repsync"] = x0::Val::I(0);
+        FL["shotlag"] = x0::Val::I(0);
+        // Place NPC at 250m forward, 15m lateral lead, 3m below aim line (straight ray misses completely!)
+        W[npc].hp = 1000; W[npc].mx = 1000; W[npc].alive = true;
+        W[npc].x = 25000.0; W[npc].y = 1500.0; W[npc].z = -300.0;
+        mdCalls = 0;
+        SNAP.shots = "501;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "501,424242,35,1,1.5,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_head,501";
+        ROWS["md"]();
+        bool env250Ok = (mdCalls == 1);
+        // Behind shooter (-200cm) -> rejected
+        W[npc].x = -200.0; W[npc].y = 0.0; W[npc].z = 0.0;
+        X1["MD"] = "502,424242,35,1,1.5,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
+        ROWS["md"]();
+        bool envBehindRej = (mdCalls == 1);
+        // Upward +400cm at 10m -> rejected (asymmetric Z)
+        W[npc].x = 1000.0; W[npc].y = 0.0; W[npc].z = 400.0;
+        X1["MD"] = "503,424242,35,1,1.5,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
+        ROWS["md"]();
+        bool envUpRej = (mdCalls == 1);
+        // 16-hit budget cap on same shot 501 (1 already used -> 15 more accepted, 17th rejected)
+        W[npc].x = 1000.0; W[npc].y = 0.0; W[npc].z = 0.0;
+        for (int k = 0; k < 16; ++k)
+        {
+            X1["MD"] = std::to_string(510 + k) + ",424242,10,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
+            ROWS["md"]();
+        }
+        bool envBudgetOk = (mdCalls == 16);
+        // Stale shot (> 2.5s) -> rejected after 0.25s defer
+        NOW = 203.0; SNAP.recv = 203.0;
+        X1["MD"] = "530,424242,10,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
+        ROWS["md"]();
+        NOW = 203.3; SNAP.recv = 203.3;
+        ROWS["md"]();
+        bool envStaleRej = (mdCalls == 16);
+        ck(env250Ok && envBehindRej && envUpRej && envBudgetOk && envStaleRej,
+           "M1b: ballistic envelope accepts 250m drop+lead, rejects behind/up/budget>16/stale");
+
+        // M1c: TSV fallback suppressed when target is replicated, active when not replicated.
+        NOW = 210.0; SNAP.recv = 210.0;
+        W[npc].x = 1000.0; W[npc].y = 0.0; W[npc].z = 0.0; W[npc].hp = 100; W[npc].alive = true;
+        X1.erase("MD");
+        RDS_CALLS = 0;
+        bool mockRep = true;
+        s2m::damage::links().md_replicated = [&](int, int64_t) { return mockRep; };
+        SNAP.shots = "601;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        NOW = 212.0; SNAP.recv = 212.0;
+        ROWS["md"]();
+        bool supWhenRep = (RDS_CALLS == 0);
+        mockRep = false;
+        SNAP.shots = "602;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        NOW = 214.0; SNAP.recv = 214.0;
+        ROWS["md"]();
+        bool fbWhenUnrep = (RDS_CALLS == 1);
+        ck(supWhenRep && fbWhenUnrep, "M1c: 1.2s TSV fallback suppressed when replicated, active when un-replicated");
+
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
         return sf ? 1 : 0;
     }

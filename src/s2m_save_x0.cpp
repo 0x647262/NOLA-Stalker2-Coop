@@ -40,6 +40,7 @@ bool s2m_save_no_wptake(const std::wstring*, const std::string*, int* kh, int* h
 bool s2m_save_no_wplast(const std::wstring*, std::string*, std::string*, int* kh, int* hs) { *kh = -1; *hs = -1; return false; }
 bool s2m_save_no_wspstart(const std::wstring*, const std::string*, const std::string*, const std::string*, bool, bool, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wsppoll(std::string* state, std::string* detail) { *state = "none"; detail->clear(); return false; }
+void s2m_save_no_wspcancel() {}
 bool s2m_save_no_folder(std::wstring*) { return false; }
 bool s2m_save_no_snapworn(const std::wstring*, std::string* out) { out->clear(); return false; }
 bool s2m_save_no_worn(uint64_t, std::string* out) { out->clear(); return false; }
@@ -66,6 +67,7 @@ bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh,
 bool s2n_join_api_wplast(const std::wstring* br, std::string* file, std::string* cid, int* kh, int* hs);
 bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err);
 bool s2n_join_api_wsppoll(std::string* state, std::string* detail);
+void s2n_join_api_wspcancel();
 bool s2m_session_em_nosave();
 bool s2m_lshold_busy();
 }
@@ -87,6 +89,7 @@ bool s2m_lshold_busy();
 #pragma comment(linker, "/alternatename:s2n_join_api_wplast=s2m_save_no_wplast")
 #pragma comment(linker, "/alternatename:s2n_join_api_wspstart=s2m_save_no_wspstart")
 #pragma comment(linker, "/alternatename:s2n_join_api_wsppoll=s2m_save_no_wsppoll")
+#pragma comment(linker, "/alternatename:s2n_join_api_wspcancel=s2m_save_no_wspcancel")
 #pragma comment(linker, "/alternatename:s2n_join_api_snapworn=s2m_save_no_snapworn")
 #pragma comment(linker, "/alternatename:s2n_join_api_worn=s2m_save_no_worn")
 #pragma comment(linker, "/alternatename:s2n_join_api_unequip=s2m_save_no_unequip")
@@ -272,7 +275,8 @@ public:
     }
     bool saveInfo(std::string& dir, std::string& stamp, std::string& plat, std::string& newest) override
     {
-        return s2n_save_api_info(&dir, &stamp, &plat, &newest);
+        newest.clear();
+        return s2n_save_api_info(&dir, &stamp, &plat, nullptr);
     }
     std::string saveList() override
     {
@@ -394,6 +398,7 @@ public:
         if (!s2n_join_api_wsppoll(&st, &detail) && st.empty()) st = "none";
         return st;
     }
+    void wspCancel() override { s2n_join_api_wspcancel(); }
 
     Id localPawn() override
     {

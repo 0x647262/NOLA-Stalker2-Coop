@@ -1215,10 +1215,22 @@ namespace s2m_lock
                 Vec3 q;
                 bool got = W.interacted_actor(&q);
                 s2m_pop::VendHit vh;
-                const s2m_pop::VendHit* row = got && s2m_pop::vendorNear(q.x, q.y, q.z, fnum("vendtr", 1500), vh) ? &vh : nullptr;
+                const double vr = fnum("vendtr", 1500);
+                const s2m_pop::VendHit* row = got && s2m_pop::vendorNear(q.x, q.y, q.z, vr, vh) ? &vh : nullptr;
                 if (!got && now - vt.t0 < 2) return;
                 vt.seen = true;
                 vt.has_t0 = false;
+                if (nola::diag::enabled() && got)
+                {
+                    s2m_pop::VendHit vh15;
+                    const bool near15 = s2m_pop::vendorNear(q.x, q.y, q.z, 1500.0, vh15);
+                    if (row || near15)
+                        nola::diag::note("SYNC|vend|near", row ? "match" : "outside-vendtr", now, [&] {
+                            const s2m_pop::VendHit& h = row ? *row : vh15;
+                            return sf("NOLA SYNC vendtrade: %s kind=%s obj=%s dist=%.0fcm vendtr=%.0fcm",
+                                      row ? "matched" : "OUTSIDE_VENDTR", h.kind.c_str(), h.obj.c_str(), h.dist, vr);
+                        });
+                }
                 if (!row) return;
                 int hint = W.trade_hint_vis(vw);
                 bool tech = row->kind == "technician";
@@ -1726,8 +1738,13 @@ namespace s2m_lock
                        g_vtd.vend15.c_str(), g_vtd.vendTr, g_vtd.vendIn,
                        g_vtd.dlgOpen, g_vtd.dlgAtMs, endOpen ? 1 : 0, g_vtd.hint, g_vtd.ans, g_vtd.peerLead,
                        g_vtd.fQmute, g_vtd.fVtrade, g_vtd.fLdblk, st.c_str()));
+            if (nola::diag::enabled())
+                nola::diag::note("SYNC|vend|tap|" + g_vtd.vend15, g_vtd.dlgOpen ? "open" : "no_dlg", now, [&] {
+                    return sf("NOLA SYNC vendtap: vend=%s uid=%s dlg=%d at=%dms hint=%d ans=%d%s",
+                              g_vtd.vend15.c_str(), g_vtd.uid.empty() ? "-" : g_vtd.uid.c_str(),
+                              g_vtd.dlgOpen, g_vtd.dlgAtMs, g_vtd.hint, g_vtd.ans, st.c_str());
+                });
             g_vtd.active = false;
-            (void)now;
         }
 
         void vend_tap_diag_tick()

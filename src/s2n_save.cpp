@@ -47,15 +47,18 @@ namespace s2n_save
         return cl.substr(p, e - p);
     }
 
-    static auto saved_dir() -> std::wstring
+    static auto saved_dir() -> const std::wstring&
     {
-        wchar_t buf[MAX_PATH * 2] = {};
-        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
-        if (n == 0 || n >= sizeof(buf) / sizeof(buf[0])) return {};
-        std::wstring d = std::wstring(buf, n) + L"\\Stalker2\\Saved";
-        std::wstring s = suffix();
-        if (!s.empty()) d += L"_" + s;
-        return d + L"\\";
+        static const std::wstring cached = []() -> std::wstring {
+            wchar_t buf[MAX_PATH * 2] = {};
+            DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+            if (n == 0 || n >= sizeof(buf) / sizeof(buf[0])) return {};
+            std::wstring d = std::wstring(buf, n) + L"\\Stalker2\\Saved";
+            std::wstring s = suffix();
+            if (!s.empty()) d += L"_" + s;
+            return d + L"\\";
+        }();
+        return cached;
     }
 
     static auto stat(const std::wstring& p, ULONGLONG& mt, ULONGLONG& sz) -> bool
@@ -132,14 +135,14 @@ namespace s2n_save
 
 extern "C" bool s2n_save_api_info(std::string* dir, std::string* stamp, std::string* plat, std::string* newest)
 {
-    std::wstring d = s2n_save::saved_dir();
+    const std::wstring& d = s2n_save::saved_dir();
     if (d.empty()) return false;
     std::string st;
     std::wstring pl = s2n_save::scan(d, st);
-    *dir = s2n_save::narrow(d);
-    *stamp = st;
-    *plat = s2n_save::narrow(pl);
-    *newest = s2n_save::data(d, pl, false);
+    if (dir) *dir = s2n_save::narrow(d);
+    if (stamp) *stamp = st;
+    if (plat) *plat = s2n_save::narrow(pl);
+    if (newest) *newest = s2n_save::data(d, pl, false);
     return true;
 }
 

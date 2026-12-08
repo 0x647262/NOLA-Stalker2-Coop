@@ -21,6 +21,7 @@
 #include "nola_diag.h"
 #include "nola_time.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -180,7 +181,7 @@ namespace
         int natfind = 1;
         int natpoll = 1;
         int natkin = 1;
-        double natkind = 100;
+        double natkind = 60;
         double natkinext = 250;
         double natking = 10;
         double natkinsnap = 300;
@@ -240,8 +241,8 @@ namespace
         double natbdel = 0.15;
         int natdmg = 0;
         double natdwin = 1.0;
-        double natdmax = 200;
-        double natdcap = 300;
+        double natdmax = 500;
+        double natdcap = 1000;
         double natdspawn = 3;
         int aggrop = 1;
         int natmc = 1;
@@ -434,6 +435,13 @@ namespace
             std::memcpy(b + p->GetOffset_Internal(), &f, std::min<size_t>(sizeof f, (size_t)p->GetSize()));
             return *this;
         }
+        auto nm(const wchar_t* n, FName f) -> Call&
+        {
+            FProperty* p = P(n);
+            if (!p || p->GetSize() < 8) { bad = true; return *this; }
+            std::memcpy(b + p->GetOffset_Internal(), &f, std::min<size_t>(sizeof f, (size_t)p->GetSize()));
+            return *this;
+        }
         auto vec(const wchar_t* n, double x, double y, double z) -> Call&
         {
             if (auto* d = at(n, 24)) { auto* q = reinterpret_cast<double*>(d); q[0] = x; q[1] = y; q[2] = z; }
@@ -548,9 +556,11 @@ namespace
     }
     auto cls_cut(int i) -> double { return std::max(4000.0, (i >= 0 && i < (int)g_cls.size()) ? g_cls[i].hpmax + 1 : 0.0); }
     auto local_garbage(UObject* r) -> bool;
-    auto cls_all(std::vector<UObject*>& out) -> void
+    auto cls_all(std::vector<UObject*>& out, std::vector<UObject*>* rawPawns = nullptr) -> void
     {
-        std::vector<UObject*> all;
+        std::vector<UObject*> localAll;
+        std::vector<UObject*>& all = rawPawns ? *rawPawns : localAll;
+        all.clear();
         UObjectGlobals::FindAllOf(STR("Pawn"), all);
         for (UObject* o : all)
         {
@@ -572,7 +582,7 @@ namespace
     const VRow kVend[] = {
 #include "s2n_vend.inc"
     };
-    struct VPos { UObject* o; double x, y; };
+    struct VPos { UObject* o; double x, y, z; };
     auto vend_pick(const std::vector<VPos>& live, const std::vector<s2nmc::Pt>& cs, double R, std::unordered_set<UObject*>& out) -> int
     {
         return s2nmc::vend_rows(kVend, sizeof kVend / sizeof kVend[0], live, cs, R, C.natvendr, out);
@@ -1051,10 +1061,24 @@ namespace
     auto rd_d_seh(const uint8_t* p) -> double { __try { return *reinterpret_cast<const double*>(p); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0.0; } }
     auto wr_f_seh(uint8_t* p, float v) -> bool { __try { *reinterpret_cast<float*>(p) = v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
     auto wr_u8_seh(uint8_t* p, int v) -> bool { __try { *p = (uint8_t)v; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+    auto rd_p_seh(const uint8_t* p) -> UObject* { __try { return *reinterpret_cast<UObject* const*>(p); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; } }
+    auto obj_at(UObject* o, const wchar_t* n) -> UObject*
+    {
+        if (!o) return nullptr;
+        int off = off_of(o, n);
+        return off >= 0 ? rd_p_seh(reinterpret_cast<const uint8_t*>(o) + off) : nullptr;
+    }
+    auto anim_fast(UObject* comp) -> UObject*
+    {
+        if (!comp) return nullptr;
+        if (UObject* ai = obj_at(comp, STR("AnimScriptInstance"))) return ai;
+        return anim_of(comp);
+    }
     constexpr uintptr_t kCoverVtRva = 0x8e76b60;
     int g_covSent = 0, g_covW = 0, g_covClr = 0, g_covBad = 0;
     auto cov_hex(uint8_t* S, int uid, char* vb, size_t n) -> int
     {
+        static constexpr char kHex[17] = "0123456789abcdef";
         int vn = 0;
         __try
         {
@@ -1062,8 +1086,20 @@ namespace
             if (reinterpret_cast<uintptr_t>(cbp) >= 0x10000 && *reinterpret_cast<uintptr_t*>(cbp) - reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) == kCoverVtRva && cbp[0x910] == 1)
             {
                 vn = snprintf(vb, n, "v%d,", uid);
-                for (int q = 0; q < 0xa0; ++q) vn += snprintf(vb + vn, n - vn, "%02x", cbp[0x870 + q]);
-                vn += snprintf(vb + vn, n - vn, ",%d,%d", cbp[0x930], cbp[0x931]);
+                if (vn > 0 && (size_t)vn + 0x140 + 16 <= n)
+                {
+                    const uint8_t* src = cbp + 0x870;
+                    char* dst = vb + vn;
+                    for (int q = 0; q < 0xa0; ++q)
+                    {
+                        uint8_t b = src[q];
+                        dst[q * 2] = kHex[b >> 4];
+                        dst[q * 2 + 1] = kHex[b & 0xf];
+                    }
+                    vn += 0x140;
+                    vn += snprintf(vb + vn, n - (size_t)vn, ",%d,%d", cbp[0x930], cbp[0x931]);
+                }
+                else vn = 0;
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { vn = 0; }
@@ -1558,21 +1594,35 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     }
+    UClass* g_midCls = nullptr;
     auto is_mid(UObject* m) -> bool
     {
         UClass* k = m ? m->GetClassPrivate() : nullptr;
-        return k && k->GetName() == STR("MaterialInstanceDynamic");
+        if (!k) return false;
+        if (!g_midCls) g_midCls = UObjectGlobals::StaticFindObject<UClass*>(nullptr, nullptr, STR("/Script/Engine.MaterialInstanceDynamic"));
+        if (g_midCls) return k == g_midCls;
+        if (k->GetName() == STR("MaterialInstanceDynamic")) { g_midCls = k; return true; }
+        return false;
     }
-    auto mid_read(UObject* comp, std::vector<s2nlook::Sc>& out) -> void
+    auto mid_read(UObject* comp, std::vector<s2nlook::Sc>& out, UObject* const* mats = nullptr, int nMats = -1) -> void
     {
         static std::unordered_map<uint64_t, std::string> names;
-        Call nmats(comp, STR("GetNumMaterials"));
-        int n = nmats.run() ? nmats.ri() : 0;
+        int n = nMats;
+        if (!mats || n < 0)
+        {
+            Call nmats(comp, STR("GetNumMaterials"));
+            n = nmats.run() ? nmats.ri() : 0;
+        }
         for (int i = 0; i < n && i < 8; ++i)
         {
-            Call gm(comp, STR("GetMaterial"));
-            gm.i(STR("ElementIndex"), i);
-            UObject* m = gm.run() ? gm.ro() : nullptr;
+            UObject* m = nullptr;
+            if (mats && nMats >= 0) m = mats[i];
+            else
+            {
+                Call gm(comp, STR("GetMaterial"));
+                gm.i(STR("ElementIndex"), i);
+                m = gm.run() ? gm.ro() : nullptr;
+            }
             if (!is_mid(m) || !sc_layout(m)) continue;
             ScRaw raw[96];
             int nr = sc_read_seh(m, raw, 96);
@@ -1623,7 +1673,7 @@ namespace
         }
         return set;
     }
-    auto ext_read(UObject* c, Part& p) -> void
+    auto ext_read(UObject* c, Part& p, UObject* const* mats = nullptr, int nMats = -1) -> void
     {
         p.ext = true;
         uint32_t hm[8] = {};
@@ -1634,7 +1684,7 @@ namespace
         float cv[16] = {};
         int nc = cpd_read_seh(c, cv, 16);
         for (int i = 0; i < nc; ++i) p.cpd.push_back(cv[i]);
-        if (C.natmidsc) mid_read(c, p.sc);
+        if (C.natmidsc) mid_read(c, p.sc, mats, nMats);
     }
     auto sec_apply(UObject* comp, const std::vector<uint32_t>& want) -> int
     {
@@ -1689,8 +1739,7 @@ namespace
     auto mat_path(UObject* m) -> std::string
     {
         if (!m) return "";
-        std::wstring cn = m->GetClassPrivate() ? m->GetClassPrivate()->GetName() : L"";
-        if (cn == STR("MaterialInstanceDynamic")) { m = prop_obj(m, STR("Parent")); if (!m) return ""; }
+        if (is_mid(m)) { m = prop_obj(m, STR("Parent")); if (!m) return ""; }
         return pack_path(w2u(m->GetPathName()));
     }
     int g_wpSet = 0, g_wpFail = 0, g_wpNoCls = 0, g_wpReread = 0;
@@ -1742,15 +1791,18 @@ namespace
             }
             Call nmats(c, STR("GetNumMaterials"));
             int n = nmats.run() ? nmats.ri() : 0;
-            for (int i = 0; i < n && i < 8; ++i)
+            UObject* mats[8] = {};
+            int nmMats = std::min(n, 8);
+            for (int i = 0; i < nmMats; ++i)
             {
                 Call gm(c, STR("GetMaterial"));
                 gm.i(STR("ElementIndex"), i);
-                p.mats.push_back(gm.run() ? mat_path(gm.ro()) : "");
+                mats[i] = gm.run() ? gm.ro() : nullptr;
+                p.mats.push_back(mats[i] ? mat_path(mats[i]) : "");
             }
             p.vis = c_bool(c, STR("IsVisible"), true);
             p.comp = c;
-            if (C.natlooksec) ext_read(c, p);
+            if (C.natlooksec) ext_read(c, p, mats, nmMats);
             out.push_back(std::move(p));
         }
     }
@@ -1911,6 +1963,7 @@ namespace
         g_stockOwnedCache.clear();
         g_faceLastCls = nullptr;
         g_faceFm = g_faceCm = -1;
+        g_midCls = nullptr;
     }
     auto face_offs(UObject* ai, int& fm, int& cm) -> bool
     {
@@ -2370,17 +2423,28 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
     }
-    auto pelvis_of(UObject* a, double& x, double& y, double& z) -> bool
+    auto pelvis_name() -> FName
     {
-        UObject* m = a ? prop_obj(a, STR("Mesh")) : nullptr;
+        static FName s_hips(STR("jnt_hips"), FNAME_Add);
+        return s_hips;
+    }
+    auto pelvis_of(UObject* a, double& x, double& y, double& z, int8_t* hasCache = nullptr) -> bool
+    {
+        if (hasCache && *hasCache == 0) return false;
+        UObject* m = a ? obj_at(a, STR("Mesh")) : nullptr;
+        if (!m && a) m = prop_obj(a, STR("Mesh"));
         if (!m) return false;
+        FName hips = pelvis_name();
+        if (!hasCache || *hasCache < 0)
         {
             Call d(m, STR("DoesSocketExist"));
-            d.nm(STR("InSocketName"), STR("jnt_hips"));
-            if (!d.run() || !d.rb()) return false;
+            d.nm(STR("InSocketName"), hips);
+            bool ex = d.run() && d.rb();
+            if (hasCache) *hasCache = ex ? 1 : 0;
+            if (!ex) return false;
         }
         Call c(m, STR("GetSocketLocation"));
-        c.nm(STR("InSocketName"), STR("jnt_hips"));
+        c.nm(STR("InSocketName"), hips);
         return c.run() && c.rv(x, y, z) && !(x == 0 && y == 0);
     }
     auto legs_seen(UObject* a) -> bool
@@ -2482,11 +2546,16 @@ namespace
         float og0 = -1; int ov0 = -1; WRef ovMesh;
         LegSt lg;
         double prAt = -100; int prN = 0;
+        float maxHp = 0.f; double maxHpAt = -100;
+        int8_t hasPelvis = -1;
     };
     struct HostSt
     {
         std::unordered_map<UObject*, HSel> sel;
+        std::unordered_map<int32_t, UObject*> byUid;
         std::vector<UObject*> order;
+        int viewPid[s2nmc::kViews] = {-1, -1, -1, -1};
+        int lookRereadLeft = 0;
         double listAt = -100, lookRR = 0;
         size_t rr = 0, mrr = 0;
         AddrRef me, pup, tgt;
@@ -2614,6 +2683,7 @@ namespace
         {
             s.r.set(o); s.uid = guid_of(o); s.pid = pid_of(o); s.nm = host_name_no(o); s.hh = half_height(o);
             s.ci = ci; s.mut = cls_mut(ci); s.sid = w2u(cls_sid(ci));
+            ws_host_reenter(s.uid);
         }
         if (!alive && !s.dead)
         {
@@ -2755,7 +2825,7 @@ namespace
                 }
             }
             if (!inV) continue;
-            if (C.natvend && alN) liveNear.push_back({o, x, y});
+            if (C.natvend && alN) liveNear.push_back({o, x, y, z});
             if (d2 <= (H.sel.count(o) ? Rh2 : R2)) nearL.push_back({o, d2, alN});
         }
         H.vendRows = C.natvend ? vend_pick(liveNear, vc, NR, H.vend) : 0;
@@ -2791,8 +2861,14 @@ namespace
         dedupe_host_uid(next, ord);
         H.sel = std::move(next);
         H.order = std::move(ord);
+        H.byUid.clear();
+        H.byUid.reserve(H.sel.size());
         H.nMut = 0;
-        for (auto& [o, s] : H.sel) H.nMut += s.mut;
+        for (auto& [o, s] : H.sel)
+        {
+            if (s.uid) H.byUid[s.uid] = o;
+            H.nMut += s.mut;
+        }
     }
 
     auto host_rebuild_mc(const std::vector<HPl>& pl, double now, UObject* me) -> void
@@ -2847,7 +2923,7 @@ namespace
                 if (any && u > 0) { ++H.nNu; if (!g.empty()) ++H.nQgNu; }
             }
             if (d2 > VR2) continue;
-            if (C.natvend && al) liveNear.push_back({o, x, y});
+            if (C.natvend && al) liveNear.push_back({o, x, y, z});
             if (d2 <= Rh2) nearL.push_back({o, x, y, al});
         }
         H.vendRows = C.natvend ? vend_pick(liveNear, csA, NR, H.vend) : 0;
@@ -2895,17 +2971,33 @@ namespace
         dedupe_host_uid(next, ord);
         H.sel = std::move(next);
         H.order = std::move(ord);
+        H.byUid.clear();
+        H.byUid.reserve(H.sel.size());
         for (int v = 0; v < s2nmc::kViews; ++v) { H.ordV[v].clear(); H.perPrev[v].clear(); }
         for (size_t c = 0; c < pl.size(); ++c)
         {
             int v = pl[c].view;
             for (uintptr_t k : pk.per[c])
-                if (H.sel.count(reinterpret_cast<UObject*>(k))) { H.ordV[v].push_back(reinterpret_cast<UObject*>(k)); H.perPrev[v].insert(k); }
+            {
+                auto it = H.sel.find(reinterpret_cast<UObject*>(k));
+                if (it == H.sel.end()) continue;
+                H.ordV[v].push_back(reinterpret_cast<UObject*>(k));
+                H.perPrev[v].insert(k);
+                if (!prev[c].count(k))
+                {
+                    it->second.lookSentV[v] = 0;
+                    ws_host_reenter(it->second.uid);
+                }
+            }
             H.nuDueV[v] = C.natpark != 0;
         }
         H.nUnion = (int)H.order.size();
         H.nMut = 0;
-        for (auto& [o, s] : H.sel) H.nMut += s.mut;
+        for (auto& [o, s] : H.sel)
+        {
+            if (s.uid) H.byUid[s.uid] = o;
+            H.nMut += s.mut;
+        }
     }
 
     int g_moHost = 0, g_moPlay = 0, g_moSync = 0, g_moStop = 0, g_moAll = 0, g_mSync = 0;
@@ -2996,7 +3088,9 @@ namespace
         if (!(C.natmab & 1)) return;
         HSel::HMon& hm = s.mon[0];
         int sq0 = hm.seq;
-        bs = host_mon(hm, anim_of(prop_obj(o, STR("Mesh"))), now);
+        UObject* mMesh = obj_at(o, STR("Mesh"));
+        if (!mMesh) mMesh = prop_obj(o, STR("Mesh"));
+        bs = host_mon(hm, anim_fast(mMesh), now);
         if (bs != 0 && bs != sq0)
         {
             ++g_hmMon; if (hm.path.empty()) ++g_hmDyn;
@@ -3144,21 +3238,26 @@ namespace
             else { vx = vy = 0; }
             if (C.natlegs && al && vx * vx + vy * vy > 2500) { double lr = 0; if (legs_step(s.lg, o, now, lr, g_lgOffH)) { g_lgHost.add(lr); if (s.lg.sk == 1) g_lgHostM.add(lr); } }
             else s.lg.t = -1;
-            float hp = c_float(o, STR("GetHP"), 0.f), mh = c_float(o, STR("GetMaxHP"), 1.f);
+            float hp = c_float(o, STR("GetHP"), 0.f);
+            if (s.maxHp <= 0.f || now - s.maxHpAt >= 3.0) { s.maxHp = c_float(o, STR("GetMaxHP"), 1.f); s.maxHpAt = now; }
+            float mh = s.maxHp > 0.f ? s.maxHp : 1.f;
             int hpp = s2nmc::hp_wire(hp, mh, g_cpHp == 1);
             if (s.mut) { fl |= 1024; ++H.nMutSent; }
             bool wchg = false;
+            UObject* wpnComp = nullptr;
             if (!s.mut)
             {
-                UObject* w = c_obj(o, STR("GetWeaponInHandsMeshComponent"));
-                UObject* wm = w ? c_obj(w, STR("GetSkeletalMeshAsset")) : nullptr;
-                UObject* wc = w ? prop_obj(w, STR("AnimClass")) : nullptr;
+                wpnComp = c_obj(o, STR("GetWeaponInHandsMeshComponent"));
+                UObject* wm = wpnComp ? c_obj(wpnComp, STR("GetSkeletalMeshAsset")) : nullptr;
+                UObject* wc = wpnComp ? prop_obj(wpnComp, STR("AnimClass")) : nullptr;
                 if (wm != s.wMesh || wc != s.wCls) { if (!s.look.empty()) { wchg = true; ++g_wpReread; } s.wMesh = wm; s.wCls = wc; }
             }
             bool mutLook = s.mut && C.natmutlook && C.natlook && !(s.ci >= 0 && s.ci < (int)g_cls.size() ? g_cls[s.ci].invis : off_of(o, STR("InvisibilityComponent")) >= 0);
             if (s.mut && !mutLook && !s.look.empty()) { s.look.clear(); s.lk = 0; }
-            if ((!s.mut || mutLook) && (wchg || now - s.lookAt >= 10 || s.look.empty()))
+            if ((!s.mut || mutLook) && (wchg || now - s.lookAt >= 10 || s.look.empty()) && (s.look.empty() || wchg || H.lookRereadLeft > 0))
             {
+                bool firstLook = s.look.empty();
+                if (!firstLook && !wchg) --H.lookRereadLeft;
                 std::vector<Part> ps;
                 parts_of(o, ps);
                 std::string l = look_str(ps);
@@ -3167,7 +3266,7 @@ namespace
                 if (!g.empty()) { l += (l.empty() ? "" : "|") + std::string("MeshGen:0@") + g + "@@1"; ++g_genSent; }
                 uint32_t h = fnv(l);
                 if (h != s.lk) { s.look = l; s.lk = h; s.lookSent = 0; std::fill(std::begin(s.lookSentV), std::end(s.lookSentV), 0); }
-                s.lookAt = now;
+                s.lookAt = firstLook ? (now - (double)((uint32_t)s.uid % 10u)) : now;
             }
             s.fixed = C.natfixed && (s.vend || s.look.find("^_uni/") != std::string::npos);
             if (s.vend) { fl |= 512; ++H.nVend; }
@@ -3177,7 +3276,9 @@ namespace
             if (C.natcb && al && !s.mut)
             {
                 eq = c_u8(o, STR("GetMainHandEquipType"), -1);
-                UObject* ai = anim_of(prop_obj(o, STR("Mesh")));
+                UObject* mesh = obj_at(o, STR("Mesh"));
+                if (!mesh) mesh = prop_obj(o, STR("Mesh"));
+                UObject* ai = anim_fast(mesh);
                 AnimSt as;
                 anim_state(ai, as);
                 ls = as.ls < 0 ? 0 : as.ls;
@@ -3208,7 +3309,7 @@ namespace
                 cb |= (s.hitN & 255) << 8;
                 if (cb & 1) ++H.combat;
                 bs = host_mon(s.mon[0], ai, now, true);
-                ws = host_mon(s.mon[1], anim_of(c_obj(o, STR("GetWeaponInHandsMeshComponent"))), now);
+                ws = host_mon(s.mon[1], anim_fast(wpnComp), now);
                 if (foc && foc != me && (pl || (foc != pup && foc != tgt)))
                 {
                     double qx, qy, qz;
@@ -3273,7 +3374,7 @@ namespace
             if (C.natdeadpos && !al)
             {
                 double qx = 0, qy = 0, qz = 0;
-                bool pk = pelvis_of(o, qx, qy, qz);
+                bool pk = pelvis_of(o, qx, qy, qz, &s.hasPelvis);
                 s2nmc::Pt rp = s2nmc::dead_row_pos(true, s2nmc::Pt{x, y}, s2nmc::Pt{qx, qy}, pk);
                 if (pk) { x = rp.x; y = rp.y; z = qz; }
             }
@@ -3299,6 +3400,7 @@ namespace
     auto host_snapshot(double now, UObject* me, UObject* pup, UObject* tgt) -> std::string
     {
         H.nFixed = H.nRand = H.nVend = 0;
+        H.lookRereadLeft = 6;
         std::vector<s2nmc::Chunk> ch(H.order.size());
         std::vector<const s2nmc::Chunk*> ord;
         std::vector<int*> ls;
@@ -3323,6 +3425,7 @@ namespace
     auto host_snapshot_mc(double now, UObject* me, const std::vector<HPl>& pl) -> void
     {
         H.nFixed = H.nRand = H.nVend = 0;
+        H.lookRereadLeft = 6;
         std::unordered_map<UObject*, size_t> at;
         std::vector<s2nmc::Chunk> ch(H.order.size());
         for (size_t i = 0; i < H.order.size(); ++i)
@@ -3510,15 +3613,66 @@ namespace
         H.listAt = -100;
         for (int v = 0; v < s2nmc::kViews; ++v) { H.ordV[v].clear(); H.perPrev[v].clear(); H.outV[v].clear(); H.vs[v] = s2nmc::ViewSt{}; }
     }
+    auto host_clear_sel() -> void
+    {
+        ag_update(nullptr);
+        dmg_update(nullptr, nullptr);
+        if (!H.sel.empty())
+        {
+            for (auto& [o, s] : H.sel) host_offa(s, s.r.get(), false);
+            H.sel.clear();
+        }
+        H.order.clear();
+        H.byUid.clear();
+        for (int v = 0; v < s2nmc::kViews; ++v)
+        {
+            H.ordV[v].clear();
+            H.perPrev[v].clear();
+            H.outV[v].clear();
+            H.nuV[v].clear();
+            H.nuDueV[v] = false;
+            H.vs[v] = s2nmc::ViewSt{};
+            H.viewPid[v] = -1;
+        }
+        H.nu.clear();
+        H.nuDue = false;
+        H.fd.reset();
+        H.fdHas = false;
+        H.listAt = -100;
+    }
+    auto host_view_reset(int v) -> void
+    {
+        if (v < 0 || v >= s2nmc::kViews) return;
+        H.perPrev[v].clear();
+        H.vs[v] = s2nmc::ViewSt{};
+        for (auto& [o, s] : H.sel)
+        {
+            s.lookSentV[v] = 0;
+            if (v == 0) s.lookSent = 0;
+            ws_host_reenter(s.uid);
+        }
+        H.listAt = -100;
+    }
+    auto host_world_reset(UObject* me, uintptr_t meU) -> void
+    {
+        if (meU == H.meAddr && (!me || (H.me.r.idx == H.meIdx && H.me.r.nm == H.meNm))) return;
+        if (H.meAddr) host_clear_sel();
+        H.meAddr = meU;
+        if (me) { H.meIdx = H.me.r.idx; H.meNm = H.me.r.nm; }
+        else { H.meIdx = -1; H.meNm = FName(); }
+        H.qgc.clear();
+        H.vend.clear();
+        g_wsHost.clear();
+        H.listAt = -100;
+        clear_refl_caches();
+    }
     auto host_stats(double now, double t0, size_t bytes) -> void;
     auto host_api(int mode, double meA, double rx, double ry, double rz, double pupA, double tgtA) -> std::string
     {
         (void)rz;
         if (mode != 1)
         {
-            ag_update(nullptr); dmg_update(nullptr, nullptr);
-            if (!H.sel.empty()) { for (auto& [o, s] : H.sel) host_offa(s, s.r.get(), false); H.sel.clear(); H.order.clear(); }
-            for (int v = 0; v < s2nmc::kViews; ++v) { H.ordV[v].clear(); H.outV[v].clear(); }
+            host_clear_sel();
             return std::string();
         }
         host_mode(false);
@@ -3526,15 +3680,7 @@ namespace
         double t0 = now_s(), now = t0;
         UObject* me = H.me.get(meA);
         auto meU = static_cast<uintptr_t>(meA);
-        if (meU != H.meAddr || (me && (H.me.r.idx != H.meIdx || !(H.me.r.nm == H.meNm))))
-        {
-            H.meAddr = meU;
-            if (me) { H.meIdx = H.me.r.idx; H.meNm = H.me.r.nm; }
-            else { H.meIdx = -1; H.meNm = FName(); }
-            H.qgc.clear();
-            H.vend.clear();
-            clear_refl_caches();
-        }
+        host_world_reset(me, meU);
         UObject* pup = H.pup.get(pupA);
         UObject* tgt = H.tgt.get(tgtA);
         ag_update(tgt);
@@ -3556,15 +3702,7 @@ namespace
         double t0 = now_s(), now = t0;
         UObject* me = H.me.get(meA);
         auto meU = static_cast<uintptr_t>(meA);
-        if (meU != H.meAddr || (me && (H.me.r.idx != H.meIdx || !(H.me.r.nm == H.meNm))))
-        {
-            H.meAddr = meU;
-            if (me) { H.meIdx = H.me.r.idx; H.meNm = H.me.r.nm; }
-            else { H.meIdx = -1; H.meNm = FName(); }
-            H.qgc.clear();
-            H.vend.clear();
-            clear_refl_caches();
-        }
+        host_world_reset(me, meU);
         std::vector<HPl> pl;
         std::vector<UObject*> tg;
         UObject* pup0 = nullptr;
@@ -3574,6 +3712,11 @@ namespace
         {
             if (p.view < 0 || p.view >= s2nmc::kViews || seen[p.view]) continue;
             seen[p.view] = true;
+            if (H.viewPid[p.view] != p.pid)
+            {
+                if (H.viewPid[p.view] >= 0) host_view_reset(p.view);
+                H.viewPid[p.view] = p.pid;
+            }
             HPl h;
             h.view = p.view; h.pid = p.pid; h.x = p.x; h.y = p.y;
             h.pup = H.plPup[p.view].get((double)p.pup);
@@ -3582,16 +3725,22 @@ namespace
             if (p.view == 0) { pup0 = h.pup; tgt0 = h.tgt; }
             if (p.x != 0 || p.y != 0) pl.push_back(h);
         }
-        ag_update(tg.data(), (int)tg.size());
-        dmg_update(tgt0, pup0);
+        for (int v = 0; v < s2nmc::kViews; ++v)
+            if (!seen[v] && H.viewPid[v] >= 0) { H.viewPid[v] = -1; host_view_reset(v); }
         size_t bytes = 0;
         H.nPl = (int)pl.size(); H.nPlMax = std::max(H.nPlMax, H.nPl);
         if (!pl.empty())
         {
+            ag_update(tg.data(), (int)tg.size());
+            dmg_update(tgt0, pup0);
             if (now - H.listAt >= 1.0) { H.listAt = now; host_rebuild_mc(pl, now, me); anim_watch(pup0, "boneco"); }
             host_snapshot_mc(now, me, pl);
             for (int v = 0; v < s2nmc::kViews; ++v) bytes += H.outV[v].size();
             ++H.mcSnaps;
+        }
+        else
+        {
+            host_clear_sel();
         }
         host_stats(now, t0, bytes);
     }
@@ -3817,6 +3966,7 @@ namespace
         double idxAt = -100;
         std::unordered_map<UObject*, IdxE> idx;
         std::unordered_map<int32_t, UObject*> byUid;
+        std::unordered_map<int32_t, std::vector<UObject*>> byUidAll;
         std::unordered_map<int32_t, uint32_t> byUidGen;
         std::unordered_map<std::string, UObject*> byQg;
         std::unordered_map<std::string, std::pair<int32_t, uint32_t>> rowQg;
@@ -3932,13 +4082,6 @@ namespace
         g_sec[i].sum += us;
         if (us > g_sec[i].max) g_sec[i].max = us;
         t = n;
-    }
-    auto rd_p_seh(const uint8_t* p) -> UObject* { __try { return *reinterpret_cast<UObject* const*>(p); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; } }
-    auto obj_at(UObject* o, const wchar_t* n) -> UObject*
-    {
-        if (!o) return nullptr;
-        int off = off_of(o, n);
-        return off >= 0 ? rd_p_seh(reinterpret_cast<const uint8_t*>(o) + off) : nullptr;
     }
     auto body_ai(Ent& e, UObject* a, double now) -> UObject*
     {
@@ -4170,13 +4313,20 @@ namespace
                     if (it != K.E.end())
                     {
                         HRec& h = it->second.h;
+                        auto hex_nib = [](char c) -> int
+                        {
+                            if (c >= '0' && c <= '9') return c - '0';
+                            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                            return -1;
+                        };
                         const char* hx = e.c_str() + 1 + off;
                         bool ok = true;
-                        for (int q = 0; q < 0xa0 && ok; ++q)
+                        for (int q = 0; q < 0xa0; ++q)
                         {
-                            unsigned v = 0;
-                            ok = sscanf_s(hx + q * 2, "%2x", &v) == 1;
-                            h.cov[q] = (uint8_t)v;
+                            int hi = hex_nib(hx[q * 2]), lo = hex_nib(hx[q * 2 + 1]);
+                            if (hi < 0 || lo < 0) { ok = false; break; }
+                            h.cov[q] = (uint8_t)((hi << 4) | lo);
                         }
                         int pp = 0, pv = 0;
                         if (ok && sscanf_s(hx + 0x140, ",%d,%d", &pp, &pv) == 2) { h.covP = pp; h.covV = pv; h.covRecv = recv; }
@@ -4370,9 +4520,21 @@ namespace
         g_bOwn[fr] = 0; MemoryBarrier(); g_bOwnA[fr] = a; g_bOwn[fr] = ent;
     }
     auto bown_has(uintptr_t a) -> bool { if (!a) return false; for (int i = 0; i < kBOwnN; ++i) if (g_bOwn[i] == a) return true; return false; }
+    auto bown_erase_actor(uintptr_t a) -> void
+    {
+        if (!a) return;
+        for (int i = 0; i < kBOwnN; ++i)
+            if (g_bOwnA[i] == a) { g_bOwn[i] = 0; MemoryBarrier(); g_bOwnA[i] = 0; }
+    }
+    auto bown_clear() -> void
+    {
+        for (int i = 0; i < kBOwnN; ++i) g_bOwn[i] = 0;
+        MemoryBarrier();
+        for (int i = 0; i < kBOwnN; ++i) g_bOwnA[i] = 0;
+    }
     auto bown_prune() -> void
     {
-        for (int i = 0; i < kBOwnN; ++i) if (g_bOwn[i] && !K.own.count(g_bOwnA[i])) g_bOwn[i] = 0;
+        for (int i = 0; i < kBOwnN; ++i) if (g_bOwn[i] && !K.own.count(g_bOwnA[i])) { g_bOwn[i] = 0; MemoryBarrier(); g_bOwnA[i] = 0; }
     }
     auto bsd_read_seh(const uint8_t* b, double* st, int* n, double* d, int cap) -> bool
     {
@@ -4665,31 +4827,89 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     }
     auto dd_id_seh(uintptr_t e) -> uint32_t { __try { return *reinterpret_cast<uint32_t*>(e + 0x10); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0xFFFFFFFEu; } }
-    constexpr int kCpN = 64;
-    volatile uintptr_t g_cpE[kCpN] = {};
-    volatile uint32_t g_cpId[kCpN] = {};
-    volatile LONG g_cpU[kCpN] = {};
-    volatile LONG g_cpUidHits[kCpN] = {};
+    constexpr int kCpCap = 256;
+    constexpr int kDetRing = 8;
+    struct CpRow
+    {
+        uintptr_t e = 0;
+        uint32_t id = 0;
+        int32_t u = 0;
+        int32_t g = 0;
+        uintptr_t a = 0;
+        int32_t sp = 0;
+        int32_t hc = 0;
+        uintptr_t xh = 0;
+        uintptr_t xm = 0;
+        uintptr_t cmc = 0;
+        float vx = 0.f;
+        float vy = 0.f;
+    };
+    struct CpSnap
+    {
+        int32_t n = 0;
+        ULONGLONG at = 0;
+        CpRow rows[kCpCap];
+    };
+    CpSnap g_cpRing[kDetRing]{};
+    std::atomic<uint32_t> g_cpCur{0};
+    SRWLOCK g_cpLogLock = SRWLOCK_INIT;
     std::unordered_map<int32_t, LONG> g_cpUidAcc;
-    volatile LONG g_cpN = 0, g_cpSeen = 0, g_cpDrop = 0, g_cpMaxN = 0;
-    volatile ULONGLONG g_cpAt = 0;
+    volatile LONG g_cpSeen = 0, g_cpDrop = 0, g_cpMaxN = 0;
     long g_cpHpSet = 0, g_cpHpOk = 0, g_cpHpFail = 0;
     double g_cpHpErrMax = 0;
-    auto cp_slot(uintptr_t e) -> int
+    auto cp_publish_empty() -> void
     {
-        if (GetTickCount64() - g_cpAt > 1000) return -1;
-        LONG n = g_cpN;
-        for (LONG i = 0; i < n && i < kCpN; ++i)
-            if (g_cpE[i] == e) return dd_id_seh(e) == g_cpId[i] ? (int)i : -1;
-        return -1;
+        uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+        CpSnap& dst = g_cpRing[next];
+        dst.n = 0;
+        dst.at = GetTickCount64();
+        g_cpCur.store(next, std::memory_order_release);
     }
-    auto cp_has(uintptr_t e) -> bool { return cp_slot(e) >= 0; }
+    auto cp_find_ent(uintptr_t e, CpRow& out, int* outSlot = nullptr) -> bool
+    {
+        const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
+        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        for (int i = 0; i < s.n && i < kCpCap; ++i)
+        {
+            if (s.rows[i].e == e)
+            {
+                if (dd_id_seh(e) != s.rows[i].id) return false;
+                out = s.rows[i];
+                if (outSlot) *outSlot = i;
+                return true;
+            }
+        }
+        return false;
+    }
+    auto cp_find_tb(uintptr_t x, CpRow& out) -> bool
+    {
+        const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
+        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        for (int i = 0; i < s.n && i < kCpCap; ++i)
+        {
+            if (s.rows[i].xh == x || s.rows[i].xm == x)
+            {
+                out = s.rows[i];
+                return true;
+            }
+        }
+        return false;
+    }
+    auto cp_has(uintptr_t e) -> bool { CpRow r; return cp_find_ent(e, r); }
     auto cp_uid_hits(int32_t uid) -> LONG
     {
+        AcquireSRWLockShared(&g_cpLogLock);
         auto it = g_cpUidAcc.find(uid);
-        return it == g_cpUidAcc.end() ? 0 : it->second;
+        LONG v = it == g_cpUidAcc.end() ? 0 : it->second;
+        ReleaseSRWLockShared(&g_cpLogLock);
+        return v;
     }
-    volatile LONG g_cpG[kCpN] = {};
+    auto cp_uid_clear() -> void
+    {
+        AcquireSRWLockExclusive(&g_cpLogLock);
+        g_cpUidAcc.clear();
+        ReleaseSRWLockExclusive(&g_cpLogLock);
+    }
     using GsFn = uint32_t (*)(uint8_t*);
     uint64_t g_gsTramp = 0;
     PLH::x64Detour* g_gsDet = nullptr;
@@ -4712,12 +4932,12 @@ namespace
     uint32_t gs_detour(uint8_t* m)
     {
         uint32_t r = reinterpret_cast<GsFn>(g_gsTramp)(m);
-        if (!C.natgaitcp || g_cpN <= 0) return r;
+        if (!C.natgaitcp) return r;
         uintptr_t rec = gs_rec_seh(m);
-        int s = rec ? cp_slot(rec) : -1;
-        if (s < 0) return r;
+        CpRow row;
+        if (!rec || !cp_find_ent(rec, row)) return r;
         InterlockedIncrement(&g_gsCp);
-        LONG g = g_cpG[s];
+        LONG g = row.g;
         if (g < 1 || g > 4) return r;
         if ((r & 0xff) == 1 && g > 1) { InterlockedIncrement(&g_gsIdle); InterlockedIncrement(&g_gsWhy[gs_why_seh(m)]); }
         if (g > 1) InterlockedAdd(&g_gsMv, gs_mv_seh(m));
@@ -4742,8 +4962,6 @@ namespace
     using PrmFn = float (*)(uintptr_t, uint8_t);
     PrmFn g_luPrm = nullptr;
     volatile LONG g_luPrmOk = 0, g_luPrmBad = 0;
-    volatile uintptr_t g_cpA[kCpN] = {};
-    volatile LONG g_cpSp[kCpN] = {}, g_cpHc[kCpN] = {};
     volatile LONG g_luCall = 0, g_luCp = 0, g_luWr = 0, g_luFail = 0, g_luBad = 0, g_luIdle = 0, g_luMove = 0, g_luKeep = 0;
     uint64_t g_luTag[2][2][5] = {};
     uint64_t g_luTagS[2][2][5] = {};
@@ -4931,24 +5149,24 @@ namespace
     void lu_detour(uint8_t* m)
     {
         InterlockedIncrement(&g_luCall);
-        if (C.natloco && g_cpN > 0 && g_luTagOk)
+        if (C.natloco && g_luTagOk)
         {
             uintptr_t rec = gs_rec_seh(m);
-            int s = rec ? cp_slot(rec) : -1;
-            if (s >= 0)
+            CpRow row;
+            if (rec && cp_find_ent(rec, row))
             {
-                LONG g = g_cpG[s];
-                uintptr_t a = g_cpA[s];
+                int g = row.g;
+                uintptr_t a = row.a;
                 if (g >= 1 && g <= 4 && a)
                 {
                     InterlockedIncrement(&g_luCp);
                     if (C.natlocofl)
                     {
                         reinterpret_cast<LuFn>(g_luTramp)(m);
-                        if (!lu_fl_seh(m, rec, reinterpret_cast<uint8_t*>(a), (int)g, (float)g_cpSp[s], (int)g_cpHc[s])) InterlockedIncrement(&g_luFail);
+                        if (!lu_fl_seh(m, rec, reinterpret_cast<uint8_t*>(a), g, (float)row.sp, row.hc)) InterlockedIncrement(&g_luFail);
                         return;
                     }
-                    if (lu_apply_seh(m, rec, reinterpret_cast<uint8_t*>(a), (int)g, (float)g_cpSp[s], (int)g_cpHc[s])) return;
+                    if (lu_apply_seh(m, rec, reinterpret_cast<uint8_t*>(a), g, (float)row.sp, row.hc)) return;
                     InterlockedIncrement(&g_luFail);
                 }
             }
@@ -4974,17 +5192,7 @@ namespace
     uint64_t g_tbTramp = 0;
     PLH::x64Detour* g_tbDet = nullptr;
     const char* g_tbState = "nao instalado";
-    volatile uintptr_t g_cpXh[kCpN] = {}, g_cpXm[kCpN] = {}, g_cpCmc[kCpN] = {};
-    volatile float g_cpVx[kCpN] = {}, g_cpVy[kCpN] = {};
     volatile LONG g_tbCall = 0, g_tbCp = 0, g_tbFill = 0, g_tbStock = 0, g_tbGrow = 0, g_tbFail = 0, g_tbIdle = 0, g_tbStill = 0, g_tbVel = 0, g_tbVelBad = 0, g_tbVelJump = 0;
-    auto tb_slot(uintptr_t x) -> int
-    {
-        if (GetTickCount64() - g_cpAt > 1000) return -1;
-        LONG n = g_cpN;
-        for (LONG i = 0; i < n && i < kCpN; ++i)
-            if (g_cpXh[i] == x || g_cpXm[i] == x) return (int)i;
-        return -1;
-    }
     auto tb_idle_seh(uint8_t* x) -> int
     {
         __try
@@ -5116,12 +5324,14 @@ namespace
     uint64_t tb_detour(uint8_t* x, float dt)
     {
         InterlockedIncrement(&g_tbCall);
-        int s = ((C.nattraj || C.natcpvel) && g_cpN > 0) ? tb_slot(reinterpret_cast<uintptr_t>(x)) : -1;
-        if (s < 0) return reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
-        double vx = g_cpVx[s], vy = g_cpVy[s];
+        CpRow row;
+        if (!(C.nattraj || C.natcpvel) || !cp_find_tb(reinterpret_cast<uintptr_t>(x), row))
+            return reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
+        double vx = row.vx, vy = row.vy;
+        int mut = row.xm == reinterpret_cast<uintptr_t>(x) ? 1 : 0;
         if (C.natcpvel)
         {
-            if (tb_cv_seh(x, g_cpCmc[s], vx, vy)) { InterlockedIncrement(&g_tbCv); if (g_cpXm[s] == reinterpret_cast<uintptr_t>(x)) InterlockedIncrement(&g_tbCvMut); }
+            if (tb_cv_seh(x, row.cmc, vx, vy)) { InterlockedIncrement(&g_tbCv); if (mut) InterlockedIncrement(&g_tbCvMut); }
             else InterlockedIncrement(&g_tbCvBad);
         }
         if (!C.nattraj) return reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
@@ -5129,7 +5339,6 @@ namespace
         bool mv = std::hypot(vx, vy) > C.nattrajmin;
         if (mv && tb_idle_seh(x) == 1) InterlockedIncrement(&g_tbIdle);
         uint64_t r = reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
-        int mut = g_cpXm[s] == reinterpret_cast<uintptr_t>(x) ? 1 : 0;
         if (mv)
         {
             int f = tb_fill_seh(x, vx, vy, true, mut);
@@ -5155,20 +5364,34 @@ namespace
     uint64_t g_nwTramp = 0;
     PLH::x64Detour* g_nwDet = nullptr;
     const char* g_nwState = "nao instalado";
-    volatile uintptr_t g_nwCmc[kCpN] = {};
-    volatile LONG g_nwN = 0, g_nwSkip = 0, g_nwPass = 0, g_nwMaxN = 0;
-    volatile ULONGLONG g_nwAt = 0;
+    struct NwSnap
+    {
+        int32_t n = 0;
+        ULONGLONG at = 0;
+        uintptr_t cmc[kCpCap];
+    };
+    NwSnap g_nwRing[kDetRing]{};
+    std::atomic<uint32_t> g_nwCur{0};
+    volatile LONG g_nwSkip = 0, g_nwPass = 0, g_nwMaxN = 0;
+    auto nw_publish_empty() -> void
+    {
+        uint32_t next = (g_nwCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+        NwSnap& dst = g_nwRing[next];
+        dst.n = 0;
+        dst.at = GetTickCount64();
+        g_nwCur.store(next, std::memory_order_release);
+    }
     auto nw_own(uintptr_t c) -> bool
     {
-        if (GetTickCount64() - g_nwAt > 1000) return false;
-        LONG n = g_nwN;
-        for (LONG i = 0; i < n && i < kCpN; ++i)
-            if (g_nwCmc[i] == c) return true;
+        const NwSnap& s = g_nwRing[g_nwCur.load(std::memory_order_acquire)];
+        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        for (int i = 0; i < s.n && i < kCpCap; ++i)
+            if (s.cmc[i] == c) return true;
         return false;
     }
     void nw_detour(uint8_t* cmc, uint8_t* q, float dt)
     {
-        if (C.natnavw && g_nwN > 0 && nw_own(reinterpret_cast<uintptr_t>(cmc)))
+        if (C.natnavw && nw_own(reinterpret_cast<uintptr_t>(cmc)))
         {
             cmc[0x12c8] = 1;
             InterlockedIncrement(&g_nwSkip);
@@ -5193,10 +5416,15 @@ namespace
     const char* g_wpState = "nao instalado";
     auto wp_block(uint8_t* self) -> bool
     {
-        if (!C.natwpnlocal || g_cpN <= 0 || t_wpnOurs > 0) return false;
+        if (!C.natwpnlocal || t_wpnOurs > 0) return false;
+        const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
+        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
         uint32_t id = 0;
         uintptr_t p = dd_ent_seh(reinterpret_cast<UObject*>(self), &id);
-        return p && cp_slot(p) >= 0;
+        if (!p) return false;
+        for (int i = 0; i < s.n && i < kCpCap; ++i)
+            if (s.rows[i].e == p) return id == s.rows[i].id;
+        return false;
     }
     uint32_t wp_wrap_detour(uint8_t* self, uint32_t t, float h, uint32_t s)
     {
@@ -5264,25 +5492,47 @@ namespace
         InterlockedIncrement(&g_ddKept);
     }
     constexpr int kFfN = 16;
-    volatile uintptr_t g_ffE[kFfN] = {};
-    volatile uint32_t g_ffId[kFfN] = {};
-    volatile LONG g_ffV[kFfN] = {}, g_ffP[kFfN] = {}, g_ffK[kFfN] = {};
-    volatile LONG g_ffN = 0, g_ffOn = 0, g_ffLive = 0, g_ffOff = 0;
-    volatile ULONGLONG g_ffAt = 0;
+    struct FfRow
+    {
+        uintptr_t e = 0;
+        uint32_t id = 0;
+        int32_t view = 0;
+        int32_t pid = 0;
+        int32_t puppet = 0;
+    };
+    struct FfSnap
+    {
+        int32_t n = 0;
+        int32_t ffOn = 0;
+        int32_t ffLive = 0;
+        ULONGLONG at = 0;
+        FfRow rows[kFfN];
+    };
+    FfSnap g_ffRing[kDetRing]{};
+    std::atomic<uint32_t> g_ffCur{0};
+    volatile LONG g_ffOff = 0;
     struct FRaw { int view = 0, pid = 0, puppet = 0; DRaw r{}; };
     SRWLOCK g_ffLock = SRWLOCK_INIT;
     std::vector<FRaw> g_ffQ;
     volatile LONG g_ffSeen = 0, g_ffKept = 0, g_ffOther = 0, g_ffOtherTgt = 0, g_ffOtherPup = 0, g_ffBleed = 0, g_ffRead = 0, g_ffFull = 0, g_ffApOk = 0, g_ffApExc = 0;
     auto pl_id() -> uint32_t { return *reinterpret_cast<const uint32_t*>(reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)) + 0x9eda140); }
-    auto ff_slot(uintptr_t e) -> int
+    auto ff_find(uintptr_t e, FfRow& out, int32_t& live) -> bool
     {
-        if (!g_ffOn || GetTickCount64() - g_ffAt > 2000) return -1;
-        LONG n = g_ffN;
-        for (LONG i = 0; i < n && i < kFfN; ++i)
-            if (g_ffE[i] == e) return dd_id_seh(e) == g_ffId[i] ? (int)i : -1;
-        return -1;
+        const FfSnap& s = g_ffRing[g_ffCur.load(std::memory_order_acquire)];
+        if (!s.ffOn || s.n <= 0 || GetTickCount64() - s.at > 2000) return false;
+        for (int i = 0; i < s.n && i < kFfN; ++i)
+        {
+            if (s.rows[i].e == e)
+            {
+                if (dd_id_seh(e) != s.rows[i].id) return false;
+                out = s.rows[i];
+                live = s.ffLive;
+                return true;
+            }
+        }
+        return false;
     }
-    auto ff_capture(int i, const uint8_t* d) -> bool
+    auto ff_capture(const FfRow& row, int32_t ffLive, const uint8_t* d) -> bool
     {
         InterlockedIncrement(&g_ffSeen);
         DRaw r{};
@@ -5290,14 +5540,14 @@ namespace
         if (r.atk >= 0x8000000u || r.atk != pl_id())
         {
             InterlockedIncrement(&g_ffOther);
-            if (g_ffK[i]) InterlockedIncrement(&g_ffOtherPup);
+            if (row.puppet) InterlockedIncrement(&g_ffOtherPup);
             else InterlockedIncrement(&g_ffOtherTgt);
             return false;
         }
         if (r.ty == 10 || r.src == 19) { InterlockedIncrement(&g_ffBleed); return true; }
-        if (!g_ffLive) { InterlockedIncrement(&g_ffOff); return true; }
+        if (!ffLive) { InterlockedIncrement(&g_ffOff); return true; }
         FRaw h;
-        h.view = (int)g_ffV[i]; h.pid = (int)g_ffP[i]; h.puppet = (int)g_ffK[i]; h.r = r;
+        h.view = (int)row.view; h.pid = (int)row.pid; h.puppet = (int)row.puppet; h.r = r;
         AcquireSRWLockExclusive(&g_ffLock);
         if (g_ffQ.size() >= 32) { g_ffQ.erase(g_ffQ.begin()); InterlockedIncrement(&g_ffFull); }
         g_ffQ.push_back(h);
@@ -5312,7 +5562,7 @@ namespace
     volatile LONG g_mdSeen = 0, g_mdKept = 0, g_mdBullet = 0, g_mdOther = 0, g_mdBleed = 0, g_mdRead = 0, g_mdFull = 0, g_mdApOk = 0, g_mdApExc = 0, g_mdOtherAtk = -1, g_mdOtherSrc = -1;
     volatile LONG g_mdBySrc[48] = {};
     auto md_bullet(uint8_t s) -> bool { return s == 2 || s == 23 || s == 24; }
-    auto md_capture(int slot, const uint8_t* d) -> void
+    auto md_capture(int32_t uid, const uint8_t* d) -> void
     {
         InterlockedIncrement(&g_mdSeen);
         DRaw r{};
@@ -5325,9 +5575,9 @@ namespace
         }
         if (r.ty == 10 || r.src == 19) { InterlockedIncrement(&g_mdBleed); return; }
         MRaw h;
-        h.uid = (int32_t)g_cpU[slot]; h.r = r;
+        h.uid = uid; h.r = r;
         AcquireSRWLockExclusive(&g_mdLock);
-        if (g_mdQ.size() >= 32) { g_mdQ.erase(g_mdQ.begin()); InterlockedIncrement(&g_mdFull); }
+        if (g_mdQ.size() >= 128) { g_mdQ.erase(g_mdQ.begin()); InterlockedIncrement(&g_mdFull); }
         g_mdQ.push_back(h);
         ReleaseSRWLockExclusive(&g_mdLock);
         InterlockedIncrement(&g_mdKept);
@@ -5358,6 +5608,14 @@ namespace
         g_dsLocal.note(id, now);
         ReleaseSRWLockExclusive(&g_dsLock);
     }
+    auto ds_local_note_batch(const std::vector<uint32_t>& ids) -> void
+    {
+        if (ids.empty()) return;
+        int64_t now = wall_ms();
+        AcquireSRWLockExclusive(&g_dsLock);
+        g_dsLocal.note_batch(ids.data(), ids.size(), now);
+        ReleaseSRWLockExclusive(&g_dsLock);
+    }
     auto ds_local_drop(const uint8_t* d) -> bool
     {
         DRaw r{};
@@ -5382,7 +5640,6 @@ namespace
     }
     volatile LONG g_cpFlinch = 0;
     volatile LONG g_cpBleedNote = 0;
-    SRWLOCK g_cpLogLock = SRWLOCK_INIT;
     struct CpLogEv { uint64_t luid = 0; int uid = 0; float keep = 0.f; DRaw r{}; int slot = 0; };
     std::vector<CpLogEv> g_cpLogQ;
     auto cp_log_flush() -> void
@@ -5469,21 +5726,28 @@ namespace
             ds_capture(reinterpret_cast<const uint8_t*>(dd));
             if (ds_local_drop(reinterpret_cast<const uint8_t*>(dd))) { InterlockedIncrement(&g_dsDropped); return; }
         }
-        if (e && g_ffN > 0)
+        if (e)
         {
-            int i = ff_slot(e);
-            if (i >= 0 && ff_capture(i, reinterpret_cast<const uint8_t*>(dd))) return;
+            FfRow frow;
+            int32_t flive = 0;
+            if (ff_find(e, frow, flive) && ff_capture(frow, flive, reinterpret_cast<const uint8_t*>(dd))) return;
         }
         if (e && e == g_ddTgt && C.natdmg && GetTickCount64() - g_ddUpdAt < 2000 && dd_id_seh(e) == g_ddTgtId) { dd_capture(reinterpret_cast<const uint8_t*>(dd)); return; }
         if (e && e == g_ddPup) InterlockedIncrement(&g_ddPupN);
-        if (e && g_cpN > 0)
+        if (e)
         {
-            int cs = cp_slot(e);
-            if (cs >= 0)
+            CpRow row;
+            int cs = -1;
+            if (cp_find_ent(e, row, &cs))
             {
-                if (g_mdOn) md_capture(cs, reinterpret_cast<const uint8_t*>(dd));
+                if (g_mdOn) md_capture(row.u, reinterpret_cast<const uint8_t*>(dd));
                 InterlockedIncrement(&g_cpSeen);
-                if (cs >= 0 && cs < kCpN) InterlockedIncrement(&g_cpUidHits[cs]);
+                if (row.u)
+                {
+                    AcquireSRWLockExclusive(&g_cpLogLock);
+                    g_cpUidAcc[row.u] += 1;
+                    ReleaseSRWLockExclusive(&g_cpLogLock);
+                }
                 if (g_cpOn == 2)
                 {
                     DRaw cr{};
@@ -5492,8 +5756,8 @@ namespace
                     if (cp_shrink_seh(reinterpret_cast<uint8_t*>(dd), keep, keepArmor, keepBleed, keepChance))
                     {
                         CpLogEv ev;
-                        ev.luid = (uint64_t)dd_id_seh(e);
-                        ev.uid = cs >= 0 && cs < kCpN ? (int)g_cpU[cs] : 0;
+                        ev.luid = (uint64_t)row.id;
+                        ev.uid = row.u;
                         ev.keep = keep;
                         ev.r = cr;
                         ev.slot = cs;
@@ -5553,6 +5817,14 @@ namespace
             }
         }
         ReleaseSRWLockExclusive(&g_ddLock);
+        if (!logs.empty())
+        {
+            x0::io_urgent("nd_hit");
+            if (nola::diag::enabled())
+                nola::diag::note("SYNC|dmg|nd", "host_send", now_s(), [&] {
+                    return std::string("NOLA SYNC natdmg host: queued=") + std::to_string(logs.size()) + " bytes=" + std::to_string(out.size()) + nola::time::st(wnow);
+                });
+        }
         for (auto& l : logs) logl(l);
         return out.empty() ? out : "#ND:" + out;
     }
@@ -6337,13 +6609,16 @@ namespace
              ", b195 invnull GetItemsCountInInventory guard " + g_ivState + ", b191g natgen pick detour " + g_genState + ", a1 look request " + g_lkState + ", ma1 invisibilidade FUN_14043f3c2 " + g_imState + ", i16d1 natcloak aplicar material 0xe939e2 " + g_iaState);
     }
 
+    auto ds_refresh(const std::vector<UObject*>* rawPawns = nullptr) -> void;
+
     auto rebuild_index(double now) -> void
     {
-        std::vector<UObject*> all;
-        cls_all(all);
+        std::vector<UObject*> all, rawPawns;
+        cls_all(all, g_dsOn ? &rawPawns : nullptr);
         ++K.idxN;
         K.idxList.clear();
         K.byUid.clear();
+        K.byUidAll.clear();
         K.byUidGen.clear();
         K.byQg.clear();
         for (UObject* o : all)
@@ -6381,6 +6656,7 @@ namespace
             e.actorGen = he != K.E.end() ? he->second.actorGen : 0;
             if (e.uid)
             {
+                K.byUidAll[e.uid].push_back(o);
                 // Native corpse and live actor can share the host UID. The UID
                 // pick must return the live one, otherwise adoption keeps
                 // choosing the stale corpse (the L1/natnpc "sem copia" path).
@@ -6397,6 +6673,7 @@ namespace
             const bool keep = he != K.E.end() && he->second.actorGen == it->second.second && he->second.h.qg == it->first;
             it = keep ? std::next(it) : K.rowQg.erase(it);
         }
+        if (g_dsOn) ds_refresh(&rawPawns);
     }
 
     auto rel_zero(Ent& e, UObject* me, UObject* pup, UObject* tgt) -> void
@@ -6434,7 +6711,7 @@ namespace
         e.hh = half_height(a);
         e.ordAt = -100; e.ogait = 0; e.crouch = e.aim = false; e.killTry = 0;
         e.relMe = e.relPup = e.relTgt = nullptr;
-        e.vend = (e.h.fl & 512) != 0;
+        e.vend = ((e.h.fl & 512) != 0) || (C.natvend && K.vend.count(a) > 0);
         e.catchUp = false; e.lostDead = false; e.latAt = -1; e.ordN = 0;
         if (e.farLost) { e.farLost = false; ++g_lsBack; }
         e.mDone[0] = e.mDone[1] = 0; e.eqAt = e.eqChg = -100; e.wpnChk = now + 1.0; e.shAt = now; e.lsDone = -1; e.ows = -1; e.cbPrev = e.h.cb;
@@ -6585,11 +6862,13 @@ namespace
     auto hide_stale_corpses(int32_t uid, UObject* keep, UObject* me, UObject* pup, UObject* tgt) -> int
     {
         if (!uid) return 0;
+        auto it = K.byUidAll.find(uid);
+        if (it == K.byUidAll.end()) return 0;
         int n = 0;
-        for (UObject* o : K.idxList)
+        for (UObject* o : it->second)
         {
             if (!o || o == keep || o == me || o == pup || o == tgt || is_ours(o) || local_garbage(o) || is_pl(o)) continue;
-            if (guid_of(o) != uid || alive_of(o) || prop_bool(o, STR("bHidden"), false)) continue;
+            if (alive_of(o) || prop_bool(o, STR("bHidden"), false)) continue;
             set_hidden(o, true);
             ++n;
         }
@@ -6677,6 +6956,7 @@ namespace
         snprintf(b, sizeof b, "NOLA natnpc: copia de host uid=%d (_%s) solta: %s (%s)", e.h.uid, e.h.nm.c_str(), why, e.how == 2 ? "XDestroyModel" : (e.how == 3 ? "fica visivel onde esta" : (e.how == 4 ? "fica visivel onde esta, controle devolvido (b169)" : "escondida de volta")));
         if (e.st == LIVE || e.st == DEAD) logl(b);
         cov_unmark(e);
+        bown_erase_actor(reinterpret_cast<uintptr_t>(a ? a : e.body.raw));
         e.body.reset(); e.st = NONE; e.shown = false; e.luid = 0;
         e.copyActorGen = 0;
     }
@@ -6763,16 +7043,20 @@ namespace
     long g_dsLogN = 0;
     double g_inLogAt = 0;
     std::unordered_map<uint32_t, WRef> g_dsBy;
-    auto ds_pawns(std::unordered_map<uint32_t, UObject*>& by) -> void
+    auto ds_pawns_from(const std::vector<UObject*>& all, std::unordered_map<uint32_t, UObject*>& by) -> void
     {
-        std::vector<UObject*> all;
-        UObjectGlobals::FindAllOf(STR("Pawn"), all);
         for (UObject* o : all)
         {
             if (!o || o->HasAnyFlags(RF_ClassDefaultObject) || local_garbage(o)) continue;
             uint32_t id = 0xFFFFFFFFu;
             if (dd_ent_seh(o, &id) && id < 0x8000000u) by[id] = o;
         }
+    }
+    auto ds_pawns(std::unordered_map<uint32_t, UObject*>& by) -> void
+    {
+        std::vector<UObject*> all;
+        UObjectGlobals::FindAllOf(STR("Pawn"), all);
+        ds_pawns_from(all, by);
     }
     auto ds_cat_obj(uint32_t atk, UObject* o) -> int
     {
@@ -6787,24 +7071,28 @@ namespace
         o = it == by.end() ? nullptr : it->second;
         return ds_cat_obj(atk, o);
     }
-    auto ds_refresh() -> void
+    auto ds_refresh(const std::vector<UObject*>* rawPawns) -> void
     {
         static double at = 0;
         double now = now_s();
         if (!g_dsOn || now - at < 1.0) return;
         at = now;
         std::unordered_map<uint32_t, UObject*> by;
-        ds_pawns(by);
+        if (rawPawns) ds_pawns_from(*rawPawns, by);
+        else ds_pawns(by);
         g_dsBy.clear();
         g_dsBy.reserve(by.size());
+        std::vector<uint32_t> locals;
+        locals.reserve(by.size());
         for (auto& kv : by)
         {
             WRef wr;
             wr.set(kv.second);
             g_dsBy[kv.first] = wr;
             UObject* o = nullptr;
-            if (s2n_ds::is_local(ds_cat(kv.first, by, o)) && alive_of(o)) ds_local_note(kv.first);
+            if (s2n_ds::is_local(ds_cat(kv.first, by, o)) && alive_of(o)) locals.push_back(kv.first);
         }
+        ds_local_note_batch(locals);
     }
     auto ds_tick() -> void
     {
@@ -7041,6 +7329,7 @@ namespace
         }
         for (auto& [k, e] : K.E) { cov_unmark(e); thr_unmark(e); }
         thr_clear_all();
+        bown_clear();
         K.E.clear();
         K.rel.clear();
         if (!K.deadMask.empty()) logl("NOLA deadmask: action=clear_all count=" + std::to_string(K.deadMask.size()) + " mask_gen=" + std::to_string(K.maskGen));
@@ -7443,10 +7732,9 @@ namespace
             float mh = c_float(o, STR("GetMaxHP"), 0.f);
             if (mh <= 0 || mh >= cls_cut(oc)) { rej(2, o, d, "hp"); continue; }
             if (!alive_of(o)) { rej(3, o, d, "morto"); continue; }
-            if (C.natpark)
             {
                 int32_t g = guid_of(o);
-                if (g && (g == e.h.uid || host_knows(g))) { ++K.pendWorld; rej(4, o, d, "mundo"); continue; }
+                if (g != 0 && (g == e.h.uid || K.E.count(g) || (C.natpark && host_knows(g)))) { ++K.pendWorld; rej(4, o, d, "mundo"); continue; }
             }
             if (C.natqg)
             {
@@ -8244,6 +8532,18 @@ namespace
             }
             ++K.snapDefer;
         }
+        else if (kin && err > 500.0)
+        {
+            if (e.snapSince < 0) e.snapSince = now;
+            if (now - e.snapSince >= 2.0)
+            {
+                if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.1f);
+                rm_off(e, a, now, true);
+                teleport(a, hx, hy, e.h.zg + e.hh, e.h.yaw);
+                ++K.tele; ++K.snapNow; e.ordAt = -100; e.snapSince = -1;
+                return;
+            }
+        }
         else e.snapSince = -1;
         bool hc = C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16));
         int wst = hc ? 2 : 1, mfl = hc ? (3 | 8) : 3;
@@ -8444,6 +8744,7 @@ namespace
         if (mode != 1)
         {
             if (!K.E.empty() || !K.twin.empty()) release_all("natnpc=0", now);
+            bown_clear();
             graves_tick(now);
             wpn_tick(now);
             return true;
@@ -8470,6 +8771,7 @@ namespace
             K.idx.clear();
             K.idxList.clear();
             K.byUid.clear();
+            K.byUidAll.clear();
             K.byUidGen.clear();
             K.byQg.clear();
             K.rowQg.clear();
@@ -8480,6 +8782,21 @@ namespace
             K.graves.clear();
             K.own.clear();
             K.vend.clear();
+            bown_clear();
+            g_asReq.clear();
+            g_asGive.clear();
+            g_assetNeg.clear();
+            g_lookNeg.clear();
+            g_madeEver.clear();
+            g_eqStuck.clear();
+            cp_uid_clear();
+            g_dcSeen.clear();
+            g_dcMax = 0;
+            {
+                AcquireSRWLockExclusive(&g_dsLock);
+                g_dsLocal.v.clear();
+                ReleaseSRWLockExclusive(&g_dsLock);
+            }
             g_dupDeadHid.clear();
             g_wpnHide.clear();
             g_wsCli.clear();
@@ -8593,7 +8910,7 @@ namespace
                             double x, y, z;
                             if (!o || o == me || o == pup || o == tgt || is_pl(o) || !loc_of(o, x, y, z) || pooled(x, y)) continue;
                             if ((x - mx) * (x - mx) + (y - my) * (y - my) > R2 || !alive_of(o)) continue;
-                            lv.push_back({o, x, y});
+                            lv.push_back({o, x, y, z});
                         }
                     K.vendRows = any ? vend_pick(lv, {s2nmc::Pt{mx, my}}, CR, K.vend) : 0;
                     if (!any) K.vend.clear();
@@ -8681,7 +8998,12 @@ namespace
                         bool kill = e.how == 2 && e.luid != 0;
                         double md = me_dist(me, e.lx, e.ly);
                         bool farL = s2nmc::far_out(C.natfar != 0, md, far_r(e.st == DEAD));
-                        if (farL) { e.farLost = true; ++g_lsFar; }
+                        if (farL)
+                        {
+                            e.farLost = true;
+                            ++g_lsFar;
+                            if (e.st == DEAD && e.how == 2 && K.deadMask.erase(dm_key(e))) dm_note(e, "clear-far", now);
+                        }
                         if (kill && !farL) { ++e.lostN; g_lsMax = std::max(g_lsMax, e.lostN); }
                         if (kill) { cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), e.luid); ++g_lsKill; }
                         bool give = kill && !farL && e.lostN >= C.natlostmax;
@@ -8705,11 +9027,28 @@ namespace
                     e.body.reset(); e.st = NONE; e.shown = false; ++K.errs; K.lastErr = "corpo sumiu/pool";
                     ++it; continue;
                 }
+                if (!e.vend && C.natvend && a && K.vend.count(a) > 0) e.vend = true;
                 { auto ts = Clock::now(); show_if_ready(e, a, now); sec_add(T_LOOK, ts); }
                 if (e.st == LIVE && !(e.h.fl & 1))
                 {
+                    kin_release(e);
+                    if (e.rmPin) { e.rmPin = false; root_lock(e, a, false); }
+                    e.rmAt = -100; e.pinHit = 0;
+                    if (a && (e.frcThr || e.stSrc || e.covSrc))
+                    {
+                        if (uint8_t* S = ai_s_of(a))
+                        {
+                            if (e.frcThr) { thr_mark(S, false); wr_u8_seh(S + 0x1ad, 0); }
+                            if (e.stSrc) stsrc_clear(e, a, S);
+                            if (e.covSrc) cover_clear(e, a, S);
+                        }
+                    }
                     thr_unmark(e);
                     e.frcThr = false;
+                    e.stSrc = false;
+                    cov_unmark(e);
+                    if (a && e.covMm0 >= 0) cover_mode(e, a, false);
+                    e.covMm0 = -1;
                     unkillable(e.luid, false);
                     bool byGun = kill_copy(g_dc, a, e.luid);
                     if (!e.shown && !host_hid(e)) { set_hidden(a, false); e.shown = true; }
@@ -8872,11 +9211,7 @@ namespace
                              C.natlooksec, g_secSet, g_secDif, g_secFail, g_cpdSet, g_cpdDif, g_cpdFail, g_genMiss, C.natgenmk, g_genMk, g_genMkMade, g_genMkFail, g_genRemk, C.natmutlook, mutN, K.mutLook, mutD, mutS, humD, conv, C.natmidsc, g_midSet, g_midDif, g_midFail, g_midHost);
                     logl(std::string(lk) + w1);
                     if (!uidTel.empty()) logl("NOLA natbs 10 s (cliente): " + uidTel);
-                    g_cpUidAcc.clear();
-                    for (auto dit = K.deadMask.begin(); dit != K.deadMask.end();)
-                        dit = (now - dit->second > C.natdead) ? K.deadMask.erase(dit) : std::next(dit);
                 }
-                if (!C.natgenmk) g_madeEver.clear();
                 {
                     int dm = 0, dmB = 0, extra = 0, nearN = 0;
                     double dr = far_r(true);
@@ -9048,6 +9383,10 @@ namespace
                 logl(std::string(b) + hb + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13 + b15 + b14 + b16 + b17 + b18 + b19 + b20 + b20c + b21 + b22);
                 g_wpnWinHide = g_wpnWinShow = g_wpnWinSweeps = 0; g_wpnWinUs = g_wpnWinUsMax = 0;
             }
+            cp_uid_clear();
+            for (auto dit = K.deadMask.begin(); dit != K.deadMask.end();)
+                dit = (now - dit->second > C.natdead) ? K.deadMask.erase(dit) : std::next(dit);
+            if (!C.natgenmk) g_madeEver.clear();
             for (auto& q : g_sec) q = SecT{};
             g_kF = g_kW = g_kFail = g_kS = 0; g_kUs = g_kUsMax = 0; g_kMaxN = 0; g_kTake = g_kRel = 0;
             g_kPin = g_kPinFail = g_kNoAnim = g_kEqNoAnim = g_mEqHold = 0;
@@ -9279,83 +9618,77 @@ namespace
     }
     auto cp_refresh() -> void
     {
-        if (!g_ddDet && !g_gsDet && !g_luDet && !g_tbDet) return;
+        if (!g_ddDet && !g_gsDet && !g_luDet && !g_tbDet && !g_wpDet) return;
         if (g_luDet) lu_tags();
-        LONG n = 0;
-        uintptr_t pe[kCpN], pa[kCpN], pxh[kCpN], pxm[kCpN], pcm[kCpN];
-        uint32_t pi[kCpN];
-        LONG pu[kCpN], pg[kCpN], ps[kCpN], ph[kCpN];
-        float pvx[kCpN], pvy[kCpN];
+        uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+        CpSnap& dst = g_cpRing[next];
+        int32_t n = 0;
         for (auto& [k, e] : K.E)
         {
-            if (n >= kCpN) break;
+            if (n >= kCpCap) break;
             if (e.st != LIVE) continue;
             UObject* a = e.body.get();
             if (!a) continue;
             uint32_t id = 0;
             uintptr_t p = dd_ent_seh(a, &id);
             if (!p) continue;
-            pe[n] = p; pi[n] = id; pu[n] = (LONG)e.h.uid; pg[n] = e.lgait; pa[n] = reinterpret_cast<uintptr_t>(a);
-            ps[n] = (LONG)std::lround(std::hypot(e.h.vx, e.h.vy));
-            ph[n] = (C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
-            pxh[n] = pxm[n] = pcm[n] = 0;
+            CpRow& r = dst.rows[n];
+            r.e = p;
+            r.id = id;
+            r.u = e.h.uid;
+            r.g = e.lgait;
+            r.a = reinterpret_cast<uintptr_t>(a);
+            r.sp = (int32_t)std::lround(std::hypot(e.h.vx, e.h.vy));
+            r.hc = (C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
+            r.xh = r.xm = r.cmc = 0;
             if (e.kOn)
             {
                 uintptr_t u = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xac8)), u2 = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xad0));
-                pxh[n] = u ? u + 0x620 : 0;
-                pxm[n] = u2 ? u2 + 0x450 : 0;
-                pcm[n] = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
+                r.xh = u ? u + 0x620 : 0;
+                r.xm = u2 ? u2 + 0x450 : 0;
+                r.cmc = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
             }
-            pvx[n] = (float)e.h.vx; pvy[n] = (float)e.h.vy;
+            r.vx = (float)e.h.vx;
+            r.vy = (float)e.h.vy;
             ++n;
         }
-        g_cpN = 0;
-        MemoryBarrier();
-        for (int hi = 0; hi < kCpN; ++hi)
-        {
-            LONG dh = InterlockedExchange(&g_cpUidHits[hi], 0);
-            if (dh > 0 && g_cpU[hi]) g_cpUidAcc[(int32_t)g_cpU[hi]] += dh;
-        }
-        for (LONG i = 0; i < n; ++i) { g_cpId[i] = pi[i]; g_cpU[i] = pu[i]; g_cpG[i] = pg[i]; g_cpE[i] = pe[i]; g_cpA[i] = pa[i]; g_cpSp[i] = ps[i]; g_cpHc[i] = ph[i]; g_cpXh[i] = pxh[i]; g_cpXm[i] = pxm[i]; g_cpCmc[i] = pcm[i]; g_cpVx[i] = pvx[i]; g_cpVy[i] = pvy[i]; }
-        MemoryBarrier();
-        g_cpN = n;
-        g_cpAt = GetTickCount64();
+        dst.n = n;
+        dst.at = GetTickCount64();
+        g_cpCur.store(next, std::memory_order_release);
         if (n > g_cpMaxN) g_cpMaxN = n;
         cp_log_flush();
     }
     auto nw_refresh() -> void
     {
         if (!g_nwDet) return;
-        LONG n = 0;
-        uintptr_t pc[kCpN];
+        uint32_t next = (g_nwCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+        NwSnap& dst = g_nwRing[next];
+        int32_t n = 0;
         for (auto& [k, e] : K.E)
         {
-            if (n >= kCpN) break;
+            if (n >= kCpCap) break;
             if (e.st != LIVE || !e.kOn || e.vend || e.how == 3) continue;
             UObject* a = e.body.get();
             if (!a) continue;
             uintptr_t c = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
-            if (c) pc[n++] = c;
+            if (c) dst.cmc[n++] = c;
         }
-        g_nwN = 0;
-        MemoryBarrier();
-        for (LONG i = 0; i < n; ++i) g_nwCmc[i] = pc[i];
-        MemoryBarrier();
-        g_nwN = n;
-        g_nwAt = GetTickCount64();
+        dst.n = n;
+        dst.at = GetTickCount64();
+        g_nwCur.store(next, std::memory_order_release);
         if (n > g_nwMaxN) g_nwMaxN = n;
     }
     auto tick_cb() -> void
     {
         g_gtid = GetCurrentThreadId();
         try { ag_tick(); } catch (...) {}
-        try { cp_refresh(); } catch (...) { g_cpN = 0; }
+        try { cp_refresh(); } catch (...) { cp_publish_empty(); }
         try { dmg_tick(); } catch (...) {}
         try { ds_tick(); } catch (...) {}
         try { in_tick(); } catch (...) {}
         try { bullet_frame(); } catch (...) { ++g_bExc; }
         try { kin_frame(); } catch (const std::exception& ex) { ++K.errs; K.lastErr = std::string("natkin: ") + ex.what(); } catch (...) { ++K.errs; K.lastErr = "natkin"; }
-        try { nw_refresh(); } catch (...) { g_nwN = 0; }
+        try { nw_refresh(); } catch (...) { nw_publish_empty(); }
         if (!C.natpoll) return;
         try { poll_in(); } catch (const std::exception& ex) { ++K.errs; K.lastErr = std::string("natpoll: ") + ex.what(); } catch (...) { ++K.errs; K.lastErr = "natpoll"; }
     }
@@ -9448,18 +9781,22 @@ namespace
         double now = now_s();
         auto it = K.E.find(uid);
         if (it != K.E.end() && it->second.st != KEPT && (!cli_lost(it->second.h, now) || it->second.st == LIVE || it->second.st == DEAD)) return true;
-        for (auto& [k, s] : H.sel) if (s.uid == uid) return true;
+        if (H.byUid.count(uid)) return true;
         return false;
     }
     auto md_find_api(int32_t uid) -> UObject*
     {
         if (!uid) return nullptr;
-        for (auto& [k, s] : H.sel)
-            if (s.uid == uid)
+        auto hi = H.byUid.find(uid);
+        if (hi != H.byUid.end())
+        {
+            auto si = H.sel.find(hi->second);
+            if (si != H.sel.end())
             {
-                UObject* o = s.r.get();
+                UObject* o = si->second.r.get();
                 if (o && guid_of(o) == uid) return o;
             }
+        }
         std::vector<UObject*> all;
         cls_all(all);
         UObject* deadHit = nullptr;
@@ -9937,10 +10274,9 @@ namespace s2nat
     void cfg_a1(int lookst, int park, double hys, double parkage) { C.natlookst = lookst; C.natpark = park; C.nathys = hys; C.natparkage = parkage; }
     void ff_bodies(int on, const std::vector<FfBody>& b)
     {
-        uintptr_t pe[kFfN] = {};
-        uint32_t pi[kFfN] = {};
-        LONG pv[kFfN] = {}, pp[kFfN] = {}, pk[kFfN] = {};
-        LONG n = 0;
+        uint32_t next = (g_ffCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+        FfSnap& dst = g_ffRing[next];
+        int32_t n = 0;
         if (g_ddDet)
             for (const FfBody& x : b)
             {
@@ -9948,16 +10284,19 @@ namespace s2nat
                 uint32_t id = 0xFFFFFFFFu;
                 uintptr_t e = dd_ent_seh(reinterpret_cast<UObject*>(x.a), &id);
                 if (!e) continue;
-                pe[n] = e; pi[n] = id; pv[n] = x.view; pp[n] = x.pid; pk[n] = x.puppet ? 1 : 0; ++n;
+                FfRow& r = dst.rows[n];
+                r.e = e;
+                r.id = id;
+                r.view = x.view;
+                r.pid = x.pid;
+                r.puppet = x.puppet ? 1 : 0;
+                ++n;
             }
-        g_ffN = 0;
-        MemoryBarrier();
-        for (LONG i = 0; i < n; ++i) { g_ffId[i] = pi[i]; g_ffV[i] = pv[i]; g_ffP[i] = pp[i]; g_ffK[i] = pk[i]; g_ffE[i] = pe[i]; }
-        MemoryBarrier();
-        g_ffN = n;
-        g_ffAt = GetTickCount64();
-        g_ffLive = on == 1 ? 1 : 0;
-        g_ffOn = n > 0 ? 1 : 0;
+        dst.n = n;
+        dst.at = GetTickCount64();
+        dst.ffLive = on == 1 ? 1 : 0;
+        dst.ffOn = n > 0 ? 1 : 0;
+        g_ffCur.store(next, std::memory_order_release);
     }
     std::vector<FfHit> ff_take()
     {
@@ -9990,7 +10329,7 @@ namespace s2nat
         std::string bone = h.bone;
         dd_bone_ok(bone);
         FName fn(u2w(bone).c_str(), FNAME_Add);
-        a.bi = (md_bullet(h.src) || bone == "None") ? 0u : fn.GetComparisonIndex().ToUnstableInt();
+        a.bi = bone == "None" ? 0u : fn.GetComparisonIndex().ToUnstableInt();
         if (a.bi == 0u) a.bn = 0u;
         int r = dd_apply_seh(reinterpret_cast<uint8_t*>(actor), &a);
         if (r > 0) InterlockedIncrement(&g_ffApOk);
@@ -10000,9 +10339,10 @@ namespace s2nat
     std::string ff_status(bool& any)
     {
         any = g_ffSeen || g_ffKept || g_ffOther || g_ffBleed || g_ffRead || g_ffFull || g_ffApOk || g_ffApExc || g_ffOff;
+        long ffN = (long)g_ffRing[g_ffCur.load(std::memory_order_acquire)].n;
         char b[360];
         snprintf(b, sizeof b, "hook=%s corpos=%ld golpes_nos_corpos=%ld meus=%ld outros=%ld(alvo=%ld,boneco=%ld) sangramento=%ld falha_leitura=%ld fila_cheia=%ld aplicados=%ld excecao=%ld engolidos_ff0=%ld",
-                 g_ddState, (long)g_ffN, (long)g_ffSeen, (long)g_ffKept, (long)g_ffOther, (long)g_ffOtherTgt, (long)g_ffOtherPup, (long)g_ffBleed, (long)g_ffRead, (long)g_ffFull, (long)g_ffApOk, (long)g_ffApExc, (long)g_ffOff);
+                 g_ddState, ffN, (long)g_ffSeen, (long)g_ffKept, (long)g_ffOther, (long)g_ffOtherTgt, (long)g_ffOtherPup, (long)g_ffBleed, (long)g_ffRead, (long)g_ffFull, (long)g_ffApOk, (long)g_ffApExc, (long)g_ffOff);
         g_ffSeen = g_ffKept = g_ffOther = g_ffOtherTgt = g_ffOtherPup = g_ffBleed = g_ffRead = g_ffFull = g_ffApOk = g_ffApExc = g_ffOff = 0;
         return b;
     }
@@ -10028,6 +10368,20 @@ namespace s2nat
         return o;
     }
     uint64_t md_find(int32_t uid) { return reinterpret_cast<uint64_t>(md_find_api(uid)); }
+    bool replicated_to(int view, int32_t uid)
+    {
+        if (uid <= 0) return false;
+        auto it = H.byUid.find(uid);
+        if (it == H.byUid.end() || !it->second) return false;
+        auto si = H.sel.find(it->second);
+        if (si == H.sel.end() || !si->second.r.get()) return false;
+        if (H.mc)
+        {
+            if (view < 0 || view >= s2nmc::kViews) return false;
+            return H.perPrev[view].count(reinterpret_cast<uintptr_t>(it->second)) > 0;
+        }
+        return true;
+    }
     int md_apply(uint64_t actor, const MdHit& h, int64_t atk)
     {
         if (!actor || !g_ddBuild || !g_ddDet) return 0;
@@ -10038,7 +10392,7 @@ namespace s2nat
         std::string bone = h.bone;
         dd_bone_ok(bone);
         FName fn(u2w(bone).c_str(), FNAME_Add);
-        a.bi = (md_bullet(h.src) || bone == "None") ? 0u : fn.GetComparisonIndex().ToUnstableInt();
+        a.bi = bone == "None" ? 0u : fn.GetComparisonIndex().ToUnstableInt();
         if (a.bi == 0u) a.bn = 0u;
         uint32_t who = atk < 0 || atk >= 0x8000000 ? kNoAtk : (uint32_t)atk;
         int r = dd_apply_seh(reinterpret_cast<uint8_t*>(actor), &a, who);
@@ -10228,3 +10582,5 @@ void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
     l.register_function("s2n_nat_dump171", guarded<lua_dump171>);
     l.register_function("s2n_nat_dump172", guarded<lua_dump172>);
 }
+
+extern "C" void s2n_nat_host_view_reset(int view) { host_view_reset(view); }

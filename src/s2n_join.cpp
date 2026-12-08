@@ -18,6 +18,7 @@
 #include <vector>
 extern "C" bool s2n_save_api_folder(std::wstring* out);
 #ifndef S2N_JOIN_TEST
+#include <atomic>
 #include <mutex>
 #include <thread>
 #include "s2m_oodle.h"
@@ -512,15 +513,24 @@ namespace s2n_join
             return r;
         }
     };
+    static auto live_pawn_ptr(uintptr_t p) -> UObject*
+    {
+        if (p < 0x10000) return nullptr;
+        __try
+        {
+            auto* o = reinterpret_cast<UObject*>(p);
+            int32_t idx = o->GetInternalIndex();
+            if (idx < 0) return nullptr;
+            FUObjectItem* it = FUObjectArray::IndexToObject(idx);
+            if (!it || it->GetUObject() != o) return nullptr;
+            if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)))) return nullptr;
+            return o;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    }
     static auto live_pawn(double a) -> UObject*
     {
-        auto p = static_cast<uintptr_t>(a);
-        if (!p || !UObject::IsReal(reinterpret_cast<void*>(p))) return nullptr;
-        auto* o = reinterpret_cast<UObject*>(p);
-        FUObjectItem* it = FUObjectArray::IndexToObject(o->GetInternalIndex());
-        if (!it || it->GetUObject() != o) return nullptr;
-        if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)))) return nullptr;
-        return o;
+        return live_pawn_ptr(static_cast<uintptr_t>(a));
     }
     using EqRecFn = uint8_t* (*)(void*, uint32_t);
     using EqOffFn = uint32_t* (*)(void*, uint32_t*, uint32_t);
@@ -643,16 +653,31 @@ namespace s2n_join
         char b[96];
         return eq_sid_raw(id, b, (int)sizeof b) > 0 ? std::string(b) : std::string();
     }
-    static auto worn_read(UObject* pw, std::vector<std::pair<int, std::string>>& out) -> bool
+    static auto worn_read_filtered(UObject* pw, bool skipInPack, std::vector<std::pair<int, std::string>>& out) -> bool
     {
         out.clear();
         if (!pw || !eq_ready()) return false;
         uint8_t* obj = eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         uint32_t ids[17] = {0};
         if (!obj || !eq_ids_raw(obj, ids)) return false;
+        std::vector<uint32_t> pack;
+        int np = 0;
+        if (skipInPack)
+        {
+            pack.resize(4096);
+            np = eq_pack_raw(obj, pack.data(), (int)pack.size());
+            if (np < 0) return false;
+        }
         for (int s = 1; s <= 16; ++s)
         {
             if (ids[s] >= 0xfffffff0u) continue;
+            if (skipInPack)
+            {
+                bool dup = false;
+                for (int i = 0; i < np; ++i)
+                    if (pack[(size_t)i] == ids[s]) { dup = true; break; }
+                if (dup) continue;
+            }
             std::string sid = eq_sid(ids[s]);
             if (!tok_ok(sid))
             {
@@ -662,6 +687,10 @@ namespace s2n_join
             out.push_back({s, sid});
         }
         return true;
+    }
+    static auto worn_read(UObject* pw, std::vector<std::pair<int, std::string>>& out) -> bool
+    {
+        return worn_read_filtered(pw, false, out);
     }
     static auto take_snapshot(const std::wstring& br, UObject* pw, const std::string& sids, const std::string& wc, Snap& s, std::string& err) -> bool
     {
@@ -970,6 +999,9 @@ namespace s2n_join_wsp
     struct Job
     {
         std::mutex m;
+        std::mutex commitM;
+        uint64_t gen = 0;
+        std::atomic<uint64_t> cancelGen{0};
         std::string state = "none";
         std::string detail;
     };
@@ -980,41 +1012,67 @@ namespace s2n_join_wsp
         return j;
     }
 
-    void set(const std::string& st, const std::string& d)
+    bool cancelled(uint64_t myGen)
+    {
+        return myGen <= job().cancelGen.load(std::memory_order_acquire);
+    }
+
+    void set(uint64_t myGen, const std::string& st, const std::string& d)
     {
         std::lock_guard<std::mutex> l(job().m);
+        if (myGen != job().gen) return;
         job().state = st;
         job().detail = d;
     }
 
-    void work(std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip)
+    void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip)
     {
         try
         {
+            if (cancelled(myGen)) return;
             auto t0 = std::chrono::steady_clock::now();
             std::wstring sav = dir + s2n_join::widen(guid) + L".sav";
             std::string cf, blob, e;
-            if (!s2n_join::read_file(sav, cf)) { set("fail", "client save " + guid + ".sav unreadable"); return; }
-            if (!s2n_join::read_file(br + L"wp_in\\" + s2n_join::widen(file), blob)) { set("fail", "world package " + file + " unreadable"); return; }
+            if (!s2n_join::read_file(sav, cf)) { set(myGen, "fail", "client save " + guid + ".sav unreadable"); return; }
+            if (!s2n_join::read_file(br + L"wp_in\\" + s2n_join::widen(file), blob)) { set(myGen, "fail", "world package " + file + " unreadable"); return; }
             s2m_wpkg::Pkg k;
-            if (!s2m_wpkg::parse(blob, k, e)) { set("fail", "world package: " + e); return; }
+            if (!s2m_wpkg::parse(blob, k, e)) { set(myGen, "fail", "world package: " + e); return; }
+            if (cancelled(myGen)) return;
             s2m_savefile::Opt o;
             o.keepPos = !own;
             o.vitals = true;
             o.strip = strip;
             s2m_wsplice::Out out;
-            if (!s2m_wsplice::run(cf, k.data, s2m_oodle::codec(), o, out, e)) { set("fail", e); return; }
-            std::string now;
-            if (!s2n_join::read_file(sav, now) || now != cf) { set("fail", "the game wrote this client save again during the splice"); return; }
-            if (!s2m_wpkg::write_atomic(br + L"wsp_backup.sav", cf)) { set("fail", "backup wsp_backup.sav not written"); return; }
-            std::string info = guid + ".sav before the splice with " + file + "\n";
-            s2m_wpkg::write_atomic(br + L"wsp_backup.txt", info);
-            if (!s2m_wpkg::write_atomic(sav, out.file))
+            if (!s2m_wsplice::run(cf, k.data, s2m_oodle::codec(), o, out, e)) { set(myGen, "fail", e); return; }
+            std::string failMsg;
+            bool aborted = false;
             {
-                s2m_wpkg::write_atomic(sav, cf);
-                set("fail", "spliced save not written or read back wrong: original put back");
-                return;
+                std::lock_guard<std::mutex> cl(job().commitM);
+                if (cancelled(myGen))
+                {
+                    aborted = true;
+                }
+                else
+                {
+                    std::string now;
+                    if (!s2n_join::read_file(sav, now) || now != cf)
+                        failMsg = "the game wrote this client save again during the splice";
+                    else if (!s2m_wpkg::write_atomic(br + L"wsp_backup.sav", cf))
+                        failMsg = "backup wsp_backup.sav not written";
+                    else
+                    {
+                        std::string info = guid + ".sav before the splice with " + file + "\n";
+                        s2m_wpkg::write_atomic(br + L"wsp_backup.txt", info);
+                        if (!s2m_wpkg::write_atomic(sav, out.file))
+                        {
+                            s2m_wpkg::write_atomic(sav, cf);
+                            failMsg = "spliced save not written or read back wrong: original put back";
+                        }
+                    }
+                }
             }
+            if (aborted) return;
+            if (!failMsg.empty()) { set(myGen, "fail", failMsg); return; }
             long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
             char d[700];
             std::snprintf(d, sizeof d,
@@ -1024,28 +1082,36 @@ namespace s2n_join_wsp
             std::string det = d;
             if (!out.hostInv.empty()) det += " host_inv=[" + out.hostInv + "]";
             if (!out.clientInv.empty()) det += " client_inv=[" + out.clientInv + "]";
-            set("done", det);
+            set(myGen, "done", det);
         }
-        catch (const std::exception& x) { set("fail", std::string("exception: ") + x.what()); }
-        catch (...) { set("fail", "exception"); }
+        catch (const std::exception& x) { set(myGen, "fail", std::string("exception: ") + x.what()); }
+        catch (...) { set(myGen, "fail", "exception"); }
     }
 }
 
 extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err)
 {
+    uint64_t myGen = 0;
     try
     {
+        if (!s2m_oodle::ready(*err)) return false;
+        if (guid->size() != 32 || file->empty() || file->find_first_of("\\/:") != std::string::npos) { *err = "bad save or package name"; return false; }
         {
             std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
             if (s2n_join_wsp::job().state == "run") { *err = "a splice is already running"; return false; }
+            myGen = ++s2n_join_wsp::job().gen;
+            s2n_join_wsp::job().state = "run";
+            s2n_join_wsp::job().detail.clear();
         }
-        if (!s2m_oodle::ready(*err)) return false;
-        if (guid->size() != 32 || file->empty() || file->find_first_of("\\/:") != std::string::npos) { *err = "bad save or package name"; return false; }
-        s2n_join_wsp::set("run", "");
-        std::thread(s2n_join_wsp::work, *br, s2n_join::widen(*dir), *guid, *file, own, strip).detach();
+        std::thread(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip).detach();
         return true;
     }
-    catch (...) { *err = "exception"; s2n_join_wsp::set("fail", "start exception"); return false; }
+    catch (...)
+    {
+        *err = "exception";
+        if (myGen) s2n_join_wsp::set(myGen, "fail", "start exception");
+        return false;
+    }
 }
 
 extern "C" bool s2n_join_api_wsppoll(std::string* state, std::string* detail)
@@ -1054,6 +1120,22 @@ extern "C" bool s2n_join_api_wsppoll(std::string* state, std::string* detail)
     *state = s2n_join_wsp::job().state;
     *detail = s2n_join_wsp::job().detail;
     return true;
+}
+
+extern "C" void s2n_join_api_wspcancel()
+{
+    {
+        std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
+        uint64_t g = s2n_join_wsp::job().gen;
+        uint64_t prev = s2n_join_wsp::job().cancelGen.load(std::memory_order_relaxed);
+        if (g > prev) s2n_join_wsp::job().cancelGen.store(g, std::memory_order_release);
+        if (s2n_join_wsp::job().state == "run")
+        {
+            s2n_join_wsp::job().state = "none";
+            s2n_join_wsp::job().detail.clear();
+        }
+    }
+    std::lock_guard<std::mutex> cl(s2n_join_wsp::job().commitM);
 }
 
 
@@ -1101,7 +1183,20 @@ extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out)
     {
         out->clear();
         std::vector<std::pair<int, std::string>> wv;
-        if (!s2n_join::worn_read(s2n_join::live_pawn((double)pawn), wv)) return false;
+        if (!s2n_join::worn_read(s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn)), wv)) return false;
+        for (auto& [slot, sid] : wv) { if (!out->empty()) *out += ","; *out += std::to_string(slot) + "=" + sid; }
+        return true;
+    }
+    catch (...) { return false; }
+}
+
+extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out)
+{
+    try
+    {
+        out->clear();
+        std::vector<std::pair<int, std::string>> wv;
+        if (!s2n_join::worn_read_filtered(s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn)), true, wv)) return false;
         for (auto& [slot, sid] : wv) { if (!out->empty()) *out += ","; *out += std::to_string(slot) + "=" + sid; }
         return true;
     }
@@ -1112,7 +1207,7 @@ extern "C" bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string* err)
 {
     try
     {
-        UObject* pw = s2n_join::live_pawn((double)pawn);
+        UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
         if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         uint32_t out = 0xffffffffu;
@@ -1128,7 +1223,7 @@ extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int sl
 {
     try
     {
-        UObject* pw = s2n_join::live_pawn((double)pawn);
+        UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
         if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         if (!obj) { *err = "sem inventario"; return false; }
@@ -1148,6 +1243,27 @@ extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int sl
         return false;
     }
     catch (...) { *err = "excecao"; return false; }
+}
+extern "C" bool s2n_hand_sid(char* out, int cap)
+{
+    if (!out || cap < 2) return false;
+    out[0] = 0;
+    try
+    {
+        UObject* med = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, STR("/Script/Stalker2.Default__CppMediator"));
+        if (!med) return false;
+        s2n_join::Call c(med, STR("GetPlayerItemInHandsData"));
+        if (!c.run()) return false;
+        int32_t base = c.off();
+        std::wstring m = c.take_str(base + 8);
+        std::wstring sup = c.take_str(base + 0x18);
+        (void)sup;
+        std::string s = s2n_join::narrow(m);
+        if (!s2n_join::tok_ok(s) || (int)s.size() >= cap) return false;
+        std::memcpy(out, s.c_str(), s.size() + 1);
+        return true;
+    }
+    catch (...) { out[0] = 0; return false; }
 }
 #else
 extern "C" void s2n_join_api_test_dir(const std::wstring* d) { s2n_join::g_testDir = *d; }

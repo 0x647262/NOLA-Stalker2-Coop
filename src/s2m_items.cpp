@@ -22,6 +22,7 @@
 #include <iterator>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace s2m_items
 {
@@ -331,9 +332,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             uint64_t snapAddr = 0; // diagnostic only: pawn address at the container snapshot
             std::optional<std::string> mine, denied, psid;
             std::optional<Counts> psnap;
+            Counts wornSnap;
+            bool hasWorn = false;
             bool psnapInf = false;
             long long denies = 0, grants = 0;
             std::optional<Counts> cfirst, clast, plast;
+            Counts plastWorn;
+            bool hasPlastWorn = false;
             Counts ceq, cpre;
             size_t cix = 0;
             std::optional<std::vector<s2x_is::Inst>> pinst;
@@ -353,6 +358,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             std::string id;
             Counts snap;
+            Counts wornSnap;
+            bool hasWorn = false;
             std::optional<std::string> guid;
         };
         struct Ss
@@ -439,7 +446,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool hasGv = false;
             Counts gv, held;
             bool nat = false;
-            double at = 0;
+            double at = 0, rcAt = 0;
         };
         struct ClM
         {
@@ -671,17 +678,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         };
         struct Qg
         {
-            bool loaded = false, based = false, nat = false, fresh = false;
+            bool loaded = false, based = false, nat = false, fresh = false, freshCid = false;
             std::set<std::string> mine, seenC;
             Counts base, put;
             std::optional<uint64_t> pAddr;
-            double at = 0, waitT = 0;
+            double at = 0, waitT = 0, freshAt = -1e9;
             size_t ix = 0;
             std::optional<QgWin> win;
             std::optional<std::pair<std::string, double>> g;
             std::map<std::string, std::vector<std::string>> led;
             std::map<std::string, double> hold;
             std::vector<std::string> todo;
+            std::map<std::string, std::vector<std::string>> rel;
             long long claims = 0, grants = 0, dups = 0, rms = 0, nosrc = 0;
             int err = 0;
         };
@@ -795,6 +803,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             return S().qS.count(sid) != 0 || S().qSh.count(sid) != 0;
         }
 
+        bool isSid(const std::string& s)
+        {
+            State& st = S();
+            if (st.sidS.empty())
+                for (auto& x : sids()) st.sidS.insert(x);
+            return st.sidS.count(s) != 0;
+        }
+
         Counts countAll(Obj o)
         {
             Counts t;
@@ -803,11 +819,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Counts raw;
             if (E().natItems(o, 0, true, raw))
             {
-                State& st = S();
-                if (st.sidS.empty())
-                    for (auto& x : sids()) st.sidS.insert(x);
                 for (auto& kv : raw)
-                    if (kv.second > 0 && st.sidS.count(kv.first)) t[kv.first] = kv.second;
+                    if (kv.second > 0 && isSid(kv.first)) t[kv.first] = kv.second;
                 return t;
             }
             for (auto& s : sids())
@@ -816,6 +829,17 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (E().count(o, s, n) && n > 0) t[s] = n;
             }
             return t;
+        }
+
+        bool wornCounts(Obj pw, Counts& out)
+        {
+            out.clear();
+            if (!VAL(pw)) return false;
+            std::string s;
+            if (!E().wornExtra(pw, s)) return false;
+            for (auto& kv : s2m_worn::parse(s))
+                if (isSid(kv.second)) out[kv.second] += 1;
+            return true;
         }
     }
 
@@ -1459,6 +1483,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.tk.mineLoaded = true;
             if (HOST()) takenLoad();
             else E().writeText("taken_mine.txt", "");
+            st.ss = Ss{};
+            if (!HOST()) E().writeText("ss_box.txt", "");
             st.loot.xi = 0;
             st.loot.given.clear();
             st.loot.qkeep.clear();
@@ -1864,7 +1890,41 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             double d = 0;
             bool ambiguous = false;
         };
-        void gRemember(const std::string& key, const std::string& cls, const std::string& mesh, const GMatch& m)
+        struct GSweepActor
+        {
+            Obj o = 0;
+            std::string local;
+            V3 pos;
+            bool hid = false;
+        };
+        struct GSweepIndex
+        {
+            std::unordered_map<std::string, std::unordered_map<std::string, std::vector<GSweepActor>>> byClsMesh;
+            std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, Ground::Copy>>> goneByClsMesh;
+
+            void syncGoneAdd(const Ground::Copy& c)
+            {
+                goneByClsMesh[c.cls][c.mesh][c.local] = c;
+            }
+            void syncGoneErase(const std::string& cls, const std::string& mesh, const std::string& local)
+            {
+                auto ci = goneByClsMesh.find(cls);
+                if (ci == goneByClsMesh.end()) return;
+                auto mi = ci->second.find(mesh);
+                if (mi == ci->second.end()) return;
+                mi->second.erase(local);
+            }
+            void markHidden(const std::string& cls, const std::string& mesh, const std::string& local)
+            {
+                auto ci = byClsMesh.find(cls);
+                if (ci == byClsMesh.end()) return;
+                auto mi = ci->second.find(mesh);
+                if (mi == ci->second.end()) return;
+                for (auto& a : mi->second)
+                    if (a.local == local) a.hid = true;
+            }
+        };
+        void gRemember(const std::string& key, const std::string& cls, const std::string& mesh, const GMatch& m, GSweepIndex* idx = nullptr)
         {
             if (key.empty() || m.local.empty() || m.ambiguous) return;
             Ground& G = S().ground;
@@ -1873,11 +1933,110 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (m.o && old != G.used.end() && old->second.local != m.local)
             {
                 std::string previous = old->second.local;
+                std::string prevCls = old->second.cls;
+                std::string prevMesh = old->second.mesh;
                 for (auto& kv : G.used) if (kv.second.local == previous) kv.second = copy;
                 G.gone.erase(previous);
+                if (idx) idx->syncGoneErase(prevCls, prevMesh, previous);
             }
             G.used[key] = copy;
             G.gone[m.local] = copy;
+            if (idx) idx->syncGoneAdd(copy);
+        }
+        GMatch gFindSweep(double x, double y, double z, const std::string& cls, const std::string& mesh, GSweepIndex& idx)
+        {
+            std::string key = gKey(x, y, z, cls, mesh);
+            if (key.empty()) return {};
+            Ground& G = S().ground;
+            const V3 at{x, y, z};
+            auto bound = G.used.find(key);
+            const std::vector<GSweepActor>* actors = nullptr;
+            auto ci = idx.byClsMesh.find(cls);
+            if (ci != idx.byClsMesh.end())
+            {
+                auto mi = ci->second.find(mesh);
+                if (mi != ci->second.end()) actors = &mi->second;
+            }
+            if (bound != G.used.end() && (!actors || actors->empty()))
+                return GMatch{0, bound->second.local, bound->second.pos};
+            std::vector<GMatch> copies;
+            std::set<std::string> present;
+            if (actors)
+            {
+                for (const auto& a : *actors)
+                {
+                    bool hid = a.hid;
+                    V3 q = a.pos;
+                    auto u = G.gone.find(a.local);
+                    if (u != G.gone.end())
+                    {
+                        if (gDist(q, u->second.pos) > G_RADIUS) hid = true;
+                        q = u->second.pos;
+                    }
+                    if (!(gDist(q, at) <= G_RADIUS + G_MARGIN)) continue;
+                    if (hid)
+                    {
+                        Ground::Copy gc{a.local, cls, mesh, q};
+                        G.gone[a.local] = gc;
+                        idx.syncGoneAdd(gc);
+                    }
+                    copies.push_back(GMatch{hid ? 0 : a.o, a.local, q});
+                    present.insert(a.local);
+                }
+            }
+            if (bound != G.used.end())
+            {
+                const auto& c = bound->second;
+                GMatch done{0, c.local, c.pos};
+                for (auto m : copies) if (m.local == c.local)
+                {
+                    m.d = gDist(m.pos, at);
+                    return m;
+                }
+                GMatch replacement;
+                int nearby = 0;
+                for (const auto& m : copies)
+                {
+                    if (gDist(m.pos, c.pos) <= G_MARGIN) ++nearby;
+                    if (m.o && gPos(m.pos.x, m.pos.y, m.pos.z) == gPos(c.pos.x, c.pos.y, c.pos.z)) replacement = m;
+                }
+                if (replacement.o && nearby == 1)
+                {
+                    replacement.d = gDist(replacement.pos, at);
+                    if (replacement.d <= G_RADIUS) return replacement;
+                }
+                return done;
+            }
+            auto gci = idx.goneByClsMesh.find(cls);
+            if (gci != idx.goneByClsMesh.end())
+            {
+                auto gmi = gci->second.find(mesh);
+                if (gmi != gci->second.end())
+                {
+                    for (const auto& kv : gmi->second)
+                    {
+                        if (!present.count(kv.first) && gDist(kv.second.pos, at) <= G_RADIUS + G_MARGIN)
+                            copies.push_back(GMatch{0, kv.first, kv.second.pos});
+                    }
+                }
+            }
+            GMatch best;
+            double first = G_RADIUS + G_MARGIN + 1, second = first;
+            for (auto m : copies)
+            {
+                m.d = gDist(m.pos, at);
+                if (!(m.d <= G_RADIUS + G_MARGIN)) continue;
+                if (m.d < first) { second = first; first = m.d; best = m; }
+                else if (m.d < second) second = m.d;
+            }
+            if (first > G_RADIUS) return {};
+            if (!best.local.empty() && second - first <= G_MARGIN)
+            {
+                GMatch unsure;
+                unsure.ambiguous = true;
+                return unsure;
+            }
+            return best;
         }
         GMatch gFind(double x, double y, double z, const std::string& cls, const std::string& mesh, const std::vector<Obj>* pre = nullptr)
         {
@@ -2324,21 +2483,69 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (FON("taken") && st.tk.loaded && now >= G.sweepAt)
             {
                 G.sweepAt = now + 5;
-                std::vector<std::string> TL = st.tk.list;
-                std::unordered_map<std::string, std::vector<Obj>> byCls;
-                for (auto& k : TL)
+                struct SweepKey
+                {
+                    std::string raw, body, cls, mesh;
+                    double x = 0, y = 0, z = 0;
+                };
+                std::vector<SweepKey> keys;
+                std::unordered_map<std::string, std::unordered_set<std::string>> wantedMeshes;
+                for (const auto& k : st.tk.list)
                 {
                     if (!startsWith(k, "item@")) continue;
+                    std::string body = k.substr(5);
                     std::string xyz[3], cls, mesh;
-                    if (!gParse(k.substr(5), xyz, cls, mesh)) continue;
-                    auto it = byCls.find(cls);
-                    if (it == byCls.end()) it = byCls.emplace(cls, E().all(cls.c_str())).first;
-                    GMatch m = gFind(numOr(xyz[0], 0), numOr(xyz[1], 0), numOr(xyz[2], 0), cls, mesh, &it->second);
-                    if (!m.local.empty())
+                    if (!gParse(body, xyz, cls, mesh)) continue;
+                    SweepKey sk;
+                    sk.raw = k;
+                    sk.body = std::move(body);
+                    sk.x = numOr(xyz[0], 0);
+                    sk.y = numOr(xyz[1], 0);
+                    sk.z = numOr(xyz[2], 0);
+                    sk.cls = std::move(cls);
+                    sk.mesh = std::move(mesh);
+                    wantedMeshes[sk.cls].insert(sk.mesh);
+                    keys.push_back(std::move(sk));
+                }
+                if (!keys.empty())
+                {
+                    GSweepIndex idx;
+                    for (const auto& cw : wantedMeshes)
                     {
-                        if (m.o && !gHide(m.o)) continue;
-                        gRemember(k.substr(5), cls, mesh, m);
-                        if (m.o) LOG(sf("NOLA GROUND_SWEEP %s escondido (%.0f cm de %s)", E().name(m.o).c_str(), m.d, k.c_str()));
+                        const std::string& cls = cw.first;
+                        const auto& meshes = cw.second;
+                        auto& byMesh = idx.byClsMesh[cls];
+                        for (Obj o : E().all(cls.c_str()))
+                        {
+                            if (!VAL(o) || dropHas(o)) continue;
+                            std::string m = meshOf(o);
+                            if (!meshes.count(m)) continue;
+                            bool hid = false;
+                            V3 q;
+                            if (!E().hidden(o, hid) || !E().loc(o, q) || gPos(q.x, q.y, q.z).empty()) continue;
+                            byMesh[m].push_back(GSweepActor{o, gLocal(o), q, hid});
+                        }
+                    }
+                    for (const auto& kv : G.gone)
+                    {
+                        auto wi = wantedMeshes.find(kv.second.cls);
+                        if (wi != wantedMeshes.end() && wi->second.count(kv.second.mesh))
+                            idx.syncGoneAdd(kv.second);
+                    }
+                    for (const auto& sk : keys)
+                    {
+                        GMatch m = gFindSweep(sk.x, sk.y, sk.z, sk.cls, sk.mesh, idx);
+                        if (!m.local.empty())
+                        {
+                            if (m.o)
+                            {
+                                if (!gHide(m.o)) continue;
+                                idx.markHidden(sk.cls, sk.mesh, m.local);
+                            }
+                            if (m.o || G.used.find(sk.body) == G.used.end())
+                                gRemember(sk.body, sk.cls, sk.mesh, m, &idx);
+                            if (m.o) LOG(sf("NOLA GROUND_SWEEP %s escondido (%.0f cm de %s)", E().name(m.o).c_str(), m.d, sk.raw.c_str()));
+                        }
                     }
                 }
             }
@@ -2566,10 +2773,33 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         void rmC(const std::string& sid, const std::string& it, long long n) { itemRemoveI("C", sid, it, lld(n), true); }
         void rmP(const std::string& sid, long long n) { itemRemoveI("P", sid, lld(n), "", false); }
         bool isOn() { return FON("istate"); }
-        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok)
+        int invWidgetState()
+        {
+            auto ws = E().all("InventoryNew");
+            if (ws.empty())
+            {
+                Obj w = E().first("InventoryNew");
+                if (!VAL(w)) return 0;
+                ws.push_back(w);
+            }
+            bool anyValid = false, anyReadable = false;
+            for (Obj w : ws)
+            {
+                if (!VAL(w)) continue;
+                anyValid = true;
+                bool v = false;
+                if (E().visible(w, v))
+                {
+                    anyReadable = true;
+                    if (v) return 2;
+                }
+            }
+            return !anyValid ? 0 : (anyReadable ? 1 : 3);
+        }
+        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state = true)
         {
             std::vector<s2x_is::Inst> v;
-            ok = VAL(o) && E().natInst(o, where, true, v);
+            ok = VAL(o) && E().natInst(o, where, state, v);
             if (!ok) v.clear();
             return v;
         }
@@ -3207,13 +3437,6 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             L.crd = LsRead{*sid, id, NOW() + F("lsctake", 0.3), false};
         }
-        bool isSid(const std::string& s)
-        {
-            State& st = S();
-            if (st.sidS.empty())
-                for (auto& x : sids()) st.sidS.insert(x);
-            return st.sidS.count(s) != 0;
-        }
         Counts lsLoot(const Counts& c)
         {
             Counts r;
@@ -3231,13 +3454,20 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Obj pw = E().pawn();
             if (!VAL(pw)) return;
             long long m = 0;
+            Counts before = *K.psnap;
             Counts now = invSnapI(pw, m);
+            Counts afterWorn;
+            if (K.hasWorn && wornCounts(pw, afterWorn))
+            {
+                for (auto& kv : K.wornSnap) before[kv.first] += kv.second;
+                for (auto& kv : afterWorn) now[kv.first] += kv.second;
+            }
             for (auto& kv : now)
             {
-                long long d = kv.second - g0(*K.psnap, kv.first);
+                long long d = kv.second - g0(before, kv.first);
                 if (d > 0) took[kv.first] = d;
             }
-            for (auto& kv : *K.psnap)
+            for (auto& kv : before)
             {
                 long long d = kv.second - g0(now, kv.first);
                 if (d > 0) lost[kv.first] = d;
@@ -3410,8 +3640,17 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             K.cix = st.tk.loaded ? st.tk.list.size() : 0;
             Obj pw = E().pawn();
             Counts p;
-            if (VAL(pw) && E().natItems(pw, 0, true, p)) K.plast = p;
-            else K.plast.reset();
+            if (VAL(pw) && E().natItems(pw, 0, true, p))
+            {
+                K.plast = p;
+                K.hasPlastWorn = wornCounts(pw, K.plastWorn);
+            }
+            else
+            {
+                K.plast.reset();
+                K.plastWorn.clear();
+                K.hasPlastWorn = false;
+            }
         }
         void lsCreadDep(const LsRead& R, Obj w, const Counts& cur)
         {
@@ -3634,9 +3873,17 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
 
         bool clIs(Obj pw);
-        std::string invDeltaK(const Lock& K, const Counts& after)
+        std::string invDeltaK(const Lock& K, const Counts& after, const Counts* afterWorn = nullptr)
         {
             if (K.psnapInf) return "";
+            if (K.hasWorn && afterWorn)
+            {
+                Counts before = *K.psnap;
+                Counts cur = after;
+                for (auto& kv : K.wornSnap) before[kv.first] += kv.second;
+                for (auto& kv : *afterWorn) cur[kv.first] += kv.second;
+                return invDelta(before, cur);
+            }
             return invDelta(*K.psnap, after);
         }
         bool busyOn() { return FON("cbusy") && FON("locks"); }
@@ -3801,6 +4048,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             K.cfirst.reset();
             K.clast.reset();
             K.plast.reset();
+            K.plastWorn.clear();
+            K.hasPlastWorn = false;
             K.ceq.clear();
             K.cpre.clear();
             K.cix = 0;
@@ -3819,6 +4068,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             K.denied.reset();
             K.psid.reset();
             K.psnap.reset();
+            K.wornSnap.clear();
+            K.hasWorn = false;
             K.psnapInf = false;
             K.snapAddr = 0;
             depReset(K);
@@ -3887,7 +4138,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (E().natItems(w, 1, false, c)) K.clast = c;
             Obj pw = E().pawn();
             Counts p;
-            if (VAL(pw) && E().natItems(pw, 0, true, p)) K.plast = p;
+            if (VAL(pw) && E().natItems(pw, 0, true, p))
+            {
+                K.plast = p;
+                K.hasPlastWorn = wornCounts(pw, K.plastWorn);
+            }
             if (isOn() && K.pinst)
             {
                 bool ok = false;
@@ -3895,22 +4150,38 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (ok) K.winst = v;
             }
         }
-        std::string depItems(const Lock& K, const Counts& after)
+        std::string depItems(const Lock& K, const Counts& after, const Counts* afterWorn = nullptr)
         {
             if (K.psnapInf || !K.psnap || !K.cfirst) return "";
+            Counts before = *K.psnap;
+            Counts cur = after;
+            Counts localWorn;
+            Obj pw = E().pawn();
+            const Counts* aw = afterWorn;
+            if (!aw && VAL(pw) && wornCounts(pw, localWorn)) aw = &localWorn;
+            if (K.hasWorn && aw)
+            {
+                for (auto& kv : K.wornSnap) before[kv.first] += kv.second;
+                for (auto& kv : *aw) cur[kv.first] += kv.second;
+            }
             Counts pc;
             bool hasPc = false;
-            Obj pw = E().pawn();
             if (K.plast && VAL(pw)) hasPc = E().natItems(pw, 0, true, pc);
+            Counts plast = K.plast ? *K.plast : Counts();
+            if (hasPc && K.hasPlastWorn && aw)
+            {
+                for (auto& kv : K.plastWorn) plast[kv.first] += kv.second;
+                for (auto& kv : *aw) pc[kv.first] += kv.second;
+            }
             std::vector<std::string> r;
-            for (auto& kv : *K.psnap)
+            for (auto& kv : before)
             {
                 const std::string& it = kv.first;
-                long long lost = kv.second - g0(after, it);
+                long long lost = kv.second - g0(cur, it);
                 if (lost <= 0 || qs(it) || !isSid(it)) continue;
                 long long base = g0(*K.cfirst, it) + g0(K.ceq, it) - g0(K.cpre, it);
                 long long wd = K.clast ? std::max<long long>(0, g0(*K.clast, it) - base) : 0;
-                long long pt = hasPc ? std::max<long long>(0, g0(*K.plast, it) - g0(pc, it)) : 0;
+                long long pt = hasPc ? std::max<long long>(0, g0(plast, it) - g0(pc, it)) : 0;
                 long long d = std::min<long long>(lost, wd + pt);
                 if (d > 0) r.push_back(it + "x" + lld(d));
             }
@@ -4003,6 +4274,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     LOG("NOLA LOCK_GRANT " + *id + (held ? " (conflito: host fica)" : ""));
                     K.psid = contKey(*id);
                     K.psnap.reset();
+                    K.wornSnap.clear();
+                    K.hasWorn = false;
                     K.psnapInf = false;
                     K.snapAddr = 0;
                     depReset(K);
@@ -4010,6 +4283,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     {
                         long long m;
                         K.psnap = invSnapI(pw, m);
+                        K.hasWorn = wornCounts(pw, K.wornSnap);
                         K.snapAddr = E().addr(pw);
                         nola::diag::note("A2|lock|" + *K.psid, "snapshot", NOW(), [&] {
                             return "NOLA A2 container " + *K.psid + " snapshot bound to pawn " + std::to_string(K.snapAddr) + " with " + std::to_string(K.psnap->size()) + " SIDs";
@@ -4040,6 +4314,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 K.mine.reset();
                 K.psid.reset();
                 K.psnap.reset();
+                K.wornSnap.clear();
+                K.hasWorn = false;
                 K.psnapInf = false;
                 K.snapAddr = 0;
                 depReset(K);
@@ -4065,7 +4341,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     {
                         long long m;
                         Counts after = invSnapI(pw, m);
-                        std::string items = invDeltaK(K, after);
+                        Counts afterWorn;
+                        const bool hasAfterWorn = wornCounts(pw, afterWorn);
+                        std::string items = invDeltaK(K, after, hasAfterWorn ? &afterWorn : nullptr);
                         std::vector<s2x_is::IState> igain, ilost;
                         if (isOn() && K.pinst)
                         {
@@ -4092,7 +4370,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             LOG("NOLA ptake: tirado do recipiente " + *K.psid + ": " + items);
                         }
                         else LOG("NOLA ptake: recipiente " + *K.psid + " fechado sem tirar nada");
-                        std::string put = depOn() ? depItems(K, after) : std::string();
+                        std::string put = depOn() ? depItems(K, after, hasAfterWorn ? &afterWorn : nullptr) : std::string();
                         if (!put.empty())
                         {
                             Ls& L = st.ls;
@@ -4113,6 +4391,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         }
                         K.psid.reset();
                         K.psnap.reset();
+                        K.wornSnap.clear();
+                        K.hasWorn = false;
                         K.psnapInf = false;
                         K.snapAddr = 0;
                         depReset(K);
@@ -4292,6 +4572,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 SsOpen o;
                 o.id = *mine;
                 o.snap = invSnapI(pw, m);
+                o.hasWorn = wornCounts(pw, o.wornSnap);
                 Obj ia = interacted(pw);
                 std::string g;
                 if (ia && E().guidHex(ia, g)) o.guid = g;
@@ -4307,13 +4588,20 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             else if (Sx.open && (!mine || *mine != Sx.open->id))
             {
                 long long m;
+                Counts before = Sx.open->snap;
                 Counts after = invSnapI(pw, m);
+                Counts afterWorn;
+                if (Sx.open->hasWorn && wornCounts(pw, afterWorn))
+                {
+                    for (auto& kv : Sx.open->wornSnap) before[kv.first] += kv.second;
+                    for (auto& kv : afterWorn) after[kv.first] += kv.second;
+                }
                 std::vector<std::string> ops;
                 long long ghost = 0;
                 bool boxDirty = false;
                 for (auto& sid : sids())
                 {
-                    long long d = g0(after, sid) - g0(Sx.open->snap, sid);
+                    long long d = g0(after, sid) - g0(before, sid);
                     if (d != 0 && FON("ssbox")) { boxAdd(sid, -d, false); boxDirty = true; }
                     if (d != 0)
                         nola::diag::note("A1|stash|" + sid, d > 0 ? "removed" : "added", now, [&] {
@@ -4901,9 +5189,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
         std::optional<uint64_t> clOpenAddr(Obj lp)
         {
-            Obj w = E().first("InventoryNew");
-            bool vis = false;
-            if (!VAL(w) || !E().visible(w, vis) || !vis) return std::nullopt;
+            if (invWidgetState() != 2) return std::nullopt;
             Obj a = interacted(lp);
             if (!a) return std::nullopt;
             return E().addr(a);
@@ -6025,6 +6311,19 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     {
                         bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr);
                         E().setInteraction(o, on);
+                        if (!HOST() && on && B.nat && !B.hstr.empty() && (!C.open || *C.open != hid) && (!C.cnt || C.cnt->hid != hid) &&
+                            d2(*W) <= sq(F("clpollr", 600)) && now - B.rcAt >= F("clpolls", 1.0) && E().invReadable(o))
+                        {
+                            B.rcAt = now;
+                            Counts ct, cq;
+                            clCount(o, true, ct, cq);
+                            std::string cur = clEnc(clAdd(ct, cq));
+                            if (cur != B.hstr)
+                            {
+                                if (FON("cllog")) LOG(sf("NOLA cloot: mudanca local detectada em %s sem janela (%s -> %s): enviando #CLT", hid.c_str(), B.hstr.c_str(), cur.c_str()));
+                                clClosed(C, now, hid, "b");
+                            }
+                        }
                         if (!B.nat)
                         {
                             bool hide = clMeshHide(hid);
@@ -6697,8 +6996,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             auto gt = E().gameSecs();
             nola::diag::note("A6|campaign", "rotated", NOW(), [&] {
-                return "NOLA A6 campaign rotated: stash ledger keeps " + std::to_string(S().ss.hist.size()) + " ops (gameSecs " +
-                       (gt ? std::to_string((long long)*gt) : std::string("nil")) + "); stash_ledger.txt/ss_box.txt are not archived";
+                return "NOLA A6 campaign rotated: stash ledger cleared (had " + std::to_string(S().ss.hist.size()) + " ops, gameSecs " +
+                       (gt ? std::to_string((long long)*gt) : std::string("nil")) + "); stash_ledger.txt/ss_box.txt archived";
             });
         }
         tkReset("campanha nova do host");

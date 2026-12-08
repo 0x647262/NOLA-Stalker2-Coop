@@ -78,6 +78,9 @@ slscrlf	i	1
 sluacmd	i	0
 smaxclients	i	4
 smcworld	i	1
+smdprimary	i	1
+smdwin	f	2.5
+smdmaxr	f	60000
 smeleesync	i	1
 smeshsafe	i	1
 sn7	i	1
@@ -86,6 +89,8 @@ sn7early	i	1
 sn7samepair	i	1
 sn7sv	i	1
 snatdmg	i	1
+snatdmax	f	500
+snatdcap	f	1000
 snatfd	i	1
 snatwide	i	1
 snatrhost	i	1
@@ -113,7 +118,7 @@ sqcatchs2c	i	1
 ssxinworld	i	1
 snatcloak	i	1
 snatcopy	i	1
-snatlegs	i	1
+snatlegs	i	0
 snatmbh	i	1
 snatqgsafe	i	1
 snatlostfix	i	1
@@ -411,4 +416,6 @@ sclkrttmax	f	1500
 sbuild_md5	s	
 sqdivmute	i	1
 slockbehind	i	1
-sqholdstall	f	15
+sio20	i	1
+snatkind	f	60
+sqholdstall	f	8

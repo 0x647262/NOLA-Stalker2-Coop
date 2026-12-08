@@ -204,6 +204,8 @@ public:
     void tick1000();
     void onSnapshot();
     void onHc(const std::string& payload);
+    void onClock(int view, const std::string& payload);
+    void onClockReply(int view, const std::string& payload);
     void onFlagChanged(const std::string& key, const Val& after);
     std::string outHello();
     std::string outManifest();

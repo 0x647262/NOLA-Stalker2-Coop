@@ -571,7 +571,7 @@ namespace s2m_wshot
             }
             double R2 = std::pow(x0::fd("wsr", 6000), 2);
             size_t mx = (size_t)x0::fi("wvmaxn", 12);
-            for (const Ref& o : x0::all_of(L"Pawn", 0))
+            for (const Ref& o : x0::all_of(L"Pawn"))
             {
                 if (hum.size() >= mx || hum.size() + oth.size() >= 40) break;
                 if (!valid(o) || skip.count(o.address())) continue;
@@ -610,7 +610,7 @@ namespace s2m_wshot
                 std::map<uint64_t, size_t> byAd;
                 for (size_t i = 0; i < hum.size(); ++i) byAd[hum[i].ad] = i;
                 int ns = 0;
-                for (const Ref& vc : x0::all_of(L"VoiceoverSpeechComponent", 0))
+                for (const Ref& vc : x0::all_of(L"VoiceoverSpeechComponent", 0.9))
                 {
                     ns++;
                     if (ns > 64) break;

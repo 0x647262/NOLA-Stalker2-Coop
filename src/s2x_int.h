@@ -1,6 +1,7 @@
 #pragma once
 #include "s2x.h"
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -26,6 +27,15 @@ namespace x0::in
         Val v;
         bool lua_known = false;
         bool has_def = false;
+        std::atomic<uint8_t> ak{0};
+        std::atomic<int64_t> ai{0};
+        std::atomic<double> ad{0.0};
+        void sync_atomics()
+        {
+            ai.store(v.k == Val::nil ? 0 : v.integer(), std::memory_order_relaxed);
+            ad.store(v.k == Val::nil ? 0.0 : v.num(), std::memory_order_relaxed);
+            ak.store((uint8_t)v.k, std::memory_order_release);
+        }
     };
     struct FlagLine
     {
@@ -86,11 +96,13 @@ namespace x0::in
     bool json_num(std::string_view head, std::string_view key, double& out);
     std::string_view snap_head(std::string_view text);
     bool parse_snap(std::string_view text, Snap& s);
+    bool parse_snap(std::string_view text, Snap& s, std::string_view* apps_slice, size_t* x1_vb = nullptr, size_t* x1_ve = nullptr);
     struct App
     {
         std::string a, mesh, parts, mats, statics;
     };
     std::vector<App> parse_apps(std::string_view text);
+    std::vector<App> parse_apps_slice(std::string_view slice);
     uint32_t djb2(std::string_view s);
     std::string hash_hex(std::string_view s);
 
@@ -102,6 +114,7 @@ namespace x0::in
             double at = 0;
             int64_t o = 0;
             int64_t n0 = 0;
+            int64_t cur_n = 0;
             bool done = false, run = false, inq = false, rs = false, inc = false;
         };
         struct Hold
@@ -110,7 +123,7 @@ namespace x0::in
             double at = 0;
         };
         int64_t n = 0, ack = 0, ins = 0;
-        std::map<std::string, Q> p;
+        std::unordered_map<std::string, Q> p;
         std::vector<std::pair<std::string, int64_t>> q;
         std::unordered_map<std::string, double> seen;
         std::vector<Hold> hold;
@@ -119,6 +132,7 @@ namespace x0::in
         bool acked = false;
         std::string ack_out;
         bool has_raw = false;
+        bool merged_is_raw = false;
         std::string raw, merged;
         double raw_t = 0, prune_at = -1e9;
         struct S { int rs = 0, rin = 0, dup = 0, gone = 0; double at = 0; } s;
@@ -166,7 +180,11 @@ namespace x0::in
         std::mutex qmu;
         std::deque<std::function<void()>> posted;
         int64_t dropped = 0;
-        double last = -1, a100 = 0, a1000 = 0;
+        double last = -1, a50 = 0, a100 = 0, a1000 = 0;
+        bool ioUrgent = false;
+        double ioUrgentAt = -1e9;
+        int64_t ioUrgentN = 0;
+        std::string ioUrgentWhy;
         int errmax = 5;
         std::vector<std::string>* logs = nullptr;
         std::function<bool(Mod)> active;
@@ -199,12 +217,27 @@ namespace x0::in
     bool tsv_parse(std::string_view text, std::vector<TsvRow>& rows, std::string* err);
     std::string tsv_unescape(std::string_view v);
 
+    struct Cfg
+    {
+        bool netrel = false;
+        bool nrdoor = false;
+        double netrelmax = 120, netrelhold = 6, netrelseen = 300, peersilent = 5, netlockkeep = 0, peerleft = 60;
+        bool peerbye = true;
+        int netrelper = 40, appsper = 2;
+    };
+    Cfg bridge_cfg();
+
     struct Bridge
     {
         std::recursive_mutex mu;
         struct View
         {
+            struct X1Span
+            {
+                uint32_t tb = 0, tl = 0, pb = 0, pl = 0;
+            };
             Snap snap;
+            std::vector<X1Span> x1_idx;
             std::string last_in_text;
             std::string merged_text;
             bool has_merged = false;
@@ -280,10 +313,13 @@ namespace x0::in
         std::string personal(int v) const;
         const Own* pseudo(std::string_view tag) const;
         std::string make_x1(double now);
+        std::string make_x1(double now, const Cfg& c);
         std::string make_body(const LocalIn& L, double now);
+        std::string make_body(const LocalIn& L, double now, const Cfg& c);
         bool io_step(const LocalIn& L, double now);
         std::string take_in(const std::string& text, double now, bool& changed);
         std::string take_in_view(int v, const std::string& text, double now, bool& changed);
+        std::string take_in_view(int v, const std::string& text, double now, bool& changed, const Cfg& c);
         void run_producers();
         void dispatch();
         void dispatch_view(int v);
@@ -296,15 +332,8 @@ namespace x0::in
     Bridge& bridge();
     bool owner_ported(std::string_view tag);
 
-    struct Cfg
-    {
-        bool netrel = false;
-        bool nrdoor = false;
-        double netrelmax = 120, netrelhold = 6, netrelseen = 300, peersilent = 5, netlockkeep = 0, peerleft = 60;
-        bool peerbye = true;
-        int netrelper = 40, appsper = 2;
-    };
-    Cfg bridge_cfg();
+    using WorldEpochFn = uint64_t (*)();
+    WorldEpochFn& world_epoch_fn();
 
     bool write_atomic(const std::wstring& path, std::string_view bytes);
     bool read_all(const std::wstring& path, std::string& out);

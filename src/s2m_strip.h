@@ -24,4 +24,5 @@ namespace s2m_strip
     };
 
     auto strip(const std::string& raw, Report& rep, std::string& err) -> int;
+    auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int;
 }

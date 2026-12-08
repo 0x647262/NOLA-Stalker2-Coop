@@ -29,7 +29,19 @@ namespace s2n_ds
         void note(uint32_t id, int64_t now)
         {
             for (auto& p : v) if (p.first == id) { p.second = now; return; }
+            if (v.size() >= kMax)
+            {
+                for (size_t i = 0; i < v.size();)
+                {
+                    if (now - v[i].second >= kTtlMs) v.erase(v.begin() + i);
+                    else ++i;
+                }
+            }
             if (v.size() < kMax) v.emplace_back(id, now);
+        }
+        void note_batch(const uint32_t* ids, size_t n, int64_t now)
+        {
+            for (size_t i = 0; i < n; ++i) note(ids[i], now);
         }
         bool drop(uint32_t atk, uint32_t plId, uint8_t ty, uint8_t src, int64_t now)
         {

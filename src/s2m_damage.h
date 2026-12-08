@@ -34,6 +34,17 @@ namespace s2m::damage
         std::string bone;
         int64_t shotSeq = -1;
     };
+    struct HeldWpn
+    {
+        std::string sid;
+        std::string ammoSid;
+        uint8_t ammoType = 0;
+        uint8_t cal = 0;
+        int rounds = 0;
+        uint8_t mode = 0;
+        float dur = 0.f;
+        bool hasAmmo = false;
+    };
     struct Links
     {
         std::function<bool(const x0::Ref& npc)> shot_deny;
@@ -53,8 +64,10 @@ namespace s2m::damage
         std::function<void(bool on)> md_cfg;
         std::function<std::vector<MdHit>()> md_take;
         std::function<x0::Ref(int64_t uid)> md_find;
+        std::function<bool(int view, int64_t uid)> md_replicated;
         std::function<int(const x0::Ref& npc, const MdHit& hit, int64_t atk)> md_apply;
         std::function<std::string(bool& any)> md_stat;
+        std::function<bool(const x0::Ref& pawn, HeldWpn& out)> held_weapon;
     };
     Links& links();
 

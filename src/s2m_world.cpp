@@ -44,6 +44,78 @@ uint64_t g_dgFindCalls = 0;
 uint64_t g_dgAliveCalls = 0;
 uint64_t g_dgAliveEntries = 0;
 
+struct DobjCacheEnt
+{
+    std::string name;
+    bool movable = false;
+};
+
+uint64_t ref_key(Ref r)
+{
+    return (static_cast<uint64_t>(static_cast<uint32_t>(r.idx)) << 32) | static_cast<uint64_t>(static_cast<uint32_t>(r.ser));
+}
+
+struct WorldAux
+{
+    std::unordered_map<uint64_t, DobjCacheEnt> dobj_cache;
+    const std::unordered_map<std::string, Ref>* scan_by_name = nullptr;
+    std::optional<std::string> door_wkey;
+    std::optional<std::string> door_level;
+    std::optional<std::string> ien_wkey;
+    std::optional<std::string> ien_level;
+};
+
+std::unordered_map<const World*, WorldAux>& world_aux_map()
+{
+    static std::unordered_map<const World*, WorldAux> m;
+    return m;
+}
+
+WorldAux& aux_of(const World* w) { return world_aux_map()[w]; }
+
+struct ByNameScope
+{
+    const std::unordered_map<std::string, Ref>*& slot;
+    const std::unordered_map<std::string, Ref>* prev;
+    ByNameScope(const std::unordered_map<std::string, Ref>*& s, const std::unordered_map<std::string, Ref>* p) : slot(s), prev(s) { slot = p; }
+    ~ByNameScope() { slot = prev; }
+};
+
+template <class DoorT>
+void door_reset(DoorT& D, ViewMerge& vm_o)
+{
+    D.seen.clear();
+    D.out.clear();
+    D.applied.clear();
+    D.pend.clear();
+    D.lseen.clear();
+    D.lout.clear();
+    D.lapp.clear();
+    D.lpend.clear();
+    D.lans.clear();
+    D.list_at = 0;
+    vm_o.m.clear();
+}
+
+template <class IenT>
+void ien_reset(IenT& I, ViewMerge& vm_p)
+{
+    I.seen.clear();
+    I.out.clear();
+    I.app.clear();
+    I.brk.clear();
+    I.bseen.clear();
+    I.bout.clear();
+    I.pm.clear();
+    I.bpend.clear();
+    I.list_at = 0;
+    I.qst.clear();
+    I.qapp.clear();
+    I.qmiss.clear();
+    I.qlist_at = 0;
+    vm_p.m.clear();
+}
+
 } // namespace
 
 // One class list per tick, loaded only when a lookup actually needs it.
@@ -320,7 +392,7 @@ std::string dump_tables(const Tables& t)
     return out;
 }
 
-World::World(Env& env) : env_(env) {}
+World::World(Env& env) : env_(env) { world_aux_map()[this] = WorldAux{}; }
 
 bool World::load()
 {
@@ -543,6 +615,30 @@ void World::door_tick()
     Vec3 lpos;
     int64_t pid = 0;
     if (!env_.local_pawn(lpos, pid)) return;
+    auto& aux = aux_of(this);
+    {
+        std::string gkey;
+        bool gopen = true;
+        if (env_.gate(gkey, gopen))
+        {
+            if (aux.door_wkey && *aux.door_wkey != gkey)
+            {
+                env_.log("NOLA door: jogador local trocado (load?) -> estado reiniciado");
+                door_reset(D, vm_o_);
+            }
+            aux.door_wkey = gkey;
+        }
+        std::string lvl;
+        if (env_.level_name(lvl))
+        {
+            if (aux.door_level && *aux.door_level != lvl)
+            {
+                door_reset(D, vm_o_);
+                env_.log("NOLA door: nivel " + lvl.substr(0, 60) + " -> estado reiniciado");
+            }
+            aux.door_level = lvl;
+        }
+    }
     double now = env_.now();
     bool dfix = env_.flag("doorfix", 1) != 0;
     bool host = env_.is_host();
@@ -777,6 +873,7 @@ void World::dobj_reset()
     B.pend.clear();
     B.mine.clear();
     B.last_z.clear();
+    aux_of(this).dobj_cache.clear();
 }
 
 std::string World::dg_name(Ref o)
@@ -982,6 +1079,19 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const 
 bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, const std::vector<Ref>* cached)
 {
     ++g_dgAliveCalls;
+    auto& aux = aux_of(this);
+    if (aux.scan_by_name)
+    {
+        ++g_dgAliveEntries;
+        auto it = aux.scan_by_name->find(name);
+        if (it == aux.scan_by_name->end()) return false;
+        Ref o = it->second;
+        if (!env_.valid(o)) return false;
+        if (!has_pos) return true;
+        Vec3 q;
+        if (!env_.location(o, q)) return false;
+        return (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) <= 500.0 * 500.0;
+    }
     std::vector<Ref> local;
     const std::vector<Ref>* all = cached;
     if (!all)
@@ -1028,6 +1138,38 @@ void World::dobj_receive(double now)
     B.last_z = z;
     int gen = (int)env_.flag("dobjgen", 0);
     bool keep = mc && env_.is_host();
+    struct RecvEnt
+    {
+        Ref o;
+        std::string name;
+        Vec3 q;
+    };
+    bool indexed = false;
+    std::vector<RecvEnt> rentries;
+    std::unordered_map<std::string, size_t> rby_key;
+    auto ensure_index = [&]() {
+        if (indexed) return;
+        indexed = true;
+        const std::vector<Ref>& all = dobjOnce.get(env_, "DestructibleObject");
+        auto& cache = aux_of(this).dobj_cache;
+        rentries.reserve(all.size());
+        rby_key.reserve(all.size());
+        for (Ref o : all)
+        {
+            if (!env_.valid(o)) continue;
+            const uint64_t rk = ref_key(o);
+            auto cit = cache.find(rk);
+            std::string n = (cit != cache.end()) ? cit->second.name : dg_name(o);
+            if (n.empty()) continue;
+            Vec3 q;
+            if (!env_.location(o, q)) continue;
+            auto h = B.home.find(n);
+            std::string ek = (h != B.home.end()) ? h->second : key_of(q);
+            size_t idx = rentries.size();
+            rentries.push_back(RecvEnt{o, std::move(n), q});
+            rby_key.emplace(std::move(ek), idx);
+        }
+    };
     for (auto& ent : split_nonempty(z, '|'))
     {
         if (B.broken.count(ent)) continue;
@@ -1045,9 +1187,44 @@ void World::dobj_receive(double now)
         if (gen == 2) env_.log("NOLA dobjgen: (seco) recebido " + ent);
         else
         {
+            ensure_index();
+            ++g_dgFindCalls;
             Ref o;
             std::string n;
-            if (dg_find(k, o, n, &dobjOnce.get(env_, "DestructibleObject")))
+            bool hit = false;
+            auto kit = rby_key.find(k);
+            if (kit != rby_key.end())
+            {
+                const RecvEnt& re = rentries[kit->second];
+                o = re.o;
+                n = re.name;
+                hit = true;
+            }
+            else
+            {
+                long kx = 0, ky = 0, kz = 0;
+                std::string pre;
+                if (key_parts(k, pre, kx, ky, kz) && pre.empty())
+                {
+                    double near = env_.flag("dobjnear", 120);
+                    double bd = near * near;
+                    for (const RecvEnt& re : rentries)
+                    {
+                        double d = (re.q.x - kx * 10.0) * (re.q.x - kx * 10.0) +
+                                   (re.q.y - ky * 10.0) * (re.q.y - ky * 10.0) +
+                                   (re.q.z - kz * 10.0) * (re.q.z - kz * 10.0);
+                        if (d >= bd) continue;
+                        bool hidden = false;
+                        env_.prop_bool(re.o, "bHidden", hidden);
+                        if (hidden) continue;
+                        o = re.o;
+                        n = re.name;
+                        bd = d;
+                        hit = true;
+                    }
+                }
+            }
+            if (hit)
                 env_.log(fmt("NOLA dobjgen: %s -> fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0), dg_apply(o, n, k, ph, now).c_str()));
             else env_.log("NOLA dobjgen: " + ent + " nao encontrado neste PC");
         }
@@ -1146,6 +1323,9 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         }
     }
     int need = fast ? (int)env_.flag("dobjfmiss", 1) : (int)env_.flag("dobjmiss", 3);
+    auto& aux = aux_of(this);
+    std::unordered_map<std::string, Ref> poll_by_name;
+    bool poll_indexed = false;
     for (auto it = B.miss.begin(); it != B.miss.end();)
     {
         const std::string name = it->first;
@@ -1158,7 +1338,37 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
             DMiss m = e;
             it = B.miss.erase(it);
             const std::vector<Ref>* list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
-            if (!dg_alive(name, true, m.x, m.y, list))
+            bool alive = false;
+            if (aux.scan_by_name)
+            {
+                alive = dg_alive(name, true, m.x, m.y, list);
+            }
+            else
+            {
+                if (!poll_indexed)
+                {
+                    poll_indexed = true;
+                    poll_by_name.reserve(list->size());
+                    for (Ref o : *list)
+                    {
+                        if (!env_.valid(o)) continue;
+                        const uint64_t rk = ref_key(o);
+                        auto cit = aux.dobj_cache.find(rk);
+                        if (cit != aux.dobj_cache.end())
+                        {
+                            if (!cit->second.movable) poll_by_name[cit->second.name] = o;
+                        }
+                        else
+                        {
+                            std::string n = dg_name(o);
+                            if (!n.empty()) poll_by_name[std::move(n)] = o;
+                        }
+                    }
+                }
+                ByNameScope guard(aux.scan_by_name, &poll_by_name);
+                alive = dg_alive(name, true, m.x, m.y, list);
+            }
+            if (!alive)
             {
                 auto qt = B.quiet.find(name);
                 if (B.broken.count(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second)) B.broken.insert(m.k);
@@ -1177,8 +1387,11 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
 void World::dobj_scan(double now, const Vec3& lpos, double r2)
 {
     Dobj& B = dobj_;
+    auto& aux = aux_of(this);
+    auto& cache = aux.dobj_cache;
     double t0 = env_.now();
     std::map<std::string, DSeen> cur;
+    std::unordered_map<std::string, Ref> by_name;
     int n_all = 0, n_w = 0;
     std::vector<Ref> all;
     env_.list_class("DestructibleObject", all);
@@ -1186,16 +1399,41 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     {
         ++n_all;
         if (!env_.valid(o)) continue;
-        std::string name = dg_name(o);
-        if (name.empty()) continue;
-        auto ct = B.cls.find(name);
-        if (ct != B.cls.end() && ct->second.k == "movable") continue;
+        const uint64_t rk = ref_key(o);
+        auto cit = cache.find(rk);
+        std::string name;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
-        double dx = q.x - lpos.x, dy = q.y - lpos.y;
-        if (dx * dx + dy * dy > r2) continue;
-        DCls c = ct != B.cls.end() ? ct->second : dg_info(o, name);
-        if (c.k == "movable") continue;
+        DCls c;
+        if (cit != cache.end())
+        {
+            if (cit->second.movable) continue;
+            name = cit->second.name;
+            by_name[name] = o;
+            if (!env_.location(o, q)) continue;
+            double dx = q.x - lpos.x, dy = q.y - lpos.y;
+            if (dx * dx + dy * dy > r2) continue;
+            auto ct = B.cls.find(name);
+            c = ct != B.cls.end() ? ct->second : dg_info(o, name);
+            if (c.k == "movable")
+            {
+                cit->second.movable = true;
+                continue;
+            }
+        }
+        else
+        {
+            if (!env_.location(o, q)) continue;
+            double dx = q.x - lpos.x, dy = q.y - lpos.y;
+            if (dx * dx + dy * dy > r2) continue;
+            name = dg_name(o);
+            if (name.empty()) continue;
+            auto ct = B.cls.find(name);
+            c = ct != B.cls.end() ? ct->second : dg_info(o, name);
+            bool mov = (c.k == "movable");
+            cache[rk] = DobjCacheEnt{name, mov};
+            if (mov) continue;
+            by_name[name] = o;
+        }
         auto h = B.home.find(name);
         std::string k;
         if (h == B.home.end()) { k = key_of(q); B.home[name] = k; }
@@ -1214,7 +1452,10 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         }
         cur[name] = v;
     }
-    dobj_evaluate(cur, now, lpos, r2, &all);
+    {
+        ByNameScope guard(aux.scan_by_name, &by_name);
+        dobj_evaluate(cur, now, lpos, r2, &all);
+    }
     B.st_n += 1;
     B.st_ms += (env_.now() - t0) * 1000;
     B.st_all = n_all;
@@ -1795,6 +2036,30 @@ void World::ien_tick()
     if (!env_.local_pawn(lpos, pid)) return;
     double now = env_.now();
     Ien& I = ien_;
+    auto& aux = aux_of(this);
+    {
+        std::string gkey;
+        bool gopen = true;
+        if (env_.gate(gkey, gopen))
+        {
+            if (aux.ien_wkey && *aux.ien_wkey != gkey)
+            {
+                env_.log("NOLA ien: jogador local trocado (load?) -> estado reiniciado");
+                ien_reset(I, vm_p_);
+            }
+            aux.ien_wkey = gkey;
+        }
+        std::string lvl;
+        if (env_.level_name(lvl))
+        {
+            if (aux.ien_level && *aux.ien_level != lvl)
+            {
+                ien_reset(I, vm_p_);
+                env_.log("NOLA ien: nivel " + lvl.substr(0, 60) + " -> estado reiniciado");
+            }
+            aux.ien_level = lvl;
+        }
+    }
     if (env_.is_host() && lock_on())
     {
         int sn = mc_on() ? sessions_all() : env_.peer_sessions();

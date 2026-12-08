@@ -41,7 +41,10 @@ namespace s2m::damage
             F_revivesecs("revivesecs"), F_downgod("downgod"), F_downdie("downdie"), F_reviveitem("reviveitem"), F_reviveheal("reviveheal"), F_bothdie("bothdie"), F_lifegod("lifegod"), F_bothdown("bothdown"), F_dieload("dieload"), F_tgtsafe("tgtsafe"), F_tgtdiag("tgtdiag"), F_shotdetect("shotdetect"), F_shotdmg("shotdmg"),
             F_shotlag("shotlag"), F_shotpad("shotpad"), F_shotattr("shotattr"), F_repsync("repsync"), F_repfoe("repfoe"), F_repecho("repecho"),
             F_repechocd("repechocd"), F_relfoe("relfoe"), F_relmir("relmir"), F_relmirs("relmirs"), F_relmirr("relmirr"), F_relmirtol("relmirtol"), F_downnoweap("downnoweap"), F_revnobag("revnobag"), F_downcam("downcam"), F_downhands("downhands"), F_downhold("downhold"), F_downfx("downfx"),
-            F_friendlyfire("friendlyfire"), F_revwait("revwait"), F_ffscale("ffscale"), F_ffswallow("ffswallow"), F_meleesync("meleesync"), F_deathneutral("deathneutral"), F_testgod("testgod");
+            F_friendlyfire("friendlyfire"), F_revwait("revwait"), F_ffscale("ffscale"), F_ffswallow("ffswallow"), F_meleesync("meleesync"), F_mdprimary("mdprimary"), F_mdwin("mdwin"), F_mdmaxr("mdmaxr"), F_deathneutral("deathneutral"), F_testgod("testgod");
+
+        double md_win() { double w = F_mdwin.d(); return w > 0.0 ? w : 2.5; }
+        double md_maxr() { double r = F_mdmaxr.d(); return r > 0.0 ? r : 60000.0; }
 
         std::string fmt(const char* f, ...)
         {
@@ -219,9 +222,9 @@ namespace s2m::damage
 
         int g_sv = 0;
 
-        bool tgt_uid(int64_t& out)
+        bool tgt_uid(int64_t& out, int view = -1)
         {
-            auto u = m01::target_uid(g_sv);
+            auto u = m01::target_uid(view >= 0 ? view : g_sv);
             if (!u) return false;
             out = *u;
             return true;
@@ -363,6 +366,16 @@ namespace s2m::damage
             } tr;
         } RV;
 
+        struct RecentShot
+        {
+            int64_t seq = 0;
+            double at = -1e9;
+            Vec3 o{};
+            Vec3 d{};
+            uint64_t epoch = 0;
+            int hitsUsed = 0;
+        };
+
         struct VLife
         {
             std::string id;
@@ -380,6 +393,7 @@ namespace s2m::damage
             double lastShotAt = -1e9;
             Vec3 lastShotO{};
             Vec3 lastShotD{};
+            std::vector<RecentShot> recentShots;
         } VL[x0::kMaxClients];
 
         struct MdSt
@@ -387,7 +401,7 @@ namespace s2m::damage
             int64_t seq = 0;
             struct E { double t; std::string s; };
             std::vector<E> q;
-            int sent = 0, sentDrop = 0, rx = 0, ok = 0, drop = 0, bad = 0, kill = 0;
+            int sent = 0, sentDrop = 0, rx = 0, ok = 0, drop = 0, bad = 0, kill = 0, coalesced = 0, fbSuppressed = 0;
             double sum = 0, hpLost = 0;
             std::map<std::string, int> why;
             double logAt = 0;
@@ -453,13 +467,18 @@ namespace s2m::damage
         };
         std::vector<ShotPend> g_shotPend;
         constexpr uint64_t kEpochUnknown = UINT64_MAX;
-        struct ShotCtx { int64_t seq = 0; double t = 0; int session = -1; uint64_t epoch = 0; bool consumed = false; };
+        struct ShotCtx { int64_t seq = 0; double t = 0; int session = -1; uint64_t epoch = 0; bool consumed = false; std::string calKey; };
         std::vector<ShotCtx> g_shotCtx;
         int64_t g_lastCtxSeq = 0;
         double g_lastCtxAt = -1e9;
         int g_lastCtxSes = -1;
         uint64_t g_lastCtxEp = kEpochUnknown;
+        std::string g_lastCtxCalKey;
         constexpr double kCtxGuardSec = 0.5;
+        struct LearnWpn { double dmg = 0, ap = 0, bleed = 0, chance = 0; int hits = 0; };
+        std::unordered_map<std::string, LearnWpn> g_mdLearn;
+        uint64_t g_mdLearnEp = kEpochUnknown;
+        std::string g_lastHwLog;
         std::unordered_map<int64_t, double> g_shotSeen;
         double g_shotPruneAt = -10;
         int g_cineShots = 0;
@@ -501,6 +520,11 @@ namespace s2m::damage
             g_lastCtxAt = -1e9;
             g_lastCtxSes = -1;
             g_lastCtxEp = kEpochUnknown;
+            g_lastCtxCalKey.clear();
+            g_mdLearn.clear();
+            g_mdLearnEp = kEpochUnknown;
+            g_lastHwLog.clear();
+            VL[0].recentShots.clear();
             DI.seen.clear();
             CH.seen.clear();
             CH.maxSeq = 0;
@@ -858,7 +882,7 @@ namespace s2m::damage
             return " MORTO";
         }
 
-        void rep_after(const Ref& best, const std::string& sid, double h0, double h1, bool okD)
+        void rep_after(const Ref& best, const std::string& sid, double h0, double h1, bool okD, int view)
         {
             if (!RP.pend) return;
             RP.pend = false;
@@ -879,13 +903,14 @@ namespace s2m::damage
                          (long long)RP.pUid, h0, h1, dead ? dead_txt(best).c_str() : "", RP.n, RP.kill);
             if ((F_shotattr.i() != 1 && F_repfoe.i() != 1) || !alive || F_repecho.d() <= 0) return;
             int64_t tu;
-            if (!m01::target(g_sv).valid() || m01::target_parked(g_sv) || !tgt_uid(tu) || tu == RP.pUid) return;
+            if (!m01::target(view).valid() || m01::target_parked(view) || !tgt_uid(tu, view) || tu == RP.pUid) return;
             double now = x0::now();
-            auto it = RP.at.find(sid);
+            std::string key = sid + "#" + std::to_string(view);
+            auto it = RP.at.find(key);
             if (it != RP.at.end() && now - it->second < F_repechocd.d()) return;
             RP.nat++;
             if (RP.nat > 200) { RP.at.clear(); RP.nat = 1; }
-            RP.at[sid] = now;
+            RP.at[key] = now;
             if (brief_damage(best, F_repecho.d(), 0.0, L"None", true, tu))
             {
                 RP.echo++;
@@ -1045,23 +1070,37 @@ namespace s2m::damage
                 else ++it;
             }
         }
-        bool shot_pend_has(int64_t uid, int view, int session, uint64_t epoch, const Ref& target)
+        ShotPend* shot_pend_find(int64_t uid, int view, int session, uint64_t epoch, const Ref& target, int64_t shotSeq)
         {
-            for (const auto& p : g_shotPend)
-                if (p.uid == uid && p.view == view && p.session == session && p.epoch == epoch && p.hits < 16 && p.target.valid() && p.target.same(target)) return true;
-            return false;
-        }
-        void shot_pend_hit(int64_t uid, int view, int session, uint64_t epoch, const Ref& target, double now)
-        {
-            for (auto it = g_shotPend.begin(); it != g_shotPend.end(); ++it)
+            auto baseMatch = [&](const ShotPend& p) {
+                return p.uid == uid && p.view == view && p.session == session && p.epoch == epoch && p.hits < 16 && p.target.valid() && p.target.same(target);
+            };
+            if (shotSeq > 0)
             {
-                if (it->uid == uid && it->view == view && it->session == session && it->epoch == epoch && it->hits < 16 && it->target.valid() && it->target.same(target))
-                {
-                    if (it->hits == 0) it->hitAt = now;
-                    it->hits++;
-                    return;
-                }
+                for (auto& p : g_shotPend)
+                    if (baseMatch(p) && p.shotSeq == shotSeq) return &p;
+                for (auto& p : g_shotPend)
+                    if (baseMatch(p) && p.hits == 0) return &p;
+                for (auto& p : g_shotPend)
+                    if (baseMatch(p) && p.shotSeq <= 0) return &p;
+                return nullptr;
             }
+            for (auto& p : g_shotPend)
+                if (baseMatch(p) && p.hits == 0) return &p;
+            for (auto& p : g_shotPend)
+                if (baseMatch(p) && p.hits > 0) return &p;
+            return nullptr;
+        }
+        bool shot_pend_has(int64_t uid, int view, int session, uint64_t epoch, const Ref& target, int64_t shotSeq)
+        {
+            return shot_pend_find(uid, view, session, epoch, target, shotSeq) != nullptr;
+        }
+        void shot_pend_hit(int64_t uid, int view, int session, uint64_t epoch, const Ref& target, int64_t shotSeq, double now)
+        {
+            ShotPend* p = shot_pend_find(uid, view, session, epoch, target, shotSeq);
+            if (!p) return;
+            if (p->hits == 0) p->hitAt = now;
+            p->hits++;
         }
         bool shot_pend_add(const Ref& target, int64_t uid, int64_t attacker, int64_t shotSeq, double dmg, double ap, const wchar_t* bone, double bleed, double chance)
         {
@@ -1241,6 +1280,11 @@ namespace s2m::damage
                 VL[g_sv].lastShotAt = nowS;
                 VL[g_sv].lastShotO = Vec3{ox, oy, oz};
                 VL[g_sv].lastShotD = Vec3{dx, dy, dz};
+                auto& rs = VL[g_sv].recentShots;
+                const double win = md_win();
+                while (!rs.empty() && (nowS - rs.front().at > win || rs.size() >= 64))
+                    rs.erase(rs.begin());
+                rs.push_back(RecentShot{seq, nowS, Vec3{ox, oy, oz}, Vec3{dx, dy, dz}, world_epoch(), 0});
             }
             Ref body = m01::puppet(g_sv), body2 = m01::target(g_sv);
             Ref best;
@@ -1310,6 +1354,16 @@ namespace s2m::damage
                 }
                 int64_t uid = 0;
                 bool hasUid = pick_attacker(pawn, best, dmg, h0, uid);
+                if (F_mdprimary.i() == 1 && F_meleesync.i() == 1 && hasTargetUid && targetUid > 0 && g_links.md_replicated && g_links.md_replicated(g_sv, targetUid))
+                {
+                    RP.pend = false;
+                    MD.fbSuppressed++;
+                    if (nola::diag::enabled())
+                        nola::diag::note("SYNC|md|fbsup", "skip", nowS, [&] {
+                            return fmt("NOLA SYNC md fb_suppressed: view=%d uid=%lld seq=%lld", g_sv, (long long)targetUid, (long long)seq);
+                        });
+                    return;
+                }
                 if (F_meleesync.i() == 1 && shot_pend_add(best, targetUid, hasUid ? uid : 0, seq, dmg, ap, bone, bleed, chance))
                     return;
                 if (hasUid)
@@ -1340,12 +1394,22 @@ namespace s2m::damage
                 }
                 int64_t uid = 0;
                 bool hasUid = pick_attacker(pawn, best, dmg, h0, uid);
+                if (F_mdprimary.i() == 1 && F_meleesync.i() == 1 && hasTargetUid && targetUid > 0 && g_links.md_replicated && g_links.md_replicated(g_sv, targetUid))
+                {
+                    RP.pend = false;
+                    MD.fbSuppressed++;
+                    if (nola::diag::enabled())
+                        nola::diag::note("SYNC|md|fbsup", "skip_legacy", nowS, [&] {
+                            return fmt("NOLA SYNC md fb_suppressed: view=%d uid=%lld seq=%lld legacy=1", g_sv, (long long)targetUid, (long long)seq);
+                        });
+                    return;
+                }
                 if (F_meleesync.i() == 1 && shot_pend_add(best, targetUid, hasUid ? uid : 0, seq, dmg, 0.0, bone, 0.0, 0.0))
                     return;
                 okD = plain_damage(best, dmg, bone);
             }
             h1 = hp_of(best, -1);
-            rep_after(best, sid, h0, h1, okD);
+            rep_after(best, sid, h0, h1, okD, g_sv);
             const int64_t tFx = x0::wall_ms();
             const int shotSes = (g_sv > 0 && g_sv < x0::kMaxClients) ? VL[g_sv].ses : g_peerSes;
             x0::logf("SHOT(core) seq=%lld hit=%s attacker_uid=%lld target_uid=%lld session=%lld dist=%.1fm altura=%.0f osso=%s dano=%.1f hp %.1f -> %.1f maxhp=%.1f ok=%s %s%s%s", (long long)seq, sid.c_str(),
@@ -1390,6 +1454,7 @@ namespace s2m::damage
             }
             const x0::Snap& s = x0::remote();
             if (!s.ok || s.shots.empty()) return;
+            vl_session(0);
             for (auto& one : pieces(s.shots, '|')) shot_resolve(one, hostPawn);
         }
 
@@ -1421,10 +1486,22 @@ namespace s2m::damage
             {
                 SO.pending++;
                 SO.shotMs.push_back(x0::wall_ms());
+                if (x0::coop() && !x0::is_host()) x0::io_urgent("shot_out");
             }
             Vec3 o, d;
             if (!camera_ray(o, d)) return;
             m01::note_local_shot(o, d);
+        }
+
+        std::string held_cal_key(const HeldWpn& hw, const std::string& wname)
+        {
+            if (!hw.sid.empty())
+            {
+                if (!hw.ammoSid.empty()) return hw.sid + ":" + hw.ammoSid;
+                if (hw.hasAmmo) return hw.sid + ":t" + std::to_string((unsigned)hw.ammoType) + "c" + std::to_string((unsigned)hw.cal);
+                return hw.sid;
+            }
+            return wname;
         }
 
         void shots_out_tick()
@@ -1459,8 +1536,50 @@ namespace s2m::damage
                 nola::diag::note("M7|mesh", "no-weapon-mesh-component", x0::now(), [&] {
                     return "NOLA M7 GetWeaponInHandsMeshComponent invalid: flat shotdmg=" + std::to_string(F_shotdmg.d());
                 });
+            HeldWpn hw{};
+            bool hasHw = g_links.held_weapon && g_links.held_weapon(pawn, hw);
+            std::string calKey = held_cal_key(hw, wname);
+            const uint64_t curEp = shotctx_epoch();
+            if (g_mdLearnEp != curEp)
+            {
+                g_mdLearn.clear();
+                g_mdLearnEp = curEp;
+            }
+            const LearnWpn* lw = nullptr;
+            if (!calKey.empty() && calKey != "?")
+            {
+                auto lit = g_mdLearn.find(calKey);
+                if (lit != g_mdLearn.end()) lw = &lit->second;
+            }
+            if (hasHw)
+            {
+                std::string hwSig = hw.sid + "|" + hw.ammoSid + "|" + std::to_string((unsigned)hw.ammoType) + "|" + std::to_string((unsigned)hw.cal) + "|" + std::to_string((unsigned)hw.mode);
+                if (hwSig != g_lastHwLog)
+                {
+                    g_lastHwLog = hwSig;
+                    x0::logf("NOLA wpn: held sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d key=%s",
+                             hw.sid.c_str(), hw.ammoSid.empty() ? "-" : hw.ammoSid.c_str(), (unsigned)hw.ammoType, (unsigned)hw.cal,
+                             hw.rounds, (unsigned)hw.mode, hw.dur, lw ? 1 : 0, calKey.c_str());
+                    if (nola::diag::enabled())
+                        nola::diag::note("SYNC|wpn|held", hwSig, x0::now(), [&] {
+                            return fmt("NOLA SYNC wpn held: sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d",
+                                       hw.sid.c_str(), hw.ammoSid.empty() ? "-" : hw.ammoSid.c_str(), (unsigned)hw.ammoType, (unsigned)hw.cal,
+                                       hw.rounds, (unsigned)hw.mode, hw.dur, lw ? 1 : 0);
+                        });
+                }
+            }
             std::string tail = fmt("%.1f;0.0;0.0", F_shotdmg.d());
-            if (ws)
+            const char* srcKind = "dano fixo";
+            double logDmg = F_shotdmg.d();
+            if (lw)
+            {
+                // Learned dmg is captured at ApplyDamage entry (already distance-attenuated by the
+                // client projectile), so send neutral falloff to avoid applying falloff twice on host.
+                tail = fmt("%.2f;%.2f;30000;30000;1.000;1.00;%.4f;%.4f", lw->dmg, lw->ap, lw->bleed, lw->chance);
+                srcKind = "calibrado";
+                logDmg = lw->dmg;
+            }
+            else if (ws)
             {
                 auto it = g_diff.find(x0::flag("difficulty").str());
                 double mult = it != g_diff.end() ? it->second : 1.0;
@@ -1468,6 +1587,8 @@ namespace s2m::damage
                 double bleed = ws->v[5] * 1.0;
                 double chance = ws->v[6];
                 tail = fmt("%.2f;%.2f;%.0f;%.0f;%.3f;%.2f;%.4f;%.4f", ws->v[0], ws->v[1], ws->v[2], ws->v[3], ws->v[4], mult, bleed, chance);
+                srcKind = "tabela";
+                logDmg = ws->v[0];
             }
             double now = x0::now();
             const int64_t sendMs = x0::wall_ms();
@@ -1478,8 +1599,8 @@ namespace s2m::damage
                 const int64_t age = sendMs > shotMs ? sendMs - shotMs : 0;
                 if (age > sendMs - oldest) oldest = shotMs;
                 SO.seq++;
-                g_shotCtx.push_back({SO.seq, now, g_peerSes, shotctx_epoch(), false});
-                if (g_shotCtx.size() > 16)
+                g_shotCtx.push_back({SO.seq, now, g_peerSes, curEp, false, calKey});
+                if (g_shotCtx.size() > 48)
                 {
                     g_shotCtx.erase(g_shotCtx.begin());
                     x0::logf("NOLA shotctx: queue_full dropped=1 seq=%lld", (long long)SO.seq);
@@ -1492,20 +1613,22 @@ namespace s2m::damage
                     outLogAt = olt; outLogN = 0; outLogTotal = 0;
                 }
                 ++outLogTotal; outLastSeq = SO.seq;
-                if (outLogN++ < 64) x0::logf("NOLA bshot out: seq=%lld table_dmg=%.2f weapon=%s", (long long)SO.seq, ws ? ws->v[0] : F_shotdmg.d(), wname.c_str());
+                if (outLogN++ < 64) x0::logf("NOLA bshot out: seq=%lld table_dmg=%.2f weapon=%s key=%s src=%s", (long long)SO.seq, logDmg, wname.c_str(), calKey.c_str(), srcKind);
                 // a<ms> is sender queue age; w<wall_ms> is the absolute send wall
                 // time. Old peers stop at "a"; new peers can measure wall delta.
                 SO.q.push_back({now, fmt("%lld;%.1f;%.1f;%.1f;%.5f;%.5f;%.5f;", (long long)SO.seq, o.x, o.y, o.z, d.x, d.y, d.z) + tail +
                                         ";a" + std::to_string((long long)age) + ";w" + std::to_string((long long)sendMs)});
             }
             SO.shotMs.clear();
-            x0::logf("SHOT real: %d disparo(s), seq ate %lld, arma=%s (%s) origem %.0f,%.0f,%.0f dir %.3f,%.3f,%.3f", n, (long long)SO.seq, wname.c_str(),
-                     ws ? "tabela" : "dano fixo", o.x, o.y, o.z, d.x, d.y, d.z);
+            x0::logf("SHOT real: %d disparo(s), seq ate %lld, arma=%s (%s) origem %.0f,%.0f,%.0f dir %.3f,%.3f,%.3f", n, (long long)SO.seq,
+                     hasHw && !hw.sid.empty() ? calKey.c_str() : wname.c_str(),
+                     srcKind, o.x, o.y, o.z, d.x, d.y, d.z);
             if (sendMs > oldest) x0::logf("SHOT time: %d disparo(s), tiro->envio ate %lld ms%s", n, (long long)(sendMs - oldest), nola::time::st(sendMs).c_str());
         }
 
         std::string shots_field()
         {
+            shots_out_tick();
             double now = x0::now();
             std::vector<SOut::E> keep;
             std::string out;
@@ -2013,6 +2136,7 @@ namespace s2m::damage
             L.ffSeen.clear();
             L.mdSeen.clear();
             L.mdDefer.clear();
+            L.recentShots.clear();
         }
 
         void go_apply(const std::string& kind, int pid, double now)
@@ -3175,7 +3299,7 @@ namespace s2m::damage
             NW.pawn = NB.pawn = Ref{};
         }
 
-        void rel_mir_one(double now);
+        void rel_mir_one(double now, const Ref& pw, int64_t hu, bool hasHp, const Vec3& hp, const std::vector<Ref>& pawns);
 
         void rel_mir_tick()
         {
@@ -3183,63 +3307,89 @@ namespace s2m::damage
             double now = x0::now();
             if (now - RM.at < F_relmirs.d()) return;
             RM.at = now;
+            Ref pw = local_pawn();
+            if (!pw) return;
+            int64_t hu = 0;
+            if (!rel_host(pw, hu)) return;
             int nv = multi() ? x0::views() : 1;
+            bool anyTarget = false;
+            for (int v = 0; v < nv; ++v)
+            {
+                Ref tg = m01::target(v);
+                int64_t tu = 0;
+                if (tg.valid() && !m01::target_parked(v) && tgt_uid(tu, v) && tu != hu) { anyTarget = true; break; }
+            }
+            if (!anyTarget) return;
+            Vec3 hp{};
+            bool hasHp = loc_of(pw, hp);
+            std::vector<Ref> pawns = x0::all_of(L"Pawn");
             for (int v = 0; v < nv; ++v)
             {
                 g_sv = v;
-                rel_mir_one(now);
+                rel_mir_one(now, pw, hu, hasHp, hp, pawns);
             }
             g_sv = 0;
         }
 
-        void rel_mir_one(double now)
+        void rel_mir_one(double now, const Ref& pw, int64_t hu, bool hasHp, const Vec3& hp, const std::vector<Ref>& pawns)
         {
             (void)now;
             Ref tg = m01::target(g_sv);
             int64_t tu;
-            if (!tg.valid() || !tgt_uid(tu) || m01::target_parked(g_sv)) return;
-            Ref pw = local_pawn();
-            if (!pw) return;
-            int64_t hu;
-            if (!rel_host(pw, hu) || hu == tu) return;
+            if (!tg.valid() || !tgt_uid(tu, g_sv) || m01::target_parked(g_sv) || hu == tu) return;
             Vec3 tp;
             if (!loc_of(tg, tp)) return;
             double r2 = F_relmirr.d() * F_relmirr.d();
             Ref pup = m01::puppet(g_sv);
             std::vector<uint32_t> list;
-            for (const Ref& o : x0::all_of(L"Pawn"))
+            for (const Ref& o : pawns)
             {
                 if (list.size() >= 60) break;
                 if (!o.valid() || o.same(pw) || o.same(tg) || (pup.valid() && o.same(pup)) || (multi() && m01::is_m1_body(o)) || !alive_of(o)) continue;
                 if (!contains(x0::full_name(o), "BP_AI_")) continue;
                 Vec3 q;
-                if (!loc_of(o, q) || d2xy(q, tp.x, tp.y) > r2) continue;
+                if (!loc_of(o, q)) continue;
+                bool nearT = d2xy(q, tp.x, tp.y) <= r2;
+                bool nearH = hasHp && d2xy(q, hp.x, hp.y) <= r2;
+                if (!nearT && !nearH) continue;
                 int64_t u;
                 if (guid_of(o, u) && u != hu && u != tu) list.push_back((uint32_t)u);
             }
             if (list.empty()) return;
-            int tol = (int)F_relmirtol.i();
-            int n = 0, seen = 0, fail = 0, worst = 0;
+            int64_t tol = F_relmirtol.i();
+            int nToCli = 0, nToHost = 0, seen = 0, fail = 0;
+            int64_t worst = 0;
             for (uint32_t x : list)
             {
                 if (seen >= 64) break;
                 ++seen;
                 int32_t vs = 0, vd = 0;
-                int ls, ld;
+                int ls = -1, ld = -1;
                 if (s2rel::get(x, (uint32_t)hu, vs, ls) || s2rel::get(x, (uint32_t)tu, vd, ld)) { ++fail; continue; }
-                int dd = vs > vd ? vs - vd : vd - vs;
-                if (dd <= tol) continue;
-                if (s2rel::set(x, (uint32_t)tu, vs)) { ++fail; continue; }
-                ++n;
-                worst = std::max(worst, dd);
+                int64_t diff = (int64_t)vs - (int64_t)vd;
+                int64_t dd = diff >= 0 ? diff : -diff;
+                if (ld == 0 && diff > tol)
+                {
+                    if (s2rel::set(x, (uint32_t)hu, vd)) { ++fail; continue; }
+                    ++nToHost;
+                    worst = std::max(worst, dd);
+                }
+                else if (dd > tol && (ld != 0 || vs < vd))
+                {
+                    if (s2rel::set(x, (uint32_t)tu, vs)) { ++fail; continue; }
+                    ++nToCli;
+                    worst = std::max(worst, dd);
+                }
             }
             RM.n++;
+            int n = nToCli + nToHost;
             if (n > 0)
             {
                 RM.set += n;
-                std::string txt = "vistos=" + std::to_string(seen) + " copiados=" + std::to_string(n) + " falhas=" + std::to_string(fail) + " maior_dif=" + std::to_string(worst);
+                std::string txt = "vistos=" + std::to_string(seen) + " host->cli=" + std::to_string(nToCli) + " cli->host=" + std::to_string(nToHost) +
+                                  " falhas=" + std::to_string(fail) + " maior_dif=" + std::to_string((long long)worst);
                 if (RM.set <= 20 || RM.n % 30 == 0)
-                    x0::logf("NOLA relmir: alvo do cliente uid=%lld recebeu a relacao do host uid=%lld com %d NPCs (%s; total %d)", (long long)tu, (long long)hu, n, txt.c_str(),
+                    x0::logf("NOLA relmir: sync host uid=%lld <-> alvo do cliente uid=%lld (view=%d) %d NPCs (%s; total %d)", (long long)hu, (long long)tu, g_sv, n, txt.c_str(),
                              RM.set);
             }
         }
@@ -3379,7 +3529,12 @@ namespace s2m::damage
 
         std::string ff_out()
         {
+            const size_t before = FF.q.size();
             ff_send(x0::now(), ff_on());
+            if (FF.q.size() > before && nola::diag::enabled())
+                nola::diag::note("SYNC|md|drain", "FF", x0::now(), [&] {
+                    return fmt("NOLA SYNC drain: tag=FF added=%zu qlen=%zu%s", FF.q.size() - before, FF.q.size(), nola::time::st(x0::wall_ms()).c_str());
+                });
             if (FF.q.empty()) return {};
             std::string o = "#FF:";
             for (size_t i = 0; i < FF.q.size(); ++i)
@@ -3554,8 +3709,19 @@ namespace s2m::damage
 
         void md_send(double now, bool on)
         {
+            if (!x0::is_host() && SO.pending > 0) shots_out_tick();
             std::vector<MdHit> hs;
             if (g_links.md_take) hs = g_links.md_take();
+            struct TaggedHit { MdHit h; std::string calKey; int merged = 1; };
+            std::vector<TaggedHit> batch;
+            batch.reserve(hs.size());
+            std::unordered_map<int64_t, int> seqCount;
+            uint64_t curEp = shotctx_epoch();
+            if (g_mdLearnEp != curEp)
+            {
+                g_mdLearn.clear();
+                g_mdLearnEp = curEp;
+            }
             for (MdHit h : hs)
             {
                 if (!on || x0::is_host())
@@ -3563,20 +3729,19 @@ namespace s2m::damage
                     MD.sentDrop++;
                     continue;
                 }
-                if (++MD.seq > 999999) MD.seq = 1;
                 h.shotSeq = -1;
+                std::string calKey;
                 if (md_bullet_src(h.src))
                 {
                     int cand = 0, consumed = 0, droppedCtx = 0;
                     int64_t qshot = -1;
                     double qage = 0;
                     ShotCtx* chosen = nullptr;
-                    uint64_t curEp = shotctx_epoch();
                     int curSes = g_peerSes;
                     if (g_lastCtxSes != curSes || g_lastCtxEp != curEp)
                     {
                         x0::logf("NOLA shotctx: guard_epoch_reset old_ses=%d new_ses=%d old_ep=%llu new_ep=%llu", g_lastCtxSes, curSes, (unsigned long long)g_lastCtxEp, (unsigned long long)curEp);
-                        g_lastCtxSeq = 0; g_lastCtxAt = -1e9; g_lastCtxSes = curSes; g_lastCtxEp = curEp;
+                        g_lastCtxSeq = 0; g_lastCtxAt = -1e9; g_lastCtxSes = curSes; g_lastCtxEp = curEp; g_lastCtxCalKey.clear();
                     }
                     for (auto it = g_shotCtx.begin(); it != g_shotCtx.end();)
                     {
@@ -3600,20 +3765,77 @@ namespace s2m::damage
                         g_lastCtxAt = now;
                         g_lastCtxSes = curSes;
                         g_lastCtxEp = curEp;
+                        g_lastCtxCalKey = chosen->calKey;
                         h.shotSeq = qshot;
+                        calKey = chosen->calKey;
                     }
                     else if (g_lastCtxSeq > 0 && g_lastCtxAt >= 0 && now - g_lastCtxAt < kCtxGuardSec)
                     {
                         sameShot = true;
                         h.shotSeq = g_lastCtxSeq;
+                        calKey = g_lastCtxCalKey;
                     }
                     static int mdsLog = 0;
                     if (mdsLog++ < 64 || mdsLog % 50 == 0)
                         x0::logf("NOLA mdseq: md=%lld shot=%lld candidates=%d consumed=%d age_ms=%.0f exact=%d ambiguous=%d fifo=%d same_shot=%d context_consumed=%d",
-                            (long long)MD.seq, (long long)h.shotSeq, cand, consumed, qage * 1000.0,
+                            (long long)(MD.seq + 1), (long long)h.shotSeq, cand, consumed, qage * 1000.0,
                             cand == 1 && h.shotSeq > 0 ? 1 : 0, cand > 1 ? 1 : 0, cand > 1 && chosen ? 1 : 0,
                             sameShot ? 1 : 0, chosen ? 1 : 0);
+                    if (h.shotSeq > 0) seqCount[h.shotSeq]++;
                 }
+                bool merged = false;
+                if (md_bullet_src(h.src))
+                {
+                    for (auto& dst : batch)
+                    {
+                        if (dst.h.uid == h.uid && dst.h.shotSeq == h.shotSeq && dst.h.bone == h.bone && dst.h.ty == h.ty && dst.h.src == h.src)
+                        {
+                            dst.h.f[0] = std::min(10000.0, dst.h.f[0] + h.f[0]);
+                            dst.h.f[1] = std::min(10000.0, dst.h.f[1] + h.f[1]);
+                            dst.h.f[2] = std::max(dst.h.f[2], h.f[2]);
+                            dst.h.f[3] = std::min(1000.0, dst.h.f[3] + h.f[3]);
+                            double p0 = std::clamp(dst.h.f[4], 0.0, 1.0);
+                            double p1 = std::clamp(h.f[4], 0.0, 1.0);
+                            dst.h.f[4] = 1.0 - (1.0 - p0) * (1.0 - p1);
+                            dst.merged++;
+                            MD.coalesced++;
+                            merged = true;
+                            break;
+                        }
+                    }
+                }
+                if (!merged) batch.push_back({std::move(h), std::move(calKey), 1});
+            }
+            for (const auto& th : batch)
+            {
+                const MdHit& h = th.h;
+                if (md_bullet_src(h.src) && th.merged == 1 && !th.calKey.empty() && th.calKey != "?" && h.f[0] > 0.0 && h.bone != "jnt_head" &&
+                    (h.shotSeq <= 0 || seqCount[h.shotSeq] == 1))
+                {
+                    auto it = g_mdLearn.find(th.calKey);
+                    if (it == g_mdLearn.end() && g_mdLearn.size() >= 64) g_mdLearn.erase(g_mdLearn.begin());
+                    LearnWpn& lw = g_mdLearn[th.calKey];
+                    const bool firstLearn = lw.hits == 0;
+                    const double newDmg = firstLearn ? h.f[0] : std::max(lw.dmg, h.f[0]);
+                    const double newAp = std::clamp(h.f[2], 0.0, 1000.0);
+                    const bool changed = firstLearn || std::fabs(lw.dmg - newDmg) > 0.01 || std::fabs(lw.ap - newAp) > 0.01;
+                    lw.dmg = newDmg;
+                    lw.ap = firstLearn ? newAp : std::max(lw.ap, newAp);
+                    lw.bleed = std::clamp(h.f[3], 0.0, 1000.0);
+                    lw.chance = std::clamp(h.f[4], 0.0, 1.0);
+                    lw.hits++;
+                    if (changed)
+                    {
+                        x0::logf("NOLA mdlearn: key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
+                                 th.calKey.c_str(), lw.dmg, lw.ap, lw.bleed, lw.chance, h.bone.c_str());
+                        if (nola::diag::enabled())
+                            nola::diag::note("SYNC|md|learn", th.calKey, now, [&] {
+                                return fmt("NOLA SYNC md learn: key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
+                                           th.calKey.c_str(), lw.dmg, lw.ap, lw.bleed, lw.chance, h.bone.c_str());
+                            });
+                    }
+                }
+                if (++MD.seq > 999999) MD.seq = 1;
                 std::string s = fmt("%lld,%lld", (long long)MD.seq, (long long)h.uid);
                 for (double x : h.f) s += "," + ff_num(x);
                 s += fmt(",%d,%d,%d,%d,%lld", h.ty, h.src, h.b7a, h.b7b, (long long)h.bn);
@@ -3622,16 +3844,23 @@ namespace s2m::damage
                 if (h.shotSeq > 0) s += fmt(",%lld", (long long)h.shotSeq);
                 MD.q.push_back({now, s});
                 MD.sent++;
+                x0::io_urgent("md_out");
                 if (++MD.logN <= 30 || MD.logN % 50 == 0)
-                    x0::logf("NOLA md: golpe meu em copia de NPC uid=%lld dano=%.2f armadura=%.2f perfuracao=%.2f sangra=%.2f/%.2f osso=%s tipo=%d fonte=%d (enviado ao host #%lld)",
-                             (long long)h.uid, h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src, (long long)MD.seq);
+                    x0::logf("NOLA md: golpe meu em copia de NPC uid=%lld dano=%.2f armadura=%.2f perfuracao=%.2f sangra=%.2f/%.2f osso=%s tipo=%d fonte=%d%s (enviado ao host #%lld)",
+                             (long long)h.uid, h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src,
+                             th.merged > 1 ? fmt(" pellets=%d", th.merged).c_str() : "", (long long)MD.seq);
             }
-            while (!MD.q.empty() && (now - MD.q.front().t > 1.0 || MD.q.size() > 16)) MD.q.erase(MD.q.begin());
+            while (!MD.q.empty() && (now - MD.q.front().t > 1.0 || MD.q.size() > 64)) MD.q.erase(MD.q.begin());
         }
 
         std::string md_out()
         {
+            const size_t before = MD.q.size();
             md_send(x0::now(), md_on());
+            if (MD.q.size() > before && nola::diag::enabled())
+                nola::diag::note("SYNC|md|drain", "MD", x0::now(), [&] {
+                    return fmt("NOLA SYNC drain: tag=MD added=%zu qlen=%zu%s", MD.q.size() - before, MD.q.size(), nola::time::st(x0::wall_ms()).c_str());
+                });
             if (MD.q.empty()) return {};
             std::string o = "#MD:";
             for (size_t i = 0; i < MD.q.size(); ++i)
@@ -3708,38 +3937,143 @@ namespace s2m::damage
             double h0 = hp_of(npc, -1);
             int mdSes = (v > 0 && v < x0::kMaxClients) ? VL[v].ses : g_peerSes;
             uint64_t mdEp = world_epoch();
+            bool hasMatchedRs = false;
+            RecentShot snapRs{};
             if (bullet)
             {
                 if (mdEp == kEpochUnknown) { md_refuse("epoch_unknown", v, h); return false; }
-                bool pending = shot_pend_has(h.uid, v, mdSes, mdEp, npc);
-                if (!pending && (is_wounded(npc) || (h0 > 0 && h0 <= 15.0)) && v >= 0 && v < x0::kMaxClients && now - VL[v].lastShotAt <= 1.5)
+                if (F_mdprimary.i() == 1)
                 {
-                    Vec3 q;
-                    if (loc_of(npc, q))
+                    const double win = md_win();
+                    bool sawExhausted = false;
+                    if (v >= 0 && v < x0::kMaxClients)
                     {
-                        const Vec3& o = VL[v].lastShotO;
-                        const Vec3& d = VL[v].lastShotD;
-                        const double t = (q.x - o.x) * d.x + (q.y - o.y) * d.y + (q.z - o.z) * d.z;
-                        if (t > -100.0 && t <= 30000.0)
+                        auto& rvec = VL[v].recentShots;
+                        if (h.shotSeq > 0)
                         {
-                            const double ex = o.x + d.x * t - q.x, ey = o.y + d.y * t - q.y, ez = o.z + d.z * t - q.z;
-                            const double dist = std::sqrt(ex * ex + ey * ey + ez * ez);
-                            if (dist <= 250.0)
+                            for (auto it = rvec.rbegin(); it != rvec.rend(); ++it)
                             {
-                                pending = true;
-                                if (nola::diag::enabled())
-                                    nola::diag::note("SYNC|md|downed", "accept", now, [&] {
-                                        return fmt("NOLA SYNC md downed accept: uid=%lld hp=%.1f ray_dist=%.0fcm%s",
-                                                   (long long)h.uid, h0, dist, nola::time::st(x0::wall_ms()).c_str());
-                                    });
+                                if (it->seq == h.shotSeq && it->epoch == mdEp && now - it->at <= win)
+                                {
+                                    if (it->hitsUsed >= 16) sawExhausted = true;
+                                    else { snapRs = *it; hasMatchedRs = true; }
+                                    break;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            for (auto it = rvec.rbegin(); it != rvec.rend(); ++it)
+                            {
+                                if (it->epoch != mdEp || now - it->at > win) continue;
+                                if (it->hitsUsed < 16) { snapRs = *it; hasMatchedRs = true; break; }
+                                sawExhausted = true;
                             }
                         }
                     }
+                    if (!hasMatchedRs)
+                    {
+                        if (sawExhausted)
+                        {
+                            md_refuse("env_budget", v, h);
+                            return false;
+                        }
+                        if (pendMiss) *pendMiss = true;
+                        return false;
+                    }
+                    Vec3 q;
+                    if (!loc_of(npc, q)) { md_refuse("env_noloc", v, h); return false; }
+                    const double t = (q.x - snapRs.o.x) * snapRs.d.x + (q.y - snapRs.o.y) * snapRs.d.y + (q.z - snapRs.o.z) * snapRs.d.z;
+                    const double maxR = md_maxr();
+                    if (t < -150.0 || t > maxR)
+                    {
+                        if (nola::diag::enabled())
+                            nola::diag::note("SYNC|md|env", "refuse_range", now, [&] {
+                                return fmt("NOLA SYNC md env refuse=env_range uid=%lld seq=%lld t=%.0fcm maxR=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, maxR);
+                            });
+                        md_refuse("env_range", v, h);
+                        return false;
+                    }
+                    const double tPos = std::max(0.0, t);
+                    const double rx = snapRs.o.x + snapRs.d.x * t;
+                    const double ry = snapRs.o.y + snapRs.d.y * t;
+                    const double rz = snapRs.o.z + snapRs.d.z * t;
+                    const double dh = std::hypot(q.x - rx, q.y - ry);
+                    const double cone = std::max(250.0, tPos * 0.08);
+                    if (dh > cone)
+                    {
+                        if (nola::diag::enabled())
+                            nola::diag::note("SYNC|md|env", "refuse_cone", now, [&] {
+                                return fmt("NOLA SYNC md env refuse=env_cone uid=%lld seq=%lld t=%.0fcm dh=%.0fcm cone=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dh, cone);
+                            });
+                        md_refuse("env_cone", v, h);
+                        return false;
+                    }
+                    const double dz = q.z - rz;
+                    if (dz > 0.0)
+                    {
+                        if (dz > cone)
+                        {
+                            if (nola::diag::enabled())
+                                nola::diag::note("SYNC|md|env", "refuse_up", now, [&] {
+                                    return fmt("NOLA SYNC md env refuse=env_cone_up uid=%lld seq=%lld t=%.0fcm dz=+%.0fcm cone=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dz, cone);
+                                });
+                            md_refuse("env_cone", v, h);
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        const double tf = tPos / 30000.0;
+                        const double dropAllow = std::max(250.0, 0.5 * 980.0 * tf * tf + tPos * 0.08);
+                        if (-dz > dropAllow)
+                        {
+                            if (nola::diag::enabled())
+                                nola::diag::note("SYNC|md|env", "refuse_drop", now, [&] {
+                                    return fmt("NOLA SYNC md env refuse=env_drop uid=%lld seq=%lld t=%.0fcm dz=%.0fcm allow=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dz, dropAllow);
+                                });
+                            md_refuse("env_drop", v, h);
+                            return false;
+                        }
+                    }
+                    if (nola::diag::enabled())
+                        nola::diag::note("SYNC|md|env", "accept", now, [&] {
+                            return fmt("NOLA SYNC md env accept: uid=%lld seq=%lld t=%.0fcm dh=%.0fcm dz=%.0fcm bone=%s dmg=%.1f used=%d",
+                                       (long long)h.uid, (long long)snapRs.seq, t, dh, dz, h.bone.c_str(), h.f[0], snapRs.hitsUsed + 1);
+                        });
                 }
-                if (!pending)
+                else
                 {
-                    if (pendMiss) *pendMiss = true;
-                    return false;
+                    bool pending = shot_pend_has(h.uid, v, mdSes, mdEp, npc, h.shotSeq);
+                    if (!pending && (is_wounded(npc) || (h0 > 0 && h0 <= 15.0)) && v >= 0 && v < x0::kMaxClients && now - VL[v].lastShotAt <= 1.5)
+                    {
+                        Vec3 q;
+                        if (loc_of(npc, q))
+                        {
+                            const Vec3& o = VL[v].lastShotO;
+                            const Vec3& d = VL[v].lastShotD;
+                            const double t = (q.x - o.x) * d.x + (q.y - o.y) * d.y + (q.z - o.z) * d.z;
+                            if (t > -100.0 && t <= 30000.0)
+                            {
+                                const double ex = o.x + d.x * t - q.x, ey = o.y + d.y * t - q.y, ez = o.z + d.z * t - q.z;
+                                const double dist = std::sqrt(ex * ex + ey * ey + ez * ez);
+                                if (dist <= 250.0)
+                                {
+                                    pending = true;
+                                    if (nola::diag::enabled())
+                                        nola::diag::note("SYNC|md|downed", "accept", now, [&] {
+                                            return fmt("NOLA SYNC md downed accept: uid=%lld hp=%.1f ray_dist=%.0fcm%s",
+                                                       (long long)h.uid, h0, dist, nola::time::st(x0::wall_ms()).c_str());
+                                        });
+                                }
+                            }
+                        }
+                    }
+                    if (!pending)
+                    {
+                        if (pendMiss) *pendMiss = true;
+                        return false;
+                    }
                 }
             }
             g_sv = v;
@@ -3750,7 +4084,7 @@ namespace s2m::damage
             if (!rawpathLogged && bullet)
             {
                 rawpathLogged = true;
-                x0::log("NOLA rawpath: status=unavailable semantics=unclassified");
+                x0::log("NOLA rawpath: status=verified_entry_replay bone_preserved=1");
             }
             int r = g_links.md_apply ? g_links.md_apply(npc, h, has ? uid : -1) : 0;
             double h1 = hp_of(npc, -1);
@@ -3760,13 +4094,28 @@ namespace s2m::damage
                 md_refuse(r < 0 ? "excecao" : "sem gancho nativo", v, h);
                 return false;
             }
-            rep_after(npc, sid, h0, h1, true);
-            if (bullet) shot_pend_hit(h.uid, v, mdSes, mdEp, npc, now);
+            rep_after(npc, sid, h0, h1, true, v);
+            if (hasMatchedRs && v >= 0 && v < x0::kMaxClients)
+            {
+                auto& rvec = VL[v].recentShots;
+                for (auto it = rvec.rbegin(); it != rvec.rend(); ++it)
+                    if (it->seq == snapRs.seq && it->epoch == snapRs.epoch) { it->hitsUsed++; break; }
+            }
+            if (bullet) shot_pend_hit(h.uid, v, mdSes, mdEp, npc, h.shotSeq, now);
             MD.ok++;
             MD.sum += h.f[0];
             bool dead = h0 > 0 && h1 >= 0 && h1 <= 0.001;
             if (dead) MD.kill++;
             if (!std::isnan(h0) && !std::isnan(h1) && h0 > h1) MD.hpLost += h0 - h1;
+            if (dead || (!std::isnan(h0) && !std::isnan(h1) && h0 > h1))
+            {
+                x0::io_urgent(dead ? "md_kill" : "md_hit");
+                if (nola::diag::enabled())
+                    nola::diag::note("SYNC|md|fastkill", dead ? "kill" : "hit", now, [&] {
+                        return fmt("NOLA SYNC md fastpush: uid=%lld hp=%.1f->%.1f dead=%d%s",
+                                   (long long)h.uid, h0, h1, dead ? 1 : 0, nola::time::st(x0::wall_ms()).c_str());
+                    });
+            }
             if (++MD.inLogN <= 30 || MD.inLogN % 50 == 0 || dead)
                 x0::logf("NOLA md: golpe de %s em %s uid=%lld fonte=%d tipo=%d dano=%.2f armadura=%.2f osso=%s em nome de %s hp %.1f -> %.1f%s", pname(x0::view_pid(v)).c_str(), sid.c_str(),
                          (long long)h.uid, h.src, h.ty, h.f[0], h.f[1], h.bone.c_str(), has ? ("uid " + std::to_string((long long)uid)).c_str() : "sem credito", h0, h1,
@@ -3833,7 +4182,7 @@ namespace s2m::damage
                         L.mdDefer.erase(di);
                         L.mdSeen[seq] = now;
                         MD.rx++;
-                        md_refuse("sem shot pendente", v, h);
+                        md_refuse(F_mdprimary.i() == 1 ? "no_recent_shot" : "sem shot pendente", v, h);
                         continue;
                     }
                     L.mdDefer.erase(seq);
@@ -3849,14 +4198,14 @@ namespace s2m::damage
             MD.logAt = now;
             bool any = false;
             std::string nat = g_links.md_stat ? g_links.md_stat(any) : std::string();
-            if (MD.sent || MD.sentDrop || MD.rx || MD.bad || any)
+            if (MD.sent || MD.sentDrop || MD.rx || MD.bad || MD.coalesced || MD.fbSuppressed || any)
             {
                 std::string w;
                 for (auto& kv : MD.why) w += fmt(" %s=%d", kv.first.c_str(), kv.second);
-                x0::logf("NOLA md 10 s: meleesync=%lld enviados=%d descartados_no_envio=%d recebidos=%d aplicados=%d mortes=%d dano=%.1f hp_perdido=%.1f recusados=%d%s mal_formados=%d%s%s",
-                         (long long)F_meleesync.i(), MD.sent, MD.sentDrop, MD.rx, MD.ok, MD.kill, MD.sum, MD.hpLost, MD.drop, w.c_str(), MD.bad, nat.empty() ? "" : " nativo: ", nat.c_str());
+                x0::logf("NOLA md 10 s: meleesync=%lld mdprimary=%lld enviados=%d coalesced=%d fb_suppressed=%d descartados_no_envio=%d recebidos=%d aplicados=%d mortes=%d dano=%.1f hp_perdido=%.1f recusados=%d%s mal_formados=%d%s%s",
+                         (long long)F_meleesync.i(), (long long)F_mdprimary.i(), MD.sent, MD.coalesced, MD.fbSuppressed, MD.sentDrop, MD.rx, MD.ok, MD.kill, MD.sum, MD.hpLost, MD.drop, w.c_str(), MD.bad, nat.empty() ? "" : " nativo: ", nat.c_str());
             }
-            MD.sent = MD.sentDrop = MD.rx = MD.ok = MD.drop = MD.bad = MD.kill = 0;
+            MD.sent = MD.sentDrop = MD.rx = MD.ok = MD.drop = MD.bad = MD.kill = MD.coalesced = MD.fbSuppressed = 0;
             MD.sum = MD.hpLost = 0;
             MD.why.clear();
         }
@@ -3981,10 +4330,10 @@ X0_MODULE(damage)
     x0::on_tag_view(x0::Mod::damage, "RVA", [](std::string_view v, const x0::Snap&, int view) { rv_ack_in(v, view); });
     x0::own_tag(x0::Mod::damage, "FF", [] { return ff_out(); });
     x0::on_tag_view(x0::Mod::damage, "FF", [](std::string_view, const x0::Snap&, int) { ff_in(x0::now()); });
-    x0::own_tag(x0::Mod::damage, "MD", [] { return md_out(); });
-    x0::on_tag_view(x0::Mod::damage, "MD", [](std::string_view, const x0::Snap&, int) { md_in(x0::now()); });
-    x0::key(x0::Mod::damage, 'F', [] { RV.press = true; });
     x0::own_tag(x0::Mod::damage, "@shots", [] { return shots_field(); });
+    x0::own_tag(x0::Mod::damage, "MD", [] { return md_out(); });
+    x0::on_tag_view(x0::Mod::damage, "MD", [](std::string_view, const x0::Snap&, int) { shots_in(); md_in(x0::now()); });
+    x0::key(x0::Mod::damage, 'F', [] { RV.press = true; });
     x0::hook(x0::Mod::damage, L"/Script/Stalker2.ItemAppearanceComponent:OnShotSoundStart", false, [](const x0::Ref& self) { on_shot_sound(self); });
     x0::every(x0::Mod::damage, "testGod", x0::Rate::t100, [] { testgod_tick(); });
     x0::every(x0::Mod::damage, "lifeGuard", x0::Rate::t100, [] { life_guard(); noweap_tick(); downview_tick(); });
@@ -3992,8 +4341,8 @@ X0_MODULE(damage)
     x0::every(x0::Mod::damage, "dmgIn", x0::Rate::t100, [] { dmg_in(); });
     x0::every(x0::Mod::damage, "ff", x0::Rate::t100, [] { ff_tick(); });
     x0::every(x0::Mod::damage, "md", x0::Rate::t100, [] { md_tick(); });
-    x0::every(x0::Mod::damage, "shotsOut", x0::Rate::t100, [] { shots_out_tick(); });
-    x0::every(x0::Mod::damage, "shotsIn", x0::Rate::t100, [] { shots_in(); });
+    x0::every(x0::Mod::damage, "shotsOut", x0::Rate::t50, [] { shots_out_tick(); });
+    x0::every(x0::Mod::damage, "shotsIn", x0::Rate::t50, [] { shots_in(); });
     x0::every(x0::Mod::damage, "cadeia", x0::Rate::t100, [] { chain_tick(); });
     x0::every(x0::Mod::damage, "relMir", x0::Rate::t1000, [] { rel_mir_tick(); });
     x0::status(x0::Mod::damage, [] { return status_line(); });

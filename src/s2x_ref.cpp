@@ -14,6 +14,7 @@
 #include <cstring>
 #include <new>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <Unreal/CoreUObject/UObject/Class.hpp>
@@ -94,14 +95,37 @@ namespace x0::in
         }
     }
 
-    static bool is_kind(FProperty* p, const wchar_t* k)
+    enum class PropKind : uint8_t
     {
-        static std::unordered_map<uint64_t, std::wstring> cache;
+        other = 0,
+        bool_p,
+        float_p,
+        double_p,
+        obj_p,
+        weak_p,
+        str_p,
+        name_p
+    };
+
+    static PropKind prop_kind(FProperty* p)
+    {
+        if (!p) return PropKind::other;
+        static std::unordered_map<uint64_t, PropKind> cache;
         FName cn = p->GetClass().GetFName();
         uint64_t c = name_key(cn);
         auto it = cache.find(c);
-        if (it == cache.end()) it = cache.emplace(c, std::wstring(cn.ToString())).first;
-        return it->second == k;
+        if (it != cache.end()) return it->second;
+        std::wstring nm(cn.ToString());
+        PropKind k = PropKind::other;
+        if (nm == L"BoolProperty") k = PropKind::bool_p;
+        else if (nm == L"FloatProperty") k = PropKind::float_p;
+        else if (nm == L"DoubleProperty") k = PropKind::double_p;
+        else if (nm == L"WeakObjectProperty") k = PropKind::weak_p;
+        else if (nm == L"ObjectProperty" || nm == L"ObjectPtrProperty" || nm == L"ClassProperty") k = PropKind::obj_p;
+        else if (nm == L"StrProperty") k = PropKind::str_p;
+        else if (nm == L"NameProperty") k = PropKind::name_p;
+        cache.emplace(c, k);
+        return k;
     }
 
     struct Hook
@@ -235,6 +259,11 @@ namespace x0
             static WMap<std::pair<Ref, double>> m;
             return m;
         }
+        std::unordered_map<const void*, WMap<bool>>& is_a_cache()
+        {
+            static std::unordered_map<const void*, WMap<bool>> m;
+            return m;
+        }
         bool is_cdo(UObject* o) { return o->HasAnyFlags(static_cast<EObjectFlags>(0x00000010)); }
     }
 
@@ -253,16 +282,68 @@ namespace x0
             e.refs.clear();
             std::vector<UObject*> v;
             UObjectGlobals::FindAllOf(std::wstring(cv), v);
+            e.refs.reserve(v.size());
             for (UObject* o : v)
                 if (o && !is_cdo(o))
                 {
                     Ref r = Ref::of(o);
                     if (r.raw) e.refs.push_back(r);
                 }
+            return e.refs;
         }
         std::vector<Ref> out;
         out.reserve(e.refs.size());
         for (auto& r : e.refs) if (r.get()) out.push_back(r);
+        return out;
+    }
+    std::vector<Ref> all_of_any(const wchar_t* const* cls, size_t n, double ttl_s)
+    {
+        if (!cls || n == 0) return {};
+        if (ttl_s < 0) ttl_s = fd("x0ttl", 1.0);
+        double t = now();
+        AllEnt* cache_ent = nullptr;
+        if (ttl_s > 0)
+        {
+            std::wstring key;
+            key.push_back(L'\x1f');
+            for (size_t i = 0; i < n; ++i)
+            {
+                if (cls[i]) key.append(cls[i]);
+                key.push_back(L'\x1f');
+            }
+            auto& ac = all_cache();
+            auto ait = ac.find(key);
+            if (ait == ac.end()) ait = ac.emplace(std::move(key), AllEnt{}).first;
+            cache_ent = &ait->second;
+            if (t - cache_ent->at < ttl_s)
+            {
+                std::vector<Ref> out;
+                out.reserve(cache_ent->refs.size());
+                for (auto& r : cache_ent->refs) if (r.get()) out.push_back(r);
+                return out;
+            }
+        }
+        std::vector<Ref> out;
+        std::vector<UObject*> v;
+        std::unordered_set<UObject*> seen;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (!cls[i] || !cls[i][0]) continue;
+            v.clear();
+            UObjectGlobals::FindAllOf(std::wstring(cls[i]), v);
+            for (UObject* o : v)
+            {
+                if (!o || is_cdo(o)) continue;
+                if (n > 1 && !seen.insert(o).second) continue;
+                Ref r = Ref::of(o);
+                if (r.raw) out.push_back(r);
+            }
+        }
+        if (cache_ent)
+        {
+            cache_ent->at = t;
+            cache_ent->refs = out;
+        }
         return out;
     }
     Ref first_of(const wchar_t* cls)
@@ -279,8 +360,14 @@ namespace x0
         Ref r = (o && !is_cdo(o)) ? Ref::of(o) : Ref{};
         if (o && !r.raw)
         {
-            auto v = all_of(cls, 0);
-            if (!v.empty()) r = v[0];
+            std::vector<UObject*> v;
+            UObjectGlobals::FindAllOf(std::wstring(cv), v);
+            for (UObject* cur : v)
+            {
+                if (!cur || is_cdo(cur)) continue;
+                r = Ref::of(cur);
+                if (r.raw) break;
+            }
         }
         e.r = r;
         if (!e.r.raw) e.miss = t;
@@ -319,19 +406,19 @@ namespace x0
     }
     namespace
     {
-        std::unordered_map<const void*, WMap<bool>>& is_a_cache()
+        struct PropEnt
         {
-            static std::unordered_map<const void*, WMap<bool>> m;
-            return m;
-        }
+            FProperty* p = nullptr;
+            PropKind kind = PropKind::other;
+        };
         std::unordered_map<const void*, WMap<FProperty*>>& sub_in_cache()
         {
             static std::unordered_map<const void*, WMap<FProperty*>> m;
             return m;
         }
-        std::unordered_map<const void*, SMap<FProperty*>>& find_in_cache()
+        std::unordered_map<const void*, SMap<PropEnt>>& find_in_cache()
         {
-            static std::unordered_map<const void*, SMap<FProperty*>> m;
+            static std::unordered_map<const void*, SMap<PropEnt>> m;
             return m;
         }
     }
@@ -383,9 +470,15 @@ namespace x0
             m.emplace(std::move(k), found);
             return found;
         }
-        std::unordered_map<const void*, WMap<std::pair<FProperty*, int>>>& po_cache()
+        struct PoEnt
         {
-            static std::unordered_map<const void*, WMap<std::pair<FProperty*, int>>> m;
+            FProperty* p = nullptr;
+            int off = 0;
+            PropKind kind = PropKind::other;
+        };
+        std::unordered_map<const void*, WMap<PoEnt>>& po_cache()
+        {
+            static std::unordered_map<const void*, WMap<PoEnt>> m;
             return m;
         }
         void po_note_miss(void* fn, std::wstring_view key)
@@ -397,20 +490,22 @@ namespace x0
                 return "NOLA X1 property path not resolved: " + k + " (missing or outside the call buffer; cached null, so setters/readers fail silently)";
             });
         }
-        FProperty* PO(void* fn, const wchar_t* n, int& off)
+        FProperty* PO(void* fn, const wchar_t* n, int& off, PropKind* kind = nullptr)
         {
             off = 0;
+            if (kind) *kind = PropKind::other;
             if (!fn || !n) return nullptr;
             std::wstring_view pv(n);
             auto& cache = po_cache()[fn];
             auto hit = cache.find(pv);
             if (hit != cache.end())
             {
-                off = hit->second.second;
-                if (!hit->second.first) po_note_miss(fn, pv);
-                return hit->second.first;
+                off = hit->second.off;
+                if (kind) *kind = hit->second.kind;
+                if (!hit->second.p) po_note_miss(fn, pv);
+                return hit->second.p;
             }
-            auto miss = [&] { cache.emplace(std::wstring(pv), std::pair<FProperty*, int>{nullptr, 0}); po_note_miss(fn, pv); return (FProperty*)nullptr; };
+            auto miss = [&] { cache.emplace(std::wstring(pv), PoEnt{nullptr, 0, PropKind::other}); po_note_miss(fn, pv); return (FProperty*)nullptr; };
             size_t e = pv.find(L'.');
             FProperty* pr = static_cast<UFunction*>(fn)->FindProperty(FName(std::wstring(pv.substr(0, e)).c_str(), FNAME_Add));
             if (!pr) return miss();
@@ -426,7 +521,9 @@ namespace x0
                 off += pr->GetOffset_Internal();
             }
             if (off < 0 || off + pr->GetSize() > 0x600) return miss();
-            cache.emplace(std::wstring(pv), std::pair<FProperty*, int>{pr, off});
+            PropKind k = prop_kind(pr);
+            cache.emplace(std::wstring(pv), PoEnt{pr, off, k});
+            if (kind) *kind = k;
             return pr;
         }
     }
@@ -449,9 +546,10 @@ namespace x0
     void* Call::at(const wchar_t* p, int need, bool* isBool) const
     {
         int off = 0;
-        FProperty* pr = PO(fn_, p, off);
+        PropKind k = PropKind::other;
+        FProperty* pr = PO(fn_, p, off, isBool ? &k : nullptr);
         if (!pr) return nullptr;
-        if (isBool) *isBool = is_kind(pr, L"BoolProperty");
+        if (isBool) *isBool = (k == PropKind::bool_p);
         if (need > 0 && pr->GetSize() != need) return nullptr;
         return const_cast<uint8_t*>(buf_) + off;
     }
@@ -491,9 +589,10 @@ namespace x0
     Call& Call::b(const wchar_t* p, bool v)
     {
         int off = 0;
-        FProperty* pr = PO(fn_, p, off);
+        PropKind k = PropKind::other;
+        FProperty* pr = PO(fn_, p, off, &k);
         if (!pr) { bad_ = true; return *this; }
-        if (is_kind(pr, L"BoolProperty")) static_cast<FBoolProperty*>(pr)->SetPropertyValue(buf_ + off, v);
+        if (k == PropKind::bool_p) static_cast<FBoolProperty*>(pr)->SetPropertyValue(buf_ + off, v);
         else buf_[off] = v ? 1 : 0;
         return *this;
     }
@@ -573,10 +672,11 @@ namespace x0
     bool Call::rb(const wchar_t* p) const
     {
         int off = 0;
-        FProperty* pr = PO(fn_, p, off);
+        PropKind k = PropKind::other;
+        FProperty* pr = PO(fn_, p, off, &k);
         if (!pr) return false;
         const uint8_t* d = buf_ + off;
-        if (is_kind(pr, L"BoolProperty")) return static_cast<FBoolProperty*>(pr)->GetPropertyValue(const_cast<uint8_t*>(d));
+        if (k == PropKind::bool_p) return static_cast<FBoolProperty*>(pr)->GetPropertyValue(const_cast<uint8_t*>(d));
         return *d != 0;
     }
     int64_t Call::ri(const wchar_t* p) const
@@ -702,25 +802,54 @@ namespace x0
     uint64_t local_world_epoch()
     {
         static uint64_t gen = 1;
+        static bool hadWorld = false;
         static uint64_t lastRaw = 0;
         static int32_t lastIdx = -1, lastSerial = 0;
         static uint64_t lastName = 0;
-        Ref w = world();
-        if (!w.valid()) return gen;
-        if (w.address() != lastRaw || w.idx != lastIdx || w.serial != lastSerial || w.name != lastName)
-        {
-            lastRaw = w.address();
-            lastIdx = w.idx;
-            lastSerial = w.serial;
-            lastName = w.name;
-            ++gen;
+        auto clear_caches = [] {
             is_a_cache().clear();
             fn_cache().clear();
             sub_in_cache().clear();
             po_cache().clear();
             find_in_cache().clear();
+            all_cache().clear();
+            first_cache().clear();
+            path_cache().clear();
+        };
+        Ref w = world();
+        if (!w.valid())
+        {
+            if (hadWorld)
+            {
+                hadWorld = false;
+                lastRaw = 0;
+                lastIdx = -1;
+                lastSerial = 0;
+                lastName = 0;
+                ++gen;
+                clear_caches();
+            }
+            return gen;
+        }
+        if (!hadWorld || w.address() != lastRaw || w.idx != lastIdx || w.serial != lastSerial || w.name != lastName)
+        {
+            hadWorld = true;
+            lastRaw = w.address();
+            lastIdx = w.idx;
+            lastSerial = w.serial;
+            lastName = w.name;
+            ++gen;
+            clear_caches();
         }
         return gen;
+    }
+
+    namespace
+    {
+        const bool g_world_epoch_reg = [] {
+            x0::in::world_epoch_fn() = &x0::local_world_epoch;
+            return true;
+        }();
     }
 
     bool trace_line(const Vec3& a, const Vec3& b, bool& hit, Vec3& impact)
@@ -744,8 +873,9 @@ namespace x0
         {
             uint8_t* base = nullptr;
             FProperty* p = nullptr;
+            PropKind kind = PropKind::other;
         };
-        FProperty* find_in(UStruct* st, std::string_view seg)
+        PropEnt find_in(UStruct* st, std::string_view seg)
         {
             auto& m = find_in_cache()[st];
             auto it = m.find(seg);
@@ -755,8 +885,9 @@ namespace x0
             for (UStruct* s = st; s && !found; s = s->GetSuperStruct())
                 for (FProperty* p : s->ForEachProperty())
                     if (p->GetName() == w) { found = p; break; }
-            m.emplace(std::string(seg), found);
-            return found;
+            PropEnt ent{found, prop_kind(found)};
+            m.emplace(std::string(seg), ent);
+            return ent;
         }
         bool resolve(const Ref& self, const char* path, PropAt& out)
         {
@@ -770,24 +901,25 @@ namespace x0
             {
                 size_t e = pv.find('.', b);
                 std::string_view seg = pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b);
-                FProperty* p = find_in(st, seg);
-                if (!p) return false;
+                PropEnt pe = find_in(st, seg);
+                if (!pe.p) return false;
                 if (e == std::string_view::npos)
                 {
                     out.base = base;
-                    out.p = p;
+                    out.p = pe.p;
+                    out.kind = pe.kind;
                     return true;
                 }
-                uint8_t* at = base + p->GetOffset_Internal();
-                if (auto* sp = CastField<FStructProperty>(p))
+                uint8_t* at = base + pe.p->GetOffset_Internal();
+                if (auto* sp = CastField<FStructProperty>(pe.p))
                 {
                     base = at;
                     st = sp->GetStruct();
                     if (!st) return false;
                 }
-                else if (is_kind(p, L"ObjectProperty") || is_kind(p, L"ObjectPtrProperty") || is_kind(p, L"ClassProperty") || is_kind(p, L"WeakObjectProperty"))
+                else if (pe.kind == PropKind::obj_p || pe.kind == PropKind::weak_p)
                 {
-                    Ref r = is_kind(p, L"WeakObjectProperty") ? weak_ref(at) : Ref::of(*reinterpret_cast<UObject**>(at));
+                    Ref r = (pe.kind == PropKind::weak_p) ? weak_ref(at) : Ref::of(*reinterpret_cast<UObject**>(at));
                     UObject* g = r.get();
                     if (!g) return false;
                     base = reinterpret_cast<uint8_t*>(g);
@@ -807,20 +939,20 @@ namespace x0
         int sz = a.p->GetSize();
         if constexpr (std::is_same_v<T, bool>)
         {
-            if (is_kind(a.p, L"BoolProperty")) out = static_cast<FBoolProperty*>(a.p)->GetPropertyValue(d);
+            if (a.kind == PropKind::bool_p) out = static_cast<FBoolProperty*>(a.p)->GetPropertyValue(d);
             else out = *d != 0;
             return true;
         }
         else if constexpr (std::is_same_v<T, float>)
         {
             if (sz == 4) { out = *reinterpret_cast<float*>(d); return true; }
-            if (sz == 8 && is_kind(a.p, L"DoubleProperty")) { out = (float)*reinterpret_cast<double*>(d); return true; }
+            if (sz == 8 && a.kind == PropKind::double_p) { out = (float)*reinterpret_cast<double*>(d); return true; }
             return false;
         }
         else if constexpr (std::is_same_v<T, double>)
         {
-            if (sz == 8 && is_kind(a.p, L"DoubleProperty")) { out = *reinterpret_cast<double*>(d); return true; }
-            if (sz == 4 && is_kind(a.p, L"FloatProperty")) { out = *reinterpret_cast<float*>(d); return true; }
+            if (sz == 8 && a.kind == PropKind::double_p) { out = *reinterpret_cast<double*>(d); return true; }
+            if (sz == 4 && a.kind == PropKind::float_p) { out = *reinterpret_cast<float*>(d); return true; }
             return false;
         }
         else if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t>)
@@ -851,7 +983,7 @@ namespace x0
         else if constexpr (std::is_same_v<T, Ref>)
         {
             if (sz != 8) return false;
-            if (is_kind(a.p, L"WeakObjectProperty"))
+            if (a.kind == PropKind::weak_p)
             {
                 out = weak_ref(d);
                 return true;
@@ -861,13 +993,13 @@ namespace x0
         }
         else if constexpr (std::is_same_v<T, std::wstring>)
         {
-            if (is_kind(a.p, L"StrProperty"))
+            if (a.kind == PropKind::str_p)
             {
                 const wchar_t* c = **reinterpret_cast<FString*>(d);
                 out = c ? c : L"";
                 return true;
             }
-            if (is_kind(a.p, L"NameProperty"))
+            if (a.kind == PropKind::name_p)
             {
                 out = reinterpret_cast<FName*>(d)->ToString();
                 return true;
@@ -885,20 +1017,20 @@ namespace x0
         int sz = a.p->GetSize();
         if constexpr (std::is_same_v<T, bool>)
         {
-            if (is_kind(a.p, L"BoolProperty")) static_cast<FBoolProperty*>(a.p)->SetPropertyValue(d, v);
+            if (a.kind == PropKind::bool_p) static_cast<FBoolProperty*>(a.p)->SetPropertyValue(d, v);
             else *d = v ? 1 : 0;
             return true;
         }
         else if constexpr (std::is_same_v<T, float>)
         {
             if (sz == 4) { *reinterpret_cast<float*>(d) = v; return true; }
-            if (sz == 8 && is_kind(a.p, L"DoubleProperty")) { *reinterpret_cast<double*>(d) = v; return true; }
+            if (sz == 8 && a.kind == PropKind::double_p) { *reinterpret_cast<double*>(d) = v; return true; }
             return false;
         }
         else if constexpr (std::is_same_v<T, double>)
         {
-            if (sz == 8 && is_kind(a.p, L"DoubleProperty")) { *reinterpret_cast<double*>(d) = v; return true; }
-            if (sz == 4 && is_kind(a.p, L"FloatProperty")) { *reinterpret_cast<float*>(d) = (float)v; return true; }
+            if (sz == 8 && a.kind == PropKind::double_p) { *reinterpret_cast<double*>(d) = v; return true; }
+            if (sz == 4 && a.kind == PropKind::float_p) { *reinterpret_cast<float*>(d) = (float)v; return true; }
             return false;
         }
         else if constexpr (std::is_same_v<T, uint8_t> || std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t>)
@@ -968,7 +1100,7 @@ namespace x0
         while (true)
         {
             size_t e = pv.find('.', b);
-            FProperty* p = find_in(s, std::string(pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b)));
+            FProperty* p = find_in(s, pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b)).p;
             if (!p) return -1;
             off += p->GetOffset_Internal();
             if (e == std::string_view::npos) return off;
@@ -989,7 +1121,7 @@ namespace x0
     {
         UObject* o = st.get();
         if (!o || !is_a(st, L"Struct")) return -1;
-        auto* ap = CastField<FArrayProperty>(find_in(static_cast<UStruct*>(o), name));
+        auto* ap = CastField<FArrayProperty>(find_in(static_cast<UStruct*>(o), name).p);
         FProperty* in = ap ? ap->GetInner() : nullptr;
         return in ? in->GetElementSize() : -1;
     }

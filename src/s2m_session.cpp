@@ -1480,6 +1480,19 @@ void Session::clockAnswer(int v, const std::string& in, double now) {
     sentinelLocal(w3, sentinel);
     log(fmt("NOLA clock: view=%d nonce=%s rtt_ms=%.0f offset_ms=%.0f wall_skew_ms=%lld raw_rtt_ms=%.0f raw_skew_ms=%lld samples=%d win=%d st=%lld",
             v, f[0].c_str(), ck.rttMs, ck.offsetMs, (long long)ck.wallSkewLocalMs, rtt, rawSkew, ck.samples, (int)ck.win.size(), sentinel));
+    if (nola::diag::enabled() && best->rttMs + 0.5 < rtt)
+        nola::diag::note("SYNC|clk|filter", "min-rtt", now, [&] {
+            return fmt("NOLA SYNC clock filter: kept best_rtt=%.0f best_skew=%lld over slipped raw_rtt=%.0f raw_skew=%lld (win=%d) st=%lld",
+                       ck.rttMs, (long long)ck.wallSkewLocalMs, rtt, rawSkew, (int)ck.win.size(), sentinel);
+        });
+}
+
+void Session::onClock(int v, const std::string& payload) {
+    if (!payload.empty()) clockReply(v, payload, env_.clock());
+}
+
+void Session::onClockReply(int v, const std::string& payload) {
+    if (!payload.empty()) clockAnswer(v, payload, env_.clock());
 }
 
 void Session::clockTick() {

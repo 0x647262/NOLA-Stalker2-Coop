@@ -136,7 +136,7 @@ namespace s2r
 #endif
         int64_t lp = x0::fi("netloop", 20);
         c.loop_ms = (int)(lp >= 1 && lp <= 1000 ? lp : 20);
-        c.files = x0::fi("netfiles", 1) == 1;
+        c.files = x0::fi("netfiles", 0) == 1;
         int64_t mc = x0::fi("maxclients", 4);
         c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
         c.local_only = x0::fi("netlocal", 0) == 1;

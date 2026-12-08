@@ -92,6 +92,7 @@ namespace s2m_items
         virtual bool invReadable(Obj o) = 0;
         virtual bool count(Obj pawn, const std::string& sid, long long& out) = 0;
         virtual bool worn(Obj, std::string& out) { out.clear(); return false; }
+        virtual bool wornExtra(Obj o, std::string& out) { return worn(o, out); }
         virtual std::optional<long long> guid(Obj pawn) = 0;
         virtual bool money(Obj pawn, long long& out) = 0;
         virtual bool guidHex(Obj o, std::string& out) = 0;

@@ -116,11 +116,13 @@ namespace s2m_throw
         void scan(double now)
         {
             auto t0 = std::chrono::steady_clock::now();
+            static constexpr const wchar_t* kCls[4] = {L"Bolt", L"BP_Bolt_C", L"Grenade", L"BP_Grenade_C"};
             std::vector<std::pair<Ref, char>> found;
-            for (const wchar_t* c : {L"Bolt", L"BP_Bolt_C"})
-                for (auto& r : x0::all_of(c, 0)) found.push_back({r, 'b'});
-            for (const wchar_t* c : {L"Grenade", L"BP_Grenade_C"})
-                for (auto& r : x0::all_of(c, 0)) found.push_back({r, 'g'});
+            for (auto& r : x0::all_of_any(kCls, 4, 0))
+            {
+                char k = (x0::is_a(r, L"Bolt") || x0::is_a(r, L"BP_Bolt_C")) ? 'b' : 'g';
+                found.push_back({r, k});
+            }
             double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             g.scans++;
             g.scanMs += ms;
@@ -341,6 +343,17 @@ namespace s2m_throw
                 if (c.endAt < 0) place(act[s], c, now);
         }
 
+        void clear_view(int v)
+        {
+            auto ait = g.actors.find(v);
+            if (ait != g.actors.end())
+            {
+                for (auto& [s, a] : ait->second) kill(a);
+                g.actors.erase(ait);
+            }
+            g.rx.erase(v);
+        }
+
         void clear_all()
         {
             for (auto& [v, act] : g.actors)
@@ -358,12 +371,30 @@ namespace s2m_throw
                 return;
             }
             double now = x0::now();
-            bool host = x0::is_host();
-            int nv = host ? std::min(x0::views(), (int)x0::kMaxClients) : 1;
+            int nv = std::clamp(x0::views(), 1, (int)x0::kMaxClients);
+            for (auto it = g.actors.begin(); it != g.actors.end();)
+            {
+                if (it->first >= nv)
+                {
+                    for (auto& [s, a] : it->second) kill(a);
+                    it = g.actors.erase(it);
+                }
+                else ++it;
+            }
+            for (auto it = g.rx.begin(); it != g.rx.end();)
+            {
+                if (it->first >= nv) it = g.rx.erase(it);
+                else ++it;
+            }
+            for (auto it = g.rxc.begin(); it != g.rxc.end();)
+            {
+                if (it->first >= nv) it = g.rxc.erase(it);
+                else ++it;
+            }
             for (int v = 0; v < nv; ++v)
             {
                 std::string part;
-                bool got = host ? x0::rpart("TH", part, v) : x0::rpart("TH", part);
+                bool got = x0::rpart("TH", part, v);
                 if (!got) part.clear();
                 RxCache& C = g.rxc[v];
                 const int sess = x0::peer(v).sessions;
@@ -372,6 +403,7 @@ namespace s2m_throw
                     C.sess = sess;
                     C.raw.clear();
                     C.ents.clear();
+                    clear_view(v);
                     if (nola::diag::enabled())
                         nola::diag::note("P1|throw|rx|" + std::to_string(v), "session", now, [&] {
                             return "NOLA P1 throw rx: view=" + std::to_string(v) + " session=" + std::to_string(sess) + " cache cleared";

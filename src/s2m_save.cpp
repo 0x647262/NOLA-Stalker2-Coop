@@ -158,6 +158,9 @@ namespace s2m_save
             std::string wspSeenFile;
             double wspSeenAt = 0;
             bool wspWarned = false;
+            double wspPollAt = -1e9;
+            bool wspWake = false;
+            std::string wspCheckedFile;
             double hsvAt = -1;
             int hsvN = 0;
             int hsvKhT = -1;
@@ -607,6 +610,7 @@ namespace s2m_save
                     Row r;
                     r.seq = (int)sq; r.guid = t[2]; r.tot = (int)tot; r.sig = t[4]; r.cid = t[5];
                     if (t.size() > 6 && !t[6].empty() && t[6] != "-") r.wc = t[6];
+                    if (t.size() > 7 && !t[7].empty()) r.wp = t[7];
                     v.rows.push_back(r);
                     v.seq = std::max(v.seq, (int)sq);
                 }
@@ -626,7 +630,11 @@ namespace s2m_save
         void svSave(Sv& v)
         {
             std::string o = "#N7SV 1";
-            for (auto& r : v.rows) o += "\n" + F("R\t%d\t%s\t%d\t%s\t%s\t%s", r.seq, r.guid.c_str(), r.tot, r.sig.c_str(), r.cid.empty() ? "-" : r.cid.c_str(), r.wc ? r.wc->c_str() : "-");
+            for (auto& r : v.rows)
+            {
+                o += "\n" + F("R\t%d\t%s\t%d\t%s\t%s\t%s", r.seq, r.guid.c_str(), r.tot, r.sig.c_str(), r.cid.empty() ? "-" : r.cid.c_str(), r.wc ? r.wc->c_str() : "-");
+                if (!r.wp.empty() && r.wp != "-") o += "\t" + r.wp;
+            }
             if (v.base) for (auto& kv : *v.base) o += "\nB\t" + kv.first + "\t" + kv.second;
             o += std::string("\nD\t") + (v.dirty ? "1" : "0");
             E->writeBin("n7sv_pares.txt", o + "\n");
@@ -710,6 +718,8 @@ namespace s2m_save
                 if (!E->readText("client_applied.txt", ap)) ap.clear();
                 E->writeBin("n7ap_" + g + ".txt", ap);
                 v.dirty = false;
+                N.wspWake = true;
+                N.wspCheckedFile.clear();
                 std::string pos = lastPos();
                 L(F("NOLA n7sv: save do cliente %s guarda %d passos do host (par #%d, %d guardados)%s", sub8(g).c_str(), n, v.seq, (int)v.rows.size(), pos.c_str()));
             }
@@ -844,17 +854,18 @@ namespace s2m_save
             for (auto& r : v.rows)
                 if (r.seq == newest->seq && r.guid == newest->guid)
                 {
-                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk; r.wc = pick->wc;
+                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk; r.wc = pick->wc; r.wp = pick->wp;
                     updated = true;
                 }
             if (!updated)
             {
                 Row nr = *newest;
-                nr.tot = pick->tot; nr.sig = pick->sig; nr.cid = pick->cid; nr.clk = pick->clk; nr.wc = pick->wc;
+                nr.tot = pick->tot; nr.sig = pick->sig; nr.cid = pick->cid; nr.clk = pick->clk; nr.wc = pick->wc; nr.wp = pick->wp;
                 v.rows.push_back(std::move(nr));
             }
             if (!v.base) v.base.emplace();
             (*v.base)[newest->guid] = pick->sig;
+            N.wspCheckedFile.clear();
             svSave(v);
             L(F("NOLA n7sv: host voltou ao save com %d passos -> save pareado do cliente %s (%d passos, par #%d) copiado por cima do mais novo %s (%d passos; copia em n7sv_backup.sav; %d pares do ramo abandonado largados); XLoadLastSave carrega o pareado",
                 k, sub8(pick->guid).c_str(), pick->tot, pick->seq, sub8(newest->guid).c_str(), was, gone));
@@ -871,6 +882,12 @@ namespace s2m_save
                 return true;
             }
             N.svPend.reset();
+            E->wspCancel();
+            if (N.wsp && N.wsp->run)
+            {
+                N.wspLast = N.wsp->key;
+                N.wsp.reset();
+            }
             auto b = part("B");
             auto r = svPair(N.kh, bCid(b ? *b : std::string()));
             if (r) Q.n7SavedAt = r->clk ? *r->clk : -1e9;
@@ -1510,8 +1527,12 @@ namespace s2m_save
                 std::string cid, e;
                 bool ok = E->wpTake(W.id, kh, hs, cid, sz, e);
                 if (ok)
+                {
+                    N.wspWake = true;
+                    N.wspCheckedFile.clear();
                     L(F("NOLA wpkg: world package received in %.1f s: request %s, host save #%d, kh=%d, campaign %s, %lld B%s", t - W.at, W.id.c_str(), hs, kh, cid.c_str(), sz,
                         hs == W.hs ? "" : F(" (asked for #%d, the host had saved again)", W.hs).c_str()));
+                }
                 else
                     L(F("NOLA wpkg: world package of save #%d refused: %s", W.hs, e.c_str()));
                 E->sxWant("");
@@ -1559,9 +1580,11 @@ namespace s2m_save
                 {
                     if (t - W.at > fl("wsplicewait", 120))
                     {
+                        E->wspCancel();
                         L(F("NOLA wsplice: splice of client save %s still running after %.0f s: given up, the save keeps the client's own world", sub8(W.guid).c_str(), t - W.at));
                         N.wspLast = W.key;
                         N.wsp.reset();
+                        N.wspCheckedFile.clear();
                     }
                     return;
                 }
@@ -1575,14 +1598,17 @@ namespace s2m_save
                 else
                     L(F("NOLA wsplice: client save %s NOT spliced with the host world of save #%d (%s): %s; the save keeps the client's own world", sub8(W.guid).c_str(), W.hs, st.c_str(), d.c_str()));
                 N.wsp.reset();
+                N.wspCheckedFile.clear();
                 return;
             }
             if (Q.csWait || N.stage != "idle" || N.sx) return;
+            if (!N.wspWake && t < N.wspPollAt) return;
+            N.wspWake = false;
+            N.wspPollAt = t + 1.0;
             std::string file, cid;
             int kh = -1, hs = -1;
-            if (!E->wpLast(file, cid, kh, hs)) return;
-            auto dir = svDir();
-            if (!dir) return;
+            if (!E->wpLast(file, cid, kh, hs)) { N.wspCheckedFile.clear(); return; }
+            if (file == N.wspCheckedFile) return;
             Sv& v = svSt();
             const Row* pick = nullptr;
             const bool bound = fl("wspair", 1) == 1;
@@ -1603,15 +1629,19 @@ namespace s2m_save
                     L(bound ? F("NOLA wsplice: host world of save #%d (kh=%d, request %s) has no client save made for that host save after %.0f s: nothing spliced", hs, kh, req.c_str(), t - N.wspSeenAt)
                             : F("NOLA wsplice: host world of save #%d (kh=%d) has no client save with the same %d host steps after %.0f s: nothing spliced", hs, kh, kh, t - N.wspSeenAt));
                 }
+                if (N.wspWarned) N.wspCheckedFile = file;
                 return;
             }
             std::string key = file + "|" + pick->guid;
-            if (key == N.wspLast) return;
+            if (key == N.wspLast) { N.wspCheckedFile = file; return; }
+            auto dir = svDir();
+            if (!dir) return;
             if (svSig(*dir + pick->guid + ".sav") != std::optional<std::string>(pick->sig)) return;
             std::string e;
             if (!E->wspStart(*dir, pick->guid, file, fl("wspos", 1) == 1, fl("wstrip", 1) == 1, e))
             {
                 N.wspLast = key;
+                N.wspCheckedFile = file;
                 L(F("NOLA wsplice: client save %s NOT spliced with the host world of save #%d: %s", sub8(pick->guid).c_str(), hs, e.c_str()));
                 return;
             }

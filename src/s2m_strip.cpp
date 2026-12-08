@@ -61,10 +61,6 @@ namespace s2m_strip
             return t.names;
         }
 #define K(s) ([]() -> uint16_t { static const uint16_t k_ = kind(s); return k_; }())
-        auto kd(const std::string& k, const char* sfx) -> uint16_t
-        {
-            return kind(k + sfx);
-        }
 
         struct Span
         {
@@ -148,7 +144,7 @@ namespace s2m_strip
             auto f32() -> void { skip(4); }
             auto tag(uint16_t k) -> void
             {
-                if (!(k & kIgnoreBit)) T->tags.push_back({(uint32_t)p, k});
+                if (T && !(k & kIgnoreBit)) T->tags.push_back({(uint32_t)p, k});
             }
             auto ref(uint16_t k) -> uint32_t
             {
@@ -156,9 +152,9 @@ namespace s2m_strip
                 return u32();
             }
             auto ref() -> uint32_t { return ref(K("ref")); }
-            auto s64(const char* k) -> uint64_t
+            auto s64(uint16_t k) -> uint64_t
             {
-                tag(kind(std::string("s64_") + k));
+                tag(k);
                 return u64();
             }
             auto hid() -> uint32_t { return ref(K("hid")); }
@@ -209,6 +205,11 @@ namespace s2m_strip
             {
                 uint32_t cp = (uint32_t)p;
                 uint32_t cnt = w == 2 ? u16() : u32();
+                if (!T)
+                {
+                    for (uint32_t i = 0; i < cnt; ++i) f();
+                    return;
+                }
                 size_t base = T->stk.size();
                 for (uint32_t i = 0; i < cnt; ++i)
                 {
@@ -1329,19 +1330,45 @@ namespace s2m_strip
 
         namespace sq
         {
-            auto v949ace(R& r, const std::string& k) -> void
+            struct V949K
+            {
+                uint16_t v1, v5_list, v5_squad, v7;
+                explicit V949K(const std::string& k)
+                    : v1(kind(k + "_v1")), v5_list(kind(k + "_v5_list")), v5_squad(kind(k + "_v5_squad")), v7(kind(k + "_v7"))
+                {
+                }
+            };
+            struct TaskK
+            {
+                uint16_t t0_hid2, t15_hid2;
+                V949K t11;
+                explicit TaskK(const std::string& k) : t0_hid2(kind(k + "_t0_hid2")), t15_hid2(kind(k + "_t15_hid2")), t11(k + "_t11") {}
+            };
+            struct B945K
+            {
+                uint16_t k230_list, k230_m10, k230_s170, k88_list, k4f8, k4a8, k458;
+                V949K k98;
+                TaskK task;
+                explicit B945K(const std::string& k)
+                    : k230_list(kind(k + "_230_list")), k230_m10(kind(k + "_230_m10_unitkey")), k230_s170(kind(k + "_230_s170_unit")),
+                      k88_list(kind(k + "_88_list")), k4f8(kind(k + "_4f8_unitkey")), k4a8(kind(k + "_4a8_unitkey")), k458(kind(k + "_458_unit")),
+                      k98(k + "_98"), task(k + "_task")
+                {
+                }
+            };
+            auto v949ace(R& r, const V949K& k) -> void
             {
                 uint32_t t = r.u32();
                 switch (t)
                 {
                 case 0: return;
-                case 1: r.ref(kd(k, "_v1")); return;
+                case 1: r.ref(k.v1); return;
                 case 2: r.skip(24); r.opt8(); return;
                 case 3: r.skip(16); r.u8(); return;
                 case 4: r.skip(16); r.u32(); r.skip(24); return;
-                case 5: r.reflist(kd(k, "_v5_list")); r.ref(kd(k, "_v5_squad")); return;
+                case 5: r.reflist(k.v5_list); r.ref(k.v5_squad); return;
                 case 6: r.u32(); return;
-                case 7: r.ref(kd(k, "_v7")); return;
+                case 7: r.ref(k.v7); return;
                 case 8:
                     r.u16a_u32();
                     r.arr([&] { r.u32(); r.u32(); r.u32(); r.u8(); r.u8(); });
@@ -1350,7 +1377,7 @@ namespace s2m_strip
                 default: throw Unk("949ace kind " + hex8(t) + " at " + hex8(r.p));
                 }
             }
-            auto b9470e3(R& r, const std::string& k) -> void
+            auto b9470e3(R& r, const V949K& k) -> void
             {
                 r.lst([&] { v949ace(r, k); });
                 r.u32();
@@ -1364,14 +1391,14 @@ namespace s2m_strip
                 r.u16a_u8();
                 r.u8();
             }
-            auto task(R& r, const std::string& k) -> void
+            auto task(R& r, const TaskK& k) -> void
             {
                 uint32_t t = r.u32();
                 t949502(r);
                 switch (t)
                 {
                 case 0:
-                    r.ref(kd(k, "_t0_hid2"));
+                    r.ref(k.t0_hid2);
                     r.u16a_blk(16);
                     r.skip(24); r.u32(); r.u8s(6);
                     return;
@@ -1385,7 +1412,7 @@ namespace s2m_strip
                 case 7: case 8: case 9: case 17: return;
                 case 10: r.u32(); r.skip(16); r.u16a_blk(16); r.u16a_fn(); return;
                 case 11:
-                    if (r.u8()) v949ace(r, k + "_t11");
+                    if (r.u8()) v949ace(r, k.t11);
                     r.u8(); r.skip(16); r.fname(); r.u16a_blk(24); r.boolvec(); r.u8(); r.skip(12); r.u8();
                     return;
                 case 12:
@@ -1396,30 +1423,30 @@ namespace s2m_strip
                     return;
                 case 13: r.u32(); r.skip(16); r.u8(); r.u8(); return;
                 case 14: r.skip(24); r.skip(24); r.u8(); r.u32(); return;
-                case 15: r.ref(kd(k, "_t15_hid2")); r.u8(); return;
+                case 15: r.ref(k.t15_hid2); r.u8(); return;
                 case 16: r.fname(); r.skip(16); r.u32(); r.u8(); return;
                 case 18: r.skip(16); r.u16a_fn(); r.u16a_fn(); return;
                 case 19: r.u32(); r.u8(); r.u32(); return;
                 default: throw Unk("948d10 kind " + hex8(t) + " at " + hex8(r.p));
                 }
             }
-            auto b9478a3(R& r, const std::string& k) -> void
+            auto b9478a3(R& r, const B945K& k) -> void
             {
-                r.reflist(kd(k, "_230_list"));
-                r.lst([&] { r.ref(kd(k, "_230_m10_unitkey")); r.skip(24); });
-                r.lst([&] { r.ref(kd(k, "_230_s170_unit")); });
+                r.reflist(k.k230_list);
+                r.lst([&] { r.ref(k.k230_m10); r.skip(24); });
+                r.lst([&] { r.ref(k.k230_s170); });
                 r.boolvec();
                 r.boolvec();
             }
-            auto b945d41(R& r, const std::string& k) -> void
+            auto b945d41(R& r, const B945K& k) -> void
             {
                 b9478a3(r, k);
-                r.reflist(kd(k, "_88_list"));
-                b9470e3(r, k + "_98");
-                if (r.u8()) task(r, k + "_task");
-                r.lst([&] { r.ref(kd(k, "_4f8_unitkey")); r.u32(); });
-                r.lst([&] { r.ref(kd(k, "_4a8_unitkey")); r.u16a_u32(); });
-                r.lst([&] { r.ref(kd(k, "_458_unit")); });
+                r.reflist(k.k88_list);
+                b9470e3(r, k.k98);
+                if (r.u8()) task(r, k.task);
+                r.lst([&] { r.ref(k.k4f8); r.u32(); });
+                r.lst([&] { r.ref(k.k4a8); r.u16a_u32(); });
+                r.lst([&] { r.ref(k.k458); });
             }
             auto strat1(R& r) -> void
             {
@@ -1433,12 +1460,14 @@ namespace s2m_strip
             }
             auto squad(R& r) -> void
             {
+                static const B945K kG290("g290"), kG188("g188"), kG850("g850"), kG1e0("g1e0");
+                static const V949K kT858("t858"), kT238("t238");
                 r.ref(K("sq_ref20"));
                 r.lst([&] { r.ref(K("sq_member")); r.u8(); });
                 r.u8();
-                b945d41(r, "g290");
+                b945d41(r, kG290);
                 r.u8();
-                r.lst([&] { r.ref(K("sq_188_unitkey")); b945d41(r, "g188"); }, 4);
+                r.lst([&] { r.ref(K("sq_188_unitkey")); b945d41(r, kG188); }, 4);
                 r.u8();
                 r.reflist(K("sq_70_list"));
                 r.reflist(K("sq_80_list"));
@@ -1446,14 +1475,14 @@ namespace s2m_strip
                 r.reflist(K("sq_a0_list"));
                 r.ref(K("sq_b0"));
                 r.ref(K("sq_170"));
-                if (r.u8()) b9470e3(r, "t858");
+                if (r.u8()) b9470e3(r, kT858);
                 r.lst([&] { r.ref(K("sq_f8_a")); r.ref(K("sq_f8_b")); });
                 r.u8(); r.u8(); r.u32(); r.u32();
                 r.u16a_blk(24);
-                if (r.boolv()) b945d41(r, "g850");
+                if (r.boolv()) b945d41(r, kG850);
                 r.u32();
-                r.lst([&] { r.ref(K("sq_1e0_hid2")); b945d41(r, "g1e0"); });
-                r.lst([&] { r.ref(K("sq_238_hid2")); b9470e3(r, "t238"); });
+                r.lst([&] { r.ref(K("sq_1e0_hid2")); b945d41(r, kG1e0); });
+                r.lst([&] { r.ref(K("sq_238_hid2")); b9470e3(r, kT238); });
                 r.u32();
                 r.u8();
                 if (r.ver() >= 0xBE) r.u32();
@@ -1591,6 +1620,11 @@ namespace s2m_strip
         template <class F>
         auto one_rec(Parsed& P, R& r, Sec& S, uint32_t idx, bool hasIdx, F&& f) -> void
         {
+            if (!r.T)
+            {
+                f();
+                return;
+            }
             Rec c;
             c.idx = idx;
             c.hasIdx = hasIdx;
@@ -1617,12 +1651,12 @@ namespace s2m_strip
             }
         }
 
-        auto parse_section(Parsed& P, int key, Sec& S) -> void
+        auto parse_section(Parsed& P, int key, Sec& S, bool record) -> void
         {
             const SecDef& D = kSecs[key];
             S.key = key;
             bounds(P, D.name, S.s0, S.body, S.e0);
-            R r{P.b, P.n, S.body, &P.T, &P.nt};
+            R r{P.b, P.n, S.body, record ? &P.T : nullptr, &P.nt};
             if (D.pool)
             {
                 S.cnt = r.u32();
@@ -1630,26 +1664,26 @@ namespace s2m_strip
                 {
                     S.hasPref = true;
                     uint16_t n = r.u16();
-                    S.pref.reserve(n);
+                    if (record) S.pref.reserve(n);
                     for (uint16_t i = 0; i < n; ++i)
                     {
                         uint32_t a = r.u32();
                         uint32_t b = r.u32();
-                        S.pref.push_back({a, b});
+                        if (record) S.pref.push_back({a, b});
                     }
                 }
             }
             switch (key)
             {
-            case S_Unit: pool_recs(P, r, S, [&] { UnitX x; up::unit(r, x); S.ux.push_back(x); }); break;
+            case S_Unit: pool_recs(P, r, S, [&] { UnitX x; up::unit(r, x); if (record) S.ux.push_back(x); }); break;
             case S_Anomaly: pool_recs(P, r, S, [&] { sd::anomaly(r); }); break;
             case S_AnomalySpawner: pool_recs(P, r, S, [&] { sd::anom_rec(r); }); break;
             case S_ArtifactSpawner: pool_recs(P, r, S, [&] { sd::art_rec(r); }); break;
             case S_Lair: pool_recs(P, r, S, [&] { sd::lair(r); }); break;
-            case S_Marker: pool_recs(P, r, S, [&] { uint32_t o = 0; is::marker(r, o); S.own.push_back(o); }); break;
+            case S_Marker: pool_recs(P, r, S, [&] { uint32_t o = 0; is::marker(r, o); if (record) S.own.push_back(o); }); break;
             case S_Squad: pool_recs(P, r, S, [&] { sq::squad(r); }); break;
-            case S_Item: pool_recs(P, r, S, [&] { uint32_t o = 0; is::item(r, o); S.own.push_back(o); }); break;
-            case S_Container: pool_recs(P, r, S, [&] { ContX x; is::container(r, x); S.cx.push_back(std::move(x)); }); break;
+            case S_Item: pool_recs(P, r, S, [&] { uint32_t o = 0; is::item(r, o); if (record) S.own.push_back(o); }); break;
+            case S_Container: pool_recs(P, r, S, [&] { ContX x; is::container(r, x); if (record) S.cx.push_back(std::move(x)); }); break;
             case S_ContextualAction: pool_recs(P, r, S, [&] { sd::contextual(r); }); break;
             case S_Zone: pool_recs(P, r, S, [&] { sd::zone(r); }); break;
             case S_Destructible: pool_recs(P, r, S, [&] { sd::destructible(r); }); break;
@@ -1673,13 +1707,13 @@ namespace s2m_strip
                 });
                 auto tail = [&](auto&& f) { one_rec(P, r, S, 0, false, f); };
                 tail([&] {
-                    r.s64("a1_hdr");
-                    r.lst([&] { r.s64("a1_node_key"); r.fname(); r.s64("a1_node_v20"); r.u8(); r.s64("a1_node_parent"); }, 4);
-                    r.lst([&] { r.s64("a1_pair_a"); r.s64("a1_pair_b"); r.s64("a1_pair_c"); r.u32(); r.u32(); r.u8(); }, 4);
+                    r.s64(K("s64_a1_hdr"));
+                    r.lst([&] { r.s64(K("s64_a1_node_key")); r.fname(); r.s64(K("s64_a1_node_v20")); r.u8(); r.s64(K("s64_a1_node_parent")); }, 4);
+                    r.lst([&] { r.s64(K("s64_a1_pair_a")); r.s64(K("s64_a1_pair_b")); r.s64(K("s64_a1_pair_c")); r.u32(); r.u32(); r.u8(); }, 4);
                     r.u32();
-                    r.s64("a1_b78");
+                    r.s64(K("s64_a1_b78"));
                     r.u8();
-                    r.lst([&] { r.s64("a1_set"); });
+                    r.lst([&] { r.s64(K("s64_a1_set")); });
                 });
                 tail([&] {
                     r.u32(); r.u32();
@@ -1694,9 +1728,9 @@ namespace s2m_strip
                         if (!r.boolv()) return;
                         uint32_t t = r.u32();
                         r.u8();
-                        r.s64("a6_q10");
+                        r.s64(K("s64_a6_q10"));
                         if (r.boolv()) r.ref(K("pb_h18_unit"));
-                        r.s64("a6_q30");
+                        r.s64(K("s64_a6_q30"));
                         if (r.boolv()) r.ref(K("pb_h38_unit"));
                         r.u32(); r.u32();
                         r.lst([&] { r.ref(K("pb_unit")); });
@@ -1741,9 +1775,10 @@ namespace s2m_strip
                     });
                 });
                 tail([&] {
+                    static const uint16_t kFh2[5] = {kind("f_h2_0"), kind("f_h2_1"), kind("f_h2_2"), kind("f_h2_3"), kind("f_h2_4")};
                     r.lst([&] {
                         r.u8();
-                        for (int i = 0; i < 5; ++i) r.ref(kind("f_h2_" + std::to_string(i)));
+                        for (int i = 0; i < 5; ++i) r.ref(kFh2[i]);
                         r.u8(); r.u32();
                     });
                 });
@@ -1923,7 +1958,7 @@ namespace s2m_strip
             if (S.end != S.e0) throw Unk(std::string(D.name) + " parse end " + hex8(S.end) + " != " + hex8(S.e0));
         }
 
-        auto parse_all(const std::string& raw, Parsed& P) -> void
+        auto parse_all(const std::string& raw, Parsed& P, bool skipTapeIfClean) -> void
         {
             P.b = (const uint8_t*)raw.data();
             P.n = raw.size();
@@ -1933,7 +1968,15 @@ namespace s2m_strip
             read_names(P);
             P.hdr = find_headers(P.b, P.n, P.nto);
             P.secs.resize(S_Count);
-            for (int k = 0; k < S_Count; ++k) parse_section(P, k, P.secs[k]);
+            parse_section(P, S_Unit, P.secs[S_Unit], true);
+            bool recordRest = true;
+            if (skipTapeIfClean)
+            {
+                recordRest = false;
+                for (const UnitX& x : P.secs[S_Unit].ux)
+                    if (x.puppet) { recordRest = true; break; }
+            }
+            for (int k = 1; k < S_Count; ++k) parse_section(P, k, P.secs[k], recordRest);
         }
 
         struct Removal
@@ -2034,9 +2077,9 @@ namespace s2m_strip
             for (uint32_t i : rm.cont) rm.ids.insert((7u << 27) | i);
         }
 
-        enum Rule : int { R_None = 0, R_Null, R_Del };
+        enum Rule : uint8_t { R_None = 0, R_Null, R_Del };
 
-        auto rule_of(int key, const std::string& kn) -> Rule
+        auto build_rule_table(const std::vector<std::string>& kn) -> std::vector<uint8_t>
         {
             struct Row
             {
@@ -2059,9 +2102,17 @@ namespace s2m_strip
                 {S_Quicksilver, "s64_a1_node_key", R_Del}, {S_Quicksilver, "s64_a1_pair_a", R_Del}, {S_Quicksilver, "s64_a1_pair_b", R_Del},
                 {S_Quicksilver, "s64_a6_q10", R_Del}, {S_Quicksilver, "s64_a6_q30", R_Del},
             };
+            const size_t numKinds = kn.size();
+            std::vector<uint8_t> tab((size_t)S_Count * numKinds, (uint8_t)R_None);
+            std::unordered_map<std::string_view, size_t> nameToId;
+            nameToId.reserve(numKinds * 2);
+            for (size_t id = 0; id < numKinds; ++id) nameToId[kn[id]] = id;
             for (const Row& w : rows)
-                if (w.key == key && kn == w.kind) return w.rule;
-            return R_None;
+            {
+                auto it = nameToId.find(w.kind);
+                if (it != nameToId.end()) tab[(size_t)w.key * numKinds + it->second] = (uint8_t)w.rule;
+            }
+            return tab;
         }
 
         struct Edit
@@ -2088,6 +2139,11 @@ namespace s2m_strip
 
         auto plan_edits(const Parsed& P, const Removal& rm, const std::vector<std::string>& kn, std::vector<Edit>& edits, Report& rep, std::vector<Pend>& unknown) -> void
         {
+            const size_t numKinds = kn.size();
+            std::vector<uint8_t> ruleTab = build_rule_table(kn);
+            std::vector<uint8_t> isS64(numKinds, 0);
+            for (size_t id = 0; id < numKinds; ++id)
+                if (kn[id].compare(0, 4, "s64_") == 0) isS64[id] = 1;
             std::vector<uint8_t> bloom(1 << 16, 0);
             for (uint32_t v : rm.ids) bloom[v & 0xffff] = 1;
             std::unordered_set<uint32_t> dropSet[S_Count];
@@ -2100,6 +2156,7 @@ namespace s2m_strip
             for (int key = 0; key < S_Count; ++key)
             {
                 const Sec& S = P.secs[key];
+                const uint8_t* secRules = ruleTab.data() + (size_t)key * numKinds;
                 bool pool = kSecs[key].pool;
                 for (const Rec& d : S.recs)
                 {
@@ -2107,10 +2164,8 @@ namespace s2m_strip
                     for (uint32_t ti = d.t0; ti < d.t1; ++ti)
                     {
                         const Tag& t = P.T.tags[ti];
-                        const std::string& k = kn[t.kind];
-                        bool s64 = k.compare(0, 4, "s64_") == 0;
                         uint64_t v;
-                        if (s64)
+                        if (isS64[t.kind])
                         {
                             v = rd64(P, t.pos);
                             if (!rm.subj.count(v)) continue;
@@ -2121,7 +2176,8 @@ namespace s2m_strip
                             if (!bloom[w & 0xffff] || !rm.ids.count(w)) continue;
                             v = w;
                         }
-                        Rule rule = rule_of(key, k);
+                        const std::string& k = kn[t.kind];
+                        Rule rule = (Rule)secRules[t.kind];
                         uint32_t idx = d.hasIdx ? d.idx : 0xffffffffu;
                         if (rule == R_Null)
                         {
@@ -2138,13 +2194,18 @@ namespace s2m_strip
                             for (uint32_t li = d.l0; li < d.l1; ++li)
                             {
                                 const Lst& L = P.T.lsts[li];
-                                for (uint32_t si = 0; si < L.n; ++si)
+                                if (!L.n) continue;
+                                const Span* beg = P.T.spans.data() + L.s0;
+                                const Span* end = beg + L.n;
+                                if (t.pos < beg->s || t.pos >= (end - 1)->e) continue;
+                                const Span* it = std::upper_bound(beg, end, t.pos, [](uint32_t p, const Span& sp) { return p < sp.s; });
+                                if (it != beg)
                                 {
-                                    const Span& sp = P.T.spans[L.s0 + si];
-                                    if (sp.s <= t.pos && t.pos < sp.e && (!have || sp.e - sp.s < bs.e - bs.s))
+                                    --it;
+                                    if (it->s <= t.pos && t.pos < it->e && (!have || it->e - it->s < bs.e - bs.s))
                                     {
                                         have = true;
-                                        bs = sp;
+                                        bs = *it;
                                         bcp = L.cp;
                                         bw = L.w;
                                     }
@@ -2348,49 +2409,52 @@ namespace s2m_strip
             std::vector<Tag> tagged = O.T.tags;
             std::stable_sort(tagged.begin(), tagged.end(), [](const Tag& a, const Tag& b) { return a.pos < b.pos; });
             std::vector<Tag> uniq;
+            uniq.reserve(tagged.size());
             for (size_t i = 0; i < tagged.size(); ++i)
                 if (i + 1 == tagged.size() || tagged[i + 1].pos != tagged[i].pos) uniq.push_back(tagged[i]);
-            for (const Tag& t : uniq)
-                if (kn[t.kind].compare(0, 4, "s64_") == 0 && subj.count(rd64(O, t.pos)))
-                    bad.push_back("subj " + hex8(t.pos) + " " + kn[t.kind]);
+            std::vector<uint8_t> isS64(kn.size(), 0);
+            for (size_t id = 0; id < kn.size(); ++id)
+                if (kn[id].compare(0, 4, "s64_") == 0) isS64[id] = 1;
             std::vector<uint8_t> bloom(1 << 16, 0);
             for (uint32_t v : rm.ids) bloom[v & 0xffff] = 1;
+            for (const Tag& t : uniq)
+                if (isS64[t.kind] && subj.count(rd64(O, t.pos)))
+                    bad.push_back("subj " + hex8(t.pos) + " " + kn[t.kind]);
+            for (const Tag& t : uniq)
+            {
+                if (isS64[t.kind]) continue;
+                uint32_t v = rd32(O, t.pos);
+                if (bloom[v & 0xffff] && rm.ids.count(v))
+                    bad.push_back(hex8(v) + " " + hex8(t.pos) + " " + kn[t.kind]);
+            }
+            std::vector<uint8_t> bloomTagged(1 << 16, 0);
+            bool anyTagged = false;
+            for (uint32_t v : rm.ids)
+            {
+                if ((v >> 27) >= 4)
+                {
+                    bloomTagged[v & 0xffff] = 1;
+                    anyTagged = true;
+                }
+            }
+            if (!anyTagged) return;
             std::unordered_set<std::string> decoded;
             for (int k = 0; k < S_Count; ++k) decoded.insert(kSecs[k].name);
-            size_t total = O.n;
-            for (size_t p = 0; p + 4 <= total; ++p)
+            for (size_t i = 0; i < O.hdr.size(); ++i)
             {
-                uint32_t v;
-                std::memcpy(&v, O.b + p, 4);
-                if (!bloom[v & 0xffff] || !rm.ids.count(v)) continue;
-                auto tg = std::lower_bound(uniq.begin(), uniq.end(), (uint32_t)p, [](const Tag& t, uint32_t x) { return t.pos < x; });
-                if (tg != uniq.end() && tg->pos == p && kn[tg->kind].compare(0, 4, "s64_") != 0)
-                    bad.push_back(hex8(v) + " " + hex8(p) + " " + kn[tg->kind]);
-                std::string w = "HEADER";
-                uint32_t hs = 0;
-                bool haveHs = false;
-                if (p >= O.nto)
-                {
-                    w = "NAMETABLES";
-                    if (!O.hdr.empty())
-                    {
-                        hs = O.hdr.back().s;
-                        haveHs = true;
-                    }
-                }
-                else
-                {
-                    auto it = std::upper_bound(O.hdr.begin(), O.hdr.end(), (uint32_t)p, [](uint32_t x, const SecHdr& h) { return x < h.s; });
-                    if (it != O.hdr.begin())
-                    {
-                        --it;
-                        w = it->name;
-                        hs = it->s;
-                        haveHs = true;
-                    }
-                }
+                const std::string& w = O.hdr[i].name;
                 if (decoded.count(w)) continue;
-                if (!haveHs || p >= hs + 2 + w.size()) und.push_back(w + " " + hex8(p));
+                size_t bodyStart = (size_t)O.hdr[i].s + 2 + w.size();
+                size_t bodyEnd = i + 1 < O.hdr.size() ? (size_t)O.hdr[i + 1].s : (size_t)O.nto;
+                if (bodyEnd > O.n) bodyEnd = O.n;
+                for (size_t p = bodyStart; p + 4 <= bodyEnd; ++p)
+                {
+                    uint32_t v;
+                    std::memcpy(&v, O.b + p, 4);
+                    if ((v >> 27) < 4) continue;
+                    if (!bloomTagged[v & 0xffff] || !rm.ids.count(v)) continue;
+                    und.push_back(w + " " + hex8(p));
+                }
             }
         }
     }
@@ -2402,14 +2466,14 @@ namespace s2m_strip
         return b;
     }
 
-    auto strip(const std::string& raw, Report& rep, std::string& err) -> int
+    auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int
     {
         try
         {
             rep = Report();
             rep.inSize = raw.size();
             Parsed P;
-            parse_all(raw, P);
+            parse_all(raw, P, true);
             Removal rm;
             removal(P, rm);
             rep.removed[0] = (uint32_t)rm.U.size();
@@ -2424,7 +2488,7 @@ namespace s2m_strip
             {
                 rep.ntoOut = P.nto;
                 rep.outSize = raw.size();
-                rep.raw = raw;
+                if (copyClean) rep.raw = raw;
                 return kOk;
             }
             std::vector<std::string> kn = kind_names();
@@ -2474,7 +2538,7 @@ namespace s2m_strip
             std::unordered_set<uint64_t> subj = rm.subj;
             P = Parsed();
             Parsed O;
-            parse_all(body, O);
+            parse_all(body, O, false);
             std::vector<std::string> kn2 = kind_names();
             std::vector<std::string> bad, und;
             residual(O, rm, subj, bad, und, kn2);
@@ -2494,5 +2558,10 @@ namespace s2m_strip
             err = std::string("strip parse: ") + x.what();
             return kParse;
         }
+    }
+
+    auto strip(const std::string& raw, Report& rep, std::string& err) -> int
+    {
+        return strip(raw, rep, err, true);
     }
 }

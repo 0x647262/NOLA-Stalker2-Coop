@@ -51,7 +51,7 @@ std::string dropState(Obj pw, Obj ground, const std::string& sid, long long n)
     else
     {
         src = "the inventory before the drop";
-        auto now = isRead(pw, 0, ok);
+        auto now = isRead(pw, 0, ok, false);
         if (!ok) return "";
         std::set<uint32_t> have;
         for (auto& i : now) have.insert(i.uid);
@@ -114,14 +114,6 @@ bool dCountR(Obj pw, const std::string& sid, long long& n, bool readable)
 {
     n = 0;
     return readable && E().count(pw, sid, n);
-}
-bool dWorn(Obj pw, std::map<std::string, long long>& out)
-{
-    out.clear();
-    std::string s;
-    if (!E().worn(pw, s)) return false;
-    for (auto& kv : s2m_worn::parse(s)) out[kv.second] += 1;
-    return true;
 }
 long long dWornN(const std::map<std::string, long long>& w, const std::string& sid)
 {
@@ -248,12 +240,8 @@ void dropScan(Obj pw, double now)
     bool open = true;
     if (F("idropui", 1) == 1)
     {
-        open = false;
-        Obj w = E().first("InventoryNew");
-        bool v = false;
-        bool got = VAL(w) && E().visible(w, v);
-        if (got) open = v;
-        int state = !VAL(w) ? 0 : (got ? (v ? 2 : 1) : 3);
+        int state = invWidgetState();
+        open = (state == 2);
         if (state != D.wState)
         {
             D.wState = state;
@@ -286,7 +274,7 @@ void dropScan(Obj pw, double now)
         return;
     }
     std::map<std::string, long long> wn;
-    bool wornOk = dWorn(pw, wn);
+    bool wornOk = wornCounts(pw, wn);
     if (open && wornOk && now - D.baseAt >= F("idropbase", 1.5))
     {
         D.baseAt = now;
@@ -665,7 +653,7 @@ void dropClaim(DLoc& L, double now)
     }
     Obj pw = E().pawn();
     std::map<std::string, long long> wn;
-    const bool wornOk = VAL(pw) && dWorn(pw, wn);
+    const bool wornOk = wornCounts(pw, wn);
     auto tb = D.tb.find(L.sid);
     if (tb != D.tb.end())
     {
@@ -809,6 +797,52 @@ bool dropBind(DLoc& L)
     dropIset(L);
     return true;
 }
+bool dropAdopt(DLoc& L)
+{
+    Drop& D = S().drop;
+    Obj found = 0;
+    double bd = 0;
+    V3 bq{};
+    for (Obj o : E().all("BP_StaticItemContainer_C"))
+    {
+        if (!VAL(o) || dropHas(o) || D.done.count(o)) continue;
+        bool h = false;
+        if (E().hidden(o, h) && h) continue;
+        V3 q;
+        if (!dFar(o, q)) continue;
+        double d = dDist(q, L.p);
+        if (d > 150.0 || (found && d >= bd)) continue;
+        std::string m = meshOf(o);
+        if (!L.mesh.empty() && m != L.mesh) continue;
+        if (isOn())
+        {
+            bool ok = false;
+            auto hv = isRead(o, 2, ok, false);
+            if (ok && !hv.empty())
+            {
+                bool sidMatch = false;
+                for (const auto& inst : hv)
+                    if (inst.st.sid == L.sid) { sidMatch = true; break; }
+                if (!sidMatch) continue;
+            }
+            else if (L.mesh.empty()) continue;
+        }
+        else if (L.mesh.empty()) continue;
+        found = o;
+        bd = d;
+        bq = q;
+    }
+    if (!found) return false;
+    L.o = found;
+    L.wait = false;
+    L.before.clear();
+    L.last = bq;
+    L.tries = 0;
+    D.known[dKey(found)] = true;
+    LOG(sf("NOLA idrop: adopted existing container %s for %s (mesh %s, %.0f cm) — skipped duplicate spawn", E().name(found).c_str(), L.id.c_str(), meshOf(found).c_str(), bd));
+    dropIset(L);
+    return true;
+}
 void dropSync(Obj pw, double now)
 {
     Drop& D = S().drop;
@@ -879,7 +913,8 @@ void dropSync(Obj pw, double now)
         if (L.o || L.gone || L.id.empty()) continue;
         if (!L.wait)
         {
-            if (now < L.nextT || !open) continue;
+            if (now < L.nextT || !open || !hp || dDist(L.p, pp) > F("idropspawn", 4000)) continue;
+            if (dropAdopt(L)) continue;
             L.before.clear();
             for (Obj o : E().all("BP_StaticItemContainer_C")) if (VAL(o)) L.before.insert(dKey(o));
             std::vector<s2x_is::IState> sw;
@@ -1014,7 +1049,7 @@ void dropSettle(Obj pw, double now)
         }
         {
             std::map<std::string, long long> wn;
-            if (dWorn(pw, wn)) cur += dWornN(wn, C.sid);
+            if (wornCounts(pw, wn)) cur += dWornN(wn, C.sid);
         }
         bool pkOn = F("idroppeak", 1) == 1;
         long long peak = cur;
@@ -1178,7 +1213,7 @@ void dropTick()
         Counts natCur;
         const bool hasNat = E().natItems(pw, 0, true, natCur);
         std::map<std::string, long long> wn;
-        const bool wornOk = dWorn(pw, wn);
+        const bool wornOk = wornCounts(pw, wn);
         auto getCount = [&](const std::string& s, long long& out) -> bool {
             if (hasNat)
             {
@@ -1225,7 +1260,7 @@ void dropTick()
     if (isOn() && !want.empty())
     {
         bool ok = false;
-        auto v = isRead(pw, 0, ok);
+        auto v = isRead(pw, 0, ok, false);
         if (ok)
         {
             for (auto& s : want) D.tbi[s];

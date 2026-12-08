@@ -1,4 +1,8 @@
 #include "s2m_strip.h"
+namespace s2m_strip
+{
+    auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int;
+}
 
 #include <chrono>
 #include <cstdio>
@@ -83,10 +87,264 @@ namespace
         std::memcpy(&out[p + 1], &id, 4);
         return true;
     }
+
+    struct W
+    {
+        std::string b;
+        void u8(uint8_t v) { b.push_back((char)v); }
+        void u16(uint16_t v) { b.append((const char*)&v, 2); }
+        void u32(uint32_t v) { b.append((const char*)&v, 4); }
+        void u64(uint64_t v) { b.append((const char*)&v, 8); }
+        void zeros(size_t n) { b.append(n, '\0'); }
+        void sid(uint16_t idx) { u8(0); u16(idx); }
+        void fn(uint16_t idx) { u8(0); u16(idx); }
+        void sec(const char* name) { u16((uint16_t)std::strlen(name)); b.append(name); }
+    };
+
+    void write_unit(W& w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withInv, uint32_t invRef)
+    {
+        constexpr uint32_t kNull = 0xffffffffu;
+        w.u32(ref58); w.zeros(2); w.zeros(12);
+        w.u32(kNull); w.u32(kNull); w.u64(0); w.u32(kNull); w.zeros(16); w.u32(kNull); w.u32(kNull);
+        w.u64(0); w.u64(0);
+        w.sid(sidIdx);
+        w.u64(q140);
+        w.zeros(32); w.u16(0); w.u32(0); w.zeros(48); w.zeros(8); w.zeros(3);
+        w.u32(kNull); w.zeros(12); w.u32(0); w.u8(0); w.u64(0); w.zeros(8);
+        w.u16(0); w.zeros(24); w.zeros(92);
+        w.zeros(3); w.u8(0); w.u16(0);
+        w.sid(0); w.u16(0); w.u16(0); w.zeros(0x60); w.u8(0);
+        w.u32(kNull); w.u32(kNull); w.sid(0);
+        // 14 component bools: c660(0), c668(1), c670(2), c678(3), ... c6c8(13)
+        for (int c = 0; c < 14; ++c)
+        {
+            if (c == 3 && withInv)
+            {
+                w.u8(1);
+                w.u32(kNull); w.zeros(5); w.u8(0); w.zeros(8); w.zeros(2);
+                for (int i = 0; i < 4; ++i) w.u32(kNull);
+                w.u32(invRef);
+                for (int i = 0; i < 17; ++i) { w.u8(0); w.u32(kNull); }
+            }
+            else w.u8(0);
+        }
+        // unit_tail
+        w.zeros(2); w.u8(0); w.u8(0); w.u8(0);
+        w.zeros(20); w.zeros(3); w.zeros(28); w.u8(0);
+        w.zeros(20); w.zeros(4); w.zeros(2); w.zeros(4);
+        w.u16(0); w.u32(0); w.zeros(2);
+        w.u8(0);
+    }
+
+    auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu, bool corruptBark = false) -> std::string
+    {
+        constexpr uint32_t kNull = 0xffffffffu;
+        constexpr uint64_t kSubj = 0x1122334455667788ULL;
+        const uint32_t kContRef = (7u << 27) | 1u;
+        const uint32_t kItemRef = (6u << 27) | 1u;
+        W w;
+        // Header (version 0xBC, pad, nto placeholder, plus planted IDs to prove HEADER is skipped)
+        w.u32(0xBC);
+        w.u8(0);
+        w.u32(0); // nto patched later
+        w.u32(1u);
+        w.u32(kItemRef);
+
+        // S_Unit
+        w.sec("struct FUnitModel");
+        w.u32(withPuppet ? 2 : 1);
+        w.u16(0);
+        w.u8(1);
+        write_unit(w, 0, 0x9999ULL, unit0Ref58, false, kNull);
+        if (withPuppet)
+        {
+            w.u8(1);
+            write_unit(w, 1, kSubj, kNull, true, kContRef);
+        }
+
+        w.sec("struct FModelAnomaly"); w.u32(0);
+        w.sec("struct FModelAnomalySpawner"); w.u32(0);
+        w.sec("struct FModelArtifactSpawner"); w.u32(0);
+        w.sec("struct FModelLair"); w.u32(0); w.u16(0);
+        w.sec("struct FModelMarker"); w.u32(0);
+        w.sec("struct FModelSquad"); w.u32(0);
+
+        w.sec("struct FModelItem");
+        if (withPuppet)
+        {
+            w.u32(2);
+            w.u8(0);
+            w.u8(1);
+            w.u8(0); w.sid(0); w.u16(0); w.u16(0); w.u32(kContRef);
+            w.u32(0); w.u8(0); w.u32(0); w.u8(0); w.u8(0); w.u8(0); w.u32(0); w.u32(0);
+        }
+        else w.u32(0);
+
+        w.sec("struct FModelItemContainer");
+        if (withPuppet)
+        {
+            w.u32(2);
+            w.u16(0);
+            w.u8(0);
+            w.u8(1);
+            w.u8(0); w.zeros(12); w.u32(1); w.sid(0); w.u16(0); w.sid(0); w.zeros(8);
+            w.u16(1); w.u32(kItemRef);
+            w.u16(0); w.zeros(4); w.u8(0); w.u32(0); w.u16(0); w.zeros(12); w.u32(0); w.u8(0);
+            w.u8(0); w.u32(kNull); w.u32(0); w.zeros(16); w.u32(0); w.zeros(2);
+        }
+        else { w.u32(0); w.u16(0); }
+
+        w.sec("struct FModelContextualAction"); w.u32(0);
+
+        // S_Zone: shape 7 with list of 5 unit refs [0, 10, 1, 20, 30]
+        w.sec("struct FModelZone");
+        w.u32(1);
+        w.u8(1);
+        w.zeros(12); w.u8(1); w.u32(7); w.u16(0); w.zeros(16); w.u32(0); w.u32(kNull);
+        w.u16(5); w.u32(0); w.u32(10); w.u32(1); w.u32(20); w.u32(30);
+        w.u16(0); w.zeros(8); w.u16(0); w.u8(0);
+
+        w.sec("struct FDestructibleObjectModel"); w.u32(0);
+        w.sec("struct FModelPatrol"); w.u32(0);
+        w.sec("struct FInteractableObjectModel"); w.u32(0);
+
+        // S_Quicksilver: 0 pool + 11 tail records (exercises s64_a1_node_key deletion & kFh2[0..4])
+        w.sec("struct FModelQuicksilverAnomaly");
+        w.u32(0);
+        // tail 1
+        w.u64(0);
+        w.u32(withPuppet ? 2 : 1);
+        w.u64(0x5555ULL); w.fn(0); w.u64(0); w.u8(0); w.u64(0);
+        if (withPuppet) { w.u64(kSubj); w.fn(0); w.u64(0); w.u8(0); w.u64(0); }
+        w.u32(0); w.u32(0); w.u64(0); w.u8(0); w.u16(0);
+        // tail 2..8
+        w.u32(0); w.u32(0); w.u32(0);
+        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+        w.u32(0); w.u16(0);
+        // tail 9
+        w.u16(0); w.u16(0); w.u16(0); w.u16(0); w.zeros(64); w.u16(0);
+        // tail 10
+        w.u16(0); w.u16(0); w.u16(0);
+        // tail 11 (f_h2_0..4)
+        w.u16(1); w.u8(0);
+        for (int i = 0; i < 5; ++i) w.u32(kNull);
+        w.u8(0); w.u32(0);
+
+        w.sec("class UGlobalVariableManager"); w.u16(0);
+        w.sec("class UScenarioManager");
+        w.u32(0);
+        for (int i = 0; i < 8; ++i) w.u16(0);
+        w.sid(0); w.sid(0); w.u8(0);
+        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
+        w.u32(0); w.u32(0);
+
+        w.sec("class UWorldMapManager"); w.u16(0); w.u16(0); w.u16(0);
+        w.sec("class UTriggerManager"); w.u16(0);
+        w.sec("class UAIFlashlightUseManager"); w.u16(0);
+        w.sec("class UALifePopulationManager"); w.u32(0); for (int i = 0; i < 5; ++i) w.u16(0);
+        w.sec("class UALifeDirector");
+        w.u16(0); w.u8(0); w.sid(0); w.u8(0); w.u32(kNull); w.u16(0); w.u32(0);
+        w.u16(0); w.u16(0); w.u16(0); w.u32(0); w.u8(0);
+
+        w.sec("class UTeleportManager");
+        w.u16(0);
+        w.u16(0); w.u16(0); w.zeros(2); w.u16(0); w.zeros(16); w.u16(0); w.sid(0);
+        w.zeros(12); w.zeros(16); w.u32(0); w.u8(0); w.zeros(16); w.u8(0);
+        w.u16(0); w.u16(0); w.u32(kNull); w.u8(0); w.u32(0); w.zeros(10);
+        for (int i = 0; i < 4; ++i) w.u16(0);
+
+        w.sec("class UBarkManager");
+        w.u16(0); w.zeros(64 * 12); w.u16(0); w.u16(0); w.zeros(64 * 2); w.zeros(64 * 8);
+        w.u16(0); w.u16(0); w.u16(0); w.u32(0); w.u8(0);
+        if (corruptBark) w.u8(0x7f); // extra trailing byte causes S.end != S.e0 -> kParse
+
+        w.sec("struct FVolumeForEffectsModel"); w.u32(0);
+
+        // Undecoded section body
+        w.sec("struct FUndecodedTestSection");
+        w.u32(undecodedWord);
+
+        // Patch nto
+        uint32_t nto = (uint32_t)w.b.size();
+        std::memcpy(&w.b[5], &nto, 4);
+
+        // Name tables (2 groups: FName, SID) — also embed removed tagged ID in SID text to prove NAMETABLES is skipped
+        w.u16(1); w.u16(1); w.u16(4); w.b.append("None");
+        w.u16(1); w.u16(3);
+        w.u16(10); w.b.append("NPC_Normal");
+        w.u16(11); w.b.append("Nola_Coop_1");
+        w.u16(4); w.u32(kItemRef);
+        return w.b;
+    }
+
+    auto run_unit_tests() -> int
+    {
+        int fails = 0;
+        auto chk = [&](bool ok, const char* what) {
+            std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+            if (!ok) ++fails;
+        };
+
+        // 1. Clean save copyClean=true vs copyClean=false
+        {
+            std::string raw = make_synthetic_save(false, 0u);
+            s2m_strip::Report r1, r2;
+            std::string e1, e2;
+            int c1 = s2m_strip::strip(raw, r1, e1);
+            int c2 = s2m_strip::strip(raw, r2, e2, false);
+            chk(c1 == s2m_strip::kOk && r1.removed[0] == 0 && r1.raw == raw && r1.outSize == raw.size(), "clean save copyClean=true copies raw");
+            chk(c2 == s2m_strip::kOk && r2.removed[0] == 0 && r2.raw.empty() && r2.outSize == raw.size(), "clean save copyClean=false skips 23MiB copy");
+        }
+
+        // 2. Clean save with corrupt later section still returns kParse (schema validation parity when tape recording skipped)
+        {
+            std::string raw = make_synthetic_save(false, 0u, 0xffffffffu, true);
+            s2m_strip::Report rep;
+            std::string err;
+            int rc = s2m_strip::strip(raw, rep, err, false);
+            chk(rc == s2m_strip::kParse, "clean save skips tapes on secs 1..24 but still catches kParse schema errors");
+        }
+
+        // 3. Puppet save with low reused FUnitModel index (1) in undecoded section + HEADER + NAMETABLES -> no false-positive, strips cleanly, idempotent
+        {
+            std::string raw = make_synthetic_save(true, 1u);
+            s2m_strip::Report rep;
+            std::string err;
+            int rc = s2m_strip::strip(raw, rep, err);
+            chk(rc == s2m_strip::kOk && rep.removed[0] == 1 && rep.removed[1] == 1 && rep.removed[2] == 1 && rep.fixTotal == 2,
+                "puppet strip succeeds without false-positive on low type-0 int in undecoded section / HEADER / NAMETABLES");
+            s2m_strip::Report r2;
+            std::string e2;
+            int rc2 = s2m_strip::strip(rep.raw, r2, e2);
+            chk(rc2 == s2m_strip::kOk && r2.raw == rep.raw && r2.fixTotal == 0 && r2.removed[0] == 0, "stripped synthetic save is idempotent");
+        }
+
+        // 4. Undecoded section containing removed tagged ID ((6u<<27)|1) -> caught as kResidual
+        {
+            std::string raw = make_synthetic_save(true, (6u << 27) | 1u);
+            s2m_strip::Report rep;
+            std::string err;
+            int rc = s2m_strip::strip(raw, rep, err);
+            chk(rc == s2m_strip::kResidual && !rep.residual.empty(), "undecoded section tagged ID ((v>>27)>=4) still triggers kResidual");
+        }
+
+        // 5. Unhandled decoded ref -> kUnhandled
+        {
+            std::string raw = make_synthetic_save(true, 1u, 1u);
+            s2m_strip::Report rep;
+            std::string err;
+            int rc = s2m_strip::strip(raw, rep, err);
+            chk(rc == s2m_strip::kUnhandled, "unhandled decoded ref triggers kUnhandled");
+        }
+
+        std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
+        return fails ? 1 : 0;
+    }
 }
 
 int main(int argc, char** argv)
 {
+    if (argc >= 2 && std::string(argv[1]) == "--unit") return run_unit_tests();
     if (argc < 2)
     {
         std::puts("usage: test_strip <oracle dir> [max files]");

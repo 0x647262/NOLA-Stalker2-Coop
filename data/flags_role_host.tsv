@@ -81,7 +81,7 @@ spupammo	i	1
 sdoorre	i	1
 snrdoor	i	1
 sqdivfix	i	1
-sdobjsec	f	0.15
+sdobjsec	f	1.0
 sdobjmiss	i	2
 snatlookst	i	0
 snatpark	i	0
@@ -109,7 +109,7 @@ snatgenmk	i	1
 snatmidsc	i	1
 snatlookre	i	0
 snatcopy	i	1
-snatlegs	i	1
+snatlegs	i	0
 snatmbh	i	1
 snatqgsafe	i	1
 snatlostfix	i	1

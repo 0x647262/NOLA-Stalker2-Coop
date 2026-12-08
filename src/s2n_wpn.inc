@@ -243,6 +243,12 @@
                  r.comp, r.cache, (void*)gate, r.wmesh, r.has, (int)hid, (int)vis, r.osd, m ? w2u(m->GetName()).c_str() : "-");
         logl(b);
     }
+    auto ws_host_reenter(int32_t uid) -> void
+    {
+        if (uid == 0) return;
+        auto it = g_wsHost.find(uid);
+        if (it != g_wsHost.end() && it->second.left < 4) it->second.left = 4;
+    }
     auto wpn_host(UObject* o, int32_t uid, double now, std::string& mm) -> void
     {
         if (!g_wsOn || !o || uid == 0) return;

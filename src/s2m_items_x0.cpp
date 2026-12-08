@@ -16,6 +16,7 @@
 #include "s2x_istate_nat.h"
 
 extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
+extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out);
 
 #include <algorithm>
 #include <cstring>
@@ -603,6 +604,13 @@ class XEnv : public Env
         x0::Ref x = to_x(pawn);
         if (!x.valid()) return false;
         return s2n_join_api_worn(x.address(), &out);
+    }
+    bool wornExtra(Obj pawn, std::string& out) override
+    {
+        out.clear();
+        x0::Ref x = to_x(pawn);
+        if (!x.valid()) return false;
+        return s2n_join_api_worn_extra(x.address(), &out);
     }
     std::optional<long long> guid(Obj pawn) override
     {

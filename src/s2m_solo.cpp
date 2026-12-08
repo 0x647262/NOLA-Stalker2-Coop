@@ -423,7 +423,11 @@ namespace
 
     std::unordered_map<std::string, uint16_t> g_whyIx;
     std::vector<std::wstring> g_md;
+    std::vector<std::wstring> g_mdLow;
     size_t g_mdKept = 0;
+
+    bool scene_following();
+    std::wstring scene_active_low();
 
     bool is_base_service_topic(const std::wstring& low)
     {
@@ -498,11 +502,21 @@ namespace
         LARGE_INTEGER f{}, a{}, b{};
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&a);
+        const std::wstring activeLow = scene_active_low();
         size_t end = std::min(g_md.size(), g_sw.cursor + budget);
         double dn = x0::now();
         for (size_t i = g_sw.cursor; i < end; ++i)
         {
-            if (g_scActive && nola::diag::enabled() && g_scn.count(lower_w(std::string(g_md[i].begin(), g_md[i].end()))))
+            const std::wstring& low = i < g_mdLow.size() ? g_mdLow[i] : g_md[i];
+            if (!activeLow.empty() && low == activeLow)
+            {
+                if (nola::diag::enabled())
+                    nola::diag::note("B5|sweep|" + std::string(g_md[i].begin(), g_md[i].end()), "scene-sid-skipped", dn, [&] {
+                        return "NOLA B5 qmuteact sweep skipped active scene SID " + std::string(g_md[i].begin(), g_md[i].end());
+                    });
+                continue;
+            }
+            if (g_scActive && nola::diag::enabled() && g_scn.count(low))
                 nola::diag::note("B5|sweep|" + std::string(g_md[i].begin(), g_md[i].end()), "scene-sid", dn, [&] {
                     return "NOLA B5 qmuteact sweep ends scene SID " + std::string(g_md[i].begin(), g_md[i].end()) + " while the client follows scene '" +
                            std::string(g_scAllow.begin(), g_scAllow.end()) + "'";
@@ -541,6 +555,7 @@ namespace
             g_sw.epoch = ep;
         }
         if (g_sw.playDone) return;
+        if (scene_following()) return;
         int pend = m01::quests_held();
         if (pend < 0) return;
         const bool spread = x0::fi("qmutespread", 1) == 1;
@@ -615,6 +630,7 @@ namespace
                     continue;
                 }
                 g_md.push_back(std::wstring(f[1].begin(), f[1].end()));
+                g_mdLow.push_back(lw);
                 g_mdSet.insert(std::move(lw));
             }
             else if (f[0] == "S" || f[0] == "T" || f[0] == "V") g_scn[lower_w(f[1])] = ScnRow{std::wstring(f[1].begin(), f[1].end()), f[0][0]};
@@ -666,6 +682,26 @@ namespace
         double retryAt = 0;
         bool gaveUp = false;
     } g_sc;
+
+    bool scene_following()
+    {
+        return g_scActive != 0 || !g_sc.node.empty();
+    }
+
+    std::wstring scene_active_low()
+    {
+        if (!scene_following()) return {};
+        if (!g_sc.node.empty())
+        {
+            std::wstring w = g_sc.node;
+            for (auto& c : w) c = (wchar_t)std::towlower(c);
+            return w;
+        }
+        AcquireSRWLockShared(&g_mlk);
+        std::wstring al = g_scAllow;
+        ReleaseSRWLockShared(&g_mlk);
+        return al;
+    }
 
     std::string g_scWhy;
 
