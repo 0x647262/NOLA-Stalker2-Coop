@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -128,9 +129,7 @@ namespace
 
     std::string fmt_tx(nola_text::T id, double secs)
     {
-        char b[400];
-        std::snprintf(b, sizeof b, nola_text::tx(id).c_str(), secs);
-        return b;
+        return nola_text::fmt(id, {{"s", std::to_string((long long)std::llround(secs))}});
     }
 
     void show(const std::string& txt)

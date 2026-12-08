@@ -24,16 +24,49 @@ SINKS = [
     (re.compile(r"\bscreen\(\s*(?:[^,()]|\(\))+,\s*(?:\w+\()?\""), "screen(id, \"literal\")"),
     (re.compile(r"\bscreen\([^;]*\?\s*\""), "screen(id, cond ? \"literal\")"),
     (re.compile(r"\bui_msg\(\s*[^,()]+,\s*\""), "ui_msg(id, \"literal\")"),
+    (re.compile(r"\bui_msg\([^;]*\?\s*\""), "ui_msg(id, cond ? \"literal\")"),
+    (re.compile(r"\bui_top\(\s*[^,()]+,\s*\""), "ui_top(id, \"literal\")"),
+    (re.compile(r"\bui_top\([^;]*\?\s*\""), "ui_top(id, cond ? \"literal\")"),
+    (re.compile(r"\btext_set\(\s*[^,()]+,\s*\""), "text_set(tb, \"literal\")"),
+    (re.compile(r"\btext_set\([^;]*\?\s*\""), "text_set(tb, cond ? \"literal\")"),
     (re.compile(r"\bpopup\(\s*\"|\bpopup\([^,()]+,\s*\""), "popup(\"literal\")"),
+    (re.compile(r"\bpopup\([^;]*\?\s*\""), "popup(cond ? \"literal\")"),
 ]
+FILE_SINKS = {
+    "s2m_menu.cpp": [
+        (re.compile(r"\bsay\(\s*\""), "say(\"literal\")"),
+        (re.compile(r"\bsay\([^;]*\?\s*\""), "say(cond ? \"literal\")"),
+    ],
+    "s2m_loadscreen.cpp": [
+        (re.compile(r"\bshow\(\s*\""), "show(\"literal\")"),
+        (re.compile(r"\bshow\([^;]*\?\s*\""), "show(cond ? \"literal\")"),
+    ],
+}
 SKIP = {"s2m_text_tab.inc", "s2m_text.h", "s2m_text.cpp"}
-sinkfiles = ["s2m_session.cpp", "s2m_save.cpp", "s2m_quest.cpp", "s2m_menu.cpp", "s2m_session_x0.cpp", "s2m_save_x0.cpp", "s2r_x0.cpp", "s2m_steam_logic.h", "s2m_menu_logic.h", "s2x_ui.cpp"]
+sinkfiles = [
+    "s2m_session.cpp",
+    "s2m_save.cpp",
+    "s2m_quest.cpp",
+    "s2m_menu.cpp",
+    "s2m_session_x0.cpp",
+    "s2m_save_x0.cpp",
+    "s2r_x0.cpp",
+    "s2m_steam_logic.h",
+    "s2m_menu_logic.h",
+    "s2x_ui.cpp",
+    "s2m_vault.cpp",
+    "s2m_damage.cpp",
+    "s2m_loadscreen.cpp",
+    "s2m_qobj.cpp",
+    "s2r_steam_x0.cpp",
+]
 for fn in sinkfiles:
     p = os.path.join(SRC, fn)
     txt = open(p, encoding="utf-8", errors="replace").read()
     hits = []
+    sinks = SINKS + FILE_SINKS.get(fn, [])
     for n, line in enumerate(txt.splitlines(), 1):
-        for rx, name in SINKS:
+        for rx, name in sinks:
             if rx.search(line):
                 hits.append("%s:%d %s" % (fn, n, name))
     check(not hits, "no hard-coded player text in " + fn + (": " + ", ".join(hits) if hits else ""))

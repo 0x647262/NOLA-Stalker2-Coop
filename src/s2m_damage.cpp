@@ -2415,9 +2415,7 @@ namespace s2m::damage
         void rv_say(const char* id, nola_text::T t, const std::string& name, double secs)
         {
             if (x0::fi("revmsg", 1) != 1) return;
-            char b[256];
-            std::snprintf(b, sizeof b, nola_text::tx(t).c_str(), name.c_str());
-            x0::ui_msg(id, b, secs);
+            x0::ui_msg(id, nola_text::fmt(t, {{"name", name}}), secs);
         }
 
         void rv_prompt(bool ctx, const std::string& name, double now)
@@ -2454,21 +2452,22 @@ namespace s2m::damage
             bool die = F_downdie.i() == 1;
             int left = rv_down_left();
             RV.downLeft = left;
-            char b[320];
+            std::string msg;
             if (left < 0)
             {
                 if (F_reviveitem.i() == 1)
-                    std::snprintf(b, sizeof b, "Downed (no bleed-out timer): wait for a teammate to revive you with F + medkit");
+                    msg = nola_text::tx(T::rev_down_item_notimer);
                 else
-                    std::snprintf(b, sizeof b, "Downed (no bleed-out timer): wait for a teammate to stand close for %.0f s", F_revivesecs.d());
+                    msg = nola_text::fmt(T::rev_down_prox_notimer, {{"rev", std::to_string((long long)std::llround(F_revivesecs.d()))}});
             }
             else if (F_reviveitem.i() == 1)
-                std::snprintf(b, sizeof b, nola_text::tx(die ? T::rev_down_item_die : T::rev_down_item_up).c_str(), (double)left);
+                msg = nola_text::fmt(die ? T::rev_down_item_die : T::rev_down_item_up, {{"left", std::to_string(left)}});
             else
-                std::snprintf(b, sizeof b, nola_text::tx(die ? T::rev_down_prox_die : T::rev_down_prox_up).c_str(), F_revivesecs.d(), (double)left);
+                msg = nola_text::fmt(die ? T::rev_down_prox_die : T::rev_down_prox_up,
+                                     {{"rev", std::to_string((long long)std::llround(F_revivesecs.d()))}, {"left", std::to_string(left)}});
             if (fresh) RV.done.clear();
             RV.downTxt = true;
-            x0::ui_top("revdown", b, 0);
+            x0::ui_top("revdown", msg, 0);
         }
 
         void rv_down_clear()
@@ -2481,9 +2480,7 @@ namespace s2m::damage
         void rv_done_set(const std::string& name)
         {
             if (x0::fi("revmsg", 1) != 1) return;
-            char b[256];
-            std::snprintf(b, sizeof b, nola_text::tx(nola_text::T::rev_done).c_str(), name.c_str());
-            RV.done = b;
+            RV.done = nola_text::fmt(nola_text::T::rev_done, {{"name", name}});
         }
 
         void rv_done_flush(bool camBusy, bool alive)

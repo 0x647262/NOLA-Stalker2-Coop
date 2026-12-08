@@ -125,11 +125,23 @@ def check_gen_x0_data():
     return []
 
 
+def check_gen_texts():
+    script = os.path.join(TOOLS, "gen_texts.py")
+    r = subprocess.run([sys.executable, "-I", script, "--check"], capture_output=True, text=True)
+    if r.stdout.strip():
+        print(r.stdout.strip())
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout).strip() or ("exit %d" % r.returncode)
+        return ["gen_texts.py --check failed: %s" % msg]
+    return []
+
+
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_gen_x0_data())
+    errs.extend(check_gen_texts())
     if errs:
         for e in errs:
             print("FAIL %s" % e, file=sys.stderr)

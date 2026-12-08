@@ -314,6 +314,7 @@ kitwait	i	90			internal	0
 kzsafe	i	1			internal	0
 kztop	i	1000000			internal	0
 kzxy	i	5000000			internal	0
+lang	s	auto			user	0
 ldblk	i	1			internal	1
 ldblkr	i	3000			internal	1
 ldclose	i	4			internal	1

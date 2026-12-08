@@ -174,7 +174,7 @@ void tickPeerSlot(Env& env, Peer& P, int v, const RemoteInfo& r, bool have, doub
                 if (!r.left) env.screen(scr, tx(T::sess_peer_silent), 0);
             } else {
                 env.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT pid=%d (view %d): no new snapshot for %d s; players %d of %d", pid, v, (int)silentSec, playersUp(), env.maxClients() + 1));
-                if (!r.left) env.screen(scr, fmt(tx(T::sess_view_silent).c_str(), pid), 0);
+                if (!r.left) env.screen(scr, nola_text::fmt(T::sess_view_silent, {{"pid", std::to_string(pid)}}), 0);
             }
         }
         if (P.state == "silent" && have && r.left) {
@@ -223,7 +223,7 @@ void tickPeerSlot(Env& env, Peer& P, int v, const RemoteInfo& r, bool have, doub
                 was == "silent" ? fmt(" after %.0f s silent", now - P.silentAt).c_str() : was == "left" ? fmt(" (back %.0f s after leaving)", now - P.leftAt).c_str() : "", playersUp(),
                 env.maxClients() + 1));
             env.screenClear(scr);
-            if (was == "left") env.screen(scr, fmt(tx(T::sess_view_back).c_str(), pid), 6);
+            if (was == "left") env.screen(scr, nola_text::fmt(T::sess_view_back, {{"pid", std::to_string(pid)}}), 6);
         }
     }
     auto nz = [&](const std::string& s) { return P.helloOk ? s : std::string("nil"); };
@@ -261,14 +261,14 @@ void tickPeerSlot(Env& env, Peer& P, int v, const RemoteInfo& r, bool have, doub
                 std::string myRole = env.host() ? "host" : "client";
                 if (role == myRole) {
                     env.log("NOLA PEER ERRO: os dois lados estao com papel=" + role + " (um tem de ser host e o outro client: role.txt)");
-                    env.screen("s2m_session_role", fmt(tx(T::sess_role_both).c_str(), role.c_str()), 20);
+                    env.screen("s2m_session_role", nola_text::fmt(T::sess_role_both, {{"role", role}}), 20);
                 }
                 if (mod != cleanNum(env.modVer())) env.log("NOLA PEER AVISO: main.lua diferente (aqui " + env.modVer() + ", la " + mod + ")");
                 if (core != cleanNum(env.coreVer())) env.log("NOLA PEER AVISO: s2core.lua diferente (aqui " + env.coreVer() + ", la " + core + ")");
             } else {
                 if (env.host() && role == "host") {
                     env.log(fmt("NOLA PEER ERRO pid=%d: that game is also set as host (every joining game must be client: role.txt)", pid));
-                    env.screen("s2m_session_role", fmt(tx(T::sess_role_host_n).c_str(), pid), 20);
+                    env.screen("s2m_session_role", nola_text::fmt(T::sess_role_host_n, {{"pid", std::to_string(pid)}}), 20);
                 }
                 if (mod != cleanNum(env.modVer())) env.log(fmt("NOLA PEER AVISO: main.lua differs (here %s, there %s)", env.modVer().c_str(), mod.c_str()));
                 if (core != cleanNum(env.coreVer())) env.log(fmt("NOLA PEER AVISO: s2core.lua differs (here %s, there %s)", env.coreVer().c_str(), core.c_str()));
@@ -411,7 +411,7 @@ int Session::playersUp() const {
 }
 
 std::string Session::leftMsg(int pid) const {
-    if (playersUp() > 1) return fmt(tx(T::sess_left_n).c_str(), pid);
+    if (playersUp() > 1) return nola_text::fmt(T::sess_left_n, {{"pid", std::to_string(pid)}});
     int gone = peer_.state == "left" ? 1 : 0;
     for (int v = 1; v < kViews; ++v) gone += vpeer_[v].state == "left" ? 1 : 0;
     return tx(gone > 1 ? T::sess_alone_many : T::sess_alone_one);

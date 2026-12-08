@@ -1247,7 +1247,7 @@ namespace s2m_save
                 std::string st = E->sxIn(*X.id, d);
                 if (st == "ready") { L("NOLA sxjoin: save do host recebido (" + d + ")"); E->screenClear("s2m_save_join"); X.s = "save"; X.t.reset(); return; }
                 double xt = X.t ? *X.t : t;
-                E->screen("s2m_save_join", F(nola_text::tx(nola_text::T::save_following).c_str(), t - xt), 0);
+                E->screen("s2m_save_join", nola_text::fmt(nola_text::T::save_following, {{"s", std::to_string((long long)std::llround(std::max(0.0, t - xt)))}}), 0);
                 if (t >= X.logAt) { X.logAt = t + 10; L(F("NOLA sxjoin: esperando o save do host (%s %s, %.0f s)", st.c_str(), d.c_str(), t - xt)); }
                 double w = fl("sxwait", 180);
                 if (t - xt > w) { sxAbort(F("o save do host nao chegou em %s s", E->flagText("sxwait", "180").c_str())); return; }

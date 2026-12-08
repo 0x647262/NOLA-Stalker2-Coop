@@ -6,15 +6,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 TSV = os.path.join(REPO, "data", "nola_texts.tsv")
 OUT = os.path.join(REPO, "src", "s2m_text_tab.inc")
-LANGS = ["en", "pt", "es"]
-PH = re.compile(r"\{[a-z]+\}|%[-+ #0]*\d*(?:\.\d+)?[a-zA-Z]")
+LANGS = [
+    "en", "uk", "ar", "cs", "fr", "de", "it", "ja", "ko",
+    "pl", "pt", "ru", "sr", "zh_Hans", "zh_Hant", "es", "tr",
+]
+PH = re.compile(r"\{[a-z]+\}")
+BAD_PCT = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?(?:ll|l|hh|h|z)?[a-zA-Z]")
 
 
 def load():
     rows = []
     with open(TSV, encoding="utf-8", newline="") as f:
         data = f.read()
-    if data.startswith("﻿") or "\r" in data:
+    if data.startswith("\ufeff") or "\r" in data:
         raise SystemExit("nola_texts.tsv: no BOM and LF line endings only")
     lines = data.split("\n")
     if lines and lines[-1] == "":
@@ -34,25 +38,38 @@ def load():
         for l, t in zip(LANGS, c[1:]):
             if not t.strip():
                 raise SystemExit("nola_texts.tsv:%d: empty %s text for %s" % (n, l, c[0]))
+            m = BAD_PCT.search(t)
+            if m:
+                raise SystemExit("nola_texts.tsv:%d: printf specifier %r banned in %s for %s" % (n, m.group(0), l, c[0]))
         base = sorted(PH.findall(c[1]))
         for l, t in zip(LANGS[1:], c[2:]):
             if sorted(PH.findall(t)) != base:
-                raise SystemExit("nola_texts.tsv:%d: %s placeholders differ from en for %s: %s vs %s" % (n, l, c[0], sorted(PH.findall(t)), base))
+                raise SystemExit(
+                    "nola_texts.tsv:%d: %s placeholders differ from en for %s: %s vs %s"
+                    % (n, l, c[0], sorted(PH.findall(t)), base)
+                )
         rows.append(c)
     return rows
 
 
 def lit(s):
     o = ['"']
+    prev_oct = False
     for b in s.encode("utf-8"):
         if b == 0x22:
             o.append('\\"')
+            prev_oct = False
         elif b == 0x5C:
             o.append("\\\\")
+            prev_oct = False
         elif 0x20 <= b < 0x7F:
+            if prev_oct and 0x30 <= b <= 0x39:
+                o.append('" "')
             o.append(chr(b))
+            prev_oct = False
         else:
             o.append("\\%03o" % b)
+            prev_oct = True
     o.append('"')
     return "".join(o)
 
@@ -68,11 +85,11 @@ def main():
         if cur != text:
             print("FAIL s2m_text_tab.inc is not generated from nola_texts.tsv: run tools/gen_texts.py")
             return 1
-        print("ok s2m_text_tab.inc matches nola_texts.tsv (%d ids)" % text.count("\n"))
+        print("ok s2m_text_tab.inc matches nola_texts.tsv (%d ids, %d langs)" % (text.count("\n"), len(LANGS)))
         return 0
     with open(OUT, "w", encoding="ascii", newline="") as f:
         f.write(text)
-    print("wrote %s (%d ids)" % (OUT, text.count("\n")))
+    print("wrote %s (%d ids, %d langs)" % (OUT, text.count("\n"), len(LANGS)))
     return 0
 
 

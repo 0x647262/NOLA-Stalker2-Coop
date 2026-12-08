@@ -1,6 +1,7 @@
 #include "s2m_vault.h"
 #include "s2m_quest.h"
 #include "s2m_save.h"
+#include "s2m_text.h"
 #include "s2x.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
@@ -933,7 +934,7 @@ namespace
                 if (now - H.stash.hostBlockToastAt >= 2.0)
                 {
                     H.stash.hostBlockToastAt = now;
-                    x0::ui_msg("stash", H.stash.lockState == 2 ? "Shared stash is syncing another player's changes..." : "Shared stash is currently in use by another player...", 3.0);
+                    x0::ui_msg("stash", nola_text::tx(H.stash.lockState == 2 ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use), 3.0);
                     x0::logf("NOLA stash (host): blocked local open while pid=%d holds lock (state=%d closed=%d total_blocked=%d)",
                              H.stash.lockHolder, H.stash.lockState, closed ? 1 : 0, H.stash.hostBlockedOpens);
                 }
@@ -1688,7 +1689,7 @@ namespace
                     C.stash.openSnap.clear();
                     C.stash.liveSnap.clear();
                     ++C.stash.blockedOpens;
-                    x0::ui_msg("stash", (verStale && !lockBusy) ? "Syncing shared stash..." : "Shared stash was opened by another player at the same time.", 3.0);
+                    x0::ui_msg("stash", nola_text::tx((verStale && !lockBusy) ? nola_text::T::stash_syncing : nola_text::T::stash_opened_same_time), 3.0);
                     if (now - C.stash.tieLogAt >= 2.0)
                     {
                         C.stash.tieLogAt = now;
@@ -1725,10 +1726,10 @@ namespace
                 if (now - C.stash.blockToastAt >= 2.0)
                 {
                     C.stash.blockToastAt = now;
-                    const char* msg = lockBusy
-                        ? (C.stash.ssState == 2 ? "Shared stash is syncing another player's changes..." : "Shared stash is currently in use by another player...")
-                        : (C.stash.tx.on ? "Shared stash is saving your changes..." : "Syncing shared stash...");
-                    x0::ui_msg("stash", msg, 3.0);
+                    nola_text::T tid = lockBusy
+                        ? (C.stash.ssState == 2 ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use)
+                        : (C.stash.tx.on ? nola_text::T::stash_saving : nola_text::T::stash_syncing);
+                    x0::ui_msg("stash", nola_text::tx(tid), 3.0);
                     x0::logf("NOLA stash (client): blocked open (busy=%d holder=%d state=%d synced=%d rx=%d tx=%d ver=%llu ssVer=%llu pull=%d closed=%d total_blocked=%d)",
                              lockBusy ? 1 : 0, C.stash.ssHolder, C.stash.ssState, C.stash.synced ? 1 : 0,
                              C.stash.rx.on ? 1 : 0, C.stash.tx.on ? 1 : 0,
@@ -1819,7 +1820,7 @@ namespace
             {
                 C.rs = RState::settle;
                 C.rSettleAt = now + 0.6;
-                x0::ui_msg("vault", "Restoring your gear from host vault...", 15.0);
+                x0::ui_msg("vault", nola_text::tx(nola_text::T::vault_restoring), 15.0);
             }
             return;
         }
