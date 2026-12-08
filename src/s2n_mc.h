@@ -290,6 +290,7 @@ namespace s2nmc
             if (gen != g) { u.clear(); gen = g; }
             u.insert(id);
         }
+        void remove(int32_t id) { u.erase(id); }
         bool has(int g, int32_t id) const { return gen == g && u.count(id) > 0; }
     };
 
@@ -511,6 +512,47 @@ namespace s2nmc
     }
 
     inline bool cli_gone(bool rhost, bool full, int gen, int nnGen, bool listed) { return rhost && full && gen < nnGen && !listed; }
+
+    // One host UID can be carried by more than one local actor: the native
+    // corpse the save left behind and the live copy the host now reports. A
+    // client keyed by UID must never let the dead row overwrite the live one.
+    // Prefer the live row; among equals keep the nearest. uid <= 0 means the
+    // row has no host identity and is left alone.
+    struct HostRowKey
+    {
+        int32_t uid = 0;
+        bool alive = false;
+        double d2 = 0;
+    };
+
+    inline std::vector<size_t> unique_host_rows(const std::vector<HostRowKey>& rows)
+    {
+        std::unordered_map<int32_t, size_t> win;
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const HostRowKey& r = rows[i];
+            if (r.uid <= 0) continue;
+            auto it = win.find(r.uid);
+            if (it == win.end()) { win.emplace(r.uid, i); continue; }
+            const HostRowKey& w = rows[it->second];
+            if ((r.alive && !w.alive) || (r.alive == w.alive && r.d2 < w.d2)) it->second = i;
+        }
+        std::vector<size_t> out;
+        out.reserve(rows.size());
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            if (rows[i].uid <= 0) { out.push_back(i); continue; }
+            auto it = win.find(rows[i].uid);
+            if (it != win.end() && it->second == i) out.push_back(i);
+        }
+        return out;
+    }
+
+    // Host-live/client-dead: the native body is stale for this UID (the host
+    // now has a live actor), so it must be hidden without destroying its loot
+    // and a live copy must be created or adopted. Host-dead/local-dead keeps
+    // the corpse with its loot.
+    inline bool stale_dead_for_live_host(bool host_alive, bool local_alive) { return host_alive && !local_alive; }
 
     inline double far_keep_r(bool dead, double liveR, double deadR) { return dead ? deadR : liveR * 0.9; }
 

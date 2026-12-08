@@ -1,5 +1,7 @@
 tag	module	from	scope	relay	rule
 H	session	both	peer	1	roster
+HM	session	both	peer	1	mod_set_digest
+MH	session	both	peer	1	mod_set_detail
 @time	session	host	host	0	follow_host
 E	session	host	host	0	follow_host
 SL	session	both	peer	1	sleep_all_confirm

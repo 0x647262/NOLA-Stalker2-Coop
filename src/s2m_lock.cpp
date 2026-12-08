@@ -1,6 +1,7 @@
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
 #include "s2m_pop.h"
+#include "nola_diag.h"
 
 #include <algorithm>
 #include <cmath>
@@ -571,7 +572,10 @@ namespace s2m_lock
             if (on)
             {
                 int cur = W.answers_vis(vw);
-                if (!has_av && cur >= 0)
+                if (nola::diag::enabled()) nola::diag::note("L2|hide|" + std::to_string(vw.address()), "on/cur=" + std::to_string(cur) + "/av=" + (has_av ? std::to_string(av) : std::string("-")), x0::now(), [&] {
+                    return "NOLA L2 dialog answers hide (" + why + "): answers_vis cur=" + std::to_string(cur) + " recorded av=" + (has_av ? std::to_string(av) : std::string("nil"));
+                });
+                if (!has_av && cur >= 0 && cur != 1)
                 {
                     has_av = true;
                     av = cur;
@@ -583,6 +587,9 @@ namespace s2m_lock
             {
                 bool ok = W.set_answers_vis(vw, av);
                 x0::log("NOLA lead: respostas devolvidas (" + why + ") ok=" + (ok ? "true" : "false"));
+                if (nola::diag::enabled()) nola::diag::note("L2|hide|" + std::to_string(vw.address()), std::string("off/av=") + std::to_string(av) + (ok ? "/ok" : "/fail"), x0::now(), [&] {
+                    return "NOLA L2 dialog answers restore (" + why + "): answers_vis av=" + std::to_string(av) + " ok=" + (ok ? "true" : "false");
+                });
                 has_av = false;
             }
         }
@@ -616,6 +623,15 @@ namespace s2m_lock
             }
             Dlg& d = *dlg;
             d.has_close = false;
+            if (nola::diag::enabled())
+            {
+                int cur = W.answers_vis(vw);
+                nola::diag::note("L2|mode", (d.mode.empty() ? std::string("nil") : d.mode) + "/cur=" + std::to_string(cur) + "/av=" + (has_av ? std::to_string(av) : std::string("-")),
+                                 now, [&] {
+                                     return "NOLA L2 dialog mode=" + (d.mode.empty() ? std::string("nil") : d.mode) + " answers_vis=" + std::to_string(cur) +
+                                            " recorded av=" + (has_av ? std::to_string(av) : std::string("nil")) + " held_at=" + std::to_string(now - d.held_at) + " s";
+                                 });
+            }
             if (d.mode.empty() && fint("qscene", 1) == 1 && W.scene_take())
             {
                 d.mode = "scene";
@@ -670,6 +686,11 @@ namespace s2m_lock
                 LockView p;
                 if (!ld_peer(p))
                 {
+                    if (nola::diag::enabled())
+                        nola::diag::note("L2|dlg", "released-no-close/av=" + (has_av ? std::to_string(av) : std::string("-")), now, [&] {
+                            return "NOLA L2 held dialog released (host no longer leads): view answers_vis=" + std::to_string(W.answers_vis(vw)) + " recorded av=" +
+                                   (has_av ? std::to_string(av) : std::string("nil")) + " close is not attempted";
+                        });
                     ld_hide(vw, false, "o outro lado soltou a trava");
                     d.mode.clear();
                     return;
@@ -681,6 +702,10 @@ namespace s2m_lock
                     ++d.tries;
                     bool ok = W.close_dialog(vw);
                     if (d.tries == 1) x0::log(std::string("NOLA lead: dialogo segurado fechado (UIDialogClose) ok=") + (ok ? "true" : "false"));
+                    if (nola::diag::enabled())
+                        nola::diag::note("L2|close|" + std::to_string(vw.address()), ok ? "close-ok" : "close-fail", now, [&] {
+                            return "NOLA L2 held dialog view close attempt #" + std::to_string(d.tries) + " mode=" + d.mode + " ok=" + (ok ? "true" : "false");
+                        });
                 }
             }
         }
@@ -1414,6 +1439,8 @@ namespace s2m_lock
 }
 
 #ifndef S2M_LOCK_TEST
+#include "nola_time.h"
+#include "s2m_ixtap.h"
 extern "C" bool s2m_solo_scene_take();
 namespace s2m_lock
 {
@@ -1674,6 +1701,124 @@ namespace s2m_lock
 
         ProdWorld g_world;
         Engine* g_engine = nullptr;
+
+        struct VendTapDiag
+        {
+            uint64_t lastSeq = 0;
+            bool active = false;
+            double t0 = 0;
+            std::string actor, uid, vend15;
+            int alive = -1, own = -1, npcInt = -1, icAct = 0, icTot = 0, vendIn = 0;
+            int dlgOpen = 0, dlgAtMs = -1, hint = -1, ans = -1, peerLead = 0;
+            int fQmute = 0, fVtrade = 0, fLdblk = 0;
+            double vendTr = 0;
+            Vec3 pos{};
+        } g_vtd;
+
+        void vend_tap_flush(double now)
+        {
+            if (!g_vtd.active) return;
+            const bool endOpen = static_cast<bool>(dialog_on_screen(0.05));
+            const std::string st = nola::time::st(x0::wall_ms());
+            x0::log(sf("NOLA vendtap: actor=%s uid=%s alive=%d own=%d pos=(%.0f,%.0f,%.0f) npc_int=%d ic=%d/%d vend15=%s vendtr=%.0f(in=%d) dlg_open=%d(at=%dms,end=%d) hint=%d ans=%d peer_lead=%d flags=(qmuteact=%d vendtrade=%d ldblk=%d)%s",
+                       g_vtd.actor.c_str(), g_vtd.uid.empty() ? "-" : g_vtd.uid.c_str(), g_vtd.alive, g_vtd.own,
+                       g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, g_vtd.npcInt, g_vtd.icAct, g_vtd.icTot,
+                       g_vtd.vend15.c_str(), g_vtd.vendTr, g_vtd.vendIn,
+                       g_vtd.dlgOpen, g_vtd.dlgAtMs, endOpen ? 1 : 0, g_vtd.hint, g_vtd.ans, g_vtd.peerLead,
+                       g_vtd.fQmute, g_vtd.fVtrade, g_vtd.fLdblk, st.c_str()));
+            g_vtd.active = false;
+            (void)now;
+        }
+
+        void vend_tap_diag_tick()
+        {
+            if (!x0::is_client() || !x0::coop()) { g_vtd.active = false; return; }
+            const double now = x0::now();
+            if (g_vtd.active)
+            {
+                Ref vw = dialog_on_screen(0.05);
+                if (vw)
+                {
+                    if (!g_vtd.dlgOpen)
+                    {
+                        g_vtd.dlgOpen = 1;
+                        g_vtd.dlgAtMs = (int)((now - g_vtd.t0) * 1000.0);
+                    }
+                    if (g_vtd.hint < 0) g_vtd.hint = g_world.trade_hint_vis(vw);
+                    if (g_vtd.ans < 0) g_vtd.ans = g_world.answers_vis(vw);
+                }
+                if (now - g_vtd.t0 >= 0.35) vend_tap_flush(now);
+            }
+            std::string act;
+            const uint64_t seq = s2m_ixtap::peek(act);
+            if (!seq || seq == g_vtd.lastSeq) return;
+            g_vtd.lastSeq = seq;
+            if (act.rfind("BP_AI_Human_C", 0) != 0) return;
+            if (g_vtd.active) vend_tap_flush(now);
+
+            g_vtd.active = true;
+            g_vtd.t0 = now;
+            g_vtd.actor = act;
+            g_vtd.uid.clear();
+            g_vtd.vend15 = "none";
+            g_vtd.alive = g_vtd.own = g_vtd.npcInt = -1;
+            g_vtd.icAct = g_vtd.icTot = g_vtd.vendIn = 0;
+            g_vtd.dlgOpen = 0;
+            g_vtd.dlgAtMs = g_vtd.hint = g_vtd.ans = -1;
+            g_vtd.pos = Vec3{};
+            g_vtd.peerLead = peer_leads() ? 1 : 0;
+            g_vtd.vendTr = x0::fd("vendtr", 1500);
+            g_vtd.fQmute = (int)x0::fi("qmuteact", 1);
+            g_vtd.fVtrade = (int)x0::fi("vendtrade", 0);
+            g_vtd.fLdblk = (int)x0::fi("ldblk", 0);
+
+            Ref lp = x0::first_of(L"BP_Stalker2Character_C");
+            Ref a = lp ? x0::call_o(lp, L"GetInteractedActor") : Ref{};
+            if (a && x0::obj_name(a) == act)
+            {
+                g_vtd.uid = g_world.npc_guid(a);
+                g_vtd.alive = x0::call_b(a, L"IsAlive", false) ? 1 : 0;
+                g_vtd.own = x0::is_own_body(a) ? 1 : 0;
+                if (x0::call_v(a, L"K2_GetActorLocation", g_vtd.pos))
+                {
+                    s2m_pop::VendHit vh;
+                    if (s2m_pop::vendorNear(g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, 1500.0, vh))
+                    {
+                        g_vtd.vend15 = sf("%s:%s@%.0fcm", vh.kind.c_str(), vh.obj.c_str(), vh.dist);
+                        g_vtd.vendIn = vh.dist <= g_vtd.vendTr ? 1 : 0;
+                    }
+                }
+                Ref nc;
+                if (x0::prop<Ref>(a, "NPCComponent", nc) && nc)
+                {
+                    bool ia = false;
+                    g_vtd.npcInt = x0::prop<bool>(nc, "bIsInteractionActive", ia) ? (ia ? 1 : 0) : -1;
+                }
+                Ref icls = x0::find_path(L"/Script/Stalker2.InteractionComponent");
+                if (icls)
+                {
+                    x0::Call c(a, L"K2_GetComponentsByClass");
+                    c.o(L"ComponentClass", icls);
+                    if (c.run())
+                    {
+                        for (const Ref& comp : c.rarr())
+                        {
+                            if (!comp) continue;
+                            ++g_vtd.icTot;
+                            bool ia = false;
+                            if (x0::prop<bool>(comp, "bIsInteractionActive", ia) && ia) ++g_vtd.icAct;
+                        }
+                    }
+                }
+            }
+            if (Ref vw = dialog_on_screen(0.05))
+            {
+                g_vtd.dlgOpen = 1;
+                g_vtd.dlgAtMs = 0;
+                g_vtd.hint = g_world.trade_hint_vis(vw);
+                g_vtd.ans = g_world.answers_vis(vw);
+            }
+        }
     }
 }
 
@@ -1685,6 +1830,7 @@ X0_MODULE(lock)
     s2m_lock::g_engine = &engine;
     s2m_lock::detail::bind(&engine);
     x0::every(Mod::lock, "vendTrade", Rate::t100, [] { s2m_lock::g_engine->vend_trade_tick(); });
+    x0::every(Mod::lock, "vendTapDiag", Rate::t100, [] { s2m_lock::vend_tap_diag_tick(); });
     x0::every(Mod::lock, "ldTick", Rate::t100, [] { s2m_lock::g_engine->ld_tick(); });
     x0::every(Mod::lock, "chUse", Rate::t1000, [] { s2m_lock::g_engine->ch_use_tick(); });
     x0::every(Mod::lock, "ldBlk", Rate::t1000, [] { s2m_lock::g_engine->ld_blk_tick(); });

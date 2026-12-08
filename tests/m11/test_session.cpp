@@ -1,9 +1,14 @@
 #include "../../src/s2m_session.h"
+#include "../../src/s2m_mod_detail.h"
+#include "../../src/s2m_wshot_fx_logic.h"
+#include "../../src/s2r_budget_logic.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <set>
+#include <string>
+#include <vector>
 
 using namespace s2m;
 
@@ -19,9 +24,12 @@ struct Fake : Env {
     RemoteInfo ri;
     bool haveRemote = true;
     std::string nonce = "AAA", mver = "v37-b53", cver = "b205", md5 = "deadbeef";
+    std::string manifest = "1,xxh64,0,0000000000000000";
+    std::string detail;
     Clock clk;
     bool clkOk = true;
     int weather = 0;
+    bool wxFail = false;
     double reqDur = 5;
     int emActive = 0;
     uintptr_t pawn = 1000;
@@ -33,6 +41,8 @@ struct Fake : Env {
     std::string lock;
     bool paused = false;
     bool cine = false, dead = false, down = false, frozen = false;
+    long long wall = 5000000;
+    long long wallMs() override { return wall; }
     std::vector<std::string> calls;
     int silent = 0, newsess = 0;
     bool godOk = true;
@@ -66,7 +76,8 @@ struct Fake : Env {
     }
     int ftype(const char* k) override { auto it = flags.find(k); return it == flags.end() ? 0 : it->second.t; }
     Val fget(const char* k) override { return flags[k]; }
-    void fset(const char* k, const Val& v) override { flags[k] = v; }
+    std::function<void(const std::string&, const Val&)> onFset;
+    void fset(const char* k, const Val& v) override { flags[k] = v; if (onFset) onFset(k, v); }
     bool x1part(const char* tag, std::string& out) override {
         auto it = x1.find(tag);
         if (it == x1.end()) return false;
@@ -88,6 +99,14 @@ struct Fake : Env {
     std::string modVer() override { return mver; }
     std::string coreVer() override { return cver; }
     std::string buildMd5() override { return md5; }
+    std::string modManifest() override { return manifest; }
+    std::string modDetail() override { return detail; }
+    int modBudget = 0;
+    int modDetailBudget() override { return modBudget; }
+    std::string modDetailForBudget(int b) override {
+        if (b <= 0) return detail;
+        return b >= 40 ? "F;BIG" : b >= 10 ? "G;MID" : "S;";
+    }
     bool readClock(Clock& c) override { if (!clkOk) return false; c = clk; return true; }
     int targetWeather() override { return weather; }
     bool getReqDur(double& d) override { d = reqDur; return true; }
@@ -99,7 +118,7 @@ struct Fake : Env {
         else clk.gs = ((tod / 3600 - 9 + 24 * 1000) * 150);
         return SetTime::Ok;
     }
-    bool cmdWeather(bool force, int w) override { calls.push_back(std::string(force ? "XForceWeather " : "XSwitchToWeather ") + std::to_string(w)); weather = w; return true; }
+    bool cmdWeather(bool force, int w) override { calls.push_back(std::string(force ? "XForceWeather " : "XSwitchToWeather ") + std::to_string(w)); if (wxFail) return false; weather = w; return true; }
     bool cmdEm(const char* fn) override { calls.push_back(fn); return true; }
     bool cmdStartSleep() override { calls.push_back("XStartSleep"); return true; }
     bool cmdSkipHours(int h) override { calls.push_back("XSkipTimeHours " + std::to_string(h)); return true; }
@@ -253,6 +272,24 @@ static void tWeather() {
     for (int i = 0; i < 10; i++) { keepFresh(f, 40.0 + i); run(f, s, 1); }
     CHECK(f.called("XForceWeather 7"));
     CHECK(f.has("clima de emissao so de um lado"));
+
+    Fake f2; defaults(f2);
+    Session s2(f2);
+    f2.rwx = 3;
+    f2.weather = 3;
+    for (int i = 0; i < 10; i++) { keepFresh(f2, 2.0 + i); run(f2, s2, 1); }
+    f2.rwx = 4;
+    f2.wxFail = true;
+    for (int i = 0; i < 8; i++) { keepFresh(f2, 20.0 + i); run(f2, s2, 1); }
+    auto count = [&](const std::string& s) { int n = 0; for (auto& c : f2.calls) n += c == s; return n; };
+    CHECK(count("XForceWeather 4") >= 1);
+    int tries = (int)f2.calls.size();
+    for (int i = 0; i < 5; i++) { keepFresh(f2, 40.0 + i); run(f2, s2, 1); }
+    CHECK((int)f2.calls.size() == tries);
+    for (int i = 0; i < 25; i++) { keepFresh(f2, 100.0 + i); run(f2, s2, 1); }
+    CHECK((int)f2.calls.size() > tries);
+    CHECK(count("XForceWeather 4") >= 2);
+    CHECK(f2.has("nova tentativa em 15 s"));
 }
 
 static void tSynctime() {
@@ -605,7 +642,7 @@ static void tHostcfg() {
     h.setStr("difficulty", "Hard");
     Session sh(h);
     run(h, sh, 2);
-    std::string out = sh.outTail();
+    std::string out = sh.outHc();
     CHECK(out.find("#HC:deadbeef;") != std::string::npos);
     CHECK(out.find("lead=1") != std::string::npos);
     CHECK(out.find("difficulty=Hard") != std::string::npos);
@@ -635,6 +672,13 @@ static void tHostcfg() {
     run(c, sc, 1);
     CHECK(c.has("AVISO: s2core.lua DIFERENTE do outro lado"));
     c.x1.erase("HC");
+    // Latched #HC delivered via on_tag must survive subsequent #HC-less snapshots before hcTick runs.
+    for (int i = 0; i < 6; i++) {
+        keepFresh(c, 450.0 + i * 2.5);
+        sc.onHc("cafe0000;qsync=1");
+        run(c, sc, 2.5);
+    }
+    CHECK(!c.has("nao manda #HC ha 10 s"));
     for (int i = 0; i < 12; i++) { keepFresh(c, 500.0 + i); run(c, sc, 1); }
     CHECK(c.has("nao manda #HC ha 10 s"));
 }
@@ -678,6 +722,125 @@ static void tPeer() {
     Session s4(k);
     run(k, s4, 1);
     CHECK(k.has("nao manda #H (modulo antigo)"));
+}
+
+static void tManifest() {
+    Fake f; defaults(f);
+    f.ri.manifest = f.manifest;
+    Session s(f);
+    run(f, s, 1);
+    CHECK(f.has("mod set identical (" + f.manifest + ")"));
+    Fake g; defaults(g);
+    g.ri.manifest = "1,xxh64,9,0123456789ABCDEF";
+    Session s2(g);
+    run(g, s2, 1);
+    CHECK(g.has("mod set differs"));
+    CHECK(g.has("reporting only"));
+    CHECK(g.has("does not auto-mute"));
+    Fake h; defaults(h);
+    Session s3(h);
+    run(h, s3, 1);
+    CHECK(!h.has("old-peer fallback"));
+    run(h, s3, 5.5);
+    CHECK(h.has("no #HM from that game (old peer)"));
+    CHECK(h.has("old-peer fallback"));
+    CHECK(s3.outManifest() == h.manifest);
+    Fake k; defaults(k);
+    k.manifest = "1,xxh64,3,AAAAAAAAAAAAAAAA";
+    k.detail = "F;Content/Paks/~mods/mine.pak=1111111111111111;"
+               "Binaries/Win64/ue4ss/Mods/shared/changed.lua=2222222222222222;"
+               "Binaries/Win64/ue4ss/Mods/gone/no.txt=3333333333333333;";
+    k.ri.manifest = "1,xxh64,3,BBBBBBBBBBBBBBBB";
+    k.ri.detail = "F;Content/Paks/~mods/theirs.pak=4444444444444444;"
+                  "Binaries/Win64/ue4ss/Mods/shared/changed.lua=5555555555555555;"
+                  "Binaries/Win64/ue4ss/Mods/gone/no.txt=3333333333333333;";
+    Session s4(k);
+    run(k, s4, 1);
+    CHECK(k.has("mod diff files"));
+    CHECK(k.has("here-only=Content/Paks/~mods/mine.pak"));
+    CHECK(k.has("there-only=Content/Paks/~mods/theirs.pak"));
+    CHECK(k.has("changed=Binaries/Win64/ue4ss/Mods/shared/changed.lua"));
+    CHECK(!k.has("gone/no.txt"));
+    std::string safe = moddetail::safe_path("Binaries\\Mods\\Mod #1|" "\xC3\xA9" ".lua");
+    CHECK(safe.find('\\') == std::string::npos);
+    CHECK(safe.find('#') == std::string::npos);
+    CHECK(safe.find('|') == std::string::npos);
+    for (unsigned char c : safe) CHECK(c >= 0x20 && c < 0x7F);
+    CHECK(moddetail::unescape_path(safe) == "Binaries/Mods/Mod #1|" "\xC3\xA9" ".lua");
+    Fake x; defaults(x);
+    x.manifest = "1,xxh64,1,CCCCCCCCCCCCCCCC";
+    x.detail = "F;A/B=1111;";
+    x.ri.manifest = "1,xxh64,1,DDDDDDDDDDDDDDDD";
+    x.ri.detail = "G;A=1=2222;";
+    Session s5(x);
+    run(x, s5, 1);
+    CHECK(x.has("different granularity"));
+    Fake y; defaults(y);
+    y.manifest = "1,xxh64,1,EEEEEEEEEEEEEEEE";
+    y.detail = "T;A=1=3333;";
+    y.ri.manifest = "1,xxh64,1,FFFFFFFFFFFFFFFF";
+    y.ri.detail = "G;A=1=4444;";
+    Session s6(y);
+    run(y, s6, 1);
+    CHECK(y.has("mod diff summary"));
+    CHECK(y.has("summary truncated"));
+}
+
+static void tModDetailVariants() {
+    std::vector<std::string> lines;
+    for (int i = 0; i < 4; ++i) lines.push_back("Binaries\\Win64\\ue4ss\\Mods\\mod0\\file" + std::to_string(i) + ".lua\t12\t0123456789abcdef");
+    auto v = moddetail::build(lines, 700);
+    CHECK(v.fullComplete);
+    CHECK(v.full.rfind("F;", 0) == 0 && v.group.rfind("G;", 0) == 0);
+    CHECK(v.shortv.rfind("G;all=4=", 0) == 0);
+    CHECK(moddetail::pick(v, 0) == v.shortv);
+    CHECK(moddetail::pick(v, (int)v.full.size() + 4) == v.full);
+    CHECK(moddetail::pick(v, (int)v.group.size() + 4) == v.group);
+    CHECK(moddetail::pick(v, 8).empty());
+    for (auto& s : {v.full, v.group, v.shortv}) CHECK(!s.empty() && s.back() == ';');
+    // a cap smaller than the first record must not produce a cut record
+    auto w = moddetail::build(lines, 20);
+    CHECK(!w.fullComplete && w.full.empty());
+    CHECK(!w.group.empty() && w.group.back() == ';');
+    CHECK(moddetail::build(std::vector<std::string>{}, 700).full.empty());
+
+    Fake f; defaults(f);
+    f.detail = "F;A=1;";
+    Session s(f);
+    f.t = 100;
+    CHECK(!s.outManifestDetail().empty());          // initial burst
+    f.t = 104;
+    CHECK(!s.outManifestDetail().empty());
+    f.t = 106;
+    CHECK(s.outManifestDetail().empty());           // burst over, next at +30 s
+    f.t = 131;
+    CHECK(!s.outManifestDetail().empty());
+
+    Fake b; defaults(b);
+    b.detail = "F;BIG;";
+    b.modBudget = 12;
+    Session sb(b);
+    b.t = 100;
+    CHECK(sb.outManifestDetail() == "G;MID");       // budget picked the smaller variant
+    b.modBudget = 4;
+    b.t = 100.1;
+    CHECK(sb.outManifestDetail() == "S;");
+
+    Fake n; defaults(n);
+    n.detail = "F;A=1;";
+    Session sn(n);
+    n.t = 100;
+    CHECK(!sn.outManifestDetail().empty());         // initial burst
+    n.t = 110;
+    CHECK(sn.outManifestDetail().empty());          // burst over, next at +30 s
+    n.t = 200;
+    CHECK(!sn.outManifestDetail().empty());         // periodic
+    n.t = 201;
+    CHECK(sn.outManifestDetail().empty());
+    n.ri.sid = "S2";                                // the other side relaunched
+    n.ri.recv = n.t;
+    run(n, sn, 0.3);
+    CHECK(!sn.outManifestDetail().empty());         // new session re-bursts
 }
 
 static void tPeerLocalEnd() {
@@ -739,8 +902,206 @@ static void tEmissionCineKeep() {
     CHECK(!s.emGod());
 }
 
+static void tNet2()
+{
+    Fake h;
+    defaults(h);
+    h.isHost = true;
+    h.setNum("lead", 1);
+    h.setStr("difficulty", "Hard");
+    Session sh(h);
+    run(h, sh, 1);
+    std::string a = sh.outHc();
+    CHECK(a.find("#HC:deadbeef;") == 0 && a.find("lead=1") != std::string::npos && a.find("difficulty=Hard") != std::string::npos);
+    CHECK(sh.outHc().empty());
+    run(h, sh, 1);
+    CHECK(sh.outHc().empty());
+    run(h, sh, 3);
+    std::string key = sh.outHc();
+    CHECK(!key.empty() && key.find("#HC:deadbeef;") == 0);
+    CHECK(sh.outHc().empty());
+    h.setNum("lead", 0);
+    run(h, sh, 1.1);
+    std::string chg = sh.outHc();
+    CHECK(!chg.empty() && chg.find("lead=0") != std::string::npos);
+    h.ri.hello = "client,v37-b53,b205,Medium,EEE";
+    h.ri.sid = "S2";
+    run(h, sh, 0.2);
+    CHECK(!sh.outHc().empty());
+
+    Fake c;
+    defaults(c);
+    Session sc(c);
+    run(c, sc, 1);
+    std::string ca = sc.outHc();
+    CHECK(!ca.empty() && ca.find("#HC:deadbeef") == 0);
+    CHECK(sc.outHc().empty());
+    run(c, sc, 4);
+    CHECK(!sc.outHc().empty());
+}
+
+static void tClock()
+{
+    Fake f;
+    defaults(f);
+    f.wall = 1700000000000LL;
+    Session s(f);
+    run(f, s, 0.5);
+    std::string ck = s.outClock();
+    CHECK(ck.compare(0, 4, "#CK:") == 0);
+    if (ck.compare(0, 4, "#CK:") != 0) return;
+    std::string rest = ck.substr(4);
+    std::vector<std::string> p;
+    size_t at = 0;
+    for (;;) { size_t q = rest.find(',', at); p.push_back(rest.substr(at, q == std::string::npos ? std::string::npos : q - at)); if (q == std::string::npos) break; at = q + 1; }
+    CHECK(p.size() == 3);
+    long long t0 = std::atoll(p[1].c_str()), w0 = std::atoll(p[2].c_str());
+    f.t += 0.1;
+    long long t3 = (long long)std::llround(f.t * 1000.0);
+    long long w3 = f.wall;
+    long long t1 = t0 + 1050, t2 = t3 + 1000;
+    long long w1 = w0 + 1050, w2 = w3 + 1000;
+    f.x1["CR"] = p[0] + "," + std::to_string(t1) + "," + std::to_string(t2) + "," + std::to_string(w1) + "," + std::to_string(w2);
+    s.tick100();
+    std::string st = s.clockState();
+    CHECK(st.find("valid=1") != std::string::npos);
+    CHECK(st.find("rtt_ms=50") != std::string::npos);
+    CHECK(st.find("offset_ms=1025") != std::string::npos);
+    CHECK(st.find("wall_skew_ms=-1025") != std::string::npos);
+    long long sl = 0, sp = 0;
+    CHECK(s.sentinelLocal(w0, sl) && s.sentinelPeer(w0, sp));
+    CHECK(sp == sl - 1025);
+    // A subsequent higher-RTT slipped sample must not displace the lower-RTT skew estimate.
+    f.x1.erase("CR");
+    f.t += 31.0;
+    f.wall += 31000;
+    keepFresh(f, f.t);
+    s.tick100();
+    std::string ckSlip = s.outClock();
+    CHECK(ckSlip.compare(0, 4, "#CK:") == 0);
+    if (ckSlip.compare(0, 4, "#CK:") == 0) {
+        std::string r = ckSlip.substr(4);
+        std::vector<std::string> ps;
+        size_t p0 = 0;
+        for (;;) { size_t z = r.find(',', p0); ps.push_back(r.substr(p0, z == std::string::npos ? std::string::npos : z - p0)); if (z == std::string::npos) break; p0 = z + 1; }
+        long long st0 = std::atoll(ps[1].c_str()), sw0 = std::atoll(ps[2].c_str());
+        f.t += 0.25;
+        f.wall += 250;
+        long long st3 = (long long)std::llround(f.t * 1000.0);
+        long long sw3 = f.wall;
+        // Asymmetric 200 ms RTT sample (t1=t0+1200, t2=t3+1000 => offset=1100, skew=-1100, rtt=200 > 50).
+        f.x1["CR"] = ps[0] + "," + std::to_string(st0 + 1200) + "," + std::to_string(st3 + 1000) + "," + std::to_string(sw0 + 1200) + "," + std::to_string(sw3 + 1000);
+        s.tick100();
+        std::string stSlip = s.clockState();
+        CHECK(stSlip.find("rtt_ms=50") != std::string::npos);
+        CHECK(stSlip.find("wall_skew_ms=-1025") != std::string::npos);
+    }
+    Fake g;
+    defaults(g);
+    g.wall = 1700000000000LL;
+    Session s2(g);
+    run(g, s2, 0.5);
+    std::string ck2 = s2.outClock();
+    std::string r2 = ck2.substr(4);
+    std::vector<std::string> q;
+    at = 0;
+    for (;;) { size_t z = r2.find(',', at); q.push_back(r2.substr(at, z == std::string::npos ? std::string::npos : z - at)); if (z == std::string::npos) break; at = z + 1; }
+    long long u0 = std::atoll(q[1].c_str()), v0 = std::atoll(q[2].c_str());
+    g.t += 0.1;
+    long long u3 = (long long)std::llround(g.t * 1000.0);
+    long long v3 = g.wall;
+    long long u1 = u0, u2 = u3 - 150;
+    long long v1 = v0, v2 = v3 - 150;
+    g.x1["CR"] = q[0] + "," + std::to_string(u1) + "," + std::to_string(u2) + "," + std::to_string(v1) + "," + std::to_string(v2);
+    s2.tick100();
+    std::string st2 = s2.clockState();
+    CHECK(st2.find("valid=1") != std::string::npos);
+    CHECK(st2.find("offset_ms=-75") != std::string::npos);
+    CHECK(st2.find("rtt_ms=150") != std::string::npos);
+    g.wall += 5000;
+    g.t += 1.0;
+    g.x1.erase("CR");
+    s2.tick100();
+    CHECK(g.has("NOLA time reset: wall jump"));
+    g.x1.erase("CR");
+    for (int i = 0; i < 130; i++) { g.t += 1.0; s2.tick100(); }
+    CHECK(!s2.sentinelPeer(v0, sp));
+}
+
+static void tC7()
+{
+    using namespace s2m_wshot::fx;
+    CHECK(key_of(1, 1) != key_of(1, 2));
+    CHECK(key_of(1, 1) != key_of(2, 1));
+    CHECK(key_of(0, 1) == 1);
+    CHECK(retry_allowed(10.0, 11.0) && !retry_allowed(11.0, 11.0));
+    CHECK(!retry_allowed(10.0, std::nan("")));
+    CHECK(classify_far(13000.0, 12000.0) == 1.0 && classify_far(9000.0, 12000.0) == 0.0);
+    CHECK(classify_far(std::nan(""), 12000.0) == 0.0);
+    // C7 far body: the remote snapshot position is the FX anchor, at eye height.
+    auto fa = far_anchor(true, true, 100, 200, 300, true, 7.5, 90.0, 140.0);
+    CHECK(fa.ok && fa.x == 100 && fa.y == 200 && fa.z == 440 && fa.pitch == 7.5 && fa.yaw == 90.0);
+    CHECK(!far_anchor(true, false, 100, 200, 300, true, 7.5, 90.0, 140.0).ok);
+    CHECK(!far_anchor(false, true, 100, 200, 300, true, 7.5, 90.0, 140.0).ok);
+    CHECK(far_anchor(true, true, 1, 2, 3, false, 0, std::nan(""), 0).pitch == 0.0);
+}
+
+static void tBudget()
+{
+    using namespace s2r_budget;
+    std::string x1 = "#NN:t1;r100;#HC:abc;#MH:1,2;#X:311;#AS:16;#QB:61;#NN:t2";
+    auto p = present(x1);
+    CHECK(p.size() == 1 && p[0] == "MH");
+    std::string mh = strip(x1, "MH");
+    CHECK(mh.find("#MH:") == std::string::npos);
+    CHECK(mh.find("#NN:t1") != std::string::npos && mh.find("#AS:16") != std::string::npos);
+    CHECK(strip(x1, "ZZ") == x1);
+    CHECK(present("#NN:t1;#CL:x;#QB:y;#X:z;#AS:16").empty());
+}
+
+static void tRegressions()
+{
+    // CRIT-2: live fset invoking onFlagChanged must not re-enter or drop host-adopted difficulty.
+    Fake f; defaults(f);
+    f.isHost = false;
+    f.setStr("difficulty", "Easy");
+    f.x1["HC"] = "deadbeef;difficulty=Hard";
+    Session s(f);
+    f.onFset = [&](const std::string& k, const Val& v) { s.onFlagChanged(k, v); };
+    run(f, s, 1);
+    CHECK(f.fstr("difficulty", "") == "Hard");
+    CHECK(s.hcAdopted("difficulty"));
+    f.x1["HC"] = "deadbeef;difficulty=Stalker";
+    run(f, s, 1);
+    CHECK(f.fstr("difficulty", "") == "Stalker");
+    // CRIT-3: peer leaves (!s.ok -> remote returns left=true) gives back adopted difficulty.
+    f.x1.clear();
+    f.ri.left = true;
+    f.ri.bye = true;
+    run(f, s, 1);
+    CHECK(f.fstr("difficulty", "") == "Easy");
+    CHECK(!s.hcAdopted("difficulty"));
+
+    // Per-view #CK/#CR isolation + invalid nonce rejection.
+    Fake g; defaults(g);
+    g.isHost = true;
+    g.nviews = 2;
+    g.vstate[1] = 1;
+    Session sg(g);
+    g.x1["CK"] = "bad;nonce,1000,5000000";
+    sg.tick100();
+    CHECK(sg.outClockReplyView(0).empty());
+    g.x1["CK"] = "good_n1,1000,5000000";
+    g.vx1[1]["CK"] = "good_n2,2000,5000500";
+    sg.tick100();
+    CHECK(sg.outClockReplyView(0).rfind("#CR:good_n1,", 0) == 0);
+    CHECK(sg.outClockReplyView(1).rfind("#CR:good_n2,", 0) == 0);
+}
+
 int main() {
     tPeer();
+    tManifest();
+    tModDetailVariants();
     tPeerLocalEnd();
     tEmission();
     tEmissionProtect();
@@ -763,6 +1124,11 @@ int main() {
     tSleepTie();
     tBeds();
     tHostcfg();
+    tNet2();
+    tClock();
+    tC7();
+    tBudget();
+    tRegressions();
     tClockFields();
     printf(fails ? "FAILED %d\n" : "ALL PASS\n", fails);
     return fails ? 1 : 0;

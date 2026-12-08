@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 #include <string>
 #include <unordered_map>
@@ -18,6 +19,7 @@
 #include "s2m_bodies.h"
 #include "s2m_solo_logic.h"
 #include "s2x.h"
+#include "nola_diag.h"
 
 extern "C" bool s2m_lock_dialog_shown();
 extern "C" unsigned long long s2m_lock_dialog_view();
@@ -231,6 +233,8 @@ namespace
     bool g_snLogged = false;
     volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
 
+    bool is_vendor_dialog_sid(const std::wstring& low);
+
     bool report_node(const std::wstring& s)
     {
         for (auto& x : g_mp)
@@ -344,6 +348,19 @@ namespace
                     }
                 }
             }
+            if (hit && sidOk && is_vendor_dialog_sid(s))
+            {
+                hit = false;
+                if (nola::diag::enabled())
+                {
+                    std::string ns;
+                    ns.reserve(s.size());
+                    for (wchar_t ch : s) ns += (char)(ch < 128 ? ch : '?');
+                    nola::diag::note("SYNC|vend|qmute|" + ns, "pass", x0::now(), [&] {
+                        return "NOLA SYNC vend qmute pass StartQuestNode sid=" + ns;
+                    });
+                }
+            }
             if (hit && sidOk && g_scActive)
             {
                 AcquireSRWLockShared(&g_mlk);
@@ -406,10 +423,54 @@ namespace
 
     std::unordered_map<std::string, uint16_t> g_whyIx;
     std::vector<std::wstring> g_md;
+    size_t g_mdKept = 0;
+
+    bool is_base_service_topic(const std::wstring& low)
+    {
+        // Strip optional trailing _<digits> suffix (e.g. _hellotopic_1).
+        size_t end = low.size();
+        size_t us = low.rfind(L'_');
+        if (us != std::wstring::npos && us + 1 < end)
+        {
+            bool digits = true;
+            for (size_t i = us + 1; i < end; ++i)
+                if (low[i] < L'0' || low[i] > L'9') { digits = false; break; }
+            if (digits) end = us;
+        }
+        static const wchar_t* kKeep[] = {
+            L"_hellotopic", L"_tradetopic", L"_upgradetopic", L"_healtopic", L"_byetopic", L"_busytopic"
+        };
+        for (const wchar_t* suf : kKeep)
+        {
+            const size_t n = std::wcslen(suf);
+            if (end >= n && low.compare(end - n, n, suf) == 0) return true;
+        }
+        return false;
+    }
+
+    bool is_vendor_dialog_sid(const std::wstring& low)
+    {
+        if (is_base_service_topic(low)) return true;
+        if (low.find(L"setdialog") == std::wstring::npos) return false;
+        static const wchar_t* kVendors[] = {
+            L"hoteev", L"eremeev", L"sidorovich", L"boroda", L"guron", L"garpia",
+            L"konder", L"hors", L"kardan", L"batalov", L"tihij", L"bereza",
+            L"junker", L"suska", L"ponuryj", L"gera", L"ganza", L"gavaec",
+            L"poplavok", L"pifagor", L"spica", L"nikolaic", L"foma", L"kostoprav",
+            L"alenskij", L"komissarov", L"lisajnik", L"hana", L"levafan", L"doroznuk",
+            L"orest", L"hmaruk", L"stepsel", L"ivajlov", L"banzaj", L"medulin",
+            L"kovyraska", L"multik", L"semenyc", L"burahovskij", L"antonovic",
+            L"trader", L"technician", L"bartender"
+        };
+        for (const wchar_t* tok : kVendors)
+            if (low.find(tok) != std::wstring::npos) return true;
+        return false;
+    }
 
     struct Sweep
     {
         uint64_t pawn = 0;
+        uint64_t epoch = 0;
         bool held = false, heldDone = false, playDone = false;
         size_t cursor = 0;
         int passes = 0;
@@ -438,8 +499,14 @@ namespace
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&a);
         size_t end = std::min(g_md.size(), g_sw.cursor + budget);
+        double dn = x0::now();
         for (size_t i = g_sw.cursor; i < end; ++i)
         {
+            if (g_scActive && nola::diag::enabled() && g_scn.count(lower_w(std::string(g_md[i].begin(), g_md[i].end()))))
+                nola::diag::note("B5|sweep|" + std::string(g_md[i].begin(), g_md[i].end()), "scene-sid", dn, [&] {
+                    return "NOLA B5 qmuteact sweep ends scene SID " + std::string(g_md[i].begin(), g_md[i].end()) + " while the client follows scene '" +
+                           std::string(g_scAllow.begin(), g_scAllow.end()) + "'";
+                });
             x0::Call c(aa, L"XEndQuestNodeBySID");
             c.s(L"SID", g_md[i]);
             if (c.run()) ++g_sw.ok;
@@ -466,10 +533,12 @@ namespace
         x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
         uint64_t a = pw.valid() ? pw.address() : 0;
         if (!a) return;
-        if (a != g_sw.pawn)
+        const uint64_t ep = x0::local_world_epoch();
+        if (a != g_sw.pawn || (ep && ep != g_sw.epoch))
         {
             g_sw = Sweep{};
             g_sw.pawn = a;
+            g_sw.epoch = ep;
         }
         if (g_sw.playDone) return;
         int pend = m01::quests_held();
@@ -539,8 +608,14 @@ namespace
             else if (f[0] == "P") g_mp.push_back(lower_w(f[1]));
             else if (f[0] == "D")
             {
+                std::wstring lw = lower_w(f[1]);
+                if (is_vendor_dialog_sid(lw))
+                {
+                    ++g_mdKept;
+                    continue;
+                }
                 g_md.push_back(std::wstring(f[1].begin(), f[1].end()));
-                g_mdSet.insert(lower_w(f[1]));
+                g_mdSet.insert(std::move(lw));
             }
             else if (f[0] == "S" || f[0] == "T" || f[0] == "V") g_scn[lower_w(f[1])] = ScnRow{std::wstring(f[1].begin(), f[1].end()), f[0][0]};
         }
@@ -560,8 +635,8 @@ namespace
         bool rel = eq_seh(exe() + kSidRelease, kRelPro, sizeof kRelPro);
         bool sn = data && rel && hook(g_hSn);
         g.muteOk = sn;
-        x0::logf("NOLA solo: mute de missoes do cliente %s (qmute_client.txt: %d missoes so do host, %d nos, %d sufixos de relato, %d SetDialog encerrados a cada carga%s)", sn ? "pronto" : "NAO instalado",
-                 (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), rel ? "" : ", liberador de SID com bytes diferentes");
+        x0::logf("NOLA solo: mute de missoes do cliente %s (qmute_client.txt: %d missoes so do host, %d nos, %d sufixos de relato, %d SetDialog encerrados a cada carga, %d topicos base/vendedor preservados%s)", sn ? "pronto" : "NAO instalado",
+                 (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), (int)g_mdKept, rel ? "" : ", liberador de SID com bytes diferentes");
     }
 
     struct Scene
@@ -586,6 +661,10 @@ namespace
         long long rxEp = -1;
         int rxSeq = -1, rxOpen = -1, rxAlive = -2;
         int logSt = 0;
+        int retrySeq = -1;
+        int retryTries = 0;
+        double retryAt = 0;
+        bool gaveUp = false;
     } g_sc;
 
     std::string g_scWhy;
@@ -595,6 +674,14 @@ namespace
         if (g_scWhy == s) return;
         g_scWhy = s;
         x0::logf("NOLA cena: %s", s);
+    }
+
+    void scene_retry_clear()
+    {
+        g_sc.retrySeq = -1;
+        g_sc.retryTries = 0;
+        g_sc.retryAt = 0;
+        g_sc.gaveUp = false;
     }
 
     void scene_end(const char* why)
@@ -653,7 +740,14 @@ namespace
                 {
                     if (!shown) g_sc.hClosed = true;
                     else if (g_sc.hClosed || (x0::fi("qsceneview", 1) == 1 && view != g_sc.hView)) g_sc.hSt = 2;
-                    if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > x0::fd("qscenewait", 8)) g_sc.hSt = 0;
+                    if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > x0::fd("qscenewait", 8))
+                    {
+                        nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
+                            return "NOLA B4 host scene #" + std::to_string(g_sc.hSeq) + " " + g_sc.hNode + " waited " + std::to_string(now - g_sc.hAt) +
+                                   " s for the dialog: forcing hSt=0 kills the scene the client follows";
+                        });
+                        g_sc.hSt = 0;
+                    }
                 }
                 else if (!shown && !cine) g_sc.hSt = 0;
                 if (g_sc.hSt != 0 && now - g_sc.hAt > x0::fd("qscenecap", 600)) g_sc.hSt = 0;
@@ -671,6 +765,7 @@ namespace
         if (!on || !x0::is_client())
         {
             if (!g_sc.node.empty()) scene_end("fora de co-op ou sem papel de cliente");
+            scene_retry_clear();
             g_sc.seen = false;
             g_sc.t0 = 0;
             if (x0::coop() && x0::is_client())
@@ -682,6 +777,7 @@ namespace
         if (!x0::rpart("QS", t) || t.empty())
         {
             if (!g_sc.node.empty()) scene_end("host sem cena");
+            scene_retry_clear();
             if (x0::peer().state != x0::Peer::up) g_sc.t0 = now;
             else if (fresh && now - g_sc.t0 >= 3)
             {
@@ -711,6 +807,7 @@ namespace
         }
         if (!g_sc.seen)
         {
+            scene_retry_clear();
             g_sc.seen = true;
             g_sc.cEp = ep;
             g_sc.cSeq = (open || alive == 1) ? 0 : seq;
@@ -718,6 +815,7 @@ namespace
         }
         else if (ep != g_sc.cEp)
         {
+            scene_retry_clear();
             const bool wasEmpty = fresh && g_sc.cEp == 0;
             g_sc.cEp = ep;
             g_sc.cSeq = wasEmpty ? 0 : ((open || alive == 1) ? 0 : seq);
@@ -725,6 +823,27 @@ namespace
         }
         if (seq != g_sc.cSeq)
         {
+            if (seq == g_sc.retrySeq)
+            {
+                auto rk = g_scn.find(lower_w(std::string(nd)));
+                const bool rvid = rk != g_scn.end() && rk->second.kind == 'V';
+                if (!rvid && !open && alive != 1)
+                {
+                    g_sc.cSeq = seq;
+                    g_sc.retrySeq = -1;
+                    g_sc.retryAt = 0;
+                    g_sc.gaveUp = true;
+                    x0::logf("NOLA cena: host fechou a cena #%d durante a espera de retry (dialogo=%d viva=%d): retry cancelado", seq, open, alive);
+                    return;
+                }
+                if (now < g_sc.retryAt) return;
+            }
+            if (seq != g_sc.retrySeq)
+            {
+                g_sc.retryTries = 0;
+                g_sc.retryAt = 0;
+                g_sc.gaveUp = false;
+            }
             if (!g_sc.node.empty()) scene_end("outra cena do host");
             g_sc.cSeq = seq;
             std::string a(nd);
@@ -743,6 +862,9 @@ namespace
                 x0::logf("NOLA cena: cliente NAO segue a cena #%d %s: %s", seq, nd,
                          kr == g_scn.end() ? "no fora da lista de cenas (qmute_client.txt S/T/V)" : kr->second.kind == 'T' ? "cena de NPC com qscenenpc desligada" : "video com qscenevid desligada");
                 g_sc.node.clear();
+                g_sc.cSeq = seq;
+                g_sc.retrySeq = -1;
+                g_sc.gaveUp = true;
                 return;
             }
             InterlockedExchange(&g_scActive, 1);
@@ -755,11 +877,57 @@ namespace
                 ok = c.run();
             }
             x0::logf("NOLA cena: cliente segue a cena do host %s #%d ok=%d", nd, seq, ok ? 1 : 0);
-            if (!ok) scene_end("start falhou");
-            else if (g_sc.vid) InterlockedExchange(&g_scActive, 0);
+            if (!ok)
+            {
+                const int maxTries = (int)std::max(1.0, x0::fd("qscenetries", 3));
+                const double gap = std::max(0.5, x0::fd("qsceneretry", 2.0));
+                g_sc.retryTries += 1;
+                g_sc.retrySeq = seq;
+                if (g_sc.retryTries >= maxTries)
+                {
+                    g_sc.cSeq = seq;
+                    g_sc.retrySeq = -1;
+                    g_sc.gaveUp = true;
+                    x0::logf("NOLA cena: cliente desistiu da cena %s #%d depois de %d tentativas de XStartQuestNodeBySID (no vazio, sem nova tentativa)", nd, seq, g_sc.retryTries);
+                    nola::diag::note("B3|client|" + std::to_string(seq), "give-up", now, [&] {
+                        return "NOLA B3 client scene #" + std::to_string(seq) + " " + nd + " XStartQuestNodeBySID failed " + std::to_string(g_sc.retryTries) +
+                               " times: cSeq held at " + std::to_string(seq) + " and the node is empty, no further retry";
+                    });
+                }
+                else
+                {
+                    g_sc.cSeq = -1;
+                    g_sc.retryAt = now + gap;
+                    x0::logf("NOLA cena: cliente vai tentar de novo a cena %s #%d em %.1f s (tentativa %d de %d)", nd, seq, gap, g_sc.retryTries + 1, maxTries);
+                    nola::diag::note("B3|client|" + std::to_string(seq), "retry", now, [&] {
+                        return "NOLA B3 client scene #" + std::to_string(seq) + " " + nd + " XStartQuestNodeBySID failed; cSeq cleared for a bounded retry in " +
+                               std::to_string(gap) + " s";
+                    });
+                }
+                scene_end("start falhou");
+            }
+            else
+            {
+                g_sc.retrySeq = -1;
+                g_sc.retryTries = 0;
+                g_sc.retryAt = 0;
+                g_sc.gaveUp = false;
+                if (g_sc.vid) InterlockedExchange(&g_scActive, 0);
+            }
             return;
         }
-        if (g_sc.node.empty()) return;
+        if (g_sc.node.empty())
+        {
+            if (!g_sc.gaveUp)
+            {
+                g_sc.gaveUp = true;
+                x0::logf("NOLA cena: cliente sem cena ativa na #%d e sem nova tentativa (node vazio)", seq);
+                nola::diag::note("B3|client|" + std::to_string(seq), "stuck-empty-node", now, [&] {
+                    return "NOLA B3 client seq #" + std::to_string(seq) + " equals cSeq but the node is empty: no start is retried";
+                });
+            }
+            return;
+        }
         if (g_sc.vid)
         {
             if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("limite de tempo");
@@ -772,7 +940,13 @@ namespace
             return;
         }
         if (g_sc.sawOpen && !open) scene_end("o host fechou o dialogo");
-        else if (!g_sc.sawOpen && now - g_sc.at > x0::fd("qscenewait", 8)) scene_end("o host nao abriu dialogo");
+        else if (!g_sc.sawOpen && now - g_sc.at > x0::fd("qscenewait", 8))
+        {
+            nola::diag::note("B4|client|" + std::to_string(g_sc.cSeq), "wait-expired", now, [&] {
+                return "NOLA B4 client scene #" + std::to_string(g_sc.cSeq) + " waited " + std::to_string(now - g_sc.at) + " s without a dialog open: self-terminating";
+            });
+            scene_end("o host nao abriu dialogo");
+        }
         else if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("limite de tempo");
     }
 

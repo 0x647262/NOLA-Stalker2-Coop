@@ -12,7 +12,9 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <polyhook2/Detour/x64Detour.hpp>
@@ -32,6 +34,7 @@
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include "s2x.h"
+#include "nola_diag.h"
 
 using namespace RC;
 using namespace RC::Unreal;
@@ -222,6 +225,12 @@ namespace
         return fstr_set(s, w);
     }
 
+    void fstr_free(FStr& s)
+    {
+        if (s.d) (*GMalloc)->Free(s.d);
+        s = FStr{};
+    }
+
     bool alive(int64_t obj, const x0::Ref& r)
     {
         return obj && r.valid() && r.address() == (uint64_t)obj;
@@ -361,6 +370,11 @@ namespace
     }
 
     bool g_noPawnSeen = false;
+    s2r::SteamNote g_sjoin;
+    bool g_sjoinOn = false;
+    bool g_sfind = false;
+    int g_sfindGen = 0;
+    double g_sfindAt = 0;
 
     void ui_end()
     {
@@ -371,6 +385,9 @@ namespace
     void end_session(const char* why, bool settleIt = true)
     {
         ui_end();
+        ++g_clicks;
+        g_sfind = false;
+        g_sjoinOn = false;
         bool had = g_mode != nola::Mode::none;
         g_mode = nola::Mode::none;
         g_world = false;
@@ -380,6 +397,9 @@ namespace
         x0::save_store_want(x0::SaveStore::normal);
         if (settleIt && !pawn()) settle(why, nullptr);
         if (!had && s2r::x0_session_mode() == 0) return;
+        nola::diag::note("C5|end", why, x0::now(), [&] {
+            return "NOLA C5 end_session '" + std::string(why) + "' at click generation #" + std::to_string(g_clicks.load()) + "; a pending scan/join must not resurrect the session";
+        });
         x0::logf("NOLA menu: co-op off (%s): back to a normal solo game", why);
         x0::post([] {
             std::string w;
@@ -398,6 +418,11 @@ namespace
         std::string label;
         std::string tcls;
         bool main = false;
+        std::vector<FStr> sids;
+        ~Prep()
+        {
+            for (FStr& s : sids) fstr_free(s);
+        }
     };
 
     bool build_prep(int64_t pair, int64_t holder, Prep& P)
@@ -461,6 +486,7 @@ namespace
             std::string l = label_for(which);
             FStr sid{};
             if (!make_act(act, which == 1 ? &exec_host : &exec_join) || !fstr_new(sid, wid(l))) return false;
+            P.sids.push_back(sid);
             uint8_t* ne = buf.data() + size_t(pl.at + j) * kBtnSize;
             if (!rd_seh(a.d + size_t(pl.tmpl) * kBtnSize, ne, kBtnSize)) return false;
             std::memcpy(ne + kBtnSid, &sid, sizeof(FStr));
@@ -910,6 +936,7 @@ namespace
             FStr nm{};
             if (!fstr_new(nm, wid(label_for(which)))) return;
             bool ok = set_name_seh(w, &nm);
+            fstr_free(nm);
             x0::logf("NOLA menu: entry relabeled \"%s\" ok=%s", label_for(which).c_str(), ok ? "true" : "false");
             return;
         }
@@ -931,9 +958,18 @@ namespace
             g_popup = reinterpret_cast<int64_t>(o);
             g_popupRef = x0::Ref::of(o);
         }
-        FStr ps[3] = {};
-        if (!fstr_new(ps[0], wid(title)) || !fstr_new(ps[1], wid(desc)) || !fstr_new(ps[2], wid(tx(nola_text::T::popup_ok)))) return false;
         uint8_t* p = reinterpret_cast<uint8_t*>(g_popup);
+        FStr ps[3] = {};
+        rd_seh(p + 0x30, &ps[0], sizeof(FStr));
+        rd_seh(p + 0x40, &ps[1], sizeof(FStr));
+        rd_seh(p + 0x50, &ps[2], sizeof(FStr));
+        if (!fstr_set(ps[0], wid(title)) || !fstr_set(ps[1], wid(desc)) || !fstr_set(ps[2], wid(tx(nola_text::T::popup_ok))))
+        {
+            wr_seh(p + 0x30, &ps[0], sizeof(FStr));
+            wr_seh(p + 0x40, &ps[1], sizeof(FStr));
+            wr_seh(p + 0x50, &ps[2], sizeof(FStr));
+            return false;
+        }
         FStr none{};
         if (!wr_seh(p + 0x30, &ps[0], sizeof(FStr)) || !wr_seh(p + 0x40, &ps[1], sizeof(FStr)) || !wr_seh(p + 0x50, &ps[2], sizeof(FStr)) || !wr_seh(p + 0x60, &none, sizeof(FStr)))
             return false;
@@ -1066,6 +1102,16 @@ namespace
         auto t = s2r::disc::targets({c.peer_port}, extra, x0::fi("nolabcast", 1) == 1);
         int64_t w = x0::fi("nolascan", 1500);
         r.hosts = s2r::disc::run(t, (int)(w < 200 ? 200 : w > 10000 ? 10000 : w), &r.err);
+        if (!forced.empty() && !s2r::disc::parse_addr(forced, ip, port))
+        {
+            auto low = [](std::string s) { for (char& ch : s) ch = (char)std::tolower((unsigned char)ch); return s; };
+            std::string nf = low(forced);
+            std::vector<s2r::disc::Host> filt;
+            for (auto& h : r.hosts)
+                if (low(h.name).find(nf) != std::string::npos || low(h.addr()).find(nf) != std::string::npos)
+                    filt.push_back(std::move(h));
+            r.hosts = std::move(filt);
+        }
         return r;
     }
 
@@ -1074,6 +1120,9 @@ namespace
         if (g_mode != nola::Mode::join) return;
         if (!x0::save_store_ready() && tries > 0)
         {
+            nola::diag::note("C5|continue|" + name, "store-not-ready", x0::now(), [&] {
+                return "NOLA C5 join_continue " + name + " waits for the co-op save store, retries left " + std::to_string(tries);
+            });
             x0::after(x0::Mod::session, 0.25, [name, n, max, tries] { join_continue(name, n, max, tries - 1); });
             return;
         }
@@ -1097,12 +1146,21 @@ namespace
         popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
     }
 
-    void join_result(const Scan& s)
+    void join_result(const Scan& s, int gen)
     {
         g_busy = false;
+        if (gen != g_clicks.load() || pawn())
+        {
+            x0::logf("NOLA menu: stale LAN search result discarded (gen #%d vs #%d, pawn=%d)", gen, g_clicks.load(), pawn() ? 1 : 0);
+            return;
+        }
         std::string list;
         for (auto& h : s.hosts) list += " " + h.name + "@" + h.addr() + " " + std::to_string(h.n) + "/" + std::to_string(h.max) + (h.hub ? " hub" : "");
         x0::logf("NOLA menu: LAN search on UDP %d: %d host(s)%s%s", s.port, (int)s.hosts.size(), list.c_str(), s.err.empty() ? "" : (" error: " + s.err).c_str());
+        nola::diag::note("C5|join|" + std::to_string(g_clicks.load()), "hosts=" + std::to_string((int)s.hosts.size()) + (s.err.empty() ? "" : "/error"), x0::now(), [&] {
+            return "NOLA C5 join result for click generation #" + std::to_string(g_clicks.load()) + ": " + std::to_string((int)s.hosts.size()) + " host(s)" +
+                   (s.err.empty() ? "" : ", error " + s.err);
+        });
         nola::Pick pk = nola::choose(s.hosts, s.pref);
         if (pk.why == nola::Why::none) { popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_no_host)); return; }
         if (pk.why == nola::Why::full)
@@ -1131,19 +1189,24 @@ namespace
 
     void start_join(const std::string& forced)
     {
-        if (g_busy) return;
+        if (g_busy)
+        {
+            nola::diag::note("C5|scan", "ignored-busy", x0::now(), [&] {
+                return "NOLA C5 join scan ignored while busy at click generation #" + std::to_string(g_clicks.load()) + (forced.empty() ? "" : " (forced " + forced + ")");
+            });
+            return;
+        }
         g_busy = true;
+        nola::diag::note("C5|scan", "start", x0::now(), [&] {
+            return "NOLA C5 join scan start at click generation #" + std::to_string(g_clicks.load()) + (forced.empty() ? "" : " (forced " + forced + ")");
+        });
         say(tx(nola_text::T::say_searching), 4);
-        std::thread([forced] {
+        int gen = g_clicks.load();
+        std::thread([forced, gen] {
             Scan s = scan_now(forced);
-            x0::post([s] { join_result(s); });
+            x0::post([s, gen] { join_result(s, gen); });
         }).detach();
     }
-
-    s2r::SteamNote g_sjoin;
-    bool g_sjoinOn = false;
-    bool g_sfind = false;
-    double g_sfindAt = 0;
 
     void steam_connect(const s2r::SteamNote& n)
     {
@@ -1172,11 +1235,12 @@ namespace
         if (n.kind == K::none || n.kind == K::unavailable)
         {
             bool f = g_sfind;
+            int fg = g_sfindGen;
             g_sfind = false;
             if (f)
             {
                 g_busy = false;
-                start_join("");
+                if (fg == g_clicks.load() && !pawn()) start_join("");
             }
             return;
         }
@@ -1211,6 +1275,7 @@ namespace
         if (!s2r::steam_find()) return false;
         g_busy = true;
         g_sfind = true;
+        g_sfindGen = g_clicks.load();
         g_sfindAt = x0::now();
         say(tx(nola_text::T::steam_searching), 4);
         return true;
@@ -1221,9 +1286,10 @@ namespace
         if (g_sfind && x0::now() - g_sfindAt > 20)
         {
             x0::log("NOLA menu: no Steam answer in 20 s: LAN search");
+            int fg = g_sfindGen;
             g_sfind = false;
             g_busy = false;
-            start_join("");
+            if (fg == g_clicks.load() && !pawn()) start_join("");
         }
         if (g_sjoinOn && !pawn() && g_sv.valid()) steam_connect(g_sjoin);
     }
@@ -1232,6 +1298,9 @@ namespace
     {
         int n = ++g_clicks;
         x0::logf("NOLA menu: menu entry %s clicked (#%d, mode %s)", which == 1 ? "host" : "join", n, nola::mode_name(g_mode));
+        nola::diag::note("C5|click|" + std::to_string(n), std::string(which == 1 ? "host/" : "join/") + nola::mode_name(g_mode), x0::now(), [&] {
+            return "NOLA C5 menu click #" + std::to_string(n) + " entry=" + (which == 1 ? "host" : "join") + " mode=" + nola::mode_name(g_mode);
+        });
         if (!x0::port(x0::Mod::session)) g_toggle.done();
         if (!g_toggle.accept())
         {
@@ -1431,9 +1500,29 @@ namespace
                " added=" + std::to_string(g_added) + " refreshes=" + std::to_string(g_refreshes) + " clicks=" + std::to_string(g_clicks.load()) + " title=" + (g_title.valid() ? "1" : "0") + " titlepos=" + (g_title.valid() ? (g_titleSrc == 2 ? "badge" : g_titleSrc == 1 ? "last" : "stock") : "-") + " peer=" + s2r::x0_session_peer();
     }
 
+    std::string status_text()
+    {
+        const std::string peer = s2r::x0_session_peer();
+        return std::string("NOLA status:\n") +
+               "  mode: " + nola::mode_name(g_mode) + "\n" +
+               "  role: " + x0::role() + "\n" +
+               "  boot role: " + x0::boot_role() + "\n" +
+               "  menu role: " + std::to_string(x0::fi("menurole", 1)) + "\n" +
+               "  world: " + (g_world ? "1" : "0") + "\n" +
+               "  relay: " + (g_relay ? "1" : "0") + "\n" +
+               "  menu builds: " + std::to_string(g_builds) + "\n" +
+               "  menu entries added: " + std::to_string(g_added) + "\n" +
+               "  menu refreshes: " + std::to_string(g_refreshes) + "\n" +
+               "  clicks: " + std::to_string(g_clicks.load()) + "\n" +
+               "  title: " + (g_title.valid() ? "1" : "0") + "\n" +
+               "  title position: " + (g_title.valid() ? (g_titleSrc == 2 ? "badge" : g_titleSrc == 1 ? "last" : "stock") : "-") + "\n" +
+               "  peer: " + (peer.empty() ? "-" : peer);
+    }
+
     std::string cmd(const std::vector<std::string>& a)
     {
         std::string v = a.size() > 1 ? a[1] : "status";
+        for (char& ch : v) ch = (char)std::tolower((unsigned char)ch);
         if (v == "host") { on_click(1); return status_line(); }
         if (v == "join")
         {
@@ -1441,7 +1530,9 @@ namespace
             else
             {
                 if (g_mode == nola::Mode::host) end_session("nola join command while hosting");
-                start_join(a.size() > 2 ? a[2] : "");
+                std::string f = a.size() > 2 ? a[2] : "";
+                if (f.empty()) { if (!steam_join_click()) start_join(""); }
+                else start_join(f);
             }
             return status_line();
         }
@@ -1472,6 +1563,29 @@ namespace
 
     ::x0::ModReg g_menu_reg(::x0::Mod::session, "nolamenu", &menu_init);
 }
+
+namespace s2m_menu
+{
+    std::string console(std::string_view full)
+    {
+        std::vector<std::string> a;
+        std::string cur;
+        for (char c : full)
+        {
+            if (c == ' ' || c == '\t')
+            {
+                if (!cur.empty()) a.push_back(std::move(cur));
+                cur.clear();
+            }
+            else cur.push_back(c);
+        }
+        if (!cur.empty()) a.push_back(std::move(cur));
+        if (a.empty()) a.push_back("nola");
+        std::string r = cmd(a);
+        return r.rfind("nola mode=", 0) == 0 ? status_text() : r;
+    }
+}
+
 
 namespace x0
 {

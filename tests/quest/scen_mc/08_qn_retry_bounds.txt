@@ -1,0 +1,8 @@
+# B2: after the bounded retries the forward leaves the graph untouched
+role host
+pawn 1
+t 5
+pos 0 0 0
+trigcode -3 -3 -3 -3
+part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+run 4

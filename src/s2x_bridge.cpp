@@ -1,5 +1,6 @@
 #include "s2x_int.h"
 #include "s2x_fr.h"
+#include "nola_diag.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,7 +40,24 @@ namespace x0::in
     }
     bool x1_first(std::string_view x1, std::string_view tag, std::string& out)
     {
-        std::string pat = "#" + std::string(tag) + ":";
+        char stackBuf[64];
+        std::string heapBuf;
+        std::string_view pat;
+        if (tag.size() + 2 <= sizeof(stackBuf))
+        {
+            stackBuf[0] = '#';
+            std::memcpy(stackBuf + 1, tag.data(), tag.size());
+            stackBuf[1 + tag.size()] = ':';
+            pat = std::string_view(stackBuf, tag.size() + 2);
+        }
+        else
+        {
+            heapBuf.reserve(tag.size() + 2);
+            heapBuf += '#';
+            heapBuf += tag;
+            heapBuf += ':';
+            pat = heapBuf;
+        }
         size_t p = x1.find(pat);
         if (p == std::string_view::npos) return false;
         size_t b = p + pat.size(), e = x1.find('#', b);
@@ -83,7 +101,24 @@ namespace x0::in
 
     static size_t key_at(std::string_view h, std::string_view key, size_t from, size_t& after)
     {
-        std::string pat = "\"" + std::string(key) + "\"";
+        char stackBuf[64];
+        std::string heapBuf;
+        std::string_view pat;
+        if (key.size() + 2 <= sizeof(stackBuf))
+        {
+            stackBuf[0] = '"';
+            std::memcpy(stackBuf + 1, key.data(), key.size());
+            stackBuf[1 + key.size()] = '"';
+            pat = std::string_view(stackBuf, key.size() + 2);
+        }
+        else
+        {
+            heapBuf.reserve(key.size() + 2);
+            heapBuf += '"';
+            heapBuf += key;
+            heapBuf += '"';
+            pat = heapBuf;
+        }
         size_t p = from;
         while ((p = h.find(pat, p)) != std::string_view::npos)
         {
@@ -149,30 +184,30 @@ namespace x0::in
     bool parse_snap(std::string_view text, Snap& s)
     {
         Snap n;
-        n.text = std::string(text);
-        n.head = std::string(snap_head(text));
+        std::string_view head = snap_head(text);
         double v = 0;
-        n.v = json_num(n.head, "v", v) ? (int)v : -1;
-        n.ok = json_num(n.head, "v", v) && v == 2;
-        json_str(n.head, "sid", n.sid);
-        json_str(n.head, "x1", n.x1raw);
-        json_str(n.head, "shots", n.shots);
-        json_str(n.head, "need", n.need);
-        json_str(n.head, "avmesh", n.avmesh);
-        json_str(n.head, "avparts", n.avparts);
+        bool hasV = json_num(head, "v", v);
+        n.v = hasV ? (int)v : -1;
+        n.ok = hasV && v == 2;
+        json_str(head, "sid", n.sid);
+        json_str(head, "x1", n.x1raw);
+        json_str(head, "shots", n.shots);
+        json_str(head, "need", n.need);
+        json_str(head, "avmesh", n.avmesh);
+        json_str(head, "avparts", n.avparts);
         n.x1 = n.x1raw;
         double d;
-        if (json_num(n.head, "t", d)) n.t = d;
-        bool hx = json_num(n.head, "x", n.x), hy = json_num(n.head, "y", n.y), hz = json_num(n.head, "z", n.z);
+        if (json_num(head, "t", d)) n.t = d;
+        bool hx = json_num(head, "x", n.x), hy = json_num(head, "y", n.y), hz = json_num(head, "z", n.z);
         n.has_pos = hx && hy && hz;
-        if (json_num(n.head, "vx", d)) n.vx = d;
-        if (json_num(n.head, "vy", d)) n.vy = d;
-        if (json_num(n.head, "yaw", d)) n.yaw = d;
-        n.has_pt = json_num(n.head, "pt", n.pt);
-        if (json_num(n.head, "gt", d)) n.gt = d;
-        if (json_num(n.head, "wt", d)) n.wt = d;
-        if (json_num(n.head, "wx", d)) n.wx = (int)d;
-        if (json_num(n.head, "pid", d)) n.pid = (int)d;
+        if (json_num(head, "vx", d)) n.vx = d;
+        if (json_num(head, "vy", d)) n.vy = d;
+        if (json_num(head, "yaw", d)) n.yaw = d;
+        n.has_pt = json_num(head, "pt", n.pt);
+        if (json_num(head, "gt", d)) n.gt = d;
+        if (json_num(head, "wt", d)) n.wt = d;
+        if (json_num(head, "wx", d)) n.wx = (int)d;
+        if (json_num(head, "pid", d)) n.pid = (int)d;
         s = std::move(n);
         return s.ok;
     }
@@ -523,12 +558,15 @@ namespace x0::in
         return outs + "#AS:" + my_nonce + "." + std::to_string(n) + ack_out;
     }
 
-    void PeerMirror::on_bye(double now, const std::string& sid)
+    void PeerMirror::on_bye(double now, const std::string& sid, bool real)
     {
-        bye_has = true;
-        bye_sid = sid;
+        if (real)
+        {
+            bye_has = true;
+            bye_sid = sid;
+        }
         if (p.state == Peer::up) { p.state = Peer::silent; p.silent_at = now; }
-        if (p.state == Peer::silent && !p.left) { p.left = true; p.bye = true; p.left_at = now; ++p.lefts; }
+        if (p.state == Peer::silent && !p.left) { p.left = true; p.bye = real; p.left_at = now; ++p.lefts; }
         p.local = false;
     }
 
@@ -816,7 +854,8 @@ namespace x0::in
                     if (o.has) base += o.cache;
                 }
             }
-            std::string xv = base + personal(v);
+            std::string xv = std::move(base);
+            xv += personal(v);
             if (c.netrel)
             {
                 w.nr.logs = &logs;
@@ -824,7 +863,7 @@ namespace x0::in
                 const std::string* pid = w.peer.p.id.empty() ? nullptr : &w.peer.p.id;
                 xv = w.nr.out(xv, t, w.snap.x1raw, pid, ok, nonce, c.netrelmax, c.netrelper, c.netrelhold, c.netrelseen, c.nrdoor);
             }
-            if (v == 0) my_x1 = xv;
+            if (v == 0) my_x1 = std::move(xv);
             else vx1.push_back(std::move(xv));
         }
         return my_x1;
@@ -878,12 +917,18 @@ namespace x0::in
         if (mbox.bye)
         {
             std::string bsid;
-            if (mbox.bye(bye_seen, bsid) && bridge_cfg().peerbye)
+            bool real = false;
+            if (mbox.bye(bye_seen, bsid, real) && bridge_cfg().peerbye)
             {
                 std::lock_guard<std::recursive_mutex> g(mu);
                 bool was = peer.p.left;
-                peer.on_bye(t, bsid);
-                if (!was && peer.p.left) logs.push_back("NOLA PEER BYE: o outro jogo fechou (sid=" + bsid + "): sessao do outro lado encerrada");
+                peer.on_bye(t, bsid, real);
+                if (!real) vw[0].snap.recv = -1;
+                if (!was && peer.p.left)
+                    nola::diag::note("C1|bye|" + bsid, real ? "real" : "synthetic", t, [&] {
+                        return "NOLA PEER BYE origin=" + std::string(real ? "real T_BYE" : "synthetic CRx::drop roster departure") + " sid=" + bsid +
+                               (real ? ": the other game is closing" : ": NOT a close; the peer may still be live");
+                    });
             }
         }
         std::string body = make_body(L, t);
@@ -915,12 +960,18 @@ namespace x0::in
             if (mbox.vbye && pbye)
             {
                 std::string bsid;
-                if (mbox.vbye(v, w.bye_seen, bsid))
+                bool real = false;
+                if (mbox.vbye(v, w.bye_seen, bsid, real))
                 {
                     std::lock_guard<std::recursive_mutex> g(mu);
                     bool was = w.peer.p.left;
-                    w.peer.on_bye(t, bsid);
-                    if (!was && w.peer.p.left) logs.push_back("NOLA PEER BYE view " + std::to_string(v) + " pid " + std::to_string(view_pid(v)) + " (sid=" + bsid + "): that player closed the game");
+                    w.peer.on_bye(t, bsid, real);
+                    if (!real) w.snap.recv = -1;
+                    if (!was && w.peer.p.left)
+                        nola::diag::note("C1|vbye|" + std::to_string(v) + "|" + bsid, real ? "real" : "synthetic", t, [&] {
+                            return "NOLA PEER BYE view " + std::to_string(v) + " pid " + std::to_string(view_pid(v)) + " sid=" + bsid + " origin=" +
+                                   (real ? "real T_BYE" : "synthetic CRx::drop (roster departure, not a close)") + (real ? ": that player closed the game" : "");
+                        });
                 }
             }
             std::string tv;
@@ -949,6 +1000,21 @@ namespace x0::in
         changed = false;
         if (v < 0 || v >= kMaxClients) return std::string();
         View& w = vw[(size_t)v];
+        if (!text.empty() && w.snap.ok && text == w.last_in_text)
+        {
+            w.peer.update(w.snap, t, c.peersilent, c.peerleft, nonce);
+            if (w.peer.p.state != Peer::silent)
+                for (const auto& ak : w.app_keys)
+                {
+                    auto it = rapps.find(ak);
+                    if (it != rapps.end()) it->second.at = t;
+                }
+            for (auto it = rapps.begin(); it != rapps.end();)
+                if (t - it->second.at > 120) it = rapps.erase(it);
+                else ++it;
+            changed = false;
+            return w.has_merged ? w.merged_text : std::string();
+        }
         Snap s;
         parse_snap(text, s);
         if (!s.ok)
@@ -960,14 +1026,19 @@ namespace x0::in
                 proto_log_at = t;
                 logs.push_back("PROTO ERRO: formato de snapshot incompativel (" + proto_err + "); snapshot remoto IGNORADO. Ponha o mesmo main.lua e o mesmo relay nos dois PCs.");
             }
-            w.last_in_text = text;
+            w.last_in_text.clear();
             w.has_merged = false;
             S2FR(fr::rx_drop(v, view_pid(v), proto_err));
             return std::string();
         }
         proto_err.clear();
         ++reads;
-        for (auto& a : parse_apps(text)) rapps[a.a] = {a.parts, t};
+        w.app_keys.clear();
+        for (auto& a : parse_apps(text))
+        {
+            w.app_keys.push_back(a.a);
+            rapps[a.a] = {a.parts, t};
+        }
         for (auto it = rapps.begin(); it != rapps.end();)
             if (t - it->second.at > 120) it = rapps.erase(it);
             else ++it;
@@ -1038,12 +1109,12 @@ namespace x0::in
             View& w = vw[(size_t)v];
             ns = w.new_sess;
             w.new_sess = false;
-            pp = w.peer.p;
             if (w.pending)
             {
                 w.pending = false;
                 s = w.snap;
             }
+            if (ns) pp = w.peer.p;
         }
         if (ns)
             for (auto& sc : sesscbs)
@@ -1052,16 +1123,48 @@ namespace x0::in
                 sched().guard("on_view_session", sc.m, sc.errs, sc.off, [&] { sc.c(v, pp); });
             }
         if (!s.ok) return;
-        if (v == 0) dispatch_legacy(s);
-        auto tags = x1_tags(s.x1);
+        std::vector<TagSpan> tags;
+        bool needTags = !consv.empty() || (v == 0 && !cons.empty());
+        if (needTags) tags = x1_tags(s.x1);
+        if (v == 0)
+        {
+            if (is_client() && fi("hostcfg", 0) == 1 && !port(Mod::session) && !peer.p.loopback)
+            {
+                std::string hc;
+                if (x1_first(s.x1, "HC", hc))
+                {
+                    size_t sc = hc.find(';');
+                    std::string rest = sc == std::string::npos ? std::string() : hc.substr(sc + 1);
+                    static std::string sum;
+                    flags().hc_adopt(rest, kHcKeys, nullptr, peer.p.id, sum);
+                }
+            }
+            else if (fi("hostcfg", 0) != 1 && !port(Mod::session) && !flags().ad.empty()) flags().hc_give_back("hostcfg=0", "", nullptr);
+            for (auto& cn : cons)
+            {
+                if (!port(cn.m)) continue;
+                std::string_view val;
+                bool has = false;
+                if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
+                else
+                    for (auto& tg : tags) if (tg.tag == cn.tag) { val = tg.pay; has = true; break; }
+                if (!has) continue;
+                sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); });
+            }
+            for (auto& sc : snapcbs)
+            {
+                if (!port(sc.m)) continue;
+                sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); });
+            }
+        }
         for (auto& cn : consv)
         {
             if (!port(cn.m)) continue;
-            std::string val;
+            std::string_view val;
             bool has = false;
-            if (pseudo_lead(cn.tag)) { val = std::string(x1_lead(s.x1)); has = !val.empty(); }
+            if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
             else
-                for (auto& tg : tags) if (tg.tag == cn.tag) { val = std::string(tg.pay); has = true; break; }
+                for (auto& tg : tags) if (tg.tag == cn.tag) { val = tg.pay; has = true; break; }
             if (!has) continue;
             sched().guard(("on_tag_view " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s, v); });
         }
@@ -1074,7 +1177,6 @@ namespace x0::in
 
     void Bridge::dispatch_legacy(const Snap& s)
     {
-        Cfg c = bridge_cfg();
         if (is_client() && fi("hostcfg", 0) == 1 && !port(Mod::session) && !peer.p.loopback)
         {
             std::string hc;
@@ -1091,20 +1193,19 @@ namespace x0::in
         for (auto& cn : cons)
         {
             if (!port(cn.m)) continue;
-            std::string v;
+            std::string_view val;
             bool has = false;
-            if (pseudo_lead(cn.tag)) { v = std::string(x1_lead(s.x1)); has = !v.empty(); }
+            if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
             else
-                for (auto& t : tags) if (t.tag == cn.tag) { v = std::string(t.pay); has = true; break; }
+                for (auto& t : tags) if (t.tag == cn.tag) { val = t.pay; has = true; break; }
             if (!has) continue;
-            sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(v, s); });
+            sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); });
         }
         for (auto& sc : snapcbs)
         {
             if (!port(sc.m)) continue;
             sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); });
         }
-        (void)c;
     }
 }
 
@@ -1150,13 +1251,31 @@ namespace x0
     const Roster& roster() { return in::bridge().ros; }
     void coop_session_reset()
     {
+        nola::diag::summary();
+        nola::diag::reset();
         auto& B = in::bridge();
         std::lock_guard<std::recursive_mutex> g(B.mu);
         double t = now();
         for (auto& w : B.vw)
         {
             w.peer.on_local_end(t);
+            w.peer.has_first = false;
+            w.peer.first_is_t = false;
+            w.peer.first_t = 0;
+            w.peer.p.live = false;
+            w.peer.bye_has = false;
+            w.peer.bye_sid.clear();
+            w.bye_seen = 0;
             w.mb_last.clear();
+            w.last_in_text.clear();
+            w.merged_text.clear();
+            w.has_merged = false;
+            w.pending = false;
+            w.rneed.clear();
+            w.app_keys.clear();
+            w.sess_seen = 0;
+            w.new_sess = false;
+            w.snap = Snap{};
         }
         B.ros = Roster{};
         B.sid.clear();
@@ -1257,6 +1376,20 @@ namespace x0
         if (std::fabs(x) > xy || std::fabs(y) > xy) return false;
         return z >= fd("killz", -20000) && z <= fd("kztop", 1000000);
     }
+    int x1_budget()
+    {
+        auto& B = in::bridge();
+        if (!B.mbox.budget) return 0;
+        int nv = B.hub_host() ? B.views_n() : 1;
+        int best = 0;
+        for (int v = 0; v < nv; ++v)
+        {
+            int b = B.mbox.budget(v);
+            if (b > 0 && (best == 0 || b < best)) best = b;
+        }
+        return best;
+    }
+
     bool own_tag(Mod m, std::string_view tag, Producer p)
     {
         auto& B = in::bridge();

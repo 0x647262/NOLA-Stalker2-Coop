@@ -1,0 +1,16 @@
+# A claim must name an entity the host registered. An unknown id must not create
+# a permanent take that could suppress a future drop with the same id.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@h mc 1 2
+run 1
+@h vpart 1 IDU 1;9.999
+run 1
+mark unknown-claim
+@h dstat

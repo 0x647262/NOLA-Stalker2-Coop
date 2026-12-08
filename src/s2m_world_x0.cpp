@@ -54,6 +54,10 @@ class XEnv : public Env
     std::vector<int32_t> free_;
     std::map<std::tuple<int32_t, void*, int32_t>, int32_t> index_;
     double prune_at_ = 0;
+    x0::Ref gate_pw_;
+    std::string gate_key_;
+    x0::Ref level_w_;
+    std::string level_name_;
 
     Ref to_s(const x0::Ref& r)
     {
@@ -121,8 +125,18 @@ class XEnv : public Env
     bool gate(std::string& key, bool& open) override
     {
         x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
-        if (!pw.valid()) return false;
-        key = std::to_string(pw.address()) + "|" + x0::full_name(pw);
+        if (!pw.valid())
+        {
+            gate_pw_.reset();
+            gate_key_.clear();
+            return false;
+        }
+        if (!pw.same(gate_pw_))
+        {
+            gate_pw_ = pw;
+            gate_key_ = std::to_string(pw.address()) + "|" + x0::full_name(pw);
+        }
+        key = gate_key_;
         const auto& f = x0::iface().body_gate;
         open = f ? f() : true;
         return true;
@@ -130,8 +144,18 @@ class XEnv : public Env
     bool level_name(std::string& out) override
     {
         x0::Ref w = x0::first_of(L"World");
-        if (!w.valid()) return false;
-        out = x0::full_name(w);
+        if (!w.valid())
+        {
+            level_w_.reset();
+            level_name_.clear();
+            return false;
+        }
+        if (!w.same(level_w_))
+        {
+            level_w_ = w;
+            level_name_ = x0::full_name(w);
+        }
+        out = level_name_;
         return !out.empty();
     }
     bool read_data(const char* name, std::string& out) override

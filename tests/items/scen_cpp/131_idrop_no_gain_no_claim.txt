@@ -1,0 +1,29 @@
+# P1.3: a mirrored drop that vanishes without an inventory gain must not be claimed.
+# No #IDU leaves the client, the host keeps its registry entry, and the item is
+# not added to the client by a base fallback that makes got == n by construction.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 1
+@h vis 1
+run 1
+@h dropitem drop1 Vodka 1 5100 100 0
+run 3
+mark dropped
+@h dstat
+@c1 insts BP_StaticItemContainer_C_s1
+@c1 pick BP_StaticItemContainer_C_s1
+run 2
+mark c1-box-gone
+@h dstat
+@c1 mine
+x1 c1
+run 13
+mark c1-no-late-claim
+@h dstat
+x1 c1

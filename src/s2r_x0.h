@@ -19,10 +19,11 @@ namespace s2r
     std::string x0_status();
     bool x0_bye(int wait_ms);
     void x0_pre_exit();
-    bool x0_take_bye(uint64_t& seen, std::string& sid);
+    bool x0_take_bye(uint64_t& seen, std::string& sid, bool* real = nullptr);
     bool x0_in_view(int view, std::string& text);
-    bool x0_take_bye_view(int view, uint64_t& seen, std::string& sid);
+    bool x0_take_bye_view(int view, uint64_t& seen, std::string& sid, bool* real = nullptr);
     bool x0_roster(Roster& r);
+    int x0_x1_budget(int view);
     bool x0_session(int mode, const std::string& peer, int port, std::string& why);
     int x0_session_mode();
     std::string x0_session_peer();

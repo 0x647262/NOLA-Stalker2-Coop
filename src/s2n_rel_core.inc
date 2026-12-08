@@ -106,6 +106,7 @@ namespace s2rel
     inline uint8_t* slot_of(uint32_t uid)
     {
         uint8_t* c = N.storage();
+        if (!c) return nullptr;
         uint32_t i = uid & 0x7ffffff;
         while (i >= 0x400) { c = *reinterpret_cast<uint8_t**>(c); if (!c) return nullptr; i -= 0x400; }
         return c + (size_t)i * 0x700;

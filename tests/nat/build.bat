@@ -15,4 +15,6 @@ build\test_nat_look.exe || exit /b 1
 cl /nologo /std:c++17 /EHsc /W3 /O1 /Fo:build\ /Fe:build\test_nat_qobj.exe test_nat_qobj.cpp || exit /b 1
 build\test_nat_qobj.exe || exit /b 1
 cl /nologo /std:c++17 /EHsc /W3 /O1 /Fo:build\ /Fe:build\test_nat_lockbehind.exe test_nat_lockbehind.cpp || exit /b 1
-build\test_nat_lockbehind.exe
+build\test_nat_lockbehind.exe || exit /b 1
+cl /nologo /std:c++17 /EHsc /W3 /O1 /Fo:build\ /Fe:build\test_nat_l1.exe test_nat_l1.cpp || exit /b 1
+build\test_nat_l1.exe || exit /b 1

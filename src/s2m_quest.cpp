@@ -3,6 +3,7 @@
 #include "s2m_text.h"
 #include "s2x_fr.h"
 #include "s2x_hot_logic.h"
+#include "nola_diag.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -389,9 +390,19 @@ namespace s2m_quest
             size_t n0 = 0;
             int h0 = -1;
         };
+        struct TrigPend
+        {
+            std::string sid, seq, guid, qid, who;
+            int view = -1, tr = -11, tries = 0;
+            int sess = -1;
+            int n0 = -1;
+            size_t qn0 = 0;
+            double next = 0;
+        };
         struct Trig
         {
             std::vector<TrigRt> rt;
+            std::vector<TrigPend> pend;
             bool rowsLoaded = false;
             std::vector<TrigRow> rows;
             std::map<std::string, bool> inside;
@@ -404,6 +415,11 @@ namespace s2m_quest
             long long qn = 0;
             bool joinWait = false;
             double nearAt = -100, tickAt = 0;
+            int sessV[4] = {-1, -1, -1, -1};
+            uint64_t worldEpoch = 0;
+            std::string qnRaw[4];
+            double dupAt = -1e9, dupLogAt = -1e9;
+            long long dupN = 0;
             std::vector<size_t> near;
         };
 
@@ -501,6 +517,7 @@ namespace s2m_quest
             std::optional<double> ngAt;
             std::optional<double> rbLast;
             int rbHits = 0;
+            std::map<std::string, std::pair<double, int>> hzBurst;
             std::optional<Cu> cu;
             std::optional<int> cuSession;
             std::optional<double> cuUntil;
@@ -672,6 +689,8 @@ namespace s2m_quest
             std::map<std::string, double> refAt;
             double noteAt = -1e9;
             std::string forcing, mirror, busy;
+            std::string lastRaw;
+            int lastSess = -1;
             Id pawnAt = 0;
             double loadAt = -1e9;
             int nrec = 0, nsub = 0, nok = 0, nhold = 0, nforce = 0, nrel = 0, nref = 0, nmir = 0, nerr = 0, ndefer = 0, ndup = 0;
@@ -1092,11 +1111,158 @@ namespace s2m_quest
             }
         }
 
+        bool trigRetryable(int r) { return r == -3 || r == -4 || r == -5 || r == -6; }
+
+        void trigQueued(Trig& T, const TrigPend& p, double t, const std::string& how)
+        {
+            std::string qid = p.qid;
+            if (qid.empty())
+            {
+                size_t q = p.sid.find("_On");
+                if (q == std::string::npos) q = p.sid.find("_Trigger");
+                if (q != std::string::npos && q > 0) qid = p.sid.substr(0, q);
+            }
+            bool queued = false;
+            if (!qid.empty())
+            {
+                queued = true;
+                bool dup = false;
+                for (auto& x : T.rt) if (x.sid == p.sid) dup = true;
+                if (!dup) T.rt.push_back({p.sid, qid, p.who, how, t, p.qn0, p.n0});
+            }
+            if (!queued && fl("qhact", 1) == 1 && haKnown(p.sid) && !(fl("qrearm", 1) == 1 && haCount(p.sid) != p.n0)) haZ(p.sid);
+        }
+
+        void trigPendTick(Trig& T, double t)
+        {
+            if (T.pend.empty()) return;
+            const int maxTries = static_cast<int>(std::max(1.0, fl("qntries", 3)));
+            const double gap = std::max(0.1, fl("qnretrygap", 1));
+            for (size_t i = 0; i < T.pend.size();)
+            {
+                TrigPend& p = T.pend[i];
+                if (p.sess >= 0 && p.view >= 0 && E->peer_sessions_v(p.view) != p.sess)
+                {
+                    log(F("NOLA qn: retry of origem c %s seq=%s%s: peer session changed, queue cleared", p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
+                    T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+                    continue;
+                }
+                if (t < p.next) { ++i; continue; }
+                std::string e;
+                int tr = E->trig_enter(p.guid, 0, e);
+                if (tr >= 0)
+                {
+                    log(F("NOLA qn: retry of origem c %s seq=%s%s: trigger enter ok (r=%d)", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr));
+                    trigQueued(T, p, t, "TriggerManager");
+                    T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+                    continue;
+                }
+                if (trigRetryable(tr) && p.tries + 1 < maxTries)
+                {
+                    p.tries += 1;
+                    p.tr = tr;
+                    p.next = t + gap;
+                    log(F("NOLA qn: retry of origem c %s seq=%s%s: r=%d, try %d of %d in %.1f s", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr, p.tries + 1, maxTries, gap));
+                    ++i;
+                    continue;
+                }
+                if (trigRetryable(tr))
+                {
+                    // A trigger that never entered the host TriggerManager has no
+                    // graph node to end here: p.sid is the trigger event, not a quest
+                    // node. The old XEndQuestNodeBySID fallback reported ok=true while
+                    // the host graph did not advance, and could end a listener for a
+                    // step that never ran (double progression/lost progression).
+                    // Leave the graph untouched and let the client copy/recovery own
+                    // the presentation; the receipt stays deduped so it cannot loop.
+                    log(F("NOLA qn: retry of origem c %s seq=%s%s: gave up after %d tries (last r=%d), graph untouched (a trigger that never entered has no node to end)", p.sid.c_str(),
+                          p.seq.c_str(), p.who.c_str(), p.tries + 1, tr));
+                    nola::diag::note("B2|trig|" + p.sid, "retry-giveup-" + std::to_string(tr), t, [&] {
+                        return "NOLA B2 trigger retry gave up sid=" + p.sid + " seq=" + p.seq + " view=" + std::to_string(p.view) + " r=" + std::to_string(tr) +
+                               ": no XEndQuestNodeBySID, the host graph was not advanced";
+                    });
+                }
+                else
+                {
+                    log(F("NOLA qn: retry of origem c %s seq=%s%s: r=%d is not retryable (side effect or exception), dropped", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr));
+                    nola::diag::note("B2|trig|" + p.sid, "retry-terminal-" + std::to_string(tr), t, [&] {
+                        return "NOLA B2 trigger retry dropped sid=" + p.sid + " seq=" + p.seq + " view=" + std::to_string(p.view) + " r=" + std::to_string(tr) + ": -7/-8 are never retried";
+                    });
+                }
+                T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+
         void trigTick()
         {
             if (fl("ctrig", 1) != 1) return;
             Trig& T = trigSt();
             double t = now();
+            const uint64_t epoch = E->localEpoch();
+            if (epoch && T.worldEpoch && epoch != T.worldEpoch)
+            {
+                T.inside.clear();
+                T.out.clear();
+                T.sent.clear();
+                T.seen.clear();
+                T.qseen.clear();
+                T.fired.clear();
+                T.selfLog.clear();
+                T.hfire.clear();
+                T.condRe.clear();
+                T.condIn.clear();
+                T.distIn.clear();
+                T.rt.clear();
+                T.pend.clear();
+                for (auto& r : T.qnRaw) r.clear();
+                T.joinWait = false;
+                T.nearAt = -100;
+                T.near.clear();
+                T.tickAt = 0;
+                T.condAt = -100;
+                T.distAt = -100;
+                T.dupAt = -1e9;
+                T.dupLogAt = -1e9;
+                T.dupN = 0;
+                if (nola::diag::enabled())
+                    nola::diag::note("B1|epoch", "reset", t, [&] {
+                        return "NOLA B1 trigger epoch reset: " + std::to_string(T.worldEpoch) + " -> " + std::to_string(epoch) + " qn kept=" + std::to_string(T.qn) + " rows=" + std::to_string(T.rows.size());
+                    });
+            }
+            if (epoch) T.worldEpoch = epoch;
+            bool sessCh[4] = {};
+            bool sessReset = false;
+            const int nvNow = std::min(4, std::max(1, nv()));
+            for (int v = 0; v < nvNow; ++v)
+            {
+                const int sv = E->peer_sessions_v(v);
+                if (T.sessV[v] < 0) T.sessV[v] = sv;
+                else if (sv != T.sessV[v]) { T.sessV[v] = sv; sessCh[v] = true; sessReset = true; }
+            }
+            if (sessReset)
+            {
+                for (int v = 0; v < nvNow; ++v)
+                {
+                    if (!sessCh[v]) continue;
+                    T.qnRaw[v].clear();
+                    T.pend.erase(std::remove_if(T.pend.begin(), T.pend.end(), [v](const TrigPend& p) { return p.view == v; }), T.pend.end());
+                    if (nvNow <= 1)
+                    {
+                        T.qseen.clear();
+                        T.rt.clear();
+                    }
+                    else
+                    {
+                        const std::string pfx = vpfx(v);
+                        for (auto it = T.qseen.begin(); it != T.qseen.end();)
+                            if (it->first.size() >= pfx.size() && it->first.compare(0, pfx.size(), pfx) == 0) it = T.qseen.erase(it);
+                            else ++it;
+                        const std::string who = vwho(v);
+                        T.rt.erase(std::remove_if(T.rt.begin(), T.rt.end(), [&who](const TrigRt& r) { return r.who == who; }), T.rt.end());
+                    }
+                }
+                log("NOLA qn: peer session changed: retry queue and receipt dedupe cleared (no cross-session retry)");
+            }
             if (host())
             {
                 int NV = nv();
@@ -1140,7 +1306,22 @@ namespace s2m_quest
                 condTick(T, t, NV);
                 distTick(T, t, NV);
                 for (int v = 0; v < NV; ++v)
-                for (auto& ent : gm(partv(v, "QN"), '|'))
+                {
+                    std::string qn = partv(v, "QN");
+                    if (qn == T.qnRaw[v])
+                    {
+                        if (nola::diag::enabled())
+                            nola::diag::note("P1|quest|qn", "hit", t, [&] {
+                                return "NOLA P1 qn: view=" + std::to_string(v) + " cached bytes=" + std::to_string(qn.size());
+                            });
+                        continue;
+                    }
+                    T.qnRaw[v] = qn;
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|quest|qn", "miss", t, [&] {
+                            return "NOLA P1 qn: view=" + std::to_string(v) + " parsed bytes=" + std::to_string(qn.size());
+                        });
+                for (auto& ent : gm(qn, '|'))
                 {
                     if (ent.size() < 5 || (ent[0] != 'h' && ent[0] != 'c' && ent[0] != 'x') || ent[1] != ',') continue;
                     size_t c2 = ent.find(',', 2);
@@ -1213,40 +1394,103 @@ namespace s2m_quest
                                               vwho(v).c_str(), guid.c_str(), tr, e.c_str()));
                                         e.clear();
                                     }
-                                    if (tr == -11 || tr == -10 || tr == -9 || tr == -2 || tr == -1)
+                                    const int maxTries = static_cast<int>(std::max(1.0, fl("qntries", 3)));
+                                    const bool retry = !ok && fl("qnretry", 1) == 1 && maxTries > 1 && trigRetryable(tr);
+                                    if (!retry && (tr == -11 || tr == -10 || tr == -9 || tr == -2 || tr == -1))
                                     {
                                         how = "XEndQuestNodeBySID";
                                         ok = aaCall("XEndQuestNodeBySID", sid, e);
                                         log(F("NOLA qn: origem c %s seq=%s%s -> XEndQuestNodeBySID ok=%s %s", sid.c_str(), seq.c_str(), vwho(v).c_str(), tf(ok), ok ? "" : e.c_str()));
                                     }
-                                    bool queued = false;
-                                    if (ok)
+                                    if (!ok && retry)
                                     {
-                                        if (qid.empty())
+                                        bool have = false;
+                                        for (auto& x : T.pend) if (x.view == v && x.sid == sid && x.seq == seq) have = true;
+                                        if (!have)
                                         {
-                                            size_t p = sid.find("_On");
-                                            if (p == std::string::npos) p = sid.find("_Trigger");
-                                            if (p != std::string::npos && p > 0) qid = sid.substr(0, p);
-                                        }
-                                        if (!qid.empty())
-                                        {
-                                            queued = true;
-                                            bool dup = false;
-                                            for (auto& x : T.rt) if (x.sid == sid) dup = true;
-                                            if (!dup) T.rt.push_back({sid, qid, vwho(v), how, t, qn0, n0});
+                                            TrigPend p;
+                                            p.sid = sid;
+                                            p.seq = seq;
+                                            p.guid = guid;
+                                            p.qid = qid;
+                                            p.who = vwho(v);
+                                            p.view = v;
+                                            p.sess = E->peer_sessions_v(v);
+                                            p.tr = tr;
+                                            p.n0 = n0;
+                                            p.qn0 = qn0;
+                                            p.next = t + std::max(0.1, fl("qnretrygap", 1));
+                                            p.tries = 1;
+                                            T.pend.push_back(p);
+                                            log(F("NOLA qn: origem c %s seq=%s%s: trigger r=%d can be retried, queued (view %d, 1 of %d in %.1f s)", sid.c_str(), seq.c_str(),
+                                                  vwho(v).c_str(), tr, v, static_cast<int>(std::max(1.0, fl("qntries", 3))), std::max(0.1, fl("qnretrygap", 1))));
+                                            nola::diag::note("B2|trig|" + sid, "retry-" + std::to_string(tr), t, [&] {
+                                                return "NOLA B2 trigger forward sid=" + sid + " seq=" + seq + " view=" + std::to_string(v) + " r=" + std::to_string(tr) +
+                                                       ": queued for bounded retry, not dropped";
+                                            });
                                         }
                                     }
-                                    if (!queued && ok && fl("qhact", 1) == 1 && haKnown(sid) && !(fl("qrearm", 1) == 1 && haCount(sid) != n0)) haZ(sid);
+                                    else
+                                    {
+                                        bool queued = false;
+                                        if (ok)
+                                        {
+                                            if (qid.empty())
+                                            {
+                                                size_t p = sid.find("_On");
+                                                if (p == std::string::npos) p = sid.find("_Trigger");
+                                                if (p != std::string::npos && p > 0) qid = sid.substr(0, p);
+                                            }
+                                            if (!qid.empty())
+                                            {
+                                                queued = true;
+                                                bool dup = false;
+                                                for (auto& x : T.rt) if (x.sid == sid) dup = true;
+                                                if (!dup) T.rt.push_back({sid, qid, vwho(v), how, t, qn0, n0});
+                                            }
+                                        }
+                                        if (!queued && ok && fl("qhact", 1) == 1 && haKnown(sid) && !(fl("qrearm", 1) == 1 && haCount(sid) != n0)) haZ(sid);
+                                        if (!ok)
+                                            nola::diag::note("B2|trig|" + sid, "fail-" + std::to_string(tr), t, [&] {
+                                                return "NOLA B2 trigger forward failed sid=" + sid + " seq=" + seq + " view=" + std::to_string(v) + " path=" + (how.empty() ? "none" : how) +
+                                                       " r=" + std::to_string(tr) + ": T.seen was set, only retryable -3/-4/-5/-6 are queued";
+                                            });
+                                    }
                                 }
                                 else if (NV > 1)
-                                    log(F("NOLA qn: origem c %s seq=%s%s: ja disparado ha %.1f s (outro jogador ou repeticao): nada repetido", sid.c_str(), seq.c_str(), vwho(v).c_str(),
-                                          t - sv->second));
+                                {
+                                    if (t - T.dupLogAt >= 10.0)
+                                    {
+                                        T.dupLogAt = t;
+                                        log(F("NOLA qn: origem c %s seq=%s%s: ja disparado ha %.1f s (outro jogador ou repeticao): nada repetido (aviso limitado a 1/10 s)", sid.c_str(), seq.c_str(), vwho(v).c_str(),
+                                              t - sv->second));
+                                    }
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // Receipt dedupe is separate from entry success: the bounded
+                            // retry queue owns retries, so retransmits are dropped here.
+                            // Rate-limit the diagnostic so a repeating sender cannot flood it.
+                            T.dupN++;
+                            if (t - T.dupAt >= 10.0)
+                            {
+                                T.dupAt = t;
+                                const long long n = T.dupN;
+                                T.dupN = 0;
+                                nola::diag::note("B2|qseen", "dup", t, [&] {
+                                    return "NOLA B2 forwarded trigger " + sid + " seq=" + seq + " view=" + std::to_string(v) +
+                                           " dropped at receipt: qseen already set; " + std::to_string(n) + " duplicate receipt(s) in the last window (retries stay in the bounded queue)";
+                                });
                             }
                         }
                     }
                     else
                         log(F("NOLA qn: origem h %s seq=%s recebido de volta (ignorado no host)%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
                 }
+                }
+                trigPendTick(T, t);
                 if (fl("lead", 0) != 1) return;
             }
             if (fl("qnsrc", 0) != 0) return;
@@ -2511,6 +2755,30 @@ namespace s2m_quest
             return false;
         }
 
+        std::string qbSig(const std::string& s)
+        {
+            std::string_view body(s);
+            if (body.rfind("#QB:", 0) == 0) body.remove_prefix(4);
+            auto sec = split_keep(body, ';');
+            if (sec.size() < 3) return s;
+            std::string out = sec[0];
+            out.push_back(';');
+            auto stripAge = [&](const std::string& list) {
+                bool first = true;
+                for (const auto& ent : gm(list, '|'))
+                {
+                    if (!first) out.push_back('|');
+                    first = false;
+                    size_t c = ent.rfind(':');
+                    out.append(c == std::string::npos ? ent : ent.substr(0, c));
+                }
+            };
+            stripAge(sec[1]);
+            out.push_back(';');
+            stripAge(sec[2]);
+            return out;
+        }
+
         void qbPeer(Qb& B, const std::string& s, double t)
         {
             std::string_view body(s);
@@ -2611,6 +2879,8 @@ namespace s2m_quest
                 B.used.clear();
                 B.done.clear();
                 B.tries.clear();
+                B.lastRaw.clear();
+                B.lastSess = -1;
             }
             if (!qcPeerUp(0))
             {
@@ -2618,7 +2888,33 @@ namespace s2m_quest
                 return;
             }
             std::string s;
-            if (E->part("QB", s)) qbPeer(B, s, t);
+            if (E->part("QB", s))
+            {
+                const int qsess = E->peer_sessions_v(0);
+                if (qsess != B.lastSess)
+                {
+                    B.lastSess = qsess;
+                    B.lastRaw.clear();
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|quest|qb", "session", t, [&] {
+                            return "NOLA P1 qb: session=" + std::to_string(qsess) + " cache cleared";
+                        });
+                }
+                const std::string sig = qbSig(s);
+                if (sig != B.lastRaw)
+                {
+                    B.lastRaw = sig;
+                    qbPeer(B, s, t);
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|quest|qb", "miss", t, [&] {
+                            return "NOLA P1 qb: parsed bytes=" + std::to_string(s.size()) + " peer=" + std::to_string(B.peer.size()) + " answers=" + std::to_string(B.peerA.size());
+                        });
+                }
+                else if (nola::diag::enabled())
+                    nola::diag::note("P1|quest|qb", "hit", t, [&] {
+                        return "NOLA P1 qb: cached bytes=" + std::to_string(s.size()) + " peer=" + std::to_string(B.peer.size()) + " answers=" + std::to_string(B.peerA.size());
+                    });
+            }
             if (fl("qbmirror", 1) == 1)
                 for (auto& [k, r] : B.peerA)
                 {
@@ -3004,9 +3300,13 @@ namespace s2m_quest
             if (host() && kind == "H" && t.size() >= 3 && t[2] == "r" && fl("qrearm", 1) != 1) return;
             if (host() && (kind == "H" || kind == "Z") && fl("qhzrate", 1) == 1)
             {
-                static std::map<std::string, std::pair<double, int>> burst;
                 double bt = now();
-                auto& b = burst[kind + t[1]];
+                if (Q.hzBurst.size() > 64)
+                {
+                    for (auto it = Q.hzBurst.begin(); it != Q.hzBurst.end();)
+                        it = (bt - it->second.first > 1.0) ? Q.hzBurst.erase(it) : std::next(it);
+                }
+                auto& b = Q.hzBurst[kind + t[1]];
                 if (bt - b.first > 1.0) b = {bt, 0};
                 b.second += 1;
                 if (b.second > 8)
@@ -4493,11 +4793,19 @@ namespace s2m_quest
             size_t nL = T->list.size();
             if (nL == 0) return;
             size_t lim = std::min(static_cast<size_t>(std::max(0.0, fl("qiper", 80))), nL);
+            std::map<std::string, int> natSnap;
+            bool hasNat = E->inv_counts(pw, natSnap);
             for (size_t k = 0; k < lim; ++k)
             {
                 Q.i = Q.i % nL + 1;
                 const std::string& sid = T->list[Q.i - 1];
-                int n = qiCount(pw, sid);
+                int n = 0;
+                if (hasNat)
+                {
+                    auto ni = natSnap.find(sid);
+                    n = ni != natSnap.end() ? ni->second : 0;
+                }
+                else n = qiCount(pw, sid);
                 auto si = Q.sent.find(sid);
                 if (n > 0)
                 {
@@ -5243,11 +5551,14 @@ namespace s2m_quest
 }
 
 #ifndef S2M_QUEST_STANDALONE
+#include <climits>
 #include <ctime>
 #include <random>
+#include <unordered_set>
 #include <windows.h>
 #include "s2x.h"
 #include "s2m_bodies.h"
+#include "s2m_items.h"
 #include "s2m_lock.h"
 #include "s2m_pop.h"
 #include "s2m_qbranch.h"
@@ -5280,6 +5591,7 @@ namespace s2m_quest
             std::mt19937 rng{static_cast<unsigned>(std::time(nullptr))};
 
             double now() override { return x0::now(); }
+            uint64_t localEpoch() override { return x0::local_world_epoch(); }
             bool host() override { return x0::is_host(); }
             double fl(const char* key, double def) override
             {
@@ -5461,15 +5773,37 @@ namespace s2m_quest
                 }
                 return true;
             }
+            bool inv_counts(Id pw, std::map<std::string, int>& out) override
+            {
+                out.clear();
+                if (!pw || pw != pawn()) return false;
+                s2m_items::Counts raw;
+                if (!s2m_items::natPawnCounts(raw)) return false;
+                for (auto& kv : raw)
+                    if (kv.second > 0) out[kv.first] = static_cast<int>(std::min<long long>(kv.second, INT_MAX));
+                return true;
+            }
             Inv inv_snap(Id pw) override
             {
                 Inv r;
                 x0::Ref p = R(pw);
                 if (!p) return r;
-                for (auto& s : s2m_save::lootSids())
+                std::map<std::string, int> raw;
+                if (inv_counts(pw, raw))
                 {
-                    int n = count(pw, s);
-                    if (n > 0) r.items[s] = n;
+                    for (auto& s : s2m_save::lootSids())
+                    {
+                        auto it = raw.find(s);
+                        if (it != raw.end() && it->second > 0) r.items[s] = it->second;
+                    }
+                }
+                else
+                {
+                    for (auto& s : s2m_save::lootSids())
+                    {
+                        int n = count(pw, s);
+                        if (n > 0) r.items[s] = n;
+                    }
                 }
                 r.money = money(pw);
                 return r;

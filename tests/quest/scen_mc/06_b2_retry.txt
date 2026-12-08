@@ -1,0 +1,16 @@
+role host
+views 2
+pawn 100
+t 1
+pos 0 0 0
+vpeer 1 up 1
+flag qntries 3
+flag qnretrygap 1
+vpart 1 QN c,5,ANCQ01_OnTriggerEnterEvent_Roof
+trigcode -6 -6 -6
+run 1
+run 3
+status
+vpeer 1 up 2
+run 1
+status

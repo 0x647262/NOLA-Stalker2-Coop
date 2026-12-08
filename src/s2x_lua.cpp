@@ -51,6 +51,12 @@ namespace x0::in
             return 1;
         }
 
+        int lua_difficulty(const LuaMadeSimple::Lua& lua)
+        {
+            lua.set_string(x0::flag("difficulty").str());
+            return 1;
+        }
+
         template <int (*F)(const LuaMadeSimple::Lua&)>
         int guarded(const LuaMadeSimple::Lua& lua)
         {
@@ -74,6 +80,7 @@ namespace x0
         auto& l = *static_cast<LuaMadeSimple::Lua*>(w);
         l.register_function("s2n_port", in::guarded<in::lua_port>);
         l.register_function("s2x_status", in::guarded<in::lua_status>);
+        l.register_function("s2n_difficulty", in::guarded<in::lua_difficulty>);
     }
 
     void dll_unreal_init()

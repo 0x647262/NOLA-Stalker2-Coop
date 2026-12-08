@@ -1,6 +1,9 @@
 #include "s2m_wshot.h"
 #include "s2m_bodies.h"
 #include "s2n_nat_api.h"
+#include "nola_diag.h"
+#include "nola_time.h"
+#include "s2m_wshot_fx_logic.h"
 
 #include <algorithm>
 #include <array>
@@ -289,6 +292,16 @@ namespace s2m_wshot
             double t = 0;
             std::string s;
         };
+        struct FxPend
+        {
+            double until = 0, next = 0;
+            std::string nm, sk;
+            bool tr = false, hasAim = false;
+            double ap = 0, ay = 0;
+            uint64_t key = 0;
+            int tries = 0;
+            bool farBody = false;
+        };
         struct VEnt
         {
             Ref o, bi, fa, spk;
@@ -300,6 +313,8 @@ namespace s2m_wshot
             double at = 0;
             int hook = 0, npc = 0, mine = 0, noself = 0, far = 0, sent = 0, voice = 0, vnpc = 0, rx = 0, play = 0, vplay = 0, notgt = 0, noev = 0, cap = 0, err = 0, ply = 0, pplay = 0, pnotgt = 0, psnd = 0, pmz = 0, ptr = 0, pw = 0, pdir = 0;
             int vok = 0, vfind = 0, vmiss = 0, vnorule = 0, vdup = 0, vlong = 0, vface = 0, vspk = 0, vsw = 0, vswf = 0;
+            int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0;
+            uint64_t sq = 0; // diagnostic only: partner shot-FX attempt sequence
         };
         constexpr const char* PLY = "PLY";
         bool is_ply(const std::string& nm)
@@ -320,6 +335,8 @@ namespace s2m_wshot
             std::map<std::string, double> pend;
             std::map<std::string, std::pair<double, double>> pdir;
             std::vector<WsQ> q;
+            std::vector<FxPend> fxq;
+            std::set<uint64_t> fxDone, fxPending;
             long long seq = 0;
             std::map<uint64_t, WsOw> ow;
             int owN = 0;
@@ -328,6 +345,9 @@ namespace s2m_wshot
             std::vector<VEnt> vlist;
             double vAt = -100, vPoll = -100, flushAt = 0, budAt = 0;
             std::array<double, x0::kMaxClients> last{-1, -1, -1, -1}, rxAt{-100, -100, -100, -100};
+            std::array<uint64_t, x0::kMaxClients> seqGen{};
+            std::array<uint64_t, x0::kMaxClients> lastSnapSeq{};
+            std::array<int, x0::kMaxClients> lastSess{-1, -1, -1, -1};
             int bud = 0;
             std::map<std::string, std::string> mz;
             std::set<std::string> mzNone;
@@ -360,6 +380,7 @@ namespace s2m_wshot
                 double t0 = 0;
             };
             std::vector<Tr> tr;
+            uint64_t worldEpoch = 0;
         };
         std::optional<Ws> g_ws;
         Ws& WS()
@@ -846,17 +867,284 @@ namespace s2m_wshot
             W.tr = std::move(keep);
         }
 
-        void ws_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, std::optional<std::pair<double, double>> aim = std::nullopt)
+        void ws_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, std::optional<std::pair<double, double>> aim,
+                   uint64_t key, bool retry);
+        bool ws_far_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr,
+                       const std::optional<std::pair<double, double>>& aim, std::string* why = nullptr);
+        std::string far_diag(const std::string& nm);
+        bool target_i(const std::string& nm, Ref& a, Ref& w, Ref& b);
+
+        void ws_retry_tick(Ws& W, double now)
         {
-            Ref a, w, body;
-            bool ply = is_ply(nm);
-            if (!target_i(nm, a, w, body)) { (ply ? W.s.pnotgt : W.s.notgt)++; return; }
-            double now = x0::now();
+            if (W.fxDone.size() > 512) W.fxDone.clear();
+            const uint64_t ep = x0::local_world_epoch();
+            if (ep && W.worldEpoch && ep != W.worldEpoch)
+            {
+                W.fxq.clear();
+                W.fxPending.clear();
+                W.fxDone.clear();
+            }
+            if (ep) W.worldEpoch = ep;
+            if (W.fxq.empty()) return;
+            std::vector<FxPend> cur = std::exchange(W.fxq, {});
+            std::vector<FxPend> keep;
+            for (auto& p : cur)
+            {
+                if (W.fxDone.count(p.key)) { W.fxPending.erase(p.key); continue; }
+                if (now >= p.next)
+                {
+                    Ref ta, tw, tb;
+                    if (target_i(p.nm, ta, tw, tb))
+                    {
+                        std::optional<std::pair<double, double>> aim;
+                        if (p.hasAim) aim = std::make_pair(p.ap, p.ay);
+                        W.fxPending.erase(p.key);
+                        ws_fx(W, p.nm, p.sk, p.tr, aim, p.key, false);
+                        if (W.fxDone.count(p.key)) continue;
+                        W.fxPending.insert(p.key);
+                    }
+                    else if (p.farBody)
+                    {
+                        std::optional<std::pair<double, double>> aim;
+                        if (p.hasAim) aim = std::make_pair(p.ap, p.ay);
+                        std::string why;
+                        if (ws_far_fx(W, p.nm, p.sk, p.tr, aim, &why))
+                        {
+                            W.fxPending.erase(p.key);
+                            W.fxDone.insert(p.key);
+                            W.s.pfar++;
+                            if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "far-body-fx", now, [&] {
+                                return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
+                                       ": played at the remote snapshot anchor after retry" + far_diag(p.nm) + nola::time::st(x0::wall_ms());
+                            });
+                            continue;
+                        }
+                        if (fx::retry_allowed(now, p.until))
+                        {
+                            p.next = now + 0.1;
+                            p.tries++;
+                            keep.push_back(std::move(p));
+                            continue;
+                        }
+                        W.fxPending.erase(p.key);
+                        W.fxDone.insert(p.key);
+                        W.s.pfar++;
+                        (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
+                        if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "far-body-terminal", now, [&] {
+                            return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
+                                   " far-body terminal reason=" + why + " after " + std::to_string(p.tries) + " retries" + far_diag(p.nm) + nola::time::st(x0::wall_ms());
+                        });
+                        continue;
+                    }
+                    p.next = now + 0.1;
+                    p.tries++;
+                }
+                if (!fx::retry_allowed(now, p.until))
+                {
+                    W.fxPending.erase(p.key);
+                    W.fxDone.insert(p.key);
+                    (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
+                    if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "no-target", now, [&] {
+                        return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
+                               " dropped: target still unresolved after " + std::to_string(p.tries) + " retries" + nola::time::st(x0::wall_ms());
+                    });
+                    continue;
+                }
+                keep.push_back(std::move(p));
+            }
+            for (auto& k : keep) W.fxq.push_back(std::move(k));
+        }
+
+        bool ws_far_body(const std::string& nm)
+        {
+            if (!is_ply(nm)) return false;
+            int pv = ply_view(nm);
+            if (pv < 0) return false;
+            const x0::Snap& sn = x0::remote(pv);
+            Ref lp = local_pawn();
+            Vec3 q;
+            if (!sn.ok || !sn.has_pos || !valid(lp) || !loc(lp, q)) return false;
+            const double dx = sn.x - q.x, dy = sn.y - q.y, dz = sn.z - q.z;
+            const double lim = std::max(1000.0, x0::fd("wsfar", 12000));
+            return fx::classify_far(std::sqrt(dx * dx + dy * dy + dz * dz), lim) != 0.0;
+        }
+
+        std::string far_diag(const std::string& nm)
+        {
+            int pv = ply_view(nm);
+            if (pv < 0) return " pv=-1";
+            const x0::Snap& sn = x0::remote(pv);
+            Ref lp = local_pawn();
+            char b[260];
+            snprintf(b, sizeof b, " pv=%d sn_ok=%d has_pos=%d has_pt=%d age_ms=%.0f pos=%.0f,%.0f,%.0f yaw=%.1f local=%s",
+                     pv, sn.ok ? 1 : 0, sn.has_pos ? 1 : 0, sn.has_pt ? 1 : 0, sn.recv >= 0 ? (x0::now() - sn.recv) * 1000.0 : -1.0,
+                     sn.x, sn.y, sn.z, sn.yaw, valid(lp) ? "ok" : "none");
+            return b;
+        }
+
+        // Shared muzzle/trace emitter. Normal shots pass the resolved actor,
+        // weapon and body; a far-body shot passes the remote anchor as the
+        // world position with no local actor. `wc` is only the world context.
+        void fx_emit(Ws& W, bool ply, const std::string& nm, const std::string& sk, bool tr, const std::optional<std::pair<double, double>>& aim,
+                     const Ref& wc, const Ref& w, const Ref& body, const Vec3& L, Rot& R, bool far)
+        {
+            (void)body;
+            const double now = x0::now();
             if (now - W.budAt >= 1) { W.budAt = now; W.bud = 0; }
             if (W.bud >= x0::fi("wsmax", 30)) { W.s.cap++; return; }
             W.bud++;
             const WsRow& row = shot_row(sk);
             auto fam = fam_of(row.fam);
+            Ref ev = ws_asset(W, PFX() + row.ev);
+            Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
+            if (valid(ev)) Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).o(L"WorldContextObject", wc).run();
+            else W.s.noev++;
+            Ref nf = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
+            Ref ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first);
+            if (valid(ns)) spawn_fx(nf, wc, ns, L, R);
+            if (tr)
+            {
+                Ref ts = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second + ".NS_Projectile_NPC_" + fam.second);
+                if (valid(ts))
+                {
+                    Rot TR = R;
+                    if (aim)
+                    {
+                        Vec3 eye = L;
+                        Vec3 q;
+                        if (!far && loc(wc, q)) eye = Vec3{q.x, q.y, q.z + x0::fd("wstreye", 64)};
+                        double p = aim->first * 3.14159265358979 / 180, y = aim->second * 3.14159265358979 / 180, D = x0::fd("wstraim", 3000);
+                        Vec3 t{eye.x + std::cos(p) * std::cos(y) * D, eye.y + std::cos(p) * std::sin(y) * D, eye.z + std::sin(p) * D};
+                        double dx = t.x - L.x, dy = t.y - L.y, dz = t.z - L.z, h = std::sqrt(dx * dx + dy * dy);
+                        TR = Rot{std::atan2(dz, h) * 180 / 3.14159265358979, std::atan2(dy, dx) * 180 / 3.14159265358979, 0};
+                        W.s.pdir++;
+                    }
+                    Ref c = spawn_fx(nf, wc, ts, L, TR);
+                    if (x0::fi("wstrfly", 1) == 1) tr_add(W, c, L, TR);
+                }
+                if (ply && valid(ts)) W.s.ptr++;
+            }
+            if (!ply) { W.s.play++; return; }
+            W.s.pplay++;
+            ::m01::note_partner_shot(ply_view(nm));
+            if (valid(ev)) W.s.psnd++;
+            if (valid(ns)) W.s.pmz++;
+            if (valid(w)) W.s.pw++;
+            if (far) ++W.s.pfarfx;
+            W.plyRx = sk;
+        }
+
+        // The partner is only represented by the far body. The host snapshot
+        // still gives the pawn position, so play the same muzzle/trace at that
+        // anchor instead of suppressing the event. Returns false when there is
+        // no usable snapshot (the caller then keeps the counted suppression).
+        bool ws_far_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, const std::optional<std::pair<double, double>>& aim,
+                       std::string* why)
+        {
+            int pv = ply_view(nm);
+            if (pv < 0) { if (why) *why = "view"; return false; }
+            const x0::Snap& sn = x0::remote(pv);
+            if (!sn.ok) { if (why) *why = "snap"; return false; }
+            if (!sn.has_pos) { if (why) *why = "pos"; return false; }
+            auto a = fx::far_anchor(sn.ok, sn.has_pos, sn.x, sn.y, sn.z, sn.has_pt, sn.pt, sn.yaw, x0::fd("wseye", 140));
+            if (!a.ok) { if (why) *why = "anchor"; return false; }
+            Ref wc = local_pawn();
+            if (!valid(wc)) { if (why) *why = "context"; return false; }
+            Vec3 L{a.x, a.y, a.z};
+            Rot R{a.pitch, a.yaw, 0};
+            if (tr)
+            {
+                // A far body cannot report a muzzle socket; step the flash/trace
+                // slightly forward so it does not sit inside the partner mesh.
+                double y = a.yaw * 3.14159265358979 / 180;
+                L.x += std::cos(y) * 18;
+                L.y += std::sin(y) * 18;
+            }
+            fx_emit(W, true, nm, sk, tr, aim, wc, Ref{}, Ref{}, L, R, true);
+            return true;
+        }
+
+        void ws_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, std::optional<std::pair<double, double>> aim = std::nullopt,
+                   uint64_t key = 0, bool retry = true)
+        {
+            Ref a, w, body;
+            bool ply = is_ply(nm);
+            const double now = x0::now();
+            const uint64_t fxq = key ? key : ++W.s.sq;
+            if (key && W.fxDone.count(key)) { W.s.fxdup++; return; }
+            if (key && W.fxPending.count(key)) { W.s.fxdup++; return; }
+            if (!target_i(nm, a, w, body))
+            {
+                if (ply && ws_far_body(nm))
+                {
+                    std::string why;
+                    if (ws_far_fx(W, nm, sk, tr, aim, &why))
+                    {
+                        W.fxDone.insert(fxq);
+                        W.s.pfar++;
+                        if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-body-fx", now, [&] {
+                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk +
+                                   ": played at the remote snapshot anchor (far body has no local actor)" + far_diag(nm) + nola::time::st(x0::wall_ms());
+                        });
+                        return;
+                    }
+                    int pv = ply_view(nm);
+                    if (retry && (!ply || ply_view(nm) >= 0) && !W.fxPending.count(fxq) && W.fxq.size() < 24)
+                    {
+                        FxPend p;
+                        p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
+                        p.next = now + 0.1;
+                        p.nm = nm; p.sk = sk; p.tr = tr; p.key = fxq; p.farBody = true;
+                        if (aim) { p.hasAim = true; p.ap = aim->first; p.ay = aim->second; }
+                        W.fxPending.insert(fxq);
+                        W.fxq.push_back(std::move(p));
+                        W.s.pretry++;
+                        if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-anchor-retry", now, [&] {
+                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " far-body anchor unavailable reason=" + why +
+                                   " pv=" + std::to_string(pv) + " retry queued" + far_diag(nm) + nola::time::st(x0::wall_ms());
+                        });
+                        return;
+                    }
+                    W.fxDone.insert(fxq);
+                    W.fxPending.erase(fxq);
+                    W.s.pfar++;
+                    if (!retry || W.fxq.size() >= 24) W.s.cap++;
+                    if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-body-terminal", now, [&] {
+                        return "NOLA C7 shot FX #" + std::to_string(fxq) + " far-body terminal reason=" + why +
+                               " pv=" + std::to_string(pv) + (W.fxq.size() >= 24 ? " queue-full" : " no retry left") + far_diag(nm) + nola::time::st(x0::wall_ms());
+                    });
+                    return;
+                }
+                if (retry && (!ply || ply_view(nm) >= 0) && !W.fxPending.count(fxq) && W.fxq.size() < 24)
+                {
+                    FxPend p;
+                    p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
+                    p.next = now + 0.1;
+                    p.nm = nm; p.sk = sk; p.tr = tr; p.key = fxq; p.farBody = ply;
+                    if (aim) { p.hasAim = true; p.ap = aim->first; p.ay = aim->second; }
+                    W.fxPending.insert(fxq);
+                    W.fxq.push_back(std::move(p));
+                    W.s.pretry++;
+                    if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "retry-queued", now, [&] {
+                        return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " target not resolved yet; bounded retry queued" +
+                               nola::time::st(x0::wall_ms());
+                    });
+                    return;
+                }
+                (ply ? W.s.pnotgt : W.s.notgt)++;
+                W.fxDone.insert(fxq);
+                W.fxPending.erase(fxq);
+                if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "no-target", now, [&] {
+                    return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk +
+                           " dropped: target not resolved after bounded retry" + nola::time::st(x0::wall_ms());
+                });
+                return;
+            }
+            W.fxDone.insert(fxq);
+            W.fxPending.erase(fxq);
+            if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "target-ok", now, [&] {
+                return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " resolved" + nola::time::st(x0::wall_ms());
+            });
             Vec3 L;
             Rot R;
             muzzle(W, a, w, body, sk, L, R);
@@ -869,41 +1157,7 @@ namespace s2m_wshot
                     if (s.ok && s.has_pt) R = Rot{s.pt, s.yaw, 0};
                 }
             }
-            Ref ev = ws_asset(W, PFX() + row.ev);
-            Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
-            if (valid(ev)) Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).o(L"WorldContextObject", a).run();
-            else W.s.noev++;
-            Ref nf = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
-            Ref ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first);
-            if (valid(ns)) spawn_fx(nf, a, ns, L, R);
-            if (tr)
-            {
-                Ref ts = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second + ".NS_Projectile_NPC_" + fam.second);
-                if (valid(ts))
-                {
-                    Rot TR = R;
-                    if (aim)
-                    {
-                        Vec3 q;
-                        loc(a, q);
-                        double p = aim->first * 3.14159265358979 / 180, y = aim->second * 3.14159265358979 / 180, D = x0::fd("wstraim", 3000);
-                        Vec3 t{q.x + std::cos(p) * std::cos(y) * D, q.y + std::cos(p) * std::sin(y) * D, q.z + x0::fd("wstreye", 64) + std::sin(p) * D};
-                        double dx = t.x - L.x, dy = t.y - L.y, dz = t.z - L.z, h = std::sqrt(dx * dx + dy * dy);
-                        TR = Rot{std::atan2(dz, h) * 180 / 3.14159265358979, std::atan2(dy, dx) * 180 / 3.14159265358979, 0};
-                        W.s.pdir++;
-                    }
-                    Ref c = spawn_fx(nf, a, ts, L, TR);
-                    if (x0::fi("wstrfly", 1) == 1) tr_add(W, c, L, TR);
-                }
-                if (ply && valid(ts)) W.s.ptr++;
-            }
-            if (!ply) { W.s.play++; return; }
-            W.s.pplay++;
-            ::m01::note_partner_shot(ply_view(nm));
-            if (valid(ev)) W.s.psnd++;
-            if (valid(ns)) W.s.pmz++;
-            if (valid(w)) W.s.pw++;
-            W.plyRx = sk;
+            fx_emit(W, ply, nm, sk, tr, aim, a, w, body, L, R, false);
         }
 
         bool wv_switch(Ws& W, const Ref& G, const Ref& ev, const std::string& vx, const Vec3& L, const Ref& a)
@@ -979,10 +1233,10 @@ namespace s2m_wshot
             W.s.vplay++;
         }
 
-        void ws_play(Ws& W, const WsEnt& e, double now)
+        void ws_play(Ws& W, const WsEnt& e, double now, int v)
         {
             bool ply = is_ply(e.nm);
-            int lvl = ply ? x0::fi("wsply", 2) : x0::fi("wsfx", 0);
+            int lvl = (int)(ply ? x0::fi("wsply", 2) : x0::fi("wsfx", 0));
             if (lvl < 1) return;
             if (e.k == "v") { wv_play(W, e, now); return; }
             const WsRow& row = shot_row(e.pl);
@@ -992,15 +1246,30 @@ namespace s2m_wshot
             bool tr = lvl >= 2;
             std::optional<std::pair<double, double>> aim;
             if (e.dir && x0::fi("wstrdir", 1) == 1) aim = std::make_pair(e.ap, e.ay);
-            ws_fx(W, e.nm, e.pl, tr, aim);
+            const uint64_t peer = is_ply(e.nm) ? (uint64_t)(ply_view(e.nm) + 1) : 1;
+            uint64_t sessMix = (v >= 0 && v < x0::kMaxClients) ? (W.seqGen[v] * 0xBF58476D1CE4E5B9ULL) : 0ULL;
+            if (is_ply(e.nm))
+            {
+                int pv = ply_view(e.nm);
+                if (pv >= 0)
+                {
+                    const x0::Peer& pp = x0::peer(pv);
+                    uint64_t h = 1469598103934665603ULL;
+                    for (unsigned char c : pp.nonce) h = (h ^ c) * 1099511628211ULL;
+                    sessMix ^= h ^ (((uint64_t)pp.sessions + 1) * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(pp.pid + 1) * 0xD6E8FEB86659FD93ULL);
+                }
+            }
+            const uint64_t peerMix = (peer * 0x9E3779B97F4A7C15ULL) ^ sessMix;
+            ws_fx(W, e.nm, e.pl, tr, aim, fx::key_of(e.sq, 1) ^ peerMix);
             for (int i = 2; i <= n; ++i)
             {
                 long long ms = (long long)std::floor(fi * 1000 * (i - 1));
                 if (ms > 190) break;
                 std::string nm = e.nm, pl = e.pl;
-                x0::after(MOD, (double)ms / 1000.0, [nm, pl, tr, aim] {
+                const uint64_t key = fx::key_of(e.sq, i) ^ peerMix;
+                x0::after(MOD, (double)ms / 1000.0, [nm, pl, tr, aim, key] {
                     if (!g_ws) return;
-                    try { ws_fx(*g_ws, nm, pl, tr, aim); }
+                    try { ws_fx(*g_ws, nm, pl, tr, aim, key, true); }
                     catch (const std::exception& ex) { ws_err(*g_ws, "atraso", what(ex)); }
                 });
             }
@@ -1012,11 +1281,21 @@ namespace s2m_wshot
             int nv = host ? std::min(x0::views(), (int)x0::kMaxClients) : 1;
             for (int v = 0; v < nv; ++v)
             {
+                int sess = x0::peer(v).sessions;
+                if (sess != W.lastSess[v])
+                {
+                    W.lastSess[v] = sess;
+                    W.last[v] = -1;
+                    W.lastSnapSeq[v] = 0;
+                }
+                uint64_t snapSeq = x0::remote(v).seq;
+                if (snapSeq != 0 && snapSeq == W.lastSnapSeq[v]) continue;
+                W.lastSnapSeq[v] = snapSeq;
                 std::string part;
                 if (!(host ? x0::rpart("WS", part, v) : x0::rpart("WS", part)) || part.empty()) continue;
                 for (auto& e : ws_parse(part))
                 {
-                    if (e.sq <= W.last[v] && now - W.rxAt[v] > 2) W.last[v] = e.sq - 1;
+                    if (e.sq < W.last[v] && now - W.rxAt[v] > 2) { W.last[v] = e.sq - 1; W.seqGen[v]++; }
                     if (e.sq <= W.last[v]) continue;
                     W.last[v] = e.sq;
                     W.rxAt[v] = now;
@@ -1026,7 +1305,11 @@ namespace s2m_wshot
                         if (!is_ply(e.nm)) continue;
                         e.nm = PLY + std::to_string(x0::view_pid(v));
                     }
-                    try { ws_play(W, e, now); }
+                    else if (is_ply(e.nm) && e.nm.size() > 3 && std::atoi(e.nm.c_str() + 3) == x0::my_pid())
+                    {
+                        continue;
+                    }
+                    try { ws_play(W, e, now, v); }
                     catch (const std::exception& ex) { ws_err(W, "tocar", what(ex)); }
                     if (host && x0::views() > 1 && x0::fi("wsply", 2) >= 1 && W.pend.size() < 64)
                     {
@@ -1049,6 +1332,9 @@ namespace s2m_wshot
                 catch (const std::exception& ex) { ws_err(W, "voz", what(ex)); }
             }
             ws_flush(W, now);
+            try { ws_retry_tick(W, now); }
+            catch (const std::exception& ex) { ws_err(W, "retry", what(ex)); }
+            catch (...) { ws_err(W, "retry", "exception"); }
             if (!x0::is_host() || x0::fi("wsply", 2) >= 1)
             {
                 try { ws_client(W, now); }
@@ -1057,9 +1343,13 @@ namespace s2m_wshot
             WsS& s = W.s;
             if (now - s.at >= 10)
             {
-                if (s.ply + s.pplay + s.pnotgt > 0)
-                    LOG(sf("NOLA wshot 10 s (jogador): meus_tiros=%d arma=%s | parceiro: tocados=%d som=%d clarao=%d tracante=%d mira=%d arma_avatar=%d sem_avatar=%d arma_rx=%s", s.ply, W.plySk.c_str(), s.pplay, s.psnd, s.pmz,
-                           s.ptr, s.pdir, s.pw, s.pnotgt, W.plyRx.c_str()));
+                if (s.ply + s.pplay + s.pnotgt + s.pfar > 0)
+                {
+                    LOG(sf("NOLA wshot 10 s (jogador): meus_tiros=%d arma=%s | parceiro: tocados=%d som=%d clarao=%d tracante=%d mira=%d arma_avatar=%d arma_rx=%s | sem_alvo=%d tentativas=%d longe=%d dup=%d",
+                           s.ply, W.plySk.c_str(), s.pplay, s.psnd, s.pmz, s.ptr, s.pdir, s.pw, W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
+                    if (s.pfar > 0)
+                        LOG(sf("NOLA wshot 10 s (jogador) far: com_fx=%d sem_ancora=%d", s.pfarfx, s.pfar - s.pfarfx));
+                }
                 if (x0::is_host())
                 {
                     if (s.hook + s.voice + s.sent + s.err + s.vnpc > 0)

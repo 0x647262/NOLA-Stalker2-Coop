@@ -85,7 +85,7 @@ sn7always	i	1
 sn7early	i	1
 sn7samepair	i	1
 sn7sv	i	1
-snatdmg	i	0
+snatdmg	i	1
 snatfd	i	1
 snatwide	i	1
 snatrhost	i	1
@@ -404,5 +404,11 @@ scensusobj	i	1
 snatdeadpos	i	1
 sn7reboot	i	1
 salifemc	i	1
+snlogdebug	i	0
+shckey	f	2.5
+sclkgap	f	30
+sclkrttmax	f	1500
+sbuild_md5	s	
 sqdivmute	i	1
 slockbehind	i	1
+sqholdstall	f	15

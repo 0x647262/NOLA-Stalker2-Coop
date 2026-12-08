@@ -979,8 +979,29 @@ static void t_deadpos()
     CHECK(s2nmc::dead_row_pos(true, a, p, true).x == 15 && s2nmc::dead_row_pos(true, a, p, false).x == 10 && s2nmc::dead_row_pos(false, a, p, true).x == 10, "deadpos: a dead row carries the pelvis, a live row the actor");
 }
 
+static void t_l1_rows()
+{
+    CHECK(s2nmc::stale_dead_for_live_host(true, false), "l1: host-live/native-dead is the stale corpse case");
+    CHECK(!s2nmc::stale_dead_for_live_host(true, true), "l1: a live local body is adopted, not hidden as stale");
+    CHECK(!s2nmc::stale_dead_for_live_host(false, false), "l1: host-dead/local-dead keeps the native corpse with its loot");
+    std::vector<s2nmc::HostRowKey> rows = {
+        {2899, false, 50},  // native corpse first
+        {2900, true, 500},  // unrelated live
+        {2899, true, 900},  // live copy of 2899, farther but alive
+        {2899, false, 10},  // nearest corpse, still loses to alive
+        {0, false, 1},      // no host uid: never deduped
+        {0, true, 2},
+    };
+    auto keep = s2nmc::unique_host_rows(rows);
+    CHECK(keep.size() == 4 && keep[0] == 1 && keep[1] == 2 && keep[2] == 4 && keep[3] == 5, "l1: one row per host uid, the live row wins over the native corpse (n=%zu)", keep.size());
+    std::vector<s2nmc::HostRowKey> only_dead = {{77, false, 30}, {77, false, 10}};
+    auto kd = s2nmc::unique_host_rows(only_dead);
+    CHECK(kd.size() == 1 && kd[0] == 1, "l1: among dead duplicates the nearest row is kept");
+}
+
 int main()
 {
+    t_l1_rows();
     t_deadpos();
     t_hotdead();
     t_deadkeep();

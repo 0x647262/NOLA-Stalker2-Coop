@@ -1,0 +1,32 @@
+#include "../../src/s2n_l1_logic.h"
+
+#include <cstdio>
+
+static int fails = 0;
+#define CHECK(c, m) do { if (!(c)) { std::printf("FAIL %d: %s\n", __LINE__, m); ++fails; } } while (0)
+
+int main()
+{
+    s2n_l1::RelMap r;
+    // Released dead copy: skipped while it is dead and has the same identity.
+    r.release(0x1000, 2899, 7, 10.0, "BP_AI_Bloodsucker_C_1", 1);
+    CHECK(r.skip(0x1000, 2899, 7, 10.5, false), "released dead body stays out of the index");
+    // A live object at the same address (new incarnation) is adopted.
+    CHECK(!r.skip(0x1000, 2899, 7, 11.0, true), "live replacement at a reused address is not skipped");
+    CHECK(r.size() == 0, "tombstone removed when the address holds a live body");
+    // UID or generation mismatch is stale.
+    r.release(0x2000, 2900, 7, 20.0, "BP_AI_Flesh_C_1", 1);
+    CHECK(!r.skip(0x2000, 2901, 7, 20.5, false), "different host uid drops the tombstone");
+    r.release(0x3000, 2902, 7, 30.0, "BP_AI_Flesh_C_1", 1);
+    CHECK(!r.skip(0x3000, 2902, 8, 30.5, false), "different local generation drops the tombstone");
+    // Bounded leak: an address that never appears again is pruned.
+    r.release(0x4000, 2903, 7, 40.0, "BP_AI_Flesh_C_1", 1);
+    CHECK(r.size() == 1, "one tombstone");
+    r.prune(100.0, 30.0);
+    CHECK(r.size() == 0, "tombstone not seen for 30 s is pruned");
+    // Repeated revives with address reuse do not leak.
+    for (int i = 0; i < 1000; ++i) r.release(0x5000 + (uintptr_t)(i % 8), 3000 + i, 7, 200.0 + i, "BP_AI_Flesh_C_1", 1);
+    r.prune(1300.0, 30.0);
+    CHECK(r.size() == 0, "repeated release/re-adopt leaves no unbounded tombstone set");
+    return fails ? 1 : 0;
+}

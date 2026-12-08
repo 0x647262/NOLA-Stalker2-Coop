@@ -8,6 +8,7 @@
 #include "s2x_int.h"
 #include "s2x_hot.h"
 #include "s2n_peframe.h"
+#include "nola_diag.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -57,6 +58,7 @@ namespace x0::in
         s.obj = o;
         s.serial = it->GetSerialNumber();
         s.dead = it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)));
+        if (s.dead) return s;
         s.cls = o->GetClassPrivate();
         s.name = name_key(o->GetNamePrivate());
         return s;
@@ -179,7 +181,7 @@ namespace x0
         int32_t i = -1;
         if (!seh_index(o, &i)) return r;
         SlotView s = slot(i);
-        if (!s.ok || s.obj != o) return r;
+        if (!s.ok || s.obj != o || s.dead || !s.cls) return r;
         r.idx = i;
         r.raw = const_cast<UObject*>(o);
         r.serial = s.serial;
@@ -199,21 +201,38 @@ namespace x0
 
     namespace
     {
-        struct AllEnt { std::vector<Ref> refs; double at = -1e9; };
-        std::unordered_map<std::wstring, AllEnt>& all_cache()
+        struct WStringHash
         {
-            static std::unordered_map<std::wstring, AllEnt> m;
+            using is_transparent = void;
+            size_t operator()(std::wstring_view s) const noexcept { return std::hash<std::wstring_view>{}(s); }
+            size_t operator()(const std::wstring& s) const noexcept { return std::hash<std::wstring_view>{}(s); }
+            size_t operator()(const wchar_t* s) const noexcept { return std::hash<std::wstring_view>{}(s); }
+        };
+        struct WStringEq
+        {
+            using is_transparent = void;
+            bool operator()(std::wstring_view a, std::wstring_view b) const noexcept { return a == b; }
+        };
+        template <class V>
+        using WMap = std::unordered_map<std::wstring, V, WStringHash, WStringEq>;
+        template <class V>
+        using SMap = std::unordered_map<std::string, V, x0::in::StringHash, x0::in::StringEq>;
+
+        struct AllEnt { std::vector<Ref> refs; double at = -1e9; };
+        WMap<AllEnt>& all_cache()
+        {
+            static WMap<AllEnt> m;
             return m;
         }
         struct FirstEnt { Ref r; double miss = -1e9; };
-        std::unordered_map<std::wstring, FirstEnt>& first_cache()
+        WMap<FirstEnt>& first_cache()
         {
-            static std::unordered_map<std::wstring, FirstEnt> m;
+            static WMap<FirstEnt> m;
             return m;
         }
-        std::unordered_map<std::wstring, std::pair<Ref, double>>& path_cache()
+        WMap<std::pair<Ref, double>>& path_cache()
         {
-            static std::unordered_map<std::wstring, std::pair<Ref, double>> m;
+            static WMap<std::pair<Ref, double>> m;
             return m;
         }
         bool is_cdo(UObject* o) { return o->HasAnyFlags(static_cast<EObjectFlags>(0x00000010)); }
@@ -222,14 +241,18 @@ namespace x0
     std::vector<Ref> all_of(const wchar_t* cls, double ttl_s)
     {
         if (ttl_s < 0) ttl_s = fd("x0ttl", 1.0);
-        auto& e = all_cache()[cls];
+        std::wstring_view cv(cls);
+        auto& ac = all_cache();
+        auto ait = ac.find(cv);
+        if (ait == ac.end()) ait = ac.emplace(std::wstring(cv), AllEnt{}).first;
+        auto& e = ait->second;
         double t = now();
         if (t - e.at >= ttl_s)
         {
             e.at = t;
             e.refs.clear();
             std::vector<UObject*> v;
-            UObjectGlobals::FindAllOf(std::wstring(cls), v);
+            UObjectGlobals::FindAllOf(std::wstring(cv), v);
             for (UObject* o : v)
                 if (o && !is_cdo(o))
                 {
@@ -244,24 +267,32 @@ namespace x0
     }
     Ref first_of(const wchar_t* cls)
     {
-        auto& e = first_cache()[cls];
+        std::wstring_view cv(cls);
+        auto& fc = first_cache();
+        auto fit = fc.find(cv);
+        if (fit == fc.end()) fit = fc.emplace(std::wstring(cv), FirstEnt{}).first;
+        auto& e = fit->second;
         if (e.r.get()) return e.r;
         double t = now();
         if (t - e.miss < 0.5) return Ref{};
-        UObject* o = UObjectGlobals::FindFirstOf(std::wstring(cls));
-        if (o && is_cdo(o))
+        UObject* o = UObjectGlobals::FindFirstOf(std::wstring(cv));
+        Ref r = (o && !is_cdo(o)) ? Ref::of(o) : Ref{};
+        if (o && !r.raw)
         {
-            o = nullptr;
             auto v = all_of(cls, 0);
-            if (!v.empty()) o = v[0].get();
+            if (!v.empty()) r = v[0];
         }
-        e.r = Ref::of(o);
+        e.r = r;
         if (!e.r.raw) e.miss = t;
         return e.r;
     }
     Ref find_path(const wchar_t* path)
     {
-        auto& e = path_cache()[path];
+        std::wstring_view pv(path);
+        auto& pc = path_cache();
+        auto pit = pc.find(pv);
+        if (pit == pc.end()) pit = pc.emplace(std::wstring(pv), std::pair<Ref, double>{Ref{}, -1e9}).first;
+        auto& e = pit->second;
         if (e.first.get()) return e.first;
         double t = now();
         if (t - e.second < 5 && e.second > -1) return Ref{};
@@ -286,86 +317,129 @@ namespace x0
         UObject* o = r.get();
         return o ? w2u(o->GetName()) : std::string();
     }
+    namespace
+    {
+        std::unordered_map<const void*, WMap<bool>>& is_a_cache()
+        {
+            static std::unordered_map<const void*, WMap<bool>> m;
+            return m;
+        }
+        std::unordered_map<const void*, WMap<FProperty*>>& sub_in_cache()
+        {
+            static std::unordered_map<const void*, WMap<FProperty*>> m;
+            return m;
+        }
+        std::unordered_map<const void*, SMap<FProperty*>>& find_in_cache()
+        {
+            static std::unordered_map<const void*, SMap<FProperty*>> m;
+            return m;
+        }
+    }
     bool is_a(const Ref& r, const wchar_t* cls)
     {
         UObject* o = r.get();
         if (!o) return false;
-        static std::unordered_map<const void*, std::unordered_map<std::wstring, bool>> cache;
         UClass* c = o->GetClassPrivate();
-        auto& m = cache[c];
-        auto it = m.find(cls);
+        auto& m = is_a_cache()[c];
+        std::wstring_view cv(cls);
+        auto it = m.find(cv);
         if (it != m.end()) return it->second;
         bool hit = false;
         for (UStruct* s = c; s; s = s->GetSuperStruct())
             if (s->GetName() == cls) { hit = true; break; }
-        m[cls] = hit;
+        m.emplace(std::wstring(cv), hit);
         return hit;
     }
 
     namespace
     {
-        std::unordered_map<const void*, std::unordered_map<std::wstring, UFunction*>>& fn_cache()
+        std::unordered_map<const void*, WMap<UFunction*>>& fn_cache()
         {
-            static std::unordered_map<const void*, std::unordered_map<std::wstring, UFunction*>> m;
+            static std::unordered_map<const void*, WMap<UFunction*>> m;
             return m;
         }
         UFunction* fn_of(UObject* o, const wchar_t* name)
         {
             UClass* c = o->GetClassPrivate();
             auto& m = fn_cache()[c];
-            auto it = m.find(name);
+            std::wstring_view nv(name);
+            auto it = m.find(nv);
             if (it != m.end()) return it->second;
             UFunction* f = o->GetFunctionByNameInChain(name);
-            m[name] = f;
+            m.emplace(std::wstring(nv), f);
             return f;
         }
         int g_noFn = 0, g_peFail = 0;
         FProperty* sub_in(UStruct* st, std::wstring_view seg)
         {
-            static std::unordered_map<const void*, std::unordered_map<std::wstring, FProperty*>> cache;
-            auto& m = cache[st];
-            std::wstring k(seg);
-            auto it = m.find(k);
+            auto& m = sub_in_cache()[st];
+            auto it = m.find(seg);
             if (it != m.end()) return it->second;
+            std::wstring k(seg);
             FProperty* found = nullptr;
             for (UStruct* s = st; s && !found; s = s->GetSuperStruct())
                 for (FProperty* q : s->ForEachProperty())
                     if (q->GetName() == k) { found = q; break; }
-            m[k] = found;
+            m.emplace(std::move(k), found);
             return found;
+        }
+        std::unordered_map<const void*, WMap<std::pair<FProperty*, int>>>& po_cache()
+        {
+            static std::unordered_map<const void*, WMap<std::pair<FProperty*, int>>> m;
+            return m;
+        }
+        void po_note_miss(void* fn, std::wstring_view key)
+        {
+            if (!nola::diag::enabled()) return;
+            std::string fnName = w2u(static_cast<UFunction*>(fn)->GetName());
+            std::string k = fnName + "." + w2u(key);
+            nola::diag::note("X1|prop|" + k, "null", now(), [&] {
+                return "NOLA X1 property path not resolved: " + k + " (missing or outside the call buffer; cached null, so setters/readers fail silently)";
+            });
         }
         FProperty* PO(void* fn, const wchar_t* n, int& off)
         {
             off = 0;
             if (!fn || !n) return nullptr;
             std::wstring_view pv(n);
+            auto& cache = po_cache()[fn];
+            auto hit = cache.find(pv);
+            if (hit != cache.end())
+            {
+                off = hit->second.second;
+                if (!hit->second.first) po_note_miss(fn, pv);
+                return hit->second.first;
+            }
+            auto miss = [&] { cache.emplace(std::wstring(pv), std::pair<FProperty*, int>{nullptr, 0}); po_note_miss(fn, pv); return (FProperty*)nullptr; };
             size_t e = pv.find(L'.');
             FProperty* pr = static_cast<UFunction*>(fn)->FindProperty(FName(std::wstring(pv.substr(0, e)).c_str(), FNAME_Add));
-            if (!pr) return nullptr;
+            if (!pr) return miss();
             off = pr->GetOffset_Internal();
             while (e != std::wstring_view::npos)
             {
                 auto* sp = CastField<FStructProperty>(pr);
-                if (!sp || !sp->GetStruct()) return nullptr;
+                if (!sp || !sp->GetStruct()) return miss();
                 size_t b = e + 1;
                 e = pv.find(L'.', b);
                 pr = sub_in(sp->GetStruct(), pv.substr(b, e == std::wstring_view::npos ? std::wstring_view::npos : e - b));
-                if (!pr) return nullptr;
+                if (!pr) return miss();
                 off += pr->GetOffset_Internal();
             }
-            if (off < 0 || off + pr->GetSize() > 0x600) return nullptr;
+            if (off < 0 || off + pr->GetSize() > 0x600) return miss();
+            cache.emplace(std::wstring(pv), std::pair<FProperty*, int>{pr, off});
             return pr;
         }
     }
 
     Call::Call(const Ref& self, const wchar_t* fn) : self_(self)
     {
-        std::memset(buf_, 0, sizeof buf_);
         UObject* o = self_.get();
         if (!o) { bad_ = true; return; }
         UFunction* f = fn_of(o, fn);
         if (!f) { bad_ = true; if (++g_noFn <= 5) log("NOLA x0 call: no function " + w2u(fn) + " on " + class_name(self_)); return; }
-        if (f->GetPropertiesSize() > (int32_t)sizeof buf_) { bad_ = true; return; }
+        int32_t sz = f->GetPropertiesSize();
+        if (sz < 0 || sz > (int32_t)sizeof buf_) { bad_ = true; return; }
+        if (sz > 0) std::memset(buf_, 0, (size_t)sz);
         fn_ = f;
     }
     Call::~Call()
@@ -487,7 +561,8 @@ namespace x0
         UObject* o = self_.get();
         if (!o) return false;
         ran_ = true;
-        if (fi("x0seh", 0) == 1)
+        static Flag f_seh("x0seh");
+        if (f_seh.on())
         {
             if (!seh_pe(o, static_cast<UFunction*>(fn_), buf_)) { ++g_peFail; bad_ = true; return false; }
             return true;
@@ -624,6 +699,30 @@ namespace x0
         return Ref::of(reinterpret_cast<UObject*>(o->GetWorld()));
     }
 
+    uint64_t local_world_epoch()
+    {
+        static uint64_t gen = 1;
+        static uint64_t lastRaw = 0;
+        static int32_t lastIdx = -1, lastSerial = 0;
+        static uint64_t lastName = 0;
+        Ref w = world();
+        if (!w.valid()) return gen;
+        if (w.address() != lastRaw || w.idx != lastIdx || w.serial != lastSerial || w.name != lastName)
+        {
+            lastRaw = w.address();
+            lastIdx = w.idx;
+            lastSerial = w.serial;
+            lastName = w.name;
+            ++gen;
+            is_a_cache().clear();
+            fn_cache().clear();
+            sub_in_cache().clear();
+            po_cache().clear();
+            find_in_cache().clear();
+        }
+        return gen;
+    }
+
     bool trace_line(const Vec3& a, const Vec3& b, bool& hit, Vec3& impact)
     {
         hit = false;
@@ -646,10 +745,9 @@ namespace x0
             uint8_t* base = nullptr;
             FProperty* p = nullptr;
         };
-        FProperty* find_in(UStruct* st, const std::string& seg)
+        FProperty* find_in(UStruct* st, std::string_view seg)
         {
-            static std::unordered_map<const void*, std::unordered_map<std::string, FProperty*>> cache;
-            auto& m = cache[st];
+            auto& m = find_in_cache()[st];
             auto it = m.find(seg);
             if (it != m.end()) return it->second;
             FProperty* found = nullptr;
@@ -657,7 +755,7 @@ namespace x0
             for (UStruct* s = st; s && !found; s = s->GetSuperStruct())
                 for (FProperty* p : s->ForEachProperty())
                     if (p->GetName() == w) { found = p; break; }
-            m[seg] = found;
+            m.emplace(std::string(seg), found);
             return found;
         }
         bool resolve(const Ref& self, const char* path, PropAt& out)
@@ -671,7 +769,7 @@ namespace x0
             while (true)
             {
                 size_t e = pv.find('.', b);
-                std::string seg(pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b));
+                std::string_view seg = pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b);
                 FProperty* p = find_in(st, seg);
                 if (!p) return false;
                 if (e == std::string_view::npos)

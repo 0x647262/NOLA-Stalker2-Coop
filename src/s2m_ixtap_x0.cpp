@@ -32,7 +32,9 @@ namespace
     s2m_ixtap::Gate g_gate = nullptr;
     std::mutex g_mu;
     std::string g_act;
+    std::string g_lastAct;
     bool g_pend = false;
+    uint64_t g_seq = 0;
     volatile LONG64 g_calls = 0, g_taps = 0;
 
     bool tap_seh(int64_t ipu)
@@ -57,7 +59,9 @@ namespace
         InterlockedIncrement64(&g_taps);
         std::lock_guard<std::mutex> g(g_mu);
         g_act = a;
+        g_lastAct = a;
         g_pend = true;
+        ++g_seq;
     }
 
     void __fastcall tap_detour(int64_t ipu)
@@ -107,6 +111,13 @@ namespace s2m_ixtap
         g_pend = false;
         actor = g_act;
         return true;
+    }
+    uint64_t peek(std::string& actor)
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        if (!g_seq) return 0;
+        actor = g_lastAct;
+        return g_seq;
     }
     std::string stat()
     {

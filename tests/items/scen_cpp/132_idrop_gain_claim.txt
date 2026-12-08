@@ -1,0 +1,23 @@
+# P1.3: a mirrored drop that vanishes after a real inventory gain sends one
+# two-field #IDU claim; the host removes the entry first-claim-wins and the
+# client keeps exactly one item.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 1
+@h vis 1
+run 1
+@h dropitem drop1 Vodka 1 5100 100 0
+run 3
+mark dropped
+@c1 pickupi BP_StaticItemContainer_C_s1
+run 3
+mark c1-took
+@c1 mine
+@h dstat
+x1 c1

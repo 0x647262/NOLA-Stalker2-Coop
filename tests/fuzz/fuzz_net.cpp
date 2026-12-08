@@ -79,13 +79,13 @@ namespace fz
         hub.send = [&](const std::string& dg, const sockaddr_in&) { sent += dg.size(); return true; };
         hub.say = [](const std::string&) {};
         hub.warn = [](const char*, const std::string&) {};
-        hub.view_bye = [](int, const std::string&) {};
+        hub.view_bye = [](int, const std::string&, bool) {};
         hub.publish = [](const Roster&) {};
         Roster ros;
         CRx crx;
         crx.say = [](const std::string&) {};
         crx.warn = [](const char*, const std::string&) {};
-        crx.view_bye = [](int, const std::string&) {};
+        crx.view_bye = [](int, const std::string&, bool) {};
         crx.publish = [&](const Roster& r) { ros = r; };
         crx.roster = [&] { return ros; };
         x0::in::Bridge br;
@@ -205,8 +205,60 @@ static bool replay_file(const std::filesystem::path& p)
     return true;
 }
 
+static int crx_selftest()
+{
+    using namespace s2r;
+    using js::V;
+    int bad = 0;
+    int put_n = 0, put_v = -1, bye_n = 0;
+    Roster cur;
+    CRx c;
+    c.say = [](const std::string&) {};
+    c.warn = [](const char*, const std::string&) {};
+    c.view_bye = [&](int, const std::string&, bool) { ++bye_n; };
+    c.publish = [&](const Roster& r) { cur = r; };
+    c.roster = [&] { return cur; };
+    c.put_view = [&](int v, std::string, double) { ++put_n; put_v = v; };
+    Stats st;
+
+    V ro = V::Object();
+    ro.set("you", V::Int(1));
+    ro.set("max", V::Int(3));
+    ro.set("w", V::Str("w1"));
+    V ps = V::Arr();
+    for (int i = 0; i < 3; ++i)
+    {
+        V e = V::Object();
+        e.set("pid", V::Int(i));
+        e.set("sid", V::Str("s" + std::to_string(i)));
+        e.set("st", V::Str("on"));
+        ps.a.push_back(std::move(e));
+    }
+    ro.set("peers", std::move(ps));
+    c.rx(proto::pack(proto::T_ROSTER, ro), proto::T_ROSTER, 100.0, st);
+    bool roster_ok = c.you == 1 && c.max == 3;
+    if (!roster_ok) { std::printf("FAIL crx: roster you=%d max=%d\n", c.you, c.max); ++bad; }
+
+    V pe = V::Object();
+    pe.set("pid", V::Int(2));
+    pe.set("sid", V::Str("s2"));
+    pe.set("f", V::Int(1));
+    c.rx(proto::pack(proto::T_PEER, pe), proto::T_PEER, 100.1, st);
+    bool peer_ok = put_n == 1 && put_v == 1;
+    if (!peer_ok) { std::printf("FAIL crx: peer put_n=%d put_v=%d\n", put_n, put_v); ++bad; }
+
+    ro.set("you", V::Int(2));
+    c.rx(proto::pack(proto::T_ROSTER, ro), proto::T_ROSTER, 100.2, st);
+    bool slot_ok = bye_n >= 1 && c.you == 2;
+    if (!slot_ok) { std::printf("FAIL crx: slot bye_n=%d you=%d\n", bye_n, c.you); ++bad; }
+
+    if (!bad) std::printf("PASS crx roster/peer/slot\n");
+    return bad;
+}
+
 static int selftest()
 {
+    int crx_bad = crx_selftest();
     using namespace s2r;
     using js::V;
     struct Case
@@ -215,7 +267,7 @@ static int selftest()
         bool ok;
     };
     const Case cases[] = {{3000, 1100, true}, {1ll << 40, 1100, false}, {1000, 1 << 20, false}, {proto::SX_MAX_SIZE, 1, false}, {64ll << 20, 1100, true}};
-    int bad = 0;
+    int bad = crx_bad;
     for (auto& c : cases)
     {
         fz::Env& e = fz::env();

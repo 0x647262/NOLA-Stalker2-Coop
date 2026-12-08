@@ -425,7 +425,7 @@ def write_readme(summary):
             lines.append("### %s.tsv" % s["name"])
             lines.extend("    " + c for c in comment) if comment else lines.append("    (no comment lines)")
             lines.append("")
-    lines.append("Block tables (flags, weapons) have no comments of their own: `k1` = key name (`flags_*`: flag name, value in `v`), `weapons_main`: `k1` = weapon mesh key (e.g. `SK_pm`), `k2` = index 1..5 (BaseDamage, ArmorPiercing, EffectiveFireDistanceMax cm, DistanceDropOffLength cm, MinBulletDistanceDamageModifier), `diff_weapon_mult_main`: `k1` = difficulty name.")
+    lines.append("Block tables (flags, weapons) have no comments of their own: `k1` = key name (`flags_*`: flag name, value in `v`), `weapons_main`: `k1` = weapon mesh key (e.g. `SK_pm`), `k2` = index 1..7 (BaseDamage, ArmorPiercing, EffectiveFireDistanceMax cm, DistanceDropOffLength cm, MinBulletDistanceDamageModifier, BaseBleeding, ChanceBleedingPerShot), `diff_weapon_mult_main`: `k1` = difficulty name.")
     lines.append("")
     with open(os.path.join(OUT, "README_D1.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

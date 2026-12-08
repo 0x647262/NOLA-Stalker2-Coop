@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -51,7 +52,7 @@ namespace s2r
     namespace z
     {
         std::string compress(std::string_view data, int level = 6);
-        bool decompress(std::string_view data, std::string& out, std::string* err = nullptr);
+        bool decompress(std::string_view data, std::string& out, std::string* err = nullptr, size_t max_out = ((size_t)64 << 20));
         uint32_t crc32(std::string_view data, uint32_t crc = 0);
         uint32_t adler32(std::string_view data, uint32_t a = 1);
     }
@@ -61,7 +62,11 @@ namespace s2r
         constexpr int PROTO = 2;
         constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9, T_FULL = 10, T_DISC = 11, T_DISCR = 12;
         constexpr int MAXV = 4;
-        constexpr size_t MTU_SAFE = 1200;
+        constexpr size_t MTU_SAFE = 1200; // diagnostic threshold only: never enforced as an MTU
+        constexpr int DG_TYPES = 13;
+
+        // Diagnostic only: per-tag payload sizes of an x1 line ("#TAG:payload#TAG:...").
+        std::vector<std::pair<std::string, size_t>> x1_tag_sizes(std::string_view x1);
         constexpr double KEEPALIVE = 1.0;
         constexpr double APP_MIN_GAP = 0.5;
         constexpr double NPC_STALE = 5.0;
@@ -81,6 +86,7 @@ namespace s2r
         struct AppCache
         {
             std::unordered_map<std::string, js::V> map;
+            std::unordered_map<std::string, std::string> packed;
             std::vector<std::string> order;
             bool has(const std::string& key) const { return map.count(key) != 0; }
             void put(const std::string& key, js::V v);
@@ -93,20 +99,45 @@ namespace s2r
             enum class Err : uint8_t { none = 0, json, proto, shape };
             Err split(std::string_view txt, double now, const AppCache& have, std::vector<std::string>& out, std::string& msg);
             Err split_n(std::string_view txt, double now, const std::vector<const AppCache*>& haves, std::vector<std::string>& common, std::vector<std::string>& hdrs,
-                        std::string& msg);
+                        std::string& msg, const std::vector<std::string>* strip_tags = nullptr, int* budget_dropped = nullptr, bool utf8_checked = false);
             const std::set<std::string>& local_need() const { return local_need_; }
             const std::string& sid() const { return sid_; }
+
+            // Diagnostic only (P1.1a): x1 lengths and per-tag payload maxima per header index.
+            size_t x1_len(int i) const { return i >= 0 && i < MAXV ? x1_len_[(size_t)i] : 0; }
+            const std::map<std::string, size_t>& x1_tags(int i) const { return x1_tags_[(size_t)(i < 0 ? 0 : i >= MAXV ? MAXV - 1 : i)]; }
+            void reset_x1_tags()
+            {
+                for (auto& m : x1_tags_) m.clear();
+                x1_len_.fill(0);
+            }
+
+            // Snapshot/rollback NPC/app send bookkeeping before an output retry.
+            void begin_split()
+            {
+                npc_backup_ = npc_sent_;
+                app_backup_ = app_sent_;
+            }
+            void rollback_split()
+            {
+                npc_sent_ = npc_backup_;
+                app_sent_ = app_backup_;
+            }
 
           private:
             struct Sent
             {
-                std::vector<js::V> sig;
+                std::array<js::V, 7> sig;
                 double at = 0;
             };
             std::unordered_map<std::string, Sent> npc_sent_;
             std::unordered_map<std::string, double> app_sent_;
+            std::unordered_map<std::string, Sent> npc_backup_;
+            std::unordered_map<std::string, double> app_backup_;
             std::set<std::string> local_need_;
             std::string sid_;
+            std::array<std::map<std::string, size_t>, MAXV> x1_tags_{};
+            std::array<size_t, MAXV> x1_len_{};
         };
 
         class Assembler
@@ -137,7 +168,9 @@ namespace s2r
         struct SxStats
         {
             uint64_t sent = 0, recv = 0, done = 0, crcbad = 0, req = 0;
-            bool any() const { return sent || recv || done || crcbad || req; }
+            uint64_t dup = 0, stale = 0, bad = 0, crc_retry = 0;
+            uint64_t got = 0, n = 0, asked = 0;
+            bool any() const { return sent || recv || done || crcbad || req || dup || stale || bad || crc_retry || n || asked; }
         };
 
         class SaveXfer
@@ -169,12 +202,17 @@ namespace s2r
             std::string want_id_;
             double want_chk_ = 0;
             bool has_info_ = false;
+            bool map_dirty_ = false;
             uint64_t size_ = 0;
             uint32_t crc_ = 0;
             uint64_t ch_ = 0;
             uint64_t n_ = 0;
             std::string head_;
             std::vector<uint8_t> got_;
+            uint64_t remaining_ = 0;
+            uint64_t expected_wid_ = 0;
+            bool expected_ok_ = false;
+            double last_recv_ = 0, last_stall_ = 0;
             std::map<uint64_t, double> asked_;
             void* part_ = nullptr;
             double next_want_ = 0, map_at_ = 0, last_info_ask_ = 0;
@@ -241,6 +279,10 @@ namespace s2r
         uint64_t byes_rx = 0, byes_tx = 0;
         uint64_t peer_tx = 0, roster_tx = 0, full_tx = 0, peer_rx = 0, roster_rx = 0, full_rx = 0, app_fwd = 0;
         uint64_t disc_rx = 0, disc_tx = 0;
+        uint64_t tag_drop = 0, last_drop = 0; // optional x1 tags removed by the all-tag budget
+        uint64_t rxmax = 0; // largest datagram received (non-hub: the single peer)
+        uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
+        int x1budget[proto::MAXV] = {}; // per-view x1 byte budget measured from that peer
         int conns = 0;
         bool bound = false;
         double last_rx = -1;
@@ -264,11 +306,12 @@ namespace s2r
         bool take_in(std::string& text, uint64_t& seq);
         bool take_in(int view, std::string& text, uint64_t& seq);
         bool bye(int wait_ms);
-        bool take_bye(uint64_t& seen, std::string& sid);
-        bool take_bye(int view, uint64_t& seen, std::string& sid);
+        bool take_bye(uint64_t& seen, std::string& sid, bool* real = nullptr);
+        bool take_bye(int view, uint64_t& seen, std::string& sid, bool* real = nullptr);
         Roster roster() const;
         bool hub() const;
         Stats stats() const;
+        int x1_budget(int view) const;
         const Config& config() const;
 
       private:

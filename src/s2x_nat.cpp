@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <utility>
 #include <vector>
 
 extern "C" bool s2n_nat_is_own(uint64_t a) { return s2nat::own(a); }
@@ -141,9 +142,14 @@ int g_dupfix = -1;
 
         bool br_on() { return fi("natbroff", 0) != 1 && s2nat::natbr() == 1; }
 
+        bool g_flagsDirty = true;
+
         void tick100()
         {
-            int64_t b = fi("b168off", 0);
+            if (g_flagsDirty)
+            {
+                g_flagsDirty = false;
+                int64_t b = fi("b168off", 0);
             if (b != g_b168) { g_b168 = b; s2nat::natcb(b == 1 ? 0 : 1); }
             int a1l = (int)fi("natlookst", 0), a1p = (int)fi("natpark", 0);
             double a1h = fd("nathys", 1.0), a1a = fd("natparkage", 10.0);
@@ -434,14 +440,6 @@ int g_dupfix = -1;
                 s2nat::cfg_wpnlocal(wl);
                 logf("NOLA natwpnlocal: natwpnlocal=%d (1 = adopted copies refuse the game's own ChangeMainHandWeapon calls, only the host-driven weapon swap runs)", wl);
             }
-            bool cli = !is_host() && coop();
-            int ci = cli && fi("clinert", 1) == 1 ? 1 : 0, cs = cli && fi("cldmgsrc", 1) == 1 ? 1 : 0;
-            s2nat::cfg_inert(ci, cs, ci || cs ? local_pawn() : 0, ci || cs ? addr(m01::puppet()) : 0, ci || cs ? addr(m01::target()) : 0);
-            if (ci != g_ci || cs != g_cs)
-            {
-                g_ci = ci; g_cs = cs;
-                logf("NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
-            }
             int nv = fi("npcvis", 1) == 1 ? 1 : 0;
             if (nv != g_nv)
             {
@@ -512,6 +510,15 @@ int g_dupfix = -1;
                 g_rh = rh;
                 s2nat::cfg_rhost(rh);
                 logf("NOLA natrhost: natrhost=%d (1 = host lists every NPC within its own live A-Life offline radius of the host player or of a client, and the client drops a copy as soon as a host snapshot leaves it out; 0 = fixed natr around clients, natlost timer)", rh);
+            }
+            }
+            bool cli = !is_host() && coop();
+            int ci = cli && fi("clinert", 1) == 1 ? 1 : 0, cs = cli && fi("cldmgsrc", 1) == 1 ? 1 : 0;
+            s2nat::cfg_inert(ci, cs, ci || cs ? local_pawn() : 0, ci || cs ? addr(m01::puppet()) : 0, ci || cs ? addr(m01::target()) : 0);
+            if (ci != g_ci || cs != g_cs)
+            {
+                g_ci = ci; g_cs = cs;
+                logf("NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
             }
             if (is_host()) return;
             if (!(br_on() && g_brAt >= 0 && now() - g_brAt < 0.35)) client(0);
@@ -659,6 +666,7 @@ int g_dupfix = -1;
                 return s2nat::md_apply(npc.address(), x, atk);
             };
             dl.md_stat = [](bool& any) { return s2nat::md_status(any); };
+            on_flag(Mod::x0, "", [](const std::string&, const Val&, const Val&) { g_flagsDirty = true; });
             status(Mod::x0, [] { return s2nat::b164_status(); });
         }
         ::x0::ModReg g_reg(Mod::x0, "nat", &init);
@@ -682,7 +690,7 @@ int g_dupfix = -1;
         B.mb_last = t;
         size_t z = t.find('\x1a');
         if (z != std::string::npos) t.resize(z);
-        s2nat::feed(t);
+        s2nat::feed(std::move(t), x0::now());
     }
 }
 

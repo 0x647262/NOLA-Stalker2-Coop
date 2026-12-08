@@ -78,6 +78,8 @@ file	in.json	b	s2x_bridge.cpp, s2r_net.cpp, s2n_nat.cpp			relay to game state (f
 file	out.json	b	s2x_bridge.cpp, s2r_net.cpp			game to relay state (file transport)
 file	in_v*.json	b	s2x_bridge.cpp, s2r_net.cpp			per-view relay state
 file	roster.json	b	s2r_net.cpp			relay roster
+file	mods.txt	b	s2m_session_x0.cpp mod_manifest			UE4SS mod load order read for the mod-set digest
+file	mod_manifest.txt	b	s2m_session_x0.cpp mod_manifest			cached mod-set digest written by the mod
 file	role.txt	c	s2x_io.cpp role_init		w:role.txt	dev role override; release takes the role from the menu
 file	state.json	c	s2x_ue.cpp		w:state.json	dev telemetry for the harness
 file	s2cmd.txt	c	s2x_sched.cpp cmd_poll		w:s2cmd.txt,a:NOLA x0 devcmd	dev command channel

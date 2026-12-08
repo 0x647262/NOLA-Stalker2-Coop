@@ -1,5 +1,6 @@
 #include "fake_or.h"
 #include "s2m_wshot.h"
+#include "nola_diag.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,6 +18,7 @@ namespace s2m_aiwatch
 namespace s2m_console
 {
     std::string cmd_name(std::string_view full);
+    bool handle(std::string_view full, std::string* reply);
 }
 
 using fo::Obj;
@@ -300,10 +302,28 @@ namespace
     }
 }
 
+static int run_console()
+{
+    nola::diag::set_enabled(false);
+    std::string reply;
+    if (!s2m_console::handle("nola logging status", &reply) || reply.find("OFF") == std::string::npos || reply.find('\n') == std::string::npos) return 1;
+    if (!s2m_console::handle("nola logging debug", &reply) || !nola::diag::enabled() || reply.find("ON") == std::string::npos || reply.find('\n') == std::string::npos) return 2;
+    if (!s2m_console::handle("nola logging status", &reply) || reply.find("ON") == std::string::npos) return 3;
+    if (!s2m_console::handle("nola logging off", &reply) || nola::diag::enabled() || reply.find('\n') == std::string::npos) return 4;
+    if (!s2m_console::handle("nola ccc", &reply) || reply.find("nola host") == std::string::npos) return 5;
+    if (!s2m_console::handle("nola help", &reply) || reply.find("NOLA console commands:") == std::string::npos || reply.find('\n') == std::string::npos) return 6;
+    if (!s2m_console::handle("nola help join", &reply) || reply.find("[filter]") == std::string::npos) return 7;
+    if (!s2m_console::handle("nola logging help", &reply) || reply.find("nola logging debug") == std::string::npos) return 8;
+    if (!s2m_console::handle("nola help config", &reply) || reply.find("nola config list") == std::string::npos) return 9;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: test_orphans pure|scen file\n"); return 2; }
+    if (argc < 2) { std::printf("usage: test_orphans pure|scen file | console\n"); return 2; }
     std::string m = argv[1];
+    if (m == "console") return run_console();
+    if (argc < 3) { std::printf("usage: test_orphans pure|scen file | console\n"); return 2; }
     if (m == "pure") return run_pure(argv[2]);
     if (m == "scen") return run_scen(argv[2]);
     return 2;

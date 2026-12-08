@@ -2,6 +2,7 @@
 #include "s2m_text.h"
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -60,6 +61,7 @@ struct World
     std::map<int, int> vstate, vsess;
     std::map<int, bool> vloop;
     std::set<std::string> qbAct, dlgAns, muted;
+    std::deque<int> trigCodes;
     bool qbErr = false;
 };
 
@@ -201,6 +203,12 @@ struct FakeEnv final : Env
     {
         stub(std::string("trig ") + guid + (mode == 0 ? " x" : mode == 1 ? " hold" : " leave"));
         info = "fake";
+        if (!Wd.trigCodes.empty())
+        {
+            int r = Wd.trigCodes.front();
+            Wd.trigCodes.pop_front();
+            return r;
+        }
         return 1;
     }
     int aa(const char* fn, const std::string& sid, std::string& err) override
@@ -505,6 +513,9 @@ int main(int argc, char** argv)
             else Wd.gs = std::atof(a[0].c_str());
         }
         else if (c == "aa") Wd.aa = a[0] != "0";
+        else if (c == "trigcode")
+            for (auto& x : a) Wd.trigCodes.push_back(std::atoi(x.c_str()));
+        else if (c == "trigclear") Wd.trigCodes.clear();
         else if (c == "aafail") Wd.aaFail = a[0] != "0";
         else if (c == "dk") Wd.dk = a[0] != "0";
         else if (c == "rk") Wd.rk = a[0] != "0";

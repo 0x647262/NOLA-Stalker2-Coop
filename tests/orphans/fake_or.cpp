@@ -473,6 +473,9 @@ namespace x0
     template bool prop_set<bool>(const Ref&, const char*, const bool&);
 
     const Snap& remote() { return fo::W().snap; }
+    const Peer& peer(int) { static Peer p; return p; }
+    int64_t wall_ms() { return (int64_t)(fo::W().t * 1000.0); }
+    uint64_t local_world_epoch() { return 1; }
     int views() { return fo::W().nviews; }
     int my_pid() { return fo::W().role == "host" ? 0 : fo::W().you; }
     int view_pid(int v)
@@ -541,7 +544,8 @@ namespace x0
     }
     bool data_tsv(std::string_view name, std::vector<TsvRow>& rows, std::string* err)
     {
-        std::ifstream f("D:\\modding\\cpp\\S2CoopPort\\data\\" + std::string(name), std::ios::binary);
+        std::ifstream f("..\\..\\data\\" + std::string(name), std::ios::binary);
+        if (!f) f.open("D:\\modding\\cpp\\S2CoopPort\\data\\" + std::string(name), std::ios::binary);
         if (!f) { if (err) *err = "no data " + std::string(name); return false; }
         std::stringstream ss;
         ss << f.rdbuf();

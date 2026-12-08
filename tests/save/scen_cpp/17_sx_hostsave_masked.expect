@@ -51,6 +51,7 @@ CMD ticks 3 1
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB joinAutoSave
 LOG NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since: host join autosave #1 (XTriggerForcedAutoSave through the co-op save mask, ok=false, CanSaveNow(Auto) asked 1, allowed 0)
+LOG NOLA sxjoin: host join autosave #1 at t=31.0: kh trigger=3 after-call=3, save before=STEAM=1:1;NULL=- after-call=STEAM=1:1;NULL=-
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 CMD ticks 22 1
@@ -74,6 +75,7 @@ STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB joinAutoSave
 LOG NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since: host join autosave #2 (XTriggerForcedAutoSave through the co-op save mask, ok=false, CanSaveNow(Auto) asked 1, allowed 0)
+LOG NOLA sxjoin: host join autosave #2 at t=51.0: kh trigger=3 after-call=3, save before=STEAM=1:1;NULL=- after-call=STEAM=1:1;NULL=-
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar

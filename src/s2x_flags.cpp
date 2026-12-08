@@ -12,6 +12,7 @@
 
 namespace x0::in
 {
+    static std::recursive_mutex g_flags_mu;
     static bool is_lua_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
     static bool is_w(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
@@ -164,17 +165,20 @@ namespace x0::in
 
     FlagEnt& Flags::ent(std::string_view k)
     {
-        auto it = m.find(std::string(k));
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        auto it = m.find(k);
         if (it != m.end()) return it->second;
         return m.emplace(std::string(k), FlagEnt{}).first->second;
     }
     const Val* Flags::find(std::string_view k) const
     {
-        auto it = m.find(std::string(k));
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        auto it = m.find(k);
         return it == m.end() ? nullptr : &it->second.v;
     }
     void Flags::set_default(std::string_view k, const Val& v, bool lua_known)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         FlagEnt& e = ent(k);
         e.def = v;
         e.v = v;
@@ -235,6 +239,7 @@ namespace x0::in
 
     int Flags::apply_text(std::string_view text, std::vector<std::string>* logs, bool all)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         auto lines = parse_flags_text(text);
         std::map<std::string, std::vector<std::pair<int, std::string>>> seen;
         std::vector<std::string> order;
@@ -292,6 +297,7 @@ namespace x0::in
 
     bool Flags::set(std::string_view k, const Val& v, std::vector<std::string>* logs, std::string_view why)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         FlagEnt& e = ent(k);
         if (dev_locked(k) || (e.v == v && e.v.k == v.k)) return false;
         Val before = e.v;
@@ -317,6 +323,7 @@ namespace x0::in
 
     void Flags::hc_give_back(std::string_view why, std::string_view only, std::vector<std::string>* logs)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         std::vector<std::string> ch;
         for (auto it = ad.begin(); it != ad.end();)
         {
@@ -350,6 +357,7 @@ namespace x0::in
 
     int Flags::hc_adopt(std::string_view rest, const std::string& hc_keys, std::vector<std::string>* logs, const std::string& peer_id, std::string& sum_key)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         static std::string cached_keys;
         static std::set<std::string> set;
         if (cached_keys != hc_keys) { cached_keys = hc_keys; set = hc_set(hc_keys); }
@@ -476,6 +484,7 @@ namespace x0::in
 
     int flags_role_switch(Flags& f, const std::string& to, std::vector<std::string>* logs)
     {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
         RoleDefs& d = role_defs();
         if (!d.ok) return 0;
         const std::map<std::string, Val>* t = to == "host" ? &d.host : to == "client" ? &d.client : nullptr;
@@ -593,28 +602,38 @@ namespace x0
 
     Val flag(std::string_view key)
     {
-        const Val* v = in::flags().find(key);
-        return v ? *v : Val{};
+        auto& f = in::flags();
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        auto it = f.m.find(key);
+        return it != f.m.end() ? it->second.v : Val{};
     }
     int64_t fi(std::string_view key, int64_t def)
     {
-        const Val* v = in::flags().find(key);
-        return (v && v->k != Val::nil) ? v->integer() : def;
+        auto& f = in::flags();
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        auto it = f.m.find(key);
+        return (it != f.m.end() && it->second.v.k != Val::nil) ? it->second.v.integer() : def;
     }
     double fd(std::string_view key, double def)
     {
-        const Val* v = in::flags().find(key);
-        return (v && v->k != Val::nil) ? v->num() : def;
+        auto& f = in::flags();
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        auto it = f.m.find(key);
+        return (it != f.m.end() && it->second.v.k != Val::nil) ? it->second.v.num() : def;
     }
     std::string fs(std::string_view key, std::string_view def)
     {
-        const Val* v = in::flags().find(key);
-        return (v && v->k != Val::nil) ? v->str() : std::string(def);
+        auto& f = in::flags();
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        auto it = f.m.find(key);
+        return (it != f.m.end() && it->second.v.k != Val::nil) ? it->second.v.str() : std::string(def);
     }
     bool fon(std::string_view key)
     {
-        const Val* v = in::flags().find(key);
-        return v && v->k != Val::nil && v->k != Val::s && v->num() == 1;
+        auto& f = in::flags();
+        std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+        auto it = f.m.find(key);
+        return it != f.m.end() && it->second.v.k != Val::nil && it->second.v.k != Val::s && it->second.v.num() == 1;
     }
     void fset(std::string_view key, const Val& v, std::string_view why)
     {

@@ -9,6 +9,7 @@ THREADS = {
     "dllmain.cpp": "buildchk message box, detached, never touches mod state",
     "s2m_lshold.cpp": "detached one-shot world splice worker, runs to its end in the old image (old images stay mapped)",
     "s2m_menu.cpp": "detached one-shot menu workers, run to their end in the old image",
+    "s2m_session_x0.cpp": "detached one-shot mod manifest worker, runs to its end in the old image (old images stay mapped)",
     "s2n_join.cpp": "detached one-shot join world worker, runs to its end in the old image",
     "s2r_net.cpp": "relay thread, joined by s2r::x0_stop in hot::shutdown_all",
     "s2r_steam.cpp": "Steam link thread, stopped by s2r::steam_stop_exit in hot::shutdown_all",

@@ -32,6 +32,7 @@ namespace s2m::damage
         int64_t bn = 0;
         double v[6] = {};
         std::string bone;
+        int64_t shotSeq = -1;
     };
     struct Links
     {
@@ -43,6 +44,7 @@ namespace s2m::damage
         std::function<int(double&)> last_cause;
         std::function<bool()> god_other;
         std::function<bool(const std::string& sid)> item_take;
+        std::function<std::string()> item_refresh;
         std::function<void()> die_follow;
         std::function<void(bool on, const std::vector<FfBody>& bodies)> ff_bodies;
         std::function<std::vector<FfHit>()> ff_take;

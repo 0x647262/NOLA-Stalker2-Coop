@@ -49,7 +49,19 @@ public:
 
     void beginTick()
     {
-        if (ids.size() > 40000) { ids.clear(); reg.clear(); }
+        if (ids.size() > 4096)
+        {
+            for (auto it = ids.begin(); it != ids.end();)
+            {
+                auto rit = reg.find(it->second);
+                if (rit == reg.end() || !rit->second.valid())
+                {
+                    if (rit != reg.end()) reg.erase(rit);
+                    it = ids.erase(it);
+                }
+                else ++it;
+            }
+        }
     }
 
     Id idOf(const x0::Ref& r)
@@ -169,6 +181,7 @@ public:
             auto it = reg.find(p);
             return it != reg.end() && it->second.raw && s2n_nat_inert(reinterpret_cast<uint64_t>(it->second.raw), 0, 0);
         }
+        if (s2m_pop::isVendor(p)) return false;
         x0::Ref r = ref(p);
         return r.valid() && s2n_nat_inert(r.address(), uid, 1);
     }

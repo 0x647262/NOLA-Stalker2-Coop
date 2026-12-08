@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace s2m_ixtap
@@ -8,5 +9,6 @@ namespace s2m_ixtap
     bool install(Probe p);
     void gate(Gate g);
     bool take(std::string& actor);
+    uint64_t peek(std::string& actor);
     std::string stat();
 }

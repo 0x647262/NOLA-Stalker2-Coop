@@ -2420,6 +2420,13 @@ namespace s2m_strip
             rep.puppets.assign(rm.U.begin(), rm.U.end());
             std::sort(rep.puppets.begin(), rep.puppets.end());
             rep.ntoIn = P.nto;
+            if (rm.U.empty())
+            {
+                rep.ntoOut = P.nto;
+                rep.outSize = raw.size();
+                rep.raw = raw;
+                return kOk;
+            }
             std::vector<std::string> kn = kind_names();
             std::vector<Edit> edits;
             std::vector<Pend> unknown;

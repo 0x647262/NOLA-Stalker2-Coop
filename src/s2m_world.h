@@ -147,6 +147,8 @@ std::string dump_tables(const Tables& t);
 
 using UseDeny = std::function<bool(Ref hit, const std::string& key)>;
 
+struct ListOnce;
+
 class World
 {
   public:
@@ -266,6 +268,8 @@ class World
         std::unordered_map<std::string, bool> inside;
         std::unordered_map<std::string, double> sent;
         AnomQuiet quiet;
+        double diagAt = 0;
+        std::string diagCause;
     };
 
     std::string key_of(const Vec3& q) const;
@@ -276,9 +280,9 @@ class World
     bool door_leaf_yaw(Ref o, double& yaw);
     bool lock_on();
     std::string brk_event(Ref o);
-    void lock_receive(const std::string& k, char st, double now);
+    void lock_receive(const std::string& k, char st, double now, ListOnce* list = nullptr);
     void lock_scan(Ref o, const std::string& k, double now);
-    bool ien_break(const std::string& k, double now);
+    bool ien_break(const std::string& k, double now, ListOnce* list = nullptr);
 
     void dobj_reset();
     std::string dg_name(Ref o);
@@ -287,13 +291,13 @@ class World
     DCls dg_info(Ref o, const std::string& name);
     std::string dg_replay(Ref o, const DCls& c, std::optional<int> ph, double now);
     std::string dg_apply(Ref o, const std::string& name, const std::string& k, std::optional<int> ph, double now);
-    bool dg_find(const std::string& k, Ref& o, std::string& name);
-    bool dg_alive(const std::string& name, bool has_pos, double x, double y);
+    bool dg_find(const std::string& k, Ref& o, std::string& name, const std::vector<Ref>* cached = nullptr);
+    bool dg_alive(const std::string& name, bool has_pos, double x, double y, const std::vector<Ref>* cached = nullptr);
     void dg_report(const std::string& k, double now, const std::string& why);
     std::string dobj_hide(Ref o);
     bool dobj_hidden(Ref o);
     void dobj_receive(double now);
-    void dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const Vec3& lpos, double r2);
+    void dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const Vec3& lpos, double r2, const std::vector<Ref>* cached = nullptr);
     void dobj_scan(double now, const Vec3& lpos, double r2);
     void dobj_poll(double now, const Vec3& lpos, double r2);
 

@@ -1993,15 +1993,19 @@ namespace m01::lg
         bool held = false;
         bool logged = false;
         std::optional<double> at;
+        int last_q = -1;
+        std::optional<double> same_at;
     };
     inline void hold_arm(Hold& h, bool on, double now)
     {
         h.held = on;
         h.logged = false;
+        h.last_q = -1;
+        h.same_at.reset();
         if (on) h.at = now;
         else h.at.reset();
     }
-    inline std::string hold_step(Hold& h, bool on, bool stable, int q, double now, double maxs)
+    inline std::string hold_step(Hold& h, bool on, bool stable, int q, double now, double maxs, double stall = 0)
     {
         if (h.held && !on) h.held = false;
         if (!h.held || !stable) return std::string();
@@ -2015,6 +2019,25 @@ namespace m01::lg
         {
             h.held = false;
             return fmt("NOLA corpos: ainda %d nos de missao na fila nativa %.0f s depois do pawn novo (qholdmax) -> mundo solto", q, w);
+        }
+        if (stall > 0 && q <= 5)
+        {
+            if (q != h.last_q)
+            {
+                h.last_q = q;
+                h.same_at = now;
+            }
+            else if (h.same_at && now - *h.same_at >= stall)
+            {
+                double st = now - *h.same_at;
+                h.held = false;
+                return fmt("NOLA corpos: fila nativa parada em %d nos ha %.0f s (%.0f s depois do pawn novo, qholdstall) -> mundo solto", q, st, w);
+            }
+        }
+        else
+        {
+            h.last_q = q;
+            h.same_at.reset();
         }
         if (!h.logged)
         {

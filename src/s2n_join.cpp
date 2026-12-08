@@ -654,7 +654,12 @@ namespace s2n_join
         {
             if (ids[s] >= 0xfffffff0u) continue;
             std::string sid = eq_sid(ids[s]);
-            if (tok_ok(sid)) out.push_back({s, sid});
+            if (!tok_ok(sid))
+            {
+                out.clear();
+                return false;
+            }
+            out.push_back({s, sid});
         }
         return true;
     }
@@ -1011,10 +1016,15 @@ namespace s2n_join_wsp
                 return;
             }
             long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            char d[500];
-            std::snprintf(d, sizeof d, "world %zu B + own character %zu items, money %u -> %zu B raw, %zu B file, %zu names added, %s position, %s, %lld ms", out.worldRaw, out.items, out.money,
-                out.outRaw, out.file.size(), out.rep.namesAdded.size(), own ? "own" : "host", out.strip.empty() ? "not stripped" : out.strip.c_str(), ms);
-            set("done", d);
+            char d[700];
+            std::snprintf(d, sizeof d,
+                          "world %zu B + own character %zu items (host had %zu), money host %u client %u -> spliced %u, %zu B raw, %zu B file, %zu names added, remap_miss %zu untracked %zu, %s position, %s, %lld ms",
+                          out.worldRaw, out.items, out.hostItems, out.hostMoney, out.clientMoney, out.money, out.outRaw, out.file.size(), out.rep.namesAdded.size(), out.remapMiss,
+                          out.remapUntracked, own ? "own" : "host", out.strip.empty() ? "not stripped" : out.strip.c_str(), ms);
+            std::string det = d;
+            if (!out.hostInv.empty()) det += " host_inv=[" + out.hostInv + "]";
+            if (!out.clientInv.empty()) det += " client_inv=[" + out.clientInv + "]";
+            set("done", det);
         }
         catch (const std::exception& x) { set("fail", std::string("exception: ") + x.what()); }
         catch (...) { set("fail", "exception"); }

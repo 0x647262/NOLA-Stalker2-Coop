@@ -1,6 +1,7 @@
 #include "s2m_throw_logic.h"
 #include "s2m_bodies.h"
 #include "s2x.h"
+#include "nola_diag.h"
 
 #include <algorithm>
 #include <chrono>
@@ -58,6 +59,12 @@ namespace s2m_throw
             bool ready = false;
         };
 
+        struct RxCache
+        {
+            std::string raw;
+            std::vector<lg::Ent> ents;
+            int sess = -1;
+        };
         struct St
         {
             std::set<uint64_t> seen;
@@ -66,6 +73,7 @@ namespace s2m_throw
             int seq = 0;
             double scanAt = 0, hotUntil = 0;
             std::map<int, lg::RxView> rx;
+            std::map<int, RxCache> rxc;
             std::map<int, std::map<int, Ref>> actors;
             int sent = 0, spawned = 0, flown = 0, fx = 0, noMesh = 0, err = 0, scans = 0, foreign = 0;
             double scanMs = 0, scanMax = 0, logAt = 0;
@@ -297,11 +305,11 @@ namespace s2m_throw
             Call(a, L"K2_SetActorLocation").v(L"NewLocation", Vec3{x, y, z}).b(L"bSweep", false).b(L"bTeleport", true).run();
         }
 
-        void rx_view(int view, const std::string& part, double now)
+        void rx_view(int view, const std::vector<lg::Ent>& parsed, double now)
         {
             auto& V = g.rx[view];
             auto& act = g.actors[view];
-            lg::RxOut o = lg::rx_step(V, lg::parse(part), now, x0::fd("thrkeep", 6), x0::fd("threset", 3));
+            lg::RxOut o = lg::rx_step(V, parsed, now, x0::fd("thrkeep", 6), x0::fd("threset", 3));
             for (int s : o.spawn)
             {
                 const lg::Ent& e = V.cm[s].e;
@@ -339,13 +347,14 @@ namespace s2m_throw
                 for (auto& [s, a] : act) kill(a);
             g.actors.clear();
             g.rx.clear();
+            g.rxc.clear();
         }
 
         void tick_rx()
         {
             if (x0::fi("thr", 1) != 1)
             {
-                if (!g.actors.empty() || !g.rx.empty()) clear_all();
+                if (!g.actors.empty() || !g.rx.empty() || !g.rxc.empty()) clear_all();
                 return;
             }
             double now = x0::now();
@@ -356,7 +365,32 @@ namespace s2m_throw
                 std::string part;
                 bool got = host ? x0::rpart("TH", part, v) : x0::rpart("TH", part);
                 if (!got) part.clear();
-                try { rx_view(v, part, now); }
+                RxCache& C = g.rxc[v];
+                const int sess = x0::peer(v).sessions;
+                if (C.sess != sess)
+                {
+                    C.sess = sess;
+                    C.raw.clear();
+                    C.ents.clear();
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|throw|rx|" + std::to_string(v), "session", now, [&] {
+                            return "NOLA P1 throw rx: view=" + std::to_string(v) + " session=" + std::to_string(sess) + " cache cleared";
+                        });
+                }
+                if (part != C.raw)
+                {
+                    C.raw = part;
+                    C.ents = lg::parse(part);
+                    if (nola::diag::enabled())
+                        nola::diag::note("P1|throw|rx|" + std::to_string(v), "miss", now, [&] {
+                            return "NOLA P1 throw rx: view=" + std::to_string(v) + " parsed entries=" + std::to_string(C.ents.size()) + " bytes=" + std::to_string(part.size());
+                        });
+                }
+                else if (nola::diag::enabled())
+                    nola::diag::note("P1|throw|rx|" + std::to_string(v), "hit", now, [&] {
+                        return "NOLA P1 throw rx: view=" + std::to_string(v) + " cached entries=" + std::to_string(C.ents.size());
+                    });
+                try { rx_view(v, C.ents, now); }
                 catch (const std::exception& ex) { err("rx", ex.what()); }
             }
             if (now - g.logAt >= 10)

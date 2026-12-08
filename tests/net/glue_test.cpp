@@ -105,13 +105,14 @@ void after(Mod, double, std::function<void()>) {}
         return true;
     }
     int g_resets = 0;
+    int g_steam_listen = -1;
     void coop_session_reset() { ++g_resets; }
     void ui_session_begin() {}
 }
 
 namespace s2r
 {
-    void steam_session(int, const std::string&, int) {}
+    void steam_session(int, const std::string&, int, int listen) { x0::g_steam_listen = listen; }
     bool steam_host_peer(std::string&, int&) { return false; }
     int steam_stop_exit() { return 0; }
 }
@@ -235,8 +236,9 @@ int main(int argc, char** argv)
     if (!bad) rc = 1;
     stub::flags.erase("menurole");
     bool on = s2r::x0_session(1, "", 0, why) && s2r::x0_active() && s2r::x0_session_mode() == 1 && x0::g_resets == 1 && stub::role == "host";
-    std::printf("%s host session starts the relay\n", on ? "OK" : "FAIL");
-    if (!on) rc = 1;
+    bool sl = x0::g_steam_listen == std::atoi(listen.c_str());
+    std::printf("%s host session starts the relay and opens Steam on the session-role listen port\n", on && sl ? "OK" : "FAIL");
+    if (!on || !sl) rc = 1;
     bool off = s2r::x0_session(0, "", 0, why) && !s2r::x0_active() && s2r::x0_dormant() && x0::g_resets == 2;
     std::printf("%s session end: relay stopped, dormant again\n", off ? "OK" : "FAIL");
     if (!off) rc = 1;
@@ -256,6 +258,18 @@ int main(int argc, char** argv)
     bool sp = sc.role == "client" && hc.role == "host" && sc.peer_port == hc.listen && sc.listen == hc.peer_port && sc.listen != hc.listen;
     std::printf("%s scan config: a joiner targets the host listen port\n", sp ? "OK" : "FAIL");
     if (!sp) rc = 1;
+    // Unmask ec2a62b: without netlisten override, session mode (host vs client) determines the Steam listen port even when boot role differs.
+    stub::role = "client";
+    x0::g_steam_listen = -1;
+    bool hOnClientBoot = s2r::x0_session(1, "", 0, why) && x0::g_steam_listen == hc.listen;
+    s2r::x0_session(0, "", 0, why);
+    stub::role = "host";
+    x0::g_steam_listen = -1;
+    bool cOnHostBoot = s2r::x0_session(2, "127.0.0.1", hc.listen, why) && x0::g_steam_listen == sc.listen;
+    s2r::x0_session(0, "", 0, why);
+    std::printf("%s steam listen port follows session role without netlisten override (host=%d client=%d)\n",
+                hOnClientBoot && cOnHostBoot ? "OK" : "FAIL", hc.listen, sc.listen);
+    if (!hOnClientBoot || !cOnHostBoot) rc = 1;
     stub::role = "host";
     pump();
     std::printf("GLUE %s\n", rc ? "FAIL" : "OK");

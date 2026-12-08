@@ -1,0 +1,16 @@
+# backpack drop regression: inventory-only drop still produces one ground copy
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@c1 me 5000 100 0
+@c1 myinv Medkit 1
+@c1 vis 1
+run 2
+@c1 myinv Medkit 0
+@c1 worlditem m1 Medkit 5100 100 0
+run 2
+@c1 dstat

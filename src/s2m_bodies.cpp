@@ -12,6 +12,8 @@
 #include "s2x_hot.h"
 #include "s2m_damage.h"
 #include "s2m_items.h"
+#include "nola_diag.h"
+#include "nola_time.h"
 
 #include <algorithm>
 #include <atomic>
@@ -287,7 +289,7 @@ namespace
         bool uroBool = true;
         uint8_t uroVis = 1;
         std::optional<double> yaw, lastT;
-        std::optional<double> yawF;
+        std::optional<double> yawF, yawSent;
         double yawFT = 0, hbAt = -10;
         Ref yawFor;
         std::optional<lg::PupPos> pmW;
@@ -325,6 +327,7 @@ namespace
         Ref wdFor;
         int wdTry = 0;
         double wdAt = 0, wwAt = 0;
+        double wdNext = 0, wdLogAt = 0;
         lg::WdWatch ww;
         double wsnap = 0;
         std::string wsock;
@@ -389,6 +392,8 @@ namespace
     struct Gate
     {
         std::optional<std::string> key;
+        Ref lastPw;
+        std::string lastKey;
         std::optional<double> since;
         std::optional<std::pair<double, double>> lp;
         bool open = false;
@@ -472,6 +477,8 @@ namespace
         int kzN = 0;
         int pid = -1;
         bool gone = false;
+        double pupLogAt = -100;
+        std::string pupLogCause;
     };
     struct St
     {
@@ -588,9 +595,7 @@ namespace
 
     bool body_ok(const Body& B)
     {
-        if (!valid(B.pawn)) return false;
-        if (!B.path) return true;
-        return sfull(B.pawn) == *B.path;
+        return valid(B.pawn);
     }
     bool body_held(const Body& B)
     {
@@ -691,6 +696,8 @@ namespace
         return valid(ai) ? ai : Ref{};
     }
 
+    bool body_remove(Body& B, const char* what);
+
     void drop_body(Body& B)
     {
         B.pawn.reset();
@@ -716,6 +723,21 @@ namespace
         B.retryAt = 0;
         B.adoptOnly = false;
         B.findAt = 0;
+        B.uid.reset();
+        B.hidden = false;
+        B.abpFor.reset();
+        B.naFor.reset();
+        B.uroFor.reset();
+        B.pm = Pm{};
+        B.wdFor.reset();
+        B.wd = false;
+        B.lnFor.reset();
+        B.vzMesh.reset();
+        B.vzOn = false;
+        B.vzCur = 0;
+        B.yawF.reset();
+        B.yawSent.reset();
+        B.yawFor.reset();
     }
 
     int quests_pending()
@@ -735,8 +757,21 @@ namespace
         double now = x0::now();
         std::optional<std::string> key;
         Ref pw = local_pawn();
-        if (valid(pw)) key = lg::inum((int64_t)pw.address()) + "|" + x0::full_name(pw);
-        auto drop = [&](const std::string& why) {
+        if (valid(pw))
+        {
+            if (!pw.same(G.lastPw))
+            {
+                G.lastPw = pw;
+                G.lastKey = lg::inum((int64_t)pw.address()) + "|" + x0::full_name(pw);
+            }
+            key = G.lastKey;
+        }
+        else
+        {
+            G.lastPw.reset();
+            G.lastKey.clear();
+        }
+        auto drop = [&](const std::string& why, bool destroy = false) {
             bool had = false;
             for (Pl& p : s.pl)
             {
@@ -744,12 +779,20 @@ namespace
                 Body& T = p.tgt;
                 Far& F = p.far;
                 had = had || has(P.pawn) || has(T.pawn) || P.spawnAt || T.spawnAt || has(F.actor);
+                if (destroy)
+                {
+                    body_remove(T, "alvo");
+                    body_remove(P, "boneco");
+                    if (valid(F.actor)) destroy_actor(F.actor);
+                }
                 drop_body(P);
                 drop_body(T);
                 F.actor.reset();
+                F.main.reset();
+                F.on = false;
                 F.hidden.reset();
             }
-            LOG("NOLA corpos: " + why + " -> referencias de boneco/alvo largadas sem tocar (havia=" + tf(had) + "); corpos parados");
+            LOG("NOLA corpos: " + why + (destroy ? " -> corpos removidos e referencias largadas (havia=" : " -> referencias de boneco/alvo largadas sem tocar (havia=") + tf(had) + "); corpos parados");
         };
         if (key != G.key)
         {
@@ -771,7 +814,7 @@ namespace
                     double dx = q.x - G.lp->first, dy = q.y - G.lp->second;
                     if (dx * dx + dy * dy > tp * tp)
                     {
-                        drop(fmt("jogador local saltou %.0f m (teleporte)", std::sqrt(dx * dx + dy * dy) / 100));
+                        drop(fmt("jogador local saltou %.0f m (teleporte)", std::sqrt(dx * dx + dy * dy) / 100), true);
                         G.since = now;
                     }
                 }
@@ -781,7 +824,7 @@ namespace
         bool stable = key.has_value() && now - G.since.value_or(now) >= FL("bodywait", 5);
         if (G.hold.held)
         {
-            std::string m = lg::hold_step(G.hold, FL("qhold", 1) == 1, stable, stable ? quests_pending() : 0, now, FL("qholdmax", 300));
+            std::string m = lg::hold_step(G.hold, FL("qhold", 1) == 1, stable, stable ? quests_pending() : 0, now, FL("qholdmax", 300), FL("qholdstall", 15));
             if (!m.empty()) LOG(m);
         }
         bool open = stable && !G.hold.held;
@@ -967,7 +1010,7 @@ namespace
             }
             return;
         }
-        double md = FL("maxdist", 7000);
+        double md = FL("maxdist", 15000);
         if (!P.force && md > 0 && (r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y) > md * md) return;
         if (loot_pending()) return;
         if (FL("bodysafe", 1) == 1 && now - P.lastSpawn.value_or(-1e9) < FL("spawngap", 10)) return;
@@ -1098,12 +1141,17 @@ namespace
             P.pawn.reset();
             P.path.reset();
             P.state.reset();
+            P.pos = lg::PupPos{};
             P.hidden = false;
-            Body& T = s.tgt;
-            T.pawn.reset();
-            T.path.reset();
-            T.setup = false;
-            LOG("NOLA farbody: referencias do boneco e do alvo largadas (corpo escondido)");
+            if (!x0::is_host())
+            {
+                Body& T = s.tgt;
+                T.pawn.reset();
+                T.path.reset();
+                T.setup = false;
+            }
+            LOG(x0::is_host() ? "NOLA farbody: referencia do boneco largada (alvo mantido ativo)"
+                              : "NOLA farbody: referencias do boneco e do alvo largadas (corpo escondido)");
         }
         if (!g.hasFarLook)
         {
@@ -2523,7 +2571,7 @@ namespace
         std::string how = "ja invalido", name = "?";
         bool ok = true;
         double now = x0::now();
-        if (valid(P.pawn))
+        if (valid(P.pawn) && (!P.path || sfull(P.pawn) == *P.path))
         {
             name = x0::obj_name(P.pawn);
             hide_actor(P.pawn, true);
@@ -2677,16 +2725,23 @@ namespace
     void tick_frame()
     {
         bool snap = FL("pwsnap", 0) == 2;
+        bool own = owns_avatar();
         double now = x0::now();
         int nv = multi() ? x0::kMaxClients : 1;
+        if (nola::diag::enabled())
+            nola::diag::note("P1|bodies|avatar", own ? "on" : "off", now, [&] {
+                return std::string("NOLA P1 bodies avatar mode=") + (own ? "on" : "off") + " views=" + std::to_string(nv) + " snap=" + std::to_string(snap ? 1 : 0);
+            });
+        if (!own) return;
         for (int v = 0; v < nv; ++v)
         {
             CvScope cv(v);
-            if (V().gone || !owns_avatar()) continue;
+            if (V().gone) continue;
             Body& P = V().pup;
+            if (!snap && !(P.rlCan && P.wsHand && now < P.wrlUntil + FL("pwrlcant", 0.3))) continue;
             if (!body_ok(P)) continue;
             if (snap) pw_snap(P);
-            else if (P.rlCan && P.wsHand && now < P.wrlUntil + FL("pwrlcant", 0.3)) rl_set(P, false);
+            else rl_set(P, false);
         }
     }
 
@@ -2954,7 +3009,7 @@ namespace
         knife_place(P);
         if (FL("pwsnap", 0) == 1) pw_snap(P);
         std::string x1;
-        x0::rpart("@W", x1);
+        x0::rpart("@W", x1, g_cv);
         size_t h = x1.find('#');
         if (h != std::string::npos) x1 = x1.substr(0, h);
         if (x1.compare(0, 3, "W2~") == 0)
@@ -3122,16 +3177,30 @@ namespace
             P.wdFor = P.pawn;
             P.wd = P.wdOut = P.wdGod = false;
             P.wdTry = 0;
+            P.wdNext = P.wdLogAt = 0;
         }
         if (!valid(P.pawn)) return;
         bool want = down && FL("downanim", 1) == 1;
         if (want && !P.wd)
         {
-            P.wd = true;
-            P.wdOut = false;
+            if (now < P.wdNext) return;
             int ty = (int)FL("downanimtype", 2);
             bool god = pup_god(P, true);
             bool ok = Call(P.pawn, L"FallWounded").i(L"NewWoundedType", ty).run();
+            if (!ok)
+            {
+                if (god) pup_god(P, false);
+                P.wdNext = now + 0.5;
+                if (now >= P.wdLogAt)
+                {
+                    P.wdLogAt = now + 2.0;
+                    LOG(fmt("NOLA puppet: FallWounded(%d) falhou; nova tentativa estado=%d hp=%.0f uid=%s", ty, wd_state(P.pawn), pup_hp(P.pawn), ostr(P.uid).c_str()));
+                }
+                return;
+            }
+            P.wdNext = 0;
+            P.wd = true;
+            P.wdOut = false;
             if (P.pm.clip) pm_clip_stop(P.pm, pm_ai(P));
             LOG(fmt("NOLA puppet: outro jogador caido -> FallWounded(%d) ok=%s estado=%d hp=%.0f imortal=%s uid=%s", ty, tf(ok), wd_state(P.pawn), pup_hp(P.pawn), tf(god), ostr(P.uid).c_str()));
             lg::wd_arm(P.ww, now);
@@ -3154,6 +3223,7 @@ namespace
             P.wdOut = true;
             P.wdTry = 0;
             P.wdAt = 0;
+            P.wdNext = P.wdLogAt = 0;
             double mh = 0;
             bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
             bool god = P.wdGod ? pup_god(P, false) : true;
@@ -3307,11 +3377,26 @@ namespace
         if (!(hr && hl)) return;
         double now = x0::now();
         Far& F = s.far;
+        auto pup_diag = [&](const char* cause) {
+            if (!nola::diag::enabled()) return;
+            if (now - s.pupLogAt < 1.0 && cause == s.pupLogCause) return;
+            s.pupLogAt = now;
+            s.pupLogCause = cause;
+            auto locs = [&](const Ref& a) -> std::string {
+                Vec3 q;
+                return a && loc(a, q) ? fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z) : std::string("nil");
+            };
+            nola::diag::note("PUP|pos|" + std::to_string(g_cv), cause, now, [&] {
+                return "NOLA pup view=" + std::to_string(g_cv) + " role=" + (x0::is_host() ? "host" : "client") + " cause=" + cause +
+                       " remote=" + fmt("%.0f,%.0f,%.0f", r.x, r.y, r.z) + " age=" + fmt("%.2f", now - r.recv) + " pup=" + locs(P.pawn) + " tgt=" + locs(s.tgt.pawn) +
+                       " far=" + locs(s.far.actor) + " far_on=" + (F.on ? "1" : "0") + " src=snap" + nola::time::st(x0::wall_ms());
+            });
+        };
         if (FL("farbody", 0) == 1)
         {
             double d2 = (r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y);
             if (FL("kzsafe", 0) == 1) d2 += (r.z - lp.z) * (r.z - lp.z);
-            double pf = FL("pupfar", 6000);
+            double pf = FL("pupfar", 15000);
             if (!F.on && d2 > pf * pf)
             {
                 F.on = true;
@@ -3326,7 +3411,7 @@ namespace
             }
         }
         else if (F.on) { F.on = false; far_hide(F); }
-        if (F.on) { far_tick(F, r, lp, now); return; }
+        if (F.on) { pup_diag("far"); far_tick(F, r, lp, now); return; }
         bool meshOk = true;
         if (FL("bodysafe", 1) == 1 && has(P.pawn) && (FL("kzsafe", 0) != 1 || valid(P.pawn)))
         {
@@ -3335,23 +3420,17 @@ namespace
         }
         if (!meshOk)
         {
-            LOG("NOLA puppet: malha nula ou chamada nullptr (corpo guardado pelo jogo?); referencia largada, sera recriado");
-            if (P.path) P.bad.insert(*P.path);
-            P.pawn.reset();
-            P.path.reset();
+            LOG("NOLA puppet: malha nula ou chamada nullptr (corpo guardado pelo jogo?); corpo largado, sera recriado");
+            pup_recycle("malha nula");
             P.broken = false;
-            P.state.reset();
-            P.retryAt = now + 2;
             body_lost();
         }
         if (!body_ok(P))
         {
             if (has(P.pawn))
             {
-                LOG("NOLA puppet: pawn invalido; sera recriado");
-                P.pawn.reset();
-                P.path.reset();
-                P.retryAt = now + 2;
+                LOG("NOLA puppet: pawn invalido; corpo largado, sera recriado");
+                pup_recycle("pawn invalido");
                 body_lost();
             }
             if (FL("avatar", 1) == 1 && now - r.recv < 5) pup_spawn(P, r, lp, now, "Nola_RemotePlayer", 90000, 1e9, "puppet");
@@ -3373,6 +3452,7 @@ namespace
             const char* why = FL("downanim", 1) != 1 ? "downanim desligado" : (life && *life == "d") ? "morte" : age > 5 ? "sem dados do outro jogador" : remote_cine() ? "cinematica" : FL("avatar", 1) != 1 ? "avatar desligado" : "revivido";
             pup_down(P, dn && !away, why, now);
         }
+        pup_diag(away ? ((life && *life == "d") ? "dead" : (remote_cine() ? "cine" : "away")) : "boneco");
         if (away) return;
         ab_tick(P);
         auto v = lg::r_vel(C, s.rvel, r, now);
@@ -3548,7 +3628,7 @@ namespace
         if (hr && FL("kzsafe", 0) == 1 && !remote_in(r, "alvo")) { tg_park("kz"); return; }
         if (!(hr && hl)) return;
         double now = x0::now();
-        if (s.far.on) { tg_park("longe"); return; }
+        if (s.far.on && !x0::is_host()) { tg_park("longe"); return; }
         tg_back();
         if (!body_ok(T))
         {
@@ -3562,7 +3642,8 @@ namespace
                 T.retryAt = now + 2;
                 body_lost();
             }
-            if (P.spawnAt || !body_ok(P)) return;
+            if (P.spawnAt || (!body_ok(P) && !(s.far.on && x0::is_host()))) return;
+            T.force = s.far.on && x0::is_host();
             if (FL("avatar", 1) == 1 && now - r.recv < 5) pup_spawn(T, r, lp, now, "Nola_RemoteTarget", 4000, 6000, "target");
             return;
         }
@@ -3592,7 +3673,7 @@ namespace
         tgt_still(T);
         tgt_walk(T);
         tgt_cmc(T);
-        lg::PupPos pos = P.pos;
+        lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;
         if (!pos.has) { pos.x = r.x; pos.y = r.y; pos.z = r.z; }
         if (!set_loc(T.pawn, Vec3{pos.x, pos.y, pos.z})) return;
         float hpf = 0;
@@ -3845,10 +3926,11 @@ namespace
         St& s = S();
         Ns& N = ns_st();
         double now = x0::now();
+        double yf = FL("avyawf", 20);
         for (int v = 0; v < x0::kMaxClients; ++v)
         {
             Body& P = s.pl[v].pup;
-            if (!valid(P.pawn) || P.hidden || now - P.hbAt > 0.25) { P.yawF.reset(); continue; }
+            if (!valid(P.pawn) || P.hidden || now - P.hbAt > 0.25) { P.yawF.reset(); P.yawSent.reset(); continue; }
             CvScope cv(v);
             auto it = N.k.find(pup_key(v));
             if (it != N.k.end())
@@ -3858,16 +3940,20 @@ namespace
             }
             if (yaw_frame(P, now) && P.yaw && !P.nsYaw)
             {
-                if (!P.yawFor.same(P.pawn) || !P.yawF) { P.yawFor = P.pawn; P.yawF = *P.yaw; }
+                if (!P.yawFor.same(P.pawn) || !P.yawF) { P.yawFor = P.pawn; P.yawF = *P.yaw; P.yawSent.reset(); }
                 else
                 {
                     double dt = std::min(std::max(now - P.yawFT, 0.001), 0.1);
-                    P.yawF = *P.yawF + lg::ang_diff(*P.yaw, *P.yawF) * (1 - std::exp(-dt * FL("avyawf", 20)));
+                    P.yawF = *P.yawF + lg::ang_diff(*P.yaw, *P.yawF) * (1 - std::exp(-dt * yf));
                 }
                 P.yawFT = now;
-                set_yaw(P.pawn, *P.yawF);
+                if (!P.yawSent || std::fabs(lg::ang_diff(*P.yawF, *P.yawSent)) >= 0.05)
+                {
+                    set_yaw(P.pawn, *P.yawF);
+                    P.yawSent = *P.yawF;
+                }
             }
-            else P.yawF.reset();
+            else { P.yawF.reset(); P.yawSent.reset(); }
         }
     }
 
@@ -3903,7 +3989,9 @@ namespace
         Pl& p = V();
         const x0::Snap& sn = x0::remote(g_cv);
         const x0::Peer& pe = x0::peer(g_cv);
-        const char* why = lg::view_why(multi(), g_cv, x0::views(), sn.ok, pe.left, pe.bye);
+        const char* why = multi()
+            ? lg::view_why(multi(), g_cv, x0::views(), sn.ok, pe.left, pe.bye)
+            : ((!sn.ok || pe.left) ? (pe.bye ? "fechou o jogo" : "saiu") : nullptr);
         if (!why)
         {
             if (p.gone)
@@ -3925,7 +4013,7 @@ namespace
         {
             CvScope cv(v);
             Pl& p = V();
-            if ((v > 0 || multi()) && view_check()) continue;
+            if (view_check()) continue;
             if (owns_avatar() && FL("coretarget", 0) == 1 && gateOk) tgt_tick();
             if (owns_avatar())
             {

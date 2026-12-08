@@ -1,0 +1,23 @@
+CMD role host
+CMD pawn 1
+CMD t 5
+CMD pos 0 0 0
+CMD part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+CMD trigcode -3 -4 1
+CMD run 4
+LOG NOLA qev: tabela carregada (1612 nos de evento)
+LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=1 -> gatilho 35EA13774575CF2337E7258DEDB14432: o jogador do host entra pelo TriggerManager (sem teleporte, volta ao lugar real) r=-3 fake
+LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=1: trigger r=-3 can be retried, queued (view 0, 1 of 3 in 1.0 s)
+OUT 
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: retry of origem c ANCQ01_OnTriggerEnterEvent_Roof seq=1: r=-4, try 3 of 3 in 1.0 s
+OUT 
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: retry of origem c ANCQ01_OnTriggerEnterEvent_Roof seq=1: trigger enter ok (r=1)
+OUT 
+OUT 
+CMD part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+CMD run 1
+OUT 

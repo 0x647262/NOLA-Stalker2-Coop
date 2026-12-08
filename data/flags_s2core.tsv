@@ -149,7 +149,7 @@ sffswallow	i	1
 sdeathneutral	i	1
 sdownanim	i	1
 sdownanimtype	i	2
-sdownsecs	i	30
+sdownsecs	i	300
 semgrace	i	10
 semparkpup	i	0
 semprotect	i	120
@@ -351,7 +351,7 @@ spupanimbp	i	0
 spupanimfix	i	0
 spupback	i	60
 spupcmoff	i	0
-spupfar	i	6000
+spupfar	i	15000
 spupfeet	i	0
 spupfix	i	0
 spupfixcm	i	150
@@ -543,7 +543,7 @@ svendmir	i	0
 svendone	i	1
 svendr	i	4000
 svendtr	i	1500
-svendtrade	i	0
+svendtrade	i	1
 swsaim	i	1
 swsfx	i	1
 swshot	i	1

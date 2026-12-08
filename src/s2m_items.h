@@ -50,6 +50,7 @@ namespace s2m_items
         virtual std::string lookPut(const std::string& text) = 0;
         virtual bool lookGet(const std::string& hash, std::string& text) = 0;
         virtual std::optional<double> gameSecs() = 0;
+        virtual uint64_t localEpoch() { return 0; }
         virtual double wallSecs() = 0;
         virtual int random(int lo, int hi) = 0;
         virtual std::optional<double> keyLatch() = 0;
@@ -90,6 +91,7 @@ namespace s2m_items
         virtual bool natSpawnI(const s2x_is::IState& st, double x, double y, double z) = 0;
         virtual bool invReadable(Obj o) = 0;
         virtual bool count(Obj pawn, const std::string& sid, long long& out) = 0;
+        virtual bool worn(Obj, std::string& out) { out.clear(); return false; }
         virtual std::optional<long long> guid(Obj pawn) = 0;
         virtual bool money(Obj pawn, long long& out) = 0;
         virtual bool guidHex(Obj o, std::string& out) = 0;
@@ -167,6 +169,7 @@ namespace s2m_items
     std::string outK();
     std::string outLoot();
     std::string outGround();
+    std::string outGroundT();
     std::string outU();
     std::string outStash();
     std::string outArt();
@@ -186,7 +189,9 @@ namespace s2m_items
     bool isQuestItem(const std::string& sid);
     bool qshareOn();
     Counts invSnap(Obj pawn, long long* money = nullptr);
+    bool natPawnCounts(Counts& out);
     bool itemRemove(const std::string& kind, const std::string& a, const std::string& b, const std::string& c);
+    std::string refreshUI();
     bool itemSend(const std::string& kind, const std::string& a, const std::string& b, const std::string& c);
     std::optional<std::string> contSidId(const std::string& id);
     std::optional<std::string> contSidPos(double x, double y, double z);

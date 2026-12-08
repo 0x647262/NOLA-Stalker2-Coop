@@ -197,6 +197,7 @@ namespace
     auto slot_of(uint32_t uid) -> uint8_t*
     {
         auto* chunk = reinterpret_cast<uint8_t*>(N.storage());
+        if (!chunk) return nullptr;
         uint32_t i = uid & 0x7ffffff;
         while (i >= 0x400) { chunk = *reinterpret_cast<uint8_t**>(chunk); if (!chunk) return nullptr; i -= 0x400; }
         return chunk + (size_t)i * 0x700;
@@ -422,7 +423,7 @@ int s2n_moveto_native(uint32_t uid, double x, double y, double z, int gait, floa
     Order o{};
     o.uid = uid; o.x = x; o.y = y; o.z = z; o.gait = static_cast<uint8_t>(gait); o.succ = succ;
     o.prio = static_cast<uint8_t>(prio); o.flags = static_cast<uint8_t>(flags & 31); o.wstate = static_cast<uint8_t>(wstate);
-    if (!uid || o.gait < 1 || o.gait > 5 || o.prio > 26 || o.wstate > 2) return 5;
+    if (!uid || uid >= 0xfffffff0u || o.gait < 1 || o.gait > 5 || o.prio > 26 || o.wstate > 2) return 5;
     if (!resolve()) return 1;
     double* vec = static_cast<double*>((*RC::Unreal::GMalloc)->Malloc(3 * sizeof(double), 16));
     if (!vec) return 4;
@@ -437,7 +438,7 @@ int s2n_moveto_native_rot(uint32_t uid, double x, double y, double z, int gait, 
     o.uid = uid; o.x = x; o.y = y; o.z = z; o.gait = static_cast<uint8_t>(gait); o.succ = succ;
     o.prio = static_cast<uint8_t>(prio); o.flags = static_cast<uint8_t>(flags & 31); o.wstate = static_cast<uint8_t>(wstate);
     o.hasRot = true; o.yaw = yaw;
-    if (!uid || o.gait < 1 || o.gait > 5 || o.prio > 26 || o.wstate > 2) return 5;
+    if (!uid || uid >= 0xfffffff0u || o.gait < 1 || o.gait > 5 || o.prio > 26 || o.wstate > 2) return 5;
     if (!resolve()) return 1;
     double* vec = static_cast<double*>((*RC::Unreal::GMalloc)->Malloc(3 * sizeof(double), 16));
     if (!vec) return 4;

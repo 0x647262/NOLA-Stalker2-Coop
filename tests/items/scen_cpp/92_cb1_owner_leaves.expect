@@ -27,17 +27,25 @@ c3 STUB no prompt on BP_Box_C_1: cannot open
 MARK t=others-blocked
 LEAVE c1
 h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 1 (0.7 s)
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 3 (primeiro a pedir)
+h STUB inter BP_Box_C_1 1
+h LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
+c2 STUB inter BP_Box_C_1 1
+c2 LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
 c3 STUB inter BP_Box_C_1 1
 c3 LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
 MARK t=c1-left
-h MCOUT #KH:3:BP_Box_C@520,30,1|||
+h MCOUT |||
 c3 STUB window open BP_Box_C_1
 c3 LOG NOLA LOCK_REQ BP_Box_C@520,30,1
 c3 LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
 c3 LOG NOLA itake: 0 recipientes em s2u_cont.tsv
 c3 LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
 c3 LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
+h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 3 (primeiro a pedir)
+h STUB inter BP_Box_C_1 0
+h LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 3: BP_Box_C_1 interaction off here (1 components)
+c2 STUB inter BP_Box_C_1 0
+c2 LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 3: BP_Box_C_1 interaction off here (1 components)
 c3 LOG NOLA lscont: recipiente 60E63E8B813B51B0: vazio na leitura: sem lista
 MARK t=c3-open
 h MCOUT #KH:3:BP_Box_C@520,30,1|||

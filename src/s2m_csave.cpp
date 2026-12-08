@@ -75,6 +75,7 @@ namespace
         csx::Block lastBlock = csx::Block::ok;
         csx::Store lastWant = csx::Store::normal;
         int switches = 0, fails = 0;
+        bool loggedIn = false;
         std::string lastNote;
         bool exiting = false;
         double exitAt = 0;
@@ -213,6 +214,8 @@ namespace
         const std::wstring& cur = name_of(s.active);
         p.paths_match = fstr_read(cm + kCmPath, a) && fstr_read(slm + kSlmPath, b) && a == cur && b == cur;
         rd_seh(reinterpret_cast<void*>(cm + kCmCount), &p.campaigns, 4);
+        if (p.campaigns > 0 || s.switches > 0) s.loggedIn = true;
+        p.logged_in = s.loggedIn;
         rd_seh(reinterpret_cast<void*>(cm + kCmWriting), &p.writing, 1);
         rd_seh(reinterpret_cast<void*>(cm + kCmWriteAgain), &p.write_again, 1);
         p.pawn = !s.exiting && x0::first_of(L"BP_Stalker2Character_C").valid();

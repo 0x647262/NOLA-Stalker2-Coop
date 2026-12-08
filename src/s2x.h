@@ -106,6 +106,7 @@ namespace x0
 
     std::vector<Ref> all_of(const wchar_t* cls, double ttl_s = -1);
     Ref first_of(const wchar_t* cls);
+    uint64_t local_world_epoch();
     Ref find_path(const wchar_t* path);
     std::string class_name(const Ref& r);
     std::string full_name(const Ref& r);
@@ -179,7 +180,6 @@ namespace x0
     {
         bool ok = false;
         int v = -1;
-        std::string text;
         std::string head;
         std::string sid, x1raw, shots, need, avmesh, avparts;
         std::string x1;
@@ -244,6 +244,7 @@ namespace x0
     const std::string& my_nonce();
     bool in_world(double x, double y, double z);
     bool bridge_on();
+    int x1_budget();
 
     using Producer = std::function<std::string()>;
     bool own_tag(Mod m, std::string_view tag, Producer p);
@@ -294,6 +295,7 @@ namespace x0
     bool write_bin(const std::wstring& path, std::string_view bytes, bool atomic = true);
     bool file_exists(const std::wstring& path);
     bool remove_file(const std::wstring& path);
+    int last_io_error(); // thread-local Win32 error from the last read/write helper
     std::vector<std::string> split(std::string_view s, char sep, bool keep_empty = true);
     struct TsvRow
     {

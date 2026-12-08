@@ -148,6 +148,7 @@ namespace s2m_save
         virtual bool wpFreeze(int, int, std::string&, std::string& err) { err = "unsupported"; return false; }
         virtual bool wpTake(const std::string&, int&, int&, std::string&, long long&, std::string& err) { err = "unsupported"; return false; }
         virtual bool wpLast(std::string&, std::string&, int&, int&) { return false; }
+        virtual bool lsholdBusy() { return false; }
         virtual bool wspStart(const std::string&, const std::string&, const std::string&, bool, bool, std::string& err) { err = "unsupported"; return false; }
         virtual std::string wspPoll(std::string& detail) { detail.clear(); return "none"; }
 

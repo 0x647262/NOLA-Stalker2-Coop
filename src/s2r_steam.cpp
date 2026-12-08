@@ -388,6 +388,7 @@ namespace s2r::steam
         std::atomic<bool> alive{false};
         std::atomic<bool> looping{false};
         std::atomic<bool> stop_req{false};
+        std::atomic<bool> detached{false};
         HANDLE wake = nullptr;
         SOCKET s = INVALID_SOCKET;
         int port = 0;
@@ -541,7 +542,7 @@ namespace s2r::steam
                 for (auto& c : cmds)
                 {
                     if (c.c == c_invite) do_invite();
-                    else if (c.c == c_join) do_join(c.v, 0, "command");
+                    else if (c.c == c_join) { cancel_find(); do_join(c.v, 0, "command"); }
                     else if (c.c == c_leave) do_leave("left by command");
                     else if (c.c == c_host_open) do_host_open(c.h);
                     else if (c.c == c_host_close) do_host_close("closed by the game");
@@ -724,8 +725,22 @@ namespace s2r::steam
             say(fmt("invite dialog opened for lobby %llu", (unsigned long long)lb));
         }
 
+        void cancel_find()
+        {
+            if (listing)
+            {
+                api.UnregisterCallResult(&cbs->listed, list_h);
+                listing = false;
+                list_h = 0;
+            }
+            cands.clear();
+            cand_i = 0;
+            find_mode = false;
+        }
+
         void do_host_open(const HostOpts& o)
         {
+            cancel_find();
             if (lobby_id.load() && !want_host) do_leave("hosting instead");
             if (joining)
             {
@@ -745,7 +760,7 @@ namespace s2r::steam
                 do_host_limit(hopt.members, hopt.multi);
                 return;
             }
-            if (had) do_host_close("lobby type changed", true);
+            if (had || creating) do_host_close("lobby type changed", true);
             retry_at = 0;
             next_poll = 0;
             st.store(State::creating);
@@ -873,6 +888,7 @@ namespace s2r::steam
 
         void do_leave(const char* why)
         {
+            cancel_find();
             if (joining)
             {
                 api.UnregisterCallResult(&cbs->enter, join_h);
@@ -952,11 +968,10 @@ namespace s2r::steam
 
         void on_listed(void* d, bool io, uint64_t h)
         {
-            if (h != list_h) return;
+            if (!listing || h != list_h) return;
             listing = false;
             uint32_t n = 0;
-            std::memcpy(&n, d, 4);
-            if (io) n = 0;
+            if (!io && d) std::memcpy(&n, d, 4);
             uint64_t me = self_id.load();
             for (uint32_t i = 0; i < n && i < 200; ++i)
             {
@@ -1011,9 +1026,7 @@ namespace s2r::steam
             uint64_t lb = 0, from = 0;
             std::memcpy(&lb, d, 8);
             std::memcpy(&from, static_cast<uint8_t*>(d) + 8, 8);
-            cands.clear();
-            cand_i = 0;
-            find_mode = false;
+            cancel_find();
             do_join(lb, from, "Steam invite or Join Game");
         }
 
@@ -1029,12 +1042,15 @@ namespace s2r::steam
 
         void on_created(void* d, bool io, uint64_t h)
         {
-            if (h != create_h) return;
+            if (!creating || h != create_h) return;
             creating = false;
             int32_t res = 0;
             uint64_t lb = 0;
-            std::memcpy(&res, d, 4);
-            std::memcpy(&lb, static_cast<uint8_t*>(d) + 8, 8);
+            if (!io && d)
+            {
+                std::memcpy(&res, d, 4);
+                std::memcpy(&lb, static_cast<uint8_t*>(d) + 8, 8);
+            }
             if (io || res != RESULT_OK || !lb)
             {
                 retry_at = now_s() + cfg.retry_s;
@@ -1071,12 +1087,15 @@ namespace s2r::steam
 
         void on_enter(void* d, bool io, uint64_t h)
         {
-            if (h != join_h) return;
+            if (!joining || h != join_h) return;
             joining = false;
             uint64_t lb = 0;
             uint32_t resp = 0;
-            std::memcpy(&lb, d, 8);
-            std::memcpy(&resp, static_cast<uint8_t*>(d) + 16, 4);
+            if (!io && d)
+            {
+                std::memcpy(&lb, d, 8);
+                std::memcpy(&resp, static_cast<uint8_t*>(d) + 16, 4);
+            }
             if (io || resp != ENTER_SUCCESS || !lb)
             {
                 int code = io ? ENTER_ERROR : (int)resp;
@@ -1159,6 +1178,7 @@ namespace s2r::steam
 
         void try_hook()
         {
+            if (!slot || stop_req.load()) return;
             if (!api.mod)
             {
                 HMODULE m = GetModuleHandleW(L"steam_api64.dll");
@@ -1455,6 +1475,11 @@ namespace s2r::steam
             pub_ports();
             if (tmr) CloseHandle(tmr);
             if (ev != WSA_INVALID_EVENT) WSACloseEvent(ev);
+            if (detached.load() && s != INVALID_SOCKET)
+            {
+                closesocket(s);
+                s = INVALID_SOCKET;
+            }
         }
     };
 
@@ -1483,6 +1508,7 @@ namespace s2r::steam
         I.on_fail = std::move(on_fail);
         I.on_ev = std::move(on_event);
         I.stop_req = false;
+        I.detached = false;
         I.ready = false;
         I.unhook_req = false;
         I.unhook_done = false;
@@ -1601,6 +1627,7 @@ namespace s2r::steam
             if (!bounded || WaitForSingleObject(I.th.native_handle(), (DWORD)(I.cfg.join_ms > 0 ? I.cfg.join_ms : 0)) == WAIT_OBJECT_0) I.th.join();
             else
             {
+                I.detached = true;
                 I.th.detach();
                 joined = false;
                 I.say(fmt("the link thread did not stop within %d ms: left running", I.cfg.join_ms));
@@ -1629,13 +1656,16 @@ namespace s2r::steam
                 I.cbs.release();
                 I.say("the game did not pump Steam callbacks while stopping: callback objects kept registered and inert");
             }
-            I.hooked = false;
+            if (joined) I.hooked = false;
         }
-        I.slot = nullptr;
-        if (I.s != INVALID_SOCKET)
+        if (joined)
         {
-            closesocket(I.s);
-            I.s = INVALID_SOCKET;
+            I.slot = nullptr;
+            if (I.s != INVALID_SOCKET)
+            {
+                closesocket(I.s);
+                I.s = INVALID_SOCKET;
+            }
         }
         if (I.alive.exchange(false)) I.say("stopped");
         I.st = State::off;

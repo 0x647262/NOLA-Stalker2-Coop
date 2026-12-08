@@ -24,7 +24,7 @@ sleashm	i	350
 slook	i	1
 slookdiag	i	0
 sluacmd	i	0
-smaxdist	i	7000
+smaxdist	i	15000
 snodamage	i	0
 snpcdmg	i	0
 snpcdmgtype	i	6

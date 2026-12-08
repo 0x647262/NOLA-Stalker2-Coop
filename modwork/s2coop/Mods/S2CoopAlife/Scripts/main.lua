@@ -696,6 +696,8 @@ local function scanLook(o, mc, asset, sid)
 end
 local npcDmgDone = 0
 local shotSeq, shotStr, shotUntil, shotTestDone, shotSeen = 0, "", 0, 0, {}
+local shotBleedLegacy = false
+local shotHitfxLogged = false
 local shotDet = {hooks = false, n = {}, last = nil, polls = 0}
 local function shotDetectInit()
     if shotDet.hooks then return end
@@ -732,48 +734,48 @@ local shotQ = {}  -- {str=, t=}
 -- v26: dano real por arma. Chave = mesh da arma na mao; valores do jogo (CharacterWeaponSettingsPrototypes.cfg.bin, entradas *_Player, lidas com D:\modding\cfgparse.py):
 -- {BaseDamage, ArmorPiercing, EffectiveFireDistanceMax (cm), DistanceDropOffLength (cm), MinBulletDistanceDamageModifier}. So a Viper (SK_vip) foi medida no jogo.
 local WEAPONS = {
-    SK_pm = {30.0, 1.0, 1000.0, 1200.0, 0.25}, -- GunPM_HG_Player
-    SK_udp = {25.0, 1.0, 1100.0, 1500.0, 0.3}, -- GunUDP_HG_Player
-    SK_apb = {20.0, 3.0, 1500.0, 1400.0, 0.35}, -- GunAPB_HG_Player
-    SK_m1000 = {9.5, 2.0, 1000.0, 1000.0, 0.34}, -- GunM10_HG_Player
-    SK_rhino00000 = {100.0, 3.0, 3000.0, 1800.0, 0.3}, -- GunRhino_HG_Player
-    SK_kora = {51.0, 2.0, 1000.0, 1500.0, 0.2}, -- GunKora_HG_Player
-    SK_vip = {19.0, 1.0, 2000.0, 800.0, 0.45}, -- GunViper_PP_Player
-    SK_aku = {19.0, 1.0, 2000.0, 1500.0, 0.5}, -- GunAKU_PP_Player
-    SK_bucket0 = {23.0, 2.0, 2000.0, 1300.0, 0.35}, -- GunBucket_PP_Player
-    SK_integ = {13.0, 2.8, 2500.0, 1100.0, 0.57}, -- GunIntegral_PP_Player
-    SK_zubr0 = {20.0, 2.7, 2500.0, 1000.0, 0.48}, -- GunZubr_PP_Player
-    SK_Fora230 = {20.0, 2.0, 1800.0, 1600.0, 0.41}, -- GunFora230_PP_Player
-    SK_AK74 = {23.0, 1.0, 3000.0, 1500.0, 0.65}, -- GunAK74_ST_Player
-    SK_m160 = {16.0, 1.0, 3000.0, 3000.0, 0.75}, -- GunM16_ST_Player
-    SK_gp37 = {16.0, 2.0, 3500.0, 3500.0, 0.75}, -- GunG37_ST_Player
-    SK_fora0 = {17.0, 2.0, 3000.0, 1500.0, 0.65}, -- GunFora_ST_Player
-    SK_grim0 = {25.0, 2.7, 2500.0, 2000.0, 0.6}, -- GunGrim_ST_Player
-    SK_gvi = {35.0, 2.0, 2200.0, 3500.0, 0.9}, -- GunGvintar_ST_Player
-    SK_kharod000 = {18.0, 3.0, 3500.0, 2500.0, 0.85}, -- GunKharod_ST_Player
-    SK_lav = {20.0, 2.8, 2200.0, 3500.0, 0.9}, -- GunLavina_ST_Player
-    SK_dnipro = {23.0, 3.0, 3000.0, 1500.0, 0.75}, -- GunDnipro_ST_Player
-    Sk_arev = {16.0, 2.6, 3000.0, 3000.0, 0.7}, -- GunArev_ST_Player
-    SK_pkp00000 = {25.0, 3.0, 3000.0, 5000.0, 0.6}, -- GunPKP_MG_Player
-    SK_obrez = {150.0, 1.0, 1000.0, 880.0, 0.1}, -- GunObrez_SG_Player
-    SK_Toz34 = {150.0, 1.0, 2100.0, 1500.0, 0.1}, -- GunTOZ_SG_Player
-    SK_m86000 = {160.0, 2.0, 1500.0, 1200.0, 0.1}, -- GunM860_SG_Player
-    SK_spsa00 = {140.0, 2.4, 1500.0, 950.0, 0.1}, -- GunSPSA_SG_Player
-    SK_d1200 = {140.0, 3.0, 1500.0, 950.0, 0.1}, -- GunD12_SG_Player
-    SK_ram2 = {150.0, 3.0, 2000.0, 1500.0, 0.1}, -- GunRam2_SG_Player
-    SK_Skp = {75.0, 2.5, 2500.0, 3000.0, 0.4}, -- GunSKP_DMR_Player
-    SK_Gp3a = {40.0, 3.0, 3000.0, 3000.0, 0.5}, -- GunGP3A_DMR_Player
-    SK_mar = {55.0, 2.0, 4000.0, 3000.0, 0.5}, -- GunMark_SP_Player
-    SK_svm = {70.0, 2.0, 4000.0, 2500.0, 0.5}, -- GunSVDM_SP_Player
-    SK_m701 = {160.0, 3.0, 5000.0, 2500.0, 0.55}, -- GunM701_SP_Player
-    SK_svu = {80.0, 3.0, 4500.0, 2500.0, 0.6}, -- GunSVU_SP_Player
-    SK_ThreeLine = {100.0, 1.0, 4000.0, 4000.0, 0.6}, -- GunThreeLine_SP_Player
-    SK_gauss = {500.0, 4.0, 10000.0, 1000.0, 1.0}, -- GunGauss_SP_Player
-    SK_rpg7 = {10.0, 1.0, 10000.0, 10000.0, 1.0}, -- GunRpg7_GL_Player
+    SK_pm = {30.0, 1.0, 1000.0, 1200.0, 0.25, 15, 0.1}, -- GunPM_HG_Player
+    SK_udp = {25.0, 1.0, 1100.0, 1500.0, 0.3, 15, 0.1}, -- GunUDP_HG_Player
+    SK_apb = {20.0, 3.0, 1500.0, 1400.0, 0.35, 15, 0.1}, -- GunAPB_HG_Player
+    SK_m1000 = {9.5, 2.0, 1000.0, 1000.0, 0.34, 15, 0.1}, -- GunM10_HG_Player
+    SK_rhino00000 = {100.0, 3.0, 3000.0, 1800.0, 0.3, 15, 0.1}, -- GunRhino_HG_Player
+    SK_kora = {51.0, 2.0, 1000.0, 1500.0, 0.2, 15, 0.1}, -- GunKora_HG_Player
+    SK_vip = {19.0, 1.0, 2000.0, 800.0, 0.45, 18, 0.1}, -- GunViper_PP_Player
+    SK_aku = {19.0, 1.0, 2000.0, 1500.0, 0.5, 15, 0.1}, -- GunAKU_PP_Player
+    SK_bucket0 = {23.0, 2.0, 2000.0, 1300.0, 0.35, 15, 0.1}, -- GunBucket_PP_Player
+    SK_integ = {13.0, 2.8, 2500.0, 1100.0, 0.57, 15, 0.1}, -- GunIntegral_PP_Player
+    SK_zubr0 = {20.0, 2.7, 2500.0, 1000.0, 0.48, 15, 0.1}, -- GunZubr_PP_Player
+    SK_Fora230 = {20.0, 2.0, 1800.0, 1600.0, 0.41, 15, 0.1}, -- GunFora230_PP_Player
+    SK_AK74 = {23.0, 1.0, 3000.0, 1500.0, 0.65, 0, 0.1}, -- GunAK74_ST_Player
+    SK_m160 = {16.0, 1.0, 3000.0, 3000.0, 0.75, 15, 0.1}, -- GunM16_ST_Player
+    SK_gp37 = {16.0, 2.0, 3500.0, 3500.0, 0.75, 15, 0.1}, -- GunG37_ST_Player
+    SK_fora0 = {17.0, 2.0, 3000.0, 1500.0, 0.65, 15, 0.1}, -- GunFora_ST_Player
+    SK_grim0 = {25.0, 2.7, 2500.0, 2000.0, 0.6, 15, 0.1}, -- GunGrim_ST_Player
+    SK_gvi = {35.0, 2.0, 2200.0, 3500.0, 0.9, 15, 0.1}, -- GunGvintar_ST_Player
+    SK_kharod000 = {18.0, 3.0, 3500.0, 2500.0, 0.85, 18, 0.1}, -- GunKharod_ST_Player
+    SK_lav = {20.0, 2.8, 2200.0, 3500.0, 0.9, 15, 0.1}, -- GunLavina_ST_Player
+    SK_dnipro = {23.0, 3.0, 3000.0, 1500.0, 0.75, 15, 0.1}, -- GunDnipro_ST_Player
+    Sk_arev = {16.0, 2.6, 3000.0, 3000.0, 0.7, 15, 0.1}, -- GunArev_ST_Player
+    SK_pkp00000 = {25.0, 3.0, 3000.0, 5000.0, 0.6, 15, 0.1}, -- GunPKP_MG_Player
+    SK_obrez = {150.0, 1.0, 1000.0, 880.0, 0.1, 15, 0.1}, -- GunObrez_SG_Player
+    SK_Toz34 = {150.0, 1.0, 2100.0, 1500.0, 0.1, 15, 0.1}, -- GunTOZ_SG_Player
+    SK_m86000 = {160.0, 2.0, 1500.0, 1200.0, 0.1, 15, 0.1}, -- GunM860_SG_Player
+    SK_spsa00 = {140.0, 2.4, 1500.0, 950.0, 0.1, 15, 0.1}, -- GunSPSA_SG_Player
+    SK_d1200 = {140.0, 3.0, 1500.0, 950.0, 0.1, 15, 0.1}, -- GunD12_SG_Player
+    SK_ram2 = {150.0, 3.0, 2000.0, 1500.0, 0.1, 15, 0.1}, -- GunRam2_SG_Player
+    SK_Skp = {75.0, 2.5, 2500.0, 3000.0, 0.4, 15, 0.1}, -- GunSKP_DMR_Player
+    SK_Gp3a = {40.0, 3.0, 3000.0, 3000.0, 0.5, 15, 0.1}, -- GunGP3A_DMR_Player
+    SK_mar = {55.0, 2.0, 4000.0, 3000.0, 0.5, 15, 0.1}, -- GunMark_SP_Player
+    SK_svm = {70.0, 2.0, 4000.0, 2500.0, 0.5, 15, 0.1}, -- GunSVDM_SP_Player
+    SK_m701 = {160.0, 3.0, 5000.0, 2500.0, 0.55, 15, 0.1}, -- GunM701_SP_Player
+    SK_svu = {80.0, 3.0, 4500.0, 2500.0, 0.6, 15, 0.1}, -- GunSVU_SP_Player
+    SK_ThreeLine = {100.0, 1.0, 4000.0, 4000.0, 0.6, 15, 0.1}, -- GunThreeLine_SP_Player
+    SK_gauss = {500.0, 4.0, 10000.0, 1000.0, 1.0, 15, 0.1}, -- GunGauss_SP_Player
+    SK_rpg7 = {10.0, 1.0, 10000.0, 10000.0, 1.0, 15, 0}, -- GunRpg7_GL_Player
 }
 -- v27 (NAO TESTADO no jogo): multiplicador de dano do jogador por dificuldade (DifficultyPrototypes.cfg do Zone Kit, Weapon_BaseDamage).
 -- Nao ha leitura da dificuldade em runtime: cada jogador poe a sua em flags.txt (difficulty=Easy|Medium|Hard|Stalker; Stalker = Mestre). Custom/desconhecida = 1.0.
-local DIFF_WEAPON_MULT = {Easy = 1.3, Medium = 1.0, Hard = 0.75, Stalker = 0.75}
+local DIFF_WEAPON_MULT = {easy = 1.3, medium = 1.0, normal = 1.0, hard = 0.75, stalker = 0.75, master = 0.75}
 local function weaponStats(pawn)
     local st, nm = nil, "?"
     pcall(function()
@@ -796,8 +798,13 @@ local function shotEmitReal(pawn, p)
     end)
     if not okC then log("SHOT camera erro " .. tostring(eC)); return end
     local ws, wname = weaponStats(pawn)
-    local tail = string.format("%.1f", FL.shotdmg)  -- arma desconhecida: dano fixo (caminho antigo)
-    if ws then tail = string.format("%.2f;%.2f;%.0f;%.0f;%.3f;%.2f", ws[1], ws[2], ws[3], ws[4], ws[5], DIFF_WEAPON_MULT[tostring(FL.difficulty)] or 1.0) end
+    local diff = FL.difficulty
+    if type(s2n_difficulty) == "function" then
+        local ok, v = pcall(s2n_difficulty)
+        if ok and type(v) == "string" and v ~= "" then diff = v end
+    end
+    local tail = string.format("%.1f;0;0", FL.shotdmg)  -- arma desconhecida: dano fixo + bleed 0
+    if ws then tail = string.format("%.2f;%.2f;%.0f;%.0f;%.3f;%.2f;%.4f;%.4f", ws[1], ws[2], ws[3], ws[4], ws[5], DIFF_WEAPON_MULT[tostring(diff or ""):lower()] or 1.0, ws[6] or 0.0, ws[7] or 0.0) end
     for _ = 1, n do
         shotSeq = shotSeq + 1
         shotQ[#shotQ + 1] = {t = os.clock(), str = string.format("%d;%.1f;%.1f;%.1f;%.5f;%.5f;%.5f;", shotSeq, ox, oy, oz, dx, dy, dz) .. tail}
@@ -863,9 +870,18 @@ end
 -- host: resolve um tiro recebido. dx vem com o deslocamento de teste do relay (--dx) so na origem? nao: o relay so desloca x do jogador e dos npcs.
 local function shotResolve(str, pawn)
     if S2 and S2.mod and S2.mod.shotResolve then return S2.mod.shotResolve(S2.state, str, pawn) end
-    local v = {}
-    for num in str:gmatch("[^;]+") do v[#v + 1] = tonumber(num) end
+    local v, raw = {}, 0
+    for tok in str:gmatch("[^;]+") do
+        raw = raw + 1
+        local n = tonumber(tok)
+        if not n or n ~= n or math.abs(n) == math.huge then return end
+        v[raw] = n
+    end
     if #v < 8 then return end
+    if #v >= 12 and #v < 15 and not shotBleedLegacy then
+        shotBleedLegacy = true
+        log("SHOT bleed fallback=legacy-record")
+    end
     -- fixA: shotSeen[seq] = hora em que o seq foi visto pela ultima vez (antes: true para sempre). Um seq so e repetido se foi visto ha menos de 5 s
     -- (o atirador reenvia cada tiro por 1,5 s; um in.json parado e relido a cada passo e mantem a marca viva). Quem atira e relanca o jogo
     -- recomeca do seq 1: as marcas antigas ja venceram, entao os tiros novos valem. A tabela fica limitada aos seqs dos ultimos 5 s.
@@ -909,7 +925,16 @@ local function shotResolve(str, pawn)
         local coef = 1.0
         if bh > 60 then coef = 6.0 elseif bh < -10 then coef = 0.7; bone = "jnt_l_leg" end
         dmg = dmg * fall * coef * (v[13] or 1.0)  -- v[13] = multiplicador de dificuldade de quem atirou (v27)
-        okD, eD = pcall(function() best:ReceiveDamageStruct({Damage = dmg, ArmorDamage = 0.0, ArmorPiercing = ap, Bleeding = 0.0, BleedingChance = 0.0, BoneHit = FName(bone), DamageType = 6, DamageSource = 2}) end)
+        local bleed, chance = v[14] or 0.0, v[15] or 0.0
+        if bleed ~= bleed or bleed == math.huge or bleed == -math.huge then bleed = 0.0 end
+        if chance ~= chance or chance == math.huge or chance == -math.huge then chance = 0.0 end
+        bleed = math.max(0.0, math.min(bleed, 1000.0))
+        chance = math.max(0.0, math.min(chance, 1.0))
+        if not shotHitfxLogged and (bleed > 0.0 or chance > 0.0) then
+            shotHitfxLogged = true
+            log("NOLA hitfx: mode=hp_plus_tsv_bleed dropped=armor_damage approx=bleeding,bleeding_chance (lua)")
+        end
+        okD, eD = pcall(function() best:ReceiveDamageStruct({Damage = dmg, ArmorDamage = 0.0, ArmorPiercing = ap, Bleeding = bleed, BleedingChance = chance, BoneHit = FName(bone), DamageType = 6, DamageSource = 2}) end)
     else
         okD, eD = pcall(function() best:ReceiveDamage(dmg + 0.0, 6, 0.0, 0.0, 0.0, 0.0, FName(bone)) end)
     end

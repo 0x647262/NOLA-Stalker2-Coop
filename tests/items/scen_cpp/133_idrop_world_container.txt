@@ -1,0 +1,24 @@
+# P1.3: a container that was already in the world when the inventory window
+# opened is not a drop. Its mesh matches the item that left the inventory, but
+# no #IDR may be sent for it.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@all me 5000 100 0
+@c1 worlditem world1 Vodka 5100 100 0
+@c1 myinv Vodka 2
+@c1 vis 1
+run 1
+@c1 myinv Vodka 1
+run 2
+mark after-scan
+x1 c1
+@h dstat
+run 13
+mark no-late-claim
+x1 c1
+@h dstat

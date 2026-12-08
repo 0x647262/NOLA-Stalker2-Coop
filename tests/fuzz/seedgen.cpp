@@ -118,7 +118,7 @@ int main(int argc, char** argv)
     hub.send = [&](const std::string& dg, const sockaddr_in& to) { hub_out.push_back({(int)(ntohs(to.sin_port) - 40000), dg}); return true; };
     hub.say = [](const std::string&) {};
     hub.warn = [](const char*, const std::string&) {};
-    hub.view_bye = [](int, const std::string&) {};
+    hub.view_bye = [](int, const std::string&, bool) {};
     hub.publish = [](const Roster&) {};
     {
         Rec r;

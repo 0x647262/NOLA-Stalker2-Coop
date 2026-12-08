@@ -1,13 +1,17 @@
 #include "s2m_world.h"
+#include "nola_diag.h"
+#include "nola_time.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 
 namespace s2m
@@ -33,6 +37,36 @@ std::string fmt(const char* f, ...)
 }
 
 const char* tf(bool v) { return v ? "true" : "false"; }
+
+uint64_t g_worldListCalls = 0;
+uint64_t g_worldListEntries = 0;
+uint64_t g_dgFindCalls = 0;
+uint64_t g_dgAliveCalls = 0;
+uint64_t g_dgAliveEntries = 0;
+
+} // namespace
+
+// One class list per tick, loaded only when a lookup actually needs it.
+struct ListOnce
+{
+    std::vector<Ref> v;
+    bool loaded = false;
+    const std::vector<Ref>& get(Env& env, const char* cls)
+    {
+        if (!loaded)
+        {
+            env.list_class(cls, v);
+            loaded = true;
+            ++g_worldListCalls;
+            g_worldListEntries += v.size();
+        }
+        return v;
+    }
+};
+
+namespace
+{
+
 
 std::vector<std::string> split(const std::string& s, char c)
 {
@@ -419,7 +453,7 @@ void World::lock_scan(Ref o, const std::string& k, double now)
     env_.log(fmt("NOLA doorlock: %s %s", k.c_str(), lk ? "TRANCADA" : "DESTRANCADA"));
 }
 
-void World::lock_receive(const std::string& k, char st, double now)
+void World::lock_receive(const std::string& k, char st, double now, ListOnce* list)
 {
     Door& D = door_;
     bool ask = st == 'l' && env_.is_host();
@@ -441,9 +475,16 @@ void World::lock_receive(const std::string& k, char st, double now)
             if (ap != D.lapp.end() && ap->second == st) return;
         }
     }
-    std::vector<Ref> doors;
-    env_.list_class("DoorView", doors);
-    Ref hit = key_find(doors, k);
+    std::vector<Ref> local;
+    const std::vector<Ref>* doors = list ? &list->get(env_, "DoorView") : nullptr;
+    if (!doors)
+    {
+        env_.list_class("DoorView", local);
+        doors = &local;
+        ++g_worldListCalls;
+        g_worldListEntries += local.size();
+    }
+    Ref hit = key_find(*doors, k);
     bool cur = false;
     if (!hit || !env_.call_bool(hit, "IsLocked", cur))
     {
@@ -498,6 +539,7 @@ void World::door_tick()
 {
     if (env_.flag("doors", 1) != 1) return;
     Door& D = door_;
+    ListOnce doorsOnce;
     Vec3 lpos;
     int64_t pid = 0;
     if (!env_.local_pawn(lpos, pid)) return;
@@ -590,7 +632,7 @@ void World::door_tick()
     {
         for (auto& [k, p] : D.lpend)
             if (!p.st.empty() && !lhave.count(k + p.st[0])) lents.push_back({k, p.st[0]});
-        for (auto& [k, st] : lents) lock_receive(k, st, now);
+        for (auto& [k, st] : lents) lock_receive(k, st, now, &doorsOnce);
     }
     if (dfix)
         for (auto& [k, p] : D.pend)
@@ -611,9 +653,7 @@ void World::door_tick()
         double lim = (has_pn ? (pn.n < 10 ? 2 : 10) : 0);
         if (has_pn && pn.st == st && now - pn.at < lim) continue;
         if (!dfix) D.applied[k] = st;
-        std::vector<Ref> doors;
-        env_.list_class("DoorView", doors);
-        Ref hit = key_find(doors, k);
+        Ref hit = key_find(doorsOnce.get(env_, "DoorView"), k);
         if (hit)
         {
             D.applied[k] = st;
@@ -658,8 +698,7 @@ void World::door_tick()
     D.list_at = now;
     double dr = env_.flag("doorr", 2000);
     double r2 = dr * dr;
-    std::vector<Ref> doors;
-    env_.list_class("DoorView", doors);
+    const std::vector<Ref>& doors = doorsOnce.get(env_, "DoorView");
     for (Ref o : doors)
     {
         if (!env_.valid(o)) continue;
@@ -892,8 +931,9 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
     return c.k + " " + dg_replay(o, c, ph, now);
 }
 
-bool World::dg_find(const std::string& k, Ref& found, std::string& fname)
+bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const std::vector<Ref>* cached)
 {
+    ++g_dgFindCalls;
     Dobj& B = dobj_;
     long kx = 0, ky = 0, kz = 0;
     std::string pre;
@@ -902,9 +942,16 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname)
     double bd = near * near;
     Ref best;
     std::string bn;
-    std::vector<Ref> all;
-    env_.list_class("DestructibleObject", all);
-    for (Ref o : all)
+    std::vector<Ref> local;
+    const std::vector<Ref>* all = cached;
+    if (!all)
+    {
+        env_.list_class("DestructibleObject", local);
+        all = &local;
+        ++g_worldListCalls;
+        g_worldListEntries += local.size();
+    }
+    for (Ref o : *all)
     {
         if (!env_.valid(o)) continue;
         std::string n = dg_name(o);
@@ -932,12 +979,21 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname)
     return (bool)best;
 }
 
-bool World::dg_alive(const std::string& name, bool has_pos, double x, double y)
+bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, const std::vector<Ref>* cached)
 {
-    std::vector<Ref> all;
-    env_.list_class("DestructibleObject", all);
-    for (Ref o : all)
+    ++g_dgAliveCalls;
+    std::vector<Ref> local;
+    const std::vector<Ref>* all = cached;
+    if (!all)
     {
+        env_.list_class("DestructibleObject", local);
+        all = &local;
+        ++g_worldListCalls;
+        g_worldListEntries += local.size();
+    }
+    for (Ref o : *all)
+    {
+        ++g_dgAliveEntries;
         if (!env_.valid(o)) continue;
         if (dg_name(o) != name) continue;
         if (!has_pos) return true;
@@ -964,6 +1020,7 @@ void World::dg_report(const std::string& k, double now, const std::string& why)
 void World::dobj_receive(double now)
 {
     Dobj& B = dobj_;
+    ListOnce dobjOnce;
     std::string z;
     bool mc = mc_on();
     if (!(mc ? rem_union("Z", z) : env_.remote("Z", z))) z.clear();
@@ -990,16 +1047,17 @@ void World::dobj_receive(double now)
         {
             Ref o;
             std::string n;
-            if (dg_find(k, o, n))
+            if (dg_find(k, o, n, &dobjOnce.get(env_, "DestructibleObject")))
                 env_.log(fmt("NOLA dobjgen: %s -> fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0), dg_apply(o, n, k, ph, now).c_str()));
             else env_.log("NOLA dobjgen: " + ent + " nao encontrado neste PC");
         }
     }
 }
 
-void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const Vec3& lpos, double r2)
+void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const Vec3& lpos, double r2, const std::vector<Ref>* cached)
 {
     Dobj& B = dobj_;
+    ListOnce dobjOnce;
     int gen = (int)env_.flag("dobjgen", 0);
     bool safe = env_.flag("meshsafe", 1) == 1;
     for (auto it = B.pend.begin(); it != B.pend.end();)
@@ -1099,7 +1157,8 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         {
             DMiss m = e;
             it = B.miss.erase(it);
-            if (!dg_alive(name, true, m.x, m.y))
+            const std::vector<Ref>* list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
+            if (!dg_alive(name, true, m.x, m.y, list))
             {
                 auto qt = B.quiet.find(name);
                 if (B.broken.count(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second)) B.broken.insert(m.k);
@@ -1155,7 +1214,7 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         }
         cur[name] = v;
     }
-    dobj_evaluate(cur, now, lpos, r2);
+    dobj_evaluate(cur, now, lpos, r2, &all);
     B.st_n += 1;
     B.st_ms += (env_.now() - t0) * 1000;
     B.st_all = n_all;
@@ -1167,6 +1226,10 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         std::string line = fmt("NOLA dobjgen: varredura %d x, media %.2f ms, destrutiveis carregados=%d perto(nao moveis)=%d vigiados=%d",
                                B.st_n, B.st_n ? B.st_ms / B.st_n : 0.0, B.st_all, B.st_near, B.st_w);
         if (env_.flag("dobjfast", 1) == 1) line += fmt(" sondagens=%d intervalo_max=%.0f ms", B.poll_n, B.poll_gap_max * 1000);
+        line += fmt(" listas=%llu entradas=%llu dg_find=%llu dg_alive=%llu dg_entradas=%llu",
+                    (unsigned long long)g_worldListCalls, (unsigned long long)g_worldListEntries,
+                    (unsigned long long)g_dgFindCalls, (unsigned long long)g_dgAliveCalls, (unsigned long long)g_dgAliveEntries);
+        g_worldListCalls = g_worldListEntries = g_dgFindCalls = g_dgAliveCalls = g_dgAliveEntries = 0;
         env_.log(line);
         B.st_at = now;
         B.st_n = 0;
@@ -1214,10 +1277,14 @@ void World::dobj_tick()
     }
     bool fast = env_.flag("dobjfast", 1) == 1;
     double period = fast ? env_.flag("dobjfsec", 0.15) : env_.flag("dobjsec", 1);
+    double t0 = env_.now();
     if (fast)
     {
-        double t0 = env_.now();
         if (t0 - B.poll_at < period && t0 - B.list_at < env_.flag("dobjsec", 1)) return;
+    }
+    else
+    {
+        if (B.poll_at > 0 && t0 - B.poll_at < 0.1 && B.list_at > 0 && t0 - B.list_at < period) return;
     }
     Vec3 lpos;
     int64_t pid = 0;
@@ -1249,6 +1316,7 @@ void World::dobj_tick()
     bool full_due = now - B.list_at >= full_period;
     if (!fast)
     {
+        B.poll_at = now;
         if (!full_due) return;
     }
     else
@@ -1392,6 +1460,7 @@ std::string World::ien_mask(Ref o)
 void World::ien_receive(double now)
 {
     Ien& I = ien_;
+    ListOnce iensOnce;
     for (auto it = I.pm.begin(); it != I.pm.end();)
     {
         if (now >= it->second.at)
@@ -1399,9 +1468,7 @@ void World::ien_receive(double now)
             std::string qk = it->first;
             IenPm q = it->second;
             it = I.pm.erase(it);
-            std::vector<Ref> objs;
-            env_.list_class("InteractableObject", objs);
-            Ref h = key_find(objs, qk);
+            Ref h = key_find(iensOnce.get(env_, "InteractableObject"), qk);
             if (h && env_.valid(h)) ien_apply_mask(h, q.mask, qk);
         }
         else ++it;
@@ -1427,7 +1494,7 @@ void World::ien_receive(double now)
         if (st == 'b')
         {
             bhave.insert(k);
-            ien_break(k, now);
+            ien_break(k, now, &iensOnce);
             continue;
         }
         bool want = st == "1"[0];
@@ -1436,9 +1503,7 @@ void World::ien_receive(double now)
         auto apit = I.app.find(k);
         bool recent = apit != I.app.end() && apit->second.w == wants && now - apit->second.at < env_.flag("ienecho", 10);
         if (!((sit == I.seen.end() || sit->second != want) && !recent)) continue;
-        std::vector<Ref> objs;
-        env_.list_class("InteractableObject", objs);
-        Ref hit = key_find(objs, k);
+        Ref hit = key_find(iensOnce.get(env_, "InteractableObject"), k);
         bool refused = false;
         if (hit && use_deny_ && use_deny_(hit, k))
         {
@@ -1549,10 +1614,10 @@ void World::ien_receive(double now)
     std::vector<std::string> pk;
     for (auto& [k, p] : I.bpend)
         if (!bhave.count(k)) pk.push_back(k);
-    for (auto& k : pk) ien_break(k, now);
+    for (auto& k : pk) ien_break(k, now, &iensOnce);
 }
 
-bool World::ien_break(const std::string& k, double now)
+bool World::ien_break(const std::string& k, double now, ListOnce* list)
 {
     Ien& I = ien_;
     bool lon = lock_on();
@@ -1561,9 +1626,16 @@ bool World::ien_break(const std::string& k, double now)
     if (has_pn && now - pit->second.at < (pit->second.n < 10 ? 2 : 10)) return false;
     if (I.brk.count(k) && I.brk[k]) return true;
     I.brk[k] = true;
-    std::vector<Ref> objs;
-    env_.list_class("InteractableObject", objs);
-    Ref hit = key_find(objs, k);
+    std::vector<Ref> local;
+    const std::vector<Ref>* objs = list ? &list->get(env_, "InteractableObject") : nullptr;
+    if (!objs)
+    {
+        env_.list_class("InteractableObject", local);
+        objs = &local;
+        ++g_worldListCalls;
+        g_worldListEntries += local.size();
+    }
+    Ref hit = key_find(*objs, k);
     if (!hit)
     {
         I.brk.erase(k);
@@ -1651,6 +1723,10 @@ void World::ien_scan(double now, const Vec3& lpos)
             if (!dup) I.bout.push_back({k, now});
             env_.log("NOLA ien: " + k + " QUEBRADO");
         }
+        if (has_br && !br && bs != I.bseen.end() && bs->second)
+            nola::diag::note("D4|ien|" + k, "unbreak-not-sent", now, [&] {
+                return "NOLA D4 ien " + k + " bBroken true->false: no un-break message is sent (the broken state is one-way)";
+            });
         if (has_br) I.bseen[k] = br;
         auto sit = I.seen.find(k);
         if (sit == I.seen.end()) { I.seen[k] = en; continue; }
@@ -1675,7 +1751,15 @@ void World::ien_scan(double now, const Vec3& lpos)
                         }
             }
         }
-        if (s != en && ap && now - ap->at < echo) { I.seen[k] = en; continue; }
+        if (s != en && ap && now - ap->at < echo)
+        {
+            nola::diag::note("D4|ien|" + k, "echo-swallow", now, [&] {
+                return "NOLA D4 ien " + k + " local " + (en ? "ON" : "OFF") + " change swallowed by the echo window (" + std::to_string(now - ap->at) + " s < " +
+                       std::to_string(echo) + " s): no send, I.seen follows the local object";
+            });
+            I.seen[k] = en;
+            continue;
+        }
         if (s != en)
         {
             I.seen[k] = en;
@@ -1936,6 +2020,40 @@ void World::anom_tick()
         if (inside) A.inside[a.key] = true;
         else A.inside.erase(a.key);
     }
+    if (nola::diag::enabled())
+    {
+        const AnomEnt* z = nullptr;
+        for (auto& a : A.list)
+            if (A.inside.count(a.key)) { z = &a; break; }
+        const char* cause = z ? "inside" : "outside";
+        if (now - A.diagAt >= 1.0 || cause != A.diagCause)
+        {
+            A.diagAt = now;
+            A.diagCause = cause;
+            int art = 0;
+            std::string artSrc = "none";
+            if (z)
+            {
+                std::vector<Ref> objs;
+                env_.list_class("Artifact", objs);
+                for (Ref o : objs)
+                {
+                    Vec3 q;
+                    if (!env_.valid(o) || !env_.location(o, q)) continue;
+                    if ((q.x - z->x) * (q.x - z->x) + (q.y - z->y) * (q.y - z->y) + (q.z - z->z) * (q.z - z->z) <= 300.0 * 300.0) ++art;
+                }
+                artSrc = "scan";
+            }
+            // Windows FILETIME ms (1601 epoch) to match x0::wall_ms() / Session::tb_.wall0.
+            const long long wms =
+                (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 11644473600000LL;
+            nola::diag::note("ANOM|zone|" + (z ? z->key : std::string("none")), cause, now, [&] {
+                return "NOLA ANOM zone=" + (z ? z->key : std::string("none")) + " actor=" + (z ? z->cls : std::string("-")) + " class=" + (z ? z->cls : std::string("-")) +
+                       " host_active=" + ((env_.is_host() && z) ? "1" : "0") + " client_active=" + ((!env_.is_host() && z) ? "1" : "0") +
+                       " pos=" + fmt("%.0f,%.0f,%.0f", pp.x, pp.y, pp.z) + " artifact_count=" + std::to_string(art) + " source=" + artSrc + nola::time::st(wms);
+            });
+        }
+    }
     if (mc_on())
     {
         for (int v = 0; v < env_.views(); ++v)
@@ -1960,6 +2078,7 @@ void World::anom_tick()
 void World::anom_recv(const std::string& rem, const std::string& pre, double now)
 {
     Anom& A = anom_;
+    ListOnce anomsOnce;
     {
         for (auto& ent : split_nonempty(rem, '|'))
         {
@@ -1993,8 +2112,7 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             if (mine) { env_.log("NOLA ANOM: " + ent + " ja disparada por mim (eco)"); continue; }
             Ref best;
             double bd = 300.0 * 300.0;
-            std::vector<Ref> objs;
-            env_.list_class("Anomaly", objs);
+            const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
             for (Ref o : objs)
             {
                 if (!env_.valid(o)) continue;
@@ -2021,22 +2139,21 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
 
 std::vector<std::string> ViewMerge::merge(const std::vector<std::vector<std::pair<std::string, std::string>>>& per, double now)
 {
-    std::map<std::string, std::map<int, bool>> live;
+    std::set<std::pair<std::string, int>> live;
     for (int v = 0; v < (int)per.size(); ++v)
         for (const auto& [k, e] : per[(size_t)v])
         {
             auto& slot = m[k];
             auto it = slot.find(v);
             if (it == slot.end() || it->second.first != e) slot[v] = {e, now};
-            live[k][v] = true;
+            live.emplace(k, v);
         }
     std::vector<std::string> out;
     for (auto it = m.begin(); it != m.end();)
     {
-        auto lk = live.find(it->first);
         for (auto s = it->second.begin(); s != it->second.end();)
         {
-            if (lk == live.end() || !lk->second.count(s->first)) s = it->second.erase(s);
+            if (!live.count({it->first, s->first})) s = it->second.erase(s);
             else ++s;
         }
         if (it->second.empty()) { it = m.erase(it); continue; }

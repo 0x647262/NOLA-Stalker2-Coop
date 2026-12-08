@@ -1,11 +1,26 @@
 #include "s2x.h"
 #include "s2m_session.h"
+#include "s2m_mod_detail.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
+#include "nola_hash.h"
+#include "nola_time.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cwctype>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <cstring>
 #include <string>
+#include <thread>
+#include <vector>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 
 namespace
 {
@@ -19,11 +34,235 @@ std::wstring W(const char* s)
     return r;
 }
 
+std::string u8(const std::wstring& w)
+{
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+std::wstring module_file()
+{
+    HMODULE h = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&module_file), &h)) return {};
+    wchar_t b[32768];
+    DWORD n = GetModuleFileNameW(h, b, (DWORD)(sizeof b / sizeof b[0]));
+    return n ? std::wstring(b, n) : std::wstring();
+}
+
+bool dir_exists(const std::wstring& p)
+{
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+std::wstring long_path(const std::wstring& p)
+{
+    if (p.size() < 240 || p.rfind(L"\\\\?\\", 0) == 0) return p;
+    if (p.size() >= 2 && p[0] == L'\\' && p[1] == L'\\') return L"\\\\?\\UNC\\" + p.substr(2);
+    return L"\\\\?\\" + p;
+}
+
+std::wstring lower_ws(std::wstring s)
+{
+    for (auto& c : s) c = (wchar_t)towlower(c);
+    return s;
+}
+
+std::wstring install_root()
+{
+    std::wstring p = module_file();
+    for (int i = 0; i < 8; ++i)
+    {
+        size_t k = p.find_last_of(L"\\/");
+        if (k == std::wstring::npos) return {};
+        p.resize(k);
+        if (dir_exists(p + L"\\Content") && dir_exists(p + L"\\Binaries")) return p;
+    }
+    return {};
+}
+
+std::wstring ue4ss_dir(const std::wstring& root)
+{
+    std::wstring p = module_file();
+    for (int i = 0; i < 8; ++i)
+    {
+        size_t k = p.find_last_of(L"\\/");
+        if (k == std::wstring::npos) break;
+        p.resize(k);
+        size_t s = p.find_last_of(L"\\/");
+        std::wstring base = s == std::wstring::npos ? p : p.substr(s + 1);
+        if (lower_ws(base) == L"ue4ss" && dir_exists(p + L"\\Mods")) return p;
+    }
+    for (const wchar_t* plat : {L"\\Binaries\\Win64\\ue4ss", L"\\Binaries\\WinGDK\\ue4ss"})
+        if (dir_exists(root + plat)) return root + plat;
+    return root + L"\\Binaries\\Win64\\ue4ss";
+}
+
+bool skip_name(const std::wstring& n)
+{
+    std::wstring l = lower_ws(n);
+    auto ends = [&](const wchar_t* e) { size_t k = wcslen(e); return l.size() >= k && l.compare(l.size() - k, k, e) == 0; };
+    return l == L"thumbs.db" || l == L".ds_store" || ends(L".log") || ends(L".tmp") || ends(L".bak") || ends(L".disabled");
+}
+
+bool hash_path_buf(const std::wstring& path, std::vector<char>& buf, unsigned long long& size, uint64_t& digest)
+{
+    std::wstring lp = long_path(path);
+    HANDLE h = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(h, &sz)) { CloseHandle(h); return false; }
+    size = (unsigned long long)sz.QuadPart;
+    nola::hash::Xxh64 xx;
+    for (;;)
+    {
+        DWORD got = 0;
+        if (!ReadFile(h, buf.data(), (DWORD)buf.size(), &got, nullptr)) { CloseHandle(h); return false; }
+        if (!got) break;
+        xx.update(buf.data(), got);
+    }
+    CloseHandle(h);
+    digest = xx.digest();
+    return true;
+}
+
+bool hash_path(const std::wstring& path, unsigned long long& size, uint64_t& digest)
+{
+    std::vector<char> buf(1u << 20);
+    return hash_path_buf(path, buf, size, digest);
+}
+
+void scan_dir(const std::wstring& dir, const std::wstring& relPrefix, std::vector<char>& buf, std::vector<std::string>& lines, unsigned long long& unread, int depth)
+{
+    if (depth > 16) return;
+    WIN32_FIND_DATAW fd{};
+    std::wstring pat = long_path(dir + L"\\*");
+    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do
+    {
+        std::wstring nm = fd.cFileName;
+        if (nm == L"." || nm == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        std::wstring full = dir + L"\\" + nm;
+        std::wstring rel = relPrefix.empty() ? nm : (relPrefix + L"\\" + nm);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { scan_dir(full, rel, buf, lines, unread, depth + 1); continue; }
+        if (skip_name(nm)) continue;
+        unsigned long long sz = 0;
+        uint64_t dg = 0;
+        if (!hash_path_buf(full, buf, sz, dg)) { sz = 0; dg = 0; ++unread; }
+        lines.push_back(u8(lower_ws(rel)) + "\t" + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+struct ManifestData
+{
+    std::vector<std::string> lines;
+    std::string digest;
+    moddetail::Variants variants;
+    std::string joined;
+    bool rootEmpty = false;
+    unsigned long long unread = 0;
+};
+
+struct ManifestAsync
+{
+    std::once_flag started;
+    std::atomic<bool> ready{false};
+    bool logged = false;
+    ManifestData data;
+    void ensure()
+    {
+        std::call_once(started, [this] {
+            std::thread([this] {
+                ManifestData m;
+                std::wstring root = install_root();
+                if (root.empty()) m.rootEmpty = true;
+                else
+                {
+                    std::vector<char> buf(1u << 20);
+                    unsigned long long unread = 0;
+                    scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, 0);
+                    std::wstring udir = ue4ss_dir(root);
+                    scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, 0);
+                    unsigned long long sz = 0;
+                    uint64_t dg = 0;
+                    if (hash_path_buf(udir + L"\\mods.txt", buf, sz, dg))
+                        m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
+                    else ++unread;
+                    m.unread = unread;
+                    std::sort(m.lines.begin(), m.lines.end());
+                    for (auto& l : m.lines) { m.joined += l; m.joined += '\n'; }
+                    m.digest = "1,xxh64," + std::to_string(m.lines.size()) + "," + nola::hash::hex64(nola::hash::xxh64(m.joined.data(), m.joined.size()));
+                    m.variants = moddetail::build(m.lines);
+                }
+                data = std::move(m);
+                ready.store(true, std::memory_order_release);
+            }).detach();
+        });
+    }
+};
+
+ManifestAsync& manifest_async()
+{
+    static ManifestAsync a;
+    return a;
+}
+
+std::string mod_manifest()
+{
+    auto& a = manifest_async();
+    a.ensure();
+    if (!a.ready.load(std::memory_order_acquire)) return {};
+    if (!a.logged)
+    {
+        a.logged = true;
+        if (a.data.rootEmpty) x0::log("NOLA #HM manifest: install root unresolved; mod set hash is empty");
+        else if (a.data.unread) x0::log("NOLA #HM manifest: " + std::to_string(a.data.unread) + " file(s) unreadable; manifest is incomplete");
+        if (!a.data.joined.empty()) x0::write_text(x0::bridge_file(L"mod_manifest.txt"), a.data.joined);
+    }
+    return a.data.digest;
+}
+
+std::string mod_detail()
+{
+    auto& a = manifest_async();
+    a.ensure();
+    if (!a.ready.load(std::memory_order_acquire)) return {};
+    // Fixed-cap full/group variant; relay split_n strips #MH per-view if a header crosses MTU_SAFE.
+    return moddetail::pick(a.data.variants, 0x7fffffff);
+}
+
+std::string mod_detail(int)
+{
+    return mod_detail();
+}
+
+std::string build_id()
+{
+    static std::string cached;
+    if (!cached.empty()) return cached;
+    std::string ov = x0::fs("build_md5", "");
+    if (!ov.empty()) { cached = ov; return cached; }
+    std::wstring m = module_file();
+    unsigned long long sz = 0;
+    uint64_t dg = 0;
+    if (!m.empty() && hash_path(m, sz, dg)) cached = nola::hash::hex64(dg);
+    else { cached = nola::hash::hex64(nola::hash::xxh64(__DATE__ " " __TIME__)); x0::log("NOLA build id: module hash unavailable; using compile-time fallback"); }
+    return cached;
+}
+
+
 class XEnv : public Env
 {
   public:
     double clock() override { return x0::now(); }
     long long unixTime() override { return x0::wall_ms() / 1000; }
+    long long wallMs() override { return x0::wall_ms(); }
     void log(const std::string& l) override { x0::log(l); }
     void screen(const char* id, const std::string& t, double s) override { x0::ui_msg(id, t, s); }
     void screenClear(const char* id) override { x0::screen_text_clear(id); }
@@ -76,19 +315,42 @@ class XEnv : public Env
     bool remote(RemoteInfo& o) override
     {
         const x0::Snap& s = x0::remote();
-        if (!s.ok) return false;
+        const x0::Peer& pr = x0::peer();
+        if (!s.ok)
+        {
+            if (!pr.left) return false;
+            o = RemoteInfo{};
+            o.left = pr.left;
+            o.bye = pr.bye;
+            o.local = pr.local;
+            return true;
+        }
         o.recv = s.recv;
         if (s.t >= 0) o.t = s.t; else o.t.reset();
         o.sid = s.sid;
-        o.left = x0::peer().left;
-        o.bye = x0::peer().bye;
-        o.local = x0::peer().local;
+        o.left = pr.left;
+        o.bye = pr.bye;
+        o.local = pr.local;
         o.hello.clear();
+        o.manifest.clear();
+        o.detail.clear();
         size_t p = s.x1raw.find("#H:");
         if (p != std::string::npos)
         {
             size_t e = s.x1raw.find('#', p + 3);
             o.hello = s.x1raw.substr(p + 3, e == std::string::npos ? std::string::npos : e - p - 3);
+        }
+        size_t q = s.x1raw.find("#HM:");
+        if (q != std::string::npos)
+        {
+            size_t e = s.x1raw.find('#', q + 4);
+            o.manifest = s.x1raw.substr(q + 4, e == std::string::npos ? std::string::npos : e - q - 4);
+        }
+        size_t z = s.x1raw.find("#MH:");
+        if (z != std::string::npos)
+        {
+            size_t e = s.x1raw.find('#', z + 4);
+            o.detail = s.x1raw.substr(z + 4, e == std::string::npos ? std::string::npos : e - z - 4);
         }
         return true;
     }
@@ -121,19 +383,42 @@ class XEnv : public Env
     {
         if (v == 0) return remote(o);
         const x0::Snap& s = x0::remote(v);
-        if (!s.ok) return false;
+        const x0::Peer& pr = x0::peer(v);
+        if (!s.ok)
+        {
+            if (!pr.left) return false;
+            o = RemoteInfo{};
+            o.left = pr.left;
+            o.bye = pr.bye;
+            o.local = pr.local;
+            return true;
+        }
         o.recv = s.recv;
         if (s.t >= 0) o.t = s.t; else o.t.reset();
         o.sid = s.sid;
-        o.left = x0::peer(v).left;
-        o.bye = x0::peer(v).bye;
-        o.local = x0::peer(v).local;
+        o.left = pr.left;
+        o.bye = pr.bye;
+        o.local = pr.local;
         o.hello.clear();
+        o.manifest.clear();
+        o.detail.clear();
         size_t p = s.x1raw.find("#H:");
         if (p != std::string::npos)
         {
             size_t e = s.x1raw.find('#', p + 3);
             o.hello = s.x1raw.substr(p + 3, e == std::string::npos ? std::string::npos : e - p - 3);
+        }
+        size_t q = s.x1raw.find("#HM:");
+        if (q != std::string::npos)
+        {
+            size_t e = s.x1raw.find('#', q + 4);
+            o.manifest = s.x1raw.substr(q + 4, e == std::string::npos ? std::string::npos : e - q - 4);
+        }
+        size_t z = s.x1raw.find("#MH:");
+        if (z != std::string::npos)
+        {
+            size_t e = s.x1raw.find('#', z + 4);
+            o.detail = s.x1raw.substr(z + 4, e == std::string::npos ? std::string::npos : e - z - 4);
         }
         return true;
     }
@@ -142,7 +427,11 @@ class XEnv : public Env
     std::string myNonce() override { return x0::my_nonce(); }
     std::string modVer() override { return x0::fs("main_ver", "v37-b53"); }
     std::string coreVer() override { return x0::fs("core_ver", "b205"); }
-    std::string buildMd5() override { return x0::fs("build_md5", ""); }
+    std::string buildMd5() override { return build_id(); }
+    std::string modManifest() override { return mod_manifest(); }
+    std::string modDetail() override { return mod_detail(); }
+    std::string modDetailForBudget(int budget) override { return mod_detail(budget); }
+    int modDetailBudget() override { return 0x7fffffff; }
 
     bool readClock(Clock& c) override
     {
@@ -385,20 +674,44 @@ std::unique_ptr<Session> g_session;
 
 extern "C" bool s2m_session_em_nosave() { return g_session && x0::port(x0::Mod::session) && g_session->emNoSave(); }
 extern "C" bool s2m_session_em_god() { return g_session && x0::port(x0::Mod::session) && g_session->emGod(); }
+extern "C" void s2m_session_clock_ping() { if (g_session) g_session->clockPing(); }
+extern "C" bool s2m_session_hc_adopted(const char* key) { return g_session && key && g_session->hcAdopted(key); }
+extern "C" void s2m_session_clock_state(char* out, int n)
+{
+    if (!out || n <= 0) return;
+    std::string s = g_session ? g_session->clockState() : std::string("NOLA clock state: no session");
+    if ((int)s.size() >= n) s.resize((size_t)n - 1);
+    std::memcpy(out, s.c_str(), s.size() + 1);
+}
+
+namespace
+{
+bool time_local(long long w, long long& o) { return g_session && g_session->sentinelLocal(w, o); }
+bool time_peer(long long w, long long& o) { return g_session && g_session->sentinelPeer(w, o); }
+bool time_peer_view(int v, long long w, long long& o) { return g_session && g_session->sentinelPeerView(v, w, o); }
+}
 
 X0_MODULE(session)
 {
     g_session = session_create(g_env);
+    nola::time::bind({time_local, time_peer, time_peer_view});
     Session* s = g_session.get();
     x0::every(x0::Mod::session, "session100", x0::Rate::t100, [s] { if (x0::port(x0::Mod::session)) s->tick100(); });
     x0::every(x0::Mod::session, "session1000", x0::Rate::t1000, [s] { if (x0::port(x0::Mod::session)) s->tick1000(); });
     x0::on_snap(x0::Mod::session, [s](const x0::Snap&) { if (x0::port(x0::Mod::session)) s->onSnapshot(); });
+    x0::on_tag(x0::Mod::session, "HC", [s](std::string_view val, const x0::Snap&) { if (x0::port(x0::Mod::session)) s->onHc(std::string(val)); });
     x0::own_tag(x0::Mod::session, "H", [s] { return s->outHello().substr(3); });
+    x0::own_tag(x0::Mod::session, "HM", [s] { return s->outManifest(); });
+    x0::own_tag(x0::Mod::session, "MH", [s] { return s->outManifestDetail(); });
     x0::own_tag(x0::Mod::session, "@time", [s] { return s->headTimeFields(); });
     x0::own_tag(x0::Mod::session, "E", [s] { std::string o = s->outEm(); return o.size() > 3 ? o.substr(3) : std::string(); });
     x0::own_tag(x0::Mod::session, "SL", [s] { std::string o = s->outTail(); size_t p = o.find("#SL:"); if (p == std::string::npos) return std::string(); size_t e = o.find('#', p + 4); return o.substr(p + 4, e == std::string::npos ? std::string::npos : e - p - 4); });
     x0::own_tag(x0::Mod::session, "SB", [s] { std::string o = s->outTail(); size_t p = o.find("#SB:"); if (p == std::string::npos) return std::string(); size_t e = o.find('#', p + 4); return o.substr(p + 4, e == std::string::npos ? std::string::npos : e - p - 4); });
-    x0::own_tag(x0::Mod::session, "HC", [s] { std::string o = s->outTail(); size_t p = o.find("#HC:"); if (p == std::string::npos) return std::string(); return o.substr(p + 4); });
+    x0::own_tag(x0::Mod::session, "HC", [s] { std::string o = s->outHc(); return o.size() > 4 ? o.substr(4) : std::string(); });
+    x0::own_tag(x0::Mod::session, "CK", [s] { std::string o = s->outClock(); return o.size() > 4 ? o.substr(4) : std::string(); });
+    x0::own_tag(x0::Mod::session, "CR", [s] { std::string o = s->outClockReply(); return o.size() > 4 ? o.substr(4) : std::string(); });
+    x0::own_tag_hub(x0::Mod::session, "CK", [s](int v) { std::string o = s->outClockView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
+    x0::own_tag_hub(x0::Mod::session, "CR", [s](int v) { std::string o = s->outClockReplyView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
     const char* keys = Session::kHcKeys;
     std::string k(keys);
     size_t i = 0;

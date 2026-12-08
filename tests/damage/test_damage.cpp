@@ -263,6 +263,7 @@ namespace x0
     bool port(Mod) { return true; }
     ModReg::ModReg(Mod, const char* id, void (*init)()) { INITS.push_back({init, id}); }
     double now() { return NOW; }
+    int64_t wall_ms() { return (int64_t)(NOW * 1000.0); }
     const std::string& role() { return ROLE; }
     bool is_host() { return ROLE == "host"; }
     bool on_game_thread() { return GT; }
@@ -386,7 +387,9 @@ namespace x0
         size_t d = f.find_last_of(". ");
         return d == std::string::npos ? f : f.substr(d + 1);
     }
-    bool is_a(const Ref& r, const wchar_t*) { return false; }
+    bool is_a(const Ref&, const wchar_t*) { return false; }
+    static uint64_t W_EPOCH = 1;
+    uint64_t local_world_epoch() { return W_EPOCH; }
 
     Call::Call(const Ref& self, const wchar_t* fn) : self_(self)
     {
@@ -484,6 +487,8 @@ namespace x0
         for (int v = 0; v < NVIEWS; ++v) fn(v, SNAPV[v], PEERV[v]);
     }
     bool own_tag_view(Mod, std::string_view tag, ProducerV p) { TAGV[std::string(tag)] = std::move(p); return true; }
+    std::map<std::string, std::function<void(std::string_view, const Snap&, int)>> ONTAGV;
+    void on_tag_view(Mod, std::string_view tag, std::function<void(std::string_view, const Snap&, int)> cb) { ONTAGV[std::string(tag)] = std::move(cb); }
     bool own_tag(Mod, std::string_view tag, Producer p) { TAGS[std::string(tag)] = std::move(p); return true; }
     int every(Mod, const char* name, Rate, std::function<void()> fn) { ROWS[name] = std::move(fn); return 1; }
     int hook(Mod, const wchar_t*, bool, std::function<void(const Ref&)>) { return 1; }
@@ -553,6 +558,7 @@ namespace m01
     bool target_parked() { return PARKED; }
     Dmg& dmg() { return DMG; }
     x0::Ref puppet(int v) { return v == 0 ? ref_of(PUP) : v > 0 && v < x0::kMaxClients ? ref_of(PUPV[v]) : x0::Ref{}; }
+    x0::Ref far_body(int) { return {}; }
     x0::Ref target(int v) { return v == 0 ? ref_of(TGT) : v > 0 && v < x0::kMaxClients ? ref_of(TGTV[v]) : x0::Ref{}; }
     std::optional<int64_t> target_uid(int v)
     {
@@ -614,6 +620,81 @@ extern "C" int s2m_life_load_hidden(int* builds)
 
 int main(int argc, char** argv)
 {
+    if (argc >= 3 && std::string(argv[1]) == "--selftest")
+    {
+        data_dir = argv[2];
+        load_flags(data_dir + "\\flags_s2core.tsv");
+        load_flags(data_dir + "\\flags_main.tsv");
+        MED = add("med", "CppMediator /Script/Stalker2.Default__CppMediator", false);
+        PC = add("pc", "PlayerController /Game:PersistentLevel.pc", false);
+        BLD = add("build", "CustomConsoleManagerBuild /Game:PersistentLevel.build", false);
+        RK = add("rk", "CustomConsoleManagerRK /Game:PersistentLevel.rk", false);
+        MH = add("mh", "CustomConsoleManagerMH /Game:PersistentLevel.mh", false);
+        for (auto& r : INITS) r.first();
+        int mdCalls = 0;
+        int64_t lastMdAtk = -999;
+        s2m::damage::links().host_cine = [] { return false; };
+        s2m::damage::links().cine_frozen = [] { return false; };
+        s2m::damage::links().god_other = [] { return false; };
+        s2m::damage::links().nd_on = [] { return false; };
+        s2m::damage::links().shot_deny = [](const x0::Ref&) { return false; };
+        s2m::damage::links().last_cause = [](double& age) { age = 1e9; return 0; };
+        s2m::damage::links().md_take = [] { std::vector<s2m::damage::MdHit> q; q.swap(MDQ); return q; };
+        s2m::damage::links().md_find = [](int64_t uid) {
+            for (size_t i = 0; i < W.size(); ++i)
+                if (W[i].live && W[i].pawn && W[i].uid == uid) return ref_of((int)i);
+            return x0::Ref{};
+        };
+        s2m::damage::links().md_apply = [&](const x0::Ref&, const s2m::damage::MdHit&, int64_t atk) { ++mdCalls; lastMdAtk = atk; return 1; };
+        int sf = 0;
+        auto ck = [&](bool ok, const char* what) {
+            std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+            if (!ok) ++sf;
+        };
+        // Decision 2: downsecs defaults to 300 in flags_s2core.tsv.
+        ck(FL.count("downsecs") && FL["downsecs"].num() == 300.0, "downsecs default is 300");
+        // Decision 1 + CRIT-4: host receives client MD without local puppet (farbody / avatar=0), world_epoch works in 2P, atk < 0 when repsync=0.
+        ROLE = "host";
+        NVIEWS = 1;
+        HUB = false;
+        PEER.state = x0::Peer::up;
+        PEER.sessions = 1;
+        SNAP.ok = true;
+        SNAP.recv = 10.0;
+        NOW = 10.0;
+        PUP = -1; // no local puppet!
+        ME = add("me", "BP_Stalker2Character_C /Game:PersistentLevel.me", true);
+        W[ME].hp = 100; W[ME].mx = 100; W[ME].alive = true;
+        int npc = add("npc", "BP_AI_Human_C /Game:PersistentLevel.npc", true);
+        W[npc].uid = 424242; W[npc].hp = 100; W[npc].mx = 100; W[npc].alive = true; W[npc].x = 1000;
+        FL["meleesync"] = x0::Val::I(1);
+        FL["repsync"] = x0::Val::I(0);
+        FL["shotlag"] = x0::Val::I(0);
+        // Send a non-bullet melee MD hit from view 0 with no puppet (19 comma-separated fields).
+        X1["MD"] = "1,424242,25,1,0.5,0,0,6,11,1,0,0,0,0,0,0,0,0,Head";
+        ROWS["md"]();
+        ck(mdCalls == 1 && lastMdAtk == -1, "Decision 1+4: 2P host applies client MD without puppet and with atk=-1 when repsync=0");
+        // HIGH-2: shotgun multi-pellet ShotPend matches multiple MD hits on same shot without attacker field.
+        mdCalls = 0;
+        SNAP.shots = "7;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        X1["MD"] = "2,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,7;3,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Head,7";
+        ROWS["md"]();
+        ck(mdCalls == 2, "HIGH-2: multi-pellet shotgun MD hits both match ShotPend");
+        // HIGH-3: client melee hit (src=11) does not consume bullet g_shotCtx.
+        ROLE = "client";
+        NOW = 20.0;
+        SNAP.recv = 20.0;
+        s2m::damage::MdHit melee{};
+        melee.uid = 424242; melee.f[0] = 20; melee.bone = "Head"; melee.ty = 6; melee.src = 11;
+        MDQ.push_back(melee);
+        ROWS["md"]();
+        std::string mdOut = TAGS["MD"]();
+        ck(mdOut.find(",424242,") != std::string::npos, "HIGH-3: client melee MD emits without stealing shotCtx");
+        std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
+        return sf ? 1 : 0;
+    }
     if (argc < 3) return 2;
     data_dir = argv[1];
     load_flags(data_dir + "\\flags_s2core.tsv");

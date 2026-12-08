@@ -1,0 +1,17 @@
+# unreadable equipped slots: a base sampled with worn gear must not become a phantom drop
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@c1 me 5000 100 0
+@c1 myworn 3=GuardGunAK74_ST
+@c1 vis 1
+run 2
+@c1 wornok 0
+@c1 myworn
+@c1 worlditem w1 GuardGunAK74_ST 5100 100 0
+run 2
+@c1 dstat

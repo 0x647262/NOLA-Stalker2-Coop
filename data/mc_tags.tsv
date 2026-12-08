@@ -4,6 +4,16 @@ sH	sfrom	s	both
 sH	sscope	s	peer
 sH	srelay	i	1
 sH	srule	s	roster
+sHM	smodule	s	session
+sHM	sfrom	s	both
+sHM	sscope	s	peer
+sHM	srelay	i	1
+sHM	srule	s	mod_set_digest
+sMH	smodule	s	session
+sMH	sfrom	s	both
+sMH	sscope	s	peer
+sMH	srelay	i	1
+sMH	srule	s	mod_set_detail
 s@time	smodule	s	session
 s@time	sfrom	s	host
 s@time	sscope	s	host

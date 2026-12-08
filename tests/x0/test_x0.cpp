@@ -1,6 +1,8 @@
 #include "s2x_int.h"
 #include "s2m_csave_logic.h"
 #include "tables_check.h"
+#include "nola_diag.h"
+#include "nola_hash.h"
 #include <Windows.h>
 #include <algorithm>
 #include <cstdio>
@@ -433,6 +435,14 @@ static void t_fake_pair()
     bool resent = false;
     for (auto& l : H.logs) if (l.find("NOLA netrel: sem ack, reenviado: J=ev2") != std::string::npos) resent = true;
     check(resent, "fake pair: resend logged");
+    double recv0 = C.snap.recv;
+    for (int i = 0; i < 150; ++i)
+    {
+        link = false;
+        C.io_step(L, 50 + i * 0.1);
+    }
+    check(C.snap.recv == recv0, "fake pair: unchanged snapshots keep recv");
+    check(C.peer.p.state == Peer::silent, "fake pair: unchanged snapshots still age the peer");
 }
 
 static std::string hub_split(const std::string& body, int v)
@@ -690,6 +700,115 @@ static void t_log()
     check(cnt == 2, "log_n cap");
 }
 
+static void t_diag()
+{
+    check(!nola::diag::enabled(), "diag is disabled until the console command enables it");
+    g_log.clear();
+    nola::diag::set_enabled(false);
+    nola::diag::note("test|off", "off", 0, [] { return std::string("NOLA diag must stay off"); });
+    check(g_log.empty(), "diag disabled emits nothing");
+    nola::diag::set_enabled(true);
+    nola::diag::note("test|on", "on", 0, [] { return std::string("NOLA diag first line"); });
+    nola::diag::note("test|on", "on", 1, [] { return std::string("NOLA diag suppressed line"); });
+    check(g_log.size() == 1 && g_log[0].find("NOLA diag first line") != std::string::npos, "diag enabled logs the first key");
+    // Heartbeat span after >=60s uses now - e.last (not 0.0s).
+    nola::diag::note("test|on", "on", 65.0, [] { return std::string("NOLA diag hb"); });
+    check(g_log.size() == 2 && g_log[1].find("over 65.0 s") != std::string::npos, "diag heartbeat reports real span");
+    // Re-entrant note() inside msg() must not deadlock.
+    nola::diag::note("test|reent", "a", 70.0, [] {
+        nola::diag::note("test|reent2", "b", 70.0, [] { return std::string("NOLA diag nested"); });
+        return std::string("NOLA diag outer");
+    });
+    check(has_log("NOLA diag nested") && has_log("NOLA diag outer"), "diag re-entrant note inside msg does not deadlock");
+    // Overflow cap keeps table bounded and normalizes cause to overflow.
+    for (int i = 0; i < 4200; ++i)
+        nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001, [&] { return "NOLA ovf " + std::to_string(i); });
+    nola::diag::summary();
+    check(!g_log.empty() && g_log.back().find("NOLA diag summary") != std::string::npos && g_log.back().find("unique=4096") != std::string::npos, "diag summary caps keys at kMaxKeys");
+    nola::diag::set_enabled(false);
+    nola::diag::reset();
+    g_log.clear();
+}
+
+static void t_hash()
+{
+    check(nola::hash::xxh64("", 0) == 0xEF46DB3751D8E999ULL, "xxh64 empty vector");
+    check(nola::hash::xxh64("abc", 3) == 0x44BC2CF5AD770999ULL, "xxh64 abc vector");
+    check(nola::hash::xxh64((const char*)nullptr) == 0xEF46DB3751D8E999ULL, "xxh64 null cstr safe");
+    nola::hash::Xxh64 h;
+    h.update(nullptr, 0);
+    std::string buf(100, '\0');
+    for (size_t i = 0; i < buf.size(); ++i) buf[i] = (char)(i * 31 + 7);
+    for (size_t i = 0; i < buf.size(); ++i) h.update(&buf[i], 1);
+    check(h.digest() == nola::hash::xxh64(buf.data(), buf.size()), "xxh64 streaming 1-byte parity");
+}
+
+static void t_bye_and_reset()
+{
+    Bridge B;
+    B.sid = "host-1";
+    B.nonce = "h111";
+    std::string mb;
+    bool fireBye = false;
+    B.mbox.on = [] { return true; };
+    B.mbox.put = [](std::string) {};
+    B.mbox.get = [&](std::string& s) { if (mb.empty()) return false; s = mb; return true; };
+    B.mbox.bye = [&](uint64_t& seen, std::string& bsid, bool& real) {
+        if (!fireBye) return false;
+        fireBye = false;
+        ++seen;
+        bsid = "s1";
+        real = false;
+        return true;
+    };
+    Bridge::LocalIn L;
+    L.ok = true;
+    // Two live packets with advancing t transition PeerTrack to up.
+    mb = "{\"v\":2,\"t\":1.0,\"sid\":\"s1\",\"x\":10,\"y\":20,\"z\":30,\"x1\":\"#H:client,v1,b1,Medium,N1\"}";
+    B.io_step(L, 10.0);
+    mb = "{\"v\":2,\"t\":1.5,\"sid\":\"s1\",\"x\":11,\"y\":20,\"z\":30,\"x1\":\"#H:client,v1,b1,Medium,N1\"}";
+    B.io_step(L, 10.5);
+    check(B.vw[0].peer.p.state == Peer::up && B.vw[0].peer.p.live && !B.vw[0].peer.p.left, "bye regression: peer starts up");
+    // Synthetic BYE (!real): mb_last must NOT revive peer on next tick when mb stays identical.
+    fireBye = true;
+    B.io_step(L, 11.0);
+    check(B.vw[0].peer.p.left && !B.vw[0].peer.p.bye, "bye regression: synthetic BYE marks peer left without bye");
+    B.io_step(L, 12.0);
+    check(B.vw[0].peer.p.left && B.vw[0].peer.p.state == Peer::silent, "bye regression: stale identical mb_last keeps peer left");
+    // Session reset clears p.live and has_first.
+    Bridge& gB = bridge();
+    bool savedLive = gB.vw[0].peer.p.live;
+    bool savedHF = gB.vw[0].peer.has_first;
+    gB.vw[0].peer.p.live = true;
+    gB.vw[0].peer.has_first = true;
+    coop_session_reset();
+    check(!gB.vw[0].peer.p.live && !gB.vw[0].peer.has_first, "coop_session_reset clears live and has_first");
+    gB.vw[0].peer.p.live = savedLive;
+    gB.vw[0].peer.has_first = savedHF;
+}
+
+static void t_io_atomic(const std::wstring& dir)
+{
+    std::wstring p = dir + L"atomic_save.bin";
+    std::string back;
+    check(write_bin(p, std::string("first"), true) && read_bin(p, back) && back == "first", "atomic save write creates the file");
+    check(write_bin(p, std::string("second-longer"), true) && read_bin(p, back) && back == "second-longer", "atomic save write replaces the file");
+    check(!file_exists(p + L".tmp"), "atomic save write leaves no temp after success");
+    HANDLE hold = CreateFileW(p.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(hold != INVALID_HANDLE_VALUE, "atomic save replace test holds the file");
+    bool replaced = write_bin(p, std::string("third"), true);
+    uint32_t err = last_io_error();
+    CloseHandle(hold);
+    check(!replaced && err != 0, "atomic save replace fails while the target is held open and preserves error");
+    check(read_bin(p, back) && back == "second-longer", "failed atomic replace keeps the previous file");
+    WIN32_FIND_DATAW fd{};
+    HANDLE fh = FindFirstFileW((p + L".*.tmp").c_str(), &fd);
+    check(fh == INVALID_HANDLE_VALUE, "failed atomic replace leaves no temp file");
+    if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+    DeleteFileW((p + L".tmp").c_str());
+    DeleteFileW(p.c_str());
+}
+
 static void t_csave()
 {
     using namespace csx;
@@ -758,6 +877,9 @@ int main(int argc, char** argv)
     t_flags_poll(dir);
     t_role(dir);
     t_log();
+    t_diag();
+    t_hash();
+    t_bye_and_reset();
     t_sched();
     t_ref();
     t_data();
@@ -768,6 +890,7 @@ int main(int argc, char** argv)
     t_hub_tag();
     t_views_ur();
     t_csave();
+    t_io_atomic(dir);
     tc_tables(check, L"dev");
     remove_file(dir + L"flags.txt");
     RemoveDirectoryW(dir.c_str());

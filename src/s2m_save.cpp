@@ -4,6 +4,7 @@
 #include "s2m_save.h"
 #include "s2m_text.h"
 #include "s2m_worn.h"
+#include "nola_diag.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -141,6 +142,7 @@ namespace s2m_save
             int done = 0;
             std::optional<double> svPend;
             bool svGo = false;
+            bool svDie = false;
             bool bootGo = false;
             bool dieGo = false;
             std::optional<std::string> goSeq;
@@ -158,6 +160,10 @@ namespace s2m_save
             bool wspWarned = false;
             double hsvAt = -1;
             int hsvN = 0;
+            int hsvKhT = -1;
+            int hsvKhA = -1;
+            std::optional<std::string> hsvSigT;
+            std::optional<std::string> hsvSigA;
         };
         struct Join
         {
@@ -727,10 +733,18 @@ namespace s2m_save
             {
                 if (Q.csWait && t < *N.svPend + 15) return;
                 N.svPend.reset();
+                bool die = N.svDie;
+                N.svDie = false;
                 N.svGo = true;
                 L("NOLA n7sv: o save em confirmacao acabou (ou 15 s): sigo o host agora");
                 n7FollowImpl();
                 N.svGo = false;
+                if (N.stage == "idle" && N.early)
+                {
+                    N.early.reset();
+                    N.dieGo = die;
+                    L("NOLA n7: o retorno cedo adiado nao comecou: o cliente segue o host quando ele terminar de carregar");
+                }
                 return;
             }
             if (Q.csWait || N.stage != "idle" || (v.tickAt && t < *v.tickAt)) return;
@@ -815,6 +829,9 @@ namespace s2m_save
             E->writeBin("n7sv_backup.txt", F("%s.sav, %d passos do host, copiado por cima em %s pelo save %s (%d passos)\n", newest->guid.c_str(), newest->tot, E->dateText().c_str(), pick->guid.c_str(), pick->tot));
             if (!E->writeAbs(*dir + newest->guid + ".sav", data) || svSig(*dir + newest->guid + ".sav") != std::optional<std::string>(pick->sig))
             {
+                nola::diag::note("D2|install|" + pick->guid, "install-verify-fail", E->now(), [&] {
+                    return "NOLA D2 paired save copy onto " + sub8(newest->guid) + " failed or did not verify (sig " + sub8(pick->sig) + "); rolling back the original";
+                });
                 E->writeAbs(*dir + newest->guid + ".sav", old);
                 L("NOLA n7sv: a copia por cima de " + sub8(newest->guid) + " nao conferiu: original devolvido; XLoadLastSave normal (antigo)");
                 svSave(v);
@@ -823,11 +840,19 @@ namespace s2m_save
             E->writeBin("n7ap_" + newest->guid + ".txt", ap);
             E->writeBin("client_applied.txt", ap);
             int was = newest->tot;
+            bool updated = false;
             for (auto& r : v.rows)
                 if (r.seq == newest->seq && r.guid == newest->guid)
                 {
-                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk;
+                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk; r.wc = pick->wc;
+                    updated = true;
                 }
+            if (!updated)
+            {
+                Row nr = *newest;
+                nr.tot = pick->tot; nr.sig = pick->sig; nr.cid = pick->cid; nr.clk = pick->clk; nr.wc = pick->wc;
+                v.rows.push_back(std::move(nr));
+            }
             if (!v.base) v.base.emplace();
             (*v.base)[newest->guid] = pick->sig;
             svSave(v);
@@ -1178,10 +1203,10 @@ namespace s2m_save
             double t = now();
             if (N.stage == "load")
             {
-                if (t - S.at > fl("qrbmax", 240) + 30) { L("NOLA n7: o recarregamento nao terminou: nada restaurado"); N.stage = "idle"; N.snap.reset(); return; }
+                if (t - S.at > fl("qrbmax", 240) + 30) { L("NOLA n7: o recarregamento nao terminou: nada restaurado"); N.stage = "idle"; N.snap.reset(); N.bootGo = false; return; }
                 if (valid(pw) && pw != S.addr && !N.qiReset) { N.qiReset = true; E->qiReset(); }
                 if (Q.rbWait || !valid(pw)) return;
-                if (pw == S.addr) { L("NOLA n7: o pawn nao mudou (nenhum save carregado): nada restaurado"); N.stage = "idle"; N.snap.reset(); return; }
+                if (pw == S.addr) { L("NOLA n7: o pawn nao mudou (nenhum save carregado): nada restaurado"); N.stage = "idle"; N.snap.reset(); N.bootGo = false; return; }
                 if (S.fresh)
                 {
                     L("NOLA sxjoin: mundo do host carregado: o cliente comeca com o jogador do save do host; nenhum item de outra campanha restaurado");
@@ -1429,7 +1454,9 @@ namespace s2m_save
             e.n = n; e.kh = kh; e.guid = guid; e.at = t;
             N.early = e;
             n7FollowImpl();
-            if (N.stage == "idle" && !N.svPend)
+            if (N.stage == "idle" && N.svPend)
+                N.svDie = die;
+            else if (N.stage == "idle" && !N.svPend)
             {
                 N.early.reset();
                 N.dieGo = die;
@@ -1442,7 +1469,7 @@ namespace s2m_save
             if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh) return;
             std::string g, e;
             if (E->wpFreeze(N.hs, *N.kh, g, e))
-                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: %s", N.hs, *N.kh, sub8(g).c_str()));
+                L(F("NOLA wpkg: host save #%d (kh=%d) frozen as the world package source: guid=%s", N.hs, *N.kh, g.c_str()));
             else
                 L(F("NOLA wpkg: host save #%d (kh=%d) NOT frozen: %s; clients get no world package for it", N.hs, *N.kh, e.c_str()));
         }
@@ -1464,7 +1491,7 @@ namespace s2m_save
 
         void wpTick(double t)
         {
-            if (!N.wp || N.sx) return;
+            if (!N.wp || N.sx || E->lsholdBusy()) return;
             Wp& W = *N.wp;
             if (!W.asked)
             {
@@ -1483,7 +1510,7 @@ namespace s2m_save
                 std::string cid, e;
                 bool ok = E->wpTake(W.id, kh, hs, cid, sz, e);
                 if (ok)
-                    L(F("NOLA wpkg: world package received in %.1f s: host save #%d, kh=%d, campaign %s, %lld B%s", t - W.at, hs, kh, cid.c_str(), sz,
+                    L(F("NOLA wpkg: world package received in %.1f s: request %s, host save #%d, kh=%d, campaign %s, %lld B%s", t - W.at, W.id.c_str(), hs, kh, cid.c_str(), sz,
                         hs == W.hs ? "" : F(" (asked for #%d, the host had saved again)", W.hs).c_str()));
                 else
                     L(F("NOLA wpkg: world package of save #%d refused: %s", W.hs, e.c_str()));
@@ -1645,11 +1672,14 @@ namespace s2m_save
             if (hs > N.hs)
             {
                 N.hs = hs;
-                Pair p;
-                p.kind = Pair::table; p.serial = ++pairSerial; p.hs = hs; p.kh = kh; p.cid = cid; p.at = t;
-                Q.n7Pair = p;
-                L(F("NOLA csave1: host salvou (#%d, kh=%d, campanha %s): o cliente salva agora%s", hs, kh, cid.c_str(), ok ? "" : " (NAO: mesma pasta de saves, D13)"));
-                Q.n7Pair.wp = wpAsk(hs, kh, cid, ok, t);
+                if (!E->lsholdBusy())
+                {
+                    Pair p;
+                    p.kind = Pair::table; p.serial = ++pairSerial; p.hs = hs; p.kh = kh; p.cid = cid; p.at = t;
+                    Q.n7Pair = p;
+                    L(F("NOLA csave1: host salvou (#%d, kh=%d, campanha %s): o cliente salva agora%s", hs, kh, cid.c_str(), ok ? "" : " (NAO: mesma pasta de saves, D13)"));
+                    Q.n7Pair.wp = wpAsk(hs, kh, cid, ok, t);
+                }
             }
             wpTick(t);
             wspTick(t);
@@ -1704,12 +1734,12 @@ namespace s2m_save
         void n7Host()
         {
             double t = now();
-            std::string hst = fl("sxjoin") == 1 ? E->sxHost(N.sxLd ? -1 : (N.kh ? *N.kh : -1)) : std::string();
+            std::string hst = fl("sxjoin") == 1 ? E->sxHost((N.sxLd || N.pend) ? -1 : (N.kh ? *N.kh : -1)) : std::string();
             Id pw = pawn();
             if (!valid(pw)) return;
             if (!N.path) N.path = n7Path();
             if (!N.addr) { N.addr = pw; N.pend = t; N.first = true; }
-            else if (pw != *N.addr) { N.addr = pw; N.pend = t; N.first = false; N.sv.reset(); }
+            else if (pw != *N.addr) { N.addr = pw; N.pend = t; N.first = false; N.sxLd = true; N.sv.reset(); N.hsvKhT = -1; N.hsvSigT.reset(); N.hsvAt = -1; }
             if (N.pend && t >= *N.pend + 11 && !Q.rbCheckPending && qlSettled())
             {
                 N.pend.reset();
@@ -1730,12 +1760,21 @@ namespace s2m_save
                 N.hsvAt = t;
                 N.hsvN += 1;
                 if (E->cineFrozen() || E->downed() || E->emNoSave())
+                {
+                    N.hsvKhT = -1;
+                    N.hsvSigT.reset();
                     L(F("NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since; no autosave now (cinematic, downed or no-save zone), try #%d again in %.0f s", N.hsvN, fl("sxhsavegap", 20)));
+                }
                 else
                 {
+                    N.hsvKhT = E->hostLogSize();
+                    N.hsvSigT = n7Sig();
                     std::string e;
                     bool ok = E->joinAutoSave(e);
+                    N.hsvKhA = E->hostLogSize();
+                    N.hsvSigA = n7Sig();
                     L(F("NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since: host join autosave #%d (XTriggerForcedAutoSave through the co-op save mask, ok=%s%s%s)", N.hsvN, ok ? "true" : "false", e.empty() ? "" : ", ", e.c_str()));
+                    L(F("NOLA sxjoin: host join autosave #%d at t=%.1f: kh trigger=%d after-call=%d, save before=%s after-call=%s", N.hsvN, t, N.hsvKhT, N.hsvKhA, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str()));
                 }
             }
             if (t >= N.pollAt)
@@ -1755,6 +1794,13 @@ namespace s2m_save
                     N.kh = E->hostLogSize();
                     N.sxLd = false;
                     L(F("NOLA n7: host salvou (#%d): kh=%d", N.hs, *N.kh));
+                    if (N.hsvKhT >= 0)
+                    {
+                        auto sigD = n7Sig();
+                        L(F("NOLA sxjoin: host join autosave #%d detected as save #%d %.1f s after the trigger: kh trigger=%d after-call=%d detection=%d, save before=%s after-call=%s detection=%s",
+                            N.hsvN, N.hs, t - N.hsvAt, N.hsvKhT, N.hsvKhA, *N.kh, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str(), ts(sigD).c_str()));
+                        N.hsvKhT = -1;
+                    }
                     wpFreeze();
                 }
             }

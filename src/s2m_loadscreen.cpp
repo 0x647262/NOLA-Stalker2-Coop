@@ -316,7 +316,9 @@ namespace
     void vf154_detour(int64_t w)
     {
         lsx::Why y = decide_now(flow_seh());
-        bool gate = g_pressDet && w && x0::Ref::addr((uint64_t)w).valid() && arm_now();
+        uint64_t pab = 0;
+        bool hasPab = w && rd_seh(reinterpret_cast<const void*>(w + 0x300), &pab, 8) && pab != 0;
+        bool gate = g_pressDet && hasPab && x0::Ref::addr((uint64_t)w).valid() && arm_now();
         if (gate)
         {
             if (g_h.on)
@@ -343,8 +345,7 @@ namespace
             x0::logf("NOLA LS: carga #%d completa, tela 'aperte qualquer botao' mantida (%s)", g_n, lsx::why_name(y));
             return;
         }
-        uint64_t pab = 0;
-        if (!w || !rd_seh(reinterpret_cast<const void*>(w + 0x300), &pab, 8) || !pab)
+        if (!hasPab)
         {
             x0::logf("NOLA LS: carga #%d completa, widget sem PressAnyButtonText: tela mantida", g_n);
             return;

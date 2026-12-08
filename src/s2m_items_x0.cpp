@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "s2x.h"
+#include "nola_diag.h"
 #include "s2m_items.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
@@ -13,6 +14,8 @@
 #include "s2m_cgc.h"
 #include "s2m_inter.h"
 #include "s2x_istate_nat.h"
+
+extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
 
 #include <algorithm>
 #include <cstring>
@@ -370,7 +373,8 @@ class XEnv : public Env
         if (!tm.valid() || !x0::prop<double>(tm, "GameTimeSeconds", v)) return std::nullopt;
         return v;
     }
-    double wallSecs() override { return (double)std::time(nullptr); }
+    uint64_t localEpoch() override { return x0::local_world_epoch(); }
+    double wallSecs() override { return (double)x0::wall_ms() / 1000.0; }
     int random(int lo, int hi) override { return std::uniform_int_distribution<int>(lo, hi)(rng_); }
     std::optional<double> keyLatch() override { return latch_; }
     bool keyDownG() override { return x0::key_down('G'); }
@@ -481,14 +485,28 @@ class XEnv : public Env
         if (!x.valid()) return false;
         uintptr_t ctr = ctOf(static_cast<uintptr_t>(x.address()), where);
         if (!ctr) return false;
-        std::vector<NatRaw> buf(1024);
+        thread_local std::vector<NatRaw> buf;
+        const bool grow = buf.size() < 1024;
+        if (grow) buf.resize(1024);
         int n = 0;
-        if (!ctListSeh(ctr, buf.data(), (int)buf.size(), n)) return false;
+        if (!ctListSeh(ctr, buf.data(), (int)buf.size(), n))
+        {
+            if (nola::diag::enabled())
+                nola::diag::note("P1|items|natbuf", "fail", x0::now(), [&] {
+                    return std::string("NOLA P1 natItems: ctListSeh failed (where=") + std::to_string(where) + ")";
+                });
+            return false;
+        }
+        if (nola::diag::enabled())
+            nola::diag::note("P1|items|natbuf", grow ? "grow" : "reuse", x0::now(), [&] {
+                return "NOLA P1 natItems: buffer " + std::string(grow ? "grown" : "reused") + " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
+            });
         for (int i = 0; i < n; ++i)
         {
             const NatRaw& r = buf[(size_t)i];
             if ((!all && !(r.fl & 1)) || r.n <= 0) continue;
             std::string sid;
+            sid.reserve((size_t)r.len);
             for (int k = 0; k < r.len; ++k) sid += (char)(r.s[k] < 128 ? r.s[k] : '?');
             out[sid] += r.n;
         }
@@ -578,6 +596,13 @@ class XEnv : public Env
         if (!c.run()) return false;
         out = (long long)c.ri();
         return true;
+    }
+    bool worn(Obj pawn, std::string& out) override
+    {
+        out.clear();
+        x0::Ref x = to_x(pawn);
+        if (!x.valid()) return false;
+        return s2n_join_api_worn(x.address(), &out);
     }
     std::optional<long long> guid(Obj pawn) override
     {
@@ -922,12 +947,14 @@ X0_MODULE(items)
     });
     x0::key(x0::Mod::items, 'G', [] { g_env.latch(); });
     s2m::damage::links().item_take = [](const std::string& sid) { return on() && s2m_items::itemRemove("P", sid, "1", ""); };
+    s2m::damage::links().item_refresh = [] { return on() ? s2m_items::refreshUI() : std::string("items off"); };
     s2m_quest::hooks().campaign_rotated = [] { if (on()) s2m_items::campaignRotated(); };
     x0::on_role(x0::Mod::items, [](const std::string&, const std::string&) { if (on()) s2m_items::roleChanged(); });
     x0::own_tag(x0::Mod::items, "K", [] { return s2m_items::outK(); });
     x0::own_tag(x0::Mod::items, "X", [] { return s2m_items::outLoot(); });
     for (const char* t : {"C", "R", "Q", "T"}) x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
     x0::own_tag(x0::Mod::items, "G", [] { return s2m_items::outGround(); });
+    x0::own_tag(x0::Mod::items, "GT", [] { return s2m_items::outGroundT(); });
     x0::own_tag(x0::Mod::items, "U", [] { return s2m_items::outU(); });
     x0::own_tag(x0::Mod::items, "Y", [] { return s2m_items::outStash(); });
     x0::own_tag(x0::Mod::items, "YL", [] { return std::string(); });

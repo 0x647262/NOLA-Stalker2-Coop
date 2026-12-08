@@ -5,6 +5,7 @@
 #include "s2m_text.h"
 #include "s2r_steam.h"
 #include "s2x.h"
+#include "nola_diag.h"
 #include "s2x_fr.h"
 
 #include <Windows.h>
@@ -96,6 +97,7 @@ namespace s2r
     void x0_pre_exit()
     {
         S2FR(x0::fr::session_end("quit"));
+        nola::diag::summary();
         if (x0::fi("peerbye", 1) == 1)
         {
             bool ok = x0_bye(300);
@@ -161,9 +163,16 @@ namespace s2r
 
     bool x0_start()
     {
+        bool was = false;
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            Net& n = net();
+            was = n.running();
+            n.stop();
+        }
+        if (was) x0::coop_session_reset();
         std::lock_guard<std::mutex> g(g_mu);
         Net& n = net();
-        n.stop();
         g_seq = 0;
         for (auto& q : g_vseq) q = 0;
         if (!x0::fon("cpp_net"))
@@ -232,10 +241,10 @@ namespace s2r
         return g_net && g_net->running() && g_net->bye(wait_ms);
     }
 
-    bool x0_take_bye(uint64_t& seen, std::string& sid)
+    bool x0_take_bye(uint64_t& seen, std::string& sid, bool* real)
     {
         std::lock_guard<std::mutex> g(g_mu);
-        return g_net && g_net->take_bye(seen, sid);
+        return g_net && g_net->take_bye(seen, sid, real);
     }
 
     bool x0_in_view(int view, std::string& text)
@@ -246,10 +255,10 @@ namespace s2r
         return g_net->take_in(view, text, g_vseq[view]);
     }
 
-    bool x0_take_bye_view(int view, uint64_t& seen, std::string& sid)
+    bool x0_take_bye_view(int view, uint64_t& seen, std::string& sid, bool* real)
     {
         std::lock_guard<std::mutex> g(g_mu);
-        return g_net && g_net->take_bye(view, seen, sid);
+        return g_net && g_net->take_bye(view, seen, sid, real);
     }
 
     bool x0_roster(Roster& r)
@@ -258,6 +267,13 @@ namespace s2r
         if (!g_net || !g_net->running()) return false;
         r = g_net->roster();
         return r.hub;
+    }
+
+    int x0_x1_budget(int view)
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        if (!g_net || !g_net->running()) return 0;
+        return g_net->x1_budget(view);
     }
 
     std::string x0_status()
@@ -309,7 +325,10 @@ namespace s2r
             g_sport = mode == 2 ? port : 0;
         }
         if (was != mode) x0::coop_session_reset();
-        steam_session(mode, peer, port);
+        // The Steam link opens its relay port before set_session_role runs below, so pass the
+        // session-role listen port explicitly instead of reading the stale boot role.
+        const int listen = x0_config_role(mode == 1).listen;
+        steam_session(mode, peer, port, listen);
         if (mode == 0)
         {
             x0_stop();

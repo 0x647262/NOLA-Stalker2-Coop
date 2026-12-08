@@ -243,9 +243,13 @@ namespace m01::ro
     inline void apply(Tf* b, int n, const std::vector<int>& par, const std::vector<Tgt>& tg)
     {
         if (n <= 0 || (int)par.size() != n || tg.empty()) return;
-        std::vector<int> cp(par);
-        std::vector<signed char> mark(n, 0);
-        std::vector<const Tgt*> at(n, nullptr);
+        thread_local std::vector<int> cp;
+        thread_local std::vector<signed char> mark;
+        thread_local std::vector<const Tgt*> at;
+        thread_local std::vector<Loc> loc;
+        cp.assign(par.begin(), par.end());
+        mark.assign((size_t)n, 0);
+        at.assign((size_t)n, nullptr);
         for (const Tgt& t : tg)
         {
             if (t.bone < 0 || t.bone >= n || t.cp < 0 || t.cp >= n || t.cp == t.bone || t.w <= 0) continue;
@@ -256,7 +260,7 @@ namespace m01::ro
         for (int pass = 1; pass <= 2; pass++)
             for (int i = 0; i < n; i++)
                 if (!mark[i] && par[i] >= 0 && par[i] < i && mark[par[i]]) mark[i] = mark[par[i]];
-        std::vector<Loc> loc(n);
+        loc.resize((size_t)n);
         for (int i = 0; i < n; i++)
             if (mark[i] && cp[i] >= 0) loc[i] = local(b[cp[i]], b[i]);
         for (int i = 0; i < n; i++)

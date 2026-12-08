@@ -12,7 +12,11 @@
 #include "s2x_hot.h"
 
 #include "s2x.h"
+#include "s2m_cgc.h"
 #include "s2m_cgcmc_logic.h"
+
+extern "C" bool s2m_alife_disarm_unit(void* unit, const char* site);
+extern "C" bool s2m_alife_unit_bad98(void* unit, const char* site);
 
 namespace
 {
@@ -121,6 +125,11 @@ namespace
     uint64_t __fastcall off_detour(int64_t mgr, int64_t unit)
     {
         if (mgr) InterlockedExchange64(&g_ring, mgr);
+        if (unit)
+        {
+            s2m_alife_disarm_unit(reinterpret_cast<void*>(unit), "0x221f272");
+            if (s2m_alife_unit_bad98(reinterpret_cast<void*>(unit), "0x221f272")) return 0;
+        }
         if (g_on && unit && near_remote(unit)) return 0;
         return reinterpret_cast<OffFn>(g_tramp)(mgr, unit);
     }
@@ -164,6 +173,7 @@ namespace
 
     uint64_t __fastcall far_detour(int64_t unit, float k)
     {
+        if (unit) s2m_alife_disarm_unit(reinterpret_cast<void*>(unit), "0x221f7d8");
         uint64_t r = reinterpret_cast<FarFn>(g_ftramp)(unit, k);
         if (!g_aon || !unit || !(r & 0xff)) return r;
         cgcmc::P u;
@@ -262,7 +272,7 @@ namespace
         static const uint8_t r[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00};
         static const uint8_t m[] = {0x48, 0x83, 0xec, 0x28, 0x8b, 0x05};
         uint8_t* p = exe() + 0x221f272;
-        if (!eq_seh(p, k, sizeof k) || !eq_seh(exe() + 0xd2352, r, sizeof r) || !eq_seh(exe() + 0xd1fc4, m, sizeof m))
+        if (!eq_seh(p, k, sizeof k) || (!s2m_cgc::installed() && !eq_seh(exe() + 0xd2352, r, sizeof r)) || !eq_seh(exe() + 0xd1fc4, m, sizeof m))
         {
             x0::log("NOLA corpsemc: bytes da decisao offline do A-Life (exe+0x221f272) diferentes do esperado: corpos so ficam online perto do host");
             return false;
@@ -303,8 +313,9 @@ namespace
             cs = cgcmc::extra_centres(vs, kAge);
         }
         int n = (int)cs.size() < kMax ? (int)cs.size() : kMax;
-        if ((on || al) && n > 0 && !install()) on = false;
-        if (al && cgcmc::wants_unit(al, host, (size_t)n) && !install_alife()) al = false;
+        bool guard = x0::fi("alifenull", 1) == 1;
+        if (((on && n > 0) || guard) && !install()) on = false;
+        if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard) && !install_alife()) al = false;
         if (!on && !al) n = 0;
         AcquireSRWLockExclusive(&g_lk);
         for (int i = 0; i < n; i++) g_cs[i] = cs[i];

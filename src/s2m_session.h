@@ -32,6 +32,8 @@ struct RemoteInfo {
     std::optional<double> t;
     std::string sid;
     std::string hello;
+    std::string manifest;
+    std::string detail;
     bool left = false;
     bool bye = false;
     bool local = false;
@@ -48,6 +50,9 @@ public:
     virtual ~Env() {}
     virtual double clock() = 0;
     virtual long long unixTime() = 0;
+    // Wall clock in milliseconds. The default keeps old test environments working;
+    // the game environment overrides it with the precise system clock.
+    virtual long long wallMs() { return unixTime() * 1000; }
     virtual void log(const std::string& line) = 0;
     virtual void screen(const char*, const std::string&, double) {}
     virtual void screenClear(const char*) {}
@@ -79,6 +84,11 @@ public:
     virtual std::string modVer() = 0;
     virtual std::string coreVer() = 0;
     virtual std::string buildMd5() = 0;
+    virtual std::string modManifest() = 0;
+    virtual std::string modDetail() { return {}; }
+    // Budget for the #MH payload measured per peer; 0 = not measured yet.
+    virtual int modDetailBudget() { return 0; }
+    virtual std::string modDetailForBudget(int budget) { (void)budget; return modDetail(); }
 
     virtual bool readClock(Clock& c) = 0;
     virtual int targetWeather() = 0;
@@ -127,7 +137,10 @@ struct Peer {
     bool helloOk = false;
     std::optional<double> firstT;
     bool hasId = false;
-    std::string id, sid, nonce, role, mod, core, diff;
+    std::string id, sid, nonce, role, mod, core, diff, manifest, detail;
+    bool detailChecked = false, modWarned = false;
+    double sessAt = -1e9;
+    int detailBad = 0;
     int ups = 0;
     int sessions = 0;
     int lefts = 0;
@@ -190,10 +203,27 @@ public:
     void tick100();
     void tick1000();
     void onSnapshot();
+    void onHc(const std::string& payload);
     void onFlagChanged(const std::string& key, const Val& after);
     std::string outHello();
+    std::string outManifest();
+    std::string outManifestDetail();
     std::string outEm();
     std::string outTail();
+    // Dedicated #HC producer: full on content change, keyframe every few seconds,
+    // empty when byte-identical. Never consumed by the shared SL/SB tail.
+    std::string outHc();
+    // Clock sentinel exchange (#CK request / #CR reply) and conversions.
+    std::string outClock();
+    std::string outClockReply();
+    std::string outClockView(int view);
+    std::string outClockReplyView(int view);
+    void clockPing();
+    std::string clockState() const;
+    bool sentinelLocal(long long wallMs, long long& out) const;
+    bool sentinelPeer(long long peerWallMs, long long& out) const;
+    bool sentinelPeerView(int view, long long peerWallMs, long long& out) const;
+    bool hcAdopted(const std::string& key) const { return hc_.ad.count(key) != 0; }
     std::string headTimeFields();
     bool emNoSave() const { return em_.noSave; }
     bool emGod() const { return !em_.god.empty(); }
@@ -272,11 +302,56 @@ private:
     };
     struct Hc {
         std::map<std::string, Val> own, ad;
-        std::string sumKey, mdKey, noLog;
+        std::string sumKey, mdKey, noLog, lastAdopt;
         std::optional<double> noAt;
         std::string outS;
         double outAt = 0;
         bool hasOut = false;
+        std::string lastSent;
+        double lastSentAt = -1e9;
+        std::string forceKey;
+        uint64_t omitN = 0;
+        double logAt = -1e9;
+        double lastFullAt = -1e9;
+        bool inSync = false;
+        std::string rxBuf;
+        bool hasRx = false;
+    };
+    // Per-session clock sentinel. All steady values are local steady milliseconds;
+    // the offset/skew are only valid while `valid` and `now - at` is fresh.
+    struct CkSample {
+        double at = -1e9;
+        double rttMs = 0;
+        double offsetMs = 0;
+        long long wallSkewLocalMs = 0;
+    };
+    struct Ck {
+        bool valid = false;
+        std::string nonce;
+        double at = -1e9;
+        double rttMs = 0, offsetMs = 0;
+        long long wallSkewLocalMs = 0;
+        int samples = 0;
+        int rejected = 0;
+        std::string lastReject;
+        std::vector<CkSample> win;
+    };
+    struct CkReq {
+        bool pending = false;
+        bool emit = false;
+        std::string nonce;
+        double t0 = 0;
+        long long w0 = 0;
+        double sentAt = -1e9;
+        long long n = 0;
+    };
+    struct Tb {
+        bool on = false;
+        long long wall0 = 0;
+        double steady0 = 0;
+        long long lastWall = 0;
+        double lastSteady = 0;
+        int resets = 0;
     };
     struct Np {
         int n = 0, sup = 0;
@@ -294,6 +369,7 @@ private:
     void fastTime();
     void peerTick();
     void viewsTick();
+    void modCheck(Peer& p, const std::string& who);
     int playersUp() const;
     std::string leftMsg(int pid) const;
     void wxTick();
@@ -302,6 +378,9 @@ private:
     void slTick();
     void sleepStep();
     void hcTick();
+    void clockTick();
+    void clockReply(int v, const std::string& in, double now);
+    void clockAnswer(int v, const std::string& in, double now);
 
     void emRelease(const std::string& why);
     bool emReset(const std::string& why);
@@ -335,6 +414,15 @@ private:
     Em em_;
     Sl sl_;
     Hc hc_;
+    Ck ck_[kViews];
+    CkReq ckReq_[kViews];
+    Tb tb_;
+    std::string ckReply_[kViews];
+    double ckReplyUntil_[kViews] = {-1e9, -1e9, -1e9, -1e9};
+    std::string ckLastNonce_[kViews];
+    double ckLastNonceAt_[kViews] = {-1e9, -1e9, -1e9, -1e9};
+    double ckNext_[kViews] = {-1e9, -1e9, -1e9, -1e9};
+    int ckSess_[kViews] = {-1, -1, -1, -1};
     Np np_;
     std::optional<double> gameSecs_, gtod_, wtod_;
     std::optional<int> wxCache_;
@@ -342,6 +430,9 @@ private:
     double wxAt_ = 0;
     double syncAtGt_ = 0, syncAtWt_ = 0;
     int settimeDone_ = 0;
+    double mdBurstUntil_ = -1e9;
+    double mdNext_ = 0;
+    int mdSess_ = -1;
     bool cslp_ = false;
     int errs_ = 0;
     int errSleep_ = 0, errHc_ = 0, errNp_ = 0, errTick_ = 0;

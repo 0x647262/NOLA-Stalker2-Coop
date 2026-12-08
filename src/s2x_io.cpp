@@ -1,6 +1,7 @@
 #include "s2x_int.h"
 #include <algorithm>
 #include "s2x_fr.h"
+#include "nola_diag.h"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -12,6 +13,23 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+
+namespace x0
+{
+    namespace
+    {
+        struct DiagLogSink
+        {
+            DiagLogSink()
+            {
+                ::nola::diag::set_log([](const std::string& s) {
+                    if (in::off_game_thread()) post([s] { log(s); });
+                    else log(s);
+                });
+            }
+        } g_diagLogSink;
+    }
+}
 
 namespace x0::in
 {
@@ -108,48 +126,97 @@ namespace x0::in
         s.cur = &s.role;
     }
 
+    thread_local int tl_io_error = 0;
+
     bool read_all(const std::wstring& path, std::string& out)
     {
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return false;
+        if (h == INVALID_HANDLE_VALUE) { tl_io_error = (int)GetLastError(); return false; }
         LARGE_INTEGER sz{};
-        if (!GetFileSizeEx(h, &sz) || sz.QuadPart > (1LL << 30)) { CloseHandle(h); return false; }
-        out.resize((size_t)sz.QuadPart);
-        DWORD got = 0;
-        bool ok = sz.QuadPart == 0 || ReadFile(h, out.data(), (DWORD)sz.QuadPart, &got, nullptr);
+        if (!GetFileSizeEx(h, &sz)) { tl_io_error = (int)GetLastError(); CloseHandle(h); return false; }
+        if (sz.QuadPart < 0 || sz.QuadPart > (1LL << 30)) { tl_io_error = ERROR_FILE_TOO_LARGE; CloseHandle(h); return false; }
+        size_t need = (size_t)sz.QuadPart;
+        out.resize(need);
+        size_t off = 0;
+        while (off < need)
+        {
+            DWORD got = 0;
+            DWORD want = (DWORD)std::min<size_t>(need - off, 1u << 30);
+            BOOL ok = ReadFile(h, out.data() + off, want, &got, nullptr);
+            if (!ok || got == 0)
+            {
+                tl_io_error = ok ? ERROR_HANDLE_EOF : (int)GetLastError();
+                out.clear();
+                CloseHandle(h);
+                return false;
+            }
+            off += got;
+        }
         CloseHandle(h);
-        if (!ok) return false;
-        out.resize(got);
+        tl_io_error = 0;
         return true;
     }
 
-    static bool write_raw(const std::wstring& path, std::string_view bytes, DWORD disp, bool append)
+    static bool write_raw(const std::wstring& path, std::string_view bytes, DWORD disp, bool append, bool flush = false)
     {
         HANDLE h = CreateFileW(path.c_str(), append ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ, nullptr, disp, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        DWORD put = 0;
-        bool ok = bytes.empty() || (WriteFile(h, bytes.data(), (DWORD)bytes.size(), &put, nullptr) && put == bytes.size());
+        if (h == INVALID_HANDLE_VALUE) { tl_io_error = (int)GetLastError(); return false; }
+        size_t off = 0;
+        bool ok = true;
+        while (off < bytes.size())
+        {
+            DWORD put = 0;
+            DWORD want = (DWORD)std::min<size_t>(bytes.size() - off, 1u << 30);
+            BOOL wr = WriteFile(h, bytes.data() + off, want, &put, nullptr);
+            if (!wr || put == 0)
+            {
+                tl_io_error = wr ? ERROR_WRITE_FAULT : (int)GetLastError();
+                ok = false;
+                break;
+            }
+            off += put;
+        }
+        if (ok && flush && !FlushFileBuffers(h))
+        {
+            tl_io_error = (int)GetLastError();
+            ok = false;
+        }
         CloseHandle(h);
+        if (ok) tl_io_error = 0;
         return ok;
     }
 
     bool write_atomic(const std::wstring& path, std::string_view bytes)
     {
-        std::wstring tmp = path + L".tmp";
-        if (!write_raw(tmp, bytes, CREATE_ALWAYS, false)) return false;
-        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-        DeleteFileW(path.c_str());
-        return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        static std::atomic<uint64_t> seq{0};
+        const uint64_t s = seq.fetch_add(1, std::memory_order_relaxed);
+        std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetCurrentThreadId()) + L"." + std::to_wstring(s) + L".tmp";
+        if (!write_raw(tmp, bytes, CREATE_ALWAYS, false, false))
+        {
+            int err = tl_io_error;
+            DeleteFileW(tmp.c_str());
+            tl_io_error = err;
+            return false;
+        }
+        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { tl_io_error = 0; return true; }
+        DWORD mvErr = GetLastError();
+        if (ReplaceFileW(path.c_str(), tmp.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr)) { tl_io_error = 0; return true; }
+        DWORD rpErr = GetLastError();
+        DeleteFileW(tmp.c_str());
+        tl_io_error = (int)(rpErr == ERROR_FILE_NOT_FOUND ? mvErr : rpErr);
+        return false;
     }
 
     static std::string to_crlf(std::string_view t)
     {
         std::string o;
         o.reserve(t.size() + t.size() / 16);
+        char prev = 0;
         for (char c : t)
         {
-            if (c == '\n') o += '\r';
+            if (c == '\n' && prev != '\r') o += '\r';
             o += c;
+            prev = c;
         }
         return o;
     }
@@ -273,11 +340,7 @@ namespace x0::in
 
 namespace x0
 {
-    double now()
-    {
-        static const auto t0 = std::chrono::steady_clock::now();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    }
+    double now() { return ::nola::diag::now(); }
     int64_t wall_ms()
     {
         FILETIME ft;
@@ -391,6 +454,7 @@ namespace x0
     bool append_text(const std::wstring& path, std::string_view text) { return in::write_raw(path, in::to_crlf(text), OPEN_ALWAYS, true); }
     bool file_exists(const std::wstring& path) { return in::file_ok(path); }
     bool remove_file(const std::wstring& path) { return DeleteFileW(path.c_str()) != 0; }
+    int last_io_error() { return in::tl_io_error; }
     std::vector<std::string> split(std::string_view s, char sep, bool keep_empty)
     {
         std::vector<std::string> v;

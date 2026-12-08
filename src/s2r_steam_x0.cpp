@@ -45,7 +45,7 @@ namespace s2r
             return n == steam::Net::steam;
         }
 
-        steam::HostOpts host_opts()
+        steam::HostOpts host_opts(int listen = 0)
         {
             Config c = x0_config();
             steam::HostOpts o;
@@ -53,7 +53,7 @@ namespace s2r
             o.multi = c.maxclients > 1;
             o.open = x0::fi("steamdev", 0) == 1;
             o.tag = x0::fs("steamtag", "nola-dev");
-            o.relay_port = c.listen;
+            o.relay_port = listen > 0 ? listen : c.listen;
             return o;
         }
 
@@ -110,7 +110,7 @@ namespace s2r
             case K::joined:
             {
                 n.kind = SteamNote::Kind::joined;
-                int lp = x0_config().listen;
+                int lp = x0_config_role(false).listen;
                 steam::Link* l = link_ready();
                 if (!l)
                 {
@@ -211,7 +211,7 @@ namespace s2r
         return true;
     }
 
-    void steam_session(int mode, const std::string& peer, int port)
+    void steam_session(int mode, const std::string& peer, int port, int listen_port)
     {
         steam::Link* l = nullptr;
         {
@@ -219,10 +219,11 @@ namespace s2r
             if (g_link && g_link->running()) l = g_link;
         }
         if (!l) return;
+        const int lp = listen_port > 0 ? listen_port : x0_config().listen;
         if (mode == 1)
         {
             g_invited = false;
-            l->host_open(host_opts());
+            l->host_open(host_opts(lp));
             return;
         }
         if (mode == 0)
@@ -231,8 +232,12 @@ namespace s2r
             l->leave();
             return;
         }
-        if (peer == "127.0.0.1" && port == l->port()) l->set_relay_port(x0_config().listen);
-        else l->leave();
+        if (peer == "127.0.0.1" && port == l->port()) l->set_relay_port(lp);
+        else
+        {
+            l->host_close();
+            l->leave();
+        }
     }
 
     bool steam_host_peer(std::string& host, int& port)
@@ -306,12 +311,33 @@ namespace s2r
             return g_link->status();
         }
 
+        void apply_host()
+        {
+            if (x0_session_mode() != 1) return;
+            steam::HostOpts o = host_opts();
+            std::lock_guard<std::mutex> g(g_smu);
+            if (g_link && g_link->running() && g_link->hosting()) g_link->host_open(o);
+        }
+
         void reg_init()
         {
             if (g_hooked) return;
             g_hooked = true;
-            for (const char* k : {"net", "netsteamwait", "cpp_net", "netlisten", "steamdev", "steamtag"})
+            // Only flags that change how the link starts need a stop/start.
+            for (const char* k : {"net", "cpp_net", "netlisten"})
                 x0::on_flag(x0::Mod::x0, k, [](const std::string&, const x0::Val&, const x0::Val&) { restart(); });
+            // netsteamwait only bounds a future start; retry now only when the link is not running.
+            x0::on_flag(x0::Mod::x0, "netsteamwait", [](const std::string&, const x0::Val&, const x0::Val&) {
+                bool run = false;
+                {
+                    std::lock_guard<std::mutex> g(g_smu);
+                    run = g_link && g_link->running();
+                }
+                if (!run) restart();
+            });
+            // Lobby type/tag are applied by host_open without reconnecting the link.
+            for (const char* k : {"steamdev", "steamtag"})
+                x0::on_flag(x0::Mod::x0, k, [](const std::string&, const x0::Val&, const x0::Val&) { apply_host(); });
             x0::on_flag(x0::Mod::x0, "maxclients", [](const std::string&, const x0::Val&, const x0::Val&) {
                 if (x0_session_mode() != 1) return;
                 steam::HostOpts o = host_opts();

@@ -1,0 +1,34 @@
+CMD role host
+CMD views 2
+CMD pawn 100
+CMD t 1
+CMD pos 0 0 0
+CMD vpeer 1 up 1
+CMD vpart 1 QN c,5,ANCQ01_OnTriggerEnterEvent_Roof
+CMD trigcode -6 -6 -6
+CMD run 1
+LOG NOLA qev: s2u_qevent.tsv nao encontrado
+LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=5 (pid 2) -> gatilho 35EA13774575CF2337E7258DEDB14432: o jogador do host entra pelo TriggerManager (sem teleporte, volta ao lugar real) r=-6 fake
+LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=5 (pid 2): trigger r=-6 can be retried, queued (view 1, 1 of 3 in 1.0 s)
+LOG NOLA qbranch: s2u_qbranch.tsv ausente: escolhas e ramos de missao nao sao forcados
+LOG NOLA qcatch: s2u_qcatch.tsv ausente: o catch-up de nos de missao fica desligado
+OUT #QD:h,-,0,-,0;
+CMD run 3
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: retry of origem c ANCQ01_OnTriggerEnterEvent_Roof seq=5 (pid 2): r=-6, try 3 of 3 in 1.0 s
+OUT #QD:h,-,0,-,0;
+STUB trig 35EA13774575CF2337E7258DEDB14432 x
+LOG NOLA qn: retry of origem c ANCQ01_OnTriggerEnterEvent_Roof seq=5 (pid 2): gave up after 3 tries (last r=-6), graph untouched (a trigger that never entered has no node to end)
+OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0
+CMD vpeer 1 up 2
+CMD run 1
+LOG NOLA qn: peer session changed: retry queue and receipt dedupe cleared (no cross-session retry)
+LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=5 (pid 2): ja disparado ha 4.0 s (outro jogador ou repeticao): nada repetido (aviso limitado a 1/10 s)
+OUT #QD:h,-,0,-,0;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0

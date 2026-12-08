@@ -212,6 +212,7 @@ namespace
         std::wstring br = x0::bridge_dir();
         std::string none;
         s2n_join_api_want(&br, &none);
+        if (F_ldstrip.on() && g_h.raw.data && g_h.raw.num > 0) strip_load(&g_h.raw);
         g_last = "stock: " + why;
         x0::logf("NOLA lshold: %s: the client's own save loads unchanged and the host's world follows in the world (sxjoin)", why.c_str());
         resume(g_h.raw, "own save");
@@ -359,14 +360,14 @@ namespace
         g.code = (uint8_t)(code & 0xff);
         g.rawNum = raw->data && raw->num > 0 ? (uint64_t)raw->num : 0;
         if (g.rawNum >= 4) rd_seh(raw->data, &g.rawHead, 4);
-        if (lsh::strip_wanted(g, F_ldstrip.i()))
-        {
-            strip_load(raw);
-            g.rawNum = raw->data && raw->num > 0 ? (uint64_t)raw->num : 0;
-        }
         lsh::Why y = lsh::decide(g);
         if (y != lsh::Why::hold)
         {
+            if (lsh::strip_wanted(g, F_ldstrip.i()))
+            {
+                strip_load(raw);
+                g.rawNum = raw->data && raw->num > 0 ? (uint64_t)raw->num : 0;
+            }
             if (y != lsh::Why::off && y != lsh::Why::host && y != lsh::Why::notload)
                 x0::logf("NOLA lshold: save load not held (%s, %llu B raw)", lsh::why_name(y), (unsigned long long)g.rawNum);
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
@@ -433,3 +434,5 @@ namespace
 
     ::x0::ModReg g_reg(::x0::Mod::save, "lshold", &init);
 }
+
+extern "C" bool s2m_lshold_busy() { return g_h.on; }

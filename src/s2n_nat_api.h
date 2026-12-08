@@ -109,5 +109,5 @@ namespace s2nat
     bool census_hk(int32_t uid);
 #endif
     void feed_mode(bool on);
-    void feed(const std::string& text);
+    void feed(std::string text, double now);
 }

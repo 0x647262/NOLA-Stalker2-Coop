@@ -43,13 +43,14 @@ c1 LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;Bandagex2 (total 3)
 c1 LOG NOLA ptake: tirado do recipiente 60E63E8B813B51B0: Bandagex2
 h LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;Bandagex2 (total 3)
 h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 1 (1.9 s)
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 2 (primeiro a pedir)
+h STUB inter BP_Box_C_1 1
+h LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
 c2 LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;Bandagex2 (total 3)
 c3 LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;Bandagex2 (total 3)
-c1 STUB inter BP_Box_C_1 0
-c1 LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 2: BP_Box_C_1 interaction off here (1 components)
 c2 STUB inter BP_Box_C_1 1
 c2 LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
+c3 STUB inter BP_Box_C_1 1
+c3 LOG NOLA cbusy: BP_Box_C@520,30,1 free again (released by the host): interaction back on 1 components
 h LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
 c2 LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
 c3 LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
@@ -59,6 +60,13 @@ c2 LOG NOLA LOCK_REQ BP_Box_C@520,30,1
 c2 LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
 c2 LOG NOLA itake: 0 recipientes em s2u_cont.tsv
 c2 LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
+h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 2 (primeiro a pedir)
+h STUB inter BP_Box_C_1 0
+h LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 2: BP_Box_C_1 interaction off here (1 components)
+c1 STUB inter BP_Box_C_1 0
+c1 LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 2: BP_Box_C_1 interaction off here (1 components)
+c3 STUB inter BP_Box_C_1 0
+c3 LOG NOLA cbusy: BP_Box_C@520,30,1 in use by pid 2: BP_Box_C_1 interaction off here (1 components)
 c2 STUB nput Bandage -2 BP_Box_C_1
 c2 STUB refresh
 c2 LOG NOLA lscont: 60E63E8B813B51B0 igualado a lista comum na janela aberta (1 tiradas contadas; nada tirado do jogador, janela aberta): +[] -[Bandagex2]

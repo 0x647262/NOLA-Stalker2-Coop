@@ -16,25 +16,38 @@
 #endif
 
 #include "s2r_net.h"
+#include "s2r_budget_logic.h"
+#include "nola_diag.h"
 
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 
 #pragma comment(lib, "ws2_32.lib")
 
 namespace s2r
 {
+    namespace
+    {
+        double p1_now()
+        {
+            return nola::diag::now();
+        }
+    }
+
     static std::string fmt(const char* f, ...)
     {
         char buf[2048];
@@ -281,6 +294,15 @@ namespace s2r
                 while (true)
                 {
                     if (p >= e) return fail("Unterminated string starting at");
+                    const char* run = p;
+                    while (p < e)
+                    {
+                        unsigned char u = (unsigned char)*p;
+                        if (u == '"' || u == '\\' || u < 0x20) break;
+                        ++p;
+                    }
+                    if (p > run) out.append(run, (size_t)(p - run));
+                    if (p >= e) return fail("Unterminated string starting at");
                     char c = *p;
                     if (c == '"')
                     {
@@ -288,12 +310,6 @@ namespace s2r
                         return true;
                     }
                     if ((uint8_t)c < 0x20) return fail("Invalid control character at");
-                    if (c != '\\')
-                    {
-                        out.push_back(c);
-                        ++p;
-                        continue;
-                    }
                     ++p;
                     if (p >= e) return fail("Unterminated string starting at");
                     char x = *p++;
@@ -491,14 +507,9 @@ namespace s2r
             }
         };
 
-        bool parse(std::string_view text, V& out, std::string* err)
+        static bool parse_checked(std::string_view text, V& out, std::string* err)
         {
             out = V{};
-            if (!utf8_valid(text))
-            {
-                if (err) *err = "invalid utf-8";
-                return false;
-            }
             Parser ps{text.data(), text.data() + text.size(), text.data(), {}};
             ps.ws();
             if (!ps.value(out, 0))
@@ -516,57 +527,81 @@ namespace s2r
             return true;
         }
 
-        std::string float_repr(double x)
+        bool parse(std::string_view text, V& out, std::string* err)
         {
-            if (std::isnan(x)) return "nan";
-            if (std::isinf(x)) return x > 0 ? "inf" : "-inf";
+            out = V{};
+            if (!utf8_valid(text))
+            {
+                if (err) *err = "invalid utf-8";
+                return false;
+            }
+            return parse_checked(text, out, err);
+        }
+
+        static void append_float_repr(double x, std::string& out)
+        {
+            if (std::isnan(x)) { out += "nan"; return; }
+            if (std::isinf(x)) { out += x > 0 ? "inf" : "-inf"; return; }
             char buf[64];
             auto r = std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::scientific);
-            std::string sc(buf, r.ptr);
-            std::string out;
-            size_t i = 0;
-            if (sc[0] == '-')
+            const char* p = buf;
+            const char* end = r.ptr;
+            if (p < end && *p == '-') { out.push_back('-'); ++p; }
+            const char* ep = p;
+            while (ep < end && *ep != 'e') ++ep;
+            char digits[64];
+            int n = 0;
+            for (const char* k = p; k < ep; ++k)
+                if (*k != '.') digits[n++] = *k;
+            int ex = 0;
+            if (ep < end)
             {
-                out.push_back('-');
-                i = 1;
+                const char* es = ep + 1;
+                bool neg = false;
+                if (es < end && (*es == '-' || *es == '+')) { neg = (*es == '-'); ++es; }
+                while (es < end && *es >= '0' && *es <= '9') { ex = ex * 10 + (*es - '0'); ++es; }
+                if (neg) ex = -ex;
             }
-            size_t epos = sc.find('e');
-            std::string digits;
-            for (size_t k = i; k < epos; ++k)
-                if (sc[k] != '.') digits.push_back(sc[k]);
-            int ex = std::atoi(sc.c_str() + epos + 1);
             int decpt = ex + 1;
-            int n = (int)digits.size();
             if (decpt <= -4 || decpt > 16)
             {
                 out.push_back(digits[0]);
                 if (n > 1)
                 {
                     out.push_back('.');
-                    out.append(digits, 1, std::string::npos);
+                    out.append(digits + 1, (size_t)(n - 1));
                 }
                 int e2 = decpt - 1;
-                out += fmt("e%c%02d", e2 < 0 ? '-' : '+', e2 < 0 ? -e2 : e2);
-                return out;
+                char eb[16];
+                int el = std::snprintf(eb, sizeof(eb), "e%c%02d", e2 < 0 ? '-' : '+', e2 < 0 ? -e2 : e2);
+                out.append(eb, (size_t)el);
+                return;
             }
             if (decpt <= 0)
             {
-                out += "0.";
+                out.append("0.", 2);
                 out.append((size_t)(-decpt), '0');
-                out += digits;
+                out.append(digits, (size_t)n);
             }
             else if (decpt >= n)
             {
-                out += digits;
+                out.append(digits, (size_t)n);
                 out.append((size_t)(decpt - n), '0');
-                out += ".0";
+                out.append(".0", 2);
             }
             else
             {
-                out.append(digits, 0, (size_t)decpt);
+                out.append(digits, (size_t)decpt);
                 out.push_back('.');
-                out.append(digits, (size_t)decpt, std::string::npos);
+                out.append(digits + decpt, (size_t)(n - decpt));
             }
+        }
+
+        std::string float_repr(double x)
+        {
+            std::string out;
+            out.reserve(24);
+            append_float_repr(x, out);
             return out;
         }
 
@@ -623,7 +658,7 @@ namespace s2r
             case V::real:
                 if (std::isnan(v.d)) o += "NaN";
                 else if (std::isinf(v.d)) o += v.d > 0 ? "Infinity" : "-Infinity";
-                else o += float_repr(v.d);
+                else append_float_repr(v.d, o);
                 return;
             case V::string: dump_str(v.s, o); return;
             case V::array:
@@ -908,56 +943,55 @@ namespace s2r
 
         static void build_lengths(const uint32_t* freq, int nsym, int maxbits, uint8_t* len)
         {
-            std::vector<uint32_t> f(freq, freq + nsym);
+            uint32_t f[286];
+            std::memcpy(f, freq, (size_t)nsym * sizeof(uint32_t));
+            struct Node
+            {
+                uint64_t w;
+                int left, right;
+            };
+            using Item = std::pair<uint64_t, int>;
+            Node nodes[572];
+            Item heap[286];
+            std::pair<int, int> st[572];
+            auto cmp = [](const Item& a, const Item& b) { return a.first > b.first; };
             while (true)
             {
                 std::fill(len, len + nsym, (uint8_t)0);
-                struct Node
-                {
-                    uint64_t w;
-                    int left, right;
-                };
-                std::vector<Node> nodes;
-                std::vector<int> leaf_node(nsym, -1);
-                using Item = std::pair<uint64_t, int>;
-                std::vector<Item> heap;
+                int nn = 0, hn = 0;
                 for (int s = 0; s < nsym; ++s)
                     if (f[s])
                     {
-                        leaf_node[s] = (int)nodes.size();
-                        nodes.push_back({f[s], -1 - s, -1});
-                        heap.push_back({((uint64_t)f[s] << 20) | (uint64_t)s, leaf_node[s]});
+                        nodes[nn] = {f[s], -1 - s, -1};
+                        heap[hn++] = {((uint64_t)f[s] << 20) | (uint64_t)s, nn};
+                        ++nn;
                     }
-                if (heap.empty()) return;
-                if (heap.size() == 1)
+                if (hn == 0) return;
+                if (hn == 1)
                 {
                     for (int s = 0; s < nsym; ++s)
                         if (f[s]) len[s] = 1;
                     return;
                 }
-                auto cmp = [](const Item& a, const Item& b) { return a.first > b.first; };
-                std::make_heap(heap.begin(), heap.end(), cmp);
+                std::make_heap(heap, heap + hn, cmp);
                 uint64_t seq = (uint64_t)nsym;
-                while (heap.size() > 1)
+                while (hn > 1)
                 {
-                    std::pop_heap(heap.begin(), heap.end(), cmp);
-                    Item a = heap.back();
-                    heap.pop_back();
-                    std::pop_heap(heap.begin(), heap.end(), cmp);
-                    Item b = heap.back();
-                    heap.pop_back();
+                    std::pop_heap(heap, heap + hn, cmp);
+                    Item a = heap[--hn];
+                    std::pop_heap(heap, heap + hn, cmp);
+                    Item b = heap[--hn];
                     uint64_t w = nodes[a.second].w + nodes[b.second].w;
-                    nodes.push_back({w, a.second, b.second});
-                    heap.push_back({(w << 20) | (seq++ & 0xFFFFF), (int)nodes.size() - 1});
-                    std::push_heap(heap.begin(), heap.end(), cmp);
+                    nodes[nn] = {w, a.second, b.second};
+                    heap[hn++] = {(w << 20) | (seq++ & 0xFFFFF), nn};
+                    ++nn;
+                    std::push_heap(heap, heap + hn, cmp);
                 }
-                int maxd = 0;
-                std::vector<std::pair<int, int>> st;
-                st.push_back({heap[0].second, 0});
-                while (!st.empty())
+                int maxd = 0, sn = 0;
+                st[sn++] = {heap[0].second, 0};
+                while (sn > 0)
                 {
-                    auto [ni, d] = st.back();
-                    st.pop_back();
+                    auto [ni, d] = st[--sn];
                     const Node& nd = nodes[ni];
                     if (nd.left < 0)
                     {
@@ -967,13 +1001,13 @@ namespace s2r
                     }
                     else
                     {
-                        st.push_back({nd.left, d + 1});
-                        st.push_back({nd.right, d + 1});
+                        st[sn++] = {nd.left, d + 1};
+                        st[sn++] = {nd.right, d + 1};
                     }
                 }
                 if (maxd <= maxbits) return;
-                for (auto& x : f)
-                    if (x) x = (x + 1) / 2;
+                for (int s = 0; s < nsym; ++s)
+                    if (f[s]) f[s] = (f[s] + 1) / 2;
             }
         }
 
@@ -1067,54 +1101,62 @@ namespace s2r
             while (hlit > 257 && !ll[hlit - 1]) --hlit;
             int hdist = 30;
             while (hdist > 1 && !dl[hdist - 1]) --hdist;
-            std::vector<uint8_t> seq;
-            seq.insert(seq.end(), ll, ll + hlit);
-            seq.insert(seq.end(), dl, dl + hdist);
-            std::vector<std::pair<uint8_t, uint8_t>> rle;
-            for (size_t i = 0; i < seq.size();)
+            uint8_t seq[316];
+            size_t seqn = 0;
+            std::memcpy(seq, ll, (size_t)hlit);
+            seqn = (size_t)hlit;
+            std::memcpy(seq + seqn, dl, (size_t)hdist);
+            seqn += (size_t)hdist;
+            std::pair<uint8_t, uint8_t> rle[316];
+            size_t rlen = 0;
+            for (size_t i = 0; i < seqn;)
             {
                 uint8_t v = seq[i];
                 size_t j = i;
-                while (j < seq.size() && seq[j] == v) ++j;
+                while (j < seqn && seq[j] == v) ++j;
                 size_t run = j - i;
                 if (v == 0)
                 {
                     while (run >= 11)
                     {
                         size_t k = std::min<size_t>(run, 138);
-                        rle.push_back({18, (uint8_t)(k - 11)});
+                        rle[rlen++] = {18, (uint8_t)(k - 11)};
                         run -= k;
                     }
                     if (run >= 3)
                     {
-                        rle.push_back({17, (uint8_t)(run - 3)});
+                        rle[rlen++] = {17, (uint8_t)(run - 3)};
                         run = 0;
                     }
-                    while (run--) rle.push_back({0, 0});
+                    while (run--) rle[rlen++] = {0, 0};
                 }
                 else
                 {
-                    rle.push_back({v, 0});
+                    rle[rlen++] = {v, 0};
                     --run;
                     while (run >= 3)
                     {
                         size_t k = std::min<size_t>(run, 6);
-                        rle.push_back({16, (uint8_t)(k - 3)});
+                        rle[rlen++] = {16, (uint8_t)(k - 3)};
                         run -= k;
                     }
-                    while (run--) rle.push_back({v, 0});
+                    while (run--) rle[rlen++] = {v, 0};
                 }
                 i = j;
             }
             uint32_t cf[19] = {0};
-            for (auto& r : rle) cf[r.first]++;
+            for (size_t ri = 0; ri < rlen; ++ri) cf[rle[ri].first]++;
             force_two(cf, 19);
             uint8_t cl[19];
             build_lengths(cf, 19, 7, cl);
             int hclen = 19;
             while (hclen > 4 && !cl[CLORD[hclen - 1]]) --hclen;
             uint64_t dyn = 3 + 5 + 5 + 4 + 3ull * (uint64_t)hclen;
-            for (auto& r : rle) dyn += cl[r.first] + (r.first == 16 ? 2 : r.first == 17 ? 3 : r.first == 18 ? 7 : 0);
+            for (size_t ri = 0; ri < rlen; ++ri)
+            {
+                const auto& r = rle[ri];
+                dyn += cl[r.first] + (r.first == 16 ? 2 : r.first == 17 ? 3 : r.first == 18 ? 7 : 0);
+            }
             for (int i = 0; i < 286; ++i) dyn += (uint64_t)lf[i] * ll[i];
             for (int i = 0; i < 30; ++i) dyn += (uint64_t)df[i] * dl[i];
             dyn += extra;
@@ -1166,8 +1208,9 @@ namespace s2r
                 for (int i = 0; i < hclen; ++i) w.put(cl[CLORD[i]], 3);
                 uint16_t cc[19];
                 canon(cl, 19, cc);
-                for (auto& r : rle)
+                for (size_t ri = 0; ri < rlen; ++ri)
                 {
+                    const auto& r = rle[ri];
                     w.put(cc[r.first], cl[r.first]);
                     if (r.first == 16) w.put(r.second, 2);
                     else if (r.first == 17) w.put(r.second, 3);
@@ -1196,7 +1239,7 @@ namespace s2r
             w.put(lc[256], L[256]);
         }
 
-        std::string compress(std::string_view data, int level)
+        static void compress_into(std::string_view data, int level, std::string& out)
         {
             (void)level;
             const int MAX_CHAIN = 128, GOOD = 8, NICE = 128, LAZY = 16;
@@ -1204,13 +1247,33 @@ namespace s2r
             const int HBITS = 15;
             size_t n = data.size();
             const uint8_t* d = reinterpret_cast<const uint8_t*>(data.data());
-            std::vector<int32_t> head((size_t)1 << HBITS, -1);
-            std::vector<int32_t> prev(n ? n : 1, -1);
+            struct ZScratch
+            {
+                std::array<int32_t, (size_t)1 << 15> head;
+                std::vector<uint16_t> touched;
+                std::vector<int32_t> prev;
+                std::vector<Sym> syms;
+                std::vector<size_t> sympos;
+                ZScratch() { head.fill(-1); }
+            };
+            thread_local ZScratch zs;
+            auto& head = zs.head;
+            auto& touched = zs.touched;
+            auto& prev = zs.prev;
+            auto& syms = zs.syms;
+            auto& sympos = zs.sympos;
+            touched.clear();
+            if (prev.size() < (n ? n : 1)) prev.resize(n ? n : 1);
+            syms.clear();
+            sympos.clear();
+            if (syms.capacity() < n / 2 + 16) syms.reserve(n / 2 + 16);
+            if (sympos.capacity() < n / 2 + 16) sympos.reserve(n / 2 + 16);
             auto hash = [&](size_t i) { return (uint32_t)(((d[i] << 10) ^ (d[i + 1] << 5) ^ d[i + 2]) * 2654435761u) >> (32 - HBITS); };
             auto insert = [&](size_t i)
             {
                 if (i + 2 >= n) return;
                 uint32_t h = hash(i);
+                if (head[h] == -1) touched.push_back((uint16_t)h);
                 prev[i] = head[h];
                 head[h] = (int32_t)i;
             };
@@ -1244,10 +1307,6 @@ namespace s2r
                 if (best < 3) best = 0;
                 return best;
             };
-            std::vector<Sym> syms;
-            syms.reserve(n / 2 + 16);
-            std::vector<size_t> sympos;
-            sympos.reserve(n / 2 + 16);
             size_t i = 0;
             bool have_prev = false;
             int prev_len = 0, prev_dist = 0;
@@ -1289,8 +1348,9 @@ namespace s2r
                     sympos.push_back(n - 1);
                 }
             }
-            std::string out;
-            out.reserve(n / 3 + 64);
+            for (uint16_t h : touched) head[h] = -1;
+            touched.clear();
+            out.reserve(out.size() + n / 3 + 64);
             out.push_back((char)0x78);
             out.push_back((char)(uint8_t)0x9C);
             BitW w{out};
@@ -1309,6 +1369,16 @@ namespace s2r
             out.push_back((char)(ad >> 16));
             out.push_back((char)(ad >> 8));
             out.push_back((char)ad);
+            if (prev.capacity() > 262144) std::vector<int32_t>().swap(prev);
+            if (syms.capacity() > 131072) std::vector<Sym>().swap(syms);
+            if (sympos.capacity() > 131072) std::vector<size_t>().swap(sympos);
+            if (touched.capacity() > 65536) std::vector<uint16_t>().swap(touched);
+        }
+
+        std::string compress(std::string_view data, int level)
+        {
+            std::string out;
+            compress_into(data, level, out);
             return out;
         }
 
@@ -1391,7 +1461,7 @@ namespace s2r
             return -1;
         }
 
-        static bool inflate_codes(BitR& br, std::string& out, const Huff& lc, const Huff& dc, std::string* err)
+        static bool inflate_codes(BitR& br, std::string& out, const Huff& lc, const Huff& dc, std::string* err, size_t max_out)
         {
             while (true)
             {
@@ -1403,6 +1473,11 @@ namespace s2r
                 }
                 if (s < 256)
                 {
+                    if (out.size() + 1 > max_out)
+                    {
+                        if (err) *err = "output too large";
+                        return false;
+                    }
                     out.push_back((char)s);
                     continue;
                 }
@@ -1431,7 +1506,7 @@ namespace s2r
                     if (err) *err = "invalid distance too far back";
                     return false;
                 }
-                if (out.size() + l > ((size_t)64 << 20))
+                if (out.size() + l > max_out)
                 {
                     if (err) *err = "output too large";
                     return false;
@@ -1441,7 +1516,7 @@ namespace s2r
             }
         }
 
-        bool decompress(std::string_view data, std::string& out, std::string* err)
+        bool decompress(std::string_view data, std::string& out, std::string* err, size_t max_out)
         {
             out.clear();
             const uint8_t* p = reinterpret_cast<const uint8_t*>(data.data());
@@ -1455,6 +1530,11 @@ namespace s2r
                 if (err) *err = "incorrect header check";
                 return false;
             }
+            constexpr size_t kReserveCap = 64 * 1024;
+            const size_t guess = std::min(max_out, data.size() > (kReserveCap - 256) / 8
+                               ? kReserveCap
+                               : data.size() * 8 + 256);
+            out.reserve(guess);
             BitR br{p + 2, data.size() - 2};
             bool final = false;
             while (!final)
@@ -1487,6 +1567,11 @@ namespace s2r
                         if (err) *err = "incomplete or truncated stream";
                         return false;
                     }
+                    if (out.size() + len > max_out)
+                    {
+                        if (err) *err = "output too large";
+                        return false;
+                    }
                     out.append(reinterpret_cast<const char*>(br.p + br.pos), len);
                     br.pos += len;
                 }
@@ -1503,7 +1588,7 @@ namespace s2r
                         return true;
                     }();
                     (void)ready;
-                    if (!inflate_codes(br, out, fl, fd, err)) return false;
+                    if (!inflate_codes(br, out, fl, fd, err, max_out)) return false;
                 }
                 else if (type == 2)
                 {
@@ -1573,7 +1658,7 @@ namespace s2r
                         if (err) *err = "invalid distances set";
                         return false;
                     }
-                    if (!inflate_codes(br, out, lc, dc, err)) return false;
+                    if (!inflate_codes(br, out, lc, dc, err, max_out)) return false;
                 }
                 else
                 {
@@ -1598,6 +1683,10 @@ namespace s2r
                 if (err) *err = "incorrect data check";
                 return false;
             }
+            if (nola::diag::enabled() && out.size() > guess)
+                nola::diag::note("P1|net|inflate|grow", "grow", p1_now(), [&] {
+                    return "NOLA P1 inflate: output grew past reserve (" + std::to_string(out.size()) + " > " + std::to_string(guess) + " B, input " + std::to_string(data.size()) + " B)";
+                });
             return true;
         }
     }
@@ -1681,6 +1770,7 @@ namespace s2r
         }
         static std::string universal_newlines(std::string_view s)
         {
+            if (s.find('\r') == std::string_view::npos) return std::string(s);
             std::string o;
             o.reserve(s.size());
             for (size_t i = 0; i < s.size(); ++i)
@@ -1789,11 +1879,16 @@ namespace s2r
 
         std::string pack(uint8_t typ, const V& obj)
         {
-            std::string body = js::dumps(obj, true);
-            std::string d = "S2";
+            thread_local std::string tl_body;
+            tl_body.clear();
+            js::dump(obj, tl_body, true);
+            std::string d;
+            d.reserve(4 + tl_body.size() / 2 + 32);
+            d.append("S2", 2);
             d.push_back((char)PROTO);
             d.push_back((char)typ);
-            d += z::compress(body, 6);
+            z::compress_into(tl_body, 6, d);
+            if (tl_body.capacity() > 262144) std::string().swap(tl_body);
             return d;
         }
 
@@ -1815,19 +1910,31 @@ namespace s2r
                 return Unpack::version;
             }
             typ = (uint8_t)data[3];
-            std::string raw, zerr;
-            if (!z::decompress(data.substr(4), raw, &zerr))
+            thread_local std::string tl_raw;
+            tl_raw.clear();
+            std::string zerr;
+            const std::string_view body(data.data() + 4, data.size() - 4);
+            constexpr size_t kUdpInflateMax = (size_t)2 << 20;
+            if (!z::decompress(body, tl_raw, &zerr, kUdpInflateMax))
             {
+                if (tl_raw.capacity() > 262144) std::string().swap(tl_raw);
+                if (nola::diag::enabled())
+                    nola::diag::note("P1|net|inflate|fail", "fail", p1_now(), [&] {
+                        return "NOLA P1 inflate failed: " + zerr + " (wire " + std::to_string(data.size()) + " B)";
+                    });
                 err = "error('Error -3 while decompressing data: " + zerr + "')";
                 return Unpack::corrupt;
             }
             std::string jerr;
-            if (!js::utf8_valid(raw))
+            if (!js::utf8_valid(tl_raw))
             {
+                if (tl_raw.capacity() > 262144) std::string().swap(tl_raw);
                 err = "UnicodeDecodeError('utf-8')";
                 return Unpack::corrupt;
             }
-            if (!js::parse(raw, obj, &jerr))
+            bool ok = js::parse_checked(tl_raw, obj, &jerr);
+            if (tl_raw.capacity() > 262144) std::string().swap(tl_raw);
+            if (!ok)
             {
                 err = "JSONDecodeError('" + jerr + "')";
                 return Unpack::corrupt;
@@ -1837,6 +1944,7 @@ namespace s2r
 
         void AppCache::put(const std::string& key, V v)
         {
+            packed.erase(key);
             auto it = map.find(key);
             if (it != map.end())
             {
@@ -1861,6 +1969,56 @@ namespace s2r
             return p ? *p : zero;
         }
 
+        std::vector<std::pair<std::string, size_t>> x1_tag_sizes(std::string_view x1)
+        {
+            std::vector<std::pair<std::string, size_t>> out;
+            size_t i = 0;
+            while ((i = x1.find('#', i)) != std::string_view::npos)
+            {
+                size_t j = i + 1;
+                while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9'))) ++j;
+                if (j == i + 1 || j >= x1.size() || x1[j] != ':' || x1[i + 1] < 'A' || x1[i + 1] > 'Z')
+                {
+                    i = j;
+                    continue;
+                }
+                size_t b = j + 1;
+                size_t e = b;
+                while (e < x1.size())
+                {
+                    size_t h = x1.find('#', e);
+                    if (h == std::string_view::npos) { e = x1.size(); break; }
+                    size_t k = h + 1;
+                    while (k < x1.size() && ((x1[k] >= 'A' && x1[k] <= 'Z') || (x1[k] >= '0' && x1[k] <= '9'))) ++k;
+                    if (k > h + 1 && k < x1.size() && x1[k] == ':' && x1[h + 1] >= 'A' && x1[h + 1] <= 'Z') { e = h; break; }
+                    e = h + 1;
+                }
+                out.push_back({std::string(x1.substr(i + 1, j - i - 1)), e - b});
+                i = e;
+            }
+            return out;
+        }
+
+        // Split and, while any header is above the diagnostic threshold, drop
+        // optional/diagnostic x1 tags in the frozen priority order on the parsed
+        // x1/vx1 strings (never mutating raw JSON text). The caller must call
+        // begin_split() first; each retry rolls NPC/app send state back to that
+        // snapshot so the final split is the one that is transmitted.
+        inline bool headers_over(const std::vector<std::string>& hdrs)
+        {
+            for (const std::string& h : hdrs)
+                if (h.size() > MTU_SAFE) return true;
+            return false;
+        }
+
+        inline Sender::Err split_budget(Sender& snd, std::string_view txt, double now, const std::vector<const AppCache*>& hv,
+                                        std::vector<std::string>& common, std::vector<std::string>& hdrs,
+                                        std::string& msg, int& dropped, bool utf8_checked = false)
+        {
+            dropped = 0;
+            return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked);
+        }
+
         Sender::Err Sender::split(std::string_view txt, double now, const AppCache& have, std::vector<std::string>& out, std::string& msg)
         {
             out.clear();
@@ -1875,12 +2033,12 @@ namespace s2r
         }
 
         Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<const AppCache*>& haves, std::vector<std::string>& common, std::vector<std::string>& hdrs,
-                                    std::string& msg)
+                                    std::string& msg, const std::vector<std::string>* strip_tags, int* budget_dropped, bool utf8_checked)
         {
             common.clear();
             hdrs.assign(haves.size(), std::string());
             V m;
-            if (!js::parse(txt, m)) return Err::json;
+            if (!(utf8_checked ? js::parse_checked(txt, m, nullptr) : js::parse(txt, m))) return Err::json;
             if (m.t != V::object)
             {
                 msg = "local snapshot is not a JSON object";
@@ -1918,6 +2076,8 @@ namespace s2r
             }
             V ids = V::Arr();
             std::vector<std::string> keys;
+            ids.a.reserve(npcs.a.size());
+            keys.reserve(npcs.a.size());
             for (auto& n : npcs.a)
             {
                 const V* id = n.t == V::object ? n.get("id") : nullptr;
@@ -1931,6 +2091,7 @@ namespace s2r
                 keys.push_back(std::move(k));
             }
             std::vector<std::string> akeys;
+            akeys.reserve(apps.a.size());
             for (auto& a : apps.a)
             {
                 const V* h = a.t == V::object ? a.get("a") : nullptr;
@@ -1945,32 +2106,68 @@ namespace s2r
             V sid = get_or_null(m, "sid");
             sid_ = js::py_str(sid);
             V f = get_or_null(m, "f");
-            for (size_t hi = 0; hi < haves.size(); ++hi)
+            auto build_hdrs = [&](const std::vector<std::string>* st)
             {
-                const AppCache* have = haves[hi];
-                if (!have) continue;
-                std::string joined;
-                bool first = true;
-                for (auto& h : need)
+                for (size_t hi = 0; hi < haves.size(); ++hi)
                 {
-                    if (have->has("s" + h)) continue;
-                    if (!first) joined.push_back(',');
-                    joined += h;
-                    first = false;
+                    const AppCache* have = haves[hi];
+                    if (!have) continue;
+                    std::string joined;
+                    bool first = true;
+                    for (auto& h : need)
+                    {
+                        if (have->has("s" + h)) continue;
+                        if (!first) joined.push_back(',');
+                        joined += h;
+                        first = false;
+                    }
+                    V mm = m;
+                    mm.set("need", V::Str(std::move(joined)));
+                    mm.set("ids", ids);
+                    if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) mm.set("x1", vx1.a[hi - 1]);
+                    std::string x1v;
+                    if (const V* xv = mm.get("x1"); xv && xv->t == V::string) x1v = xv->s;
+                    if (st && !st->empty() && !x1v.empty())
+                    {
+                        bool changedX1 = false;
+                        for (const std::string& stg : *st)
+                        {
+                            std::string stripped = s2r_budget::strip(x1v, stg);
+                            if (stripped != x1v) { x1v = std::move(stripped); changedX1 = true; }
+                        }
+                        if (changedX1) mm.set("x1", V::Str(x1v));
+                    }
+                    size_t hx = (size_t)(hi < (size_t)MAXV ? hi : MAXV - 1);
+                    x1_len_[hx] = x1v.size();
+                    if (nola::diag::enabled())
+                    {
+                        auto& tags = x1_tags_[hx];
+                        for (auto& kv : x1_tag_sizes(x1v)) tags[kv.first] = std::max(tags[kv.first], kv.second);
+                        nola::diag::note("P1|net|x1tags", "build", p1_now(), [&] {
+                            return "NOLA P1 x1 tags: view=" + std::to_string(hi) + " len=" + std::to_string(x1v.size()) + " tags=" + std::to_string(tags.size());
+                        });
+                    }
+                    hdrs[hi] = pack(T_HDR, mm);
                 }
-                V mm = m;
-                mm.set("need", V::Str(joined));
-                mm.set("ids", ids);
-                if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) mm.set("x1", vx1.a[hi - 1]);
-                hdrs[hi] = pack(T_HDR, mm);
+            };
+            build_hdrs(strip_tags);
+            if (budget_dropped && headers_over(hdrs))
+            {
+                std::vector<std::string> stripTags;
+                for (const std::string& tag : s2r_budget::present(txt))
+                {
+                    stripTags.push_back(tag);
+                    build_hdrs(&stripTags);
+                    ++(*budget_dropped);
+                    if (!headers_over(hdrs)) break;
+                }
             }
             static const char* SIG[7] = {"x", "y", "z", "yaw", "a", "s", "wp"};
             for (size_t i = 0; i < npcs.a.size(); ++i)
             {
-                const V& n = npcs.a[i];
-                std::vector<V> sig;
-                sig.reserve(7);
-                for (auto* k : SIG) sig.push_back(get_or_null(n, k));
+                V& n = npcs.a[i];
+                std::array<V, 7> sig;
+                for (size_t k = 0; k < 7; ++k) sig[k] = get_or_null(n, SIG[k]);
                 auto it = npc_sent_.find(keys[i]);
                 if (it != npc_sent_.end() && now - it->second.at < KEEPALIVE)
                 {
@@ -1982,7 +2179,7 @@ namespace s2r
                 V o = V::Object();
                 o.set("sid", sid);
                 o.set("f", f);
-                o.set("n", n);
+                o.set("n", std::move(n));
                 common.push_back(pack(T_NPC, o));
             }
             for (size_t i = 0; i < apps.a.size(); ++i)
@@ -2067,7 +2264,11 @@ namespace s2r
                 if (apps.map.size() > 512)
                 {
                     size_t drop = std::min<size_t>(64, apps.order.size());
-                    for (size_t i = 0; i < drop; ++i) apps.map.erase(apps.order[i]);
+                    for (size_t i = 0; i < drop; ++i)
+                    {
+                        apps.map.erase(apps.order[i]);
+                        apps.packed.erase(apps.order[i]);
+                    }
                     apps.order.erase(apps.order.begin(), apps.order.begin() + (ptrdiff_t)drop);
                 }
             }
@@ -2079,20 +2280,40 @@ namespace s2r
             return Err::none;
         }
 
+        static void dump_obj_dx(const V& obj, double dx, std::string& o)
+        {
+            if (dx == 0 || obj.t != V::object)
+            {
+                js::dump(obj, o, false);
+                return;
+            }
+            o.push_back('{');
+            for (size_t i = 0; i < obj.o.size(); ++i)
+            {
+                if (i) o.append(", ", 2);
+                js::dump_str(obj.o[i].first, o);
+                o.append(": ", 2);
+                if (obj.o[i].first == "x" && obj.o[i].second.is_num())
+                    js::dump(V::Real(obj.o[i].second.num() + dx), o, false);
+                else
+                    js::dump(obj.o[i].second, o, false);
+            }
+            o.push_back('}');
+        }
+
         bool Assembler::render(const std::set<std::string>& local_need, double now, double dx, std::string& out, int pid)
         {
             if (!has_hdr_) return false;
-            V m = hdr_;
-            V ids = V::Arr();
-            m.pop("ids", &ids);
-            if (ids.t != V::array) ids = V::Arr();
-            std::set<std::string> keep;
-            std::vector<std::string> idk(ids.a.size());
-            std::vector<bool> idok(ids.a.size(), false);
-            for (size_t i = 0; i < ids.a.size(); ++i)
-                if (js::key_of(ids.a[i], idk[i]))
+            const V* ids_p = hdr_.get("ids");
+            const size_t idn = (ids_p && ids_p->t == V::array) ? ids_p->a.size() : 0;
+            std::vector<std::string> idk(idn);
+            std::vector<uint8_t> idok(idn, 0);
+            std::unordered_set<std::string_view> keep;
+            keep.reserve(idn * 2 + 8);
+            for (size_t i = 0; i < idn; ++i)
+                if (js::key_of(ids_p->a[i], idk[i]))
                 {
-                    idok[i] = true;
+                    idok[i] = 1;
                     keep.insert(idk[i]);
                 }
             for (auto it = npcs_.begin(); it != npcs_.end();)
@@ -2101,32 +2322,96 @@ namespace s2r
                 if ((!keep.count(it->first) && age > 2.0) || age > 30) it = npcs_.erase(it);
                 else ++it;
             }
-            const V& msid = get_or_null(m, "sid");
-            V list = V::Arr();
-            for (size_t i = 0; i < ids.a.size(); ++i)
+            const V& msid = get_or_null(hdr_, "sid");
+            auto emit_apps = [&]
             {
-                if (!idok[i]) continue;
-                auto it = npcs_.find(idk[i]);
-                if (it == npcs_.end() || !js::py_eq(it->second.sid, msid) || now - it->second.at > NPC_STALE) continue;
-                V n = it->second.n;
-                if (dx != 0)
-                    if (V* x = n.get("x"))
-                        if (x->is_num()) *x = V::Real(x->num() + dx);
-                list.a.push_back(std::move(n));
-            }
-            if (dx != 0)
-                if (V* x = m.get("x"))
-                    if (x->is_num()) *x = V::Real(x->num() + dx);
-            V al = V::Arr();
-            for (auto& h : local_need)
+                out.push_back('[');
+                bool first = true;
+                std::string k;
+                for (auto& h : local_need)
+                {
+                    k.clear();
+                    k.push_back('s');
+                    k += h;
+                    auto it = apps.map.find(k);
+                    if (it == apps.map.end()) continue;
+                    if (!first) out.append(", ", 2);
+                    first = false;
+                    js::dump(it->second, out, false);
+                }
+                out.push_back(']');
+            };
+            auto emit_npcs = [&]
             {
-                auto it = apps.map.find("s" + h);
-                if (it != apps.map.end()) al.a.push_back(it->second);
+                out.push_back('[');
+                bool first = true;
+                for (size_t i = 0; i < idn; ++i)
+                {
+                    if (!idok[i]) continue;
+                    auto it = npcs_.find(idk[i]);
+                    if (it == npcs_.end() || !js::py_eq(it->second.sid, msid) || now - it->second.at > NPC_STALE) continue;
+                    if (!first) out.append(", ", 2);
+                    first = false;
+                    dump_obj_dx(it->second.n, dx, out);
+                }
+                out.push_back(']');
+            };
+            out.clear();
+            out.reserve(4096);
+            out.push_back('{');
+            bool first_kv = true;
+            bool wrote_pid = false, wrote_apps = false, wrote_npcs = false;
+            auto next_key = [&](const std::string& key)
+            {
+                if (!first_kv) out.append(", ", 2);
+                first_kv = false;
+                js::dump_str(key, out);
+                out.append(": ", 2);
+            };
+            for (const auto& kv : hdr_.o)
+            {
+                if (kv.first == "ids") continue;
+                next_key(kv.first);
+                if (pid >= 0 && kv.first == "pid")
+                {
+                    out += std::to_string(pid);
+                    wrote_pid = true;
+                }
+                else if (kv.first == "apps")
+                {
+                    emit_apps();
+                    wrote_apps = true;
+                }
+                else if (kv.first == "npcs")
+                {
+                    emit_npcs();
+                    wrote_npcs = true;
+                }
+                else if (dx != 0 && kv.first == "x" && kv.second.is_num())
+                {
+                    js::dump(V::Real(kv.second.num() + dx), out, false);
+                }
+                else
+                {
+                    js::dump(kv.second, out, false);
+                }
             }
-            if (pid >= 0) m.set("pid", V::Int(pid));
-            m.set("apps", std::move(al));
-            m.set("npcs", std::move(list));
-            out = js::dumps(m, false);
+            if (pid >= 0 && !wrote_pid)
+            {
+                next_key("pid");
+                out += std::to_string(pid);
+            }
+            if (!wrote_apps)
+            {
+                next_key("apps");
+                emit_apps();
+            }
+            if (!wrote_npcs)
+            {
+                next_key("npcs");
+                emit_npcs();
+            }
+            out.push_back('}');
             return true;
         }
 
@@ -2285,8 +2570,17 @@ namespace s2r
                 part_ = nullptr;
             }
             has_info_ = false;
+            map_dirty_ = false;
             got_.clear();
             asked_.clear();
+            remaining_ = 0;
+            expected_wid_ = 0;
+            expected_ok_ = false;
+            last_recv_ = 0;
+            last_stall_ = 0;
+            stats.n = 0;
+            stats.got = 0;
+            stats.asked = 0;
         }
 
         void SaveXfer::start(const V& info)
@@ -2298,7 +2592,7 @@ namespace s2r
             if (!a || !b || !c) throw SxError("KeyError('size')");
             if (!py_int(*a, size) || !py_int(*b, crc) || !py_int(*c, ch)) throw SxError("ValueError('info')");
             if (ch == 0) throw SxError("ZeroDivisionError('integer division or modulo by zero')");
-            if (size < 0 || ch < 0) throw SxError("ValueError('negative size')");
+            if (size <= 0 || ch < 0) throw SxError("ValueError('non-positive size')");
             if (size > SX_MAX_SIZE || ch > SX_MAX_CH || ((uint64_t)size + (uint64_t)ch - 1) / (uint64_t)ch > SX_MAX_N) throw SxError("ValueError('size or chunk too large')");
             uint64_t n = ((uint64_t)size + (uint64_t)ch - 1) / (uint64_t)ch;
             std::string head = fmt("%s %lld %lld %lld\n", want_id_.c_str(), (long long)size, (long long)crc, (long long)ch);
@@ -2319,7 +2613,7 @@ namespace s2r
                     {
                         got.assign(m.begin() + (ptrdiff_t)nl + 1, m.end());
                         uint64_t sum = 0;
-                        for (auto g : got) sum += g;
+                        for (auto& g : got) { if (g) { g = 1; ++sum; } }
                         say_(fmt("relay sx: resuming request %s: %llu/%llu chunks already here", want_id_.c_str(), (unsigned long long)sum, (unsigned long long)n));
                     }
                 }
@@ -2351,6 +2645,23 @@ namespace s2r
             n_ = n;
             head_ = head;
             got_ = std::move(got);
+            remaining_ = 0;
+            for (uint8_t g : got_) if (!g) ++remaining_;
+            expected_ok_ = false;
+            expected_wid_ = 0;
+            {
+                uint64_t ev = 0;
+                auto [ptr, ec] = std::from_chars(want_id_.data(), want_id_.data() + want_id_.size(), ev);
+                expected_wid_ = ev;
+                expected_ok_ = !want_id_.empty() && ec == std::errc() && ptr == want_id_.data() + want_id_.size() && std::to_string(ev) == want_id_;
+            }
+            stats.n = n;
+            stats.got = n - remaining_;
+            stats.asked = 0;
+            last_recv_ = now_;
+            last_stall_ = 0;
+            if (!expected_ok_) say_(fmt("relay sx: request %s is not a canonical chunk id; chunks will be ignored", want_id_.c_str()));
+            map_dirty_ = true;
         }
 
         void SaveXfer::save_map()
@@ -2358,30 +2669,52 @@ namespace s2r
             std::string m = head_;
             m.append(reinterpret_cast<const char*>(got_.data()), got_.size());
             if (!fs::write(p(L"sx_in.map.tmp"), m) || !fs::replace(p(L"sx_in.map.tmp"), p(L"sx_in.map"))) throw SxError("OSError('sx_in.map')");
-            uint64_t sum = 0;
-            for (auto g : got_) sum += g;
+            uint64_t sum = n_ - remaining_;
             std::string pr = fs::text_mode(fmt("%s %llu/%llu\n", want_id_.c_str(), (unsigned long long)sum, (unsigned long long)n_));
             if (!fs::write(p(L"sx_in.prog.tmp"), pr) || !fs::replace(p(L"sx_in.prog.tmp"), p(L"sx_in.prog"))) throw SxError("OSError('sx_in.prog')");
+            map_dirty_ = false;
         }
 
         void SaveXfer::finish()
         {
-            std::fclose((std::FILE*)part_);
-            part_ = nullptr;
+            if (part_)
+            {
+                std::fclose((std::FILE*)part_);
+                part_ = nullptr;
+            }
             std::string b;
-            if (!fs::read(p(L"sx_in.part"), b)) throw SxError("OSError('sx_in.part read')");
+            if (!fs::read(p(L"sx_in.part"), b)) { reset(); throw SxError("OSError('sx_in.part read')"); }
             if (z::crc32(b) != crc_)
             {
                 stats.crcbad++;
                 say_(fmt("relay sx: request %s CRC32 bad: asking every chunk again", want_id_.c_str()));
                 got_.assign((size_t)n_, 0);
+                remaining_ = n_;
+                stats.got = 0;
+                stats.asked = 0;
+                stats.crc_retry++;
+                last_recv_ = now_;
                 asked_.clear();
+                map_dirty_ = true;
+                HANDLE h = CreateFileW(p(L"sx_in.part").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h == INVALID_HANDLE_VALUE) { reset(); throw SxError("OSError('sx_in.part truncate')"); }
+                LARGE_INTEGER li;
+                li.QuadPart = size_;
+                bool tok = SetFilePointerEx(h, li, nullptr, FILE_BEGIN) && SetEndOfFile(h);
+                CloseHandle(h);
+                if (!tok) { reset(); throw SxError("OSError('sx_in.part truncate')"); }
                 std::FILE* f = nullptr; _wfopen_s(&f, p(L"sx_in.part").c_str(), L"r+b");
-                if (!f) throw SxError("OSError('sx_in.part reopen')");
+                if (!f) { reset(); throw SxError("OSError('sx_in.part reopen')"); }
                 part_ = f;
                 return;
             }
-            if (!fs::replace(p(L"sx_in.part"), p(L"sx_in.pkg"))) throw SxError("PermissionError('sx_in.pkg')");
+            bool repOk = false;
+            for (int tries = 0; tries < 5 && !repOk; ++tries)
+            {
+                repOk = fs::replace(p(L"sx_in.part"), p(L"sx_in.pkg"));
+                if (!repOk) Sleep(10);
+            }
+            if (!repOk) { reset(); throw SxError("PermissionError('sx_in.pkg')"); }
             DeleteFileW(p(L"sx_in.map").c_str());
             fs::write(p(L"sx_in.prog"), fs::text_mode(fmt("%s %llu/%llu done\n", want_id_.c_str(), (unsigned long long)n_, (unsigned long long)n_)));
             stats.done++;
@@ -2392,7 +2725,7 @@ namespace s2r
 
         void SaveXfer::on_info(const V& obj)
         {
-            if (!has_want_ || has_info_) return;
+            if (!has_want_ || has_info_ || want_id_.rfind("done:", 0) == 0) return;
             const V* idv = obj.get("id");
             std::string id = idv ? js::py_str(*idv) : std::string("None");
             if (id != want_id_) return;
@@ -2403,26 +2736,53 @@ namespace s2r
 
         void SaveXfer::on_chunk(std::string_view data)
         {
-            if (!has_info_ || data.size() < 16) return;
+            if (!has_info_ || !part_ || data.size() < 16) { stats.bad++; return; }
             uint64_t wid = 0;
             uint32_t i = 0;
             for (int s = 0; s < 8; ++s) wid |= (uint64_t)(uint8_t)data[4 + s] << (8 * s);
             for (int s = 0; s < 4; ++s) i |= (uint32_t)(uint8_t)data[12 + s] << (8 * s);
-            if (std::to_string(wid) != want_id_ || i >= n_ || got_[i]) return;
+            if (!expected_ok_ || wid != expected_wid_) { stats.stale++; return; }
+            if (i >= n_) { stats.bad++; return; }
+            if (got_[i]) { stats.dup++; return; }
+            uint64_t off = (uint64_t)i * (uint64_t)ch_;
+            uint64_t len = data.size() - 16;
+            if (off >= (uint64_t)size_) { stats.bad++; return; }
+            const uint64_t need = std::min<uint64_t>(ch_, size_ - off);
+            if (len != need) { stats.bad++; return; }
             std::FILE* f = (std::FILE*)part_;
-            _fseeki64(f, (int64_t)i * (int64_t)ch_, SEEK_SET);
-            std::fwrite(data.data() + 16, 1, data.size() - 16, f);
+            if (_fseeki64(f, (int64_t)off, SEEK_SET) != 0 || std::fwrite(data.data() + 16, 1, (size_t)len, f) != (size_t)len)
+            {
+                reset();
+                throw SxError("OSError('sx_in.part write')");
+            }
             got_[i] = 1;
+            if (remaining_) --remaining_;
+            stats.got = n_ - remaining_;
             stats.recv++;
+            last_recv_ = now_;
+            map_dirty_ = true;
             asked_.erase(i);
-            for (auto g : got_)
-                if (!g) return;
-            finish();
+            stats.asked = asked_.size();
+            if (remaining_ == 0) finish();
         }
 
         void SaveXfer::tick(double now, const Send& send)
         {
             now_ = now;
+            if (has_info_ && want_id_.rfind("done:", 0) != 0)
+            {
+                stats.n = n_;
+                stats.got = n_ - remaining_;
+                stats.asked = asked_.size();
+            }
+            if (has_info_ && want_id_.rfind("done:", 0) != 0 && n_ > 0 && remaining_ > 0 &&
+                now - last_recv_ >= 10 && now - last_stall_ >= 10)
+            {
+                last_stall_ = now;
+                say_(fmt("relay sx: request %s stalled at %llu/%llu for %.0f s (asked=%llu dup=%llu last chunk %.1f s ago)",
+                         want_id_.c_str(), (unsigned long long)(n_ - remaining_), (unsigned long long)n_,
+                         now - last_recv_, (unsigned long long)asked_.size(), (unsigned long long)stats.dup, now - last_recv_));
+            }
             if (!req_id_.empty() && now - req_at_ > SX_REQ_LIVE)
             {
                 std::string cur;
@@ -2483,9 +2843,10 @@ namespace s2r
             uint64_t i = 0;
             auto askable = [&](uint64_t j)
             {
+                if (got_[(size_t)j]) return false;
                 auto it = asked_.find(j);
                 double at = it == asked_.end() ? -1e9 : it->second;
-                return !got_[(size_t)j] && now - at >= SX_RETRY;
+                return now - at >= SX_RETRY;
             };
             while (i < n_ && k < SX_WIN && r.a.size() < 16)
             {
@@ -2511,8 +2872,9 @@ namespace s2r
                 o.set("id", V::Str(want_id_));
                 o.set("r", std::move(r));
                 send(pack(T_SXW, o));
+                stats.asked = asked_.size();
             }
-            if (now >= map_at_)
+            if (map_dirty_ && now >= map_at_)
             {
                 map_at_ = now + 1.0;
                 save_map();
@@ -2521,6 +2883,7 @@ namespace s2r
 
         void SaveXfer::feed(std::string_view data, const Send& send)
         {
+            if (data.size() < 4) { stats.bad++; return; }
             uint8_t typ = (uint8_t)data[3];
             if (typ == T_SXC)
             {
@@ -2659,6 +3022,9 @@ namespace s2r
                 proto::Assembler asmb;
                 double last_rx = -1, silent_at = 0, peer_at = -1e9, want_at = -1e9;
                 uint64_t peer_n = 0, rx = 0;
+                uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
+                uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
+                size_t hdr_over = 0;
                 std::map<std::string, double> fwd;
             };
             struct Pkg
@@ -2673,7 +3039,7 @@ namespace s2r
             std::function<bool(const std::string&, const sockaddr_in&)> send;
             std::function<void(const std::string&)> say;
             std::function<void(const char*, const std::string&)> warn;
-            std::function<void(int, const std::string&)> view_bye;
+            std::function<void(int, const std::string&, bool)> view_bye;
             std::function<void(const Roster&)> publish;
             std::vector<Conn> c;
             std::map<std::string, int> by_addr;
@@ -2776,7 +3142,7 @@ namespace s2r
                     if (proto::unpack(data, bt, bo, berr) == proto::Unpack::ok && bo.t == V::object)
                         if (const V* v = bo.get("sid")) bsid = js::py_str(*v);
                     ++byes_rx;
-                    view_bye(i, bsid);
+                    view_bye(i, bsid, true);
                     drop(i, "left (BYE: the client game is closing)");
                     return;
                 }
@@ -2846,6 +3212,7 @@ namespace s2r
                 Conn& k = c[(size_t)i];
                 k.last_rx = now;
                 ++k.rx;
+                k.rx_max = std::max<uint64_t>(k.rx_max, data.size());
                 if (!k.up)
                 {
                     k.up = true;
@@ -3009,8 +3376,10 @@ namespace s2r
                 for (int i = 0; i < max; ++i)
                     if (c[(size_t)i].used) hv[(size_t)i] = &c[(size_t)i].asmb.apps;
                 std::vector<std::string> common, hdrs;
-                auto e = snd.split_n(txt, now, hv, common, hdrs, msg);
+                int dropped = 0;
+                auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true);
                 if (e != proto::Sender::Err::none) return e;
+                if (dropped) { st.tag_drop += (uint64_t)dropped; st.last_drop += (uint64_t)dropped; }
                 size_t h = txt.find("#H:");
                 if (h != std::string::npos)
                 {
@@ -3023,8 +3392,18 @@ namespace s2r
                 {
                     Conn& k = c[(size_t)i];
                     if (!k.used) continue;
+                    const size_t hsz = hdrs[(size_t)i].size();
+                    if (hsz > k.hdr_over) k.hdr_over = hsz;
                     auto tx = [&](const std::string& dg)
                     {
+                        if (nola::diag::enabled() && k.rx_max > 0 && dg.size() > k.rx_max)
+                        {
+                            const uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 255;
+                            nola::diag::note("P1|net|oversize", "observed_max_rx_from_peer", p1_now(), [&] {
+                                return "NOLA net oversize: view=" + std::to_string(i) + " type=" + std::to_string((int)dt) +
+                                       " size=" + std::to_string(dg.size()) + " observed_max_rx_from_peer=" + std::to_string(k.rx_max);
+                            });
+                        }
                         if (send(dg, k.addr))
                         {
                             st.sent++;
@@ -3032,6 +3411,17 @@ namespace s2r
                             st.bytes += dg.size();
                             st.maxlen = std::max<uint64_t>(st.maxlen, dg.size());
                             if (dg.size() > proto::MTU_SAFE) st.big++;
+                            k.tx_n++;
+                            k.tx_max = std::max<uint64_t>(k.tx_max, dg.size());
+                            if (dg.size() > proto::MTU_SAFE) k.tx_big++;
+                            uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
+                            if (dt < proto::DG_TYPES)
+                            {
+                                st.dg_n[dt]++;
+                                st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
+                                k.dg_n[dt]++;
+                                k.dg_max[dt] = std::max<uint64_t>(k.dg_max[dt], dg.size());
+                            }
                         }
                         else st.senderr++;
                     };
@@ -3076,6 +3466,7 @@ namespace s2r
                         const std::string& ns = nd->s;
                         size_t s = 0;
                         int sent = 0;
+                        std::string sk;
                         while (s <= ns.size() && sent < 16)
                         {
                             size_t e = ns.find(',', s);
@@ -3085,12 +3476,29 @@ namespace s2r
                             if (hh.empty()) continue;
                             auto fi = j.fwd.find(hh);
                             if (fi != j.fwd.end() && now - fi->second < proto::APP_MIN_GAP) continue;
+                            sk.clear();
+                            sk.push_back('s');
+                            sk += hh;
                             for (auto& k : c)
                             {
                                 if (&k == &j || !k.used) continue;
-                                auto a = k.asmb.apps.map.find("s" + hh);
+                                auto a = k.asmb.apps.map.find(sk);
                                 if (a == k.asmb.apps.map.end()) continue;
-                                if (send(proto::pack(proto::T_APP, a->second), j.addr)) ++app_fwd;
+                                auto& packed = k.asmb.apps.packed;
+                                auto pi = packed.find(sk);
+                                if (pi == packed.end())
+                                {
+                                    pi = packed.emplace(sk, proto::pack(proto::T_APP, a->second)).first;
+                                    if (nola::diag::enabled())
+                                        nola::diag::note("P1|net|appcache|miss", "miss", p1_now(), [&] {
+                                            return "NOLA P1 app cache miss: sender=" + std::to_string(k.pid) + " app=" + hh + " wire=" + std::to_string(pi->second.size());
+                                        });
+                                }
+                                else if (nola::diag::enabled())
+                                    nola::diag::note("P1|net|appcache|hit", "hit", p1_now(), [&] {
+                                        return "NOLA P1 app cache hit: sender=" + std::to_string(k.pid) + " app=" + hh + " wire=" + std::to_string(pi->second.size());
+                                    });
+                                if (send(pi->second, j.addr)) ++app_fwd;
                                 j.fwd[hh] = now;
                                 ++sent;
                                 break;
@@ -3225,7 +3633,7 @@ namespace s2r
         {
             std::function<void(const std::string&)> say;
             std::function<void(const char*, const std::string&)> warn;
-            std::function<void(int, const std::string&)> view_bye;
+            std::function<void(int, const std::string&, bool)> view_bye;
             std::function<void(const Roster&)> publish;
             std::function<Roster()> roster;
             std::function<void(int, std::string, double)> put_view;
@@ -3238,7 +3646,7 @@ namespace s2r
             {
                 if (cv[v].pid < 0) return;
                 say(fmt("relay: player pid %d (view %d, sid=%s) %s", cv[v].pid, v, cv[v].sid.c_str(), why));
-                view_bye(v, cv[v].sid);
+                view_bye(v, cv[v].sid, false);
                 cv[v] = CView{};
             }
             void rx(std::string_view data, uint8_t typ, double now, Stats& st)
@@ -3275,14 +3683,14 @@ namespace s2r
                 if (typ == proto::T_ROSTER)
                 {
                     ++roster_rx;
-                    int64_t you = -1, mx = 1;
-                    if (const js::V* v = obj.get("you")) py_int(*v, you);
+                    int64_t new_you = -1, mx = 1;
+                    if (const js::V* v = obj.get("you")) py_int(*v, new_you);
                     if (const js::V* v = obj.get("max")) py_int(*v, mx);
                     if (mx < 1) mx = 1;
                     if (mx > proto::MAXV) mx = proto::MAXV;
                     Roster r;
                     r.hub = true;
-                    r.you = (int)you;
+                    r.you = (int)new_you;
                     r.max = (int)mx;
                     if (const js::V* ps = obj.get("peers"))
                         if (ps->t == js::V::array)
@@ -3391,8 +3799,10 @@ namespace s2r
         std::atomic<bool> bye_done{false};
         uint64_t bye_n = 0;
         std::string bye_sid;
+        bool bye_real = false;
         uint64_t vbye_n[proto::MAXV] = {};
         std::string vbye_sid[proto::MAXV];
+        bool vbye_real[proto::MAXV] = {};
         Roster ros;
         mutable std::mutex ms;
         Stats pub;
@@ -3430,13 +3840,35 @@ namespace s2r
         }
         {
             std::lock_guard<std::mutex> g(p_->mi);
+            p_->in_text.clear();
+            p_->in_seq = 0;
+            for (int i = 0; i < proto::MAXV; ++i)
+            {
+                p_->vin_text[i].clear();
+                p_->vin_seq[i] = 0;
+            }
             p_->ros = Roster{};
+            p_->bye_n = 0;
+            p_->bye_sid.clear();
+            p_->bye_real = false;
+            for (int i = 0; i < proto::MAXV; ++i)
+            {
+                p_->vbye_n[i] = 0;
+                p_->vbye_sid[i].clear();
+                p_->vbye_real[i] = false;
+            }
             if (p_->hubm)
             {
                 p_->ros.hub = true;
                 p_->ros.you = 0;
                 p_->ros.max = std::clamp(c.maxclients, 1, proto::MAXV);
             }
+        }
+        if (c.files)
+        {
+            DeleteFileW((c.dir + L"in.json").c_str());
+            for (int i = 1; i < proto::MAXV; ++i)
+                DeleteFileW((c.dir + L"in_v" + std::to_wstring(i) + L".json").c_str());
         }
         p_->alive = true;
         p_->th = std::thread([this] { p_->run(); });
@@ -3496,23 +3928,25 @@ namespace s2r
         return p_->bye_done.load();
     }
 
-    bool Net::take_bye(uint64_t& seen, std::string& sid)
+    bool Net::take_bye(uint64_t& seen, std::string& sid, bool* real)
     {
         std::lock_guard<std::mutex> g(p_->mi);
         if (p_->bye_n == seen) return false;
         seen = p_->bye_n;
         sid = p_->bye_sid;
+        if (real) *real = p_->bye_real;
         return true;
     }
 
-    bool Net::take_bye(int view, uint64_t& seen, std::string& sid)
+    bool Net::take_bye(int view, uint64_t& seen, std::string& sid, bool* real)
     {
-        if (view == 0) return take_bye(seen, sid);
+        if (view == 0) return take_bye(seen, sid, real);
         if (view < 0 || view >= proto::MAXV) return false;
         std::lock_guard<std::mutex> g(p_->mi);
         if (p_->vbye_n[view] == seen) return false;
         seen = p_->vbye_n[view];
         sid = p_->vbye_sid[view];
+        if (real) *real = p_->vbye_real[view];
         return true;
     }
 
@@ -3532,6 +3966,13 @@ namespace s2r
     {
         std::lock_guard<std::mutex> g(p_->ms);
         return p_->pub;
+    }
+
+    int Net::x1_budget(int view) const
+    {
+        if (view < 0 || view >= proto::MAXV) return 0;
+        std::lock_guard<std::mutex> g(p_->ms);
+        return p_->pub.x1budget[view];
     }
 
     const Config& Net::config() const { return p_->cfg; }
@@ -3602,6 +4043,9 @@ namespace s2r
                 }
                 u_long nb = 1;
                 ioctlsocket(t, FIONBIO, &nb);
+                int rcv = 1 << 20, snd = 1 << 20;
+                setsockopt(t, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcv), sizeof(rcv));
+                setsockopt(t, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&snd), sizeof(snd));
                 BOOL off = FALSE;
                 DWORD ret = 0;
                 WSAIoctl(t, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
@@ -3615,6 +4059,8 @@ namespace s2r
             std::mt19937_64 rng(std::random_device{}());
             std::uniform_real_distribution<double> uni(0.0, 1.0);
             Stats st;
+            uint64_t rxmax_peer = 0;
+            size_t hdr_over_peer = 0;
             uint64_t tot_sent = 0, tot_recv = 0, tot_written = 0, byes_rx = 0, byes_tx = 0;
             uint64_t disc_rx = 0, disc_tx = 0;
             double last_rx = -1, last_in = -1, peer_seen = -1;
@@ -3675,18 +4121,20 @@ namespace s2r
                 }
                 last_in = now;
             };
-            auto view_bye = [&](int v, const std::string& bsid)
+            auto view_bye = [&](int v, const std::string& bsid, bool real)
             {
                 std::lock_guard<std::mutex> g(mi);
                 if (v == 0)
                 {
                     ++bye_n;
                     bye_sid = bsid;
+                    bye_real = real;
                 }
                 else if (v > 0 && v < proto::MAXV)
                 {
                     ++vbye_n[v];
                     vbye_sid[v] = bsid;
+                    vbye_real[v] = real;
                 }
             };
             auto publish = [&](const Roster& r)
@@ -3738,7 +4186,7 @@ namespace s2r
                     next_bind = now + 5;
                     try_bind();
                 }
-                if (!peer_ok && now >= next_resolve)
+                if (!hub_on && !peer_ok && now >= next_resolve)
                 {
                     next_resolve = now + 5;
                     peer_ok = resolve();
@@ -3760,7 +4208,13 @@ namespace s2r
                 if (got)
                 {
                     bool utf_ok = js::utf8_valid(txt);
-                    if (utf_ok) txt = py_strip(fs::universal_newlines(txt));
+                    if (utf_ok)
+                    {
+                        if (txt.find('\r') != std::string::npos) txt = fs::universal_newlines(txt);
+                        if (!txt.empty() && ((unsigned char)txt.front() <= 0x20 || (unsigned char)txt.front() >= 0x80 ||
+                                             (unsigned char)txt.back() <= 0x20 || (unsigned char)txt.back() >= 0x80))
+                            txt = py_strip(txt);
+                    }
                     if (!utf_ok)
                     {
                         st.badlocal++;
@@ -3771,10 +4225,35 @@ namespace s2r
                         last = txt;
                         has_last = true;
                         std::string msg;
-                        auto e = hub ? hub->out(snd, txt, now, st, tot_sent, msg) : snd.split(txt, now, asmb.apps, dgs, msg);
+                        proto::Sender::Err e;
+                        if (hub)
+                        {
+                            e = hub->out(snd, txt, now, st, tot_sent, msg);
+                        }
+                        else
+                        {
+                            std::vector<const proto::AppCache*> hv{&asmb.apps};
+                            std::vector<std::string> common, hdrs;
+                            int dropped = 0;
+                            e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true);
+                            if (dropped) { st.tag_drop += (uint64_t)dropped; st.last_drop += (uint64_t)dropped; }
+                            dgs.clear();
+                            if (e == proto::Sender::Err::none)
+                            {
+                                dgs.reserve(common.size() + 1);
+                                dgs.push_back(std::move(hdrs[0]));
+                                for (auto& d : common) dgs.push_back(std::move(d));
+                            }
+                        }
                         if (e == proto::Sender::Err::none)
                         {
                             if (!hub)
+                            {
+                                if (!dgs.empty())
+                                {
+                                    const size_t hsz = dgs[0].size();
+                                    if (hsz > hdr_over_peer) hdr_over_peer = hsz;
+                                }
                                 for (auto& dg : dgs)
                                 {
                                     bool ok = s != INVALID_SOCKET && peer_ok &&
@@ -3786,6 +4265,12 @@ namespace s2r
                                         st.bytes += dg.size();
                                         st.maxlen = std::max<uint64_t>(st.maxlen, dg.size());
                                         if (dg.size() > proto::MTU_SAFE) st.big++;
+                                        uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
+                                        if (dt < proto::DG_TYPES)
+                                        {
+                                            st.dg_n[dt]++;
+                                            st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
+                                        }
                                     }
                                     else
                                     {
@@ -3795,6 +4280,7 @@ namespace s2r
                                                          we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
                                     }
                                 }
+                            }
                             if (!cfg.record.empty()) fs::append(cfg.record, fs::text_mode(txt + "\n"));
                         }
                         else if (e == proto::Sender::Err::json) st.badlocal++;
@@ -3879,6 +4365,7 @@ namespace s2r
                                 std::lock_guard<std::mutex> g(mi);
                                 dup = bye_n > 0 && bye_sid == bsid;
                                 if (!dup) { ++bye_n; bye_sid = bsid; }
+                                bye_real = true;
                             }
                             ++byes_rx;
                             if (!dup) say("relay: BYE received from the peer (sid=" + bsid + "): the other game is closing");
@@ -3907,6 +4394,7 @@ namespace s2r
                         auto e = asmb.feed(data, now, msg);
                         if (e == proto::Assembler::Err::none)
                         {
+                            rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                             st.recv++;
                             tot_recv++;
                             dirty = true;
@@ -4016,11 +4504,59 @@ namespace s2r
                                 npcs_n += k.asmb.npc_count();
                             }
                     }
-                    say(fmt("relay stats 10s: sent=%llu (%llu B, max %llu B, over %d B: %llu) recv=%llu dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
+                    say(fmt("relay stats 10s: sent=%llu (%llu B, max %llu B, over %d B: %llu, tag_drop=%llu) recv=%llu dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
                             (unsigned long long)st.sent, (unsigned long long)st.bytes, (unsigned long long)st.maxlen, (int)proto::MTU_SAFE, (unsigned long long)st.big,
+                            (unsigned long long)st.last_drop,
                             (unsigned long long)st.recv, (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
                             (unsigned long long)st.senderr, (unsigned long long)st.badlocal, (unsigned long long)st.badpeer, (unsigned long long)apps_n,
                             (unsigned long long)npcs_n));
+                    static const char* DT[] = {"-", "HDR", "NPC", "APP", "SXW", "SXI", "SXC", "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR"};
+                    auto dgstr = [](const uint64_t* n, const uint64_t* mx, std::string& o) {
+                        for (int i = 1; i < proto::DG_TYPES; ++i)
+                            if (n[i]) o += std::string(o.empty() ? "" : ",") + DT[i] + ":" + std::to_string((unsigned long long)n[i]) + "/" + std::to_string((unsigned long long)mx[i]);
+                    };
+                    auto tagstr = [&](int i, std::string& o) {
+                        for (auto& kv : snd.x1_tags(i)) o += std::string(o.empty() ? "" : ";") + kv.first + ":" + std::to_string(kv.second);
+                    };
+                    if (hub)
+                    {
+                        for (int i = 0; i < hub->max; ++i)
+                        {
+                            auto& k = hub->c[(size_t)i];
+                            if (!k.used) continue;
+                            int headroom = (int)proto::MTU_SAFE - (int)k.hdr_over;
+                            if (headroom < 0) headroom = 0;
+                            std::string tp, tg;
+                            dgstr(k.dg_n, k.dg_max, tp);
+                            tagstr(i, tg);
+                            size_t raw = snd.x1_len(i);
+                            size_t raw_tags = 0;
+                            for (auto& kv : snd.x1_tags(i)) raw_tags += kv.second;
+                            say(fmt("relay sizes 10s: client=%d pid=%d rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s", i, k.pid,
+                                    (unsigned long long)k.rx_max, (unsigned long long)k.tx_max, (unsigned long long)k.hdr_over, (int)proto::MTU_SAFE, (unsigned long long)k.tx_big, headroom,
+                                    (unsigned long long)raw, (unsigned long long)raw_tags, tp.empty() ? "-" : tp.c_str(), tg.empty() ? "-" : tg.c_str()));
+                            k.tx_n = 0;
+                            k.tx_max = 0;
+                            k.tx_big = 0;
+                            std::fill(std::begin(k.dg_n), std::end(k.dg_n), 0);
+                            std::fill(std::begin(k.dg_max), std::end(k.dg_max), 0);
+                        }
+                    }
+                    else
+                    {
+                        int headroom = (int)proto::MTU_SAFE - (int)hdr_over_peer;
+                        if (headroom < 0) headroom = 0;
+                        std::string tp, tg;
+                        dgstr(st.dg_n, st.dg_max, tp);
+                        tagstr(0, tg);
+                        size_t raw = snd.x1_len(0);
+                        size_t raw_tags = 0;
+                        for (auto& kv : snd.x1_tags(0)) raw_tags += kv.second;
+                        say(fmt("relay sizes 10s: view=0 rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s", (unsigned long long)rxmax_peer,
+                                (unsigned long long)st.maxlen, (unsigned long long)hdr_over_peer, (int)proto::MTU_SAFE, (unsigned long long)st.big, headroom,
+                                (unsigned long long)raw, (unsigned long long)raw_tags, tp.empty() ? "-" : tp.c_str(), tg.empty() ? "-" : tg.c_str()));
+                    }
+                    snd.reset_x1_tags();
                     if (hub)
                     {
                         say(fmt("relay hub 10s: clients %d of %d [%s] peer_tx=%llu roster_tx=%llu full_tx=%llu app_fwd=%llu bye_rx=%llu", hub->count(), hub->max, hub->line().c_str(),
@@ -4028,8 +4564,11 @@ namespace s2r
                                 (unsigned long long)hub->byes_rx));
                         if (hub->sxs.any())
                         {
-                            say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu", (unsigned long long)hub->sxs.sent,
-                                    (unsigned long long)hub->sxs.recv, (unsigned long long)hub->sxs.done, (unsigned long long)hub->sxs.crcbad, (unsigned long long)hub->sxs.req));
+                            say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
+                                    (unsigned long long)hub->sxs.sent, (unsigned long long)hub->sxs.recv, (unsigned long long)hub->sxs.done,
+                                    (unsigned long long)hub->sxs.crcbad, (unsigned long long)hub->sxs.req, (unsigned long long)hub->sxs.dup,
+                                    (unsigned long long)hub->sxs.stale, (unsigned long long)hub->sxs.bad, (unsigned long long)hub->sxs.crc_retry,
+                                    (unsigned long long)hub->sxs.n, (unsigned long long)hub->sxs.got, (unsigned long long)hub->sxs.asked));
                             hub->sxs = proto::SxStats{};
                         }
                     }
@@ -4038,8 +4577,11 @@ namespace s2r
                                 (unsigned long long)crx.full_rx));
                     if (sx.stats.any())
                     {
-                        say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu", (unsigned long long)sx.stats.sent,
-                                (unsigned long long)sx.stats.recv, (unsigned long long)sx.stats.done, (unsigned long long)sx.stats.crcbad, (unsigned long long)sx.stats.req));
+                        say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
+                                (unsigned long long)sx.stats.sent, (unsigned long long)sx.stats.recv, (unsigned long long)sx.stats.done,
+                                (unsigned long long)sx.stats.crcbad, (unsigned long long)sx.stats.req, (unsigned long long)sx.stats.dup,
+                                (unsigned long long)sx.stats.stale, (unsigned long long)sx.stats.bad, (unsigned long long)sx.stats.crc_retry,
+                                (unsigned long long)sx.stats.n, (unsigned long long)sx.stats.got, (unsigned long long)sx.stats.asked));
                         sx.stats = proto::SxStats{};
                     }
                     st = Stats{};
@@ -4063,6 +4605,16 @@ namespace s2r
                     pub.disc_tx = disc_tx;
                     if (hub)
                     {
+                        pub.stale = 0;
+                        pub.apps = 0;
+                        pub.npcs = 0;
+                        for (auto& k : hub->c)
+                            if (k.used)
+                            {
+                                pub.stale += k.asmb.stale;
+                                pub.apps += k.asmb.apps.size();
+                                pub.npcs += k.asmb.npc_count();
+                            }
                         pub.byes_rx = hub->byes_rx;
                         pub.peer_tx = hub->peer_tx;
                         pub.roster_tx = hub->roster_tx;
@@ -4073,6 +4625,21 @@ namespace s2r
                     pub.bound = s != INVALID_SOCKET;
                     pub.last_rx = last_rx;
                     pub.last_in = last_in;
+                    for (int i = 0; i < proto::MAXV; ++i) pub.x1budget[i] = 0;
+                    if (hub)
+                    {
+                        for (int i = 0; i < hub->max && i < proto::MAXV; ++i)
+                        {
+                            auto& k = hub->c[(size_t)i];
+                            if (!k.used) continue;
+                            pub.x1budget[i] = k.hdr_over < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - k.hdr_over) : 0;
+                        }
+                    }
+                    else
+                    {
+                        pub.rxmax = rxmax_peer;
+                        pub.x1budget[0] = hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0;
+                    }
                 }
                 double spent = clock_s() - now;
                 double wait_ms = (double)cfg.loop_ms - spent * 1000.0;

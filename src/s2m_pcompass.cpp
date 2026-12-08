@@ -42,6 +42,8 @@ namespace
     struct St
     {
         uint64_t mgr = 0;
+        uint64_t epoch = 0;
+        int fails = 0;
         bool failed = false;
         bool fadeOn = false;
         bool fadeBad = false;
@@ -202,7 +204,7 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 
-    bool world_ready() { return m01::body_gate() && x0::first_of(L"BP_Stalker2Character_C").valid(); }
+    bool world_ready() { return x0::first_of(L"BP_Stalker2Character_C").valid(); }
 
     void tally(int n, int32_t u)
     {
@@ -214,26 +216,34 @@ namespace
 
     void fail(const char* what, int view)
     {
-        g.failed = true;
-        x0::logf("NOLA pcompass: chamada nativa %s falhou (view=%d uid=0x%x): marcador do parceiro desligado ate recarregar", what, view, static_cast<uint32_t>(pcomp::uid_for(view)));
+        if (++g.fails >= 3) g.failed = true;
+        x0::logf("NOLA pcompass: chamada nativa %s falhou (%d/3, view=%d uid=0x%x)%s", what, g.fails, view, static_cast<uint32_t>(pcomp::uid_for(view)),
+                 g.failed ? ": marcador do parceiro desligado ate trocar de mundo" : "");
     }
 
     void tick()
     {
+        uint64_t ep = x0::local_world_epoch();
+        uint64_t m = mgr();
+        if (ep != g.epoch || (m && m != g.mgr))
+        {
+            g.epoch = ep;
+            g.failed = false;
+            g.fails = 0;
+            if (m != g.mgr)
+            {
+                g.mgr = m;
+                g.lastN = -2;
+            }
+        }
         if (g.failed) return;
         bool on = F_pcompass.on();
         fade_apply(on);
         if (!world_ready()) return;
-        uint64_t m = mgr();
         if (!m)
         {
             g.mgr = 0;
             return;
-        }
-        if (m != g.mgr)
-        {
-            g.mgr = m;
-            g.lastN = -2;
         }
         uint64_t recs[pcomp::kViews];
         int32_t firstUid = 0;
@@ -254,6 +264,7 @@ namespace
             pos[v][2] = s.z;
         }
         std::vector<pcomp::Op> ops = pcomp::plan(present, want, on);
+        bool gateOk = m01::body_gate();
         for (const pcomp::Op& op : ops)
         {
             int32_t uid = pcomp::uid_for(op.view);
@@ -261,17 +272,19 @@ namespace
             {
                 if (!del_seh(m, uid)) return fail("del", op.view);
                 x0::logf("NOLA pcompass: removido marcador PartyLeader do compasso view=%d uid=0x%x (parceiro ausente ou pcompass=0)", op.view, static_cast<uint32_t>(uid));
+                n = find_recs(m, recs, firstUid);
+                if (n < 0) return fail("leitura apos del", op.view);
                 continue;
             }
+            if (op.fresh && !gateOk) continue;
             uint64_t rec = recs[op.view];
             int st0 = -1, st1 = -1;
             if (op.fresh)
             {
                 if (!add_seh(m, uid)) return fail("add", op.view);
-                uint64_t tmp[pcomp::kViews];
-                int32_t fu = 0;
-                if (find_recs(m, tmp, fu) < 0 || !tmp[op.view]) return fail("add (registro nao apareceu)", op.view);
-                rec = tmp[op.view];
+                n = find_recs(m, recs, firstUid);
+                if (n < 0 || !recs[op.view]) return fail("add (registro nao apareceu)", op.view);
+                rec = recs[op.view];
                 if (!state_seh(rec, st0, st1)) return fail("estado", op.view);
             }
             bool rebucket = false;
@@ -284,7 +297,7 @@ namespace
                 x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
             }
         }
-        if (!ops.empty()) n = find_recs(m, recs, firstUid);
+        g.fails = 0;
         tally(n, firstUid);
     }
 

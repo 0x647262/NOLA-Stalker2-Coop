@@ -74,6 +74,7 @@ namespace s2m_quest
         virtual bool peer_loopback_v(int v) { return v == 0 && peer_loopback(); }
         virtual int view_pid(int v) { return v == 0 ? (host() ? 1 : 0) : -1; }
         virtual bool world_held() { return false; }
+        virtual uint64_t localEpoch() { return 0; }
         virtual bool look_ok() = 0;
         virtual std::string look_put(const std::string& text) = 0;
 
@@ -93,6 +94,7 @@ namespace s2m_quest
         virtual bool pos(Id a, V3& out) = 0;
         virtual Id interacted(Id pawn) = 0;
         virtual int count(Id obj, const std::string& sid) = 0;
+        virtual bool inv_counts(Id, std::map<std::string, int>&) { return false; }
         virtual bool give(const std::string& sid, int n, std::string& err) = 0;
         virtual bool aa_present() = 0;
         virtual int aa(const char* fn, const std::string& sid, std::string& err) = 0;

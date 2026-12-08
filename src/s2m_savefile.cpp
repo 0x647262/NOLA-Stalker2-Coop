@@ -1,6 +1,7 @@
 #include "s2m_savefile.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -639,6 +640,7 @@ namespace s2m_savefile
             r.opt32();
             r.opt32();
             if (b1da) r.opt32();
+            r.u8();
         }
 
         const std::string kUnitSec = "struct FUnitModel";
@@ -657,18 +659,16 @@ namespace s2m_savefile
 
     auto crc32(const char* d, size_t n, uint32_t seed) -> uint32_t
     {
-        static uint32_t tab[256];
-        static bool init = false;
-        if (!init)
-        {
+        static const std::array<uint32_t, 256> tab = [] {
+            std::array<uint32_t, 256> t{};
             for (uint32_t i = 0; i < 256; ++i)
             {
                 uint32_t c = i;
                 for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-                tab[i] = c;
+                t[i] = c;
             }
-            init = true;
-        }
+            return t;
+        }();
         uint32_t c = ~seed;
         for (size_t i = 0; i < n; ++i) c = tab[(c ^ (uint8_t)d[i]) & 0xff] ^ (c >> 8);
         return ~c;
@@ -762,7 +762,7 @@ namespace s2m_savefile
         return i;
     }
 
-    auto parse(const std::string& raw) -> Parsed
+    auto parse(const std::string& raw, bool recordTape) -> Parsed
     {
         Parsed P;
         P.names.parse(raw);
@@ -777,7 +777,7 @@ namespace s2m_savefile
             if (pres != 1) throw Unk("item presence byte " + std::to_string(pres) + " at " + hx((uint32_t)(r.p - 1)));
             Item d;
             d.idx = idx;
-            r.tape = &d.tape;
+            r.tape = recordTape ? &d.tape : nullptr;
             item(r, d, nullptr);
             r.tape = nullptr;
             P.itemAt[idx] = P.items.size();
@@ -797,7 +797,7 @@ namespace s2m_savefile
             if (pres != 1) throw Unk("container presence byte " + std::to_string(pres) + " at " + hx((uint32_t)(r.p - 1)));
             Cont d;
             d.idx = idx;
-            r.tape = &d.tape;
+            r.tape = recordTape ? &d.tape : nullptr;
             container(r, d);
             r.tape = nullptr;
             P.conts.push_back(std::move(d));
@@ -807,11 +807,13 @@ namespace s2m_savefile
         size_t us = find_section(raw, kUnitSec);
         if (us >= P.isec) throw Unk("unit section after the item section");
         r.p = us + 2 + kUnitSec.size();
-        r.u32();
+        uint32_t ucnt = r.u32();
         r.arr([&] { r.u32(); r.u32(); });
-        while (r.p < raw.size() && raw[r.p] == 0) ++r.p;
-        if (r.u8() != 1) throw Unk("unit 0 presence");
-        r.tape = &P.unit.tape;
+        uint32_t uidx = 0;
+        while (uidx < ucnt && r.p < raw.size() && raw[r.p] == 0) { ++r.p; ++uidx; }
+        if (uidx >= ucnt || r.u8() != 1) throw Unk("unit 0 presence");
+        ++uidx;
+        r.tape = recordTape ? &P.unit.tape : nullptr;
         unit_head(r, &P.unit);
         comps(r, &P.unit);
         tail(r);
@@ -819,11 +821,14 @@ namespace s2m_savefile
         P.unit.end = r.p;
         if (P.names.name(1, P.unit.sidT, P.unit.sidI) != "Player") throw Unk("unit 0 is not Player");
         if (!P.unit.e678 || !P.unit.e668 || !P.unit.e6a8) throw Unk("unit 0 lacks component 668/678/6a8");
-        while (r.p < raw.size() && raw[r.p] == 0) ++r.p;
-        if (r.u8() != 1) throw Unk("unit after 0 presence");
-        auto ns = unit_head(r, nullptr);
-        P.nextUnitSidT = ns.first;
-        P.nextUnitSidI = ns.second;
+        while (uidx < ucnt && r.p < raw.size() && raw[r.p] == 0) { ++r.p; ++uidx; }
+        if (uidx < ucnt)
+        {
+            if (r.u8() != 1) throw Unk("unit after 0 presence");
+            auto ns = unit_head(r, nullptr);
+            P.nextUnitSidT = ns.first;
+            P.nextUnitSidI = ns.second;
+        }
         return P;
     }
 
@@ -989,14 +994,15 @@ namespace s2m_savefile
         }
     }
 
-    auto splice(const std::string& hb, const std::string& db, const Opt& o, Report& rep) -> std::string
+    auto splice(const std::string& hb, const Parsed& hPIn, const std::string& db, const Parsed& dP, const Opt& o, Report& rep) -> std::string
     {
-        Parsed hP = parse(hb);
-        Parsed dP = parse(db);
         if (u32at(hb, 0) != u32at(db, 0)) throw Unk("host save version " + hx(u32at(hb, 0)) + " differs from the client save version " + hx(u32at(db, 0)));
-        if (hP.names.blob() != hb.substr(hP.names.nto)) throw Unk("host name table rebuild differs");
-        if (dP.names.blob() != db.substr(dP.names.nto)) throw Unk("donor name table rebuild differs");
-        Names& hn = hP.names;
+        std::string hBlob = hPIn.names.blob();
+        if (hb.compare(hPIn.names.nto, std::string::npos, hBlob) != 0) throw Unk("host name table rebuild differs");
+        std::string dBlob = dP.names.blob();
+        if (db.compare(dP.names.nto, std::string::npos, dBlob) != 0) throw Unk("donor name table rebuild differs");
+        const Parsed& hP = hPIn;
+        Names hn = hP.names;
         uint32_t hinv = kNone, dinv = kNone;
         std::vector<uint32_t> hids = char_ids(hb, hP, hinv);
         std::vector<uint32_t> dids = char_ids(db, dP, dinv);
@@ -1132,6 +1138,13 @@ namespace s2m_savefile
         rep.namesAdded = hn.added;
         rep.dropped.assign(drop.begin(), drop.end());
         return out;
+    }
+
+    auto splice(const std::string& hb, const std::string& db, const Opt& o, Report& rep) -> std::string
+    {
+        Parsed hP = parse(hb, false);
+        Parsed dP = parse(db, true);
+        return splice(hb, hP, db, dP, o, rep);
     }
 
     auto file_split(const std::string& file, uint32_t& rawSize, std::string& stream, std::string& err) -> bool

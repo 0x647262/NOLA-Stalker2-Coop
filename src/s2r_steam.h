@@ -22,7 +22,7 @@ namespace s2r
 
     void steam_menu(SteamNoteFn fn);
     bool steam_find();
-    void steam_session(int mode, const std::string& peer, int port);
+    void steam_session(int mode, const std::string& peer, int port, int listen_port = 0);
     bool steam_host_peer(std::string& host, int& port);
     void steam_stop();
     int steam_stop_exit();

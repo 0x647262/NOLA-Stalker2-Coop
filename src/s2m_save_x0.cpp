@@ -7,6 +7,7 @@
 #include "s2m_bodies.h"
 #include "s2m_text.h"
 #include "s2x_hot.h"
+#include "nola_diag.h"
 
 #include <Windows.h>
 #include <clocale>
@@ -66,7 +67,9 @@ bool s2n_join_api_wplast(const std::wstring* br, std::string* file, std::string*
 bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err);
 bool s2n_join_api_wsppoll(std::string* state, std::string* detail);
 bool s2m_session_em_nosave();
+bool s2m_lshold_busy();
 }
+#pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2n_save_api_info=s2m_save_no_info")
 #pragma comment(linker, "/alternatename:s2n_save_api_list=s2m_save_no_list")
 #pragma comment(linker, "/alternatename:s2n_save_api_folder=s2m_save_no_folder")
@@ -217,11 +220,32 @@ public:
     bool writeAbs(const std::string& path, const std::string& bytes) override
     {
         std::wstring w = wide(path);
-        if (!x0::write_bin(w, bytes, false)) return false;
+        if (!x0::write_bin(w, bytes, true))
+        {
+            nola::diag::note("D2|save|" + path, "write-fail", x0::now(), [&] {
+                return "NOLA D2 save write failed path=" + path + " bytes=" + std::to_string(bytes.size()) + " win32=" + std::to_string(x0::last_io_error()) +
+                       " (atomic temp write or replace failed; the previous save file is kept)";
+            });
+            return false;
+        }
         WIN32_FILE_ATTRIBUTE_DATA a;
-        if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &a)) return false;
+        if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &a))
+        {
+            const DWORD werr = GetLastError();
+            nola::diag::note("D2|save|" + path, "stat-fail", x0::now(), [&] {
+                return "NOLA D2 save write readback stat failed path=" + path + " win32=" + std::to_string(werr);
+            });
+            return false;
+        }
         unsigned long long n = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
-        return n == bytes.size();
+        if (n != bytes.size())
+        {
+            nola::diag::note("D2|save|" + path, "size-mismatch", x0::now(), [&] {
+                return "NOLA D2 save write size mismatch path=" + path + " wrote=" + std::to_string(bytes.size()) + " onDisk=" + std::to_string(n);
+            });
+            return false;
+        }
+        return true;
     }
     bool statTail(const std::string& path, long long& size, std::string& tail16) override
     {
@@ -511,6 +535,7 @@ public:
         guid = g;
         return n;
     }
+    bool lsholdBusy() override { return s2m_lshold_busy(); }
 
     bool part(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
     int peerState() override
@@ -604,6 +629,7 @@ namespace
     {
         int which = -1;
         uint64_t self = 0;
+        x0::Ref ref;
         double at = 0;
     };
     Held g_held;
@@ -639,6 +665,7 @@ namespace
         if (!r) { qh_run(i, self); return; }
         g_held.which = i;
         g_held.self = self;
+        g_held.ref = x0::Ref::addr(self);
         g_held.at = x0::now();
         x0::ui_msg("clq", nola_text::tx(nola_text::T::say_leave_save), x0::fd("clqwait", 12) + 2);
     }
@@ -681,7 +708,7 @@ namespace
         Held h = g_held;
         g_held = Held{};
         x0::screen_text_clear("clq");
-        bool live = x0::Ref::addr(h.self).valid();
+        bool live = h.ref.valid();
         x0::logf("NOLA clq: %s goes on %.1f s after the click%s", g_qh[h.which].name, x0::now() - h.at, live ? "" : " (the menu action is gone: nothing to resume)");
         if (live) qh_run(h.which, h.self);
     }

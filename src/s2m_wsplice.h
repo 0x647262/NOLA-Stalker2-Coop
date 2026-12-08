@@ -22,6 +22,12 @@ namespace s2m_wsplice
         uint32_t money = 0;
         std::string strip;
         size_t stripIn = 0, stripOut = 0;
+        // P2 inventory instrumentation: the splice replaces the host character's
+        // inventory container with the client's. Keep both sides visible.
+        size_t hostItems = 0, clientItems = 0;
+        uint32_t hostMoney = 0, clientMoney = 0;
+        size_t remapMiss = 0, remapUntracked = 0;
+        std::string hostInv, clientInv;
     };
 
     auto decode(const std::string& file, const Codec& c, std::string& raw, std::string& err) -> bool;

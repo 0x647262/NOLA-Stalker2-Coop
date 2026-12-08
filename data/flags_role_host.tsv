@@ -44,7 +44,7 @@ shostcfg	i	1
 stpfloor	i	1
 sldblk	i	1
 smqpull	i	1
-svendtr	i	300
+svendtr	i	1500
 spupfix	i	1
 ssleeppull	i	1
 stgtgod	i	1
@@ -152,7 +152,7 @@ sdownanimtype	i	2
 sdowndie	i	1
 sreviveitem	i	1
 sbothdie	i	1
-sdownsecs	i	30
+sdownsecs	i	300
 slifegod	i	1
 sbothdown	i	1
 sdieload	i	1

@@ -116,4 +116,5 @@ namespace s2m_cgc
         snprintf(b, sizeof b, "gc=%ld keep=%d testes=%lld mantidos=%lld", (long)g_mode, n, (long long)g_calls, (long long)g_kept);
         return b;
     }
+    bool installed() { return g_det != nullptr; }
 }

@@ -1,0 +1,19 @@
+# A natural world spawn appears while the inventory is open and no item count
+# decreased. It must not be mistaken for a player drop.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 3
+@h vis 1
+run 1
+mark base
+@h worlditem natural Vodka 5100 100 0
+run 2
+mark natural-spawn
+@h dstat
+@h hidden natural 0

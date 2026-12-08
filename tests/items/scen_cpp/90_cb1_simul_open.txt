@@ -11,11 +11,14 @@ nodes 4
 @all flag mcitems 1
 @all flag cbusy 1
 @all flag ground 1
+@all flag cown 1
 @all me 5000 100 0
 @all cont BP_IntChestItemContainer_C 1 5200 300 10
 run 0.3
 @c2 open BP_IntChestItemContainer_C_1
 @c1 open BP_IntChestItemContainer_C_1
+@c2 vis 1
+@c1 vis 1
 run 0.5
 mark both-point
 @all mcout

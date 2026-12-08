@@ -110,6 +110,24 @@ bool dCount(Obj pw, const std::string& sid, long long& n)
     n = 0;
     return VAL(pw) && E().invReadable(pw) && E().count(pw, sid, n);
 }
+bool dCountR(Obj pw, const std::string& sid, long long& n, bool readable)
+{
+    n = 0;
+    return readable && E().count(pw, sid, n);
+}
+bool dWorn(Obj pw, std::map<std::string, long long>& out)
+{
+    out.clear();
+    std::string s;
+    if (!E().worn(pw, s)) return false;
+    for (auto& kv : s2m_worn::parse(s)) out[kv.second] += 1;
+    return true;
+}
+long long dWornN(const std::map<std::string, long long>& w, const std::string& sid)
+{
+    auto it = w.find(sid);
+    return it == w.end() ? 0 : it->second;
+}
 const DEnt* dEnt(const std::string& id)
 {
     for (auto& e : S().drop.ents) if (e.id == id) return &e;
@@ -164,12 +182,16 @@ void dropClear(const char* why)
     D.rbAt = 0;
     D.rbGsOk = false;
     D.known.clear();
+    D.winKnown.clear();
     D.rej.clear();
     D.done.clear();
     D.binst.clear();
     D.tbi.clear();
     D.armed = false;
     D.snap = false;
+    D.snapEpoch.clear();
+    D.snapSeq = 0;
+    D.snapSeen = -1;
     D.ever = false;
 }
 void dropRegister(DPre& p, double now)
@@ -243,9 +265,11 @@ void dropScan(Obj pw, double now)
         if (!D.wasOpen)
         {
             D.wasOpen = true;
+            D.armed = false;
+            D.winKnown.clear();
+            D.scanAt = -1e9;
             if (now - D.lastOpen >= F("idropidle", 60))
             {
-                D.armed = false;
                 D.known.clear();
                 D.rej.clear();
                 D.base.clear();
@@ -254,27 +278,45 @@ void dropScan(Obj pw, double now)
             }
         }
         D.lastOpen = now;
-        if (now - D.baseAt >= F("idropbase", 1.5))
-        {
-            D.baseAt = now;
-            for (auto& kv : countAll(pw))
-            {
-                long long& b = D.base[kv.first];
-                if (kv.second > b) b = kv.second;
-            }
-            if (isOn())
-            {
-                bool ok = false;
-                for (auto& i : isRead(pw, 0, ok))
-                    if (!i.st.plain()) D.binst[i.uid] = i;
-            }
-        }
     }
     else D.wasOpen = false;
     if (!(open || now - D.lastOpen < F("idropwin", 6)))
     {
         if (now - D.lastOpen >= F("idropidle", 60)) D.armed = false;
         return;
+    }
+    std::map<std::string, long long> wn;
+    bool wornOk = dWorn(pw, wn);
+    if (open && wornOk && now - D.baseAt >= F("idropbase", 1.5))
+    {
+        D.baseAt = now;
+        Counts base = countAll(pw);
+        for (auto& kv : wn) base[kv.first] += kv.second;
+        for (auto& kv : base)
+        {
+            long long& b = D.base[kv.first];
+            if (kv.second > b) b = kv.second;
+        }
+        if (isOn())
+        {
+            bool ok = false;
+            for (auto& i : isRead(pw, 0, ok))
+                if (!i.st.plain()) D.binst[i.uid] = i;
+        }
+    }
+    if (!wornOk)
+    {
+        if (!D.wornWarn)
+        {
+            D.wornWarn = true;
+            LOG("NOLA idrop: equipped slots unreadable: drop detection paused, no drop is claimed until they read");
+        }
+        return;
+    }
+    if (D.wornWarn)
+    {
+        D.wornWarn = false;
+        LOG("NOLA idrop: equipped slots readable again: drop detection resumed");
     }
     if (now - D.scanAt < F("idropscan", 0.5)) return;
     D.scanAt = now;
@@ -288,6 +330,7 @@ void dropScan(Obj pw, double now)
         V3 q;
     };
     std::vector<Cd> cds;
+    const bool windowStart = !D.armed;
     for (Obj o : E().all("BP_StaticItemContainer_C"))
     {
         if (!VAL(o)) continue;
@@ -297,10 +340,11 @@ void dropScan(Obj pw, double now)
         if (!E().loc(o, q)) continue;
         std::string key = dKey(o);
         bool far = std::fabs(q.x) + std::fabs(q.y) > 1000;
+        if (windowStart) D.winKnown.insert(key);
         auto it = D.known.find(key);
         bool was = it != D.known.end() && it->second;
         D.known[key] = far;
-        if (!D.armed || !far || was || dropHas(o)) continue;
+        if (!D.armed || !far || was || D.winKnown.count(key) || dropHas(o)) continue;
         if (dDist(q, pp) > R) continue;
         bool spawning = false;
         for (auto& L : D.loc) if (L.wait && !L.o && sq(q.x - L.p.x) + sq(q.y - L.p.y) < sq(300)) spawning = true;
@@ -328,6 +372,7 @@ void dropScan(Obj pw, double now)
                 if (qs(s)) continue;
                 long long cur = 0;
                 if (!dCount(pw, s, cur)) continue;
+                cur += dWornN(wn, s);
                 long long dec = g0(D.base, s) - cur;
                 if (dec > best.dec) best = Pick{i, s, dec, cur};
             }
@@ -416,25 +461,31 @@ void dropClaimsIn(double now)
             bool okId = true;
             for (char c : id) if (!(isD(c) || c == '.')) okId = false;
             if (!okId) continue;
+            if (pid < 0) continue;
+            bool found = false;
             for (size_t i = 0; i < D.ents.size(); ++i)
             {
                 if (D.ents[i].id != id) continue;
+                found = true;
                 D.ents.erase(D.ents.begin() + (long)i);
                 for (size_t q = D.kept.size(); q-- > 0;)
                     if (D.kept[q].e.id == id) D.kept.erase(D.kept.begin() + (long)q);
+                for (size_t q = D.takes.size(); q-- > 0;)
+                    if (D.takes[q].id == id) D.takes.erase(D.takes.begin() + (long)q);
                 D.takes.push_back(DTake{id, pid, now});
-                LOG(sf("NOLA idrop: %s taken by pid %d (first to ask wins)", id.c_str(), pid));
+                LOG(sf("NOLA idrop: %s taken by pid %d (first to ask wins)%s", id.c_str(), pid, ST().c_str()));
                 break;
             }
-            if (!dTake(id))
+            if (!found)
             {
-                D.takes.push_back(DTake{id, pid, now});
-                LOG(sf("NOLA idrop: %s unknown to the registry, given to pid %d", id.c_str(), pid));
-            }
-            else
-            {
+                // A claim must name an entity the host actually registered. Accepting an
+                // unknown id would let a client pre-claim a future/dropped-away item and
+                // suppress it for everyone.
                 const DTake* t = dTake(id);
-                if (t->pid != pid) LOG(sf("NOLA idrop: pid %d asked for %s too late, pid %d got it", pid, id.c_str(), t->pid));
+                if (t && t->pid != pid)
+                    LOG(sf("NOLA idrop: pid %d asked for %s too late, pid %d got it%s", pid, id.c_str(), t->pid, ST().c_str()));
+                else if (!t)
+                    LOG(sf("NOLA idrop: %s is not in the host registry; claim from pid %d ignored%s", id.c_str(), pid, ST().c_str()));
             }
         }
     }
@@ -443,24 +494,46 @@ void dropSnapIn()
 {
     Drop& D = S().drop;
     std::string s;
+    if (E().peerSilent())
+    {
+        if (nola::diag::enabled() && NOW() - D.silentAt >= 10.0)
+        {
+            D.silentAt = NOW();
+            nola::diag::note("A4|ids|skip", "peer-silent", NOW(), [] {
+                return std::string("NOLA A4 #IDS reason=peer-silent ignored while the host peer is silent: applied drop snapshot stays stale, local state kept; reconciliation resumes only with a current #IDS") + ST();
+            });
+        }
+        return;
+    }
     if (!PART("IDS", s) || s.empty()) return;
     std::vector<DEnt> ents;
     std::vector<DTake> takes;
+    std::string epoch;
+    long long seq = -1;
+    bool hasVer = false;
+    int bad = 0;
     double now = NOW();
     if (s != "-")
     {
         for (auto& ent : splitNE(s, '|'))
         {
             auto f = splitAll(ent, ';');
+            if (f.size() == 3 && f[0] == "V")
+            {
+                double v = 0;
+                if (!f[1].empty() && fullInt(f[2], v)) { epoch = f[1]; seq = (long long)v; hasVer = true; }
+                else ++bad;
+                continue;
+            }
             if ((f.size() == 10 || f.size() == 11) && f[0] == "E")
             {
-                double owner, seq, n, x, y, z;
-                if (!fullInt(f[2], owner) || !fullInt(f[3], seq) || !fullInt(f[5], n) || !fullNum(f[6], x) || !fullNum(f[7], y) || !fullNum(f[8], z)) continue;
-                if (!allOf(f[4], isW) || !wq(f[9]) || f[1].empty()) continue;
+                double owner, seqE, n, x, y, z;
+                if (!fullInt(f[2], owner) || !fullInt(f[3], seqE) || !fullInt(f[5], n) || !fullNum(f[6], x) || !fullNum(f[7], y) || !fullNum(f[8], z)) { ++bad; continue; }
+                if (!allOf(f[4], isW) || !wq(f[9]) || f[1].empty()) { ++bad; continue; }
                 DEnt e;
                 e.id = f[1];
                 e.owner = (int)owner;
-                e.seq = (long long)seq;
+                e.seq = (long long)seqE;
                 e.sid = f[4];
                 e.n = (long long)n;
                 e.x = x;
@@ -473,14 +546,44 @@ void dropSnapIn()
             else if (f.size() == 3 && f[0] == "T")
             {
                 double pid;
-                if (!fullInt(f[2], pid) || f[1].empty()) continue;
+                if (!fullInt(f[2], pid) || f[1].empty()) { ++bad; continue; }
                 takes.push_back(DTake{f[1], (int)pid, now});
             }
+            else ++bad;
         }
     }
+    const auto ver = a4::version_ok(hasVer, epoch, seq, D.snapEpoch, D.snapSeen);
+    if (ver == a4::Verdict::missing)
+    {
+        // Without a version row this is not a current snapshot. Never rebuild
+        // drop state from an unversioned frame; wait for the host's next #IDS.
+        nola::diag::note("A4|ids|skip", "missing-ver", now, [&] {
+            return "NOLA A4 #IDS reason=missing-ver ignored: no V row (source=#IDS, len=" + std::to_string((int)s.size()) +
+                   "); drop state kept, reconstruction only after a current #IDS" + ST();
+        });
+        return;
+    }
+    if (ver == a4::Verdict::stale)
+    {
+        nola::diag::note("A4|ids|skip", "stale-ver", now, [&] {
+            return "NOLA A4 #IDS reason=stale-ver seq=" + std::to_string(seq) + " ignored: not newer than applied seq=" + std::to_string(D.snapSeen) +
+                   " in epoch " + epoch + " (source=#IDS); no reconstruction from a version-mismatched row" + ST();
+        });
+        return;
+    }
+    D.snapEpoch = epoch;
+    D.snapSeen = seq;
+    if (bad > 0 && nola::diag::enabled())
+        nola::diag::note("A4|ids|skip", "bad-entry", now, [&] {
+            return "NOLA A4 #IDS ignored " + std::to_string(bad) + " malformed entries (kept " + std::to_string((int)ents.size()) + " ents, " + std::to_string((int)takes.size()) + " takes)";
+        });
     D.ents = ents;
     D.takes = takes;
     D.snap = true;
+    nola::diag::note("A4|ids|apply", "applied", now, [&] {
+        return "NOLA A4 #IDS applied seq=" + std::to_string(seq) + " epoch=" + epoch + " ents=" + std::to_string((int)ents.size()) + " takes=" + std::to_string((int)takes.size()) +
+               " action=rebuild drop state" + ST();
+    });
 }
 bool dRbOn() { return E().fnum("idroprb", 1) != 0; }
 void dropRollback(double now)
@@ -560,18 +663,25 @@ void dropClaim(DLoc& L, double now)
         C.before = bi->second;
         C.hasBefore = true;
     }
+    Obj pw = E().pawn();
+    std::map<std::string, long long> wn;
+    const bool wornOk = VAL(pw) && dWorn(pw, wn);
     auto tb = D.tb.find(L.sid);
-    if (tb != D.tb.end()) C.base = tb->second;
+    if (tb != D.tb.end())
+    {
+        C.base = tb->second;
+        C.baseKnown = true;
+    }
     else
     {
         long long cur = 0;
-        Obj pw = E().pawn();
         dCount(pw, L.sid, cur);
+        if (wornOk) cur += dWornN(wn, L.sid);
         C.base = cur - L.n;
     }
     {
         long long pc = 0;
-        dCount(E().pawn(), L.sid, pc);
+        if (dCount(pw, L.sid, pc) && wornOk) pc += dWornN(wn, L.sid);
         C.peak = std::max(C.base, pc);
     }
     if (HOST())
@@ -596,7 +706,7 @@ void dropClaim(DLoc& L, double now)
         {
             D.takes.push_back(DTake{C.id, 0, now});
             C.verdict = 1;
-            LOG(sf("NOLA idrop: %s taken by the host", C.id.c_str()));
+            LOG(sf("NOLA idrop: %s taken by the host%s", C.id.c_str(), ST().c_str()));
         }
         else
         {
@@ -704,19 +814,19 @@ void dropSync(Obj pw, double now)
     Drop& D = S().drop;
     int me = E().myPid();
     bool valid = HOST() || D.snap;
-    for (auto& L : D.loc)
-    {
-        if (!L.id.empty() || !L.mine) continue;
-        for (auto& e : D.ents)
-            if (e.owner == me && e.seq == L.seq && e.sid == L.sid && dDist(V3{e.x, e.y, e.z}, L.p) < 150)
-            {
-                L.id = e.id;
-                LOG(sf("NOLA idrop: local drop #%lld is %s in the registry", L.seq, e.id.c_str()));
-                break;
-            }
-    }
     if (valid)
     {
+        for (auto& L : D.loc)
+        {
+            if (!L.id.empty() || !L.mine) continue;
+            for (auto& e : D.ents)
+                if (e.owner == me && e.seq == L.seq && e.sid == L.sid && dDist(V3{e.x, e.y, e.z}, L.p) < 150)
+                {
+                    L.id = e.id;
+                    LOG(sf("NOLA idrop: local drop #%lld is %s in the registry", L.seq, e.id.c_str()));
+                    break;
+                }
+        }
         for (size_t i = D.loc.size(); i-- > 0;)
         {
             DLoc& L = D.loc[i];
@@ -850,15 +960,26 @@ std::vector<DClaim*> dGroup(DClaim& C, bool& pend, double now)
 void dResolve(DClaim& C, int me, double now)
 {
     if (C.verdict != 0) return;
-    if (const DTake* t = dTake(C.id))
+    Drop& D = S().drop;
+    if ((HOST() || D.snap) && dTake(C.id))
     {
+        const DTake* t = dTake(C.id);
         C.verdict = t->pid == me ? 1 : -1;
         LOG(sf("NOLA idrop: %s verdict from the host: %s", C.id.c_str(), C.verdict > 0 ? "mine" : "lost"));
     }
     else if (now - C.t > F("idropverdict", 12))
     {
-        C.verdict = 1;
-        LOG(sf("NOLA idrop: no verdict for %s in time, keeping the item", C.id.c_str()));
+        if (!C.baseKnown || C.peak <= C.base)
+        {
+            C.verdict = -1;
+            LOG(sf("NOLA idrop: %s %s; claim not sent, host copy retained", C.id.c_str(),
+                   !C.baseKnown ? "has no pre-vanish count sample" : "had no inventory count gain"));
+        }
+        else
+        {
+            C.verdict = 1;
+            LOG(sf("NOLA idrop: no verdict for %s in time, keeping the item", C.id.c_str()));
+        }
     }
 }
 void dropSettle(Obj pw, double now)
@@ -890,6 +1011,10 @@ void dropSettle(Obj pw, double now)
         {
             LOG(sf("NOLA idrop: %s count unreadable, no correction", C.id.c_str()));
             continue;
+        }
+        {
+            std::map<std::string, long long> wn;
+            if (dWorn(pw, wn)) cur += dWornN(wn, C.sid);
         }
         bool pkOn = F("idroppeak", 1) == 1;
         long long peak = cur;
@@ -994,15 +1119,28 @@ void dropTick()
     std::string wk = E().worldKey();
     if (wk != D.wk)
     {
-        if (!D.wk.empty() && (!D.loc.empty() || !D.pre.empty()))
+        if (!D.wk.empty())
         {
-            LOG("NOLA idrop: world changed, local copies forgotten");
-            D.loc.clear();
-            D.pre.clear();
+            if (!D.loc.empty() || !D.pre.empty())
+            {
+                LOG("NOLA idrop: world changed, local copies forgotten");
+                D.loc.clear();
+                D.pre.clear();
+            }
             D.cl.clear();
             D.known.clear();
+            D.winKnown.clear();
+            D.base.clear();
+            D.binst.clear();
+            D.rej.clear();
+            D.tb.clear();
+            D.tbi.clear();
+            D.baseAt = -1e9;
             D.armed = false;
         }
+        D.snapEpoch.clear();
+        D.snapSeq = 0;
+        D.snapSeen = -1;
         if (!D.wk.empty() && HOST() && dRbOn() && !D.kept.empty())
         {
             D.rbAt = now + F("idroprbsec", 3);
@@ -1030,18 +1168,57 @@ void dropTick()
     if (F("idroppeak", 1) == 1)
         for (auto& C : D.cl) if (!C.done) pk.insert(C.sid);
     Counts tb;
-    int k = 0;
-    for (auto& s : want)
+    const bool readable = E().invReadable(pw);
+    if (nola::diag::enabled())
+        nola::diag::note("P1|drop|tb", readable ? "readable" : "unreadable", NOW(), [&] {
+            return std::string("NOLA P1 drop tb: inventory ") + (readable ? "readable" : "unreadable") + " want=" + std::to_string(want.size()) + " pk=" + std::to_string(pk.size());
+        });
+    if (readable && (!want.empty() || !pk.empty()))
     {
-        if (++k > 12) break;
-        long long c = 0;
-        if (dCount(pw, s, c)) tb[s] = c;
-    }
-    for (auto& s : pk)
-    {
-        long long c = 0;
-        if (!dCount(pw, s, c)) continue;
-        for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
+        Counts natCur;
+        const bool hasNat = E().natItems(pw, 0, true, natCur);
+        std::map<std::string, long long> wn;
+        const bool wornOk = dWorn(pw, wn);
+        auto getCount = [&](const std::string& s, long long& out) -> bool {
+            if (hasNat)
+            {
+                auto it = natCur.find(s);
+                out = it == natCur.end() ? 0 : it->second;
+            }
+            else if (!dCountR(pw, s, out, readable))
+                return false;
+            if (wornOk) out += dWornN(wn, s);
+            return true;
+        };
+        for (auto& s : want)
+        {
+            long long c = 0;
+            if (getCount(s, c)) tb[s] = c;
+        }
+        for (auto& s : pk)
+        {
+            auto it = tb.find(s);
+            long long c = 0;
+            if (it != tb.end())
+            {
+                c = it->second;
+                if (nola::diag::enabled())
+                    nola::diag::note("P1|drop|tb", "reuse", NOW(), [&] {
+                        return "NOLA P1 drop tb: reused want count for pk sid=" + s + " n=" + std::to_string(c);
+                    });
+            }
+            else if (!getCount(s, c))
+                continue;
+            else
+            {
+                tb[s] = c;
+                if (nola::diag::enabled())
+                    nola::diag::note("P1|drop|tb", "fallback", NOW(), [&] {
+                        return "NOLA P1 drop tb: pk-only sid=" + s + " n=" + std::to_string(c);
+                    });
+            }
+            for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
+        }
     }
     D.tb = tb;
     D.tbi.clear();
@@ -1087,7 +1264,13 @@ std::string dropOutU()
     double now = NOW();
     std::vector<std::string> r;
     for (auto& C : D.cl)
+    {
+        // A claim needs a real pre-vanish sample and a count gain. Without the
+        // sample, base = cur - n makes "got == n" by construction, which hides a
+        // container the player never actually picked up.
+        if (!C.baseKnown || C.peak <= C.base) continue;
         if (C.verdict == 0 && now - C.t < F("idropverdict", 12)) r.push_back(sf("%lld;%s", C.cseq, C.id.c_str()));
+    }
     return r.empty() ? std::string() : "#IDU:" + join(r, "|");
 }
 std::string dropOutS()
@@ -1095,9 +1278,12 @@ std::string dropOutS()
     if (!g_env || !HOST() || !FON("idrop")) return "";
     Drop& D = S().drop;
     double now = NOW();
+    if (D.snapEpoch.empty()) D.snapEpoch = std::to_string((long long)(now * 1000.0)) + "-" + std::to_string((long long)E().addr(E().pawn()));
+    const long long vs = ++D.snapSeq;
+    std::string ver = "V;" + D.snapEpoch + ";" + std::to_string(vs);
     std::vector<std::string> r;
     for (auto& e : D.ents) r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, e.x, e.y, e.z, e.mesh.c_str()) + (e.st.empty() ? std::string() : ";" + e.st));
     for (auto& t : D.takes) if (now - t.t < 60) r.push_back(sf("T;%s;%d", t.id.c_str(), t.pid));
-    if (r.empty()) return D.ever ? std::string("#IDS:-") : std::string();
-    return "#IDS:" + join(r, "|");
+    if (r.empty()) return D.ever ? "#IDS:" + ver : std::string();
+    return "#IDS:" + ver + "|" + join(r, "|");
 }

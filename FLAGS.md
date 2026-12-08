@@ -101,7 +101,7 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `meleesync` | `1` | A joiner's knife and melee hits hurt the host's enemies. | A joiner's melee hits stop hurting enemies. |
 | `lifeguard` 🔗 | `1` | ⚠️ The "downed" system. At low health you drop to the ground instead of dying, and a teammate can pick you up. | There is no downed state, you die in the normal way. Friendly fire and the other downed settings below stop working. |
 | `downhp` 🔗 | `15` | The health level at which you go down. | Not a switch. A lower number means you have to be closer to death before you go down. |
-| `downsecs` 🔗 | `0` | How many seconds you can stay down (the bleed-out time). `0` = no timer: you stay down until a teammate revives you. | Not a switch. Set a number (for example `30`) to bring back the bleed-out timer. |
+| `downsecs` 🔗 | `300` | How many seconds you can stay down (the bleed-out time). `0` = no timer: you stay down until a teammate revives you. | Not a switch. Set `0` to disable the bleed-out timer, or another number of seconds (for example `30`). |
 | `downdie` 🔗 | `1` | When `downsecs` runs out, you die. | With `0`, you stand up on your own after `downsecs` instead of dying. |
 | `reviveitem` 🔗 | `1` | A teammate stands close, holds **F** with a medkit, and you get up. | With `0`, a teammate only has to stand close to you for `revivesecs` seconds, with no medkit needed. |
 | `reviveradius` 🔗 | `300` | How close the helper must be, in centimetres. `300` is about 3 metres. | Not a switch. A bigger number lets the helper stand farther away. |

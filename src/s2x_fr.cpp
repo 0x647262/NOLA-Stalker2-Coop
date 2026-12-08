@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "s2x.h"
+#include "s2x_hot.h"
 #include "s2x_fr.h"
 #include "s2x_fr_core.h"
 
@@ -209,6 +210,13 @@ namespace
         return w2u(std::wstring(b, n));
     }
 
+    void close_ring()
+    {
+        if (g_view) { UnmapViewOfFile(g_view); g_view = nullptr; }
+        if (g_map) { CloseHandle(g_map); g_map = nullptr; }
+        if (g_file != INVALID_HANDLE_VALUE) { CloseHandle(g_file); g_file = INVALID_HANDLE_VALUE; }
+    }
+
     bool open_ring()
     {
         int64_t want = x0::fi("flightn", 131072);
@@ -232,13 +240,13 @@ namespace
         g_file = CreateFileW(g_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_file == INVALID_HANDLE_VALUE) return false;
         g_map = CreateFileMappingW(g_file, nullptr, PAGE_READWRITE, (DWORD)((uint64_t)bytes >> 32), (DWORD)(bytes & 0xffffffffULL), nullptr);
-        if (!g_map) return false;
+        if (!g_map) { close_ring(); return false; }
         g_view = MapViewOfFile(g_map, FILE_MAP_ALL_ACCESS, 0, 0, bytes);
-        if (!g_view) return false;
+        if (!g_view) { close_ring(); return false; }
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
         g_freq = (uint64_t)f.QuadPart;
-        if (!g_ring.attach(g_view, bytes, cap, true, g_freq, qpc(), wall_us(), pid)) return false;
+        if (!g_ring.attach(g_view, bytes, cap, true, g_freq, qpc(), wall_us(), pid)) { close_ring(); return false; }
         Hdr* h = g_ring.hdr();
         put_str(h->role, sizeof h->role, x0::role());
         put_str(h->host, sizeof h->host, host_name());
@@ -320,6 +328,12 @@ namespace
         }
         g_on = x0::fi("flightrec", 1) == 1;
         g_state = 2;
+        x0::hot::on_shutdown([] {
+            g_on = false;
+            g_state = 3;
+            std::lock_guard<std::mutex> g(g_mu);
+            close_ring();
+        });
         x0::on_flag(x0::Mod::x0, "flightrec", [](const std::string&, const x0::Val&, const x0::Val& after) { g_on = after.integer() == 1; });
         x0::cmd(x0::Mod::x0, "fr", [](const std::vector<std::string>& a) { return cmd_fr(a); });
         x0::status(x0::Mod::x0, [] { return status_line(); });

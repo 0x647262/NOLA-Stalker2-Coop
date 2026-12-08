@@ -150,8 +150,9 @@ namespace s2m_savefile
     auto u32at(const std::string& b, size_t p) -> uint32_t;
     auto crc32(const char* d, size_t n, uint32_t seed = 0) -> uint32_t;
     auto find_section(const std::string& b, const std::string& name) -> size_t;
-    auto parse(const std::string& raw) -> Parsed;
+    auto parse(const std::string& raw, bool recordTape = true) -> Parsed;
     auto character(const std::string& raw, const Parsed& P) -> Char;
+    auto splice(const std::string& host, const Parsed& hPIn, const std::string& donor, const Parsed& dP, const Opt& o, Report& rep) -> std::string;
     auto splice(const std::string& host, const std::string& donor, const Opt& o, Report& rep) -> std::string;
     auto same_char(const Char& a, const Char& b, std::string& why) -> bool;
 

@@ -1,0 +1,22 @@
+# P1.3: the host still accepts the legacy two-field #IDU claim format.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 1
+@h vis 1
+run 1
+@h mc 1 2
+@h dropitem drop1 Vodka 1 5100 100 0
+run 2
+mark registered
+@h dstat
+@h vpart 1 IDU 1;0.0.1
+run 1
+mark claimed
+@h dstat
+@c1 hidden drop1

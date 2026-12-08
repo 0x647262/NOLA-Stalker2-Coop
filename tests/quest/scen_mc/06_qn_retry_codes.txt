@@ -1,0 +1,11 @@
+# B2: retryable trigger codes -3/-4 are retried until the enter succeeds
+role host
+pawn 1
+t 5
+pos 0 0 0
+part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+trigcode -3 -4 1
+run 4
+# the same forwarded trigger arriving again after success is dropped, no extra enter
+part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+run 1

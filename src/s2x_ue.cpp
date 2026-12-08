@@ -91,9 +91,10 @@ namespace x0::in
             B.mbox.on = [] { return s2r::x0_mailbox(); };
             B.mbox.put = [](std::string s) { s2r::x0_out(std::move(s)); };
             B.mbox.get = [](std::string& s) { return s2r::x0_in(s); };
-            B.mbox.bye = [](uint64_t& seen, std::string& sid) { return s2r::x0_take_bye(seen, sid); };
+            B.mbox.bye = [](uint64_t& seen, std::string& sid, bool& real) { return s2r::x0_take_bye(seen, sid, &real); };
             B.mbox.vget = [](int v, std::string& s) { return s2r::x0_in_view(v, s); };
-            B.mbox.vbye = [](int v, uint64_t& seen, std::string& sid) { return s2r::x0_take_bye_view(v, seen, sid); };
+            B.mbox.vbye = [](int v, uint64_t& seen, std::string& sid, bool& real) { return s2r::x0_take_bye_view(v, seen, sid, &real); };
+            B.mbox.budget = nullptr;
             B.mbox.roster = [](Roster& r)
             {
                 s2r::Roster n;

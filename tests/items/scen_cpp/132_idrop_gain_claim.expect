@@ -1,0 +1,19 @@
+h LOG NOLA idrop: 318 meshes, 586 items in the drop table
+h LOG NOLA idrop: inventory widget state 2 (0 none, 1 hidden, 2 visible, 3 unreadable)
+c1 LOG NOLA idrop: 318 meshes, 586 items in the drop table
+c1 LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
+h LOG NOLA idrop: drop seen Vodka x1 mesh SM_cns_cossacks_vodka_01_c at 5100,100,0
+h LOG NOLA idrop: registry +0.0.1 owner=0 Vodka x1 at 5100,100,0 SM_cns_cossacks_vodka_01_c (total 1)
+c1 STUB spawnitem Vodka 5100 100 30
+c1 LOG NOLA idrop: mirror of 0.0.1 bound to BP_StaticItemContainer_C_s1 (mesh SM_cns_cossacks_vodka_01_c) 0 cm from the spot
+MARK t=dropped
+c1 LOG NOLA idrop: 0.0.1 picked up here, asking the host (claim 1)
+h LOG NOLA idrop: 0.0.1 taken by pid 1 (first to ask wins)
+h STUB hide drop1 1
+h LOG NOLA idrop: 0.0.1 is gone from the registry, local copy hidden
+c1 LOG NOLA idrop: 0.0.1 verdict from the host: mine
+c1 LOG NOLA idrop: 0.0.1 got exactly 1
+MARK t=c1-took
+c1 MINE Vodka*1
+h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=0 loc=0 claims=0 pre=0 registered=1 spawned=0 took=0 lost=0 fixed=0 mc: pid=0 views=1 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0
+X1 c1 #K:

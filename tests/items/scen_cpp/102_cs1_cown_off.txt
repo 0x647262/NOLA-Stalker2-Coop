@@ -17,12 +17,15 @@ nodes 3
 @all flag cown 0
 run 0.3
 @c1 open BP_IntChestItemContainer_C_1
+@c1 vis 1
 run 0.5
 mark c1-points
 @c1 open -
+@c1 vis 0
 run 0.3
 mark c1-looks-away
 @c1 open BP_IntChestItemContainer_C_1
+@c1 vis 1
 run 0.5
 mark c1-points-again
 @all mcout

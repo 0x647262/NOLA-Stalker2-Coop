@@ -87,6 +87,10 @@ namespace x0
         return p.m[i - 1].i() == 1;
     }
     bool on_game_thread() { return g_gameThread != 0 && GetCurrentThreadId() == g_gameThread; }
+    namespace in
+    {
+        bool off_game_thread() { return g_gameThread != 0 && GetCurrentThreadId() != g_gameThread; }
+    }
 
     Iface& iface()
     {

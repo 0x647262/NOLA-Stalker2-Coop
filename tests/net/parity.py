@@ -3,6 +3,7 @@ import json
 import math
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -364,12 +365,37 @@ def test_sender_assembler(seed, loss, reorder, dx):
     check("C++ datagrams into the Python assembler give the same in.json seed=%d" % seed, not m2, "%d mismatches" % len(m2))
 
 
+def test_sizes():
+    # P1.1a/P1.1b: per-datagram size output with a simulated low budget. The big
+    # #MH detail must exceed the budget, the short variant must fit it.
+    big = "#MH:F;" + "".join("Binaries/Win64/ue4ss/Mods/bigmod_%02d/file_%02d.lua=%016x;" % (i, i, (i * 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF) for i in range(120))
+    small = "#MH:G;all=120=0011223344556677;"
+    base = '{"v":2,"f":1,"sid":"s","x":0,"y":0,"z":0,"npcs":[],"apps":[],"x1":"'
+    src = {}
+    for name, x1 in (("big", big), ("small", small)):
+        p = os.path.join(WORK, "sizes_%s.json" % name)
+        open(p, "w").write(base + x1.replace("`", "") + '"}')
+        src[name] = p
+    budget = 300
+    rc_s, out_s = tool("sizes", src["small"], "--budget", str(budget))
+    rc_b, out_b = tool("sizes", src["big"], "--budget", str(budget))
+    m_s = re.search(r"^MAX (\d+) BUDGET \d+ OVER (\d+)$", out_s, re.M)
+    m_b = re.search(r"^MAX (\d+) BUDGET \d+ OVER (\d+)$", out_b, re.M)
+    tag_s = re.findall(r"^X1 TAG=MH LEN=(\d+)$", out_s, re.M)
+    tag_b = re.findall(r"^X1 TAG=MH LEN=(\d+)$", out_b, re.M)
+    check("sizes: short #MH fits %d B, full #MH exceeds it" % budget,
+          rc_s == 0 and rc_b != 0 and m_s and m_b and int(m_s.group(1)) <= budget and int(m_b.group(2)) == 1 and tag_s and tag_b,
+          "short max=%s over=%s tags=%s; big max=%s over=%s tags=%s" %
+          (m_s.group(1) if m_s else "?", m_s.group(2) if m_s else "?", tag_s, m_b.group(1) if m_b else "?", m_b.group(2) if m_b else "?", tag_b))
+
+
 def main():
     if not os.path.exists(TOOL):
         print("net_tool.exe missing: run build_test.bat")
         return 2
     test_json()
     test_zlib()
+    test_sizes()
     test_sender_assembler(1, 0.0, False, 0.0)
     test_sender_assembler(2, 0.2, True, 0.0)
     test_sender_assembler(3, 0.5, True, 250.0)

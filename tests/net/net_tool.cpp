@@ -5,6 +5,7 @@
 
 #include "../../src/s2r_net.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -238,6 +239,44 @@ static int mode_tags(const char* tsv, const char* x1)
     return 0;
 }
 
+static int mode_sizes(int argc, char** argv)
+{
+    if (argc < 3) return 2;
+    size_t budget = 0;
+    for (int i = 3; i + 1 < argc; i += 2)
+        if (std::string(argv[i]) == "--budget") budget = (size_t)std::strtoull(argv[i + 1], nullptr, 10);
+    std::string txt = slurp(argv[2]);
+    proto::Sender snd;
+    proto::Assembler asmb;
+    std::vector<std::string> dgs;
+    std::string msg;
+    auto e = snd.split(txt, 0.0, asmb.apps, dgs, msg);
+    if (e != proto::Sender::Err::none)
+    {
+        std::printf("ERR %d %s\n", (int)e, msg.c_str());
+        return 1;
+    }
+    size_t mx = 0, over = 0;
+    for (size_t i = 0; i < dgs.size(); ++i)
+    {
+        const std::string& dg = dgs[i];
+        unsigned typ = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (unsigned char)dg[3] : 0;
+        mx = std::max(mx, dg.size());
+        if (budget && dg.size() > budget) ++over;
+        std::printf("DG %zu typ=%u size=%zu\n", i, typ, dg.size());
+    }
+    for (auto& kv : proto::x1_tag_sizes([&] {
+             std::string x;
+             js::V v;
+             if (js::parse(txt, v) && v.t == js::V::object)
+                 if (const js::V* p = v.get("x1"); p && p->t == js::V::string) x = p->s;
+             return x;
+         }()))
+        std::printf("X1 TAG=%s LEN=%zu\n", kv.first.c_str(), kv.second);
+    std::printf("MAX %zu BUDGET %zu OVER %zu\n", mx, budget, over);
+    return budget && over ? 1 : 0;
+}
+
 static int mode_bench(const char* in)
 {
     std::string t = slurp(in);
@@ -273,6 +312,7 @@ int main(int argc, char** argv)
     if (m == "run") return mode_run(argc, argv);
     if (m == "scan" && argc >= 3) return mode_scan(argc, argv);
     if (m == "bench" && argc >= 3) return mode_bench(argv[2]);
+    if (m == "sizes") return mode_sizes(argc, argv);
     if (m == "tags" && argc >= 3) return mode_tags(argv[2], argc >= 4 ? argv[3] : nullptr);
     return 2;
 }

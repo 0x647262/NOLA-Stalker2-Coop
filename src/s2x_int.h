@@ -35,9 +35,20 @@ namespace x0::in
     };
     std::vector<FlagLine> parse_flags_text(std::string_view text);
 
+    struct StringHash
+    {
+        using is_transparent = void;
+        size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+    struct StringEq
+    {
+        using is_transparent = void;
+        bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+    };
+
     struct Flags
     {
-        std::unordered_map<std::string, FlagEnt> m;
+        std::unordered_map<std::string, FlagEnt, StringHash, StringEq> m;
         std::map<std::string, Val> own;
         std::map<std::string, Val> ad;
         std::string last_dup_sig;
@@ -129,7 +140,7 @@ namespace x0::in
         bool bye_has = false;
         std::string bye_sid;
         void update(const Snap& s, double now, double silent_s, double left_s, const std::string& my_nonce);
-        void on_bye(double now, const std::string& sid);
+        void on_bye(double now, const std::string& sid, bool real);
         void on_local_end(double now);
     };
 
@@ -203,12 +214,12 @@ namespace x0::in
             uint64_t bye_seen = 0;
             std::string mb_last;
             std::set<std::string> rneed;
+            std::vector<std::string> app_keys;
             int sess_seen = 0;
             bool new_sess = false;
         };
         std::array<View, kMaxClients> vw;
         Snap& snap = vw[0].snap;
-        std::string last_raw_x1;
         std::string& last_in_text = vw[0].last_in_text;
         std::string& merged_text = vw[0].merged_text;
         bool& has_merged = vw[0].has_merged;
@@ -253,10 +264,11 @@ namespace x0::in
             std::function<bool()> on;
             std::function<void(std::string)> put;
             std::function<bool(std::string&)> get;
-            std::function<bool(uint64_t&, std::string&)> bye;
+            std::function<bool(uint64_t&, std::string&, bool&)> bye;
             std::function<bool(int, std::string&)> vget;
-            std::function<bool(int, uint64_t&, std::string&)> vbye;
+            std::function<bool(int, uint64_t&, std::string&, bool&)> vbye;
             std::function<bool(Roster&)> roster;
+            std::function<int(int)> budget;
         };
         Mbox mbox;
         uint64_t& bye_seen = vw[0].bye_seen;
@@ -296,6 +308,7 @@ namespace x0::in
 
     bool write_atomic(const std::wstring& path, std::string_view bytes);
     bool read_all(const std::wstring& path, std::string& out);
+    bool off_game_thread();
     bool data_res(std::string_view name, std::string& out);
     std::vector<std::string> data_res_names();
     std::string cmd_run(const std::string& line);

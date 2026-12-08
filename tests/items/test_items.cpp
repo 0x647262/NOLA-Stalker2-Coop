@@ -1,5 +1,6 @@
 #include "../../src/s2m_items.h"
 #include "../../src/s2m_inter.h"
+#include "../../src/s2m_items_a4_logic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -78,6 +79,8 @@ class Fake : public Env
     bool mcOn = false;
     bool mcWorld = false;
     bool fakeSp = false, natStub = false, swapOk = false, remOn = false;
+    std::string wornSids;
+    bool wornOk = true;
     double remX = 0, remY = 0;
     int spN = 0;
     int nviews = 1;
@@ -462,6 +465,13 @@ class Fake : public Env
         out = f == a->inv.end() ? 0 : f->second;
         return true;
     }
+    bool worn(Obj o, std::string& out) override
+    {
+        out.clear();
+        if (!act(o) || !wornOk) return false;
+        out = wornSids;
+        return true;
+    }
     std::optional<long long> guid(Obj o) override
     {
         Act* a = act(o);
@@ -757,6 +767,8 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
     else if (c == "t") F.t = num(w[1]);
     else if (c == "me") F.acts[0].pos = {num(w[1]), num(w[2]), num(w[3])};
     else if (c == "myinv") F.acts[0].inv[w[1]] = (long long)num(w[2]);
+    else if (c == "myworn") F.wornSids = w.size() > 1 ? w[1] : "";
+    else if (c == "wornok") F.wornOk = w[1] == "1";
     else if (c == "money") F.acts[0].money = (long long)num(w[1]);
     else if (c == "npc")
     {
@@ -1790,9 +1802,33 @@ int groundIdentity()
         check(status().find("gdup=1") != std::string::npos && outGR().find("2.0;") == std::string::npos,
               "ground: one player taking neighbours records both ownerships");
     }
+    {
+        GroundWorld w;
+        w.isHost = false;
+        int a = w.item(5100), b = w.item(5300);
+        w.parts["GT"] = "7;5100,300,10;BP_ItemContainer_C;Bandage";
+        w.step(1);
+        check(w.acts[a].hid, "ground: #GT adds the late copy to the durable taken sweep");
+        check(!w.acts[b].hid, "ground: #GT does not hide an unrelated copy");
+    }
     std::printf("ground identity: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
+}
+
+static int a4Logic()
+{
+    int before = fails;
+    using s2m_items::a4::Verdict;
+    using s2m_items::a4::version_ok;
+    check(version_ok(false, "E", 5, "E", 1) == Verdict::missing, "A4: unversioned #IDS never reconstructs");
+    check(version_ok(true, "E", 5, "E", 5) == Verdict::stale, "A4: same epoch equal seq is stale");
+    check(version_ok(true, "E", 4, "E", 5) == Verdict::stale, "A4: same epoch older seq is stale");
+    check(version_ok(true, "E", 6, "E", 5) == Verdict::apply, "A4: newer seq applies");
+    check(version_ok(true, "F", 1, "E", 5) == Verdict::apply, "A4: a new epoch applies from its first seq");
+    check(version_ok(true, "", 1, "E", 5) == Verdict::apply, "A4: empty epoch cannot be proven stale");
+    std::printf("a4 logic: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
 }
 
 int main(int argc, char** argv)
@@ -1801,5 +1837,6 @@ int main(int argc, char** argv)
     int u = unit();
     int r = roleSwitch();
     int g = groundIdentity();
-    return u || r || g ? 1 : 0;
+    int a = a4Logic();
+    return u || r || g || a ? 1 : 0;
 }
