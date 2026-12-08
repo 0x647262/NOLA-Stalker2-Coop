@@ -1,6 +1,6 @@
 MARK t=25
 STUB spawn Nola_RemoteTarget 100 0 50
-LOG NOLA cloot 10 s (client): entradas=1 corpos=0 pedidos=1 prontos=0 largados=0 falhas=0 retiradas=0 aceitas=0 recusadas=0 recontagens=0 negados=0 copias=0 inertes=0 ms=0.0
-LOG NOLA cloot: nenhum corpo novo em 6 s para BP_AI_Human_C_7
-LOG NOLA cloot: 1 corpo(s) de saque de antes (save) deixados inertes
+LOG loot.cl_stat10 role=client entries=1 bodies=0 spawn=1 live=0 drop=0 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0
+LOG loot.cl_spawn_timeout ok=0 hid=BP_AI_Human_C_7 wait_s=6 tries=1 giveup=0 clsid=Nola_RemoteTarget
+LOG loot.cl_sweep inert=1 destroyed=0
 MARK t=39

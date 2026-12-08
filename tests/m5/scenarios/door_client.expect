@@ -1,0 +1,19 @@
+TICK 1
+CALL D1.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+LOG world.keyfix kind=door key=70,0,1 local_key=70,0,0
+CALL D2.ForceCloseDoor()
+LOG world.door_apply ok=1 act=close key=70,0,1
+LOG world.door_miss why=not_found pending=1 key=99,9,9
+TICK 2
+TICK 3
+TICK 4
+TICK 5
+CALL D1.ForceCloseDoor()
+LOG world.door_apply ok=1 act=close key=50,0,0
+TICK 6
+TICK 7
+CALL D3.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=99,9,9
+TICK 8
+END fails=0 flushes=0

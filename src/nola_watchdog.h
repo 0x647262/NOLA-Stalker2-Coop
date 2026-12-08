@@ -253,12 +253,10 @@ namespace nola::watchdog
             char buf[1024] = {};
             int len = std::snprintf(
                 buf, sizeof buf,
-                "NOLA hang detected (stage=%ds)\r\n"
-                "time=%04u-%02u-%02u %02u:%02u:%02u pid=%lu stall_s=%.1f\r\n"
-                "in_tick=%u world_epoch=%llu phase=%s row=%s tag=%s\r\n"
-                "game_rip=%s rsp=0x%llx\r\n",
-                stage, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
-                (unsigned long)GetCurrentProcessId(), stallSec,
+                "watchdog.hang stage_s=%d stall_s=%.1f pid=%lu time=\"%04u-%02u-%02u %02u:%02u:%02u\" "
+                "in_tick=%u epoch=%llu phase=%s row=%s tag=%s rip=%s rsp=0x%llx\r\n",
+                stage, stallSec, (unsigned long)GetCurrentProcessId(),
+                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
                 inTick, (unsigned long long)epoch, phase, row, tag, loc, (unsigned long long)rsp);
             if (len <= 0) return;
             std::wstring path = dir_ + L"nola_hang.txt";

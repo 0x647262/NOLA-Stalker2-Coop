@@ -53,6 +53,82 @@ namespace s2m_quest
 
         const char* tf(bool b) { return b ? "true" : "false"; }
 
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
+        std::string lf_info(const std::string& e)
+        {
+            if (e.empty()) return {};
+            size_t sp = e.find(' ');
+            size_t eq = e.find('=');
+            if (eq != std::string::npos && (sp == std::string::npos || eq < sp))
+                return " " + e;
+            return " detail=" + lf_q(e);
+        }
+
+        enum TrigRc : int
+        {
+            kTrigUnset = -100,
+            kTrigNoGuid = -11,
+            kTrigNoNative = -10,
+            kTrigOffThread = -9,
+            kTrigSehExc = -8,
+            kTrigNotEntered = -7,
+            kTrigNotLoaded = -6,
+            kTrigNoMgr = -5,
+            kTrigWrongUnit = -4,
+            kTrigNoUnit = -3,
+            kTrigBadBuild = -2,
+            kTrigBadGuid = -1,
+            kTrigAlready = 0,
+            kTrigOk = 1,
+            kTrigChanged = 2,
+            kTrigStillIn = 3,
+        };
+
+        constexpr const char* trig_rc_name(int rc)
+        {
+            switch (rc)
+            {
+            case kTrigUnset: return "unset";
+            case kTrigNoGuid: return "no_guid";
+            case kTrigNoNative: return "no_native";
+            case kTrigOffThread: return "off_thread";
+            case kTrigSehExc: return "seh_exc";
+            case kTrigNotEntered: return "not_entered";
+            case kTrigNotLoaded: return "not_loaded";
+            case kTrigNoMgr: return "no_mgr";
+            case kTrigWrongUnit: return "wrong_unit";
+            case kTrigNoUnit: return "no_unit";
+            case kTrigBadBuild: return "bad_build";
+            case kTrigBadGuid: return "bad_guid";
+            case kTrigAlready: return "already";
+            case kTrigOk: return "ok";
+            case kTrigChanged: return "trig_changed";
+            case kTrigStillIn: return "still_in";
+            default: return "unknown";
+            }
+        }
+
         bool lspace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
         bool ldigit(char c) { return c >= '0' && c <= '9'; }
         bool lalnum(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; }
@@ -198,7 +274,7 @@ namespace s2m_quest
             return s;
         }
         std::string vpfx(int v) { return nv() > 1 ? std::to_string(E->view_pid(v)) + ":" : std::string(); }
-        std::string vwho(int v) { return nv() > 1 ? " (pid " + std::to_string(E->view_pid(v)) + ")" : std::string(); }
+        std::string vwho(int v) { return nv() > 1 ? " pid=" + std::to_string(E->view_pid(v)) : std::string(); }
 
         struct QiTab
         {
@@ -243,15 +319,15 @@ namespace s2m_quest
         bool d1_parse(std::string_view text, std::vector<D1Row>& rows, std::string& err)
         {
             auto ls = lines(text);
-            if (ls.empty()) { err = "vazio"; return false; }
+            if (ls.empty()) { err = "empty"; return false; }
             auto head = split_keep(ls[0], '\t');
-            if (head.size() < 3 || head[head.size() - 2] != "t" || head.back() != "v") { err = "cabecalho"; return false; }
+            if (head.size() < 3 || head[head.size() - 2] != "t" || head.back() != "v") { err = "bad_header"; return false; }
             size_t depth = head.size() - 2;
             for (size_t li = 1; li < ls.size(); ++li)
             {
                 if (ls[li].empty()) continue;
                 auto c = split_keep(ls[li], '\t');
-                if (c.size() != depth + 2) { err = F("linha %zu", li + 1); return false; }
+                if (c.size() != depth + 2) { err = F("bad_line_%zu", li + 1); return false; }
                 D1Row r;
                 for (size_t k = 0; k < depth; ++k)
                 {
@@ -274,11 +350,11 @@ namespace s2m_quest
             g_qitLoaded = -1;
             std::string text, err;
             std::vector<D1Row> rows;
-            if (!E->data("s2u_qitems.tsv", text)) err = "s2u_qitems.tsv nao encontrado";
-            else if (!d1_parse(text, rows, err)) err = "s2u_qitems.tsv " + err;
+            if (!E->data("s2u_qitems.tsv", text)) err = "not_found";
+            else if (!d1_parse(text, rows, err)) {}
             if (!err.empty())
             {
-                log("NOLA qitem: s2u_qitems.lua ausente ou invalido: " + err);
+                log(nola::LogLevel::Warn, "quest.qitem_load ok=0 file=s2u_qitems.tsv err=" + lf_q(err));
                 return nullptr;
             }
             QiTab T;
@@ -305,14 +381,14 @@ namespace s2m_quest
             }
             if (!hasS)
             {
-                log("NOLA qitem: s2u_qitems.lua ausente ou invalido: s2u_qitems.tsv sem S");
+                log(nola::LogLevel::Warn, "quest.qitem_load ok=0 file=s2u_qitems.tsv err=missing_S");
                 return nullptr;
             }
             for (long long i = 1; pos.count(i); ++i) T.pos.push_back(pos[i]);
             for (auto& [s, n] : T.S) T.list.push_back(s);
             g_qit = std::move(T);
             g_qitLoaded = 1;
-            log(F("NOLA qitem: %d itens de missao, %d nos ItemAdd pulados no cliente, %d recipientes/corpos com item de missao",
+            log(F("quest.qitem_load ok=1 items=%d skip=%d pos=%d",
                   static_cast<int>(g_qit.list.size()), static_cast<int>(g_qit.skip.size()), static_cast<int>(g_qit.pos.size())));
             return &g_qit;
         }
@@ -377,7 +453,7 @@ namespace s2m_quest
         struct DistIn
         {
             std::set<int> views;
-            int rc = -100;
+            int rc = kTrigUnset;
             double last = -1e9;
         };
         struct TrigOut
@@ -392,7 +468,7 @@ namespace s2m_quest
         {
             std::set<int> views;
             std::string guid;
-            int rc = -100;
+            int rc = kTrigUnset;
         };
         struct TrigRt
         {
@@ -404,7 +480,7 @@ namespace s2m_quest
         struct TrigPend
         {
             std::string sid, seq, guid, qid, who;
-            int view = -1, tr = -11, tries = 0;
+            int view = -1, tr = kTrigNoGuid, tries = 0;
             int sess = -1;
             int n0 = -1;
             size_t qn0 = 0;
@@ -835,7 +911,7 @@ namespace s2m_quest
                     }
                 }
             }
-            log("NOLA trig: " + std::to_string(rows.size()) + " gatilhos de missao em s2u_triggers.tsv");
+            log("quest.trig_load ok=1 count=" + std::to_string(rows.size()) + " file=s2u_triggers.tsv");
         }
 
         std::vector<TrigRow>& trigRows(Trig& T)
@@ -869,7 +945,7 @@ namespace s2m_quest
             if (sl == T.selfLog.end() || sl->second != at)
             {
                 T.selfLog[sid] = at;
-                log(F("NOLA qn: origem c %s seq=%s NAO disparado: o host ja entrou nesse gatilho ha %.1f s", sid.c_str(), seq.c_str(), t - at));
+                log(F("quest.qn_skip why=host_entered sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - at));
             }
             return true;
         }
@@ -879,7 +955,7 @@ namespace s2m_quest
             if (fl("trigself", 0) != 1 || fl("lead", 0) != 1 || !host()) return false;
             auto it = T.fired.find(sid);
             if (it == T.fired.end() || t - it->second > fl("trigre", 30)) return false;
-            log(F("NOLA trig: o host entrou em %s que o cliente ja disparou ha %.1f s: o jogo do host dispara sozinho, sem trava", sid.c_str(), t - it->second));
+            log(F("quest.trig_late sid=%s age_s=%.1f", sid.c_str(), t - it->second));
             return true;
         }
 
@@ -896,14 +972,14 @@ namespace s2m_quest
             int r = E->trig_enter(c.guid, 1, e);
             if (r == c.rc) return;
             c.rc = r;
-            log(F("NOLA qcond: %s: o jogador do host fica dentro do gatilho %s enquanto houver cliente dentro r=%d %s", sid.c_str(), c.guid.c_str(), r, e.c_str()));
+            log(F("quest.qcond act=hold rc=%s sid=%s guid=%s%s", trig_rc_name(r), sid.c_str(), c.guid.c_str(), lf_info(e).c_str()));
         }
 
         void condRelease(const std::string& sid, CondIn& c, const char* why)
         {
             std::string e;
             int r = E->trig_enter(c.guid, 2, e);
-            log(F("NOLA qcond: %s: ninguem dentro (%s): o jogador do host sai do gatilho %s r=%d %s", sid.c_str(), why, c.guid.c_str(), r, e.c_str()));
+            log(F("quest.qcond act=release rc=%s why=%s sid=%s guid=%s%s", trig_rc_name(r), why, sid.c_str(), c.guid.c_str(), lf_info(e).c_str()));
         }
 
         void condSyncHold(const Trig& T)
@@ -920,9 +996,9 @@ namespace s2m_quest
             if (!row || row->guid.empty()) return;
             CondIn& c = T.condIn[sid];
             c.guid = row->guid;
-            if (c.views.empty()) c.rc = -100;
+            if (c.views.empty()) c.rc = kTrigUnset;
             if (!c.views.insert(v).second) return;
-            log(F("NOLA qcond: %s: cliente%s entrou, %d dentro", sid.c_str(), vwho(v).c_str(), static_cast<int>(c.views.size())));
+            log(F("quest.qcond act=enter sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(), static_cast<int>(c.views.size())));
             condSyncHold(T);
             condHold(sid, c);
         }
@@ -931,13 +1007,13 @@ namespace s2m_quest
         {
             auto it = T.condIn.find(sid);
             if (it == T.condIn.end() || !it->second.views.erase(v)) return;
-            log(F("NOLA qcond: %s: cliente%s saiu, %d dentro", sid.c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
+            log(F("quest.qcond act=leave sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
             if (it->second.views.empty())
             {
                 CondIn c = it->second;
                 T.condIn.erase(it);
                 condSyncHold(T);
-                condRelease(sid, c, "cliente saiu");
+                condRelease(sid, c, "client_left");
             }
         }
 
@@ -959,7 +1035,7 @@ namespace s2m_quest
                         ++v;
                         continue;
                     }
-                    log(F("NOLA qcond: %s: cliente%s %s, %d dentro", it->first.c_str(), vwho(*v).c_str(), live ? "desconectou" : "recurso desligado", static_cast<int>(c.views.size()) - 1));
+                    log(F("quest.qcond act=drop why=%s sid=%s%s in=%d", live ? "peer_down" : "flag_off", it->first.c_str(), vwho(*v).c_str(), static_cast<int>(c.views.size()) - 1));
                     v = c.views.erase(v);
                 }
                 if (c.views.empty())
@@ -969,7 +1045,7 @@ namespace s2m_quest
                     it = T.condIn.erase(it);
                     changed = true;
                     condSyncHold(T);
-                    condRelease(k, rel, live ? "cliente desconectou" : "recurso desligado");
+                    condRelease(k, rel, live ? "peer_down" : "flag_off");
                     continue;
                 }
                 condHold(it->first, c);
@@ -995,11 +1071,11 @@ namespace s2m_quest
             g_evLoaded = -1;
             std::string text, err;
             std::vector<D1Row> rows;
-            if (!E->data("s2u_qevent.tsv", text)) err = "s2u_qevent.tsv nao encontrado";
-            else if (!d1_parse(text, rows, err)) err = "s2u_qevent.tsv " + err;
+            if (!E->data("s2u_qevent.tsv", text)) err = "not_found";
+            else if (!d1_parse(text, rows, err)) {}
             if (!err.empty())
             {
-                log("NOLA qev: " + err);
+                log(nola::LogLevel::Warn, "quest.qev_load ok=0 file=s2u_qevent.tsv err=" + lf_q(err));
                 return nullptr;
             }
             for (auto& r : rows)
@@ -1010,7 +1086,7 @@ namespace s2m_quest
                 g_ev[r.key[1]] = {w[0], w[1], w[2] == "1"};
             }
             g_evLoaded = 1;
-            log(F("NOLA qev: tabela carregada (%d nos de evento)", static_cast<int>(g_ev.size())));
+            log(F("quest.qev_load ok=1 count=%d file=s2u_qevent.tsv", static_cast<int>(g_ev.size())));
             return &g_ev;
         }
 
@@ -1037,7 +1113,7 @@ namespace s2m_quest
             auto h = T.hfire.find(sid);
             if (h == T.hfire.end()) return false;
             if (r->rep && t - h->second > fl("trigre", 30)) return false;
-            log(F("NOLA qev: origem c %s seq=%s NAO disparado: o grafo do host ja disparou esse evento ha %.1f s", sid.c_str(), seq.c_str(), t - h->second));
+            log(F("quest.qev_skip why=host_fired sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - h->second));
             return true;
         }
 
@@ -1046,14 +1122,14 @@ namespace s2m_quest
             if (fl("qevent", 0) != 1) return;
             if (w.size() < 2)
             {
-                log("NOLA qev: linha s2q E sem SID");
+                log(nola::LogLevel::Warn, "quest.qev_cmd ok=0 why=missing_sid");
                 return;
             }
             const std::string& sid = w[1];
             const EvRow* r = evRow(sid);
             if (!r)
             {
-                log("NOLA qev: " + sid + " fora de s2u_qevent.tsv: ignorado");
+                log("quest.qev_skip why=not_listed sid=" + lf_q(sid));
                 return;
             }
             Trig& T = trigSt();
@@ -1062,7 +1138,7 @@ namespace s2m_quest
             {
                 T.sent[sid] = t;
                 T.hfire[sid] = t;
-                log(F("NOLA qev: o grafo do host disparou %s (%s, missao %s)", sid.c_str(), r->type.c_str(), r->q.c_str()));
+                log(F("quest.qev_fire role=host sid=%s type=%s quest=%s", sid.c_str(), lf_q(r->type).c_str(), lf_q(r->q).c_str()));
                 return;
             }
             if (fl("qdmir", 1) == 1 && S.qc)
@@ -1071,25 +1147,25 @@ namespace s2m_quest
                 if (m != S.qc->mir.end() && t - m->second <= fl("qcatchgap", 5))
                 {
                     S.qc->mir.erase(m);
-                    log(F("NOLA qev: %s fired by the catch-up (the host already ran this step): not a client step, no #QN sent", sid.c_str()));
+                    log(F("quest.qev_skip why=catchup_echo sid=%s", sid.c_str()));
                     return;
                 }
             }
             if (haEchoEnd(sid, t))
             {
-                log(F("NOLA qev: %s fechado pelo cliente a pedido do host (conjunto ativo): nao e um passo do cliente, nenhum #QN enviado", sid.c_str()));
+                log(F("quest.qev_skip why=active_set_echo sid=%s", sid.c_str()));
                 return;
             }
             auto sv = T.sent.find(sid);
             if (t - (sv == T.sent.end() ? -1000.0 : sv->second) <= fl("trigre", 30))
             {
-                log(F("NOLA qev: %s de novo em %.1f s: nao reenviado", sid.c_str(), t - sv->second));
+                log(F("quest.qev_skip why=cooldown sid=%s age_s=%.1f", sid.c_str(), t - sv->second));
                 return;
             }
             T.qn += 1;
             T.sent[sid] = t;
             T.out.push_back({sid, t, T.qn, haRelayN(sid)});
-            log(F("NOLA qev: o grafo do cliente disparou %s (%s, missao %s) -> #QN c seq=%lld", sid.c_str(), r->type.c_str(), r->q.c_str(), T.qn));
+            log(F("quest.qev_fire role=client sid=%s seq=%lld type=%s quest=%s", sid.c_str(), T.qn, lf_q(r->type).c_str(), lf_q(r->q).c_str()));
         }
 
         bool aaCall(const char* fn, const std::string& sid, std::string& e)
@@ -1097,7 +1173,7 @@ namespace s2m_quest
             int r = E->aa(fn, sid, e);
             if (r == mgr_missing)
             {
-                e = "CustomConsoleManagerAA ausente";
+                e = "no_aa_mgr";
                 return false;
             }
             return r == call_ok;
@@ -1110,9 +1186,9 @@ namespace s2m_quest
             d.last = t;
             if (fl("qdisthold", 1) == 1 && E->world_held())
             {
-                if (d.rc == -3) return;
-                d.rc = -3;
-                log(F("NOLA qdist: %s: XEndQuestNodeBySID adiado: o grafo do host ainda esta parado depois da carga (tick do ScenarioManager 0)", distNode(sid).c_str()));
+                if (d.rc == kTrigNoUnit) return;
+                d.rc = kTrigNoUnit;
+                log(F("quest.qdist act=defer why=world_held node=%s", distNode(sid).c_str()));
                 return;
             }
             std::string e;
@@ -1120,7 +1196,7 @@ namespace s2m_quest
             const int r = ok ? 1 : 0;
             if (r == d.rc) return;
             d.rc = r;
-            log(F("NOLA qdist: %s: XEndQuestNodeBySID ok=%s %s", distNode(sid).c_str(), tf(ok), ok ? "" : e.c_str()));
+            log(F("quest.qdist act=end ok=%d node=%s%s", ok ? 1 : 0, distNode(sid).c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
         }
 
         void distEnter(Trig& T, int v, const std::string& sid)
@@ -1128,11 +1204,11 @@ namespace s2m_quest
             DistIn& d = T.distIn[sid];
             const bool first = d.views.empty();
             if (!d.views.insert(v).second) return;
-            if (first) d.rc = -100;
+            if (first) d.rc = kTrigUnset;
             double rad = 0;
             for (auto& r : trigRows(T))
                 if (r.dist && r.sid == sid) { rad = r.sx; break; }
-            log(F("NOLA qdist: %s: cliente%s a menos de %.0f cm do ponto, condicao verdadeira no host (%d dentro)", distNode(sid).c_str(), vwho(v).c_str(), rad,
+            log(F("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(), vwho(v).c_str(), rad,
                   static_cast<int>(d.views.size())));
             distFire(sid, d, now());
         }
@@ -1141,7 +1217,7 @@ namespace s2m_quest
         {
             auto it = T.distIn.find(sid);
             if (it == T.distIn.end() || !it->second.views.erase(v)) return;
-            log(F("NOLA qdist: %s: cliente%s saiu do ponto, %d dentro", distNode(sid).c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
+            log(F("quest.qdist act=leave node=%s%s in=%d", distNode(sid).c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
             if (it->second.views.empty()) T.distIn.erase(it);
         }
 
@@ -1162,7 +1238,7 @@ namespace s2m_quest
                         ++v;
                         continue;
                     }
-                    log(F("NOLA qdist: %s: cliente%s %s, %d dentro", distNode(it->first).c_str(), vwho(*v).c_str(), live ? "desconectou" : "recurso desligado",
+                    log(F("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off", distNode(it->first).c_str(), vwho(*v).c_str(),
                           static_cast<int>(d.views.size()) - 1));
                     v = d.views.erase(v);
                 }
@@ -1176,7 +1252,7 @@ namespace s2m_quest
             }
         }
 
-        bool trigRetryable(int r) { return r == -3 || r == -4 || r == -5 || r == -6; }
+        bool trigRetryable(int r) { return r == kTrigNoUnit || r == kTrigWrongUnit || r == kTrigNoMgr || r == kTrigNotLoaded; }
 
         void trigQueued(Trig& T, const TrigPend& p, double t, const std::string& how)
         {
@@ -1208,7 +1284,7 @@ namespace s2m_quest
                 TrigPend& p = T.pend[i];
                 if (p.sess >= 0 && p.view >= 0 && E->peer_sessions_v(p.view) != p.sess)
                 {
-                    log(F("NOLA qn: retry of origem c %s seq=%s%s: peer session changed, queue cleared", p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
+                    log(F("quest.qn_retry act=clear why=session_changed sid=%s seq=%s%s", p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
                     T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
                     continue;
                 }
@@ -1217,7 +1293,7 @@ namespace s2m_quest
                 int tr = E->trig_enter(p.guid, 0, e);
                 if (tr >= 0)
                 {
-                    log(F("NOLA qn: retry of origem c %s seq=%s%s: trigger enter ok (r=%d)", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr));
+                    log(F("quest.qn_retry ok=1 rc=%s sid=%s seq=%s%s", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
                     trigQueued(T, p, t, "TriggerManager");
                     T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
                     continue;
@@ -1227,7 +1303,8 @@ namespace s2m_quest
                     p.tries += 1;
                     p.tr = tr;
                     p.next = t + gap;
-                    log(F("NOLA qn: retry of origem c %s seq=%s%s: r=%d, try %d of %d in %.1f s", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr, p.tries + 1, maxTries, gap));
+                    log(F("quest.qn_retry ok=0 act=retry rc=%s sid=%s seq=%s%s next_try=%d max=%d wait_s=%.1f",
+                          trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str(), p.tries + 1, maxTries, gap));
                     ++i;
                     continue;
                 }
@@ -1240,18 +1317,18 @@ namespace s2m_quest
                     // step that never ran (double progression/lost progression).
                     // Leave the graph untouched and let the client copy/recovery own
                     // the presentation; the receipt stays deduped so it cannot loop.
-                    log(F("NOLA qn: retry of origem c %s seq=%s%s: gave up after %d tries (last r=%d), graph untouched (a trigger that never entered has no node to end)", p.sid.c_str(),
-                          p.seq.c_str(), p.who.c_str(), p.tries + 1, tr));
+                    log(nola::LogLevel::Warn, F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s%s tries=%d",
+                                                trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str(), p.tries + 1));
                     nola::diag::note("B2|trig|" + p.sid, "retry-giveup-" + std::to_string(tr), t, [&] {
-                        return "NOLA B2 trigger retry gave up sid=" + p.sid + " seq=" + p.seq + " view=" + std::to_string(p.view) + " r=" + std::to_string(tr) +
-                               ": no XEndQuestNodeBySID, the host graph was not advanced";
+                        return F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.view);
                     });
                 }
                 else
                 {
-                    log(F("NOLA qn: retry of origem c %s seq=%s%s: r=%d is not retryable (side effect or exception), dropped", p.sid.c_str(), p.seq.c_str(), p.who.c_str(), tr));
+                    log(nola::LogLevel::Warn, F("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s%s",
+                                                trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
                     nola::diag::note("B2|trig|" + p.sid, "retry-terminal-" + std::to_string(tr), t, [&] {
-                        return "NOLA B2 trigger retry dropped sid=" + p.sid + " seq=" + p.seq + " view=" + std::to_string(p.view) + " r=" + std::to_string(tr) + ": -7/-8 are never retried";
+                        return F("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.view);
                     });
                 }
                 T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
@@ -1292,7 +1369,8 @@ namespace s2m_quest
                 T.dupN = 0;
                 if (nola::diag::enabled())
                     nola::diag::note("B1|epoch", "reset", t, [&] {
-                        return "NOLA B1 trigger epoch reset: " + std::to_string(T.worldEpoch) + " -> " + std::to_string(epoch) + " qn kept=" + std::to_string(T.qn) + " rows=" + std::to_string(T.rows.size());
+                        return F("quest.trig_epoch from=%llu to=%llu qn=%lld rows=%zu",
+                                 static_cast<unsigned long long>(T.worldEpoch), static_cast<unsigned long long>(epoch), T.qn, T.rows.size());
                     });
             }
             if (epoch) T.worldEpoch = epoch;
@@ -1338,7 +1416,7 @@ namespace s2m_quest
                         T.rt.erase(std::remove_if(T.rt.begin(), T.rt.end(), [&who](const TrigRt& r) { return r.who == who; }), T.rt.end());
                     }
                 }
-                log("NOLA qn: peer session changed: retry queue and receipt dedupe cleared (no cross-session retry)");
+                log("quest.qn_reset why=session_changed");
             }
             if (host())
             {
@@ -1360,21 +1438,21 @@ namespace s2m_quest
                     if (!prog && hOn && haCount(r.sid) != r.h0) prog = true;
                     if (prog)
                     {
-                        log(F("NOLA qn: veredito %s%s via %s: o grafo do host AVANCOU na missao %s %.1f s depois", r.sid.c_str(), r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
+                        log(F("quest.qn_verdict ok=1 sid=%s%s via=%s quest=%s dt_s=%.1f", r.sid.c_str(), r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
                         endRt(r);
                         T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                         continue;
                     }
                     if (t - r.t0 >= fl("qnrwin", 12))
                     {
-                        log(F("NOLA qn: veredito %s%s via %s: o grafo do host NAO AVANCOU na missao %s em %.0f s", r.sid.c_str(), r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
+                        log(F("quest.qn_verdict ok=0 why=timeout sid=%s%s via=%s quest=%s dt_s=%.0f", r.sid.c_str(), r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
                         endRt(r);
                         T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                         continue;
                     }
                     if (hOn && fl("qrearm", 1) == 1 && haStale(r.sid, r.h0))
                     {
-                        log(F("NOLA qn: veredito %s%s via %s: o ouvinte do host terminou ou foi rearmado", r.sid.c_str(), r.who.c_str(), r.how.c_str()));
+                        log(F("quest.qn_verdict ok=0 why=listener_stale sid=%s%s via=%s", r.sid.c_str(), r.who.c_str(), r.how.c_str()));
                         T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                         continue;
                     }
@@ -1389,14 +1467,14 @@ namespace s2m_quest
                     {
                         if (nola::diag::enabled())
                             nola::diag::note("P1|quest|qn", "hit", t, [&] {
-                                return "NOLA P1 qn: view=" + std::to_string(v) + " cached bytes=" + std::to_string(qn.size());
+                                return F("quest.qn_cache hit=1 view=%d bytes=%zu", v, qn.size());
                             });
                         continue;
                     }
                     T.qnRaw[v] = qn;
                     if (nola::diag::enabled())
                         nola::diag::note("P1|quest|qn", "miss", t, [&] {
-                            return "NOLA P1 qn: view=" + std::to_string(v) + " parsed bytes=" + std::to_string(qn.size());
+                            return F("quest.qn_cache hit=0 view=%d bytes=%zu", v, qn.size());
                         });
                 for (auto& ent : gm(qn, '|'))
                 {
@@ -1439,7 +1517,7 @@ namespace s2m_quest
                             else if (fl("qhstale", 1) == 1 && fl("qhact", 1) == 1 && haStale(sid, rn))
                             {
                                 S.ha.dropped += 1;
-                                log(F("NOLA qn: origem c %s seq=%s%s ignorado: o ouvinte do host ja terminou ou foi rearmado (contador do cliente %d, total descartado %d)", sid.c_str(), seq.c_str(),
+                                log(F("quest.qn_skip why=stale_listener sid=%s seq=%s%s rn=%d dropped=%d", sid.c_str(), seq.c_str(),
                                       vwho(v).c_str(), rn, S.ha.dropped));
                             }
                             else if (E->trig_deny(sid, seq)) T.seen[sid] = t;
@@ -1461,23 +1539,24 @@ namespace s2m_quest
                                         if (rw.sid == sid) { qid = rw.q; guid = rw.guid; break; }
                                     bool ok = false;
                                     std::string how;
-                                    int tr = -11;
+                                    int tr = kTrigNoGuid;
                                     if (fl("qtrigin", 1) == 1 && !guid.empty())
                                     {
                                         how = "TriggerManager";
                                         tr = E->trig_enter(guid, 0, e);
                                         ok = tr >= 0;
-                                        log(F("NOLA qn: origem c %s seq=%s%s -> gatilho %s: o jogador do host entra pelo TriggerManager (sem teleporte, volta ao lugar real) r=%d %s", sid.c_str(), seq.c_str(),
-                                              vwho(v).c_str(), guid.c_str(), tr, e.c_str()));
+                                        log(F("quest.qn_trig ok=%d rc=%s sid=%s seq=%s guid=%s%s%s", ok ? 1 : 0, trig_rc_name(tr), sid.c_str(), seq.c_str(),
+                                              guid.c_str(), vwho(v).c_str(), lf_info(e).c_str()));
                                         e.clear();
                                     }
                                     const int maxTries = static_cast<int>(std::max(1.0, fl("qntries", 3)));
                                     const bool retry = !ok && fl("qnretry", 1) == 1 && maxTries > 1 && trigRetryable(tr);
-                                    if (!retry && (tr == -11 || tr == -10 || tr == -9 || tr == -2 || tr == -1))
+                                    if (!retry && (tr == kTrigNoGuid || tr == kTrigNoNative || tr == kTrigOffThread || tr == kTrigBadBuild || tr == kTrigBadGuid))
                                     {
                                         how = "XEndQuestNodeBySID";
                                         ok = aaCall("XEndQuestNodeBySID", sid, e);
-                                        log(F("NOLA qn: origem c %s seq=%s%s -> XEndQuestNodeBySID ok=%s %s", sid.c_str(), seq.c_str(), vwho(v).c_str(), tf(ok), ok ? "" : e.c_str()));
+                                        log(F("quest.qn_end ok=%d sid=%s seq=%s%s%s", ok ? 1 : 0, sid.c_str(), seq.c_str(), vwho(v).c_str(),
+                                              ok ? "" : (" err=" + lf_q(e)).c_str()));
                                     }
                                     if (!ok && retry)
                                     {
@@ -1499,11 +1578,11 @@ namespace s2m_quest
                                             p.next = t + std::max(0.1, fl("qnretrygap", 1));
                                             p.tries = 1;
                                             T.pend.push_back(p);
-                                            log(F("NOLA qn: origem c %s seq=%s%s: trigger r=%d can be retried, queued (view %d, 1 of %d in %.1f s)", sid.c_str(), seq.c_str(),
-                                                  vwho(v).c_str(), tr, v, static_cast<int>(std::max(1.0, fl("qntries", 3))), std::max(0.1, fl("qnretrygap", 1))));
+                                            log(F("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d%s max=%d wait_s=%.1f",
+                                                  trig_rc_name(tr), sid.c_str(), seq.c_str(), v, vwho(v).c_str(),
+                                                  static_cast<int>(std::max(1.0, fl("qntries", 3))), std::max(0.1, fl("qnretrygap", 1))));
                                             nola::diag::note("B2|trig|" + sid, "retry-" + std::to_string(tr), t, [&] {
-                                                return "NOLA B2 trigger forward sid=" + sid + " seq=" + seq + " view=" + std::to_string(v) + " r=" + std::to_string(tr) +
-                                                       ": queued for bounded retry, not dropped";
+                                                return F("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), sid.c_str(), seq.c_str(), v);
                                             });
                                         }
                                     }
@@ -1529,8 +1608,8 @@ namespace s2m_quest
                                         if (!queued && ok && fl("qhact", 1) == 1 && haKnown(sid) && !(fl("qrearm", 1) == 1 && haCount(sid) != n0)) haZ(sid);
                                         if (!ok)
                                             nola::diag::note("B2|trig|" + sid, "fail-" + std::to_string(tr), t, [&] {
-                                                return "NOLA B2 trigger forward failed sid=" + sid + " seq=" + seq + " view=" + std::to_string(v) + " path=" + (how.empty() ? "none" : how) +
-                                                       " r=" + std::to_string(tr) + ": T.seen was set, only retryable -3/-4/-5/-6 are queued";
+                                                return F("quest.qn_fail rc=%s sid=%s seq=%s view=%d path=%s", trig_rc_name(tr), sid.c_str(), seq.c_str(), v,
+                                                         how.empty() ? "none" : how.c_str());
                                             });
                                     }
                                 }
@@ -1539,7 +1618,7 @@ namespace s2m_quest
                                     if (t - T.dupLogAt >= 10.0)
                                     {
                                         T.dupLogAt = t;
-                                        log(F("NOLA qn: origem c %s seq=%s%s: ja disparado ha %.1f s (outro jogador ou repeticao): nada repetido (aviso limitado a 1/10 s)", sid.c_str(), seq.c_str(), vwho(v).c_str(),
+                                        log(F("quest.qn_skip why=cooldown sid=%s seq=%s%s age_s=%.1f", sid.c_str(), seq.c_str(), vwho(v).c_str(),
                                               t - sv->second));
                                     }
                                 }
@@ -1557,14 +1636,13 @@ namespace s2m_quest
                                 const long long n = T.dupN;
                                 T.dupN = 0;
                                 nola::diag::note("B2|qseen", "dup", t, [&] {
-                                    return "NOLA B2 forwarded trigger " + sid + " seq=" + seq + " view=" + std::to_string(v) +
-                                           " dropped at receipt: qseen already set; " + std::to_string(n) + " duplicate receipt(s) in the last window (retries stay in the bounded queue)";
+                                    return F("quest.qn_dup sid=%s seq=%s view=%d count=%lld", sid.c_str(), seq.c_str(), v, n);
                                 });
                             }
                         }
                     }
                     else
-                        log(F("NOLA qn: origem h %s seq=%s recebido de volta (ignorado no host)%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
+                        log(F("quest.qn_skip why=host_echo sid=%s seq=%s%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
                 }
                 }
                 trigPendTick(T, t);
@@ -1580,7 +1658,7 @@ namespace s2m_quest
                 if (!T.joinWait)
                 {
                     T.joinWait = true;
-                    log("NOLA trig: join teleport to the host pending: trigger detection waits (the pawn still stands where the save left it)");
+                    log("quest.trig_wait why=join_pending");
                 }
                 return;
             }
@@ -1588,7 +1666,7 @@ namespace s2m_quest
             {
                 T.joinWait = false;
                 T.nearAt = -1e9;
-                log("NOLA trig: join done: trigger detection back at the client's real place");
+                log("quest.trig_ready why=join_done");
             }
             V3 q;
             if (!E->pos(pw, q)) return;
@@ -1637,7 +1715,7 @@ namespace s2m_quest
                         T.qn += 1;
                         T.condRe[r.sid] = t;
                         if (!host()) T.out.push_back({r.sid, t, T.qn, -1, !inside});
-                        log(F("NOLA trig: %s gatilho de condicao %s (%s)", inside ? "entrei no" : "sai do", r.sid.c_str(), r.q.c_str()));
+                        log(F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave", r.sid.c_str(), r.q.c_str()));
                     }
                     else if (inside && !host() && t - T.condRe[r.sid] >= fl("qcondre", 5))
                     {
@@ -1658,8 +1736,8 @@ namespace s2m_quest
                         {
                             try { E->trig_entered(r.sid, r.x, r.y, r.z); } catch (...) {}
                         }
-                        log(F("NOLA trig: entrei no gatilho %s (%s) a %.0f m do centro", r.sid.c_str(), r.q.c_str(),
-                              std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y)) / 100));
+                        log(F("quest.trig_enter sid=%s quest=%s dist_cm=%.0f", r.sid.c_str(), r.q.c_str(),
+                              std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y))));
                     }
                 }
                 T.inside[r.sid] = inside;
@@ -1791,10 +1869,10 @@ namespace s2m_quest
                     D.vrn[(size_t)v] += 1;
                     D.vrsid[(size_t)v] = sid;
                 }
-                who.push_back(F("pid %d #%lld", E->view_pid(v), v == 0 ? D.rn : D.vrn[(size_t)v]));
+                who.push_back(F("%d:#%lld", E->view_pid(v), v == 0 ? D.rn : D.vrn[(size_t)v]));
             }
             if (who.empty()) return;
-            log(F("NOLA qdiv: o host vence (N14) em %s (missao %s; %s): volta ao estado do host so quem rodou (%s)", sid.c_str(), q.c_str(), ev.c_str(), join(who, ", ").c_str()));
+            log(F("quest.qdiv act=host_win sid=%s quest=%s why=%s targets=%s", sid.c_str(), q.c_str(), lf_q(ev).c_str(), lf_q(join(who, ",")).c_str()));
         }
 
         void qdFix(Qd& D, const std::string& sid, QdPend p, double t)
@@ -1805,7 +1883,7 @@ namespace s2m_quest
             if (test)
             {
                 conf = starts(sid, "S2QDIVTEST_C");
-                ev = "teste S1";
+                ev = "test_s1";
             }
             else
             {
@@ -1817,7 +1895,7 @@ namespace s2m_quest
             if (!conf)
             {
                 bool ok = true;
-                std::string e = "teste S1: XEndQuestNodeBySID NAO chamado";
+                std::string e = "test_s1_skip";
                 if (!test)
                 {
                     if (S.trig)
@@ -1833,15 +1911,15 @@ namespace s2m_quest
                 {
                     D.rep[sid] = t;
                     D.nrep += 1;
-                    log(F("NOLA qdiv: reparado: o host repetiu o passo do cliente %s (missao %s, %.0f s atras) -> XEndQuestNodeBySID ok %s", sid.c_str(), p.q.c_str(),
-                          t - p.stepT, test ? e.c_str() : ""));
+                    log(F("quest.qdiv act=repair ok=1 sid=%s quest=%s age_s=%.0f%s", sid.c_str(), p.q.c_str(),
+                          t - p.stepT, test ? (" why=" + e).c_str() : ""));
                     return;
                 }
-                ev = "a repeticao falhou: " + e;
+                ev = "repeat_failed:" + e;
             }
             if (fl("qdivroll", 1) != 1)
             {
-                log(F("NOLA qdiv: %s (missao %s): o host vence (%s) mas qdivroll=0: so registro", sid.c_str(), p.q.c_str(), ev.c_str()));
+                log(F("quest.qdiv act=log_only why=qdivroll_off sid=%s quest=%s ev=%s", sid.c_str(), p.q.c_str(), lf_q(ev).c_str()));
                 return;
             }
             if (nv() > 1)
@@ -1853,7 +1931,7 @@ namespace s2m_quest
             D.rn += 1;
             D.rsid = sid;
             D.nroll += 1;
-            log(F("NOLA qdiv: o host vence (N14) em %s (missao %s; %s): o cliente volta ao estado do host (ordem #%lld)", sid.c_str(), p.q.c_str(), ev.c_str(), D.rn));
+            log(F("quest.qdiv act=host_win sid=%s quest=%s rn=%lld ev=%s", sid.c_str(), p.q.c_str(), D.rn, lf_q(ev).c_str()));
         }
 
         void qdHost(Qd& D, double t)
@@ -1950,7 +2028,7 @@ namespace s2m_quest
                 if (own || cov >= stepT - fl("trigre", 30) || (dn != D.done.end() && dn->second >= stepT - 15))
                 {
                     auto wv = D.wonV.find(sid);
-                    if (NV > 1 && wv != D.wonV.end() && !wv->second.count(cd.v) && age >= fl("qdivm", 20)) qdRollV(D, sid, {cd.v}, qdQuest(sid), "o host ja venceu nesse passo");
+                    if (NV > 1 && wv != D.wonV.end() && !wv->second.count(cd.v) && age >= fl("qdivm", 20)) qdRollV(D, sid, {cd.v}, qdQuest(sid), "host_already_won");
                     D.pend.erase(sid);
                 }
                 else if (age >= fl("qdivm", 20))
@@ -1964,12 +2042,12 @@ namespace s2m_quest
                         p.n0 = qdN0(D, stepT, L.size());
                         p.q = qdQuest(sid);
                         pi = D.pend.emplace(sid, p).first;
-                        log(F("NOLA qdiv: divergencia: o grafo do cliente rodou %s (missao %s) ha %d s e o host nao%s", sid.c_str(), pi->second.q.c_str(), static_cast<int>(age),
+                        log(F("quest.qdiv act=detect sid=%s quest=%s age_s=%d%s", sid.c_str(), pi->second.q.c_str(), static_cast<int>(age),
                               vwho(cd.v).c_str()));
                     }
                     pi->second.views.insert(cd.v);
-                    if (fl("lead", 0) != 1) pi->second.why = "lead=0: so registro";
-                    else if (lead) pi->second.why = "o host lidera agora: espera";
+                    if (fl("lead", 0) != 1) pi->second.why = "lead_off";
+                    else if (lead) pi->second.why = "host_leads";
                     else if (NV == 1) qdFix(D, sid, pi->second, t);
                     else if (std::find(fix.begin(), fix.end(), sid) == fix.end()) fix.push_back(sid);
                 }
@@ -2005,13 +2083,13 @@ namespace s2m_quest
             if (starts(sid, "S2QDIVTEST_"))
             {
                 D.roll.reset();
-                log("NOLA qdiv: teste S1: o host venceu em " + sid + ": faria S2L.n7Follow (nada recarregado)");
+                log("quest.qdiv act=roll_test sid=" + lf_q(sid));
                 return;
             }
             if (fl("qdivroll", 1) != 1 || fl("n7", 0) != 1 || fl("csave", 0) != 1 || fl("qrollback", 0) != 1)
             {
                 D.roll.reset();
-                log("NOLA qdiv: o host venceu em " + sid + " mas o cliente nao pode voltar (precisa qdivroll=1 n7=1 csave=1 qrollback=1): fica adiantado");
+                log("quest.qdiv act=roll_skip why=flags_off sid=" + lf_q(sid));
                 return;
             }
             double gap = fl("qdivgap", 90);
@@ -2020,7 +2098,7 @@ namespace s2m_quest
                 if (!R.held)
                 {
                     R.held = true;
-                    log(F("NOLA qdiv: ordem #%lld (%s) chegou %.0f s depois do ultimo retorno: espero %.0f s e volto uma vez so", R.rn, sid.c_str(), t - D.rollAt, gap));
+                    log(F("quest.qdiv act=roll_hold sid=%s rn=%lld dt_s=%.0f gap_s=%.0f", sid.c_str(), R.rn, t - D.rollAt, gap));
                 }
                 R.at = t;
                 return;
@@ -2030,14 +2108,14 @@ namespace s2m_quest
                 if (t - R.at > 120)
                 {
                     D.roll.reset();
-                    log("NOLA qdiv: retorno por " + sid + " desistido: n7 ocupado ha 120 s");
+                    log("quest.qdiv act=roll_giveup why=n7_busy sid=" + lf_q(sid));
                 }
                 return;
             }
             if (!R.said)
             {
                 R.said = true;
-                log(F("NOLA qdiv: o host venceu em %s (ordem #%lld): volto ao estado do host (save pareado + catch-up + meus itens)", sid.c_str(), R.rn));
+                log(F("quest.qdiv act=roll_start sid=%s rn=%lld", sid.c_str(), R.rn));
             }
             double at = R.at;
             E->n7_follow();
@@ -2045,7 +2123,7 @@ namespace s2m_quest
             else if (t - at > 120)
             {
                 D.roll.reset();
-                log("NOLA qdiv: retorno por " + sid + " desistido (120 s)");
+                log("quest.qdiv act=roll_giveup why=timeout sid=" + lf_q(sid));
             }
         }
 
@@ -2094,7 +2172,7 @@ namespace s2m_quest
                     }
                     if (S.trig && fl("qdroll1", 1) == 1 && !S.trig->sent.empty())
                     {
-                        log(F("NOLA qdiv: rollback order #%lld: the reload undoes every client step before it; %d step(s) leave the divergence list", *rn,
+                        log(F("quest.qdiv act=drop_steps why=rollback rn=%lld count=%d", *rn,
                               static_cast<int>(S.trig->sent.size())));
                         D.ndrop += static_cast<int>(S.trig->sent.size());
                         S.trig->sent.clear();
@@ -2127,7 +2205,7 @@ namespace s2m_quest
                     if (n > 0)
                     {
                         D.ndrop += n;
-                        log(F("NOLA qdiv: new client pawn (load): %d client step(s) from before the load leave the divergence list", n));
+                        log(F("quest.qdiv act=drop_steps why=new_pawn count=%d", n));
                     }
                 }
                 D.pawnAt = pw;
@@ -2228,7 +2306,7 @@ namespace s2m_quest
             std::string text;
             if (!E->data("s2u_qcatch.tsv", text))
             {
-                log("NOLA qcatch: s2u_qcatch.tsv ausente: o catch-up de nos de missao fica desligado");
+                log(nola::LogLevel::Warn, "quest.qcatch_load ok=0 why=not_found file=s2u_qcatch.tsv");
                 return false;
             }
             for (auto& ln : lines(text))
@@ -2252,7 +2330,7 @@ namespace s2m_quest
             }
             if (C.tab.empty())
             {
-                log("NOLA qcatch: s2u_qcatch.tsv vazio: o catch-up de nos de missao fica desligado");
+                log(nola::LogLevel::Warn, "quest.qcatch_load ok=0 why=empty file=s2u_qcatch.tsv");
                 return false;
             }
             C.loaded = 1;
@@ -2337,14 +2415,13 @@ namespace s2m_quest
             C.done[P.sid] = P.tp;
             auto it = C.tab.find(P.sid);
             std::string q = it != C.tab.end() ? it->second.q : std::string("?");
-            std::string ns = it != C.tab.end() ? join(it->second.nodes, " ") : std::string("-");
+            std::string ns = it != C.tab.end() ? join(it->second.nodes, ",") : std::string("-");
             if (ok) C.nok += 1;
             else C.nmiss += 1;
-            std::string ex;
-            if (P.iheld) ex += F("; %d no(s) de item esperaram o item chegar", P.iheld);
-            if (P.added) ex += "; ItemAdd iniciado com XStartQuestNodeBySID";
-            log(F("NOLA qcatch: o grafo do %s estava atras em %s (missao %s): o outro lado%s chegou ha %.0f s; XEndQuestNodeBySID %s em %d rodada(s)%s -> %s", host() ? "host" : "cliente",
-                  P.sid.c_str(), q.c_str(), vwho(P.v).c_str(), t - P.tp, ns.empty() ? "-" : ns.c_str(), P.rounds, ex.c_str(), ok ? "alcancou" : why.c_str()));
+            log(F("quest.qcatch ok=%d why=%s role=%s sid=%s quest=%s%s age_s=%.0f rounds=%d nodes=%s item_held=%d item_add=%d",
+                  ok ? 1 : 0, ok ? "caught_up" : lf_q(why).c_str(), host() ? "host" : "client",
+                  P.sid.c_str(), q.c_str(), vwho(P.v).c_str(), t - P.tp, P.rounds,
+                  ns.empty() ? "-" : lf_q(ns).c_str(), P.iheld, P.added ? 1 : 0));
         }
 
         bool qcItemWait(const QcRow& R, const std::string& n, QcEp& P, double t)
@@ -2372,7 +2449,7 @@ namespace s2m_quest
                 return false;
             }
             if (C.busy.empty()) C.ndefer += 1;
-            C.busy = why.empty() ? std::string("ocupado") : why;
+            C.busy = why.empty() ? std::string("busy") : why;
             return true;
         }
 
@@ -2389,7 +2466,7 @@ namespace s2m_quest
             auto it = C.tab.find(P.sid);
             if (it == C.tab.end())
             {
-                qcEnd(C, false, t, "fora da tabela");
+                qcEnd(C, false, t, "not_listed");
                 return;
             }
             const QcRow& R = it->second;
@@ -2404,7 +2481,7 @@ namespace s2m_quest
                 if (P.iheld > 0 && !P.flush) last = true;
                 else if (R.add && !P.added && fl("qcatchs2c", 1) == 1 && C.s2c.count(P.sid) && C.s2c[P.sid] >= P.tp - 30)
                 {
-                    qcEnd(C, false, t, "o ItemAdd ja rodou aqui pela copia _S2C: nao repetido (qcatchs2c)");
+                    qcEnd(C, false, t, "itemadd_ran_s2c");
                     return;
                 }
                 else if (R.add && !P.added && fl("qcatchadd", 1) == 1)
@@ -2419,8 +2496,8 @@ namespace s2m_quest
                 }
                 else
                 {
-                    qcEnd(C, false, t, P.added ? std::string("nao alcancou: o ItemAdd iniciado nao rodou aqui") + (P.err.empty() ? "" : ": " + P.err)
-                                       : P.ok == 0 ? "a chamada falhou: " + P.err : std::string("nao alcancou: nenhum desses nos estava ativo aqui ou falta outra condicao"));
+                    qcEnd(C, false, t, P.added ? (P.err.empty() ? std::string("itemadd_no_effect") : "itemadd_failed:" + P.err)
+                                       : P.ok == 0 ? "call_failed:" + P.err : std::string("no_active_node"));
                     return;
                 }
             }
@@ -2460,7 +2537,7 @@ namespace s2m_quest
             if (!pw && C.goneAt < 0) C.goneAt = t;
             if (pw && pw != C.pawnAt)
             {
-                if (C.cur) qcEnd(C, false, t, "este jogo recarregou");
+                if (C.cur) qcEnd(C, false, t, "reloaded");
                 double cut = C.goneAt >= 0 ? C.goneAt : t;
                 for (auto it = C.own.begin(); it != C.own.end();)
                     it = it->second < cut ? C.own.erase(it) : std::next(it);
@@ -2480,7 +2557,7 @@ namespace s2m_quest
                 if (!qcPeerUp(v))
                 {
                     C.peer[static_cast<size_t>(v)].clear();
-                    if (C.cur && C.cur->v == v) qcEnd(C, false, t, "o outro lado saiu");
+                    if (C.cur && C.cur->v == v) qcEnd(C, false, t, "peer_left");
                     continue;
                 }
                 up = true;
@@ -2521,7 +2598,7 @@ namespace s2m_quest
                         if (r != C.tab.end() && E->quest_muted(r->second.q))
                         {
                             if (C.hostOnly.insert(sid).second)
-                                log(F("NOLA qcatch: %s (missao %s) nao e alcancado no cliente: a missao so roda no host (qmuteq), o efeito chega pela copia _S2C", sid.c_str(),
+                                log(F("quest.qcatch_skip why=host_only sid=%s quest=%s", sid.c_str(),
                                       r->second.q.c_str()));
                             continue;
                         }
@@ -2556,8 +2633,8 @@ namespace s2m_quest
         {
             if (!S.qc || fl("qcatch", 1) != 1) return;
             Qc& C = *S.qc;
-            std::string b = C.busy.empty() ? std::string() : "; adiado: " + C.busy;
-            if (C.cur) div.push_back(F("%s [no do grafo atras: catch-up, rodada %d%s]", C.cur->sid.c_str(), C.cur->rounds, b.c_str()));
+            std::string b = C.busy.empty() ? std::string() : ":defer=" + C.busy;
+            if (C.cur) div.push_back(F("%s:catchup_r%d%s", C.cur->sid.c_str(), C.cur->rounds, b.c_str()));
             std::set<std::string> seen;
             int more = 0;
             for (auto& pm : C.peer)
@@ -2570,7 +2647,7 @@ namespace s2m_quest
                         if (r != C.tab.end() && E->quest_muted(r->second.q))
                         {
                             if (C.divMuted.insert(sid).second)
-                                log(F("NOLA qdiv: %s (missao %s) e so do host (qmuteq): nao e divergencia", sid.c_str(), r->second.q.c_str()));
+                                log(F("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(), r->second.q.c_str()));
                             continue;
                         }
                     }
@@ -2580,9 +2657,9 @@ namespace s2m_quest
                         more += 1;
                         continue;
                     }
-                    div.push_back(F("%s [no do grafo atras: o outro lado chegou ha %.0f s%s]", sid.c_str(), t - tp, b.c_str()));
+                    div.push_back(F("%s:behind_%.0fs%s", sid.c_str(), t - tp, b.c_str()));
                 }
-            if (more > 0) div.push_back(F("mais %d nos do grafo atras", more));
+            if (more > 0) div.push_back(F("more_%d", more));
         }
 
         Qb& qbSt()
@@ -2609,7 +2686,7 @@ namespace s2m_quest
             std::string text;
             if (!E->data("s2u_qbranch.tsv", text))
             {
-                log("NOLA qbranch: s2u_qbranch.tsv ausente: escolhas e ramos de missao nao sao forcados");
+                log(nola::LogLevel::Warn, "qbranch.load ok=0 why=not_found file=s2u_qbranch.tsv");
                 return false;
             }
             for (auto& ln : lines(text))
@@ -2634,7 +2711,7 @@ namespace s2m_quest
             }
             if (B.tab.empty())
             {
-                log("NOLA qbranch: s2u_qbranch.tsv vazio: escolhas e ramos de missao nao sao forcados");
+                log(nola::LogLevel::Warn, "qbranch.load ok=0 why=empty file=s2u_qbranch.tsv");
                 return false;
             }
             B.loaded = 1;
@@ -2647,15 +2724,15 @@ namespace s2m_quest
         {
             switch (k)
             {
-            case 'D': return "dialogo";
-            case 'I': return "If";
-            case 'R': return "Random";
-            case 'B': return "comportamento";
+            case 'D': return "dialog";
+            case 'I': return "if";
+            case 'R': return "random";
+            case 'B': return "behavior";
             case 'C': return "container";
-            case 'E': return "BridgeEvent";
+            case 'E': return "bridge_event";
             case 'W': return "tutorial";
-            case 'T': return "infotopico";
-            default: return "no";
+            case 'T': return "infotopic";
+            default: return "node";
             }
         }
 
@@ -2676,7 +2753,7 @@ namespace s2m_quest
 
         std::string qbPinS(const QbNode& N, int k) { return k >= 0 && k < static_cast<int>(N.pins.size()) ? N.pins[static_cast<size_t>(k)] : std::string(); }
 
-        std::string qbShow(const std::string& p) { return p.empty() ? std::string("(sem pino)") : p; }
+        std::string qbShow(const std::string& p) { return p.empty() ? std::string("none") : p; }
 
         void qbTrim(std::vector<QbRec>& v, double t)
         {
@@ -2711,7 +2788,7 @@ namespace s2m_quest
                 return false;
             }
             if (B.busy.empty()) B.ndefer += 1;
-            B.busy = why.empty() ? std::string("ocupado") : why;
+            B.busy = why.empty() ? std::string("busy") : why;
             return true;
         }
 
@@ -2830,7 +2907,7 @@ namespace s2m_quest
                 sub = qbPinS(N, r->pin);
                 B.nsub += 1;
                 B.done.insert(qbHeldKey(node, sub, fin));
-                log(F("NOLA qbranch: %s %s (missao %s): o cliente ia sair por %s; o host saiu por %s: forcado o caminho do host", qbKind(N.kind), node.c_str(), N.q.c_str(),
+                log(F("qbranch.sub kind=%s node=%s quest=%s from=%s to=%s", qbKind(N.kind), node.c_str(), N.q.c_str(),
                       qbShow(pin).c_str(), qbShow(sub).c_str()));
                 return 1;
             }
@@ -2845,7 +2922,7 @@ namespace s2m_quest
                 h.node = node;
                 h.at = t;
                 B.nhold += 1;
-                log(F("NOLA qbranch: %s %s (missao %s): saida %s do cliente segurada: so o host decide este ramo", qbKind(N.kind), node.c_str(), N.q.c_str(), qbShow(pin).c_str()));
+                log(F("qbranch.hold kind=%s node=%s quest=%s pin=%s", qbKind(N.kind), node.c_str(), N.q.c_str(), qbShow(pin).c_str()));
             }
             h.n += 1;
             h.pin = qbPinS(N, k);
@@ -2901,7 +2978,7 @@ namespace s2m_quest
             auto f = B.refAt.find(phrase);
             if (f == B.refAt.end() || t - f->second >= 10)
             {
-                log(F("NOLA qbranch: resposta %s (dialogo %s) recusada no cliente: so o host escolhe o caminho da missao", phrase.c_str(), dlg.c_str()));
+                log(F("qbranch.refuse phrase=%s dlg=%s why=host_only", phrase.c_str(), dlg.c_str()));
                 B.refAt[phrase] = t;
             }
             return false;
@@ -2945,7 +3022,8 @@ namespace s2m_quest
                     B2.mirror.clear();
                     if (ok) B2.nmir += 1;
                     else B2.nerr += 1;
-                    log(F("NOLA qbranch: resposta imediata do host %s (dialogo %s) espelhada no cliente%s", ph.c_str(), dlg.c_str(), ok ? "" : (": falhou: " + e).c_str()));
+                    log(F("qbranch.mirror ok=%d act=immediate phrase=%s dlg=%s%s", ok ? 1 : 0, ph.c_str(), dlg.c_str(),
+                          ok ? "" : (" err=" + lf_q(e)).c_str()));
                 });
                 break;
             }
@@ -3042,8 +3120,8 @@ namespace s2m_quest
                 std::string e;
                 int r = qbForce(B, h.node, h.pin, h.fin, e);
                 B.nrel += 1;
-                log(F("NOLA qbranch: %s: %s: saida %s do cliente liberada%s", h.node.c_str(), why.c_str(), qbShow(h.pin).c_str(),
-                      r > 0 ? "" : r == 0 ? ": o no ja nao estava ativo" : (": falhou: " + e).c_str()));
+                log(F("qbranch.release ok=%d why=%s node=%s pin=%s%s", r > 0 ? 1 : 0, lf_q(why).c_str(), h.node.c_str(), qbShow(h.pin).c_str(),
+                      r > 0 ? "" : r == 0 ? " state=inactive" : (" err=" + lf_q(e)).c_str()));
             }
             B.held.clear();
         }
@@ -3059,8 +3137,8 @@ namespace s2m_quest
                 std::string pin = qbPinS(N, r->pin), e;
                 B.used.insert(r->key);
                 int ok = qbForce(B, r->node, pin, false, e);
-                log(F("NOLA qbranch: %s %s (missao %s): saida intermediaria %s do host disparada neste cliente%s", qbKind(N.kind), r->node.c_str(), N.q.c_str(), qbShow(pin).c_str(),
-                      ok > 0 ? "" : (": falhou: " + e).c_str()));
+                log(F("qbranch.mid ok=%d kind=%s node=%s quest=%s pin=%s%s", ok > 0 ? 1 : 0, qbKind(N.kind), r->node.c_str(), N.q.c_str(), qbShow(pin).c_str(),
+                      ok > 0 ? "" : (" err=" + lf_q(e)).c_str()));
             }
         }
 
@@ -3068,7 +3146,7 @@ namespace s2m_quest
         {
             if (fl("qbranch", 1) != 1)
             {
-                if (S.qb && !S.qb->held.empty()) qbRelease(*S.qb, "qbranch desligado");
+                if (S.qb && !S.qb->held.empty()) qbRelease(*S.qb, "qbranch_off");
                 return;
             }
             Qb& B = qbSt();
@@ -3077,7 +3155,7 @@ namespace s2m_quest
             Id pw = E->pawn();
             if (pw && pw != B.pawnAt)
             {
-                if (B.pawnAt) log(F("NOLA qbranch: este jogo recarregou: %d saida(s) segurada(s) descartada(s); as escolhas do host valem de novo", static_cast<int>(B.held.size())));
+                if (B.pawnAt) log(F("qbranch.reset why=reload dropped=%d", static_cast<int>(B.held.size())));
                 B.pawnAt = pw;
                 B.loadAt = t;
                 B.held.clear();
@@ -3097,7 +3175,7 @@ namespace s2m_quest
             {
                 B.hasRx = false;
                 B.rxBuf.clear();
-                if (!B.held.empty()) qbRelease(B, "o host saiu");
+                if (!B.held.empty()) qbRelease(B, "host_left");
                 return;
             }
             std::string s;
@@ -3124,7 +3202,7 @@ namespace s2m_quest
                     B.lastRaw.clear();
                     if (nola::diag::enabled())
                         nola::diag::note("P1|quest|qb", "session", t, [&] {
-                            return "NOLA P1 qb: session=" + std::to_string(qsess) + " cache cleared";
+                            return F("qbranch.cache act=clear sess=%d", qsess);
                         });
                 }
                 const std::string sig = qbSig(s);
@@ -3135,12 +3213,12 @@ namespace s2m_quest
                     qbPeer(B, s, t);
                     if (nola::diag::enabled())
                         nola::diag::note("P1|quest|qb", changed ? "miss" : "pulse", t, [&] {
-                            return std::string(changed ? "NOLA P1 qb: parsed bytes=" : "NOLA P1 qb: pulsed bytes=") + std::to_string(s.size()) + " peer=" + std::to_string(B.peer.size()) + " answers=" + std::to_string(B.peerA.size());
+                            return F("qbranch.cache act=%s bytes=%zu peer=%zu answers=%zu", changed ? "parse" : "pulse", s.size(), B.peer.size(), B.peerA.size());
                         });
                 }
                 else if (nola::diag::enabled())
                     nola::diag::note("P1|quest|qb", "hit", t, [&] {
-                        return "NOLA P1 qb: cached bytes=" + std::to_string(s.size()) + " peer=" + std::to_string(B.peer.size()) + " answers=" + std::to_string(B.peerA.size());
+                        return F("qbranch.cache act=hit bytes=%zu peer=%zu answers=%zu", s.size(), B.peer.size(), B.peerA.size());
                     });
             }
             if (fl("qbmirror", 1) == 1)
@@ -3155,8 +3233,8 @@ namespace s2m_quest
                     B.mirror.clear();
                     if (ok) B.nmir += 1;
                     else B.nerr += 1;
-                    log(F("NOLA qbranch: o host escolheu %s (dialogo %s): a mesma resposta no dialogo deste cliente%s", r.node.c_str(), B.ans[r.node].c_str(),
-                          ok ? "" : (": falhou: " + e).c_str()));
+                    log(F("qbranch.mirror ok=%d act=poll phrase=%s dlg=%s%s", ok ? 1 : 0, r.node.c_str(), B.ans[r.node].c_str(),
+                          ok ? "" : (" err=" + lf_q(e)).c_str()));
                 }
                 const bool inSceneTake = g_sb.scene_take && g_sb.scene_take();
                 if (!inSceneTake)
@@ -3193,7 +3271,7 @@ namespace s2m_quest
                                 {
                                     ++B.ffCount;
                                     ++B.ffTotal;
-                                    log(F("NOLA qbranch: fast-forward skip #%d for %s (scene %s)", B.ffCount, r.node.c_str(), scNode.c_str()));
+                                    log(F("qbranch.ff count=%d phrase=%s scene=%s", B.ffCount, r.node.c_str(), scNode.c_str()));
                                 }
                                 break;
                             }
@@ -3223,8 +3301,8 @@ namespace s2m_quest
                     B.used.insert(r->key);
                     QbRec rc = *r;
                     int ok = qbForce(B, h.node, pin, h.fin, e);
-                    log(F("NOLA qbranch: %s %s (missao %s): o host saiu por %s; a saida %s do cliente virou a do host%s", qbKind(N.kind), h.node.c_str(), N.q.c_str(),
-                          qbShow(pin).c_str(), qbShow(h.pin).c_str(), ok > 0 ? "" : ok == 0 ? ": o no ja nao estava ativo" : (": falhou: " + e).c_str()));
+                    log(F("qbranch.force ok=%d act=held kind=%s node=%s quest=%s pin=%s was=%s%s", ok > 0 ? 1 : 0, qbKind(N.kind), h.node.c_str(), N.q.c_str(),
+                          qbShow(pin).c_str(), qbShow(h.pin).c_str(), ok > 0 ? "" : ok == 0 ? " state=inactive" : (" err=" + lf_q(e)).c_str()));
                     if (ok > 0 && h.fin) qbMids(B, rc, N);
                     gone.push_back(k);
                     continue;
@@ -3234,8 +3312,8 @@ namespace s2m_quest
                 std::string e;
                 int ok = qbForce(B, h.node, h.pin, h.fin, e);
                 B.nrel += 1;
-                log(F("NOLA qbranch: %s %s (missao %s): o host nao passou por este ramo em %.0f s: saida %s do cliente liberada%s", qbKind(N.kind), h.node.c_str(), N.q.c_str(),
-                      t - h.at, qbShow(h.pin).c_str(), ok > 0 ? "" : ok == 0 ? ": o no ja nao estava ativo" : (": falhou: " + e).c_str()));
+                log(F("qbranch.release ok=%d why=timeout kind=%s node=%s quest=%s pin=%s wait_s=%.0f%s", ok > 0 ? 1 : 0, qbKind(N.kind), h.node.c_str(), N.q.c_str(),
+                      qbShow(h.pin).c_str(), t - h.at, ok > 0 ? "" : ok == 0 ? " state=inactive" : (" err=" + lf_q(e)).c_str()));
                 gone.push_back(k);
             }
             for (auto& k : gone) B.held.erase(k);
@@ -3264,11 +3342,11 @@ namespace s2m_quest
                 if (ok < 0 && ++tr.second < static_cast<int>(fl("qbtries", 3))) continue;
                 B.used.insert(r.key);
                 if (ok > 0)
-                    log(F("NOLA qbranch: %s %s (missao %s) ativo aqui; o host saiu por %s ha %.0f s: forcado neste cliente", qbKind(N.kind), r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(),
+                    log(F("qbranch.force ok=1 act=proactive kind=%s node=%s quest=%s pin=%s age_s=%.0f", qbKind(N.kind), r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(),
                           t - r.tp));
                 else
-                    log(F("NOLA qbranch: %s %s (missao %s): a saida %s do host nao foi forcada neste cliente em %d tentativa(s): %s", qbKind(N.kind), r.node.c_str(), N.q.c_str(),
-                          qbShow(pin).c_str(), tr.second, e.c_str()));
+                    log(nola::LogLevel::Warn, F("qbranch.force ok=0 act=proactive kind=%s node=%s quest=%s pin=%s tries=%d err=%s", qbKind(N.kind), r.node.c_str(), N.q.c_str(),
+                          qbShow(pin).c_str(), tr.second, lf_q(e).c_str()));
                 if (ok > 0) qbMids(B, r, N);
             }
         }
@@ -3349,19 +3427,19 @@ namespace s2m_quest
             std::vector<std::string> div;
             if (host())
             {
-                for (auto& [sid, p] : D.pend) div.push_back(sid + " [" + (p.why ? *p.why : std::string("aguardando")) + "]");
+                for (auto& [sid, p] : D.pend) div.push_back(sid + ":" + (p.why ? *p.why : std::string("waiting")));
             }
             else
             {
-                for (auto& sid : D.hpend) div.push_back(sid + " [o host ainda nao tem]");
-                if (D.roll) div.push_back("retorno ao host pendente (" + D.roll->sid + ")");
+                for (auto& sid : D.hpend) div.push_back(sid + ":host_missing");
+                if (D.roll) div.push_back("roll_pend:" + D.roll->sid);
                 if (fl("qnohold", 0) != 1)
                 {
                     auto& Q = SQ();
                     size_t held = (Q.rbQueue ? Q.rbQueue->size() : 0) + (Q.csQueue ? Q.csQueue->size() : 0);
                     bool hasW = Q.rbWait.has_value() || Q.csWait.has_value();
                     double wat = Q.rbWait ? Q.rbWait->at : (Q.csWait ? Q.csWait->at : 0);
-                    if (held > 0) div.push_back(F("%d passos do host retidos (%s ha %.0f s)", static_cast<int>(held), Q.rbWait ? "rbWait" : "csWait", hasW ? (t - wat) : 0.0));
+                    if (held > 0) div.push_back(F("held_%d:%s_%.0fs", static_cast<int>(held), Q.rbWait ? "rbWait" : "csWait", hasW ? (t - wat) : 0.0));
                     std::optional<long long> hn;
                     {
                         std::string b = part("B");
@@ -3376,13 +3454,13 @@ namespace s2m_quest
                     int rx = Q.rx;
                     if (hn && D.hnLast && held == 0 && *hn - *D.hnLast >= 2 && D.rxLast && rx == *D.rxLast)
                     {
-                        div.push_back(F("o host avancou %lld passos e nenhum chegou aqui", *hn - *D.hnLast));
+                        div.push_back(F("host_ahead_%lld", *hn - *D.hnLast));
                         if (fl("qdivfix", 0) == 1 && t >= Q.gapAt && !Q.rbWait)
                         {
                             Q.gapAt = t + 60;
                             Q.csLoads += 1;
                             Q.cuDone = false;
-                            log("NOLA qdiv: b187 qdivfix: catch-up do host pedido de novo (#N " + std::to_string(Q.csLoads) + ")");
+                            log("quest.qdiv act=re_catchup loads=" + std::to_string(Q.csLoads));
                         }
                     }
                     D.hnLast = hn;
@@ -3392,10 +3470,11 @@ namespace s2m_quest
             qcDiv(div, t);
             std::sort(div.begin(), div.end());
             std::string jd;
-            if (D.myJ && D.peerJ && *D.myJ != "-" && *D.peerJ != "-" && *D.myJ != *D.peerJ) jd = F("; diario difere (aqui %s, outro %s)", D.myJ->c_str(), D.peerJ->c_str());
-            const char* st = !div.empty() ? "diverged" : (fixed > 0 ? "repaired" : "in-sync");
-            log(F("NOLA qdiv %ds: %s%s (host repetiu %d, cliente voltou %d no total)%s%s", static_cast<int>(fl("qdivlog", 30)), st,
-                  div.empty() ? "" : (": " + join(div, ", ")).c_str(), D.nrep, D.nroll, jd.c_str(), D.peer ? "" : "; sem digest do outro lado"));
+            if (D.myJ && D.peerJ && *D.myJ != "-" && *D.peerJ != "-" && *D.myJ != *D.peerJ) jd = F(" j_local=%s j_peer=%s", D.myJ->c_str(), D.peerJ->c_str());
+            const char* st = !div.empty() ? "diverged" : (fixed > 0 ? "repaired" : "in_sync");
+            log(F("quest.qdiv_stat state=%s interval_s=%d rep=%d roll=%d peer=%d%s%s", st, static_cast<int>(fl("qdivlog", 30)),
+                  D.nrep, D.nroll, D.peer ? 1 : 0,
+                  div.empty() ? "" : (" div=" + lf_q(join(div, ","))).c_str(), jd.c_str()));
         }
 
         void qdTick()
@@ -3453,7 +3532,7 @@ namespace s2m_quest
                 if (!tonum(ln.substr(0, tab), tv)) continue;
                 Q.log.push_back({tv, ln.substr(tab + 1), false});
             }
-            log("NOLA quest: log do host carregado, " + std::to_string(Q.log.size()) + " eventos");
+            log("quest.log_load ok=1 events=" + std::to_string(Q.log.size()));
         }
 
         void qlogRewrite()
@@ -3486,7 +3565,7 @@ namespace s2m_quest
             {
                 v = F("c%llx%04x", static_cast<long long>(E->unix_time()), E->rnd(0, 65535));
                 E->write("quest_log.id", v + "\n");
-                log("NOLA quest: id da campanha criado: " + v + " (quest_log.id)");
+                log("quest.camp_id act=create cid=" + lf_q(v));
             }
             Q.cid = v;
             return v;
@@ -3521,7 +3600,7 @@ namespace s2m_quest
                 Q.cuv[v].n = Q.log.size();
                 Q.cuv[v].until = now() + fl("qrbwindow", 300);
             }
-            log(F("NOLA rollback: host voltou no tempo (%s): geracao %lld, log com %d eventos, catch-up oferecido por %d s", why.c_str(), *Q.gen,
+            log(F("quest.rb_bump why=%s gen=%lld events=%d window_s=%d", lf_q(why).c_str(), *Q.gen,
                   static_cast<int>(Q.log.size()), static_cast<int>(fl("qrbwindow", 300))));
         }
 
@@ -3561,9 +3640,9 @@ namespace s2m_quest
             SQ().rbCheckPending = false;
             std::string nw = campId();
             try { E->campaign_rotated(); } catch (...) {}
-            log(F("NOLA campanha: nova campanha cooperativa (%s): %s -> %s; %d eventos e taken/art_taken antigos guardados como *.%s", why.c_str(), old.c_str(), nw.c_str(),
-                  static_cast<int>(n), old.c_str()));
-            rbBumpI("campanha nova");
+            log(F("quest.camp_rotate why=%s from=%s to=%s events=%d", lf_q(why).c_str(), old.c_str(), nw.c_str(),
+                  static_cast<int>(n)));
+            rbBumpI("new_campaign");
         }
 
         void campFlag()
@@ -3578,7 +3657,7 @@ namespace s2m_quest
                 Q.campTag = E->read("quest_log.camp", text) ? firstLine(text, had) : std::string();
             }
             if (want == *Q.campTag) return;
-            campRotateI("flag campaign=" + want);
+            campRotateI("flag_campaign:" + want);
             Q.campTag = want;
             E->write("quest_log.camp", want + "\n");
         }
@@ -3602,7 +3681,7 @@ namespace s2m_quest
                 return;
             }
             if (cur == *Q.campSlot) return;
-            campRotateI("slot de campanha mudou");
+            campRotateI("campaign_slot_changed");
             Q.campSlot = cur;
             E->write("quest_log.slot", cur + "\n");
         }
@@ -3653,7 +3732,7 @@ namespace s2m_quest
             }
             if (!has)
             {
-                log("NOLA quest: linha s2q invalida: " + std::string(full));
+                log(nola::LogLevel::Warn, "quest.cmd ok=0 why=invalid_line line=" + lf_q(full));
                 return;
             }
             Q.got += 1;
@@ -3672,7 +3751,7 @@ namespace s2m_quest
                 b.second += 1;
                 if (b.second > 8)
                 {
-                    if (b.second == 9) log("NOLA quest: " + kind + " " + t[1] + " mais de 8 vezes em 1 s: repeticoes descartadas");
+                    if (b.second == 9) log(nola::LogLevel::Warn, "quest.hz_drop kind=" + kind + " sid=" + lf_q(t[1]) + " why=rate_limit");
                     return;
                 }
             }
@@ -3690,7 +3769,7 @@ namespace s2m_quest
                 if (gt < fl("newgamesecs", 600) && tnow - (Q.ngAt ? *Q.ngAt : -1e9) > 120)
                 {
                     Q.ngAt = tnow;
-                    campRotateI(F("jogo novo (relogio %.0f s)", gt));
+                    campRotateI(F("new_game_%.0fs", gt));
                 }
             }
             if (host() && fl("qbootdedupe", 1) == 1 && kind == "J")
@@ -3713,7 +3792,7 @@ namespace s2m_quest
                     if (dup)
                     {
                         Q.dedN += 1;
-                        log("NOLA quest: host " + e + " repetido logo depois de carregar o mundo: ignorado (" + std::to_string(Q.dedN) + ")");
+                        log("quest.boot_dedupe ev=" + lf_q(e) + " count=" + std::to_string(Q.dedN));
                         return;
                     }
                 }
@@ -3740,7 +3819,7 @@ namespace s2m_quest
                     try { questFinishedI(t[1]); } catch (...) {}
                 }
             }
-            log("NOLA quest: host " + str);
+            log("quest.host ev=" + lf_q(str));
         }
 
         void qlogFlush()
@@ -3758,7 +3837,7 @@ namespace s2m_quest
                 s += F("%.1f\t%s\n", gt, x.c_str());
             }
             E->append(QLOG, s);
-            log(F("NOLA quest: %d eventos de antes do relogio gravados no log com %.1f s", static_cast<int>(Q.pend->size()), gt));
+            log(F("quest.log_flush count=%d game_s=%.1f", static_cast<int>(Q.pend->size()), gt));
             Q.pend.reset();
         }
 
@@ -3794,7 +3873,7 @@ namespace s2m_quest
             std::vector<LogE> keep;
             for (auto& x : Q.log)
                 if (x.live || x.t <= base) keep.push_back(x);
-            log(F("NOLA quest: save mais antigo carregado (relogio %.0f s < %.0f s): %d eventos do log descartados", gt, newest, static_cast<int>(Q.log.size() - keep.size())));
+            log(F("quest.log_trunc why=older_save game_s=%.0f newest_s=%.0f dropped=%d", gt, newest, static_cast<int>(Q.log.size() - keep.size())));
             Q.log = keep;
             qlogRewrite();
             S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2));
@@ -3809,12 +3888,12 @@ namespace s2m_quest
                     for (const auto& l : S.rw->ledger)
                         txt += F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
                     E->write("rw_ledger.txt", txt);
-                    log(F("NOLA reward: rollback truncou %zu entrada(s) do rw_ledger.txt (log=%zu)", before - S.rw->ledger.size(), Q.log.size()));
+                    log(F("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), Q.log.size()));
                 }
             }
             Q.cu.reset();
             for (auto& c : Q.cuv) c.cu.reset();
-            rbBumpI("relogio do jogo voltou");
+            rbBumpI("clock_rewound");
         }
 
         std::string questOutJ()
@@ -3857,7 +3936,7 @@ namespace s2m_quest
                         }
                     }
                 }
-                log("NOLA quest: " + std::to_string(n) + " nos em s2c_skip.txt (ficam com o grafo local do cliente)");
+                log("quest.skip_load ok=1 count=" + std::to_string(n) + " file=s2c_skip.txt");
             }
             return sid && S.qskip->count(*sid) > 0;
         }
@@ -3959,8 +4038,8 @@ namespace s2m_quest
                 for (auto& kv : active) v.push_back(std::move(kv.second));
                 H.out = v.empty() ? std::string("-") : join(v, "|");
                 H.cut = on > v.size() ? static_cast<int>(on - v.size()) : 0;
-                log(F("NOLA qh: conjunto ativo de ouvintes H do host: %d, enviados %d%s", static_cast<int>(on), static_cast<int>(v.size()),
-                      H.cut > 0 ? F(" (%d acima de qhmax=%d ficam de fora)", H.cut, static_cast<int>(cap)).c_str() : ""));
+                log(F("quest.qh_host active=%d sent=%d cut=%d cap=%d", static_cast<int>(on), static_cast<int>(v.size()),
+                      H.cut, static_cast<int>(cap)));
             }
             return H.out;
         }
@@ -4019,7 +4098,7 @@ namespace s2m_quest
                 H.ended.clear();
                 H.lastRaw.clear();
                 H.pend = true;
-                log("NOLA qh: mundo novo no cliente: os ouvintes H recomecam do conjunto ativo do host");
+                log("quest.qh_reset why=new_world");
             }
             if (E->join_pending() || !E->aa_present()) return;
             std::string raw;
@@ -4062,7 +4141,7 @@ namespace s2m_quest
                 if (w != want.end() && fl("qhrestart", 1) == 1)
                 {
                     H.nre += 1;
-                    log(F("NOLA qh: reiniciado %s n=%d", it->first.c_str(), w->second));
+                    log(F("quest.qh_restart sid=%s n=%d", it->first.c_str(), w->second));
                 }
                 E->aa("XEndQuestNodeBySID", it->first + "_S2C", e);
                 H.nend += 1;
@@ -4085,7 +4164,7 @@ namespace s2m_quest
                 else
                 {
                     H.nerr += 1;
-                    if (H.nerr <= 5) log("NOLA qh: XStartQuestNodeBySID " + sid + "_S2C falhou: " + e);
+                    if (H.nerr <= 5) log(nola::LogLevel::Warn, "quest.qh_start ok=0 sid=" + lf_q(sid + "_S2C") + " err=" + lf_q(e));
                 }
             }
             bool more = false;
@@ -4094,7 +4173,7 @@ namespace s2m_quest
             for (auto& kv : H.started)
                 if (!want.count(kv.first)) more = true;
             if (!more || H.pend)
-                log(F("NOLA qh: ouvintes H do cliente: %d no conjunto do host, %d iniciados, %d encerrados, %d reiniciados%s", static_cast<int>(want.size()), H.nstart, H.nend, H.nre, more ? " (lote, continua)" : ""));
+                log(F("quest.qh_sync want=%d started=%d ended=%d restarted=%d more=%d", static_cast<int>(want.size()), H.nstart, H.nend, H.nre, more ? 1 : 0));
             H.pend = more;
             H.lastRaw = raw;
         }
@@ -4127,9 +4206,9 @@ namespace s2m_quest
                 R.err = e;
                 return R;
             };
-            if (kind == "Z") return ret(-1, std::string("fim de ouvinte: so o log do host usa (qhact)"));
-            if (kind == "H" && fl("qhact", 1) == 1 && fl("qlisten", 1) == 1) return ret(-1, std::string("ouvinte H iniciado pelo conjunto ativo do host (qhact)"));
-            if (qiSkip(sid)) return ret(-1, std::string("item de missao fica so no host (qitem)"));
+            if (kind == "Z") return ret(-1, std::string("listener_end_host_only"));
+            if (kind == "H" && fl("qhact", 1) == 1 && fl("qlisten", 1) == 1) return ret(-1, std::string("listener_h_active_set"));
+            if (qiSkip(sid)) return ret(-1, std::string("quest_item_host_only"));
             if (fl("natnpc", 0) == 1 && sid)
             {
                 auto g = E->qr_npc(*sid);
@@ -4140,46 +4219,46 @@ namespace s2m_quest
                     if (hit)
                     {
                         S.qrN += 1;
-                        return ret(-1, "no de NPC que o natnpc dirige: pulado (b164, total " + std::to_string(S.qrN) + ")");
+                        return ret(-1, "natnpc_skip_" + std::to_string(S.qrN));
                     }
                 }
             }
-            if (qpSkipI(sid)) return ret(-1, std::string("ja rodou no grafo do cliente (qpick): pulado"));
-            if (qskip(sid) && !(live && fl("qskipcatch", 1) == 1)) return ret(-1, std::string("no vivo no cliente (s2c_skip)"));
+            if (qpSkipI(sid)) return ret(-1, std::string("already_ran_qpick"));
+            if (qskip(sid) && !(live && fl("qskipcatch", 1) == 1)) return ret(-1, std::string("s2c_skip"));
             bool cp = copyKind(kind);
             if (cp)
             {
                 const char* f = kind == "R" ? "qcopyr" : kind == "V" ? "qcopyv" : "qlisten";
-                if (fl(f, 1) != 1) return ret(-1, std::string("copia de efeito desligada (") + f + "=0)");
+                if (fl(f, 1) != 1) return ret(-1, std::string("copy_off_") + f);
                 if (kind != "R" && g_cuApply)
                 {
                     S.cuVN += 1;
                     if (S.cuVN <= 3 || S.cuVN % 25 == 0)
-                        log(F("NOLA quest: efeito %s de momento %s nao repetido no catch-up (total %d)", kind.c_str(), sid ? sid->c_str() : "-", S.cuVN));
+                        log(F("quest.cu_skip why=moment_effect kind=%s sid=%s count=%d", kind.c_str(), sid ? sid->c_str() : "-", S.cuVN));
                     if (kind == "V" && sid && sid->find("_ItemRemove_") != std::string::npos)
                     {
                         S.cuIRN += 1;
                         if (S.cuIRN <= 3 || S.cuIRN % 25 == 0)
-                            log(F("NOLA quest: ItemRemove %s nao repetido no catch-up (total %d)", sid->c_str(), S.cuIRN));
+                            log(F("quest.cu_skip why=item_remove sid=%s count=%d", sid->c_str(), S.cuIRN));
                     }
-                    return ret(-1, std::string("efeito de momento: fora do catch-up (o save do host ja traz o estado)"));
+                    return ret(-1, std::string("moment_effect_no_catchup"));
                 }
             }
-            if (!cp && fl("qnodlg", 1) == 1 && sid && sid->find("Dialog") != std::string::npos) return ret(-1, std::string("dialogo fica so no host (qnodlg)"));
-            if (kind == "W" && fl("qworld", 1) != 1) return ret(-1, std::string("evento de mundo ignorado (qworld=0)"));
-            if (kind == "X" && fl("qextra", 0) != 1) return ret(-1, std::string("evento extra ignorado (qextra=0)"));
+            if (!cp && fl("qnodlg", 1) == 1 && sid && sid->find("Dialog") != std::string::npos) return ret(-1, std::string("dialog_host_only"));
+            if (kind == "W" && fl("qworld", 1) != 1) return ret(-1, std::string("world_event_off"));
+            if (kind == "X" && fl("qextra", 0) != 1) return ret(-1, std::string("extra_event_off"));
             if (fl("qnode", 0) == 1 && sid && *sid != "-")
             {
-                if (!E->aa_present()) return ret(0, std::string("CustomConsoleManagerAA ausente"));
+                if (!E->aa_present()) return ret(0, std::string("no_aa_mgr"));
                 if (on("cjoin", 0) && E->mq_sid(*sid))
                 {
                     try { E->cj_before(*sid); } catch (...) {}
                 }
                 std::string e;
                 int r = E->aa("XStartQuestNodeBySID", *sid + "_S2C", e);
-                if (r != call_ok) return thrown(r == mgr_missing ? std::string("CustomConsoleManagerAA ausente") : e);
+                if (r != call_ok) return thrown(r == mgr_missing ? std::string("no_aa_mgr") : e);
                 qcSt().s2c[*sid] = now();
-                return ret(1, "no " + *sid + "_S2C");
+                return ret(1, "node:" + *sid + "_S2C");
             }
             if (kind == "J")
             {
@@ -4189,28 +4268,28 @@ namespace s2m_quest
                 if (c && *c == "Start")
                 {
                     int r = E->dk(B ? "XDKStartQuestStage" : "XDKStartQuest", A, B, -1, e);
-                    if (r == mgr_missing) return ret(0, std::string("CustomConsoleManagerDK ausente"));
+                    if (r == mgr_missing) return ret(0, std::string("no_dk_mgr"));
                     if (r != call_ok) return thrown(e);
                     return ret(1, std::nullopt);
                 }
                 if (c && (*c == "Finish" || *c == "Fail" || *c == "Cancel"))
                 {
                     int r = E->dk(B ? "XDKFinishQuestStage" : "XDKFinishQuest", A, B, *c == "Finish" ? 1 : 0, e);
-                    if (r == mgr_missing) return ret(0, std::string("CustomConsoleManagerDK ausente"));
+                    if (r == mgr_missing) return ret(0, std::string("no_dk_mgr"));
                     if (r != call_ok) return thrown(e);
                     return ret(1, std::nullopt);
                 }
-                return ret(0, "acao desconhecida " + (c ? *c : std::string("nil")));
+                return ret(0, "unknown_act_" + (c ? *c : std::string("nil")));
             }
             if (kind == "G" && b && *b == "Set" && c && (*c == "true" || *c == "false" || *c == "True" || *c == "False"))
             {
                 std::string e;
                 int r = E->rk_bool(a ? *a : std::string(), *c == "true" || *c == "True", e);
-                if (r == mgr_missing) return ret(0, std::string("CustomConsoleManagerRK ausente"));
+                if (r == mgr_missing) return ret(0, std::string("no_rk_mgr"));
                 if (r != call_ok) return thrown(e);
                 return ret(1, std::nullopt);
             }
-            return ret(-1, std::string("nao aplicavel sem o pak do cliente (qnode=1)"));
+            return ret(-1, std::string("needs_qnode_1"));
         }
 
         Applied questApplyEv(const std::string& e, bool live)
@@ -4264,7 +4343,7 @@ namespace s2m_quest
                 Q.cuUntil = t + fl("qcatchup", 60);
                 Q.cu.reset();
                 Q.cuN = Q.log.size();
-                log("NOLA quest: o cliente carregou um save (#" + nl + "); catch-up oferecido de novo");
+                log("quest.catchup act=reoffer why=client_load loads=" + lf_q(nl));
             }
             else if (hasN && !Q.cuLoads) Q.cuLoads = nl;
             if (!Q.cuUntil || t > *Q.cuUntil || (Q.cuN ? *Q.cuN : 0) == 0 || Q.log.empty()) return "";
@@ -4319,8 +4398,8 @@ namespace s2m_quest
                 for (size_t i = 0; i < chunks.size(); ++i) C.hashes.push_back(E->look_put("QL" + std::to_string(i + 1) + "~" + chunks[i]));
                 cu = C;
                 const size_t cut = std::min(cuN, Q.log.size()) - kept;
-                log(F("NOLA quest: catch-up oferecido, %d eventos em %d pedacos%s", static_cast<int>(C.n), static_cast<int>(chunks.size()), v < 0 ? "" : vwho(v).c_str()) +
-                    (cut > 0 ? F(" (copias R/V/H omitidas pelas flags do host: %d)", static_cast<int>(cut)) : std::string()));
+                log(F("quest.catchup act=offer events=%d chunks=%d%s%s", static_cast<int>(C.n), static_cast<int>(chunks.size()), v < 0 ? "" : vwho(v).c_str(),
+                      cut > 0 ? F(" omitted=%d", static_cast<int>(cut)).c_str() : ""));
             }
             Cu& C = *cu;
             size_t nc = C.chunks.size();
@@ -4377,7 +4456,7 @@ namespace s2m_quest
                 std::string nl;
                 if (has_partv(v, "N", nl)) C.loads = nl;
                 else C.loads.reset();
-                log(F("NOLA quest: sessao nova do cliente%s: catch-up de %d eventos aberto por %.0f s", vwho(v).c_str(), static_cast<int>(Q.log.size()), fl("qcatchup", 60)));
+                log(F("quest.catchup act=open why=new_session%s events=%d window_s=%.0f", vwho(v).c_str(), static_cast<int>(Q.log.size()), fl("qcatchup", 60)));
             }
             std::string nl;
             bool hasN = has_partv(v, "N", nl);
@@ -4387,7 +4466,7 @@ namespace s2m_quest
                 C.until = t + fl("qcatchup", 60);
                 C.cu.reset();
                 C.n = Q.log.size();
-                log("NOLA quest: o cliente" + vwho(v) + " carregou um save (#" + nl + "); catch-up oferecido de novo");
+                log("quest.catchup act=reoffer why=client_load" + vwho(v) + " loads=" + lf_q(nl));
             }
             else if (hasN && !C.loads) C.loads = nl;
             if (!C.until || t > *C.until || (C.n ? *C.n : 0) == 0 || Q.log.empty()) return "";
@@ -4433,7 +4512,7 @@ namespace s2m_quest
                     Q.csAt = now();
                 }
             }
-            log(F("NOLA rollback: cliente pronto (%s) depois de %.0f s; %d eventos ao vivo guardados, %d aplicados", why.c_str(), now() - Q.rbWait->at, static_cast<int>(n), okN));
+            log(F("quest.rb_done why=%s dt_s=%.0f queued=%d applied=%d", lf_q(why).c_str(), now() - Q.rbWait->at, static_cast<int>(n), okN));
             Q.rbWait.reset();
             Q.rbQueue.reset();
         }
@@ -4473,10 +4552,10 @@ namespace s2m_quest
                         std::vector<LogE> keep;
                         for (auto& x : Q.log)
                             if (x.t <= gt) keep.push_back(x);
-                        log(F("NOLA quest: pawn novo do host e relogio %.0f s atras do log (%.0f s): %d eventos descartados", gt, newest, static_cast<int>(Q.log.size() - keep.size())));
+                        log(F("quest.log_trunc why=host_new_pawn game_s=%.0f newest_s=%.0f dropped=%d", gt, newest, static_cast<int>(Q.log.size() - keep.size())));
                         Q.log = keep;
                         qlogRewrite();
-                        rbBumpI("pawn novo do host");
+                        rbBumpI("host_new_pawn");
                     }
                 }
                 return;
@@ -4484,7 +4563,7 @@ namespace s2m_quest
             auto& M = SQ();
             if (fl("qrollback", 0) != 1)
             {
-                if (M.rbWait) rbDoneI("qrollback desligado");
+                if (M.rbWait) rbDoneI("qrollback_off");
                 return;
             }
             std::string b = part("B");
@@ -4515,12 +4594,12 @@ namespace s2m_quest
                             M.csRb = true;
                             M.cuDone = false;
                         }
-                        log(F("NOLA rollback: o host voltou no tempo (geracao %lld, %lld eventos); qrbmode=0: o cliente NAO recarrega e fica com o diario adiantado", *g, *n));
+                        log(F("quest.rb_skip why=no_reload gen=%lld events=%lld", *g, *n));
                     }
                     else if (!M.rbWait)
                     {
                         Id pw = E->pawn_pc();
-                        try { E->cp_flush("antes de recarregar"); } catch (...) {}
+                        try { E->cp_flush("before_reload"); } catch (...) {}
                         M.cuDone = false;
                         M.seen.clear();
                         s2m_save::RbWait W;
@@ -4531,8 +4610,8 @@ namespace s2m_quest
                         M.rbQueue.emplace();
                         std::string e;
                         bool ok = E->load_last_save(e);
-                        log(F("NOLA rollback: o host voltou no tempo (geracao %lld, %lld eventos) -> XLoadLastSave ok=%s %s", *g, *n, tf(ok), ok ? "" : e.c_str()));
-                        if (!ok) rbDoneI("XLoadLastSave falhou");
+                        log(F("quest.rb_load ok=%d gen=%lld events=%lld%s", ok ? 1 : 0, *g, *n, ok ? "" : (" err=" + lf_q(e)).c_str()));
+                        if (!ok) rbDoneI("load_last_save_failed");
                     }
                 }
             }
@@ -4554,7 +4633,7 @@ namespace s2m_quest
                     auto& ap = E->applied();
                     int had = static_cast<int>(ap.size());
                     ap.clear();
-                    log(F("NOLA csave: campanha do host mudou (%s -> %s): registro descartado (%d eventos), adiantados tambem; o proximo catch-up e aplicado inteiro", M.apCid->c_str(), bcid->c_str(), had));
+                    log(F("quest.csave_reset why=campaign_changed from=%s to=%s dropped=%d", M.apCid->c_str(), bcid->c_str(), had));
                     M.apCid = *bcid;
                     M.csAhead.reset();
                     M.csRb = false;
@@ -4567,10 +4646,10 @@ namespace s2m_quest
             {
                 auto& W = *M.rbWait;
                 if (n) W.n = static_cast<int>(*n);
-                if (W.n == 0 && rbReadyI()) rbDoneI("log do host vazio");
+                if (W.n == 0 && rbReadyI()) rbDoneI("host_log_empty");
                 else if (M.rbWait && fl("qnohold", 0) != 1 && W.addr && t - W.at > fl("qrbnl", 30) && E->pawn_pc() == W.addr && E->pawn_pc() != 0)
-                    rbDoneI("nenhum save carregado em " + num(fl("qrbnl", 30)) + " s (mesmo pawn)");
-                else if (M.rbWait && t - W.at > fl("qrbmax", 240)) rbDoneI("tempo esgotado");
+                    rbDoneI("no_save_loaded_" + num(fl("qrbnl", 30)) + "s");
+                else if (M.rbWait && t - W.at > fl("qrbmax", 240)) rbDoneI("timeout");
             }
         }
 
@@ -4591,7 +4670,7 @@ namespace s2m_quest
                 auto& e = P.loc[t[1]];
                 e.n += 1;
                 e.at = tn;
-                log(F("NOLA qpick: no %s rodou no grafo do cliente (x%d): o relato do host desse no sera pulado", t[1].c_str(), e.n));
+                log(F("quest.qpick act=local_node node=%s count=%d", t[1].c_str(), e.n));
                 return;
             }
             double kd = 0;
@@ -4604,15 +4683,15 @@ namespace s2m_quest
                 o.n += 1;
                 o.at = tn;
                 P.ownS[t[1]] = tn;
-                log(F("NOLA qpick: pino %s #%s rodou no grafo do host", t[1].c_str(), ks.c_str()));
+                log(F("quest.qpick act=host_pin node=%s pin=%s", t[1].c_str(), ks.c_str()));
                 return;
             }
             if (qbOn())
             {
-                log(F("NOLA qpick: pino %s #%s rodou no cliente: nao enviado (qbranch: so o host escolhe e o cliente segue o host)", t[1].c_str(), ks.c_str()));
+                log(F("quest.qpick act=skip why=qbranch_on node=%s pin=%s", t[1].c_str(), ks.c_str()));
                 return;
             }
-            log(F("NOLA qpick: pino %s #%s rodou no cliente: nao enviado (s2u_qpick removido; qbranch controla dialogos)", t[1].c_str(), ks.c_str()));
+            log(F("quest.qpick act=skip why=qpick_removed node=%s pin=%s", t[1].c_str(), ks.c_str()));
         }
 
         bool qpSkipI(const std::optional<std::string>& sid)
@@ -4677,7 +4756,7 @@ namespace s2m_quest
                     q.seq = seq;
                     q.at = t;
                     P.q.push_back(q);
-                    log(F("NOLA qpick: origem c %s pino %s seq=%s%s recebido: espera %s s pelo grafo do host", sid.c_str(), k.c_str(), seq.c_str(), vwho(v).c_str(),
+                    log(F("quest.qpick act=rx sid=%s pin=%s seq=%s%s wait_s=%s", sid.c_str(), k.c_str(), seq.c_str(), vwho(v).c_str(),
                           num(fl("qpwait", 8)).c_str()));
                 }
                 std::vector<QpQ> keep;
@@ -4691,18 +4770,18 @@ namespace s2m_quest
                         o->second.n -= 1;
                         P.dup += 1;
                         done = true;
-                        log(F("NOLA qpick: origem c %s pino %lld seq=%s: o grafo do host ja rodou esse pino (dialogo seguido): nada repetido", it.sid.c_str(), it.k, it.seq.c_str()));
+                        log(F("quest.qpick act=dup sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k, it.seq.c_str()));
                     }
                     else if (os != P.ownS.end() && t - os->second <= fl("qpwait", 8) + (t - it.at))
                     {
                         P.div += 1;
                         done = true;
-                        log(F("NOLA qpick: DIVERGENCIA origem c %s pino %lld seq=%s: o host rodou outro pino desse dialogo: nada repetido", it.sid.c_str(), it.k, it.seq.c_str()));
+                        log(nola::LogLevel::Warn, F("quest.qpick act=div sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k, it.seq.c_str()));
                     }
                     else if (t - it.at >= fl("qpwait", 8) && !(E->host_dlg_open() && t - it.at < fl("qpmax", 120)))
                     {
                         done = true;
-                        log(F("NOLA qpick: origem c %s pino %lld seq=%s: s2u_qpick removido (qbranch controla dialogos): nada feito", it.sid.c_str(), it.k, it.seq.c_str()));
+                        log(F("quest.qpick act=drop why=qpick_removed sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k, it.seq.c_str()));
                     }
                     if (!done) keep.push_back(it);
                 }
@@ -4721,18 +4800,19 @@ namespace s2m_quest
         std::string qiGive(const std::string& sid, int n, const std::string& why, bool match)
         {
             QiTab* T = qiTab();
-            if (!T || fl("qigive", 1) != 1) return "qigive=0";
+            if (!T || fl("qigive", 1) != 1) return "ok=0 why=qigive_off";
             Id pw = E->pawn();
-            if (!pw) return "sem pawn";
+            if (!pw) return "ok=0 why=no_pawn";
             auto it = T->S.find(sid);
             int need = it != T->S.end() ? it->second : 1;
             int have = qiCount(pw, sid);
             int give = match ? (std::min(n, need) - have) : std::min(n, need - have);
-            if (give <= 0) return F("host ja tem %d/%d: nada", have, need);
+            if (give <= 0) return F("ok=1 why=already_have have=%d need=%d", have, need);
             std::string e;
             bool ok = E->give(sid, give, e);
             int after = qiCount(pw, sid);
-            return F("host %d -> %d (+%d pedido, need %d) ok=%s%s [%s]", have, after, give, need, tf(ok), ok ? "" : (" " + e).c_str(), why.c_str());
+            return F("ok=%d have=%d after=%d req=%d need=%d via=%s%s", ok ? 1 : 0, have, after, give, need, lf_q(why).c_str(),
+                     ok ? "" : (" err=" + lf_q(e)).c_str());
         }
 
         template <class T> void hotIn(T& X, const char* name, double t)
@@ -4743,7 +4823,7 @@ namespace s2m_quest
             if (!k.ok) return;
             X.seq = std::max(X.seq, k.seq);
             for (auto& s : k.keys) X.seen[s] = t;
-            log(F("NOLA hot: %s seq %lld and %d relay entries kept across the reload (not applied again)", name, X.seq, static_cast<int>(k.keys.size())));
+            log(F("quest.hot_in name=%s seq=%lld keys=%d", name, X.seq, static_cast<int>(k.keys.size())));
         }
 
         template <class T> void hotOut(T& X, const char* name)
@@ -4752,7 +4832,7 @@ namespace s2m_quest
             std::string p = x0::hot::logic::pack(X.seq, x0::hot::logic::keys_of(X.seen));
             if (p == X.hotKept) return;
             X.hotKept = p;
-            if (!x0::hot::logic::keep(name, p)) log(F("NOLA hot: WARNING %s stash (%d bytes) over the environment limit, tail keys cut, some relay entries may apply again after the reload", name, static_cast<int>(p.size())));
+            if (!x0::hot::logic::keep(name, p)) log(nola::LogLevel::Warn, F("quest.hot_out ok=0 why=over_limit name=%s bytes=%d", name, static_cast<int>(p.size())));
         }
 
         void qixIn(Qi& Q)
@@ -4763,7 +4843,7 @@ namespace s2m_quest
             Q.based = x.based;
             for (auto& [sid, at, n] : x.sent) Q.sent[sid] = {at, n};
             for (auto& [e, has, t] : x.out) Q.out.push_back({e, has ? std::optional<double>(t) : std::nullopt});
-            log(F("NOLA hot: QI baseline kept across the reload (based=%d, %d sent, %d queued)", Q.based ? 1 : 0, static_cast<int>(x.sent.size()), static_cast<int>(x.out.size())));
+            log(F("quest.hot_in name=QIX based=%d sent=%d queued=%d", Q.based ? 1 : 0, static_cast<int>(x.sent.size()), static_cast<int>(x.out.size())));
         }
 
         void qixOut(Qi& Q)
@@ -4776,7 +4856,7 @@ namespace s2m_quest
             std::string p = x0::hot::logic::qix_pack(x);
             if (p == Q.hotKeptX) return;
             Q.hotKeptX = p;
-            if (!x0::hot::logic::keep("QIX", p)) log(F("NOLA hot: WARNING QIX stash (%d bytes) over the environment limit, tail cut, a quest item baseline may be re-taken after the reload", static_cast<int>(p.size())));
+            if (!x0::hot::logic::keep("QIX", p)) log(nola::LogLevel::Warn, F("quest.hot_out ok=0 why=over_limit name=QIX bytes=%d", static_cast<int>(p.size())));
         }
 
         DeadRes qgDead(Id pw, bool rebase)
@@ -4799,7 +4879,7 @@ namespace s2m_quest
         {
             Q.seq += 1;
             Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-            log(F("NOLA %s: %s x%d do pid %d repassado aos outros clientes (seq %lld)", what, sid.c_str(), n, E->view_pid(v), Q.seq));
+            log(F("quest.qi_fwd mode=%s sid=%s n=%d pid=%d seq=%lld", what, sid.c_str(), n, E->view_pid(v), Q.seq));
         }
 
         void qmApply(QiTab& T, Qi& Q, const std::string& sid, int tc, const std::string& seq, double t)
@@ -4812,20 +4892,19 @@ namespace s2m_quest
             Q.hold[sid] = t + 2 * fl("qmset", 3);
             std::string r;
             bool okApply = false;
-            if (tc == have) { r = "ja igual"; okApply = true; }
+            if (tc == have) { r = "act=noop"; okApply = true; }
             else if (tc > have)
             {
                 std::string e;
                 bool ok = E->give(sid, tc - have, e);
                 okApply = ok;
-                r = F("+%d ok=%s%s", tc - have, tf(ok), ok ? "" : (" " + e).c_str());
+                r = F("act=give ok=%d delta=%d%s", ok ? 1 : 0, tc - have, ok ? "" : (" err=" + lf_q(e)).c_str());
             }
             else if (host() && fl("qmrmhost", 0) != 1)
             {
                 Q.sent[sid] = {t, have};
                 Q.hold.erase(sid);
-                r = "host sem remocao remota (qmrmhost=0): fica";
-                log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
+                log(F("quest.qimirror act=skip why=qmrmhost_off sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have, seq.c_str()));
                 return;
             }
             else
@@ -4835,14 +4914,13 @@ namespace s2m_quest
                 if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, need, done) && done >= need)
                 {
                     okApply = true;
-                    r = F("nat_rm -%d ok=true", done);
+                    r = F("act=nat_rm ok=1 removed=%d", done);
                 }
                 else if (T.norm.count(sid))
                 {
                     Q.sent[sid] = {t, have};
                     Q.hold.erase(sid);
-                    r = "sem no de remocao (item fora do kit): fica";
-                    log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
+                    log(F("quest.qimirror act=skip why=no_rm_node sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have, seq.c_str()));
                     return;
                 }
                 else
@@ -4851,12 +4929,12 @@ namespace s2m_quest
                     bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
                     okApply = ok;
                     if (ok && tc > 0) Q.re[sid] = {tc, t + fl("qmre", 1)};
-                    r = F("S2QI_%s ok=%s%s%s", sid.c_str(), tf(ok), ok ? "" : (" " + e).c_str(), (ok && tc > 0) ? F(", depois +%d", tc).c_str() : "");
+                    r = F("act=s2qi_rm ok=%d%s%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str(), (ok && tc > 0) ? F(" regive=%d", tc).c_str() : "");
                 }
             }
             Q.sent[sid] = {t, okApply ? tc : have};
             if (!okApply) Q.hold.erase(sid);
-            log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
+            log(F("quest.qimirror %s sid=%s target=%d have=%d seq=%s", r.c_str(), sid.c_str(), tc, have, seq.c_str()));
         }
 
         bool qmLoad(Qi& Q, Id pw, double t)
@@ -4890,8 +4968,7 @@ namespace s2m_quest
                 Q.re.clear();
                 Q.ldWait = t + fl("qmloadw", 8);
                 Q.ldN += 1;
-                log(F("NOLA qmload: pawn novo #%d (save carregado / morte / respawn): contagens de itens de missao NAO enviadas; base relida em %.0f s%s", Q.ldN, fl("qmloadw", 8),
-                      n > 0 ? F("; %d itens voltam ao combinado se faltarem", n).c_str() : ""));
+                log(F("quest.qmload act=new_pawn load=%d wait_s=%.0f restore=%d", Q.ldN, fl("qmloadw", 8), n));
             }
             if (Q.ldWait)
             {
@@ -4911,7 +4988,7 @@ namespace s2m_quest
             std::string e;
             bool ok = E->give(sid, want - n, e);
             Q.hold[sid] = t + 2 * fl("qmset", 3);
-            log(F("NOLA qmload: %s %d -> %d (o combinado antes do load) ok=%s%s; nada enviado", sid.c_str(), n, want, tf(ok), ok ? "" : (" " + e).c_str()));
+            log(F("quest.qmload act=restore ok=%d sid=%s from=%d to=%d%s", ok ? 1 : 0, sid.c_str(), n, want, ok ? "" : (" err=" + lf_q(e)).c_str()));
             return ok ? want : n;
         }
 
@@ -5033,7 +5110,7 @@ namespace s2m_quest
                     qmApply(T, Q, sid, target, seq, t);
                     if (NV > 1 && !authMode && E->pawn() && had != target) qiFwd(Q, sid, target, v, "qimirror");
                 }
-                else if (parse3(ent, seq, sid, n)) log("NOLA qimirror: relay ignorado (fora da tabela): " + ent);
+                else if (parse3(ent, seq, sid, n)) log("quest.qimirror act=skip why=not_listed raw=" + lf_q(ent));
             }
             for (auto it = Q.seen.begin(); it != Q.seen.end();) it = t - it->second > 60 ? Q.seen.erase(it) : std::next(it);
             for (auto it = Q.re.begin(); it != Q.re.end();)
@@ -5044,7 +5121,7 @@ namespace s2m_quest
                     int n = it->second.n;
                     it = Q.re.erase(it);
                     bool ok = E->give(sid, n, e);
-                    log(F("NOLA qimirror: %s devolvido x%d depois da remocao ok=%s", sid.c_str(), n, tf(ok)));
+                    log(F("quest.qimirror act=regive ok=%d sid=%s n=%d", ok ? 1 : 0, sid.c_str(), n));
                 }
                 else ++it;
             }
@@ -5099,7 +5176,7 @@ namespace s2m_quest
                     }
                     Q.bn = static_cast<int>(nL);
                     Q.based = true;
-                    log("NOLA qimirror: inventario base lido nativamente (" + std::to_string(nL) + " itens de missao); a partir de agora a contagem de cada um e espelhada");
+                    log("quest.qimirror act=base_ready native=1 items=" + std::to_string(nL));
                 }
                 else
                 {
@@ -5127,7 +5204,7 @@ namespace s2m_quest
                         if (static_cast<size_t>(Q.bn) >= nL)
                         {
                             Q.based = true;
-                            log("NOLA qimirror: inventario base lido (" + std::to_string(nL) + " itens de missao); a partir de agora a contagem de cada um e espelhada");
+                            log("quest.qimirror act=base_ready native=0 items=" + std::to_string(nL));
                         }
                     }
                     else add(sid);
@@ -5161,7 +5238,7 @@ namespace s2m_quest
                                 {
                                     Q.seq += 1;
                                     Q.out.push_back({"c," + std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                                    log(F("NOLA qimirror: cliente pegou %s x%d -> pedido ao host (seq %lld)", sid.c_str(), n, Q.seq));
+                                    log(F("quest.qimirror act=claim sid=%s n=%d seq=%lld", sid.c_str(), n, Q.seq));
                                 }
                             }
                         }
@@ -5169,14 +5246,14 @@ namespace s2m_quest
                         {
                             Q.seq += 1;
                             Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                            log(F("NOLA qimirror: %s %d -> %d aqui (estavel %.0f s); contagem enviada ao outro (seq %lld)", sid.c_str(), base, n, set, Q.seq));
+                            log(F("quest.qimirror act=tx sid=%s from=%d to=%d settle_s=%.0f seq=%lld", sid.c_str(), base, n, set, Q.seq));
                         }
                     }
                 }
                 else if (Q.pend.count(sid))
                 {
                     Q.pend.erase(sid);
-                    log(F("NOLA qimirror: %s voltou a %d em menos de %.0f s: nada enviado", sid.c_str(), n, set));
+                    log(F("quest.qimirror act=revert sid=%s n=%d settle_s=%.0f", sid.c_str(), n, set));
                 }
             }
             if (authMode && host())
@@ -5228,13 +5305,13 @@ namespace s2m_quest
                 {
                     int n = std::atoi(ns.c_str());
                     int had = NV > 1 && E->pawn() ? qiCount(E->pawn(), sid) : 0;
-                    std::string r = qiGive(sid, n, "copia do outro jogador", true);
+                    std::string r = qiGive(sid, n, "peer_copy", true);
                     int c = qiCount(E->pawn(), sid);
                     Q.sent[sid] = {t, std::max(c, std::min(n, T.S[sid]))};
-                    log("NOLA lead: o outro jogador" + vwho(v) + " pegou " + sid + " x" + std::to_string(n) + " (seq " + seq + ") -> copia: " + r);
+                    log(F("quest.qi_copy act=rx sid=%s n=%d seq=%s%s %s", sid.c_str(), n, seq.c_str(), vwho(v).c_str(), r.c_str()));
                     if (NV > 1 && n > had) qiFwd(Q, sid, n, v, "lead");
                 }
-                else if (parse3(ent, seq, sid, ns)) log("NOLA lead: relay de item ignorado (fora da tabela): " + ent);
+                else if (parse3(ent, seq, sid, ns)) log("quest.qi_copy act=skip why=not_listed raw=" + lf_q(ent));
             }
             for (auto it = Q.seen.begin(); it != Q.seen.end();) it = t - it->second > 60 ? Q.seen.erase(it) : std::next(it);
             if (t < Q.at) return;
@@ -5259,7 +5336,7 @@ namespace s2m_quest
                     if (static_cast<size_t>(Q.bn) >= nL)
                     {
                         Q.based = true;
-                        log("NOLA lead: inventario base lido (" + std::to_string(nL) + " itens de missao); a partir de agora cada item pego vai em copia ao outro");
+                        log("quest.qi_copy act=base_ready items=" + std::to_string(nL));
                     }
                 }
                 else if (n > (si != Q.sent.end() ? si->second.n : 0))
@@ -5267,7 +5344,7 @@ namespace s2m_quest
                     Q.sent[sid] = {t, n};
                     Q.seq += 1;
                     Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                    log(F("NOLA lead: item de missao pego aqui: %s x%d (fica com este jogador); copia enviada ao outro (seq %lld)", sid.c_str(), n, Q.seq));
+                    log(F("quest.qi_copy act=tx sid=%s n=%d seq=%lld", sid.c_str(), n, Q.seq));
                 }
                 else if (si != Q.sent.end() && n < si->second.n) si->second.n = n;
             }
@@ -5295,8 +5372,9 @@ namespace s2m_quest
                     Q.seen[sk] = t;
                     std::string seq, sid, n;
                     if (parse3(ent, seq, sid, n) && T->S.count(sid))
-                        log("NOLA qitem: cliente" + vwho(v) + " pegou " + sid + " x" + n + " (seq " + seq + ") -> " + qiGive(sid, std::atoi(n.c_str()), "relay do cliente", false));
-                    else if (parse3(ent, seq, sid, n)) log("NOLA qitem: relay ignorado (fora da tabela): " + ent);
+                        log(F("quest.qitem act=rx sid=%s n=%s seq=%s%s %s", sid.c_str(), n.c_str(), seq.c_str(), vwho(v).c_str(),
+                              qiGive(sid, std::atoi(n.c_str()), "client_relay", false).c_str()));
+                    else if (parse3(ent, seq, sid, n)) log("quest.qitem act=skip why=not_listed raw=" + lf_q(ent));
                 }
                 for (auto it = Q.seen.begin(); it != Q.seen.end();) it = t - it->second > 60 ? Q.seen.erase(it) : std::next(it);
                 return;
@@ -5324,28 +5402,28 @@ namespace s2m_quest
                         Q.sent[sid] = {t, n};
                         Q.seq += 1;
                         Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                        std::string rm = "remocao desligada (qirm=0)";
+                        std::string rm = "rm=off";
                         if (fl("qirm", 1) == 1)
                         {
                             int done = 0;
                             if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, n, done) && done >= n)
-                                rm = F("nat_rm -%d ok=true", done);
+                                rm = F("rm=nat_rm removed=%d", done);
                             else if (T->norm.count(sid))
-                                rm = "sem no de remocao (item fora do kit)";
+                                rm = "rm=no_node";
                             else
                             {
                                 std::string e;
                                 bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
-                                rm = "S2QI_" + sid + " ok=" + tf(ok) + (ok ? "" : " " + e);
+                                rm = F("rm=s2qi ok=%d%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str());
                             }
                         }
-                        else if (T->norm.count(sid)) rm = "sem no de remocao (item fora do kit)";
-                        log(F("NOLA qitem: item de missao no cliente: %s x%d%s -> %s; enviado ao host (seq %lld)", sid.c_str(), n, had ? " (de novo)" : "", rm.c_str(), Q.seq));
+                        else if (T->norm.count(sid)) rm = "rm=no_node";
+                        log(F("quest.qitem act=tx sid=%s n=%d seq=%lld repeat=%d %s", sid.c_str(), n, Q.seq, had ? 1 : 0, rm.c_str()));
                     }
                 }
                 else if (si != Q.sent.end() && si->second.n > 0)
                 {
-                    log("NOLA qitem: " + sid + " saiu do inventario do cliente (" + F("%.1f", t - si->second.at) + " s)");
+                    log(F("quest.qitem act=gone sid=%s dt_s=%.1f", sid.c_str(), t - si->second.at));
                     si->second.n = 0;
                 }
             }
@@ -5389,8 +5467,8 @@ namespace s2m_quest
             S.qdrLoaded = -1;
             std::string text, err;
             std::vector<D1Row> rows;
-            if (!E->data("s2u_qdrop.tsv", text)) err = "s2u_qdrop.tsv nao encontrado";
-            else if (!d1_parse(text, rows, err)) err = "s2u_qdrop.tsv " + err;
+            if (!E->data("s2u_qdrop.tsv", text)) err = "not_found";
+            else if (!d1_parse(text, rows, err)) {}
             QdrTab T;
             std::set<std::string> ids;
             bool hasD = false;
@@ -5401,16 +5479,16 @@ namespace s2m_quest
                         ids.insert(r.key[1]);
                         hasD = true;
                     }
-            if (err.empty() && !hasD) err = "s2u_qdrop.tsv sem D";
+            if (err.empty() && !hasD) err = "missing_D";
             if (!err.empty())
             {
-                log("NOLA qdrop: s2u_qdrop.lua ausente ou invalido: " + err);
+                log(nola::LogLevel::Warn, "quest.qdrop_load ok=0 file=s2u_qdrop.tsv err=" + lf_q(err));
                 return nullptr;
             }
             T.list.assign(ids.begin(), ids.end());
             S.qdrt = std::move(T);
             S.qdrLoaded = 1;
-            log(F("NOLA qdrop: %d itens de missao podem ser largados segurando D (pak S2QD)", static_cast<int>(S.qdrt.list.size())));
+            log(F("quest.qdrop_load ok=1 items=%d", static_cast<int>(S.qdrt.list.size())));
             return &S.qdrt;
         }
 
@@ -5432,9 +5510,9 @@ namespace s2m_quest
             if (Q.st && (*Q.st == "drop" || *Q.st == "win"))
             {
                 auto [okN, n] = qdrSet(Q, false);
-                log(F("NOLA qdrop: %s: %d/%d itens voltaram a ser item de missao (S2QD1)", why.c_str(), okN, n));
+                log(F("quest.qdrop act=end why=%s restored=%d total=%d", lf_q(why).c_str(), okN, n));
             }
-            else log("NOLA qdrop: " + why);
+            else log("quest.qdrop act=cancel why=" + lf_q(why));
             Q.st.reset();
             Q.held.clear();
             Q.needUp = E->key_d();
@@ -5447,14 +5525,14 @@ namespace s2m_quest
             if (!g_qdropKey)
             {
                 g_qdropKey = E->bind_d();
-                log("NOLA qdrop: RegisterKeyBind D -> " + *g_qdropKey);
+                log("quest.qdrop act=bind_key key=D res=" + lf_q(*g_qdropKey));
             }
             double t = now();
             Id addr = E->pawn();
             if (Q.st && (!Q.addr || addr != *Q.addr))
             {
                 if (!addr) return;
-                qdrEnd(Q, "pawn novo: load/morte/respawn");
+                qdrEnd(Q, "new_pawn");
                 return;
             }
             if (!addr) return;
@@ -5504,12 +5582,12 @@ namespace s2m_quest
             {
                 if (!E->key_d())
                 {
-                    qdrEnd(Q, F("D solto antes de %d ms: toque = recusa normal do jogo", static_cast<int>(fl("qdrophold", 1000))));
+                    qdrEnd(Q, F("key_up_early_%dms", static_cast<int>(fl("qdrophold", 1000))));
                     return;
                 }
                 if (!w || E->hovered() != Q.hv)
                 {
-                    qdrEnd(Q, "inventario fechado ou outro item sob o cursor: nada liberado");
+                    qdrEnd(Q, "inv_closed_or_hover_changed");
                     return;
                 }
                 if ((t - Q.t0) * 1000 < fl("qdrophold", 1000)) return;
@@ -5519,7 +5597,7 @@ namespace s2m_quest
                 Q.chkEnd.reset();
                 Q.capT = t + fl("qdropwin", 4) + 10;
                 Q.via = "?";
-                log(F("NOLA qdrop: D segurado #%d: %d/%d itens de missao liberados (S2QD0)", Q.n, okN, n));
+                log(F("quest.qdrop act=unlock n=%d unlocked=%d total=%d", Q.n, okN, n));
                 return;
             }
             {
@@ -5530,7 +5608,7 @@ namespace s2m_quest
                     if (n < n0)
                     {
                         Q.drops += 1;
-                        std::string why = F("%s largado segurando D (%d -> %d) #%d via %s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
+                        std::string why = F("dropped:%s:%d->%d:#%d:%s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
                         qdrEnd(Q, why);
                         return;
                     }
@@ -5538,12 +5616,12 @@ namespace s2m_quest
             }
             if (!w)
             {
-                qdrEnd(Q, "inventario fechado, nada largado");
+                qdrEnd(Q, "inv_closed");
                 return;
             }
             if (t >= Q.capT)
             {
-                qdrEnd(Q, "limite de tempo, nada largado");
+                qdrEnd(Q, "timeout");
                 return;
             }
             if (*Q.st == "drop")
@@ -5561,7 +5639,7 @@ namespace s2m_quest
                     }
                     if (E->hovered() != Q.hv)
                     {
-                        log("NOLA qdrop: outro item sob o cursor: sem chamada de largar");
+                        log("quest.qdrop act=skip why=hover_changed");
                         Q.chkEnd = t;
                         return;
                     }
@@ -5569,21 +5647,21 @@ namespace s2m_quest
                     bool ok = E->inv_call(fn, e);
                     Q.via = fn;
                     Q.calls += 1;
-                    if (!ok) log(std::string("NOLA qdrop: ") + fn + " erro: " + e);
+                    if (!ok) log(nola::LogLevel::Warn, F("quest.qdrop act=call ok=0 fn=%s err=%s", fn, lf_q(e).c_str()));
                 }
                 else if (Q.chkEnd && t >= *Q.chkEnd)
                 {
                     Q.st = "win";
                     Q.relAt.reset();
-                    Q.via = "toque na janela";
+                    Q.via = "tap_window";
                     Q.fb += 1;
-                    log(F("NOLA qdrop: a chamada nao largou: itens liberados ate %d s depois de soltar D (o proximo toque larga)", static_cast<int>(fl("qdropwin", 4))));
+                    log(F("quest.qdrop act=window win_s=%d", static_cast<int>(fl("qdropwin", 4))));
                 }
                 return;
             }
             if (E->key_d()) Q.relAt.reset();
             else if (!Q.relAt) Q.relAt = t;
-            if (Q.relAt && t - *Q.relAt >= fl("qdropwin", 4)) qdrEnd(Q, "janela acabou, nada largado");
+            if (Q.relAt && t - *Q.relAt >= fl("qdropwin", 4)) qdrEnd(Q, "window_expired");
         }
 
         void qdrTick()
@@ -5598,7 +5676,7 @@ namespace s2m_quest
             catch (const std::exception& e)
             {
                 Q.err += 1;
-                if (Q.err <= 5) log(std::string("NOLA qdrop erro: ") + e.what());
+                if (Q.err <= 5) log(nola::LogLevel::Error, "quest.qdrop ok=0 err=" + lf_q(e.what()));
             }
         }
 
@@ -5723,7 +5801,7 @@ namespace s2m_quest
                             std::string items = invDelta(base->items, iv.items);
                             long long dm = static_cast<long long>(std::floor((iv.money - base->money) + 0.5));
                             if (dm < 0) dm = 0;
-                            if (dm == 0 && items.empty()) log("NOLA reward: missao " + p.q + " terminou sem ganho no host; nada enviado");
+                            if (dm == 0 && items.empty()) log("quest.reward act=skip why=no_gain quest=" + lf_q(p.q));
                             else
                             {
                                 R.seq += 1;
@@ -5736,8 +5814,8 @@ namespace s2m_quest
                                     R.ledger.push_back(l);
                                     E->append("rw_ledger.txt", F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str()));
                                 }
-                                log(F("NOLA reward: missao %s terminou; ganho do host desde %.0f s antes: dinheiro +%lld, itens %s -> enviado ao cliente", p.q.c_str(), p.at - base->t, dm,
-                                      items.empty() ? "-" : items.c_str()));
+                                log(F("quest.reward act=tx quest=%s base_s=%.0f money=%lld items=%s", p.q.c_str(), p.at - base->t, dm,
+                                      items.empty() ? "-" : lf_q(items).c_str()));
                             }
                         }
                     }
@@ -5791,10 +5869,10 @@ namespace s2m_quest
                         while (d < items.size() && ldigit(items[d])) ++d;
                         std::string sid = items.substr(i, xk - i), nn = items.substr(k, d - k), e;
                         bool ok = E->give(sid, std::atoi(nn.c_str()), e);
-                        got.push_back(sid + "+" + nn + (ok ? "" : "(erro)"));
+                        got.push_back(sid + "+" + nn + (ok ? "" : ":err"));
                         i = d;
                     }
-                    log(F("NOLA reward: recompensa da missao %s recebida: dinheiro %.0f -> %.0f, itens %s", q.c_str(), m0, m1, got.empty() ? "-" : join(got, " ").c_str()));
+                    log(F("quest.reward act=rx quest=%s money_from=%.0f money_to=%.0f items=%s", q.c_str(), m0, m1, got.empty() ? "-" : lf_q(join(got, ",")).c_str()));
                 }
                 for (auto it = R.seen.begin(); it != R.seen.end();) it = t - it->second > 30 ? R.seen.erase(it) : std::next(it);
             }
@@ -5821,7 +5899,7 @@ namespace s2m_quest
             return r.empty() ? std::string() : "#W:" + join(r, "|");
         }
 
-        template <class Fn> void guarded(const char* name, int* counter, const char* sep, Fn&& fn)
+        template <class Fn> void guarded(const char* name, int* counter, const char*, Fn&& fn)
         {
             try
             {
@@ -5831,13 +5909,13 @@ namespace s2m_quest
             {
                 if (!counter) return;
                 *counter += 1;
-                if (*counter <= 5) log(std::string("NOLA ") + name + sep + e.what());
+                if (*counter <= 5) log(nola::LogLevel::Error, F("quest.err fn=%s err=%s", name, lf_q(e.what()).c_str()));
             }
             catch (...)
             {
                 if (!counter) return;
                 *counter += 1;
-                if (*counter <= 5) log(std::string("NOLA ") + name + sep + "?");
+                if (*counter <= 5) log(nola::LogLevel::Error, F("quest.err fn=%s err=unknown", name));
             }
         }
     }
@@ -5850,12 +5928,12 @@ namespace s2m_quest
             if (s2m_dlgview::shown(v.first, v.second)) view = true;
         if (in.lead_dlg || in.host_dlg || view)
         {
-            why = "dialogo";
+            why = "dialog";
             return true;
         }
         if (in.cine || in.pc_cine)
         {
-            why = "cinematica";
+            why = "cinematic";
             return true;
         }
         return false;
@@ -5947,7 +6025,7 @@ namespace s2m_quest
             S.qb->lcN = std::move(qbLcN);
             S.qb->lcA = std::move(qbLcA);
         }
-        if (E) log(std::string("NOLA quest: role changed to ") + (host() ? "host" : "client") + " -> volatile session state reset");
+        if (E) log(std::string("quest.role to=") + (host() ? "host" : "client") + " reset=1");
     }
 
     void tick100()
@@ -6022,9 +6100,9 @@ namespace s2m_quest
         void tick100_rb()
         {
             if (!E) return;
-            guarded("rbTick", &S.b6err, " erro: ", [] { rbTick(); });
+            guarded("rbTick", &S.b6err, "", [] { rbTick(); });
             guarded("evStreamTick", nullptr, "", [] { evStreamTick(); });
-            guarded("rewardTick", &S.c22err, " erro ", [] { rewardTick(); });
+            guarded("rewardTick", &S.c22err, "", [] { rewardTick(); });
         }
 
     void tick100_trig()
@@ -6159,8 +6237,9 @@ namespace s2m_quest
         }
         if (got.empty()) return false;
         for (auto& g : got)
-            log("NOLA qitem: corpo " + id + " tem " + g.first + " x" + std::to_string(g.second) + " (cliente pediu o saque) -> " + qiGive(g.first, g.second, "saque do cliente", false));
-        log("NOLA qitem: corpo " + id + " NAO marcado como entregue; o host continua podendo abrir");
+            log(F("quest.qitem act=corpse id=%s sid=%s n=%d %s", lf_q(id).c_str(), g.first.c_str(), g.second,
+                  qiGive(g.first, g.second, "client_loot", false).c_str()));
+        log("quest.qitem act=corpse_keep id=" + lf_q(id));
         return true;
     }
 
@@ -6203,12 +6282,12 @@ namespace s2m_quest
                 for (auto& s : T->list)
                     if (qiCount(o, s) > 0)
                     {
-                        keep = "corpo com " + s;
+                        keep = "corpse:" + s;
                         break;
                     }
         }
         Q.keep[id] = keep.has_value();
-        if (keep) log("NOLA qitem: " + id + " pode ter item de missao (" + *keep + "): o host nunca e negado (TAKEN_DENY pulado)");
+        if (keep) log("quest.qitem act=host_keep id=" + lf_q(id) + " match=" + lf_q(*keep));
         return Q.keep[id];
     }
 
@@ -6226,7 +6305,7 @@ namespace s2m_quest
     Applied quest_apply(const std::string& kind, const std::optional<std::string>& a, const std::optional<std::string>& b, const std::optional<std::string>& c,
                         const std::optional<std::string>& sid, bool live)
     {
-        if (!E) return Applied{false, -1, std::nullopt, "sem env"};
+        if (!E) return Applied{false, -1, std::nullopt, "no_env"};
         try
         {
             return questApplyI(kind, a, b, c, sid, live);
@@ -6238,7 +6317,7 @@ namespace s2m_quest
     }
     Applied quest_apply_ev(const std::string& ev, bool live)
     {
-        if (!E) return Applied{false, -1, std::nullopt, "sem env"};
+        if (!E) return Applied{false, -1, std::nullopt, "no_env"};
         g_cuApply = true;
         Applied r;
         try { r = questApplyEv(ev, live); }

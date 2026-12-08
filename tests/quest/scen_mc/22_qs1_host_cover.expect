@@ -3,46 +3,49 @@ CMD pawn 1
 CMD peer up 1 0
 CMD t 100
 CMD s2q E E01_MQ01_OnSignalReceived
-LOG NOLA qev: tabela carregada (1612 nos de evento)
-LOG NOLA qev: o grafo do host disparou E01_MQ01_OnSignalReceived (OnSignalReceived, missao E01_MQ01)
+LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
+LOG quest.qev_fire role=host sid=E01_MQ01_OnSignalReceived type=OnSignalReceived quest=E01_MQ01
 CMD run 2
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qitem: 564 itens de missao, 465 nos ItemAdd pulados no cliente, 178 recipientes/corpos com item de missao
-OUT #QD:h,-,0,-,0;
-OUT #QD:h,-,0,-,0;
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 160
 CMD part QD c,-,0;E01_MQ01_OnSignalReceived:21
 CMD run 3
-LOG NOLA qdiv 30s: in-sync (host repetiu 0, cliente voltou 0 no total)
-OUT #QD:h,-,0,-,0;
-LOG NOLA lead: inventario base lido (564 itens de missao); a partir de agora cada item pego vai em copia ao outro
-OUT #QD:h,-,0,-,0;
-OUT #QD:h,-,0,-,0;
+LOG quest.qdiv_stat state=in_sync interval_s=30 rep=0 roll=0 peer=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+LOG quest.qimirror act=base_ready native=0 items=564
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD t 200
 CMD part QD c,-,0;S2QDIVTEST_C1:25|S2QDIVTEST_C2:24|S2QDIVTEST_C3:1
 CMD run 3
-LOG NOLA qdiv: divergencia: o grafo do cliente rodou S2QDIVTEST_C1 (missao S2QDIVTEST) ha 25 s e o host nao
-LOG NOLA qdiv: o host vence (N14) em S2QDIVTEST_C1 (missao S2QDIVTEST; teste S1): o cliente volta ao estado do host (ordem #1)
-LOG NOLA qdiv 30s: repaired (host repetiu 0, cliente voltou 1 no total)
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
+LOG quest.qdiv act=detect sid=S2QDIVTEST_C1 quest=S2QDIVTEST age_s=25
+LOG quest.qdiv act=host_win sid=S2QDIVTEST_C1 quest=S2QDIVTEST rn=1 ev=test_s1
+LOG quest.qdiv_stat state=repaired interval_s=30 rep=0 roll=1 peer=1
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD t 222
 CMD part QD c,-,0;S2QDIVTEST_C1:47|S2QDIVTEST_C2:46|S2QDIVTEST_C3:23
 CMD run 3
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
-OUT #QD:h,-,1,S2QDIVTEST_C1,0;
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,1,S2QDIVTEST_C1,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD t 230
 CMD part QD c,-,1;S2QDIVTEST_C4:22
 CMD run 3
-LOG NOLA qdiv: divergencia: o grafo do cliente rodou S2QDIVTEST_C4 (missao S2QDIVTEST) ha 22 s e o host nao
-LOG NOLA qdiv: o host vence (N14) em S2QDIVTEST_C4 (missao S2QDIVTEST; teste S1): o cliente volta ao estado do host (ordem #2)
-LOG NOLA qdiv 30s: repaired (host repetiu 0, cliente voltou 2 no total)
-OUT #QD:h,-,2,S2QDIVTEST_C4,0;
-OUT #QD:h,-,2,S2QDIVTEST_C4,0;
-OUT #QD:h,-,2,S2QDIVTEST_C4,0;
+LOG quest.qdiv act=detect sid=S2QDIVTEST_C4 quest=S2QDIVTEST age_s=22
+LOG quest.qdiv act=host_win sid=S2QDIVTEST_C4 quest=S2QDIVTEST rn=2 ev=test_s1
+LOG quest.qdiv_stat state=repaired interval_s=30 rep=0 roll=2 peer=1
+OUT #QD:h,-,2,S2QDIVTEST_C4,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,2,S2QDIVTEST_C4,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,2,S2QDIVTEST_C4,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD out
-OUT #QD:h,-,2,S2QDIVTEST_C4,0;
+OUT #QD:h,-,2,S2QDIVTEST_C4,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=2 rep=0 roll=2 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=2 rep=0 roll=2 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

@@ -1,30 +1,30 @@
-h LOG NOLA idrop: 318 meshes, 586 items in the drop table
-h LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: 318 meshes, 586 items in the drop table
-c1 LOG NOLA idrop: inventory widget state 2 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c2 LOG NOLA idrop: 318 meshes, 586 items in the drop table
-c2 LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA istate: drop of GunAK74_ST state from the inventory before the drop: {GunAK74_ST dur=0.3500}
-c1 LOG NOLA idrop: drop seen GunAK74_ST x1 mesh SM_AK74 at 5100,100,0
-c1 LOG NOLA idrop: local drop #1 GunAK74_ST x1 at 5100,100,0 SM_AK74 sent to the host
-h LOG NOLA idrop: registry +1.0.1 owner=1 GunAK74_ST x1 at 5100,100,0 SM_AK74 (total 1)
-h LOG NOLA istate: drop 1.0.1 carries state GunAK74_ST=d3eb33333
+h LOG drop.tbl ok=1 meshes=323 items=592
+h LOG drop.ui_state state=hidden
+c1 LOG drop.tbl ok=1 meshes=323 items=592
+c1 LOG drop.ui_state state=visible
+c2 LOG drop.tbl ok=1 meshes=323 items=592
+c2 LOG drop.ui_state state=hidden
+c1 LOG drop.state where=pawn sid=GunAK74_ST state="{GunAK74_ST dur=0.3500}"
+c1 LOG drop.seen sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0
+c1 LOG drop.send seq=1 sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0
+h LOG drop.reg_add id=1.0.1 pid=1 sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0 total=1
+h LOG drop.reg_state id=1.0.1 state=GunAK74_ST=d3eb33333
 h STUB ispawn GunAK74_ST dur=0.3500 5100 100 30
-h LOG NOLA istate: drop mirror 1.0.1 spawned with its state: GunAK74_ST dur=0.3500
-h LOG NOLA idrop: mirror of 1.0.1 bound to BP_StaticItemContainer_C_s1 (mesh SM_AK74) 0 cm from the spot
-c1 LOG NOLA idrop: local drop #1 is 1.0.1 in the registry
+h LOG drop.spawn_state id=1.0.1 state="GunAK74_ST dur=0.3500"
+h LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_AK74 mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=1 id=1.0.1
 c2 STUB ispawn GunAK74_ST dur=0.3500 5100 100 30
-c2 LOG NOLA istate: drop mirror 1.0.1 spawned with its state: GunAK74_ST dur=0.3500
-c2 LOG NOLA idrop: mirror of 1.0.1 bound to BP_StaticItemContainer_C_s1 (mesh SM_AK74) 0 cm from the spot
+c2 LOG drop.spawn_state id=1.0.1 state="GunAK74_ST dur=0.3500"
+c2 LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_AK74 mesh_match=1 dist_cm=0
 MARK t=dropped
-c2 LOG NOLA idrop: 1.0.1 picked up here, asking the host (claim 1)
-h LOG NOLA idrop: 1.0.1 taken by pid 2 (first to ask wins)
+c2 LOG drop.claim_req id=1.0.1 seq=1
+h LOG drop.take ok=1 pid=2 id=1.0.1
 h STUB hide BP_StaticItemContainer_C_s1 1
-h LOG NOLA idrop: 1.0.1 is gone from the registry, local copy hidden
+h LOG drop.local_hide why=gone_from_registry id=1.0.1
 c1 STUB hide dropv 1
-c1 LOG NOLA idrop: 1.0.1 is gone from the registry, local copy hidden
-c2 LOG NOLA idrop: 1.0.1 verdict from the host: mine
-c2 LOG NOLA idrop: 1.0.1 got exactly 1
+c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
+c2 LOG drop.verdict ok=1 id=1.0.1 res=mine
+c2 LOG drop.settle ok=1 act=exact id=1.0.1 sid=GunAK74_ST got=1
 MARK t=c2-took
 MARK t=loaded
 h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=0 loc=0 claims=0 pre=0 registered=1 spawned=1 took=0 lost=0 fixed=0 mc: pid=0 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

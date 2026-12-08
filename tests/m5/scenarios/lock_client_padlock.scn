@@ -14,20 +14,20 @@ yaw D1 10
 prop D1 bLocked 1
 time 1
 tick
-expect_new LOG NOLA doorlock: 100,5,0 trancada aqui: pergunto ao host
+expect_new LOG world.doorlock_ask key=100,5,0
 expect_new OUT #O:100,5,0;l
 time 2
 remote O 100,5,0;u
 remote P 100,0,0;b
 tick
 expect_new CALL D1.UnlockDoor()
-expect_new LOG NOLA doorlock: 100,5,0 -> UnlockDoor ok=true locked=false
+expect_new LOG world.doorlock_apply ok=1 act=unlock key=100,5,0 locked=0
 expect_new CALL PL1.BndEvt__BP_Padlock_Prototype_01_DamageInteractable_K2Node_ComponentBoundEvent_0_OnDamageAccumulated__DelegateSignature()
-expect_new LOG NOLA ien: 100,0,0 -> quebra replay BP_Padlock_Prototype_01_C ok=true broken=true
+expect_new LOG world.ien_break_replay ok=1 key=100,0,0 cls=BP_Padlock_Prototype_01_C broken=1
 expect_none CALL PL1.SetBroken
 time 3
 tick
-expect_none DESTRANCADA
+expect_none world.doorlock_state key=100,5,0 locked=0
 expect_none CALL D1.UnlockDoor
 expect_none ;b
 time 9

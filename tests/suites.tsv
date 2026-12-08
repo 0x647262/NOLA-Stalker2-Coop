@@ -15,7 +15,7 @@ istate	par	10		bat istate/build_test.bat
 quest	par	30		bat quest/build_test.bat ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
 save	par	30		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py	
 bodies	par	30		bat bodies/build_test.bat ;; bat bodies/build_views.bat ;; bat bodies/build_wdwatch.bat ;; bat bodies/build_yaw.bat ;; exe bodies/out/test_yaw.exe ;; bat bodies/build_adapter.bat ;; bat bodies/build_pend.bat ;; exe bodies/out/test_pend.exe ;; bat bodies/build_wsock.bat ;; exe bodies/out/test_wsock.exe ;; bat bodies/build_ro.bat ;; exe bodies/out/test_ro.exe ;; bat bodies/build_cgcmc.bat ;; exe bodies/out/test_cgcmc.exe	
-m5	par	30	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\release\S2Coop\bridge	bat m5/run_all.bat	
+m5	par	30		bat m5/build.bat ;; py m5/compare.py ;; py m5/flags_check.py	
 menu	par	20		bat menu/build_test.bat	
 m11	par	20		bat m11/build_test.bat	
 pop	par	20		bat pop/build_test.bat ;; bat pop/build_adapter.bat	

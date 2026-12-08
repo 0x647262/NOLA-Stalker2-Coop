@@ -1,0 +1,22 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=20
+TICK 2
+LOG world.anom_enter ent=1;BP_ElectroAnomaly_C;0,0,0
+OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
+TICK 3
+OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
+TICK 4
+OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
+TICK 5
+TICK 6
+TICK 7
+TICK 8
+TICK 9
+LOG world.anom_enter ent=2;BP_CarouselAnomaly_C;2000,0,0
+OUT #AN:2;BP_CarouselAnomaly_C;2000,0,0
+TICK 10
+LOG world.anom_enter ent=3;BP_SpringboardAnomaly_C;300,0,0
+OUT #AN:2;BP_CarouselAnomaly_C;2000,0,0|3;BP_SpringboardAnomaly_C;300,0,0
+TICK 11
+TICK 12
+END fails=0 flushes=0

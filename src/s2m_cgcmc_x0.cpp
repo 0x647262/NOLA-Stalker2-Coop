@@ -243,18 +243,17 @@ namespace
         uint8_t* pg = exe() + 0x704a76;
         if (!eq_seh(pf, f, sizeof f) || !eq_seh(exe() + 0x8ff99d, vg, sizeof vg) || !eq_seh(exe() + 0x221f3e5, cap, sizeof cap))
         {
-            x0::log("NOLA alifemc: bytes do teste de distancia do A-Life (exe+0x221f7d8) diferentes do esperado: NPCs perto de um cliente nao ficam online");
+            x0::log(x0::LogLevel::Warn, "cgc.alifemc_install ok=0 why=sig_mismatch rva=0x221f7d8");
             return false;
         }
         if (!hook_one(pf, (uint64_t)&far_detour, &g_ftramp, g_fdet))
         {
-            x0::log("NOLA alifemc: gancho do teste de distancia do A-Life falhou: NPCs perto de um cliente nao ficam online");
+            x0::log(x0::LogLevel::Warn, "cgc.alifemc_install ok=0 why=detour_failed rva=0x221f7d8");
             return false;
         }
         if (!eq_seh(pg, g, sizeof g) || !eq_seh(exe() + 0x7034df, gc, sizeof gc) || !eq_seh(exe() + 0x703502, gs, sizeof gs) || !hook_one(pg, (uint64_t)&grid_detour, &g_gtramp, g_gdet))
-            x0::log("NOLA alifemc: consulta do conjunto online nao encontrada: so o teste offline cobre os clientes");
-        x0::log(g_gdet ? "NOLA alifemc: ganchos instalados (consulta online exe+0x704a76, teste de distancia exe+0x221f7d8): NPCs perto de qualquer jogador ficam online no host"
-                       : "NOLA alifemc: gancho do teste de distancia instalado (exe+0x221f7d8) sem a consulta online");
+            x0::log(x0::LogLevel::Warn, "cgc.alifemc_grid ok=0 why=not_found rva=0x704a76");
+        x0::logf("cgc.alifemc_install ok=1 dist_rva=0x221f7d8 grid=%d grid_rva=0x704a76", g_gdet ? 1 : 0);
         return true;
     }
 
@@ -269,7 +268,7 @@ namespace
         uint8_t* p = exe() + 0x221f272;
         if (!eq_seh(p, k, sizeof k) || (!s2m_cgc::installed() && !eq_seh(exe() + 0xd2352, r, sizeof r)) || !eq_seh(exe() + 0xd1fc4, m, sizeof m))
         {
-            x0::log("NOLA corpsemc: bytes da decisao offline do A-Life (exe+0x221f272) diferentes do esperado: corpos so ficam online perto do host");
+            x0::log(x0::LogLevel::Warn, "cgc.corpsemc_install ok=0 why=sig_mismatch rva=0x221f272");
             return false;
         }
         g_det = new x0::hot::Detour((uint64_t)p, (uint64_t)&off_detour, &g_tramp);
@@ -278,10 +277,10 @@ namespace
             delete g_det;
             g_det = nullptr;
             g_tramp = 0;
-            x0::log("NOLA corpsemc: gancho da decisao offline do A-Life falhou: corpos so ficam online perto do host");
+            x0::log(x0::LogLevel::Warn, "cgc.corpsemc_install ok=0 why=detour_failed rva=0x221f272");
             return false;
         }
-        x0::log("NOLA corpsemc: gancho da decisao offline do A-Life instalado (exe+0x221f272): um corpo perto de qualquer jogador fica online no host");
+        x0::log("cgc.corpsemc_install ok=1 rva=0x221f272");
         return true;
     }
 
@@ -328,9 +327,7 @@ namespace
         bool hit = cgcmc::cap_hit(online, cap);
         if (hit && !g_capLogged)
         {
-            char b[160];
-            std::snprintf(b, sizeof b, "NOLA alifemc: limite de agentes online %d atingido (online=%d centros=%d)", cap, online, g_n);
-            x0::log(b);
+            x0::logf(x0::LogLevel::Warn, "cgc.alifemc_cap online=%d cap=%d centers=%d", online, cap, g_n);
         }
         g_capLogged = hit;
     }
@@ -348,9 +345,8 @@ namespace
         int64_t ring = (int64_t)g_ring;
         if (ring) int_seh(reinterpret_cast<const uint8_t*>(ring + 0x54), online);
         int_seh(exe() + 0x9eda13c, cap);
-        char b[420];
-        std::snprintf(b, sizeof b, "NOLA corpsemc: jogadores remotos=%d testes=%lld (+%lld) corpos mantidos online por estarem perto de um remoto=%lld (+%lld) alifemc=%d unidades_mantidas=%lld passes_online=%lld unidades_trazidas=%lld centros=%d agentes_online=%d limite=%d", n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, (long long)g_passes, (long long)g_brought, n, online, cap);
-        x0::log(b);
+        x0::logf("cgc.corpsemc_stat remotes=%d tests=%lld tests_d=%lld kept=%lld kept_d=%lld alifemc=%d held=%lld passes=%lld brought=%lld online=%d cap=%d",
+                 n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, (long long)g_passes, (long long)g_brought, online, cap);
         g_logAt = now;
         g_logTests = t;
         g_logKept = k;

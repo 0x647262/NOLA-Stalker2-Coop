@@ -1,0 +1,10 @@
+TICK 1
+LOG world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=391
+LOG world.dobj_reset why=level_changed level=LvlA
+TICK 2
+LOG world.dobj_recv dry=1 ent=30,0,0
+TICK 3
+TICK 4
+TICK 5
+TICK 6
+END fails=0 flushes=0

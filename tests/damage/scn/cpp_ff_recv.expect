@@ -1,57 +1,58 @@
 CALL build XSetEntityUnkillableByUID 5 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: vivo protegido Unkillable (lifegod: nenhum golpe mata, golpe letal = caido) uid=5 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=5
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 OUT god_held=true bit=true
 CALL ff_bodies on
 CALL me ff_apply dmg=30.00 arm=5.00 ap=0.80 bleed=0.50/0.25 bone=spine_02 bn=0 type=6 src=3 flags=1/0 v=100.5,-0.8
-LOG NOLA ff: HOST me acertou dano=30.00 armadura=5.00 perfuracao=0.80 osso=spine_02 tipo=6 fonte=3 hp 100.0 -> 70.0
+LOG damage.ff_recv ok=1 pid=0 dmg=30.00 armor=5.00 ap=0.80 bone=spine_02 type=6 src=3 hp_before=100.0 hp_after=70.0 lethal=0
 OUT me hp=70.0 alive=true
 OUT me hp=70.0 alive=true
 CALL me ff_apply dmg=20.00 arm=5.00 ap=0.80 bleed=0.50/0.25 bone=head bn=0 type=6 src=3 flags=1/0 v=0.0,0.0
-LOG NOLA ff: HOST me acertou dano=20.00 armadura=5.00 perfuracao=0.80 osso=head tipo=6 fonte=3 hp 70.0 -> 50.0
+LOG damage.ff_recv ok=1 pid=0 dmg=20.00 armor=5.00 ap=0.80 bone=head type=6 src=3 hp_before=70.0 hp_after=50.0 lethal=0
 OUT me hp=50.0 alive=true
 CALL me ff_apply dmg=500.00 arm=50.00 ap=1.00 bleed=0.00/0.00 bone=head bn=0 type=6 src=3 flags=1/0 v=0.0,0.0
-LOG NOLA ff: HOST me acertou dano=500.00 armadura=50.00 perfuracao=1.00 osso=head tipo=6 fonte=3 hp 50.0 -> 0.0 (golpe letal: o lifeGuard deixa caido)
+LOG damage.ff_recv ok=1 pid=0 dmg=500.00 armor=50.00 ap=1.00 bone=head type=6 src=3 hp_before=50.0 hp_after=0.0 lethal=1
 OUT me hp=0.0 alive=true
 OUT god_held=true bit=true
-LOG NOLA ff: golpe #5 de HOST recusado (morto) dano=20.00 osso=head
+LOG damage.ff_recv ok=0 why=dead seq=5 pid=0 dmg=20.00 bone=head
 CALL me ForceSetHP 15
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 0.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=1 hp=0.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 OUT me hp=15.0 alive=true
 OUT #L:w,15,100
-LOG NOLA ff: golpe #6 de HOST recusado (caido) dano=20.00 osso=head
+LOG damage.ff_recv ok=0 why=downed seq=6 pid=0 dmg=20.00 bone=head
 OUT me hp=15.0 alive=true
+LOG damage.revive_eval ok=1 seq=1 pair=1 host_cm=100 cli_cm=-1 src=snap self=0,0,0 snap=100,0,0@0.00 pup=nil tgt=nil far=nil use=snap
 CALL me ForceSetHP 30
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado pelo outro jogador com F + medkit, pedido #1 a 100 cm) depois de 0.9 s, hp=30
+LOG damage.life_up why=revive_item down_s=0.9 heal=hp hp=30
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 OUT me hp=30.0 alive=true
-LOG NOLA ff: golpe #7 de HOST recusado (protecao) dano=20.00 osso=head
+LOG damage.ff_recv ok=0 why=protected seq=7 pid=0 dmg=20.00 bone=head
 OUT me hp=30.0 alive=true
 CALL me ff_apply dmg=20.00 arm=5.00 ap=0.80 bleed=0.50/0.25 bone=hand_r bn=0 type=6 src=3 flags=1/0 v=0.0,0.0
-LOG NOLA ff: HOST me acertou dano=20.00 armadura=5.00 perfuracao=0.80 osso=hand_r tipo=6 fonte=3 hp 30.0 -> 10.0 (golpe letal: o lifeGuard deixa caido)
+LOG damage.ff_recv ok=1 pid=0 dmg=20.00 armor=5.00 ap=0.80 bone=hand_r type=6 src=3 hp_before=30.0 hp_after=10.0 lethal=1
 OUT me hp=10.0 alive=true
 CALL ff_bodies off
-LOG NOLA ff: golpe #9 de HOST recusado (friendlyfire 0) dano=20.00 osso=head
+LOG damage.ff_recv ok=0 why=ff_off seq=9 pid=0 dmg=20.00 bone=head
 OUT me hp=10.0 alive=true
 CALL ff_bodies on
-LOG NOLA ff: golpe de HOST nao aplicado (sem gancho nativo) dano=20.00 osso=head
+LOG damage.ff_recv ok=0 why=no_native_hook pid=0 dmg=20.00 bone=head
 CALL me ff_apply dmg=5.00 arm=1.00 ap=0.50 bleed=0.00/0.00 bone=None bn=0 type=6 src=3 flags=1/0 v=0.0,0.0
-LOG NOLA ff: HOST me acertou dano=5.00 armadura=1.00 perfuracao=0.50 osso=None tipo=6 fonte=3 hp 100.0 -> 95.0
+LOG damage.ff_recv ok=1 pid=0 dmg=5.00 armor=1.00 ap=0.50 bone=None type=6 src=3 hp_before=100.0 hp_after=95.0 lethal=0
 OUT me hp=95.0 alive=true
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 5 false
-LOG NOLA LIFE: Unkillable uid=5 desligado (lifegod desligado) ok=true
+LOG damage.life_god ok=1 act=drop why=lifegod_off uid=5
 OUT god_held=false bit=false
-LOG NOLA ff: golpe #11 de HOST recusado (sem Unkillable (lifegod)) dano=5.00 osso=None
+LOG damage.ff_recv ok=0 why=no_unkillable seq=11 pid=0 dmg=5.00 bone=None
 OUT me hp=95.0 alive=true
-LOG NOLA ff 10 s: friendlyfire=1 ffscale=1.0 enviados=0 descartados_no_envio=0 boneco_junto_do_alvo=0 recebidos=11 aplicados=5 dano=575.0 hp_perdido=125.0 recusados=6 caido=1 friendlyfire 0=1 morto=1 protecao=1 sem Unkillable (lifegod)=1 sem gancho nativo=1 mal_formados=2
+LOG damage.ff_stat10 ff=1 scale=1.0 sent=0 send_drop=0 dup_pup=0 rx=11 ok=5 dmg=575.0 hp_lost=125.0 drop=6 drop_dead=1 drop_downed=1 drop_ff_off=1 drop_no_native_hook=1 drop_no_unkillable=1 drop_protected=1 bad=2
 OUT dmg rota=D alvo=nao seq_out=0 aplicados_total=0 caido=false tiros_out=0 ff=enviados 0 aplicados 5 recusados 6

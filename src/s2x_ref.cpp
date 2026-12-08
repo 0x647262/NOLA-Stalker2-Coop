@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <new>
 #include <unordered_map>
@@ -147,6 +148,28 @@ namespace x0::in
     static std::vector<std::pair<int, Ref>> g_hq;
     static int64_t g_hdrop = 0;
 
+    static std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     static void hook_fire(UnrealScriptFunctionCallableContext& ctx, void* data)
     {
         int id = (int)(intptr_t)data;
@@ -154,7 +177,7 @@ namespace x0::in
         std::lock_guard<std::mutex> g(g_hmu);
         if (g_hq.size() >= 4096)
         {
-            if (++g_hdrop == 1) log(LogLevel::Warn, "NOLA x0 hooks: queue overflow (4096); first hook callback dropped");
+            if (++g_hdrop == 1) log(LogLevel::Warn, "ref.hook_drop why=queue_overflow cap=4096");
             return;
         }
         g_hq.push_back({id, r});
@@ -180,7 +203,7 @@ namespace x0::in
             UnrealScriptFunctionCallable fire = [](UnrealScriptFunctionCallableContext& c, void* d) { hook_fire(c, d); };
             x0::hot::ufn(f, UObjectGlobals::RegisterHook(f, h.post ? none : fire, h.post ? fire : none, (void*)(intptr_t)i));
             h.done = true;
-            log("NOLA x0 hook: " + w2u(h.path) + (h.post ? " (post)" : " (pre)") + " registered for " + mod_name(h.m));
+            logf("ref.hook_reg mod=%s phase=%s path=%s", mod_name(h.m), h.post ? "post" : "pre", lf_q(w2u(h.path)).c_str());
         }
         std::vector<std::pair<int, Ref>> q;
         {
@@ -300,7 +323,7 @@ namespace x0
             {
                 nola::diag::note("PERF|findall|" + k, "slow", now(), [&] {
                     char b[160];
-                    std::snprintf(b, sizeof b, "NOLA PERF FindAllOf slow: cls=%s ms=%.2f n=%zu", k.c_str(), ms, n);
+                    std::snprintf(b, sizeof b, "ref.findall_slow cls=%s ms=%.2f count=%zu", k.c_str(), ms, n);
                     return std::string(b);
                 });
             }
@@ -549,7 +572,7 @@ namespace x0
             std::string fnName = w2u(static_cast<UFunction*>(fn)->GetName());
             std::string k = fnName + "." + w2u(key);
             nola::diag::note("X1|prop|" + k, "null", now(), [&] {
-                return "NOLA X1 property path not resolved: " + k + " (missing or outside the call buffer; cached null, so setters/readers fail silently)";
+                return "ref.prop_miss path=" + lf_q(k) + " why=unresolved";
             });
         }
         FProperty* PO(void* fn, const wchar_t* n, int& off, PropKind* kind = nullptr)
@@ -645,7 +668,7 @@ namespace x0
         {
             std::string cls = w2u(c->GetName());
             if (brk_event_logged().insert(cls).second)
-                log("NOLA lockbrk: reflected " + cls + " -> " + found);
+                logf("ref.lockbrk cls=%s fn=%s", cls.c_str(), found.c_str());
         }
         return found;
     }
@@ -655,7 +678,7 @@ namespace x0
         UObject* o = self_.get();
         if (!o) { bad_ = true; return; }
         UFunction* f = fn_of(o, fn);
-        if (!f) { bad_ = true; if (++g_noFn <= 5) log("NOLA x0 call: no function " + w2u(fn) + " on " + class_name(self_)); return; }
+        if (!f) { bad_ = true; if (++g_noFn <= 5) logf(LogLevel::Warn, "ref.call_no_fn fn=%s cls=%s", lf_q(w2u(fn)).c_str(), lf_q(class_name(self_)).c_str()); return; }
         int32_t sz = f->GetPropertiesSize();
         if (sz < 0 || sz > (int32_t)sizeof buf_) { bad_ = true; return; }
         if (sz > 0) std::memset(buf_, 0, (size_t)sz);
@@ -787,7 +810,7 @@ namespace x0
         {
             if (!seh_pe(o, static_cast<UFunction*>(fn_), buf_))
             {
-                if (++g_peFail == 1) log(LogLevel::Error, "NOLA x0 call: first ProcessEvent SEH fault (further faults counted in status60/perf)");
+                if (++g_peFail == 1) log(LogLevel::Error, "ref.pe_fault why=seh_exception first=1");
                 bad_ = true;
                 return false;
             }

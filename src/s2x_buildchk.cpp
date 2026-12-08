@@ -313,18 +313,25 @@ namespace bchk
 
     std::string log_line(const Result& r, const Expect& e)
     {
-        char t[160];
+        std::string ever = (e.ver && *e.ver) ? std::string(e.ver) : std::string("none");
+        std::string ebld = (e.build && *e.build) ? std::string(e.build) : std::string("0");
+        char t[256];
         if (r.ok)
         {
-            std::snprintf(t, sizeof t, ", %d of %d signatures match (%d hook manifest + %d source)", r.total - r.bad, r.total, e.manifest, e.extra);
-            return "NOLA buildchk: OK game build " + expect_text(e) + t;
+            std::snprintf(t, sizeof t, "buildchk.ok ver=%s ts=%s build=%s matched=%d total=%d manifest=%d source=%d",
+                          ever.c_str(), hex(e.ts, 8).c_str(), ebld.c_str(), r.total - r.bad, r.total, e.manifest, e.extra);
+            return t;
         }
-        std::string s = "NOLA buildchk: FAIL game build " + found_text(r, e) + " != " + expect_text(e);
-        std::snprintf(t, sizeof t, " (%d of %d signatures differ", r.bad, r.total);
-        s += t;
-        if (r.bad) s += ", first " + r.first + "@" + hex(r.first_rva, 0);
-        if (r.unread) s += ", " + std::to_string(r.unread) + " unreadable";
-        s += "): no hooks installed, NOLA is off, the game runs unmodded";
+        const char* why = !r.headers ? "no_pe_headers" : (!r.ident && r.bad ? "build_and_sig" : (!r.ident ? "ident_mismatch" : "sig_mismatch"));
+        std::string s = std::string("buildchk.fail why=") + why + " bad=" + std::to_string(r.bad) + " total=" + std::to_string(r.total);
+        if (r.bad) s += " first=" + r.first + "@" + hex(r.first_rva, 0);
+        if (r.unread) s += " unread=" + std::to_string(r.unread);
+        if (r.headers)
+        {
+            s += " found_ver=" + (r.ver.empty() ? std::string("none") : r.ver) + " found_ts=" + hex(r.ts, 8);
+            if (r.text_vs != e.text_vs) s += " found_text=" + hex(r.text_vs, 0);
+        }
+        s += " expect_ver=" + ever + " expect_ts=" + hex(e.ts, 8) + " expect_build=" + ebld + " act=disabled";
         return s;
     }
 

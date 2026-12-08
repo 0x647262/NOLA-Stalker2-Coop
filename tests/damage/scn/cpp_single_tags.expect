@@ -1,7 +1,7 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 CALL mh XRemoveEffectFromPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: pawn novo: efeito Nola_ReviveNoBag retirado por garantia ok=true
+LOG damage.nobag ok=1 act=cleanup why=new_pawn
 OUT 
 OUT #RV:0,0
 OUT #D:1,5.0

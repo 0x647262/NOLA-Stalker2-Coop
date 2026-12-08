@@ -28,7 +28,7 @@
 extern "C" {
 bool s2m_save_no_info(std::string*, std::string*, std::string*, std::string*) { return false; }
 bool s2m_save_no_list(std::string* out) { out->clear(); return false; }
-bool s2m_save_no_host(const std::wstring*, int, double, std::string* out) { *out = "s2n_join sem api"; return false; }
+bool s2m_save_no_host(const std::wstring*, int, double, std::string* out) { *out = "s2n_join without api"; return false; }
 bool s2m_save_no_get(const std::wstring*, std::string* state, std::string* id, double* money, std::string* items, std::string* qs, std::string* hand, std::string* w)
 {
     *state = "none"; id->clear(); *money = 0; items->clear(); qs->clear(); hand->clear(); w->clear();
@@ -37,9 +37,9 @@ bool s2m_save_no_get(const std::wstring*, std::string* state, std::string* id, d
 bool s2m_save_no_mark(const std::wstring*, const std::string*, const std::string*) { return false; }
 bool s2m_save_no_want(const std::wstring*, const std::string*) { return false; }
 bool s2m_save_no_in(const std::wstring*, const std::string*, std::string* state, std::string* detail) { *state = "none"; detail->clear(); return false; }
-bool s2m_save_no_install(const std::wstring*, const std::string*, std::string*, int* kh, std::string*, std::string* err) { *kh = -1; *err = "s2n_join sem api"; return false; }
+bool s2m_save_no_install(const std::wstring*, const std::string*, std::string*, int* kh, std::string*, std::string* err) { *kh = -1; *err = "s2n_join without api"; return false; }
 bool s2m_save_no_undo(const std::wstring*, const std::string*) { return false; }
-bool s2m_save_no_snap(const std::wstring*, uint64_t, const std::string*, const std::string*, std::string*, int*, double*, std::string*, bool*, std::string* err) { *err = "s2n_join sem api"; return false; }
+bool s2m_save_no_snap(const std::wstring*, uint64_t, const std::string*, const std::string*, std::string*, int*, double*, std::string*, bool*, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_flag() { return false; }
 bool s2m_save_no_wpfreeze(const std::wstring*, int, int, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wpfreeze_guid(const std::wstring*, int, int, const std::string*, std::string*, std::string* err) { *err = "s2n_join without api"; return false; }
@@ -100,6 +100,28 @@ std::wstring wide(const std::string& s)
     std::wstring w(n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
+}
+
+std::string lf_q(std::string_view s)
+{
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+    if (!need) return std::string(s);
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
 }
 
 bool invUnsafe(uint64_t a)
@@ -232,8 +254,7 @@ public:
         if (!x0::write_bin(w, bytes, true))
         {
             nola::diag::note("D2|save|" + path, "write-fail", x0::now(), [&] {
-                return "NOLA D2 save write failed path=" + path + " bytes=" + std::to_string(bytes.size()) + " win32=" + std::to_string(x0::last_io_error()) +
-                       " (atomic temp write or replace failed; the previous save file is kept)";
+                return "save.write ok=0 err=write_fail win32=" + std::to_string(x0::last_io_error()) + " bytes=" + std::to_string(bytes.size()) + " path=" + lf_q(path);
             });
             return false;
         }
@@ -243,7 +264,7 @@ public:
         {
             const DWORD werr = GetLastError();
             nola::diag::note("D2|save|" + path, "stat-fail", x0::now(), [&] {
-                return "NOLA D2 save write readback stat failed path=" + path + " win32=" + std::to_string(werr);
+                return "save.write ok=0 err=stat_fail win32=" + std::to_string(werr) + " path=" + lf_q(path);
             });
             return false;
         }
@@ -251,7 +272,7 @@ public:
         if (n != bytes.size())
         {
             nola::diag::note("D2|save|" + path, "size-mismatch", x0::now(), [&] {
-                return "NOLA D2 save write size mismatch path=" + path + " wrote=" + std::to_string(bytes.size()) + " onDisk=" + std::to_string(n);
+                return "save.write ok=0 err=size_mismatch wrote_b=" + std::to_string(bytes.size()) + " disk_b=" + std::to_string(n) + " path=" + lf_q(path);
             });
             return false;
         }
@@ -288,7 +309,7 @@ public:
             ++statHits_;
             if (nola::diag::enabled())
                 nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
-                    return "NOLA P1 statTail cache: hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
+                    return "save.stat_cache hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
                            " entries=" + std::to_string(statCache_.size());
                 });
             return true;
@@ -330,7 +351,7 @@ public:
         }
         if (nola::diag::enabled())
             nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
-                return "NOLA P1 statTail cache: hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
+                return "save.stat_cache hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
                        " entries=" + std::to_string(statCache_.size());
             });
         return ok;
@@ -380,7 +401,7 @@ public:
     bool sxSnap(Id pawn, const std::string& sids, const std::string& wc, std::string& id, int& n, double& money, std::string& hand, bool& reused, std::string& err) override
     {
         std::wstring b = br();
-        if (pawn && !pawnRef(pawn)) { err = "pawn invalido"; return false; }
+        if (pawn && !pawnRef(pawn)) { err = "invalid pawn"; return false; }
         return s2n_join_api_snap(&b, pawn, &sids, &wc, &id, &n, &money, &hand, &reused, &err);
     }
     std::string sxGet(std::string& id, double& money, std::string& items, std::string& qs, std::string& hand, std::string& w) override
@@ -403,12 +424,12 @@ public:
     }
     bool unequip(Id pawn, int slot, std::string& err) override
     {
-        if (!pawn || !pawnRef(pawn)) { err = "pawn invalido"; return false; }
+        if (!pawn || !pawnRef(pawn)) { err = "invalid pawn"; return false; }
         return s2n_join_api_unequip(pawn, slot, &err);
     }
     bool equip(Id pawn, const std::string& sid, int slot, std::string& err) override
     {
-        if (!pawn || !pawnRef(pawn)) { err = "pawn invalido"; return false; }
+        if (!pawn || !pawnRef(pawn)) { err = "invalid pawn"; return false; }
         return s2n_join_api_equip(pawn, &sid, slot, &err);
     }
     bool sxMark(const std::string& id, const std::string& state) override
@@ -557,7 +578,7 @@ public:
         if (!p) return false;
         if (invUnsafe(p.address()))
         {
-            if (++invGuardN <= 5) x0::log("NOLA save: GetItemsCountInInventory recusado: +0x650 nulo no pawn (b192)");
+            if (++invGuardN <= 5) x0::log(x0::LogLevel::Warn, "save.inv_guard ok=0 why=null_inv_650");
             return false;
         }
         x0::Ref med = x0::find_path(L"/Script/Stalker2.Default__CppMediator");
@@ -572,7 +593,7 @@ public:
     {
         if (amNative() != 1)
         {
-            if (!amWarn) { amWarn = true; x0::log("NOLA n7: contagem de municao carregada indisponivel (bytes do exe diferentes): conta antiga"); }
+            if (!amWarn) { amWarn = true; x0::log(x0::LogLevel::Warn, "save.ammo_loaded ok=0 why=sig_mismatch"); }
             return false;
         }
         x0::Ref p = pawnRef(pawn);
@@ -583,23 +604,23 @@ public:
     bool createItem(const std::string& sid, int n, std::string& err) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
-        if (!rk) { err = "CustomConsoleManagerRK ausente"; return false; }
+        if (!rk) { err = "CustomConsoleManagerRK missing"; return false; }
         x0::Call c(rk, L"XCreateItemInInventoryByID");
         c.s(L"PrototypeID", wide(sid)).i(L"ObjUID", 0).i(L"Count", n).f(L"Durability", 1.0f);
-        if (!c.run()) { err = "XCreateItemInInventoryByID falhou"; return false; }
+        if (!c.run()) { err = "XCreateItemInInventoryByID failed"; return false; }
         return true;
     }
     bool forcedAutoSave(std::string& err) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
-        if (!rk) { err = "CustomConsoleManagerRK ausente"; return false; }
-        if (!x0::call0(rk, L"XTriggerForcedAutoSave")) { err = "XTriggerForcedAutoSave falhou"; return false; }
+        if (!rk) { err = "CustomConsoleManagerRK missing"; return false; }
+        if (!x0::call0(rk, L"XTriggerForcedAutoSave")) { err = "XTriggerForcedAutoSave failed"; return false; }
         return true;
     }
     bool joinAutoSave(std::string& err) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
-        if (!rk) { err = "CustomConsoleManagerRK ausente"; return false; }
+        if (!rk) { err = "CustomConsoleManagerRK missing"; return false; }
         int asked = 0, allowed = 0;
         unsigned mOn = 0, mOff = 0;
         bool pass = s2m_solo_join_pass(1, nullptr, nullptr, &mOn);
@@ -609,15 +630,15 @@ public:
         if (!pass) std::snprintf(b, sizeof b, "save mask not managed (CanSaveNow hook off)");
         else std::snprintf(b, sizeof b, "CanSaveNow(Auto) asked %d, allowed %d, mask 0x%x during, 0x%x after", asked, allowed, mOn, mOff);
         err = b;
-        if (!called) { err = "XTriggerForcedAutoSave falhou; " + err; return false; }
+        if (!called) { err = "XTriggerForcedAutoSave failed; " + err; return false; }
         return !pass || allowed > 0;
     }
     bool loadLastSave(std::string& err) override
     {
         x0::Ref mp = x0::first_of(L"CustomConsoleManagerMP");
-        if (!mp) { err = "CustomConsoleManagerMP ausente"; return false; }
+        if (!mp) { err = "CustomConsoleManagerMP missing"; return false; }
         s2m_ls_before_load();
-        if (!x0::call0(mp, L"XLoadLastSave")) { err = "XLoadLastSave falhou"; return false; }
+        if (!x0::call0(mp, L"XLoadLastSave")) { err = "XLoadLastSave failed"; return false; }
         return true;
     }
     int loadBegins(std::string& guid) override
@@ -723,8 +744,8 @@ namespace
         x0::hot::Detour* det;
     };
 
-    QuitHook g_qh[2] = {{"quit to main menu", kQuitMenu, kQuitMenuSig, sizeof kQuitMenuSig, 0, nullptr},
-                        {"quit game", kQuitGame, kQuitGameSig, sizeof kQuitGameSig, 0, nullptr}};
+    QuitHook g_qh[2] = {{"quit_menu", kQuitMenu, kQuitMenuSig, sizeof kQuitMenuSig, 0, nullptr},
+                        {"quit_game", kQuitGame, kQuitGameSig, sizeof kQuitGameSig, 0, nullptr}};
     bool g_qhTried = false;
 
     struct Held
@@ -748,7 +769,7 @@ namespace
         if (!x0::on_game_thread()) { qh_run(i, self); return; }
         if (g_held.self)
         {
-            x0::logf("NOLA clq: %s clicked while the leave save of %s runs: ignored", g_qh[i].name, g_qh[g_held.which].name);
+            x0::logf("save.leave act=ignored btn=%s active=%s", g_qh[i].name, g_qh[g_held.which].name);
             return;
         }
         std::string why;
@@ -770,7 +791,7 @@ namespace
             r = 1;
             why = "waiting for host vault upload";
         }
-        x0::logf("NOLA clq: %s: %s (%s)", g_qh[i].name, r ? "held until the client save is written" : "goes on now", why.c_str());
+        x0::logf("save.leave act=%s btn=%s why=%s", r ? "hold" : "pass", g_qh[i].name, s2m_save::lf_q(why).c_str());
         if (!r) { qh_run(i, self); return; }
         g_held.which = i;
         g_held.self = self;
@@ -793,7 +814,7 @@ namespace
             QuitHook& q = g_qh[i];
             if (!qh_eq(b + q.rva, q.sig, q.n))
             {
-                x0::logf("NOLA clq: %s exe+0x%llx bytes differ (new exe?): no client save on this leave", q.name, (unsigned long long)q.rva);
+                x0::logf(x0::LogLevel::Warn, "save.leave_install ok=0 why=sig_mismatch btn=%s rva=0x%llx", q.name, (unsigned long long)q.rva);
                 continue;
             }
             q.det = new x0::hot::Detour((uint64_t)(b + q.rva), cbs[i], &q.tramp);
@@ -802,10 +823,10 @@ namespace
                 delete q.det;
                 q.det = nullptr;
                 q.tramp = 0;
-                x0::logf("NOLA clq: %s hook failed: no client save on this leave", q.name);
+                x0::logf(x0::LogLevel::Warn, "save.leave_install ok=0 why=hook_fail btn=%s rva=0x%llx", q.name, (unsigned long long)q.rva);
                 continue;
             }
-            x0::logf("NOLA clq: %s hook on (exe+0x%llx, clqsave=%lld)", q.name, (unsigned long long)q.rva, (long long)x0::fi("clqsave", 1));
+            x0::logf("save.leave_install ok=1 btn=%s rva=0x%llx clqsave=%lld", q.name, (unsigned long long)q.rva, (long long)x0::fi("clqsave", 1));
         }
     }
 
@@ -820,7 +841,7 @@ namespace
         g_held = Held{};
         x0::screen_text_clear("clq");
         bool live = h.ref.valid();
-        x0::logf("NOLA clq: %s goes on %.1f s after the click%s", g_qh[h.which].name, x0::now() - h.at, live ? "" : " (the menu action is gone: nothing to resume)");
+        x0::logf("save.leave act=resume ok=%d btn=%s held_s=%.1f", live ? 1 : 0, g_qh[h.which].name, x0::now() - h.at);
         if (live) qh_run(h.which, h.self);
     }
 }
@@ -834,7 +855,7 @@ X0_MODULE(save)
     x0::every(x0::Mod::save, "saveJoin", x0::Rate::t100, [] {
         if (!s2m_save::depsOk())
         {
-            x0::log_every("save_deps", 30, "NOLA save: modulo parado: cpp_save=1 precisa de cpp_quest, cpp_travel e cpp_items ligados (o #N e o b165/n7 nao rodam)");
+            x0::log_every("save_deps", 30, "save.deps ok=0 why=missing_modules");
             return;
         }
         if (s2m_save::lootSids().empty() && !s2m_items::lootSids().empty()) s2m_save::setLootSids(s2m_items::lootSids());
@@ -845,7 +866,7 @@ X0_MODULE(save)
     x0::every(x0::Mod::save, "saveLeave", x0::Rate::t100, [] { qh_tick(); });
     x0::own_tag(x0::Mod::save, "N", [] { return s2m_save::depsOk() ? s2m_save::csOut() : std::string(); });
     x0::own_tag(x0::Mod::save, "HLD", [] { return s2m_save::depsOk() ? s2m_save::n7HL() : std::string(); });
-    x0::status(x0::Mod::save, [] { return std::string(s2m_save::depsOk() ? "" : "PARADO (faltam cpp_quest/cpp_travel/cpp_items) ") + s2m_save::status(); });
+    x0::status(x0::Mod::save, [] { return std::string(s2m_save::depsOk() ? "" : "STOPPED (missing cpp_quest/cpp_travel/cpp_items) ") + s2m_save::status(); });
 }
 
 extern "C" bool s2m_save_join_busy() { return s2m_save::depsOk() && s2m_save::joinBusy(); }

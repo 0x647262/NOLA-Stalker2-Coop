@@ -14,5 +14,5 @@
  "window":[
   {"key":"BP_Box_C@520,30,1","cls":"BP_Box_C","items":"EcoMedkitx2"}]},
 "digest":{"npc":"93c47215/2","quest":"214ce51c/2","taken":"9a165868/1","lock":"83c1d795/1","broken":"811c9dc5/0","qg":"811c9dc5/0"},
-"wh":"NOLA WH 1700000000000 role=host t=1234 npc=93c47215/2 quest=214ce51c/2 taken=9a165868/1 lock=83c1d795/1 broken=811c9dc5/0 qg=811c9dc5/0",
+"wh":"census.wh wall_ms=1700000000000 role=host t_s=1234 npc=93c47215/2 quest=214ce51c/2 taken=9a165868/1 lock=83c1d795/1 broken=811c9dc5/0 qg=811c9dc5/0",
 "inv":[]}

@@ -9,7 +9,7 @@ CMD tick1k
 CMD t 151
 CMD part QF 2;d417fc23:26|fd62ac10:26
 CMD tick1k
-LOG NOLA qdiv 30s: diverged: E01_MQ01_FindArt_Finish [no do grafo atras: o outro lado chegou ha 26 s], E01_MQ01_FindDetector_Finish [no do grafo atras: o outro lado chegou ha 26 s] (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=E01_MQ01_FindArt_Finish:behind_26s,E01_MQ01_FindDetector_Finish:behind_26s
 CMD t 156
 CMD part QF 2;d417fc23:31|fd62ac10:31
 CMD tick1k
@@ -23,17 +23,18 @@ CMD status
 STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0 add=0 item=1 cur=E01_MQ01_FindArt_Finish
 CMD inv CPrologArtifactSlug 1
 CMD s2q L E01_MQ01_FindArt_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_FindArt_Finish count=1
 CMD t 171
 CMD part QF 2;d417fc23:46|fd62ac10:46
 CMD tick1k
-LOG NOLA qcatch: o grafo do cliente estava atras em E01_MQ01_FindArt_Finish (missao E01_MQ01): o outro lado chegou ha 46 s; XEndQuestNodeBySID E01_MQ01_OnPlayerGetItemEvent_CPrologArtifactSlug em 3 rodada(s); 1 no(s) de item esperaram o item chegar -> alcancou
+LOG quest.qcatch ok=1 why=caught_up role=client sid=E01_MQ01_FindArt_Finish quest=E01_MQ01 age_s=46 rounds=3 nodes=E01_MQ01_OnPlayerGetItemEvent_CPrologArtifactSlug item_held=1 item_add=0
 CMD t 176
 CMD part QF 2;d417fc23:51|fd62ac10:51
 CMD tick1k
 CMD t 181
 CMD part QF 2;d417fc23:56|fd62ac10:56
 CMD tick1k
-LOG NOLA qdiv 30s: diverged: E01_MQ01_FindDetector_Finish [no do grafo atras: catch-up, rodada 1] (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=E01_MQ01_FindDetector_Finish:catchup_r1
 CMD t 186
 CMD part QF 2;d417fc23:61|fd62ac10:61
 CMD tick1k
@@ -53,8 +54,8 @@ STUB aa XEndQuestNodeBySID E01_MQ01_OnPlayerGetItemEvent_EchoE01
 CMD t 211
 CMD part QF 2;d417fc23:86|fd62ac10:86
 CMD tick1k
-LOG NOLA qdiv 30s: diverged: E01_MQ01_FindDetector_Finish [no do grafo atras: catch-up, rodada 3] (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
-LOG NOLA qcatch: o grafo do cliente estava atras em E01_MQ01_FindDetector_Finish (missao E01_MQ01): o outro lado chegou ha 86 s; XEndQuestNodeBySID E01_MQ01_OnPlayerGetItemEvent_EchoE01 em 3 rodada(s); 1 no(s) de item esperaram o item chegar -> nao alcancou: nenhum desses nos estava ativo aqui ou falta outra condicao
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=E01_MQ01_FindDetector_Finish:catchup_r3
+LOG quest.qcatch ok=0 why=no_active_node role=client sid=E01_MQ01_FindDetector_Finish quest=E01_MQ01 age_s=86 rounds=3 nodes=E01_MQ01_OnPlayerGetItemEvent_EchoE01 item_held=1 item_add=0
 CMD t 216
 CMD part QF 2;d417fc23:91|fd62ac10:91
 CMD tick1k
@@ -68,4 +69,4 @@ CMD t 231
 CMD part QF 2;d417fc23:106|fd62ac10:106
 CMD tick1k
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=1 miss=1 defer=0 own=1 add=0 item=2
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=1 miss=1 defer=0 own=1 add=0 item=2

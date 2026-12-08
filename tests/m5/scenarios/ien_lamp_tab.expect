@@ -1,0 +1,17 @@
+TICK 1
+TICK 2
+LOG world.ien_tab_load ok=1 file=s2u_actions.tsv classes=320
+CALL LA1.IsEnabled()
+CALL LA1.LightOn()
+CALL LA1.IsEnabled()
+CALL LA1.SetEnabled(true)
+CALL LA1.IsEnabled()
+LOG world.ien_tab cls=BP_L_ele_lamp_02_a_C from=0 to=1 via=LightOn,SetEnabled now=1
+TICK 3
+CALL LA1.IsEnabled()
+CALL LA1.LightOff()
+CALL LA1.IsEnabled()
+CALL LA1.SetEnabled(false)
+CALL LA1.IsEnabled()
+LOG world.ien_tab cls=BP_L_ele_lamp_02_a_C from=1 to=0 via=LightOff,SetEnabled now=0
+END fails=0 flushes=0

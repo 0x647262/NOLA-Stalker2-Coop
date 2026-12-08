@@ -183,30 +183,30 @@ static void t_flags_poll(const std::wstring& dir)
         auto pl = parse_flags_text("netpeer=10.0.1.20,26.1.2.3,host-b:7799 # c\nnetlisten=7798\n");
         check(pl.size() == 2 && pl[0].v == "10.0.1.20,26.1.2.3,host-b:7799" && pl[1].v == "7798", "MI1 netpeer address list kept whole in flags.txt");
     }
-    check(has_log("NOLA x0 flags: duplicate key in flags.txt: natnpc (line 2=1, line 3=0, line 5=1); the last one wins"), "dup logged with line numbers");
-    check(has_log("AVATAR flags: clientalife="), "first load summary line");
-    check(!has_log("AVATAR flags: natnpc"), "first load no per-key line");
+    check(has_log("flags.dup key=natnpc lines=2:1,3:0,5:1 win=1"), "dup logged with line numbers");
+    check(has_log("flags.summary clientalife="), "first load summary line");
+    check(!has_log("flags.change key=natnpc"), "first load no per-key line");
     g_log.clear();
     write_text(fp, "beacon=0\nnatnpc=1\nhz=12.5\nclsid=Nola_RemoteTarget\n", false);
     flags_poll(10, true);
-    check(has_log("AVATAR flags: beacon 1 -> 0"), "reload logs lua-known change");
-    check(has_log("AVATAR flags: hz 10 -> 12.5"), "reload logs float change");
+    check(has_log("flags.change key=beacon from=1 to=0 src=file"), "reload logs lua-known change");
+    check(has_log("flags.change key=hz from=10 to=12.5 src=file"), "reload logs float change");
     check(flag("clsid").str() == "Nola_RemoteTarget", "string value keeps underscores");
-    check(!has_log("AVATAR flags: clientalife="), "no summary on reload");
+    check(!has_log("flags.summary clientalife="), "no summary on reload");
     g_log.clear();
     flags_poll(20, true);
-    check(!has_log("AVATAR flags:"), "no log without change");
+    check(!has_log("flags.change "), "no log without change");
     write_text(fp, "beacon=1\nnatnpc=1\n", false);
     flags_poll(30, true);
     check(fs("pahitslot") == "ContextualSlot" && flag("pahitslot").k == Val::s, "HIT7 pahitslot string default row");
     g_log.clear();
     write_text(fp, "beacon=1\nnatnpc=1\npahitslot=MainActionSlot\n", false);
     flags_poll(32, true);
-    check(fs("pahitslot") == "MainActionSlot" && has_log("AVATAR flags: pahitslot ContextualSlot -> MainActionSlot"), "HIT7 pahitslot live-read from flags.txt");
+    check(fs("pahitslot") == "MainActionSlot" && has_log("flags.change key=pahitslot from=ContextualSlot to=MainActionSlot src=file"), "HIT7 pahitslot live-read from flags.txt");
     g_log.clear();
     write_text(fp, "beacon=1\nnatnpc=1\npahitslot=ContextualSlot\n", false);
     flags_poll(34, true);
-    check(fs("pahitslot") == "ContextualSlot" && has_log("AVATAR flags: pahitslot MainActionSlot -> ContextualSlot"), "HIT7 pahitslot live-read back");
+    check(fs("pahitslot") == "ContextualSlot" && has_log("flags.change key=pahitslot from=MainActionSlot to=ContextualSlot src=file"), "HIT7 pahitslot live-read back");
     check(Flag{"paadd"}.i() == 1 && fs("paaddslot") == "ContextualSlot" && Flag{"paaddbi"}.d() == 0.2 && Flag{"paaddbo"}.d() == 0.25, "RL1 additive action layer default rows");
     check(Flag{"pawrl"}.i() == 1 && Flag{"pawrlchr"}.i() == 1 && Flag{"pawrlhold"}.i() == 1 && Flag{"pwskel"}.i() == 1, "RL2 weapon reload clip default rows");
     // N1: unchanged flags.txt does not re-read after 5s, and external hc_hook prevents hostcfg flapping
@@ -235,7 +235,7 @@ static void t_flags_poll(const std::wstring& dir)
         g_log.clear();
         // Poll 10s later with unchanged file: must not re-read or flap
         flags_poll(60, false);
-        check(fs("difficulty") == "Easy" && cbFires == 0 && !has_log("AVATAR flags: difficulty"), "N1 unchanged file after 10s does not flap");
+        check(fs("difficulty") == "Easy" && cbFires == 0 && !has_log("flags.change key=difficulty"), "N1 unchanged file after 10s does not flap");
         // Force reload with same file: external hc_hook must keep live=Easy and not bounce
         flags_poll(61, true);
         check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Hard", "N1 forced reload skips live overwrite of session-adopted key");
@@ -266,12 +266,12 @@ static void t_role(const std::wstring& dir)
     bool sw = set_session_role("client", "test join");
     check(sw && role() == "client" && is_client() && !is_host() && boot_role() == "host", "J3 runtime switch to client");
     check(cbs == 1 && cbTo == "client", "J3 role callback fired once");
-    check(has_log("NOLA role: host -> client (test join; boot role host)"), "J3 role switch logged");
+    check(has_log("role.switch from=host to=client why=\"test join\" boot=host"), "J3 role switch logged");
     check(fi("alifeoff", -1) == 1 && fi("synctime", -1) == 1 && fi("syncthresh", -1) == 300 && fi("qnode", -1) == 1 && fi("emstart", -1) == 2, "J3 client role defaults applied");
     check(fi("aiwatch", -1) == 0 && fi("relmir", -1) == 0 && fi("lockfirst", -1) == 0 && fi("qmrmhost", -1) == 0, "J3 host-only defaults back to base");
     flags_poll(41, true);
     check(fi("relfoe", -1) == 1, "J3 flags.txt value wins over the role default");
-    check(has_log("NOLA x0 flags: role client defaults:"), "J3 role defaults logged");
+    check(has_log("flags.role_defaults role=client changed="), "J3 role defaults logged");
     g_log.clear();
     log("x");
     check(!g_log.empty() && g_log.back() == "[NOLA:client] x", "J3 log prefix follows the runtime role");
@@ -415,8 +415,8 @@ static void t_bridge(const std::wstring& dir)
     C.take_in(b2, 1.8, ch);
     check(!ch && C.snap.seq == 2, "same t not new");
     C.take_in("{\"v\":1,\"t\":1}", 1.9, ch);
-    check(!ch && C.proto_err == "remoto v=1 local v=2", "proto error text");
-    check(!C.logs.empty() && C.logs.back().rfind("PROTO ERRO:", 0) == 0, "proto error log");
+    check(!ch && C.proto_err == "remote_v=1 local_v=2", "proto error text");
+    check(!C.logs.empty() && C.logs.back().rfind("net.proto_err view=0 remote_v=1 local_v=2 act=ignore", 0) == 0, "proto error log");
     std::string q;
     bool qhas = false;
     H.mbox.on = [] { return true; };
@@ -487,9 +487,14 @@ static void t_fake_pair()
     check(C.peer.p.role == "host" && H.peer.p.role == "client" && C.peer.p.live && H.peer.p.live, "fake pair: peers up and live");
     std::string hs = H.nr.ack_out;
     check(!hs.empty() && hs.rfind("#AK:bbbb02.", 0) == 0, "fake pair: host acks the client nonce");
-    bool resent = false;
-    for (auto& l : H.logs) if (l.find("NOLA netrel: sem ack, reenviado: J=ev2") != std::string::npos) resent = true;
+    bool resent = false, rel10 = false;
+    for (auto& l : H.logs)
+    {
+        if (l.find("net.rel_resend item=J=ev2") != std::string::npos) resent = true;
+        if (l.find("net.rel10 pend=") != std::string::npos && l.find(" resend=") != std::string::npos && l.find(" ack_rx=") != std::string::npos && l.find(" ack_tx=") != std::string::npos) rel10 = true;
+    }
     check(resent, "fake pair: resend logged");
+    check(rel10, "fake pair: net.rel10 telemetry logged");
     double recv0 = C.snap.recv;
     for (int i = 0; i < 150; ++i)
     {
@@ -722,7 +727,7 @@ static void t_views_ur()
     check(all, "views: #UR relayed by the host reaches all 3 clients, client 2 through its own NetRel resend after a 3 s gap");
     check(seen[1].size() == 1, "views: #UR delivered once to the client behind the gap");
     bool resent = false;
-    for (auto& l : H.logs) if (l.find("reenviado: UR=2.0,1,P,A012A,2") != std::string::npos) resent = true;
+    for (auto& l : H.logs) if (l.find("net.rel_resend item=UR=2.0,1,P,A012A,2") != std::string::npos) resent = true;
     check(resent, "views: host resend of #UR to the client behind the gap logged");
 }
 
@@ -774,6 +779,22 @@ static void t_log()
     int cnt = 0;
     for (auto& l : g_log) if (l == "[NOLA:host] a") ++cnt;
     check(cnt == 2, "log_n cap");
+    g_log.clear();
+    log_every("test_sup_key", 0.02, "io.ping v=1");
+    log_every("test_sup_key", 0.02, "io.ping v=2");
+    log_every("test_sup_key", 0.02, "io.ping v=3");
+    Sleep(35);
+    log_every("test_sup_key", 0.02, "io.ping v=4");
+    check(g_log.size() == 2 && g_log[0] == "[NOLA:host] io.ping v=1" && g_log[1] == "[NOLA:host] io.ping v=4 suppressed=2",
+          "log_every appends suppressed=N in logfmt");
+    std::string sl = sys_line();
+    check(sl.rfind("sys.stat60 ws_mb=", 0) == 0 && sl.find(" peak_mb=") != std::string::npos && sl.find(" priv_mb=") != std::string::npos &&
+              sl.find(" hnd=") != std::string::npos && sl.find(" uobj=") != std::string::npos && sl.find(" epoch=") != std::string::npos && sl.find(" hangs=") != std::string::npos,
+          "sys_line emits locked sys.stat60 logfmt");
+    std::string pl = perf_window_line(false);
+    check(pl.rfind("perf.stat60 top=\"", 0) == 0 && pl.find("\" nat=\"") != std::string::npos && pl.find(" tcb_exc=") != std::string::npos &&
+              pl.find(" post_drop=") != std::string::npos && pl.find(" findall_top=") != std::string::npos,
+          "perf_window_line emits locked perf.stat60 logfmt");
 }
 
 static void t_diag()
@@ -788,21 +809,21 @@ static void t_diag()
     nola::diag::note("test|on", "on", 1, [] { return std::string("NOLA diag suppressed line"); });
     check(g_log.size() == 1 && g_log[0].find("NOLA diag first line") != std::string::npos, "diag enabled logs the first key");
     // Heartbeat span after >=60s uses now - e.last (not 0.0s).
-    nola::diag::note("test|on", "on", 65.0, [] { return std::string("NOLA diag hb"); });
-    check(g_log.size() == 2 && g_log[1].find("over 65.0 s") != std::string::npos, "diag heartbeat reports real span");
+    nola::diag::note("test|on", "on", 65.0, [] { return std::string("diag.test step=hb"); });
+    check(g_log.size() == 2 && g_log[1].find("hb_suppressed=1 hb_span_s=65.0") != std::string::npos, "diag heartbeat reports real span in logfmt");
     // Re-entrant note() inside msg() must not deadlock.
     nola::diag::note("test|reent", "a", 70.0, [] {
-        nola::diag::note("test|reent2", "b", 70.0, [] { return std::string("NOLA diag nested"); });
-        return std::string("NOLA diag outer");
+        nola::diag::note("test|reent2", "b", 70.0, [] { return std::string("diag.test step=nested"); });
+        return std::string("diag.test step=outer");
     });
-    check(has_log("NOLA diag nested") && has_log("NOLA diag outer"), "diag re-entrant note inside msg does not deadlock");
+    check(has_log("diag.test step=nested") && has_log("diag.test step=outer"), "diag re-entrant note inside msg does not deadlock");
     // Overflow cap keeps table bounded and normalizes cause to overflow.
     for (int i = 0; i < 4200; ++i)
-        nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001, [&] { return "NOLA ovf " + std::to_string(i); });
+        nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001, [&] { return "diag.ovf i=" + std::to_string(i); });
     // Summary still emits even when min log level is Warn.
     set_log_level(LogLevel::Warn);
     nola::diag::summary();
-    check(!g_log.empty() && g_log.back().find("NOLA diag summary") != std::string::npos && g_log.back().find("unique=4096") != std::string::npos, "diag summary caps keys at kMaxKeys and emits under Warn");
+    check(!g_log.empty() && g_log.back().find("diag.summary unique=4096") != std::string::npos && g_log.back().find(" span_s=") != std::string::npos, "diag summary caps keys at kMaxKeys and emits under Warn");
     set_log_level(LogLevel::Info);
     nola::diag::set_enabled(false);
     nola::diag::reset();

@@ -37,12 +37,12 @@
         if (!key.empty() && !slot.empty() && slot[0] == 'r' && age > lease)
         {
             r.clear();
-            if (!s.ageLog) { s.ageLog = true; logl("NOLA b164 lease: " + slot + " " + key + " solto (o outro jogador sem snapshot ha " + std::to_string((int)age) + " s > " + std::to_string((int)lease) + " s)"); }
+            if (!s.ageLog) { s.ageLog = true; logl("npc.b164_lease act=release why=peer_stale slot=" + slot + " key=" + lf_q(key) + " age_s=" + std::to_string((int)age) + " lease_s=" + std::to_string((int)lease)); }
         }
         else if (!key.empty() && hmax > 0 && now - s.since > hmax)
         {
             r.clear();
-            if (!s.capLog) { s.capLog = true; logl("NOLA b164 lease: " + slot + " " + key + " solto (aberto ha mais de " + std::to_string((int)hmax) + " s)"); }
+            if (!s.capLog) { s.capLog = true; logl("npc.b164_lease act=release why=max_hold slot=" + slot + " key=" + lf_q(key) + " max_s=" + std::to_string((int)hmax)); }
         }
         return r;
     }
@@ -71,7 +71,7 @@
             {
                 int k = interaction_set(o, true);
                 ++n;
-                logl("NOLA b164 lease: corpo " + w2u(o->GetName()) + " sem dono ha " + std::to_string((int)lease) + " s: interacao de volta (" + std::to_string(k) + " componentes)");
+                logl("npc.b164_lease act=restore_inter body=" + lf_q(w2u(o->GetName())) + " lease_s=" + std::to_string((int)lease) + " comps=" + std::to_string(k));
             }
             it = g_off.erase(it);
         }
@@ -116,8 +116,8 @@
         g_sw.push_back(s);
         ++g_swN;
         char b[400];
-        snprintf(b, sizeof b, "NOLA b164 um corpo: %s: o corpo de saque veste o corpo nativo %s (%s, partes=%d diferencas=%d%s); o nativo fica escondido",
-                 hid.c_str(), w2u(src->GetName()).c_str(), nat ? "copia natnpc" : "gemeo do cliente", (int)ps.size(), mism, why.empty() ? "" : (" porque:" + why.substr(0, 160)).c_str());
+        snprintf(b, sizeof b, "npc.b164_swap hid=%s src=%s kind=%s parts=%d mism=%d why=%s",
+                 hid.c_str(), lf_q(w2u(src->GetName())).c_str(), nat ? "nat_copy" : "client_twin", (int)ps.size(), mism, why.empty() ? "none" : lf_q(why.substr(0, 160)).c_str());
         logl(b);
         return true;
     }
@@ -135,7 +135,7 @@
                 set_hidden(s, false);
                 interaction_off(s);
                 ++g_unswN;
-                logl("NOLA b164 um corpo: " + it->hid + ": corpo de saque saiu -> corpo nativo " + w2u(s->GetName()) + " de volta (sem interacao)");
+                logl("npc.b164_unswap hid=" + it->hid + " src=" + lf_q(w2u(s->GetName())));
                 it = g_sw.erase(it);
                 continue;
             }
@@ -163,7 +163,7 @@
     auto b164_status_api() -> std::string
     {
         char b[200];
-        snprintf(b, sizeof b, "b164: leases=%d claims_off=%d um_corpo pares=%d trocas=%d devolvidos=%d tabelas qi_npc=%d qr_npc=%d",
+        snprintf(b, sizeof b, "b164: leases=%d claims_off=%d swap_pairs=%d swaps=%d unswaps=%d qi_npc=%d qr_npc=%d",
                  (int)g_lk.size(), (int)g_off.size(), (int)g_sw.size(), g_swN, g_unswN,
                  (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
         return b;

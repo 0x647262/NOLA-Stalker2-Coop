@@ -222,8 +222,8 @@ std::string mod_manifest()
     if (!a.logged)
     {
         a.logged = true;
-        if (a.data.rootEmpty) x0::log("NOLA #HM manifest: install root unresolved; mod set hash is empty");
-        else if (a.data.unread) x0::log("NOLA #HM manifest: " + std::to_string(a.data.unread) + " file(s) unreadable; manifest is incomplete");
+        if (a.data.rootEmpty) x0::log(x0::LogLevel::Warn, "session.manifest ok=0 why=install_root_unresolved");
+        else if (a.data.unread) x0::logf(x0::LogLevel::Warn, "session.manifest ok=0 why=unreadable_files unread=%llu", a.data.unread);
         if (!a.data.joined.empty()) x0::write_text(x0::bridge_file(L"mod_manifest.txt"), a.data.joined);
     }
     return a.data.digest;
@@ -253,7 +253,7 @@ std::string build_id()
     unsigned long long sz = 0;
     uint64_t dg = 0;
     if (!m.empty() && hash_path(m, sz, dg)) cached = nola::hash::hex64(dg);
-    else { cached = nola::hash::hex64(nola::hash::xxh64(__DATE__ " " __TIME__)); x0::log("NOLA build id: module hash unavailable; using compile-time fallback"); }
+    else { cached = nola::hash::hex64(nola::hash::xxh64(__DATE__ " " __TIME__)); x0::log(x0::LogLevel::Warn, "session.build_id ok=0 why=module_hash_unavailable fallback=compile_time"); }
     return cached;
 }
 
@@ -643,7 +643,7 @@ class XEnv : public Env
             std::string lk = s2m_travel_ft_lock();
             if (!lk.empty()) return lk;
         }
-        return x0::story_locked() ? "dialogo" : "";
+        return x0::story_locked() ? "dialog" : "";
     }
     bool cineGodHeld() override { return x0::fi("godown", 1) == 1 && ((x0::port(x0::Mod::travel) && s2m_travel_god_held()) || s2m_damage_god_held()); }
 
@@ -700,7 +700,7 @@ extern "C" bool s2m_session_em_resume_manual()
 {
     if (g_session) return g_session->emResumeManual();
     bool ok = g_env.cmdEm("XResumeScheduledEmission");
-    x0::log(std::string("NOLA emission: manual emresume (no session) -> XResumeScheduledEmission ok=") + (ok ? "true" : "false"));
+    x0::logf("session.em_resume ok=%d act=manual_no_session cmd=XResumeScheduledEmission", ok ? 1 : 0);
     return ok;
 }
 extern "C" void s2m_session_clock_ping() { if (g_session) g_session->clockPing(); }
@@ -708,7 +708,7 @@ extern "C" bool s2m_session_hc_adopted(const char* key) { return g_session && ke
 extern "C" void s2m_session_clock_state(char* out, int n)
 {
     if (!out || n <= 0) return;
-    std::string s = g_session ? g_session->clockState() : std::string("NOLA clock state: no session");
+    std::string s = g_session ? g_session->clockState() : std::string("session.clock_state ok=0 why=no_session");
     if ((int)s.size() >= n) s.resize((size_t)n - 1);
     std::memcpy(out, s.c_str(), s.size() + 1);
 }

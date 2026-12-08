@@ -42,6 +42,25 @@ namespace s2m_quest
 
         x0::Ref R(Id a) { return a ? x0::Ref::addr(a) : x0::Ref{}; }
 
+        enum TrigRc : int
+        {
+            kTrigNoGuid = -11,
+            kTrigNoNative = -10,
+            kTrigOffThread = -9,
+            kTrigSehExc = -8,
+            kTrigNotEntered = -7,
+            kTrigNotLoaded = -6,
+            kTrigNoMgr = -5,
+            kTrigWrongUnit = -4,
+            kTrigNoUnit = -3,
+            kTrigBadBuild = -2,
+            kTrigBadGuid = -1,
+            kTrigAlready = 0,
+            kTrigOk = 1,
+            kTrigChanged = 2,
+            kTrigStillIn = 3,
+        };
+
         x0::Ref mediator() { return x0::find_path(L"/Script/Stalker2.Default__CppMediator"); }
 
         struct ProdEnv final : Env
@@ -154,14 +173,14 @@ namespace s2m_quest
                 x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
                 if (!rk)
                 {
-                    err = "CustomConsoleManagerRK ausente";
+                    err = "no_rk_mgr";
                     return false;
                 }
                 x0::Call c(rk, L"XCreateItemInInventoryByID");
                 c.s(L"PrototypeID", W(sid)).i(L"ObjUID", 0).i(L"Count", n).f(L"Durability", 1.0f);
                 if (!c.run())
                 {
-                    err = "XCreateItemInInventoryByID falhou";
+                    err = "create_item_failed";
                     return false;
                 }
                 return true;
@@ -175,7 +194,7 @@ namespace s2m_quest
                 c.s(L"SID", W(sid));
                 if (!c.run())
                 {
-                    err = std::string(fn) + " falhou";
+                    err = std::string(fn) + "_failed";
                     return call_failed;
                 }
                 return call_ok;
@@ -191,7 +210,7 @@ namespace s2m_quest
                 if (win >= 0) c.b(L"bWin", win == 1);
                 if (!c.run())
                 {
-                    err = std::string(fn) + " falhou";
+                    err = std::string(fn) + "_failed";
                     return call_failed;
                 }
                 return call_ok;
@@ -204,7 +223,7 @@ namespace s2m_quest
                 c.s(L"SID", W(var)).b(L"InValue", v);
                 if (!c.run())
                 {
-                    err = "XSetGlobalBool falhou";
+                    err = "set_global_bool_failed";
                     return call_failed;
                 }
                 return call_ok;
@@ -214,13 +233,13 @@ namespace s2m_quest
                 x0::Ref mp = x0::first_of(L"CustomConsoleManagerMP");
                 if (!mp)
                 {
-                    err = "CustomConsoleManagerMP ausente";
+                    err = "no_mp_mgr";
                     return false;
                 }
                 s2m_ls_before_load();
                 if (!x0::call0(mp, L"XLoadLastSave"))
                 {
-                    err = "XLoadLastSave falhou";
+                    err = "load_last_save_failed";
                     return false;
                 }
                 return true;
@@ -328,12 +347,12 @@ namespace s2m_quest
                 x0::Ref w = x0::first_of(L"InventoryNew");
                 if (!w)
                 {
-                    err = "InventoryNew ausente";
+                    err = "no_inv_widget";
                     return false;
                 }
                 if (!x0::call0(w, W(fn).c_str()))
                 {
-                    err = std::string(fn) + " falhou";
+                    err = std::string(fn) + "_failed";
                     return false;
                 }
                 return true;
@@ -342,7 +361,7 @@ namespace s2m_quest
             std::string bind_d() override
             {
                 int id = x0::key(x0::Mod::quest, 'D', [] { key_d_pressed(); });
-                return id >= 0 ? std::string("ok") : std::string("erro x0::key");
+                return id >= 0 ? std::string("ok") : std::string("key_bind_failed");
             }
 
             bool lead_mine() override { return s2m_lock::lead_mine(); }
@@ -416,7 +435,7 @@ namespace s2m_quest
                 Id p = pawn_pc();
                 int r = s2m_qbranch::trig_enter(guid, p, info, mode);
                 Id q = pawn();
-                if (r == -4 && q && q != p) r = s2m_qbranch::trig_enter(guid, q, info, mode);
+                if (r == kTrigWrongUnit && q && q != p) r = s2m_qbranch::trig_enter(guid, q, info, mode);
                 return r;
             }
         };

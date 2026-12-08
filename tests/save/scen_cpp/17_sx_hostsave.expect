@@ -22,7 +22,8 @@ STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
-LOG NOLA n7: host: pawn no mundo; passos no save carregado kh=3
+LOG save.host_ready kh=3
+LOG wpkg.freeze ok=0 hs=0 kh=3 err=unsupported
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
@@ -41,7 +42,8 @@ STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
-LOG NOLA n7: host carregou um save (#1): geracao 4, kh=3
+LOG save.host_load hl=1 gen=4 kh=3
+LOG wpkg.freeze ok=0 hs=0 kh=3 err=unsupported
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
@@ -49,8 +51,8 @@ CMD sxhost recusado: o host precisa salvar
 CMD ticks 3 1
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB joinAutoSave
-LOG NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since: host join autosave #1 (XTriggerForcedAutoSave through the co-op save mask, ok=true)
-LOG NOLA sxjoin: host join autosave #1 at t=31.0: kh trigger=3 after-call=3, save before=STEAM=1:1;NULL=- after-call=STEAM=1:1;NULL=-
+LOG join.host_autosave ok=1 try=1
+LOG join.host_autosave act=probe try=1 t=31.0 kh_trig=3 kh_after=3 sig_before=STEAM=1:1;NULL=- sig_after=STEAM=1:1;NULL=-
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 CMD ticks 22 1
@@ -73,8 +75,8 @@ STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB joinAutoSave
-LOG NOLA sxjoin: host: a client waits for the host save, but the host loaded a save and has not saved since: host join autosave #2 (XTriggerForcedAutoSave through the co-op save mask, ok=true)
-LOG NOLA sxjoin: host join autosave #2 at t=51.0: kh trigger=3 after-call=3, save before=STEAM=1:1;NULL=- after-call=STEAM=1:1;NULL=-
+LOG join.host_autosave ok=1 try=2
+LOG join.host_autosave act=probe try=2 t=51.0 kh_trig=3 kh_after=3 sig_before=STEAM=1:1;NULL=- sig_after=STEAM=1:1;NULL=-
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
@@ -88,9 +90,9 @@ STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
-LOG NOLA n7: host salvou (#1): kh=3
-LOG NOLA sxjoin: host join autosave #2 detected as save #1 10.0 s after the trigger: kh trigger=3 after-call=3 detection=3, save before=STEAM=1:1;NULL=- after-call=STEAM=1:1;NULL=- detection=STEAM=2:2;NULL=-
-LOG NOLA wpkg: host save #1 (kh=3) NOT frozen: unsupported; clients get no world package for it
+LOG save.host_save hs=1 kh=3
+LOG join.host_autosave act=detected try=2 hs=1 elapsed_s=10.0 kh_trig=3 kh_after=3 kh_det=3 sig_before=STEAM=1:1;NULL=- sig_after=STEAM=1:1;NULL=- sig_det=STEAM=2:2;NULL=-
+LOG wpkg.freeze ok=0 hs=1 kh=3 err=unsupported
 STUB sxHost 3 -> recusado: o host precisa salvar
 STUB sxHost 3 -> recusado: o host precisa salvar
 STUB sxHost 3 -> recusado: o host precisa salvar

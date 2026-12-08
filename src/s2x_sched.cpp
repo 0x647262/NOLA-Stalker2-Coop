@@ -17,6 +17,27 @@ namespace x0
     namespace
     {
         const char* kNames[] = {"x0", "bodies", "damage", "npc", "items", "world", "pop", "quest", "lock", "save", "travel", "session"};
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
         DWORD g_gameThread = 0;
         double g_fStart = -1, g_prevMod = 0, g_prevTopMs = 0;
         std::string g_prevTop;
@@ -147,7 +168,7 @@ namespace x0
         std::lock_guard<std::mutex> g(S.qmu);
         if (S.posted.size() >= 4096)
         {
-            if (++S.dropped == 1) log(LogLevel::Warn, "NOLA x0 post: queue overflow (4096); first cross-thread callback dropped");
+            if (++S.dropped == 1) log(LogLevel::Warn, "sched.post_overflow cap=4096 act=drop");
             return;
         }
         S.posted.push_back(std::move(fn));
@@ -242,7 +263,7 @@ namespace x0::in
             int errs = 0;
             bool off = false;
             sched().guard("init", r.m, errs, off, [&] { r.init(); });
-            logf("NOLA x0 module %s registered (port=%d)", r.id, (int)port(r.m));
+            logf("sched.mod_reg mod=%s port=%d", r.id, (int)port(r.m));
         }
     }
 
@@ -263,23 +284,17 @@ namespace x0::in
         catch (const std::exception& e)
         {
             ++errs;
-            char b[400];
-            std::snprintf(b, sizeof b, "NOLA x0 error %s/%s #%d: %s", mod_name(m), what, errs, e.what());
-            if (errs <= errmax) log(LogLevel::Error, b);
+            if (errs <= errmax) logf(LogLevel::Error, "sched.err mod=%s row=%s count=%d err=%s", mod_name(m), lf_q(what).c_str(), errs, lf_q(e.what()).c_str());
         }
         catch (...)
         {
             ++errs;
-            char b[200];
-            std::snprintf(b, sizeof b, "NOLA x0 error %s/%s #%d: exception", mod_name(m), what, errs);
-            if (errs <= errmax) log(LogLevel::Error, b);
+            if (errs <= errmax) logf(LogLevel::Error, "sched.err mod=%s row=%s count=%d err=unknown_exception", mod_name(m), lf_q(what).c_str(), errs);
         }
         if (errs >= errmax)
         {
             off = true;
-            char b[200];
-            std::snprintf(b, sizeof b, "NOLA x0 %s/%s switched OFF after %d errors", mod_name(m), what, errs);
-            log(LogLevel::Error, b);
+            logf(LogLevel::Error, "sched.row_off mod=%s row=%s errs=%d", mod_name(m), lf_q(what).c_str(), errs);
         }
         return false;
     }
@@ -321,16 +336,16 @@ namespace x0::in
         {
             nola::diag::note("SYNC|io|rate", io20 ? "20hz" : "10hz", t, [&] {
                 char b[220];
-                std::snprintf(b, sizeof b, "NOLA SYNC io: rate=%s step_ms=%.0f urgent_flushes=%lld last_why=%s%s",
-                              io20 ? "20Hz" : "10Hz", step50 * 1000.0, (long long)ioUrgentN,
-                              ioUrgentWhy.empty() ? "-" : ioUrgentWhy.c_str(), nola::time::st(wall_ms()).c_str());
+                std::snprintf(b, sizeof b, "sched.io_rate rate_hz=%d step_ms=%.0f urgent=%lld last_why=%s%s",
+                              io20 ? 20 : 10, step50 * 1000.0, (long long)ioUrgentN,
+                              ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), nola::time::st(wall_ms()).c_str());
                 return std::string(b);
             });
             if (urgentFired)
                 nola::diag::note("SYNC|io|urgent", ioUrgentWhy.empty() ? "-" : ioUrgentWhy, t, [&] {
                     char b[200];
-                    std::snprintf(b, sizeof b, "NOLA SYNC io urgent flush: why=%s count=%lld%s",
-                                  ioUrgentWhy.empty() ? "-" : ioUrgentWhy.c_str(), (long long)ioUrgentN, nola::time::st(wall_ms()).c_str());
+                    std::snprintf(b, sizeof b, "sched.io_urgent why=%s count=%lld%s",
+                                  ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), (long long)ioUrgentN, nola::time::st(wall_ms()).c_str());
                     return std::string(b);
                 });
         }
@@ -469,11 +484,12 @@ namespace x0::in
     {
         PROCESS_MEMORY_COUNTERS_EX pmc{};
         pmc.cb = sizeof(pmc);
-        double wsMb = 0, privMb = 0;
+        int64_t wsMb = 0, peakMb = 0, privMb = 0;
         if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
         {
-            wsMb = (double)pmc.WorkingSetSize / (1024.0 * 1024.0);
-            privMb = (double)pmc.PrivateUsage / (1024.0 * 1024.0);
+            wsMb = (int64_t)((pmc.WorkingSetSize + (512ULL * 1024ULL)) / (1024ULL * 1024ULL));
+            peakMb = (int64_t)((pmc.PeakWorkingSetSize + (512ULL * 1024ULL)) / (1024ULL * 1024ULL));
+            privMb = (int64_t)((pmc.PrivateUsage + (512ULL * 1024ULL)) / (1024ULL * 1024ULL));
         }
         DWORD handles = 0;
         GetProcessHandleCount(GetCurrentProcess(), &handles);
@@ -487,11 +503,13 @@ namespace x0::in
             rappsN = B.rapps.size();
             for (const auto& vw : B.vw) { nrP += vw.nr.p.size(); nrSeen += vw.nr.seen.size(); }
         }
-        char b[420];
+        char b[512];
         std::snprintf(b, sizeof b,
-                      "NOLA sys 60 s: ws=%.0fMB priv=%.0fMB handles=%lu uobj=%lld epoch=%llu hangs=%u "
-                      "netrel=%zu/%zu apps=%zu/%zu ref=%zu/%zu/%zu/%zu/%zu nat_npc=%d(L%d/D%d/P%d)",
-                      wsMb, privMb, (unsigned long)handles, (long long)rp.uobjects, (unsigned long long)g_lastEpoch,
+                      "sys.stat60 ws_mb=%lld peak_mb=%lld priv_mb=%lld hnd=%lu uobj=%lld epoch=%llu hangs=%u "
+                      "nr_pend=%zu nr_seen=%zu lapps=%zu rapps=%zu ref_all=%zu ref_first=%zu ref_path=%zu ref_fn=%zu ref_po=%zu "
+                      "nat_host=%d nat_live=%d nat_dead=%d nat_park=%d",
+                      (long long)wsMb, (long long)peakMb, (long long)privMb, (unsigned long)handles,
+                      (long long)rp.uobjects, (unsigned long long)g_lastEpoch,
                       (unsigned)nola::watchdog::Watchdog::get().hang_count(),
                       nrP, nrSeen, lappsN, rappsN,
                       rp.cache_all, rp.cache_first, rp.cache_path, rp.cache_fn, rp.cache_po,
@@ -627,42 +645,44 @@ namespace x0::in
             if (reset_win) { r.dn = 0; r.dms = 0; r.dmx = 0; r.dover = 0; }
         }
         std::sort(tops.begin(), tops.end(), [](const TopR& a, const TopR& b) { return a.dms > b.dms; });
-        std::string o = "NOLA perf 60 s: top=[";
+        std::string topStr;
         for (size_t i = 0; i < tops.size() && i < 5; ++i)
         {
             char b[128];
             std::snprintf(b, sizeof b, "%s%s %.1f/%.1fms(%lld%s)", i ? ", " : "", tops[i].name.c_str(), tops[i].dms, tops[i].dmx, (long long)tops[i].dn,
                           tops[i].dover ? ",>8" : "");
-            o += b;
+            topStr += b;
         }
-        o += "]";
         RefPerf rp = ref_perf_fn() ? ref_perf_fn()(reset_win) : RefPerf{};
         NatPerfInfo np = nat_perf_fn() ? nat_perf_fn()(reset_win) : NatPerfInfo{};
+        std::string natStr;
+        int64_t tcbExc = 0;
+        int64_t natPe = 0;
         if (np.ok)
         {
             std::vector<NatStepPerf> ns = np.steps;
             std::sort(ns.begin(), ns.end(), [](const NatStepPerf& a, const NatStepPerf& b) { return a.dms > b.dms; });
-            o += " nat=[";
             int shown = 0;
-            int64_t tcbExc = 0;
             for (auto& st : np.steps) tcbExc += st.exc;
+            natPe = np.pe_fail;
             for (auto& st : ns)
             {
                 if (st.dms < 0.05 && st.exc == 0) continue;
                 char b[96];
                 std::snprintf(b, sizeof b, "%s%s %.1f/%.1fms", shown ? ", " : "", st.name, st.dms, st.dmx);
-                o += b;
+                natStr += b;
                 if (++shown >= 4) break;
             }
-            char nb[128];
-            std::snprintf(nb, sizeof nb, "] tcb_exc=%lld nat_pe=%lld", (long long)tcbExc, (long long)np.pe_fail);
-            o += nb;
         }
-        char tail[256];
+        std::string o = "perf.stat60 top=\"" + topStr + "\" nat=\"" + natStr + "\"";
+        char tail[320];
         std::string topFind = rp.top_finds.empty() ? "-" : (rp.top_finds[0].cls + ":" + std::to_string((long long)rp.top_finds[0].calls) + "/" + std::to_string((int)(rp.top_finds[0].ms + 0.5)) + "ms");
-        std::snprintf(tail, sizeof tail, " drops=post:%lld/hook:%lld pe_fail=%lld no_fn=%lld findall=%lld(hit=%lld %.1fms max=%.1fms top=%s)",
+        std::snprintf(tail, sizeof tail,
+                      " tcb_exc=%lld nat_pe=%lld post_drop=%lld hook_drop=%lld pe_fail=%lld no_fn=%lld "
+                      "findall=%lld findall_hit=%lld findall_ms=%.1f findall_max_ms=%.1f findall_top=%s",
+                      (long long)tcbExc, (long long)natPe,
                       (long long)sched().dropped, (long long)rp.hdrop, (long long)rp.pe_fail, (long long)rp.no_fn,
-                      (long long)rp.find_calls, (long long)rp.find_hits, rp.find_ms, rp.find_max_ms, topFind.c_str());
+                      (long long)rp.find_calls, (long long)rp.find_hits, rp.find_ms, rp.find_max_ms, lf_q(topFind).c_str());
         o += tail;
         return o;
     }
@@ -770,7 +790,7 @@ namespace x0::in
         {
             std::string r = cmd_run(l);
             out += "> " + l + "\n" + r + "\n";
-            log("NOLA x0 devcmd: " + l);
+            log("x0.devcmd line=" + lf_q(l));
         }
         append_text(bridge_file(L"s2cmd_out.txt"), out);
 #endif
@@ -806,9 +826,9 @@ namespace x0::in
                 else ++g_fgBkt[4];
                 static const Flag f_stallms{"stallms", 250.0};
                 if (gapMs >= f_stallms.d())
-                    logf(LogLevel::Warn, "NOLA stall: gap=%.0f ms mod_prev=%.1f ms top=%s %.1f ms nat_prev=%.1f ms nat_top=%s %.1f ms",
-                         gapMs, g_prevMod, g_prevTop.empty() ? "-" : g_prevTop.c_str(), g_prevTopMs,
-                         g_prevNat, g_prevNatTop.empty() ? "-" : g_prevNatTop.c_str(), g_prevNatTopMs);
+                    logf(LogLevel::Warn, "perf.stall ms=%.1f mod_ms=%.1f top=%s top_ms=%.1f nat_ms=%.1f nat_top=%s nat_top_ms=%.1f",
+                         gapMs, g_prevMod, g_prevTop.empty() ? "-" : lf_q(g_prevTop).c_str(), g_prevTopMs,
+                         g_prevNat, g_prevNatTop.empty() ? "-" : lf_q(g_prevNatTop).c_str(), g_prevNatTopMs);
             }
             fl_last = t;
             ++g_fgN;
@@ -821,7 +841,7 @@ namespace x0::in
                 g_lastFgNolaAvg = avgNola;
                 g_lastFgNolaMax = g_fgNolaMax;
                 for (int i = 0; i < 5; ++i) g_lastFgBkt[i] = g_fgBkt[i];
-                logf("NOLA framegap 10 s: frames=%lld frame_gap_max=%.0f ms bkt=<16:%u,33:%u,50:%u,100:%u,100+:%u nola_avg=%.2f ms nola_max=%.1f ms",
+                logf("perf.framegap10 frames=%lld max_ms=%.1f b0=%u b1=%u b2=%u b3=%u b4=%u nola_avg_ms=%.2f nola_max_ms=%.1f",
                      (long long)g_fgN, g_fgMax * 1000.0, g_fgBkt[0], g_fgBkt[1], g_fgBkt[2], g_fgBkt[3], g_fgBkt[4], avgNola, g_fgNolaMax);
                 fl_stat = t; g_fgMax = 0; g_fgN = 0;
                 g_fgNolaSum = 0; g_fgNolaMax = 0;
@@ -849,9 +869,10 @@ namespace x0::in
                 at = now();
                 auto& B = bridge();
                 char b[300];
-                std::snprintf(b, sizeof b, "NOLA x0 60 s: out=%lld in=%lld peer=%d live=%d nonce=%s ", (long long)B.outs, (long long)B.ins, (int)B.peer.p.state, (int)B.peer.p.live,
+                std::snprintf(b, sizeof b, "x0.stat60 out=%lld in=%lld peer=%d live=%d nonce=%s", (long long)B.outs, (long long)B.ins, (int)B.peer.p.state, (int)B.peer.p.live,
                               B.nonce.c_str());
-                log(std::string(b) + status_text(""));
+                std::string st = status_text("");
+                log(st.empty() ? std::string(b) : (std::string(b) + " rows=" + lf_q(st)));
                 log(perf_window_line(true));
                 log(sys_line());
             });

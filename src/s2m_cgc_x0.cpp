@@ -73,7 +73,7 @@ namespace
         uint8_t* p = exe() + 0xd2352;
         if (!eq_seh(p, k, sizeof k))
         {
-            x0::log("NOLA cloot: teste de corpo online (exe+0xd2352) com bytes diferentes do esperado: o cliente segue a limpeza de corpos dele (clhostgc sem gancho)");
+            x0::log(x0::LogLevel::Warn, "cgc.install ok=0 why=sig_mismatch rva=0xd2352");
             return false;
         }
         g_det = new x0::hot::Detour((uint64_t)p, (uint64_t)&keep_detour, &g_tramp);
@@ -82,10 +82,10 @@ namespace
             delete g_det;
             g_det = nullptr;
             g_tramp = 0;
-            x0::log("NOLA cloot: gancho do teste de corpo online falhou: o cliente segue a limpeza de corpos dele");
+            x0::log(x0::LogLevel::Warn, "cgc.install ok=0 why=detour_failed rva=0xd2352");
             return false;
         }
-        x0::log("NOLA cloot: gancho do teste de corpo online instalado (exe+0xd2352): no cliente os corpos do saque comum so saem quando o host tira");
+        x0::log("cgc.install ok=1 rva=0xd2352");
         return true;
     }
 }
@@ -108,7 +108,7 @@ namespace s2m_cgc
         int n = (int)g_keep.size();
         ReleaseSRWLockShared(&g_lk);
         char b[160];
-        snprintf(b, sizeof b, "gc=%ld keep=%d testes=%lld mantidos=%lld", (long)g_mode, n, (long long)g_calls, (long long)g_kept);
+        snprintf(b, sizeof b, "gc=%ld keep=%d tests=%lld kept=%lld", (long)g_mode, n, (long long)g_calls, (long long)g_kept);
         return b;
     }
     bool installed() { return g_det != nullptr; }

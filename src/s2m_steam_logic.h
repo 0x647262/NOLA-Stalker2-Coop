@@ -33,21 +33,27 @@ namespace nola_steam
         return o;
     }
 
+    constexpr int ENTER_BANNED = 6;
+    constexpr int ENTER_CLAN_DISABLED = 8;
+    constexpr int ENTER_COMMUNITY_BAN = 9;
+    constexpr int ENTER_MEMBER_BLOCKED_YOU = 10;
+    constexpr int ENTER_YOU_BLOCKED_MEMBER = 11;
+
     inline std::string why(nola_text::Lang l, const s2r::SteamNote& n)
     {
         using nola_text::T;
         switch (n.code)
         {
-        case 2: return nola_text::tx(T::steam_why_gone, l);
-        case 3: return nola_text::tx(T::steam_why_denied, l);
-        case 4: return nola_text::tx(T::steam_why_full, l);
-        case 5: return nola_text::tx(T::steam_why_error, l);
-        case 6: return nola_text::tx(T::steam_why_banned, l);
-        case 7: return nola_text::tx(T::steam_why_limited, l);
-        case 8: return nola_text::tx(T::steam_why_clan, l);
-        case 9: return nola_text::tx(T::steam_why_community, l);
-        case 10: return nola_text::tx(T::steam_why_blocked_you, l);
-        case 11: return nola_text::tx(T::steam_why_you_blocked, l);
+        case s2r::steam::ENTER_DOESNT_EXIST: return nola_text::tx(T::steam_why_gone, l);
+        case s2r::steam::ENTER_NOT_ALLOWED: return nola_text::tx(T::steam_why_denied, l);
+        case s2r::steam::ENTER_FULL: return nola_text::tx(T::steam_why_full, l);
+        case s2r::steam::ENTER_ERROR: return nola_text::tx(T::steam_why_error, l);
+        case ENTER_BANNED: return nola_text::tx(T::steam_why_banned, l);
+        case s2r::steam::ENTER_LIMITED: return nola_text::tx(T::steam_why_limited, l);
+        case ENTER_CLAN_DISABLED: return nola_text::tx(T::steam_why_clan, l);
+        case ENTER_COMMUNITY_BAN: return nola_text::tx(T::steam_why_community, l);
+        case ENTER_MEMBER_BLOCKED_YOU: return nola_text::tx(T::steam_why_blocked_you, l);
+        case ENTER_YOU_BLOCKED_MEMBER: return nola_text::tx(T::steam_why_you_blocked, l);
         case s2r::steam::ENTER_NOT_NOLA: return nola_text::tx(T::steam_why_not_nola, l);
         case s2r::steam::ENTER_NO_HOST: return nola_text::tx(T::steam_why_no_host, l);
         }

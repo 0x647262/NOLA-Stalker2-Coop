@@ -25,5 +25,5 @@ time 1.8
 tick
 time 2.5
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 expect_flushes 0

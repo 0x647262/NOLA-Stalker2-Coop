@@ -92,9 +92,32 @@ namespace s2m_throw
         };
         St g;
 
+        std::string lf_quote(const std::string& s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return s;
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         void err(const char* where, const char* what)
         {
-            if (++g.err <= 10) x0::log(std::string("NOLA throw: erro ") + where + ": " + what);
+            if (++g.err <= 10)
+                x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.err act=%s err=%s", where, lf_quote(what ? what : "").c_str()));
         }
 
         std::string mesh_of(const Ref& a, char k)
@@ -169,7 +192,8 @@ namespace s2m_throw
                 int om = owner_match(r, pawn);
                 if (x0::fi("thrown", 1) == 1 && !(k == 'b' && om != 0) && !lg::own_ok(om, now, m01::last_th_at(), x0::fd("thrhot", 3)))
                 {
-                    if (++g.foreign <= 20) x0::log(lg::fmt_line("NOLA throw: %s alheio ignorado em %.0f,%.0f,%.0f dono=%d", k == 'b' ? "parafuso" : "granada", v.x, v.y, v.z, om));
+                    if (++g.foreign <= 20)
+                        x0::log(lg::fmt_line("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f", k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z));
                     continue;
                 }
                 Own o;
@@ -191,8 +215,8 @@ namespace s2m_throw
                 g.sent++;
                 m01::note_throw();
                 if (g.sent <= 40)
-                    x0::log(lg::fmt_line("NOLA throw: meu %s seq=%d em %.0f,%.0f,%.0f vel=%.0f,%.0f,%.0f dono=%d malha=%s", k == 'b' ? "parafuso" : "granada", o.e.seq, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz,
-                                         om, o.e.path.c_str()));
+                    x0::log(lg::fmt_line("throw.local_start seq=%d kind=%s owner=%d x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
+                                         o.e.seq, k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz, lf_quote(o.e.path).c_str()));
             }
             g.primed = true;
             if (g.seen.size() > 4000)
@@ -214,7 +238,8 @@ namespace s2m_throw
                     o.e.st = o.e.k == 'g' ? 'x' : 'r';
                     o.e.vx = o.e.vy = o.e.vz = 0;
                     o.endAt = now;
-                    x0::log(lg::fmt_line("NOLA throw: meu seq=%d acabou (%s) em %.0f,%.0f,%.0f apos %.1f s", o.e.seq, o.e.st == 'x' ? "explodiu" : "sumiu", o.e.x, o.e.y, o.e.z, now - o.t0));
+                    x0::log(lg::fmt_line("throw.local_end seq=%d state=%s age_s=%.1f x=%.0f y=%.0f z=%.0f",
+                                         o.e.seq, o.e.st == 'x' ? "exploded" : "gone", now - o.t0, o.e.x, o.e.y, o.e.z));
                     continue;
                 }
                 double dt = now - o.prevAt;
@@ -231,7 +256,8 @@ namespace s2m_throw
                 if (!o.ready && lg::tx_ready(o.e, x0::fi("thrvel", 1) == 1))
                 {
                     o.ready = true;
-                    x0::log(lg::fmt_line("NOLA throw: meu seq=%d pronto apos %.2f s em %.0f,%.0f,%.0f vel=%.0f,%.0f,%.0f", o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
+                    x0::log(lg::fmt_line("throw.local_ready seq=%d age_s=%.2f x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f",
+                                         o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
                 }
                 if (o.e.k == 'g' && o.ns.empty()) o.ns = ns_of(o.a);
                 if (mv > 3) o.stillAt = now;
@@ -241,7 +267,7 @@ namespace s2m_throw
                     o.e.st = 'r';
                     o.e.vx = o.e.vy = o.e.vz = 0;
                     o.endAt = now;
-                    x0::log(lg::fmt_line("NOLA throw: meu seq=%d parou em %.0f,%.0f,%.0f apos %.1f s", o.e.seq, o.e.x, o.e.y, o.e.z, now - o.t0));
+                    x0::log(lg::fmt_line("throw.local_rest seq=%d age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq, now - o.t0, o.e.x, o.e.y, o.e.z));
                 }
             }
             std::vector<Own> keep;
@@ -328,7 +354,7 @@ namespace s2m_throw
             Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
             if (valid(ev) && valid(ak)) Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).o(L"WorldContextObject", ctx).run();
             g.fx++;
-            x0::log(lg::fmt_line("NOLA throw: granada do parceiro seq=%d explodiu em %.0f,%.0f,%.0f fx=%s som=%s", e.seq, e.x, e.y, e.z, valid(ns) ? "ok" : "falta", valid(ev) ? "ok" : "falta"));
+            x0::log(lg::fmt_line("throw.remote_boom seq=%d fx=%d sfx=%d x=%.0f y=%.0f z=%.0f", e.seq, valid(ns) ? 1 : 0, valid(ev) ? 1 : 0, e.x, e.y, e.z));
         }
 
         void bolt_sfx(const char* path, const Vec3& L, const Ref& a)
@@ -361,7 +387,7 @@ namespace s2m_throw
             }
             Call(a, L"SetActorHiddenInGame").b(L"bNewHidden", false).run();
             if (!setOk)
-                x0::log(lg::fmt_line("NOLA throw: spawn_copy SetStaticMesh falhou seq=%d comp=%d path=%s", e.seq, valid(c) ? 1 : 0, e.path.c_str()));
+                x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.spawn_copy ok=0 why=set_static_mesh_failed seq=%d comp=%d path=%s", e.seq, valid(c) ? 1 : 0, lf_quote(e.path).c_str()));
             g.spawned++;
             return a;
         }
@@ -393,8 +419,8 @@ namespace s2m_throw
                 act[s] = a;
                 g.flown++;
                 if (e.k == 'b') bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
-                x0::log(lg::fmt_line("NOLA throw: %s do parceiro seq=%d voando de %.0f,%.0f,%.0f vel=%.0f,%.0f,%.0f copia=%s malha=%s", e.k == 'b' ? "parafuso" : "granada", e.seq, e.x, e.y, e.z, e.vx, e.vy, e.vz,
-                                     valid(a) ? "ok" : "falhou", e.path.c_str()));
+                x0::log(lg::fmt_line("throw.remote_fly ok=%d seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
+                                     valid(a) ? 1 : 0, e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str()));
             }
             for (int s : o.boom)
             {
@@ -408,7 +434,7 @@ namespace s2m_throw
                 const lg::RxCopy& c = V.cm[s];
                 place(act[s], c, now);
                 if (c.e.k == 'b') bolt_sfx(kBoltHit, Vec3{c.e.x, c.e.y, c.e.z}, act[s]);
-                x0::log(lg::fmt_line("NOLA throw: parafuso do parceiro seq=%d caiu em %.0f,%.0f,%.0f", s, c.e.x, c.e.y, c.e.z));
+                x0::log(lg::fmt_line("throw.remote_land seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f", s, view, c.e.k == 'b' ? "bolt" : "grenade", c.e.x, c.e.y, c.e.z));
             }
             for (int s : o.despawn)
             {
@@ -482,7 +508,7 @@ namespace s2m_throw
                     clear_view(v);
                     if (nola::diag::enabled())
                         nola::diag::note("P1|throw|rx|" + std::to_string(v), "session", now, [&] {
-                            return "NOLA P1 throw rx: view=" + std::to_string(v) + " session=" + std::to_string(sess) + " cache cleared";
+                            return "throw.diag act=rx_session view=" + std::to_string(v) + " session=" + std::to_string(sess);
                         });
                 }
                 if (part != C.raw)
@@ -491,12 +517,12 @@ namespace s2m_throw
                     C.ents = lg::parse(part);
                     if (nola::diag::enabled())
                         nola::diag::note("P1|throw|rx|" + std::to_string(v), "miss", now, [&] {
-                            return "NOLA P1 throw rx: view=" + std::to_string(v) + " parsed entries=" + std::to_string(C.ents.size()) + " bytes=" + std::to_string(part.size());
+                            return "throw.diag act=rx_parse view=" + std::to_string(v) + " entries=" + std::to_string(C.ents.size()) + " bytes_b=" + std::to_string(part.size());
                         });
                 }
                 else if (nola::diag::enabled())
                     nola::diag::note("P1|throw|rx|" + std::to_string(v), "hit", now, [&] {
-                        return "NOLA P1 throw rx: view=" + std::to_string(v) + " cached entries=" + std::to_string(C.ents.size());
+                        return "throw.diag act=rx_cache view=" + std::to_string(v) + " entries=" + std::to_string(C.ents.size());
                     });
                 try { rx_view(v, C.ents, now); }
                 catch (const std::exception& ex) { err("rx", ex.what()); }
@@ -504,7 +530,8 @@ namespace s2m_throw
             if (now - g.logAt >= 10)
             {
                 if (g.sent + g.flown + g.err > 0)
-                    x0::log(lg::fmt_line("NOLA throw 10 s: meus=%d | parceiro: voando=%d copias=%d explosoes=%d sem_malha=%d erros=%d | busca n=%d media=%.2f ms max=%.2f ms", g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err,
+                    x0::log(lg::fmt_line("throw.stat10 sent=%d flown=%d spawned=%d fx=%d no_mesh=%d err=%d scans=%d scan_avg_ms=%.2f scan_max_ms=%.2f",
+                                         g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err,
                                          g.scans, g.scans ? g.scanMs / g.scans : 0.0, g.scanMax));
                 g.sent = g.flown = g.spawned = g.fx = g.noMesh = g.err = g.scans = 0;
                 g.scanMs = g.scanMax = 0;

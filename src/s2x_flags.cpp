@@ -18,6 +18,27 @@ namespace x0::in
     static std::recursive_mutex g_flags_mu;
     static bool is_lua_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
     static bool is_w(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+    static std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
 
     bool lua_tonumber(std::string_view s0, Val& out)
     {
@@ -262,16 +283,16 @@ namespace x0::in
             {
                 auto& v = seen[k];
                 if (v.size() < 2) continue;
-                std::string t = k + " (";
-                for (size_t j = 0; j < v.size(); ++j) t += (j ? ", " : "") + std::string("line ") + std::to_string(v[j].first) + "=" + v[j].second;
-                t += ")";
+                std::string lines_v;
+                for (size_t j = 0; j < v.size(); ++j) lines_v += (j ? "," : "") + std::to_string(v[j].first) + ":" + v[j].second;
+                std::string t = "key=" + k + " lines=" + lf_q(lines_v) + " win=" + lf_q(v.back().second);
                 sig += t + ";";
                 duplog.push_back(t);
             }
             if (sig != last_dup_sig)
             {
                 last_dup_sig = sig;
-                if (logs) for (auto& d : duplog) logs->push_back("NOLA x0 flags: duplicate key in flags.txt: " + d + "; the last one wins");
+                if (logs) for (auto& d : duplog) logs->push_back("flags.dup " + d);
             }
             std::map<std::string, Val> first;
             for (auto& l : lines)
@@ -287,7 +308,7 @@ namespace x0::in
                 Val cur = adopted && oi != own.end() ? oi->second : (ext_adopted ? ext_own : en.v);
                 Val nv = coerce(cur, en.def, en.has_def, l.v);
                 if (nv == cur) continue;
-                if (logs && (all || !en.lua_known)) logs->push_back("AVATAR flags: " + l.k + " " + cur.str() + " -> " + nv.str());
+                if (logs && (all || !en.lua_known)) logs->push_back("flags.change key=" + l.k + " from=" + lf_q(cur.str()) + " to=" + lf_q(nv.str()) + " src=file");
                 if (adopted) { own[l.k] = nv; continue; }
                 if (ext_adopted)
                 {
@@ -322,7 +343,7 @@ namespace x0::in
             Val before = e.v;
             e.v = v;
             e.sync_atomics();
-            if (logs) logs->push_back("NOLA x0 cfg: " + std::string(k) + " " + before.str() + " -> " + v.str() + " (" + std::string(why) + ")");
+            if (logs) logs->push_back("flags.change key=" + std::string(k) + " from=" + lf_q(before.str()) + " to=" + lf_q(v.str()) + " why=" + lf_q(why));
             note = {std::string(k), std::move(before), v};
             cb = g_notify;
             changed = true;
@@ -364,7 +385,7 @@ namespace x0::in
                     e.sync_atomics();
                     if (before != ov) notes.push_back({k, std::move(before), ov});
                 }
-                ch.push_back(k + " " + hv.str() + " -> " + ov.str());
+                ch.push_back(k + ":" + hv.str() + "->" + ov.str());
                 if (oi != f.own.end()) f.own.erase(oi);
                 it = f.ad.erase(it);
             }
@@ -374,8 +395,8 @@ namespace x0::in
         if (!ch.empty() && logs)
         {
             std::string t;
-            for (size_t j = 0; j < ch.size(); ++j) t += (j ? ", " : "") + ch[j];
-            logs->push_back("NOLA hostcfg: de volta ao valor daqui (" + std::string(why) + "): " + t);
+            for (size_t j = 0; j < ch.size(); ++j) t += (j ? "," : "") + ch[j];
+            logs->push_back("flags.hc_revert why=" + lf_q(why) + " keys=" + lf_q(t));
         }
     }
 
@@ -425,7 +446,7 @@ namespace x0::in
                     it->second.sync_atomics();
                     ad.erase(k);
                     own.erase(k);
-                    if (logs) logs->push_back("NOLA hostcfg: " + k + " = " + hv.str() + " (igual ao flags.txt daqui; antes " + cur.str() + ")");
+                    if (logs) logs->push_back("flags.hc_match key=" + k + " val=" + lf_q(hv.str()) + " prev=" + lf_q(cur.str()));
                     if (cur != hv) notes.push_back({k, cur, hv});
                 }
                 else if (cur != hv)
@@ -434,21 +455,21 @@ namespace x0::in
                     it->second.v = hv;
                     it->second.sync_atomics();
                     ad[k] = hv;
-                    if (logs) logs->push_back("NOLA hostcfg: " + k + " " + cur.str() + " -> " + hv.str() + " (valor do host; flags.txt daqui = " + own[k].str() + ")");
+                    if (logs) logs->push_back("flags.hc_adopt key=" + k + " from=" + lf_q(cur.str()) + " to=" + lf_q(hv.str()) + " local=" + lf_q(own[k].str()));
                     notes.push_back({k, cur, hv});
                 }
             }
             std::vector<std::string> gone;
             for (auto& [k, v] : ad) if (!seenk.count(k)) gone.push_back(k);
-            for (auto& k : gone) hc_give_back_locked(*this, "o host nao manda mais " + k, k, logs, notes);
+            for (auto& k : gone) hc_give_back_locked(*this, "host_dropped_" + k, k, logs, notes);
             if (sum_key != peer_id)
             {
                 sum_key = peer_id;
                 if (logs)
                 {
                     char b[256];
-                    std::snprintf(b, sizeof b, "NOLA hostcfg: %d flags compartilhadas recebidas do host (sessao %s); %d com o valor do host diferente de flags.txt daqui", n,
-                                  peer_id.empty() ? "nil" : peer_id.c_str(), (int)ad.size());
+                    std::snprintf(b, sizeof b, "flags.hc_sync count=%d diff=%d peer=%s", n, (int)ad.size(),
+                                  peer_id.empty() ? "none" : lf_q(peer_id).c_str());
                     logs->push_back(b);
                 }
             }
@@ -506,7 +527,7 @@ namespace x0::in
                 {
                     auto oi = f.own.find(k);
                     if (oi != f.own.end() && oi->second == od) oi->second = nd;
-                    kept.push_back(k + " (host value)");
+                    kept.push_back(k + "=host");
                     continue;
                 }
                 if (!follow) { kept.push_back(k + "=" + e.v.str()); continue; }
@@ -518,10 +539,11 @@ namespace x0::in
             if (logs)
             {
                 std::string a, b;
-                for (auto& n : notes) a += (a.empty() ? "" : ", ") + n.k + " " + n.before.str() + " -> " + n.after.str();
-                for (auto& k : kept) b += (b.empty() ? "" : ", ") + k;
-                logs->push_back("NOLA x0 flags: role " + to + " defaults: " + std::to_string(notes.size()) + " changed" + (a.empty() ? "" : " (" + a + ")") +
-                                (b.empty() ? "" : "; kept, set by flags.txt/cfg/host: " + b));
+                for (auto& n : notes) a += (a.empty() ? "" : ",") + n.k + ":" + n.before.str() + "->" + n.after.str();
+                for (auto& k : kept) b += (b.empty() ? "" : ",") + k;
+                logs->push_back("flags.role_defaults role=" + to + " changed=" + std::to_string(notes.size()) +
+                                (a.empty() ? "" : " list=" + lf_q(a)) +
+                                (b.empty() ? "" : " kept=" + lf_q(b)));
             }
         }
         fire_notes(notes);
@@ -552,7 +574,7 @@ namespace x0::in
         std::string text;
         if (!data("flags.tsv", text))
         {
-            if (logs) logs->push_back("NOLA x0 flags: defaults flags.tsv not loaded");
+            if (logs) logs->push_back("flags.load ok=0 file=flags.tsv err=not_found");
             return false;
         }
         RoleDefs& rd = role_defs();
@@ -595,7 +617,7 @@ namespace x0::in
         if (logs)
         {
             char t[256];
-            std::snprintf(t, sizeof t, "NOLA x0 flags: loaded flags.tsv total=%d role_diffs=%d role=%s(%d)", total, rdiff, ro.c_str(), appliedRole);
+            std::snprintf(t, sizeof t, "flags.load ok=1 file=flags.tsv total=%d role_diffs=%d role=%s applied=%d", total, rdiff, ro.c_str(), appliedRole);
             logs->push_back(t);
         }
         return total > 0;
@@ -622,7 +644,7 @@ namespace x0
                         if (!(c.key.empty() || c.key == k)) continue;
                         if (c.m != Mod::x0 && !port(c.m)) continue;
                         try { c.cb(k, a, b); }
-                        catch (...) { log(LogLevel::Error, "NOLA x0 flags: on_flag callback of " + std::string(mod_name(c.m)) + " threw for " + k); }
+                        catch (...) { log(LogLevel::Error, "flags.cb_err mod=" + std::string(mod_name(c.m)) + " key=" + k + " err=exception"); }
                     }
                 });
             });
@@ -640,8 +662,8 @@ namespace x0
         std::string summary_line()
         {
             static const char* const ks[] = {"clientalife", "playergod", "godtoggle", "godtest", "godlayers", "autocontinue", "autobridge", "autowalk", "beacon", "anim", "ctrlrot", "disablemove", "velwrite", "compvel", "readopt", "diag", "revalidate", "maxdist", "rotate", "hz", "avatar", "god", "nodamage", "avatarmode", "avdebug", "avground"};
-            std::string t = "AVATAR flags:";
-            for (const char* k : ks) { const Val* v = in::flags().find(k); t += std::string(" ") + k + "=" + (v ? v->str() : std::string("nil")); }
+            std::string t = "flags.summary";
+            for (const char* k : ks) { const Val* v = in::flags().find(k); t += std::string(" ") + k + "=" + (v ? in::lf_q(v->str()) : std::string("nil")); }
             return t;
         }
     }
@@ -775,8 +797,8 @@ namespace x0::in
             else if (lvlStr != lastBad)
             {
                 lastBad = lvlStr;
-                logf(LogLevel::Warn, "NOLA x0 flags: invalid nloglvl='%s' (expected debug|info|warn|error|silent); keeping %s",
-                     lvlStr.c_str(), ::nola::log_level_name(lastValid));
+                logf(LogLevel::Warn, "flags.invalid key=nloglvl val=%s keep=%s",
+                     lf_q(lvlStr).c_str(), ::nola::log_level_name(lastValid));
             }
         }
         const bool diagOn = (dbg != 0) || (parsed == LogLevel::Debug);

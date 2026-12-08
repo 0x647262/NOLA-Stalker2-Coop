@@ -1,0 +1,13 @@
+TICK 1
+TICK 2
+CALL PL1.SetBroken(true)
+CALL PL1.StateChange()
+LOG world.ien_break_apply ok=1 act=set_broken key=100,0,0 broken=1
+CALL PL2.StateChange()
+LOG world.ien_break_apply ok=1 act=set_broken key=110,0,0 broken=1
+LOG world.ien_break_miss why=not_found pending=0 key=130,0,0
+TICK 3
+LOG world.ien_break_miss why=not_found pending=0 key=130,0,0
+TICK 4
+TICK 5
+END fails=0 flushes=0

@@ -1,12 +1,12 @@
 CALL a RDS dmg=25.00 ap=0.50 uid=- bone=None type=6 src=2
-LOG SHOT(core) seq=1 hit=BP_AI_Human_C_a dist=10.0m altura=0 osso=None dano=25.0 hp 100.0 -> 75.0 ok=true  de PLAYER 1
+LOG damage.shot_hit ok=1 seq=1 uid=2001 attacker_uid=0 sid=1 hit=BP_AI_Human_C_a dist_cm=1000 height_cm=0 bone=None dmg=25.0 hp_before=100.0 hp_after=75.0 maxhp=100.0 pid=1
 CALL a RDS dmg=25.00 ap=0.50 uid=- bone=None type=6 src=2
-LOG SHOT(core) seq=1 hit=BP_AI_Human_C_a dist=10.0m altura=0 osso=None dano=25.0 hp 75.0 -> 50.0 ok=true  de PLAYER 2
+LOG damage.shot_hit ok=1 seq=1 uid=2001 attacker_uid=0 sid=1 hit=BP_AI_Human_C_a dist_cm=1000 height_cm=0 bone=None dmg=25.0 hp_before=75.0 hp_after=50.0 maxhp=100.0 pid=2
 OUT a hp=50.0 alive=true
 OUT t1 hp=5000.0 alive=true
 OUT p1 hp=5000.0 alive=true
 CALL a RDS dmg=25.00 ap=0.50 uid=- bone=None type=6 src=2
-LOG SHOT(core) seq=1 hit=BP_AI_Human_C_a dist=10.0m altura=0 osso=None dano=25.0 hp 50.0 -> 25.0 ok=true  de PLAYER 2
+LOG damage.shot_hit ok=1 seq=1 uid=2001 attacker_uid=0 sid=2 hit=BP_AI_Human_C_a dist_cm=1000 height_cm=0 bone=None dmg=25.0 hp_before=50.0 hp_after=25.0 maxhp=100.0 pid=2
 OUT a hp=25.0 alive=true
 OUT 
 OUT v0 #D:1,10.0

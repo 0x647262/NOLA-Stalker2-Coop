@@ -8,14 +8,14 @@ time 1
 remote O 300,5,0;u
 remote P 300,0,0;b
 tick
-expect_new LOG NOLA doorlock: porta 300,5,0 nao encontrada neste PC (fica pendente ate carregar)
-expect_new LOG NOLA ien: quebrado 300,0,0 nao encontrado neste PC (fica pendente ate carregar)
+expect_new LOG world.doorlock_miss why=not_found pending=1 key=300,5,0
+expect_new LOG world.ien_break_miss why=not_found pending=1 key=300,0,0
 expect_status door.lpend=1 ien.bpend=1
 time 2
 remote O -
 remote P -
 tick
-expect_none pendente
+expect_none pending=1
 time 4
 obj PL3 BP_Padlock_Prototype_02_C InteractableObject inter 3000 0 0
 prop PL3 bEnabled 1

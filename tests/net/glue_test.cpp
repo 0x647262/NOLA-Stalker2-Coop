@@ -305,12 +305,12 @@ int main(int argc, char** argv)
     bool s12 = s2r::x0_session(2, "127.0.0.1", hc.listen, why) && s2r::x0_active() && s2r::x0_session_mode() == 2 && stub::role == "client" && x0::g_resets == r0 + 2;
     bool bye12 = false;
     for (size_t k = l0; k < stub::logs.size(); ++k)
-        if (stub::logs[k].find("co-op host ended: BYE") != std::string::npos) bye12 = true;
+        if (stub::logs[k].find("net.bye ") != std::string::npos && stub::logs[k].find("mode=host") != std::string::npos) bye12 = true;
     size_t l1 = stub::logs.size();
     bool s20 = s2r::x0_session(0, "", 0, why) && !s2r::x0_active() && s2r::x0_dormant() && x0::g_resets == r0 + 3;
     bool bye20 = false;
     for (size_t k = l1; k < stub::logs.size(); ++k)
-        if (stub::logs[k].find("co-op join ended: BYE") != std::string::npos) bye20 = true;
+        if (stub::logs[k].find("net.bye ") != std::string::npos && stub::logs[k].find("mode=client") != std::string::npos) bye20 = true;
     std::printf("%s direct 1->2->0 sends BYE on 1->2 and keeps g_resets exact (s1=%d s12=%d bye12=%d s20=%d bye20=%d resets=%d)\n",
                 s1 && s12 && bye12 && s20 && bye20 ? "OK" : "FAIL", (int)s1, (int)s12, (int)bye12, (int)s20, (int)bye20, x0::g_resets - r0);
     if (!s1 || !s12 || !bye12 || !s20 || !bye20) rc = 1;

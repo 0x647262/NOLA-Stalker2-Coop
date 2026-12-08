@@ -1,20 +1,20 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 0 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=0 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=0
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=1 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 0 false
-LOG NOLA LIFE: Unkillable uid=0 desligado (tempo esgotado) ok=true
+LOG damage.life_god ok=1 act=drop why=timeout uid=0
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=3 src=4
-LOG NOLA LIFE: ninguem veio em 31.0 s: SANGROU ATE MORRER (ReceiveDamageStruct ok=true hp 15.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.bleedout_kill ok=1 kind=bleedout down_s=31.0 hp_before=15.0 hp_after=0.0 alive=0 try=1
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (morte): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=dead
 OUT me hp=0.0 alive=false

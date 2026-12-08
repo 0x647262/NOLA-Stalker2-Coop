@@ -1,26 +1,25 @@
 CALL md_cfg on
-LOG NOLA md: golpes corpo a corpo e explosivos do cliente em NPCs do host ligados
+LOG damage.md_cfg on=1
 CALL a md_apply dmg=40.00 arm=5.00 bone=spine_02 type=6 src=11 atk=-1
-LOG NOLA md: golpe de PLAYER 1 em BP_AI_Human_C_a uid=3001 fonte=11 tipo=6 dano=40.00 armadura=5.00 osso=spine_02 em nome de jogador do host hp 100.0 -> 60.0
+LOG damage.md_recv ok=1 pid=1 uid=3001 target=BP_AI_Human_C_a src=11 type=6 dmg=40.00 armor=5.00 bone=spine_02 credit_uid=-1 hp_before=100.0 hp_after=60.0 state=alive
 OUT a hp=60.0 alive=true
 OUT a hp=60.0 alive=true
 CALL b md_apply dmg=30.00 arm=5.00 bone=None type=6 src=4 atk=-1
-LOG NOLA md: golpe de PLAYER 1 em BP_AI_Human_C_b uid=3002 fonte=4 tipo=6 dano=30.00 armadura=5.00 osso=None em nome de jogador do host hp 100.0 -> 70.0
-LOG NOLA md: golpe de PLAYER 1 em uid=3003 recusado (npc morto) dano=10.00 fonte=11
-LOG NOLA md: golpe de PLAYER 1 em uid=3999 recusado (npc nao achado no host) dano=10.00 fonte=11
+LOG damage.md_recv ok=1 pid=1 uid=3002 target=BP_AI_Human_C_b src=4 type=6 dmg=30.00 armor=5.00 bone=None credit_uid=-1 hp_before=100.0 hp_after=70.0 state=alive
+LOG damage.md_recv ok=0 why=npc_dead pid=1 uid=3003 dmg=10.00 src=11
+LOG damage.md_recv ok=0 why=npc_not_found pid=1 uid=3999 dmg=10.00 src=11
 OUT b hp=70.0 alive=true
-LOG NOLA md: golpe de PLAYER 1 em uid=3001 recusado (tiro ou sangramento) dano=20.00 fonte=2
-LOG NOLA md: golpe de PLAYER 1 em uid=3001 recusado (tiro ou sangramento) dano=5.00 fonte=19
+LOG damage.md_recv ok=0 why=bleeding pid=1 uid=3001 dmg=5.00 src=19
 OUT a hp=60.0 alive=true
 CALL d md_apply dmg=150.00 arm=5.00 bone=head type=6 src=11 atk=-1
-LOG NOLA md: golpe de PLAYER 2 em BP_AI_Human_C_d uid=3004 fonte=11 tipo=6 dano=150.00 armadura=5.00 osso=head em nome de jogador do host hp 100.0 -> 0.0 MORTO
+LOG damage.md_recv ok=1 pid=2 uid=3004 target=BP_AI_Human_C_d src=11 type=6 dmg=150.00 armor=5.00 bone=head credit_uid=-1 hp_before=100.0 hp_after=0.0 state=dead
 OUT d hp=0.0 alive=false
-LOG NOLA md: golpe de PLAYER 1 em uid=3002 recusado (sem gancho nativo) dano=10.00 fonte=11
+LOG damage.md_recv ok=0 why=no_native_hook pid=1 uid=3002 dmg=10.00 src=11
 CALL md_cfg off
-LOG NOLA md: golpes corpo a corpo e explosivos do cliente em NPCs do host desligados
-LOG NOLA md: golpe de PLAYER 1 em uid=3002 recusado (meleesync 0) dano=10.00 fonte=11
+LOG damage.md_cfg on=0
+LOG damage.md_recv ok=0 why=meleesync_off pid=1 uid=3002 dmg=10.00 src=11
 OUT b hp=70.0 alive=true
 CALL md_cfg on
-LOG NOLA md: golpes corpo a corpo e explosivos do cliente em NPCs do host ligados
-LOG NOLA md 10 s: meleesync=1 enviados=0 descartados_no_envio=0 recebidos=9 aplicados=3 mortes=1 dano=220.0 hp_perdido=170.0 recusados=6 meleesync 0=1 npc morto=1 npc nao achado no host=1 sem gancho nativo=1 tiro ou sangramento=2 mal_formados=2
+LOG damage.md_cfg on=1
+LOG damage.md_stat10 meleesync=1 mdprimary=0 sent=0 coalesced=0 fb_suppressed=0 send_drop=0 rx=7 ok=3 kills=1 dmg=220.0 hp_lost=170.0 drop=5 drop_bleeding=1 drop_meleesync_off=1 drop_no_native_hook=1 drop_npc_dead=1 drop_npc_not_found=1 bad=2
 OUT dmg rota=D alvo=nao seq_out=0 aplicados_total=0 caido=false tiros_out=0 eu=HOST fim_de_jogo=#0 | PLAYER 1 vida=? | PLAYER 2 vida=?

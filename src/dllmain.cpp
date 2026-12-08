@@ -15,13 +15,35 @@
 
 using namespace RC;
 
-static auto utf8_to_wide(std::string_view s) -> std::wstring
+static auto wide_to_utf8(std::wstring_view w) -> std::string
 {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+static auto lf_q(std::string_view s) -> std::string
+{
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+    if (!need) return std::string(s);
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
 }
 
 namespace x0
@@ -41,7 +63,7 @@ class NolaNative : public RC::CppUserModBase
         ModVersion = STR("0.1");
         ModDescription = STR("NOLA co-op mod (No One Left Alone)");
         ModAuthors = STR("NOLA");
-        Output::send<LogLevel::Verbose>(STR("[NolaNative] loaded\n"));
+        x0::log(x0::LogLevel::Debug, "boot.loaded mod=NolaNative");
     }
     ~NolaNative() override
     {
@@ -63,7 +85,7 @@ class NolaNative : public RC::CppUserModBase
         reg(async_lua);
         for (auto* h : hook_luas) reg(*h);
         x0::dll_lua_mod_started(std::wstring(mod_name).c_str());
-        Output::send<LogLevel::Verbose>(STR("[NolaNative] bridge registered for Lua mod {}\n"), mod_name);
+        x0::log(x0::LogLevel::Debug, "boot.lua_bridge mod=" + lf_q(wide_to_utf8(std::wstring_view(mod_name))));
     }
 };
 
@@ -84,18 +106,18 @@ static auto buildchk_pass() -> bool
     std::string flags;
     if (x0::read_text(x0::bridge_file(L"flags.txt"), flags) && !bchk::enabled(flags))
     {
-        Output::send<LogLevel::Warning>(STR("NOLA buildchk: skipped (buildchk=0 in flags.txt)\n"));
+        x0::log(x0::LogLevel::Warn, "boot.buildchk ok=1 act=skipped why=flag_disabled");
         return true;
     }
     const bchk::Expect& e = bchk::table();
     bchk::Result r = bchk::run_check(bchk::MemImage(GetModuleHandleW(nullptr)), e);
-    std::wstring line = utf8_to_wide(bchk::log_line(r, e));
+    std::string line = bchk::log_line(r, e);
     if (r.ok)
     {
-        Output::send<LogLevel::Normal>(STR("{}\n"), line);
+        x0::log(line);
         return true;
     }
-    Output::send<LogLevel::Error>(STR("{}\n"), line);
+    x0::log(x0::LogLevel::Error, line);
     std::wstring msg = bchk::message(r, e);
     try
     {

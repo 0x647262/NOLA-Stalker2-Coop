@@ -29,6 +29,13 @@ KEEPALIVE = 1.0
 APP_MIN_GAP = 0.5
 NPC_STALE = 5.0
 
+def lf_quote(s):
+    if not s:
+        return '""'
+    if any(ord(c) <= 0x20 or ord(c) >= 0x7F or c in '"\\=' for c in s):
+        return '"' + s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t') + '"'
+    return s
+
 class ProtoError(Exception):
     pass
 
@@ -86,7 +93,7 @@ class SaveXfer:
             if cur != wid:
                 with open(self.p("sx_req.txt") + ".tmp", "w", encoding="utf-8") as f: f.write(wid + "\n")
                 os.replace(self.p("sx_req.txt") + ".tmp", self.p("sx_req.txt")); self.stats["req"] += 1
-                print("relay sx: client asked for the host save (request %s) -> sx_req.txt" % wid, flush=True)
+                print("net.sx act=req_written req=%s file=sx_req.txt" % wid, flush=True)
             send(pack(T_SXI, {"id": wid, "st": "wait"})); return
         n = (len(self.pkg) + SX_CH - 1) // SX_CH
         send(pack(T_SXI, {"id": wid, "st": "ok", "size": len(self.pkg), "crc": self.pkg_crc, "ch": SX_CH}))
@@ -109,7 +116,7 @@ class SaveXfer:
             nl = m.find(b"\n")
             if m[:nl + 1].decode("ascii", "replace") == head and len(m) - nl - 1 == n and os.path.getsize(self.p("sx_in.part")) == size:
                 got = bytearray(m[nl + 1:])
-                print("relay sx: resuming request %s: %d/%d chunks already here" % (self.want_id, sum(got), n), flush=True)
+                print("net.sx act=resume req=%s got=%d total=%d" % (self.want_id, sum(got), n), flush=True)
         except OSError:
             pass
         if not any(got):
@@ -126,7 +133,7 @@ class SaveXfer:
         with open(self.p("sx_in.part"), "rb") as f: b = f.read()
         if (zlib.crc32(b) & 0xFFFFFFFF) != self.info["crc"]:
             self.stats["crcbad"] += 1
-            print("relay sx: request %s CRC32 bad: asking every chunk again" % self.want_id, flush=True)
+            print("net.sx act=crc_bad req=%s" % self.want_id, flush=True)
             self.got = bytearray(self.n); self.asked = {}; self.part = open(self.p("sx_in.part"), "r+b"); return
         os.replace(self.p("sx_in.part"), self.p("sx_in.pkg"))
         for x in ("sx_in.map",):
@@ -134,7 +141,7 @@ class SaveXfer:
             except OSError: pass
         with open(self.p("sx_in.prog"), "w", encoding="utf-8") as f: f.write("%s %d/%d done\n" % (self.want_id, self.n, self.n))
         self.stats["done"] += 1
-        print("relay sx: request %s complete: %d B -> sx_in.pkg" % (self.want_id, len(b)), flush=True)
+        print("net.sx act=complete req=%s size_b=%d" % (self.want_id, len(b)), flush=True)
         self._reset(); self.want_id = "done:" + self.want_id
     def on_info(self, obj):
         if self.want_id is None or str(obj.get("id")) != self.want_id or obj.get("st") != "ok" or self.info is not None: return
@@ -162,7 +169,7 @@ class SaveXfer:
             elif wid != self.want_id and self.want_id != "done:" + wid:
                 if self.part: self._save_map()
                 self._reset(); self.want_id = wid
-                print("relay sx: asking the host for its save (request %s)" % wid, flush=True)
+                print("net.sx act=ask req=%s" % wid, flush=True)
         if self.want_id is None or str(self.want_id).startswith("done:") or now < self.next_want: return
         self.next_want = now + SX_GAP
         if self.info is None:
@@ -286,12 +293,12 @@ def main(argv=None):
     def sx_send(dg):
         try: s.sendto(dg, (host, int(port)))
         except OSError as e: warn("sxsend", "sx sendto failed: %s" % e)
-    st = dict(sent=0, bytes=0, big=0, maxlen=0, recv=0, lost=0, senderr=0, badlocal=0, badpeer=0, written=0)
+    st = dict(sent=0, bytes=0, rx_bytes=0, rx_max_b=0, big=0, maxlen=0, recv=0, lost=0, senderr=0, badlocal=0, badpeer=0, written=0)
     last, last_need, last_warn, last_stat, t_start = None, None, {}, time.time(), time.time()
     def warn(key, msg):
         if time.time() - last_warn.get(key, 0) >= 5:
-            last_warn[key] = time.time(); print("RELAY ERROR: " + msg, flush=True)
-    print("relay v%d listen=%d peer=%s dir=%s" % (PROTO, a.listen, a.peer, d), flush=True)
+            last_warn[key] = time.time(); print("net.err act=%s err=%s" % (key, lf_quote(msg)), flush=True)
+    print("net.listen proto=%d listen=%d peer=%s dir=%s" % (PROTO, a.listen, a.peer, lf_quote(d)), flush=True)
     while True:
         now = time.time()
         dirty = False
@@ -320,6 +327,8 @@ def main(argv=None):
         try:
             while True:
                 data, _ = s.recvfrom(65535)
+                st["rx_bytes"] += len(data)
+                if len(data) > st["rx_max_b"]: st["rx_max_b"] = len(data)
                 if a.loss and random.random() < a.loss:
                     st["lost"] += 1; continue
                 if data[:2] == MAGIC and len(data) >= 4 and data[2] == PROTO and data[3] in (T_SXW, T_SXI, T_SXC):
@@ -344,10 +353,14 @@ def main(argv=None):
                     try: os.replace(inn + ".tmp", inn); st["written"] += 1; break
                     except PermissionError: time.sleep(0.01)
         if now - last_stat >= 10:
-            print("relay stats 10s: sent=%d (%d B, max %d B, over %d B: %d) recv=%d dropped_test=%d stale=%d in.json=%d send_err=%d bad_local=%d bad_peer=%d apps_cached=%d npcs=%d"
-                  % (st["sent"], st["bytes"], st["maxlen"], MTU_SAFE, st["big"], st["recv"], st["lost"], asm.stale, st["written"], st["senderr"], st["badlocal"], st["badpeer"], len(asm.apps), len(asm.npcs)), flush=True)
+            dt_stat = max(0.1, now - last_stat)
+            tx_kbps = st["bytes"] / (1024.0 * dt_stat)
+            rx_kbps = st["rx_bytes"] / (1024.0 * dt_stat)
+            loss_pct = (100.0 * st["lost"] / (st["recv"] + st["lost"])) if (st["recv"] + st["lost"]) > 0 else 0.0
+            print("net.relay10 tx=%d tx_b=%d tx_kbps=%.1f max_b=%d over_mtu=%d rx=%d rx_b=%d rx_kbps=%.1f rx_max_b=%d rtt_ms=-1.0 loss_pct=%.1f dropped_test=%d stale=%d in_writes=%d send_err=%d bad_local=%d bad_peer=%d apps=%d npcs=%d"
+                  % (st["sent"], st["bytes"], tx_kbps, st["maxlen"], st["big"], st["recv"], st["rx_bytes"], rx_kbps, st["rx_max_b"], loss_pct, st["lost"], asm.stale, st["written"], st["senderr"], st["badlocal"], st["badpeer"], len(asm.apps), len(asm.npcs)), flush=True)
             if any(sx.stats.values()):
-                print("relay sx 10s: chunks sent=%d recv=%d done=%d crc_bad=%d requests=%d" % (sx.stats["sent"], sx.stats["recv"], sx.stats["done"], sx.stats["crcbad"], sx.stats["req"]), flush=True)
+                print("net.sx10 sent=%d recv=%d done=%d crc_bad=%d req=%d" % (sx.stats["sent"], sx.stats["recv"], sx.stats["done"], sx.stats["crcbad"], sx.stats["req"]), flush=True)
                 for k in sx.stats: sx.stats[k] = 0
             for k in st: st[k] = 0
             last_stat = now

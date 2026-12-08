@@ -40,9 +40,42 @@ namespace x0::in
         int g_uiErr = 0;
         int g_nextH = 0;
 
-        void ui_log(const std::string& s)
+        constexpr int kTextJustifyCenter = 1;
+        constexpr int kSlateVisHitTestInvisible = 3;
+        constexpr int kToastZOrder = 1000;
+        constexpr float kToastDefaultY = 160.0f;
+        constexpr float kToastTopY = 320.0f;
+
+        std::string lf_q(std::string_view s)
         {
-            log_every(LogLevel::Warn, "x0.screen_text", 10.0, "NOLA x0 screen_text: " + s);
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
+        void ui_log(const std::string& why)
+        {
+            log_every(LogLevel::Warn, "x0.screen_text", 10.0, "ui.screen_text ok=0 why=" + lf_q(why));
+        }
+
+        void ui_exc(const char* op, std::string_view id)
+        {
+            log_every(LogLevel::Warn, "x0.screen_text", 10.0, "ui.err ok=0 op=" + std::string(op) + " id=" + lf_q(id) + " err=exception");
         }
 
         Ref local_pc()
@@ -84,29 +117,29 @@ namespace x0::in
         bool create(Msg& m, const std::string& txt, std::string& why, double y, bool top)
         {
             Ref pc = local_pc();
-            if (!pc) { why = "sem PlayerController"; return false; }
+            if (!pc) { why = "no_player_controller"; return false; }
             auto* cU = static_cast<UClass*>(find_path(L"/Script/UMG.UserWidget").get());
             auto* cT = static_cast<UClass*>(find_path(L"/Script/UMG.WidgetTree").get());
             auto* cB = static_cast<UClass*>(find_path(L"/Script/UMG.TextBlock").get());
-            if (!cU || !cT || !cB) { why = "classes UMG ausentes"; return false; }
+            if (!cU || !cT || !cB) { why = "missing_umg_classes"; return false; }
             UObject* w = make(cU, pc.get());
-            if (!w) { why = "UserWidget nao criado"; return false; }
+            if (!w) { why = "user_widget_create_failed"; return false; }
             UObject* tr = make(cT, w);
-            if (!tr) { why = "WidgetTree nao criado"; return false; }
+            if (!tr) { why = "widget_tree_create_failed"; return false; }
             UObject* tb = make(cB, tr);
-            if (!tb) { why = "TextBlock nao criado"; return false; }
-            if (!set_obj(w, L"WidgetTree", tr) || !set_obj(tr, L"RootWidget", tb)) { why = "WidgetTree/RootWidget sem propriedade"; return false; }
+            if (!tb) { why = "text_block_create_failed"; return false; }
+            if (!set_obj(w, L"WidgetTree", tr) || !set_obj(tr, L"RootWidget", tb)) { why = "widget_tree_prop_missing"; return false; }
             Ref rw = Ref::of(w), rtb = Ref::of(tb);
-            if (!set_text(rtb, txt)) { why = "SetText falhou"; return false; }
-            Call(rtb, L"SetJustification").i(L"InJustification", 1).run();
+            if (!set_text(rtb, txt)) { why = "set_text_failed"; return false; }
+            Call(rtb, L"SetJustification").i(L"InJustification", kTextJustifyCenter).run();
             double so[2] = {2, 2};
             Call(rtb, L"SetShadowOffset").raw(L"InShadowOffset", so, (int)sizeof so).run();
             float sc[4] = {0, 0, 0, 1};
             Call(rtb, L"SetShadowColorAndOpacity").raw(L"InShadowColorAndOpacity", sc, (int)sizeof sc).run();
             double rt[2] = {0, y};
             Call(rtb, L"SetRenderTranslation").raw(L"Translation", rt, (int)sizeof rt).run();
-            if (!Call(rw, L"SetVisibility").i(L"InVisibility", 3).run()) { why = "SetVisibility falhou"; return false; }
-            if (!Call(rw, L"AddToViewport").i(L"ZOrder", 1000).run()) { why = "AddToViewport falhou"; return false; }
+            if (!Call(rw, L"SetVisibility").i(L"InVisibility", kSlateVisHitTestInvisible).run()) { why = "set_visibility_failed"; return false; }
+            if (!Call(rw, L"AddToViewport").i(L"ZOrder", kToastZOrder).run()) { why = "add_to_viewport_failed"; return false; }
             if (top)
             {
                 Call(rtb, L"SetAutoWrapText").b(L"InAutoTextWrap", true).run();
@@ -128,7 +161,7 @@ namespace x0::in
             return m.world && cur && m.world.same(cur);
         }
 
-        int w_create(const std::string& txt, double y = 160, bool top = false)
+        int w_create(const std::string& txt, double y = kToastDefaultY, bool top = false)
         {
             Msg m;
             std::string why;
@@ -142,7 +175,7 @@ namespace x0::in
         {
             auto it = widgets().find(h);
             if (it == widgets().end()) return false;
-            if (!set_text(it->second.tb, txt)) { ui_log("SetText falhou"); return false; }
+            if (!set_text(it->second.tb, txt)) { ui_log("set_text_failed"); return false; }
             it->second.txt = txt;
             return true;
         }
@@ -195,10 +228,10 @@ namespace x0::in
                 return;
             }
             top_drop(id);
-            int h = w_create(txt, 320, true);
+            int h = w_create(txt, kToastTopY, true);
             if (!h) return;
             tops()[id] = Top{h, txt, until};
-            log("NOLA x0 ui: top " + id + " shown (viewport widget, " + (secs > 0 ? std::to_string((int)secs) + " s" : std::string("until cleared")) + ")");
+            logf("ui.top_show id=%s kind=viewport ttl_s=%d", lf_q(id).c_str(), secs > 0 ? (int)secs : 0);
         }
 
         void top_tick()
@@ -222,7 +255,7 @@ namespace x0::in
             if (!tut_on() || !queue_on()) return w_create(txt);
             return tutl::create(
                 g_wait, g_tutWhy, txt, now(), (double)fi("uitutwait", 2), kTutH, [](const std::string& t, std::string& why) { return tut::show(t, "NOLA", why); }, [](const std::string& t) { return w_create(t); },
-                [](const std::string& s) { log("NOLA x0 uitut: " + s); });
+                [](const std::string& s) { log("tut.wait msg=" + lf_q(s)); });
         }
 
         bool b_set(int h, const std::string& txt) { return h == kTutH ? tut::set(txt) : w_set(h, txt); }
@@ -239,7 +272,7 @@ namespace x0::in
         {
             static uiq::Board b = [] {
                 uiq::Board x(uiq::Backend{b_create, b_set, b_remove, b_alive});
-                x.log = [](const std::string& s) { log("NOLA x0 ui: " + s); };
+                x.log = [](const std::string& s) { log("ui.board msg=" + lf_q(s)); };
                 return x;
             }();
             return b;
@@ -316,7 +349,7 @@ namespace x0
         std::string i(id), t(text);
         if (!on_game_thread()) { post([i, t] { screen_text(i, t); }); return; }
         try { in::show(i, t, 0); }
-        catch (...) { in::ui_log(i + ": exception"); }
+        catch (...) { in::ui_exc("screen_text", i); }
     }
 
     bool text_keep(const Ref& tb, TextKeep& out)
@@ -344,7 +377,7 @@ namespace x0
         std::string i(id);
         if (!on_game_thread()) { post([i] { screen_text_clear(i); }); return; }
         try { in::clear(i); }
-        catch (...) { in::ui_log(i + ": exception"); }
+        catch (...) { in::ui_exc("screen_text_clear", i); }
     }
 
     void ui_msg(std::string_view id, std::string_view text, double secs)
@@ -354,7 +387,7 @@ namespace x0
         std::string i(id), t(text);
         if (!on_game_thread()) { post([i, t, secs] { ui_msg(i, t, secs); }); return; }
         try { in::show(i, t, secs); }
-        catch (...) { in::ui_log(i + ": exception"); }
+        catch (...) { in::ui_exc("ui_msg", i); }
     }
 
     void ui_top(std::string_view id, std::string_view text, double secs)
@@ -363,7 +396,7 @@ namespace x0
         std::string i(id), t(text);
         if (!on_game_thread()) { post([i, t, secs] { ui_top(i, t, secs); }); return; }
         try { in::top_show(i, t, secs); }
-        catch (...) { in::ui_log(i + ": exception"); }
+        catch (...) { in::ui_exc("ui_top", i); }
     }
 
     void ui_top_clear(std::string_view id)
@@ -371,7 +404,7 @@ namespace x0
         std::string i(id);
         if (!on_game_thread()) { post([i] { ui_top_clear(i); }); return; }
         try { in::top_drop(i); }
-        catch (...) { in::ui_log(i + ": exception"); }
+        catch (...) { in::ui_exc("ui_top_clear", i); }
     }
 
     void ui_session_end()
@@ -383,7 +416,7 @@ namespace x0
             in::clear_prefix("s2m_session_");
             in::clear_prefix("s2m_save_");
         }
-        catch (...) { in::ui_log("session end: exception"); }
+        catch (...) { in::ui_exc("session_end", "session"); }
     }
 
     void ui_session_begin() { in::g_sessBlock = false; }

@@ -78,7 +78,7 @@ namespace x0::in
         void toggle()
         {
             g_on = !g_on;
-            log(std::string("NUM0: ponte ") + (g_on ? "true" : "false"));
+            logf("ue.bridge_toggle on=%d via=num0", g_on ? 1 : 0);
         }
 
         void setup()
@@ -117,9 +117,9 @@ namespace x0::in
             if (g_abAt < 0) g_abAt = t + 5;
             if (t < g_abAt) return;
             g_abDone = true;
-            if (g_on) { log("AVATAR autobridge: ponte ja ligada"); return; }
+            if (g_on) { log("ue.autobridge on=1 why=already_on"); return; }
             toggle();
-            log(std::string("AVATAR autobridge: ponte ligada=") + (g_on ? "true" : "false"));
+            logf("ue.autobridge on=%d why=auto", g_on ? 1 : 0);
         }
 
         void write_state(const Ref& pawn)
@@ -174,7 +174,7 @@ namespace x0::in
         if (io_stat < 0) { io_stat = io_t; io_np0 = B.nopawn; io_rd0 = B.reads; }
         else if (io_t - io_stat >= 10)
         {
-            logf("NOLA iogap 10 s: io=%lld io_gap_max=%.0f ms sem_pawn=%lld lidos_novos=%lld", (long long)io_n, io_max * 1000, (long long)(B.nopawn - io_np0), (long long)(B.reads - io_rd0));
+            logf("ue.iogap10 io=%lld gap_max_ms=%.0f nopawn=%lld reads=%lld", (long long)io_n, io_max * 1000, (long long)(B.nopawn - io_np0), (long long)(B.reads - io_rd0));
             io_stat = io_t; io_max = 0; io_n = 0; io_np0 = B.nopawn; io_rd0 = B.reads;
         }
         Ref pawn = local_pawn();
@@ -210,12 +210,12 @@ namespace x0::in
         if (!port(Mod::x0)) return;
         setup();
         ++g_n;
-        if (coop_lua_seen()) log_every("x0_lua_dup", 60, "NOLA x0 AVISO: cpp_port=1 e o mod Lua NolaAlife tambem carregou: Lua e C++ rodam juntos. Tire NolaAlife de Mods/mods.txt (ou ponha cpp_port=0).");
+        if (coop_lua_seen()) log_every(LogLevel::Warn, "x0_lua_dup", 60, "ue.lua_dup why=cpp_and_lua_both_active mod=NolaAlife");
         Ref pawn = local_pawn();
         autobridge(pawn);
         if (fi("beacon", 0) != 1 || g_n % 5 != 0) return;
         try { write_state(pawn); }
-        catch (...) { if (++g_stErr <= 5) log("AVATAR estado: erro exception"); }
+        catch (...) { if (++g_stErr <= 5) log(LogLevel::Error, "ue.state_err err=exception"); }
     }
 }
 
@@ -239,7 +239,7 @@ extern "C" uint64_t s2x_load_asset(const wchar_t* path)
     }
     catch (...)
     {
-        if (++g_ueErr <= 5) x0::log("NOLA x0 load_asset: exception");
+        if (++g_ueErr <= 5) x0::log(x0::LogLevel::Error, "ue.load_asset_err err=exception");
         return 0;
     }
 }
@@ -250,7 +250,7 @@ extern "C" uint64_t s2x_spawn_actor(const wchar_t* cls, double x, double y, doub
     try { return spawn_raw(cls, x, y, z, pitch, yaw, roll); }
     catch (...)
     {
-        if (++g_ueErr <= 5) x0::log("NOLA x0 spawn_actor: exception");
+        if (++g_ueErr <= 5) x0::log(x0::LogLevel::Error, "ue.spawn_actor_err err=exception");
         return 0;
     }
 }
@@ -266,7 +266,7 @@ extern "C" bool s2m_trace_line(double ax, double ay, double az, double bx, doubl
         if (impactZ) *impactZ = imp.z;
         return true;
     }
-    catch (...) { x0::log_every(x0::LogLevel::Error, "trace_line", 10.0, "NOLA x0: s2m_trace_line threw exception"); return false; }
+    catch (...) { x0::log_every(x0::LogLevel::Error, "trace_line", 10.0, "ue.trace_line_err err=exception"); return false; }
 }
 
 extern "C" unsigned long long s2m_travel_spawn_source(double x, double y, double z)
@@ -292,7 +292,7 @@ extern "C" unsigned long long s2m_travel_spawn_source(double x, double y, double
     }
     catch (...)
     {
-        if (++g_ueErr <= 5) x0::log("NOLA x0 spawn_source: exception");
+        if (++g_ueErr <= 5) x0::log(x0::LogLevel::Error, "ue.spawn_source_err err=exception");
         return 0;
     }
 }

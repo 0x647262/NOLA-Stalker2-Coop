@@ -130,6 +130,28 @@ namespace
 
     std::string narrow(const std::wstring& w) { return nola::utf::w2u(w); }
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     const std::wstring& name_of(csx::Store s) { return s == csx::Store::coop ? S().coop : S().normal; }
 
     void install()
@@ -140,8 +162,9 @@ namespace
         bool r = eq_seh(exe() + kReread, kRereadPro, sizeof kRereadPro);
         s.codeOk = a && r;
         s.newestOk = eq_seh(exe() + kNewest, kNewestPro, sizeof kNewestPro);
-        x0::logf("NOLA csave: copia de FString (exe+0x%x) %s, releitura do indice (exe+0x%x) %s -> saves co-op separados %s; save mais novo do indice (exe+0x%x) %s", kAssign,
-                 a ? "ok" : "com bytes diferentes", kReread, r ? "ok" : "com bytes diferentes", s.codeOk ? "prontos" : "DESLIGADOS", kNewest, s.newestOk ? "ok" : "com bytes diferentes");
+        x0::logf(s.codeOk ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                 "csave.install ok=%d assign_ok=%d reread_ok=%d newest_ok=%d assign=0x%x reread=0x%x newest=0x%x",
+                 s.codeOk ? 1 : 0, a ? 1 : 0, r ? 1 : 0, s.newestOk ? 1 : 0, kAssign, kReread, kNewest);
     }
 
     void folder_push(csx::Store st)
@@ -167,7 +190,7 @@ namespace
                 s.active = csx::Store::coop;
                 s.coop = seen;
                 s.coopDir = dir;
-                x0::logf("NOLA csave: o jogo ja estava no store co-op (%s); store normal assumido %s", narrow(seen).c_str(), narrow(s.normal).c_str());
+                x0::logf("csave.capture act=already_coop coop=%s normal=%s", lf_q(narrow(seen)).c_str(), lf_q(narrow(s.normal)).c_str());
             }
             else
                 s.normal = seen;
@@ -181,7 +204,7 @@ namespace
             if (s.lastNote != d)
             {
                 s.lastNote = d;
-                x0::logf("NOLA csave: coopsavedir '%s' invalido (vazio, caractere proibido, nao ASCII, >48 ou igual ao normal): saves co-op desligados", d.c_str());
+                x0::logf(x0::LogLevel::Warn, "csave.config ok=0 why=invalid_dir dir=%s", lf_q(d).c_str());
             }
             s.coop.clear();
             s.coopDir = dir;
@@ -223,8 +246,8 @@ namespace
             bool r1 = fstr_assign(cm + kCmPath, from);
             bool r2 = fstr_assign(slm + kSlmPath, from);
             ++s.fails;
-            x0::logf("NOLA csave: troca %s -> %s FALHOU (CampaignManager %s, SaveLoadManager %s); voltou ao anterior (%s/%s)", csx::store_name(s.active), csx::store_name(to), c1 ? "ok" : "falhou",
-                     c2 ? "ok" : "falhou", r1 ? "ok" : "FALHOU", r2 ? "ok" : "FALHOU");
+            x0::logf(x0::LogLevel::Warn, "csave.switch ok=0 from=%s to=%s cm_ok=%d slm_ok=%d restore_cm=%d restore_slm=%d",
+                     csx::store_name(s.active), csx::store_name(to), c1 ? 1 : 0, c2 ? 1 : 0, r1 ? 1 : 0, r2 ? 1 : 0);
             if (!r1 || !r2) s.codeOk = false;
             return false;
         }
@@ -234,7 +257,7 @@ namespace
             fstr_assign(slm + kSlmPath, from);
             ++s.fails;
             s.codeOk = false;
-            x0::log("NOLA csave: releitura do indice levantou excecao; caminho restaurado, saves co-op desligados nesta sessao");
+            x0::log(x0::LogLevel::Error, "csave.switch ok=0 why=reread_exception");
             return false;
         }
         csx::Store was = s.active;
@@ -247,7 +270,7 @@ namespace
         int32_t n = -1, cur = 0;
         rd_seh(reinterpret_cast<void*>(cm + kCmCount), &n, 4);
         rd_seh(reinterpret_cast<void*>(cm + kCmCur), &cur, 4);
-        x0::logf("NOLA csave: store %s -> %s (%s); indice relido (campanhas agora %d, atual %d)", csx::store_name(was), csx::store_name(to), narrow(dst).c_str(), (int)n, (int)cur);
+        x0::logf("csave.switch ok=1 from=%s to=%s path=%s campaigns=%d cur=%d", csx::store_name(was), csx::store_name(to), lf_q(narrow(dst)).c_str(), (int)n, (int)cur);
         return true;
     }
 
@@ -273,7 +296,7 @@ namespace
                 s.pending = false;
                 int32_t cur = 0;
                 rd_seh(reinterpret_cast<void*>(cm + kCmCur), &cur, 4);
-                x0::logf("NOLA csave: indice do store %s carregado (%d campanhas, atual %d)", csx::store_name(s.active), (int)n, (int)cur);
+                x0::logf("csave.index ok=1 store=%s campaigns=%d cur=%d", csx::store_name(s.active), (int)n, (int)cur);
             }
             else
             {
@@ -286,15 +309,15 @@ namespace
                 {
                     s.timedOut = true;
                     s.pending = false;
-                    x0::logf("NOLA csave: indice do store %s sem campanhas apos %.1f s (%s)", csx::store_name(s.active), elapsed,
-                             absent ? "CampaignsSave.sav ausente" : "CampaignsSave.sav presente mas vazio");
+                    x0::logf(x0::LogLevel::Warn, "csave.index ok=0 why=%s store=%s elapsed_s=%.1f",
+                             absent ? "missing_campaigns_sav" : "empty_campaigns_sav", csx::store_name(s.active), elapsed);
                 }
             }
         }
         if (s.exiting && x0::now() - s.exitAt > 60 && x0::first_of(L"BP_Stalker2Character_C").valid())
         {
             s.exiting = false;
-            x0::log("NOLA csave: world exit 60 s ago but the world is still loaded: the store switch waits for the main menu again");
+            x0::log("csave.exit_stale elapsed_s=60 act=wait_main_menu");
         }
         if (!cm || !slm || !capture(cm, slm)) return;
         csx::Store w = wanted();
@@ -309,7 +332,7 @@ namespace
         if (b != csx::Block::ok)
         {
             if (b != s.lastBlock || w != s.lastWant)
-                x0::logf("NOLA csave: troca para o store %s esperando: %s", csx::store_name(w), csx::block_name(b));
+                x0::logf("csave.wait to=%s why=%s", csx::store_name(w), csx::block_name(b));
             s.lastBlock = b;
             s.lastWant = w;
             return;
@@ -323,8 +346,8 @@ namespace
     {
         St& s = S();
         char b[400];
-        std::snprintf(b, sizeof b, "csave: store=%s quer=%s pronto=%d codigo=%s normal=%s coop=%s driver=%s trocas=%d falhas=%d espera=%s", csx::store_name(s.active), csx::store_name(wanted()),
-                      (int)x0::save_store_ready(), s.codeOk ? "ok" : (s.tried ? "NAO" : "?"), narrow(s.normal).c_str(), narrow(s.coop).c_str(), s.hasOv ? "comando" : "menu",
+        std::snprintf(b, sizeof b, "csave: store=%s want=%s ready=%d code=%s normal=%s coop=%s driver=%s switches=%d fails=%d wait=%s", csx::store_name(s.active), csx::store_name(wanted()),
+                      (int)x0::save_store_ready(), s.codeOk ? "ok" : (s.tried ? "no" : "?"), narrow(s.normal).c_str(), narrow(s.coop).c_str(), s.hasOv ? "cmd" : "menu",
                       s.switches, s.fails, csx::block_name(s.lastBlock));
         return b;
     }
@@ -347,7 +370,7 @@ namespace
                 step();
             }
             else if (a != "status")
-                return std::string("uso: savestore [normal|coop|auto|status]");
+                return std::string("usage: savestore [normal|coop|auto|status]");
             return status_line();
         });
         x0::status(x0::Mod::save, [] { return status_line(); });

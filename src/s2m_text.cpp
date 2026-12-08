@@ -39,6 +39,28 @@ namespace
         return out;
     }
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     std::string wide_to_ascii_tag(std::wstring_view w)
     {
         std::string out;
@@ -128,7 +150,7 @@ namespace
         if (!items.empty())
         {
             nola_text::set_overrides(items);
-            x0::logf("NOLA text: loaded %zu runtime overrides for %s", items.size(), exact.empty() ? primary.c_str() : exact.c_str());
+            x0::logf("text.overrides_loaded count=%zu tag=%s", items.size(), exact.empty() ? primary.c_str() : exact.c_str());
         }
         else
         {
@@ -148,8 +170,9 @@ namespace
         {
             g_seen = l;
             nola_text::Lang lang = nola_text::lang_of(l);
-            x0::logf("NOLA text: game language %ls: texts in %s", l.c_str(), nola_text::lang_name(lang));
-            load_overlays_for(wide_to_ascii_tag(l), lang);
+            std::string rawTag = wide_to_ascii_tag(l);
+            x0::logf("text.game_lang raw=%s lang=%s tag=%s", lf_q(rawTag).c_str(), lf_q(nola_text::lang_name(lang)).c_str(), nola_text::lang_tag(lang));
+            load_overlays_for(rawTag, lang);
         }
         return l;
     }
@@ -168,15 +191,14 @@ namespace
             nola_text::clear_overrides();
             nola_text::clear_force();
             nola_text::refresh();
-            x0::logf("NOLA text: lang=auto (following game language)");
+            x0::log("text.lang mode=auto");
             return;
         }
 
         nola_text::Lang lang = nola_text::lang_of(trimmed);
         nola_text::force(lang);
         load_overlays_for(trimmed, lang);
-        std::string rawStr(trimmed);
-        x0::logf("NOLA text: lang=%s -> forced %s (%s)", rawStr.c_str(), nola_text::lang_name(lang), nola_text::lang_tag(lang));
+        x0::logf("text.lang mode=forced raw=%s lang=%s tag=%s", lf_q(trimmed).c_str(), lf_q(nola_text::lang_name(lang)).c_str(), nola_text::lang_tag(lang));
     }
 
     void text_init()

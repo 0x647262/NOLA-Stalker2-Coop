@@ -105,8 +105,8 @@ namespace
         if (!ai_beh_null_disarm_seh(reinterpret_cast<uint8_t*>(unit), uid)) return false;
         LONG64 n = InterlockedIncrement64(&g_alifeSaved);
         if (n <= 10 || (n & (n - 1)) == 0)
-            x0::logf("NOLA alifenull: disarmed 0x154 AV in exe+%s (unit uid=%u had [ai+0x38]==null, cleared [unit+0x660], #%lld)%s",
-                     site, uid, (long long)n, nola::time::st(x0::wall_ms()).c_str());
+            x0::logf(x0::LogLevel::Warn, "alifenull.disarm uid=%u site=%s n=%lld%s",
+                     uid, site, (long long)n, nola::time::st(x0::wall_ms()).c_str());
         return true;
     }
 
@@ -119,8 +119,8 @@ namespace
         if (stateOut) *stateOut = st;
         LONG64 n = InterlockedIncrement64(&g_alife98Saved);
         if (n <= 10 || (n & (n - 1)) == 0)
-            x0::logf("NOLA alifenull: skipped null [unit+0x98] in exe+%s (unit uid=%u state=%u, #%lld)%s",
-                     site, uid, (unsigned)st, (long long)n, nola::time::st(x0::wall_ms()).c_str());
+            x0::logf(x0::LogLevel::Warn, "alifenull.bad98 uid=%u site=%s state=%u n=%lld%s",
+                     uid, site, (unsigned)st, (long long)n, nola::time::st(x0::wall_ms()).c_str());
         return true;
     }
 
@@ -157,7 +157,7 @@ namespace
             {
                 LONG64 n = InterlockedIncrement64(&g_alifeTickSaved);
                 if (n <= 10 || (n & (n - 1)) == 0)
-                    x0::logf("NOLA alifenull: skipped broken unit in exe+0x221dae6 (unit uid=%u state=%u p98=0x%llx p698=0x%llx, #%lld)%s",
+                    x0::logf(x0::LogLevel::Warn, "alifenull.skip_tick uid=%u site=0x221dae6 state=%u p98=0x%llx p698=0x%llx n=%lld%s",
                              uid, (unsigned)st, (unsigned long long)p98, (unsigned long long)p698, (long long)n, nola::time::st(x0::wall_ms()).c_str());
                 return;
             }
@@ -207,7 +207,7 @@ namespace
                 if (!g_atDet->hook()) { delete g_atDet; g_atDet = nullptr; g_atTramp = 0; g_playerUidPtr = nullptr; }
             }
         }
-        x0::logf("NOLA alifenull: 0x154 guard rad(0x236663a)=%s chk(0x2410880)=%s chk2(0x241064a)=%s tick(0x221dae6)=%s alifenull=%ld",
+        x0::logf("alifenull.install rad=%s chk=%s chk2=%s tick=%s enabled=%ld",
                  g_arDet ? "on" : "off", g_acDet ? "on" : "off", g_ac2Det ? "on" : "off", g_atDet ? "on" : "off", (long)g_alifeOn);
     }
 

@@ -7,7 +7,7 @@
 > vpeer 2 c,1,1700000001,dlg,442057.0,470452.0,832.0
 > vpeer 1 c,4,1700000002,dlg,442057.0,470452.0,832.0
 > run 300
-L 400 NOLA lead mc: trava #4 (dlg) dada ao pid 2 (primeiro a pedir, 2 pedidos): ele lidera, os outros seguem
+L 400 lock.mc_grant pid=2 seq=4 why=dlg reqs=2
 > peer c,2,1700000003,trig,1,2,3
 > run 300
 > out
@@ -19,36 +19,36 @@ S mine=0 peer=1 owner=client
 > view on
 > interact 442057.0 470452.0 832.0
 > run 500
-L 1000 NOLA lead: dialogo aberto com o outro lado liderando (dlg #4): SEGURADO (respostas escondidas)
-L 1000 NOLA lead: respostas escondidas (o outro lado lidera)
+L 1000 lock.dlg_open mode=held peer_why=dlg peer_seq=4
+L 1000 lock.dlg_hide act=hide why=peer_leads
 A vis 1
-L 1000 NOLA choice: tabela b91choice-1: 1281 NPCs de escolha (1007 resolviveis), 185 usaveis, 617 gatilhos
+L 1000 lock.table ok=1 ver=b91choice-1 npcs=1281 resolved=1007 usables=185 trigs=617
 > state
 S mine=0 peer=1 owner=client
 > leaddlg
 R leaddlg 01
 > vpeer 1 -
 > run 300
-L 1500 NOLA lead mc: trava #4 (dlg) do pid 2 solta (1.1 s)
-L 1500 NOLA lead mc: trava #1 (dlg) dada ao pid 3 (primeiro a pedir, 2 pedidos): ele lidera, os outros seguem
+L 1500 lock.mc_free pid=2 seq=4 why=dlg dur_s=1.1
+L 1500 lock.mc_grant pid=3 seq=1 why=dlg reqs=2
 > out
 O #LO:3,1,1700000001,dlg,442057,470452,832
 > ownerpid
 R ownerpid 3
 > vpeer 2 -
 > run 300
-L 1800 NOLA lead mc: trava #1 (dlg) do pid 3 solta (0.3 s)
-L 1800 NOLA lead mc: trava #2 (trig) dada ao pid 1 (primeiro a pedir, 1 pedidos): ele lidera, os outros seguem
+L 1800 lock.mc_free pid=3 seq=1 why=dlg dur_s=0.3
+L 1800 lock.mc_grant pid=1 seq=2 why=trig reqs=1
 > out
 O #LO:1,2,1700000003,trig,1,2,3
 > ownerpid
 R ownerpid 1
 > peer -
 > run 300
-L 2100 NOLA lead mc: trava #2 (trig) do pid 1 solta (0.3 s)
+L 2100 lock.mc_free pid=1 seq=2 why=trig dur_s=0.3
 A vis 0
-L 2100 NOLA lead: respostas devolvidas (o outro lado soltou a trava) ok=true
-L 2200 NOLA lead: trava #1 tomada (dlg em 442057,470452,832): este lado lidera, o outro segue
+L 2100 lock.dlg_hide act=restore ok=1 why=peer_released
+L 2200 lock.take seq=1 why=dlg x=442057 y=470452 z=832
 O 2200 #LK:h,1,1700000002,dlg,442057,470452,832
 > out
 O #LK:h,1,1700000002,dlg,442057,470452,832

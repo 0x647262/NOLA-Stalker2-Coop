@@ -18,7 +18,7 @@ time 2
 prop PL1 bBroken 1
 prop D1 bLocked 0
 tick
-expect_new LOG NOLA doorlock: 100,5,0 DESTRANCADA
+expect_new LOG world.doorlock_state key=100,5,0 locked=0
 expect_new OUT #O:100,5,0;u
 expect_new OUT #P:100,0,0;b
 time 9
@@ -28,12 +28,12 @@ expect_none OUT #P
 time 10
 remote O 100,5,0;l
 tick
-expect_new LOG NOLA doorlock: 100,5,0 trancada no outro PC e destrancada aqui: reenvio destrancada
+expect_new LOG world.doorlock_reply act=resend_unlocked key=100,5,0
 expect_new OUT #O:100,5,0;u
 expect_none CALL D1.LockDoor
 time 11
 tick
-expect_none reenvio destrancada
+expect_none act=resend_unlocked
 time 17
 remote O -
 tick
@@ -41,12 +41,12 @@ expect_none OUT #O
 sessions 2
 time 18
 tick
-expect_new LOG NOLA doorlock: sessao #2 do outro lado: 1 tranca(s) reenviadas
-expect_new LOG NOLA ien: sessao #2 do outro lado: 1 quebrado(s) reenviados
+expect_new LOG world.doorlock_resend sid=2 count=1
+expect_new LOG world.ien_resend sid=2 broken=1
 expect_new OUT #O:100,5,0;u
 expect_new OUT #P:100,0,0;b
 time 19
 prop D1 bLocked 1
 tick
-expect_new LOG NOLA doorlock: 100,5,0 TRANCADA
+expect_new LOG world.doorlock_state key=100,5,0 locked=1
 expect_new OUT #O:100,5,0;l

@@ -34,6 +34,48 @@ namespace s2r::steam
             return big;
         }
 
+        std::string lf_quote(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
+        constexpr int ENTER_BANNED = 6;
+        constexpr int ENTER_CLAN_DISABLED = 8;
+        constexpr int ENTER_COMMUNITY_BAN = 9;
+        constexpr int ENTER_MEMBER_BLOCKED_YOU = 10;
+        constexpr int ENTER_YOU_BLOCKED_MEMBER = 11;
+
+        const char* sdr_state_name(int s)
+        {
+            switch (s)
+            {
+            case 0: return "none";
+            case 1: return "connecting";
+            case 2: return "finding_route";
+            case 3: return "connected";
+            case 4: return "closed_peer";
+            case 5: return "problem_local";
+            }
+            return "unknown";
+        }
+
         double now_s()
         {
             return s2r::sock::clock_s();
@@ -390,12 +432,12 @@ namespace s2r::steam
         case ENTER_NOT_ALLOWED: return "not allowed (friends-only lobby, or Steam privacy settings)";
         case ENTER_FULL: return "the lobby is full";
         case ENTER_ERROR: return "Steam error";
-        case 6: return "banned from the lobby";
+        case ENTER_BANNED: return "banned from the lobby";
         case ENTER_LIMITED: return "this Steam account is limited and cannot join lobbies";
-        case 8: return "clan disabled";
-        case 9: return "community ban";
-        case 10: return "a lobby member blocked you";
-        case 11: return "you blocked a lobby member";
+        case ENTER_CLAN_DISABLED: return "clan disabled";
+        case ENTER_COMMUNITY_BAN: return "community ban";
+        case ENTER_MEMBER_BLOCKED_YOU: return "a lobby member blocked you";
+        case ENTER_YOU_BLOCKED_MEMBER: return "you blocked a lobby member";
         }
         return "unknown Steam response";
     }
@@ -407,7 +449,7 @@ namespace s2r::steam
             s2r::sock::UdpSock t(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
             if (!t)
             {
-                err = fmt("loopback socket failed: WSA %d", WSAGetLastError());
+                err = fmt("loop_sock_wsa_%d", WSAGetLastError());
                 return false;
             }
             sockaddr_in a{};
@@ -417,7 +459,7 @@ namespace s2r::steam
             int al = sizeof(a);
             if (bind(t.get(), reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || getsockname(t.get(), reinterpret_cast<sockaddr*>(&a), &al) != 0)
             {
-                err = fmt("loopback bind failed: WSA %d", WSAGetLastError());
+                err = fmt("loop_bind_wsa_%d", WSAGetLastError());
                 return false;
             }
             t.configure(true, 1 << 20, 0);
@@ -527,9 +569,8 @@ namespace s2r::steam
 
         void emit_log(uint8_t lv, const std::string& m)
         {
-            std::string full = "S2NET steam: " + m;
-            if (log_lvl) log_lvl(lv, full);
-            else if (log) log(full);
+            if (log_lvl) log_lvl(lv, m);
+            else if (log) log(m);
         }
         void say(const std::string& m) { emit_log(1, m); }
         void warn(const char* key, const std::string& m)
@@ -633,9 +674,9 @@ namespace s2r::steam
                 {
                     if (c.c == c_invite) do_invite();
                     else if (c.c == c_join) { cancel_find(); do_join(c.v, 0, "command"); }
-                    else if (c.c == c_leave) do_leave("left by command");
+                    else if (c.c == c_leave) do_leave("command");
                     else if (c.c == c_host_open) do_host_open(c.h);
-                    else if (c.c == c_host_close) do_host_close("closed by the game");
+                    else if (c.c == c_host_close) do_host_close("game_close");
                     else if (c.c == c_host_limit) do_host_limit(c.h.members, c.h.multi);
                     else if (c.c == c_find) do_find(c.f);
                 }
@@ -649,7 +690,7 @@ namespace s2r::steam
             {
                 static std::atomic<int> s_loopErrs{0};
                 int n = ++s_loopErrs;
-                warn("steam_loop", fmt("worker loop exception #%d", n));
+                warn("steam_loop", fmt("steam.err act=pump_exc n=%d", n));
             }
         }
 
@@ -676,8 +717,8 @@ namespace s2r::steam
             if (void* nu = api.NetUtils()) api.InitRelay(nu);
             msgs.store(ms);
             const char* pn = api.PersonaName(f);
-            say(fmt("ready: user %s (%llu), app %u, role %s, overlay %s", pn && *pn ? pn : "?", (unsigned long long)me, api.AppID(tl), cfg.role.c_str(),
-                    api.OverlayEnabled(tl) ? "on" : "off"));
+            say(fmt("steam.ready user=%s id=%llu app=%u role=%s overlay=%d", lf_quote(pn && *pn ? pn : "?").c_str(), (unsigned long long)me, api.AppID(tl), cfg.role.c_str(),
+                    api.OverlayEnabled(tl) ? 1 : 0));
             ready.store(true);
             st.store(State::ready);
             Event e;
@@ -688,7 +729,7 @@ namespace s2r::steam
             uint64_t l = 0;
             if (parse_connect_lobby(cfg.cmdline, l))
             {
-                say(fmt("launched by Steam to join lobby %llu (+connect_lobby)", (unsigned long long)l));
+                say(fmt("steam.join_cmd lobby=%llu via=connect_lobby", (unsigned long long)l));
                 do_join(l, 0, "+connect_lobby");
             }
         }
@@ -710,7 +751,7 @@ namespace s2r::steam
             if (!h)
             {
                 retry_at = t + cfg.retry_s;
-                say(fmt("CreateLobby returned no call handle; retry in %.0f s", cfg.retry_s));
+                emit_log(2, fmt("steam.host_open ok=0 why=no_call_handle retry_s=%.0f", cfg.retry_s));
                 return;
             }
             create_h = h;
@@ -747,7 +788,7 @@ namespace s2r::steam
             {
                 --n;
                 std::string nm = name_of(x);
-                say(fmt("%s (%llu) left the lobby (%d/%d players)", nm.c_str(), (unsigned long long)x, n, hopt.members));
+                say(fmt("steam.member_out peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_quote(nm).c_str(), n, hopt.members));
                 Event e;
                 e.kind = Event::Kind::member_out;
                 e.lobby = lb;
@@ -761,7 +802,7 @@ namespace s2r::steam
             {
                 ++n;
                 std::string nm = name_of(x);
-                say(fmt("%s (%llu) joined the lobby (%d/%d players): co-op link up", nm.c_str(), (unsigned long long)x, n, hopt.members));
+                say(fmt("steam.member_in peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_quote(nm).c_str(), n, hopt.members));
                 Event e;
                 e.kind = Event::Kind::member_in;
                 e.lobby = lb;
@@ -790,7 +831,7 @@ namespace s2r::steam
                 std::lock_guard<std::mutex> g(pmu);
                 nm = peer_name;
             }
-            do_leave("the host left the lobby");
+            do_leave("host_left");
             Event e;
             e.kind = Event::Kind::host_left;
             e.lobby = lb;
@@ -805,17 +846,17 @@ namespace s2r::steam
             uint64_t lb = lobby_id.load();
             if (!want_host)
             {
-                say("invite: this game is not hosting a co-op session (load a save to open co-op hosting)");
+                say("steam.invite ok=0 why=not_hosting");
                 return;
             }
             if (!lb)
             {
-                say("invite: the lobby is not ready yet");
+                say("steam.invite ok=0 why=lobby_not_ready");
                 return;
             }
-            if (!api.OverlayEnabled(ut)) say("invite: the Steam overlay is off for this game; friends can still use Join Game in the Steam friends list");
+            if (!api.OverlayEnabled(ut)) say("steam.invite act=overlay_off");
             api.InviteDialog(fr, lb);
-            say(fmt("invite dialog opened for lobby %llu", (unsigned long long)lb));
+            say(fmt("steam.invite ok=1 lobby=%llu", (unsigned long long)lb));
         }
 
         void cancel_find()
@@ -834,7 +875,7 @@ namespace s2r::steam
         void do_host_open(const HostOpts& o)
         {
             cancel_find();
-            if (lobby_id.load() && !want_host) do_leave("hosting instead");
+            if (lobby_id.load() && !want_host) do_leave("hosting_instead");
             if (joining)
             {
                 api.UnregisterCallResult(&cbs->enter, join_h);
@@ -853,12 +894,11 @@ namespace s2r::steam
                 do_host_limit(hopt.members, hopt.multi);
                 return;
             }
-            if (had || creating) do_host_close("lobby type changed", true);
+            if (had || creating) do_host_close("lobby_type_changed", true);
             retry_at = 0;
             next_poll = 0;
             st.store(State::creating);
-            say(fmt("hosting: creating a %s lobby for up to %d players (%s)", hopt.open ? "public (steamdev)" : "friends-only", hopt.members,
-                    hopt.multi ? "one loopback socket per member" : "one member"));
+            say(fmt("steam.host_open state=creating type=%s max=%d multi=%d", hopt.open ? "public" : "friends_only", hopt.members, hopt.multi ? 1 : 0));
         }
 
         void do_host_close(const char* why, bool reopen = false, bool silent = false)
@@ -880,7 +920,7 @@ namespace s2r::steam
             host_on.store(false);
             multi_on.store(false);
             st.store(State::ready);
-            say(fmt("hosting closed%s%s: %s", lb ? ", left lobby " : "", lb ? std::to_string(lb).c_str() : "", why));
+            say(fmt("steam.host_close why=%s lobby=%llu", why, (unsigned long long)lb));
             if (silent) return;
             Event e;
             e.kind = Event::Kind::closed;
@@ -901,8 +941,7 @@ namespace s2r::steam
                 bool ok = api.SetMemberLimit(mm, lb, members);
                 api.SetLobbyData(mm, lb, KEY_MAX, std::to_string(members).c_str());
                 lmax.store(members);
-                say(fmt("lobby %llu player limit now %d (%s)%s", (unsigned long long)lb, members, multi ? "one loopback socket per member" : "one member",
-                        ok ? "" : ": SetLobbyMemberLimit failed"));
+                emit_log(ok ? 1 : 2, fmt("steam.limit ok=%d lobby=%llu max=%d multi=%d", ok ? 1 : 0, (unsigned long long)lb, members, multi ? 1 : 0));
             }
             uint64_t first = cur_mem.empty() ? 0 : cur_mem.front();
             if (!multi) set_peer(first, first ? name_of(first) : std::string());
@@ -939,12 +978,12 @@ namespace s2r::steam
             {
                 if (lb == lobby_id.load())
                 {
-                    say(fmt("join request for lobby %llu ignored: this game is hosting a co-op session", (unsigned long long)lb));
+                    say(fmt("steam.join_ignore why=hosting_active lobby=%llu", (unsigned long long)lb));
                     return;
                 }
                 if (!cur_mem.empty() || live_peer.load())
                 {
-                    say(fmt("join request for lobby %llu ignored: this game is hosting a co-op session", (unsigned long long)lb));
+                    say(fmt("steam.join_ignore why=hosting_active act=defer lobby=%llu", (unsigned long long)lb));
                     Event e;
                     e.kind = Event::Kind::join_deferred;
                     e.lobby = lb;
@@ -954,11 +993,11 @@ namespace s2r::steam
                     emit(e);
                     return;
                 }
-                do_host_close("joining another game", false, true);
+                do_host_close("joining_other", false, true);
             }
             if (lb == lobby_id.load() && st.load() == State::joined)
             {
-                say(fmt("already in lobby %llu", (unsigned long long)lb));
+                say(fmt("steam.join_ok state=already_in lobby=%llu", (unsigned long long)lb));
                 Event e;
                 e.kind = Event::Kind::joined;
                 e.lobby = lb;
@@ -977,11 +1016,11 @@ namespace s2r::steam
                 api.UnregisterCallResult(&cbs->enter, join_h);
                 joining = false;
             }
-            if (lobby_id.load()) do_leave("switching lobby");
+            if (lobby_id.load()) do_leave("switching_lobby");
             uint64_t h = api.JoinLobby(mm, lb);
             if (!h)
             {
-                say(fmt("JoinLobby %llu returned no call handle", (unsigned long long)lb));
+                emit_log(2, fmt("steam.join_fail ok=0 why=no_call_handle lobby=%llu", (unsigned long long)lb));
                 join_failed(lb, ENTER_ERROR, "JoinLobby returned no call handle");
                 return;
             }
@@ -992,8 +1031,8 @@ namespace s2r::steam
             joining_via = via ? via : "";
             st.store(State::joining);
             api.RegisterCallResult(&cbs->enter, h);
-            if (from) say(fmt("joining lobby %llu of %s (%llu) (%s)", (unsigned long long)lb, name_of(from).c_str(), (unsigned long long)from, joining_via.c_str()));
-            else say(fmt("joining lobby %llu (%s)", (unsigned long long)lb, joining_via.c_str()));
+            if (from) say(fmt("steam.join_start lobby=%llu peer=%llu name=%s via=%s", (unsigned long long)lb, (unsigned long long)from, lf_quote(name_of(from)).c_str(), lf_quote(joining_via).c_str()));
+            else say(fmt("steam.join_start lobby=%llu via=%s", (unsigned long long)lb, lf_quote(joining_via).c_str()));
         }
 
         void do_leave(const char* why)
@@ -1011,13 +1050,13 @@ namespace s2r::steam
                 set_peer(0, std::string());
                 st.store(State::ready);
             }
-            if (lb) say(fmt("left lobby %llu: %s", (unsigned long long)lb, why));
+            if (lb) say(fmt("steam.leave why=%s lobby=%llu", why, (unsigned long long)lb));
         }
 
         void do_find(const FindOpts& o)
         {
             uint64_t self_lb = want_host ? lobby_id.load() : 0;
-            if (want_host) do_host_close("searching for co-op hosts", false, true);
+            if (want_host) do_host_close("find_hosts", false, true);
             if (st.load() == State::joined && lobby_id.load())
             {
                 do_join(lobby_id.load(), 0, "find");
@@ -1048,9 +1087,9 @@ namespace s2r::steam
                     ++playing;
                     if (!g.lobby || g.lobby == self_lb || g.lobby == lobby_id.load() || has(cands, g.lobby)) continue;
                     cands.push_back(g.lobby);
-                    say(fmt("friend %s (%llu) is in lobby %llu", name_of(id).c_str(), (unsigned long long)id, (unsigned long long)g.lobby));
+                    say(fmt("steam.find_friend peer=%llu name=%s lobby=%llu", (unsigned long long)id, lf_quote(name_of(id)).c_str(), (unsigned long long)g.lobby));
                 }
-                say(fmt("find: %d friend(s), %d in this game, %d lobby(s)", n, playing, (int)cands.size()));
+                say(fmt("steam.find_friends friends=%d playing=%d lobbies=%d", n, playing, (int)cands.size()));
             }
             if (o.search)
             {
@@ -1064,10 +1103,10 @@ namespace s2r::steam
                     listing = true;
                     st.store(State::finding);
                     api.RegisterCallResult(&cbs->listed, h);
-                    say(fmt("find: lobby search %s=%s%s%s (worldwide)", LOBBY_KEY, LOBBY_VAL, o.tag.empty() ? "" : " nola_dev=", o.tag.c_str()));
+                    say(fmt("steam.find_search key=%s val=%s tag=%s", LOBBY_KEY, LOBBY_VAL, o.tag.empty() ? "-" : lf_quote(o.tag).c_str()));
                     return;
                 }
-                say("find: RequestLobbyList returned no call handle");
+                emit_log(2, "steam.find_search ok=0 why=no_call_handle");
             }
             finish_find();
         }
@@ -1093,13 +1132,13 @@ namespace s2r::steam
                 if (lim > 0 && mem >= lim)
                 {
                     ++full_seen;
-                    say(fmt("find: lobby %llu of %s is full (%d/%d): skipped", (unsigned long long)lb, nm && *nm ? nm : "?", mem, lim));
+                    say(fmt("steam.find_skip why=full lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb, lf_quote(nm && *nm ? nm : "?").c_str(), mem, lim));
                     continue;
                 }
                 cands.push_back(lb);
-                say(fmt("find: lobby %llu of %s (%d/%d players)", (unsigned long long)lb, nm && *nm ? nm : "?", mem, lim));
+                say(fmt("steam.find_hit lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb, lf_quote(nm && *nm ? nm : "?").c_str(), mem, lim));
             }
-            say(fmt("find: lobby search returned %u lobby(s)%s", n, io ? " (io failure)" : ""));
+            say(fmt("steam.find_done ok=%d count=%u", io ? 0 : 1, n));
             finish_find();
         }
 
@@ -1160,7 +1199,7 @@ namespace s2r::steam
             if (io || res != RESULT_OK || !lb)
             {
                 retry_at = now_s() + cfg.retry_s;
-                say(fmt("CreateLobby failed (io=%d result=%d); retry in %.0f s", (int)io, res, cfg.retry_s));
+                emit_log(2, fmt("steam.host_open ok=0 why=create_failed io=%d res=%d retry_s=%.0f", (int)io, res, cfg.retry_s));
                 return;
             }
             if (!want_host)
@@ -1179,8 +1218,8 @@ namespace s2r::steam
             lmax.store(hopt.members);
             cur_mem.clear();
             st.store(State::hosting);
-            say(fmt("%s lobby %llu ready (up to %d players)%s%s", hopt.open ? "public" : "friends-only", (unsigned long long)lb, hopt.members,
-                    hopt.open ? ", nola_dev=" : "", hopt.open ? hopt.tag.c_str() : ""));
+            say(fmt("steam.host_open ok=1 lobby=%llu type=%s max=%d tag=%s", (unsigned long long)lb, hopt.open ? "public" : "friends_only", hopt.members,
+                    hopt.open ? lf_quote(hopt.tag).c_str() : "-"));
             Event e;
             e.kind = Event::Kind::hosting;
             e.lobby = lb;
@@ -1206,7 +1245,7 @@ namespace s2r::steam
             {
                 int code = io ? ENTER_ERROR : (int)resp;
                 std::string why = io ? std::string("Steam io failure") : enter_text(code);
-                say(fmt("could not join lobby %llu: %s (io=%d response=%u)", (unsigned long long)joining_id, why.c_str(), (int)io, resp));
+                emit_log(2, fmt("steam.join_fail ok=0 lobby=%llu code=%d io=%d why=%s", (unsigned long long)joining_id, code, (int)io, lf_quote(why).c_str()));
                 join_failed(joining_id, code, why);
                 return;
             }
@@ -1215,7 +1254,7 @@ namespace s2r::steam
             if (!v || std::strcmp(v, LOBBY_VAL) != 0)
             {
                 api.LeaveLobby(mm, lb);
-                say(fmt("lobby %llu is not a NOLA lobby (%s=%s): left it", (unsigned long long)lb, LOBBY_KEY, v ? v : ""));
+                say(fmt("steam.join_fail ok=0 why=not_nola lobby=%llu val=%s", (unsigned long long)lb, lf_quote(v ? v : "").c_str()));
                 join_failed(lb, ENTER_NOT_NOLA, "not a NOLA co-op lobby");
                 return;
             }
@@ -1225,7 +1264,7 @@ namespace s2r::steam
             if (!host || host == me || !host_present(lb, host))
             {
                 api.LeaveLobby(mm, lb);
-                say(fmt("lobby %llu has no host: left it", (unsigned long long)lb));
+                say(fmt("steam.join_fail ok=0 why=no_host lobby=%llu", (unsigned long long)lb));
                 join_failed(lb, ENTER_NO_HOST, "the host is not in the lobby");
                 return;
             }
@@ -1242,7 +1281,7 @@ namespace s2r::steam
             cand_i = 0;
             find_mode = false;
             int n = api.NumMembers(mm, lb), mx = api.GetMemberLimit(mm, lb);
-            say(fmt("joined the lobby of %s (%llu): co-op link up (%d/%d players, %s)", nm.c_str(), (unsigned long long)host, n, mx, joining_via.c_str()));
+            say(fmt("steam.join_ok ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d via=%s", (unsigned long long)lb, (unsigned long long)host, lf_quote(nm).c_str(), n, mx, lf_quote(joining_via).c_str()));
             Event e;
             e.kind = Event::Kind::joined;
             e.lobby = lb;
@@ -1292,15 +1331,15 @@ namespace s2r::steam
                 std::string missing;
                 if (!api.load(m, missing))
                 {
-                    fail("steam_api64.dll lacks " + missing);
+                    fail("missing_exports", "missing=" + lf_quote(missing));
                     return;
                 }
-                say("steam_api64.dll is loaded");
+                say("steam.dll state=loaded");
             }
             void* cur = *const_cast<void* volatile*>(slot);
             if (cur != (void*)api.RunCallbacks)
             {
-                if (!bind_said) say(fmt("waiting for the game's first SteamAPI_RunCallbacks (import slot holds %p, not %p)", cur, (void*)api.RunCallbacks));
+                if (!bind_said) say(fmt("steam.hook state=waiting_bind slot=%p target=%p", cur, (void*)api.RunCallbacks));
                 bind_said = true;
                 return;
             }
@@ -1311,18 +1350,18 @@ namespace s2r::steam
             if (!write_slot(slot, (void*)kTramps[cfg.hook]))
             {
                 h.link.store(nullptr);
-                fail("could not write the SteamAPI_RunCallbacks import slot");
+                fail("slot_write_failed");
                 return;
             }
             hooked.store(true);
-            say("hooked the game's SteamAPI_RunCallbacks: Steam calls run on the game's Steam thread");
+            say("steam.hook ok=1");
         }
 
-        void fail(const std::string& why)
+        void fail(const std::string& why, const std::string& extra = {})
         {
             if (failed.exchange(true)) return;
             st.store(State::failed);
-            say(why + ": Steam co-op is off this session (LAN co-op still works)");
+            emit_log(2, "steam.fail ok=0 why=" + why + (extra.empty() ? "" : " " + extra));
             if (on_fail) on_fail();
         }
 
@@ -1397,7 +1436,7 @@ namespace s2r::steam
                         int e = WSAGetLastError();
                         if (e == WSAEWOULDBLOCK || e == WSAECONNRESET) break;
                         if (e == WSAEMSGSIZE) continue;
-                        warn("lrecv", fmt("loopback recv failed: WSA %d", e));
+                        warn("lrecv", fmt("steam.err act=loop_recv wsa=%d", e));
                         break;
                     }
                     if (from.sin_addr.s_addr != dst.sin_addr.s_addr || from.sin_port != dst.sin_port)
@@ -1420,7 +1459,7 @@ namespace s2r::steam
                     {
                         stt.send_err++;
                         stt.last_err = res;
-                        warn("send", fmt("SendMessageToUser failed: EResult %d (%d bytes)", res, r));
+                        warn("send", fmt("steam.err act=send eresult=%d size_b=%d", res, r));
                     }
                 }
             };
@@ -1431,10 +1470,10 @@ namespace s2r::steam
                 if (!ready.load() && !failed.load() && t - t0 > cfg.wait_s)
                 {
                     uint64_t pc = pumps.load();
-                    if (!api.mod) fail(fmt("the game did not load steam_api64.dll within %.0f s (not the Steam version of the game, or Steam not running?)", cfg.wait_s));
-                    else if (!hooked.load()) fail(fmt("the game did not call SteamAPI_RunCallbacks within %.0f s", cfg.wait_s));
-                    else if (pc == 0) fail(fmt("the game did not pump Steam callbacks within %.0f s", cfg.wait_s));
-                    else fail(fmt("Steam user not ready within %.0f s (Steam offline or not logged on; %llu pumps)", cfg.wait_s, (unsigned long long)pc));
+                    if (!api.mod) fail("dll_not_loaded", fmt("wait_s=%.0f", cfg.wait_s));
+                    else if (!hooked.load()) fail("runcallbacks_not_called", fmt("wait_s=%.0f", cfg.wait_s));
+                    else if (pc == 0) fail("no_pumps", fmt("wait_s=%.0f", cfg.wait_s));
+                    else fail("user_not_ready", fmt("wait_s=%.0f pumps=%llu", cfg.wait_s, (unsigned long long)pc));
                 }
                 dst.sin_port = htons((u_short)relay_port.load());
                 void* ms = msgs.load();
@@ -1479,13 +1518,13 @@ namespace s2r::steam
                         std::string err;
                         if (!open_loop_sock(m.s, m.port, err))
                         {
-                            warn("msock", "member socket: " + err);
+                            warn("msock", "steam.err act=member_sock err=" + lf_quote(err));
                             continue;
                         }
                         if (ev != WSA_INVALID_EVENT) WSAEventSelect(m.s, ev, FD_READ);
                         api.IdClear(&m.id);
                         api.IdSet(&m.id, id);
-                        say(fmt("member %llu: loopback 127.0.0.1:%d <-> relay 127.0.0.1:%d", (unsigned long long)id, m.port, relay_port.load()));
+                        say(fmt("steam.member_sock act=open peer=%llu port=%d relay_port=%d", (unsigned long long)id, m.port, relay_port.load()));
                         socks[id] = m;
                         changed = true;
                     }
@@ -1503,7 +1542,7 @@ namespace s2r::steam
                     {
                         if (it->first != pr) close_sess(ms, it->first);
                         closesocket(it->second.s);
-                        say(fmt("member %llu: loopback 127.0.0.1:%d closed", (unsigned long long)it->first, it->second.port));
+                        say(fmt("steam.member_sock act=close peer=%llu port=%d", (unsigned long long)it->first, it->second.port));
                         it = socks.erase(it);
                     }
                     else ++it;
@@ -1526,7 +1565,7 @@ namespace s2r::steam
                     if (!allowed(id))
                     {
                         stt.sess_rej++;
-                        say(fmt("session request from %llu not accepted: not %s", (unsigned long long)id, host_on.load() ? "a lobby member" : "the lobby host"));
+                        say(fmt("steam.session ok=0 why=%s peer=%llu", host_on.load() ? "not_member" : "not_host", (unsigned long long)id));
                     }
                 }
                 for (auto it = pending.begin(); it != pending.end();)
@@ -1538,7 +1577,7 @@ namespace s2r::steam
                         api.IdSet(&o, it->first);
                         api.Accept(ms, &o);
                         stt.sess_ok++;
-                        say(fmt("session with %llu accepted", (unsigned long long)it->first));
+                        say(fmt("steam.session ok=1 peer=%llu", (unsigned long long)it->first));
                         it = pending.erase(it);
                     }
                     else if (t - it->second > 30) it = pending.erase(it);
@@ -1602,8 +1641,8 @@ namespace s2r::steam
                         if (stv == 3 && t - sdr_log_at >= 30.0)
                         {
                             sdr_log_at = t;
-                            say(fmt("steam sdr 30s: peer=%llu state=%d ping=%dms qual=%.2f/%.2f",
-                                    (unsigned long long)qid, stv, ping, qloc, qrem));
+                            say(fmt("net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu",
+                                    ping, qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
                         }
                     }
                     else
@@ -1679,7 +1718,7 @@ namespace s2r::steam
         Impl& I = *p_;
         if (I.looping.load())
         {
-            if (I.log) I.log("S2NET steam: not started: the last link thread did not stop");
+            I.emit_log(2, "steam.start ok=0 why=prev_thread_running");
             return false;
         }
         I.cfg = c;
@@ -1738,7 +1777,7 @@ namespace s2r::steam
         I.st = State::off;
         if (c.net_port <= 0 || c.net_port > 65535)
         {
-            I.say(fmt("not started: bad relay port %d", c.net_port));
+            I.emit_log(2, fmt("steam.start ok=0 why=bad_relay_port port=%d", c.net_port));
             return false;
         }
         I.api = Api{};
@@ -1747,19 +1786,19 @@ namespace s2r::steam
             std::string missing;
             if (!I.api.load(c.module, missing))
             {
-                I.say("steam_api64.dll lacks " + missing);
+                I.emit_log(2, "steam.start ok=0 why=missing_exports missing=" + lf_quote(missing));
                 return false;
             }
         }
         void** slot = c.pump_slot ? c.pump_slot : find_import_slot(GetModuleHandleW(nullptr), "steam_api64.dll", "SteamAPI_RunCallbacks");
         if (!slot)
         {
-            I.say("the game exe does not import SteamAPI_RunCallbacks");
+            I.emit_log(2, "steam.start ok=0 why=no_runcallbacks_import");
             return false;
         }
         if (!I.wsa.init())
         {
-            I.say("WSAStartup failed");
+            I.emit_log(3, "steam.start ok=0 why=wsastartup_failed");
             return false;
         }
         SOCKET t = INVALID_SOCKET;
@@ -1767,7 +1806,7 @@ namespace s2r::steam
         std::string err;
         if (!open_loop_sock(t, tp, err))
         {
-            I.say(err);
+            I.emit_log(2, "steam.start ok=0 why=" + lf_quote(err));
             return false;
         }
         I.s = t;
@@ -1779,8 +1818,7 @@ namespace s2r::steam
         I.t0 = now_s();
         I.st = State::waiting;
         I.alive = true;
-        I.say(fmt("started: role=%s relay 127.0.0.1:%d <-> 127.0.0.1:%d <-> Steam P2P, waiting up to %.0f s for Steam", I.cfg.role.c_str(), I.cfg.net_port, I.port,
-                  I.cfg.wait_s));
+        I.say(fmt("steam.start ok=1 role=%s relay_port=%d port=%d wait_s=%.0f", I.cfg.role.c_str(), I.cfg.net_port, I.port, I.cfg.wait_s));
         I.looping = true;
         I.th = std::thread([&I] {
             I.run();
@@ -1808,7 +1846,7 @@ namespace s2r::steam
                 I.detached = true;
                 I.th.detach();
                 joined = false;
-                I.say(fmt("the link thread did not stop within %d ms: left running", I.cfg.join_ms));
+                I.emit_log(2, fmt("steam.stop ok=0 why=join_timeout join_ms=%d", I.cfg.join_ms));
             }
         }
         if (I.hooked)
@@ -1832,7 +1870,7 @@ namespace s2r::steam
                 I.cbs->enter.p.store(nullptr);
                 I.cbs->listed.p.store(nullptr);
                 I.cbs.release();
-                I.say("the game did not pump Steam callbacks while stopping: callback objects kept registered and inert");
+                I.emit_log(2, "steam.stop act=callbacks_inert why=no_pump_on_stop");
             }
             if (joined) I.hooked = false;
         }
@@ -1845,7 +1883,7 @@ namespace s2r::steam
                 I.s = INVALID_SOCKET;
             }
         }
-        if (I.alive.exchange(false)) I.say("stopped");
+        if (I.alive.exchange(false)) I.say("steam.stop ok=1");
         I.st = State::off;
         I.ready = false;
         if (joined)

@@ -22,10 +22,10 @@ int main()
     check(h.held && h.at && *h.at == 100, "armed");
     check(lg::hold_step(h, true, false, 531, 102, 300).empty() && h.held, "not stable: no read");
     std::string m = lg::hold_step(h, true, true, 531, 105, 300);
-    check(h.held && m.find("531 nos") != std::string::npos, "held logs once");
+    check(h.held && m.find("nodes=531") != std::string::npos, "held logs once");
     check(lg::hold_step(h, true, true, 531, 150, 300).empty() && h.held, "held quiet");
     m = lg::hold_step(h, true, true, 0, 221.2, 300);
-    check(!h.held && m.find("vazia (0) 121.2 s") != std::string::npos, "released at 0 after 121 s");
+    check(!h.held && m.find("why=empty nodes=0 wait_s=121.2") != std::string::npos, "released at 0 after 121 s");
     check(lg::hold_step(h, true, true, 531, 230, 300).empty() && !h.held, "no re-latch without a new pawn");
     lg::hold_arm(h, true, 1000);
     lg::hold_step(h, true, true, 7, 1005, 300);
@@ -39,7 +39,7 @@ int main()
     lg::hold_arm(h, false, 4000);
     check(!h.held, "arm off");
     lg::hold_arm(h, true, 5000);
-    check(lg::hold_step(h, true, true, 50, 5005, 300, 8).find("50 nos") != std::string::npos && h.held, "high q holds");
+    check(lg::hold_step(h, true, true, 50, 5005, 300, 8).find("nodes=50") != std::string::npos && h.held, "high q holds");
     check(lg::hold_step(h, true, true, 1, 5010, 300, 8).empty() && h.held, "low q starts stall timer");
     check(lg::hold_step(h, true, true, 2, 5014, 300, 8).empty() && h.held, "low q bounce within 1..5 does not reset stall timer");
     m = lg::hold_step(h, true, true, 1, 5018, 300, 8);

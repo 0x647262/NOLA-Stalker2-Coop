@@ -76,9 +76,27 @@ namespace
     int g_shN[x0::kMaxClients] = {};
     bool g_inv = false;
     bool multi() { return x0::max_clients() > 1; }
+    std::string lf_quote(const std::string& s)
+    {
+        bool need = s.empty();
+        for (unsigned char c : s)
+            if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+        if (!need) return s;
+        std::string out;
+        out.reserve(s.size() + 2);
+        out += '"';
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
+            else if (c < 0x20) out += ' ';
+            else out += (char)c;
+        }
+        out += '"';
+        return out;
+    }
     void LOG(x0::LogLevel lvl, const std::string& s)
     {
-        if (g_inv && multi()) x0::log(lvl, s + " [pid " + std::to_string(x0::view_pid(g_cv)) + "]");
+        if (g_inv && multi() && s.find(" pid=") == std::string::npos) x0::log(lvl, s + " pid=" + std::to_string(x0::view_pid(g_cv)));
         else x0::log(lvl, s);
     }
     void LOG(const std::string& s) { LOG(x0::LogLevel::Info, s); }
@@ -686,7 +704,7 @@ namespace
             if (s.kzOut)
             {
                 s.kzOut = false;
-                LOG(fmt("NOLA kzsafe: remoto de volta ao mundo (z=%.0f) depois de %d recusas", r.z, s.kzN));
+                LOG(fmt("body.kzsafe act=return z=%.0f rejects=%d", r.z, s.kzN));
                 s.kzN = 0;
             }
             return true;
@@ -695,8 +713,8 @@ namespace
         if (!s.kzOut)
         {
             s.kzOut = true;
-            LOG(fmt("NOLA kzsafe: remoto FORA DO MUNDO (%s,%s,%s; killz=%s) -> nada nosso vai para la (%s); boneco/alvo parados e escondidos",
-                    num(r.x).c_str(), num(r.y).c_str(), num(r.z).c_str(), FS("killz").c_str(), what));
+            LOG(fmt("body.kzsafe act=out_of_world what=%s pos=%s,%s,%s killz=%s",
+                    what, num(r.x).c_str(), num(r.y).c_str(), num(r.z).c_str(), FS("killz").c_str()));
         }
         return false;
     }
@@ -798,20 +816,20 @@ namespace
         T.cyc.push_back(Cyc{x0::now(), why, hp});
         if (T.cyc.size() > 10) T.cyc.pop_front();
         T.cycN++;
-        if (T.cycN <= 20 || T.cycN % 50 == 0) LOG(fmt("NOLA tgtcyc: %s hp=%.1f (#%d)", why, hp, T.cycN));
+        if (T.cycN <= 20 || T.cycN % 50 == 0) LOG(fmt("body.tgtcyc why=%s hp=%.1f count=%d", lf_quote(why).c_str(), hp, T.cycN));
     }
     void tg_park(const char* why)
     {
         Body& T = V().tgt;
         if (FL("tgtpark", 0) != 1) return;
-        if (!T.parkOn) { T.parkOn = why; tg_note((std::string("parado:") + why).c_str(), -1); }
+        if (!T.parkOn) { T.parkOn = why; tg_note((std::string("parked:") + why).c_str(), -1); }
         if (T.ref) T.parkDrop++;
         T.ref.reset();
     }
     void tg_back()
     {
         Body& T = V().tgt;
-        if (T.parkOn) { T.parkOn.reset(); tg_note("volta", -1); }
+        if (T.parkOn) { T.parkOn.reset(); tg_note("return", -1); }
     }
 
     bool human_class(const Ref& ai) { return valid(ai) && x0::is_a(ai, L"AnimInstanceHuman"); }
@@ -925,8 +943,8 @@ namespace
                 had = had || has(P.pawn) || has(T.pawn) || P.spawnAt || T.spawnAt || has(F.actor);
                 if (destroy)
                 {
-                    body_remove(T, "alvo");
-                    body_remove(P, "boneco");
+                    body_remove(T, "target");
+                    body_remove(P, "puppet");
                     if (valid(F.actor)) destroy_actor(F.actor);
                 }
                 drop_body(P);
@@ -936,11 +954,11 @@ namespace
                 F.on = false;
                 F.hidden.reset();
             }
-            LOG("NOLA corpos: " + why + (destroy ? " -> corpos removidos e referencias largadas (havia=" : " -> referencias de boneco/alvo largadas sem tocar (havia=") + tf(had) + "); corpos parados");
+            LOG(fmt("body.gate_drop why=%s destroy=%d had=%d", lf_quote(why).c_str(), destroy ? 1 : 0, had ? 1 : 0));
         };
         if (key != G.key)
         {
-            if (G.key) drop(std::string("jogador local ") + (key ? "trocado" : "sumiu") + " (load?)");
+            if (G.key) drop(key ? "pawn_changed" : "pawn_gone");
             G.key = key;
             if (key) G.since = now;
             else G.since.reset();
@@ -958,7 +976,7 @@ namespace
                     double dx = q.x - G.lp->first, dy = q.y - G.lp->second;
                     if (dx * dx + dy * dy > tp * tp)
                     {
-                        drop(fmt("jogador local saltou %.0f m (teleporte)", std::sqrt(dx * dx + dy * dy) / 100), true);
+                        drop(fmt("teleport_%.0fm", std::sqrt(dx * dx + dy * dy) / 100), true);
                         G.since = now;
                     }
                 }
@@ -972,7 +990,7 @@ namespace
             if (!m.empty()) LOG(m);
         }
         bool open = stable && !G.hold.held;
-        if (open && !G.open) LOG(fmt("NOLA corpos: jogador local estavel ha %d s -> corpos liberados", (int)FL("bodywait", 5)));
+        if (open && !G.open) LOG(fmt("body.gate_open wait_s=%d", (int)FL("bodywait", 5)));
         G.open = open;
         return open;
     }
@@ -1055,7 +1073,7 @@ namespace
                 P.hasBefore = false;
                 P.before.clear();
                 P.retryAt = now + 10;
-                LOG(std::string("NOLA ") + tag + ": nenhum pawn novo em " + (adopt ? FS("pupwin") : std::string("20")) + " s (pedidos=" + lg::inum(P.asks) + ")");
+                LOG(fmt("body.spawn_timeout kind=%s wait_s=%s asks=%lld", tag, (adopt ? FS("pupwin") : std::string("20")).c_str(), (long long)P.asks));
                 return;
             }
             bool adoptOnly = P.adoptOnly;
@@ -1086,7 +1104,7 @@ namespace
             P.rlAmmo = false;
             for (const Ref& c : P.oldW)
                 if (valid(c) && ocall(c, L"GetOwner").same(best)) { Call(c, L"K2_DestroyComponent").o(L"Object", c).run(); freed++; }
-            if (freed) LOG("NOLA puppet: armas velhas do mesmo corpo removidas=" + lg::inum(freed));
+            if (freed) LOG(fmt("body.puppet_old_weapons freed=%d", freed));
             P.oldW.clear();
             P.wcomps.clear();
             P.wskel.clear();
@@ -1101,21 +1119,21 @@ namespace
                 hide_actor(best, false);
                 wake_audio(best);
                 bool okC = no_collision(best);
-                LOG(std::string("NOLA puppet: colisao desligada ok=") + tf(okC));
+                LOG(fmt("body.puppet_nocoll ok=%d", okC ? 1 : 0));
             }
             double mh = 0;
             std::string mhs = max_hp(best, mh) ? num(mh) : std::string("nil");
             std::string extra;
-            if (adopt) extra = fmt(" (%s %.1f s)", adoptOnly ? "corpo ja existente, sem pedido novo;" : "depois do pedido:", now - askedAt.value_or(now));
+            if (adopt) extra = fmt(" src=%s dt_s=%.1f", adoptOnly ? "existing" : "spawn", now - askedAt.value_or(now));
             bool col = false;
-            std::string cols = bcall(best, L"GetActorEnableCollision", col) ? tf(col) : "nil";
-            LOG(std::string("NOLA ") + tag + ": adotado " + leaf_dot(full) + " uid=" + ostr(P.uid) + " maxhp=" + mhs + " colisao=" + cols + extra);
+            std::string cols = bcall(best, L"GetActorEnableCollision", col) ? (col ? "1" : "0") : "nil";
+            LOG(fmt("body.adopted kind=%s actor=%s uid=%s maxhp=%s coll=%s%s", tag, leaf_dot(full).c_str(), ostr(P.uid).c_str(), mhs.c_str(), cols.c_str(), extra.c_str()));
             return;
         }
         int ses = x0::peer(g_cv).sessions;
         if (FL("pupretry", 1) == 1 && (!P.ses || *P.ses != ses))
         {
-            if (P.ses && (P.asks > 0 || P.rounds || P.gaveUp)) LOG(std::string("NOLA ") + tag + ": nova sessao do outro lado; pedidos de spawn zerados");
+            if (P.ses && (P.asks > 0 || P.rounds || P.gaveUp)) LOG(fmt("body.spawn_reset kind=%s why=new_session", tag));
             P.ses = ses;
             P.asks = 0;
             P.rounds.reset();
@@ -1149,7 +1167,7 @@ namespace
             P.asks = 0;
             P.gaveUp = false;
             P.retryAt = now + w;
-            LOG(fmt("NOLA %s: 4 pedidos de spawn sem sucesso; nova rodada em %d s (rodada %d)", tag, (int)w, *P.rounds));
+            LOG(fmt("body.spawn_backoff kind=%s asks=4 wait_s=%d round=%d", tag, (int)w, *P.rounds));
             return;
         }
         if (P.asks >= 4)
@@ -1157,7 +1175,7 @@ namespace
             if (!P.gaveUp)
             {
                 P.gaveUp = true;
-                LOG(std::string("NOLA ") + tag + ": 4 pedidos de spawn sem sucesso; parei (S2.state." + (isPup ? "pup" : "tgt") + ".asks = 0 para tentar de novo)");
+                LOG(fmt("body.spawn_giveup kind=%s asks=4", tag));
             }
             return;
         }
@@ -1181,7 +1199,7 @@ namespace
         Ref rk = x0::first_of(L"CustomConsoleManagerRK");
         bool ok = valid(rk) && Call(rk, L"XSpawnObjBySID").s(L"PrototypeSID", W(sid)).i(L"Rank", 1).b(L"bDestroyOnOffline", false)
                                    .f(L"Px", (float)sx).f(L"Py", (float)sy).f(L"Pz", (float)(sz + 50)).f(L"Pitch", 0.f).f(L"Yaw", 0.f).f(L"Roll", 0.f).run();
-        LOG(std::string("NOLA ") + tag + ": XSpawnObjBySID " + sid + " ok=" + tf(ok) + " " + (ok ? "" : "chamada falhou"));
+        LOG(fmt("body.spawn_req ok=%d kind=%s sid=%s", ok ? 1 : 0, tag, sid));
         P.spawnAt = now + 1.5;
         P.askedAt = now;
         P.asks++;
@@ -1222,7 +1240,7 @@ namespace
             for (size_t j = 0; j < list[i].mats.size(); j++) text += (j ? "," : "") + list[i].mats[j];
         }
         x0::write_text(far_file(), text, false);
-        LOG(fmt("NOLA farbody: aparencia capturada do boneco: %d malhas", (int)list.size()));
+        LOG(fmt("body.farbody_capture meshes=%d", (int)list.size()));
         s.farLook = list;
         s.hasFarLook = true;
         return true;
@@ -1277,7 +1295,7 @@ namespace
         F.main = main;
         F.state.reset();
         F.fp.has = false;
-        LOG(fmt("NOLA farbody: corpo distante criado (%d malhas)", (int)s.farLook.size()));
+        LOG(fmt("body.farbody_create meshes=%d", (int)s.farLook.size()));
         return true;
     }
     void far_tick(Far& F, const lg::RSnap& r, const Vec3& lp, double now)
@@ -1304,17 +1322,16 @@ namespace
             P.armorGen.clear();
             P.armorTryAt = 0;
             P.armorFails = 0;
-            LOG(fmt(x0::is_host() ? "NOLA farbody: boneco destruido ok=%s (alvo mantido ativo)"
-                                  : "NOLA farbody: boneco destruido ok=%s (corpo distante)", tf(dok)));
+            LOG(fmt("body.farbody_destroy_pup ok=%d target_kept=%d", dok ? 1 : 0, x0::is_host() ? 1 : 0));
         }
         if (!x0::is_host() && has(s.tgt.pawn))
         {
-            body_remove(s.tgt, "alvo");
+            body_remove(s.tgt, "target");
             drop_body(s.tgt);
         }
         if (!g.hasFarLook)
         {
-            if (far_load()) LOG("NOLA farbody: aparencia lida de farlook.txt");
+            if (far_load()) LOG("body.farbody_load ok=1 file=farlook.txt");
         }
         if (!g.hasFarLook)
         {
@@ -1416,10 +1433,10 @@ namespace
             std::string b;
             if (!bad.empty())
             {
-                b = " falhas=";
+                b = " fails=";
                 for (size_t i = 0; i < bad.size(); i++) b += (i ? "," : "") + bad[i];
             }
-            LOG(fmt("NOLA nsmooth: movedor %s em %s (%s) UpdatedComponent=%s yaw=%s%s", made ? "criado" : "reusado", key.c_str(), cn.c_str(), tf(upd), "10 Hz", b.c_str()));
+            LOG(fmt("body.nsmooth_mover act=%s key=%s actor=%s updated=%d yaw_hz=10%s", made ? "create" : "reuse", key.c_str(), cn.c_str(), upd ? 1 : 0, b.c_str()));
         }
         made_new = true;
         return &N.k[key];
@@ -1503,7 +1520,7 @@ namespace
             {
                 Ref cm = pref(P.pawn, "CharacterMovement");
                 bool ok = valid(cm) && Call(cm, L"SetComponentTickEnabled").b(L"bEnabled", true).run();
-                LOG(std::string("NOLA pupcmoff: desligado -> tick do CharacterMovement devolvido ok=") + tf(ok));
+                LOG(fmt("body.pupcmoff ok=%d act=restore", ok ? 1 : 0));
                 s.hasCmo = false;
             }
             return;
@@ -1522,14 +1539,14 @@ namespace
             s.cmo = Cmo{addr, P.pawn, now, 0};
             std::string cn = x0::class_name(cm);
             g.cmoN++;
-            LOG(fmt("NOLA pupcmoff: boneco #%d: %s StopMovementImmediately + tick desligado ok=%s (tick antes=%s)", g.cmoN, cn.c_str(), tf(ok), tf(on)));
+            LOG(fmt("body.pupcmoff ok=%d act=disable count=%d cls=%s was_on=%d", ok ? 1 : 0, g.cmoN, cn.c_str(), on ? 1 : 0));
         }
         else
         {
             s.cmo.back++;
             g.cmoBack++;
             if (s.cmo.back <= 5 || s.cmo.back % 50 == 0)
-                LOG(fmt("NOLA pupcmoff: o jogo religou o tick do CharacterMovement (vez %d, total %d); desligado de novo ok=%s", s.cmo.back, g.cmoBack, tf(ok)));
+                LOG(fmt("body.pupcmoff ok=%d act=redisable count=%d total=%d", ok ? 1 : 0, s.cmo.back, g.cmoBack));
         }
     }
 
@@ -1549,14 +1566,14 @@ namespace
             P.uroFor = P.pawn;
             bool a = x0::prop_set<bool>(m, "bEnableUpdateRateOptimizations", false);
             bool b = x0::prop_set<uint8_t>(m, "VisibilityBasedAnimTickOption", (uint8_t)0);
-            LOG(fmt("NOLA puppet: malha anima todo quadro (URO %d->0 ok=%d, vis %d->0 ok=%d)", (int)P.uroBool, (int)a, (int)P.uroVis, (int)b));
+            LOG(fmt("body.puppet_uro act=disable uro_from=%d uro_ok=%d vis_from=%d vis_ok=%d", (int)P.uroBool, (int)a, (int)P.uroVis, (int)b));
         }
         else
         {
             x0::prop_set<bool>(m, "bEnableUpdateRateOptimizations", P.uroBool);
             x0::prop_set<uint8_t>(m, "VisibilityBasedAnimTickOption", P.uroVis);
             P.uroFor.reset();
-            LOG(fmt("NOLA puppet: malha devolvida (URO=%d vis=%d)", (int)P.uroBool, (int)P.uroVis));
+            LOG(fmt("body.puppet_uro act=restore uro=%d vis=%d", (int)P.uroBool, (int)P.uroVis));
         }
     }
 
@@ -1566,11 +1583,11 @@ namespace
         if (!P.abpFor.same(P.pawn) && !P.state && FL("pupnoreinit", 0) == 1 && human_anim(P.pawn))
         {
             P.abpFor = P.pawn;
-            LOG("NOLA puppet: AnimBP ja ativo (pupnoreinit) -> sem SetAnimationMode");
+            LOG("body.puppet_animbp act=keep why=already_active");
         }
         if (!P.abpFor.same(P.pawn) || P.state)
         {
-            LOG(std::string("NOLA puppet: AnimBP do jogo mantido (b112: sem SetAnimationMode) humano=") + tf(human_anim(P.pawn)) + " estava=" + (P.state ? *P.state : std::string("nil")));
+            LOG(fmt("body.puppet_animbp act=keep human=%d prev=%s", human_anim(P.pawn) ? 1 : 0, P.state ? P.state->c_str() : "nil"));
             P.abpFor = P.pawn;
             P.state.reset();
         }
@@ -1600,15 +1617,15 @@ namespace
         if (!(Q.on && Q.pawn.same(P.pawn) && valid(P.pawn))) return;
         Ref ai = pm_ai(P);
         std::vector<std::string> r;
-        if (Q.clip) { pm_clip_stop(Q, ai); r.push_back("clipe parado"); }
+        if (Q.clip) { pm_clip_stop(Q, ai); r.push_back("clip_stopped=1"); }
         if (Q.rm > 0 && valid(ai) && Q.rm0)
         {
             bool ok = x0::prop_set<uint8_t>(ai, "RootMotionMode", (uint8_t)*Q.rm0);
-            r.push_back("RootMotionMode=" + lg::inum(*Q.rm0) + " ok=" + tf(ok));
+            r.push_back(fmt("rm_mode=%lld rm_ok=%d", (long long)*Q.rm0, ok ? 1 : 0));
         }
         std::string j;
         for (size_t i = 0; i < r.size(); i++) j += (i ? " " : "") + r[i];
-        LOG("NOLA pupmove: desligado -> boneco devolvido (" + j + ")");
+        LOG(j.empty() ? std::string("body.pupmove act=off") : "body.pupmove act=off " + j);
     }
 
     Ref pa_asset(const std::string& rel);
@@ -1619,7 +1636,7 @@ namespace
         if (g_paMiss.count(full)) return Ref{};
         Ref q = asset(full);
         if (valid(q)) g_seqs[full] = q;
-        else { g_paMiss.insert(full); LOG("NOLA pupanim: clipe nao carregou " + full); }
+        else { g_paMiss.insert(full); LOG("body.anim_clip ok=0 path=" + lf_quote(full)); }
         return q;
     }
     bool wrl_play(Body& P, double at)
@@ -1656,7 +1673,7 @@ namespace
         if (!ok) P.wrlUntil = 0;
         P.wrlAdd = lg::wrl_chr(C, &e) != nullptr || lg::wrl_ms(C, &e, fam) != nullptr;
         P.rdN = 0;
-        LOG(fmt("NOLA pupanim: recarga da arma %s (esqueleto %s) -> %s por %.2f s ok=%s", tok.c_str(), e.skel, lg::leaf_of(e.wpn, '.').c_str(), e.len, tf(ok)));
+        LOG(fmt("body.anim_reload ok=%d tok=%s skel=%s clip=%s len_s=%.2f", ok ? 1 : 0, tok.c_str(), e.skel, lg::leaf_of(e.wpn, '.').c_str(), e.len));
     }
 
     Ref pa_asset(const std::string& rel)
@@ -1667,7 +1684,7 @@ namespace
         if (g_paMiss.count(full)) return Ref{};
         Ref q = asset(full);
         if (valid(q)) g_seqs[full] = q;
-        else { g_paMiss.insert(full); LOG("NOLA pupanim: clipe nao carregou " + full); }
+        else { g_paMiss.insert(full); LOG("body.anim_clip ok=0 path=" + lf_quote(full)); }
         return q;
     }
     std::string ostrs(const std::optional<std::string>& s) { return s ? *s : std::string("nil"); }
@@ -1683,7 +1700,7 @@ namespace
             if (o.bad >= 5 || (o.key == key && o.ai == ai.address() && valid(o.mon))) continue;
             Ref q = pa_asset(w.rel);
             Ref bp = asset("/Game/_STALKER2/SkeletalMeshes/SK_stalker_Skeleton.SK_stalker_Skeleton:" + w.prof);
-            if (!valid(q) || !valid(bp)) { o.bad = 5; LOG(fmt("NOLA pupanim: camada %s sem clipe ou perfil %s (clipe=%s perfil=%s)", w.slot.c_str(), w.prof.c_str(), tf(valid(q)), tf(valid(bp)))); continue; }
+            if (!valid(q) || !valid(bp)) { o.bad = 5; LOG(fmt("body.anim_layer ok=0 why=missing_asset slot=%s prof=%s clip=%d bp=%d", w.slot.c_str(), w.prof.c_str(), valid(q) ? 1 : 0, valid(bp) ? 1 : 0)); continue; }
             uint8_t in[0x20] = {}, out[0x20] = {};
             uint64_t bpa = bp.address();
             float bt = (float)FL("padetovbt", 0.25);
@@ -1701,7 +1718,7 @@ namespace
             o.key = key;
             o.mon = mon;
             o.ai = ai.address();
-            LOG(fmt("NOLA pupanim: camada %s -> %s mascara %s ok=%s montagem=%s", w.slot.c_str(), lg::leaf_of(w.rel, '/').c_str(), w.prof.c_str(), tf(ok), tf(valid(mon))));
+            LOG(fmt("body.anim_layer ok=%d act=start slot=%s clip=%s prof=%s mon=%d", ok ? 1 : 0, w.slot.c_str(), lg::leaf_of(w.rel, '/').c_str(), w.prof.c_str(), valid(mon) ? 1 : 0));
         }
         for (auto it = Q.ov.begin(); it != Q.ov.end();)
         {
@@ -1710,7 +1727,7 @@ namespace
             {
                 std::wstring ws = W(it->first);
                 Call(ai, L"StopSlotAnimation").f(L"InBlendOutTime", (float)FL("padetovbt", 0.25)).n(L"SlotNodeName", ws.c_str()).run();
-                LOG("NOLA pupanim: camada " + it->first + " parada");
+                LOG("body.anim_layer act=stop slot=" + it->first);
             }
             it = Q.ov.erase(it);
         }
@@ -1778,7 +1795,7 @@ namespace
         uint8_t* b = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
         if (!fin_sig_ok(b + kFinBone))
         {
-            LOG("NOLA pupanim: SkeletalMeshComponent::FinalizeBoneTransform exe+0x96a08 com bytes inesperados: pose do braco e inclinacao NAO instaladas");
+            LOG("body.fin_hook ok=0 why=sig_mismatch rva=0x96a08");
             return false;
         }
         g_finDet = new x0::hot::Detour((uint64_t)(b + kFinBone), (uint64_t)&fin_detour, &g_finTramp);
@@ -1787,14 +1804,14 @@ namespace
             delete g_finDet;
             g_finDet = nullptr;
             g_finTramp = 0;
-            LOG("NOLA pupanim: desvio de FinalizeBoneTransform exe+0x96a08 falhou: pose do braco e inclinacao NAO instaladas");
+            LOG("body.fin_hook ok=0 why=detour_failed rva=0x96a08");
             return false;
         }
         x0::hot::on_shutdown([] {
             g_finShuttingDown.store(true, std::memory_order_release);
             if (g_finDet && g_finDet->isHooked()) g_finDet->unHook();
         });
-        LOG("NOLA pupanim: FinalizeBoneTransform exe+0x96a08 desviado (pose do braco por item + inclinacao do tronco)");
+        LOG("body.fin_hook ok=1 rva=0x96a08");
         return true;
     }
     struct RoSkel
@@ -1900,9 +1917,9 @@ namespace
         int hr = ro::hand_r(k), cr = ro::clav(k, hr), hl = hr >= 0 ? k.idx(ro::mirror(k.names[hr])) : -1, cl = ro::clav(k, hl);
         int w = k.idx("jnt_r_weapon"), itb = k.idx("jnt_item");
         auto nm = [&](int i) { return i >= 0 ? k.names[i] + "<" + (k.par[i] >= 0 ? k.names[k.par[i]] : std::string("-")) : std::string("?"); };
-        LOG(fmt("NOLA pupanim: braco do boneco %d ossos, mao dir %s, clav dir %s, mao esq %s, clav esq %s, arma %s, item %s", n, nm(hr).c_str(), nm(cr).c_str(), nm(hl).c_str(), nm(cl).c_str(), nm(w).c_str(), nm(itb).c_str()));
+        LOG(fmt("body.ro_skel bones=%d hand_r=%s clav_r=%s hand_l=%s clav_l=%s wpn=%s item=%s", n, nm(hr).c_str(), nm(cr).c_str(), nm(hl).c_str(), nm(cl).c_str(), nm(w).c_str(), nm(itb).c_str()));
         if (FL("parobones", 0) == 1)
-            for (int i = 0; i < n; i++) LOG(fmt("NOLA pupanim: osso %d %s pai %d", i, k.names[i].c_str(), k.par[i]));
+            for (int i = 0; i < n; i++) LOG(fmt("body.ro_bone idx=%d name=%s parent=%d", i, k.names[i].c_str(), k.par[i]));
         if (hr < 0 || cr < 0) return nullptr;
         sk.k = std::move(k);
         sk.bad = false;
@@ -1945,7 +1962,7 @@ namespace
         if (lk != P.roLog)
         {
             P.roLog = lk;
-            LOG(fmt("NOLA pupanim: pose do braco item %s detector %s estado %s -> familias [%s] ossos %d (aplicado %llu de %llu)", rh.empty() ? "-" : rh.c_str(), tf(P.det.has_value()), use.c_str(), ro::key(want).c_str(), (int)tg.size(), (unsigned long long)h.done.load(), (unsigned long long)h.hits.load()));
+            LOG(fmt("body.ro_pose item=%s det=%d state=%s fams=%s bones=%d done=%llu hits=%llu", rh.empty() ? "-" : rh.c_str(), P.det.has_value() ? 1 : 0, use.c_str(), ro::key(want).c_str(), (int)tg.size(), (unsigned long long)h.done.load(), (unsigned long long)h.hits.load()));
         }
         std::lock_guard<std::mutex> g(h.mu);
         if (h.mesh.load(std::memory_order_relaxed) != mesh.address()) { h.capReq = false; h.capDone = false; }
@@ -1971,9 +1988,9 @@ namespace
                 int b = h.capPick.bones[i];
                 const ro::Loc& l = h.cap[i];
                 m[b] = l;
-                LOG(fmt("NOLA pupanim: pose %s {\"%s%s\", \"%s\", {%.6f, %.6f, %.6f, %.6f}, {%.4f, %.4f, %.4f}},", samp.c_str(), sf.c_str(), b == h.capPick.rot ? "h" : "", sk->names[b].c_str(), l.q[0], l.q[1], l.q[2], l.q[3], l.t[0], l.t[1], l.t[2]));
+                LOG(fmt("body.ro_cap samp=%s fam=%s%s bone=%s q=%.6f,%.6f,%.6f,%.6f t=%.4f,%.4f,%.4f", samp.c_str(), sf.c_str(), b == h.capPick.rot ? "h" : "", sk->names[b].c_str(), l.q[0], l.q[1], l.q[2], l.q[3], l.t[0], l.t[1], l.t[2]));
             }
-            LOG(fmt("NOLA pupanim: pose %s capturada %d ossos", samp.c_str(), (int)m.size()));
+            LOG(fmt("body.ro_cap_done samp=%s bones=%d", samp.c_str(), (int)m.size()));
             g_roCap[sf] = std::move(m);
             g_roCapGen++;
             h.capReq = false;
@@ -1993,7 +2010,7 @@ namespace
             bool want = std::find(now.begin(), now.end(), c.address()) != now.end();
             if (was != want) Call(c, L"SetHiddenInGame").b(L"NewHidden", want).b(L"bPropagateToChildren", true).run();
         }
-        if (on != !P.ladHid.empty()) LOG(fmt("NOLA pupanim: arma %s na escada (%d)", on ? "escondida" : "de volta", (int)(on ? now.size() : P.ladHid.size())));
+        if (on != !P.ladHid.empty()) LOG(fmt("body.ladder_wpn hidden=%d count=%d", on ? 1 : 0, (int)(on ? now.size() : P.ladHid.size())));
         P.ladHid = now;
     }
     void sh_diag(Body& P, bool start);
@@ -2035,21 +2052,21 @@ namespace
                 hc.o(L"Asset", aq).n(L"SlotNodeName", hs.c_str()).f(L"BlendInTime", (float)FL("pahitbi", 0.1)).f(L"BlendOutTime", (float)FL("pahitbo", 0.3)).f(L"InPlayRate", 1.0f)
                     .i(L"LoopCount", 1).f(L"BlendOutTriggerTime", -1.0f).f(L"InTimeToStartMontageAt", 0.0f);
                 bool hok = hc.run();
-                LOG(fmt("NOLA pupanim: golpe leve %s (familia %s) na faixa %s -> %s ok=%s montagem=%s", atok->c_str(), fam.c_str(), x0::fs("pahitslot", "ContextualSlot").c_str(), lg::leaf_of(ae->rel, '/').c_str(), tf(hok), tf(hok && valid(hc.ro()))));
+                LOG(fmt("body.anim_hit ok=%d tok=%s fam=%s slot=%s clip=%s mon=%d", hok ? 1 : 0, atok->c_str(), fam.c_str(), x0::fs("pahitslot", "ContextualSlot").c_str(), lg::leaf_of(ae->rel, '/').c_str(), (hok && valid(hc.ro())) ? 1 : 0));
             }
-            else LOG(fmt("NOLA pupanim: golpe leve %s familia %s sem clipe 3P", atok->c_str(), fam.c_str()));
+            else LOG(fmt("body.anim_hit ok=0 why=no_clip tok=%s fam=%s", atok->c_str(), fam.c_str()));
             id.reset();
         }
         if (id && *id == "lh")
         {
             double il = lh_clip("acli", fam, 2.4);
             lg::lh_go(P.lh, atok.value_or(""), now, lg::lh_len(C, il));
-            LOG(fmt("NOLA pupanim: acao remota %s: caixa aberta, busca segura (entrada %.2f s, depois laco ate fechar, familia %s)", atok->c_str(), il, fam.c_str()));
+            LOG(fmt("body.anim_loot_start tok=%s intro_s=%.2f fam=%s", atok->c_str(), il, fam.c_str()));
             id.reset();
         }
         else if (id && P.lh.ph)
         {
-            LOG(fmt("NOLA pupanim: busca na caixa %s cortada pela acao %s", P.lh.tok.c_str(), atok.value_or("?").c_str()));
+            LOG(fmt("body.anim_loot_cut loot_tok=%s by_tok=%s", P.lh.tok.c_str(), atok.value_or("unknown").c_str()));
             P.lh = lg::LhRx{};
         }
         const lg::WrlEnt* we = id ? lg::wrl_pick(C, *id, P.wskel) : nullptr;
@@ -2073,7 +2090,7 @@ namespace
                 lc.o(L"Asset", lq).n(L"SlotNodeName", lw.c_str()).f(L"BlendInTime", (float)FL("paaddbi", 0.2)).f(L"BlendOutTime", (float)FL("paaddbo", 0.25)).f(L"InPlayRate", 1.0f)
                     .i(L"LoopCount", 1).f(L"BlendOutTriggerTime", -1.0f).f(L"InTimeToStartMontageAt", 0.0f);
                 bool lok = lc.run();
-                LOG(fmt("NOLA pupanim: acao remota %s (ac%s, familia %s) aditiva (tipo %d) na faixa %s sobre a locomocao -> %s ok=%s montagem=%s", atok->c_str(), id->c_str(), fam.c_str(), (int)at, ls.c_str(), lname.c_str(), tf(lok), tf(lok && valid(lc.ro()))));
+                LOG(fmt("body.anim_act_add ok=%d tok=%s id=ac%s fam=%s add_type=%d slot=%s clip=%s mon=%d", lok ? 1 : 0, atok->c_str(), id->c_str(), fam.c_str(), (int)at, ls.c_str(), lname.c_str(), (lok && valid(lc.ro())) ? 1 : 0));
                 id.reset();
             }
         }
@@ -2095,9 +2112,9 @@ namespace
                 double bo = FL("pablendout", 0.25);
                 double dd = lg::ac_dur(C, *id, ro::rh_fam(P.wstr.value_or("")) == "kn", std::min(d, FL("pacmax", 3.5)));
                 P.acUntil = now + (FL("pablendearly", 1) == 1 && dd > 3.0 * bo ? dd - bo : dd);
-                LOG(fmt("NOLA pupanim: acao remota %s (%s, familia %s) -> %s por %.2f s%s", atok->c_str(), as.c_str(), fam.c_str(), br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(), P.acUntil - now, br ? " (clipe do corpo da tabela da arma)" : ""));
+                LOG(fmt("body.anim_act tok=%s state=%s fam=%s clip=%s dur_s=%.2f src=%s", atok->c_str(), as.c_str(), fam.c_str(), br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(), P.acUntil - now, br ? "wpn_table" : "act_table"));
             }
-            else LOG(fmt("NOLA pupanim: acao remota %s familia %s sem clipe 3P", atok->c_str(), fam.c_str()));
+            else LOG(fmt("body.anim_act ok=0 why=no_clip tok=%s fam=%s", atok->c_str(), fam.c_str()));
         }
         if (P.lh.ph)
         {
@@ -2106,11 +2123,11 @@ namespace
             const char* hs = lg::lh_st(P.lh.ph);
             if (hs && !lg::pa_ac_live(C, hs, fam, *Q.pa.st))
             {
-                why = "escada ou queda";
+                why = "ladder_or_fall";
                 P.lh.ph = 0;
                 hs = nullptr;
             }
-            if (why) LOG(fmt("NOLA pupanim: busca na caixa %s fase %d -> %d (%s, %.1f s)", P.lh.tok.c_str(), ph0, P.lh.ph, why, now - P.lh.t0));
+            if (why) LOG(fmt("body.anim_loot_phase tok=%s from=%d to=%d why=%s dt_s=%.1f", P.lh.tok.c_str(), ph0, P.lh.ph, lf_quote(why).c_str(), now - P.lh.t0));
             if (hs)
             {
                 P.acSt = std::string(hs);
@@ -2133,7 +2150,7 @@ namespace
             int n0 = P.lad.n;
             use = lg::lad_step(C, P.lad, r.seq, r.z, r.t.value_or(r.recv), now);
             if (P.lad.n != n0 && (P.lad.n <= 60 || P.lad.n % 100 == 0))
-                LOG(fmt("NOLA pupanim: escada passo %d %s vz=%.1f ritmo=%.2f", P.lad.n, use.c_str(), P.lad.vz, P.lad.rate));
+                LOG(fmt("body.anim_ladder step=%d state=%s vz=%.1f rate=%.2f", P.lad.n, use.c_str(), P.lad.vz, P.lad.rate));
         }
         else P.lad = lg::LadSt{};
         lad_hide(P, lad && FL("paladhide", 1) == 1);
@@ -2158,8 +2175,8 @@ namespace
             if (gp) gok = wsh_gun_play(P, gp, srate);
             P.shN++;
             if (P.shN <= 40 || P.shN % 100 == 0)
-                LOG(fmt("NOLA pupanim: tiro do parceiro %d (esqueleto %s, familia %s) -> %s na faixa %s ok=%s arma %s ok=%s%s", P.shN, P.wskel.c_str(), fam.c_str(), se ? lg::leaf_of(se->chr, '.').c_str() : "sem clipe", x0::fs("pashslot", "FullBody").c_str(), tf(sok),
-                        gp ? lg::leaf_of(gp, '.').c_str() : "-", tf(gok), !se ? "" : !go ? " (recarga/acao/escada ativa)" : se == lg::wsh_ent(P.wskel) ? "" : " (clipe da familia)"));
+                LOG(fmt("body.anim_shoot ok=%d count=%d skel=%s fam=%s clip=%s slot=%s gun=%s gun_ok=%d src=%s", sok ? 1 : 0, P.shN, P.wskel.c_str(), fam.c_str(), se ? lg::leaf_of(se->chr, '.').c_str() : "none", x0::fs("pashslot", "FullBody").c_str(),
+                        gp ? lg::leaf_of(gp, '.').c_str() : "-", gok ? 1 : 0, !se ? "none" : !go ? "busy" : se == lg::wsh_ent(P.wskel) ? "exact" : "family"));
         }
         Ref q;
         P.rlWant = lg::w_rl_hand(C, P.acSt, isAc, fam);
@@ -2175,7 +2192,7 @@ namespace
             sEnt.rel = sc;
             Ref sq = pa_asset(sc);
             if (valid(sq)) { q = sq; pick = lg::ClipPick{&sEnt, "samp"}; isAc = false; }
-            else LOG(fmt("NOLA pupanim: clipe de amostra %s nao carregou", sc));
+            else LOG(fmt("body.anim_samp ok=0 clip=%s", lf_quote(sc).c_str()));
         }
         static lg::PaEnt rEnt{"acrl", "pt", "", 0.0, false};
         if (!pick && isAc && P.acRel)
@@ -2194,7 +2211,7 @@ namespace
         if (!pick)
         {
             Q.clipBad++;
-            LOG(fmt("NOLA pupanim: estado %s familia %s sem clipe (falha %d)%s", Q.pa.st->c_str(), fam.c_str(), Q.clipBad, Q.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
+            LOG(fmt("body.anim_state ok=0 why=no_clip state=%s fam=%s fail=%d disabled=%d", Q.pa.st->c_str(), fam.c_str(), Q.clipBad, Q.clipBad == 5 ? 1 : 0));
             return;
         }
         const lg::PaEnt& e = *pick->e;
@@ -2217,10 +2234,9 @@ namespace
             if (!(ok && valid(mon))) Q.clipBad++;
             if (Q.clipN <= 30 || Q.clipN % 50 == 0 || Q.clipBad == 5)
             {
-                LOG(fmt("NOLA pupanim: estado %s -> %s (clipe de %s, familia %s, v=%.0f dir=%s agach=%s mira=%s queda=%s giro=%s olhar=%s ritmo=%.2f) %s ok=%s montagem=%s%s%s",
-                        ostrs(Q.paLog).c_str(), Q.pa.st->c_str(), pick->st.c_str(), fam.c_str(), speed, sec.c_str(), ostrs(mv.c).c_str(), ostrs(mv.a).c_str(), ostrs(mv.f).c_str(),
-                        ostrs(turn).c_str(), Q.pa.face->c_str(), rate, lg::leaf_of(e.rel, '/').c_str(), tf(ok), tf(valid(mon)), ok ? "" : " chamada falhou",
-                        Q.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
+                LOG(fmt("body.anim_state ok=%d from=%s to=%s pick=%s fam=%s v=%.0f dir=%s crouch=%s aim=%s fall=%s turn=%s face=%s rate=%.2f clip=%s mon=%d disabled=%d",
+                        ok ? 1 : 0, ostrs(Q.paLog).c_str(), Q.pa.st->c_str(), pick->st.c_str(), fam.c_str(), speed, sec.c_str(), ostrs(mv.c).c_str(), ostrs(mv.a).c_str(), ostrs(mv.f).c_str(),
+                        ostrs(turn).c_str(), Q.pa.face->c_str(), rate, lg::leaf_of(e.rel, '/').c_str(), valid(mon) ? 1 : 0, Q.clipBad == 5 ? 1 : 0));
             }
             Q.clip = ck;
             Q.clipAI = aa;
@@ -2327,7 +2343,7 @@ namespace
         }
         std::vector<lg::LnStage> st = lg::ln_stages(par, names);
         size_t nb = st.empty() ? 0 : st[0].bones.size();
-        LOG(fmt("NOLA pupanim: tronco do boneco %d ossos, %d etapas, %d ossos na etapa 1", n, (int)st.size(), (int)nb));
+        LOG(fmt("body.lean_skel bones=%d stages=%d stage1_bones=%d", n, (int)st.size(), (int)nb));
         if (st.empty()) return false;
         g_lnBad.erase(a);
         double ax[3];
@@ -2424,12 +2440,12 @@ namespace
         }
         int hr = ro::hand_r(k);
         int hl = hr >= 0 ? k.idx(ro::mirror(k.names[hr])) : -1;
-        if (hr < 0) { LOG("NOLA avbones: right hand bone not found, bone streaming off for this mesh"); return nullptr; }
+        if (hr < 0) { LOG("body.avbones_skel ok=0 why=no_hand_r"); return nullptr; }
         S.names = k.names;
         S.par = k.par;
         S.sel = ab::select(S.names, S.par, hr, hl);
         S.ok = !S.sel.idx.empty();
-        LOG(fmt("NOLA avbones: skeleton of %s: %d bones, %d streamed, packet %d bytes, hash %08x", nm(mesh).c_str(), n, (int)S.sel.idx.size(), (int)ab::payload_bytes(S.sel), (unsigned)S.sel.hash));
+        LOG(fmt("body.avbones_skel ok=%d mesh=%s bones=%d streamed=%d bytes=%d hash=%08x", S.ok ? 1 : 0, nm(mesh).c_str(), n, (int)S.sel.idx.size(), (int)ab::payload_bytes(S.sel), (unsigned)S.sel.hash));
         return S.ok ? &S : nullptr;
     }
 
@@ -2493,7 +2509,7 @@ namespace
         if (!C.forced) return;
         C.forced = false;
         bool ok = valid(C.ref) && x0::prop_set<uint8_t>(C.ref, "VisibilityBasedAnimTickOption", C.vbt0);
-        LOG(fmt("NOLA avbones: source VisibilityBasedAnimTickOption restored to %d ok=%s", (int)C.vbt0, tf(ok)));
+        LOG(fmt("body.avbones_restore ok=%d vbt=%d", ok ? 1 : 0, (int)C.vbt0));
     }
 
     std::string ab_str()
@@ -2518,7 +2534,7 @@ namespace
         double now = x0::now();
         if (!valid(sm))
         {
-            if (!g_abCap.noMesh) { g_abCap.noMesh = true; LOG("NOLA avbones: local pawn has no ShadowMeshComponent, nothing to stream"); }
+            if (!g_abCap.noMesh) { g_abCap.noMesh = true; LOG("body.avbones_src ok=0 why=no_shadow_mesh"); }
             return "";
         }
         if (!fin_install()) return "";
@@ -2544,7 +2560,7 @@ namespace
             g_abSrc = C.mesh;
             uint8_t vbt = 255;
             x0::prop<uint8_t>(sm, "VisibilityBasedAnimTickOption", vbt);
-            LOG(fmt("NOLA avbones: source mesh %s bound (bones %d, tick option %d, leader %s)", nm(sm).c_str(), sk->n, (int)vbt, ab_leader_seh(C.mesh) ? "set" : "none"));
+            LOG(fmt("body.avbones_bind mesh=%s bones=%d vbt=%d leader=%d", nm(sm).c_str(), sk->n, (int)vbt, ab_leader_seh(C.mesh) ? 1 : 0));
         }
         if (now - C.hookAt > 1.0 && now - C.bindAt > 1.0)
         {
@@ -2556,7 +2572,7 @@ namespace
                     bool ok = x0::prop_set<uint8_t>(sm, "VisibilityBasedAnimTickOption", (uint8_t)0);
                     if (!C.forced) C.vbt0 = vbt;
                     C.forced = C.forced || ok;
-                    LOG(fmt("NOLA avbones: no hook pose for 1 s, source VisibilityBasedAnimTickOption %d -> 0 (AlwaysTickPoseAndRefreshBones) ok=%s", (int)vbt, tf(ok)));
+                    LOG(fmt("body.avbones_force_vbt ok=%d from=%d to=0", ok ? 1 : 0, (int)vbt));
                 }
             }
             if (ab_cap_seh((uint8_t*)C.mesh, C.tmp.data(), C.n))
@@ -2574,9 +2590,9 @@ namespace
         if (now - C.logAt > 10)
         {
             C.logAt = now;
-            LOG(fmt("NOLA avbones: source %s: hook calls %llu, hook captures %llu, buffer misses %llu, direct reads %llu (changed %llu), sent %llu (%d bones, %d bytes base64), tick option forced %s",
-                    fresh ? "fresh" : "stale", (unsigned long long)g_abSrcCalls.load(), (unsigned long long)C.cnt, (unsigned long long)C.miss, (unsigned long long)C.direct, (unsigned long long)C.dchg,
-                    (unsigned long long)C.sent, (int)C.sel.idx.size(), (int)out.size(), tf(C.forced)));
+            LOG(fmt("body.avbones_src_stat10 fresh=%d calls=%llu captures=%llu misses=%llu direct=%llu changed=%llu sent=%llu bones=%d b64_b=%d forced=%d",
+                    fresh ? 1 : 0, (unsigned long long)g_abSrcCalls.load(), (unsigned long long)C.cnt, (unsigned long long)C.miss, (unsigned long long)C.direct, (unsigned long long)C.dchg,
+                    (unsigned long long)C.sent, (int)C.sel.idx.size(), (int)out.size(), C.forced ? 1 : 0));
         }
         return out;
     }
@@ -2615,7 +2631,7 @@ namespace
         if (!sk) return;
         if (sk->sel.hash != h || (int)sk->sel.idx.size() != cnt)
         {
-            if (g_abBadHash.insert(a).second) LOG(fmt("NOLA avbones: stream skeleton mismatch for %s (local hash %08x bones %d, remote hash %08x bones %d), clips stay", nm(mesh).c_str(), (unsigned)sk->sel.hash, (int)sk->sel.idx.size(), (unsigned)h, cnt));
+            if (g_abBadHash.insert(a).second) LOG(fmt("body.avbones_rx ok=0 why=skel_mismatch mesh=%s local_hash=%08x local_bones=%d rem_hash=%08x rem_bones=%d", nm(mesh).c_str(), (unsigned)sk->sel.hash, (int)sk->sel.idx.size(), (unsigned)h, cnt));
             return;
         }
         ab::Pose p;
@@ -2642,7 +2658,7 @@ namespace
         {
             R.ring.clear();
             R.first = now;
-            LOG(fmt("NOLA avbones: receiving bones for %s (view %d), %d streamed", nm(mesh).c_str(), g_cv, (int)R.sel.idx.size()));
+            LOG(fmt("body.avbones_rx_start view=%d mesh=%s bones=%d", g_cv, nm(mesh).c_str(), (int)R.sel.idx.size()));
         }
         R.last = now;
         p.at = now;
@@ -2652,7 +2668,7 @@ namespace
         if (now - R.logAt > 10)
         {
             R.logAt = now;
-            LOG(fmt("NOLA avbones: view %d packets %llu, hook calls %llu, sampled %llu, applied %llu", g_cv, (unsigned long long)R.pk, (unsigned long long)R.calls, (unsigned long long)R.hits, (unsigned long long)R.done));
+            LOG(fmt("body.avbones_rx_stat10 view=%d packets=%llu calls=%llu sampled=%llu applied=%llu", g_cv, (unsigned long long)R.pk, (unsigned long long)R.calls, (unsigned long long)R.hits, (unsigned long long)R.done));
         }
     }
 
@@ -2680,7 +2696,7 @@ namespace
             P.lnWant = want;
             P.lnN++;
             if (P.lnN <= 50 || P.lnN % 50 == 0)
-                LOG(fmt("NOLA pupanim: inclinacao remota %s alvo %.1f graus (base %.1f,%.1f,%.1f, vez %d)", want < 0 ? "esquerda" : want > 0 ? "direita" : "nenhuma", want * deg, P.lnBase->p, P.lnBase->y, P.lnBase->r, P.lnN));
+                LOG(fmt("body.lean_rx side=%s deg=%.1f base=%.1f,%.1f,%.1f count=%d", want < 0 ? "left" : want > 0 ? "right" : "none", want * deg, P.lnBase->p, P.lnBase->y, P.lnBase->r, P.lnN));
         }
         if (mode == 1)
         {
@@ -2693,7 +2709,7 @@ namespace
             if (want != P.lnLogW)
             {
                 P.lnLogW = want;
-                LOG(fmt("NOLA pupanim: tronco inclinado %.1f graus (ossos aplicados %llu de %llu chamadas)", cur, (unsigned long long)lnh().done.load(), (unsigned long long)lnh().hits.load()));
+                LOG(fmt("body.lean_apply deg=%.1f done=%llu hits=%llu", cur, (unsigned long long)lnh().done.load(), (unsigned long long)lnh().hits.load()));
             }
             return;
         }
@@ -2724,8 +2740,8 @@ namespace
             if (valid(cm0) && x0::prop<uint8_t>(cm0, "MovementMode", b)) Q.mm0 = b;
             std::string n0 = x0::obj_name(P.pawn);
             if (n0.empty()) n0 = "?";
-            LOG(fmt("NOLA pupmove: boneco %s pupmove=%d (velocidade=%s clipes=%s) RootMotionMode=%s MovementMode=%s uid=%s",
-                    n0.c_str(), (int)mv, tf(vel), tf(clips), ostr(Q.rm0).c_str(), ostr(Q.mm0).c_str(), ostr(P.uid).c_str()));
+            LOG(fmt("body.pupmove act=init actor=%s mode=%d vel=%d clips=%d rm_mode=%s mm=%s uid=%s",
+                    n0.c_str(), (int)mv, vel ? 1 : 0, clips ? 1 : 0, ostr(Q.rm0).c_str(), ostr(Q.mm0).c_str(), ostr(P.uid).c_str()));
         }
         Ref ai = pm_ai(P);
         if (valid(ai) && FL("pupmvrm", 1) == 1)
@@ -2736,13 +2752,13 @@ namespace
             {
                 bool ok = x0::prop_set<uint8_t>(ai, "RootMotionMode", (uint8_t)1);
                 Q.rm++;
-                if (Q.rm <= 3 || Q.rm % 50 == 0) LOG("NOLA pupmove: RootMotionMode " + (got ? lg::inum(rm) : std::string("nil")) + " -> 1 (IgnoreRootMotion) ok=" + tf(ok) + " vez=" + lg::inum(Q.rm));
+                if (Q.rm <= 3 || Q.rm % 50 == 0) LOG(fmt("body.pupmove_rm ok=%d from=%s to=1 count=%lld", ok ? 1 : 0, got ? lg::inum(rm).c_str() : "nil", (long long)Q.rm));
             }
         }
         if (vel && !s.pmVelLog)
         {
             s.pmVelLog = true;
-            LOG(fmt("NOLA pupmove: pupmove=%d com velocidade nao portado em C++ -> movedor/teleporte", (int)mv));
+            LOG(fmt("body.pupmove_vel mode=%d fallback=mover", (int)mv));
         }
         bool nsOn = ns_pup(P, &r, now);
         if (nsOn) P.pmW.reset();
@@ -2761,7 +2777,7 @@ namespace
         Body& P = V().pup;
         if (!has(P.pawn)) return false;
         pup_flash_clear(P);
-        std::string how = "ja invalido", name = "?";
+        std::string how = "already_invalid", name = "unknown";
         bool ok = true;
         double now = x0::now();
         if (valid(P.pawn) && (!P.path || sfull(P.pawn) == *P.path))
@@ -2769,11 +2785,11 @@ namespace
             name = x0::obj_name(P.pawn);
             hide_actor(P.pawn, true);
             ok = false;
-            if (P.uid && *P.uid > 0) { how = "XDestroyModel(" + lg::inum(*P.uid) + ")"; ok = destroy_model(*P.uid); }
-            if (!ok) { how = "K2_DestroyActor"; ok = destroy_actor(P.pawn); }
+            if (P.uid && *P.uid > 0) { how = "destroy_model"; ok = destroy_model(*P.uid); }
+            if (!ok) { how = "destroy_actor"; ok = destroy_actor(P.pawn); }
         }
         if (P.path) P.bad.insert(*P.path);
-        LOG(std::string("NOLA pupfix: corpo ") + name + " largado (" + why + ") -> escondido + " + how + " ok=" + tf(ok) + "; corpo novo sera adotado/pedido");
+        LOG(fmt("body.pup_recycle ok=%d why=%s actor=%s how=%s", ok ? 1 : 0, lf_quote(why).c_str(), name.c_str(), how.c_str()));
         P.pawn.reset();
         P.path.reset();
         P.state.reset();
@@ -2854,7 +2870,7 @@ namespace
         if (newBase)
         {
             P.rlBaseKey = key;
-            LOG("NOLA pupanim: pistola offset -> " + key + (P.rlCan ? " (movimento do jnt_offset cancelado)" : ""));
+            LOG(fmt("body.pistol_off rel=%s cancel=%d", key.c_str(), P.rlCan ? 1 : 0));
         }
     }
     void rl_hand(Body& P)
@@ -2885,7 +2901,7 @@ namespace
             else Call(wc, L"K2_SetRelativeLocationAndRotation").v(L"NewLocation", P.rlKL).r(L"NewRotation", P.rlKR).b(L"bSweep", false).b(L"bTeleport", true).run();
             P.wsHand = true;
             P.rlKeep = true;
-            LOG(fmt("NOLA pupanim: fuzil na mao na recarga -> jnt_r_weapon (ok=%s novo=%s rel=%.1f,%.1f,%.1f rot=%.1f,%.1f,%.1f)", tf(ok), tf(fresh), P.rlKL.x, P.rlKL.y, P.rlKL.z, P.rlKR.pitch, P.rlKR.yaw, P.rlKR.roll));
+            LOG(fmt("body.rifle_hand ok=%d fresh=%d sock=jnt_r_weapon rel=%.1f,%.1f,%.1f rot=%.1f,%.1f,%.1f", ok ? 1 : 0, fresh ? 1 : 0, P.rlKL.x, P.rlKL.y, P.rlKL.z, P.rlKR.pitch, P.rlKR.yaw, P.rlKR.roll));
             return;
         }
         P.rlKeep = false;
@@ -2899,7 +2915,7 @@ namespace
         if (want) rl_set(P, true);
         P.wsHand = want;
         Vec3 l = rl_loc();
-        LOG(fmt("NOLA pupanim: pistola na mao -> %s (ok=%s rel=%.1f,%.1f,%.1f)", want ? "jnt_r_weapon" : P.wsock.c_str(), tf(ok), l.x, l.y, l.z));
+        LOG(fmt("body.pistol_hand ok=%d sock=%s rel=%.1f,%.1f,%.1f", ok ? 1 : 0, want ? "jnt_r_weapon" : P.wsock.c_str(), l.x, l.y, l.z));
     }
 
     void pw_snap(Body& P)
@@ -2923,7 +2939,7 @@ namespace
         int nv = multi() ? x0::kMaxClients : 1;
         if (nola::diag::enabled())
             nola::diag::note("P1|bodies|avatar", own ? "on" : "off", now, [&] {
-                return std::string("NOLA P1 bodies avatar mode=") + (own ? "on" : "off") + " views=" + std::to_string(nv) + " snap=" + std::to_string(snap ? 1 : 0);
+                return fmt("body.avatar_mode mode=%s views=%d snap=%d", own ? "on" : "off", nv, snap ? 1 : 0);
             });
         if (!own) return;
         for (int v = 0; v < nv; ++v)
@@ -2961,7 +2977,7 @@ namespace
         if (P.kidMesh != mesh.address())
         {
             P.kidMesh = mesh.address();
-            LOG(fmt("NOLA pupkids: malha 0x%llx portao de filhos (A3B bit0) estava=%d (1 = limpo agora)", (unsigned long long)mesh.address(), r));
+            LOG(fmt("body.pupkids mesh=0x%llx gate_was=%d", (unsigned long long)mesh.address(), r));
         }
     }
 
@@ -2982,7 +2998,7 @@ namespace
             if (ci != g_roCap.end() && si != g_roSk.end() && !si->second.bad)
             {
                 auto f = ci->second.find(si->second.k.idx("jnt_item"));
-                if (f != ci->second.end()) { it = f->second; got = true; src = "captura"; }
+                if (f != ci->second.end()) { it = f->second; got = true; src = "capture"; }
             }
             if (!got)
                 if (const ro::Row* rw = ro::row("bo", "jnt_item"))
@@ -2990,7 +3006,7 @@ namespace
                     for (int q = 0; q < 4; q++) it.q[q] = rw->q[q];
                     for (int q = 0; q < 3; q++) it.t[q] = rw->t[q];
                     got = true;
-                    src = "tabela";
+                    src = "table";
                 }
             if (got)
             {
@@ -2998,24 +3014,24 @@ namespace
                 ro::q2r(it.q, r.pitch, r.yaw, r.roll);
             }
         }
-        std::string key = fmt("%s %d %.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f", src, g_roCapGen, l.x, l.y, l.z, r.pitch, r.yaw, r.roll, s);
+        std::string key = fmt("%s:%d:%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f", src, g_roCapGen, l.x, l.y, l.z, r.pitch, r.yaw, r.roll, s);
         if (key == P.bKey) return;
         const Ref& wc = P.wcomps[0];
         Call(wc, L"K2_SetRelativeLocationAndRotation").v(L"NewLocation", l).r(L"NewRotation", r).b(L"bSweep", false).b(L"bTeleport", true).run();
         Call(wc, L"SetRelativeScale3D").v(L"NewScale3D", Vec3{s, s, s}).run();
         P.bKey = key;
-        LOG("NOLA puppet: parafuso na mao " + P.wsock + " rel=" + key);
+        LOG(fmt("body.bolt_place sock=%s rel=%s", P.wsock.c_str(), key.c_str()));
     }
     void knife_place(Body& P)
     {
         if (!P.wKnife || P.wcomps.empty() || !valid(P.wcomps[0])) return;
         Vec3 l{FL("pakx", 8.8), FL("paky", 0.7), FL("pakz", -5.04)};
         Rot r{FL("pakp", 10.77), FL("pakw", 23.71), FL("pakr", -152.91)};
-        std::string key = fmt("k %.2f,%.2f,%.2f,%.2f,%.2f,%.2f", l.x, l.y, l.z, r.pitch, r.yaw, r.roll);
+        std::string key = fmt("k:%.2f,%.2f,%.2f,%.2f,%.2f,%.2f", l.x, l.y, l.z, r.pitch, r.yaw, r.roll);
         if (key == P.bKey) return;
         Call(P.wcomps[0], L"K2_SetRelativeLocationAndRotation").v(L"NewLocation", l).r(L"NewRotation", r).b(L"bSweep", false).b(L"bTeleport", true).run();
         P.bKey = key;
-        LOG("NOLA puppet: faca na mao " + P.wsock + " rel=" + key);
+        LOG(fmt("body.knife_place sock=%s rel=%s", P.wsock.c_str(), key.c_str()));
     }
     void pup_gun(Body& P, const std::string& x1);
     void pup_det(Body& P, const std::string& det);
@@ -3055,7 +3071,7 @@ namespace
         bool ok = valid(pawn) && kick_rd(pawn, ha, hh, f);
         if (K.until > 0 && (start || now > K.until))
         {
-            LOG(fmt("NOLA kickdiag: %s tiro %d %s pashoot=%d mao_ator max %.2f cm mao_cabeca max %.2f cm giro_mao max %.2f graus pico %.3f s em %d amostras", who, K.n, tag.c_str(), (int)FL("pashoot", 1), K.mHA, K.mHH, K.mAng, K.tPk, K.s));
+            LOG(fmt("body.kickdiag who=%s shot=%d tag=%s pashoot=%d ha_max_cm=%.2f hh_max_cm=%.2f ang_max=%.2f peak_s=%.3f samples=%d", who, K.n, tag.c_str(), (int)FL("pashoot", 1), K.mHA, K.mHH, K.mAng, K.tPk, K.s));
             K.until = 0;
         }
         if (start && ok)
@@ -3103,7 +3119,7 @@ namespace
                     double dd = rd_dist(q, me);
                     if (dd < bd) { bd = dd; best = o; }
                 }
-            if (valid(best) && !best.same(g_kN)) LOG(fmt("NOLA kickdiag: NPC de referencia %s a %.1f m", x0::obj_name(best).c_str(), bd / 100));
+            if (valid(best) && !best.same(g_kN)) LOG(fmt("body.kickdiag_ref npc=%s dist_cm=%.0f", x0::obj_name(best).c_str(), bd));
             if (valid(best)) x0::prop_set<float>(best, "CustomTimeDilation", (float)FL("pashdiagnd", 1));
             if (!best.same(g_kN)) { g_kNSh = false; g_kNPos = -1; g_kND = KickD{}; }
             g_kN = best;
@@ -3134,7 +3150,7 @@ namespace
     {
         if (FL("pashdiag", 0) != 1) return;
         npc_diag();
-        kick_step(P.shd, P.pawn, start, "boneco", P.wskel, FL("pashdiagt", 0.45));
+        kick_step(P.shd, P.pawn, start, "puppet", P.wskel, FL("pashdiagt", 0.45));
     }
     void rl_diag(Body& P)
     {
@@ -3162,10 +3178,10 @@ namespace
             if (!(g.run() && g.rv(cl)) || !rd_sock(wc, sn.c_str(), sl)) continue;
             bool vis = false;
             bcall(sc, L"IsVisible", vis);
-            mg += fmt(" %s:siga=%.1f mao_esq=%.1f vis=%d", sn.c_str(), rd_dist(cl, sl), rd_dist(cl, bl), vis ? 1 : 0);
+            mg += fmt(" %s_follow=%.1f %s_handl=%.1f %s_vis=%d", sn.c_str(), rd_dist(cl, sl), sn.c_str(), rd_dist(cl, bl), sn.c_str(), vis ? 1 : 0);
         }
         int gate = x0::is_a(wc, L"SkeletalMeshComponent") ? mesh_kids_gate(wc.address(), false) : -2;
-        LOG(fmt("NOLA rrdiag: t=%.2f n=%d ok=%s dR=%.1f dL=%.1f maos=%.1f arma_osso=%.1f offset_mao=%.1f portao=%d%s", now - P.wrlT0, P.rdN++, tf(ok), rd_dist(br, gr), rd_dist(bl, gl), rd_dist(br, bl), rd_dist(bw, go), rd_dist(go, br), gate, mg.c_str()));
+        LOG(fmt("body.rrdiag ok=%d dt_s=%.2f n=%d dr_cm=%.1f dl_cm=%.1f hands_cm=%.1f wpn_cm=%.1f off_cm=%.1f gate=%d%s", ok ? 1 : 0, now - P.wrlT0, P.rdN++, rd_dist(br, gr), rd_dist(bl, gl), rd_dist(br, bl), rd_dist(bw, go), rd_dist(go, br), gate, mg.c_str()));
     }
     static bool rl_ammo_part(const std::string& path)
     {
@@ -3191,7 +3207,7 @@ namespace
                 n++;
             }
             P.rlAmmo = wantAmmo;
-            if (n) LOG(fmt("NOLA pupanim: municao da arma na recarga %s (%d pecas)", wantAmmo ? "visivel" : "escondida", n));
+            if (n) LOG(fmt("body.reload_ammo vis=%d parts=%d", wantAmmo ? 1 : 0, n));
         }
     }
     void pup_weapon(Body& P)
@@ -3224,7 +3240,7 @@ namespace
             {
                 P.eqSt = e;
                 P.eqUntil = x0::now() + FL("paeqt", 0.8);
-                LOG("NOLA pupanim: troca de arma " + lg::pa_famc(C, *P.wstr) + " -> " + lg::pa_famc(C, x1) + " -> " + *P.eqSt);
+                LOG(fmt("body.wpn_swap from=%s to=%s state=%s", lg::pa_famc(C, *P.wstr).c_str(), lg::pa_famc(C, x1).c_str(), P.eqSt->c_str()));
             }
         }
         P.wstr = x1;
@@ -3245,7 +3261,7 @@ namespace
     {
         std::string path = det.empty() ? std::string(lg::kDetDef) : det;
         Ref da = asset(path);
-        if (!valid(da)) { LOG("NOLA puppet: mesh do detector indisponivel " + path); return; }
+        if (!valid(da)) { LOG("body.puppet_det ok=0 why=no_mesh path=" + lf_quote(path)); return; }
         Ref mesh = pref(P.pawn, "Mesh");
         if (!valid(mesh)) return;
         std::string sock = FS("padetsock");
@@ -3258,13 +3274,13 @@ namespace
             if (d.run()) hasSock = d.rb();
         }
         Ref dc = add_comp(P.pawn, L"/Script/Engine.PoseableMeshComponent", true);
-        if (!valid(dc)) { LOG("NOLA puppet: AddComponentByClass do detector falhou"); return; }
+        if (!valid(dc)) { LOG("body.puppet_det ok=0 why=add_comp_failed"); return; }
         Call(dc, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", da).b(L"bReinitPose", true).run();
         attach(dc, mesh, sock);
         Call(dc, L"K2_SetRelativeLocationAndRotation").v(L"NewLocation", Vec3{FL("padetx", 0), FL("padety", 0), FL("padetz", 0)})
             .r(L"NewRotation", Rot{FL("padetp", 0), FL("padetw", 0), FL("padetr", 0)}).b(L"bSweep", false).b(L"bTeleport", true).run();
         P.wcomps.push_back(dc);
-        LOG(fmt("NOLA puppet: detector remoto %s modelo=%s soquete=%s (existe=%s)", leaf_dot(path).c_str(), lg::det_model(path).c_str(), sock.c_str(), tf(hasSock)));
+        LOG(fmt("body.puppet_det ok=1 mesh=%s model=%s sock=%s sock_exists=%d", leaf_dot(path).c_str(), lg::det_model(path).c_str(), sock.c_str(), hasSock ? 1 : 0));
     }
 
     void pup_gun(Body& P, const std::string& x1)
@@ -3272,11 +3288,11 @@ namespace
         std::string part, statics;
         P.wBolt = false;
         P.wKnife = false;
-        if (!lg::w1_split(x1, part, statics) || part.empty()) { LOG("NOLA puppet: arma remota = nenhuma"); return; }
+        if (!lg::w1_split(x1, part, statics) || part.empty()) { LOG("body.puppet_wpn mesh=none"); return; }
         lg::WPart wp = lg::w_part(part);
         if (!wp.ok) return;
         Ref wa = asset(wp.pth);
-        if (!valid(wa)) { LOG("NOLA puppet: mesh da arma indisponivel " + wp.pth); return; }
+        if (!valid(wa)) { LOG("body.puppet_wpn ok=0 why=no_mesh path=" + lf_quote(wp.pth)); return; }
         Ref mesh = pref(P.pawn, "Mesh");
         if (!valid(mesh)) return;
         std::string sock = lg::w_sock(C, wp.pth, wp.psock);
@@ -3289,7 +3305,7 @@ namespace
         }
         std::wstring wcls = W(lg::w_cls(C));
         Ref wc = add_comp(P.pawn, wcls.c_str(), true);
-        if (!valid(wc)) { LOG("NOLA puppet: AddComponentByClass da arma falhou (corpo invalido?)"); return; }
+        if (!valid(wc)) { LOG("body.puppet_wpn ok=0 why=add_comp_failed"); return; }
         Call(wc, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", wa).b(L"bReinitPose", true).run();
         if (x0::is_a(wc, L"SkeletalMeshComponent")) Call(wc, L"SetCollisionEnabled").i(L"NewType", 0).run();
         Ref wsk = ocall(wa, L"GetSkeleton");
@@ -3341,8 +3357,8 @@ namespace
             pend = rest;
             if (pend.empty()) break;
         }
-        LOG(fmt("NOLA puppet: arma remota %s soquete=%s (existe=%s) estaticos=%d sem_pai=%d classe=%s esqueleto=%s recarga=%s", leaf_dot(wp.pth).c_str(), sock.c_str(), tf(hasSock), ns, (int)pend.size(),
-                lg::leaf_of(lg::w_cls(C), '.').c_str(), P.wskel.c_str(), tf(lg::wrl_ent(P.wskel) != nullptr)));
+        LOG(fmt("body.puppet_wpn ok=1 mesh=%s sock=%s sock_exists=%d statics=%d orphans=%d cls=%s skel=%s reload=%d", leaf_dot(wp.pth).c_str(), sock.c_str(), hasSock ? 1 : 0, ns, (int)pend.size(),
+                lg::leaf_of(lg::w_cls(C), '.').c_str(), P.wskel.c_str(), lg::wrl_ent(P.wskel) != nullptr ? 1 : 0));
         rl_hand(P);
     }
 
@@ -3382,7 +3398,7 @@ namespace
                     P.wdAt = 0;
                     double mh = 0;
                     bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
-                    LOG(fmt("NOLA puppet: boneco adotado ainda caido (estado=%d) -> levantando HP %.0f ok=%s", st, mh, tf(hpOk)));
+                    LOG(fmt("body.puppet_wake_adopted ok=%d state=%d hp=%.0f", hpOk ? 1 : 0, st, mh));
                 }
             }
         }
@@ -3401,7 +3417,7 @@ namespace
                 if (now >= P.wdLogAt)
                 {
                     P.wdLogAt = now + 2.0;
-                    LOG(fmt("NOLA puppet: FallWounded(%d) falhou; nova tentativa estado=%d hp=%.0f uid=%s", ty, wd_state(P.pawn), pup_hp(P.pawn), ostr(P.uid).c_str()));
+                    LOG(fmt("body.puppet_fall ok=0 type=%d state=%d hp=%.0f uid=%s", ty, wd_state(P.pawn), pup_hp(P.pawn), ostr(P.uid).c_str()));
                 }
                 return;
             }
@@ -3409,7 +3425,7 @@ namespace
             P.wd = true;
             P.wdOut = false;
             if (P.pm.clip) pm_clip_stop(P.pm, pm_ai(P));
-            LOG(fmt("NOLA puppet: outro jogador caido -> FallWounded(%d) ok=%s estado=%d hp=%.0f imortal=%s uid=%s", ty, tf(ok), wd_state(P.pawn), pup_hp(P.pawn), tf(god), ostr(P.uid).c_str()));
+            LOG(fmt("body.puppet_fall ok=1 type=%d state=%d hp=%.0f god=%d uid=%s", ty, wd_state(P.pawn), pup_hp(P.pawn), god ? 1 : 0, ostr(P.uid).c_str()));
             lg::wd_arm(P.ww, now);
             P.wwAt = now + 0.5;
             return;
@@ -3434,20 +3450,20 @@ namespace
             double mh = 0;
             bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
             bool god = P.wdGod ? pup_god(P, false) : true;
-            LOG(fmt("NOLA puppet: fim do caido (%s) -> HP %.0f ok=%s imortal desligado ok=%s", why, mh, tf(hpOk), tf(god)));
+            LOG(fmt("body.puppet_down_end why=%s hp=%.0f hp_ok=%d god_off_ok=%d", lf_quote(why).c_str(), mh, hpOk ? 1 : 0, god ? 1 : 0));
         }
         if (!P.wdOut || now < P.wdAt) return;
         int st = wd_state(P.pawn);
         if (st == 0 || st == 3 || st < 0 || P.wdTry >= 10)
         {
             P.wdOut = false;
-            LOG(fmt("NOLA puppet: levantar concluido estado=%d tentativas=%d", st, P.wdTry));
+            LOG(fmt("body.puppet_wake_done state=%d tries=%d", st, P.wdTry));
             return;
         }
         bool ok = Call(P.pawn, L"WakeUpWounded").b(L"bHeal", false).run();
         P.wdTry++;
         P.wdAt = now + 0.5;
-        LOG(fmt("NOLA puppet: WakeUpWounded ok=%s estado antes=%d tentativa=%d", tf(ok), st, P.wdTry));
+        LOG(fmt("body.puppet_wake_try ok=%d prev_state=%d try=%d", ok ? 1 : 0, st, P.wdTry));
     }
 
     std::optional<double> vz_trace(double x, double y, double z0, double z1)
@@ -3515,8 +3531,8 @@ namespace
         P.vzMax = 0;
         if (++P.vzLog <= 50)
         {
-            if (P.vzS.ok) LOG(fmt("NOLA vaultz: boneco salta: obstaculo de %.0f a %.0f cm a frente (yaw %.0f), topo %.0f cm acima dos pes -> corpo passa por cima", P.vzS.d0, P.vzS.d1, R.yaw, P.vzS.top - feet));
-            else LOG(fmt("NOLA vaultz: boneco salta: nenhum obstaculo ate %.0f cm a frente (yaw %.0f) -> sem elevacao", scan, R.yaw));
+            if (P.vzS.ok) LOG(fmt("body.vaultz_start hit=1 d0_cm=%.0f d1_cm=%.0f yaw=%.0f top_cm=%.0f", P.vzS.d0, P.vzS.d1, R.yaw, P.vzS.top - feet));
+            else LOG(fmt("body.vaultz_start hit=0 scan_cm=%.0f yaw=%.0f", scan, R.yaw));
         }
     }
 
@@ -3567,7 +3583,7 @@ namespace
             if (!on && P.vzOn)
             {
                 P.vzOn = false;
-                if (P.vzLog <= 50) LOG(fmt("NOLA vaultz: boneco salto terminou: elevacao do corpo max %.0f cm", P.vzMax));
+                if (P.vzLog <= 50) LOG(fmt("body.vaultz_end max_lift_cm=%.0f", P.vzMax));
             }
         }
     }
@@ -3642,7 +3658,7 @@ namespace
         if (out != cached)
         {
             cached = out;
-            LOG(fmt("NOLA puparmor: local eq=[%s]", out.c_str()));
+            LOG("body.armor_local eq=" + lf_quote(out));
         }
         return cached;
     }
@@ -3681,7 +3697,7 @@ namespace
             if (wantGen.empty())
             {
                 P.eqStr = eqs;
-                LOG(fmt("NOLA puparmor: eq=[%s] no MeshGenerator mapping (table=%zu)", eqs.c_str(), gmap.size()));
+                LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_quote(eqs).c_str(), gmap.size()));
                 return;
             }
         }
@@ -3697,14 +3713,14 @@ namespace
             P.flRedressAt = now;
             S().hasFarLook = false;
             int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
-            LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=1 meshes=%d->%d", eqs.c_str(), wantGen.c_str(), mBefore, mAfter));
+            LOG(fmt("body.armor_redress ok=1 eq=%s gen=%s meshes_before=%d meshes_after=%d", lf_quote(eqs).c_str(), lf_quote(wantGen).c_str(), mBefore, mAfter));
         }
         else
         {
             P.armorFails++;
             P.armorTryAt = now + (P.armorFails < 5 ? 0.5 : 5.0);
             if (P.armorFails <= 3 || P.armorFails % 10 == 0)
-                LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=0 try=%d", eqs.c_str(), wantGen.c_str(), P.armorFails));
+                LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s try=%d", lf_quote(eqs).c_str(), lf_quote(wantGen).c_str(), P.armorFails));
         }
     }
 
@@ -3777,7 +3793,7 @@ namespace
         if (didRebind && now >= P.flRebindLogAt)
         {
             P.flRebindLogAt = now + 2.0;
-            LOG(fmt("NOLA headlamp: pid=%d rebind (fc=%d spot=%d extra=%d beam=%d mesh=%d lock=%d)",
+            LOG(fmt("body.headlamp_rebind pid=%d fc=%d spot=%d extra=%d beam=%d mesh=%d lock=%d",
                     x0::view_pid(g_cv), valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
                     valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0, valid(P.flMesh) ? 1 : 0, P.flLocked ? 1 : 0));
         }
@@ -3791,7 +3807,7 @@ namespace
             if (want && !inGrace && !P.flFallback)
             {
                 P.flFallback = true;
-                LOG(fmt("NOLA headlamp: pid=%d no_fl_comp (lock=%d)", x0::view_pid(g_cv), P.flLocked ? 1 : 0));
+                LOG(fmt("body.headlamp_missing pid=%d lock=%d", x0::view_pid(g_cv), P.flLocked ? 1 : 0));
             }
             return;
         }
@@ -3811,8 +3827,8 @@ namespace
                 if (now >= P.flStateLogAt)
                 {
                     P.flStateLogAt = now + ((S().hl.on + S().hl.off > 20) ? 2.0 : 0.25);
-                    LOG(fmt("NOLA headlamp: pid=%d %s (fc=%d spot=%d extra=%d beam=%d mesh=%d lock=%d)",
-                            x0::view_pid(g_cv), want ? "on" : "off",
+                    LOG(fmt("body.headlamp_set pid=%d on=%d fc=%d spot=%d extra=%d beam=%d mesh=%d lock=%d",
+                            x0::view_pid(g_cv), want ? 1 : 0,
                             valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
                             valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0,
                             valid(P.flMesh) ? 1 : 0, P.flLocked ? 1 : 0));
@@ -3845,7 +3861,7 @@ namespace
                     if (now >= P.flEmLogAt)
                     {
                         P.flEmLogAt = now + 5.0;
-                        LOG(fmt("NOLA headlamp: pid=%d em_retry (fc=%d spot=%d extra=%d beam=%d lock=%d)",
+                        LOG(fmt("body.headlamp_retry pid=%d fc=%d spot=%d extra=%d beam=%d lock=%d",
                                 x0::view_pid(g_cv), valid(P.flComp) ? 1 : 0, valid(P.flSpot) ? 1 : 0,
                                 valid(P.flExtra) ? 1 : 0, valid(P.flBeam) ? 1 : 0, P.flLocked ? 1 : 0));
                     }
@@ -3864,7 +3880,7 @@ namespace
         bool hr = remote_snap(r);
         Vec3 lp;
         bool hl = local_pos(lp);
-        if (hr && FL("kzsafe", 0) == 1 && !remote_in(r, "boneco")) { kz_hold(); return; }
+        if (hr && FL("kzsafe", 0) == 1 && !remote_in(r, "puppet")) { kz_hold(); return; }
         if (!(hr && hl)) return;
         double now = x0::now();
         Far& F = s.far;
@@ -3878,8 +3894,8 @@ namespace
                 return a && loc(a, q) ? fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z) : std::string("nil");
             };
             nola::diag::note("PUP|pos|" + std::to_string(g_cv), cause, now, [&] {
-                return "NOLA pup view=" + std::to_string(g_cv) + " role=" + (x0::is_host() ? "host" : "client") + " cause=" + cause +
-                       " remote=" + fmt("%.0f,%.0f,%.0f", r.x, r.y, r.z) + " age=" + fmt("%.2f", now - r.recv) + " pup=" + locs(P.pawn) + " tgt=" + locs(s.tgt.pawn) +
+                return "body.pup_pos view=" + std::to_string(g_cv) + " why=" + cause + " role=" + (x0::is_host() ? "host" : "client") +
+                       " remote=" + fmt("%.0f,%.0f,%.0f", r.x, r.y, r.z) + " age_s=" + fmt("%.2f", now - r.recv) + " pup=" + locs(P.pawn) + " tgt=" + locs(s.tgt.pawn) +
                        " far=" + locs(s.far.actor) + " far_on=" + (F.on ? "1" : "0") + " src=snap" + nola::time::st(x0::wall_ms());
             });
         };
@@ -3891,14 +3907,14 @@ namespace
             if (!F.on && d2 > pf * pf)
             {
                 F.on = true;
-                LOG(fmt("NOLA farbody: remoto a %.0f m -> corpo distante", std::sqrt(d2) / 100));
+                LOG(fmt("body.farbody_mode on=1 dist_cm=%.0f", std::sqrt(d2)));
             }
             else if (F.on && d2 < (pf - 1000) * (pf - 1000))
             {
                 F.on = false;
                 far_hide(F);
                 P.force = false;
-                LOG(fmt("NOLA farbody: remoto a %.0f m -> boneco NPC de volta", std::sqrt(d2) / 100));
+                LOG(fmt("body.farbody_mode on=0 dist_cm=%.0f", std::sqrt(d2)));
             }
         }
         else if (F.on) { F.on = false; far_hide(F); }
@@ -3911,8 +3927,8 @@ namespace
         }
         if (!meshOk)
         {
-            LOG("NOLA puppet: malha nula ou chamada nullptr (corpo guardado pelo jogo?); corpo largado, sera recriado");
-            pup_recycle("malha nula");
+            LOG("body.puppet_drop why=null_mesh");
+            pup_recycle("null_mesh");
             P.broken = false;
             body_lost();
         }
@@ -3920,8 +3936,8 @@ namespace
         {
             if (has(P.pawn))
             {
-                LOG("NOLA puppet: pawn invalido; corpo largado, sera recriado");
-                pup_recycle("pawn invalido");
+                LOG("body.puppet_drop why=invalid_pawn");
+                pup_recycle("invalid_pawn");
                 body_lost();
             }
             if (FL("avatar", 1) == 1 && now - r.recv < 5) pup_spawn(P, r, lp, now, "Nola_RemotePlayer", 90000, 1e9, "puppet");
@@ -3936,14 +3952,14 @@ namespace
         {
             P.hidden = away;
             bool ok = hide_actor(P.pawn, away);
-            LOG(std::string("NOLA puppet: escondido=") + tf(away) + " ok=" + tf(ok));
+            LOG(std::string("body.puppet_hide ok=") + tf(ok) + " hidden=" + tf(away));
         }
         {
             bool dn = life && *life == "w";
-            const char* why = FL("downanim", 1) != 1 ? "downanim desligado" : (life && *life == "d") ? "morte" : age > 5 ? "sem dados do outro jogador" : remote_cine() ? "cinematica" : FL("avatar", 1) != 1 ? "avatar desligado" : "revivido";
+            const char* why = FL("downanim", 1) != 1 ? "downanim_off" : (life && *life == "d") ? "dead" : age > 5 ? "stale_remote" : remote_cine() ? "cinematic" : FL("avatar", 1) != 1 ? "avatar_off" : "revived";
             pup_down(P, dn && !away, why, now);
         }
-        pup_diag(away ? ((life && *life == "d") ? "dead" : (remote_cine() ? "cine" : "away")) : "boneco");
+        pup_diag(away ? ((life && *life == "d") ? "dead" : (remote_cine() ? "cine" : "away")) : "puppet");
         if (away) { pup_flash(P, F); return; }
         ab_tick(P);
         auto v = lg::r_vel(C, s.rvel, r, now);
@@ -3961,7 +3977,7 @@ namespace
         if (o.jump)
         {
             s.jumpUntil = now + 1.5;
-            LOG(fmt("NOLA puppet: salto de %.0f m; corpos movidos de uma vez, leitura de dano suspensa 1.5 s", o.jump_m));
+            LOG(fmt("body.puppet_jump dist_cm=%.0f pause_s=1.5", o.jump_m * 100.0));
         }
         lg::sm_stat(C, s.sm, r.recv, now, o.step);
         if (FL("pupfix", 0) == 1 && pfx_tick(P, o.speed, now)) return;
@@ -4024,7 +4040,7 @@ namespace
             }
             g_hitN++;
             if (g_hitN <= 50 || g_hitN % 50 == 0)
-                LOG(fmt("NOLA pupanim: golpe leve no alvo %.1f zona %d lado %s %s -> %s (vez %d)", amount, (int)zone, side ? side : "nil", why.c_str(), side ? P.hitTok->c_str() : "nada", g_hitN));
+                LOG(fmt("body.anim_tgt_hit kind=light dmg=%.1f zone=%d side=%s tok=%s %s n=%d", amount, (int)zone, side ? side : "nil", side ? P.hitTok->c_str() : "none", why.c_str(), g_hitN));
             return;
         }
         if (!lg::hit_gate(C, P.hitAt, amount, now)) return;
@@ -4040,8 +4056,8 @@ namespace
         }
         g_hitN++;
         if (g_hitN <= 50 || g_hitN % 50 == 0)
-            LOG(fmt("NOLA pupanim: golpe no alvo %.1f lado %s %s alvo_yaw=%s parceiro_yaw=%s -> %s (fonte %d, vez %d)", amount, side ? side : "nil", why.c_str(),
-                    hr ? num(tr.yaw).c_str() : "nil", r.yaw ? num(*r.yaw).c_str() : "nil", P.hitTok && side ? P.hitTok->c_str() : "nada", (int)FL("pahitsrc", 1), g_hitN));
+            LOG(fmt("body.anim_tgt_hit kind=heavy dmg=%.1f side=%s tok=%s %s tgt_yaw=%s peer_yaw=%s src=%d n=%d", amount, side ? side : "nil", P.hitTok && side ? P.hitTok->c_str() : "none", why.c_str(),
+                    hr ? num(tr.yaw).c_str() : "nil", r.yaw ? num(*r.yaw).c_str() : "nil", (int)FL("pahitsrc", 1), g_hitN));
     }
     void tgt_still(Body& T)
     {
@@ -4051,7 +4067,7 @@ namespace
             if (T.rmFor.same(T.pawn) && T.rm0 && valid(ai))
             {
                 bool ok = x0::prop_set<uint8_t>(ai, "RootMotionMode", (uint8_t)*T.rm0);
-                LOG("NOLA tgtstill: desligado -> RootMotionMode do alvo " + lg::inum(*T.rm0) + " devolvido ok=" + tf(ok));
+                LOG("body.tgt_still ok=" + std::string(tf(ok)) + " act=restore rm=" + lg::inum(*T.rm0));
             }
             T.rmFor.reset();
             T.rm0.reset();
@@ -4070,14 +4086,14 @@ namespace
         {
             bool ok = x0::prop_set<uint8_t>(ai, "RootMotionMode", (uint8_t)1);
             T.rmN++;
-            if (T.rmN <= 3 || T.rmN % 50 == 0) LOG("NOLA tgtstill: alvo " + x0::obj_name(T.pawn) + " RootMotionMode " + (got ? lg::inum(rm) : std::string("nil")) + " -> 1 (IgnoreRootMotion) ok=" + tf(ok) + " vez=" + lg::inum(T.rmN));
+            if (T.rmN <= 3 || T.rmN % 50 == 0) LOG("body.tgt_still ok=" + std::string(tf(ok)) + " act=ignore obj=" + lf_quote(x0::obj_name(T.pawn)) + " from=" + (got ? lg::inum(rm) : std::string("nil")) + " to=1 n=" + lg::inum(T.rmN));
         }
         Ref cm = pref(T.pawn, "CharacterMovement");
         Vec3 v;
         if (!valid(cm) || !x0::prop<Vec3>(cm, "Velocity", v) || v.x * v.x + v.y * v.y + v.z * v.z < 1) return;
         x0::call0(cm, L"StopMovementImmediately");
         T.stopN++;
-        if (T.stopN <= 3 || T.stopN % 50 == 0) LOG(fmt("NOLA tgtstill: alvo %s andava parado no lugar a %.0f cm/s -> StopMovementImmediately (vez %d)", x0::obj_name(T.pawn).c_str(), std::sqrt(v.x * v.x + v.y * v.y), T.stopN));
+        if (T.stopN <= 3 || T.stopN % 50 == 0) LOG(fmt("body.tgt_stop obj=%s speed_cms=%.0f n=%d", lf_quote(x0::obj_name(T.pawn)).c_str(), std::sqrt(v.x * v.x + v.y * v.y), T.stopN));
     }
 
     void tgt_walk(Body& T)
@@ -4091,7 +4107,7 @@ namespace
         bool ok = Call(cm, L"SetMovementMode").i(L"NewMovementMode", *nm).i(L"NewCustomMode", 0).run();
         if (*nm == 1) T.walkFor = T.pawn; else T.walkFor.reset();
         T.walkN++;
-        if (T.walkN <= 3 || T.walkN % 50 == 0) LOG(fmt("NOLA tgtwalk: alvo %s MovementMode %d -> %d ok=%s (vez %d)", x0::obj_name(T.pawn).c_str(), (int)mm, *nm, tf(ok), T.walkN));
+        if (T.walkN <= 3 || T.walkN % 50 == 0) LOG(fmt("body.tgt_walk ok=%s obj=%s from=%d to=%d n=%d", tf(ok), lf_quote(x0::obj_name(T.pawn)).c_str(), (int)mm, *nm, T.walkN));
     }
 
     void tgt_cmc(Body& T)
@@ -4105,7 +4121,7 @@ namespace
         bool ok = *on ? Call(cm, L"Activate").b(L"bReset", true).run() : x0::call0(cm, L"Deactivate");
         if (*on) T.cmcOff.reset(); else T.cmcOff = T.pawn;
         T.cmcN++;
-        if (T.cmcN <= 3 || T.cmcN % 50 == 0) LOG(fmt("NOLA tgtnone: alvo %s CharacterMovement %s ok=%s (vez %d)", x0::obj_name(T.pawn).c_str(), *on ? "Activate" : "Deactivate", tf(ok), T.cmcN));
+        if (T.cmcN <= 3 || T.cmcN % 50 == 0) LOG(fmt("body.tgt_cmc ok=%s act=%s obj=%s n=%d", tf(ok), *on ? "activate" : "deactivate", lf_quote(x0::obj_name(T.pawn)).c_str(), T.cmcN));
     }
 
     void tgt_tick()
@@ -4118,17 +4134,17 @@ namespace
         bool hr = remote_snap(r);
         Vec3 lp;
         bool hl = local_pos(lp);
-        if (hr && FL("kzsafe", 0) == 1 && !remote_in(r, "alvo")) { tg_park("kz"); return; }
+        if (hr && FL("kzsafe", 0) == 1 && !remote_in(r, "target")) { tg_park("kz"); return; }
         if (!(hr && hl)) return;
         double now = x0::now();
-        if (s.far.on && !x0::is_host()) { tg_park("longe"); return; }
+        if (s.far.on && !x0::is_host()) { tg_park("far"); return; }
         tg_back();
         if (!body_ok(T))
         {
             if (has(T.pawn))
             {
-                LOG("NOLA target: pawn invalido; sera recriado");
-                tg_note("invalido", -1);
+                LOG("body.target_drop why=invalid_pawn");
+                tg_note("invalid", -1);
                 pup_flash_reset(T);
                 T.pawn.reset();
                 T.path.reset();
@@ -4148,9 +4164,9 @@ namespace
             T.godAt = 0;
             T.deadAt.reset();
             pup_flash_reset(T);
-            tg_note("pronto", -1);
+            tg_note("ready", -1);
             bool okH = hide_actor(T.pawn, true);
-            LOG(std::string("NOLA target: escondido ok=") + tf(okH));
+            LOG(std::string("body.target_hide ok=") + tf(okH));
         }
         // Prevent night AI from turning on a phantom floating headlamp on the invisible remote target pawn
         if (!T.flFor.same(T.pawn))
@@ -4189,7 +4205,7 @@ namespace
                 Ref b = x0::first_of(L"CustomConsoleManagerBuild");
                 ok = valid(b) && Call(b, L"XSetEntityUnkillableByUID").i(L"EntityUID", *T.uid).b(L"bGodModeState", true).run();
             }
-            if (!T.god || !ok) LOG("NOLA target: Unkillable uid=" + ostr(T.uid) + " ok=" + tf(ok) + " " + (ok ? "" : "chamada falhou"));
+            if (!T.god || !ok) LOG("body.target_unkillable ok=" + std::string(tf(ok)) + " uid=" + ostr(T.uid) + (ok ? "" : " why=call_failed"));
             T.god = ok;
         }
         tgt_still(T);
@@ -4210,7 +4226,7 @@ namespace
                     Ref cap = pref(T.pawn, "CapsuleComponent");
                     float hh = 0;
                     if (valid(cap)) fcall(cap, L"GetScaledCapsuleHalfHeight", hh);
-                    LOG(fmt("NOLA target: crouch=%d ok=%s isCr=%d hh=%.1f (vez %d)", wantCr ? 1 : 0, tf(ok), isCr ? 1 : 0, hh, T.tgtCrouchN));
+                    LOG(fmt("body.target_crouch ok=%s want=%d cur=%d hh_cm=%.1f n=%d", tf(ok), wantCr ? 1 : 0, isCr ? 1 : 0, hh, T.tgtCrouchN));
                 }
             }
         }
@@ -4233,15 +4249,15 @@ namespace
                 if (first)
                 {
                     T.held++;
-                    if (T.held <= 5 || T.held % 50 == 0) LOG(fmt("NOLA target: golpe letal segurado (Unkillable) hp %.1f ref %s -> refill (%d vezes)", hp, ostrd(T.ref).c_str(), T.held));
+                    if (T.held <= 5 || T.held % 50 == 0) LOG(fmt("body.target_lethal_held hp=%.1f ref=%s n=%d", hp, ostrd(T.ref).c_str(), T.held));
                 }
             }
         }
         else T.deadAt.reset();
         if (dead)
         {
-            LOG(fmt("NOLA target: MORREU (hp %.1f, ref %s); sera recriado em 5 s", hp, ostrd(T.ref).c_str()));
-            tg_note("morreu", hp);
+            LOG(fmt("body.target_dead hp=%.1f ref=%s retry_s=5", hp, ostrd(T.ref).c_str()));
+            tg_note("dead", hp);
             if (FL("bodysafe", 1) != 1) hide_actor(T.pawn, true);
             pup_flash_clear(T);
             T.pawn.reset();
@@ -4270,7 +4286,7 @@ namespace
             if (why)
             {
                 D.dropped++;
-                if (D.dropped <= 20 || D.dropped % 50 == 0) LOG(fmt("NOLA target: dano %.1f IGNORADO (%s) ignorados=%d", amount, why->c_str(), (int)D.dropped));
+                if (D.dropped <= 20 || D.dropped % 50 == 0) LOG(fmt("body.target_dmg_drop why=%s dmg=%.1f dropped=%d", lf_quote(*why).c_str(), amount, (int)D.dropped));
             }
             else
             {
@@ -4280,7 +4296,7 @@ namespace
                 hit_tgt(P, T, r, amount, now);
                 bool al = false;
                 bcall(T.pawn, L"IsAlive", al);
-                LOG(fmt("NOLA target: DANO seq=%d %.1f (hp %.1f -> %.1f) total=%.1f vivo=%s", (int)D.seq, amount, *T.ref, hp, D.total, tf(al)));
+                LOG(fmt("body.target_dmg seq=%d dmg=%.1f hp_from=%.1f hp_to=%.1f total=%.1f alive=%s", (int)D.seq, amount, *T.ref, hp, D.total, tf(al)));
             }
         }
         if (hp < lg::kTgtHp - 0.05)
@@ -4293,13 +4309,13 @@ namespace
                 T.bleedCleared++;
                 float b2 = 0;
                 fcall(T.pawn, L"GetBleeding", b2);
-                if (T.bleedCleared <= 5 || T.bleedCleared % 50 == 0) LOG(fmt("NOLA target: sangramento %.2f -> %.2f (limpo %d vezes)", (double)b, (double)b2, T.bleedCleared));
+                if (T.bleedCleared <= 5 || T.bleedCleared % 50 == 0) LOG(fmt("body.target_bleed_clear from=%.2f to=%.2f n=%d", (double)b, (double)b2, T.bleedCleared));
             }
         }
         T.ref = hp;
     }
 
-    void dup_hide(const Ref& o, const std::string& what)
+    void dup_hide(const Ref& o, const char* kind, const std::string& obj = std::string(), double maxhp = -1)
     {
         St& s = S();
         bool h = true;
@@ -4307,7 +4323,14 @@ namespace
         if (h) return;
         bool ok = hide_actor(o, true);
         s.dgN++;
-        if (s.dgN <= 20 || s.dgN % 50 == 0) LOG(fmt("NOLA AVATAR dup: %s estava visivel; escondido ok=%s (correcoes=%d)", what.c_str(), tf(ok), s.dgN));
+        if (s.dgN <= 20 || s.dgN % 50 == 0)
+        {
+            std::string msg = std::string("body.dup_hide ok=") + tf(ok) + " kind=" + kind;
+            if (!obj.empty()) msg += " obj=" + lf_quote(obj);
+            if (maxhp >= 0) msg += " maxhp=" + num(maxhp);
+            msg += " n=" + lg::inum(s.dgN);
+            LOG(msg);
+        }
     }
     void dup_guard()
     {
@@ -4321,7 +4344,7 @@ namespace
             Body& T = p.tgt;
             Body& P = p.pup;
             Far& F = p.far;
-            if (body_held(T)) dup_hide(T.pawn, "alvo oculto " + x0::obj_name(T.pawn));
+            if (body_held(T)) dup_hide(T.pawn, "hidden_target", x0::obj_name(T.pawn));
             for (Body* Q : {&T, &P})
             {
                 if (!(Q->spawnAt && Q->hasBefore && Q->hasSx && !(FL("pupretry", 1) == 1 && Q == &P))) continue;
@@ -4334,12 +4357,12 @@ namespace
                     if (!max_hp(o, mh) || mh < Q->hpLo || mh > Q->hpHi) continue;
                     Vec3 q;
                     if (!loc(o, q)) continue;
-                    if ((q.x - Q->sx) * (q.x - Q->sx) + (q.y - Q->sy) * (q.y - Q->sy) < 800.0 * 800.0) dup_hide(o, "corpo novo antes da adocao " + x0::obj_name(o));
+                    if ((q.x - Q->sx) * (q.x - Q->sx) + (q.y - Q->sy) * (q.y - Q->sy) < 800.0 * 800.0) dup_hide(o, "pre_adopt", x0::obj_name(o));
                 }
             }
             bool farOn = F.on;
-            if (farOn && body_held(P)) dup_hide(P.pawn, "boneco NPC (modo distante)");
-            if (!farOn && valid(F.actor)) dup_hide(F.actor, "corpo distante (modo perto)");
+            if (farOn && body_held(P)) dup_hide(P.pawn, "far_puppet");
+            if (!farOn && valid(F.actor)) dup_hide(F.actor, "near_farbody");
         }
         double now = x0::now();
         if (now < s.dgSweepAt) return;
@@ -4381,8 +4404,8 @@ namespace
                 bool near = false;
                 for (const lg::RSnap& r : rs)
                     if ((q.x - r.x) * (q.x - r.x) + (q.y - r.y) * (q.y - r.y) < 300.0 * 300.0) near = true;
-                if (near) dup_hide(o, "corpo extra " + x0::obj_name(o) + " maxhp=" + num(mh));
-                else if (FL("pupadopt", 1) == 1 && mh == 100000 && allHeld) dup_hide(o, "boneco sobrando " + x0::obj_name(o));
+                if (near) dup_hide(o, "extra_body", x0::obj_name(o), mh);
+                else if (FL("pupadopt", 1) == 1 && mh == 100000 && allHeld) dup_hide(o, "orphan_puppet", x0::obj_name(o));
                 if (FL("pupadopt", 1) == 1 && mh == 100000)
                 {
                     uint64_t a = o.address();
@@ -4420,7 +4443,7 @@ namespace
                     if (valid(kv.second.a) && kv.second.a.address() == kv.second.addr) ns_stop(kv.second);
                 N0.k.clear();
                 N0.live = false;
-                LOG("NOLA nsmooth: desligado -> movedores zerados, espelhos voltam ao main.lua");
+                LOG("body.nsmooth_off");
             }
             return;
         }
@@ -4454,13 +4477,13 @@ namespace
         {
             if (FL("nslog", 0) == 1 && Sx.dr > 0)
             {
-                LOG(fmt("NOLA nsmooth 10 s: boneco_comandos=%d comandos=%d amostras=%d smp20=%d T_ms=%.1f jit_ms=%.1f ff_v_med=%.0f erro_med=%.1f erro_max=%.0f cm snaps=%d criados=%d falhas=%d yaw=%s uro=%s cmoff_religado=%d | custo med=%.2f max=%.2f ms/tick",
+                LOG(fmt("body.nsmooth_stat10 pup_cmds=%d cmds=%d samples=%d smp20=%d period_ms=%.1f jit_ms=%.1f ffv_avg=%.0f err_avg_cm=%.1f err_max_cm=%.0f snaps=%d created=%d fails=%d yaw=%s uro=false cmoff_back=%d tick_avg_ms=%.2f tick_max_ms=%.2f",
                         Sx.pup, Sx.dr, Sx.smp, Sx.smp20,
                         Sx.t_sum / std::max(1, Sx.ip_n) * 1000,
                         Sx.jit_sum / std::max(1, Sx.ip_n) * 1000,
                         Sx.ffv_sum / std::max(1, Sx.ip_n),
-                        Sx.es / std::max(1, Sx.en), Sx.emax, Sx.sn, Sx.mk, Sx.fail, FL("nsyaw", 0) == 1 ? "quadro" : "10Hz",
-                        "false", s.cmoBack, Sx.ms / std::max(1, Sx.n), Sx.msmax));
+                        Sx.es / std::max(1, Sx.en), Sx.emax, Sx.sn, Sx.mk, Sx.fail, FL("nsyaw", 0) == 1 ? "frame" : "10hz",
+                        s.cmoBack, Sx.ms / std::max(1, Sx.n), Sx.msmax));
             }
             N.s = lg::ns_s0(now);
         }
@@ -4487,7 +4510,7 @@ namespace
                     if (!s.pl[v].gone && !s.pl[v].far.on)
                     {
                         lg::RSnap r;
-                        if (remote_snap(r) && !(FL("kzsafe", 0) == 1 && !remote_in(r, "boneco")))
+                        if (remote_snap(r) && !(FL("kzsafe", 0) == 1 && !remote_in(r, "puppet")))
                         {
                             if (!g.k.rt || *g.k.rt != r.recv)
                             {
@@ -4526,26 +4549,28 @@ namespace
     {
         if (!has(B.pawn)) return false;
         pup_flash_clear(B);
-        std::string how = "ja invalido", name = "?";
+        std::string how = "already_invalid", name = "?";
         bool ok = true;
         if (valid(B.pawn))
         {
             name = x0::obj_name(B.pawn);
             hide_actor(B.pawn, true);
             ok = false;
-            if (B.uid && *B.uid > 0) { how = "XDestroyModel(" + lg::inum(*B.uid) + ")"; ok = destroy_model(*B.uid); }
-            if (!ok) { how = "K2_DestroyActor"; ok = destroy_actor(B.pawn); }
+            if (B.uid && *B.uid > 0) { how = "destroy_model"; ok = destroy_model(*B.uid); }
+            if (!ok) { how = "destroy_actor"; ok = destroy_actor(B.pawn); }
         }
-        LOG(std::string("NOLA corpos: ") + what + " " + name + " -> escondido + " + how + " ok=" + tf(ok));
+        std::string msg = std::string("body.remove ok=") + tf(ok) + " role=" + what + " obj=" + lf_quote(name) + " how=" + how;
+        if (B.uid && *B.uid > 0) msg += " uid=" + lg::inum(*B.uid);
+        LOG(msg);
         return true;
     }
     void view_gone(const char* why)
     {
         Pl& p = V();
         bool had = has(p.pup.pawn) || has(p.tgt.pawn) || has(p.far.actor) || p.pup.spawnAt || p.tgt.spawnAt;
-        if (had) LOG(std::string("NOLA corpos: jogador fora (") + why + ") -> boneco e alvo dele removidos");
-        body_remove(p.tgt, "alvo");
-        body_remove(p.pup, "boneco");
+        if (had) LOG(std::string("body.view_gone why=") + lf_quote(why));
+        body_remove(p.tgt, "target");
+        body_remove(p.pup, "puppet");
         if (valid(p.far.actor)) destroy_actor(p.far.actor);
         p = Pl{};
         p.gone = true;
@@ -4557,13 +4582,13 @@ namespace
         const x0::Peer& pe = x0::peer(g_cv);
         const char* why = multi()
             ? lg::view_why(multi(), g_cv, x0::views(), sn.ok, pe.left, pe.bye)
-            : ((!sn.ok || pe.left) ? (pe.bye ? "fechou o jogo" : "saiu") : nullptr);
+            : ((!sn.ok || pe.left) ? (pe.bye ? "bye" : "left") : nullptr);
         if (!why)
         {
             if (p.gone)
             {
                 p.gone = false;
-                LOG("NOLA corpos: jogador de volta -> boneco e alvo serao adotados/pedidos");
+                LOG("body.view_back");
             }
             return false;
         }
@@ -4588,7 +4613,7 @@ namespace
             else if (gateOk && p.pup.state && body_held(p.pup))
             {
                 p.pup.state.reset();
-                LOG("NOLA puppet: modo desligado (b112: sem SetAnimationMode)");
+                LOG("body.puppet_mode on=0 why=no_set_anim_mode");
             }
         }
         ns_tick();
@@ -4612,7 +4637,7 @@ namespace
                 s.niN++;
                 bool now = false;
                 std::string ns = x0::prop<bool>(c, "bIsInteractionActive", now) ? tf(now) : "nil";
-                if (s.niN <= 5 || s.niN % 100 == 0) LOG(fmt("NOLA noint: interacao desligada no %s (#%d; agora ativa=%s)", B == &p.tgt ? "alvo" : "boneco", s.niN, ns.c_str()));
+                if (s.niN <= 5 || s.niN % 100 == 0) LOG(fmt("body.noint role=%s active=%s n=%d", B == &p.tgt ? "target" : "puppet", ns.c_str(), s.niN));
             }
         }
     }
@@ -4657,7 +4682,7 @@ namespace
         if (!G.reg)
         {
             G.reg = true;
-            LOG("NOLA abpguard: propriedades do controlador de animacao (Agent+0xAC8/+0xAD0) registradas ok=true");
+            LOG("body.abp_init ok=true");
         }
         if (now < G.next) return;
         G.next = now + std::max(1.0, FL("abpsec", 2));
@@ -4702,7 +4727,7 @@ namespace
             uint64_t ad = o.address();
             bool isT = false;
             int bv = addr_view(ad, isT);
-            std::string tag = bv < 0 ? "outro" : isT ? "alvo" : "boneco";
+            std::string tag = bv < 0 ? "other" : isT ? "target" : "puppet";
             bool gate = gateOk && !s.pl[bv < 0 ? 0 : bv].far.on;
             names.push_back(name + "/" + tag);
             std::string key = name + "|" + tf(hum);
@@ -4722,17 +4747,17 @@ namespace
                     Call gm(mesh, L"GetAnimationMode");
                     if (gm.run()) mode = lg::inum(gm.ri());
                 }
-                LOG(fmt("NOLA abpguard: humano SEM controlador de animacao %s (%s) ctl=%s/%s instancia=%s humana=%s modo=%s escondido=%s dist=%.0f m emissao=%s",
-                        name.c_str(), tag.c_str(), hm ? lg::inum(h).c_str() : "nil", hm ? lg::inum(m).c_str() : "nil", nm(ai).c_str(), tf(hum), mode.c_str(), hid.c_str(), d, em.c_str()));
+                LOG(fmt("body.abp_missing role=%s obj=%s ctl=%s/%s inst=%s human=%s mode=%s hidden=%s dist_cm=%.0f emission=%s",
+                        tag.c_str(), lf_quote(name).c_str(), hm ? lg::inum(h).c_str() : "nil", hm ? lg::inum(m).c_str() : "nil", lf_quote(nm(ai)).c_str(), tf(hum), mode.c_str(), hid.c_str(), d >= 0 ? d * 100.0 : -1.0, em.c_str()));
             }
-            if ((tag != "outro" && md >= 2 && gate && (tag == "alvo" || owns_avatar())) || (tag == "outro" && md >= 3 && host && gate)) acts.push_back(Act{o, tag, name, bv});
+            if ((tag != "other" && md >= 2 && gate && (tag == "target" || owns_avatar())) || (tag == "other" && md >= 3 && host && gate)) acts.push_back(Act{o, tag, name, bv});
         }
         if (bad != G.lastBad)
         {
             G.lastBad = bad;
             std::string j;
-            for (size_t i = 0; i < names.size() && i < 12; i++) j += (i ? " " : "") + names[i];
-            LOG(fmt("NOLA abpguard: censo humanos vivos=%d sem controlador=%d emissao=%s %s", n, bad, em.c_str(), j.c_str()));
+            for (size_t i = 0; i < names.size() && i < 12; i++) j += (i ? "," : "") + names[i];
+            LOG(fmt("body.abp_census alive=%d bad=%d emission=%s list=%s", n, bad, em.c_str(), j.empty() ? "none" : lf_quote(j).c_str()));
         }
         for (const Act& a : acts)
         {
@@ -4740,7 +4765,7 @@ namespace
             std::vector<double> q;
             for (double at : G.kill[role]) if (now - at < 600) q.push_back(at);
             G.kill[role] = q;
-            bool outro = role == "outro";
+            bool outro = role == "other";
             double cap = outro ? FL("abpmax3", 6) : FL("abpmax", 4);
             if ((double)q.size() >= cap)
             {
@@ -4748,7 +4773,7 @@ namespace
                 if (c == G.cap.end() || now - c->second > 600)
                 {
                     G.cap[role] = now;
-                    LOG("NOLA abpguard: limite de " + (outro ? cap_str("abpmax3", 6) : cap_str("abpmax", 4)) + " reciclagens em 600 s (" + role + "); so log ate la");
+                    LOG("body.abp_cap role=" + role + " cap=" + (outro ? cap_str("abpmax3", 6) : cap_str("abpmax", 4)) + " win_s=600");
                 }
             }
             else
@@ -4758,11 +4783,11 @@ namespace
                 if (a.v < 0) g_inv = false;
                 Body& P = s.pl[a.v < 0 ? 0 : a.v].pup;
                 Body& T = s.pl[a.v < 0 ? 0 : a.v].tgt;
-                if (role == "boneco" && a.o.same(P.pawn)) pup_flash_clear(P);
-                else if (role == "alvo" && a.o.same(T.pawn)) pup_flash_clear(T);
+                if (role == "puppet" && a.o.same(P.pawn)) pup_flash_clear(P);
+                else if (role == "target" && a.o.same(T.pawn)) pup_flash_clear(T);
                 hide_actor(a.o, true);
                 bool okD = destroy_actor(a.o);
-                if (role == "boneco")
+                if (role == "puppet")
                 {
                     pup_flash_reset(P);
                     P.pawn.reset();
@@ -4773,7 +4798,7 @@ namespace
                     P.retryAt = now + 2;
                     body_lost();
                 }
-                else if (role == "alvo")
+                else if (role == "target")
                 {
                     pup_flash_reset(T);
                     T.pawn.reset();
@@ -4782,7 +4807,7 @@ namespace
                     T.retryAt = now + 2;
                     body_lost();
                 }
-                LOG(fmt("NOLA abpguard: %s %s sem controlador -> escondido + K2_DestroyActor ok=%s (%d/%d em 600 s; corpo novo = BeginPlay novo)", role.c_str(), a.name.c_str(), tf(okD), (int)G.kill[role].size(), (int)cap));
+                LOG(fmt("body.abp_recycle ok=%s role=%s obj=%s n=%d cap=%d win_s=600", tf(okD), role.c_str(), lf_quote(a.name).c_str(), (int)G.kill[role].size(), (int)cap));
             }
         }
     }
@@ -4798,18 +4823,18 @@ namespace
             P.naFor = P.pawn;
             Ref c = ocall(P.pawn, L"GetController");
             std::vector<std::string> r;
-            auto st = [&](const char* k, bool ok, const char* err) { r.push_back(std::string(k) + "=" + (ok ? "ok" : std::string("erro ") + err)); };
+            auto st = [&](const char* k, bool ok, const char* err) { r.push_back(std::string(k) + "=" + (ok ? "ok" : err)); };
             if (valid(c))
             {
                 Ref b = pref(c, "BrainComponent");
-                if (!valid(b)) st("brain", false, "sem BrainComponent");
-                else st("brain", Call(b, L"StopLogic").s(L"Reason", L"nola").run(), "chamada falhou");
-                st("tickctl", Call(c, L"SetActorTickEnabled").b(L"bEnabled", false).run(), "chamada falhou");
+                if (!valid(b)) st("brain", false, "no_brain");
+                else st("brain", Call(b, L"StopLogic").s(L"Reason", L"nola").run(), "call_failed");
+                st("tickctl", Call(c, L"SetActorTickEnabled").b(L"bEnabled", false).run(), "call_failed");
             }
-            st("path", Call(P.pawn, L"TogglePathFollowingComponent").b(L"bEnable", false).run(), "chamada falhou");
+            st("path", Call(P.pawn, L"TogglePathFollowingComponent").b(L"bEnable", false).run(), "call_failed");
             std::string j;
             for (size_t i = 0; i < r.size(); i++) j += (i ? " " : "") + r[i];
-            LOG("NOLA pupnoai: boneco " + nm(P.pawn) + " controlador=" + nm(c) + " -> " + j);
+            LOG("body.pupnoai obj=" + lf_quote(nm(P.pawn)) + " ctl=" + lf_quote(nm(c)) + " " + j);
         }
     }
 
@@ -4833,7 +4858,7 @@ namespace
             if (now - Wp.logAt.value_or(-1e9) >= 5 || Wp.n <= 20)
             {
                 Wp.logAt = now;
-                LOG(fmt("NOLA pupai: boneco %s em ameaca=%s (#%d)%s", name.c_str(), tf(thr), Wp.n, thr ? " - com o pak v4 isto nao deve acontecer" : ""));
+                LOG(fmt("body.pupai_threat threat=%s obj=%s n=%d", tf(thr), lf_quote(name).c_str(), Wp.n));
             }
         }
         if (!thr) { Wp.t0.reset(); return; }
@@ -4848,7 +4873,7 @@ namespace
             if (!Wp.capAt || now - *Wp.capAt > 600)
             {
                 Wp.capAt = now;
-                LOG(fmt("NOLA pupai: boneco %s em ameaca ha %.0f s mas ja houve %d reciclagens em 600 s -> so log (pak v4 instalado nos DOIS?)", name.c_str(), now - *Wp.t0, (int)q.size()));
+                LOG(fmt("body.pupai_cap obj=%s dur_s=%.0f n=%d win_s=600", lf_quote(name).c_str(), now - *Wp.t0, (int)q.size()));
             }
             return;
         }
@@ -4856,12 +4881,12 @@ namespace
         std::string full = sfull(P.pawn);
         pup_flash_clear(P);
         hide_actor(P.pawn, true);
-        std::string how = "K2_DestroyActor";
+        std::string how = "destroy_actor";
         bool ok = false;
-        if (P.uid && *P.uid > 0) { how = "XDestroyModel(" + lg::inum(*P.uid) + ")"; ok = destroy_model(*P.uid); }
-        if (!ok) { how = "K2_DestroyActor"; ok = destroy_actor(P.pawn); }
+        if (P.uid && *P.uid > 0) { how = "destroy_model"; ok = destroy_model(*P.uid); }
+        if (!ok) { how = "destroy_actor"; ok = destroy_actor(P.pawn); }
         if (!full.empty()) P.bad.insert(full);
-        LOG(fmt("NOLA pupai: boneco %s em ameaca ha %.0f s -> escondido + %s ok=%s (%d/%d em 600 s; corpo novo = dados novos)", name.c_str(), now - *Wp.t0, how.c_str(), tf(ok), (int)Wp.kill.size(), (int)cap));
+        LOG(fmt("body.pupai_recycle ok=%s obj=%s dur_s=%.0f how=%s n=%d cap=%d win_s=600", tf(ok), lf_quote(name).c_str(), now - *Wp.t0, how.c_str(), (int)Wp.kill.size(), (int)cap));
         P.pawn.reset();
         P.path.reset();
         P.state.reset();
@@ -4883,7 +4908,7 @@ namespace
         if (fx != 0 && !s.afOff)
         {
             s.afOff = true;
-            LOG("NOLA animfix: pupanimfix=" + FS("pupanimfix") + " ignorado (b112: SetAnimationMode quebra o controlador, D10; abpguard cuida)");
+            LOG("body.animfix_skip why=deprecated val=" + lf_quote(FS("pupanimfix")));
         }
     }
 
@@ -4926,8 +4951,8 @@ namespace
                     else O.sv[cv.name] = CvSaved{v, false};
                 }
                 auto fmtv = [](const CvSaved& c) { return c.isint ? lg::inum((int64_t)c.v) : num(c.v); };
-                LOG(fmt("NOLA offtick: valores do jogo guardados Mid=%s Far=%s; alvo %s/s -> cvar %d", fmtv(O.sv[lg::kOfftCv[0].name]).c_str(), fmtv(O.sv[lg::kOfftCv[1].name]).c_str(),
-                        FS("offtick").c_str(), want));
+                LOG(fmt("body.offtick_save mid=%s far=%s rate=%s want=%d", fmtv(O.sv[lg::kOfftCv[0].name]).c_str(), fmtv(O.sv[lg::kOfftCv[1].name]).c_str(),
+                        lf_quote(FS("offtick")).c_str(), want));
             }
             for (const auto& cv : lg::kOfftCv)
             {
@@ -4940,7 +4965,7 @@ namespace
                 if (O.set >= (int)(sizeof lg::kOfftCv / sizeof lg::kOfftCv[0])) O.again++;
                 O.set++;
                 if (O.set <= 20 || O.set % 100 == 0)
-                    LOG(fmt("NOLA offtick: %s %s -> %s (pedido %d; %s; religado=%d)", cv.name, hc ? num(cur).c_str() : "nil", hn ? num(nw).c_str() : "nil", want, (hn && nw == want) ? "ok" : "NAO MUDOU", O.again));
+                    LOG(fmt("body.offtick_set ok=%s cvar=%s from=%s to=%s want=%d reapply=%d", (hn && nw == want) ? "true" : "false", cv.name, hc ? num(cur).c_str() : "nil", hn ? num(nw).c_str() : "nil", want, O.again));
             }
         }
         else
@@ -4951,7 +4976,7 @@ namespace
                 if (it == O.sv.end()) continue;
                 std::string v = it->second.isint ? lg::inum((int64_t)it->second.v) : num(it->second.v);
                 put(cv.name, v);
-                LOG(fmt("NOLA offtick: flag 0 -> %s devolvido %s (agora %s)", cv.name, v.c_str(), gs(cv.name).c_str()));
+                LOG(fmt("body.offtick_restore cvar=%s want=%s cur=%s", cv.name, v.c_str(), gs(cv.name).c_str()));
             }
             O.saved = false;
             O.sv.clear();
@@ -4981,7 +5006,7 @@ namespace
             {
                 if (h.on || h.off || h.rebind || h.emRetry || h.lockFail)
                 {
-                    LOG(fmt("NOLA headlamp 10 s: hl(on=%d off=%d rebind=%d em_retry=%d lock_fail=%d)",
+                    LOG(fmt("body.headlamp_stat10 on=%d off=%d rebind=%d em_retry=%d lock_fail=%d",
                             h.on, h.off, h.rebind, h.emRetry, h.lockFail));
                     h.on = h.off = h.rebind = h.emRetry = h.lockFail = 0;
                 }
@@ -5010,11 +5035,11 @@ namespace
                 std::string p = sfull(a);
                 if (lg::det_path(p)) { found = p; break; }
             }
-            if (found != g_detPath || !g_detOn) LOG("NOLA snapExtra: detector local na mao " + (found.empty() ? std::string("(mesh nao achado, padrao)") : found));
+            if (found != g_detPath || !g_detOn) LOG("body.local_det on=1 mesh=" + (found.empty() ? std::string("default") : lf_quote(found)));
             g_detPath = found;
             g_detAt = now + 2;
         }
-        if (!on && g_detOn) LOG("NOLA snapExtra: detector local guardado");
+        if (!on && g_detOn) LOG("body.local_det on=0");
         g_detOn = on;
         s2m_audio::db_note_local_det(on);
         return lg::det_tag(on, g_detPath);
@@ -5045,7 +5070,7 @@ namespace
             if (t != s.self.eqType)
             {
                 s.self.eqType = t;
-                LOG("NOLA pupanim: mao principal tipo " + lg::inum(t));
+                LOG("body.local_eqtype eqtype=" + lg::inum(t));
             }
             if (lg::pa_throwable(t) && !(t == 6 && FL("pabolt", 1) == 1)) { g_hRelax = false; return "W1~~"; }
         }
@@ -5064,7 +5089,7 @@ namespace
                 bool blk = false;
                 rx = et.run() && et.ri() == 0 && !(bcall(pawn, L"ShouldBlockEquipMainHandActions", blk) && blk) && !(FL("pahrsafe", 1) == 1 && hr_safe(pawn.address()));
             }
-            if (rx != g_hRelax) LOG(std::string("NOLA pupanim: arma guardada (H) ") + (rx ? "sim, mostra abaixada" : "nao") + " zona=" + lg::inum(g_hrF));
+            if (rx != g_hRelax) LOG(std::string("body.local_holster relax=") + tf(rx) + " flags=" + lg::inum(g_hrF));
             g_hRelax = rx;
             if (rx) return "W2~" + x0::look_put(s.self.str);
             return dt.empty() ? std::string("W1~~") : "W2~" + x0::look_put("W1~~" + dt);
@@ -5155,7 +5180,7 @@ namespace
                 c.at = now + (c.emptyRescans == 0 ? 0.5 : (c.emptyRescans == 1 ? 1.0 : FL("pwscan", 3)));
             else
                 c.at = now + FL("pwscan", 3);
-            if (!(hadOld && old == c.str)) LOG("NOLA snapExtra: arma local " + lead_at(part) + " estaticos=" + lg::inum((int64_t)statics.size()) + " bytes=" + lg::inum((int64_t)c.str.size()));
+            if (!(hadOld && old == c.str)) LOG("body.local_wpn part=" + lf_quote(lead_at(part)) + " statics=" + lg::inum((int64_t)statics.size()) + " bytes_b=" + lg::inum((int64_t)c.str.size()));
         }
         return "W2~" + x0::look_put(c.str + dt);
     }
@@ -5179,8 +5204,8 @@ namespace
         g_hitN++;
         bool sent = lg::ac_hit(C, g_acTx, side, now);
         if (g_hitN <= 50 || g_hitN % 50 == 0)
-            LOG(fmt("NOLA pupanim: golpe local hp %.1f -> %.1f lado %s %s%s (fonte %d, vez %d)", prev, (double)hp, side ? side : "nil", why.c_str(),
-                    sent ? (" -> acao " + *g_acTx.id + lg::inum(g_acTx.seq)).c_str() : " -> nada enviado", (int)FL("pahitsrc", 1), g_hitN));
+            LOG(fmt("body.local_hit hp_from=%.1f hp_to=%.1f side=%s act=%s %s src=%d n=%d", prev, (double)hp, side ? side : "nil",
+                    sent ? (*g_acTx.id + lg::inum(g_acTx.seq)).c_str() : "none", why.c_str(), (int)FL("pahitsrc", 1), g_hitN));
     }
     std::string ix_probe()
     {
@@ -5198,7 +5223,7 @@ namespace
             if (s2m_ixtap::take(act) && lg::ac_ix(C, g_acTx, act, now))
             {
                 g_acN++;
-                if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("NOLA pupanim: acao local %s%d de toque em %s (vez %d, %s)", g_acTx.id->c_str(), g_acTx.seq, act.c_str(), g_acN, s2m_ixtap::stat().c_str()));
+                if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("body.local_ix act=%s%d obj=%s n=%d stat=%s", g_acTx.id->c_str(), g_acTx.seq, lf_quote(act).c_str(), g_acN, lf_quote(s2m_ixtap::stat()).c_str()));
             }
         }
         if (g_acTx.lhOn)
@@ -5209,7 +5234,7 @@ namespace
             float hp = -1;
             if (!fcall(pawn, L"GetHP", hp)) hp = -1;
             if (const char* why = lg::lh_tick(C, g_acTx, open, hasPos, lp.x, lp.y, hp, now))
-                LOG(fmt("NOLA pupanim: busca local na caixa lh%d terminou: %s (%.1f s, janela vista=%s)", g_acTx.seq, why, now - g_acTx.at, tf(g_acTx.lhSeen)));
+                LOG(fmt("body.local_loot_end why=%s seq=%d dur_s=%.1f seen=%s", why, g_acTx.seq, now - g_acTx.at, tf(g_acTx.lhSeen)));
         }
         if (!g_acPawn.same(pawn) || now >= g_acCompAt)
         {
@@ -5222,11 +5247,11 @@ namespace
         if (FL("pavt", 1) == 1 && bcall(pawn, L"IsVaulting", v) && lg::ac_vault(C, g_acTx, v, now))
         {
             g_acN++;
-            if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("NOLA pupanim: acao local %s%d de salto por cima (IsVaulting, vez %d)", g_acTx.id->c_str(), g_acTx.seq, g_acN));
+            if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("body.local_vault act=%s%d n=%d", g_acTx.id->c_str(), g_acTx.seq, g_acN));
         }
         Vec3 vp;
         if (FL("pavt", 1) == 1 && loc(pawn, vp) && lg::vz_track(g_vzLocal, v, vp.z, now) && ++g_vzLocalN <= 50)
-            LOG(fmt("NOLA vaultz: salto local terminou: z inicio %.0f min %.0f max %.0f (subida %.0f cm) em %.2f s", g_vzLocal.z0, g_vzLocal.lo, g_vzLocal.hi, g_vzLocal.hi - g_vzLocal.z0, now - g_vzLocal.t0));
+            LOG(fmt("body.vaultz_local_end z0_cm=%.0f min_cm=%.0f max_cm=%.0f rise_cm=%.0f dur_s=%.2f", g_vzLocal.z0, g_vzLocal.lo, g_vzLocal.hi, g_vzLocal.hi - g_vzLocal.z0, now - g_vzLocal.t0));
         std::string key, name;
         double rvAt = s2m::damage::revive_start_at();
         if (rvAt > 0 && now - rvAt < 1)
@@ -5250,7 +5275,7 @@ namespace
         if (lg::ac_feed(C, g_acTx, key, name, now))
         {
             g_acN++;
-            if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("NOLA pupanim: acao local %s%d de %s (vez %d)", g_acTx.id->c_str(), g_acTx.seq, name.c_str(), g_acN));
+            if (g_acN <= 50 || g_acN % 50 == 0) LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_quote(name).c_str(), g_acN));
         }
         return lg::ac_token(C, g_acTx, now);
     }
@@ -5289,7 +5314,7 @@ namespace
             {
                 g_lnTx = ln;
                 g_lnN++;
-                if (g_lnN <= 50 || g_lnN % 50 == 0) LOG(fmt("NOLA pupanim: inclinacao local %s (vez %d)", ln < 0 ? "esquerda" : ln > 0 ? "direita" : "nenhuma", g_lnN));
+                if (g_lnN <= 50 || g_lnN % 50 == 0) LOG(fmt("body.local_lean dir=%s n=%d", ln < 0 ? "left" : ln > 0 ? "right" : "none", g_lnN));
             }
             int l = (FL("paladder", 1) == 1 && bcall(pawn, L"IsClimbing", b) && b) ? 1 : 0;
             if (l) f = 0;
@@ -5298,7 +5323,7 @@ namespace
             if (fl != g_flTx)
             {
                 g_flTx = fl;
-                LOG(fmt("NOLA flash: local %s", fl ? "on" : "off"));
+                LOG(fmt("body.local_flash on=%d", fl ? 1 : 0));
             }
             int lc = lg::mv_lcode(l == 1, ln, fl);
             if (!at.empty()) return fmt("#MV:%d,%d,%d,%d,%s", c, a, f, lc, at.c_str());
@@ -5350,7 +5375,7 @@ namespace m01
         if (lg::ac_force(C, g_acTx, "th", x0::now(), FL("pathgap", 2.5)))
         {
             g_acN++;
-            LOG(fmt("NOLA pupanim: acao local th%d do objeto lancado (vez %d)", g_acTx.seq, g_acN));
+            LOG(fmt("body.local_throw act=th%d n=%d", g_acTx.seq, g_acN));
         }
     }
     double last_th_at() { return lg::ac_th_at(C, g_acTx, x0::now()); }
@@ -5397,7 +5422,7 @@ namespace m01
                 if (Q->pendSeen != full)
                 {
                     Q->pendSeen = full;
-                    LOG(std::string("NOLA ") + (isPup ? "puppet" : "target") + ": " + leaf_dot(full) + " e corpo nosso antes da adocao (maxhp " + num(mh) + ")");
+                    LOG(std::string("body.pend_seen role=") + (isPup ? "puppet" : "target") + " obj=" + lf_quote(leaf_dot(full)) + " maxhp=" + num(mh));
                 }
                 return true;
             }

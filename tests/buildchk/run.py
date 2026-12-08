@@ -85,13 +85,13 @@ def main():
         open(SYNTH, "wb").write(buf)
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(exp == [tgt["name"]], "synth byte change: python sees only %s differ (%s)" % (tgt["name"], exp[:3]))
-        run_cpp(SYNTH, "fail", tgt["name"], "(1 of %d signatures differ, first %s@%x)" % (len(rows), tgt["name"], tgt["at"]))
+        run_cpp(SYNTH, "fail", tgt["name"], "why=sig_mismatch bad=1 total=%d first=%s@%x" % (len(rows), tgt["name"], tgt["at"]))
         buf[fo] ^= 0x01
 
         ts = struct.unpack_from("<I", buf, e + 8)[0]
         struct.pack_into("<I", buf, e + 8, ts ^ 0x00010000)
         open(SYNTH, "wb").write(buf)
-        run_cpp(SYNTH, "fail", "-", "FAIL game build %s %08x != %s %08x (Steam build %s) (0 of %d signatures differ)" % (g["ver"], ts ^ 0x00010000, g["ver"], ts, g["build"], len(rows)))
+        run_cpp(SYNTH, "fail", "-", "why=ident_mismatch bad=0 total=%d found_ver=%s found_ts=%08x expect_ver=%s expect_ts=%08x expect_build=%s" % (len(rows), g["ver"], ts ^ 0x00010000, g["ver"], ts, g["build"]))
         struct.pack_into("<I", buf, e + 8, ts)
 
         src = rows[g["manifest"] + len(rows[g["manifest"]:]) // 2]
@@ -105,7 +105,7 @@ def main():
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(src["name"] in exp, "synth shift: python sees %s@%x differ (%d rows: %s)" % (src["name"], src["at"], len(exp), exp[:4]))
         if exp:
-            run_cpp(SYNTH, "fail", exp[0], "(%d of %d signatures differ, first %s@" % (len(exp), len(rows), exp[0]))
+            run_cpp(SYNTH, "fail", exp[0], "why=sig_mismatch bad=%d total=%d first=%s@" % (len(exp), len(rows), exp[0]))
         buf[lo:lo + n + 1] = saved
 
         tv = next(s for s in pe.sections if s[0] == ".text")
@@ -114,7 +114,7 @@ def main():
             if buf[so2 + 40 * i:so2 + 40 * i + 5] == b".text":
                 struct.pack_into("<I", buf, so2 + 40 * i + 8, tv[2] + 0x10)
         open(SYNTH, "wb").write(buf)
-        run_cpp(SYNTH, "fail", "-", "text %x != " % (tv[2] + 0x10))
+        run_cpp(SYNTH, "fail", "-", "found_text=%x " % (tv[2] + 0x10))
     finally:
         if os.path.exists(SYNTH):
             os.remove(SYNTH)

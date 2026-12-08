@@ -1,0 +1,13 @@
+TICK 1
+CALL D1.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+TICK 2
+TICK 3
+LOG world.door_reset why=new_pawn
+CALL D1.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+TICK 4
+TICK 5
+LOG world.door_state key=50,0,0 open=0 y0=100 yaw=100
+OUT #O:50,0,0;0
+END fails=0 flushes=0

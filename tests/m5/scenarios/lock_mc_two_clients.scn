@@ -19,8 +19,8 @@ expect_new CALL D1.UnlockDoor()
 expect_none CALL D1.LockDoor
 time 3
 tick
-expect_none DESTRANCADA
+expect_none world.doorlock_state key=100,5,0 locked=0
 time 9
 tick
-expect_new LOG NOLA doorlock: 100,5,0 trancada no outro PC e destrancada aqui: reenvio destrancada
+expect_new LOG world.doorlock_reply act=resend_unlocked key=100,5,0
 expect_new OUT #O:100,5,0;u

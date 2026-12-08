@@ -67,20 +67,20 @@ int main(int argc, char** argv)
 
     s2n_join_api_test_dir(&hs);
     put(H / "B/sx_req.txt", "SX1\n");
-    check(s2n_join_api_host(&hb, -1, 10.0, &out) && out == "recusado: o host precisa salvar", "host refuses while kh=-1");
-    check(s2n_join_api_host(&hb, 3, 10.5, &out) && out == "recusado: o host precisa salvar", "host rate limit 1 s keeps last state");
-    check(s2n_join_api_host(&hb, 3, 12.0, &out) && out == "empacotado SX1", "host packs with kh=3");
+    check(s2n_join_api_host(&hb, -1, 10.0, &out) && out == "refused: host must save", "host refuses while kh=-1");
+    check(s2n_join_api_host(&hb, 3, 10.5, &out) && out == "refused: host must save", "host rate limit 1 s keeps last state");
+    check(s2n_join_api_host(&hb, 3, 12.0, &out) && out == "packaged SX1", "host packs with kh=3");
     std::string pkg = get(H / "B/sx_out.pkg");
     check(pkg.compare(0, 6, "S2SX1 ") == 0, "sx_out.pkg header");
-    check(s2n_join_api_host(&hb, 3, 13.5, &out) && out == "servido SX1", "same queue head is served once");
+    check(s2n_join_api_host(&hb, 3, 13.5, &out) && out == "served SX1", "same queue head is served once");
     put(H / "B/sx_req.txt", "SX2\n");
-    check(s2n_join_api_host(&hb, 4, 15.0, &out) && out == "empacotado SX2", "next queue head SX2 (late joiner while SX1 is in) gets its own package");
+    check(s2n_join_api_host(&hb, 4, 15.0, &out) && out == "packaged SX2", "next queue head SX2 (late joiner while SX1 is in) gets its own package");
     std::string pkg2 = get(H / "B/sx_out.pkg");
     std::string h1 = pkg.substr(0, pkg.find('\n')), h2 = pkg2.substr(0, pkg2.find('\n'));
     std::printf("     SX1 header: %s\n     SX2 header: %s\n", h1.c_str(), h2.c_str());
     check(h2.find("id=SX2") != std::string::npos && h2.find("kh=4") != std::string::npos && h1.find("id=SX1") != std::string::npos, "SX2 package carries its own id and the current kh");
     put(H / "B/sx_req.txt", "SX1\n");
-    check(s2n_join_api_host(&hb, 3, 16.5, &out) && out == "empacotado SX1", "head back to SX1 re-packs SX1");
+    check(s2n_join_api_host(&hb, 3, 16.5, &out) && out == "packaged SX1", "head back to SX1 re-packs SX1");
     check(get(H / "B/sx_out.pkg") == pkg, "SX1 re-pack is byte-equal to the first SX1 package");
 
     put(C / "B/sx_in.pkg", pkg);
@@ -128,7 +128,7 @@ int main(int argc, char** argv)
     check(s2n_join_api_want(&cb, &sx3), "coop store: want SX3");
     s2n_join_api_test_dir(&hs);
     put(H / "B/sx_req.txt", "SX3\n");
-    check(s2n_join_api_host(&hb, 3, 30.0, &out) && out == "empacotado SX3", "coop store: host packs SX3");
+    check(s2n_join_api_host(&hb, 3, 30.0, &out) && out == "packaged SX3", "coop store: host packs SX3");
     std::string pkg3 = get(H / "B/sx_out.pkg");
     check(pkg3.find(hostCoop) != std::string::npos && pkg3.find(hostSave) == std::string::npos, "coop store: package holds the host co-op save, not the normal one");
     put(C / "B/sx_in.pkg", pkg3);
@@ -141,21 +141,21 @@ int main(int argc, char** argv)
     s2n_save_api_set_folder(&norm);
     s2n_join_api_test_dir(&hs);
     put(H / "B/sx_req.txt", "91760000000001\n");
-    check(s2n_join_api_host(&hb, -1, 40.0, &out) && out == "recusado: o host precisa salvar", "world request while the host loaded and did not save (kh=-1): refused, not served from the frozen save");
+    check(s2n_join_api_host(&hb, -1, 40.0, &out) && out == "refused: host must save", "world request while the host loaded and did not save (kh=-1): refused, not served from the frozen save");
     check(s2n_join_api_host(&hb, 3, 41.5, &out) && out.rfind("world refused: ", 0) == 0, "world request with kh=3 and nothing frozen: goes to the frozen save check");
 
     std::wstring ob = (H / "B_old").wstring() + L"\\";
     put(H / "B_old/sx_req.txt", "1792414609757\n");
     s2n_join_api_test_boot(100000000000000LL);
-    check(s2n_join_api_host(&ob, 3, 50.0, &out) && out == "sem pedido", "request file older than this game run: removed at the first read, not acted on");
+    check(s2n_join_api_host(&ob, 3, 50.0, &out) && out == "idle", "request file older than this game run: removed at the first read, not acted on");
     check(!fs::exists(H / "B_old/sx_req.txt"), "stale sx_req.txt deleted");
     put(H / "B_old/sx_req.txt", "SX7\n");
-    check(s2n_join_api_host(&ob, 3, 51.5, &out) && out.rfind("recusado", 0) != 0 && out != "sem pedido" && fs::exists(H / "B_old/sx_req.txt"), "a request written after the first read is live (checked once per bridge)");
+    check(s2n_join_api_host(&ob, 3, 51.5, &out) && out.rfind("refused:", 0) != 0 && out != "idle" && fs::exists(H / "B_old/sx_req.txt"), "a request written after the first read is live (checked once per bridge)");
     std::printf("     live request after the boot check: %s\n", out.c_str());
     s2n_join_api_test_boot(0);
     std::wstring nb = (H / "B_new").wstring() + L"\\";
     put(H / "B_new/sx_req.txt", "SX8\n");
-    check(s2n_join_api_host(&nb, 3, 53.0, &out) && fs::exists(H / "B_new/sx_req.txt") && out != "sem pedido", "request newer than the game start: kept and handled");
+    check(s2n_join_api_host(&nb, 3, 53.0, &out) && fs::exists(H / "B_new/sx_req.txt") && out != "idle", "request newer than the game start: kept and handled");
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;
 }

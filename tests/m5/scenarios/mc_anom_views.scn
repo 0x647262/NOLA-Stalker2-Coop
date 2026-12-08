@@ -10,8 +10,8 @@ vremote 0 AN 1;BP_ElectroAnomaly_C;10,0,0
 vremote 2 AN 1;BP_CarouselAnomaly_C;2000,0,0
 time 2
 tick
-expect_new ANOM: 1;BP_ElectroAnomaly_C;10,0,0 -> ForceActivateOnce
-expect_new ANOM: 1;BP_CarouselAnomaly_C;2000,0,0 -> ForceActivateOnce
+expect_new world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0
+expect_new world.anom_rx ok=1 act=force_activate ent=1;BP_CarouselAnomaly_C;2000,0,0
 time 3
 tick
 expect_none ForceActivateOnce
@@ -24,4 +24,4 @@ vloopback 3 0
 vremote 3 AN 1;BP_ElectroAnomaly_C;10,0,0
 time 5
 tick
-expect_new ANOM: 1;BP_ElectroAnomaly_C;10,0,0 -> ForceActivateOnce
+expect_new world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0

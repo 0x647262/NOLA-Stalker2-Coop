@@ -692,7 +692,7 @@ namespace m01::lg
     {
         if (!T.lhOn) return nullptr;
         const char* why = nullptr;
-        if (!T.id || *T.id != "lh") why = "outra acao";
+        if (!T.id || *T.id != "lh") why = "other_act";
         else
         {
             if (!T.lhInit)
@@ -704,11 +704,11 @@ namespace m01::lg
             }
             if (open) T.lhSeen = true;
             if (hp >= 0 && T.lhHp >= 0 && hp > T.lhHp) T.lhHp = hp;
-            if (T.lhSeen && !open) why = "janela fechada";
-            else if (!T.lhSeen && now - T.at >= C.f("palhwait", 4)) why = "janela nao abriu";
-            else if (hasPos && std::hypot(x - T.lhX, y - T.lhY) > C.f("palhwalk", 150)) why = "andou para longe";
-            else if (hp >= 0 && T.lhHp >= 0 && T.lhHp - hp >= C.f("pahitmin", 2)) why = "levou dano";
-            else if (now - T.at >= C.f("palhmax", 300)) why = "limite de tempo";
+            if (T.lhSeen && !open) why = "window_closed";
+            else if (!T.lhSeen && now - T.at >= C.f("palhwait", 4)) why = "window_timeout";
+            else if (hasPos && std::hypot(x - T.lhX, y - T.lhY) > C.f("palhwalk", 150)) why = "walked_away";
+            else if (hp >= 0 && T.lhHp >= 0 && T.lhHp - hp >= C.f("pahitmin", 2)) why = "took_damage";
+            else if (now - T.at >= C.f("palhmax", 300)) why = "timeout";
         }
         if (why)
         {
@@ -782,7 +782,7 @@ namespace m01::lg
         {
             if (now < R.until) return nullptr;
             R.ph = 0;
-            return "saida terminou";
+            return "out_done";
         }
         bool stale = age >= C.f("palhstale", 2);
         bool held = cur && *cur == R.tok && !stale;
@@ -790,12 +790,12 @@ namespace m01::lg
         {
             R.ph = 3;
             R.until = now + outLen;
-            return stale ? "parceiro sem dados" : !held ? "janela fechada" : "limite de tempo";
+            return stale ? "stale_remote" : !held ? "window_closed" : "timeout";
         }
         if (R.ph == 1 && now >= R.until)
         {
             R.ph = 2;
-            return "laco";
+            return "loop";
         }
         return nullptr;
     }
@@ -1147,7 +1147,7 @@ namespace m01::lg
             F.hh = hh;
             F.own = own;
             if (F.n <= 30 || F.n % 50 == 0)
-                C.say(fmt("NOLA pupfeet: remetente meia_altura=%.1f boneco meia_altura=%.1f -> z do boneco %+.1f cm vs centro (vez %d)", *hh, *own, *own - *hh, F.n));
+                C.say(fmt("body.pupfeet src_hh=%.1f pup_hh=%.1f dz_cm=%+.1f count=%d", *hh, *own, *own - *hh, F.n));
         }
         return z - *hh + *own;
     }
@@ -1211,7 +1211,7 @@ namespace m01::lg
             else if (sx * sx + sy * sy >= 25) D.sent = D.sent + 1;
             if (now - D.at >= 10)
             {
-                if (D.der > 0) C.say(fmt("NOLA rvel 10 s: velocidade enviada ~0 com o remoto andando em %d snapshots (rvder=%s; enviada ok em %d)", D.der, C.s("rvder").c_str(), D.sent));
+                if (D.der > 0) C.say(fmt("body.rvel_stat10 derived=%d sent=%d rvder=%s", D.der, D.sent, C.s("rvder").c_str()));
                 D.der = 0;
                 D.sent = 0;
                 D.at = now;
@@ -1253,7 +1253,7 @@ namespace m01::lg
         if (now - B.at >= 10)
         {
             if (B.ip > 0 || B.cut > 0 || B.slow > 0)
-                C.say(fmt("NOLA nsip 10 s: passos_interpolados=%d fim_do_caminho=%d atraso_med=%.0f ms T_ms=%.1f jit_ms=%.1f ff_v_med=%.0f recuos_cortados=%d recuos_lentos=%d (nsip=%s nsnoback=%s nscap=%s)",
+                C.say(fmt("body.nsip_stat10 steps=%d end=%d lag_ms=%.0f T_ms=%.1f jit_ms=%.1f ff_v=%.0f cut=%d slow=%d nsip=%s nsnoback=%s nscap=%s",
                           B.ip, B.fim, B.lag / std::max(1, B.ip) * 1000,
                           B.t_sum / std::max(1, B.ip) * 1000,
                           B.jit_sum / std::max(1, B.ip) * 1000,
@@ -1706,8 +1706,8 @@ namespace m01::lg
         if (now - S.at >= 10)
         {
             if (S.st[2] + S.st[3] + S.st[4] + S.st[5] > 0)
-                C.say(fmt("NOLA smooth 10 s (%s): passos cm <1:%d 1-5:%d 5-15:%d 15-30:%d 30-60:%d >60:%d max %.0f | amostras ms <110:%d 110-160:%d 160-250:%d >250:%d",
-                          C.f("smooth", 0) == 1 ? "suave" : "antigo", S.st[0], S.st[1], S.st[2], S.st[3], S.st[4], S.st[5], S.max, S.iv[0], S.iv[1], S.iv[2], S.iv[3]));
+                C.say(fmt("body.smooth_stat10 mode=%s s0=%d s1=%d s5=%d s15=%d s30=%d s60=%d max_cm=%.0f iv0=%d iv110=%d iv160=%d iv250=%d",
+                          C.f("smooth", 0) == 1 ? "smooth" : "legacy", S.st[0], S.st[1], S.st[2], S.st[3], S.st[4], S.st[5], S.max, S.iv[0], S.iv[1], S.iv[2], S.iv[3]));
             S.at = now;
             for (int& x : S.st) x = 0;
             for (int& x : S.iv) x = 0;
@@ -1743,12 +1743,12 @@ namespace m01::lg
             if (!H.cap)
             {
                 H.cap = true;
-                C.say(fmt("NOLA pupfix: boneco movido de volta de novo (%.0f cm) mas ja houve %d trocas em 600 s -> corpo mantido", f, (int)k.size()));
+                C.say(fmt("body.pupfix act=keep why=cap dist_cm=%.0f swaps=%d win_s=600", f, (int)k.size()));
             }
             return Pfx::keep;
         }
         R.push_back(now);
-        C.say(fmt("NOLA pupfix: boneco movido de volta por outro sistema (%.0f cm de onde o pusemos, %d vezes em 10 s; ancora %.0f,%.0f,%.0f; remoto v=%.0f) -> corpo trocado (%d/%d em 600 s)",
+        C.say(fmt("body.pupfix act=recycle dist_cm=%.0f hits=%d anchor=%.0f,%.0f,%.0f speed=%.0f swaps=%d max=%d win_s=600",
                   f, (int)t.size(), ax, ay, az, speed, (int)R.size(), (int)C.f("pupfixmax", 3)));
         return Pfx::recycle;
     }
@@ -1772,10 +1772,10 @@ namespace m01::lg
     inline std::optional<std::string> hit_why(const Ctx& C, const HitIn& in, double amount, std::optional<double>& realAt)
     {
         double now = in.now;
-        if ((in.ref - in.hp) >= kTgtHp * 0.9) return std::string("golpe inteiro de uma vez (script do jogo, b120)");
-        if (now < in.jump_until.value_or(0)) return std::string("salto");
+        if ((in.ref - in.hp) >= kTgtHp * 0.9) return std::string("full_hit_script");
+        if (now < in.jump_until.value_or(0)) return std::string("jump");
         if (in.quiet && now < in.quiet->until && (in.px - in.quiet->x) * (in.px - in.quiet->x) + (in.py - in.quiet->y) * (in.py - in.quiet->y) < in.quiet->r * in.quiet->r)
-            return std::string("anomalia espelhada");
+            return std::string("mirror_anom");
         std::optional<std::string> why;
         if (in.shot && now - in.shot->at < 0.6)
         {
@@ -1784,14 +1784,14 @@ namespace m01::lg
             if (t > 0)
             {
                 double hx = L.ox + L.dx * t, hy = L.oy + L.dy * t, hz = L.oz + L.dz * t;
-                if (std::sqrt((hx - in.px) * (hx - in.px) + (hy - in.py) * (hy - in.py)) < 120 && std::fabs(hz - in.pz) < 140) why = std::string("tiro local");
+                if (std::sqrt((hx - in.px) * (hx - in.px) + (hy - in.py) * (hy - in.py)) < 120 && std::fabs(hz - in.pz) < 140) why = std::string("local_shot");
             }
         }
         double dmin = C.f("dmgmin", 1);
         if (!why && dmin > 0)
         {
             if (amount >= dmin) realAt = now;
-            else if (now - realAt.value_or(-10) > 2) why = "tique<" + C.s("dmgmin");
+            else if (now - realAt.value_or(-10) > 2) why = "tick_lt_" + C.s("dmgmin");
         }
         return why;
     }
@@ -2096,12 +2096,12 @@ namespace m01::lg
         if (q <= 0)
         {
             h.held = false;
-            return fmt("NOLA corpos: fila nativa de nos de missao vazia (%d) %.1f s depois do pawn novo -> mundo solto", q, w);
+            return fmt("body.qhold act=release why=empty nodes=%d wait_s=%.1f", q, w);
         }
         if (w > maxs)
         {
             h.held = false;
-            return fmt("NOLA corpos: ainda %d nos de missao na fila nativa %.0f s depois do pawn novo (qholdmax) -> mundo solto", q, w);
+            return fmt("body.qhold act=release why=qholdmax nodes=%d wait_s=%.0f", q, w);
         }
         if (stall > 0 && q <= 5)
         {
@@ -2111,7 +2111,7 @@ namespace m01::lg
             {
                 double st = now - *h.same_at;
                 h.held = false;
-                return fmt("NOLA corpos: fila nativa baixa em %d nos ha %.0f s (%.0f s depois do pawn novo, qholdstall) -> mundo solto", q, st, w);
+                return fmt("body.qhold act=release why=qholdstall nodes=%d stall_s=%.0f wait_s=%.0f", q, st, w);
             }
         }
         else
@@ -2122,16 +2122,16 @@ namespace m01::lg
         if (!h.logged)
         {
             h.logged = true;
-            return fmt("NOLA corpos: o jogo ainda segura %d nos de missao depois da carga (mundo parado): corpos e spawns esperam", q);
+            return fmt("body.qhold act=hold nodes=%d", q);
         }
         return std::string();
     }
     inline const char* view_why(bool multi, int v, int views, bool snapOk, bool left, bool bye)
     {
-        if (!multi) return "sem hub";
-        if (v >= views) return "vista fechada";
-        if (!snapOk) return "sem snapshot";
-        if (left) return bye ? "fechou o jogo" : "saiu";
+        if (!multi) return "no_hub";
+        if (v >= views) return "view_closed";
+        if (!snapOk) return "no_snap";
+        if (left) return bye ? "bye" : "left";
         return nullptr;
     }
 
@@ -2154,14 +2154,14 @@ namespace m01::lg
         if (st == 0 || st == 3)
         {
             w.woke = true;
-            return fmt("NOLA puppet: o jogo levantou o boneco caido %.1f s depois do FallWounded (estado %d, hp %.0f)%s", t, st, hp,
-                       hp >= wakeHp ? ": HP de volta acima do limite de 35 do jogo, RegenHP do Nola_RemotePlayer no pak do avatar nao e 0 (pak antigo)" : "");
+            return fmt("body.puppet_woke dt_s=%.1f state=%d hp=%.0f%s", t, st, hp,
+                       hp >= wakeHp ? " why=regen_hp" : "");
         }
         static const double marks[] = {2, 10, 25};
         if (w.n < 3 && t >= marks[w.n])
         {
             w.n++;
-            return fmt("NOLA puppet: caido ha %.0f s: estado %d hp %.0f", marks[w.n - 1], st, hp);
+            return fmt("body.puppet_down down_s=%.0f state=%d hp=%.0f", marks[w.n - 1], st, hp);
         }
         return std::string();
     }

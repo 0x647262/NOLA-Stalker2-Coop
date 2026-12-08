@@ -170,7 +170,7 @@ int main(int argc, char** argv)
         b.push_back(std::move(cen::Row("quest", "Q3")));
         check(cen::digest(a, "quest", none, {}, na) != cen::digest(b, "quest", none, {}, nb), "digest sees a new node");
         std::string wh = cen::wh_line(a, 1700000000123LL, 55.7, "host");
-        check(wh.rfind("NOLA WH 1700000000123 role=host t=55 npc=", 0) == 0 && wh.find(" quest=") != std::string::npos && wh.find("/2 taken=") != std::string::npos, "WH line format");
+        check(wh.rfind("census.wh wall_ms=1700000000123 role=host t_s=55 npc=", 0) == 0 && wh.find(" quest=") != std::string::npos && wh.find("/2 taken=") != std::string::npos, "WH line format");
     }
 
     {

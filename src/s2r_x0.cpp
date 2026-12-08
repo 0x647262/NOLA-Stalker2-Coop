@@ -27,12 +27,26 @@ namespace s2r
 {
     namespace
     {
+        enum class SessionMode : int { Off = 0, Host = 1, Client = 2 };
+        constexpr int kByeShutdownMs = 300;
+
+        const char* session_mode_name(SessionMode m)
+        {
+            switch (m)
+            {
+            case SessionMode::Off: return "off";
+            case SessionMode::Host: return "host";
+            case SessionMode::Client: return "client";
+            }
+            return "unknown";
+        }
+
         std::mutex g_mu;
         Net* g_net = nullptr;
         uint64_t g_seq = 0;
         uint64_t g_vseq[proto::MAXV] = {};
         bool g_hooked = false;
-        int g_mode = 0;
+        SessionMode g_mode = SessionMode::Off;
         std::string g_speer;
         int g_sport = 0;
         bool g_dormantLogged = false;
@@ -96,12 +110,12 @@ namespace s2r
             uint8_t* at = base + 0x56cca96;
             if (!mem_eq_seh(at, kPE, sizeof kPE))
             {
-                x0::log("NOLA peer: GameEngine::PreExit bytes differ (new exe?): no BYE on exit, the other side uses the peerleft timeout");
+                x0::log(x0::LogLevel::Warn, "net.preexit ok=0 why=bytes_differ act=fallback_timeout");
                 return;
             }
             g_peDet = new x0::hot::Detour((uint64_t)at, (uint64_t)&pe_detour, &g_peTramp);
             bool ok = g_peDet->hook();
-            x0::log(std::string("NOLA peer: GameEngine::PreExit detour (BYE on exit) ") + (ok ? "on" : "FAILED"));
+            x0::logf(ok ? x0::LogLevel::Info : x0::LogLevel::Warn, "net.preexit ok=%d act=detour", ok ? 1 : 0);
             if (!ok) { delete g_peDet; g_peDet = nullptr; g_peTramp = 0; }
         }
     }
@@ -114,14 +128,14 @@ namespace s2r
         s2m_wshot_unroot_all();
         if (x0::fi("peerbye", 1) == 1)
         {
-            bool ok = x0_bye(300);
-            x0::logf("NOLA peer: GameEngine::PreExit -> BYE to the other game ok=%s", ok ? "true" : "false");
+            bool ok = x0_bye(kByeShutdownMs);
+            x0::logf("net.preexit ok=%d act=bye", ok ? 1 : 0);
         }
         if (x0::fi("steamexitstop", 1) != 1) return;
         double t = clock_s();
         int r = steam_stop_exit();
-        if (r == 1) x0::logf("NOLA peer: GameEngine::PreExit -> Steam link thread stopped and joined before the Steam modules unload (%.0f ms)", (clock_s() - t) * 1000);
-        else if (r == 2) x0::logf("NOLA peer: GameEngine::PreExit -> Steam link thread did not stop in time (%.0f ms): left running", (clock_s() - t) * 1000);
+        if (r == 1) x0::logf("steam.preexit ok=1 act=stop dur_ms=%.0f", (clock_s() - t) * 1000);
+        else if (r == 2) x0::logf(x0::LogLevel::Warn, "steam.preexit ok=0 why=timeout act=left_running dur_ms=%.0f", (clock_s() - t) * 1000);
     }
 
     Config x0_config() { return x0_config_role(x0::is_host()); }
@@ -136,7 +150,7 @@ namespace s2r
         c.peer_port = (int)(p > 0 ? p : (host ? 7778 : 7779));
         auto ps = nola::peers(x0::fs("netpeer", "127.0.0.1"));
         c.peer_host = ps.empty() ? std::string() : ps[g_pidx % ps.size()];
-        if (g_mode == 2 && !g_speer.empty() && g_sport > 0)
+        if (g_mode == SessionMode::Client && !g_speer.empty() && g_sport > 0)
         {
             c.peer_host = g_speer;
             c.peer_port = g_sport;
@@ -152,7 +166,7 @@ namespace s2r
         int64_t mc = x0::fi("maxclients", 4);
         c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
         c.local_only = x0::fi("netlocal", 0) == 1;
-        if (g_mode == 1 && c.maxclients <= 1)
+        if (g_mode == SessionMode::Host && c.maxclients <= 1)
         {
             std::string sh;
             int sp = 0;
@@ -168,7 +182,7 @@ namespace s2r
         {
             std::string t;
             if (x0::data("mc_tags.tsv", t)) c.relay_tags = relay_tags_d1(t);
-            else x0::log("S2NET relay hub: mc_tags.tsv missing from the DLL data: PEER datagrams carry no x1 tags");
+            else x0::log(x0::LogLevel::Warn, "net.hub ok=0 why=mc_tags_missing");
         }
         return c;
     }
@@ -189,12 +203,12 @@ namespace s2r
         for (auto& q : g_vseq) q = 0;
         if (!x0::fon("cpp_net"))
         {
-            x0::log("S2NET relay in the DLL off (cpp_net=0): the bridge files go to an external relay_v2.py");
+            x0::log("net.start ok=0 why=cpp_net_off");
             return false;
         }
-        if (menu_on() && g_mode == 0)
+        if (menu_on() && g_mode == SessionMode::Off)
         {
-            if (!g_dormantLogged) x0::log("S2NET relay dormant (joinmenu=1): solo game until the main menu entry NOLA starts co-op");
+            if (!g_dormantLogged) x0::log("net.start ok=0 state=dormant why=joinmenu");
             g_dormantLogged = true;
             return false;
         }
@@ -202,17 +216,16 @@ namespace s2r
         Config c = x0_config();
         if (c.peer_host.empty())
         {
-            x0::log("S2NET relay in the DLL not started: netpeer is empty");
+            x0::log(x0::LogLevel::Warn, "net.start ok=0 why=empty_peer");
             return false;
         }
         n.set_log_lvl(say_lvl);
         bool ok = n.start(c, say);
         g_pstart = clock_s();
-        x0::logf("S2NET relay in the DLL %s: role=%s listen=%d peer=%s:%d files=%d loop=%d ms", ok ? "started" : "NOT started (bad port)", c.role.c_str(), c.listen,
-                 c.peer_host.c_str(), c.peer_port, (int)c.files, c.loop_ms);
+        x0::logf(ok ? x0::LogLevel::Info : x0::LogLevel::Warn, "net.start ok=%d role=%s listen=%d peer=%s:%d files=%d loop_ms=%d",
+                 ok ? 1 : 0, c.role.c_str(), c.listen, c.peer_host.c_str(), c.peer_port, (int)c.files, c.loop_ms);
         if (ok && n.hub())
-            x0::logf("S2NET relay hub: this host takes up to %d clients (maxclients), %d relay tags; clients join on UDP %d, netpeer is not used", c.maxclients, (int)c.relay_tags.size(),
-                     c.listen);
+            x0::logf("net.hub ok=1 maxclients=%d relay_tags=%d listen=%d", c.maxclients, (int)c.relay_tags.size(), c.listen);
         return ok;
     }
 
@@ -231,7 +244,7 @@ namespace s2r
     bool x0_mailbox()
     {
         std::lock_guard<std::mutex> g(g_mu);
-        if (x0::fon("cpp_net") && menu_on() && g_mode == 0) return true;
+        if (x0::fon("cpp_net") && menu_on() && g_mode == SessionMode::Off) return true;
         return g_net && g_net->running() && !g_net->config().files;
     }
 
@@ -292,7 +305,7 @@ namespace s2r
     std::string x0_status()
     {
         std::lock_guard<std::mutex> g(g_mu);
-        if (!g_net || !g_net->running()) return menu_on() && g_mode == 0 ? "net dormant (joinmenu: solo until the NOLA menu entry)" : "net off";
+        if (!g_net || !g_net->running()) return menu_on() && g_mode == SessionMode::Off ? "net dormant (joinmenu: solo until the NOLA menu entry)" : "net off";
         Stats s = g_net->stats();
         const Config& c = g_net->config();
         double now = clock_s();
@@ -308,55 +321,60 @@ namespace s2r
         else if (s.roster_rx || s.full_rx)
             o += " views you=" + std::to_string(g_net->roster().you) + " peer_rx=" + std::to_string(s.peer_rx) + " roster_rx=" + std::to_string(s.roster_rx) + " full_rx=" + std::to_string(s.full_rx);
         if (s.disc_rx || s.disc_tx) o += " disc_rx=" + std::to_string(s.disc_rx) + " disc_tx=" + std::to_string(s.disc_tx);
-        if (g_mode) o += std::string(" nola=") + (g_mode == 1 ? "host" : "join");
+        if (g_mode != SessionMode::Off) o += std::string(" nola=") + (g_mode == SessionMode::Host ? "host" : "join");
         o += " ptick=" + std::to_string(g_pticks) + "/" + g_pwhy + " pidx=" + std::to_string(g_pidx) + " pstart_age=" + std::to_string((int)(now - g_pstart));
         return o;
     }
 
     bool x0_session(int mode, const std::string& peer, int port, std::string& why)
     {
-        if (mode < 0 || mode > 2) { why = nola_text::tx(nola_text::T::why_bad_mode); return false; }
+        if (mode < static_cast<int>(SessionMode::Off) || mode > static_cast<int>(SessionMode::Client))
+        {
+            why = nola_text::tx(nola_text::T::why_bad_mode);
+            return false;
+        }
+        const SessionMode m = static_cast<SessionMode>(mode);
         bool rt = x0::fi("menurole", 1) == 1;
-        if (!rt && mode == 1 && !x0::is_host()) { why = nola_text::tx(nola_text::T::why_not_host); return false; }
-        if (!rt && mode == 2 && !x0::is_client()) { why = nola_text::tx(nola_text::T::why_not_client); return false; }
-        if (mode == 2 && (peer.empty() || port < 1 || port > 65535)) { why = nola_text::tx(nola_text::T::why_no_addr); return false; }
-        int was;
+        if (!rt && m == SessionMode::Host && !x0::is_host()) { why = nola_text::tx(nola_text::T::why_not_host); return false; }
+        if (!rt && m == SessionMode::Client && !x0::is_client()) { why = nola_text::tx(nola_text::T::why_not_client); return false; }
+        if (m == SessionMode::Client && (peer.empty() || port < 1 || port > 65535)) { why = nola_text::tx(nola_text::T::why_no_addr); return false; }
+        SessionMode was;
         {
             std::lock_guard<std::mutex> g(g_mu);
             was = g_mode;
         }
-        if (was != 0 && was != mode)
+        if (was != SessionMode::Off && was != m)
         {
-            bool ok = x0_bye(300);
+            bool ok = x0_bye(kByeShutdownMs);
             S2FR(x0::fr::session_end("coop_end"));
-            x0::logf("S2NET NOLA: co-op %s ended: BYE ok=%s%s", was == 1 ? "host" : "join", ok ? "true" : "false",
-                     mode == 0 ? ", relay stopped, solo game" : ", switching session");
+            x0::logf("net.bye ok=%d mode=%s next=%s", ok ? 1 : 0, session_mode_name(was), session_mode_name(m));
         }
         {
             std::lock_guard<std::mutex> g(g_mu);
-            g_mode = mode;
-            g_speer = mode == 2 ? peer : std::string();
-            g_sport = mode == 2 ? port : 0;
+            g_mode = m;
+            g_speer = m == SessionMode::Client ? peer : std::string();
+            g_sport = m == SessionMode::Client ? port : 0;
         }
-        if (was != mode)
+        if (was != m)
         {
             x0_stop();
             x0::coop_session_reset();
         }
         // The Steam link opens its relay port before set_session_role runs below, so pass the
         // session-role listen port explicitly instead of reading the stale boot role.
-        const int listen = x0_config_role(mode == 1).listen;
+        const int listen = x0_config_role(m == SessionMode::Host).listen;
         steam_session(mode, peer, port, listen);
-        if (mode == 0)
+        if (m == SessionMode::Off)
         {
             x0_stop();
-            if (rt) x0::set_session_role("", "co-op session ended");
+            if (rt) x0::set_session_role("", "coop_end");
             if (!menu_on()) x0_start();
             return true;
         }
         x0::ui_session_begin();
-        if (rt) x0::set_session_role(mode == 1 ? "host" : "client", mode == 1 ? "co-op host session" : "co-op join session");
-        x0::logf("S2NET NOLA: co-op %s started%s", mode == 1 ? "host" : "join", mode == 2 ? (" to " + peer + ":" + std::to_string(port)).c_str() : "");
+        if (rt) x0::set_session_role(m == SessionMode::Host ? "host" : "client", m == SessionMode::Host ? "coop_host" : "coop_join");
+        if (m == SessionMode::Client) x0::logf("net.session act=start mode=%s peer=%s:%d", session_mode_name(m), peer.c_str(), port);
+        else x0::logf("net.session act=start mode=%s", session_mode_name(m));
         bool ok = x0_start();
         if (!ok) why = nola_text::tx(nola_text::T::why_relay);
         return ok;
@@ -364,45 +382,45 @@ namespace s2r
 
     void x0_stop_relay_keep_steam()
     {
-        int was = 0;
+        SessionMode was = SessionMode::Off;
         {
             std::lock_guard<std::mutex> g(g_mu);
             was = g_mode;
         }
-        if (was != 0)
+        if (was != SessionMode::Off)
         {
-            bool ok = x0_bye(300);
+            bool ok = x0_bye(kByeShutdownMs);
             S2FR(x0::fr::session_end("coop_end"));
-            x0::logf("S2NET NOLA: co-op %s relay stopped (keeping Steam lobby): BYE ok=%s", was == 1 ? "host" : "join", ok ? "true" : "false");
+            x0::logf("net.bye ok=%d mode=%s act=stop_keep_steam", ok ? 1 : 0, session_mode_name(was));
         }
         {
             std::lock_guard<std::mutex> g(g_mu);
-            g_mode = 0;
+            g_mode = SessionMode::Off;
             g_speer.clear();
             g_sport = 0;
         }
         x0_stop();
-        if (was != 0) x0::coop_session_reset();
-        if (x0::fi("menurole", 1) == 1) x0::set_session_role("", "co-op relay stopped (keeping Steam lobby)");
+        if (was != SessionMode::Off) x0::coop_session_reset();
+        if (x0::fi("menurole", 1) == 1) x0::set_session_role("", "relay_stop_keep_steam");
         if (!menu_on()) x0_start();
     }
 
     int x0_session_mode()
     {
         std::lock_guard<std::mutex> g(g_mu);
-        return g_mode;
+        return static_cast<int>(g_mode);
     }
 
     std::string x0_session_peer()
     {
         std::lock_guard<std::mutex> g(g_mu);
-        return g_mode == 2 ? g_speer + ":" + std::to_string(g_sport) : std::string();
+        return g_mode == SessionMode::Client ? g_speer + ":" + std::to_string(g_sport) : std::string();
     }
 
     bool x0_dormant()
     {
         std::lock_guard<std::mutex> g(g_mu);
-        return menu_on() && g_mode == 0;
+        return menu_on() && g_mode == SessionMode::Off;
     }
 
     void x0_world(const std::string& w)
@@ -429,8 +447,8 @@ namespace s2r
         size_t cur, nxt;
         {
             std::lock_guard<std::mutex> g(g_mu);
-            g_pwhy = g_mode == 2 ? "menu" : !g_net || !g_net->running() ? "off" : g_net->hub() ? "hub" : "wait";
-            if (g_mode == 2 || !g_net || !g_net->running() || g_net->hub()) return;
+            g_pwhy = g_mode == SessionMode::Client ? "menu" : !g_net || !g_net->running() ? "off" : g_net->hub() ? "hub" : "wait";
+            if (g_mode == SessionMode::Client || !g_net || !g_net->running() || g_net->hub()) return;
             Stats s = g_net->stats();
             cur = g_pidx % ps.size();
             nxt = nola::peer_pick(ps.size(), cur, clock_s(), g_pstart, s.last_rx, x0::fd("netpeerwait", 20));
@@ -438,7 +456,7 @@ namespace s2r
             g_pidx = nxt;
             g_pwhy = "moved";
         }
-        x0::logf("S2NET direct: no answer from %s in %.0f s, trying %s (%d/%d)", ps[cur].c_str(), x0::fd("netpeerwait", 20), ps[nxt].c_str(), (int)nxt + 1, (int)ps.size());
+        x0::logf("net.peer act=failover from=%s to=%s wait_s=%.0f idx=%d total=%d", ps[cur].c_str(), ps[nxt].c_str(), x0::fd("netpeerwait", 20), (int)nxt + 1, (int)ps.size());
         x0_start();
     }
 

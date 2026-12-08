@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -44,6 +45,36 @@ extern "C" void s2m_lockbehind_world_exit();
 
 namespace
 {
+    enum class MenuBtn : int
+    {
+        Host = 1,
+        Join = 2,
+    };
+
+    constexpr const char* menu_btn_name(MenuBtn b) { return b == MenuBtn::Host ? "host" : "join"; }
+
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
 
     struct TArr
@@ -245,7 +276,7 @@ namespace
             }
             return LoopAction::Continue;
         });
-        if (t) x0::logf("NOLA menu: transient package /Engine/Transient = 0x%llx (index %d)", (unsigned long long)(uintptr_t)t, (int)t->GetInternalIndex());
+        if (t) x0::logf("menu.transient_pkg addr=0x%llx idx=%d", (unsigned long long)(uintptr_t)t, (int)t->GetInternalIndex());
         return t;
     }
 
@@ -260,8 +291,8 @@ namespace
         return o;
     }
 
-    void on_click(int which);
-    void relabel(int which);
+    void on_click(MenuBtn which);
+    void relabel(MenuBtn which);
     bool pawn();
     void settle(const char* why, std::function<void()> then, int tries = 40);
 
@@ -290,13 +321,13 @@ namespace
     void exec_host(int64_t self)
     {
         if (g_host.base) g_host.base(self);
-        x0::post([] { on_click(1); });
+        x0::post([] { on_click(MenuBtn::Host); });
     }
 
     void exec_join(int64_t self)
     {
         if (g_join.base) g_join.base(self);
-        x0::post([] { on_click(2); });
+        x0::post([] { on_click(MenuBtn::Join); });
     }
 
     bool make_act(Act& a, void (*thunk)(int64_t))
@@ -308,7 +339,7 @@ namespace
             bool live = alive(a.obj, a.ref) && rd_seh(reinterpret_cast<void*>(a.obj), &cur, 8) && cur == &a.vt[1];
             if (live) return true;
             ++a.remade;
-            x0::logf("NOLA menu: menu action %s 0x%llx was destroyed while the main menu was away (remade #%d)", nm, (unsigned long long)a.obj, a.remade);
+            x0::logf("menu.action_remade btn=%s addr=0x%llx n=%d", nm, (unsigned long long)a.obj, a.remade);
             a.obj = 0;
             a.ref.reset();
         }
@@ -324,7 +355,7 @@ namespace
         if (!wr_seh(reinterpret_cast<void*>(self), &mine, 8)) return false;
         a.obj = self;
         a.ref = x0::Ref::of(o);
-        x0::logf("NOLA menu: menu action %s = DoNothing 0x%llx, own vtable copy (91 slots, slot 89 -> NOLA)", nm, (unsigned long long)self);
+        x0::logf("menu.action_init btn=%s addr=0x%llx slots=%d slot=%d", nm, (unsigned long long)self, kVtSlots, kExec);
         return true;
     }
 
@@ -372,9 +403,9 @@ namespace
         return x0::class_name(x0::Ref::addr(a));
     }
 
-    std::string label_for(int which)
+    std::string label_for(MenuBtn which)
     {
-        if (which == 1) return g_mode == nola::Mode::host ? tx(nola_text::T::menu_host_on) : tx(nola_text::T::menu_host);
+        if (which == MenuBtn::Host) return g_mode == nola::Mode::host ? tx(nola_text::T::menu_host_on) : tx(nola_text::T::menu_host);
         return g_mode == nola::Mode::join ? tx(nola_text::T::menu_join_on) : tx(nola_text::T::menu_join);
     }
 
@@ -418,25 +449,25 @@ namespace
             if (hadActive || wasRelay)
             {
                 nola::diag::note("C5|end", why, x0::now(), [&] {
-                    return "NOLA C5 park_at_menu '" + std::string(why) + "' (keeping pending Steam join) at click generation #" + std::to_string(g_clicks.load());
+                    return "menu.park why=" + lf_q(why) + " keep_steam=1 gen=" + std::to_string(g_clicks.load());
                 });
-                x0::logf("NOLA menu: co-op relay stopped (%s): keeping joined Steam lobby", why);
+                x0::logf("menu.relay_stop why=%s keep_steam=1", lf_q(why).c_str());
                 s2r::x0_stop_relay_keep_steam();
             }
         }
         else if (hadActive)
         {
             nola::diag::note("C5|end", why, x0::now(), [&] {
-                return "NOLA C5 park_at_menu '" + std::string(why) + "' at click generation #" + std::to_string(g_clicks.load()) + "; a pending scan/join must not resurrect the session";
+                return "menu.park why=" + lf_q(why) + " keep_steam=0 gen=" + std::to_string(g_clicks.load());
             });
-            x0::logf("NOLA menu: co-op session stopped (%s)", why);
+            x0::logf("menu.session_stop why=%s", lf_q(why).c_str());
             std::string w;
             s2r::x0_session(0, "", 0, w);
         }
         g_mode = default_mode();
         x0::save_store_want(g_mode == nola::Mode::host ? default_host_store() : x0::SaveStore::normal);
-        relabel(2);
-        if (!host_default_on()) relabel(1);
+        relabel(MenuBtn::Join);
+        if (!host_default_on()) relabel(MenuBtn::Host);
         if (settleIt && !pawn() && x0::save_store_switching()) settle(why, nullptr);
     }
 
@@ -475,7 +506,7 @@ namespace
         ++g_builds;
         if (g_world)
         {
-            park_at_menu("main menu", true, false);
+            park_at_menu("main_menu", true, false);
             if (g_sdeferOn)
             {
                 uint64_t lb = g_sdefer.lobby;
@@ -489,9 +520,8 @@ namespace
         g_builtSwitching = x0::save_store_switching();
         if (g_builtSwitching)
         {
-            x0::logf("NOLA menu: main menu build #%d while the save store switch is not finished (store %s): Continue and Load show the old index until the switch ends", g_builds,
-                     store_name(g_builtStore));
-            settle("main menu built during a store switch", nullptr);
+            x0::logf("menu.build_switching build=%d store=%s", g_builds, store_name(g_builtStore));
+            settle("build_during_store_switch", nullptr);
         }
         g_sv = x0::Ref::addr((uint64_t)sv);
         g_holder = holder;
@@ -508,8 +538,8 @@ namespace
         {
             g_listLogged = true;
             std::string l;
-            for (size_t i = 0; i < es.size(); ++i) l += (i ? "; " : "") + std::to_string(i) + " " + es[i].cls + " " + es[i].sid;
-            x0::logf("NOLA menu: main menu %s has %d entries: %s", x0::obj_name(x0::Ref::addr((uint64_t)model)).c_str(), a.n, l.c_str());
+            for (size_t i = 0; i < es.size(); ++i) l += (i ? ";" : "") + std::to_string(i) + ":" + es[i].cls + ":" + es[i].sid;
+            x0::logf("menu.entries model=%s count=%d list=%s", lf_q(x0::obj_name(x0::Ref::addr((uint64_t)model))).c_str(), a.n, lf_q(l).c_str());
         }
         g_cont.reset();
         for (int i = 0; i < a.n; ++i)
@@ -530,11 +560,11 @@ namespace
         std::string label;
         for (size_t j = 0; j < k; ++j)
         {
-            int which = ws[j];
-            Act& act = which == 1 ? g_host : g_join;
+            MenuBtn which = static_cast<MenuBtn>(ws[j]);
+            Act& act = which == MenuBtn::Host ? g_host : g_join;
             std::string l = label_for(which);
             FStr sid{};
-            if (!make_act(act, which == 1 ? &exec_host : &exec_join) || !fstr_new(sid, wid(l))) return false;
+            if (!make_act(act, which == MenuBtn::Host ? &exec_host : &exec_join) || !fstr_new(sid, wid(l))) return false;
             P.sids.push_back(sid);
             uint8_t* ne = buf.data() + size_t(pl.at + j) * kBtnSize;
             if (!rd_seh(a.d + size_t(pl.tmpl) * kBtnSize, ne, kBtnSize)) return false;
@@ -698,12 +728,12 @@ namespace
         g_title.reset();
         g_titleSlot.reset();
         g_titleOv.reset();
-        x0::logf("NOLA menu: main menu title image removed (%s)", why);
+        x0::logf("menu.title_remove why=%s", lf_q(why).c_str());
     }
 
     bool title_fail(const char* why)
     {
-        if (++g_titleErrs <= 5) x0::logf("NOLA menu: main menu title image not shown: %s", why);
+        if (++g_titleErrs <= 5) x0::logf(x0::LogLevel::Warn, "menu.title_fail ok=0 why=%s", lf_q(why).c_str());
         return false;
     }
 
@@ -729,7 +759,7 @@ namespace
             DWORD n = GetModuleFileNameW(m, b, 2048);
             if (n > 0 && n < 2048) p = nola_title::asset_path(std::wstring_view(b, n));
         }
-        x0::logf("NOLA menu: title image path %s", p.empty() ? "(DLL path unknown)" : u8(p).c_str());
+        x0::logf("menu.title_path path=%s", p.empty() ? "unknown" : lf_q(u8(p)).c_str());
         return p;
     }
 
@@ -780,13 +810,13 @@ namespace
                 g_tt.tex = t;
                 g_tt.w = w;
                 g_tt.h = h;
-                x0::logf("NOLA menu: title image %s loaded: %dx%d PNG, %llu bytes -> transient %s %s (rooted)", u8(p).c_str(), w, h, (unsigned long long)bytes.size(), x0::class_name(t).c_str(),
-                         x0::obj_name(t).c_str());
+                x0::logf("menu.title_load ok=1 w=%d h=%d bytes_b=%llu cls=%s obj=%s path=%s", w, h, (unsigned long long)bytes.size(), x0::class_name(t).c_str(),
+                         lf_q(x0::obj_name(t)).c_str(), lf_q(u8(p)).c_str());
                 return t;
             }
             g_tt.why = Why::no_texture;
         }
-        x0::logf("NOLA menu: title image %s not used (%s): stock main menu only", p.empty() ? "(no path)" : u8(p).c_str(), nola_title::why_text(g_tt.why));
+        x0::logf("menu.title_load ok=0 why=%s path=%s", lf_q(nola_title::why_text(g_tt.why)).c_str(), p.empty() ? "none" : lf_q(u8(p)).c_str());
         return {};
     }
 
@@ -801,7 +831,7 @@ namespace
         double ds[2] = {r.w, r.h};
         x0::Call d(w, L"SetDesiredSizeOverride");
         d.raw(L"DesiredSize", ds, (int)sizeof ds);
-        if (!d.ok() || !d.run()) x0::logf("NOLA menu: Image::SetDesiredSizeOverride failed, the brush size %.0fx%.0f stays", r.w, r.h);
+        if (!d.ok() || !d.run()) x0::logf(x0::LogLevel::Warn, "menu.title_size ok=0 w=%.0f h=%.0f", r.w, r.h);
         return true;
     }
 
@@ -810,21 +840,21 @@ namespace
         auto* c = static_cast<UClass*>(x0::find_path(L"/Script/UMG.Image").get());
         UObject* outer = ov.get() ? ov.get()->GetOuterPrivate() : nullptr;
         if (!outer) outer = transient_pkg();
-        if (!c || !outer) return "UMG Image class or outer not found";
+        if (!c || !outer) return "missing_image_class";
         FStaticConstructObjectParameters P{c, outer};
         x0::Ref w = x0::Ref::of(UObjectGlobals::StaticConstructObject(P));
-        if (!w.valid() || !x0::is_a(w, L"Image")) return "UMG Image not constructed";
+        if (!w.valid() || !x0::is_a(w, L"Image")) return "image_create_failed";
         x0::Call b(w, L"SetBrushFromTexture");
         b.o(L"Texture", tex).b(L"bMatchSize", false);
-        if (!b.ok() || !b.run()) return "Image::SetBrushFromTexture failed";
+        if (!b.ok() || !b.run()) return "set_brush_failed";
         uint8_t da = 0xff;
         rd_seh(reinterpret_cast<uint8_t*>(w.address()) + kImageBrush + kBrushDrawAs, &da, 1);
         drawAs = da;
         x0::Call a(ov, L"AddChildToOverlay");
         a.o(L"Content", w);
-        if (!a.ok() || !a.run()) return "Overlay::AddChildToOverlay failed";
+        if (!a.ok() || !a.run()) return "add_overlay_failed";
         x0::Ref slot = a.ro();
-        if (!slot.valid()) return "Overlay::AddChildToOverlay gave no slot";
+        if (!slot.valid()) return "overlay_slot_null";
         x0::Call(slot, L"SetHorizontalAlignment").i(L"InHorizontalAlignment", 1).run();
         x0::Call(slot, L"SetVerticalAlignment").i(L"InVerticalAlignment", 1).run();
         x0::Call(w, L"SetVisibility").i(L"InVisibility", 3).run();
@@ -832,7 +862,7 @@ namespace
         if (!title_place(w, slot, r))
         {
             x0::Call(w, L"RemoveFromParent").run();
-            return "title size or padding not applied";
+            return "place_failed";
         }
         out = w;
         slotOut = slot;
@@ -844,16 +874,16 @@ namespace
         x0::Ref sv = g_sv;
         if (!F_title.on() || !F_titleImg.on() || !F_menu.on() || !sv.valid() || !x0::is_a(sv, L"MainMenuSubView"))
         {
-            if (g_title.valid() || g_titleOv.valid()) title_off(!F_title.on() ? "nolatitle=0" : !F_titleImg.on() ? "nolatitleimg=0" : !F_menu.on() ? "joinmenu=0" : "main menu gone");
+            if (g_title.valid() || g_titleOv.valid()) title_off(!F_title.on() ? "nolatitle_off" : !F_titleImg.on() ? "nolatitleimg_off" : !F_menu.on() ? "joinmenu_off" : "menu_gone");
             return false;
         }
         if (g_titleErrs >= 5 && !g_title.valid()) return false;
         x0::Ref ov = menu_overlay(sv);
-        if (!ov.valid()) return title_fail("no Overlay above MenuSubViewBase.ButtonPanel");
+        if (!ov.valid()) return title_fail("no_overlay");
         x0::Ref tex = title_tex(sv);
         if (!tex.valid())
         {
-            if (g_title.valid()) title_off("title image not usable");
+            if (g_title.valid()) title_off("tex_unusable");
             return false;
         }
         if (!g_badgeSv.same(sv))
@@ -868,11 +898,11 @@ namespace
             uint64_t was = g_badge.address();
             g_badge = stock_badge(ov);
             g_badgeSv = sv;
-            std::string why = g_badge.valid() ? "" : "no MenuMainDLCIndicator in the main menu overlay";
-            if (why != g_badgeWhy && !why.empty()) x0::logf("NOLA menu: stock badge not found (%s)", why.c_str());
+            std::string why = g_badge.valid() ? "" : "no_dlc_indicator";
+            if (why != g_badgeWhy && !why.empty()) x0::logf("menu.badge ok=0 why=%s", why.c_str());
             if (g_badge.valid() && g_badge.address() != was)
-                x0::logf("NOLA menu: stock badge = %s %s 0x%llx in %s %s", x0::class_name(g_badge).c_str(), x0::obj_name(g_badge).c_str(), (unsigned long long)g_badge.address(), x0::class_name(parent_of(g_badge)).c_str(),
-                         x0::obj_name(parent_of(g_badge)).c_str());
+                x0::logf("menu.badge ok=1 cls=%s obj=%s addr=0x%llx parent_cls=%s parent_obj=%s", x0::class_name(g_badge).c_str(), lf_q(x0::obj_name(g_badge)).c_str(), (unsigned long long)g_badge.address(), x0::class_name(parent_of(g_badge)).c_str(),
+                         lf_q(x0::obj_name(parent_of(g_badge))).c_str());
             g_badgeWhy = why;
             geo = g_badge.valid() && badge_box(g_badge, ov, lb);
         }
@@ -893,23 +923,22 @@ namespace
             lb = nola_title::kStockBadge;
             src = 0;
         }
-        static const char* const kSrc[] = {"the mockup layout numbers, its geometry is not ready yet", "its last measured geometry", "its geometry"};
+        static const char* const kSrc[] = {"stock_layout", "last_geom", "live_geom"};
         nola_title::Box r = nola_title::corner(lb, x0::fi("nolatitlegap", nola_title::kDefGap), g_tt.w, g_tt.h);
-        if (r.w <= 0) return title_fail("no title size");
+        if (r.w <= 0) return title_fail("no_title_size");
         if (g_title.valid() && g_titleOv.same(ov) && g_tt.stamp == g_titleKey && parent_of(g_title).same(ov))
         {
             if (nola_title::moved(r, g_titleBox) || (src == 2 && g_titleSrc != 2))
             {
                 bool ok = title_place(g_title, g_titleSlot, r);
                 if (++g_titleMoves <= 10)
-                    x0::logf("NOLA menu: main menu title image moved to %.1f,%.1f %.1fx%.1f units (stock badge %.1f,%.1f %.1fx%.1f from %s) ok=%s", r.x, r.y, r.w, r.h, lb.x, lb.y, lb.w, lb.h,
-                             kSrc[src], ok ? "true" : "false");
+                    x0::logf("menu.title_move ok=%d src=%s x=%.1f y=%.1f w=%.1f h=%.1f badge_x=%.1f badge_y=%.1f badge_w=%.1f badge_h=%.1f", ok ? 1 : 0, kSrc[src], r.x, r.y, r.w, r.h, lb.x, lb.y, lb.w, lb.h);
                 g_titleBox = r;
                 g_titleSrc = src;
             }
             return true;
         }
-        title_off("menu rebuilt or title image changed");
+        title_off("rebuild_or_changed");
         x0::Ref w, slot;
         int da = -1;
         const char* bad = title_image(ov, tex, r, w, slot, da);
@@ -922,8 +951,8 @@ namespace
         g_titleSrc = src;
         g_titleWait = 0;
         ++g_titleMade;
-        x0::logf("NOLA menu: main menu title image shown (#%d): %dx%d PNG as %.1fx%.1f units at %.1f,%.1f in %s %s, right of the stock badge %.1f,%.1f %.1fx%.1f (%s), gap %d, opacity %.2f, brush DrawAs %d",
-                 g_titleMade, g_tt.w, g_tt.h, r.w, r.h, r.x, r.y, x0::class_name(ov).c_str(), x0::obj_name(ov).c_str(), lb.x, lb.y, lb.w, lb.h, kSrc[src],
+        x0::logf("menu.title_show n=%d src=%s png_w=%d png_h=%d x=%.1f y=%.1f w=%.1f h=%.1f ov=%s badge_x=%.1f badge_y=%.1f badge_w=%.1f badge_h=%.1f gap=%d opacity=%.2f draw_as=%d",
+                 g_titleMade, kSrc[src], g_tt.w, g_tt.h, r.x, r.y, r.w, r.h, lf_q(x0::obj_name(ov)).c_str(), lb.x, lb.y, lb.w, lb.h,
                  nola_title::clamp_gap(x0::fi("nolatitlegap", nola_title::kDefGap)), nola_title::kOpacity, da);
         return true;
     }
@@ -951,12 +980,12 @@ namespace
         catch (const std::exception& e)
         {
             ins = false;
-            if (++g_prepErrs <= 5) x0::logf("NOLA menu: menu entry not added (exception: %s): stock main menu", e.what());
+            if (++g_prepErrs <= 5) x0::logf(x0::LogLevel::Error, "menu.build_err err=%s", lf_q(e.what()).c_str());
         }
         catch (...)
         {
             ins = false;
-            if (++g_prepErrs <= 5) x0::log("NOLA menu: menu entry not added (exception): stock main menu");
+            if (++g_prepErrs <= 5) x0::log(x0::LogLevel::Error, "menu.build_err err=exception");
         }
         if (P.main) post_title();
         if (!ins) { orig(pair, holder); return; }
@@ -966,14 +995,14 @@ namespace
         wr_seh(P.lp, &P.a, sizeof P.a);
         ++g_added;
         if (g_added <= 3 || g_added % 50 == 0)
-            x0::logf("NOLA menu: main menu build #%d: %d entr%s \"%s\" from %d (template %d %s, role now %s)", g_added, P.count, P.count == 1 ? "y" : "ies", P.label.c_str(), P.pl.at, P.pl.tmpl,
-                     P.tcls.c_str(), x0::role().c_str());
+            x0::logf("menu.build n=%d count=%d at=%d tmpl=%d tcls=%s role=%s label=%s", g_added, P.count, P.pl.at, P.pl.tmpl,
+                     P.tcls.c_str(), x0::role().c_str(), lf_q(P.label).c_str());
     }
 
-    void relabel(int which)
+    void relabel(MenuBtn which)
     {
         if (!g_sigName || !g_sv.valid() || !g_holder) return;
-        Act& act = which == 1 ? g_host : g_join;
+        Act& act = which == MenuBtn::Host ? g_host : g_join;
         if (!act.obj) return;
         TArr h{};
         if (!rd_seh(reinterpret_cast<void*>(g_holder), &h, sizeof h) || !h.d || h.n <= 0 || h.n > 64) return;
@@ -986,24 +1015,24 @@ namespace
             if (!fstr_new(nm, wid(label_for(which)))) return;
             bool ok = set_name_seh(w, &nm);
             fstr_free(nm);
-            x0::logf("NOLA menu: entry relabeled \"%s\" ok=%s", label_for(which).c_str(), ok ? "true" : "false");
+            x0::logf("menu.relabel ok=%d btn=%s label=%s", ok ? 1 : 0, menu_btn_name(which), lf_q(label_for(which)).c_str());
             return;
         }
     }
 
     bool popup(const std::string& title, const std::string& desc)
     {
-        x0::logf("NOLA NOLA popup: %s | %s", title.c_str(), desc.c_str());
+        x0::logf("menu.popup title=%s desc=%s", lf_q(title).c_str(), lf_q(desc).c_str());
         if (g_popup && !alive(g_popup, g_popupRef))
         {
-            x0::logf("NOLA menu: popup action 0x%llx was destroyed while the main menu was away: new one", (unsigned long long)g_popup);
+            x0::logf("menu.popup_remake addr=0x%llx", (unsigned long long)g_popup);
             g_popup = 0;
             g_popupRef.reset();
         }
         if (!g_popup)
         {
             UObject* o = make(L"/Script/Stalker2.ShowPopupAction");
-            if (!o) { x0::log("NOLA menu: ShowPopupAction not created: popup only in the log"); return false; }
+            if (!o) { x0::log(x0::LogLevel::Warn, "menu.popup_err ok=0 why=create_failed"); return false; }
             g_popup = reinterpret_cast<int64_t>(o);
             g_popupRef = x0::Ref::of(o);
         }
@@ -1027,7 +1056,7 @@ namespace
         ExecFn f = nullptr;
         if (!rd_seh(vt + kExec, &f, 8) || !f) return false;
         bool ok = exec_seh(f, g_popup);
-        if (!ok) x0::log("NOLA menu: ShowPopupAction::vf_89 raised an exception");
+        if (!ok) x0::log(x0::LogLevel::Warn, "menu.popup_err ok=0 why=vf89_exception");
         return ok;
     }
 
@@ -1049,8 +1078,9 @@ namespace
         bool ok = refresh_seh(o, sel);
         ++g_refreshes;
         int hs = x0::save_store_has_save();
-        x0::logf("NOLA menu: main menu rebuilt #%d for the %s save store (%s; built for %s%s): stock refresh exe+0x33308e2 ok=%s, build #%d -> #%d, Continue %s", g_refreshes, store_name(now), why,
-                 store_name(was), wasSwitching ? " during a switch" : "", ok ? "true" : "false", b, g_builds, hs == 1 ? "shown" : hs == 0 ? "hidden (no save in this store)" : "unknown");
+        x0::logf("menu.refresh ok=%d why=%s n=%d store=%s from=%s switching=%d build_from=%d build_to=%d cont=%s",
+                 ok ? 1 : 0, lf_q(why).c_str(), g_refreshes, store_name(now), store_name(was), wasSwitching ? 1 : 0, b, g_builds,
+                 hs == 1 ? "shown" : hs == 0 ? "hidden" : "unknown");
     }
 
     bool menu_animating()
@@ -1070,7 +1100,7 @@ namespace
 
     void settle_done(const char* why, std::function<void()> then)
     {
-        if (!x0::save_store_ready()) x0::logf("NOLA menu: save store switch not finished after 10 s (%s): main menu kept as built", why);
+        if (!x0::save_store_ready()) x0::logf(x0::LogLevel::Warn, "menu.settle ok=0 why=%s wait_s=10", lf_q(why).c_str());
         else refresh_menu(why);
         if (!then) return;
         x0::after(x0::Mod::session, 0.1, [then] {
@@ -1084,11 +1114,11 @@ namespace
         bool anim = x0::save_store_ready() && menu_animating();
         if (gate.allow(anim))
         {
-            if (anim) x0::logf("NOLA menu: main menu rebuilt while a button animation still runs after %.1f s (%s)", 0.1 * nola::RefreshGate::kMax, why);
+            if (anim) x0::logf(x0::LogLevel::Warn, "menu.settle_anim why=%s wait_s=%.1f", lf_q(why).c_str(), 0.1 * nola::RefreshGate::kMax);
             settle_done(why, then);
             return;
         }
-        if (gate.waits == 1) x0::logf("NOLA menu: main menu rebuild waits for a pressed button animation to end (%s): a rebuild now would leave the stock hover lock exe+0xb1524fc set", why);
+        if (gate.waits == 1) x0::logf("menu.settle_wait why=%s act=anim_wait", lf_q(why).c_str());
         x0::after(x0::Mod::session, 0.1, [why, then, gate] { settle_wait(why, then, gate); });
     }
 
@@ -1169,17 +1199,17 @@ namespace
         if (g_mode != nola::Mode::join) return;
         if (!x0::save_store_ready() && tries > 0)
         {
-            nola::diag::note("C5|continue|" + name, "store-not-ready", x0::now(), [&] {
-                return "NOLA C5 join_continue " + name + " waits for the co-op save store, retries left " + std::to_string(tries);
+            nola::diag::note("C5|continue|" + name, "store_not_ready", x0::now(), [&] {
+                return "menu.join_wait why=store_not_ready name=" + lf_q(name) + " tries=" + std::to_string(tries);
             });
             x0::after(x0::Mod::session, 0.25, [name, n, max, tries] { join_continue(name, n, max, tries - 1); });
             return;
         }
-        if (!x0::save_store_ready()) x0::log("NOLA menu: co-op save store not ready after 10 s: Continue uses the store that is active now");
+        if (!x0::save_store_ready()) x0::log(x0::LogLevel::Warn, "menu.join_continue ok=0 why=store_timeout wait_s=10");
         else refresh_menu("join");
         int hs = x0::save_store_has_save();
-        if (hs == 0) x0::log("NOLA menu: the co-op save store has no save to continue: no stock Continue, the player picks Load or New Game");
-        else if (hs < 0) x0::log("NOLA menu: co-op save store status unknown (hs=-1): skipping stock Continue to avoid loading a solo save");
+        if (hs == 0) x0::log("menu.join_continue act=skip_continue why=no_coop_save");
+        else if (hs < 0) x0::log(x0::LogLevel::Warn, "menu.join_continue act=skip_continue why=store_unknown hs=-1");
         if (g_cont.valid() && hs == 1)
         {
             void** vt = nullptr;
@@ -1189,7 +1219,7 @@ namespace
             {
                 say(nola::fmt(tx(nola_text::T::say_joining), name, n, max), 10);
                 bool ok = exec_seh(f, o);
-                x0::logf("NOLA menu: stock Continue (LoadLastSaveAction::vf_89) ok=%s: the host's world follows by sxjoin", ok ? "true" : "false");
+                x0::logf("menu.join_continue ok=%d act=stock_continue", ok ? 1 : 0);
                 if (ok) return;
             }
         }
@@ -1202,8 +1232,8 @@ namespace
         if (!s2r::x0_session(2, ip, port, why))
         {
             g_mode = default_mode();
-            relabel(2);
-            if (!host_default_on()) relabel(1);
+            relabel(MenuBtn::Join);
+            if (!host_default_on()) relabel(MenuBtn::Host);
             popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (" + why + ")");
             return false;
         }
@@ -1218,12 +1248,12 @@ namespace
         g_fullN = n;
         g_fullMax = max;
         if (!fromSteam) x0::write_text(last_file(), ip + ":" + std::to_string(port) + "\n");
-        relabel(2);
-        if (!host_default_on()) relabel(1);
+        relabel(MenuBtn::Join);
+        if (!host_default_on()) relabel(MenuBtn::Host);
         if (fromSteam)
-            x0::logf("NOLA menu: joining %s via Steam lobby %llu (%d/%d players, %s)", name.c_str(), (unsigned long long)lobby, n, max, via);
+            x0::logf("menu.join via=steam name=%s lobby=%llu players=%d max=%d reason=%s", lf_q(name).c_str(), (unsigned long long)lobby, n, max, lf_q(via).c_str());
         else
-            x0::logf("NOLA menu: joining %s at %s:%d (%d/%d players, %s)", name.c_str(), ip.c_str(), port, n, max, via);
+            x0::logf("menu.join via=lan name=%s ip=%s port=%d players=%d max=%d reason=%s", lf_q(name).c_str(), ip.c_str(), port, n, max, lf_q(via).c_str());
         x0::save_store_want(x0::SaveStore::coop);
         join_continue(name, n, max, 40);
         return true;
@@ -1234,15 +1264,15 @@ namespace
         g_busy = false;
         if (gen != g_clicks.load() || pawn())
         {
-            x0::logf("NOLA menu: stale LAN search result discarded (gen #%d vs #%d, pawn=%d)", gen, g_clicks.load(), pawn() ? 1 : 0);
+            x0::logf("menu.scan_discard why=stale gen=%d cur=%d pawn=%d", gen, g_clicks.load(), pawn() ? 1 : 0);
             return;
         }
         std::string list;
-        for (auto& h : s.hosts) list += " " + h.name + "@" + h.addr() + " " + std::to_string(h.n) + "/" + std::to_string(h.max) + (h.hub ? " hub" : "");
-        x0::logf("NOLA menu: LAN search on UDP %d: %d host(s)%s%s", s.port, (int)s.hosts.size(), list.c_str(), s.err.empty() ? "" : (" error: " + s.err).c_str());
+        for (auto& h : s.hosts) list += (list.empty() ? "" : ",") + h.name + "@" + h.addr() + "(" + std::to_string(h.n) + "/" + std::to_string(h.max) + (h.hub ? ",hub" : "") + ")";
+        x0::logf("menu.scan port=%d hosts=%d list=%s err=%s", s.port, (int)s.hosts.size(), list.empty() ? "none" : lf_q(list).c_str(), s.err.empty() ? "none" : lf_q(s.err).c_str());
         nola::diag::note("C5|join|" + std::to_string(g_clicks.load()), "hosts=" + std::to_string((int)s.hosts.size()) + (s.err.empty() ? "" : "/error"), x0::now(), [&] {
-            return "NOLA C5 join result for click generation #" + std::to_string(g_clicks.load()) + ": " + std::to_string((int)s.hosts.size()) + " host(s)" +
-                   (s.err.empty() ? "" : ", error " + s.err);
+            return "menu.scan_res gen=" + std::to_string(g_clicks.load()) + " hosts=" + std::to_string((int)s.hosts.size()) +
+                   (s.err.empty() ? std::string() : " err=" + lf_q(s.err));
         });
         nola::Pick pk = nola::choose(s.hosts, s.pref);
         if (pk.why == nola::Why::none)
@@ -1266,14 +1296,14 @@ namespace
     {
         if (g_busy)
         {
-            nola::diag::note("C5|scan", "ignored-busy", x0::now(), [&] {
-                return "NOLA C5 join scan ignored while busy at click generation #" + std::to_string(g_clicks.load()) + (forced.empty() ? "" : " (forced " + forced + ")");
+            nola::diag::note("C5|scan", "ignored_busy", x0::now(), [&] {
+                return "menu.scan_skip why=busy gen=" + std::to_string(g_clicks.load()) + (forced.empty() ? std::string() : " forced=" + lf_q(forced));
             });
             return;
         }
         g_busy = true;
         nola::diag::note("C5|scan", "start", x0::now(), [&] {
-            return "NOLA C5 join scan start at click generation #" + std::to_string(g_clicks.load()) + (forced.empty() ? "" : " (forced " + forced + ")");
+            return "menu.scan_start gen=" + std::to_string(g_clicks.load()) + (forced.empty() ? std::string() : " forced=" + lf_q(forced));
         });
         say(tx(nola_text::T::say_searching), 4);
         int gen = g_clicks.load();
@@ -1293,7 +1323,7 @@ namespace
     {
         using K = s2r::SteamNote::Kind;
         std::string m = nola_steam::text(n, nola_text::cur(), x0::fi("steamdev", 0) == 1);
-        x0::logf("NOLA NOLA steam: note %d %s lobby %llu%s%s", (int)n.kind, n.name.c_str(), (unsigned long long)n.lobby, m.empty() ? "" : ": ", m.c_str());
+        x0::logf("menu.steam_note kind=%d name=%s lobby=%llu msg=%s", (int)n.kind, lf_q(n.name).c_str(), (unsigned long long)n.lobby, m.empty() ? "none" : lf_q(m).c_str());
         if (n.kind == K::host_left && g_sjoinOn && n.lobby == g_sjoin.lobby) g_sjoinOn = false;
         if (n.kind == K::none || n.kind == K::unavailable)
         {
@@ -1320,7 +1350,7 @@ namespace
             g_sdefer = n;
             g_sdeferOn = true;
             say(nola_steam::fill(tx(nola_text::T::steam_quit_to_join), n), 10);
-            x0::logf("NOLA menu: Steam join to %s (lobby %llu) deferred while hosting active peer(s); will join on exit to main menu", n.name.c_str(), (unsigned long long)n.lobby);
+            x0::logf("menu.steam_defer name=%s lobby=%llu why=hosting_active_peers", lf_q(n.name).c_str(), (unsigned long long)n.lobby);
             return;
         }
         if (n.kind == K::joined)
@@ -1333,7 +1363,7 @@ namespace
                 g_sjoin = n;
                 g_sjoinOn = true;
                 if (pawn()) say(nola_steam::fill(tx(nola_text::T::steam_quit_to_join), n), 10);
-                x0::logf("NOLA menu: Steam join to %s waits for the main menu", n.name.c_str());
+                x0::logf("menu.steam_wait name=%s lobby=%llu why=wait_main_menu", lf_q(n.name).c_str(), (unsigned long long)n.lobby);
                 return;
             }
             steam_connect(n);
@@ -1359,7 +1389,7 @@ namespace
     {
         if (g_sfind && x0::now() - g_sfindAt > 20)
         {
-            x0::log("NOLA menu: no Steam answer in 20 s: LAN search");
+            x0::log("menu.steam_timeout wait_s=20 act=lan_fallback");
             int fg = g_sfindGen;
             g_sfind = false;
             g_busy = false;
@@ -1368,32 +1398,33 @@ namespace
         if (g_sjoinOn && !pawn() && g_sv.valid()) steam_connect(g_sjoin);
     }
 
-    void on_click(int which)
+    void on_click(MenuBtn which)
     {
         int n = ++g_clicks;
-        x0::logf("NOLA menu: menu entry %s clicked (#%d, mode %s)", which == 1 ? "host" : "join", n, nola::mode_name(g_mode));
-        nola::diag::note("C5|click|" + std::to_string(n), std::string(which == 1 ? "host/" : "join/") + nola::mode_name(g_mode), x0::now(), [&] {
-            return "NOLA C5 menu click #" + std::to_string(n) + " entry=" + (which == 1 ? "host" : "join") + " mode=" + nola::mode_name(g_mode);
+        const char* btn = menu_btn_name(which);
+        x0::logf("menu.click btn=%s n=%d mode=%s", btn, n, nola::mode_name(g_mode));
+        nola::diag::note("C5|click|" + std::to_string(n), std::string(btn) + "/" + nola::mode_name(g_mode), x0::now(), [&] {
+            return "menu.click_diag n=" + std::to_string(n) + " btn=" + std::string(btn) + " mode=" + nola::mode_name(g_mode);
         });
         if (!x0::port(x0::Mod::session)) g_toggle.done();
         if (!g_toggle.accept())
         {
-            x0::logf("NOLA menu: menu entry %s click ignored: the co-op switch is still running", which == 1 ? "host" : "join");
+            x0::logf("menu.click_skip btn=%s why=toggle_busy", btn);
             return;
         }
-        nola::Step st = nola::click(g_mode, which);
-        if (which == 1)
+        nola::Step st = nola::click(g_mode, static_cast<int>(which));
+        if (which == MenuBtn::Host)
         {
             if (st.disarm)
             {
                 g_toggle.begin();
                 if (host_default_on()) g_forcedOff = true;
-                park_at_menu("host entry clicked again", false, false);
-                relabel(1);
-                settle("host entry clicked again", [] { popup(tx(nola_text::T::popup_title_host), tx(nola_text::T::popup_host_off)); });
+                park_at_menu("host_reclicked", false, false);
+                relabel(MenuBtn::Host);
+                settle("host_reclicked", [] { popup(tx(nola_text::T::popup_title_host), tx(nola_text::T::popup_host_off)); });
                 return;
             }
-            if (st.end_first) park_at_menu("Host co-op picked while joining", false, false);
+            if (st.end_first) park_at_menu("host_while_joining", false, false);
             g_forcedOff = false;
             g_toggle.begin();
             g_mode = nola::Mode::host;
@@ -1402,11 +1433,11 @@ namespace
             g_hostFailWorld = false;
             if (x0::fi("menurole", 1) == 1)
                 x0::post([] {
-                    if (g_mode == nola::Mode::host) x0::set_session_role("host", "Host co-op picked in the main menu");
+                    if (g_mode == nola::Mode::host) x0::set_session_role("host", "menu_host_click");
                 });
             x0::save_store_want(host_store());
-            relabel(1);
-            settle("host entry", [] {
+            relabel(MenuBtn::Host);
+            settle("host_entry", [] {
                 if (g_mode == nola::Mode::host)
                     popup(tx(nola_text::T::popup_title_host), tx(x0::save_store_has_save() == 0 ? nola_text::T::popup_host_armed_new : nola_text::T::popup_host_armed));
             });
@@ -1415,16 +1446,16 @@ namespace
         if (st.disarm)
         {
             g_toggle.begin();
-            park_at_menu("join entry clicked again", false, false);
-            relabel(2);
-            settle("join entry clicked again", [] {
+            park_at_menu("join_reclicked", false, false);
+            relabel(MenuBtn::Join);
+            settle("join_reclicked", [] {
                 popup(tx(nola_text::T::popup_title_join), tx(host_default_on() ? nola_text::T::popup_join_off_host : nola_text::T::popup_join_off));
             });
             return;
         }
         if (st.end_first)
         {
-            if (!host_default_on()) park_at_menu("Join co-op picked while hosting", false, true);
+            if (!host_default_on()) park_at_menu("join_while_hosting", false, true);
             else if (s2r::x0_session_mode() != 0 || g_relay)
             {
                 std::string w;
@@ -1460,7 +1491,7 @@ namespace
         if (pw && !g_world)
         {
             g_world = true;
-            x0::logf("NOLA menu: world loaded in co-op %s mode", nola::mode_name(g_mode));
+            x0::logf("menu.world_load mode=%s", nola::mode_name(g_mode));
         }
         if (g_mode == nola::Mode::host && g_world && !g_relay && !g_hostFailWorld)
         {
@@ -1473,9 +1504,9 @@ namespace
             else
             {
                 g_hostFailWorld = true;
-                x0::logf("NOLA menu: host relay failed to start in this world: %s", why.c_str());
+                x0::logf(x0::LogLevel::Warn, "menu.host_relay ok=0 why=%s", lf_q(why).c_str());
                 say(nola::fmt(tx(nola_text::T::say_fail), "", 0, 0, why), 8);
-                if (!host_default_on()) park_at_menu("host relay not started", false, true);
+                if (!host_default_on()) park_at_menu("host_relay_failed", false, true);
             }
             return;
         }
@@ -1485,20 +1516,20 @@ namespace
             if (s2r::x0_stats(st) && st.full_rx > g_full0)
             {
                 say(nola::fmt(tx(nola_text::T::say_full), "host", g_fullN, g_fullMax), 10);
-                x0::log("NOLA menu: the host answered FULL: co-op join ended");
-                park_at_menu("host full", false, true);
+                x0::log("menu.join_full ok=0 why=host_full");
+                park_at_menu("host_full", false, true);
                 return;
             }
             if (!g_peerSeen && x0::coop())
             {
                 g_peerSeen = true;
-                x0::logf("NOLA menu: host is up %.1f s after the join click", x0::now() - g_joinAt);
+                x0::logf("menu.peer_up elapsed_s=%.1f", x0::now() - g_joinAt);
             }
             if (!g_peerSeen && g_world && x0::now() - g_joinAt > 60)
             {
                 g_peerSeen = true;
                 say(tx(nola_text::T::say_no_answer), 10);
-                x0::log("NOLA menu: no data from the host 60 s after the join: still trying");
+                x0::log(x0::LogLevel::Warn, "menu.peer_timeout wait_s=60 act=still_trying");
             }
         }
     }
@@ -1506,11 +1537,11 @@ namespace
     void world_exit(uint8_t from)
     {
         ++g_exits;
-        x0::logf("NOLA menu: world exit #%d to the main menu (game flow request %d from state %d, mode %s, store %s): the save store switch starts now", g_exits, (int)kFlowMainMenu, (int)from,
+        x0::logf("menu.world_exit n=%d req=%d from=%d mode=%s store=%s", g_exits, (int)kFlowMainMenu, (int)from,
                  nola::mode_name(g_mode), x0::save_store() == x0::SaveStore::coop ? "coop" : "normal");
         x0::save_store_world_exit();
         ui_end();
-        park_at_menu("world exit", true, false);
+        park_at_menu("world_exit", true, false);
         if (g_sdeferOn)
         {
             uint64_t lb = g_sdefer.lobby;
@@ -1542,11 +1573,11 @@ namespace
         }
         catch (const std::exception& e)
         {
-            x0::logf("NOLA menu: world exit handling failed (exception: %s)", e.what());
+            x0::logf(x0::LogLevel::Error, "menu.world_exit_err err=%s", lf_q(e.what()).c_str());
         }
         catch (...)
         {
-            x0::log("NOLA menu: world exit handling failed (exception)");
+            x0::log(x0::LogLevel::Error, "menu.world_exit_err err=exception");
         }
     }
 
@@ -1557,7 +1588,7 @@ namespace
         uint8_t* b = exe();
         if (!eq_seh(b + kFlow, kFlowSig, sizeof kFlowSig))
         {
-            x0::log("NOLA menu: game flow request FUN_1435e46c6 bytes differ (new exe?): the save store switches back only at the main menu build");
+            x0::log(x0::LogLevel::Warn, "menu.flow_install ok=0 why=sig_mismatch rva=0x346b32e");
             return;
         }
         g_flowDet = new x0::hot::Detour((uint64_t)(b + kFlow), (uint64_t)&flow_detour, &g_flowTramp);
@@ -1566,10 +1597,10 @@ namespace
             delete g_flowDet;
             g_flowDet = nullptr;
             g_flowTramp = 0;
-            x0::log("NOLA menu: game flow request hook failed: the save store switches back only at the main menu build");
+            x0::log(x0::LogLevel::Warn, "menu.flow_install ok=0 why=detour_failed rva=0x346b32e");
             return;
         }
-        x0::logf("NOLA menu: world exit hook on (exe+0x346b32e, request %d, csexit=%lld)", (int)kFlowMainMenu, (long long)F_exit.i());
+        x0::logf("menu.flow_install ok=1 rva=0x346b32e req=%d csexit=%lld", (int)kFlowMainMenu, (long long)F_exit.i());
     }
 
     void install()
@@ -1580,7 +1611,7 @@ namespace
         uint8_t* b = exe();
         if (!eq_seh(b + kBuild, kBuildSig, sizeof kBuildSig) || !eq_seh(b + kWeakGet, kWeakSig, sizeof kWeakSig))
         {
-            x0::log("NOLA menu: menu build FUN_1432fc50a / FUN_142560e08 bytes differ (new exe?): no NOLA entries in the main menu");
+            x0::log(x0::LogLevel::Warn, "menu.install ok=0 why=sig_mismatch rva=0x33319a4");
             return;
         }
         g_sigName = eq_seh(b + kSetName, kNameSig, sizeof kNameSig);
@@ -1591,11 +1622,11 @@ namespace
             delete g_det;
             g_det = nullptr;
             g_tramp = 0;
-            x0::log("NOLA menu: menu build hook failed: no NOLA entries in the main menu");
+            x0::log(x0::LogLevel::Warn, "menu.install ok=0 why=detour_failed rva=0x33319a4");
             return;
         }
-        x0::logf("NOLA menu: main menu entry hook on (exe+0x33319a4, MainMenuSubView only, joinmenu=%lld, relabel=%s, store refresh=%s csmenu=%lld)", (long long)F_menu.i(), g_sigName ? "on" : "off",
-                 g_sigRefresh ? "on" : "off", (long long)F_refresh.i());
+        x0::logf("menu.install ok=1 rva=0x33319a4 joinmenu=%lld relabel=%d refresh=%d csmenu=%lld", (long long)F_menu.i(), g_sigName ? 1 : 0,
+                 g_sigRefresh ? 1 : 0, (long long)F_refresh.i());
     }
 
     std::string status_line()
@@ -1662,32 +1693,32 @@ namespace
             g_forcedOff = false;
             if (!host_default_on())
             {
-                on_click(1);
+                on_click(MenuBtn::Host);
                 return status_line();
             }
             if (g_mode == nola::Mode::join)
             {
-                park_at_menu("console host", false, false);
+                park_at_menu("console_host", false, false);
             }
             else
             {
                 g_mode = nola::Mode::host;
                 g_hostFailWorld = false;
                 x0::save_store_want(default_host_store());
-                relabel(2);
+                relabel(MenuBtn::Join);
             }
             return status_line();
         }
         if (v == "join")
         {
-            if (g_mode == nola::Mode::join) on_click(2);
+            if (g_mode == nola::Mode::join) on_click(MenuBtn::Join);
             else
             {
                 if (!x0::port(x0::Mod::session)) g_toggle.done();
                 if (!g_toggle.accept()) return "co-op switch still running";
                 if (g_mode == nola::Mode::host)
                 {
-                    if (!host_default_on()) park_at_menu("nola join command while hosting", false, true);
+                    if (!host_default_on()) park_at_menu("console_join_while_hosting", false, true);
                     else if (s2r::x0_session_mode() != 0 || g_relay)
                     {
                         std::string w;
@@ -1704,14 +1735,14 @@ namespace
             }
             return status_line();
         }
-        if (v == "off") { force_off("nola off command"); return status_line(); }
+        if (v == "off") { force_off("console_off"); return status_line(); }
         if (v == "scan")
         {
             std::thread([f = a.size() > 2 ? a[2] : std::string()] {
                 Scan s = scan_now(f);
                 std::string l;
-                for (auto& h : s.hosts) l += " " + h.name + "@" + h.addr() + " " + std::to_string(h.n) + "/" + std::to_string(h.max) + " " + std::to_string((int)h.ms) + "ms";
-                x0::logf("NOLA NOLA scan UDP %d: %d host(s)%s%s", s.port, (int)s.hosts.size(), l.c_str(), s.err.empty() ? "" : (" error: " + s.err).c_str());
+                for (auto& h : s.hosts) l += (l.empty() ? "" : ",") + h.name + "@" + h.addr() + "(" + std::to_string(h.n) + "/" + std::to_string(h.max) + "," + std::to_string((int)h.ms) + "ms)";
+                x0::logf("menu.scan port=%d hosts=%d list=%s err=%s", s.port, (int)s.hosts.size(), l.empty() ? "none" : lf_q(l).c_str(), s.err.empty() ? "none" : lf_q(s.err).c_str());
             }).detach();
             return "scan started";
         }

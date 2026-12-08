@@ -75,7 +75,7 @@ namespace
         uint8_t* p = exe() + h.rva;
         if (!eq_seh(p, h.pro.data(), h.pro.size()))
         {
-            x0::logf("NOLA qbranch: %s (exe+0x%x) com bytes diferentes do esperado: gancho NAO instalado", h.name, h.rva);
+            x0::logf(x0::LogLevel::Warn, "qbranch.hook ok=0 why=bad_bytes name=%s rva=0x%x", h.name, h.rva);
             return false;
         }
         h.det = new x0::hot::Detour((uint64_t)p, h.fn, h.tramp);
@@ -84,7 +84,7 @@ namespace
             delete h.det;
             h.det = nullptr;
             *h.tramp = 0;
-            x0::logf("NOLA qbranch: gancho %s (exe+0x%x) falhou", h.name, h.rva);
+            x0::logf(x0::LogLevel::Error, "qbranch.hook ok=0 why=detour_failed name=%s rva=0x%x", h.name, h.rva);
             return false;
         }
         return true;
@@ -237,7 +237,7 @@ namespace
     {
         if (depth_cut(t_endDepth))
         {
-            if (++g_endCut <= 5) x0::log("NOLA qbranch: EndQuestNode recursivo cortado na profundidade 64");
+            if (++g_endCut <= 5) x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=end_quest_node depth=64");
             release(n);
             release(p);
             return;
@@ -267,7 +267,7 @@ namespace
     {
         if (depth_cut(t_pinDepth))
         {
-            if (++g_pinCut <= 5) x0::log("NOLA qbranch: FireQuestNodePin recursivo cortado na profundidade 64");
+            if (++g_pinCut <= 5) x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=fire_quest_node_pin depth=64");
             release(q);
             release(n);
             release(p);
@@ -360,8 +360,9 @@ namespace
         bool show = ans && hook(g_hShow);
         g_ready = end && pin;
         trig_install();
-        x0::logf("NOLA qbranch: ganchos fim de no=%s pino=%s resposta=%s respostas na tela=%s%s%s", end ? "ok" : "FALHOU", pin ? "ok" : "FALHOU", ans ? "ok" : "FALHOU", show ? "ok" : "FALHOU",
-                 base ? "" : "; criador/liberador de SID com bytes diferentes", sites ? "" : "; chamadas do pino com bytes diferentes");
+        x0::logf((end && pin && ans && show) ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                 "qbranch.init ok=%d end=%d pin=%d ans=%d show=%d base=%d sites=%d",
+                 (end && pin && ans && show) ? 1 : 0, end ? 1 : 0, pin ? 1 : 0, ans ? 1 : 0, show ? 1 : 0, base ? 1 : 0, sites ? 1 : 0);
     }
 
     void init()
@@ -456,7 +457,7 @@ namespace
     void trig_install()
     {
         if (g_trigUpdTr || !trig_code_ok()) return;
-        if (hook(g_hTrigUpd)) x0::log("NOLA qbranch: gancho TriggerUpdate (exe+0x2220860) instalado (retencao nativa de condtrig)");
+        if (hook(g_hTrigUpd)) x0::log("qbranch.hook ok=1 name=TriggerUpdate rva=0x2220860");
     }
 
     bool trig_code_ok()
@@ -520,7 +521,7 @@ namespace
         {
             decOk = false;
         }
-        if (!decOk) x0::log_every(x0::LogLevel::Error, "qbranch_ref", 10.0, "NOLA qbranch: SEH exception decrementing trigger refcount");
+        if (!decOk) x0::log_every(x0::LogLevel::Error, "qbranch_ref", 10.0, "qbranch.trig_ref ok=0 err=seh_exc");
     }
 
     void te_call(TeRaw& r)
@@ -584,6 +585,48 @@ namespace
         }
     }
 
+    enum TrigRc : int
+    {
+        kTrigNoGuid = -11,
+        kTrigNoNative = -10,
+        kTrigOffThread = -9,
+        kTrigSehExc = -8,
+        kTrigNotEntered = -7,
+        kTrigNotLoaded = -6,
+        kTrigNoMgr = -5,
+        kTrigWrongUnit = -4,
+        kTrigNoUnit = -3,
+        kTrigBadBuild = -2,
+        kTrigBadGuid = -1,
+        kTrigAlready = 0,
+        kTrigOk = 1,
+        kTrigChanged = 2,
+        kTrigStillIn = 3,
+    };
+
+    constexpr const char* trig_rc_name(int rc)
+    {
+        switch (rc)
+        {
+        case kTrigNoGuid: return "no_guid";
+        case kTrigNoNative: return "no_native";
+        case kTrigOffThread: return "off_thread";
+        case kTrigSehExc: return "seh_exc";
+        case kTrigNotEntered: return "not_entered";
+        case kTrigNotLoaded: return "not_loaded";
+        case kTrigNoMgr: return "no_mgr";
+        case kTrigWrongUnit: return "wrong_unit";
+        case kTrigNoUnit: return "no_unit";
+        case kTrigBadBuild: return "bad_build";
+        case kTrigBadGuid: return "bad_guid";
+        case kTrigAlready: return "already";
+        case kTrigOk: return "ok";
+        case kTrigChanged: return "trig_changed";
+        case kTrigStillIn: return "still_in";
+        default: return "unknown";
+        }
+    }
+
     int te_raw(TeRaw& r)
     {
         __try
@@ -591,33 +634,33 @@ namespace
             uint8_t* b = exe();
             r.pid = *reinterpret_cast<uint32_t*>(b + kPlayerId);
             r.unit = *reinterpret_cast<uint64_t*>(r.pawn + 0x650);
-            if (r.unit < 0x10000) return -3;
+            if (r.unit < 0x10000) return kTrigNoUnit;
             r.uid = *reinterpret_cast<uint32_t*>(r.unit + 0x10);
-            if (r.uid != r.pid) return -4;
+            if (r.uid != r.pid) return kTrigWrongUnit;
             r.mgr = *reinterpret_cast<uint64_t*>(b + kTrigMgr);
-            if (!r.mgr) return -5;
+            if (!r.mgr) return kTrigNoMgr;
             r.trig = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
-            if (!r.trig) return -6;
+            if (!r.trig) return kTrigNotLoaded;
             r.before = te_listed(r.trig, r.uid);
             r.n0 = te_count(r.trig);
             if (r.mode == 2)
             {
-                if (!r.before) return 0;
+                if (!r.before) return kTrigAlready;
                 te_settle(r);
-                return r.after ? 3 : 1;
+                return r.after ? kTrigStillIn : kTrigOk;
             }
-            if (r.before) return 0;
+            if (r.before) return kTrigAlready;
             te_call(r);
             const uint64_t t2 = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
-            if (t2 != r.trig) return 2;
-            if (r.mode == 1) return r.mid ? 1 : -7;
+            if (t2 != r.trig) return kTrigChanged;
+            if (r.mode == 1) return r.mid ? kTrigOk : kTrigNotEntered;
             te_settle(r);
-            if (!r.mid) return -7;
-            return 1;
+            if (!r.mid) return kTrigNotEntered;
+            return kTrigOk;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
-            return -8;
+            return kTrigSehExc;
         }
     }
 
@@ -646,18 +689,18 @@ namespace s2m_qbranch
     {
         if (!g_ready)
         {
-            err = "ganchos de missao ausentes";
+            err = "no_hooks";
             return -1;
         }
         if (!x0::on_game_thread())
         {
-            err = "fora da thread do jogo";
+            err = "off_thread";
             return -1;
         }
         uint64_t sm = glob(kSm);
         if (!sm)
         {
-            err = "gerenciador de missoes ausente";
+            err = "no_mgr";
             return -1;
         }
         uint32_t nh = make(node);
@@ -668,7 +711,7 @@ namespace s2m_qbranch
             release(&nh);
             release(&ph);
             release(&qh);
-            err = "SID nao criado";
+            err = "sid_make_failed";
             return -1;
         }
         if (fin)
@@ -699,13 +742,13 @@ namespace s2m_qbranch
         uint64_t m = glob(kDlg);
         if (!g_ansTr || it == g_shown.end() || !m)
         {
-            err = "dialogo ausente";
+            err = "no_dialog";
             return false;
         }
         uint32_t h = make(it->second.s);
         if (!h)
         {
-            err = "SID nao criado";
+            err = "sid_make_failed";
             return false;
         }
         uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
@@ -719,15 +762,12 @@ namespace s2m_qbranch
 
     int trig_enter(const std::string& guid, uint64_t pawn, std::string& info, int mode)
     {
-        static const char* why[] = {"", "guid invalido", "codigo do exe diferente do esperado (build)", "pawn sem unidade (+0x650)",
-                                    "a unidade do pawn nao e o jogador local", "TriggerManager ausente", "gatilho nao carregado no TriggerManager",
-                                    "o jogo nao pos o jogador no gatilho", "excecao"};
         TeRaw r;
         int rc;
-        if (!x0::on_game_thread()) { info = "fora da thread do jogo"; return -9; }
-        if (!pawn) { info = "sem pawn"; return -3; }
-        if (!parse_guid(guid, r.g)) rc = -1;
-        else if (!trig_code_ok()) rc = -2;
+        if (!x0::on_game_thread()) { info = "err=off_thread"; return kTrigOffThread; }
+        if (!pawn) { info = "err=no_pawn"; return kTrigNoUnit; }
+        if (!parse_guid(guid, r.g)) rc = kTrigBadGuid;
+        else if (!trig_code_ok()) rc = kTrigBadBuild;
         else
         {
             r.pawn = pawn;
@@ -735,8 +775,9 @@ namespace s2m_qbranch
             rc = te_raw(r);
         }
         char b[240];
-        std::snprintf(b, sizeof b, "uid=%u jogador=%u gatilho=0x%llx dentro antes=%d depois_entrar=%d fim=%d lista=%d/%d/%d%s%s", r.uid, r.pid,
-                      static_cast<unsigned long long>(r.trig), r.before, r.mid, r.after, r.n0, r.n1, r.n2, rc < 0 ? " erro: " : "", rc < 0 ? why[-rc] : "");
+        std::snprintf(b, sizeof b, "uid=%u pid=%u trig=0x%llx before=%d mid=%d after=%d list=%d/%d/%d%s%s", r.uid, r.pid,
+                      static_cast<unsigned long long>(r.trig), r.before, r.mid, r.after, r.n0, r.n1, r.n2,
+                      rc < 0 ? " err=" : "", rc < 0 ? trig_rc_name(rc) : "");
         info = b;
         return rc;
     }
@@ -775,7 +816,7 @@ namespace s2m_qbranch
             if (!s_badLogged)
             {
                 s_badLogged = true;
-                x0::logf("NOLA qbranch: close_active_dlg aborted: bad prologue byte 0x%02x at exe+0x%x", (unsigned)b0, kCloseDlg);
+                x0::logf(x0::LogLevel::Warn, "qbranch.close_dlg ok=0 why=bad_prologue byte=0x%02x rva=0x%x", (unsigned)b0, kCloseDlg);
             }
             return false;
         }
@@ -796,7 +837,7 @@ namespace s2m_qbranch
             if (!s_badSkipLogged)
             {
                 s_badSkipLogged = true;
-                x0::logf("NOLA qbranch: skip_dialog_line aborted: bad prologue bytes (0x%02x/0x%02x/0x%02x)",
+                x0::logf(x0::LogLevel::Warn, "qbranch.skip_dlg ok=0 why=bad_prologue bytes=0x%02x/0x%02x/0x%02x",
                          (unsigned)b1, (unsigned)b2, (unsigned)b3);
             }
             return false;

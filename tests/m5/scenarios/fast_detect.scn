@@ -28,15 +28,15 @@ expect_lists 1
 destroy P1
 time 1.6
 tick
-expect_new quebrado 30,0,0
-expect_new sumiu 1 varreduras
-expect_new ultimo visto ha
+expect_new world.dobj_broken dry=0 key=30,0,0
+expect_new why=gone scans=1
+expect_new seen_ago_s=
 expect_flushes 1
 expect_lists 2
 time 1.8
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 time 2
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 expect_flushes 1

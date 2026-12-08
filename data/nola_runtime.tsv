@@ -15,7 +15,7 @@ file	s2u_cont.tsv	a	s2m_items.cpp tabText			container positions; without it the 
 file	s2u_contk.tsv	a	s2m_items.cpp tabText			container keys of the shared container list (ST3)
 file	s2u_artspawn.tsv	a	s2m_items.cpp readText			artifact spawner positions; without it artifacts picked by one player stay in the other world (artsync)
 file	s2u_equip.tsv	a	s2m_items.cpp readText, s2m_save.cpp readText			equipment kinds and ammo; without it the save mirror and loot share treat weapons and armor as plain items
-file	s2u_kit.tsv	a	s2m_save.cpp readText			client post-tutorial start kit; without it the client gets nothing ("s2u_kit.tsv ausente; nada dado")
+file	s2u_kit.tsv	a	s2m_save.cpp readText			client post-tutorial start kit; without it the client gets nothing ("s2u_kit.tsv missing; nothing given")
 file	s2u_trade.tsv	a	s2m_pop.cpp readFile			trader places; without it the A-Life keep zones around traders are empty and traders can despawn
 file	s2u_questitems.txt	a	s2n_join.cpp quest_set			quest item SIDs carried in the join snapshot; without it the join hands no quest items
 file	s2u_vendor.tsv	a	s2m_pop.cpp readFile			vendor table (per-player vendors)
@@ -75,7 +75,7 @@ file	mods.txt	b	s2m_session_x0.cpp mod_manifest			UE4SS mod load order read for 
 file	mod_manifest.txt	b	s2m_session_x0.cpp mod_manifest			cached mod-set digest written by the mod
 file	role.txt	c	s2x_io.cpp role_init		w:role.txt	dev role override; release takes the role from the menu
 file	state.json	c	s2x_ue.cpp		w:state.json	dev telemetry for the harness
-file	s2cmd.txt	c	s2x_sched.cpp cmd_poll		w:s2cmd.txt,a:NOLA x0 devcmd	dev command channel
+file	s2cmd.txt	c	s2x_sched.cpp cmd_poll		w:s2cmd.txt,a:x0.devcmd	dev command channel
 file	s2cmd_out.txt	c	s2x_sched.cpp cmd_poll		w:s2cmd_out.txt	dev command output
 file	relay_record.txt	c	s2r_x0.cpp		w:relay_record.txt	packet recorder (telemetry)
 file	s2x_data\*	c	s2x_io.cpp data		w:s2x_data\	loose dev override of the embedded tables

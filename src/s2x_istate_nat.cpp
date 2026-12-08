@@ -813,7 +813,7 @@ namespace s2x_isn
         if (!fromState(st, *w)) return false;
         if (type == 6 || (fl & 4))
         {
-            how = "in place";
+            how = "in_place";
             int errs = 0;
             bool ok = applyRaw(uid, w->r, true, errs);
             dirtyRaw(ctr);

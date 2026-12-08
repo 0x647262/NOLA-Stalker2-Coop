@@ -89,6 +89,69 @@ namespace
         MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
         return w;
     }
+    auto lf_q(std::string_view s) -> std::string
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
+    enum class ERootMotionMode : uint8_t
+    {
+        FromMontagesOnly = 0,
+        Ignore = 1,
+        NoExtraction = 2,
+        FromEverything = 3,
+    };
+
+    constexpr auto root_motion_mode_name(int m) -> const char*
+    {
+        switch (m)
+        {
+        case static_cast<int>(ERootMotionMode::FromMontagesOnly): return "montages_only";
+        case static_cast<int>(ERootMotionMode::Ignore): return "ignore";
+        case static_cast<int>(ERootMotionMode::NoExtraction): return "no_extraction";
+        case static_cast<int>(ERootMotionMode::FromEverything): return "everything";
+        default: return "unknown";
+        }
+    }
+
+    namespace CopyHow
+    {
+        constexpr int kNone = 0;
+        constexpr int kAdoptHidden = 1;
+        constexpr int kSpawned = 2;
+        constexpr int kAdoptSoft = 3;
+        constexpr int kAdoptFull = 4;
+    }
+
+    constexpr auto copy_how_name(int how) -> const char*
+    {
+        switch (how)
+        {
+        case CopyHow::kAdoptHidden: return "adopt_hidden";
+        case CopyHow::kSpawned: return "spawned";
+        case CopyHow::kAdoptSoft: return "adopt_soft";
+        case CopyHow::kAdoptFull: return "adopt_full";
+        default: return "none";
+        }
+    }
+
     auto logl(x0::LogLevel lvl, const std::string& s) -> void
     {
         x0::log(lvl, s);
@@ -578,7 +641,7 @@ namespace
             {
                 r = (int)g_cls.size();
                 g_cls.push_back({cn, true, L"", 20000.0, {180, 420, 650}, false, true});
-                logl("NOLA natcls: dynamic mutant UClass fallback registered: " + w2u(cn) + " (#" + std::to_string(r) + ")");
+                logl("npc.cls_dyn cls=" + lf_q(w2u(cn)) + " idx=" + std::to_string(r));
             }
         }
         g_clsOf[c] = r;
@@ -860,7 +923,7 @@ namespace
         {
             ++g_zKillN;
             if (C.natlog && (g_zKillN <= 30 || g_zKillN % 50 == 0))
-                logl("NOLA natzombie: kill_gun StealthKill(src=46) actor=" + w2u(a->GetName()) + " alive_after=" + std::to_string(alive_of(a) ? 1 : 0) + " #" + std::to_string(g_zKillN));
+                logl("npc.zombie_kill act=stealth_kill src=46 actor=" + lf_q(w2u(a->GetName())) + " alive_after=" + std::to_string(alive_of(a) ? 1 : 0) + " n=" + std::to_string(g_zKillN));
         }
         return ok;
     }
@@ -872,7 +935,7 @@ namespace
         if (shot)
         {
             ++g_killGun;
-            snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=%s alive_after=%d hp_after=%.1f%s", (unsigned)uid, zombie ? "gun_stealthkill" : "gun", alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), ST().c_str());
+            snprintf(kb, sizeof kb, "npc.deathfx_kill uid=%u via=%s alive_after=%d hp_after=%.1f%s", (unsigned)uid, zombie ? "gun_stealthkill" : "gun", alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), ST().c_str());
             logl(kb);
             return true;
         }
@@ -881,10 +944,10 @@ namespace
         {
             ++g_zClrN;
             if (C.natlog && (g_zClrN <= 30 || g_zClrN % 50 == 0))
-                logl("NOLA natzombie: cleared IsZombie before XKillNpcByUID uid=" + std::to_string(uid) + " #" + std::to_string(g_zClrN));
+                logl("npc.zombie_clear uid=" + std::to_string(uid) + " n=" + std::to_string(g_zClrN));
         }
         cc_uid(r, STR("CustomConsoleManagerDC"), STR("XKillNpcByUID"), STR("NpcUID"), uid);
-        snprintf(kb, sizeof kb, "NOLA natdeathfx kill uid=%u via=fallback alive_after=%d%s", (unsigned)uid, alive_of(a) ? 1 : 0, ST().c_str());
+        snprintf(kb, sizeof kb, "npc.deathfx_kill uid=%u via=fallback alive_after=%d%s", (unsigned)uid, alive_of(a) ? 1 : 0, ST().c_str());
         logl(kb);
         return false;
     }
@@ -989,7 +1052,7 @@ namespace
         if (g_wpnHideLog < 40)
         {
             ++g_wpnHideLog;
-            logl("NOLA natwpnhid: NPC hidden, weapon mesh scaled to 0 ok=" + std::to_string(ok ? 1 : 0) + " #" + std::to_string(g_wpnHideN));
+            logl("wpn.hide ok=" + std::to_string(ok ? 1 : 0) + " n=" + std::to_string(g_wpnHideN));
         }
         return ok;
     }
@@ -1105,7 +1168,7 @@ namespace
             if (C.natlog && (tot <= 20 || tot % 100 == 0))
             {
                 char b[220];
-                snprintf(b, sizeof b, "NOLA S1.1 mute_ak: actor=%s on=%d comps=%d #%d", w2u(a->GetName()).c_str(), on ? 1 : 0, n, tot);
+                snprintf(b, sizeof b, "npc.mute_ak actor=%s on=%d comps=%d n=%d", lf_q(w2u(a->GetName())).c_str(), on ? 1 : 0, n, tot);
                 logl(b);
             }
         }
@@ -1123,7 +1186,7 @@ namespace
             if (C.natlog && (g_paRestN <= 20 || g_paRestN % 100 == 0))
             {
                 char b[220];
-                snprintf(b, sizeof b, "NOLA S1.2 bPauseAnims: actor=%s pause=%d #%d", w2u(a->GetName()).c_str(), pause ? 1 : 0, g_paRestN);
+                snprintf(b, sizeof b, "npc.pause_anims actor=%s pause=%d n=%d", lf_q(w2u(a->GetName())).c_str(), pause ? 1 : 0, g_paRestN);
                 logl(b);
             }
         }
@@ -1547,10 +1610,10 @@ namespace
         tried = true;
         HMODULE u = GetModuleHandleW(L"UE4SS.dll");
         void* tg = u ? (void*)GetProcAddress(u, "?FindObject@UObjectGlobals@Unreal@RC@@YAPEAVUObject@23@PEAVUClass@23@PEAV423@PEB_W_NPEAUObjectSearcher@23@@Z") : nullptr;
-        if (!tg) { logl("NOLA b176 natfind: FindObject export not found (no detour)"); return; }
+        if (!tg) { logl(x0::LogLevel::Warn, "npc.find_detour ok=0 why=export_not_found"); return; }
         g_foDet = new x0::hot::Detour((uint64_t)tg, (uint64_t)&fo_detour, &g_foTramp);
         bool ok = g_foDet->hook();
-        logl(std::string("NOLA b176 natfind: UE4SS FindObject detour ") + (ok ? "on" : "FAILED"));
+        logl(ok ? x0::LogLevel::Info : x0::LogLevel::Warn, std::string("npc.find_detour ok=") + (ok ? "1" : "0"));
         if (!ok) { delete g_foDet; g_foDet = nullptr; g_foTramp = 0; }
     }
 
@@ -2082,9 +2145,9 @@ namespace
             if (m[i] < 0)
             {
                 if (!h.vis) continue;
-                if (special_key(h.key)) { ++g_lookNoSpecial; add(" sem:" + h.key); continue; }
+                if (special_key(h.key)) { ++g_lookNoSpecial; add(" no:" + h.key); continue; }
                 if (face_root(h.mesh)) ++g_lookFaceMiss;
-                ++n; add(" falta:" + h.key); continue;
+                ++n; add(" miss:" + h.key); continue;
             }
             used[m[i]] = 1;
             const Part& c = cl[m[i]];
@@ -2209,11 +2272,11 @@ namespace
     {
         std::string s;
         UObject* m = prop_obj(a, STR("Mesh"));
-        s += m ? (anim_of(m) ? "corpo=ok" : (prop_obj(m, STR("AnimClass")) ? "corpo=SEM_INST" : "corpo=SEM_CLASSE")) : "corpo=sem_mesh";
+        s += m ? (anim_of(m) ? "body:ok" : (prop_obj(m, STR("AnimClass")) ? "body:NO_INST" : "body:NO_CLASS")) : "body:no_mesh";
         UObject* w = c_obj(a, STR("GetWeaponInHandsMeshComponent"));
         UObject* wm = w ? c_obj(w, STR("GetSkeletalMeshAsset")) : nullptr;
-        if (wm) s += anim_of(w) ? " arma=ok" : (prop_obj(w, STR("AnimClass")) ? " arma=SEM_INST" : " arma=SEM_CLASSE");
-        else s += " arma=nenhuma";
+        if (wm) s += anim_of(w) ? ",wpn:ok" : (prop_obj(w, STR("AnimClass")) ? ",wpn:NO_INST" : ",wpn:NO_CLASS");
+        else s += ",wpn:none";
         return s;
     }
     auto anim_watch(UObject* a, const char* who) -> void
@@ -2222,14 +2285,13 @@ namespace
         std::string st = anim_state(a);
         auto& old = g_animSt[a];
         if (old == st) return;
-        if (old.find("SEM_") != std::string::npos || st.find("SEM_") != std::string::npos)
+        if (old.find("NO_") != std::string::npos || st.find("NO_") != std::string::npos)
         {
-            SYSTEMTIME t; GetLocalTime(&t);
             char b[300];
-            snprintf(b, sizeof b, "NOLA b191k anim %02d:%02d:%02d.%03d %s %s: %s -> %s", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, who,
-                     w2u(a->GetName()).c_str(), old.empty() ? "?" : old.c_str(), st.c_str());
+            snprintf(b, sizeof b, "npc.anim_watch who=%s actor=%s from=%s to=%s", who,
+                     lf_q(w2u(a->GetName())).c_str(), old.empty() ? "none" : old.c_str(), st.c_str());
             logl(b);
-            if (st.find("SEM_") != std::string::npos) ++g_animLost;
+            if (st.find("NO_") != std::string::npos) ++g_animLost;
         }
         old = st;
         if (g_animSt.size() > 512) g_animSt.clear();
@@ -2279,7 +2341,7 @@ namespace
     uint8_t* g_genTab = nullptr;
     uint64_t g_genTramp = 0;
     PLH::x64Detour* g_genDet = nullptr;
-    const char* g_genState = "nao instalado";
+    const char* g_genState = "not_installed";
     uintptr_t g_genPend = 0; uint32_t g_genIds[48] = {}; int g_genN = 0;
     int g_genRe = 0, g_genOk = 0, g_genFail = 0, g_genHook = 0, g_genDrop = 0, g_genSent = 0, g_genMre = 0;
     double g_genMsMax = 0;
@@ -2567,7 +2629,7 @@ namespace
         std::string text(const char* tag)
         {
             char b2[200];
-            snprintf(b2, sizeof b2, "%s janelas=%d razao_pe_corpo med=%.2f faixas <0.1=%d 0.1-0.3=%d 0.3-0.6=%d 0.6-1=%d 1-2=%d >2=%d", tag, n, med(), b[0], b[1], b[2], b[3], b[4], b[5]);
+            snprintf(b2, sizeof b2, "%s_n=%d %s_med=%.2f %s_b=%d,%d,%d,%d,%d,%d", tag, n, tag, med(), tag, b[0], b[1], b[2], b[3], b[4], b[5]);
             return b2;
         }
         void clear() { n = 0; std::fill(std::begin(b), std::end(b), 0); v.clear(); }
@@ -2791,9 +2853,9 @@ namespace
         if (H.rSrc != H.rSrcLog || std::fabs(H.nr - H.rLog) > 1)
         {
             H.rSrcLog = H.rSrc; H.rLog = H.nr;
-            char b[300];
-            if (H.rSrc == 1) snprintf(b, sizeof b, "NOLA natrhost (host): raio da lista = %.0f cm = raio online do A-Life %.0f cm (exe+0xb10e258) x fator do teste offline %.3f (exe+0x9ede734), centros = host + clientes", H.nr, H.rR, H.rK);
-            else snprintf(b, sizeof b, "NOLA natrhost (host): raio da lista = natr %.0f cm (%s), centros = clientes", H.nr, H.rSrc == 0 ? "natrhost=0" : "leitura do raio do A-Life falhou");
+            char b[240];
+            if (H.rSrc == 1) snprintf(b, sizeof b, "npc.host_radius src=alife rad_cm=%.0f alife_cm=%.0f factor=%.3f centers=host_and_clients", H.nr, H.rR, H.rK);
+            else snprintf(b, sizeof b, "npc.host_radius src=%s rad_cm=%.0f centers=clients", H.rSrc == 0 ? "natr_flag_off" : "natr_alife_read_fail", H.nr);
             logl(b);
         }
         return H.nr;
@@ -2877,15 +2939,15 @@ namespace
             s.dead = true;
             s.deadAt = now;
             nola::diag::note("L1|host|" + std::to_string(s.uid), "dead", now,
-                             [&] { return "NOLA L1 host dead latched uid=" + std::to_string(s.uid) + " (_" + s.nm + ") alive=0 natfar=" + std::to_string(C.natfar != 0); });
+                             [&] { return "npc.l1_host act=dead_latch uid=" + std::to_string(s.uid) + " nm=" + s.nm + " alive=0 natfar=" + std::to_string(C.natfar != 0); });
         }
         else if (alive && s.dead)
         {
             s.dead = false;
             s.deadAt = 0;
-            logl("NOLA nat: host NPC uid=" + std::to_string(s.uid) + " (_" + s.nm + ") alive again: dead latch cleared");
-            nola::diag::note("L1|host|" + std::to_string(s.uid), "alive-cleared", now,
-                             [&] { return "NOLA L1 host uid=" + std::to_string(s.uid) + " (_" + s.nm + ") is alive again: dead/deadAt cleared, clients get a live row"; });
+            logl("npc.host_revive uid=" + std::to_string(s.uid) + " nm=" + s.nm + " act=dead_latch_cleared");
+            nola::diag::note("L1|host|" + std::to_string(s.uid), "alive_cleared", now,
+                             [&] { return "npc.l1_host act=dead_latch_cleared uid=" + std::to_string(s.uid) + " nm=" + s.nm; });
         }
         if (s2nmc::host_row_drop(C.natfar != 0, s.dead, now - s.deadAt, C.natdead)) return false;
         s.d2 = d2;
@@ -2930,7 +2992,7 @@ namespace
         if (dropped && s_dupLog < 40)
         {
             ++s_dupLog;
-            logl("NOLA natnpc host: " + std::to_string(dropped) + " linha(s) de UID duplicado descartada(s), fica a viva/mais perto");
+            logl("npc.host_dedupe dropped=" + std::to_string(dropped));
         }
         return dropped;
     }
@@ -2956,7 +3018,7 @@ namespace
             quest = !host_qg(o, u, now).empty();
         }
         if (!H.fd.dead_ok(k, now, quest, inR)) return false;
-        logl("NOLA natfd: host NPC " + w2u(o->GetName()) + " uid=" + std::to_string(guid_of(o)) + " died before it was listed: listed dead so every client gets one copy at the host corpse (vivo_visto=" + std::to_string(H.fd.nAlive) + " novo_morto=" + std::to_string(H.fd.nNew) + ")");
+        logl("npc.fd_host uid=" + std::to_string(guid_of(o)) + " actor=" + lf_q(w2u(o->GetName())) + " alive_seen=" + std::to_string(H.fd.nAlive) + " new_dead=" + std::to_string(H.fd.nNew));
         return true;
     }
 
@@ -3239,7 +3301,7 @@ namespace
         return hm.seq;
     }
 
-    const char* g_bState = "nao instalado";
+    const char* g_bState = "not_installed";
     uint8_t* g_bE87 = nullptr; uint8_t* g_bTime = nullptr;
     int g_bhShots = 0, g_bhSel = 0, g_bhOff = 0, g_bhRead = 0, g_bhSent = 0;
     int g_bRx = 0, g_bNew = 0, g_bLost = 0, g_bNoEnt = 0, g_bFire = 0, g_bNoCopy = 0, g_bNoComp = 0, g_bStale = 0, g_bExc = 0, g_bOffT = 0;
@@ -3284,8 +3346,8 @@ namespace
             if (C.natlog && g_hmLog < 40)
             {
                 ++g_hmLog;
-                logl("NOLA ma1 natmab host: mutante uid=" + std::to_string(s.uid) + " sid=" + s.sid + " montagem seq=" + std::to_string(bs) + " " +
-                     (hm.path.empty() ? std::string("(dinamica, nao enviada)") : hm.path));
+                logl("npc.mab_host uid=" + std::to_string(s.uid) + " sid=" + s.sid + " seq=" + std::to_string(bs) + " path=" +
+                     (hm.path.empty() ? std::string("dynamic_unsent") : lf_q(hm.path)));
             }
         }
         if (bs == 0 || hm.path.empty()) return;
@@ -3367,15 +3429,15 @@ namespace
                 s.dead = true;
                 s.deadAt = now;
                 nola::diag::note("L1|host|" + std::to_string(s.uid), "dead", now,
-                                 [&] { return "NOLA L1 host dead latched uid=" + std::to_string(s.uid) + " (_" + s.nm + ") alive=0 in host_chunk"; });
+                                 [&] { return "npc.l1_host act=dead_latch where=host_chunk uid=" + std::to_string(s.uid) + " nm=" + s.nm + " alive=0"; });
             }
             else if (aliveNow && s.dead)
             {
                 s.dead = false;
                 s.deadAt = 0;
-                logl("NOLA nat: host NPC uid=" + std::to_string(s.uid) + " (_" + s.nm + ") alive again in host_chunk: dead latch cleared");
-                nola::diag::note("L1|host|" + std::to_string(s.uid), "alive-cleared", now,
-                                 [&] { return "NOLA L1 host uid=" + std::to_string(s.uid) + " (_" + s.nm + ") is alive again in host_chunk: dead/deadAt cleared"; });
+                logl("npc.host_revive uid=" + std::to_string(s.uid) + " nm=" + s.nm + " where=host_chunk act=dead_latch_cleared");
+                nola::diag::note("L1|host|" + std::to_string(s.uid), "alive_cleared", now,
+                                 [&] { return "npc.l1_host act=dead_latch_cleared where=host_chunk uid=" + std::to_string(s.uid) + " nm=" + s.nm; });
             }
             const bool al = aliveNow;
             uint32_t fl = 0;
@@ -3386,7 +3448,7 @@ namespace
                 s.hid = hd;
                 ++g_visHostN;
                 if (C.natlog && (g_visHostN <= 40 || g_visHostN % 50 == 0))
-                    logl("NOLA npcvis host: uid=" + std::to_string(s.uid) + " (_" + s.nm + ") bHidden=" + (hd ? "1" : "0") + " on the host, sent to clients #" + std::to_string(g_visHostN));
+                    logl("npc.vis_host uid=" + std::to_string(s.uid) + " nm=" + s.nm + " hidden=" + (hd ? "1" : "0") + " n=" + std::to_string(g_visHostN));
             }
             UObject* foc = nullptr;
             if (al && s.mut)
@@ -3552,7 +3614,7 @@ namespace
                     if (pn != s.prN && C.natlog && g_prHostLog < 80)
                     {
                         ++g_prHostLog;
-                        logl("NOLA natprops host: uid=" + std::to_string(s.uid) + " (_" + s.nm + ") contextual props " + std::to_string(s.prN) + " -> " + std::to_string(pn) + " (sent to clients)");
+                        logl("npc.props_host uid=" + std::to_string(s.uid) + " nm=" + s.nm + " from=" + std::to_string(s.prN) + " to=" + std::to_string(pn));
                     }
                     s.prN = pn; s.prAt = now;
                 }
@@ -3652,16 +3714,16 @@ namespace
     auto selftest_body(std::string& msg) -> bool
     {
         UObject* m = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, STR("/Script/Stalker2.Default__CppMediator"));
-        if (!m) { msg = "Default__CppMediator nao achado"; return false; }
+        if (!m) { msg = "mediator_not_found"; return false; }
         int32_t i = m->GetInternalIndex();
         FUObjectItem* it = FUObjectArray::IndexToObject(i);
-        if (!it || it->GetUObject() != m) { msg = "slot do objeto nao confere"; return false; }
+        if (!it || it->GetUObject() != m) { msg = "object_slot_mismatch"; return false; }
         int32_t ser = it->GetSerialNumber();
         WRef r; r.set(m);
-        if (r.get() != m) { msg = "WRef ida-e-volta falhou"; return false; }
-        if (mediator() != m) { msg = "mediator() != StaticFindObject"; return false; }
-        if (!fn_of(m, STR("GetGUID"))) { msg = "CppMediator:GetGUID sem UFunction"; return false; }
-        msg = "ok (mediator idx=" + std::to_string(i) + " serial=" + std::to_string(ser) + ")";
+        if (r.get() != m) { msg = "wref_roundtrip_failed"; return false; }
+        if (mediator() != m) { msg = "mediator_mismatch"; return false; }
+        if (!fn_of(m, STR("GetGUID"))) { msg = "getguid_ufunction_missing"; return false; }
+        msg = "ok(idx=" + std::to_string(i) + ",serial=" + std::to_string(ser) + ")";
         return true;
     }
     auto selftest_seh(std::string* msg) -> int
@@ -3674,9 +3736,9 @@ namespace
     {
         if (g_st != 0) return g_st == 1;
         int r = selftest_seh(&g_stMsg);
-        if (r == -2) g_stMsg = "excecao SEH no autoteste";
+        if (r == -2) g_stMsg = "seh_exception";
         g_st = r == 1 ? 1 : -1;
-        logl(std::string("NOLA natnpc autoteste: ") + (g_st == 1 ? "PASS " : "FALHOU (natnpc inerte) ") + g_stMsg);
+        logl(g_st == 1 ? x0::LogLevel::Info : x0::LogLevel::Error, std::string("npc.selftest ok=") + (g_st == 1 ? "1" : "0") + " msg=" + lf_q(g_stMsg));
         return g_st == 1;
     }
 
@@ -3688,7 +3750,7 @@ namespace
     using s2n_ag::ag_emit;
     uint8_t* g_agStub = nullptr;
     AgData* g_agD = nullptr;
-    const char* g_agState = "nao instalado";
+    const char* g_agState = "not_installed";
     bool g_agTried = false;
     ULONGLONG g_agLogAt = 0;
     LONG g_agLast = 0;
@@ -3720,9 +3782,9 @@ namespace
                                      0xE8, 0x24, 0x09, 0x00, 0x00};
         static const uint8_t kC[] = {0x31, 0xC0, 0x44, 0x39, 0xE7, 0x0F, 0x94, 0xC0, 0x31, 0xD2, 0x3B, 0x0D, 0x47, 0xB4, 0x3E, 0x09, 0x0F, 0x94, 0xC2,
                                      0x0F, 0x57, 0xC9, 0xF3, 0x0F, 0x5A, 0x4C, 0x95, 0x58};
-        if (!ag_eq(sA, kA, sizeof kA) || !ag_eq(sB, kB, sizeof kB) || !ag_eq(sC, kC, sizeof kC)) { g_agState = "bytes diferentes (exe novo?)"; C.aggrop = 0; return; }
+        if (!ag_eq(sA, kA, sizeof kA) || !ag_eq(sB, kB, sizeof kB) || !ag_eq(sC, kC, sizeof kC)) { g_agState = "sig_mismatch"; C.aggrop = 0; return; }
         uint8_t* st = ag_near_alloc(base, 0x1000);
-        if (!st) { g_agState = "sem memoria perto do exe"; C.aggrop = 0; return; }
+        if (!st) { g_agState = "no_near_mem"; C.aggrop = 0; return; }
         g_agStub = st;
         g_agD = reinterpret_cast<AgData*>(st + 0x800);
         g_agD->hits = 0;
@@ -3749,7 +3811,7 @@ namespace
                 VirtualFree(st, 0, MEM_RELEASE);
                 g_agStub = nullptr;
                 g_agD = nullptr;
-                g_agState = "VirtualProtect falhou";
+                g_agState = "vprotect_failed";
                 C.aggrop = 0;
                 return;
             }
@@ -3771,7 +3833,7 @@ namespace
         });
         FlushInstructionCache(GetCurrentProcess(), base + 0xaee000, 0x2000);
         g_agState = "on";
-        logl("NOLA b200 aggrop: scorer FUN_140b83c56 player tests extended (exe+0xaeea43, +0xaeec03, +0xaeece9)");
+        logl("npc.aggrop_install ok=1 rva_a=0xaeea43 rva_b=0xaeec03 rva_c=0xaeece9");
     }
     auto ag_tid_of(UObject* tgt) -> uint32_t
     {
@@ -3812,7 +3874,7 @@ namespace
             g_agLogAt = t;
             LONG h = g_agD->hits;
             char b[200];
-            snprintf(b, sizeof b, "NOLA b200 aggrop 10 s: aggrop=%d ativo=%d alvo_id=0x%x alvo_como_jogador=%ld alvos=%d", C.aggrop, (int)g_agD->on, g_agD->tid, h - g_agLast, g_agN);
+            snprintf(b, sizeof b, "npc.aggrop10 on=%d active=%d tid=0x%x hits=%ld targets=%d", C.aggrop, (int)g_agD->on, g_agD->tid, h - g_agLast, g_agN);
             g_agLast = h;
             logl(b);
         }
@@ -3899,7 +3961,7 @@ namespace
         std::string out;
         if (rx != 0 || ry != 0)
         {
-            if (now - H.listAt >= 1.0) { H.listAt = now; host_rebuild(rx, ry, now, me, pup, tgt); anim_watch(pup, "boneco"); }
+            if (now - H.listAt >= 1.0) { H.listAt = now; host_rebuild(rx, ry, now, me, pup, tgt); anim_watch(pup, "puppet"); }
             out = host_snapshot(now, me, pup, tgt);
         }
         host_stats(now, t0, out.size());
@@ -3944,7 +4006,7 @@ namespace
         {
             ag_update(tg.data(), (int)tg.size());
             dmg_update(tgt0, pup0);
-            if (now - H.listAt >= 1.0) { H.listAt = now; host_rebuild_mc(pl, now, me); anim_watch(pup0, "boneco"); }
+            if (now - H.listAt >= 1.0) { H.listAt = now; host_rebuild_mc(pl, now, me); anim_watch(pup0, "puppet"); }
             host_snapshot_mc(now, me, pl);
             for (int v = 0; v < s2nmc::kViews; ++v) bytes += H.outV[v].size();
             ++H.mcSnaps;
@@ -3966,56 +4028,56 @@ namespace
                 int nDead = 0;
                 double oldest = 0;
                 for (auto& kv : H.sel) if (kv.second.dead) { ++nDead; oldest = std::max(oldest, now - kv.second.deadAt); }
-                char b[560];
-                snprintf(b, sizeof b, "NOLA natnpc 10 s (host): npcs_classe=%d na_lista=%d enviados_med=%.1f looks=%d bytes_med=%.0f snapshots=%d custo med=%.2f max=%.2f ms sem_funcao=%d falhas_pe=%d | b162 aparencia fixa=%d aleatoria=%d vendedores=%d (linhas_tabela_perto=%d natvend=%d)"
-                         " | b168 natcb=%d em_combate=%d montagens=%d (dinamicas=%d) acertos=%d bytes_m_med=%.0f natmre=%d reenvios=%d",
+                char b[640];
+                snprintf(b, sizeof b, "npc.host10 all=%d listed=%d sent_avg=%.1f looks=%d avg_b=%.0f snaps=%d avg_ms=%.2f max_ms=%.2f no_fn=%d pe_fail=%d fixed=%d rand=%d vend=%d vend_rows=%d natvend=%d"
+                         " natcb=%d combat=%d monts=%d mont_dyn=%d hits=%d m_avg_b=%.0f natmre=%d mre=%d",
                          H.nall, (int)H.order.size(), H.sent / (double)std::max(1, H.snaps), H.looks, H.bytes / (double)std::max(1, H.snaps), H.snaps,
                          H.ms / std::max(1, H.snaps), H.msmax, g_noFn, g_peFail, H.nFixed, H.nRand, H.nVend, H.vendRows, C.natvend,
                          C.natcb, H.combat, H.monts, H.montDyn, H.hits, H.mBytes / (double)std::max(1, H.snaps), C.natmre, H.mRe);
                 char bb6[200];
-                snprintf(bb6, sizeof bb6, " | b196 natbullet=%d (%s) tiros_jogo=%d lista=%d entradas=%d falha_leitura=%d fora_thread=%d",
-                         C.natbullet, g_bState, g_bhShots, g_bhSel, g_bhSent, g_bhRead, g_bhOff);
-                char bm[200];
-                snprintf(bm, sizeof bm, " | m1 natmut=%d classes=%d mutantes_lista=%d mutantes_enviados=%d offanim=%d offvb=%d anim_ligada=%d devolvida=%d natpark=%d uids_park=%d listas_park=%d",
+                snprintf(bb6, sizeof bb6, " natbullet=%d b_state=%s b_shots=%d b_sel=%d b_sent=%d b_read=%d b_off=%d",
+                         C.natbullet, lf_q(g_bState).c_str(), g_bhShots, g_bhSel, g_bhSent, g_bhRead, g_bhOff);
+                char bm[220];
+                snprintf(bm, sizeof bm, " natmut=%d cls=%d mut_list=%d mut_sent=%d offanim=%d offvb=%d off_on=%d off_back=%d natpark=%d park_uids=%d park_lists=%d",
                          C.natmut, (int)g_cls.size(), H.nMut, H.nMutSent, C.offanim, C.offvb, H.offOn, H.offBack, C.natpark, H.nNu, H.nuSent);
                 char bg[200];
-                snprintf(bg, sizeof bg, " | ms1 natgait=%d marcha_mutante falhou=%d nenhuma=%d parado=%d andar=%d correr=%d sprint=%d trote=%d",
+                snprintf(bg, sizeof bg, " natgait=%d mut_mb=%d,%d,%d,%d,%d,%d,%d",
                          C.natgait, g_hMb[0], g_hMb[1], g_hMb[2], g_hMb[3], g_hMb[4], g_hMb[5], g_hMb[6]);
-                char ba[320];
-                snprintf(ba, sizeof ba, " | ma1 natmab=%d montagens_mutante=%d (dinamicas=%d) registros_m=%d reenvios_m=%d invis_sem_comp=%d visivel=%d invisivel=%d | i16d1 natcloak=%d atual_enviado=%d",
+                char ba[240];
+                snprintf(ba, sizeof ba, " natmab=%d mut_mon=%d mut_dyn=%d m_sent=%d m_re=%d inv=%d,%d,%d natcloak=%d cloak_cur=%d",
                          C.natmab, g_hmMon, g_hmDyn, g_hmSent, g_hmRe, g_hmInv[0], g_hmInv[1], g_hmInv[2], C.natcloak, g_hmCur);
                 char bq[160];
-                snprintf(bq, sizeof bq, " | zk1 natqg=%d linhas_com_guid=%d uids_com_guid=%d guid_lido=%d falhou=%d", C.natqg, H.nQgRows, H.nQgNu, g_qgCalls, g_qgFail);
-                logl(std::string(b) + " | b191c cobertura_enviada=" + std::to_string(g_covSent) + " | b191g gerador_lido=" + std::to_string(g_genSent) + " | b191h arma_reler=" + std::to_string(g_wpReread) + bb6 + bm + bg + ba + bq + " | i16a5 natrhost=" + std::to_string(C.natrhost) + " raio=" + std::to_string(std::lround(H.nr)) + " fonte=" + (H.rSrc == 1 ? "alife" : H.rSrc == 2 ? "natr(falha)" : "natr") +
-                     " | i16lk natlooksec=" + std::to_string(C.natlooksec) + " natmutlook=" + std::to_string(C.natmutlook) + " looks_mutante=" + std::to_string(g_mutLookH) +
-                     " | i16cl natfar=" + std::to_string(C.natfar) + " corpos_listados=" + std::to_string(nDead) + " corpo_mais_velho=" + std::to_string(std::lround(oldest)) + " s natdeadall=" + std::to_string(C.natdeadall) + " corpos_antigos=" + std::to_string(H.fd.nAll));
+                snprintf(bq, sizeof bq, " natqg=%d qg_rows=%d qg_nu=%d qg_calls=%d qg_fail=%d", C.natqg, H.nQgRows, H.nQgNu, g_qgCalls, g_qgFail);
+                logl(std::string(b) + " cov_sent=" + std::to_string(g_covSent) + " gen_sent=" + std::to_string(g_genSent) + " wp_reread=" + std::to_string(g_wpReread) + bb6 + bm + bg + ba + bq + " natrhost=" + std::to_string(C.natrhost) + " rad_cm=" + std::to_string(std::lround(H.nr)) + " rad_src=" + (H.rSrc == 1 ? "alife" : H.rSrc == 2 ? "natr_fail" : "natr") +
+                     " natlooksec=" + std::to_string(C.natlooksec) + " natmutlook=" + std::to_string(C.natmutlook) + " mut_looks=" + std::to_string(g_mutLookH) +
+                     " natfar=" + std::to_string(C.natfar) + " dead_listed=" + std::to_string(nDead) + " dead_oldest_s=" + std::to_string(std::lround(oldest)) + " natdeadall=" + std::to_string(C.natdeadall) + " dead_old=" + std::to_string(H.fd.nAll));
                 g_mutLookH = 0;
                 if (g_propLookups || g_propMisses)
                 {
                     std::string who;
-                    for (auto& [k, v] : g_propMissWho) { if (!who.empty()) who += "; "; who += k + " x" + std::to_string(v); }
-                    logl(std::string("NOLA natprops 10 s (host): lookups=") + std::to_string(g_propLookups) +
+                    for (auto& [k, v] : g_propMissWho) { if (!who.empty()) who += ","; who += k + ":" + std::to_string(v); }
+                    logl(std::string("npc.props10 role=host lookups=") + std::to_string(g_propLookups) +
                          " hit=" + std::to_string(g_propHits) + " miss=" + std::to_string(g_propMisses) +
-                         " quem=" + (who.empty() ? std::string("-") : who));
+                         " who=" + (who.empty() ? std::string("none") : lf_q(who)));
                     g_propLookups = g_propHits = g_propMisses = 0;
                     g_propMissWho.clear();
                 }
                 if (C.natlegs)
                 {
                     char bl[260];
-                    snprintf(bl, sizeof bl, " | natmbh=%d humanos_andando marcha falhou=%d nenhuma=%d parado=%d andar=%d correr=%d sprint=%d trote=%d | sem_socket=%d custo med=%.1f max=%.1f us (n=%d)",
+                    snprintf(bl, sizeof bl, " natmbh=%d hum_mb=%d,%d,%d,%d,%d,%d,%d no_sock=%d avg_us=%.1f max_us=%.1f calls=%d",
                              C.natmbh, g_hMbH[0], g_hMbH[1], g_hMbH[2], g_hMbH[3], g_hMbH[4], g_hMbH[5], g_hMbH[6], g_lgNoSock, g_lgUs / std::max(1, g_lgCalls), g_lgUsMax, g_lgCalls);
-                    logl("NOLA natlegs 10 s (host): natlegs=" + std::to_string(C.natlegs) + " " + g_lgHost.text("referencia_host") + " | " + g_lgHostM.text("referencia_host_mutante") + bl + " | fora_da_tela=" + std::to_string(g_lgOffH));
+                    logl("npc.legs10 role=host on=" + std::to_string(C.natlegs) + " " + g_lgHost.text("host") + " " + g_lgHostM.text("host_mut") + bl + " offscreen=" + std::to_string(g_lgOffH));
                 }
                 if (H.mc)
                 {
-                    std::string m = "NOLA natnpc mc 10 s (host): natmc=" + std::to_string(C.natmc) + " jogadores=" + std::to_string(H.nPl) + " max=" + std::to_string(H.nPlMax) +
-                                    " uniao=" + std::to_string(H.nUnion) + " alvos_aggro=" + std::to_string(g_agN) + " snapshots=" + std::to_string(H.mcSnaps);
+                    std::string m = "npc.mc10 role=host on=" + std::to_string(C.natmc) + " players=" + std::to_string(H.nPl) + " max=" + std::to_string(H.nPlMax) +
+                                    " union=" + std::to_string(H.nUnion) + " aggro_tgts=" + std::to_string(g_agN) + " snaps=" + std::to_string(H.mcSnaps);
                     for (int v = 0; v < s2nmc::kViews; ++v)
                     {
                         char vb[160];
-                        snprintf(vb, sizeof vb, " | v%d pid=%d lista=%d enviados_med=%.1f bytes_med=%.0f bytes_max=%zu", v, v + 1, (int)H.ordV[v].size(),
-                                 H.mcN[v] / (double)std::max(1, H.mcSnaps), H.mcBytes[v] / (double)std::max(1, H.mcSnaps), H.mcMax[v]);
+                        snprintf(vb, sizeof vb, " v%d_list=%d v%d_sent_avg=%.1f v%d_avg_b=%.0f v%d_max_b=%zu", v, (int)H.ordV[v].size(),
+                                 v, H.mcN[v] / (double)std::max(1, H.mcSnaps), v, H.mcBytes[v] / (double)std::max(1, H.mcSnaps), v, H.mcMax[v]);
                         m += vb;
                     }
                     logl(m);
@@ -4287,7 +4349,7 @@ namespace
         if (t - at > 10) { at = t; n = 0; }
         if (n++ >= 20) return;
         char b[220];
-        snprintf(b, sizeof b, "NOLA deadmask: action=%s mask_gen=%llu actor_gen=%u host_uid=%d last_uid=%d age=%.1f", action,
+        snprintf(b, sizeof b, "npc.deadmask act=%s mask_gen=%llu actor_gen=%u uid=%d last_uid=%d age_s=%.1f", action,
                  (unsigned long long)K.maskGen, e.actorGen, e.h.uid, e.lastUid, now - (e.killAt > 0 ? e.killAt : now));
         logl(b);
     }
@@ -4444,7 +4506,7 @@ namespace
         if (!e.h.qg.empty() && std::find(rq.begin(), rq.end(), e.h.qg) == rq.end()) rq.push_back(e.h.qg);
         for (auto& k : rq) { K.rowQg.erase(k); K.byQg.erase(k); K.hq.erase(k); }
         for (auto it = K.pkLogged.begin(); it != K.pkLogged.end();) it = ((*it >> 2) == (uint64_t)(uint32_t)oldUid) ? K.pkLogged.erase(it) : std::next(it);
-        logl("NOLA identity: reset old_key=" + std::to_string(oldKey) + " uid=" + std::to_string(oldUid) + " gen=" + std::to_string(oldGen) + " name=" + oldName + (newerByUid ? " newer_byUid=kept" : ""));
+        logl("npc.identity_reset old_key=" + std::to_string(oldKey) + " uid=" + std::to_string(oldUid) + " gen=" + std::to_string(oldGen) + " nm=" + oldName + (newerByUid ? " newer_by_uid=kept" : ""));
         e = Ent{};
     }
     auto ent_key(int32_t uid, const std::string& nm) -> int32_t
@@ -4661,7 +4723,7 @@ namespace
         std::string nm = "?", cl = "?";
         try { nm = w2u(o->GetName()); if (UClass* c = o->GetClassPrivate()) cl = w2u(c->GetName()); } catch (...) {}
         char b[400];
-        snprintf(b, sizeof b, "NOLA clinert: ataque de NPC local cortado na fonte (MakeAttack) %s classe=%s motivo=%s #%ld", nm.c_str(), cl.c_str(), why == 1 ? "inerte" : "escondido", g_inLogN);
+        snprintf(b, sizeof b, "npc.clinert_cut why=%s actor=%s cls=%s n=%ld", why == 1 ? "inert" : "hidden", lf_q(nm).c_str(), lf_q(cl).c_str(), g_inLogN);
         logl(b);
     }
 
@@ -4675,8 +4737,8 @@ namespace
     uintptr_t g_mpLastRet = 0;
     std::string g_mpLastWho = "-";
     thread_local UObject* g_maCur = nullptr;
-    const char* g_mpState = "nao instalado";
-    const char* g_maState = "nao instalado";
+    const char* g_mpState = "not_installed";
+    const char* g_maState = "not_installed";
     auto mem_eq_seh(const uint8_t* p, const uint8_t* b, size_t n) -> bool
     {
         __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -4692,7 +4754,7 @@ namespace
             {
                 bool ours = is_ours(g_maCur);
                 ours ? ++g_mpCopy : ++g_mpFree;
-                try { g_mpLastWho = std::string(ours ? "copia " : "livre ") + w2u(g_maCur->GetName()); } catch (...) { g_mpLastWho = "?"; }
+                try { g_mpLastWho = std::string(ours ? "copy:" : "free:") + w2u(g_maCur->GetName()); } catch (...) { g_mpLastWho = "?"; }
             }
             if (C.montnull) return 0.f;
         }
@@ -5014,10 +5076,10 @@ namespace
             if (g_bhDet) { g_bhDet->unHook(); delete g_bhDet; g_bhDet = nullptr; g_bhTramp = 0; }
             if (g_bpDet) { g_bpDet->unHook(); delete g_bpDet; g_bpDet = nullptr; g_bpTramp = 0; }
             if (g_bvDet) { g_bvDet->unHook(); delete g_bvDet; g_bvDet = nullptr; g_bvTramp = 0; }
-            g_bState = !okE ? "bytes diferentes (exe novo?)" : !v ? "vf_370 falhou" : !pt ? "acfd68 falhou" : !h ? "6b73a6 falhou" : !i ? "ad6130 falhou" : "e88d2a falhou";
+            g_bState = !okE ? "sig_mismatch" : !v ? "vf_370_failed" : !pt ? "acfd68_failed" : !h ? "6b73a6_failed" : !i ? "ad6130_failed" : "e88d2a_failed";
             C.natbullet = 0;
         }
-        logl(std::string("NOLA b196 natbullet: ") + g_bState);
+        logl(std::string("npc.bullet_install ok=") + (sp ? "1" : "0") + " state=" + g_bState);
     }
     using DmgFn = void (*)(void*, void*, char);
     using DdBuildFn = void* (*)(void*, const void*);
@@ -5027,7 +5089,7 @@ namespace
     PLH::x64Detour* g_ddDet = nullptr;
     std::atomic<bool> g_ddShuttingDown{false};
     uint8_t* g_ddBuild = nullptr; uint8_t* g_ddDtor = nullptr;
-    const char* g_ddState = "nao instalado";
+    const char* g_ddState = "not_installed";
     volatile uintptr_t g_ddTgt = 0, g_ddPup = 0;
     volatile uint32_t g_ddTgtId = 0xFFFFFFFFu;
     volatile ULONGLONG g_ddUpdAt = 0;
@@ -5205,7 +5267,7 @@ namespace
     using GsFn = uint32_t (*)(uint8_t*);
     uint64_t g_gsTramp = 0;
     PLH::x64Detour* g_gsDet = nullptr;
-    const char* g_gsState = "nao instalado";
+    const char* g_gsState = "not_installed";
     volatile LONG g_gsCp = 0, g_gsOv = 0, g_gsIdle = 0, g_gsMv = 0, g_gsWhy[6] = {};
     auto gs_rec_seh(const uint8_t* m) -> uintptr_t { __try { return *reinterpret_cast<const uintptr_t*>(m + 8); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; } }
     auto gs_why_seh(const uint8_t* m) -> int
@@ -5241,15 +5303,15 @@ namespace
         static const uint8_t kGs[] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0xB3, 0x01, 0x80, 0xB9, 0x18, 0x02, 0x00, 0x00, 0x01, 0x77, 0x0C,
                                       0x48, 0x89, 0xCE, 0x80, 0xB9, 0xA8, 0x00, 0x00, 0x00, 0x01};
         uint8_t* gs = base + 0x239895c;
-        if (!mem_eq_seh(gs, kGs, sizeof kGs)) { g_gsState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(gs, kGs, sizeof kGs)) { g_gsState = "sig_mismatch"; return; }
         g_gsDet = new x0::hot::Detour((uint64_t)gs, (uint64_t)&gs_detour, &g_gsTramp);
-        if (g_gsDet->hook()) g_gsState = "on"; else { delete g_gsDet; g_gsDet = nullptr; g_gsTramp = 0; g_gsState = "FALHOU"; }
+        if (g_gsDet->hook()) g_gsState = "on"; else { delete g_gsDet; g_gsDet = nullptr; g_gsTramp = 0; g_gsState = "failed"; }
     }
     using LuFn = void (*)(uint8_t*);
     using TagFn = uint64_t (*)(uintptr_t, uint64_t);
     uint64_t g_luTramp = 0;
     PLH::x64Detour* g_luDet = nullptr;
-    const char* g_luState = "nao instalado";
+    const char* g_luState = "not_installed";
     TagFn g_luClr = nullptr, g_luAdd = nullptr;
     using PrmFn = float (*)(uintptr_t, uint8_t);
     PrmFn g_luPrm = nullptr;
@@ -5472,18 +5534,18 @@ namespace
         static const uint8_t kClr[] = {0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x05};
         static const uint8_t kAdd[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0xD6, 0x48, 0x8B, 0x05};
         uint8_t* lu = base + 0x2397454;
-        if (!mem_eq_seh(lu, kLu, sizeof kLu) || !mem_eq_seh(base + 0x53671c, kClr, sizeof kClr) || !mem_eq_seh(base + 0x53677a, kAdd, sizeof kAdd)) { g_luState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(lu, kLu, sizeof kLu) || !mem_eq_seh(base + 0x53671c, kClr, sizeof kClr) || !mem_eq_seh(base + 0x53677a, kAdd, sizeof kAdd)) { g_luState = "sig_mismatch"; return; }
         g_luClr = reinterpret_cast<TagFn>(base + 0x53671c);
         g_luAdd = reinterpret_cast<TagFn>(base + 0x53677a);
         static const uint8_t kPrm[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD3, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0xB9, 0x68, 0x06, 0x00, 0x00, 0x80, 0xBF, 0xE8, 0x01, 0x00, 0x00, 0x00};
         if (mem_eq_seh(base + 0x8ea172, kPrm, sizeof kPrm)) g_luPrm = reinterpret_cast<PrmFn>(base + 0x8ea172);
         g_luDet = new x0::hot::Detour((uint64_t)lu, (uint64_t)&lu_detour, &g_luTramp);
-        if (g_luDet->hook()) g_luState = "on"; else { delete g_luDet; g_luDet = nullptr; g_luTramp = 0; g_luState = "FALHOU"; }
+        if (g_luDet->hook()) g_luState = "on"; else { delete g_luDet; g_luDet = nullptr; g_luTramp = 0; g_luState = "failed"; }
     }
     using TbFn = uint64_t (*)(uint8_t*, float);
     uint64_t g_tbTramp = 0;
     PLH::x64Detour* g_tbDet = nullptr;
-    const char* g_tbState = "nao instalado";
+    const char* g_tbState = "not_installed";
     volatile LONG g_tbCall = 0, g_tbCp = 0, g_tbFill = 0, g_tbStock = 0, g_tbGrow = 0, g_tbFail = 0, g_tbIdle = 0, g_tbStill = 0, g_tbVel = 0, g_tbVelBad = 0, g_tbVelJump = 0;
     auto tb_idle_seh(uint8_t* x) -> int
     {
@@ -5648,14 +5710,14 @@ namespace
     {
         static const uint8_t kTb[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0xB8, 0x68, 0x22, 0x00, 0x00, 0xE8};
         uint8_t* tb = base + 0x237106c;
-        if (!mem_eq_seh(tb, kTb, sizeof kTb)) { g_tbState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(tb, kTb, sizeof kTb)) { g_tbState = "sig_mismatch"; return; }
         g_tbDet = new x0::hot::Detour((uint64_t)tb, (uint64_t)&tb_detour, &g_tbTramp);
-        if (g_tbDet->hook()) g_tbState = "on"; else { delete g_tbDet; g_tbDet = nullptr; g_tbTramp = 0; g_tbState = "FALHOU"; }
+        if (g_tbDet->hook()) g_tbState = "on"; else { delete g_tbDet; g_tbDet = nullptr; g_tbTramp = 0; g_tbState = "failed"; }
     }
     using NwFn = void (*)(uint8_t*, uint8_t*, float);
     uint64_t g_nwTramp = 0;
     PLH::x64Detour* g_nwDet = nullptr;
-    const char* g_nwState = "nao instalado";
+    const char* g_nwState = "not_installed";
     struct NwSnap
     {
         int32_t n = 0;
@@ -5700,15 +5762,15 @@ namespace
         static const uint8_t kNwRst[] = {0x80, 0xB9, 0xC8, 0x12, 0x00, 0x00, 0x00};
         static const uint8_t kTp[] = {0x80, 0x89, 0x44, 0x05, 0x00, 0x00, 0x20, 0xC6, 0x81, 0xC8, 0x12, 0x00, 0x00, 0x01};
         uint8_t* nw = base + 0x2167e2a;
-        if (!mem_eq_seh(nw, kNw, sizeof kNw) || !mem_eq_seh(nw + 0x61, kNwRst, sizeof kNwRst) || !mem_eq_seh(base + 0x116bb94, kTp, sizeof kTp)) { g_nwState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(nw, kNw, sizeof kNw) || !mem_eq_seh(nw + 0x61, kNwRst, sizeof kNwRst) || !mem_eq_seh(base + 0x116bb94, kTp, sizeof kTp)) { g_nwState = "sig_mismatch"; return; }
         g_nwDet = new x0::hot::Detour((uint64_t)nw, (uint64_t)&nw_detour, &g_nwTramp);
-        if (g_nwDet->hook()) g_nwState = "on"; else { delete g_nwDet; g_nwDet = nullptr; g_nwTramp = 0; g_nwState = "FALHOU"; }
+        if (g_nwDet->hook()) g_nwState = "on"; else { delete g_nwDet; g_nwDet = nullptr; g_nwTramp = 0; g_nwState = "failed"; }
     }
     using WpFn = uint32_t (*)(uint8_t*, uint32_t, float, uint32_t);
     uint64_t g_wpTramp = 0, g_wiTramp = 0;
     PLH::x64Detour* g_wpDet = nullptr;
     PLH::x64Detour* g_wiDet = nullptr;
-    const char* g_wpState = "nao instalado";
+    const char* g_wpState = "not_installed";
     auto wp_block(uint8_t* self) -> bool
     {
         if (!C.natwpnlocal || t_wpnOurs > 0) return false;
@@ -5744,11 +5806,11 @@ namespace
         static const uint8_t kWi[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00, 0x0F, 0x29, 0xB4, 0x24, 0xB0};
         uint8_t* wp = base + 0xc60660;
         uint8_t* wi = base + 0xc60752;
-        if (!mem_eq_seh(wp, kWp, sizeof kWp) || !mem_eq_seh(wi, kWi, sizeof kWi)) { g_wpState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(wp, kWp, sizeof kWp) || !mem_eq_seh(wi, kWi, sizeof kWi)) { g_wpState = "sig_mismatch"; return; }
         g_wpDet = new x0::hot::Detour((uint64_t)wp, (uint64_t)&wp_wrap_detour, &g_wpTramp);
-        if (!g_wpDet->hook()) { delete g_wpDet; g_wpDet = nullptr; g_wpTramp = 0; g_wpState = "FALHOU"; return; }
+        if (!g_wpDet->hook()) { delete g_wpDet; g_wpDet = nullptr; g_wpTramp = 0; g_wpState = "failed"; return; }
         g_wiDet = new x0::hot::Detour((uint64_t)wi, (uint64_t)&wp_impl_detour, &g_wiTramp);
-        if (g_wiDet->hook()) g_wpState = "on"; else { delete g_wiDet; g_wiDet = nullptr; g_wiTramp = 0; g_wpState = "so wrapper"; }
+        if (g_wiDet->hook()) g_wpState = "on"; else { delete g_wiDet; g_wiDet = nullptr; g_wiTramp = 0; g_wpState = "wrapper_only"; }
     }    auto is_rat_swarm_cls(UObject* a) -> bool;
     auto swarm_sync_actor(UObject* a, double hp, double mh, bool hostSide) -> void;
     auto hp_mirror(const Ent& e, UObject* a) -> void
@@ -5895,7 +5957,7 @@ namespace
     static constexpr uint32_t kRvaSwarmSim2 = 0x2552C4E;
     uint64_t g_sp2Tramp = 0;
     PLH::x64Detour* g_sp2Det = nullptr;
-    const char* g_sp2State = "nao instalado";
+    const char* g_sp2State = "not_installed";
     volatile LONG g_sp2Tx = 0, g_sp2TxRats = 0, g_sp2Zero = 0, g_sp2LastUid = 0, g_sp2LastDmgX100 = 0;
     int g_sp2CliSync = 0, g_sp2HostSync = 0;
     std::unordered_map<const void*, bool> g_ratSwarmClsCache;
@@ -5997,8 +6059,8 @@ namespace
             if (C.natlog && (n <= 30 || n % 50 == 0))
             {
                 char b[240];
-                snprintf(b, sizeof b, "NOLA natswarm %s alpha: actor=%s hp=%.1f/%.1f alive=%d->%d/%d #%d",
-                         hostSide ? "host" : "client", w2u(a->GetName()).c_str(), hp, mh, curAlive, targetAlive, total, n);
+                snprintf(b, sizeof b, "npc.swarm_alpha side=%s actor=%s hp=%.1f max_hp=%.1f alive_from=%d alive_to=%d total=%d n=%d",
+                         hostSide ? "host" : "client", lf_q(w2u(a->GetName())).c_str(), hp, mh, curAlive, targetAlive, total, n);
                 logl(b);
             }
         }
@@ -6062,12 +6124,12 @@ namespace
             0x48, 0x81, 0xEC, 0x78, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0xBC, 0x24,
             0x60, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0xB4
         };
-        if (!sp2_buildchk_ok(base)) { g_sp2State = "buildchk falhou"; return; }
+        if (!sp2_buildchk_ok(base)) { g_sp2State = "buildchk_failed"; return; }
         uint8_t* sp2 = base + kRvaSwarmSim2;
-        if (!mem_eq_seh(sp2, kSp2, sizeof kSp2)) { g_sp2State = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(sp2, kSp2, sizeof kSp2)) { g_sp2State = "sig_mismatch"; return; }
         g_sp2Det = new x0::hot::Detour((uint64_t)sp2, (uint64_t)&sp2_detour, &g_sp2Tramp);
         if (g_sp2Det->hook()) g_sp2State = "on";
-        else { delete g_sp2Det; g_sp2Det = nullptr; g_sp2Tramp = 0; g_sp2State = "FALHOU"; }
+        else { delete g_sp2Det; g_sp2Det = nullptr; g_sp2Tramp = 0; g_sp2State = "failed"; }
     }
     struct SRaw { uint32_t atk = 0; float dmg = 0; uint8_t ty = 0, src = 0; int64_t ms = 0; };
     SRWLOCK g_dsLock = SRWLOCK_INIT;
@@ -6131,7 +6193,7 @@ namespace
     auto cp_log_flush() -> void
     {
         if (InterlockedExchange(&g_cpBleedNote, 0) != 0 && C.natlog)
-            logl("NOLA cpbleed: suppressed native copy ArmorDamage/Bleeding/BleedingChance");
+            logl("npc.cpbleed act=suppressed");
         std::vector<CpLogEv> q;
         AcquireSRWLockExclusive(&g_cpLogLock);
         q.swap(g_cpLogQ);
@@ -6143,7 +6205,7 @@ namespace
             if (C.natlog && cpLogTotal > 0)
             {
                 char sb[220];
-                snprintf(sb, sizeof sb, "NOLA cpdamage summary: hits=%d last_uid=%d last_pre_prot=%.2f", cpLogTotal, cpLastUid, cpLastKeep);
+                snprintf(sb, sizeof sb, "npc.cpdmg10 hits=%d last_uid=%d last_pre_prot=%.2f", cpLogTotal, cpLastUid, cpLastKeep);
                 logl(sb);
             }
             LONG spTx = InterlockedExchange(&g_sp2Tx, 0);
@@ -6152,7 +6214,7 @@ namespace
             if (C.natlog && (spTx > 0 || spZero > 0))
             {
                 char sb[240];
-                snprintf(sb, sizeof sb, "NOLA natswarm client tx 10s: events=%ld rats=%ld zeroed=%ld last_uid=%ld last_dmg=%.2f",
+                snprintf(sb, sizeof sb, "npc.swarm_tx10 events=%ld rats=%ld zeroed=%ld last_uid=%ld last_dmg=%.2f",
                          spTx, spRats, spZero, (long)g_sp2LastUid, (double)g_sp2LastDmgX100 / 100.0);
                 logl(sb);
             }
@@ -6167,8 +6229,8 @@ namespace
             {
                 char cb[420];
                 std::string bone = ev.r.bi ? w2u(FName(ev.r.bi, 0u).ToString()) : std::string("None");
-                snprintf(cb, sizeof cb, "NOLA cpdamage: local_uid=%llu copy_uid=%d pre_prot=%.2f armor=%.2f ap=%.2f bleed=%.2f chance=%.2f type=%u src=%u bone=%s diff=%s applied=0.01 q=%d",
-                         (unsigned long long)ev.luid, ev.uid, ev.keep, ev.r.f[1], ev.r.f[2], ev.r.f[3], ev.r.f[4], (unsigned)ev.r.ty, (unsigned)ev.r.src, bone.c_str(), diff.c_str(), ev.slot);
+                snprintf(cb, sizeof cb, "npc.cpdmg uid=%d luid=%llu pre_prot=%.2f armor=%.2f ap=%.2f bleed=%.2f chance=%.2f type=%u src=%u bone=%s diff=%s applied=0.01 q=%d",
+                         ev.uid, (unsigned long long)ev.luid, ev.keep, ev.r.f[1], ev.r.f[2], ev.r.f[3], ev.r.f[4], (unsigned)ev.r.ty, (unsigned)ev.r.src, lf_q(bone).c_str(), diff.empty() ? "none" : lf_q(diff).c_str(), ev.slot);
                 logl(cb);
             }
         }
@@ -6311,8 +6373,8 @@ namespace
                 if (C.natlog && (++g_ddLogN <= 30 || g_ddLogN % 50 == 0))
                 {
                     char b[300];
-                    snprintf(b, sizeof b, "NOLA b206 natdmg (host): golpe no alvo do cliente seq=%d dano=%.2f armadura=%.2f perfuracao=%.2f sangra=%.2f/%.2f osso=%s tipo=%u fonte=%u atacante=0x%x (consumido, enviado) #%d",
-                             h.seq, r.f[0], r.f[1], r.f[2], r.f[3], r.f[4], h.bone.c_str(), (unsigned)r.ty, (unsigned)r.src, r.atk, g_ddLogN);
+                    snprintf(b, sizeof b, "npc.dmg_host seq=%d dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f bleed_ch=%.2f bone=%s type=%u src=%u atk=0x%x n=%d",
+                             h.seq, r.f[0], r.f[1], r.f[2], r.f[3], r.f[4], lf_q(h.bone).c_str(), (unsigned)r.ty, (unsigned)r.src, r.atk, g_ddLogN);
                     logs.push_back(b);
                 }
             }
@@ -6323,7 +6385,7 @@ namespace
             x0::io_urgent("nd_hit");
             if (nola::diag::enabled())
                 nola::diag::note("SYNC|dmg|nd", "host_send", now_s(), [&] {
-                    return std::string("NOLA SYNC natdmg host: queued=") + std::to_string(logs.size()) + " bytes=" + std::to_string(out.size()) + nola::time::st(wnow);
+                    return std::string("npc.dmg_sync role=host queued=") + std::to_string(logs.size()) + " len_b=" + std::to_string(out.size()) + nola::time::st(wnow);
                 });
         }
         for (auto& l : logs) logl(l);
@@ -6456,7 +6518,7 @@ namespace
                     if (C.natlog && (++g_dcLosLogN <= 30 || g_dcLosLogN % 50 == 0))
                     {
                         char b[240];
-                        snprintf(b, sizeof b, "NOLA b206 natdmg (cliente): wallbang bloqueado (ndlos) seq=%d atk=0x%x dano=%.1f host_dist=%.0fm #%d",
+                        snprintf(b, sizeof b, "npc.dmg_los_blk seq=%d atk=0x%x dmg=%.1f host_dist_m=%.0f n=%d",
                                  sq, a.atk, a.f[0], losHdm, g_dcLosLogN);
                         logl(b);
                     }
@@ -6486,9 +6548,9 @@ namespace
             {
                 char b[360];
                 char ld[96] = {};
-                if (losDiag > 0) snprintf(ld, sizeof ld, " los_pass=%d atk=0x%x hdist=%.0fm", losDiag, a.atk, losHdm);
-                snprintf(b, sizeof b, "NOLA b206 natdmg (cliente): seq=%d dano=%.2f%s armadura=%.2f perfuracao=%.2f osso=%s tipo=%u fonte=%u hp %.2f -> %.2f idade=%.0f ms%s #%d",
-                         sq, got, got < want ? " (teto)" : "", a.f[1], a.f[2], bone.c_str(), (unsigned)a.ty, (unsigned)a.src, hp0, hp1, age, ld, g_dcLogN);
+                if (losDiag > 0) snprintf(ld, sizeof ld, " los_pass=%d atk=0x%x hdist_m=%.0f", losDiag, a.atk, losHdm);
+                snprintf(b, sizeof b, "npc.dmg_cli seq=%d dmg=%.2f cap=%d armor=%.2f ap=%.2f bone=%s type=%u src=%u hp0=%.2f hp1=%.2f age_ms=%.0f%s n=%d",
+                         sq, got, got < want ? 1 : 0, a.f[1], a.f[2], lf_q(bone).c_str(), (unsigned)a.ty, (unsigned)a.src, hp0, hp1, age, ld, g_dcLogN);
                 logl(b);
             }
         }
@@ -6514,14 +6576,14 @@ namespace
             if (ddTgtN || ddSentN || ddPupN)
             {
                 char b[400];
-                snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (host): natdmg=%d (%s) golpes_no_alvo=%ld (consumidos) guardados=%ld dano=%.1f entradas_enviadas=%ld sem_atacante=%ld tiro_host=%ld sangramento=%ld falha_leitura=%ld golpes_no_boneco=%ld",
+                snprintf(b, sizeof b, "npc.dmg10 role=host on=%d state=%s tgt_hits=%ld kept=%ld dmg=%.1f sent=%ld no_atk=%ld host_shot=%ld bleed=%ld read_fail=%ld pup_hits=%ld",
                          C.natdmg, g_ddState, ddTgtN, ddKept, ddSum, ddSentN, ddNoAtk, ddHost, ddBleed, ddRead, ddPupN);
                 logl(b);
             }
             if (g_dcRx)
             {
                 char b[400];
-                snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (cliente): natdmg=%d (%s) entradas=%d novos=%d perdidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f morto=%d protecao=%d teto=%d los=%d sem_pawn=%d desligado=%d mal_formados=%d excecao=%d idade med=%.0f max=%.0f ms",
+                snprintf(b, sizeof b, "npc.dmg10 role=client on=%d state=%s rx=%d new=%d lost=%d ok=%d dmg=%.1f hp_lost=%.1f dead=%d prot=%d cap=%d los=%d no_pawn=%d off=%d bad=%d exc=%d age_avg_ms=%.0f age_max_ms=%.0f",
                          C.natdmg, g_ddState, g_dcRx, g_dcNew, g_dcLost, g_dcOk, g_dcSum, g_dcHp, g_dcDead, g_dcProt, g_dcCap, g_dcLos, g_dcNoEnt, g_dcOff, g_dcBad, g_dcExc,
                          g_dcOk ? g_dcAgeSum / g_dcOk : 0.0, g_dcAgeMax);
                 logl(b);
@@ -6529,14 +6591,14 @@ namespace
             if (cpSeen || cpMaxN || cpHpSet)
             {
                 char b[360];
-                snprintf(b, sizeof b, "NOLA natcpdmg 10 s (cliente): natcpdmg=%d copias_vivas_max=%ld golpes_nativos_nas_copias=%ld descartados=%ld reacao_sem_dano=%ld aplicados=%ld | natcphp=%d hp_espelhado=%ld ok=%ld falha=%ld erro_max_antes=%.1f",
+                snprintf(b, sizeof b, "npc.cpdmg_stat10 on=%d live_max=%ld seen=%ld drop=%ld flinch=%ld ok=%ld cphp=%d hp_set=%ld hp_ok=%ld hp_fail=%ld hp_err_max=%.1f",
                          g_cpOn, cpMaxN, cpSeen, cpDrop, cpFlinch, cpSeen - cpDrop - cpFlinch, g_cpHp, cpHpSet, cpHpOk, cpHpFail, cpHpErrMax);
                 logl(b);
             }
             if (killGun || killFall || killByp)
             {
                 char b[160];
-                snprintf(b, sizeof b, "NOLA natdeathfx 10 s (cliente): natdeathfx=%d gun=%ld fallback_apos_tiro=%ld bypass_dd=%ld", C.natdeathfx, killGun, killFall, (long)killByp);
+                snprintf(b, sizeof b, "npc.deathfx10 on=%d gun=%ld fallback=%ld bypass_dd=%ld", C.natdeathfx, killGun, killFall, (long)killByp);
                 logl(b);
             }
         }
@@ -6557,8 +6619,8 @@ namespace
                 if (g_ddDet && g_ddDet->isHooked()) g_ddDet->unHook();
             });
         }
-        else { g_ddState = ok ? "650bee falhou" : "bytes diferentes (exe novo?)"; C.natdmg = 0; }
-        logl(std::string("NOLA b206 natdmg: damage entry FUN_140650bee ") + g_ddState);
+        else { g_ddState = ok ? "detour_failed" : "sig_mismatch"; C.natdmg = 0; }
+        logl(std::string("npc.dmg_install ok=") + (std::strcmp(g_ddState, "on") == 0 ? "1" : "0") + " state=" + g_ddState);
     }
     struct StEnt { std::atomic<uintptr_t> ai{0}; std::atomic<int32_t> st{0}; std::atomic<uint64_t> t{0}; };
     constexpr int kStN = 512;
@@ -6566,11 +6628,11 @@ namespace
     using OwnStFn = uint64_t (*)(void**);
     uint64_t g_stTramp = 0;
     PLH::x64Detour* g_stDet = nullptr;
-    const char* g_stState = "nao instalado";
+    const char* g_stState = "not_installed";
     volatile LONG g_stForced = 0, g_stSame = 0;
     using LookReqFn = void (*)(void*, uint8_t*);
     LookReqFn g_lkFn = nullptr;
-    const char* g_lkState = "nao instalado";
+    const char* g_lkState = "not_installed";
     auto look_stop_raw(uint8_t* a, uint8_t* ai, uint8_t* lad) -> int
     {
         __try
@@ -6644,11 +6706,11 @@ namespace
     using InvMgrFn = void (*)(void*, float, uint8_t*);
     uint64_t g_imTramp = 0;
     PLH::x64Detour* g_imDet = nullptr;
-    const char* g_imState = "nao instalado";
+    const char* g_imState = "not_installed";
     volatile LONG g_imHit = 0, g_imForced = 0, g_imWr = 0, g_imDead = 0, g_imExc = 0;
     using InvApplyFn = void (*)(void*);
     InvApplyFn g_iaFn = nullptr;
-    const char* g_iaState = "nao instalado";
+    const char* g_iaState = "not_installed";
     int g_clSnap = 0, g_clRe = 0, g_clExc = 0, g_clRx = 0, g_clMaxErr = 0;
     auto cloak_apply_seh(uint8_t* ic, float v) -> int
     {
@@ -6744,7 +6806,7 @@ namespace
     using InvCntFn = uint32_t (*)(void*, void*);
     uint64_t g_ivTramp = 0;
     PLH::x64Detour* g_ivDet = nullptr;
-    const char* g_ivState = "nao instalado";
+    const char* g_ivState = "not_installed";
     volatile LONG g_ivCalls = 0, g_ivGuard = 0, g_ivGuardTot = 0;
     volatile uintptr_t g_ivLastRet = 0;
     auto inv_unsafe(void* a) -> bool
@@ -6780,9 +6842,9 @@ namespace
         if (mem_eq_seh(iv, kIvA, sizeof kIvA) && mem_eq_seh(iv + 0x18, kIvB, sizeof kIvB))
         {
             g_ivDet = new x0::hot::Detour((uint64_t)iv, (uint64_t)&iv_detour, &g_ivTramp);
-            if (g_ivDet->hook()) g_ivState = "on"; else { delete g_ivDet; g_ivDet = nullptr; g_ivTramp = 0; g_ivState = "FALHOU"; }
+            if (g_ivDet->hook()) g_ivState = "on"; else { delete g_ivDet; g_ivDet = nullptr; g_ivTramp = 0; g_ivState = "failed"; }
         }
-        else g_ivState = "bytes diferentes (exe novo?)";
+        else g_ivState = "sig_mismatch";
     }
     constexpr int kThN = 512;
     std::atomic<uintptr_t> g_thTab[kThN]{};
@@ -6793,8 +6855,8 @@ namespace
     PLH::x64Detour* g_thDet = nullptr;
     PLH::x64Detour* g_hoDet = nullptr;
     U8Fn g_thSecond = nullptr;
-    const char* g_thState = "nao instalado";
-    const char* g_hoState = "nao instalado";
+    const char* g_thState = "not_installed";
+    const char* g_hoState = "not_installed";
     volatile LONG g_thKeep = 0, g_thNat = 0;
     int g_hoSkip = 0, g_ssW = 0, g_ssClr = 0;
     auto thr_mark(uint8_t* S, bool on) -> void
@@ -6871,7 +6933,7 @@ namespace
     struct CvEnt { volatile uintptr_t key; volatile uint8_t scp; uint8_t pad[7]; };
     CvEnt* g_cvT = nullptr;
     volatile LONG* g_cvHits = nullptr;
-    const char* g_cvState = "nao instalado";
+    const char* g_cvState = "not_installed";
     auto cvt_key_off(uintptr_t k) -> void
     {
         if (!k || !g_cvT) return;
@@ -6907,9 +6969,9 @@ namespace
         uint8_t* cont = base + 0x2372e02;
         static const uint8_t kSite[] = {0x80, 0xB8, 0x31, 0x09, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xB6, 0xE4, 0xFF, 0xFF, 0x8A, 0x88, 0x30, 0x09, 0x00, 0x00};
         static const uint8_t kStore[] = {0x31, 0xC0, 0x48, 0x8B, 0x4B, 0x08, 0x88, 0x81, 0x11, 0x01, 0x00, 0x00};
-        if (!mem_eq_seh(site, kSite, sizeof kSite) || !mem_eq_seh(zero, kStore, sizeof kStore)) { g_cvState = "bytes diferentes (exe novo?)"; return; }
+        if (!mem_eq_seh(site, kSite, sizeof kSite) || !mem_eq_seh(zero, kStore, sizeof kStore)) { g_cvState = "sig_mismatch"; return; }
         uint8_t* st = ag_near_alloc(base, 0x1000);
-        if (!st) { g_cvState = "sem memoria perto do exe"; return; }
+        if (!st) { g_cvState = "no_near_mem"; return; }
         auto* T = reinterpret_cast<CvEnt*>(st + 0x100);
         for (int i = 0; i < kCvN; ++i) { T[i].key = 0; T[i].scp = 0; }
         T[kCvN].key = ~uintptr_t(0);
@@ -6934,7 +6996,7 @@ namespace
         e.b({0xE9}); e.rel(cont);
         FlushInstructionCache(GetCurrentProcess(), st, 0x1000);
         DWORD old = 0;
-        if (!VirtualProtect(site, 13, PAGE_EXECUTE_READWRITE, &old)) { g_cvState = "VirtualProtect falhou"; return; }
+        if (!VirtualProtect(site, 13, PAGE_EXECUTE_READWRITE, &old)) { g_cvState = "vprotect_failed"; return; }
         uint8_t buf[13];
         std::memset(buf, 0x90, sizeof buf);
         buf[0] = 0xE9;
@@ -6983,7 +7045,7 @@ namespace
         if (!p.cb) return;
         e.covLearned = true;
         char b[160];
-        snprintf(b, sizeof b, "NOLA natcover: cb=%p vt_rva=0x%llx backlink_ok=%d", (void*)p.cb, (unsigned long long)p.vtRva, p.back ? 1 : 0);
+        snprintf(b, sizeof b, "npc.cover_probe cb=%p vt_rva=0x%llx backlink_ok=%d", (void*)p.cb, (unsigned long long)p.vtRva, p.back ? 1 : 0);
         logl(b);
     }
     auto stsrc_set(Ent& e, UObject* a, uint8_t* S, int st) -> void
@@ -7100,9 +7162,9 @@ namespace
         {
             g_thSecond = reinterpret_cast<U8Fn>(base + 0x49482e);
             g_thDet = new x0::hot::Detour((uint64_t)th, (uint64_t)&th_detour, &g_thTramp);
-            if (g_thDet->hook()) g_thState = "on"; else { delete g_thDet; g_thDet = nullptr; g_thTramp = 0; g_thState = "FALHOU"; }
+            if (g_thDet->hook()) g_thState = "on"; else { delete g_thDet; g_thDet = nullptr; g_thTramp = 0; g_thState = "failed"; }
         }
-        else g_thState = "bytes diferentes (exe novo?)";
+        else g_thState = "sig_mismatch";
         static const uint8_t kHo[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x41, 0x54, 0x85, 0xC0, 0x0F, 0x84, 0xE8,
                                       0x00, 0x00, 0x00, 0x8B, 0x56, 0x50, 0x31, 0xC9, 0x85, 0xD2, 0x78, 0x4D, 0x39, 0x15, 0x28, 0x44,
                                       0x47, 0x09, 0x7E, 0x45, 0x44, 0x0F, 0xB7, 0xC2, 0x48, 0x8B, 0x0D, 0x07, 0x44, 0x47, 0x09};
@@ -7110,11 +7172,11 @@ namespace
         if (mem_eq_seh(ho, kHo, sizeof kHo))
         {
             g_hoDet = new x0::hot::Detour((uint64_t)ho, (uint64_t)&ho_detour, &g_hoTramp);
-            if (g_hoDet->hook()) g_hoState = "on"; else { delete g_hoDet; g_hoDet = nullptr; g_hoTramp = 0; g_hoState = "FALHOU"; }
+            if (g_hoDet->hook()) g_hoState = "on"; else { delete g_hoDet; g_hoDet = nullptr; g_hoTramp = 0; g_hoState = "failed"; }
         }
-        else g_hoState = "bytes diferentes (exe novo?)";
+        else g_hoState = "sig_mismatch";
         cv_install(base);
-        logl(std::string("NOLA b191w: threat-cache writer detour ") + g_thState + ", holster tick detour " + g_hoState + ", cover pose gate exe+0x2372df5 " + g_cvState);
+        logl(std::string("npc.wpn_hooks threat=") + g_thState + " holster=" + g_hoState + " cover_gate=" + g_cvState);
     }
     auto gen_install(uint8_t* base) -> void
     {
@@ -7124,13 +7186,13 @@ namespace
         static const uint8_t kRes[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x85, 0xD2, 0x0F, 0x84, 0x88, 0x00, 0x00, 0x00};
         if (!mem_eq_seh(base + 0x854bbe, kPick, sizeof kPick) || !mem_eq_seh(base + 0x6898afe, kRed, sizeof kRed) ||
             !mem_eq_seh(base + 0x25db0e4, kSid, sizeof kSid) || !mem_eq_seh(base + 0x989d88, kRes, sizeof kRes))
-        { g_genState = "bytes diferentes (exe novo?)"; return; }
+        { g_genState = "sig_mismatch"; return; }
         g_genSid = reinterpret_cast<GenSidFn>(base + 0x25db0e4);
         g_genResize = reinterpret_cast<GenResizeFn>(base + 0x989d88);
         g_genRedress = reinterpret_cast<GenRedressFn>(base + 0x6898afe);
         g_genTab = base + 0xb10f588;
         g_genDet = new x0::hot::Detour((uint64_t)(base + 0x854bbe), (uint64_t)&gen_pick_detour, &g_genTramp);
-        if (g_genDet->hook()) g_genState = "on"; else { delete g_genDet; g_genDet = nullptr; g_genTramp = 0; g_genState = "FALHOU"; }
+        if (g_genDet->hook()) g_genState = "on"; else { delete g_genDet; g_genDet = nullptr; g_genTramp = 0; g_genState = "failed"; }
     }
     auto mont_install() -> void
     {
@@ -7144,41 +7206,41 @@ namespace
         if (mem_eq_seh(mp, kMp, sizeof kMp) && mem_eq_seh(mp + 0xe9, kMpCall, sizeof kMpCall))
         {
             g_mpDet = new x0::hot::Detour((uint64_t)mp, (uint64_t)&mp_detour, &g_mpTramp);
-            if (g_mpDet->hook()) g_mpState = "on"; else { delete g_mpDet; g_mpDet = nullptr; g_mpTramp = 0; g_mpState = "FALHOU"; }
+            if (g_mpDet->hook()) g_mpState = "on"; else { delete g_mpDet; g_mpDet = nullptr; g_mpTramp = 0; g_mpState = "failed"; }
         }
-        else g_mpState = "bytes diferentes (exe novo?)";
+        else g_mpState = "sig_mismatch";
         static const uint8_t kMa[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8,
                                       0x00, 0x00, 0x00, 0x89, 0xD5, 0x48, 0x89, 0xCB};
         uint8_t* ma = base + 0xf31c40;
         if (mem_eq_seh(ma, kMa, sizeof kMa))
         {
             g_maDet = new x0::hot::Detour((uint64_t)ma, (uint64_t)&ma_detour, &g_maTramp);
-            if (g_maDet->hook()) g_maState = "on"; else { delete g_maDet; g_maDet = nullptr; g_maTramp = 0; g_maState = "FALHOU"; }
+            if (g_maDet->hook()) g_maState = "on"; else { delete g_maDet; g_maDet = nullptr; g_maTramp = 0; g_maState = "failed"; }
         }
-        else g_maState = "bytes diferentes (exe novo?)";
+        else g_maState = "sig_mismatch";
         static const uint8_t kSt[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x05, 0x67, 0x0F, 0xCA,
                                       0x09, 0x48, 0x31, 0xE0, 0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8B, 0x09, 0x8B, 0x81, 0x1C, 0x04};
         uint8_t* sf = base + 0x1e8b48;
         if (mem_eq_seh(sf, kSt, sizeof kSt))
         {
             g_stDet = new x0::hot::Detour((uint64_t)sf, (uint64_t)&st_detour, &g_stTramp);
-            if (g_stDet->hook()) g_stState = "on"; else { delete g_stDet; g_stDet = nullptr; g_stTramp = 0; g_stState = "FALHOU"; }
+            if (g_stDet->hook()) g_stState = "on"; else { delete g_stDet; g_stDet = nullptr; g_stTramp = 0; g_stState = "failed"; }
         }
-        else g_stState = "bytes diferentes (exe novo?)";
+        else g_stState = "sig_mismatch";
         static const uint8_t kLk[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xB8,
                                       0x03, 0x00, 0x00, 0x48, 0x89, 0xD3, 0x49, 0x89, 0xCE};
         uint8_t* lk = base + 0x222e62;
         if (mem_eq_seh(lk, kLk, sizeof kLk)) { g_lkFn = reinterpret_cast<LookReqFn>(lk); g_lkState = "on"; }
-        else g_lkState = "bytes diferentes (exe novo?)";
+        else g_lkState = "sig_mismatch";
         static const uint8_t kIm[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x48, 0x0F, 0x29, 0x7C, 0x24, 0x30, 0x0F, 0x29, 0x74, 0x24, 0x20,
                                       0x48, 0x8B, 0x79, 0x28, 0x48, 0x85, 0xFF, 0x75, 0x11};
         uint8_t* im = base + 0x21df6a;
         if (mem_eq_seh(im, kIm, sizeof kIm))
         {
             g_imDet = new x0::hot::Detour((uint64_t)im, (uint64_t)&im_detour, &g_imTramp);
-            if (g_imDet->hook()) g_imState = "on"; else { delete g_imDet; g_imDet = nullptr; g_imTramp = 0; g_imState = "FALHOU"; }
+            if (g_imDet->hook()) g_imState = "on"; else { delete g_imDet; g_imDet = nullptr; g_imTramp = 0; g_imState = "failed"; }
         }
-        else g_imState = "bytes diferentes (exe novo?)";
+        else g_imState = "sig_mismatch";
         static const uint8_t kIa[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00,
                                       0x0F, 0x29, 0xBC, 0x24, 0xF0, 0x00, 0x00, 0x00};
         static const uint8_t kIaChk[] = {0x48, 0x83, 0xB9, 0x98, 0x00, 0x00, 0x00, 0x00};
@@ -7186,7 +7248,7 @@ namespace
         uint8_t* ia = base + 0xe939e2;
         if (mem_eq_seh(ia, kIa, sizeof kIa) && mem_eq_seh(ia + 0x35, kIaChk, sizeof kIaChk) && mem_eq_seh(ia + 0x54, kIaCur, sizeof kIaCur))
         { g_iaFn = reinterpret_cast<InvApplyFn>(ia); g_iaState = "on"; }
-        else g_iaState = "bytes diferentes (exe novo?)";
+        else g_iaState = "sig_mismatch";
         bul_install(base);
         dmg_install(base);
         gen_install(base);
@@ -7197,14 +7259,8 @@ namespace
         tb_install(base);
         nw_install(base);
         sp2_install(base);
-        logl(std::string("NOLA natswarm: UAISwarmComponent::SimulatePart2 0x2552c4e ") + g_sp2State);
-        logl(std::string("NOLA natnavw: posicionador NavWalking assincrono 0x2167e2a ") + g_nwState + ", copia com posicao do host usa o reset de teleporte do jogo (CMC+0x12c8) e nao e movida pelo navmesh");
-        logl(std::string("NOLA natloco: atualizador de locomocao 0x2397454 + tags 0x53671c/0x53677a ") + g_luState);
-        logl(std::string("NOLA nattraj: construtor de trajetoria PoseSearch 0x237106c ") + g_tbState);
-        logl(std::string("NOLA natgaitcp: seletor de marcha 0x239895c ") + g_gsState);
-        logl(std::string("NOLA natwpnlocal: ChangeMainHandWeapon wrapper 0xc60660 + impl 0xc60752 ") + g_wpState);
-        logl(std::string("NOLA b191 montnull: Montage_Play guard ") + g_mpState + ", MakeAttack detour " + g_maState + ", natstance " + g_stState +
-             ", b195 invnull GetItemsCountInInventory guard " + g_ivState + ", b191g natgen pick detour " + g_genState + ", a1 look request " + g_lkState + ", ma1 invisibilidade FUN_14043f3c2 " + g_imState + ", i16d1 natcloak aplicar material 0xe939e2 " + g_iaState);
+        logl(std::string("npc.hooks_install swarm=") + g_sp2State + " navw=" + g_nwState + " loco=" + g_luState + " traj=" + g_tbState + " gait=" + g_gsState + " wpn_local=" + g_wpState +
+             " mont=" + g_mpState + " make_atk=" + g_maState + " stance=" + g_stState + " inv_guard=" + g_ivState + " gen_pick=" + g_genState + " look_req=" + g_lkState + " invis=" + g_imState + " cloak=" + g_iaState);
     }
 
     auto ds_refresh(const std::vector<UObject*>* rawPawns = nullptr) -> void;
@@ -7371,47 +7427,47 @@ namespace
             {
                 ++g_zSyncN;
                 if (C.natlog && (g_zSyncN <= 40 || g_zSyncN % 50 == 0))
-                    logl("NOLA natzombie: take sync uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") how=" + std::to_string(how) + " IsZombie=" + (wantZ ? "1" : "0") + " #" + std::to_string(g_zSyncN));
+                    logl("npc.zombie_sync act=take uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " how=" + copy_how_name(how) + " is_zombie=" + (wantZ ? "1" : "0") + " n=" + std::to_string(g_zSyncN));
             }
         }
         int sh = 0;
         bool uk = false;
-        if (how == 3)
+        if (how == CopyHow::kAdoptSoft)
         {
             e.shown = true;
             if (!e.vend) ai_on(a);
         }
         else
         {
-            if (how == 4) { e.shown = true; e.brain0 = brain_st(a); }
+            if (how == CopyHow::kAdoptFull) { e.shown = true; e.brain0 = brain_st(a); }
             else set_hidden(a, true);
             if (!e.vend) { rel_zero(e, me, pup, tgt); sh = shooter_off(a); uk = unkillable(e.luid, true); }
             ai_on(a);
-            if (how != 4) teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw);
+            if (how != CopyHow::kAdoptFull) teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw);
         }
         e.sh0 = sh; e.uk0 = uk; e.mws0 = -1;
         e.rmAt = -100; e.pinHit = 0; e.rmPin = false;
         e.rmMode0 = -1; e.rmTalkRestored = false; e.pinWinN = 0; e.rmEscalate = false; e.rmEscStage = 0; e.rmEscAt = -100;
-        if ((how == 1 || how == 4) && !e.vend)
+        if ((how == CopyHow::kAdoptHidden || how == CopyHow::kAdoptFull) && !e.vend)
         {
             if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.1f);
             rm_mode_set(e, a, now, true);
         }
         rm_off(e, a, now, true);
-        if (how == 4) ++K.keptFull;
-        ++K.takes; how == 2 ? ++K.spawns : ++K.adopt;
-        bool qa = how != 2 && e.qgAd;
+        if (how == CopyHow::kAdoptFull) ++K.keptFull;
+        ++K.takes; how == CopyHow::kSpawned ? ++K.spawns : ++K.adopt;
+        bool qa = how != CopyHow::kSpawned && e.qgAd;
         if (qa) { ++K.qgAdopt; ++K.qgAdoptW; }
         char b[420];
-        snprintf(b, sizeof b, "NOLA natnpc: copia de host uid=%d (_%s) %s: %s uid_local=%d meia_altura=%.0f gatilho_off=%d imortal=%s%s%s%s%s%s",
-                 e.h.uid, e.h.nm.c_str(), how == 1 ? "ADOTADA (mesma uid)" : (how == 3 ? "ADOTADA VISIVEL (mesma uid, b162 suave)" : (how == 4 ? "ADOTADA VISIVEL CONTROLE TOTAL (mesma uid, b169)" : "CRIADA (spawn)")),
-                 w2u(a->GetName()).c_str(), e.luid, e.hh, sh, how == 3 || e.vend ? "nao mexido" : (uk ? "ok" : "falhou"), e.vend ? " VENDEDOR" : "",
-                 (e.h.fl & 256) ? " aparencia_fixa" : "", qa ? " | natqg: mesmo guid de quest " : "", qa ? e.h.qg.c_str() : "", qa ? " (o corpo de quest local tem outra uid: ele e a copia)" : "");
+        snprintf(b, sizeof b, "npc.take uid=%d nm=%s how=%s actor=%s luid=%d hh=%.0f shoot_off=%d unkill=%s vend=%d fixed_look=%d%s%s",
+                 e.h.uid, e.h.nm.c_str(), copy_how_name(how), lf_q(w2u(a->GetName())).c_str(), e.luid, e.hh, sh,
+                 how == CopyHow::kAdoptSoft || e.vend ? "untouched" : (uk ? "ok" : "fail"), e.vend ? 1 : 0, (e.h.fl & 256) ? 1 : 0,
+                 qa ? " qg=" : "", qa ? e.h.qg.c_str() : "");
         logl(b);
         if (e.h.uid)
             nola::diag::note("L1|client|" + std::to_string(e.h.uid), "readopt", now, [&] {
-                return "NOLA L1 client uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") host_alive=" + ((e.h.fl & 1) ? "1" : "0") + " how=" + std::to_string(how) +
-                       " luid=" + std::to_string(e.luid) + " local_gen=" + std::to_string(K.relGen) + " last_seen=0 action=adopt";
+                return "npc.l1_cli act=adopt uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " host_alive=" + ((e.h.fl & 1) ? "1" : "0") + " how=" + copy_how_name(how) +
+                       " luid=" + std::to_string(e.luid) + " local_gen=" + std::to_string(K.relGen);
             });
     }
     int g_lsNull = 0, g_lsPool = 0, g_lsKill = 0, g_lsGive = 0, g_lsLog = 0, g_lsMax = 0;
@@ -7441,7 +7497,7 @@ namespace
     int g_rmN = 0, g_rmHit = 0, g_rmLog = 0;
     auto rm_off(Ent& e, UObject* a, double now, bool force) -> void
     {
-        if (!C.natrmoff || e.vend || e.how == 3 || !a) return;
+        if (!C.natrmoff || e.vend || e.how == CopyHow::kAdoptSoft || !a) return;
         if (!force && now - e.rmAt < 1.0) return;
         e.rmAt = now;
         e.rmPin = true;
@@ -7468,7 +7524,7 @@ namespace
             int cur = rd_u8_seh(p);
             if (cur < 0) return;
             if (e.rmMode0 < 0) e.rmMode0 = cur;
-            if (cur != 1 && wr_u8_seh(p, 1))
+            if (cur != static_cast<int>(ERootMotionMode::Ignore) && wr_u8_seh(p, static_cast<uint8_t>(ERootMotionMode::Ignore)))
             {
                 ++K.rmModeSet;
                 static int s_rmSetLog = 0;
@@ -7476,8 +7532,8 @@ namespace
                 {
                     ++s_rmSetLog;
                     char b[240];
-                    snprintf(b, sizeof b, "NOLA natrmmode: uid=%d (_%s) how=%d RootMotionMode %d -> 1 (IgnoreRootMotion)",
-                             e.h.uid, e.h.nm.c_str(), e.how, cur);
+                    snprintf(b, sizeof b, "npc.rm_mode uid=%d nm=%s how=%s rm_from=%s rm_to=ignore",
+                             e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), root_motion_mode_name(cur));
                     logl(b);
                 }
             }
@@ -7494,8 +7550,8 @@ namespace
                 {
                     ++s_rmRestLog;
                     char b[240];
-                    snprintf(b, sizeof b, "NOLA natrmmode: uid=%d (_%s) how=%d RootMotionMode %d -> %d (restored)",
-                             e.h.uid, e.h.nm.c_str(), e.how, cur, want);
+                    snprintf(b, sizeof b, "npc.rm_mode act=restore uid=%d nm=%s how=%s rm_from=%s rm_to=%s",
+                             e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), root_motion_mode_name(cur), root_motion_mode_name(want));
                     logl(b);
                 }
             }
@@ -7505,7 +7561,7 @@ namespace
     }
     auto rm_mode_talk(Ent& e, UObject* a, double now, bool talking) -> void
     {
-        if (!a || e.vend || (e.how != 1 && e.how != 4)) return;
+        if (!a || e.vend || (e.how != CopyHow::kAdoptHidden && e.how != CopyHow::kAdoptFull)) return;
         if (talking)
         {
             if (e.rmMode0 >= 0 && !e.rmTalkRestored)
@@ -7584,8 +7640,8 @@ namespace
         K.hidLocal[uid] = w;
         set_hidden(r, true);
         ++K.hideSweep;
-        nola::diag::note("NAT|hide|" + std::to_string(uid), "local-hidden", now_s(), [&] {
-            return "NOLA NAT-BS client uid=" + std::to_string(uid) + " (_" + w2u(r->GetName()) + ") hidden on the host: local native actor hidden, no copy created for it";
+        nola::diag::note("NAT|hide|" + std::to_string(uid), "local_hidden", now_s(), [&] {
+            return "npc.hide_local act=hidden uid=" + std::to_string(uid) + " actor=" + lf_q(w2u(r->GetName()));
         });
     }
 
@@ -7618,8 +7674,8 @@ namespace
         if (!r || is_ours(r) || !alive_of(r)) return;
         set_hidden(r, false);
         ++K.unhideSweep;
-        nola::diag::note("NAT|hide|" + std::to_string(uid), "local-shown", now_s(), [&] {
-            return "NOLA NAT-BS client uid=" + std::to_string(uid) + " (_" + w2u(r->GetName()) + ") visible again on the host: local actor shown";
+        nola::diag::note("NAT|hide|" + std::to_string(uid), "local_shown", now_s(), [&] {
+            return "npc.hide_local act=shown uid=" + std::to_string(uid) + " actor=" + lf_q(w2u(r->GetName()));
         });
     }
     auto vis_log(const Ent& e, const char* what) -> void
@@ -7627,7 +7683,7 @@ namespace
         ++g_visN;
         if (g_visN > 40 && g_visN % 50 != 0) return;
         char b[300];
-        snprintf(b, sizeof b, "NOLA npcvis: copy of host uid=%d (_%s) how=%d %s #%d", e.h.uid, e.h.nm.c_str(), e.how, what, g_visN);
+        snprintf(b, sizeof b, "npc.vis_cli uid=%d nm=%s how=%s what=%s n=%d", e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), lf_q(what).c_str(), g_visN);
         logl(b);
     }
     auto release(Ent& e, const char* why, double now) -> void
@@ -7677,9 +7733,9 @@ namespace
             if (!wq.empty())
             {
                 ++K.qgKeep;
-                logl("NOLA natqg: corpo " + w2u(a->GetName()) + " uid_local=" + std::to_string(e.luid) + " tem guid de quest " + wq + ": e um ator de quest do mundo, nao uma copia nossa -> nao destruido, devolvido ao jogo");
+                logl("npc.qg_spare actor=" + lf_q(w2u(a->GetName())) + " luid=" + std::to_string(e.luid) + " qg=" + wq);
             }
-            if (e.how == 2 && wq.empty())
+            if (e.how == CopyHow::kSpawned && wq.empty())
             {
                 cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), e.luid);
                 Grave g; g.r.set(a); g.luid = e.luid; g.hostUid = e.h.uid; g.actorGen = e.actorGen; g.at = now; g.step = 0;
@@ -7692,9 +7748,11 @@ namespace
             }
         }
         else if (e.body.raw) K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
-        if (a && C.natdeadpos && e.st == DEAD && (e.how == 3 || e.how == 4) && !s2nmc::released_dead_visible(e.how, true)) set_hidden(a, true);
-        char b[200];
-        snprintf(b, sizeof b, "NOLA natnpc: copia de host uid=%d (_%s) solta: %s (%s)", e.h.uid, e.h.nm.c_str(), why, e.how == 2 ? "XDestroyModel" : (e.how == 3 ? "fica visivel onde esta" : (e.how == 4 ? "fica visivel onde esta, controle devolvido (b169)" : "escondida de volta")));
+        if (a && C.natdeadpos && e.st == DEAD && (e.how == CopyHow::kAdoptSoft || e.how == CopyHow::kAdoptFull) && !s2nmc::released_dead_visible(e.how, true)) set_hidden(a, true);
+        char b[240];
+        snprintf(b, sizeof b, "npc.release uid=%d nm=%s how=%s why=%s disp=%s",
+                 e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), lf_q(why).c_str(),
+                 e.how == CopyHow::kSpawned ? "destroy_model" : (e.how == CopyHow::kAdoptSoft ? "stay_visible" : (e.how == CopyHow::kAdoptFull ? "stay_visible_restore" : "hide_back")));
         if (e.st == LIVE || e.st == DEAD) logl(b);
         cov_unmark(e);
         bown_erase_actor(reinterpret_cast<uintptr_t>(a ? a : e.body.raw));
@@ -7706,7 +7764,7 @@ namespace
     {
         if (e.body.raw && (e.copyActorGen == 0 || e.actorGen == 0 || e.copyActorGen != e.actorGen))
         {
-            release(e, "natdeadpos: stale/unknown actor generation", now);
+            release(e, "deadpos_stale_gen", now);
             return;
         }
         int how = e.how;
@@ -7714,16 +7772,16 @@ namespace
         if (e.h.uid || e.lastUid) { if (K.deadMask.erase(dm_key(e))) dm_note(e, "clear", now); }
         char b[420];
         snprintf(b, sizeof b,
-                 "NOLA natdeadpos: copia morta host uid=%d (_%s) how=%d fora do corpo do host: dist_corpo_host=%.0f tol=%.0f -> escondida e refeita no corpo do host (#%d) host_alive=%d hp=%.1f corpse=%.0f,%.0f,%.0f copy_age=%.1f action=remake%s",
-                 e.h.uid, e.h.nm.c_str(), how, dch, 4.0 * e.hh, K.deadRemade, (e.h.fl & 1) ? 1 : 0, a ? c_float(a, STR("GetHP"), -1.f) : -1.f, e.h.x, e.h.y, e.h.zg,
+                 "npc.deadpos_remake act=remake uid=%d nm=%s how=%s dist_cm=%.0f tol_cm=%.0f n=%d host_alive=%d hp=%.1f corpse=%.0f,%.0f,%.0f copy_age_s=%.1f%s",
+                 e.h.uid, e.h.nm.c_str(), copy_how_name(how), dch, 4.0 * e.hh, K.deadRemade, (e.h.fl & 1) ? 1 : 0, a ? c_float(a, STR("GetHP"), -1.f) : -1.f, e.h.x, e.h.y, e.h.zg,
                  now - e.takeAt, ST().c_str());
         logl(b);
-        char mb[220];
-        snprintf(mb, sizeof mb, "NOLA natdeadpos ctx: uid=%d last_uid=%d mask_gen=%llu dead_masks=%zu host_alive=%d corpse=%.0f,%.0f,%.0f copy_age=%.1f action=remake",
+        char mb[240];
+        snprintf(mb, sizeof mb, "npc.deadpos_ctx act=remake uid=%d last_uid=%d mask_gen=%llu dead_masks=%zu host_alive=%d corpse=%.0f,%.0f,%.0f copy_age_s=%.1f",
                  e.h.uid, e.lastUid, (unsigned long long)K.maskGen, K.deadMask.size(), (e.h.fl & 1) ? 1 : 0, e.h.x, e.h.y, e.h.zg, now - e.takeAt);
         logl(mb);
         set_hidden(a, true);
-        release(e, "natdeadpos: corpo longe do corpo do host", now);
+        release(e, "deadpos_too_far", now);
         if (how != 2)
         {
             K.own.insert(reinterpret_cast<uintptr_t>(a));
@@ -7781,7 +7839,7 @@ namespace
         r == 0 ? ++K.parkHold : ++K.parkHoldFail;
     }
     long g_dsCat[10] = {};
-    const char* const kDsCat[10] = {"sem_atacante", "eu_mesmo", "copia", "inerte", "boneco", "alvo", "local_escondido", "local_visivel", "sem_pawn", "outro"};
+    const char* const kDsCat[10] = {"no_attacker", "self", "copy", "inert", "puppet", "target", "local_hidden", "local_visible", "no_pawn", "other"};
     long g_dsLogN = 0;
     double g_inLogAt = 0;
     std::unordered_map<uint32_t, WRef> g_dsBy;
@@ -7873,8 +7931,8 @@ namespace
             int alive = -1;
             if (o) { try { nm = w2u(o->GetName()); if (UClass* k = o->GetClassPrivate()) cl = w2u(k->GetName()); alive = alive_of(o) ? 1 : 0; } catch (...) {} }
             char b[420];
-            snprintf(b, sizeof b, "NOLA clinert dmgsrc: golpe no jogador local dano=%.2f tipo=%u fonte=%u atacante=0x%x categoria=%s ator=%s classe=%s vivo=%d #%ld",
-                     s.dmg, (unsigned)s.ty, (unsigned)s.src, s.atk, kDsCat[c], nm.c_str(), cl.c_str(), alive, g_dsLogN);
+            snprintf(b, sizeof b, "npc.dmgsrc dmg=%.2f type=%u src=%u atk=0x%x cat=%s actor=%s cls=%s alive=%d n=%ld",
+                     s.dmg, (unsigned)s.ty, (unsigned)s.src, s.atk, kDsCat[c], lf_q(nm).c_str(), lf_q(cl).c_str(), alive, g_dsLogN);
             logl(b);
         }
     }
@@ -7913,7 +7971,7 @@ namespace
             std::string cs;
             for (int i = 0; i < 10; ++i) if (g_dsCat[i]) cs += std::string(" ") + kDsCat[i] + "=" + std::to_string(g_dsCat[i]);
             char b[600];
-            snprintf(b, sizeof b, "NOLA clinert 10 s: clinert=%d cldmgsrc=%d inertes=%zu novos=%ld largados=%ld segurar_ok=%ld falha=%ld ataques_cortados inerte=%ld escondido=%ld | golpes_no_jogador=%ld sangramento=%ld fila_cheia=%ld descartados_locais=%ld%s",
+            snprintf(b, sizeof b, "npc.clinert10 on=%d dmgsrc=%d inert=%zu added=%ld dropped=%ld hold_ok=%ld hold_fail=%ld cut_inert=%ld cut_hid=%ld pl_hits=%ld bleed=%ld q_full=%ld local_drop=%ld%s",
                      g_inOn, g_dsOn, g_in.size(), g_inAdd, g_inDrop, g_inHoldOk, g_inHoldFail, g_inMaIn, g_inMaHid, hits, (long)dsBleed, (long)dsFull, (long)dsDrop, cs.c_str());
             logl(b);
         }
@@ -7983,7 +8041,7 @@ namespace
         }
         e.st = PARK; e.parkAt = now; e.shown = false; e.lookOn = false;
         ++K.parkIn;
-        logl("NOLA natnpc: copia de host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") guardada (natpark): host parou de listar mas ainda manda a uid, corpo escondido e parado, sem dono novo");
+        logl("npc.park act=enter uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm);
     }
     auto park_out(Ent& e, const char* why, double now) -> void
     {
@@ -8006,7 +8064,7 @@ namespace
         e.parkAt = -1;
         ++K.parkBack;
         char b[200];
-        snprintf(b, sizeof b, "NOLA natnpc: copia guardada de host uid=%d (_%s) volta para a lista: mesmo corpo retomado depois de %.1f s (natpark)", e.h.uid, e.h.nm.c_str(), now - pa);
+        snprintf(b, sizeof b, "npc.park act=resume uid=%d nm=%s parked_s=%.1f", e.h.uid, e.h.nm.c_str(), now - pa);
         logl(b);
     }
     auto twin_free(CliSt::Twin& t, UObject* a, const char* why) -> void
@@ -8018,7 +8076,7 @@ namespace
         }
         if (t.r.raw) K.own.erase(reinterpret_cast<uintptr_t>(t.r.raw));
         ++K.twinOut;
-        logl("NOLA natnpc: gemeo local uid=" + std::to_string(t.uid) + " devolvido a IA local: " + why);
+        logl("npc.twin act=release uid=" + std::to_string(t.uid) + " why=" + lf_q(why));
     }
     auto twin_tick(double now) -> void
     {
@@ -8027,7 +8085,7 @@ namespace
             UObject* a = it->second.r.get();
             if (!a) { K.own.erase(it->first); ++K.twinOut; it = K.twin.erase(it); continue; }
             int ln = host_link();
-            if (!C.natpark || (ln == 1 && !host_knows(it->second.uid) && !host_knows_qg(it->second.qg))) { twin_free(it->second, a, !C.natpark ? "natpark=0" : "o host nao manda mais a uid"); it = K.twin.erase(it); continue; }
+            if (!C.natpark || (ln == 1 && !host_knows(it->second.uid) && !host_knows_qg(it->second.qg))) { twin_free(it->second, a, !C.natpark ? "natpark_off" : "host_dropped_uid"); it = K.twin.erase(it); continue; }
             park_hold(a, it->second.uid, it->second.holdAt, now);
             ++it;
         }
@@ -8053,7 +8111,7 @@ namespace
         park_hold(a, uid, t.holdAt, t.at);
         K.twin[ad] = t;
         ++K.twinIn;
-        logl("NOLA natnpc: gemeo local " + w2u(a->GetName()) + " uid=" + std::to_string(uid) + " guardado (natpark, host manda a uid ou ainda sem host): escondido, parado, gatilho_off=" + std::to_string(sh) + " imortal=" + (uk ? "ok" : "falhou") + ", nao morto");
+        logl("npc.twin act=park uid=" + std::to_string(uid) + " actor=" + lf_q(w2u(a->GetName())) + " shoot_off=" + std::to_string(sh) + " unkill=" + (uk ? "1" : "0"));
         return true;
     }
     auto twin_take(UObject* a) -> void
@@ -8077,7 +8135,7 @@ namespace
         bown_clear();
         K.E.clear();
         K.rel.clear();
-        if (!K.deadMask.empty()) logl("NOLA deadmask: action=clear_all count=" + std::to_string(K.deadMask.size()) + " mask_gen=" + std::to_string(K.maskGen));
+        if (!K.deadMask.empty()) logl("npc.deadmask act=clear_all count=" + std::to_string(K.deadMask.size()) + " mask_gen=" + std::to_string(K.maskGen));
         K.deadMask.clear();
         ++K.maskGen;
         ++K.relGen;
@@ -8115,7 +8173,7 @@ namespace
         x0::hot::logic::keep("NATDEAD", s2nmc::hot_dead_pack(v));
         int rest = (int)K.E.size() + (int)K.twin.size();
         if (rest) release_all("hot reload (nathotkeep)", now);
-        logl("NOLA nathot: hot reload: " + std::to_string(v.size()) + " copias mortas entregues a proxima geracao (ficam no lugar), " + std::to_string(rest) + " outras copias/gemeos soltos");
+        logl("npc.hot act=out dead_kept=" + std::to_string(v.size()) + " released=" + std::to_string(rest));
     }
 
     auto hot_in(double now) -> void
@@ -8127,7 +8185,7 @@ namespace
         if (v.empty()) return;
         for (const s2nmc::HotDead& h : v) K.hotDead[h.uid] = h;
         K.hotAt = now;
-        logl("NOLA nathot: " + std::to_string(K.hotDead.size()) + " copias mortas da geracao anterior recebidas: a linha morta do host retoma cada uma sem spawn; as que o host nao listar em 30 s sao destruidas");
+        logl("npc.hot act=in dead_recv=" + std::to_string(K.hotDead.size()));
     }
 
     auto hot_body(const s2nmc::HotDead& h) -> UObject*
@@ -8155,7 +8213,7 @@ namespace
         e.hh = half_height(a);
         interaction_off(a);
         ++K.hotBack; ++K.takes;
-        logl("NOLA nathot: copia morta de host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") retomada apos o hot reload: " + w2u(a->GetName()) + " uid_local=" + std::to_string(e.luid) + " fica onde esta, sem spawn");
+        logl("npc.hot act=resume uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " actor=" + lf_q(w2u(a->GetName())) + " luid=" + std::to_string(e.luid));
         return true;
     }
 
@@ -8170,7 +8228,7 @@ namespace
             set_hidden(a, true);
             cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), h.luid ? h.luid : guid_of(a));
             ++K.hotDrop;
-            logl("NOLA nathot: copia morta da geracao anterior host uid=" + std::to_string(uid) + " uid_local=" + std::to_string(h.luid) + " sem linha do host em 30 s: escondida e XDestroyModel");
+            logl("npc.hot act=drop_expired uid=" + std::to_string(uid) + " luid=" + std::to_string(h.luid));
         }
         K.hotDead.clear();
     }
@@ -8204,7 +8262,7 @@ namespace
             ragAfter = c_bool(mesh, STR("IsAnySimulatingPhysics"), false);
             if (ragAfter) ++K.deadRagKickOk;
             char kb[260];
-            snprintf(kb, sizeof kb, "NOLA natdead: ragdoll kick uid=%d (_%s) luid=%d headZ=%.0f pelvZ=%.0f dz=%.0f call=%d rag_after=%d",
+            snprintf(kb, sizeof kb, "npc.dead_rag_kick uid=%d nm=%s luid=%d head_z=%.0f pelv_z=%.0f dz=%.0f ok=%d rag_after=%d",
                      e.h.uid, e.h.nm.c_str(), e.luid, hz, pz, dz, kickOk ? 1 : 0, ragAfter ? 1 : 0);
             logl(kb);
         }
@@ -8212,7 +8270,7 @@ namespace
         if (!ragAfter) ++K.deadNoRag;
         (up && !ragAfter) ? ++K.deadUp : ++K.deadFlat;
         char b[460];
-        snprintf(b, sizeof b, "NOLA natdead: copia host uid=%d (_%s) uid_local=%d 3 s apos a morte: ragdoll=%d->%d head_z=%.0f pelv_z=%.0f dz=%.0f meia_altura=%.0f em_pe=%d hp=%.1f vivo=%d dist_corpo_host=%.0f tol=%.0f",
+        snprintf(b, sizeof b, "npc.dead_pose uid=%d nm=%s luid=%d rag_from=%d rag_to=%d head_z=%.0f pelv_z=%.0f dz=%.0f hh=%.0f upright=%d hp=%.1f alive=%d dist_cm=%.0f tol_cm=%.0f",
                  e.h.uid, e.h.nm.c_str(), e.luid, rag ? 1 : 0, ragAfter ? 1 : 0, headOk ? hz : -1.0, pelvOk ? pz : -1.0, dz, e.hh, (up && !ragAfter) ? 1 : 0, hp, alive ? 1 : 0, dch, 4.0 * e.hh);
         logl(b);
         return dch;
@@ -8265,9 +8323,9 @@ namespace
         uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 2) | static_cast<uint64_t>(p);
         if (!K.pkLogged.insert(k).second) return;
         char b[360];
-        snprintf(b, sizeof b, "NOLA natnpc: uid=%d (_%s) corpo local %s %s (%s): MaxHP=%.0f corte=%.0f vendedor=%d -> sem copia criada",
-                 e.h.uid, e.h.nm.c_str(), a ? w2u(a->GetName()).c_str() : "?", p == PK_DEAD ? "MORTO fica nativo com o loot dele" : "RECUSADO pela adocao",
-                 where, mh, a ? cls_cut(cls_of(a)) : 0.0, (e.h.fl & 512) ? 1 : 0);
+        snprintf(b, sizeof b, "npc.pick_skip uid=%d nm=%s why=%s where=%s actor=%s max_hp=%.0f cut=%.0f vend=%d",
+                 e.h.uid, e.h.nm.c_str(), p == PK_DEAD ? "local_dead_keep_loot" : "adopt_refused",
+                 lf_q(where).c_str(), a ? lf_q(w2u(a->GetName())).c_str() : "none", mh, a ? cls_cut(cls_of(a)) : 0.0, (e.h.fl & 512) ? 1 : 0);
         logl(b);
     }
 
@@ -8277,21 +8335,21 @@ namespace
         if (!(e.h.fl & 1) && e.fdLog == 0)
         {
             e.fdLog = 1; ++K.fdRows;
-            logl("NOLA natfd: host uid=" + std::to_string(e.h.uid) + " last_uid=" + std::to_string(e.lastUid) + " mask_gen=" + std::to_string(K.maskGen) + " dead_masks=" + std::to_string(K.deadMask.size()) + " host_alive=" + std::to_string((e.h.fl & 1) ? 1 : 0) + " corpse=" + std::to_string((long long)e.h.x) + "," + std::to_string((long long)e.h.y) + "," + std::to_string((long long)e.h.zg) + " arrives dead with no copy: a copy is made and killed at the host corpse");
+            logl("npc.fd_cli uid=" + std::to_string(e.h.uid) + " last_uid=" + std::to_string(e.lastUid) + " mask_gen=" + std::to_string(K.maskGen) + " dead_masks=" + std::to_string(K.deadMask.size()) + " host_alive=" + std::to_string((e.h.fl & 1) ? 1 : 0) + " corpse=" + std::to_string((long long)e.h.x) + "," + std::to_string((long long)e.h.y) + "," + std::to_string((long long)e.h.zg));
         }
         bool hv = (e.h.fl & 512) != 0;
         auto visible = [&](UObject* a) -> void
         {
-            if (host_hid(e)) { take(e, a, 1, now, me, pup, tgt); vis_log(e, "visible local body adopted hidden: the NPC is hidden on the host"); return; }
+            if (host_hid(e)) { take(e, a, CopyHow::kAdoptHidden, now, me, pup, tgt); vis_log(e, "local_adopted_hidden"); return; }
             bool vendHere = is_vend_inline(a);
-            if (hv && vendHere) { take(e, a, 3, now, me, pup, tgt); return; }
-            if (!hv && C.natkept == 1) { take(e, a, 3, now, me, pup, tgt); ++K.keptSoft; return; }
+            if (hv && vendHere) { take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt); return; }
+            if (!hv && C.natkept == 1) { take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt); ++K.keptSoft; return; }
             if (!hv && C.natkept >= 2)
             {
-                if (vendHere) { take(e, a, 3, now, me, pup, tgt); ++K.keptSoft; return; }
+                if (vendHere) { take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt); ++K.keptSoft; return; }
                 UObject* ia = me ? c_obj(me, STR("GetInteractedActor")) : nullptr;
                 if (ia == a) { ++K.keptTalk; return; }
-                take(e, a, 4, now, me, pup, tgt);
+                take(e, a, CopyHow::kAdoptFull, now, me, pup, tgt);
                 return;
             }
             if (e.st != KEPT) { e.st = KEPT; e.keptChk = now; }
@@ -8323,18 +8381,16 @@ namespace
                 {
                     set_hidden(a, true);
                     ++K.staleDead;
-                    nola::diag::note("NAT|dead|" + std::to_string(e.h.uid), "host-live-native-dead", now, [&] {
-                        return "NOLA natnpc: host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") alive but the client native body " +
-                               w2u(a->GetName()) + " is dead: native corpse hidden with its loot, live copy will be created";
+                    nola::diag::note("NAT|dead|" + std::to_string(e.h.uid), "host_live_native_dead", now, [&] {
+                        return "npc.stale_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " actor=" + lf_q(w2u(a->GetName())) + " act=hide_corpse";
                     });
-                    logl("NOLA natnpc: host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") vivo com corpo nativo MORTO " + w2u(a->GetName()) +
-                         ": corpo nativo escondido (loot fica), copia viva vai ser criada");
+                    logl("npc.stale_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " actor=" + lf_q(w2u(a->GetName())) + " act=hide_corpse");
                 }
                 e.failUntil = 0;
             }
             else if (p != PK_NONE)
             {
-                pick_note(e, p, a, mh, "antes de criar");
+                pick_note(e, p, a, mh, "before_spawn");
                 e.failUntil = now + (p == PK_WAIT ? 1 : 5);
                 return;
             }
@@ -8375,7 +8431,7 @@ namespace
             if (best)
             {
                 ++K.keptProto;
-                logl("NOLA natnpc: corpo local mantido " + w2u(best->GetName()) + " (outra uid, mesmo prototipo " + std::to_string(e.h.pid) + ", " + std::to_string((int)std::sqrt(bd)) + " cm) adotado para host uid=" + std::to_string(e.h.uid) + " (natadopt_kept)");
+                logl("npc.adopt_kept uid=" + std::to_string(e.h.uid) + " actor=" + lf_q(w2u(best->GetName())) + " pid=" + std::to_string(e.h.pid) + " dist_cm=" + std::to_string((int)std::sqrt(bd)));
                 visible(best);
                 return;
             }
@@ -8395,9 +8451,8 @@ namespace
                 {
                     ++K.fdSkipDead;
                     e.failUntil = now + 1;
-                    nola::diag::note("NAT|fd|" + std::to_string(e.h.uid), "dead-mask", now, [&] {
-                        return "NOLA natfd uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") host still dead " + std::to_string((int)(now - dm->second)) +
-                               " s after the local death copy: no second copy is spawned (one death visual, natfd skips)";
+                    nola::diag::note("NAT|fd|" + std::to_string(e.h.uid), "dead_mask", now, [&] {
+                        return "npc.fd_skip why=dead_mask uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " age_s=" + std::to_string((int)(now - dm->second));
                     });
                     return;
                 }
@@ -8428,7 +8483,7 @@ namespace
             if (!g_copyOkLogged)
             {
                 g_copyOkLogged = true;
-                logl("NOLA natnpc: " + w2u(ssid) + " first spawn ok host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ")" + ST());
+                logl("npc.spawn_first ok=1 uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " sid=" + w2u(ssid) + ST());
             }
         }
         if (ok && e.h.uid)
@@ -8447,8 +8502,8 @@ namespace
                 {
                     ++K.dupSpawn; ++K.dupW;
                     char db[260];
-                    snprintf(db, sizeof db, "NOLA natnpc: DUPLICADA host uid=%d (_%s) criada com corpo local da mesma uid ainda no mundo: %s vivo=%d nosso=%d escondido=%d #%d",
-                             e.h.uid, e.h.nm.c_str(), w2u(tw->GetName()).c_str(), twAlive ? 1 : 0, is_ours(tw) ? 1 : 0, twHid ? 1 : 0, K.dupSpawn);
+                    snprintf(db, sizeof db, "npc.spawn_dup uid=%d nm=%s local=%s alive=%d ours=%d hidden=%d n=%d",
+                             e.h.uid, e.h.nm.c_str(), lf_q(w2u(tw->GetName())).c_str(), twAlive ? 1 : 0, is_ours(tw) ? 1 : 0, twHid ? 1 : 0, K.dupSpawn);
                     logl(db);
                 }
             }
@@ -8457,20 +8512,20 @@ namespace
         if (!ok)
         {
             K.pending = false; e.st = NONE; ++K.spawnFail; ++K.errs;
-            K.lastErr = "XSpawnObjBySID falhou sid=" + w2u(ssid);
+            K.lastErr = "spawn_sid_failed_" + w2u(ssid);
             g_badSid.insert(ssid);
             if (ssid != sid && ssid == C.natcopysid && C.natcopy)
             {
                 C.natcopy = 0;
                 e.failUntil = now + 0.5;
-                logl("NOLA natnpc: XSpawnObjBySID falhou host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") sid=" + w2u(ssid) +
-                     " mut=" + std::to_string(e.h.mut() ? 1 : 0) + " -> cached bad SID, auto-fallback natcopy=0 (next spawn uses " + w2u(sid) + ")" + ST());
+                logl(x0::LogLevel::Warn, "npc.spawn_fail ok=0 uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " sid=" + w2u(ssid) +
+                     " mut=" + std::to_string(e.h.mut() ? 1 : 0) + " act=fallback_natcopy_off next_sid=" + w2u(sid) + ST());
             }
             else
             {
                 e.failUntil = now + 30;
-                logl("NOLA natnpc: XSpawnObjBySID falhou host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") sid=" + w2u(ssid) +
-                     " mut=" + std::to_string(e.h.mut() ? 1 : 0) + " -> cached bad SID (30s backoff)" + ST());
+                logl(x0::LogLevel::Warn, "npc.spawn_fail ok=0 uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " sid=" + w2u(ssid) +
+                     " mut=" + std::to_string(e.h.mut() ? 1 : 0) + " backoff_s=30" + ST());
             }
         }
     }
@@ -8495,16 +8550,16 @@ namespace
             double x, y, z;
             if (!loc_of(o, x, y, z)) return;
             double d = (x - K.pend.x) * (x - K.pend.x) + (y - K.pend.y) * (y - K.pend.y);
-            if (d >= bd) { rej(0, o, d, "longe"); return; }
+            if (d >= bd) { rej(0, o, d, "far"); return; }
             int oc = cls_of(o);
             if (fastCands && oc < 0) return;
-            if (K.pend.ci >= 0 && oc != K.pend.ci) { rej(1, o, d, "classe"); return; }
+            if (K.pend.ci >= 0 && oc != K.pend.ci) { rej(1, o, d, "cls"); return; }
             float mh = c_float(o, STR("GetMaxHP"), 0.f);
             if (mh <= 0 || mh >= cls_cut(oc)) { rej(2, o, d, "hp"); return; }
-            if (!alive_of(o)) { rej(3, o, d, "morto"); return; }
+            if (!alive_of(o)) { rej(3, o, d, "dead"); return; }
             {
                 int32_t g = guid_of(o);
-                if (g != 0 && (g == e.h.uid || K.E.count(g) || (C.natpark && host_knows(g)))) { ++K.pendWorld; rej(4, o, d, "mundo"); return; }
+                if (g != 0 && (g == e.h.uid || K.E.count(g) || (C.natpark && host_knows(g)))) { ++K.pendWorld; rej(4, o, d, "world"); return; }
             }
             if (C.natqg)
             {
@@ -8538,22 +8593,22 @@ namespace
             {
                 auto ix = K.idx.find(best);
                 char b[260];
-                snprintf(b, sizeof b, "NOLA natnpc: spawn de host uid=%d pegou %s pid=%d a %.0f cm do ponto apos %.2f s (perdas desta uid=%d)",
-                         e.h.uid, w2u(best->GetName()).c_str(), ix != K.idx.end() ? ix->second.pid : -1, std::sqrt(bd), now - K.pend.at, e.lostN);
+                snprintf(b, sizeof b, "npc.spawn_match uid=%d actor=%s pid=%d dist_cm=%.0f elapsed_s=%.2f lost_n=%d",
+                         e.h.uid, lf_q(w2u(best->GetName())).c_str(), ix != K.idx.end() ? ix->second.pid : -1, std::sqrt(bd), now - K.pend.at, e.lostN);
                 logl(b);
             }
-            take(e, best, 2, now, me, pup, tgt);
+            take(e, best, CopyHow::kSpawned, now, me, pup, tgt);
             return;
         }
         if (last)
         {
-            K.pending = false; e.st = NONE; e.failUntil = now + 1.5; ++K.spawnFail; K.lastErr = "spawn sem corpo em 1.5 s";
+            K.pending = false; e.st = NONE; e.failUntil = now + 1.5; ++K.spawnFail; K.lastErr = "spawn_timeout";
             ++g_pdTo; g_pdNear += rj[0]; g_pdCls += rj[1]; g_pdHp += rj[2]; g_pdDead += rj[3]; g_pdWorld += rj[4];
             if (C.natlog && g_pdTo <= 3)
             {
                 char b[420];
-                snprintf(b, sizeof b, "NOLA natnpc: spawn sem corpo em 1.5 s host uid=%d (_%s) em %.0f,%.0f,%.0f rejeitados longe=%d classe=%d hp=%d morto=%d mundo/quest=%d mais_perto=%s a %.0f cm",
-                         e.h.uid, e.h.nm.c_str(), K.pend.x, K.pend.y, K.pend.z, rj[0], rj[1], rj[2], rj[3], rj[4], nearWhy.empty() ? "-" : nearWhy.c_str(), nearD < 1e17 ? std::sqrt(nearD) : -1.0);
+                snprintf(b, sizeof b, "npc.spawn_timeout uid=%d nm=%s x=%.0f y=%.0f z=%.0f rej_far=%d rej_cls=%d rej_hp=%d rej_dead=%d rej_world=%d nearest=%s near_cm=%.0f",
+                         e.h.uid, e.h.nm.c_str(), K.pend.x, K.pend.y, K.pend.z, rj[0], rj[1], rj[2], rj[3], rj[4], nearWhy.empty() ? "none" : lf_q(nearWhy).c_str(), nearD < 1e17 ? std::sqrt(nearD) : -1.0);
                 logl(b);
             }
         }
@@ -8683,7 +8738,15 @@ namespace
             {
                 ++g_eqNow;
                 static int s_eqNowLog = 0;
-                if (C.natlog && s_eqNowLog < 60) { ++s_eqNowLog; double lx = 0, ly = 0, lz = 0; loc_of(a, lx, ly, lz); logl("NOLA natnpc: troca de arma imediata host uid=" + std::to_string(e.h.uid) + " eq=" + std::to_string(e.h.eq) + " x=" + std::to_string((long long)lx) + " y=" + std::to_string((long long)ly) + " z=" + std::to_string((long long)lz)); }
+                if (C.natlog && s_eqNowLog < 60)
+                {
+                    ++s_eqNowLog;
+                    double lx = 0, ly = 0, lz = 0;
+                    loc_of(a, lx, ly, lz);
+                    char eb[160];
+                    snprintf(eb, sizeof eb, "npc.wpn_now uid=%d eq=%d x=%lld y=%lld z=%lld", e.h.uid, e.h.eq, (long long)lx, (long long)ly, (long long)lz);
+                    logl(eb);
+                }
             }
             e.eqAt = now; e.eqSeen = e.h.eq;
             int ceq = c_u8(a, STR("GetMainHandEquipType"), -1);
@@ -8700,8 +8763,8 @@ namespace
                     UObject* wm = c_obj(a, STR("GetWeaponInHandsMeshComponent"));
                     UObject* wa = wm ? c_obj(wm, STR("GetSkeletalMeshAsset")) : nullptr;
                     char b[360];
-                    snprintf(b, sizeof b, "NOLA natnpc: troca de arma sem efeito host uid=%d (_%s) how=%d host_eq=%d copia_eq=%d trocando=%d escondida=%d malha_mao=%s -> nao repete ate o host mudar de arma",
-                             e.h.uid, e.h.nm.c_str(), e.how, e.h.eq, ceq, chgNow ? 1 : 0, prop_bool(a, STR("bHidden"), false) ? 1 : 0, wa ? w2u(wa->GetName()).c_str() : "-");
+                    snprintf(b, sizeof b, "npc.wpn_nofx uid=%d nm=%s how=%s host_eq=%d copy_eq=%d changing=%d hidden=%d hand_mesh=%s",
+                             e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.h.eq, ceq, chgNow ? 1 : 0, prop_bool(a, STR("bHidden"), false) ? 1 : 0, wa ? lf_q(w2u(wa->GetName())).c_str() : "-");
                     logl(b);
                 }
             }
@@ -8709,7 +8772,16 @@ namespace
             {
                 if (C.nateqsync) e.eqWant = e.h.eq;
                 e.eqChg = now; e.wpnChk = now + 1.5; e.wpnAt = 0;
-                if (C.natlog && g_eqOwnLog < 80) { ++g_eqOwnLog; double lx = 0, ly = 0, lz = 0; loc_of(a, lx, ly, lz); logl("NOLA natnpc: troca de arma da copia host uid=" + std::to_string(e.h.uid) + " eq=" + std::to_string(e.h.eq) + " copia_eq=" + std::to_string(ceq) + " via=wpn_apply nateqsync=" + std::to_string(C.nateqsync) + " x=" + std::to_string((long long)lx) + " y=" + std::to_string((long long)ly) + " z=" + std::to_string((long long)lz)); }
+                if (C.natlog && g_eqOwnLog < 80)
+                {
+                    ++g_eqOwnLog;
+                    double lx = 0, ly = 0, lz = 0;
+                    loc_of(a, lx, ly, lz);
+                    char eb[220];
+                    snprintf(eb, sizeof eb, "npc.wpn_swap uid=%d via=wpn_apply eq=%d copy_eq=%d nateqsync=%d x=%lld y=%lld z=%lld",
+                             e.h.uid, e.h.eq, ceq, C.nateqsync, (long long)lx, (long long)ly, (long long)lz);
+                    logl(eb);
+                }
             }
             else if (ceq >= 0 && ceq != e.h.eq && !(C.nateqfix && e.eqDead == e.h.eq) && !c_bool(a, STR("IsChangingWeapon"), false))
             {
@@ -8722,7 +8794,16 @@ namespace
                 ++t_wpnOurs; bool okc = c.run(); --t_wpnOurs; InterlockedIncrement(&g_wpOurs);
                 okc ? ++K.eqSet : ++K.eqFail;
                 e.eqChg = now; e.wpnChk = now + 1.5; e.wpnAt = 0;
-                if (C.natlog && g_eqOwnLog < 80) { ++g_eqOwnLog; double lx = 0, ly = 0, lz = 0; loc_of(a, lx, ly, lz); logl("NOLA natnpc: troca de arma da copia host uid=" + std::to_string(e.h.uid) + " eq=" + std::to_string(e.h.eq) + " copia_eq=" + std::to_string(ceq) + " via=ChangeMainHandWeapon nateqsync=" + std::to_string(C.nateqsync) + " x=" + std::to_string((long long)lx) + " y=" + std::to_string((long long)ly) + " z=" + std::to_string((long long)lz)); }
+                if (C.natlog && g_eqOwnLog < 80)
+                {
+                    ++g_eqOwnLog;
+                    double lx = 0, ly = 0, lz = 0;
+                    loc_of(a, lx, ly, lz);
+                    char eb[240];
+                    snprintf(eb, sizeof eb, "npc.wpn_swap uid=%d via=change_main_hand ok=%d eq=%d copy_eq=%d nateqsync=%d x=%lld y=%lld z=%lld",
+                             e.h.uid, okc ? 1 : 0, e.h.eq, ceq, C.nateqsync, (long long)lx, (long long)ly, (long long)lz);
+                    logl(eb);
+                }
             }
         }
         if ((e.wpnChk > 0 && now >= e.wpnChk) || now - e.shAt >= 5)
@@ -8762,8 +8843,8 @@ namespace
                 auto wlog = [&](const char* ev, const char* act)
                 {
                     char b[300];
-                    snprintf(b, sizeof b, "NOLA natwound %s uid=%d host_cb=%d host_hp=%.0f copia_hp=%.0f copia_ferido=%d copia_derrubado=%d acao=%s",
-                             ev, e.h.uid, e.h.cb & 48, s2nmc::hp_want(e.h.hp, e.h.hpS, mh), chp, cw, ck, act);
+                    snprintf(b, sizeof b, "npc.wound act=%s uid=%d ev=%s host_cb=%d host_hp=%.0f copy_hp=%.0f copy_wound=%d copy_knock=%d",
+                             act, e.h.uid, ev, e.h.cb & 48, s2nmc::hp_want(e.h.hp, e.h.hpS, mh), chp, cw, ck);
                     logl(b);
                 };
                 auto fall = [&](const char* ev)
@@ -8774,22 +8855,22 @@ namespace
                     bool ok = f.run();
                     ++K.wound;
                     ++e.wfTries;
-                    wlog(ev, ok ? "FallWounded(1) ok" : "FallWounded(1) falhou");
+                    wlog(ev, ok ? "fall_wounded_ok" : "fall_wounded_fail");
                     e.wfSince = now;
                 };
-                if (rk) wlog("sobe_derrubado", "XKnockDownNpc");
+                if (rk) wlog("knock_up", "knock_down_npc");
                 if (rw || fw) e.wfTries = 0;
                 if (cw >= 0)
                 {
                     bool localW = !hw && cw > 0, missW = hw && cw == 0, localK = !hk && ck > 0;
                     if (!localW && !missW) e.wfTries = 0;
                     if (e.wfTries >= 10) localW = missW = false;
-                    if (fw) wlog("cai_ferido", cw > 0 ? "levantar" : "copia_ja_de_pe");
-                    if (fk) wlog("cai_derrubado", ck > 0 ? "esperar_fim_nativo" : "copia_ja_de_pe");
+                    if (fw) wlog("wound_down", cw > 0 ? "wake_up" : "already_up");
+                    if (fk) wlog("knock_down", ck > 0 ? "wait_native_end" : "already_up");
                     if (localW || missW) { if (e.wfSince < 0) e.wfSince = now; } else e.wfSince = -1;
                     if (localK) { if (e.kfSince < 0) e.kfSince = now; } else e.kfSince = -1;
-                    if (rw) { if (cw == 0) fall("sobe_ferido"); else wlog("sobe_ferido", "copia_ja_ferida"); }
-                    else if (missW && now - e.wfSince >= 1.0) fall("ferido_faltando");
+                    if (rw) { if (cw == 0) fall("wound_up"); else wlog("wound_up", "already_wounded"); }
+                    else if (missW && now - e.wfSince >= 1.0) fall("wound_missing");
                     if (localW && cw == 2 && now - e.wfSince >= 1.0)
                     {
                         Call f(a, STR("ForceSetHP"));
@@ -8798,10 +8879,10 @@ namespace
                         Call w(a, STR("WakeUpWounded"));
                         bool o2 = w.run();
                         ++e.wfTries;
-                        wlog("levanta_ferido", o1 && o2 ? "ForceSetHP+WakeUpWounded ok" : "falhou");
+                        wlog("wound_wake", o1 && o2 ? "wake_ok" : "wake_fail");
                         e.wfSince = now;
                     }
-                    if (localK && now - e.kfSince >= 15.0) { wlog("derrubado_preso", "so_log"); e.kfSince = now; }
+                    if (localK && now - e.kfSince >= 15.0) { wlog("knock_stuck", "log_only"); e.kfSince = now; }
                 }
             }
         }
@@ -8838,7 +8919,7 @@ namespace
                     else if (now - e.mdWait[k] > 1.0 && e.mdWaitSeq[k] != hs)
                     {
                         e.mdWaitSeq[k] = hs; ++g_mxWait;
-                        if (g_mxLog < 60) { ++g_mxLog; char b[200]; snprintf(b, sizeof b, "NOLA mdiag espera: uid=%d k=%d hs=%d seq_recebida=%d ha %.1f s", e.h.uid, k, hs, e.mon[k].seq, now - e.mdWait[k]); logl(b); }
+                        if (g_mxLog < 60) { ++g_mxLog; char b[200]; snprintf(b, sizeof b, "npc.mont_wait uid=%d slot=%d hs=%d rx_seq=%d wait_s=%.1f", e.h.uid, k, hs, e.mon[k].seq, now - e.mdWait[k]); logl(b); }
                     }
                 }
                 else e.mdWait[k] = -1;
@@ -8860,8 +8941,8 @@ namespace
                         if (g_mxLog < 60)
                         {
                             ++g_mxLog; char b[400];
-                            snprintf(b, sizeof b, "NOLA mdiag %s: uid=%d hs=%d host=%s pos_host=%.2f taxa=%d idade=%.2f copia=%s", cur ? "outra" : "acabou", e.h.uid, hs,
-                                     hp.substr(hp.rfind('/') + 1).c_str(), e.mon[0].pos, e.mon[0].rate, now - e.mon[0].recv, cp.empty() ? "-" : cp.substr(cp.rfind('/') + 1).c_str());
+                            snprintf(b, sizeof b, "npc.mont_end why=%s uid=%d hs=%d host=%s host_pos=%.2f rate=%d age_s=%.2f copy=%s", cur ? "other" : "ended", e.h.uid, hs,
+                                     lf_q(hp.substr(hp.rfind('/') + 1)).c_str(), e.mon[0].pos, e.mon[0].rate, now - e.mon[0].recv, cp.empty() ? "-" : lf_q(cp.substr(cp.rfind('/') + 1)).c_str());
                             logl(b);
                         }
                     }
@@ -8931,7 +9012,7 @@ namespace
                 ++K.atkN;
                 bool own = rd_u8_seh(reinterpret_cast<const uint8_t*>(atk) + 0xA8) == 1;
                 K.atkShoot += own;
-                if (own && C.natkinpin && e.how != 3 && !e.vend)
+                if (own && C.natkinpin && e.how != CopyHow::kAdoptSoft && !e.vend)
                 {
                     double px, py, pz;
                     if (loc_of(a, px, py, pz))
@@ -8954,7 +9035,7 @@ namespace
 
     auto anim_force(Ent& e, UObject* a, double now, bool hc) -> void
     {
-        if (!C.natforce || !C.natcb || !e.h.ext || e.vend || e.how == 3) return;
+        if (!C.natforce || !C.natcb || !e.h.ext || e.vend || e.how == CopyHow::kAdoptSoft) return;
         auto t0 = Clock::now();
         if (hc) e.frcUntil = now + 1.0;
         if (!hc && now >= e.frcUntil)
@@ -9042,8 +9123,9 @@ namespace
         if (C.natlog && g_prLog < 80)
         {
             ++g_prLog;
-            logl("NOLA natprops client: uid=" + std::to_string(e.h.uid) + " copy had " + std::to_string(n) + " contextual prop(s) [" + nm + "] while the host has none -> destroyed " +
-                 std::to_string(r) + " (events=" + std::to_string(g_prEv) + " destroyed=" + std::to_string(g_prCut) + " failed=" + std::to_string(g_prCutFail) + " readfail=" + std::to_string(g_prFail) + ")");
+            logl("npc.props_strip uid=" + std::to_string(e.h.uid) + " n=" + std::to_string(n) + " destroyed=" + std::to_string(r) +
+                 " names=" + lf_q(nm) + " ev=" + std::to_string(g_prEv) + " cut=" + std::to_string(g_prCut) +
+                 " fail=" + std::to_string(g_prCutFail) + " read_fail=" + std::to_string(g_prFail));
         }
     }
     int g_mbN = 0, g_mbPlay = 0, g_mbFail = 0, g_mbMiss = 0, g_mbDyn = 0, g_mbStop = 0, g_mbGate = 0, g_mbWait = 0, g_mbLog = 0;
@@ -9111,8 +9193,8 @@ namespace
         if (C.natlog && g_mbLog < 40)
         {
             ++g_mbLog;
-            logl("NOLA ma1 natmab cliente: mutante uid=" + std::to_string(e.h.uid) + " montagem seq=" + std::to_string(in.hs) + " " + e.mon[0].path +
-                 (len > 0 ? " TOCOU" : " FALHOU") + (in.kin ? " kin raiz_travada" : ""));
+            logl("npc.mut_mont ok=" + std::to_string(len > 0 ? 1 : 0) + " uid=" + std::to_string(e.h.uid) + " seq=" + std::to_string(in.hs) +
+                 " kin=" + std::to_string(in.kin ? 1 : 0) + " path=" + lf_q(e.mon[0].path));
         }
     }
     struct LocoDbg
@@ -9184,7 +9266,7 @@ namespace
     std::vector<std::pair<double, std::string>> g_lgWorst;
     auto legs_note(Ent& e, UObject* a, double now, double sp, double cv, double r, bool mut) -> void
     {
-        int k = mut ? 3 : (e.how == 2 ? 1 : (e.how == 4 ? 2 : 0));
+        int k = mut ? 3 : (e.how == CopyHow::kSpawned ? 1 : (e.how == CopyHow::kAdoptFull ? 2 : 0));
         g_lgCli[k].add(r);
         bool mmFz = e.lg.mmRate >= 0 && e.lg.mmRate < 0.3;
         if (e.lg.mmRate < 0) ++g_lgMmNone[k];
@@ -9229,7 +9311,7 @@ namespace
             if (r >= 0.5) ++ga.ok;
             if (raiz) ++ga.raiz;
             if (cv < 0.3 * sp) ++ga.cmc0;
-            if (rm == 2) ++ga.rm2;
+            if (rm == static_cast<int>(ERootMotionMode::NoExtraction)) ++ga.rm2;
         }
         if (r >= 0.5) { if (mb >= 2) ++g_lgOkGait; }
         else
@@ -9251,11 +9333,11 @@ namespace
         loco_dbg_seh(reinterpret_cast<uint8_t*>(a), d);
         UObject* mmo = obj_chk_seh(e.lg.mmS);
         char b[1400];
-        snprintf(b, sizeof b, "NOLA natlegs detalhe: host uid=%d (_%s) how=%d mutante=%d razao_pe_corpo=%.2f host_v=%.0f cmc_v=%.0f marcha_copia=%d marcha_host=%d ordem_gait=%d idade_ordem=%.2f s ordens_copia=%d modo_cmc=%d montagem=%s erro=%.0f cm %s estado250=%llx estado258=%llx relevante=%d raiz=%d cmc_tick=%d req_bits=%d req_v=%.0f acel=%.0f malha_tick=%d vbato=%d uro=%d marcha_sel=%d"
-                 " modo_raiz_anim=%d v_raiz_anim=%.0f max_walk=%.0f tag_x=%d tem_vel_x=%d vel_x=%.0f run668=%.0f sujo668=%d r658_1b0=%.1f r658_1b4=%.1f rec19c=%.1f x=%.0f y=%.0f z=%.0f mm_n=%d mm_ritmo=%.2f mm_anim=%s",
-                 e.h.uid, e.h.nm.c_str(), e.how, mut ? 1 : 0, r, sp, cv, mb, hmb, e.ogait, now - e.ordAt, e.ordN, mm, mo ? w2u(mo->GetName()).c_str() : "-", e.err, gs,
+        snprintf(b, sizeof b, "npc.legs_detail uid=%d nm=%s how=%s mut=%d ratio=%.2f host_v=%.0f cmc_v=%.0f copy_gait=%d host_gait=%d ord_gait=%d ord_age_s=%.2f ord_n=%d cmc_mode=%d mont=%s err_cm=%.0f %s st250=%llx st258=%llx rel=%d rm_play=%d cmc_tick=%d req_bits=%d req_v=%.0f acc=%.0f mesh_tick=%d vbato=%d uro=%d sel_gait=%d"
+                 " rm_mode=%s rm_v=%.0f max_walk=%.0f tag_x=%d x_has_v=%d x_v=%.0f run668=%.0f dirty668=%d r658_1b0=%.1f r658_1b4=%.1f rec19c=%.1f x=%.0f y=%.0f z=%.0f mm_n=%d mm_rate=%.2f mm_anim=%s",
+                 e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), mut ? 1 : 0, r, sp, cv, mb, hmb, e.ogait, now - e.ordAt, e.ordN, mm, mo ? lf_q(w2u(mo->GetName())).c_str() : "-", e.err, gs,
                  (unsigned long long)f250, (unsigned long long)f258, rel, raiz, ctk, rqb, rqv, acc, mtk, vbo, uro, e.lgait,
-                 rm, d.armv, d.mws, d.xg, d.xhs, d.xsp, d.run668, d.dirty, d.f1b0, d.f1b4, d.f19c, px, py, pz, e.lg.mmN, e.lg.mmRate, mmo ? w2u(mmo->GetName()).c_str() : "-");
+                 root_motion_mode_name(rm), d.armv, d.mws, d.xg, d.xhs, d.xsp, d.run668, d.dirty, d.f1b0, d.f1b4, d.f19c, px, py, pz, e.lg.mmN, e.lg.mmRate, mmo ? lf_q(w2u(mmo->GetName())).c_str() : "-");
         g_lgWorst.emplace_back(r, b);
         std::sort(g_lgWorst.begin(), g_lgWorst.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         if (g_lgWorst.size() > 3) g_lgWorst.pop_back();
@@ -9295,7 +9377,7 @@ namespace
 
     auto drive(Ent& e, UObject* a, double now, UObject* me, UObject* pup, UObject* tgt) -> void
     {
-        bool soft = e.how == 3;
+        bool soft = e.how == CopyHow::kAdoptSoft;
         bool mut = e.h.mut();
         bool kin = C.natkin && !soft && !e.vend;
         if (!mut && (e.h.fl & 1))
@@ -9305,7 +9387,7 @@ namespace
             {
                 ++g_zSyncN;
                 if (C.natlog && (g_zSyncN <= 40 || g_zSyncN % 50 == 0))
-                    logl("NOLA natzombie: sync uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") how=" + std::to_string(e.how) + " IsZombie=" + (wantZ ? "1" : "0") + " #" + std::to_string(g_zSyncN));
+                    logl("npc.zombie_sync uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " how=" + copy_how_name(e.how) + " zombie=" + (wantZ ? "1" : "0") + " n=" + std::to_string(g_zSyncN));
             }
         }
         if (!soft && !e.vend) rel_zero(e, me, pup, tgt);
@@ -9414,7 +9496,7 @@ namespace
             bool legs = kin ? legs_seen(a) : false;
             char db[640];
             snprintf(db, sizeof db,
-                     "NOLA natdesync uid=%d luid=%d sid=%s mut=%d soft=%d kin=%d kOn=%d kmt=%.2f csp=%.1f hsp=%.1f err=%.0f age=%.2f ord=%.2f gait=%d kg=%d kmv=%d kwhy=%d hc=%d cov=%d moving=%d legs=%d host=(%.0f,%.0f) copy=(%.0f,%.0f) hv=(%.1f,%.1f) cv=(%.1f,%.1f)",
+                     "npc.desync uid=%d luid=%d sid=%s mut=%d soft=%d kin=%d k_on=%d kmt=%.2f csp=%.1f hsp=%.1f err_cm=%.0f age_s=%.2f ord=%.2f gait=%d kg=%d kmv=%d kwhy=%d hc=%d cov=%d moving=%d legs=%d host=%.0f,%.0f copy=%.0f,%.0f hv=%.1f,%.1f cv=%.1f,%.1f",
                      e.h.uid, e.luid, e.h.nm.c_str(), mut ? 1 : 0, soft ? 1 : 0, kin ? 1 : 0,
                      e.kOn ? 1 : 0, e.kmt, e.csp, sp, err, age, e.ordAt, gait, e.ogait,
                      kmv ? 1 : 0, kwhy, hc ? 1 : 0, inCov ? 1 : 0, moving ? 1 : 0, legs ? 1 : 0,
@@ -9450,7 +9532,7 @@ namespace
                     {
                         ++g_turnLog;
                         char tb[240];
-                        snprintf(tb, sizeof tb, "NOLA natturn: giro uid=%d (_%s) dyaw=%.0f x=%.0f y=%.0f z=%.0f", e.h.uid, e.h.nm.c_str(), dyaw, x, y, z);
+                        snprintf(tb, sizeof tb, "npc.turn uid=%d nm=%s dyaw=%.0f x=%.0f y=%.0f z=%.0f", e.h.uid, e.h.nm.c_str(), dyaw, x, y, z);
                         logl(tb);
                     }
                 }
@@ -9578,17 +9660,17 @@ namespace
             if (now - K.inertAt >= 10)
             {
                 K.inertAt = now;
-                logl("NOLA natnpc 10 s (cliente): INERTE (" + why + ") #NN=" + std::to_string(nn.size()) + " #NL=" + std::to_string(nl.size()));
-                if (!K.stLogged) { K.stLogged = true; logl("NOLA natnpc autoteste (cliente): FALHOU " + why); }
+                logl("npc.cli_inert why=" + lf_q(why) + " nn_b=" + std::to_string(nn.size()) + " nl_b=" + std::to_string(nl.size()));
+                if (!K.stLogged) { K.stLogged = true; logl("npc.cli_selftest ok=0 why=" + lf_q(why)); }
             }
             return false;
         };
-        if (!selftest()) return inert("autoteste geral falhou: " + g_stMsg);
+        if (!selftest()) return inert("selftest_failed:" + g_stMsg);
         UObject* me = K.me.get(meA);
         auto meU = static_cast<uintptr_t>(meA);
         if (meU != K.meAddr || (me && (K.me.r.idx != K.meIdx || !(K.me.r.nm == K.meNm))))
         {
-            if (K.meAddr) release_all("pawn local novo (mundo mudou)", now);
+            if (K.meAddr) release_all("local_pawn_changed", now);
             K.meAddr = meU;
             if (me) { K.meIdx = K.me.r.idx; K.meNm = K.me.r.nm; }
             else { K.meIdx = -1; K.meNm = FName(); }
@@ -9640,7 +9722,7 @@ namespace
         if (!me)
         {
             char b[160];
-            snprintf(b, sizeof b, "pawn local invalido: addr=%llu real=%d", (unsigned long long)meU, K.me.real ? 1 : 0);
+            snprintf(b, sizeof b, "local_pawn_invalid:addr=%llu,real=%d", (unsigned long long)meU, K.me.real ? 1 : 0);
             return inert(b);
         }
         if (!K.stLogged)
@@ -9648,9 +9730,9 @@ namespace
             K.stLogged = true;
             FUObjectItem* it = FUObjectArray::IndexToObject(me->GetInternalIndex());
             char b[300];
-            snprintf(b, sizeof b, "NOLA natnpc autoteste (cliente): PASS pawn=%s idx=%d flags_internos=0x%08x geral=%s #NN=%zu #NL=%zu",
-                     w2u(me->GetName()).c_str(), me->GetInternalIndex(), it ? (unsigned)((it->HasAnyFlags(static_cast<EInternalObjectFlags>(1 << 29)) ? (1u << 29) : 0u) | (it->HasAnyFlags(static_cast<EInternalObjectFlags>(1 << 30)) ? (1u << 30) : 0u)) : 0u,
-                     g_stMsg.c_str(), nn.size(), nl.size());
+            snprintf(b, sizeof b, "npc.cli_selftest ok=1 pawn=%s idx=%d flags=0x%08x msg=%s nn_b=%zu nl_b=%zu",
+                     lf_q(w2u(me->GetName())).c_str(), me->GetInternalIndex(), it ? (unsigned)((it->HasAnyFlags(static_cast<EInternalObjectFlags>(1 << 29)) ? (1u << 29) : 0u) | (it->HasAnyFlags(static_cast<EInternalObjectFlags>(1 << 30)) ? (1u << 30) : 0u)) : 0u,
+                     lf_q(g_stMsg).c_str(), nn.size(), nl.size());
             logl(b);
         }
         K.lookLeft = C.natlookpt; K.mLoadLeft = C.natmloadpt; K.ldLeft = C.natlookld;
@@ -9686,7 +9768,7 @@ namespace
             if (C.natpark || C.natqg || C.natdupfix)
                 for (auto& [k, e] : K.E)
                 {
-                    if (e.st != LIVE || e.how != 2 || (!e.h.uid && e.h.qg.empty())) continue;
+                    if (e.st != LIVE || e.how != CopyHow::kSpawned || (!e.h.uid && e.h.qg.empty())) continue;
                     UObject* rb = nullptr;
                     float mh = 0;
                     int p = pick_real(e, me, pup, tgt, rb, mh);
@@ -9698,7 +9780,7 @@ namespace
                         if (g_dupDeadHid.insert({rb, e.h.uid}).second)
                         {
                             set_hidden(rb, true);
-                            logl("NOLA natdup: uid " + std::to_string(e.h.uid) + " corpo nativo MORTO apareceu com o NPC vivo no host: corpo nativo escondido, a copia criada fica (um corpo visivel)");
+                            logl("npc.dup_hide uid=" + std::to_string(e.h.uid) + " why=native_dead_while_host_live");
                         }
                         continue;
                     }
@@ -9707,18 +9789,20 @@ namespace
                         if (viaDup && p == PK_REFUSE)
                         {
                             if (UObject* cb = e.body.get()) set_hidden(cb, true);
-                            logl("NOLA natdup: uid " + std::to_string(e.h.uid) + " corpo nativo recusado apareceu, copia criada solta (um corpo visivel)");
-                            release(e, "corpo nativo recusado da mesma uid apareceu", now);
+                            logl("npc.dup_release uid=" + std::to_string(e.h.uid) + " why=native_refused");
+                            release(e, "native_refused_appeared", now);
                             e.failUntil = now + 5;
                             continue;
                         }
-                        pick_note(e, p, rb, mh, "copia criada mantida");
+                        pick_note(e, p, rb, mh, "kept_spawned_copy");
                         continue;
                     }
                     ++K.swapReal; ++K.swapW;
-                    logl("NOLA natnpc: corpo real da uid " + std::to_string(e.h.uid) + " (" + w2u(rb->GetName()) + ") apareceu no mundo do cliente " + (p == PK_DEAD ? "MORTO: copia criada sai, o corpo nativo fica com o loot dele" : "vivo: copia criada sai, o corpo real e adotado") + (e.qgAd ? " (natqg: mesmo guid de quest " + e.h.qg + ", outra uid)" : (viaDup ? std::string(" (natdupfix: corpo nativo tardio, uma copia visivel por NPC do host)") : std::string(" (natpark)"))));
+                    logl("npc.swap_real uid=" + std::to_string(e.h.uid) + " state=" + (p == PK_DEAD ? "dead" : "live") +
+                         " via=" + (e.qgAd ? "natqg" : (viaDup ? "natdupfix" : "natpark")) +
+                         " actor=" + lf_q(w2u(rb->GetName())) + (e.qgAd ? (" qg=" + e.h.qg) : std::string()));
                     if (viaDup) if (UObject* cb = e.body.get()) set_hidden(cb, true);
-                    release(e, p == PK_DEAD ? "corpo real morto da mesma uid apareceu" : "corpo real da mesma uid apareceu", now);
+                    release(e, p == PK_DEAD ? "real_dead_appeared" : "real_live_appeared", now);
                     e.failUntil = 0;
                 }
             if (now - K.vendAt >= 5)
@@ -9752,7 +9836,7 @@ namespace
                 auto old = K.E.end();
                 for (auto j = K.E.begin(); j != K.E.end(); ++j) if (j->second.lostDead && (old == K.E.end() || j->second.killAt < old->second.killAt)) old = j;
                 if (old == K.E.end()) break;
-                release(old->second, "corpos guardados > natcorpsemax", now);
+                release(old->second, "corpse_cap", now);
                 K.E.erase(old); --nd; ++K.corpseCap;
             }
         }
@@ -9774,13 +9858,13 @@ namespace
                     if (e.body.raw) K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
                     cov_unmark(e);
                     e.body.reset(); ++K.parkOut;
-                    logl("NOLA natnpc: copia guardada de host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") sumiu/morreu/pool: entrada removida");
+                    logl("npc.park_drop uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=missing_dead_or_pooled");
                     it = K.E.erase(it); continue;
                 }
                 if (!cli_lost(e.h, now)) { park_back(e, a, now, me, pup, tgt); ++it; continue; }
                 if (!C.natpark || !host_knows(e.h.uid))
                 {
-                    park_out(e, C.natpark ? "guardada e o host nao manda mais a uid" : "natpark=0", now);
+                    park_out(e, C.natpark ? "host_dropped_uid" : "natpark=0", now);
                     it = K.E.erase(it); continue;
                 }
                 park_hold(a, e.luid, e.holdAt, now);
@@ -9788,12 +9872,12 @@ namespace
             }
             if (cli_lost(e.h, now) && e.st == DEAD && e.body.get())
             {
-                if (!e.lostDead) { e.lostDead = true; logl("NOLA natnpc: copia morta uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") fica como corpo (host parou de mandar; b162)"); }
+                if (!e.lostDead) { e.lostDead = true; logl("npc.corpse_keep uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=host_stopped_sending"); }
             }
             else if (cli_lost(e.h, now))
             {
                 if (park_ok(e)) { park_enter(e, now); ++it; continue; }
-                if (e.st == LIVE || e.st == DEAD) release(e, now - e.h.recv > C.natlost ? "o host nao manda mais" : "fora do snapshot completo do host (natrhost)", now);
+                if (e.st == LIVE || e.st == DEAD) release(e, now - e.h.recv > C.natlost ? "host_timeout" : "outside_host_snapshot", now);
                 if (e.st == PEND) K.pending = false;
                 unhide_local_uid(e.h.uid);
                 it = K.E.erase(it);
@@ -9802,12 +9886,12 @@ namespace
             if (e.st == KEPT) { if (now - e.keptChk > 5) { e.st = NONE; if (!host_hid(e)) try_body(e, it->first, now, busy, me, pup, tgt); } ++it; continue; }
             if (e.st == LIVE && host_hid(e))
             {
-                if (!e.hHid) { e.hHid = true; vis_log(e, "hidden on the host: client copy released (NAT-BS)"); }
+                if (!e.hHid) { e.hHid = true; vis_log(e, "host_hidden_released"); }
                 if (UObject* a = e.body.get()) set_hidden(a, true);
-                release(e, "host hid the NPC (NAT-BS): copy released instead of kept", now);
+                release(e, "host_hidden_released", now);
                 ++K.hidRel;
                 nola::diag::note("NAT|hide|" + std::to_string(e.h.uid), "copy-released", now, [&] {
-                    return "NOLA NAT-BS client uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") hidden on the host: local copy released, no hidden copy kept";
+                    return "npc.hide_release uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=host_hidden";
                 });
                 ++it;
                 continue;
@@ -9824,14 +9908,14 @@ namespace
                         bool nul = !a;
                         nul ? ++g_lsNull : ++g_lsPool;
                         kin_release(e);
-                        bool kill = e.how == 2 && e.luid != 0;
+                        bool kill = e.how == CopyHow::kSpawned && e.luid != 0;
                         double md = me_dist(me, e.lx, e.ly);
                         bool farL = s2nmc::far_out(C.natfar != 0, md, far_r(e.st == DEAD));
                         if (farL)
                         {
                             e.farLost = true;
                             ++g_lsFar;
-                            if (e.st == DEAD && e.how == 2 && K.deadMask.erase(dm_key(e))) dm_note(e, "clear-far", now);
+                            if (e.st == DEAD && e.how == CopyHow::kSpawned && K.deadMask.erase(dm_key(e))) dm_note(e, "clear-far", now);
                         }
                         if (kill && !farL) { ++e.lostN; g_lsMax = std::max(g_lsMax, e.lostN); }
                         if (kill) { cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), e.luid); ++g_lsKill; }
@@ -9841,9 +9925,9 @@ namespace
                         {
                             ++g_lsLog;
                             char b[560];
-                            snprintf(b, sizeof b, "NOLA natnpc: corpo da copia perdido host uid=%d (_%s) how=%d %s uid_local=%d%s perdas=%d idade=%.2f s ultima_pos=%.0f,%.0f,%.0f host=%.0f,%.0f,%.0f dz=%.0f dist_jogador=%.0f%s%s",
-                                     e.h.uid, e.h.nm.c_str(), e.how, nul ? "ponteiro_nulo" : "no_pool", e.luid, kill ? " XDestroyModel" : "", e.lostN, now - e.takeAt,
-                                     e.lx, e.ly, e.lz, e.h.x, e.h.y, e.h.zg, e.lz - e.hh - e.h.zg, md, farL ? " fora_do_raio (nao conta; refeita quando o jogador voltar)" : "", give ? " -> desiste desta uid (natlostmax)" : "");
+                            snprintf(b, sizeof b, "npc.copy_lost why=%s uid=%d nm=%s how=%s luid=%d destroy=%d lost_n=%d age_s=%.2f last=%.0f,%.0f,%.0f host=%.0f,%.0f,%.0f dz_cm=%.0f dist_cm=%.0f far=%d giveup=%d",
+                                     nul ? "null_ptr" : "pooled", e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.luid, kill ? 1 : 0, e.lostN, now - e.takeAt,
+                                     e.lx, e.ly, e.lz, e.h.x, e.h.y, e.h.zg, e.lz - e.hh - e.h.zg, md, farL ? 1 : 0, give ? 1 : 0);
                             logl(b);
                         }
                         if (kill) e.luid = 0;
@@ -9855,7 +9939,7 @@ namespace
                     thr_unmark(e);
                     e.frcThr = false;
                     if (e.covMm0 >= 0) e.covMm0 = -1;
-                    e.body.reset(); e.st = NONE; e.shown = false; ++K.errs; K.lastErr = "corpo sumiu/pool";
+                    e.body.reset(); e.st = NONE; e.shown = false; ++K.errs; K.lastErr = "body_lost_or_pooled";
                     ++it; continue;
                 }
                 if (!e.vend && a && is_vend_inline(a)) { e.vend = true; rm_mode_set(e, a, now, false); }
@@ -9896,7 +9980,7 @@ namespace
                         if (C.natlog && (g_silentCorpseN <= 30 || g_silentCorpseN % 50 == 0))
                         {
                             char sb[260];
-                            snprintf(sb, sizeof sb, "NOLA S1.3 silent_corpse_kill: uid=%d (_%s) age=%.2f shown=%d #%d",
+                            snprintf(sb, sizeof sb, "npc.silent_corpse uid=%d nm=%s age_s=%.2f shown=%d n=%d",
                                      e.h.uid, e.h.nm.c_str(), now - e.takeAt, e.shown ? 1 : 0, g_silentCorpseN);
                             logl(sb);
                         }
@@ -9911,16 +9995,16 @@ namespace
                         dm_note(e, "set", now);
                     }
                     nola::diag::note("L1|client|" + std::to_string(e.h.uid), "dead", now, [&] {
-                        return "NOLA L1 client uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") host_alive=0 host says dead -> killed the live copy luid=" + std::to_string(e.luid) +
-                               " via " + (byGun ? "ReceiveDamageStruct" : "XKillNpcByUID") + " hp=" + std::to_string(c_float(a, STR("GetHP"), -1.f)) +
+                        return "npc.cli_kill act=kill_copy uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " luid=" + std::to_string(e.luid) +
+                               " via=" + (byGun ? "receive_damage_struct" : "xkill_npc_by_uid") + " hp=" + std::to_string(c_float(a, STR("GetHP"), -1.f)) +
                                " corpse=" + std::to_string((long long)e.h.x) + "," + std::to_string((long long)e.h.y) + "," + std::to_string((long long)e.h.zg) +
-                               " copy_age=" + std::to_string((int)(now - e.takeAt)) + " action=kill copy";
+                               " age_s=" + std::to_string((int)(now - e.takeAt));
                     });
                     if (C.natlog)
                     {
                         char b[260];
-                        snprintf(b, sizeof b, "NOLA natnpc: host uid=%d (_%s) morreu no host -> copia morta (%s %d) hp=%.1f corpse=%.0f,%.0f,%.0f copy_age=%.1f action=kill copy%s",
-                                 e.h.uid, e.h.nm.c_str(), byGun ? "natdeathfx ReceiveDamageStruct type6 src2" : "XKillNpcByUID", e.luid, c_float(a, STR("GetHP"), -1.f), e.h.x, e.h.y,
+                        snprintf(b, sizeof b, "npc.copy_kill act=kill_copy uid=%d nm=%s luid=%d via=%s hp=%.1f corpse=%.0f,%.0f,%.0f age_s=%.1f%s",
+                                 e.h.uid, e.h.nm.c_str(), e.luid, byGun ? "receive_damage_struct" : "xkill_npc_by_uid", c_float(a, STR("GetHP"), -1.f), e.h.x, e.h.y,
                                  e.h.zg, now - e.takeAt, ST().c_str());
                         logl(b);
                     }
@@ -9931,7 +10015,7 @@ namespace
                     if (e.rmEscalate)
                     {
                         e.rmEscalate = false;
-                        const bool canFallback = !e.vend && !(e.h.fl & (256 | 512)) && e.h.qg.empty() && K.talkTo != a && (e.how == 1 || e.how == 4);
+                        const bool canFallback = !e.vend && !(e.h.fl & (256 | 512)) && e.h.qg.empty() && K.talkTo != a && (e.how == CopyHow::kAdoptHidden || e.how == CopyHow::kAdoptFull);
                         if (e.rmEscStage >= 1 && now - e.rmEscAt >= 0.5 && canFallback)
                         {
                             const int32_t luid0 = e.luid;
@@ -9941,15 +10025,15 @@ namespace
                             const double dist0 = loc_of(a, ax, ay, az) ? std::hypot(ax - e.h.x, ay - e.h.y) : -1.0;
                             K.noAdoptAddr.insert(reinterpret_cast<uintptr_t>(a));
                             if (e.h.uid) K.noAdoptUid.insert(e.h.uid);
-                            release(e, "natrmesc stage 2: native actor still snapping after moveto kick -> Nola_NpcCopy", now);
+                            release(e, "rm_esc_stage2_fallback", now);
                             set_hidden(a, true);
                             interaction_off(a);
                             inert_api(reinterpret_cast<uintptr_t>(a), luid0, 1);
                             e.failUntil = 0;
                             ++K.rmEscCopy;
                             char eb[300];
-                            snprintf(eb, sizeof eb, "NOLA natrmesc: stage 2 (noAdopt -> Nola_NpcCopy) uid=%d (_%s) how=%d luid=%d dist=%.0f cm hits=%d",
-                                     e.h.uid, e.h.nm.c_str(), how0, luid0, dist0, hits0);
+                            snprintf(eb, sizeof eb, "npc.rm_esc stage=2 act=no_adopt_copy uid=%d nm=%s how=%s luid=%d dist_cm=%.0f hits=%d",
+                                     e.h.uid, e.h.nm.c_str(), copy_how_name(how0), luid0, dist0, hits0);
                             logl(eb);
                             double d = me_dist(me, e.h.x, e.h.y);
                             spawnTry.push_back({d >= 0 ? d : 1e18, it->first});
@@ -9957,7 +10041,7 @@ namespace
                             continue;
                         }
                         const double stage1Gap = canFallback ? 2.0 : (e.rmEscStage >= 3 ? 30.0 : 5.0);
-                        if (!e.vend && K.talkTo != a && (e.how == 1 || e.how == 4) && (e.rmEscStage == 0 || now - e.rmEscAt >= stage1Gap))
+                        if (!e.vend && K.talkTo != a && (e.how == CopyHow::kAdoptHidden || e.how == CopyHow::kAdoptFull) && (e.rmEscStage == 0 || now - e.rmEscAt >= stage1Gap))
                         {
                             if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.1f);
                             rm_mode_set(e, a, now, true);
@@ -9969,8 +10053,8 @@ namespace
                             if (e.rmEscStage <= 3)
                             {
                                 char eb[260];
-                                snprintf(eb, sizeof eb, "NOLA natrmesc: stage 1 (moveto kick #%d) uid=%d (_%s) how=%d luid=%d moveto=%d hits=%d",
-                                         e.rmEscStage, e.h.uid, e.h.nm.c_str(), e.how, e.luid, mr, e.pinHit);
+                                snprintf(eb, sizeof eb, "npc.rm_esc stage=1 kick=%d uid=%d nm=%s how=%s luid=%d moveto=%d hits=%d",
+                                         e.rmEscStage, e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.luid, mr, e.pinHit);
                                 logl(eb);
                             }
                         }
@@ -9992,7 +10076,7 @@ namespace
                         if (e.aliveAt < 0)
                         {
                             e.aliveAt = now;
-                            logl("NOLA natnpc: host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") alive again; waiting " + std::to_string(kL1ReviveHold) + " s before re-adopting" + ST());
+                            logl("npc.revive_wait uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " hold_s=" + std::to_string((int)kL1ReviveHold) + ST());
                         }
                         else if (now - e.aliveAt >= kL1ReviveHold)
                         {
@@ -10003,23 +10087,22 @@ namespace
                                 K.rel.release(reinterpret_cast<uintptr_t>(a), relUid, K.relGen, now, e.h.nm, e.h.fl & 1024 ? 1 : 0);
                                 set_hidden(a, true);
                             }
-                            release(e, "host NPC alive again (L1): dead copy released to re-adopt a live one", now);
+                            release(e, "l1_host_revived", now);
                             e.aliveAt = -1;
                             nola::diag::note("L1|client|" + std::to_string(e.h.uid), "revive", now, [&] {
-                                return "NOLA L1 client uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") host_alive=1 sustained for " + std::to_string((int)held) +
-                                       " s local_gen=" + std::to_string(K.relGen) + " last_seen=" + std::to_string((int)(now - e.h.recv)) +
-                                       " action=release dead copy, live copy is adopted again";
+                                return "npc.cli_revive act=release_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                                       " held_s=" + std::to_string((int)held) + " gen=" + std::to_string(K.relGen) +
+                                       " age_s=" + std::to_string((int)(now - e.h.recv));
                             });
-                            logl("NOLA natnpc: host uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") sustained alive for " + std::to_string(kL1ReviveHold) + " s: dead copy released, live copy re-adopted" + ST());
+                            logl("npc.revive_release uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " hold_s=" + std::to_string((int)kL1ReviveHold) + ST());
                             ++it;
                             continue;
                         }
                     }
                     else e.aliveAt = -1;
                     nola::diag::note("L1|client|" + std::to_string(e.h.uid), hostAlive ? "alive" : "dead", now, [&] {
-                        return "NOLA L1 client dead copy uid=" + std::to_string(e.h.uid) + " (_" + e.h.nm + ") host alive bit=" + (hostAlive ? "1" : "0") + " luid=" +
-                               std::to_string(e.luid) + " killTry=" + std::to_string(e.killTry) + " deadRm=" + std::to_string(e.deadRm) +
-                               (hostAlive ? ", waiting for the sustained alive window before re-adopting" : "");
+                        return "npc.cli_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " host_alive=" + (hostAlive ? "1" : "0") +
+                               " luid=" + std::to_string(e.luid) + " kill_try=" + std::to_string(e.killTry) + " dead_rm=" + std::to_string(e.deadRm);
                     });
                     if (!hostAlive)
                     {
@@ -10082,24 +10165,25 @@ namespace
                     return 1025;
                 };
                 char hb[320];
-                snprintf(hb, sizeof hb, " | b161 andando: n=%d med=%.0f p50<%d p90<%d | parado: n=%d med=%.0f p90<%d | ordens gait2/3/4=%d/%d/%d keepalive=%d | look sem_arma_prop=%d",
+                snprintf(hb, sizeof hb, " mov_n=%d mov_avg_cm=%.0f mov_p50_cm=%d mov_p90_cm=%d still_n=%d still_avg_cm=%.0f still_p90_cm=%d g2=%d g3=%d g4=%d keep=%d look_no_wpn=%d",
                          K.mvN, K.mvN ? K.mvSum / K.mvN : -1.0, pct(K.hMov, K.mvN, 0.5), pct(K.hMov, K.mvN, 0.9), K.stN, K.stN ? K.stSum / K.stN : -1.0,
                          pct(K.hStill, K.stN, 0.9), K.gaitN[2], K.gaitN[3], K.gaitN[4], K.keepOrd, g_lookNoSpecial);
                 char b[1100];
+                std::string lastErrQ = K.lastErr.empty() ? std::string() : lf_q(K.lastErr);
                 snprintf(b, sizeof b,
-                         "NOLA natnpc 10 s (cliente): host=%d copias=%d (vivas=%d mortas=%d mostradas=%d) mantidas_cliente=%d novas: adotadas=%d criadas=%d (natcopy=%d %s=%d) spawn_falhou=%d | ordens=%d falhas_ordem=%d teleportes=%d erro_med=%.0f max=%.0f cm | looks aplicados=%d sem_look_timeout=%d diferencas=%d em %d copias set=%d falhou=%d assets_faltando=%d | mortes=%d removidas=%d erros=%d sem_funcao=%d falhas_pe=%d%s%s",
-                         (int)K.E.size(), live + dead, live, dead, shown, kept, K.adopt, K.spawns, C.natcopy, w2u(C.natcopysid).c_str(), K.copySpawn, K.spawnFail, K.orders, K.ordFail, K.tele,
+                         "npc.cli_stats host=%d copies=%d live=%d dead=%d shown=%d kept=%d adopt=%d spawns=%d natcopy=%d copysid=%s copy_spawn=%d spawn_fail=%d orders=%d ord_fail=%d tele=%d err_avg_cm=%.0f err_max_cm=%.0f look_ok=%d no_look=%d mism_sum=%d mism_n=%d look_set=%d look_fail=%d asset_miss=%d kills=%d removed=%d errs=%d no_fn=%d pe_fail=%d%s%s",
+                         (int)K.E.size(), live + dead, live, dead, shown, kept, K.adopt, K.spawns, C.natcopy, lf_q(w2u(C.natcopysid)).c_str(), K.copySpawn, K.spawnFail, K.orders, K.ordFail, K.tele,
                          K.errN ? K.errSum / K.errN : 0.0, K.errMax, K.looksApplied, K.noLook, mismS, mismN, g_lookSet, g_lookFail, g_assetMiss, K.kills, K.removed, K.errs,
-                         g_noFn, g_peFail, K.lastErr.empty() ? "" : " ultimo_erro=", K.lastErr.c_str());
+                         g_noFn, g_peFail, lastErrQ.empty() ? "" : " last_err=", lastErrQ.c_str());
                 static int s_peLast = 0;
-                if (g_peFail != s_peLast) { s_peLast = g_peFail; logl("NOLA natpe 10 s (cliente): falhas_pe=" + std::to_string(g_peFail) + " quem=" + pe_last().substr(0, 900) + " | qg_pulados=" + std::to_string(g_qgSkip) + " qg_excecao=" + std::to_string(g_qgThrow) + " ultimo_qg=" + g_qgLast); }
+                if (g_peFail != s_peLast) { s_peLast = g_peFail; logl("npc.pe_stats fail=" + std::to_string(g_peFail) + " qg_skip=" + std::to_string(g_qgSkip) + " qg_exc=" + std::to_string(g_qgThrow) + " last_qg=" + (g_qgLast.empty() ? std::string("-") : lf_q(g_qgLast)) + " who=" + lf_q(pe_last().substr(0, 900))); }
                 if (g_propLookups || g_propMisses)
                 {
                     std::string who;
-                    for (auto& [k, v] : g_propMissWho) { if (!who.empty()) who += "; "; who += k + " x" + std::to_string(v); }
-                    logl(std::string("NOLA natprops 10 s (cliente): lookups=") + std::to_string(g_propLookups) +
+                    for (auto& [k, v] : g_propMissWho) { if (!who.empty()) who += ","; who += k + ":" + std::to_string(v); }
+                    logl(std::string("npc.props_stats lookups=") + std::to_string(g_propLookups) +
                          " hit=" + std::to_string(g_propHits) + " miss=" + std::to_string(g_propMisses) +
-                         " quem=" + (who.empty() ? std::string("-") : who));
+                         " who=" + (who.empty() ? std::string("-") : lf_q(who)));
                     g_propLookups = g_propHits = g_propMisses = 0;
                     g_propMissWho.clear();
                 }
@@ -10113,7 +10197,7 @@ namespace
                         if (e.mism > 0 && !chk) { ++conv; continue; }
                         if (e.h.mut()) { ++mutN; if (e.mism > 0) { ++mutD; mutS += e.mism; } }
                         else if (e.mism > 0) ++humD;
-                        if (e.mism > 0 && w1.empty()) w1 = " primeira=uid" + std::to_string(k) + e.why.substr(0, 220);
+                        if (e.mism > 0 && w1.empty()) w1 = " first=" + lf_q("uid" + std::to_string(k) + e.why.substr(0, 220));
                         if (e.h.mut() && uidTel.size() < 900)
                         {
                             UObject* ca = e.body.get();
@@ -10121,18 +10205,18 @@ namespace
                             bool cl = ca && loc_of(ca, cx, cy, cz);
                             float chp = ca ? c_float(ca, STR("GetHP"), -1.f) : -1.f;
                             char ub[260];
-                            snprintf(ub, sizeof ub, "%suid=%d hpos=%.0f,%.0f cpos=%.0f,%.0f err=%.0f vel=%.0f,%.0f gait=%d ord=%d hp=%d/%.0f hid=%d st=%d hits=%ld",
-                                     uidTel.empty() ? "" : " | ", e.h.uid, e.h.x, e.h.y, cl ? cx : -1.0, cl ? cy : -1.0,
+                            snprintf(ub, sizeof ub, "%suid=%d hpos=%.0f,%.0f cpos=%.0f,%.0f err_cm=%.0f vel=%.0f,%.0f gait=%d ord=%d hp=%d/%.0f hid=%d st=%d hits=%ld",
+                                     uidTel.empty() ? "" : " ", e.h.uid, e.h.x, e.h.y, cl ? cx : -1.0, cl ? cy : -1.0,
                                      cl ? std::sqrt((cx - e.h.x) * (cx - e.h.x) + (cy - e.h.y) * (cy - e.h.y)) : -1.0, e.h.vx, e.h.vy,
                                      e.ogait, e.ordN, e.h.hp, chp, (e.h.fl & kHostHid) ? 1 : 0, e.st, cp_uid_hits(e.h.uid));
                             uidTel += ub;
                         }
                     }
                     char lk[760];
-                    snprintf(lk, sizeof lk, "NOLA natlook 10 s (cliente): i16lk natlooksec=%d secoes_set=%d secoes_dif=%d secoes_falhou=%d cpd_set=%d cpd_dif=%d cpd_falhou=%d partes_sem_gerador=%d natgenmk=%d partes_do_host=%d feitas=%d falhou=%d refeitas=%d | natmutlook=%d mutantes=%d aplicados=%d com_diferenca=%d diferencas=%d | humanos_com_diferenca=%d convergindo=%d | natmidsc=%d mid_set=%d mid_dif=%d mid_falhou=%d mid_do_host=%d",
+                    snprintf(lk, sizeof lk, "npc.look_stats natlooksec=%d sec_set=%d sec_dif=%d sec_fail=%d cpd_set=%d cpd_dif=%d cpd_fail=%d gen_miss=%d natgenmk=%d gen_host=%d gen_made=%d gen_fail=%d gen_remk=%d natmutlook=%d mut=%d mut_ok=%d mut_dif_n=%d mut_dif=%d hum_dif=%d conv=%d natmidsc=%d mid_set=%d mid_dif=%d mid_fail=%d mid_host=%d",
                              C.natlooksec, g_secSet, g_secDif, g_secFail, g_cpdSet, g_cpdDif, g_cpdFail, g_genMiss, C.natgenmk, g_genMk, g_genMkMade, g_genMkFail, g_genRemk, C.natmutlook, mutN, K.mutLook, mutD, mutS, humD, conv, C.natmidsc, g_midSet, g_midDif, g_midFail, g_midHost);
                     logl(std::string(lk) + w1);
-                    if (!uidTel.empty()) logl("NOLA natbs 10 s (cliente): " + uidTel);
+                    if (!uidTel.empty()) logl("npc.mut_snap " + uidTel);
                 }
                 {
                     int dm = 0, dmB = 0, extra = 0, nearN = 0;
@@ -10141,40 +10225,41 @@ namespace
                         if (e.st == DEAD) { ++dm; if (e.body.get()) ++dmB; }
                     nearN = K.deadNear; extra = K.deadExtra;
                     char db[680];
-                    snprintf(db, sizeof db, "NOLA natdead 10 s (cliente): nathotkeep=%d natdeadkeep=%d copias_mortas=%d com_corpo=%d sem_corpo=%d corpos_mortos_no_raio=%d extras=%d raio=%.0f retomadas_reload=%d descartadas_reload=%d invalidas_reload=%d a_receber=%d | pose 3 s: deitadas=%d em_pe=%d sem_ragdoll=%d rag_kick=%d/%d natdeadpos=%d refeitas_corpo=%d garbage_rejeitados=%d dist_corpo_max=%d",
+                    snprintf(db, sizeof db, "npc.dead_stats nathotkeep=%d natdeadkeep=%d dead=%d with_body=%d no_body=%d near=%d extra=%d r_cm=%.0f hot_back=%d hot_drop=%d hot_bad=%d hot_pend=%d flat=%d up=%d no_rag=%d rag_ok=%d rag_try=%d natdeadpos=%d remade=%d garb_rej=%d dist_max_cm=%d",
                              C.nathotkeep, C.natdeadkeep, dm, dmB, dm - dmB, nearN, extra, dr, K.hotBack, K.hotDrop, K.hotBad, (int)K.hotDead.size(), K.deadFlat, K.deadUp, K.deadNoRag, K.deadRagKickOk, K.deadRagKick, C.natdeadpos, K.deadRemade, K.garbRej, (int)std::lround(K.deadDistMax));
                     logl(db);
                 }
                 if (C.natlegs)
                 {
                     char lb[1040];
-                    snprintf(lb, sizeof lb, " | baixa(<0.5)=%d sem_marcha=%d vel_cmc_baixa=%d montagem=%d modo=%d | ok_com_marcha=%d | marcha_igual_host=%d/%d | natmbh=%d humanos_andando=%d marcha_do_host=%d difere_da_regra=%d | sem_socket=%d custo med=%.1f max=%.1f us (n=%d)"
-                             " | natlostfix=%d perdido_nulo=%d perdido_pool=%d modelo_destruido=%d desistiu=%d perdas_max_uid=%d | natfar=%d raio_morto=%.0f fora_do_raio=%d perdas_longe=%d refeitas_ao_voltar=%d | pend sem_corpo=%d rejeitados longe=%d classe=%d hp=%d morto=%d mundo_quest=%d | nateqfix=%d troca_sem_efeito=%d uids_troca_presa=%d",
+                    snprintf(lb, sizeof lb, " low=%d low_gait=%d low_cmc=%d low_mont=%d low_mode=%d ok_gait=%d mb_same=%d mb_n=%d natmbh=%d hum_mov=%d hum_host=%d hum_diff=%d no_sock=%d legs_avg_us=%.1f legs_max_us=%.1f legs_n=%d"
+                             " natlostfix=%d lost_null=%d lost_pool=%d lost_kill=%d lost_give=%d lost_max=%d natfar=%d far_dead_cm=%.0f far_skip=%d far_lost=%d far_back=%d pend_to=%d pend_near=%d pend_cls=%d pend_hp=%d pend_dead=%d pend_world=%d nateqfix=%d eq_nofx=%d eq_stuck=%d",
                              g_lgLow, g_lgLowGait, g_lgLowCmc, g_lgLowMont, g_lgLowMode, g_lgOkGait, g_lgMbSame, g_lgMbN, C.natmbh, g_lgHum, g_lgHumHost, g_lgHumDiff,
                              g_lgNoSock, g_lgUs / std::max(1, g_lgCalls), g_lgUsMax, g_lgCalls,
                              C.natlostfix, g_lsNull, g_lsPool, g_lsKill, g_lsGive, g_lsMax, C.natfar, C.natfardead, g_lsFarSkip, g_lsFar, g_lsBack, g_pdTo, g_pdNear, g_pdCls, g_pdHp, g_pdDead, g_pdWorld, C.nateqfix, g_eqNoFx, (int)g_eqStuck.size());
                     char kb[560];
-                    snprintf(kb, sizeof kb, " | fora_da_tela=%d | natkinmv=%d lead=%.1f s ordens_kin novo=%d marcha=%d curva=%d perto=%d parada=%d mantida=%d | nateqsync=%d troca_imediata=%d montagem_troca_pulada=%d montagem_perdida_calmo=%d | natturn=%d giro_ordens=%d giro_falhas=%d giro_seguro=%d",
+                    snprintf(kb, sizeof kb, " offscreen=%d natkinmv=%d kin_lead_s=%.1f ko_new=%d ko_gait=%d ko_turn=%d ko_near=%d ko_stop=%d ko_keep=%d nateqsync=%d eq_now=%d m_eq_skip=%d m_lost_calm=%d natturn=%d turn_ord=%d turn_fail=%d yaw_hold=%d",
                              g_lgOff, C.natkinmv, C.natkinlead, g_koWhy[1], g_koWhy[2], g_koWhy[3], g_koWhy[4], g_koWhy[5], g_koKeep, C.nateqsync, g_eqNow, g_mEqSkip, g_mLostCalm, C.natturn, g_turnOrd, g_turnFail, g_yawHold);
                     char gb[260];
-                    snprintf(gb, sizeof gb, " | natgaitcp=%d seletor=%s copia=%ld trocado=%ld idle_local=%ld por_que 218=%ld a8=%ld 13a=%ld 228=%ld caminho=%ld mov108=%ld",
+                    snprintf(gb, sizeof gb, " natgaitcp=%d gs_st=%s gs_cp=%ld gs_ov=%ld gs_idle=%ld gs_218=%ld gs_a8=%ld gs_13a=%ld gs_228=%ld gs_path=%ld gs_mv=%ld",
                              C.natgaitcp, g_gsState, (long)g_gsCp, (long)g_gsOv, (long)g_gsIdle, (long)g_gsWhy[1], (long)g_gsWhy[2], (long)g_gsWhy[3], (long)g_gsWhy[4], (long)g_gsWhy[5], (long)g_gsMv);
                     char wb[600];
-                    snprintf(wb, sizeof wb, " | natwpnlocal=%d hook=%s troca_local_bloqueada=%ld (wrapper=%ld impl=%ld) troca_nossa_passou=%ld | natloco=%d atualizador=%s chamadas=%ld copias=%ld escritas=%ld mantidas=%ld tag_andar=%ld tag_parado=%ld falhou=%ld bloco_estranho=%ld natlocoprm=%d leitor=%d params_recalc=%ld params_ainda_sujos=%ld natlocofl=%d tag_strafe=%ld pos_padrao=%ld", C.natwpnlocal, g_wpState, (long)(g_wpBlk + g_wpBlkImpl), (long)g_wpBlk, (long)g_wpBlkImpl, (long)g_wpOurs,
+                    snprintf(wb, sizeof wb, " natwpnlocal=%d wp_st=%s wp_blk=%ld wp_blk_wrap=%ld wp_blk_impl=%ld wp_ours=%ld natloco=%d lu_st=%s lu_call=%ld lu_cp=%ld lu_wr=%ld lu_keep=%ld lu_move=%ld lu_idle=%ld lu_fail=%ld lu_bad=%ld natlocoprm=%d lu_prm=%d lu_prm_ok=%ld lu_prm_bad=%ld natlocofl=%d lu_strafe=%ld lu_stock=%ld",
+                             C.natwpnlocal, g_wpState, (long)(g_wpBlk + g_wpBlkImpl), (long)g_wpBlk, (long)g_wpBlkImpl, (long)g_wpOurs,
                              C.natloco, g_luState, (long)g_luCall, (long)g_luCp, (long)g_luWr, (long)g_luKeep, (long)g_luMove, (long)g_luIdle, (long)g_luFail, (long)g_luBad, C.natlocoprm, g_luPrm ? 1 : 0, (long)g_luPrmOk, (long)g_luPrmBad, C.natlocofl, (long)g_luStrafe, (long)g_luStockMode);
                     char mb2[640];
-                    snprintf(mb2, sizeof mb2, " | por_marcha_host andar n=%d ok=%d raiz=%d cmc_baixa=%d modo2=%d correr n=%d ok=%d raiz=%d cmc_baixa=%d modo2=%d sprint n=%d ok=%d raiz=%d cmc_baixa=%d modo2=%d"
-                             " | mm_parado adotada=%d/%d criada=%d/%d controle_total=%d/%d mutante=%d/%d sem_mm=%d baixa_com_mm_parado=%d/%d",
+                    snprintf(mb2, sizeof mb2, " walk_n=%d walk_ok=%d walk_rm=%d walk_cmc0=%d walk_rm2=%d run_n=%d run_ok=%d run_rm=%d run_cmc0=%d run_rm2=%d sprint_n=%d sprint_ok=%d sprint_rm=%d sprint_cmc0=%d sprint_rm2=%d"
+                             " mm_fz_adopt=%d/%d mm_fz_spawn=%d/%d mm_fz_full=%d/%d mm_fz_mut=%d/%d mm_none=%d low_mm_fz=%d/%d",
                              g_lgG[2].n, g_lgG[2].ok, g_lgG[2].raiz, g_lgG[2].cmc0, g_lgG[2].rm2, g_lgG[3].n, g_lgG[3].ok, g_lgG[3].raiz, g_lgG[3].cmc0, g_lgG[3].rm2,
                              g_lgG[4].n, g_lgG[4].ok, g_lgG[4].raiz, g_lgG[4].cmc0, g_lgG[4].rm2,
                              g_lgMmFz[0], g_lgMmN[0], g_lgMmFz[1], g_lgMmN[1], g_lgMmFz[2], g_lgMmN[2], g_lgMmFz[3], g_lgMmN[3],
                              g_lgMmNone[0] + g_lgMmNone[1] + g_lgMmNone[2] + g_lgMmNone[3], g_lgLowMmFz, g_lgLow);
                     char tb2[900];
-                    snprintf(tb2, sizeof tb2, " | natlocofl tag_trocada=%ld bits_trocados=%ld vel_trocada=%ld tag_outro=%ld | nattraj=%d construtor=%s chamadas=%ld copias=%ld futuro_preenchido=%ld futuro_stock=%ld parado=%ld idle_forcado_movendo=%ld cresceu=%ld falhou=%ld nattrajv=%d vel_escrita=%ld vel_falhou=%ld vel_salto=%ld natlocosf=%d strafe_sem_tag=%ld"
-                             " | nattrajown=%d futuro_proprio_trocado humano=%ld mutante=%ld fora_45 humano=%ld mutante=%ld para_tras humano=%ld mutante=%ld | natcpvel=%d vel_host_no_cmc=%ld mutante=%ld cmc_diferente=%ld",
+                    snprintf(tb2, sizeof tb2, " lu_tagw=%ld lu_bits=%ld lu_spw=%ld lu_other=%ld nattraj=%d tb_st=%s tb_call=%ld tb_cp=%ld tb_fill=%ld tb_stock=%ld tb_still=%ld tb_idle=%ld tb_grow=%ld tb_fail=%ld nattrajv=%d tb_vel=%ld tb_vel_bad=%ld tb_vel_jump=%ld natlocosf=%d lu_sffix=%ld"
+                             " nattrajown=%d tb_own_hum=%ld tb_own_mut=%ld tb_off45_hum=%ld tb_off45_mut=%ld tb_back_hum=%ld tb_back_mut=%ld natcpvel=%d tb_cv=%ld tb_cv_mut=%ld tb_cv_bad=%ld",
                              (long)g_luTagW, (long)g_luBits, (long)g_luSpW, (long)g_luOther, C.nattraj, g_tbState, (long)g_tbCall, (long)g_tbCp, (long)g_tbFill, (long)g_tbStock, (long)g_tbStill, (long)g_tbIdle, (long)g_tbGrow, (long)g_tbFail, C.nattrajv, (long)g_tbVel, (long)g_tbVelBad, (long)g_tbVelJump, C.natlocosf, (long)g_luSfFix,
                              C.nattrajown, (long)g_tbOwn[0], (long)g_tbOwn[1], (long)g_tbOwnOff[0], (long)g_tbOwnOff[1], (long)g_tbOwnBack[0], (long)g_tbOwnBack[1], C.natcpvel, (long)g_tbCv, (long)g_tbCvMut, (long)g_tbCvBad);
-                    logl("NOLA natlegs 10 s (cliente): natlegs=" + std::to_string(C.natlegs) + " " + g_lgCli[0].text("adotada") + " | " + g_lgCli[1].text("criada") + " | " + g_lgCli[2].text("controle_total") + " | " + g_lgCli[3].text("mutante") + lb + kb + gb + wb + mb2 + tb2);
+                    logl("npc.legs_stats natlegs=" + std::to_string(C.natlegs) + " " + g_lgCli[0].text("adopted") + " " + g_lgCli[1].text("spawned") + " " + g_lgCli[2].text("full") + " " + g_lgCli[3].text("mutant") + lb + kb + gb + wb + mb2 + tb2);
                     for (auto& w : g_lgWorst) logl(w.second);
                 }
                 auto pctN = [](const int* h, int nb, int n, double q, double w) -> double
@@ -10189,35 +10274,34 @@ namespace
                 {
                     if (e.h.fl & 256) ++fx; else ++rn;
                     if (e.h.fl & 512) ++vd;
-                    if ((e.st == LIVE || e.st == DEAD) && e.how == 3) ++soft;
-                    if ((e.st == LIVE || e.st == DEAD) && e.how == 4) ++kf;
+                    if ((e.st == LIVE || e.st == DEAD) && e.how == CopyHow::kAdoptSoft) ++soft;
+                    if ((e.st == LIVE || e.st == DEAD) && e.how == CopyHow::kAdoptFull) ++kf;
                     kd += e.lostDead;
                 }
                 char b2[600];
                 snprintf(b2, sizeof b2,
-                         " | b162 idade_real med=%.0f p50<%.0f p90<%.0f max=%.0f ms (n=%d %s%s) | ordem->movimento n=%d med=%.2f p90<%.1f max=%.2f s sem_partida=%d | vel copia/host=%.2f (n=%d) | ordens/s por copia=%.2f empurroes=%d"
-                         " | aparencia fixa=%d aleatoria=%d so_adotar_espera=%d | vendedores host=%d aqui=%d (linhas=%d) suaves=%d pausa_conversa=%d | corpos guardados=%d corte=%d",
+                         " age_avg_ms=%.0f age_p50_ms=%.0f age_p90_ms=%.0f age_max_ms=%.0f age_n=%d stamp=%s lat_n=%d lat_avg_s=%.2f lat_p90_s=%.1f lat_max_s=%.2f lat_cap=%d vel_ratio=%.2f vel_n=%d ord_per_s=%.2f nudges=%d"
+                         " app_fixed=%d app_rand=%d fixed_wait=%d vend_host=%d vend_local=%d vend_rows=%d soft=%d vend_pause=%d kept_corpse=%d corpse_cap=%d",
                          K.ageN ? K.ageSum / K.ageN * 1000 : -1.0, pctN(K.ageH, 101, K.ageN, 0.5, 10), pctN(K.ageH, 101, K.ageN, 0.9, 10), K.ageMax * 1000, K.ageN,
-                         K.hasStamp ? "carimbo" : "SEM carimbo (host antigo)",
-                         K.hasStamp ? (K.clockMode == 2 ? " sentinel" : (K.sameClock ? " mesmo relogio" : " relogio outro PC")) : "",
+                         !K.hasStamp ? "none" : (K.clockMode == 2 ? "sentinel" : (K.sameClock ? "same_clock" : "remote_clock")),
                          K.latN, K.latN ? K.latSum / K.latN : -1.0, pctN(K.latH, 31, K.latN, 0.9, 0.1), K.latMax, K.latCap, K.ratN ? K.ratSum / K.ratN : -1.0, K.ratN,
                          live > 0 ? K.orders / (10.0 * live) : 0.0, K.nudges, fx, rn, K.fixedWait, vd, (int)K.vend.size(), K.vendRows, soft, K.vendPause, kd, K.corpseCap);
                 char b3[700];
                 snprintf(b3, sizeof b3,
-                         " | b168 natcb=%d combate: amostras=%d copia_inCombat=%d arma_na_mao=%d eq_igual=%d olhar_igual=%d | troca_arma=%d falhou=%d gatilho_off=%d olhar_estado=%d/%d ferido=%d derrubado=%d acertos_host=%d"
-                         " | montagens tocadas=%d falhou=%d sem_asset=%d dinamicas=%d paradas=%d | virada err_med=%.0f graus n=%d corrigida=%d | maxwalk=%d segura=%d empurroes_parado=%d",
+                         " natcb=%d cb_n=%d cb_in=%d cb_w=%d cb_eq=%d cb_ls=%d eq_set=%d eq_fail=%d sh_off=%d ls_set=%d ls_fail=%d wound=%d knock=%d hits=%d"
+                         " m_play=%d m_fail=%d m_miss=%d m_dyn=%d m_stop=%d face_err_deg=%.0f face_n=%d face_fix=%d spd_set=%d holds=%d nudge_still=%d",
                          C.natcb, K.cN, K.cIn, K.cW, K.cEq, K.cLs, K.eqSet, K.eqFail, K.shOff, K.lsSet, K.lsFail, K.wound, K.knock, K.hits,
                          K.mPlay, K.mFail, K.mMiss, K.mDyn, K.mStop, K.faceN ? K.faceSum / K.faceN : -1.0, K.faceN, K.faceFix, K.spdSet, K.holds, K.nudgeS);
                 char b4[200];
-                snprintf(b4, sizeof b4, " | b169 natkept=%d kept_full=%d (novas=%d soltas=%d) suaves_kept_novas=%d conversa_adiada=%d",
+                snprintf(b4, sizeof b4, " natkept=%d kept_full=%d kept_new=%d kept_rel=%d kept_soft=%d kept_talk=%d",
                          C.natkept, kf, K.keptFull, K.keptRel, K.keptSoft, K.keptTalk);
                 char b5[400];
-                snprintf(b5, sizeof b5, " | b170 natthr=%d ameaca=%d/%d olhar_combate=%d relax=%d ai_on=%d | partes_novas=%d (rosto=%d) falhou=%d | montagem_longe=%d paradas=%d | snap adiado=%d feito=%d | empurrao_limitado=%d",
+                snprintf(b5, sizeof b5, " natthr=%d thr_on=%d thr_n=%d c_look=%d relax=%d ai_on=%d look_made=%d look_face=%d look_make_fail=%d m_gate=%d m_gate_stop=%d snap_defer=%d snap_now=%d nudge_cap=%d",
                          C.natthr, K.thrOn, K.thrN, K.cLook, K.relaxN, K.aiOn, g_lookMade, g_lookFaceMade, g_lookMakeFail, K.mGate, K.mGateStop, K.snapDefer, K.snapNow, K.nudgeCap);
                 char b6[460];
-                snprintf(b6, sizeof b6, " | b171 natforce=%d natthr=%d escritas=%d persistiu=%d perdido=%d copia_inCombat=%d/%d | ameaca_forcada persistiu=%d perdida=%d sem_ia=%d | copia_tiro_proprio=%d/%d | custo forca med=%.1f us (n=%d) tick cliente med=%.2f max=%.2f ms copias_vivas=%d",
-                         C.natforce, C.natthr, K.frcW, K.frcKept, K.frcLost, K.cInC, K.cN, K.thrKept, K.thrLost, K.thrNoS, K.atkShoot, K.atkN,
-                         K.frcN ? K.frcUs / K.frcN : -1.0, K.frcN, K.cliN ? K.cliMs / K.cliN : -1.0, K.cliMax, live);
+                snprintf(b6, sizeof b6, " natforce=%d frc_w=%d frc_kept=%d frc_lost=%d c_inc=%d/%d thr_kept=%d thr_lost=%d thr_nos=%d atk_shoot=%d/%d frc_avg_us=%.1f frc_n=%d cli_avg_ms=%.2f cli_max_ms=%.2f",
+                         C.natforce, K.frcW, K.frcKept, K.frcLost, K.cInC, K.cN, K.thrKept, K.thrLost, K.thrNoS, K.atkShoot, K.atkN,
+                         K.frcN ? K.frcUs / K.frcN : -1.0, K.frcN, K.cliN ? K.cliMs / K.cliN : -1.0, K.cliMax);
                 double cn = K.cliN ? (double)K.cliN : 1.0;
                 auto S = [&](int i) { return g_sec[i].sum / cn; };
                 double inner = g_sec[T_FACE].sum + g_sec[T_FORCE].sum + g_sec[T_CMB].sum + g_sec[T_MONT].sum + g_sec[T_STAT].sum;
@@ -10225,10 +10309,10 @@ namespace
                 auto rgv = [&](int g) { return K.rgN[g] ? K.rgV[g] / K.rgN[g] : -1.0; };
                 char b7[1100];
                 snprintf(b7, sizeof b7,
-                         " | b172 custo us/tick: parse=%.0f indice=%.0f (n=%d) corpos=%.0f look=%.0f mover=%.0f virar+olhar=%.0f forca=%.0f combate=%.0f montagem=%.0f stats=%.0f"
-                         " | max us: parse=%.0f indice=%.0f laco=%.0f look=%.0f drive=%.0f virar=%.0f forca=%.0f combate=%.0f montagem=%.0f stats=%.0f"
-                         " | look adiado=%d espera_assets=%d cargas_look=%d carga_montagem adiada=%d recarga_asset=%d presos=%d portao_mantido=%d | gait_adapt +%d -%d"
-                         " | vel por gait 2/3/4: razao=%.2f/%.2f/%.2f host=%.0f/%.0f/%.0f n=%d/%d/%d | maxwalk jogo_med=%.0f reescrito=%d/%d | virar_pulado_andando=%d",
+                         " us_parse=%.0f us_idx=%.0f idx_n=%d us_body=%.0f us_look=%.0f us_move=%.0f us_face=%.0f us_frc=%.0f us_cmb=%.0f us_mont=%.0f us_stat=%.0f"
+                         " max_us_parse=%.0f max_us_idx=%.0f max_us_loop=%.0f max_us_look=%.0f max_us_drv=%.0f max_us_face=%.0f max_us_frc=%.0f max_us_cmb=%.0f max_us_mont=%.0f max_us_stat=%.0f"
+                         " look_defer=%d look_wait=%d look_loads=%d mload_defer=%d asset_reload=%d asset_rooted=%d mgate_keep=%d gb_up=%d gb_dn=%d"
+                         " rg_r=%.2f/%.2f/%.2f rg_v=%.0f/%.0f/%.0f rg_n=%d/%d/%d mws_avg=%.0f mws_rw=%d/%d face_skip=%d",
                          S(T_PARSE), S(T_IDX), K.idxN, (g_sec[T_LOOP].sum - g_sec[T_LOOK].sum - g_sec[T_DRV].sum) / cn, S(T_LOOK), (g_sec[T_DRV].sum - inner) / cn,
                          S(T_FACE), S(T_FORCE), S(T_CMB), S(T_MONT), S(T_STAT),
                          g_sec[T_PARSE].max, g_sec[T_IDX].max, g_sec[T_LOOP].max, g_sec[T_LOOK].max, g_sec[T_DRV].max, g_sec[T_FACE].max, g_sec[T_FORCE].max,
@@ -10237,73 +10321,73 @@ namespace
                          rgr(2), rgr(3), rgr(4), rgv(2), rgv(3), rgv(4), K.rgN[2], K.rgN[3], K.rgN[4], K.mwsN ? K.mwsPrev / K.mwsN : -1.0, K.mwsRw, K.mwsN, K.faceSkip);
                 char b8[700];
                 snprintf(b8, sizeof b8,
-                         " | b173 natasync=%d pedidos=%d prontos=%d espera med=%.0f max=%.0f ms timeout=%d falhou=%d sync=%d pendentes=%d montagem_espera_async=%d"
-                         " | idade_no_comando med=%.0f p50<%.0f p90<%.0f max=%.0f ms (n=%d) natagek=%.2f | chamadas ponte=%d tick100=%d natbr=%d | rosto_faltando=%d",
+                         " natasync=%d as_req=%d as_done=%d as_avg_ms=%.0f as_max_ms=%.0f as_to=%d as_fail=%d as_sync=%d as_pend=%d m_async_wait=%d"
+                         " dage_avg_ms=%.0f dage_p50_ms=%.0f dage_p90_ms=%.0f dage_max_ms=%.0f dage_n=%d natagek=%.2f via_br=%d via_t=%d natbr=%d face_miss=%d",
                          C.natasync, g_asN, g_asDone, g_asWaitN ? g_asWait / g_asWaitN * 1000 : -1.0, g_asWaitMax * 1000, g_asTo, g_asFail, g_asSync, (int)g_asReq.size(),
                          K.mAsyncWait, K.dAgeN ? K.dAgeSum / K.dAgeN * 1000 : -1.0, pctN(K.dAgeH, 101, K.dAgeN, 0.5, 10), pctN(K.dAgeH, 101, K.dAgeN, 0.9, 10),
                          K.dAgeMax * 1000, K.dAgeN, C.natagek, K.viaBr, K.viaT, C.natbr, g_lookFaceMiss);
                 char b9[400];
-                snprintf(b9, sizeof b9, " | b176 natfind=%d rapido=%d achados=%d lento=%d lento_ms=%.0f max=%.1f | natpoll=%d lidas=%d chamadas_poll=%d lua_puladas=%d falhas_leitura=%d leitura_ms=%.1f",
+                snprintf(b9, sizeof b9, " natfind=%d f_fast=%d f_found=%d f_slow=%d f_slow_ms=%.0f f_slow_max_ms=%.1f natpoll=%d poll_read=%d poll_calls=%d poll_skip=%d poll_bad=%d poll_ms=%.1f",
                          C.natfind, g_fFast, g_fFound, g_fSlow, g_fSlowMs, g_fSlowMax, C.natpoll, g_pollRead, g_viaP, g_pollSkip, g_pollBad, g_pollMs);
                 char b10[600];
-                snprintf(b10, sizeof b10, " | b182 natkin=%d quadros=%d escritas=%d falhou=%d snaps=%d tomadas=%d soltas=%d copias_max=%d custo med=%.0f max=%.0f us/quadro atraso=%.0f ms | natrmoff=%d aplicado=%d jogo_moveu_de_volta=%d"
-                         " | natnavw=%d (%s) navmesh_pulado=%ld navmesh_nativo=%ld copias_max=%ld",
+                snprintf(b10, sizeof b10, " natkin=%d k_fr=%d k_wr=%d k_fail=%d k_snap=%d k_take=%d k_rel=%d k_max=%d k_avg_us=%.0f k_max_us=%.0f natkind_ms=%.0f natrmoff=%d rm_n=%d rm_hit=%d"
+                         " natnavw=%d nw_st=%s nw_skip=%ld nw_pass=%ld nw_max=%ld",
                          C.natkin, g_kF, g_kW, g_kFail, g_kS, g_kTake, g_kRel, g_kMaxN, g_kF ? g_kUs / g_kF : -1.0, g_kUsMax, C.natkind, C.natrmoff, g_rmN, g_rmHit,
                          C.natnavw, g_nwState, (long)g_nwSkip, (long)g_nwPass, (long)g_nwMaxN);
                 char b11[280];
-                snprintf(b11, sizeof b11, " | b185 natkinord=%d natkinstop=%d natkinpin=%d prender=%d falhou=%d sem_anim=%d | natwpnguard=%d troca_sem_anim=%d montagem_troca_arma_mantida=%d",
+                snprintf(b11, sizeof b11, " natkinord=%d natkinstop=%d natkinpin=%d k_pin=%d k_pin_fail=%d k_no_anim=%d natwpnguard=%d eq_no_anim=%d m_eq_hold=%d",
                          C.natkinord, C.natkinstop, C.natkinpin, g_kPin, g_kPinFail, g_kNoAnim, C.natwpnguard, g_kEqNoAnim, g_mEqHold);
                 char b12[260];
-                snprintf(b12, sizeof b12, " | b191 montnull=%d (%s) nulos=%ld total=%ld copia=%d livre=%d ultimo=+%#llx %s | natnoatk=%d (%s) ataques_copia=%d pulados=%d",
-                         C.montnull, g_mpState, (long)g_mpNull, (long)g_mpNullTot, g_mpCopy, g_mpFree, (unsigned long long)g_mpLastRet, g_mpLastWho.c_str(),
+                snprintf(b12, sizeof b12, " montnull=%d mp_st=%s mp_null=%ld mp_tot=%ld mp_cp=%d mp_free=%d mp_ret=+%#llx mp_who=%s natnoatk=%d ma_st=%s ma_cp=%d ma_skip=%d",
+                         C.montnull, g_mpState, (long)g_mpNull, (long)g_mpNullTot, g_mpCopy, g_mpFree, (unsigned long long)g_mpLastRet, g_mpLastWho.empty() ? "-" : lf_q(g_mpLastWho).c_str(),
                          C.natnoatk, g_maState, g_maCopy, g_maSkip);
                 char b13[160];
-                snprintf(b13, sizeof b13, " | b191 natstance=%d (%s) forcado=%ld igual=%ld entradas=%d", C.natstance, g_stState, (long)g_stForced,
+                snprintf(b13, sizeof b13, " natstance=%d st_st=%s st_forced=%ld st_same=%ld st_entries=%d", C.natstance, g_stState, (long)g_stForced,
                          (long)g_stSame, stance_entries());
                 char b15[1600];
-                snprintf(b15, sizeof b15, " | b191w natthrsrc=%d (%s) mantido=%ld nativo=%ld | nathol=%d (%s) pulados=%d | natstsrc=%d escritas=%d limpas=%d"
-                         " | b191h arma_par=%d falha=%d sem_classe=%d | b191k rosto_init=%d rosto_retirado=%d rosto_pulado=%d anim_perdida=%d | b191c natcover=%d escritas=%d limpas=%d modo=%d modo_falha=%d em_cobertura=%d cov_badcb=%d cov_pose=%d (%s) mont_sync=%d natmsec=%d taxa=%d secoes=%d sec_dif=%d sec_falha=%d mdiag espera=%d acabou=%d curta=%d outra=%d atualizada=%d fim_mantido=%d volta=%d limite=%d"
-                         " | b191g natgen=%d (%s) refeitos=%d ok=%d falhas=%d gancho=%d feitas_removidas=%d ms_max=%.2f natgenmre=%d remontadas=%d natmloop=%d laco=%d natmkeep=%d natmovl=%d sobre_host=%d sobre_tocadas=%d sobre_sync=%d paradas_extra=%d duplas=%d",
+                snprintf(b15, sizeof b15, " natthrsrc=%d th_st=%s th_keep=%ld th_nat=%ld nathol=%d ho_st=%s ho_skip=%d natstsrc=%d ss_w=%d ss_clr=%d"
+                         " wp_set=%d wp_fail=%d wp_nocls=%d face_init=%d face_retire=%d face_skip=%d anim_lost=%d natcover=%d cov_w=%d cov_clr=%d cov_mode=%d cov_mfail=%d cov_hold=%d cov_bad=%d cov_pose=%d cv_st=%s m_sync=%d natmsec=%d ms_rate=%d ms_next=%d ms_mis=%d ms_fail=%d mx_wait=%d mx_end=%d mx_short=%d mx_other=%d m_ref=%d ms_keep=%d ms_wrap=%d ms_clamp=%d"
+                         " natgen=%d gen_st=%s gen_re=%d gen_ok=%d gen_fail=%d gen_hook=%d gen_drop=%d gen_max_ms=%.2f natgenmre=%d gen_mre=%d natmloop=%d ms_loop=%d natmkeep=%d natmovl=%d mo_host=%d mo_play=%d mo_sync=%d mo_stop=%d mo_all=%d",
                          C.natthrsrc, g_thState, (long)g_thKeep, (long)g_thNat, C.nathol, g_hoState, g_hoSkip, C.natstsrc, g_ssW, g_ssClr,
                          g_wpSet, g_wpFail, g_wpNoCls, g_faceInit, g_faceRetire, g_faceSkip, g_animLost, C.natcover, g_covW, g_covClr, g_covMode, g_covModeFail, g_covHold, g_covBad, g_cvHits ? (int)*g_cvHits : 0, g_cvState, g_mSync, C.natmsec, g_msRate, g_msNext, g_msMis, g_msFail, g_mxWait, g_mxEnd, g_mxShort, g_mxOther, g_mRefresh, g_msKeep, g_msWrap, g_msClamp, C.natgen, g_genState, g_genRe, g_genOk, g_genFail, g_genHook, g_genDrop, g_genMsMax, C.natgenmre, g_genMre, C.natmloop, g_msLoop, C.natmkeep, C.natmovl, g_moHost, g_moPlay, g_moSync, g_moStop, g_moAll);
                 char b14[200];
-                snprintf(b14, sizeof b14, " | b195 invnull=%d (%s) chamadas=%ld guardado=%ld total=%ld ultimo=+%#llx", C.invnull, g_ivState,
+                snprintf(b14, sizeof b14, " invnull=%d iv_st=%s iv_calls=%ld iv_guard=%ld iv_tot=%ld iv_ret=+%#llx", C.invnull, g_ivState,
                          (long)g_ivCalls, (long)g_ivGuard, (long)g_ivGuardTot, (unsigned long long)g_ivLastRet);
                 char b16[400];
-                snprintf(b16, sizeof b16, " | b196 natbullet=%d (%s) recebidos=%d novos=%d perdidos=%d disparados=%d projeteis=%ld quadros_replica=%ld impactos=%ld dano_bloqueado=%ld"
-                         " falhou: sem_ent=%d sem_copia=%d sem_comp=%d velhos=%d excecao=%d | idade med=%.0f max=%.0f ms | custo med=%.1f max=%.1f us/quadro",
+                snprintf(b16, sizeof b16, " natbullet=%d bul_st=%s b_rx=%d b_new=%d b_lost=%d b_fire=%d b_proj=%ld b_pt=%ld b_imp=%ld b_blk=%ld"
+                         " b_noent=%d b_nocp=%d b_nocomp=%d b_stale=%d b_exc=%d b_age_avg_ms=%.0f b_age_max_ms=%.0f b_avg_us=%.1f b_max_us=%.1f",
                          C.natbullet, g_bState, g_bRx, g_bNew, g_bLost, g_bFire, (long)g_bProj, (long)g_bPt, (long)g_bImp, (long)g_bBlk,
                          g_bNoEnt, g_bNoCopy, g_bNoComp, g_bStale, g_bExc, g_bFire ? g_bAgeSum / g_bFire : -1.0, g_bAgeMax,
                          g_bFr ? g_bUs / g_bFr : -1.0, g_bUsMax);
                 int parked = 0;
                 for (auto& [k, e] : K.E) parked += e.st == PARK;
                 char b17[560];
-                snprintf(b17, sizeof b17, " | a1 natlookst=%d (%s) look_parado=%d noop=%d falhou=%d pulado=%d | natpark=%d guardadas=%d entraram=%d voltaram=%d sairam=%d gemeos=%d (entraram=%d adotados=%d sairam=%d) segurar=%d falhou=%d duplicadas=%d spawn_pegou_mundo_evitado=%d trocas_corpo_real=%d | nathys=%.2f",
+                snprintf(b17, sizeof b17, " natlookst=%d lk_st=%s lk_stop=%d lk_noop=%d lk_fail=%d lk_skip=%d natpark=%d parked=%d park_in=%d park_back=%d park_out=%d twin=%d twin_in=%d twin_back=%d twin_out=%d park_hold=%d park_hfail=%d dup_spawn=%d pend_world=%d swap_real=%d nathys=%.2f",
                          C.natlookst, g_lkState, K.lookStop, K.lookNoop, K.lookStopFail, K.lookSkip, C.natpark, parked, K.parkIn, K.parkBack, K.parkOut, (int)K.twin.size(), K.twinIn, K.twinBack, K.twinOut, K.parkHold, K.parkHoldFail, K.dupSpawn, K.pendWorld, K.swapReal, C.nathys);
                 int mutN = 0;
                 for (auto& [k, e] : K.E) mutN += (e.st == LIVE || e.st == DEAD) && e.h.mut();
                 char b18[320];
-                snprintf(b18, sizeof b18, " | m1 natmut=%d classes=%d mutantes=%d sem_sid=%d natadopt_kept=%d mantidos_prototipo=%d | park uids_host=%d listas=%d link=%d | k1 laco_10s: ciclos=%d duplicadas=%d corpo_morto_nativo=%d recusados=%d espera=%d",
+                snprintf(b18, sizeof b18, " natmut=%d cls=%d mut=%d no_sid=%d natadopt_kept=%d kept_proto=%d hu=%d nu_rx=%d link=%d swap_w=%d dup_w=%d pk_dead_w=%d pk_ref_w=%d pk_wait_w=%d",
                          C.natmut, (int)g_cls.size(), mutN, K.noSid, C.natadopt_kept, K.keptProto, (int)K.hu.size(), K.nuRx, host_link(), K.swapW, K.dupW, K.pkDeadW, K.pkRefW, K.pkWaitW);
                 char b19[240];
-                snprintf(b19, sizeof b19, " | ms1 natgait=%d mutante_quadros=%d marcha_host=%d igual_host=%d classe=%d regra_humana_difere=%d kin_sem_reforco=%d andar=%d correr=%d sprint=%d trote=%d",
+                snprintf(b19, sizeof b19, " natgait=%d gt_mut=%d gt_host=%d gt_same=%d gt_cls=%d gt_old=%d gt_lock=%d gt2=%d gt3=%d gt4=%d gt5=%d",
                          C.natgait, g_gtMut, g_gtHost, g_gtSame, g_gtCls, g_gtOld, g_gtLock, g_gtN[2], g_gtN[3], g_gtN[4], g_gtN[5]);
                 char b20[360];
-                snprintf(b20, sizeof b20, " | ma1 natmab=%d mutante_quadros=%d montagem tocou=%d falhou=%d sem_asset=%d dinamica=%d parou_local=%d gate=%d espera_asset=%d raiz_travada=%d raiz_devolvida=%d"
-                         " | invis (%s) visivel=%d invisivel=%d sem_comp=%d tabela=%d gerente_forcado=%ld pedido_trocado=%ld alvo_escrito=%ld morto=%ld excecao=%ld",
+                snprintf(b20, sizeof b20, " natmab=%d mb_n=%d mb_play=%d mb_fail=%d mb_miss=%d mb_dyn=%d mb_stop=%d mb_gate=%d mb_wait=%d mb_root=%d mb_rootoff=%d"
+                         " im_st=%s iv_vis=%d iv_inv=%d iv_nocomp=%d iv_tab=%d im_hit=%ld im_frc=%ld im_wr=%ld im_dead=%ld im_exc=%ld",
                          C.natmab, g_mbN, g_mbPlay, g_mbFail, g_mbMiss, g_mbDyn, g_mbStop, g_mbGate, g_mbWait, g_mbRoot, g_mbRootOff,
                          g_imState, g_ivPub[0], g_ivPub[1], g_ivNoComp, inv_entries(), (long)g_imHit, (long)g_imForced, (long)g_imWr, (long)g_imDead, (long)g_imExc);
                 char b20c[200];
-                snprintf(b20c, sizeof b20c, " | i16d1 natcloak=%d aplicar (%s) atual_recebido=%d erro_max_pct=%d atual_igualado=%d material_reaplicado=%d excecao=%d",
+                snprintf(b20c, sizeof b20c, " natcloak=%d ia_st=%s cl_rx=%d cl_err_pct=%d cl_snap=%d cl_re=%d cl_exc=%d",
                          C.natcloak, g_iaState, g_clRx, g_clMaxErr, g_clSnap, g_clRe, g_clExc);
                 char b21[260];
-                snprintf(b21, sizeof b21, " | zk1 natqg=%d linhas_com_guid=%d guids_lista=%d adotados_guid=%d (10s=%d) listados_guid=%d gemeos_guid=%d spawn_evitou_quest=%d espera_quest=%d ator_quest_poupado=%d guid_lido=%d falhou=%d",
+                snprintf(b21, sizeof b21, " natqg=%d qg_rows=%d hq=%d qg_adopt=%d qg_adopt_w=%d qg_listed=%d qg_twin=%d qg_pskip=%d qg_wait=%d qg_keep=%d qg_calls=%d qg_fail=%d",
                          C.natqg, K.qgRowsRx, (int)K.hq.size(), K.qgAdopt, K.qgAdoptW, K.qgListed, K.qgTwin, K.qgPendSkip, K.qgWait, K.qgKeep, g_qgCalls, g_qgFail);
                 char b22[200];
-                snprintf(b22, sizeof b22, " | natwpnhid oculto_escalado=%d restaurado=%d npcs=%d sweeps=%d us_media=%.1f us_max=%.1f",
+                snprintf(b22, sizeof b22, " wpn_hide=%d wpn_show=%d wpn_n=%d wpn_sweeps=%d wpn_avg_us=%.1f wpn_max_us=%.1f",
                          g_wpnWinHide, g_wpnWinShow, g_wpnWinN, g_wpnWinSweeps, g_wpnWinSweeps ? g_wpnWinUs / g_wpnWinSweeps : 0.0, g_wpnWinUsMax);
                 char b23[280];
-                snprintf(b23, sizeof b23, " | r7 rm_mode=%d/%d rm_esc=%d/%d no_adopt=%zu combat_unhide=%d look_budget_extra=%d pend_lat_ms=%.0f/%.0f(n=%d) dup_stale_hid_sup=%d",
+                snprintf(b23, sizeof b23, " rm_set=%d rm_rest=%d rm_kick=%d rm_copy=%d no_adopt=%zu cb_unhide=%d lk_extra=%d pend_avg_ms=%.0f pend_max_ms=%.0f pend_n=%d dup_stale=%d",
                          K.rmModeSet, K.rmModeRest, K.rmEscKick, K.rmEscCopy, K.noAdoptUid.size(), K.combatEarlyUnhide, K.lookBudgetExtra,
                          K.pendFastN ? K.pendFastSum / K.pendFastN : -1.0, K.pendFastMax, K.pendFastN, K.dupStaleHidSup);
                 logl(std::string(b) + hb + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13 + b15 + b14 + b16 + b17 + b18 + b19 + b20 + b20c + b21 + b22 + b23);
@@ -10360,8 +10444,8 @@ namespace
             g_gsCp = g_gsOv = g_gsIdle = g_gsMv = 0; for (auto& w : g_gsWhy) w = 0;
             std::fill(std::begin(g_koWhy), std::end(g_koWhy), 0); g_koKeep = g_lgOff = g_eqNow = g_mEqSkip = g_mLostCalm = g_turnOrd = g_turnFail = g_yawHold = 0;
             if (K.staleDead || K.hideSweep || K.hideSweepMiss || K.unhideSweep)
-                logl("NOLA natnpc hide 10 s (cliente): host_live_native_dead=" + std::to_string(K.staleDead) + " escondidos_host=" + std::to_string(K.hideSweep) +
-                     " sem_ator=" + std::to_string(K.hideSweepMiss) + " reexibidos=" + std::to_string(K.unhideSweep));
+                logl("npc.hide_stats stale_dead=" + std::to_string(K.staleDead) + " hidden=" + std::to_string(K.hideSweep) +
+                     " no_actor=" + std::to_string(K.hideSweepMiss) + " unhidden=" + std::to_string(K.unhideSweep));
             K.at = now; K.orders = K.tele = K.takes = K.adopt = K.spawns = K.copySpawn = K.spawnFail = K.kills = K.removed = K.errs = K.errN = K.ordFail = K.looksApplied = K.noLook = 0;
             K.staleDead = K.hideSweep = K.hideSweepMiss = K.unhideSweep = 0;
             K.errSum = K.errMax = 0; K.lastErr.clear();
@@ -10387,7 +10471,7 @@ namespace
     {
         g_poll.init = true;
         g_poll.path = x0::bridge_file(L"in.json");
-        logl("NOLA b176 natpoll: " + w2u(g_poll.path));
+        logl("npc.poll_path path=" + lf_q(w2u(g_poll.path)));
     }
     auto poll_in() -> void
     {
@@ -10448,7 +10532,7 @@ namespace
         for (auto& [k, e] : K.E)
         {
             UObject* a = e.st == LIVE ? e.body.get() : nullptr;
-            if (!a || !(e.h.fl & 1) || e.how == 3 || e.vend || now - e.h.recv > 1.5 || e.kn <= 0) { kin_release(e); continue; }
+            if (!a || !(e.h.fl & 1) || e.how == CopyHow::kAdoptSoft || e.vend || now - e.h.recv > 1.5 || e.kn <= 0) { kin_release(e); continue; }
             if (K.talkTo == a) continue;
             UObject* animI = nullptr;
             {
@@ -10493,8 +10577,8 @@ namespace
                     {
                         ++g_rmLog;
                         char pb[320];
-                        snprintf(pb, sizeof pb, "NOLA natrmoff: uid=%d (_%s) how=%d the game moved the copy back after our write: wrote=%.0f,%.0f read=%.0f,%.0f dist=%.0f cm hits=%d (root motion scale 0 + motion warping cleared)",
-                                 e.h.uid, e.h.nm.c_str(), e.how, e.kx, e.ky, px, py, pdist, e.pinHit);
+                        snprintf(pb, sizeof pb, "npc.rm_snap uid=%d nm=%s how=%s wrote=%.0f,%.0f read=%.0f,%.0f dist_cm=%.0f hits=%d",
+                                 e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.kx, e.ky, px, py, pdist, e.pinHit);
                         logl(pb);
                     }
                 }
@@ -10618,7 +10702,7 @@ namespace
                 size_t dynN = g_cls.size() > g_clsBaseN ? g_cls.size() - g_clsBaseN : 0;
                 nola::diag::note("PROF|natcp", std::to_string(n) + "/" + std::to_string(cap), now, [&] {
                     char b[256];
-                    std::snprintf(b, sizeof b, "NOLA PROF natcp: n=%d cap=%d max=%ld trunc=%llu cp=%llu/%llu nw=%llu/%llu dyncls=%zu",
+                    std::snprintf(b, sizeof b, "npc.cp_prof n=%d cap=%d max=%ld trunc=%llu cp_hit=%llu cp_look=%llu nw_hit=%llu nw_look=%llu dyn_cls=%zu",
                                   n, cap, (long)g_cpMaxN, (unsigned long long)tr, (unsigned long long)ch, (unsigned long long)cl,
                                   (unsigned long long)nh, (unsigned long long)nl, dynN);
                     return std::string(b);
@@ -10637,7 +10721,7 @@ namespace
         for (auto& [k, e] : K.E)
         {
             if (n >= cap) break;
-            if (e.st != LIVE || !e.kOn || e.vend || e.how == 3) continue;
+            if (e.st != LIVE || !e.kOn || e.vend || e.how == CopyHow::kAdoptSoft) continue;
             UObject* a = e.body.get();
             if (!a) continue;
             uintptr_t c = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
@@ -10702,7 +10786,7 @@ namespace
             if (mode == 1 && now - wAt >= 1.0)
             {
                 wAt = now;
-                for (auto& [k, e] : K.E) if (e.shown && e.st == LIVE) if (UObject* a = e.body.get()) anim_watch(a, "copia");
+                for (auto& [k, e] : K.E) if (e.shown && e.st == LIVE) if (UObject* a = e.body.get()) anim_watch(a, "copy");
             }
         }
         if (mode == 1 && C.natpoll && now - g_poll.lastRun < 0.35) { ++g_pollSkip; return true; }
@@ -11068,7 +11152,7 @@ namespace s2nat
         any = g_ffSeen || g_ffKept || g_ffOther || g_ffBleed || g_ffRead || g_ffFull || g_ffApOk || g_ffApExc || g_ffOff;
         long ffN = (long)g_ffRing[g_ffCur.load(std::memory_order_acquire)].n;
         char b[360];
-        snprintf(b, sizeof b, "hook=%s corpos=%ld golpes_nos_corpos=%ld meus=%ld outros=%ld(alvo=%ld,boneco=%ld) sangramento=%ld falha_leitura=%ld fila_cheia=%ld aplicados=%ld excecao=%ld engolidos_ff0=%ld",
+        snprintf(b, sizeof b, "hook=%s bodies=%ld hits=%ld mine=%ld other=%ld other_tgt=%ld other_pup=%ld bleed=%ld read_fail=%ld queue_full=%ld applied=%ld exc=%ld ff0_drop=%ld",
                  g_ddState, ffN, (long)g_ffSeen, (long)g_ffKept, (long)g_ffOther, (long)g_ffOtherTgt, (long)g_ffOtherPup, (long)g_ffBleed, (long)g_ffRead, (long)g_ffFull, (long)g_ffApOk, (long)g_ffApExc, (long)g_ffOff);
         g_ffSeen = g_ffKept = g_ffOther = g_ffOtherTgt = g_ffOtherPup = g_ffBleed = g_ffRead = g_ffFull = g_ffApOk = g_ffApExc = g_ffOff = 0;
         return b;
@@ -11142,9 +11226,9 @@ namespace s2nat
         any = g_mdSeen || g_mdKept || g_mdOther || g_mdBleed || g_mdBullet || g_mdRead || g_mdFull || g_mdApOk || g_mdApExc;
         std::string src;
         for (int i = 0; i < 48; ++i)
-            if (g_mdBySrc[i]) { src += " fonte" + std::to_string(i) + "=" + std::to_string((long)g_mdBySrc[i]); g_mdBySrc[i] = 0; }
+            if (g_mdBySrc[i]) { src += " src" + std::to_string(i) + "=" + std::to_string((long)g_mdBySrc[i]); g_mdBySrc[i] = 0; }
         char b[420];
-        snprintf(b, sizeof b, "golpes_nas_copias=%ld enviados=%ld tiros_ignorados=%ld sangramento=%ld outro_atacante=%ld (ultimo atk=0x%x fonte=%ld) falha_leitura=%ld fila_cheia=%ld aplicados=%ld excecao=%ld%s",
+        snprintf(b, sizeof b, "hits=%ld sent=%ld bullets_skip=%ld bleed=%ld other_atk=%ld last_atk=0x%x last_src=%ld read_fail=%ld queue_full=%ld applied=%ld exc=%ld%s",
                  (long)g_mdSeen, (long)g_mdKept, (long)g_mdBullet, (long)g_mdBleed, (long)g_mdOther, (unsigned)g_mdOtherAtk, (long)g_mdOtherSrc, (long)g_mdRead, (long)g_mdFull, (long)g_mdApOk, (long)g_mdApExc, src.c_str());
         g_mdSeen = g_mdKept = g_mdOther = g_mdBleed = g_mdBullet = g_mdRead = g_mdFull = g_mdApOk = g_mdApExc = 0;
         return b;
@@ -11221,7 +11305,7 @@ namespace s2nat
         g_feedNew = true;
         if (nola::diag::enabled())
             nola::diag::note("P1|nat|feed", "feed", now, [&] {
-                return "NOLA P1 nat feed: bytes=" + std::to_string(g_feedText.size());
+                return "npc.feed bytes=" + std::to_string(g_feedText.size());
             });
     }
     double last_tick_ms(const char*& top_name, double& top_ms)

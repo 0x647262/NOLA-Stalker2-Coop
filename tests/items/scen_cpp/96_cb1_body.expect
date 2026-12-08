@@ -1,19 +1,19 @@
-h LOG NOLA TAKEN: 0 chaves lidas de taken.txt
-h LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-c1 LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-c2 LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
+h LOG items.taken_load ok=1 file=taken.txt keys=0
+h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+c1 LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+c2 LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 c1 STUB window open BP_AI_Human_C_7
-c1 LOG NOLA cbusy: class BP_AI_Human_C is a body
-c1 LOG NOLA LOCK_REQ BP_AI_Human_C@520,30,1
-c1 LOG NOLA LOCK_GRANT BP_AI_Human_C@520,30,1
-c1 LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-h LOG NOLA mc bau: BP_AI_Human_C@520,30,1 dado ao pid 1 (primeiro a pedir)
-h LOG NOLA cbusy: class BP_AI_Human_C is a body
+c1 LOG items.cbusy_cls cls=BP_AI_Human_C kind=body
+c1 LOG items.lock_req key=BP_AI_Human_C@520,30,1
+c1 LOG items.lock_grant conflict=0 key=BP_AI_Human_C@520,30,1
+c1 LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+h LOG items.mc_grant kind=container pid=1 key=BP_AI_Human_C@520,30,1
+h LOG items.cbusy_cls cls=BP_AI_Human_C kind=body
 h STUB inter BP_AI_Human_C_7 0
-h LOG NOLA cbusy: BP_AI_Human_C@520,30,1 in use by pid 1: BP_AI_Human_C_7 interaction off here (1 components)
-c2 LOG NOLA cbusy: class BP_AI_Human_C is a body
+h LOG items.cbusy_hold pid=1 actor=BP_AI_Human_C_7 comps=1 key=BP_AI_Human_C@520,30,1
+c2 LOG items.cbusy_cls cls=BP_AI_Human_C kind=body
 c2 STUB inter BP_AI_Human_C_7 0
-c2 LOG NOLA cbusy: BP_AI_Human_C@520,30,1 in use by pid 1: BP_AI_Human_C_7 interaction off here (1 components)
+c2 LOG items.cbusy_hold pid=1 actor=BP_AI_Human_C_7 comps=1 key=BP_AI_Human_C@520,30,1
 MARK t=c1-body
 c2 STUB no prompt on BP_AI_Human_C_7: cannot open
 h STUB no prompt on BP_AI_Human_C_7: cannot open

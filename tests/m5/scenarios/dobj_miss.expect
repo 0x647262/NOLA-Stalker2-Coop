@@ -1,0 +1,19 @@
+TICK 1
+LOG world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=391
+LOG world.dobj_reset why=level_changed level=LvlA
+TICK 2
+TICK 3
+TICK 4
+TICK 5
+LOG world.dobj_broken dry=0 key=30,0,0 why=gone
+OUT #Z:30,0,0|30,0,0
+TICK 6
+OUT #Z:30,0,0|30,0,0
+TICK 7
+OUT #Z:30,0,0|30,0,0
+TICK 8
+LOG world.dobj_stat scans=8 avg_ms=0.00 loaded=1 near=1 watched=1 lists=7 entries=0 dg_find=0 dg_alive=1 dg_entries=1
+OUT #Z:30,0,0
+TICK 9
+OUT #Z:30,0,0
+END fails=0 flushes=1

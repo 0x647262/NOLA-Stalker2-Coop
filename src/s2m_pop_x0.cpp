@@ -237,7 +237,7 @@ public:
             static int s_paOn = 0, s_paOff = 0;
             int n = pause ? ++s_paOn : ++s_paOff;
             if (n <= 20 || n % 100 == 0)
-                x0::logf("NOLA S1.2 bPauseAnims: actor=%s pause=%d #%d", x0::obj_name(r).c_str(), pause ? 1 : 0, n);
+                x0::logf("pop.pause_anims actor=%s pause=%d n=%d", x0::obj_name(r).c_str(), pause ? 1 : 0, n);
         }
     }
     void unmuteAudio(Id p)

@@ -76,6 +76,25 @@ namespace s2m::damage
 
         const char* tf(bool b) { return b ? "true" : "false"; }
 
+        std::string lf_quote(const std::string& s)
+        {
+            bool need = s.empty();
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return s;
+            std::string out;
+            out.reserve(s.size() + 2);
+            out += '"';
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
+                else if (c < 0x20) out += ' ';
+                else out += (char)c;
+            }
+            out += '"';
+            return out;
+        }
+
         bool multi() { return x0::max_clients() > 1; }
         std::string pname(int pid) { return pid == 0 ? std::string("HOST") : pid > 0 ? "PLAYER " + std::to_string(pid) : std::string("PLAYER ?"); }
 
@@ -514,7 +533,7 @@ namespace s2m::damage
             g_peerId = p.id;
             g_peerSes = p.sessions;
             shot_pend_clear();
-            if (!g_shotCtx.empty()) x0::logf("NOLA shotctx: session_clear dropped=%zu", g_shotCtx.size());
+            if (!g_shotCtx.empty()) x0::logf("damage.shotctx act=session_clear dropped=%zu", g_shotCtx.size());
             g_shotCtx.clear();
             g_lastCtxSeq = 0;
             g_lastCtxAt = -1e9;
@@ -538,7 +557,7 @@ namespace s2m::damage
         {
             if (cine_frozen_now())
             {
-                x0::log("NOLA LIFE: movimento fica com o congelamento da cinematica (cineRestore libera)");
+                x0::log("damage.life_move_skip why=cinematic_frozen");
                 return false;
             }
             return move_on(pw);
@@ -588,15 +607,15 @@ namespace s2m::damage
                     it->second.v[i - 1] = std::atof(r.v.c_str());
                 }
             }
-            else x0::log("NOLA dmg: weapons_main.tsv ilegivel (" + err + "); tiros com dano fixo");
+            else x0::log("damage.tab_load ok=0 file=weapons_main.tsv err=" + lf_quote(err) + " fallback=flat");
             rows.clear();
             if (x0::data_tsv("diff_weapon_mult_main.tsv", rows, &err))
             {
                 for (auto& r : rows)
                     if (!r.key.empty()) g_diff[r.key[0]] = std::atof(r.v.c_str());
             }
-            else x0::log("NOLA dmg: diff_weapon_mult_main.tsv ilegivel (" + err + ")");
-            x0::logf("NOLA dmg: tabelas armas=%d dificuldades=%d", (int)g_weapons.size(), (int)g_diff.size());
+            else x0::log("damage.tab_load ok=0 file=diff_weapon_mult_main.tsv err=" + lf_quote(err));
+            x0::logf("damage.tab_load ok=1 weapons=%d difficulties=%d", (int)g_weapons.size(), (int)g_diff.size());
         }
 
         std::string d_out(int view = 0)
@@ -748,7 +767,7 @@ namespace s2m::damage
                 if (F_testgod.i() == 1)
                 {
                     TG.skipped++;
-                    if (TG.skipped <= 5 || TG.skipped % 50 == 0) x0::logf("NOLA testgod: dano roteado seq=%lld (%.1f) ignorado (#%d)", (long long)seq, amt, TG.skipped);
+                    if (TG.skipped <= 5 || TG.skipped % 50 == 0) x0::logf("damage.testgod_skip seq=%lld dmg=%.1f count=%d", (long long)seq, amt, TG.skipped);
                     continue;
                 }
                 double hp = hp_of(pawn, 0);
@@ -770,15 +789,15 @@ namespace s2m::damage
                         {
                             force_hp(pawn, fl);
                             DI.downUntil = now + F_dmgdown.d();
-                            x0::logf("NOLA dmgin: CAIDO (hp %.1f -> piso %lld) por %lld s", hp1, (long long)F_dmgfloor.i(), (long long)F_dmgdown.i());
+                            x0::logf("damage.dmgin_down hp=%.1f floor=%lld hold_s=%lld", hp1, (long long)F_dmgfloor.i(), (long long)F_dmgdown.i());
                             hp1 = hp_of(pawn, std::nan(""));
                         }
                         if (!std::isnan(hp1) && hp1 <= 0) dead_track(pawn, now);
                         DI.n.ok++;
                         DI.total++;
                         if (!std::isnan(hp1)) CH.hpLost += hp - hp1;
-                        x0::logf("NOLA dmgin: seq=%lld pedido=%.1f aplicado=%.1f hp %.1f -> %s ok=%s %s", (long long)seq, amt, a, hp,
-                                 std::isnan(hp1) ? "nil" : lnum(hp1).c_str(), tf(ok), ok ? "" : "chamada recusada");
+                        x0::logf("damage.dmgin ok=%d seq=%lld req=%.1f applied=%.1f hp_before=%.1f hp_after=%s", ok ? 1 : 0, (long long)seq, amt, a, hp,
+                                 std::isnan(hp1) ? "nil" : lnum(hp1).c_str());
                     }
                 }
             }
@@ -787,7 +806,7 @@ namespace s2m::damage
                 DI.logAt = now;
                 NCount& n = DI.n;
                 if (n.ok + n.cap + n.dead + n.prot + n.down > 0)
-                    x0::logf("NOLA dmgin 10s: aplicados=%d cortados_pelo_teto=%d ignorados morto=%d protecao=%d caido=%d", n.ok, n.cap, n.dead, n.prot, n.down);
+                    x0::logf("damage.dmgin_stat10 applied=%d capped=%d skip_dead=%d skip_prot=%d skip_down=%d", n.ok, n.cap, n.dead, n.prot, n.down);
                 DI.n = NCount{};
             }
         }
@@ -860,9 +879,9 @@ namespace s2m::damage
                 {
                     RP.uidOk = true;
                     RP.uid = u;
-                    x0::logf("NOLA rep: tiros do cliente em NPCs contam como do host (uid do host=%lld)", (long long)u);
+                    x0::logf("damage.rep_init ok=1 host_uid=%lld", (long long)u);
                 }
-                else x0::log("NOLA rep: uid do host ilegivel (chamada recusada); tiros do cliente seguem o caminho antigo");
+                else x0::log("damage.rep_init ok=0 why=host_uid_unreadable");
             }
             if (!RP.uidOk) return false;
             RP.pend = true;
@@ -874,12 +893,11 @@ namespace s2m::damage
             return true;
         }
 
-        std::string dead_txt(const Ref& o)
+        const char* dead_state(const Ref& o)
         {
             bool w = x0::call_b(o, L"IsWounded", false);
             bool fw = x0::call_b(o, L"IsFallingWounded", false);
-            if (w || fw) return " FERIDO (estado ferido do jogo; morre se levar outro tiro)";
-            return " MORTO";
+            return (w || fw) ? "wounded" : "dead";
         }
 
         void rep_after(const Ref& best, const std::string& sid, double h0, double h1, bool okD, int view)
@@ -891,7 +909,7 @@ namespace s2m::damage
             if (!okD || AT.fail > RP.pAf)
             {
                 RP.fail++;
-                if (RP.fail <= 3) x0::log("NOLA rep: acerto em nome do host recusado; o tiro do cliente nao contou para a reputacao do host");
+                if (RP.fail <= 3) x0::log("damage.rep_hit ok=0 why=call_rejected");
                 return;
             }
             RP.n++;
@@ -899,8 +917,8 @@ namespace s2m::damage
             bool dead = h0 > 0 && h1 >= 0 && h1 <= 0.001;
             if (dead) RP.kill++;
             if (RP.n <= 5 || RP.n % 50 == 0 || dead)
-                x0::logf("NOLA rep: tiro do cliente em %s contado como do host (uid=%lld): hp %.1f -> %.1f%s (%d acertos, %d mortes)", sid.c_str(),
-                         (long long)RP.pUid, h0, h1, dead ? dead_txt(best).c_str() : "", RP.n, RP.kill);
+                x0::logf("damage.rep_hit ok=1 uid=%lld target=%s hp_before=%.1f hp_after=%.1f state=%s hits=%d kills=%d",
+                         (long long)RP.pUid, sid.c_str(), h0, h1, dead ? dead_state(best) : "alive", RP.n, RP.kill);
             if ((F_shotattr.i() != 1 && F_repfoe.i() != 1) || !alive || F_repecho.d() <= 0) return;
             int64_t tu;
             if (!m01::target(view).valid() || m01::target_parked(view) || !tgt_uid(tu, view) || tu == RP.pUid) return;
@@ -915,17 +933,17 @@ namespace s2m::damage
             {
                 RP.echo++;
                 if (RP.echo <= 3 || RP.echo % 50 == 0)
-                    x0::logf("NOLA rep: eco em nome do alvo do cliente (uid=%lld) em %s: %.1f dano (%d ecos)", (long long)tu, sid.c_str(), F_repecho.d(), RP.echo);
+                    x0::logf("damage.rep_echo ok=1 uid=%lld target=%s dmg=%.1f count=%d", (long long)tu, sid.c_str(), F_repecho.d(), RP.echo);
                 if (nola::diag::enabled())
                     nola::diag::note("SYNC|dmg|aggro", "echo", now, [&] {
-                        return fmt("NOLA SYNC aggro echo: target=%s to_uid=%lld dmg=%.2f%s",
-                                   sid.c_str(), (long long)tu, F_repecho.d(), nola::time::st(x0::wall_ms()).c_str());
+                        return fmt("damage.aggro_echo uid=%lld target=%s dmg=%.2f%s",
+                                   (long long)tu, sid.c_str(), F_repecho.d(), nola::time::st(x0::wall_ms()).c_str());
                     });
             }
             else
             {
                 RP.fail++;
-                if (RP.fail <= 3) x0::log("NOLA rep: eco recusado: chamada recusada");
+                if (RP.fail <= 3) x0::log("damage.rep_echo ok=0 why=call_rejected");
             }
         }
 
@@ -946,9 +964,9 @@ namespace s2m::damage
             RK.n++;
             if (lev == 0) RK.foe++;
             if (RK.n <= 5 || RK.n % 50 == 0)
-                x0::logf("NOLA relfoe: vitima uid=%lld -> host uid=%lld relacao %d nivel %d -> %s (%d lidos, %d inimigos)", (long long)bu, (long long)hu, (int)v,
-                         lev, lev == 0 ? "nome do alvo do cliente" : "nome do host", RK.n, RK.foe);
-            if (lev == 0) { txt = "inimigo do host rel=" + std::to_string(v); return 1; }
+                x0::logf("damage.relfoe uid=%lld host_uid=%lld rel=%d level=%d attr=%s reads=%d foes=%d", (long long)bu, (long long)hu, (int)v,
+                         lev, lev == 0 ? "client_target" : "host", RK.n, RK.foe);
+            if (lev == 0) { txt = "host_foe_rel_" + std::to_string(v); return 1; }
             return 0;
         }
 
@@ -964,7 +982,7 @@ namespace s2m::damage
             if (k == 0) kind.clear();
             else if (k < 0)
             {
-                if (contains(full, "BP_AI_") && !contains(full, "BP_AI_Human")) kind = "mutante";
+                if (contains(full, "BP_AI_") && !contains(full, "BP_AI_Human")) kind = "mutant";
                 else
                 {
                     Ref m2 = mediator();
@@ -978,8 +996,8 @@ namespace s2m::damage
                     if (f.valid())
                     {
                         for (const Ref& o : {pawn, m01::target(g_sv), m01::puppet(g_sv)})
-                            if (o.valid() && o.same(f)) { kind = "humano hostil"; break; }
-                        if (kind.empty() && multi() && m01::is_m1_body(f)) kind = "humano hostil";
+                            if (o.valid() && o.same(f)) { kind = "hostile_human"; break; }
+                        if (kind.empty() && multi() && m01::is_m1_body(f)) kind = "hostile_human";
                     }
                 }
             }
@@ -989,19 +1007,19 @@ namespace s2m::damage
             {
                 FO.kill++;
                 if (FO.kill <= 3 || FO.kill % 50 == 0)
-                    x0::logf("NOLA repfoe: golpe final/hp ilegivel em %s fica em nome do host (dano %.1f hp %.1f, %d)", shortName.c_str(), dmg, h0, FO.kill);
+                    x0::logf("damage.repfoe_kill attr=host target=%s dmg=%.1f hp=%.1f count=%d", shortName.c_str(), dmg, h0, FO.kill);
                 return false;
             }
             FO.n++;
-            if (kind == "mutante") FO.mut++;
+            if (kind == "mutant") FO.mut++;
             else FO.hum++;
             if (FO.n <= 5 || FO.n % 50 == 0)
-                x0::logf("NOLA repfoe: acerto do cliente em %s (%s) em nome do alvo uid=%lld%s (%d: mutantes=%d humanos=%d calmos=%d finais=%d)", shortName.c_str(),
-                         kind.c_str(), (long long)tu, m == 2 ? " [so log]" : "", FO.n, FO.mut, FO.hum, FO.calm, FO.kill);
+                x0::logf("damage.repfoe uid=%lld target=%s kind=%s log_only=%d total=%d mutants=%d humans=%d calm=%d kills=%d",
+                         (long long)tu, shortName.c_str(), kind.c_str(), m == 2 ? 1 : 0, FO.n, FO.mut, FO.hum, FO.calm, FO.kill);
             if (nola::diag::enabled())
                 nola::diag::note("SYNC|dmg|aggro", "foe_uid", x0::now(), [&] {
-                    return fmt("NOLA SYNC aggro foe: target=%s kind=%s to_uid=%lld hp=%.1f dmg=%.1f%s",
-                               shortName.c_str(), kind.c_str(), (long long)tu, h0, dmg, nola::time::st(x0::wall_ms()).c_str());
+                    return fmt("damage.aggro_foe uid=%lld target=%s kind=%s hp=%.1f dmg=%.1f%s",
+                               (long long)tu, shortName.c_str(), kind.c_str(), h0, dmg, nola::time::st(x0::wall_ms()).c_str());
                 });
             if (m != 1) return false;
             RP.pend = false;
@@ -1064,7 +1082,7 @@ namespace s2m::damage
                 int ses = (it->view > 0 && it->view < x0::kMaxClients) ? VL[it->view].ses : g_peerSes;
                 if (it->session != ses)
                 {
-                    x0::logf("NOLA shotfallback: stale view=%d uid=%lld old=%d now=%d", it->view, (long long)it->uid, it->session, ses);
+                    x0::logf("damage.shotfallback act=stale view=%d uid=%lld old_sid=%d cur_sid=%d", it->view, (long long)it->uid, it->session, ses);
                     it = g_shotPend.erase(it);
                 }
                 else ++it;
@@ -1105,11 +1123,11 @@ namespace s2m::damage
         bool shot_pend_add(const Ref& target, int64_t uid, int64_t attacker, int64_t shotSeq, double dmg, double ap, const wchar_t* bone, double bleed, double chance)
         {
             const char* bad = nullptr;
-            if (!table_vals_ok(dmg, ap, bleed, chance, bad)) { x0::logf("NOLA shotfallback: invalid_table reason=%s", bad); return false; }
+            if (!table_vals_ok(dmg, ap, bleed, chance, bad)) { x0::logf("damage.shotfallback ok=0 why=invalid_table field=%s", bad); return false; }
             uint64_t ep = world_epoch();
             if (!x0::is_host() || !target.valid() || uid <= 0 || ep == kEpochUnknown)
             {
-                if (ep == kEpochUnknown) x0::logf("NOLA shotfallback: epoch_unknown legacy=table uid=%lld", (long long)uid);
+                if (ep == kEpochUnknown) x0::logf("damage.shotfallback ok=0 why=epoch_unknown uid=%lld legacy=table", (long long)uid);
                 return false;
             }
             int vw = g_sv;
@@ -1129,11 +1147,11 @@ namespace s2m::damage
                         {
                             brief_damage(it->target, it->dmg, it->ap, it->bone.c_str(), it->attacker > 0, it->attacker, 6, 2, it->bleed, it->chance);
                             RP.pend = false;
-                            if (it->attacker <= 0) x0::logf("NOLA shotfallback: fallback_no_credit view=%d uid=%lld", vw, (long long)it->uid);
+                            if (it->attacker <= 0) x0::logf("damage.shotfallback act=no_credit view=%d uid=%lld", vw, (long long)it->uid);
                         }
                         else
-                            x0::logf("NOLA shotfallback: evict_view_invalid view=%d uid=%lld target=%s fallback=drop", vw, (long long)it->uid, vwhy ? vwhy : "invalid");
-                        if (vbad) x0::logf("NOLA shotfallback: fallback_invalid view=%d uid=%lld reason=%s fallback=drop", vw, (long long)it->uid, vbad);
+                            x0::logf("damage.shotfallback act=drop why=evict_view_invalid view=%d uid=%lld target=%s", vw, (long long)it->uid, vwhy ? vwhy : "invalid");
+                        if (vbad) x0::logf("damage.shotfallback act=drop why=fallback_invalid view=%d uid=%lld field=%s", vw, (long long)it->uid, vbad);
                     }
                     g_shotPend.erase(it);
                     break;
@@ -1152,13 +1170,13 @@ namespace s2m::damage
                         brief_damage(old.target, old.dmg, old.ap, old.bone.c_str(), old.attacker > 0, old.attacker, 6, 2, old.bleed, old.chance);
                         RP.pend = false;
                         if (old.attacker <= 0)
-                            x0::logf("NOLA shotfallback: fallback_no_credit uid=%lld", (long long)old.uid);
+                            x0::logf("damage.shotfallback act=no_credit uid=%lld", (long long)old.uid);
                     }
                     else
-                        x0::logf("NOLA shotfallback: evict_invalid uid=%lld target=%s fallback=drop", (long long)old.uid, why ? why : "invalid");
-                    if (vbad) x0::logf("NOLA shotfallback: fallback_invalid uid=%lld reason=%s fallback=drop", (long long)old.uid, vbad);
+                        x0::logf("damage.shotfallback act=drop why=evict_invalid uid=%lld target=%s", (long long)old.uid, why ? why : "invalid");
+                    if (vbad) x0::logf("damage.shotfallback act=drop why=fallback_invalid uid=%lld field=%s", (long long)old.uid, vbad);
                 }
-                x0::logf("NOLA shotfallback: evict uid=%lld attacker=%lld", (long long)old.uid, (long long)old.attacker);
+                x0::logf("damage.shotfallback act=evict uid=%lld attacker=%lld", (long long)old.uid, (long long)old.attacker);
                 g_shotPend.erase(g_shotPend.begin());
             }
             ShotPend p;
@@ -1173,7 +1191,7 @@ namespace s2m::damage
             RP.pend = false;
             static int keyLog = 0;
             if (keyLog++ < 20)
-                x0::logf("NOLA mdkey: pending shot target_uid=%lld attacker=%lld view=%d session=%d epoch=%llu shot=%lld",
+                x0::logf("damage.mdkey act=pending_shot uid=%lld attacker=%lld view=%d sid=%d epoch=%llu shot=%lld",
                     (long long)uid, (long long)attacker, p.view, p.session, (unsigned long long)p.epoch, (long long)p.shotSeq);
             return true;
         }
@@ -1185,7 +1203,7 @@ namespace s2m::damage
                 int ses = (it->view > 0 && it->view < x0::kMaxClients) ? VL[it->view].ses : g_peerSes;
                 if (it->session != ses || it->epoch != ep)
                 {
-                    x0::logf("NOLA shotfallback: stale epoch/view=%d uid=%lld session was=%d now=%d epoch was=%llu now=%llu fallback=drop", it->view, (long long)it->uid, it->session, ses, (unsigned long long)it->epoch, (unsigned long long)ep);
+                    x0::logf("damage.shotfallback act=drop why=stale view=%d uid=%lld old_sid=%d cur_sid=%d old_epoch=%llu cur_epoch=%llu", it->view, (long long)it->uid, it->session, ses, (unsigned long long)it->epoch, (unsigned long long)ep);
                     it = g_shotPend.erase(it);
                     continue;
                 }
@@ -1199,7 +1217,7 @@ namespace s2m::damage
                 const char* bad = nullptr;
                 if (!table_vals_ok(it->dmg, it->ap, it->bleed, it->chance, bad))
                 {
-                    x0::logf("NOLA shotfallback: fallback_invalid uid=%lld reason=%s fallback=drop", (long long)it->uid, bad);
+                    x0::logf("damage.shotfallback act=drop why=fallback_invalid uid=%lld field=%s", (long long)it->uid, bad);
                     it = g_shotPend.erase(it);
                     continue;
                 }
@@ -1209,12 +1227,12 @@ namespace s2m::damage
                 {
                     bool ok = brief_damage(t, it->dmg, it->ap, it->bone.c_str(), it->attacker > 0, it->attacker, 6, 2, it->bleed, it->chance);
                     RP.pend = false;
-                    if (it->attacker <= 0) x0::logf("NOLA shotfallback: fallback_no_credit uid=%lld", (long long)it->uid);
-                    x0::logf("NOLA shotfallback: uid=%lld table=1 ok=%d dmg=%.2f", (long long)it->uid, ok ? 1 : 0, it->dmg);
+                    if (it->attacker <= 0) x0::logf("damage.shotfallback act=no_credit uid=%lld", (long long)it->uid);
+                    x0::logf("damage.shotfallback ok=%d uid=%lld table=1 dmg=%.2f", ok ? 1 : 0, (long long)it->uid, it->dmg);
                 }
                 else
                 {
-                    x0::logf("NOLA shotfallback: uid=%lld table=1 target=%s fallback=drop dmg=%.2f", (long long)it->uid, twhy ? twhy : "invalid", it->dmg);
+                    x0::logf("damage.shotfallback act=drop uid=%lld table=1 target=%s dmg=%.2f", (long long)it->uid, twhy ? twhy : "invalid", it->dmg);
                 }
                 it = g_shotPend.erase(it);
             }
@@ -1313,7 +1331,7 @@ namespace s2m::damage
                 const double hmax = wnd ? 120.0 : 95.0;
                 if (dh <= rmax && std::fabs(hz - q.z) <= hmax && t < bt) { best = o; bt = t; bh = hz - q.z; }
             }
-            if (!best) { x0::logf(x0::LogLevel::Debug, "SHOT seq=%lld hit=nenhum (testados=%d)%s", (long long)seq, n, multi() ? (" de " + pname(x0::view_pid(g_sv))).c_str() : ""); return; }
+            if (!best) { x0::logf(x0::LogLevel::Debug, "damage.shot_miss seq=%lld tested=%d%s", (long long)seq, n, multi() ? fmt(" pid=%d", x0::view_pid(g_sv)).c_str() : ""); return; }
             if (g_links.shot_deny ? g_links.shot_deny(best) : s2m_lock::shot_deny(best)) return;
             std::string sid = after_last(x0::full_name(best), ".");
             double h0 = hp_of(best, -1), h1 = -1;
@@ -1344,12 +1362,12 @@ namespace s2m::damage
                 if (!hitfxLogged && (bleed > 0.0 || chance > 0.0))
                 {
                     hitfxLogged = true;
-                    x0::log("NOLA hitfx: mode=hp_plus_tsv_bleed dropped=armor_damage approx=bleeding,bleeding_chance");
+                    x0::log("damage.hitfx mode=hp_plus_tsv_bleed dropped=armor_damage approx=bleeding,bleeding_chance");
                 }
                 const char* bad = nullptr;
                 if (!table_vals_ok(dmg, ap, bleed, chance, bad))
                 {
-                    x0::logf("NOLA shotfallback: invalid_table reason=%s no_pending=1 no_table=1", bad);
+                    x0::logf("damage.shotfallback ok=0 why=invalid_table field=%s no_pending=1 no_table=1", bad);
                     return;
                 }
                 int64_t uid = 0;
@@ -1360,7 +1378,7 @@ namespace s2m::damage
                     MD.fbSuppressed++;
                     if (nola::diag::enabled())
                         nola::diag::note("SYNC|md|fbsup", "skip", nowS, [&] {
-                            return fmt("NOLA SYNC md fb_suppressed: view=%d uid=%lld seq=%lld", g_sv, (long long)targetUid, (long long)seq);
+                            return fmt("damage.md_fb_suppressed view=%d uid=%lld seq=%lld", g_sv, (long long)targetUid, (long long)seq);
                         });
                     return;
                 }
@@ -1374,12 +1392,12 @@ namespace s2m::damage
                     if (okD)
                     {
                         AT.ok++;
-                        if (AT.ok <= 5 || AT.ok % 50 == 0) x0::logf("NOLA shotattr: acerto do cliente em nome do alvo uid=%lld (%d)", (long long)uid, AT.ok);
+                        if (AT.ok <= 5 || AT.ok % 50 == 0) x0::logf("damage.shotattr ok=1 uid=%lld count=%d", (long long)uid, AT.ok);
                     }
                     else
                     {
                         AT.fail++;
-                        if (AT.fail <= 3) x0::log("NOLA shotattr: AttackerUID recusado, chamada antiga: chamada recusada");
+                        if (AT.fail <= 3) x0::log("damage.shotattr ok=0 why=attacker_uid_rejected");
                     }
                 }
                 if (!hasUid || !okD) okD = brief_damage(best, dmg, ap, bone, false, 0, 6, 2, bleed, chance);
@@ -1389,7 +1407,7 @@ namespace s2m::damage
                 const char* bad = nullptr;
                 if (!table_vals_ok(dmg, 0.0, 0.0, 0.0, bad))
                 {
-                    x0::logf("NOLA shotfallback: invalid_table reason=%s no_pending=1 no_table=1 legacy=1", bad);
+                    x0::logf("damage.shotfallback ok=0 why=invalid_table field=%s no_pending=1 no_table=1 legacy=1", bad);
                     return;
                 }
                 int64_t uid = 0;
@@ -1400,7 +1418,7 @@ namespace s2m::damage
                     MD.fbSuppressed++;
                     if (nola::diag::enabled())
                         nola::diag::note("SYNC|md|fbsup", "skip_legacy", nowS, [&] {
-                            return fmt("NOLA SYNC md fb_suppressed: view=%d uid=%lld seq=%lld legacy=1", g_sv, (long long)targetUid, (long long)seq);
+                            return fmt("damage.md_fb_suppressed view=%d uid=%lld seq=%lld legacy=1", g_sv, (long long)targetUid, (long long)seq);
                         });
                     return;
                 }
@@ -1412,9 +1430,10 @@ namespace s2m::damage
             rep_after(best, sid, h0, h1, okD, g_sv);
             const int64_t tFx = x0::wall_ms();
             const int shotSes = (g_sv > 0 && g_sv < x0::kMaxClients) ? VL[g_sv].ses : g_peerSes;
-            x0::logf(x0::LogLevel::Debug, "SHOT(core) seq=%lld hit=%s attacker_uid=%lld target_uid=%lld session=%lld dist=%.1fm altura=%.0f osso=%s dano=%.1f hp %.1f -> %.1f maxhp=%.1f ok=%s %s%s%s", (long long)seq, sid.c_str(),
-                     hasShotUid ? (long long)shotUid : 0LL, hasTargetUid ? (long long)targetUid : 0LL, (long long)shotSes, bt / 100, bh, bone_txt(bone), dmg, h0, h1, mh0, tf(okD), okD ? "" : "chamada recusada",
-                     multi() ? (" de " + pname(x0::view_pid(g_sv))).c_str() : "", nola::time::st(tFx).c_str());
+            x0::logf(x0::LogLevel::Debug, "damage.shot_hit ok=%d seq=%lld uid=%lld attacker_uid=%lld sid=%lld hit=%s dist_cm=%.0f height_cm=%.0f bone=%s dmg=%.1f hp_before=%.1f hp_after=%.1f maxhp=%.1f%s%s",
+                     okD ? 1 : 0, (long long)seq, hasTargetUid ? (long long)targetUid : 0LL, hasShotUid ? (long long)shotUid : 0LL, (long long)shotSes, sid.c_str(),
+                     bt, bh, bone_txt(bone), dmg, h0, h1, mh0,
+                     multi() ? fmt(" pid=%d", x0::view_pid(g_sv)).c_str() : "", nola::time::st(tFx).c_str());
             if (ageMs >= 0 || sendWall >= 0)
             {
                 long long ss = 0, sr = 0, sf = 0;
@@ -1424,10 +1443,10 @@ namespace s2m::damage
                 const int64_t steady = (int64_t)std::llround(x0::now() * 1000.0);
                 const int64_t steadyRecv = (int64_t)std::llround(nowS * 1000.0);
                 if (sok && rok && fok)
-                    x0::logf(x0::LogLevel::Debug, "SHOT time: seq=%lld sentinel_send=%lld sentinel_recv=%lld sentinel_fx=%lld delta_recv=%lld delta_fx=%lld queue_age=%lld steady_recv_fx=%lld",
+                    x0::logf(x0::LogLevel::Debug, "damage.shot_time seq=%lld send_ms=%lld recv_ms=%lld fx_ms=%lld delta_recv_ms=%lld delta_fx_ms=%lld queue_age_ms=%lld steady_recv_fx_ms=%lld",
                              (long long)seq, ss, sr, sf, sr - ss, sf - ss, (long long)ageMs, steady - steadyRecv);
                 else
-                    x0::logf(x0::LogLevel::Debug, "SHOT time: seq=%lld sentinel_send=omitted sentinel_recv=%s sentinel_fx=%s queue_age=%lld steady_recv_fx=%lld",
+                    x0::logf(x0::LogLevel::Debug, "damage.shot_time seq=%lld send_ms=omitted recv_ms=%s fx_ms=%s queue_age_ms=%lld steady_recv_fx_ms=%lld",
                              (long long)seq, rok ? std::to_string(sr).c_str() : "omitted", fok ? std::to_string(sf).c_str() : "omitted",
                              (long long)ageMs, steady - steadyRecv);
             }
@@ -1513,7 +1532,7 @@ namespace s2m::damage
             if (n == 0) return;
             SO.pending = 0;
             Vec3 o, d;
-            if (!camera_ray(o, d)) { SO.shotMs.clear(); x0::log("SHOT camera erro camera ilegivel"); return; }
+            if (!camera_ray(o, d)) { SO.shotMs.clear(); x0::log("damage.shot_out ok=0 why=camera_unreadable"); return; }
             load_tables();
             std::string wname = "?";
             const WStat* ws = nullptr;
@@ -1529,12 +1548,12 @@ namespace s2m::damage
                 }
                 if (!ws && nola::diag::enabled())
                     nola::diag::note("M7|mesh|" + wname, "shotdmg-fallback", x0::now(), [&] {
-                        return "NOLA M7 weapon mesh '" + wname + "' not in weapons_main.tsv: falling back to flat shotdmg=" + std::to_string(F_shotdmg.d());
+                        return "damage.wpn_mesh why=not_in_table mesh=" + lf_quote(wname) + " fallback_dmg=" + lnum(F_shotdmg.d());
                     });
             }
             else if (nola::diag::enabled())
                 nola::diag::note("M7|mesh", "no-weapon-mesh-component", x0::now(), [&] {
-                    return "NOLA M7 GetWeaponInHandsMeshComponent invalid: flat shotdmg=" + std::to_string(F_shotdmg.d());
+                    return "damage.wpn_mesh why=no_mesh_comp fallback_dmg=" + lnum(F_shotdmg.d());
                 });
             HeldWpn hw{};
             bool hasHw = g_links.held_weapon && g_links.held_weapon(pawn, hw);
@@ -1557,26 +1576,26 @@ namespace s2m::damage
                 if (hwSig != g_lastHwLog)
                 {
                     g_lastHwLog = hwSig;
-                    x0::logf("NOLA wpn: held sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d key=%s",
+                    x0::logf("damage.wpn_held sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d key=%s",
                              hw.sid.c_str(), hw.ammoSid.empty() ? "-" : hw.ammoSid.c_str(), (unsigned)hw.ammoType, (unsigned)hw.cal,
                              hw.rounds, (unsigned)hw.mode, hw.dur, lw ? 1 : 0, calKey.c_str());
                     if (nola::diag::enabled())
                         nola::diag::note("SYNC|wpn|held", hwSig, x0::now(), [&] {
-                            return fmt("NOLA SYNC wpn held: sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d",
+                            return fmt("damage.wpn_held sid=%s ammo_sid=%s ammo=t%uc%u mag=%d mode=%u dur=%.2f cal=%d",
                                        hw.sid.c_str(), hw.ammoSid.empty() ? "-" : hw.ammoSid.c_str(), (unsigned)hw.ammoType, (unsigned)hw.cal,
                                        hw.rounds, (unsigned)hw.mode, hw.dur, lw ? 1 : 0);
                         });
                 }
             }
             std::string tail = fmt("%.1f;0.0;0.0", F_shotdmg.d());
-            const char* srcKind = "dano fixo";
+            const char* srcKind = "flat";
             double logDmg = F_shotdmg.d();
             if (lw)
             {
                 // Learned dmg is captured at ApplyDamage entry (already distance-attenuated by the
                 // client projectile), so send neutral falloff to avoid applying falloff twice on host.
                 tail = fmt("%.2f;%.2f;30000;30000;1.000;1.00;%.4f;%.4f", lw->dmg, lw->ap, lw->bleed, lw->chance);
-                srcKind = "calibrado";
+                srcKind = "calibrated";
                 logDmg = lw->dmg;
             }
             else if (ws)
@@ -1587,7 +1606,7 @@ namespace s2m::damage
                 double bleed = ws->v[5] * 1.0;
                 double chance = ws->v[6];
                 tail = fmt("%.2f;%.2f;%.0f;%.0f;%.3f;%.2f;%.4f;%.4f", ws->v[0], ws->v[1], ws->v[2], ws->v[3], ws->v[4], mult, bleed, chance);
-                srcKind = "tabela";
+                srcKind = "table";
                 logDmg = ws->v[0];
             }
             double now = x0::now();
@@ -1603,27 +1622,27 @@ namespace s2m::damage
                 if (g_shotCtx.size() > 48)
                 {
                     g_shotCtx.erase(g_shotCtx.begin());
-                    x0::logf("NOLA shotctx: queue_full dropped=1 seq=%lld", (long long)SO.seq);
+                    x0::logf("damage.shotctx act=queue_full dropped=1 seq=%lld", (long long)SO.seq);
                 }
                 static int64_t outLogAt = 0; static int outLogN = 0, outLogTotal = 0; static long long outLastSeq = 0;
                 int64_t olt = x0::wall_ms();
                 if (olt - outLogAt > 10000)
                 {
-                    if (outLogTotal > 0) x0::logf("NOLA bshot out summary: shots=%d last_seq=%lld", outLogTotal, outLastSeq);
+                    if (outLogTotal > 0) x0::logf("damage.bshot_stat10 shots=%d last_seq=%lld", outLogTotal, outLastSeq);
                     outLogAt = olt; outLogN = 0; outLogTotal = 0;
                 }
                 ++outLogTotal; outLastSeq = SO.seq;
-                if (outLogN++ < 64) x0::logf("NOLA bshot out: seq=%lld table_dmg=%.2f weapon=%s key=%s src=%s", (long long)SO.seq, logDmg, wname.c_str(), calKey.c_str(), srcKind);
+                if (outLogN++ < 64) x0::logf("damage.bshot_out seq=%lld table_dmg=%.2f weapon=%s key=%s src=%s", (long long)SO.seq, logDmg, wname.c_str(), calKey.c_str(), srcKind);
                 // a<ms> is sender queue age; w<wall_ms> is the absolute send wall
                 // time. Old peers stop at "a"; new peers can measure wall delta.
                 SO.q.push_back({now, fmt("%lld;%.1f;%.1f;%.1f;%.5f;%.5f;%.5f;", (long long)SO.seq, o.x, o.y, o.z, d.x, d.y, d.z) + tail +
                                         ";a" + std::to_string((long long)age) + ";w" + std::to_string((long long)sendMs)});
             }
             SO.shotMs.clear();
-            x0::logf(x0::LogLevel::Debug, "SHOT real: %d disparo(s), seq ate %lld, arma=%s (%s) origem %.0f,%.0f,%.0f dir %.3f,%.3f,%.3f", n, (long long)SO.seq,
-                     hasHw && !hw.sid.empty() ? calKey.c_str() : wname.c_str(),
+            x0::logf(x0::LogLevel::Debug, "damage.shot_out seq=%lld count=%d weapon=%s src=%s origin=%.0f,%.0f,%.0f dir=%.3f,%.3f,%.3f",
+                     (long long)SO.seq, n, hasHw && !hw.sid.empty() ? calKey.c_str() : wname.c_str(),
                      srcKind, o.x, o.y, o.z, d.x, d.y, d.z);
-            if (sendMs > oldest) x0::logf(x0::LogLevel::Debug, "SHOT time: %d disparo(s), tiro->envio ate %lld ms%s", n, (long long)(sendMs - oldest), nola::time::st(sendMs).c_str());
+            if (sendMs > oldest) x0::logf(x0::LogLevel::Debug, "damage.shot_out_time count=%d max_queue_ms=%lld%s", n, (long long)(sendMs - oldest), nola::time::st(sendMs).c_str());
         }
 
         std::string shots_field()
@@ -1662,7 +1681,7 @@ namespace s2m::damage
             if (LF.gmKeep == on) return;
             LF.gmKeep = on;
             bool ok = s2m_life_gm_keep(on);
-            x0::logf("NOLA LIFE: GameManager god off %s o bit 0x2 do jogador (ok=%s)", on ? "agora poupa" : "volta a limpar", tf(ok));
+            x0::logf("damage.life_gm_keep ok=%d on=%d", ok ? 1 : 0, on ? 1 : 0);
         }
 
         void god_take(const Ref& pw, bool always)
@@ -1681,10 +1700,7 @@ namespace s2m::damage
             if (ok) gm_keep(true);
             if (!ok && LF.godFail) return;
             LF.godFail = !ok;
-            if (always)
-                x0::logf("NOLA LIFE: vivo protegido Unkillable (lifegod: nenhum golpe mata, golpe letal = caido) uid=%s ok=%s", ok ? LF.god.c_str() : "nil", tf(ok));
-            else
-                x0::logf("NOLA LIFE: caido protegido Unkillable uid=%s ok=%s", ok ? LF.god.c_str() : "nil", tf(ok));
+            x0::logf("damage.life_god ok=%d act=take mode=%s uid=%s", ok ? 1 : 0, always ? "always" : "downed", ok ? LF.god.c_str() : "nil");
         }
 
         void god_drop(const char* why)
@@ -1695,16 +1711,16 @@ namespace s2m::damage
             gm_keep(false);
             if (g_links.god_other && g_links.god_other())
             {
-                x0::logf("NOLA LIFE: Unkillable uid=%s fica (%s): cinematica/emissao tambem segura", uid.c_str(), why);
+                x0::logf("damage.life_god act=keep why=%s held_by=cine_or_emission uid=%s", why, uid.c_str());
                 return;
             }
             if (TG.god && std::to_string((long long)TG.uid) == uid)
             {
-                x0::logf("NOLA LIFE: Unkillable uid=%s fica (%s): testgod tambem segura", uid.c_str(), why);
+                x0::logf("damage.life_god act=keep why=%s held_by=testgod uid=%s", why, uid.c_str());
                 return;
             }
             bool ok = god_set(std::strtoll(uid.c_str(), nullptr, 10), false);
-            x0::logf("NOLA LIFE: Unkillable uid=%s desligado (%s) ok=%s", uid.c_str(), why, tf(ok));
+            x0::logf("damage.life_god ok=%d act=drop why=%s uid=%s", ok ? 1 : 0, why, uid.c_str());
         }
 
         void testgod_release(const char* why)
@@ -1714,7 +1730,7 @@ namespace s2m::damage
             bool held = LF.god == std::to_string((long long)TG.uid) || (g_links.god_other && g_links.god_other());
             bool ok = held || god_set(TG.uid, false);
             if (LF.god.empty()) gm_keep(false);
-            x0::logf("NOLA testgod: DESLIGADO uid=%lld (%s) ok=%s%s; %d recargas, %d danos roteados ignorados", (long long)TG.uid, why, tf(ok), held ? " (Unkillable fica: lifegod/cinematica segura)" : "", TG.refills, TG.skipped);
+            x0::logf("damage.testgod ok=%d on=0 why=%s uid=%lld kept=%d refills=%d skipped=%d", ok ? 1 : 0, why, (long long)TG.uid, held ? 1 : 0, TG.refills, TG.skipped);
             TG.refills = 0;
             TG.skipped = 0;
         }
@@ -1723,20 +1739,20 @@ namespace s2m::damage
         {
             if (F_testgod.i() != 1)
             {
-                testgod_release("testgod 0");
+                testgod_release("flag_off");
                 TG.pawn = Ref();
                 return;
             }
             Ref pw = local_pawn();
             if (!pw)
             {
-                testgod_release("sem pawn");
+                testgod_release("no_pawn");
                 TG.pawn = Ref();
                 return;
             }
             if (!pw.same(TG.pawn))
             {
-                testgod_release("pawn trocado");
+                testgod_release("pawn_changed");
                 TG.pawn = pw;
                 TG.seenMax = 100;
                 TG.uid = 0;
@@ -1748,14 +1764,14 @@ namespace s2m::damage
             {
                 TG.god = true;
                 gm_keep(true);
-                x0::logf("NOLA testgod: LIGADO uid=%lld: Unkillable + hp de volta ao maximo a cada tick, dano roteado e queda ignorados", (long long)TG.uid);
+                x0::logf("damage.testgod ok=1 on=1 uid=%lld", (long long)TG.uid);
             }
             double mx = x0::call_d(pw, L"GetMaxHP", -1);
             if (mx <= 0) mx = TG.seenMax;
             if (hp >= mx) return;
             force_hp(pw, mx);
             TG.refills++;
-            if (TG.refills <= 5 || TG.refills % 50 == 0) x0::logf("NOLA testgod: hp %.1f -> %.1f (recarga #%d)", hp, mx, TG.refills);
+            if (TG.refills <= 5 || TG.refills % 50 == 0) x0::logf("damage.testgod_refill hp_before=%.1f hp_after=%.1f count=%d", hp, mx, TG.refills);
         }
 
         std::string rv_out()
@@ -1879,7 +1895,7 @@ namespace s2m::damage
                 std::sort(add.begin(), add.end());
                 for (auto& s : add) RV.items.push_back(std::move(s));
             }
-            x0::logf("NOLA LIFE: itens de reanimar (Item.WoundedHeal): %d%s", (int)RV.items.size(), RV.items.empty() ? (" (" + err + ")").c_str() : "");
+            x0::logf("damage.revive_items ok=%d count=%d%s", RV.items.empty() ? 0 : 1, (int)RV.items.size(), RV.items.empty() ? (" err=" + lf_quote(err)).c_str() : "");
             return RV.items;
         }
 
@@ -1899,7 +1915,7 @@ namespace s2m::damage
             std::string err;
             if (!x0::data_tsv("revive_heal.tsv", rows, &err))
             {
-                x0::logf("NOLA LIFE: tabela de cura dos itens ilegivel (%s): reanimar usa revivehp", err.c_str());
+                x0::logf("damage.revive_heal_tab ok=0 err=%s fallback=revivehp", lf_quote(err).c_str());
                 return;
             }
             for (auto& r : rows)
@@ -1908,7 +1924,7 @@ namespace s2m::damage
                 if (r.ktype.size() == 2 && r.ktype[1] == 'i') RV.healFx[r.key[0]][std::strtoll(r.key[1].c_str(), nullptr, 10)] = r.v;
                 else if (r.key[1] == "hp") RV.healHp[r.key[0]] = std::strtod(r.v.c_str(), nullptr);
             }
-            x0::logf("NOLA LIFE: cura dos itens de reanimar lida da tabela: %d itens", (int)RV.healFx.size());
+            x0::logf("damage.revive_heal_tab ok=1 items=%d", (int)RV.healFx.size());
         }
 
         bool revive_heal(const Ref& pw, int idx)
@@ -1916,7 +1932,7 @@ namespace s2m::damage
             const std::vector<std::string>& items = rv_items();
             if (idx < 1 || (size_t)idx > items.size())
             {
-                x0::logf("NOLA LIFE: reviveheal: item #%d do pedido nao existe na tabela (%d itens): usa revivehp", idx, (int)items.size());
+                x0::logf("damage.revive_heal ok=0 why=bad_index idx=%d count=%d fallback=revivehp", idx, (int)items.size());
                 return false;
             }
             const std::string& sid = items[idx - 1];
@@ -1924,13 +1940,13 @@ namespace s2m::damage
             auto it = RV.healFx.find(sid);
             if (it == RV.healFx.end() || it->second.empty())
             {
-                x0::logf("NOLA LIFE: reviveheal: %s sem efeitos na tabela de cura: usa revivehp", sid.c_str());
+                x0::logf("damage.revive_heal ok=0 why=no_effects item=%s fallback=revivehp", sid.c_str());
                 return false;
             }
             Ref rk = x0::first_of(L"CustomConsoleManagerRK");
             if (!rk)
             {
-                x0::logf("NOLA LIFE: reviveheal: %s sem CustomConsoleManagerRK: usa revivehp", sid.c_str());
+                x0::logf("damage.revive_heal ok=0 why=no_console item=%s fallback=revivehp", sid.c_str());
                 return false;
             }
             double hp0 = hp_of(pw, std::nan(""));
@@ -1943,11 +1959,11 @@ namespace s2m::damage
                 c.s(L"EffectPrototypeSID", std::wstring(e.second.begin(), e.second.end()));
                 bool r = c.run();
                 if (r) ok++;
-                list += (list.empty() ? "" : ",") + e.second + (r ? "" : "(recusado)");
+                list += (list.empty() ? "" : ",") + e.second + (r ? "" : "!err");
             }
             if (ok != (int)it->second.size())
             {
-                x0::logf("NOLA LIFE: reviveheal: %s efeitos %s: so %d de %d aplicados: usa revivehp", sid.c_str(), list.c_str(), ok, (int)it->second.size());
+                x0::logf("damage.revive_heal ok=0 why=partial item=%s applied=%d total=%d fx=%s fallback=revivehp", sid.c_str(), ok, (int)it->second.size(), lf_quote(list).c_str());
                 return false;
             }
             auto hh = RV.healHp.find(sid);
@@ -1957,9 +1973,9 @@ namespace s2m::damage
             RV.tr.base = hp_of(pw, std::nan(""));
             RV.tr.expect = hh == RV.healHp.end() ? std::nan("") : hh->second;
             RV.tr.next = 0;
-            x0::logf("NOLA LIFE: reviveheal: %s aplicou os efeitos do item %s (hp %s -> base %s, cura de estoque +%s)", sid.c_str(), list.c_str(),
+            x0::logf("damage.revive_heal ok=1 item=%s fx=%s hp_before=%s base_hp=%s expect_delta=%s", sid.c_str(), lf_quote(list).c_str(),
                      std::isnan(hp0) ? "nil" : lnum(hp0).c_str(), std::isnan(RV.tr.base) ? "nil" : lnum(RV.tr.base).c_str(),
-                     std::isnan(RV.tr.expect) ? "?" : lnum(RV.tr.expect).c_str());
+                     std::isnan(RV.tr.expect) ? "unknown" : lnum(RV.tr.expect).c_str());
             return true;
         }
 
@@ -1971,8 +1987,8 @@ namespace s2m::damage
             if (now - RV.tr.t0 < T[RV.tr.next]) return;
             Ref pw = local_pawn();
             double hp = pw ? hp_of(pw, std::nan("")) : std::nan("");
-            x0::logf("NOLA LIFE: reviveheal %s +%.1f s: hp %s (base %s, cura de estoque +%s)", RV.tr.sid.c_str(), now - RV.tr.t0, std::isnan(hp) ? "nil" : lnum(hp).c_str(),
-                     std::isnan(RV.tr.base) ? "nil" : lnum(RV.tr.base).c_str(), std::isnan(RV.tr.expect) ? "?" : lnum(RV.tr.expect).c_str());
+            x0::logf("damage.revive_heal_trace item=%s dt_s=%.1f hp=%s base_hp=%s expect_delta=%s", RV.tr.sid.c_str(), now - RV.tr.t0, std::isnan(hp) ? "nil" : lnum(hp).c_str(),
+                     std::isnan(RV.tr.base) ? "nil" : lnum(RV.tr.base).c_str(), std::isnan(RV.tr.expect) ? "unknown" : lnum(RV.tr.expect).c_str());
             RV.tr.next++;
         }
 
@@ -1997,8 +2013,8 @@ namespace s2m::damage
             std::string src = "none";
             std::string str() const
             {
-                if (!ok) return src + "=nil";
-                return src + "=" + fmt("%.0f,%.0f,%.0f age=%.2f", x, y, z, age);
+                if (!ok) return "nil";
+                return fmt("%.0f,%.0f,%.0f@%.2f", x, y, z, age);
             }
         };
 
@@ -2167,17 +2183,16 @@ namespace s2m::damage
         {
             int me = x0::my_pid();
             if (kind == "bleed" && pid == me) return;
-            std::string who = kind == "alldown" ? std::string("todos os jogadores caidos") : pname(pid) + " morreu";
             if (F_bothdie.i() != 1)
             {
-                x0::logf("NOLA LIFE: FIM DE JOGO (%s) mas bothdie=0: eu continuo vivo", who.c_str());
+                x0::logf("damage.gameover_skip why=bothdie_off kind=%s pid=%d", kind.c_str(), pid);
                 return;
             }
             GO.dying = true;
             if (LF.down)
             {
                 LF.both = true;
-                x0::logf("NOLA LIFE: FIM DE JOGO (%s): eu (%s) estou caido -> morro agora", who.c_str(), pname(me).c_str());
+                x0::logf("damage.gameover_apply act=die_downed kind=%s pid=%d me=%d", kind.c_str(), pid, me);
                 return;
             }
             if (!RV.pd)
@@ -2186,7 +2201,7 @@ namespace s2m::damage
                 RV.pdWait = false;
                 RV.pdNext = now;
                 RV.pdTries = 0;
-                x0::logf("NOLA LIFE: FIM DE JOGO (%s): eu (%s) morro tambem; o host carrega o ultimo save e os clientes seguem", who.c_str(), pname(me).c_str());
+                x0::logf("damage.gameover_apply act=die_partner kind=%s pid=%d me=%d", kind.c_str(), pid, me);
             }
         }
 
@@ -2195,7 +2210,7 @@ namespace s2m::damage
             if (!x0::is_host() || !multi() || F_bothdie.i() != 1) return;
             if (GO.latched)
             {
-                x0::logf("NOLA LIFE: fim de jogo #%lld ja anunciado; %s%s ignorado", (long long)GO.seq, kind, pid >= 0 ? (" " + pname(pid)).c_str() : "");
+                x0::logf("damage.gameover_skip why=already_latched seq=%lld kind=%s pid=%d", (long long)GO.seq, kind, pid);
                 return;
             }
             GO.seq++;
@@ -2203,7 +2218,7 @@ namespace s2m::damage
             GO.at = now;
             GO.until = now + 10;
             GO.txt = pid >= 0 ? fmt("%lld,%s,%d", (long long)GO.seq, kind, pid) : fmt("%lld,%s", (long long)GO.seq, kind);
-            x0::logf("NOLA LIFE: FIM DE JOGO PARA TODOS #GO:%s (%s)", GO.txt.c_str(), std::string(kind) == "alldown" ? "todos caidos" : (pname(pid) + " morreu").c_str());
+            x0::logf("damage.gameover_raise seq=%lld kind=%s pid=%d go=%s", (long long)GO.seq, kind, pid, GO.txt.c_str());
             go_apply(kind, pid, now);
         }
 
@@ -2238,12 +2253,12 @@ namespace s2m::damage
             {
                 GO.armed = true;
                 GO.last = ok ? seq : 0;
-                if (ok) x0::logf("NOLA LIFE: #GO:%s ja estava no host quando cheguei: ignorado", g.c_str());
+                if (ok) x0::logf("damage.gameover_skip why=preexisting go=%s", g.c_str());
                 return;
             }
             if (!ok || seq <= GO.last) return;
             GO.last = seq;
-            x0::logf("NOLA LIFE: host anunciou FIM DE JOGO #GO:%s", g.c_str());
+            x0::logf("damage.gameover_recv seq=%lld kind=%s pid=%d go=%s", (long long)seq, kind.c_str(), pid, g.c_str());
             go_apply(kind, pid, now);
         }
 
@@ -2355,14 +2370,14 @@ namespace s2m::damage
             if (b > RV.rDie)
             {
                 RV.rDie = b;
-                if (F_bothdie.i() != 1) { x0::logf("NOLA LIFE: o outro jogador morreu (#%lld); bothdie=0: eu continuo vivo", (long long)b); return; }
+                if (F_bothdie.i() != 1) { x0::logf("damage.partner_die_skip why=bothdie_off seq=%lld", (long long)b); return; }
                 if (!RV.pd)
                 {
                     RV.pd = true;
                     RV.pdWait = false;
                     RV.pdNext = now;
                     RV.pdTries = 0;
-                    x0::logf("NOLA LIFE: o outro jogador morreu (#%lld): eu morro tambem (os dois recomecam do ultimo save do host)", (long long)b);
+                    x0::logf("damage.partner_die_recv seq=%lld", (long long)b);
                 }
             }
         }
@@ -2384,8 +2399,7 @@ namespace s2m::damage
                 if (!RV.pdWait)
                 {
                     RV.pdWait = true;
-                    x0::log(GO.dying ? "NOLA LIFE: morte do fim de jogo espera: a cinematica/emissao segura o Unkillable"
-                                     : "NOLA LIFE: morte junto com o outro jogador espera: a cinematica/emissao segura o Unkillable");
+                    x0::logf("damage.partner_die_wait why=god_held kind=%s", GO.dying ? "gameover" : "partner");
                 }
                 return false;
             }
@@ -2393,17 +2407,17 @@ namespace s2m::damage
             RV.pdNext = now + 1;
             if (RV.pdTries >= 10)
             {
-                x0::logf("NOLA LIFE: morte %s desistiu depois de %d tentativas (ainda vivo)", GO.dying ? "do fim de jogo" : "junto com o outro jogador", RV.pdTries);
+                x0::logf("damage.partner_die_giveup kind=%s tries=%d", GO.dying ? "gameover" : "partner", RV.pdTries);
                 RV.pd = false;
                 return false;
             }
-            god_drop(GO.dying ? "fim de jogo" : "o outro jogador morreu");
+            god_drop(GO.dying ? "gameover" : "partner_dead");
             double h0 = hp_of(pw, std::nan(""));
             bool ok = life_kill(pw);
             double h1 = hp_of(pw, std::nan(""));
             RV.pdTries++;
-            x0::logf("NOLA LIFE: MORTE JUNTO %s (ReceiveDamageStruct ok=%s hp %s -> %s alive=%s, tentativa %d)", GO.dying ? "no fim de jogo" : "com o outro jogador", tf(ok),
-                     std::isnan(h0) ? "nil" : lnum(h0).c_str(), std::isnan(h1) ? "nil" : lnum(h1).c_str(), tf(alive_of(pw)), RV.pdTries);
+            x0::logf("damage.partner_die_kill ok=%d kind=%s hp_before=%s hp_after=%s alive=%d try=%d", ok ? 1 : 0, GO.dying ? "gameover" : "partner",
+                     std::isnan(h0) ? "nil" : lnum(h0).c_str(), std::isnan(h1) ? "nil" : lnum(h1).c_str(), alive_of(pw) ? 1 : 0, RV.pdTries);
             return true;
         }
 
@@ -2505,7 +2519,7 @@ namespace s2m::damage
             if (got.empty())
             {
                 RV.noUntil = now + 1;
-                x0::logf("NOLA LIFE: F perto de %s caido (%.0f cm) sem medkit (%d tipos procurados): nada feito%s", who.c_str(), dist, (int)rv_items().size(),
+                x0::logf("damage.revive_req ok=0 why=no_medkit who=%s dist_cm=%.0f checked=%d%s", lf_quote(who).c_str(), dist, (int)rv_items().size(),
                          nola::time::st(x0::wall_ms()).c_str());
                 rv_say("revneed", nola_text::T::rev_nomedkit, who, 3);
                 return;
@@ -2524,8 +2538,8 @@ namespace s2m::damage
             RV.pendTpid = RV.tpid;
             RV.pendSrc = pr.best.src;
             RV.sentUntil = now + 5;
-            x0::logf("NOLA LIFE: REANIMAR pedido #%lld: F perto de %s caido (%.0f cm) item %s x%d mantido ate o aceite (pid %lld, dist=%lld, src=%s): %s%s",
-                     (long long)RV.rev, who.c_str(), dist, got.c_str(), have, (long long)RV.tpid, (long long)std::llround(dist), pr.best.src.c_str(), pr.str().c_str(),
+            x0::logf("damage.revive_req ok=1 seq=%lld pid=%lld who=%s item=%s have=%d dist_cm=%lld src=%s %s%s",
+                     (long long)RV.rev, (long long)RV.tpid, lf_quote(who).c_str(), got.c_str(), have, (long long)std::llround(dist), pr.best.src.c_str(), pr.str().c_str(),
                      nola::time::st(x0::wall_ms()).c_str());
             rv_say("revsent", nola_text::T::rev_sent, who, 3);
         }
@@ -2555,10 +2569,10 @@ namespace s2m::damage
             if (RV.takeSid.empty() || now < RV.takeVerifyAt) return;
             Ref pw = local_pawn();
             int n = pw ? item_count(pw, RV.takeSid) : -1;
-            std::string ui = g_links.item_refresh ? g_links.item_refresh() : std::string("sem-ligacao");
+            std::string ui = g_links.item_refresh ? g_links.item_refresh() : std::string("no_link");
             if (n >= 0 && n < RV.takeHad)
             {
-                x0::logf("NOLA LIFE: REANIMAR item consumido %s: %d -> %d (delta %d) ui=%s%s", RV.takeSid.c_str(), RV.takeHad, n, n - RV.takeHad, ui.c_str(),
+                x0::logf("damage.revive_take ok=1 item=%s before=%d after=%d delta=%d ui=%s%s", RV.takeSid.c_str(), RV.takeHad, n, n - RV.takeHad, lf_quote(ui).c_str(),
                          nola::time::st(x0::wall_ms()).c_str());
                 RV.takeSid.clear();
                 RV.takeVerifyAt = -1;
@@ -2566,8 +2580,8 @@ namespace s2m::damage
             }
             // Do not retry item_take here: a lagging inventory count after a
             // successful take must not consume a second medkit.
-            x0::logf("NOLA LIFE: REANIMAR item %s count still %d after consume (had %d); no retry to avoid double consume ui=%s%s", RV.takeSid.c_str(), n, RV.takeHad,
-                     ui.c_str(), nola::time::st(x0::wall_ms()).c_str());
+            x0::logf("damage.revive_take ok=0 why=count_unchanged item=%s before=%d after=%d retry=0 ui=%s%s", RV.takeSid.c_str(), RV.takeHad, n,
+                     lf_quote(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
             RV.takeSid.clear();
             RV.takeVerifyAt = -1;
         }
@@ -2583,7 +2597,7 @@ namespace s2m::damage
                 if (RV.ackCode == 1)
                 {
                     bool ok = g_links.item_take && g_links.item_take(sid);
-                    std::string ui = g_links.item_refresh ? g_links.item_refresh() : std::string("sem-ligacao");
+                    std::string ui = g_links.item_refresh ? g_links.item_refresh() : std::string("no_link");
                     if (ok)
                     {
                         RV.takeSid = sid;
@@ -2592,15 +2606,15 @@ namespace s2m::damage
                         RV.takeVerifyAt = now + 0.6;
                         RV.takeTries = 0;
                     }
-                    x0::logf("NOLA LIFE: REANIMAR ACEITO #%lld: consumindo 1 %s (tinha %d) ok=%s; host_dist=%.0f cli_dist=%.0f src=%s h=%.0f,%.0f,%.0f c=%.0f,%.0f,%.0f ui=%s%s",
-                             (long long)req, sid.c_str(), had, tf(ok), RV.ackHDist, RV.ackCDist, RV.ackSrc.c_str(), RV.ackHx, RV.ackHy, RV.ackHz, RV.ackCx, RV.ackCy,
-                             RV.ackCz, ui.c_str(), nola::time::st(x0::wall_ms()).c_str());
+                    x0::logf("damage.revive_ack ok=1 seq=%lld take_ok=%d item=%s had=%d host_cm=%.0f cli_cm=%.0f src=%s host_pos=%.0f,%.0f,%.0f cli_pos=%.0f,%.0f,%.0f ui=%s%s",
+                             (long long)req, ok ? 1 : 0, sid.c_str(), had, RV.ackHDist, RV.ackCDist, RV.ackSrc.c_str(), RV.ackHx, RV.ackHy, RV.ackHz, RV.ackCx, RV.ackCy,
+                             RV.ackCz, lf_quote(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
                 }
                 else
                 {
                     RV.noUntil = now + 1;
                     RV.sentUntil = std::min(RV.sentUntil, now + 1);
-                    x0::logf("NOLA LIFE: REANIMAR RECUSADO #%lld: item %s x%d mantido; host_dist=%.0f cli_dist=%.0f src=%s h=%.0f,%.0f,%.0f c=%.0f,%.0f,%.0f%s",
+                    x0::logf("damage.revive_ack ok=0 why=refused seq=%lld item=%s had=%d host_cm=%.0f cli_cm=%.0f src=%s host_pos=%.0f,%.0f,%.0f cli_pos=%.0f,%.0f,%.0f%s",
                              (long long)req, sid.c_str(), had, RV.ackHDist, RV.ackCDist, RV.ackSrc.c_str(), RV.ackHx, RV.ackHy, RV.ackHz, RV.ackCx, RV.ackCy, RV.ackCz,
                              nola::time::st(x0::wall_ms()).c_str());
                 }
@@ -2613,7 +2627,7 @@ namespace s2m::damage
             {
                 RV.noUntil = now + 1;
                 RV.sentUntil = std::min(RV.sentUntil, now + 1);
-                x0::logf("NOLA LIFE: REANIMAR #%lld sem aceite em %.1f s (item %s x%d mantido; o outro jogador nao confirmou)%s", (long long)RV.pendReq, ackTimeout, RV.pendSid.c_str(), RV.pendHave,
+                x0::logf("damage.revive_ack ok=0 why=timeout seq=%lld wait_s=%.1f item=%s had=%d%s", (long long)RV.pendReq, ackTimeout, RV.pendSid.c_str(), RV.pendHave,
                          nola::time::st(x0::wall_ms()).c_str());
                 RV.pendReq = 0;
             }
@@ -2637,7 +2651,7 @@ namespace s2m::damage
             if (now < RV.sentUntil || now < RV.noUntil) return;
             if (RV.pendReq && now - RV.pendAt < 5)
             {
-                x0::logf("NOLA LIFE: F repetido ignorado: pedido #%lld ainda esperando aceite (%.1f s)%s", (long long)RV.pendReq, now - RV.pendAt,
+                x0::logf("damage.revive_skip why=pending_ack seq=%lld wait_s=%.1f%s", (long long)RV.pendReq, now - RV.pendAt,
                          nola::time::st(x0::wall_ms()).c_str());
                 return;
             }
@@ -2667,7 +2681,7 @@ namespace s2m::damage
             if (now < RV.sentUntil || now < RV.noUntil) return;
             if (RV.pendReq && now - RV.pendAt < 5)
             {
-                x0::logf("NOLA LIFE: F repetido ignorado: pedido #%lld ainda esperando aceite (%.1f s)%s", (long long)RV.pendReq, now - RV.pendAt,
+                x0::logf("damage.revive_skip why=pending_ack seq=%lld wait_s=%.1f%s", (long long)RV.pendReq, now - RV.pendAt,
                          nola::time::st(x0::wall_ms()).c_str());
                 return;
             }
@@ -2682,7 +2696,7 @@ namespace s2m::damage
                 if (!LF.dieWait)
                 {
                     LF.dieWait = true;
-                    x0::logf("NOLA LIFE: tempo esgotado (%lld s) mas a cinematica/emissao segura o Unkillable: a morte espera", (long long)F_downsecs.i());
+                    x0::logf("damage.bleedout_wait why=god_held down_s=%lld", (long long)F_downsecs.i());
                 }
                 return;
             }
@@ -2690,20 +2704,15 @@ namespace s2m::damage
             LF.killAt = now + 1;
             LF.dying = true;
             rv_down_clear();
-            god_drop(LF.both ? (multi() ? "fim de jogo" : "os dois caidos") : "tempo esgotado");
+            god_drop(LF.both ? (multi() ? "gameover" : "both_down") : "timeout");
             double h0 = hp_of(pw, std::nan(""));
             bool ok = life_kill(pw);
             double h1 = hp_of(pw, std::nan(""));
             LF.kills++;
-            if (LF.both && multi())
-                x0::logf("NOLA LIFE: FIM DE JOGO para todos (eu caido ha %.1f s): morro agora (ReceiveDamageStruct ok=%s hp %s -> %s alive=%s, tentativa %d)", now - LF.at,
-                         tf(ok), std::isnan(h0) ? "nil" : lnum(h0).c_str(), std::isnan(h1) ? "nil" : lnum(h1).c_str(), tf(alive_of(pw)), LF.kills);
-            else if (LF.both)
-                x0::logf("NOLA LIFE: OS DOIS CAIDOS ao mesmo tempo (eu ha %.1f s): FIM DE JOGO agora (ReceiveDamageStruct ok=%s hp %s -> %s alive=%s, tentativa %d)", now - LF.at,
-                         tf(ok), std::isnan(h0) ? "nil" : lnum(h0).c_str(), std::isnan(h1) ? "nil" : lnum(h1).c_str(), tf(alive_of(pw)), LF.kills);
-            else
-                x0::logf("NOLA LIFE: ninguem veio em %.1f s: SANGROU ATE MORRER (ReceiveDamageStruct ok=%s hp %s -> %s alive=%s, tentativa %d)", now - LF.at, tf(ok),
-                         std::isnan(h0) ? "nil" : lnum(h0).c_str(), std::isnan(h1) ? "nil" : lnum(h1).c_str(), tf(alive_of(pw)), LF.kills);
+            const char* kind = LF.both ? (multi() ? "gameover" : "both_down") : "bleedout";
+            x0::logf("damage.bleedout_kill ok=%d kind=%s down_s=%.1f hp_before=%s hp_after=%s alive=%d try=%d",
+                     ok ? 1 : 0, kind, now - LF.at, std::isnan(h0) ? "nil" : lnum(h0).c_str(),
+                     std::isnan(h1) ? "nil" : lnum(h1).c_str(), alive_of(pw) ? 1 : 0, LF.kills);
         }
 
         void life_reset()
@@ -2730,9 +2739,9 @@ namespace s2m::damage
                 {
                     LF.loadTries = s2m_life_load_tries();
                     s2m_life_load_hidden(&LF.loadBuilds);
-                    x0::logf("NOLA LIFE: cliente morto: carregar save pela tela de morte bloqueado e botoes de carregar escondidos (so o host carrega; n7 segue o host) ok=%s", tf(ok));
+                    x0::logf("damage.load_guard ok=%d block=1 why=client_dead", ok ? 1 : 0);
                 }
-                else x0::log(dead ? "NOLA LIFE: carregar save liberado (sem o host na sessao: o cliente carrega o proprio save)" : "NOLA LIFE: carregar save liberado (cliente nao esta mais morto)");
+                else x0::logf("damage.load_guard ok=%d block=0 why=%s", ok ? 1 : 0, dead ? "no_host" : "alive");
             }
             if (LF.loadBlock)
             {
@@ -2740,14 +2749,14 @@ namespace s2m::damage
                 int h = s2m_life_load_hidden(&b);
                 if (b > LF.loadBuilds)
                 {
-                    x0::logf("NOLA LIFE: tela de morte do cliente montada sem os botoes de carregar (montagem #%d, %d botoes escondidos no total)", b, h);
+                    x0::logf("damage.load_guard_ui builds=%d hidden_total=%d", b, h);
                     LF.loadBuilds = b;
                 }
             }
             int n = LF.loadBlock ? s2m_life_load_tries() : LF.loadTries;
             if (LF.loadBlock && n > LF.loadTries)
             {
-                x0::logf("NOLA LIFE: o cliente tentou carregar um save na tela de morte (%d vezes): recusado, espera o host", n);
+                x0::logf("damage.load_guard_deny tries=%d", n);
                 LF.loadTries = n;
             }
         }
@@ -2761,15 +2770,14 @@ namespace s2m::damage
             if (c.rb()) { RV.dwAlive = true; return; }
             if (!RV.dwAlive) return;
             RV.dwAlive = false;
-            const char* how = LF.down ? (LF.both ? (multi() ? "fim de jogo" : "os dois caidos") : LF.kills > 0 ? "sangrou ate morrer" : "morreu caido") : "morte direta sem cair";
+            const char* how = LF.down ? (LF.both ? (multi() ? "gameover" : "both_down") : LF.kills > 0 ? "bleedout" : "died_downed") : "direct";
             life_reset();
             bool byGo = GO.dying;
             GO.dying = false;
             if (F_bothdie.i() != 1) return;
             if (RV.pd || byGo)
             {
-                if (byGo) x0::log("NOLA LIFE: MORRI pelo fim de jogo (#GO do host): nada mandado de volta");
-                else x0::log("NOLA LIFE: MORRI pela morte do outro jogador (#RV recebido): nada mandado de volta");
+                x0::logf("damage.death_echo_skip why=%s", byGo ? "host_gameover" : "partner_death");
                 if (x0::is_client() && g_links.die_follow) g_links.die_follow();
                 return;
             }
@@ -2779,24 +2787,22 @@ namespace s2m::damage
                 x0::each_view([&](int, const x0::Snap&, const x0::Peer& p) { if (p.state == x0::Peer::up) any = true; });
                 if (!any)
                 {
-                    x0::logf("NOLA LIFE: MORRI (%s) sem outro jogador na sessao: nada mandado", how);
+                    x0::logf("damage.death_local send=0 why=no_peer cause=%s", how);
                     return;
                 }
                 RV.die++;
-                x0::logf("NOLA LIFE: MORRI (%s, hp %s): morte #%lld de %s; fim de jogo para todos, o host carrega o ultimo save", how, lnum(hp_of(pw, std::nan(""))).c_str(),
-                         (long long)RV.die, pname(x0::my_pid()).c_str());
+                x0::logf("damage.death_local send=1 seq=%lld pid=%d cause=%s hp=%s", (long long)RV.die, x0::my_pid(), how, lnum(hp_of(pw, std::nan(""))).c_str());
                 if (x0::is_host()) go_raise("bleed", 0, x0::now());
                 if (x0::is_client() && g_links.die_follow) g_links.die_follow();
                 return;
             }
             if (x0::peer().state != x0::Peer::up)
             {
-                x0::logf("NOLA LIFE: MORRI (%s) sem o outro jogador na sessao: nada mandado", how);
+                x0::logf("damage.death_local send=0 why=no_peer cause=%s", how);
                 return;
             }
             RV.die++;
-            x0::logf("NOLA LIFE: MORRI (%s, hp %s): morte #%lld mandada ao outro jogador; ele morre junto e os dois recomecam do ultimo save do host", how,
-                     lnum(hp_of(pw, std::nan(""))).c_str(), (long long)RV.die);
+            x0::logf("damage.death_local send=1 seq=%lld cause=%s hp=%s", (long long)RV.die, how, lnum(hp_of(pw, std::nan(""))).c_str());
             if (x0::is_client() && g_links.die_follow) g_links.die_follow();
         }
 
@@ -2813,7 +2819,7 @@ namespace s2m::damage
             if (F_lifeguard.i() != 1 || !pw)
             {
                 if (LF.down && pw && LF.frozen) move_back(pw);
-                god_drop(pw ? "lifeguard desligado" : "sem pawn");
+                god_drop(pw ? "lifeguard_off" : "no_pawn");
                 LF.down = false;
                 LF.frozen = false;
                 return;
@@ -2824,21 +2830,21 @@ namespace s2m::damage
             if (std::isnan(hp) || !alive || (hp <= 0 && !held))
             {
                 if (LF.down)
-                    x0::logf("NOLA LIFE: MORREU ENQUANTO CAIDO (hp=%s alive=%s, caido ha %.1f s, ultimo sangramento=%s)", std::isnan(hp) ? "nil" : lnum(hp).c_str(),
-                             tf(alive), now - LF.at, LF.lastBleed.c_str());
-                god_drop("morte");
+                    x0::logf("damage.life_died_downed hp=%s alive=%d down_s=%.1f bleed=%s", std::isnan(hp) ? "nil" : lnum(hp).c_str(),
+                             alive ? 1 : 0, now - LF.at, LF.lastBleed.c_str());
+                god_drop("dead");
                 if (LF.down || LF.dying) life_reset();
                 LF.down = false;
                 LF.frozen = false;
                 return;
             }
             if (god_always() && !LF.dying) god_take(pw, true);
-            else if (!god_always() && !LF.down && !LF.god.empty()) god_drop(peer_in() ? "lifegod desligado" : "sem o outro jogador na sessao: morte normal do jogo");
+            else if (!god_always() && !LF.down && !LF.god.empty()) god_drop(peer_in() ? "lifegod_off" : "no_peer");
             if (!LF.down)
             {
                 if (RV.req)
                 {
-                    x0::logf("NOLA LIFE: pedido de reanimacao #%lld ignorado: nao estou caido", (long long)RV.req);
+                    x0::logf("damage.revive_recv_skip why=not_downed seq=%lld", (long long)RV.req);
                     RV.req = 0;
                 }
                 if (hp <= F_downhp.d() && peer_in() && F_testgod.i() != 1)
@@ -2863,11 +2869,11 @@ namespace s2m::damage
                     LF.lastBleed = lnum(bleed_clear(pw));
                     if (F_downfreeze.i() == 1) LF.frozen = move_off(pw);
                     if (F_reviveitem.i() == 1)
-                        x0::logf("NOLA LIFE: CAIDO #%d (hp %.1f <= %lld); %s em %lld s ou com F + medkit do outro jogador a %lld cm", LF.downs, hp, (long long)F_downhp.i(),
-                                 F_downdie.i() == 1 ? "morre" : "levanta", (long long)F_downsecs.i(), (long long)F_reviveradius.i());
+                        x0::logf("damage.life_down count=%d hp=%.1f thresh=%lld mode=item on_timeout=%s down_s=%lld radius_cm=%lld",
+                                 LF.downs, hp, (long long)F_downhp.i(), F_downdie.i() == 1 ? "die" : "stand", (long long)F_downsecs.i(), (long long)F_reviveradius.i());
                     else
-                        x0::logf("NOLA LIFE: CAIDO #%d (hp %.1f <= %lld); %s em %lld s ou com o outro jogador a %lld cm por %lld s", LF.downs, hp, (long long)F_downhp.i(),
-                                 F_downdie.i() == 1 ? "morre" : "levanta", (long long)F_downsecs.i(), (long long)F_reviveradius.i(), (long long)F_revivesecs.i());
+                        x0::logf("damage.life_down count=%d hp=%.1f thresh=%lld mode=prox on_timeout=%s down_s=%lld radius_cm=%lld revive_s=%lld",
+                                 LF.downs, hp, (long long)F_downhp.i(), F_downdie.i() == 1 ? "die" : "stand", (long long)F_downsecs.i(), (long long)F_reviveradius.i(), (long long)F_revivesecs.i());
                     rv_down_say();
                 }
                 return;
@@ -2876,7 +2882,7 @@ namespace s2m::damage
             {
                 LF.lethal++;
                 if (LF.lethal <= 5 || LF.lethal % 50 == 0)
-                    x0::logf("NOLA LIFE: golpe letal segurado pelo Unkillable (hp %s, caido ha %.1f s, %d vezes)", lnum(hp).c_str(), now - LF.at, LF.lethal);
+                    x0::logf("damage.life_lethal_held hp=%s down_s=%.1f count=%d", lnum(hp).c_str(), now - LF.at, LF.lethal);
             }
             if (hp < F_downhp.d()) force_hp(pw, F_downhp.d());
             LF.lastBleed = lnum(bleed_clear(pw));
@@ -2885,7 +2891,7 @@ namespace s2m::damage
             bool byReq = false;
             bool byNear = false;
             std::string byName;
-            if (!peer_in()) why = "sem o outro jogador na sessao";
+            if (!peer_in()) why = "no_peer";
             else
             {
                 const x0::Snap& r = x0::remote();
@@ -2896,7 +2902,7 @@ namespace s2m::damage
                 else if (F_bothdown.i() == 1 && F_bothdie.i() == 1 && !LF.both && rl && st == 'w' && (now - r.recv) < 2 && x0::peer().state == x0::Peer::up)
                 {
                     LF.both = true;
-                    x0::logf("NOLA LIFE: OS DOIS CAIDOS (eu ha %.1f s, o outro tambem): ninguem pode reanimar, os dois morrem agora", now - LF.at);
+                    x0::logf("damage.life_both_down down_s=%.1f", now - LF.at);
                 }
                 if (LF.both) { bleed_out(pw, now); return; }
                 double rr = F_reviveradius.d();
@@ -2905,7 +2911,7 @@ namespace s2m::damage
                     if (RV.reqWaitLog != RV.req)
                     {
                         RV.reqWaitLog = RV.req;
-                        x0::logf("NOLA LIFE: pedido de reanimacao #%lld recebido: fica caido %.1f s enquanto o outro jogador aplica o medkit%s", (long long)RV.req, F_revwait.d(),
+                        x0::logf("damage.revive_wait seq=%lld wait_s=%.1f%s", (long long)RV.req, F_revwait.d(),
                                  nola::time::st(x0::wall_ms()).c_str());
                     }
                     DI.downUntil = std::max(DI.downUntil, now + 1);
@@ -2931,20 +2937,19 @@ namespace s2m::damage
                         const std::string src = pr.best.ok ? pr.best.src : std::string("none");
                         if (aliveOk && (inR || cliOk))
                         {
-                            why = fmt("reanimado por %s com F + medkit, pedido #%lld a %.0f cm (host %.0f, cliente %.0f, %s)", who.c_str(), (long long)RV.req, hdist,
-                                      hdist, cdist, src.c_str());
+                            why = "revive_item";
                             standItem = RV.reqItem;
                             byReq = true;
                             byName = who;
                             rv_ack_set(rv, RV.req, x0::view_pid(rv), 1, hdist, cdist, h, c, src);
-                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO de %s (view=%d pid=%lld): host_dist=%.0f cli_dist=%.0f src=%s stato=%c %s%s", (long long)RV.req, who.c_str(),
-                                     rv, (long long)x0::view_pid(rv), hdist, cdist, src.c_str(), st2, pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
+                            x0::logf("damage.revive_eval ok=1 seq=%lld view=%d pid=%lld who=%s host_cm=%.0f cli_cm=%.0f src=%s state=%c %s%s", (long long)RV.req,
+                                     rv, (long long)x0::view_pid(rv), lf_quote(who).c_str(), hdist, cdist, src.c_str(), st2, pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
                         }
                         else
                         {
                             rv_ack_set(rv, RV.req, x0::view_pid(rv), 0, hdist, cdist, h, c, src);
-                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld de %s (view=%d pid=%lld) RECUSADO: host_dist=%.0f (max %.0f) cli_dist=%.0f (max %.0f) estado=%c %s%s",
-                                     (long long)RV.req, who.c_str(), rv, (long long)x0::view_pid(rv), hdist, rr * 1.5, cdist, rr, rl2 ? st2 : '?', pr.str().c_str(),
+                            x0::logf("damage.revive_eval ok=0 seq=%lld view=%d pid=%lld who=%s host_cm=%.0f max_host_cm=%.0f cli_cm=%.0f max_cli_cm=%.0f state=%c %s%s",
+                                     (long long)RV.req, rv, (long long)x0::view_pid(rv), lf_quote(who).c_str(), hdist, rr * 1.5, cdist, rr, rl2 ? st2 : '?', pr.str().c_str(),
                                      nola::time::st(x0::wall_ms()).c_str());
                         }
                         RV.req = 0;
@@ -2961,18 +2966,18 @@ namespace s2m::damage
                         const std::string src = pr.best.ok ? pr.best.src : std::string("none");
                         if ((inR || cliOk) && rl && st == 'a')
                         {
-                            why = fmt("reanimado pelo outro jogador com F + medkit, pedido #%lld a %.0f cm (%s)", (long long)RV.req, hdist, src.c_str());
+                            why = "revive_item";
                             standItem = RV.reqItem;
                             byReq = true;
                             byName = rv_partner(-1);
                             rv_ack_set(0, RV.req, x0::view_pid(0), 1, hdist, cdist, h, c, src);
-                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld ACEITO (unico par): host_dist=%.0f cli_dist=%.0f src=%s %s%s", (long long)RV.req, hdist, cdist, src.c_str(),
+                            x0::logf("damage.revive_eval ok=1 seq=%lld pair=1 host_cm=%.0f cli_cm=%.0f src=%s %s%s", (long long)RV.req, hdist, cdist, src.c_str(),
                                      pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
                         }
                         else
                         {
                             rv_ack_set(0, RV.req, x0::view_pid(0), 0, hdist, cdist, h, c, src);
-                            x0::logf("NOLA LIFE: REANIMAR pedido #%lld RECUSADO (unico par): host_dist=%.0f (max %.0f) estado=%c %s%s", (long long)RV.req, hdist, rr * 1.5,
+                            x0::logf("damage.revive_eval ok=0 seq=%lld pair=1 host_cm=%.0f max_host_cm=%.0f state=%c %s%s", (long long)RV.req, hdist, rr * 1.5,
                                      rl ? st : '?', pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
                         }
                         RV.req = 0;
@@ -2985,7 +2990,7 @@ namespace s2m::damage
                         if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
                         if (now - LF.nearAt >= F_revivesecs.d())
                         {
-                            why = "reanimado por outro jogador";
+                            why = "revive_prox";
                             byNear = true;
                             byName = rv_partner(-1);
                         }
@@ -3000,7 +3005,7 @@ namespace s2m::damage
                         if (!LF.hasNear) { LF.hasNear = true; LF.nearAt = now; }
                         if (now - LF.nearAt >= F_revivesecs.d())
                         {
-                            why = "reanimado por outro jogador";
+                            why = "revive_prox";
                             byNear = true;
                             byName = rv_partner(-1);
                         }
@@ -3010,20 +3015,20 @@ namespace s2m::damage
                 if (why.empty() && F_downsecs.d() > 0 && now - LF.at >= F_downsecs.d())
                 {
                     if (F_downdie.i() == 1) { bleed_out(pw, now); return; }
-                    why = "tempo";
+                    why = "timeout";
                 }
             }
             if (!why.empty())
             {
                 bool healed = F_reviveheal.i() == 1 && standItem > 0 && revive_heal(pw, standItem);
-                if (!healed && byReq && standItem <= 0 && F_reviveheal.i() == 1) x0::log("NOLA LIFE: reviveheal: o pedido veio sem item: usa revivehp");
+                if (!healed && byReq && standItem <= 0 && F_reviveheal.i() == 1) x0::log("damage.revive_heal ok=0 why=no_item_in_req fallback=revivehp");
                 if (!healed) force_hp(pw, F_revivehp.d());
-                if (!god_always()) god_drop("de pe");
+                if (!god_always()) god_drop("stand_up");
                 if (LF.frozen) move_back(pw);
                 DI.downUntil = 0;
                 DI.protectUntil = now + F_dmgspawn.d();
-                if (healed) x0::logf("NOLA LIFE: DE PE (%s) depois de %.1f s, com a cura do item%s", why.c_str(), now - LF.at, nola::time::st(x0::wall_ms()).c_str());
-                else x0::logf("NOLA LIFE: DE PE (%s) depois de %.1f s, hp=%lld%s", why.c_str(), now - LF.at, (long long)F_revivehp.i(), nola::time::st(x0::wall_ms()).c_str());
+                if (healed) x0::logf("damage.life_up why=%s down_s=%.1f heal=item%s", why.c_str(), now - LF.at, nola::time::st(x0::wall_ms()).c_str());
+                else x0::logf("damage.life_up why=%s down_s=%.1f heal=hp hp=%lld%s", why.c_str(), now - LF.at, (long long)F_revivehp.i(), nola::time::st(x0::wall_ms()).c_str());
                 LF.down = false;
                 LF.frozen = false;
                 rv_down_clear();
@@ -3054,7 +3059,7 @@ namespace s2m::damage
                 if (!NW.on && F_downnoweap.i() == 1 && !want)
                 {
                     bool ok = nw_effect(false);
-                    x0::logf("NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=%s", tf(ok));
+                    x0::logf("damage.noweap ok=%d act=cleanup why=new_pawn", ok ? 1 : 0);
                 }
             }
             if (want == NW.on) return;
@@ -3064,12 +3069,12 @@ namespace s2m::damage
             {
                 if (!ok && NW.fail) return;
                 NW.fail = !ok;
-                x0::logf("NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=%s", tf(ok));
+                x0::logf("damage.noweap ok=%d on=1", ok ? 1 : 0);
                 return;
             }
-            const char* why = F_downnoweap.i() != 1 ? "downnoweap desligado" : F_lifeguard.i() != 1 ? "lifeguard desligado" : !pw ? "sem pawn" : !alive ? "morte" : !peer_in() ? "sem o outro jogador na sessao" : "de pe";
-            if (!pw) x0::log("NOLA LIFE: armas liberadas (sem pawn, carga): efeito Nola_DownedBlock sai com o pawn, sem chamar o console (o proximo pawn o retira por garantia)");
-            else x0::logf("NOLA LIFE: armas liberadas (%s): efeito Nola_DownedBlock retirado ok=%s", why, tf(ok));
+            const char* why = F_downnoweap.i() != 1 ? "flag_off" : F_lifeguard.i() != 1 ? "lifeguard_off" : !pw ? "no_pawn" : !alive ? "dead" : !peer_in() ? "no_peer" : "stand_up";
+            if (!pw) x0::log("damage.noweap ok=1 on=0 why=no_pawn mode=pawn_exit");
+            else x0::logf("damage.noweap ok=%d on=0 why=%s", ok ? 1 : 0, why);
         }
 
         struct DownView
@@ -3083,13 +3088,51 @@ namespace s2m::damage
             std::string getupWhy;
         } DV;
 
-        const double kGetupMax = 4.0;
+        constexpr double kGetupMax = 4.0;
+
+        constexpr int kKdOk = 1;
+        constexpr int kKdNoHolder = 0;
+        constexpr int kKdSigMismatch = -1;
+        constexpr int kKdSehFault = -2;
+
+        constexpr int kKdHoldAlreadyClean = 2;
+        constexpr int kKdHoldOk = 1;
+        constexpr int kKdHoldInactive = 0;
+        constexpr int kKdHoldNoAnim = -2;
+        constexpr int kKdHoldResolveFailed = -3;
+        constexpr int kKdHoldWriteFailed = -4;
+
+        const char* kd_rc_name(int rc)
+        {
+            switch (rc)
+            {
+            case kKdOk: return "ok";
+            case kKdNoHolder: return "no_holder";
+            case kKdSigMismatch: return "sig_mismatch";
+            case kKdSehFault: return "seh_fault";
+            default: return "unknown";
+            }
+        }
+
+        const char* kdhold_rc_name(int rc)
+        {
+            switch (rc)
+            {
+            case kKdHoldAlreadyClean: return "already_clean";
+            case kKdHoldOk: return "ok";
+            case kKdHoldInactive: return "inactive";
+            case kKdHoldNoAnim: return "no_anim";
+            case kKdHoldResolveFailed: return "resolve_failed";
+            case kKdHoldWriteFailed: return "write_failed";
+            default: return "unknown";
+            }
+        }
 
         bool dv_want(const Ref& pw, bool alive) { return F_lifeguard.i() == 1 && LF.down && alive && peer_in() && pw; }
 
         const char* dv_why(const x0::Flag& f, const Ref& pw, bool alive)
         {
-            return f.i() != 1 ? "flag desligada" : F_lifeguard.i() != 1 ? "lifeguard desligado" : !pw ? "sem pawn" : !pw.same(DV.pawn) ? "pawn novo (carga)" : !alive ? "morte" : !peer_in() ? "sem o outro jogador na sessao" : "de pe";
+            return f.i() != 1 ? "flag_off" : F_lifeguard.i() != 1 ? "lifeguard_off" : !pw ? "no_pawn" : !pw.same(DV.pawn) ? "new_pawn" : !alive ? "dead" : !peer_in() ? "no_peer" : "stand_up";
         }
 
         void dv_unhold(const char* why)
@@ -3097,43 +3140,44 @@ namespace s2m::damage
             if (!DV.hold) return;
             DV.hold = false;
             int r = s2m_life_kdhold(DV.pawn.address(), 0);
-            x0::logf("NOLA LIFE: regra de levantar do jogo de volta (%s) r=%d", why, r);
+            x0::logf("damage.kdhold_restore rc=%s why=%s", kdhold_rc_name(r), why);
         }
 
         void dv_knock_off(const char* why)
         {
-            int r = DV.pawn.valid() ? s2m_life_knock(DV.pawn.address(), 0) : 0;
-            x0::logf("NOLA LIFE: camera de volta (%s): estado KnockDown desligado r=%d", why, r);
+            const bool valid = DV.pawn.valid();
+            int r = valid ? s2m_life_knock(DV.pawn.address(), 0) : kKdNoHolder;
+            x0::logf("damage.downcam_off rc=%s why=%s", valid ? kd_rc_name(r) : "no_pawn", why);
         }
 
         void dv_getup_end(const char* why, double left)
         {
             DV.getup = false;
             dv_knock_off(why);
-            x0::logf("NOLA LIFE: levantou: animacao do jogo terminou depois de %.1f s (resto %.2f s)", x0::now() - DV.getupAt, left);
+            x0::logf("damage.getup_end why=%s elapsed_s=%.1f rem_s=%.2f", why, x0::now() - DV.getupAt, left);
         }
 
         void dv_cam(const Ref& pw, bool want, bool alive)
         {
-            if (DV.hold && F_downhold.i() != 1) dv_unhold("flag downhold desligada");
+            if (DV.hold && F_downhold.i() != 1) dv_unhold("downhold_off");
             if (want && DV.getup)
             {
-                dv_getup_end("caiu de novo", -1);
+                dv_getup_end("redowned", -1);
                 return;
             }
             if (want == DV.cam) return;
             if (want)
             {
                 int r = s2m_life_knock(pw.address(), 1);
-                if (r == 1)
+                if (r == kKdOk)
                 {
                     DV.cam = true;
                     DV.pawn = pw;
                     DV.camFail = 0;
-                    DV.hold = F_downhold.i() == 1 && s2m_life_kdhold(pw.address(), 1) == 1;
-                    x0::logf("NOLA LIFE: caido: camera no chao (estado KnockDown do jogo ligado, sem a acao de 10 s); fica deitado ate levantar: %s", DV.hold ? "sim" : "nao");
+                    DV.hold = F_downhold.i() == 1 && s2m_life_kdhold(pw.address(), 1) == kKdHoldOk;
+                    x0::logf("damage.downcam_on ok=1 rc=ok hold=%d", DV.hold ? 1 : 0);
                 }
-                else if (DV.camFail++ == 0) x0::logf("NOLA LIFE: caido: camera no chao NAO aplicada (r=%d)", r);
+                else if (DV.camFail++ == 0) x0::logf("damage.downcam_on ok=0 rc=%s", kd_rc_name(r));
                 return;
             }
             const char* why = dv_why(F_downcam, pw, alive);
@@ -3145,7 +3189,7 @@ namespace s2m::damage
                 DV.getup = true;
                 DV.getupAt = x0::now();
                 DV.getupWhy = why;
-                x0::logf("NOLA LIFE: levantando (%s): animacao de levantar do jogo (KnockDown Out)", why);
+                x0::logf("damage.getup_start why=%s", why);
                 return;
             }
             dv_knock_off(why);
@@ -3184,7 +3228,7 @@ namespace s2m::damage
                 }
                 DV.hands = true;
                 DV.pawn = pw;
-                x0::logf("NOLA LIFE: caido: maos e arma escondidas (%d componentes)", (int)DV.hid.size());
+                x0::logf("damage.downhands on=1 hidden=%d", (int)DV.hid.size());
                 return;
             }
             int n = 0, gone = 0;
@@ -3193,10 +3237,7 @@ namespace s2m::damage
                 if (!r.valid()) gone++;
                 else if (Call(r, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", false).run()) n++;
             }
-            if (gone)
-                x0::logf("NOLA LIFE: maos e arma de volta (%s): %d de %d componentes reexibidos; os outros %d o jogo ja destruiu (morte ou carga) e as maos novas vem visiveis", forced ? forced : dv_why(F_downhands, pw, alive), n, (int)DV.hid.size(), gone);
-            else
-                x0::logf("NOLA LIFE: maos e arma de volta (%s): %d de %d componentes", forced ? forced : dv_why(F_downhands, pw, alive), n, (int)DV.hid.size());
+            x0::logf("damage.downhands on=0 why=%s shown=%d total=%d gone=%d", forced ? forced : dv_why(F_downhands, pw, alive), n, (int)DV.hid.size(), gone);
             DV.hid.clear();
             DV.hands = false;
         }
@@ -3215,8 +3256,8 @@ namespace s2m::damage
                 if (!DV.fx) return;
                 DV.fx = false;
                 bool ok = dv_fx_effect(false);
-                if (!pw) x0::log("NOLA LIFE: efeito de vida baixa do jogo sai com o pawn (sem pawn, carga), sem chamar o console");
-                else x0::logf("NOLA LIFE: efeito de vida baixa do jogo retirado (%s) ok=%s", F_downfx.i() != 1 ? "flag desligada" : F_lifeguard.i() != 1 ? "lifeguard desligado" : !pw ? "sem pawn" : !pw.same(DV.fxPawn) ? "pawn novo (carga)" : !alive ? "morte" : !peer_in() ? "sem o outro jogador na sessao" : "de pe", tf(ok));
+                if (!pw) x0::log("damage.downfx ok=1 on=0 why=no_pawn mode=pawn_exit");
+                else x0::logf("damage.downfx ok=%d on=0 why=%s", ok ? 1 : 0, F_downfx.i() != 1 ? "flag_off" : F_lifeguard.i() != 1 ? "lifeguard_off" : !pw ? "no_pawn" : !pw.same(DV.fxPawn) ? "new_pawn" : !alive ? "dead" : !peer_in() ? "no_peer" : "stand_up");
                 return;
             }
             if (DV.fx)
@@ -3224,7 +3265,7 @@ namespace s2m::damage
                 if (DV.fxProbe >= 0 && now >= DV.fxProbe)
                 {
                     DV.fxProbe = -1;
-                    x0::logf("NOLA LIFE: caido: efeito de vida baixa do jogo: LowHPIntensity agora %.2f", s2m_life_lowhp());
+                    x0::logf("damage.downfx_probe lowhp=%.2f", s2m_life_lowhp());
                 }
                 return;
             }
@@ -3239,14 +3280,14 @@ namespace s2m::damage
             double v = s2m_life_lowhp();
             if (v >= kFxMin)
             {
-                x0::logf("NOLA LIFE: caido: efeito de vida baixa do jogo ja ativo (LowHPIntensity %.2f), nada aplicado", v);
+                x0::logf("damage.downfx act=skip why=already_active lowhp=%.2f", v);
                 return;
             }
             bool ok = dv_fx_effect(true);
             DV.fx = ok;
             DV.fxPawn = pw;
             DV.fxProbe = ok ? now + kFxWait : -1;
-            x0::logf("NOLA LIFE: caido: efeito de vida baixa do jogo aplicado (LowHealthPostProcess; LowHPIntensity era %.2f) ok=%s", v, tf(ok));
+            x0::logf("damage.downfx ok=%d on=1 lowhp_before=%.2f", ok ? 1 : 0, v);
         }
 
         void downview_tick()
@@ -3264,13 +3305,13 @@ namespace s2m::damage
 
         void downview_unload()
         {
-            const char* why = "DLL descarregada";
+            const char* why = "dll_unload";
             dv_unhold(why);
             bool gt = x0::on_game_thread();
             if ((DV.cam || DV.getup) && gt) dv_knock_off(why);
             if (DV.hands && gt) dv_hands(Ref{}, false, false, why);
-            if (DV.fx && gt) x0::logf("NOLA LIFE: efeito de vida baixa do jogo retirado (%s) ok=%s", why, tf(dv_fx_effect(false)));
-            if ((DV.cam || DV.getup || DV.hands || DV.fx) && !gt) x0::log("NOLA LIFE: DLL descarregada fora da thread do jogo: regra de levantar restaurada, camera, maos e efeito de vida baixa ficam ate o proximo pawn");
+            if (DV.fx && gt) x0::logf("damage.downfx ok=%d on=0 why=%s", dv_fx_effect(false) ? 1 : 0, why);
+            if ((DV.cam || DV.getup || DV.hands || DV.fx) && !gt) x0::log("damage.downview_unload why=off_game_thread");
             DV.cam = DV.getup = DV.hands = DV.fx = false;
             DV.hid.clear();
         }
@@ -3295,7 +3336,7 @@ namespace s2m::damage
                 if (!NB.on && F_revnobag.i() == 1 && !ctx)
                 {
                     bool ok = nb_effect(false);
-                    x0::logf("NOLA LIFE: pawn novo: efeito Nola_ReviveNoBag retirado por garantia ok=%s", tf(ok));
+                    x0::logf("damage.nobag ok=%d act=cleanup why=new_pawn", ok ? 1 : 0);
                 }
             }
             bool want = ctx || (NB.on && held && F_revnobag.i() == 1 && pw);
@@ -3306,20 +3347,20 @@ namespace s2m::damage
             {
                 if (!ok && NB.fail) return;
                 NB.fail = !ok;
-                x0::logf("NOLA LIFE: parceiro caido ao alcance: efeito Nola_ReviveNoBag aplicado (F reanima e nao abre o inventario) ok=%s", tf(ok));
+                x0::logf("damage.nobag ok=%d on=1", ok ? 1 : 0);
                 return;
             }
-            if (!pw) x0::log("NOLA LIFE: inventario no F liberado (sem pawn, carga): efeito Nola_ReviveNoBag sai com o pawn, sem chamar o console (o proximo pawn o retira por garantia)");
-            else x0::logf("NOLA LIFE: inventario no F liberado (%s, F solto): efeito Nola_ReviveNoBag retirado ok=%s", F_revnobag.i() != 1 ? "revnobag desligado" : !pw ? "sem pawn" : "fora do contexto de reanimar", tf(ok));
+            if (!pw) x0::log("damage.nobag ok=1 on=0 why=no_pawn mode=pawn_exit");
+            else x0::logf("damage.nobag ok=%d on=0 why=%s", ok ? 1 : 0, F_revnobag.i() != 1 ? "flag_off" : "ctx_end");
         }
 
         void down_unload()
         {
             downview_unload();
             bool gt = x0::on_game_thread();
-            if (NW.on && gt) x0::logf("NOLA LIFE: armas liberadas (DLL descarregada): efeito Nola_DownedBlock retirado ok=%s", tf(nw_effect(false)));
-            if (NB.on && gt) x0::logf("NOLA LIFE: inventario no F liberado (DLL descarregada): efeito Nola_ReviveNoBag retirado ok=%s", tf(nb_effect(false)));
-            if ((NW.on || NB.on) && !gt) x0::log("NOLA LIFE: DLL descarregada fora da thread do jogo: os efeitos de bloqueio ficam ate a DLL carregar de novo (retirados por garantia no primeiro tick)");
+            if (NW.on && gt) x0::logf("damage.noweap ok=%d on=0 why=dll_unload", nw_effect(false) ? 1 : 0);
+            if (NB.on && gt) x0::logf("damage.nobag ok=%d on=0 why=dll_unload", nb_effect(false) ? 1 : 0);
+            if ((NW.on || NB.on) && !gt) x0::log("damage.down_unload why=off_game_thread");
             NW.on = NB.on = false;
             NW.pawn = NB.pawn = Ref{};
         }
@@ -3411,11 +3452,9 @@ namespace s2m::damage
             if (n > 0)
             {
                 RM.set += n;
-                std::string txt = "vistos=" + std::to_string(seen) + " host->cli=" + std::to_string(nToCli) + " cli->host=" + std::to_string(nToHost) +
-                                  " falhas=" + std::to_string(fail) + " maior_dif=" + std::to_string((long long)worst);
                 if (RM.set <= 20 || RM.n % 30 == 0)
-                    x0::logf("NOLA relmir: sync host uid=%lld <-> alvo do cliente uid=%lld (view=%d) %d NPCs (%s; total %d)", (long long)hu, (long long)tu, g_sv, n, txt.c_str(),
-                             RM.set);
+                    x0::logf("damage.relmir view=%d host_uid=%lld target_uid=%lld npcs=%d seen=%d host_to_cli=%d cli_to_host=%d fail=%d max_diff=%lld total=%d",
+                             g_sv, (long long)hu, (long long)tu, n, seen, nToCli, nToHost, fail, (long long)worst, RM.set);
             }
         }
 
@@ -3472,11 +3511,11 @@ namespace s2m::damage
             {
                 const char* rota = route_nd() ? "natdmg" : "D";
                 if (x0::is_host())
-                    x0::logf("NOLA dmg cadeia 10s (host): rota=%s alvo=%s foco_no_alvo=%d (max %d em %d leituras) eventos=%d ignorados=%d enviados=%d seq_max=%lld rota_nd=%d nd_enviados=%d nd_dano=%.1f",
-                             rota, m01::target().valid() ? (m01::target_parked() ? "estacionado" : "sim") : "nao", CH.foco, CH.focoMax, CH.focoRuns, CH.events, CH.ignoredN,
+                    x0::logf("damage.chain_stat10 role=host route=%s target=%s focus=%d focus_max=%d focus_runs=%d events=%d ignored=%d sent=%d seq_max=%lld route_nd=%d nd_sent=%d nd_dmg=%.1f",
+                             rota, m01::target().valid() ? (m01::target_parked() ? "parked" : "yes") : "no", CH.foco, CH.focoMax, CH.focoRuns, CH.events, CH.ignoredN,
                              CH.sent, (long long)CH.sentMax, CH.rotaNd, CH.ndSent, CH.ndSum);
                 else
-                    x0::logf("NOLA dmg cadeia 10s (cliente): rota=%s dmgin=%s recebidos=%d novos=%d perdidos=%d desligado=%d rota_nd=%d nd_aplicados=%d hp_perdido=%.1f",
+                    x0::logf("damage.chain_stat10 role=client route=%s dmgin=%s rx=%d new=%d lost=%d off=%d route_nd=%d nd_applied=%d hp_lost=%.1f",
                              rota, x0::flag("dmgin").str().c_str(), CH.rx, CH.novos, CH.perdidos, CH.off, CH.nd, CH.ndAp, CH.hpLost);
             }
             CH.rx = CH.novos = CH.perdidos = CH.off = CH.nd = CH.ndAp = 0;
@@ -3508,12 +3547,12 @@ namespace s2m::damage
                     Ref t = m01::target(v), u = m01::puppet(v);
                     if (t) b.push_back({v, pid, t, false});
                     if (u) b.push_back({v, pid, u, true});
-                    if (t || u) txt += fmt(" %s (view %d:%s%s)", pname(pid).c_str(), v, t ? " alvo" : "", u ? " boneco" : "");
+                    if (t || u) txt += fmt("%sv%d:p%d:%s%s", txt.empty() ? "" : ",", v, pid, t ? "T" : "", u ? "P" : "");
                 });
             g_links.ff_bodies(on, b);
             if (txt == FF.bodies) return;
             FF.bodies = txt;
-            x0::logf("NOLA ff: corpos sob fogo amigo:%s", txt.empty() ? " nenhum" : txt.c_str());
+            x0::logf("damage.ff_bodies bodies=%s", txt.empty() ? "none" : txt.c_str());
         }
 
         void ff_send(double now, bool on)
@@ -3546,8 +3585,8 @@ namespace s2m::damage
                 FF.sent++;
                 FF.sentT++;
                 if (++FF.logN <= 30 || FF.logN % 50 == 0)
-                    x0::logf("NOLA ff: acertei %s dano=%.2f armadura=%.2f perfuracao=%.2f sangra=%.2f/%.2f osso=%s tipo=%d fonte=%d (consumido no %s, enviado #%lld)",
-                             pname(h.pid).c_str(), h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src, h.puppet ? "boneco" : "alvo", (long long)FF.seq);
+                    x0::logf("damage.ff_send seq=%lld pid=%d body=%s dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s type=%d src=%d",
+                             (long long)FF.seq, h.pid, h.puppet ? "puppet" : "target", h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src);
             }
             while (!FF.q.empty() && (now - FF.q.front().t > 1.0 || FF.q.size() > 12)) FF.q.erase(FF.q.begin());
         }
@@ -3558,7 +3597,7 @@ namespace s2m::damage
             ff_send(x0::now(), ff_on());
             if (FF.q.size() > before && nola::diag::enabled())
                 nola::diag::note("SYNC|md|drain", "FF", x0::now(), [&] {
-                    return fmt("NOLA SYNC drain: tag=FF added=%zu qlen=%zu%s", FF.q.size() - before, FF.q.size(), nola::time::st(x0::wall_ms()).c_str());
+                    return fmt("damage.drain tag=FF added=%zu qlen=%zu%s", FF.q.size() - before, FF.q.size(), nola::time::st(x0::wall_ms()).c_str());
                 });
             if (FF.q.empty()) return {};
             std::string o = "#FF:";
@@ -3608,18 +3647,18 @@ namespace s2m::damage
 
         const char* ff_block(const Ref& pw, double now)
         {
-            if (F_friendlyfire.i() != 1) return "friendlyfire 0";
-            if (!peer_in()) return "sem sessao";
-            if (host_cine_now()) return "cinematica";
-            if (F_lifeguard.i() != 1) return "lifeguard 0";
-            if (!pw) return "sem pawn";
+            if (F_friendlyfire.i() != 1) return "ff_off";
+            if (!peer_in()) return "no_session";
+            if (host_cine_now()) return "cinematic";
+            if (F_lifeguard.i() != 1) return "lifeguard_off";
+            if (!pw) return "no_pawn";
             double hp = hp_of(pw, std::nan(""));
-            if (!alive_of(pw) || std::isnan(hp) || hp <= 0) return "morto";
-            if (LF.down || now < DI.downUntil) return "caido";
-            if (LF.dying || GO.dying || RV.pd) return "morrendo";
-            if (LF.god.empty() || !pw.same(LF.godPawn)) return "sem Unkillable (lifegod)";
-            if (now < DI.protectUntil) return "protecao";
-            if (F_ffscale.d() <= 0) return "ffscale 0";
+            if (!alive_of(pw) || std::isnan(hp) || hp <= 0) return "dead";
+            if (LF.down || now < DI.downUntil) return "downed";
+            if (LF.dying || GO.dying || RV.pd) return "dying";
+            if (LF.god.empty() || !pw.same(LF.godPawn)) return "no_unkillable";
+            if (now < DI.protectUntil) return "protected";
+            if (F_ffscale.d() <= 0) return "ffscale_zero";
             return nullptr;
         }
 
@@ -3627,16 +3666,17 @@ namespace s2m::damage
         {
             FfHit h = h0;
             h.f[0] *= F_ffscale.d();
-            std::string who = pname(x0::view_pid(v));
+            const int srcPid = x0::view_pid(v);
             double hp0 = hp_of(pw, std::nan(""));
             int r = g_links.ff_apply ? g_links.ff_apply(pw, h) : 0;
             if (r <= 0)
             {
+                const char* why = r < 0 ? "exception" : "no_native_hook";
                 FF.drop++;
                 FF.dropT++;
-                FF.why[r < 0 ? "excecao" : "sem gancho nativo"]++;
+                FF.why[why]++;
                 if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0)
-                    x0::logf("NOLA ff: golpe de %s nao aplicado (%s) dano=%.2f osso=%s", who.c_str(), r < 0 ? "excecao" : "sem gancho nativo", h.f[0], h.bone.c_str());
+                    x0::logf("damage.ff_recv ok=0 why=%s pid=%d dmg=%.2f bone=%s", why, srcPid, h.f[0], h.bone.c_str());
                 return;
             }
             double hp1 = hp_of(pw, std::nan(""));
@@ -3646,9 +3686,9 @@ namespace s2m::damage
             if (!std::isnan(hp0) && !std::isnan(hp1) && hp0 > hp1) FF.hpLost += hp0 - hp1;
             bool lethal = !std::isnan(hp1) && hp1 <= F_downhp.d();
             if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0 || lethal)
-                x0::logf("NOLA ff: %s me acertou dano=%.2f armadura=%.2f perfuracao=%.2f osso=%s tipo=%d fonte=%d hp %s -> %s%s", who.c_str(), h.f[0], h.f[1], h.f[2],
-                         h.bone.c_str(), h.ty, h.src, std::isnan(hp0) ? "nil" : lnum(hp0).c_str(), std::isnan(hp1) ? "nil" : lnum(hp1).c_str(),
-                         lethal ? " (golpe letal: o lifeGuard deixa caido)" : "");
+                x0::logf("damage.ff_recv ok=1 pid=%d dmg=%.2f armor=%.2f ap=%.2f bone=%s type=%d src=%d hp_before=%s hp_after=%s lethal=%d",
+                         srcPid, h.f[0], h.f[1], h.f[2], h.bone.c_str(), h.ty, h.src,
+                         std::isnan(hp0) ? "nil" : lnum(hp0).c_str(), std::isnan(hp1) ? "nil" : lnum(hp1).c_str(), lethal ? 1 : 0);
         }
 
         void ff_in(double now)
@@ -3702,7 +3742,7 @@ namespace s2m::damage
                         FF.dropT++;
                         FF.why[why]++;
                         if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0)
-                            x0::logf("NOLA ff: golpe #%lld de %s recusado (%s) dano=%.2f osso=%s", (long long)seq, pname(x0::view_pid(v)).c_str(), why, h.f[0], h.bone.c_str());
+                            x0::logf("damage.ff_recv ok=0 why=%s seq=%lld pid=%d dmg=%.2f bone=%s", why, (long long)seq, x0::view_pid(v), h.f[0], h.bone.c_str());
                         continue;
                     }
                     ff_hit(pw, v, h);
@@ -3719,10 +3759,10 @@ namespace s2m::damage
             if (FF.sent || FF.sentDrop || FF.dupPup || FF.rx || FF.bad || any)
             {
                 std::string w;
-                for (auto& kv : FF.why) w += fmt(" %s=%d", kv.first.c_str(), kv.second);
-                x0::logf("NOLA ff 10 s: friendlyfire=%lld ffscale=%s enviados=%d descartados_no_envio=%d boneco_junto_do_alvo=%d recebidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f recusados=%d%s mal_formados=%d%s%s",
+                for (auto& kv : FF.why) w += fmt(" drop_%s=%d", kv.first.c_str(), kv.second);
+                x0::logf("damage.ff_stat10 ff=%lld scale=%s sent=%d send_drop=%d dup_pup=%d rx=%d ok=%d dmg=%.1f hp_lost=%.1f drop=%d%s bad=%d%s",
                          (long long)F_friendlyfire.i(), lnum(F_ffscale.d()).c_str(), FF.sent, FF.sentDrop, FF.dupPup, FF.rx, FF.ok, FF.sum, FF.hpLost, FF.drop, w.c_str(), FF.bad,
-                         nat.empty() ? "" : " nativo: ", nat.c_str());
+                         nat.empty() ? "" : (" native=" + lf_quote(nat)).c_str());
             }
             FF.sent = FF.sentDrop = FF.dupPup = FF.rx = FF.ok = FF.drop = FF.bad = 0;
             FF.sum = FF.hpLost = 0;
@@ -3775,7 +3815,7 @@ namespace s2m::damage
                     int curSes = g_peerSes;
                     if (g_lastCtxSes != curSes || g_lastCtxEp != curEp)
                     {
-                        x0::logf("NOLA shotctx: guard_epoch_reset old_ses=%d new_ses=%d old_ep=%llu new_ep=%llu", g_lastCtxSes, curSes, (unsigned long long)g_lastCtxEp, (unsigned long long)curEp);
+                        x0::logf("damage.shotctx act=guard_epoch_reset old_sid=%d new_sid=%d old_ep=%llu new_ep=%llu", g_lastCtxSes, curSes, (unsigned long long)g_lastCtxEp, (unsigned long long)curEp);
                         g_lastCtxSeq = 0; g_lastCtxAt = -1e9; g_lastCtxSes = curSes; g_lastCtxEp = curEp; g_lastCtxCalKey.clear();
                     }
                     for (auto it = g_shotCtx.begin(); it != g_shotCtx.end();)
@@ -3791,7 +3831,7 @@ namespace s2m::damage
                         if (!chosen) { chosen = &*it; qshot = it->seq; qage = now - it->t; }
                         ++it;
                     }
-                    if (droppedCtx) x0::logf("NOLA shotctx: context_expired dropped=%d", droppedCtx);
+                    if (droppedCtx) x0::logf("damage.shotctx act=context_expired dropped=%d", droppedCtx);
                     bool sameShot = false;
                     if (chosen)
                     {
@@ -3812,7 +3852,7 @@ namespace s2m::damage
                     }
                     static int mdsLog = 0;
                     if (mdsLog++ < 64 || mdsLog % 50 == 0)
-                        x0::logf("NOLA mdseq: md=%lld shot=%lld candidates=%d consumed=%d age_ms=%.0f exact=%d ambiguous=%d fifo=%d same_shot=%d context_consumed=%d",
+                        x0::logf("damage.mdseq md=%lld shot=%lld candidates=%d consumed=%d age_ms=%.0f exact=%d ambiguous=%d fifo=%d same_shot=%d context_consumed=%d",
                             (long long)(MD.seq + 1), (long long)h.shotSeq, cand, consumed, qage * 1000.0,
                             cand == 1 && h.shotSeq > 0 ? 1 : 0, cand > 1 ? 1 : 0, cand > 1 && chosen ? 1 : 0,
                             sameShot ? 1 : 0, chosen ? 1 : 0);
@@ -3861,11 +3901,11 @@ namespace s2m::damage
                     lw.hits++;
                     if (changed)
                     {
-                        x0::logf("NOLA mdlearn: key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
+                        x0::logf("damage.md_learn key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
                                  th.calKey.c_str(), lw.dmg, lw.ap, lw.bleed, lw.chance, h.bone.c_str());
                         if (nola::diag::enabled())
                             nola::diag::note("SYNC|md|learn", th.calKey, now, [&] {
-                                return fmt("NOLA SYNC md learn: key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
+                                return fmt("damage.md_learn key=%s dmg=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s",
                                            th.calKey.c_str(), lw.dmg, lw.ap, lw.bleed, lw.chance, h.bone.c_str());
                             });
                     }
@@ -3881,9 +3921,9 @@ namespace s2m::damage
                 MD.sent++;
                 x0::io_urgent("md_out");
                 if (++MD.logN <= 30 || MD.logN % 50 == 0)
-                    x0::logf("NOLA md: golpe meu em copia de NPC uid=%lld dano=%.2f armadura=%.2f perfuracao=%.2f sangra=%.2f/%.2f osso=%s tipo=%d fonte=%d%s (enviado ao host #%lld)",
-                             (long long)h.uid, h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src,
-                             th.merged > 1 ? fmt(" pellets=%d", th.merged).c_str() : "", (long long)MD.seq);
+                    x0::logf("damage.md_send seq=%lld uid=%lld dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s type=%d src=%d%s",
+                             (long long)MD.seq, (long long)h.uid, h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty, h.src,
+                             th.merged > 1 ? fmt(" pellets=%d", th.merged).c_str() : "");
             }
             while (!MD.q.empty() && (now - MD.q.front().t > 1.0 || MD.q.size() > 64)) MD.q.erase(MD.q.begin());
         }
@@ -3894,7 +3934,7 @@ namespace s2m::damage
             md_send(x0::now(), md_on());
             if (MD.q.size() > before && nola::diag::enabled())
                 nola::diag::note("SYNC|md|drain", "MD", x0::now(), [&] {
-                    return fmt("NOLA SYNC drain: tag=MD added=%zu qlen=%zu%s", MD.q.size() - before, MD.q.size(), nola::time::st(x0::wall_ms()).c_str());
+                    return fmt("damage.drain tag=MD added=%zu qlen=%zu%s", MD.q.size() - before, MD.q.size(), nola::time::st(x0::wall_ms()).c_str());
                 });
             if (MD.q.empty()) return {};
             std::string o = "#MD:";
@@ -3931,27 +3971,27 @@ namespace s2m::damage
             MD.drop++;
             MD.why[why]++;
             if (++MD.inLogN <= 30 || MD.inLogN % 50 == 0)
-                x0::logf("NOLA md: golpe de %s em uid=%lld recusado (%s) dano=%.2f fonte=%d", pname(x0::view_pid(v)).c_str(), (long long)h.uid, why, h.f[0], h.src);
+                x0::logf("damage.md_recv ok=0 why=%s pid=%d uid=%lld dmg=%.2f src=%d", why, x0::view_pid(v), (long long)h.uid, h.f[0], h.src);
         }
 
         bool md_hit(const Ref& pawn, int v, const MdHit& h, double now, bool* pendMiss = nullptr)
         {
             if (pendMiss) *pendMiss = false;
             const bool bullet = md_bullet_src(h.src);
-            if (h.ty == 10 || h.src == 19) { md_refuse("sangramento", v, h); return false; }
-            if (!std::isfinite(h.f[0]) || h.f[0] < 0 || h.f[0] > 10000.0) { md_refuse("cap dano", v, h); return false; }
-            if (!std::isfinite(h.f[2]) || h.f[2] < 0 || h.f[2] > 1000.0) { md_refuse("cap ap", v, h); return false; }
-            if (!std::isfinite(h.f[1]) || h.f[1] < 0 || h.f[1] > 10000.0) { md_refuse("cap armor", v, h); return false; }
-            if (!std::isfinite(h.f[3]) || h.f[3] < 0 || h.f[3] > 1000.0) { md_refuse("cap bleed", v, h); return false; }
-            if (!std::isfinite(h.f[4]) || h.f[4] < 0 || h.f[4] > 1.0) { md_refuse("cap bleed chance", v, h); return false; }
+            if (h.ty == 10 || h.src == 19) { md_refuse("bleeding", v, h); return false; }
+            if (!std::isfinite(h.f[0]) || h.f[0] < 0 || h.f[0] > 10000.0) { md_refuse("cap_dmg", v, h); return false; }
+            if (!std::isfinite(h.f[2]) || h.f[2] < 0 || h.f[2] > 1000.0) { md_refuse("cap_ap", v, h); return false; }
+            if (!std::isfinite(h.f[1]) || h.f[1] < 0 || h.f[1] > 10000.0) { md_refuse("cap_armor", v, h); return false; }
+            if (!std::isfinite(h.f[3]) || h.f[3] < 0 || h.f[3] > 1000.0) { md_refuse("cap_bleed", v, h); return false; }
+            if (!std::isfinite(h.f[4]) || h.f[4] < 0 || h.f[4] > 1.0) { md_refuse("cap_bleed_chance", v, h); return false; }
             Ref npc = g_links.md_find ? g_links.md_find(h.uid) : Ref{};
-            if (!npc) { md_refuse("npc nao achado no host", v, h); return false; }
+            if (!npc) { md_refuse("npc_not_found", v, h); return false; }
             Ref body = m01::puppet(v), body2 = m01::target(v);
             std::string full = x0::full_name(npc);
             if (npc.same(pawn) || (body.valid() && npc.same(body)) || (body2.valid() && npc.same(body2)) || m01::is_m1_body(npc) || (!contains(full, "BP_AI_") && !contains(full, "RatSwarm")))
-            { md_refuse("alvo nao e NPC do host", v, h); return false; }
-            if (!alive_of(npc)) { md_refuse("npc morto", v, h); return false; }
-            if (g_links.shot_deny ? g_links.shot_deny(npc) : s2m_lock::shot_deny(npc)) { md_refuse("npc protegido", v, h); return false; }
+            { md_refuse("not_host_npc", v, h); return false; }
+            if (!alive_of(npc)) { md_refuse("npc_dead", v, h); return false; }
+            if (g_links.shot_deny ? g_links.shot_deny(npc) : s2m_lock::shot_deny(npc)) { md_refuse("npc_protected", v, h); return false; }
             std::string sid = after_last(full, ".");
             double h0 = hp_of(npc, -1);
             int mdSes = (v > 0 && v < x0::kMaxClients) ? VL[v].ses : g_peerSes;
@@ -4008,7 +4048,7 @@ namespace s2m::damage
                     {
                         if (nola::diag::enabled())
                             nola::diag::note("SYNC|md|env", "refuse_range", now, [&] {
-                                return fmt("NOLA SYNC md env refuse=env_range uid=%lld seq=%lld t=%.0fcm maxR=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, maxR);
+                                return fmt("damage.md_env ok=0 why=env_range uid=%lld seq=%lld t_cm=%.0f max_cm=%.0f", (long long)h.uid, (long long)snapRs.seq, t, maxR);
                             });
                         md_refuse("env_range", v, h);
                         return false;
@@ -4023,7 +4063,7 @@ namespace s2m::damage
                     {
                         if (nola::diag::enabled())
                             nola::diag::note("SYNC|md|env", "refuse_cone", now, [&] {
-                                return fmt("NOLA SYNC md env refuse=env_cone uid=%lld seq=%lld t=%.0fcm dh=%.0fcm cone=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dh, cone);
+                                return fmt("damage.md_env ok=0 why=env_cone uid=%lld seq=%lld t_cm=%.0f dh_cm=%.0f cone_cm=%.0f", (long long)h.uid, (long long)snapRs.seq, t, dh, cone);
                             });
                         md_refuse("env_cone", v, h);
                         return false;
@@ -4035,7 +4075,7 @@ namespace s2m::damage
                         {
                             if (nola::diag::enabled())
                                 nola::diag::note("SYNC|md|env", "refuse_up", now, [&] {
-                                    return fmt("NOLA SYNC md env refuse=env_cone_up uid=%lld seq=%lld t=%.0fcm dz=+%.0fcm cone=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dz, cone);
+                                    return fmt("damage.md_env ok=0 why=env_cone_up uid=%lld seq=%lld t_cm=%.0f dz_cm=%.0f cone_cm=%.0f", (long long)h.uid, (long long)snapRs.seq, t, dz, cone);
                                 });
                             md_refuse("env_cone", v, h);
                             return false;
@@ -4049,7 +4089,7 @@ namespace s2m::damage
                         {
                             if (nola::diag::enabled())
                                 nola::diag::note("SYNC|md|env", "refuse_drop", now, [&] {
-                                    return fmt("NOLA SYNC md env refuse=env_drop uid=%lld seq=%lld t=%.0fcm dz=%.0fcm allow=%.0fcm", (long long)h.uid, (long long)snapRs.seq, t, dz, dropAllow);
+                                    return fmt("damage.md_env ok=0 why=env_drop uid=%lld seq=%lld t_cm=%.0f dz_cm=%.0f allow_cm=%.0f", (long long)h.uid, (long long)snapRs.seq, t, dz, dropAllow);
                                 });
                             md_refuse("env_drop", v, h);
                             return false;
@@ -4057,7 +4097,7 @@ namespace s2m::damage
                     }
                     if (nola::diag::enabled())
                         nola::diag::note("SYNC|md|env", "accept", now, [&] {
-                            return fmt("NOLA SYNC md env accept: uid=%lld seq=%lld t=%.0fcm dh=%.0fcm dz=%.0fcm bone=%s dmg=%.1f used=%d",
+                            return fmt("damage.md_env ok=1 uid=%lld seq=%lld t_cm=%.0f dh_cm=%.0f dz_cm=%.0f bone=%s dmg=%.1f used=%d",
                                        (long long)h.uid, (long long)snapRs.seq, t, dh, dz, h.bone.c_str(), h.f[0], snapRs.hitsUsed + 1);
                         });
                 }
@@ -4081,7 +4121,7 @@ namespace s2m::damage
                                     pending = true;
                                     if (nola::diag::enabled())
                                         nola::diag::note("SYNC|md|downed", "accept", now, [&] {
-                                            return fmt("NOLA SYNC md downed accept: uid=%lld hp=%.1f ray_dist=%.0fcm%s",
+                                            return fmt("damage.md_downed ok=1 uid=%lld hp=%.1f ray_cm=%.0f%s",
                                                        (long long)h.uid, h0, dist, nola::time::st(x0::wall_ms()).c_str());
                                         });
                                 }
@@ -4103,14 +4143,14 @@ namespace s2m::damage
             if (!rawpathLogged && bullet)
             {
                 rawpathLogged = true;
-                x0::log("NOLA rawpath: status=verified_entry_replay bone_preserved=1");
+                x0::log("damage.rawpath status=verified_entry_replay bone_preserved=1");
             }
             int r = g_links.md_apply ? g_links.md_apply(npc, h, has ? uid : -1) : 0;
             double h1 = hp_of(npc, -1);
             if (r <= 0)
             {
                 RP.pend = false;
-                md_refuse(r < 0 ? "excecao" : "sem gancho nativo", v, h);
+                md_refuse(r < 0 ? "exception" : "no_native_hook", v, h);
                 return false;
             }
             rep_after(npc, sid, h0, h1, true, v);
@@ -4131,14 +4171,14 @@ namespace s2m::damage
                 x0::io_urgent(dead ? "md_kill" : "md_hit");
                 if (nola::diag::enabled())
                     nola::diag::note("SYNC|md|fastkill", dead ? "kill" : "hit", now, [&] {
-                        return fmt("NOLA SYNC md fastpush: uid=%lld hp=%.1f->%.1f dead=%d%s",
+                        return fmt("damage.md_fastpush uid=%lld hp_before=%.1f hp_after=%.1f dead=%d%s",
                                    (long long)h.uid, h0, h1, dead ? 1 : 0, nola::time::st(x0::wall_ms()).c_str());
                     });
             }
             if (++MD.inLogN <= 30 || MD.inLogN % 50 == 0 || dead)
-                x0::logf("NOLA md: golpe de %s em %s uid=%lld fonte=%d tipo=%d dano=%.2f armadura=%.2f osso=%s em nome de %s hp %.1f -> %.1f%s", pname(x0::view_pid(v)).c_str(), sid.c_str(),
-                         (long long)h.uid, h.src, h.ty, h.f[0], h.f[1], h.bone.c_str(), has ? ("uid " + std::to_string((long long)uid)).c_str() : "sem credito", h0, h1,
-                         dead ? dead_txt(npc).c_str() : "");
+                x0::logf("damage.md_recv ok=1 pid=%d uid=%lld target=%s src=%d type=%d dmg=%.2f armor=%.2f bone=%s credit_uid=%lld hp_before=%.1f hp_after=%.1f state=%s",
+                         x0::view_pid(v), (long long)h.uid, sid.c_str(), h.src, h.ty, h.f[0], h.f[1], h.bone.c_str(),
+                         has ? (long long)uid : -1LL, h0, h1, dead ? dead_state(npc) : "alive");
             return true;
         }
 
@@ -4183,10 +4223,10 @@ namespace s2m::damage
                         it->second = now;
                         continue;
                     }
-                    if (!hostPawn.valid()) { L.mdSeen[seq] = now; md_refuse("sem pawn", v, h); continue; }
-                    if (F_meleesync.i() != 1) { L.mdSeen[seq] = now; md_refuse("meleesync 0", v, h); continue; }
-                    if (!peer_in()) { L.mdSeen[seq] = now; md_refuse("sem sessao", v, h); continue; }
-                    if (host_cine_now()) { L.mdSeen[seq] = now; md_refuse("cinematica", v, h); continue; }
+                    if (!hostPawn.valid()) { L.mdSeen[seq] = now; md_refuse("no_pawn", v, h); continue; }
+                    if (F_meleesync.i() != 1) { L.mdSeen[seq] = now; md_refuse("meleesync_off", v, h); continue; }
+                    if (!peer_in()) { L.mdSeen[seq] = now; md_refuse("no_session", v, h); continue; }
+                    if (host_cine_now()) { L.mdSeen[seq] = now; md_refuse("cinematic", v, h); continue; }
                     bool pendMiss = false;
                     md_hit(hostPawn, v, h, now, &pendMiss);
                     if (pendMiss)
@@ -4201,7 +4241,7 @@ namespace s2m::damage
                         L.mdDefer.erase(di);
                         L.mdSeen[seq] = now;
                         MD.rx++;
-                        md_refuse(F_mdprimary.i() == 1 ? "no_recent_shot" : "sem shot pendente", v, h);
+                        md_refuse(F_mdprimary.i() == 1 ? "no_recent_shot" : "no_pending_shot", v, h);
                         continue;
                     }
                     L.mdDefer.erase(seq);
@@ -4220,9 +4260,10 @@ namespace s2m::damage
             if (MD.sent || MD.sentDrop || MD.rx || MD.bad || MD.coalesced || MD.fbSuppressed || any)
             {
                 std::string w;
-                for (auto& kv : MD.why) w += fmt(" %s=%d", kv.first.c_str(), kv.second);
-                x0::logf("NOLA md 10 s: meleesync=%lld mdprimary=%lld enviados=%d coalesced=%d fb_suppressed=%d descartados_no_envio=%d recebidos=%d aplicados=%d mortes=%d dano=%.1f hp_perdido=%.1f recusados=%d%s mal_formados=%d%s%s",
-                         (long long)F_meleesync.i(), (long long)F_mdprimary.i(), MD.sent, MD.coalesced, MD.fbSuppressed, MD.sentDrop, MD.rx, MD.ok, MD.kill, MD.sum, MD.hpLost, MD.drop, w.c_str(), MD.bad, nat.empty() ? "" : " nativo: ", nat.c_str());
+                for (auto& kv : MD.why) w += fmt(" drop_%s=%d", kv.first.c_str(), kv.second);
+                x0::logf("damage.md_stat10 meleesync=%lld mdprimary=%lld sent=%d coalesced=%d fb_suppressed=%d send_drop=%d rx=%d ok=%d kills=%d dmg=%.1f hp_lost=%.1f drop=%d%s bad=%d%s",
+                         (long long)F_meleesync.i(), (long long)F_mdprimary.i(), MD.sent, MD.coalesced, MD.fbSuppressed, MD.sentDrop, MD.rx, MD.ok, MD.kill, MD.sum, MD.hpLost, MD.drop, w.c_str(), MD.bad,
+                         nat.empty() ? "" : (" native=" + lf_quote(nat)).c_str());
             }
             MD.sent = MD.sentDrop = MD.rx = MD.ok = MD.drop = MD.bad = MD.kill = MD.coalesced = MD.fbSuppressed = 0;
             MD.sum = MD.hpLost = 0;
@@ -4237,7 +4278,7 @@ namespace s2m::damage
             {
                 MD.cfg = on;
                 if (g_links.md_cfg) g_links.md_cfg(on);
-                x0::logf("NOLA md: golpes corpo a corpo e explosivos do cliente em NPCs do host %s", on ? "ligados" : "desligados");
+                x0::logf("damage.md_cfg on=%d", on ? 1 : 0);
             }
             md_send(now, on);
             md_in(now);
@@ -4365,5 +4406,5 @@ X0_MODULE(damage)
     x0::every(x0::Mod::damage, "cadeia", x0::Rate::t100, [] { chain_tick(); });
     x0::every(x0::Mod::damage, "relMir", x0::Rate::t1000, [] { rel_mir_tick(); });
     x0::status(x0::Mod::damage, [] { return status_line(); });
-    x0::logf("NOLA dmg: modulo C++ m02 pronto (papel=%s dmgin=%s natdmg=%s)", x0::role().c_str(), x0::flag("dmgin").str().c_str(), x0::flag("natdmg").str().c_str());
+    x0::logf("damage.init role=%s dmgin=%s natdmg=%s", x0::role().c_str(), x0::flag("dmgin").str().c_str(), x0::flag("natdmg").str().c_str());
 }

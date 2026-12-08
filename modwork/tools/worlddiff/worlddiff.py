@@ -11,12 +11,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RULES = os.path.join(HERE, "diffrules.tsv")
 INV_CANDIDATES = [
     os.environ.get("NOLA_INV", ""),
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "data", "invariants.tsv"),
     r"D:\modding\cpp\S2CoopPort\data\invariants.tsv",
     r"D:\modding\cpp\wt\tc1\data\invariants.tsv",
 ]
 SEV_ORDER = {"error": 0, "warn": 1, "info": 2}
-WH_RX = re.compile(r"NOLA WH (\d+) role=(\S+) t=(\S+)((?: \w+=[0-9a-f]{8}/\d+)+)")
-INV_RX = re.compile(r"NOLA INV (\S+) first=(\S+) key=(\S+) ?(.*)$")
+WH_RX = re.compile(r"census\.wh wall_ms=(\d+) role=(\S+) t_s=(\S+)((?: \w+=[0-9a-f]{8}/\d+)+)")
+INV_RX = re.compile(r"census\.inv id=(\S+) first_s=(\S+) key=(\S+) ?(.*)$")
 
 
 def to_num(s):
@@ -373,7 +374,7 @@ def cmd_logs(a):
     lines = ["worlddiff logs host=%s (%d WH lines)" % (a.host, len(host))]
     rc = 0
     if not host:
-        lines.append("no NOLA WH lines in the host log")
+        lines.append("no census.wh lines in the host log")
         print("\n".join(lines))
         return 2
     for i, cp in enumerate(a.clients):

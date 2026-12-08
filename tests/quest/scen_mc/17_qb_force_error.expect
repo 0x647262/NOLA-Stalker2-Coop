@@ -3,7 +3,11 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
 CMD t 115
 CMD part QB #QB:0;6:78f12c33:1:1:2;
 CMD qberr 1
@@ -20,18 +24,18 @@ STUB qbForce E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer E03_SQ01_Dialo
 CMD t 143
 CMD tick
 STUB qbForce E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer E03_SQ01_Dialog_VetosInTrailer_KiskHisAss_46660 fin
-LOG NOLA qbranch: dialogo E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer (missao E03_SQ01_C1): a saida E03_SQ01_Dialog_VetosInTrailer_KiskHisAss_46660 do host nao foi forcada neste cliente em 3 tentativa(s): falhou
+LOG qbranch.force ok=0 act=proactive kind=dialog node=E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer quest=E03_SQ01_C1 pin=E03_SQ01_Dialog_VetosInTrailer_KiskHisAss_46660 tries=3 err=falhou
 CMD t 150
 CMD tick
 CMD qberr 0
 CMD fire ANCQ03_If_Distance True fin
-LOG NOLA qbranch: If ANCQ03_If_Distance (missao ANCQ03): saida True do cliente segurada: so o host decide este ramo
+LOG qbranch.hold kind=if node=ANCQ03_If_Distance quest=ANCQ03 pin=True
 RET fire 2 -
 CMD qbact ANCQ03_If_Distance
 CMD tick
 STUB qbForce ANCQ03_If_Distance True fin
-LOG NOLA qbranch: ANCQ03_If_Distance: qbranch desligado: saida True do cliente liberada
+LOG qbranch.release ok=1 why=qbranch_off node=ANCQ03_If_Distance pin=True
 CMD fire ANCQ03_If_Distance False fin
 RET fire 0 -
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=1 force=1 rel=1 ref=0 mir=0 err=3 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=1 force=1 rel=1 ref=0 mir=0 err=3 defer=0 dup=0 held=0

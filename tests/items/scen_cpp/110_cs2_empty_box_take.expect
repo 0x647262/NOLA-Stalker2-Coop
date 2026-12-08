@@ -1,69 +1,69 @@
-h LOG NOLA TAKEN: 0 chaves lidas de taken.txt
-h LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-c1 LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-h LOG NOLA LOCK_REQ BP_Box_C@520,30,1
-h LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
-h LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-h LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
-h LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 0 (primeiro a pedir)
-h LOG NOLA lscont: recipiente 60E63E8B813B51B0: vazio na leitura: sem lista (cdeposit: so as chaves contam)
-h LOG NOLA lscont: 60E63E8B813B51B0 igualado a lista comum na janela aberta (0 tiradas contadas; nada tirado do jogador, janela aberta): +[] -[]
+h LOG items.taken_load ok=1 file=taken.txt keys=0
+h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+c1 LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+h LOG items.lock_req key=BP_Box_C@520,30,1
+h LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1
+h LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+h LOG items.ptake_open sid=60E63E8B813B51B0
+h LOG loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=30
+h LOG items.mc_grant kind=container pid=0 key=BP_Box_C@520,30,1
+h LOG loot.ls_cont_empty sid=60E63E8B813B51B0 cdeposit=1
+h LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=0 add="" rm=""
 MARK t=host-open-empty
 h INSTS BP_Box_C_1
-h LOG NOLA LOCK_REL BP_Box_C@520,30,1
-h LOG NOLA ptake: recipiente 60E63E8B813B51B0 fechado sem tirar nada
-h LOG NOLA TAKEN +lsc@60E63E8B813B51B0;- (total 1)
-h LOG NOLA lootshare: lista comum do corpo 60E63E8B813B51B0: - (minha copia ja e igual)
-h LOG NOLA cdeposit: recipiente 60E63E8B813B51B0 vazio na leitura: lista comum vazia registrada antes do primeiro deposito
-h LOG NOLA istate: put in 60E63E8B813B51B0 with state: {GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}
-h LOG NOLA TAKEN +cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 (total 2)
-h LOG NOLA cdeposit: posto no recipiente 60E63E8B813B51B0: GunAK74_STx1
-h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 0 (1.5 s)
-c1 LOG NOLA TAKEN +cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 (total 1)
-c1 LOG NOLA TAKEN +lsc@60E63E8B813B51B0;- (total 2)
-c1 LOG NOLA lootshare: lista comum do corpo 60E63E8B813B51B0: - (minha copia sera igualada)
+h LOG items.lock_rel key=BP_Box_C@520,30,1
+h LOG items.ptake_noop sid=60E63E8B813B51B0
+h LOG items.taken_add key=lsc@60E63E8B813B51B0;- total=1
+h LOG loot.ls_canon act=already_match sid=60E63E8B813B51B0 list=-
+h LOG items.cdeposit_empty sid=60E63E8B813B51B0
+h LOG items.istate_put sid=60E63E8B813B51B0 state="{GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}"
+h LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=2
+h LOG items.cdeposit_put sid=60E63E8B813B51B0 items=GunAK74_STx1
+h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.5
+c1 LOG items.taken_add key=lsc@60E63E8B813B51B0;- total=1
+c1 LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=2
+c1 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=-
 MARK t=host-put
 h INSTS BP_Box_C_1 | GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3
-c1 LOG NOLA LOCK_REQ BP_Box_C@520,30,1
-c1 LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
-c1 LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-c1 LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
-c1 LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 1 (primeiro a pedir)
+c1 LOG items.lock_req key=BP_Box_C@520,30,1
+c1 LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1
+c1 LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+c1 LOG items.ptake_open sid=60E63E8B813B51B0
+c1 LOG loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=30
+h LOG items.mc_grant kind=container pid=1 key=BP_Box_C@520,30,1
 c1 STUB iput GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3 x1 BP_Box_C_1
-c1 LOG NOLA istate: 60E63E8B813B51B0: items with state set in the open window: [+{GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}]
+c1 LOG items.istate_win where=container sid=60E63E8B813B51B0 ops="+{GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}"
 c1 STUB refresh
-c1 LOG NOLA lscont: 60E63E8B813B51B0 igualado a lista comum na janela aberta (1 tiradas contadas; nada tirado do jogador, janela aberta): +[GunAK74_STx1] -[]
+c1 LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=1 add=GunAK74_STx1 rm=""
 MARK t=c1-open
 c1 INSTS BP_Box_C_1 | GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3
-c1 LOG NOLA LOCK_REL BP_Box_C@520,30,1
-c1 LOG NOLA istate: taken from 60E63E8B813B51B0 with state: {GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}
-c1 LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 (total 3)
-c1 LOG NOLA ptake: tirado do recipiente 60E63E8B813B51B0: GunAK74_STx1
-h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 1 (1.5 s)
-h LOG NOLA TAKEN +ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 (total 3)
+c1 LOG items.lock_rel key=BP_Box_C@520,30,1
+c1 LOG items.istate_take sid=60E63E8B813B51B0 state="{GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}"
+c1 LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=3
+c1 LOG items.ptake_take sid=60E63E8B813B51B0 items=GunAK74_STx1
+h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
+h LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=3
 MARK t=c1-took
 c1 INSTS me | GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3
-h LOG NOLA LOCK_REQ BP_Box_C@520,30,1
-h LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
-h LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 0 (primeiro a pedir)
+h LOG items.lock_req key=BP_Box_C@520,30,1
+h LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1
+h LOG items.ptake_open sid=60E63E8B813B51B0
+h LOG items.mc_grant kind=container pid=0 key=BP_Box_C@520,30,1
 h STUB nput GunAK74_ST -1 BP_Box_C_1
 h STUB refresh
-h LOG NOLA lscont: 60E63E8B813B51B0 igualado a lista comum na janela aberta (2 tiradas contadas; nada tirado do jogador, janela aberta): +[] -[GunAK74_STx1]
+h LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=2 add="" rm=GunAK74_STx1
 MARK t=host-reopen
 h INSTS BP_Box_C_1
-h LOG NOLA LOCK_REL BP_Box_C@520,30,1
-h LOG NOLA ptake: recipiente 60E63E8B813B51B0 fechado sem tirar nada
-h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 0 (1.0 s)
-c1 LOG NOLA LOCK_REQ BP_Box_C@520,30,1
-c1 LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
-c1 LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 1 (primeiro a pedir)
-c1 LOG NOLA lscont: 60E63E8B813B51B0 igualado a lista comum na janela aberta (2 tiradas contadas; nada tirado do jogador, janela aberta): +[] -[]
+h LOG items.lock_rel key=BP_Box_C@520,30,1
+h LOG items.ptake_noop sid=60E63E8B813B51B0
+h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.0
+c1 LOG items.lock_req key=BP_Box_C@520,30,1
+c1 LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1
+c1 LOG items.ptake_open sid=60E63E8B813B51B0
+h LOG items.mc_grant kind=container pid=1 key=BP_Box_C@520,30,1
+c1 LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=2 add="" rm=""
 MARK t=c1-reopen
 c1 INSTS BP_Box_C_1
-c1 LOG NOLA LOCK_REL BP_Box_C@520,30,1
-c1 LOG NOLA ptake: recipiente 60E63E8B813B51B0 fechado sem tirar nada
-h LOG NOLA mc bau: BP_Box_C@520,30,1 solto pelo pid 1 (1.0 s)
+c1 LOG items.lock_rel key=BP_Box_C@520,30,1
+c1 LOG items.ptake_noop sid=60E63E8B813B51B0
+h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.0

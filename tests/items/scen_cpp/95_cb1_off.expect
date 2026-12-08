@@ -1,16 +1,16 @@
-h LOG NOLA TAKEN: 0 chaves lidas de taken.txt
-h LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-c1 LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
-c2 LOG NOLA lootshare: 0 corpos (DeadBody) em s2u_cont.tsv
+h LOG items.taken_load ok=1 file=taken.txt keys=0
+h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+c1 LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
+c2 LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 c1 STUB window open BP_Box_C_1
-c1 LOG NOLA LOCK_REQ BP_Box_C@520,30,1
-c1 LOG NOLA LOCK_GRANT BP_Box_C@520,30,1
-c1 LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-c1 LOG NOLA ptake: recipiente 60E63E8B813B51B0 aberto; inventario anotado
-c1 LOG NOLA lscont: 0 recipientes em s2u_contk.tsv (arquivo ausente ou vazio: tento de novo em 30 s)
-h LOG NOLA mc bau: BP_Box_C@520,30,1 dado ao pid 1 (primeiro a pedir)
-c1 LOG NOLA lscont: recipiente 60E63E8B813B51B0: vazio na leitura: sem lista
+c1 LOG items.lock_req key=BP_Box_C@520,30,1
+c1 LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1
+c1 LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+c1 LOG items.ptake_open sid=60E63E8B813B51B0
+c1 LOG loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=30
+h LOG items.mc_grant kind=container pid=1 key=BP_Box_C@520,30,1
+c1 LOG loot.ls_cont_empty sid=60E63E8B813B51B0 cdeposit=0
 c2 STUB window open BP_Box_C_1
 c2 STUB close
-c2 LOG NOLA LOCK_DENY BP_Box_C@520,30,1 (em uso pelo outro jogador) janela fechada ok=true 
+c2 LOG items.lock_deny ok=1 why=held_by_peer key=BP_Box_C@520,30,1
 MARK t=old-deny

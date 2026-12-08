@@ -364,7 +364,7 @@ int main()
         bool s = L.start(c, la.fn("absent"), [&] { nf++; });
         bool f = wait_for([&] { return nf == 1; }, 3);
         check("steam_api64 never loaded -> waits netsteamwait, then fails (LAN co-op stays)",
-              absent && s && f && la.has("the game did not load steam_api64.dll within 1 s") && la.has("Steam co-op is off this session (LAN co-op still works)"));
+              absent && s && f && la.has("steam.fail ok=0 why=dll_not_loaded wait_s=1"));
         L.stop();
     }
 
@@ -407,12 +407,12 @@ int main()
     B.init(&w.be, B_ID, 1, 1, 1);
     void* areal = (void*)GetProcAddress(A.mod, "SteamAPI_RunCallbacks");
     void* breal = (void*)GetProcAddress(B.mod, "SteamAPI_RunCallbacks");
-    bool waits = wait_for([&] { return la.has("waiting for the game's first SteamAPI_RunCallbacks"); }, 2);
-    check("dll loaded but import not bound yet -> link waits, slot untouched", waits && *aslot == thunk && thunk != areal && !la.has("hooked"));
+    bool waits = wait_for([&] { return la.has("steam.hook state=waiting_bind"); }, 2);
+    check("dll loaded but import not bound yet -> link waits, slot untouched", waits && *aslot == thunk && thunk != areal && !la.has("steam.hook ok=1"));
     void* bslot = breal;
     Pump pa, pb;
     pa.start(nullptr);
-    bool hooked = wait_for([&] { return la.has("hooked the game's SteamAPI_RunCallbacks"); }, 3);
+    bool hooked = wait_for([&] { return la.has("steam.hook ok=1"); }, 3);
     check("the game's first call binds the slot, then the link hooks it", hooked && *aslot != areal && *aslot != thunk);
     pb.start(&bslot);
     st::Config cb = ca;
@@ -435,10 +435,10 @@ int main()
     st::Event he;
     check("hosting event names the host, 1/2 players", ea.find(st::Event::Kind::hosting, &he) && he.lobby == lobby && he.n == 1 && he.max == 2 && he.name == "HostGuy");
     check("client: ready, not hosting (role-agnostic link)", wait_for([&] { return LB.state() == st::State::ready; }, 5) && !LB.hosting() && LB.lobby() == 0);
-    check("ready log names the Steam user", la.has("ready: user HostGuy (76561198000000001), app 1643320, role host, overlay on"));
+    check("ready log names the Steam user", la.has("steam.ready user=HostGuy id=76561198000000001 app=1643320 role=host overlay=1"));
 
     LB.invite();
-    check("invite on a game that is not hosting -> told to pick Host co-op", wait_for([&] { return lb.has("not hosting a co-op session"); }, 2));
+    check("invite on a game that is not hosting -> told to pick Host co-op", wait_for([&] { return lb.has("steam.invite ok=0 why=not_hosting"); }, 2));
     LA.invite();
     check("host invite key -> overlay invite dialog for the lobby", wait_for([&] {
               std::lock_guard<std::recursive_mutex> g(w.mu);
@@ -453,7 +453,7 @@ int main()
     }
     bool joined = wait_for([&] { return LB.state() == st::State::joined && LB.peer() == A_ID && LA.peer() == B_ID; }, 5);
     check("friend accepts invite (GameLobbyJoinRequested 333) -> joined, both peers set", joined, LB.status() + " | " + LA.status());
-    check("join logs name the peer", lb.has("joined the lobby of HostGuy (76561198000000001): co-op link up") && la.has("FriendGal (76561198000000002) joined the lobby"));
+    check("join logs name the peer", lb.has("steam.join_ok ok=1") && lb.has("peer=76561198000000001 name=HostGuy") && la.has("steam.member_in peer=76561198000000002 name=FriendGal"));
     {
         st::Event j, mi;
         bool a = wait_for([&] { return ea.find(st::Event::Kind::member_in, &mi); }, 2);
@@ -535,7 +535,7 @@ int main()
     }
 
     B.deliver(S_ID, "zz", 2, 0);
-    bool rej = wait_for([&] { return lb.has("session request from 76561198000000099 not accepted: not the lobby host"); }, 2);
+    bool rej = wait_for([&] { return lb.has("steam.session ok=0 why=not_host peer=76561198000000099"); }, 2);
     std::string junk;
     int jp = 0;
     bool none = !nb.recv(junk, jp, 0.3);
@@ -633,7 +633,7 @@ int main()
         std::memcpy(d.data() + 8, &S_ID, 8);
         A.post(333, d.data(), 16);
     }
-    check("hosting game ignores a join request (333)", wait_for([&] { return la.has("ignored: this game is hosting a co-op session"); }, 2) && LA.lobby() == lobby);
+    check("hosting game ignores a join request (333)", wait_for([&] { return la.has("steam.join_ignore why=hosting_active"); }, 2) && LA.lobby() == lobby);
     {
         uint64_t ext = w.be.create_lobby(&w, S_ID, 2, 4);
         w.be.set_data(&w, S_ID, ext, "nola", "2");
@@ -652,21 +652,25 @@ int main()
     }
     A.init(&w.be, A_ID, 1, 1, 0);
     LA.invite();
-    check("overlay off -> invite still called, user told about Join Game", wait_for([&] { return la.has("Steam overlay is off"); }, 2) && w.invites.size() == 2);
+    check("overlay off -> invite still called, user told about Join Game",
+          wait_for([&] {
+              std::lock_guard<std::recursive_mutex> g(w.mu);
+              return la.has("steam.invite act=overlay_off") && w.invites.size() == 2;
+          }, 2));
 
     LB.leave();
-    bool left = wait_for([&] { return LB.state() == st::State::ready && !w.member_of(lobby, B_ID) && LA.peer() == 0 && la.has("FriendGal (76561198000000002) left the lobby"); }, 3);
+    bool left = wait_for([&] { return LB.state() == st::State::ready && !w.member_of(lobby, B_ID) && LA.peer() == 0 && la.has("steam.member_out peer=76561198000000002 name=FriendGal"); }, 3);
     check("client leave -> idle, host sees the peer leave", left);
 
     LB.stop();
     cb.cmdline = L"\"C:\\G\\Stalker2-Win64-Shipping.exe\" +connect_lobby " + std::to_wstring(lobby);
     check("client restart with +connect_lobby", LB.start(cb, lb.fn("B"), [&] { fail_b++; }, eb.fn()));
     bool rj = wait_for([&] { return LB.state() == st::State::joined && LB.peer() == A_ID && LA.peer() == B_ID; }, 5);
-    check("+connect_lobby on the command line -> joins the lobby", rj && lb.has("(+connect_lobby)"));
+    check("+connect_lobby on the command line -> joins the lobby", rj && lb.has("via=+connect_lobby"));
 
     uint64_t other = w.be.create_lobby(&w, S_ID, 1, 4);
     LB.join(other);
-    bool nl = wait_for([&] { return lb.has("is not a NOLA lobby"); }, 3);
+    bool nl = wait_for([&] { return lb.has("steam.join_fail ok=0 why=not_nola"); }, 3);
     check("non-NOLA lobby -> left, back to ready", nl && wait_for([&] { return LB.state() == st::State::ready; }, 2) && !w.member_of(other, B_ID) && !w.member_of(lobby, B_ID));
     w.be.set_data(&w, S_ID, other, "nola", "2");
     {
@@ -675,7 +679,7 @@ int main()
         w.lobbies[other].members = {B_ID};
     }
     LB.join(other);
-    check("lobby without another owner -> left", wait_for([&] { return lb.has("has no host: left it"); }, 3) && wait_for([&] { return LB.state() == st::State::ready; }, 2));
+    check("lobby without another owner -> left", wait_for([&] { return lb.has("steam.join_fail ok=0 why=no_host"); }, 3) && wait_for([&] { return LB.state() == st::State::ready; }, 2));
     LB.join(lobby);
     check("rejoin by command", wait_for([&] { return LB.state() == st::State::joined && LA.peer() == B_ID; }, 3));
 
@@ -685,7 +689,7 @@ int main()
     eb.clear();
     LA.stop();
     check("host stop restores the exe import slot", *aslot == areal);
-    bool gone = wait_for([&] { return LB.state() == st::State::ready && lb.has("the host left the lobby") && eb.find(st::Event::Kind::host_left); }, 3);
+    bool gone = wait_for([&] { return LB.state() == st::State::ready && lb.has("steam.leave why=host_left") && eb.find(st::Event::Kind::host_left); }, 3);
     check("host leaves -> client back to ready, host_left event", gone);
     LB.stop();
     check("client stop restores its slot", bslot == breal);
@@ -711,8 +715,7 @@ int main()
         std::atomic<int> nf{0};
         bool s = F.start(c, lf.fn("F1"), [&] { nf++; });
         bool f = wait_for([&] { return nf == 1; }, 4);
-        check("Steam user never ready (hsu=0) -> failed after netsteamwait, on_fail once", s && f && F.state() == st::State::failed && lf.has("Steam user not ready within 1 s") &&
-                                                                                                 lf.has("Steam co-op is off this session"));
+        check("Steam user never ready (hsu=0) -> failed after netsteamwait, on_fail once", s && f && F.state() == st::State::failed && lf.has("steam.fail ok=0 why=user_not_ready wait_s=1"));
         F.stop();
         check("failed link stop restores slot", bslot == breal);
     }
@@ -728,9 +731,9 @@ int main()
         std::atomic<int> nf{0};
         F.start(c, lf.fn("F2"), [&] { nf++; });
         bool f = wait_for([&] { return nf == 1; }, 4);
-        check("game never pumps -> failed with the no-pump reason", f && lf.has("did not pump Steam callbacks within 1 s"));
+        check("game never pumps -> failed with the no-pump reason", f && lf.has("steam.fail ok=0 why=no_pumps wait_s=1"));
         F.stop();
-        check("no-pump stop: slot restored, no inert-callback warning (nothing registered)", bslot == breal && !lf.has("kept registered"));
+        check("no-pump stop: slot restored, no inert-callback warning (nothing registered)", bslot == breal && !lf.has("steam.stop act=callbacks_inert"));
         pb.hold = false;
     }
     {
@@ -738,10 +741,10 @@ int main()
         st::Config c = cb;
         c.net_port = free_port();
         c.module = GetModuleHandleW(L"kernel32.dll");
-        check("module without the Steam exports -> start fails, names the missing ones", !F.start(c, lf.fn("F3"), {}) && lf.has("lacks SteamAPI_GetHSteamUser"));
+        check("module without the Steam exports -> start fails, names the missing ones", !F.start(c, lf.fn("F3"), {}) && lf.has("steam.start ok=0 why=missing_exports") && lf.has("SteamAPI_GetHSteamUser"));
         c.module = B.mod;
         c.net_port = 0;
-        check("bad relay port -> start fails", !F.start(c, lf.fn("F4"), {}) && lf.has("bad relay port 0"));
+        check("bad relay port -> start fails", !F.start(c, lf.fn("F4"), {}) && lf.has("steam.start ok=0 why=bad_relay_port port=0"));
     }
     {
         pb.hold = true;
@@ -757,7 +760,7 @@ int main()
         pb.hold = true;
         Sleep(50);
         F.stop();
-        bool warned = lf.has("kept registered and inert");
+        bool warned = lf.has("steam.stop act=callbacks_inert");
         pb.hold = false;
         Sleep(50);
         auto k = B.counters();

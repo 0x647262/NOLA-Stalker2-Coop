@@ -6,36 +6,39 @@ CMD vpeer 0 up 1
 CMD vpeer 1 up 1
 CMD vpeer 2 up 1
 CMD s2q J SQA - Start SQA_Node1
-LOG NOLA quest: host 1,J,SQA,-,Start,SQA_Node1
+LOG quest.host ev=1,J,SQA,-,Start,SQA_Node1
 CMD run 2
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qitem: 564 itens de missao, 465 nos ItemAdd pulados no cliente, 178 recipientes/corpos com item de missao
-OUT #J:1,J,SQA,-,Start,SQA_Node1#QD:h,-,0,-,0;
-OUT #J:1,J,SQA,-,Start,SQA_Node1#QD:h,-,0,-,0;
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #J:1,J,SQA,-,Start,SQA_Node1#QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #J:1,J,SQA,-,Start,SQA_Node1#QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD vpart 0 QD c,-,0;S2QDIVTEST_R1:40|S2QDIVTEST_C2:40
 CMD vpart 1 QD c,-,0;
 CMD vpart 2 QD c,-,0;S2QDIVTEST_C2:41
 CMD vrun 2
-LOG NOLA qev: tabela carregada (1612 nos de evento)
-LOG NOLA qdiv: divergencia: o grafo do cliente rodou S2QDIVTEST_R1 (missao S2QDIVTEST) ha 40 s e o host nao (pid 1)
-LOG NOLA qdiv: divergencia: o grafo do cliente rodou S2QDIVTEST_C2 (missao S2QDIVTEST) ha 40 s e o host nao (pid 1)
-LOG NOLA qdiv: reparado: o host repetiu o passo do cliente S2QDIVTEST_R1 (missao S2QDIVTEST, 40 s atras) -> XEndQuestNodeBySID ok teste S1: XEndQuestNodeBySID NAO chamado
-LOG NOLA qdiv: o host vence (N14) em S2QDIVTEST_C2 (missao S2QDIVTEST; teste S1): volta ao estado do host so quem rodou (pid 1 #1, pid 3 #1)
-OUT 
+LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
+LOG quest.qdiv act=detect sid=S2QDIVTEST_R1 quest=S2QDIVTEST age_s=40 pid=1
+LOG quest.qdiv act=detect sid=S2QDIVTEST_C2 quest=S2QDIVTEST age_s=40 pid=1
+LOG quest.qdiv act=repair ok=1 sid=S2QDIVTEST_R1 quest=S2QDIVTEST age_s=40 why=test_s1_skip
+LOG quest.qdiv act=host_win sid=S2QDIVTEST_C2 quest=S2QDIVTEST why=test_s1 targets=1:#1,3:#1
+OUT #B:0,0,c6553f1001234
 VOUT 0 QD=#QD:h,-,0,-,0; S=
-LOG NOLA quest: sessao nova do cliente (pid 2): catch-up de 0 eventos aberto por 60 s
+LOG quest.catchup act=open why=new_session pid=2 events=0 window_s=60
 VOUT 1 QD=#QD:h,-,0,-,0; S=
-LOG NOLA quest: sessao nova do cliente (pid 3): catch-up de 0 eventos aberto por 60 s
+LOG quest.catchup act=open why=new_session pid=3 events=0 window_s=60
 VOUT 2 QD=#QD:h,-,0,-,0; S=
-OUT 
+OUT #B:0,0,c6553f1001234
 VOUT 0 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=
 VOUT 1 QD=#QD:h,-,0,-,1; S=
 VOUT 2 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=
 CMD vpart 1 QD c,-,0;S2QDIVTEST_C2:45
 CMD vrun 1
-LOG NOLA lead: inventario base lido (564 itens de missao); a partir de agora cada item pego vai em copia ao outro
-LOG NOLA qdiv: o host vence (N14) em S2QDIVTEST_C2 (missao S2QDIVTEST; o host ja venceu nesse passo): volta ao estado do host so quem rodou (pid 2 #1)
-OUT 
+LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qdiv act=host_win sid=S2QDIVTEST_C2 quest=S2QDIVTEST why=host_already_won targets=2:#1
+OUT #B:0,0,c6553f1001234#QI:v,1;
 VOUT 0 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=
 VOUT 1 QD=#QD:h,-,0,-,1; S=
 VOUT 2 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=
@@ -43,7 +46,7 @@ CMD vnopart 0 QD
 CMD vnopart 1 QD
 CMD vnopart 2 QD
 CMD vrun 1
-OUT 
+OUT #B:0,0,c6553f1001234#QI:v,1;
 VOUT 0 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=
 VOUT 1 QD=#QD:h,-,0,-,1; S=
 VOUT 2 QD=#QD:h,-,1,S2QDIVTEST_C2,1; S=

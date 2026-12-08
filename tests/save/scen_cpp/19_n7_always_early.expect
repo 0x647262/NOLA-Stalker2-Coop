@@ -22,19 +22,19 @@ CMD file saved/STEAM/SaveGames/Data/22222222222222222222222222222222.sav BBBBBBB
 CMD part B 5,3,c6ad219ea28b4,0,0,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: save do cliente carregado; 3 eventos do host ja estao nele (client_applied.txt)
-LOG NOLA n7: host na sessao 1: cargas=0 saves=0 kh=3 geracao=5 pasta_de_saves=propria
-LOG NOLA n7boot: o save carregado do cliente casa com o do host (campanha c6ad219ea28b4, 3 passos, host 3)
+LOG save.applied act=loaded events=3
+LOG save.session sess=1 hl=0 hs=0 kh=3 gen=5 shared=0
+LOG save.boot act=hostinvsave cli_n=3 kh=3
 CMD t 3
 CMD part B 5,3,c6ad219ea28b4,0,1,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave1: host salvou (#1, kh=3, campanha c6ad219ea28b4): o cliente salva agora
+LOG save.csave1 act=arm hs=1 kh=3 cid=c6ad219ea28b4
 CMD t 22
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB forcedAutoSave
-LOG NOLA csave: XTriggerForcedAutoSave ok=true 
+LOG save.csave act=autosave ok=1 leave=0
 CMD stamp STEAM=2:2;NULL=-
 CMD file saved/STEAM/SaveGames/Data/11111111111111111111111111111111.sav DDDDDDDDDDDDDDDDDDDDDDDDDDDD-one-saved
 CMD t 24
@@ -43,31 +43,31 @@ STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 30
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: jogo do cliente salvo (arquivo de saves mudou); 3 eventos do host registrados como contidos nele
-LOG NOLA csave1: save do cliente = par do save #1 do host (kh=3, campanha c6ad219ea28b4); o cliente tinha 3 passos aplicados
-LOG NOLA n7sv: save do cliente 11111111 guarda 3 passos do host (par #1, 1 guardados) em 0,0,0
+LOG save.csave ok=1 why=file_changed events=3
+LOG save.csave1 ok=1 hs=1 kh=3 cid=c6ad219ea28b4 cli_n=3 next_hs=0
+LOG save.pair_rec ok=1 save=11111111 kh=3 seq=1 rows=1 pos=0,0,0
 CMD t 31
 CMD part J 4,J,q2,n2,go,s2|5,N,sid5
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB quest J q2 n2 go s2 true
-LOG NOLA quest: cliente seq=4 J q2 n2 go s2 -> true 
+LOG save.quest ok=1 seq=4 kind=J res=true a=q2 b=n2 c=go sid=s2
 STUB quest N nil nil nil sid5 true
-LOG NOLA quest: cliente seq=5 N nil nil nil sid5 -> true 
+LOG save.quest ok=1 seq=5 kind=N res=true a=nil b=nil c=nil sid=sid5
 CMD nopart J
 CMD t 33
 CMD part B 5,5,c6ad219ea28b4,0,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave1: host salvou (#2, kh=5, campanha c6ad219ea28b4): o cliente salva agora
+LOG save.csave1 act=arm hs=2 kh=5 cid=c6ad219ea28b4
 CMD t 34
 CMD part J 6,J,q3,n3,go,s3
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB quest J q3 n3 go s3 true
-LOG NOLA quest: cliente seq=6 J q3 n3 go s3 -> true 
+LOG save.quest ok=1 seq=6 kind=J res=true a=q3 b=n3 c=go sid=s3
 STUB forcedAutoSave
-LOG NOLA csave: XTriggerForcedAutoSave ok=true 
+LOG save.csave act=autosave ok=1 leave=0
 CMD nopart J
 CMD stamp STEAM=3:3;NULL=-
 CMD part HLD 0,5,none
@@ -78,30 +78,27 @@ CMD t 52
 CMD part HLD 1,5,AAAAAAAA000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: jogo do cliente salvo (arquivo de saves mudou); 6 eventos do host registrados como contidos nele
-LOG NOLA csave1: save do cliente = par do save #2 do host (kh=5, campanha c6ad219ea28b4); o cliente tinha 6 passos aplicados (diferente do host: o catch-up da proxima carga acerta)
-LOG NOLA n7sv: save do cliente nao identificado (0 arquivos mudaram): o mais novo fica desconhecido ate o proximo save
-LOG NOLA n7: host COMECOU a carregar o save AAAAAAAA (inicio #1, kh=5): o cliente sai do mundo e carrega o save pareado junto (n7always=1); entra quando o mundo do host estiver de pe
-LOG NOLA n7sv: host voltou ao save com 5 passos, mas o save mais novo do cliente e desconhecido (mudou fora do csave): XLoadLastSave normal (antigo)
-STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 32 itens, dinheiro 500; XLoadLastSave ok=true 
+LOG save.csave ok=1 why=file_changed events=6
+LOG save.csave1 ok=1 hs=2 kh=5 cid=c6ad219ea28b4 cli_n=6 next_hs=0
+LOG save.pair_rec ok=0 why=ambiguous changed=0
+LOG save.early act=defer why=hostinvsave save=AAAAAAAA seq=1 kh=5
 CMD t 53
 CMD diefollow
-LOG NOLA n7: morte dos dois jogadores: a proxima carga do host leva o cliente ao save pareado do host
+LOG save.die act=arm
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 54
 CMD part HLD 2,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host comecou a carregar um save (inicio #2) durante um retorno do cliente: o retorno em curso segue o host
+LOG save.early act=defer why=hostinvsave save=22222222 seq=2 kh=5
 CMD t 55
 CMD pawn 2000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA quest: pawn novo do cliente: contagem de eventos aplicados zerada (mundo voltou ao save base)
-LOG NOLA csave: save do cliente carregado; 6 eventos do host ja estao nele (client_applied.txt)
-STUB qiReset
+LOG save.applied act=reset why=new_pawn
+LOG save.applied act=loaded events=6
+LOG save.boot act=hostinvsave cli_n=6 kh=5
 CMD rbdone
 CMD t 56
 CMD tick
@@ -109,14 +106,12 @@ STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 62
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: restaurando o retrato: +[] -[] dinheiro +0
 CMD t 63
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 66
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: ajuste depois das criacoes: +[] -[]
 CMD t 67
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -127,28 +122,26 @@ CMD t 70
 CMD part B 5,6,c6ad219ea28b4,2,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host terminou de carregar (#2, kh=5, 18.0 s depois de comecar): e o save que o cliente ja seguiu cedo; nada mais a fazer
-LOG NOLA n7: RESTAURADO: +0 -0 itens, dinheiro 500 (retrato 500), 0 tipos diferentes do retrato
+LOG save.host_load act=follow why=both_died hl=2
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 hl=2
 CMD t 80
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7boot: o save carregado do cliente tem 6 passos do host e o save do host so 5 (adiantado) e nenhum outro save do cliente da campanha c6ad219ea28b4 tem <= 5 passos: o cliente fica adiantado: os passos a mais sao pulados quando o host os refizer
 CMD t 90
 CMD diefollow
+LOG save.die act=arm
 CMD part HLD 3,3,11111111000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host COMECOU a carregar o save 11111111 (inicio #3, kh=3) depois da morte dos dois: o cliente carrega o save pareado agora, sem esperar o host entrar no mundo
-LOG NOLA n7sv: host voltou ao save com 3 passos, mas o save mais novo do cliente e desconhecido (mudou fora do csave): XLoadLastSave normal (antigo)
-STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 32 itens, dinheiro 500; XLoadLastSave ok=true 
+LOG save.early act=defer why=hostinvsave save=11111111 seq=3 kh=3
 CMD t 91
 CMD pawn 3000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA quest: pawn novo do cliente: contagem de eventos aplicados zerada (mundo voltou ao save base)
-LOG NOLA csave: save do cliente carregado; 6 eventos do host ja estao nele (client_applied.txt)
-STUB qiReset
+LOG save.applied act=reset why=new_pawn
+LOG save.applied act=loaded events=6
+LOG save.boot act=hostinvsave cli_n=6 kh=5
 CMD rbdone
 CMD t 92
 CMD tick
@@ -156,33 +149,31 @@ STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 98
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: restaurando o retrato: +[] -[] dinheiro +0
 CMD t 99
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 102
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: ajuste depois das criacoes: +[] -[]
 CMD t 103
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 106
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: RESTAURADO: +0 -0 itens, dinheiro 500 (retrato 500), 0 tipos diferentes do retrato
 CMD t 110
 CMD part B 5,7,c6ad219ea28b4,3,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7boot: o save carregado do cliente tem 6 passos do host e o save do host so 5 (adiantado) e nenhum outro save do cliente da campanha c6ad219ea28b4 tem <= 5 passos: o cliente fica adiantado: os passos a mais sao pulados quando o host os refizer
-LOG NOLA n7: host terminou de carregar (#3) com kh=5, o cliente seguiu cedo kh=3: os 2 passo(s) a mais vieram depois do inicio da carga e os pares acima de kh=3 ja foram largados, o save pareado e o mesmo; nada mais a fazer
+LOG save.host_load act=follow why=both_died hl=3
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 hl=3
 CMD pawn 4000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA quest: pawn novo do cliente: contagem de eventos aplicados zerada (mundo voltou ao save base)
-LOG NOLA csave: save do cliente carregado; 6 eventos do host ja estao nele (client_applied.txt)
-LOG NOLA n7boot: o save carregado do cliente tem 6 passos do host e o save do host so 5 (adiantado) e nenhum outro save do cliente da campanha c6ad219ea28b4 tem <= 5 passos: o cliente fica adiantado: os passos a mais sao pulados quando o host os refizer
+LOG save.applied act=reset why=new_pawn
+LOG save.applied act=loaded events=6
+LOG save.boot act=hostinvsave cli_n=6 kh=5
 CMD rbdone
 CMD t 120
 CMD tick
@@ -210,47 +201,36 @@ CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 310
 CMD diefollow
-LOG NOLA n7: morte dos dois jogadores: a proxima carga do host leva o cliente ao save pareado do host
+LOG save.die act=arm
 CMD loadok 0
 CMD part HLD 4,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host COMECOU a carregar o save 22222222 (inicio #4, kh=5) depois da morte dos dois: o cliente carrega o save pareado agora, sem esperar o host entrar no mundo
-LOG NOLA n7sv: host voltou ao save com 5 passos, mas o save mais novo do cliente e desconhecido (mudou fora do csave): XLoadLastSave normal (antigo)
-STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 32 itens, dinheiro 500; XLoadLastSave ok=false falhou
-STUB rbDone n7: XLoadLastSave falhou
-LOG NOLA n7: o retorno cedo nao comecou: o cliente segue o host quando ele terminar de carregar
+LOG save.early act=defer why=hostinvsave save=22222222 seq=4 kh=5
 CMD loadok 1
 CMD t 320
 CMD diefollow
 CMD part HLD 5,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host COMECOU a carregar o save 22222222 (inicio #5, kh=5) depois da morte dos dois: o cliente carrega o save pareado agora, sem esperar o host entrar no mundo
-LOG NOLA n7sv: host voltou ao save com 5 passos, mas o save mais novo do cliente e desconhecido (mudou fora do csave): XLoadLastSave normal (antigo)
-STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 32 itens, dinheiro 500; XLoadLastSave ok=true 
+LOG save.early act=defer why=hostinvsave save=22222222 seq=5 kh=5
 CMD t 600
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: o host comecou a carregar ha 280 s e nao terminou (carga cancelada ou falhou): o cliente fica no save pareado que ja carregou; a proxima carga do host e seguida como sempre
-LOG NOLA n7: o recarregamento nao terminou: nada restaurado
 CMD t 700
 CMD part B 5,9,c6ad219ea28b4,4,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host carregou um save (#4, geracao 5): o cliente recarrega junto (n7always=1)
-LOG NOLA n7sv: host voltou ao save com 5 passos, mas o save mais novo do cliente e desconhecido (mudou fora do csave): XLoadLastSave normal (antigo)
+LOG save.host_load act=follow why=both_died hl=4
 STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 32 itens, dinheiro 500; XLoadLastSave ok=true 
+LOG save.host_load act=lshold_rearm ok=1 hl=4
 CMD role host
 CMD kh 5
 CMD hld
 OUT HLD=0,-1,none
 CMD hostload 33333333000000000000000000000000
 CMD hld
-OUT HLD=LOG NOLA n7: host comecou a carregar o save 33333333 (inicio #1, kh=5): avisado ao cliente agora (#HLD)
+OUT HLD=LOG save.hld act=notify seq=1 save=33333333 kh=5
 1,5,33333333000000000000000000000000
 CMD hld
 OUT HLD=1,5,33333333000000000000000000000000

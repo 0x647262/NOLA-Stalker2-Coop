@@ -304,7 +304,7 @@ int main()
     s2r::SteamNote mi;
     bool in = wait_for([&] { return notes.find(s2r::SteamNote::Kind::member_in, &mi) && peer_is("127.0.0.1"); }, 3);
     check("Steam member joins a 1-slot host -> note member_in, relay peer rerouted to the Steam link", in && mi.name == "FriendGal" && mi.n == 2 && mi.max == 2 &&
-                                                                                                          has_log("the one co-op slot follows the Steam lobby member"),
+                                                                                                          has_log("steam.route act=relay_restart why=single_slot_member"),
           s2r::x0_status());
     {
         std::lock_guard<std::recursive_mutex> g(w.mu);
@@ -510,8 +510,8 @@ int main()
         double el = s2r::clock_s() - t;
         mark_free(1);
         Sleep(300);
-        long long ib = log_at("GameEngine::PreExit -> BYE to the other game");
-        long long is = log_at("GameEngine::PreExit -> Steam link thread stopped and joined before the Steam modules unload");
+        long long ib = log_at("net.preexit ok=");
+        long long is = log_at("steam.preexit ok=1");
         check("PreExit while Receive blocks 400 ms: BYE line first, then the link thread joined (< 1.5 s), slot restored, no Steam call after the free, status off",
               ib >= 0 && is > ib && el >= 0.25 && el < 1.5 && after_free() == 0 && *slot == real && st_is("off"), std::to_string(el) + " s, " + s2r::steam_status());
         mark_free(0);
@@ -525,10 +525,10 @@ int main()
         s2r::x0_pre_exit();
         el = s2r::clock_s() - t;
         check("PreExit while Receive never returns: bounded by the 1000 ms join, did-not-stop line, slot restored, no deadlock",
-              back && has_log("Steam link thread did not stop in time") && el >= 0.9 && el < 3.5 && *slot == real && st_is("off"), std::to_string(el) + " s");
+              back && has_log("steam.preexit ok=0 why=timeout") && el >= 0.9 && el < 3.5 && *slot == real && st_is("off"), std::to_string(el) + " s");
         setflag("netsteamwait", "60");
         pump();
-        check("restart refused while the left thread still runs", has_log("not started: the last link thread did not stop"));
+        check("restart refused while the left thread still runs", has_log("steam.start ok=0 why=prev_thread_running"));
         block(0);
         Sleep(200);
         setflag("netsteamwait", "60");
@@ -556,7 +556,7 @@ int main()
         {
             std::lock_guard<std::mutex> g(stub::lmu);
             for (size_t i = n0; i < stub::logs.size(); ++i)
-                if (stub::logs[i].find("Steam link") != std::string::npos) steam_line = true;
+                if (stub::logs[i].find("steam.preexit") != std::string::npos) steam_line = true;
         }
         check("PreExit with no Steam link (net=ip): no-op, no Steam line, returns at once", !steam_line && el < 0.1, std::to_string(el) + " s");
     }

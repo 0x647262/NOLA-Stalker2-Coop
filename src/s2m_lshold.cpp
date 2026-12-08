@@ -120,6 +120,28 @@ namespace
     int g_stripN = 0, g_stripBodies = 0;
     std::string g_stripLast = "none";
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     void strip_load(Arr* raw)
     {
         std::string in(reinterpret_cast<const char*>(raw->data), (size_t)raw->num);
@@ -137,20 +159,20 @@ namespace
         if (rc != s2m_strip::kOk)
         {
             g_stripLast = "refused " + std::to_string(rc);
-            x0::logf("NOLA ldstrip: save load not cleaned (ver=0x%x, strip code %d: %s, %llu ms): the save loads unchanged and the world sweep handles any saved co-op bodies", ver, rc, err.c_str(), ms);
+            x0::logf(x0::LogLevel::Warn, "lshold.strip ok=0 rc=%d ver=0x%x ms=%llu err=%s", rc, ver, ms, lf_q(err).c_str());
             return;
         }
         if (rep.removed[0] == 0 || rep.raw.empty())
         {
             g_stripLast = "clean";
-            x0::logf("NOLA ldstrip: save load clean (ver=0x%x, 0 co-op bodies, %llu ms)", ver, ms);
+            x0::logf("lshold.strip ok=1 bodies=0 ver=0x%x ms=%llu", ver, ms);
             return;
         }
         void* p = reinterpret_cast<MallocFn>(exe() + kMalloc)((uint64_t)rep.raw.size(), 0);
         if (!p)
         {
             g_stripLast = "malloc failed";
-            x0::logf("NOLA ldstrip: FMemory::Malloc of the cleaned save failed (ver=0x%x): the save loads unchanged", ver);
+            x0::logf(x0::LogLevel::Warn, "lshold.strip ok=0 why=malloc_fail ver=0x%x", ver);
             return;
         }
         std::memcpy(p, rep.raw.data(), rep.raw.size());
@@ -160,8 +182,8 @@ namespace
         raw->max = (int32_t)rep.raw.size();
         g_stripBodies += (int)rep.removed[0];
         g_stripLast = rep.summary();
-        x0::logf("NOLA ldstrip: saved co-op bodies (Nola_ or old S2Coop_ units) removed from the save before it loads (ver=0x%x): %s, %zu -> %zu B raw, %llu ms", ver, rep.summary().c_str(), in.size(),
-                 rep.raw.size(), ms);
+        x0::logf("lshold.strip ok=1 bodies=%zu ver=0x%x in_b=%zu out_b=%zu ms=%llu summary=%s",
+                 rep.removed[0], ver, in.size(), rep.raw.size(), ms, lf_q(rep.summary()).c_str());
     }
 
     bool relay_rx(uint64_t& rx)
@@ -179,7 +201,7 @@ namespace
         std::string k = sess_key();
         if (!x0::is_client() || !s2r::x0_active() || k != g_sess)
         {
-            if (g_joined) x0::logf("NOLA lshold: session changed (%s): the next client load waits for the host world again", k.c_str());
+            if (g_joined) x0::logf("lshold.session act=reset sess=%s", lf_q(k).c_str());
             g_joined = false;
             g_sess = k;
             if (!x0::is_client() || !s2r::x0_active()) return;
@@ -194,7 +216,7 @@ namespace
                 g_rearmUntil = 0;
                 g_rearmPawn = 0;
                 g_joined = true;
-                x0::log("NOLA lshold: client is in the host's session: later loads keep the client's save bytes and wait at the end of the loading screen for the host world (lsgate)");
+                x0::log("lshold.session act=joined");
             }
         }
     }
@@ -217,7 +239,7 @@ namespace
     void del_free(Del* d)
     {
         auto fr = reinterpret_cast<FreeFn>(exe() + kFree);
-        if (!del_free_seh(d, fr)) x0::log(x0::LogLevel::Error, "NOLA lshold: del_free exception while releasing held load delegate");
+        if (!del_free_seh(d, fr)) x0::log(x0::LogLevel::Error, "lshold.del_free ok=0 why=exception");
         d->data = nullptr;
         d->size = 0;
     }
@@ -240,12 +262,12 @@ namespace
         g_h.on = false;
         g_h.del = Del{};
         g_h.raw = Arr{};
-        x0::logf("NOLA lshold: load #%d released after %.1f s (%s, %d B raw)", g_n, held, how, a.num);
+        x0::logf("lshold.release seq=%d how=%s held_s=%.1f raw_b=%d", g_n, how, held, a.num);
         g_pass = true;
         reinterpret_cast<GateFn>(g_tramp)(d, g_h.code, &a);
         g_pass = false;
         del_free(d);
-        x0::logf("NOLA lshold: load #%d deserialised", g_n);
+        x0::logf("lshold.deserialized seq=%d", g_n);
     }
 
     void release_stock(const std::string& why)
@@ -255,8 +277,8 @@ namespace
         s2n_join_api_want(&br, &none);
         if (F_ldstrip.on() && g_h.raw.data && g_h.raw.num > 0) strip_load(&g_h.raw);
         g_last = "stock: " + why;
-        x0::logf("NOLA lshold: %s: the client's own save loads unchanged and the host's world follows in the world (sxjoin)", why.c_str());
-        resume(g_h.raw, "own save");
+        x0::logf("lshold.fallback why=%s", lf_q(why).c_str());
+        resume(g_h.raw, "own_save");
     }
 
     void apply_splice(const std::string& raw, const std::string& detail)
@@ -274,11 +296,10 @@ namespace
         reinterpret_cast<FreeFn>(exe() + kFree)(g_h.raw.data);
         Arr a{static_cast<uint8_t*>(p), (int32_t)raw.size(), (int32_t)raw.size()};
         g_last = "host world " + g_h.id;
-        x0::logf("NOLA lshold: host world of save #%d (kh=%d, campaign %s) %s: %s", g_h.hs, g_h.kh, g_h.cid.c_str(),
-                 g_h.fresh ? "loads with the host save's player (hostinvsave/other campaign)" : "loads with this client's own character", detail.c_str());
+        x0::logf("lshold.apply ok=1 mode=%s hs=%d kh=%d cid=%s detail=%s", g_h.fresh ? "host_player" : "client_char", g_h.hs, g_h.kh, g_h.cid.c_str(), lf_q(detail).c_str());
         if (x0::fi("hostinvsave", 1) == 1 || x0::fi("sharedstash", 1) == 1)
             s2m_vault::client_on_host_save_loaded(g_h.hguid, g_h.hs, g_h.kh);
-        resume(a, g_h.fresh ? "host world" : "host world + own character");
+        resume(a, g_h.fresh ? "host_world" : "host_world_spliced");
     }
 
     void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids,
@@ -388,10 +409,9 @@ namespace
         const float ovX = hasOverridePos ? static_cast<float>(sn.x) : 0.0f;
         const float ovY = hasOverridePos ? static_cast<float>(sn.y) : 0.0f;
         const float ovZ = hasOverridePos ? static_cast<float>(sn.z) : 0.0f;
-        x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s%s%s", k.id.c_str(), k.hs, k.kh,
-                 g_h.cid.c_str(), k.data.size(), a.cid ? a.cid->c_str() : "-", a.n, g_h.fresh ? "other campaign, the host save's player is used" : "splice with this client's character",
-                 hostProgressed ? " (host progressed: keepPos=true)" : "",
-                 hasOverridePos ? " (live host overridePos)" : "");
+        x0::logf("lshold.pkg_recv id=%s mode=%s hs=%d kh=%d cid=%s pkg_b=%zu cli_cid=%s cli_n=%d keep_pos=%d override_pos=%d",
+                 k.id.c_str(), g_h.fresh ? "host_player" : "splice", k.hs, k.kh, g_h.cid.c_str(), k.data.size(),
+                 a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, hasOverridePos ? 1 : 0);
         std::thread nw(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids),
                        hasOverridePos, ovX, ovY, ovZ);
         {
@@ -436,7 +456,7 @@ namespace
         if (t >= g_h.logAt)
         {
             g_h.logAt = t + 10;
-            x0::logf("NOLA lshold: load #%d held in the loading screen for the host world %s (%s %s, %.0f s)", g_n, g_h.id.c_str(), st.c_str(), d.c_str(), t - g_h.t0);
+            x0::logf("lshold.wait seq=%d id=%s state=%s held_s=%.0f detail=%s", g_n, g_h.id.c_str(), st.c_str(), t - g_h.t0, lf_q(d).c_str());
         }
     }
 
@@ -467,7 +487,7 @@ namespace
                 g.rawNum = raw->data && raw->num > 0 ? (uint64_t)raw->num : 0;
             }
             if (y != lsh::Why::off && y != lsh::Why::host && y != lsh::Why::notload)
-                x0::logf("NOLA lshold: save load not held (%s, %llu B raw)", lsh::why_name(y), (unsigned long long)g.rawNum);
+                x0::logf("lshold.skip why=%s raw_b=%llu", lsh::why_name(y), (unsigned long long)g.rawNum);
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
             return;
         }
@@ -475,7 +495,7 @@ namespace
         std::wstring br = x0::bridge_dir();
         if (!s2n_join_api_want(&br, &reqId))
         {
-            x0::logf(x0::LogLevel::Error, "NOLA lshold: sx_want.txt write failed for request %s: releasing stock client save immediately", reqId.c_str());
+            x0::logf(x0::LogLevel::Error, "lshold.want ok=0 id=%s why=write_fail", reqId.c_str());
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
             return;
         }
@@ -498,7 +518,7 @@ namespace
         relay_rx(g_h.rx);
         g_h.id = std::move(reqId);
         g_last = "holding " + g_h.id;
-        x0::logf("NOLA lshold: load #%d: the client's save (%d B raw) waits in the loading screen for the host world (request %s, sx_want ok=true)", g_n, g_h.raw.num, g_h.id.c_str());
+        x0::logf("lshold.hold seq=%d id=%s raw_b=%d", g_n, g_h.id.c_str(), g_h.raw.num);
     }
 
     void install()
@@ -511,7 +531,7 @@ namespace
         if (!eq_seh(b + kGate, kGateA, sizeof kGateA) || !eq_seh(b + kGate + 15, kGateB, sizeof kGateB) ||
             !eq_seh(b + kMalloc, kMallocSig, sizeof kMallocSig) || !eq_seh(b + kFree, kFreeSig, sizeof kFreeSig))
         {
-            x0::log("NOLA lshold: save load gate exe+0x389e3b8 / FMemory with unexpected bytes: load-screen hold NOT installed");
+            x0::log(x0::LogLevel::Warn, "lshold.install ok=0 why=sig_mismatch rva=0x389e3b8");
             return;
         }
         g_det = new x0::hot::Detour((uint64_t)(b + kGate), (uint64_t)&gate_detour, &g_tramp);
@@ -520,11 +540,10 @@ namespace
             delete g_det;
             g_det = nullptr;
             g_tramp = 0;
-            x0::log("NOLA lshold: detour of the save load gate exe+0x389e3b8 failed: load-screen hold NOT installed");
+            x0::log(x0::LogLevel::Warn, "lshold.install ok=0 why=detour_fail rva=0x389e3b8");
             return;
         }
-        x0::logf("NOLA lshold: save load gate exe+0x389e3b8 hooked (client hold %s, co-op bodies stripped from loaded saves %s)", x0::is_client() && F_lshold.on() ? "on" : "off",
-                 F_ldstrip.on() ? "on" : "off");
+        x0::logf("lshold.install ok=1 rva=0x389e3b8 hold=%d ldstrip=%d", x0::is_client() && F_lshold.on() ? 1 : 0, F_ldstrip.on() ? 1 : 0);
     }
 
     void init()
@@ -548,5 +567,5 @@ extern "C" void s2m_lshold_rearm()
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     g_rearmPawn = pw.valid() ? pw.address() : 0;
     g_rearmUntil = x0::now() + 20.0;
-    x0::logf("NOLA lshold: rearmed for host reload (pawn=0x%llx, grace=20s)", (unsigned long long)g_rearmPawn);
+    x0::logf("lshold.rearm pawn=0x%llx grace_s=20", (unsigned long long)g_rearmPawn);
 }

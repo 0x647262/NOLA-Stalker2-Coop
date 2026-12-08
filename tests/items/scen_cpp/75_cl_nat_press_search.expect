@@ -1,12 +1,12 @@
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 STUB inter BP_AI_Human_C_8 0
 STUB natown BP_AI_Human_C_8 1
-LOG NOLA persist: 0 itens de slot em s2u_equip.tsv
-LOG NOLA cloot: s2u_equip.tsv ausente ou vazio: pentes das armas nao previstos (clammo so acerta a municao solta)
-LOG NOLA cloot: BP_AI_Human_C_7: o corpo nativo BP_AI_Human_C_8 (uid=801) vira o corpo de saque, sem corpo extra (clnat): tirados=0 criados=0 lista=EcoMedkit*1
+LOG items.equip_load ok=0 file=s2u_equip.tsv items=0
+LOG loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv
+LOG loot.cl_nat_bind ok=1 hid=BP_AI_Human_C_7 uid=801 actor=BP_AI_Human_C_8 rm=0 add=0 list=EcoMedkit*1
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
-LOG NOLA cloot: corpo nativo de BP_AI_Human_C_7 pronto (BP_AI_Human_C_8) lista=EcoMedkit*1
+LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1 want=EcoMedkit*1
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1
@@ -15,13 +15,13 @@ INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 PRESS BP_AI_Human_C_8 search
 STUB inter BP_AI_Human_C_8 0
 STUB create NegodaPDA 801 1
-LOG NOLA cloot: corpo nativo de BP_AI_Human_C_7 acompanha a lista nova do host: tirados=0 criados=1 lista=EcoMedkit*1.NegodaPDA*1
+LOG loot.cl_nat_sync hid=BP_AI_Human_C_7 rm=0 add=1 list=EcoMedkit*1.NegodaPDA*1
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
-LOG NOLA cloot: corpo nativo de BP_AI_Human_C_7 pronto (BP_AI_Human_C_8) lista=EcoMedkit*1.NegodaPDA*1
+LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1.NegodaPDA*1 want=EcoMedkit*1.NegodaPDA*1
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1
-LOG NOLA cloot 10 s (client): entradas=1 corpos=1 pedidos=0 prontos=2 largados=0 falhas=0 retiradas=0 aceitas=0 recusadas=0 recontagens=0 negados=0 copias=0 inertes=0 ms=0.0 nativos=1 tirados=0 tirados_host=0 sumidos=0 guardados=1 removidos_host=0 gc=2 keep=1
+LOG loot.cl_stat10 role=client entries=1 bodies=1 spawn=0 live=2 drop=0 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=1 rm=0 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
 MARK t=quest-item-listed
 INV BP_AI_Human_C_8 EcoMedkit*1 NegodaPDA*1
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
@@ -37,7 +37,7 @@ PRESS BP_AI_Human_C_8 search
 STUB inter BP_AI_Human_C_8 0
 STUB remove EcoMedkit BP_AI_Human_C_8 1
 STUB remove NegodaPDA BP_AI_Human_C_8 1
-LOG NOLA cloot: corpo nativo de BP_AI_Human_C_7 esvaziado como no host: fica no mundo sem interacao
+LOG loot.cl_nat_empty hid=BP_AI_Human_C_7
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
 MARK t=emptied

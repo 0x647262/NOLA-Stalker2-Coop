@@ -2,6 +2,7 @@
 #include <cstring>
 #include <excpt.h>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -31,6 +32,28 @@ namespace
     };
     St g;
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     bool table()
     {
         if (g.loaded != 0) return g.loaded > 0;
@@ -38,12 +61,12 @@ namespace
         std::string text;
         if (!x0::data("s2u_qobj.tsv", text))
         {
-            x0::log("NOLA qhostonly: falta s2u_qobj.tsv: nenhum objetivo bloqueado");
+            x0::log(x0::LogLevel::Warn, "qobj.load ok=0 why=missing_tsv file=s2u_qobj.tsv");
             return false;
         }
         int n = qobj::parse(text, g.tab);
         g.loaded = 1;
-        x0::logf("NOLA qhostonly: tabela carregada (%d objetivos de missao com guid)", n);
+        x0::logf("qobj.load ok=1 count=%d file=s2u_qobj.tsv", n);
         return true;
     }
 
@@ -88,7 +111,7 @@ namespace
         if (r && g.logged < 20)
         {
             ++g.logged;
-            x0::logf("NOLA qhostonly: %s e objetivo da missao %s (no %s; %d guids de componente)", name.c_str(), r->quest.c_str(), r->node.c_str(), (int)gs.size());
+            x0::logf("qobj.match quest=%s node=%s actor=%s guids=%d", lf_q(r->quest).c_str(), lf_q(r->node).c_str(), lf_q(name).c_str(), (int)gs.size());
         }
         qobj::cache_put(g.row, a.address(), name, r);
         return r;
@@ -105,7 +128,7 @@ namespace
         if (!qobj::block(true, true, r, r && s2m_solo_quest_muted(r->quest.c_str()))) return false;
         double now = x0::now();
         bool warn = qobj::warn_due(g.gate, now, x0::fd("qhostonlygap", 3));
-        x0::logf("NOLA qhostonly: toque do cliente em %s bloqueado (missao %s)", x0::obj_name(a).c_str(), r->quest.c_str());
+        x0::logf("qobj.block act=client_interact quest=%s actor=%s", lf_q(r->quest).c_str(), lf_q(x0::obj_name(a)).c_str());
         if (warn) x0::ui_msg("qhostonly", nola_text::tx(nola_text::T::qhostonly_block), x0::fd("qhostonlygap", 3));
         return true;
     }
@@ -119,7 +142,7 @@ namespace
         g.sumAt = now + 10;
         if (g.gate.blocked == g.lastBlocked) return;
         g.lastBlocked = g.gate.blocked;
-        x0::logf("NOLA qhostonly 10 s: qhostonly=%d bloqueados=%d avisos=%d", (int)x0::fi("qhostonly", 1), g.gate.blocked, g.gate.warns);
+        x0::logf("qobj.stat10 on=%d blocked=%d warns=%d", (int)x0::fi("qhostonly", 1), g.gate.blocked, g.gate.warns);
     }
 
     void qobj_init()

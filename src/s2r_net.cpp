@@ -28,6 +28,28 @@ namespace s2r
         {
             return nola::diag::now();
         }
+
+        std::string lf_quote(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
     }
 
     static std::string fmt(const char* f, ...)
@@ -1659,7 +1681,7 @@ namespace s2r
             }
             if (nola::diag::enabled() && out.size() > guess)
                 nola::diag::note("P1|net|inflate|grow", "grow", p1_now(), [&] {
-                    return "NOLA P1 inflate: output grew past reserve (" + std::to_string(out.size()) + " > " + std::to_string(guess) + " B, input " + std::to_string(data.size()) + " B)";
+                    return "net.diag act=inflate_grow out_b=" + std::to_string(out.size()) + " guess_b=" + std::to_string(guess) + " in_b=" + std::to_string(data.size());
                 });
             return true;
         }
@@ -1901,7 +1923,7 @@ namespace s2r
                 if (tl_raw.capacity() > 262144) std::string().swap(tl_raw);
                 if (nola::diag::enabled())
                     nola::diag::note("P1|net|inflate|fail", "fail", p1_now(), [&] {
-                        return "NOLA P1 inflate failed: " + zerr + " (wire " + std::to_string(data.size()) + " B)";
+                        return "net.diag act=inflate_fail err=" + lf_quote(zerr) + " wire_b=" + std::to_string(data.size());
                     });
                 err = "error('Error -3 while decompressing data: " + zerr + "')";
                 return Unpack::corrupt;
@@ -2293,7 +2315,7 @@ namespace s2r
                         auto& tags = x1_tags_[hx];
                         for (auto& kv : x1_tag_sizes(x1v)) tags[kv.first] = std::max(tags[kv.first], kv.second);
                         nola::diag::note("P1|net|x1tags", "build", p1_now(), [&] {
-                            return "NOLA P1 x1 tags: view=" + std::to_string(hi) + " len=" + std::to_string(x1v.size()) + " tags=" + std::to_string(tags.size());
+                            return "net.diag act=x1_tags view=" + std::to_string(hi) + " len_b=" + std::to_string(x1v.size()) + " tags=" + std::to_string(tags.size());
                         });
                     }
                     hdrs[hi] = pack(T_HDR, mm);
@@ -2605,7 +2627,7 @@ namespace s2r
             std::string cur;
             bool bad = false;
             if (read_text_strip(p(L"sx_req.txt"), cur, bad) && DeleteFileW(p(L"sx_req.txt").c_str()))
-                say_(fmt("relay sx: request %s left in sx_req.txt by an earlier run removed: no client asks for it", bad ? "?" : cur.c_str()));
+                say_(fmt("net.sx act=stale_req_removed req=%s why=earlier_run", bad ? "?" : cur.c_str()));
         }
 
         SaveXfer::~SaveXfer()
@@ -2684,7 +2706,7 @@ namespace s2r
                     if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(wid + "\n"))) throw SxError("OSError('sx_req.txt.tmp')");
                     if (!fs::replace(p(L"sx_req.txt.tmp"), p(L"sx_req.txt"))) throw SxError("PermissionError('sx_req.txt')");
                     stats.req++;
-                    say_(fmt("relay sx: client asked for the host save (request %s) -> sx_req.txt", wid.c_str()));
+                    say_(fmt("net.sx act=req_written req=%s file=sx_req.txt", wid.c_str()));
                 }
                 req_id_ = wid;
                 req_at_ = now_;
@@ -2794,7 +2816,7 @@ namespace s2r
                         got.assign(m.begin() + (ptrdiff_t)nl + 1, m.end());
                         uint64_t sum = 0;
                         for (auto& g : got) { if (g) { g = 1; ++sum; } }
-                        say_(fmt("relay sx: resuming request %s: %llu/%llu chunks already here", want_id_.c_str(), (unsigned long long)sum, (unsigned long long)n));
+                        say_(fmt("net.sx act=resume req=%s got=%llu total=%llu", want_id_.c_str(), (unsigned long long)sum, (unsigned long long)n));
                     }
                 }
             }
@@ -2841,7 +2863,7 @@ namespace s2r
             stats.asked = 0;
             last_recv_ = now_;
             last_stall_ = 0;
-            if (!expected_ok_) say_(fmt("relay sx: request %s is not a canonical chunk id; chunks will be ignored", want_id_.c_str()));
+            if (!expected_ok_) say_(fmt("net.sx act=bad_req_id req=%s why=non_canonical", want_id_.c_str()));
             map_dirty_ = true;
         }
 
@@ -2868,7 +2890,7 @@ namespace s2r
             if (z::crc32(b) != crc_)
             {
                 stats.crcbad++;
-                say_(fmt("relay sx: request %s CRC32 bad: asking every chunk again", want_id_.c_str()));
+                say_(fmt("net.sx act=crc_bad req=%s retry=%llu", want_id_.c_str(), (unsigned long long)(stats.crc_retry + 1)));
                 got_.assign((size_t)n_, 0);
                 remaining_ = n_;
                 stats.got = 0;
@@ -2901,7 +2923,7 @@ namespace s2r
             stats.done++;
             double sx_el = std::max(0.001, now_ - start_at_);
             double sx_kbps = (double)b.size() / (1024.0 * sx_el);
-            say_(fmt("relay sx: request %s complete: %llu B in %.2fs (%.1f KB/s, dup=%llu crc_retry=%llu) -> sx_in.pkg",
+            say_(fmt("net.sx act=complete req=%s size_b=%llu dur_s=%.2f rate_kbps=%.1f dup=%llu crc_retry=%llu",
                      want_id_.c_str(), (unsigned long long)b.size(), sx_el, sx_kbps, (unsigned long long)stats.dup, (unsigned long long)stats.crc_retry));
             reset();
             want_id_ = "done:" + want_id_;
@@ -2963,16 +2985,16 @@ namespace s2r
                 now - last_recv_ >= 10 && now - last_stall_ >= 10)
             {
                 last_stall_ = now;
-                say_(fmt("relay sx: request %s stalled at %llu/%llu for %.0f s (asked=%llu dup=%llu last chunk %.1f s ago)",
+                say_(fmt("net.sx act=stalled req=%s got=%llu total=%llu age_s=%.1f asked=%llu dup=%llu",
                          want_id_.c_str(), (unsigned long long)(n_ - remaining_), (unsigned long long)n_,
-                         now - last_recv_, (unsigned long long)asked_.size(), (unsigned long long)stats.dup, now - last_recv_));
+                         now - last_recv_, (unsigned long long)asked_.size(), (unsigned long long)stats.dup));
             }
             if (!req_id_.empty() && now - req_at_ > SX_REQ_LIVE)
             {
                 std::string cur;
                 bool bad = false;
                 if (read_text_strip(p(L"sx_req.txt"), cur, bad) && !bad && cur == req_id_ && DeleteFileW(p(L"sx_req.txt").c_str()))
-                    say_(fmt("relay sx: request %s dropped from sx_req.txt (no client asks for it now)", req_id_.c_str()));
+                    say_(fmt("net.sx act=req_dropped req=%s why=no_client", req_id_.c_str()));
                 req_id_.clear();
             }
             auto done = [&] { return want_id_.rfind("done:", 0) == 0; };
@@ -3000,7 +3022,7 @@ namespace s2r
                     reset();
                     has_want_ = true;
                     want_id_ = wid;
-                    say_(fmt("relay sx: asking the host for its save (request %s)", wid.c_str()));
+                    say_(fmt("net.sx act=ask req=%s", wid.c_str()));
                 }
             }
             if (!has_want_ || done() || now < next_want_) return;
@@ -3355,7 +3377,7 @@ namespace s2r
                 by_addr[ak] = i;
                 refused.erase(ak);
                 roster_dirty = true;
-                say(fmt("relay hub: pid %d admitted from %s (sid=%s); players %d of %d", k.pid, ak.c_str(), sid.empty() ? "-" : sid.c_str(), count(), max));
+                say(fmt("net.hub act=admit pid=%d addr=%s sid=%s players=%d max=%d", k.pid, ak.c_str(), sid.empty() ? "-" : sid.c_str(), count(), max));
             }
 
             void drop(int i, const std::string& why)
@@ -3368,14 +3390,14 @@ namespace s2r
                 k = Conn{};
                 k.last_sid = ls;
                 roster_dirty = true;
-                say(fmt("relay hub: pid %d %s (sid=%s, %s); players %d of %d", pid, why.c_str(), sid.empty() ? "-" : sid.c_str(), ak.c_str(), count(), max));
+                say(fmt("net.hub act=drop why=%s pid=%d sid=%s addr=%s players=%d max=%d", lf_quote(why).c_str(), pid, sid.empty() ? "-" : sid.c_str(), ak.c_str(), count(), max));
             }
 
             void refuse(const sockaddr_in& from, const std::string& ak, double now)
             {
                 auto it = refused.find(ak);
                 if (it != refused.end() && now - it->second < 1.0) return;
-                if (it == refused.end()) say(fmt("relay hub: FULL: %s refused (max %d clients)", ak.c_str(), max));
+                if (it == refused.end()) say(fmt("net.hub act=refuse why=full addr=%s max=%d", ak.c_str(), max));
                 refused[ak] = now;
                 V o = V::Object();
                 o.set("max", V::Int(max));
@@ -3452,7 +3474,7 @@ namespace s2r
                     if (rc < 0)
                     {
                         st.badpeer++;
-                        warn("peer", "corrupt T_FRAG datagram");
+                        warn("peer", "net.frag err=corrupt_frag");
                         return;
                     }
                     if (i >= 0)
@@ -3466,7 +3488,7 @@ namespace s2r
                     if (proto::is_frag(reasm))
                     {
                         st.badpeer++;
-                        warn("peer", "nested T_FRAG datagram");
+                        warn("peer", "net.frag err=nested_frag");
                         return;
                     }
                     data = reasm;
@@ -3484,7 +3506,7 @@ namespace s2r
                         if (const V* v = bo.get("sid")) bsid = js::py_str(*v);
                     ++byes_rx;
                     view_bye(i, bsid, true);
-                    drop(i, "left (BYE: the client game is closing)");
+                    drop(i, "bye");
                     return;
                 }
                 if (!s2)
@@ -3494,7 +3516,7 @@ namespace s2r
                     std::string err;
                     proto::unpack(data, t, o, err);
                     st.badpeer++;
-                    warn("peer", err);
+                    warn("peer", "net.err act=unpack err=" + lf_quote(err));
                     return;
                 }
                 if (i < 0)
@@ -3507,7 +3529,7 @@ namespace s2r
                         if (proto::unpack(data, t2, obj, err) != proto::Unpack::ok || obj.t != V::object)
                         {
                             st.badpeer++;
-                            warn("peer", "corrupt datagram: " + err);
+                            warn("peer", "net.err act=hdr_corrupt err=" + lf_quote(err));
                             return;
                         }
                         std::string sid = js::py_str(proto::get_or_null(obj, "sid"));
@@ -3515,7 +3537,7 @@ namespace s2r
                         {
                             Conn& o = c[(size_t)j];
                             if (!o.used || o.sid.empty() || o.sid != sid) continue;
-                            say(fmt("relay hub: pid %d moved %s -> %s (same sid %s)", o.pid, o.akey.c_str(), ak.c_str(), sid.c_str()));
+                            say(fmt("net.hub act=move pid=%d from=%s to=%s sid=%s", o.pid, o.akey.c_str(), ak.c_str(), sid.c_str()));
                             by_addr.erase(o.akey);
                             o.addr = from;
                             o.akey = ak;
@@ -3572,7 +3594,7 @@ namespace s2r
                 {
                     k.up = true;
                     roster_dirty = true;
-                    say(fmt("relay hub: pid %d back after %.0f s silent", k.pid, now - k.silent_at));
+                    say(fmt("net.hub act=back pid=%d silent_s=%.0f", k.pid, now - k.silent_at));
                 }
                 if (typ == proto::T_SXW)
                 {
@@ -3582,7 +3604,7 @@ namespace s2r
                     }
                     catch (const std::exception& ex)
                     {
-                        warn("sx", std::string("save transfer: ") + ex.what());
+                        warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
                     }
                     return;
                 }
@@ -3612,7 +3634,7 @@ namespace s2r
                             std::string sid = js::py_str(proto::get_or_null(*h, "sid"));
                             if (sid != k.sid)
                             {
-                                if (!k.sid.empty()) say(fmt("relay hub: pid %d new session sid=%s (was %s)", k.pid, sid.c_str(), k.sid.c_str()));
+                                if (!k.sid.empty()) say(fmt("net.hub act=new_sid pid=%d sid=%s prev_sid=%s", k.pid, sid.c_str(), k.sid.c_str()));
                                 k.sid = sid;
                                 roster_dirty = true;
                             }
@@ -3621,12 +3643,12 @@ namespace s2r
                 else if (e == proto::Assembler::Err::proto)
                 {
                     st.badpeer++;
-                    warn("peer", msg);
+                    warn("peer", "net.err act=proto err=" + lf_quote(msg));
                 }
                 else
                 {
                     st.badpeer++;
-                    warn("peer", "corrupt datagram: " + msg);
+                    warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
                 }
             }
 
@@ -3656,7 +3678,7 @@ namespace s2r
                 {
                     q.push_back(wid);
                     sxs.req++;
-                    say(fmt("relay sx: pid %d asked for the host save (request %s); join queue %d", k.pid, wid.c_str(), (int)q.size()));
+                    say(fmt("net.sx act=hub_ask pid=%d req=%s queue=%d", k.pid, wid.c_str(), (int)q.size()));
                 }
                 pkg_next(now);
                 V o = V::Object();
@@ -3691,7 +3713,7 @@ namespace s2r
                 int asking = 0;
                 for (auto& k : c)
                     if (k.used && k.want_id == id) ++asking;
-                say(fmt("relay sx: host package %s ready (%llu B) for %d asking client(s)", id.c_str(), (unsigned long long)g.b.size(), asking));
+                say(fmt("net.sx act=pkg_ready req=%s size_b=%llu asking=%d", id.c_str(), (unsigned long long)g.b.size(), asking));
                 while ((int)pkgs.size() > max + 1)
                 {
                     auto old = pkgs.begin();
@@ -3714,7 +3736,7 @@ namespace s2r
                         ++j;
                         continue;
                     }
-                    say(fmt("relay sx: request %s dropped from the join queue (no client asks for it now)", j->c_str()));
+                    say(fmt("net.sx act=queue_drop req=%s why=no_client", j->c_str()));
                     j = q.erase(j);
                 }
                 if (q.empty())
@@ -3722,7 +3744,7 @@ namespace s2r
                     std::string cur;
                     bool bad = false;
                     if (read_text_strip(p(L"sx_req.txt"), cur, bad) && DeleteFileW(p(L"sx_req.txt").c_str()))
-                        say(fmt("relay sx: join queue empty, request %s removed from sx_req.txt", bad ? "?" : cur.c_str()));
+                        say(fmt("net.sx act=queue_empty req=%s", bad ? "?" : cur.c_str()));
                     return;
                 }
                 std::string head = q.front();
@@ -3733,7 +3755,7 @@ namespace s2r
                 if (cur == head) return;
                 if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(head + "\n"))) throw std::runtime_error("OSError('sx_req.txt.tmp')");
                 if (!fs::replace(p(L"sx_req.txt.tmp"), p(L"sx_req.txt"))) throw std::runtime_error("PermissionError('sx_req.txt')");
-                say(fmt("relay sx: join queue head %s -> sx_req.txt (%d waiting)", head.c_str(), (int)q.size()));
+                say(fmt("net.sx act=queue_head req=%s waiting=%d", head.c_str(), (int)q.size()));
             }
 
             proto::Sender::Err out(proto::Sender& snd, const std::string& txt, double now, Stats& st, uint64_t& tot_sent, std::string& msg)
@@ -3875,12 +3897,12 @@ namespace s2r
                                     pi = packed.emplace(sk, proto::pack(proto::T_APP, a->second)).first;
                                     if (nola::diag::enabled())
                                         nola::diag::note("P1|net|appcache|miss", "miss", p1_now(), [&] {
-                                            return "NOLA P1 app cache miss: sender=" + std::to_string(k.pid) + " app=" + hh + " wire=" + std::to_string(pi->second.size());
+                                            return "net.diag act=appcache_miss pid=" + std::to_string(k.pid) + " app=" + hh + " wire_b=" + std::to_string(pi->second.size());
                                         });
                                 }
                                 else if (nola::diag::enabled())
                                     nola::diag::note("P1|net|appcache|hit", "hit", p1_now(), [&] {
-                                        return "NOLA P1 app cache hit: sender=" + std::to_string(k.pid) + " app=" + hh + " wire=" + std::to_string(pi->second.size());
+                                        return "net.diag act=appcache_hit pid=" + std::to_string(k.pid) + " app=" + hh + " wire_b=" + std::to_string(pi->second.size());
                                     });
                                 if (proto::send_maybe_frag(pi->second, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
                                                            [&](const std::string& wdg) { return send(wdg, j.addr); }))
@@ -3953,9 +3975,9 @@ namespace s2r
                         k.up = false;
                         k.silent_at = now;
                         roster_dirty = true;
-                        say(fmt("relay hub: pid %d silent: no datagram for %.0f s", k.pid, age));
+                        say(fmt("net.hub act=silent pid=%d age_s=%.0f", k.pid, age));
                     }
-                    if (!k.up && cfg.slot_left > 0 && age >= cfg.slot_left) drop(i, fmt("freed: no datagram for %.0f s", age));
+                    if (!k.up && cfg.slot_left > 0 && age >= cfg.slot_left) drop(i, "timeout");
                 }
                 for (auto pe = pre_frag.begin(); pe != pre_frag.end();)
                 {
@@ -3984,7 +4006,7 @@ namespace s2r
                     }
                     catch (const std::exception& ex)
                     {
-                        warn("sx", std::string("save transfer: ") + ex.what());
+                        warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
                     }
                 }
                 fan_out(now);
@@ -4058,7 +4080,7 @@ namespace s2r
             void drop(int v, const char* why)
             {
                 if (cv[v].pid < 0) return;
-                say(fmt("relay: player pid %d (view %d, sid=%s) %s", cv[v].pid, v, cv[v].sid.c_str(), why));
+                say(fmt("net.peer act=drop why=%s pid=%d view=%d sid=%s", lf_quote(why).c_str(), cv[v].pid, v, cv[v].sid.empty() ? "-" : cv[v].sid.c_str()));
                 view_bye(v, cv[v].sid, false);
                 cv[v] = CView{};
             }
@@ -4070,7 +4092,7 @@ namespace s2r
                 if (proto::unpack(data, t2, obj, err) != proto::Unpack::ok || obj.t != js::V::object)
                 {
                     st.badpeer++;
-                    warn("peer", "corrupt datagram: " + err);
+                    warn("peer", "net.err act=crx_corrupt err=" + lf_quote(err));
                     return;
                 }
                 if (typ == proto::T_FULL)
@@ -4080,7 +4102,7 @@ namespace s2r
                     if (const js::V* m = obj.get("max")) py_int(*m, mx);
                     if (!full || now - full_at >= 30)
                     {
-                        say(fmt("relay: the host is FULL (max %lld clients): this game was not admitted", (long long)mx));
+                        say(fmt("net.peer act=refused why=host_full max=%lld", (long long)mx));
                         full_at = now;
                     }
                     if (!full)
@@ -4126,10 +4148,10 @@ namespace s2r
                         bool in = false;
                         for (auto& e : r.peers)
                             if (e.pid == cv[v].pid && e.sid == cv[v].sid) in = true;
-                        if (you_changed) drop(v, "dropped: this game got a new slot on the host");
-                        else if (!in) drop(v, "left the host roster");
+                        if (you_changed) drop(v, "new_slot");
+                        else if (!in) drop(v, "left_roster");
                     }
-                    if (you_changed) say(fmt("relay: the host admitted this game as pid %d of %d", r.you, r.max));
+                    if (you_changed) say(fmt("net.peer act=admitted pid=%d max=%d", r.you, r.max));
                     you = r.you;
                     max = r.max;
                     Roster cur = roster();
@@ -4162,7 +4184,7 @@ namespace s2r
                 if (w.pid != pid || w.sid != sid)
                 {
                     if (w.pid >= 0) drop(v, "replaced");
-                    say(fmt("relay: player pid %d (sid=%s) now in view %d", (int)pid, sid.c_str(), v));
+                    say(fmt("net.peer act=view pid=%d view=%d sid=%s", (int)pid, v, sid.empty() ? "-" : sid.c_str()));
                 }
                 w.pid = (int)pid;
                 w.sid = sid;
@@ -4416,18 +4438,18 @@ namespace s2r
         auto warn = [&](const char* key, const std::string& msg)
         {
             if (!warn_throttle.allow(key)) return;
-            emit_log(2, "RELAY ERROR: " + msg);
+            emit_log(2, msg);
         };
         try
         {
             sock::WsaScope wsa;
             if (!wsa.init())
             {
-                err_log("RELAY ERROR: WSAStartup failed");
+                err_log("net.err act=wsa_init err=wsastartup_failed");
                 alive = false;
                 return;
             }
-            say(fmt("relay v%d listen=%d peer=%s:%d dir=%s", proto::PROTO, cfg.listen, cfg.peer_host.c_str(), cfg.peer_port, narrow(cfg.dir).c_str()));
+            say(fmt("net.listen proto=%d listen=%d peer=%s:%d dir=%s", proto::PROTO, cfg.listen, cfg.peer_host.c_str(), cfg.peer_port, lf_quote(narrow(cfg.dir)).c_str()));
             const bool hub_on = hubm.load();
             const bool client_on = cfg.role != "host";
             sock::UdpSock s;
@@ -4464,13 +4486,13 @@ namespace s2r
                 {
                     int e = WSAGetLastError();
                     ++bind_fails;
-                    warn("bind", fmt("bind UDP %s:%d failed (WSA %d): is another relay (relay_v2.py) using the port?", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, e));
+                    warn("bind", fmt("net.err act=bind addr=%s:%d wsa=%d", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, e));
                     return false;
                 }
                 t.configure(true, 1 << 20, 1 << 20);
                 if (rx_ev != WSA_INVALID_EVENT) WSAEventSelect(t.get(), rx_ev, FD_READ);
                 s = std::move(t);
-                if (bind_fails) say(fmt("relay: UDP %s:%d bound after %d failed tries", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, bind_fails));
+                if (bind_fails) say(fmt("net.listen act=bound addr=%s:%d retries=%d", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, bind_fails));
                 return true;
             };
             proto::Sender snd;
@@ -4496,11 +4518,11 @@ namespace s2r
             {
                 if (!s.valid() || !peer_ok)
                 {
-                    warn("sxsend", "sx sendto failed: no socket or peer address");
+                    warn("sxsend", "net.err act=sx_send err=no_socket_or_peer");
                     return;
                 }
                 if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == SOCKET_ERROR)
-                    warn("sxsend", fmt("sx sendto failed: WSA %d", WSAGetLastError()));
+                    warn("sxsend", fmt("net.err act=sx_send wsa=%d", WSAGetLastError()));
             };
             std::vector<std::string> dgs;
             std::vector<char> buf(65536);
@@ -4599,7 +4621,7 @@ namespace s2r
                 {
                     if (!s.valid()) return false;
                     if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != SOCKET_ERROR) return true;
-                    warn("send", fmt("sendto %s failed (%d bytes): WSA %d", addr_key(to).c_str(), (int)dg.size(), WSAGetLastError()));
+                    warn("send", fmt("net.err act=hub_send addr=%s size_b=%d wsa=%d", addr_key(to).c_str(), (int)dg.size(), WSAGetLastError()));
                     return false;
                 };
                 hub->say = say;
@@ -4608,8 +4630,7 @@ namespace s2r
                 hub->publish = publish;
                 std::string tl;
                 for (auto& t : cfg.relay_tags) tl += (tl.empty() ? "" : ",") + t;
-                say(fmt("relay hub: host for up to %d clients; relay tags %s; slot silent %.0f s, freed %.0f s", hub->max, tl.empty() ? "(none)" : tl.c_str(), cfg.slot_silent,
-                        cfg.slot_left));
+                say(fmt("net.hub act=init max=%d tags=%s silent_s=%.0f left_s=%.0f", hub->max, tl.empty() ? "none" : tl.c_str(), cfg.slot_silent, cfg.slot_left));
                 publish(Roster{true, false, 0, hub->max, 0, {}});
             }
             CRx crx;
@@ -4644,7 +4665,7 @@ namespace s2r
                 {
                     next_resolve = now + 5;
                     peer_ok = resolve();
-                    if (!peer_ok) warn("resolve", fmt("peer address %s does not resolve", cfg.peer_host.c_str()));
+                    if (!peer_ok) warn("resolve", fmt("net.err act=resolve peer=%s", lf_quote(cfg.peer_host).c_str()));
                 }
                 std::string txt;
                 bool got = false;
@@ -4675,7 +4696,7 @@ namespace s2r
                     if (!utf_ok)
                     {
                         st.badlocal++;
-                        warn("local", "local snapshot is not valid UTF-8");
+                        warn("local", "net.err act=local err=invalid_utf8");
                     }
                     else if (!txt.empty() && (!has_last || txt != last))
                     {
@@ -4719,8 +4740,8 @@ namespace s2r
                                             sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR)
                                             return true;
                                         int we = !s.valid() ? -1 : !peer_ok ? -2 : WSAGetLastError();
-                                        warn("send", fmt("sendto failed (%d bytes): %s", (int)dg.size(),
-                                                         we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
+                                        warn("send", fmt("net.err act=send size_b=%d err=%s", (int)dg.size(),
+                                                         we == -1 ? "not_bound" : we == -2 ? "unresolved" : fmt("wsa_%d", we).c_str()));
                                         return false;
                                     });
                                 };
@@ -4733,7 +4754,7 @@ namespace s2r
                         else
                         {
                             st.badlocal++;
-                            warn("local", msg);
+                            warn("local", "net.err act=local err=" + lf_quote(msg));
                         }
                         if (!has_last_need || snd.local_need() != last_need)
                         {
@@ -4760,10 +4781,10 @@ namespace s2r
                             if (e == WSAEMSGSIZE)
                             {
                                 st.badpeer++;
-                                warn("peer", "datagram larger than 65535 bytes");
+                                warn("peer", "net.err act=recv err=oversize_65535");
                                 continue;
                             }
-                            warn("recv", fmt("recvfrom failed: WSA %d", e));
+                            warn("recv", fmt("net.err act=recv wsa=%d", e));
                             break;
                         }
                         std::string_view data(buf.data(), (size_t)r);
@@ -4813,7 +4834,7 @@ namespace s2r
                             if (rc < 0)
                             {
                                 st.badpeer++;
-                                warn("peer", "corrupt T_FRAG datagram");
+                                warn("peer", "net.frag err=corrupt_frag");
                                 continue;
                             }
                             peer_frag = true;
@@ -4822,7 +4843,7 @@ namespace s2r
                             if (proto::is_frag(reasm))
                             {
                                 st.badpeer++;
-                                warn("peer", "nested T_FRAG datagram");
+                                warn("peer", "net.frag err=nested_frag");
                                 continue;
                             }
                             data = reasm;
@@ -4844,7 +4865,7 @@ namespace s2r
                                 bye_real = true;
                             }
                             ++byes_rx;
-                            if (!dup) say("relay: BYE received from the peer (sid=" + bsid + "): the other game is closing");
+                            if (!dup) say("net.bye act=recv sid=" + lf_quote(bsid));
                             continue;
                         }
                         if (data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO &&
@@ -4856,7 +4877,7 @@ namespace s2r
                             }
                             catch (const std::exception& ex)
                             {
-                                warn("sx", std::string("save transfer: ") + ex.what());
+                                warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
                             }
                             continue;
                         }
@@ -4890,12 +4911,12 @@ namespace s2r
                         else if (e == proto::Assembler::Err::proto)
                         {
                             st.badpeer++;
-                            warn("peer", msg);
+                            warn("peer", "net.err act=proto err=" + lf_quote(msg));
                         }
                         else
                         {
                             st.badpeer++;
-                            warn("peer", "corrupt datagram: " + msg);
+                            warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
                         }
                     }
                 }
@@ -4948,7 +4969,7 @@ namespace s2r
                     }
                     catch (const std::exception& ex)
                     {
-                        warn("sx", std::string("save transfer: ") + ex.what());
+                        warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
                     }
                 }
                 if (!hub && (dirty_now || (npc_render_at >= 0.0 && now >= npc_render_at)))
@@ -4980,6 +5001,7 @@ namespace s2r
                     uint64_t stale = asmb.stale, apps_n = asmb.apps.size(), npcs_n = asmb.npc_count();
                     uint64_t ftx_msg = st.frag_tx_msg, ftx_dg = st.frag_tx_dg, frx_ok = st.frag_rx_ok, frx_drop = st.frag_rx_drop;
                     uint64_t hdr_lost_w = asmb.hdr_lost;
+                    uint64_t rx_max_b_w = hub ? 0 : rxmax_peer;
                     double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms;
                     if (!hub) asmb.reset_win_metrics();
                     if (hub)
@@ -5002,6 +5024,7 @@ namespace s2r
                                 frx_ok += k.frag_rx_ok;
                                 frx_drop += k.frag_rx_drop;
                                 hdr_lost_w += k.asmb.hdr_lost;
+                                if (k.rx_max > rx_max_b_w) rx_max_b_w = k.rx_max;
                                 if (k.asmb.hdr_iat_max_ms > iat_max_w) iat_max_w = k.asmb.hdr_iat_max_ms;
                                 if (k.asmb.hdr_jitter_ms > jit_w) jit_w = k.asmb.hdr_jitter_ms;
                                 k.asmb.reset_win_metrics();
@@ -5016,6 +5039,8 @@ namespace s2r
                     double dt_stat = std::max(0.1, now - last_stat);
                     double tx_kbps = (double)st.bytes / (1024.0 * dt_stat);
                     double rx_kbps = (double)st.rx_bytes / (1024.0 * dt_stat);
+                    uint64_t lost_for_pct = hdr_lost_w > 0 ? hdr_lost_w : st.lost;
+                    double loss_pct = (st.recv + lost_for_pct) > 0 ? (100.0 * (double)lost_for_pct / (double)(st.recv + lost_for_pct)) : 0.0;
                     last_hdr_lost = hdr_lost_w;
                     last_out_coalesce = coal_w;
                     last_hdr_iat_max_ms = iat_max_w;
@@ -5029,12 +5054,12 @@ namespace s2r
                     uint64_t zus = proto::g_zUs.exchange(0, std::memory_order_relaxed);
                     double zms = (double)zus / 1000.0;
                     double zpct = zin > 0 ? (100.0 * (double)zout / (double)zin) : 0.0;
-                    say(fmt("relay stats 10s: sent=%llu (%llu B %.1fKB/s, max %llu B, over %d B: %llu, tag_drop=%llu) frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu%s recv=%llu (%llu B %.1fKB/s) hdr_lost=%llu coal=%llu iat_max=%.0fms jit=%.1fms loop_max=%.1fms z=%.1fms(%.0f%%) dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
-                            (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps, (unsigned long long)st.maxlen, (int)proto::MTU_SAFE, (unsigned long long)st.big,
+                    say(fmt("net.relay10 tx=%llu tx_b=%llu tx_kbps=%.1f max_b=%llu over_mtu=%llu rx=%llu rx_b=%llu rx_kbps=%.1f rx_max_b=%llu rtt_ms=-1.0 loss_pct=%.1f tag_drop=%llu frag_tx=%llu frag_tx_dg=%llu frag_rx=%llu frag_drop=%llu%s hdr_lost=%llu coal=%llu iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f z_ms=%.1f z_pct=%.0f dropped_test=%llu stale=%llu in_writes=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps=%llu npcs=%llu",
+                            (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps, (unsigned long long)st.maxlen, (unsigned long long)st.big,
+                            (unsigned long long)st.recv, (unsigned long long)st.rx_bytes, rx_kbps, (unsigned long long)rx_max_b_w, loss_pct,
                             (unsigned long long)st.last_drop,
                             (unsigned long long)ftx_msg, (unsigned long long)ftx_dg, (unsigned long long)frx_ok, (unsigned long long)frx_drop,
                             hub ? "" : (peer_frag ? " peer_frag=1" : " peer_frag=0"),
-                            (unsigned long long)st.recv, (unsigned long long)st.rx_bytes, rx_kbps,
                             (unsigned long long)hdr_lost_w, (unsigned long long)coal_w, iat_max_w, jit_w, loop_max_ms, zms, zpct,
                             (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
                             (unsigned long long)st.senderr, (unsigned long long)st.badlocal, (unsigned long long)st.badpeer, (unsigned long long)apps_n,
@@ -5061,7 +5086,7 @@ namespace s2r
                             size_t raw = snd.x1_len(i);
                             size_t raw_tags = 0;
                             for (auto& kv : snd.x1_tags(i)) raw_tags += kv.second;
-                            say(fmt("relay sizes 10s: client=%d pid=%d peer_frag=%d frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s",
+                            say(fmt("net.sizes10 client=%d pid=%d peer_frag=%d frag_tx=%llu frag_tx_dg=%llu frag_rx=%llu frag_drop=%llu rx_max_b=%llu tx_max_b=%llu hdr_max_b=%llu mtu_b=%d over_mtu=%llu headroom_b=%d x1_last_b=%llu x1_max10s_b=%llu types=%s x1=%s",
                                     i, k.pid, k.peer_frag ? 1 : 0, (unsigned long long)k.frag_tx_msg, (unsigned long long)k.frag_tx_dg,
                                     (unsigned long long)k.frag_rx_ok, (unsigned long long)k.frag_rx_drop,
                                     (unsigned long long)k.rx_max, (unsigned long long)k.tx_max, (unsigned long long)k.hdr_over, (int)proto::MTU_SAFE, (unsigned long long)k.tx_big, headroom,
@@ -5088,7 +5113,7 @@ namespace s2r
                         size_t raw = snd.x1_len(0);
                         size_t raw_tags = 0;
                         for (auto& kv : snd.x1_tags(0)) raw_tags += kv.second;
-                        say(fmt("relay sizes 10s: view=0 peer_frag=%d frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu rx_max_wire=%llu tx_max_wire=%llu hdr_max_wire=%llu over %d B: %llu headroom_wire=%d x1_local_logical_last=%llu x1_tags_logical_max10s=%llu types=%s x1=%s",
+                        say(fmt("net.sizes10 view=0 peer_frag=%d frag_tx=%llu frag_tx_dg=%llu frag_rx=%llu frag_drop=%llu rx_max_b=%llu tx_max_b=%llu hdr_max_b=%llu mtu_b=%d over_mtu=%llu headroom_b=%d x1_last_b=%llu x1_max10s_b=%llu types=%s x1=%s",
                                 peer_frag ? 1 : 0, (unsigned long long)st.frag_tx_msg, (unsigned long long)st.frag_tx_dg,
                                 (unsigned long long)st.frag_rx_ok, (unsigned long long)st.frag_rx_drop,
                                 (unsigned long long)rxmax_peer, (unsigned long long)st.maxlen, (unsigned long long)hdr_over_peer, (int)proto::MTU_SAFE, (unsigned long long)st.big, headroom,
@@ -5097,12 +5122,12 @@ namespace s2r
                     snd.reset_x1_tags();
                     if (hub)
                     {
-                        say(fmt("relay hub 10s: clients %d of %d [%s] peer_tx=%llu roster_tx=%llu full_tx=%llu app_fwd=%llu bye_rx=%llu", hub->count(), hub->max, hub->line().c_str(),
+                        say(fmt("net.hub10 clients=%d max=%d roster=%s peer_tx=%llu roster_tx=%llu full_tx=%llu app_fwd=%llu bye_rx=%llu", hub->count(), hub->max, lf_quote(hub->line()).c_str(),
                                 (unsigned long long)hub->peer_tx, (unsigned long long)hub->roster_tx, (unsigned long long)hub->full_tx, (unsigned long long)hub->app_fwd,
                                 (unsigned long long)hub->byes_rx));
                         if (hub->sxs.any())
                         {
-                            say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
+                            say(fmt("net.sx10 sent=%llu recv=%llu done=%llu crc_bad=%llu req=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
                                     (unsigned long long)hub->sxs.sent, (unsigned long long)hub->sxs.recv, (unsigned long long)hub->sxs.done,
                                     (unsigned long long)hub->sxs.crcbad, (unsigned long long)hub->sxs.req, (unsigned long long)hub->sxs.dup,
                                     (unsigned long long)hub->sxs.stale, (unsigned long long)hub->sxs.bad, (unsigned long long)hub->sxs.crc_retry,
@@ -5111,11 +5136,11 @@ namespace s2r
                         }
                     }
                     else if (crx.peer_rx || crx.roster_rx || crx.full_rx)
-                        say(fmt("relay views 10s: you=%d max=%d peer_rx=%llu roster_rx=%llu full_rx=%llu", crx.you, crx.max, (unsigned long long)crx.peer_rx, (unsigned long long)crx.roster_rx,
+                        say(fmt("net.views10 you=%d max=%d peer_rx=%llu roster_rx=%llu full_rx=%llu", crx.you, crx.max, (unsigned long long)crx.peer_rx, (unsigned long long)crx.roster_rx,
                                 (unsigned long long)crx.full_rx));
                     if (sx.stats.any())
                     {
-                        say(fmt("relay sx 10s: chunks sent=%llu recv=%llu done=%llu crc_bad=%llu requests=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
+                        say(fmt("net.sx10 sent=%llu recv=%llu done=%llu crc_bad=%llu req=%llu dup=%llu stale=%llu bad=%llu crc_retry=%llu n=%llu got=%llu asked=%llu",
                                 (unsigned long long)sx.stats.sent, (unsigned long long)sx.stats.recv, (unsigned long long)sx.stats.done,
                                 (unsigned long long)sx.stats.crcbad, (unsigned long long)sx.stats.req, (unsigned long long)sx.stats.dup,
                                 (unsigned long long)sx.stats.stale, (unsigned long long)sx.stats.bad, (unsigned long long)sx.stats.crc_retry,
@@ -5235,11 +5260,11 @@ namespace s2r
         }
         catch (const std::exception& ex)
         {
-            err_log(std::string("RELAY ERROR: net thread stopped: ") + ex.what());
+            err_log("net.err act=thread_stop err=" + lf_quote(ex.what()));
         }
         catch (...)
         {
-            err_log("RELAY ERROR: net thread stopped: unknown exception");
+            err_log("net.err act=thread_stop err=unknown_exception");
         }
         alive = false;
     }

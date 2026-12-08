@@ -40,6 +40,48 @@ std::wstring W(const std::string& s) { return nola::utf::u2w(s); }
 
 std::string N(const std::wstring& s) { return nola::utf::w2u(s); }
 
+enum class InvWhere : int
+{
+    Pawn = 0,
+    Container = 1,
+    Ground = 2,
+};
+
+constexpr int inv_where_id(InvWhere w) { return static_cast<int>(w); }
+
+constexpr const char* inv_where_name(int w)
+{
+    switch (static_cast<InvWhere>(w))
+    {
+    case InvWhere::Pawn: return "pawn";
+    case InvWhere::Container: return "container";
+    case InvWhere::Ground: return "ground";
+    }
+    return "unknown";
+}
+
+std::string lf_q(std::string_view s)
+{
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+    if (!need) return std::string(s);
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
+}
+
 bool invReadableSeh(uintptr_t a)
 {
     if (a < s2n::off::kMinValidPtr) return false;
@@ -151,7 +193,7 @@ int ctNative()
 uintptr_t ctOf(uintptr_t a, int where)
 {
     if (a < s2n::off::kMinValidPtr) return 0;
-    if (where != 1) return s2n::equip_raw::pawn_pack_ctr_seh(a);
+    if (static_cast<InvWhere>(where) != InvWhere::Container) return s2n::equip_raw::pawn_pack_ctr_seh(a);
     __try
     {
         uintptr_t ctr = *reinterpret_cast<volatile uintptr_t*>(a + s2n::off::kWidgetCtr);
@@ -493,13 +535,14 @@ class XEnv : public Env
         {
             if (nola::diag::enabled())
                 nola::diag::note("P1|items|natbuf", "fail", x0::now(), [&] {
-                    return std::string("NOLA P1 natItems: ctListSeh failed (where=") + std::to_string(where) + ")";
+                    return std::string("items.nat_buf ok=0 why=ctlist_fail where=") + inv_where_name(where);
                 });
             return false;
         }
         if (nola::diag::enabled())
             nola::diag::note("P1|items|natbuf", grow ? "grow" : "reuse", x0::now(), [&] {
-                return "NOLA P1 natItems: buffer " + std::string(grow ? "grown" : "reused") + " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
+                return std::string("items.nat_buf ok=1 act=") + (grow ? "grow" : "reuse") + " where=" + inv_where_name(where) +
+                       " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
             });
         int skipped = 0;
         uint64_t ep = x0::local_world_epoch();
@@ -519,14 +562,14 @@ class XEnv : public Env
             if (r.q) liveQuestSids_.insert(sid);
             out[sid] += r.n;
         }
-        if (!all && where == 0 && skipped > 0)
+        if (!all && static_cast<InvWhere>(where) == InvWhere::Pawn && skipped > 0)
         {
             clNtSkip_ += skipped;
             double t = x0::now();
             if (t - clNtSkipLogAt_ >= 10.0)
             {
                 clNtSkipLogAt_ = t;
-                x0::logf("NOLA cloot: filtered non-takeable items on corpse read (last=%d total cl_nt_skip=%lld)", skipped, clNtSkip_);
+                x0::logf("loot.cl_nt_skip where=%s last=%d total=%lld", inv_where_name(where), skipped, clNtSkip_);
             }
         }
         return true;
@@ -557,13 +600,13 @@ class XEnv : public Env
         x0::Ref x = to_x(o);
         if (!x.valid()) return 0;
         uintptr_t a = static_cast<uintptr_t>(x.address());
-        return where == 2 ? s2x_isn::groundCtr(a) : ctOf(a, where);
+        return static_cast<InvWhere>(where) == InvWhere::Ground ? s2x_isn::groundCtr(a) : ctOf(a, where);
     }
     bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst>& out) override
     {
         out.clear();
         uintptr_t ctr = isCtr(o, where);
-        return ctr && s2x_isn::list(ctr, where == 1, state, out);
+        return ctr && s2x_isn::list(ctr, static_cast<InvWhere>(where) == InvWhere::Container, state, out);
     }
     bool natPutI(Obj o, int where, const s2x_is::IState& st, long long n, uint32_t& uid) override
     {
@@ -586,7 +629,9 @@ class XEnv : public Env
         if (ctNative() != 1) return false;
         std::string how;
         bool r = s2x_isn::apply(uid, st, how);
-        x0::log("NOLA istate: item " + std::to_string(uid) + " state " + (how.empty() ? "not set" : how) + (r ? "" : " (erro)"));
+        x0::log(r ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                "items.istate_apply ok=" + std::string(r ? "1" : "0") + " uid=" + std::to_string(uid) +
+                " how=" + lf_q(how.empty() ? "not_set" : how));
         return r;
     }
     bool natSpawnI(const s2x_is::IState& st, double x, double y, double z) override
@@ -666,9 +711,7 @@ class XEnv : public Env
                 std::string f = x0::full_name(a);
                 size_t p = f.find_last_of(".:");
                 std::string tail = p == std::string::npos ? f : f.substr(p + 1);
-                char buf[512];
-                snprintf(buf, sizeof buf, "NOLA meshsafe: malha nula (%s.%s) n=%d %s", comp, "StaticMesh", meshNull_, tail.empty() ? "?" : tail.c_str());
-                x0::log(buf);
+                x0::logf("items.mesh_null comp=%s prop=StaticMesh n=%d actor=%s", comp, meshNull_, lf_q(tail.empty() ? "?" : tail).c_str());
             }
             return std::nullopt;
         }
@@ -763,12 +806,12 @@ class XEnv : public Env
         x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
         if (!aa.valid())
         {
-            err = "CustomConsoleManagerAA ausente";
+            err = "CustomConsoleManagerAA_missing";
             return false;
         }
         if (!x0::Call(aa, L"XStartQuestNodeBySID").s(L"SID", W(sid)).run())
         {
-            err = "XStartQuestNodeBySID falhou";
+            err = "XStartQuestNodeBySID_failed";
             return false;
         }
         return true;
@@ -783,12 +826,12 @@ class XEnv : public Env
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
         if (!rk.valid())
         {
-            err = "CustomConsoleManagerRK ausente";
+            err = "CustomConsoleManagerRK_missing";
             return false;
         }
         bool ok = x0::Call(rk, L"XSpawnObjBySID").s(L"PrototypeSID", W(sid)).i(L"Rank", 1).b(L"bDestroyOnOffline", false)
                       .f(L"Px", (float)x).f(L"Py", (float)y).f(L"Pz", (float)z).f(L"Pitch", 0.f).f(L"Yaw", 0.f).f(L"Roll", 0.f).run();
-        if (!ok) err = "XSpawnObjBySID falhou";
+        if (!ok) err = "XSpawnObjBySID_failed";
         return ok;
     }
     bool uiDrop(uint32_t uid, long long n) override
@@ -881,7 +924,7 @@ class XEnv : public Env
     void clSwapTick() override
     {
         try { s2nat::cl_swap_tick(); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clswap", 10.0, "NOLA items: s2nat::cl_swap_tick threw exception"); }
+        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clswap", 10.0, "items.nat_err ok=0 act=cl_swap_tick err=exception"); }
     }
     bool removeItem(Obj o, const std::string& sid, long long n, long long& removed) override
     {
@@ -900,18 +943,18 @@ class XEnv : public Env
     {
         st = 0;
         try { return s2nat::body(hid, st); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_natbody", 10.0, "NOLA items: s2nat::body threw exception"); return 0; }
+        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_natbody", 10.0, "items.nat_err ok=0 act=nat_body err=exception"); return 0; }
     }
     void natClOwn(uint64_t a, bool on) override
     {
         try { s2nat::cl_own(a, on ? 1 : 0); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clown", 10.0, "NOLA items: s2nat::cl_own threw exception"); }
+        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clown", 10.0, "items.nat_err ok=0 act=cl_own err=exception"); }
     }
     void gcFeed(int mode, const std::vector<uint64_t>& keep) override { s2m_cgc::feed(mode, keep); }
     void natGcKeep(std::vector<uint64_t>& keep) override
     {
         try { s2nat::gc_keep(keep); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_gckeep", 10.0, "NOLA items: s2nat::gc_keep threw exception"); }
+        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_gckeep", 10.0, "items.nat_err ok=0 act=gc_keep err=exception"); }
     }
     std::string gcStat() override { return s2m_cgc::stat(); }
     bool qiCorpse(Obj corpse, const std::string& id) override
@@ -976,7 +1019,7 @@ class XEnv : public Env
         if (ctNative() != 1 || !s2x_isn::ready()) return 0;
         x0::Ref x = to_x(widget);
         if (!x.valid()) return 0;
-        return ctOf(static_cast<uintptr_t>(x.address()), 1);
+        return ctOf(static_cast<uintptr_t>(x.address()), inv_where_id(InvWhere::Container));
     }
     std::string peerId() override { return x0::peer().id; }
     std::string campaign() override { return x0::port(x0::Mod::quest) ? s2m_quest::camp_id() : std::string(); }

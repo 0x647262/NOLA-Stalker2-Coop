@@ -66,7 +66,7 @@ class XEnv : public s2t::Env
         if (!safe || x0::in_world(s.x, s.y, s.z)) {
             if (kzOut_) {
                 kzOut_ = false;
-                x0::logf("NOLA kzsafe: remoto de volta ao mundo (z=%.0f) depois de %d recusas", s.z, kzN_);
+                x0::logf("travel.kzsafe act=back z_cm=%.0f rejects=%d", s.z, kzN_);
                 kzN_ = 0;
             }
             fill(s, out);
@@ -75,8 +75,8 @@ class XEnv : public s2t::Env
         ++kzN_;
         if (!kzOut_) {
             kzOut_ = true;
-            x0::logf("NOLA kzsafe: remoto FORA DO MUNDO (%.0f,%.0f,%.0f; killz=%s) -> nada nosso vai para la (%s); boneco/alvo parados e escondidos",
-                     s.x, s.y, s.z, x0::fs("killz", "nil").c_str(), what);
+            x0::logf(x0::LogLevel::Warn, "travel.kzsafe act=out why=%s x=%.0f y=%.0f z=%.0f killz=%s",
+                     what ? what : "-", s.x, s.y, s.z, x0::fs("killz", "nil").c_str());
         }
         return false;
     }
@@ -317,7 +317,7 @@ class XEnv : public s2t::Env
             if (fb && !loggedFb)
             {
                 loggedFb = true;
-                x0::logf("NOLA travel: WorldPartitionStreamingQuerySource field_off fallback used (Location=0x%llx Radius=0x%llx bSpatialQuery=0x%llx)",
+                x0::logf(x0::LogLevel::Warn, "travel.stream_query act=field_off_fallback loc=0x%llx rad=0x%llx spatial=0x%llx",
                          static_cast<unsigned long long>(offLoc), static_cast<unsigned long long>(offRad), static_cast<unsigned long long>(offSpatial));
             }
         }

@@ -270,6 +270,27 @@ namespace s2m_wshot
             out.resize(static_cast<size_t>(std::min(n2, n)));
             return out;
         }
+        std::string lf_quote(const std::string& s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return s;
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
         void LOG(const std::string& s) { x0::log(s); }
         bool valid(const Ref& r) { return r.valid(); }
         bool loc(const Ref& a, Vec3& v) { return valid(a) && x0::call_v(a, L"K2_GetActorLocation", v); }
@@ -448,7 +469,8 @@ namespace s2m_wshot
                 std::vector<x0::TsvRow> rows;
                 std::string err;
                 if (x0::data_tsv("s2u_wshot.tsv", rows, &err)) t = ws_tab(rows);
-                if (!t.ok) LOG("NOLA wshot erro (tabela) #0: s2u_wshot.tsv " + (err.empty() ? std::string("incompleta") : err));
+                if (!t.ok)
+                    x0::log(x0::LogLevel::Warn, "wshot.tab ok=0 why=" + lf_quote(err.empty() ? std::string("incomplete") : err) + " file=s2u_wshot.tsv");
             }
             return t;
         }
@@ -475,7 +497,8 @@ namespace s2m_wshot
         {
             W.s.err++;
             W.errT++;
-            if (W.errT <= 5 || W.errT % 100 == 0) LOG(sf("NOLA wshot erro (%s) #%d: %s", where, W.errT, e.substr(0, 200).c_str()));
+            if (W.errT <= 5 || W.errT % 100 == 0)
+                x0::log(x0::LogLevel::Warn, sf("wshot.err act=%s n=%d err=%s", where, W.errT, lf_quote(e.substr(0, 200)).c_str()));
         }
         std::string what(const std::exception& e) { return e.what(); }
 
@@ -1060,8 +1083,8 @@ namespace s2m_wshot
                             W.fxDone.insert(p.key);
                             W.s.pfar++;
                             if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "far-body-fx", now, [&] {
-                                return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
-                                       ": played at the remote snapshot anchor after retry" + far_diag(p.nm) + nola::time::st(x0::wall_ms());
+                                return "wshot.diag ok=1 act=far_body_retry seq=" + std::to_string(p.key) + " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) +
+                                       far_diag(p.nm) + nola::time::st(x0::wall_ms());
                             });
                             continue;
                         }
@@ -1077,8 +1100,8 @@ namespace s2m_wshot
                         W.s.pfar++;
                         (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
                         if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "far-body-terminal", now, [&] {
-                            return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
-                                   " far-body terminal reason=" + why + " after " + std::to_string(p.tries) + " retries" + far_diag(p.nm) + nola::time::st(x0::wall_ms());
+                            return "wshot.diag ok=0 act=far_body_terminal why=" + lf_quote(why) + " seq=" + std::to_string(p.key) + " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) +
+                                   " tries=" + std::to_string(p.tries) + far_diag(p.nm) + nola::time::st(x0::wall_ms());
                         });
                         continue;
                     }
@@ -1091,8 +1114,8 @@ namespace s2m_wshot
                     W.fxDone.insert(p.key);
                     (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
                     if (nola::diag::enabled()) nola::diag::note("C7|fx|" + p.nm, "no-target", now, [&] {
-                        return "NOLA C7 shot FX #" + std::to_string(p.key) + " for " + p.nm + " sk=" + p.sk +
-                               " dropped: target still unresolved after " + std::to_string(p.tries) + " retries" + nola::time::st(x0::wall_ms());
+                        return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(p.key) + " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) +
+                               " tries=" + std::to_string(p.tries) + nola::time::st(x0::wall_ms());
                     });
                     continue;
                 }
@@ -1274,8 +1297,8 @@ namespace s2m_wshot
                         W.fxDone.insert(fxq);
                         W.s.pfar++;
                         if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-body-fx", now, [&] {
-                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " sil=" + (sil ? "1" : "0") +
-                                   ": played at the remote snapshot anchor (far body has no local actor)" + far_diag(nm) + nola::time::st(x0::wall_ms());
+                            return "wshot.diag ok=1 act=far_body_fx seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) + " sk=" + lf_quote(sk) +
+                                   " sil=" + (sil ? "1" : "0") + far_diag(nm) + nola::time::st(x0::wall_ms());
                         });
                         return;
                     }
@@ -1291,8 +1314,8 @@ namespace s2m_wshot
                         W.fxq.push_back(std::move(p));
                         W.s.pretry++;
                         if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-anchor-retry", now, [&] {
-                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " far-body anchor unavailable reason=" + why +
-                                   " pv=" + std::to_string(pv) + " retry queued" + far_diag(nm) + nola::time::st(x0::wall_ms());
+                            return "wshot.diag ok=0 act=far_anchor_retry why=" + lf_quote(why) + " seq=" + std::to_string(fxq) + " view=" + std::to_string(pv) +
+                                   " nm=" + lf_quote(nm) + far_diag(nm) + nola::time::st(x0::wall_ms());
                         });
                         return;
                     }
@@ -1301,8 +1324,8 @@ namespace s2m_wshot
                     W.s.pfar++;
                     if (!retry || W.fxq.size() >= 24) W.s.cap++;
                     if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-body-terminal", now, [&] {
-                        return "NOLA C7 shot FX #" + std::to_string(fxq) + " far-body terminal reason=" + why +
-                               " pv=" + std::to_string(pv) + (W.fxq.size() >= 24 ? " queue-full" : " no retry left") + far_diag(nm) + nola::time::st(x0::wall_ms());
+                        return "wshot.diag ok=0 act=far_body_terminal why=" + lf_quote(why) + " seq=" + std::to_string(fxq) + " view=" + std::to_string(pv) +
+                               " stop=" + (W.fxq.size() >= 24 ? "queue_full" : "no_retry") + far_diag(nm) + nola::time::st(x0::wall_ms());
                     });
                     return;
                 }
@@ -1317,7 +1340,7 @@ namespace s2m_wshot
                     W.fxq.push_back(std::move(p));
                     W.s.pretry++;
                     if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "retry-queued", now, [&] {
-                        return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " target not resolved yet; bounded retry queued" +
+                        return "wshot.diag ok=0 act=retry_queued why=no_target seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) + " sk=" + lf_quote(sk) +
                                nola::time::st(x0::wall_ms());
                     });
                     return;
@@ -1326,15 +1349,16 @@ namespace s2m_wshot
                 W.fxDone.insert(fxq);
                 W.fxPending.erase(fxq);
                 if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "no-target", now, [&] {
-                    return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk +
-                           " dropped: target not resolved after bounded retry" + nola::time::st(x0::wall_ms());
+                    return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) + " sk=" + lf_quote(sk) +
+                           nola::time::st(x0::wall_ms());
                 });
                 return;
             }
             W.fxDone.insert(fxq);
             W.fxPending.erase(fxq);
             if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "target-ok", now, [&] {
-                return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " sil=" + (sil ? "1" : "0") + " resolved" + nola::time::st(x0::wall_ms());
+                return "wshot.diag ok=1 act=target_ok seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) + " sk=" + lf_quote(sk) +
+                       " sil=" + (sil ? "1" : "0") + nola::time::st(x0::wall_ms());
             });
             Vec3 L;
             Rot R;
@@ -1412,7 +1436,7 @@ namespace s2m_wshot
                 }
                 catch (const std::exception& ex)
                 {
-                    ws_err(W, "voz_troca", what(ex));
+                    ws_err(W, "voice_switch", what(ex));
                 }
                 if (r)
                 {
@@ -1466,7 +1490,7 @@ namespace s2m_wshot
                 x0::after(MOD, (double)ms / 1000.0, [nm, pl, tr, aim, key, sil] {
                     if (!g_ws) return;
                     try { ws_fx(*g_ws, nm, pl, tr, aim, key, true, sil); }
-                    catch (const std::exception& ex) { ws_err(*g_ws, "atraso", what(ex)); }
+                    catch (const std::exception& ex) { ws_err(*g_ws, "delay", what(ex)); }
                 });
             }
         }
@@ -1506,7 +1530,7 @@ namespace s2m_wshot
                         continue;
                     }
                     try { ws_play(W, e, now, v); }
-                    catch (const std::exception& ex) { ws_err(W, "tocar", what(ex)); }
+                    catch (const std::exception& ex) { ws_err(W, "play", what(ex)); }
                     if (host && x0::views() > 1 && x0::fi("wsply", 2) >= 1 && W.pend.size() < 64)
                     {
                         double cap = (double)x0::fi("wsplynmax", 8);
@@ -1527,7 +1551,7 @@ namespace s2m_wshot
             if (x0::is_host() && x0::fi("wvoice", 0) == 1)
             {
                 try { wv_host(W, now); }
-                catch (const std::exception& ex) { ws_err(W, "voz", what(ex)); }
+                catch (const std::exception& ex) { ws_err(W, "voice", what(ex)); }
             }
             ws_flush(W, now);
             try { ws_retry_tick(W, now); }
@@ -1536,27 +1560,27 @@ namespace s2m_wshot
             if (!x0::is_host() || x0::fi("wsply", 2) >= 1)
             {
                 try { ws_client(W, now); }
-                catch (const std::exception& ex) { ws_err(W, "cliente", what(ex)); }
+                catch (const std::exception& ex) { ws_err(W, "client", what(ex)); }
             }
             WsS& s = W.s;
             if (now - s.at >= 10)
             {
                 if (s.ply + s.pplay + s.pnotgt + s.pfar > 0)
                 {
-                    LOG(sf("NOLA wshot 10 s (jogador): meus_tiros=%d arma=%s | parceiro: tocados=%d som=%d sil=%d clarao=%d tracante=%d mira=%d arma_avatar=%d arma_rx=%s | sem_alvo=%d tentativas=%d longe=%d dup=%d",
-                           s.ply, W.plySk.c_str(), s.pplay, s.psnd, s.psil, s.pmz, s.ptr, s.pdir, s.pw, W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
+                    LOG(sf("wshot.stat10_ply shots=%d wpn=%s played=%d sfx=%d sil=%d muzzle=%d trace=%d aim=%d wpn_av=%d wpn_rx=%s no_tgt=%d retry=%d far=%d dup=%d",
+                           s.ply, W.plySk.empty() ? "-" : W.plySk.c_str(), s.pplay, s.psnd, s.psil, s.pmz, s.ptr, s.pdir, s.pw, W.plyRx.empty() ? "-" : W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
                     if (s.pfar > 0)
-                        LOG(sf("NOLA wshot 10 s (jogador) far: com_fx=%d sem_ancora=%d", s.pfarfx, s.pfar - s.pfarfx));
+                        LOG(sf("wshot.stat10_far fx=%d no_anchor=%d", s.pfarfx, s.pfar - s.pfarfx));
                 }
                 if (x0::is_host())
                 {
                     if (s.hook + s.voice + s.sent + s.err + s.vnpc > 0)
-                        LOG(sf("NOLA wshot 10 s (host): gancho=%d npc=%d meu=%d sem_self=%d longe=%d | voz: npcs_lidos=%d falas=%d (rosto=%d falante=%d comps=%d) evento ok=%d achado=%d falta=%d sem_regra=%d dup=%d longo=%d | enviados=%d erros=%d",
+                        LOG(sf("wshot.stat10_host hook=%d npc=%d mine=%d no_self=%d far=%d v_npc=%d v_lines=%d v_face=%d v_spk=%d v_comps=%d v_ok=%d v_find=%d v_miss=%d v_norule=%d v_dup=%d v_long=%d sent=%d err=%d",
                                s.hook, s.npc, s.mine, s.noself, s.far, s.vnpc, s.voice, s.vface, s.vspk, W.vsc, s.vok, s.vfind, s.vmiss, s.vnorule, s.vdup, s.vlong, s.sent, s.err));
                 }
                 else if (s.rx + s.err > 0)
-                    LOG(sf("NOLA wshot 10 s (cliente): recebidos=%d tiros=%d vozes=%d (troca=%d falhou=%d) sem_alvo=%d sem_evento=%d corte=%d erros=%d", s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap,
-                           s.err));
+                    LOG(sf("wshot.stat10_client rx=%d shots=%d voices=%d v_sw=%d v_swf=%d no_tgt=%d no_ev=%d cap=%d err=%d",
+                           s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap, s.err));
                 W.s = WsS{};
                 W.s.at = now;
             }
@@ -1578,7 +1602,7 @@ namespace s2m_wshot
         if (!(x0::fi("wshot", 0) == 1 && x0::is_host()) && x0::fi("wsply", 2) < 1) return;
         Ws& W = WS();
         try { ws_shot(W, self); }
-        catch (const std::exception& e) { ws_err(W, "gancho", e.what()); }
+        catch (const std::exception& e) { ws_err(W, "hook", e.what()); }
     }
 
     void tick_ws() { ws_tick_i(); }
@@ -1587,7 +1611,7 @@ namespace s2m_wshot
     {
         if (!g_ws) return;
         try { tr_tick(*g_ws); }
-        catch (const std::exception& e) { ws_err(*g_ws, "tracante", e.what()); }
+        catch (const std::exception& e) { ws_err(*g_ws, "tracer", e.what()); }
     }
 
     void reset() { g_ws.reset(); }

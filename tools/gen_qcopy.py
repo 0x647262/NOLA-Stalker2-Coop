@@ -252,7 +252,7 @@ def classify(t, lines, qitems):
     tgt = (child(lines, "TargetQuestGuid") or "").upper()
     if t == "ItemRemove":
         if tgt == PLAYER and (child(lines, "ItemSID") or "") in qitems:
-            return None, "item de missao: qimirror"
+            return None, "quest item: qimirror"
         return "V", None
     if t in ("DisableNPCInteraction", "AchievementUnlock", "ReputationLocker"):
         return "R", None
@@ -261,10 +261,10 @@ def classify(t, lines, qitems):
     if t == "PlaySound":
         return "V", None
     if t in ("SetItemGenerator", "EquipItemInHands", "SetCharacterParam"):
-        return ("V", None) if tgt == PLAYER else (None, "alvo NPC: o host manda")
+        return ("V", None) if tgt == PLAYER else (None, "NPC target: host authoritative")
     if t == "MoveInventory":
-        return ("V", None) if (child(lines, "MoveFrom") or "").upper() == PLAYER else (None, "origem nao e o jogador")
-    return None, "tipo fora do conjunto"
+        return ("V", None) if (child(lines, "MoveFrom") or "").upper() == PLAYER else (None, "source is not player")
+    return None, "type outside supported set"
 
 
 TYPES = ("ItemRemove", "DisableNPCInteraction", "AchievementUnlock", "ReputationLocker", "ChangeRelationships", "PlaySound", "SetItemGenerator",
@@ -321,7 +321,7 @@ def main():
                 continue
             t = (child(lines, "NodeType") or "").split("::")[-1]
             if t == "OnSignalReceived":
-                skip["OnSignalReceived: emissor em missao muda, nunca dispara no cliente"] += 1
+                skip["OnSignalReceived: emitter in muted quest, never fires on client"] += 1
                 continue
             if name in events:
                 kind, why = "H", None
@@ -336,14 +336,14 @@ def main():
                 skip["patch header"] += 1
                 continue
             if not TOKEN.match(name):
-                skip["SID nao e token de console"] += 1
+                skip["SID is not a console token"] += 1
                 continue
             clash = [s for s in (name + "_S2Q", name + "_S2C", name + "_S2CR", name + "_S2QE", name + "_S2QH") if s in stock or s in taken]
             if clash:
-                skip["SID ja usado"] += 1
+                skip["SID already used"] += 1
                 continue
             if sub_block(lines, "Launchers") is None and child(lines, "LaunchOnQuestStart") is None:
-                skip["sem launcher"] += 1
+                skip["no launcher"] += 1
                 continue
             h, c = per[fn]
             h.append(host_node(name, lines, kind))

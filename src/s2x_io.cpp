@@ -454,13 +454,33 @@ namespace x0
         if (!was) was = &s.role;
         if (*was == *want) { s.cur = want; return false; }
         s.cur = want;
-        logf("NOLA role: %s -> %s (%.*s; boot role %s)", was->c_str(), want->c_str(), (int)why.size(), why.data(), s.role.c_str());
+        auto lf_q = [](std::string_view sv) {
+            if (sv.empty()) return std::string("\"\"");
+            bool need = false;
+            for (unsigned char c : sv)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(sv);
+            std::string o;
+            o.reserve(sv.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : sv)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        };
+        logf("role.switch from=%s to=%s why=%s boot=%s", was->c_str(), want->c_str(), lf_q(why).c_str(), s.role.c_str());
         std::string a = *was, b = *want;
         for (auto& [m, cb] : in::role_cbs())
         {
             if (m != Mod::x0 && !port(m)) continue;
             try { cb(a, b); }
-            catch (...) { logf("NOLA role: callback of %s threw", mod_name(m)); }
+            catch (...) { logf(LogLevel::Error, "role.cb_err mod=%s err=exception", mod_name(m)); }
         }
         return true;
     }
@@ -585,7 +605,7 @@ namespace x0
             e.first = t == 0 ? 1e-9 : t;
             e.second = 0;
         }
-        if (dropped > 0) emit_line(lvl, std::string(text) + " (+" + std::to_string(dropped) + " dropped)", false);
+        if (dropped > 0) emit_line(lvl, std::string(text) + " suppressed=" + std::to_string(dropped), false);
         else emit_line(lvl, text, false);
     }
     void log_every(std::string_view key, double secs, std::string_view text)

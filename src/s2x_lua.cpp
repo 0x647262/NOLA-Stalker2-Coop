@@ -79,12 +79,34 @@ namespace x0::in
             return 1;
         }
 
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         template <int (*F)(const LuaMadeSimple::Lua&)>
         int guarded(const LuaMadeSimple::Lua& lua)
         {
             try { return F(lua); }
-            catch (const std::exception& e) { log(std::string("NOLA x0 lua seam error: ") + e.what()); lua.set_nil(); return 1; }
-            catch (...) { log("NOLA x0 lua seam error"); lua.set_nil(); return 1; }
+            catch (const std::exception& e) { log(LogLevel::Error, "lua.seam_err err=" + lf_q(e.what())); lua.set_nil(); return 1; }
+            catch (...) { log(LogLevel::Error, "lua.seam_err err=unknown_exception"); lua.set_nil(); return 1; }
         }
     }
 }
@@ -138,11 +160,11 @@ namespace x0
                 catch (...)
                 {
                     static int n = 0;
-                    if (++n <= 5) log(LogLevel::Error, "NOLA x0 tick: exception");
+                    if (++n <= 5) log(LogLevel::Error, "lua.tick_err err=exception");
                 }
             },
             {false, false, STR("NolaNative"), STR("x0tick")}));
-        logf("NOLA x0 ready: role=%s bridge=%s", role().c_str(), in::w2u(bridge_dir()).c_str());
+        logf("lua.ready role=%s bridge=%s", role().c_str(), in::lf_q(in::w2u(bridge_dir())).c_str());
     }
 
     void dll_lua_mod_started(const wchar_t* mod_name)
@@ -151,6 +173,6 @@ namespace x0
         static bool once = false;
         if (once) return;
         once = true;
-        logf("NOLA x0 lua seam registered (first Lua mod %s)", in::w2u(mod_name ? mod_name : L"?").c_str());
+        logf("lua.seam_registered first_mod=%s", in::lf_q(in::w2u(mod_name ? mod_name : L"?")).c_str());
     }
 }

@@ -75,13 +75,13 @@ namespace
                 ++g_n;
                 uint8_t one = 1;
                 bool set = wr_seh(e + kStarted, &one, 1);
-                g_last = std::string(set ? "stop+reset" : "started byte write failed") + " (projectile manager state 2 counter " + std::to_string(cnt) + ")";
-                x0::logf("NOLA ldmgr: world cleanup with loaded but never started managers (load issued before press-any-key): running the stock StopAll + ResetAll so manager lists are emptied and the next LoadMap wait stays balanced (#%d, projectile state %d counter %d, started byte set %d)", g_n, (int)st, cnt, set ? 1 : 0);
+                g_last = std::string(set ? "stop_reset" : "write_failed") + " proj_st=2 cnt=" + std::to_string(cnt);
+                x0::logf("ldmgr.cleanup ok=%d act=stop_reset n=%d proj_st=%d proj_cnt=%d", set ? 1 : 0, g_n, (int)st, cnt);
             }
             else
             {
-                g_last = "skipped (flag " + std::to_string(F_ldmgr.i()) + " projectile state " + std::to_string((int)st) + ")";
-                x0::logf("NOLA ldmgr: world cleanup with never started managers left to stock (ldmgr=%d, projectile state %d counter %d)", F_ldmgr.i(), (int)st, cnt);
+                g_last = "skipped flag=" + std::to_string(F_ldmgr.i()) + " proj_st=" + std::to_string((int)st);
+                x0::logf("ldmgr.cleanup act=skipped ldmgr=%lld proj_st=%d proj_cnt=%d", (long long)F_ldmgr.i(), (int)st, cnt);
             }
         }
         reinterpret_cast<CleanupFn>(g_tramp)(gi, world, a, b);
@@ -94,7 +94,7 @@ namespace
         uint8_t* b = exe();
         if (!match(b + kCleanup))
         {
-            x0::log("NOLA ldmgr: GameInstance world cleanup handler exe+0x361d26e with unexpected bytes: manager reset fix NOT installed");
+            x0::log(x0::LogLevel::Warn, "ldmgr.install ok=0 why=sig_mismatch rva=0x361d26e");
             return;
         }
         g_det = new x0::hot::Detour((uint64_t)(b + kCleanup), (uint64_t)&cleanup_detour, &g_tramp);
@@ -103,10 +103,10 @@ namespace
             delete g_det;
             g_det = nullptr;
             g_tramp = 0;
-            x0::log("NOLA ldmgr: detour of the world cleanup handler exe+0x361d26e failed: manager reset fix NOT installed");
+            x0::log(x0::LogLevel::Warn, "ldmgr.install ok=0 why=detour_failed rva=0x361d26e");
             return;
         }
-        x0::logf("NOLA ldmgr: world cleanup handler exe+0x361d26e hooked (ldmgr=%d)", F_ldmgr.i());
+        x0::logf("ldmgr.install ok=1 rva=0x361d26e ldmgr=%lld", (long long)F_ldmgr.i());
     }
 
     void init()

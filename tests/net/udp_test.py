@@ -215,14 +215,14 @@ def test_pairings():
         ok = nf >= 20 and len(common) >= 20 and len(same) == len(common)
         check("udp %s->%s settled in.json byte-equal to py->py" % k, ok,
               "frames seen %d/50, common %d, equal %d; latency out.json->in.json median %.1f ms p95 %.1f ms; in.json updates %d" % (nf, len(common), len(same), med, p95, upd))
-        hdr = re.findall(r"^relay v2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.M)
+        hdr = re.findall(r"^net\.listen proto=2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.M)
         check("start line format (%s)" % k[0], bool(hdr), hdr[0] if hdr else r["alog"][:200])
 
 
 def test_loss_reorder():
     for kb in ("py", "cpp"):
         r = pair_run("py", kb, "loss_%s" % kb, seconds=11.5, frames=105, extra_b=("--loss", "0.3"))
-        st = re.findall(r"^relay stats 10s: .*$", r["blog"], re.M)
+        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.M)
         m = re.search(r"dropped_test=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
@@ -230,7 +230,7 @@ def test_loss_reorder():
               "frames seen %d/105, f monotonic %s, stats: %s" % (len(r["by_f"]), mono, st[0] if st else "none"))
     for kb in ("py", "cpp"):
         r = pair_run("py", kb, "reorder_%s" % kb, seconds=11.5, frames=105, proxy=0.25)
-        st = re.findall(r"^relay stats 10s: .*$", r["blog"], re.M)
+        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.M)
         m = re.search(r"stale=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
@@ -241,7 +241,7 @@ def test_loss_reorder():
 def test_stats_format():
     a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
     b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
-    rx = re.compile(r"^relay stats 10s: sent=\d+ \(\d+ B, max \d+ B, over \d+ B: \d+\) recv=\d+ dropped_test=\d+ stale=\d+ in\.json=\d+ send_err=\d+ bad_local=\d+ bad_peer=\d+ apps_cached=\d+ npcs=\d+$", re.M)
+    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ over_mtu=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ (?:.* )?dropped_test=\d+ stale=\d+ in_writes=\d+ send_err=\d+ bad_local=\d+ bad_peer=\d+ apps=\d+ npcs=\d+$", re.M)
     check("stats line format py/cpp identical shape", bool(rx.search(a)) and bool(rx.search(b)))
 
 
@@ -287,7 +287,7 @@ def sx_run(kh, kc, tag, loss, size, late_pkg):
 def test_sx():
     for kh, kc in (("cpp", "cpp"), ("py", "cpp"), ("cpp", "py")):
         r = sx_run(kh, kc, "sx_%s_%s" % (kh, kc), 0.2, 300000, True)
-        msgs = re.findall(r"^relay sx: .*$", r["clog"] + r["hlog"], re.M)
+        msgs = re.findall(r"^net\.sx .*$", r["clog"] + r["hlog"], re.M)
         check("save transfer host=%s client=%s loss 0.2, host asked first (sx_req.txt) then pkg appears" % (kh, kc),
               r["ok"] and r["req"] == b"4242\r\n" and r["prog"] == b"4242 273/273 done\r\n",
               "pkg byte-equal %s in %s s, sx_req.txt=%r, sx_in.prog=%r, %d sx log lines" % (r["ok"], None if r["t"] is None else round(r["t"], 2), r["req"], r["prog"], len(msgs)))
@@ -349,7 +349,7 @@ def test_glue():
     glog = open(os.path.join(base, "glue.log")).read()
     check("X0 glue mailbox mode (DLL side) against a real relay_v2.py: in.json on the Python side byte-equal", len(common) >= 20 and len(same) == len(common), "frames %d, common %d, equal %d, differing keys %s" % (len(by_f), len(common), len(same), sorted(dkb)))
     check("X0 glue mailbox mode: x0_in text byte-equal to the in.json relay_v2.py writes", len(ca) >= 20 and len(sa) == len(ca), "frames %d, common %d, equal %d, differing keys %s" % (len(by_fa), len(ca), len(sa), sorted(dk)))
-    check("X0 glue flag switch cpp_net 0->1->0->1 and netfiles toggle", "GLUE OK" in glog and "relay v2 listen=" in glog, " | ".join(l for l in glog.splitlines() if l.startswith(("LOG S2NET", "STATUS", "OK", "FAIL", "GLUE"))))
+    check("X0 glue flag switch cpp_net 0->1->0->1 and netfiles toggle", "GLUE OK" in glog and "net.listen proto=2 listen=" in glog, " | ".join(l for l in glog.splitlines() if l.startswith(("LOG net.", "STATUS", "OK", "FAIL", "GLUE"))))
 
 
 def main():

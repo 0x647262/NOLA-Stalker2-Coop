@@ -41,7 +41,7 @@ namespace
         if (!a && !b)
         {
             g_gmBad = true;
-            x0::log("NOLA LIFE: GameManager god off (exe+0x372f080) com bytes diferentes do esperado: o jogo pode limpar o bit 0x2 do jogador (nao corrigido nesta versao do jogo)");
+            x0::log(x0::LogLevel::Warn, "life.gm_mask ok=0 why=bytes_mismatch rva=372f080");
             return false;
         }
         if (p[kGmMask] == v) return true;
@@ -75,7 +75,7 @@ namespace
         uint8_t* p = exe() + 0x38ae099;
         if (!eq_seh(p, k, sizeof k))
         {
-            x0::log("NOLA LIFE: carga de save pela UI (exe+0x38ae099) com bytes diferentes do esperado: bloqueio da tela de morte NAO instalado");
+            x0::log(x0::LogLevel::Warn, "life.load_ui_hook ok=0 why=bytes_mismatch rva=38ae099");
             return false;
         }
         g_luDet = new x0::hot::Detour((uint64_t)p, (uint64_t)&lu_detour, &g_luTramp);
@@ -84,10 +84,10 @@ namespace
             delete g_luDet;
             g_luDet = nullptr;
             g_luTramp = 0;
-            x0::log("NOLA LIFE: gancho da carga de save pela UI falhou: bloqueio da tela de morte NAO instalado");
+            x0::log(x0::LogLevel::Warn, "life.load_ui_hook ok=0 why=detour_failed rva=38ae099");
             return false;
         }
-        x0::log("NOLA LIFE: gancho da carga de save pela UI instalado (exe+0x38ae099; XLoadLastSave do mod nao passa por ele)");
+        x0::log("life.load_ui_hook ok=1 rva=38ae099");
         return true;
     }
 
@@ -183,7 +183,7 @@ namespace
         uint8_t* p = exe() + 0x3330b02;
         if (!eq_seh(p, k, sizeof k))
         {
-            x0::log("NOLA LIFE: montagem dos botoes de menu (exe+0x3330b02) com bytes diferentes do esperado: botoes de carregar da tela de morte NAO escondidos");
+            x0::log(x0::LogLevel::Warn, "life.menu_btn_hook ok=0 why=bytes_mismatch rva=3330b02");
             return false;
         }
         g_bvDet = new x0::hot::Detour((uint64_t)p, (uint64_t)&bv_detour, &g_bvTramp);
@@ -192,10 +192,10 @@ namespace
             delete g_bvDet;
             g_bvDet = nullptr;
             g_bvTramp = 0;
-            x0::log("NOLA LIFE: gancho da montagem dos botoes de menu falhou: botoes de carregar da tela de morte NAO escondidos");
+            x0::log(x0::LogLevel::Warn, "life.menu_btn_hook ok=0 why=detour_failed rva=3330b02");
             return false;
         }
-        x0::log("NOLA LIFE: gancho da montagem dos botoes de menu instalado (exe+0x3330b02 MenuSubViewBase::vf_159; so DeathScreenButtonData, so cliente morto)");
+        x0::log("life.menu_btn_hook ok=1 rva=3330b02 fn=MenuSubViewBase::vf_159 model=DeathScreenButtonData");
         return true;
     }
 
@@ -234,7 +234,7 @@ namespace
         uint8_t* p = exe() + 0x38ae8bc;
         if (!eq_seh(p, kA, sizeof kA) || !eq_seh(p + 22, kB, sizeof kB))
         {
-            x0::log("NOLA n7: inicio da carga de save (exe+0x38ae8bc) com bytes diferentes do esperado: o host NAO avisa o inicio da carga (o cliente espera o host entrar no mundo)");
+            x0::log(x0::LogLevel::Warn, "life.load_begin_hook ok=0 why=bytes_mismatch rva=38ae8bc");
             return false;
         }
         g_lbDet = new x0::hot::Detour((uint64_t)p, (uint64_t)&lb_detour, &g_lbTramp);
@@ -243,10 +243,10 @@ namespace
             delete g_lbDet;
             g_lbDet = nullptr;
             g_lbTramp = 0;
-            x0::log("NOLA n7: gancho do inicio da carga de save falhou: o host NAO avisa o inicio da carga");
+            x0::log(x0::LogLevel::Warn, "life.load_begin_hook ok=0 why=detour_failed rva=38ae8bc");
             return false;
         }
-        x0::log("NOLA n7: gancho do inicio da carga de save instalado (exe+0x38ae8bc: tela de morte, menus e XLoadLastSave passam por ele)");
+        x0::log("life.load_begin_hook ok=1 rva=38ae8bc");
         return true;
     }
 }
@@ -265,7 +265,7 @@ namespace
         if (g_kdOk == 0)
         {
             g_kdOk = eq_seh(exe() + 0x3307254, kKd, sizeof kKd) && eq_seh(exe() + 0x2602220, kWk, sizeof kWk) ? 1 : -1;
-            if (g_kdOk < 0) x0::log("NOLA LIFE: estado KnockDown do jogador (exe+0x3307254) com bytes diferentes do esperado: camera caida NAO disponivel nesta versao do jogo");
+            if (g_kdOk < 0) x0::log(x0::LogLevel::Warn, "life.knock_sig ok=0 why=bytes_mismatch rva=3307254");
         }
         return g_kdOk > 0;
     }
@@ -447,6 +447,28 @@ namespace
         return rd_seh(reinterpret_cast<void*>(p + L.indType), &ty, 1) && ty == 0 && rd_seh(reinterpret_cast<void*>(p + L.indOff), &off, 4);
     }
 
+    std::string lf_quote(const std::string& s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+        if (!need) return s;
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     bool kh_machine(const x0::Ref& cls, int& machine, int& outState, std::string* diag = nullptr)
     {
         const Lay& L = g_lay;
@@ -456,23 +478,23 @@ namespace
         RArr ms;
         machine = outState = -1;
         bool okArr = o >= 0 && arr_at(cls.address() + o, ms);
-        snprintf(b, sizeof b, "BakedStateMachines +0x%llx n=%d passo %d, estado passo %d nome +%d; maquinas:", (long long)o, okArr ? ms.n : -1, L.sm, L.st, L.stName);
+        snprintf(b, sizeof b, "off=0x%llx n=%d sm_stride=%d st_stride=%d st_name=%d machines=", (long long)o, okArr ? ms.n : -1, L.sm, L.st, L.stName);
         add(b);
         if (!okArr) return false;
         for (int i = 0; i < ms.n; ++i)
         {
             uint64_t m = ms.p + (uint64_t)i * L.sm, raw = 0;
             std::string nm = rd_seh(reinterpret_cast<void*>(m + L.smName), &raw, 8) ? x0::fname_str(raw) : "?";
-            add(" [" + std::to_string(i) + "] " + nm);
+            add((i ? "," : "") + std::to_string(i) + ":" + nm);
             if (!name_eq(nm, "KnockDown")) continue;
             RArr st;
             if (machine >= 0 || !arr_at(m + L.smStates, st))
             {
-                add(machine >= 0 ? " (repetida)" : " (estados ilegiveis)");
+                add(machine >= 0 ? "(dup)" : "(unreadable)");
                 return false;
             }
             machine = i;
-            add(" {");
+            add("{");
             for (int k = 0; k < st.n; ++k)
             {
                 std::string sn = rd_seh(reinterpret_cast<void*>(st.p + (uint64_t)k * L.st + L.stName), &raw, 8) ? x0::fname_str(raw) : "?";
@@ -491,7 +513,7 @@ namespace
         int csz = x0::struct_size(x0::find_path(L"/Script/Engine.AnimBlueprintGeneratedClass"));
         if (fi < 0 || csz < 0x40 || csz > 0x4000)
         {
-            diag = "AnimNode_StateMachine/AnimBlueprintGeneratedClass sem reflexao";
+            diag = "why=no_anim_reflection";
             return -1;
         }
         uint64_t P = 0;
@@ -502,14 +524,14 @@ namespace
             if (rd_i(inst + (uint64_t)pr.second + (uint64_t)fi) != machine) continue;
             if (P)
             {
-                diag = "dois nos AnimNode_StateMachine com StateMachineIndexInClass " + std::to_string(machine);
+                diag = "why=dup_state_machine_node machine=" + std::to_string(machine);
                 return -1;
             }
             P = pr.first;
         }
         if (!P)
         {
-            diag = "no AnimNode_StateMachine com StateMachineIndexInClass " + std::to_string(machine) + " nao achado (" + std::to_string(nsm) + " nos)";
+            diag = "why=state_machine_node_not_found machine=" + std::to_string(machine) + " nodes=" + std::to_string(nsm);
             return -1;
         }
         int best = -1, bestN = 0, bestOff = 0, ties = 0;
@@ -530,71 +552,71 @@ namespace
         }
         if (best < 0 || ties)
         {
-            snprintf(b, sizeof b, "lista AnimNodeProperties da classe nao achada (candidatas iguais=%d)", ties);
+            snprintf(b, sizeof b, "why=anim_node_props_not_found ties=%d", ties);
             diag = b;
             return -1;
         }
-        snprintf(b, sizeof b, "no da maquina: AnimNodeProperties +0x%x n=%d, %d nos de maquina, MachineIndex %d", bestOff, bestN, nsm, best);
+        snprintf(b, sizeof b, "off=0x%x n=%d sm_nodes=%d machine_idx=%d", bestOff, bestN, nsm, best);
         diag = b;
         return best;
     }
 
     std::string kh_resolve(uint64_t inst, KdHold& r)
     {
-        if (!lay_get(g_lay)) return "estruturas PropertyAccess/BakedAnimationStateMachine sem reflexao";
+        if (!lay_get(g_lay)) return "no_property_access_reflection";
         const Lay& L = g_lay;
         x0::Ref ai = x0::Ref::addr(inst);
         uint64_t c = 0;
-        if (!ai || !rd_seh(reinterpret_cast<void*>(inst + 0x10), &c, 8)) return "AnimInstance do jogador invalido";
+        if (!ai || !rd_seh(reinterpret_cast<void*>(inst + 0x10), &c, 8)) return "invalid_anim_instance";
         x0::Ref cls = x0::Ref::addr(c);
-        if (!cls || x0::obj_name(cls) != "AnimBP_Player_C" || !x0::is_a(cls, L"AnimBlueprintGeneratedClass")) return "classe da AnimInstance nao e AnimBP_Player_C";
+        if (!cls || x0::obj_name(cls) != "AnimBP_Player_C" || !x0::is_a(cls, L"AnimBlueprintGeneratedClass")) return "not_animbp_player";
         uint64_t data = 0;
         x0::Ref st;
-        if (!x0::sparse_of(cls, data, st) || x0::obj_name(st) != "AnimBlueprintGeneratedConstantData") return "sem AnimBlueprintGeneratedConstantData";
+        if (!x0::sparse_of(cls, data, st) || x0::obj_name(st) != "AnimBlueprintGeneratedConstantData") return "no_constant_data";
         int64_t ext = x0::field_off(st, "AnimBlueprintExtension_PropertyAccess");
         int64_t libo = x0::field_off(x0::find_path(L"/Script/Engine.AnimSubsystem_PropertyAccess"), "Library");
-        if (ext < 0 || libo < 0) return "sem AnimBlueprintExtension_PropertyAccess.Library";
+        if (ext < 0 || libo < 0) return "no_property_access_library";
         uint64_t lib = data + ext + libo;
         Lib b;
         uint64_t tail = lib + L.libBatch + 0x10;
         if (!arr_at(lib + L.libSegs, b.segs) || !arr_at(lib + L.libSrc, b.src) || !arr_at(lib + L.libDst, b.dst) || !arr_at(lib + L.libBatch, b.batches) ||
             !arr_at(tail, b.srcAcc) || !arr_at(tail + 0x10, b.dstAcc) || !arr_at(tail + 0x20, b.inds))
-            return "biblioteca PropertyAccess ilegivel";
-        if (b.srcAcc.n != b.src.n || b.dstAcc.n != b.dst.n || b.inds.n == 0) return "biblioteca PropertyAccess sem os acessos resolvidos";
+            return "property_access_unreadable";
+        if (b.srcAcc.n != b.src.n || b.dstAcc.n != b.dst.n || b.inds.n == 0) return "property_access_unresolved";
         int d = path_find(b, b.dst, {"AnimGraphNode_TransitionResult_32", "bCanEnterTransition"});
-        if (d < 0) return "destino AnimGraphNode_TransitionResult_32.bCanEnterTransition nao achado (ou repetido)";
+        if (d < 0) return "transition_result_32_missing";
         int a = -1;
         for (int k = 0; k < b.batches.n; ++k)
         {
             RArr cp;
-            if (!arr_at(b.batches.p + (uint64_t)k * L.batch + L.batchCopies, cp)) return "lote de copias ilegivel";
+            if (!arr_at(b.batches.p + (uint64_t)k * L.batch + L.batchCopies, cp)) return "copy_batch_unreadable";
             for (int j = 0; j < cp.n; ++j)
             {
                 uint64_t p = cp.p + (uint64_t)j * L.copy;
                 if (rd_i(p + L.copyDs) <= d && d < rd_i(p + L.copyDe))
                 {
-                    if (a >= 0) return "duas copias para TransitionResult_32";
+                    if (a >= 0) return "dup_transition_result_32_copy";
                     a = rd_i(p + L.copyAcc);
                 }
             }
         }
         std::vector<std::string> sn = names_of(b, b.src, a);
-        if (sn.size() != 2 || sn[0] != "StateData" || sn[1] != "bInAir") return "a regra de TransitionResult_32 nao le StateData.bInAir";
+        if (sn.size() != 2 || sn[0] != "StateData" || sn[1] != "bInAir") return "transition_src_not_in_air";
         int iFrom = -1, iTo = -1;
         uint32_t offFrom = 0, offTo = 0;
         int64_t want = x0::prop_off(ai, "StateData.bInAir"), to = x0::prop_off(ai, "HitData.bKnockedDown");
-        if (!chain_one(b.srcAcc, a, iFrom) || !ind_offset(b, iFrom, offFrom) || want < 0 || offFrom != (uint32_t)want) return "acesso de StateData.bInAir com indirecao inesperada";
+        if (!chain_one(b.srcAcc, a, iFrom) || !ind_offset(b, iFrom, offFrom) || want < 0 || offFrom != (uint32_t)want) return "in_air_indirection_mismatch";
         int kd = path_find(b, b.src, {"HitData", "bKnockedDown"});
-        if (kd < 0 || !chain_one(b.srcAcc, kd, iTo) || !ind_offset(b, iTo, offTo) || to < 0 || offTo != (uint32_t)to) return "acesso de HitData.bKnockedDown com indirecao inesperada";
-        if (ind_users(b.srcAcc, iFrom) != 1 || ind_users(b.dstAcc, iFrom) != 0) return "indirecao de TransitionResult_32 compartilhada";
+        if (kd < 0 || !chain_one(b.srcAcc, kd, iTo) || !ind_offset(b, iTo, offTo) || to < 0 || offTo != (uint32_t)to) return "knocked_down_indirection_mismatch";
+        if (ind_users(b.srcAcc, iFrom) != 1 || ind_users(b.dstAcc, iFrom) != 0) return "transition_indirection_shared";
         int m = -1, s = -1;
         std::string diag;
         bool okM = kh_machine(cls, m, s, &diag);
-        x0::logf("NOLA LIFE: regra de levantar: %s", diag.c_str());
-        if (!okM) return "maquina KnockDown/estado Out nao achados";
+        x0::logf("life.kdhold_machine ok=%d %s", okM ? 1 : 0, diag.c_str());
+        if (!okM) return "knockdown_out_state_missing";
         std::string nd;
         r.node = kh_node(cls, inst, m, nd);
-        x0::logf("NOLA LIFE: regra de levantar: %s", nd.c_str());
+        x0::logf("life.kdhold_node ok=%d %s", r.node >= 0 ? 1 : 0, nd.c_str());
         r.cls = cls;
         r.at = b.inds.p + (uint64_t)iFrom * L.ind + L.indOff;
         r.orig = offFrom;
@@ -628,11 +650,11 @@ extern "C" int s2m_life_kdhold(uint64_t pawn, int on)
         uint32_t cur = 0;
         if (!KH.cls.valid() || !rd_seh(reinterpret_cast<void*>(KH.at), &cur, 4) || cur != KH.now)
         {
-            x0::log("NOLA LIFE: regra de levantar: classe AnimBP_Player_C trocada ou ja limpa, nada a restaurar");
+            x0::log("life.kdhold act=restore ok=1 why=already_clean");
             return 2;
         }
         bool ok = wr_u32(KH.at, KH.orig);
-        x0::logf("NOLA LIFE: regra de levantar restaurada: TransitionResult_32 volta a ler StateData.bInAir (+0x%x) ok=%s", KH.orig, ok ? "true" : "false");
+        x0::logf("life.kdhold act=restore ok=%d off=0x%x field=StateData.bInAir", ok ? 1 : 0, KH.orig);
         return ok ? 1 : -4;
     }
     if (KH.on) return 1;
@@ -642,14 +664,14 @@ extern "C" int s2m_life_kdhold(uint64_t pawn, int on)
     std::string why = kh_resolve(ai, r);
     if (!why.empty())
     {
-        if (why != KH.fail) x0::logf("NOLA LIFE: regra de levantar NAO trocada: %s", why.c_str());
+        if (why != KH.fail) x0::logf(x0::LogLevel::Warn, "life.kdhold act=patch ok=0 why=%s", lf_quote(why).c_str());
         KH.fail = why;
         return -3;
     }
     if (!wr_u32(r.at, r.now)) return -4;
     r.on = true;
     KH = r;
-    x0::logf("NOLA LIFE: regra de levantar trocada: TransitionResult_32 (KnockDown Falling->Out) le HitData.bKnockedDown (+0x%x) em vez de StateData.bInAir (+0x%x)", r.now, r.orig);
+    x0::logf("life.kdhold act=patch ok=1 off=0x%x orig_off=0x%x field=HitData.bKnockedDown", r.now, r.orig);
     return 1;
 }
 
@@ -713,7 +735,7 @@ extern "C" double s2m_life_lowhp()
         if (c.run() && c.rf() > best) best = c.rf();
     }
     static int lastN = -1;
-    if (n != lastN) x0::logf("NOLA LIFE: efeito de vida baixa: %d MID_PPI_LowHP no jogo", n);
+    if (n != lastN) x0::logf("life.lowhp mids=%d", n);
     lastN = n;
     return n ? best : -1;
 }

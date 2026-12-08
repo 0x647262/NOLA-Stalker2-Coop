@@ -124,11 +124,11 @@ namespace nola::diag
             if (mode == Mode::None || !sink) return;
             std::string line = msg();
             if (mode == Mode::Trans)
-                line += " (was " + was + "; " + std::to_string(total) + " total)";
+                line += " prev_cause=" + qv(was) + " total=" + std::to_string(total);
             else if (mode == Mode::Heartbeat)
             {
                 char b[96];
-                std::snprintf(b, sizeof b, " (heartbeat: %llu suppressed over %.1f s)", (unsigned long long)sup, span);
+                std::snprintf(b, sizeof b, " hb_suppressed=%llu hb_span_s=%.1f", (unsigned long long)sup, span);
                 line += b;
             }
             sink(line);
@@ -157,11 +157,15 @@ namespace nola::diag
                     if (!haveFirst || e.first < first) { first = e.first; haveFirst = true; }
                     if (!haveFirst || e.last > last) last = e.last;
                     if (e.total > e.logged)
-                        lines.push_back("NOLA diag key " + key + ": total=" + std::to_string(e.total) + " logged=" + std::to_string(e.logged) +
-                                        " suppressed=" + std::to_string(e.total - e.logged) + " span=" + std::to_string(e.last - e.first) + "s cause=" + e.cause);
+                    {
+                        char sb[32];
+                        std::snprintf(sb, sizeof sb, "%.1f", e.last - e.first);
+                        lines.push_back("diag.key key=" + qv(key) + " total=" + std::to_string(e.total) + " logged=" + std::to_string(e.logged) +
+                                        " suppressed=" + std::to_string(e.total - e.logged) + " span_s=" + sb + " cause=" + qv(e.cause));
+                    }
                 }
                 char b[192];
-                std::snprintf(b, sizeof b, "NOLA diag summary: unique=%llu total=%llu logged=%llu suppressed=%llu span=%.1fs", (unsigned long long)keys, (unsigned long long)total,
+                std::snprintf(b, sizeof b, "diag.summary unique=%llu total=%llu logged=%llu suppressed=%llu span_s=%.1f", (unsigned long long)keys, (unsigned long long)total,
                               (unsigned long long)logged, (unsigned long long)suppressed, haveFirst ? (last - first) : 0.0);
                 lines.emplace_back(b);
             }
@@ -175,6 +179,28 @@ namespace nola::diag
         }
 
       private:
+        static std::string qv(const std::string& s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return s;
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         mutable std::mutex mu_;
         Sink sink_;
         Sink summary_sink_;

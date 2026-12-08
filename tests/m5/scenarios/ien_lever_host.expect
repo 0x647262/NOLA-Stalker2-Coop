@@ -1,0 +1,17 @@
+TICK 1
+TICK 2
+LOG world.ien_state key=100,0,0 on=1
+OUT #P:100,0,0;1;m01
+TICK 3
+OUT #P:100,0,0;1;m01
+TICK 4
+LOG world.ien_state key=150,10,0 on=0
+OUT #P:100,0,0;1;m01|150,10,0;0
+TICK 5
+LOG world.ien_broken key=100,0,0
+OUT #P:100,0,0;1;m01|100,0,0;b|150,10,0;0
+TICK 6
+OUT #P:100,0,0;1;m01|100,0,0;b|150,10,0;0
+TICK 7
+TICK 8
+END fails=0 flushes=0

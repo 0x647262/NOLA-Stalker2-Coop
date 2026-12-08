@@ -215,12 +215,15 @@ struct World : Env
     std::string sxHost(int k) override
     {
         stub("sxHost " + std::to_string(k) + (sxHostSt == "ok" ? std::string() : " -> " + sxHostSt));
+        if (sxHostSt.rfind("recusado:", 0) == 0) return "refused:" + sxHostSt.substr(9);
+        if (sxHostSt.rfind("empacotado ", 0) == 0) return "packaged " + sxHostSt.substr(11);
+        if (sxHostSt == "sem pedido") return "idle";
         return sxHostSt;
     }
     bool sxSnap(Id p, const std::string& sids, const std::string& wc, std::string& id, int& n, double& money, std::string& hand, bool& reused, std::string& err) override
     {
         stub("sxSnap " + std::to_string(p) + (wc.empty() ? std::string() : " w=" + wc));
-        if (!sxSnapOk) { err = "falhou"; return false; }
+        if (!sxSnapOk) { err = "failed"; return false; }
         id = sxSnapId; n = sxSnapN; money = sxSnapMoney; hand = sxSnapHand; reused = sxSnapReused;
         return true;
     }
@@ -282,7 +285,7 @@ struct World : Env
     bool sxInstall(const std::string& id, std::string& g, int& k, std::string& cid, std::string& err) override
     {
         stub("sxInstall " + id);
-        if (!sxInstOk) { err = "recusado"; return false; }
+        if (!sxInstOk) { err = "refused"; return false; }
         g = sxInstG; k = sxInstKh; cid = sxInstCid;
         return true;
     }
@@ -311,14 +314,14 @@ struct World : Env
     bool createItem(const std::string& sid, int n, std::string& err) override
     {
         stub("createItem " + sid + " " + std::to_string(n));
-        if (!createOk) { err = "falhou"; return false; }
+        if (!createOk) { err = "failed"; return false; }
         inv[sid] += n;
         return true;
     }
     bool forcedAutoSave(std::string& err) override
     {
         stub("forcedAutoSave");
-        if (!saveOk) { err = "falhou"; return false; }
+        if (!saveOk) { err = "failed"; return false; }
         return true;
     }
     bool joinAutoSave(std::string& err) override
@@ -727,6 +730,22 @@ static int runUnitTests()
         w.t += 1.0;
         tick100(); // fresh host session must not poll stale seq=1
         chk(w.wpPollN == 0 && w.vaultLoadN == 0, "roleChanged: drops stale host wpJobs and bumps wpGen");
+
+        // Verify locked English JoinHostStatus prefix ("refused:") triggers host joinAutoSave directly
+        w.flags["hostinvsave"] = 0;
+        w.flags["sxhsave"] = 1;
+        w.sxHostSt = "refused: host must save";
+        w.pw = 600;
+        roleChanged();
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        w.t += 1.0;
+        tick100(); // arms N.pend
+        w.t += 12.0;
+        tick100(); // resolves N.pend -> sets N.sxLd = true
+        w.t += 1.0;
+        tick100(); // sees "refused: host must save" -> triggers joinAutoSave
+        chk(sink.str().find("STUB joinAutoSave") != std::string::npos, "JoinHostStatus: English 'refused:' prefix triggers host joinAutoSave");
     }
 
     fs::remove_all(base, ec);

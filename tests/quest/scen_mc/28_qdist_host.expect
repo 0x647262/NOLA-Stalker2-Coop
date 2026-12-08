@@ -8,25 +8,31 @@ CMD vpeer 1 up 1
 CMD vpeer 2 up 1
 CMD vpart 0 QN c,1,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist
 CMD run 1
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qdist: C_E02_MQ01_Bar_Cutscene_Technical_Pin_0: cliente (pid 1) a menos de 250 cm do ponto, condicao verdadeira no host (1 dentro)
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qdist act=enter node=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0 pid=1 rad_cm=250 in=1
 STUB aa XEndQuestNodeBySID C_E02_MQ01_Bar_Cutscene_Technical_Pin_0
-LOG NOLA qdist: C_E02_MQ01_Bar_Cutscene_Technical_Pin_0: XEndQuestNodeBySID ok=true 
-OUT #QD:h,-,0,-,0;
+LOG quest.qdist act=end ok=1 node=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 6
 CMD run 1
-OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 8
 CMD vpart 0 QN c,1,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|x,2,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist
 CMD run 1
 STUB aa XEndQuestNodeBySID C_E02_MQ01_Bar_Cutscene_Technical_Pin_0
-LOG NOLA qdist: C_E02_MQ01_Bar_Cutscene_Technical_Pin_0: cliente (pid 1) saiu do ponto, 0 dentro
-OUT #QD:h,-,0,-,0;
+LOG quest.qdist act=leave node=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0 pid=1 in=0
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 9
 CMD vpeer 1 down 0
 CMD run 1
-OUT #QD:h,-,0,-,0;
+LOG quest.qn_reset why=session_changed
+LOG quest.qimirror act=base_ready native=0 items=564
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD t 10
 CMD vpart 0 QN c,3,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist
 CMD run 1
-OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;

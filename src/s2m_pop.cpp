@@ -120,6 +120,27 @@ std::string num(double v)
     return b;
 }
 
+std::string lfQuote(const std::string& s)
+{
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+    if (!need) return s;
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
+}
+
 const char* tf(bool b) { return b ? "true" : "false"; }
 
 double fl(const char* n, double d) { return g_env->flag(n, d); }
@@ -204,7 +225,7 @@ void ensureRows()
     std::string txt;
     bool ok = g_env->readFile("s2u_vendor.tsv", txt);
     if (ok) loadVendorRows(txt);
-    g_env->log("NOLA vend: " + std::to_string(g_rows.size()) + " vendedores em s2u_vendor.lua" + (ok ? "" : " (arquivo ausente ou com erro: nil)"));
+    g_env->log("pop.vend_load ok=" + std::string(ok ? "1" : "0") + " rows=" + std::to_string(g_rows.size()) + " file=s2u_vendor.tsv");
 }
 
 template <class Fn>
@@ -305,7 +326,7 @@ void ensureTrade()
     A.tradeLoaded = true;
     std::string txt;
     if (!g_env->readFile("s2u_trade.tsv", txt)) {
-        g_env->log("NOLA alife: s2u_trade.tsv nao esta na ponte: so os hubs mantem NPCs locais");
+        g_env->log("pop.trade_load ok=0 why=file_missing file=s2u_trade.tsv");
         return;
     }
     for (const std::string& ln : lines(txt)) {
@@ -317,7 +338,7 @@ void ensureTrade()
         if (c[6].compare(0, 11, "BasicTrader") == 0) continue;
         A.trade.push_back({x, y});
     }
-    g_env->log("NOLA alife: " + std::to_string(A.trade.size()) + " lugares de comerciantes de s2u_trade.tsv mantem NPCs locais (raio " + num(g_cfg.alifetrader) + " cm)");
+    g_env->log("pop.trade_load ok=1 spots=" + std::to_string(A.trade.size()) + " radius_cm=" + num(g_cfg.alifetrader) + " file=s2u_trade.tsv");
 }
 
 enum HnC { HN_LISTED, HN_NOHP, HN_BOSS, HN_STORY, HN_HOSTUID, HN_NOUID, HN_COMMON };
@@ -325,13 +346,13 @@ enum HnC { HN_LISTED, HN_NOHP, HN_BOSS, HN_STORY, HN_HOSTUID, HN_NOUID, HN_COMMO
 struct HnRow { const char* tag; bool kill; bool tell; const char* why; };
 
 const HnRow HN_ROWS[] = {
-    {"lista_natnpc", false, false, "o host lista este NPC"},
-    {"sem_hp", false, false, "sem maxhp legivel"},
-    {"chefe", false, false, "maxhp acima de hidnpchp"},
-    {"historia", false, true, "NPC de historia: matar dispararia eventos de quest locais"},
-    {"lista_natnpc_uid", false, true, "uid na lista natnpc do host (b162)"},
-    {"sem_uid", false, true, "sem uid"},
-    {"comum", true, false, "NPC comum"},
+    {"natnpc_listed", false, false, "host_listed"},
+    {"no_hp", false, false, "maxhp_unreadable"},
+    {"boss", false, false, "maxhp_above_cap"},
+    {"story", false, true, "story_npc"},
+    {"natnpc_uid", false, true, "host_uid_listed"},
+    {"no_uid", false, true, "no_uid"},
+    {"common", true, false, "common_npc"},
 };
 
 int hnCat(Id o, long long& uid, double& mh, std::string& note)
@@ -365,8 +386,9 @@ void inertSet(Id o, bool on)
     A.inr[o] = c;
     A.inN++;
     char b[512];
-    std::snprintf(b, sizeof b, "NOLA clinert: NPC local escondido %s (%s) inerte: categoria=%s uid=%lld%s%s (IA presa no lugar, ataque cortado na fonte) #%d", g_env->shortName(o).c_str(),
-        g_env->className(o).c_str(), HN_ROWS[c].tag, uid, note.empty() ? "" : " s2u_choice=", note.c_str(), A.inN);
+    std::snprintf(b, sizeof b, "pop.inert cat=%s uid=%lld actor=%s cls=%s%s%s n=%d",
+        HN_ROWS[c].tag, uid, lfQuote(g_env->shortName(o)).c_str(), lfQuote(g_env->className(o)).c_str(),
+        note.empty() ? "" : " choice=", note.empty() ? "" : lfQuote(note).c_str(), A.inN);
     g_env->log(b);
 }
 
@@ -394,11 +416,15 @@ void hnSafe(Id o, const V3& lpAt)
     double d = std::sqrt((q.x - lpAt.x) * (q.x - lpAt.x) + (q.y - lpAt.y) * (q.y - lpAt.y) + (q.z - lpAt.z) * (q.z - lpAt.z));
     if (!(thr || foc || (g_cfg.hidnpcd > 0 && d <= g_cfg.hidnpcd))) return;
     std::string name = g_env->shortName(o);
-    const char* keep = A.inr.count(o) ? "fica escondido e inerte" : "fica so escondido";
+    const char* keep = A.inr.count(o) ? "hidden_inert" : "hidden_only";
     if (!R.kill) {
         if (!H.sk.count(o)) {
             H.sk.insert(o);
-            g_env->log("NOLA hidnpc: " + name + (uid > 0 ? " (uid " + std::to_string(uid) + ")" : std::string()) + " categoria=" + R.tag + " (" + R.why + (g.empty() ? "" : ", s2u_choice " + g) + "): nao morto, " + keep);
+            char b[512];
+            std::snprintf(b, sizeof b, "pop.hidnpc act=skip cat=%s why=%s uid=%lld actor=%s keep=%s%s%s",
+                R.tag, R.why, uid, lfQuote(name).c_str(), keep,
+                g.empty() ? "" : " choice=", g.empty() ? "" : lfQuote(g).c_str());
+            g_env->log(b);
         }
         return;
     }
@@ -410,7 +436,9 @@ void hnSafe(Id o, const V3& lpAt)
     if (has && it->second.k >= 2) {
         if (!it->second.lg) {
             it->second.lg = true;
-            g_env->log("NOLA hidnpc: " + name + " (uid " + std::to_string(uid) + ") ainda vivo depois de 2 tentativas: " + keep);
+            char b[320];
+            std::snprintf(b, sizeof b, "pop.hidnpc act=giveup uid=%lld tries=2 actor=%s keep=%s", uid, lfQuote(name).c_str(), keep);
+            g_env->log(b);
         }
         return;
     }
@@ -423,8 +451,9 @@ void hnSafe(Id o, const V3& lpAt)
     U.k = k;
     H.n++;
     char b[512];
-    std::snprintf(b, sizeof b, "NOLA hidnpc: NPC local escondido %s (%s, %.0f m, maxhp %.0f) -> %s(%lld) ok=%s #%d", name.c_str(),
-        thr ? "em ameaca" : (foc ? "foco em mim" : "perto"), d / 100, mh, via == 2 ? "XDestroyModel" : "XKillNpcByUID", uid, tf(ok), H.n);
+    std::snprintf(b, sizeof b, "pop.hidnpc ok=%d act=kill cmd=%s uid=%lld why=%s dist_cm=%.0f maxhp=%.0f actor=%s n=%d",
+        ok ? 1 : 0, via == 2 ? "XDestroyModel" : "XKillNpcByUID", uid,
+        thr ? "threat" : (foc ? "focus" : "near"), d, mh, lfQuote(name).c_str(), H.n);
     g_env->log(b);
 }
 
@@ -474,8 +503,8 @@ void visCheck(Id o)
     A.vn++;
     if (A.vn > 20 && A.vn % 50 != 0) return;
     char b[512];
-    std::snprintf(b, sizeof b, "NOLA npcvis: local NPC %s (%s) uid=%lld (was %lld) visible again on the client (reason=%s): hidden again, collision off, inert refreshed #%d",
-        g_env->shortName(o).c_str(), g_env->className(o).c_str(), hu ? uid : 0, was, why, A.vn);
+    std::snprintf(b, sizeof b, "pop.npcvis why=%s uid=%lld prev_uid=%lld actor=%s cls=%s n=%d",
+        why, hu ? uid : 0, was, lfQuote(g_env->shortName(o)).c_str(), lfQuote(g_env->className(o)).c_str(), A.vn);
     g_env->log(b);
 }
 
@@ -492,7 +521,7 @@ void alifeTick()
             A.hid.clear();
             A.hm.clear();
             inertClear();
-            g_env->log("NOLA alife: pawn local novo; reaplicando");
+            g_env->log("pop.alife act=reapply why=new_local_pawn");
         }
         A.pawn = lp;
         A.hasPawn = true;
@@ -504,8 +533,11 @@ void alifeTick()
         if (ok1 && ok2) { A.off = want; A.fails = 0; }
         else {
             A.fails++;
-            if (A.fails <= 3 || A.fails % 30 == 0)
-                g_env->log(std::string("NOLA alife: chamadas falharam (ok=") + tf(ok1) + "," + tf(ok2) + ") tentativa " + std::to_string(A.fails) + "; tento de novo");
+            if (A.fails <= 3 || A.fails % 30 == 0) {
+                char b[200];
+                std::snprintf(b, sizeof b, "pop.alife ok=0 why=cmd_failed ai_ok=%d alife_ok=%d tries=%d", ok1 ? 1 : 0, ok2 ? 1 : 0, A.fails);
+                g_env->log(nola::LogLevel::Warn, b);
+            }
             if (want) retry = true; else A.off = want;
         }
         int back = 0;
@@ -522,9 +554,13 @@ void alifeTick()
             A.hm.clear();
             inertClear();
         }
-        if (!retry)
-            g_env->log(std::string("NOLA alife: ") + (want ? "DESLIGADO" : "LIGADO") + " (AIFeature " + num(g_cfg.aimask) + ", XALife" + (want ? "Disable" : "Enable") + ") ok=" + tf(ok1) + "," + tf(ok2) +
-                (want ? "" : " npcs_mostrados=" + std::to_string(back)));
+        if (!retry) {
+            char b[256];
+            std::snprintf(b, sizeof b, "pop.alife act=%s ok=%d ai_ok=%d alife_ok=%d mask=%s%s",
+                want ? "disable" : "enable", (ok1 && ok2) ? 1 : 0, ok1 ? 1 : 0, ok2 ? 1 : 0,
+                num(g_cfg.aimask).c_str(), want ? "" : (" shown=" + std::to_string(back)).c_str());
+            g_env->log(b);
+        }
     }
     if (!want || !lpOk) return;
     if (g_cfg.clinert != 1 && !A.inr.empty()) inertClear();
@@ -548,7 +584,7 @@ void alifeTick()
                 g_env->setHidden(o, true);
                 g_env->setCollision(o, false);
                 A.dh++;
-                if (A.dh <= 10) g_env->log("NOLA alife: NPC local morto escondido de novo " + g_env->shortName(o));
+                if (A.dh <= 10) g_env->log("pop.alife act=rehide_dead actor=" + lfQuote(g_env->shortName(o)) + " n=" + std::to_string(A.dh));
             }
         }
         if (!alive && A.inr.count(o)) inertSet(o, false);
@@ -589,39 +625,39 @@ void alifeTick()
     if (nw > 0) {
         A.hidden += nw;
         std::string nm;
-        for (size_t i = 0; i < names.size(); ++i) nm += (i ? " " : "") + names[i];
+        for (size_t i = 0; i < names.size(); ++i) nm += (i ? "," : "") + names[i];
         char b[512];
-        std::snprintf(b, sizeof b, "NOLA alife: %lld NPC(s) locais escondidos e sem colisao [%s] (vivos nao nossos agora=%lld, escondidos no total=%lld)", nw, nm.c_str(), total, A.hidden);
+        std::snprintf(b, sizeof b, "pop.alife act=hide hidden=%lld alive_local=%lld total_hidden=%lld classes=%s", nw, total, A.hidden, lfQuote(nm).c_str());
         g_env->log(b);
     }
 }
 
 std::string orphGone(long long g, bool hasG, Id ho, const std::string& hname, double hd, double now)
 {
-    if (!hasG || g <= 0) return " alife=sem guid (so escondido)";
+    if (!hasG || g <= 0) return " alife_act=hide_only alife_why=no_guid";
     for (int v = 0; v < g_env->bodyViews(); ++v) {
         Body bodies[2] = {g_env->target(v), g_env->puppet(v)};
         for (const Body& B : bodies)
-            if (B.hasUid && B.uid == g && B.ok) return " alife=guid " + std::to_string(g) + " e do corpo adotado (so escondido)";
+            if (B.hasUid && B.uid == g && B.ok) return " alife_act=hide_only alife_why=adopted_body uid=" + std::to_string(g);
     }
-    if (O.back.count(g)) return " alife=guid " + std::to_string(g) + " so escondido";
+    if (O.back.count(g)) return " alife_act=hide_only alife_why=prev_returned uid=" + std::to_string(g);
     auto it = O.gone.find(g);
     if (it != O.gone.end() && (it->second.key == O.key || now - it->second.t < 60)) {
         O.back.insert(g);
         char b[400];
-        std::snprintf(b, sizeof b, "NOLA orfao: guid %lld voltou %.0f s depois da remocao (%s) -> so esconder este guid daqui em diante", g, now - it->second.t, hname.c_str());
+        std::snprintf(b, sizeof b, "pop.orphan act=returned uid=%lld age_s=%.0f actor=%s", g, now - it->second.t, lfQuote(hname).c_str());
         g_env->log(b);
-        return " alife=guid " + std::to_string(g) + " voltou (so escondido)";
+        return " alife_act=hide_only alife_why=returned uid=" + std::to_string(g);
     }
     O.gone[g] = {now, O.key};
     bool v2 = g_cfg.orphvia == 2;
-    std::string via = v2 ? "XKillNpcByUID+XDespawnDeadNPCsAtRadius" : "XDestroyModel";
+    std::string via = v2 ? "kill_despawn" : "destroy_model";
     bool ok = true;
     std::string err;
     if (!v2) ok = g_env->destroyModel(g);
     else {
         Id lp; V3 lpAt;
-        if (!g_env->localPawn(lp, lpAt) || hd < 0) { ok = false; err = "sem jogador local"; }
+        if (!g_env->localPawn(lp, lpAt) || hd < 0) { ok = false; err = "no_local_pawn"; }
         else {
             double R = hd * 100 + 300;
             std::vector<Id> hs;
@@ -633,7 +669,7 @@ std::string orphGone(long long g, bool hasG, Id ho, const std::string& hname, do
                 if (std::fabs(q.x) < 100 && std::fabs(q.y) < 100) continue;
                 if ((q.x - lpAt.x) * (q.x - lpAt.x) + (q.y - lpAt.y) * (q.y - lpAt.y) <= (R + 500) * (R + 500)) {
                     ok = false;
-                    err = "outro corpo a menos de " + std::to_string((long long)std::floor(R / 100 + 5)) + " m";
+                    err = "nearby_corpse_" + std::to_string((long long)std::floor(R + 500)) + "cm";
                     break;
                 }
             }
@@ -641,7 +677,7 @@ std::string orphGone(long long g, bool hasG, Id ho, const std::string& hname, do
         }
     }
     if (!ok) O.back.insert(g);
-    return " alife=" + via + "(" + std::to_string(g) + ") ok=" + tf(ok) + (ok ? "" : (err.empty() ? "" : " " + err));
+    return " alife_act=remove alife_ok=" + std::string(ok ? "1" : "0") + " alife_via=" + via + " uid=" + std::to_string(g) + (ok || err.empty() ? "" : " alife_err=" + lfQuote(err));
 }
 
 void orphSweep()
@@ -665,7 +701,7 @@ void orphSweep()
     std::unordered_set<Id> keep;
     struct KB { const Body* b; const char* kind; };
     std::vector<KB> kbs;
-    for (int v = 0; v < nbv; ++v) { kbs.push_back({&Ts[(size_t)v], "alvo"}); kbs.push_back({&Ps[(size_t)v], "boneco"}); }
+    for (int v = 0; v < nbv; ++v) { kbs.push_back({&Ts[(size_t)v], "target"}); kbs.push_back({&Ps[(size_t)v], "puppet"}); }
     for (auto& kb : kbs) {
         const Body& b = *kb.b;
         if (!b.ok || !g_env->valid(b.pawn)) continue;
@@ -676,8 +712,8 @@ void orphSweep()
         long long id = 0;
         bool hasId = g_env->protoId(b.pawn, id) && id > 0;
         if (hasId) O.pid[kb.kind] = id;
-        g_env->log(std::string("NOLA orfao: ") + kb.kind + " registrado " + g_env->shortName(b.pawn) + " guid=" + (b.hasUid ? std::to_string(b.uid) : "nil") +
-            " prototipo=" + (hasId ? std::to_string(id) : "nil"));
+        g_env->log(std::string("pop.orphan act=register kind=") + kb.kind + " actor=" + lfQuote(g_env->shortName(b.pawn)) +
+            " uid=" + (b.hasUid ? std::to_string(b.uid) : "nil") + " proto=" + (hasId ? std::to_string(id) : "nil"));
     }
     bool tOk = T.ok && g_env->valid(T.pawn);
     if (O.tk && !tOk) O.at = 0;
@@ -708,26 +744,26 @@ void orphSweep()
         double mh;
         if (!g_env->maxHp(o, mh)) continue;
         const char* kind = nullptr;
-        if (mh >= 4000 && mh <= (g_cfg.orphsave == 1 ? 6500 : 6000)) kind = "alvo";
-        else if (mh >= 90000) kind = "boneco";
+        if (mh >= 4000 && mh <= (g_cfg.orphsave == 1 ? 6500 : 6000)) kind = "target";
+        else if (mh >= 90000) kind = "puppet";
         bool alive = g_env->alive(o);
         if (kind && (long long)hits.size() >= std::max<long long>((long long)g_cfg.orphmax, 1)) continue;
         std::string name = g_env->shortName(o);
         if (!kind) {
-            if (alive && !pidOk && !O.pidBad && (O.pid.count("alvo") || O.pid.count("boneco")) && samples < 3 && !O.np.count(o)) {
+            if (alive && !pidOk && !O.pidBad && (O.pid.count("target") || O.pid.count("puppet")) && samples < 3 && !O.np.count(o)) {
                 samples++;
                 O.np.insert(o);
                 long long id;
                 if (g_env->protoId(o, id) && id > 0) {
-                    bool ours = (O.pid.count("alvo") && id == O.pid["alvo"]) || (O.pid.count("boneco") && id == O.pid["boneco"]);
+                    bool ours = (O.pid.count("target") && id == O.pid["target"]) || (O.pid.count("puppet") && id == O.pid["puppet"]);
                     if (ours) {
                         O.pidBad = true;
-                        g_env->log("NOLA orfao: prototipo " + std::to_string(id) + " tambem num NPC real " + name + " (maxhp " + num(mh) + "); identificacao por prototipo DESLIGADA");
+                        g_env->log("pop.orphan act=proto_off proto=" + std::to_string(id) + " actor=" + lfQuote(name) + " maxhp=" + num(mh));
                     } else {
                         O.proof++;
                         if (O.proof == 3)
-                            g_env->log("NOLA orfao: prototipo dos nossos (alvo=" + (O.pid.count("alvo") ? std::to_string(O.pid["alvo"]) : std::string("nil")) + " boneco=" +
-                                (O.pid.count("boneco") ? std::to_string(O.pid["boneco"]) : std::string("nil")) + ") difere de 3 NPCs reais; identificacao por prototipo ligada");
+                            g_env->log("pop.orphan act=proto_on target_proto=" + (O.pid.count("target") ? std::to_string(O.pid["target"]) : std::string("nil")) +
+                                " puppet_proto=" + (O.pid.count("puppet") ? std::to_string(O.pid["puppet"]) : std::string("nil")));
                     }
                 }
             }
@@ -737,40 +773,43 @@ void orphSweep()
         if (!g_env->loc(o, q)) continue;
         if (std::fabs(q.x) < 100 && std::fabs(q.y) < 100) continue;
         std::string kd = kind, why;
+        long long hitG = 0;
+        bool hasHitG = false;
         auto ra = O.ra.find(o);
-        if (ra != O.ra.end() && ra->second == kd) why = "corpo adotado antes";
+        if (ra != O.ra.end() && ra->second == kd) why = "prev_adopted";
         else if (alive) {
             long long g = 0;
             bool hasG = g_env->guid(o, g);
             auto gi = O.guid.find(g);
-            if (hasG && gi != O.guid.end() && gi->second == kd) why = "guid " + std::to_string(g);
+            if (hasG && gi != O.guid.end() && gi->second == kd) { why = "guid_" + std::to_string(g); hitG = g; hasHitG = true; }
             else if (pidOk) {
                 long long id;
-                if (g_env->protoId(o, id) && id > 0 && O.pid.count(kd) && id == O.pid[kd]) why = "prototipo " + std::to_string(id);
+                if (g_env->protoId(o, id) && id > 0 && O.pid.count(kd) && id == O.pid[kd]) why = "proto_" + std::to_string(id);
             }
             if (why.empty() && g_cfg.orphsave == 1 && hasG) {
                 const Body* Bp = nullptr;
                 for (int v = 0; v < nbv && !Bp; ++v) {
-                    const Body& c = kd == "alvo" ? Ts[(size_t)v] : Ps[(size_t)v];
+                    const Body& c = kd == "target" ? Ts[(size_t)v] : Ps[(size_t)v];
                     if (c.ok && g_env->valid(c.pawn)) Bp = &c;
                 }
                 if (Bp) {
                     const Body& B = *Bp;
                     std::string m1 = g_env->meshName(o, "Mesh"), m2 = g_env->meshName(B.pawn, "Mesh");
-                    if (!m1.empty() && (m1 == m2 || kd == "boneco")) {
-                        why = "guid " + std::to_string(g) + " sobra de save (malha " + m1 + ")";
+                    if (!m1.empty() && (m1 == m2 || kd == "puppet")) {
+                        why = "save_leftover";
+                        hitG = g;
+                        hasHitG = true;
                         O.guid[g] = kd;
                     }
                 }
             }
         }
         if (why.empty()) continue;
-        if (kd == "boneco" && !allPup) continue;
+        if (kd == "puppet" && !allPup) continue;
         double d = hasLp ? std::sqrt((q.x - lpAt.x) * (q.x - lpAt.x) + (q.y - lpAt.y) * (q.y - lpAt.y)) / 100 : -1;
-        Hit h{o, name, kd, why, alive, mh, d, 0, false};
+        Hit h{o, name, kd, why, alive, mh, d, hitG, hasHitG};
         auto ru = O.ru.find(o);
         if (ru != O.ru.end()) { h.g = ru->second; h.hasG = true; }
-        else if (why.compare(0, 5, "guid ") == 0) { h.g = std::atoll(why.c_str() + 5); h.hasG = true; }
         hits.push_back(h);
     }
     for (Hit& h : hits) {
@@ -778,20 +817,21 @@ void orphSweep()
         O.n++;
         std::string act;
         if (mode == 2) {
-            act = "TESTE: faria esconder+sem colisao+sem interacao";
-            if (g_cfg.orphrm == 2) act += "+K2_DestroyActor";
-            else if (g_cfg.orphrm == 3) act += "+remocao A-Life guid=" + (h.hasG ? std::to_string(h.g) : std::string("nil"));
+            act = "dry_run=1 plan=hide_nocoll_nointer";
+            if (g_cfg.orphrm == 2) act += "_destroy";
+            else if (g_cfg.orphrm == 3) act += "_alife uid=" + (h.hasG ? std::to_string(h.g) : std::string("nil"));
         } else {
             bool okH = g_env->setHidden(h.o, true);
             bool okC = g_env->setCollision(h.o, false);
             bool okI = g_env->setInteractionOff(h.o);
-            act = std::string("escondido=") + tf(okH) + " sem_colisao=" + tf(okC) + " sem_interacao=" + tf(okI);
-            if (g_cfg.orphrm == 2) act += std::string(" destruido=") + tf(g_env->destroyActor(h.o));
+            act = "hidden=" + std::string(okH ? "1" : "0") + " nocoll=" + (okC ? "1" : "0") + " nointer=" + (okI ? "1" : "0");
+            if (g_cfg.orphrm == 2) act += std::string(" destroyed=") + (g_env->destroyActor(h.o) ? "1" : "0");
             if (g_cfg.orphrm == 3) act += orphGone(h.g, h.hasG, h.o, h.name, h.d, now);
         }
         if (O.n <= 30 || O.n % 50 == 0) {
             char b[700];
-            std::snprintf(b, sizeof b, "NOLA orfao: %s (%s, vivo=%s, maxhp=%.0f, %.0f m, por %s) -> %s (total=%d)", h.name.c_str(), h.kind.c_str(), tf(h.alive), h.mh, h.d, h.why.c_str(), act.c_str(), O.n);
+            std::snprintf(b, sizeof b, "pop.orphan act=sweep kind=%s why=%s alive=%d maxhp=%.0f dist_cm=%.0f actor=%s %s total=%d",
+                h.kind.c_str(), lfQuote(h.why).c_str(), h.alive ? 1 : 0, h.mh, h.d >= 0 ? h.d * 100 : -1.0, lfQuote(h.name).c_str(), act.c_str(), O.n);
             g_env->log(b);
         }
     }
@@ -818,18 +858,18 @@ void qfFix(const Cont& c)
     bool ran = g_env->trace(c.x, c.y, F.pz + 50, c.x, c.y, F.pz - 1000, hit, iz);
     double tz;
     std::string how;
-    if (ran && hit && iz >= feet - 300 && iz <= feet + 150) { tz = iz + g_cfg.qfallup; how = "chao pelo trace"; }
+    if (ran && hit && iz >= feet - 300 && iz <= feet + 150) { tz = iz + g_cfg.qfallup; how = "trace_floor"; }
     else {
         tz = feet + g_cfg.qfallup;
-        how = "pes do jogador (trace " + (!ran ? std::string("falhou") : (hit ? sf("z %.0f", iz) + " fora" : std::string("sem chao"))) + ")";
+        how = !ran ? "feet_trace_fail" : (hit ? "feet_trace_oob" : "feet_no_floor");
     }
     bool ok = g_env->setLoc(c.id, c.x, c.y, tz);
     F.base[c.id] = {c.x, c.y, tz};
     std::string m = g_env->meshName(c.id, "MeshComponent");
     if (m.empty()) m = "?";
     char b[600];
-    std::snprintf(b, sizeof b, "NOLA qfall: item no chao caiu %.0f m abaixo do jogador (%s, %s) -> fisica off=%s, de volta em z %.0f (%s) ok=%s #%d",
-        (F.pz - c.z) / 100, m.c_str(), F.why.c_str(), tf(frz), tz, how.c_str(), tf(ok), k);
+    std::snprintf(b, sizeof b, "pop.qfall ok=%d phys_off=%d why=%s how=%s drop_cm=%.0f z_cm=%.0f mesh=%s n=%d",
+        ok ? 1 : 0, frz ? 1 : 0, lfQuote(F.why).c_str(), how.c_str(), F.pz - c.z, tz, lfQuote(m).c_str(), k);
     g_env->log(b);
 }
 
@@ -838,7 +878,7 @@ void qfTick()
     if (g_cfg.qfall != 1) { F = QF(); return; }
     Id lp; V3 at;
     if (!g_env->localPawn(lp, at)) { F = QF(); return; }
-    if (g_env->inventoryOpen()) qfArm("inventario");
+    if (g_env->inventoryOpen()) qfArm("inventory");
     if (!F.active) return;
     double now = g_env->now();
     if (now > F.untilT || F.pa != lp) { F = QF(); return; }
@@ -933,23 +973,28 @@ bool vendSkip(Id p)
     if (!g_env->loc(p, q)) return false;
     size_t row = 0; double d = 0;
     bool v = vendOf(p, q, row, d);
-    std::string why;
+    bool skip = false;
+    std::string kv;
     if (v) {
+        skip = true;
         char b[256];
-        std::snprintf(b, sizeof b, " a %.0f m", d / 100);
-        why = g_rows[row].kind + " " + g_rows[row].obj + b;
-    } else if (g_cfg.vendmir == 2 && (nearHub(q.x, q.y) || nearTrade(q.x, q.y))) why = "hub/lugar de comercio (vendmir=2)";
-    if (!why.empty()) {
+        std::snprintf(b, sizeof b, "why=vendor kind=%s obj=%s dist_cm=%.0f", lfQuote(g_rows[row].kind).c_str(), lfQuote(g_rows[row].obj).c_str(), d);
+        kv = b;
+    } else if (g_cfg.vendmir == 2 && (nearHub(q.x, q.y) || nearTrade(q.x, q.y))) {
+        skip = true;
+        kv = "why=hub_or_trade vendmir=2";
+    }
+    if (skip) {
         char k[64];
         std::snprintf(k, sizeof k, "%.0f,%.0f", q.x / 500, q.y / 500);
         if (!g_vl.count(k)) {
             g_vl.insert(k);
             char b[512];
-            std::snprintf(b, sizeof b, "NOLA vend: NPC em %.0f,%.0f,%.0f sem espelho: %s", q.x, q.y, q.z, why.c_str());
+            std::snprintf(b, sizeof b, "pop.vend_skip %s x=%.0f y=%.0f z=%.0f", kv.c_str(), q.x, q.y, q.z);
             g_env->log(b);
         }
     }
-    return !why.empty();
+    return skip;
 }
 
 bool ownBody(Id p)
@@ -971,7 +1016,7 @@ QRes qgDead(QGuard& G, const QSense& s, bool rebase)
             G.active = true;
             G.pawn = s.pawn;
             G.at = now;
-            g_env->log(std::string("NOLA qdead: jogador local ") + (dead ? "morto (hp 0 / tela de morte)" : "caido") + ": contagens de itens de missao NAO enviadas (pendentes descartados)");
+            g_env->log(std::string("pop.qdead act=hold why=") + (dead ? "dead" : "downed"));
         }
         if (dead) G.dead = true;
         G.hasOk = false;
@@ -981,17 +1026,17 @@ QRes qgDead(QGuard& G, const QSense& s, bool rebase)
     }
     if (!G.active) return r;
     std::string why;
-    if (G.pawn != s.pawn) why = "pawn novo";
+    if (G.pawn != s.pawn) why = "new_pawn";
     else {
         if (!G.hasOk) { G.hasOk = true; G.ok = now; }
         if (now - G.ok < g_cfg.qmset) { r.skip = true; return r; }
-        why = G.dead ? "mesmo pawn de volta depois da morte" : "de pe de novo";
+        why = G.dead ? "same_pawn_after_death" : "stood_up";
     }
     QGuard old = G;
     G = QGuard();
-    if (rebase && (old.dead || old.pawn != s.pawn)) { r.rebase = true; why += "; base relida, nada enviado"; }
+    if (rebase && (old.dead || old.pawn != s.pawn)) r.rebase = true;
     char b[400];
-    std::snprintf(b, sizeof b, "NOLA qdead: %s depois de %.0f s: contagens voltam a ser enviadas", why.c_str(), now - old.at);
+    std::snprintf(b, sizeof b, "pop.qdead act=resume why=%s rebase=%d dur_s=%.0f", why.c_str(), r.rebase ? 1 : 0, now - old.at);
     g_env->log(b);
     return r;
 }
@@ -1042,7 +1087,7 @@ void tick1000()
         catch (...)
         {
             if (++cnt <= 5 || cnt % 50 == 0)
-                g_env->log(nola::LogLevel::Error, std::string("NOLA alife: ") + name + " threw exception (#" + std::to_string(cnt) + ")");
+                g_env->log(nola::LogLevel::Error, std::string("pop.err act=") + name + " err=exception n=" + std::to_string(cnt));
         }
     };
     static int eOrph = 0, eAlife = 0, eQf = 0;

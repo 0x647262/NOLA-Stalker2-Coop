@@ -1,36 +1,36 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 0 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=0 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=0
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 10.0 <= 15); morre em 30 s ou com o outro jogador a 300 cm por 3 s
+LOG damage.life_down count=1 hp=10.0 thresh=15 mode=prox on_timeout=die down_s=30 radius_cm=300 revive_s=3
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 CALL knock 1
 CALL kdhold 1
-LOG NOLA LIFE: caido: camera no chao (estado KnockDown do jogo ligado, sem a acao de 10 s); fica deitado ate levantar: sim
+LOG damage.downcam_on ok=1 rc=ok hold=1
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 30 s 0
 CALL me ForceSetHP 30
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 0 false
-LOG NOLA LIFE: Unkillable uid=0 desligado (de pe) ok=true
+LOG damage.life_god ok=1 act=drop why=stand_up uid=0
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado pelo outro jogador) depois de 4.0 s, hp=30
+LOG damage.life_up why=revive_prox down_s=4.0 heal=hp hp=30
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 CALL kdhold 0
-LOG NOLA LIFE: regra de levantar do jogo de volta (de pe) r=1
-LOG NOLA LIFE: levantando (de pe): animacao de levantar do jogo (KnockDown Out)
+LOG damage.kdhold_restore rc=ok why=stand_up
+LOG damage.getup_start why=stand_up
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 29 s 0
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 28 s 0
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 27 s 0
 OUT ui TOPCLEAR revdown
 CALL knock 0
-LOG NOLA LIFE: camera de volta (de pe): estado KnockDown desligado r=1
-LOG NOLA LIFE: levantou: animacao do jogo terminou depois de 1.6 s (resto 0.03 s)
+LOG damage.downcam_off rc=ok why=stand_up
+LOG damage.getup_end why=stand_up elapsed_s=1.6 rem_s=0.03
 OUT ui TOP revdone Revived by your partner! 4
 OUT me hp=30.0 alive=true

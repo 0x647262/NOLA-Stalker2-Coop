@@ -53,13 +53,35 @@ namespace s2r
             x0::post([lv, s] { x0::log(static_cast<x0::LogLevel>(lv), s); });
         }
 
+        std::string lf_quote(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         steam::Net wanted()
         {
             std::string v = x0::fs("net", "auto");
             steam::Net n = steam::Net::auto_net;
             if (!steam::parse_net(v, n))
             {
-                if (!g_badnet) x0::logf(x0::LogLevel::Warn, "S2NET net=%s is not auto, steam, eos or ip: using auto", v.c_str());
+                if (!g_badnet) x0::logf(x0::LogLevel::Warn, "steam.route why=bad_flag net=%s fallback=auto", lf_quote(v).c_str());
                 g_badnet = true;
                 n = steam::Net::auto_net;
             }
@@ -92,7 +114,7 @@ namespace s2r
         void note(SteamNote n)
         {
             if (g_menu) g_menu(n);
-            else x0::logf("S2NET steam: note %d for %s (no menu handler)", (int)n.kind, n.name.c_str());
+            else x0::logf("steam.note ok=0 why=no_menu_handler kind=%d name=%s", (int)n.kind, lf_quote(n.name).c_str());
         }
 
         steam::Link* link_ready()
@@ -134,7 +156,7 @@ namespace s2r
                 note(n);
                 if (x0_session_mode() == 1 && x0_config().maxclients <= 1)
                 {
-                    x0::log("S2NET route: the one co-op slot follows the Steam lobby member: relay restarted");
+                    x0::log("steam.route act=relay_restart why=single_slot_member");
                     x0_start();
                 }
                 return;
@@ -146,13 +168,13 @@ namespace s2r
                 steam::Link* l = link_ready();
                 if (!l)
                 {
-                    x0::log("S2NET steam: joined a lobby but the link stopped");
+                    x0::log(x0::LogLevel::Warn, "steam.join_ok ok=0 why=link_stopped");
                     return;
                 }
                 l->set_relay_port(lp);
                 n.port = l->port();
-                x0::logf("S2NET steam: Steam join ready: host %s (%llu), lobby %llu, %d/%d players, relay 127.0.0.1:%d <-> 127.0.0.1:%d", n.name.c_str(), (unsigned long long)n.id,
-                         (unsigned long long)n.lobby, n.n, n.max, n.port, lp);
+                x0::logf("steam.join_ready ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d port=%d relay_port=%d",
+                         (unsigned long long)n.lobby, (unsigned long long)n.id, lf_quote(n.name).c_str(), n.n, n.max, n.port, lp);
                 note(n);
                 return;
             }
@@ -209,7 +231,7 @@ namespace s2r
                     g_resolved = steam::Net::ip;
                     g_routeWhy = "cpp_net=0";
                 }
-                x0::log("S2NET route: off (cpp_net=0): LAN co-op only");
+                x0::log("steam.route mode=off why=cpp_net_off");
                 return;
             }
             steam::Net w = wanted();
@@ -226,17 +248,17 @@ namespace s2r
             }
             if (r == steam::Net::eos)
             {
-                x0::logf("S2NET route: %s -> eos (%s; EOS transport not yet implemented, using LAN/IP)", net_name(w), why.c_str());
+                x0::logf("steam.route mode=eos wanted=%s why=%s fallback=ip", net_name(w), lf_quote(why).c_str());
                 return;
             }
             if (r == steam::Net::ip)
             {
-                if (w == steam::Net::auto_net) x0::logf("S2NET route: %s -> ip (%s; LAN/IP only)", net_name(w), why.c_str());
-                else x0::log("S2NET route: ip (LAN/IP only)");
+                if (w == steam::Net::auto_net) x0::logf("steam.route mode=ip wanted=%s why=%s", net_name(w), lf_quote(why).c_str());
+                else x0::log("steam.route mode=ip wanted=ip why=explicit");
                 return;
             }
-            if (w == steam::Net::auto_net) x0::logf("S2NET route: %s -> steam (%s; Steam friends + LAN/IP)", net_name(w), why.c_str());
-            else x0::log("S2NET route: steam (Steam friends + LAN/IP)");
+            if (w == steam::Net::auto_net) x0::logf("steam.route mode=steam wanted=%s why=%s", net_name(w), lf_quote(why).c_str());
+            else x0::log("steam.route mode=steam wanted=steam why=explicit");
             Config c = x0_config();
             steam::Config sc;
             sc.role = x0::role();
@@ -254,12 +276,12 @@ namespace s2r
             if (!g_link->start(sc, say, on_fail, on_event))
             {
                 g_failed = true;
-                x0::log("S2NET steam: not available this session: LAN co-op only");
+                x0::log(x0::LogLevel::Warn, "steam.service ok=0 why=start_failed fallback=ip");
                 return;
             }
             g_link->set_live_peer(g_livePeer);
             if (host) g_link->host_open(ho);
-            x0::log("S2NET steam: Steam co-op service on (lobbies, invites, Join Game; LAN co-op stays on too)");
+            x0::log("steam.service ok=1 state=on");
         }
     }
 
@@ -351,14 +373,13 @@ namespace s2r
             if (!g_link || !g_link->running())
             {
                 if (g_cppNetOff)
-                    x0::log("S2NET steam: invite: Steam co-op is off (cpp_net=0)");
+                    x0::log("steam.invite ok=0 why=cpp_net_off");
                 else if (g_resolved == steam::Net::eos)
-                    x0::log("S2NET steam: invite: EOS transport is not yet implemented (LAN/IP co-op only)");
+                    x0::log("steam.invite ok=0 why=eos_unimplemented");
                 else if (g_resolved == steam::Net::ip)
-                    x0::logf("S2NET steam: invite: Steam co-op is off (%s; LAN/IP co-op only)",
-                             g_wanted == steam::Net::auto_net ? "auto->ip: no Steam SDK" : "net=ip");
+                    x0::logf("steam.invite ok=0 why=%s", g_wanted == steam::Net::auto_net ? "no_steam_sdk" : "net_ip");
                 else
-                    x0::log("S2NET steam: invite: Steam co-op is not available this session (LAN/IP co-op only)");
+                    x0::log("steam.invite ok=0 why=unavailable");
                 return;
             }
             l = g_link;
@@ -366,7 +387,7 @@ namespace s2r
         if (!l->hosting() && x0_session_mode() == 0 && x0::fi("hostdefault", 1) == 1)
         {
             std::string msg = nola_text::tx(nola_text::T::steam_invite_need_world);
-            x0::log("S2NET steam: invite: " + msg);
+            x0::log("steam.invite ok=0 why=need_world");
             x0::ui_msg("nola", msg, 6);
             return;
         }

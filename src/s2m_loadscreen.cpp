@@ -155,20 +155,20 @@ namespace
         if (!h.wr.valid())
         {
             g_last = std::string("dropped: ") + why;
-            x0::logf("NOLA LS gate: carga #%d: tela de carga sumiu antes da liberacao (%s, %.1f s)", g_n, why, x0::now() - h.t0);
+            x0::logf(x0::LogLevel::Warn, "loadscreen.release ok=0 why=%s seq=%d held_s=%.1f", why, g_n, x0::now() - h.t0);
             return;
         }
         bool ok = press(h.w);
         g_last = why;
-        x0::logf("NOLA LS gate: carga #%d liberada apos %.1f s (%s; teclas engolidas %d; exe+0x3551ba6 ok=%s, t=%lld ms)", g_n, x0::now() - h.t0, why, h.keys, ok ? "true" : "false",
-                 (long long)x0::wall_ms());
+        x0::logf("loadscreen.release ok=%d why=%s seq=%d held_s=%.1f keys=%d rva=0x3551ba6 wall_ms=%lld",
+                 ok ? 1 : 0, why, g_n, x0::now() - h.t0, h.keys, (long long)x0::wall_ms());
     }
 
     void main_menu()
     {
         x0::Ref ps = x0::first_of(L"PresentationSubsystem");
         bool ok = ps && x0::call0(ps, L"GoToMainMenu");
-        x0::logf("NOLA LS gate: host sem resposta: volta ao menu principal (PresentationSubsystem::GoToMainMenu ok=%s)", ok ? "true" : "false");
+        x0::logf("loadscreen.main_menu ok=%d why=host_gone", ok ? 1 : 0);
     }
 
     bool pawn_now() { return x0::first_of(L"BP_Stalker2Character_C").valid(); }
@@ -206,14 +206,14 @@ namespace
     {
         if (!g_h.on) return;
         double t = x0::now();
-        if (!g_h.wr.valid()) { release("widget gone"); return; }
+        if (!g_h.wr.valid()) { release("widget_gone"); return; }
         uint64_t rx = 0;
         if (relay_rx(rx) && rx != g_h.rx) { g_h.rx = rx; g_h.rxAt = t; }
         uint32_t ep = 0;
         lsx::Hw hw = host_world(&ep);
         if (hw != g_h.host)
         {
-            x0::logf("NOLA LS gate: carga #%d: mundo do host %s -> %s (epoca %u, %.1f s)", g_n, lsx::hw_name(g_h.host), lsx::hw_name(hw), ep, t - g_h.t0);
+            x0::logf("loadscreen.host_world seq=%d from=%s to=%s epoch=%u held_s=%.1f", g_n, lsx::hw_name(g_h.host), lsx::hw_name(hw), ep, t - g_h.t0);
             g_h.host = hw;
             g_h.hostAt = t;
         }
@@ -246,28 +246,29 @@ namespace
         if (r == lsx::Hold::join) g_h.joinSeen = true;
         if (r != g_h.last)
         {
-            x0::logf("NOLA LS gate: carga #%d: %s -> %s (host %s, peer %s, quadros %d, B=%d NN=%d, join=%d tpf=%d, %.1f s)", g_n, lsx::hold_name(g_h.last), lsx::hold_name(r), lsx::hw_name(hw),
-                     up ? "up" : "ausente", g_h.up.frames, in.partB ? 1 : 0, in.partNN ? 1 : 0, jb ? 1 : 0, tb ? 1 : 0, t - g_h.t0);
+            x0::logf("loadscreen.gate seq=%d from=%s to=%s host=%s peer=%s frames=%d b=%d nn=%d join=%d tpf=%d held_s=%.1f",
+                     g_n, lsx::hold_name(g_h.last), lsx::hold_name(r), lsx::hw_name(hw),
+                     up ? "up" : "absent", g_h.up.frames, in.partB ? 1 : 0, in.partNN ? 1 : 0, jb ? 1 : 0, tb ? 1 : 0, t - g_h.t0);
             g_h.last = r;
         }
         if (r == lsx::Hold::go)
         {
-            release(g_h.joinSeen && in.joinBusy ? "host up + synced, join teleport capped" : "host up + synced");
+            release(g_h.joinSeen && in.joinBusy ? "synced_tpcap" : "synced");
             return;
         }
-        if (r == lsx::Hold::off) { release("gate off"); return; }
+        if (r == lsx::Hold::off) { release("gate_off"); return; }
         if (r == lsx::Hold::gone)
         {
             if (g_h.goneAt < 0)
             {
                 g_h.goneAt = t;
                 show(nola_text::tx(nola_text::T::ls_gone));
-                x0::logf("NOLA LS gate: carga #%d: host sem resposta (relay mudo %.0f s, mundo do host %s ha %.0f s): o cliente NAO entra no mundo; menu principal em 3 s", g_n, t - g_h.rxAt,
-                         lsx::hw_name(hw), t - g_h.hostAt);
+                x0::logf(x0::LogLevel::Warn, "loadscreen.host_gone seq=%d silent_s=%.0f host=%s host_age_s=%.0f act=main_menu_3s",
+                         g_n, t - g_h.rxAt, lsx::hw_name(hw), t - g_h.hostAt);
             }
             else if (t - g_h.goneAt >= 3)
             {
-                release("host gone");
+                release("host_gone");
                 main_menu();
             }
             return;
@@ -277,7 +278,7 @@ namespace
         if (t >= g_h.logAt)
         {
             g_h.logAt = t + 10;
-            x0::logf("NOLA LS gate: carga #%d segura na tela de carga (%s, %.0f s)", g_n, lsx::hold_name(r), t - g_h.t0);
+            x0::logf("loadscreen.hold seq=%d state=%s held_s=%.0f", g_n, lsx::hold_name(r), t - g_h.t0);
         }
     }
 
@@ -296,7 +297,7 @@ namespace
         int pend = m01::quests_held();
         lsx::Hw was = g_hw.st;
         if (lsx::host_step(g_hw, x0::now(), pw.valid() ? pw.address() : 0, s2m_load_begins(nullptr), tick, pend, 10, 30, 30, x0::fd("lshostcap", 90)))
-            x0::logf("NOLA LS host: mundo %s -> %s (epoca %u, tick do ScenarioManager %d, inicios de missao pendentes %d)", lsx::hw_name(was), lsx::hw_name(g_hw.st), g_hw.epoch, tick, pend);
+            x0::logf("loadscreen.host_state from=%s to=%s epoch=%u sm_tick=%d pend=%d", lsx::hw_name(was), lsx::hw_name(g_hw.st), g_hw.epoch, tick, pend);
         std::string o = lsx::hw_str(g_hw);
         s2r::x0_world(o);
         g_hwOut = o;
@@ -309,7 +310,7 @@ namespace
             reinterpret_cast<WidgetFn>(g_pressTramp)(w);
             return;
         }
-        if (++g_h.keys <= 3) x0::logf("NOLA LS gate: carga #%d: tecla/fim da tela engolido enquanto o mundo do host nao esta pronto (%s)", g_n, lsx::hold_name(g_h.last));
+        if (++g_h.keys <= 3) x0::logf("loadscreen.key_eat seq=%d state=%s keys=%d", g_n, lsx::hold_name(g_h.last), g_h.keys);
     }
 
     void vf154_detour(int64_t w)
@@ -323,7 +324,7 @@ namespace
             if (g_h.on)
             {
                 restore();
-                x0::logf("NOLA LS gate: carga #%d ainda segura quando outra carga terminou: segue a nova", g_n);
+                x0::logf("loadscreen.rearm seq=%d why=overlap_load", g_n);
             }
             ++g_n;
             arm(w);
@@ -331,8 +332,8 @@ namespace
         reinterpret_cast<WidgetFn>(g_tramp)(w);
         if (gate)
         {
-            x0::logf("NOLA LS gate: carga #%d completa: o cliente espera na tela de carga ate o mundo do host estar de pe e sincronizado (mundo do host %s, peer %s, t=%lld ms)", g_n,
-                     lsx::hw_name(g_h.host), x0::peer().state == x0::Peer::up ? "up" : "ausente", (long long)x0::wall_ms());
+            x0::logf("loadscreen.gate_start seq=%d host=%s peer=%s wall_ms=%lld", g_n,
+                     lsx::hw_name(g_h.host), x0::peer().state == x0::Peer::up ? "up" : "absent", (long long)x0::wall_ms());
             show(fmt_tx(nola_text::T::ls_wait_peer, 0));
             client_tick();
             return;
@@ -341,17 +342,17 @@ namespace
         ++g_n;
         if (y != lsx::Why::skip)
         {
-            x0::logf("NOLA LS: carga #%d completa, tela 'aperte qualquer botao' mantida (%s)", g_n, lsx::why_name(y));
+            x0::logf("loadscreen.keep seq=%d why=%s", g_n, lsx::why_name(y));
             return;
         }
         if (!hasPab)
         {
-            x0::logf("NOLA LS: carga #%d completa, widget sem PressAnyButtonText: tela mantida", g_n);
+            x0::logf("loadscreen.keep seq=%d why=no_pab", g_n);
             return;
         }
         bool ok = press(w);
-        x0::logf("NOLA LS: carga #%d completa, %s em sessao: tela de carga encerrada sem tecla (exe+0x3551ba6 ok=%s, t=%lld ms)", g_n, x0::is_client() ? "cliente" : "host",
-                 ok ? "true" : "false", (long long)x0::wall_ms());
+        x0::logf("loadscreen.skip ok=%d seq=%d role=%s rva=0x3551ba6 wall_ms=%lld",
+                 ok ? 1 : 0, g_n, x0::is_client() ? "client" : "host", (long long)x0::wall_ms());
     }
 
     bool hook(PLH::x64Detour*& d, uintptr_t at, void* fn, uint64_t& tramp)
@@ -370,9 +371,9 @@ namespace
         {
             g_pressTried = true;
             if (eq_seh(exe() + kPress, kPressSig, sizeof kPressSig) && hook(g_pressDet, kPress, (void*)&press_detour, g_pressTramp))
-                x0::log("NOLA LS gate: gancho de FUN_1435fa938 instalado depois (o jogo era host antes): a tela de carga espera o mundo do host");
+                x0::log("loadscreen.install ok=1 act=press_late rva=0x3551ba6");
             else
-                x0::log("NOLA LS gate: gancho de FUN_1435fa938 falhou: a tela de carga NAO espera o mundo do host");
+                x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 act=press_late why=hook_fail rva=0x3551ba6");
         }
         if (g_det || g_tried) return;
         if (x0::is_client() ? (!F_lsskip.on() && !F_lsgate.on()) : !(x0::is_host() && F_lsskip.on() && F_lshostskip.on())) return;
@@ -380,19 +381,19 @@ namespace
         uint8_t* b = exe();
         if (!eq_seh(b + kVf154, kVf154Sig, sizeof kVf154Sig) || !eq_seh(b + kPress, kPressSig, sizeof kPressSig) || !eq_seh(b + kFlow, kFlowSig, sizeof kFlowSig))
         {
-            x0::log("NOLA LS: LoadingScreenWidget::vf_154 / FUN_1435fa938 / FUN_14108a334 com bytes diferentes do esperado: fim automatico da tela de carga NAO instalado");
+            x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 why=sig_mismatch rva=0x3679f5c");
             return;
         }
         if (x0::is_client() && F_lsgate.on()) g_pressTried = true;
         if (x0::is_client() && F_lsgate.on() && !hook(g_pressDet, kPress, (void*)&press_detour, g_pressTramp))
-            x0::log("NOLA LS gate: gancho de FUN_1435fa938 falhou: a tela de carga NAO espera o mundo do host");
+            x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 act=press why=hook_fail rva=0x3551ba6");
         if (!hook(g_det, kVf154, (void*)&vf154_detour, g_tramp))
         {
-            x0::log("NOLA LS: gancho de LoadingScreenWidget::vf_154 falhou: fim automatico da tela de carga NAO instalado");
+            x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 act=vf154 why=hook_fail rva=0x3679f5c");
             return;
         }
-        x0::logf("NOLA LS: gancho de LoadingScreenWidget::vf_154 instalado (exe+0x3679f5c; %s em sessao: fim da carga chama exe+0x3551ba6 como a tecla; portao do mundo do host %s)",
-                 x0::is_client() ? "cliente" : "host (lshostskip)", g_pressDet ? "ligado (exe+0x3551ba6 segura a tecla)" : "desligado");
+        x0::logf("loadscreen.install ok=1 role=%s gate=%d rva=0x3679f5c press_rva=0x3551ba6",
+                 x0::is_client() ? "client" : "host", g_pressDet ? 1 : 0);
     }
 
     void ls_init()
@@ -414,6 +415,6 @@ namespace
 extern "C" bool s2m_ls_before_load()
 {
     if (!g_h.on) return false;
-    release("new save load");
+    release("new_save_load");
     return true;
 }

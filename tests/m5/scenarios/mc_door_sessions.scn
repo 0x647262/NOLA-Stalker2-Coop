@@ -19,5 +19,5 @@ expect_none OUT
 vsessions 2 1
 time 10
 tick
-expect_new door: sessao #3 do outro lado: 1 estado(s) de porta reenviados
+expect_new world.door_resend sid=3 count=1
 expect_new OUT

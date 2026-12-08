@@ -157,7 +157,59 @@ namespace s2m_items
         const char* ROLE() { return HOST() ? "host" : "client"; }
         inline const char* mineFile() { return HOST() ? "taken_mine.txt" : "client_taken_mine.txt"; }
         inline const char* qgMineFile() { return HOST() ? "qshare_mine.txt" : "client_qshare_mine.txt"; }
+        enum class InvWhere : int
+        {
+            Pawn = 0,
+            Container = 1,
+            Ground = 2,
+        };
+        constexpr int inv_where_id(InvWhere w) { return static_cast<int>(w); }
+        constexpr const char* inv_where_name(int w)
+        {
+            switch (static_cast<InvWhere>(w))
+            {
+            case InvWhere::Pawn: return "pawn";
+            case InvWhere::Container: return "container";
+            case InvWhere::Ground: return "ground";
+            }
+            return "unknown";
+        }
+        constexpr const char* inv_where_name(InvWhere w) { return inv_where_name(inv_where_id(w)); }
+        constexpr const char* inv_ui_state_name(int s)
+        {
+            switch (s)
+            {
+            case 0: return "none";
+            case 1: return "hidden";
+            case 2: return "visible";
+            case 3: return "unreadable";
+            }
+            return "unknown";
+        }
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
         void LOG(const std::string& s) { E().log(s); }
+        void LOGW(const std::string& s) { E().log(nola::LogLevel::Warn, s); }
+        void LOGE(const std::string& s) { E().log(nola::LogLevel::Error, s); }
         double NOW() { return E().now(); }
 std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() * 1000.0)); }
         bool VAL(Obj o) { return o != 0 && E().valid(o); }
@@ -799,7 +851,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     std::sort(rows.begin(), rows.end());
                     for (auto& r : rows) st.sids.push_back(r.second);
                 }
-                if (st.sids.empty()) LOG("NOLA items: loot_sids.tsv ausente ou vazio (LOOT_SIDS vazio)");
+                if (st.sids.empty()) LOGW("items.sids_load ok=0 why=missing_or_empty file=loot_sids.tsv");
             }
             return st.sids;
         }
@@ -858,7 +910,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             return st.sidS.count(s) != 0;
         }
         bool isOn();
-        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state = true);
+        std::vector<s2x_is::Inst> isRead(Obj o, InvWhere where, bool& ok, bool state = true);
         bool isBuiltinNonLoot(const std::string& s)
         {
             if (s.empty()) return true;
@@ -876,7 +928,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (isOn() && s2x_is::sidOk(s))
             {
                 if (S().modSidLogged.insert(s).second)
-                    LOG("NOLA items: syncing non-vanilla SID " + s);
+                    LOG("items.non_vanilla_sid sid=" + lf_q(s));
                 return true;
             }
             return false;
@@ -888,7 +940,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!VAL(o)) return t;
             if (!E().invReadable(o)) { ++S().invGuard; return t; }
             Counts raw;
-            if (E().natItems(o, 0, all, raw))
+            if (E().natItems(o, inv_where_id(InvWhere::Pawn), all, raw))
             {
                 for (auto& kv : raw)
                     if (kv.second > 0 && syncableSid(kv.first)) t[kv.first] = kv.second;
@@ -1500,7 +1552,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 }
             ++T.gen;
             S().pt.base = T.set;
-            LOG("NOLA TAKEN: " + std::to_string(T.list.size()) + " chaves lidas de taken.txt");
+            LOG("items.taken_load ok=1 file=taken.txt keys=" + std::to_string(T.list.size()));
         }
         std::set<std::string>& mineSet()
         {
@@ -1526,7 +1578,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         out += k + "\n";
                     }
                 E().writeText(mineFile(), out);
-                LOG("NOLA TAKEN: taken_mine.txt criado de taken.txt (" + std::to_string(n) + " chaves contam como minhas: migracao)");
+                LOG(sf("items.taken_migrate ok=1 file=%s from=taken.txt keys=%d", mineFile(), n));
             }
             return T.mine;
         }
@@ -1546,7 +1598,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             T.list.push_back(key);
             ++T.gen;
             if (HOST()) E().appendText("taken.txt", key + "\n");
-            LOG("NOLA TAKEN +" + key + " (total " + std::to_string(T.list.size()) + ")");
+            LOG("items.taken_add key=" + lf_q(key) + " total=" + std::to_string(T.list.size()));
             return true;
         }
         bool takenHas(const std::string& k) { return S().tk.loaded && S().tk.set.count(k) != 0; }
@@ -1586,8 +1638,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 auto gt = E().gameSecs();
                 nola::diag::note("A5|tkreset", why, NOW(), [&] {
-                    return "NOLA A5 tkReset (" + why + "): " + std::to_string(n) + " campaign keys dropped; lootshare canon=" + std::to_string(st.ls.canon.size()) +
-                           " mine=" + std::to_string(st.ls.mine.size()) + " gameSecs=" + (gt ? std::to_string((long long)*gt) : std::string("nil"));
+                    return "items.taken_reset_diag why=" + lf_q(why) + " dropped=" + std::to_string(n) +
+                           " canon=" + std::to_string(st.ls.canon.size()) + " mine=" + std::to_string(st.ls.mine.size()) +
+                           " gt_s=" + (gt ? std::to_string((long long)*gt) : std::string("nil"));
                 });
             }
             st.pt.applied.clear();
@@ -1606,7 +1659,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.ap.taken.clear();
             st.ap.myCount.clear();
             st.ap.myPend.clear();
-            LOG(sf("NOLA TAKEN: %s: %d chaves da campanha anterior descartadas (chao, recipientes, lootshare, ptake, artefatos)", why.c_str(), (int)n));
+            LOG(sf("items.taken_reset why=%s dropped=%d", lf_q(why).c_str(), (int)n));
         }
         std::string tkTag(const std::string& s, std::vector<std::string>& keys)
         {
@@ -1656,7 +1709,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 else if (s[0] == 'g') L.given.insert(v);
                 else if (s[0] == 'k') L.qkeep.insert(v);
             }
-            LOG(sf("NOLA hot: loot seq %lld and %d done/applied/given keys kept across the reload (not given again)", L.seq, (int)k.keys.size()));
+            LOG(sf("items.hot_keep ok=1 seq=%lld keys=%d", L.seq, (int)k.keys.size()));
         }
 
         void lootHotOut(Loot& L)
@@ -1670,7 +1723,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::string p = x0::hot::logic::pack(L.seq, keys);
             if (p == L.hotKept) return;
             L.hotKept = p;
-            if (!x0::hot::logic::keep("LOOT", p)) LOG(sf("NOLA hot: WARNING loot stash (%d bytes) over the environment limit, tail keys cut, some loot may be given again after the reload", (int)p.size()));
+            if (!x0::hot::logic::keep("LOOT", p)) LOGW(sf("items.hot_keep ok=0 why=env_limit_trunc len_b=%d", (int)p.size()));
         }
 
         void lootTickRun();
@@ -1708,7 +1761,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             auto nm = humanName(E().full(o));
                             if (nm && L.given.count(*nm))
                                 nola::diag::note("A3|corpse|" + *nm, "excluded-delivered", now, [&] {
-                                    return "NOLA A3 host corpse " + *nm + " excluded from the mod loot list: already delivered to a guest";
+                                    return "loot.exclude why=already_delivered corpse=" + lf_q(*nm);
                                 });
                             if (nm && !takenHas(corpseKey(o)) && !lsNoG(o))
                             {
@@ -1743,9 +1796,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             L.done[seq] = now;
                             long long sqn = (long long)seq;
                             Obj o = findPawnByName(id);
-                            if (!o) LOG("NOLA LOOT_REQ " + id + " seq=" + lld(sqn) + ": pawn nao encontrado");
-                            else if (aliveOr(o, false)) LOG("NOLA LOOT_REQ " + id + " seq=" + lld(sqn) + ": ainda vivo, negado");
-                            else if (L.given.count(id) || takenHas(corpseKey(o))) LOG("NOLA LOOT_REQ " + id + " seq=" + lld(sqn) + ": ja entregue, negado");
+                            if (!o) LOGW("loot.req ok=0 why=pawn_not_found corpse=" + id + " seq=" + lld(sqn));
+                            else if (aliveOr(o, false)) LOGW("loot.req ok=0 why=still_alive corpse=" + id + " seq=" + lld(sqn));
+                            else if (L.given.count(id) || takenHas(corpseKey(o))) LOGW("loot.req ok=0 why=already_delivered corpse=" + id + " seq=" + lld(sqn));
                             else
                             {
                                 double t0 = NOW();
@@ -1763,10 +1816,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                 if (hasQi) L.qkeep.insert(id);
                                 else takenAdd(corpseKey(o));
                                 L.replyQ.push_back(LootReply{sqn, id, join(items, "|"), std::nullopt});
-                                LOG(sf("NOLA LOOT_REQ %s seq=%lld: %d itens em %.3f s: %s (corpo marcado como entregue)", id.c_str(), sqn, (int)items.size(), NOW() - t0, join(items, " ").c_str()));
+                                LOG(sf("loot.req ok=1 corpse=%s seq=%lld items=%d dt_ms=%.1f list=%s", id.c_str(), sqn, (int)items.size(), (NOW() - t0) * 1000.0, lf_q(join(items, " ")).c_str()));
                                 nola::diag::note("A3|reply|" + id, "reply", NOW(), [&] {
-                                    return "NOLA A3 host corpse " + id + " seq=" + lld(sqn) + " delivered as " + std::to_string(items.size()) +
-                                           " SIDxN counts only (no condition/upgrades); #R is fire-and-forget for " + std::to_string((long long)F("resend", 6)) + " s with no ack";
+                                    return "loot.reply act=counts_only corpse=" + id + " seq=" + lld(sqn) +
+                                           " items=" + std::to_string(items.size()) + " resend_s=" + std::to_string((long long)F("resend", 6));
                                 });
                             }
                         }
@@ -1787,9 +1840,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             {
                                 bool ok = E().closeLoot(E().controller());
                                 NOLA_CEN_EV("lootclose", "body_given", *nm);
-                                LOG("NOLA LOOT: janela de saque do corpo entregue " + *nm + " fechada no host");
+                                LOG(sf("loot.close ok=%d why=body_given corpse=%s", ok ? 1 : 0, nm->c_str()));
                                 nola::diag::note("A3|host|" + *nm, ok ? "loot-close-ok" : "loot-close-failed", now, [&] {
-                                    return "NOLA A3 host native loot window for delivered corpse " + *nm + " closed ok=" + bstr(ok);
+                                    return std::string("loot.close_diag ok=") + (ok ? "1" : "0") + " why=body_given corpse=" + *nm;
                                 });
                             }
                         }
@@ -1820,7 +1873,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string xc = tkTag(xs, xk);
                 if (!xc.empty())
                 {
-                    if (st.tk.cid && *st.tk.cid != xc) tkReset("campanha do host mudou (" + *st.tk.cid + " -> " + xc + ")");
+                    if (st.tk.cid && *st.tk.cid != xc) tkReset("host_campaign_changed:" + *st.tk.cid + "->" + xc);
                     st.tk.cid = xc;
                 }
                 for (auto& k : xk) if (!takenHas(k)) takenAdd(k);
@@ -1838,12 +1891,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     {
                         L.seq += 1;
                         L.req = LootReq{L.seq, near->first, now + 3};
-                        LOG(sf("NOLA LOOT pedido seq=%lld %s a %.0f cm", L.seq, near->first.c_str(), near->second));
+                        LOG(sf("loot.req_send seq=%lld corpse=%s dist_cm=%.0f", L.seq, near->first.c_str(), near->second));
                         nola::diag::note("A3|req|" + near->first, "request", now, [&] {
-                            return "NOLA A3 guest LOOT_REQ seq=" + lld(L.seq) + " corpse=" + near->first + " d=" + std::to_string(near->second) + " cm";
+                            return sf("loot.req_diag seq=%lld corpse=%s dist_cm=%.1f", L.seq, near->first.c_str(), near->second);
                         });
                     }
-                    else LOG("NOLA LOOT: nenhum corpo a menos de " + luaF(F("lootr", 700) / 100) + " m (lista do host: '" + (hasC ? cs : std::string("nil")) + "')");
+                    else LOG(sf("loot.req_none why=out_of_range rad_cm=%.0f host_list=%s", F("lootr", 700), lf_q(hasC ? cs : std::string("nil")).c_str()));
                 }
                 std::string r;
                 if (PART("R", r))
@@ -1869,12 +1922,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                     if (E().invReadable(lp)) E().count(lp, sid, b4); else ++S().invGuard;
                                     bool ok = E().createItem(sid, 0, n);
                                     if (E().invReadable(lp)) E().count(lp, sid, af); else ++S().invGuard;
-                                    got.push_back(sf("%s +%lld (%lld->%lld ok=%s)", sid.c_str(), n, b4, af, bstr(ok).c_str()));
+                                    got.push_back(sf("%s+%lld(%lld->%lld,ok=%d)", sid.c_str(), n, b4, af, ok ? 1 : 0));
                                 }
-                                LOG("NOLA LOOT_GOT seq=" + lld((long long)seq) + " de " + id + ": " + join(got, "; "));
+                                LOG("loot.got seq=" + lld((long long)seq) + " corpse=" + id + " items=" + lf_q(join(got, ";")));
                                 nola::diag::note("A3|got|" + id, "applied", now, [&] {
-                                    return "NOLA A3 guest LOOT_GOT seq=" + lld((long long)seq) + " corpse=" + id + ": " + join(got, "; ") +
-                                           " (created pristine, no condition/upgrades; no ack is sent to the host)";
+                                    return "loot.got_diag seq=" + lld((long long)seq) + " corpse=" + id + " mode=pristine items=" + lf_q(join(got, ";"));
                                 });
                             }
                         }
@@ -1958,8 +2010,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         std::string eid = h->id;
                         long long eseq = h->seq;
                         nola::diag::note("A3|ack|" + eid, "expired", now, [&] {
-                            return "NOLA A3 #R seq=" + lld(eseq) + " corpse=" + eid + " expired after " + std::to_string((long long)F("resend", 6)) +
-                                   " s; no ack was received, a disconnected guest loses the loot";
+                            return "loot.ack_expire why=no_ack seq=" + lld(eseq) + " corpse=" + eid +
+                                   " resend_s=" + std::to_string((long long)F("resend", 6));
                         });
                         Q.pop_front();
                         h = Q.empty() ? nullptr : &Q.front();
@@ -2123,8 +2175,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (now - G.unblockAt >= 10.0)
                 {
                     G.unblockAt = now;
-                    LOG(sf("NOLA GROUND_SIBLING_UNBLOCK %s: skipped already-bound gone sibling (d=%.1f cm, total=%lld)",
-                           key.c_str(), first, G.unblockN));
+                    LOG(sf("items.ground_unblock key=%s dist_cm=%.1f total=%lld",
+                           lf_q(key).c_str(), first, G.unblockN));
                 }
             }
             return best;
@@ -2317,7 +2369,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 for (auto& c : claims)
                     if (c.first == h.pid && keyClose(c.second, h.key, keyfix, tol)) { still = true; break; }
                 if (still) keep.push_back(h);
-                else LOG(sf("NOLA mc %s: %s solto pelo pid %d (%.1f s)", what, h.key.c_str(), h.pid, now - h.since));
+                else LOG(sf("items.mc_rel kind=%s pid=%d key=%s held_s=%.1f", what, h.pid, lf_q(h.key).c_str(), now - h.since));
             }
             H = keep;
             for (auto& c : claims)
@@ -2330,14 +2382,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (other)
                 {
                     if (!(hostWins && c.first == 0)) continue;
-                    LOG(sf("NOLA mc %s: %s tirado do pid %d: o host fica (lockfirst=0)", what, c.second.c_str(), other->pid));
+                    LOG(sf("items.mc_steal kind=%s why=lockfirst_off from_pid=%d to_pid=0 key=%s", what, other->pid, lf_q(c.second).c_str()));
                     other->pid = 0;
                     other->key = c.second;
                     other->since = now;
                     continue;
                 }
                 H.push_back(McHold{c.first, c.second, now});
-                LOG(sf("NOLA mc %s: %s dado ao pid %d (primeiro a pedir)", what, c.second.c_str(), c.first));
+                LOG(sf("items.mc_grant kind=%s pid=%d key=%s", what, c.first, lf_q(c.second).c_str()));
             }
         }
         std::string mcHoldOut(const std::vector<McHold>& H)
@@ -2393,7 +2445,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (!q.empty() && !M.hqHeld)
                 {
                     M.hqHeld = true;
-                    LOG(sf("NOLA mc: eventos de itens de outros jogadores esperando o mundo abrir (H1): %s", tag));
+                    LOG(sf("items.mc_hold why=world_not_open tag=%s", tag));
                 }
                 return {};
             }
@@ -2404,7 +2456,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 long long n = 0;
                 for (auto& kv : M.hq) n += (long long)kv.second.size();
                 M.hqParked += n;
-                LOG(sf("NOLA mc: mundo aberto, %lld eventos de itens de outros jogadores aplicados agora", n));
+                LOG(sf("items.mc_flush act=world_open events=%lld", n));
             }
             std::string out = join(q, "|");
             q.clear();
@@ -2419,7 +2471,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             GMatch current = gFind(x, y, z, cls, mesh);
             if (current.ambiguous)
             {
-                LOG("NOLA GROUND_AMBIGUOUS " + ent + ": nearby copies; take not relayed");
+                LOGW("items.ground_ambig ok=0 why=nearby_copies key=" + lf_q(ent));
                 return false;
             }
             McGOwn* owner = nullptr;
@@ -2443,13 +2495,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 if (second - first <= G_MARGIN)
                 {
-                    LOG("NOLA GROUND_AMBIGUOUS " + ent + ": nearby owners; take not relayed");
+                    LOGW("items.ground_ambig ok=0 why=nearby_owners key=" + lf_q(ent));
                     return false;
                 }
                 if (owner->pid == pid) return true;
                 M.gdup += 1;
-                LOG(sf("NOLA GROUND_DUP %s: o pid %d pegou o item que o pid %d ja tinha pegado ha %.1f s (primeiro vence; a copia do pid %d nao tem como ser desfeita: o item no chao nao tem SID)",
-                       ent.c_str(), pid, owner->pid, now - owner->t, pid));
+                LOGW(sf("items.ground_dup ok=0 pid=%d winner_pid=%d age_s=%.1f key=%s",
+                        pid, owner->pid, now - owner->t, lf_q(ent).c_str()));
                 return false;
             }
             M.gown.push_back(McGOwn{pid, x, y, z, now, cls, mesh, current.local});
@@ -2475,7 +2527,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     for (auto& ent : splitNE(gt, '|'))
                     {
                         std::string tok = "gt|" + ent;
-                        if (ent.empty()) { nola::diag::note("A4|gt|take", "empty", now, [] { return std::string("NOLA A4 #GT empty entry ignored"); }); continue; }
+                        if (ent.empty()) { nola::diag::note("A4|gt|take", "empty", now, [] { return std::string("items.ground_gt_skip why=empty"); }); continue; }
                         if (G.seen.count(tok))
                         {
                             ++G.dupN;
@@ -2485,16 +2537,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                 const long long n = G.dupN;
                                 G.dupN = 0;
                                 nola::diag::note("A4|gt|take", "dup", now, [&] {
-                                    return "NOLA A4 #GT duplicate entry ignored (" + std::to_string(n) + " repeated receipt(s) in the last window; host construction is unique and the client dedupes by full entry)" + ST();
+                                    return "items.ground_gt_skip why=dup n=" + std::to_string(n) + ST();
                                 });
                             }
                             continue;
                         }
                         G.seen[tok] = now;
                         size_t sc = ent.find(';');
-                        if (sc == std::string::npos || !allOf(ent.substr(0, sc), isD)) { nola::diag::note("A4|gt|take", "bad-id", now, [] { return std::string("NOLA A4 #GT malformed take id ignored"); }); continue; }
+                        if (sc == std::string::npos || !allOf(ent.substr(0, sc), isD)) { nola::diag::note("A4|gt|take", "bad-id", now, [] { return std::string("items.ground_gt_skip why=bad_id"); }); continue; }
                         std::string body = ent.substr(sc + 1), xyz[3], cls, mesh;
-                        if (!gParse(body, xyz, cls, mesh)) { nola::diag::note("A4|gt|take", "bad-body", now, [] { return std::string("NOLA A4 #GT malformed item body ignored"); }); continue; }
+                        if (!gParse(body, xyz, cls, mesh)) { nola::diag::note("A4|gt|take", "bad-body", now, [] { return std::string("items.ground_gt_skip why=bad_body"); }); continue; }
                         if (FON("taken")) takenAdd("item@" + body);
                     }
             }
@@ -2542,7 +2594,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     for (auto it = G.takes.begin(); it != G.takes.end();) it = it->e == e ? G.takes.erase(it) : std::next(it);
                     G.takes.insert(G.takes.begin(), GTake{e, now + 10});
                     while (G.takes.size() > 8) G.takes.pop_back();
-                    LOG("NOLA GROUND_TAKE " + e + ST());
+                    LOG("items.ground_take act=local key=" + lf_q(e) + ST());
                     S().qg.g.emplace_back(sf("g%.0f,%.0f,%.0f", cc.x / 100, cc.y / 100, cc.z / 100), now);
                     while (S().qg.g.size() > 8) S().qg.g.erase(S().qg.g.begin());
                     if (MC() && HOST()) mcGOwnTake(0, cc.x, cc.y, cc.z, cc.cls, mesh, e);
@@ -2603,7 +2655,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 else if (gi.pid > 0)
                 {
                     S().mc.grIn += 1;
-                    LOG(sf("NOLA GROUND_TAKE do jogador pid %d (via host): %s", gi.pid, ent.c_str()));
+                    LOG(sf("items.ground_take act=relay pid=%d key=%s", gi.pid, lf_q(ent).c_str()));
                 }
                 GPend p;
                 p.x = numOr(xyz[0], 0);
@@ -2631,13 +2683,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     gRemember(gKey(p.x, p.y, p.z, p.cls, p.mesh), p.cls, p.mesh, m);
                     std::string e = p.e;
                     G.pend.erase(G.pend.begin() + (long)i);
-                    if (m.o) LOG(sf("NOLA GROUND_GOT %s: copia local %s a %.0f cm escondida", e.c_str(), E().name(m.o).c_str(), m.d));
+                    if (m.o) LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f key=%s", E().name(m.o).c_str(), m.d, lf_q(e).c_str()));
                 }
                 else if (now > p.untilT)
                 {
                     std::string e = p.e;
                     G.pend.erase(G.pend.begin() + (long)i);
-                    LOG("NOLA GROUND_GOT " + e + ": nenhuma copia local em 60 s (desisti)");
+                    LOGW("items.ground_got ok=0 why=timeout wait_s=60 key=" + lf_q(e));
                 }
             }
             if (FON("taken") && st.tk.loaded && now >= G.sweepAt)
@@ -2728,7 +2780,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                 }
                                 if (m.o || G.used.find(sk.body) == G.used.end())
                                     gRemember(sk.body, sk.cls, sk.mesh, m, &idx);
-                                if (m.o) LOG(sf("NOLA GROUND_SWEEP %s escondido (%.0f cm de %s)", E().name(m.o).c_str(), m.d, sk.raw.c_str()));
+                                if (m.o) LOG(sf("items.ground_sweep actor=%s dist_cm=%.0f key=%s", E().name(m.o).c_str(), m.d, lf_q(sk.raw).c_str()));
                             }
                         }
                     }
@@ -2768,7 +2820,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             for (auto& f : M.goff)
             {
                 if (VAL(f.o)) E().setInteraction(f.o, true);
-                LOG(sf("NOLA mc chao: %s com interacao de volta (%s)", f.key.c_str(), why));
+                LOG(sf("items.ground_rel why=%s key=%s", lf_q(why).c_str(), lf_q(f.key).c_str()));
             }
             M.goff.clear();
             M.ghRaw.clear();
@@ -2809,7 +2861,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     std::string s;
                     if (PARTV("GC", s, v) && !s.empty()) claims.push_back({E().viewPid(v), s});
                 }
-                mcArb(M.gh, claims, false, "chao");
+                mcArb(M.gh, claims, false, "ground");
                 H = M.gh;
             }
             else
@@ -2830,7 +2882,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 for (auto& h : H) if (h.pid != me && h.key == it->key) still = true;
                 if (still) { ++it; continue; }
                 if (VAL(it->o)) E().setInteraction(it->o, true);
-                LOG("NOLA mc chao: " + it->key + " livre de novo: interacao de volta");
+                LOG("items.ground_rel why=free key=" + lf_q(it->key));
                 it = M.goff.erase(it);
             }
             for (auto& h : H)
@@ -2850,12 +2902,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (!E().loc(o, q) || lockId(cls, q.x, q.y, q.z) != h.key) continue;
                     if (cown && busyIs(o, cls, h.key))
                     {
-                        LOG(sf("NOLA cown: %s claimed on the ground by pid %d: a container, its interaction belongs to cbusy (left alone here)", h.key.c_str(), h.pid));
+                        LOG(sf("items.ground_cown act=skip why=owned_by_cbusy pid=%d key=%s", h.pid, lf_q(h.key).c_str()));
                         break;
                     }
                     int n = E().setInteraction(o, false);
                     M.goff.push_back(McOff{o, h.key});
-                    LOG(sf("NOLA mc chao: %s na mao do pid %d: %s sem interacao aqui (%d componentes)", h.key.c_str(), h.pid, E().name(o).c_str(), n));
+                    LOG(sf("items.ground_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n, lf_q(h.key).c_str()));
                     break;
                 }
             }
@@ -2886,7 +2938,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     r.cls = f[2];
                     I.cont.push_back(r);
                 }
-            LOG("NOLA itake: " + std::to_string(I.cont.size()) + " recipientes em s2u_cont.tsv");
+            LOG("items.itake_load ok=1 file=s2u_cont.tsv conts=" + std::to_string(I.cont.size()));
             return I.cont;
         }
         std::optional<std::string> contSidXYZ(double x, double y, double z)
@@ -2902,8 +2954,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             if (row && nola::diag::enabled())
                 nola::diag::note("M6|cont|" + *best, row->kind + "/" + row->cls, NOW(), [&] {
-                    return "NOLA M6 container " + *best + " bound at " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + " d=" + std::to_string(bestD) +
-                           " kind=" + row->kind + " class=" + row->cls;
+                    return sf("items.itake_bind sid=%s kind=%s cls=%s dist_cm=%.1f pos=%.0f,%.0f,%.0f",
+                              best->c_str(), row->kind.c_str(), row->cls.c_str(), std::sqrt(bestD), x, y, z);
                 });
             return best;
         }
@@ -2926,7 +2978,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 if (hasC && c == "A")
                 {
-                    if (FON("ionly1")) { LOG("NOLA itake: pedido 'A' recusado (paks so com nos de 1 unidade; mande a quantidade)"); return false; }
+                    if (FON("ionly1")) { LOGW("items.itake_deny ok=0 why=ionly1 kind=C arg=A"); return false; }
                     I.run.push_back("S2U_C_" + a + "_" + b + "_A");
                     return true;
                 }
@@ -2935,7 +2987,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 long long mx = FI("icmax", 1000);
                 if (n > mx)
                 {
-                    LOG(sf("NOLA itake: %s x%lld cortado em %lld", b.c_str(), n, mx));
+                    LOGW(sf("items.itake_cap sid=%s want=%lld cap=%lld", b.c_str(), n, mx));
                     n = mx;
                 }
                 for (long long k = 0; k < n; ++k) I.run.push_back("S2U_C_" + a + "_" + b + "_1");
@@ -2945,21 +2997,21 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 auto i = tonum(a);
                 if (!i) return false;
-                return artTaken((int)*i, "cliente");
+                return artTaken((int)*i, "client");
             }
             return false;
         }
         bool itemRemoveI(const std::string& kind, const std::string& a, const std::string& b, const std::string& c, bool hasC)
         {
             bool ok = itQueue(kind, a, b, c, hasC);
-            LOG(sf("NOLA itake: local %s %s %s %s -> %s (%d nos na fila)", kind.c_str(), a.c_str(), b.c_str(), hasC ? c.c_str() : "nil", bstr(ok).c_str(), (int)S().it.run.size()));
+            LOG(sf("items.itake_local ok=%d kind=%s a=%s b=%s c=%s queued=%d", ok ? 1 : 0, kind.c_str(), lf_q(a).c_str(), lf_q(b).c_str(), hasC ? lf_q(c).c_str() : "nil", (int)S().it.run.size()));
             return ok;
         }
         void rmC(const std::string& sid, const std::string& it, long long n)
         {
             if (!isSid(it))
             {
-                LOG(sf("NOLA itake: modded SID %s x%lld in %s deferred to native open-container sync", it.c_str(), n, sid.c_str()));
+                LOG(sf("items.itake_defer why=modded_sid sid=%s n=%lld cont=%s", it.c_str(), n, sid.c_str()));
                 return;
             }
             itemRemoveI("C", sid, it, lld(n), true);
@@ -2973,7 +3025,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (VAL(pw))
                 {
                     bool ok = false;
-                    auto hv = isRead(pw, 0, ok, false);
+                    auto hv = isRead(pw, InvWhere::Pawn, ok, false);
                     if (ok)
                     {
                         long long rem = n;
@@ -2982,10 +3034,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             if (rem <= 0) break;
                             if (inst.st.sid != sid || inst.n <= 0) continue;
                             long long take = std::min(rem, inst.n), done = 0;
-                            if (E().natRmI(pw, 0, inst.uid, take, done) && done > 0) rem -= done;
+                            if (E().natRmI(pw, inv_where_id(InvWhere::Pawn), inst.uid, take, done) && done > 0) rem -= done;
                         }
                         if (rem < n)
-                            LOG(sf("NOLA itake: native rmP %s -%lld (left %lld)", sid.c_str(), n - rem, rem));
+                            LOG(sf("items.itake_rmp where=%s sid=%s rm=%lld left=%lld", inv_where_name(InvWhere::Pawn), sid.c_str(), n - rem, rem));
                         if (rem <= 0) return;
                         n = rem;
                     }
@@ -3111,10 +3163,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 U.stashCtr = bestCtr;
             }
         }
-        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state)
+        std::vector<s2x_is::Inst> isRead(Obj o, InvWhere where, bool& ok, bool state)
         {
             std::vector<s2x_is::Inst> v;
-            ok = VAL(o) && E().natInst(o, where, state, v);
+            ok = VAL(o) && E().natInst(o, inv_where_id(where), state, v);
             if (!ok) v.clear();
             return v;
         }
@@ -3167,21 +3219,21 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 }
             }
         }
-        long long isPutN(Obj o, int where, const std::string& sid, long long n, std::vector<s2x_is::IState>& sts, std::vector<std::string>& lg)
+        long long isPutN(Obj o, InvWhere where, const std::string& sid, long long n, std::vector<s2x_is::IState>& sts, std::vector<std::string>& lg)
         {
             long long k = 0;
             for (size_t i = 0; i < sts.size() && k < n;)
             {
                 if (sts[i].sid != sid) { ++i; continue; }
                 uint32_t uid = 0;
-                bool r = E().natPutI(o, where, sts[i], 1, uid);
-                lg.push_back("+{" + s2x_is::show(sts[i]) + "}" + (r ? "" : "(erro)"));
+                bool r = E().natPutI(o, inv_where_id(where), sts[i], 1, uid);
+                lg.push_back("+{" + s2x_is::show(sts[i]) + "}" + (r ? "" : "(err)"));
                 sts.erase(sts.begin() + (long)i);
                 if (r) ++k;
             }
             return k;
         }
-        long long isRmN(Obj o, int where, const std::string& sid, long long n, const std::vector<s2x_is::IState>& takes, std::vector<s2x_is::Inst>& hv, std::vector<long long>& left, std::vector<std::string>& lg)
+        long long isRmN(Obj o, InvWhere where, const std::string& sid, long long n, const std::vector<s2x_is::IState>& takes, std::vector<s2x_is::Inst>& hv, std::vector<long long>& left, std::vector<std::string>& lg)
         {
             long long k = 0;
             for (auto& t : takes)
@@ -3191,8 +3243,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 int i = s2x_is::pickRm(t, hv, left);
                 if (i < 0) break;
                 long long dn = 0;
-                bool r = E().natRmI(o, where, hv[(size_t)i].uid, 1, dn);
-                lg.push_back("-{" + s2x_is::show(hv[(size_t)i].st) + "}" + (r ? "" : "(erro)"));
+                bool r = E().natRmI(o, inv_where_id(where), hv[(size_t)i].uid, 1, dn);
+                lg.push_back("-{" + s2x_is::show(hv[(size_t)i].st) + "}" + (r ? "" : "(err)"));
                 if (r) k += dn;
             }
             while (k < n)
@@ -3202,14 +3254,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 long long m = std::min<long long>(n - k - 1, left[(size_t)i]);
                 left[(size_t)i] -= m;
                 long long dn = 0;
-                bool r = E().natRmI(o, where, hv[(size_t)i].uid, 1 + m, dn);
-                lg.push_back("-{" + s2x_is::show(hv[(size_t)i].st) + "}x" + lld(1 + m) + (r ? "" : "(erro)"));
+                bool r = E().natRmI(o, inv_where_id(where), hv[(size_t)i].uid, 1 + m, dn);
+                lg.push_back("-{" + s2x_is::show(hv[(size_t)i].st) + "}x" + lld(1 + m) + (r ? "" : "(err)"));
                 if (!r || dn <= 0) break;
                 k += dn;
             }
             return k;
         }
-        void isFix(const std::string& name, Obj o, int where, const std::vector<s2x_is::IState>& want, std::vector<std::string>& lg)
+        void isFix(const std::string& name, Obj o, InvWhere where, const std::vector<s2x_is::IState>& want, std::vector<std::string>& lg)
         {
             if (want.empty()) return;
             bool ok = false;
@@ -3219,10 +3271,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             for (auto& a : p.apply)
             {
                 bool r = E().natApplyI(hv[(size_t)a.first].uid, a.second);
-                lg.push_back("={" + s2x_is::show(hv[(size_t)a.first].st) + "}->{" + s2x_is::show(a.second) + "}" + (r ? "" : "(erro)"));
+                lg.push_back("={" + s2x_is::show(hv[(size_t)a.first].st) + "}->{" + s2x_is::show(a.second) + "}" + (r ? "" : "(err)"));
             }
             for (auto& c : p.create) lg.push_back("?{" + s2x_is::show(c) + "}");
-            if (!p.create.empty()) LOG(sf("NOLA istate: %s: %d instances with state have no item of that SID here (count path decides)", name.c_str(), (int)p.create.size()));
+            if (!p.create.empty()) LOG(sf("items.istate_miss where=%s cont=%s missing=%d", inv_where_name(where), name.c_str(), (int)p.create.size()));
         }
 #include "s2m_items_drop.inc"
         bool itemSendI(const std::string& kind, const std::string& a, const std::string& b, const std::string& c, bool hasC)
@@ -3232,13 +3284,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             bool okC = hasC && tokOk(c);
             if (!(tokOk(a) && tokOk(b) && (kind == "P" || ((kind == "C" || kind == "T" || kind == "A") && okC))))
             {
-                LOG("NOLA itake: pedido invalido");
+                LOGW("items.itake_send ok=0 why=invalid_args");
                 return false;
             }
             I.seq += 1;
             std::string s = lld(I.seq) + "," + kind + "," + a + "," + b + (kind != "P" ? ("," + c) : std::string());
             I.list.push_back(ItOutE{NOW(), s});
-            LOG("NOLA itake: envio " + s);
+            LOG("items.itake_send ok=1 ev=" + lf_q(s));
             return true;
         }
         std::string itOutI()
@@ -3281,7 +3333,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     bool ok = f.size() >= o + 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= o + 5);
                     if (ok) I.applied += 1;
                     M.uIn += 1;
-                    LOG(sf("NOLA itake: recebido do pid %d seq=%s %s -> %s (%d nos na fila)", pid, at(0).c_str(), ev.c_str(), bstr(ok).c_str(), (int)I.run.size()));
+                    LOG(sf("items.itake_recv ok=%d pid=%d seq=%s ev=%s queued=%d", ok ? 1 : 0, pid, at(0).c_str(), lf_q(ev).c_str(), (int)I.run.size()));
                     return true;
                 };
                 if (HOST())
@@ -3325,7 +3377,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     auto at = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
                     bool ok = f.size() >= 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= 5);
                     if (ok) I.applied += 1;
-                    LOG(sf("NOLA itake: recebido seq=%lld %s -> %s (%d nos na fila)", (long long)*seq, ev.c_str(), bstr(ok).c_str(), (int)I.run.size()));
+                    LOG(sf("items.itake_recv ok=%d seq=%lld ev=%s queued=%d", ok ? 1 : 0, (long long)*seq, lf_q(ev).c_str(), (int)I.run.size()));
                 }
                 else if (seq) I.seen[*seq] = now;
             }
@@ -3345,9 +3397,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 used.insert(sid);
                 ++n;
                 std::string err;
-                if (!E().startNode(sid, err)) LOG("NOLA itake: XStartQuestNodeBySID " + sid + " erro " + err);
+                if (!E().startNode(sid, err)) LOGE("items.itake_node ok=0 sid=" + lf_q(sid) + " err=" + lf_q(err));
             }
-            if (I.run.empty()) LOG("NOLA itake: fila vazia");
+            if (I.run.empty()) LOG("items.itake_idle queued=0");
         }
 
         std::optional<std::string> partialSid(const std::string& id)
@@ -3392,7 +3444,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (keyCtake(k, sid, items))
                 {
                     for (auto& it : xItems(items)) rmC(sid, it.sid, it.n);
-                    LOG("NOLA ptake: aplicado na minha copia: " + k);
+                    LOG("items.ptake_apply key=" + lf_q(k));
                 }
             }
         }
@@ -3414,7 +3466,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     S_.rows[f[0]] = r;
                     ++n;
                 }
-            LOG("NOLA lootshare: " + std::to_string(n) + " corpos (DeadBody) em s2u_cont.tsv");
+            LOG("loot.ls_load ok=1 file=s2u_cont.tsv bodies=" + std::to_string(n));
             return S_.rows;
         }
         std::optional<std::string> lsBody(const std::string& id)
@@ -3446,9 +3498,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         else
                         {
                             L.done.erase(sid);
-                            if (m != L.mine.end()) LOG("NOLA lootshare: corpo " + sid + ": a lista comum veio do outro jogador e difere da minha copia: " + lst);
+                            if (m != L.mine.end()) LOG("loot.ls_canon act=diff_from_mine sid=" + sid + " list=" + lf_q(lst));
                         }
-                        LOG("NOLA lootshare: lista comum do corpo " + sid + ": " + lst + (L.done.count(sid) ? " (minha copia ja e igual)" : " (minha copia sera igualada)"));
+                        LOG(sf("loot.ls_canon act=%s sid=%s list=%s", L.done.count(sid) ? "already_match" : "will_sync", sid.c_str(), lf_q(lst).c_str()));
                     }
                 }
                 else if (HOST())
@@ -3458,10 +3510,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     {
                         if (!L.canon.count(s2))
                         {
-                            LOG("NOLA lootshare: o cliente abriu primeiro o corpo " + s2 + ": a lista dele vale para os dois");
+                            LOG("loot.ls_client_first ok=1 sid=" + s2);
                             takenAdd("lsc@" + s2 + ";" + l2);
                         }
-                        else LOG("NOLA lootshare: pedido do cliente para o corpo " + s2 + " ignorado (ja tem lista comum)");
+                        else LOG("loot.ls_client_first ok=0 why=already_has_canon sid=" + s2);
                     }
                 }
             }
@@ -3508,9 +3560,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (uid && *uid != 0 && VAL(rk))
                     {
                         bool ok = E().createItem(it, *uid, d);
-                        add.push_back(it + "x" + lld(d) + (ok ? "" : "(erro)"));
+                        add.push_back(it + "x" + lld(d) + (ok ? "" : "(err)"));
                     }
-                    else add.push_back(it + "x" + lld(d) + "(sem uid, nao posto)");
+                    else add.push_back(it + "x" + lld(d) + "(no_uid)");
                 }
                 else if (d < 0)
                 {
@@ -3522,7 +3574,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.done.insert(sid);
             std::sort(add.begin(), add.end());
             std::sort(rm.begin(), rm.end());
-            LOG(sf("NOLA lootshare: corpo %s igualado a lista comum (%d tiradas contadas): +[%s] -[%s] uid=%s", sid.c_str(), (int)keys.size(), join(add, " ").c_str(), join(rm, " ").c_str(), uidStr(uid).c_str()));
+            LOG(sf("loot.ls_sync sid=%s uid=%s takes=%d add=%s rm=%s", sid.c_str(), uidStr(uid).c_str(), (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
             return true;
         }
         const std::map<std::string, CkRow>& lsCrows();
@@ -3581,7 +3633,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.done.insert(*sid);
             if (HOST()) takenAdd("lsc@" + *sid + ";" + Ls_);
             else S().tList.push_back(TOut{"lsl@" + *sid + ";c;" + Ls_, NOW() + F("resend", 6)});
-            LOG("NOLA lootshare: primeiro a abrir o corpo " + *sid + " (" + ROLE() + "): lista gerada aqui: " + Ls_);
+            LOG(sf("loot.ls_open sid=%s role=%s list=%s", sid->c_str(), ROLE(), lf_q(Ls_).c_str()));
             if (dep && !L.crd) L.crd = LsRead{*sid, id, NOW() + F("lsctake", 0.3), true};
         }
         bool lsNoG(Obj o)
@@ -3598,7 +3650,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 auto sid = contSidXYZ(q.x, q.y, q.z);
                 bool v = sid && lsRows().count(*sid);
                 L.nog[key] = v;
-                if (v) LOG("NOLA lootshare: corpo " + *sid + " fora da lista do G (lsnog): o cliente abre a propria copia");
+                if (v) LOG("loot.ls_nog sid=" + *sid + " act=skip_g_list");
                 return v;
             }
             return f->second;
@@ -3626,7 +3678,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.err = 0;
             if (nola::diag::enabled())
                 nola::diag::note("A5|epoch", "reset", NOW(), [&] {
-                    return std::string("NOLA A5 lootshare epoch reset: ") + std::to_string(old) + " -> " + std::to_string(e) + " (" + why + ") rows=" + std::to_string(L.rows.size());
+                    return "loot.ls_epoch why=" + lf_q(why) + " from=" + std::to_string(old) + " to=" + std::to_string(e) + " rows=" + std::to_string(L.rows.size());
                 });
             return true;
         }
@@ -3641,7 +3693,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (L.crd)
             {
                 try { lsCread(); }
-                catch (const std::exception& e) { L.crd.reset(); LOG(std::string("NOLA lscont erro: ") + e.what()); }
+                catch (const std::exception& e) { L.crd.reset(); LOGE("loot.ls_err ok=0 act=lscont err=" + lf_q(e.what())); }
             }
             if (now < L.at) return;
             L.at = now + F("lsper", 1);
@@ -3687,7 +3739,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             catch (const std::exception& e)
             {
                 L.err += 1;
-                if (L.err <= 5) LOG(std::string("NOLA lootshare erro: ") + e.what());
+                if (L.err <= 5) LOGE("loot.ls_err ok=0 act=tick err=" + lf_q(e.what()));
             }
         }
         const std::map<std::string, CkRow>& lsCrows()
@@ -3717,7 +3769,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (rt <= 0) L.ckLoaded = true;
             else if (n > 0) L.ckLoaded = true;
             else L.ckAt = NOW() + rt;
-            LOG("NOLA lscont: " + std::to_string(n) + " recipientes em s2u_contk.tsv" + (n == 0 ? (" (arquivo ausente ou vazio: tento de novo em " + numStr(rt) + " s)") : std::string()));
+            if (n > 0) LOG("loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=" + std::to_string(n));
+            else LOGW("loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=" + numStr(rt));
             return L.ck;
         }
         std::optional<std::string> lsCid(const std::string& id)
@@ -3747,7 +3800,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (L.crd || (!depOn() && L.cb.count(*sid) && !genSid(*sid))) return;
             if (!st.lock.psid || *st.lock.psid != *sid)
             {
-                LOG("NOLA lscont: recipiente " + *sid + " sem ptake (psid=" + (st.lock.psid ? *st.lock.psid : std::string("nil")) + "): fica com a rolagem desta PC");
+                LOG("loot.ls_cont_noptake sid=" + *sid + " psid=" + (st.lock.psid ? *st.lock.psid : std::string("nil")));
                 return;
             }
             L.crd = LsRead{*sid, id, NOW() + F("lsctake", 0.3), false};
@@ -3806,9 +3859,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string cause = "canon=" + std::to_string(Lx.canon.size()) + " mine=" + std::to_string(Lx.mine.size()) + " done=" + std::to_string(Lx.done.size()) +
                                     " loaded=" + std::to_string(S().tk.loaded) + " gs=" + (gt ? std::to_string((long long)*gt) : std::string("nil"));
                 if (nola::diag::enabled()) nola::diag::note("A5|ls|" + name + "|" + what, cause, NOW(), [&] {
-                    return std::string("NOLA A5 lootshare ") + what + " " + name + ": canon=" + std::to_string(Lx.canon.size()) + " mine=" + std::to_string(Lx.mine.size()) +
-                           " done=" + std::to_string(Lx.done.size()) + " epoch gameSecs=" + (gt ? std::to_string((long long)*gt) : std::string("nil")) +
-                           " tk.loaded=" + std::to_string(S().tk.loaded) + " cid=" + (S().tk.cid ? *S().tk.cid : std::string("nil"));
+                    return std::string("loot.ls_stat kind=") + what + " sid=" + name +
+                           " canon=" + std::to_string(Lx.canon.size()) + " mine=" + std::to_string(Lx.mine.size()) +
+                           " done=" + std::to_string(Lx.done.size()) + " gt_s=" + (gt ? std::to_string((long long)*gt) : std::string("nil")) +
+                           " tk_loaded=" + std::to_string(S().tk.loaded ? 1 : 0) + " cid=" + (S().tk.cid ? *S().tk.cid : std::string("nil"));
                 });
             }
             Counts took, lost;
@@ -3843,7 +3897,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (iso)
             {
                 isNet(name, iwant, igone);
-                if (!iwant.empty() || !igone.empty()) hv = isRead(w, 1, hok);
+                if (!iwant.empty() || !igone.empty()) hv = isRead(w, InvWhere::Container, hok);
                 if (hok) ip = s2x_is::plan(iwant, hv);
             }
             for (auto& it : all)
@@ -3852,33 +3906,32 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 long long d = std::max<long long>(0, g0(t, it)) - g0(cur, it);
                 if (d == 0) continue;
                 long long done = 0, k = 0;
-                if (hok && d > 0) k = isPutN(w, 1, it, d, ip.create, ilg);
-                if (hok && d < 0) k = -isRmN(w, 1, it, -d, igone, hv, ip.left, ilg);
+                if (hok && d > 0) k = isPutN(w, InvWhere::Container, it, d, ip.create, ilg);
+                if (hok && d < 0) k = -isRmN(w, InvWhere::Container, it, -d, igone, hv, ip.left, ilg);
                 bool r = true;
                 if (d - k != 0) r = E().natPut(w, it, d - k, done);
                 done += k;
                 if (!r) ok = false;
                 else if (dep) K.ceq[it] += d > 0 ? std::llabs(done) : -std::llabs(done);
-                (d > 0 ? add : rm).push_back(it + "x" + lld(d > 0 ? d : -d) + (r ? "" : "(erro)"));
+                (d > 0 ? add : rm).push_back(it + "x" + lld(d > 0 ? d : -d) + (r ? "" : "(err)"));
             }
-            if (hok) isFix(name, w, 1, iwant, ilg);
+            if (hok) isFix(name, w, InvWhere::Container, iwant, ilg);
             if (!ilg.empty())
             {
-                LOG(sf("NOLA istate: %s: items with state set in the open window: [%s]", name.c_str(), join(ilg, " ").c_str()));
+                LOG(sf("items.istate_win where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), name.c_str(), lf_q(join(ilg, " ")).c_str()));
                 if (add.empty() && rm.empty()) E().natRefresh(w);
             }
             if (dep && !K.cpre.empty())
             {
                 std::vector<std::string> pre;
                 for (auto& kv : K.cpre) pre.push_back(kv.first + "x" + lld(kv.second));
-                LOG(sf("NOLA cdeposit: %s: put in before the read, kept in the window: [%s]", name.c_str(), join(pre, " ").c_str()));
+                LOG(sf("items.cdeposit_keep sid=%s items=%s", name.c_str(), lf_q(join(pre, " ")).c_str()));
             }
             if (!add.empty() || !rm.empty()) E().natRefresh(w);
             for (auto& k : keys) S().pt.applied.insert(k);
             std::sort(add.begin(), add.end());
             std::sort(rm.begin(), rm.end());
-            LOG(sf("NOLA %s: %s igualado a lista comum na janela aberta (%d tiradas contadas; nada tirado do jogador, janela aberta): +[%s] -[%s]", what, name.c_str(), (int)keys.size(), join(add, " ").c_str(),
-                   join(rm, " ").c_str()));
+            LOG(sf("loot.ls_win kind=%s where=%s sid=%s takes=%d add=%s rm=%s", what, inv_where_name(InvWhere::Container), name.c_str(), (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
             return ok;
         }
         Counts lsCtgt(const std::string& sid, const std::string& list, std::vector<std::string>& keys)
@@ -3919,7 +3972,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::vector<long long> left;
             if (isOn() && !its.empty())
             {
-                hv = isRead(w, 1, hok);
+                hv = isRead(w, InvWhere::Container, hok);
                 for (auto& h : hv) left.push_back(h.n);
             }
             for (auto& kv : want)
@@ -3928,16 +3981,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 long long n = std::min<long long>(kv.second, g0(cur, kv.first));
                 if (n <= 0) continue;
                 long long done = 0, k = 0;
-                if (hok) k = isRmN(w, 1, kv.first, n, its, hv, left, ilg);
+                if (hok) k = isRmN(w, InvWhere::Container, kv.first, n, its, hv, left, ilg);
                 bool r = true;
                 if (n - k > 0) r = E().natPut(w, kv.first, -(n - k), done);
-                rm.push_back(kv.first + "x" + lld(n) + (r ? "" : "(erro)"));
+                rm.push_back(kv.first + "x" + lld(n) + (r ? "" : "(err)"));
             }
-            if (!ilg.empty()) LOG(sf("NOLA istate: %s: taken by the other player, exact instances removed: [%s]", sid.c_str(), join(ilg, " ").c_str()));
+            if (!ilg.empty()) LOG(sf("items.istate_rm where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), sid.c_str(), lf_q(join(ilg, " ")).c_str()));
             if (!rm.empty()) E().natRefresh(w);
             for (auto& k : keys) st.pt.applied.insert(k);
             std::sort(rm.begin(), rm.end());
-            LOG(sf("NOLA lscont: recipiente %s aberto de novo: %d tiradas novas do outro jogador tiradas da minha copia na janela aberta (janela aberta): -[%s]", sid.c_str(), (int)keys.size(), join(rm, " ").c_str()));
+            LOG(sf("loot.ls_cont_reopen where=%s sid=%s takes=%d rm=%s", inv_where_name(InvWhere::Container), sid.c_str(), (int)keys.size(), lf_q(join(rm, " ")).c_str()));
         }
         bool lsPend(const std::string& sid)
         {
@@ -3958,7 +4011,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             K.cix = st.tk.loaded ? st.tk.list.size() : 0;
             Obj pw = E().pawn();
             Counts p;
-            if (VAL(pw) && E().natItems(pw, 0, true, p))
+            if (VAL(pw) && E().natItems(pw, inv_where_id(InvWhere::Pawn), true, p))
             {
                 K.plast = p;
                 K.hasPlastWorn = wornCounts(pw, K.plastWorn);
@@ -4002,14 +4055,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (Lst == "-")
                 {
                     L.emp.insert(R.sid);
-                    LOG("NOLA lscont: recipiente " + R.sid + ": vazio na leitura: sem lista (cdeposit: so as chaves contam)");
+                    LOG("loot.ls_cont_empty sid=" + R.sid + " cdeposit=1");
                 }
                 else
                 {
                     L.mine[R.sid] = Lst;
                     if (HOST()) { takenAdd("lsc@" + R.sid + ";" + Lst); lsScan(); }
                     else st.tList.push_back(TOut{"lsl@" + R.sid + ";c;" + Lst, NOW() + F("resend", 6)});
-                    LOG("NOLA lscont: primeiro a abrir o recipiente " + R.sid + " (" + ROLE() + "): lista lida sem tirar nada: " + Lst + (mk ? sf(" (cdeposit: %d chaves antigas somadas de volta)", mk) : std::string()));
+                    LOG(sf("loot.ls_cont_open sid=%s role=%s cdeposit_back=%d list=%s", R.sid.c_str(), ROLE(), mk, lf_q(Lst).c_str()));
                 }
             }
             auto c = L.canon.find(R.sid);
@@ -4034,7 +4087,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!K.mine || *K.mine != R.id || !VAL(E().pawn()))
             {
                 L.crd.reset();
-                LOG("NOLA lscont: janela de " + R.sid + " fechada antes da leitura (abra de novo)");
+                LOGW("loot.ls_cont_closed ok=0 why=closed_before_read sid=" + R.sid);
                 return;
             }
             if (NOW() < R.ta) return;
@@ -4047,7 +4100,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.crd.reset();
             Obj w = lootWin();
             Counts cur;
-            bool nat = VAL(w) && E().natItems(w, 1, false, cur);
+            bool nat = VAL(w) && E().natItems(w, inv_where_id(InvWhere::Container), false, cur);
             if (R.body)
             {
                 std::vector<std::string> keys;
@@ -4069,14 +4122,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 else
                 {
                     bool r = lsFix(R.sid, interacted(E().pawn()));
-                    LOG("NOLA lootshare: corpo " + R.sid + " diferente da lista comum e leitura nativa indisponivel: igualado por nos com a janela aberta (" + bstr(r) + ")");
+                    LOGW(sf("loot.ls_nonat ok=%d kind=body sid=%s act=node_fallback", r ? 1 : 0, R.sid.c_str()));
                 }
                 L.done.insert(R.sid);
                 return;
             }
             if (!nat)
             {
-                LOG("NOLA lscont: leitura nativa do recipiente " + R.sid + " indisponivel: fica com a rolagem desta PC (nada tirado, janela aberta)");
+                LOGW("loot.ls_nonat ok=0 kind=container sid=" + R.sid + " act=keep_local");
                 return;
             }
             lsScan();
@@ -4111,13 +4164,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string Lst = lsEnc(full);
                 if (Lst == "-")
                 {
-                    LOG("NOLA lscont: recipiente " + R.sid + ": vazio na leitura: sem lista");
+                    LOG("loot.ls_cont_empty sid=" + R.sid + " cdeposit=0");
                     return;
                 }
                 L.mine[R.sid] = Lst;
                 if (HOST()) { takenAdd("lsc@" + R.sid + ";" + Lst); lsScan(); }
                 else st.tList.push_back(TOut{"lsl@" + R.sid + ";c;" + Lst, NOW() + F("resend", 6)});
-                LOG("NOLA lscont: primeiro a abrir o recipiente " + R.sid + " (" + ROLE() + "): lista lida sem tirar nada: " + Lst);
+                LOG(sf("loot.ls_cont_open sid=%s role=%s list=%s", R.sid.c_str(), ROLE(), lf_q(Lst).c_str()));
             }
             auto c = L.canon.find(R.sid);
             std::string tl = c != L.canon.end() ? c->second : L.mine[R.sid];
@@ -4164,7 +4217,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         for (long long j = 0; j < k; ++j) st.it.run.push_back("S2U_K_" + sid + "_" + it + "_1");
                         add.push_back(it + "x" + lld(d));
                     }
-                    else add.push_back(it + "x" + lld(d) + "(sem no K)");
+                    else add.push_back(it + "x" + lld(d) + "(no_k_node)");
                 }
                 else if (d < 0 && oldL)
                 {
@@ -4176,7 +4229,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             L.cb[sid] = newL;
             std::sort(add.begin(), add.end());
             std::sort(rm.begin(), rm.end());
-            LOG(sf("NOLA lscont: recipiente %s %s (%d tiradas contadas): +[%s] -[%s]", sid.c_str(), oldL ? "corrigido para a lista do host" : "enchido com a lista comum", (int)keys.size(), join(add, " ").c_str(), join(rm, " ").c_str()));
+            LOG(sf("loot.ls_cont_fill act=%s sid=%s takes=%d add=%s rm=%s", oldL ? "fix_to_host" : "fill_canon", sid.c_str(), (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
             return true;
         }
         void lsCsync()
@@ -4215,7 +4268,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             else if (!E().comps(a, "/Script/Stalker2.DeadBody").empty()) k = 2;
             if (M.kcls.size() > 512) M.kcls.clear();
             M.kcls[cls] = k;
-            LOG(sf("NOLA cbusy: class %s is %s", cls.c_str(), k == 1 ? "a container" : k == 2 ? "a body" : "not a container"));
+            LOG(sf("items.cbusy_cls cls=%s kind=%s", cls.c_str(), k == 1 ? "container" : k == 2 ? "body" : "other"));
             return k;
         }
         bool busyIs(Obj a, const std::string& cls, const std::string& id)
@@ -4255,7 +4308,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         void busyRestore(McOff& f, const char* why)
         {
             if (f.n > 0 && VAL(f.o)) E().setInteraction(f.o, true);
-            LOG(sf("NOLA cbusy: %s free again (%s): interaction back on %d components", f.key.c_str(), why, VAL(f.o) ? f.n : 0));
+            LOG(sf("items.cbusy_free why=%s comps=%d key=%s", lf_q(why).c_str(), VAL(f.o) ? f.n : 0, lf_q(f.key).c_str()));
         }
         void busyClear(const char* why)
         {
@@ -4288,14 +4341,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 if (!VAL(it->o))
                 {
-                    LOG("NOLA cbusy: " + it->key + " actor gone here (load, travel or streaming): forgotten");
+                    LOG("items.cbusy_gone why=actor_invalid key=" + lf_q(it->key));
                     it = M.koff.erase(it);
                     continue;
                 }
                 bool still = false;
                 for (auto& h : H) if (h.pid != me && keyClose(h.key, it->key, keyfix, tol)) still = true;
                 if (still) { ++it; continue; }
-                busyRestore(*it, "released by the host");
+                busyRestore(*it, "host_released");
                 it = M.koff.erase(it);
             }
             std::string raw;
@@ -4322,7 +4375,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (!keyClose(id, h.key, keyfix, tol) || !busyIs(o, cls, id)) continue;
                     int n = E().setInteraction(o, false);
                     M.koff.push_back(McOff{o, h.key, n, h.pid});
-                    LOG(sf("NOLA cbusy: %s in use by pid %d: %s interaction off here (%d components)", h.key.c_str(), h.pid, E().name(o).c_str(), n));
+                    LOG(sf("items.cbusy_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n, lf_q(h.key).c_str()));
                     break;
                 }
             }
@@ -4349,7 +4402,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 }
                 claims.erase(std::remove_if(claims.begin(), claims.end(), [&](const auto& c) { return M.kexp.count(sf("%d|", c.first) + c.second) != 0; }), claims.end());
             }
-            mcArb(M.kh, claims, !FON("lockfirst") && !busy, "bau");
+            mcArb(M.kh, claims, !FON("lockfirst") && !busy, "container");
             if (!busy) return;
             double now = NOW(), mx = F("cbusymax", 600);
             for (auto it = M.kh.begin(); it != M.kh.end();)
@@ -4357,7 +4410,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (now - it->since <= mx) { ++it; continue; }
                 for (auto& c : claims)
                     if (c.first == it->pid && keyClose(c.second, it->key, FON("keyfix"), FI("keytol", 1))) M.kexp.insert(sf("%d|", c.first) + c.second);
-                LOG(sf("NOLA cbusy: %s held by pid %d for %.0f s (over cbusymax): the host frees it", it->key.c_str(), it->pid, now - it->since));
+                LOGW(sf("items.cbusy_expire why=over_cbusymax pid=%d held_s=%.0f key=%s", it->pid, now - it->since, lf_q(it->key).c_str()));
                 it = M.kh.erase(it);
             }
         }
@@ -4395,7 +4448,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             depReset(K);
             if (nola::diag::enabled())
                 nola::diag::note("A2|lock|drop", "drop", NOW(), [&] {
-                    return std::string("NOLA A2 lock snapshot dropped: ") + why;
+                    return "items.lock_drop why=" + lf_q(why);
                 });
         }
         void depSample()
@@ -4424,14 +4477,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         long long done = 0, kk = 0;
                         if (!s2x_is::ofSid(its, it.sid).empty())
                         {
-                            if (sg > 0) kk = isPutN(w, 1, it.sid, it.n, its, ilg);
+                            if (sg > 0) kk = isPutN(w, InvWhere::Container, it.sid, it.n, its, ilg);
                             else
                             {
                                 bool hok = false;
-                                auto hv = isRead(w, 1, hok);
+                                auto hv = isRead(w, InvWhere::Container, hok);
                                 std::vector<long long> left;
                                 for (auto& h : hv) left.push_back(h.n);
-                                if (hok) kk = isRmN(w, 1, it.sid, it.n, its, hv, left, ilg);
+                                if (hok) kk = isRmN(w, InvWhere::Container, it.sid, it.n, its, hv, left, ilg);
                             }
                         }
                         bool r = true;
@@ -4439,7 +4492,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         done = done + sg * kk;
                         if (!ilg.empty())
                         {
-                            LOG(sf("NOLA istate: %s: key %s applied with state: [%s]", K.psid->c_str(), k.substr(0, 24).c_str(), join(ilg, " ").c_str()));
+                            LOG(sf("items.istate_key where=%s sid=%s key=%s ops=%s", inv_where_name(InvWhere::Container), K.psid->c_str(), lf_q(k.substr(0, 24)).c_str(), lf_q(join(ilg, " ")).c_str()));
                             ilg.clear();
                         }
                         if (r && done != 0)
@@ -4447,18 +4500,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             K.ceq[it.sid] += sg > 0 ? std::llabs(done) : -std::llabs(done);
                             any = true;
                         }
-                        ch.push_back((sg > 0 ? "+" : "-") + it.sid + "x" + lld(it.n) + (r ? "" : "(erro)"));
+                        ch.push_back((sg > 0 ? "+" : "-") + it.sid + "x" + lld(it.n) + (r ? "" : "(err)"));
                     }
                 }
                 K.cix = st.tk.list.size();
                 if (any) E().natRefresh(w);
-                if (!ch.empty()) LOG(sf("NOLA cdeposit: %s: chaves novas do outro jogador aplicadas na janela aberta: [%s]", K.psid->c_str(), join(ch, " ").c_str()));
+                if (!ch.empty()) LOG(sf("items.cdeposit_apply where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), K.psid->c_str(), lf_q(join(ch, " ")).c_str()));
             }
             Counts c;
-            if (E().natItems(w, 1, false, c)) K.clast = c;
+            if (E().natItems(w, inv_where_id(InvWhere::Container), false, c)) K.clast = c;
             Obj pw = E().pawn();
             Counts p;
-            if (VAL(pw) && E().natItems(pw, 0, true, p))
+            if (VAL(pw) && E().natItems(pw, inv_where_id(InvWhere::Pawn), true, p))
             {
                 K.plast = p;
                 K.hasPlastWorn = wornCounts(pw, K.plastWorn);
@@ -4466,7 +4519,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (isOn() && K.pinst)
             {
                 bool ok = false;
-                auto v = isRead(w, 1, ok);
+                auto v = isRead(w, InvWhere::Container, ok);
                 if (ok) K.winst = v;
             }
         }
@@ -4486,7 +4539,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             Counts pc;
             bool hasPc = false;
-            if (K.plast && VAL(pw)) hasPc = E().natItems(pw, 0, true, pc);
+            if (K.plast && VAL(pw)) hasPc = E().natItems(pw, inv_where_id(InvWhere::Pawn), true, pc);
             Counts plast = K.plast ? *K.plast : Counts();
             if (hasPc && K.hasPlastWorn && aw)
             {
@@ -4518,7 +4571,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!VAL(pw))
             {
                 if (K.mine || K.psid)
-                    lockDropSnapshot(K, pw, "pawn vanished");
+                    lockDropSnapshot(K, pw, "pawn_vanished");
                 return;
             }
             bool open = S().invUi.open;
@@ -4579,7 +4632,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 K.denied = id;
                 bool ok = E().closeLoot(pw);
                 NOLA_CEN_EV("lootclose", "taken_deny", *id);
-                LOG("NOLA TAKEN_DENY " + *id + " (ja levado) janela fechada ok=" + bstr(ok));
+                LOG(sf("items.taken_deny ok=%d why=already_taken key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
             }
             else if (id && (!K.mine || *id != *K.mine) && !K.denied)
             {
@@ -4589,14 +4642,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     K.denies += 1;
                     bool ok = E().closeLoot(pw);
                     NOLA_CEN_EV("lootclose", "lock_deny", *id);
-                    LOG("NOLA LOCK_DENY " + *id + " (em uso pelo outro jogador) janela fechada ok=" + bstr(ok) + " " + (ok ? "" : "erro"));
+                    LOGW(sf("items.lock_deny ok=%d why=held_by_peer key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
                 }
                 else
                 {
                     K.mine = id;
                     K.grants += 1;
-                    LOG("NOLA LOCK_REQ " + *id);
-                    LOG("NOLA LOCK_GRANT " + *id + (held ? " (conflito: host fica)" : ""));
+                    LOG("items.lock_req key=" + lf_q(*id));
+                    LOG(sf("items.lock_grant conflict=%d key=%s", held ? 1 : 0, lf_q(*id).c_str()));
                     K.psid = contKey(*id);
                     K.psnap.reset();
                     K.wornSnap.clear();
@@ -4611,15 +4664,15 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         K.hasWorn = wornCounts(pw, K.wornSnap);
                         K.snapAddr = E().addr(pw);
                         nola::diag::note("A2|lock|" + *K.psid, "snapshot", NOW(), [&] {
-                            return "NOLA A2 container " + *K.psid + " snapshot bound to pawn " + std::to_string(K.snapAddr) + " with " + std::to_string(K.psnap->size()) + " SIDs";
+                            return "items.lock_snap sid=" + *K.psid + " pawn=" + std::to_string(K.snapAddr) + " sids=" + std::to_string(K.psnap->size());
                         });
                         if (isOn())
                         {
                             bool ok = false;
-                            auto v = isRead(pw, 0, ok);
+                            auto v = isRead(pw, InvWhere::Pawn, ok);
                             if (ok) K.pinst = v;
                         }
-                        LOG("NOLA ptake: recipiente " + *K.psid + " aberto; inventario anotado");
+                        LOG("items.ptake_open sid=" + *K.psid);
                     }
                     try { lsOpen(*id, pw); }
                     catch (const std::exception&) {}
@@ -4631,11 +4684,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 NOLA_CEN_EV("lootclose", "lock_conflict", *K.mine);
                 if (MC())
                 {
-                    LOG("NOLA LOCK_DENY " + *K.mine + " (aberto ao mesmo tempo; o host deu a outro jogador) janela fechada");
+                    LOGW("items.lock_deny ok=0 why=mc_conflict key=" + lf_q(*K.mine));
                     K.denied = K.mine;
                     K.denies += 1;
                 }
-                else LOG("NOLA LOCK_DENY " + *K.mine + " (conflito: o host fica) janela fechada");
+                else LOGW("items.lock_deny ok=0 why=host_wins_conflict key=" + lf_q(*K.mine));
                 K.mine.reset();
                 K.psid.reset();
                 K.psnap.reset();
@@ -4651,17 +4704,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (K.mine)
                 {
                     std::string mine = *K.mine;
-                    LOG("NOLA LOCK_REL " + mine);
+                    LOG("items.lock_rel key=" + lf_q(mine));
                     const uint64_t curAddr = E().addr(pw);
                     const bool hasSnap = K.psid && K.psnap;
                     const bool unbound = hasSnap && !K.snapAddr;
                     const bool mismatch = unbound || (hasSnap && K.snapAddr && K.snapAddr != curAddr);
                     nola::diag::note("A2|lock|" + mine, mismatch ? "pawn-mismatch" : "release-same-pawn", NOW(), [&] {
-                        return "NOLA A2 lock " + mine + " released: snapshot pawn=" + std::to_string(K.snapAddr) + " current pawn=" + std::to_string(curAddr) +
-                               (mismatch ? (unbound ? ": snapshot had no bound pawn, invDeltaK skipped and state cleared" : ": the snapshot belongs to another pawn, invDeltaK skipped and state cleared") : "");
+                        return std::string("items.lock_rel_diag ok=") + (mismatch ? "0" : "1") +
+                               (mismatch ? (unbound ? " why=unbound_snapshot" : " why=pawn_mismatch") : "") +
+                               " key=" + lf_q(mine) + " snap_pawn=" + std::to_string(K.snapAddr) + " cur_pawn=" + std::to_string(curAddr);
                     });
                     if (mismatch)
-                        lockDropSnapshot(K, pw, unbound ? "unbound snapshot on release" : "pawn mismatch on release");
+                        lockDropSnapshot(K, pw, unbound ? "unbound_snapshot" : "pawn_mismatch");
                     else if (K.psid && K.psnap)
                     {
                         long long m;
@@ -4673,7 +4727,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         if (isOn() && K.pinst)
                         {
                             bool ok = false;
-                            auto pn = isRead(pw, 0, ok);
+                            auto pn = isRead(pw, InvWhere::Pawn, ok);
                             if (ok)
                             {
                                 auto a = s2x_is::expand(*K.pinst, true), b = s2x_is::expand(pn, true);
@@ -4685,16 +4739,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         {
                             std::vector<s2x_is::IState> ts = isTake(igain, items, {});
                             std::string key = sf("ctake@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), items.c_str()) + isSeg(ts);
-                            if (!ts.empty()) LOG("NOLA istate: taken from " + *K.psid + " with state: " + isShow(ts));
+                            if (!ts.empty()) LOG("items.istate_take sid=" + *K.psid + " state=" + lf_q(isShow(ts)));
                             st.pt.applied.insert(key);
                             if (FON("taken"))
                             {
                                 if (HOST()) takenAdd(key);
                                 else { st.tOut = TOut{key, NOW() + 3}; takenAdd(key); }
                             }
-                            LOG("NOLA ptake: tirado do recipiente " + *K.psid + ": " + items);
+                            LOG("items.ptake_take sid=" + *K.psid + " items=" + lf_q(items));
                         }
-                        else LOG("NOLA ptake: recipiente " + *K.psid + " fechado sem tirar nada");
+                        else LOG("items.ptake_noop sid=" + *K.psid);
                         std::string put = depOn() ? depItems(K, after, hasAfterWorn ? &afterWorn : nullptr) : std::string();
                         if (!put.empty())
                         {
@@ -4704,15 +4758,15 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                 L.mine[*K.psid] = "-";
                                 if (HOST()) { takenAdd("lsc@" + *K.psid + ";-"); lsScan(); }
                                 else st.tList.push_back(TOut{"lsl@" + *K.psid + ";c;-", NOW() + F("resend", 6)});
-                                LOG("NOLA cdeposit: recipiente " + *K.psid + " vazio na leitura: lista comum vazia registrada antes do primeiro deposito");
+                                LOG("items.cdeposit_empty sid=" + *K.psid);
                             }
                             std::vector<s2x_is::IState> ps = isTake(ilost, put, s2x_is::expand(K.winst, true));
                             std::string key = sf("cput@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), put.c_str()) + isSeg(ps);
-                            if (!ps.empty()) LOG("NOLA istate: put in " + *K.psid + " with state: " + isShow(ps));
+                            if (!ps.empty()) LOG("items.istate_put sid=" + *K.psid + " state=" + lf_q(isShow(ps)));
                             st.pt.applied.insert(key);
                             if (HOST()) takenAdd(key);
                             else { st.tList.push_back(TOut{key, NOW() + F("resend", 6)}); takenAdd(key); }
-                            LOG("NOLA cdeposit: posto no recipiente " + *K.psid + ": " + put);
+                            LOG("items.cdeposit_put sid=" + *K.psid + " items=" + lf_q(put));
                         }
                         K.psid.reset();
                         K.psnap.reset();
@@ -4794,7 +4848,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         Sx.hist.push_back(SsHist{*t, op});
                         ssOps(Sx.led, op);
                     }
-                LOG("NOLA stash: livro do host carregado, " + std::to_string(Sx.hist.size()) + " operacoes");
+                LOG("stash.load ok=1 file=stash_ledger.txt ops=" + std::to_string(Sx.hist.size()));
             }
             return Sx;
         }
@@ -4816,7 +4870,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (FON("sstash") && FON("sharedstash") && !S().ss.suppressedLog)
             {
                 S().ss.suppressedLog = true;
-                LOG("NOLA stash: legacy sstash suppressed (sharedstash=1)");
+                LOG("stash.suppress why=sharedstash_enabled");
             }
         }
         std::string stashNoteI(const std::string& ops)
@@ -4831,7 +4885,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             ssRecord(Sx, ops);
             Sx.seq += 1;
             Sx.out.push_back(ItOutE{NOW(), lld(Sx.seq) + "," + ops});
-            LOG("NOLA stash: anotado a mao: " + ops);
+            LOG("stash.note ops=" + lf_q(ops));
             return ssText(Sx.led);
         }
         std::string ssOutI()
@@ -4903,7 +4957,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     std::vector<SsHist> keep;
                     Sx.led.clear();
                     for (auto& h : Sx.hist) if (h.t <= *gt) { keep.push_back(h); ssOps(Sx.led, h.op); }
-                    LOG(sf("NOLA stash: save mais antigo no host: %d operacoes do livro descartadas", (int)(Sx.hist.size() - keep.size())));
+                    LOGW(sf("stash.rollback why=older_host_save dropped=%d", (int)(Sx.hist.size() - keep.size())));
                     Sx.hist = keep;
                     ssRewrite();
                     Sx.yl.reset();
@@ -4923,12 +4977,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 std::string g;
                 if (ia && E().guidHex(ia, g)) o.guid = g;
                 Sx.open = o;
-                LOG("NOLA stash: caixa aberta; inventario anotado");
+                LOG("stash.open key=" + lf_q(o.id));
                 long long nsnap = 0;
                 for (auto& kv : o.snap) nsnap += kv.second;
                 nola::diag::note("A1|stashbox|" + o.id, "open", now, [&] {
-                    return "NOLA A1 stash " + o.id + " opened: snapshot of the pawn inventory (" + std::to_string(o.snap.size()) + " SIDs, " + std::to_string(nsnap) +
-                           " items), not of the PlayerStash container";
+                    return "stash.open_diag key=" + lf_q(o.id) + " sids=" + std::to_string(o.snap.size()) + " items=" + std::to_string(nsnap);
                 });
             }
             else if (Sx.open && (!mine || *mine != Sx.open->id))
@@ -4955,8 +5008,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (d != 0 && FON("ssbox")) { boxAdd(sid, -d, false); boxDirty = true; }
                     if (d != 0)
                         nola::diag::note("A1|stash|" + sid, d > 0 ? "removed" : "added", now, [&] {
-                            return "NOLA A1 stash " + Sx.open->id + " booked " + (d > 0 ? "-" : "+") + sid + "x" + lld(d > 0 ? d : -d) +
-                                   " from the whole-pawn inventory delta";
+                            return std::string("stash.book act=") + (d > 0 ? "remove" : "add") + " sid=" + sid +
+                                   " n=" + lld(d > 0 ? d : -d) + " key=" + lf_q(Sx.open->id);
                         });
                     if (d > 0)
                     {
@@ -4981,7 +5034,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     Sx.seq += 1;
                     Sx.out.push_back(ItOutE{now, lld(Sx.seq) + "," + op + (opened.guid ? (".@" + *opened.guid) : std::string())});
                 }
-                LOG(sf("NOLA stash: caixa fechada: %s%s", ops.empty() ? "nada mudou" : join(ops, " ").c_str(), ghost > 0 ? (" | " + lld(ghost) + " itens fantasma tirados de mim").c_str() : ""));
+                LOG(sf("stash.close ops=%s ghost_rm=%lld", ops.empty() ? "none" : lf_q(join(ops, " ")).c_str(), ghost));
             }
             if (now - Sx.pruneAt.value_or(-10) >= 1)
             {
@@ -5051,7 +5104,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (was) continue;
                     M.yIn += 1;
                     if (HOST()) M.yr.push_back(McRel{now, yi.tok + "," + ev});
-                    LOG(sf("NOLA stash: mexida do pid %d na caixa (seq %s)", yi.pid, ev.substr(0, cm).c_str()));
+                    LOG(sf("stash.peer_op pid=%d seq=%s", yi.pid, ev.substr(0, cm).c_str()));
                 }
                 else
                 {
@@ -5086,7 +5139,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                 }
                 if (boxDirty) boxSave();
-                LOG("NOLA stash: o outro jogador mexeu na caixa: " + op + (FON("ssremove") ? "" : " (retiradas so no livro)"));
+                LOG(sf("stash.apply_op ssremove=%d op=%s", FON("ssremove") ? 1 : 0, lf_q(op).c_str()));
             }
             if (!HOST() && E().lookOn())
             {
@@ -5136,7 +5189,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             }
                         }
                         if (boxDirty) boxSave();
-                        LOG(sf("NOLA stash: copia da caixa preenchida pelo livro do host: %lld itens de %lld tipos", n, kinds));
+                        LOG(sf("stash.fill items=%lld kinds=%lld", n, kinds));
                     }
                 }
             }
@@ -5177,7 +5230,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         if (myC > 0) P.myCount[place] = myC;
                     }
             }
-            LOG("NOLA art2: " + std::to_string(P.places.size()) + " lugares de artefato em s2u_artspawn.tsv");
+            LOG("items.art_load ok=1 file=s2u_artspawn.tsv places=" + std::to_string(P.places.size()));
             return P;
         }
         double apClock()
@@ -5217,7 +5270,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 tk.myCount = P.myCount[i];
             }
             apSave(P);
-            LOG(sf("NOLA art2: lugar %d (%s) esvaziado pelo %s (n=%d); fechado para o outro jogador por %lld s de jogo",
+            LOG(sf("items.art_empty place=%d sid=%s who=%s n=%d cool_s=%lld",
                    i, P.places[i - 1].sid.substr(0, 8).c_str(), who.c_str(), tk.count, FI("artcool", 5400)));
             return true;
         }
@@ -5272,7 +5325,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                 }
             }
-            LOG(sf("NOLA art2: artefato %s %s (%d componentes%s)", id.c_str(), on ? "silenciado" : "reativado", n, ""));
+            LOG(sf("items.art_mute act=%s id=%s comps=%d", on ? "mute" : "wake", lf_q(id).c_str(), n));
         }
         void apTick()
         {
@@ -5296,7 +5349,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         it = P.taken.erase(it);
                         P.myCount.erase(i);
                         ch = true;
-                        LOG("NOLA art2: lugar " + std::to_string(i) + " aberto de novo");
+                        LOG("items.art_reopen place=" + std::to_string(i));
                     }
                     else ++it;
                 }
@@ -5353,12 +5406,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             auto recordPickup = [&](const std::string& id, ApTrack& T, const char* how) {
                 T.done = true;
-                std::optional<std::string> why;
-                if (now < P.quiet) why = std::string("teleporte ou save carregado ha pouco");
-                else if (T.pd.value_or(1e9) > F("artreach", 600)) why = sf("eu estava a %.0f m dele", T.pd.value_or(0) / 100);
-                if (why)
+                if (now < P.quiet)
                 {
-                    LOG("NOLA art2: artefato do lugar " + std::to_string(*T.place) + " " + how + ", mas nao conta como pego (" + *why + ")");
+                    LOG(sf("items.art_skip why=quiet_window place=%d how=%s", *T.place, how));
+                    return;
+                }
+                if (T.pd.value_or(1e9) > F("artreach", 600))
+                {
+                    LOG(sf("items.art_skip why=out_of_reach place=%d how=%s dist_cm=%.0f", *T.place, how, T.pd.value_or(0)));
                     return;
                 }
                 if (P.hid.count(id)) return;
@@ -5374,7 +5429,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     P.myPend[pl] = {expTot, now + 5.0};
                     itemSendI("A", std::to_string(pl), "x", "1", true);
                 }
-                LOG(sf("NOLA art2: peguei um artefato no lugar %d (%s, mine=%d)", pl, how, P.myCount[pl]));
+                LOG(sf("items.art_take place=%d how=%s mine=%d", pl, how, P.myCount[pl]));
             };
             struct LiveArt
             {
@@ -5394,7 +5449,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (std::fabs(q.x) + std::fabs(q.y) < 1000)
                 {
                     if (Tf != P.track.end() && Tf->second.place && !Tf->second.done)
-                        recordPickup(id, Tf->second, "sumiu");
+                        recordPickup(id, Tf->second, "vanished");
                     continue;
                 }
                 ApTrack& T = P.track[id];
@@ -5408,7 +5463,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (!live.count(it->first))
                 {
                     if (it->second.place && !it->second.done && !P.hid.count(it->first))
-                        recordPickup(it->first, it->second, "sumiu do mundo");
+                        recordPickup(it->first, it->second, "left_world");
                     P.hid.erase(it->first);
                     P.was.erase(it->first);
                     it = P.track.erase(it);
@@ -5501,8 +5556,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     st.eq[f[0]] = r;
                     ++nList;
                 }
-            LOG(sf("NOLA persist: %d itens de slot em s2u_equip.tsv", nList));
-            if (st.eq.empty()) LOG("NOLA cloot: s2u_equip.tsv ausente ou vazio: pentes das armas nao previstos (clammo so acerta a municao solta)");
+            LOG(sf("items.equip_load ok=%d file=s2u_equip.tsv items=%d", st.eq.empty() ? 0 : 1, nList));
+            if (st.eq.empty()) LOGW("loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv");
             return st.eq;
         }
         Counts clHoldI(const Counts& want)
@@ -5553,7 +5608,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::string wk = E().worldKey();
             if (st.cl && st.cl->wk != wk)
             {
-                if (st.cl->B.size() + st.cl->K.size() > 0) LOG(sf("NOLA cloot: mundo novo -> %d corpos de saque e %d corpos do host esquecidos sem tocar", (int)st.cl->B.size(), (int)st.cl->K.size()));
+                if (st.cl->B.size() + st.cl->K.size() > 0) LOG(sf("loot.cl_world_clear why=world_changed bodies=%d host_bodies=%d", (int)st.cl->B.size(), (int)st.cl->K.size()));
                 if (!st.cl->gcLast.empty() && st.cl->gcLast != "0") E().gcFeed(0, {});
                 E().setDeadMarkers({});
                 st.cl.reset();
@@ -5577,7 +5632,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!E().invReadable(o)) { ++S().invGuard; return; }
             bool useQ = quest && qtOk();
             Counts raw;
-            if (E().natItems(o, 0, false, raw))
+            if (E().natItems(o, inv_where_id(InvWhere::Pawn), false, raw))
             {
                 for (auto& kv : raw)
                 {
@@ -5657,7 +5712,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (now - C.denyLog > 2)
             {
                 C.denyLog = now;
-                LOG("NOLA cloot: janela de saque de " + hid + " fechada aqui (" + why + ")");
+                LOGW("loot.cl_close why=" + lf_q(why) + " hid=" + hid);
             }
         }
         std::optional<uint64_t> clOpenAddr(Obj lp)
@@ -5726,14 +5781,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 E().natClOwn(B.ad, false);
                 C.B.erase(f);
                 C.s.drop += 1;
-                if (FON("cllog")) LOG("NOLA cloot: corpo nativo de " + hid + " solto (" + why + "): fica no mundo sem interacao");
+                if (FON("cllog")) LOG("loot.cl_drop why=" + lf_q(why) + " mode=native hid=" + hid);
                 return;
             }
-            if (o && std::string(why) == "vazio" && clKeep(C, hid, B, o, now))
+            if (o && std::string(why) == "empty" && clKeep(C, hid, B, o, now))
             {
                 C.B.erase(f);
                 C.s.drop += 1;
-                if (FON("cllog")) LOG("NOLA cloot: corpo de saque de " + hid + " fica como corpo vazio (sem interacao)");
+                if (FON("cllog")) LOG("loot.cl_drop why=empty mode=keep_inert hid=" + hid);
                 return;
             }
             if (o)
@@ -5743,7 +5798,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             C.B.erase(f);
             C.s.drop += 1;
-            if (FON("cllog")) LOG("NOLA cloot: corpo de saque de " + hid + " largado (" + why + ")");
+            if (FON("cllog")) LOG("loot.cl_drop why=" + lf_q(why) + " mode=proxy hid=" + hid);
         }
         std::string addrKey(uint64_t ad, const std::string& nm, const char* sep) { return sf("%llu", (unsigned long long)ad) + sep + nm; }
         bool clNatOn() { return F("clnat", 1) == 1; }
@@ -5855,7 +5910,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 E().natClOwn(B.ad, false);
                 C.natNo.insert(hid);
-                LOG("NOLA cloot: " + hid + ": o corpo nativo " + B.nm + " nao deixa tirar itens (remocao nativa indisponivel): usa o corpo de saque antigo");
+                LOGW("loot.cl_nat_bind ok=0 why=native_remove_unavail hid=" + hid + " actor=" + B.nm);
                 return false;
             }
             C.B[hid] = B;
@@ -5863,7 +5918,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             clMark(C, hid, o, now);
             C.s.nat += 1;
             C.s.rmv += r.first;
-            if (FON("cllog")) LOG(sf("NOLA cloot: %s: o corpo nativo %s (uid=%s) vira o corpo de saque, sem corpo extra (clnat): tirados=%lld criados=%lld lista=%s", hid.c_str(), B.nm.c_str(), uidStr(B.uid).c_str(), r.first, r.second, W.str.c_str()));
+            if (FON("cllog")) LOG(sf("loot.cl_nat_bind ok=1 hid=%s uid=%s actor=%s rm=%lld add=%lld list=%s", hid.c_str(), uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
             return true;
         }
         void clNatStep(Cl& C, const std::string& hid, ClB& B, double now)
@@ -5893,7 +5948,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             B.hstr = clEnc(B.gv);
             B.st = "live";
             C.s.live += 1;
-            if (FON("cllog")) LOG(sf("NOLA cloot: corpo nativo de %s pronto (%s) lista=%s%s", hid.c_str(), B.nm.c_str(), B.hstr.c_str(), B.hstr != B.wstr ? (" PARCIAL (pedido " + B.wstr + ")").c_str() : ""));
+            if (FON("cllog")) LOG(sf("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(), B.hstr != B.wstr ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(B.wstr).c_str()));
         }
         void clGone(Cl& C, const std::string& hid, double now)
         {
@@ -5928,7 +5983,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         done.insert(E().addr(o));
                         ++n;
                     }
-                    clDrop(C, hid, now, "o host tirou o corpo");
+                    clDrop(C, hid, now, "host_removed");
                 }
             }
             auto z = C.Z.find(hid);
@@ -5967,7 +6022,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             C.R.erase(hid);
             C.fail[hid] = now + 1e9;
             C.s.gone += 1;
-            LOG(sf("NOLA cloot: o host tirou o corpo %s do mundo dele: %d corpo(s) tirado(s) aqui tambem", hid.c_str(), n));
+            LOG(sf("loot.cl_gone hid=%s removed=%d", hid.c_str(), n));
         }
         void clGcFeed(Cl& C, double now)
         {
@@ -6028,7 +6083,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 C.fail[hid] = now + 10;
                 C.s.fail += 1;
-                LOG("NOLA cloot: XSpawnObjBySID " + clsid + " falhou: " + err);
+                LOGE("loot.cl_spawn ok=0 sid=" + lf_q(clsid) + " hid=" + hid + " err=" + lf_q(err));
                 return;
             }
             ClPend p;
@@ -6049,7 +6104,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             for (auto& kv : B.gv) if (kv.second > g0(want, kv.first)) over[kv.first] = kv.second - g0(want, kv.first);
             if (B.held.empty() && over.empty()) return;
             C.s.hold += 1;
-            if (FON("cllog")) LOG(sf("NOLA cloot: corpo de saque de %s: armas retidas (pente cheio > municao da lista)=%s sobra sobre a lista=%s", hid.c_str(), clEnc(B.held).c_str(), clEnc(over).c_str()));
+            if (FON("cllog")) LOG(sf("loot.cl_held hid=%s held=%s over=%s", hid.c_str(), lf_q(clEnc(B.held)).c_str(), lf_q(clEnc(over)).c_str()));
         }
         void clFill1(Cl& C, ClPend& P, ClB& B, double now)
         {
@@ -6103,7 +6158,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     int nt = ++C.tries[hid];
                     C.fail[hid] = nt >= 3 ? now + 1e9 : now + 10;
                     C.s.fail += 1;
-                    LOG("NOLA cloot: nenhum corpo novo em 6 s para " + hid + (nt >= 3 ? sf(" (%d pedidos sem corpo: desisti deste corpo; clsid=%s)", nt, E().fstr("clsid", "Nola_RemoteTarget").c_str()) : std::string()));
+                    LOGW(sf("loot.cl_spawn_timeout ok=0 hid=%s wait_s=6 tries=%d giveup=%d clsid=%s", hid.c_str(), nt, nt >= 3 ? 1 : 0, lf_q(E().fstr("clsid", "Nola_RemoteTarget")).c_str()));
                     if (F("cllate", 1) == 1)
                     {
                         if (!C.late) C.late.emplace();
@@ -6148,7 +6203,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 C.tries.erase(hid);
                 if (noUid)
                 {
-                    clDrop(C, hid, now, "sem uid");
+                    clDrop(C, hid, now, "no_uid");
                     C.pend.reset();
                     C.fail[hid] = now + 30;
                     C.s.fail += 1;
@@ -6168,7 +6223,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (bf != C.B.end()) C.B.erase(bf);
                 C.fail[hid] = now + 10;
                 C.s.fail += 1;
-                LOG("NOLA cloot: corpo de saque de " + hid + " sumiu enquanto era feito");
+                LOGW("loot.cl_vanished ok=0 hid=" + hid);
                 return;
             }
             ClB& B = bf->second;
@@ -6184,7 +6239,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 }
                 else if (now - P.at > 5)
                 {
-                    clDrop(C, hid, now, "nao morreu em 5 s");
+                    clDrop(C, hid, now, "kill_timeout");
                     C.pend.reset();
                     C.fail[hid] = now + 30;
                     C.s.fail += 1;
@@ -6217,7 +6272,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (C.tw) { auto f = C.tw->find(hid); if (f != C.tw->end()) tw = f->second; }
                     if (E().clSwap(hid, B.ad, tw)) { B.sw = true; B.mh = false; }
                 }
-                if (FON("cllog")) LOG(sf("NOLA cloot: corpo de saque de %s pronto uid=%s (%s) lista=%s%s", hid.c_str(), uidStr(B.uid).c_str(), B.nm.c_str(), B.hstr.c_str(), B.hstr != Pc.str ? (" PARCIAL (pedido " + Pc.str + ")").c_str() : ""));
+                if (FON("cllog")) LOG(sf("loot.cl_ready mode=proxy hid=%s uid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), uidStr(B.uid).c_str(), B.nm.c_str(), B.hstr != Pc.str ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(Pc.str).c_str()));
             }
         }
         void clRecount(Cl& C, const std::string& hid, double now, const char* why)
@@ -6238,7 +6293,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 E_.q = q;
                 E_.str = s;
                 E_.ver += 1;
-                if (FON("cllog")) LOG(sf("NOLA cloot: corpo %s recontado no host (%s): ver=%lld lista=%s", hid.c_str(), why, E_.ver, s.c_str()));
+                if (FON("cllog")) LOG(sf("loot.cl_recount why=%s hid=%s ver=%lld list=%s", lf_q(why).c_str(), hid.c_str(), E_.ver, lf_q(s).c_str()));
             }
         }
         bool clTakeNat(Cl& C, const std::string& hid, ClE& E_, const std::string& list)
@@ -6261,7 +6316,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             if (bad)
             {
-                LOG("NOLA cloot: retirada do cliente em " + hid + ": remocao nativa indisponivel no corpo real; usa o corpo de saque do host");
+                LOGW("loot.cl_take_nat ok=0 why=native_remove_unavail hid=" + hid);
                 return false;
             }
             auto u = E().guid(o);
@@ -6282,7 +6337,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             E_.rc = now;
             C.s.tin += 1;
             C.s.hrm += rm;
-            if (FON("cllog")) LOG(sf("NOLA cloot: retirada do cliente em %s feita no corpo real (clnat): tirados=%lld criados=%lld ver=%lld lista=%s", hid.c_str(), rm, add, E_.ver, clEnc(clAdd(t, q)).c_str()));
+            if (FON("cllog")) LOG(sf("loot.cl_take_nat ok=1 hid=%s rm=%lld add=%lld ver=%lld list=%s", hid.c_str(), rm, add, E_.ver, lf_q(clEnc(clAdd(t, q))).c_str()));
             return true;
         }
         void clTake(Cl& C, const std::string& hid, long long ver, const std::string& list)
@@ -6291,7 +6346,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (f == C.K.end() || ver != f->second.ver)
             {
                 C.s.trej += 1;
-                LOG(sf("NOLA cloot: retirada do cliente em %s RECUSADA (ver %lld, host %s): vale a lista do host", hid.c_str(), ver, f != C.K.end() ? lld(f->second.ver).c_str() : "sem corpo"));
+                LOGW(sf("loot.cl_take ok=0 why=%s hid=%s ver=%lld host_ver=%s", f == C.K.end() ? "no_body" : "ver_mismatch", hid.c_str(), ver, f != C.K.end() ? lld(f->second.ver).c_str() : "none"));
                 return;
             }
             ClE& E_ = f->second;
@@ -6313,13 +6368,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!E_.sw)
             {
                 E_.sw = true;
-                LOG("NOLA cloot: corpo " + hid + " trocado: o real fica sem interacao, o host usa um corpo de saque com a lista comum");
+                LOG("loot.cl_swap hid=" + hid + " act=proxy_fallback");
             }
-            if (FON("cllog")) LOG(sf("NOLA cloot: retirada do cliente em %s aceita: ver=%lld lista=%s", hid.c_str(), E_.ver, E_.str.c_str()));
+            if (FON("cllog")) LOG(sf("loot.cl_take ok=1 hid=%s ver=%lld list=%s", hid.c_str(), E_.ver, lf_q(E_.str).c_str()));
         }
         void clClosed(Cl& C, double now, const std::string& hid, const std::string& kind)
         {
-            if (kind == "c") { clRecount(C, hid, now, "janela fechada"); return; }
+            if (kind == "c") { clRecount(C, hid, now, "window_closed"); return; }
             auto bf = C.B.find(hid);
             if (bf == C.B.end()) return;
             ClB& B = bf->second;
@@ -6353,7 +6408,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     B.wstr = s;
                     B.ver = E_.ver;
                 }
-                if (FON("cllog")) LOG(sf("NOLA cloot: host tirou do corpo de saque %s: ver=%s lista=%s", hid.c_str(), ef != C.K.end() ? lld(ef->second.ver).c_str() : "?", s.c_str()));
+                if (FON("cllog")) LOG(sf("loot.cl_host_take hid=%s ver=%s list=%s", hid.c_str(), ef != C.K.end() ? lld(ef->second.ver).c_str() : "?", lf_q(s).c_str()));
             }
             else
             {
@@ -6368,7 +6423,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 C.T.push_back(tk);
                 B.ver += 1;
                 C.s.take += 1;
-                if (FON("cllog")) LOG(sf("NOLA cloot: cliente tirou de %s: #CLT %s ver=%lld lista=%s", hid.c_str(), tk.id.c_str(), tk.ver, s.c_str()));
+                if (FON("cllog")) LOG(sf("loot.cl_client_take hid=%s id=%s ver=%lld list=%s", hid.c_str(), tk.id.c_str(), tk.ver, lf_q(s).c_str()));
             }
         }
         bool clByClient(const Cl& C, const std::string& hid)
@@ -6405,7 +6460,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                     if (!co.empty()) claims.push_back({pid, co});
                 }
-                mcArb(S().mc.co, claims, false, "corpo");
+                mcArb(S().mc.co, claims, false, "corpse");
                 C.co.reset();
             }
             else if (host)
@@ -6500,7 +6555,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 {
                     auto R = C.R.find(tk.hid);
                     if (R != C.R.end() && R->second.ver > tk.ver) {}
-                    else if (R == C.R.end() || now - tk.at > 20) LOG("NOLA cloot: retirada " + tk.id + " em " + tk.hid + " sem confirmacao do host (largada)");
+                    else if (R == C.R.end() || now - tk.at > 20) LOGW("loot.cl_take_timeout ok=0 why=no_host_ack id=" + tk.id + " hid=" + tk.hid);
                     else keep.push_back(tk);
                 }
                 C.T = keep;
@@ -6525,7 +6580,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 bool other = (host && clByClient(C, *hid));
                 if (!host) { auto R = C.R.find(*hid); other = (R != C.R.end() && R->second.o) || clByOther(*hid); }
-                if (other) clClose(lp, C, *hid, "o outro jogador ja esta com ele aberto");
+                if (other) clClose(lp, C, *hid, "peer_open");
                 else
                 {
                     C.open = hid;
@@ -6535,7 +6590,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             else if (hid && !host && C.R.count(*hid) && (C.R[*hid].o || clByOther(*hid)))
             {
-                clClose(lp, C, *hid, C.R[*hid].o ? "aberto ao mesmo tempo no host; o cliente cede" : "aberto ao mesmo tempo por outro jogador; o host deu a ele");
+                clClose(lp, C, *hid, C.R[*hid].o ? "host_wins_open" : "other_peer_open");
                 auto bf = C.B.find(*hid);
                 if (bf != C.B.end()) bf->second.open = false;
                 C.cnt = ClCnt{*hid, kind.value_or(""), now + 0.3};
@@ -6553,11 +6608,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         bool clNatEmpty(Cl& C, const std::string& hk, Obj o, const std::string& hid)
         {
             Counts c;
-            bool ok = E().natItems(o, 0, false, c);
+            bool ok = E().natItems(o, inv_where_id(InvWhere::Pawn), false, c);
             if (ok && c.empty()) return true;
             if (C.left.size() > 512) C.left.erase(C.left.begin());
             if (C.left.insert(hk).second)
-                LOG("NOLA cloot: corpo " + hid + " sem itens da lista mas " + (ok ? "ainda com " + clEnc(c) + " (leitura nativa)" : std::string("sem leitura nativa")) + ": nao conta como vazio, a interacao fica");
+                LOG(sf("loot.cl_not_empty where=%s nat=%d hid=%s rem=%s", inv_where_name(InvWhere::Pawn), ok ? 1 : 0, hid.c_str(), ok ? lf_q(clEnc(c)).c_str() : "unreadable"));
             return false;
         }
         void clHostScan(Cl& C, Obj lp, double now)
@@ -6624,7 +6679,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     f = C.K.emplace(hid, e).first;
                     nNew += 1;
                     C.s.rc += 1;
-                    if (FON("cllog") && e.str != "-") LOG(sf("NOLA cloot: corpo %s listado para o cliente (uid=%lld) lista=%s", hid.c_str(), e.uid, e.str.c_str()));
+                    if (FON("cllog") && e.str != "-") LOG(sf("loot.cl_list hid=%s uid=%lld list=%s", hid.c_str(), e.uid, lf_q(e.str).c_str()));
                 }
                 ClE& E_ = f->second;
                 E_.x = q.x;
@@ -6674,7 +6729,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (!o || !aliveOr(o, false))
                     {
                         C.X[it->first] = now;
-                        if (FON("cllog")) LOG("NOLA cloot: corpo " + it->first + " saiu do mundo do host: os clientes tiram o deles (#CLX)");
+                        if (FON("cllog")) LOG("loot.cl_host_gone act=emit_clx hid=" + it->first);
                     }
                     it = C.L.erase(it);
                 }
@@ -6691,7 +6746,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (!e.sw && e.d2 <= send2 && (!C.open || *C.open != kv.first) && now - e.rc >= clrc && (!best || e.rc < bt)) { best = kv.first; bt = e.rc; }
             }
             if (!clNatOn() && b164on() && E().natOn()) E().lkOff(0, 0, F("cllease", 3));
-            if (best) clRecount(C, *best, now, "periodico");
+            if (best) clRecount(C, *best, now, "periodic");
         }
         std::map<std::string, ClW> clWant(Cl& C)
         {
@@ -6734,11 +6789,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 auto wf = w.find(hid);
                 const ClW* W = wf == w.end() ? nullptr : &wf->second;
                 const char* why = nullptr;
-                if (!W) why = "fora da lista";
-                else if (W->str == "-" || !clVis(W->str)) why = "vazio";
-                else if (d2(*W) > sq(clRange() + 1500)) why = "longe";
-                else if (W->str != B.wstr && W->str != B.hstr && !W->block) why = "lista mudou; refeito";
-                if (why && B.nat && (!C.open || *C.open != hid) && (std::string(why) == "vazio" || std::string(why) == "lista mudou; refeito"))
+                if (!W) why = "off_list";
+                else if (W->str == "-" || !clVis(W->str)) why = "empty";
+                else if (d2(*W) > sq(clRange() + 1500)) why = "far";
+                else if (W->str != B.wstr && W->str != B.hstr && !W->block) why = "list_changed";
+                if (why && B.nat && (!C.open || *C.open != hid) && (std::string(why) == "empty" || std::string(why) == "list_changed"))
                 {
                     Obj o = clGet(C, now, B.ad, B.nm);
                     if (!o)
@@ -6748,7 +6803,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         continue;
                     }
                     E().setInteraction(o, false);
-                    if (std::string(why) == "vazio")
+                    if (std::string(why) == "empty")
                     {
                         if (W->str == "-" && B.hstr != "-")
                         {
@@ -6760,7 +6815,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             B.hstr = clEnc(clAdd(t, q));
                             B.wstr = "-";
                             B.ver = std::max(B.ver, W->ver);
-                            if (FON("cllog")) LOG("NOLA cloot: corpo nativo de " + hid + " esvaziado como no host: fica no mundo sem interacao");
+                            if (FON("cllog")) LOG("loot.cl_nat_empty hid=" + hid);
                         }
                         continue;
                     }
@@ -6771,7 +6826,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     B.at = now;
                     auto r = clNatApply(o, B, W->str, false, bad);
                     C.s.rmv += r.first;
-                    if (FON("cllog")) LOG(sf("NOLA cloot: corpo nativo de %s acompanha a lista nova do host: tirados=%lld criados=%lld lista=%s", hid.c_str(), r.first, r.second, W->str.c_str()));
+                    if (FON("cllog")) LOG(sf("loot.cl_nat_sync hid=%s rm=%lld add=%lld list=%s", hid.c_str(), r.first, r.second, lf_q(W->str).c_str()));
                     continue;
                 }
                 if (why && (!C.open || *C.open != hid)) clDrop(C, hid, now, why);
@@ -6794,7 +6849,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                             std::string cur = clEnc(clAdd(ct, cq));
                             if (cur != B.hstr)
                             {
-                                if (FON("cllog")) LOG(sf("NOLA cloot: mudanca local detectada em %s sem janela (%s -> %s): enviando #CLT", hid.c_str(), B.hstr.c_str(), cur.c_str()));
+                                if (FON("cllog")) LOG(sf("loot.cl_passive_take hid=%s from=%s to=%s", hid.c_str(), lf_q(B.hstr).c_str(), lf_q(cur).c_str()));
                                 clClosed(C, now, hid, "b");
                             }
                         }
@@ -6895,7 +6950,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     E().setInteraction(hit, false);
                     C.cp[hid] = "twin";
                     C.s.copy += 1;
-                    LOG("NOLA cloot: corpo gemeo do cliente em " + hid + " (" + E().name(hit) + "): sem interacao; o corpo de saque veste ele (b164)");
+                    LOG("loot.cl_twin hid=" + hid + " actor=" + E().name(hit));
                 }
                 else if (R.twTry >= 3) C.cp[hid] = "none";
             }
@@ -6926,7 +6981,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         E().setInteraction(hit, false);
                         C.cp[hid] = "twin";
                         C.s.copy += 1;
-                        LOG(sf("NOLA cloot: corpo morto local de %s (uid %lld, %s) e o corpo deste cliente (clnat)", hid.c_str(), R.uid, E().name(hit).c_str()));
+                        LOG(sf("loot.cl_local_bind hid=%s uid=%lld actor=%s", hid.c_str(), R.uid, E().name(hit).c_str()));
                         continue;
                     }
                 }
@@ -6961,7 +7016,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                     C.cp[hid] = story ? "story" : "killed";
                     C.s.copy += 1;
-                    LOG(sf("NOLA cloot: copia local de %s (uid %lld) %s e inerte", hid.c_str(), R.uid, story ? "da historia: viva" : "morta"));
+                    LOG(sf("loot.cl_local_inert hid=%s uid=%lld story=%d", hid.c_str(), R.uid, story ? 1 : 0));
                 }
                 else if (R.cpTry >= 3) C.cp[hid] = "none";
             }
@@ -7000,8 +7055,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 }
             }
             C.s.inert += n;
-            if (n > 0 && F("clsweepdel", 1) == 1) LOG("NOLA cloot: " + lld(n) + " corpo(s) de saque de antes (save) deixados inertes; " + lld(k) + " destruidos (XDestroyModel)");
-            else if (n > 0) LOG("NOLA cloot: " + lld(n) + " corpo(s) de saque de antes (save) deixados inertes");
+            if (n > 0 && F("clsweepdel", 1) == 1) LOG(sf("loot.cl_sweep inert=%lld destroyed=%lld", n, k));
+            else if (n > 0) LOG(sf("loot.cl_sweep inert=%lld destroyed=0", n));
         }
         void clLate(Cl& C, double now)
         {
@@ -7033,7 +7088,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         ++n;
                         auto u = E().guid(o);
                         if (u) E().destroyModel(*u);
-                        LOG("NOLA cloot: corpo de saque tardio de " + e.hid + " (" + nm + " maxhp=" + luaF(mh) + ") deixado inerte e destruido");
+                        LOG(sf("loot.cl_late_inert hid=%s actor=%s maxhp=%s", e.hid.c_str(), nm.c_str(), luaF(mh).c_str()));
                         break;
                     }
                 }
@@ -7067,7 +7122,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             double now = NOW();
             std::vector<std::string> keys;
             for (auto& kv : C.B) keys.push_back(kv.first);
-            for (auto& h : keys) clDrop(C, h, now, "cloot=0");
+            for (auto& h : keys) clDrop(C, h, now, "cloot_off");
             while (!C.Z.empty()) clZFree(C, C.Z.begin(), now);
             for (auto& kv : C.K)
                 if (kv.second.off)
@@ -7080,15 +7135,15 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             C.map.clear();
             C.mapOk = false;
             S().cl.reset();
-            LOG("NOLA cloot: desligado; corpos de saque largados");
+            LOG("loot.cl_off act=dropped");
         }
         void clStats(Cl& C, double now)
         {
             ClStat& s = C.s;
             if (FON("cllog") && (s.spawn + s.drop + s.take + s.tin + s.trej + s.deny + s.copy + s.inert + s.fail > 0 || !C.B.empty()))
-                LOG(sf("NOLA cloot 10 s (%s): entradas=%d corpos=%d pedidos=%lld prontos=%lld largados=%lld falhas=%lld retiradas=%lld aceitas=%lld recusadas=%lld recontagens=%lld negados=%lld copias=%lld inertes=%lld ms=%.1f",
+                LOG(sf("loot.cl_stat10 role=%s entries=%d bodies=%d spawn=%lld live=%lld drop=%lld fail=%lld take=%lld tin=%lld trej=%lld rc=%lld deny=%lld copy=%lld inert=%lld dur_ms=%.1f",
                        ROLE(), (int)(HOST() ? C.K.size() : C.R.size()), (int)C.B.size(), s.spawn, s.live, s.drop, s.fail, s.take, s.tin, s.trej, s.rc, s.deny, s.copy, s.inert, s.ms) +
-                    (s.nat + s.rmv + s.gone + s.hrm > 0 || !C.M.empty() || !C.X.empty() ? sf(" nativos=%lld tirados=%lld tirados_host=%lld sumidos=%lld guardados=%d removidos_host=%d %s", s.nat, s.rmv, s.hrm, s.gone, (int)C.M.size(), (int)C.X.size(), E().gcStat().c_str()) : std::string()));
+                    (s.nat + s.rmv + s.gone + s.hrm > 0 || !C.M.empty() || !C.X.empty() ? sf(" nat=%lld rm=%lld hrm=%lld gone=%lld kept=%d clx=%d gc=%s", s.nat, s.rmv, s.hrm, s.gone, (int)C.M.size(), (int)C.X.size(), lf_q(E().gcStat()).c_str()) : std::string()));
             C.s = ClStat();
             C.s.at = now;
         }
@@ -7126,7 +7181,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!ok)
             {
                 C.err += 1;
-                if (C.err <= 5) LOG("NOLA cloot erro: " + err);
+                if (C.err <= 5) LOGE("loot.cl_err ok=0 act=tick err=" + lf_q(err));
             }
             C.s.ms += (NOW() - now) * 1000;
             if (now - C.s.at >= 10) clStats(C, now);
@@ -7192,19 +7247,21 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         void t100_flush(double now)
         {
             if (g_t100.empty()) return;
-            std::string d = "NOLA items/itemsT100 60s:";
+            std::vector<std::string> parts;
             for (auto& kv : g_t100)
             {
                 const T100Sec& s = kv.second;
                 if (!s.n) continue;
-                d += " " + kv.first + "=" + std::to_string(s.sum / (double)s.n) + "/" + std::to_string(s.max) + "us n=" + std::to_string(s.n);
+                parts.push_back(sf("%s:%.3f/%.3f/%llu", kv.first.c_str(), (s.sum / (double)s.n) / 1000.0, s.max / 1000.0, (unsigned long long)s.n));
             }
+            std::sort(parts.begin(), parts.end());
+            std::string d = "items.perf60 window_s=60 steps_ms=" + lf_q(join(parts, ","));
             nola::diag::note("perf|items|t100", "window", now, [d] { return d; });
             g_t100.clear();
             g_t100At = now;
         }
 
-        template <class Fn> void guarded(const char* name, int& errs, const char* sep, Fn fn)
+        template <class Fn> void guarded(const char* name, int& errs, Fn fn)
         {
             if (!nola::diag::enabled())
             {
@@ -7212,7 +7269,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 catch (const std::exception& e)
                 {
                     errs += 1;
-                    if (errs <= 5) LOG(std::string("NOLA ") + name + sep + e.what());
+                    if (errs <= 5) LOGE(sf("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
                 }
                 return;
             }
@@ -7222,7 +7279,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             catch (const std::exception& e)
             {
                 errs += 1;
-                if (errs <= 5) LOG(std::string("NOLA ") + name + sep + e.what());
+                if (errs <= 5) LOGE(sf("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
             }
             auto us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
             t100_record(name, us);
@@ -7335,18 +7392,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (bn && nlog < *bn)
                 {
                     stale = true;
-                    LOG(sf("NOLA quest: catch-up antigo (%lld eventos, o host ja tem %lld): so o que falta, sem decidir rollback", nlog, *bn));
+                    LOG(sf("items.catchup_old log_ev=%lld host_ev=%lld", nlog, *bn));
                 }
                 else if (cid && Q.apCid && *cid != *Q.apCid && have > 0)
                 {
-                    LOG(sf("NOLA csave: client_applied.txt e da campanha %s e o host esta na %s: registro descartado; tudo sera aplicado", Q.apCid->c_str(), cid->c_str()));
+                    LOGW(sf("items.csave_reset why=campaign_mismatch from_cid=%s to_cid=%s", Q.apCid->c_str(), cid->c_str()));
                     ap.clear();
                     Q.csAhead.reset();
                 }
                 else if (have > nlog + cutRows && (Q.csRb || (cid && Q.apCid && *cid == *Q.apCid))) rolled = true;
                 else if (have > nlog + cutRows)
                 {
-                    LOG(sf("NOLA csave: client_applied.txt tem %lld eventos e o log do host so %lld: e de outra campanha; tudo sera aplicado", have, nlog));
+                    LOGW(sf("items.csave_reset why=other_campaign have=%lld host_ev=%lld", have, nlog));
                     ap.clear();
                     Q.csAhead.reset();
                 }
@@ -7394,7 +7451,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     ++it;
                 }
                 Q.csDirty = true;
-                LOG("NOLA csave: o host voltou no tempo e o cliente esta " + std::to_string(na) + " eventos adiante; nada reaplicado, esses eventos serao pulados quando o host refizer");
+                LOGW("items.csave_ahead why=host_rolled_back ahead=" + std::to_string(na));
             }
             if (!stale)
             {
@@ -7404,9 +7461,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Q.cuDone = true;
             cuKey = key;
             Q.rx += okN + skip + had;
-            std::string hadS = had > 0 ? (", " + std::to_string(had) + " ja aplicados antes") : std::string();
-            LOG(sf("NOLA quest: catch-up aplicado: %d eventos aplicados, %d sem rota%s (log do host com %s eventos)", okN, skip, hadS.c_str(), n.c_str()));
-            if (Q.rbWait) E().cuRbDone("catch-up refeito");
+            LOG(sf("items.catchup_apply applied=%d skip=%d had=%d host_ev=%s", okN, skip, had, n.c_str()));
+            if (Q.rbWait) E().cuRbDone("catchup_replayed");
         }
 #include "s2m_items_qg.inc"
         template <class Fn> std::string outGuard(Fn fn)
@@ -7464,14 +7520,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         st.it.pruneAt.reset();
         st.it.run.clear();
         gClear();
-        dropClear("role changed");
+        dropClear("role_changed");
         if (st.cl) clOff(*st.cl);
         E().setDeadMarkers({});
         st.qg.loaded = false;
         st.qg.mine.clear();
         st.qg.pAddr.reset();
-        qgReset("papel mudou");
-        LOG(std::string("NOLA TAKEN: role is now ") + ROLE() + ": the taken list reloads for this role");
+        qgReset("role_changed");
+        LOG(sf("items.taken_role act=reload role=%s", ROLE()));
         if (F("rolereset", 1) != 1) return;
         struct RoleState
         {
@@ -7487,9 +7543,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         for (const RoleState& r : kRoleState)
         {
             r.reset(S());
-            names += std::string(names.empty() ? "" : ", ") + r.name;
+            names += std::string(names.empty() ? "" : ",") + r.name;
         }
-        LOG(std::string("NOLA items: role is now ") + ROLE() + ": " + names + " state reloads from this role's files (rolereset=1)");
+        LOG(sf("items.role_reload act=reset role=%s subs=%s", ROLE(), names.c_str()));
     }
 
     void campaignRotated()
@@ -7498,11 +7554,11 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             auto gt = E().gameSecs();
             nola::diag::note("A6|campaign", "rotated", NOW(), [&] {
-                return "NOLA A6 campaign rotated: stash ledger cleared (had " + std::to_string(S().ss.hist.size()) + " ops, gameSecs " +
-                       (gt ? std::to_string((long long)*gt) : std::string("nil")) + "); stash_ledger.txt/ss_box.txt archived";
+                return "stash.campaign_clear act=rotated ops=" + std::to_string(S().ss.hist.size()) +
+                       " gt_s=" + (gt ? std::to_string((long long)*gt) : std::string("nil"));
             });
         }
-        tkReset("campanha nova do host");
+        tkReset("host_new_campaign");
     }
 
     void onPeer()
@@ -7555,41 +7611,41 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         if (!g_env) return;
         State& st = S();
         onPeer();
-        guarded("invUiTick", st.b6err, " erro ", [] { invUiTick(); });
-        if (E().cuOn()) guarded("catchupIn", st.b6err, " erro: ", [] { catchupInI(); });
-        guarded("itIn", st.b6err, " erro: ", [] { itIn(); });
-        guarded("ssTick", st.b6err, " erro: ", [] { ssTick(); });
-        guarded("artTick", st.b6err, " erro: ", [] { if (F("artsync", 0) == 2) apTick(); });
-        guarded("itRun", st.b6err, " erro: ", [] { itRun(); });
+        guarded("invUiTick", st.b6err, [] { invUiTick(); });
+        if (E().cuOn()) guarded("catchupIn", st.b6err, [] { catchupInI(); });
+        guarded("itIn", st.b6err, [] { itIn(); });
+        guarded("ssTick", st.b6err, [] { ssTick(); });
+        guarded("artTick", st.b6err, [] { if (F("artsync", 0) == 2) apTick(); });
+        guarded("itRun", st.b6err, [] { itRun(); });
         int dummy = 99;
         bool mc = MC();
-        guarded("busyClaimTick", st.b6err, " erro ", [] { busyClaimTick(); });
-        if (mc && HOST()) guarded("mcKTick", st.b6err, " erro ", [] { mcKTick(); });
-        guarded("lockTick", dummy, " erro ", [] { lockTick(); });
-        guarded("busyApplyTick", st.b6err, " erro ", [] { busyApplyTick(); });
-        guarded("lootTick", st.lootErr, " erro ", [] { lootTick(); });
-        guarded("dropTick", st.drop.err, " erro ", [] { dropTick(); });
-        guarded("groundTick", st.gErr, " erro ", [] { groundTick(); });
-        if (mc) guarded("mcGroundTick", st.gErr, " erro ", [] { mcGroundTick(); });
+        guarded("busyClaimTick", st.b6err, [] { busyClaimTick(); });
+        if (mc && HOST()) guarded("mcKTick", st.b6err, [] { mcKTick(); });
+        guarded("lockTick", dummy, [] { lockTick(); });
+        guarded("busyApplyTick", st.b6err, [] { busyApplyTick(); });
+        guarded("lootTick", st.lootErr, [] { lootTick(); });
+        guarded("dropTick", st.drop.err, [] { dropTick(); });
+        guarded("groundTick", st.gErr, [] { groundTick(); });
+        if (mc) guarded("mcGroundTick", st.gErr, [] { mcGroundTick(); });
         else if (!st.mc.goff.empty() || !st.mc.kh.empty() || !st.mc.gh.empty() || !st.mc.co.empty())
         {
-            mcGoffClear("sem hub multi");
+            mcGoffClear("no_mc_hub");
             st.mc.kh.clear();
             st.mc.gh.clear();
             st.mc.co.clear();
             st.mc.clh.clear();
             st.mc.gc.reset();
         }
-        guarded("ptakeTick", st.c22err, " erro ", [] { ptakeTick(); });
-        guarded("lsTick", st.b6err, " erro ", [] { lsTick(); });
-        guarded("clTick", st.b6err, " erro ", [] { clTick(); });
-        guarded("qgTick", st.qg.err, " erro ", [] { qgTick(); });
+        guarded("ptakeTick", st.c22err, [] { ptakeTick(); });
+        guarded("lsTick", st.b6err, [] { lsTick(); });
+        guarded("clTick", st.b6err, [] { clTick(); });
+        guarded("qgTick", st.qg.err, [] { qgTick(); });
     }
 
     void catchupIn()
     {
         if (!g_env || !E().cuOn()) return;
-        guarded("catchupIn", S().b6err, " erro: ", [] { catchupInI(); });
+        guarded("catchupIn", S().b6err, [] { catchupInI(); });
     }
 
     std::string outK()
@@ -7612,7 +7668,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         {
             State& st = S();
             st.clOutErr += 1;
-            if (st.clOutErr <= 5) LOG(std::string("NOLA cloot erro (x1): ") + e.what());
+            if (st.clOutErr <= 5) LOGE("loot.cl_err ok=0 act=out_x1 err=" + lf_q(e.what()));
             return "";
         }
     }
@@ -7676,7 +7732,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         if (!g_env) return false;
         Obj pw = E().pawn();
         if (!VAL(pw) || !E().invReadable(pw)) return false;
-        return E().natItems(pw, 0, true, out);
+        return E().natItems(pw, inv_where_id(InvWhere::Pawn), true, out);
     }
     bool itemRemove(const std::string& kind, const std::string& a, const std::string& b, const std::string& c)
     {
@@ -7753,7 +7809,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (!covered)
             {
                 E().setHidden(o, false);
-                LOG("NOLA AVATAR dup: corpo de saque " + E().name(o) + " estava escondido; mostrado de novo (b141)");
+                LOG("items.avatar_show why=loot_body_hidden actor=" + E().name(o));
             }
         }
     }
@@ -7764,7 +7820,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         V3 pp;
         if (!VAL(pw) || !E().loc(pw, pp)) return "idropnow: no pawn";
         std::vector<s2x_is::Inst> v;
-        if (!E().natInst(pw, 0, false, v)) return "idropnow: inventory unreadable";
+        if (!E().natInst(pw, inv_where_id(InvWhere::Pawn), false, v)) return "idropnow: inventory unreadable";
         long long left = n, done = 0;
         for (auto& in : v)
         {
@@ -7775,7 +7831,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             done += take;
             left -= take;
         }
-        LOG(sf("NOLA idrop: devcmd dropped %lld of %s via OnSplitConfirmed", done, sid.c_str()));
+        LOG(sf("drop.dev_drop sid=%s n=%lld want=%lld", sid.c_str(), done, n));
         return sf("idropnow: dropped %lld of %lld %s", done, n, sid.c_str());
     }
     std::string status()
@@ -7853,7 +7909,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         if (VAL(w) && E().visible(w, vis) && vis)
         {
             Counts c;
-            bool nat = E().natItems(w, 1, true, c);
+            bool nat = E().natItems(w, inv_where_id(InvWhere::Container), true, c);
             Obj pc = E().controller();
             Obj ia = VAL(pc) ? E().interacted(pc) : 0;
             std::string key = "-", cls = "-";

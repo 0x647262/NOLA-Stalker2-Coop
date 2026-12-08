@@ -1,11 +1,11 @@
-h LOG NOLA mc corpo: BP_AI_Human_C_9 dado ao pid 2 (primeiro a pedir)
+h LOG items.mc_grant kind=corpse pid=2 key=BP_AI_Human_C_9
 MARK t=both-claim
 h MCOUT #CLH:2:BP_AI_Human_C_9|||
 LEAVE c2
-h LOG NOLA mc corpo: BP_AI_Human_C_9 solto pelo pid 2 (0.4 s)
-h LOG NOLA mc corpo: BP_AI_Human_C_9 dado ao pid 3 (primeiro a pedir)
+h LOG items.mc_rel kind=corpse pid=2 key=BP_AI_Human_C_9 held_s=0.4
+h LOG items.mc_grant kind=corpse pid=3 key=BP_AI_Human_C_9
 MARK t=c2-left
 h MCOUT #CLH:3:BP_AI_Human_C_9|||
-h LOG NOLA mc corpo: BP_AI_Human_C_9 solto pelo pid 3 (0.6 s)
+h LOG items.mc_rel kind=corpse pid=3 key=BP_AI_Human_C_9 held_s=0.6
 MARK t=c3-closed
 h MCOUT |||

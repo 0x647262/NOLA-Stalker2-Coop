@@ -22,8 +22,8 @@ tick
 destroy P1
 time 1.4
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 time 1.6
 tick
-expect_new quebrado 30,0,0
+expect_new world.dobj_broken dry=0 key=30,0,0
 expect_flushes 1

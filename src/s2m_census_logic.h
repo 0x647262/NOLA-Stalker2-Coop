@@ -523,7 +523,7 @@ namespace cen
 
     inline std::string wh_line(const std::vector<Row>& rows, int64_t wall, double t, const std::string& role)
     {
-        std::string o = "NOLA WH " + std::to_string((long long)wall) + " role=" + role + " t=" + Row::num(std::floor(t));
+        std::string o = "census.wh wall_ms=" + std::to_string((long long)wall) + " role=" + role + " t_s=" + Row::num(std::floor(t));
         for (auto& d : digest_fams())
         {
             int n = 0;

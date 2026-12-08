@@ -34,9 +34,31 @@ namespace x0::in
         uint64_t addr(const Ref& r) { return r.valid() ? r.address() : 0; }
         uint64_t local_pawn() { return addr(first_of(L"BP_Stalker2Character_C")); }
 
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         void err(const char* where)
         {
-            if (++g_err <= 5) logf(LogLevel::Error, "NOLA natnpc erro (%s): exception", where);
+            if (++g_err <= 5) logf(LogLevel::Error, "npc.nat_err act=%s err=exception", where);
         }
 
         bool mc_mode() { return hub() && views() > 1 && fi("natmc", 1) == 1; }
@@ -58,7 +80,7 @@ namespace x0::in
                 {
                     g_hostMcWasOn = false;
                     try { s2nat::host_views(local_pawn(), {}); }
-                    catch (...) { err("host mc off"); }
+                    catch (...) { err("host_mc_off"); }
                 }
                 return std::string();
             }
@@ -74,7 +96,7 @@ namespace x0::in
                     pl.push_back(q);
                 });
                 try { s2nat::host_views(local_pawn(), pl); }
-                catch (...) { err("host mc"); return std::string(); }
+                catch (...) { err("host_mc"); return std::string(); }
             }
             return s2nat::host_view(v);
         }
@@ -99,7 +121,7 @@ namespace x0::in
                 {
                     g_hostWasOn = false;
                     try { s2nat::host(0, 0, 0, 0, 0, 0, 0); }
-                    catch (...) { err("host off"); }
+                    catch (...) { err("host_off"); }
                 }
                 return std::string();
             }
@@ -111,7 +133,7 @@ namespace x0::in
                 {
                     g_hostWasOn = false;
                     try { s2nat::host(0, 0, 0, 0, 0, 0, 0); }
-                    catch (...) { err("host disc"); }
+                    catch (...) { err("host_disc"); }
                 }
                 return std::string();
             }
@@ -129,7 +151,7 @@ namespace x0::in
             auto& lp = m01::ext().loot_pending;
             bool busy = m01::adopt_pending() || m01::world_held() || (lp && lp());
             try { s2nat::client(on ? 1 : 0, nn, nl, on ? local_pawn() : 0, addr(m01::puppet()), addr(m01::target()), busy ? 1 : 0, via); }
-            catch (...) { err("cliente"); }
+            catch (...) { err("client"); }
             if (via == 1) g_brAt = now();
         }
 
@@ -227,7 +249,7 @@ namespace x0::in
                 if (lre != g_lre)
                 {
                     g_lre = lre;
-                    if (lre != 0) logf(LogLevel::Debug, "NOLA natlookre: natlookre=%d copias=%d (dev: every live client copy applies its look once more now; set a new nonzero value to repeat)", lre, s2nat::cfg_lookre());
+                    if (lre != 0) logf(LogLevel::Debug, "npc.lookre val=%d copies=%d", lre, s2nat::cfg_lookre());
                 }
             }
             bool cli = !is_host() && coop();
@@ -236,12 +258,12 @@ namespace x0::in
             if (ci != g_ci || cs != g_cs)
             {
                 g_ci = ci; g_cs = cs;
-                logf(LogLevel::Debug, "NOLA clinert: clinert=%d cldmgsrc=%d (1 = no cliente todo NPC local escondido fica inerte: IA presa, ataque cortado na fonte; dmgsrc = atacante de cada golpe no jogador local)", ci, cs);
+                logf(LogLevel::Debug, "npc.clinert clinert=%d cldmgsrc=%d", ci, cs);
             }
             if ((!is_host() || fi("natnpc", 0) != 1) && (g_hostWasOn || g_hostMcWasOn))
             {
-                if (g_hostWasOn) { g_hostWasOn = false; try { s2nat::host(0, 0, 0, 0, 0, 0, 0); } catch (...) { err("host off"); } }
-                if (g_hostMcWasOn) { g_hostMcWasOn = false; try { s2nat::host_views(local_pawn(), {}); } catch (...) { err("host mc off"); } }
+                if (g_hostWasOn) { g_hostWasOn = false; try { s2nat::host(0, 0, 0, 0, 0, 0, 0); } catch (...) { err("host_off"); } }
+                if (g_hostMcWasOn) { g_hostMcWasOn = false; try { s2nat::host_views(local_pawn(), {}); } catch (...) { err("host_mc_off"); } }
             }
             if (is_host()) return;
             if (!(br_on() && g_brAt >= 0 && now() - g_brAt < 0.35)) client(0);
@@ -265,7 +287,7 @@ namespace x0::in
         {
             std::vector<TsvRow> rows;
             std::string e;
-            if (!data_tsv("nat_classes.tsv", rows, &e)) { logf("NOLA natnpc: nat_classes.tsv ilegivel (%s): so a classe natcls", e.c_str()); return; }
+            if (!data_tsv("nat_classes.tsv", rows, &e)) { logf(LogLevel::Warn, "npc.classes ok=0 file=nat_classes.tsv err=%s", lf_q(e).c_str()); return; }
             std::map<std::string, s2nat::ClsRow> by;
             for (const TsvRow& r : rows)
             {
@@ -285,7 +307,7 @@ namespace x0::in
             int spd = 0, inv = 0;
             for (auto& [k, c] : by) { v.push_back(c); mut += c.kind != "human"; spd += c.kind != "human" && c.walk > 0 && c.run > 0; inv += c.invis > 0; }
             s2nat::classes(v);
-            logf("NOLA natnpc: %d classes de nat_classes.tsv (%d mutantes, %d com velocidades, %d com invisibilidade)", (int)v.size(), mut, spd, inv);
+            logf("npc.classes ok=1 count=%d mutants=%d with_speed=%d with_invis=%d", (int)v.size(), mut, spd, inv);
         }
 
         void init()

@@ -1,33 +1,63 @@
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import parity
+PORT = HERE.parent.parent
+DATA = PORT / "data"
+EXE = HERE / "out" / "test_quest.exe"
+WORK = HERE / "out" / "work"
 
-parity.need([parity.CORE, parity.BRIDGE])
+
+def flag_defaults():
+    nums, strs = {}, {}
+    for row in (DATA / "flags.tsv").read_text(encoding="utf-8").splitlines()[1:]:
+        if not row.strip():
+            continue
+        parts = row.split("\t")
+        k, t, v = parts[0], parts[1], parts[2]
+        if t in ("i", "f"):
+            nums[k] = v
+        elif t == "s" and v and " " not in v:
+            strs[k] = v
+    return nums, strs
+
+
+def write_loot_sids(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sids = [
+        row.split("\t")[2]
+        for row in (DATA / "loot_sids.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        if row.strip()
+    ]
+    path.write_text("\n".join(sids) + "\n", encoding="utf-8")
+
+
+def fresh(root: Path):
+    if root.exists():
+        shutil.rmtree(root)
+    (root / "B").mkdir(parents=True)
+
 
 bless = "--bless" in sys.argv
 only = [a for a in sys.argv[1:] if not a.startswith("--")]
-nums, strs = parity.flag_defaults()
+nums, strs = flag_defaults()
 pre = ["flag %s %s" % (k, v) for k, v in sorted(nums.items())] + ["flags %s %s" % (k, v) for k, v in sorted(strs.items())]
 loot_path = HERE / "out" / "loot_sids.txt"
-if not loot_path.exists():
-    sys.exit("run parity.py first (it writes out/loot_sids.txt)")
+write_loot_sids(loot_path)
 fails = total = 0
 for sp in sorted((HERE / "scen_mc").glob("*.txt")):
     if only and sp.stem not in only:
         continue
     total += 1
     scen = [x.rstrip("\r") for x in sp.read_text(encoding="utf-8").splitlines()]
-    work = parity.WORK
-    work.mkdir(parents=True, exist_ok=True)
-    fp = work / (sp.stem + ".mc.txt")
+    WORK.mkdir(parents=True, exist_ok=True)
+    fp = WORK / (sp.stem + ".mc.txt")
     fp.write_text("\n".join(pre + scen) + "\n", encoding="utf-8")
-    root = work / ("mc_" + sp.stem)
-    parity.fresh(root, False)
-    r = subprocess.run([str(parity.EXE), str(fp), str(root), str(parity.PORT / "data"), str(loot_path)], capture_output=True, text=True)
+    root = WORK / ("mc_" + sp.stem)
+    fresh(root)
+    r = subprocess.run([str(EXE), str(fp), str(root), str(DATA), str(loot_path)], capture_output=True, text=True)
     if r.returncode != 0:
         print("FAIL", sp.stem, "cpp error", r.stderr)
         fails += 1

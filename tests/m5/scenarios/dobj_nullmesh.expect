@@ -1,0 +1,13 @@
+TICK 1
+LOG world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=391
+LOG world.dobj_reset why=level_changed level=LvlA
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=1 actor=P1
+TICK 2
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=2 actor=P1
+TICK 3
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=3 actor=P1
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=4 actor=P3
+TICK 4
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=5 actor=P1
+LOG world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=6 actor=P3
+END fails=0 flushes=0

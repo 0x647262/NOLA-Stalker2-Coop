@@ -22,9 +22,9 @@ tick
 expect_none CALL D1.UnlockDoor
 expect_none OnDamageAccumulated
 expect_new CALL PL1.SetBroken(true)
-expect_new LOG NOLA ien: 100,0,0 -> SetBroken(true) ok=true broken=true
+expect_new LOG world.ien_break_apply ok=1 act=set_broken key=100,0,0 broken=1
 time 3
 remote P 120,0,0;b
 tick
-expect_new LOG NOLA ien: quebrado 120,0,0 nao encontrado neste PC
+expect_new LOG world.ien_break_miss why=not_found pending=0 key=120,0,0
 expect_status door.lock=0 door.lpend=0 ien.bpend=0

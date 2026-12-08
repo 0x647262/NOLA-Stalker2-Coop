@@ -1,19 +1,19 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
-LOG NOLA LIFE: FIM DE JOGO PARA TODOS #GO:1,bleed,2 (PLAYER 2 morreu)
-LOG NOLA LIFE: FIM DE JOGO (PLAYER 2 morreu): eu (HOST) morro tambem; o host carrega o ultimo save e os clientes seguem
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
+LOG damage.gameover_raise seq=1 kind=bleed pid=2 go=1,bleed,2
+LOG damage.gameover_apply act=die_partner kind=bleed pid=2 me=0
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO no fim de jogo (ReceiveDamageStruct ok=true hp 100.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT #GO:1,bleed,2
 OUT me hp=0.0 alive=false
-LOG NOLA LIFE: MORRI pelo fim de jogo (#GO do host): nada mandado de volta
+LOG damage.death_echo_skip why=host_gameover
 OUT #RV:0,0,0
-LOG NOLA LIFE: fim de jogo #1 ja anunciado; bleed PLAYER 3 ignorado
+LOG damage.gameover_skip why=already_latched seq=1 kind=bleed pid=3
 OUT #GO:1,bleed,2
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
-LOG NOLA LIFE: FIM DE JOGO PARA TODOS #GO:2,bleed,3 (PLAYER 3 morreu)
-LOG NOLA LIFE: FIM DE JOGO (PLAYER 3 morreu): eu (HOST) morro tambem; o host carrega o ultimo save e os clientes seguem
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
+LOG damage.gameover_raise seq=2 kind=bleed pid=3 go=2,bleed,3
+LOG damage.gameover_apply act=die_partner kind=bleed pid=3 me=0
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO no fim de jogo (ReceiveDamageStruct ok=true hp 100.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT #GO:2,bleed,3

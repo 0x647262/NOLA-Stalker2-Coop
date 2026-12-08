@@ -1,34 +1,34 @@
-h LOG NOLA idrop: 318 meshes, 586 items in the drop table
-h LOG NOLA idrop: inventory widget state 2 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: 318 meshes, 586 items in the drop table
-c1 LOG NOLA idrop: inventory widget state 2 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c2 LOG NOLA idrop: 318 meshes, 586 items in the drop table
-c2 LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: drop seen Vodka x2 mesh SM_cns_cossacks_vodka_01_c at 5100,100,0
-c1 LOG NOLA idrop: local drop #1 Vodka x2 at 5100,100,0 SM_cns_cossacks_vodka_01_c sent to the host
-h LOG NOLA idrop: registry +1.0.1 owner=1 Vodka x2 at 5100,100,0 SM_cns_cossacks_vodka_01_c (total 1)
+h LOG drop.tbl ok=1 meshes=323 items=592
+h LOG drop.ui_state state=visible
+c1 LOG drop.tbl ok=1 meshes=323 items=592
+c1 LOG drop.ui_state state=visible
+c2 LOG drop.tbl ok=1 meshes=323 items=592
+c2 LOG drop.ui_state state=hidden
+c1 LOG drop.seen sid=Vodka n=2 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+c1 LOG drop.send seq=1 sid=Vodka n=2 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+h LOG drop.reg_add id=1.0.1 pid=1 sid=Vodka n=2 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0 total=1
 h STUB spawnitem Vodka 5100 100 30
-h LOG NOLA idrop: mirror of 1.0.1 bound to BP_StaticItemContainer_C_s1 (mesh SM_cns_cossacks_vodka_01_c) 0 cm from the spot
-c1 LOG NOLA idrop: local drop #1 is 1.0.1 in the registry
+h LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_cossacks_vodka_01_c mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=1 id=1.0.1
 c2 STUB spawnitem Vodka 5100 100 30
-c2 LOG NOLA idrop: mirror of 1.0.1 bound to BP_StaticItemContainer_C_s1 (mesh SM_cns_cossacks_vodka_01_c) 0 cm from the spot
+c2 LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_cossacks_vodka_01_c mesh_match=1 dist_cm=0
 MARK t=dropped
 h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=1 loc=1 claims=0 pre=0 registered=1 spawned=1 took=0 lost=0 fixed=0 mc: pid=0 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0
-c1 LOG NOLA idrop: 1.0.1 picked up here, asking the host (claim 1)
-h LOG NOLA idrop: 1.0.1 taken by pid 1 (first to ask wins)
+c1 LOG drop.claim_req id=1.0.1 seq=1
+h LOG drop.take ok=1 pid=1 id=1.0.1
 h STUB hide BP_StaticItemContainer_C_s1 1
-h LOG NOLA idrop: 1.0.1 is gone from the registry, local copy hidden
-c1 LOG NOLA idrop: 1.0.1 verdict from the host: mine
+h LOG drop.local_hide why=gone_from_registry id=1.0.1
+c1 LOG drop.verdict ok=1 id=1.0.1 res=mine
 c2 STUB hide BP_StaticItemContainer_C_s1 1
-c2 LOG NOLA idrop: 1.0.1 is gone from the registry, local copy hidden
-c1 LOG NOLA idrop: 1.0.1 got exactly 2
+c2 LOG drop.local_hide why=gone_from_registry id=1.0.1
+c1 LOG drop.settle ok=1 act=exact id=1.0.1 sid=Vodka got=2
 MARK t=owner-took-back
 h HIDDEN BP_StaticItemContainer_C_s1 1
 c2 HIDDEN BP_StaticItemContainer_C_s1 1
 c1 DSTAT items role=client taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid=- idrop: reg=0 loc=0 claims=1 pre=0 registered=0 spawned=0 took=1 lost=0 fixed=0 mc: pid=1 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0
 h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=0 loc=0 claims=0 pre=0 registered=1 spawned=1 took=0 lost=0 fixed=0 mc: pid=0 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0
-h LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
+h LOG drop.ui_state state=hidden
+c1 LOG drop.ui_state state=hidden
 MARK t=closed-window
 h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=0 loc=0 claims=0 pre=0 registered=1 spawned=1 took=0 lost=0 fixed=0 mc: pid=0 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0
 c1 DSTAT items role=client taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid=- idrop: reg=0 loc=0 claims=1 pre=0 registered=0 spawned=0 took=1 lost=0 fixed=0 mc: pid=1 views=2 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

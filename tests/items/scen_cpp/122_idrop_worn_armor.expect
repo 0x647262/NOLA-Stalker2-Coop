@@ -1,9 +1,9 @@
-h LOG NOLA idrop: 318 meshes, 586 items in the drop table
-h LOG NOLA idrop: inventory widget state 1 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: 318 meshes, 586 items in the drop table
-c1 LOG NOLA idrop: inventory widget state 2 (0 none, 1 hidden, 2 visible, 3 unreadable)
-c1 LOG NOLA idrop: drop seen Anomaly_Scientific_Armor x1 mesh SM_fol_sci_17 at 5100,100,0
-c1 LOG NOLA idrop: local drop #1 Anomaly_Scientific_Armor x1 at 5100,100,0 SM_fol_sci_17 sent to the host
-h LOG NOLA idrop: registry +1.0.1 owner=1 Anomaly_Scientific_Armor x1 at 5100,100,0 SM_fol_sci_17 (total 1)
-c1 LOG NOLA idrop: local drop #1 is 1.0.1 in the registry
+h LOG drop.tbl ok=1 meshes=323 items=592
+h LOG drop.ui_state state=hidden
+c1 LOG drop.tbl ok=1 meshes=323 items=592
+c1 LOG drop.ui_state state=visible
+c1 LOG drop.seen sid=Anomaly_Scientific_Armor n=1 mesh=SM_fol_sci_17 pos=5100,100,0
+c1 LOG drop.send seq=1 sid=Anomaly_Scientific_Armor n=1 mesh=SM_fol_sci_17 pos=5100,100,0
+h LOG drop.reg_add id=1.0.1 pid=1 sid=Anomaly_Scientific_Armor n=1 mesh=SM_fol_sci_17 pos=5100,100,0 total=1
+c1 LOG drop.local_id seq=1 id=1.0.1
 c1 DSTAT items role=client taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid=- idrop: reg=1 loc=1 claims=0 pre=0 registered=0 spawned=0 took=0 lost=0 fixed=0 mc: pid=1 views=1 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

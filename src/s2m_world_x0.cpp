@@ -743,7 +743,7 @@ void anom_install_native_hooks()
     uint8_t* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     if (!base)
     {
-        x0::log("NOLA ANOM: native hooks clicker=0 act=0 active=0 (buildchk=no_base)");
+        x0::log("world.anom_hooks ok=0 why=no_base clicker=0 act=0 active=0");
         return;
     }
     const bool bcOk = buildchk_ident_ok(base);
@@ -797,9 +797,11 @@ void anom_install_native_hooks()
             g_anomSyncOn.store(false, std::memory_order_relaxed);
         });
     }
-    x0::logf("NOLA ANOM: native hooks clicker=%d act=%d active=%d (buildchk=%s sig=%d/%d/%d)",
+    x0::logf("world.anom_hooks ok=%d buildchk=%s clicker=%d act=%d active=%d sig=%d/%d/%d",
+             (g_anomClickerDet || g_anomActDet || g_anomActiveDet) ? 1 : 0,
+             bcOk ? "ok" : "mismatch",
              g_anomClickerDet ? 1 : 0, g_anomActDet ? 1 : 0, g_anomActiveDet ? 1 : 0,
-             bcOk ? "ok" : "mismatch", sigC ? 1 : 0, sigAct ? 1 : 0, sigActive ? 1 : 0);
+             sigC ? 1 : 0, sigAct ? 1 : 0, sigActive ? 1 : 0);
 }
 
 void anom_drain_queue(World* w)
@@ -873,7 +875,7 @@ void anom_diag_summary(const World* w)
     g_anomDropPrev = curDrop;
     if ((dClickTx | dClickRx | dActTx | dActRx | dActiveTx | dAmbSkip | dNoAsset | dDrop | dEcho | dFar | dMiss) == 0)
         return;
-    x0::logf("NOLA ANOM 10s: clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
+    x0::logf("world.anom_stat10 clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
              dClickTx, dClickRx, dActTx, dActRx, dActiveTx, dAmbSkip, dNoAsset, dDrop, dEcho, dFar, dMiss);
 }
 }

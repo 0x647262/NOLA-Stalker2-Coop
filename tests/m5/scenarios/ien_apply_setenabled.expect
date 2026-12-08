@@ -1,0 +1,11 @@
+TICK 1
+TICK 2
+CALL LV2.SetEnabled(true)
+CALL LV2.StateChange()
+LOG world.ien_apply ok=1 act=SetEnabled+StateChange want=1 key=150,10,1
+TICK 3
+TICK 4
+CALL LV2.SetEnabled(false)
+CALL LV2.StateChange()
+LOG world.ien_apply ok=1 act=SetEnabled+StateChange want=0 key=150,10,1
+END fails=0 flushes=0

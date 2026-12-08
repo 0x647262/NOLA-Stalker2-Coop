@@ -17,13 +17,13 @@ static bool is(const char* a, const char* b) { return a && b ? std::strcmp(a, b)
 
 int main()
 {
-    check(is(lg::view_why(false, 1, 1, false, false, false), "sem hub"), "single mode: views 1..3 closed with no hub");
-    check(is(lg::view_why(false, 0, 1, true, false, false), "sem hub"), "single mode reason is only used for v>0");
-    check(is(lg::view_why(true, 2, 2, false, false, false), "vista fechada"), "4-slot host with 2 clients: view 2 closed");
-    check(is(lg::view_why(true, 1, 3, false, false, false), "sem snapshot"), "client slot not yet heard");
+    check(is(lg::view_why(false, 1, 1, false, false, false), "no_hub"), "single mode: views 1..3 closed with no hub");
+    check(is(lg::view_why(false, 0, 1, true, false, false), "no_hub"), "single mode reason is only used for v>0");
+    check(is(lg::view_why(true, 2, 2, false, false, false), "view_closed"), "4-slot host with 2 clients: view 2 closed");
+    check(is(lg::view_why(true, 1, 3, false, false, false), "no_snap"), "client slot not yet heard");
     check(lg::view_why(true, 1, 3, true, false, false) == nullptr, "live client keeps its bodies");
-    check(is(lg::view_why(true, 1, 3, true, true, false), "saiu"), "silent client past peerleft: bodies removed");
-    check(is(lg::view_why(true, 1, 3, true, true, true), "fechou o jogo"), "client sent BYE");
+    check(is(lg::view_why(true, 1, 3, true, true, false), "left"), "silent client past peerleft: bodies removed");
+    check(is(lg::view_why(true, 1, 3, true, true, true), "bye"), "client sent BYE");
     check(lg::view_why(true, 0, 3, true, false, false) == nullptr, "view 0 alive in multi");
 
     bool sp[4] = {false, false, false, false};

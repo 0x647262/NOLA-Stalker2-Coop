@@ -1,5 +1,5 @@
-LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-LOG NOLA cloot: corpo BP_AI_Human_C_7 listado para o cliente (uid=0) lista=A012A*30.Sausage*1
+LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+LOG loot.cl_list hid=BP_AI_Human_C_7 uid=0 list=A012A*30.Sausage*1
 MARK t=gone
 OUTCL #CL:
 STATUS items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= cl: K=0 R=0 B=0 T=0 pend=-

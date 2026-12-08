@@ -95,6 +95,53 @@ int main(int argc, char** argv)
         bool last_ok = f == 1 && r.count() == 3 && std::string(recs[2].tag) == "QB" && recs[2].aux == 2 && recs[2].hash == fnv("3;x;y") && recs[2].seq == 12;
         check(last_ok, "the settled value is recorded later with the coalesced count", std::to_string(f) + " aux=" + std::to_string(recs[2].aux));
     }
+    {
+        // Dot-split <mod>.<event> log head parsing, 7-char tag, family resolution, and f_inv id extraction.
+        const uint32_t cap = 64;
+        std::vector<uint8_t> mem(bytes_for(cap));
+        Ring r;
+        r.attach(mem.data(), mem.size(), cap, true, 1000, 0, 0, 1);
+
+        LogHead h1 = parse_log_head("quest.qbranch id=1 ok=1");
+        check(h1.mod == "quest" && h1.event == "qbranch" && resolve_fam(h1) == f_quest, "dot-split resolves event fam (quest.qbranch)");
+        r.put(1, 1, k_log, resolve_fam(h1), -1, h1.event, 0, 0, 0, 0, "quest.qbranch id=1 ok=1");
+
+        LogHead h2 = parse_log_head("net.rel10 pend=1 resend=2 rx_recover=0 dup=0 drop=0 ack_rx=5 ack_tx=6");
+        check(h2.mod == "net" && h2.event == "rel10" && resolve_fam(h2) == f_net, "dot-split falls back to mod fam (net.rel10)");
+        r.put(2, 2, k_log, resolve_fam(h2), -1, h2.event, 0, 0, 0, 0, "net.rel10 pend=1");
+
+        LogHead h3 = parse_log_head("perf.framegap10 frames=600 max_ms=18.2 b0=590");
+        check(h3.mod == "perf" && h3.event == "framegap10" && resolve_fam(h3) == f_session, "dot-split perf.framegap10 -> f_session");
+        r.put(3, 3, k_log, resolve_fam(h3), -1, h3.event, 0, 0, 0, 0, "perf.framegap10 frames=600");
+
+        LogHead h4 = parse_log_head("census.inv id=unpaired_visible_npc first_s=140 key=u555");
+        check(h4.mod == "census" && h4.event == "inv" && resolve_fam(h4) == f_inv, "dot-split census.inv resolves event -> f_inv before mod");
+        check(extract_inv_id(h4.rest) == "unpaired_visible_npc", "f_inv extracts id=<val> stripping id= prefix", std::string(extract_inv_id(h4.rest)));
+
+        LogHead h5 = parse_log_head("census.wh wall_ms=1760000000000 role=host t_s=100");
+        check(h5.mod == "census" && h5.event == "wh" && resolve_fam(h5) == f_session, "dot-split census.wh falls back to census -> f_session");
+
+        LogHead h6 = parse_log_head("NOLA INV legacy_rule first=10 key=u1");
+        check(h6.mod.empty() && h6.event == "INV" && resolve_fam(h6) == f_inv, "legacy NOLA INV still resolves to f_inv");
+        check(extract_inv_id(h6.rest) == "legacy_rule", "legacy NOLA INV falls back to first post-event token", std::string(extract_inv_id(h6.rest)));
+
+        LogHead h7 = parse_log_head("S2NET relay stats");
+        check(h7.net && h7.event == "relay" && resolve_fam(h7) == f_net, "legacy S2NET prefix resolves to f_net");
+
+        // Verify 7-char tag written is event (not mod.event)
+        const Rec* recs = reinterpret_cast<const Rec*>(mem.data() + kHdrSize);
+        check(std::string(recs[0].tag) == "qbranch" && std::string(recs[1].tag) == "rel10" && std::string(recs[2].tag) == "framega",
+              "7-char Rec::tag stores event name, not mod.event",
+              std::string(recs[0].tag) + "," + recs[1].tag + "," + recs[2].tag);
+
+        // Verify English replacements & new <mod> prefixes in s2x_fr_tab.inc
+        check(fam_of("campaign") == f_session && fam_of("orphan") == f_npc && fam_of("bodies") == f_body && fam_of("leash") == f_body, "English FR_FAM replacements (session/npc/body)");
+        check(fam_of("climate") == f_world && fam_of("sleep") == f_world && fam_of("rest") == f_world && fam_of("scene") == f_world, "English FR_FAM replacements (world)");
+        check(fam_of("clock") == f_net && fam_of("flags") == f_session && fam_of("world") == f_world && fam_of("body") == f_body &&
+                  fam_of("combat") == f_combat && fam_of("npc") == f_npc && fam_of("diag") == f_session && fam_of("pop") == f_npc &&
+                  fam_of("audio") == f_ui && fam_of("vault") == f_container && fam_of("wshot") == f_combat,
+              "new <mod> prefixes resolve to expected families");
+    }
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

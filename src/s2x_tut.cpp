@@ -146,14 +146,14 @@ namespace x0::in::tut
             for (int i = 0; i < 4; ++i)
             {
                 f[i] = resolve_one(kSigs[i], via);
-                if (!f[i]) { N.why = std::string(kSigs[i].name) + " not found"; logf("NOLA x0 uitut: native path off: %s", N.why.c_str()); return false; }
+                if (!f[i]) { N.why = std::string(kSigs[i].name) + "_not_found"; logf(LogLevel::Warn, "tut.native ok=0 why=%s", N.why.c_str()); return false; }
             }
             N.get = reinterpret_cast<FnGet>(f[0]);
             N.vis = reinterpret_cast<FnVis>(f[1]);
             N.req = reinterpret_cast<FnReq>(f[2]);
             N.hide = reinterpret_cast<FnHide>(f[3]);
             N.ok = true;
-            logf("NOLA x0 uitut: native path ready (%s )", via.c_str());
+            logf("tut.native ok=1%s", via.c_str());
             return true;
         }
 

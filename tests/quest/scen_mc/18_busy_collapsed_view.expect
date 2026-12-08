@@ -10,7 +10,7 @@ CMD tick1k
 CMD t 150
 CMD part QF 1;f3c1fd2f:25
 CMD tick1k
-LOG NOLA qdiv 30s: diverged: E01_MQ01_Bunker_Finish [no do grafo atras: o outro lado chegou ha 25 s] (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=E01_MQ01_Bunker_Finish:behind_25s
 CMD t 160
 CMD part QF 1;f3c1fd2f:35
 CMD tick1k
@@ -32,10 +32,10 @@ STUB aa XEndQuestNodeBySID E01_MQ01_OnTriggerEnterEvent_InsideBunker
 CMD t 176
 CMD part QF 1;f3c1fd2f:51
 CMD tick1k
-LOG NOLA qcatch: o grafo do cliente estava atras em E01_MQ01_Bunker_Finish (missao E01_MQ01): o outro lado chegou ha 51 s; XEndQuestNodeBySID E01_MQ01_OnTriggerEnterEvent_InsideBunker em 3 rodada(s) -> nao alcancou: nenhum desses nos estava ativo aqui ou falta outra condicao
+LOG quest.qcatch ok=0 why=no_active_node role=client sid=E01_MQ01_Bunker_Finish quest=E01_MQ01 age_s=51 rounds=3 nodes=E01_MQ01_OnTriggerEnterEvent_InsideBunker item_held=0 item_add=0
 CMD t 180
 CMD part QF 1;f3c1fd2f:55
 CMD tick1k
-LOG NOLA qdiv 30s: in-sync (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
+LOG quest.qdiv_stat state=in_sync interval_s=30 rep=0 roll=0 peer=0
 CMD status
 STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=1 defer=1 own=0

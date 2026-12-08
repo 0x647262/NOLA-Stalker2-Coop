@@ -5,25 +5,27 @@ CMD views 2
 CMD vpeer 0 up 1
 CMD vpeer 1 up 1
 CMD run 3
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qitem: 564 itens de missao, 465 nos ItemAdd pulados no cliente, 178 recipientes/corpos com item de missao
-OUT #QD:h,-,0,-,0;
-OUT #QD:h,-,0,-,0;
-OUT #QD:h,-,0,-,0;
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD vpart 0 QI 1,ANCQ01_VadaHvorostPDA,1
 CMD vpart 1 QI 1,ANCQ01_VadaHvorostPDA,1
 CMD run 2
 STUB createItem ANCQ01_VadaHvorostPDA 1
-LOG NOLA qimirror: o outro jogador tem ANCQ01_VadaHvorostPDA x1 (seq 1); eu tinha 0 -> +1 ok=true
-LOG NOLA qimirror: ANCQ01_VadaHvorostPDA x1 do pid 1 repassado aos outros clientes (seq 1)
-LOG NOLA qimirror: o outro jogador tem ANCQ01_VadaHvorostPDA x1 (seq 1); eu tinha 1 -> ja igual
-OUT #QD:h,-,0,-,0;#QI:1,ANCQ01_VadaHvorostPDA,1
-LOG NOLA qimirror: inventario base lido (564 itens de missao); a partir de agora a contagem de cada um e espelhada
-OUT #QD:h,-,0,-,0;#QI:1,ANCQ01_VadaHvorostPDA,1
+LOG quest.qimirror act=give ok=1 delta=1 sid=ANCQ01_VadaHvorostPDA target=1 have=0 seq=1
+LOG quest.qimirror act=noop sid=ANCQ01_VadaHvorostPDA target=1 have=1 seq=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+LOG quest.qimirror act=base_ready native=0 items=564
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1
 CMD vpart 0 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
 CMD vpart 1 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
 CMD run 2
-LOG NOLA qpick: origem c ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pino 1 seq=1 (pid 1) recebido: espera 8 s pelo grafo do host
-LOG NOLA qpick: origem c ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pino 1 seq=1 (pid 2) recebido: espera 8 s pelo grafo do host
-OUT #QD:h,-,0,-,0;#QI:1,ANCQ01_VadaHvorostPDA,1
-OUT #QD:h,-,0,-,0;#QI:1,ANCQ01_VadaHvorostPDA,1
+LOG quest.qpick act=rx sid=ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pin=1 seq=1 pid=1 wait_s=8
+LOG quest.qpick act=rx sid=ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pin=1 seq=1 pid=2 wait_s=8
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1

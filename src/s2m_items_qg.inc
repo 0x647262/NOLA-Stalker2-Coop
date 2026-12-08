@@ -21,7 +21,7 @@
                 Q.freshCid = false;
                 E().writeText(qgMineFile(), "");
             }
-            LOG(sf("NOLA qshare: %d marcas lidas de qshare_mine.txt%s", (int)Q.mine.size(), Q.fresh ? " (arquivo novo: as chaves que ja estao no livro agora contam como antigas)" : ""));
+            LOG(sf("qshare.load marks=%d fresh=%d file=%s", (int)Q.mine.size(), Q.fresh ? 1 : 0, qgMineFile()));
         }
         void qgMark(const std::string& tag, const std::string& k)
         {
@@ -45,7 +45,7 @@
             Q.hold.clear();
             Q.put.clear();
             Q.based = false;
-            LOG(std::string("NOLA qshare: livro relido (") + why + ")");
+            LOG("qshare.reset why=" + lf_q(why));
         }
         std::string qgWho() { return HOST() ? std::string("h") : "c" + std::to_string(E().myPid()); }
         std::string qgWhoBase(const std::string& w)
@@ -70,7 +70,7 @@
             out.clear();
             Counts all;
             Qg& Q = S().qg;
-            if (E().natItems(pw, 0, true, all))
+            if (E().natItems(pw, inv_where_id(InvWhere::Pawn), true, all))
             {
                 for (auto& kv : all)
                     if (kv.second > 0 && qsh(kv.first)) out[kv.first] = kv.second;
@@ -91,7 +91,7 @@
             State& st = S();
             Qg& Q = st.qg;
             if (!st.tk.loaded) return;
-            if (Q.ix > st.tk.list.size()) qgReset("lista de tiradas encolheu");
+            if (Q.ix > st.tk.list.size()) qgReset("taken_list_shrunk");
             const double now = NOW();
             const bool anyNew = Q.ix < st.tk.list.size();
             bool old = Q.fresh;
@@ -131,7 +131,7 @@
                 Q.led[src + ";" + sid].push_back(k);
                 if (old && !Q.mine.count("c|" + src + ";" + sid))
                 {
-                    if (!Q.mine.count("o|" + k)) LOG("NOLA qshare: " + k + ": ja estava no livro quando esta PC comecou sem qshare_mine.txt: conta como antiga, nada criado");
+                    if (!Q.mine.count("o|" + k)) LOG("qshare.old key=" + lf_q(k) + " why=fresh_mine_file");
                     qgMark("o", k);
                     continue;
                 }
@@ -165,14 +165,14 @@
                 if (had == 0)
                 {
                     Q.dups += 1;
-                    LOG(sf("NOLA qshare: pedido de %s (pid %d) para %s x%lld de %s recusado: %s ja vale (o primeiro vence; a copia que ele pegou no proprio mundo fica com ele)", who.c_str(), pid, sid.c_str(), n,
-                           src.c_str(), f->second.front().c_str()));
+                    LOGW(sf("qshare.dup ok=0 why=already_claimed pid=%d sid=%s n=%lld src=%s who=%s winner=%s", pid, sid.c_str(), n,
+                            lf_q(src).c_str(), who.c_str(), lf_q(f->second.front()).c_str()));
                     return;
                 }
             }
             std::string g = qgKey("qg", src, sid, n, tot, who + "." + std::to_string(had + 1));
             takenAdd(g);
-            LOG(sf("NOLA qshare: livro do host: %s x%lld de %s pego por %s (pid %d): os outros jogadores recebem pela criacao do jogo", sid.c_str(), n, src.c_str(), who.c_str(), pid));
+            LOG(sf("qshare.ledger act=add pid=%d sid=%s n=%lld src=%s who=%s", pid, sid.c_str(), n, lf_q(src).c_str(), who.c_str()));
             qgScan();
         }
         void qgClaimMine(const std::string& src, const std::string& sid, long long n, long long tot)
@@ -182,7 +182,7 @@
             qgMark("c", src + ";" + sid);
             Q.claims += 1;
             std::string k = qgKey("qc", src, sid, n, tot, qgWho());
-            LOG(sf("NOLA qshare: item de missao pego aqui: %s x%lld de %s (agora %lld); %s", sid.c_str(), n, src.c_str(), tot, HOST() ? "no livro do host" : "pedido ao host"));
+            LOG(sf("qshare.claim act=%s sid=%s n=%lld src=%s total=%lld", HOST() ? "host_ledger" : "ask_host", sid.c_str(), n, lf_q(src).c_str(), tot));
             if (HOST()) qgClaim(k, 0);
             else st.tList.push_back(TOut{k, NOW() + F("resend", 6)});
         }
@@ -192,12 +192,12 @@
             if (!win || *win != src) return false;
             Obj w = lootWin();
             Counts wc;
-            if (!VAL(w) || !E().natItems(w, 1, true, wc)) return false;
+            if (!VAL(w) || !E().natItems(w, inv_where_id(InvWhere::Container), true, wc)) return false;
             long long r = std::min(n, g0(wc, sid));
             long long done = 0;
             if (r > 0 && E().natPut(w, sid, -r, done)) E().natRefresh(w);
             S().qg.rms += done < 0 ? -done : done;
-            LOG(sf("NOLA qshare: %s x%lld tirado da minha copia de %s (janela aberta; outro jogador ja pegou)", sid.c_str(), r, src.c_str()));
+            LOG(sf("qshare.release where=%s sid=%s n=%lld src=%s", inv_where_name(InvWhere::Container), sid.c_str(), r, lf_q(src).c_str()));
             return true;
         }
         void qgApply(Counts& inv, const std::optional<std::string>& win)
@@ -235,7 +235,7 @@
                     if (Q.mine.count("c|" + lk) && !Q.mine.count("s|" + k))
                     {
                         qgMark("s", k);
-                        LOG("NOLA qshare: " + k + ": eu mesmo peguei este item desta fonte: nada criado, nada tirado");
+                        LOG("qshare.self key=" + lf_q(k) + " act=skip");
                     }
                     continue;
                 }
@@ -255,10 +255,10 @@
                             Q.base[sid] = have + g;
                             Q.grants += 1;
                         }
-                        LOG(sf("NOLA qshare: %s x%lld de %s pego por %s: eu tinha %lld -> %s", sid.c_str(), n, src.c_str(), qgWhoBase(who).c_str(), have,
-                               g > 0 ? sf("+%lld pela criacao do jogo", g).c_str() : "ja tenho o bastante: nada criado"));
+                        LOG(sf("qshare.grant ok=1 act=%s sid=%s n=%lld src=%s who=%s have=%lld add=%lld",
+                               g > 0 ? "create" : "already_have", sid.c_str(), n, lf_q(src).c_str(), qgWhoBase(who).c_str(), have, g > 0 ? g : 0LL));
                     }
-                    else LOG(sf("NOLA qshare: %s x%lld: criacao falhou (tento de novo)", sid.c_str(), g));
+                    else LOGW(sf("qshare.grant ok=0 err=create_failed sid=%s n=%lld", sid.c_str(), g));
                 }
                 bool rd = Q.mine.count("r|" + k) != 0;
                 if (!rd && qgRelease(src, sid, n, win))
@@ -292,7 +292,7 @@
                 Q.pAddr = a;
                 Q.based = false;
                 Q.waitT = first ? now : now + F("qgloadw", 8);
-                if (!first) LOG("NOLA qshare: pawn novo (save carregado / morte / respawn): itens de missao relidos em " + numStr(F("qgloadw", 8)) + " s; nada enviado");
+                if (!first) LOG("qshare.pawn_reset act=rebaseline wait_s=" + numStr(F("qgloadw", 8)));
             }
             if (now < Q.waitT)
             {
@@ -306,7 +306,7 @@
             if (win)
             {
                 Obj w = lootWin();
-                hasW = VAL(w) && E().natItems(w, 1, true, wc);
+                hasW = VAL(w) && E().natItems(w, inv_where_id(InvWhere::Container), true, wc);
             }
             if (!Q.based)
             {
@@ -315,7 +315,7 @@
                 Q.put.clear();
                 Q.hold.clear();
                 Q.win.reset();
-                LOG(sf("NOLA qshare: inventario base lido (%d itens de missao, leitura %s)", (int)inv.size(), Q.nat ? "nativa" : "por contagem"));
+                LOG(sf("qshare.base items=%d mode=%s", (int)inv.size(), Q.nat ? "native" : "count"));
                 qgApply(inv, win);
                 return;
             }
@@ -350,7 +350,7 @@
                 {
                     Q.put[sid] -= use;
                     d -= use;
-                    LOG(sf("NOLA qshare: %s +%lld de volta do lugar onde eu mesmo o pus: nao compartilhado", sid.c_str(), use));
+                    LOG(sf("qshare.return_own sid=%s n=%lld act=skip", sid.c_str(), use));
                 }
                 std::optional<std::string> src;
                 long long n = d;
@@ -397,7 +397,7 @@
                 if (!src)
                 {
                     Q.nosrc += 1;
-                    LOG(sf("NOLA qshare: %s +%lld aqui sem fonte de saque (missao, dialogo, troca ou item que alguem largou): nao compartilhado aqui", sid.c_str(), d));
+                    LOG(sf("qshare.nosrc sid=%s n=%lld act=skip", sid.c_str(), d));
                     continue;
                 }
                 qgClaimMine(*src, sid, n, cur);

@@ -1,53 +1,55 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 2 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=2 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=2
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=1 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 OUT me hp=15.0 alive=true
 CALL me ForceSetHP 15
-LOG NOLA LIFE: itens de reanimar (Item.WoundedHeal): 3
-LOG NOLA LIFE: cura dos itens de reanimar lida da tabela: 3 itens
+LOG damage.revive_eval ok=1 seq=1 view=2 pid=3 who="PLAYER 3" host_cm=150 cli_cm=-1 src=snap state=a self=0,0,0 snap=150,0,0@0.00 pup=nil tgt=nil far=nil use=snap
+LOG damage.revive_items ok=1 count=3
+LOG damage.revive_heal_tab ok=1 items=3
 CALL me ForceSetHP 16
 CALL rk XApplyEffectOnPlayer EcoMedkitHealing4
 CALL rk XApplyEffectOnPlayer EcoMedkitBleeding2
 CALL rk XApplyEffectOnPlayer EcoMedkitAntirad3
 CALL rk XApplyEffectOnPlayer MedkitPostProcess
-LOG NOLA LIFE: reviveheal: EcoMedkit aplicou os efeitos do item EcoMedkitHealing4,EcoMedkitBleeding2,EcoMedkitAntirad3,MedkitPostProcess (hp 15.0 -> base 16.0, cura de estoque +100.0)
+LOG damage.revive_heal ok=1 item=EcoMedkit fx=EcoMedkitHealing4,EcoMedkitBleeding2,EcoMedkitAntirad3,MedkitPostProcess hp_before=15.0 base_hp=16.0 expect_delta=100.0
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 2 false
-LOG NOLA LIFE: Unkillable uid=2 desligado (de pe) ok=true
+LOG damage.life_god ok=1 act=drop why=stand_up uid=2
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado por PLAYER 3 com F + medkit, pedido #1 a 150 cm) depois de 10.0 s, com a cura do item
+LOG damage.life_up why=revive_item down_s=10.0 heal=item
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 OUT me hp=16.0 alive=true
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 2 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=2 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=2
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #2 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=2 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
+LOG damage.revive_eval ok=1 seq=2 view=1 pid=1 who="PLAYER 1" host_cm=200 cli_cm=-1 src=snap state=a self=0,0,0 snap=200,0,0@0.00 pup=nil tgt=nil far=nil use=snap
 CALL me ForceSetHP 16
 CALL rk XApplyEffectOnPlayer ArmyMedkitHealing4
 CALL rk XApplyEffectOnPlayer ArmyMedkitBleeding3
 CALL rk XApplyEffectOnPlayer MedkitPostProcess
-LOG NOLA LIFE: reviveheal: ArmyMedkit aplicou os efeitos do item ArmyMedkitHealing4,ArmyMedkitBleeding3,MedkitPostProcess (hp 15.0 -> base 16.0, cura de estoque +85.0)
+LOG damage.revive_heal ok=1 item=ArmyMedkit fx=ArmyMedkitHealing4,ArmyMedkitBleeding3,MedkitPostProcess hp_before=15.0 base_hp=16.0 expect_delta=85.0
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 2 false
-LOG NOLA LIFE: Unkillable uid=2 desligado (de pe) ok=true
+LOG damage.life_god ok=1 act=drop why=stand_up uid=2
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado por PLAYER 1 com F + medkit, pedido #2 a 200 cm) depois de 1.0 s, com a cura do item
+LOG damage.life_up why=revive_item down_s=1.0 heal=item
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 OUT me hp=16.0 alive=true

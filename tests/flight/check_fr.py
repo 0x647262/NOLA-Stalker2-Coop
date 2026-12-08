@@ -91,8 +91,8 @@ def scenario(folder, handled_bug, offset=3.217, seed=7):
     host.put(T0 + 30.1, "tx", "net", "QB", h=fnv("y"), text="y")
     cli.put(T0 + 30.2, "rx", "net", "QB", h=fnv("y"), text="y")
     cli.put(T0 + 30.25, "handled", "net", "QB", h=fnv("y"), text="y")
-    host.put(T0 + 12.0, "log", "quest", "qbranch", text="NOLA qbranch: host rec 1")
-    cli.put(T0 + 12.5, "log", "lock", "doorlock", text="NOLA doorlock: x")
+    host.put(T0 + 12.0, "log", "quest", "qbranch", text="quest.qbranch rec=1")
+    cli.put(T0 + 12.5, "log", "lock", "doorlock", text="lock.doorlock x=1")
     host.save(os.path.join(folder, "fr_host_1111.frd"))
     cli.save(os.path.join(folder, "fr_client_2222.ring"))
     return host, cli

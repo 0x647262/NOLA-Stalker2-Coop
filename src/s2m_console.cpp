@@ -421,6 +421,28 @@ namespace s2m_console
         return x0::in::perf_report(action);
     }
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     namespace
     {
         std::string cfg_path() { return x0::in::w2u(x0::bridge_file(L"flags.txt")); }
@@ -757,8 +779,8 @@ namespace s2m_console
             g_dbgCli.sendUntil = 0.0;
             g_dbgCli.timeoutAt = 0.0;
             g_dbgCli.payload.clear();
-            x0::logf("NOLA dbgrem: client rx DA seq=%u status=%.*s rtt=%.2fs msg=%s",
-                     seq, (int)status.size(), status.data(), dt, msg.c_str());
+            x0::logf("console.dbg_ack seq=%u ok=%d rtt_s=%.2f msg=%s",
+                     seq, status == "ok" ? 1 : 0, dt, lf_q(msg).c_str());
         }
 
         void dbg_host_rx(int v, std::string_view val)
@@ -808,8 +830,8 @@ namespace s2m_console
             const std::string_view args = val.substr(p2 + 1);
             if (op != "TP")
             {
-                x0::logf("NOLA dbgrem: host rx view=%d peer=%s seq=%u unknown_op=%.*s",
-                         v, p.id.c_str(), seq, (int)op.size(), op.data());
+                x0::logf(x0::LogLevel::Warn, "console.dbg_rx ok=0 why=unknown_op view=%d peer=%s seq=%u op=%s",
+                         v, lf_q(p.id).c_str(), seq, lf_q(op).c_str());
                 reply_da(false, "unknown_op");
                 return;
             }
@@ -819,62 +841,62 @@ namespace s2m_console
             if (f.size() != 4 || !parse_double_strict(f[0], x) || !parse_double_strict(f[1], y) ||
                 !parse_double_strict(f[2], z) || !parse_double_strict(f[3], yaw))
             {
-                x0::logf("NOLA dbgrem: host rx view=%d peer=%s seq=%u TP bad_args", v, p.id.c_str(), seq);
+                x0::logf(x0::LogLevel::Warn, "console.dbg_rx ok=0 why=bad_args view=%d peer=%s seq=%u op=tp", v, lf_q(p.id).c_str(), seq);
                 reply_da(false, "bad_args");
                 return;
             }
 
-            x0::logf("NOLA dbgrem: host rx view=%d peer=%s seq=%u TP dst=%.0f,%.0f,%.0f yaw=%.0f",
-                     v, p.id.c_str(), seq, x, y, z, yaw);
+            x0::logf("console.dbg_rx act=tp view=%d peer=%s seq=%u x=%.0f y=%.0f z=%.0f yaw=%.0f",
+                     v, lf_q(p.id).c_str(), seq, x, y, z, yaw);
 
             if (x0::fi("tphost", 0) != 1)
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: disabled_by_tphost", seq);
+                x0::logf("console.dbg_tp ok=0 why=disabled_by_tphost seq=%u", seq);
                 reply_da(false, "disabled_by_tphost");
                 return;
             }
             if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(yaw))
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: non_finite_coords", seq);
+                x0::logf("console.dbg_tp ok=0 why=non_finite_coords seq=%u", seq);
                 reply_da(false, "non_finite_coords");
                 return;
             }
             if (!x0::in_world(x, y, z))
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: out_of_world_bounds", seq);
+                x0::logf("console.dbg_tp ok=0 why=out_of_world_bounds seq=%u", seq);
                 reply_da(false, "out_of_world_bounds");
                 return;
             }
             if (s2m_lshold_busy())
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: lshold_busy", seq);
+                x0::logf("console.dbg_tp ok=0 why=lshold_busy seq=%u", seq);
                 reply_da(false, "lshold_busy");
                 return;
             }
             const std::string ftl = s2m_travel_ft_lock();
             if (!ftl.empty())
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: ft_lock=%s", seq, ftl.c_str());
+                x0::logf("console.dbg_tp ok=0 why=ft_lock seq=%u lock=%s", seq, lf_q(ftl).c_str());
                 reply_da(false, "ft_lock:" + ftl);
                 return;
             }
             x0::Ref pw = local_pawn_ref();
             if (!pw.valid())
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: no_host_pawn", seq);
+                x0::logf("console.dbg_tp ok=0 why=no_host_pawn seq=%u", seq);
                 reply_da(false, "no_host_pawn");
                 return;
             }
             if (x0::call_b(pw, L"IsSleeping", false))
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: host_sleeping", seq);
+                x0::logf("console.dbg_tp ok=0 why=host_sleeping seq=%u", seq);
                 reply_da(false, "host_sleeping");
                 return;
             }
             x0::Vec3 oldPos{};
             if (!x0::call_v(pw, L"K2_GetActorLocation", oldPos))
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: host_pos_failed", seq);
+                x0::logf("console.dbg_tp ok=0 why=host_pos_failed seq=%u", seq);
                 reply_da(false, "host_pos_failed");
                 return;
             }
@@ -884,7 +906,7 @@ namespace s2m_console
             const bool longDist = dist > 20000.0;
             if (longDist && !(x0::port(x0::Mod::travel) && x0::fi("tpfloor", 0) == 1 && s2m_travel_ready()))
             {
-                x0::logf("NOLA dbgrem: host TP seq=%u refused: tpfloor/travel disabled for dist>200m (dist=%.0fcm)", seq, dist);
+                x0::logf("console.dbg_tp ok=0 why=long_dist_disabled seq=%u dist_cm=%.0f", seq, dist);
                 reply_da(false, "tpfloor/travel disabled for dist>200m");
                 return;
             }
@@ -909,8 +931,8 @@ namespace s2m_console
 
             x0::Vec3 newPos = oldPos;
             x0::call_v(pw, L"K2_GetActorLocation", newPos);
-            x0::logf("NOLA dbgrem: host TP seq=%u method=%s ok=%s dist=%.0fcm old=%.0f,%.0f,%.0f dst=%.0f,%.0f,%.0f new=%.0f,%.0f,%.0f",
-                     seq, method, ok ? "true" : "false", dist,
+            x0::logf("console.dbg_tp ok=%d method=%s seq=%u dist_cm=%.0f old=%.0f,%.0f,%.0f dst=%.0f,%.0f,%.0f new=%.0f,%.0f,%.0f",
+                     ok ? 1 : 0, method, seq, dist,
                      oldPos.x, oldPos.y, oldPos.z, x, y, z, newPos.x, newPos.y, newPos.z);
 
             char msg[240];
@@ -924,7 +946,7 @@ namespace s2m_console
             if (!x0::is_client()) return;
             if (g_dbgCli.pending && x0::now() >= g_dbgCli.timeoutAt)
             {
-                x0::logf("NOLA dbgrem: client timeout waiting for host #DA seq=%u (>%.1fs)",
+                x0::logf(x0::LogLevel::Warn, "console.dbg_timeout seq=%u wait_s=%.1f",
                          g_dbgCli.pendingSeq, kDbgTimeoutSecs);
                 g_dbgCli.pending = false;
                 g_dbgCli.sendUntil = 0.0;
@@ -1054,7 +1076,7 @@ namespace s2m_console
             else out += "\n  save error: " + err;
             if (adopted) out += "\n  note: hostcfg currently overrides this option";
             nola::diag::note("C6|cfg|set|" + key, "requested=" + v.str(), x0::now(), [&] {
-                return "NOLA C6 config set " + key + " requested=" + v.str() + " effective=" + after.str() + " adopted=" + (adopted ? "1" : "0");
+                return "console.cfg_set key=" + key + " req=" + lf_q(v.str()) + " eff=" + lf_q(after.str()) + " adopted=" + (adopted ? "1" : "0");
             });
             return out;
         }
@@ -1206,7 +1228,7 @@ namespace s2m_console
             char b[240];
             std::snprintf(b, sizeof b, "NOLA debug: teleport to %s (%.0f,%.0f,%.0f) %s (%s)",
                           label.c_str(), x, y, z, ok ? "OK" : "FAILED", how);
-            x0::log(b);
+            x0::logf("console.tp ok=%d how=%s dst=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, how, lf_q(label).c_str(), x, y, z);
             return b;
         };
 
@@ -1453,7 +1475,7 @@ namespace s2m_console
             char msg[240];
             std::snprintf(msg, sizeof msg, "NOLA debug tphosttome: sent seq=%u to host (dst=%.1f,%.1f,%.1f yaw=%.1f); awaiting host ACK",
                           seq, loc.x, loc.y, loc.z, rot.yaw);
-            x0::logf("NOLA dbgrem: client tx seq=%u TP dst=%.1f,%.1f,%.1f yaw=%.1f", seq, loc.x, loc.y, loc.z, rot.yaw);
+            x0::logf("console.dbg_tx act=tp seq=%u x=%.1f y=%.1f z=%.1f yaw=%.1f", seq, loc.x, loc.y, loc.z, rot.yaw);
             return msg;
         }
 
@@ -1596,7 +1618,7 @@ namespace
             ok = false;
             err = e.what();
         }
-        x0::log(std::string("NOLA console: RegisterConsoleCommandHandler s2q+nola ok=") + (ok ? "true" : "false") + " " + err);
+        x0::logf(ok ? x0::LogLevel::Info : x0::LogLevel::Error, "console.reg ok=%d cmds=s2q,nola err=%s", ok ? 1 : 0, err.empty() ? "none" : s2m_console::lf_q(err).c_str());
     }
     ::x0::ModReg g_console_reg(::x0::Mod::x0, "console", &console_init);
 }

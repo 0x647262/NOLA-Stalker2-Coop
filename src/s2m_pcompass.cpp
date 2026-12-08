@@ -157,18 +157,18 @@ namespace
             if (!fade_site_ok(s, cur))
             {
                 g.fadeBad = true;
-                x0::logf("NOLA pcompass: exe+0x%x (mascara de tipos sem fade do compasso) com bytes inesperados: o marcador do parceiro some alem de 30 m nesta versao do jogo", s.rva);
+                x0::logf(x0::LogLevel::Warn, "pcompass.fade ok=0 why=sig_mismatch rva=0x%x", s.rva);
                 return;
             }
             if (cur != v && !fade_write(s, v))
             {
                 g.fadeBad = true;
-                x0::logf("NOLA pcompass: escrita em exe+0x%x falhou: o marcador do parceiro some alem de 30 m", s.rva);
+                x0::logf(x0::LogLevel::Warn, "pcompass.fade ok=0 why=write_failed rva=0x%x", s.rva);
                 return;
             }
         }
         g.fadeOn = on;
-        x0::logf("NOLA pcompass: fade de 30 m do compasso %s para o tipo PartyLeader (exe+0x%x, exe+0x%x)", on ? "desligado" : "restaurado", kFade[0].rva, kFade[1].rva);
+        x0::logf("pcompass.fade ok=1 act=%s rva0=0x%x rva1=0x%x", on ? "disabled" : "restored", kFade[0].rva, kFade[1].rva);
     }
 
     bool del_seh(uint64_t m, int32_t uid);
@@ -221,8 +221,8 @@ namespace
                 int okDel = 0;
                 for (int k = 0; k < dels; ++k)
                     if (del_seh(m, uid)) ++okDel;
-                x0::logf("NOLA pcompass: wiped %d/%d duplicate synthetic PartyLeader records view=%d uid=0x%x",
-                         okDel, counts[v], v, static_cast<uint32_t>(uid));
+                x0::logf(x0::LogLevel::Warn, "pcompass.dedup view=%d uid=0x%x wiped=%d dup=%d",
+                         v, static_cast<uint32_t>(uid), okDel, counts[v]);
                 wipedAny = true;
             }
         }
@@ -331,22 +331,21 @@ namespace
         if (n == g.lastN && u == g.lastU) return;
         g.lastN = n;
         g.lastU = u;
-        x0::logf("NOLA pcompass: marcadores PartyLeader no mapa=%d primeiro uid=0x%x", n, static_cast<uint32_t>(u));
+        x0::logf("pcompass.tally count=%d first_uid=0x%x", n, static_cast<uint32_t>(u));
     }
 
     void fail(const char* what, int view)
     {
         if (++g.fails >= 3) g.failed = true;
-        x0::logf("NOLA pcompass: chamada nativa %s falhou (%d/3, view=%d uid=0x%x)%s", what, g.fails, view, static_cast<uint32_t>(pcomp::uid_for(view)),
-                 g.failed ? ": marcador do parceiro desligado ate trocar de mundo" : "");
+        x0::logf(x0::LogLevel::Warn, "pcompass.fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d",
+                 what, view, static_cast<uint32_t>(pcomp::uid_for(view)), g.fails, g.failed ? 1 : 0);
     }
 
     void fail_dead(const char* what, int slot)
     {
         if (++g.deadFails >= 3) g.deadFailed = true;
-        x0::logf("NOLA pcompass: dead marker %s failed (%d/3, slot=%d uid=0x%x)%s", what, g.deadFails, slot,
-                 slot >= 0 ? static_cast<uint32_t>(pcomp::dead_uid_for(slot)) : 0u,
-                 g.deadFailed ? ": dead markers disabled until world change" : "");
+        x0::logf(x0::LogLevel::Warn, "pcompass.dead_fail ok=0 act=%s slot=%d uid=0x%x fails=%d disabled=%d",
+                 what, slot, slot >= 0 ? static_cast<uint32_t>(pcomp::dead_uid_for(slot)) : 0u, g.deadFails, g.deadFailed ? 1 : 0);
     }
 
     void tick_dead(uint64_t m, bool on, bool held, bool gateOk)
@@ -380,7 +379,7 @@ namespace
                 g.deadLastActive = 0;
                 g.deadLastDedup = 0;
                 g.deadLogAt = now;
-                x0::logf("NOLA pcompass: dead markers active=0 added=%d del=%d native_dedup=0 fails=%d",
+                x0::logf("pcompass.dead active=0 added=%d del=%d native_dedup=0 fails=%d",
                          g.deadAdded, g.deadDel, g.deadFails);
             }
             return;
@@ -447,7 +446,7 @@ namespace
         {
             int dummyNat = 0;
             if (find_dead_recs_seh(m, synRecs, nullptr, 0, dummyNat) < 0)
-                return fail_dead("scan-after-del", -1);
+                return fail_dead("scan_after_del", -1);
         }
 
         // Pass 2: update moved markers (>100 cm) or add fresh ones (up to 8/tick).
@@ -494,7 +493,7 @@ namespace
             if (!add_type_seh(m, uid, pcomp::kDeadBody)) return fail_dead("add", freeSlot);
             int dummyNat = 0;
             if (find_dead_recs_seh(m, synRecs, nullptr, 0, dummyNat) < 0 || !synRecs[freeSlot])
-                return fail_dead("add-lookup", freeSlot);
+                return fail_dead("add_lookup", freeSlot);
             int st0 = -1, st1 = -1;
             if (!state_seh(synRecs[freeSlot], st0, st1)) return fail_dead("state", freeSlot);
             bool rebucket = false;
@@ -517,7 +516,7 @@ namespace
             g.deadLastActive = activeNow;
             g.deadLastDedup = dedupNow;
             g.deadLogAt = now;
-            x0::logf("NOLA pcompass: dead markers active=%d added=%d del=%d native_dedup=%d fails=%d",
+            x0::logf("pcompass.dead active=%d added=%d del=%d native_dedup=%d fails=%d",
                      activeNow, g.deadAdded, g.deadDel, dedupNow, g.deadFails);
         }
     }
@@ -564,7 +563,7 @@ namespace
             uint64_t recs[pcomp::kViews];
             int32_t firstUid = 0;
             int n = find_recs(m, recs, firstUid);
-            if (n < 0) fail("leitura dos marcadores", -1);
+            if (n < 0) fail("read_markers", -1);
             else
             {
                 pcomp::Flags present{}, want{};
@@ -590,9 +589,9 @@ namespace
                     {
                         if (!del_seh(m, uid)) { fail("del", op.view); ok = false; break; }
                         vp = {};
-                        x0::logf("NOLA pcompass: removido marcador PartyLeader do compasso view=%d uid=0x%x (parceiro ausente ou pcompass=0)", op.view, static_cast<uint32_t>(uid));
+                        x0::logf("pcompass.remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid), on ? "peer_gone" : "flag_off");
                         n = find_recs(m, recs, firstUid);
-                        if (n < 0) { fail("leitura apos del", op.view); ok = false; break; }
+                        if (n < 0) { fail("read_after_del", op.view); ok = false; break; }
                         continue;
                     }
                     if (op.fresh && !gateOk) continue;
@@ -602,9 +601,9 @@ namespace
                     {
                         if (!add_seh(m, uid)) { fail("add", op.view); ok = false; break; }
                         n = find_recs(m, recs, firstUid);
-                        if (n < 0 || !recs[op.view]) { fail("add (registro nao apareceu)", op.view); ok = false; break; }
+                        if (n < 0 || !recs[op.view]) { fail("add_missing", op.view); ok = false; break; }
                         rec = recs[op.view];
-                        if (!state_seh(rec, st0, st1)) { fail("estado", op.view); ok = false; break; }
+                        if (!state_seh(rec, st0, st1)) { fail("state", op.view); ok = false; break; }
                     }
                     bool bigJump = false;
                     if (!op.fresh && vp.has)
@@ -620,7 +619,7 @@ namespace
                     {
                         vp.recreateAt = now;
                         vp.needRecreate = false;
-                        x0::logf("NOLA pcompass: criado marcador PartyLeader no compasso view=%d uid=0x%x estado=%d->%d pos=%.0f %.0f %.0f celula=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
+                        x0::logf("pcompass.create view=%d uid=0x%x state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f cell=%u", op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
                     }
                     else
                     {
@@ -629,26 +628,26 @@ namespace
                         {
                             vp.recreateAt = now;
                             vp.needRecreate = false;
-                            if (!del_seh(m, uid)) { fail("recreate-del", op.view); ok = false; break; }
-                            if (!add_seh(m, uid)) { fail("recreate-add", op.view); ok = false; break; }
+                            if (!del_seh(m, uid)) { fail("recreate_del", op.view); ok = false; break; }
+                            if (!add_seh(m, uid)) { fail("recreate_add", op.view); ok = false; break; }
                             n = find_recs(m, recs, firstUid);
-                            if (n < 0 || !recs[op.view]) { fail("recreate-lookup", op.view); ok = false; break; }
+                            if (n < 0 || !recs[op.view]) { fail("recreate_lookup", op.view); ok = false; break; }
                             rec = recs[op.view];
-                            if (!state_seh(rec, st0, st1)) { fail("recreate-state", op.view); ok = false; break; }
+                            if (!state_seh(rec, st0, st1)) { fail("recreate_state", op.view); ok = false; break; }
                             bool rb2 = false;
-                            if (!place_seh(rec, pos[op.view], rb2)) { fail("recreate-place", op.view); ok = false; break; }
+                            if (!place_seh(rec, pos[op.view], rb2)) { fail("recreate_place", op.view); ok = false; break; }
                             if (g.moveLog < 20)
                             {
                                 ++g.moveLog;
-                                x0::logf("NOLA pcompass: marcador view=%d recriado (%s) -> celula %u pos=%.0f %.0f",
-                                         op.view, bigJump ? "jump>25m" : "rebucket",
+                                x0::logf("pcompass.recreate view=%d why=%s cell=%u x=%.0f y=%.0f",
+                                         op.view, bigJump ? "jump_25m" : "rebucket",
                                          pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
                             }
                         }
                         else if (rebucket && g.moveLog < 20)
                         {
                             ++g.moveLog;
-                            x0::logf("NOLA pcompass: marcador view=%d mudou de celula -> %u pos=%.0f %.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
+                            x0::logf("pcompass.cell view=%d cell=%u x=%.0f y=%.0f", op.view, pcomp::cell(pos[op.view][0], pos[op.view][1]), pos[op.view][0], pos[op.view][1]);
                         }
                     }
                     vp.has = true;
@@ -734,5 +733,5 @@ extern "C" void s2m_pcompass_before_save()
         g.deadActive = 0;
     }
     if ((n || dn) && g.saves++ < 10)
-        x0::logf("NOLA pcompass: %d PartyLeader + %d DeadBody marcador(es) retirados antes do save (voltam em %.1f s): o registro nao vai para o arquivo", n, dn, kSaveHold);
+        x0::logf("pcompass.save_strip party=%d dead=%d hold_s=%.1f", n, dn, kSaveHold);
 }

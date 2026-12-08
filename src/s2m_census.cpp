@@ -63,6 +63,28 @@ namespace
 
     std::string role_s() { return x0::is_host() ? "host" : (x0::is_client() ? "client" : x0::role()); }
 
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     void load_inv()
     {
         St& s = S();
@@ -78,12 +100,12 @@ namespace
         std::string err;
         if (!cen::parse_inv(text, v, err))
         {
-            if (s.invErr != err) x0::log("NOLA INV table error (" + src + "): " + err);
+            if (s.invErr != err) x0::log(x0::LogLevel::Warn, "census.inv_load ok=0 src=" + src + " err=" + lf_q(err));
             s.invErr = err;
             if (src == "bridge" && cen::parse_inv(kInvTsv, v, err)) src = "builtin";
             else return;
         }
-        if (s.invSrc != src || s.inv.size() != v.size()) x0::logf("NOLA INV table %s: %d rules", src.c_str(), (int)v.size());
+        if (s.invSrc != src || s.inv.size() != v.size()) x0::logf("census.inv_load ok=1 src=%s rules=%d", src.c_str(), (int)v.size());
         s.inv = std::move(v);
         s.invSrc = src;
     }
@@ -338,7 +360,9 @@ namespace
         s.lastHits = cur;
         for (auto& h : fired)
         {
-            x0::log("NOLA INV " + h.id + " first=" + cen::Row::num(std::round(h.first)) + " key=" + h.gkey + " " + h.detail);
+            std::string line = "census.inv id=" + h.id + " first_s=" + cen::Row::num(std::round(h.first)) + " key=" + h.gkey;
+            if (!h.detail.empty()) line += " " + h.detail;
+            x0::log(x0::LogLevel::Warn, line);
             trigger("inv_" + h.id);
         }
     }
@@ -388,7 +412,9 @@ namespace
         for (auto& r : rows) per[r.fam] += 1;
         std::string o = std::string("census ") + (ok ? "ok" : "WRITE FAILED") + " " + npath + " rows=" + std::to_string(rows.size()) + " inv=" + std::to_string(cur.size());
         for (auto& [f, n] : per) o += " " + f + "=" + std::to_string(n);
-        x0::log("NOLA census: " + o.substr(7));
+        std::string logLine = std::string("census.dump ok=") + (ok ? "1" : "0") + " file=" + lf_q(npath) + " rows=" + std::to_string(rows.size()) + " inv=" + std::to_string(cur.size());
+        for (auto& [f, n] : per) logLine += " " + f + "=" + std::to_string(n);
+        x0::log(ok ? x0::LogLevel::Info : x0::LogLevel::Warn, logLine);
         return o;
     }
 
@@ -405,7 +431,7 @@ namespace
         std::string why;
         for (size_t i = 1; i < a.size(); ++i) why += (why.empty() ? "" : " ") + a[i];
         if (why.empty()) why = "worlddiff";
-        x0::log("NOLA census: fr_trigger " + why);
+        x0::log("census.fr_trigger why=" + lf_q(why));
         trigger(why);
         return std::string("frtrig ") + (NOLA_CEN_FR ? "sent " : "no recorder in this build ") + why;
     }

@@ -23,16 +23,27 @@ namespace
 {
     using namespace frc;
 
-    struct FamRow
+    std::string lf_q(std::string_view s)
     {
-        const char* word;
-        Fam fam;
-    };
-    const FamRow kFam[] = {
-#define FR_FAM(w, f) {w, f},
-#include "s2x_fr_tab.inc"
-#undef FR_FAM
-    };
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
 
     std::atomic<int> g_state{0};
     std::atomic<bool> g_on{false};
@@ -299,7 +310,7 @@ namespace
             std::string name = std::move(job.name), reason = std::move(job.reason);
             uint64_t recs = job.records;
             x0::post([name, reason, recs, ok] {
-                x0::logf("NOLA fr: dump %s reason=%s records=%llu ok=%d (async)", name.c_str(), reason.c_str(), (unsigned long long)recs, (int)ok);
+                x0::logf("fr.dump ok=%d file=%s why=%s records=%llu async=1", (int)ok, lf_q(name).c_str(), lf_q(reason).c_str(), (unsigned long long)recs);
             });
         }
     }
@@ -354,7 +365,7 @@ namespace
         if (queued) g_ioCv.notify_one();
         else
             x0::post([r = std::string(reason)] {
-                x0::logf(x0::LogLevel::Warn, "NOLA fr: dump skipped (async queue busy) reason=%s", r.c_str());
+                x0::logf(x0::LogLevel::Warn, "fr.dump_skip why=%s err=queue_busy", lf_q(r).c_str());
             });
     }
 
@@ -389,24 +400,6 @@ namespace
         return status_line();
     }
 
-    Fam fam_of(std::string_view w)
-    {
-        auto ieq = [](std::string_view a, std::string_view b) {
-            if (a.size() != b.size()) return false;
-            for (size_t i = 0; i < a.size(); ++i)
-            {
-                unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
-                if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
-                if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
-                if (ca != cb) return false;
-            }
-            return true;
-        };
-        for (const auto& r : kFam)
-            if (ieq(w, r.word)) return r.fam;
-        return f_other;
-    }
-
     void start_ring()
     {
         int z = 0;
@@ -415,14 +408,14 @@ namespace
         if (!ok)
         {
             g_state = 3;
-            x0::logf(x0::LogLevel::Warn, "NOLA fr: flight recorder NOT started (file %s, error %lu)", w2u(g_path).c_str(), GetLastError());
+            x0::logf(x0::LogLevel::Warn, "fr.start ok=0 err=%lu file=%s", GetLastError(), lf_q(w2u(g_path)).c_str());
             return;
         }
         g_on = true;
         g_state = 2;
         put(k_meta, f_session, -1, "start", 0, 0, 0, 0, std::string("role=") + x0::role());
-        x0::logf("NOLA fr: flight recorder on=%d file %s cap=%u records (%zu MB), dumps on crash (ring file), Ctrl+F11, devcmd fr dump, INV line, session end; log copy %s",
-                 (int)g_on.load(), w2u(g_path).c_str(), g_ring.cap(), g_ring.bytes() >> 20, g_logSrc.empty() ? "off" : w2u(g_logSrc).c_str());
+        x0::logf("fr.start ok=1 on=%d cap=%u size_mb=%zu file=%s log_copy=%s",
+                 (int)g_on.load(), g_ring.cap(), g_ring.bytes() >> 20, lf_q(w2u(g_path)).c_str(), g_logSrc.empty() ? "off" : lf_q(w2u(g_logSrc)).c_str());
     }
 
     void init()
@@ -551,25 +544,12 @@ namespace x0::fr
     void on_log(std::string_view line, uint8_t lvl)
     {
         if (!live()) return;
-        std::string_view s = line;
-        bool net = false;
-        auto word = [](std::string_view& v) {
-            while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
-            size_t e = 0;
-            while (e < v.size() && v[e] != ' ' && v[e] != ':' && v[e] != '(' && v[e] != ',') ++e;
-            std::string_view w = v.substr(0, e);
-            v.remove_prefix(e);
-            return w;
-        };
-        std::string_view w = word(s);
-        if (w == "NOLA") w = word(s);
-        else if (w == "S2NET") { net = true; w = word(s); }
-        Fam f = net ? f_net : fam_of(w);
-        put(k_log, f, -1, w, 0, fnv(line), (uint32_t)line.size(), 0, line, lvl);
+        LogHead h = parse_log_head(line);
+        Fam f = resolve_fam(h);
+        put(k_log, f, -1, h.event, 0, fnv(line), (uint32_t)line.size(), 0, line, lvl);
         if (f == f_inv)
         {
-            std::string_view rest = s;
-            std::string_view id = word(rest);
+            std::string_view id = extract_inv_id(h.rest);
             trigger("inv_" + std::string(id.empty() ? std::string_view("x") : id));
         }
     }

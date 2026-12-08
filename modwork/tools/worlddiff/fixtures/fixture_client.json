@@ -16,5 +16,5 @@
  "window":[
   {"key":"BP_Box_C@520,30,1","cls":"BP_Box_C","items":"A556Dx40,EcoMedkitx2"}]},
 "digest":{"npc":"c311a061/3","quest":"7b471556/1","taken":"ed432fbc/1","lock":"59bf56e0/1","broken":"811c9dc5/0","qg":"811c9dc5/0"},
-"wh":"NOLA WH 1700000000000 role=client t=1234 npc=c311a061/3 quest=7b471556/1 taken=ed432fbc/1 lock=59bf56e0/1 broken=811c9dc5/0 qg=811c9dc5/0",
+"wh":"census.wh wall_ms=1700000000000 role=client t_s=1234 npc=c311a061/3 quest=7b471556/1 taken=ed432fbc/1 lock=59bf56e0/1 broken=811c9dc5/0 qg=811c9dc5/0",
 "inv":[{"id":"unpaired_visible_npc","key":"u555","first":0,"count":1,"due":false,"detail":"key=u555 cls=BP_AI_Human_C uid=0 x=100 y=200 dist=1200 ai=none rendered=1 coll=1 hutab=1"},{"id":"loot_autoclose","key":"1","first":0,"count":1,"due":true,"detail":"k=BP_Box_C@520,30,1 why=taken_deny age=2"}]}

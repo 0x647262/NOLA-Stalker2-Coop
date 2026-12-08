@@ -22,12 +22,12 @@ destroy P1
 obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0
 time 1.4
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 expect_flushes 0
 time 1.8
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 time 3
 tick
-expect_none quebrado
+expect_none world.dobj_broken
 expect_flushes 0

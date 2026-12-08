@@ -117,7 +117,7 @@ namespace
             for (size_t i = 0; i + 24 < n; ++i)
                 if (lo[i] == 0x48 && lo[i + 1] == 0x8B && lo[i + 2] == 0x0D && lo[i + 7] == 0xE9 && lo[i + 12] == 0x48 && feat_match(lo + i, g))
                 { N.featGlobal = g; return "aob"; }
-        return "nao achado";
+        return "not_found";
     }
 
     auto same_dtor(void* a, void* b) -> bool
@@ -143,7 +143,7 @@ namespace
                 for (size_t i = 0; i + 0x1c0 < n; ++i)
                     if (lo[i] == 0x41 && lo[i + 1] == 0x57 && lo[i + 0x28] == 0x83 && lo[i + 0x29] == 0xFA && fp_match(lo + i)) { p = lo + i; break; }
         }
-        if (!p) { N.why = "XAddMoveTo impl nao achado (rva+aob)"; return false; }
+        if (!p) { N.why = "xaddmoveto_not_found"; return false; }
         N.impl = p;
         N.storage = reinterpret_cast<FnStorage>(rel_call(p, 0x056));
         N.killDtor = reinterpret_cast<FnV1>(rel_call(p, 0x142));
@@ -154,7 +154,7 @@ namespace
         N.outDtor = reinterpret_cast<FnV1>(rel_call(p, 0x1a2));
         N.dtorTable = reinterpret_cast<void**>(p + 0x1b6 + 7 + *reinterpret_cast<int32_t*>(p + 0x1b6 + 3));
         if (!same_dtor(N.dtorTable[11], reinterpret_cast<void*>(N.moveDtor)) || N.dtorTable[0] != reinterpret_cast<void*>(N.killDtor))
-        { N.why = "tabela de destrutores nao confere"; return false; }
+        { N.why = "dtor_table_mismatch"; return false; }
         const char* fv = resolve_feat(p);
         char b[220];
         snprintf(b, sizeof b, "via=%s impl=+%#llx addGoal=+%#llx moveCtor=+%#llx feat=%s%s%#llx", via.c_str(), (unsigned long long)(p - base),
@@ -296,6 +296,6 @@ int s2n_goal_snap(uint32_t uid, char* out, int n)
     if (!resolve()) return 1;
     GoalSnap s;
     int e = snap_seh(uid, s);
-    snprintf(out, (size_t)n, "goal_has=%d goal_tipo=%d goal_memb=%d e=%d", s.has, s.type, s.gmemb, e);
+    snprintf(out, (size_t)n, "goal_has=%d goal_type=%d goal_memb=%d err=%d", s.has, s.type, s.gmemb, e);
     return e;
 }

@@ -1,9 +1,9 @@
-LOG NOLA itake: 0 recipientes em s2u_cont.tsv
-LOG NOLA cloot: corpo BP_AI_Human_C_7 listado para o cliente (uid=0) lista=A012A*30.Sausage*1
+LOG items.itake_load ok=1 file=s2u_cont.tsv conts=0
+LOG loot.cl_list hid=BP_AI_Human_C_7 uid=0 list=A012A*30.Sausage*1
 MARK t=full
-LOG NOLA cloot: retirada do cliente em BP_AI_Human_C_7: remocao nativa indisponivel no corpo real; usa o corpo de saque do host
-LOG NOLA cloot: corpo BP_AI_Human_C_7 trocado: o real fica sem interacao, o host usa um corpo de saque com a lista comum
-LOG NOLA cloot: retirada do cliente em BP_AI_Human_C_7 aceita: ver=2 lista=Sausage*1
+LOG loot.cl_take_nat ok=0 why=native_remove_unavail hid=BP_AI_Human_C_7
+LOG loot.cl_swap hid=BP_AI_Human_C_7 act=proxy_fallback
+LOG loot.cl_take ok=1 hid=BP_AI_Human_C_7 ver=2 list=Sausage*1
 STUB inter BP_AI_Human_C_7 0
 STUB spawn Nola_RemoteTarget 100 0 50
 STUB inter BP_AI_Human_C_7 0

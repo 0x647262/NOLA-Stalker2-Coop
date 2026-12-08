@@ -9,6 +9,7 @@
 #include <cwchar>
 #include <cwctype>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -39,6 +40,28 @@ namespace
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
 
     std::string w2u_solo(const std::wstring& w) { return nola::utf::w2u(w); }
+
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
 
     const uint32_t kSlmGlobal = 0xa2c8698;
     const uint32_t kAsmGlobal = 0xa2c86a0;
@@ -71,7 +94,7 @@ namespace
         uint8_t* p = exe() + h.rva;
         if (!eq_seh(p, h.pro.data(), h.pro.size()))
         {
-            x0::logf("NOLA solo: %s (exe+0x%x) com bytes diferentes do esperado: gancho NAO instalado", h.name, h.rva);
+            x0::logf(x0::LogLevel::Warn, "solo.hook ok=0 why=bad_bytes name=%s rva=0x%x", h.name, h.rva);
             return false;
         }
         h.det = new x0::hot::Detour((uint64_t)p, h.fn, h.tramp);
@@ -80,7 +103,7 @@ namespace
             delete h.det;
             h.det = nullptr;
             *h.tramp = 0;
-            x0::logf("NOLA solo: gancho %s (exe+0x%x) falhou", h.name, h.rva);
+            x0::logf(x0::LogLevel::Error, "solo.hook ok=0 why=detour_failed name=%s rva=0x%x", h.name, h.rva);
             return false;
         }
         return true;
@@ -281,7 +304,7 @@ namespace
     {
         if (sn_depth_cut(t_snDepth))
         {
-            if (++g_snCut <= 5) x0::log("NOLA solo: StartQuestNode recursivo cortado na profundidade 64");
+            if (++g_snCut <= 5) x0::log(x0::LogLevel::Warn, "solo.depth_cut act=start_quest_node depth=64");
             sid_release(q);
             sid_release(n);
             return;
@@ -348,7 +371,7 @@ namespace
                     ns.reserve(s.size());
                     for (wchar_t ch : s) ns += (char)(ch < 128 ? ch : '?');
                     nola::diag::note("SYNC|vend|qmute|" + ns, "pass", x0::now(), [&] {
-                        return "NOLA SYNC vend qmute pass StartQuestNode sid=" + ns;
+                        return "solo.qmute_pass act=vendor_dialog sid=" + lf_q(ns);
                     });
                 }
             }
@@ -480,7 +503,7 @@ namespace
         x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
         if (!aa)
         {
-            x0::logf("NOLA solo: qmuteact %s: CustomConsoleManagerAA ausente, nada encerrado", when);
+            x0::logf(x0::LogLevel::Warn, "solo.sweep ok=0 why=no_aa_mgr when=%s", when);
             return true;
         }
         const double chunkStart = x0::now();
@@ -503,7 +526,7 @@ namespace
                 {
                     std::string sidUtf8 = w2u_solo(g_md[i]);
                     nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid-skipped", chunkStart, [&] {
-                        return "NOLA B5 qmuteact sweep skipped active scene SID " + sidUtf8;
+                        return "solo.sweep_skip why=active_scene sid=" + lf_q(sidUtf8);
                     });
                 }
                 continue;
@@ -512,8 +535,7 @@ namespace
             {
                 std::string sidUtf8 = w2u_solo(g_md[i]);
                 nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid", chunkStart, [&] {
-                    return "NOLA B5 qmuteact sweep ends scene SID " + sidUtf8 + " while the client follows scene '" +
-                           w2u_solo(g_scAllow) + "'";
+                    return "solo.sweep_scene act=end_scene_sid sid=" + lf_q(sidUtf8) + " allow=" + lf_q(w2u_solo(g_scAllow));
                 });
             }
             x0::Call c(aa, L"XEndQuestNodeBySID");
@@ -526,13 +548,13 @@ namespace
         g_sw.cursor = end;
         if (g_sw.cursor < g_md.size())
         {
-            x0::logf("NOLA solo: qmuteact %s: lote %d-%d de %d nos SetDialog em %.1f ms", when, (int)(end - budget), (int)end, (int)g_md.size(), ms);
+            x0::logf("solo.sweep_chunk when=%s from=%d to=%d total=%d ms=%.1f", when, (int)(end - budget), (int)end, (int)g_md.size(), ms);
             return false;
         }
         g_sw.cursor = 0;
         InterlockedExchange(&g_swOn, 0);
         const unsigned long long passMs = chunkEnd > g_sw.passStart ? static_cast<unsigned long long>((chunkEnd - g_sw.passStart) * 1000.0) : 0ULL;
-        x0::logf("NOLA solo: qmuteact %s: XEndQuestNodeBySID em %d nos SetDialog de missoes so do host (%d ok, %d falharam) em %llu ms, inicios de missao pendentes %d, inicios dos nos varridos durante a varredura %d", when,
+        x0::logf("solo.sweep_done when=%s total=%d ok=%d fail=%d ms=%llu held=%d starts=%d", when,
                  (int)g_md.size(), g_sw.ok, g_sw.bad, passMs, pend, (int)g_swStarts);
         return true;
     }
@@ -559,7 +581,7 @@ namespace
         if (pend > 0)
         {
             g_sw.held = true;
-            if (!g_sw.heldDone && sweep_chunk("carga nova, tela de carga segurando as missoes", pend, budget)) g_sw.heldDone = true;
+            if (!g_sw.heldDone && sweep_chunk("load_held", pend, budget)) g_sw.heldDone = true;
             return;
         }
         const int passes = spread ? std::max(1, static_cast<int>(x0::fi("qmutepasses", 3))) : 1;
@@ -569,7 +591,7 @@ namespace
             return;
         }
         if (g_sw.cursor == 0 && x0::now() < g_sw.passAt) return;
-        if (!sweep_chunk(g_sw.held ? "missoes liberadas depois da carga" : "carga nova", pend, budget)) return;
+        if (!sweep_chunk(g_sw.held ? "post_load_release" : "fresh_load", pend, budget)) return;
         g_sw.passes += 1;
         g_sw.passAt = x0::now() + static_cast<double>(std::max(0, static_cast<int>(x0::fi("qmutegap", 2000)))) / 1000.0;
         if (g_sw.passes >= passes) g_sw.playDone = true;
@@ -610,11 +632,11 @@ namespace
             }
             if (f.size() == 1)
             {
-                g_mn[lower_w(f[0])] = why_id("lista");
+                g_mn[lower_w(f[0])] = why_id("list");
                 continue;
             }
             std::string why = f.size() >= 3 ? f[2] : std::string("-");
-            if (f[0] == "Q") g_mq[lower_w(f[1])] = why_id("a missao " + f[1] + " so roda no host (" + why + ")");
+            if (f[0] == "Q") g_mq[lower_w(f[1])] = why_id("host_only:" + f[1] + ":" + why);
             else if (f[0] == "N") g_mn[lower_w(f[1])] = why_id(why);
             else if (f[0] == "P") g_mp.push_back(lower_w(f[1]));
             else if (f[0] == "D")
@@ -642,13 +664,16 @@ namespace
         bool w2 = cs && hook(g_hW2);
         bool iv = hook(g_hIv);
         g.saveOk = cs;
-        x0::logf("NOLA solo: ganchos de save CanSaveNow=%s tipos=%s/%s intervalo do autosave=%s", cs ? "ok" : "FALHOU", w1 ? "ok" : "FALHOU", w2 ? "ok" : "FALHOU", iv ? "ok" : "FALHOU");
+        x0::logf((cs && w1 && w2 && iv) ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                 "solo.init_save ok=%d cansave=%d w1=%d w2=%d iv=%d",
+                 (cs && w1 && w2 && iv) ? 1 : 0, cs ? 1 : 0, w1 ? 1 : 0, w2 ? 1 : 0, iv ? 1 : 0);
         bool data = load_muted();
         bool rel = eq_seh(exe() + kSidRelease, kRelPro, sizeof kRelPro);
         bool sn = data && rel && hook(g_hSn);
         g.muteOk = sn;
-        x0::logf("NOLA solo: mute de missoes do cliente %s (qmute_client.txt: %d missoes so do host, %d nos, %d sufixos de relato, %d SetDialog encerrados a cada carga, %d topicos base/vendedor preservados%s)", sn ? "pronto" : "NAO instalado",
-                 (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), (int)g_mdKept, rel ? "" : ", liberador de SID com bytes diferentes");
+        x0::logf(sn ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                 "solo.init_mute ok=%d quests=%d nodes=%d suffixes=%d sweep=%d kept=%d rel_ok=%d",
+                 sn ? 1 : 0, (int)g_mq.size(), (int)g_mn.size(), (int)g_mp.size(), (int)g_md.size(), (int)g_mdKept, rel ? 1 : 0);
     }
 
     struct Scene
@@ -706,7 +731,7 @@ namespace
     {
         if (g_scWhy == s) return;
         g_scWhy = s;
-        x0::logf("NOLA cena: %s", s);
+        x0::logf("solo.scene_wait why=%s", s);
     }
 
     void scene_retry_clear()
@@ -729,8 +754,8 @@ namespace
                 c.s(L"SID", g_sc.node);
                 ok = c.run();
             }
-            x0::logf("NOLA cena: cliente encerrou a cena %ls (%s) ok=%d", g_sc.node.c_str(), why, ok ? 1 : 0);
-            if (!g_sc.vid && s2m_qbranch_dlg_active() && std::strcmp(why, "start falhou") != 0 && !s2m_lock_in_vendor() && !s2m_travel_cine_on())
+            x0::logf("solo.scene_end ok=%d why=%s node=%s", ok ? 1 : 0, why, lf_q(w2u_solo(g_sc.node)).c_str());
+            if (!g_sc.vid && s2m_qbranch_dlg_active() && std::strcmp(why, "start_failed") != 0 && !s2m_lock_in_vendor() && !s2m_travel_cine_on())
             {
                 bool clrOk = aa && x0::call0(aa, L"XClearDialogQueue");
                 bool triedClose = false;
@@ -750,8 +775,8 @@ namespace
                         if (x0::call0(w, L"UIDialogClose")) uiCloseOk = true;
                     }
                 }
-                x0::logf("NOLA cena: scene_end teardown (%s) XClearDialogQueue=%s close_active_dlg=%s ui_close=%s(views=%d) dlg_after=%d",
-                         why, clrOk ? "ok" : "fail", triedClose ? (closeOk ? "ok" : "fail") : "skip",
+                x0::logf("solo.scene_teardown why=%s clear_q=%d close_dlg=%s ui_close=%s views=%d dlg_after=%d",
+                         why, clrOk ? 1 : 0, triedClose ? (closeOk ? "ok" : "fail") : "skip",
                          uiViews ? (uiCloseOk ? "ok" : "fail") : "none", uiViews, s2m_qbranch_dlg_active() ? 1 : 0);
             }
         }
@@ -794,7 +819,7 @@ namespace
                 g_sc.hAt = now;
                 g_sc.hClosed = !g_sc.hPrev;
                 g_sc.hView = g_sc.hPrevView;
-                x0::logf("NOLA cena: host abriu a cena %s #%d, os clientes entram", g_sc.hNode.c_str(), g_sc.hSeq);
+                x0::logf("solo.scene_host act=open seq=%d node=%s", g_sc.hSeq, lf_q(g_sc.hNode).c_str());
             }
             g_sc.hPrev = shown;
             g_sc.hPrevView = view;
@@ -808,8 +833,10 @@ namespace
                     if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > x0::fd("qscenewait", 8))
                     {
                         nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
-                            return "NOLA B4 host scene #" + std::to_string(g_sc.hSeq) + " " + g_sc.hNode + " waited " + std::to_string(now - g_sc.hAt) +
-                                   " s for the dialog: forcing hSt=0 kills the scene the client follows";
+                            char b[160];
+                            std::snprintf(b, sizeof b, "solo.scene_timeout role=host seq=%d node=%s wait_s=%.1f",
+                                          g_sc.hSeq, lf_q(g_sc.hNode).c_str(), now - g_sc.hAt);
+                            return std::string(b);
                         });
                         g_sc.hSt = 0;
                     }
@@ -825,8 +852,8 @@ namespace
             InterlockedExchange(&g_scHostOpen, g_sc.hSt == 2 ? 1 : 0);
             if (g_sc.hSt != g_sc.logSt)
             {
-                x0::logf("NOLA cena: host cena #%d %s: estado %d -> %d (0 fechada, 1 esperando dialogo, 2 dialogo aberto) widget de dialogo visivel=%d, aberto enviado aos clientes=%d, cinematica do host=%d, %.1f s desde o inicio", g_sc.hSeq,
-                         g_sc.hNode.c_str(), g_sc.logSt, g_sc.hSt, shown ? 1 : 0, g_sc.hSt == 2 ? 1 : 0, cine ? 1 : 0, now - g_sc.hAt);
+                x0::logf("solo.scene_state role=host seq=%d node=%s from=%d to=%d shown=%d open=%d cine=%d elapsed_s=%.1f", g_sc.hSeq,
+                         lf_q(g_sc.hNode).c_str(), g_sc.logSt, g_sc.hSt, shown ? 1 : 0, g_sc.hSt == 2 ? 1 : 0, cine ? 1 : 0, now - g_sc.hAt);
                 g_sc.logSt = g_sc.hSt;
             }
             return;
@@ -834,20 +861,20 @@ namespace
         const bool fresh = x0::fi("qscenefresh", 1) == 1;
         if (!on || !x0::is_client())
         {
-            if (!g_sc.node.empty()) scene_end("fora de co-op ou sem papel de cliente");
+            if (!g_sc.node.empty()) scene_end("not_coop_client");
             InterlockedExchange(&g_scHostOpen, 0);
             scene_retry_clear();
             g_sc.seen = false;
             g_sc.t0 = 0;
             if (x0::coop() && x0::is_client())
-                sc_why(x0::fi("qscene", 1) != 1 ? "cliente nao segue cenas: flag qscene desligada" : "cliente nao segue cenas: mute de missoes nao instalado (muteOk=0)");
+                sc_why(x0::fi("qscene", 1) != 1 ? "qscene_off" : "mute_not_ready");
             return;
         }
         if (g_sc.t0 <= 0) g_sc.t0 = now;
         std::string t;
         if (!x0::rpart("QS", t) || t.empty())
         {
-            if (!g_sc.node.empty()) scene_end("host sem cena");
+            if (!g_sc.node.empty()) scene_end("host_no_scene");
             InterlockedExchange(&g_scHostOpen, 0);
             scene_retry_clear();
             if (x0::peer().state != x0::Peer::up) g_sc.t0 = now;
@@ -858,7 +885,7 @@ namespace
                 g_sc.cSeq = 0;
             }
             else g_sc.seen = false;
-            sc_why("cliente espera: o host ainda nao publicou cena (tag QS vazia)");
+            sc_why("qs_empty");
             return;
         }
         long long ep = 0;
@@ -866,7 +893,7 @@ namespace
         char nd[160] = {};
         if (sscanf_s(t.c_str(), "%lld,%d,%159[^,],%d,%d", &ep, &seq, nd, (unsigned)sizeof(nd), &open, &alive) < 4)
         {
-            sc_why("tag QS recebida mas ilegivel");
+            sc_why("qs_malformed");
             return;
         }
         InterlockedExchange(&g_scHostOpen, open ? 1 : 0);
@@ -876,7 +903,7 @@ namespace
             g_sc.rxSeq = seq;
             g_sc.rxOpen = open;
             g_sc.rxAlive = alive;
-            x0::logf("NOLA cena: cliente recebeu a tag QS do host: epoca %lld cena #%d no %s dialogo aberto=%d cena viva no host=%d (ultima seq vista %d)", ep, seq, nd, open, alive, g_sc.cSeq);
+            x0::logf("solo.scene_rx seq=%d node=%s open=%d alive=%d ep=%lld prev_seq=%d", seq, lf_q(nd).c_str(), open, alive, ep, g_sc.cSeq);
         }
         if (!g_sc.seen)
         {
@@ -884,7 +911,7 @@ namespace
             g_sc.seen = true;
             g_sc.cEp = ep;
             g_sc.cSeq = (open || alive == 1) ? 0 : seq;
-            if (!open && alive != 1) x0::logf("NOLA cena: cliente viu a cena #%d do host ja em andamento ao entrar (dialogo fechado): tratada como antiga, nao segue", seq);
+            if (!open && alive != 1) x0::logf("solo.scene_skip why=closed_on_join seq=%d", seq);
         }
         else if (ep != g_sc.cEp)
         {
@@ -892,7 +919,7 @@ namespace
             const bool wasEmpty = fresh && g_sc.cEp == 0;
             g_sc.cEp = ep;
             g_sc.cSeq = wasEmpty ? 0 : ((open || alive == 1) ? 0 : seq);
-            if (wasEmpty) x0::logf("NOLA cena: cliente viu a primeira cena #%d do host nascer (a tag estava vazia antes): vai seguir", seq);
+            if (wasEmpty) x0::logf("solo.scene_first seq=%d", seq);
         }
         if (seq != g_sc.cSeq)
         {
@@ -906,7 +933,7 @@ namespace
                     g_sc.retrySeq = -1;
                     g_sc.retryAt = 0;
                     g_sc.gaveUp = true;
-                    x0::logf("NOLA cena: host fechou a cena #%d durante a espera de retry (dialogo=%d viva=%d): retry cancelado", seq, open, alive);
+                    x0::logf("solo.scene_retry act=cancel why=host_closed seq=%d open=%d alive=%d", seq, open, alive);
                     return;
                 }
                 if (now < g_sc.retryAt) return;
@@ -917,7 +944,7 @@ namespace
                 g_sc.retryAt = 0;
                 g_sc.gaveUp = false;
             }
-            if (!g_sc.node.empty()) scene_end("outra cena do host");
+            if (!g_sc.node.empty()) scene_end("host_new_scene");
             g_sc.cSeq = seq;
             std::string a(nd);
             std::wstring w(a.begin(), a.end());
@@ -926,8 +953,8 @@ namespace
             const bool allowed = kr != g_scn.end() && (kr->second.kind != 'T' || x0::fi("qscenenpc", 1) == 1) && (!isVid || x0::fi("qscenevid", 1) == 1);
             if (!allowed)
             {
-                x0::logf("NOLA cena: cliente NAO segue a cena #%d %s: %s", seq, nd,
-                         kr == g_scn.end() ? "no fora da lista de cenas (qmute_client.txt S/T/V)" : kr->second.kind == 'T' ? "cena de NPC com qscenenpc desligada" : "video com qscenevid desligada");
+                x0::logf("solo.scene_skip why=%s seq=%d node=%s",
+                         kr == g_scn.end() ? "not_listed" : kr->second.kind == 'T' ? "qscenenpc_off" : "qscenevid_off", seq, lf_q(nd).c_str());
                 g_sc.node.clear();
                 g_sc.vid = false;
                 g_sc.cSeq = seq;
@@ -960,7 +987,7 @@ namespace
                 c.s(L"SID", w);
                 ok = c.run();
             }
-            x0::logf("NOLA cena: cliente segue a cena do host %s #%d ok=%d", nd, seq, ok ? 1 : 0);
+            x0::logf("solo.scene_start ok=%d seq=%d node=%s", ok ? 1 : 0, seq, lf_q(nd).c_str());
             if (!ok)
             {
                 const int maxTries = (int)std::max(1.0, x0::fd("qscenetries", 3));
@@ -972,23 +999,23 @@ namespace
                     g_sc.cSeq = seq;
                     g_sc.retrySeq = -1;
                     g_sc.gaveUp = true;
-                    x0::logf("NOLA cena: cliente desistiu da cena %s #%d depois de %d tentativas de XStartQuestNodeBySID (no vazio, sem nova tentativa)", nd, seq, g_sc.retryTries);
+                    x0::logf(x0::LogLevel::Warn, "solo.scene_giveup seq=%d node=%s tries=%d", seq, lf_q(nd).c_str(), g_sc.retryTries);
                     nola::diag::note("B3|client|" + std::to_string(seq), "give-up", now, [&] {
-                        return "NOLA B3 client scene #" + std::to_string(seq) + " " + nd + " XStartQuestNodeBySID failed " + std::to_string(g_sc.retryTries) +
-                               " times: cSeq held at " + std::to_string(seq) + " and the node is empty, no further retry";
+                        return "solo.scene_giveup seq=" + std::to_string(seq) + " node=" + lf_q(nd) + " tries=" + std::to_string(g_sc.retryTries);
                     });
                 }
                 else
                 {
                     g_sc.cSeq = -1;
                     g_sc.retryAt = now + gap;
-                    x0::logf("NOLA cena: cliente vai tentar de novo a cena %s #%d em %.1f s (tentativa %d de %d)", nd, seq, gap, g_sc.retryTries + 1, maxTries);
+                    x0::logf("solo.scene_retry act=schedule seq=%d node=%s wait_s=%.1f next_try=%d max=%d", seq, lf_q(nd).c_str(), gap, g_sc.retryTries + 1, maxTries);
                     nola::diag::note("B3|client|" + std::to_string(seq), "retry", now, [&] {
-                        return "NOLA B3 client scene #" + std::to_string(seq) + " " + nd + " XStartQuestNodeBySID failed; cSeq cleared for a bounded retry in " +
-                               std::to_string(gap) + " s";
+                        char b[160];
+                        std::snprintf(b, sizeof b, "solo.scene_retry act=schedule seq=%d node=%s wait_s=%.1f", seq, lf_q(nd).c_str(), gap);
+                        return std::string(b);
                     });
                 }
-                scene_end("start falhou");
+                scene_end("start_failed");
             }
             else
             {
@@ -1006,33 +1033,35 @@ namespace
             if (!g_sc.gaveUp)
             {
                 g_sc.gaveUp = true;
-                x0::logf("NOLA cena: cliente sem cena ativa na #%d e sem nova tentativa (node vazio)", seq);
+                x0::logf("solo.scene_idle why=empty_node seq=%d", seq);
                 nola::diag::note("B3|client|" + std::to_string(seq), "stuck-empty-node", now, [&] {
-                    return "NOLA B3 client seq #" + std::to_string(seq) + " equals cSeq but the node is empty: no start is retried";
+                    return "solo.scene_idle why=stuck_empty_node seq=" + std::to_string(seq);
                 });
             }
             return;
         }
         if (g_sc.vid)
         {
-            if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("limite de tempo");
+            if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("timeout");
             return;
         }
         if (open) g_sc.sawOpen = true;
         if (alive >= 0 && x0::fi("qscenecine", 1) == 1)
         {
-            if (!alive) scene_end(g_sc.sawOpen ? "o host fechou o dialogo e a cena" : "o host encerrou a cena sem abrir dialogo");
+            if (!alive) scene_end(g_sc.sawOpen ? "host_closed_scene" : "host_ended_no_dialog");
             return;
         }
-        if (g_sc.sawOpen && !open) scene_end("o host fechou o dialogo");
+        if (g_sc.sawOpen && !open) scene_end("host_closed_dialog");
         else if (!g_sc.sawOpen && now - g_sc.at > x0::fd("qscenewait", 8))
         {
             nola::diag::note("B4|client|" + std::to_string(g_sc.cSeq), "wait-expired", now, [&] {
-                return "NOLA B4 client scene #" + std::to_string(g_sc.cSeq) + " waited " + std::to_string(now - g_sc.at) + " s without a dialog open: self-terminating";
+                char b[160];
+                std::snprintf(b, sizeof b, "solo.scene_timeout role=client seq=%d wait_s=%.1f", g_sc.cSeq, now - g_sc.at);
+                return std::string(b);
             });
-            scene_end("o host nao abriu dialogo");
+            scene_end("host_no_dialog");
         }
-        else if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("limite de tempo");
+        else if (now - g_sc.at > x0::fd("qscenemax", 180)) scene_end("timeout");
     }
 
     std::string scene_out()
@@ -1044,7 +1073,7 @@ namespace
         if (last != b)
         {
             last = b;
-            x0::logf("NOLA cena: host publica a tag QS aos clientes: %s", b);
+            x0::logf("solo.scene_tx seq=%d node=%s open=%d alive=%d ep=%lld", g_sc.hSeq, lf_q(g_sc.hNode).c_str(), g_scHostOpen ? 1 : 0, g_sc.hSt != 0 ? 1 : 0, g_sc.epoch);
         }
         return b;
     }
@@ -1056,7 +1085,7 @@ namespace
         if (g_snSeen > 0 && !g_snLogged)
         {
             g_snLogged = true;
-            x0::log("NOLA solo: StartQuestNode: primeiro inicio de no visto pelo gancho (exe+0x500f70)");
+            x0::log("solo.hook act=first_start_quest_node rva=0x500f70");
         }
         bool co = x0::coop();
         LONG pol = polStock;
@@ -1068,7 +1097,7 @@ namespace
         InterlockedExchange(&g_muteQ, muteQ);
         if (muteQ != g.muteQ)
         {
-            if (g.muteQ >= 0 || !muteQ) x0::logf("NOLA solo: qmuteq=%d: %s", (int)muteQ, muteQ ? "missoes de historia e secundarias inteiras so rodam no host" : "so os nos da lista (comportamento antigo)");
+            if (g.muteQ >= 0 || !muteQ) x0::logf("solo.qmuteq on=%d", (int)muteQ);
             g.muteQ = muteQ;
         }
         sweep_tick();
@@ -1076,14 +1105,14 @@ namespace
         if (g_hIv.det) iv_apply(global(kAsmGlobal));
         if (pol != g.pol || mute != g.mute)
         {
-            const char* pn = pol == polHost ? "host em co-op (sem saves Auto)" : pol == polClient ? "cliente em co-op (so Auto, sem autosave por tempo)" : "jogo solo (saves do jogo)";
+            const char* pn = pol == polHost ? "coop_host" : pol == polClient ? "coop_client" : "solo";
             AcquireSRWLockShared(&g_mk);
             uint32_t st = g_stock, wr = g_written;
             float ivs = g_ivStock, ivw = g_ivWritten;
             ReleaseSRWLockShared(&g_mk);
-            x0::logf("NOLA solo: %s -> %s; tipos de save 0x%x (jogo 0x%x), intervalo do autosave %.0f s (jogo %.0f s), mute de missoes %s", g.pol < 0 ? "inicio" : "papel mudou", pn, wr, st,
-                     ivw, ivs, mute ? "LIGADO" : "desligado");
-            if (g.pol == polClient && pol != polClient) x0::log("NOLA solo: o autosave por tempo volta na proxima carga de mundo; save manual ja liberado");
+            x0::logf("solo.policy act=%s mode=%s mask=0x%x stock_mask=0x%x iv_s=%.0f stock_iv_s=%.0f mute=%d",
+                     g.pol < 0 ? "init" : "change", pn, wr, st, ivw, ivs, mute ? 1 : 0);
+            if (g.pol == polClient && pol != polClient) x0::log("solo.policy act=manual_save_restored autosave_on_next_load=1");
             g.pol = pol;
             g.mute = mute;
         }
@@ -1105,21 +1134,22 @@ namespace
                 ++r.held;
                 continue;
             }
-            std::string extra = r.held > 0 ? " (+" + std::to_string(r.held) + " vezes nos ultimos 30 s)" : std::string();
+            int held = r.held;
             r.at = now;
             r.held = 0;
             const std::string& why = m.why < g_why.size() ? g_why[m.why] : std::string("-");
-            x0::log("NOLA solo: inicio de no calado no cliente: " + narrow(m.sid) + " (missao " + (m.quest.empty() ? std::string("?") : narrow(m.quest)) + ") motivo: " +
-                    (m.byQuest ? why : "no da lista: " + why) + extra);
+            x0::log("solo.mute sid=" + lf_q(narrow(m.sid)) + " quest=" + (m.quest.empty() ? std::string("unknown") : lf_q(narrow(m.quest))) +
+                    " by=" + (m.byQuest ? "quest" : "node") + " why=" + lf_q(why) +
+                    (held > 0 ? " suppressed=" + std::to_string(held) : std::string()));
         }
         LONG lost = InterlockedExchange(&g_mlogLost, 0);
-        if (lost > 0) x0::logf("NOLA solo: %d inicios calados sem linha propria (fila cheia)", (int)lost);
+        if (lost > 0) x0::logf(x0::LogLevel::Warn, "solo.mute_drop count=%d why=queue_full", (int)lost);
         LONG mn = g_muteN;
         if (mn != g.muteSeen && now >= g.sumAt)
         {
             g.sumAt = now + 30;
             g.muteSeen = mn;
-            x0::logf("NOLA solo: %d inicios de no calados, %d passaram; CanSaveNow %d chamadas (%d recusadas em co-op)", (int)mn, (int)g_passN, (int)g_csN, (int)g_csNo);
+            x0::logf("solo.stat30 muted=%d passed=%d cansave=%d cansave_deny=%d", (int)mn, (int)g_passN, (int)g_csN, (int)g_csNo);
         }
     }
 

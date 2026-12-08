@@ -23,7 +23,8 @@ STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
-LOG NOLA n7: host: pawn no mundo; passos no save carregado kh=3
+LOG save.host_ready kh=3
+LOG wpkg.freeze ok=0 hs=0 kh=3 err=unsupported
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
@@ -42,7 +43,8 @@ STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
-LOG NOLA n7: host carregou um save (#1): geracao 4, kh=3
+LOG save.host_load hl=1 gen=4 kh=3
+LOG wpkg.freeze ok=0 hs=0 kh=3 err=unsupported
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
@@ -83,8 +85,8 @@ STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
 STUB sxHost -1 -> recusado: o host precisa salvar
-LOG NOLA n7: host salvou (#1): kh=3
-LOG NOLA wpkg: host save #1 (kh=3) NOT frozen: unsupported; clients get no world package for it
+LOG save.host_save hs=1 kh=3
+LOG wpkg.freeze ok=0 hs=1 kh=3 err=unsupported
 STUB sxHost 3 -> recusado: o host precisa salvar
 STUB sxHost 3 -> recusado: o host precisa salvar
 STUB sxHost 3 -> recusado: o host precisa salvar

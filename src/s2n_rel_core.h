@@ -76,7 +76,7 @@ namespace s2rel
         if (text_range(lo, n))
             for (size_t i = 0; i + 0x100 < n; ++i)
                 if (lo[i] == f[0].b[0] && lo[i + 1] == f[0].b[1] && lo[i + 2] == f[0].b[2] && fp_ok(lo + i, f)) { via = "aob"; return lo + i; }
-        via = "nao achado";
+        via = "not_found";
         return nullptr;
     }
 
@@ -87,13 +87,13 @@ namespace s2rel
             auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
             const char *v1 = "", *v2 = "";
             uint8_t* g = locate(kGetRva, kGet, v1);
-            if (!g) { strcpy_s(N.why, "GetRelationBetween impl nao achado (rva+aob)"); return; }
+            if (!g) { strcpy_s(N.why, "get_relation_not_found"); return; }
             N.storage = reinterpret_cast<FnStorage>(call_at(g, 0x02e));
             N.handle = reinterpret_cast<FnHandle>(call_at(g, 0x07d));
             N.rel = reinterpret_cast<FnRel>(call_at(g, 0x093));
             N.level = reinterpret_cast<FnLevel>(call_at(g, 0x0a2));
             if (reinterpret_cast<uint8_t*>(N.storage) != call_at(g, 0x056) || reinterpret_cast<uint8_t*>(N.handle) != call_at(g, 0x088))
-            { strcpy_s(N.why, "GetRelationBetween: chamadas nao conferem"); return; }
+            { strcpy_s(N.why, "get_relation_call_mismatch"); return; }
             N.ok = true;
             uint8_t* s = locate(kSetRva, kSet, v2);
             if (s && reinterpret_cast<uint8_t*>(N.storage) == call_at(s, 0x016) && reinterpret_cast<uint8_t*>(N.handle) == call_at(s, 0x07a))
@@ -103,8 +103,8 @@ namespace s2rel
                 N.set = reinterpret_cast<FnSet>(call_at(s, 0x0a9));
                 N.canSet = true;
             }
-            sprintf_s(N.why, "ler=%s(+%#llx) rel=+%#llx gravar=%s%s", v1, (unsigned long long)(g - base),
-                      (unsigned long long)(reinterpret_cast<uint8_t*>(N.rel) - base), v2, N.canSet ? "" : " (desligado)");
+            sprintf_s(N.why, "read=%s(+%#llx) rel=+%#llx write=%s write_on=%d", v1, (unsigned long long)(g - base),
+                      (unsigned long long)(reinterpret_cast<uint8_t*>(N.rel) - base), v2, N.canSet ? 1 : 0);
         });
         return N.ok;
     }

@@ -19,8 +19,8 @@ vremote 1 Z 30,0,0
 vremote 3 Z 60,0,0
 time 2
 tick
-expect_new dobjgen: 30,0,0 ->
-expect_new dobjgen: 60,0,0 ->
+expect_new world.dobj_recv ok=1 ent=30,0,0
+expect_new world.dobj_recv ok=1 ent=60,0,0
 expect_status dobj.mine=2
 vremote 1 Z -
 vremote 3 Z -

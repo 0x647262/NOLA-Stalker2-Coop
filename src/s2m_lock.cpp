@@ -40,6 +40,28 @@ namespace s2m_lock
             return big;
         }
 
+        std::string lf_q(std::string_view s)
+        {
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
+        }
+
         std::string fstr(const char* key, int64_t def)
         {
             x0::Val v = x0::flag(key);
@@ -229,7 +251,7 @@ namespace s2m_lock
             std::string err;
             if (!x0::data_tsv("s2u_choice.tsv", rows, &err))
             {
-                x0::log("NOLA choice: s2u_choice.tsv ausente ou invalido: " + err);
+                x0::log(x0::LogLevel::Warn, "lock.table ok=0 why=load_failed file=s2u_choice.tsv err=" + lf_q(err));
                 return false;
             }
             struct NpcRow
@@ -271,7 +293,7 @@ namespace s2m_lock
             }
             if (!has_npc || !has_use || !has_trig)
             {
-                x0::log("NOLA choice: s2u_choice.tsv ausente ou invalido: tabela sem npc/use/trig");
+                x0::log(x0::LogLevel::Warn, "lock.table ok=0 why=missing_sections file=s2u_choice.tsv");
                 return false;
             }
             for (auto& kv : npc)
@@ -291,7 +313,7 @@ namespace s2m_lock
                 if (kv.second == 1) ++nu;
             tab.nuse = nu;
             tab.state = 1;
-            x0::log(sf("NOLA choice: tabela %s: %d NPCs de escolha (%d resolviveis), %d usaveis, %d gatilhos", tab.version.c_str(), (int)npc.size(),
+            x0::log(sf("lock.table ok=1 ver=%s npcs=%d resolved=%d usables=%d trigs=%d", lf_q(tab.version).c_str(), (int)npc.size(),
                        (int)tab.list.size(), nu, (int)tab.trig.size()));
             out = &tab;
             return true;
@@ -363,7 +385,7 @@ namespace s2m_lock
             }
             if (lo)
             {
-                x0::log(sf("NOLA lead mc: trava #%d (%s) do pid %d solta (%.1f s)", lo->r.seq, lo->r.why.c_str(), lo->pid, now - lo->since));
+                x0::log(sf("lock.mc_free pid=%d seq=%d why=%s dur_s=%.1f", lo->pid, lo->r.seq, lf_q(lo->r.why).c_str(), now - lo->since));
                 lo.reset();
             }
             int best = -1;
@@ -371,8 +393,7 @@ namespace s2m_lock
                 if (best < 0 || kv.second < lo_first[best] || (kv.second == lo_first[best] && kv.first < best)) best = kv.first;
             if (best < 0) return;
             lo = McLead{best, cl[best], now};
-            x0::log(sf("NOLA lead mc: trava #%d (%s) dada ao pid %d (primeiro a pedir, %d pedidos): ele lidera, os outros seguem", lo->r.seq, lo->r.why.c_str(), best,
-                       (int)cl.size()));
+            x0::log(sf("lock.mc_grant pid=%d seq=%d why=%s reqs=%d", best, lo->r.seq, lf_q(lo->r.why).c_str(), (int)cl.size()));
         }
 
         std::string lo_out()
@@ -432,7 +453,7 @@ namespace s2m_lock
             if (!mine) return;
             Mine m = *mine;
             mine.reset();
-            x0::log(sf("NOLA lead: trava #%d (%s) solta: %s (%.1f s)", m.seq, m.why.c_str(), why.c_str(), x0::now() - m.at));
+            x0::log(sf("lock.free seq=%d why=%s kind=%s dur_s=%.1f", m.seq, lf_q(why).c_str(), lf_q(m.why).c_str(), x0::now() - m.at));
         }
 
         bool ld_stale()
@@ -441,7 +462,7 @@ namespace s2m_lock
             double age = x0::now() - mine->at;
             double lim = fnum("ldwatchs", 600);
             if (!(age > lim)) return false;
-            ld_free(sf("watchdog b127: dialogo aberto ha mais de %d s (ldwatchs); o outro lado fica livre", (int)lim));
+            ld_free(sf("watchdog_timeout_%ds", (int)lim));
             return true;
         }
 
@@ -450,7 +471,7 @@ namespace s2m_lock
             if (fint("lead", 0) != 1 || !mine) return false;
             if (mine->timed && x0::now() > mine->until)
             {
-                ld_free("tempo");
+                ld_free("timeout");
                 return false;
             }
             if (fint("ldwatch", 1) == 1 && ld_stale()) return false;
@@ -479,7 +500,7 @@ namespace s2m_lock
             LockView p;
             if (ld_peer(p))
             {
-                ld_log("seg" + why, sf("NOLA lead: %s aqui SEGURADO: o outro lado lidera (%s #%d)", why.c_str(), p.why.c_str(), p.seq));
+                ld_log("seg" + why, sf("lock.hold act=%s peer_why=%s peer_seq=%d", lf_q(why).c_str(), lf_q(p.why).c_str(), p.seq));
                 return false;
             }
             if (ld_mine())
@@ -507,7 +528,7 @@ namespace s2m_lock
             m.timed = has_dur;
             m.until = has_dur ? now + dur : 0;
             mine = m;
-            x0::log(sf("NOLA lead: trava #%d tomada (%s em %.0f,%.0f,%.0f): este lado lidera, o outro segue", seq, why.c_str(), x, y, z));
+            x0::log(sf("lock.take seq=%d why=%s x=%.0f y=%.0f z=%.0f", seq, lf_q(why).c_str(), x, y, z));
             return true;
         }
 
@@ -515,18 +536,18 @@ namespace s2m_lock
         {
             if (!ld_mine()) return false;
             ++deny;
-            ld_log("d" + what, sf("NOLA lead: %s do cliente NAO aplicado: o host lidera (trava #%d %s) [%d]", what.c_str(), mine->seq, mine->why.c_str(), deny));
+            ld_log("d" + what, sf("lock.deny act=%s seq=%d why=%s count=%d", lf_q(what).c_str(), mine->seq, lf_q(mine->why).c_str(), deny));
             return true;
         }
 
         bool ld_kill(const Ref& best, const std::string& g)
         {
-            if (ld_deny("tiro em NPC de historia " + g)) return true;
+            if (ld_deny("shot:" + g)) return true;
             double now = x0::now();
             Vec3 q;
             W.npc_pos(best, q);
             if (!(pk && now < pk->until))
-                x0::log(sf("NOLA lead: tiro do cliente em NPC de historia %s aplicado: o cliente lidera %s s (o host segue)", g.c_str(), fstr("ldkill", 3).c_str()));
+                x0::log(sf("lock.kill_lead ok=1 guid=%s dur_s=%s", lf_q(g).c_str(), fstr("ldkill", 3).c_str()));
             pk = PeerKill{q.x, q.y, q.z, now + fnum("ldkill", 3)};
             return false;
         }
@@ -537,22 +558,22 @@ namespace s2m_lock
             {
                 int cur = W.answers_vis(vw);
                 if (nola::diag::enabled()) nola::diag::note("L2|hide|" + std::to_string(vw.address()), "on/cur=" + std::to_string(cur) + "/av=" + (has_av ? std::to_string(av) : std::string("-")), x0::now(), [&] {
-                    return "NOLA L2 dialog answers hide (" + why + "): answers_vis cur=" + std::to_string(cur) + " recorded av=" + (has_av ? std::to_string(av) : std::string("nil"));
+                    return "lock.dlg_hide act=hide why=" + lf_q(why) + " cur=" + std::to_string(cur) + " av=" + (has_av ? std::to_string(av) : std::string("nil"));
                 });
                 if (!has_av && cur >= 0 && cur != 1)
                 {
                     has_av = true;
                     av = cur;
-                    x0::log("NOLA lead: respostas escondidas (" + why + ")");
+                    x0::log("lock.dlg_hide act=hide why=" + lf_q(why));
                 }
                 if (cur >= 0 && cur != 1) W.set_answers_vis(vw, 1);
             }
             else if (has_av)
             {
                 bool ok = W.set_answers_vis(vw, av);
-                x0::log("NOLA lead: respostas devolvidas (" + why + ") ok=" + (ok ? "true" : "false"));
+                x0::log(sf("lock.dlg_hide act=restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
                 if (nola::diag::enabled()) nola::diag::note("L2|hide|" + std::to_string(vw.address()), std::string("off/av=") + std::to_string(av) + (ok ? "/ok" : "/fail"), x0::now(), [&] {
-                    return "NOLA L2 dialog answers restore (" + why + "): answers_vis av=" + std::to_string(av) + " ok=" + (ok ? "true" : "false");
+                    return sf("lock.dlg_hide act=restore ok=%d why=%s av=%d", ok ? 1 : 0, lf_q(why).c_str(), av);
                 });
                 has_av = false;
             }
@@ -573,9 +594,9 @@ namespace s2m_lock
                         d.close_at = now;
                     }
                     if (now - d.close_at < fnum("ldhold", 1)) return;
-                    ld_free("dialogo fechou");
+                    ld_free("dialog_closed");
                 }
-                if (d.mode != "lead") x0::log("NOLA lead: dialogo fechado (" + (d.mode.empty() ? std::string("nil") : d.mode) + ")");
+                if (d.mode != "lead") x0::log("lock.dlg_close mode=" + (d.mode.empty() ? std::string("nil") : lf_q(d.mode)));
                 dlg.reset();
                 return;
             }
@@ -583,7 +604,7 @@ namespace s2m_lock
             {
                 dlg = Dlg{};
                 dlg->t0 = now;
-                if (has_av) ld_hide(vw, false, "dialogo novo");
+                if (has_av) ld_hide(vw, false, "new_dialog");
             }
             Dlg& d = *dlg;
             d.has_close = false;
@@ -592,14 +613,15 @@ namespace s2m_lock
                 int cur = W.answers_vis(vw);
                 nola::diag::note("L2|mode", (d.mode.empty() ? std::string("nil") : d.mode) + "/cur=" + std::to_string(cur) + "/av=" + (has_av ? std::to_string(av) : std::string("-")),
                                  now, [&] {
-                                     return "NOLA L2 dialog mode=" + (d.mode.empty() ? std::string("nil") : d.mode) + " answers_vis=" + std::to_string(cur) +
-                                            " recorded av=" + (has_av ? std::to_string(av) : std::string("nil")) + " held_at=" + std::to_string(now - d.held_at) + " s";
+                                     return sf("lock.dlg_mode mode=%s vis=%d av=%s held_s=%.1f",
+                                               d.mode.empty() ? "nil" : lf_q(d.mode).c_str(), cur,
+                                               has_av ? std::to_string(av).c_str() : "nil", now - d.held_at);
                                  });
             }
             if (d.mode.empty() && fint("qscene", 1) == 1 && W.scene_take())
             {
                 d.mode = "scene";
-                x0::log("NOLA lead: dialogo de cena do host: sem trava, sem fechar, respostas so do host");
+                x0::log("lock.dlg_open mode=scene");
             }
             if (d.mode == "scene")
             {
@@ -609,7 +631,7 @@ namespace s2m_lock
                     d.mode.clear();
                     return;
                 }
-                ld_hide(vw, true, "cena do host");
+                ld_hide(vw, true, "host_scene");
                 return;
             }
             if (d.mode.empty())
@@ -628,7 +650,7 @@ namespace s2m_lock
                     if (s2m_pop::vendorNear(q.x, q.y, q.z, fnum("vendtr", 1500), vh))
                     {
                         d.mode = "vend";
-                        x0::log("NOLA lead: dialogo com vendedor: livre, sem trava (vendtrade/ldblk)");
+                        x0::log("lock.dlg_open mode=vend");
                         return;
                     }
                 }
@@ -637,13 +659,13 @@ namespace s2m_lock
                 {
                     d.mode = "held";
                     d.held_at = now;
-                    x0::log(sf("NOLA lead: dialogo aberto com o outro lado liderando (%s #%d): SEGURADO (respostas escondidas)", p.why.c_str(), p.seq));
+                    x0::log(sf("lock.dlg_open mode=held peer_why=%s peer_seq=%d", lf_q(p.why).c_str(), p.seq));
                 }
                 else if (!x0::is_host() && fint("qbranch", 1) == 1 && fint("qclivendonly", 0) == 1)
                 {
                     d.mode = "held";
                     d.held_at = now;
-                    x0::log("NOLA lead: dialogo de historia iniciado no cliente bloqueado (qclivendonly=1; apenas vendedores livres)");
+                    x0::log("lock.dlg_open mode=held why=qclivendonly");
                 }
                 else
                 {
@@ -658,23 +680,23 @@ namespace s2m_lock
                 {
                     if (nola::diag::enabled())
                         nola::diag::note("L2|dlg", "released-no-close/av=" + (has_av ? std::to_string(av) : std::string("-")), now, [&] {
-                            return "NOLA L2 held dialog released (host no longer leads): view answers_vis=" + std::to_string(W.answers_vis(vw)) + " recorded av=" +
-                                   (has_av ? std::to_string(av) : std::string("nil")) + " close is not attempted";
+                            return sf("lock.dlg_release why=peer_released vis=%d av=%s", W.answers_vis(vw),
+                                      has_av ? std::to_string(av).c_str() : "nil");
                         });
-                    ld_hide(vw, false, "o outro lado soltou a trava");
+                    ld_hide(vw, false, "peer_released");
                     d.mode.clear();
                     return;
                 }
-                ld_hide(vw, true, "o outro lado lidera");
+                ld_hide(vw, true, "peer_leads");
                 if (now - d.held_at >= fnum("ldclose", 4) && now - d.cl >= 0.5)
                 {
                     d.cl = now;
                     ++d.tries;
                     bool ok = W.close_dialog(vw);
-                    if (d.tries == 1) x0::log(std::string("NOLA lead: dialogo segurado fechado (UIDialogClose) ok=") + (ok ? "true" : "false"));
+                    if (d.tries == 1) x0::log(sf("lock.dlg_close ok=%d act=ui_close", ok ? 1 : 0));
                     if (nola::diag::enabled())
                         nola::diag::note("L2|close|" + std::to_string(vw.address()), ok ? "close-ok" : "close-fail", now, [&] {
-                            return "NOLA L2 held dialog view close attempt #" + std::to_string(d.tries) + " mode=" + d.mode + " ok=" + (ok ? "true" : "false");
+                            return sf("lock.dlg_close ok=%d act=ui_close tries=%d mode=%s", ok ? 1 : 0, d.tries, lf_q(d.mode).c_str());
                         });
                 }
             }
@@ -704,10 +726,10 @@ namespace s2m_lock
                     Ref vw = W.dialog_view();
                     if (has(vw) && has_av)
                     {
-                        ld_hide(vw, false, "lead=0");
+                        ld_hide(vw, false, "lead_off");
                         restored = true;
                     }
-                    if (had || restored) x0::log("NOLA lead: desligado (lead=0)");
+                    if (had || restored) x0::log("lock.state on=0 why=lead_off");
                 }
                 return;
             }
@@ -725,15 +747,14 @@ namespace s2m_lock
             {
                 if (!x0::is_host() && p.pid > 0)
                 {
-                    x0::log(sf("NOLA lead mc: empate: este lado e o pid %d tomaram a trava (#%d %s): o host deu ao pid %d, este lado segue", p.pid, mine->seq,
-                               mine->why.c_str(), p.pid));
+                    x0::log(sf("lock.tie winner=peer pid=%d seq=%d why=%s", p.pid, mine->seq, lf_q(mine->why).c_str()));
                     mine.reset();
                     if (dlg && dlg->mode == "lead") dlg->mode.clear();
                 }
                 else if (!x0::is_host())
                 {
-                    x0::log(sf("NOLA lead: empate: os dois tomaram a trava (cliente #%d %s, host #%d %s): o HOST vence, o cliente segue", mine->seq, mine->why.c_str(), p.seq,
-                               p.why.c_str()));
+                    x0::log(sf("lock.tie winner=host my_seq=%d my_why=%s host_seq=%d host_why=%s", mine->seq, lf_q(mine->why).c_str(), p.seq,
+                               lf_q(p.why).c_str()));
                     mine.reset();
                     if (dlg && dlg->mode == "lead") dlg->mode.clear();
                 }
@@ -741,7 +762,7 @@ namespace s2m_lock
                 {
                     has_tie = true;
                     tie_seq = p.seq;
-                    x0::log(sf("NOLA lead: empate com a trava #%d do cliente (%s): o host vence (trava #%d %s)", p.seq, p.why.c_str(), mine->seq, mine->why.c_str()));
+                    x0::log(sf("lock.tie winner=host cli_seq=%d cli_why=%s host_seq=%d host_why=%s", p.seq, lf_q(p.why).c_str(), mine->seq, lf_q(mine->why).c_str()));
                 }
             }
             ld_dlg(now);
@@ -759,7 +780,7 @@ namespace s2m_lock
             }
             int gone = (int)off.size();
             off.clear();
-            x0::log(sf("NOLA lead: NPCs de historia liberados (%s): %d com interacao de volta, %d sumiram", why.c_str(), n, gone));
+            x0::log(sf("lock.blk_free why=%s restored=%d gone=%d", lf_q(why).c_str(), n, gone));
         }
 
         void ld_blk_tick()
@@ -770,7 +791,7 @@ namespace s2m_lock
             if (!hp)
             {
                 if (!off.empty())
-                    ld_blk_free(fint("ldblk", 0) != 1 ? "ldblk=0" : (fint("lead", 0) != 1 ? "lead=0" : "o outro lado soltou a trava"));
+                    ld_blk_free(fint("ldblk", 0) != 1 ? "ldblk_off" : (fint("lead", 0) != 1 ? "lead_off" : "peer_released"));
                 return;
             }
             uint64_t la = 0;
@@ -805,8 +826,8 @@ namespace s2m_lock
                 ++n;
                 lg_note('N', s.ref);
             }
-            if (n > 0) x0::log(sf("NOLA lead: %d NPCs de historia sem interacao aqui (total %d): o outro lado lidera (%s #%d)", n, (int)off.size(), p.why.c_str(), p.seq));
-            if (back > 0) x0::log(sf("NOLA lead: %d NPCs bloqueados morreram: interacao de volta (corpo saqueavel)", back));
+            if (n > 0) x0::log(sf("lock.blk_apply count=%d total=%d peer_why=%s peer_seq=%d", n, (int)off.size(), lf_q(p.why).c_str(), p.seq));
+            if (back > 0) x0::log(sf("lock.blk_dead restored=%d", back));
         }
 
         void led_load()
@@ -928,10 +949,9 @@ namespace s2m_lock
             bool bed_blocked = g_beds_probe && g_beds_probe();
             if (!bed_blocked) W.beds(beds, bedOff);
             if (npcFix + useFix > 0) led_save();
-            std::string bedtxt = bed_blocked ? std::string("bloqueadas agora (nao contadas)") : sf("%d, sem colisao %d", beds, bedOff);
-            x0::log(sf("NOLA ldsave: %s: NPCs vivos %d, sem interacao e nao nossos %d (no registro %d%s); usaveis sem interacao %d (no registro %d%s); camas %s; registro N=%d U=%d",
-                       tag.c_str(), npc, npcOff, npcLed, fix ? sf(", devolvidos %d", npcFix).c_str() : "", useOff, useLed, fix ? sf(", devolvidos %d", useFix).c_str() : "",
-                       bedtxt.c_str(), (int)led_n.size(), (int)led_u.size()));
+            x0::log(sf("lock.ldsave tag=%s npcs=%d npc_off=%d npc_led=%d npc_fix=%d use_off=%d use_led=%d use_fix=%d beds=%d bed_off=%d bed_blocked=%d led_n=%d led_u=%d",
+                       lf_q(tag).c_str(), npc, npcOff, npcLed, npcFix, useOff, useLed, useFix,
+                       bed_blocked ? -1 : beds, bed_blocked ? -1 : bedOff, bed_blocked ? 1 : 0, (int)led_n.size(), (int)led_u.size()));
         }
 
         void lg_tick()
@@ -956,7 +976,7 @@ namespace s2m_lock
             if (wv.k == x0::Val::nil) wv = x0::Val::I(8);
             std::string first = wv.str();
             std::string second = wv.k == x0::Val::i ? std::to_string(wv.iv + 25) : x0::Val::F(wv.num() + 25).str();
-            lg_scan(fint("ldsave", 1) >= 2, sf("pawn #%d +%s s", led_loads, (!led_passes.empty() ? first : second).c_str()));
+            lg_scan(fint("ldsave", 1) >= 2, sf("pawn%d_+%ss", led_loads, (!led_passes.empty() ? first : second).c_str()));
         }
 
         bool guid_cand_match(const Ref& best, const std::string& hex)
@@ -1025,7 +1045,7 @@ namespace s2m_lock
             }
             catch (const std::exception& e)
             {
-                ch_log("kerr", std::string("NOLA choice: erro na identidade do NPC: ") + e.what());
+                ch_log("kerr", "lock.choice_err act=shot_id err=" + lf_q(e.what()));
                 return false;
             }
             if (g.empty()) return false;
@@ -1033,7 +1053,7 @@ namespace s2m_lock
             ++c_shots;
             std::string nm = W.npc_name(best);
             if (nm.empty()) nm = "?";
-            ch_log("k" + g, sf("NOLA choice: tiro do cliente em %s (npc %s) NAO aplicado: so o host decide o destino deste NPC (N3) [%d]", nm.c_str(), g.c_str(), c_shots));
+            ch_log("k" + g, sf("lock.choice_deny act=shot guid=%s npc=%s count=%d", lf_q(g).c_str(), lf_q(nm).c_str(), c_shots));
             return true;
         }
 
@@ -1046,9 +1066,9 @@ namespace s2m_lock
             if (it == T->trig.end() || it->second > fint("n3trig", 2)) return false;
             int tier = it->second;
             std::string s(sid), q(seqs);
-            if (fint("lead", 0) == 1) return ld_deny("gatilho " + s + " seq=" + q);
+            if (fint("lead", 0) == 1) return ld_deny("trig:" + s + ":" + q);
             ++c_trig;
-            ch_log("t" + s, sf("NOLA choice: gatilho do cliente %s seq=%s NAO disparado no host: escolha de historia (N3, nivel %d); o host decide ao entrar [%d]", s.c_str(), q.c_str(), tier, c_trig));
+            ch_log("t" + s, sf("lock.choice_deny act=trig sid=%s seq=%s tier=%d count=%d", lf_q(s).c_str(), lf_q(q).c_str(), tier, c_trig));
             return true;
         }
 
@@ -1060,7 +1080,7 @@ namespace s2m_lock
             auto it = T->trig.find(std::string(sid));
             if (it == T->trig.end() || it->second > fint("n3trig", 2)) return;
             if (!ld_take("trig", x, y, z, true, fnum("ldtrig", 3)) && x0::is_host())
-                x0::log("NOLA lead: o host entrou no gatilho de historia " + std::string(sid) + " com o cliente liderando (o jogo do host dispara sozinho: nao bloqueavel)");
+                x0::log("lock.trig_warn why=host_entered_peer_lead sid=" + lf_q(sid));
         }
 
         bool use_deny(const Ref& obj, std::string_view key)
@@ -1073,9 +1093,9 @@ namespace s2m_lock
             auto it = T->use.find(hx);
             if (it == T->use.end() || it->second != 1) return false;
             std::string k(key);
-            if (fint("lead", 0) == 1) return ld_deny("uso " + k);
+            if (fint("lead", 0) == 1) return ld_deny("use:" + k);
             ++c_use;
-            ch_log("u" + k, sf("NOLA choice: uso do cliente em %s (guid %s) NAO aplicado no host: escolha de historia (N3) [%d]", k.c_str(), hx.c_str(), c_use));
+            ch_log("u" + k, sf("lock.choice_deny act=use key=%s guid=%s count=%d", lf_q(k).c_str(), lf_q(hx).c_str(), c_use));
             return true;
         }
 
@@ -1100,7 +1120,7 @@ namespace s2m_lock
                     if (names.count(c.name) && W.set_active(c.ref, true)) ++n;
             }
             int left = (int)offk.size();
-            if (n > 0) x0::log(sf("NOLA lead: o outro lado soltou a trava: %d prompts devolvidos (%d objetos longe ficam para depois)", n, left));
+            if (n > 0) x0::log(sf("lock.use_restore count=%d far_left=%d", n, left));
             return false;
         }
 
@@ -1140,7 +1160,7 @@ namespace s2m_lock
                 if (n > 0)
                 {
                     ++c_blk;
-                    ch_log("b" + u.key, sf("NOLA choice: %s (guid %s) bloqueado no cliente: %d prompts desligados, so o host usa (N3) [%d]", u.key.c_str(), u.hex.c_str(), n, c_blk));
+                    ch_log("b" + u.key, sf("lock.choice_block act=use key=%s guid=%s prompts=%d count=%d", lf_q(u.key).c_str(), lf_q(u.hex).c_str(), n, c_blk));
                 }
             }
         }
@@ -1149,7 +1169,7 @@ namespace s2m_lock
         {
             if (!vt.has_av || !has(vw)) return;
             bool ok = W.set_answers_vis(vw, vt.av);
-            x0::log("NOLA vendtrade: respostas devolvidas (" + why + ") ok=" + (ok ? "true" : "false"));
+            x0::log(sf("lock.vend_restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
             vt.has_av = false;
         }
 
@@ -1160,7 +1180,7 @@ namespace s2m_lock
                 if (vt.on)
                 {
                     vt.on = false;
-                    x0::log("NOLA vendtrade: desligado no meio (vendtrade=0)");
+                    x0::log("lock.vend_off why=flag_off");
                 }
                 return;
             }
@@ -1175,7 +1195,7 @@ namespace s2m_lock
                     vt.seen = false;
                     return;
                 }
-                if (vt.has_av) vend_show(vw, "dialogo novo");
+                if (vt.has_av) vend_show(vw, "new_dialog");
                 if (vt.seen) return;
                 if (!vt.has_t0)
                 {
@@ -1197,18 +1217,18 @@ namespace s2m_lock
                     if (row || near15)
                         nola::diag::note("SYNC|vend|near", row ? "match" : "outside-vendtr", now, [&] {
                             const s2m_pop::VendHit& h = row ? *row : vh15;
-                            return sf("NOLA SYNC vendtrade: %s kind=%s obj=%s dist=%.0fcm vendtr=%.0fcm",
-                                      row ? "matched" : "OUTSIDE_VENDTR", h.kind.c_str(), h.obj.c_str(), h.dist, vr);
+                            return sf("lock.vend_near ok=%d why=%s kind=%s obj=%s dist_cm=%.0f vendtr_cm=%.0f",
+                                      row ? 1 : 0, row ? "matched" : "outside_vendtr", lf_q(h.kind).c_str(), lf_q(h.obj).c_str(), h.dist, vr);
                         });
                 }
                 if (!row) return;
                 int hint = W.trade_hint_vis(vw);
                 bool tech = row->kind == "technician";
                 std::string fn = tech ? "UIDialogOpenUpgrade" : "UIDialogOpenTrade";
-                std::string tag = sf("%s %s a %.0f m (dica de troca visibilidade=%s)", row->kind.c_str(), row->obj.c_str(), row->dist / 100, hint >= 0 ? std::to_string(hint).c_str() : "nil");
                 if (fint("vendtrade", 0) != 1)
                 {
-                    x0::log("NOLA vendtrade: TESTE dialogo com " + tag + " -> " + fn + " (vendtrade=2: nada feito)");
+                    x0::log(sf("lock.vend_open act=dry_run kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s",
+                               lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
                     return;
                 }
                 int cur = W.answers_vis(vw);
@@ -1222,7 +1242,8 @@ namespace s2m_lock
                 vt.on = true;
                 vt.st = "open";
                 vt.t1 = now;
-                x0::log("NOLA vendtrade: dialogo com " + tag + "; respostas escondidas; " + fn + " ok=" + (ok ? "true" : "false"));
+                x0::log(sf("lock.vend_open ok=%d kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s",
+                           ok ? 1 : 0, lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
                 return;
             }
             if (vt.st == "open")
@@ -1230,28 +1251,28 @@ namespace s2m_lock
                 if (!has(vw))
                 {
                     vt.st = "trade";
-                    x0::log(sf("NOLA vendtrade: tela de troca aberta (%.1f s)", now - vt.t1));
+                    x0::log(sf("lock.vend_state act=trade_opened dur_s=%.1f", now - vt.t1));
                 }
                 else if (now - vt.t1 >= 3)
                 {
                     vt.on = false;
-                    vend_show(vw, "a vista do dialogo continuou visivel 3 s; sem tela de troca");
+                    vend_show(vw, "no_trade_view_3s");
                 }
             }
             else if (vt.st == "trade")
             {
                 if (has(vw))
                 {
-                    vend_show(vw, "troca fechada");
+                    vend_show(vw, "trade_closed");
                     bool ok = W.close_dialog(vw);
                     vt.st = "closing";
                     vt.t1 = now;
-                    x0::log(std::string("NOLA vendtrade: troca fechada; UIDialogClose ok=") + (ok ? "true" : "false"));
+                    x0::log(sf("lock.vend_state ok=%d act=trade_close_dlg", ok ? 1 : 0));
                 }
                 else if (!W.interacted_actor(nullptr))
                 {
                     vt.on = false;
-                    x0::log("NOLA vendtrade: troca fechada e o dialogo ja tinha terminado");
+                    x0::log("lock.vend_state act=trade_closed_dlg_gone");
                 }
             }
             else if (vt.st == "closing")
@@ -1259,29 +1280,29 @@ namespace s2m_lock
                 if (!has(vw))
                 {
                     vt.on = false;
-                    x0::log(sf("NOLA vendtrade: dialogo fechado (%.1f s)", now - vt.t1));
+                    x0::log(sf("lock.vend_state act=dlg_closed dur_s=%.1f", now - vt.t1));
                 }
                 else if (now - vt.t1 >= 2)
                 {
                     vt.on = false;
-                    x0::log("NOLA vendtrade: a vista nao fechou em 2 s; dialogo devolvido ao jogador");
+                    x0::log("lock.vend_state ok=0 act=dlg_close_timeout dur_s=2");
                 }
             }
         }
 
         void role_changed()
         {
-            if (!off.empty()) ld_blk_free("role changed");
+            if (!off.empty()) ld_blk_free("role_changed");
             if (has_av)
             {
                 Ref vw = W.dialog_view();
-                if (has(vw)) ld_hide(vw, false, "role changed");
+                if (has(vw)) ld_hide(vw, false, "role_changed");
                 has_av = false;
             }
             if (vt.has_av)
             {
                 Ref vw = W.vend_view();
-                if (has(vw)) vend_show(vw, "role changed");
+                if (has(vw)) vend_show(vw, "role_changed");
             }
             vt = VendTrade{};
             mine.reset();
@@ -1383,7 +1404,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every(x0::LogLevel::Error, "lock_trig_deny", 10.0, "NOLA lock: trig_deny threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_trig_deny", 10.0, "lock.err act=trig_deny err=exception");
             return false;
         }
     }
@@ -1397,7 +1418,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every(x0::LogLevel::Error, "lock_trig_entered", 10.0, "NOLA lock: trig_entered threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_trig_entered", 10.0, "lock.err act=trig_entered err=exception");
         }
     }
 
@@ -1410,7 +1431,7 @@ namespace s2m_lock
         }
         catch (...)
         {
-            x0::log_every(x0::LogLevel::Error, "lock_use_deny", 10.0, "NOLA lock: use_deny threw exception");
+            x0::log_every(x0::LogLevel::Error, "lock_use_deny", 10.0, "lock.err act=use_deny err=exception");
             return false;
         }
     }
@@ -1438,8 +1459,8 @@ namespace s2m_lock
         if (!ep.on && (sleeping || (g_mq.has && g_mq.at >= ep.since - x0::fd("mqwin", 15))))
         {
             ep.on = true;
-            x0::log(sf("NOLA mq: %s do host e de MISSAO PRINCIPAL (%s)", dialog ? "dialogo" : "cinematica",
-                       sleeping ? "dormindo" : sf("%s ha %.1f s", g_mq.sid.c_str(), now - g_mq.at).c_str()));
+            if (sleeping) x0::log(sf("lock.mq kind=%s why=sleeping", dialog ? "dialog" : "cinematic"));
+            else x0::log(sf("lock.mq kind=%s sid=%s age_s=%.1f", dialog ? "dialog" : "cinematic", lf_q(g_mq.sid).c_str(), now - g_mq.at));
         }
         return ep.on ? 1 : 0;
     }
@@ -1759,16 +1780,16 @@ namespace s2m_lock
             if (!g_vtd.active) return;
             const bool endOpen = static_cast<bool>(dialog_on_screen(0.05));
             const std::string st = nola::time::st(x0::wall_ms());
-            x0::log(sf("NOLA vendtap: actor=%s uid=%s alive=%d own=%d pos=(%.0f,%.0f,%.0f) npc_int=%d ic=%d/%d vend15=%s vendtr=%.0f(in=%d) dlg_open=%d(at=%dms,end=%d) hint=%d ans=%d peer_lead=%d flags=(qmuteact=%d vendtrade=%d ldblk=%d)%s",
-                       g_vtd.actor.c_str(), g_vtd.uid.empty() ? "-" : g_vtd.uid.c_str(), g_vtd.alive, g_vtd.own,
+            x0::log(sf("lock.vend_tap actor=%s uid=%s alive=%d own=%d x=%.0f y=%.0f z=%.0f npc_int=%d ic_act=%d ic_tot=%d vend15=%s vendtr_cm=%.0f vend_in=%d dlg_open=%d dlg_at_ms=%d dlg_end=%d hint=%d ans=%d peer_lead=%d qmuteact=%d vendtrade=%d ldblk=%d%s",
+                       lf_q(g_vtd.actor).c_str(), g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(), g_vtd.alive, g_vtd.own,
                        g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, g_vtd.npcInt, g_vtd.icAct, g_vtd.icTot,
-                       g_vtd.vend15.c_str(), g_vtd.vendTr, g_vtd.vendIn,
+                       lf_q(g_vtd.vend15).c_str(), g_vtd.vendTr, g_vtd.vendIn,
                        g_vtd.dlgOpen, g_vtd.dlgAtMs, endOpen ? 1 : 0, g_vtd.hint, g_vtd.ans, g_vtd.peerLead,
                        g_vtd.fQmute, g_vtd.fVtrade, g_vtd.fLdblk, st.c_str()));
             if (nola::diag::enabled())
                 nola::diag::note("SYNC|vend|tap|" + g_vtd.vend15, g_vtd.dlgOpen ? "open" : "no_dlg", now, [&] {
-                    return sf("NOLA SYNC vendtap: vend=%s uid=%s dlg=%d at=%dms hint=%d ans=%d%s",
-                              g_vtd.vend15.c_str(), g_vtd.uid.empty() ? "-" : g_vtd.uid.c_str(),
+                    return sf("lock.vend_tap vend=%s uid=%s dlg=%d at_ms=%d hint=%d ans=%d%s",
+                              lf_q(g_vtd.vend15).c_str(), g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(),
                               g_vtd.dlgOpen, g_vtd.dlgAtMs, g_vtd.hint, g_vtd.ans, st.c_str());
                 });
             g_vtd.active = false;
@@ -1905,7 +1926,7 @@ X0_MODULE(lock)
         if (s_skipLogN <= 3 || now - s_skipLogAt >= 5.0)
         {
             s_skipLogAt = now;
-            x0::logf("NOLA lock: skip_gate blocked (%s) n=%d in_scene=%d scene_take=%d in_vendor=%d host_open=%d",
+            x0::logf("lock.skip_gate why=%s n=%d in_scene=%d scene_take=%d in_vendor=%d host_open=%d",
                      why, s_skipLogN, s2m_lock::in_scene() ? 1 : 0, s2m_solo_scene_take() ? 1 : 0,
                      s2m_lock::in_vendor() ? 1 : 0, s2m_solo_host_scene_open() ? 1 : 0);
         }

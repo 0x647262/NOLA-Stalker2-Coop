@@ -1,0 +1,19 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=20
+TICK 2
+CALL AN1.ForceActivateOnce()
+LOG world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0 dist_cm=10
+CALL AN3.ForceActivateOnce()
+LOG world.anom_rx ok=1 act=force_activate ent=2;BP_CarouselAnomaly_C;2100,0,0 dist_cm=100
+LOG world.anom_unlisted src=recv cls=BP_Nope_C cooldown_s=3 height_cm=200 radius_cm=250 shape=0
+LOG world.anom_rx ok=0 why=not_found ent=3;BP_Nope_C;5,5,5 radius_cm=300 nearest=none_same_cls any_cls=BP_ElectroAnomaly_C any_cm=9
+LOG world.anom_rx ok=0 why=not_found ent=4;BP_ElectroAnomaly_C;9000,9000,0 radius_cm=300 nearest_cm=12587
+TICK 3
+TICK 4
+CALL AN3.ForceActivateOnce()
+LOG world.anom_rx ok=1 act=force_activate ent=5;BP_CarouselAnomaly_C;2000,0,0 dist_cm=0
+TICK 5
+QUIET 10,0,500,5
+QUIET 2100,0,500,5
+QUIET 2000,0,500,7
+END fails=0 flushes=0

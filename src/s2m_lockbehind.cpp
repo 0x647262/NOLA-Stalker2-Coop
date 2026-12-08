@@ -36,13 +36,13 @@ namespace
         std::string text, trig;
         if (!x0::data("s2u_lockbehind.tsv", text) || !x0::data("s2u_triggers.tsv", trig))
         {
-            x0::log("NOLA lockbehind: falta s2u_lockbehind.tsv ou s2u_triggers.tsv: portas fecham como no jogo original");
+            x0::log(x0::LogLevel::Warn, "lockbehind.load ok=0 why=missing_tsv");
             return false;
         }
         int n = lockbehind::parse(text, g.tab);
         int v = lockbehind::parse_vols(trig, g.tab.trigs, g.vols);
         g.loaded = n > 0 && v > 0 ? 1 : -1;
-        x0::logf("NOLA lockbehind: tabela carregada (%d nos que fecham portas atras do jogador, %d gatilhos com volume; %d nos com mais de um gatilho ficam no original)", n, v, static_cast<int>(g.tab.multi));
+        x0::logf("lockbehind.load ok=%d nodes=%d vols=%d multi_skip=%d", g.loaded > 0 ? 1 : 0, n, v, static_cast<int>(g.tab.multi));
         return g.loaded > 0;
     }
 
@@ -60,8 +60,8 @@ namespace
             c.s(L"SID", a2w(p.node));
             ok = c.run();
         }
-        if (in < 0) x0::logf("NOLA lockbehind: liberado sem esperar (%s): no %s iniciado ok=%d", p.trig.c_str(), p.node.c_str(), ok ? 1 : 0);
-        else x0::logf("NOLA lockbehind: todos dentro de %s (%d de %d): no %s iniciado ok=%d", p.trig.c_str(), in, of, p.node.c_str(), ok ? 1 : 0);
+        if (in < 0) x0::logf("lockbehind.release ok=%d why=immediate node=%s trig=%s", ok ? 1 : 0, p.node.c_str(), p.trig.c_str());
+        else x0::logf("lockbehind.release ok=%d why=all_in node=%s trig=%s in=%d total=%d", ok ? 1 : 0, p.node.c_str(), p.trig.c_str(), in, of);
     }
 
     std::vector<lockbehind::Pos> positions(const std::vector<int>& live)
@@ -86,7 +86,7 @@ namespace
         const int of = static_cast<int>(g.live.size());
         ReleaseSRWLockExclusive(&g_lk);
         if (all.empty()) return;
-        x0::logf("NOLA lockbehind: %s: %d no(s) segurado(s) iniciados agora para a missao nao travar", why, static_cast<int>(all.size()));
+        x0::logf("lockbehind.flush why=%s count=%d", why, static_cast<int>(all.size()));
         for (auto& p : all) start_node(p, -1, of);
     }
 
@@ -98,7 +98,7 @@ namespace
         if (!g.downReg)
         {
             g.downReg = true;
-            x0::hot::on_shutdown([] { flush("modulo descarregado (hot reload)"); });
+            x0::hot::on_shutdown([] { flush("hot_reload"); });
         }
         const uint64_t w = x0::world().address();
         if (w != g.world)
@@ -108,7 +108,7 @@ namespace
             lockbehind::drain(g.gate);
             g.allow.clear();
             ReleaseSRWLockExclusive(&g_lk);
-            if (dropped) x0::logf("NOLA lockbehind: mundo trocado: %d no(s) segurado(s) do mundo anterior descartados", static_cast<int>(dropped));
+            if (dropped) x0::logf("lockbehind.reset why=world_change dropped=%d", static_cast<int>(dropped));
             g.world = w;
         }
         const bool on = x0::coop() && x0::is_host() && x0::fi("lockbehind", 1) == 1 && table();
@@ -116,7 +116,7 @@ namespace
         if (on != g.wasOn)
         {
             g.wasOn = on;
-            x0::logf("NOLA lockbehind: %s", on ? "ligado: portas que fecham atras do jogador esperam todos os jogadores conectados" : "desligado: comportamento original");
+            x0::logf("lockbehind.state on=%d", on ? 1 : 0);
         }
         std::vector<int> live{lockbehind::kHost};
         if (on)
@@ -150,9 +150,9 @@ extern "C" void s2m_lockbehind_tick() { tick(); }
 
 extern "C" bool s2m_lockbehind_on() { return g_on != 0; }
 
-extern "C" void s2m_lockbehind_before_save() { flush("antes do save"); }
+extern "C" void s2m_lockbehind_before_save() { flush("before_save"); }
 
-extern "C" void s2m_lockbehind_world_exit() { flush("saida do mundo"); }
+extern "C" void s2m_lockbehind_world_exit() { flush("world_exit"); }
 
 extern "C" bool s2m_lockbehind_hold(const wchar_t* nodeLower)
 {
@@ -175,7 +175,7 @@ extern "C" bool s2m_lockbehind_hold(const wchar_t* nodeLower)
         of = static_cast<int>(g.live.size());
     }
     ReleaseSRWLockExclusive(&g_lk);
-    if (r && fresh && copy) x0::logf("NOLA lockbehind: copia %s_S2Q segurada junto: os clientes nao recebem o fechamento ate todos entrarem", r->node.c_str());
-    if (r && fresh && !copy) x0::logf("NOLA lockbehind: no %s segurado: %d de %d jogadores dentro do gatilho %s, a porta fica aberta ate todos entrarem", r->node.c_str(), in, of, r->trig.c_str());
+    if (r && fresh && copy) x0::logf("lockbehind.hold act=hold_copy node=%s copy=%s_S2Q", r->node.c_str(), r->node.c_str());
+    if (r && fresh && !copy) x0::logf("lockbehind.hold act=hold node=%s trig=%s in=%d total=%d", r->node.c_str(), r->trig.c_str(), in, of);
     return r != nullptr;
 }

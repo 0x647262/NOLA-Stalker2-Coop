@@ -14,6 +14,27 @@ namespace x0::in
     static bool up_az(char c) { return c >= 'A' && c <= 'Z'; }
     static bool tag_ch(char c) { return up_az(c) || (c >= '0' && c <= '9'); }
     static bool lspace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+    static std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
 
     std::vector<TagSpan> x1_tags(std::string_view x1)
     {
@@ -424,7 +445,7 @@ namespace x0::in
             if (has_pid && logs)
             {
                 char b[200];
-                std::snprintf(b, sizeof b, "NOLA netrel: nova sessao do outro lado -> %d pendentes e %d vistos esquecidos", (int)p.size(), (int)seen.size());
+                std::snprintf(b, sizeof b, "net.rel_reset pend=%d seen=%d why=peer_new_session", (int)p.size(), (int)seen.size());
                 logs->push_back(b);
             }
             has_pid = peer_id != nullptr;
@@ -476,7 +497,7 @@ namespace x0::in
                         seen[kbuf] = now;
                         hold.push_back({kbuf, now});
                         ++s.rin;
-                        if (s.rin <= 20 && logs) logs->push_back("NOLA netrel: recebido de novo (perdido na falha da rede): " + cut(kbuf, 160));
+                        if (s.rin <= 20 && logs) logs->push_back("net.rel_recover item=" + lf_q(cut(kbuf, 160)));
                     }
                 }
             }
@@ -670,7 +691,7 @@ namespace x0::in
             std::sort(expired.begin(), expired.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
             std::string mxs = lua_num_str_or_int(mx);
             for (const auto& [eo, ek] : expired)
-                logs->push_back("NOLA netrel: desisti (sem ack em " + mxs + " s): " + cut(ek, 160));
+                logs->push_back("net.rel_drop why=ack_timeout timeout_s=" + mxs + " item=" + lf_q(cut(ek, 160)));
         }
         if (!join.empty())
         {
@@ -700,7 +721,7 @@ namespace x0::in
                 {
                     it->second.rs = true;
                     ++s.rs;
-                    if (s.rs <= 20 && logs) logs->push_back("NOLA netrel: sem ack, reenviado: " + cut(k, 160));
+                    if (s.rs <= 20 && logs) logs->push_back("net.rel_resend item=" + lf_q(cut(k, 160)));
                 }
             }
             keepq.emplace_back(std::move(k), qo);
@@ -790,7 +811,7 @@ namespace x0::in
             if ((s.rs + s.rin + s.dup + s.gone > 0 || np > 0) && logs)
             {
                 char b[300];
-                std::snprintf(b, sizeof b, "NOLA netrel 10 s: pendentes=%d reenviados=%d recebidos_de_novo=%d duplicados_ignorados=%d desistidos=%d ack=%lld/%lld", np, s.rs, s.rin, s.dup, s.gone,
+                std::snprintf(b, sizeof b, "net.rel10 pend=%d resend=%d rx_recover=%d dup=%d drop=%d ack_rx=%lld ack_tx=%lld", np, s.rs, s.rin, s.dup, s.gone,
                               (long long)ack, (long long)n);
                 logs->push_back(b);
             }
@@ -946,16 +967,16 @@ namespace x0::in
         for (int v = nv; v < was; ++v)
         {
             vw[(size_t)v] = View{};
-            logs.push_back("NOLA x0 bridge: view " + std::to_string(v) + " closed (the relay now has " + std::to_string(nv) + " view(s))");
+            logs.push_back("bridge.view_close view=" + std::to_string(v) + " views=" + std::to_string(nv));
         }
         if (changed && ros.on)
         {
             std::string pl;
-            for (auto& e : ros.peers) pl += (pl.empty() ? "" : " ") + std::to_string(e.pid) + ":" + e.st;
-            char b[160];
-            std::snprintf(b, sizeof b, "NOLA ROSTER: %s, me pid %d, max %d clients, full=%d, seq %llu: ", is_host() ? "hub host" : "client", is_host() ? 0 : ros.you, ros.max, (int)ros.full,
-                          (unsigned long long)ros.seq);
-            logs.push_back(b + (pl.empty() ? std::string("no clients") : pl));
+            for (auto& e : ros.peers) pl += (pl.empty() ? "" : ",") + std::to_string(e.pid) + ":" + e.st;
+            char b[200];
+            std::snprintf(b, sizeof b, "bridge.roster mode=%s pid=%d max=%d full=%d seq=%llu peers=%s", is_host() ? "hub_host" : "client", is_host() ? 0 : ros.you, ros.max, (int)ros.full,
+                          (unsigned long long)ros.seq, pl.empty() ? "none" : pl.c_str());
+            logs.push_back(b);
         }
         (void)t;
     }
@@ -1315,8 +1336,7 @@ namespace x0::in
                 if (!real) vw[0].snap.recv = -1;
                 if (!was && peer.p.left)
                     nola::diag::note("C1|bye|" + bsid, real ? "real" : "synthetic", t, [&] {
-                        return "NOLA PEER BYE origin=" + std::string(real ? "real T_BYE" : "synthetic CRx::drop roster departure") + " sid=" + bsid +
-                               (real ? ": the other game is closing" : ": NOT a close; the peer may still be live");
+                        return "bridge.peer_bye view=0 origin=" + std::string(real ? "real" : "synthetic") + " sid=" + lf_q(bsid);
                     });
             }
         }
@@ -1364,8 +1384,8 @@ namespace x0::in
                     if (!real) w.snap.recv = -1;
                     if (!was && w.peer.p.left)
                         nola::diag::note("C1|vbye|" + std::to_string(v) + "|" + bsid, real ? "real" : "synthetic", t, [&] {
-                            return "NOLA PEER BYE view " + std::to_string(v) + " pid " + std::to_string(view_pid(v)) + " sid=" + bsid + " origin=" +
-                                   (real ? "real T_BYE" : "synthetic CRx::drop (roster departure, not a close)") + (real ? ": that player closed the game" : "");
+                            return "bridge.peer_bye view=" + std::to_string(v) + " pid=" + std::to_string(view_pid(v)) + " origin=" +
+                                   std::string(real ? "real" : "synthetic") + " sid=" + lf_q(bsid);
                         });
                 }
             }
@@ -1419,11 +1439,11 @@ namespace x0::in
         if (!s.ok)
         {
             std::string rv = s.v >= 0 ? std::to_string(s.v) : std::string("nil");
-            proto_err = "remoto v=" + rv + " local v=2";
+            proto_err = "remote_v=" + rv + " local_v=2";
             if (t - proto_log_at >= 10)
             {
                 proto_log_at = t;
-                logs.push_back("PROTO ERRO: formato de snapshot incompativel (" + proto_err + "); snapshot remoto IGNORADO. Ponha o mesmo main.lua e o mesmo relay nos dois PCs.");
+                logs.push_back("net.proto_err view=" + std::to_string(v) + " remote_v=" + rv + " local_v=2 act=ignore");
             }
             w.last_in_text.clear();
             w.has_merged = false;
@@ -1726,7 +1746,7 @@ namespace x0
         std::lock_guard<std::recursive_mutex> g(B.mu);
         auto taken = [&](Mod by)
         {
-            log("NOLA x0 bridge: tag " + std::string(tag) + " already owned by " + mod_name(by) + "; " + mod_name(m) + " refused");
+            log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) + " owner=" + mod_name(by) + " why=already_owned");
             return false;
         };
         for (auto& o : B.own) if (o.tag == tag) return taken(o.m);
@@ -1744,13 +1764,13 @@ namespace x0
             {
                 if (o.m != m || o.pv)
                 {
-                    log("NOLA x0 bridge: hub producer for tag " + std::string(tag) + " refused (" + mod_name(m) + ")");
+                    log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) + " why=hub_conflict");
                     return false;
                 }
                 o.pv = std::move(p);
                 return true;
             }
-        log("NOLA x0 bridge: hub producer for tag " + std::string(tag) + " refused: no own_tag (" + mod_name(m) + ")");
+        log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) + " why=no_own_tag");
         return false;
     }
     void on_tag_view(Mod m, std::string_view tag, ConsumerV c)
@@ -1801,13 +1821,13 @@ namespace x0
         for (auto& o : B.own)
             if (o.tag == tag)
             {
-                log("NOLA x0 bridge: tag " + std::string(tag) + " already owned by " + mod_name(o.m) + "; " + mod_name(m) + " refused");
+                log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) + " owner=" + mod_name(o.m) + " why=already_owned");
                 return false;
             }
         for (auto& o : B.ownv)
             if (o.tag == tag)
             {
-                log("NOLA x0 bridge: tag " + std::string(tag) + " already owned by " + mod_name(o.m) + "; " + mod_name(m) + " refused");
+                log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) + " owner=" + mod_name(o.m) + " why=already_owned");
                 return false;
             }
         B.own.push_back({m, std::string(tag), std::move(p), std::string(), false});

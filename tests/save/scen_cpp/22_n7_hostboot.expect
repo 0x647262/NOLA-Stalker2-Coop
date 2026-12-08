@@ -21,19 +21,19 @@ CMD file saved/STEAM/SaveGames/Data/22222222222222222222222222222222.sav BBBBBBB
 CMD part B 5,3,c6ad219ea28b4,0,0,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: save do cliente carregado; 3 eventos do host ja estao nele (client_applied.txt)
-LOG NOLA n7: host na sessao 1: cargas=0 saves=0 kh=3 geracao=5 pasta_de_saves=propria
-LOG NOLA n7boot: o save carregado do cliente casa com o do host (campanha c6ad219ea28b4, 3 passos, host 3)
+LOG save.applied act=loaded events=3
+LOG save.session sess=1 hl=0 hs=0 kh=3 gen=5 shared=0
+LOG save.boot act=hostinvsave cli_n=3 kh=3
 CMD t 3
 CMD part B 5,3,c6ad219ea28b4,0,1,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave1: host salvou (#1, kh=3, campanha c6ad219ea28b4): o cliente salva agora
+LOG save.csave1 act=arm hs=1 kh=3 cid=c6ad219ea28b4
 CMD t 22
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB forcedAutoSave
-LOG NOLA csave: XTriggerForcedAutoSave ok=true 
+LOG save.csave act=autosave ok=1 leave=0
 CMD stamp STEAM=2:2;NULL=-
 CMD file saved/STEAM/SaveGames/Data/11111111111111111111111111111111.sav DDDDDDDDDDDDDDDDDDDDDDDDDDDD-one-saved
 CMD t 24
@@ -42,35 +42,35 @@ STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 30
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: jogo do cliente salvo (arquivo de saves mudou); 3 eventos do host registrados como contidos nele
-LOG NOLA csave1: save do cliente = par do save #1 do host (kh=3, campanha c6ad219ea28b4); o cliente tinha 3 passos aplicados
-LOG NOLA n7sv: save do cliente 11111111 guarda 3 passos do host (par #1, 1 guardados) em 0,0,0
+LOG save.csave ok=1 why=file_changed events=3
+LOG save.csave1 ok=1 hs=1 kh=3 cid=c6ad219ea28b4 cli_n=3 next_hs=0
+LOG save.pair_rec ok=1 save=11111111 kh=3 seq=1 rows=1 pos=0,0,0
 CMD t 31
 CMD part J 4,J,q2,n2,go,s2|5,N,sid5
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB quest J q2 n2 go s2 true
-LOG NOLA quest: cliente seq=4 J q2 n2 go s2 -> true 
+LOG save.quest ok=1 seq=4 kind=J res=true a=q2 b=n2 c=go sid=s2
 STUB quest N nil nil nil sid5 true
-LOG NOLA quest: cliente seq=5 N nil nil nil sid5 -> true 
+LOG save.quest ok=1 seq=5 kind=N res=true a=nil b=nil c=nil sid=sid5
 CMD nopart J
 CMD t 33
 CMD part J 6,J,q3,n3,go,s3
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB quest J q3 n3 go s3 true
-LOG NOLA quest: cliente seq=6 J q3 n3 go s3 -> true 
+LOG save.quest ok=1 seq=6 kind=J res=true a=q3 b=n3 c=go sid=s3
 CMD nopart J
 CMD t 35
 CMD part B 5,6,c6ad219ea28b4,0,2,6,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave1: host salvou (#2, kh=6, campanha c6ad219ea28b4): o cliente salva agora
+LOG save.csave1 act=arm hs=2 kh=6 cid=c6ad219ea28b4
 CMD t 55
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 STUB forcedAutoSave
-LOG NOLA csave: XTriggerForcedAutoSave ok=true 
+LOG save.csave act=autosave ok=1 leave=0
 CMD stamp STEAM=3:3;NULL=-
 CMD file saved/STEAM/SaveGames/Data/22222222222222222222222222222222.sav EEEEEEEEEEEEEEEEEEEEEEEEEEEE-two-saved
 CMD t 57
@@ -79,16 +79,16 @@ STUB lrDrop join_park parceiro de volta / descongelado
 CMD t 63
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave: jogo do cliente salvo (arquivo de saves mudou); 6 eventos do host registrados como contidos nele
-LOG NOLA csave1: save do cliente = par do save #2 do host (kh=6, campanha c6ad219ea28b4); o cliente tinha 6 passos aplicados
-LOG NOLA n7sv: save do cliente 22222222 guarda 6 passos do host (par #2, 2 guardados) em 0,0,0
+LOG save.csave ok=1 why=file_changed events=6
+LOG save.csave1 ok=1 hs=2 kh=6 cid=c6ad219ea28b4 cli_n=6 next_hs=0
+LOG save.pair_rec ok=1 save=22222222 kh=6 seq=2 rows=2 pos=0,0,0
 CMD t 70
 CMD peer up 2 1
 CMD part B 5,6,c6ad219ea28b4,0,2,-1,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7: host na sessao 2: cargas=0 saves=2 kh=nil geracao=5 pasta_de_saves=propria
-LOG NOLA n7: host voltou em nova sessao 2 com o cliente no mundo: decisao de boot rearmada (6 passos aplicados aqui)
+LOG save.session sess=2 hl=0 hs=2 kh=nil gen=5 shared=0
+LOG save.boot act=rearm sess=2 cli_n=6
 CMD t 71
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -96,15 +96,14 @@ CMD t 75
 CMD part B 5,6,c6ad219ea28b4,0,2,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA n7boot: o save carregado do cliente tem 6 passos do host e o save do host so 3 (adiantado) -> carrego o save pareado 11111111 (3 passos do host, campanha c6ad219ea28b4)
-LOG NOLA n7sv: host voltou ao save com 3 passos -> save pareado do cliente 11111111 (3 passos, par #1) copiado por cima do mais novo 22222222 (6 passos; copia em n7sv_backup.sav; 1 pares do ramo abandonado largados); XLoadLastSave carrega o pareado
-STUB loadLastSave
-LOG NOLA n7: host voltou no tempo -> retrato do cliente: 0 itens, dinheiro 500; XLoadLastSave ok=true 
+LOG save.boot act=hostinvsave cli_n=6 kh=3
 CMD t 80
 CMD part B 5,7,c6ad219ea28b4,0,3,3,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG NOLA csave1: host salvou (#3, kh=3, campanha c6ad219ea28b4): o cliente salva agora
+LOG save.csave1 act=arm hs=3 kh=3 cid=c6ad219ea28b4
 CMD t 90
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
+STUB forcedAutoSave
+LOG save.csave act=autosave ok=1 leave=0

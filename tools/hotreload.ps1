@@ -50,7 +50,7 @@ foreach ($k in $Sides) { if (-not $Map.ContainsKey($k)) { throw "unknown side $k
 
 if ($Status) {
     foreach ($k in $Sides) {
-        $l = Select-String -LiteralPath (LogOf $k) -Pattern 'NOLA hot reload' -ErrorAction SilentlyContinue | Select-Object -Last 3
+        $l = Select-String -LiteralPath (LogOf $k) -Pattern 'hot\.(reload|stub_init|lua_)' -ErrorAction SilentlyContinue | Select-Object -Last 3
         Say "$k running=$(Running $k)"
         foreach ($x in $l) { Say "  $($x.Line)" }
     }
@@ -90,11 +90,11 @@ $bad = 0
 while ($left.Count -and ((Get-Date) - $t0).TotalSeconds -lt $TimeoutSec) {
     foreach ($k in @($left)) {
         $txt = LogFrom (LogOf $k) $off[$k]
-        $m = [regex]::Match($txt, "NOLA hot reload: (gen \d+ -> \d+ token=$token ok[^\r\n]*|FAILED token=$token[^\r\n]*)")
+        $m = [regex]::Match($txt, "hot\.reload (ok=1 from_gen=\d+ to_gen=\d+ token=$token[^\r\n]*|ok=0 token=$token[^\r\n]*)")
         if ($m.Success) {
             $s = ((Get-Date) - $t0).TotalSeconds
             Say ("{0} {1:N1} s: {2}" -f $k, $s, $m.Groups[1].Value)
-            if ($m.Groups[1].Value -like 'FAILED*') { $bad++ }
+            if ($m.Groups[1].Value -like 'ok=0*') { $bad++ }
             [void]$left.Remove($k)
         } elseif (-not (Running $k)) {
             Say "$k process is gone (crash?)"; $bad++; [void]$left.Remove($k)

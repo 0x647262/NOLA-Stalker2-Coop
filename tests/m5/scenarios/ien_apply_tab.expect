@@ -1,0 +1,55 @@
+TICK 1
+TICK 2
+LOG world.ien_tab_load ok=1 file=s2u_actions.tsv classes=320
+CALL LV1.IsEnabled()
+CALL LV1.BndEvt__BP_Lever_Vertical_SingleClickLeverDown_K2Node_ComponentBoundEvent_1_InteractSignature__DelegateSignature()
+CALL LV1.IsEnabled()
+CALL LV1.PauseSkeletalComponent(false)
+CALL LV1.StateChange()
+CALL LV1.IsEnabled()
+LOG world.ien_tab cls=BP_Lever_Vertical_C from=0 to=1 via=BndEvt__BP_Lever_Vertical_SingleClickLev,PauseSkeletalComponent now=1
+CALL LV2.IsEnabled()
+CALL LV2.BndEvt__BP_Lever_Vertical_SingleClickLeverUp_K2Node_ComponentBoundEvent_2_InteractSignature__DelegateSignature()
+CALL LV2.IsEnabled()
+CALL LV2.PauseSkeletalComponent(false)
+CALL LV2.StateChange()
+CALL LV2.IsEnabled()
+LOG world.ien_tab cls=BP_Lever_Vertical_C from=0 to=1 via=BndEvt__BP_Lever_Vertical_SingleClickLev,PauseSkeletalComponent now=1
+CALL H1.IsEnabled()
+CALL H1.BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_4_InteractSignature__DelegateSignature()
+CALL H1.BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_0_InteractSignature__DelegateSignature()
+CALL H1.IsEnabled()
+CALL H1.SetEnabled(true)
+CALL H1.PauseSkeletalComponent(false)
+CALL H1.StateChange()
+CALL H1.IsEnabled()
+LOG world.ien_tab cls=BP_BunkerHatch_Valve_C from=0 to=1 via=BndEvt__BP_BunkerHatch_Valve_SingleClick,BndEvt__BP_BunkerHatch_Valve_SingleClick,SetEnabled,PauseSkeletalComponent now=1
+CALL U1.Toggle()
+CALL U1.StateChange()
+CALL U1.PauseSkeletalComponent(false)
+LOG world.ien_apply ok=1 act=Toggle+Unpause+StateChange want=0 key=220,0,0
+TICK 3
+TICK 4
+CALL LV1.IsEnabled()
+CALL LV1.BndEvt__BP_Lever_Vertical_SingleClickLeverDown_K2Node_ComponentBoundEvent_1_InteractSignature__DelegateSignature()
+CALL LV1.IsEnabled()
+CALL LV1.PauseSkeletalComponent(false)
+CALL LV1.StateChange()
+CALL LV1.IsEnabled()
+LOG world.ien_tab cls=BP_Lever_Vertical_C from=1 to=0 via=BndEvt__BP_Lever_Vertical_SingleClickLev,PauseSkeletalComponent now=0
+CALL LV2.IsEnabled()
+CALL LV2.BndEvt__BP_Lever_Vertical_SingleClickLeverUp_K2Node_ComponentBoundEvent_2_InteractSignature__DelegateSignature()
+CALL LV2.IsEnabled()
+CALL LV2.PauseSkeletalComponent(false)
+CALL LV2.StateChange()
+CALL LV2.IsEnabled()
+LOG world.ien_tab cls=BP_Lever_Vertical_C from=1 to=0 via=BndEvt__BP_Lever_Vertical_SingleClickLev,PauseSkeletalComponent now=0
+CALL H1.IsEnabled()
+CALL H1.BndEvt__BP_BunkerHatch_Valve_ReceiverClose_K2Node_ComponentBoundEvent_1_SignalReceiverComponentReceiveSignature__DelegateSignature()
+CALL H1.IsEnabled()
+CALL H1.SetEnabled(false)
+CALL H1.PauseSkeletalComponent(false)
+CALL H1.StateChange()
+CALL H1.IsEnabled()
+LOG world.ien_tab cls=BP_BunkerHatch_Valve_C from=1 to=0 via=BndEvt__BP_BunkerHatch_Valve_ReceiverClo,SetEnabled,PauseSkeletalComponent now=0
+END fails=0 flushes=0

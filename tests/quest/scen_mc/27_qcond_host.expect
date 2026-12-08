@@ -9,32 +9,40 @@ CMD vpeer 2 up 1
 CMD vpart 0 QN c,1,E02_MQ03_Technical_Pin_0_CondTrigger
 CMD vpart 1 QN c,1,E02_MQ03_Technical_Pin_0_CondTrigger
 CMD run 1
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: cliente (pid 1) entrou, 1 dentro
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qcond act=enter sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=1 in=1
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: o jogador do host fica dentro do gatilho 8B9D906B48385876AADC63B7E441CD0F enquanto houver cliente dentro r=1 fake
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: cliente (pid 2) entrou, 2 dentro
+LOG quest.qcond act=hold rc=ok sid=E02_MQ03_Technical_Pin_0_CondTrigger guid=8B9D906B48385876AADC63B7E441CD0F detail=fake
+LOG quest.qcond act=enter sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=2 in=2
+STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
-STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
-OUT #QD:h,-,0,-,0;
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 6
 CMD run 1
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
-OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD vpart 0 QN c,1,E02_MQ03_Technical_Pin_0_CondTrigger|x,2,E02_MQ03_Technical_Pin_0_CondTrigger
 CMD run 1
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: cliente (pid 1) saiu, 1 dentro
+LOG quest.qcond act=leave sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=1 in=1
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
-OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 7
 CMD vpeer 1 down 0
 CMD run 1
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: cliente (pid 2) desconectou, 0 dentro
+LOG quest.qn_reset why=session_changed
+LOG quest.qcond act=enter sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=2 in=1
+STUB trig 8B9D906B48385876AADC63B7E441CD0F hold
+LOG quest.qcond act=hold rc=ok sid=E02_MQ03_Technical_Pin_0_CondTrigger guid=8B9D906B48385876AADC63B7E441CD0F detail=fake
+LOG quest.qcond act=drop why=peer_down sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=2 in=0
 STUB trig 8B9D906B48385876AADC63B7E441CD0F leave
-LOG NOLA qcond: E02_MQ03_Technical_Pin_0_CondTrigger: ninguem dentro (cliente desconectou): o jogador do host sai do gatilho 8B9D906B48385876AADC63B7E441CD0F r=1 fake
-OUT #QD:h,-,0,-,0;
+LOG quest.qcond act=release rc=ok why=peer_down sid=E02_MQ03_Technical_Pin_0_CondTrigger guid=8B9D906B48385876AADC63B7E441CD0F detail=fake
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD t 8
 CMD run 1
-OUT #QD:h,-,0,-,0;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234

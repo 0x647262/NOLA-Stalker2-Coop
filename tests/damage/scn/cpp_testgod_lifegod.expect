@@ -1,20 +1,20 @@
 CALL build XSetEntityUnkillableByUID 7 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: vivo protegido Unkillable (lifegod: nenhum golpe mata, golpe letal = caido) uid=7 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=7
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 OUT god_held=true bit=true
 CALL build XSetEntityUnkillableByUID 7 true
-LOG NOLA testgod: LIGADO uid=7: Unkillable + hp de volta ao maximo a cada tick, dano roteado e queda ignorados
+LOG damage.testgod ok=1 on=1 uid=7
 OUT god_held=true bit=true
-LOG NOLA testgod: DESLIGADO uid=7 (testgod 0) ok=true (Unkillable fica: lifegod/cinematica segura); 0 recargas, 0 danos roteados ignorados
+LOG damage.testgod ok=1 on=0 why=flag_off uid=7 kept=1 refills=0 skipped=0
 OUT god_held=true bit=true
 GAME hit me 100.0 -> hp=0.0 alive=true god=true
 CALL me ForceSetHP 15
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 0.0 <= 15); levanta em 30 s ou com o outro jogador a 300 cm por 3 s
+LOG damage.life_down count=1 hp=0.0 thresh=15 mode=prox on_timeout=stand down_s=30 radius_cm=300 revive_s=3
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 OUT me hp=15.0 alive=true
 OUT god_held=true bit=true

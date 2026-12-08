@@ -6,20 +6,20 @@ RET answer true
 CMD peer up 1
 CMD answer E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289
 SCREEN s2m_session_qb 6 Only the host can choose this answer
-LOG NOLA qbranch: resposta E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289 (dialogo E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer) recusada no cliente: so o host escolhe o caminho da missao
+LOG qbranch.refuse phrase=E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289 dlg=E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer why=host_only
 RET answer false
 CMD t 102
 CMD answer E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289
 RET answer false
 CMD answer e03_sq01_dialog_vetosintrailer_easier_44985
-LOG NOLA qbranch: resposta E03_SQ01_Dialog_VetosInTrailer_Easier_44985 (dialogo E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer) recusada no cliente: so o host escolhe o caminho da missao
+LOG qbranch.refuse phrase=E03_SQ01_Dialog_VetosInTrailer_Easier_44985 dlg=E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer why=host_only
 RET answer false
 CMD answer E03_SQ01_Dialog_VetosInTrailer_WaitForReply
 RET answer true
 CMD t 111
 CMD answer E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289
 SCREEN s2m_session_qb 6 Only the host can choose this answer
-LOG NOLA qbranch: resposta E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289 (dialogo E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer) recusada no cliente: so o host escolhe o caminho da missao
+LOG qbranch.refuse phrase=E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289 dlg=E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer why=host_only
 RET answer false
 CMD lang pt
 CMD t 116

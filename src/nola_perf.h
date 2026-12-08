@@ -103,15 +103,19 @@ namespace nola::perf
             double tot = std::chrono::duration<double, std::milli>(prev_ - t0_).count();
             active_ = false;
             char hdr[128];
-            std::snprintf(hdr, sizeof hdr, "NOLA waterfall %s: total=%.0fms [", kind_.c_str(), tot);
+            std::snprintf(hdr, sizeof hdr, "perf.waterfall kind=%s total_ms=%.0f", kind_.c_str(), tot);
             std::string out(hdr);
-            for (size_t i = 0; i < steps_.size(); ++i)
+            if (!steps_.empty())
             {
-                char sb[96];
-                std::snprintf(sb, sizeof sb, "%s%s=%.0fms", i ? " -> " : "", steps_[i].first.c_str(), steps_[i].second);
-                out += sb;
+                out += " steps=\"";
+                for (size_t i = 0; i < steps_.size(); ++i)
+                {
+                    char sb[96];
+                    std::snprintf(sb, sizeof sb, "%s%s=%.0fms", i ? "->" : "", steps_[i].first.c_str(), steps_[i].second);
+                    out += sb;
+                }
+                out += "\"";
             }
-            out += "]";
             steps_.clear();
             return out;
         }

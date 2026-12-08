@@ -184,7 +184,7 @@ static void multi_test(World& w, FakeDll& A, FakeDll& B, st::Link& LA, st::Link&
     bool bj = wait_for([&] { return LB.state() == st::State::joined && LB.lobby() == L2 && LB.peer() == A_ID; }, 5);
     st::Event je;
     check("multi: B joins by lobby search on 480 (nola=2 + nola_dev tag), no friend invite", bj && eb.find(st::Event::Kind::joined, &je) && je.why == "find", LB.status());
-    check("multi: search skips the full lobby, never lists another tag", lb.has("find: lobby " + std::to_string(df) + " of FullGuy is full (1/1): skipped") &&
+    check("multi: search skips the full lobby, never lists another tag", lb.has("steam.find_skip why=full lobby=" + std::to_string(df) + " name=FullGuy n=1 max=1") &&
                                                                             !lb.has(std::to_string(dt)));
 
     st::FindOpts ff;
@@ -193,7 +193,7 @@ static void multi_test(World& w, FakeDll& A, FakeDll& B, st::Link& LA, st::Link&
     C.L.find(ff);
     bool cj = wait_for([&] { return C.L.state() == st::State::joined && C.L.lobby() == L2 && C.L.peer() == A_ID; }, 5);
     check("multi: C joins through a friend playing the same appid (lobby from GetFriendGamePlayed)",
-          cj && C.lg.has("friend HostGuy (76561198000000001) is in lobby " + std::to_string(L2)) && C.lg.has("find: 2 friend(s), 1 in this game, 1 lobby(s)"), C.L.status());
+          cj && C.lg.has("steam.find_friend peer=76561198000000001 name=HostGuy lobby=" + std::to_string(L2)) && C.lg.has("steam.find_friends friends=2 playing=1 lobbies=1"), C.L.status());
 
     D.L.join(L2);
     bool dj = wait_for([&] { return D.L.state() == st::State::joined && D.L.lobby() == L2; }, 5);
@@ -279,7 +279,7 @@ static void multi_test(World& w, FakeDll& A, FakeDll& B, st::Link& LA, st::Link&
         auto& L = w.lobbies[L2];
         return L.max == 5 && L.data["max"] == "5";
     }, 3);
-    check("multi: maxclients change -> SetLobbyMemberLimit + lobby data max", l5 && la.has("player limit now 5"));
+    check("multi: maxclients change -> SetLobbyMemberLimit + lobby data max", l5 && la.has("steam.limit ok=1") && la.has("max=5"));
     LA.host_limit(4, true);
     wait_for([&] {
         std::lock_guard<std::recursive_mutex> g(w.mu);

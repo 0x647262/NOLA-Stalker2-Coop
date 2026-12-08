@@ -48,5 +48,5 @@ def one(kind):
 
 for k in ("py", "cpp"):
     n, log, fo = one(k)
-    st = [l for l in log.splitlines() if l.startswith("relay stats")]
-    print("%s relay: in.json distinct f from fakehost = %d; %s; bad lines %d; fakehost tail: %s" % (k, n, st[-1] if st else "no stats", sum("RELAY ERROR" in l for l in log.splitlines()), fo.strip().splitlines()[-1:] if fo.strip() else ""))
+    st = [l for l in log.splitlines() if l.startswith("net.relay10")]
+    print("%s relay: in.json distinct f from fakehost = %d; %s; bad lines %d; fakehost tail: %s" % (k, n, st[-1] if st else "no stats", sum(l.startswith("net.err") for l in log.splitlines()), fo.strip().splitlines()[-1:] if fo.strip() else ""))

@@ -52,7 +52,7 @@ namespace s2m_wsplice
             std::string s;
             size_t n = 0;
             for (; n < v.size() && n < 40; ++n) s += (n ? "," : "") + v[n];
-            if (v.size() > 40) s += ",...(" + std::to_string(v.size() - 40) + " mais)";
+            if (v.size() > 40) s += ",...(" + std::to_string(v.size() - 40) + " more)";
             return s;
         };
         std::string rw, e;

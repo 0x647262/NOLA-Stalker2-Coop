@@ -71,7 +71,7 @@ namespace
         if (total <= 3 || nowMs - prev >= 5000)
         {
             if (InterlockedCompareExchange64(&lastMs, nowMs, prev) == prev)
-                x0::logf("NOLA ixtap: %s blocked (total=%lld)", which, (long long)total);
+                x0::logf("ixtap.blocked which=%s total=%lld", which, (long long)total);
         }
     }
 
@@ -197,7 +197,7 @@ namespace
         int slot = find_vtable_slot_seh(sc.address(), singleFn);
         if (slot < 3)
         {
-            x0::logf("NOLA ixtap: Default__SingleClickIPU vtable slot invalid (%d); UHoldIPU/USkip* hooks skipped", slot);
+            x0::logf(x0::LogLevel::Warn, "ixtap.extra ok=0 why=bad_vtable_slot slot=%d", slot);
             return;
         }
         const int pressSlot = slot - 3;
@@ -208,13 +208,13 @@ namespace
             x0::Ref cdo = x0::find_path(path);
             if (!cdo)
             {
-                x0::logf("NOLA ixtap: hook %s fail (slot %d, CDO not found)", label, targetSlot);
+                x0::logf(x0::LogLevel::Warn, "ixtap.hook ok=0 why=cdo_not_found name=%s slot=%d", label, targetSlot);
                 return 0;
             }
             uintptr_t fn = read_vtable_slot_seh(cdo.address(), targetSlot);
             if (!fn)
             {
-                x0::logf("NOLA ixtap: hook %s fail (slot %d, null vtable entry)", label, targetSlot);
+                x0::logf(x0::LogLevel::Warn, "ixtap.hook ok=0 why=null_vtable name=%s slot=%d", label, targetSlot);
                 return 0;
             }
             uintptr_t target = fn;
@@ -224,7 +224,7 @@ namespace
                 int32_t disp = 0;
                 if (!rd_u8_seh(fn + 6, op) || op != 0xE9 || !rd_i32_seh(fn + 7, disp))
                 {
-                    x0::logf("NOLA ixtap: hook %s fail (slot %d, rva=0x%llx, expected E9 tail-jmp at +6 got 0x%02x)",
+                    x0::logf(x0::LogLevel::Warn, "ixtap.hook ok=0 why=bad_tail_jmp name=%s slot=%d rva=0x%llx op=0x%02x",
                              label, targetSlot, (unsigned long long)(fn - base), (unsigned)op);
                     return 0;
                 }
@@ -232,14 +232,14 @@ namespace
             }
             if (target == singleFn || target == skip1 || target == skip2)
             {
-                x0::logf("NOLA ixtap: hook %s skipped (slot %d, target_rva=0x%llx shares existing hook)",
+                x0::logf("ixtap.hook ok=1 act=skipped why=shared_target name=%s slot=%d target_rva=0x%llx",
                          label, targetSlot, (unsigned long long)(target - base));
                 return target;
             }
             uint8_t b0 = 0;
             if (!rd_u8_seh(target, b0) || b0 == 0xC3 || b0 == 0xCC)
             {
-                x0::logf("NOLA ixtap: hook %s fail (slot %d, vtable_rva=0x%llx, target_rva=0x%llx, stub byte=0x%02x)",
+                x0::logf(x0::LogLevel::Warn, "ixtap.hook ok=0 why=stub_byte name=%s slot=%d vtable_rva=0x%llx target_rva=0x%llx op=0x%02x",
                          label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base), (unsigned)b0);
                 return 0;
             }
@@ -251,12 +251,12 @@ namespace
                 det = nullptr;
                 rawTr = 0;
                 tr.store(0, std::memory_order_release);
-                x0::logf("NOLA ixtap: hook %s fail (slot %d, vtable_rva=0x%llx, target_rva=0x%llx, detour failed)",
+                x0::logf(x0::LogLevel::Warn, "ixtap.hook ok=0 why=detour_failed name=%s slot=%d vtable_rva=0x%llx target_rva=0x%llx",
                          label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
                 return 0;
             }
             tr.store(rawTr, std::memory_order_release);
-            x0::logf("NOLA ixtap: hook %s ok (slot %d, vtable_rva=0x%llx, target_rva=0x%llx)",
+            x0::logf("ixtap.hook ok=1 name=%s slot=%d vtable_rva=0x%llx target_rva=0x%llx",
                      label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
             return target;
         };
@@ -282,7 +282,7 @@ namespace s2m_ixtap
         uint8_t* f = exe() + 0xf8bce6;
         if (!eq_seh(f, k, sizeof k))
         {
-            x0::log("NOLA pupanim: toque de interacao (exe+0xf8bce6) com bytes diferentes do esperado: portas, itens e interruptores nao mandam acao (paix sem gancho)");
+            x0::log(x0::LogLevel::Warn, "ixtap.install ok=0 why=sig_mismatch rva=0xf8bce6");
             return false;
         }
         g_trampRaw = 0;
@@ -293,11 +293,11 @@ namespace s2m_ixtap
             g_det = nullptr;
             g_trampRaw = 0;
             g_tramp.store(0, std::memory_order_release);
-            x0::log("NOLA pupanim: gancho do toque de interacao falhou: portas, itens e interruptores nao mandam acao");
+            x0::log(x0::LogLevel::Warn, "ixtap.install ok=0 why=detour_failed rva=0xf8bce6");
             return false;
         }
         g_tramp.store(g_trampRaw, std::memory_order_release);
-        x0::log("NOLA pupanim: gancho do toque de interacao instalado (exe+0xf8bce6 SingleClickIPU)");
+        x0::log("ixtap.install ok=1 rva=0xf8bce6 name=SingleClickIPU");
         install_extra_ipus((uintptr_t)f);
         return true;
     }
@@ -325,7 +325,7 @@ namespace s2m_ixtap
     std::string stat()
     {
         char b[160];
-        snprintf(b, sizeof b, "toques=%lld com_alvo=%lld hold_blk=%lld skip_blk=%lld",
+        snprintf(b, sizeof b, "taps=%lld with_target=%lld hold_blk=%lld skip_blk=%lld",
                  (long long)g_calls, (long long)g_taps, (long long)g_holdBlocks, (long long)g_skipBlocks);
         return b;
     }

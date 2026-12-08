@@ -7,7 +7,7 @@
 > view on
 > interact 442057.0 470452.0 832.0
 > run 500
-L 400 NOLA lead: trava #1 tomada (dlg em 442057,470452,832): este lado lidera, o outro segue
+L 400 lock.take seq=1 why=dlg x=442057 y=470452 z=832
 O 400 #LK:c,1,1700000000,dlg,442057,470452,832
 > out
 O #LK:c,1,1700000000,dlg,442057,470452,832
@@ -19,9 +19,9 @@ S mine=1 peer=0 owner=client
 R ownerpid 2
 > lo 3,7,1700000009,dlg,442057.0,470452.0,832.0
 > run 300
-L 1200 NOLA lead mc: empate: este lado e o pid 3 tomaram a trava (#1 dlg): o host deu ao pid 3, este lado segue
-L 1200 NOLA lead: dialogo aberto com o outro lado liderando (dlg #7): SEGURADO (respostas escondidas)
-L 1200 NOLA lead: respostas escondidas (o outro lado lidera)
+L 1200 lock.tie winner=peer pid=3 seq=1 why=dlg
+L 1200 lock.dlg_open mode=held peer_why=dlg peer_seq=7
+L 1200 lock.dlg_hide act=hide why=peer_leads
 A vis 1
 O 1200 -
 > state
@@ -33,19 +33,19 @@ R leaddlg 01
 > lo -
 > run 300
 A vis 0
-L 1500 NOLA lead: respostas devolvidas (o outro lado soltou a trava) ok=true
-L 1600 NOLA lead: trava #2 tomada (dlg em 442057,470452,832): este lado lidera, o outro segue
+L 1500 lock.dlg_hide act=restore ok=1 why=peer_released
+L 1600 lock.take seq=2 why=dlg x=442057 y=470452 z=832
 O 1600 #LK:c,2,1700000001,dlg,442057,470452,832
 > ownerpid
 R ownerpid 2
 > peer h,5,1700000010,dlg,442057.0,470452.0,832.0
 > run 300
-L 1800 NOLA lead: empate: os dois tomaram a trava (cliente #2 dlg, host #5 dlg): o HOST vence, o cliente segue
-L 1800 NOLA lead: dialogo aberto com o outro lado liderando (dlg #5): SEGURADO (respostas escondidas)
-L 1800 NOLA lead: respostas escondidas (o outro lado lidera)
+L 1800 lock.tie winner=host my_seq=2 my_why=dlg host_seq=5 host_why=dlg
+L 1800 lock.dlg_open mode=held peer_why=dlg peer_seq=5
+L 1800 lock.dlg_hide act=hide why=peer_leads
 A vis 1
 O 1800 -
-L 2000 NOLA choice: tabela b91choice-1: 1281 NPCs de escolha (1007 resolviveis), 185 usaveis, 617 gatilhos
+L 2000 lock.table ok=1 ver=b91choice-1 npcs=1281 resolved=1007 usables=185 trigs=617
 > ownerpid
 R ownerpid 0
 > state

@@ -114,8 +114,9 @@ bool has(const Fake& f, const std::string& sub)
 
 int main(int argc, char** argv)
 {
-    std::string dir = argc > 1 ? argv[1] : "D:/modding/cpp/S2CoopPort/data";
+    std::string dir = argc > 1 ? argv[1] : "../../data";
     std::ifstream in(dir + "/s2u_vendor.tsv", std::ios::binary);
+    if (!in.is_open() && argc <= 1) in.open("D:/modding/cpp/S2CoopPort/data/s2u_vendor.tsv", std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
     std::string vtsv = ss.str();
@@ -124,7 +125,7 @@ int main(int argc, char** argv)
         Fake f;
         init(&f);
         size_t n = loadVendorRows(vtsv);
-        check(n == 96, "vendor tsv loads 96 rows");
+        check(n == 99, "vendor tsv loads 99 rows");
     }
 
     {
@@ -143,13 +144,13 @@ int main(int argc, char** argv)
         check(f.calls.empty(), "first beat does nothing (beat%2)");
         tick1000();
         check(f.calls.size() >= 2 && f.calls[0] == "deact 203647" && f.calls[1] == "alife off", "AI features off once");
-        check(has(f, "NOLA alife: DESLIGADO (AIFeature 203647, XALifeDisable) ok=true,true"), "log DESLIGADO");
+        check(has(f, "pop.alife act=disable ok=1 ai_ok=1 alife_ok=1 mask=203647"), "log disable");
         check(f.ps[2].hidden && !f.ps[2].coll, "far NPC hidden, no collision");
         check(!f.ps[3].hidden, "hub NPC kept");
         check(!f.ps[4].hidden, "own body untouched");
         check(isHiddenLocal(2) && !isHiddenLocal(3), "hidden set");
-        check(has(f, "NOLA alife: 2 NPC(s) locais escondidos e sem colisao [BP_AI_Human_C BP_AI_Dog_C] (vivos nao nossos agora=3, escondidos no total=2)"), "hide log");
-        check(has(f, "NOLA hidnpc: NPC local escondido Dog_1 (em ameaca, 11314 m, maxhp 150) -> XKillNpcByUID(777) ok=true #1"), "hidnpc kill log");
+        check(has(f, "pop.alife act=hide hidden=2 alive_local=3 total_hidden=2 classes=BP_AI_Human_C,BP_AI_Dog_C"), "hide log");
+        check(has(f, "pop.hidnpc ok=1 act=kill cmd=XKillNpcByUID uid=777 why=threat dist_cm=1131371 maxhp=150 actor=Dog_1 n=1"), "hidnpc kill log");
         check(f.calls.size() == 3 && f.calls[2] == "kill 777", "hidnpc killed by uid");
         f.t = 2;
         tick1000(); tick1000();
@@ -160,18 +161,18 @@ int main(int argc, char** argv)
         f.t = 20;
         tick1000(); tick1000();
         check(f.calls.size() == 4, "hidnpc stops after 2 tries");
-        check(has(f, "ainda vivo depois de 2 tentativas"), "give up log");
+        check(has(f, "pop.hidnpc act=giveup uid=777 tries=2"), "give up log");
         f.ps[2].alive = false; f.ps[2].hidden = false;
         f.t = 30;
         tick1000(); tick1000();
         check(f.ps[2].hidden, "dead hidden NPC stays hidden");
-        check(has(f, "NOLA alife: NPC local morto escondido de novo Far_1"), "dead rehide log");
+        check(has(f, "pop.alife act=rehide_dead actor=Far_1 n=1"), "dead rehide log");
         f.flags["alifeoff"] = 0;
         f.t = 40;
         tick1000(); tick1000();
         check(f.calls.size() == 6 && f.calls[4] == "act 4194303", "AI back on");
         check(!f.ps[5].hidden && f.ps[5].coll, "NPCs shown again");
-        check(has(f, "LIGADO (AIFeature 203647, XALifeEnable) ok=true,true npcs_mostrados=3"), "log LIGADO");
+        check(has(f, "pop.alife act=enable ok=1 ai_ok=1 alife_ok=1 mask=203647 shown=3"), "log enable");
         check(f.inr.empty(), "AI back on: no NPC left inert");
     }
 
@@ -199,14 +200,14 @@ int main(int argc, char** argv)
         bool killSafe = false;
         for (auto& c : f.calls) if (c == "kill 501" || c == "destroymodel 501" || c == "kill 505" || c == "kill 504") killSafe = true;
         check(!killSafe, "story, listed and boss NPCs are not killed");
-        check(has(f, "NOLA clinert: NPC local escondido Bandit_Story (BP_AI_Human_C) inerte: categoria=historia uid=501 s2u_choice=CF5DB084"), "story inert log");
-        check(has(f, "NOLA hidnpc: Bandit_Story (uid 501) categoria=historia (NPC de historia: matar dispararia eventos de quest locais, s2u_choice CF5DB084): nao morto, fica escondido e inerte"), "story hidnpc log");
-        check(has(f, "NOLA clinert: NPC local escondido NoUid_1 (BP_AI_Poltergeist_C) inerte: categoria=sem_uid uid=0"), "no-uid inert log");
+        check(has(f, "pop.inert cat=story uid=501 actor=Bandit_Story cls=BP_AI_Human_C choice=CF5DB084"), "story inert log");
+        check(has(f, "pop.hidnpc act=skip cat=story why=story_npc uid=501 actor=Bandit_Story keep=hidden_inert choice=CF5DB084"), "story hidnpc log");
+        check(has(f, "pop.inert cat=no_uid uid=0 actor=NoUid_1 cls=BP_AI_Poltergeist_C"), "no-uid inert log");
         size_t n = f.logs.size();
         f.t = 2;
         tick1000(); tick1000();
         int again = 0;
-        for (size_t i = n; i < f.logs.size(); ++i) if (f.logs[i].find("NOLA clinert: NPC local escondido") != std::string::npos) again++;
+        for (size_t i = n; i < f.logs.size(); ++i) if (f.logs[i].find("pop.inert ") != std::string::npos) again++;
         check(again == 0, "inert log once per NPC");
         f.ps[2].alive = false;
         f.ps[3].nat = true;
@@ -231,7 +232,7 @@ int main(int argc, char** argv)
         tick1000(); tick1000();
         check(f.inr.empty(), "clinert=0: nothing inert");
         check(f.ps[2].hidden, "clinert=0: still hidden");
-        check(has(f, "categoria=historia") && has(f, "nao morto, fica so escondido"), "clinert=0: story NPC only hidden (old behaviour)");
+        check(has(f, "cat=story") && has(f, "keep=hidden_only"), "clinert=0: story NPC only hidden (old behaviour)");
     }
 
     {
@@ -243,11 +244,11 @@ int main(int argc, char** argv)
         f.ps[2] = st;
         init(&f);
         tick1000(); tick1000();
-        check(!has(f, "NOLA clinert: NPC local escondido"), "native refused (host or flag off): no inert log");
+        check(!has(f, "pop.inert "), "native refused (host or flag off): no inert log");
         f.inertOk = true;
         f.t = 2;
         tick1000(); tick1000();
-        check(f.inr.count(2) && has(f, "NOLA clinert: NPC local escondido Bandit_Story"), "inert retried once native accepts");
+        check(f.inr.count(2) && has(f, "pop.inert cat=story uid=501 actor=Bandit_Story"), "inert retried once native accepts");
     }
 
     {
@@ -263,26 +264,27 @@ int main(int argc, char** argv)
         init(&f);
         tick1000(); tick1000();
         check(f.ps[2].hidden && !f.ps[2].coll && f.inr.count(2), "npcvis: quest NPC hidden, no collision, inert on first sight");
-        check(!has(f, "NOLA npcvis"), "npcvis: no re-hide log on first sight");
+        check(!has(f, "pop.npcvis"), "npcvis: no re-hide log on first sight");
         f.ps[2].hidden = false; f.ps[2].coll = true;
         f.ps[3].at = {50, 50, 0}; f.ps[3].hidden = false;
         f.ps[4].uid = 699; f.ps[4].hidden = false;
         f.t = 2;
         tick1000(); tick1000();
         check(f.ps[2].hidden && !f.ps[2].coll && f.inr.count(2), "npcvis: NPC unhidden by the game is hidden again, collision off, still inert");
-        check(has(f, "NOLA npcvis: local NPC Bandit_Quest (BP_AI_Human_C) uid=601 (was 601) visible again on the client (reason=unhidden): hidden again, collision off, inert refreshed #1"), "npcvis: unhidden log");
-        check(f.ps[4].hidden && f.inr.count(4) && f.inr[4] == 699 && has(f, "Reused_1 (BP_AI_Human_C) uid=699 (was 603) visible again on the client (reason=new_uid)"), "npcvis: actor reused for a new unit is hidden again and inert with the new uid");
-        check(!f.ps[3].hidden && !has(f, "NOLA npcvis: local NPC Pool_1"), "npcvis: actor parked at the pool is left alone");
+        check(has(f, "pop.npcvis why=unhidden uid=601 prev_uid=601 actor=Bandit_Quest cls=BP_AI_Human_C n=1"), "npcvis: unhidden log");
+        check(f.ps[4].hidden && f.inr.count(4) && f.inr[4] == 699 && has(f, "pop.npcvis why=new_uid uid=699 prev_uid=603 actor=Reused_1 cls=BP_AI_Human_C"), "npcvis: actor reused for a new unit is hidden again and inert with the new uid");
+        auto hasPoolVis = [&] { for (auto& l : f.logs) if (l.find("pop.npcvis ") != std::string::npos && l.find("actor=Pool_1") != std::string::npos) return true; return false; };
+        check(!f.ps[3].hidden && !hasPoolVis(), "npcvis: actor parked at the pool is left alone");
         f.ps[3].at = {7000, 0, 0};
         f.t = 4;
         tick1000(); tick1000();
-        check(f.ps[3].hidden && !f.ps[3].coll && has(f, "Pool_1 (BP_AI_Human_C) uid=602 (was 602) visible again on the client (reason=left_pool)"), "npcvis: actor back from the pool is hidden again");
+        check(f.ps[3].hidden && !f.ps[3].coll && has(f, "pop.npcvis why=left_pool uid=602 prev_uid=602 actor=Pool_1 cls=BP_AI_Human_C"), "npcvis: actor back from the pool is hidden again");
         check(!f.ps[5].hidden && f.ps[5].coll, "npcvis: kept hub NPC stays visible");
         size_t n = f.logs.size();
         f.t = 6;
         tick1000(); tick1000();
         int again = 0;
-        for (size_t i = n; i < f.logs.size(); ++i) if (f.logs[i].find("NOLA npcvis") != std::string::npos) again++;
+        for (size_t i = n; i < f.logs.size(); ++i) if (f.logs[i].find("pop.npcvis") != std::string::npos) again++;
         check(again == 0, "npcvis: stable hidden NPCs give no more logs");
     }
 
@@ -298,7 +300,7 @@ int main(int argc, char** argv)
         f.ps[2].hidden = false; f.ps[2].coll = true;
         f.t = 2;
         tick1000(); tick1000();
-        check(!f.ps[2].hidden && f.ps[2].coll && !has(f, "NOLA npcvis"), "npcvis=0: old behaviour, an unhidden NPC stays visible");
+        check(!f.ps[2].hidden && f.ps[2].coll && !has(f, "pop.npcvis"), "npcvis=0: old behaviour, an unhidden NPC stays visible");
     }
 
     {
@@ -308,7 +310,7 @@ int main(int argc, char** argv)
         f.ps[1] = P(); f.ps[1].name = "BP_Player";
         init(&f);
         for (int i = 0; i < 8; ++i) tick1000();
-        check(has(f, "chamadas falharam (ok=false,false) tentativa 1; tento de novo") && !has(f, "DESLIGADO"), "failed calls retried, no DESLIGADO");
+        check(has(f, "pop.alife ok=0 why=cmd_failed ai_ok=0 alife_ok=0 tries=1") && !has(f, "act=disable"), "failed calls retried, no disable");
     }
 
     {
@@ -331,8 +333,8 @@ int main(int argc, char** argv)
         check(isVendor(2) && !isVendor(3), "isVendor");
         f.host = true;
         check(vendSkip(2) && !vendSkip(4), "host vendSkip");
-        check(has(f, "NOLA vend: NPC em 664295,618840,287 sem espelho: bartender BanditPonuryj a 0 m"), "vendSkip log");
-        check(has(f, "NOLA vend: 96 vendedores em s2u_vendor.lua"), "vend rows log");
+        check(has(f, "pop.vend_skip why=vendor kind=bartender obj=BanditPonuryj dist_cm=0 x=664295 y=618840 z=287"), "vendSkip log");
+        check(has(f, "pop.vend_load ok=1 rows=99"), "vend rows log");
     }
 
     {
@@ -385,9 +387,9 @@ int main(int argc, char** argv)
         init(&f);
         f.t = 1;
         tick1000();
-        check(has(f, "NOLA orfao: alvo registrado Tgt_A guid=900 prototipo=55"), "adopted body registered");
+        check(has(f, "pop.orphan act=register kind=target actor=Tgt_A uid=900 proto=55"), "adopted body registered");
         check(f.ps[11].hidden && !f.ps[11].coll && !f.ps[11].inter, "orphan hidden, no collision, no interaction");
-        check(has(f, "NOLA orfao: Tgt_B (alvo, vivo=true, maxhp=5000, 28 m, por guid 900) -> escondido=true sem_colisao=true sem_interacao=true alife=guid 900 e do corpo adotado (so escondido)"), "orphan log");
+        check(has(f, "pop.orphan act=sweep kind=target why=guid_900 alive=1 maxhp=5000 dist_cm=2828 actor=Tgt_B hidden=1 nocoll=1 nointer=1 alife_act=hide_only alife_why=adopted_body uid=900"), "orphan log");
         check(!f.ps[10].hidden && !f.ps[12].hidden, "adopted and real NPC untouched");
         f.t = 10;
         P o2; o2.maxhp = 5000; o2.uid = 900; o2.proto = 55; o2.name = "Tgt_C"; o2.at = {2500, 2500, 0};
@@ -402,7 +404,7 @@ int main(int argc, char** argv)
         f.flags["orphsweep"] = 2;
         f.t = 20;
         tick1000();
-        check(!f.ps[14].hidden && has(f, "TESTE: faria esconder+sem colisao+sem interacao+remocao A-Life guid=900"), "dry run does not hide");
+        check(!f.ps[14].hidden && has(f, "dry_run=1 plan=hide_nocoll_nointer_alife uid=900"), "dry run does not hide");
     }
 
     {
@@ -423,7 +425,7 @@ int main(int argc, char** argv)
         f.t = 5;
         tick1000();
         check(f.ps[11].hidden, "orphan sharing the adopted guid is hidden");
-        check(has(f, "alife=guid 900 e do corpo adotado (so escondido)"), "adopted guid protected from removal");
+        check(has(f, "alife_act=hide_only alife_why=adopted_body uid=900"), "adopted guid protected from removal");
     }
 
     {
@@ -452,8 +454,8 @@ int main(int argc, char** argv)
         init(&f);
         f.t = 1;
         tick1000();
-        check(has(f, "NOLA orfao: alvo registrado Tgt_V1 guid=920"), "view 1 target registered");
-        check(has(f, "NOLA orfao: boneco registrado Pup_V1 guid=960"), "view 1 puppet registered");
+        check(has(f, "pop.orphan act=register kind=target actor=Tgt_V1 uid=920"), "view 1 target registered");
+        check(has(f, "pop.orphan act=register kind=puppet actor=Pup_V1 uid=960"), "view 1 puppet registered");
         check(!f.ps[10].hidden && !f.ps[20].hidden && !f.ps[30].hidden && !f.ps[31].hidden, "every view's bodies untouched");
         check(f.ps[21].hidden, "orphan of view 1's target hidden");
         check(!f.ps[32].hidden, "puppet orphans wait while view 2 has no puppet");
@@ -473,21 +475,21 @@ int main(int argc, char** argv)
         check(!r.skip, "alive and no guard: send");
         s.alive = false;
         r = qgDead(g, s, true);
-        check(r.skip && r.dropPending && has(f, "jogador local morto (hp 0 / tela de morte): contagens de itens de missao NAO enviadas"), "dead: skip + drop");
+        check(r.skip && r.dropPending && has(f, "pop.qdead act=hold why=dead"), "dead: skip + drop");
         s.alive = true; s.pawn = 8;
         f.t = 104;
         r = qgDead(g, s, true);
-        check(!r.skip && r.rebase && has(f, "NOLA qdead: pawn novo; base relida, nada enviado depois de 4 s: contagens voltam a ser enviadas"), "new pawn: rebase");
+        check(!r.skip && r.rebase && has(f, "pop.qdead act=resume why=new_pawn rebase=1 dur_s=4"), "new pawn: rebase");
         s.pawn = 9; s.lifeDown = true;
         r = qgDead(g, s, false);
-        check(r.skip && has(f, "jogador local caido"), "downed");
+        check(r.skip && has(f, "pop.qdead act=hold why=downed"), "downed");
         s.lifeDown = false;
         f.t = 110;
         r = qgDead(g, s, false);
         check(r.skip, "standing again: wait qmset");
         f.t = 114;
         r = qgDead(g, s, false);
-        check(!r.skip && has(f, "NOLA qdead: de pe de novo depois de 10 s"), "released after qmset");
+        check(!r.skip && has(f, "pop.qdead act=resume why=stood_up rebase=0 dur_s=10"), "released after qmset");
     }
 
     {
@@ -503,12 +505,12 @@ int main(int argc, char** argv)
         f.traceHit = true; f.traceZ = 920;
         f.t = 2;
         tick1000();
-        check(has(f, "NOLA qfall: item no chao caiu 7 m abaixo do jogador (?, inventario) -> fisica off=true, de volta em z 925 (chao pelo trace) ok=true #1"), "qfall fix log");
+        check(has(f, "pop.qfall ok=1 phys_off=1 why=inventory how=trace_floor drop_cm=700 z_cm=925 mesh=? n=1"), "qfall fix log");
         check(f.conts[1].z == 925, "container put back on the ground");
         f.t = 3;
         tick1000();
         size_t c = 0;
-        for (auto& l : f.logs) if (l.find("qfall") != std::string::npos) c++;
+        for (auto& l : f.logs) if (l.find("pop.qfall") != std::string::npos) c++;
         check(c == 1, "container fixed once while it rests");
         f.t = 20;
         tick1000();

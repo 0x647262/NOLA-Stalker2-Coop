@@ -21,7 +21,7 @@ tick
 remote Z 30,0,0
 time 1.4
 tick
-expect_new dobjgen: 30,0,0 -> fx=0
+expect_new world.dobj_recv ok=1 ent=30,0,0 fx=0
 time 1.8
 tick
-expect_none nao encontrado
+expect_none why=not_found

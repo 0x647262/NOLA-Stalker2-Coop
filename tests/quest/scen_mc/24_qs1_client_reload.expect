@@ -4,35 +4,38 @@ CMD peer up 1 0
 CMD t 1
 CMD pos 0 0 0
 CMD run 2
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
-LOG NOLA qitem: 564 itens de missao, 465 nos ItemAdd pulados no cliente, 178 recipientes/corpos com item de missao
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
 OUT #QD:c,-,0;
 OUT #QD:c,-,0;
 CMD pos 430490 520620 1570
 CMD run 2
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_Technical_DogAttack_Pin_1_CondTrigger (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Container_Pin_1_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_SaveGame_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_Technical_Distance_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_C05_Technical_Emission_Pin_0_CondDist (E02_MQ03_C05)
-LOG NOLA trig: entrei no gatilho de condicao E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist (E07_MQ01)
-LOG NOLA trig: entrei no gatilho de condicao EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: entrei no gatilho de condicao EQ52_P_Technical_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: entrei no gatilho de condicao GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist (GDEQ1107_BP)
+LOG quest.trig_cond act=enter sid=ANCQ01_Technical_DogAttack_Pin_1_CondTrigger quest=ANCQ01
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Container_Pin_1_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_SaveGame_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=enter sid=ANCQ01_Technical_Distance_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=enter sid=E02_MQ03_C05_Technical_Emission_Pin_0_CondDist quest=E02_MQ03_C05
+LOG quest.trig_cond act=enter sid=E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist quest=E07_MQ01
+LOG quest.trig_cond act=enter sid=EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=enter sid=EQ52_P_Technical_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=enter sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,0;
-LOG NOLA lead: inventario base lido (564 itens de missao); a partir de agora cada item pego vai em copia ao outro
+LOG quest.qimirror act=base_ready native=0 items=564
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,0;
 CMD s2q E E01_MQ01_OnSignalReceived_9
-LOG NOLA qev: tabela carregada (1612 nos de evento)
-LOG NOLA qev: o grafo do cliente disparou E01_MQ01_OnSignalReceived_9 (OnSignalReceived, missao E01_MQ01) -> #QN c seq=14
+LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
+LOG quest.qev_fire role=client sid=E01_MQ01_OnSignalReceived_9 seq=14 type=OnSignalReceived quest=E01_MQ01
 CMD run 2
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9#QD:c,-,0;
 STUB ldTrig ANCQ01_OnTriggerEnterEvent_Roof
-LOG NOLA trig: entrei no gatilho ANCQ01_OnTriggerEnterEvent_Roof (ANCQ01) a 0 m do centro
+LOG quest.trig_enter sid=ANCQ01_OnTriggerEnterEvent_Roof quest=ANCQ01 dist_cm=0
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9|c,15,ANCQ01_OnTriggerEnterEvent_Roof#QD:c,-,0;ANCQ01_OnTriggerEnterEvent_Roof:0|E01_MQ01_OnSignalReceived_9:1
 CMD part QD h,-,0,-,0;
 CMD run 2
@@ -42,52 +45,60 @@ CMD out
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9|c,15,ANCQ01_OnTriggerEnterEvent_Roof#QD:c,-,0;ANCQ01_OnTriggerEnterEvent_Roof:0|E01_MQ01_OnSignalReceived_9:1
 CMD part QD h,-,1,E01_MQ01_OnSignalReceived_9,0;
 CMD run 2
-LOG NOLA qdiv: rollback order #1: the reload undoes every client step before it; 1 step(s) leave the divergence list
-LOG NOLA qdiv: o host venceu em E01_MQ01_OnSignalReceived_9 mas o cliente nao pode voltar (precisa qdivroll=1 n7=1 csave=1 qrollback=1): fica adiantado
+LOG quest.qdiv act=drop_steps why=rollback rn=1 count=1
+LOG quest.qdiv act=roll_start sid=E01_MQ01_OnSignalReceived_9 rn=1
+STUB n7Follow
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9|c,15,ANCQ01_OnTriggerEnterEvent_Roof#QD:c,-,1;
+STUB n7Follow
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9|c,15,ANCQ01_OnTriggerEnterEvent_Roof#QD:c,-,1;
 CMD out
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9|c,15,ANCQ01_OnTriggerEnterEvent_Roof#QD:c,-,1;
 CMD t 60
 CMD pos 0 0 0
 CMD run 2
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_Technical_DogAttack_Pin_1_CondTrigger (ANCQ01)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Container_Pin_1_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_SaveGame_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_Technical_Distance_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_C05_Technical_Emission_Pin_0_CondDist (E02_MQ03_C05)
-LOG NOLA trig: sai do gatilho de condicao E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist (E07_MQ01)
-LOG NOLA trig: sai do gatilho de condicao EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: sai do gatilho de condicao EQ52_P_Technical_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: sai do gatilho de condicao GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist (GDEQ1107_BP)
-LOG NOLA qdiv 30s: repaired (host repetiu 0, cliente voltou 1 no total)
+LOG quest.trig_cond act=leave sid=ANCQ01_Technical_DogAttack_Pin_1_CondTrigger quest=ANCQ01
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Container_Pin_1_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_SaveGame_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=leave sid=ANCQ01_Technical_Distance_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=leave sid=E02_MQ03_C05_Technical_Emission_Pin_0_CondDist quest=E02_MQ03_C05
+LOG quest.trig_cond act=leave sid=E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist quest=E07_MQ01
+LOG quest.trig_cond act=leave sid=EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=leave sid=EQ52_P_Technical_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=leave sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
+STUB n7Follow
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=1 peer=1 div=roll_pend:E01_MQ01_OnSignalReceived_9
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,1;
+STUB n7Follow
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,1;
 CMD pos 430490 520620 1570
 CMD run 2
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_Technical_DogAttack_Pin_1_CondTrigger (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Container_Pin_1_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_SaveGame_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ01_Technical_Distance_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_C05_Technical_Emission_Pin_0_CondDist (E02_MQ03_C05)
-LOG NOLA trig: entrei no gatilho de condicao E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist (E07_MQ01)
-LOG NOLA trig: entrei no gatilho de condicao EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: entrei no gatilho de condicao EQ52_P_Technical_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: entrei no gatilho de condicao GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist (GDEQ1107_BP)
+LOG quest.trig_cond act=enter sid=ANCQ01_Technical_DogAttack_Pin_1_CondTrigger quest=ANCQ01
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Container_Pin_1_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=enter sid=ANCQ01_SaveGame_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=enter sid=ANCQ01_Technical_Distance_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=enter sid=E02_MQ03_C05_Technical_Emission_Pin_0_CondDist quest=E02_MQ03_C05
+LOG quest.trig_cond act=enter sid=E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist quest=E07_MQ01
+LOG quest.trig_cond act=enter sid=EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=enter sid=EQ52_P_Technical_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=enter sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
+STUB n7Follow
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,30,ANCQ01_P_Container_Pin_1_CondDist|c,31,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,32,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,33,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,34,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,35,ANCQ01_SaveGame_Pin_0_CondDist|c,36,ANCQ01_Technical_Distance_Pin_0_CondDist|c,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,38,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,39,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,40,EQ52_P_Technical_Pin_0_CondDist|c,41,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,1;
+STUB n7Follow
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,30,ANCQ01_P_Container_Pin_1_CondDist|c,31,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,32,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,33,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,34,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,35,ANCQ01_SaveGame_Pin_0_CondDist|c,36,ANCQ01_Technical_Distance_Pin_0_CondDist|c,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,38,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,39,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,40,EQ52_P_Technical_Pin_0_CondDist|c,41,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,1;
 CMD s2q E E01_MQ01_OnSignalReceived_1
-LOG NOLA qev: o grafo do cliente disparou E01_MQ01_OnSignalReceived_1 (OnSignalReceived, missao E01_MQ01) -> #QN c seq=42
+LOG quest.qev_fire role=client sid=E01_MQ01_OnSignalReceived_1 seq=42 type=OnSignalReceived quest=E01_MQ01
 CMD run 2
+STUB n7Follow
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,30,ANCQ01_P_Container_Pin_1_CondDist|c,31,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,32,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,33,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,34,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,35,ANCQ01_SaveGame_Pin_0_CondDist|c,36,ANCQ01_Technical_Distance_Pin_0_CondDist|c,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,38,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,39,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,40,EQ52_P_Technical_Pin_0_CondDist|c,41,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,42,E01_MQ01_OnSignalReceived_1#QD:c,-,1;
+STUB n7Follow
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,30,ANCQ01_P_Container_Pin_1_CondDist|c,31,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,32,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,33,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,34,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,35,ANCQ01_SaveGame_Pin_0_CondDist|c,36,ANCQ01_Technical_Distance_Pin_0_CondDist|c,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,38,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,39,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,40,EQ52_P_Technical_Pin_0_CondDist|c,41,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,42,E01_MQ01_OnSignalReceived_1#QD:c,-,1;E01_MQ01_OnSignalReceived_1:1
 CMD out
 OUT #QN:x,16,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,17,ANCQ01_P_Container_Pin_1_CondDist|x,18,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,19,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,20,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,21,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,22,ANCQ01_SaveGame_Pin_0_CondDist|x,23,ANCQ01_Technical_Distance_Pin_0_CondDist|x,24,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,25,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,26,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,27,EQ52_P_Technical_Pin_0_CondDist|x,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,30,ANCQ01_P_Container_Pin_1_CondDist|c,31,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,32,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,33,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,34,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,35,ANCQ01_SaveGame_Pin_0_CondDist|c,36,ANCQ01_Technical_Distance_Pin_0_CondDist|c,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,38,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,39,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,40,EQ52_P_Technical_Pin_0_CondDist|c,41,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,42,E01_MQ01_OnSignalReceived_1#QD:c,-,1;E01_MQ01_OnSignalReceived_1:1
@@ -96,41 +107,49 @@ CMD joinp 1
 CMD pos 430610 520910 1210
 CMD t 120
 CMD run 4
-LOG NOLA trig: join teleport to the host pending: trigger detection waits (the pawn still stands where the save left it)
-LOG NOLA qbranch: este jogo recarregou: 0 saida(s) segurada(s) descartada(s); as escolhas do host valem de novo
-LOG NOLA qdiv: new client pawn (load): 1 client step(s) from before the load leave the divergence list
-LOG NOLA qdiv 30s: in-sync (host repetiu 0, cliente voltou 1 no total)
+LOG quest.trig_wait why=join_pending
+LOG quest.qh_reset why=new_world
+LOG quest.qmload act=new_pawn load=1 wait_s=8 restore=0
+LOG qbranch.reset why=reload dropped=0
+STUB n7Follow
+LOG quest.qdiv act=drop_steps why=new_pawn count=1
+LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=1 peer=1 div=roll_pend:E01_MQ01_OnSignalReceived_9
 OUT #QD:c,-,1;
+STUB n7Follow
 OUT #QD:c,-,1;
+STUB n7Follow
 OUT #QD:c,-,1;
+STUB n7Follow
 OUT #QD:c,-,1;
 CMD out
 OUT #QD:c,-,1;
 CMD pos 410400 516600 602
 CMD joinp 0
 CMD run 2
-LOG NOLA trig: join done: trigger detection back at the client's real place
+LOG quest.trig_ready why=join_done
 STUB ldTrig ANCQ02_OnTriggerEnterEvent_Trigger1
-LOG NOLA trig: entrei no gatilho ANCQ02_OnTriggerEnterEvent_Trigger1 (ANCQ02) a 0 m do centro
+LOG quest.trig_enter sid=ANCQ02_OnTriggerEnterEvent_Trigger1 quest=ANCQ02 dist_cm=0
 STUB ldTrig ANCQ02_Trigger_Player_3
-LOG NOLA trig: entrei no gatilho ANCQ02_Trigger_Player_3 (ANCQ02) a 38 m do centro
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_Technical_DogAttack_Pin_1_CondTrigger (ANCQ01)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Container_Pin_1_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist (ANCQ01_P)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_SaveGame_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: sai do gatilho de condicao ANCQ01_Technical_Distance_Pin_0_CondDist (ANCQ01)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ02_P_Container_Pin_0_CondDist (ANCQ02_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist (ANCQ02)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ03_P_Container_Pin_1_CondDist (ANCQ03_P)
-LOG NOLA trig: entrei no gatilho de condicao ANCQ03_P_Technical_Start_Pin_0_CondDist (ANCQ03_P)
-LOG NOLA trig: sai do gatilho de condicao EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist (EQ52_P)
-LOG NOLA trig: sai do gatilho de condicao EQ52_P_Technical_Pin_0_CondDist (EQ52_P)
+LOG quest.trig_enter sid=ANCQ02_Trigger_Player_3 quest=ANCQ02 dist_cm=3759
+LOG quest.trig_cond act=leave sid=ANCQ01_Technical_DogAttack_Pin_1_CondTrigger quest=ANCQ01
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Container_Pin_1_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist quest=ANCQ01_P
+LOG quest.trig_cond act=leave sid=ANCQ01_SaveGame_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=leave sid=ANCQ01_Technical_Distance_Pin_0_CondDist quest=ANCQ01
+LOG quest.trig_cond act=enter sid=ANCQ02_P_Container_Pin_0_CondDist quest=ANCQ02_P
+LOG quest.trig_cond act=enter sid=ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist quest=ANCQ02
+LOG quest.trig_cond act=enter sid=ANCQ03_P_Container_Pin_1_CondDist quest=ANCQ03_P
+LOG quest.trig_cond act=enter sid=ANCQ03_P_Technical_Start_Pin_0_CondDist quest=ANCQ03_P
+LOG quest.trig_cond act=leave sid=EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist quest=EQ52_P
+LOG quest.trig_cond act=leave sid=EQ52_P_Technical_Pin_0_CondDist quest=EQ52_P
+STUB n7Follow
 OUT #QN:c,43,ANCQ02_OnTriggerEnterEvent_Trigger1|c,44,ANCQ02_Trigger_Player_3|x,45,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,46,ANCQ01_P_Container_Pin_1_CondDist|x,47,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,48,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,49,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,50,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,51,ANCQ01_SaveGame_Pin_0_CondDist|x,52,ANCQ01_Technical_Distance_Pin_0_CondDist|c,53,ANCQ02_P_Container_Pin_0_CondDist|c,54,ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist|c,55,ANCQ03_P_Container_Pin_1_CondDist|c,56,ANCQ03_P_Technical_Start_Pin_0_CondDist|x,57,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,58,EQ52_P_Technical_Pin_0_CondDist#QD:c,-,1;
+STUB n7Follow
 OUT #QN:c,43,ANCQ02_OnTriggerEnterEvent_Trigger1|c,44,ANCQ02_Trigger_Player_3|x,45,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,46,ANCQ01_P_Container_Pin_1_CondDist|x,47,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,48,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,49,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,50,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,51,ANCQ01_SaveGame_Pin_0_CondDist|x,52,ANCQ01_Technical_Distance_Pin_0_CondDist|c,53,ANCQ02_P_Container_Pin_0_CondDist|c,54,ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist|c,55,ANCQ03_P_Container_Pin_1_CondDist|c,56,ANCQ03_P_Technical_Start_Pin_0_CondDist|x,57,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,58,EQ52_P_Technical_Pin_0_CondDist#QD:c,-,1;
 CMD out
 OUT #QN:c,43,ANCQ02_OnTriggerEnterEvent_Trigger1|c,44,ANCQ02_Trigger_Player_3|x,45,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,46,ANCQ01_P_Container_Pin_1_CondDist|x,47,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,48,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,49,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,50,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,51,ANCQ01_SaveGame_Pin_0_CondDist|x,52,ANCQ01_Technical_Distance_Pin_0_CondDist|c,53,ANCQ02_P_Container_Pin_0_CondDist|c,54,ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist|c,55,ANCQ03_P_Container_Pin_1_CondDist|c,56,ANCQ03_P_Technical_Start_Pin_0_CondDist|x,57,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,58,EQ52_P_Technical_Pin_0_CondDist#QD:c,-,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=58 out=16 qdiv rn=0 rep=0 roll=1 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=58 out=16 qdiv rn=0 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

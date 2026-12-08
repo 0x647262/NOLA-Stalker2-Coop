@@ -7,7 +7,7 @@ namespace
     using WsRecFn = uint8_t* (*)(void*, uint32_t);
     int g_wsOn = 0;
     int g_wsInit = 0;
-    const char* g_wsState = "nao iniciado";
+    const char* g_wsState = "not_init";
     uint8_t* g_wsBase = nullptr;
     WsInternFn g_wsIntern = nullptr;
     WsEquipFn g_wsEquip = nullptr;
@@ -49,8 +49,8 @@ namespace
         if (!base || !ws_mem(base + 0x25db0e4, kIn, sizeof kIn) || !ws_mem(base + 0x3740bb1, kEq, sizeof kEq) || !ws_mem(base + 0x25f9944, kRc, sizeof kRc))
         {
             g_wsInit = -1;
-            g_wsState = "bytes diferentes (exe novo?)";
-            logl(std::string("NOLA wpnsid: ") + g_wsState + " -> arma por SID desligada");
+            g_wsState = "sig_mismatch";
+            logl(x0::LogLevel::Warn, "wpn.sid_init ok=0 why=sig_mismatch");
             return false;
         }
         g_wsBase = base;
@@ -59,7 +59,7 @@ namespace
         g_wsRec = reinterpret_cast<WsRecFn>(base + 0x25f9944);
         g_wsInit = 1;
         g_wsState = "on";
-        logl("NOLA wpnsid: on (intern 0x25db0e4, equip 0x3740bb1, item 0x25f9944)");
+        logl("wpn.sid_init ok=1 intern_rva=0x25db0e4 equip_rva=0x3740bb1 rec_rva=0x25f9944");
         return true;
     }
     auto ws_ch(wchar_t c) -> bool { return s2n::equip_raw::sid_char_ok(c); }
@@ -125,7 +125,7 @@ namespace
         if (C.natlog && any)
         {
             char b[520];
-            snprintf(b, sizeof b, "NOLA wpnsid 10 s: natwpnsid=%d estado=%s | host: lidos=%d trocas=%d enviados=%d falha_leitura=%d npcs=%d | cliente: recebidos=%d tentativas=%d criados=%d criar_falhou=%d equipado_ok=%d falhou=%d pulado=%d fora_thread=%d desistiu=%d copias=%d",
+            snprintf(b, sizeof b, "wpn.sid10 on=%d state=%s h_read=%d h_chg=%d h_sent=%d h_bad=%d h_npcs=%d c_rx=%d c_try=%d c_made=%d c_made_fail=%d c_ok=%d c_fail=%d c_skip=%d c_off=%d c_give=%d c_copies=%d",
                      g_wsOn, g_wsState, g_wsHRead, g_wsHChg, g_wsHSent, g_wsHBad, (int)g_wsHost.size(), g_wsRx, g_wsTry, g_wsMade, g_wsMadeFail, g_wsOk, g_wsFail, g_wsSkip, g_wsOff, g_wsGive, (int)g_wsCli.size());
             logl(b);
         }
@@ -133,7 +133,7 @@ namespace
         if (C.natlog && g_wsArmN)
         {
             char b[400];
-            snprintf(b, sizeof b, "NOLA wpnarm 10 s: natwpnarm=%d checados=%d ok=%d sem_arma_no_jogo=%d malha_velha_no_anim=%d anim_sem_arma=%d arma_oculta=%d sem_anim=%d",
+            snprintf(b, sizeof b, "wpn.arm10 on=%d checked=%d ok=%d no_gate=%d stale_mesh=%d no_flag=%d hidden=%d no_ai=%d",
                      g_wsArmOn, g_wsArmN, g_wsArmOk, g_wsArmNoGate, g_wsArmStale, g_wsArmNoFlag, g_wsArmHid, g_wsArmNoAi);
             logl(b);
         }
@@ -189,10 +189,10 @@ namespace
         bool hid = false, vis = true;
         if (gate) { hid = prop_bool(gate, STR("bHiddenInGame"), false); vis = c_bool(gate, STR("IsVisible"), true); }
         const char* why = nullptr;
-        if (!gate) { ++g_wsArmNoGate; why = "sem_arma_no_jogo"; }
-        else if (r.wmesh != gate) { ++g_wsArmStale; why = "malha_velha_no_anim"; }
-        else if (r.has != 1) { ++g_wsArmNoFlag; why = "anim_sem_arma"; }
-        else if (hid || !vis) { ++g_wsArmHid; why = "arma_oculta"; }
+        if (!gate) { ++g_wsArmNoGate; why = "no_weapon_mesh"; }
+        else if (r.wmesh != gate) { ++g_wsArmStale; why = "stale_anim_mesh"; }
+        else if (r.has != 1) { ++g_wsArmNoFlag; why = "anim_no_weapon"; }
+        else if (hid || !vis) { ++g_wsArmHid; why = "weapon_hidden"; }
         else ++g_wsArmOk;
         if (!why || !C.natlog || g_wsArmLines >= 6) return;
         ++g_wsArmLines;
@@ -200,9 +200,9 @@ namespace
         ws_hand(a, cur);
         UObject* m = mont_cur(ai);
         char b[520];
-        snprintf(b, sizeof b, "NOLA wpnarm: copia uid=%d %s | host_eq=%d eq_local=%d mao=%s quer=%s | comp=%p cache=%p gate=%p anim_malha=%p anim_tem_arma=%d oculta=%d visivel=%d dono_estado=%d montagem=%s",
+        snprintf(b, sizeof b, "wpn.arm_issue uid=%d why=%s host_eq=%d local_eq=%d hand=%s want=%s comp=%p cache=%p gate=%p anim_mesh=%p anim_has=%d hidden=%d vis=%d owner_st=%d montage=%s",
                  huid, why, hostEq, r.eqt, cur.empty() ? "-" : cur.c_str(), ci != g_wsCli.end() && !ci->second.want.empty() ? ci->second.want.c_str() : "-",
-                 r.comp, r.cache, (void*)gate, r.wmesh, r.has, (int)hid, (int)vis, r.osd, m ? w2u(m->GetName()).c_str() : "-");
+                 r.comp, r.cache, (void*)gate, r.wmesh, r.has, (int)hid, (int)vis, r.osd, m ? lf_q(w2u(m->GetName())).c_str() : "-");
         logl(b);
     }
     auto ws_host_reenter(int32_t uid) -> void
@@ -276,7 +276,7 @@ namespace
         if (w.fails >= kWsMaxFail)
         {
             w.gave = true; w.gaveAt = now; ++g_wsGive;
-            logl("NOLA wpnsid: copia uid=" + std::to_string(huid) + " desiste por " + std::to_string((int)kWsGiveFor) + " s da arma " + w.want + " (mao=" + (cur.empty() ? std::string("-") : cur) + ", falhas=" + std::to_string(w.fails) + ")");
+            logl("wpn.sid_giveup uid=" + std::to_string(huid) + " wait_s=" + std::to_string((int)kWsGiveFor) + " want=" + w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.fails));
             return 0;
         }
         if (w.pend || now - w.at < kWsGap) return 0;

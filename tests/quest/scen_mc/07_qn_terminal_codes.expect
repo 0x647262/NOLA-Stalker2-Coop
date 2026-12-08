@@ -5,16 +5,20 @@ CMD pos 0 0 0
 CMD trigcode -7
 CMD part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
 CMD run 2
-LOG NOLA qev: tabela carregada (1612 nos de evento)
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
+LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
 STUB trig 35EA13774575CF2337E7258DEDB14432 x
-LOG NOLA qn: origem c ANCQ01_OnTriggerEnterEvent_Roof seq=1 -> gatilho 35EA13774575CF2337E7258DEDB14432: o jogador do host entra pelo TriggerManager (sem teleporte, volta ao lugar real) r=-7 fake
-OUT 
-OUT 
+LOG quest.qn_trig ok=0 rc=not_entered sid=ANCQ01_OnTriggerEnterEvent_Roof seq=1 guid=35EA13774575CF2337E7258DEDB14432 detail=fake
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #B:0,0,c6553f1001234
+OUT #B:0,0,c6553f1001234
 CMD trigcode -8
 CMD part QN c,2,ANCQ02_OnTriggerEnterEvent_Trigger1
 CMD run 2
 STUB trig 8612CC8B464A3E6016644C92D43852D5 x
-LOG NOLA qn: origem c ANCQ02_OnTriggerEnterEvent_Trigger1 seq=2 -> gatilho 8612CC8B464A3E6016644C92D43852D5: o jogador do host entra pelo TriggerManager (sem teleporte, volta ao lugar real) r=-8 fake
-OUT 
-OUT 
+LOG quest.qn_trig ok=0 rc=seh_exc sid=ANCQ02_OnTriggerEnterEvent_Trigger1 seq=2 guid=8612CC8B464A3E6016644C92D43852D5 detail=fake
+OUT #B:0,0,c6553f1001234
+OUT #B:0,0,c6553f1001234

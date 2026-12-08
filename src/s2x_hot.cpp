@@ -37,14 +37,29 @@ namespace x0::hot
         bool g_down = false;
 
         std::string w2u_hot(const std::wstring& w) { return nola::utf::w2u(w); }
-        void say(x0::LogLevel lvl, const std::wstring& w)
+        std::string lf_q(std::string_view s)
         {
-            std::string s = w2u_hot(w);
-            if (s.rfind("NOLA ", 0) == 0) x0::log(lvl, s);
-            else x0::log(lvl, "NOLA hot: " + s);
+            if (s.empty()) return "\"\"";
+            bool need = false;
+            for (unsigned char c : s)
+                if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+            if (!need) return std::string(s);
+            std::string o;
+            o.reserve(s.size() + 2);
+            o.push_back('"');
+            for (unsigned char c : s)
+            {
+                if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+                else if (c == '\n') o += "\\n";
+                else if (c == '\r') o += "\\r";
+                else if (c == '\t') o += "\\t";
+                else o.push_back((char)c);
+            }
+            o.push_back('"');
+            return o;
         }
-        void say(const std::wstring& w) { say(x0::LogLevel::Info, w); }
-        std::wstring wide(const std::string& s) { return nola::utf::u2w(s); }
+        void say(x0::LogLevel lvl, std::string_view s) { x0::log(lvl, s); }
+        void say(std::string_view s) { x0::log(x0::LogLevel::Info, s); }
 
         bool alive(const Reg::Ufn& u)
         {
@@ -75,9 +90,9 @@ namespace x0::hot
         g_down = true;
         int n = 0;
         int errs = 0;
-        try { s2r::x0_stop(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in x0_stop"); }
-        try { s2r::steam_stop_exit(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in steam_stop_exit"); }
-        try { s2m_downview_unload(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, L"NOLA hot reload: exception in downview_unload"); }
+        try { s2r::x0_stop(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, "hot.shutdown_err step=x0_stop err=exception"); }
+        try { s2r::steam_stop_exit(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, "hot.shutdown_err step=steam_stop_exit err=exception"); }
+        try { s2m_downview_unload(); ++n; } catch (...) { ++errs; say(x0::LogLevel::Error, "hot.shutdown_err step=downview_unload err=exception"); }
         std::vector<std::function<void()>> d;
         std::vector<uint64_t> c;
         std::vector<Reg::Ufn> u;
@@ -105,8 +120,8 @@ namespace x0::hot
             }
             try { UObjectGlobals::UnregisterHook(r.f, r.ids); ++n; } catch (...) { ++errs; }
         }
-        if (gone) say(x0::LogLevel::Warn, L"NOLA hot reload: " + std::to_wstring(gone) + L" hooked UFunctions were already gone (GC): not unregistered");
-        if (errs) say(x0::LogLevel::Error, L"NOLA hot reload: " + std::to_wstring(errs) + L" shutdown exception(s) caught");
+        if (gone) say(x0::LogLevel::Warn, "hot.shutdown_gc count=" + std::to_string(gone));
+        if (errs) say(x0::LogLevel::Error, "hot.shutdown_err count=" + std::to_string(errs));
         for (auto it = h.rbegin(); it != h.rend(); ++it)
             if ((*it)->isHooked() && (*it)->unHook()) ++n;
         return n;
@@ -209,7 +224,7 @@ namespace x0::hot
                 int del = 0;
                 for (auto& f : old)
                     if (DeleteFileW((dir_ + f).c_str())) ++del;
-                say(L"NOLA hot reload: stub on (gen 0 = main.dll), trigger " + hot_ + L"go, payload " + hot_ + L"next.dll, " + std::to_wstring(del) + L" stale copies removed");
+                say("hot.stub_init gen=0 trigger=" + lf_q(w2u_hot(hot_ + L"go")) + " payload=" + lf_q(w2u_hot(hot_ + L"next.dll")) + " stale_removed=" + std::to_string(del));
                 g_stub = this;
             }
 
@@ -295,16 +310,15 @@ namespace x0::hot
                 int ng = gen_ + 1;
                 std::wstring dst = dir_ + logic::copy_name(GetCurrentProcessId(), ng);
                 std::wstring src = hot_ + L"next.dll";
-                std::wstring wt = wide(tok);
                 if (!CopyFileW(src.c_str(), dst.c_str(), FALSE))
                 {
-                    say(L"NOLA hot reload: FAILED token=" + wt + L": copy " + src + L" -> " + dst + L" error " + std::to_wstring(GetLastError()) + L"; gen " + std::to_wstring(gen_) + L" keeps running");
+                    say(x0::LogLevel::Error, "hot.reload ok=0 token=" + tok + " err=copy_failed winerr=" + std::to_string(GetLastError()) + " gen=" + std::to_string(gen_) + " src=" + lf_q(w2u_hot(src)) + " dst=" + lf_q(w2u_hot(dst)));
                     return;
                 }
                 HMODULE m = LoadLibraryW(dst.c_str());
                 if (!m)
                 {
-                    say(L"NOLA hot reload: FAILED token=" + wt + L": LoadLibrary error " + std::to_wstring(GetLastError()) + L"; gen " + std::to_wstring(gen_) + L" keeps running");
+                    say(x0::LogLevel::Error, "hot.reload ok=0 token=" + tok + " err=load_library winerr=" + std::to_string(GetLastError()) + " gen=" + std::to_string(gen_));
                     DeleteFileW(dst.c_str());
                     return;
                 }
@@ -313,7 +327,7 @@ namespace x0::hot
                 auto down = reinterpret_cast<DownFn>(reinterpret_cast<void*>(GetProcAddress(m, "nola_hot_shutdown")));
                 if (!start || !uninst || !down)
                 {
-                    say(L"NOLA hot reload: FAILED token=" + wt + L": next.dll lacks nola_hot_start/uninstall_mod/nola_hot_shutdown (release DLL?); gen " + std::to_wstring(gen_) + L" keeps running");
+                    say(x0::LogLevel::Error, "hot.reload ok=0 token=" + tok + " err=missing_exports gen=" + std::to_string(gen_));
                     FreeLibrary(m);
                     DeleteFileW(dst.c_str());
                     return;
@@ -335,10 +349,10 @@ namespace x0::hot
                 auto t2 = std::chrono::steady_clock::now();
                 double ms_down = std::chrono::duration<double, std::milli>(t1 - t0).count();
                 double ms_all = std::chrono::duration<double, std::milli>(t2 - t0).count();
-                wchar_t b[256];
-                std::swprintf(b, 256, L" ok: %d hooks/callbacks/threads undone, %d Lua mods replayed%s, %.0f ms total (%.0f ms load+shutdown), %d old images stay mapped", undone,
-                              nl < 0 ? 0 : nl, nl < 0 ? L" (deferred: a Lua async thread is busy)" : L"", ms_all, ms_down, ng);
-                say(L"NOLA hot reload: gen " + std::to_wstring(ng - 1) + L" -> " + std::to_wstring(ng) + L" token=" + wt + b);
+                char b[256];
+                std::snprintf(b, sizeof b, "hot.reload ok=1 from_gen=%d to_gen=%d token=%s undone=%d lua_mods=%d deferred=%d total_ms=%.0f down_ms=%.0f mapped=%d",
+                              ng - 1, ng, tok.c_str(), undone, nl < 0 ? 0 : nl, nl < 0 ? 1 : 0, ms_all, ms_down, ng);
+                say(b);
             }
 
             int replay_lua()
@@ -385,11 +399,11 @@ namespace x0::hot
                 g_hold = false;
                 if (!quiet)
                 {
-                    if (++luaTries_ % 10 == 1) say(L"NOLA hot reload: Lua replay waits, an async Lua thread is busy (try " + std::to_wstring(luaTries_) + L")");
+                    if (++luaTries_ % 10 == 1) say("hot.lua_wait tries=" + std::to_string(luaTries_) + " why=async_busy");
                     return -1;
                 }
                 luaPend_ = false;
-                if (luaTries_ > 0) say(L"NOLA hot reload: Lua replay done after " + std::to_wstring(luaTries_) + L" waits, " + std::to_wstring(recs.size()) + L" Lua mods");
+                if (luaTries_ > 0) say("hot.lua_done tries=" + std::to_string(luaTries_) + " mods=" + std::to_string(recs.size()));
                 return (int)recs.size();
             }
 

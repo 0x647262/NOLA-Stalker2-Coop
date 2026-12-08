@@ -16,8 +16,8 @@ static int g_pass = 0;
         }                                                                              \
     } while (0)
 
-static const char* kCineTsv = "D:\\modding\\cpp\\S2CoopPort\\data\\s2u_cine.tsv";
-static std::string g_outDir = "D:\\modding\\cpp\\S2CoopPort\\tests\\travel\\out\\";
+static const char* kCineTsv = "..\\..\\data\\s2u_cine.tsv";
+static std::string g_outDir = "out\\";
 
 static void dump(const char* name, const FakeEnv& e) {
     std::ofstream f(g_outDir + name + ".log", std::ios::binary);
@@ -32,11 +32,11 @@ static void test_tsv() {
     CHECK(t.lead.size() == 85);
     auto it = t.scene.find("Arch_Bossfight_Faust_SequenceStart_1");
     CHECK(it != t.scene.end());
-    CHECK(it->second.kind == "S" && !it->second.tpFirst && it->second.s2c);
+    CHECK(!it->second.tpFirst);
     auto b = t.scene.find("Benchmark_Sphere_Main_SequenceStart");
     CHECK(b != t.scene.end() && b->second.tpFirst);
     auto l = t.lead.find("BarScene_Test_OnTriggerEnterEvent_Bar");
-    CHECK(l != t.lead.end() && l->second.scene == "BarScene_Test_SetDialog_C_E02_MQ01_Bar" && l->second.steps == 1 && !l->second.tpOnPath);
+    CHECK(l != t.lead.end() && l->second.scene == "BarScene_Test_SetDialog_C_E02_MQ01_Bar" && !l->second.tpOnPath);
     CineTable bad;
     CHECK(!parseCineTsv("k1\tk2\tk3\tt\tv\nslead\tsA\ti1\ts\tB\nslead\tsA\ti1\ts\tC\n", bad, err));
     CHECK(!parseCineTsv("k1\tk2\tk3\tt\tv\nsfoo\tsA\ti1\ts\tB\n", bad, err));
@@ -62,30 +62,30 @@ static void test_leash() {
     FakeEnv e;
     Travel T(&e);
     CHECK(T.leashM() == 350);
-    T.lrSet("ft_park", 1e9, -1, "dialogo", false);
-    CHECK(e.hasLog("dono unico ligado (leashown=1): base 350 m"));
-    CHECK(e.hasLog("pedido ft_park parada [dialogo] -> efetiva parada"));
+    T.lrSet("ft_park", 1e9, -1, "dialog", false);
+    CHECK(e.hasLog("travel.leash_init own=1 base_m=350"));
+    CHECK(e.hasLog("travel.leash_set name=ft_park req_m=paused why=dialog eff_m=paused"));
     T.tickB();
     CHECK(T.leashM() >= 1e9);
-    T.lrSet("ft_park", 1e9, -1, "outro", false);
-    CHECK(e.countLog("pedido ft_park") == 1);
-    CHECK(T.lrPull("cine", 25, 6, "host a 80 m"));
-    CHECK(e.hasLog("pedido cine 25 m (6 s) [host a 80 m] -> efetiva 25 m"));
+    T.lrSet("ft_park", 1e9, -1, "other", false);
+    CHECK(e.countLog("travel.leash_set name=ft_park") == 1);
+    CHECK(T.lrPull("cine", 25, 6, "host_80m"));
+    CHECK(e.hasLog("travel.leash_set name=cine req_m=25 dur_s=6 why=host_80m eff_m=25"));
     CHECK(!T.lrPull("join", 10, 1, "x"));
-    CHECK(e.hasLog("pedido join 10 m RECUSADO (cine puxa por mais 20 s)"));
+    CHECK(e.hasLog("travel.leash_pull ok=0 why=active_pull holder=cine rem_s=20 name=join req_m=10"));
     CHECK(!T.lrPull("join", 10, 1, "x"));
-    CHECK(e.countLog("RECUSADO") == 1);
+    CHECK(e.countLog("travel.leash_pull ok=0") == 1);
     e.advance(6.5);
     T.tickB();
-    CHECK(e.hasLog("fim cine (tempo) -> efetiva parada"));
+    CHECK(e.hasLog("travel.leash_expire names=cine eff_m=paused"));
     CHECK(T.leashM() >= 1e9);
-    T.lrDrop("ft_park", "livre");
-    CHECK(e.hasLog("fim ft_park (livre) -> efetiva 350 m"));
+    T.lrDrop("ft_park", "free");
+    CHECK(e.hasLog("travel.leash_drop name=ft_park why=free eff_m=350"));
     T.tickB();
     CHECK(T.leashM() == 350);
-    T.lrSet("join_park", 1e9, -1, "parceiro", true);
+    T.lrSet("join_park", 1e9, -1, "partner", true);
     CHECK(!T.lrPull("nodeath", 10, 6, "respawn"));
-    CHECK(e.hasLog("pedido nodeath 10 m RECUSADO (coleira parada por join_park)"));
+    CHECK(e.hasLog("travel.leash_pull ok=0 why=paused_by holder=join_park name=nodeath req_m=10"));
     T.lrDrop("join_park", "x");
     e.advance(21);
     CHECK(T.lrPull("nodeath", 10, 6, "respawn"));
@@ -95,7 +95,7 @@ static void test_leash() {
     e.flags["leashm"] = 500;
     e.advance(7);
     T.tickB();
-    CHECK(e.hasLog("flags.txt leashm 350 -> 500"));
+    CHECK(e.hasLog("travel.leash_flag from_m=350 to_m=500"));
     CHECK(T.leashM() == 500);
     dump("leash", e);
 }
@@ -111,13 +111,13 @@ static void test_leash_check() {
     e.flags["tpfloor"] = 0;
     T.tickB();
     T.leashCheck(r, e.pos);
-    CHECK(e.hasLog("COLEIRA ok d=100m"));
+    CHECK(e.hasLog("travel.leash state=ok dist_m=100"));
     r.x = 31000;
     T.leashCheck(r, e.pos);
-    CHECK(e.hasLog("COLEIRA AVISO d=310m"));
+    CHECK(e.hasLog("travel.leash state=warn dist_m=310"));
     r.x = 40000;
     T.leashCheck(r, e.pos);
-    CHECK(e.hasLog("COLEIRA FORA d=400m"));
+    CHECK(e.hasLog("travel.leash state=out dist_m=400"));
     CHECK(e.hasCall("legacy 40300,0,0"));
     e.host = true;
     e.calls.clear();
@@ -136,7 +136,7 @@ static void test_cine_host() {
     e.cinLocked = true;
     e.advance(0.1);
     T.tickA();
-    CHECK(e.hasLog("CINEMATICA do host comecou (tiros e dano em pausa)"));
+    CHECK(e.hasLog("travel.cine_host on=1 kind=cinematic"));
     CHECK(T.outV() == "#V:1,0,c,0");
     T.mqSeen("C_E01_MQ01_Node");
     e.advance(0.1);
@@ -144,29 +144,29 @@ static void test_cine_host() {
     e.pos = {9000, 0, 0};
     e.advance(0.1);
     T.tickA();
-    CHECK(e.hasLog("TELEPORTE do host (90 m num passo) #1"));
+    CHECK(e.hasLog("travel.cine_jump dist_cm=9000 seq=1"));
     CHECK(T.outV() == "#V:1,1,c,1");
     e.cinLocked = false;
     e.advance(0.1);
     T.tickA();
-    CHECK(e.hasLog("cinematica/dialogo do host terminou"));
+    CHECK(e.hasLog("travel.cine_host on=0 kind=cinematic"));
     CHECK(T.outV() == "#V:0,1,c,0");
     e.flags["cinesleep"] = 1;
     e.sleeping = true;
     e.advance(0.1);
     T.tickA();
-    CHECK(e.hasLog("host DORMINDO"));
+    CHECK(e.hasLog("travel.cine_sleep sleeping=1"));
     CHECK(T.cineOn());
     e.sleeping = false;
     T.tickA();
-    CHECK(e.hasLog("host acordou"));
+    CHECK(e.hasLog("travel.cine_sleep sleeping=0"));
     e.flags["cinedlg"] = 1;
     e.dlgFound = true;
     e.dlgVis = true;
     e.advance(0.1);
     T.tickA();
     CHECK(T.outV().rfind("#V:1,1,d,", 0) == 0);
-    CHECK(e.hasLog("DIALOGO do host comecou"));
+    CHECK(e.hasLog("travel.cine_host on=1 kind=dialog"));
     e.flags["cine"] = 0;
     CHECK(T.outV() == "");
     dump("cine_host", e);
@@ -179,11 +179,11 @@ static void test_cine_client() {
     Travel T(&e);
     e.x1["V"] = "1,3,c,1";
     T.tickA();
-    CHECK(e.hasLog("host em cinematica -> corpo do host escondido"));
+    CHECK(e.hasLog("travel.cine_remote on=1 kind=cinematic mq_ok=1"));
     CHECK(T.remoteCine());
     CHECK(T.frozen());
-    CHECK(e.hasLog("cliente CONGELADO e protegido"));
-    CHECK(e.hasLog("congelado mov=true input=nil god=uid-1 hp=100.0"));
+    CHECK(e.hasLog("travel.cine_freeze act=start"));
+    CHECK(e.hasLog("travel.cine_freeze act=apply mov=1 input=nil god=uid-1 hp=100.0"));
     CHECK(e.protect > e.t);
     e.hp = 60;
     e.bleed = 5;
@@ -194,13 +194,13 @@ static void test_cine_client() {
     e.x1["V"] = "0,3,c,1";
     e.advance(0.1);
     T.tickA();
-    CHECK(e.hasLog("cinematica do host terminou -> corpo de volta em 1 s"));
+    CHECK(e.hasLog("travel.cine_remote on=0 mq_ok=1"));
     CHECK(T.frozen());
     e.advance(1.2);
     T.tickA();
     CHECK(!T.frozen());
-    CHECK(e.hasLog("cliente LIBERADO (cinematica terminou) depois de"));
-    CHECK(e.hasLog("mov=true god=true") || e.hasLog("mov=true"));
+    CHECK(e.hasLog("travel.cine_unfreeze why=cinematic_end"));
+    CHECK(e.hasLog("mov=1") && e.hasLog("god=1"));
     CHECK(e.hasCall("god off"));
     e.x1["V"] = "1,4,c,1";
     e.advance(0.1);
@@ -209,7 +209,7 @@ static void test_cine_client() {
     e.advance(181);
     T.tickA();
     CHECK(!T.frozen());
-    CHECK(e.hasLog("tempo maximo de 180 s"));
+    CHECK(e.hasLog("travel.cine_unfreeze why=timeout_180s"));
     e.advance(0.1);
     T.tickA();
     CHECK(!T.frozen());
@@ -224,14 +224,14 @@ static void test_cine_mqpull() {
     Travel T(&e);
     e.x1["V"] = "1,1,d,0";
     T.tickA();
-    CHECK(e.hasLog("NOLA mq: host em DIALOGO fora da missao principal"));
+    CHECK(e.hasLog("travel.cine_remote on=1 kind=dialog mq_ok=0"));
     CHECK(!T.frozen());
     e.x1["V"] = "0,1,d,0";
     T.tickA();
-    CHECK(e.hasLog("(fora da missao principal: sem seguir, mqpull)"));
+    CHECK(e.hasLog("travel.cine_remote on=0 mq_ok=0"));
     e.x1["V"] = "1,2,d,1";
     T.tickA();
-    CHECK(e.hasLog("host em DIALOGO -> cliente congelado ao lado"));
+    CHECK(e.hasLog("travel.cine_remote on=1 kind=dialog mq_ok=1"));
     CHECK(T.frozen());
 }
 
@@ -250,12 +250,12 @@ static void test_cine_follow() {
     e.x1["V"] = "0,2,c,0";
     e.remote.recv = e.t;
     T.tickA();
-    CHECK(e.hasLog("host teleportado (#2)"));
+    CHECK(e.hasLog("travel.cine_tp seq=2"));
     e.advance(0.1);
     e.remote.recv = e.t;
     T.tickA();
-    CHECK(e.hasLog("host a 200 m -> sigo ja (coleira 25 m por 6 s)"));
-    CHECK(e.hasLog("pedido cine 25 m (6 s) [host a 200 m] -> efetiva 25 m"));
+    CHECK(e.hasLog("travel.cine_follow dist_cm=20000 leash_m=25 hold_s=6"));
+    CHECK(e.hasLog("travel.leash_set name=cine req_m=25 dur_s=6 why=host_dist_200m eff_m=25"));
 }
 
 static void test_cine_cjoin_dialog() {
@@ -268,7 +268,7 @@ static void test_cine_cjoin_dialog() {
     Travel T(&e);
     e.x1["V"] = "1,1,d,1";
     T.tickA();
-    CHECK(e.hasLog("NOLA cjoin: dialogo do host a 500 m -> teleporte ok=true"));
+    CHECK(e.hasLog("travel.cjoin ok=1 act=dialog dist_cm=50000"));
     CHECK(e.hasCall("set 50150,100,70"));
 }
 
@@ -281,8 +281,8 @@ static void test_cj() {
     Travel T(&e);
     CHECK(T.loadCine(slurp(kCineTsv)));
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0.7);
-    CHECK(e.hasLog("NOLA cjoin: tabelas carregadas"));
-    CHECK(e.hasLog("NOLA cjoin: antes de BarScene_Test_SetDialog_C_E02_MQ01_Bar_S2C -> teleporte para junto do outro ok=true"));
+    CHECK(e.hasLog("travel.cjoin act=tables_loaded"));
+    CHECK(e.hasLog("travel.cjoin ok=1 act=before_start sid=BarScene_Test_SetDialog_C_E02_MQ01_Bar"));
     CHECK(e.hasCall("set 20150,500,80"));
     e.pos = {0, 0, 0};
     e.calls.clear();
@@ -296,7 +296,7 @@ static void test_cj() {
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0);
     e.remote.recv = e.t;
     CHECK(T.cjOnRemoteCause("BarScene_Test_OnTriggerEnterEvent_Bar"));
-    CHECK(e.hasLog("NOLA cjoin: causa BarScene_Test_OnTriggerEnterEvent_Bar do cliente leva a BarScene_Test_SetDialog_C_E02_MQ01_Bar -> host teleportado para junto do cliente ok=true"));
+    CHECK(e.hasLog("travel.cjoin ok=1 act=remote_cause cause=BarScene_Test_OnTriggerEnterEvent_Bar scene=BarScene_Test_SetDialog_C_E02_MQ01_Bar"));
     CHECK(!T.cjOnRemoteCause("no_such_cause"));
     e.flags["mqpull"] = 1;
     e.pos = {0, 0, 0};
@@ -312,7 +312,7 @@ static void test_cj() {
     };
     e.calls.clear();
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0.7);
-    CHECK(e.hasLog("NOLA tpfloor: cjoin cena: "));
+    CHECK(e.hasLog("travel.tpf_now ok=1 why=cjoin_scene"));
     dump("cj", e);
 }
 
@@ -333,18 +333,18 @@ static void test_tpf_now_basic() {
     e.pos = {0, 0, 0};
     e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) { return floorAt(910, ax, ay, az, bx, by, bz); };
     Travel T(&e);
-    CHECK(T.tpfNow(1000, 2000, 1000, 90.0, "teste"));
+    CHECK(T.tpfNow(1000, 2000, 1000, 90.0, "test"));
     CHECK(e.pos.z == 1010);
     CHECK(e.pos.x > 990 && e.pos.x < 1010 && e.pos.y < 2000 - 90);
-    CHECK(e.hasLog("NOLA tpfloor: teste: -> "));
-    CHECK(e.hasLog("(atras; outro z=1000 dz=10) ok=true"));
+    CHECK(e.hasLog("travel.tpf_now ok=1 why=test how=behind fly=0"));
+    CHECK(e.hasLog("peer_z=1000 dz_cm=10"));
     CHECK(!T.tpf().job);
     e.logs.clear();
-    CHECK(T.tpfNow(1000, 2000, 1000, std::nullopt, "sem yaw"));
+    CHECK(T.tpfNow(1000, 2000, 1000, std::nullopt, "no_yaw"));
     CHECK(e.pos.x == 1000 && e.pos.y == 2000 && e.pos.z == 1010);
-    CHECK(e.hasLog("ponto do outro; outro z=1000 dz=10) ok=true | sem yaw/tpfback"));
+    CHECK(e.hasLog("travel.tpf_now ok=1 why=no_yaw how=peer_pos fly=0 tr=no_yaw_or_back"));
     e.pawnOk = false;
-    CHECK(!T.tpfNow(1, 2, 3, std::nullopt, "morto"));
+    CHECK(!T.tpfNow(1, 2, 3, std::nullopt, "dead"));
     dump("tpf_now_basic", e);
 }
 
@@ -359,17 +359,17 @@ static void test_tpf_now_fly() {
         return floorAt(910, ax, ay, az, bx, by, bz);
     };
     Travel T(&e);
-    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "voo"));
+    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "fly"));
     CHECK(e.hasCall("mm5"));
     CHECK(T.tpf().job.has_value());
-    CHECK(e.hasLog("ok=true, voo ate o chao | chao do outro nao carregado"));
+    CHECK(e.hasLog("travel.tpf_now ok=1 why=fly how=peer_pos fly=1 tr=peer_floor_unloaded"));
     e.advance(1.1);
     T.tickB();
     loaded = true;
     e.pos.z = 912;
     e.advance(1.1);
     T.tickB();
-    CHECK(e.hasLog("CHEGOU (voo)"));
+    CHECK(e.hasLog("travel.tpf_arrive why=fly"));
     CHECK(e.hasCall("mm1"));
     CHECK(!T.tpf().job);
     dump("tpf_now_fly", e);
@@ -390,13 +390,13 @@ static void test_tpf_fit() {
     };
     CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "fit"));
     CHECK(e.teleportTries == 3);
-    CHECK(e.hasLog("K2_TeleportTo tentativa 3 ok (direita; 2 recusadas, 0 puladas)"));
+    CHECK(e.hasLog("travel.tpf_fit ok=1 why=fit try=3 label=right refused=2 skipped=0"));
     e.logs.clear();
     e.teleportTries = 0;
     e.teleportAccept = false;
     CHECK(!T.tpfNow(1000, 2000, 1000, 0.0, "fit2"));
     CHECK(e.teleportTries == 13);
-    CHECK(e.hasLog("K2_TeleportTo recusado nas 13 tentativas (0 puladas por parede/sem chao)"));
+    CHECK(e.hasLog("travel.tpf_fit ok=0 why=fit2 tries=13 skipped=0"));
     e.logs.clear();
     e.teleportTries = 0;
     e.teleportAccept = true;
@@ -404,9 +404,9 @@ static void test_tpf_fit() {
         if (bz == az) return TraceHit{true, true, true, ax};
         return floorAt(910, ax, ay, az, bx, by, bz);
     };
-    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "paredes"));
+    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "walls"));
     CHECK(e.teleportTries == 1);
-    CHECK(e.hasLog("tentativa 13 ok (ponto do outro; 0 recusadas, 12 puladas)"));
+    CHECK(e.hasLog("travel.tpf_fit ok=1 why=walls try=13 label=peer_pos refused=0 skipped=12"));
     dump("tpf_fit", e);
 }
 
@@ -429,9 +429,9 @@ static void test_tpf_job() {
     T.leashCheck(r, e.pos);
     CHECK(T.tpf().job.has_value());
     CHECK(e.hasCall("src"));
-    CHECK(e.hasLog("tpfloor: coleira (#1): streaming em 100000,0,500"));
+    CHECK(e.hasLog("travel.tpf_start ok=1 tag=leash n=1 x=100000 y=0 z=500"));
     T.leashCheck(r, e.pos);
-    CHECK(e.countLog("streaming em") == 1);
+    CHECK(e.countLog("travel.tpf_start ok=1") == 1);
     for (int i = 0; i < 3; ++i) {
         e.advance(1.1);
         e.remote.recv = e.t;
@@ -444,13 +444,13 @@ static void test_tpf_job() {
     e.remote.recv = e.t;
     T.tickB();
     CHECK(T.tpf().job.has_value() && T.tpf().job->stage == "land");
-    CHECK(e.hasLog("teleporte apos 4 s"));
+    CHECK(e.hasLog("travel.tpf_step ok=1 why=leash wait_s=4"));
     e.advance(1.1);
     e.remote.recv = e.t;
     T.tickB();
     CHECK(!T.tpf().job);
     CHECK(e.destroyed.size() == 1);
-    CHECK(e.hasLog("CHEGOU (coleira)"));
+    CHECK(e.hasLog("travel.tpf_arrive why=leash"));
     dump("tpf_job", e);
 }
 
@@ -485,14 +485,14 @@ static void test_tpf_job_guards() {
     T.tickB();
     CHECK(!T.tpf().job);
     CHECK(e.destroyed.size() == 1);
-    CHECK(e.hasLog("tpfloor desligado"));
+    CHECK(e.hasLog("travel.tpf_end tag=leash why=tpfloor_off"));
     T.leashCheck(e.remote, e.pos);
     CHECK(e.hasCall("legacy 100300,0,500"));
     e.flags["tpfloor"] = 1;
     T.leashCheck(e.remote, e.pos);
     e.advance(200);
     T.tickB();
-    CHECK(e.hasLog("desisti (tempo)"));
+    CHECK(e.hasLog("travel.tpf_end tag=leash why=timeout"));
     CHECK(e.destroyed.size() == 2);
 }
 
@@ -517,11 +517,11 @@ static void test_tpf_fall() {
     e.pos = {0, 0, 0};
     e.traceFn = [](double, double, double, double, double, double) { return TraceHit{true, false, false, 0}; };
     Travel T(&e);
-    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "queda"));
+    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "fall"));
     e.pos.z = -5000;
     e.advance(1.1);
     T.tickB();
-    CHECK(e.hasLog("caiu (z -5000) -> voo de novo (1)"));
+    CHECK(e.hasLog("travel.tpf_fall why=fall z_cm=-5000 falls=1"));
     CHECK(e.pos.z == 1010);
     e.pos.z = 500;
     for (int i = 0; i < 61; ++i) {
@@ -530,8 +530,8 @@ static void test_tpf_fall() {
         if (!T.tpf().job) break;
     }
     CHECK(!T.tpf().job);
-    CHECK(e.hasLog("CHEGOU (queda)"));
-    CHECK(e.hasLog("chao=false"));
+    CHECK(e.hasLog("travel.tpf_arrive why=fall"));
+    CHECK(e.hasLog("floor=0"));
 }
 
 static void test_tpf_stream_ready() {
@@ -549,7 +549,7 @@ static void test_tpf_stream_ready() {
     Travel T(&e);
     T.leashCheck(e.remote, e.pos);
     CHECK(T.tpf().job.has_value());
-    CHECK(e.hasLog("espero o mundo carregar em volta do outro jogador"));
+    CHECK(e.hasLog("travel.tpf_start ok=1 tag=leash"));
     e.advance(1.1);
     e.remote.recv = e.t;
     T.tickB();
@@ -563,8 +563,8 @@ static void test_tpf_stream_ready() {
     CHECK(e.teleportTries == 0);
     CHECK(e.pos.x == 100000 && e.pos.y == 0 && e.pos.z == 510);
     CHECK(e.hasCall("mm5"));
-    CHECK(e.hasLog("teleporte apos 2 s"));
-    CHECK(e.hasLog("mundo carregado, colisao do chao so perto do jogador em 2 s"));
+    CHECK(e.hasLog("travel.tpf_step ok=1 why=leash wait_s=2"));
+    CHECK(e.hasLog("tr=stream_ready_no_local_coll"));
     CHECK(!e.hasCall("mm1"));
     e.advance(1.1);
     T.tickB();
@@ -575,10 +575,10 @@ static void test_tpf_stream_ready() {
     CHECK(!T.tpf().job);
     CHECK(e.hasCall("mm1"));
     CHECK(e.teleportTries == 1);
-    CHECK(e.hasLog("coleira (chao apareceu): K2_TeleportTo tentativa 1 ok (atras; 0 recusadas, 0 puladas)"));
+    CHECK(e.hasLog("travel.tpf_fit ok=1 why=leash_floor_ready try=1 label=behind refused=0 skipped=0"));
     CHECK(e.pos.x > 99990 && e.pos.x < 100010 && e.pos.y < -90 && e.pos.z == 510);
-    CHECK(e.hasLog("CHEGOU (coleira) em 4 s"));
-    CHECK(e.hasLog("chao=true MESMO ANDAR"));
+    CHECK(e.hasLog("travel.tpf_arrive why=leash dur_s=4"));
+    CHECK(e.hasLog("floor=1 same_floor=1"));
     CHECK(e.destroyed.size() == 1);
     dump("tpf_stream_ready", e);
 }
@@ -606,7 +606,7 @@ static void test_tpf_stream_unknown() {
     CHECK(T.tpf().job && T.tpf().job->stage == "land");
     CHECK(e.teleportTries == 0);
     CHECK(e.pos.x == 100000 && e.pos.z == 510);
-    CHECK(e.hasLog("mundo nao carregado em 5 s"));
+    CHECK(e.hasLog("travel.tpf_step ok=1 why=leash wait_s=5") && e.hasLog("tr=stream_unloaded"));
     dump("tpf_stream_unknown", e);
 }
 
@@ -616,7 +616,7 @@ static void test_tpf_fit_no_floor() {
     e.flags["tpfit"] = 1;
     e.pos = {0, 0, 0};
     Travel T(&e);
-    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "voo fit"));
+    CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "fly_fit"));
     CHECK(e.teleportTries == 0);
     CHECK(e.pos.x == 1000 && e.pos.y == 2000 && e.pos.z == 1010);
     CHECK(e.hasCall("mm5"));
@@ -624,7 +624,7 @@ static void test_tpf_fit_no_floor() {
     e.pos = {1100, 2000, -5000};
     e.advance(1.1);
     T.tickB();
-    CHECK(e.hasLog("caiu (z -5000) -> voo de novo (1)"));
+    CHECK(e.hasLog("travel.tpf_fall why=fly_fit z_cm=-5000 falls=1"));
     CHECK(e.teleportTries == 0);
     CHECK(e.pos.x == 1000 && e.pos.y == 2000 && e.pos.z == 1010);
     dump("tpf_fit_no_floor", e);
@@ -642,9 +642,9 @@ static void test_ft_client_travel() {
     e.pos = {321300, 412000, 360};
     e.remote.recv = e.t;
     T.tickB();
-    CHECK(e.hasLog("salto de 5225 m, ponto de guia mais perto rostok a 1 m -> VIAGEM RAPIDA"));
+    CHECK(e.hasLog("travel.ft_see act=candidate why=fast_travel sid=rostok"));
     CHECK(T.ft().cand.has_value());
-    CHECK(e.hasLog("coleira parada") || e.hasLog("pedido ft_park"));
+    CHECK(e.hasLog("travel.leash_set name=ft_park"));
     e.advance(1);
     T.tickB();
     CHECK(T.outFt() == "");
@@ -652,11 +652,11 @@ static void test_ft_client_travel() {
     e.remote.recv = e.t;
     T.tickB();
     CHECK(T.outFt().rfind("#FT:1,rostok,321300,412000,360,", 0) == 0);
-    CHECK(e.hasLog("VIAGEM RAPIDA minha para rostok (salto de 5225 m) -> #FT 1 enviado"));
+    CHECK(e.hasLog("travel.ft_send ok=1 seq=1 sid=rostok"));
     e.remote = {321400, 412000, 360, 0, false, e.t};
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("o outro jogador chegou junto"));
+    CHECK(e.hasLog("travel.ft_wait ok=1 sid=rostok"));
     CHECK(!T.ft().mine);
     e.advance(31);
     T.tickB();
@@ -673,19 +673,19 @@ static void test_ft_ignores() {
     e.advance(0.3);
     e.pos = {1000000, 0, 0};
     T.tickB();
-    CHECK(e.hasLog("-> longe dos pontos de guia"));
+    CHECK(e.hasLog("travel.ft_see act=skip why=far_from_hub"));
     CHECK(!T.ft().cand);
     e.advance(0.3);
     e.pos = {321267, 412054, 360};
     e.addr = 2000;
     T.tickB();
-    CHECK(e.hasLog("-> pawn trocado (load)"));
+    CHECK(e.hasLog("travel.ft_see act=skip why=pawn_changed"));
     e.advance(0.3);
     e.pos = {215900, 270210, 946};
     e.hasRemote = true;
     e.remote = {215900, 270300, 946, 0, false, e.t};
     T.tickB();
-    CHECK(e.hasLog("-> o outro jogador ja esta aqui"));
+    CHECK(e.hasLog("travel.ft_see act=skip why=peer_already_near"));
 }
 
 static void test_ft_follow_client() {
@@ -697,9 +697,9 @@ static void test_ft_follow_client() {
     Travel T(&e);
     e.x1["FT"] = "7,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
-    CHECK(e.hasLog("o outro jogador viajou para sultansk (#FT 7) -> vou junto"));
-    CHECK(e.hasLog("cliente segue o host ate sultansk: coleira em 30 m por 1 s"));
-    CHECK(e.hasLog("pedido ft 30 m (1 s) [sultansk] -> efetiva 30 m"));
+    CHECK(e.hasLog("travel.ft_in act=follow seq=7 sid=sultansk"));
+    CHECK(e.hasLog("travel.ft_follow act=leash sid=sultansk leash_m=30"));
+    CHECK(e.hasLog("travel.leash_set name=ft req_m=30 dur_s=1 why=sultansk eff_m=30"));
     CHECK(T.ft().fol.has_value());
     T.tickB();
     CHECK(T.leashM() == 30);
@@ -707,7 +707,7 @@ static void test_ft_follow_client() {
     e.advance(0.3);
     e.remote.recv = e.t;
     T.tickB();
-    CHECK(e.hasLog("CHEGUEI junto do outro jogador"));
+    CHECK(e.hasLog("travel.ft_arrived ok=1"));
     CHECK(!T.ft().fol && !T.ft().pend);
     e.advance(1.1);
     T.tickB();
@@ -734,8 +734,8 @@ static void test_ft_follow_retry() {
         T.tickB();
         e.advance(0.3);
     }
-    CHECK(e.hasLog("seguir sem efeito em 5 s; de novo"));
-    CHECK(e.hasLog("seguir nao funcionou em 3 tentativas; desisto (sultansk)"));
+    CHECK(e.hasLog("travel.ft_follow act=retry wait_s=5"));
+    CHECK(e.hasLog("travel.ft_follow ok=0 why=giveup sid=sultansk tries=3"));
     CHECK(!T.ft().pend);
 }
 
@@ -749,10 +749,10 @@ static void test_ft_in_rules() {
     Travel T(&e);
     e.x1["FT"] = "3,sultansk,665202,617990,252," + std::to_string(e.unixTime() - 500);
     T.tickB();
-    CHECK(e.hasLog("#FT 3 (sultansk) antigo (500 s), ignorado"));
+    CHECK(e.hasLog("travel.ft_in act=stale_skip seq=3 sid=sultansk age_s=500"));
     e.advance(0.3);
     T.tickB();
-    CHECK(e.countLog("antigo") == 1);
+    CHECK(e.countLog("act=stale_skip") == 1);
     e.x1["FT"] = "garbage";
     e.advance(0.3);
     T.tickB();
@@ -762,7 +762,7 @@ static void test_ft_in_rules() {
     c.at = e.t;
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("o outro jogador viajou para sultansk (#FT 4)"));
+    CHECK(e.hasLog("travel.ft_in act=follow seq=4 sid=sultansk"));
 }
 
 static void test_ft_hub_relay() {
@@ -779,19 +779,19 @@ static void test_ft_hub_relay() {
     std::string ts = std::to_string(e.unixTime());
     e.vx1[1]["FT"] = "5,sultansk,665202,617990,252," + ts;
     T.tickB();
-    CHECK(e.hasLog("o outro jogador viajou para sultansk (#FT 5) -> vou junto (pid 2)"));
-    CHECK(e.hasLog("viagem do cliente (pid 2) repassada aos outros clientes (#FT 1): todos vem junto"));
+    CHECK(e.hasLog("travel.ft_in act=follow seq=5 sid=sultansk pid=2"));
+    CHECK(e.hasLog("travel.ft_relay seq=1 pid=2 sid=sultansk"));
     CHECK(T.outFt() == "#FT:1,sultansk,665202,617990,252," + ts + ",2");
     CHECK(T.ft().pend && T.ft().pend->view == 1);
     e.vx1[2]["FT"] = "9,rostok,321300,412000,360," + ts;
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("o cliente (pid 3) viajou para rostok (#FT 9) mas o host ja segue outra viagem (sultansk): fica para tras; o grupo segue a primeira"));
-    size_t n = e.countLog("vou junto");
+    CHECK(e.hasLog("travel.ft_in act=busy_skip pid=3 seq=9 sid=rostok active_sid=sultansk"));
+    size_t n = e.countLog("act=follow");
     e.advance(0.3);
     T.tickB();
-    CHECK(e.countLog("vou junto") == n);
-    CHECK(e.countLog("fica para tras") == 1);
+    CHECK(e.countLog("act=follow") == n);
+    CHECK(e.countLog("act=busy_skip") == 1);
 
     FakeEnv o;
     o.flags["ftfollow"] = 1;
@@ -803,7 +803,7 @@ static void test_ft_hub_relay() {
     Travel T0(&o);
     o.vx1[1]["FT"] = "5,sultansk,665202,617990,252," + ts;
     T0.tickB();
-    CHECK(o.countLog("vou junto") == 0);
+    CHECK(o.countLog("act=follow") == 0);
     CHECK(T0.outFt().empty());
 }
 
@@ -818,7 +818,7 @@ static void test_ft_hub_client_echo() {
     std::string ts = std::to_string(e.unixTime());
     e.x1["FT"] = "1,sultansk,665202,617990,252," + ts + ",2";
     T.tickB();
-    CHECK(e.hasLog("o host repassou a minha propria viagem (#FT 1, sultansk): nada a seguir"));
+    CHECK(e.hasLog("travel.ft_in act=echo_skip seq=1 sid=sultansk"));
     CHECK(!T.ft().pend);
     FakeEnv f;
     f.flags["ftfollow"] = 1;
@@ -829,7 +829,7 @@ static void test_ft_hub_client_echo() {
     Travel T2(&f);
     f.x1["FT"] = "1,sultansk,665202,617990,252," + ts + ",2";
     T2.tickB();
-    CHECK(f.hasLog("o outro jogador viajou para sultansk (#FT 1) -> vou junto"));
+    CHECK(f.hasLog("travel.ft_in act=follow seq=1 sid=sultansk"));
     CHECK(T2.ft().fol.has_value());
 }
 
@@ -848,13 +848,13 @@ static void test_ft_host_follow() {
     Travel T(&e);
     e.x1["FT"] = "9,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
-    CHECK(e.hasLog("host teleportado para junto do cliente (sultansk; 665402,617990,252) ok=true voo=true; espero o chao"));
+    CHECK(e.hasLog("travel.ft_tp ok=1 fly=1 sid=sultansk x=665402 y=617990 z=252"));
     CHECK(e.hasCall("set 665402,617990,352"));
     e.advance(3.5);
     ground = true;
     T.tickB();
-    CHECK(e.hasLog("modo andando ok=true (chao=true"));
-    CHECK(e.hasLog("seguir terminou LONGE") || e.hasLog("CHEGUEI junto"));
+    CHECK(e.hasLog("travel.ft_walk ok=1 floor=1"));
+    CHECK(e.hasLog("travel.ft_arrived ok="));
     CHECK(!T.ft().pend);
     e.advance(16);
     T.tickB();
@@ -874,7 +874,7 @@ static void test_ft_host_follow_tpf() {
     Travel T(&e);
     e.x1["FT"] = "9,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
-    CHECK(e.hasLog("tpfloor: ft host sultansk (#1): streaming em"));
+    CHECK(e.hasLog("travel.tpf_start ok=1 tag=ft_host_sultansk n=1"));
     CHECK(T.ft().tp.has_value() && T.ft().tp->tpf);
     for (int i = 0; i < 4; ++i) {
         e.advance(1.1);
@@ -882,7 +882,7 @@ static void test_ft_host_follow_tpf() {
         T.tickB();
     }
     CHECK(!T.ft().tp);
-    CHECK(e.hasLog("NOLA ft: CHEGUEI junto do outro jogador") || e.hasLog("seguir terminou LONGE"));
+    CHECK(e.hasLog("travel.ft_arrived ok="));
 }
 
 static void test_ft_hold_in_dialog() {
@@ -896,12 +896,12 @@ static void test_ft_hold_in_dialog() {
     Travel T(&e);
     e.x1["FT"] = "9,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
-    CHECK(e.hasLog("seguir segurado: estou em cinematica (na fila)"));
+    CHECK(e.hasLog("travel.ft_follow act=hold why=cinematic"));
     CHECK(!T.ft().tp);
     e.cinLocked = false;
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("cinematica acabou -> sigo agora"));
+    CHECK(e.hasLog("travel.ft_follow act=resume prev_held=cinematic"));
     CHECK(T.ft().tp.has_value());
 }
 
@@ -918,7 +918,7 @@ static void test_ft_tie() {
     e.x1["FT"] = "2,asylum,478540,526470,340," + std::to_string(e.unixTime());
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("os dois viajaram (asylum / rostok): o host vence, sigo o host"));
+    CHECK(e.hasLog("travel.ft_in act=tie_follow_host host=asylum mine=rostok"));
     CHECK(!T.ft().cand);
 }
 
@@ -933,7 +933,7 @@ static void test_cfall_cfollow() {
     T.tickB();
     CHECK(e.pos.x == 300);
     CHECK(e.pos.z == 100);
-    CHECK(e.hasLog("NOLA cfollow: 100 m -> passo 300 cm"));
+    CHECK(e.hasLog("travel.cfollow ok=1 dist_cm=10000 step_cm=300"));
     e.falling = true;
     e.advance(0.1);
     e.remote.recv = e.t;
@@ -947,7 +947,7 @@ static void test_cfall_cfollow() {
     e.advance(3.2);
     e.remote.recv = e.t;
     T.tickB();
-    CHECK(e.hasLog("cliente caindo fora do mundo (z=-8000, host z=0) -> posto ao lado do host ok=true stop=true"));
+    CHECK(e.hasLog("travel.cfall ok=1 stop=1 z_cm=-8000 host_z_cm=0"));
     CHECK(e.hasCall("set 100,0,150"));
     e.host = true;
     e.calls.clear();
@@ -981,18 +981,18 @@ static void test_client_ft_park() {
     e.cinLocked = true;
     Travel T(&e);
     T.tickB();
-    CHECK(e.hasLog("pedido ft_park parada [cinematica] -> efetiva parada"));
+    CHECK(e.hasLog("travel.leash_set name=ft_park req_m=paused why=cinematic eff_m=paused"));
     T.tickB();
     CHECK(T.leashM() >= 1e9);
     e.cinLocked = false;
     e.advance(0.3);
     T.tickB();
-    CHECK(e.hasLog("pedido ft_park") && T.ft().hasPark);
-    CHECK(T.ft().park == "logo depois de um dialogo");
+    CHECK(e.hasLog("travel.leash_set name=ft_park") && T.ft().hasPark);
+    CHECK(T.ft().park == "post_dialog_grace");
     e.advance(16);
     T.tickB();
     CHECK(!T.ft().hasPark);
-    CHECK(e.hasLog("fim ft_park (livre) -> efetiva 350 m"));
+    CHECK(e.hasLog("travel.leash_drop name=ft_park why=free eff_m=350"));
 }
 
 static void test_cine_god_handoff() {

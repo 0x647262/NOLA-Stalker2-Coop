@@ -2,7 +2,7 @@ STUB spawn Nola_RemoteTarget 100 0 50
 STUB inter BP_AI_Human_C_5001 0
 STUB create A012A 901 30
 STUB swap BP_AI_Human_C_7
-LOG NOLA cloot: corpo de saque de BP_AI_Human_C_7 pronto uid=901 (BP_AI_Human_C_5001) lista=A012A*30
+LOG loot.cl_ready mode=proxy hid=BP_AI_Human_C_7 uid=901 actor=BP_AI_Human_C_5001 partial=0 list=A012A*30 want=A012A*30
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
@@ -11,13 +11,13 @@ STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
-LOG NOLA cloot 10 s (client): entradas=1 corpos=1 pedidos=1 prontos=1 largados=0 falhas=0 retiradas=0 aceitas=0 recusadas=0 recontagens=0 negados=0 copias=0 inertes=0 ms=0.0 nativos=0 tirados=0 tirados_host=0 sumidos=0 guardados=1 removidos_host=0 gc=2 keep=1
+LOG loot.cl_stat10 role=client entries=1 bodies=1 spawn=1 live=1 drop=0 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=0 rm=0 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 MARK t=live
 STUB inter BP_AI_Human_C_5001 0
-LOG NOLA cloot: corpo de saque de BP_AI_Human_C_7 fica como corpo vazio (sem interacao)
+LOG loot.cl_drop why=empty mode=keep_inert hid=BP_AI_Human_C_7
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
@@ -25,7 +25,7 @@ STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
-LOG NOLA cloot 10 s (client): entradas=1 corpos=0 pedidos=0 prontos=0 largados=1 falhas=0 retiradas=0 aceitas=0 recusadas=0 recontagens=0 negados=0 copias=0 inertes=0 ms=0.0 nativos=0 tirados=0 tirados_host=0 sumidos=0 guardados=1 removidos_host=0 gc=2 keep=1
+LOG loot.cl_stat10 role=client entries=1 bodies=0 spawn=0 live=0 drop=1 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=0 rm=0 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0

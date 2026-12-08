@@ -317,7 +317,7 @@ namespace
         }
         if (!target)
         {
-            LOG("NOLA db: AK::SoundEngine::PostEvent export/RVA 0x271aed0 nao encontrado; detector/guitar sync desativado");
+            x0::log(x0::LogLevel::Warn, "audio.hook ok=0 why=target_not_found fn=AK::SoundEngine::PostEvent rva=0x271aed0");
             return false;
         }
         g_dbShuttingDown.store(false, std::memory_order_release);
@@ -327,7 +327,7 @@ namespace
             delete g_dbDet;
             g_dbDet = nullptr;
             g_dbTramp = 0;
-            LOG(fmt("NOLA db: desvio de AK::SoundEngine::PostEvent (%s rva=0x%llx) falhou",
+            x0::log(x0::LogLevel::Warn, fmt("audio.hook ok=0 why=detour_failed fn=AK::SoundEngine::PostEvent src=%s rva=0x%llx",
                     src, static_cast<unsigned long long>(target - base)));
             return false;
         }
@@ -335,7 +335,7 @@ namespace
             g_dbShuttingDown.store(true, std::memory_order_release);
             if (g_dbDet && g_dbDet->isHooked()) g_dbDet->unHook();
         });
-        LOG(fmt("NOLA db: AK::SoundEngine::PostEvent desviado (%s rva=0x%llx, %u eventos: 6 detector + 43 guitar)",
+        LOG(fmt("audio.hook ok=1 fn=AK::SoundEngine::PostEvent src=%s rva=0x%llx events=%u det=6 guitar=43",
                 src, static_cast<unsigned long long>(target - base), static_cast<unsigned>(kDbEvCount)));
         return true;
     }
@@ -511,7 +511,7 @@ namespace
         {
             g_db.preloadActive = false;
             g_db.preloadDone = true;
-            LOG(fmt("NOLA db: guitar preload complete loaded=%d/43", g_db.preloadLoaded));
+            LOG(fmt("audio.guitar_preload ok=1 loaded=%d total=43", g_db.preloadLoaded));
         }
     }
 
@@ -700,7 +700,7 @@ namespace s2m_audio
         if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.noAsset || drops)
         {
             const int akN = g_dbAkBuf[g_dbAkIdx.load(std::memory_order_acquire)].n;
-            LOG(fmt("NOLA db 10 s: hook=%d det(tx=%d rx=%d) anom(tx=%d rx=%d) guitar(tx=%d rx=%d preload=%d/43) miss=%d drop=%u ak=%d",
+            LOG(fmt("audio.stat10 hook=%d det_tx=%d det_rx=%d anom_tx=%d anom_rx=%d guitar_tx=%d guitar_rx=%d preload=%d preload_total=43 miss=%d drop=%u ak=%d",
                     (g_dbDet && g_dbDet->isHooked()) ? 1 : 0,
                     g_db.detTx, g_db.detRx, g_db.anomTx, g_db.anomRx,
                     g_db.gitTx, g_db.gitRx, g_db.preloadLoaded,

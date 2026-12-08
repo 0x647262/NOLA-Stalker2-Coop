@@ -3,45 +3,49 @@ CMD pawn 1
 CMD t 5
 CMD pos 404300 550600 713
 CMD run 1
-LOG NOLA trig: 4002 gatilhos de missao em s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
 STUB ldTrig E02_MQ03_OnTriggerEnterEvent_Bar
-LOG NOLA trig: entrei no gatilho E02_MQ03_OnTriggerEnterEvent_Bar (E02_MQ03) a 2 m do centro
+LOG quest.trig_enter sid=E02_MQ03_OnTriggerEnterEvent_Bar quest=E02_MQ03 dist_cm=224
 STUB ldTrig E07_SQ01_Trigger_Player_4
-LOG NOLA trig: entrei no gatilho E07_SQ01_Trigger_Player_4 (E07_SQ01) a 59 m do centro
+LOG quest.trig_enter sid=E07_SQ01_Trigger_Player_4 quest=E07_SQ01 dist_cm=5925
 STUB ldTrig GDTQ01_BP_Trigger_Player_Zalissya
-LOG NOLA trig: entrei no gatilho GDTQ01_BP_Trigger_Player_Zalissya (GDTQ01_BP) a 30 m do centro
+LOG quest.trig_enter sid=GDTQ01_BP_Trigger_Player_Zalissya quest=GDTQ01_BP dist_cm=2958
 STUB ldTrig ReputationRestoration_Trigger_Player_2
-LOG NOLA trig: entrei no gatilho ReputationRestoration_Trigger_Player_2 (ReputationRestoration) a 30 m do centro
+LOG quest.trig_enter sid=ReputationRestoration_Trigger_Player_2 quest=ReputationRestoration dist_cm=3034
 STUB ldTrig SmallZone_L_OnTriggerEnterEvent_Bar_1
-LOG NOLA trig: entrei no gatilho SmallZone_L_OnTriggerEnterEvent_Bar_1 (SmallZone_L) a 2 m do centro
+LOG quest.trig_enter sid=SmallZone_L_OnTriggerEnterEvent_Bar_1 quest=SmallZone_L dist_cm=224
 STUB ldTrig Zalesie_Hub_OnTriggerEnterEvent
-LOG NOLA trig: entrei no gatilho Zalesie_Hub_OnTriggerEnterEvent (Zalesie_Hub) a 30 m do centro
+LOG quest.trig_enter sid=Zalesie_Hub_OnTriggerEnterEvent quest=Zalesie_Hub dist_cm=3034
 STUB ldTrig Zalesie_Hub_Trigger_Player
-LOG NOLA trig: entrei no gatilho Zalesie_Hub_Trigger_Player (Zalesie_Hub) a 30 m do centro
+LOG quest.trig_enter sid=Zalesie_Hub_Trigger_Player quest=Zalesie_Hub dist_cm=3034
 STUB ldTrig Zalesie_Hub_Trigger_Player_1
-LOG NOLA trig: entrei no gatilho Zalesie_Hub_Trigger_Player_1 (Zalesie_Hub) a 2 m do centro
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_Technical_Pin_0_CondTrigger (E02_MQ03)
-LOG NOLA trig: entrei no gatilho de condicao E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7 (E08_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist (C_E02_MQ01_Bar_Cutscene)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist (E02_MQ01)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ01_Zalesie_Finish_Pin_0_CondDist (E02_MQ01)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist (E02_MQ02)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_C05_Technical_Emission_Pin_0_CondDist (E02_MQ03_C05)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_Container_Bar_Preload_Pin_0_CondDist (E02_MQ03)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_Container_Bar_Preload_Pin_2_CondDist (E02_MQ03)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist (E02_MQ03)
-LOG NOLA trig: entrei no gatilho de condicao E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist (E02_MQ03)
-LOG NOLA trig: entrei no gatilho de condicao E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist (E07_MQ01)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_Audio_Bar_Play_Pin_0_CondDist (E07_SQ01_Audio)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_LetsFightStart_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist (E07_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: entrei no gatilho de condicao EQ38_P_0s_1_Pin_0_CondDist (EQ38_P)
-LOG NOLA trig: entrei no gatilho de condicao GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist (GDEQ1107_BP)
-LOG NOLA trig: entrei no gatilho de condicao Zalesie_Radio_Technical_16_Pin_0_CondDist (Zalesie_Radio)
-LOG NOLA trig: entrei no gatilho de condicao Zalesie_Radio_Technical_17_Pin_0_CondDist (Zalesie_Radio)
+LOG quest.trig_enter sid=Zalesie_Hub_Trigger_Player_1 quest=Zalesie_Hub dist_cm=184
+LOG quest.trig_cond act=enter sid=E02_MQ03_Technical_Pin_0_CondTrigger quest=E02_MQ03
+LOG quest.trig_cond act=enter sid=E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7 quest=E08_SQ01
+LOG quest.trig_cond act=enter sid=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist quest=C_E02_MQ01_Bar_Cutscene
+LOG quest.trig_cond act=enter sid=E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist quest=E02_MQ01
+LOG quest.trig_cond act=enter sid=E02_MQ01_Zalesie_Finish_Pin_0_CondDist quest=E02_MQ01
+LOG quest.trig_cond act=enter sid=E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist quest=E02_MQ02
+LOG quest.trig_cond act=enter sid=E02_MQ03_C05_Technical_Emission_Pin_0_CondDist quest=E02_MQ03_C05
+LOG quest.trig_cond act=enter sid=E02_MQ03_Container_Bar_Preload_Pin_0_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=enter sid=E02_MQ03_Container_Bar_Preload_Pin_2_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=enter sid=E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=enter sid=E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=enter sid=E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist quest=E07_MQ01
+LOG quest.trig_cond act=enter sid=E07_SQ01_Audio_Bar_Play_Pin_0_CondDist quest=E07_SQ01_Audio
+LOG quest.trig_cond act=enter sid=E07_SQ01_LetsFightStart_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=enter sid=E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=enter sid=E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=enter sid=E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=enter sid=E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=enter sid=EQ38_P_0s_1_Pin_0_CondDist quest=EQ38_P
+LOG quest.trig_cond act=enter sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
+LOG quest.trig_cond act=enter sid=Zalesie_Radio_Technical_16_Pin_0_CondDist quest=Zalesie_Radio
+LOG quest.trig_cond act=enter sid=Zalesie_Radio_Technical_17_Pin_0_CondDist quest=Zalesie_Radio
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
 OUT #QN:c,1,E02_MQ03_OnTriggerEnterEvent_Bar|c,2,E07_SQ01_Trigger_Player_4|c,3,GDTQ01_BP_Trigger_Player_Zalissya|c,4,ReputationRestoration_Trigger_Player_2|c,5,SmallZone_L_OnTriggerEnterEvent_Bar_1|c,6,Zalesie_Hub_OnTriggerEnterEvent|c,7,Zalesie_Hub_Trigger_Player|c,8,Zalesie_Hub_Trigger_Player_1|c,9,E02_MQ03_Technical_Pin_0_CondTrigger|c,10,E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7|c,11,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|c,12,E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist|c,13,E02_MQ01_Zalesie_Finish_Pin_0_CondDist|c,14,E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist|c,15,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,16,E02_MQ03_Container_Bar_Preload_Pin_0_CondDist|c,17,E02_MQ03_Container_Bar_Preload_Pin_2_CondDist|c,18,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist|c,19,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist|c,20,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,21,E07_SQ01_Audio_Bar_Play_Pin_0_CondDist|c,22,E07_SQ01_LetsFightStart_Pin_0_CondDist|c,23,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist|c,24,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist|c,25,E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist|c,26,E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist|c,27,EQ38_P_0s_1_Pin_0_CondDist|c,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,Zalesie_Radio_Technical_16_Pin_0_CondDist|c,30,Zalesie_Radio_Technical_17_Pin_0_CondDist
 CMD t 6
 CMD run 1
@@ -49,29 +53,30 @@ OUT #QN:c,1,E02_MQ03_OnTriggerEnterEvent_Bar|c,2,E07_SQ01_Trigger_Player_4|c,3,G
 CMD t 7
 CMD pos 0 0 0
 CMD run 1
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_Technical_Pin_0_CondTrigger (E02_MQ03)
-LOG NOLA trig: sai do gatilho de condicao E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7 (E08_SQ01)
-LOG NOLA trig: sai do gatilho de condicao C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist (C_E02_MQ01_Bar_Cutscene)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist (E02_MQ01)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ01_Zalesie_Finish_Pin_0_CondDist (E02_MQ01)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist (E02_MQ02)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_C05_Technical_Emission_Pin_0_CondDist (E02_MQ03_C05)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_Container_Bar_Preload_Pin_0_CondDist (E02_MQ03)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_Container_Bar_Preload_Pin_2_CondDist (E02_MQ03)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist (E02_MQ03)
-LOG NOLA trig: sai do gatilho de condicao E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist (E02_MQ03)
-LOG NOLA trig: sai do gatilho de condicao E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist (E07_MQ01)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_Audio_Bar_Play_Pin_0_CondDist (E07_SQ01_Audio)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_LetsFightStart_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist (E07_SQ01)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: sai do gatilho de condicao E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist (E07_SQ01)
-LOG NOLA trig: sai do gatilho de condicao EQ38_P_0s_1_Pin_0_CondDist (EQ38_P)
-LOG NOLA trig: sai do gatilho de condicao GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist (GDEQ1107_BP)
-LOG NOLA trig: sai do gatilho de condicao Zalesie_Radio_Technical_16_Pin_0_CondDist (Zalesie_Radio)
-LOG NOLA trig: sai do gatilho de condicao Zalesie_Radio_Technical_17_Pin_0_CondDist (Zalesie_Radio)
+LOG quest.trig_cond act=leave sid=E02_MQ03_Technical_Pin_0_CondTrigger quest=E02_MQ03
+LOG quest.trig_cond act=leave sid=E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7 quest=E08_SQ01
+LOG quest.trig_cond act=leave sid=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist quest=C_E02_MQ01_Bar_Cutscene
+LOG quest.trig_cond act=leave sid=E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist quest=E02_MQ01
+LOG quest.trig_cond act=leave sid=E02_MQ01_Zalesie_Finish_Pin_0_CondDist quest=E02_MQ01
+LOG quest.trig_cond act=leave sid=E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist quest=E02_MQ02
+LOG quest.trig_cond act=leave sid=E02_MQ03_C05_Technical_Emission_Pin_0_CondDist quest=E02_MQ03_C05
+LOG quest.trig_cond act=leave sid=E02_MQ03_Container_Bar_Preload_Pin_0_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=leave sid=E02_MQ03_Container_Bar_Preload_Pin_2_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=leave sid=E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=leave sid=E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist quest=E02_MQ03
+LOG quest.trig_cond act=leave sid=E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist quest=E07_MQ01
+LOG quest.trig_cond act=leave sid=E07_SQ01_Audio_Bar_Play_Pin_0_CondDist quest=E07_SQ01_Audio
+LOG quest.trig_cond act=leave sid=E07_SQ01_LetsFightStart_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=leave sid=E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=leave sid=E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=leave sid=E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=leave sid=E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist quest=E07_SQ01
+LOG quest.trig_cond act=leave sid=EQ38_P_0s_1_Pin_0_CondDist quest=EQ38_P
+LOG quest.trig_cond act=leave sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
+LOG quest.trig_cond act=leave sid=Zalesie_Radio_Technical_16_Pin_0_CondDist quest=Zalesie_Radio
+LOG quest.trig_cond act=leave sid=Zalesie_Radio_Technical_17_Pin_0_CondDist quest=Zalesie_Radio
 OUT #QN:c,1,E02_MQ03_OnTriggerEnterEvent_Bar|c,2,E07_SQ01_Trigger_Player_4|c,3,GDTQ01_BP_Trigger_Player_Zalissya|c,4,ReputationRestoration_Trigger_Player_2|c,5,SmallZone_L_OnTriggerEnterEvent_Bar_1|c,6,Zalesie_Hub_OnTriggerEnterEvent|c,7,Zalesie_Hub_Trigger_Player|c,8,Zalesie_Hub_Trigger_Player_1|c,9,E02_MQ03_Technical_Pin_0_CondTrigger|c,10,E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7|c,11,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|c,12,E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist|c,13,E02_MQ01_Zalesie_Finish_Pin_0_CondDist|c,14,E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist|c,15,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,16,E02_MQ03_Container_Bar_Preload_Pin_0_CondDist|c,17,E02_MQ03_Container_Bar_Preload_Pin_2_CondDist|c,18,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist|c,19,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist|c,20,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,21,E07_SQ01_Audio_Bar_Play_Pin_0_CondDist|c,22,E07_SQ01_LetsFightStart_Pin_0_CondDist|c,23,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist|c,24,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist|c,25,E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist|c,26,E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist|c,27,EQ38_P_0s_1_Pin_0_CondDist|c,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,Zalesie_Radio_Technical_16_Pin_0_CondDist|c,30,Zalesie_Radio_Technical_17_Pin_0_CondDist|x,31,E02_MQ03_Technical_Pin_0_CondTrigger|x,32,E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7|x,33,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|x,34,E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist|x,35,E02_MQ01_Zalesie_Finish_Pin_0_CondDist|x,36,E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist|x,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,38,E02_MQ03_Container_Bar_Preload_Pin_0_CondDist|x,39,E02_MQ03_Container_Bar_Preload_Pin_2_CondDist|x,40,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist|x,41,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist|x,42,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,43,E07_SQ01_Audio_Bar_Play_Pin_0_CondDist|x,44,E07_SQ01_LetsFightStart_Pin_0_CondDist|x,45,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist|x,46,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist|x,47,E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist|x,48,E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist|x,49,EQ38_P_0s_1_Pin_0_CondDist|x,50,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|x,51,Zalesie_Radio_Technical_16_Pin_0_CondDist|x,52,Zalesie_Radio_Technical_17_Pin_0_CondDist
 CMD t 8
 CMD run 1
+LOG quest.qimirror act=base_ready native=0 items=564
 OUT #QN:c,1,E02_MQ03_OnTriggerEnterEvent_Bar|c,2,E07_SQ01_Trigger_Player_4|c,3,GDTQ01_BP_Trigger_Player_Zalissya|c,4,ReputationRestoration_Trigger_Player_2|c,5,SmallZone_L_OnTriggerEnterEvent_Bar_1|c,6,Zalesie_Hub_OnTriggerEnterEvent|c,7,Zalesie_Hub_Trigger_Player|c,8,Zalesie_Hub_Trigger_Player_1|c,9,E02_MQ03_Technical_Pin_0_CondTrigger|c,10,E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7|c,11,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|c,12,E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist|c,13,E02_MQ01_Zalesie_Finish_Pin_0_CondDist|c,14,E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist|c,15,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,16,E02_MQ03_Container_Bar_Preload_Pin_0_CondDist|c,17,E02_MQ03_Container_Bar_Preload_Pin_2_CondDist|c,18,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist|c,19,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist|c,20,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,21,E07_SQ01_Audio_Bar_Play_Pin_0_CondDist|c,22,E07_SQ01_LetsFightStart_Pin_0_CondDist|c,23,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist|c,24,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist|c,25,E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist|c,26,E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist|c,27,EQ38_P_0s_1_Pin_0_CondDist|c,28,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,29,Zalesie_Radio_Technical_16_Pin_0_CondDist|c,30,Zalesie_Radio_Technical_17_Pin_0_CondDist|x,31,E02_MQ03_Technical_Pin_0_CondTrigger|x,32,E08_SQ01_Technical_WasInOneOfTheHubsOrStartedE14_MQ02_Pin_0_CondTrigger_7|x,33,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist|x,34,E02_MQ01_Zalesie_Fin_3_Pin_0_CondDist|x,35,E02_MQ01_Zalesie_Finish_Pin_0_CondDist|x,36,E02_MQ02_SendSignal_BP_DoorToBatya_Unlock2_Pin_0_CondDist|x,37,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|x,38,E02_MQ03_Container_Bar_Preload_Pin_0_CondDist|x,39,E02_MQ03_Container_Bar_Preload_Pin_2_CondDist|x,40,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_0_CondDist|x,41,E02_MQ03_Container_BatyaOutOfBar_Preload_Pin_2_CondDist|x,42,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|x,43,E07_SQ01_Audio_Bar_Play_Pin_0_CondDist|x,44,E07_SQ01_LetsFightStart_Pin_0_CondDist|x,45,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_0_CondDist|x,46,E07_SQ01_SetComment_Batya_RadioSOS2_Pin_2_CondDist|x,47,E07_SQ01_SpawnObjectNPCMonster_BP_Item_LinzaGun_Pin_0_CondDist|x,48,E07_SQ01_Technical_LinzaGunStart_Pin_0_CondDist|x,49,EQ38_P_0s_1_Pin_0_CondDist|x,50,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|x,51,Zalesie_Radio_Technical_16_Pin_0_CondDist|x,52,Zalesie_Radio_Technical_17_Pin_0_CondDist

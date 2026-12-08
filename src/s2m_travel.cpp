@@ -33,6 +33,26 @@ std::string fmt(const char* f, ...) {
 
 const char* tf(bool b) { return b ? "true" : "false"; }
 
+std::string lfQuote(const std::string& s) {
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+    if (!need) return s;
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
+}
+
 double rad(double deg) { return deg * 3.14159265358979323846 / 180.0; }
 
 double dist3(const Vec3& a, double bx, double by, double bz) {
@@ -120,12 +140,12 @@ bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
         if (line.empty()) continue;
         std::vector<std::string> c = splitTabs(line);
         if (c.size() < 5) {
-            err = fmt("linha %d: colunas", lineNo);
+            err = fmt("line_%d_cols", lineNo);
             return false;
         }
         const std::string& tbl = c[0];
         if (c[1].size() < 2 || c[1][0] != 's' || c[2].size() < 2 || c[2][0] != 'i') {
-            err = fmt("linha %d: chave", lineNo);
+            err = fmt("line_%d_key", lineNo);
             return false;
         }
         std::string id = c[1].substr(1);
@@ -134,7 +154,7 @@ bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
         std::string v = unescape(c[4]);
         std::string key = tbl + "/" + id + "/" + std::to_string(idx);
         if (seen[key]++) {
-            err = fmt("linha %d: chave repetida", lineNo);
+            err = fmt("line_%d_dup_key", lineNo);
             return false;
         }
         if (tbl == "sscene") {
@@ -143,7 +163,7 @@ bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
             else if (idx == 2 && ty == "b") r.tpFirst = (v == "true");
             else if (idx == 3 && ty == "b") r.s2c = (v == "true");
             else {
-                err = fmt("linha %d: coluna de cena", lineNo);
+                err = fmt("line_%d_scene_col", lineNo);
                 return false;
             }
         } else if (tbl == "slead") {
@@ -152,11 +172,11 @@ bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
             else if (idx == 2 && ty == "i") r.steps = std::atoi(v.c_str());
             else if (idx == 3 && ty == "b") r.tpOnPath = (v == "true");
             else {
-                err = fmt("linha %d: coluna de causa", lineNo);
+                err = fmt("line_%d_lead_col", lineNo);
                 return false;
             }
         } else {
-            err = fmt("linha %d: tabela %s", lineNo, tbl.c_str());
+            err = fmt("line_%d_table_%s", lineNo, tbl.c_str());
             return false;
         }
     }
@@ -173,7 +193,7 @@ bool Travel::loadCine(const std::string& tsvText) {
     std::string err;
     CineTable t;
     if (!parseCineTsv(tsvText, t, err)) {
-        log("NOLA cjoin: s2u_cine erro " + err);
+        log("travel.cine_load ok=0 err=" + lfQuote(err) + " file=s2u_cine.tsv");
         cjLoaded_ = false;
         return false;
     }
@@ -211,15 +231,17 @@ int Travel::mqFlag() {
     }
     if (!cv_.mqOn && (cv_.sleep || (mq_.has && mq_.at >= cv_.mq0 - fl("mqwin", 15)))) {
         cv_.mqOn = true;
-        std::string why = cv_.sleep ? std::string("dormindo") : fmt("%s ha %.1f s", mq_.sid.c_str(), now - mq_.at);
-        log(fmt("NOLA mq: %s do host e de MISSAO PRINCIPAL (%s)", cv_.kind == "d" ? "dialogo" : "cinematica", why.c_str()));
+        if (cv_.sleep)
+            log(fmt("travel.mq kind=%s why=sleeping", cv_.kind == "d" ? "dialog" : "cinematic"));
+        else
+            log(fmt("travel.mq kind=%s why=recent_sid sid=%s age_s=%.1f", cv_.kind == "d" ? "dialog" : "cinematic", lfQuote(mq_.sid).c_str(), now - mq_.at));
     }
     return cv_.mqOn ? 1 : 0;
 }
 
 std::string Travel::lrFmt(double m) {
-    if (m >= 1e9) return "parada";
-    return fmt("%g m", m);
+    if (m >= 1e9) return "paused";
+    return fmt("%g", m);
 }
 
 double Travel::lrEff(double now) {
@@ -256,7 +278,7 @@ void Travel::lrOn() {
     lr_.base = (have && v < 1e9) ? v : 350;
     lr_.flagSeen = have ? v : 350;
     lr_.hasFlagSeen = true;
-    log("NOLA coleira: dono unico ligado (leashown=1): base " + lrFmt(lr_.base) + " (os outros interruptores soltos)");
+    log("travel.leash_init own=1 base_m=" + lrFmt(lr_.base));
 }
 
 void Travel::lrSet(const std::string& name, double m, double secs, const std::string& why, bool hard) {
@@ -275,10 +297,10 @@ void Travel::lrSet(const std::string& name, double m, double secs, const std::st
     q.hard = hard;
     q.why = why;
     lr_.req[name] = q;
-    std::string s = fmt("NOLA coleira: pedido %s %s", name.c_str(), lrFmt(m).c_str());
-    if (hasSecs) s += fmt(" (%g s)", secs);
-    if (!why.empty()) s += " [" + why + "]";
-    s += " -> efetiva " + lrFmt(lrEff(now));
+    std::string s = fmt("travel.leash_set name=%s req_m=%s", lfQuote(name).c_str(), lrFmt(m).c_str());
+    if (hasSecs) s += fmt(" dur_s=%g", secs);
+    if (!why.empty()) s += " why=" + lfQuote(why);
+    s += " eff_m=" + lrFmt(lrEff(now));
     log(s);
 }
 
@@ -286,29 +308,29 @@ void Travel::lrDrop(const std::string& name, const std::string& why) {
     auto it = lr_.req.find(name);
     if (it == lr_.req.end()) return;
     lr_.req.erase(it);
-    log("NOLA coleira: fim " + name + " (" + why + ") -> efetiva " + lrFmt(lrEff(env_->now())));
+    log("travel.leash_drop name=" + lfQuote(name) + " why=" + lfQuote(why) + " eff_m=" + lrFmt(lrEff(env_->now())));
 }
 
 bool Travel::lrPull(const std::string& name, double m, double secs, const std::string& why) {
     lrOn();
     double now = env_->now();
-    std::string by, txt;
+    std::string by, detail;
     for (auto& kv : lr_.req) {
         const LeashReq& q = kv.second;
         if (q.hard && q.m >= 1e9 && (!q.hasUntil || now < q.untilT)) {
             by = kv.first;
-            txt = "coleira parada por " + kv.first;
+            detail = "why=paused_by holder=" + lfQuote(kv.first);
         }
     }
     if (by.empty() && lr_.hasPull && lr_.pullName != name && now < lr_.pullUntil) {
         by = lr_.pullName;
-        txt = fmt("%s puxa por mais %.0f s", lr_.pullName.c_str(), lr_.pullUntil - now);
+        detail = fmt("why=active_pull holder=%s rem_s=%.0f", lfQuote(lr_.pullName).c_str(), lr_.pullUntil - now);
     }
     if (!by.empty()) {
         auto& ref = lr_.refused[name];
         if (ref != by) {
             ref = by;
-            log("NOLA coleira: pedido " + name + " " + lrFmt(m) + " RECUSADO (" + txt + ")");
+            log("travel.leash_pull ok=0 " + detail + " name=" + lfQuote(name) + " req_m=" + lrFmt(m));
         }
         return false;
     }
@@ -325,7 +347,7 @@ void Travel::lrApply() {
     double now = env_->now();
     double f = 0;
     if (env_->flag("leashm", f) && lr_.hasFlagSeen && f != lr_.flagSeen) {
-        log("NOLA coleira: flags.txt leashm " + luaNum(lr_.base) + " -> " + luaNum(f));
+        log("travel.leash_flag from_m=" + luaNum(lr_.base) + " to_m=" + luaNum(f));
         lr_.base = f;
         lr_.flagSeen = f;
     }
@@ -340,7 +362,7 @@ void Travel::lrApply() {
     }
     if (lr_.hasPull && now >= lr_.pullUntil) lr_.hasPull = false;
     double e = lrEff(now);
-    if (!gone.empty()) log("NOLA coleira: fim " + gone + " (tempo) -> efetiva " + lrFmt(e));
+    if (!gone.empty()) log("travel.leash_expire names=" + lfQuote(gone) + " eff_m=" + lrFmt(e));
     lr_.last = e;
     lr_.hasLast = true;
 }
@@ -353,12 +375,12 @@ double Travel::leashM() {
 void Travel::leashCheck(const Remote& r, const Vec3& p) {
     double leash = leashM();
     double d = dist2(r.x, r.y, p.x, p.y) / 100;
-    const char* st = d > leash ? "FORA" : (d > leash - 50 ? "AVISO" : "ok");
+    const char* st = d > leash ? "out" : (d > leash - 50 ? "warn" : "ok");
     if (leashState_ != st) {
         leashState_ = st;
-        log(fmt("COLEIRA %s d=%.0fm", st, d));
+        log(fmt("travel.leash state=%s dist_m=%.0f", st, d));
     }
-    if (std::strcmp(st, "FORA") == 0 && role_client()) {
+    if (std::strcmp(st, "out") == 0 && role_client()) {
         if (!tpfLeash(r.x + 300, r.y, r.z)) env_->legacySafeTeleport(r.x + 300, r.y, r.z);
     }
 }
@@ -389,7 +411,7 @@ void Travel::cineTick0() {
             bool slp = env_->pawnSleeping();
             if (slp != cv_.sleep) {
                 cv_.sleep = slp;
-                log(std::string("NOLA cine: host ") + (slp ? "DORMINDO (conta como cinematica para o cliente)" : "acordou"));
+                log(fmt("travel.cine_sleep sleeping=%d", slp ? 1 : 0));
             }
             on = on || slp;
         }
@@ -405,7 +427,7 @@ void Travel::cineTick0() {
         cv_.kind = dlg ? "d" : "c";
         if (on != cv_.on) {
             cv_.on = on;
-            log(std::string("NOLA cine: ") + (on ? (dlg ? "DIALOGO do host comecou" : "CINEMATICA do host comecou (tiros e dano em pausa)") : "cinematica/dialogo do host terminou"));
+            log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, dlg ? "dialog" : "cinematic"));
         }
         Vec3 q;
         if (env_->pawnValid() && env_->pawnPos(q)) {
@@ -413,7 +435,7 @@ void Travel::cineTick0() {
                 double d = dist3(q, cv_.pos.x, cv_.pos.y, cv_.pos.z);
                 if (d > fl("cinejump", 3000)) {
                     cv_.tseq += 1;
-                    log(fmt("NOLA cine: TELEPORTE do host (%.0f m num passo) #%d", d / 100, cv_.tseq));
+                    log(fmt("travel.cine_jump dist_cm=%.0f seq=%d", d, cv_.tseq));
                 }
             }
             cv_.pos = q;
@@ -467,16 +489,16 @@ void Travel::cineTick0() {
             cv_.cjWant = (cv_.rk == "d");
         }
         if (cOn && cv_.rk == "d") {
-            log(mqOk() ? "NOLA cine: host em DIALOGO -> cliente congelado ao lado" : "NOLA mq: host em DIALOGO fora da missao principal: sem puxar nem congelar (mqpull)");
+            log(fmt("travel.cine_remote on=1 kind=dialog mq_ok=%d", mqOk() ? 1 : 0));
         } else if (cOn) {
-            log(std::string("NOLA cine: host em cinematica -> corpo do host escondido") + (mqOk() ? "" : " (fora da missao principal: sem congelar, mqpull)"));
+            log(fmt("travel.cine_remote on=1 kind=cinematic mq_ok=%d", mqOk() ? 1 : 0));
         } else {
             cv_.hideUntil = now + 1;
             cv_.cjWant = false;
             bool ok = mqOk();
             cv_.hasFollow = ok;
             cv_.followUntil = ok ? now + 3 : 0;
-            log(std::string("NOLA cine: cinematica do host terminou -> corpo de volta em 1 s") + (ok ? "" : " (fora da missao principal: sem seguir, mqpull)"));
+            log(fmt("travel.cine_remote on=0 mq_ok=%d", ok ? 1 : 0));
         }
     }
     if (cv_.cjWant && mqOk()) {
@@ -488,16 +510,16 @@ void Travel::cineTick0() {
             double d = dist3(q, r.x, r.y, r.z);
             if (d > fl("cjoinm", 1500)) {
                 bool ok;
-                if (fl("tpfloor", 0) == 1) ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cjoin dialogo");
+                if (fl("tpfloor", 0) == 1) ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cjoin_dialog");
                 else ok = env_->pawnSetLocation(r.x + fl("cjoff", 150), r.y, r.z + 50);
-                log(fmt("NOLA cjoin: dialogo do host a %.0f m -> teleporte ok=%s", d / 100, tf(ok)));
+                log(fmt("travel.cjoin ok=%d act=dialog dist_cm=%.0f", ok ? 1 : 0, d));
             }
         }
     }
     if (cv_.hasRts && ts != cv_.rts) {
         cv_.hasFollow = true;
         cv_.followUntil = now + 3;
-        log(fmt("NOLA cine: host teleportado (#%ld)", ts));
+        log(fmt("travel.cine_tp seq=%ld", ts));
     }
     cv_.rts = ts;
     cv_.hasRts = true;
@@ -506,16 +528,16 @@ void Travel::cineTick0() {
             cv_.hasFollow = false;
         } else {
             Remote r;
-            bool hr = env_->remoteIn("cine segue", r);
+            bool hr = env_->remoteIn("cine_follow", r);
             Vec3 q;
             if (hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q)) {
                 double d = dist2(r.x, r.y, q.x, q.y);
                 if (d > fl("cinejump", 3000)) {
                     double follow = fl("cinefollow", 25);
                     double hold = fl("cinehold", 6);
-                    if (lrPull("cine", follow, hold, fmt("host a %.0f m", d / 100))) {
+                    if (lrPull("cine", follow, hold, fmt("host_dist_%.0fm", d / 100))) {
                         cv_.hasFollow = false;
-                        log(fmt("NOLA cine: host a %.0f m -> sigo ja (coleira %s m por %s s)", d / 100, luaNum(follow).c_str(), luaNum(hold).c_str()));
+                        log(fmt("travel.cine_follow dist_cm=%.0f leash_m=%s hold_s=%s", d, luaNum(follow).c_str(), luaNum(hold).c_str()));
                     }
                 }
             }
@@ -529,12 +551,12 @@ bool Travel::cineRestore(const std::string& why) {
     cv_.fz.reset();
     std::string r;
     if (env_->pawnValid()) {
-        auto add = [&](const std::string& s) { r += (r.empty() ? "" : " ") + s; };
-        if (F.move && !env_->lifeDownFrozen()) add(std::string("mov=") + tf(env_->setMovementMode(1)));
-        if (F.input && *F.input) add(std::string("input=") + tf(env_->enableInput()));
-        if (!F.god.empty() && !env_->emGodHeld()) add(std::string("god=") + tf(env_->unkillableOff(F.god)));
+        auto add = [&](const std::string& s) { r += " " + s; };
+        if (F.move && !env_->lifeDownFrozen()) add(std::string("mov=") + (env_->setMovementMode(1) ? "1" : "0"));
+        if (F.input && *F.input) add(std::string("input=") + (env_->enableInput() ? "1" : "0"));
+        if (!F.god.empty() && !env_->emGodHeld()) add(std::string("god=") + (env_->unkillableOff(F.god) ? "1" : "0"));
     }
-    log(fmt("NOLA cine: cliente LIBERADO (%s) depois de %.1f s %s", why.c_str(), env_->now() - F.at, r.c_str()));
+    log(fmt("travel.cine_unfreeze why=%s dur_s=%.1f%s", lfQuote(why).c_str(), env_->now() - F.at, r.c_str()));
     return true;
 }
 
@@ -542,16 +564,16 @@ void Travel::cineFreeze() {
     double now = env_->now();
     if (env_->isHost() && fl("cinetest", 0) != 1) return;
     bool want = false;
-    std::string why = "cinematica terminou";
-    if (fl("cine", 0) != 1 || fl("cinefreeze", 1) != 1) why = "cine/cinefreeze desligado";
-    else if (!env_->peerUp()) why = "outro lado em silencio";
-    else if (!mqOk()) why = "fora da missao principal (mqpull)";
+    std::string why = "cinematic_end";
+    if (fl("cine", 0) != 1 || fl("cinefreeze", 1) != 1) why = "cine_off";
+    else if (!env_->peerUp()) why = "peer_silent";
+    else if (!mqOk()) why = "non_main_quest";
     else if (cv_.rc || now < cv_.hideUntil) want = true;
     if (!cv_.rc) cv_.fzBlock = false;
     if (want && cv_.fzBlock) return;
     double cinemax = fl("cinemax", 180);
     if (want && cv_.fz && now - cv_.fz->at > cinemax) {
-        cineRestore("tempo maximo de " + luaNum(cinemax) + " s");
+        cineRestore("timeout_" + luaNum(cinemax) + "s");
         cv_.fzBlock = true;
         return;
     }
@@ -563,7 +585,7 @@ void Travel::cineFreeze() {
     if (!cv_.fz) {
         cv_.fz = Freeze();
         cv_.fz->at = now;
-        log("NOLA cine: cliente CONGELADO e protegido (host em cinematica)");
+        log("travel.cine_freeze act=start");
     }
     Freeze& F = *cv_.fz;
     std::uint64_t addr = env_->pawnAddr();
@@ -577,8 +599,8 @@ void Travel::cineFreeze() {
         F.move = env_->disableMovement();
         if (fl("cineinput", 0) == 1) F.input = env_->disableInput();
         if (fl("cinegod", 1) == 1) F.god = env_->unkillableOn();
-        log(fmt("NOLA cine: congelado mov=%s input=%s god=%s hp=%s", tf(F.move), F.input ? tf(*F.input) : "nil",
-                F.god.empty() ? "nil" : F.god.c_str(), F.hp ? luaFloat(*F.hp).c_str() : "nil"));
+        log(fmt("travel.cine_freeze act=apply mov=%d input=%s god=%s hp=%s", F.move ? 1 : 0, F.input ? (*F.input ? "1" : "0") : "nil",
+                F.god.empty() ? "nil" : lfQuote(F.god).c_str(), F.hp ? luaFloat(*F.hp).c_str() : "nil"));
     }
     if (env_->movementMode() != 0) env_->disableMovement();
     if (F.hp) {
@@ -596,21 +618,21 @@ void Travel::cineFreeze() {
 }
 
 void Travel::shutdown() {
-    cineRestore("modulo descarregado");
+    cineRestore("module_shutdown");
     tpfEnd(nullptr);
 }
 
 void Travel::cjTables() {
     if (cjLoaded_ && !cjAnnounced_) {
         cjAnnounced_ = true;
-        log("NOLA cjoin: tabelas carregadas");
+        log("travel.cjoin act=tables_loaded");
     }
 }
 
 bool Travel::cjBeside(double x, double y, double z) {
     double off = fl("cjoff", 150);
     double tx = x + off, tz = z + 50;
-    if (fl("tpfloor", 0) == 1) return tpfNow(tx - off, y, tz - 50, std::nullopt, "cjoin cena");
+    if (fl("tpfloor", 0) == 1) return tpfNow(tx - off, y, tz - 50, std::nullopt, "cjoin_scene");
     return env_->pawnSetLocation(tx, y, tz);
 }
 
@@ -627,7 +649,7 @@ double Travel::cjBeforeStart(const std::string& sid) {
     if (!(hr && hp) || env_->now() - r.recv > 1) return 0;
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500)) return 0;
     bool ok = cjBeside(r.x, r.y, r.z);
-    log(fmt("NOLA cjoin: antes de %s_S2C -> teleporte para junto do outro ok=%s", sid.c_str(), tf(ok)));
+    log(fmt("travel.cjoin ok=%d act=before_start sid=%s", ok ? 1 : 0, lfQuote(sid).c_str()));
     return ok ? fl("cjdelay", 0.7) : 0;
 }
 
@@ -644,7 +666,7 @@ bool Travel::cjOnRemoteCause(const std::string& cause) {
     if (!(hr && hp) || env_->now() - r.recv > 1) return false;
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500)) return false;
     bool ok = cjBeside(r.x, r.y, r.z);
-    log(fmt("NOLA cjoin: causa %s do cliente leva a %s -> host teleportado para junto do cliente ok=%s", cause.c_str(), it->second.scene.c_str(), tf(ok)));
+    log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lfQuote(cause).c_str(), lfQuote(it->second.scene).c_str()));
     return ok;
 }
 
@@ -663,11 +685,11 @@ Travel::Spot Travel::tpfSpot(double x, double y, double z, std::optional<double>
         bool clear = blk.ok && !blk.hit;
         std::optional<double> fz;
         if (clear) fz = tpfFloor(bx, by, z);
-        if (fz) return {bx, by, z + 10, "atras", fmt("linha livre, chao %.0f", *fz)};
-        std::string tr = clear ? "atras sem chao" : ("atras " + std::string(blk.ok ? "parede" : "sem trace"));
-        return {x, y, z + 10, "ponto do outro", tr};
+        if (fz) return {bx, by, z + 10, "behind", fmt("clear_floor_%.0f", *fz)};
+        std::string tr = clear ? "behind_no_floor" : (blk.ok ? "behind_wall" : "behind_no_trace");
+        return {x, y, z + 10, "peer_pos", tr};
     }
-    return {x, y, z + 10, "ponto do outro", "sem yaw/tpfback"};
+    return {x, y, z + 10, "peer_pos", "no_yaw_or_back"};
 }
 
 std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<double> yaw) {
@@ -677,7 +699,7 @@ std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<dou
         double ang;
         const char* name;
     };
-    const Dir dirs[] = {{180, "atras"}, {-90, "esquerda"}, {90, "direita"}, {0, "frente"}};
+    const Dir dirs[] = {{180, "behind"}, {-90, "left"}, {90, "right"}, {0, "front"}};
     for (const Dir& d : dirs) {
         if (b > 0) {
             double a = rad(y0 + d.ang);
@@ -687,10 +709,10 @@ std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<dou
     if (r > 0) {
         for (int k = 0; k <= 7; ++k) {
             double a = rad(y0 + 180 + k * 45);
-            C.push_back({x + std::cos(a) * r, y + std::sin(a) * r, "anel " + luaNum(r) + " #" + std::to_string(k + 1)});
+            C.push_back({x + std::cos(a) * r, y + std::sin(a) * r, "ring_" + luaNum(r) + "_" + std::to_string(k + 1)});
         }
     }
-    C.push_back({x, y, "ponto do outro"});
+    C.push_back({x, y, "peer_pos"});
     return C;
 }
 
@@ -716,16 +738,16 @@ Travel::FitResult Travel::tpfFit(double x, double y, double z, std::optional<dou
         if (env_->pawnTeleportTo(c.x, c.y, z + 10, rotYaw)) {
             Vec3 q;
             if (!env_->pawnPos(q)) q = {c.x, c.y, z + 10};
-            log(fmt("NOLA tpfloor: %s: K2_TeleportTo tentativa %d ok (%s; %d recusadas, %d puladas) -> %.0f,%.0f,%.0f", why.c_str(), static_cast<int>(n + 1),
-                    c.label.c_str(), nt - 1, ns, q.x, q.y, q.z));
+            log(fmt("travel.tpf_fit ok=1 why=%s try=%d label=%s refused=%d skipped=%d x=%.0f y=%.0f z=%.0f",
+                    lfQuote(why).c_str(), static_cast<int>(n + 1), c.label.c_str(), nt - 1, ns, q.x, q.y, q.z));
             return {true, q.x, q.y, q.z, c.label};
         }
     }
     Vec3 q;
     if (!env_->pawnPos(q)) q = {0, 0, 0};
-    log(fmt("NOLA tpfloor: %s: K2_TeleportTo recusado nas %d tentativas (%d puladas por parede/sem chao) -> fico onde estou %.0f,%.0f,%.0f (nunca dentro de objetos)",
-            why.c_str(), nt, ns, q.x, q.y, q.z));
-    return {false, q.x, q.y, q.z, "fiquei onde estava"};
+    log(fmt("travel.tpf_fit ok=0 why=%s tries=%d skipped=%d x=%.0f y=%.0f z=%.0f",
+            lfQuote(why).c_str(), nt, ns, q.x, q.y, q.z));
+    return {false, q.x, q.y, q.z, "stayed"};
 }
 
 void Travel::tpfEnd(const char* why) {
@@ -733,13 +755,13 @@ void Travel::tpfEnd(const char* why) {
     TpfJob J = *tpf_.job;
     tpf_.job.reset();
     if (J.src) env_->destroyActor(J.src);
-    if (why) log("NOLA tpfloor: " + J.why + ": " + why);
+    if (why) log("travel.tpf_end tag=" + lfQuote(J.why) + " why=" + lfQuote(why));
 }
 
 bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, const std::string& why) {
     if (tpf_.job) return false;
     if (!env_->inWorld(x, y, z)) {
-        log("NOLA tpfloor: " + why + ": destino fora do mundo; nada");
+        log("travel.tpf_start ok=0 why=out_of_world tag=" + lfQuote(why));
         return false;
     }
     ActorRef src = env_->spawnStreamingSource(x, y, z + 500);
@@ -757,13 +779,13 @@ bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, c
     J.stage = "wait";
     J.src = src;
     tpf_.job = J;
-    log(fmt("NOLA tpfloor: %s (#%d): streaming em %.0f,%.0f,%.0f; espero o mundo carregar em volta do outro jogador", why.c_str(), tpf_.n, x, y, z));
+    log(fmt("travel.tpf_start ok=1 tag=%s n=%d x=%.0f y=%.0f z=%.0f", lfQuote(why).c_str(), tpf_.n, x, y, z));
     return true;
 }
 
 bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, const std::string& why) {
     if (!env_->pawnValid()) return false;
-    tpfEnd(tpf_.job ? ("substituido por " + why).c_str() : nullptr);
+    tpfEnd(tpf_.job ? ("replaced_by_" + why).c_str() : nullptr);
     if (!yaw) {
         Remote r;
         if (env_->remoteIn("tpfloor", r) && (r.x - ax) * (r.x - ax) + (r.y - ay) * (r.y - ay) < 250000 && r.hasYaw) yaw = r.yaw;
@@ -775,8 +797,8 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         tx = ax;
         ty = ay;
         tz = az + 10;
-        how = "ponto do outro";
-        tr = "chao do outro nao carregado";
+        how = "peer_pos";
+        tr = "peer_floor_unloaded";
     } else {
         Spot s = tpfSpot(ax, ay, az, yaw);
         tx = s.x;
@@ -794,7 +816,7 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         ty = f.y;
         tz = f.z;
         how = f.label;
-        tr = "b113 K2_TeleportTo";
+        tr = "k2_teleport_to";
     } else {
         ok = env_->pawnSetLocation(tx, ty, tz);
     }
@@ -818,8 +840,8 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         J.aside = true;
         tpf_.job = J;
     }
-    log(fmt("NOLA tpfloor: %s: -> %.0f,%.0f,%.0f (%s; outro z=%.0f dz=%.0f) ok=%s%s | %s", why.c_str(), tx, ty, tz, how.c_str(), az, tz - az, tf(ok),
-            fly ? ", voo ate o chao" : "", tr.c_str()));
+    log(fmt("travel.tpf_now ok=%d why=%s how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
+            ok ? 1 : 0, lfQuote(why).c_str(), how.c_str(), fly ? 1 : 0, lfQuote(tr).c_str(), tx, ty, tz, az, tz - az));
     return ok;
 }
 
@@ -830,7 +852,7 @@ bool Travel::tpfLeash(double x, double y, double z) {
     std::optional<double> yaw;
     Remote r;
     if (env_->remoteIn("tpfloor", r) && r.hasYaw && std::fabs(r.x + 300 - x) < 5 && std::fabs(r.y - y) < 5) yaw = r.yaw;
-    tpfStart(ax, ay, az, yaw, "coleira");
+    tpfStart(ax, ay, az, yaw, "leash");
     return true;
 }
 
@@ -852,8 +874,8 @@ void Travel::tpfStep(TpfJob& J, double now) {
         if (ready != 1 && J.w < static_cast<int>(fl("tpfwait", 40))) return;
         std::optional<double> jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
         double tx = J.x, ty = J.y, tz = J.z + 10;
-        std::string how = "ponto do outro",
-                    tr = (ready == 1 ? "mundo carregado, colisao do chao so perto do jogador" : "mundo nao carregado") + std::string(" em ") + std::to_string(J.w) + " s";
+        std::string how = "peer_pos",
+                    tr = ready == 1 ? "stream_ready_no_local_coll" : "stream_unloaded";
         if (loaded) {
             Spot s = tpfSpot(J.x, J.y, J.z, jy);
             tx = s.x;
@@ -871,12 +893,12 @@ void Travel::tpfStep(TpfJob& J, double now) {
             ty = f.y;
             tz = f.z;
             how = f.label;
-            tr = "b113 K2_TeleportTo";
+            tr = "k2_teleport_to";
         } else {
             ok = env_->pawnSetLocation(tx, ty, tz);
         }
         if (!ok && fit) {
-            std::string m = fmt("teleporte apos %d s: nenhum ponto livre perto do outro jogador -> fico onde estou", J.w);
+            std::string m = fmt("no_free_spot_after_%ds", J.w);
             tpfEnd(m.c_str());
             env_->setMovementMode(1);
             return;
@@ -887,8 +909,8 @@ void Travel::tpfStep(TpfJob& J, double now) {
         J.tz = tz;
         J.aside = !loaded;
         J.stage = "land";
-        log(fmt("NOLA tpfloor: %s: teleporte apos %d s -> %.0f,%.0f,%.0f (%s; outro z=%.0f dz=%.0f) ok=%s%s | %s", J.why.c_str(), J.w, tx, ty, tz, how.c_str(), J.z, tz - J.z,
-                tf(ok), loaded ? "" : ", modo voo", tr.c_str()));
+        log(fmt("travel.tpf_step ok=%d why=%s wait_s=%d how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
+                ok ? 1 : 0, lfQuote(J.why).c_str(), J.w, how.c_str(), loaded ? 0 : 1, lfQuote(tr).c_str(), tx, ty, tz, J.z, tz - J.z));
         return;
     }
     J.m += 1;
@@ -902,13 +924,13 @@ void Travel::tpfStep(TpfJob& J, double now) {
         J.aside = true;
         env_->pawnSetLocation(J.tx, J.ty, J.tz);
         env_->setMovementMode(5);
-        log(fmt("NOLA tpfloor: %s: caiu (z %.0f) -> voo de novo (%d)", J.why.c_str(), q.z, J.falls));
+        log(fmt("travel.tpf_fall why=%s z_cm=%.0f falls=%d", lfQuote(J.why).c_str(), q.z, J.falls));
         return;
     }
     std::optional<double> g = tpfFloor(q.x, q.y, q.z);
     if (g && J.aside && fl("tpfit", 0) == 1) {
         std::optional<double> jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
-        FitResult f = tpfFit(J.x, J.y, J.z, jy, true, J.why + " (chao apareceu)");
+        FitResult f = tpfFit(J.x, J.y, J.z, jy, true, J.why + "_floor_ready");
         if (f.ok) q = {f.x, f.y, f.z};
     }
     if (g || J.m >= 60) {
@@ -916,8 +938,9 @@ void Travel::tpfStep(TpfJob& J, double now) {
         Remote r;
         bool hr = env_->remoteIn("tpfloor", r);
         double oz = hr ? r.z : J.z;
-        log(fmt("NOLA tpfloor: CHEGOU (%s) em %.0f s: eu z=%.0f outro z=%.0f dz=%.0f cm chao=%s %s", J.why.c_str(), now - J.t0, q.z, oz, q.z - oz, tf(g.has_value()),
-                std::fabs(q.z - oz) <= 150 ? "MESMO ANDAR" : "ANDAR DIFERENTE"));
+        log(fmt("travel.tpf_arrive why=%s dur_s=%.0f z_cm=%.0f peer_z_cm=%.0f dz_cm=%.0f floor=%d same_floor=%d",
+                lfQuote(J.why).c_str(), now - J.t0, q.z, oz, q.z - oz, g.has_value() ? 1 : 0,
+                std::fabs(q.z - oz) <= 150 ? 1 : 0));
         tpfEnd(nullptr);
     }
 }
@@ -926,7 +949,7 @@ void Travel::tpfTick() {
     double now = env_->now();
     if (fl("tpfloor", 0) != 1) {
         if (tpf_.job) {
-            tpfEnd("tpfloor desligado");
+            tpfEnd("tpfloor_off");
             if (env_->pawnValid()) env_->setMovementMode(1);
         }
         return;
@@ -935,7 +958,7 @@ void Travel::tpfTick() {
     tpf_.job->next = now + 1;
     bool pawnOk = env_->pawnValid();
     if (now - tpf_.job->t0 > fl("tpfwait", 40) + 75) {
-        tpfEnd("desisti (tempo)");
+        tpfEnd("timeout");
         if (pawnOk) env_->setMovementMode(1);
         return;
     }
@@ -973,7 +996,7 @@ void Travel::cfollowTick() {
             if (fl("tpfloor", 0) == 1) ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cfall");
             else ok = env_->pawnSetLocation(r.x + 100, r.y, r.z + 150);
             bool okS = env_->stopMovement();
-            log(fmt("NOLA cfall: cliente caindo fora do mundo (z=%.0f, host z=%.0f) -> posto ao lado do host ok=%s stop=%s", p.z, r.z, tf(ok), tf(okS)));
+            log(fmt("travel.cfall ok=%d stop=%d z_cm=%.0f host_z_cm=%.0f", ok ? 1 : 0, okS ? 1 : 0, p.z, r.z));
             return;
         }
     }
@@ -988,10 +1011,10 @@ void Travel::cfollowTick() {
     double step = std::min(fl("cfollowstep", 3) * 100, d - keep);
     double nx = p.x + dx / d * step, ny = p.y + dy / d * step;
     bool ok = env_->pawnSetLocation(nx, ny, p.z + fl("cfollowlift", 100));
-    if (!ok) log("NOLA cfollow erro: pawnSetLocation");
+    if (!ok) log("travel.cfollow ok=0 err=pawn_set_location");
     else if (cfLog_ < now) {
         cfLog_ = now + 2;
-        log(fmt("NOLA cfollow: %.0f m -> passo %.0f cm", d / 100, step));
+        log(fmt("travel.cfollow ok=1 dist_cm=%.0f step_cm=%.0f", d, step));
     }
 }
 
@@ -1031,14 +1054,14 @@ void Travel::ftSuppress(double secs) {
 }
 
 std::string Travel::ftLock(double now) {
-    if (env_->pcCinematicLocked()) return "cinematica";
+    if (env_->pcCinematicLocked()) return "cinematic";
     if (!env_->dialogValid() || now - ft_.dwAt > 2) {
         ft_.dwAt = now;
         env_->dialogRescan();
     }
-    if (env_->dialogValid() && env_->dialogVisible()) return "dialogo";
-    if (cv_.fz) return "congelado (cinematica do host)";
-    if (env_->ndDead() || env_->lifeDown()) return "morto/caido";
+    if (env_->dialogValid() && env_->dialogVisible()) return "dialog";
+    if (cv_.fz) return "frozen_host_cinematic";
+    if (env_->ndDead() || env_->lifeDown()) return "dead_or_downed";
     return "";
 }
 
@@ -1070,14 +1093,15 @@ void Travel::ftSee(double now) {
     double dd = 0;
     const char* sid = ftNear(q.x, q.y, q.z, dd);
     std::string why;
-    if (dd > fl("ftrad", 10000)) why = "longe dos pontos de guia";
-    else if (cur.addr != L.addr && fl("ftpawn", 0) != 1) why = "pawn trocado (load)";
-    else if (now < ft_.selfUntil) why = "teleporte nosso (seguir)";
+    if (dd > fl("ftrad", 10000)) why = "far_from_hub";
+    else if (cur.addr != L.addr && fl("ftpawn", 0) != 1) why = "pawn_changed";
+    else if (now < ft_.selfUntil) why = "self_tp";
     else {
         Vec3 r;
-        if (ftRemote(now, 2, r) && dist3(r, q.x, q.y, q.z) <= fl("ftnear", 5000)) why = "o outro jogador ja esta aqui";
+        if (ftRemote(now, 2, r) && dist3(r, q.x, q.y, q.z) <= fl("ftnear", 5000)) why = "peer_already_near";
     }
-    log(fmt("NOLA ft: salto de %.0f m, ponto de guia mais perto %s a %.0f m -> %s", d / 100, sid, dd / 100, why.empty() ? "VIAGEM RAPIDA" : why.c_str()));
+    log(fmt("travel.ft_see act=%s why=%s sid=%s jump_cm=%.0f hub_dist_cm=%.0f",
+            why.empty() ? "candidate" : "skip", why.empty() ? "fast_travel" : why.c_str(), sid, d, dd));
     if (why.empty()) {
         FtCand c;
         c.sid = sid;
@@ -1092,14 +1116,14 @@ void Travel::ftSend(double now) {
     if (!ft_.cand) return;
     FtCand C = *ft_.cand;
     if (now - C.at < fl("ftsettle", 3)) return;
-    if (ft_.lk == "cinematica" && now - C.at < 30) return;
+    if (ft_.lk == "cinematic" && now - C.at < 30) return;
     Vec3 q;
     if (!ftMe(q)) return;
     double dd = 0;
     const char* sid = ftNear(q.x, q.y, q.z, dd);
     if (C.sid != sid || dd > fl("ftrad", 10000)) {
         ft_.cand.reset();
-        log("NOLA ft: saiu do ponto " + C.sid + " antes do envio (outro teleporte?); nada enviado");
+        log("travel.ft_send ok=0 why=left_hub sid=" + lfQuote(C.sid));
         return;
     }
     ft_.seq += 1;
@@ -1111,7 +1135,7 @@ void Travel::ftSend(double now) {
     m.seq = ft_.seq;
     ft_.mine = m;
     ft_.cand.reset();
-    log(fmt("NOLA ft: VIAGEM RAPIDA minha para %s (salto de %.0f m) -> #FT %d enviado; o outro jogador vem junto", C.sid.c_str(), C.d / 100, ft_.seq));
+    log(fmt("travel.ft_send ok=1 seq=%d sid=%s jump_cm=%.0f", ft_.seq, C.sid.c_str(), C.d));
 }
 
 void Travel::ftWaitOther(double now) {
@@ -1121,10 +1145,10 @@ void Travel::ftWaitOther(double now) {
     bool hq = ftMe(q);
     bool hr = ftRemote(now, 1, r);
     if (hq && hr && dist3(q, r.x, r.y, r.z) <= fl("ftnear", 5000)) {
-        log(fmt("NOLA ft: o outro jogador chegou junto (%.0f m) %.0f s depois da minha viagem para %s", dist3(q, r.x, r.y, r.z) / 100, now - Mi.at, Mi.sid.c_str()));
+        log(fmt("travel.ft_wait ok=1 sid=%s dist_cm=%.0f dur_s=%.0f", Mi.sid.c_str(), dist3(q, r.x, r.y, r.z), now - Mi.at));
         ft_.mine.reset();
     } else if (now - Mi.at > 2 * fl("ftwait", 45)) {
-        log(fmt("NOLA ft: o outro jogador NAO chegou em %.0f s (viagem para %s)", now - Mi.at, Mi.sid.c_str()));
+        log(fmt("travel.ft_wait ok=0 why=timeout sid=%s dur_s=%.0f", Mi.sid.c_str(), now - Mi.at));
         ft_.mine.reset();
     }
 }
@@ -1175,14 +1199,14 @@ void Travel::ftInV(double now, int v, const std::string& sg) {
     if (key == rk) return;
     rk = key;
     int nv = ftNv();
-    std::string who = nv > 1 ? fmt(" (pid %d)", env_->viewPid(v)) : std::string();
+    std::string pidKv = nv > 1 ? fmt(" pid=%d", env_->viewPid(v)) : std::string();
     if (!opid.empty() && !env_->isHost() && fl("mcft", 1) == 1 && std::atoi(opid.c_str()) == env_->myPid()) {
-        log("NOLA ft: o host repassou a minha propria viagem (#FT " + seq + ", " + sid + "): nada a seguir");
+        log("travel.ft_in act=echo_skip seq=" + seq + " sid=" + lfQuote(sid));
         return;
     }
     long long age = env_->unixTime() - std::strtoll(ts.c_str(), nullptr, 10);
     if (age > fl("ftmaxage", 120)) {
-        log("NOLA ft: #FT " + seq + " (" + sid + ") antigo (" + std::to_string(age) + " s), ignorado");
+        log("travel.ft_in act=stale_skip seq=" + seq + " sid=" + lfQuote(sid) + " age_s=" + std::to_string(age));
         return;
     }
     const std::string* ownSid = nullptr;
@@ -1190,14 +1214,13 @@ void Travel::ftInV(double now, int v, const std::string& sg) {
     else if (ft_.mine && now - ft_.mine->at < fl("ftkeep", 30)) ownSid = &ft_.mine->sid;
     if (ownSid) {
         if (env_->isHost()) {
-            log("NOLA ft: os dois viajaram (" + *ownSid + " / " + sid + "): o host vence, nao sigo o cliente" + who);
+            log("travel.ft_in act=tie_host_wins mine=" + lfQuote(*ownSid) + " peer=" + lfQuote(sid) + pidKv);
             return;
         }
-        log("NOLA ft: os dois viajaram (" + sid + " / " + *ownSid + "): o host vence, sigo o host");
+        log("travel.ft_in act=tie_follow_host host=" + lfQuote(sid) + " mine=" + lfQuote(*ownSid));
     }
     if (nv > 1 && ft_.pend && ft_.pend->view != v) {
-        log(fmt("NOLA ft: o cliente%s viajou para %s (#FT %s) mas o host ja segue outra viagem (%s): fica para tras; o grupo segue a primeira", who.c_str(), sid.c_str(), seq.c_str(),
-                ft_.pend->sid.c_str()));
+        log(fmt("travel.ft_in act=busy_skip%s seq=%s sid=%s active_sid=%s", pidKv.c_str(), seq.c_str(), lfQuote(sid).c_str(), lfQuote(ft_.pend->sid).c_str()));
         return;
     }
     ft_.cand.reset();
@@ -1211,12 +1234,12 @@ void Travel::ftInV(double now, int v, const std::string& sg) {
     P.at = now;
     P.view = v;
     ft_.pend = P;
-    log(fmt("NOLA ft: o outro jogador viajou para %s (#FT %s) -> vou junto%s", sid.c_str(), seq.c_str(), who.c_str()));
+    log(fmt("travel.ft_in act=follow seq=%s sid=%s%s", seq.c_str(), lfQuote(sid).c_str(), pidKv.c_str()));
     if (nv > 1) {
         ft_.seq += 1;
         ft_.ev = fmt("#FT:%d,%s,%s,%s,%s,%s,%d", ft_.seq, sid.c_str(), nums[0].c_str(), nums[1].c_str(), nums[2].c_str(), ts.c_str(), env_->viewPid(v));
         ft_.evUntil = now + fl("ftkeep", 30);
-        log(fmt("NOLA ft: viagem do cliente%s repassada aos outros clientes (#FT %d): todos vem junto", who.c_str(), ft_.seq));
+        log(fmt("travel.ft_relay seq=%d%s sid=%s", ft_.seq, pidKv.c_str(), lfQuote(sid).c_str()));
     }
 }
 
@@ -1225,12 +1248,9 @@ bool Travel::ftArrived(const Vec3* q, double now, double t0) {
     bool hr = ftRemote(now, 2, r);
     bool have = q && hr;
     double d = have ? dist3(*q, r.x, r.y, r.z) : 0;
-    if (have && d <= fl("ftnear", 5000)) {
-        log(fmt("NOLA ft: CHEGUEI junto do outro jogador (%.0f m) em %.1f s", d / 100, now - t0));
-    } else {
-        log(fmt("NOLA ft: seguir terminou LONGE do outro jogador (%s m) em %.1f s", have ? fmt("%.0f", d / 100).c_str() : "?", now - t0));
-    }
-    return have && d <= fl("ftnear", 5000);
+    bool ok = have && d <= fl("ftnear", 5000);
+    log(fmt("travel.ft_arrived ok=%d dist_cm=%s dur_s=%.1f", ok ? 1 : 0, have ? fmt("%.0f", d).c_str() : "?", now - t0));
+    return ok;
 }
 
 bool Travel::ftGround(double x, double y, double z) {
@@ -1264,14 +1284,14 @@ void Travel::ftTpStep(double now) {
     if (T.stage == "go") {
         bool okF;
         bool ok = go(okF);
-        log(fmt("NOLA ft: host teleportado para junto do cliente (%s; %.0f,%.0f,%.0f) ok=%s voo=%s; espero o chao", T.sid.c_str(), T.x, T.y, T.z, tf(ok), tf(okF)));
+        log(fmt("travel.ft_tp ok=%d fly=%d sid=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, okF ? 1 : 0, lfQuote(T.sid).c_str(), T.x, T.y, T.z));
     } else if (T.stage == "fly") {
         bool g = now - T.t1 >= 3 && ftGround(T.x, T.y, T.z);
         if (g || now - T.t1 >= fl("ftfly", 40)) {
             bool okW = env_->setMovementMode(1);
             T.stage = "walk";
             T.t2 = now;
-            log(fmt("NOLA ft: modo andando ok=%s (chao=%s apos %.0f s)", tf(okW), tf(g), now - T.t1));
+            log(fmt("travel.ft_walk ok=%d floor=%d dur_s=%.0f", okW ? 1 : 0, g ? 1 : 0, now - T.t1));
             if (!T.told) {
                 T.told = true;
                 ftArrived(hq ? &q : nullptr, now, T.t0);
@@ -1283,7 +1303,7 @@ void Travel::ftTpStep(double now) {
             T.falls += 1;
             bool okF;
             bool ok = go(okF);
-            log(fmt("NOLA ft: host caiu (z %.0f < %.0f) -> voo de novo ok=%s (%d)", q.z, T.z, tf(ok), T.falls));
+            log(fmt("travel.ft_fall ok=%d z_cm=%.0f target_z_cm=%.0f falls=%d", ok ? 1 : 0, q.z, T.z, T.falls));
         } else if (now - T.t2 >= 15) {
             ft_.tp.reset();
         }
@@ -1307,11 +1327,11 @@ void Travel::ftFollow(double now) {
         } else if (now > Fo.waitUntil) {
             ft_.fol.reset();
             if (ft_.pend && Fo.tries >= 3) {
-                log("NOLA ft: seguir nao funcionou em 3 tentativas; desisto (" + ft_.pend->sid + ")");
+                log("travel.ft_follow ok=0 why=giveup sid=" + lfQuote(ft_.pend->sid) + " tries=" + std::to_string(Fo.tries));
                 ft_.pend.reset();
             } else if (ft_.pend) {
                 ft_.pend->tries = Fo.tries;
-                log("NOLA ft: seguir sem efeito em " + luaNum(fl("ftwait", 45)) + " s; de novo");
+                log("travel.ft_follow act=retry wait_s=" + luaNum(fl("ftwait", 45)));
             }
         }
         return;
@@ -1319,19 +1339,19 @@ void Travel::ftFollow(double now) {
     if (!ft_.pend) return;
     FtPend& P = *ft_.pend;
     if (now - P.at > fl("ftqmax", 300)) {
-        log("NOLA ft: seguir para " + P.sid + " esperou demais (" + P.held + "); desisto");
+        log("travel.ft_follow ok=0 why=queue_timeout sid=" + lfQuote(P.sid) + " held=" + lfQuote(P.held));
         ft_.pend.reset();
         return;
     }
     if (!ft_.lk.empty()) {
         if (P.held != ft_.lk) {
             P.held = ft_.lk;
-            log("NOLA ft: seguir segurado: estou em " + ft_.lk + " (na fila)");
+            log("travel.ft_follow act=hold why=" + lfQuote(ft_.lk));
         }
         return;
     }
     if (!P.held.empty()) {
-        log("NOLA ft: " + P.held + " acabou -> sigo agora");
+        log("travel.ft_follow act=resume prev_held=" + lfQuote(P.held));
         P.held.clear();
     }
     double tx = P.x, ty = P.y, tz = P.z;
@@ -1342,7 +1362,7 @@ void Travel::ftFollow(double now) {
         tz = r.z;
     }
     if (!env_->inWorld(tx, ty, tz)) {
-        log("NOLA ft: destino fora do mundo; nao sigo");
+        log("travel.ft_follow ok=0 why=out_of_world");
         ft_.pend.reset();
         return;
     }
@@ -1350,7 +1370,7 @@ void Travel::ftFollow(double now) {
     if (!ftMe(q)) return;
     double d = dist3(q, tx, ty, tz);
     if (d <= fl("ftnear", 5000)) {
-        log(fmt("NOLA ft: ja estou no destino %s (%.0f m) -> nada a fazer", P.sid.c_str(), d / 100));
+        log(fmt("travel.ft_follow ok=1 why=already_there sid=%s dist_cm=%.0f", lfQuote(P.sid).c_str(), d));
         ft_.pend.reset();
         return;
     }
@@ -1361,7 +1381,7 @@ void Travel::ftFollow(double now) {
         if (ft_.hasPark) {
             ft_.hasPark = false;
             ft_.park.clear();
-            lrDrop("ft_park", "seguir");
+            lrDrop("ft_park", "follow");
         }
         ft_.dlgAt = -1000;
         FtFol Fo;
@@ -1371,8 +1391,8 @@ void Travel::ftFollow(double now) {
         Fo.t0 = now;
         Fo.tries = P.tries + 1;
         ft_.fol = Fo;
-        log(fmt("NOLA ft: cliente segue o host ate %s: coleira em %s m por 1 s (%.0f m ate o destino, tentativa %d)", P.sid.c_str(), luaNum(leash).c_str(), d / 100, Fo.tries));
-    } else if (fl("tpfloor", 0) == 1 && tpfStart(tx, ty, tz, std::nullopt, "ft host " + P.sid)) {
+        log(fmt("travel.ft_follow act=leash sid=%s leash_m=%s dist_cm=%.0f tries=%d", lfQuote(P.sid).c_str(), luaNum(leash).c_str(), d, Fo.tries));
+    } else if (fl("tpfloor", 0) == 1 && tpfStart(tx, ty, tz, std::nullopt, "ft_host_" + P.sid)) {
         FtTp T;
         T.tpf = true;
         T.t0 = now;
@@ -1400,7 +1420,7 @@ void Travel::ftTick() {
     if (fl("ftfollow", 0) != 1) {
         bool held = ft_.hasPark || ft_.fol || ft_.tp || ft_.pend || ft_.cand || ft_.mine || ft_.hasLp;
         if (held) {
-            if (ft_.hasPark) ftPark(false, "ftfollow desligado");
+            if (ft_.hasPark) ftPark(false, "ftfollow_off");
             if (ft_.tp && env_->pawnValid()) env_->setMovementMode(1);
             ft_.fol.reset();
             ft_.tp.reset();
@@ -1422,17 +1442,17 @@ void Travel::ftTick() {
     ftWaitOther(now);
     ftFollow(now);
     if (role_client()) {
-        bool talk = ft_.lk == "dialogo" || ft_.lk == "cinematica";
+        bool talk = ft_.lk == "dialog" || ft_.lk == "cinematic";
         if (talk) ft_.dlgAt = now;
         std::string want;
         if (!ft_.fol) {
             if (talk) want = ft_.lk;
-            else if (now - ft_.dlgAt < fl("ftgrace", 15)) want = "logo depois de um dialogo";
-            else if (ft_.cand) want = "minha viagem";
-            else if (ft_.mine) want = "minha viagem: espero o host";
+            else if (now - ft_.dlgAt < fl("ftgrace", 15)) want = "post_dialog_grace";
+            else if (ft_.cand) want = "own_ft";
+            else if (ft_.mine) want = "own_ft_wait_host";
         }
         if (!want.empty()) ftPark(true, want);
-        else if (ft_.hasPark) ftPark(false, ft_.fol ? "seguir" : "livre");
+        else if (ft_.hasPark) ftPark(false, ft_.fol ? "follow" : "free");
     }
 }
 

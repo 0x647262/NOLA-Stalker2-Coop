@@ -24,7 +24,7 @@ CMD part QF 2;d417fc23:61|61ad3253:0
 CMD t 146
 CMD part QF 2;d417fc23:86|61ad3253:25
 CMD tick1k
-LOG NOLA qdiv 30s: in-sync (host repetiu 0, cliente voltou 0 no total); sem digest do outro lado
+LOG quest.qdiv_stat state=in_sync interval_s=30 rep=0 roll=0 peer=0
 CMD t 150
 CMD part QF 2;d417fc23:90|61ad3253:29
 CMD tick1k
@@ -41,4 +41,4 @@ CMD tick1k
 CMD qf
 QF 
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0

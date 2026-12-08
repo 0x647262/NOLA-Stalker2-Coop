@@ -102,6 +102,48 @@ namespace
         return out;
     }
 
+    enum class StashLock : uint8_t { Idle = 0, Open = 1, Syncing = 2 };
+
+    const char* stash_lock_name(StashLock s)
+    {
+        switch (s)
+        {
+        case StashLock::Idle: return "idle";
+        case StashLock::Open: return "open";
+        case StashLock::Syncing: return "syncing";
+        }
+        return "idle";
+    }
+
+    StashLock parse_stash_lock(int v)
+    {
+        if (v == 1) return StashLock::Open;
+        if (v == 2) return StashLock::Syncing;
+        return StashLock::Idle;
+    }
+
+    std::string lf_q(std::string_view s)
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
     enum class AckRes { ignored, advanced, completed };
 
     struct ChunkTx
@@ -420,7 +462,7 @@ namespace
             else ++fail;
         }
         if (widgetAddr) s2m_items_refresh_widget(widgetAddr);
-        x0::logf("NOLA stash (%s): applied shared stash ver=%llu (wiped=%d kept_q=%d created=%d fail=%d)",
+        x0::logf("stash.apply ok=1 who=%s ver=%llu wiped=%d kept_q=%d created=%d fail=%d",
                  who, (unsigned long long)ver, wiped, keptQ, created, fail);
         return true;
     }
@@ -476,9 +518,9 @@ namespace
         double lastPollAt = 0;
 
         // Authoritative 1-at-a-time lock (#SS)
-        int lockHolder = -1;       // -1 free, 0 host, >0 client pid
-        int lockView = -1;         // view index if client holds, -1 otherwise
-        int lockState = 0;         // 0 free, 1 open, 2 committing
+        int lockHolder = -1;                 // -1 free, 0 host, >0 client pid
+        int lockView = -1;                   // view index if client holds, -1 otherwise
+        StashLock lockState = StashLock::Idle;
         uint64_t lockCommitSeq = 0;
         double lockAt = 0;
         double lockHbAt = 0;
@@ -505,7 +547,7 @@ namespace
             okExact = x0::write_text(d + wide(hguid) + L"_" + wide(ckey) + L".txt", payload, true);
         prune_vault(d);
         ++H.savedN;
-        x0::logf("NOLA vault (host): saved view=%d ckey=%s hguid=%s (%zu B, %d records, exact=%d latest=%d)",
+        x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d exact=%d latest=%d",
                  view, ckey.c_str(), sub8(hguid).c_str(), payload.size(), count_recs(payload), okExact ? 1 : 0, okLatest ? 1 : 0);
     }
 
@@ -548,12 +590,12 @@ namespace
 
     void host_release_lock(const char* why)
     {
-        if (H.stash.lockHolder == -1 && H.stash.lockState == 0) return;
-        x0::logf("NOLA stash (host): lock released (was holder=%d state=%d reason=%s ver=%llu)",
-                 H.stash.lockHolder, H.stash.lockState, why, (unsigned long long)H.stash.ver);
+        if (H.stash.lockHolder == -1 && H.stash.lockState == StashLock::Idle) return;
+        x0::logf("stash.lock act=release why=%s pid=%d state=%s ver=%llu",
+                 why, H.stash.lockHolder, stash_lock_name(H.stash.lockState), (unsigned long long)H.stash.ver);
         H.stash.lockHolder = -1;
         H.stash.lockView = -1;
-        H.stash.lockState = 0;
+        H.stash.lockState = StashLock::Idle;
         H.stash.lockCommitSeq = 0;
         H.stash.lockAt = 0;
         H.stash.lockHbAt = 0;
@@ -563,7 +605,7 @@ namespace
     std::string host_out_ss()
     {
         if (!x0::is_host() || !stash_on()) return {};
-        return std::to_string(H.stash.lockHolder) + "|" + std::to_string(H.stash.ver) + "|" + std::to_string(H.stash.lockState);
+        return std::to_string(H.stash.lockHolder) + "|" + std::to_string(H.stash.ver) + "|" + std::to_string((int)H.stash.lockState);
     }
 
     void host_in_sc(int vi, std::string_view val)
@@ -601,33 +643,33 @@ namespace
                 H.stash.lockHbAt = now;
                 return;
             }
-            if (H.stash.lockHolder == -1 && H.stash.lockState == 0)
+            if (H.stash.lockHolder == -1 && H.stash.lockState == StashLock::Idle)
             {
                 if (H.stash.ver > 0 && cver != H.stash.ver)
                 {
                     if (now - hv.stDenyLogAt >= 2.0)
                     {
                         hv.stDenyLogAt = now;
-                        x0::logf("NOLA stash (host): denied lock claim from pid=%d view=%d (stale cver=%llu != ver=%llu)",
+                        x0::logf("stash.lock act=deny why=stale_ver pid=%d view=%d cver=%llu ver=%llu",
                                  pid, vi, (unsigned long long)cver, (unsigned long long)H.stash.ver);
                     }
                     return;
                 }
                 H.stash.lockHolder = pid;
                 H.stash.lockView = vi;
-                H.stash.lockState = 1;
+                H.stash.lockState = StashLock::Open;
                 H.stash.lockCommitSeq = 0;
                 H.stash.lockAt = now;
                 H.stash.lockHbAt = now;
-                x0::logf("NOLA stash (host): lock acquired by pid=%d view=%d seq=%llu ver=%llu",
+                x0::logf("stash.lock act=acquire pid=%d view=%d seq=%llu ver=%llu",
                          pid, vi, (unsigned long long)seq, (unsigned long long)H.stash.ver);
                 x0::io_urgent("vault");
             }
             else if (now - hv.stDenyLogAt >= 2.0)
             {
                 hv.stDenyLogAt = now;
-                x0::logf("NOLA stash (host): denied lock claim from pid=%d view=%d (busy holder=%d state=%d)",
-                         pid, vi, H.stash.lockHolder, H.stash.lockState);
+                x0::logf("stash.lock act=deny why=busy pid=%d view=%d holder=%d state=%s",
+                         pid, vi, H.stash.lockHolder, stash_lock_name(H.stash.lockState));
             }
             return;
         }
@@ -644,17 +686,17 @@ namespace
                 H.stash.lockHbAt = now;
                 if (seq != 0 && hv.stRx.id == seq && !hv.stRx.on && hv.stRxDoneVer != 0)
                 {
-                    x0::logf("NOLA stash (host): SC:2 seq=%llu from pid=%d already committed (doneVer=%llu) -> releasing lock immediately",
-                             (unsigned long long)seq, pid, (unsigned long long)hv.stRxDoneVer);
+                    x0::logf("stash.lock act=already_committed pid=%d seq=%llu done_ver=%llu",
+                             pid, (unsigned long long)seq, (unsigned long long)hv.stRxDoneVer);
                     host_release_lock("commit_already_done");
                     return;
                 }
-                if (H.stash.lockState != 2 || H.stash.lockCommitSeq != seq)
+                if (H.stash.lockState != StashLock::Syncing || H.stash.lockCommitSeq != seq)
                 {
-                    H.stash.lockState = 2;
+                    H.stash.lockState = StashLock::Syncing;
                     H.stash.lockCommitSeq = seq;
                     H.stash.lockAt = now;
-                    x0::logf("NOLA stash (host): pid=%d view=%d entered committing state seq=%llu",
+                    x0::logf("stash.lock act=syncing pid=%d view=%d seq=%llu",
                              pid, vi, (unsigned long long)seq);
                     x0::io_urgent("vault");
                 }
@@ -693,8 +735,8 @@ namespace
                 if (now - hv.stDenyLogAt >= 2.0)
                 {
                     hv.stDenyLogAt = now;
-                    x0::logf("NOLA stash (host): rejected TS seq=%llu from non-holder pid=%d view=%d (lock holder=%d state=%d)",
-                             (unsigned long long)seq, pid, vi, H.stash.lockHolder, H.stash.lockState);
+                    x0::logf(x0::LogLevel::Warn, "stash.ts ok=0 why=not_holder pid=%d view=%d seq=%llu holder=%d state=%s",
+                             pid, vi, (unsigned long long)seq, H.stash.lockHolder, stash_lock_name(H.stash.lockState));
                 }
                 return;
             }
@@ -715,14 +757,14 @@ namespace
                     hv.stClientVer = H.stash.ver;
                     hv.stRxDoneVer = H.stash.ver;
                     x0::write_text(vault_dir() + L"shared_stash.txt", H.stash.payload, true);
-                    x0::logf("NOLA stash (host): received client edit from pid=%d view=%d seq=%llu -> shared stash ver=%llu (%zu B, %d items)",
+                    x0::logf("stash.ts ok=1 pid=%d view=%d seq=%llu ver=%llu bytes=%zu items=%d",
                              pid, vi, (unsigned long long)seq, (unsigned long long)H.stash.ver, H.stash.payload.size(), count_recs(H.stash.payload));
                     if (H.stash.lockHolder == pid)
                         host_release_lock("commit_ts_done");
                 }
                 else
                 {
-                    x0::logf("NOLA stash (host): ignored malformed TS payload seq=%llu from pid=%d view=%d", (unsigned long long)seq, pid, vi);
+                    x0::logf(x0::LogLevel::Warn, "stash.ts ok=0 why=malformed pid=%d view=%d seq=%llu", pid, vi, (unsigned long long)seq);
                     if (H.stash.lockHolder == pid)
                         host_release_lock("commit_invalid_payload");
                 }
@@ -740,7 +782,7 @@ namespace
             if (ar == AckRes::completed)
             {
                 hv.stClientVer = ver;
-                x0::logf("NOLA stash (host): pushed shared stash ver=%llu to view=%d", (unsigned long long)ver, vi);
+                x0::logf("stash.push ok=1 view=%d ver=%llu", vi, (unsigned long long)ver);
             }
             else if (ar == AckRes::advanced) x0::io_urgent("vault");
             return;
@@ -763,8 +805,8 @@ namespace
                     {
                         hv.stSpLogSeq = seq;
                         hv.stSpLogAt = now;
-                        x0::logf("NOLA stash (host): SP seq=%llu cver=%llu from view=%d -> triggering SR ver=%llu",
-                                 (unsigned long long)seq, (unsigned long long)cver, vi, (unsigned long long)H.stash.ver);
+                        x0::logf("stash.sp act=trigger_sr view=%d seq=%llu cver=%llu ver=%llu",
+                                 vi, (unsigned long long)seq, (unsigned long long)cver, (unsigned long long)H.stash.ver);
                     }
                     x0::io_urgent("vault");
                 }
@@ -776,8 +818,8 @@ namespace
                 hv.stSeVer = H.stash.ver;
                 hv.stSeUntil = now + 1.5;
                 if (fresh)
-                    x0::logf("NOLA stash (host): SP seq=%llu cver=%llu from view=%d -> SE ver=%llu",
-                             (unsigned long long)seq, (unsigned long long)cver, vi, (unsigned long long)H.stash.ver);
+                    x0::logf("stash.sp act=send_se view=%d seq=%llu cver=%llu ver=%llu",
+                             vi, (unsigned long long)seq, (unsigned long long)cver, (unsigned long long)H.stash.ver);
                 x0::io_urgent("vault");
             }
             return;
@@ -837,8 +879,8 @@ namespace
                 hv.txSrc = src;
                 hv.tx.start(seq, chunk_str(payload), now);
                 ++H.servedN;
-                x0::logf("NOLA vault (host): serving view=%d ckey=%s hguid=%s src=%s (%zu B, %zu chunks)",
-                         vi, ckey.c_str(), sub8(hv.txGuid).c_str(), src.c_str(), payload.size(), hv.tx.chunks.size());
+                x0::logf("vault.serve ok=1 view=%d src=%s ckey=%s save=%s bytes=%zu chunks=%zu",
+                         vi, src.c_str(), ckey.c_str(), sub8(hv.txGuid).c_str(), payload.size(), hv.tx.chunks.size());
             }
             else
             {
@@ -846,7 +888,7 @@ namespace
                 hv.txSrc = "none";
                 hv.tx.start_empty(seq, now);
                 ++H.emptyN;
-                x0::logf("NOLA vault (host): no ledger for view=%d ckey=%s hguid=%s -> sending empty (first join)",
+                x0::logf("vault.serve ok=1 src=empty view=%d ckey=%s save=%s",
                          vi, ckey.c_str(), sub8(hv.txGuid).c_str());
             }
             x0::io_urgent("vault");
@@ -866,7 +908,7 @@ namespace
             }
             AckRes ar = hv.tx.ack(seq, idx, now);
             if (ar == AckRes::completed)
-                x0::logf("NOLA vault (host): restore transfer seq=%llu complete for view=%d", (unsigned long long)seq, vi);
+                x0::logf("vault.restore_tx ok=1 view=%d seq=%llu", vi, (unsigned long long)seq);
             else if (ar == AckRes::advanced)
                 x0::io_urgent("vault");
             return;
@@ -914,9 +956,9 @@ namespace
         }
         if (H.stash.lockHolder > 0)
         {
-            if (H.stash.lockState == 1 && now - H.stash.lockHbAt > kLockHbTimeout)
+            if (H.stash.lockState == StashLock::Open && now - H.stash.lockHbAt > kLockHbTimeout)
                 host_release_lock("heartbeat_timeout_5s");
-            else if (H.stash.lockState == 2 && now - H.stash.lockAt > kLockCommitTimeout)
+            else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockAt > kLockCommitTimeout)
                 host_release_lock("commit_timeout_25s");
         }
         uintptr_t ctr = 0;
@@ -934,9 +976,9 @@ namespace
                 if (now - H.stash.hostBlockToastAt >= 2.0)
                 {
                     H.stash.hostBlockToastAt = now;
-                    x0::ui_msg("stash", nola_text::tx(H.stash.lockState == 2 ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use), 3.0);
-                    x0::logf("NOLA stash (host): blocked local open while pid=%d holds lock (state=%d closed=%d total_blocked=%d)",
-                             H.stash.lockHolder, H.stash.lockState, closed ? 1 : 0, H.stash.hostBlockedOpens);
+                    x0::ui_msg("stash", nola_text::tx(H.stash.lockState == StashLock::Syncing ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use), 3.0);
+                    x0::logf("stash.open ok=0 why=host_blocked holder=%d state=%s closed=%d total=%d",
+                             H.stash.lockHolder, stash_lock_name(H.stash.lockState), closed ? 1 : 0, H.stash.hostBlockedOpens);
                 }
                 return;
             }
@@ -944,11 +986,11 @@ namespace
             {
                 H.stash.lockHolder = 0;
                 H.stash.lockView = -1;
-                H.stash.lockState = 1;
+                H.stash.lockState = StashLock::Open;
                 H.stash.lockCommitSeq = 0;
                 H.stash.lockAt = now;
                 H.stash.lockHbAt = now;
-                x0::logf("NOLA stash (host): lock acquired by host ver=%llu", (unsigned long long)H.stash.ver);
+                x0::logf("stash.lock act=acquire pid=0 ver=%llu", (unsigned long long)H.stash.ver);
                 x0::io_urgent("vault");
                 if (H.stash.ver > 0 && H.stash.hostAppliedVer < H.stash.ver && !H.stash.payload.empty())
                 {
@@ -986,7 +1028,7 @@ namespace
                 ++H.stash.ver;
                 H.stash.hostAppliedVer = H.stash.ver;
                 x0::write_text(vault_dir() + L"shared_stash.txt", H.stash.payload, true);
-                x0::logf("NOLA stash (host): updated shared stash ver=%llu (%zu B, %d items)",
+                x0::logf("stash.update ok=1 ver=%llu bytes=%zu items=%d",
                          (unsigned long long)H.stash.ver, H.stash.payload.size(), count_recs(H.stash.payload));
             }
             if (H.stash.lockHolder == 0) host_release_lock("host_closed");
@@ -1059,8 +1101,8 @@ namespace
                     }
                     else
                     {
-                        x0::logf("NOLA stash (host): ERROR shared stash ver=%llu too large (%zu chunks > %d); releasing view=%d via SE",
-                                 (unsigned long long)H.stash.ver, chunks.size(), kMaxChunks, vi);
+                        x0::logf(x0::LogLevel::Error, "stash.push ok=0 why=too_large view=%d ver=%llu chunks=%zu max=%d",
+                                 vi, (unsigned long long)H.stash.ver, chunks.size(), kMaxChunks);
                         hv.stClientVer = H.stash.ver;
                         if (hv.stSpLogSeq != 0)
                         {
@@ -1099,7 +1141,7 @@ namespace
         // Shared stash lock state (#SS / #SC)
         int ssHolder = -1;
         uint64_t ssVer = 0;
-        int ssState = 0;
+        StashLock ssState = StashLock::Idle;
         bool ssSeen = false;
         uint64_t claimSeq = 0;
         double tieLogAt = -1e9;
@@ -1158,7 +1200,7 @@ namespace
         std::snprintf(buf, sizeof buf, "%012llx", (unsigned long long)(a & 0xFFFFFFFFFFFFULL));
         C.ckey = buf;
         x0::write_text(p, C.ckey + "\n", true);
-        x0::logf("NOLA vault (client): created persistent ckey=%s", C.ckey.c_str());
+        x0::logf("vault.ckey act=created ckey=%s", C.ckey.c_str());
         return C.ckey;
     }
 
@@ -1222,19 +1264,19 @@ namespace
         long long money = 0;
         if (!client_capture(payload, wn, pn, money))
         {
-            x0::logf("NOLA vault (client): capture skipped (%s): pawn/inventory not ready", why);
+            x0::logf("vault.upload ok=0 why=not_ready trigger=%s", why);
             return;
         }
         auto chunks = chunk_str(payload);
         if ((int)chunks.size() > kMaxChunks)
         {
-            x0::logf("NOLA vault (client): capture too large (%zu B, %zu chunks) — skipped", payload.size(), chunks.size());
+            x0::logf(x0::LogLevel::Warn, "vault.upload ok=0 why=too_large bytes=%zu chunks=%zu", payload.size(), chunks.size());
             return;
         }
         C.tx.start(seq ? seq : ++C.nextSeq, std::move(chunks), x0::now());
         C.txGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
-        x0::logf("NOLA vault (client): uploading snapshot (%s, hguid=%s, seq=%llu, worn=%d pack=%d money=%lld, %zu B / %zu chunks)",
-                 why, sub8(C.txGuid).c_str(), (unsigned long long)C.tx.id, wn, pn, money, payload.size(), C.tx.chunks.size());
+        x0::logf("vault.upload act=start trigger=%s seq=%llu save=%s worn=%d pack=%d money=%lld bytes=%zu chunks=%zu",
+                 why, (unsigned long long)C.tx.id, sub8(C.txGuid).c_str(), wn, pn, money, payload.size(), C.tx.chunks.size());
         x0::io_urgent("vault");
     }
 
@@ -1244,12 +1286,12 @@ namespace
         auto chunks = chunk_str(payload);
         if ((int)chunks.size() > kMaxChunks)
         {
-            x0::logf("NOLA stash (client): stash snapshot too large (%zu B) — skipped", payload.size());
+            x0::logf(x0::LogLevel::Warn, "stash.upload ok=0 why=too_large bytes=%zu", payload.size());
             return;
         }
         C.stash.tx.start(++C.nextSeq, std::move(chunks), x0::now());
         C.stash.txPayload = payload;
-        x0::logf("NOLA stash (client): uploading edited shared stash seq=%llu (%zu B, %d items / %zu chunks)",
+        x0::logf("stash.upload act=start seq=%llu bytes=%zu items=%d chunks=%zu",
                  (unsigned long long)C.stash.tx.id, payload.size(), count_recs(payload), C.stash.tx.chunks.size());
         x0::io_urgent("vault");
     }
@@ -1337,7 +1379,7 @@ namespace
             if (!s2x_isn::create(ctr, w.st, 1, uid) || uid == 0)
             {
                 ++createFail;
-                x0::logf("NOLA vault (client): create worn %s slot=%d failed", w.st.sid.c_str(), w.slot);
+                x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 act=create_worn sid=%s slot=%d", w.st.sid.c_str(), w.slot);
                 continue;
             }
             ++created;
@@ -1348,7 +1390,7 @@ namespace
             else
             {
                 ++eqFail;
-                x0::logf("NOLA vault (client): equip %s slot=%d uid=%u failed: %s", w.st.sid.c_str(), w.slot, uid, err.c_str());
+                x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 act=equip sid=%s slot=%d uid=%u err=%s", w.st.sid.c_str(), w.slot, uid, lf_q(err).c_str());
             }
         }
 
@@ -1359,7 +1401,7 @@ namespace
             else
             {
                 ++createFail;
-                x0::logf("NOLA vault (client): create pack %s x%lld failed", p.st.sid.c_str(), p.n);
+                x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 act=create_pack sid=%s n=%lld", p.st.sid.c_str(), p.n);
             }
         }
 
@@ -1368,8 +1410,8 @@ namespace
             mod_money(pw, wantMoney - curMoney);
 
         ++C.restoresOk;
-        x0::logf("NOLA vault (client): RESTORED from host (%s, hguid=%s): unreq=%d wiped=%d (fail=%d) kept_q=%d created=%d (fail=%d) worn=%d/%zu money=%lld->%lld",
-                 C.rSrc.c_str(), sub8(C.rGuid).c_str(), unequipped, wiped, wipeFail, keptProtected, created, createFail, eqOk, worn.size(), curMoney, wantMoney);
+        x0::logf("vault.restore ok=1 src=%s save=%s worn=%d/%zu created=%d fail=%d wiped=%d wipe_fail=%d unreq=%d kept_q=%d money_from=%lld money_to=%lld",
+                 C.rSrc.c_str(), sub8(C.rGuid).c_str(), eqOk, worn.size(), created, createFail, wiped, wipeFail, unequipped, keptProtected, curMoney, wantMoney);
         return true;
     }
 
@@ -1391,7 +1433,7 @@ namespace
         int state = std::atoi(f[2].c_str());
         C.stash.ssHolder = holder;
         C.stash.ssVer = ver;
-        C.stash.ssState = state;
+        C.stash.ssState = parse_stash_lock(state);
         C.stash.ssSeen = true;
         if (ver != 0 && ver != C.stash.ver && !C.stash.rx.on && !C.stash.tx.on && !C.stash.pullOn && C.rs == RState::none)
         {
@@ -1428,7 +1470,7 @@ namespace
             if (seq != 0 && seq == C.stash.pullSeq)
             {
                 if (!C.stash.synced || C.stash.pullOn)
-                    x0::logf("NOLA stash (client): SE confirmed seq=%llu ver=%llu (local ver=%llu) -> synced=1",
+                    x0::logf("stash.se ok=1 seq=%llu ver=%llu local_ver=%llu",
                              (unsigned long long)seq, (unsigned long long)ver, (unsigned long long)C.stash.ver);
                 if (ver == 0)
                 {
@@ -1463,8 +1505,8 @@ namespace
                     C.stash.appliedVer = doneVer;
                     C.stash.synced = true;
                 }
-                x0::logf("NOLA stash (client): upload seq=%llu (%zu chunks) confirmed by host -> ver=%llu",
-                         (unsigned long long)seq, nChunks, (unsigned long long)C.stash.ver);
+                x0::logf("stash.upload ok=1 seq=%llu ver=%llu chunks=%zu",
+                         (unsigned long long)seq, (unsigned long long)C.stash.ver, nChunks);
                 x0::io_urgent("vault");
             }
             else if (ar == AckRes::advanced) x0::io_urgent("vault");
@@ -1499,7 +1541,7 @@ namespace
                     C.stash.payload = std::move(full);
                     C.stash.synced = true;
                     C.stash.pullOn = false;
-                    x0::logf("NOLA stash (client): cached shared stash ver=%llu (%zu B, %d items) -> synced=1",
+                    x0::logf("stash.cache ok=1 ver=%llu bytes=%zu items=%d",
                              (unsigned long long)ver, C.stash.payload.size(), count_recs(C.stash.payload));
                 }
             }
@@ -1529,7 +1571,7 @@ namespace
             if (ar == AckRes::completed)
             {
                 ++C.uploadsOk;
-                x0::logf("NOLA vault (client): upload seq=%llu (hguid=%s, %zu chunks) confirmed by host",
+                x0::logf("vault.upload ok=1 seq=%llu save=%s chunks=%zu",
                          (unsigned long long)seq, sub8(C.txGuid).c_str(), nChunks);
             }
             else if (ar == AckRes::advanced) x0::io_urgent("vault");
@@ -1542,7 +1584,7 @@ namespace
             if (C.rs != RState::requesting || C.rSeq != seq) return;
             C.rRx.set_ack(seq, 0, now, 1.5);
             std::string hg = C.rGuid;
-            x0::logf("NOLA vault (client): host has no ledger yet for hguid=%s (first join) -> keeping host save gear & seeding vault", sub8(hg).c_str());
+            x0::logf("vault.restore act=first_join_seed save=%s", sub8(hg).c_str());
             client_finish_restore(true);
             client_start_upload(0, hg, "first_join_seed");
             x0::io_urgent("vault");
@@ -1570,7 +1612,7 @@ namespace
                 std::string full = C.rRx.take();
                 C.rRx.bump_ack(now, 1.5);
                 bool ok = client_apply_payload(full);
-                if (!ok) x0::logf("NOLA vault (client): failed to apply restored ledger (%zu B)", full.size());
+                if (!ok) x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 why=apply_fail bytes=%zu", full.size());
                 client_finish_restore(true);
             }
             x0::io_urgent("vault");
@@ -1620,7 +1662,7 @@ namespace
                 C.stash.rx.abort();
                 C.stash.ssHolder = -1;
                 C.stash.ssVer = 0;
-                C.stash.ssState = 0;
+                C.stash.ssState = StashLock::Idle;
                 C.stash.ssSeen = false;
                 C.stash.claimSeq = 0;
             }
@@ -1633,7 +1675,7 @@ namespace
                 C.stash.pullOn = true;
                 C.stash.pullSeq = ++C.nextSeq;
                 C.stash.pullKickAt = 0;
-                x0::logf("NOLA stash (client): peer up -> armed SP pull seq=%llu ver=%llu",
+                x0::logf("stash.pull act=arm why=peer_up seq=%llu ver=%llu",
                          (unsigned long long)C.stash.pullSeq, (unsigned long long)C.stash.ver);
             }
         }
@@ -1646,8 +1688,8 @@ namespace
             if (C.stash.tx.timed_out(now) || !peerUp || txLockLost || txVerStale)
             {
                 const char* why = !peerUp ? "peer_down" : (txLockLost ? "lock_lost" : (txVerStale ? "ver_stale" : "timeout_25s"));
-                x0::logf("NOLA stash (client): commit upload seq=%llu aborted (%s) -> restoring cached payload on next open",
-                         (unsigned long long)C.stash.tx.id, why);
+                x0::logf(x0::LogLevel::Warn, "stash.upload ok=0 why=%s seq=%llu",
+                         why, (unsigned long long)C.stash.tx.id);
                 C.stash.tx.reset();
                 C.stash.txPayload.clear();
                 C.stash.appliedVer = 0;
@@ -1663,7 +1705,7 @@ namespace
             if (C.stash.pullKickAt == 0 || now - C.stash.pullKickAt >= 1.0)
             {
                 if (C.stash.pullKickAt == 0)
-                    x0::logf("NOLA stash (client): sending SP seq=%llu ver=%llu",
+                    x0::logf("stash.pull act=send seq=%llu ver=%llu",
                              (unsigned long long)C.stash.pullSeq, (unsigned long long)C.stash.ver);
                 C.stash.pullKickAt = now;
                 x0::io_urgent("vault");
@@ -1693,8 +1735,8 @@ namespace
                     if (now - C.stash.tieLogAt >= 2.0)
                     {
                         C.stash.tieLogAt = now;
-                        x0::logf("NOLA stash (client): %s while open (host holder=%d state=%d ssVer=%llu ver=%llu myPid=%d closed=%d) -> discarded without upload",
-                                 lockBusy ? "tiebreak lost" : "version updated", C.stash.ssHolder, C.stash.ssState,
+                        x0::logf("stash.open act=discard why=%s holder=%d state=%s ss_ver=%llu ver=%llu pid=%d closed=%d",
+                                 lockBusy ? "tiebreak_lost" : "ver_updated", C.stash.ssHolder, stash_lock_name(C.stash.ssState),
                                  (unsigned long long)C.stash.ssVer, (unsigned long long)C.stash.ver, myPid, closed ? 1 : 0);
                     }
                     x0::io_urgent("vault");
@@ -1727,11 +1769,11 @@ namespace
                 {
                     C.stash.blockToastAt = now;
                     nola_text::T tid = lockBusy
-                        ? (C.stash.ssState == 2 ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use)
+                        ? (C.stash.ssState == StashLock::Syncing ? nola_text::T::stash_syncing_other : nola_text::T::stash_in_use)
                         : (C.stash.tx.on ? nola_text::T::stash_saving : nola_text::T::stash_syncing);
                     x0::ui_msg("stash", nola_text::tx(tid), 3.0);
-                    x0::logf("NOLA stash (client): blocked open (busy=%d holder=%d state=%d synced=%d rx=%d tx=%d ver=%llu ssVer=%llu pull=%d closed=%d total_blocked=%d)",
-                             lockBusy ? 1 : 0, C.stash.ssHolder, C.stash.ssState, C.stash.synced ? 1 : 0,
+                    x0::logf("stash.open ok=0 why=%s holder=%d state=%s synced=%d rx=%d tx=%d ver=%llu ss_ver=%llu pull=%d closed=%d total=%d",
+                             lockBusy ? "busy" : "need_sync", C.stash.ssHolder, stash_lock_name(C.stash.ssState), C.stash.synced ? 1 : 0,
                              C.stash.rx.on ? 1 : 0, C.stash.tx.on ? 1 : 0,
                              (unsigned long long)C.stash.ver, (unsigned long long)C.stash.ssVer,
                              C.stash.pullOn ? 1 : 0, closed ? 1 : 0, C.stash.blockedOpens);
@@ -1758,7 +1800,7 @@ namespace
             C.stash.isOpen = true;
             C.stash.claimSeq = ++C.nextSeq;
             C.stash.lastPollAt = now;
-            x0::logf("NOLA stash (client): opened stash & claiming lock seq=%llu ver=%llu myPid=%d",
+            x0::logf("stash.open act=claim seq=%llu ver=%llu pid=%d",
                      (unsigned long long)C.stash.claimSeq, (unsigned long long)C.stash.ver, myPid);
             x0::io_urgent("vault");
         }
@@ -1771,12 +1813,12 @@ namespace
             if (lostLock)
             {
                 C.stash.appliedVer = 0;
-                x0::logf("NOLA stash (client): tiebreak lost on close (holder=%d myPid=%d) -> discarded without upload", C.stash.ssHolder, myPid);
+                x0::logf("stash.close act=discard why=tiebreak_lost holder=%d pid=%d", C.stash.ssHolder, myPid);
                 x0::io_urgent("vault");
             }
             else if (!safeToUpload)
             {
-                x0::logf("NOLA stash (client): skipped upload on close (synced=%d ver=%llu applied=%llu)",
+                x0::logf("stash.close act=skip why=not_synced synced=%d ver=%llu applied=%llu",
                          C.stash.synced ? 1 : 0, (unsigned long long)C.stash.ver, (unsigned long long)C.stash.appliedVer);
                 x0::io_urgent("vault");
             }
@@ -1801,7 +1843,7 @@ namespace
         {
             if (C.tx.timed_out(now) || x0::peer().state != x0::Peer::up)
             {
-                x0::logf("NOLA vault (client): upload seq=%llu aborted (timeout or peer left)", (unsigned long long)C.tx.id);
+                x0::logf(x0::LogLevel::Warn, "vault.upload ok=0 why=timeout_or_left seq=%llu", (unsigned long long)C.tx.id);
                 C.tx.reset();
             }
             else if (C.tx.due_kick(now)) x0::io_urgent("vault");
@@ -1811,7 +1853,7 @@ namespace
         {
             if (now - C.rAt > 90.0)
             {
-                x0::log("NOLA vault (client): restore timed out waiting for new pawn");
+                x0::log(x0::LogLevel::Warn, "vault.restore ok=0 why=pawn_timeout");
                 client_finish_restore(false);
                 return;
             }
@@ -1832,7 +1874,7 @@ namespace
             {
                 if (now - C.rAt > 30.0)
                 {
-                    x0::log("NOLA vault (client): host not up after 30 s — restore cancelled");
+                    x0::log(x0::LogLevel::Warn, "vault.restore ok=0 why=host_not_up");
                     client_finish_restore(false);
                 }
                 return;
@@ -1841,7 +1883,7 @@ namespace
             C.rSeq = ++C.nextSeq;
             C.rAt = now;
             C.rKickAt = now;
-            x0::logf("NOLA vault (client): requesting ledger seq=%llu hguid=%s ckey=%s",
+            x0::logf("vault.restore act=request seq=%llu save=%s ckey=%s",
                      (unsigned long long)C.rSeq, sub8(C.rGuid).c_str(), client_key().c_str());
             x0::io_urgent("vault");
             return;
@@ -1851,7 +1893,7 @@ namespace
         {
             if (now - C.rAt > kTxTimeout)
             {
-                x0::logf("NOLA vault (client): restore seq=%llu timed out (got %d/%d chunks)", (unsigned long long)C.rSeq, C.rRx.got, C.rRx.tot);
+                x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 why=timeout seq=%llu got=%d tot=%d", (unsigned long long)C.rSeq, C.rRx.got, C.rRx.tot);
                 client_finish_restore(false);
                 return;
             }
@@ -1867,7 +1909,7 @@ namespace
         {
             C.archiveAt = 0;
             s2m_save::vaultArchiveSave();
-            x0::log("NOLA vault (client): scheduled singleplayer archive save in SaveGamesNOLA\\");
+            x0::log("vault.archive act=scheduled");
         }
     }
 
@@ -1903,11 +1945,11 @@ namespace
             std::string st;
             if (!stash_on()) st = " sharedstash=0";
             else if (x0::is_host()) st = " sharedstash=1 ver=" + std::to_string(H.stash.ver) +
-                                         " lock=" + std::to_string(H.stash.lockHolder) + ":" + std::to_string(H.stash.lockState) +
+                                         " lock=" + std::to_string(H.stash.lockHolder) + ":" + stash_lock_name(H.stash.lockState) +
                                          " blocked=" + std::to_string(H.stash.hostBlockedOpens);
             else st = " sharedstash=1 ver=" + std::to_string(C.stash.ver) +
                       " synced=" + std::to_string(C.stash.synced ? 1 : 0) +
-                      " ss=" + std::to_string(C.stash.ssHolder) + ":" + std::to_string(C.stash.ssState) +
+                      " ss=" + std::to_string(C.stash.ssHolder) + ":" + stash_lock_name(C.stash.ssState) +
                       " pull=" + std::to_string(C.stash.pullOn ? 1 : 0) +
                       " blocked=" + std::to_string(C.stash.blockedOpens);
             if (!enabled()) return "vault: off" + st;
@@ -1926,7 +1968,7 @@ void host_on_load(const std::string& hguid)
     if (enabled())
     {
         H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
-        x0::logf("NOLA vault (host): active save guid=%s (loaded)", sub8(H.curGuid).c_str());
+        x0::logf("vault.host_load save=%s", sub8(H.curGuid).c_str());
     }
     if (stash_on())
     {
@@ -1938,7 +1980,7 @@ void host_on_load(const std::string& hguid)
             H.stash.payload = std::move(saved);
             ++H.stash.ver;
             H.stash.hostAppliedVer = 0;
-            x0::logf("NOLA stash (host): loaded saved shared stash for hguid=%s -> ver=%llu (%d items)",
+            x0::logf("stash.host_load ok=1 save=%s ver=%llu items=%d",
                      sub8(hguid).c_str(), (unsigned long long)H.stash.ver, count_recs(H.stash.payload));
         }
         else
@@ -1968,8 +2010,8 @@ void host_on_save(const std::string& hguid)
     if (stash_on() && H.stash.ver > 0 && !H.stash.payload.empty() && tok_ok(hguid, 40))
     {
         x0::write_text(vault_dir() + wide(hguid) + L"_stash.txt", H.stash.payload, true);
-        x0::logf("NOLA stash (host): archived shared stash ver=%llu for hguid=%s (%d items)",
-                 (unsigned long long)H.stash.ver, sub8(hguid).c_str(), count_recs(H.stash.payload));
+        x0::logf("stash.host_save ok=1 save=%s ver=%llu items=%d",
+                 sub8(hguid).c_str(), (unsigned long long)H.stash.ver, count_recs(H.stash.payload));
     }
     if (!enabled()) return;
     H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
@@ -1984,7 +2026,7 @@ void host_on_save(const std::string& hguid)
             ++asked;
         }
     }
-    x0::logf("NOLA vault (host): host saved guid=%s -> requested client snapshot from %d live client(s)", sub8(H.curGuid).c_str(), asked);
+    x0::logf("vault.host_save save=%s asked=%d", sub8(H.curGuid).c_str(), asked);
 }
 
 void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
@@ -2002,13 +2044,13 @@ void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
     C.stash.claimSeq = 0;
     C.stash.ssHolder = -1;
     C.stash.ssVer = 0;
-    C.stash.ssState = 0;
+    C.stash.ssState = StashLock::Idle;
     C.stash.synced = false;
     C.stash.pullOn = true;
     C.stash.pullSeq = ++C.nextSeq;
     C.stash.pullKickAt = 0;
     if (stash_on())
-        x0::logf("NOLA stash (client): armed SP pull seq=%llu after host save load (hs=%d kh=%d)",
+        x0::logf("stash.pull act=arm why=host_save_load seq=%llu hs=%d kh=%d",
                  (unsigned long long)C.stash.pullSeq, hs, kh);
     if (!enabled()) return;
     x0::Ref pw = local_pawn();
@@ -2020,7 +2062,7 @@ void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
     C.rAt = x0::now();
     C.archiveAt = 0;
     C.tx.reset();
-    x0::logf("NOLA vault (client): armed restore for host save guid=%s (hs=%d kh=%d, oldPawn=0x%llx)",
+    x0::logf("vault.restore act=arm save=%s hs=%d kh=%d old_pawn=0x%llx",
              sub8(C.rGuid).c_str(), hs, kh, (unsigned long long)C.oldPawn);
 }
 

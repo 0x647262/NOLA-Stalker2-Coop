@@ -1,127 +1,127 @@
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
 CALL mh XRemoveEffectFromPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: pawn novo: efeito Nola_ReviveNoBag retirado por garantia ok=true
+LOG damage.nobag ok=1 act=cleanup why=new_pawn
 CALL rk XApplyEffectOnPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: parceiro caido ao alcance: efeito Nola_ReviveNoBag aplicado (F reanima e nao abre o inventario) ok=true
-LOG NOLA LIFE: itens de reanimar (Item.WoundedHeal): 3
-LOG NOLA LIFE: F perto do outro jogador caido (200 cm) sem medkit (3 tipos procurados): nada feito
+LOG damage.nobag ok=1 on=1
+LOG damage.revive_items ok=1 count=3
+LOG damage.revive_req ok=0 why=no_medkit who=partner dist_cm=200 checked=3
 OUT #RV:0,0
 CALL mh XRemoveEffectFromPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: inventario no F liberado (fora do contexto de reanimar, F solto): efeito Nola_ReviveNoBag retirado ok=true
+LOG damage.nobag ok=1 on=0 why=ctx_end
 OUT #RV:0,0
 CALL itemRemove P Medkit 1 -> true
-LOG NOLA LIFE: REANIMAR: F perto do outro jogador caido (200 cm): 1 Medkit consumido (tinha 2), pedido #1 enviado
+LOG damage.revive_req ok=1 seq=1 who=partner item=Medkit have=2 dist_cm=200
 CALL rk XApplyEffectOnPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: parceiro caido ao alcance: efeito Nola_ReviveNoBag aplicado (F reanima e nao abre o inventario) ok=true
+LOG damage.nobag ok=1 on=1
 OUT #RV:1,0
 OUT inv Medkit=1
 OUT #RV:1,0
 OUT inv Medkit=1
 CALL mh XRemoveEffectFromPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: inventario no F liberado (fora do contexto de reanimar, F solto): efeito Nola_ReviveNoBag retirado ok=true
+LOG damage.nobag ok=1 on=0 why=ctx_end
 CALL itemRemove P EcoMedkit 1 -> true
-LOG NOLA LIFE: REANIMAR: F perto do outro jogador caido (150 cm): 1 EcoMedkit consumido (tinha 1), pedido #2 enviado
+LOG damage.revive_req ok=1 seq=2 who=partner item=EcoMedkit have=1 dist_cm=150
 CALL rk XApplyEffectOnPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: parceiro caido ao alcance: efeito Nola_ReviveNoBag aplicado (F reanima e nao abre o inventario) ok=true
+LOG damage.nobag ok=1 on=1
 OUT #RV:2,0
 OUT inv EcoMedkit=0
 CALL itemRemove P ArmyMedkit 1 -> false
-LOG NOLA LIFE: F perto do outro jogador caido: ArmyMedkit nao pode ser consumido (ItemRemove recusado): nada enviado
+LOG damage.revive_req ok=0 why=item_take_rejected item=ArmyMedkit
 OUT #RV:2,0
 CALL mh XRemoveEffectFromPlayer Nola_ReviveNoBag
-LOG NOLA LIFE: inventario no F liberado (fora do contexto de reanimar, F solto): efeito Nola_ReviveNoBag retirado ok=true
+LOG damage.nobag ok=1 on=0 why=ctx_end
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 0 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=0 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=0
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #1 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=1 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 CALL me ForceSetHP 30
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 0 false
-LOG NOLA LIFE: Unkillable uid=0 desligado (de pe) ok=true
+LOG damage.life_god ok=1 act=drop why=stand_up uid=0
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado pelo outro jogador com F + medkit, pedido #1 a 100 cm) depois de 1.0 s, hp=30
+LOG damage.life_up why=revive_item down_s=1.0 heal=hp hp=30
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 OUT me hp=30.0 alive=true
 OUT god_held=false bit=false
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 0 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=0 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=0
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #2 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=2 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
-LOG NOLA LIFE: pedido de reanimacao #2 recusado: outro jogador a 2000 cm (max 450), estado a
+LOG damage.noweap ok=1 on=1
+LOG damage.revive_eval ok=0 seq=2 pair=1 host_cm=2000 max_host_cm=450 state=a
 OUT me hp=15.0 alive=true
 OUT god_held=true bit=true
 CALL me ForceSetHP 30
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 0 false
-LOG NOLA LIFE: Unkillable uid=0 desligado (de pe) ok=true
+LOG damage.life_god ok=1 act=drop why=stand_up uid=0
 CALL me.cm SetMovementMode 1 0
-LOG NOLA LIFE: DE PE (reanimado pelo outro jogador com F + medkit, pedido #3 a 250 cm) depois de 2.0 s, hp=30
+LOG damage.life_up why=revive_item down_s=2.0 heal=hp hp=30
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (de pe): efeito Nola_DownedBlock retirado ok=true
+LOG damage.noweap ok=1 on=0 why=stand_up
 OUT me hp=30.0 alive=true
 OUT god_held=false bit=false
-LOG NOLA LIFE: pedido de reanimacao #4 ignorado: nao estou caido
+LOG damage.revive_recv_skip why=not_downed seq=4
 OUT me hp=30.0 alive=true
-LOG NOLA LIFE: o outro jogador morreu (#1): eu morro tambem (os dois recomecam do ultimo save do host)
+LOG damage.partner_die_recv seq=1
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO com o outro jogador (ReceiveDamageStruct ok=true hp 100.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.partner_die_kill ok=1 kind=partner hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT me hp=0.0 alive=false
-LOG NOLA LIFE: MORRI pela morte do outro jogador (#RV recebido): nada mandado de volta
+LOG damage.death_echo_skip why=partner_death
 CALL die_follow
 OUT me hp=0.0 alive=false
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
-LOG NOLA LIFE: o outro jogador morreu (#2): eu morro tambem (os dois recomecam do ultimo save do host)
-LOG NOLA LIFE: morte junto com o outro jogador espera: a cinematica/emissao segura o Unkillable
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
+LOG damage.partner_die_recv seq=2
+LOG damage.partner_die_wait why=god_held kind=partner
 OUT me hp=100.0 alive=true
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO com o outro jogador (ReceiveDamageStruct ok=true hp 100.0 -> 0.0 alive=false, tentativa 1)
-LOG NOLA LIFE: MORRI pela morte do outro jogador (#RV recebido): nada mandado de volta
+LOG damage.partner_die_kill ok=1 kind=partner hp_before=100.0 hp_after=0.0 alive=0 try=1
+LOG damage.death_echo_skip why=partner_death
 CALL die_follow
 OUT me hp=0.0 alive=false
 CALL me ForceSetHP 15
 CALL build XSetEntityUnkillableByUID 0 true
 CALL gm_keep 1
-LOG NOLA LIFE: GameManager god off agora poupa o bit 0x2 do jogador (ok=true)
-LOG NOLA LIFE: caido protegido Unkillable uid=0 ok=true
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=downed uid=0
 CALL me.cm DisableMovement
-LOG NOLA LIFE: CAIDO #3 (hp 10.0 <= 15); morre em 30 s ou com F + medkit do outro jogador a 300 cm
+LOG damage.life_down count=3 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
 CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG NOLA LIFE: caido sem armas: efeito Nola_DownedBlock aplicado (atirar, mirar, recarregar, granada, faca, consumiveis, mochila bloqueados) ok=true
+LOG damage.noweap ok=1 on=1
 OUT god_held=true bit=true
-LOG NOLA LIFE: o outro jogador morreu (#3): eu morro tambem (os dois recomecam do ultimo save do host)
+LOG damage.partner_die_recv seq=3
 CALL gm_keep 0
-LOG NOLA LIFE: GameManager god off volta a limpar o bit 0x2 do jogador (ok=true)
+LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 0 false
-LOG NOLA LIFE: Unkillable uid=0 desligado (o outro jogador morreu) ok=true
+LOG damage.life_god ok=1 act=drop why=partner_dead uid=0
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO com o outro jogador (ReceiveDamageStruct ok=true hp 15.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.partner_die_kill ok=1 kind=partner hp_before=15.0 hp_after=0.0 alive=0 try=1
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: armas liberadas (morte): efeito Nola_DownedBlock retirado ok=true
-LOG NOLA LIFE: MORRI pela morte do outro jogador (#RV recebido): nada mandado de volta
+LOG damage.noweap ok=1 on=0 why=dead
+LOG damage.death_echo_skip why=partner_death
 CALL die_follow
-LOG NOLA LIFE: MORREU ENQUANTO CAIDO (hp=0.0 alive=false, caido ha 1.1 s, ultimo sangramento=0.0)
+LOG damage.life_died_downed hp=0.0 alive=0 down_s=1.1 bleed=0.0
 OUT me hp=0.0 alive=false
 OUT god_held=false bit=false
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG NOLA LIFE: pawn novo de pe: efeito Nola_DownedBlock retirado por garantia (save feito caido) ok=true
-LOG NOLA LIFE: o outro jogador morreu (#4); bothdie=0: eu continuo vivo
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
+LOG damage.partner_die_skip why=bothdie_off seq=4
 OUT me hp=100.0 alive=true
-LOG NOLA LIFE: o outro jogador morreu (#1): eu morro tambem (os dois recomecam do ultimo save do host)
+LOG damage.partner_die_recv seq=1
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG NOLA LIFE: MORTE JUNTO com o outro jogador (ReceiveDamageStruct ok=true hp 100.0 -> 0.0 alive=false, tentativa 1)
+LOG damage.partner_die_kill ok=1 kind=partner hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT me hp=0.0 alive=false

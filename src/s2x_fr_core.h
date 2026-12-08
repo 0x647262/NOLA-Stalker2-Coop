@@ -287,4 +287,138 @@ namespace frc
         });
         return put;
     }
+
+    struct LogHead
+    {
+        bool net = false;
+        std::string_view mod;
+        std::string_view event;
+        std::string_view rest;
+    };
+
+    inline std::string_view next_log_word(std::string_view& v)
+    {
+        while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+        size_t e = 0;
+        while (e < v.size() && v[e] != ' ' && v[e] != '\t' && v[e] != ':' && v[e] != '(' && v[e] != ',') ++e;
+        std::string_view w = v.substr(0, e);
+        v.remove_prefix(e);
+        return w;
+    }
+
+    inline LogHead parse_log_head(std::string_view line)
+    {
+        LogHead h;
+        std::string_view s = line;
+        std::string_view w = next_log_word(s);
+        if (w == "NOLA") w = next_log_word(s);
+        else if (w == "S2NET") { h.net = true; w = next_log_word(s); }
+        size_t dot = w.find('.');
+        if (dot != std::string_view::npos && dot > 0 && dot + 1 < w.size())
+        {
+            h.mod = w.substr(0, dot);
+            h.event = w.substr(dot + 1);
+        }
+        else
+        {
+            h.event = w;
+        }
+        h.rest = s;
+        return h;
+    }
+
+    inline std::string_view extract_inv_id(std::string_view rest)
+    {
+        std::string_view scan = rest;
+        while (!scan.empty())
+        {
+            while (!scan.empty() && (scan.front() == ' ' || scan.front() == '\t')) scan.remove_prefix(1);
+            if (scan.empty()) break;
+            if (scan.size() > 3 && scan[0] == 'i' && scan[1] == 'd' && scan[2] == '=')
+            {
+                scan.remove_prefix(3);
+                if (!scan.empty() && scan.front() == '"')
+                {
+                    scan.remove_prefix(1);
+                    size_t q = scan.find('"');
+                    std::string_view v = q == std::string_view::npos ? scan : scan.substr(0, q);
+                    if (!v.empty()) return v;
+                }
+                else
+                {
+                    size_t e = 0;
+                    while (e < scan.size() && scan[e] != ' ' && scan[e] != '\t') ++e;
+                    if (e > 0) return scan.substr(0, e);
+                }
+            }
+            if (scan.front() == '"')
+            {
+                scan.remove_prefix(1);
+                while (!scan.empty())
+                {
+                    if (scan.front() == '\\' && scan.size() >= 2) { scan.remove_prefix(2); continue; }
+                    char c = scan.front();
+                    scan.remove_prefix(1);
+                    if (c == '"') break;
+                }
+            }
+            else
+            {
+                size_t e = 0;
+                while (e < scan.size() && scan[e] != ' ' && scan[e] != '\t')
+                {
+                    if (scan[e] == '"')
+                    {
+                        ++e;
+                        while (e < scan.size())
+                        {
+                            if (scan[e] == '\\' && e + 1 < scan.size()) { e += 2; continue; }
+                            if (scan[e++] == '"') break;
+                        }
+                        break;
+                    }
+                    ++e;
+                }
+                scan.remove_prefix(e);
+            }
+        }
+        std::string_view fallback = rest;
+        return next_log_word(fallback);
+    }
+
+    inline Fam fam_of(std::string_view w)
+    {
+        struct FamRow
+        {
+            const char* word;
+            Fam fam;
+        };
+        static constexpr FamRow kFam[] = {
+#define FR_FAM(word, fam) {word, fam},
+#include "s2x_fr_tab.inc"
+#undef FR_FAM
+        };
+        auto ieq = [](std::string_view a, const char* b) {
+            size_t i = 0;
+            for (; b[i] && i < a.size(); ++i)
+            {
+                unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+                if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+                if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+                if (ca != cb) return false;
+            }
+            return b[i] == 0 && i == a.size();
+        };
+        for (const auto& r : kFam)
+            if (ieq(w, r.word)) return r.fam;
+        return f_other;
+    }
+
+    inline Fam resolve_fam(const LogHead& h)
+    {
+        if (h.net) return f_net;
+        Fam f = fam_of(h.event);
+        if (f == f_other && !h.mod.empty()) f = fam_of(h.mod);
+        return f;
+    }
 }

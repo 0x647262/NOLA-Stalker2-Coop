@@ -210,18 +210,18 @@ static void tEmission() {
     Fake f; defaults(f);
     Session s(f);
     run(f, s, 1);
-    CHECK(f.has("PEER SESSION #1"));
-    CHECK(f.has("PEER UP (#1)"));
+    CHECK(f.has("session.peer_session pid=0 view=0 n=1"));
+    CHECK(f.has("session.peer_up pid=0 view=0 n=1"));
     f.ri.t = 2.0;
     for (int i = 0; i < 150; i++) { keepFresh(f, 2.0 + i); run(f, s, 1); if (i == 3) { f.x1["E"] = "1,1"; f.weather = 7; f.emActive = 1; } if (i == 60) { f.x1["E"] = "0,1"; f.emActive = 1; } if (i == 80) f.emActive = 0; }
-    CHECK(f.has("agenda propria de emissoes em pausa ok=true"));
-    CHECK(f.has("host em emissao"));
+    CHECK(f.has("session.em_pause ok=1 act=init"));
+    CHECK(f.has("session.em_state host=1 mine=1"));
     CHECK(!f.called("XStartEmission"));
-    CHECK(f.has("sem emissao"));
+    CHECK(f.has("session.em_state host=0"));
     CHECK(f.called("XStopEmission"));
-    CHECK(f.has("parada 1 de 3"));
+    CHECK(f.has("session.em_stop ok=1") && f.has("n=1 max=3"));
     CHECK(f.emActive == 0);
-    CHECK(f.has("host em emissao ha 20 s; a minha ativa"));
+    CHECK(f.has("session.em_wait host_s=20 mine=active"));
 }
 
 static void tEmissionProtect() {
@@ -231,12 +231,12 @@ static void tEmissionProtect() {
     f.emActive = 1;
     f.pawn = 2000;
     for (int i = 0; i < 40; i++) { keepFresh(f, 5.0 + i); run(f, s, 1); if (i == 2) f.hp = 50; }
-    CHECK(f.has("protecao armada (save carregado dentro de emissao)"));
+    CHECK(f.has("session.em_protect act=arm why=loaded_in_emission"));
     CHECK(f.called("Unkillable GUID1 1"));
     CHECK(s.emNoSave());
     f.emActive = 0;
     for (int i = 0; i < 200; i++) { keepFresh(f, 100.0 + i); run(f, s, 1); }
-    CHECK(f.has("protecao do cliente terminada"));
+    CHECK(f.has("session.em_protect act=end"));
     CHECK(f.called("Unkillable GUID1 0"));
     CHECK(!s.emNoSave());
 }
@@ -249,11 +249,11 @@ static void tEmissionHost() {
     CHECK(s.outEm() == "#E:0,0");
     f.emActive = 1;
     run(f, s, 3);
-    CHECK(f.has("EMISSAO #1 comecou"));
+    CHECK(f.has("session.em_host act=start n=1"));
     CHECK(s.outEm() == "#E:1,1");
     f.emActive = 0;
     run(f, s, 3);
-    CHECK(f.has("emissao terminou"));
+    CHECK(f.has("session.em_host act=end n=1"));
     CHECK(s.outEm() == "#E:0,1");
 }
 
@@ -264,18 +264,18 @@ static void tWeather() {
     f.weather = 0;
     for (int i = 0; i < 10; i++) { keepFresh(f, 2.0 + i); run(f, s, 1); }
     CHECK(f.called("XForceWeather 3"));
-    CHECK(f.has("clima: host em 3, eu em 0 -> XForceWeather(3)"));
-    CHECK(f.has("troca para 3 confirmada"));
+    CHECK(f.has("session.wx_apply ok=1 host=3 mine=0 cmd=XForceWeather"));
+    CHECK(f.has("session.wx_confirm ok=1 want=3"));
     CHECK(f.reqDur == 1e9);
     auto countLog = [&](const std::string& sub) { int n = 0; for (auto& l : f.lines) if (l.find(sub) != std::string::npos) ++n; return n; };
-    int locksBefore8 = countLog("seletor travado (depois da troca)");
+    int locksBefore8 = countLog("session.wx_lock why=after_switch");
     f.reqDur = 42;
     f.rwx = 8; // DWO / non-emission: #E unset -> follows slot 8 AND locks selector
     for (int i = 0; i < 10; i++) { keepFresh(f, 20.0 + i); run(f, s, 1); }
     CHECK(f.weather == 8);
     CHECK(f.reqDur == 1e9);
-    CHECK(countLog("seletor travado (depois da troca)") == locksBefore8 + 1);
-    CHECK(f.has("emNow=0"));
+    CHECK(countLog("session.wx_lock why=after_switch") == locksBefore8 + 1);
+    CHECK(f.has("session.wx_slot8 act=sync em_now=0"));
     f.reqDur = 42;
     for (int i = 0; i < 12; i++) { keepFresh(f, 30.0 + i); run(f, s, 1); }
     CHECK(f.reqDur == 1e9);
@@ -291,12 +291,12 @@ static void tWeather() {
     f.rwx = 8; // Emission active on host -> skips slot 8
     for (int i = 0; i < 10; i++) { keepFresh(f, 70.0 + i); run(f, s, 1); }
     CHECK(f.weather == 3);
-    CHECK(f.has("emNow=1"));
+    CHECK(f.has("session.wx_slot8 act=skip em_now=1"));
     f.x1.erase("E");
     f.rwx = 7;
     for (int i = 0; i < 10; i++) { keepFresh(f, 85.0 + i); run(f, s, 1); }
     CHECK(f.called("XForceWeather 7"));
-    CHECK(f.has("clima de emissao so de um lado"));
+    CHECK(f.has("em_mismatch=1"));
 
     Fake f2; defaults(f2);
     Session s2(f2);
@@ -314,7 +314,7 @@ static void tWeather() {
     for (int i = 0; i < 25; i++) { keepFresh(f2, 100.0 + i); run(f2, s2, 1); }
     CHECK((int)f2.calls.size() > tries);
     CHECK(count("XForceWeather 4") >= 2);
-    CHECK(f2.has("nova tentativa em 15 s"));
+    CHECK(f2.has("session.wx_confirm ok=0 why=force_failed") && f2.has("retry_s=15"));
 }
 
 static void tWeatherDoubleEmission() {
@@ -348,7 +348,7 @@ static void tWeatherDoubleEmission() {
         for (int i = 0; i < 22; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 6);
-        int supLogs = countLog(f, "NOLA wx: em7Done suprimiu XForceWeather(7) repetido");
+        int supLogs = countLog(f, "session.wx_em7_suppress");
         CHECK(supLogs >= 2 && supLogs <= 4);
 
         // (d) Host exits 7 -> 3 and later starts brand-new Emission #2 -> allowed!
@@ -457,7 +457,7 @@ static void tSynctime() {
     s.onSnapshot();
     CHECK(f.called("SetTime 10:0:0 g"));
     CHECK(f.called("SetTime 10:0:0 w"));
-    CHECK(f.has("TIME: XSetGameTime(10,0,0) sync gt"));
+    CHECK(f.has("session.time_set ok=1 cmd=XSetGameTime why=sync_gt_"));
     f.calls.clear();
     s.onSnapshot();
     CHECK(f.calls.empty());
@@ -484,9 +484,8 @@ static void tSynctimeAhead() {
     s.onSnapshot();
     CHECK(!f.called("SetTime 10:0:0 g"));
     CHECK(!f.called("SetTime 10:0:0 w"));
-    CHECK(f.has("sync gt ignorado, cliente adiantado"));
-    CHECK(f.has("sync wt ignorado, cliente adiantado"));
-    CHECK(f.has("(evitou +24h)"));
+    CHECK(f.has("session.time_skip why=client_ahead kind=gt"));
+    CHECK(f.has("session.time_skip why=client_ahead_no_wrap kind=wt"));
     CHECK(s.wtBackBlocked() == 1);
     f.setNum("syncback", 1);
     f.t += 31;
@@ -519,7 +518,7 @@ static void tNoPause() {
     run(f, s, 0.3);
     CHECK(f.called("SetGamePaused"));
     CHECK(!f.paused);
-    CHECK(f.has("jogo pausado -> despausado #1 ok=true"));
+    CHECK(f.has("session.nopause act=unpause ok=1"));
     f.calls.clear();
     f.paused = true;
     f.cine = true;
@@ -540,7 +539,7 @@ static void tNoPause() {
     f.paused = false;
     int n = 0;
     for (int i = 0; i < 40; i++) { f.paused = true; run(f, s, 0.1); n++; }
-    CHECK(f.has("nao despauso por 30 s"));
+    CHECK(f.has("session.nopause act=hold why=rate_limit"));
     f.calls.clear();
     f.paused = true;
     run(f, s, 1);
@@ -584,20 +583,20 @@ static void tSleepStarter() {
     run(f, s, 2);
     f.sleeping = true;
     run(f, s, 1);
-    CHECK(f.has("DORMI (pedido #SL 1 enviado"));
+    CHECK(f.has("session.sleep_start seq=1"));
     std::string out = s.outTail();
     CHECK(out.find("#SL:1,S,0.00,") != std::string::npos);
     long long ts = mineTs(s);
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y');
     run(f, s, 1);
-    CHECK(f.has("o outro ACEITOU (#SL 1)"));
+    CHECK(f.has("session.sleep_ans ok=1 act=accept seq=1"));
     f.clk.gs += 150 * 7;
     f.sleeping = false;
     run(f, s, 1);
-    CHECK(f.has("acordei (#SL 1): dormi 7.00 h de jogo"));
+    CHECK(f.has("session.sleep_wake seq=1 hours=7.00"));
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'D');
     run(f, s, 1);
-    CHECK(f.has("DORMIMOS JUNTOS (#SL 1)"));
+    CHECK(f.has("session.sleep_done seq=1"));
     CHECK(s.outTail().find("#SL:1,A,7.00,") != std::string::npos);
     CHECK(!f.called("SetTime"));
 }
@@ -614,33 +613,33 @@ static void tSleepAllConfirm() {
     run(f, s, 2);
     f.sleeping = true;
     run(f, s, 1);
-    CHECK(f.has("DORMI (pedido #SL 1 enviado"));
+    CHECK(f.has("session.sleep_start seq=1"));
     long long ts = mineTs(s);
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y') + ",0";
     run(f, s, 1);
-    CHECK(f.has("o jogador pid 1 ACEITOU (#SL 1)"));
-    CHECK(!f.has("TODOS aceitaram"));
+    CHECK(f.has("session.sleep_ans ok=1 act=accept pid=1 seq=1"));
+    CHECK(!f.has("session.sleep_all act=accepted"));
     f.vx1[1]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y') + ",0";
     run(f, s, 1);
-    CHECK(f.has("o jogador pid 2 ACEITOU (#SL 1)"));
-    CHECK(!f.has("TODOS aceitaram"));
+    CHECK(f.has("session.sleep_ans ok=1 act=accept pid=2 seq=1"));
+    CHECK(!f.has("session.sleep_all act=accepted"));
     f.vx1[2]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y') + ",5";
     run(f, s, 1);
-    CHECK(!f.has("o jogador pid 3 ACEITOU"));
+    CHECK(!f.has("session.sleep_ans ok=1 act=accept pid=3"));
     f.vx1[2]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y') + ",0";
     run(f, s, 1);
-    CHECK(f.has("TODOS aceitaram (#SL 1, 3 jogadores)"));
+    CHECK(f.has("session.sleep_all act=accepted seq=1 players=3"));
     f.clk.gs += 150 * 7;
     f.sleeping = false;
     run(f, s, 1);
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'D') + ",0";
     f.vx1[1]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'D') + ",0";
     run(f, s, 1);
-    CHECK(!f.has("DORMIMOS JUNTOS"));
+    CHECK(!f.has("session.sleep_done"));
     f.vx1[2]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'D') + ",0";
     run(f, s, 1);
-    CHECK(f.has("todos acordaram (#SL 1)"));
-    CHECK(f.has("DORMIMOS JUNTOS (#SL 1)"));
+    CHECK(f.has("session.sleep_all act=woke seq=1"));
+    CHECK(f.has("session.sleep_done seq=1"));
 }
 
 static void tSleepOneRefuses() {
@@ -659,10 +658,10 @@ static void tSleepOneRefuses() {
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'Y') + ",0";
     f.vx1[1]["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'B') + ",0";
     run(f, s, 1);
-    CHECK(f.has("o jogador pid 2 RECUSOU (#SL 1): ocupado (dialogo/cinematica); todos precisam aceitar"));
+    CHECK(f.has("session.sleep_ans ok=0 why=busy_dialog_or_cinematic pid=2 seq=1"));
     f.sleeping = false;
     run(f, s, 1);
-    CHECK(f.has("CANCELADO (#SL 1: ocupado (dialogo/cinematica) (pid 2))"));
+    CHECK(f.has("session.sleep_undo") && f.has("why=seq_1_busy_dialog_or_cinematic_pid_2"));
 }
 
 static void tSleepHubFollower() {
@@ -676,12 +675,12 @@ static void tSleepHubFollower() {
     long long ts = f.unixTime();
     f.vx1[2]["SL"] = peerSl(3, 'S', 0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("o outro jogador foi dormir (#SL 3)"));
+    CHECK(f.has("session.sleep_req ok=1 act=start_sleep mode=1 seq=3"));
     std::string o = s.outTail();
     CHECK(o.find(",3,") != std::string::npos && o.find(",Y,3") != std::string::npos);
     f.vx1[1]["SL"] = peerSl(3, 'S', 0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("pedido novo (#SL 3) com o anterior (#SL 3) aberto"));
+    CHECK(f.has("session.sleep_req act=supersede seq=3 prev_seq=3"));
 }
 
 static void tSleepRefused() {
@@ -695,11 +694,11 @@ static void tSleepRefused() {
     long long ts = mineTs(s);
     f.x1["SL"] = peerSl(0, '-', 0, 0, 1, ts, 'B');
     run(f, s, 1);
-    CHECK(f.has("o outro RECUSOU (#SL 1): ocupado (dialogo/cinematica)"));
+    CHECK(f.has("session.sleep_ans ok=0 why=busy_dialog_or_cinematic seq=1"));
     f.sleeping = false;
     f.clk.gs += 3000;
     run(f, s, 1);
-    CHECK(f.has("CANCELADO (#SL 1: ocupado (dialogo/cinematica))"));
+    CHECK(f.has("session.sleep_undo") && f.has("why=seq_1_busy_dialog_or_cinematic"));
     CHECK(f.called("SetTime"));
     CHECK(s.outTail().find("#SL:1,C,") != std::string::npos);
 }
@@ -711,7 +710,7 @@ static void tSleepNoAnswer() {
     f.sleeping = true;
     run(f, s, 1);
     run(f, s, 17);
-    CHECK(f.has("o outro NAO respondeu (#SL 1) em 15 s"));
+    CHECK(f.has("session.sleep_timeout seq=1 lim_s=15"));
 }
 
 static void tSleepFollower() {
@@ -722,32 +721,32 @@ static void tSleepFollower() {
     long long ts = f.unix_;
     f.x1["SL"] = peerSl(4, 'S', 0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("durmo junto (modo 1): XStartSleep ok=true"));
+    CHECK(f.has("session.sleep_req ok=1 act=start_sleep mode=1 seq=4 cmd=XStartSleep"));
     CHECK(f.called("XStartSleep"));
     CHECK(s.outTail().find(",Y") != std::string::npos);
     run(f, s, 5);
-    CHECK(f.has("efeito por script (#SL 4): sonolencia 80 -> 0"));
+    CHECK(f.has("session.sleep_follow act=virt_fallback ok=1 seq=4") && f.has("sleepiness_from=80 sleepiness_to=0"));
     f.x1["SL"] = peerSl(4, 'W', 7.0, ts, 0, 0, '-');
     f.clk.gs = 150 * 20;
     f.clk.wt = 3600 * 5;
     run(f, s, 1);
-    CHECK(f.has("host dormiu junto por script (#SL 4): pulei 7.00 h"));
+    CHECK(f.has("session.sleep_follow act=virt_done role=host ok=1 seq=4 hours=7.00"));
     CHECK(f.called("SetTime"));
     CHECK(s.outTail().find(",D") != std::string::npos);
     f.x1["SL"] = peerSl(4, 'A', 7.0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("o pedido #SL") == false || true);
+    CHECK(f.has("session.sleep_follow act=expire") == false);
 }
 
 static void tSleepFollowerBusy() {
     Fake f; defaults(f);
     Session s(f);
     run(f, s, 3);
-    f.lock = "dialogo";
+    f.lock = "dialog";
     long long ts = f.unix_;
     f.x1["SL"] = peerSl(2, 'S', 0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("NAO posso: ocupado (dialogo/cinematica) -> recusado"));
+    CHECK(f.has("session.sleep_req ok=0 act=refuse why=busy_dialog_or_cinematic seq=2"));
     CHECK(!f.called("XStartSleep"));
     CHECK(s.outTail().find(",B") != std::string::npos);
 }
@@ -762,10 +761,10 @@ static void tSleepFollowerNative() {
     run(f, s, 1);
     f.sleeping = true;
     run(f, s, 1);
-    CHECK(f.has("durmo junto (#SL 9): o sono do jogo comecou"));
+    CHECK(f.has("session.sleep_follow act=native_start seq=9"));
     f.sleeping = false;
     run(f, s, 1);
-    CHECK(f.has("acordei junto (#SL 9)"));
+    CHECK(f.has("session.sleep_follow act=woke seq=9"));
     CHECK(s.outTail().find(",D") != std::string::npos);
 }
 
@@ -778,7 +777,7 @@ static void tSleepTie() {
     long long ts = f.unix_;
     f.x1["SL"] = peerSl(1, 'S', 0, ts, 0, 0, '-');
     run(f, s, 1);
-    CHECK(f.has("os dois foram dormir ao mesmo tempo"));
+    CHECK(f.has("session.sleep_req act=tie"));
 }
 
 static void tBeds() {
@@ -792,11 +791,11 @@ static void tBeds() {
     run(f, s, 2);
     CHECK(f.bedSets["BP_Bed_C_1"] == 0);
     CHECK(f.bedSets.count("Default__BP_Bed_C") == 0);
-    CHECK(f.has("cama bloqueada: o outro esta ocupado (dialogo/cinematica); 1/1 camas sem colisao"));
+    CHECK(f.has("session.sleep_bed act=lock why=busy_dialog_or_cinematic ok_n=1 total=1"));
     f.x1.erase("SB");
     run(f, s, 5);
     CHECK(f.bedSets["BP_Bed_C_1"] == 3);
-    CHECK(f.has("cama liberada (o outro esta livre); 1/1 camas com a colisao de antes"));
+    CHECK(f.has("session.sleep_bed act=unlock ok_n=1 total=1"));
 }
 
 static void tHostcfg() {
@@ -823,8 +822,8 @@ static void tHostcfg() {
     CHECK(c.flags["lead"].n == 1);
     CHECK(c.flags["difficulty"].s == "Hard");
     CHECK(!c.flags.count("zzz"));
-    CHECK(c.has("hostcfg: lead 0 -> 1 (valor do host; flags.txt daqui = 0)"));
-    CHECK(c.has("s2core.lua igual nos dois lados"));
+    CHECK(c.has("session.hostcfg_adopt ok=1 key=lead from=0 to=1 own=0"));
+    CHECK(c.has("session.hostcfg_build ok=1"));
     Val fv; fv.t = 1; fv.n = 0;
     c.flags["lead"] = fv;
     sc.onFlagChanged("lead", fv);
@@ -832,10 +831,10 @@ static void tHostcfg() {
     c.x1["HC"] = "deadbeef;qsync=1";
     run(c, sc, 1);
     CHECK(c.flags["lead"].n == 0);
-    CHECK(c.has("de volta ao valor daqui (o host nao manda mais lead)"));
+    CHECK(c.has("session.hostcfg_restore why=host_dropped_lead"));
     c.x1["HC"] = "cafe0000;qsync=1";
     run(c, sc, 1);
-    CHECK(c.has("AVISO: s2core.lua DIFERENTE do outro lado"));
+    CHECK(c.has("session.hostcfg_build ok=0 why=build_mismatch"));
     c.x1.erase("HC");
     // Latched #HC delivered via on_tag must survive subsequent #HC-less snapshots before hcTick runs.
     for (int i = 0; i < 6; i++) {
@@ -843,9 +842,9 @@ static void tHostcfg() {
         sc.onHc("cafe0000;qsync=1");
         run(c, sc, 2.5);
     }
-    CHECK(!c.has("nao manda #HC ha 10 s"));
+    CHECK(!c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
     for (int i = 0; i < 12; i++) { keepFresh(c, 500.0 + i); run(c, sc, 1); }
-    CHECK(c.has("nao manda #HC ha 10 s"));
+    CHECK(c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
 }
 
 static void tPeer() {
@@ -858,35 +857,35 @@ static void tPeer() {
     f.haveRemote = true;
     f.ri.recv = f.t - 20;
     run(f, s, 0.2);
-    CHECK(f.has("PEER SILENT: sem snapshot novo ha 10 s"));
+    CHECK(f.has("session.peer_silent pid=0 view=0 silent_s=10"));
     CHECK(f.silent == 1);
     CHECK(f.shown("The other stalker's signal is lost\xe2\x80\xa6 waiting for them!"));
     f.ri.recv = f.t;
     f.ri.hello = "host,v37-b53,b205,Medium,CCC";
     run(f, s, 0.2);
-    CHECK(f.has("PEER UP (#2) depois de"));
+    CHECK(f.has("session.peer_up pid=0 view=0 n=2 prev=silent"));
     CHECK(!f.shown("The other stalker is back in the Zone!"));
-    CHECK(f.has("PEER SESSION #2 (o outro lado relancou)"));
+    CHECK(f.has("session.peer_session pid=0 view=0 n=2 relaunch=1"));
     CHECK(f.newsess == 2);
     Fake g; defaults(g);
     g.ri.hello = "client,v1,b1,Easy,DDD";
     Session s2(g);
     run(g, s2, 1);
-    CHECK(g.has("PEER ERRO: os dois lados estao com papel=client"));
+    CHECK(g.has("session.peer_role ok=0 why=same_role pid=0 view=0 role=client"));
     CHECK(g.shown("Two stalkers calling, nobody answering: both games are set as client!"));
-    CHECK(g.has("main.lua diferente (aqui v37-b53, la v1)"));
-    CHECK(g.has("s2core.lua diferente (aqui b205, la b1)"));
+    CHECK(g.has("session.peer_ver ok=0 why=mod_mismatch pid=0 view=0 here=v37-b53 there=v1"));
+    CHECK(g.has("session.peer_ver ok=0 why=core_mismatch pid=0 view=0 here=b205 there=b1"));
     Fake h; defaults(h);
     h.ri.hello = "host,v37-b53,b205,Medium,AAA";
     Session s3(h);
     run(h, s3, 1);
-    CHECK(h.has("e o nosso proprio snapshot (loopback)"));
+    CHECK(h.has("session.peer_hello ok=1 why=loopback"));
     CHECK(s3.outHello() == "#H:client,v37-b53,b205,Medium,AAA");
     Fake k; defaults(k);
     k.ri.hello = "";
     Session s4(k);
     run(k, s4, 1);
-    CHECK(k.has("nao manda #H (modulo antigo)"));
+    CHECK(k.has("session.peer_hello ok=0 why=no_hello"));
 }
 
 static void tManifest() {
@@ -894,21 +893,21 @@ static void tManifest() {
     f.ri.manifest = f.manifest;
     Session s(f);
     run(f, s, 1);
-    CHECK(f.has("mod set identical (" + f.manifest + ")"));
+    CHECK(f.has("session.mod ok=1 pid=0 view=0 manifest=" + f.manifest));
     Fake g; defaults(g);
     g.ri.manifest = "1,xxh64,9,0123456789ABCDEF";
     Session s2(g);
     run(g, s2, 1);
-    CHECK(g.has("mod set differs"));
-    CHECK(g.has("reporting only"));
-    CHECK(g.has("fall back to the whitelist"));
+    CHECK(g.has("session.mod ok=0 why=manifest_mismatch"));
+    CHECK(g.has("strict=0"));
+    CHECK(g.has("fallback=whitelist"));
     Fake h; defaults(h);
     Session s3(h);
     run(h, s3, 1);
-    CHECK(!h.has("old-peer fallback"));
+    CHECK(!h.has("why=no_manifest"));
     run(h, s3, 5.5);
-    CHECK(h.has("no #HM from that game (old peer)"));
-    CHECK(h.has("old-peer fallback"));
+    CHECK(h.has("session.mod ok=0 why=no_manifest"));
+    CHECK(h.has("fallback=whitelist"));
     CHECK(s3.outManifest() == h.manifest);
     Fake k; defaults(k);
     k.manifest = "1,xxh64,3,AAAAAAAAAAAAAAAA";
@@ -921,9 +920,9 @@ static void tManifest() {
                   "Binaries/Win64/ue4ss/Mods/gone/no.txt=3333333333333333;";
     Session s4(k);
     run(k, s4, 1);
-    CHECK(k.has("mod diff files"));
-    CHECK(k.has("here-only=Content/Paks/~mods/mine.pak"));
-    CHECK(k.has("there-only=Content/Paks/~mods/theirs.pak"));
+    CHECK(k.has("session.mod_diff") && k.has("mode=files"));
+    CHECK(k.has("here_only=Content/Paks/~mods/mine.pak"));
+    CHECK(k.has("there_only=Content/Paks/~mods/theirs.pak"));
     CHECK(k.has("changed=Binaries/Win64/ue4ss/Mods/shared/changed.lua"));
     CHECK(!k.has("gone/no.txt"));
     std::string safe = moddetail::safe_path("Binaries\\Mods\\Mod #1|" "\xC3\xA9" ".lua");
@@ -939,7 +938,7 @@ static void tManifest() {
     x.ri.detail = "G;A=1=2222;";
     Session s5(x);
     run(x, s5, 1);
-    CHECK(x.has("different granularity"));
+    CHECK(x.has("why=granularity_mismatch"));
     Fake y; defaults(y);
     y.manifest = "1,xxh64,1,EEEEEEEEEEEEEEEE";
     y.detail = "T;A=1=3333;";
@@ -947,8 +946,8 @@ static void tManifest() {
     y.ri.detail = "G;A=1=4444;";
     Session s6(y);
     run(y, s6, 1);
-    CHECK(y.has("mod diff summary"));
-    CHECK(y.has("summary truncated"));
+    CHECK(y.has("session.mod_diff") && y.has("mode=summary"));
+    CHECK(y.has("truncated=1"));
 }
 
 static void tModDetailVariants() {
@@ -1026,12 +1025,12 @@ static void tPeerLocalEnd() {
     Fake f; defaults(f);
     Session s(f);
     run(f, s, 1);
-    CHECK(f.has("PEER UP (#1)"));
+    CHECK(f.has("session.peer_up pid=0 view=0 n=1"));
     f.ri.left = true;
     f.ri.local = true;
     run(f, s, 0.3);
-    CHECK(f.has("PEER END (#1): this game ended the co-op session"));
-    CHECK(!f.has("PEER LEFT"));
+    CHECK(f.has("session.peer_end pid=0 view=0 n=1 why=local_end"));
+    CHECK(!f.has("session.peer_left"));
     CHECK(!f.shown("closed the game"));
     CHECK(!f.shown("left (no response)"));
     Fake g; defaults(g);
@@ -1040,7 +1039,7 @@ static void tPeerLocalEnd() {
     g.ri.left = true;
     g.ri.bye = true;
     run(g, s2, 0.3);
-    CHECK(g.has("PEER LEFT (#1): o outro jogo fechou (BYE)"));
+    CHECK(g.has("session.peer_left why=bye pid=0 view=0 n=1"));
     CHECK(g.shown("You got left alone, the other player left the Zone!"));
     g.ri.left = false;
     g.ri.bye = false;
@@ -1076,7 +1075,7 @@ static void tEmissionCineKeep() {
     f.frozen = true;
     f.emActive = 0;
     for (int i = 0; i < 200; i++) { keepFresh(f, 100.0 + i); run(f, s, 1); }
-    CHECK(f.has("protecao do cliente terminada"));
+    CHECK(f.has("session.em_protect act=end"));
     CHECK(!f.called("Unkillable GUID1 0"));
     CHECK(!s.emGod());
 }
@@ -1201,7 +1200,7 @@ static void tClock()
     g.t += 1.0;
     g.x1.erase("CR");
     s2.tick100();
-    CHECK(g.has("NOLA time reset: wall jump"));
+    CHECK(g.has("session.time_reset why=wall_jump"));
     g.x1.erase("CR");
     for (int i = 0; i < 130; i++) { g.t += 1.0; s2.tick100(); }
     CHECK(!s2.sentinelPeer(v0, sp));
@@ -1292,7 +1291,7 @@ static void tEmissionHygiene()
     f.calls.clear();
     for (int i = 0; i < 6; ++i) { keepFresh(f, 10.0 + i); run(f, s, 1); }
     CHECK(s.emPaused());
-    CHECK(f.has("nova tentativa #1 de pausar agenda propria ok=true"));
+    CHECK(f.has("session.em_pause ok=1 act=retry n=1"));
     // Save-time unpause / re-pause cycle
     f.calls.clear();
     CHECK(s.emSaveBegin("csave"));
@@ -1305,14 +1304,14 @@ static void tEmissionHygiene()
     CHECK(!s.emSaveHeld());
     CHECK(s.emPaused());
     CHECK(f.called("XPauseScheduledEmission"));
-    CHECK(f.has("emSaveEnd (save file changed)"));
+    CHECK(f.has("session.em_save_end ok=1 why=\"save file changed\""));
     // 12 s safety timeout cap
     f.calls.clear();
     CHECK(s.emSaveBegin("csave"));
     for (int i = 0; i < 14; ++i) { keepFresh(f, 30.0 + i); run(f, s, 1); }
     CHECK(!s.emSaveHeld());
     CHECK(s.emPaused());
-    CHECK(f.has("emSaveEnd (timeout 12s)"));
+    CHECK(f.has("session.em_save_end ok=1 why=timeout_12s"));
     // emRelease keeps paused=true on failure and retries on success
     f.emOk = false;
     f.setNum("emsync", 0);
@@ -1328,7 +1327,7 @@ static void tEmissionHygiene()
     f.isHost = true;
     run(f, s, 2);
     CHECK(!s.emPaused());
-    CHECK(f.has("papel host"));
+    CHECK(f.has("session.em_release ok=1 why=host_role"));
     // Manual emresume + status string
     CHECK(s.emResumeManual());
     std::string st = s.status();

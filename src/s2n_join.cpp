@@ -67,6 +67,64 @@ namespace s2n_join
 {
     static auto narrow(const std::wstring& w) -> std::string { return nola::utf::w2u(w); }
     static auto widen(const std::string& s) -> std::wstring { return nola::utf::u2w(s); }
+    static auto lf_q(std::string_view s) -> std::string
+    {
+        if (s.empty()) return "\"\"";
+        bool need = false;
+        for (unsigned char c : s)
+            if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
+        if (!need) return std::string(s);
+        std::string o;
+        o.reserve(s.size() + 2);
+        o.push_back('"');
+        for (unsigned char c : s)
+        {
+            if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+            else if (c == '\n') o += "\\n";
+            else if (c == '\r') o += "\\r";
+            else if (c == '\t') o += "\\t";
+            else o.push_back((char)c);
+        }
+        o.push_back('"');
+        return o;
+    }
+
+    enum class JoinHostStatus : uint8_t
+    {
+        Idle = 0,
+        InvalidRequest,
+        Served,
+        Refused,
+        WorldRefused,
+        NoHostSave,
+        ShortLog,
+        WriteError,
+        PackedWorld,
+        Packaged,
+        NoBridge,
+        Exception,
+    };
+
+    static auto host_status(JoinHostStatus st, std::string_view detail = {}) -> std::string
+    {
+        switch (st)
+        {
+        case JoinHostStatus::Idle: return "idle";
+        case JoinHostStatus::InvalidRequest: return "invalid_request";
+        case JoinHostStatus::Served: return detail.empty() ? "served" : ("served " + std::string(detail));
+        case JoinHostStatus::Refused: return detail.empty() ? "refused:" : ("refused: " + std::string(detail));
+        case JoinHostStatus::WorldRefused: return detail.empty() ? "world refused:" : ("world refused: " + std::string(detail));
+        case JoinHostStatus::NoHostSave: return "no_host_save";
+        case JoinHostStatus::ShortLog: return "short_log";
+        case JoinHostStatus::WriteError: return "write_error";
+        case JoinHostStatus::PackedWorld: return detail.empty() ? "packed world" : ("packed world " + std::string(detail));
+        case JoinHostStatus::Packaged: return detail.empty() ? "packaged" : ("packaged " + std::string(detail));
+        case JoinHostStatus::NoBridge: return "no_bridge";
+        case JoinHostStatus::Exception: return "exception";
+        }
+        return "idle";
+    }
+
     static std::mutex g_lastMu;
     static std::string g_last;
     static std::atomic<bool> g_workerStopping{false};
@@ -77,23 +135,24 @@ namespace s2n_join
             g_last = s;
         }
 #ifndef S2N_JOIN_TEST
-        x0::log(lvl, "S2SX: " + s);
+        x0::log(lvl, s);
 #else
         (void)lvl;
-        S2FR(x0::fr::on_log("S2SX " + s));
-        std::printf("S2SX: %s\n", s.c_str());
+        S2FR(x0::fr::on_log(s));
+        std::printf("%s\n", s.c_str());
 #endif
     }
     static auto note(const std::string& s) -> void { note_lvl(nola::LogLevel::Info, s); }
-    static auto note_async(std::string s) -> void
+    static auto note_async(nola::LogLevel lvl, std::string s) -> void
     {
 #ifndef S2N_JOIN_TEST
         if (g_workerStopping.load(std::memory_order_acquire)) return;
-        x0::post([msg = std::move(s)] { note(msg); });
+        x0::post([lvl, msg = std::move(s)] { note_lvl(lvl, msg); });
 #else
-        note(s);
+        note_lvl(lvl, s);
 #endif
     }
+    static auto note_async(std::string s) -> void { note_async(nola::LogLevel::Info, std::move(s)); }
     static auto read_file(const std::wstring& p, std::string& out, size_t maxBytes = 0) -> bool
     {
         out.clear();
@@ -304,7 +363,7 @@ namespace s2n_join
     static std::string g_packed;
     static std::string g_refused;
     static double g_hostAt = -10.0;
-    static std::string g_hostSt = "sem pedido";
+    static std::string g_hostSt = host_status(JoinHostStatus::Idle);
     static auto host_do(const std::wstring& br, int kh) -> std::string;
     static auto wp_freeze_do(const std::wstring& br, int hs, int kh, const std::string& wantGuid, std::string& guid, std::string& err) -> bool;
 
@@ -337,7 +396,7 @@ namespace s2n_join
         bool shutdownRegistered = false;
         bool hostQueued = false;
         int lastHostKh = -999999;
-        std::string hostSt = "sem pedido";
+        std::string hostSt = host_status(JoinHostStatus::Idle);
         uint64_t wpNextSeq = 0;
         uint64_t wpEvictedSeq = 0;
         std::unordered_map<uint64_t, WpDone> wpDone;
@@ -378,7 +437,7 @@ namespace s2n_join
             {
                 std::string st;
                 try { st = host_do(j.br, j.kh); }
-                catch (...) { st = "excecao"; }
+                catch (...) { st = host_status(JoinHostStatus::Exception); }
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 std::lock_guard<std::mutex> lk(w.mu);
                 w.hostSt = std::move(st);
@@ -434,7 +493,7 @@ namespace s2n_join
         nola::diag::note("P1|save|worker", "async_io", nola::diag::now(), [&] {
             char b[256];
             std::snprintf(b, sizeof b,
-                          "NOLA P1 join worker: host_do=%llu (last=%.1fms max=%.1fms) wpFreeze=%llu (last=%.1fms max=%.1fms) q=%zu max_q=%zu",
+                          "join.worker host_runs=%llu host_last_ms=%.1f host_max_ms=%.1f wp_runs=%llu wp_last_ms=%.1f wp_max_ms=%.1f q=%zu max_q=%zu",
                           (unsigned long long)hr, hl, hm, (unsigned long long)wr, wl, wm, cq, mq);
             return std::string(b);
         });
@@ -509,42 +568,42 @@ namespace s2n_join
         int64_t b = boot_ms();
         if (b < 0 || ft_ms(a.ftLastWriteTime) >= b) return;
         std::string req = first_line(p);
-        if (DeleteFileW(p.c_str())) note_async("request " + req + " in sx_req.txt was written before this game started (an earlier run): removed, not served");
+        if (DeleteFileW(p.c_str())) note_async("join.req act=drop_stale req=" + lf_q(req));
     }
     static auto host_do(const std::wstring& br, int kh) -> std::string
     {
         drop_old_request(br);
         std::string req = first_line(br + L"sx_req.txt");
-        if (req.empty()) return "sem pedido";
-        if (!tok_ok(req)) return "pedido invalido";
-        if (req == g_packed) return "servido " + req;
+        if (req.empty()) return host_status(JoinHostStatus::Idle);
+        if (!tok_ok(req)) return host_status(JoinHostStatus::InvalidRequest);
+        if (req == g_packed) return host_status(JoinHostStatus::Served, req);
         if (s2m_wpkg::is_world_id(req))
         {
             if (kh < 0)
             {
                 std::string r = req + "/kh";
-                if (g_refused != r) { g_refused = r; note_async("world request " + req + ": the host loaded a save and has not saved since, so the frozen world may be of another save: refused until the host saves"); }
-                return "recusado: o host precisa salvar";
+                if (g_refused != r) { g_refused = r; note_async(nola::LogLevel::Warn, "join.world ok=0 why=host_must_save req=" + lf_q(req)); }
+                return host_status(JoinHostStatus::Refused, "host must save");
             }
             std::string log, out, err;
             s2m_wpkg::Frozen f;
             read_file(br + L"quest_log.txt", log);
             if (!s2m_wpkg::pack_world(br, req, log, std::string(), out, f, err))
             {
-                if (g_refused != req) { g_refused = req; note_async("world request " + req + ": " + err); }
-                return "world refused: " + err;
+                if (g_refused != req) { g_refused = req; note_async(nola::LogLevel::Warn, "join.world ok=0 req=" + lf_q(req) + " err=" + lf_q(err)); }
+                return host_status(JoinHostStatus::WorldRefused, err);
             }
-            if (!write_cache_atomic(br + L"sx_out.pkg", out)) { note_async("world request " + req + ": sx_out.pkg not written"); return "write error"; }
+            if (!write_cache_atomic(br + L"sx_out.pkg", out)) { note_async(nola::LogLevel::Warn, "join.world ok=0 why=write_fail req=" + lf_q(req)); return host_status(JoinHostStatus::WriteError); }
             g_packed = req;
-            note_async("host world save " + f.guid.substr(0, 8) + " (save #" + std::to_string(f.hs) + ", kh=" + std::to_string(f.kh) + ", campaign " + f.cid + ", " +
-                 std::to_string(f.size) + " B) packed for world request " + req + " -> sx_out.pkg");
-            return "packed world " + req;
+            note_async("join.world ok=1 req=" + lf_q(req) + " save=" + f.guid.substr(0, 8) + " hs=" + std::to_string(f.hs) + " kh=" + std::to_string(f.kh) +
+                       " cid=" + (f.cid.empty() ? "-" : f.cid) + " bytes=" + std::to_string(f.size));
+            return host_status(JoinHostStatus::PackedWorld, req);
         }
         if (kh < 0)
         {
             std::string r = req + "/kh";
-            if (g_refused != r) { g_refused = r; note_async("o cliente pediu o save do host (" + req + "), mas o host carregou um save e nao salvou depois: SALVE UMA VEZ (quick save) para o cliente entrar"); }
-            return "recusado: o host precisa salvar";
+            if (g_refused != r) { g_refused = r; note_async(nola::LogLevel::Warn, "join.pack ok=0 why=host_must_save req=" + lf_q(req)); }
+            return host_status(JoinHostStatus::Refused, "host must save");
         }
         Pkg k;
         k.id = req;
@@ -557,21 +616,21 @@ namespace s2n_join
         int have = 0;
         if (k.guid.empty() || !read_file(dd + widen(k.guid) + L".sav", k.data) || k.data.size() < 1024)
         {
-            if (g_refused != req) { g_refused = req; note_async("pedido " + req + ": nenhum save do host legivel em " + narrow(dd)); }
-            return "sem save do host";
+            if (g_refused != req) { g_refused = req; note_async(nola::LogLevel::Warn, "join.pack ok=0 why=no_host_save req=" + lf_q(req) + " dir=" + lf_q(narrow(dd))); }
+            return host_status(JoinHostStatus::NoHostSave);
         }
         read_file(br + L"quest_log.txt", log);
         k.ap = build_ap(log, kh, k.cid, have);
         if (have < kh)
         {
-            if (g_refused != req + "/log") { g_refused = req + "/log"; note_async("pedido " + req + ": quest_log.txt tem " + std::to_string(have) + " eventos e kh=" + std::to_string(kh)); }
-            return "log curto";
+            if (g_refused != req + "/log") { g_refused = req + "/log"; note_async(nola::LogLevel::Warn, "join.pack ok=0 why=short_log req=" + lf_q(req) + " have=" + std::to_string(have) + " kh=" + std::to_string(kh)); }
+            return host_status(JoinHostStatus::ShortLog);
         }
-        if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k))) { note_async("pedido " + req + ": sx_out.pkg nao gravou"); return "erro de escrita"; }
+        if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k))) { note_async(nola::LogLevel::Warn, "join.pack ok=0 why=write_fail req=" + lf_q(req)); return host_status(JoinHostStatus::WriteError); }
         g_packed = req;
-        note_async("save do host " + k.guid.substr(0, 8) + " (" + std::to_string(k.data.size()) + " B, kh=" + std::to_string(kh) + ", campanha " + k.cid +
-             ") empacotado para o pedido " + req + " -> sx_out.pkg");
-        return "empacotado " + req;
+        note_async("join.pack ok=1 req=" + lf_q(req) + " save=" + k.guid.substr(0, 8) + " kh=" + std::to_string(kh) +
+                   " cid=" + (k.cid.empty() ? "-" : k.cid) + " bytes=" + std::to_string(k.data.size()));
+        return host_status(JoinHostStatus::Packaged, req);
     }
 
     static auto wp_freeze_do(const std::wstring& br, int hs, int kh, const std::string& wantGuid, std::string& guid, std::string& err) -> bool
@@ -631,37 +690,37 @@ namespace s2n_join
     static auto install(const std::wstring& br, const std::string& id, std::string& guid, int& kh, std::string& cid, std::string& err) -> bool
     {
         std::string blob;
-        if (!read_file(br + L"sx_in.pkg", blob)) { err = "sx_in.pkg ausente"; return false; }
+        if (!read_file(br + L"sx_in.pkg", blob)) { err = "sx_in.pkg missing"; return false; }
         Pkg k;
         if (!s2m_wpkg::parse(blob, k, err)) return false;
-        if (k.id != id) { err = "pacote de outro pedido (" + k.id + ")"; return false; }
+        if (k.id != id) { err = "package of another request (" + k.id + ")"; return false; }
         std::wstring dd = data_dir();
         guid = newest_guid(dd);
-        if (guid.empty()) { err = "nenhum save do cliente em " + narrow(dd); return false; }
+        if (guid.empty()) { err = "no client save in " + narrow(dd); return false; }
         std::wstring tgt = dd + widen(guid) + L".sav", bak = br + L"sx_backup_" + widen(guid) + L".sav";
         std::string old;
-        if (!read_file(tgt, old) || old.size() < 1024) { err = "save do cliente " + guid + " ilegivel"; return false; }
-        if (!write_atomic(bak, old)) { err = "backup nao gravou"; return false; }
+        if (!read_file(tgt, old) || old.size() < 1024) { err = "client save " + guid + " unreadable"; return false; }
+        if (!write_atomic(bak, old)) { err = "backup write failed"; return false; }
         if (!write_atomic(tgt, k.data))
         {
             bool rb = write_atomic(tgt, old);
-            err = rb ? ("copia por cima de " + guid + " nao conferiu (original devolvido)")
-                     : ("copia por cima de " + guid + " nao conferiu e rollback falhou (backup em sx_backup_" + guid + ".sav)");
+            err = rb ? ("overwrite of " + guid + " failed verify (original restored)")
+                     : ("overwrite of " + guid + " failed verify and rollback failed (backup in sx_backup_" + guid + ".sav)");
             return false;
         }
-        std::string info = guid + ".sav <- save do host " + k.guid + " (pedido " + id + ", kh=" + std::to_string(k.kh) + ", campanha " + k.cid + "); original em sx_backup_" + guid + ".sav\n";
+        std::string info = guid + ".sav <- host save " + k.guid + " (req " + id + ", kh=" + std::to_string(k.kh) + ", cid " + k.cid + "); original in sx_backup_" + guid + ".sav\n";
         write_cache_atomic(br + L"sx_backup.txt", info);
         if (!write_atomic(br + L"client_applied.txt", k.ap) || !write_atomic(br + L"n7ap_" + widen(guid) + L".txt", k.ap))
         {
             bool rb = write_atomic(tgt, old);
-            err = rb ? "client_applied.txt nao gravou (original devolvido)"
-                     : ("client_applied.txt nao gravou e rollback falhou (backup em sx_backup_" + guid + ".sav)");
+            err = rb ? "client_applied.txt write failed (original restored)"
+                     : ("client_applied.txt write failed and rollback failed (backup in sx_backup_" + guid + ".sav)");
             return false;
         }
         kh = k.kh;
         cid = k.cid;
-        note("save do host " + k.guid.substr(0, 8) + " instalado sobre o save novo do cliente " + guid.substr(0, 8) + " (" + std::to_string(k.data.size()) + " B, kh=" +
-             std::to_string(kh) + ", campanha " + cid + ")");
+        note("join.install ok=1 save=" + guid.substr(0, 8) + " host_save=" + k.guid.substr(0, 8) + " kh=" +
+             std::to_string(kh) + " cid=" + (cid.empty() ? "-" : cid) + " bytes=" + std::to_string(k.data.size()));
         return true;
     }
     static auto undo(const std::wstring& br, const std::string& guid) -> bool
@@ -670,7 +729,7 @@ namespace s2n_join
         std::string old;
         if (!read_file(br + L"sx_backup_" + widen(guid) + L".sav", old) || old.size() < 1024) return false;
         bool ok = write_atomic(data_dir() + widen(guid) + L".sav", old);
-        note(std::string("backup devolvido sobre ") + guid.substr(0, 8) + ": " + (ok ? "ok" : "FALHOU"));
+        note_lvl(ok ? nola::LogLevel::Info : nola::LogLevel::Warn, std::string("join.undo ok=") + (ok ? "1" : "0") + " save=" + guid.substr(0, 8));
         return ok;
     }
 
@@ -848,7 +907,7 @@ namespace s2n_join
         if (!b || !eq_mem(b + 0x84a8d8, kOff, sizeof kOff) || !eq_mem(b + 0x340692a, kOn, sizeof kOn) || !eq_mem(b + 0x25f9944, kRc, sizeof kRc))
         {
             g_eqInit = -1;
-            note("slots: bytes diferentes (exe novo?): slots desligados");
+            note_lvl(nola::LogLevel::Warn, "join.slots ok=0 why=sig_mismatch");
             return false;
         }
         g_eqBase = b;
@@ -941,10 +1000,10 @@ namespace s2n_join
     static auto take_snapshot(const std::wstring& br, UObject* pw, const std::string& sids, const std::string& wc, Snap& s, std::string& err) -> bool
     {
         UObject* med = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, STR("/Script/Stalker2.Default__CppMediator"));
-        if (!med) { err = "CppMediator ausente"; return false; }
+        if (!med) { err = "CppMediator missing"; return false; }
         auto Q = quest_set(br);
         auto list = split_csv(sids);
-        if (list.empty()) { err = "lista de SIDs vazia"; return false; }
+        if (list.empty()) { err = "empty SID list"; return false; }
         int fails = 0, skipped = 0;
         std::unordered_map<std::string, int> have;
         for (auto& sid : list)
@@ -956,7 +1015,7 @@ namespace s2n_join
             int n = c.ri();
             if (n > 0) { s.items.push_back({sid, n}); have[sid] = n; }
         }
-        if (fails > 0 && s.items.empty()) { err = std::to_string(fails) + " chamadas GetItemsCountInInventory falharam"; return false; }
+        if (fails > 0 && s.items.empty()) { err = std::to_string(fails) + " GetItemsCountInInventory calls failed"; return false; }
         {
             std::vector<std::pair<int, std::string>> wv;
             if (worn_read(pw, wv))
@@ -989,14 +1048,15 @@ namespace s2n_join
         s.state = "taken";
         s.w = tok_ok(wc) ? wc : std::string();
         s.id = std::to_string(wall_ms());
-        if (!snap_write(br, s)) { err = "sx_snap.txt nao gravou"; return false; }
+        if (!snap_write(br, s)) { err = "sx_snap.txt write failed"; return false; }
         int tot = 0;
         for (auto& it : s.items) tot += it.second;
         char m[64];
         std::snprintf(m, sizeof m, "%.0f", s.money);
-        note("retrato do cliente " + s.id + ": " + std::to_string(s.items.size()) + " tipos / " + std::to_string(tot) + " itens, dinheiro " + m + ", na mao " +
-             (s.hand.empty() ? "-" : s.hand) + " (" + std::to_string(s.ammo) + " no pente); " + std::to_string(skipped) + " SIDs de missao pulados" +
-             (fails ? (", " + std::to_string(fails) + " chamadas falharam") : "") + (s.hasWorn ? ", " + std::to_string(s.worn.size()) + " itens nos slots" : std::string(", slots ilegiveis")));
+        note("join.snap ok=1 id=" + s.id + " types=" + std::to_string(s.items.size()) + " items=" + std::to_string(tot) +
+             " money=" + m + " hand=" + (s.hand.empty() ? "-" : s.hand) + " ammo=" + std::to_string(s.ammo) +
+             " q_skip=" + std::to_string(skipped) + " fails=" + std::to_string(fails) +
+             " worn=" + (s.hasWorn ? std::to_string(s.worn.size()) : std::string("unreadable")));
         return true;
     }
 #endif
@@ -1011,15 +1071,15 @@ namespace s2n_join
         if (!snap_read(br, s) || s.id != id || !(st == "installed" || st == "applied" || st == "dropped")) return false;
         s.state = st;
         bool ok = snap_write(br, s);
-        note("retrato " + id + " -> " + st + (ok ? "" : " (NAO gravou)"));
+        note_lvl(ok ? nola::LogLevel::Info : nola::LogLevel::Warn, std::string("join.snap_mark ok=") + (ok ? "1" : "0") + " id=" + id + " state=" + st);
         return ok;
     }
 }
 
 extern "C" bool s2n_join_api_host(const std::wstring* br, int kh, double nowS, std::string* out)
 {
-    try { *out = br->empty() ? std::string("sem bridge") : s2n_join::host_tick(*br, kh, nowS); return true; }
-    catch (...) { *out = "excecao"; return false; }
+    try { *out = br->empty() ? s2n_join::host_status(s2n_join::JoinHostStatus::NoBridge) : s2n_join::host_tick(*br, kh, nowS); return true; }
+    catch (...) { *out = s2n_join::host_status(s2n_join::JoinHostStatus::Exception); return false; }
 }
 
 extern "C" bool s2n_join_api_get(const std::wstring* br, std::string* state, std::string* id, double* money, std::string* items, std::string* qs, std::string* hand, std::string* w)
@@ -1072,10 +1132,10 @@ extern "C" bool s2n_join_api_install(const std::wstring* br, const std::string* 
     try
     {
         *kh = -1;
-        if (!s2n_join::install(*br, *id, *guid, *kh, *cid, *err)) { s2n_join::note("instalacao recusada: " + *err); return false; }
+        if (!s2n_join::install(*br, *id, *guid, *kh, *cid, *err)) { s2n_join::note_lvl(nola::LogLevel::Warn, "join.install ok=0 err=" + s2n_join::lf_q(*err)); return false; }
         return true;
     }
-    catch (...) { *err = "excecao"; return false; }
+    catch (...) { *err = "exception"; return false; }
 }
 
 extern "C" bool s2n_join_api_undo(const std::wstring* br, const std::string* guid)
@@ -1226,7 +1286,7 @@ extern "C" bool s2n_join_api_wptake(const std::wstring* br, const std::string* i
         if (!s2m_wpkg::store(*br, blob, 2, s, *err)) return false;
         DeleteFileW((*br + L"sx_in.pkg").c_str());
         *kh = s.kh; *hs = s.hs; *cid = s.cid; *size = s.size;
-        s2n_join::note("host world package " + s.id + " stored: wp_in\\" + s.file + " (save #" + std::to_string(s.hs) + ", kh=" + std::to_string(s.kh) + ", " + std::to_string(s.size) + " B)");
+        s2n_join::note("wpkg.store ok=1 id=" + s.id + " hs=" + std::to_string(s.hs) + " kh=" + std::to_string(s.kh) + " bytes=" + std::to_string(s.size) + " file=" + s2n_join::lf_q(s.file));
         return true;
     }
     catch (...) { *err = "exception"; return false; }
@@ -1470,16 +1530,16 @@ extern "C" bool s2n_join_api_snap(const std::wstring* br, uint64_t addr, const s
             return true;
         }
         UObject* pw = s2n_join::live_pawn((double)addr);
-        if (!pw) { *err = "pawn invalido"; return false; }
+        if (!pw) { *err = "invalid pawn"; return false; }
         s2n_join::Snap s;
         std::string e;
-        if (!s2n_join::take_snapshot(*br, pw, *sids, *wc, s, e)) { s2n_join::note("retrato falhou: " + e); *err = e; return false; }
+        if (!s2n_join::take_snapshot(*br, pw, *sids, *wc, s, e)) { s2n_join::note_lvl(nola::LogLevel::Warn, "join.snap ok=0 err=" + s2n_join::lf_q(e)); *err = e; return false; }
         int tot = 0;
         for (auto& it : s.items) tot += it.second;
         *id = s.id; *n = tot; *money = s.money; *hand = s.hand; *reused = false;
         return true;
     }
-    catch (...) { *err = "excecao"; return false; }
+    catch (...) { *err = "exception"; return false; }
 }
 
 extern "C" bool s2n_join_api_snapworn(const std::wstring* br, std::string* out)
@@ -1526,19 +1586,19 @@ extern "C" bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string* err)
     try
     {
         UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
-        if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
+        if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "invalid pawn/slot/api"; return false; }
         {
             s2n_join::Call pc(pw, STR("IsPlayerControlled"));
-            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+            if (!pc.run() || !pc.rb()) { *err = "not local player"; return false; }
         }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         uint32_t out = 0xffffffffu;
-        if (!obj || !s2n_join::eq_off_raw(obj, (uint32_t)slot, &out)) { *err = "excecao"; return false; }
+        if (!obj || !s2n_join::eq_off_raw(obj, (uint32_t)slot, &out)) { *err = "exception"; return false; }
         uint32_t ids[17] = {0};
-        if (!s2n_join::eq_ids_raw(obj, ids) || ids[slot] < 0xfffffff0u) { *err = "o slot continua ocupado"; return false; }
+        if (!s2n_join::eq_ids_raw(obj, ids) || ids[slot] < 0xfffffff0u) { *err = "slot still occupied"; return false; }
         return true;
     }
-    catch (...) { *err = "excecao"; return false; }
+    catch (...) { *err = "exception"; return false; }
 }
 
 extern "C" bool s2n_join_api_equip_uid(uint64_t pawn, uint32_t uid, int slot, std::string* err)
@@ -1546,20 +1606,20 @@ extern "C" bool s2n_join_api_equip_uid(uint64_t pawn, uint32_t uid, int slot, st
     try
     {
         UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
-        if (!pw || uid == 0 || uid >= 0xfffffff0u || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, uid, slot ou api"; return false; }
+        if (!pw || uid == 0 || uid >= 0xfffffff0u || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "invalid pawn/uid/slot/api"; return false; }
         {
             s2n_join::Call pc(pw, STR("IsPlayerControlled"));
-            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+            if (!pc.run() || !pc.rb()) { *err = "not local player"; return false; }
         }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
-        if (!obj) { *err = "sem inventario"; return false; }
-        if (!s2n_join::eq_on_raw(uid, (uint32_t)slot)) { *err = "excecao"; return false; }
+        if (!obj) { *err = "no inventory"; return false; }
+        if (!s2n_join::eq_on_raw(uid, (uint32_t)slot)) { *err = "exception"; return false; }
         uint32_t ids[17] = {0};
         if (s2n_join::eq_ids_raw(obj, ids) && ids[slot] == uid) return true;
-        *err = "o jogo nao vestiu";
+        *err = "game did not equip";
         return false;
     }
-    catch (...) { *err = "excecao"; return false; }
+    catch (...) { *err = "exception"; return false; }
 }
 
 extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int slot, std::string* err)
@@ -1567,29 +1627,29 @@ extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int sl
     try
     {
         UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
-        if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
+        if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "invalid pawn/slot/api"; return false; }
         {
             s2n_join::Call pc(pw, STR("IsPlayerControlled"));
-            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+            if (!pc.run() || !pc.rb()) { *err = "not local player"; return false; }
         }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
-        if (!obj) { *err = "sem inventario"; return false; }
+        if (!obj) { *err = "no inventory"; return false; }
         std::vector<uint32_t> pack(1024);
         int n = s2n_join::eq_pack_raw(obj, pack.data(), (int)pack.size());
-        if (n < 0) { *err = "mochila ilegivel"; return false; }
+        if (n < 0) { *err = "backpack unreadable"; return false; }
         for (int i = 0; i < n; ++i)
         {
             if (pack[i] >= 0xfffffff0u || s2n_join::eq_sid(pack[i]) != *sid) continue;
-            if (!s2n_join::eq_on_raw(pack[i], (uint32_t)slot)) { *err = "excecao"; return false; }
+            if (!s2n_join::eq_on_raw(pack[i], (uint32_t)slot)) { *err = "exception"; return false; }
             uint32_t ids[17] = {0};
             if (s2n_join::eq_ids_raw(obj, ids) && ids[slot] == pack[i]) return true;
-            *err = "o jogo nao vestiu";
+            *err = "game did not equip";
             return false;
         }
-        *err = "nao esta na mochila";
+        *err = "not in backpack";
         return false;
     }
-    catch (...) { *err = "excecao"; return false; }
+    catch (...) { *err = "exception"; return false; }
 }
 extern "C" bool s2n_hand_sid(char* out, int cap)
 {
