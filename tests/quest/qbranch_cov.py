@@ -30,7 +30,7 @@ def rows(p):
 
 
 tab = DATA / "s2u_qbranch.tsv"
-cov = DATA / "s2u_qbranch_cov.tsv"
+cov = HERE / "s2u_qbranch_cov.tsv"
 if GD.is_dir():
     work = HERE / "out" / "work" / "qbranch_cov"
     work.mkdir(parents=True, exist_ok=True)
@@ -39,7 +39,7 @@ if GD.is_dir():
     check(r.returncode == 0, "gen_qbranch.py runs over GameData")
     if r.returncode == 0:
         check(t2.read_bytes() == tab.read_bytes(), "data/s2u_qbranch.tsv matches a fresh run of gen_qbranch.py")
-        check(c2.read_bytes() == cov.read_bytes(), "data/s2u_qbranch_cov.tsv matches a fresh run of gen_qbranch.py")
+        check(c2.read_bytes() == cov.read_bytes(), "tests/quest/s2u_qbranch_cov.tsv matches a fresh run of gen_qbranch.py")
 else:
     print("SKIP GameData not found: table freshness not checked")
 

@@ -409,6 +409,7 @@ namespace s2m_console
 #include <Unreal/FOutputDevice.hpp>
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <windows.h>
+#include "nola_seh.h"
 
 using namespace RC;
 #include "s2x_hot.h"
@@ -573,19 +574,6 @@ namespace s2m_console
         constexpr size_t kDbgDaMax = 480;
         constexpr double kDbgPubSecs = 2.5;
         constexpr double kDbgTimeoutSecs = 5.0;
-
-        bool rd_seh(const void* p, void* out, size_t n)
-        {
-            __try
-            {
-                std::memcpy(out, p, n);
-                return true;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return false;
-            }
-        }
 
         bool read_tarray_num(const x0::Ref& obj, const char* propName, int32_t& outNum)
         {

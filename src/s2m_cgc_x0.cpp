@@ -14,16 +14,11 @@
 
 #include "s2x.h"
 #include "s2m_cgc.h"
+#include "nola_seh.h"
 
 namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
 
     using KeepFn = uint64_t(__fastcall*)(int64_t, float*, int);
     uint64_t g_tramp = 0;

@@ -1,4 +1,5 @@
 #include "s2m_pop.h"
+#include "s2m_hubs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,8 +37,6 @@ struct Cfg {
 Cfg g_cfg;
 
 const long long AI_ALL = 4194303;
-const double HUBS[14][2] = {{421180, 412370}, {478540, 526470}, {665202, 617990}, {445964, 657845}, {498260, 379420}, {321267, 412054}, {215900, 270210},
-    {107594, 471669}, {318986, 526376}, {398700, 545500}, {232150, 159790}, {259517, 599445}, {409220, 258260}, {384673, 341937}};
 const double HUB_R = 12000;
 
 struct Hn {
@@ -898,8 +897,8 @@ bool vendorNear(double x, double y, double z, double r, VendHit& out)
 
 bool nearHub(double x, double y)
 {
-    for (auto& h : HUBS) {
-        double dx = x - h[0], dy = y - h[1];
+    for (const auto& h : s2m::hubs::kHubs) {
+        double dx = x - h.x, dy = y - h.y;
         if (dx * dx + dy * dy < HUB_R * HUB_R) return true;
     }
     return false;

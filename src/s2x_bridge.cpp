@@ -1593,39 +1593,6 @@ namespace x0::in
             if (cms > top_con_ms) { top_con_ms = cms; top_con_name = std::string(mod_name(sc.m)) + "/snapv"; }
         }
     }
-
-    void Bridge::dispatch_legacy(const Snap& s)
-    {
-        if (is_client() && fi("hostcfg", 0) == 1 && !port(Mod::session) && !peer.p.loopback)
-        {
-            std::string hc;
-            if (x1_first(s.x1, "HC", hc))
-            {
-                size_t sc = hc.find(';');
-                std::string rest = sc == std::string::npos ? std::string() : hc.substr(sc + 1);
-                static std::string sum;
-                flags().hc_adopt(rest, hc_keys(), nullptr, peer.p.id, sum);
-            }
-        }
-        else if (fi("hostcfg", 0) != 1 && !port(Mod::session) && !flags().ad.empty()) flags().hc_give_back("hostcfg=0", "", nullptr);
-        auto tags = x1_tags(s.x1);
-        for (auto& cn : cons)
-        {
-            if (!port(cn.m)) continue;
-            std::string_view val;
-            bool has = false;
-            if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
-            else
-                for (auto& t : tags) if (t.tag == cn.tag) { val = t.pay; has = true; break; }
-            if (!has) continue;
-            sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); });
-        }
-        for (auto& sc : snapcbs)
-        {
-            if (!port(sc.m)) continue;
-            sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); });
-        }
-    }
 }
 
 namespace x0

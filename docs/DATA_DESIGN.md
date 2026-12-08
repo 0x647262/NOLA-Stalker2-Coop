@@ -12,7 +12,7 @@ Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA`
 
 - **Hot-path execution still needs in-memory containers**: 60 Hz frame ticks (`worldFrame`, `bodies`, `nat`) and 10 Hz sync ticks (`itemsT100`, `worldT100`) require O(1) hash lookups and tight vector scans. Even with SQLite, every module would still deserialize its tables into `std::unordered_map` / `std::vector` at startup; querying SQLite on hot ticks would regress frame times.
 - **Binary size & storage overhead**: Linking the SQLite amalgamation adds ~700 KB of code to `main.dll`, and SQLite B-tree pages + indexes are larger on disk than compact TSVs for small-to-medium read-only key/value tables.
-- **Git diffs & loose dev overrides**: Plain text TSVs produce reviewable line-level `git diff`s across STALKER 2 patches and allow zero-rebuild per-file overrides in `C:\nola_bridge\s2x_data\` (dev builds only, guarded by `#ifndef S2X_RELEASE`).
+- **Git diffs & loose dev overrides**: Plain text TSVs produce reviewable line-level `git diff`s across STALKER 2 patches and allow zero-rebuild per-file overrides in `C:\nola_bridge\s2x_data\` (safe-off by default via runtime flags; see [RELEASE.md](RELEASE.md)).
 
 ### Where SQLite or Compression *Would* Fit
 - **Offline Python generators (`sqlite3`)**: Multi-hundred-megabyte `QuestNodePrototypes` and `SpawnActorPrototypes` joins in `tools/gen_*.py` can use Python's stdlib `sqlite3` as an offline build-time index if generator runtime ever grows too slow.

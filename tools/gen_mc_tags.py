@@ -4,7 +4,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.normpath(os.path.join(ROOT, ".."))
-SRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\tools\s2fake\mc_tags.tsv"
+SRC = os.path.join(PORT, "modwork", "s2coop", "tools", "s2fake", "mc_tags.tsv")
 OUT = os.path.join(PORT, "data", "mc_tags.tsv")
 COLS = (("module", "s"), ("from", "s"), ("scope", "s"), ("relay", "i"), ("rule", "s"))
 SCOPES = ("peer", "host", "personal")
@@ -14,6 +14,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="mc_tags.tsv (s2fake tag table) -> data/mc_tags.tsv in D1 form (k1 tag, k2 column)")
     ap.add_argument("--src", default=SRC)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--check", action="store_true", help="Verify --out matches generated content without writing")
     a = ap.parse_args(argv)
     with open(a.src, encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -40,8 +41,21 @@ def main(argv=None):
             if "\t" in v:
                 raise SystemExit("line %d: tab in %s" % (n, col))
             out.append("s%s\ts%s\t%s\t%s" % (tag, col, t, v))
-    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(out) + "\n")
+    rendered = ("\n".join(out) + "\n").encode("utf-8")
+    if a.check:
+        try:
+            with open(a.out, "rb") as f:
+                cur = f.read()
+        except OSError as exc:
+            print("FAIL: cannot read %s: %s" % (a.out, exc), file=sys.stderr)
+            return 1
+        if cur != rendered:
+            print("FAIL: %s differs from %s (%d vs %d bytes)" % (a.out, a.src, len(cur), len(rendered)), file=sys.stderr)
+            return 1
+        print("OK: %s matches %s (%d tags, %d bytes)" % (a.out, a.src, len(seen), len(rendered)))
+        return 0
+    with open(a.out, "wb") as f:
+        f.write(rendered)
     relay = sorted(t for t in seen if any(l == "s%s\tsrelay\ti\t1" % t for l in out))
     print("%s: %d tags, relay=1: %s" % (a.out, len(seen), ",".join(relay)))
     return 0

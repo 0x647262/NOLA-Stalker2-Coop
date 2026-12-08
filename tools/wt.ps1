@@ -170,8 +170,7 @@ switch ($Cmd) {
                 } else { $cacheNote = "cache skipped $($info.Key)" }
             }
         }
-        $relArg = if ($Release) { '-DS2X_RELEASE=ON' } else { '-DS2X_RELEASE=OFF' }
-        $env:NOLA_CMAKE_ARGS = ("$env:NOLA_CMAKE_ARGS $relArg").Trim()
+        if ($env:NOLA_CMAKE_ARGS) { $env:NOLA_CMAKE_ARGS = $env:NOLA_CMAKE_ARGS.Trim() }
         if ($useCache) {
             New-Item -ItemType Directory -Force "$Dir\cppbuild\Output" | Out-Null
             Set-Content $marker $info.Key
@@ -191,7 +190,7 @@ switch ($Cmd) {
             Copy-Item $dll "$Dir\cppbuild\Release\NolaNative.dll" -Force
             Copy-Item ([IO.Path]::ChangeExtension($dll, '.pdb')) "$Dir\cppbuild\Release\NolaNative.pdb" -Force -ErrorAction SilentlyContinue
             $dll = "$Dir\cppbuild\Release\NolaNative.dll"
-            Write-Output 'release build (S2X_RELEASE=ON); cppbuild\Output now holds the release DLL until the next build without -Release'
+            Write-Output 'release build copied to cppbuild\Release\NolaNative.dll'
         }
         $f = Get-Item $dll
         Write-Output "branch $Branch $(& git.exe -C $Dir rev-parse --short HEAD)"

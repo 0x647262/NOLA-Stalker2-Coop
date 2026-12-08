@@ -1,20 +1,4 @@
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <mstcpip.h>
-#include <windows.h>
-#ifndef SIO_UDP_CONNRESET
-#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
-#endif
-#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
-#endif
-
+#include "s2r_sock.h"
 #include "s2r_net.h"
 #include "s2r_budget_logic.h"
 #include "nola_diag.h"
@@ -35,8 +19,6 @@
 #include <stdexcept>
 #include <thread>
 #include <unordered_set>
-
-#pragma comment(lib, "ws2_32.lib")
 
 namespace s2r
 {
@@ -67,15 +49,7 @@ namespace s2r
 
     double clock_s()
     {
-        static const double inv = []
-        {
-            LARGE_INTEGER f;
-            QueryPerformanceFrequency(&f);
-            return 1.0 / (double)f.QuadPart;
-        }();
-        LARGE_INTEGER c;
-        QueryPerformanceCounter(&c);
-        return (double)c.QuadPart * inv;
+        return sock::clock_s();
     }
 
     std::string narrow(const std::wstring& w)
@@ -2082,7 +2056,7 @@ namespace s2r
             uint8_t idx = (uint8_t)dg[8];
             uint8_t total = (uint8_t)dg[9];
             size_t slice_len = dg.size() - FRAG_HDR;
-            if (total == 0 || total > FRAG_MAX_PARTS || idx >= total || slice_len == 0 || slice_len > FRAG_SLICE)
+            if (total == 0 || total > FRAG_MAX_PARTS || idx >= total || slice_len == 0 || slice_len > FRAG_SLICE_RX_MAX)
             {
                 ++rx_bad;
                 return -1;
@@ -2167,9 +2141,7 @@ namespace s2r
 
         // Split and, while any header is above the diagnostic threshold, drop
         // optional/diagnostic x1 tags in the frozen priority order on the parsed
-        // x1/vx1 strings (never mutating raw JSON text). The caller must call
-        // begin_split() first; each retry rolls NPC/app send state back to that
-        // snapshot so the final split is the one that is transmitted.
+        // x1/vx1 strings (never mutating raw JSON text).
         inline bool headers_over(const std::vector<std::string>& hdrs, const std::vector<bool>* no_budget = nullptr)
         {
             for (size_t i = 0; i < hdrs.size(); ++i)
@@ -3228,6 +3200,58 @@ namespace s2r
             return js::dumps(o, false);
         }
 
+        struct TxConnStats
+        {
+            uint64_t& n;
+            uint64_t& max;
+            uint64_t& big;
+            uint64_t* dg_n;
+            uint64_t* dg_max;
+        };
+
+        template <class SendFn>
+        bool tx_wire_account(const std::string& dg, int view, bool peer_frag, Stats& st, uint64_t& tot_sent,
+                             const TxConnStats* conn, SendFn&& do_send)
+        {
+            if (nola::diag::enabled() && dg.size() > proto::MTU_SAFE)
+            {
+                const uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 255;
+                nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
+                    return "NOLA net oversize: view=" + std::to_string(view) + " type=" + std::to_string((int)dt) +
+                           " size=" + std::to_string(dg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
+                           " peer_frag=" + std::to_string((int)peer_frag);
+                });
+            }
+            if (do_send(dg))
+            {
+                st.sent++;
+                tot_sent++;
+                st.bytes += dg.size();
+                st.maxlen = std::max<uint64_t>(st.maxlen, dg.size());
+                if (dg.size() > proto::MTU_SAFE) st.big++;
+                if (conn)
+                {
+                    conn->n++;
+                    conn->max = std::max<uint64_t>(conn->max, dg.size());
+                    if (dg.size() > proto::MTU_SAFE) conn->big++;
+                }
+                uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
+                if (dt < proto::DG_TYPES)
+                {
+                    st.dg_n[dt]++;
+                    st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
+                    if (conn)
+                    {
+                        conn->dg_n[dt]++;
+                        conn->dg_max[dt] = std::max<uint64_t>(conn->dg_max[dt], dg.size());
+                    }
+                }
+                return true;
+            }
+            st.senderr++;
+            return false;
+        }
+
         struct Hub
         {
             struct Conn
@@ -3767,39 +3791,12 @@ namespace s2r
                     if (!k.used) continue;
                     const size_t hsz = hdrs[(size_t)i].size();
                     if (hsz > k.hdr_over) k.hdr_over = hsz;
+                    TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
                     auto tx_wire = [&](const std::string& dg) -> bool
                     {
-                        if (nola::diag::enabled() && dg.size() > proto::MTU_SAFE)
-                        {
-                            const uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 255;
-                            nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
-                                return "NOLA net oversize: view=" + std::to_string(i) + " type=" + std::to_string((int)dt) +
-                                       " size=" + std::to_string(dg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
-                                       " peer_frag=" + std::to_string((int)k.peer_frag);
-                            });
-                        }
-                        if (send(dg, k.addr))
-                        {
-                            st.sent++;
-                            tot_sent++;
-                            st.bytes += dg.size();
-                            st.maxlen = std::max<uint64_t>(st.maxlen, dg.size());
-                            if (dg.size() > proto::MTU_SAFE) st.big++;
-                            k.tx_n++;
-                            k.tx_max = std::max<uint64_t>(k.tx_max, dg.size());
-                            if (dg.size() > proto::MTU_SAFE) k.tx_big++;
-                            uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
-                            if (dt < proto::DG_TYPES)
-                            {
-                                st.dg_n[dt]++;
-                                st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
-                                k.dg_n[dt]++;
-                                k.dg_max[dt] = std::max<uint64_t>(k.dg_max[dt], dg.size());
-                            }
-                            return true;
-                        }
-                        st.senderr++;
-                        return false;
+                        return tx_wire_account(dg, i, k.peer_frag, st, tot_sent, &kst, [&](const std::string& wdg) {
+                            return send(wdg, k.addr);
+                        });
                     };
                     auto tx = [&](const std::string& dg)
                     {
@@ -4415,19 +4412,16 @@ namespace s2r
         };
         auto say = [&](const std::string& s) { emit_log(1, s); };
         auto err_log = [&](const std::string& s) { emit_log(3, s); };
-        std::unordered_map<std::string, double> last_warn;
+        sock::WarnThrottle warn_throttle(5.0);
         auto warn = [&](const char* key, const std::string& msg)
         {
-            double t = clock_s();
-            auto it = last_warn.find(key);
-            if (it != last_warn.end() && t - it->second < 5) return;
-            last_warn[key] = t;
+            if (!warn_throttle.allow(key)) return;
             emit_log(2, "RELAY ERROR: " + msg);
         };
         try
         {
-            WSADATA wsa;
-            if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+            sock::WsaScope wsa;
+            if (!wsa.init())
             {
                 err_log("RELAY ERROR: WSAStartup failed");
                 alive = false;
@@ -4436,7 +4430,7 @@ namespace s2r
             say(fmt("relay v%d listen=%d peer=%s:%d dir=%s", proto::PROTO, cfg.listen, cfg.peer_host.c_str(), cfg.peer_port, narrow(cfg.dir).c_str()));
             const bool hub_on = hubm.load();
             const bool client_on = cfg.role != "host";
-            SOCKET s = INVALID_SOCKET;
+            sock::UdpSock s;
             WSAEVENT rx_ev = WSACreateEvent();
             double next_bind = 0;
             int bind_fails = 0;
@@ -4459,31 +4453,23 @@ namespace s2r
             };
             auto try_bind = [&]
             {
-                SOCKET t = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-                if (t == INVALID_SOCKET) return false;
+                sock::UdpSock t(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+                if (!t) return false;
                 sockaddr_in a{};
                 a.sin_family = AF_INET;
                 a.sin_port = htons((u_short)cfg.listen);
                 bool loop = cfg.local_only || (!hub_on && cfg.peer_host.rfind("127.", 0) == 0);
                 a.sin_addr.s_addr = loop ? htonl(INADDR_LOOPBACK) : htonl(INADDR_ANY);
-                if (bind(t, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
+                if (bind(t.get(), reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
                 {
                     int e = WSAGetLastError();
-                    closesocket(t);
                     ++bind_fails;
                     warn("bind", fmt("bind UDP %s:%d failed (WSA %d): is another relay (relay_v2.py) using the port?", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, e));
                     return false;
                 }
-                u_long nb = 1;
-                ioctlsocket(t, FIONBIO, &nb);
-                int rcv = 1 << 20, snd = 1 << 20;
-                setsockopt(t, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcv), sizeof(rcv));
-                setsockopt(t, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&snd), sizeof(snd));
-                BOOL off = FALSE;
-                DWORD ret = 0;
-                WSAIoctl(t, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
-                if (rx_ev != WSA_INVALID_EVENT) WSAEventSelect(t, rx_ev, FD_READ);
-                s = t;
+                t.configure(true, 1 << 20, 1 << 20);
+                if (rx_ev != WSA_INVALID_EVENT) WSAEventSelect(t.get(), rx_ev, FD_READ);
+                s = std::move(t);
                 if (bind_fails) say(fmt("relay: UDP %s:%d bound after %d failed tries", loop ? "127.0.0.1" : "0.0.0.0", cfg.listen, bind_fails));
                 return true;
             };
@@ -4508,18 +4494,17 @@ namespace s2r
             double last_stat = clock_s();
             auto sx_send = [&](const std::string& dg)
             {
-                if (s == INVALID_SOCKET || !peer_ok)
+                if (!s.valid() || !peer_ok)
                 {
                     warn("sxsend", "sx sendto failed: no socket or peer address");
                     return;
                 }
-                if (sendto(s, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == SOCKET_ERROR)
+                if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == SOCKET_ERROR)
                     warn("sxsend", fmt("sx sendto failed: WSA %d", WSAGetLastError()));
             };
             std::vector<std::string> dgs;
             std::vector<char> buf(65536);
-            HANDLE tmr = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-            if (!tmr) tmr = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+            sock::WaitTimer tmr;
             std::wstring bd = cfg.dir;
             if (!bd.empty() && bd.back() != L'\\' && bd.back() != L'/') bd.push_back(L'\\');
             const std::wstring out_path = bd + L"out.json", in_path = bd + L"in.json";
@@ -4612,8 +4597,8 @@ namespace s2r
                 hub = std::make_unique<Hub>(cfg);
                 hub->send = [&](const std::string& dg, const sockaddr_in& to)
                 {
-                    if (s == INVALID_SOCKET) return false;
-                    if (sendto(s, dg.data(), (int)dg.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != SOCKET_ERROR) return true;
+                    if (!s.valid()) return false;
+                    if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != SOCKET_ERROR) return true;
                     warn("send", fmt("sendto %s failed (%d bytes): WSA %d", addr_key(to).c_str(), (int)dg.size(), WSAGetLastError()));
                     return false;
                 };
@@ -4650,7 +4635,7 @@ namespace s2r
                 bool tick_due = first_iter || now >= next_tick;
                 if (tick_due) next_tick = now + step_s;
                 first_iter = false;
-                if (s == INVALID_SOCKET && now >= next_bind)
+                if (!s.valid() && now >= next_bind)
                 {
                     next_bind = now + 5;
                     try_bind();
@@ -4729,37 +4714,15 @@ namespace s2r
                                 }
                                 auto tx_wire = [&](const std::string& wdg) -> bool
                                 {
-                                    if (nola::diag::enabled() && wdg.size() > proto::MTU_SAFE)
-                                    {
-                                        const uint8_t dt = wdg.size() > 3 && wdg[0] == 'S' && wdg[1] == '2' ? (uint8_t)wdg[3] : 255;
-                                        nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
-                                            return "NOLA net oversize: view=0 type=" + std::to_string((int)dt) +
-                                                   " size=" + std::to_string(wdg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
-                                                   " peer_frag=" + std::to_string((int)peer_frag);
-                                        });
-                                    }
-                                    bool ok = s != INVALID_SOCKET && peer_ok &&
-                                              sendto(s, wdg.data(), (int)wdg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR;
-                                    if (ok)
-                                    {
-                                        st.sent++;
-                                        tot_sent++;
-                                        st.bytes += wdg.size();
-                                        st.maxlen = std::max<uint64_t>(st.maxlen, wdg.size());
-                                        if (wdg.size() > proto::MTU_SAFE) st.big++;
-                                        uint8_t dt = wdg.size() > 3 && wdg[0] == 'S' && wdg[1] == '2' ? (uint8_t)wdg[3] : 0;
-                                        if (dt < proto::DG_TYPES)
-                                        {
-                                            st.dg_n[dt]++;
-                                            st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], wdg.size());
-                                        }
-                                        return true;
-                                    }
-                                    st.senderr++;
-                                    int we = s == INVALID_SOCKET ? -1 : !peer_ok ? -2 : WSAGetLastError();
-                                    warn("send", fmt("sendto failed (%d bytes): %s", (int)wdg.size(),
-                                                     we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
-                                    return false;
+                                    return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr, [&](const std::string& dg) {
+                                        if (s.valid() && peer_ok &&
+                                            sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR)
+                                            return true;
+                                        int we = !s.valid() ? -1 : !peer_ok ? -2 : WSAGetLastError();
+                                        warn("send", fmt("sendto failed (%d bytes): %s", (int)dg.size(),
+                                                         we == -1 ? "socket not bound" : we == -2 ? "peer address unresolved" : fmt("WSA %d", we).c_str()));
+                                        return false;
+                                    });
                                 };
                                 for (auto& dg : dgs)
                                     proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg, tx_wire);
@@ -4782,14 +4745,14 @@ namespace s2r
                         }
                     }
                 }
-                if (s != INVALID_SOCKET)
+                if (s.valid())
                 {
                     if (rx_ev != WSA_INVALID_EVENT) WSAResetEvent(rx_ev);
                     while (true)
                     {
                         sockaddr_in from{};
                         int fl = sizeof(from);
-                        int r = recvfrom(s, buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+                        int r = recvfrom(s.get(), buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl);
                         if (r == SOCKET_ERROR)
                         {
                             int e = WSAGetLastError();
@@ -4828,7 +4791,7 @@ namespace s2r
                                     di.max = hub ? hub->max + 1 : 2;
                                     di.n = 1 + (hub ? hub->count() : (peer_seen >= 0 && now - peer_seen < 5 ? 1 : 0));
                                     std::string dg = disc::reply(di, nonce);
-                                    if (sendto(s, dg.data(), (int)dg.size(), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from)) != SOCKET_ERROR) ++disc_tx;
+                                    if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<const sockaddr*>(&from), sizeof(from)) != SOCKET_ERROR) ++disc_tx;
                                 }
                             }
                             continue;
@@ -4949,13 +4912,13 @@ namespace s2r
                                 for (int r = 0; r < 3; ++r)
                                     if (hub->send(dg, k.addr)) ++ok;
                     }
-                    else if (s != INVALID_SOCKET && peer_ok)
+                    else if (s.valid() && peer_ok)
                     {
                         js::V bo = js::V::Object();
                         bo.set("sid", js::V::Str(snd.sid()));
                         std::string dg = proto::pack(proto::T_BYE, bo);
                         for (int k = 0; k < 3; ++k)
-                            if (sendto(s, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR) ++ok;
+                            if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) != SOCKET_ERROR) ++ok;
                     }
                     byes_tx += ok;
                     bye_req = false;
@@ -5209,7 +5172,7 @@ namespace s2r
                         pub.app_fwd = hub->app_fwd;
                         pub.conns = hub->count();
                     }
-                    pub.bound = s != INVALID_SOCKET;
+                    pub.bound = s.valid();
                     pub.last_rx = last_rx;
                     pub.last_in = last_in;
                     for (int i = 0; i < proto::MAXV; ++i) pub.x1budget[i] = 0;
@@ -5247,18 +5210,14 @@ namespace s2r
                 double wait_ms = (deadline - clock_s()) * 1000.0;
                 if (wait_ms > 0.0)
                 {
-                    LARGE_INTEGER due;
-                    LONGLONG ticks = (LONGLONG)(wait_ms * 10000.0);
-                    if (ticks < 1000) ticks = 1000;
-                    due.QuadPart = -ticks;
                     DWORD wto = (DWORD)wait_ms + 50;
-                    if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE))
+                    if (tmr.arm_ms(wait_ms))
                     {
-                        HANDLE hs[3] = {wake, tmr, rx_ev};
-                        DWORD cnt = (s != INVALID_SOCKET && rx_ev != WSA_INVALID_EVENT) ? 3 : 2;
+                        HANDLE hs[3] = {wake, tmr.handle(), rx_ev};
+                        DWORD cnt = (s.valid() && rx_ev != WSA_INVALID_EVENT) ? 3 : 2;
                         WaitForMultipleObjects(cnt, hs, FALSE, wto);
                     }
-                    else if (s != INVALID_SOCKET && rx_ev != WSA_INVALID_EVENT)
+                    else if (s.valid() && rx_ev != WSA_INVALID_EVENT)
                     {
                         HANDLE hs[2] = {wake, rx_ev};
                         WaitForMultipleObjects(2, hs, FALSE, (DWORD)std::max(1.0, wait_ms));
@@ -5271,10 +5230,8 @@ namespace s2r
                 for (int v = 0; v < proto::MAXV; ++v)
                     if (vfile_dirty[v]) put_file(view_path(v), vfile_text[v]);
             }
-            if (s != INVALID_SOCKET) closesocket(s);
+            s.close();
             if (rx_ev != WSA_INVALID_EVENT) WSACloseEvent(rx_ev);
-            if (tmr) CloseHandle(tmr);
-            WSACleanup();
         }
         catch (const std::exception& ex)
         {
@@ -5432,32 +5389,27 @@ namespace s2r
         std::vector<Host> run(const std::vector<Target>& t, int wait_ms, std::string* err)
         {
             std::vector<Host> found;
-            WSADATA wsa;
-            if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+            sock::WsaScope wsa;
+            if (!wsa.init())
             {
                 if (err) *err = "WSAStartup failed";
                 return found;
             }
-            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            if (s == INVALID_SOCKET)
+            sock::UdpSock s(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+            if (!s)
             {
                 if (err) *err = fmt("socket failed: WSA %d", WSAGetLastError());
-                WSACleanup();
                 return found;
             }
             BOOL yes = TRUE;
-            setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&yes), sizeof(yes));
-            BOOL off = FALSE;
-            DWORD ret = 0;
-            WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
+            setsockopt(s.get(), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&yes), sizeof(yes));
+            sock::disable_connreset(s.get());
             sockaddr_in me{};
             me.sin_family = AF_INET;
             me.sin_addr.s_addr = htonl(INADDR_ANY);
-            if (bind(s, reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0)
+            if (bind(s.get(), reinterpret_cast<sockaddr*>(&me), sizeof(me)) != 0)
             {
                 if (err) *err = fmt("bind failed: WSA %d", WSAGetLastError());
-                closesocket(s);
-                WSACleanup();
                 return found;
             }
             std::vector<uint32_t> bc;
@@ -5465,7 +5417,7 @@ namespace s2r
             {
                 INTERFACE_INFO ii[32];
                 DWORD got = 0;
-                if (WSAIoctl(s, SIO_GET_INTERFACE_LIST, nullptr, 0, ii, sizeof(ii), &got, nullptr, nullptr) == 0)
+                if (WSAIoctl(s.get(), SIO_GET_INTERFACE_LIST, nullptr, 0, ii, sizeof(ii), &got, nullptr, nullptr) == 0)
                     for (DWORD k = 0; k < got / sizeof(INTERFACE_INFO); ++k)
                     {
                         if (!(ii[k].iiFlags & IFF_UP) || (ii[k].iiFlags & IFF_LOOPBACK) || !(ii[k].iiFlags & IFF_BROADCAST)) continue;
@@ -5490,7 +5442,7 @@ namespace s2r
                         for (uint32_t b : bc)
                         {
                             a.sin_addr.s_addr = htonl(b);
-                            sendto(s, pr.data(), (int)pr.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+                            sendto(s.get(), pr.data(), (int)pr.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof(a));
                         }
                         continue;
                     }
@@ -5503,7 +5455,7 @@ namespace s2r
                         a.sin_addr = reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr;
                         freeaddrinfo(res);
                     }
-                    sendto(s, pr.data(), (int)pr.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+                    sendto(s.get(), pr.data(), (int)pr.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof(a));
                 }
             };
             double t0 = clock_s();
@@ -5524,7 +5476,7 @@ namespace s2r
                 if (w < 0) w = 0;
                 fd_set rs;
                 FD_ZERO(&rs);
-                FD_SET(s, &rs);
+                FD_SET(s.get(), &rs);
                 timeval tv{};
                 tv.tv_sec = (long)w;
                 tv.tv_usec = (long)((w - (double)tv.tv_sec) * 1e6);
@@ -5532,7 +5484,7 @@ namespace s2r
                 if (r <= 0) continue;
                 sockaddr_in from{};
                 int fl = sizeof(from);
-                int n = recvfrom(s, buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+                int n = recvfrom(s.get(), buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl);
                 if (n <= 0) continue;
                 Host h;
                 int64_t rn = 0;
@@ -5543,8 +5495,6 @@ namespace s2r
                 h.ms = (clock_s() - t0) * 1000.0;
                 add_host(found, h);
             }
-            closesocket(s);
-            WSACleanup();
             return found;
         }
     }

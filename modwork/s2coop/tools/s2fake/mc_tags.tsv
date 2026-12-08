@@ -62,7 +62,16 @@ AS	netrel	both	personal	0	ack_per_peer
 AK	netrel	both	personal	0	ack_per_peer
 RS	netrel	both	personal	0	ack_per_peer
 FF	damage	both	peer	1	friendly_fire_target_pid
-MD	damage	client	host	0	host_applies_melee_explosive_per_client
 IDR	items	client	host	0	claim_register_to_host
 IDU	items	client	host	0	take_claim_to_host
 IDS	items	host	host	0	host_registry_snapshot
+MD	damage	client	host	0	host_applies_melee_explosive_per_client
+EV	quest	host	personal	0	monotonic_campaign_stream_per_peer
+EA	quest	client	host	0	monotonic_campaign_ack_to_host
+VA	save	host	personal	0	host_vault_per_client
+VB	save	client	host	0	client_vault_to_host
+DC	x0	client	host	0	client_debug_cmd_to_host
+DA	x0	host	personal	0	host_debug_ack_per_client
+SS	vault	host	host	0	shared_stash_lock
+SC	vault	client	host	0	shared_stash_claim
+DB	bodies	both	peer	1	puppet_per_peer

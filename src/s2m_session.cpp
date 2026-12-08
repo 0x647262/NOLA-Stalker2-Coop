@@ -19,12 +19,25 @@ using nola_text::T;
 
 std::string fmt(const char* f, ...) {
     char buf[1024];
-    va_list ap;
+    va_list ap, ap2;
     va_start(ap, f);
+    va_copy(ap2, ap);
     int n = vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    if (n <= 0) return {};
-    return std::string(buf, (size_t)std::min<int>(n, (int)(sizeof buf - 1)));
+    if (n < 0) {
+        va_end(ap2);
+        return {};
+    }
+    if (static_cast<size_t>(n) < sizeof buf) {
+        va_end(ap2);
+        return std::string(buf, static_cast<size_t>(n));
+    }
+    std::string out(static_cast<size_t>(n), '\0');
+    int n2 = vsnprintf(out.data(), out.size() + 1, f, ap2);
+    va_end(ap2);
+    if (n2 < 0) return {};
+    out.resize(static_cast<size_t>(std::min(n2, n)));
+    return out;
 }
 
 std::string ns(double v) {
@@ -144,6 +157,132 @@ bool toNum(const std::string& s, double& out) {
 
 bool isFlagKeyChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
+template <class PlayersUpFn, class LeftMsgFn, class ModCheckFn>
+void tickPeerSlot(Env& env, Peer& P, int v, const RemoteInfo& r, bool have, double now,
+                  const char* scr, PlayersUpFn&& playersUp, LeftMsgFn&& leftMsg, ModCheckFn&& modCheck) {
+    const bool primary = (v == 0);
+    const int pid = primary ? 0 : env.viewPid(v);
+    const double silentSec = env.fnum("peersilent", 10);
+    bool fresh = have && !r.left && (now - r.recv) < silentSec;
+    if (!fresh) {
+        if (P.state == "up") {
+            P.state = "silent";
+            P.silentAt = now;
+            if (primary) {
+                env.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT: sem snapshot novo ha %d s (travas soltas, corpo/alvo escondidos, espelhos removidos)", (int)silentSec));
+                env.onPeerSilent();
+                if (!r.left) env.screen(scr, tx(T::sess_peer_silent), 0);
+            } else {
+                env.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT pid=%d (view %d): no new snapshot for %d s; players %d of %d", pid, v, (int)silentSec, playersUp(), env.maxClients() + 1));
+                if (!r.left) env.screen(scr, fmt(tx(T::sess_view_silent).c_str(), pid), 0);
+            }
+        }
+        if (P.state == "silent" && have && r.left) {
+            P.state = "left";
+            P.leftAt = now;
+            P.lefts++;
+            if (r.local) {
+                if (primary) env.log(fmt("NOLA PEER END (#%d): this game ended the co-op session (main menu or session off); no peer notice", P.lefts));
+                else env.log(fmt("NOLA PEER END pid=%d (view %d, #%d): this game ended the co-op session; no peer notice", pid, v, P.lefts));
+                env.screenClear(scr);
+                return;
+            }
+            const int lpid = primary ? env.viewPid(0) : pid;
+            if (primary) {
+                env.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT (#%d): %s depois de %.0f s em silencio; jogo segue sozinho", P.lefts, r.bye ? "o outro jogo fechou (BYE)" : "sem resposta (peerleft)", now - P.silentAt));
+                if (env.maxClients() > 1) env.log(fmt("NOLA PEER view 0 = pid %d left; players %d of %d", lpid, playersUp(), env.maxClients() + 1));
+            } else {
+                env.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT pid=%d (view %d, #%d): %s after %.0f s silent; players %d of %d", pid, v, P.lefts, r.bye ? "that game closed (BYE)" : "no answer (peerleft)",
+                    now - P.silentAt, playersUp(), env.maxClients() + 1));
+            }
+            env.screenClear(scr);
+            env.screen(scr, leftMsg(lpid), env.fnum("peerleftmsg", 10));
+        }
+        return;
+    }
+    if (P.live != 1) {
+        if (!P.firstSeen) { P.firstSeen = true; P.firstT = r.t; P.live = -1; }
+        else if (r.t != P.firstT) P.live = 1;
+    }
+    std::string role, mod, core, diff, nonce;
+    auto f = split(r.hello, ',');
+    P.helloOk = !r.hello.empty() && f.size() == 5;
+    if (P.helloOk) { role = f[0]; mod = f[1]; core = f[2]; diff = f[3]; nonce = f[4]; }
+    std::string id = r.sid + "/" + (P.helloOk ? nonce : "nil");
+    std::string was = P.state;
+    if (was != "up") {
+        P.state = "up";
+        P.ups++;
+        if (primary) {
+            env.log(fmt("NOLA PEER UP (#%d)%s", P.ups, was == "silent" ? fmt(" depois de %.0f s em silencio", now - P.silentAt).c_str() : was == "left" ? fmt(" (voltou %.0f s depois de sair)", now - P.leftAt).c_str() : ""));
+            if (env.maxClients() > 1) env.log(fmt("NOLA PEER view 0 = pid %d up; players %d of %d", env.viewPid(0), playersUp(), env.maxClients() + 1));
+            env.screenClear(scr);
+            if (was == "left") env.screen(scr, tx(T::sess_peer_back), 6);
+        } else {
+            env.log(fmt("NOLA PEER UP pid=%d (view %d, #%d)%s; players %d of %d", pid, v, P.ups,
+                was == "silent" ? fmt(" after %.0f s silent", now - P.silentAt).c_str() : was == "left" ? fmt(" (back %.0f s after leaving)", now - P.leftAt).c_str() : "", playersUp(),
+                env.maxClients() + 1));
+            env.screenClear(scr);
+            if (was == "left") env.screen(scr, fmt(tx(T::sess_view_back).c_str(), pid), 6);
+        }
+    }
+    auto nz = [&](const std::string& s) { return P.helloOk ? s : std::string("nil"); };
+    if (!P.hasId || id != P.id) {
+        bool first = !P.hasId;
+        P.hasId = true;
+        P.id = id; P.sid = r.sid; P.nonce = nonce; P.role = role; P.mod = mod; P.core = core; P.diff = diff; P.manifest = r.manifest; P.detail = r.detail;
+        P.detailChecked = false;
+        P.modWarned = false;
+        P.sessAt = now;
+        P.detailBad = 0;
+        P.sessions++;
+        P.warned = false;
+        if (primary) {
+            env.onNewSession();
+            env.log(fmt("NOLA PEER SESSION #%d%s: papel=%s mod=%s modulo=%s dificuldade=%s id=%s", P.sessions, first ? "" : " (o outro lado relancou)", nz(role).c_str(),
+                nz(mod).c_str(), nz(core).c_str(), nz(diff).c_str(), id.c_str()));
+        } else {
+            env.log(fmt("NOLA PEER SESSION pid=%d (view %d) #%d%s: role=%s mod=%s core=%s diff=%s id=%s", pid, v, P.sessions, first ? "" : " (new game on that slot)", nz(role).c_str(),
+                nz(mod).c_str(), nz(core).c_str(), nz(diff).c_str(), id.c_str()));
+        }
+    }
+    const std::string who = primary ? std::string("NOLA PEER view 0") : fmt("NOLA PEER pid=%d (view %d)", pid, v);
+    if (!P.warned) {
+        P.warned = true;
+        P.loopback = P.helloOk && nonce == env.myNonce();
+        if (!P.helloOk) {
+            if (primary) env.log("NOLA PEER AVISO: o outro lado nao manda #H (modulo antigo): versoes nao conferidas");
+            else env.log(fmt("NOLA PEER AVISO pid=%d: no #H from that game (old module): versions not checked", pid));
+        } else if (P.loopback) {
+            if (primary) env.log("NOLA PEER: e o nosso proprio snapshot (loopback); papel nao conferido");
+            else env.log(fmt("NOLA PEER pid=%d: our own snapshot (loopback); role not checked", pid));
+        } else {
+            if (primary) {
+                std::string myRole = env.host() ? "host" : "client";
+                if (role == myRole) {
+                    env.log("NOLA PEER ERRO: os dois lados estao com papel=" + role + " (um tem de ser host e o outro client: role.txt)");
+                    env.screen("s2m_session_role", fmt(tx(T::sess_role_both).c_str(), role.c_str()), 20);
+                }
+                if (mod != cleanNum(env.modVer())) env.log("NOLA PEER AVISO: main.lua diferente (aqui " + env.modVer() + ", la " + mod + ")");
+                if (core != cleanNum(env.coreVer())) env.log("NOLA PEER AVISO: s2core.lua diferente (aqui " + env.coreVer() + ", la " + core + ")");
+            } else {
+                if (env.host() && role == "host") {
+                    env.log(fmt("NOLA PEER ERRO pid=%d: that game is also set as host (every joining game must be client: role.txt)", pid));
+                    env.screen("s2m_session_role", fmt(tx(T::sess_role_host_n).c_str(), pid), 20);
+                }
+                if (mod != cleanNum(env.modVer())) env.log(fmt("NOLA PEER AVISO: main.lua differs (here %s, there %s)", env.modVer().c_str(), mod.c_str()));
+                if (core != cleanNum(env.coreVer())) env.log(fmt("NOLA PEER AVISO: s2core.lua differs (here %s, there %s)", env.coreVer().c_str(), core.c_str()));
+            }
+            modCheck(P, who);
+        }
+    }
+    if (!P.detailChecked && !P.loopback && P.helloOk) {
+        if (P.manifest.empty() && !r.manifest.empty()) P.manifest = r.manifest;
+        if (!r.detail.empty()) P.detail = r.detail;
+        if (!P.manifest.empty() || now - P.sessAt >= 5.0) modCheck(P, who);
+    }
+}
+
 }
 
 std::string Val::str() const { return t == 2 ? s : ns(n); }
@@ -257,89 +396,12 @@ void Session::onSnapshot() {
 }
 
 void Session::peerTick() {
-    Peer& P = peer_;
-    double now = env_.clock();
     RemoteInfo r;
     bool have = env_.remote(r);
-    bool fresh = have && !r.left && (now - r.recv) < F("peersilent", 10);
-    if (!fresh) {
-        if (P.state == "up") {
-            P.state = "silent";
-            P.silentAt = now;
-            env_.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT: sem snapshot novo ha %d s (travas soltas, corpo/alvo escondidos, espelhos removidos)", (int)F("peersilent", 10)));
-            env_.onPeerSilent();
-            if (!r.left) env_.screen("s2m_session_peer", tx(T::sess_peer_silent), 0);
-        }
-        if (P.state == "silent" && have && r.left) {
-            P.state = "left";
-            P.leftAt = now;
-            P.lefts++;
-            if (r.local) {
-                log(fmt("NOLA PEER END (#%d): this game ended the co-op session (main menu or session off); no peer notice", P.lefts));
-                env_.screenClear("s2m_session_peer");
-                return;
-            }
-            env_.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT (#%d): %s depois de %.0f s em silencio; jogo segue sozinho", P.lefts, r.bye ? "o outro jogo fechou (BYE)" : "sem resposta (peerleft)", now - P.silentAt));
-            if (env_.maxClients() > 1) log(fmt("NOLA PEER view 0 = pid %d left; players %d of %d", env_.viewPid(0), playersUp(), env_.maxClients() + 1));
-            env_.screenClear("s2m_session_peer");
-            env_.screen("s2m_session_peer", leftMsg(env_.viewPid(0)), F("peerleftmsg", 10));
-        }
-        return;
-    }
-    if (P.live != 1) {
-        if (!P.firstSeen) { P.firstSeen = true; P.firstT = r.t; P.live = -1; }
-        else if (r.t != P.firstT) P.live = 1;
-    }
-    std::string role, mod, core, diff, nonce;
-    auto f = split(r.hello, ',');
-    P.helloOk = !r.hello.empty() && f.size() == 5;
-    if (P.helloOk) { role = f[0]; mod = f[1]; core = f[2]; diff = f[3]; nonce = f[4]; }
-    std::string id = r.sid + "/" + (P.helloOk ? nonce : "nil");
-    std::string was = P.state;
-    if (was != "up") {
-        P.state = "up";
-        P.ups++;
-        log(fmt("NOLA PEER UP (#%d)%s", P.ups, was == "silent" ? fmt(" depois de %.0f s em silencio", now - P.silentAt).c_str() : was == "left" ? fmt(" (voltou %.0f s depois de sair)", now - P.leftAt).c_str() : ""));
-        if (env_.maxClients() > 1) log(fmt("NOLA PEER view 0 = pid %d up; players %d of %d", env_.viewPid(0), playersUp(), env_.maxClients() + 1));
-        env_.screenClear("s2m_session_peer");
-        if (was == "left") env_.screen("s2m_session_peer", tx(T::sess_peer_back), 6);
-    }
-    auto nz = [&](const std::string& s) { return P.helloOk ? s : std::string("nil"); };
-    if (!P.hasId || id != P.id) {
-        bool first = !P.hasId;
-        P.hasId = true;
-        P.id = id; P.sid = r.sid; P.nonce = nonce; P.role = role; P.mod = mod; P.core = core; P.diff = diff; P.manifest = r.manifest; P.detail = r.detail;
-        P.detailChecked = false;
-        P.modWarned = false;
-        P.sessAt = now;
-        P.detailBad = 0;
-        P.sessions++;
-        P.warned = false;
-        env_.onNewSession();
-        log(fmt("NOLA PEER SESSION #%d%s: papel=%s mod=%s modulo=%s dificuldade=%s id=%s", P.sessions, first ? "" : " (o outro lado relancou)", nz(role).c_str(),
-            nz(mod).c_str(), nz(core).c_str(), nz(diff).c_str(), id.c_str()));
-    }
-    if (!P.warned) {
-        P.warned = true;
-        P.loopback = P.helloOk && nonce == env_.myNonce();
-        if (!P.helloOk) log("NOLA PEER AVISO: o outro lado nao manda #H (modulo antigo): versoes nao conferidas");
-        else if (P.loopback) log("NOLA PEER: e o nosso proprio snapshot (loopback); papel nao conferido");
-        else {
-            std::string myRole = env_.host() ? "host" : "client";
-            if (role == myRole) {
-                log("NOLA PEER ERRO: os dois lados estao com papel=" + role + " (um tem de ser host e o outro client: role.txt)");
-                env_.screen("s2m_session_role", fmt(tx(T::sess_role_both).c_str(), role.c_str()), 20);
-            }
-            if (mod != cleanNum(env_.modVer())) log("NOLA PEER AVISO: main.lua diferente (aqui " + env_.modVer() + ", la " + mod + ")");
-            if (core != cleanNum(env_.coreVer())) log("NOLA PEER AVISO: s2core.lua diferente (aqui " + env_.coreVer() + ", la " + core + ")");
-            modCheck(P, "NOLA PEER view 0");
-        }
-    }
-    if (!P.detailChecked && !P.loopback && P.helloOk) {
-        if (P.manifest.empty() && !r.manifest.empty()) P.manifest = r.manifest;
-        if (!r.detail.empty()) P.detail = r.detail;
-        if (!P.manifest.empty() || now - P.sessAt >= 5.0) modCheck(P, "NOLA PEER view 0");
-    }
+    tickPeerSlot(env_, peer_, 0, r, have, env_.clock(), "s2m_session_peer",
+                 [&] { return playersUp(); },
+                 [&](int pid) { return leftMsg(pid); },
+                 [&](Peer& p, const std::string& who) { modCheck(p, who); });
 }
 
 int Session::playersUp() const {
@@ -370,84 +432,10 @@ void Session::viewsTick() {
         }
         RemoteInfo r;
         bool have = env_.remoteView(v, r);
-        int pid = env_.viewPid(v);
-        bool fresh = have && !r.left && (now - r.recv) < F("peersilent", 10);
-        if (!fresh) {
-            if (P.state == "up") {
-                P.state = "silent";
-                P.silentAt = now;
-                env_.log(nola::LogLevel::Warn, fmt("NOLA PEER SILENT pid=%d (view %d): no new snapshot for %d s; players %d of %d", pid, v, (int)F("peersilent", 10), playersUp(), env_.maxClients() + 1));
-                if (!r.left) env_.screen(scr.c_str(), fmt(tx(T::sess_view_silent).c_str(), pid), 0);
-            }
-            if (P.state == "silent" && have && r.left) {
-                P.state = "left";
-                P.leftAt = now;
-                P.lefts++;
-                if (r.local) {
-                    log(fmt("NOLA PEER END pid=%d (view %d, #%d): this game ended the co-op session; no peer notice", pid, v, P.lefts));
-                    env_.screenClear(scr.c_str());
-                    continue;
-                }
-                env_.log(nola::LogLevel::Warn, fmt("NOLA PEER LEFT pid=%d (view %d, #%d): %s after %.0f s silent; players %d of %d", pid, v, P.lefts, r.bye ? "that game closed (BYE)" : "no answer (peerleft)",
-                    now - P.silentAt, playersUp(), env_.maxClients() + 1));
-                env_.screenClear(scr.c_str());
-                env_.screen(scr.c_str(), leftMsg(pid), F("peerleftmsg", 10));
-            }
-            continue;
-        }
-        if (P.live != 1) {
-            if (!P.firstSeen) { P.firstSeen = true; P.firstT = r.t; P.live = -1; }
-            else if (r.t != P.firstT) P.live = 1;
-        }
-        std::string role, mod, core, diff, nonce;
-        auto f = split(r.hello, ',');
-        P.helloOk = !r.hello.empty() && f.size() == 5;
-        if (P.helloOk) { role = f[0]; mod = f[1]; core = f[2]; diff = f[3]; nonce = f[4]; }
-        std::string id = r.sid + "/" + (P.helloOk ? nonce : "nil");
-        std::string was = P.state;
-        if (was != "up") {
-            P.state = "up";
-            P.ups++;
-            log(fmt("NOLA PEER UP pid=%d (view %d, #%d)%s; players %d of %d", pid, v, P.ups,
-                was == "silent" ? fmt(" after %.0f s silent", now - P.silentAt).c_str() : was == "left" ? fmt(" (back %.0f s after leaving)", now - P.leftAt).c_str() : "", playersUp(),
-                env_.maxClients() + 1));
-            env_.screenClear(scr.c_str());
-            if (was == "left") env_.screen(scr.c_str(), fmt(tx(T::sess_view_back).c_str(), pid), 6);
-        }
-        auto nz = [&](const std::string& s) { return P.helloOk ? s : std::string("nil"); };
-        if (!P.hasId || id != P.id) {
-            bool first = !P.hasId;
-            P.hasId = true;
-            P.id = id; P.sid = r.sid; P.nonce = nonce; P.role = role; P.mod = mod; P.core = core; P.diff = diff; P.manifest = r.manifest; P.detail = r.detail;
-            P.detailChecked = false;
-            P.modWarned = false;
-            P.sessAt = now;
-            P.detailBad = 0;
-            P.sessions++;
-            P.warned = false;
-            log(fmt("NOLA PEER SESSION pid=%d (view %d) #%d%s: role=%s mod=%s core=%s diff=%s id=%s", pid, v, P.sessions, first ? "" : " (new game on that slot)", nz(role).c_str(),
-                nz(mod).c_str(), nz(core).c_str(), nz(diff).c_str(), id.c_str()));
-        }
-        if (!P.warned) {
-            P.warned = true;
-            P.loopback = P.helloOk && nonce == env_.myNonce();
-            if (!P.helloOk) log(fmt("NOLA PEER AVISO pid=%d: no #H from that game (old module): versions not checked", pid));
-            else if (P.loopback) log(fmt("NOLA PEER pid=%d: our own snapshot (loopback); role not checked", pid));
-            else {
-                if (env_.host() && role == "host") {
-                    log(fmt("NOLA PEER ERRO pid=%d: that game is also set as host (every joining game must be client: role.txt)", pid));
-                    env_.screen("s2m_session_role", fmt(tx(T::sess_role_host_n).c_str(), pid), 20);
-                }
-                if (mod != cleanNum(env_.modVer())) log(fmt("NOLA PEER AVISO: main.lua differs (here %s, there %s)", env_.modVer().c_str(), mod.c_str()));
-                if (core != cleanNum(env_.coreVer())) log(fmt("NOLA PEER AVISO: s2core.lua differs (here %s, there %s)", env_.coreVer().c_str(), core.c_str()));
-                modCheck(P, fmt("NOLA PEER pid=%d (view %d)", pid, v));
-            }
-        }
-        if (!P.detailChecked && !P.loopback && P.helloOk) {
-            if (P.manifest.empty() && !r.manifest.empty()) P.manifest = r.manifest;
-            if (!r.detail.empty()) P.detail = r.detail;
-            if (!P.manifest.empty() || now - P.sessAt >= 5.0) modCheck(P, fmt("NOLA PEER pid=%d (view %d)", pid, v));
-        }
+        tickPeerSlot(env_, P, v, r, have, now, scr.c_str(),
+                     [&] { return playersUp(); },
+                     [&](int pid) { return leftMsg(pid); },
+                     [&](Peer& p, const std::string& who) { modCheck(p, who); });
     }
 }
 

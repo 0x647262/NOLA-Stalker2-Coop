@@ -45,7 +45,7 @@ cppbuild\build.bat
 tools\nola_build_fast.bat
 tools\nola_build_cached.bat
 
-# Release build (S2X_RELEASE=ON; required when checking table/bridge/dev-guard changes)
+# Release build (copies DLL to cppbuild\Release\; dev/diag tools are safe-off by default in data/flags.tsv)
 powershell -File tools\build_rel.ps1
 # or worktree release helper:
 powershell -File tools\wt.ps1 build <name> -Release

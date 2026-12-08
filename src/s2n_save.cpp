@@ -4,10 +4,6 @@
 #include <string>
 #include <cwctype>
 #include <Windows.h>
-#ifndef S2N_SAVE_TEST
-#include <LuaMadeSimple/LuaMadeSimple.hpp>
-using namespace RC;
-#endif
 
 namespace s2n_save
 {
@@ -107,30 +103,6 @@ namespace s2n_save
         FindClose(h);
         return out;
     }
-
-#ifndef S2N_SAVE_TEST
-    static auto lua_info(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring dir = saved_dir();
-        if (dir.empty()) { lua.set_nil(); lua.set_string("LOCALAPPDATA ausente"); return 2; }
-        std::string stamp;
-        std::wstring plat = scan(dir, stamp);
-        lua.set_string(narrow(dir));
-        lua.set_string(stamp);
-        lua.set_string(narrow(plat));
-        lua.set_string(data(dir, plat, false));
-        return 4;
-    }
-
-    static auto lua_list(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring dir = saved_dir();
-        std::string stamp;
-        std::wstring plat = dir.empty() ? std::wstring() : scan(dir, stamp);
-        lua.set_string(data(dir, plat, true));
-        return 1;
-    }
-#endif
 }
 
 // Pass newest == nullptr to skip scanning Data\*.sav when only dir/stamp/plat are needed.
@@ -170,11 +142,3 @@ extern "C" bool s2n_save_api_folder(std::wstring* out)
     *out = s2n_save::folder();
     return true;
 }
-
-#ifndef S2N_SAVE_TEST
-void s2n_save_register(RC::LuaMadeSimple::Lua& l)
-{
-    l.register_function("s2n_save_info", s2n_save::lua_info);
-    l.register_function("s2n_save_list", s2n_save::lua_list);
-}
-#endif

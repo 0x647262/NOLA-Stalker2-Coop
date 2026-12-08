@@ -55,17 +55,6 @@ struct FakeEnv : Env {
     std::map<int, Remote> vremote;
 
     FakeEnv() {
-        std::ifstream f("D:\\modding\\cpp\\S2CoopPort\\data\\flags_s2core.tsv");
-        std::string line;
-        std::getline(f, line);
-        while (std::getline(f, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            std::vector<std::string> c;
-            std::stringstream ss(line);
-            std::string x;
-            while (std::getline(ss, x, '\t')) c.push_back(x);
-            if (c.size() >= 4 && c[0].size() > 1 && c[0][0] == 's') flags[c[0].substr(1)] = std::stod(c[3]);
-        }
         flags["leashm"] = 350;
         traceFn = [](double, double, double, double, double, double) { return TraceHit{true, false, false, 0}; };
     }

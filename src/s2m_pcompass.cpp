@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "nola_seh.h"
 #include "s2x_hot.h"
 
 #include "s2m_bodies.h"
@@ -33,6 +34,7 @@ namespace
         uint8_t pre[3];
         uint8_t post[2];
     };
+    // Manifest entries in data/hooks.tsv: pcompass.fade0 (24ab1da) and pcompass.fade1 (24ab36c)
     const FadeSite kFade[2] = {{0x24ab1da, {0xF9, 0x81, 0xE1}, {0x0F, 0x84}}, {0x24ab36c, {0x41, 0xF7, 0xC7}, {0x0F, 0x85}}};
     const int kFadeOff = 3;
 
@@ -100,8 +102,7 @@ namespace
     uint64_t mgr()
     {
         uint64_t v = 0;
-        __try { std::memcpy(&v, exe() + kMapMgr, 8); } __except (EXCEPTION_EXECUTE_HANDLER) { v = 0; }
-        return v;
+        return rd_val(exe() + kMapMgr, v) ? v : 0;
     }
 
     bool fade_site_ok(const FadeSite& s, uint8_t& cur)

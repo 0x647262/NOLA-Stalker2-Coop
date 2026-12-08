@@ -1,6 +1,6 @@
 @echo off
 setlocal
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
+call "%~dp0..\_vsenv.cmd" || exit /b 1
 if "%NOLA_LLVM%"=="" set NOLA_LLVM=D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc
 if not exist "%NOLA_LLVM%\bin\clang-cl.exe" (echo SKIP no clang-cl at %NOLA_LLVM% & exit /b 1)
 cd /d "%~dp0"

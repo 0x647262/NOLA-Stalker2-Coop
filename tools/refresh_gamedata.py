@@ -7,7 +7,7 @@ Pipeline:
   4. If --mods-dir is provided: run tools/mod_overlay.py ({bpatch} AST merger) into a
      merged GameData workdir and seed --out-data from vanilla data/ (never dirtying repo data/).
   5. Run all .cfg-driven tools/gen_*.py scripts in strict dependency order
-     (gen_loot_sids BEFORE gen_drop_data; gen_triggers -> gen_qdist -> gen_lockbehind;
+     (gen_loot_sids BEFORE gen_drop_data; gen_triggers -> gen_lockbehind;
       gen_qitems BEFORE gen_qbranch), then tools/gen_x0_data.py --data-dir --rc-out.
 """
 import argparse
@@ -100,10 +100,9 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
         ("gen_vendor.py", py + [gpath("gen_vendor.py"), "--gamedata", gd, "--out", out_data] + (
             ["--inc-out", os.path.join(out_data, "s2n_vend.inc")] if is_custom_out else []
         )),
-        # 3. Cinematics, Triggers -> QDist -> LockBehind
+        # 3. Cinematics, Triggers -> LockBehind
         ("gen_cine.py", py + [gpath("gen_cine.py"), "--gamedata", gd, "--out", out_data]),
         ("gen_triggers.py", py + [gpath("gen_triggers.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_qdist.py", py + [gpath("gen_qdist.py"), "--gamedata", gd, "--in", os.path.join(out_data, "s2u_triggers.tsv"), "--out", os.path.join(out_data, "s2u_triggers.tsv")]),
         ("gen_lockbehind.py", py + [gpath("gen_lockbehind.py"), "--gamedata", gd, "--trig", os.path.join(out_data, "s2u_triggers.tsv"), "--out", os.path.join(out_data, "s2u_lockbehind.tsv")]),
         # 4. Quests (strict order: gen_qitems BEFORE gen_qbranch)
         ("gen_qitems.py", py + [gpath("gen_qitems.py"), "--gamedata", gd, "--out", out_data]),
@@ -122,9 +121,7 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
         cmds.append(("gen_world_data.py", py + [gpath("gen_world_data.py"), "--gamedata", gd, "--out", out_data]))
 
     if check_mode:
-        # Only append --check to generators that support it
-        no_check = {"gen_qdist.py", "gen_lockbehind.py"}
-        cmds = [(n, c + ([] if n in no_check else ["--check"])) for n, c in cmds]
+        cmds = [(n, c + ["--check"]) for n, c in cmds]
     return cmds
 
 

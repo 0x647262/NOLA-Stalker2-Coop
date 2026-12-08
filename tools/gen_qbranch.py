@@ -12,7 +12,7 @@ import s2cfg
 ROOT = os.path.dirname(TOOLS_DIR)
 GD = s2cfg.default_gamedata()
 OUT = os.path.join(ROOT, "data", "s2u_qbranch.tsv")
-COV = os.path.join(ROOT, "data", "s2u_qbranch_cov.tsv")
+COV = os.path.join(ROOT, "tests", "quest", "s2u_qbranch_cov.tsv")
 QITEMS = os.path.join(ROOT, "data", "s2u_qitems.tsv")
 
 KIND = {"SetDialog": "D", "If": "I", "Random": "R", "SetAIBehavior": "B", "Container": "C", "ScheduledContainer": "C", "BridgeEvent": "E",
@@ -194,7 +194,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GD)
     out = a.out or a.pos_out or OUT
-    cov = a.cov or a.pos_cov or (os.path.join(os.path.dirname(os.path.abspath(out)), "s2u_qbranch_cov.tsv") if a.out and not a.cov else COV)
+    is_custom_out = bool(a.out) and os.path.normcase(os.path.abspath(a.out)) != os.path.normcase(os.path.abspath(OUT))
+    cov = a.cov or a.pos_cov or (os.path.join(os.path.dirname(os.path.abspath(out)), "s2u_qbranch_cov.tsv") if is_custom_out and not a.cov else COV)
     reads = defaultdict(set)
     qitems = load_qitems(a.qitems)
     N = quests(gd, reads)

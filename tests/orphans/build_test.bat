@@ -1,5 +1,5 @@
 @echo off
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul
+call "%~dp0..\_vsenv.cmd" || exit /b 1
 cd /d %~dp0
 if not exist out mkdir out
 cl /nologo /std:c++20 /EHsc /W4 /O2 /DS2M_CONSOLE_PURE /I..\..\src /I. /Fo:out\ /Fe:out\test_orphans.exe test_orphans.cpp fake_or.cpp ..\..\src\s2m_wshot.cpp ..\..\src\s2m_aiwatch.cpp ..\..\src\s2m_console.cpp

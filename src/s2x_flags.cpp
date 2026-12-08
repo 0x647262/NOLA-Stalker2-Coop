@@ -1,11 +1,13 @@
 #include "s2x_int.h"
 #include "nola_diag.h"
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -133,7 +135,11 @@ namespace x0::in
     static FlagNotify g_notify;
     static HcAdoptHook g_hc_hook;
     static bool g_tablesLoaded = false;
-    void flags_set_notify(FlagNotify n) { g_notify = std::move(n); }
+    void flags_set_notify(FlagNotify n)
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_flags_mu);
+        g_notify = std::move(n);
+    }
     void flags_set_hc_hook(HcAdoptHook h)
     {
         std::lock_guard<std::recursive_mutex> g(g_flags_mu);
@@ -142,8 +148,14 @@ namespace x0::in
     struct FlagNote { std::string k; Val before, after; };
     static void fire_notes(const std::vector<FlagNote>& notes)
     {
-        if (!g_notify) return;
-        for (const auto& n : notes) g_notify(n.k, n.before, n.after);
+        if (notes.empty()) return;
+        FlagNotify cb;
+        {
+            std::lock_guard<std::recursive_mutex> lk(g_flags_mu);
+            cb = g_notify;
+        }
+        if (!cb) return;
+        for (const auto& n : notes) cb(n.k, n.before, n.after);
     }
 
     bool dev_locked(std::string_view) { return false; }
@@ -301,6 +313,7 @@ namespace x0::in
     bool Flags::set(std::string_view k, const Val& v, std::vector<std::string>* logs, std::string_view why)
     {
         FlagNote note;
+        FlagNotify cb;
         bool changed = false;
         {
             std::lock_guard<std::recursive_mutex> g(g_flags_mu);
@@ -311,9 +324,10 @@ namespace x0::in
             e.sync_atomics();
             if (logs) logs->push_back("NOLA x0 cfg: " + std::string(k) + " " + before.str() + " -> " + v.str() + " (" + std::string(why) + ")");
             note = {std::string(k), std::move(before), v};
+            cb = g_notify;
             changed = true;
         }
-        if (changed && g_notify) g_notify(note.k, note.before, note.after);
+        if (changed && cb) cb(note.k, note.before, note.after);
         return changed;
     }
 
@@ -595,22 +609,22 @@ namespace x0
         struct FlagCbEnt { Mod m; std::string key; FlagCb cb; };
         std::vector<FlagCbEnt>& flag_cbs() { static std::vector<FlagCbEnt> v; return v; }
         std::vector<std::string>& flag_logs() { static std::vector<std::string> v; return v; }
-        bool g_notify_init = false;
+        std::once_flag g_notify_init;
         void ensure_notify()
         {
-            if (g_notify_init) return;
-            g_notify_init = true;
-            in::flags_set_notify([](const std::string& k, const Val& a, const Val& b) {
-                if (k == "nloglvl" || k == "nlogdebug") in::sync_log_flags();
-                auto& cbs = flag_cbs();
-                for (size_t i = 0; i < cbs.size(); ++i)
-                {
-                    const auto c = cbs[i];
-                    if (!(c.key.empty() || c.key == k)) continue;
-                    if (c.m != Mod::x0 && !port(c.m)) continue;
-                    try { c.cb(k, a, b); }
-                    catch (...) { log(LogLevel::Error, "NOLA x0 flags: on_flag callback of " + std::string(mod_name(c.m)) + " threw for " + k); }
-                }
+            std::call_once(g_notify_init, [] {
+                in::flags_set_notify([](const std::string& k, const Val& a, const Val& b) {
+                    if (k == "nloglvl" || k == "nlogdebug") in::sync_log_flags();
+                    auto& cbs = flag_cbs();
+                    for (size_t i = 0; i < cbs.size(); ++i)
+                    {
+                        const auto c = cbs[i];
+                        if (!(c.key.empty() || c.key == k)) continue;
+                        if (c.m != Mod::x0 && !port(c.m)) continue;
+                        try { c.cb(k, a, b); }
+                        catch (...) { log(LogLevel::Error, "NOLA x0 flags: on_flag callback of " + std::string(mod_name(c.m)) + " threw for " + k); }
+                    }
+                });
             });
         }
         void flush_logs()

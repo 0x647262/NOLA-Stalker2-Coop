@@ -40,6 +40,10 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
 
+      - name: Validate CI data tables and s2x_data.rc
+        shell: pwsh
+        run: uv run --no-project python -I tools/check_ci_data.py
+
       - name: MSVC at the BuildTools path the test scripts call
         shell: pwsh
         run: |

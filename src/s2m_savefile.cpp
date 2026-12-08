@@ -683,9 +683,9 @@ namespace s2m_savefile
 
     auto Names::parse(const std::string& b) -> void
     {
-        if (b.size() < 9) throw Unk("raw too short");
+        if (b.size() < kOffNameTable + 4) throw Unk("raw too short");
         if (!known_version(u32at(b, 0))) throw Unk("raw version " + hx(u32at(b, 0)));
-        nto = u32at(b, 5);
+        nto = u32at(b, kOffNameTable);
         if (nto >= b.size()) throw Unk("name table offset past end");
         groups.clear();
         index.clear();
@@ -1230,6 +1230,7 @@ namespace s2m_savefile
         if (o.vitals)
             for (int k = 0; k < 8; ++k) put32(ub, hu.atU148 - hu.at + 4 * k, du.u148[k]);
         if (!o.keepPos) ub.replace(hu.atPos - hu.at, 12, db, du.atPos, 12);
+        if (o.hasOverridePos && hu.atPos > hu.at) patch_pos(ub, hu.atPos - hu.at, o.overridePos);
         std::string nu;
         size_t a = hu.at, cur = hu.at;
         const std::pair<std::pair<size_t, size_t>, const std::string*> pieces[] = {
@@ -1252,7 +1253,7 @@ namespace s2m_savefile
         out.append(hb, hc->end, hn.nto - hc->end);
         uint32_t nto = (uint32_t)out.size();
         out += hn.blob();
-        put32(out, 5, nto);
+        put32(out, kOffNameTable, nto);
         rep.hostIds = hids;
         rep.donorIds = dids;
         for (uint32_t x : dids) rep.idmap.push_back({x, idmap[x]});
@@ -1270,9 +1271,41 @@ namespace s2m_savefile
         return splice(hb, hP, db, dP, o, rep);
     }
 
+    auto patch_pos(std::vector<uint8_t>& raw, size_t atPos, const float xyz[3]) -> bool
+    {
+        if (!xyz || atPos == 0 || atPos > raw.size() || raw.size() - atPos < 12) return false;
+        for (int k = 0; k < 3; ++k)
+        {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &xyz[k], 4);
+            const size_t off = atPos + (size_t)k * 4;
+            raw[off + 0] = static_cast<uint8_t>(bits & 0xffu);
+            raw[off + 1] = static_cast<uint8_t>((bits >> 8) & 0xffu);
+            raw[off + 2] = static_cast<uint8_t>((bits >> 16) & 0xffu);
+            raw[off + 3] = static_cast<uint8_t>((bits >> 24) & 0xffu);
+        }
+        return true;
+    }
+
+    auto patch_pos(std::string& raw, size_t atPos, const float xyz[3]) -> bool
+    {
+        if (!xyz || atPos == 0 || atPos > raw.size() || raw.size() - atPos < 12) return false;
+        for (int k = 0; k < 3; ++k)
+        {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &xyz[k], 4);
+            const size_t off = atPos + (size_t)k * 4;
+            raw[off + 0] = static_cast<char>(static_cast<uint8_t>(bits & 0xffu));
+            raw[off + 1] = static_cast<char>(static_cast<uint8_t>((bits >> 8) & 0xffu));
+            raw[off + 2] = static_cast<char>(static_cast<uint8_t>((bits >> 16) & 0xffu));
+            raw[off + 3] = static_cast<char>(static_cast<uint8_t>((bits >> 24) & 0xffu));
+        }
+        return true;
+    }
+
     auto file_split(const std::string& file, uint32_t& rawSize, std::string& stream, std::string& err) -> bool
     {
-        if (file.size() < 12) { err = "file too short"; return false; }
+        if (file.size() < kMinSavBytes) { err = "file too short"; return false; }
         uint32_t stored = u32at(file, file.size() - 4);
         uint32_t c = crc32(file.data(), file.size() - 4);
         if (stored != c) { err = "crc mismatch stored " + hx(stored) + " computed " + hx(c); return false; }

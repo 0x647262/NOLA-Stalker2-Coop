@@ -18,7 +18,7 @@ namespace s2m_wsplice
         uint32_t rs = 0;
         std::string st;
         if (!file_split(file, rs, st, err)) return false;
-        if (rs < 16) { err = "raw size " + std::to_string(rs); return false; }
+        if (rs < kMinRawBytes) { err = "raw size " + std::to_string(rs); return false; }
         if (rs > kMaxRawSize)
         {
             err = "raw size " + std::to_string(rs) + " above the " + std::to_string(kMaxRawSize) + " B cap";
@@ -87,6 +87,8 @@ namespace s2m_wsplice
             out.hostInv = invStr(wc);
             if (fresh)
             {
+                if (o.hasOverridePos && wP.unit.atPos > 0)
+                    s2m_savefile::patch_pos(rw, wP.unit.atPos, o.overridePos);
                 out.items = wc.items.size();
                 out.money = wc.money;
                 raw = std::move(rw);

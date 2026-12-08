@@ -20,6 +20,8 @@
 #include "s2m_solo_logic.h"
 #include "s2x.h"
 #include "nola_diag.h"
+#include "nola_seh.h"
+#include "nola_utf.h"
 
 extern "C" bool s2m_lock_dialog_shown();
 extern "C" unsigned long long s2m_lock_dialog_view();
@@ -36,30 +38,7 @@ namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
 
-    bool rd_seh(const void* p, void* out, size_t n)
-    {
-        __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool wr_seh(void* p, const void* in, size_t n)
-    {
-        __try { std::memcpy(p, in, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    std::string w2u_solo(const std::wstring& w)
-    {
-        if (w.empty()) return {};
-        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-        if (n <= 0) return {};
-        std::string s((size_t)n, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-        return s;
-    }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
+    std::string w2u_solo(const std::wstring& w) { return nola::utf::w2u(w); }
 
     const uint32_t kSlmGlobal = 0xa2c8698;
     const uint32_t kAsmGlobal = 0xa2c86a0;
@@ -491,8 +470,8 @@ namespace
         bool held = false, heldDone = false, playDone = false;
         size_t cursor = 0;
         int passes = 0;
-        ULONGLONG passAt = 0;
-        ULONGLONG passStart = 0;
+        double passAt = 0;
+        double passStart = 0;
         int ok = 0, bad = 0;
     } g_sw;
 
@@ -504,20 +483,17 @@ namespace
             x0::logf("NOLA solo: qmuteact %s: CustomConsoleManagerAA ausente, nada encerrado", when);
             return true;
         }
+        const double chunkStart = x0::now();
         if (g_sw.cursor == 0)
         {
             g_sw.ok = 0;
             g_sw.bad = 0;
-            g_sw.passStart = GetTickCount64();
+            g_sw.passStart = chunkStart;
             InterlockedExchange(&g_swStarts, 0);
             InterlockedExchange(&g_swOn, 1);
         }
-        LARGE_INTEGER f{}, a{}, b{};
-        QueryPerformanceFrequency(&f);
-        QueryPerformanceCounter(&a);
         const std::wstring activeLow = scene_active_low();
         size_t end = std::min(g_md.size(), g_sw.cursor + budget);
-        double dn = x0::now();
         for (size_t i = g_sw.cursor; i < end; ++i)
         {
             const std::wstring& low = i < g_mdLow.size() ? g_mdLow[i] : g_md[i];
@@ -526,7 +502,7 @@ namespace
                 if (nola::diag::enabled())
                 {
                     std::string sidUtf8 = w2u_solo(g_md[i]);
-                    nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid-skipped", dn, [&] {
+                    nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid-skipped", chunkStart, [&] {
                         return "NOLA B5 qmuteact sweep skipped active scene SID " + sidUtf8;
                     });
                 }
@@ -535,7 +511,7 @@ namespace
             if (g_scActive && nola::diag::enabled() && g_scn.count(low))
             {
                 std::string sidUtf8 = w2u_solo(g_md[i]);
-                nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid", dn, [&] {
+                nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid", chunkStart, [&] {
                     return "NOLA B5 qmuteact sweep ends scene SID " + sidUtf8 + " while the client follows scene '" +
                            w2u_solo(g_scAllow) + "'";
                 });
@@ -545,8 +521,8 @@ namespace
             if (c.run()) ++g_sw.ok;
             else ++g_sw.bad;
         }
-        QueryPerformanceCounter(&b);
-        double ms = f.QuadPart ? 1000.0 * double(b.QuadPart - a.QuadPart) / double(f.QuadPart) : -1;
+        const double chunkEnd = x0::now();
+        const double ms = (chunkEnd - chunkStart) * 1000.0;
         g_sw.cursor = end;
         if (g_sw.cursor < g_md.size())
         {
@@ -555,8 +531,9 @@ namespace
         }
         g_sw.cursor = 0;
         InterlockedExchange(&g_swOn, 0);
+        const unsigned long long passMs = chunkEnd > g_sw.passStart ? static_cast<unsigned long long>((chunkEnd - g_sw.passStart) * 1000.0) : 0ULL;
         x0::logf("NOLA solo: qmuteact %s: XEndQuestNodeBySID em %d nos SetDialog de missoes so do host (%d ok, %d falharam) em %llu ms, inicios de missao pendentes %d, inicios dos nos varridos durante a varredura %d", when,
-                 (int)g_md.size(), g_sw.ok, g_sw.bad, (unsigned long long)(GetTickCount64() - g_sw.passStart), pend, (int)g_swStarts);
+                 (int)g_md.size(), g_sw.ok, g_sw.bad, passMs, pend, (int)g_swStarts);
         return true;
     }
 
@@ -591,10 +568,10 @@ namespace
             g_sw.playDone = true;
             return;
         }
-        if (g_sw.cursor == 0 && GetTickCount64() < g_sw.passAt) return;
+        if (g_sw.cursor == 0 && x0::now() < g_sw.passAt) return;
         if (!sweep_chunk(g_sw.held ? "missoes liberadas depois da carga" : "carga nova", pend, budget)) return;
         g_sw.passes += 1;
-        g_sw.passAt = GetTickCount64() + static_cast<ULONGLONG>(std::max(0, static_cast<int>(x0::fi("qmutegap", 2000))));
+        g_sw.passAt = x0::now() + static_cast<double>(std::max(0, static_cast<int>(x0::fi("qmutegap", 2000)))) / 1000.0;
         if (g_sw.passes >= passes) g_sw.playDone = true;
     }
 
@@ -686,7 +663,7 @@ namespace
         unsigned long long hView = 0;
         unsigned long long hPrevView = 0;
         bool vid = false;
-        long long epoch = (long long)(GetTickCount64() / 1000);
+        long long epoch = x0::wall_ms() / 1000;
         bool seen = false;
         long long cEp = 0;
         int cSeq = 0;

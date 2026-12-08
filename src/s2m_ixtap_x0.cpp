@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -38,19 +39,23 @@ namespace
 
     using TapFn = void(__fastcall*)(int64_t);
     using Ipu4Fn = void(__fastcall*)(int64_t, int64_t, int64_t, int64_t);
-    uint64_t g_tramp = 0;
-    uint64_t g_holdTramp = 0;
-    uint64_t g_skipDlgTramp = 0;
-    uint64_t g_skipCineTramp = 0;
+    uint64_t g_trampRaw = 0;
+    uint64_t g_holdTrampRaw = 0;
+    uint64_t g_skipDlgTrampRaw = 0;
+    uint64_t g_skipCineTrampRaw = 0;
+    std::atomic<uint64_t> g_tramp{0};
+    std::atomic<uint64_t> g_holdTramp{0};
+    std::atomic<uint64_t> g_skipDlgTramp{0};
+    std::atomic<uint64_t> g_skipCineTramp{0};
     PLH::x64Detour* g_det = nullptr;
     PLH::x64Detour* g_holdDet = nullptr;
     PLH::x64Detour* g_skipDlgDet = nullptr;
     PLH::x64Detour* g_skipCineDet = nullptr;
     bool g_tried = false;
     bool g_extraTried = false;
-    s2m_ixtap::Probe g_probe = nullptr;
-    s2m_ixtap::Gate g_gate = nullptr;
-    s2m_ixtap::Gate g_skipGate = nullptr;
+    std::atomic<s2m_ixtap::Probe> g_probe{nullptr};
+    std::atomic<s2m_ixtap::Gate> g_gate{nullptr};
+    std::atomic<s2m_ixtap::Gate> g_skipGate{nullptr};
     std::mutex g_mu;
     std::string g_act;
     std::string g_lastAct;
@@ -112,8 +117,9 @@ namespace
 
     void note()
     {
-        if (!g_probe) return;
-        std::string a = g_probe();
+        auto probe = g_probe.load(std::memory_order_acquire);
+        if (!probe) return;
+        std::string a = probe();
         if (a.empty()) return;
         InterlockedIncrement64(&g_taps);
         std::lock_guard<std::mutex> g(g_mu);
@@ -128,43 +134,58 @@ namespace
         InterlockedIncrement64(&g_calls);
         if (tap_seh(ipu))
         {
-            if (g_gate && g_gate()) return;
+            auto gate = g_gate.load(std::memory_order_acquire);
+            if (gate && gate()) return;
             note();
         }
-        reinterpret_cast<TapFn>(g_tramp)(ipu);
+        uint64_t tr = g_tramp.load(std::memory_order_acquire);
+        if (!tr) tr = g_trampRaw;
+        if (tr) reinterpret_cast<TapFn>(tr)(ipu);
     }
 
     void __fastcall hold_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
-        if ((a2 & 1) == 0 && g_gate && g_gate())
+        if ((a2 & 1) == 0)
         {
-            LONG64 n = InterlockedIncrement64(&g_holdBlocks);
-            log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
-            return;
+            auto gate = g_gate.load(std::memory_order_acquire);
+            if (gate && gate())
+            {
+                LONG64 n = InterlockedIncrement64(&g_holdBlocks);
+                log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
+                return;
+            }
         }
-        reinterpret_cast<Ipu4Fn>(g_holdTramp)(a1, a2, a3, a4);
+        uint64_t tr = g_holdTramp.load(std::memory_order_acquire);
+        if (!tr) tr = g_holdTrampRaw;
+        if (tr) reinterpret_cast<Ipu4Fn>(tr)(a1, a2, a3, a4);
     }
 
     void __fastcall skip_dlg_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
-        if (g_skipGate && g_skipGate())
+        auto gate = g_skipGate.load(std::memory_order_acquire);
+        if (gate && gate())
         {
             LONG64 n = InterlockedIncrement64(&g_skipBlocks);
             log_block_rate(g_lastSkipLogMs, "SkipDialogIPU", n);
             return;
         }
-        reinterpret_cast<Ipu4Fn>(g_skipDlgTramp)(a1, a2, a3, a4);
+        uint64_t tr = g_skipDlgTramp.load(std::memory_order_acquire);
+        if (!tr) tr = g_skipDlgTrampRaw;
+        if (tr) reinterpret_cast<Ipu4Fn>(tr)(a1, a2, a3, a4);
     }
 
     void __fastcall skip_cine_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
     {
-        if (g_skipGate && g_skipGate())
+        auto gate = g_skipGate.load(std::memory_order_acquire);
+        if (gate && gate())
         {
             LONG64 n = InterlockedIncrement64(&g_skipBlocks);
             log_block_rate(g_lastSkipLogMs, "SkipCutsceneIPU", n);
             return;
         }
-        reinterpret_cast<Ipu4Fn>(g_skipCineTramp)(a1, a2, a3, a4);
+        uint64_t tr = g_skipCineTramp.load(std::memory_order_acquire);
+        if (!tr) tr = g_skipCineTrampRaw;
+        if (tr) reinterpret_cast<Ipu4Fn>(tr)(a1, a2, a3, a4);
     }
 
     void install_extra_ipus(uintptr_t singleFn)
@@ -183,7 +204,7 @@ namespace
         const uintptr_t base = reinterpret_cast<uintptr_t>(exe());
         auto hook_cdo = [&](const wchar_t* path, const char* label, int targetSlot, bool followTailJmp,
                             uintptr_t skip1, uintptr_t skip2, Ipu4Fn cb,
-                            PLH::x64Detour*& det, uint64_t& tr) -> uintptr_t {
+                            PLH::x64Detour*& det, std::atomic<uint64_t>& tr, uint64_t& rawTr) -> uintptr_t {
             x0::Ref cdo = x0::find_path(path);
             if (!cdo)
             {
@@ -222,23 +243,26 @@ namespace
                          label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base), (unsigned)b0);
                 return 0;
             }
-            det = new x0::hot::Detour((uint64_t)target, (uint64_t)cb, &tr);
+            rawTr = 0;
+            det = new x0::hot::Detour((uint64_t)target, (uint64_t)cb, &rawTr);
             if (!det->hook())
             {
                 delete det;
                 det = nullptr;
-                tr = 0;
+                rawTr = 0;
+                tr.store(0, std::memory_order_release);
                 x0::logf("NOLA ixtap: hook %s fail (slot %d, vtable_rva=0x%llx, target_rva=0x%llx, detour failed)",
                          label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
                 return 0;
             }
+            tr.store(rawTr, std::memory_order_release);
             x0::logf("NOLA ixtap: hook %s ok (slot %d, vtable_rva=0x%llx, target_rva=0x%llx)",
                      label, targetSlot, (unsigned long long)(fn - base), (unsigned long long)(target - base));
             return target;
         };
-        uintptr_t holdFn = hook_cdo(L"/Script/Stalker2.Default__HoldIPU", "HoldIPU", pressSlot, true, 0, 0, &hold_detour, g_holdDet, g_holdTramp);
-        uintptr_t skipDlgFn = hook_cdo(L"/Script/Stalker2.Default__SkipDialogIPU", "SkipDialogIPU", pressSlot, false, holdFn, 0, &skip_dlg_detour, g_skipDlgDet, g_skipDlgTramp);
-        hook_cdo(L"/Script/Stalker2.Default__SkipCutsceneIPU", "SkipCutsceneIPU", pressSlot, false, holdFn, skipDlgFn, &skip_cine_detour, g_skipCineDet, g_skipCineTramp);
+        uintptr_t holdFn = hook_cdo(L"/Script/Stalker2.Default__HoldIPU", "HoldIPU", pressSlot, true, 0, 0, &hold_detour, g_holdDet, g_holdTramp, g_holdTrampRaw);
+        uintptr_t skipDlgFn = hook_cdo(L"/Script/Stalker2.Default__SkipDialogIPU", "SkipDialogIPU", pressSlot, false, holdFn, 0, &skip_dlg_detour, g_skipDlgDet, g_skipDlgTramp, g_skipDlgTrampRaw);
+        hook_cdo(L"/Script/Stalker2.Default__SkipCutsceneIPU", "SkipCutsceneIPU", pressSlot, false, holdFn, skipDlgFn, &skip_cine_detour, g_skipCineDet, g_skipCineTramp, g_skipCineTrampRaw);
     }
 }
 
@@ -246,7 +270,7 @@ namespace s2m_ixtap
 {
     bool install(Probe p)
     {
-        g_probe = p;
+        g_probe.store(p, std::memory_order_release);
         if (g_det)
         {
             install_extra_ipus((uintptr_t)(exe() + 0xf8bce6));
@@ -261,23 +285,26 @@ namespace s2m_ixtap
             x0::log("NOLA pupanim: toque de interacao (exe+0xf8bce6) com bytes diferentes do esperado: portas, itens e interruptores nao mandam acao (paix sem gancho)");
             return false;
         }
-        g_det = new x0::hot::Detour((uint64_t)f, (uint64_t)&tap_detour, &g_tramp);
+        g_trampRaw = 0;
+        g_det = new x0::hot::Detour((uint64_t)f, (uint64_t)&tap_detour, &g_trampRaw);
         if (!g_det->hook())
         {
             delete g_det;
             g_det = nullptr;
-            g_tramp = 0;
+            g_trampRaw = 0;
+            g_tramp.store(0, std::memory_order_release);
             x0::log("NOLA pupanim: gancho do toque de interacao falhou: portas, itens e interruptores nao mandam acao");
             return false;
         }
+        g_tramp.store(g_trampRaw, std::memory_order_release);
         x0::log("NOLA pupanim: gancho do toque de interacao instalado (exe+0xf8bce6 SingleClickIPU)");
         install_extra_ipus((uintptr_t)f);
         return true;
     }
-    void gate(Gate g) { g_gate = g; }
+    void gate(Gate g) { g_gate.store(g, std::memory_order_release); }
     void skip_gate(Gate g)
     {
-        g_skipGate = g;
+        g_skipGate.store(g, std::memory_order_release);
         if (g_det) install_extra_ipus((uintptr_t)(exe() + 0xf8bce6));
     }
     bool take(std::string& actor)

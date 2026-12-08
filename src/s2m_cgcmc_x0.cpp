@@ -14,6 +14,7 @@
 #include "s2x.h"
 #include "s2m_cgc.h"
 #include "s2m_cgcmc_logic.h"
+#include "nola_seh.h"
 
 extern "C" bool s2m_alife_disarm_unit(void* unit, const char* site);
 extern "C" bool s2m_alife_unit_bad98(void* unit, const char* site);
@@ -27,12 +28,6 @@ namespace
     x0::Flag F_al("alifemc");
 
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
 
     using OffFn = uint64_t(__fastcall*)(int64_t, int64_t);
     using RingFn = uint64_t(__fastcall*)(int64_t, float*, int);

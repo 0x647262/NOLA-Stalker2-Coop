@@ -1,4 +1,6 @@
 #include "s2m_travel.h"
+#include "s2m_hubs.h"
+#include "s2m_mq_logic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,22 +85,6 @@ std::string unescape(const std::string& v) {
     }
     return o;
 }
-
-struct GuidePoint {
-    const char* sid;
-    double x, y, z;
-};
-
-const GuidePoint kGuidePoints[] = {
-    {"terricon", 421180, 412370, 2120},      {"asylum", 478540, 526470, 340},
-    {"sultansk", 665202, 617990, 252},       {"rookievillage", 445964, 657845, -2349},
-    {"concreteplant", 498260, 379420, 849},  {"rostok", 321267, 412054, 360},
-    {"yanov", 215900, 270210, 946},          {"malahit", 107594, 471669, 424},
-    {"himzavod", 318986, 526376, 613},       {"zalesie", 398700, 545500, 990},
-    {"pripyat", 232150, 159790, 1114},       {"kazkovy", 259517, 599445, 568},
-    {"purification_facility", 409220, 258260, 1040},
-    {"bunker", 384673, 341937, 565},
-};
 
 }
 
@@ -197,26 +183,7 @@ bool Travel::loadCine(const std::string& tsvText) {
 }
 
 bool Travel::isMain(const std::string& sid) {
-    if (sid.rfind("Arch_Bossfight", 0) == 0) return true;
-    if (sid.rfind("Arch_E", 0) == 0) {
-        size_t i = 6;
-        size_t j = spanWhile(sid, i, isDigit);
-        if (j > i && j < sid.size() && sid[j] == '_') return true;
-    }
-    if (sid.size() > 1 && sid[0] == 'E') {
-        size_t j = spanWhile(sid, 1, isDigit);
-        if (j > 1 && sid.compare(j, 5, "_Duga") == 0) return true;
-    }
-    size_t s = 0;
-    if (sid.rfind("C_", 0) == 0) s = 2;
-    if (s >= sid.size() || sid[s] != 'E') return false;
-    size_t d = spanWhile(sid, s + 1, isDigit);
-    if (d == s + 1 || d >= sid.size() || sid[d] != '_') return false;
-    size_t a = spanWhile(sid, d + 1, isAlpha);
-    if (a == d + 1) return false;
-    std::string k = sid.substr(d + 1, a - d - 1);
-    if (k == "MQ") return true;
-    return k.rfind("Boss", 0) == 0 || k.rfind("Flashback", 0) == 0;
+    return s2m::mq::is_main_sid(sid);
 }
 
 void Travel::mqSeen(const std::string& sid) {
@@ -1032,7 +999,7 @@ const char* Travel::ftNear(double x, double y, double z, double& dist) {
     const char* best = nullptr;
     bool have = false;
     double bd = 0;
-    for (const GuidePoint& g : kGuidePoints) {
+    for (const s2m::hubs::HubPoint& g : s2m::hubs::kHubs) {
         double d = std::sqrt((x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) + (z - g.z) * (z - g.z));
         if (!have || d < bd) {
             best = g.sid;

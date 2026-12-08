@@ -1,5 +1,6 @@
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
+#include "s2m_mq_logic.h"
 #include "s2m_pop.h"
 #include "nola_diag.h"
 
@@ -51,44 +52,7 @@ namespace s2m_lock
 
         bool has(const Ref& r) { return r.raw != nullptr; }
 
-        bool starts(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
-
-        bool match_q(std::string_view s, size_t pos, std::string& letters)
-        {
-            if (pos >= s.size() || s[pos] != 'E') return false;
-            size_t i = pos + 1, d0 = i;
-            while (i < s.size() && digit(s[i])) ++i;
-            if (i == d0 || i >= s.size() || s[i] != '_') return false;
-            ++i;
-            size_t l0 = i;
-            while (i < s.size() && alpha(s[i])) ++i;
-            if (i == l0) return false;
-            letters = std::string(s.substr(l0, i - l0));
-            return true;
-        }
-
-        bool is_main_sid(std::string_view sid)
-        {
-            if (starts(sid, "Arch_Bossfight")) return true;
-            if (starts(sid, "Arch_E"))
-            {
-                size_t i = 6, d0 = i;
-                while (i < sid.size() && digit(sid[i])) ++i;
-                if (i > d0 && i < sid.size() && sid[i] == '_') return true;
-            }
-            if (sid.size() > 1 && sid[0] == 'E')
-            {
-                size_t i = 1, d0 = i;
-                while (i < sid.size() && digit(sid[i])) ++i;
-                if (i > d0 && starts(sid.substr(i), "_Duga")) return true;
-            }
-            std::string k;
-            bool got = false;
-            if (starts(sid, "C_")) got = match_q(sid, 2, k);
-            if (!got) got = match_q(sid, 0, k);
-            if (!got) return false;
-            return k == "MQ" || starts(k, "Boss") || starts(k, "Flashback");
-        }
+        using s2m::mq::is_main_sid;
 
         struct ChoiceTable
         {

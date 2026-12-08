@@ -13,7 +13,9 @@
 #include "s2m_bodies.h"
 #include "s2n_nat_api.h"
 #include "nola_diag.h"
+#include "nola_math.h"
 #include "nola_time.h"
+#include "nola_utf.h"
 #include "s2m_wshot_fx_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
@@ -246,12 +248,27 @@ namespace s2m_wshot
         std::string sf(const char* f, ...)
         {
             char b[2048];
-            va_list a;
+            va_list a, a2;
             va_start(a, f);
+            va_copy(a2, a);
             int n = std::vsnprintf(b, sizeof b, f, a);
             va_end(a);
-            if (n < 0) return {};
-            return std::string(b, (size_t)std::min(n, (int)sizeof b - 1));
+            if (n < 0)
+            {
+                va_end(a2);
+                return {};
+            }
+            if (static_cast<size_t>(n) < sizeof b)
+            {
+                va_end(a2);
+                return std::string(b, static_cast<size_t>(n));
+            }
+            std::string out(static_cast<size_t>(n), '\0');
+            int n2 = std::vsnprintf(out.data(), out.size() + 1, f, a2);
+            va_end(a2);
+            if (n2 < 0) return {};
+            out.resize(static_cast<size_t>(std::min(n2, n)));
+            return out;
         }
         void LOG(const std::string& s) { x0::log(s); }
         bool valid(const Ref& r) { return r.valid(); }
@@ -276,12 +293,7 @@ namespace s2m_wshot
         }
         Ref local_pawn() { return x0::first_of(L"BP_Stalker2Character_C"); }
         double d2(double ax, double ay, double bx, double by) { return (ax - bx) * (ax - bx) + (ay - by) * (ay - by); }
-        std::wstring wide(const std::string& s)
-        {
-            std::wstring w;
-            for (char c : s) w.push_back((wchar_t)(unsigned char)c);
-            return w;
-        }
+        std::wstring wide(const std::string& s) { return nola::utf::u2w(s); }
         Ref asset(const std::string& path)
         {
             std::wstring w = wide(path);
@@ -980,7 +992,7 @@ namespace s2m_wshot
                 tr_kill(W.tr.front().c);
                 W.tr.erase(W.tr.begin());
             }
-            double p = R.pitch * 3.14159265358979 / 180, y = R.yaw * 3.14159265358979 / 180;
+            double p = nola::math::deg_to_rad(R.pitch), y = nola::math::deg_to_rad(R.yaw);
             W.tr.push_back({c, L, Vec3{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)}, x0::now()});
         }
 
@@ -1192,10 +1204,10 @@ namespace s2m_wshot
                         Vec3 eye = L;
                         Vec3 q;
                         if (!far && loc(wc, q)) eye = Vec3{q.x, q.y, q.z + x0::fd("wstreye", 64)};
-                        double p = aim->first * 3.14159265358979 / 180, y = aim->second * 3.14159265358979 / 180, D = x0::fd("wstraim", 3000);
+                        double p = nola::math::deg_to_rad(aim->first), y = nola::math::deg_to_rad(aim->second), D = x0::fd("wstraim", 3000);
                         Vec3 t{eye.x + std::cos(p) * std::cos(y) * D, eye.y + std::cos(p) * std::sin(y) * D, eye.z + std::sin(p) * D};
                         double dx = t.x - L.x, dy = t.y - L.y, dz = t.z - L.z, h = std::sqrt(dx * dx + dy * dy);
-                        TR = Rot{std::atan2(dz, h) * 180 / 3.14159265358979, std::atan2(dy, dx) * 180 / 3.14159265358979, 0};
+                        TR = Rot{nola::math::rad_to_deg(std::atan2(dz, h)), nola::math::rad_to_deg(std::atan2(dy, dx)), 0};
                         W.s.pdir++;
                     }
                     Ref c = spawn_fx(nf, wc, ts, L, TR);
@@ -1235,7 +1247,7 @@ namespace s2m_wshot
             {
                 // A far body cannot report a muzzle socket; step the flash/trace
                 // slightly forward so it does not sit inside the partner mesh.
-                double y = a.yaw * 3.14159265358979 / 180;
+                double y = nola::math::deg_to_rad(a.yaw);
                 L.x += std::cos(y) * 18;
                 L.y += std::sin(y) * 18;
             }

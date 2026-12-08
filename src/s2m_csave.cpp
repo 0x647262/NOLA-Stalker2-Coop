@@ -8,7 +8,10 @@
 #include <string>
 #include <vector>
 
+#include "nola_seh.h"
+#include "nola_utf.h"
 #include "s2m_csave_logic.h"
+#include "s2n_offsets.h"
 #include "s2x.h"
 
 extern "C" void s2n_save_api_set_folder(const std::wstring* f);
@@ -18,24 +21,14 @@ namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
 
-    bool rd_seh(const void* p, void* out, size_t n)
-    {
-        __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
     const uint32_t kCmGlobal = 0xa2c8690;
     const uint32_t kSlmGlobal = 0xa2c8698;
-    const uint32_t kCmPath = 0xE0;
-    const uint32_t kSlmPath = 0x118;
-    const uint32_t kCmCount = 0x148;
-    const uint32_t kCmCur = 0x150;
-    const uint32_t kCmWriting = 0x238;
-    const uint32_t kCmWriteAgain = 0x239;
+    using s2n::off::kCmPath;
+    using s2n::off::kSlmPath;
+    using s2n::off::kCmCount;
+    using s2n::off::kCmCur;
+    using s2n::off::kCmWriting;
+    using s2n::off::kCmWriteAgain;
     const uint32_t kAssign = 0x21c034;
     const uint32_t kReread = 0x31ea550;
     const uint32_t kNewest = 0x33ab358;
@@ -135,12 +128,7 @@ namespace
         return fstr_read(at, back) && back == v;
     }
 
-    std::string narrow(const std::wstring& w)
-    {
-        std::string a;
-        for (wchar_t c : w) a += (c > 0 && c < 0x80) ? (char)c : '?';
-        return a;
-    }
+    std::string narrow(const std::wstring& w) { return nola::utf::w2u(w); }
 
     const std::wstring& name_of(csx::Store s) { return s == csx::Store::coop ? S().coop : S().normal; }
 
@@ -166,7 +154,7 @@ namespace
     {
         St& s = S();
         std::string d = x0::fs("coopsavedir", "SaveGamesNOLA");
-        std::wstring dir(d.begin(), d.end());
+        std::wstring dir = nola::utf::u2w(d);
         if (s.haveNormal && (dir == s.coopDir || s.active == csx::Store::coop)) return !s.coop.empty();
         std::wstring seen;
         if (!s.haveNormal)

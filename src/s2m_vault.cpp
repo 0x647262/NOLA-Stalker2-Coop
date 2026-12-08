@@ -85,6 +85,177 @@ namespace
         return c;
     }
 
+    bool parse_chunk_hdr(std::string_view idxTot, int& idx, int& tot)
+    {
+        auto it = split(idxTot, '/');
+        if (it.size() != 2) return false;
+        idx = std::atoi(it[0].c_str());
+        tot = std::atoi(it[1].c_str());
+        return tot > 0 && tot <= kMaxChunks && idx >= 0 && idx < tot;
+    }
+
+    std::string join_tail(const std::vector<std::string>& f, size_t start)
+    {
+        std::string out = f[start];
+        for (size_t k = start + 1; k < f.size(); ++k) { out += '|'; out += f[k]; }
+        return out;
+    }
+
+    enum class AckRes { ignored, advanced, completed };
+
+    struct ChunkTx
+    {
+        bool on = false;
+        uint64_t id = 0;
+        std::vector<std::string> chunks;
+        int idx = 0;
+        double at = 0;
+        double kickAt = 0;
+
+        void start(uint64_t newId, std::vector<std::string> c, double now)
+        {
+            on = true;
+            id = newId;
+            chunks = std::move(c);
+            idx = 0;
+            at = now;
+            kickAt = now;
+        }
+
+        void start_empty(uint64_t newId, double now)
+        {
+            on = true;
+            id = newId;
+            chunks.clear();
+            idx = 0;
+            at = now;
+            kickAt = now;
+        }
+
+        void reset()
+        {
+            on = false;
+            chunks.clear();
+            idx = 0;
+        }
+
+        AckRes ack(uint64_t ackId, int ackIdx, double now, size_t* outCount = nullptr)
+        {
+            if (!on || id != ackId || ackIdx != idx) return AckRes::ignored;
+            ++idx;
+            kickAt = now;
+            if (idx >= (int)chunks.size())
+            {
+                if (outCount) *outCount = chunks.size();
+                on = false;
+                chunks.clear();
+                return AckRes::completed;
+            }
+            return AckRes::advanced;
+        }
+
+        bool timed_out(double now, double limit = kTxTimeout) const { return on && (now - at > limit); }
+
+        bool due_kick(double now)
+        {
+            if (!on || now - kickAt < kKickGap) return false;
+            kickAt = now;
+            return true;
+        }
+
+        bool has_chunk() const { return on && idx >= 0 && idx < (int)chunks.size(); }
+
+        std::string frame() const
+        {
+            return std::to_string(idx) + "/" + std::to_string((int)chunks.size()) + "|" + chunks[(size_t)idx];
+        }
+    };
+
+    struct ChunkRx
+    {
+        bool on = false;
+        uint64_t id = 0;
+        int tot = 0;
+        int got = 0;
+        std::vector<std::string> chunks;
+        std::vector<uint8_t> have;
+        int lastAck = -1;
+        double ackUntil = 0;
+        double at = 0;
+
+        void begin(uint64_t newId, int total, double now)
+        {
+            on = true;
+            id = newId;
+            tot = total;
+            got = 0;
+            chunks.assign((size_t)total, {});
+            have.assign((size_t)total, 0);
+            at = now;
+        }
+
+        bool is_done_dup(uint64_t reqId, int total) const
+        {
+            return !on && id == reqId && lastAck >= total - 1;
+        }
+
+        void bump_ack(double now, double ttl) { ackUntil = now + ttl; }
+
+        void set_ack(uint64_t ackId, int ackIdx, double now, double ttl)
+        {
+            id = ackId;
+            lastAck = ackIdx;
+            ackUntil = now + ttl;
+        }
+
+        bool accept(int idx, std::string&& chunk, double now, double ackTtl = 0.0)
+        {
+            if (idx >= 0 && idx < tot && !have[(size_t)idx])
+            {
+                have[(size_t)idx] = 1;
+                chunks[(size_t)idx] = std::move(chunk);
+                ++got;
+            }
+            lastAck = idx;
+            if (ackTtl > 0.0) ackUntil = now + ackTtl;
+            at = now;
+            return got >= tot;
+        }
+
+        std::string take()
+        {
+            std::string full;
+            for (auto& c : chunks) full += c;
+            on = false;
+            chunks.clear();
+            have.clear();
+            return full;
+        }
+
+        void abort()
+        {
+            on = false;
+            chunks.clear();
+            have.clear();
+        }
+
+        void reset()
+        {
+            abort();
+            lastAck = -1;
+            ackUntil = 0;
+        }
+
+        bool expire(double now, double limit = kTxTimeout)
+        {
+            if (!on || now - at <= limit) return false;
+            abort();
+            return true;
+        }
+
+        bool ack_active(double now) const { return lastAck >= 0 && now < ackUntil; }
+    };
+
     int count_recs(const std::string& payload)
     {
         int n = 0;
@@ -259,25 +430,13 @@ namespace
     struct HostView
     {
         // Incoming inventory upload (#VB S)
-        bool rxOn = false;
-        uint64_t rxSeq = 0;
+        ChunkRx rx;
         std::string rxGuid, rxCkey;
-        int rxTot = 0, rxGot = 0;
-        std::vector<std::string> rxChunks;
-        std::vector<uint8_t> rxHave;
-        int rxLastAck = -1;
-        double rxAckUntil = 0;
-        double rxAt = 0;
 
         // Outgoing inventory restore (#VA R / E)
-        bool txOn = false;
+        ChunkTx tx;
         bool txEmpty = false;
-        uint64_t txSeq = 0;
         std::string txGuid, txSrc;
-        std::vector<std::string> txChunks;
-        int txIdx = 0;
-        double txAt = 0;
-        double txKickAt = 0;
 
         // Outgoing inventory snapshot request (#VA Q)
         bool askOn = false;
@@ -288,27 +447,15 @@ namespace
 
         // Shared stash per-view sync (#VA SR / TA / SE, #VB TK / TS / SP)
         uint64_t stClientVer = 0;
-        bool stTxOn = false;
-        uint64_t stTxVer = 0;
-        std::vector<std::string> stTxChunks;
-        int stTxIdx = 0;
-        double stTxAt = 0;
-        double stTxKickAt = 0;
+        ChunkTx stTx;
         uint64_t stSeSeq = 0;
         uint64_t stSeVer = 0;
         double stSeUntil = 0;
         uint64_t stSpLogSeq = 0;
         double stSpLogAt = 0;
 
-        bool stRxOn = false;
-        uint64_t stRxSeq = 0;
+        ChunkRx stRx;
         uint64_t stRxDoneVer = 0;
-        int stRxTot = 0, stRxGot = 0;
-        std::vector<std::string> stRxChunks;
-        std::vector<uint8_t> stRxHave;
-        int stRxLastAck = -1;
-        double stRxAckUntil = 0;
-        double stRxAt = 0;
 
         // Shared stash lock claim state (#SC)
         int scMode = 0;
@@ -390,7 +537,7 @@ namespace
         const x0::Peer& p = x0::peer(vi);
         if (p.state != x0::Peer::up || !p.live) return;
         HostView& hv = H.v[vi];
-        if (hv.txOn) return;
+        if (hv.tx.on) return;
         hv.askOn = true;
         hv.askSeq = ++H.nextSeq;
         hv.askGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
@@ -494,7 +641,7 @@ namespace
             if (H.stash.lockHolder == pid)
             {
                 H.stash.lockHbAt = now;
-                if (seq != 0 && hv.stRxSeq == seq && !hv.stRxOn && hv.stRxDoneVer != 0)
+                if (seq != 0 && hv.stRx.id == seq && !hv.stRx.on && hv.stRxDoneVer != 0)
                 {
                     x0::logf("NOLA stash (host): SC:2 seq=%llu from pid=%d already committed (doneVer=%llu) -> releasing lock immediately",
                              (unsigned long long)seq, pid, (unsigned long long)hv.stRxDoneVer);
@@ -529,17 +676,13 @@ namespace
         {
             // TS|<seq>|<idx>/<tot>|<chunk...>
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
-            auto it = split(f[2], '/');
-            if (seq == 0 || it.size() != 2) return;
-            int idx = std::atoi(it[0].c_str());
-            int tot = std::atoi(it[1].c_str());
-            if (tot <= 0 || tot > kMaxChunks || idx < 0 || idx >= tot) return;
-            std::string chunk = f[3];
-            for (size_t k = 4; k < f.size(); ++k) { chunk += '|'; chunk += f[k]; }
+            int idx = 0, tot = 0;
+            if (seq == 0 || !parse_chunk_hdr(f[2], idx, tot)) return;
+            std::string chunk = join_tail(f, 3);
 
-            if (!hv.stRxOn && hv.stRxSeq == seq && hv.stRxLastAck >= tot - 1)
+            if (hv.stRx.is_done_dup(seq, tot))
             {
-                hv.stRxAckUntil = now + 1.5;
+                hv.stRx.bump_ack(now, 1.5);
                 x0::io_urgent("vault");
                 return;
             }
@@ -554,34 +697,16 @@ namespace
                 }
                 return;
             }
-            if (!hv.stRxOn || hv.stRxSeq != seq)
+            if (!hv.stRx.on || hv.stRx.id != seq)
             {
-                hv.stRxOn = true;
-                hv.stRxSeq = seq;
+                hv.stRx.begin(seq, tot, now);
                 hv.stRxDoneVer = 0;
-                hv.stRxTot = tot;
-                hv.stRxGot = 0;
-                hv.stRxChunks.assign((size_t)tot, {});
-                hv.stRxHave.assign((size_t)tot, 0);
-                hv.stRxAt = now;
             }
-            if (idx < hv.stRxTot && !hv.stRxHave[(size_t)idx])
-            {
-                hv.stRxHave[(size_t)idx] = 1;
-                hv.stRxChunks[(size_t)idx] = std::move(chunk);
-                ++hv.stRxGot;
-            }
-            hv.stRxLastAck = idx;
-            hv.stRxAckUntil = now + 2.0;
-            hv.stRxAt = now;
+            bool done = hv.stRx.accept(idx, std::move(chunk), now, 2.0);
             if (H.stash.lockHolder == pid) H.stash.lockHbAt = now;
-            if (hv.stRxGot >= hv.stRxTot)
+            if (done)
             {
-                std::string full;
-                for (auto& c : hv.stRxChunks) full += c;
-                hv.stRxOn = false;
-                hv.stRxChunks.clear();
-                hv.stRxHave.clear();
+                std::string full = hv.stRx.take();
                 if (full.rfind("S1", 0) == 0)
                 {
                     H.stash.payload = std::move(full);
@@ -610,20 +735,13 @@ namespace
             // TK|<ver>|<idx>
             uint64_t ver = std::strtoull(f[1].c_str(), nullptr, 10);
             int idx = std::atoi(f[2].c_str());
-            if (!hv.stTxOn || hv.stTxVer != ver) return;
-            if (idx == hv.stTxIdx)
+            AckRes ar = hv.stTx.ack(ver, idx, now);
+            if (ar == AckRes::completed)
             {
-                ++hv.stTxIdx;
-                hv.stTxKickAt = now;
-                if (hv.stTxIdx >= (int)hv.stTxChunks.size())
-                {
-                    hv.stTxOn = false;
-                    hv.stTxChunks.clear();
-                    hv.stClientVer = ver;
-                    x0::logf("NOLA stash (host): pushed shared stash ver=%llu to view=%d", (unsigned long long)ver, vi);
-                }
-                else x0::io_urgent("vault");
+                hv.stClientVer = ver;
+                x0::logf("NOLA stash (host): pushed shared stash ver=%llu to view=%d", (unsigned long long)ver, vi);
             }
+            else if (ar == AckRes::advanced) x0::io_urgent("vault");
             return;
         }
 
@@ -635,11 +753,10 @@ namespace
             if (seq == 0) return;
             if (H.stash.ver > 0 && !H.stash.payload.empty() && cver != H.stash.ver)
             {
-                if (!hv.stTxOn || hv.stTxVer != H.stash.ver)
+                if (!hv.stTx.on || hv.stTx.id != H.stash.ver)
                 {
                     hv.stClientVer = 0;
-                    hv.stTxOn = false;
-                    hv.stTxChunks.clear();
+                    hv.stTx.reset();
                     hv.stSeUntil = 0;
                     if (hv.stSpLogSeq != seq || now - hv.stSpLogAt >= 5.0)
                     {
@@ -673,49 +790,26 @@ namespace
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             const std::string& hguid = f[2];
             const std::string& ckey = f[3];
-            auto it = split(f[4], '/');
-            if (seq == 0 || !tok_ok(hguid, 40) || !tok_ok(ckey, 32) || it.size() != 2) return;
-            int idx = std::atoi(it[0].c_str());
-            int tot = std::atoi(it[1].c_str());
-            if (tot <= 0 || tot > kMaxChunks || idx < 0 || idx >= tot) return;
-            std::string chunk = f[5];
-            for (size_t k = 6; k < f.size(); ++k) { chunk += '|'; chunk += f[k]; }
+            int idx = 0, tot = 0;
+            if (seq == 0 || !tok_ok(hguid, 40) || !tok_ok(ckey, 32) || !parse_chunk_hdr(f[4], idx, tot)) return;
+            std::string chunk = join_tail(f, 5);
 
             if (hv.askOn && hv.askSeq == seq) hv.askOn = false;
-            if (!hv.rxOn || hv.rxSeq != seq)
+            if (!hv.rx.on || hv.rx.id != seq)
             {
-                if (hv.rxSeq == seq && hv.rxLastAck >= tot - 1)
+                if (hv.rx.is_done_dup(seq, tot))
                 {
-                    hv.rxAckUntil = now + 1.5;
+                    hv.rx.bump_ack(now, 1.5);
                     x0::io_urgent("vault");
                     return;
                 }
-                hv.rxOn = true;
-                hv.rxSeq = seq;
+                hv.rx.begin(seq, tot, now);
                 hv.rxGuid = hguid;
                 hv.rxCkey = ckey;
-                hv.rxTot = tot;
-                hv.rxGot = 0;
-                hv.rxChunks.assign((size_t)tot, {});
-                hv.rxHave.assign((size_t)tot, 0);
-                hv.rxAt = now;
             }
-            if (idx < hv.rxTot && !hv.rxHave[(size_t)idx])
+            if (hv.rx.accept(idx, std::move(chunk), now, 2.0))
             {
-                hv.rxHave[(size_t)idx] = 1;
-                hv.rxChunks[(size_t)idx] = std::move(chunk);
-                ++hv.rxGot;
-            }
-            hv.rxLastAck = idx;
-            hv.rxAckUntil = now + 2.0;
-            hv.rxAt = now;
-            if (hv.rxGot >= hv.rxTot)
-            {
-                std::string full;
-                for (auto& c : hv.rxChunks) full += c;
-                hv.rxOn = false;
-                hv.rxChunks.clear();
-                hv.rxHave.clear();
+                std::string full = hv.rx.take();
                 host_save_payload(vi, hv.rxGuid, hv.rxCkey, full);
             }
             x0::io_urgent("vault");
@@ -729,34 +823,27 @@ namespace
             const std::string& hguid = f[2];
             const std::string& ckey = f[3];
             if (seq == 0 || !tok_ok(ckey, 32)) return;
-            if (hv.txOn && hv.txSeq == seq) return;
+            if (hv.tx.on && hv.tx.id == seq) return;
             std::string payload, src;
-            hv.txOn = true;
-            hv.txSeq = seq;
             hv.txGuid = tok_ok(hguid, 40) ? hguid : H.curGuid;
-            hv.txAt = now;
-            hv.txKickAt = now;
             hv.askOn = false;
             hv.stClientVer = 0;
-            hv.stTxOn = false;
-            hv.stTxChunks.clear();
+            hv.stTx.reset();
             hv.stSeUntil = 0;
             if (host_load_payload(hv.txGuid, ckey, payload, src))
             {
                 hv.txEmpty = false;
                 hv.txSrc = src;
-                hv.txChunks = chunk_str(payload);
-                hv.txIdx = 0;
+                hv.tx.start(seq, chunk_str(payload), now);
                 ++H.servedN;
                 x0::logf("NOLA vault (host): serving view=%d ckey=%s hguid=%s src=%s (%zu B, %zu chunks)",
-                         vi, ckey.c_str(), sub8(hv.txGuid).c_str(), src.c_str(), payload.size(), hv.txChunks.size());
+                         vi, ckey.c_str(), sub8(hv.txGuid).c_str(), src.c_str(), payload.size(), hv.tx.chunks.size());
             }
             else
             {
                 hv.txEmpty = true;
                 hv.txSrc = "none";
-                hv.txChunks.clear();
-                hv.txIdx = 0;
+                hv.tx.start_empty(seq, now);
                 ++H.emptyN;
                 x0::logf("NOLA vault (host): no ledger for view=%d ckey=%s hguid=%s -> sending empty (first join)",
                          vi, ckey.c_str(), sub8(hv.txGuid).c_str());
@@ -770,24 +857,17 @@ namespace
             // K|<seq>|<idx>
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             int idx = std::atoi(f[2].c_str());
-            if (!hv.txOn || hv.txSeq != seq) return;
+            if (!hv.tx.on || hv.tx.id != seq) return;
             if (hv.txEmpty)
             {
-                hv.txOn = false;
+                hv.tx.reset();
                 return;
             }
-            if (idx == hv.txIdx)
-            {
-                ++hv.txIdx;
-                hv.txKickAt = now;
-                if (hv.txIdx >= (int)hv.txChunks.size())
-                {
-                    hv.txOn = false;
-                    hv.txChunks.clear();
-                    x0::logf("NOLA vault (host): restore transfer seq=%llu complete for view=%d", (unsigned long long)seq, vi);
-                }
-                else x0::io_urgent("vault");
-            }
+            AckRes ar = hv.tx.ack(seq, idx, now);
+            if (ar == AckRes::completed)
+                x0::logf("NOLA vault (host): restore transfer seq=%llu complete for view=%d", (unsigned long long)seq, vi);
+            else if (ar == AckRes::advanced)
+                x0::io_urgent("vault");
             return;
         }
     }
@@ -799,26 +879,24 @@ namespace
         HostView& hv = H.v[vi];
         if (enabled())
         {
-            if (hv.txOn)
+            if (hv.tx.on)
             {
                 if (hv.txEmpty)
-                    return "E|" + std::to_string(hv.txSeq) + "|" + hv.txGuid;
-                if (hv.txIdx < (int)hv.txChunks.size())
-                    return "R|" + std::to_string(hv.txSeq) + "|" + hv.txGuid + "|" + hv.txSrc + "|" +
-                           std::to_string(hv.txIdx) + "/" + std::to_string((int)hv.txChunks.size()) + "|" + hv.txChunks[(size_t)hv.txIdx];
+                    return "E|" + std::to_string(hv.tx.id) + "|" + hv.txGuid;
+                if (hv.tx.has_chunk())
+                    return "R|" + std::to_string(hv.tx.id) + "|" + hv.txGuid + "|" + hv.txSrc + "|" + hv.tx.frame();
             }
-            if (hv.rxLastAck >= 0 && now < hv.rxAckUntil)
-                return "A|" + std::to_string(hv.rxSeq) + "|" + std::to_string(hv.rxLastAck);
+            if (hv.rx.ack_active(now))
+                return "A|" + std::to_string(hv.rx.id) + "|" + std::to_string(hv.rx.lastAck);
             if (hv.askOn)
                 return "Q|" + std::to_string(hv.askSeq) + "|" + hv.askGuid;
         }
         if (stash_on())
         {
-            if (hv.stRxLastAck >= 0 && now < hv.stRxAckUntil)
-                return "TA|" + std::to_string(hv.stRxSeq) + "|" + std::to_string(hv.stRxLastAck) + "|" + std::to_string(hv.stRxDoneVer);
-            if (hv.stTxOn && hv.stTxIdx < (int)hv.stTxChunks.size())
-                return "SR|" + std::to_string(hv.stTxVer) + "|" +
-                       std::to_string(hv.stTxIdx) + "/" + std::to_string((int)hv.stTxChunks.size()) + "|" + hv.stTxChunks[(size_t)hv.stTxIdx];
+            if (hv.stRx.ack_active(now))
+                return "TA|" + std::to_string(hv.stRx.id) + "|" + std::to_string(hv.stRx.lastAck) + "|" + std::to_string(hv.stRxDoneVer);
+            if (hv.stTx.has_chunk())
+                return "SR|" + std::to_string(hv.stTx.id) + "|" + hv.stTx.frame();
             if (hv.stSeSeq != 0 && now < hv.stSeUntil)
                 return "SE|" + std::to_string(hv.stSeSeq) + "|" + std::to_string(hv.stSeVer);
         }
@@ -933,14 +1011,13 @@ namespace
             {
                 if (H.stash.lockHolder > 0 && (H.stash.lockView == vi || H.stash.lockHolder == x0::view_pid(vi)))
                     host_release_lock("peer_disconnect");
-                hv.txOn = false;
-                hv.rxOn = false;
+                hv.tx.reset();
+                hv.txEmpty = false;
+                hv.rx.reset();
                 hv.askOn = false;
-                hv.rxLastAck = -1;
-                hv.stTxOn = false;
-                hv.stRxOn = false;
+                hv.stTx.reset();
+                hv.stRx.reset();
                 hv.stRxDoneVer = 0;
-                hv.stRxLastAck = -1;
                 hv.stClientVer = 0;
                 hv.stSeSeq = 0;
                 hv.stSeVer = 0;
@@ -953,27 +1030,11 @@ namespace
             }
             if (enabled())
             {
-                if (hv.txOn)
-                {
-                    if (now - hv.txAt > (hv.txEmpty ? 4.0 : kTxTimeout))
-                    {
-                        hv.txOn = false;
-                        hv.txChunks.clear();
-                    }
-                    else if (now - hv.txKickAt >= kKickGap)
-                    {
-                        hv.txKickAt = now;
-                        x0::io_urgent("vault");
-                    }
-                }
-                if (hv.rxOn && now - hv.rxAt > kTxTimeout)
-                {
-                    hv.rxOn = false;
-                    hv.rxChunks.clear();
-                    hv.rxHave.clear();
-                }
+                if (hv.tx.timed_out(now, hv.txEmpty ? 4.0 : kTxTimeout)) hv.tx.reset();
+                else if (hv.tx.due_kick(now)) x0::io_urgent("vault");
+                hv.rx.expire(now);
                 if (hv.askOn && now - hv.askAt > 12.0) hv.askOn = false;
-                if (p.live && !hv.txOn && !hv.rxOn && !hv.askOn && now >= hv.periodicAt)
+                if (p.live && !hv.tx.on && !hv.rx.on && !hv.askOn && now >= hv.periodicAt)
                 {
                     hv.periodicAt = now + kPeriodicGap;
                     host_ask_view(vi, "latest");
@@ -981,36 +1042,18 @@ namespace
             }
             if (stash_on())
             {
-                if (hv.stRxOn && now - hv.stRxAt > kTxTimeout)
+                hv.stRx.expire(now);
+                if (hv.stTx.on)
                 {
-                    hv.stRxOn = false;
-                    hv.stRxChunks.clear();
-                    hv.stRxHave.clear();
+                    if (hv.stTx.timed_out(now)) hv.stTx.reset();
+                    else if (hv.stTx.due_kick(now)) x0::io_urgent("vault");
                 }
-                if (hv.stTxOn)
-                {
-                    if (now - hv.stTxAt > kTxTimeout)
-                    {
-                        hv.stTxOn = false;
-                        hv.stTxChunks.clear();
-                    }
-                    else if (now - hv.stTxKickAt >= kKickGap)
-                    {
-                        hv.stTxKickAt = now;
-                        x0::io_urgent("vault");
-                    }
-                }
-                else if (p.live && H.stash.ver > 0 && !H.stash.payload.empty() && hv.stClientVer != H.stash.ver && !hv.txOn && !hv.rxOn && !hv.stRxOn)
+                else if (p.live && H.stash.ver > 0 && !H.stash.payload.empty() && hv.stClientVer != H.stash.ver && !hv.tx.on && !hv.rx.on && !hv.stRx.on)
                 {
                     auto chunks = chunk_str(H.stash.payload);
                     if ((int)chunks.size() <= kMaxChunks)
                     {
-                        hv.stTxOn = true;
-                        hv.stTxVer = H.stash.ver;
-                        hv.stTxChunks = std::move(chunks);
-                        hv.stTxIdx = 0;
-                        hv.stTxAt = now;
-                        hv.stTxKickAt = now;
+                        hv.stTx.start(H.stash.ver, std::move(chunks), now);
                         x0::io_urgent("vault");
                     }
                     else
@@ -1046,24 +1089,11 @@ namespace
         double lastPollAt = 0;
 
         // Incoming SR
-        bool rxOn = false;
-        uint64_t rxVer = 0;
-        int rxTot = 0, rxGot = 0;
-        std::vector<std::string> rxChunks;
-        std::vector<uint8_t> rxHave;
-        uint64_t rxAckVer = 0;
-        int rxAckIdx = -1;
-        double rxFinalAckUntil = 0;
-        double rxAt = 0;
+        ChunkRx rx;
 
         // Outgoing TS
-        bool txOn = false;
-        uint64_t txSeq = 0;
+        ChunkTx tx;
         std::string txPayload;
-        std::vector<std::string> txChunks;
-        int txIdx = 0;
-        double txAt = 0;
-        double txKickAt = 0;
 
         // Shared stash lock state (#SS / #SC)
         int ssHolder = -1;
@@ -1090,13 +1120,8 @@ namespace
         uint64_t lastAskSeq = 0;
 
         // Upload (#VB S)
-        bool txOn = false;
-        uint64_t txSeq = 0;
+        ChunkTx tx;
         std::string txGuid;
-        std::vector<std::string> txChunks;
-        int txIdx = 0;
-        double txAt = 0;
-        double txKickAt = 0;
 
         // Restore (#VB G / #VA R / #VB K)
         RState rs = RState::none;
@@ -1105,12 +1130,7 @@ namespace
         int rHs = -1, rKh = -1;
         uint64_t rSeq = 0;
         std::string rSrc;
-        int rTot = 0, rGot = 0;
-        std::vector<std::string> rChunks;
-        std::vector<uint8_t> rHave;
-        int rAckIdx = -1;
-        uint64_t rAckSeq = 0;
-        double rFinalAckUntil = 0;
+        ChunkRx rRx;
         double rAt = 0;
         double rSettleAt = 0;
         double rKickAt = 0;
@@ -1210,15 +1230,10 @@ namespace
             x0::logf("NOLA vault (client): capture too large (%zu B, %zu chunks) — skipped", payload.size(), chunks.size());
             return;
         }
-        C.txOn = true;
-        C.txSeq = seq ? seq : ++C.nextSeq;
+        C.tx.start(seq ? seq : ++C.nextSeq, std::move(chunks), x0::now());
         C.txGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
-        C.txChunks = std::move(chunks);
-        C.txIdx = 0;
-        C.txAt = x0::now();
-        C.txKickAt = C.txAt;
         x0::logf("NOLA vault (client): uploading snapshot (%s, hguid=%s, seq=%llu, worn=%d pack=%d money=%lld, %zu B / %zu chunks)",
-                 why, sub8(C.txGuid).c_str(), (unsigned long long)C.txSeq, wn, pn, money, payload.size(), C.txChunks.size());
+                 why, sub8(C.txGuid).c_str(), (unsigned long long)C.tx.id, wn, pn, money, payload.size(), C.tx.chunks.size());
         x0::io_urgent("vault");
     }
 
@@ -1231,15 +1246,10 @@ namespace
             x0::logf("NOLA stash (client): stash snapshot too large (%zu B) — skipped", payload.size());
             return;
         }
-        C.stash.txOn = true;
-        C.stash.txSeq = ++C.nextSeq;
+        C.stash.tx.start(++C.nextSeq, std::move(chunks), x0::now());
         C.stash.txPayload = payload;
-        C.stash.txChunks = std::move(chunks);
-        C.stash.txIdx = 0;
-        C.stash.txAt = x0::now();
-        C.stash.txKickAt = C.stash.txAt;
         x0::logf("NOLA stash (client): uploading edited shared stash seq=%llu (%zu B, %d items / %zu chunks)",
-                 (unsigned long long)C.stash.txSeq, payload.size(), count_recs(payload), C.stash.txChunks.size());
+                 (unsigned long long)C.stash.tx.id, payload.size(), count_recs(payload), C.stash.tx.chunks.size());
         x0::io_urgent("vault");
     }
 
@@ -1365,8 +1375,7 @@ namespace
     void client_finish_restore(bool scheduleArchive)
     {
         C.rs = RState::none;
-        C.rChunks.clear();
-        C.rHave.clear();
+        C.rRx.abort();
         x0::screen_text_clear("vault");
         if (scheduleArchive) C.archiveAt = x0::now() + 3.0;
     }
@@ -1383,7 +1392,7 @@ namespace
         C.stash.ssVer = ver;
         C.stash.ssState = state;
         C.stash.ssSeen = true;
-        if (ver != 0 && ver != C.stash.ver && !C.stash.rxOn && !C.stash.txOn && !C.stash.pullOn && C.rs == RState::none)
+        if (ver != 0 && ver != C.stash.ver && !C.stash.rx.on && !C.stash.tx.on && !C.stash.pullOn && C.rs == RState::none)
         {
             C.stash.pullOn = true;
             C.stash.pullSeq = ++C.nextSeq;
@@ -1394,8 +1403,8 @@ namespace
     std::string client_out_sc()
     {
         if (!x0::is_client() || !stash_on()) return {};
-        if (C.stash.txOn && C.stash.txSeq != 0)
-            return "2|" + std::to_string(C.stash.txSeq);
+        if (C.stash.tx.on && C.stash.tx.id != 0)
+            return "2|" + std::to_string(C.stash.tx.id);
         if (C.stash.isOpen && C.stash.claimSeq != 0)
             return "1|" + std::to_string(C.stash.claimSeq) + "|" + std::to_string(C.stash.ver);
         return "0";
@@ -1438,33 +1447,26 @@ namespace
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             int idx = std::atoi(f[2].c_str());
             uint64_t doneVer = f.size() >= 4 ? std::strtoull(f[3].c_str(), nullptr, 10) : 0;
-            if (!C.stash.txOn || C.stash.txSeq != seq) return;
-            if (idx == C.stash.txIdx)
+            size_t nChunks = 0;
+            AckRes ar = C.stash.tx.ack(seq, idx, now, &nChunks);
+            if (ar == AckRes::completed)
             {
-                ++C.stash.txIdx;
-                C.stash.txKickAt = now;
-                if (C.stash.txIdx >= (int)C.stash.txChunks.size())
+                if (!C.stash.txPayload.empty())
                 {
-                    const size_t nChunks = C.stash.txChunks.size();
-                    C.stash.txOn = false;
-                    C.stash.txChunks.clear();
-                    if (!C.stash.txPayload.empty())
-                    {
-                        C.stash.payload = std::move(C.stash.txPayload);
-                        C.stash.txPayload.clear();
-                    }
-                    if (doneVer > 0)
-                    {
-                        C.stash.ver = doneVer;
-                        C.stash.appliedVer = doneVer;
-                        C.stash.synced = true;
-                    }
-                    x0::logf("NOLA stash (client): upload seq=%llu (%zu chunks) confirmed by host -> ver=%llu",
-                             (unsigned long long)seq, nChunks, (unsigned long long)C.stash.ver);
-                    x0::io_urgent("vault");
+                    C.stash.payload = std::move(C.stash.txPayload);
+                    C.stash.txPayload.clear();
                 }
-                else x0::io_urgent("vault");
+                if (doneVer > 0)
+                {
+                    C.stash.ver = doneVer;
+                    C.stash.appliedVer = doneVer;
+                    C.stash.synced = true;
+                }
+                x0::logf("NOLA stash (client): upload seq=%llu (%zu chunks) confirmed by host -> ver=%llu",
+                         (unsigned long long)seq, nChunks, (unsigned long long)C.stash.ver);
+                x0::io_urgent("vault");
             }
+            else if (ar == AckRes::advanced) x0::io_urgent("vault");
             return;
         }
 
@@ -1472,51 +1474,24 @@ namespace
         {
             // SR|<ver>|<idx>/<tot>|<chunk...>
             uint64_t ver = std::strtoull(f[1].c_str(), nullptr, 10);
-            auto it = split(f[2], '/');
-            if (ver == 0 || it.size() != 2) return;
-            int idx = std::atoi(it[0].c_str());
-            int tot = std::atoi(it[1].c_str());
-            if (tot <= 0 || tot > kMaxChunks || idx < 0 || idx >= tot) return;
-            std::string chunk = f[3];
-            for (size_t k = 4; k < f.size(); ++k) { chunk += '|'; chunk += f[k]; }
+            int idx = 0, tot = 0;
+            if (ver == 0 || !parse_chunk_hdr(f[2], idx, tot)) return;
+            std::string chunk = join_tail(f, 3);
 
-            if (ver == C.stash.ver && !C.stash.rxOn)
+            if (ver == C.stash.ver && !C.stash.rx.on)
             {
                 C.stash.synced = true;
                 C.stash.pullOn = false;
-                C.stash.rxAckVer = ver;
-                C.stash.rxAckIdx = idx;
-                C.stash.rxFinalAckUntil = now + 1.5;
+                C.stash.rx.set_ack(ver, idx, now, 1.5);
                 x0::io_urgent("vault");
                 return;
             }
-            if (!C.stash.rxOn || C.stash.rxVer != ver)
+            if (!C.stash.rx.on || C.stash.rx.id != ver)
+                C.stash.rx.begin(ver, tot, now);
+            if (C.stash.rx.accept(idx, std::move(chunk), now))
             {
-                C.stash.rxOn = true;
-                C.stash.rxVer = ver;
-                C.stash.rxTot = tot;
-                C.stash.rxGot = 0;
-                C.stash.rxChunks.assign((size_t)tot, {});
-                C.stash.rxHave.assign((size_t)tot, 0);
-                C.stash.rxAt = now;
-            }
-            if (idx < C.stash.rxTot && !C.stash.rxHave[(size_t)idx])
-            {
-                C.stash.rxHave[(size_t)idx] = 1;
-                C.stash.rxChunks[(size_t)idx] = std::move(chunk);
-                ++C.stash.rxGot;
-            }
-            C.stash.rxAckVer = ver;
-            C.stash.rxAckIdx = idx;
-            C.stash.rxAt = now;
-            if (C.stash.rxGot >= C.stash.rxTot)
-            {
-                std::string full;
-                for (auto& c : C.stash.rxChunks) full += c;
-                C.stash.rxOn = false;
-                C.stash.rxChunks.clear();
-                C.stash.rxHave.clear();
-                C.stash.rxFinalAckUntil = now + 1.5;
+                std::string full = C.stash.rx.take();
+                C.stash.rx.bump_ack(now, 1.5);
                 if (full.rfind("S1", 0) == 0)
                 {
                     C.stash.ver = ver;
@@ -1548,21 +1523,15 @@ namespace
         {
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             int idx = std::atoi(f[2].c_str());
-            if (!C.txOn || C.txSeq != seq) return;
-            if (idx == C.txIdx)
+            size_t nChunks = 0;
+            AckRes ar = C.tx.ack(seq, idx, now, &nChunks);
+            if (ar == AckRes::completed)
             {
-                ++C.txIdx;
-                C.txKickAt = now;
-                if (C.txIdx >= (int)C.txChunks.size())
-                {
-                    C.txOn = false;
-                    ++C.uploadsOk;
-                    x0::logf("NOLA vault (client): upload seq=%llu (hguid=%s, %zu chunks) confirmed by host",
-                             (unsigned long long)seq, sub8(C.txGuid).c_str(), C.txChunks.size());
-                    C.txChunks.clear();
-                }
-                else x0::io_urgent("vault");
+                ++C.uploadsOk;
+                x0::logf("NOLA vault (client): upload seq=%llu (hguid=%s, %zu chunks) confirmed by host",
+                         (unsigned long long)seq, sub8(C.txGuid).c_str(), nChunks);
             }
+            else if (ar == AckRes::advanced) x0::io_urgent("vault");
             return;
         }
 
@@ -1570,9 +1539,7 @@ namespace
         {
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             if (C.rs != RState::requesting || C.rSeq != seq) return;
-            C.rAckSeq = seq;
-            C.rAckIdx = 0;
-            C.rFinalAckUntil = now + 1.5;
+            C.rRx.set_ack(seq, 0, now, 1.5);
             std::string hg = C.rGuid;
             x0::logf("NOLA vault (client): host has no ledger yet for hguid=%s (first join) -> keeping host save gear & seeding vault", sub8(hg).c_str());
             client_finish_restore(true);
@@ -1585,37 +1552,22 @@ namespace
         {
             uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
             const std::string& src = f[3];
-            auto it = split(f[4], '/');
-            if ((C.rs != RState::requesting && C.rs != RState::receiving) || C.rSeq != seq || it.size() != 2) return;
-            int idx = std::atoi(it[0].c_str());
-            int tot = std::atoi(it[1].c_str());
-            if (tot <= 0 || tot > kMaxChunks || idx < 0 || idx >= tot) return;
-            std::string chunk = f[5];
-            for (size_t k = 6; k < f.size(); ++k) { chunk += '|'; chunk += f[k]; }
+            int idx = 0, tot = 0;
+            if ((C.rs != RState::requesting && C.rs != RState::receiving) || C.rSeq != seq || !parse_chunk_hdr(f[4], idx, tot)) return;
+            std::string chunk = join_tail(f, 5);
 
             if (C.rs == RState::requesting)
             {
                 C.rs = RState::receiving;
                 C.rSrc = src;
-                C.rTot = tot;
-                C.rGot = 0;
-                C.rChunks.assign((size_t)tot, {});
-                C.rHave.assign((size_t)tot, 0);
+                C.rRx.begin(seq, tot, now);
             }
-            if (idx < C.rTot && !C.rHave[(size_t)idx])
-            {
-                C.rHave[(size_t)idx] = 1;
-                C.rChunks[(size_t)idx] = std::move(chunk);
-                ++C.rGot;
-            }
-            C.rAckSeq = seq;
-            C.rAckIdx = idx;
+            bool done = C.rRx.accept(idx, std::move(chunk), now);
             C.rKickAt = now;
-            if (C.rGot >= C.rTot)
+            if (done)
             {
-                std::string full;
-                for (auto& c : C.rChunks) full += c;
-                C.rFinalAckUntil = now + 1.5;
+                std::string full = C.rRx.take();
+                C.rRx.bump_ack(now, 1.5);
                 bool ok = client_apply_payload(full);
                 if (!ok) x0::logf("NOLA vault (client): failed to apply restored ledger (%zu B)", full.size());
                 client_finish_restore(true);
@@ -1633,20 +1585,18 @@ namespace
         {
             if (C.rs == RState::requesting)
                 return "G|" + std::to_string(C.rSeq) + "|" + C.rGuid + "|" + client_key();
-            if (C.rs == RState::receiving || (C.rAckIdx >= 0 && now < C.rFinalAckUntil))
-                return "K|" + std::to_string(C.rAckSeq) + "|" + std::to_string(C.rAckIdx);
-            if (C.txOn && C.txIdx < (int)C.txChunks.size())
-                return "S|" + std::to_string(C.txSeq) + "|" + C.txGuid + "|" + client_key() + "|" +
-                       std::to_string(C.txIdx) + "/" + std::to_string((int)C.txChunks.size()) + "|" + C.txChunks[(size_t)C.txIdx];
+            if (C.rs == RState::receiving || C.rRx.ack_active(now))
+                return "K|" + std::to_string(C.rRx.id) + "|" + std::to_string(C.rRx.lastAck);
+            if (C.tx.has_chunk())
+                return "S|" + std::to_string(C.tx.id) + "|" + C.txGuid + "|" + client_key() + "|" + C.tx.frame();
         }
         if (stash_on())
         {
-            if (C.stash.rxOn || (C.stash.rxAckIdx >= 0 && now < C.stash.rxFinalAckUntil))
-                return "TK|" + std::to_string(C.stash.rxAckVer) + "|" + std::to_string(C.stash.rxAckIdx);
-            if (C.stash.txOn && C.stash.txIdx < (int)C.stash.txChunks.size())
-                return "TS|" + std::to_string(C.stash.txSeq) + "|" +
-                       std::to_string(C.stash.txIdx) + "/" + std::to_string((int)C.stash.txChunks.size()) + "|" + C.stash.txChunks[(size_t)C.stash.txIdx];
-            if (C.rs == RState::none && C.stash.pullOn && !C.stash.rxOn && !C.stash.txOn && C.stash.pullSeq != 0)
+            if (C.stash.rx.on || C.stash.rx.ack_active(now))
+                return "TK|" + std::to_string(C.stash.rx.id) + "|" + std::to_string(C.stash.rx.lastAck);
+            if (C.stash.tx.has_chunk())
+                return "TS|" + std::to_string(C.stash.tx.id) + "|" + C.stash.tx.frame();
+            if (C.rs == RState::none && C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on && C.stash.pullSeq != 0)
                 return "SP|" + std::to_string(C.stash.pullSeq) + "|" + std::to_string(C.stash.ver);
         }
         return {};
@@ -1666,9 +1616,7 @@ namespace
                 C.stash.appliedVer = 0;
                 C.stash.payload.clear();
                 C.stash.txPayload.clear();
-                C.stash.rxOn = false;
-                C.stash.rxChunks.clear();
-                C.stash.rxHave.clear();
+                C.stash.rx.abort();
                 C.stash.ssHolder = -1;
                 C.stash.ssVer = 0;
                 C.stash.ssState = 0;
@@ -1679,7 +1627,7 @@ namespace
         else if (!C.stash.peerWasUp)
         {
             C.stash.peerWasUp = true;
-            if (!C.stash.synced && !C.stash.pullOn && !C.stash.rxOn && !C.stash.txOn)
+            if (!C.stash.synced && !C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on)
             {
                 C.stash.pullOn = true;
                 C.stash.pullSeq = ++C.nextSeq;
@@ -1688,37 +1636,27 @@ namespace
                          (unsigned long long)C.stash.pullSeq, (unsigned long long)C.stash.ver);
             }
         }
-        if (C.stash.rxOn && now - C.stash.rxAt > kTxTimeout)
-        {
-            C.stash.rxOn = false;
-            C.stash.rxChunks.clear();
-            C.stash.rxHave.clear();
-        }
-        if (C.stash.txOn)
+        C.stash.rx.expire(now);
+        if (C.stash.tx.on)
         {
             const int txMyPid = x0::my_pid();
             const bool txLockLost = (C.stash.ssHolder != -1 && C.stash.ssHolder != txMyPid);
             const bool txVerStale = (C.stash.ssVer != 0 && C.stash.ssVer != C.stash.ver);
-            if (now - C.stash.txAt > kTxTimeout || !peerUp || txLockLost || txVerStale)
+            if (C.stash.tx.timed_out(now) || !peerUp || txLockLost || txVerStale)
             {
                 const char* why = !peerUp ? "peer_down" : (txLockLost ? "lock_lost" : (txVerStale ? "ver_stale" : "timeout_25s"));
                 x0::logf("NOLA stash (client): commit upload seq=%llu aborted (%s) -> restoring cached payload on next open",
-                         (unsigned long long)C.stash.txSeq, why);
-                C.stash.txOn = false;
-                C.stash.txChunks.clear();
+                         (unsigned long long)C.stash.tx.id, why);
+                C.stash.tx.reset();
                 C.stash.txPayload.clear();
                 C.stash.appliedVer = 0;
                 x0::io_urgent("vault");
             }
-            else if (now - C.stash.txKickAt >= kKickGap)
-            {
-                C.stash.txKickAt = now;
-                x0::io_urgent("vault");
-            }
+            else if (C.stash.tx.due_kick(now)) x0::io_urgent("vault");
         }
         if (C.rs != RState::none) return;
 
-        if (peerUp && C.stash.pullOn && !C.stash.rxOn && !C.stash.txOn)
+        if (peerUp && C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on)
         {
             if (C.stash.pullSeq == 0) C.stash.pullSeq = ++C.nextSeq;
             if (C.stash.pullKickAt == 0 || now - C.stash.pullKickAt >= 1.0)
@@ -1769,7 +1707,7 @@ namespace
                 }
                 return;
             }
-            const bool needSync = (!C.stash.synced && (peerUp || C.stash.pullOn)) || C.stash.rxOn || C.stash.txOn || verStale;
+            const bool needSync = (!C.stash.synced && (peerUp || C.stash.pullOn)) || C.stash.rx.on || C.stash.tx.on || verStale;
             if (lockBusy || needSync)
             {
                 bool closed = close_loot_ui();
@@ -1778,7 +1716,7 @@ namespace
                 C.stash.openSnap.clear();
                 C.stash.liveSnap.clear();
                 ++C.stash.blockedOpens;
-                if (needSync && !C.stash.pullOn && !C.stash.rxOn && !C.stash.txOn && peerUp)
+                if (needSync && !C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on && peerUp)
                 {
                     C.stash.pullOn = true;
                     C.stash.pullSeq = ++C.nextSeq;
@@ -1789,11 +1727,11 @@ namespace
                     C.stash.blockToastAt = now;
                     const char* msg = lockBusy
                         ? (C.stash.ssState == 2 ? "Shared stash is syncing another player's changes..." : "Shared stash is currently in use by another player...")
-                        : (C.stash.txOn ? "Shared stash is saving your changes..." : "Syncing shared stash...");
+                        : (C.stash.tx.on ? "Shared stash is saving your changes..." : "Syncing shared stash...");
                     x0::ui_msg("stash", msg, 3.0);
                     x0::logf("NOLA stash (client): blocked open (busy=%d holder=%d state=%d synced=%d rx=%d tx=%d ver=%llu ssVer=%llu pull=%d closed=%d total_blocked=%d)",
                              lockBusy ? 1 : 0, C.stash.ssHolder, C.stash.ssState, C.stash.synced ? 1 : 0,
-                             C.stash.rxOn ? 1 : 0, C.stash.txOn ? 1 : 0,
+                             C.stash.rx.on ? 1 : 0, C.stash.tx.on ? 1 : 0,
                              (unsigned long long)C.stash.ver, (unsigned long long)C.stash.ssVer,
                              C.stash.pullOn ? 1 : 0, closed ? 1 : 0, C.stash.blockedOpens);
                 }
@@ -1828,7 +1766,7 @@ namespace
             C.stash.isOpen = false;
             C.stash.claimSeq = 0;
             const bool lostLock = (C.stash.ssHolder != -1 && C.stash.ssHolder != myPid);
-            const bool safeToUpload = !lostLock && C.stash.synced && !C.stash.rxOn && !C.stash.txOn && (C.stash.ver == 0 || C.stash.appliedVer == C.stash.ver);
+            const bool safeToUpload = !lostLock && C.stash.synced && !C.stash.rx.on && !C.stash.tx.on && (C.stash.ver == 0 || C.stash.appliedVer == C.stash.ver);
             if (lostLock)
             {
                 C.stash.appliedVer = 0;
@@ -1858,19 +1796,14 @@ namespace
         client_stash_tick(now);
         if (!enabled()) return;
 
-        if (C.txOn)
+        if (C.tx.on)
         {
-            if (now - C.txAt > kTxTimeout || x0::peer().state != x0::Peer::up)
+            if (C.tx.timed_out(now) || x0::peer().state != x0::Peer::up)
             {
-                x0::logf("NOLA vault (client): upload seq=%llu aborted (timeout or peer left)", (unsigned long long)C.txSeq);
-                C.txOn = false;
-                C.txChunks.clear();
+                x0::logf("NOLA vault (client): upload seq=%llu aborted (timeout or peer left)", (unsigned long long)C.tx.id);
+                C.tx.reset();
             }
-            else if (now - C.txKickAt >= kKickGap)
-            {
-                C.txKickAt = now;
-                x0::io_urgent("vault");
-            }
+            else if (C.tx.due_kick(now)) x0::io_urgent("vault");
         }
 
         if (C.rs == RState::wait_pawn)
@@ -1917,7 +1850,7 @@ namespace
         {
             if (now - C.rAt > kTxTimeout)
             {
-                x0::logf("NOLA vault (client): restore seq=%llu timed out (got %d/%d chunks)", (unsigned long long)C.rSeq, C.rGot, C.rTot);
+                x0::logf("NOLA vault (client): restore seq=%llu timed out (got %d/%d chunks)", (unsigned long long)C.rSeq, C.rRx.got, C.rRx.tot);
                 client_finish_restore(false);
                 return;
             }
@@ -2016,12 +1949,9 @@ void host_on_load(const std::string& hguid)
         for (int i = 0; i < x0::kMaxClients; ++i)
         {
             H.v[i].stClientVer = 0;
-            H.v[i].stTxOn = false;
-            H.v[i].stTxChunks.clear();
-            H.v[i].stRxOn = false;
+            H.v[i].stTx.reset();
+            H.v[i].stRx.abort();
             H.v[i].stRxDoneVer = 0;
-            H.v[i].stRxChunks.clear();
-            H.v[i].stRxHave.clear();
             H.v[i].stSeUntil = 0;
             H.v[i].scMode = 0;
             H.v[i].scSeq = 0;
@@ -2065,13 +1995,8 @@ void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
     C.stash.isOpen = false;
     C.stash.openSnap.clear();
     C.stash.liveSnap.clear();
-    C.stash.rxOn = false;
-    C.stash.rxChunks.clear();
-    C.stash.rxHave.clear();
-    C.stash.rxAckIdx = -1;
-    C.stash.rxFinalAckUntil = 0;
-    C.stash.txOn = false;
-    C.stash.txChunks.clear();
+    C.stash.rx.reset();
+    C.stash.tx.reset();
     C.stash.txPayload.clear();
     C.stash.claimSeq = 0;
     C.stash.ssHolder = -1;
@@ -2093,8 +2018,7 @@ void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
     C.rs = RState::wait_pawn;
     C.rAt = x0::now();
     C.archiveAt = 0;
-    C.txOn = false;
-    C.txChunks.clear();
+    C.tx.reset();
     x0::logf("NOLA vault (client): armed restore for host save guid=%s (hs=%d kh=%d, oldPawn=0x%llx)",
              sub8(C.rGuid).c_str(), hs, kh, (unsigned long long)C.oldPawn);
 }
@@ -2108,7 +2032,7 @@ void client_push_now(const std::string& why)
 
 bool client_upload_busy()
 {
-    return x0::is_client() && ((enabled() && C.txOn) || (stash_on() && C.stash.txOn));
+    return x0::is_client() && ((enabled() && C.tx.on) || (stash_on() && C.stash.tx.on));
 }
 
 bool client_restore_pending()

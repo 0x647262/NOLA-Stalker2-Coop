@@ -10,17 +10,20 @@
 #include "s2m_text.h"
 #include "s2x_hot.h"
 #include "nola_diag.h"
+#include "s2n_join_api.h"
+#include "s2n_save_api.h"
+#include "s2x_extern.h"
+#include "s2m_solo_api.h"
+#include "s2m_lshold_api.h"
 
 #include <Windows.h>
 #include <clocale>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <string>
 #include <unordered_map>
-
-extern "C" bool s2m_solo_join_pass(int on, int* asked, int* allowed, unsigned* mask);
-extern "C" bool s2m_ls_before_load();
 
 extern "C" {
 bool s2m_save_no_info(std::string*, std::string*, std::string*, std::string*) { return false; }
@@ -46,6 +49,7 @@ void s2m_save_no_void() {}
 void s2m_save_no_void_cstr(const char*) {}
 bool s2m_save_no_wptake(const std::wstring*, const std::string*, int* kh, int* hs, std::string*, long long*, std::string* err) { *kh = -1; *hs = -1; *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wplast(const std::wstring*, std::string*, std::string*, int* kh, int* hs) { *kh = -1; *hs = -1; return false; }
+void s2m_save_no_wsp_pos(int, float, float, float) {}
 bool s2m_save_no_wspstart(const std::wstring*, const std::string*, const std::string*, const std::string*, bool, bool, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_wsppoll(std::string* state, std::string* detail) { *state = "none"; detail->clear(); return false; }
 void s2m_save_no_wspcancel() {}
@@ -54,36 +58,6 @@ bool s2m_save_no_snapworn(const std::wstring*, std::string* out) { out->clear();
 bool s2m_save_no_worn(uint64_t, std::string* out) { out->clear(); return false; }
 bool s2m_save_no_unequip(uint64_t, int, std::string* err) { *err = "s2n_join without api"; return false; }
 bool s2m_save_no_equip(uint64_t, const std::string*, int, std::string* err) { *err = "s2n_join without api"; return false; }
-bool s2n_join_api_snapworn(const std::wstring* br, std::string* out);
-bool s2n_join_api_worn(uint64_t pawn, std::string* out);
-bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string* err);
-bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int slot, std::string* err);
-
-bool s2n_save_api_info(std::string* dir, std::string* stamp, std::string* plat, std::string* newest);
-bool s2n_save_api_list(std::string* out);
-bool s2n_save_api_folder(std::wstring* out);
-bool s2n_join_api_host(const std::wstring* br, int kh, double nowS, std::string* out);
-bool s2n_join_api_get(const std::wstring* br, std::string* state, std::string* id, double* money, std::string* items, std::string* qs, std::string* hand, std::string* w);
-bool s2n_join_api_mark(const std::wstring* br, const std::string* id, const std::string* st);
-bool s2n_join_api_want(const std::wstring* br, const std::string* id);
-bool s2n_join_api_in(const std::wstring* br, const std::string* id, std::string* state, std::string* detail);
-bool s2n_join_api_install(const std::wstring* br, const std::string* id, std::string* guid, int* kh, std::string* cid, std::string* err);
-bool s2n_join_api_undo(const std::wstring* br, const std::string* guid);
-bool s2n_join_api_snap(const std::wstring* br, uint64_t addr, const std::string* sids, const std::string* wc, std::string* id, int* n, double* money, std::string* hand, bool* reused, std::string* err);
-bool s2n_join_api_wpfreeze(const std::wstring* br, int hs, int kh, std::string* guid, std::string* err);
-bool s2n_join_api_wpfreeze_guid(const std::wstring* br, int hs, int kh, const std::string* wantGuid, std::string* guid, std::string* err);
-bool s2n_join_api_wpfreeze_start(const std::wstring* br, int hs, int kh, const std::string* wantGuid, uint64_t* seq, std::string* guid, std::string* err);
-bool s2n_join_api_wpfreeze_poll(uint64_t seq, bool* done, bool* ok, std::string* guid, std::string* err);
-bool s2n_join_api_wptake(const std::wstring* br, const std::string* id, int* kh, int* hs, std::string* cid, long long* size, std::string* err);
-bool s2n_join_api_wplast(const std::wstring* br, std::string* file, std::string* cid, int* kh, int* hs);
-bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err);
-bool s2n_join_api_wsppoll(std::string* state, std::string* detail);
-void s2n_join_api_wspcancel();
-bool s2m_session_em_nosave();
-void s2m_session_em_save_begin(const char* why);
-void s2m_session_em_save_end(const char* why);
-bool s2m_lshold_busy();
-void s2m_lshold_rearm();
 }
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
@@ -107,6 +81,7 @@ void s2m_lshold_rearm();
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze=s2m_save_no_wpfreeze")
 #pragma comment(linker, "/alternatename:s2n_join_api_wptake=s2m_save_no_wptake")
 #pragma comment(linker, "/alternatename:s2n_join_api_wplast=s2m_save_no_wplast")
+#pragma comment(linker, "/alternatename:s2n_join_api_wsp_pos=s2m_save_no_wsp_pos")
 #pragma comment(linker, "/alternatename:s2n_join_api_wspstart=s2m_save_no_wspstart")
 #pragma comment(linker, "/alternatename:s2n_join_api_wsppoll=s2m_save_no_wsppoll")
 #pragma comment(linker, "/alternatename:s2n_join_api_wspcancel=s2m_save_no_wspcancel")
@@ -495,6 +470,13 @@ public:
     bool wspStart(const std::string& dir, const std::string& guid, const std::string& file, bool own, bool strip, std::string& err) override
     {
         std::wstring b = br();
+        const x0::Snap& sn = x0::remote(0);
+        if (x0::peer(0).live && sn.ok && sn.has_pos &&
+            std::isfinite(sn.x) && std::isfinite(sn.y) && std::isfinite(sn.z) &&
+            x0::in_world(sn.x, sn.y, sn.z))
+            s2n_join_api_wsp_pos(1, static_cast<float>(sn.x), static_cast<float>(sn.y), static_cast<float>(sn.z));
+        else
+            s2n_join_api_wsp_pos(0, 0.0f, 0.0f, 0.0f);
         return s2n_join_api_wspstart(&b, &dir, &guid, &file, own, strip, &err);
     }
     std::string wspPoll(std::string& detail) override

@@ -1,0 +1,224 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <cstddef>
+#include <cstdint>
+
+#include "s2n_offsets.h"
+
+// Shared SEH-safe native equipment, backpack container, and global string-table SID readers
+// used by s2n_wpn.inc, s2n_join.cpp, s2x_istate_nat.cpp, and s2m_items_x0.cpp.
+namespace s2n::equip_raw
+{
+    using ItemRecFn = uint8_t* (*)(void*, uint32_t);
+
+    inline bool sid_char_ok(wchar_t c)
+    {
+        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') ||
+               c == L'_' || c == L'-' || c == L'.';
+    }
+
+    // Unchecked inner helpers (caller MUST guard with __try / __except).
+    inline uintptr_t pawn_core_unchecked(uintptr_t pawn)
+    {
+        if (pawn < s2n::off::kMinValidPtr) return 0;
+        uintptr_t core = *reinterpret_cast<const volatile uintptr_t*>(pawn + s2n::off::kObjData);
+        return core < s2n::off::kMinValidPtr ? 0 : core;
+    }
+
+    inline uintptr_t pawn_equip_unchecked(uintptr_t pawn)
+    {
+        uintptr_t core = pawn_core_unchecked(pawn);
+        if (!core) return 0;
+        uintptr_t eq = *reinterpret_cast<const volatile uintptr_t*>(core + s2n::off::kObjEquip);
+        return eq < s2n::off::kMinValidPtr ? 0 : eq;
+    }
+
+    inline uintptr_t pawn_pack_ctr_unchecked(uintptr_t pawn)
+    {
+        uintptr_t eq = pawn_equip_unchecked(pawn);
+        if (!eq) return 0;
+        uintptr_t ctr = *reinterpret_cast<const volatile uintptr_t*>(eq + s2n::off::kEqPackCtr);
+        return ctr < s2n::off::kMinValidPtr ? 0 : ctr;
+    }
+
+    // Reads FString entry from the global string table (handles positive and negative handle banks
+    // with bounds checking against *(tab + kStrTabCount)).
+    // Returns wchar count written (>0), -2 if filterSidChars rejects a char or cap exceeded, -1 on error.
+    inline int sid_read_wide_unchecked(uintptr_t strTabBase, int32_t idx, wchar_t* out, int cap, bool filterSidChars)
+    {
+        if (idx == 0 || !out || cap <= 0 || strTabBase < s2n::off::kMinValidPtr) return -1;
+        const uintptr_t tab = strTabBase + (idx < 0 ? s2n::off::kStrTabNegBank : 0);
+        const int32_t u = (idx >> 31) ^ idx;
+        const int32_t cnt = *reinterpret_cast<const volatile int32_t*>(tab + s2n::off::kStrTabCount);
+        if (u <= 0 || u >= cnt) return -1;
+        const uintptr_t ch = *reinterpret_cast<const volatile uintptr_t*>(tab + static_cast<uintptr_t>(u >> 10) * 8);
+        if (ch < s2n::off::kMinValidPtr) return -1;
+        const uintptr_t en = ch + static_cast<uintptr_t>(u & 0x3ff) * s2n::off::kStrTabEntryStride;
+        const wchar_t* s = *reinterpret_cast<const wchar_t* const volatile*>(en);
+        const int32_t len = *reinterpret_cast<const volatile int32_t*>(en + s2n::off::kStrTabEntryLen);
+        if (reinterpret_cast<uintptr_t>(s) < s2n::off::kMinValidPtr || len <= 0 || len > 256) return -1;
+        if (!filterSidChars)
+        {
+            if (len < 2 || len - 1 > cap) return -1;
+            for (int k = 0; k < len - 1; ++k) out[k] = s[k];
+            return len - 1;
+        }
+        int k = 0;
+        for (int i = 0; i < len && s[i]; ++i)
+        {
+            if (k >= cap || !sid_char_ok(s[i])) return -2;
+            out[k++] = s[i];
+        }
+        return k > 0 ? k : -1;
+    }
+
+    // Reads NUL-terminated ASCII SID into char buffer (cap includes NUL terminator).
+    // Returns length (>0), -2 if filterSidChars rejects a char or cap exceeded, -1 on error.
+    inline int sid_read_ascii_unchecked(uintptr_t strTabBase, int32_t idx, char* out, int cap, bool filterSidChars)
+    {
+        if (!out || cap <= 1) return -1;
+        out[0] = 0;
+        wchar_t wbuf[256];
+        const int maxCh = (cap - 1) < 256 ? (cap - 1) : 256;
+        const int n = sid_read_wide_unchecked(strTabBase, idx, wbuf, maxCh, filterSidChars);
+        if (n <= 0) return n;
+        for (int i = 0; i < n; ++i)
+            out[i] = wbuf[i] < 128 ? static_cast<char>(wbuf[i]) : '?';
+        out[n] = 0;
+        return n;
+    }
+
+    // SEH-guarded wrappers (noinline prevents MSVC /EHsc C2712 in callers with C++ unwind objects).
+    __declspec(noinline) inline uintptr_t pawn_core_with_equip_seh(uintptr_t pawn)
+    {
+        __try
+        {
+            uintptr_t core = pawn_core_unchecked(pawn);
+            if (!core) return 0;
+            uintptr_t eq = *reinterpret_cast<const volatile uintptr_t*>(core + s2n::off::kObjEquip);
+            return eq < s2n::off::kMinValidPtr ? 0 : core;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return 0;
+        }
+    }
+
+    __declspec(noinline) inline uintptr_t pawn_equip_seh(uintptr_t pawn)
+    {
+        __try { return pawn_equip_unchecked(pawn); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+
+    __declspec(noinline) inline uintptr_t pawn_pack_ctr_seh(uintptr_t pawn)
+    {
+        __try { return pawn_pack_ctr_unchecked(pawn); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+
+    __declspec(noinline) inline bool equip_slots_seh(uintptr_t eqObj, uint32_t ids[17])
+    {
+        if (eqObj < s2n::off::kMinValidPtr || !ids) return false;
+        __try
+        {
+            for (int s = s2n::off::kEqSlotMin; s <= s2n::off::kEqSlotMax; ++s)
+                ids[s] = *reinterpret_cast<const volatile uint32_t*>(eqObj + s2n::off::kEqSlotBase + static_cast<uintptr_t>(s) * s2n::off::kEqSlotStride);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    __declspec(noinline) inline bool pawn_equip_slots_seh(uintptr_t pawn, uint32_t ids[17])
+    {
+        if (!ids) return false;
+        __try
+        {
+            uintptr_t eq = pawn_equip_unchecked(pawn);
+            if (!eq) return false;
+            for (int s = s2n::off::kEqSlotMin; s <= s2n::off::kEqSlotMax; ++s)
+                ids[s] = *reinterpret_cast<const volatile uint32_t*>(eq + s2n::off::kEqSlotBase + static_cast<uintptr_t>(s) * s2n::off::kEqSlotStride);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    __declspec(noinline) inline int equip_pack_uids_seh(uintptr_t eqObj, uint32_t* ids, int cap)
+    {
+        if (eqObj < s2n::off::kMinValidPtr || !ids || cap <= 0) return -1;
+        __try
+        {
+            uintptr_t ctr = *reinterpret_cast<const volatile uintptr_t*>(eqObj + s2n::off::kEqPackCtr);
+            if (ctr < s2n::off::kMinValidPtr) return -1;
+            uintptr_t arr = *reinterpret_cast<const volatile uintptr_t*>(ctr + s2n::off::kCtrArr);
+            int32_t n = *reinterpret_cast<const volatile int32_t*>(ctr + s2n::off::kCtrCount);
+            if (n < 0 || n > 4096 || (n > 0 && arr < s2n::off::kMinValidPtr)) return -1;
+            int k = 0;
+            for (int i = 0; i < n && k < cap; ++i)
+                ids[k++] = *reinterpret_cast<const volatile uint32_t*>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
+            return k;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return -1;
+        }
+    }
+
+    __declspec(noinline) inline int sid_read_wide_seh(uintptr_t strTabBase, int32_t idx, wchar_t* out, int cap, bool filterSidChars)
+    {
+        __try { return sid_read_wide_unchecked(strTabBase, idx, out, cap, filterSidChars); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    }
+
+    __declspec(noinline) inline int uid_sid_ascii_seh(uintptr_t strTabBase, ItemRecFn recFn, uint32_t uid, char* out, int cap, bool filterSidChars)
+    {
+        if (out && cap > 0) out[0] = 0;
+        if (!recFn || uid >= s2n::off::kUidInvalidMin) return -1;
+        __try
+        {
+            const uint8_t* rec = recFn(nullptr, uid);
+            if (reinterpret_cast<uintptr_t>(rec) < s2n::off::kMinValidPtr) return -1;
+            const int32_t idx = *reinterpret_cast<const volatile int32_t*>(rec + s2n::off::kRecSid);
+            return sid_read_ascii_unchecked(strTabBase, idx, out, cap, filterSidChars);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (out && cap > 0) out[0] = 0;
+            return -1;
+        }
+    }
+
+    __declspec(noinline) inline int pawn_hand_sid_ascii_seh(uintptr_t strTabBase, ItemRecFn recFn, uintptr_t pawn, char* out, int cap, bool filterSidChars)
+    {
+        if (out && cap > 0) out[0] = 0;
+        if (!recFn) return -1;
+        __try
+        {
+            uintptr_t eq = pawn_equip_unchecked(pawn);
+            if (!eq) return -1;
+            const uint32_t uid = *reinterpret_cast<const volatile uint32_t*>(eq + s2n::off::kEqHandUid);
+            if (uid >= s2n::off::kUidInvalidMin) return 0;
+            const uint8_t* rec = recFn(nullptr, uid);
+            if (reinterpret_cast<uintptr_t>(rec) < s2n::off::kMinValidPtr) return -1;
+            const int32_t idx = *reinterpret_cast<const volatile int32_t*>(rec + s2n::off::kRecSid);
+            return sid_read_ascii_unchecked(strTabBase, idx, out, cap, filterSidChars);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (out && cap > 0) out[0] = 0;
+            return -1;
+        }
+    }
+}

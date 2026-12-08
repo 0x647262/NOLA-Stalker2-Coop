@@ -2,6 +2,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <Windows.h>
 
 namespace s2rel
@@ -21,9 +25,10 @@ namespace s2rel
         FnTime time = nullptr; void** timeArg = nullptr; FnSet set = nullptr;
     };
     inline Nat N;
+    inline std::once_flag g_initOnce;
 
     struct FP { uint32_t off; uint8_t b[12]; uint32_t n; };
-    const FP kGet[] = {
+    inline constexpr FP kGet[] = {
         {0x000, {0x56,0x57,0x53,0x48,0x83,0xEC,0x70}, 7},
         {0x016, {0x83,0xFA,0xEF,0x0F,0x87}, 5},
         {0x02e, {0xE8}, 1}, {0x047, {0x48,0x69,0xC9,0x00,0x07,0x00,0x00}, 7}, {0x052, {0x48,0x83,0xC7,0x10}, 4},
@@ -31,7 +36,7 @@ namespace s2rel
         {0x07d, {0xE8}, 1}, {0x088, {0xE8}, 1}, {0x093, {0xE8}, 1},
         {0x098, {0x48,0x8D,0x74,0x24,0x4C,0x89,0x06}, 7}, {0x0a2, {0xE8}, 1},
     };
-    const FP kSet[] = {
+    inline constexpr FP kSet[] = {
         {0x000, {0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xEC,0x58}, 9},
         {0x016, {0xE8}, 1}, {0x030, {0xE8}, 1},
         {0x068, {0x48,0x8B,0x05}, 3}, {0x072, {0xF2,0x0F,0x5A,0xB0,0xA0,0x00,0x00,0x00}, 8}, {0x07a, {0xE8}, 1}, {0x085, {0xE8}, 1},
@@ -39,7 +44,7 @@ namespace s2rel
         {0x0a9, {0xE8}, 1},
     };
     inline float time_read(void* p) { return static_cast<float>(*reinterpret_cast<double*>(static_cast<uint8_t*>(p) + 0xa0)); }
-    constexpr uint32_t kGetRva = 0x6bbac9a, kSetRva = 0x6b4fa86;
+    inline constexpr uint32_t kGetRva = 0x6bbac9a, kSetRva = 0x6b4fa86;
 
     template <size_t K> inline bool fp_ok(const uint8_t* p, const FP (&f)[K])
     {
@@ -77,30 +82,31 @@ namespace s2rel
 
     inline bool resolve()
     {
-        if (N.tried) return N.ok;
-        N.tried = true;
-        auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
-        const char *v1 = "", *v2 = "";
-        uint8_t* g = locate(kGetRva, kGet, v1);
-        if (!g) { strcpy_s(N.why, "GetRelationBetween impl nao achado (rva+aob)"); return false; }
-        N.storage = reinterpret_cast<FnStorage>(call_at(g, 0x02e));
-        N.handle = reinterpret_cast<FnHandle>(call_at(g, 0x07d));
-        N.rel = reinterpret_cast<FnRel>(call_at(g, 0x093));
-        N.level = reinterpret_cast<FnLevel>(call_at(g, 0x0a2));
-        if (reinterpret_cast<uint8_t*>(N.storage) != call_at(g, 0x056) || reinterpret_cast<uint8_t*>(N.handle) != call_at(g, 0x088))
-        { strcpy_s(N.why, "GetRelationBetween: chamadas nao conferem"); return false; }
-        N.ok = true;
-        uint8_t* s = locate(kSetRva, kSet, v2);
-        if (s && reinterpret_cast<uint8_t*>(N.storage) == call_at(s, 0x016) && reinterpret_cast<uint8_t*>(N.handle) == call_at(s, 0x07a))
-        {
-            N.timeArg = reinterpret_cast<void**>(s + 0x068 + 7 + *reinterpret_cast<int32_t*>(s + 0x068 + 3));
-            N.time = &time_read;
-            N.set = reinterpret_cast<FnSet>(call_at(s, 0x0a9));
-            N.canSet = true;
-        }
-        sprintf_s(N.why, "ler=%s(+%#llx) rel=+%#llx gravar=%s%s", v1, (unsigned long long)(g - base),
-                  (unsigned long long)(reinterpret_cast<uint8_t*>(N.rel) - base), v2, N.canSet ? "" : " (desligado)");
-        return true;
+        std::call_once(g_initOnce, [] {
+            N.tried = true;
+            auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+            const char *v1 = "", *v2 = "";
+            uint8_t* g = locate(kGetRva, kGet, v1);
+            if (!g) { strcpy_s(N.why, "GetRelationBetween impl nao achado (rva+aob)"); return; }
+            N.storage = reinterpret_cast<FnStorage>(call_at(g, 0x02e));
+            N.handle = reinterpret_cast<FnHandle>(call_at(g, 0x07d));
+            N.rel = reinterpret_cast<FnRel>(call_at(g, 0x093));
+            N.level = reinterpret_cast<FnLevel>(call_at(g, 0x0a2));
+            if (reinterpret_cast<uint8_t*>(N.storage) != call_at(g, 0x056) || reinterpret_cast<uint8_t*>(N.handle) != call_at(g, 0x088))
+            { strcpy_s(N.why, "GetRelationBetween: chamadas nao conferem"); return; }
+            N.ok = true;
+            uint8_t* s = locate(kSetRva, kSet, v2);
+            if (s && reinterpret_cast<uint8_t*>(N.storage) == call_at(s, 0x016) && reinterpret_cast<uint8_t*>(N.handle) == call_at(s, 0x07a))
+            {
+                N.timeArg = reinterpret_cast<void**>(s + 0x068 + 7 + *reinterpret_cast<int32_t*>(s + 0x068 + 3));
+                N.time = &time_read;
+                N.set = reinterpret_cast<FnSet>(call_at(s, 0x0a9));
+                N.canSet = true;
+            }
+            sprintf_s(N.why, "ler=%s(+%#llx) rel=+%#llx gravar=%s%s", v1, (unsigned long long)(g - base),
+                      (unsigned long long)(reinterpret_cast<uint8_t*>(N.rel) - base), v2, N.canSet ? "" : " (desligado)");
+        });
+        return N.ok;
     }
 
     inline uint8_t* slot_of(uint32_t uid)

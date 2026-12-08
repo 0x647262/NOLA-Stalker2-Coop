@@ -91,3 +91,5 @@ inv.off.items	offset	6b07f06		48 8B 88 ?? ?? ?? ?? 48 85 C9 74 ?? E8 ?? ?? ?? ??
 inv.off.ctr	offset	ff1646		48 8B 81 ?? ?? ?? ?? C3 41 57 41 56 41 55 41 54		d32:3	0x1c0	FUN_140ff1646	s2m_items_x0.cpp:73,s2m_items_x0.cpp:86,s2m_save_x0.cpp:117	26123434	items,save
 ldmgr.cleanup	detour	361d26e		48 83 EC 28 48 39 15 ?? ?? ?? ?? 75 09 80 3D ?? ?? ?? ?? 00 75 05 48 83 C4 28 C3 E8 ?? ?? ?? ?? 90 48 83 C4 28 E9 ?? ?? ?? ??	48 83 EC 28 48 39 15 ?? ?? ?? ??			FUN_14361d26e	s2m_ldmgr.cpp:23,s2m_ldmgr.cpp:97	26123434	ldmgr
 pcompass.move	call	d2296		48 8B 02 48 89 41 10 8B 42 08 89 41 18 F3 0F 10 41 10 F3 0F 10 49 14 F3 0F 10 15 2B 40 D9 08 F3	48 8B 02 48 89 41 10 8B 42 08 89 41 18			FUN_1400d2296	s2m_pcompass.cpp:182	26123434	pcompass
+pcompass.fade0	patch	24ab1da	24ab1d7	F9 81 E1 00 1C 00 ?? 0F 84				FUN_1424ab1da	s2m_pcompass.cpp:36	26123434	pcompass
+pcompass.fade1	patch	24ab36c	24ab369	41 F7 C7 00 1C 00 ?? 0F 85				FUN_1424ab36c	s2m_pcompass.cpp:36	26123434	pcompass

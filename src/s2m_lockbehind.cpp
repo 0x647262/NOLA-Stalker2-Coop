@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "nola_utf.h"
 #include "s2m_lockbehind_logic.h"
 #include "s2x.h"
 #include "s2x_hot.h"
@@ -45,14 +46,9 @@ namespace
         return g.loaded > 0;
     }
 
-    std::string w2a(const wchar_t* w)
-    {
-        std::string o;
-        for (; w && *w; ++w) o.push_back(static_cast<char>(*w < 128 ? *w : '?'));
-        return o;
-    }
+    std::string w2a(const wchar_t* w) { return w ? nola::utf::w2u(w) : std::string(); }
 
-    std::wstring a2w(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+    std::wstring a2w(const std::string& s) { return nola::utf::u2w(s); }
 
     void start_node(const lockbehind::Pend& p, int in, int of)
     {

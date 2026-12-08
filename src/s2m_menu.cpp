@@ -35,6 +35,7 @@
 #include "s2r_x0.h"
 #include "s2x.h"
 #include "nola_diag.h"
+#include "nola_seh.h"
 
 using namespace RC;
 using namespace RC::Unreal;
@@ -44,21 +45,6 @@ extern "C" void s2m_lockbehind_world_exit();
 namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool rd_seh(const void* p, void* out, size_t n)
-    {
-        __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool wr_seh(void* p, const void* in, size_t n)
-    {
-        __try { std::memcpy(p, in, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
 
     struct TArr
     {

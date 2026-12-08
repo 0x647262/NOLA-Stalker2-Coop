@@ -62,10 +62,11 @@ namespace s2r
         constexpr int PROTO = 2;
         constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9, T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13;
         constexpr int MAXV = 4;
-        constexpr size_t MTU_SAFE = 1200; // wire datagram size cap when peer supports T_FRAG (diagnostic threshold otherwise)
+        constexpr size_t MTU_SAFE = 1150; // wire datagram size cap when peer supports T_FRAG (diagnostic threshold otherwise; fits EOS 1170 B + VPN/PPPoE)
         constexpr int DG_TYPES = 14;
         constexpr size_t FRAG_HDR = 10; // "S2" | PROTO | T_FRAG | u32 msg_id (LE) | u8 idx | u8 total
-        constexpr size_t FRAG_SLICE = MTU_SAFE - FRAG_HDR; // 1190 B max payload per wire fragment
+        constexpr size_t FRAG_SLICE = MTU_SAFE - FRAG_HDR; // 1140 B max payload per TX wire fragment
+        constexpr size_t FRAG_SLICE_RX_MAX = 1190; // RX accepts legacy 1200 B MTU peers (1200 - FRAG_HDR)
         constexpr uint8_t FRAG_MAX_PARTS = 64;
         constexpr int FRAG_RING_SLOTS = 8;
         constexpr double FRAG_TTL = 0.25;
@@ -147,18 +148,6 @@ namespace s2r
                 x1_len_.fill(0);
             }
 
-            // Snapshot/rollback NPC/app send bookkeeping before an output retry.
-            void begin_split()
-            {
-                npc_backup_ = npc_sent_;
-                app_backup_ = app_sent_;
-            }
-            void rollback_split()
-            {
-                npc_sent_ = npc_backup_;
-                app_sent_ = app_backup_;
-            }
-
           private:
             struct Sent
             {
@@ -167,8 +156,6 @@ namespace s2r
             };
             std::unordered_map<std::string, Sent> npc_sent_;
             std::unordered_map<std::string, double> app_sent_;
-            std::unordered_map<std::string, Sent> npc_backup_;
-            std::unordered_map<std::string, double> app_backup_;
             std::set<std::string> local_need_;
             std::string sid_;
             std::array<std::map<std::string, size_t>, MAXV> x1_tags_{};

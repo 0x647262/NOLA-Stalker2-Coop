@@ -1,6 +1,7 @@
 #include "s2m_oodle.h"
 
 #include <Windows.h>
+#include "nola_seh.h"
 
 #include <cstdint>
 #include <cstring>
@@ -44,11 +45,6 @@ namespace s2m_oodle
         using BoundFn = int64_t (*)(uint8_t, int64_t);
 
         uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-        bool rd_seh(const void* p, void* out, size_t n)
-        {
-            __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-        }
 
         bool dec_seh(DecFn f, void* dst, int64_t rawLen, const void* src, int64_t srcLen, bool& ok)
         {

@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "nola_math.h"
 
 namespace m01::lg
 {
@@ -36,12 +37,27 @@ namespace m01::lg
     inline std::string fmt(const char* f, ...)
     {
         char b[2048];
-        va_list a;
+        va_list a, a2;
         va_start(a, f);
+        va_copy(a2, a);
         int n = std::vsnprintf(b, sizeof b, f, a);
         va_end(a);
-        if (n < 0) return std::string();
-        return std::string(b, (size_t)std::min(n, (int)sizeof b - 1));
+        if (n < 0)
+        {
+            va_end(a2);
+            return std::string();
+        }
+        if (static_cast<size_t>(n) < sizeof b)
+        {
+            va_end(a2);
+            return std::string(b, static_cast<size_t>(n));
+        }
+        std::string out(static_cast<size_t>(n), '\0');
+        int n2 = std::vsnprintf(out.data(), out.size() + 1, f, a2);
+        va_end(a2);
+        if (n2 < 0) return std::string();
+        out.resize(static_cast<size_t>(std::min(n2, n)));
+        return out;
     }
 
     inline std::string num(double v)
@@ -66,7 +82,7 @@ namespace m01::lg
         if (d > 180) d = d - 360;
         return d;
     }
-    inline double deg(double r) { return r * (180.0 / 3.14159265358979323846); }
+    inline double deg(double r) { return nola::math::rad_to_deg(r); }
     inline double datan2(double y, double x) { return deg(std::atan2(y, x)); }
 
     inline std::optional<double> tonum(const std::string& s)
@@ -882,7 +898,7 @@ namespace m01::lg
     };
     inline void rot_axes(const LRot& R, double X[3], double Y[3], double Z[3])
     {
-        const double k = 3.14159265358979323846 / 180.0;
+        const double k = nola::math::kDegToRad;
         double sp = std::sin(R.p * k), cp = std::cos(R.p * k), sy = std::sin(R.y * k), cy = std::cos(R.y * k), sr = std::sin(R.r * k), cr = std::cos(R.r * k);
         X[0] = cp * cy; X[1] = cp * sy; X[2] = sp;
         Y[0] = sr * sp * cy - cr * sy; Y[1] = sr * sp * sy + cr * cy; Y[2] = -sr * cp;
@@ -890,7 +906,7 @@ namespace m01::lg
     }
     inline LRot rot_of(const double X[3], const double Y[3], const double Z[3])
     {
-        const double k = 180.0 / 3.14159265358979323846;
+        const double k = nola::math::kRadToDeg;
         LRot R;
         R.p = std::atan2(X[2], std::sqrt(X[0] * X[0] + X[1] * X[1])) * k;
         R.y = std::atan2(X[1], X[0]) * k;
@@ -903,7 +919,7 @@ namespace m01::lg
     {
         double X[3], Y[3], Z[3];
         rot_axes(base, X, Y, Z);
-        double a = deg * 3.14159265358979323846 / 180.0, s = std::sin(a), c = std::cos(a);
+        double a = deg * nola::math::kDegToRad, s = std::sin(a), c = std::cos(a);
         double* v[3] = {X, Y, Z};
         for (double* e : v)
         {
@@ -994,7 +1010,7 @@ namespace m01::lg
     inline void ln_apply(LnTf* b, int n, const std::vector<LnStage>& st, const double ax[3], double deg)
     {
         if (st.empty() || n <= 0) return;
-        double a = -deg * 3.14159265358979323846 / 180.0 / (double)st.size();
+        double a = -deg * nola::math::kDegToRad / (double)st.size();
         double s = std::sin(a / 2), c = std::cos(a / 2);
         double q[4] = {ax[0] * s, ax[1] * s, ax[2] * s, c};
         for (const LnStage& g : st)
@@ -1012,9 +1028,8 @@ namespace m01::lg
                 x.t[2] = P[2] + r[2];
                 double o[4];
                 ln_qmul(q, x.q, o);
-                double m = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2] + o[3] * o[3]);
-                if (m > 0)
-                    for (int k = 0; k < 4; k++) x.q[k] = o[k] / m;
+                if (nola::math::qnorm(o))
+                    for (int k = 0; k < 4; k++) x.q[k] = o[k];
             }
         }
     }

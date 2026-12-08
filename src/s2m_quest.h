@@ -165,6 +165,20 @@ namespace s2m_quest
     };
     Hooks& hooks();
 
+    struct SceneBridge
+    {
+        bool (*scene_take)() = nullptr;
+        bool (*in_vendor)() = nullptr;
+        bool (*dlg_active)() = nullptr;
+        bool (*has_shown_answers)() = nullptr;
+        bool (*skip_dialog_line)() = nullptr;
+        double (*scene_start_at)() = nullptr;
+        std::string (*scene_node)() = nullptr;
+    };
+    SceneBridge& scene_bridge();
+    void set_io_urgent(void (*fn)(const char*));
+    void qbOnRx(std::string_view val);
+
     void bind(Env* env);
     Env* env();
     void reset();

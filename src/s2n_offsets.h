@@ -5,10 +5,16 @@
 // for native inventory, weapon, equipment, dialogue, and trigger introspection.
 namespace s2n::off
 {
+    // Windows minimum valid userspace pointer floor and invalid item UID sentinel
+    inline constexpr uintptr_t kMinValidPtr = 0x10000;
+    inline constexpr uint32_t kUidInvalidMin = 0xfffffff0u;
+
     // AObj -> ObjData -> Equipment/Inventory -> Backpack ItemContainer
     inline constexpr uintptr_t kObjData = 0x650;
     inline constexpr uintptr_t kObjEquip = 0x678;
     inline constexpr uintptr_t kObjMeshGen = 0x690;
+    inline constexpr uintptr_t kObjHandItem = 0x7c8;
+    inline constexpr uintptr_t kObjHolsterFlags = 0x260;
 
     // Headlamp / UHeadFlashlightComponent (verified on Shipping build)
     // ObjData+0x80 bit 7 = bForceFlashlightState: skips autonomous NPC AI toggles in
@@ -17,15 +23,28 @@ namespace s2n::off
     inline constexpr uint8_t kObjForceFlashBit = 0x80;
     // UHeadFlashlightComponent::bLightsOn (stays 0 during Emission malfunction even while IsEnabledFlashlight +0xc8 == 1)
     inline constexpr uintptr_t kFlLightsOn = 0x134;
+    inline constexpr uintptr_t kEqType = 0xf2;
+    inline constexpr uintptr_t kEqHandUid = 0x110;
     inline constexpr uintptr_t kEqPackCtr = 0x1c0;
     inline constexpr uintptr_t kEqSlotBase = 0x1d8;
     inline constexpr uintptr_t kEqSlotStride = 0x18;
+    inline constexpr int kEqSlotMin = 1;
+    inline constexpr int kEqSlotMax = 16;
 
-    // ItemContainer TArray<ItemUID> (16-byte stride)
+    // ItemContainer TArray<ItemUID> (16-byte stride) and InventoryNew widget container
+    inline constexpr uintptr_t kCtrType = 0xdc;
     inline constexpr uintptr_t kCtrArr = 0x110;
     inline constexpr uintptr_t kCtrCount = 0x118;
+    inline constexpr uintptr_t kCtrElemStride = 16;
+    inline constexpr uintptr_t kWidgetCtr = 0x6e0;
 
-    // Item record flags (rec+0x40 / rec+0x41)
+    // Item record layout & flags (rec+0x40 / rec+0x41)
+    inline constexpr uintptr_t kRecPoolStride = 0x88;
+    inline constexpr uintptr_t kRecPoolHdr = 0x10;
+    inline constexpr uintptr_t kRecUid = 0x08;
+    inline constexpr uintptr_t kRecOwnerCtr = 0x20;
+    inline constexpr uintptr_t kRecWeaponData = 0x30;
+    inline constexpr uintptr_t kRecSid = 0x38;
     inline constexpr uintptr_t kRecFlags40 = 0x40;   // bit 0 = bTakeable (0x1fb59ea)
     inline constexpr uintptr_t kRecFlags41 = 0x41;   // bit 1 = bQuestItem (0xf73f18 / 0x3491a6a)
     inline constexpr uint8_t kQuestItemBit = 0x02;
@@ -36,8 +55,19 @@ namespace s2n::off
     inline constexpr uintptr_t kWsCaliber = 0x2a8;
     inline constexpr uintptr_t kWsRounds = 0x2dc;
 
-    // Global string table second bank offset (negative handles)
+    // Global string table layout (positive + negative handle banks)
+    inline constexpr uintptr_t kStrTabCount = 0x20008;
     inline constexpr uintptr_t kStrTabNegBank = 0x20090;
+    inline constexpr uintptr_t kStrTabEntryStride = 0x20;
+    inline constexpr uintptr_t kStrTabEntryLen = 0x08;
+
+    // CampaignManager / SaveLoadManager field offsets (s2m_csave.cpp)
+    inline constexpr uint32_t kCmPath = 0xE0;
+    inline constexpr uint32_t kSlmPath = 0x118;
+    inline constexpr uint32_t kCmCount = 0x148;
+    inline constexpr uint32_t kCmCur = 0x150;
+    inline constexpr uint32_t kCmWriting = 0x238;
+    inline constexpr uint32_t kCmWriteAgain = 0x239;
 
     // Native function RVAs
     inline constexpr uintptr_t kFnFlagGet = 0xf73f18;

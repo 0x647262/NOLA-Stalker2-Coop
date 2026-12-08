@@ -1,6 +1,6 @@
 @echo off
 setlocal
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
+call "%~dp0..\_vsenv.cmd" || exit /b 1
 cd /d "%~dp0"
 if not exist out mkdir out
 rc /nologo /fo out\s2x_data.res ..\..\src\s2x_data.rc

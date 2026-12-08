@@ -8,6 +8,9 @@
 
 namespace s2m_savefile
 {
+    constexpr size_t kMinSavBytes = 12;
+    constexpr size_t kMinRawBytes = 16;
+    constexpr size_t kOffNameTable = 5;
     constexpr uint32_t kVersion = 0xBB;
     constexpr uint32_t kVersionU21 = 0xBE;
     constexpr uint32_t kVersion6b8Arr = 0xBC;
@@ -148,6 +151,8 @@ namespace s2m_savefile
         bool keepHostQuestItems = false;
         bool keepHostComp668 = false;
         std::set<std::string> questSids;
+        bool hasOverridePos = false;
+        float overridePos[3] = {0, 0, 0};
     };
 
     struct Report
@@ -166,6 +171,8 @@ namespace s2m_savefile
     auto character(const std::string& raw, const Parsed& P) -> Char;
     auto splice(const std::string& host, const Parsed& hPIn, const std::string& donor, const Parsed& dP, const Opt& o, Report& rep) -> std::string;
     auto splice(const std::string& host, const std::string& donor, const Opt& o, Report& rep) -> std::string;
+    auto patch_pos(std::vector<uint8_t>& raw, size_t atPos, const float xyz[3]) -> bool;
+    auto patch_pos(std::string& raw, size_t atPos, const float xyz[3]) -> bool;
     auto same_char(const Char& a, const Char& b, std::string& why) -> bool;
     auto same_char_spliced(const Char& out, const Char& donor, const Char& host, const std::set<std::string>& questSids, std::string& why) -> bool;
 

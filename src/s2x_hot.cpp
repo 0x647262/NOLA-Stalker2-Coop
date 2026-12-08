@@ -19,6 +19,8 @@
 #include <atomic>
 #include <set>
 
+#include "nola_utf.h"
+#include "s2m_damage.h"
 #include "s2r_steam.h"
 #include "s2r_x0.h"
 #include "s2x.h"
@@ -28,23 +30,13 @@
 using namespace RC;
 using namespace RC::Unreal;
 
-extern "C" void s2m_downview_unload();
-
 namespace x0::hot
 {
     namespace
     {
         bool g_down = false;
 
-        std::string w2u_hot(const std::wstring& w)
-        {
-            if (w.empty()) return {};
-            int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-            if (n <= 0) return {};
-            std::string s((size_t)n, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-            return s;
-        }
+        std::string w2u_hot(const std::wstring& w) { return nola::utf::w2u(w); }
         void say(x0::LogLevel lvl, const std::wstring& w)
         {
             std::string s = w2u_hot(w);
@@ -52,7 +44,7 @@ namespace x0::hot
             else x0::log(lvl, "NOLA hot: " + s);
         }
         void say(const std::wstring& w) { say(x0::LogLevel::Info, w); }
-        std::wstring wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+        std::wstring wide(const std::string& s) { return nola::utf::u2w(s); }
 
         bool alive(const Reg::Ufn& u)
         {
@@ -284,9 +276,9 @@ namespace x0::hot
 
             void poll()
             {
-                ULONGLONG t = GetTickCount64();
+                const auto t = std::chrono::steady_clock::now();
                 if (t < next_) return;
-                next_ = t + 500;
+                next_ = t + std::chrono::milliseconds(500);
                 if (luaPend_ && cur_) replay_lua();
                 std::string tok = logic::trim(read_small(hot_ + L"go"));
                 if (tok.empty() || tok == token_) return;
@@ -411,7 +403,7 @@ namespace x0::hot
             int luaTries_ = 0;
             std::wstring dir_, hot_;
             std::string token_;
-            ULONGLONG next_ = 0;
+            std::chrono::steady_clock::time_point next_{};
             int gen_ = 0;
             bool unreal_ = false;
         };

@@ -1,20 +1,4 @@
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <mstcpip.h>
-#include <windows.h>
-#ifndef SIO_UDP_CONNRESET
-#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
-#endif
-#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
-#endif
-
+#include "s2r_sock.h"
 #include "s2r_steam.h"
 
 #include <atomic>
@@ -29,8 +13,6 @@
 #include <utility>
 #include <vector>
 
-#pragma comment(lib, "ws2_32.lib")
-
 namespace s2r::steam
 {
     namespace
@@ -43,19 +25,18 @@ namespace s2r::steam
             int n = std::vsnprintf(buf, sizeof buf, f, ap);
             va_end(ap);
             if (n <= 0) return {};
-            return std::string(buf, (size_t)std::min<int>(n, (int)sizeof buf - 1));
+            if (n < (int)sizeof buf) return std::string(buf, (size_t)n);
+            std::string big((size_t)n + 1, '\0');
+            va_start(ap, f);
+            std::vsnprintf(big.data(), big.size(), f, ap);
+            va_end(ap);
+            big.resize((size_t)n);
+            return big;
         }
 
         double now_s()
         {
-            static LARGE_INTEGER fq = [] {
-                LARGE_INTEGER f;
-                QueryPerformanceFrequency(&f);
-                return f;
-            }();
-            LARGE_INTEGER c;
-            QueryPerformanceCounter(&c);
-            return (double)c.QuadPart / (double)fq.QuadPart;
+            return s2r::sock::clock_s();
         }
 
         template <class T> bool get(HMODULE m, const char* name, T& out, std::string& missing)
@@ -423,8 +404,8 @@ namespace s2r::steam
     {
         bool open_loop_sock(SOCKET& out, int& port, std::string& err)
         {
-            SOCKET t = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-            if (t == INVALID_SOCKET)
+            s2r::sock::UdpSock t(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+            if (!t)
             {
                 err = fmt("loopback socket failed: WSA %d", WSAGetLastError());
                 return false;
@@ -434,20 +415,13 @@ namespace s2r::steam
             a.sin_port = 0;
             a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             int al = sizeof(a);
-            if (bind(t, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || getsockname(t, reinterpret_cast<sockaddr*>(&a), &al) != 0)
+            if (bind(t.get(), reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || getsockname(t.get(), reinterpret_cast<sockaddr*>(&a), &al) != 0)
             {
                 err = fmt("loopback bind failed: WSA %d", WSAGetLastError());
-                closesocket(t);
                 return false;
             }
-            u_long nb = 1;
-            ioctlsocket(t, FIONBIO, &nb);
-            BOOL off = FALSE;
-            DWORD ret = 0;
-            WSAIoctl(t, SIO_UDP_CONNRESET, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
-            int rb = 1 << 20;
-            setsockopt(t, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rb), sizeof(rb));
-            out = t;
+            t.configure(true, 1 << 20, 0);
+            out = t.release();
             port = ntohs(a.sin_port);
             return true;
         }
@@ -504,7 +478,7 @@ namespace s2r::steam
         HANDLE wake = nullptr;
         SOCKET s = INVALID_SOCKET;
         int port = 0;
-        bool wsa = false;
+        s2r::sock::WsaScope wsa;
         double t0 = 0;
         void** slot = nullptr;
         std::atomic<bool> hooked{false};
@@ -549,7 +523,7 @@ namespace s2r::steam
         std::map<uint64_t, int> mports;
         std::atomic<uint64_t> mem_ver{0};
         std::atomic<uint64_t> invites{0}, joins{0};
-        std::unordered_map<std::string, double> last_warn;
+        s2r::sock::WarnThrottle last_warn{5.0};
 
         void emit_log(uint8_t lv, const std::string& m)
         {
@@ -560,10 +534,7 @@ namespace s2r::steam
         void say(const std::string& m) { emit_log(1, m); }
         void warn(const char* key, const std::string& m)
         {
-            double t = now_s();
-            auto it = last_warn.find(key);
-            if (it != last_warn.end() && t - it->second < 5) return;
-            last_warn[key] = t;
+            if (!last_warn.allow(key)) return;
             emit_log(2, m);
         }
         void emit(Event e)
@@ -1380,8 +1351,7 @@ namespace s2r::steam
             dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             WSAEVENT ev = WSACreateEvent();
             if (ev != WSA_INVALID_EVENT) WSAEventSelect(s, ev, FD_READ);
-            HANDLE tmr = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-            if (!tmr) tmr = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+            s2r::sock::WaitTimer tmr;
             std::vector<char> buf(65536);
             std::map<uint64_t, double> pending;
             std::map<uint64_t, Ms> socks;
@@ -1653,11 +1623,9 @@ namespace s2r::steam
                 }
                 const bool idle = ready.load() && pr == 0 && socks.empty() && pending.empty();
                 const int wait_ms = idle ? std::max(cfg.loop_ms, 20) : cfg.loop_ms;
-                LARGE_INTEGER due;
-                due.QuadPart = -(LONGLONG)wait_ms * 10000;
-                if (tmr && SetWaitableTimer(tmr, &due, 0, nullptr, nullptr, FALSE))
+                if (tmr.arm_ms((double)wait_ms))
                 {
-                    HANDLE hs[3] = {wake, tmr, ev};
+                    HANDLE hs[3] = {wake, tmr.handle(), ev};
                     DWORD cnt = ev != WSA_INVALID_EVENT ? 3 : 2;
                     WaitForMultipleObjects(cnt, hs, FALSE, (DWORD)wait_ms + 50);
                 }
@@ -1680,7 +1648,6 @@ namespace s2r::steam
             stt.socks = 0;
             publish(stt);
             pub_ports();
-            if (tmr) CloseHandle(tmr);
             if (ev != WSA_INVALID_EVENT) WSACloseEvent(ev);
             if (detached.load() && s != INVALID_SOCKET)
             {
@@ -1790,15 +1757,10 @@ namespace s2r::steam
             I.say("the game exe does not import SteamAPI_RunCallbacks");
             return false;
         }
-        if (!I.wsa)
+        if (!I.wsa.init())
         {
-            WSADATA w;
-            if (WSAStartup(MAKEWORD(2, 2), &w) != 0)
-            {
-                I.say("WSAStartup failed");
-                return false;
-            }
-            I.wsa = true;
+            I.say("WSAStartup failed");
+            return false;
         }
         SOCKET t = INVALID_SOCKET;
         int tp = 0;

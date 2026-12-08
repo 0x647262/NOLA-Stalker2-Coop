@@ -15,7 +15,6 @@
 
 extern "C" {
 unsigned long long s2m_travel_spawn_source(double x, double y, double z);
-bool s2m_damage_life_frozen();
 bool s2m_session_em_god();
 unsigned long long s2m_travel_false_spawn(double, double, double) { return 0; }
 bool s2m_travel_false_bool() { return false; }
@@ -304,12 +303,34 @@ class XEnv : public s2t::Env
         if (!g.run()) return -1;
         Ref sub = g.ro();
         if (!sub) return -1;
+        static int64_t offLoc = -2, offRad = -2, offSpatial = -2;
+        static bool loggedFb = false;
+        if (offLoc == -2)
+        {
+            offLoc = x0::field_off(qs, "Location");
+            offRad = x0::field_off(qs, "Radius");
+            offSpatial = x0::field_off(qs, "bSpatialQuery");
+            bool fb = false;
+            if (offLoc < 0) { offLoc = 0x00; fb = true; }
+            if (offRad < 0) { offRad = 0x18; fb = true; }
+            if (offSpatial < 0) { offSpatial = 0x31; fb = true; }
+            if (fb && !loggedFb)
+            {
+                loggedFb = true;
+                x0::logf("NOLA travel: WorldPartitionStreamingQuerySource field_off fallback used (Location=0x%llx Radius=0x%llx bSpatialQuery=0x%llx)",
+                         static_cast<unsigned long long>(offLoc), static_cast<unsigned long long>(offRad), static_cast<unsigned long long>(offSpatial));
+            }
+        }
+        if (offLoc + static_cast<int64_t>(sizeof(double) * 3) > qsz ||
+            offRad + static_cast<int64_t>(sizeof(float)) > qsz ||
+            offSpatial + 1 > qsz)
+            return -1;
         std::vector<uint8_t> q(static_cast<size_t>(qsz), uint8_t{0});
         const double loc[3] = {x, y, z};
         const float rad = static_cast<float>(radius);
-        std::memcpy(q.data(), loc, sizeof loc);
-        std::memcpy(q.data() + 0x18, &rad, sizeof rad);
-        q[0x31] = 1;
+        std::memcpy(q.data() + offLoc, loc, sizeof loc);
+        std::memcpy(q.data() + offRad, &rad, sizeof rad);
+        q[static_cast<size_t>(offSpatial)] = 1;
         struct Arr
         {
             void* d;

@@ -4,10 +4,7 @@
 #include <string>
 #include <Windows.h>
 #include "s2n_peframe.h"
-#include <LuaMadeSimple/LuaMadeSimple.hpp>
 #include <Unreal/FMemory.hpp>
-
-using namespace RC;
 
 namespace
 {
@@ -168,32 +165,6 @@ namespace
         return true;
     }
 
-    auto read_mask_seh(uint32_t& mask) -> int
-    {
-        if (!N.featGlobal) return 4;
-        __try
-        {
-            uint8_t* m = *N.featGlobal;
-            if (!m) return 5;
-            mask = *reinterpret_cast<uint32_t*>(m + 0x78);
-            return 0;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
-    }
-
-    constexpr uint32_t kAll = 4194303;
-    const char* const kFeatNames[22] = {"Tick", "UpdateDecision", "Threat", "Combat", "UpdateSensors", "Vision", "Hearing", "Hit", "Flair",
-        "EmissionThreatAndCombat", "Sanity", "MovementDetection", "ALifeDirector", "LeaveRestrictedArea", "WoundedWeapon", "MotionWarpingNPC",
-        "ALifePopulationManager", "SeePlayer", "LuminanceManager", "FlashlightUseManager", "ProcessCorpse", "NeedsIncreasing"};
-
-    auto off_names(uint32_t mask) -> std::string
-    {
-        std::string s;
-        for (int i = 0; i < 22; ++i)
-            if (!(mask & (1u << i))) { if (!s.empty()) s += ","; s += kFeatNames[i]; }
-        return s.empty() ? "-" : s;
-    }
-
     auto slot_of(uint32_t uid) -> uint8_t*
     {
         auto* chunk = reinterpret_cast<uint8_t*>(N.storage());
@@ -242,14 +213,6 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return s.e = 9; }
     }
 
-    auto snap_text(const GoalSnap& s) -> std::string
-    {
-        char b[360];
-        snprintf(b, sizeof b, "e=%d memb=%d proprio=%d com_ia=%d goal_has=%d goal_tipo=%d goal_memb=%d slot_ia=%s slot670=%s m0=%p ia0=%p beh0=%p",
-                 s.e, s.memb, s.self, s.withAI, s.has, s.type, s.gmemb, s.slotAI ? "sim" : "NULL", s.slot670 ? "sim" : "NULL", s.m0, s.ai0, s.beh0);
-        return b;
-    }
-
     struct Order { uint32_t uid; double x, y, z; uint8_t gait, prio, flags, wstate; float succ; bool hasRot = false; double yaw = 0; };
     constexpr uint8_t kToPlayer = 32;
 
@@ -294,128 +257,6 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return 9; }
     }
-
-    auto out_text() -> std::string
-    {
-        if (!g_hasLastOut) return "plan=-";
-        auto i32 = [](size_t o) { return *reinterpret_cast<const int32_t*>(g_lastOut + o); };
-        char b[160];
-        snprintf(b, sizeof b, "plan(uid %u)=[n8=%d n0c=%d n30=%d n34=%d n38=%d n3c=%d n50=%d p0=%s p48=%s]", g_lastUid, i32(0x08), i32(0x0c),
-                 i32(0x30), i32(0x34), i32(0x38), i32(0x3c), i32(0x50), *reinterpret_cast<const void* const*>(g_lastOut) ? "sim" : "0",
-                 *reinterpret_cast<const void* const*>(g_lastOut + 0x48) ? "sim" : "0");
-        return b;
-    }
-
-    auto peek_seh(uint32_t uid, uint8_t*& slot, void*& comp) -> int
-    {
-        __try
-        {
-            slot = slot_of(uid); if (!slot) return 2;
-            comp = *reinterpret_cast<void**>(slot + 0xa8);
-            return comp ? 0 : 3;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return 9; }
-    }
-
-    auto ret2(const LuaMadeSimple::Lua& lua, bool ok, const std::string& s) -> int { lua.set_bool(ok); lua.set_string(s); return 2; }
-
-    auto get_uid(const LuaMadeSimple::Lua& lua, uint32_t& uid) -> bool
-    {
-        if (!lua.is_number()) return false;
-        double d = lua.get_number();
-        if (d < 0 || d > 4294967279.0) return false;
-        uid = static_cast<uint32_t>(d);
-        return true;
-    }
-
-    auto mask_text() -> std::string
-    {
-        uint32_t m = 0;
-        int e = read_mask_seh(m);
-        char b[48];
-        if (e) { snprintf(b, sizeof b, "mask=? (e=%d)", e); return b; }
-        snprintf(b, sizeof b, "mask=%#x", m);
-        return b;
-    }
-
-    auto lua_status(const LuaMadeSimple::Lua& lua) -> int { bool ok = resolve(); return ret2(lua, ok, N.why); }
-
-    auto lua_features(const LuaMadeSimple::Lua& lua) -> int
-    {
-        if (!resolve()) { lua.set_bool(false); lua.set_integer(-1); lua.set_string("natives nao resolvidos: " + N.why); return 3; }
-        uint32_t m = 0;
-        int e = read_mask_seh(m);
-        if (e) { lua.set_bool(false); lua.set_integer(-1); lua.set_string("mascara ilegivel e=" + std::to_string(e)); return 3; }
-        char b[64];
-        snprintf(b, sizeof b, "mask=%#x (%u) All=%s desligados=", m, m, (m & kAll) == kAll ? "sim" : "nao");
-        lua.set_bool(true);
-        lua.set_integer(static_cast<int64_t>(m));
-        lua.set_string(std::string(b) + off_names(m));
-        return 3;
-    }
-
-    auto lua_goal(const LuaMadeSimple::Lua& lua) -> int
-    {
-        uint32_t uid;
-        if (!get_uid(lua, uid)) return ret2(lua, false, "uid invalido");
-        if (!resolve()) return ret2(lua, false, "natives nao resolvidos: " + N.why);
-        GoalSnap s;
-        snap_seh(uid, s);
-        return ret2(lua, s.e == 0, snap_text(s) + " " + mask_text() + " " + out_text());
-    }
-
-    auto lua_peek(const LuaMadeSimple::Lua& lua) -> int
-    {
-        uint32_t uid;
-        if (!get_uid(lua, uid)) return ret2(lua, false, "uid invalido");
-        if (!resolve()) return ret2(lua, false, "natives nao resolvidos: " + N.why);
-        uint8_t* slot = nullptr; void* comp = nullptr;
-        int e = peek_seh(uid, slot, comp);
-        char b[128];
-        snprintf(b, sizeof b, "e=%d slot=%p goalcomp=%p", e, (void*)slot, comp);
-        return ret2(lua, e == 0, b);
-    }
-
-    auto lua_moveto(const LuaMadeSimple::Lua& lua) -> int
-    {
-        Order o{};
-        if (!get_uid(lua, o.uid)) return ret2(lua, false, "uid invalido");
-        if (!lua.is_number()) return ret2(lua, false, "x"); o.x = lua.get_number();
-        if (!lua.is_number()) return ret2(lua, false, "y"); o.y = lua.get_number();
-        if (!lua.is_number()) return ret2(lua, false, "z"); o.z = lua.get_number();
-        auto opt = [&](double def) { return lua.is_number() ? lua.get_number() : def; };
-        o.gait = static_cast<uint8_t>(opt(3));
-        o.succ = static_cast<float>(opt(50));
-        o.prio = static_cast<uint8_t>(opt(24));
-        o.flags = static_cast<uint8_t>(opt(0));
-        o.wstate = static_cast<uint8_t>(opt(1));
-        if (o.gait < 1 || o.gait > 5) return ret2(lua, false, "gait fora de 1..5");
-        if (o.prio > 26) return ret2(lua, false, "prio fora de 0..26");
-        if (o.wstate > 2) return ret2(lua, false, "wstate fora de 0..2");
-        if (o.flags > 63) return ret2(lua, false, "flags fora de 0..63");
-        if (!resolve()) return ret2(lua, false, "natives nao resolvidos: " + N.why);
-        const bool toPlayer = (o.flags & kToPlayer) != 0;
-        double* vec = nullptr;
-        if (!toPlayer)
-        {
-            vec = static_cast<double*>((*RC::Unreal::GMalloc)->Malloc(3 * sizeof(double), 16));
-            if (!vec) return ret2(lua, false, "malloc");
-            vec[0] = o.x; vec[1] = o.y; vec[2] = o.z;
-        }
-        int e = push_moveto_seh(o, vec);
-        if (vec && (e == 2 || e == 3)) (*RC::Unreal::GMalloc)->Free(vec);
-        GoalSnap s;
-        if (e == 0) snap_seh(o.uid, s);
-        char b[200];
-        if (toPlayer)
-            snprintf(b, sizeof b, "e=%d uid=%u alvo=JOGADOR (XAddMoveTo exato) gait=%u prio=%u flags=%u ws=%u", e, o.uid, o.gait, o.prio, o.flags, o.wstate);
-        else
-            snprintf(b, sizeof b, "e=%d uid=%u alvo=%.0f,%.0f,%.0f gait=%u succ=%.0f prio=%u flags=%u ws=%u", e, o.uid, o.x, o.y, o.z,
-                     o.gait, o.succ, o.prio, o.flags, o.wstate);
-        std::string t = b;
-        if (e == 0) t += " | " + snap_text(s) + " " + mask_text() + " " + out_text();
-        return ret2(lua, e == 0, t);
-    }
 }
 
 int s2n_moveto_native(uint32_t uid, double x, double y, double z, int gait, float succ, int prio, int flags, int wstate)
@@ -457,13 +298,4 @@ int s2n_goal_snap(uint32_t uid, char* out, int n)
     int e = snap_seh(uid, s);
     snprintf(out, (size_t)n, "goal_has=%d goal_tipo=%d goal_memb=%d e=%d", s.has, s.type, s.gmemb, e);
     return e;
-}
-
-void s2n_ai_register(RC::LuaMadeSimple::Lua& l)
-{
-    l.register_function("s2n_ai_status", lua_status);
-    l.register_function("s2n_ai_peek", lua_peek);
-    l.register_function("s2n_moveto", lua_moveto);
-    l.register_function("s2n_ai_features", lua_features);
-    l.register_function("s2n_ai_goal", lua_goal);
 }

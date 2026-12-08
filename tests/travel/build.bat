@@ -1,5 +1,5 @@
 @echo off
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+call "%~dp0..\_vsenv.cmd" || exit /b 1
 set OUT=%~dp0out
 if not exist %OUT% mkdir %OUT%
 cd /d %~dp0

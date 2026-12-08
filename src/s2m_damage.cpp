@@ -6,7 +6,7 @@
 #include "s2m_lock.h"
 #include "s2m_text.h"
 #include "s2x_ui.h"
-#include "s2n_rel_core.inc"
+#include "s2n_rel_core.h"
 #include "nola_diag.h"
 #include "nola_time.h"
 #include "s2r_net.h"
@@ -3573,10 +3573,10 @@ namespace s2m::damage
             return o;
         }
 
-        bool ff_parse(const std::string& e, int64_t& seq, int& tpid, FfHit& h)
+        template <class Hit>
+        bool parse_hit_fields(const std::vector<std::string>& p, int64_t& seq, double& idField, Hit& h)
         {
-            auto p = pieces(e, ',');
-            if (p.size() != 19) return false;
+            if (p.size() < 19) return false;
             double n[18];
             for (int k = 0; k < 18; ++k)
             {
@@ -3585,7 +3585,7 @@ namespace s2m::damage
                 if (q == p[k].c_str() || *q || !std::isfinite(n[k])) return false;
             }
             seq = (int64_t)n[0];
-            tpid = (int)n[1];
+            idField = n[1];
             for (int k = 0; k < 5; ++k) h.f[k] = n[2 + k];
             h.ty = (int)n[7];
             h.src = (int)n[8];
@@ -3597,6 +3597,16 @@ namespace s2m::damage
             for (char c : h.bone)
                 if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
             return seq > 0 && h.f[0] >= 0 && h.ty >= 0 && h.ty < 256 && h.src >= 0 && h.src < 256;
+        }
+
+        bool ff_parse(const std::string& e, int64_t& seq, int& tpid, FfHit& h)
+        {
+            auto p = pieces(e, ',');
+            if (p.size() != 19) return false;
+            double idField = 0;
+            if (!parse_hit_fields(p, seq, idField, h)) return false;
+            tpid = (int)idField;
+            return true;
         }
 
         const char* ff_block(const Ref& pw, double now)
@@ -3903,23 +3913,9 @@ namespace s2m::damage
         {
             auto p = pieces(e, ',');
             if (p.size() != 19 && p.size() != 20) return false;
-            double n[18];
-            for (int k = 0; k < 18; ++k)
-            {
-                char* q = nullptr;
-                n[k] = std::strtod(p[k].c_str(), &q);
-                if (q == p[k].c_str() || *q || !std::isfinite(n[k])) return false;
-            }
-            seq = (int64_t)n[0];
-            h.uid = (int64_t)n[1];
-            for (int k = 0; k < 5; ++k) h.f[k] = n[2 + k];
-            h.ty = (int)n[7];
-            h.src = (int)n[8];
-            h.b7a = (int)n[9];
-            h.b7b = (int)n[10];
-            h.bn = (int64_t)n[11];
-            for (int k = 0; k < 6; ++k) h.v[k] = n[12 + k];
-            h.bone = p[18];
+            double idField = 0;
+            if (!parse_hit_fields(p, seq, idField, h)) return false;
+            h.uid = (int64_t)idField;
             h.shotSeq = -1;
             if (p.size() == 20)
             {
@@ -3928,9 +3924,7 @@ namespace s2m::damage
                 if (!qe || qe == p[19].c_str() || *qe || sq <= 0) return false;
                 h.shotSeq = (int64_t)sq;
             }
-            for (char c : h.bone)
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
-            return seq > 0 && h.uid > 0 && h.f[0] >= 0 && h.ty >= 0 && h.ty < 256 && h.src >= 0 && h.src < 256;
+            return h.uid > 0;
         }
 
         bool md_bullet_src(int s) { return s == 2 || s == 23 || s == 24; }

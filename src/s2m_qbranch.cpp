@@ -20,22 +20,13 @@
 #include "s2m_qbranch.h"
 #include "s2m_quest.h"
 #include "s2x.h"
+#include "nola_seh.h"
 
 #pragma intrinsic(_ReturnAddress)
 
 namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-    bool rd_seh(const void* p, void* out, size_t n)
-    {
-        __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
 
     const uint32_t kEnd = 0x7a8b56;
     const uint32_t kPin = 0x7aa720;

@@ -12,6 +12,7 @@
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
 #include "s2m_qobj.h"
+#include "nola_seh.h"
 
 #include <algorithm>
 #include <atomic>
@@ -653,11 +654,6 @@ bool g_anomHooksTried = false;
 double g_anomStatAt = 0;
 World::AnomStats g_anomStatPrev{};
 int g_anomDropPrev = 0;
-
-bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-{
-    __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
 
 bool read_clicker_loc_seh(void* p, double& x, double& y, double& z)
 {

@@ -1,10 +1,19 @@
 #include "s2n_b164_tab.inc"
 
-    auto obj_at(double a) -> UObject*
+    auto obj_from_addr(uint64_t a) -> UObject*
     {
         auto p = static_cast<uintptr_t>(a);
-        if (!p || !UObject::IsReal(reinterpret_cast<void*>(p))) return nullptr;
-        return reinterpret_cast<UObject*>(p);
+        if (p < 0x10000 || (p & 7) != 0) return nullptr;
+        __try
+        {
+            int32_t idx = reinterpret_cast<const UObject*>(p)->GetInternalIndex();
+            if (idx < 0 || idx >= FUObjectArray::GetNumElements()) return nullptr;
+            FUObjectItem* it = FUObjectArray::IndexToObject(idx);
+            if (!it || reinterpret_cast<uintptr_t>(it->GetUObject()) != p) return nullptr;
+            if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)))) return nullptr;
+            return reinterpret_cast<UObject*>(p);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
     }
     auto interaction_set(UObject* a, bool on) -> int
     {
@@ -37,19 +46,9 @@
         }
         return r;
     }
-    auto lua_lk_hold(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string slot = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        std::string key = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        double age = lua.is_number() ? lua.get_number() : 0;
-        double lease = lua.is_number() ? lua.get_number() : 3;
-        double hmax = lua.is_number() ? lua.get_number() : 120;
-        lua.set_string(lk_hold_api(slot, key, age, lease, hmax));
-        return 1;
-    }
     struct OffE { WRef r; double at = 0; };
     std::unordered_map<uintptr_t, OffE> g_off;
-    auto lk_off_api(double a, int on, double lease) -> int
+    auto lk_off_api(uint64_t a, int on, double lease) -> int
     {
         double now = now_s();
         int n = 0;
@@ -59,7 +58,7 @@
             auto it = g_off.find(p);
             if (it == g_off.end() || !it->second.r.get())
             {
-                UObject* o = obj_at(a);
+                UObject* o = obj_from_addr(a);
                 if (o) { OffE e; e.r.set(o); e.at = now; g_off[p] = e; }
             }
             else it->second.at = now;
@@ -78,14 +77,6 @@
         }
         return n;
     }
-    auto lua_lk_off(const LuaMadeSimple::Lua& lua) -> int
-    {
-        double a = lua.is_number() ? lua.get_number() : 0;
-        int on = lua.is_number() ? (int)lua.get_number() : 0;
-        double lease = lua.is_number() ? lua.get_number() : 3;
-        lua.set_number(lk_off_api(a, on, lease));
-        return 1;
-    }
 
     struct SwE { WRef loot, src; std::string hid; bool nat = false; double at = 0; };
     std::vector<SwE> g_sw;
@@ -96,10 +87,10 @@
         for (auto& s : g_sw) if (s.src.raw == a) return true;
         return false;
     }
-    auto cl_swap_api(const std::string& hid, double la, double sa, int& mism) -> bool
+    auto cl_swap_api(const std::string& hid, uint64_t la, uint64_t sa, int& mism) -> bool
     {
-        UObject* loot = obj_at(la);
-        UObject* src = sa != 0 ? obj_at(sa) : nullptr;
+        UObject* loot = obj_from_addr(la);
+        UObject* src = sa != 0 ? obj_from_addr(sa) : nullptr;
         bool nat = false;
         if (!src)
         {
@@ -130,16 +121,6 @@
         logl(b);
         return true;
     }
-    auto lua_cl_swap(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string hid = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        double la = lua.is_number() ? lua.get_number() : 0;
-        double sa = lua.is_number() ? lua.get_number() : 0;
-        int mism = -1;
-        if (!cl_swap_api(hid, la, sa, mism)) { lua.set_nil(); return 1; }
-        lua.set_number(mism);
-        return 1;
-    }
     auto cl_swap_tick_api() -> int
     {
         for (auto it = g_sw.begin(); it != g_sw.end();)
@@ -163,23 +144,12 @@
         }
         return (int)g_sw.size();
     }
-    auto lua_cl_swap_tick(const LuaMadeSimple::Lua& lua) -> int
-    {
-        lua.set_number((double)cl_swap_tick_api());
-        return 1;
-    }
 
     auto qi_npcadd_api(const std::string& s) -> bool
     {
         static std::unordered_set<std::string> S;
         if (S.empty()) for (const char* const* p = kQiNpcAdd; *p; ++p) S.insert(*p);
         return !s.empty() && S.count(s) > 0;
-    }
-    auto lua_qi_npcadd(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        lua.set_bool(qi_npcadd_api(s));
-        return 1;
     }
     auto qr_npc_api(const std::string& s, std::string& guid) -> bool
     {
@@ -190,13 +160,6 @@
         guid = it->second;
         return true;
     }
-    auto lua_qr_npc(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        std::string g;
-        if (!qr_npc_api(s, g)) lua.set_nil(); else lua.set_string(g);
-        return 1;
-    }
     auto b164_status_api() -> std::string
     {
         char b[200];
@@ -204,9 +167,4 @@
                  (int)g_lk.size(), (int)g_off.size(), (int)g_sw.size(), g_swN, g_unswN,
                  (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
         return b;
-    }
-    auto lua_b164_status(const LuaMadeSimple::Lua& lua) -> int
-    {
-        lua.set_string(b164_status_api());
-        return 1;
     }

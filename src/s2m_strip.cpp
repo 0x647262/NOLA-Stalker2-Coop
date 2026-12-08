@@ -1,4 +1,5 @@
 #include "s2m_strip.h"
+#include "s2m_savefile.h"
 #include "s2m_pcompass_logic.h"
 
 #include <algorithm>
@@ -276,7 +277,7 @@ namespace s2m_strip
             auto vec2arr() -> void
             {
                 skip(48);
-                if (ver() >= 0xBC)
+                if (ver() >= s2m_savefile::kVersion6b8Arr)
                 {
                     uint32_t n = u32();
                     for (uint32_t i = 0; i < n; ++i) { skip(16); u32(); u8(); }
@@ -1494,7 +1495,7 @@ namespace s2m_strip
                 r.lst([&] { r.ref(K("sq_238_hid2")); b9470e3(r, kT238); });
                 r.u32();
                 r.u8();
-                if (r.ver() >= 0xBE) r.u32();
+                if (r.ver() >= s2m_savefile::kVersionU21) r.u32();
                 if (r.u8())
                 {
                     uint32_t k = r.u32();
@@ -1971,8 +1972,8 @@ namespace s2m_strip
         {
             P.b = (const uint8_t*)raw.data();
             P.n = raw.size();
-            if (P.n < 16) throw Unk("raw too short");
-            std::memcpy(&P.nto, P.b + 5, 4);
+            if (P.n < s2m_savefile::kMinRawBytes) throw Unk("raw too short");
+            std::memcpy(&P.nto, P.b + s2m_savefile::kOffNameTable, 4);
             if (P.nto >= P.n) throw Unk("name table offset past end");
             read_names(P);
             P.hdr = find_headers(P.b, P.n, P.nto);
@@ -2542,7 +2543,7 @@ namespace s2m_strip
             }
             body.append(base + q, P.nto - q);
             uint32_t newnto = (uint32_t)body.size();
-            std::memcpy(&body[5], &newnto, 4);
+            std::memcpy(&body[s2m_savefile::kOffNameTable], &newnto, 4);
             body.append(base + P.nto, raw.size() - P.nto);
             rep.ntoOut = newnto;
             std::unordered_set<uint64_t> subj = rm.subj;

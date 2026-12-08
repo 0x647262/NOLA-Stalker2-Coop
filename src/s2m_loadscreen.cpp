@@ -16,9 +16,9 @@
 #include "s2m_text.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
+#include "s2m_damage.h"
+#include "s2x_extern.h"
 
-extern "C" int s2m_load_begins(char* guid33);
-extern "C" bool s2m_save_join_busy();
 bool s2m_travel_tpf_busy();
 
 namespace

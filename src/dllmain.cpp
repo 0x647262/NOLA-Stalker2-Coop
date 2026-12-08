@@ -1,22 +1,19 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <chrono>
 #include <string>
 #include <thread>
 #include <Windows.h>
 #include <Mod/CppUserModBase.hpp>
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <LuaMadeSimple/LuaMadeSimple.hpp>
-#include <Unreal/UObjectGlobals.hpp>
-#include <Unreal/UObject.hpp>
 #include "s2r_x0.h"
 #include "s2x.h"
 #include "s2x_buildchk.h"
 #include "s2x_hot.h"
+#include "s2m_damage.h"
 
 using namespace RC;
-using namespace RC::Unreal;
 
 static auto utf8_to_wide(std::string_view s) -> std::wstring
 {
@@ -27,48 +24,6 @@ static auto utf8_to_wide(std::string_view s) -> std::wstring
     return w;
 }
 
-static auto wide_to_utf8(const std::wstring& w) -> std::string
-{
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-static auto lua_s2n_ping(const LuaMadeSimple::Lua& lua) -> int
-{
-    lua.set_string("pong");
-    return 1;
-}
-
-static auto lua_s2n_find(const LuaMadeSimple::Lua& lua) -> int
-{
-    if (!lua.is_string())
-    {
-        lua.set_bool(false);
-        lua.set_number(0);
-        lua.set_nil();
-        return 3;
-    }
-    std::wstring path = utf8_to_wide(lua.get_string());
-    auto t0 = std::chrono::steady_clock::now();
-    UObject* obj = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, path);
-    auto t1 = std::chrono::steady_clock::now();
-    double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
-    lua.set_bool(obj != nullptr);
-    lua.set_number(us);
-    if (obj) lua.set_string(wide_to_utf8(std::wstring(obj->GetFullName())));
-    else lua.set_nil();
-    return 3;
-}
-
-extern "C" void s2m_downview_unload();
-void s2n_ai_register(RC::LuaMadeSimple::Lua& l);
-void s2n_nat_register(RC::LuaMadeSimple::Lua& l);
-void s2n_save_register(RC::LuaMadeSimple::Lua& l);
-void s2n_join_register(RC::LuaMadeSimple::Lua& l);
-void s2n_rel_register(RC::LuaMadeSimple::Lua& l);
 namespace x0
 {
     namespace in { void sink_init(); }
@@ -96,13 +51,6 @@ class NolaNative : public RC::CppUserModBase
 
     static void reg(LuaMadeSimple::Lua& l)
     {
-        l.register_function("s2n_ping", lua_s2n_ping);
-        l.register_function("s2n_find", lua_s2n_find);
-        s2n_ai_register(l);
-        s2n_nat_register(l);
-        s2n_save_register(l);
-        s2n_join_register(l);
-        s2n_rel_register(l);
         x0::dll_register_lua(&l);
     }
 

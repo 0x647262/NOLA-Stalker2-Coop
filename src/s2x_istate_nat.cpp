@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include "s2x_istate_nat.h"
+#include "s2n_equip_raw.h"
 #include "s2n_offsets.h"
 
 #include <algorithm>
@@ -144,17 +145,17 @@ namespace s2x_isn
 
         uintptr_t recRaw(uint32_t uid)
         {
-            if (uid >= 0xfffffff0u) return 0;
+            if (uid >= s2n::off::kUidInvalidMin) return 0;
             uint32_t u = uid & 0x7ffffff;
             uintptr_t blk = base() + kPool;
             while (u > 0xfff)
             {
                 blk = rd<uintptr_t>(blk);
-                if (!blk) return 0;
+                if (blk < s2n::off::kMinValidPtr) return 0;
                 u -= 0x1000;
             }
-            uintptr_t r = blk + static_cast<uintptr_t>(u) * 0x88 + 0x10;
-            return rd<uint32_t>(r + 8) == uid ? r : 0;
+            uintptr_t r = blk + static_cast<uintptr_t>(u) * s2n::off::kRecPoolStride + s2n::off::kRecPoolHdr;
+            return rd<uint32_t>(r + s2n::off::kRecUid) == uid ? r : 0;
         }
 
         int readSet(uintptr_t set, int* out, int cap)
@@ -192,10 +193,10 @@ namespace s2x_isn
                 std::memset(&o, 0, sizeof o);
                 uintptr_t rec = recRaw(id);
                 if (!rec) return false;
-                o.uid = rd<uint32_t>(rec + 8);
-                o.sid = rd<int>(rec + 0x38);
-                o.count = rd<int>(rec + 0x44);
-                o.fl = rd<uint8_t>(rec + 0x40);
+                o.uid = rd<uint32_t>(rec + s2n::off::kRecUid);
+                o.sid = rd<int>(rec + s2n::off::kRecSid);
+                o.count = rd<int>(rec + s2n::off::kRecCount);
+                o.fl = rd<uint8_t>(rec + s2n::off::kRecFlags40);
                 if (!state) return true;
                 o.flag = (uint8_t)fn<FnRec>(0xf73f18)(rec);
                 if (fn<FnRec>(0x650894)(rec))
@@ -215,7 +216,7 @@ namespace s2x_isn
                 }
                 if (fn<FnIsWpn>(0x22cc2f2)(rec, 0))
                 {
-                    uintptr_t data = rd<uintptr_t>(rec + 0x30);
+                    uintptr_t data = rd<uintptr_t>(rec + s2n::off::kRecWeaponData);
                     if (!data) return false;
                     o.weapon = 1;
                     o.nAtt = readAtt(data, o.att, kMaxAtt);
@@ -225,10 +226,10 @@ namespace s2x_isn
                     {
                         o.hasAmmo = 1;
                         o.type = pr ? rd<uint8_t>(pr + 0x155) : rd<uint8_t>(ws + 0x21);
-                        o.rounds = rd<int>(ws + 0x2dc);
-                        o.cal = rd<uint8_t>(ws + 0x2a8);
+                        o.rounds = rd<int>(ws + s2n::off::kWsRounds);
+                        o.cal = rd<uint8_t>(ws + s2n::off::kWsCaliber);
                         o.mode = (uint8_t)fn<FnRec>(0x2ead6c6)(ws);
-                        o.ammoSid = rd<int>(ws + 0x144);
+                        o.ammoSid = rd<int>(ws + s2n::off::kWsAmmoSid);
                     }
                     o.blk = rd<int>(data + 0x238);
                     for (int i = 0; i < 8; ++i) o.blk8[i] = rd<uint8_t>(data + 0x23c + i);
@@ -244,13 +245,13 @@ namespace s2x_isn
             n = 0;
             __try
             {
-                int cnt = rd<int>(ctr + 0x118);
-                uintptr_t arr = rd<uintptr_t>(ctr + 0x110);
-                if (cnt < 0 || cnt > cap || (cnt > 0 && !arr)) return false;
+                int cnt = rd<int>(ctr + s2n::off::kCtrCount);
+                uintptr_t arr = rd<uintptr_t>(ctr + s2n::off::kCtrArr);
+                if (cnt < 0 || cnt > cap || (cnt > 0 && arr < s2n::off::kMinValidPtr)) return false;
                 for (int i = 0; i < cnt; ++i)
                 {
-                    uint32_t uid = rd<uint32_t>(arr + static_cast<uintptr_t>(i) * 16);
-                    if (uid >= 0xfffffff0u) continue;
+                    uint32_t uid = rd<uint32_t>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
+                    if (uid >= s2n::off::kUidInvalidMin) continue;
                     uids[n++] = uid;
                 }
                 return true;
@@ -260,30 +261,19 @@ namespace s2x_isn
 
         bool inCtr(uintptr_t ctr, uint32_t uid)
         {
-            int cnt = rd<int>(ctr + 0x118);
-            uintptr_t arr = rd<uintptr_t>(ctr + 0x110);
-            if (cnt < 0 || cnt > kMaxList || (cnt > 0 && !arr)) return false;
+            int cnt = rd<int>(ctr + s2n::off::kCtrCount);
+            uintptr_t arr = rd<uintptr_t>(ctr + s2n::off::kCtrArr);
+            if (cnt < 0 || cnt > kMaxList || (cnt > 0 && arr < s2n::off::kMinValidPtr)) return false;
             for (int i = 0; i < cnt; ++i)
-                if (rd<uint32_t>(arr + static_cast<uintptr_t>(i) * 16) == uid) return true;
+                if (rd<uint32_t>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride) == uid) return true;
             return false;
         }
 
         int nameRaw(int h, wchar_t* buf, int cap)
         {
-            __try
-            {
-                if (h <= 0) return 0;
-                uintptr_t tab = base() + kTab;
-                uintptr_t pg = rd<uintptr_t>(tab + static_cast<uintptr_t>(h >> 10) * 8);
-                if (!pg) return 0;
-                uintptr_t e = pg + static_cast<uintptr_t>(h & 0x3ff) * 0x20;
-                const wchar_t* s = rd<const wchar_t*>(e);
-                int len = rd<int>(e + 8);
-                if (!s || len < 2 || len - 1 > cap) return 0;
-                for (int k = 0; k < len - 1; ++k) buf[k] = s[k];
-                return len - 1;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+            if (h <= 0) return 0;
+            int n = s2n::equip_raw::sid_read_wide_seh(base() + kTab, h, buf, cap, false);
+            return n > 0 ? n : 0;
         }
 
         int internRaw(const wchar_t* w, int len)
@@ -427,7 +417,7 @@ namespace s2x_isn
             __try
             {
                 fn<FnVoid>(0x84bb22)(ctr);
-                if (rd<int>(ctr + 0xdc) != 6) fn<FnVoid>(0xa6cd26)(ctr);
+                if (rd<int>(ctr + s2n::off::kCtrType) != 6) fn<FnVoid>(0xa6cd26)(ctr);
                 return true;
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -441,10 +431,10 @@ namespace s2x_isn
                 uintptr_t b = base();
                 uintptr_t rec = recRaw(uid);
                 if (!rec || !inCtr(ctr, uid)) return false;
-                int have = rd<int>(rec + 0x44);
+                int have = rd<int>(rec + s2n::off::kRecCount);
                 int k = std::min(n, have);
                 if (k <= 0) return false;
-                int sid = rd<int>(rec + 0x38);
+                int sid = rd<int>(rec + s2n::off::kRecSid);
                 own(sid);
                 fn<FnInt>(0xc5bd5e)(rec, -k);
                 alignas(16) uint8_t evt[0x30] = {};
@@ -484,11 +474,11 @@ namespace s2x_isn
             {
                 uintptr_t rec = recRaw(uid);
                 if (!rec) return false;
-                ctr = rd<uintptr_t>(rec + 0x20);
+                ctr = rd<uintptr_t>(rec + s2n::off::kRecOwnerCtr);
                 if (!ctr) return false;
-                type = rd<int>(ctr + 0xdc);
-                fl = rd<uint8_t>(rec + 0x40);
-                count = rd<int>(rec + 0x44);
+                type = rd<int>(ctr + s2n::off::kCtrType);
+                fl = rd<uint8_t>(rec + s2n::off::kRecFlags40);
+                count = rd<int>(rec + s2n::off::kRecCount);
                 return inCtr(ctr, uid);
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -499,7 +489,7 @@ namespace s2x_isn
             __try
             {
                 uintptr_t rec = recRaw(uid);
-                return rec != 0 && (rd<uint8_t>(rec + 0x41) & 0x02) != 0;
+                return rec != 0 && (rd<uint8_t>(rec + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0;
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
         }
@@ -513,9 +503,9 @@ namespace s2x_isn
             {
                 uintptr_t rec = recRaw(uid);
                 if (!rec) return false;
-                sid = rd<int>(rec + 0x38);
-                quest = (rd<uint8_t>(rec + 0x41) & 0x02) != 0;
-                count = rd<int>(rec + 0x44);
+                sid = rd<int>(rec + s2n::off::kRecSid);
+                quest = (rd<uint8_t>(rec + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0;
+                count = rd<int>(rec + s2n::off::kRecCount);
                 return sid != 0 && count > 0;
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -533,38 +523,13 @@ namespace s2x_isn
 
         int nameAnyRaw(int h, wchar_t* buf, int cap)
         {
-            __try
-            {
-                if (h == 0) return 0;
-                uintptr_t tab = base() + kTab + (h < 0 ? 0x20090 : 0);
-                int u = (h >> 31) ^ h;
-                int cnt = rd<int>(tab + 0x20008);
-                if (u <= 0 || u >= cnt) return 0;
-                uintptr_t pg = rd<uintptr_t>(tab + static_cast<uintptr_t>(u >> 10) * 8);
-                if (!pg) return 0;
-                uintptr_t e = pg + static_cast<uintptr_t>(u & 0x3ff) * 0x20;
-                const wchar_t* s = rd<const wchar_t*>(e);
-                int len = rd<int>(e + 8);
-                if (!s || len < 2 || len - 1 > cap) return 0;
-                for (int k = 0; k < len - 1; ++k) buf[k] = s[k];
-                return len - 1;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+            int n = s2n::equip_raw::sid_read_wide_seh(base() + kTab, h, buf, cap, false);
+            return n > 0 ? n : 0;
         }
 
         bool eqIdsRaw(uintptr_t pawn, uint32_t* ids)
         {
-            __try
-            {
-                uintptr_t core = rd<uintptr_t>(pawn + 0x650);
-                if (core < 0x10000) return false;
-                uintptr_t obj = rd<uintptr_t>(core + 0x678);
-                if (obj < 0x10000) return false;
-                for (int s = 1; s <= 16; ++s)
-                    ids[s] = rd<uint32_t>(obj + 0x1d8 + static_cast<uintptr_t>(s) * 0x18);
-                return true;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+            return s2n::equip_raw::pawn_equip_slots_seh(pawn, ids);
         }
 
         std::string nm(int h)
@@ -922,17 +887,7 @@ namespace s2x_isn
 
     auto pawnCtr(uint64_t pawn) -> uintptr_t
     {
-        if (!pawn || !ready()) return 0;
-        __try
-        {
-            uintptr_t core = *reinterpret_cast<const uintptr_t*>(pawn + 0x650);
-            if (core < 0x10000) return 0;
-            uintptr_t obj = *reinterpret_cast<const uintptr_t*>(core + 0x678);
-            if (obj < 0x10000) return 0;
-            uintptr_t ctr = *reinterpret_cast<const uintptr_t*>(obj + 0x1c0);
-            return ctr < 0x10000 ? 0 : ctr;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        return (pawn && ready()) ? s2n::equip_raw::pawn_pack_ctr_seh(static_cast<uintptr_t>(pawn)) : 0;
     }
 
     auto eq_uids(uintptr_t pawn, uint32_t ids[17]) -> bool
@@ -989,28 +944,13 @@ namespace s2x_isn
     }
 }
 
-static uintptr_t pawnCtrSeh(uint64_t pawn)
-{
-    __try
-    {
-        uintptr_t core = *reinterpret_cast<const uintptr_t*>(pawn + 0x650);
-        if (core < 0x10000) return 0;
-        uintptr_t obj = *reinterpret_cast<const uintptr_t*>(core + 0x678);
-        if (obj < 0x10000) return 0;
-        uintptr_t ctr = *reinterpret_cast<const uintptr_t*>(obj + 0x1c0);
-        return ctr < 0x10000 ? 0 : ctr;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
-}
-
 extern "C" bool s2x_isn_create_in_pawn(uint64_t pawn, const std::string* sid, uint32_t* uid)
 {
     if (!pawn || !sid || sid->empty() || !uid) return false;
     *uid = 0;
     try
     {
-        if (!s2x_isn::ready()) return false;
-        uintptr_t ctr = pawnCtrSeh(pawn);
+        uintptr_t ctr = s2x_isn::pawnCtr(pawn);
         if (!ctr) return false;
         s2x_is::IState st;
         st.sid = *sid;
@@ -1048,7 +988,7 @@ extern "C" bool s2x_isn_remove_in_pawn(uint64_t pawn, const std::string* sid, in
     *done = 0;
     try
     {
-        uintptr_t ctr = pawnCtrSeh(pawn);
+        uintptr_t ctr = s2x_isn::pawnCtr(pawn);
         return ctr != 0 && s2x_isn::remove_in_pawn(ctr, *sid, count, *done);
     }
     catch (...) { return false; }
@@ -1060,7 +1000,7 @@ extern "C" bool s2x_isn_pawn_quest_sids(uint64_t pawn, std::vector<std::string>*
     out->clear();
     try
     {
-        uintptr_t ctr = pawnCtrSeh(pawn);
+        uintptr_t ctr = s2x_isn::pawnCtr(pawn);
         return ctr != 0 && s2x_isn::pawn_quest_sids(ctr, *out);
     }
     catch (...) { return false; }

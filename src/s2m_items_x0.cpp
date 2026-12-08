@@ -4,6 +4,8 @@
 
 #include "s2x.h"
 #include "nola_diag.h"
+#include "nola_utf.h"
+#include "s2n_equip_raw.h"
 #include "s2m_items.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
@@ -34,30 +36,18 @@ namespace
 {
 using namespace s2m_items;
 
-std::wstring W(const std::string& s)
-{
-    std::wstring r;
-    r.reserve(s.size());
-    for (unsigned char c : s) r += (wchar_t)c;
-    return r;
-}
+std::wstring W(const std::string& s) { return nola::utf::u2w(s); }
 
-std::string N(const std::wstring& s)
-{
-    std::string r;
-    r.reserve(s.size());
-    for (wchar_t c : s) r += (char)(c < 256 ? c : '?');
-    return r;
-}
+std::string N(const std::wstring& s) { return nola::utf::w2u(s); }
 
 bool invReadableSeh(uintptr_t a)
 {
-    if (a < 0x10000) return false;
+    if (a < s2n::off::kMinValidPtr) return false;
     __try
     {
-        uintptr_t p = *reinterpret_cast<volatile uintptr_t*>(a + 0x650);
-        if (p < 0x10000) return false;
-        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(p + 0x678);
+        uintptr_t p = *reinterpret_cast<volatile uintptr_t*>(a + s2n::off::kObjData);
+        if (p < s2n::off::kMinValidPtr) return false;
+        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(p + s2n::off::kObjEquip);
         (void)c;
         return true;
     }
@@ -103,11 +93,8 @@ bool rmSeh(uintptr_t pawn, const wchar_t* w, int n, int cnt, int& out)
     __try
     {
         uint8_t* b = exeBase();
-        uintptr_t a = *reinterpret_cast<volatile uintptr_t*>(pawn + 0x650);
-        if (!a) return false;
-        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(a + 0x678);
-        if (!c) return false;
-        void* ctr = *reinterpret_cast<void* volatile*>(c + 0x1c0);
+        if (!b) return false;
+        void* ctr = reinterpret_cast<void*>(s2n::equip_raw::pawn_pack_ctr_unchecked(pawn));
         if (!ctr) return false;
         void* tab = b + 0xb10f588;
         RmStr s{w, n, n};
@@ -163,14 +150,12 @@ int ctNative()
 
 uintptr_t ctOf(uintptr_t a, int where)
 {
+    if (a < s2n::off::kMinValidPtr) return 0;
+    if (where != 1) return s2n::equip_raw::pawn_pack_ctr_seh(a);
     __try
     {
-        if (where == 1) return *reinterpret_cast<volatile uintptr_t*>(a + 0x6e0);
-        uintptr_t p = *reinterpret_cast<volatile uintptr_t*>(a + 0x650);
-        if (!p) return 0;
-        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(p + 0x678);
-        if (!c) return 0;
-        return *reinterpret_cast<volatile uintptr_t*>(c + 0x1c0);
+        uintptr_t ctr = *reinterpret_cast<volatile uintptr_t*>(a + s2n::off::kWidgetCtr);
+        return ctr < s2n::off::kMinValidPtr ? 0 : ctr;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
@@ -178,41 +163,38 @@ uintptr_t ctOf(uintptr_t a, int where)
 bool ctListSeh(uintptr_t ctr, NatRaw* out, int cap, int& n)
 {
     n = 0;
+    if (ctr < s2n::off::kMinValidPtr) return false;
     __try
     {
         uint8_t* b = exeBase();
-        int cnt = *reinterpret_cast<volatile int*>(ctr + 0x118);
-        uintptr_t arr = *reinterpret_cast<volatile uintptr_t*>(ctr + 0x110);
+        if (!b) return false;
+        int cnt = *reinterpret_cast<volatile int*>(ctr + s2n::off::kCtrCount);
+        uintptr_t arr = *reinterpret_cast<volatile uintptr_t*>(ctr + s2n::off::kCtrArr);
         if (cnt < 0 || cnt > cap) return false;
-        if (cnt > 0 && !arr) return false;
+        if (cnt > 0 && arr < s2n::off::kMinValidPtr) return false;
         uintptr_t tab = reinterpret_cast<uintptr_t>(b + 0xb10f588);
         for (int i = 0; i < cnt; ++i)
         {
-            uint32_t uid = *reinterpret_cast<volatile uint32_t*>(arr + static_cast<uintptr_t>(i) * 16);
-            if (uid >= 0xfffffff0u) continue;
+            uint32_t uid = *reinterpret_cast<volatile uint32_t*>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
+            if (uid >= s2n::off::kUidInvalidMin) continue;
             uint32_t u = uid & 0x7ffffff;
             uintptr_t blk = reinterpret_cast<uintptr_t>(b + 0xa74b120);
             while (u > 0xfff)
             {
                 blk = *reinterpret_cast<volatile uintptr_t*>(blk);
-                if (!blk) return false;
+                if (blk < s2n::off::kMinValidPtr) return false;
                 u -= 0x1000;
             }
-            uintptr_t r = blk + static_cast<uintptr_t>(u) * 0x88 + 0x10;
-            int h = *reinterpret_cast<volatile int*>(r + 0x38);
-            if (h <= 0) return false;
-            uintptr_t pg = *reinterpret_cast<volatile uintptr_t*>(tab + static_cast<uintptr_t>(h >> 10) * 8);
-            if (!pg) return false;
-            uintptr_t e = pg + static_cast<uintptr_t>(h & 0x3ff) * 0x20;
-            const wchar_t* s = *reinterpret_cast<const wchar_t* volatile*>(e);
-            int len = *reinterpret_cast<volatile int*>(e + 8);
-            if (!s || len < 2 || len > 96) return false;
-            NatRaw& o = out[n++];
-            for (int k = 0; k < len - 1; ++k) o.s[k] = s[k];
-            o.len = len - 1;
-            o.n = *reinterpret_cast<volatile int*>(r + 0x44);
-            o.fl = *reinterpret_cast<volatile uint8_t*>(r + 0x40);
-            o.q = (*reinterpret_cast<volatile uint8_t*>(r + 0x41) & 0x02) != 0 ? 1 : 0;
+            uintptr_t r = blk + static_cast<uintptr_t>(u) * s2n::off::kRecPoolStride + s2n::off::kRecPoolHdr;
+            int h = *reinterpret_cast<volatile int*>(r + s2n::off::kRecSid);
+            NatRaw& o = out[n];
+            int slen = s2n::equip_raw::sid_read_wide_unchecked(tab, h, o.s, 95, false);
+            if (slen <= 0) return false;
+            o.len = slen;
+            o.n = *reinterpret_cast<volatile int*>(r + s2n::off::kRecCount);
+            o.fl = *reinterpret_cast<volatile uint8_t*>(r + s2n::off::kRecFlags40);
+            o.q = (*reinterpret_cast<volatile uint8_t*>(r + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0 ? 1 : 0;
+            ++n;
         }
         return true;
     }
@@ -222,20 +204,24 @@ bool ctListSeh(uintptr_t ctr, NatRaw* out, int cap, int& n)
 bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
 {
     done = 0;
+    if (w < s2n::off::kMinValidPtr) return false;
     __try
     {
         uint8_t* b = exeBase();
-        void* ctr = *reinterpret_cast<void* volatile*>(w + 0x6e0);
-        if (!ctr) return false;
+        if (!b) return false;
+        uintptr_t ctrAddr = *reinterpret_cast<volatile uintptr_t*>(w + s2n::off::kWidgetCtr);
+        if (ctrAddr < s2n::off::kMinValidPtr) return false;
+        void* ctr = reinterpret_cast<void*>(ctrAddr);
         void* tab = b + 0xb10f588;
         RmStr st{s, len, len};
         int h = reinterpret_cast<RmInternFn>(b + 0x25a231a)(tab, &st, true);
         if (h <= 0) return false;
         if (d > 0)
         {
-            void* store = *reinterpret_cast<void* volatile*>(b + 0xa2c85f8);
-            if (!store) return false;
-            uint32_t id = *reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(ctr) + 8);
+            uintptr_t storeAddr = *reinterpret_cast<volatile uintptr_t*>(b + 0xa2c85f8);
+            if (storeAddr < s2n::off::kMinValidPtr) return false;
+            void* store = reinterpret_cast<void*>(storeAddr);
+            uint32_t id = *reinterpret_cast<volatile uint32_t*>(ctrAddr + 8);
             uint32_t made = 0;
             int hh = h;
             reinterpret_cast<CtCreateFn>(b + 0x2f35584)(store, &made, id, &hh, d, 1.0f);
@@ -255,12 +241,13 @@ bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
 
 bool ctRefreshSeh(uintptr_t w)
 {
+    if (w < s2n::off::kMinValidPtr) return false;
     __try
     {
         uintptr_t vt = *reinterpret_cast<volatile uintptr_t*>(w);
-        if (!vt) return false;
+        if (vt < s2n::off::kMinValidPtr) return false;
         WRefreshFn f = *reinterpret_cast<WRefreshFn volatile*>(vt + 0x570);
-        if (!f) return false;
+        if (reinterpret_cast<uintptr_t>(f) < s2n::off::kMinValidPtr) return false;
         f(reinterpret_cast<void*>(w));
         return true;
     }

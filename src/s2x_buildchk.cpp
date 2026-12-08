@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "nola_seh.h"
+#include "nola_utf.h"
 #include "s2x_buildchk.h"
 
 namespace bchk
@@ -28,18 +30,7 @@ namespace bchk
 
         const Expect kTable{kBcTs, kBcTextVs, kBcVer, kBcBuild, man_count(), (int)kBcN - man_count(), kBcSigs, kBcN};
 
-        bool seh_copy(void* dst, const void* src, size_t n)
-        {
-            __try
-            {
-                std::memcpy(dst, src, n);
-                return true;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return false;
-            }
-        }
+        bool seh_copy(void* dst, const void* src, size_t n) { return rd_seh(src, dst, n); }
 
         bool readable(const uint8_t* p, size_t n)
         {
@@ -182,7 +173,7 @@ namespace bchk
             return t;
         }
 
-        std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+        std::wstring widen(const std::string& s) { return nola::utf::u2w(s); }
 
         bool lua_space(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
         bool word(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }

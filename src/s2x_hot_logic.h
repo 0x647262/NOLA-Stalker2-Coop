@@ -7,8 +7,19 @@
 #include <string_view>
 #include <vector>
 
-extern "C" __declspec(dllimport) int __stdcall SetEnvironmentVariableA(const char*, const char*);
-extern "C" __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char*, char*, unsigned long);
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
 
 namespace x0::hot::logic
 {

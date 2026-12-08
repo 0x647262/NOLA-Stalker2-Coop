@@ -241,7 +241,7 @@ def test_loss_reorder():
 def test_stats_format():
     a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
     b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
-    rx = re.compile(r"^relay stats 10s: sent=\d+ \(\d+ B, max \d+ B, over 1200 B: \d+\) recv=\d+ dropped_test=\d+ stale=\d+ in\.json=\d+ send_err=\d+ bad_local=\d+ bad_peer=\d+ apps_cached=\d+ npcs=\d+$", re.M)
+    rx = re.compile(r"^relay stats 10s: sent=\d+ \(\d+ B, max \d+ B, over \d+ B: \d+\) recv=\d+ dropped_test=\d+ stale=\d+ in\.json=\d+ send_err=\d+ bad_local=\d+ bad_peer=\d+ apps_cached=\d+ npcs=\d+$", re.M)
     check("stats line format py/cpp identical shape", bool(rx.search(a)) and bool(rx.search(b)))
 
 

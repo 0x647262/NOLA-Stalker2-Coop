@@ -15,20 +15,11 @@
 
 #include "s2x.h"
 #include "s2m_damage.h"
+#include "nola_seh.h"
 
 namespace
 {
     uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-    bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
-    {
-        __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool cp_seh(void* d, const void* s, size_t n)
-    {
-        __try { std::memcpy(d, s, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
 
     const uint8_t kGm[91] = {0x48, 0x83, 0xec, 0x28, 0x83, 0x3d, 0xb5, 0xb0, 0x7a, 0x06, 0xff, 0x74, 0x49, 0xe8, 0x28, 0x3e, 0xed, 0xfe, 0xb9, 0xff, 0xff, 0xff, 0x07,
                              0x23, 0x0d, 0xa3, 0xb0, 0x7a, 0x06, 0x81, 0xf9, 0x00, 0x04, 0x00, 0x00, 0x73, 0x1e, 0x89, 0xc9, 0x48, 0x69, 0xc9, 0x00, 0x07, 0x00, 0x00,
@@ -98,16 +89,6 @@ namespace
         }
         x0::log("NOLA LIFE: gancho da carga de save pela UI instalado (exe+0x38ae099; XLoadLastSave do mod nao passa por ele)");
         return true;
-    }
-
-    bool rd_seh(const void* p, void* out, size_t n)
-    {
-        __try { std::memcpy(out, p, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool wr_seh(void* p, const void* in, size_t n)
-    {
-        __try { std::memcpy(p, in, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 
     struct TArr
@@ -230,7 +211,7 @@ namespace
     void lb_detour(int64_t gm, void* guid, void* extra)
     {
         uint32_t g[4] = {};
-        bool has = guid && cp_seh(g, guid, sizeof g);
+        bool has = guid && rd_seh(guid, g, sizeof g);
         AcquireSRWLockExclusive(&g_lbLock);
         if (has)
         {
@@ -626,7 +607,7 @@ namespace
     bool wr_u32(uint64_t a, uint32_t v)
     {
         uint32_t cur = 0;
-        return cp_seh(reinterpret_cast<void*>(a), &v, 4) && rd_seh(reinterpret_cast<void*>(a), &cur, 4) && cur == v;
+        return wr_seh(reinterpret_cast<void*>(a), &v, 4) && rd_seh(reinterpret_cast<void*>(a), &cur, 4) && cur == v;
     }
 
     uint64_t anim_of(uint64_t pawn)

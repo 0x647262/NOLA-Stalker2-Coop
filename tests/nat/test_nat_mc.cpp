@@ -12,10 +12,8 @@
 #include "../../src/s2n_mc.h"
 #include "../../src/s2m_cgcmc_logic.h"
 
-namespace ag
-{
-#include "../../src/s2n_ag.inc"
-}
+#include "../../src/s2n_ag.h"
+namespace ag = s2n_ag;
 
 static int g_fail = 0, g_ok = 0;
 #define CHECK(c, ...) do { if (c) ++g_ok; else { ++g_fail; std::printf("FAIL %s:%d ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)

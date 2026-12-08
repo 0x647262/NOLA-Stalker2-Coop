@@ -1,4 +1,5 @@
 @echo off
+if defined VSCMD_VER exit /b 0
 rem Locate a Visual Studio C++ toolchain instead of hard-coding an edition/year.
 set "_VSDIR="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

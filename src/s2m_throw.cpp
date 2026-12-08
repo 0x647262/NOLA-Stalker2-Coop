@@ -2,6 +2,8 @@
 #include "s2m_bodies.h"
 #include "s2x.h"
 #include "nola_diag.h"
+#include "nola_math.h"
+#include "nola_utf.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -37,7 +39,7 @@ namespace s2m_throw
         const char* const kBoltHit = "/Game/_STALKER2/Audio/WwiseAudio/Events/Equipment/bolt/SFX_Bolt_Collision.SFX_Bolt_Collision";
 
         bool valid(const Ref& r) { return r.valid(); }
-        std::wstring wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+        std::wstring wide(const std::string& s) { return nola::utf::u2w(s); }
         bool loc(const Ref& a, Vec3& v) { return valid(a) && x0::call_v(a, L"K2_GetActorLocation", v); }
         Ref pref(const Ref& r, const char* p)
         {
@@ -140,7 +142,7 @@ namespace s2m_throw
 
         void scan(double now)
         {
-            auto t0 = std::chrono::steady_clock::now();
+            const double t0 = x0::now();
             static constexpr const wchar_t* kCls[4] = {L"Bolt", L"BP_Bolt_C", L"Grenade", L"BP_Grenade_C"};
             std::vector<std::pair<Ref, char>> found;
             for (auto& r : x0::all_of_any(kCls, 4, 0.10))
@@ -148,7 +150,7 @@ namespace s2m_throw
                 char k = (x0::is_a(r, L"Bolt") || x0::is_a(r, L"BP_Bolt_C")) ? 'b' : 'g';
                 found.push_back({r, k});
             }
-            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            const double ms = (x0::now() - t0) * 1000.0;
             g.scans++;
             g.scanMs += ms;
             if (ms > g.scanMax) g.scanMax = ms;
@@ -373,7 +375,7 @@ namespace s2m_throw
             Call(a, L"K2_SetActorLocation").v(L"NewLocation", Vec3{x, y, z}).b(L"bSweep", false).b(L"bTeleport", true).run();
             if (c.e.st == 'f' && c.e.k == 'b')
             {
-                double yaw = std::atan2(c.e.vy, c.e.vx) * 180.0 / 3.14159265358979;
+                double yaw = nola::math::rad_to_deg(std::atan2(c.e.vy, c.e.vx));
                 double spin = std::fmod(std::max(0.0, now) * 720.0, 360.0);
                 Call(a, L"K2_SetActorRotation").r(L"NewRotation", x0::Rot{spin, yaw, spin * 0.5}).b(L"bTeleportPhysics", false).run();
             }

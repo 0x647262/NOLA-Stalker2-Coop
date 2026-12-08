@@ -197,10 +197,7 @@ namespace x0
     int array_stride(const Ref& st, const char* name);
     bool sparse_of(const Ref& cls, uint64_t& data, Ref& st);
     std::vector<std::pair<uint64_t, int64_t>> struct_props(const Ref& cls, const wchar_t* structName);
-}
-#include "s2x_calls.h"
-namespace x0
-{
+
     struct Snap
     {
         bool ok = false;

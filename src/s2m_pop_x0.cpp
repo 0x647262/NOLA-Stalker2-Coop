@@ -1,6 +1,15 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+
 #include "s2m_pop.h"
 #include "s2x.h"
 #include "s2m_bodies.h"
+#include "s2x_extern.h"
 
 #include <cstring>
 #include <map>
@@ -13,15 +22,8 @@ bool s2m_pop_false_addr(uint64_t) { return false; }
 bool s2m_pop_false_uid(int32_t) { return false; }
 bool s2m_pop_false_story(uint64_t, char*, int) { return false; }
 bool s2m_pop_false_trace(double, double, double, double, double, double, bool*, double*) { return false; }
-bool s2n_nat_is_own(uint64_t);
-bool s2n_nat_is_listed_addr(uint64_t);
-bool s2n_nat_is_listed_uid(int32_t);
 bool s2m_pop_false_park(uint64_t, long long) { return false; }
 bool s2m_pop_false_inert(uint64_t, long long, int) { return false; }
-bool s2n_nat_inert(uint64_t, long long, int);
-bool s2n_nat_park_twin(uint64_t, long long);
-bool s2m_story_npc(uint64_t, char*, int);
-bool s2m_trace_line(double, double, double, double, double, double, bool*, double*);
 }
 #pragma comment(linker, "/alternatename:s2n_nat_is_own=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_addr=s2m_pop_false_addr")
@@ -36,8 +38,12 @@ namespace {
 
 std::wstring widen(const char* s)
 {
-    std::wstring w;
-    while (*s) w += (wchar_t)(unsigned char)*s++;
+    if (!s || !*s) return {};
+    int len = static_cast<int>(std::strlen(s));
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, len, w.data(), n);
     return w;
 }
 

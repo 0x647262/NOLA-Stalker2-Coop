@@ -1,3 +1,7 @@
+}
+#include "s2n_equip_raw.h"
+namespace
+{
     using WsInternFn = uint32_t (*)(void*, const wchar_t*, char);
     using WsEquipFn = uint8_t (*)(void*, uint32_t, uint32_t*);
     using WsRecFn = uint8_t* (*)(void*, uint32_t);
@@ -58,10 +62,7 @@
         logl("NOLA wpnsid: on (intern 0x25db0e4, equip 0x3740bb1, item 0x25f9944)");
         return true;
     }
-    auto ws_ch(wchar_t c) -> bool
-    {
-        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'.';
-    }
+    auto ws_ch(wchar_t c) -> bool { return s2n::equip_raw::sid_char_ok(c); }
     auto ws_sid_ok(const std::string& s) -> bool
     {
         if (s.empty() || s.size() > 95) return false;
@@ -70,51 +71,12 @@
     }
     auto ws_hand_raw(const uint8_t* a, char* out, int cap) -> int
     {
-        out[0] = 0;
-        __try
-        {
-            const uint8_t* core = *reinterpret_cast<const uint8_t* const*>(a + 0x650);
-            if (reinterpret_cast<uintptr_t>(core) < 0x10000) return -1;
-            const uint8_t* eq = *reinterpret_cast<const uint8_t* const*>(core + 0x678);
-            if (reinterpret_cast<uintptr_t>(eq) < 0x10000) return -1;
-            uint32_t uid = *reinterpret_cast<const uint32_t*>(eq + 0x110);
-            if (uid >= 0xfffffff0u) return 0;
-            const uint8_t* rec = g_wsRec(nullptr, uid);
-            if (reinterpret_cast<uintptr_t>(rec) < 0x10000) return -1;
-            int32_t idx = *reinterpret_cast<const int32_t*>(rec + 0x38);
-            if (idx == 0) return -1;
-            const uint8_t* tab = g_wsBase + 0xb10f588 + (idx < 0 ? 0x20090 : 0);
-            int32_t u = (idx >> 31) ^ idx;
-            int32_t cnt = *reinterpret_cast<const int32_t*>(tab + 0x20008);
-            if (u <= 0 || u >= cnt) return -1;
-            const uint8_t* ch = reinterpret_cast<const uint8_t* const*>(tab)[u >> 10];
-            if (reinterpret_cast<uintptr_t>(ch) < 0x10000) return -1;
-            const uint8_t* en = ch + (size_t)(u & 0x3ff) * 0x20;
-            const wchar_t* s = *reinterpret_cast<const wchar_t* const*>(en);
-            int32_t len = *reinterpret_cast<const int32_t*>(en + 8);
-            if (!s || len <= 0 || len > 256) return -1;
-            int k = 0;
-            for (int i = 0; i < len && s[i]; ++i)
-            {
-                if (k >= cap - 1 || !ws_ch(s[i])) { out[0] = 0; return -2; }
-                out[k++] = (char)s[i];
-            }
-            out[k] = 0;
-            return k > 0 ? k : -1;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; return -1; }
+        return s2n::equip_raw::pawn_hand_sid_ascii_seh(
+            reinterpret_cast<uintptr_t>(g_wsBase + 0xb10f588), g_wsRec, reinterpret_cast<uintptr_t>(a), out, cap, true);
     }
     auto ws_core_raw(const uint8_t* a) -> uint8_t*
     {
-        __try
-        {
-            uint8_t* core = *reinterpret_cast<uint8_t* const*>(a + 0x650);
-            if (reinterpret_cast<uintptr_t>(core) < 0x10000) return nullptr;
-            const uint8_t* eq = *reinterpret_cast<const uint8_t* const*>(core + 0x678);
-            if (reinterpret_cast<uintptr_t>(eq) < 0x10000) return nullptr;
-            return core;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+        return reinterpret_cast<uint8_t*>(s2n::equip_raw::pawn_core_with_equip_seh(reinterpret_cast<uintptr_t>(a)));
     }
     auto ws_equip_raw0(uint8_t* core, uint32_t type, const wchar_t* s) -> int
     {
@@ -183,14 +145,14 @@
     {
         __try
         {
-            const uint8_t* core = *reinterpret_cast<const uint8_t* const*>(a + 0x650);
-            if (reinterpret_cast<uintptr_t>(core) >= 0x10000)
+            const uint8_t* core = *reinterpret_cast<const uint8_t* const*>(a + s2n::off::kObjData);
+            if (reinterpret_cast<uintptr_t>(core) >= s2n::off::kMinValidPtr)
             {
-                const uint8_t* eq = *reinterpret_cast<const uint8_t* const*>(core + 0x678);
-                if (reinterpret_cast<uintptr_t>(eq) >= 0x10000) r->eqt = eq[0xf2];
+                const uint8_t* eq = *reinterpret_cast<const uint8_t* const*>(core + s2n::off::kObjEquip);
+                if (reinterpret_cast<uintptr_t>(eq) >= s2n::off::kMinValidPtr) r->eqt = eq[s2n::off::kEqType];
             }
-            const uint8_t* hi = *reinterpret_cast<const uint8_t* const*>(a + 0x7c8);
-            if (reinterpret_cast<uintptr_t>(hi) >= 0x10000)
+            const uint8_t* hi = *reinterpret_cast<const uint8_t* const*>(a + s2n::off::kObjHandItem);
+            if (reinterpret_cast<uintptr_t>(hi) >= s2n::off::kMinValidPtr)
             {
                 r->comp = *reinterpret_cast<void* const*>(hi + 0xd0);
                 r->cache = *reinterpret_cast<void* const*>(hi + 0xd8);

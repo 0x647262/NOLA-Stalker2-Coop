@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -26,10 +27,9 @@ namespace s2m_strip
 #include "s2r_x0.h"
 #include "s2x.h"
 #include "nola_perf.h"
-
-extern "C" int s2m_load_begins(char* guid33);
-extern "C" bool s2n_join_api_want(const std::wstring* br, const std::string* id);
-extern "C" bool s2n_join_api_in(const std::wstring* br, const std::string* id, std::string* state, std::string* detail);
+#include "s2m_damage.h"
+#include "s2n_join_api.h"
+#include "s2m_lshold_api.h"
 
 namespace
 {
@@ -94,6 +94,8 @@ namespace
         uint64_t gen = 0;
         int st = 0;
         std::string raw, detail;
+        std::thread worker;
+        bool shutdownReg = false;
     };
 
     struct Hold
@@ -257,7 +259,7 @@ namespace
         resume(g_h.raw, "own save");
     }
 
-    void apply(const std::string& raw, const std::string& detail)
+    void apply_splice(const std::string& raw, const std::string& detail)
     {
         std::wstring br = x0::bridge_dir();
         void* p = reinterpret_cast<MallocFn>(exe() + kMalloc)((uint64_t)raw.size(), 0);
@@ -279,7 +281,8 @@ namespace
         resume(a, g_h.fresh ? "host world" : "host world + own character");
     }
 
-    void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids)
+    void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids,
+              bool hasOverridePos, float ovX, float ovY, float ovZ)
     {
         std::string raw, err, d;
         s2m_savefile::Opt o;
@@ -288,6 +291,13 @@ namespace
         o.strip = strip;
         o.keepHostQuestItems = keepHostQ;
         o.questSids = std::move(qSids);
+        o.hasOverridePos = hasOverridePos;
+        if (hasOverridePos)
+        {
+            o.overridePos[0] = ovX;
+            o.overridePos[1] = ovY;
+            o.overridePos[2] = ovZ;
+        }
         s2m_wsplice::Out out;
         int st = 2;
         try
@@ -339,13 +349,28 @@ namespace
         if (!s2m_oodle::ready(e)) { release_stock("Oodle not ready: " + e); return; }
         std::string rc(reinterpret_cast<const char*>(g_h.raw.data), (size_t)g_h.raw.num);
         uint64_t myGen = 0;
+        std::thread oldTh;
+        bool regShutdown = false;
         {
             std::lock_guard<std::mutex> l(g_job.m);
+            oldTh = std::move(g_job.worker);
             myGen = ++g_job.gen;
             g_job.st = 0;
             g_job.raw.clear();
             g_job.detail.clear();
+            if (!g_job.shutdownReg) { g_job.shutdownReg = true; regShutdown = true; }
         }
+        if (oldTh.joinable()) oldTh.join();
+        if (regShutdown)
+            x0::hot::on_shutdown([] {
+                std::thread t;
+                {
+                    std::lock_guard<std::mutex> l(g_job.m);
+                    ++g_job.gen;
+                    t = std::move(g_job.worker);
+                }
+                if (t.joinable()) t.join();
+            });
         g_h.splicing = true;
         const bool hostProgressed = k.kh > a.n;
         const bool ownPos = x0::fi("wspos", 1) == 1 && !hostProgressed;
@@ -356,10 +381,23 @@ namespace
             const auto& ql = s2m_quest::qi_list();
             qSids.insert(ql.begin(), ql.end());
         }
-        x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s%s", k.id.c_str(), k.hs, k.kh,
+        const x0::Snap& sn = x0::remote(0);
+        const bool hasOverridePos = x0::peer(0).live && sn.ok && sn.has_pos &&
+                                    std::isfinite(sn.x) && std::isfinite(sn.y) && std::isfinite(sn.z) &&
+                                    x0::in_world(sn.x, sn.y, sn.z);
+        const float ovX = hasOverridePos ? static_cast<float>(sn.x) : 0.0f;
+        const float ovY = hasOverridePos ? static_cast<float>(sn.y) : 0.0f;
+        const float ovZ = hasOverridePos ? static_cast<float>(sn.z) : 0.0f;
+        x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s%s%s", k.id.c_str(), k.hs, k.kh,
                  g_h.cid.c_str(), k.data.size(), a.cid ? a.cid->c_str() : "-", a.n, g_h.fresh ? "other campaign, the host save's player is used" : "splice with this client's character",
-                 hostProgressed ? " (host progressed: keepPos=true)" : "");
-        std::thread(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids)).detach();
+                 hostProgressed ? " (host progressed: keepPos=true)" : "",
+                 hasOverridePos ? " (live host overridePos)" : "");
+        std::thread nw(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids),
+                       hasOverridePos, ovX, ovY, ovZ);
+        {
+            std::lock_guard<std::mutex> l(g_job.m);
+            g_job.worker = std::move(nw);
+        }
     }
 
     void tick()
@@ -371,14 +409,16 @@ namespace
         {
             int st = 0;
             std::string raw, d;
+            std::thread doneTh;
             {
                 std::lock_guard<std::mutex> l(g_job.m);
                 st = g_job.st;
-                if (st) { raw.swap(g_job.raw); d = g_job.detail; g_job.st = 0; }
+                if (st) { raw.swap(g_job.raw); d = g_job.detail; g_job.st = 0; doneTh = std::move(g_job.worker); }
             }
             if (!st) return;
+            if (doneTh.joinable()) doneTh.join();
             g_h.splicing = false;
-            if (st == 1) { apply(raw, d); if (g_wf.active()) x0::log(g_wf.finish("splice_apply")); }
+            if (st == 1) { apply_splice(raw, d); if (g_wf.active()) x0::log(g_wf.finish("splice_apply")); }
             else { release_stock("host world not spliced: " + d); if (g_wf.active()) x0::log(g_wf.finish("splice_fail")); }
             return;
         }

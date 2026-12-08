@@ -479,7 +479,7 @@ int main()
     }
     size_t relay_n = dgs.size();
     std::mt19937_64 rng(12345);
-    for (int sz : {1, 2, 1199, 1200, 1201, 3921, 8192, 60000, 65000})
+    for (int sz : {1, 2, 1149, 1150, 1151, 1199, 1200, 1201, 3921, 8192, 60000, 65000})
     {
         std::string s((size_t)sz, '\0');
         for (auto& ch : s) ch = (char)(rng() & 0xff);
@@ -655,8 +655,8 @@ int main()
     check("overlay off -> invite still called, user told about Join Game", wait_for([&] { return la.has("Steam overlay is off"); }, 2) && w.invites.size() == 2);
 
     LB.leave();
-    bool left = wait_for([&] { return LB.state() == st::State::ready && !w.member_of(lobby, B_ID) && LA.peer() == 0; }, 3);
-    check("client leave -> idle, host sees the peer leave", left && la.has("FriendGal (76561198000000002) left the lobby"));
+    bool left = wait_for([&] { return LB.state() == st::State::ready && !w.member_of(lobby, B_ID) && LA.peer() == 0 && la.has("FriendGal (76561198000000002) left the lobby"); }, 3);
+    check("client leave -> idle, host sees the peer leave", left);
 
     LB.stop();
     cb.cmdline = L"\"C:\\G\\Stalker2-Win64-Shipping.exe\" +connect_lobby " + std::to_wstring(lobby);

@@ -399,7 +399,6 @@ namespace x0::in
         void run_producers();
         void dispatch();
         void dispatch_view(int v);
-        void dispatch_legacy(const Snap& s);
         std::string needs_out(double now);
         std::string apps_out(double now, int appsper);
         std::string apps_out(double now, int appsper, int& count);

@@ -1,5 +1,5 @@
 @echo off
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+call "%~dp0..\_vsenv.cmd" || exit /b 1
 cd /d %~dp0
 cl /nologo /std:c++20 /EHsc /W3 /Fe:test_session.exe test_session.cpp ..\..\src\s2m_session.cpp || exit /b 1
 "%CD%\test_session.exe" || exit /b 1

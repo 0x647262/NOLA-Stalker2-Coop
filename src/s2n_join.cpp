@@ -3,11 +3,13 @@
 #endif
 #include <Windows.h>
 #include "s2n_peframe.h"
+#include "s2n_equip_raw.h"
 #include "s2m_wpkg.h"
 #include "s2m_savefile.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
 #include "nola_loglevel.h"
+#include "nola_utf.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -36,7 +38,6 @@ extern "C" void s2n_join_shutdown();
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include <DynamicOutput/DynamicOutput.hpp>
-#include <LuaMadeSimple/LuaMadeSimple.hpp>
 #include <Unreal/CoreUObject/UObject/Class.hpp>
 #include <Unreal/CoreUObject/UObject/UnrealType.hpp>
 #include <Unreal/FField.hpp>
@@ -64,22 +65,8 @@ namespace s2m_quest
 
 namespace s2n_join
 {
-    static auto narrow(const std::wstring& w) -> std::string
-    {
-        if (w.empty()) return {};
-        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-        std::string s(n, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-        return s;
-    }
-    static auto widen(const std::string& s) -> std::wstring
-    {
-        if (s.empty()) return {};
-        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-        std::wstring w(n, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-        return w;
-    }
+    static auto narrow(const std::wstring& w) -> std::string { return nola::utf::w2u(w); }
+    static auto widen(const std::string& s) -> std::wstring { return nola::utf::u2w(s); }
     static std::mutex g_lastMu;
     static std::string g_last;
     static std::atomic<bool> g_workerStopping{false};
@@ -201,7 +188,7 @@ namespace s2n_join
     // Zero-copy save CRC32 verification (avoids .substr() copy of a 6+ MB save buffer).
     static auto file_verify_crc(const std::string& file, std::string& err) -> bool
     {
-        if (file.size() < 12) { err = "file too short"; return false; }
+        if (file.size() < s2m_savefile::kMinSavBytes) { err = "file too short"; return false; }
         uint32_t stored = s2m_savefile::u32at(file, file.size() - 4);
         uint32_t c = s2m_savefile::crc32(file.data(), file.size() - 4);
         if (stored != c)
@@ -870,70 +857,20 @@ namespace s2n_join
     }
     static auto eq_obj_raw(const uint8_t* pw) -> uint8_t*
     {
-        __try
-        {
-            const uint8_t* core = *reinterpret_cast<const uint8_t* const*>(pw + 0x650);
-            if (reinterpret_cast<uintptr_t>(core) < 0x10000) return nullptr;
-            uint8_t* obj = *reinterpret_cast<uint8_t* const*>(core + 0x678);
-            return reinterpret_cast<uintptr_t>(obj) < 0x10000 ? nullptr : obj;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+        return reinterpret_cast<uint8_t*>(s2n::equip_raw::pawn_equip_seh(reinterpret_cast<uintptr_t>(pw)));
     }
     static auto eq_sid_raw(uint32_t uid, char* out, int cap) -> int
     {
-        out[0] = 0;
-        __try
-        {
-            const uint8_t* rec = reinterpret_cast<EqRecFn>(g_eqBase + 0x25f9944)(nullptr, uid);
-            if (reinterpret_cast<uintptr_t>(rec) < 0x10000) return -1;
-            int32_t idx = *reinterpret_cast<const int32_t*>(rec + 0x38);
-            if (idx == 0) return -1;
-            const uint8_t* tab = g_eqBase + 0xb10f588 + (idx < 0 ? 0x20090 : 0);
-            int32_t u = (idx >> 31) ^ idx;
-            int32_t cnt = *reinterpret_cast<const int32_t*>(tab + 0x20008);
-            if (u <= 0 || u >= cnt) return -1;
-            const uint8_t* ch = reinterpret_cast<const uint8_t* const*>(tab)[u >> 10];
-            if (reinterpret_cast<uintptr_t>(ch) < 0x10000) return -1;
-            const uint8_t* en = ch + (size_t)(u & 0x3ff) * 0x20;
-            const wchar_t* s = *reinterpret_cast<const wchar_t* const*>(en);
-            int32_t len = *reinterpret_cast<const int32_t*>(en + 8);
-            if (!s || len <= 0 || len > 256) return -1;
-            int k = 0;
-            for (int i = 0; i < len && s[i]; ++i)
-            {
-                wchar_t c = s[i];
-                bool ok = (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'.';
-                if (k >= cap - 1 || !ok) { out[0] = 0; return -2; }
-                out[k++] = (char)c;
-            }
-            out[k] = 0;
-            return k > 0 ? k : -1;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; return -1; }
+        return s2n::equip_raw::uid_sid_ascii_seh(
+            reinterpret_cast<uintptr_t>(g_eqBase + 0xb10f588), reinterpret_cast<EqRecFn>(g_eqBase + 0x25f9944), uid, out, cap, true);
     }
     static auto eq_ids_raw(const uint8_t* obj, uint32_t* ids) -> bool
     {
-        __try
-        {
-            for (int s = 1; s <= 16; ++s) ids[s] = *reinterpret_cast<const uint32_t*>(obj + 0x1d8 + (size_t)s * 0x18);
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return s2n::equip_raw::equip_slots_seh(reinterpret_cast<uintptr_t>(obj), ids);
     }
     static auto eq_pack_raw(const uint8_t* obj, uint32_t* ids, int cap) -> int
     {
-        __try
-        {
-            const uint8_t* c = *reinterpret_cast<const uint8_t* const*>(obj + 0x1c0);
-            if (reinterpret_cast<uintptr_t>(c) < 0x10000) return -1;
-            const uint8_t* l = *reinterpret_cast<const uint8_t* const*>(c + 0x110);
-            int32_t n = *reinterpret_cast<const int32_t*>(c + 0x118);
-            if (n < 0 || n > 4096 || (n > 0 && reinterpret_cast<uintptr_t>(l) < 0x10000)) return -1;
-            int k = 0;
-            for (int i = 0; i < n && k < cap; ++i) ids[k++] = *reinterpret_cast<const uint32_t*>(l + (size_t)i * 16);
-            return k;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+        return s2n::equip_raw::equip_pack_uids_seh(reinterpret_cast<uintptr_t>(obj), ids, cap);
     }
     static auto eq_off_raw(uint8_t* obj, uint32_t slot, uint32_t* out) -> bool
     {
@@ -1062,52 +999,6 @@ namespace s2n_join
              (fails ? (", " + std::to_string(fails) + " chamadas falharam") : "") + (s.hasWorn ? ", " + std::to_string(s.worn.size()) + " itens nos slots" : std::string(", slots ilegiveis")));
         return true;
     }
-
-    static auto now_s() -> double
-    {
-        static const auto t0 = std::chrono::steady_clock::now();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    }
-    static auto br_of(const LuaMadeSimple::Lua& lua) -> std::wstring
-    {
-        if (!lua.is_string()) return {};
-        std::wstring b = widen(std::string(lua.get_string()));
-        if (!b.empty() && b.back() != L'\\' && b.back() != L'/') b += L"\\";
-        return b;
-    }
-    static auto str_arg(const LuaMadeSimple::Lua& lua) -> std::string { return lua.is_string() ? std::string(lua.get_string()) : std::string(); }
-    static auto num_arg(const LuaMadeSimple::Lua& lua, double def) -> double { return lua.is_number() ? lua.get_number() : def; }
-
-    static auto lua_host(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        int kh = (int)num_arg(lua, -1);
-        lua.set_string(br.empty() ? std::string("sem bridge") : host_tick(br, kh, now_s()));
-        return 1;
-    }
-    static auto lua_snap(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        double addr = num_arg(lua, 0);
-        std::string sids = str_arg(lua);
-        Snap old;
-        if (snap_read(br, old) && old.state == "installed")
-        {
-            int tot = 0;
-            for (auto& it : old.items) tot += it.second;
-            lua.set_string(old.id); lua.set_number(tot); lua.set_number(old.money); lua.set_string(old.hand); lua.set_bool(true);
-            return 5;
-        }
-        UObject* pw = live_pawn(addr);
-        if (!pw) { lua.set_nil(); lua.set_string("pawn invalido"); return 2; }
-        Snap s;
-        std::string err;
-        if (!take_snapshot(br, pw, sids, std::string(), s, err)) { note("retrato falhou: " + err); lua.set_nil(); lua.set_string(err); return 2; }
-        int tot = 0;
-        for (auto& it : s.items) tot += it.second;
-        lua.set_string(s.id); lua.set_number(tot); lua.set_number(s.money); lua.set_string(s.hand); lua.set_bool(false);
-        return 5;
-    }
 #endif
     static auto get_text(const Snap& s, std::string& items) -> void
     {
@@ -1123,76 +1014,6 @@ namespace s2n_join
         note("retrato " + id + " -> " + st + (ok ? "" : " (NAO gravou)"));
         return ok;
     }
-#ifndef S2N_JOIN_TEST
-    static auto lua_get(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        Snap s;
-        if (!snap_read(br, s)) { lua.set_string("none"); return 1; }
-        std::string items, qs;
-        get_text(s, items);
-        for (auto& q : quest_set(br)) { if (!qs.empty()) qs += ","; qs += q; }
-        lua.set_string(s.state); lua.set_string(s.id); lua.set_number(s.money); lua.set_string(items); lua.set_string(qs); lua.set_string(s.hand);
-        return 6;
-    }
-    static auto lua_mark(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        std::string id = str_arg(lua), st = str_arg(lua);
-        lua.set_bool(mark(br, id, st));
-        return 1;
-    }
-    static auto lua_want(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        std::string id = str_arg(lua);
-        if (br.empty()) { lua.set_bool(false); return 1; }
-        if (id.empty()) { DeleteFileW((br + L"sx_want.txt").c_str()); lua.set_bool(true); return 1; }
-        if (!tok_ok(id)) { lua.set_bool(false); return 1; }
-        DeleteFileW((br + L"sx_in.pkg").c_str());
-        lua.set_bool(write_cache_atomic(br + L"sx_want.txt", id + "\n"));
-        return 1;
-    }
-    static auto lua_in(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        std::string id = str_arg(lua), d;
-        lua.set_string(in_state(br, id, d));
-        lua.set_string(d);
-        return 2;
-    }
-    static auto lua_install(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        std::string id = str_arg(lua), guid, cid, err;
-        int kh = -1;
-        if (!install(br, id, guid, kh, cid, err)) { note("instalacao recusada: " + err); lua.set_bool(false); lua.set_string(err); return 2; }
-        lua.set_bool(true); lua.set_string(guid); lua.set_number(kh); lua.set_string(cid);
-        return 4;
-    }
-    static auto lua_undo(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::wstring br = br_of(lua);
-        std::string g = str_arg(lua);
-        lua.set_bool(undo(br, g));
-        return 1;
-    }
-    static auto lua_status(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string last;
-        { std::lock_guard<std::mutex> lk(g_lastMu); last = g_last; }
-        lua.set_string("s2n_join b167: " + last);
-        return 1;
-    }
-
-    template <int (*F)(const LuaMadeSimple::Lua&)>
-    auto guarded(const LuaMadeSimple::Lua& lua) -> int
-    {
-        try { return F(lua); }
-        catch (const std::exception& ex) { { std::lock_guard<std::mutex> lk(g_lastMu); g_last = std::string("excecao: ") + ex.what(); } lua.set_nil(); return 1; }
-        catch (...) { { std::lock_guard<std::mutex> lk(g_lastMu); g_last = "excecao"; } lua.set_nil(); return 1; }
-    }
-#endif
 }
 
 extern "C" bool s2n_join_api_host(const std::wstring* br, int kh, double nowS, std::string* out)
@@ -1436,6 +1257,8 @@ namespace s2n_join_wsp
         std::string detail;
         std::thread th;
         bool shutdownReg = false;
+        bool pendingHasPos = false;
+        float pendingPos[3] = {0, 0, 0};
     };
 
     Job& job()
@@ -1457,7 +1280,8 @@ namespace s2n_join_wsp
         job().detail = d;
     }
 
-    void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids)
+    void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids,
+              bool hasOverridePos, float ovX, float ovY, float ovZ)
     {
         try
         {
@@ -1476,6 +1300,13 @@ namespace s2n_join_wsp
             o.strip = strip;
             o.keepHostQuestItems = keepHostQ && !qSids.empty();
             o.questSids = std::move(qSids);
+            o.hasOverridePos = hasOverridePos;
+            if (hasOverridePos)
+            {
+                o.overridePos[0] = ovX;
+                o.overridePos[1] = ovY;
+                o.overridePos[2] = ovZ;
+            }
             s2m_wsplice::Out out;
             if (!s2m_wsplice::run(cf, k.data, s2m_oodle::codec(), o, out, e)) { set(myGen, "fail", e); return; }
             std::string failMsg;
@@ -1513,7 +1344,7 @@ namespace s2n_join_wsp
             std::snprintf(d, sizeof d,
                           "world %zu B + own character %zu items (host had %zu), money host %u client %u -> spliced %u, %zu B raw, %zu B file, %zu names added, remap_miss %zu untracked %zu, %s position, %s, %lld ms",
                           out.worldRaw, out.items, out.hostItems, out.hostMoney, out.clientMoney, out.money, out.outRaw, out.file.size(), out.rep.namesAdded.size(), out.remapMiss,
-                          out.remapUntracked, own ? "own" : "host", out.strip.empty() ? "not stripped" : out.strip.c_str(), ms);
+                          out.remapUntracked, hasOverridePos ? "live host" : (own ? "own" : "host"), out.strip.empty() ? "not stripped" : out.strip.c_str(), ms);
             std::string det = d;
             if (!out.hostInv.empty()) det += " host_inv=[" + out.hostInv + "]";
             if (!out.clientInv.empty()) det += " client_inv=[" + out.clientInv + "]";
@@ -1526,11 +1357,30 @@ namespace s2n_join_wsp
 
 extern "C" void s2n_join_api_wspcancel();
 
+extern "C" void s2n_join_api_wsp_pos(int has, float x, float y, float z)
+{
+    std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
+    s2n_join_wsp::job().pendingHasPos = (has != 0);
+    s2n_join_wsp::job().pendingPos[0] = has ? x : 0.0f;
+    s2n_join_wsp::job().pendingPos[1] = has ? y : 0.0f;
+    s2n_join_wsp::job().pendingPos[2] = has ? z : 0.0f;
+}
+
 extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err)
 {
     uint64_t myGen = 0;
     try
     {
+        bool hasOverridePos = false;
+        float ovX = 0.0f, ovY = 0.0f, ovZ = 0.0f;
+        {
+            std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
+            hasOverridePos = s2n_join_wsp::job().pendingHasPos;
+            ovX = s2n_join_wsp::job().pendingPos[0];
+            ovY = s2n_join_wsp::job().pendingPos[1];
+            ovZ = s2n_join_wsp::job().pendingPos[2];
+            s2n_join_wsp::job().pendingHasPos = false;
+        }
         if (!s2m_oodle::ready(*err)) return false;
         if (guid->size() != 32 || file->empty() || file->find_first_of("\\/:") != std::string::npos) { *err = "bad save or package name"; return false; }
         std::thread oldTh;
@@ -1566,7 +1416,8 @@ extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string*
             const auto& ql = s2m_quest::qi_list();
             qSids.insert(ql.begin(), ql.end());
         }
-        std::thread nw(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip, keepHostQ, std::move(qSids));
+        std::thread nw(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip, keepHostQ, std::move(qSids),
+                       hasOverridePos, ovX, ovY, ovZ);
         {
             std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
             s2n_join_wsp::job().th = std::move(nw);
@@ -1762,26 +1613,11 @@ extern "C" bool s2n_hand_sid(char* out, int cap)
     catch (...) { out[0] = 0; return false; }
 }
 #else
+extern "C" void s2n_join_api_wsp_pos(int, float, float, float) {}
 extern "C" void s2n_join_api_test_dir(const std::wstring* d) { s2n_join::g_testDir = *d; }
 extern "C" void s2n_join_api_test_boot(long long ms)
 {
     s2n_join::g_bootMs = ms;
     s2n_join::g_bootDone.clear();
-}
-#endif
-
-#ifndef S2N_JOIN_TEST
-void s2n_join_register(RC::LuaMadeSimple::Lua& l)
-{
-    using namespace s2n_join;
-    l.register_function("s2n_sx_host", guarded<lua_host>);
-    l.register_function("s2n_sx_snap", guarded<lua_snap>);
-    l.register_function("s2n_sx_get", guarded<lua_get>);
-    l.register_function("s2n_sx_mark", guarded<lua_mark>);
-    l.register_function("s2n_sx_want", guarded<lua_want>);
-    l.register_function("s2n_sx_in", guarded<lua_in>);
-    l.register_function("s2n_sx_install", guarded<lua_install>);
-    l.register_function("s2n_sx_undo", guarded<lua_undo>);
-    l.register_function("s2n_sx_status", guarded<lua_status>);
 }
 #endif

@@ -7,6 +7,8 @@
 
 namespace s2m_wsplice
 {
+    using Opt = s2m_savefile::Opt;
+
     struct Codec
     {
         std::function<bool(const std::string& stream, uint32_t rawSize, std::string& raw, std::string& err)> dec;

@@ -7,6 +7,7 @@
 #include <Windows.h>
 #include <intrin.h>
 #include "s2n_dsdrop.h"
+#include "s2n_ag.h"
 #include "s2n_peframe.h"
 #include "s2n_nat_api.h"
 #include "s2n_gait.h"
@@ -37,8 +38,6 @@
 #include <vector>
 
 #include <DynamicOutput/DynamicOutput.hpp>
-#include <LuaMadeSimple/LuaMadeSimple.hpp>
-#include <LuaType/LuaUObject.hpp>
 #include <Unreal/CoreUObject/UObject/Class.hpp>
 #include <Unreal/CoreUObject/UObject/UnrealType.hpp>
 #include <Unreal/FAssetData.hpp>
@@ -695,10 +694,15 @@ namespace
     }
     auto is_real_fast(const void* p) -> bool
     {
+        uintptr_t u = reinterpret_cast<uintptr_t>(p);
+        if (u < 0x10000 || (u & 7) != 0) return false;
         int32_t idx = -1;
         if (!obj_index_seh(p, idx)) return false;
+        if (idx < 0 || idx >= FUObjectArray::GetNumElements()) return false;
         FUObjectItem* it = FUObjectArray::IndexToObject(idx);
-        return it && it->GetUObject() == p;
+        if (!it || it->GetUObject() != p) return false;
+        if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)))) return false;
+        return true;
     }
 
     struct AddrRef
@@ -706,7 +710,7 @@ namespace
         uintptr_t addr = 0;
         bool real = false;
         WRef r;
-        auto get(double a) -> UObject*
+        auto get(uint64_t a) -> UObject*
         {
             auto p = static_cast<uintptr_t>(a);
             if (p != addr)
@@ -3676,7 +3680,12 @@ namespace
         return g_st == 1;
     }
 
-#include "s2n_ag.inc"
+    using s2n_ag::AgData;
+    using s2n_ag::AgEmit;
+    using s2n_ag::AgStubs;
+    using s2n_ag::kAgTids;
+    using s2n_ag::ag_set;
+    using s2n_ag::ag_emit;
     uint8_t* g_agStub = nullptr;
     AgData* g_agD = nullptr;
     const char* g_agState = "nao instalado";
@@ -3869,7 +3878,7 @@ namespace
         clear_refl_caches();
     }
     auto host_stats(double now, double t0, size_t bytes) -> void;
-    auto host_api(int mode, double meA, double rx, double ry, double rz, double pupA, double tgtA) -> std::string
+    auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA) -> std::string
     {
         (void)rz;
         if (mode != 1)
@@ -3896,7 +3905,7 @@ namespace
         host_stats(now, t0, out.size());
         return out;
     }
-    auto host_mc_api(double meA, const std::vector<s2nat::Player>& in) -> void
+    auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player>& in) -> void
     {
         host_mode(true);
         for (int v = 0; v < s2nmc::kViews; ++v) H.outV[v].clear();
@@ -3921,8 +3930,8 @@ namespace
             }
             HPl h;
             h.view = p.view; h.pid = p.pid; h.x = p.x; h.y = p.y;
-            h.pup = H.plPup[p.view].get((double)p.pup);
-            h.tgt = H.plTgt[p.view].get((double)p.tgt);
+            h.pup = H.plPup[p.view].get(p.pup);
+            h.tgt = H.plTgt[p.view].get(p.tgt);
             if (h.tgt) tg.push_back(h.tgt);
             if (p.view == 0) { pup0 = h.pup; tgt0 = h.tgt; }
             if (p.x != 0 || p.y != 0) pl.push_back(h);
@@ -4024,14 +4033,6 @@ namespace
             H.mcSnaps = 0; H.nPlMax = 0;
             for (int v = 0; v < s2nmc::kViews; ++v) { H.mcN[v] = 0; H.mcBytes[v] = 0; H.mcMax[v] = 0; }
         }
-    }
-    auto lua_host(const LuaMadeSimple::Lua& lua) -> int
-    {
-        auto num = [&](double def) { return lua.is_number() ? lua.get_number() : def; };
-        int mode = (int)num(0);
-        double meA = num(0), rx = num(0), ry = num(0), rz = num(0), pupA = num(0), tgtA = num(0);
-        lua.set_string(host_api(mode, meA, rx, ry, rz, pupA, tgtA));
-        return 1;
     }
 
     struct HRec
@@ -4726,6 +4727,7 @@ namespace
     uint64_t g_bvTramp = 0, g_bpTramp = 0, g_bhTramp = 0, g_biTramp = 0, g_bsTramp = 0;
     PLH::x64Detour* g_bvDet = nullptr; PLH::x64Detour* g_bpDet = nullptr; PLH::x64Detour* g_bhDet = nullptr;
     PLH::x64Detour* g_biDet = nullptr; PLH::x64Detour* g_bsDet = nullptr;
+    std::atomic<bool> g_bulShuttingDown{false};
     thread_local bool g_bRep = false;
     thread_local bool g_bCall = false;
     constexpr int kBOwnN = 64;
@@ -4773,6 +4775,11 @@ namespace
     }
     void bv_detour(void* self, float f, void* bsd)
     {
+        if (g_bulShuttingDown.load(std::memory_order_acquire))
+        {
+            reinterpret_cast<V370Fn>(g_bvTramp)(self, f, bsd);
+            return;
+        }
         if (C.natbullet && self && bsd && !H.sel.empty())
         {
             if (g_gtid != 0 && GetCurrentThreadId() == g_gtid)
@@ -4938,6 +4945,7 @@ namespace
     auto proj_owner_seh(const uint8_t* p) -> uintptr_t { __try { return *reinterpret_cast<const uintptr_t*>(p + 0x310); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; } }
     void bp_detour(void* proj)
     {
+        if (g_bulShuttingDown.load(std::memory_order_acquire)) { reinterpret_cast<PtFn>(g_bpTramp)(proj); return; }
         bool prev = g_bRep;
         bool rep = proj && bown_has(proj_owner_seh(reinterpret_cast<const uint8_t*>(proj)));
         if (rep) { g_bRep = true; InterlockedIncrement(&g_bPt); }
@@ -4946,16 +4954,19 @@ namespace
     }
     void bh_detour(void* comp, void* args)
     {
+        if (g_bulShuttingDown.load(std::memory_order_acquire)) { reinterpret_cast<HitFn>(g_bhTramp)(comp, args); return; }
         if (g_bRep && C.natbullet) { InterlockedIncrement(&g_bBlk); return; }
         reinterpret_cast<HitFn>(g_bhTramp)(comp, args);
     }
     int bi_detour(void* a, void* proj, void* hit, void* res, void* p5, uint8_t p6)
     {
+        if (g_bulShuttingDown.load(std::memory_order_acquire)) return reinterpret_cast<ImpFn>(g_biTramp)(a, proj, hit, res, p5, p6);
         if (g_bRep) InterlockedIncrement(&g_bImp);
         return reinterpret_cast<ImpFn>(g_biTramp)(a, proj, hit, res, p5, p6);
     }
     void bs_detour(void* sub, void* req, void* dirs, uint8_t pl)
     {
+        if (g_bulShuttingDown.load(std::memory_order_acquire)) { reinterpret_cast<SpFn>(g_bsTramp)(sub, req, dirs, pl); return; }
         if (g_bCall) InterlockedIncrement(&g_bProj);
         reinterpret_cast<SpFn>(g_bsTramp)(sub, req, dirs, pl);
     }
@@ -4984,7 +4995,18 @@ namespace
         bool h = pt && bul_hook(base + 0x7613b2, kH, sizeof kH, (void*)&bh_detour, g_bhTramp, g_bhDet);
         bool i = h && bul_hook(base + 0xb375f0, kI, sizeof kI, (void*)&bi_detour, g_biTramp, g_biDet);
         bool sp = i && bul_hook(base + 0xe6d378, kS, sizeof kS, (void*)&bs_detour, g_bsTramp, g_bsDet);
-        if (sp) { g_bE87 = e87; g_bTime = base + 0xa2c85a8; g_bState = "on"; }
+        if (sp)
+        {
+            g_bE87 = e87; g_bTime = base + 0xa2c85a8; g_bState = "on";
+            x0::hot::on_shutdown([] {
+                g_bulShuttingDown.store(true, std::memory_order_release);
+                if (g_bsDet && g_bsDet->isHooked()) g_bsDet->unHook();
+                if (g_biDet && g_biDet->isHooked()) g_biDet->unHook();
+                if (g_bhDet && g_bhDet->isHooked()) g_bhDet->unHook();
+                if (g_bpDet && g_bpDet->isHooked()) g_bpDet->unHook();
+                if (g_bvDet && g_bvDet->isHooked()) g_bvDet->unHook();
+            });
+        }
         else
         {
             if (g_bsDet) { g_bsDet->unHook(); delete g_bsDet; g_bsDet = nullptr; g_bsTramp = 0; }
@@ -5003,6 +5025,7 @@ namespace
     uint64_t g_ddTramp = 0;
     volatile LONG g_killBypassHit = 0;
     PLH::x64Detour* g_ddDet = nullptr;
+    std::atomic<bool> g_ddShuttingDown{false};
     uint8_t* g_ddBuild = nullptr; uint8_t* g_ddDtor = nullptr;
     const char* g_ddState = "nao instalado";
     volatile uintptr_t g_ddTgt = 0, g_ddPup = 0;
@@ -6187,6 +6210,11 @@ namespace
     }
     void dd_detour(void* ent, void* dd, char p3)
     {
+        if (g_ddShuttingDown.load(std::memory_order_acquire))
+        {
+            reinterpret_cast<DmgFn>(g_ddTramp)(ent, dd, p3);
+            return;
+        }
         uintptr_t e = reinterpret_cast<uintptr_t>(ent);
         if (t_killBypass > 0 && e && e == t_killEnt)
         {
@@ -6522,13 +6550,19 @@ namespace
         static const uint8_t kX[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x80, 0xB9, 0x80, 0x00, 0x00, 0x00, 0x00};
         bool ok = mem_eq_seh(base + 0x6c4e86e, kB, sizeof kB) && mem_eq_seh(base + 0x25fcefa, kX, sizeof kX);
         if (ok && bul_hook(base + 0xc4c814, kD, sizeof kD, (void*)&dd_detour, g_ddTramp, g_ddDet))
-        { g_ddBuild = base + 0x6c4e86e; g_ddDtor = base + 0x25fcefa; g_ddState = "on"; }
+        {
+            g_ddBuild = base + 0x6c4e86e; g_ddDtor = base + 0x25fcefa; g_ddState = "on";
+            x0::hot::on_shutdown([] {
+                g_ddShuttingDown.store(true, std::memory_order_release);
+                if (g_ddDet && g_ddDet->isHooked()) g_ddDet->unHook();
+            });
+        }
         else { g_ddState = ok ? "650bee falhou" : "bytes diferentes (exe novo?)"; C.natdmg = 0; }
         logl(std::string("NOLA b206 natdmg: damage entry FUN_140650bee ") + g_ddState);
     }
-    struct StEnt { volatile uintptr_t ai; volatile LONG st; volatile ULONGLONG t; };
-    constexpr int kStN = 128;
-    StEnt g_stTab[kStN] = {};
+    struct StEnt { std::atomic<uintptr_t> ai{0}; std::atomic<int32_t> st{0}; std::atomic<uint64_t> t{0}; };
+    constexpr int kStN = 512;
+    StEnt g_stTab[kStN]{};
     using OwnStFn = uint64_t (*)(void**);
     uint64_t g_stTramp = 0;
     PLH::x64Detour* g_stDet = nullptr;
@@ -6560,17 +6594,24 @@ namespace
     auto stance_set(UObject* ai, int st) -> void
     {
         auto k = reinterpret_cast<uintptr_t>(ai);
-        ULONGLONG now = GetTickCount64();
+        uint64_t now = GetTickCount64();
         int fr = -1;
         for (int i = 0; i < kStN; ++i)
         {
-            if (g_stTab[i].ai == k) { g_stTab[i].st = st; g_stTab[i].t = now; return; }
-            if (fr < 0 && (g_stTab[i].ai == 0 || now - g_stTab[i].t > 2000)) fr = i;
+            uintptr_t cur = g_stTab[i].ai.load(std::memory_order_relaxed);
+            if (cur == k)
+            {
+                g_stTab[i].st.store(st, std::memory_order_relaxed);
+                g_stTab[i].t.store(now, std::memory_order_release);
+                return;
+            }
+            if (fr < 0 && (cur == 0 || now - g_stTab[i].t.load(std::memory_order_relaxed) > 2000)) fr = i;
         }
         if (fr < 0) return;
-        g_stTab[fr].ai = 0; MemoryBarrier();
-        g_stTab[fr].st = st; g_stTab[fr].t = now; MemoryBarrier();
-        g_stTab[fr].ai = k;
+        g_stTab[fr].ai.store(0, std::memory_order_release);
+        g_stTab[fr].st.store(st, std::memory_order_relaxed);
+        g_stTab[fr].t.store(now, std::memory_order_relaxed);
+        g_stTab[fr].ai.store(k, std::memory_order_release);
     }
     uint64_t st_detour(void** ctx)
     {
@@ -6579,10 +6620,11 @@ namespace
         uintptr_t k = reinterpret_cast<uintptr_t>(ctx[0]);
         if (!k) return r;
         for (int i = 0; i < kStN; ++i)
-            if (g_stTab[i].ai == k)
+            if (g_stTab[i].ai.load(std::memory_order_acquire) == k)
             {
-                LONG st = g_stTab[i].st;
-                if (GetTickCount64() - g_stTab[i].t > 1000 || st < 1 || st > 12) return r;
+                uint64_t ts = g_stTab[i].t.load(std::memory_order_acquire);
+                int32_t st = g_stTab[i].st.load(std::memory_order_relaxed);
+                if (GetTickCount64() - ts > 1000 || st < 1 || st > 12) return r;
                 if ((r & 0xff) != (uint64_t)st) InterlockedIncrement(&g_stForced); else InterlockedIncrement(&g_stSame);
                 return (r & ~0xffull) | (uint64_t)st;
             }
@@ -6590,14 +6632,15 @@ namespace
     }
     auto stance_entries() -> int
     {
-        ULONGLONG now = GetTickCount64(); int n = 0;
-        for (int i = 0; i < kStN; ++i) n += (g_stTab[i].ai != 0 && now - g_stTab[i].t <= 1000);
+        uint64_t now = GetTickCount64(); int n = 0;
+        for (int i = 0; i < kStN; ++i)
+            n += (g_stTab[i].ai.load(std::memory_order_acquire) != 0 && now - g_stTab[i].t.load(std::memory_order_relaxed) <= 1000);
         return n;
     }
-    struct IvEnt { volatile uintptr_t c; volatile LONG st; volatile ULONGLONG t; };
-    constexpr int kIvN = 64;
-    IvEnt g_ivTab[kIvN] = {};
-    volatile ULONGLONG g_ivLast = 0;
+    struct IvEnt { std::atomic<uintptr_t> c{0}; std::atomic<int32_t> st{0}; std::atomic<uint64_t> t{0}; };
+    constexpr int kIvN = 512;
+    IvEnt g_ivTab[kIvN]{};
+    std::atomic<uint64_t> g_ivLast{0};
     using InvMgrFn = void (*)(void*, float, uint8_t*);
     uint64_t g_imTramp = 0;
     PLH::x64Detour* g_imDet = nullptr;
@@ -6624,32 +6667,46 @@ namespace
     }
     auto inv_set(uintptr_t c, int st) -> void
     {
-        ULONGLONG now = GetTickCount64();
-        g_ivLast = now;
+        uint64_t now = GetTickCount64();
         int fr = -1;
         for (int i = 0; i < kIvN; ++i)
         {
-            if (g_ivTab[i].c == c) { g_ivTab[i].st = st; g_ivTab[i].t = now; return; }
-            if (fr < 0 && (g_ivTab[i].c == 0 || now - g_ivTab[i].t > 2000)) fr = i;
+            uintptr_t cur = g_ivTab[i].c.load(std::memory_order_relaxed);
+            if (cur == c)
+            {
+                g_ivTab[i].st.store(st, std::memory_order_relaxed);
+                g_ivTab[i].t.store(now, std::memory_order_release);
+                g_ivLast.store(now, std::memory_order_release);
+                return;
+            }
+            if (fr < 0 && (cur == 0 || now - g_ivTab[i].t.load(std::memory_order_relaxed) > 2000)) fr = i;
         }
-        if (fr < 0) return;
-        g_ivTab[fr].c = 0; MemoryBarrier();
-        g_ivTab[fr].st = st; g_ivTab[fr].t = now; MemoryBarrier();
-        g_ivTab[fr].c = c;
+        if (fr < 0) { g_ivLast.store(now, std::memory_order_release); return; }
+        g_ivTab[fr].c.store(0, std::memory_order_release);
+        g_ivTab[fr].st.store(st, std::memory_order_relaxed);
+        g_ivTab[fr].t.store(now, std::memory_order_relaxed);
+        g_ivTab[fr].c.store(c, std::memory_order_release);
+        g_ivLast.store(now, std::memory_order_release);
     }
     auto inv_find(uintptr_t c) -> int
     {
         if (!c) return -1;
-        ULONGLONG now = GetTickCount64();
-        if (now - g_ivLast > 1000) return -1;
+        uint64_t now = GetTickCount64();
+        if (now - g_ivLast.load(std::memory_order_acquire) > 1000) return -1;
         for (int i = 0; i < kIvN; ++i)
-            if (g_ivTab[i].c == c) { LONG st = g_ivTab[i].st; return now - g_ivTab[i].t > 1000 || st < 0 || st > 1 ? -1 : (int)st; }
+            if (g_ivTab[i].c.load(std::memory_order_acquire) == c)
+            {
+                uint64_t ts = g_ivTab[i].t.load(std::memory_order_acquire);
+                int32_t st = g_ivTab[i].st.load(std::memory_order_relaxed);
+                return now - ts > 1000 || st < 0 || st > 1 ? -1 : (int)st;
+            }
         return -1;
     }
     auto inv_entries() -> int
     {
-        ULONGLONG now = GetTickCount64(); int n = 0;
-        for (int i = 0; i < kIvN; ++i) n += (g_ivTab[i].c != 0 && now - g_ivTab[i].t <= 1000);
+        uint64_t now = GetTickCount64(); int n = 0;
+        for (int i = 0; i < kIvN; ++i)
+            n += (g_ivTab[i].c.load(std::memory_order_acquire) != 0 && now - g_ivTab[i].t.load(std::memory_order_relaxed) <= 1000);
         return n;
     }
     auto im_comp_seh(const uint8_t* mgr) -> uintptr_t
@@ -6672,7 +6729,7 @@ namespace
     }
     void im_detour(uint8_t* mgr, float dt, uint8_t* req)
     {
-        uintptr_t c = (C.natmab & 2) && mgr && GetTickCount64() - g_ivLast <= 1000 ? im_comp_seh(mgr) : 0;
+        uintptr_t c = (C.natmab & 2) && mgr && GetTickCount64() - g_ivLast.load(std::memory_order_acquire) <= 1000 ? im_comp_seh(mgr) : 0;
         int st = c ? inv_find(c) : -1;
         if (st < 0) { reinterpret_cast<InvMgrFn>(g_imTramp)(mgr, dt, req); return; }
         InterlockedIncrement(&g_imHit);
@@ -6727,8 +6784,8 @@ namespace
         }
         else g_ivState = "bytes diferentes (exe novo?)";
     }
-    constexpr int kThN = 128;
-    volatile uintptr_t g_thTab[kThN] = {};
+    constexpr int kThN = 512;
+    std::atomic<uintptr_t> g_thTab[kThN]{};
     using ThrFn = void (*)(uint8_t*);
     using U8Fn = uint8_t (*)(uint8_t*);
     using HolFn = void (*)(uint8_t*);
@@ -6746,10 +6803,11 @@ namespace
         int fr = -1;
         for (int i = 0; i < kThN; ++i)
         {
-            if (g_thTab[i] == k) { if (!on) g_thTab[i] = 0; return; }
-            if (fr < 0 && g_thTab[i] == 0) fr = i;
+            uintptr_t cur = g_thTab[i].load(std::memory_order_relaxed);
+            if (cur == k) { if (!on) g_thTab[i].store(0, std::memory_order_release); return; }
+            if (fr < 0 && cur == 0) fr = i;
         }
-        if (on && fr >= 0) g_thTab[fr] = k;
+        if (on && fr >= 0) g_thTab[fr].store(k, std::memory_order_release);
     }
     auto thr_unmark(Ent& e) -> void
     {
@@ -6759,12 +6817,12 @@ namespace
     }
     auto thr_clear_all() -> void
     {
-        for (int i = 0; i < kThN; ++i) g_thTab[i] = 0;
+        for (int i = 0; i < kThN; ++i) g_thTab[i].store(0, std::memory_order_release);
     }
     auto thr_has(uint8_t* S) -> bool
     {
         auto k = reinterpret_cast<uintptr_t>(S);
-        for (int i = 0; i < kThN; ++i) if (g_thTab[i] == k) return true;
+        for (int i = 0; i < kThN; ++i) if (g_thTab[i].load(std::memory_order_acquire) == k) return true;
         return false;
     }
     void th_detour(uint8_t* S)
@@ -6809,6 +6867,7 @@ namespace
             if (UObject* ag = weak_get_seh(ctx + 0x50); ag && is_ours(ag)) { ++g_hoSkip; return; }
         reinterpret_cast<HolFn>(g_hoTramp)(ctx);
     }
+    constexpr int kCvN = 128;
     struct CvEnt { volatile uintptr_t key; volatile uint8_t scp; uint8_t pad[7]; };
     CvEnt* g_cvT = nullptr;
     volatile LONG* g_cvHits = nullptr;
@@ -6816,18 +6875,18 @@ namespace
     auto cvt_key_off(uintptr_t k) -> void
     {
         if (!k || !g_cvT) return;
-        for (int i = 0; i < kThN; ++i) if (g_cvT[i].key == k) g_cvT[i].key = 0;
+        for (int i = 0; i < kCvN; ++i) if (g_cvT[i].key == k) g_cvT[i].key = 0;
     }
     auto cvt_clear_all() -> void
     {
         if (!g_cvT) return;
-        for (int i = 0; i < kThN; ++i) g_cvT[i].key = 0;
+        for (int i = 0; i < kCvN; ++i) g_cvT[i].key = 0;
     }
     auto cvt_mark(uintptr_t k, uint8_t scp) -> void
     {
         if (!k || !g_cvT) return;
         int fr = -1;
-        for (int i = 0; i < kThN; ++i)
+        for (int i = 0; i < kCvN; ++i)
         {
             if (g_cvT[i].key == k) { g_cvT[i].scp = scp; return; }
             if (fr < 0 && g_cvT[i].key == 0) fr = i;
@@ -6852,8 +6911,8 @@ namespace
         uint8_t* st = ag_near_alloc(base, 0x1000);
         if (!st) { g_cvState = "sem memoria perto do exe"; return; }
         auto* T = reinterpret_cast<CvEnt*>(st + 0x100);
-        for (int i = 0; i < kThN; ++i) { T[i].key = 0; T[i].scp = 0; }
-        T[kThN].key = ~uintptr_t(0);
+        for (int i = 0; i < kCvN; ++i) { T[i].key = 0; T[i].scp = 0; }
+        T[kCvN].key = ~uintptr_t(0);
         auto* hits = reinterpret_cast<volatile LONG*>(st + 0xF0);
         *hits = 0;
         AgEmit e{st};
@@ -9109,13 +9168,15 @@ namespace
     int g_lgMmN[4] = {}, g_lgMmFz[4] = {}, g_lgMmNone[4] = {}, g_lgLowMmFz = 0;
     auto obj_chk_seh(uintptr_t p) -> UObject*
     {
-        if (p < 0x10000) return nullptr;
+        if (p < 0x10000 || (p & 7) != 0) return nullptr;
         __try
         {
             int32_t i = *reinterpret_cast<const int32_t*>(p + 0xc);
-            if (i < 0) return nullptr;
+            if (i < 0 || i >= FUObjectArray::GetNumElements()) return nullptr;
             FUObjectItem* it = FUObjectArray::IndexToObject(i);
-            return it && reinterpret_cast<uintptr_t>(it->GetUObject()) == p ? reinterpret_cast<UObject*>(p) : nullptr;
+            if (!it || reinterpret_cast<uintptr_t>(it->GetUObject()) != p) return nullptr;
+            if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)))) return nullptr;
+            return reinterpret_cast<UObject*>(p);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
     }
@@ -9497,11 +9558,11 @@ namespace
         K.pl.clear();
         std::unordered_set<UObject*> ns;
         for (size_t i = 0; i < K.plA.size() && i < 8; ++i)
-            if (UObject* o = K.plR[i].get((double)K.plA[i].second)) { K.pl.push_back({K.plA[i].first, o}); ns.insert(o); }
+            if (UObject* o = K.plR[i].get(K.plA[i].second)) { K.pl.push_back({K.plA[i].first, o}); ns.insert(o); }
         if (ns != K.plSet) { K.plSet = std::move(ns); ++K.plGen; }
     }
 
-    auto client_run(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool
+    auto client_run(int mode, const std::string& nn, const std::string& nl, uint64_t meA, uint64_t pupA, uint64_t tgtA, int busy, int via) -> bool
     {
         double now = now_s();
         if (mode != 1)
@@ -10316,7 +10377,8 @@ namespace
         bool init = false;
         std::wstring path;
         FILETIME ft{};
-        double lastRun = -100, argAt = -100, meA = 0, pupA = 0, tgtA = 0;
+        double lastRun = -100, argAt = -100;
+        uint64_t meA = 0, pupA = 0, tgtA = 0;
         int busy = 0, mode = 0;
     } g_poll;
     bool g_feedOn = false, g_feedNew = false;
@@ -10631,20 +10693,7 @@ namespace
         g_tcbLastTopMs = topMs;
         g_tcbLastTopIdx = topIdx;
     }
-    auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool;
-    auto lua_client(const LuaMadeSimple::Lua& lua) -> int
-    {
-        int mode = lua.is_number() ? (int)lua.get_number() : 0;
-        std::string nn = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        std::string nl = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        auto num = [&](double def) { return lua.is_number() ? lua.get_number() : def; };
-        double meA = num(0), pupA = num(0), tgtA = num(0);
-        int busy = (int)num(0);
-        int via = (int)num(0);
-        lua.set_bool(client_api(mode, nn, nl, meA, pupA, tgtA, busy, via));
-        return 1;
-    }
-    auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool
+    auto client_api(int mode, const std::string& nn, const std::string& nl, uint64_t meA, uint64_t pupA, uint64_t tgtA, int busy, int via) -> bool
     {
         double now = now_s();
         g_poll.mode = mode; g_poll.meA = meA; g_poll.pupA = pupA; g_poll.tgtA = tgtA; g_poll.busy = busy; g_poll.argAt = now;
@@ -10674,23 +10723,11 @@ namespace
     }
 
 #include "s2n_b164.inc"
-    auto own_api(double a) -> bool { return a != 0 && K.own.count(static_cast<uintptr_t>(a)) > 0; }
-    auto lua_own(const LuaMadeSimple::Lua& lua) -> int
-    {
-        double a = lua.is_number() ? lua.get_number() : 0;
-        lua.set_bool(own_api(a));
-        return 1;
-    }
+    auto own_api(uint64_t a) -> bool { return a != 0 && K.own.count(static_cast<uintptr_t>(a)) > 0; }
     auto dead_api(const std::string& s) -> bool
     {
         Ent* e = shown_by_nm(suffix_of(s), true);
         return e != nullptr && !swapped_src(e->body.raw);
-    }
-    auto lua_dead(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        lua.set_bool(dead_api(s));
-        return 1;
     }
     auto actor_api(const std::string& s, UObject*& w, UObject*& m) -> UObject*
     {
@@ -10701,18 +10738,6 @@ namespace
         w = c_obj(a, STR("GetWeaponInHandsMeshComponent"));
         m = prop_obj(a, STR("Mesh"));
         return a;
-    }
-    auto lua_actor(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        UObject* w = nullptr;
-        UObject* m = nullptr;
-        UObject* a = actor_api(s, w, m);
-        if (!a) { lua.set_nil(); return 1; }
-        LuaType::auto_construct_object(lua, a);
-        if (w) LuaType::auto_construct_object(lua, w); else lua.set_nil();
-        if (m) LuaType::auto_construct_object(lua, m); else lua.set_nil();
-        return 3;
     }
     auto listed_uid(int32_t uid) -> bool
     {
@@ -10747,13 +10772,7 @@ namespace
             }
         return deadHit;
     }
-    auto lua_listed(const LuaMadeSimple::Lua& lua) -> int
-    {
-        double u = lua.is_number() ? lua.get_number() : 0;
-        lua.set_bool(listed_uid((int32_t)u));
-        return 1;
-    }
-    auto listed_addr_api(double a) -> bool
+    auto listed_addr_api(uint64_t a) -> bool
     {
         auto p = static_cast<uintptr_t>(a);
         bool r = false;
@@ -10774,12 +10793,6 @@ namespace
         }
         return r;
     }
-    auto lua_listed_addr(const LuaMadeSimple::Lua& lua) -> int
-    {
-        double a = lua.is_number() ? lua.get_number() : 0;
-        lua.set_bool(listed_addr_api(a));
-        return 1;
-    }
     auto corpse_api(const std::string& s, double& x, double& y, double& z) -> bool
     {
         Ent* e = shown_by_nm(suffix_of(s), true);
@@ -10794,320 +10807,15 @@ namespace
         }
         return true;
     }
-    auto lua_corpse(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        double x, y, z;
-        if (!corpse_api(s, x, y, z)) { lua.set_nil(); return 1; }
-        lua.set_number(x); lua.set_number(y); lua.set_number(z);
-        return 3;
-    }
-    auto filt_drop() -> std::unordered_set<std::string>
-    {
-        std::unordered_set<std::string> drop;
-        for (auto& [k, e] : K.E) if (e.shown && (e.st == LIVE || e.st == DEAD) && e.h.nm != "0") drop.insert(e.h.nm);
-        return drop;
-    }
-    auto filt_api(const std::string& t, int& n) -> std::string
-    {
-        std::unordered_set<std::string> drop = filt_drop();
-        n = 0;
-        size_t pos = t.find("\"npcs\"");
-        if (drop.empty() || pos == std::string::npos) return t;
-        std::string out = t.substr(0, pos);
-        size_t i = pos;
-        while (i < t.size())
-        {
-            size_t o = t.find("{\"id\":", i);
-            if (o == std::string::npos) { out += t.substr(i); break; }
-            size_t c = t.find('}', o);
-            size_t inner = t.find('{', o + 1);
-            if (c == std::string::npos || (inner != std::string::npos && inner < c)) { out += t.substr(i); break; }
-            size_t q1 = t.find('"', o + 6);
-            size_t q2 = q1 == std::string::npos ? q1 : t.find('"', q1 + 1);
-            bool dropIt = false;
-            if (q2 != std::string::npos && q2 < c) dropIt = drop.count(suffix_of(t.substr(q1 + 1, q2 - q1 - 1))) > 0;
-            out += t.substr(i, o - i);
-            if (dropIt) ++n; else out += t.substr(o, c - o + 1);
-            i = c + 1;
-        }
-        return out;
-    }
-    auto lua_filt(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string t = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        int n = 0;
-        std::string out = filt_api(t, n);
-        lua.set_string(out);
-        lua.set_integer(n);
-        return 2;
-    }
-    auto lua_status(const LuaMadeSimple::Lua& lua) -> int
-    {
-        int live = 0, dead = 0, kept = 0, pend = 0, shown = 0;
-        for (auto& [k, e] : K.E) { live += e.st == LIVE; dead += e.st == DEAD; kept += e.st == KEPT; pend += e.st == PEND; shown += e.shown; }
-        char b[420];
-        snprintf(b, sizeof b, "cliente: host=%d vivas=%d mortas=%d mantidas=%d pendente=%d mostradas=%d proprios=%d covas=%d pawn_real=%d | host: lista=%d | autoteste=%d sem_funcao=%d falhas_pe=%d ultimo_erro=%s",
-                 (int)K.E.size(), live, dead, kept, pend, shown, (int)K.own.size(), (int)K.graves.size(), K.me.real ? 1 : 0, (int)H.order.size(), g_st, g_noFn, g_peFail, K.lastErr.c_str());
-        lua.set_string(b);
-        return 1;
-    }
-    auto lua_dump(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s;
-        double now = now_s();
-        for (auto& [k, e] : K.E)
-        {
-            UObject* a = e.body.get();
-            double x = 0, y = 0, z = 0;
-            if (a) loc_of(a, x, y, z);
-            std::string cl, hl;
-            std::vector<Part> hp, cp;
-            parse_look(e.look, hp);
-            if (a) parts_of(a, cp, true);
-            int mm = -1;
-            std::string why;
-            if (a && !e.look.empty()) mm = look_diff(hp, cp, &why);
-            auto xt = [](const Part& p) { return p.ext && (!p.hid.empty() || !p.cpd.empty()) ? "{sec=" + s2nlook::hid_txt(p.hid) + " cpd=" + s2nlook::cpd_txt(p.cpd) + "}" : std::string(); };
-            for (auto& p : hp) hl += (hl.empty() ? "" : ",") + p.key + "=" + p.mesh.substr(p.mesh.rfind('/') == std::string::npos ? 0 : p.mesh.rfind('/') + 1) + xt(p);
-            for (auto& p : cp) cl += (cl.empty() ? "" : ",") + p.key + "=" + p.mesh.substr(p.mesh.rfind('/') == std::string::npos ? 0 : p.mesh.rfind('/') + 1) + (p.vis ? "" : "(oculto)") + xt(p);
-            char b[560];
-            snprintf(b, sizeof b, "uid=%d nm=%s st=%d how=%d luid=%d mostrada=%d fl=%u hp=%d host=%.0f,%.0f,%.0f idade=%.1f corpo=%s pos=%.0f,%.0f,%.0f err=%.0f look=%08x aplicado=%08x reaplicado=%d DIFERENCAS=%d"
-                     " | b162 erro_ext=%.0f idade_real=%.3f ord_idade=%.2f ordens=%d gait=%d vel_host=%.0f vel_copia=%.0f atraso=%d vendedor=%d fixa=%d corpo_guardado=%d",
-                     e.h.uid, e.h.nm.c_str(), e.st, e.how, e.luid, e.shown ? 1 : 0, e.h.fl, e.h.hp, e.h.x, e.h.y, e.h.zg, now - e.h.recv,
-                     a ? w2u(a->GetName()).c_str() : "-", x, y, z, a ? std::hypot(x - e.h.x, y - e.h.y) : -1.0, e.lookH, e.lookDone, e.reapply, mm,
-                     a ? std::hypot(x - (e.h.x + e.h.vx * std::clamp(now - e.h.recv, 0.0, C.natagemax)), y - (e.h.y + e.h.vy * std::clamp(now - e.h.recv, 0.0, C.natagemax))) : -1.0,
-                     now - e.h.recv, e.ordAt < 0 ? -1.0 : now - e.ordAt, e.ordN, e.ogait, std::hypot(e.h.vx, e.h.vy), e.csp, e.catchUp ? 1 : 0,
-                     (e.h.fl & 512) ? 1 : 0, (e.h.fl & 256) ? 1 : 0, e.lostDead ? 1 : 0);
-            s += b;
-            s += " | host_meshes=[" + hl + "] cliente_meshes=[" + cl + "]" + (why.empty() ? "" : " porque:" + why) + "\n";
-        }
-        lua.set_string(s);
-        return 1;
-    }
-    auto lua_dump169(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s;
-        double now = now_s();
-        UObject* me = K.me.real ? K.me.r.get() : nullptr;
-        UObject* ia = me ? c_obj(me, STR("GetInteractedActor")) : nullptr;
-        UObject* pc = me ? c_obj(me, STR("GetController")) : nullptr;
-        int xr = pc ? c_u8(pc, STR("GetLastCrosshairRelation"), -1) : -1;
-        if (xr < 0 && me) xr = c_u8(me, STR("GetLastCrosshairRelation"), -1);
-        static WRef scls;
-        UObject* sc = scls.get();
-        if (!sc) { sc = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, STR("/Script/Stalker2.ShootingWeaponComponent")); scls.set(sc); }
-        for (auto& [k, e] : K.E)
-        {
-            UObject* a = (e.st == LIVE || e.st == DEAD) ? e.body.get() : nullptr;
-            int bs = a ? brain_st(a) : -9, ait = -1, trig = -1, ceq = -1, hid = -1;
-            AnimSt as;
-            if (a)
-            {
-                if (UObject* t = prop_obj(a, STR("AITickComponent"))) ait = c_bool(t, STR("IsComponentTickEnabled"), false) ? 1 : 0;
-                if (sc) { Call c(a, STR("GetComponentByClass")); c.ob(STR("ComponentClass"), sc); if (c.run()) if (UObject* comp = c.ro()) trig = c_bool(comp, STR("IsActive"), false) ? 1 : 0; }
-                ceq = c_u8(a, STR("GetMainHandEquipType"), -1);
-                hid = prop_bool(a, STR("bHidden"), false) ? 1 : 0;
-                anim_state(anim_of(prop_obj(a, STR("Mesh"))), as);
-            }
-            const char* hw = e.how == 1 ? "adotada_oculta" : e.how == 2 ? "criada" : e.how == 3 ? "SUAVE" : e.how == 4 ? "TOTAL_visivel" : "-";
-            char b[520];
-            snprintf(b, sizeof b, "uid=%d nm=%s st=%d how=%d(%s) vend=%d mostrada=%d bHidden=%d corpo=%s | cerebro=%s(%d) aitick=%d | rel0_com_eu=%d rel0_boneco=%d imortal_set=%d"
-                     " gatilho_ativo=%d | host_combate=%d copia_inCombat=%d arma_na_mao=%d olhar=%d/host %d | eq copia=%d host=%d %s | conversa=%d idade=%.1f ordens=%d mws0=%.0f\n",
-                     e.h.uid, e.h.nm.c_str(), e.st, e.how, hw, e.vend ? 1 : 0, e.shown ? 1 : 0, hid, a ? w2u(a->GetName()).c_str() : "-",
-                     bs == -9 ? "-" : bs < 0 ? "SEM" : (bs & 1) ? ((bs & 2) ? "PAUSADO" : "LIGADO") : "PARADO", bs,
-                     ait, (me && e.relMe == me) ? 1 : 0, e.relPup ? 1 : 0, e.uk0 ? 1 : 0, trig,
-                     (e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0, as.inCombat, as.hasW, as.ls, e.h.ls, ceq, e.h.eq, (ceq == e.h.eq) ? "IGUAL" : "DIF",
-                     (a && ia == a) ? 1 : 0, now - e.h.recv, e.ordN, e.mws0);
-            s += b;
-        }
-        char t[200];
-        snprintf(t, sizeof t, "natkept=%d natvend=%d natcb=%d mira_relacao(ERelationLevel 0 inimigo 2 neutro 3 amigo)=%d interagindo_com=%s\n",
-                 C.natkept, C.natvend, C.natcb, xr, ia ? w2u(ia->GetName()).c_str() : "-");
-        lua.set_string(std::string(t) + s);
-        return 1;
-    }
-    auto lua_dump170(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s;
-        double now = now_s();
-        char t[300];
-        snprintf(t, sizeof t, "natthr=%d natmkmax=%d natmerr=%.0f natsnap=%.0f natsnapt=%.1f natnudge=%.0f natnudges=%.0f natnudgek=%.2f natspdw=%.0f natspdr=%.0f natfacer=%.0f\n",
-                 C.natthr, C.natmkmax, C.natmerr, C.natsnap, C.natsnapt, C.natnudge, C.natnudges, C.natnudgek, C.natspdw, C.natspdr, C.natfacer);
-        s += t;
-        for (auto& [k, e] : K.E)
-        {
-            UObject* a = (e.st == LIVE || e.st == DEAD) ? e.body.get() : nullptr;
-            if (!a) continue;
-            std::vector<Part> hp, cp;
-            parse_look(e.look, hp);
-            parts_of(a, cp, true);
-            std::string why;
-            int mm = e.look.empty() ? -1 : look_diff(hp, cp, &why);
-            int made = 0, hidden = 0;
-            for (auto& p : cp) { made += p.made; hidden += !p.vis; }
-            UObject* ai = anim_of(prop_obj(a, STR("Mesh")));
-            AnimSt as;
-            anim_state(ai, as);
-            int relax = -1, clook = -1;
-            if (ai)
-            {
-                auto* ab = reinterpret_cast<const uint8_t*>(ai);
-                int sd = off_of(ai, STR("StateData")), la = off_of(ai, STR("LookAtData"));
-                if (sd >= 0) relax = rd_u8_seh(ab + sd + 0x36);
-                if (la >= 0) clook = rd_u8_seh(ab + la + 0x13C);
-            }
-            UObject* cur = mont_cur(ai);
-            int ait = -1;
-            if (UObject* tk = prop_obj(a, STR("AITickComponent"))) ait = c_bool(tk, STR("IsComponentTickEnabled"), false) ? 1 : 0;
-            char b[900];
-            snprintf(b, sizeof b, "uid=%d how=%d st=%d | look dif=%d partes=%d novas=%d ocultas=%d reaplicado=%d%s%s | host_combate=%d ameaca=%d inCombat=%d relax=%d olhar_combate=%d olhar=%d/host %d aitick=%d"
-                     " | err=%.0f snap_pendente=%.1f s montagem=%s host_montagem_corpo=%d\n",
-                     e.h.uid, e.how, e.st, mm, (int)cp.size(), made, hidden, e.reapply, why.empty() ? "" : " porque:", why.c_str(),
-                     (e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0, c_bool(a, STR("IsInThreat"), false) ? 1 : 0, as.inCombat, relax, clook, as.ls, e.h.ls, ait,
-                     e.err, e.snapSince >= 0 ? now - e.snapSince : -1.0, cur ? w2u(cur->GetName()).c_str() : "-", e.h.bs);
-            s += b;
-        }
-        lua.set_string(s);
-        return 1;
-    }
-    auto lua_dump171(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s;
-        double now = now_s();
-        char t[200];
-        snprintf(t, sizeof t, "natforce=%d natthr=%d natcb=%d\n", C.natforce, C.natthr, C.natcb);
-        s += t;
-        for (auto& [k, e] : K.E)
-        {
-            UObject* a = (e.st == LIVE || e.st == DEAD) ? e.body.get() : nullptr;
-            if (!a) continue;
-            int inC = -1, rx = -1, s2r = -1, ir = -1, cl = -1, ls = -1, thc = -1, thv = -1, atk = -1, eq = -1, hasW = -1;
-            if (UObject* ai = anim_of(prop_obj(a, STR("Mesh"))))
-            {
-                auto* b = reinterpret_cast<const uint8_t*>(ai);
-                int sd = off_of(ai, STR("StateData")), la = off_of(ai, STR("LookAtData")), wd = off_of(ai, STR("WeaponData"));
-                if (sd >= 0) { inC = rd_u8_seh(b + sd + 0x09); rx = rd_u8_seh(b + sd + 0x36); s2r = rd_u8_seh(b + sd + 0x37); ir = rd_u8_seh(b + sd + 0x3B); }
-                if (la >= 0) { cl = rd_u8_seh(b + la + 0x13C); ls = rd_u8_seh(b + la + 0x132); }
-                if (wd >= 0) hasW = rd_u8_seh(b + wd);
-            }
-            if (const uint8_t* S = ai_s_of(a)) { thc = rd_u8_seh(S + 0x1ad); thv = rd_u8_seh(S + 0x1ac); }
-            if (UObject* c = prop_obj(a, STR("AttackComponent"))) atk = rd_u8_seh(reinterpret_cast<const uint8_t*>(c) + 0xA8);
-            eq = c_u8(a, STR("GetMainHandEquipType"), -1);
-            int hc = (e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
-            char b[600];
-            snprintf(b, sizeof b, "uid=%d how=%d st=%d | host: combate=%d inCombat=%d olhar_combate=%d relax=%d bits171=%d ls=%d eq=%d | copia: inCombat=%d relax=%d s2r=%d initRelax=%d olhar_combate=%d ls=%d arma_na_mao=%d eq=%d"
-                     " | ameaca=%d cache=%d/%d forcada=%d | ataque=%d | ultima_escrita=%.2f s\n",
-                     e.h.uid, e.how, e.st, hc, e.h.cb & 1, (e.h.cb >> 16) & 1, (e.h.cb >> 17) & 1, (e.h.cb >> 18) & 1, e.h.ls, e.h.eq,
-                     inC, rx, s2r, ir, cl, ls, hasW, eq, c_bool(a, STR("IsInThreat"), false) ? 1 : 0, thc, thv, e.frcThr ? 1 : 0, atk,
-                     e.frcAt >= 0 ? now - e.frcAt : -1.0);
-            s += b;
-        }
-        lua.set_string(s);
-        return 1;
-    }
-    auto lua_dump172(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string s;
-        double now = now_s();
-        char t[600];
-        snprintf(t, sizeof t, "natgad=%d natgadlo=%.2f natgadhi=%.2f natgadt=%.2f natfacemv=%d natmgate=%d natwpnlook=%d natlookpt=%d natmloadpt=%d natlookld=%d natmroot=%d natidxs=%.1f natspdw=%.0f natspdr=%.0f natnudgek=%.2f presos=%d\n",
-                 C.natgad, C.natgadlo, C.natgadhi, C.natgadt, C.natfacemv, C.natmgate, C.natwpnlook, C.natlookpt, C.natmloadpt, C.natlookld, C.natmroot, C.natidxs,
-                 C.natspdw, C.natspdr, C.natnudgek, g_assetRooted);
-        s += t;
-        for (auto& [k, e] : K.E)
-        {
-            UObject* a = e.st == LIVE ? e.body.get() : nullptr;
-            if (!a) continue;
-            float mws = -1;
-            if (UObject* cmc = obj_at(a, STR("CharacterMovement"))) { int o = off_of(cmc, STR("MaxWalkSpeed")); if (o >= 0) mws = rd_f_seh(reinterpret_cast<uint8_t*>(cmc) + o); }
-            char b[400];
-            snprintf(b, sizeof b, "uid=%d how=%d host_v=%.0f copia_v=%.0f razao_suave=%.2f gait=%d extra=%d err=%.0f maxwalk=%.0f (escrito %.0f) combate=%d ordem_ha=%.2f s\n",
-                     e.h.uid, e.how, std::hypot(e.h.vx, e.h.vy), e.csp, e.rs, e.ogait, e.gb, e.err, mws, e.mwsW,
-                     (e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0, e.ordAt >= 0 ? now - e.ordAt : -1.0);
-            s += b;
-        }
-        lua.set_string(s);
-        return 1;
-    }
-    auto lua_look(const LuaMadeSimple::Lua& lua) -> int
-    {
-        double a = lua.is_number() ? lua.get_number() : 0;
-        auto p = static_cast<uintptr_t>(a);
-        if (!p || !UObject::IsReal(reinterpret_cast<void*>(p))) { lua.set_string(""); return 1; }
-        std::vector<Part> ps;
-        parts_of(reinterpret_cast<UObject*>(p), ps);
-        lua.set_string(look_str(ps));
-        return 1;
-    }
-    auto lua_cfg(const LuaMadeSimple::Lua& lua) -> int
-    {
-        std::string k = lua.is_string() ? std::string(lua.get_string()) : std::string();
-        bool isNum = lua.is_number();
-        double v = isNum ? lua.get_number() : 0;
-        std::string sv = (!isNum && lua.is_string()) ? std::string(lua.get_string()) : std::string();
-        struct D { const char* n; double* p; };
-        D ds[] = {{"natr", &C.natr}, {"natdead", &C.natdead}, {"natlookp", &C.natlookp}, {"natlost", &C.natlost}, {"natlead", &C.natlead},
-                  {"natre", &C.natre}, {"natrate", &C.natrate}, {"natsnap", &C.natsnap}, {"natshow", &C.natshow}, {"natrun", &C.natrun}, {"natstill", &C.natstill},
-                  {"natkeep", &C.natkeep}, {"natok", &C.natok}, {"natcatch", &C.natcatch}, {"natsprint", &C.natsprint}, {"natsucc", &C.natsucc},
-                  {"natang", &C.natang}, {"natcatch2", &C.natcatch2}, {"natnudge", &C.natnudge}, {"natagemax", &C.natagemax}, {"natvendr", &C.natvendr},
-                  {"natmwin", &C.natmwin}, {"natfaceang", &C.natfaceang}, {"natkeepc", &C.natkeepc}, {"natnudges", &C.natnudges}, {"natspdmax", &C.natspdmax},
-                  {"natmerr", &C.natmerr}, {"natsnapt", &C.natsnapt}, {"natnudgek", &C.natnudgek}, {"natspdw", &C.natspdw}, {"natspdr", &C.natspdr},
-                  {"natfacer", &C.natfacer}, {"natlookbk", &C.natlookbk},
-                  {"natgadlo", &C.natgadlo}, {"natgadhi", &C.natgadhi}, {"natgadt", &C.natgadt}, {"natidxs", &C.natidxs},
-                  {"natasyncto", &C.natasyncto}, {"natagek", &C.natagek},
-                  {"natkind", &C.natkind}, {"natkinlead", &C.natkinlead}, {"natkinext", &C.natkinext}, {"natking", &C.natking}, {"natkinsnap", &C.natkinsnap}, {"natkinmws", &C.natkinmws}, {"natbwin", &C.natbwin}, {"natbdel", &C.natbdel},
-                  {"natdwin", &C.natdwin}, {"natdmax", &C.natdmax}, {"natdcap", &C.natdcap}, {"natdspawn", &C.natdspawn}, {"nathys", &C.nathys}, {"natparkage", &C.natparkage}, {"natparkr", &C.natparkr}, {"natkeptr", &C.natkeptr}, {"natfardead", &C.natfardead}, {"nattrajh", &C.nattrajh}, {"nattrajmin", &C.nattrajmin}, {"nattrajvmax", &C.nattrajvmax}};
-        struct I { const char* n; int* p; };
-        I is[] = {{"natmax", &C.natmax}, {"natlookn", &C.natlookn}, {"natlookmax", &C.natlookmax}, {"natspawn", &C.natspawn}, {"natadopt", &C.natadopt},
-                  {"natlook", &C.natlook}, {"natlog", &C.natlog}, {"natgaitmax", &C.natgaitmax}, {"natgait", &C.natgait}, {"natmab", &C.natmab},
-                  {"natcorpsemax", &C.natcorpsemax}, {"natvend", &C.natvend}, {"natkept", &C.natkept}, {"natfixed", &C.natfixed},
-                  {"natcb", &C.natcb}, {"natmstop", &C.natmstop}, {"natwound", &C.natwound}, {"natwoundfix", &C.natwoundfix}, {"natdeathfx", &C.natdeathfx}, {"natface", &C.natface}, {"natrot", &C.natrot}, {"natspd", &C.natspd},
-                  {"natthr", &C.natthr}, {"natmkmax", &C.natmkmax}, {"natforce", &C.natforce},
-                  {"natgad", &C.natgad}, {"natfacemv", &C.natfacemv}, {"natmgate", &C.natmgate}, {"natwpnlook", &C.natwpnlook},
-                  {"natlookpt", &C.natlookpt}, {"natmloadpt", &C.natmloadpt}, {"natmroot", &C.natmroot}, {"natlookld", &C.natlookld},
-                  {"natasync", &C.natasync}, {"natasyncpt", &C.natasyncpt}, {"natbr", &C.natbr},
-                  {"natfind", &C.natfind}, {"natpoll", &C.natpoll},
-                  {"natkin", &C.natkin}, {"natkinreq", &C.natkinreq}, {"natrmoff", &C.natrmoff}, {"natnavw", &C.natnavw},{"natwpnhid", &C.natwpnhid},
-                  {"natkinord", &C.natkinord}, {"natkinstop", &C.natkinstop}, {"natkinpin", &C.natkinpin}, {"natwpnguard", &C.natwpnguard},
-                  {"montnull", &C.montnull}, {"natnoatk", &C.natnoatk}, {"natstance", &C.natstance}, {"natthrsrc", &C.natthrsrc}, {"nathol", &C.nathol}, {"natstsrc", &C.natstsrc}, {"natcover", &C.natcover}, {"natmsec", &C.natmsec}, {"natmre", &C.natmre}, {"natgenmre", &C.natgenmre}, {"natmloop", &C.natmloop}, {"natmsecq", &C.natmsecq}, {"natmkeep", &C.natmkeep}, {"natmovl", &C.natmovl}, {"natlooksec", &C.natlooksec}, {"natmutlook", &C.natmutlook}, {"natgenmk", &C.natgenmk}, {"natgenmkmax", &C.natgenmkmax}, {"natgen", &C.natgen}, {"natlookst", &C.natlookst}, {"natpark", &C.natpark},
-                  {"invnull", &C.invnull}, {"natbullet", &C.natbullet}, {"aggrop", &C.aggrop},
-                  {"natmut", &C.natmut}, {"natrhost", &C.natrhost}, {"natadopt_kept", &C.natadopt_kept}, {"npcvis", &C.npcvis}, {"natqg", &C.natqg}, {"natfd", &C.natfd}, {"offanim", &C.offanim}, {"offvb", &C.offvb},
-                  {"natlegs", &C.natlegs}, {"natmbh", &C.natmbh}, {"natqgsafe", &C.natqgsafe}, {"natlostfix", &C.natlostfix}, {"natlostmax", &C.natlostmax}, {"nateqfix", &C.nateqfix}, {"natfar", &C.natfar}, {"natdeadall", &C.natdeadall}, {"natdeadpos", &C.natdeadpos},
-                  {"natkinmv", &C.natkinmv}, {"nateqsync", &C.nateqsync}, {"natturn", &C.natturn}, {"natgaitcp", &C.natgaitcp}, {"natwpnlocal", &C.natwpnlocal}, {"natloco", &C.natloco}, {"natlocoprm", &C.natlocoprm}, {"natlocofl", &C.natlocofl}, {"nattraj", &C.nattraj}, {"nattrajv", &C.nattrajv}, {"natlocosf", &C.natlocosf}, {"nattrajown", &C.nattrajown}, {"natcpvel", &C.natcpvel}, {"nattrajn", &C.nattrajn}, {"natprops", &C.natprops},
-                  {"natwpnsid", &g_wsOn}, {"natwpnarm", &g_wsArmOn}, {"natcpdmg", &g_cpOn}, {"natpeframe", &s2n_pf::g_on}, {"natpefix", &s2n_pf::g_fix}, {"natpeseen", &s2n_pf::g_seen}};
-        bool ok = false;
-        for (auto& d : ds) if (k == d.n) { if (isNum) *d.p = v; v = *d.p; ok = true; }
-        for (auto& d : is) if (k == d.n) { if (isNum) *d.p = (int)v; v = *d.p; ok = true; }
-        if (k == "natsid") { if (!sv.empty()) C.natsid = u2w(sv); ok = true; }
-        if (k == "natcopysid") { C.natcopysid = u2w(sv); ok = true; }
-        if (k == "natcls") { if (!sv.empty()) C.natcls = u2w(sv); ok = true; }
-        if (k == "natpelast") { lua.set_bool(true); lua.set_string(pe_last()); return 2; }
-        lua.set_bool(ok);
-        if (k == "natsid") lua.set_string(w2u(C.natsid));
-        else if (k == "natcopysid") lua.set_string(w2u(C.natcopysid));
-        else if (k == "natcls") lua.set_string(w2u(C.natcls));
-        else lua.set_number(v);
-        return 2;
-    }
-    auto lua_ping(const LuaMadeSimple::Lua& lua) -> int { lua.set_string("s2n_nat b206+b191m+b191g+b195+b196+b200"); return 1; }
-
-    template <int (*F)(const LuaMadeSimple::Lua&)>
-    auto guarded(const LuaMadeSimple::Lua& lua) -> int
-    {
-        try { return F(lua); }
-        catch (const std::exception& ex) { ++K.errs; K.lastErr = std::string("excecao: ") + ex.what(); lua.set_nil(); return 1; }
-        catch (...) { ++K.errs; K.lastErr = "excecao"; lua.set_nil(); return 1; }
-    }
 }
 
 namespace s2nat
 {
     std::string host(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt)
     {
-        return host_api(mode, (double)me, rx, ry, rz, (double)pup, (double)tgt);
+        return host_api(mode, me, rx, ry, rz, pup, tgt);
     }
-    void host_views(uint64_t me, const std::vector<Player>& pl) { host_mc_api((double)me, pl); }
+    void host_views(uint64_t me, const std::vector<Player>& pl) { host_mc_api(me, pl); }
     std::string host_view(int view) { return view >= 0 && view < s2nmc::kViews ? H.outV[view] : std::string(); }
     void bodies(int mypid, const std::vector<Body>& others)
     {
@@ -11115,13 +10823,96 @@ namespace s2nat
         K.plA.clear();
         for (const Body& b : others) if (b.a) K.plA.push_back({b.pid, b.a});
     }
+    void apply_config(const Config& cfg)
+    {
+        C.natcb = cfg.natcb ? 1 : 0;
+        C.natlookst = cfg.natlookst;
+        C.natpark = cfg.natpark;
+        C.nathys = cfg.nathys;
+        C.natparkage = cfg.natparkage;
+        C.natmut = cfg.natmut;
+        C.natadopt_kept = cfg.natadopt_kept;
+        C.offanim = cfg.offanim;
+        C.offvb = cfg.offvb;
+        g_wsOn = cfg.natwpnsid == 1 ? 1 : 0;
+        g_wsArmOn = cfg.natwpnarm == 1 ? 1 : 0;
+        g_cpOn = std::clamp(cfg.natcpdmg, 0, 2);
+        g_cpHp = cfg.natcphp == 1 ? 1 : 0;
+        C.natcover = cfg.natcover ? 1 : 0;
+        if (!C.natcover) cvt_clear_all();
+        C.natmsec = cfg.natmsec ? 1 : 0;
+        C.natmre = cfg.natmre ? 1 : 0;
+        C.natgenmre = cfg.natgenmre ? 1 : 0;
+        C.natmloop = cfg.natmloop ? 1 : 0;
+        C.natmsecq = cfg.natmsecq ? 1 : 0;
+        C.natmkeep = cfg.natmkeep ? 1 : 0;
+        C.natmovl = cfg.natmovl ? 1 : 0;
+        C.natrmoff = cfg.natrmoff ? 1 : 0;
+        C.natnavw = cfg.natnavw ? 1 : 0;
+        C.natwpnhid = cfg.natwpnhid ? 1 : 0;
+        C.natlooksec = cfg.natlooksec ? 1 : 0;
+        C.natmutlook = cfg.natmutlook ? 1 : 0;
+        C.natgenmk = cfg.natgenmk ? 1 : 0;
+        C.natmidsc = cfg.natmidsc ? 1 : 0;
+        C.natdmg = cfg.natdmg == 1 && g_ddBuild ? 1 : 0;
+        C.natmc = cfg.natmc == 1 ? 1 : 0;
+        C.natgait = std::clamp(cfg.natgait, 0, 2);
+        C.natmab = std::clamp(cfg.natmab, 0, 3);
+        C.natcloak = cfg.natcloak ? 1 : 0;
+        C.natcopy = cfg.natcopy ? 1 : 0;
+        C.natlegs = cfg.natlegs ? 1 : 0;
+        C.natmbh = cfg.natmbh ? 1 : 0;
+        C.natqgsafe = cfg.natqgsafe ? 1 : 0;
+        C.natlostfix = cfg.natlostfix ? 1 : 0;
+        C.nateqfix = cfg.nateqfix ? 1 : 0;
+        C.natkinmv = cfg.natkinmv ? 1 : 0;
+        C.nateqsync = cfg.nateqsync ? 1 : 0;
+        C.natturn = cfg.natturn ? 1 : 0;
+        C.natkin = cfg.natkin ? 1 : 0;
+        C.natkinord = cfg.natkinord ? 1 : 0;
+        C.natkinstop = cfg.natkinstop ? 1 : 0;
+        C.natkinreq = cfg.natkinreq ? 1 : 0;
+        C.natkinpin = cfg.natkinpin ? 1 : 0;
+        C.natgaitcp = cfg.natgaitcp ? 1 : 0;
+        C.natloco = cfg.natloco ? 1 : 0;
+        C.natlocoprm = cfg.natlocoprm ? 1 : 0;
+        C.natlocofl = cfg.natlocofl ? 1 : 0;
+        C.nattraj = cfg.nattraj ? 1 : 0;
+        C.nattrajv = cfg.nattrajv ? 1 : 0;
+        C.natlocosf = cfg.natlocosf ? 1 : 0;
+        C.nattrajown = cfg.nattrajown ? 1 : 0;
+        C.natcpvel = cfg.natcpvel ? 1 : 0;
+        C.natprops = cfg.natprops ? 1 : 0;
+        C.natdupfix = cfg.natdupfix ? 1 : 0;
+        C.natwpnlocal = cfg.natwpnlocal ? 1 : 0;
+        C.npcvis = cfg.npcvis ? 1 : 0;
+        C.natqg = cfg.natqg ? 1 : 0;
+        C.natfd = cfg.natfd ? 1 : 0;
+        if (!C.natfd) H.fd.reset();
+        C.natdeadall = cfg.natdeadall ? 1 : 0;
+        C.nathotkeep = cfg.nathotkeep ? 1 : 0;
+        C.natdeadkeep = cfg.natdeadkeep ? 1 : 0;
+        C.natdeadpos = cfg.natdeadpos ? 1 : 0;
+        C.natmax = cfg.natwide ? (std::numeric_limits<int>::max)() : 8;
+        C.natfar = cfg.natfar ? 1 : 0;
+        C.natfardead = cfg.natfardead > 0 ? cfg.natfardead : 4500.0;
+        C.natrhost = cfg.natrhost ? 1 : 0;
+        C.natcpcap = std::clamp(cfg.natcpcap, 64, kCpCap);
+        C.natdyncls = cfg.natdyncls ? 1 : 0;
+        C.natlog = cfg.natlog ? 1 : 0;
+        C.natkind = cfg.natkind;
+        C.natdmax = cfg.natdmax;
+        C.natdcap = cfg.natdcap;
+        C.natwoundfix = cfg.natwoundfix ? 1 : 0;
+        C.natdeathfx = cfg.natdeathfx ? 1 : 0;
+    }
     void cfg_mc(int on) { C.natmc = on == 1 ? 1 : 0; }
     int mc_on() { return C.natmc; }
     bool client(int mode, const std::string& nn, const std::string& nl, uint64_t me, uint64_t pup, uint64_t tgt, int busy, int via)
     {
-        return client_api(mode, nn, nl, (double)me, (double)pup, (double)tgt, busy, via);
+        return client_api(mode, nn, nl, me, pup, tgt, busy, via);
     }
-    bool own(uint64_t a) { return own_api((double)a); }
+    bool own(uint64_t a) { return own_api(a); }
     bool census_hk(int32_t uid) { return host_knows(uid); }
     void census_nat(std::vector<CenNat>& out, int& hu, int& hk_live)
     {
@@ -11198,7 +10989,7 @@ namespace s2nat
         return reinterpret_cast<uint64_t>(a);
     }
     bool listed(int32_t uid) { return listed_uid(uid); }
-    bool listed_addr(uint64_t a) { return listed_addr_api((double)a); }
+    bool listed_addr(uint64_t a) { return listed_addr_api(a); }
     bool corpse(const std::string& hid, double& x, double& y, double& z) { return corpse_api(hid, x, y, z); }
     int natbr() { return C.natbr; }
     bool park_twin(uint64_t a, int32_t uid)
@@ -11208,7 +10999,6 @@ namespace s2nat
         return twin_park(static_cast<uintptr_t>(a), uid, gen);
     }
     void natcb(int on) { C.natcb = on; }
-    void cfg_a1(int lookst, int park, double hys, double parkage) { C.natlookst = lookst; C.natpark = park; C.nathys = hys; C.natparkage = parkage; }
     void ff_bodies(int on, const std::vector<FfBody>& b)
     {
         uint32_t next = (g_ffCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
@@ -11367,14 +11157,6 @@ namespace s2nat
         age = c ? (double)(wall_ms() - (int64_t)g_lhAt) / 1000.0 : 1e9;
         return c;
     }
-    void cfg_m1(int mut, int adoptKept, int offanim, int offvb) { C.natmut = mut; C.natadopt_kept = adoptKept; C.offanim = offanim; C.offvb = offvb; }
-    void cfg_vis(int on) { C.npcvis = on; }
-    void cfg_qg(int on) { C.natqg = on; }
-    void cfg_fd(int on) { C.natfd = on; if (!on) H.fd.reset(); }
-    void cfg_deadall(int on) { C.natdeadall = on ? 1 : 0; }
-    void cfg_hotkeep(int on) { C.nathotkeep = on ? 1 : 0; }
-    void cfg_deadkeep(int on) { C.natdeadkeep = on ? 1 : 0; }
-    void cfg_deadpos(int on) { C.natdeadpos = on ? 1 : 0; }
     void gc_keep(std::vector<uint64_t>& out)
     {
         std::vector<std::pair<bool, uint64_t>> v;
@@ -11385,26 +11167,6 @@ namespace s2nat
         }
         s2nmc::dead_keep(C.natdeadkeep != 0, v, out);
     }
-    void cfg_wide(int on) { C.natmax = on ? (std::numeric_limits<int>::max)() : 8; }
-    void cfg_rhost(int on) { C.natrhost = on; }
-    void cfg_far(int on, double deadR) { C.natfar = on ? 1 : 0; C.natfardead = deadR > 0 ? deadR : 4500; }
-    void cfg_wpn(int sid, int arm) { g_wsOn = sid == 1 ? 1 : 0; g_wsArmOn = arm == 1 ? 1 : 0; }
-    void cfg_cpd(int on, int hp) { g_cpOn = std::clamp(on, 0, 2); g_cpHp = hp == 1 ? 1 : 0; }
-    void cfg_cover(int on) { C.natcover = on ? 1 : 0; if (!on) cvt_clear_all(); }
-    void cfg_msec(int on) { C.natmsec = on ? 1 : 0; }
-    void cfg_mre(int on) { C.natmre = on ? 1 : 0; }
-    void cfg_genmre(int on) { C.natgenmre = on ? 1 : 0; }
-    void cfg_mloop(int on) { C.natmloop = on ? 1 : 0; }
-    void cfg_msecq(int on) { C.natmsecq = on ? 1 : 0; }
-    void cfg_mkeep(int on) { C.natmkeep = on ? 1 : 0; }
-    void cfg_movl(int on) { C.natmovl = on ? 1 : 0; }
-    void cfg_rmoff(int on) { C.natrmoff = on ? 1 : 0; }
-    void cfg_navw(int on) { C.natnavw = on ? 1 : 0; }
-    void cfg_wpnhid(int on) { C.natwpnhid = on ? 1 : 0; }
-    void cfg_looksec(int on) { C.natlooksec = on ? 1 : 0; }
-    void cfg_mutlook(int on) { C.natmutlook = on ? 1 : 0; }
-    void cfg_genmk(int on) { C.natgenmk = on ? 1 : 0; }
-    void cfg_midsc(int on) { C.natmidsc = on ? 1 : 0; }
     int cfg_lookre()
     {
         int n = 0;
@@ -11415,31 +11177,6 @@ namespace s2nat
         }
         return n;
     }
-    void cfg_gait(int on) { C.natgait = std::clamp(on, 0, 2); }
-    void cfg_mab(int on) { C.natmab = std::clamp(on, 0, 3); }
-    void cfg_cloak(int on) { C.natcloak = on ? 1 : 0; }
-    void cfg_copy(int on) { C.natcopy = on ? 1 : 0; }
-    void cfg_sync(int legs, int mbh, int qgsafe, int lostfix, int eqfix)
-    {
-        C.natlegs = legs ? 1 : 0; C.natmbh = mbh ? 1 : 0; C.natqgsafe = qgsafe ? 1 : 0; C.natlostfix = lostfix ? 1 : 0; C.nateqfix = eqfix ? 1 : 0;
-    }
-    void cfg_loco(int kinmv, int eqsync, int turn) { C.natkinmv = kinmv ? 1 : 0; C.nateqsync = eqsync ? 1 : 0; C.natturn = turn ? 1 : 0; }
-    void cfg_gaitcp(int on) { C.natgaitcp = on ? 1 : 0; }
-    void cfg_wpnlocal(int on) { C.natwpnlocal = on ? 1 : 0; }
-    void cfg_loco_host(int on) { C.natloco = on ? 1 : 0; }
-    void cfg_loco_prm(int on) { C.natlocoprm = on ? 1 : 0; }
-    void cfg_loco_fl(int on) { C.natlocofl = on ? 1 : 0; }
-    void cfg_traj(int on) { C.nattraj = on ? 1 : 0; }
-    void cfg_traj_v(int on) { C.nattrajv = on ? 1 : 0; }
-    void cfg_loco_sf(int on) { C.natlocosf = on ? 1 : 0; }
-    void cfg_traj_own(int on) { C.nattrajown = on ? 1 : 0; }
-    void cfg_cp_vel(int on) { C.natcpvel = on ? 1 : 0; }
-    void cfg_props(int on) { C.natprops = on ? 1 : 0; }
-    void cfg_dupfix(int on) { C.natdupfix = on ? 1 : 0; }
-    void cfg_cpcap(int cap) { C.natcpcap = std::clamp(cap, 64, kCpCap); }
-    void cfg_dyncls(int on) { C.natdyncls = on ? 1 : 0; }
-    void cfg_log(int on) { C.natlog = on ? 1 : 0; }
-    void cfg_kin(int kin, int ord, int stop, int req, int pin) { C.natkin = kin ? 1 : 0; C.natkinord = ord ? 1 : 0; C.natkinstop = stop ? 1 : 0; C.natkinreq = req ? 1 : 0; C.natkinpin = pin ? 1 : 0; }
     void cfg_inert(int on, int dsrc, uint64_t me, uint64_t pup, uint64_t tgt)
     {
         g_inOn = on == 1 ? 1 : 0;
@@ -11459,8 +11196,8 @@ namespace s2nat
         g_clsOf.clear();
     }
     std::string lk_hold(const std::string& slot, const std::string& key, double age, double lease, double hmax) { return lk_hold_api(slot, key, age, lease, hmax); }
-    int lk_off(uint64_t a, int on, double lease) { return lk_off_api((double)a, on, lease); }
-    bool cl_swap(const std::string& hid, uint64_t loot, uint64_t src, int& mism) { return cl_swap_api(hid, (double)loot, (double)src, mism); }
+    int lk_off(uint64_t a, int on, double lease) { return lk_off_api(a, on, lease); }
+    bool cl_swap(const std::string& hid, uint64_t loot, uint64_t src, int& mism) { return cl_swap_api(hid, loot, src, mism); }
     int cl_swap_tick() { return cl_swap_tick_api(); }
     uint64_t body(const std::string& hid, int& st)
     {
@@ -11532,36 +11269,6 @@ void s2n_nat_install()
                                                     {false, false, STR("NolaNative"), STR("b176tick")}));
         x0::hot::on_shutdown([] { hot_out(); });
     }
-}
-
-void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
-{
-    s2n_nat_install();
-    l.register_function("s2n_nat_host", guarded<lua_host>);
-    l.register_function("s2n_nat_client", guarded<lua_client>);
-    l.register_function("s2n_nat_own", guarded<lua_own>);
-    l.register_function("s2n_nat_dead", guarded<lua_dead>);
-    l.register_function("s2n_nat_actor", guarded<lua_actor>);
-    l.register_function("s2n_nat_filt", guarded<lua_filt>);
-    l.register_function("s2n_nat_status", guarded<lua_status>);
-    l.register_function("s2n_nat_dump", guarded<lua_dump>);
-    l.register_function("s2n_nat_look", guarded<lua_look>);
-    l.register_function("s2n_nat_cfg", guarded<lua_cfg>);
-    l.register_function("s2n_nat_ping", guarded<lua_ping>);
-    l.register_function("s2n_nat_listed", guarded<lua_listed>);
-    l.register_function("s2n_nat_listed_addr", guarded<lua_listed_addr>);
-    l.register_function("s2n_nat_corpse", guarded<lua_corpse>);
-    l.register_function("s2n_lk_hold", guarded<lua_lk_hold>);
-    l.register_function("s2n_lk_off", guarded<lua_lk_off>);
-    l.register_function("s2n_cl_swap", guarded<lua_cl_swap>);
-    l.register_function("s2n_cl_swap_tick", guarded<lua_cl_swap_tick>);
-    l.register_function("s2n_qi_npcadd", guarded<lua_qi_npcadd>);
-    l.register_function("s2n_qr_npc", guarded<lua_qr_npc>);
-    l.register_function("s2n_b164_status", guarded<lua_b164_status>);
-    l.register_function("s2n_nat_dump169", guarded<lua_dump169>);
-    l.register_function("s2n_nat_dump170", guarded<lua_dump170>);
-    l.register_function("s2n_nat_dump171", guarded<lua_dump171>);
-    l.register_function("s2n_nat_dump172", guarded<lua_dump172>);
 }
 
 extern "C" void s2n_nat_host_view_reset(int view) { host_view_reset(view); }
