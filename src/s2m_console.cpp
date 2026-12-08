@@ -7,7 +7,7 @@
 #include "s2m_travel.h"
 #include "s2m_vault.h"
 namespace s2m_menu { std::string console(std::string_view full); }
-namespace s2m_console { std::string config_command(std::string_view full); std::string peers_command(const std::vector<std::string>& parts); std::string debug_command(const std::vector<std::string>& parts); }
+namespace s2m_console { std::string config_command(std::string_view full); std::string peers_command(const std::vector<std::string>& parts); std::string debug_command(const std::vector<std::string>& parts); std::string perf_command(std::string_view action); }
 extern "C" void s2m_session_clock_ping();
 extern "C" void s2m_session_clock_state(char* out, int n);
 extern "C" bool s2m_session_hc_adopted(const char* key);
@@ -74,6 +74,7 @@ namespace s2m_console
                    "  nola scan [filter]      run a join scan without joining\n"
                    "  nola peers [action]     manage direct IP peers: list, add, remove, clear, join\n"
                    "  nola status             show co-op mode, role and peer\n"
+                   "  nola perf [sub]         live perf dashboard: top, all, sys, net, reset\n"
                    "  nola clock               sample the peer clock now and print sentinel state\n"
                    "  nola emresume            resume scheduled emissions (unstick paused save)\n"
                    "  nola difficulty <name>  host Easy|Normal|Hard|Stalker (Normal=Medium)\n"
@@ -159,6 +160,15 @@ namespace s2m_console
                    "  nola status\n"
                    "Prints the current co-op mode, role, world/relay state and peer.\n"
                    "For diagnostics state use: nola logging status";
+        }
+        if (t == "perf")
+        {
+            return "NOLA perf:\n"
+                   "  nola perf [top]   live FPS, frame buckets, top x0/nat rows, FindAllOf, sys, net\n"
+                   "  nola perf all     all x0 rows, all 9 nat tick_cb steps, top 8 FindAllOf scans\n"
+                   "  nola perf sys     process RAM, handles, UObjects, entity and map counts\n"
+                   "  nola perf net     relay, Steam transport, and netrel queue counts\n"
+                   "  nola perf reset   reset windowed performance counters";
         }
         if (t == "config" || t == "cfg")
         {
@@ -277,9 +287,16 @@ namespace s2m_console
         if (sub == "clock")
         {
             s2m_session_clock_ping();
-            char b[512] = {};
+            char b[1024] = {};
             s2m_session_clock_state(b, (int)sizeof b);
             say(std::string("NOLA clock:\n  ") + b);
+            return true;
+        }
+        if (sub == "perf")
+        {
+            const std::string action = parts.size() >= 3 ? lower(parts[2]) : "top";
+            if (action == "help") { say(nola_help("perf")); return true; }
+            say(s2m_console::perf_command(action));
             return true;
         }
         if (sub == "emresume")
@@ -352,6 +369,11 @@ using namespace RC;
 
 namespace s2m_console
 {
+    std::string perf_command(std::string_view action)
+    {
+        return x0::in::perf_report(action);
+    }
+
     namespace
     {
         std::string cfg_path() { return x0::in::w2u(x0::bridge_file(L"flags.txt")); }

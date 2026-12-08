@@ -51,6 +51,7 @@ namespace x0
     bool table_res(std::string_view name, std::string& out);
     int64_t fi(std::string_view key, int64_t def);
     void post(std::function<void()> fn);
+    const std::string& role();
 }
 namespace s2m_quest
 {
@@ -83,7 +84,7 @@ namespace s2n_join
         g_last = s;
         S2FR(x0::fr::on_log("S2SX " + s));
 #ifndef S2N_JOIN_TEST
-        Output::send<LogLevel::Default>(STR("[NolaNative] S2SX: {}\n"), widen(s));
+        Output::send<LogLevel::Default>(STR("[NOLA:{}] S2SX: {}\n"), widen(x0::role()), widen(s));
 #else
         std::printf("S2SX: %s\n", s.c_str());
 #endif

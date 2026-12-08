@@ -143,7 +143,7 @@ namespace s2m_throw
             auto t0 = std::chrono::steady_clock::now();
             static constexpr const wchar_t* kCls[4] = {L"Bolt", L"BP_Bolt_C", L"Grenade", L"BP_Grenade_C"};
             std::vector<std::pair<Ref, char>> found;
-            for (auto& r : x0::all_of_any(kCls, 4, 0))
+            for (auto& r : x0::all_of_any(kCls, 4, 0.10))
             {
                 char k = (x0::is_a(r, L"Bolt") || x0::is_a(r, L"BP_Bolt_C")) ? 'b' : 'g';
                 found.push_back({r, k});
@@ -277,7 +277,7 @@ namespace s2m_throw
                 double idleInt = x0::fd("thridle", 0.5);
                 const bool fastTrig = x0::fd("pupmove", 0) > 0 && x0::fi("pupanim", 0) == 1 && x0::fi("pathr", 1) == 1;
                 if (fastTrig && idleInt < 3.5) idleInt = 3.5;
-                g.scanAt = now + (hot ? 0.09 : idleInt);
+                g.scanAt = now + (hot ? 0.15 : idleInt);
                 try { scan(now); }
                 catch (const std::exception& ex) { err("scan", ex.what()); }
             }

@@ -143,6 +143,7 @@ namespace s2r::steam
         int (*Receive)(void*, int, Message**, int) = nullptr;
         bool (*Accept)(void*, const Identity*) = nullptr;
         bool (*Close)(void*, const Identity*) = nullptr;
+        int (*GetSessionConnectionInfo)(void*, const Identity*, void*, void*) = nullptr;
         void (*Release)(Message*) = nullptr;
         void (*IdSet)(Identity*, uint64_t) = nullptr;
         uint64_t (*IdGet)(const Identity*) = nullptr;
@@ -214,6 +215,10 @@ namespace s2r::steam
         uint64_t sess_ok = 0, sess_rej = 0, pumps = 0, invites = 0, joins = 0;
         int last_err = 0;
         int socks = 0;
+        int sdr_state = 0;
+        int sdr_ping = -1;
+        float sdr_qloc = -1.f;
+        float sdr_qrem = -1.f;
     };
 
     using LogFn = std::function<void(const std::string&)>;

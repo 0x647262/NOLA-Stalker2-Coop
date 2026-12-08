@@ -84,4 +84,6 @@ file	shared_stash.txt	b	s2m_vault.cpp			shared stash persistence file
 file	vault_cid.txt	b	s2m_vault.cpp			active vault campaign id
 file	rw_ledger.txt	b	s2m_quest.cpp			quest reward ledger
 file	rw_seen.txt	b	s2m_quest.cpp			quest reward seen marker
+file	nola_bread.bin	b	nola_watchdog.h			4 KB mmap game-thread breadcrumb page (survives crashes)
+file	nola_hang.txt	b	nola_watchdog.h			suspend-safe hang watchdog diagnostic report
 file	s2u_lockbrk.tsv	c	s2m_world.cpp load_lockbrk			optional legacy override (replaced at runtime by UE reflection x0::find_brk_event)

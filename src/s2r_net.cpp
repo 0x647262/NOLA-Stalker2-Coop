@@ -1877,6 +1877,8 @@ namespace s2r
     {
         using js::V;
 
+        static std::atomic<uint64_t> g_zInBytes{0}, g_zOutBytes{0}, g_zUs{0};
+
         std::string pack(uint8_t typ, const V& obj)
         {
             thread_local std::string tl_body;
@@ -1887,7 +1889,12 @@ namespace s2r
             d.append("S2", 2);
             d.push_back((char)PROTO);
             d.push_back((char)typ);
+            double t0 = clock_s();
             z::compress_into(tl_body, 6, d);
+            double dt = clock_s() - t0;
+            g_zInBytes.fetch_add(tl_body.size(), std::memory_order_relaxed);
+            g_zOutBytes.fetch_add(d.size() >= 4 ? d.size() - 4 : 0, std::memory_order_relaxed);
+            if (dt > 0) g_zUs.fetch_add((uint64_t)(dt * 1e6), std::memory_order_relaxed);
             if (tl_body.capacity() > 262144) std::string().swap(tl_body);
             return d;
         }
@@ -2270,6 +2277,9 @@ namespace s2r
             V sid = get_or_null(m, "sid");
             sid_ = js::py_str(sid);
             V f = get_or_null(m, "f");
+            std::array<uint64_t, MAXV> cur_wseq{};
+            for (size_t hi = 0; hi < haves.size() && hi < (size_t)MAXV; ++hi)
+                if (haves[hi]) cur_wseq[hi] = ++hdr_wseq_[hi];
             auto build_hdrs = [&](const std::vector<std::string>* st, bool skip_no_budget)
             {
                 for (size_t hi = 0; hi < haves.size(); ++hi)
@@ -2289,6 +2299,7 @@ namespace s2r
                     mm.set("need", V::Str(std::move(joined)));
                     mm.set("ids", ids);
                     mm.set("frag", V::Int(1));
+                    if (hi < (size_t)MAXV && cur_wseq[hi] > 0) mm.set("ws", V::Int((int64_t)cur_wseq[hi]));
                     if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) mm.set("x1", vx1.a[hi - 1]);
                     std::string x1v;
                     if (const V* xv = mm.get("x1"); xv && xv->t == V::string) x1v = xv->s;
@@ -2387,8 +2398,39 @@ namespace s2r
                         ++stale;
                         return Err::none;
                     }
-                    if (!same_sid) npcs_.clear();
+                    if (!same_sid)
+                    {
+                        npcs_.clear();
+                        has_ws_ = false;
+                        last_hdr_at_ = -1;
+                        last_iat_ms_ = 0;
+                    }
+                    else
+                    {
+                        if (const V* wsv = obj.get("ws"); wsv && wsv->is_num())
+                        {
+                            int64_t ws = (int64_t)wsv->num();
+                            if (has_ws_ && ws > last_ws_ + 1) hdr_lost += (uint64_t)(ws - last_ws_ - 1);
+                            if (!has_ws_ || ws > last_ws_) { last_ws_ = ws; has_ws_ = true; }
+                        }
+                        if (last_hdr_at_ > 0 && now >= last_hdr_at_)
+                        {
+                            double iat = (now - last_hdr_at_) * 1000.0;
+                            if (iat > hdr_iat_max_ms) hdr_iat_max_ms = iat;
+                            if (last_iat_ms_ > 0)
+                            {
+                                double d = std::fabs(iat - last_iat_ms_);
+                                hdr_jitter_ms += (d - hdr_jitter_ms) / 16.0;
+                            }
+                            last_iat_ms_ = iat;
+                        }
+                    }
                 }
+                else
+                {
+                    if (const V* wsv = obj.get("ws"); wsv && wsv->is_num()) { last_ws_ = (int64_t)wsv->num(); has_ws_ = true; }
+                }
+                last_hdr_at_ = now;
                 hdr_ = std::move(obj);
                 has_hdr_ = true;
                 ++hdr_n;
@@ -2805,6 +2847,7 @@ namespace s2r
             if (!f) throw SxError("OSError('sx_in.part open')");
             part_ = f;
             has_info_ = true;
+            start_at_ = now_;
             size_ = (uint64_t)size;
             crc_ = (uint32_t)crc;
             ch_ = (uint64_t)ch;
@@ -2884,7 +2927,10 @@ namespace s2r
             DeleteFileW(p(L"sx_in.map").c_str());
             fs::write(p(L"sx_in.prog"), fs::text_mode(fmt("%s %llu/%llu done\n", want_id_.c_str(), (unsigned long long)n_, (unsigned long long)n_)));
             stats.done++;
-            say_(fmt("relay sx: request %s complete: %llu B -> sx_in.pkg", want_id_.c_str(), (unsigned long long)b.size()));
+            double sx_el = std::max(0.001, now_ - start_at_);
+            double sx_kbps = (double)b.size() / (1024.0 * sx_el);
+            say_(fmt("relay sx: request %s complete: %llu B in %.2fs (%.1f KB/s, dup=%llu crc_retry=%llu) -> sx_in.pkg",
+                     want_id_.c_str(), (unsigned long long)b.size(), sx_el, sx_kbps, (unsigned long long)stats.dup, (unsigned long long)stats.crc_retry));
             reset();
             want_id_ = "done:" + want_id_;
         }
@@ -4159,6 +4205,7 @@ namespace s2r
         std::mutex mo;
         std::string out_text;
         bool out_new = false;
+        uint64_t out_coalesce = 0;
         std::string world_out;
         std::mutex mi;
         std::string in_text;
@@ -4265,6 +4312,7 @@ namespace s2r
     {
         {
             std::lock_guard<std::mutex> g(p_->mo);
+            if (p_->out_new) ++p_->out_coalesce;
             p_->out_text = std::move(text);
             p_->out_new = true;
         }
@@ -4586,9 +4634,11 @@ namespace s2r
             bool first_iter = true;
             bool dirty_now = false;
             double npc_render_at = -1.0;
+            double loop_max_ms = 0.0;
             while (!stop)
             {
                 double now = clock_s();
+                double iter_t0 = now;
                 bool tick_due = first_iter || now >= next_tick;
                 if (tick_due) next_tick = now + step_s;
                 first_iter = false;
@@ -4746,6 +4796,7 @@ namespace s2r
                             break;
                         }
                         std::string_view data(buf.data(), (size_t)r);
+                        st.rx_bytes += data.size();
                         if (cfg.loss > 0 && uni(rng) < cfg.loss)
                         {
                             st.lost++;
@@ -4957,10 +5008,16 @@ namespace s2r
                 {
                     uint64_t stale = asmb.stale, apps_n = asmb.apps.size(), npcs_n = asmb.npc_count();
                     uint64_t ftx_msg = st.frag_tx_msg, ftx_dg = st.frag_tx_dg, frx_ok = st.frag_rx_ok, frx_drop = st.frag_rx_drop;
+                    uint64_t hdr_lost_w = asmb.hdr_lost;
+                    double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms;
+                    if (!hub) asmb.reset_win_metrics();
                     if (hub)
                     {
                         stale = apps_n = npcs_n = 0;
                         ftx_msg = ftx_dg = 0;
+                        hdr_lost_w = 0;
+                        iat_max_w = 0;
+                        jit_w = 0;
                         frx_ok = hub->pre_frag_rx_ok;
                         frx_drop = hub->pre_frag_rx_drop;
                         for (auto& k : hub->c)
@@ -4973,16 +5030,41 @@ namespace s2r
                                 ftx_dg += k.frag_tx_dg;
                                 frx_ok += k.frag_rx_ok;
                                 frx_drop += k.frag_rx_drop;
+                                hdr_lost_w += k.asmb.hdr_lost;
+                                if (k.asmb.hdr_iat_max_ms > iat_max_w) iat_max_w = k.asmb.hdr_iat_max_ms;
+                                if (k.asmb.hdr_jitter_ms > jit_w) jit_w = k.asmb.hdr_jitter_ms;
+                                k.asmb.reset_win_metrics();
                             }
                     }
-                    say(fmt("relay stats 10s: sent=%llu (%llu B, max %llu B, over %d B: %llu, tag_drop=%llu) frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu%s recv=%llu dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
-                            (unsigned long long)st.sent, (unsigned long long)st.bytes, (unsigned long long)st.maxlen, (int)proto::MTU_SAFE, (unsigned long long)st.big,
+                    uint64_t coal_w = 0;
+                    {
+                        std::lock_guard<std::mutex> g(mo);
+                        coal_w = out_coalesce;
+                        out_coalesce = 0;
+                    }
+                    double dt_stat = std::max(0.1, now - last_stat);
+                    double tx_kbps = (double)st.bytes / (1024.0 * dt_stat);
+                    double rx_kbps = (double)st.rx_bytes / (1024.0 * dt_stat);
+                    st.hdr_lost = hdr_lost_w;
+                    st.out_coalesce = coal_w;
+                    st.hdr_iat_max_ms = iat_max_w;
+                    st.hdr_jitter_ms = jit_w;
+                    uint64_t zin = proto::g_zInBytes.exchange(0, std::memory_order_relaxed);
+                    uint64_t zout = proto::g_zOutBytes.exchange(0, std::memory_order_relaxed);
+                    uint64_t zus = proto::g_zUs.exchange(0, std::memory_order_relaxed);
+                    double zms = (double)zus / 1000.0;
+                    double zpct = zin > 0 ? (100.0 * (double)zout / (double)zin) : 0.0;
+                    say(fmt("relay stats 10s: sent=%llu (%llu B %.1fKB/s, max %llu B, over %d B: %llu, tag_drop=%llu) frag_tx=%llu/%llu frag_rx_ok=%llu frag_rx_drop=%llu%s recv=%llu (%llu B %.1fKB/s) hdr_lost=%llu coal=%llu iat_max=%.0fms jit=%.1fms loop_max=%.1fms z=%.1fms(%.0f%%) dropped_test=%llu stale=%llu in.json=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps_cached=%llu npcs=%llu",
+                            (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps, (unsigned long long)st.maxlen, (int)proto::MTU_SAFE, (unsigned long long)st.big,
                             (unsigned long long)st.last_drop,
                             (unsigned long long)ftx_msg, (unsigned long long)ftx_dg, (unsigned long long)frx_ok, (unsigned long long)frx_drop,
                             hub ? "" : (peer_frag ? " peer_frag=1" : " peer_frag=0"),
-                            (unsigned long long)st.recv, (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
+                            (unsigned long long)st.recv, (unsigned long long)st.rx_bytes, rx_kbps,
+                            (unsigned long long)hdr_lost_w, (unsigned long long)coal_w, iat_max_w, jit_w, loop_max_ms, zms, zpct,
+                            (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
                             (unsigned long long)st.senderr, (unsigned long long)st.badlocal, (unsigned long long)st.badpeer, (unsigned long long)apps_n,
                             (unsigned long long)npcs_n));
+                    loop_max_ms = 0.0;
                     static const char* DT[] = {"-", "HDR", "NPC", "APP", "SXW", "SXI", "SXC", "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG"};
                     auto dgstr = [](const uint64_t* n, const uint64_t* mx, std::string& o) {
                         for (int i = 1; i < proto::DG_TYPES; ++i)
@@ -5132,6 +5214,8 @@ namespace s2r
                                                     : (hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0);
                     }
                 }
+                double iter_ms = (clock_s() - iter_t0) * 1000.0;
+                if (iter_ms > loop_max_ms) loop_max_ms = iter_ms;
                 double deadline = next_tick;
                 if (!hub && npc_render_at >= 0.0 && npc_render_at < deadline) deadline = npc_render_at;
                 if (hub)

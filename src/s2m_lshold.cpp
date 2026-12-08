@@ -25,6 +25,7 @@ namespace s2m_strip
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include "s2x.h"
+#include "nola_perf.h"
 
 extern "C" int s2m_load_begins(char* guid33);
 extern "C" bool s2n_join_api_want(const std::wstring* br, const std::string* id);
@@ -111,6 +112,7 @@ namespace
     };
 
     Hold g_h;
+    nola::perf::Waterfall g_wf;
     Job g_job;
     std::string g_last = "none";
     int g_stripN = 0, g_stripBodies = 0;
@@ -366,21 +368,21 @@ namespace
             }
             if (!st) return;
             g_h.splicing = false;
-            if (st == 1) apply(raw, d);
-            else release_stock("host world not spliced: " + d);
+            if (st == 1) { apply(raw, d); if (g_wf.active()) x0::log(g_wf.finish("splice_apply")); }
+            else { release_stock("host world not spliced: " + d); if (g_wf.active()) x0::log(g_wf.finish("splice_fail")); }
             return;
         }
         uint64_t rx = 0;
         if (relay_rx(rx) && rx != g_h.rx) { g_h.rx = rx; g_h.rxAt = t; }
         lsh::Step s = lsh::step(t, g_h.t0, x0::fd("lsholdwait", 120), g_h.rxAt, 20);
-        if (s == lsh::Step::timeout) { release_stock("no host world after " + std::to_string((int)(t - g_h.t0)) + " s"); return; }
-        if (s == lsh::Step::silent) { release_stock("no data from the host for 20 s"); return; }
+        if (s == lsh::Step::timeout) { release_stock("no host world after " + std::to_string((int)(t - g_h.t0)) + " s"); if (g_wf.active()) x0::log(g_wf.finish("timeout")); return; }
+        if (s == lsh::Step::silent) { release_stock("no data from the host for 20 s"); if (g_wf.active()) x0::log(g_wf.finish("silent")); return; }
         if (t < g_h.pollAt) return;
         g_h.pollAt = t + 0.5;
         std::wstring br = x0::bridge_dir();
         std::string st, d;
         if (!s2n_join_api_in(&br, &g_h.id, &st, &d) && st.empty()) st = "none";
-        if (st == "ready") { take_pkg(); return; }
+        if (st == "ready") { g_wf.mark("sx_xfer"); take_pkg(); return; }
         if (t >= g_h.logAt)
         {
             g_h.logAt = t + 10;
@@ -433,6 +435,7 @@ namespace
         raw->num = 0;
         raw->max = 0;
         g_h.t0 = x0::now();
+        g_wf.begin("join_load");
         g_h.rxAt = g_h.t0;
         relay_rx(g_h.rx);
         g_h.id = s2m_wpkg::world_id(lsh::epoch_ms());

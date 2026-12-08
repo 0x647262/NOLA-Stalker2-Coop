@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "s2x.h"
@@ -50,6 +53,21 @@ namespace
     std::wstring g_logSrc;
     uint64_t g_logOff = 0;
     std::mutex g_logMu;
+
+    struct DumpJob
+    {
+        bool mirrorOnly = false;
+        std::vector<uint8_t> buf;
+        std::wstring path;
+        std::string name;
+        std::string reason;
+        uint64_t records = 0;
+    };
+    std::mutex g_ioMu;
+    std::condition_variable g_ioCv;
+    std::deque<DumpJob> g_ioQ;
+    bool g_ioStop = false;
+    std::thread g_ioTh;
 
     uint64_t qpc()
     {
@@ -254,6 +272,56 @@ namespace
         return true;
     }
 
+    void io_worker()
+    {
+        while (true)
+        {
+            DumpJob job;
+            {
+                std::unique_lock<std::mutex> lk(g_ioMu);
+                g_ioCv.wait(lk, [] { return g_ioStop || !g_ioQ.empty(); });
+                if (g_ioQ.empty()) break;
+                job = std::move(g_ioQ.front());
+                g_ioQ.pop_front();
+            }
+            if (job.mirrorOnly)
+            {
+                mirror_log();
+                continue;
+            }
+            bool ok = x0::write_bin(job.path, std::string_view(reinterpret_cast<const char*>(job.buf.data()), job.buf.size()), true);
+            mirror_log();
+            {
+                std::lock_guard<std::mutex> g(g_mu);
+                if (ok && g_ring.ok()) g_ring.hdr()->dumps += 1;
+                g_lastFile = job.name;
+            }
+            std::string name = std::move(job.name), reason = std::move(job.reason);
+            uint64_t recs = job.records;
+            x0::post([name, reason, recs, ok] {
+                x0::logf("NOLA fr: dump %s reason=%s records=%llu ok=%d (async)", name.c_str(), reason.c_str(), (unsigned long long)recs, (int)ok);
+            });
+        }
+    }
+
+    void start_io_worker()
+    {
+        std::lock_guard<std::mutex> lk(g_ioMu);
+        if (g_ioTh.joinable()) return;
+        g_ioStop = false;
+        g_ioTh = std::thread([] { io_worker(); });
+    }
+
+    void stop_io_worker()
+    {
+        {
+            std::lock_guard<std::mutex> lk(g_ioMu);
+            g_ioStop = true;
+        }
+        g_ioCv.notify_all();
+        if (g_ioTh.joinable()) g_ioTh.join();
+    }
+
     void dump(std::string_view reason)
     {
         if (!g_ring.ok()) return;
@@ -270,11 +338,21 @@ namespace
         std::snprintf(ts, sizeof ts, "%04u%02u%02u_%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         std::string name = "fr_" + clean(x0::role(), 8) + "_" + std::to_string(GetCurrentProcessId()) + "_" + ts + "_" + clean(reason, 24) + ".frd";
         std::wstring path = g_dir + u2w(name);
-        bool ok = x0::write_bin(path, std::string_view(reinterpret_cast<const char*>(buf.data()), buf.size()), true);
-        mirror_log();
-        g_ring.hdr()->dumps += ok ? 1 : 0;
-        g_lastFile = name;
-        x0::logf("NOLA fr: dump %s reason=%.*s records=%llu ok=%d", name.c_str(), (int)reason.size(), reason.data(), (unsigned long long)g_ring.count(), (int)ok);
+        uint64_t recs = g_ring.count();
+        start_io_worker();
+        bool queued = false;
+        {
+            std::lock_guard<std::mutex> lk(g_ioMu);
+            size_t fullJobs = 0;
+            for (const auto& j : g_ioQ) if (!j.mirrorOnly) ++fullJobs;
+            if (!g_ioStop && fullJobs < 2)
+            {
+                g_ioQ.push_back({false, std::move(buf), std::move(path), name, std::string(reason), recs});
+                queued = true;
+            }
+        }
+        if (queued) g_ioCv.notify_one();
+        else x0::logf("NOLA fr: dump skipped (async queue busy) reason=%.*s", (int)reason.size(), reason.data());
     }
 
     std::string status_line()
@@ -341,6 +419,7 @@ namespace
         x0::hot::on_shutdown([] {
             g_on = false;
             g_state = 3;
+            stop_io_worker();
             std::lock_guard<std::mutex> g(g_mu);
             close_ring();
         });
@@ -358,7 +437,12 @@ namespace
             double t = x0::now();
             if (t - at < 5) return;
             at = t;
-            mirror_log();
+            start_io_worker();
+            {
+                std::lock_guard<std::mutex> lk(g_ioMu);
+                if (!g_ioStop && g_ioQ.size() < 4) g_ioQ.push_back({true, {}, {}, {}, {}, 0});
+            }
+            g_ioCv.notify_one();
         });
         if (x0::fi("flightrec", 0) == 1) start_ring();
     }

@@ -2,6 +2,7 @@
 #include "s2x_fr.h"
 #include "nola_diag.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -784,10 +785,10 @@ namespace x0::in
         }
         if (now - s.at >= 10)
         {
-            if (s.rs + s.rin + s.dup + s.gone > 0 && logs)
+            int np = 0;
+            for (auto& [k, qq] : p) if (!qq.done) ++np;
+            if ((s.rs + s.rin + s.dup + s.gone > 0 || np > 0) && logs)
             {
-                int np = 0;
-                for (auto& [k, qq] : p) if (!qq.done) ++np;
                 char b[300];
                 std::snprintf(b, sizeof b, "NOLA netrel 10 s: pendentes=%d reenviados=%d recebidos_de_novo=%d duplicados_ignorados=%d desistidos=%d ack=%lld/%lld", np, s.rs, s.rin, s.dup, s.gone,
                               (long long)ack, (long long)n);
@@ -893,18 +894,22 @@ namespace x0::in
 
     Cfg bridge_cfg()
     {
+        static const Flag f_netrel{"netrel", (int64_t)0}, f_nrdoor{"nrdoor", (int64_t)0}, f_netrelmax{"netrelmax", 120.0},
+            f_netrelper{"netrelper", (int64_t)40}, f_netrelhold{"netrelhold", 6.0}, f_netrelseen{"netrelseen", 300.0},
+            f_peersilent{"peersilent", 5.0}, f_netlockkeep{"netlockkeep", 0.0}, f_peerleft{"peerleft", 60.0},
+            f_peerbye{"peerbye", (int64_t)1}, f_appsper{"appsper", (int64_t)2};
         Cfg c;
-        c.netrel = fi("netrel", 0) == 1;
-        c.nrdoor = fi("nrdoor", 0) == 1;
-        c.netrelmax = fd("netrelmax", 120);
-        c.netrelper = (int)fi("netrelper", 40);
-        c.netrelhold = fd("netrelhold", 6);
-        c.netrelseen = fd("netrelseen", 300);
-        c.peersilent = fd("peersilent", 5);
-        c.netlockkeep = fd("netlockkeep", 0);
-        c.peerleft = fd("peerleft", 60);
-        c.peerbye = fi("peerbye", 1) == 1;
-        c.appsper = (int)fi("appsper", 2);
+        c.netrel = f_netrel.i() == 1;
+        c.nrdoor = f_nrdoor.i() == 1;
+        c.netrelmax = f_netrelmax.d();
+        c.netrelper = (int)f_netrelper.i();
+        c.netrelhold = f_netrelhold.d();
+        c.netrelseen = f_netrelseen.d();
+        c.peersilent = f_peersilent.d();
+        c.netlockkeep = f_netlockkeep.d();
+        c.peerleft = f_peerleft.d();
+        c.peerbye = f_peerbye.i() == 1;
+        c.appsper = (int)f_appsper.i();
         return c;
     }
 
@@ -967,6 +972,12 @@ namespace x0::in
     void Bridge::run_producers()
     {
         std::lock_guard<std::recursive_mutex> g(mu);
+        top_prod_name.clear();
+        top_prod_ms = 0;
+        auto rec = [&](const std::string& tag, std::chrono::steady_clock::time_point t0) {
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms > top_prod_ms) { top_prod_ms = ms; top_prod_name = tag; }
+        };
         bool hubv = hub_host();
         int nvh = hubv ? views_n() : 1;
         for (auto& o : own)
@@ -974,6 +985,7 @@ namespace x0::in
             if (!port(o.m)) { o.has = false; o.vhas.fill(false); continue; }
             if (hubv && o.pv)
             {
+                auto p0 = std::chrono::steady_clock::now();
                 for (int v = 0; v < kMaxClients; ++v)
                 {
                     if (v >= nvh) { o.vhas[(size_t)v] = false; continue; }
@@ -986,12 +998,14 @@ namespace x0::in
                     }
                     else if (o.off) o.vhas.fill(false);
                 }
+                rec(o.tag, p0);
                 o.has = o.vhas[0];
                 o.cache = o.vcache[0];
                 continue;
             }
             o.vhas.fill(false);
             std::string r;
+            auto p0 = std::chrono::steady_clock::now();
             if (sched().guard(("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
             {
                 if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#') r = "#" + o.tag + ":" + r;
@@ -999,11 +1013,13 @@ namespace x0::in
                 o.has = true;
             }
             else if (o.off) o.has = false;
+            rec(o.tag, p0);
         }
         int nv = hub_host() ? views_n() : 1;
         for (auto& o : ownv)
         {
             if (!port(o.m)) { o.has.fill(false); continue; }
+            auto p0 = std::chrono::steady_clock::now();
             for (int v = 0; v < kMaxClients; ++v)
             {
                 if (v >= nv) { o.has[(size_t)v] = false; continue; }
@@ -1016,6 +1032,7 @@ namespace x0::in
                 }
                 else if (o.off) o.has.fill(false);
             }
+            rec(o.tag, p0);
         }
     }
 
@@ -1540,12 +1557,18 @@ namespace x0::in
                 if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
                 else has = x1_idx_find(s.x1, spans, cn.tag, val);
                 if (!has) continue;
+                auto c0 = std::chrono::steady_clock::now();
                 sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); });
+                double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+                if (cms > top_con_ms) { top_con_ms = cms; top_con_name = std::string("tag/") + cn.tag; }
             }
             for (auto& sc : snapcbs)
             {
                 if (!port(sc.m)) continue;
+                auto c0 = std::chrono::steady_clock::now();
                 sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); });
+                double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+                if (cms > top_con_ms) { top_con_ms = cms; top_con_name = std::string(mod_name(sc.m)) + "/snap"; }
             }
         }
         for (auto& cn : consv)
@@ -1556,12 +1579,18 @@ namespace x0::in
             if (pseudo_lead(cn.tag)) { val = x1_lead(s.x1); has = !val.empty(); }
             else has = x1_idx_find(s.x1, spans, cn.tag, val);
             if (!has) continue;
+            auto c0 = std::chrono::steady_clock::now();
             sched().guard(("on_tag_view " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s, v); });
+            double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            if (cms > top_con_ms) { top_con_ms = cms; top_con_name = std::string("tagv/") + cn.tag; }
         }
         for (auto& sc : snapcbsv)
         {
             if (!port(sc.m)) continue;
+            auto c0 = std::chrono::steady_clock::now();
             sched().guard("on_snap_view", sc.m, sc.errs, sc.off, [&] { sc.c(s, v); });
+            double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            if (cms > top_con_ms) { top_con_ms = cms; top_con_name = std::string(mod_name(sc.m)) + "/snapv"; }
         }
     }
 

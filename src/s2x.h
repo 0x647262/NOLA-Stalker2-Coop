@@ -78,6 +78,8 @@ namespace x0
     {
       public:
         explicit Flag(const char* key) : key_(key) {}
+        Flag(const char* key, int64_t defI) : key_(key), defI_(defI), defD_((double)defI) {}
+        Flag(const char* key, double defD) : key_(key), defI_((int64_t)defD), defD_(defD) {}
         int64_t i() const;
         double d() const;
         std::string s() const;
@@ -86,6 +88,8 @@ namespace x0
       private:
         const void* res() const;
         const char* key_;
+        int64_t defI_ = 0;
+        double defD_ = 0.0;
         mutable std::atomic<const void*> p_{nullptr};
     };
 

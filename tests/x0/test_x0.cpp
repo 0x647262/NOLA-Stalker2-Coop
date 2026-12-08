@@ -209,6 +209,45 @@ static void t_flags_poll(const std::wstring& dir)
     check(fs("pahitslot") == "ContextualSlot" && has_log("AVATAR flags: pahitslot MainActionSlot -> ContextualSlot"), "HIT7 pahitslot live-read back");
     check(Flag{"paadd"}.i() == 1 && fs("paaddslot") == "ContextualSlot" && Flag{"paaddbi"}.d() == 0.2 && Flag{"paaddbo"}.d() == 0.25, "RL1 additive action layer default rows");
     check(Flag{"pawrl"}.i() == 1 && Flag{"pawrlchr"}.i() == 1 && Flag{"pawrlhold"}.i() == 1 && Flag{"pwskel"}.i() == 1, "RL2 weapon reload clip default rows");
+    // N1: unchanged flags.txt does not re-read after 5s, and external hc_hook prevents hostcfg flapping
+    {
+        write_text(fp, "beacon=1\ndifficulty=Hard\n", false);
+        flags_poll(50, true);
+        check(fs("difficulty") == "Hard", "N1 difficulty loaded from flags.txt");
+        // Simulate Session::hcAdopt setting live difficulty=Easy while saving own=Hard
+        std::string extKey = "difficulty";
+        Val extOwn = Val::S("Hard");
+        bool extOn = true;
+        int cbFires = 0;
+        on_flag(Mod::x0, "difficulty", [&](const std::string&, const Val&, const Val&) { ++cbFires; });
+        flags_set_hc_hook({
+            [&](const std::string& k, Val& out) -> bool {
+                if (!extOn || k != extKey) return false;
+                out = extOwn;
+                return true;
+            },
+            [&](const std::string& k, const Val& nv) {
+                if (extOn && k == extKey) extOwn = nv;
+            }
+        });
+        fset("difficulty", Val::S("Easy"), "hostcfg");
+        cbFires = 0;
+        g_log.clear();
+        // Poll 10s later with unchanged file: must not re-read or flap
+        flags_poll(60, false);
+        check(fs("difficulty") == "Easy" && cbFires == 0 && !has_log("AVATAR flags: difficulty"), "N1 unchanged file after 10s does not flap");
+        // Force reload with same file: external hc_hook must keep live=Easy and not bounce
+        flags_poll(61, true);
+        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Hard", "N1 forced reload skips live overwrite of session-adopted key");
+        // Edit file mid-session: updates saved own without bouncing live Easy
+        write_text(fp, "beacon=1\ndifficulty=Stalker\n", false);
+        flags_poll(63, true);
+        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Stalker", "N1 mid-session edit updates hc_own without flapping live value");
+        flags_set_hc_hook({});
+        fset("difficulty", Val::S("Medium"), "test_reset");
+        write_text(fp, "beacon=1\nnatnpc=1\n", false);
+        flags_poll(65, true);
+    }
 }
 
 static void t_role(const std::wstring& dir)

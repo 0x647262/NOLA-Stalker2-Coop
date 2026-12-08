@@ -1,4 +1,5 @@
 #include "s2x.h"
+#include "s2x_int.h"
 #include "s2m_session.h"
 #include "s2m_mod_detail.h"
 #include "s2m_travel.h"
@@ -730,6 +731,22 @@ X0_MODULE(session)
     x0::own_tag_hub(x0::Mod::session, "CK", [s](int v) { std::string o = s->outClockView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
     x0::own_tag_hub(x0::Mod::session, "CR", [s](int v) { std::string o = s->outClockReplyView(v); return o.size() > 4 ? o.substr(4) : std::string(); });
     x0::status(x0::Mod::session, [s] { return s->status(); });
+    x0::in::flags_set_hc_hook({
+        [s](const std::string& key, x0::Val& out) -> bool {
+            Val v;
+            if (!s->hcOwn(key, v)) return false;
+            if (v.t == 2) out = x0::Val::S(v.s);
+            else if (v.t == 1) out = x0::Val::F(v.n);
+            else out = x0::Val{};
+            return true;
+        },
+        [s](const std::string& key, const x0::Val& nv) {
+            Val v;
+            if (nv.k == x0::Val::s) { v.t = 2; v.s = nv.sv; }
+            else if (nv.k != x0::Val::nil) { v.t = 1; v.n = nv.num(); }
+            s->hcSetOwn(key, v);
+        }
+    });
     const char* keys = Session::kHcKeys;
     std::string k(keys);
     size_t i = 0;

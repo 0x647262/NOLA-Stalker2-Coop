@@ -10,6 +10,7 @@
 #include "s2n_peframe.h"
 #include "nola_diag.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -151,7 +152,11 @@ namespace x0::in
         int id = (int)(intptr_t)data;
         Ref r = Ref::of(ctx.Context);
         std::lock_guard<std::mutex> g(g_hmu);
-        if (g_hq.size() >= 4096) { ++g_hdrop; return; }
+        if (g_hq.size() >= 4096)
+        {
+            if (++g_hdrop == 1) log("NOLA x0 hooks: queue overflow (4096); first hook callback dropped");
+            return;
+        }
         g_hq.push_back({id, r});
     }
 
@@ -262,6 +267,44 @@ namespace x0
             static std::unordered_map<const void*, WMap<bool>> m;
             return m;
         }
+        struct FindStat
+        {
+            int64_t calls = 0, hits = 0, last_n = 0;
+            double ms = 0, max_ms = 0;
+        };
+        std::unordered_map<std::string, FindStat>& find_stats()
+        {
+            static std::unordered_map<std::string, FindStat> m;
+            return m;
+        }
+        int64_t g_findCalls = 0, g_findHits = 0;
+        double g_findMs = 0, g_findMaxMs = 0;
+        void note_find_hit(std::wstring_view cls)
+        {
+            ++g_findHits;
+            auto& fs = find_stats()[x0::in::w2u(cls)];
+            ++fs.hits;
+        }
+        void note_find_miss(std::wstring_view cls, double ms, size_t n)
+        {
+            ++g_findCalls;
+            g_findMs += ms;
+            if (ms > g_findMaxMs) g_findMaxMs = ms;
+            std::string k = x0::in::w2u(cls);
+            auto& fs = find_stats()[k];
+            ++fs.calls;
+            fs.ms += ms;
+            if (ms > fs.max_ms) fs.max_ms = ms;
+            fs.last_n = (int64_t)n;
+            if (ms >= 5.0 && nola::diag::enabled())
+            {
+                nola::diag::note("PERF|findall|" + k, "slow", now(), [&] {
+                    char b[160];
+                    std::snprintf(b, sizeof b, "NOLA PERF FindAllOf slow: cls=%s ms=%.2f n=%zu", k.c_str(), ms, n);
+                    return std::string(b);
+                });
+            }
+        }
         bool is_cdo(UObject* o) { return o->HasAnyFlags(static_cast<EObjectFlags>(0x00000010)); }
     }
 
@@ -279,7 +322,10 @@ namespace x0
             e.at = t;
             e.refs.clear();
             std::vector<UObject*> v;
+            auto c0 = std::chrono::steady_clock::now();
             UObjectGlobals::FindAllOf(std::wstring(cv), v);
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            note_find_miss(cv, ms, v.size());
             e.refs.reserve(v.size());
             for (UObject* o : v)
                 if (o && !is_cdo(o))
@@ -289,6 +335,7 @@ namespace x0
                 }
             return e.refs;
         }
+        note_find_hit(cv);
         std::vector<Ref> out;
         out.reserve(e.refs.size());
         for (auto& r : e.refs) if (r.get()) out.push_back(r);
@@ -315,6 +362,7 @@ namespace x0
             cache_ent = &ait->second;
             if (t - cache_ent->at < ttl_s)
             {
+                if (cls[0]) note_find_hit(cls[0]);
                 std::vector<Ref> out;
                 out.reserve(cache_ent->refs.size());
                 for (auto& r : cache_ent->refs) if (r.get()) out.push_back(r);
@@ -328,7 +376,10 @@ namespace x0
         {
             if (!cls[i] || !cls[i][0]) continue;
             v.clear();
+            auto c0 = std::chrono::steady_clock::now();
             UObjectGlobals::FindAllOf(std::wstring(cls[i]), v);
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            note_find_miss(cls[i], ms, v.size());
             for (UObject* o : v)
             {
                 if (!o || is_cdo(o)) continue;
@@ -359,7 +410,10 @@ namespace x0
         if (o && !r.raw)
         {
             std::vector<UObject*> v;
+            auto c0 = std::chrono::steady_clock::now();
             UObjectGlobals::FindAllOf(std::wstring(cv), v);
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            note_find_miss(cv, ms, v.size());
             for (UObject* cur : v)
             {
                 if (!cur || is_cdo(cur)) continue;
@@ -731,7 +785,12 @@ namespace x0
         static Flag f_seh("x0seh");
         if (f_seh.on())
         {
-            if (!seh_pe(o, static_cast<UFunction*>(fn_), buf_)) { ++g_peFail; bad_ = true; return false; }
+            if (!seh_pe(o, static_cast<UFunction*>(fn_), buf_))
+            {
+                if (++g_peFail == 1) log("NOLA x0 call: first ProcessEvent SEH fault (further faults counted in status60/perf)");
+                bad_ = true;
+                return false;
+            }
             return true;
         }
         o->ProcessEvent(static_cast<UFunction*>(fn_), buf_);
@@ -1242,5 +1301,52 @@ namespace x0
         h.cb = std::move(cb);
         H.push_back(std::move(h));
         return (int)H.size() - 1;
+    }
+
+    namespace
+    {
+        in::RefPerf collect_ref_perf(bool reset_win)
+        {
+            in::RefPerf p;
+            {
+                std::lock_guard<std::mutex> g(in::g_hmu);
+                p.hdrop = in::g_hdrop;
+            }
+            p.pe_fail = g_peFail;
+            p.no_fn = g_noFn;
+            p.find_calls = g_findCalls;
+            p.find_hits = g_findHits;
+            p.find_ms = g_findMs;
+            p.find_max_ms = g_findMaxMs;
+            p.cache_all = all_cache().size();
+            p.cache_first = first_cache().size();
+            p.cache_path = path_cache().size();
+            p.cache_fn = fn_cache().size();
+            p.cache_po = po_cache().size();
+            p.uobjects = (int64_t)FUObjectArray::GetNumElements();
+            for (auto& [cls, st] : find_stats())
+            {
+                if (st.calls == 0 && st.hits == 0) continue;
+                p.top_finds.push_back({cls, st.calls, st.hits, st.last_n, st.ms, st.max_ms});
+            }
+            std::sort(p.top_finds.begin(), p.top_finds.end(), [](const in::RefFindRow& a, const in::RefFindRow& b) {
+                return a.ms != b.ms ? a.ms > b.ms : a.calls > b.calls;
+            });
+            if (p.top_finds.size() > 8) p.top_finds.resize(8);
+            if (reset_win)
+            {
+                g_findCalls = 0;
+                g_findHits = 0;
+                g_findMs = 0;
+                g_findMaxMs = 0;
+                find_stats().clear();
+            }
+            return p;
+        }
+
+        struct RefPerfBind
+        {
+            RefPerfBind() { in::ref_perf_fn() = &collect_ref_perf; }
+        } g_refPerfBind;
     }
 }

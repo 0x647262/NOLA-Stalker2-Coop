@@ -236,6 +236,7 @@ namespace s2r::steam
         ok &= get(m, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel", Receive, missing);
         ok &= get(m, "SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser", Accept, missing);
         ok &= get(m, "SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser", Close, missing);
+        GetSessionConnectionInfo = reinterpret_cast<decltype(GetSessionConnectionInfo)>(GetProcAddress(m, "SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo"));
         ok &= get(m, "SteamAPI_SteamNetworkingMessage_t_Release", Release, missing);
         ok &= get(m, "SteamAPI_SteamNetworkingIdentity_SetSteamID64", IdSet, missing);
         ok &= get(m, "SteamAPI_SteamNetworkingIdentity_GetSteamID64", IdGet, missing);
@@ -1374,7 +1375,8 @@ namespace s2r::steam
             {
                 return a.sent == b.sent && a.sent_bytes == b.sent_bytes && a.recv == b.recv && a.recv_bytes == b.recv_bytes &&
                        a.foreign == b.foreign && a.local_foreign == b.local_foreign && a.nopeer == b.nopeer && a.send_err == b.send_err &&
-                       a.sess_ok == b.sess_ok && a.sess_rej == b.sess_rej && a.last_err == b.last_err && a.socks == b.socks;
+                       a.sess_ok == b.sess_ok && a.sess_rej == b.sess_rej && a.last_err == b.last_err && a.socks == b.socks &&
+                       a.sdr_state == b.sdr_state && a.sdr_ping == b.sdr_ping;
             };
             auto close_sess = [&](void* ms, uint64_t id)
             {
@@ -1578,6 +1580,49 @@ namespace s2r::steam
                     if (n < 32) break;
                 }
                 stt.socks = (int)socks.size();
+                static double sdr_poll_at = -1e9, sdr_log_at = -1e9;
+                if (ms && api.GetSessionConnectionInfo && t - sdr_poll_at >= 10.0)
+                {
+                    sdr_poll_at = t;
+                    uint64_t qid = pr ? pr : (!socks.empty() ? socks.begin()->first : 0);
+                    if (qid != 0)
+                    {
+                        Identity o{};
+                        api.IdClear(&o);
+                        api.IdSet(&o, qid);
+                        // Oversized zeroed buffer for ABI safety across Steamworks SDK versions; read only stable leading fields.
+                        alignas(8) uint8_t rts[512] = {};
+                        int rc = api.GetSessionConnectionInfo(ms, &o, nullptr, rts);
+                        int32_t stv = 0, ping = -1;
+                        float qloc = -1.f, qrem = -1.f;
+                        std::memcpy(&stv, rts + 0, sizeof stv);
+                        std::memcpy(&ping, rts + 4, sizeof ping);
+                        std::memcpy(&qloc, rts + 8, sizeof qloc);
+                        std::memcpy(&qrem, rts + 12, sizeof qrem);
+                        if (rc >= 0 && rc <= 5) stv = rc;
+                        if (stv < 0 || stv > 5) stv = 0;
+                        if (ping < -1 || ping > 60000) ping = -1;
+                        if (!(qloc >= -1.f && qloc <= 1.01f)) qloc = -1.f;
+                        if (!(qrem >= -1.f && qrem <= 1.01f)) qrem = -1.f;
+                        stt.sdr_state = stv;
+                        stt.sdr_ping = ping;
+                        stt.sdr_qloc = qloc;
+                        stt.sdr_qrem = qrem;
+                        if (stv == 3 && t - sdr_log_at >= 30.0)
+                        {
+                            sdr_log_at = t;
+                            say(fmt("steam sdr 30s: peer=%llu state=%d ping=%dms qual=%.2f/%.2f",
+                                    (unsigned long long)qid, stv, ping, qloc, qrem));
+                        }
+                    }
+                    else
+                    {
+                        stt.sdr_state = 0;
+                        stt.sdr_ping = -1;
+                        stt.sdr_qloc = -1.f;
+                        stt.sdr_qrem = -1.f;
+                    }
+                }
                 if (!has_pub || !stats_same(stt, last_pub) || t - last_pub_at >= 0.1)
                 {
                     publish(stt);
@@ -1930,9 +1975,10 @@ namespace s2r::steam
         }
         size_t nm = members().size();
         return fmt("steam %s self=%llu lobby=%llu peer=%llu(%s) members=%d max=%d multi=%d socks=%d port=%d relay=%d sent=%llu recv=%llu foreign=%llu nopeer=%llu send_err=%llu last_err=%d "
-                   "sess_ok=%llu sess_rej=%llu pumps=%llu",
+                   "sess_ok=%llu sess_rej=%llu pumps=%llu sdr=%d(ping=%dms q=%.2f/%.2f)",
                    state_name(state()), (unsigned long long)self(), (unsigned long long)lobby(), (unsigned long long)peer(), pn.c_str(), (int)nm, p_->lmax.load(), (int)multi(),
                    s.socks, p_->port, p_->relay_port.load(), (unsigned long long)s.sent, (unsigned long long)s.recv, (unsigned long long)s.foreign, (unsigned long long)s.nopeer,
-                   (unsigned long long)s.send_err, s.last_err, (unsigned long long)s.sess_ok, (unsigned long long)s.sess_rej, (unsigned long long)s.pumps);
+                   (unsigned long long)s.send_err, s.last_err, (unsigned long long)s.sess_ok, (unsigned long long)s.sess_rej, (unsigned long long)s.pumps,
+                   s.sdr_state, s.sdr_ping, s.sdr_qloc, s.sdr_qrem);
     }
 }

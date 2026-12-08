@@ -1,6 +1,8 @@
 #include "s2x_int.h"
 #include "nola_diag.h"
+#include "nola_perf.h"
 #include "nola_time.h"
+#include "nola_watchdog.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -8,6 +10,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <Psapi.h>
 
 namespace x0
 {
@@ -17,6 +20,17 @@ namespace x0
         DWORD g_gameThread = 0;
         double g_fStart = -1, g_prevMod = 0, g_prevTopMs = 0;
         std::string g_prevTop;
+        double g_prevNat = 0, g_prevNatTopMs = 0;
+        std::string g_prevNatTop;
+        double g_fgNolaSum = 0, g_fgNolaMax = 0;
+        uint32_t g_fgBkt[5] = {};
+        int64_t g_fgN = 0;
+        double g_fgMax = 0;
+        // Last completed 10s framegap snapshot for `nola perf`
+        int64_t g_lastFgFrames = 0;
+        double g_lastFgMaxMs = 0, g_lastFgNolaAvg = 0, g_lastFgNolaMax = 0;
+        uint32_t g_lastFgBkt[5] = {};
+        uint64_t g_lastEpoch = 0;
         struct PortFlags
         {
             Flag io{"cpp_port"};
@@ -131,7 +145,11 @@ namespace x0
     {
         auto& S = in::sched();
         std::lock_guard<std::mutex> g(S.qmu);
-        if (S.posted.size() >= 4096) { ++S.dropped; return; }
+        if (S.posted.size() >= 4096)
+        {
+            if (++S.dropped == 1) log("NOLA x0 post: queue overflow (4096); first cross-thread callback dropped");
+            return;
+        }
         S.posted.push_back(std::move(fn));
     }
     void io_urgent(const char* why)
@@ -273,8 +291,9 @@ namespace x0::in
         if (dt < 0) dt = 0;
         if (dt > 1) dt = 1;
         last = t;
-        errmax = (int)std::max<int64_t>(1, fi("x0errmax", 5));
-        const bool io20 = fi("io20", 1) == 1;
+        static const Flag f_errmax{"x0errmax", (int64_t)5}, f_io20{"io20", (int64_t)1};
+        errmax = (int)std::max<int64_t>(1, f_errmax.i());
+        const bool io20 = f_io20.i() == 1;
         const double step50 = io20 ? 0.05 : 0.1;
         a50 += dt;
         a100 += dt;
@@ -320,8 +339,6 @@ namespace x0::in
             std::lock_guard<std::mutex> g(qmu);
             q.swap(posted);
         }
-        topName.clear();
-        topMs = 0;
         auto top = [this](const char* n, std::chrono::steady_clock::time_point c0) {
             double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
             if (ms > topMs) { topMs = ms; topName = n; }
@@ -366,28 +383,43 @@ namespace x0::in
             if (r.r == Rate::t100 && !do100) continue;
             if (r.r == Rate::t1000 && !do1000) continue;
             if (r.m != Mod::x0 && !(active ? active(r.m) : port(r.m))) continue;
+            nola::watchdog::Watchdog::get().set_row(r.name.c_str());
             auto c0 = std::chrono::steady_clock::now();
             guard(r.name.c_str(), r.m, r.errs, r.off, r.fn);
             double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
             Row& rr = rows[i];
-            if (ms > topMs) { topMs = ms; topName = std::string(mod_name(rr.m)) + "/" + rr.name; }
+            std::string rlbl = std::string(mod_name(rr.m)) + "/" + rr.name;
+            if (rr.m == Mod::x0 && rr.name == "io")
+            {
+                auto& B = bridge();
+                if (B.top_prod_ms > 0.5 && !B.top_prod_name.empty()) rlbl += "(" + B.top_prod_name + ")";
+                else if (B.top_con_ms > 0.5 && !B.top_con_name.empty()) rlbl += "(" + B.top_con_name + ")";
+            }
+            if (ms > topMs) { topMs = ms; topName = rlbl; }
             ++rr.n;
             rr.ms += ms;
             if (ms > rr.mx) rr.mx = ms;
             if (ms > 8) ++rr.over;
+            ++rr.dn;
+            rr.dms += ms;
+            if (ms > rr.dmx) rr.dmx = ms;
+            if (ms > 8) ++rr.dover;
         }
     }
 
     std::string status_text(std::string_view mod)
     {
         std::string o;
+        bool allRows = (mod == "all");
+        bool activeOnly = mod.empty();
         Mod want = Mod::count;
-        if (!mod.empty() && !mod_from_name(mod, want)) return "unknown module " + std::string(mod);
+        if (!mod.empty() && !allRows && !mod_from_name(mod, want)) return "unknown module " + std::string(mod);
         for (auto& r : sched().rows)
         {
             if (want != Mod::count && r.m != want) continue;
-            char b[200];
-            std::snprintf(b, sizeof b, "%s/%s n=%lld ms=%.1f max=%.2f over8=%d errs=%d%s; ", mod_name(r.m), r.name.c_str(), (long long)r.n, r.ms, r.mx, r.over, r.errs, r.off ? " OFF" : "");
+            if (activeOnly && r.dms < 0.5 && r.dover == 0 && r.errs == 0 && !r.off) continue;
+            char b[240];
+            std::snprintf(b, sizeof b, "%s/%s n=%lld ms=%.1f(d%.1f) max=%.2f(d%.2f) over8=%d errs=%d%s; ", mod_name(r.m), r.name.c_str(), (long long)r.n, r.ms, r.dms, r.mx, r.dmx, r.over, r.errs, r.off ? " OFF" : "");
             o += b;
         }
         for (auto& s : statuses())
@@ -400,6 +432,238 @@ namespace x0::in
             sched().guard("status", s.m, e, off, [&] { l = s.fn(); });
             if (!l.empty()) o += std::string(mod_name(s.m)) + ": " + l + "; ";
         }
+        return o;
+    }
+
+    RefPerfFn& ref_perf_fn()
+    {
+        static RefPerfFn fn = nullptr;
+        return fn;
+    }
+    NatPerfFn& nat_perf_fn()
+    {
+        static NatPerfFn fn = nullptr;
+        return fn;
+    }
+    NatFrameFn& nat_frame_fn()
+    {
+        static NatFrameFn fn = nullptr;
+        return fn;
+    }
+    NetStatusFn& net_status_fn()
+    {
+        static NetStatusFn fn = nullptr;
+        return fn;
+    }
+    NetStatusFn& steam_status_fn()
+    {
+        static NetStatusFn fn = nullptr;
+        return fn;
+    }
+    NetStatusFn& detour_status_fn()
+    {
+        static NetStatusFn fn = nullptr;
+        return fn;
+    }
+    std::string sys_line()
+    {
+        PROCESS_MEMORY_COUNTERS_EX pmc{};
+        pmc.cb = sizeof(pmc);
+        double wsMb = 0, privMb = 0;
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
+        {
+            wsMb = (double)pmc.WorkingSetSize / (1024.0 * 1024.0);
+            privMb = (double)pmc.PrivateUsage / (1024.0 * 1024.0);
+        }
+        DWORD handles = 0;
+        GetProcessHandleCount(GetCurrentProcess(), &handles);
+        RefPerf rp = ref_perf_fn() ? ref_perf_fn()(false) : RefPerf{};
+        NatPerfInfo np = nat_perf_fn() ? nat_perf_fn()(false) : NatPerfInfo{};
+        auto& B = bridge();
+        size_t nrP = 0, nrSeen = 0, lappsN = 0, rappsN = 0;
+        {
+            std::lock_guard<std::recursive_mutex> g(B.mu);
+            lappsN = B.lapps.size();
+            rappsN = B.rapps.size();
+            for (const auto& vw : B.vw) { nrP += vw.nr.p.size(); nrSeen += vw.nr.seen.size(); }
+        }
+        char b[420];
+        std::snprintf(b, sizeof b,
+                      "NOLA sys 60 s: ws=%.0fMB priv=%.0fMB handles=%lu uobj=%lld epoch=%llu hangs=%u "
+                      "netrel=%zu/%zu apps=%zu/%zu ref=%zu/%zu/%zu/%zu/%zu nat_npc=%d(L%d/D%d/P%d)",
+                      wsMb, privMb, (unsigned long)handles, (long long)rp.uobjects, (unsigned long long)g_lastEpoch,
+                      (unsigned)nola::watchdog::Watchdog::get().hang_count(),
+                      nrP, nrSeen, lappsN, rappsN,
+                      rp.cache_all, rp.cache_first, rp.cache_path, rp.cache_fn, rp.cache_po,
+                      np.host_npcs, np.copies_live, np.copies_dead, np.copies_parked);
+        return std::string(b);
+    }
+    std::string perf_report(std::string_view sub)
+    {
+        if (sub == "reset")
+        {
+            perf_reset_window();
+            return "NOLA perf: window counters reset";
+        }
+        if (sub == "sys") return sys_line();
+        if (sub == "net")
+        {
+            std::string o = "NOLA perf net:\n";
+            if (auto fn = net_status_fn()) o += "  relay: " + fn() + "\n";
+            if (auto fn = steam_status_fn()) o += "  steam: " + fn() + "\n";
+            auto& B = bridge();
+            size_t nrP = 0, nrSeen = 0;
+            {
+                std::lock_guard<std::recursive_mutex> g(B.mu);
+                for (const auto& vw : B.vw) { nrP += vw.nr.p.size(); nrSeen += vw.nr.seen.size(); }
+            }
+            char b[160];
+            std::snprintf(b, sizeof b, "  bridge: out=%lld in=%lld netrel_pending=%zu netrel_seen=%zu",
+                          (long long)B.outs, (long long)B.ins, nrP, nrSeen);
+            o += b;
+            return o;
+        }
+        bool showAll = (sub == "all");
+        std::string o = "NOLA perf:\n";
+        {
+            char b[240];
+            double fps = g_lastFgFrames > 0 ? (double)g_lastFgFrames / 10.0 : 0.0;
+            std::snprintf(b, sizeof b, "  frame(10s): %.1f fps max_gap=%.0fms bkt=<16:%u,33:%u,50:%u,100:%u,100+:%u nola=%.2f/%.1fms\n",
+                          fps, g_lastFgMaxMs, g_lastFgBkt[0], g_lastFgBkt[1], g_lastFgBkt[2], g_lastFgBkt[3], g_lastFgBkt[4],
+                          g_lastFgNolaAvg, g_lastFgNolaMax);
+            o += b;
+        }
+        struct TopR { std::string name; double dms, dmx, ms, mx; int64_t dn, n; int dover, errs; bool off; };
+        std::vector<TopR> rows;
+        for (auto& r : sched().rows)
+            rows.push_back({std::string(mod_name(r.m)) + "/" + r.name, r.dms, r.dmx, r.ms, r.mx, r.dn, r.n, r.dover, r.errs, r.off});
+        std::sort(rows.begin(), rows.end(), [](const TopR& a, const TopR& b) { return a.dms != b.dms ? a.dms > b.dms : a.ms > b.ms; });
+        size_t lim = showAll ? rows.size() : std::min<size_t>(rows.size(), 5);
+        o += showAll ? "  x0 rows (all):\n" : "  x0 top 5 (window):\n";
+        for (size_t i = 0; i < lim; ++i)
+        {
+            auto& r = rows[i];
+            if (!showAll && r.dn == 0 && r.dms < 0.01) continue;
+            char b[200];
+            std::snprintf(b, sizeof b, "    %-22s win=%.1fms max=%.2fms n=%lld >8=%d (tot=%.1fms err=%d%s)\n",
+                          r.name.c_str(), r.dms, r.dmx, (long long)r.dn, r.dover, r.ms, r.errs, r.off ? " OFF" : "");
+            o += b;
+        }
+        NatPerfInfo np = nat_perf_fn() ? nat_perf_fn()(false) : NatPerfInfo{};
+        if (np.ok)
+        {
+            std::vector<NatStepPerf> ns = np.steps;
+            if (!showAll) std::sort(ns.begin(), ns.end(), [](const NatStepPerf& a, const NatStepPerf& b) { return a.dms > b.dms; });
+            int64_t tcbExc = 0;
+            for (auto& st : np.steps) tcbExc += st.exc;
+            char nh[160];
+            std::snprintf(nh, sizeof nh, "  nat tick_cb: last=%.2fms(top=%s %.2fms) tcb_exc=%lld nat_pe=%lld npcs=%d(L%d/D%d/P%d)\n",
+                          np.last_ms, np.last_top, np.last_top_ms, (long long)tcbExc, (long long)np.pe_fail,
+                          np.host_npcs, np.copies_live, np.copies_dead, np.copies_parked);
+            o += nh;
+            size_t nlim = showAll ? ns.size() : std::min<size_t>(ns.size(), 4);
+            for (size_t i = 0; i < nlim; ++i)
+            {
+                auto& st = ns[i];
+                if (!showAll && st.dms < 0.05 && st.exc == 0) continue;
+                char sb[160];
+                std::snprintf(sb, sizeof sb, "    nat/%-8s win=%.1fms max=%.2fms n=%lld >8=%d exc=%lld\n",
+                              st.name, st.dms, st.dmx, (long long)st.dn, st.dover, (long long)st.exc);
+                o += sb;
+            }
+        }
+        RefPerf rp = ref_perf_fn() ? ref_perf_fn()(false) : RefPerf{};
+        {
+            char fb[220];
+            std::snprintf(fb, sizeof fb, "  ref/drops: post_drop=%lld hook_drop=%lld pe_fail=%lld no_fn=%lld findall=%lld(hit=%lld %.1fms max=%.1fms)\n",
+                          (long long)sched().dropped, (long long)rp.hdrop, (long long)rp.pe_fail, (long long)rp.no_fn,
+                          (long long)rp.find_calls, (long long)rp.find_hits, rp.find_ms, rp.find_max_ms);
+            o += fb;
+            size_t flim = showAll ? rp.top_finds.size() : std::min<size_t>(rp.top_finds.size(), 3);
+            for (size_t i = 0; i < flim; ++i)
+            {
+                auto& f = rp.top_finds[i];
+                char cb[160];
+                std::snprintf(cb, sizeof cb, "    FindAllOf %-24s calls=%lld hits=%lld ms=%.1f max=%.2f last_n=%lld\n",
+                              f.cls.c_str(), (long long)f.calls, (long long)f.hits, f.ms, f.max_ms, (long long)f.last_n);
+                o += cb;
+            }
+        }
+        o += "  " + sys_line();
+        if (auto fn = detour_status_fn()) o += "\n  hooks: " + fn();
+        auto scopes = nola::perf::Registry::get().snapshot(false);
+        if (!scopes.empty())
+        {
+            o += "\n  scopes:";
+            for (size_t i = 0; i < scopes.size() && i < 6; ++i)
+            {
+                char sb[128];
+                std::snprintf(sb, sizeof sb, " %s=%.1f/%.2fms(%lld)", scopes[i].first.c_str(), scopes[i].second.ms, scopes[i].second.mx, (long long)scopes[i].second.n);
+                o += sb;
+            }
+        }
+        if (auto fn = net_status_fn()) o += "\n  relay: " + fn();
+        if (auto fn = steam_status_fn()) o += "\n  steam: " + fn();
+        return o;
+    }
+    void record_phase(const char* name, double ms)
+    {
+        sched().note_top(name ? name : "?", ms);
+    }
+    void perf_reset_window()
+    {
+        for (auto& r : sched().rows) { r.dn = 0; r.dms = 0; r.dmx = 0; r.dover = 0; }
+        if (auto fn = ref_perf_fn()) fn(true);
+        if (auto fn = nat_perf_fn()) fn(true);
+    }
+    std::string perf_window_line(bool reset_win)
+    {
+        struct TopR { std::string name; double dms, dmx; int64_t dn; int dover; };
+        std::vector<TopR> tops;
+        for (auto& r : sched().rows)
+        {
+            if (r.dn > 0 || r.dms > 0 || r.dover > 0)
+                tops.push_back({std::string(mod_name(r.m)) + "/" + r.name, r.dms, r.dmx, r.dn, r.dover});
+            if (reset_win) { r.dn = 0; r.dms = 0; r.dmx = 0; r.dover = 0; }
+        }
+        std::sort(tops.begin(), tops.end(), [](const TopR& a, const TopR& b) { return a.dms > b.dms; });
+        std::string o = "NOLA perf 60 s: top=[";
+        for (size_t i = 0; i < tops.size() && i < 5; ++i)
+        {
+            char b[128];
+            std::snprintf(b, sizeof b, "%s%s %.1f/%.1fms(%lld%s)", i ? ", " : "", tops[i].name.c_str(), tops[i].dms, tops[i].dmx, (long long)tops[i].dn,
+                          tops[i].dover ? ",>8" : "");
+            o += b;
+        }
+        o += "]";
+        RefPerf rp = ref_perf_fn() ? ref_perf_fn()(reset_win) : RefPerf{};
+        NatPerfInfo np = nat_perf_fn() ? nat_perf_fn()(reset_win) : NatPerfInfo{};
+        if (np.ok)
+        {
+            std::vector<NatStepPerf> ns = np.steps;
+            std::sort(ns.begin(), ns.end(), [](const NatStepPerf& a, const NatStepPerf& b) { return a.dms > b.dms; });
+            o += " nat=[";
+            int shown = 0;
+            int64_t tcbExc = 0;
+            for (auto& st : np.steps) tcbExc += st.exc;
+            for (auto& st : ns)
+            {
+                if (st.dms < 0.05 && st.exc == 0) continue;
+                char b[96];
+                std::snprintf(b, sizeof b, "%s%s %.1f/%.1fms", shown ? ", " : "", st.name, st.dms, st.dmx);
+                o += b;
+                if (++shown >= 4) break;
+            }
+            char nb[128];
+            std::snprintf(nb, sizeof nb, "] tcb_exc=%lld nat_pe=%lld", (long long)tcbExc, (long long)np.pe_fail);
+            o += nb;
+        }
+        char tail[256];
+        std::string topFind = rp.top_finds.empty() ? "-" : (rp.top_finds[0].cls + ":" + std::to_string((long long)rp.top_finds[0].calls) + "/" + std::to_string((int)(rp.top_finds[0].ms + 0.5)) + "ms");
+        std::snprintf(tail, sizeof tail, " drops=post:%lld/hook:%lld pe_fail=%lld no_fn=%lld findall=%lld(hit=%lld %.1fms max=%.1fms top=%s)",
+                      (long long)sched().dropped, (long long)rp.hdrop, (long long)rp.pe_fail, (long long)rp.no_fn,
+                      (long long)rp.find_calls, (long long)rp.find_hits, rp.find_ms, rp.find_max_ms, topFind.c_str());
+        o += tail;
         return o;
     }
 
@@ -465,6 +729,7 @@ namespace x0::in
             return o;
         }
         if (c == "status") return status_text(a.size() >= 2 ? a[1] : std::string());
+        if (c == "perf") return perf_report(a.size() >= 2 ? a[1] : std::string("top"));
         if (c == "port")
         {
             std::string o = "cpp_port=" + flag("cpp_port").str();
@@ -523,23 +788,55 @@ namespace x0::in
         static bool inited = false;
         double t = now();
         g_fStart = t;
+        nola::watchdog::Watchdog::get().beat(g_lastEpoch);
+        nola::watchdog::Watchdog::get().set_phase("frame_start");
+        sched().topName.clear();
+        sched().topMs = 0;
         {
-            static double fl_last = -1, fl_max = 0, fl_stat = -1;
-            static int64_t fl_n = 0;
-            if (fl_last > 0) fl_max = std::max(fl_max, t - fl_last);
-            if (fl_last > 0 && (t - fl_last) * 1000 >= fd("stallms", 250))
-                logf("NOLA stall: gap=%.0f ms mod_prev=%.0f ms top=%s %.0f ms", (t - fl_last) * 1000, g_prevMod, g_prevTop.empty() ? "-" : g_prevTop.c_str(), g_prevTopMs);
+            static double fl_last = -1, fl_stat = -1;
+            if (fl_last > 0)
+            {
+                double gap = t - fl_last;
+                double gapMs = gap * 1000.0;
+                g_fgMax = std::max(g_fgMax, gap);
+                if (gapMs < 16.0) ++g_fgBkt[0];
+                else if (gapMs < 33.0) ++g_fgBkt[1];
+                else if (gapMs < 50.0) ++g_fgBkt[2];
+                else if (gapMs < 100.0) ++g_fgBkt[3];
+                else ++g_fgBkt[4];
+                static const Flag f_stallms{"stallms", 250.0};
+                if (gapMs >= f_stallms.d())
+                    logf("NOLA stall: gap=%.0f ms mod_prev=%.1f ms top=%s %.1f ms nat_prev=%.1f ms nat_top=%s %.1f ms",
+                         gapMs, g_prevMod, g_prevTop.empty() ? "-" : g_prevTop.c_str(), g_prevTopMs,
+                         g_prevNat, g_prevNatTop.empty() ? "-" : g_prevNatTop.c_str(), g_prevNatTopMs);
+            }
             fl_last = t;
-            ++fl_n;
+            ++g_fgN;
             if (fl_stat < 0) fl_stat = t;
             else if (t - fl_stat >= 10)
             {
-                logf("NOLA framegap 10 s: frames=%lld frame_gap_max=%.0f ms", (long long)fl_n, fl_max * 1000);
-                fl_stat = t; fl_max = 0; fl_n = 0;
+                double avgNola = g_fgN > 0 ? g_fgNolaSum / (double)g_fgN : 0.0;
+                g_lastFgFrames = g_fgN;
+                g_lastFgMaxMs = g_fgMax * 1000.0;
+                g_lastFgNolaAvg = avgNola;
+                g_lastFgNolaMax = g_fgNolaMax;
+                for (int i = 0; i < 5; ++i) g_lastFgBkt[i] = g_fgBkt[i];
+                logf("NOLA framegap 10 s: frames=%lld frame_gap_max=%.0f ms bkt=<16:%u,33:%u,50:%u,100:%u,100+:%u nola_avg=%.2f ms nola_max=%.1f ms",
+                     (long long)g_fgN, g_fgMax * 1000.0, g_fgBkt[0], g_fgBkt[1], g_fgBkt[2], g_fgBkt[3], g_fgBkt[4], avgNola, g_fgNolaMax);
+                fl_stat = t; g_fgMax = 0; g_fgN = 0;
+                g_fgNolaSum = 0; g_fgNolaMax = 0;
+                for (int i = 0; i < 5; ++i) g_fgBkt[i] = 0;
             }
         }
-        flags_poll(t, false);
-        if (auto fn = world_epoch_fn()) fn();
+        auto phase = [](const char* n, auto&& fn) {
+            nola::watchdog::Watchdog::get().set_phase(n);
+            auto c0 = std::chrono::steady_clock::now();
+            fn();
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            sched().note_top(n, ms);
+        };
+        phase("x0/flags", [&] { flags_poll(t, false); });
+        if (auto fn = world_epoch_fn()) phase("x0/epoch", [&] { g_lastEpoch = fn(); });
         if (!inited)
         {
             inited = true;
@@ -555,10 +852,22 @@ namespace x0::in
                 std::snprintf(b, sizeof b, "NOLA x0 60 s: out=%lld in=%lld peer=%d live=%d nonce=%s ", (long long)B.outs, (long long)B.ins, (int)B.peer.p.state, (int)B.peer.p.live,
                               B.nonce.c_str());
                 log(std::string(b) + status_text(""));
+                log(perf_window_line(true));
+                log(sys_line());
             });
         }
-        bridge().dispatch();
         {
+            nola::watchdog::Watchdog::get().set_phase("x0/dispatch");
+            auto& B = bridge();
+            B.top_con_name.clear();
+            B.top_con_ms = 0;
+            auto c0 = std::chrono::steady_clock::now();
+            B.dispatch();
+            double dms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            std::string dname = (!B.top_con_name.empty() && B.top_con_ms > 0.5) ? ("x0/dispatch(" + B.top_con_name + ")") : "x0/dispatch";
+            sched().note_top(dname, dms);
+        }
+        phase("x0/logs", [] {
             auto& B = bridge();
             std::vector<std::string> l;
             {
@@ -566,16 +875,35 @@ namespace x0::in
                 l.swap(B.logs);
             }
             for (auto& s : l) log(s);
-        }
-        keys_tick();
-        cmd_poll();
+        });
+        phase("x0/keys", [] { keys_tick(); });
+        phase("x0/cmd", [] { cmd_poll(); });
+        nola::watchdog::Watchdog::get().set_phase("x0/sched");
         sched().tick(t);
     }
 
     void x0_tick_end()
     {
+        nola::watchdog::Watchdog::get().end_tick();
         g_prevMod = g_fStart > 0 ? (now() - g_fStart) * 1000 : 0;
         g_prevTop = sched().topName;
         g_prevTopMs = sched().topMs;
+        if (auto fn = nat_frame_fn())
+        {
+            const char* nt = "-";
+            double ntms = 0;
+            g_prevNat = fn(nt, ntms);
+            g_prevNatTop = nt ? nt : "-";
+            g_prevNatTopMs = ntms;
+        }
+        else
+        {
+            g_prevNat = 0;
+            g_prevNatTop = "-";
+            g_prevNatTopMs = 0;
+        }
+        double tot = g_prevMod + g_prevNat;
+        g_fgNolaSum += tot;
+        if (tot > g_fgNolaMax) g_fgNolaMax = tot;
     }
 }

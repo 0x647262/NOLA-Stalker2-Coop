@@ -136,7 +136,13 @@ namespace x0::in
         "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict";
 
     static FlagNotify g_notify;
+    static HcAdoptHook g_hc_hook;
     void flags_set_notify(FlagNotify n) { g_notify = std::move(n); }
+    void flags_set_hc_hook(HcAdoptHook h)
+    {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        g_hc_hook = std::move(h);
+    }
     struct FlagNote { std::string k; Val before, after; };
     static void fire_notes(const std::vector<FlagNote>& notes)
     {
@@ -266,12 +272,20 @@ namespace x0::in
                 if (it == m.end() || !it->second.has_def || dev_locked(l.k)) continue;
                 FlagEnt& en = it->second;
                 bool adopted = ad.count(l.k) != 0;
+                bool ext_adopted = false;
+                Val ext_own;
+                if (!adopted && g_hc_hook.get_own && g_hc_hook.get_own(l.k, ext_own)) ext_adopted = true;
                 auto oi = own.find(l.k);
-                Val cur = adopted && oi != own.end() ? oi->second : en.v;
+                Val cur = adopted && oi != own.end() ? oi->second : (ext_adopted ? ext_own : en.v);
                 Val nv = coerce(cur, en.def, en.has_def, l.v);
                 if (nv == cur) continue;
                 if (logs && (all || !en.lua_known)) logs->push_back("AVATAR flags: " + l.k + " " + cur.str() + " -> " + nv.str());
                 if (adopted) { own[l.k] = nv; continue; }
+                if (ext_adopted)
+                {
+                    if (g_hc_hook.set_own) g_hc_hook.set_own(l.k, nv);
+                    continue;
+                }
                 if (!first.count(l.k)) first[l.k] = en.v;
                 en.v = nv;
                 en.sync_atomics();
@@ -661,12 +675,12 @@ namespace x0
     int64_t Flag::i() const
     {
         const auto* e = static_cast<const in::FlagEnt*>(res());
-        return e->ak.load(std::memory_order_acquire) == Val::nil ? 0 : e->ai.load(std::memory_order_relaxed);
+        return e->ak.load(std::memory_order_acquire) == Val::nil ? defI_ : e->ai.load(std::memory_order_relaxed);
     }
     double Flag::d() const
     {
         const auto* e = static_cast<const in::FlagEnt*>(res());
-        return e->ak.load(std::memory_order_acquire) == Val::nil ? 0.0 : e->ad.load(std::memory_order_relaxed);
+        return e->ak.load(std::memory_order_acquire) == Val::nil ? defD_ : e->ad.load(std::memory_order_relaxed);
     }
     std::string Flag::s() const
     {
@@ -707,23 +721,35 @@ namespace x0::in
             load_default_tables(F, &flag_logs());
             force = true;
         }
-        bool read = force || t - g_lastRead >= 5;
+        bool read = force;
+        uint64_t stat_sig = g_sig;
+        bool have_stat = false;
         if (!read && t - g_lastStat >= 1)
         {
             g_lastStat = t;
+            have_stat = true;
             WIN32_FILE_ATTRIBUTE_DATA a{};
-            uint64_t sig = 0;
+            stat_sig = 0;
             if (GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
-                sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^ ((uint64_t)a.nFileSizeLow << 7);
-            if (sig != g_sig) read = true;
+                stat_sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^ ((uint64_t)a.nFileSizeLow << 7);
+            if (stat_sig != g_sig) read = true;
         }
         if (read)
         {
             g_lastRead = t;
             g_lastStat = t;
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            if (GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
-                g_sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^ ((uint64_t)a.nFileSizeLow << 7);
+            if (have_stat)
+            {
+                g_sig = stat_sig;
+            }
+            else
+            {
+                WIN32_FILE_ATTRIBUTE_DATA a{};
+                if (GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
+                    g_sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^ ((uint64_t)a.nFileSizeLow << 7);
+                else
+                    g_sig = 0;
+            }
             std::string text;
             if (read_text(bridge_file(L"flags.txt"), text)) F.apply_text(text, &flag_logs(), g_applied && Flag{"cpp_port"}.i() == 1);
             if (!g_applied) { g_applied = true; if (Flag{"cpp_port"}.i() == 1) flag_logs().push_back(summary_line()); }

@@ -771,6 +771,28 @@ int g_dupfix = -1;
             };
             on_flag(Mod::x0, "", [](const std::string&, const Val&, const Val&) { g_flagsDirty = true; });
             status(Mod::x0, [] { return s2nat::b164_status(); });
+            nat_frame_fn() = [](const char*& top_name, double& top_ms) -> double {
+                return s2nat::last_tick_ms(top_name, top_ms);
+            };
+            nat_perf_fn() = [](bool reset_win) -> NatPerfInfo {
+                s2nat::Perf sp = s2nat::perf_snapshot(reset_win);
+                NatPerfInfo o;
+                o.ok = true;
+                o.last_ms = sp.last_ms;
+                o.last_top = sp.last_top;
+                o.last_top_ms = sp.last_top_ms;
+                o.pe_fail = sp.pe_fail;
+                o.no_fn = sp.no_fn;
+                o.host_npcs = sp.host_npcs;
+                o.copies_live = sp.copies_live;
+                o.copies_dead = sp.copies_dead;
+                o.copies_parked = sp.copies_parked;
+                o.cp_cap_hits = sp.cp_cap_hits;
+                o.steps.reserve(sp.steps.size());
+                for (auto& st : sp.steps)
+                    o.steps.push_back({st.name, st.dn, st.n, st.dms, st.dmx, st.ms, st.mx, st.dover, st.over, st.exc});
+                return o;
+            };
         }
         ::x0::ModReg g_reg(Mod::x0, "nat", &init);
     }

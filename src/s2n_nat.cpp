@@ -90,7 +90,11 @@ namespace
         MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
         return w;
     }
-    auto logl(const std::string& s) -> void { S2FR(x0::fr::on_log(s)); Output::send<LogLevel::Default>(STR("{}\n"), u2w(s)); }
+    auto logl(const std::string& s) -> void
+    {
+        S2FR(x0::fr::on_log(s));
+        Output::send<LogLevel::Default>(STR("[NOLA:{}] {}\n"), u2w(x0::role()), u2w(s));
+    }
     auto wall_ms_now() -> long long
     {
         FILETIME ft;
@@ -597,15 +601,29 @@ namespace
         return std::max(4000.0, g_cls[i].hpmax + 1.0);
     }
     auto local_garbage(UObject* r) -> bool;
+    auto pawn_scan_cached(std::vector<UObject*>& out) -> void
+    {
+        static std::vector<UObject*> cache;
+        static double cacheAt = -1e9;
+        double now = now_s();
+        out.clear();
+        if (now - cacheAt >= 0.20)
+        {
+            cache.clear();
+            UObjectGlobals::FindAllOf(STR("Pawn"), cache);
+            cacheAt = now;
+        }
+        out.reserve(cache.size());
+        for (UObject* o : cache)
+            if (o && !o->HasAnyFlags(RF_ClassDefaultObject) && !local_garbage(o)) out.push_back(o);
+    }
     auto cls_all(std::vector<UObject*>& out, std::vector<UObject*>* rawPawns = nullptr) -> void
     {
         std::vector<UObject*> localAll;
         std::vector<UObject*>& all = rawPawns ? *rawPawns : localAll;
-        all.clear();
-        UObjectGlobals::FindAllOf(STR("Pawn"), all);
+        pawn_scan_cached(all);
         for (UObject* o : all)
         {
-            if (!o || o->HasAnyFlags(RF_ClassDefaultObject) || local_garbage(o)) continue;
             int ci = cls_of(o);
             if (ci >= 0 && (C.natmut || !g_cls[ci].mut)) out.push_back(o);
         }
@@ -7689,7 +7707,7 @@ namespace
     auto ds_pawns(std::unordered_map<uint32_t, UObject*>& by) -> void
     {
         std::vector<UObject*> all;
-        UObjectGlobals::FindAllOf(STR("Pawn"), all);
+        pawn_scan_cached(all);
         ds_pawns_from(all, by);
     }
     auto ds_cat_obj(uint32_t atk, UObject* o) -> int
@@ -10532,19 +10550,49 @@ namespace
         g_nwCur.store(next, std::memory_order_release);
         if (n > g_nwMaxN) g_nwMaxN = n;
     }
+    static constexpr int kTcbN = 9;
+    static const char* kTcbNames[kTcbN] = {"ag", "cp", "dmg", "ds", "in", "bul", "kin", "nw", "poll"};
+    struct TcbStat
+    {
+        int64_t n = 0, dn = 0, exc = 0;
+        double ms = 0, mx = 0, dms = 0, dmx = 0;
+        int over = 0, dover = 0;
+    };
+    TcbStat g_tcbStat[kTcbN]{};
+    double g_tcbLastMs = 0, g_tcbLastTopMs = 0;
+    int g_tcbLastTopIdx = -1;
+
     auto tick_cb() -> void
     {
         g_gtid = GetCurrentThreadId();
-        try { ag_tick(); } catch (...) {}
-        try { cp_refresh(); } catch (...) { cp_publish_empty(); }
-        try { dmg_tick(); } catch (...) {}
-        try { ds_tick(); } catch (...) {}
-        try { in_tick(); } catch (...) {}
-        try { bullet_frame(); } catch (...) { ++g_bExc; }
-        try { kin_frame(); } catch (const std::exception& ex) { ++K.errs; K.lastErr = std::string("natkin: ") + ex.what(); } catch (...) { ++K.errs; K.lastErr = "natkin"; }
-        try { nw_refresh(); } catch (...) { nw_publish_empty(); }
-        if (!C.natpoll) return;
-        try { poll_in(); } catch (const std::exception& ex) { ++K.errs; K.lastErr = std::string("natpoll: ") + ex.what(); } catch (...) { ++K.errs; K.lastErr = "natpoll"; }
+        auto f0 = Clock::now();
+        double topMs = 0;
+        int topIdx = -1;
+        auto run = [&](int idx, auto&& fn) {
+            auto c0 = Clock::now();
+            fn();
+            double ms = std::chrono::duration<double, std::milli>(Clock::now() - c0).count();
+            auto& s = g_tcbStat[idx];
+            ++s.n; ++s.dn;
+            s.ms += ms; s.dms += ms;
+            if (ms > s.mx) s.mx = ms;
+            if (ms > s.dmx) s.dmx = ms;
+            if (ms > 8.0) { ++s.over; ++s.dover; }
+            if (ms > topMs) { topMs = ms; topIdx = idx; }
+        };
+        run(0, [] { try { ag_tick(); } catch (...) { ++g_tcbStat[0].exc; } });
+        run(1, [] { try { cp_refresh(); } catch (...) { ++g_tcbStat[1].exc; cp_publish_empty(); } });
+        run(2, [] { try { dmg_tick(); } catch (...) { ++g_tcbStat[2].exc; } });
+        run(3, [] { try { ds_tick(); } catch (...) { ++g_tcbStat[3].exc; } });
+        run(4, [] { try { in_tick(); } catch (...) { ++g_tcbStat[4].exc; } });
+        run(5, [] { try { bullet_frame(); } catch (...) { ++g_tcbStat[5].exc; ++g_bExc; } });
+        run(6, [] { try { kin_frame(); } catch (const std::exception& ex) { ++g_tcbStat[6].exc; ++K.errs; K.lastErr = std::string("natkin: ") + ex.what(); } catch (...) { ++g_tcbStat[6].exc; ++K.errs; K.lastErr = "natkin"; } });
+        run(7, [] { try { nw_refresh(); } catch (...) { ++g_tcbStat[7].exc; nw_publish_empty(); } });
+        if (C.natpoll)
+            run(8, [] { try { poll_in(); } catch (const std::exception& ex) { ++g_tcbStat[8].exc; ++K.errs; K.lastErr = std::string("natpoll: ") + ex.what(); } catch (...) { ++g_tcbStat[8].exc; ++K.errs; K.lastErr = "natpoll"; } });
+        g_tcbLastMs = std::chrono::duration<double, std::milli>(Clock::now() - f0).count();
+        g_tcbLastTopMs = topMs;
+        g_tcbLastTopIdx = topIdx;
     }
     auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool;
     auto lua_client(const LuaMadeSimple::Lua& lua) -> int
@@ -11400,6 +11448,36 @@ namespace s2nat
             nola::diag::note("P1|nat|feed", "feed", now, [&] {
                 return "NOLA P1 nat feed: bytes=" + std::to_string(g_feedText.size());
             });
+    }
+    double last_tick_ms(const char*& top_name, double& top_ms)
+    {
+        top_name = (g_tcbLastTopIdx >= 0 && g_tcbLastTopIdx < kTcbN) ? kTcbNames[g_tcbLastTopIdx] : "-";
+        top_ms = g_tcbLastTopMs;
+        return g_tcbLastMs;
+    }
+    Perf perf_snapshot(bool reset_win)
+    {
+        Perf p;
+        p.last_ms = g_tcbLastMs;
+        p.last_top = (g_tcbLastTopIdx >= 0 && g_tcbLastTopIdx < kTcbN) ? kTcbNames[g_tcbLastTopIdx] : "-";
+        p.last_top_ms = g_tcbLastTopMs;
+        p.steps.reserve(kTcbN);
+        for (int i = 0; i < kTcbN; ++i)
+        {
+            auto& s = g_tcbStat[i];
+            p.steps.push_back({kTcbNames[i], s.dn, s.n, s.dms, s.dmx, s.ms, s.mx, s.dover, s.over, s.exc});
+            if (reset_win) { s.dn = 0; s.dms = 0; s.dmx = 0; s.dover = 0; }
+        }
+        p.pe_fail = g_peFail;
+        p.no_fn = g_noFn;
+        p.host_npcs = (int)K.E.size();
+        for (auto& [k, e] : K.E)
+        {
+            if (e.st == LIVE) ++p.copies_live;
+            else if (e.st == DEAD) ++p.copies_dead;
+            else if (e.st == PARK) ++p.copies_parked;
+        }
+        return p;
     }
 }
 

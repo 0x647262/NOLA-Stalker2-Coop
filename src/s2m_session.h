@@ -227,6 +227,17 @@ public:
     bool sentinelPeer(long long peerWallMs, long long& out) const;
     bool sentinelPeerView(int view, long long peerWallMs, long long& out) const;
     bool hcAdopted(const std::string& key) const { return hc_.ad.count(key) != 0; }
+    bool hcOwn(const std::string& key, Val& out) const
+    {
+        if (!hc_.ad.count(key)) return false;
+        auto it = hc_.own.find(key);
+        out = (it != hc_.own.end()) ? it->second : Val{};
+        return true;
+    }
+    void hcSetOwn(const std::string& key, const Val& v)
+    {
+        if (hc_.ad.count(key)) hc_.own[key] = v;
+    }
     std::string headTimeFields();
     bool emNoSave() const { return em_.noSave; }
     bool emGod() const { return !em_.god.empty(); }

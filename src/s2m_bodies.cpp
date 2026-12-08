@@ -1820,6 +1820,8 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
+    static std::atomic<uint64_t> g_roLkMiss{0}, g_lnLkMiss{0}, g_abLkMiss{0};
+
     void ro_post(uint8_t* m)
     {
         const uint64_t ma = (uint64_t)m;
@@ -1828,7 +1830,8 @@ namespace
             RoHook& h = roh(i);
             if (h.mesh.load(std::memory_order_relaxed) != ma) continue;
             std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
-            if (!g.owns_lock() || h.mesh.load(std::memory_order_relaxed) != ma || GetTickCount64() - h.at > 500) return;
+            if (!g.owns_lock()) { g_roLkMiss.fetch_add(1, std::memory_order_relaxed); return; }
+            if (h.mesh.load(std::memory_order_relaxed) != ma || GetTickCount64() - h.at > 500) return;
             if (h.capReq && !h.capDone && ro_cap_seh(m, h)) h.capDone = true;
             if (h.tg.empty()) return;
             h.hits++;
@@ -2253,7 +2256,8 @@ namespace
             LnHook& h = lnh(i);
             if (h.mesh.load(std::memory_order_relaxed) != ma) continue;
             std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
-            if (!g.owns_lock() || h.mesh.load(std::memory_order_relaxed) != ma || std::fabs(h.deg) < 0.05 || GetTickCount64() - h.at > 500) return;
+            if (!g.owns_lock()) { g_lnLkMiss.fetch_add(1, std::memory_order_relaxed); return; }
+            if (h.mesh.load(std::memory_order_relaxed) != ma || std::fabs(h.deg) < 0.05 || GetTickCount64() - h.at > 500) return;
             h.hits++;
             if (ln_apply_seh(m, h.st, h.ax, h.deg, h.n)) h.done++;
             return;
@@ -2437,7 +2441,7 @@ namespace
         if (!g_abOn.load()) return;
         uint64_t a = (uint64_t)m;
         std::unique_lock<std::mutex> g(g_abm, std::try_to_lock);
-        if (!g.owns_lock()) return;
+        if (!g.owns_lock()) { g_abLkMiss.fetch_add(1, std::memory_order_relaxed); return; }
         if (a == g_abCap.mesh && g_abCap.n > 0)
         {
             if (ab_cap_seh(m, g_abCap.buf.data(), g_abCap.n)) { g_abCap.at = g_abCap.hookAt = x0::now(); g_abCap.cnt++; }
@@ -6066,6 +6070,8 @@ X0_MODULE(bodies)
         St& s = S();
         Pl& p = s.pl[0];
         std::string o = fmt("bodies: puppet=%s estado=%s target=%s dano_total=%.1f far=%s gate=%s", tf(valid(p.pup.pawn)), m01::puppet_state().c_str(), tf(valid(p.tgt.pawn)), p.dmg.total, tf(p.far.on), tf(s.wg.open));
+        uint64_t rm = g_roLkMiss.load(std::memory_order_relaxed), lm = g_lnLkMiss.load(std::memory_order_relaxed), am = g_abLkMiss.load(std::memory_order_relaxed);
+        if (rm || lm || am) o += fmt(" lkmiss=%llu/%llu/%llu", (unsigned long long)rm, (unsigned long long)lm, (unsigned long long)am);
         if (multi())
         {
             for (int v = 0; v < x0::views(); ++v)

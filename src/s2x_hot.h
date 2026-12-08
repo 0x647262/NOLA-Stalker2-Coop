@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 #include <polyhook2/Detour/x64Detour.hpp>
@@ -68,6 +69,15 @@ namespace x0::hot
     {
         std::lock_guard<std::mutex> g(reg().mu);
         reg().downs.push_back(std::move(f));
+    }
+
+    inline std::string detour_summary()
+    {
+        std::lock_guard<std::mutex> g(reg().mu);
+        size_t total = reg().dets.size(), hooked = 0;
+        for (auto* d : reg().dets) if (d && d->isHooked()) ++hooked;
+        return std::to_string(hooked) + "/" + std::to_string(total) + " detours, " +
+               std::to_string(reg().cbs.size()) + " cbs, " + std::to_string(reg().ufns.size()) + " ufn";
     }
 
     RC::CppUserModBase* wrap(RC::CppUserModBase* m);

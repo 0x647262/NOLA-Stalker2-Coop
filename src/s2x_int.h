@@ -81,6 +81,13 @@ namespace x0::in
     using FlagNotify = std::function<void(const std::string&, const Val&, const Val&)>;
     void flags_set_notify(FlagNotify n);
 
+    struct HcAdoptHook
+    {
+        std::function<bool(const std::string&, Val&)> get_own;
+        std::function<void(const std::string&, const Val&)> set_own;
+    };
+    void flags_set_hc_hook(HcAdoptHook h);
+
     struct TagSpan
     {
         std::string_view tag;
@@ -171,6 +178,9 @@ namespace x0::in
         int64_t n = 0;
         double ms = 0, mx = 0;
         int over = 0, errs = 0;
+        int64_t dn = 0;
+        double dms = 0, dmx = 0;
+        int dover = 0;
         bool off = false;
     };
     struct Sched
@@ -193,10 +203,65 @@ namespace x0::in
         std::function<double()> clock;
         std::string topName;
         double topMs = 0;
+        void note_top(const std::string& name, double ms)
+        {
+            if (ms > topMs) { topMs = ms; topName = name; }
+        }
         void tick(double now);
         bool guard(const char* what, Mod m, int& errs, bool& off, const std::function<void()>& fn);
     };
     Sched& sched();
+
+    struct RefFindRow
+    {
+        std::string cls;
+        int64_t calls = 0, hits = 0, last_n = 0;
+        double ms = 0, max_ms = 0;
+    };
+    struct RefPerf
+    {
+        int64_t hdrop = 0, pe_fail = 0, no_fn = 0;
+        int64_t find_calls = 0, find_hits = 0;
+        double find_ms = 0, find_max_ms = 0;
+        std::vector<RefFindRow> top_finds;
+        size_t cache_all = 0, cache_first = 0, cache_path = 0, cache_fn = 0, cache_po = 0;
+        int64_t uobjects = 0;
+    };
+    using RefPerfFn = RefPerf (*)(bool reset_win);
+    RefPerfFn& ref_perf_fn();
+
+    struct NatStepPerf
+    {
+        const char* name = "";
+        int64_t dn = 0, n = 0;
+        double dms = 0, dmx = 0, ms = 0, mx = 0;
+        int dover = 0, over = 0;
+        int64_t exc = 0;
+    };
+    struct NatPerfInfo
+    {
+        bool ok = false;
+        double last_ms = 0;
+        const char* last_top = "-";
+        double last_top_ms = 0;
+        std::vector<NatStepPerf> steps;
+        int64_t pe_fail = 0, no_fn = 0;
+        int host_npcs = 0, copies_live = 0, copies_dead = 0, copies_parked = 0;
+        int64_t cp_cap_hits = 0;
+    };
+    using NatPerfFn = NatPerfInfo (*)(bool reset_win);
+    using NatFrameFn = double (*)(const char*& top_name, double& top_ms);
+    NatPerfFn& nat_perf_fn();
+    NatFrameFn& nat_frame_fn();
+    void record_phase(const char* name, double ms);
+    void perf_reset_window();
+    std::string perf_window_line(bool reset_win);
+    std::string sys_line();
+    std::string perf_report(std::string_view sub);
+    using NetStatusFn = std::string (*)();
+    NetStatusFn& net_status_fn();
+    NetStatusFn& steam_status_fn();
+    NetStatusFn& detour_status_fn();
 
     struct ModEnt
     {
@@ -294,6 +359,10 @@ namespace x0::in
         double proto_log_at = -100;
         std::string proto_err;
         int64_t nopawn = 0, noin = 0, reads = 0;
+        std::string top_prod_name;
+        double top_prod_ms = 0;
+        std::string top_con_name;
+        double top_con_ms = 0;
         struct Mbox
         {
             std::function<bool()> on;

@@ -173,6 +173,7 @@ namespace s2r
             std::string sid_;
             std::array<std::map<std::string, size_t>, MAXV> x1_tags_{};
             std::array<size_t, MAXV> x1_len_{};
+            std::array<uint64_t, MAXV> hdr_wseq_{};
         };
 
         class Assembler
@@ -186,6 +187,10 @@ namespace s2r
             const js::V* hdr() const { return has_hdr_ ? &hdr_ : nullptr; }
             uint64_t stale = 0;
             uint64_t hdr_n = 0;
+            uint64_t hdr_lost = 0;
+            double hdr_iat_max_ms = 0;
+            double hdr_jitter_ms = 0;
+            void reset_win_metrics() { hdr_lost = 0; hdr_iat_max_ms = 0; }
 
           private:
             struct Npc
@@ -196,6 +201,10 @@ namespace s2r
                 double at = 0;
             };
             bool has_hdr_ = false;
+            bool has_ws_ = false;
+            int64_t last_ws_ = 0;
+            double last_hdr_at_ = -1;
+            double last_iat_ms_ = 0;
             js::V hdr_;
             std::unordered_map<std::string, Npc> npcs_;
         };
@@ -247,7 +256,7 @@ namespace s2r
             uint64_t remaining_ = 0;
             uint64_t expected_wid_ = 0;
             bool expected_ok_ = false;
-            double last_recv_ = 0, last_stall_ = 0;
+            double last_recv_ = 0, last_stall_ = 0, start_at_ = 0;
             std::map<uint64_t, double> asked_;
             void* part_ = nullptr;
             double next_want_ = 0, map_at_ = 0, last_info_ask_ = 0;
@@ -308,7 +317,9 @@ namespace s2r
 
     struct Stats
     {
-        uint64_t sent = 0, bytes = 0, big = 0, maxlen = 0, recv = 0, lost = 0, senderr = 0, badlocal = 0, badpeer = 0, written = 0;
+        uint64_t sent = 0, bytes = 0, rx_bytes = 0, big = 0, maxlen = 0, recv = 0, lost = 0, senderr = 0, badlocal = 0, badpeer = 0, written = 0;
+        uint64_t hdr_lost = 0, out_coalesce = 0;
+        double hdr_iat_max_ms = 0, hdr_jitter_ms = 0;
         uint64_t stale = 0, apps = 0, npcs = 0;
         uint64_t tot_sent = 0, tot_recv = 0, tot_written = 0;
         uint64_t byes_rx = 0, byes_tx = 0;

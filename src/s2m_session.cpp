@@ -1786,9 +1786,17 @@ std::string Session::clockState() const {
     long long sentinel = -1;
     sentinelLocal(env_.wallMs(), sentinel);
     const Ck& ck = ck_[0];
-    return fmt("NOLA clock state: valid=%d rtt_ms=%.0f offset_ms=%.0f wall_skew_ms=%lld age_s=%.0f samples=%d rejected=%d time_wall0=%lld steady_age=%.0f sentinel=%lld",
+    std::string out = fmt("NOLA clock state: valid=%d rtt_ms=%.0f offset_ms=%.0f wall_skew_ms=%lld age_s=%.0f samples=%d rejected=%d time_wall0=%lld steady_age=%.0f sentinel=%lld",
                ck.valid ? 1 : 0, ck.rttMs, ck.offsetMs, (long long)ck.wallSkewLocalMs,
                ck.valid ? env_.clock() - ck.at : -1.0, ck.samples, ck.rejected, tb_.wall0, env_.clock() - tb_.steady0, sentinel);
+    for (int v = 1; v < kViews; ++v) {
+        const Ck& cv = ck_[v];
+        if (!cv.valid && cv.samples == 0 && env_.viewState(v) <= 0) continue;
+        out += fmt(" | v%d(pid=%d valid=%d rtt=%.0fms skew=%lldms age=%.0fs n=%d)",
+                   v, env_.viewPid(v), cv.valid ? 1 : 0, cv.rttMs, (long long)cv.wallSkewLocalMs,
+                   cv.valid ? env_.clock() - cv.at : -1.0, cv.samples);
+    }
+    return out;
 }
 
 void Session::hcGiveBack(const std::string& why, const std::string* only) {

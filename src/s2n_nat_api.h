@@ -111,4 +111,24 @@ namespace s2nat
     bool census_hk(int32_t uid);
     void feed_mode(bool on);
     void feed(std::string text, double now);
+    struct PerfStep
+    {
+        const char* name = "";
+        int64_t dn = 0, n = 0;
+        double dms = 0, dmx = 0, ms = 0, mx = 0;
+        int dover = 0, over = 0;
+        int64_t exc = 0;
+    };
+    struct Perf
+    {
+        double last_ms = 0;
+        const char* last_top = "-";
+        double last_top_ms = 0;
+        std::vector<PerfStep> steps;
+        int64_t pe_fail = 0, no_fn = 0;
+        int host_npcs = 0, copies_live = 0, copies_dead = 0, copies_parked = 0;
+        int64_t cp_cap_hits = 0;
+    };
+    Perf perf_snapshot(bool reset_win = false);
+    double last_tick_ms(const char*& top_name, double& top_ms);
 }

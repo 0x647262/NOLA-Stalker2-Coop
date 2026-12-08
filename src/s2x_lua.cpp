@@ -2,8 +2,15 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <chrono>
 #include "s2x_int.h"
+#include "s2x_fr.h"
 #include "s2x_hot.h"
+#include "nola_watchdog.h"
+#include "s2r_x0.h"
+#include "s2r_steam.h"
+
+extern "C" bool s2m_lshold_busy();
 
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <LuaMadeSimple/LuaMadeSimple.hpp>
@@ -88,12 +95,29 @@ namespace x0
         in::sink_init();
         if (in::g_tickOn) return;
         in::g_tickOn = true;
+        in::net_status_fn() = []() -> std::string { return s2r::x0_status(); };
+        in::steam_status_fn() = []() -> std::string { return s2r::steam_status(); };
+        in::detour_status_fn() = []() -> std::string { return x0::hot::detour_summary(); };
+        x0::hot::on_shutdown([] { nola::watchdog::Watchdog::get().stop(); });
+        x0::on_role(Mod::x0, [](const std::string&, const std::string& to) { nola::watchdog::Watchdog::get().set_role(to); });
         x0::hot::cb(Unreal::Hook::RegisterEngineTickPreCallback(
             [](Unreal::Hook::TCallbackIterationData<void>&, Unreal::UEngine*, float, bool) {
                 try
                 {
+                    static bool wdOn = false;
+                    if (!wdOn)
+                    {
+                        wdOn = true;
+                        nola::watchdog::Watchdog::get().start(
+                            bridge_dir(), role(), GetCurrentThreadId(),
+                            []() -> bool { return s2m_lshold_busy(); },
+                            [](const char* why) { x0::fr_trigger(why ? why : "hang"); });
+                    }
                     in::x0_tick_frame();
+                    nola::watchdog::Watchdog::get().set_phase("hooks");
+                    auto h0 = std::chrono::steady_clock::now();
                     in::hooks_tick();
+                    in::record_phase("x0/hooks", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - h0).count());
                     in::x0_tick_end();
                 }
                 catch (...)
