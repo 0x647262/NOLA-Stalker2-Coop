@@ -1,0 +1,187 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace s2m_evstream
+{
+    struct Entry
+    {
+        uint64_t seq = 0;
+        std::string ev;
+    };
+
+    struct Host
+    {
+        uint64_t epoch = 1;
+        uint64_t saveKh = 0;
+        std::vector<Entry> log;
+        uint64_t ackV[4] = {};
+
+        void reset(uint64_t newEpoch, uint64_t kh = 0)
+        {
+            epoch = newEpoch ? newEpoch : 1;
+            saveKh = kh;
+            log.clear();
+            for (auto& a : ackV) a = 0;
+        }
+
+        void set_save_kh(uint64_t kh) { saveKh = kh; }
+
+        void sync_from_log(const std::vector<std::string>& items, uint64_t newEpoch)
+        {
+            if (newEpoch != epoch || items.size() < log.size())
+            {
+                epoch = newEpoch ? newEpoch : 1;
+                log.clear();
+                for (auto& a : ackV) a = std::min<uint64_t>(a, items.size());
+            }
+            for (size_t i = log.size(); i < items.size(); ++i)
+                log.push_back({static_cast<uint64_t>(i + 1), items[i]});
+        }
+
+        uint64_t append(const std::string& ev)
+        {
+            uint64_t s = static_cast<uint64_t>(log.size() + 1);
+            log.push_back({s, ev});
+            return s;
+        }
+
+        void truncate(size_t newLen, uint64_t newEpoch)
+        {
+            if (newLen < log.size()) log.resize(newLen);
+            if (newEpoch) epoch = newEpoch;
+            for (auto& a : ackV)
+                if (a > newLen) a = newLen;
+        }
+
+        void on_ack(int v, std::string_view raw)
+        {
+            if (v < 0 || v >= 4 || raw.empty()) return;
+            size_t c = raw.find(',');
+            if (c == std::string_view::npos || c == 0 || c + 1 >= raw.size()) return;
+            uint64_t ep = 0, ack = 0;
+            if (!parse_u64(raw.substr(0, c), ep) || !parse_u64(raw.substr(c + 1), ack)) return;
+            if (ep != epoch) return;
+            if (ack > log.size()) ack = log.size();
+            if (ack > ackV[v]) ackV[v] = ack;
+        }
+
+        std::string emit(int v, size_t maxBatch = 12, size_t maxBytes = 900) const
+        {
+            if (v < 0 || v >= 4 || log.empty()) return {};
+            uint64_t from = ackV[v];
+            if (from >= log.size()) return {};
+            std::string out = "#EV:" + std::to_string(epoch) + "," + std::to_string(saveKh) + ";";
+            size_t sent = 0;
+            for (size_t i = static_cast<size_t>(from); i < log.size() && sent < maxBatch; ++i)
+            {
+                std::string piece = std::to_string(log[i].seq) + ":" + log[i].ev;
+                if (sent > 0 && out.size() + 1 + piece.size() > maxBytes) break;
+                if (sent > 0) out.push_back('|');
+                out += piece;
+                ++sent;
+            }
+            return sent > 0 ? out : std::string();
+        }
+
+        static bool parse_u64(std::string_view s, uint64_t& out)
+        {
+            if (s.empty()) return false;
+            uint64_t v = 0;
+            for (char ch : s)
+            {
+                if (ch < '0' || ch > '9') return false;
+                uint64_t d = static_cast<uint64_t>(ch - '0');
+                if (v > (UINT64_MAX - d) / 10) return false;
+                v = v * 10 + d;
+            }
+            out = v;
+            return true;
+        }
+    };
+
+    struct Client
+    {
+        uint64_t epoch = 0;
+        uint64_t saveKh = 0;
+        uint64_t nextSeq = 1;
+        std::map<uint64_t, std::string> buf;
+        size_t maxBuf = 256;
+
+        void reset(uint64_t startAfter = 0)
+        {
+            epoch = 0;
+            saveKh = startAfter;
+            nextSeq = startAfter + 1;
+            buf.clear();
+        }
+
+        bool ingest(std::string_view raw, uint64_t& outSaveKh)
+        {
+            if (raw.rfind("#EV:", 0) == 0) raw.remove_prefix(4);
+            size_t sc = raw.find(';');
+            if (sc == std::string_view::npos || sc == 0) return false;
+            std::string_view head = raw.substr(0, sc);
+            size_t cm = head.find(',');
+            if (cm == std::string_view::npos) return false;
+            uint64_t ep = 0, skh = 0;
+            if (!Host::parse_u64(head.substr(0, cm), ep) || !Host::parse_u64(head.substr(cm + 1), skh)) return false;
+            if (ep == 0) return false;
+            if (epoch != ep)
+            {
+                epoch = ep;
+                buf.clear();
+            }
+            saveKh = skh;
+            outSaveKh = skh;
+            std::string_view body = raw.substr(sc + 1);
+            size_t pos = 0;
+            bool added = false;
+            while (pos < body.size())
+            {
+                size_t bar = body.find('|', pos);
+                std::string_view ent = body.substr(pos, bar == std::string_view::npos ? std::string_view::npos : bar - pos);
+                pos = bar == std::string_view::npos ? body.size() : bar + 1;
+                size_t col = ent.find(':');
+                if (col == std::string_view::npos || col == 0 || col + 1 >= ent.size()) continue;
+                uint64_t seq = 0;
+                if (!Host::parse_u64(ent.substr(0, col), seq)) continue;
+                if (seq < nextSeq) continue;
+                if (buf.size() >= maxBuf && !buf.count(seq)) continue;
+                buf[seq] = std::string(ent.substr(col + 1));
+                added = true;
+            }
+            return added;
+        }
+
+        // Delivers strictly in-order. Stops at first gap or failed delivery.
+        // Passes live = (seq > saveKh) so live gap recovery never drops V effects.
+        int drain(const std::function<bool(uint64_t seq, const std::string& ev, bool live)>& deliver, int maxPerTick = 16)
+        {
+            int done = 0;
+            while (done < maxPerTick)
+            {
+                auto it = buf.find(nextSeq);
+                if (it == buf.end()) break;
+                bool live = nextSeq > saveKh;
+                if (!deliver(nextSeq, it->second, live)) break;
+                buf.erase(it);
+                ++nextSeq;
+                ++done;
+            }
+            return done;
+        }
+
+        std::string ack() const
+        {
+            if (epoch == 0) return {};
+            uint64_t acked = nextSeq > 0 ? nextSeq - 1 : 0;
+            return "#EA:" + std::to_string(epoch) + "," + std::to_string(acked);
+        }
+    };
+}

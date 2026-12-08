@@ -1848,13 +1848,37 @@ namespace s2m::damage
 
         const std::vector<std::string>& rv_items()
         {
-            if (RV.itemsLoaded) return RV.items;
+            static std::string lastExtra;
+            x0::Val ev = x0::flag("reviveextra");
+            std::string extra = ev.k == x0::Val::nil ? std::string() : ev.str();
+            if (RV.itemsLoaded && extra == lastExtra) return RV.items;
             RV.itemsLoaded = true;
+            lastExtra = extra;
+            RV.items.clear();
             std::vector<x0::TsvRow> rows;
             std::string err;
             if (x0::data_tsv("revive_items.tsv", rows, &err))
                 for (auto& r : rows)
                     if (!r.v.empty()) RV.items.push_back(r.v);
+            if (!extra.empty())
+            {
+                std::set<std::string> have(RV.items.begin(), RV.items.end());
+                std::vector<std::string> add;
+                size_t p = 0;
+                while (p < extra.size())
+                {
+                    size_t c = extra.find(',', p);
+                    std::string tok = extra.substr(p, c == std::string::npos ? std::string::npos : c - p);
+                    p = c == std::string::npos ? extra.size() : c + 1;
+                    size_t a = tok.find_first_not_of(" \t\r\n");
+                    size_t b = tok.find_last_not_of(" \t\r\n");
+                    if (a == std::string::npos) continue;
+                    tok = tok.substr(a, b - a + 1);
+                    if (!tok.empty() && have.insert(tok).second) add.push_back(std::move(tok));
+                }
+                std::sort(add.begin(), add.end());
+                for (auto& s : add) RV.items.push_back(std::move(s));
+            }
             x0::logf("NOLA LIFE: itens de reanimar (Item.WoundedHeal): %d%s", (int)RV.items.size(), RV.items.empty() ? (" (" + err + ")").c_str() : "");
             return RV.items;
         }

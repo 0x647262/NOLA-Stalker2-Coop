@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -95,6 +96,8 @@ namespace s2m_quest
         virtual Id interacted(Id pawn) = 0;
         virtual int count(Id obj, const std::string& sid) = 0;
         virtual bool inv_counts(Id, std::map<std::string, int>&) { return false; }
+        virtual bool nat_rm(Id, const std::string&, int, int&) { return false; }
+        virtual bool nat_quest_sids(Id, std::vector<std::string>&) { return false; }
         virtual bool give(const std::string& sid, int n, std::string& err) = 0;
         virtual bool aa_present() = 0;
         virtual int aa(const char* fn, const std::string& sid, std::string& err) = 0;
@@ -119,6 +122,7 @@ namespace s2m_quest
         virtual bool lead_mine() = 0;
         virtual bool lead_dlg() = 0;
         virtual bool host_dlg_open() = 0;
+        virtual bool in_scene() { return false; }
         virtual bool busy(std::string& why) = 0;
         virtual bool trig_deny(const std::string& sid, const std::string& seq) = 0;
         virtual void trig_entered(const std::string& sid, double x, double y, double z) = 0;
@@ -135,6 +139,7 @@ namespace s2m_quest
         virtual bool ql_settled() = 0;
         virtual bool join_pending() { return false; }
         virtual int trig_enter(const std::string&, int, std::string& info) { info = "sem motor nativo"; return -10; }
+        virtual void trig_hold_set(const std::set<std::string>&) {}
         virtual bool quest_muted(const std::string&) { return false; }
         virtual void cp_flush(const char* why) = 0;
         virtual void campaign_rotated() = 0;
@@ -143,6 +148,7 @@ namespace s2m_quest
         virtual int qb_force(const std::string& node, const std::string& q, const std::string& pin, bool fin, std::string& err) = 0;
         virtual bool dlg_has(const std::string& phrase) = 0;
         virtual bool dlg_pick(const std::string& phrase, std::string& err) = 0;
+        virtual void post_dlg_pick(const std::string& phrase, std::function<void()> fn) { (void)phrase; if (fn) fn(); }
     };
 
     struct Hooks
@@ -167,6 +173,7 @@ namespace s2m_quest
     void tick100_qb();
     int qb_fire(const std::string& node, const std::string& pin, bool fin, std::string& sub);
     bool qb_answer(const std::string& phrase);
+    void qb_on_show(const std::string& phrase);
     bool qb_on();
     void tick1000();
     void console(std::string_view full);
@@ -183,6 +190,9 @@ namespace s2m_quest
     std::string out_qp();
     std::string out_qf();
     std::string out_qb();
+    std::string out_ev();
+    std::string out_ev_v(int v);
+    std::string out_ea();
     std::string out_qd_v(int v);
     std::string out_s_v(int v);
 

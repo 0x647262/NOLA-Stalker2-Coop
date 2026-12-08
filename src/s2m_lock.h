@@ -18,6 +18,7 @@ namespace s2m_lock
     bool lead_mine();
     bool lead_dlg();
     bool host_dlg_open();
+    bool in_scene();
     x0::Ref dialog_on_screen(double ttl_s = -1);
     bool peer_leads();
     int lead_owner_pid();
@@ -112,6 +113,7 @@ namespace s2m_lock
             bool mine();
             bool mine_dlg();
             bool dlg_open();
+            bool in_scene();
             bool peer();
             std::string owner();
             bool shot_deny(const x0::Ref& npc);

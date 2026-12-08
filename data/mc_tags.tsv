@@ -334,3 +334,13 @@ sMD	sfrom	s	client
 sMD	sscope	s	host
 sMD	srelay	i	0
 sMD	srule	s	host_applies_melee_explosive_per_client
+sEV	smodule	s	quest
+sEV	sfrom	s	host
+sEV	sscope	s	personal
+sEV	srelay	i	0
+sEV	srule	s	monotonic_campaign_stream_per_peer
+sEA	smodule	s	quest
+sEA	sfrom	s	client
+sEA	sscope	s	host
+sEA	srelay	i	0
+sEA	srule	s	monotonic_campaign_ack_to_host

@@ -28,6 +28,7 @@ namespace s2m_save
             std::optional<std::string> wc;
             std::optional<double> clk;
             std::string wp = "-";
+            std::string hguid = "-";
         };
         struct Sv
         {
@@ -611,6 +612,7 @@ namespace s2m_save
                     r.seq = (int)sq; r.guid = t[2]; r.tot = (int)tot; r.sig = t[4]; r.cid = t[5];
                     if (t.size() > 6 && !t[6].empty() && t[6] != "-") r.wc = t[6];
                     if (t.size() > 7 && !t[7].empty()) r.wp = t[7];
+                    if (t.size() > 8 && !t[8].empty()) r.hguid = t[8];
                     v.rows.push_back(r);
                     v.seq = std::max(v.seq, (int)sq);
                 }
@@ -633,7 +635,13 @@ namespace s2m_save
             for (auto& r : v.rows)
             {
                 o += "\n" + F("R\t%d\t%s\t%d\t%s\t%s\t%s", r.seq, r.guid.c_str(), r.tot, r.sig.c_str(), r.cid.empty() ? "-" : r.cid.c_str(), r.wc ? r.wc->c_str() : "-");
-                if (!r.wp.empty() && r.wp != "-") o += "\t" + r.wp;
+                bool hasWp = !r.wp.empty() && r.wp != "-";
+                bool hasHg = !r.hguid.empty() && r.hguid != "-";
+                if (hasWp || hasHg)
+                {
+                    o += "\t" + (hasWp ? r.wp : std::string("-"));
+                    if (hasHg) o += "\t" + r.hguid;
+                }
             }
             if (v.base) for (auto& kv : *v.base) o += "\nB\t" + kv.first + "\t" + kv.second;
             o += std::string("\nD\t") + (v.dirty ? "1" : "0");
@@ -686,6 +694,42 @@ namespace s2m_save
             if (valid(pw) && E->location(pw, l)) return F(" em %.0f,%.0f,%.0f", l.x, l.y, l.z);
             return "";
         }
+        std::string firstGuid32(const std::string& l)
+        {
+            size_t p = 0;
+            while (p < l.size())
+            {
+                while (p < l.size() && !isx(l[p])) ++p;
+                size_t b = p;
+                while (p < l.size() && isx(l[p])) ++p;
+                if (p - b == 32)
+                {
+                    std::string g = l.substr(b, 32);
+                    for (auto& c : g) c = (char)std::toupper((unsigned char)c);
+                    return g;
+                }
+            }
+            return "";
+        }
+        std::string svNewestDisk()
+        {
+            std::string d, st, pl, nw;
+            if (!svInfo(d, st, pl, nw)) return "";
+            return firstGuid32(nw);
+        }
+        std::string wpLastHostGuid()
+        {
+            std::string t;
+            if (!E->readText("wp_in\\last.txt", t)) return "";
+            size_t p = t.find("guid=");
+            if (p == std::string::npos) return "";
+            return firstGuid32(t.substr(p + 5, 40));
+        }
+        std::string upperGuid(const std::string& s)
+        {
+            std::string g = firstGuid32(s);
+            return g;
+        }
         void svRec(int n, const std::string& wp = "-")
         {
             if (fl("n7sv") != 1 || !client()) return;
@@ -713,6 +757,8 @@ namespace s2m_save
                 v.seq += 1;
                 Row r;
                 r.seq = v.seq; r.guid = g; r.tot = n; r.sig = cur[g]; r.cid = Q.apCid ? *Q.apCid : "-"; r.clk = now(); r.wc = Q.apW; r.wp = wp.empty() ? "-" : wp;
+                std::string hg = wpLastHostGuid();
+                if (!hg.empty()) r.hguid = hg;
                 v.rows.push_back(r);
                 std::string ap;
                 if (!E->readText("client_applied.txt", ap)) ap.clear();
@@ -786,27 +832,54 @@ namespace s2m_save
             return nw;
         }
 
-        std::optional<Row> svPair(const std::optional<int>& K, const std::optional<std::string>& cid)
+        std::optional<Row> svPair(const std::optional<int>& K, const std::optional<std::string>& cid, const std::string& targetHguid = "")
         {
             Sv& v = svSt();
             auto dir = svDir();
             if (!dir || !K || *K < 0) { L("NOLA n7sv: sem kh do host ou sem pasta de saves: XLoadLastSave normal"); return std::nullopt; }
             int k = *K;
+            std::string hg = upperGuid(targetHguid);
             const Row* nwp = newestRow(v);
             std::optional<Row> newest;
             if (nwp) newest = *nwp;
-            std::optional<Row> pick;
+            std::optional<Row> pickHg, pickKh;
             for (auto& r : v.rows)
             {
                 bool cidOk = r.cid == "-" || !cid || r.cid == *cid;
                 bool wcOk = fl("cswc", 1) != 1 || (r.wc && (!cid || *r.wc == *cid));
-                if (r.tot <= k && cidOk && wcOk && svSig(*dir + r.guid + ".sav") == std::optional<std::string>(r.sig))
+                if (!cidOk || !wcOk || svSig(*dir + r.guid + ".sav") != std::optional<std::string>(r.sig)) continue;
+                if (!hg.empty() && r.hguid == hg)
                 {
-                    if (!pick || r.tot > pick->tot || (r.tot == pick->tot && r.seq > pick->seq)) pick = r;
+                    if (!pickHg || r.seq > pickHg->seq) pickHg = r;
+                }
+                if (r.tot <= k)
+                {
+                    if (!pickKh || r.tot > pickKh->tot || (r.tot == pickKh->tot && r.seq > pickKh->seq)) pickKh = r;
                 }
             }
-            int gone = svDrop(v, [&](const Row& r) { return r.tot > k; });
-            if (v.dirty || !newest || svSig(*dir + newest->guid + ".sav") != std::optional<std::string>(newest->sig))
+            std::optional<Row> pick = pickHg ? pickHg : pickKh;
+            int gone = svDrop(v, [&](const Row& r) { return r.tot > k && (hg.empty() || r.hguid != hg); });
+            std::string targetGuid;
+            int targetWas = -1;
+            int targetSeq = 0;
+            bool newestOk = !v.dirty && newest && svSig(*dir + newest->guid + ".sav") == std::optional<std::string>(newest->sig);
+            if (newestOk)
+            {
+                targetGuid = newest->guid;
+                targetWas = newest->tot;
+                targetSeq = newest->seq;
+            }
+            else if (pick)
+            {
+                std::string diskNw = svNewestDisk();
+                if (!diskNw.empty() && svSig(*dir + diskNw + ".sav").has_value())
+                {
+                    targetGuid = diskNw;
+                    L(F("NOLA n7sv: tabela estava dirty/sem newest verificado, usando save mais novo do disco %s como alvo do par %s",
+                        sub8(diskNw).c_str(), sub8(pick->guid).c_str()));
+                }
+            }
+            if (targetGuid.empty())
             {
                 L(F("NOLA n7sv: host voltou ao save com %d passos, mas o save mais novo do cliente e desconhecido (%s): XLoadLastSave normal (antigo)", k,
                     v.dirty ? "mudou fora do csave" : "sem registro"));
@@ -815,20 +888,22 @@ namespace s2m_save
             }
             if (!pick)
             {
-                L(F("NOLA n7sv: host voltou ao save com %d passos e nenhum save do cliente tem <= %d (o mais novo tem %d): XLoadLastSave normal (antigo)", k, k, newest->tot));
+                L(F("NOLA n7sv: host voltou ao save com %d passos e nenhum save do cliente tem <= %d (o mais novo tem %d): XLoadLastSave normal (antigo)", k, k, newest ? newest->tot : -1));
                 svSave(v);
                 return std::nullopt;
             }
-            if (pick->guid == newest->guid)
+            if (pick->guid == targetGuid)
             {
-                L(F("NOLA n7sv: host voltou ao save com %d passos: o save mais novo do cliente %s (%d passos) ja e o pareado", k, sub8(pick->guid).c_str(), pick->tot));
+                v.dirty = false;
+                L(F("NOLA n7sv: host voltou ao save com %d passos%s: o save mais novo do cliente %s (%d passos) ja e o pareado",
+                    k, pickHg ? " (match exato hguid)" : "", sub8(pick->guid).c_str(), pick->tot));
                 svSave(v);
                 return pick;
             }
             std::string ap, data, old;
             bool okAp = E->readText("n7ap_" + pick->guid + ".txt", ap);
             bool okD = E->readAbs(*dir + pick->guid + ".sav", data, true);
-            bool okO = E->readAbs(*dir + newest->guid + ".sav", old, true);
+            bool okO = E->readAbs(*dir + targetGuid + ".sav", old, true);
             if (!(okAp && okD && okO && !ap.empty()))
             {
                 L("NOLA n7sv: copia do save pareado " + sub8(pick->guid) + " ou do seu registro ilegivel: XLoadLastSave normal (antigo)");
@@ -836,39 +911,40 @@ namespace s2m_save
                 return std::nullopt;
             }
             E->writeBin("n7sv_backup.sav", old);
-            E->writeBin("n7sv_backup.txt", F("%s.sav, %d passos do host, copiado por cima em %s pelo save %s (%d passos)\n", newest->guid.c_str(), newest->tot, E->dateText().c_str(), pick->guid.c_str(), pick->tot));
-            if (!E->writeAbs(*dir + newest->guid + ".sav", data) || svSig(*dir + newest->guid + ".sav") != std::optional<std::string>(pick->sig))
+            E->writeBin("n7sv_backup.txt", F("%s.sav, %d passos do host, copiado por cima em %s pelo save %s (%d passos)\n", targetGuid.c_str(), targetWas, E->dateText().c_str(), pick->guid.c_str(), pick->tot));
+            if (!E->writeAbs(*dir + targetGuid + ".sav", data) || svSig(*dir + targetGuid + ".sav") != std::optional<std::string>(pick->sig))
             {
                 nola::diag::note("D2|install|" + pick->guid, "install-verify-fail", E->now(), [&] {
-                    return "NOLA D2 paired save copy onto " + sub8(newest->guid) + " failed or did not verify (sig " + sub8(pick->sig) + "); rolling back the original";
+                    return "NOLA D2 paired save copy onto " + sub8(targetGuid) + " failed or did not verify (sig " + sub8(pick->sig) + "); rolling back the original";
                 });
-                E->writeAbs(*dir + newest->guid + ".sav", old);
-                L("NOLA n7sv: a copia por cima de " + sub8(newest->guid) + " nao conferiu: original devolvido; XLoadLastSave normal (antigo)");
+                E->writeAbs(*dir + targetGuid + ".sav", old);
+                L("NOLA n7sv: a copia por cima de " + sub8(targetGuid) + " nao conferiu: original devolvido; XLoadLastSave normal (antigo)");
                 svSave(v);
                 return std::nullopt;
             }
-            E->writeBin("n7ap_" + newest->guid + ".txt", ap);
+            E->writeBin("n7ap_" + targetGuid + ".txt", ap);
             E->writeBin("client_applied.txt", ap);
-            int was = newest->tot;
             bool updated = false;
             for (auto& r : v.rows)
-                if (r.seq == newest->seq && r.guid == newest->guid)
+                if ((targetSeq > 0 && r.seq == targetSeq && r.guid == targetGuid) || r.guid == targetGuid)
                 {
-                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk; r.wc = pick->wc; r.wp = pick->wp;
+                    r.tot = pick->tot; r.sig = pick->sig; r.cid = pick->cid; r.clk = pick->clk; r.wc = pick->wc; r.wp = pick->wp; r.hguid = pick->hguid;
                     updated = true;
                 }
             if (!updated)
             {
-                Row nr = *newest;
-                nr.tot = pick->tot; nr.sig = pick->sig; nr.cid = pick->cid; nr.clk = pick->clk; nr.wc = pick->wc; nr.wp = pick->wp;
+                Row nr = *pick;
+                nr.seq = ++v.seq;
+                nr.guid = targetGuid;
                 v.rows.push_back(std::move(nr));
             }
             if (!v.base) v.base.emplace();
-            (*v.base)[newest->guid] = pick->sig;
+            (*v.base)[targetGuid] = pick->sig;
+            v.dirty = false;
             N.wspCheckedFile.clear();
             svSave(v);
-            L(F("NOLA n7sv: host voltou ao save com %d passos -> save pareado do cliente %s (%d passos, par #%d) copiado por cima do mais novo %s (%d passos; copia em n7sv_backup.sav; %d pares do ramo abandonado largados); XLoadLastSave carrega o pareado",
-                k, sub8(pick->guid).c_str(), pick->tot, pick->seq, sub8(newest->guid).c_str(), was, gone));
+            L(F("NOLA n7sv: host voltou ao save com %d passos%s -> save pareado do cliente %s (%d passos, par #%d) copiado por cima do mais novo %s (%d passos; copia em n7sv_backup.sav; %d pares do ramo abandonado largados); XLoadLastSave carrega o pareado",
+                k, pickHg ? " (match exato hguid)" : "", sub8(pick->guid).c_str(), pick->tot, pick->seq, sub8(targetGuid).c_str(), targetWas, gone));
             return pick;
         }
 
@@ -889,7 +965,18 @@ namespace s2m_save
                 N.wsp.reset();
             }
             auto b = part("B");
-            auto r = svPair(N.kh, bCid(b ? *b : std::string()));
+            std::string hg = N.early ? N.early->guid : std::string();
+            if (hg.empty())
+            {
+                auto hp = part("HLD");
+                if (hp)
+                {
+                    Cur hc{*hp};
+                    std::string sn, skh, g;
+                    if (hc.digits(&sn) && hc.ch(',') && hc.digits(&skh, true) && hc.ch(',') && hc.word(&g)) hg = g;
+                }
+            }
+            auto r = svPair(N.kh, bCid(b ? *b : std::string()), hg);
             if (r) Q.n7SavedAt = r->clk ? *r->clk : -1e9;
             return false;
         }
@@ -940,6 +1027,7 @@ namespace s2m_save
                 }
             Snapshot S;
             S.items = items; S.money = inv.second; S.addr = pw; S.at = now();
+            if (fl("n7keeploot", 0) != 1) S.skip = true;
             N.snap = S;
             N.keep.clear();
             double since = Q.n7SavedAt ? *Q.n7SavedAt : -1e9;
@@ -1232,7 +1320,14 @@ namespace s2m_save
                     N.qiReset = false;
                     return;
                 }
-                if (S.skip) { L("NOLA n7boot: save pareado carregado; os itens do save da outra campanha NAO sao restaurados"); N.stage = "idle"; N.snap.reset(); N.qiReset = false; return; }
+                if (S.skip)
+                {
+                    L("NOLA n7: save recarregado; inventario futuro NAO restaurado (n7keeploot=0 / outra campanha)");
+                    N.stage = "idle";
+                    N.snap.reset();
+                    N.qiReset = false;
+                    return;
+                }
                 N.qiReset = false;
                 N.heldAt.reset();
                 N.stage = "settle";
@@ -1397,6 +1492,24 @@ namespace s2m_save
             if (!other && Rc.n <= kh)
             {
                 L(F("NOLA n7boot: o save carregado do cliente casa com o do host (campanha %s, %d passos, host %d)%s", cid.c_str(), Rc.n, kh, Rc.n < kh ? ": o catch-up aplica o resto" : ""));
+                if (fl("n7sv") == 1 && !N.shared && Q.n7Pair.kind == Pair::none)
+                {
+                    Sv& v = svSt();
+                    auto dir = svDir();
+                    std::string diskNw = svNewestDisk();
+                    bool hasPaired = false;
+                    if (dir && !diskNw.empty())
+                        for (auto& r : v.rows)
+                            if (r.guid == diskNw && r.tot == kh && svSig(*dir + r.guid + ".sav") == std::optional<std::string>(r.sig)) { hasPaired = true; break; }
+                    if (!hasPaired || v.dirty)
+                    {
+                        Pair p;
+                        p.kind = Pair::table; p.serial = ++pairSerial; p.hs = N.hs; p.kh = kh; p.cid = cid; p.at = now();
+                        Q.n7Pair = p;
+                        if (Q.csNext > now() + 2.0) Q.csNext = now() + 2.0;
+                        L(F("NOLA csave1: pos-entrada sem par verificado no disco (%s): agendando save pareado inicial em 2 s (kh=%d)", diskNw.empty() ? "-" : sub8(diskNw).c_str(), kh));
+                    }
+                }
                 return;
             }
             std::string why = other ? F("e da campanha %s e o host esta na %s", ts(Rc.cid).c_str(), cid.c_str()) : F("tem %d passos do host e o save do host so %d (adiantado)", Rc.n, kh);
@@ -1554,8 +1667,13 @@ namespace s2m_save
             if (!dir) return;
             auto s = svSig(*dir + W.guid + ".sav");
             if (!s) return;
+            std::string hg = wpLastHostGuid();
             for (auto& r : v.rows)
-                if (r.guid == W.guid) r.sig = *s;
+                if (r.guid == W.guid)
+                {
+                    r.sig = *s;
+                    if (!hg.empty()) r.hguid = hg;
+                }
             if (v.base) (*v.base)[W.guid] = *s;
             svSave(v);
         }
@@ -2168,11 +2286,14 @@ namespace s2m_save
             }
             else
             {
-                Counts& ap = applied();
-                ap[rest] += 1;
-                Q.csDirty = true;
-                Q.csAt = now();
                 QuestResult r = apply(v, true);
+                if (r.ok && (r.r == 1 || r.r == -1))
+                {
+                    Counts& ap = applied();
+                    ap[rest] += 1;
+                    Q.csDirty = true;
+                    Q.csAt = now();
+                }
                 if (r.ok && r.r == 1) Q.applied += 1;
                 else Q.skipped += 1;
                 L(F("NOLA quest: cliente seq=%lld %s %s %s %s %s -> %s %s", seq, v.kind.c_str(), ts(v.a).c_str(), ts(v.b).c_str(), ts(v.c).c_str(), ts(v.sid).c_str(),
@@ -2228,15 +2349,16 @@ namespace s2m_save
             int okN = 0;
             for (auto& rest : *Q.csQueue)
             {
-                ap[rest] += 1;
                 if (Q.csAhead && Q.csAhead->count(rest) && (*Q.csAhead)[rest] > 0)
                 {
                     (*Q.csAhead)[rest] -= 1;
+                    ap[rest] += 1;
                     L("NOLA quest: cliente " + rest + " -> pulado: ja estava aplicado antes de o host voltar no tempo");
                 }
                 else
                 {
                     QuestResult r = apply(parseEv(rest), false);
+                    if (r.ok && (r.r == 1 || r.r == -1)) ap[rest] += 1;
                     if (r.ok && r.r == 1) { ++okN; Q.applied += 1; }
                     else Q.skipped += 1;
                 }

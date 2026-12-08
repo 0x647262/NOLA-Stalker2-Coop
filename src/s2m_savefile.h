@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -50,9 +51,16 @@ namespace s2m_savefile
         uint8_t sidT = 0;
         uint16_t sidI = 0;
         uint32_t count = 0;
-        uint8_t b40 = 0, b60 = 0;
+        uint16_t gx = 1, gy = 1;
+        uint8_t b40 = 0, b41 = 0, b60 = 0;
         int dtype = -1;
         std::vector<Tape> tape;
+    };
+
+    struct GridPos
+    {
+        uint32_t id = 0;
+        uint16_t x = 0, y = 0;
     };
 
     struct Cont
@@ -63,6 +71,7 @@ namespace s2m_savefile
         uint8_t sidT = 0;
         uint16_t sidI = 0;
         std::vector<uint32_t> arr110;
+        std::vector<GridPos> grid;
         uint16_t gw = 0, gh = 0;
         std::vector<Tape> tape;
     };
@@ -136,6 +145,9 @@ namespace s2m_savefile
         bool keepPos = true;
         bool vitals = true;
         bool strip = true;
+        bool keepHostQuestItems = false;
+        bool keepHostComp668 = false;
+        std::set<std::string> questSids;
     };
 
     struct Report
@@ -155,6 +167,7 @@ namespace s2m_savefile
     auto splice(const std::string& host, const Parsed& hPIn, const std::string& donor, const Parsed& dP, const Opt& o, Report& rep) -> std::string;
     auto splice(const std::string& host, const std::string& donor, const Opt& o, Report& rep) -> std::string;
     auto same_char(const Char& a, const Char& b, std::string& why) -> bool;
+    auto same_char_spliced(const Char& out, const Char& donor, const Char& host, const std::set<std::string>& questSids, std::string& why) -> bool;
 
     auto file_split(const std::string& file, uint32_t& rawSize, std::string& stream, std::string& err) -> bool;
     auto file_wrap(const std::string& stream, uint32_t rawSize) -> std::string;

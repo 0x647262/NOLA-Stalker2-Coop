@@ -44,6 +44,11 @@ using namespace RC::Unreal;
 namespace x0
 {
     bool table_res(std::string_view name, std::string& out);
+    int64_t fi(std::string_view key, int64_t def);
+}
+namespace s2m_quest
+{
+    const std::vector<std::string>& qi_list();
 }
 #endif
 
@@ -501,6 +506,7 @@ namespace s2n_join
         auto off(const wchar_t* n = STR("ReturnValue")) -> int32_t { FProperty* p = P(n); return p ? p->GetOffset_Internal() : -1; }
         auto ri() -> int32_t { FProperty* p = P(STR("ReturnValue")); return (p && p->GetSize() == 4) ? *reinterpret_cast<int32_t*>(b + p->GetOffset_Internal()) : 0; }
         auto rf() -> float { FProperty* p = P(STR("ReturnValue")); return (p && p->GetSize() == 4) ? *reinterpret_cast<float*>(b + p->GetOffset_Internal()) : 0.f; }
+        auto rb() -> bool { FProperty* p = P(STR("ReturnValue")); return (p && p->GetSize() == 1) ? (*reinterpret_cast<const uint8_t*>(b + p->GetOffset_Internal()) != 0) : false; }
         auto take_str(int32_t at) -> std::wstring
         {
             if (at < 0 || at + 16 > (int32_t)sizeof b) return {};
@@ -1025,7 +1031,7 @@ namespace s2n_join_wsp
         job().detail = d;
     }
 
-    void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip)
+    void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, std::string file, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids)
     {
         try
         {
@@ -1042,6 +1048,8 @@ namespace s2n_join_wsp
             o.keepPos = !own;
             o.vitals = true;
             o.strip = strip;
+            o.keepHostQuestItems = keepHostQ && !qSids.empty();
+            o.questSids = std::move(qSids);
             s2m_wsplice::Out out;
             if (!s2m_wsplice::run(cf, k.data, s2m_oodle::codec(), o, out, e)) { set(myGen, "fail", e); return; }
             std::string failMsg;
@@ -1103,7 +1111,14 @@ extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string*
             s2n_join_wsp::job().state = "run";
             s2n_join_wsp::job().detail.clear();
         }
-        std::thread(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip).detach();
+        bool keepHostQ = x0::fi("wskeepqi", 1) == 1;
+        std::set<std::string> qSids;
+        if (keepHostQ)
+        {
+            const auto& ql = s2m_quest::qi_list();
+            qSids.insert(ql.begin(), ql.end());
+        }
+        std::thread(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip, keepHostQ, std::move(qSids)).detach();
         return true;
     }
     catch (...)
@@ -1209,6 +1224,10 @@ extern "C" bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string* err)
     {
         UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
         if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
+        {
+            s2n_join::Call pc(pw, STR("IsPlayerControlled"));
+            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+        }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         uint32_t out = 0xffffffffu;
         if (!obj || !s2n_join::eq_off_raw(obj, (uint32_t)slot, &out)) { *err = "excecao"; return false; }
@@ -1225,6 +1244,10 @@ extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string* sid, int sl
     {
         UObject* pw = s2n_join::live_pawn_ptr(static_cast<uintptr_t>(pawn));
         if (!pw || slot < 1 || slot > 16 || !s2n_join::eq_ready()) { *err = "pawn, slot ou api"; return false; }
+        {
+            s2n_join::Call pc(pw, STR("IsPlayerControlled"));
+            if (!pc.run() || !pc.rb()) { *err = "nao e jogador local"; return false; }
+        }
         uint8_t* obj = s2n_join::eq_obj_raw(reinterpret_cast<const uint8_t*>(pw));
         if (!obj) { *err = "sem inventario"; return false; }
         std::vector<uint32_t> pack(1024);

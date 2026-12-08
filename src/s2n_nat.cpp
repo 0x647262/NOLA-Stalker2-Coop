@@ -268,6 +268,8 @@ namespace
         double natfardead = 4500;
         int nathotkeep = 1;
         int natdeadkeep = 1;
+        int natcpcap = 256;
+        int natdyncls = 1;
         std::wstring natsid = L"GeneralNPC_Bandit_Stormtrooper";
         std::wstring natcls = L"BP_AI_Human_C";
         std::wstring natcopysid = L"Nola_NpcCopy";
@@ -516,19 +518,29 @@ namespace
     auto alive_of(UObject* a) -> bool { return c_bool(a, STR("IsAlive"), false); }
     auto pooled(double x, double y) -> bool { return std::fabs(x) < 100 && std::fabs(y) < 100; }
 
-    struct NCls { std::wstring cls; bool mut = false; std::wstring sid; double hpmax = 0; s2ngait::Spd spd; bool invis = false; };
+    struct NCls { std::wstring cls; bool mut = false; std::wstring sid; double hpmax = 0; s2ngait::Spd spd; bool invis = false; bool dyn = false; };
     std::vector<NCls> g_cls;
+    size_t g_clsBaseN = 0;
+    uint64_t g_clsEpoch = 0;
     std::unordered_map<void*, int> g_clsOf;
     auto cls_ready() -> void
     {
         if (!g_cls.empty()) return;
         g_cls.push_back({C.natcls, false, C.natsid, 0});
+        g_clsBaseN = g_cls.size();
         g_clsOf.clear();
     }
     auto cls_of(UObject* o) -> int
     {
         if (!o) return -1;
         cls_ready();
+        uint64_t ep = x0::local_world_epoch();
+        if (ep && g_clsEpoch && ep != g_clsEpoch)
+        {
+            g_clsOf.clear();
+            if (g_cls.size() > g_clsBaseN) g_cls.resize(g_clsBaseN);
+        }
+        if (ep) g_clsEpoch = ep;
         UClass* c = o->GetClassPrivate();
         if (!c) return -1;
         auto it = g_clsOf.find(c);
@@ -538,6 +550,16 @@ namespace
         {
             std::wstring n = s->GetName();
             for (int i = 0; i < (int)g_cls.size(); ++i) if (g_cls[i].cls == n) { r = i; break; }
+        }
+        if (r < 0 && C.natdyncls && g_cls.size() < g_clsBaseN + 64)
+        {
+            std::wstring cn = c->GetName();
+            if (cn.rfind(L"BP_AI_", 0) == 0 && cn != C.natcls && fn_of(o, STR("GetHP")) && fn_of(o, STR("GetMaxHP")) && fn_of(o, STR("IsAlive")))
+            {
+                r = (int)g_cls.size();
+                g_cls.push_back({cn, true, L"", 20000.0, {180, 420, 650}, false, true});
+                logl("NOLA natcls: dynamic mutant UClass fallback registered: " + w2u(cn) + " (#" + std::to_string(r) + ")");
+            }
         }
         g_clsOf[c] = r;
         return r;
@@ -554,7 +576,12 @@ namespace
         for (int i = 0; i < (int)g_cls.size(); ++i) if (cls_sid(i) == sid) return i;
         return -1;
     }
-    auto cls_cut(int i) -> double { return std::max(4000.0, (i >= 0 && i < (int)g_cls.size()) ? g_cls[i].hpmax + 1 : 0.0); }
+    auto cls_cut(int i) -> double
+    {
+        if (i < 0 || i >= (int)g_cls.size()) return 4000.0;
+        if (g_cls[i].dyn) return std::max(20000.0, g_cls[i].hpmax * 4.0);
+        return std::max(4000.0, g_cls[i].hpmax + 1.0);
+    }
     auto local_garbage(UObject* r) -> bool;
     auto cls_all(std::vector<UObject*>& out, std::vector<UObject*>* rawPawns = nullptr) -> void
     {
@@ -4796,7 +4823,7 @@ namespace
     double g_ddSumKept = 0;
     std::unordered_map<int, double> g_dcSeen;
     int g_dcMax = 0, g_dcRx = 0, g_dcNew = 0, g_dcLost = 0, g_dcOk = 0, g_dcDead = 0, g_dcProt = 0, g_dcCap = 0, g_dcExc = 0, g_dcNoEnt = 0,
-        g_dcOff = 0, g_dcBad = 0, g_dcLogN = 0;
+        g_dcOff = 0, g_dcBad = 0, g_dcLos = 0, g_dcLogN = 0, g_dcLosLogN = 0;
     double g_dcSum = 0, g_dcHp = 0, g_dcAgeSum = 0, g_dcAgeMax = 0, g_dcBudget = -1, g_dcBudAt = 0, g_dcProtUntil = 0, g_dcPruneAt = 0;
     uintptr_t g_dcMe = 0;
     ULONGLONG g_ddLogAt = 0;
@@ -4827,8 +4854,8 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     }
     auto dd_id_seh(uintptr_t e) -> uint32_t { __try { return *reinterpret_cast<uint32_t*>(e + 0x10); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0xFFFFFFFEu; } }
-    constexpr int kCpCap = 256;
-    constexpr int kDetRing = 8;
+    constexpr int kCpCap = 512;
+    constexpr int kDetRing = 4;
     struct CpRow
     {
         uintptr_t e = 0;
@@ -4844,17 +4871,26 @@ namespace
         float vx = 0.f;
         float vy = 0.f;
     };
+    struct CpPtrIdx
+    {
+        uintptr_t p = 0;
+        uint16_t idx = 0;
+    };
     struct CpSnap
     {
         int32_t n = 0;
+        int32_t tbN = 0;
         ULONGLONG at = 0;
         CpRow rows[kCpCap];
+        CpPtrIdx tb[kCpCap * 2];
     };
     CpSnap g_cpRing[kDetRing]{};
     std::atomic<uint32_t> g_cpCur{0};
     SRWLOCK g_cpLogLock = SRWLOCK_INIT;
     std::unordered_map<int32_t, LONG> g_cpUidAcc;
     volatile LONG g_cpSeen = 0, g_cpDrop = 0, g_cpMaxN = 0;
+    std::atomic<uint64_t> g_profCpLook{0}, g_profCpHit{0}, g_profNwLook{0}, g_profNwHit{0}, g_profCpTrunc{0};
+    double g_profAt = -100;
     long g_cpHpSet = 0, g_cpHpOk = 0, g_cpHpFail = 0;
     double g_cpHpErrMax = 0;
     auto cp_publish_empty() -> void
@@ -4862,34 +4898,52 @@ namespace
         uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
         CpSnap& dst = g_cpRing[next];
         dst.n = 0;
+        dst.tbN = 0;
         dst.at = GetTickCount64();
         g_cpCur.store(next, std::memory_order_release);
     }
     auto cp_find_ent(uintptr_t e, CpRow& out, int* outSlot = nullptr) -> bool
     {
+        const bool prof = nola::diag::enabled();
+        if (prof) g_profCpLook.fetch_add(1, std::memory_order_relaxed);
         const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
-        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
-        for (int i = 0; i < s.n && i < kCpCap; ++i)
+        const int n = std::min(s.n, kCpCap);
+        if (n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        int lo = 0, hi = n;
+        while (lo < hi)
         {
-            if (s.rows[i].e == e)
-            {
-                if (dd_id_seh(e) != s.rows[i].id) return false;
-                out = s.rows[i];
-                if (outSlot) *outSlot = i;
-                return true;
-            }
+            int mid = lo + ((hi - lo) >> 1);
+            if (s.rows[mid].e < e) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < n && s.rows[lo].e == e)
+        {
+            if (dd_id_seh(e) != s.rows[lo].id) return false;
+            out = s.rows[lo];
+            if (outSlot) *outSlot = lo;
+            if (prof) g_profCpHit.fetch_add(1, std::memory_order_relaxed);
+            return true;
         }
         return false;
     }
     auto cp_find_tb(uintptr_t x, CpRow& out) -> bool
     {
         const CpSnap& s = g_cpRing[g_cpCur.load(std::memory_order_acquire)];
-        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
-        for (int i = 0; i < s.n && i < kCpCap; ++i)
+        const int n = std::min(s.tbN, kCpCap * 2);
+        if (n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        int lo = 0, hi = n;
+        while (lo < hi)
         {
-            if (s.rows[i].xh == x || s.rows[i].xm == x)
+            int mid = lo + ((hi - lo) >> 1);
+            if (s.tb[mid].p < x) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < n && s.tb[lo].p == x)
+        {
+            uint16_t idx = s.tb[lo].idx;
+            if (idx < (uint16_t)std::min(s.n, kCpCap))
             {
-                out = s.rows[i];
+                out = s.rows[idx];
                 return true;
             }
         }
@@ -5383,11 +5437,14 @@ namespace
     }
     auto nw_own(uintptr_t c) -> bool
     {
+        const bool prof = nola::diag::enabled();
+        if (prof) g_profNwLook.fetch_add(1, std::memory_order_relaxed);
         const NwSnap& s = g_nwRing[g_nwCur.load(std::memory_order_acquire)];
-        if (s.n <= 0 || GetTickCount64() - s.at > 1000) return false;
-        for (int i = 0; i < s.n && i < kCpCap; ++i)
-            if (s.cmc[i] == c) return true;
-        return false;
+        const int n = std::min(s.n, kCpCap);
+        if (n <= 0 || GetTickCount64() - s.at > 1000) return false;
+        bool hit = std::binary_search(s.cmc, s.cmc + n, c);
+        if (hit && prof) g_profNwHit.fetch_add(1, std::memory_order_relaxed);
+        return hit;
     }
     void nw_detour(uint8_t* cmc, uint8_t* q, float dt)
     {
@@ -5422,8 +5479,15 @@ namespace
         uint32_t id = 0;
         uintptr_t p = dd_ent_seh(reinterpret_cast<UObject*>(self), &id);
         if (!p) return false;
-        for (int i = 0; i < s.n && i < kCpCap; ++i)
-            if (s.rows[i].e == p) return id == s.rows[i].id;
+        const int n = std::min(s.n, kCpCap);
+        int lo = 0, hi = n;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (s.rows[mid].e < p) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo < n && s.rows[lo].e == p) return id == s.rows[lo].id;
         return false;
     }
     uint32_t wp_wrap_detour(uint8_t* self, uint32_t t, float h, uint32_t s)
@@ -5852,6 +5916,46 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return -1; }
     }
+    auto nd_los_blocked(UObject* me, uint32_t atkUid, double& hostDistM, int& losDiag) -> bool
+    {
+        hostDistM = 0;
+        losDiag = 0; // 0=near/off, 1=no_atk, 2=crouch_pass, 3=stand_pass, 4=blocked
+        if (x0::fi("ndlos", 1) != 1 || !me || atkUid == 0 || atkUid >= 0x8000000u) return false;
+        const x0::Snap& hs = x0::remote();
+        if (!hs.ok || !hs.has_pos) return false;
+        double mx = 0, my = 0, mz = 0;
+        if (!loc_of(me, mx, my, mz)) return false;
+        double hdx = hs.x - mx, hdy = hs.y - my;
+        double hdist = std::sqrt(hdx * hdx + hdy * hdy);
+        hostDistM = hdist / 100.0;
+        if (hdist < x0::fd("ndlosr", 12000.0)) return false;
+        auto it = K.E.find((int32_t)atkUid);
+        if (it == K.E.end()) { losDiag = 1; return false; }
+        const Ent& ae = it->second;
+        double ax = 0, ay = 0, az = 0;
+        bool hasBody = ae.st == LIVE && ae.body.get() && loc_of(ae.body.get(), ax, ay, az);
+        if (hasBody) az += 55.0;
+        else { ax = ae.h.x; ay = ae.h.y; az = ae.h.zg + 145.0; }
+        bool crouch = prop_bool(me, STR("bIsCrouched"), false);
+        double chestZ = crouch ? mz : (mz + 20.0);
+        double eyeZ = crouch ? (mz + 22.0) : (mz + 55.0);
+        double dx = mx - ax, dy = my - ay;
+        auto blocked_ray = [&](double targetZ) -> bool {
+            double dz = targetZ - az;
+            double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 150.0) return false;
+            double pad = 60.0 / len;
+            x0::Vec3 a{ax + dx * pad, ay + dy * pad, az + dz * pad};
+            x0::Vec3 b{mx - dx * pad, my - dy * pad, targetZ - dz * pad};
+            bool hit = false;
+            x0::Vec3 imp{};
+            if (!x0::trace_line(a, b, hit, imp)) return false;
+            return hit;
+        };
+        if (blocked_ray(chestZ) && blocked_ray(eyeZ)) { losDiag = 4; return true; }
+        losDiag = crouch ? 2 : 3;
+        return false;
+    }
     auto dmg_client(const std::string& s, double now) -> void
     {
         if (now - g_dcPruneAt >= 1)
@@ -5905,6 +6009,23 @@ namespace
             for (int f = 0; f < 5; ++f) a.f[f] = (float)v[3 + f];
             a.ty = (uint8_t)v[8]; a.src = (uint8_t)v[9]; a.b7a = (uint8_t)v[10]; a.b7b = (uint8_t)v[11]; a.bn = (uint32_t)v[12];
             for (int f = 0; f < 6; ++f) a.v[f] = v[13 + f];
+            double losHdm = 0;
+            int losDiag = 0;
+            if (a.ty == 6 || md_bullet(a.src))
+            {
+                if (nd_los_blocked(me, a.atk, losHdm, losDiag))
+                {
+                    ++g_dcLos;
+                    if (C.natlog && (++g_dcLosLogN <= 30 || g_dcLosLogN % 50 == 0))
+                    {
+                        char b[240];
+                        snprintf(b, sizeof b, "NOLA b206 natdmg (cliente): wallbang bloqueado (ndlos) seq=%d atk=0x%x dano=%.1f host_dist=%.0fm #%d",
+                                 sq, a.atk, a.f[0], losHdm, g_dcLosLogN);
+                        logl(b);
+                    }
+                    continue;
+                }
+            }
             double want = a.f[0];
             double got = std::min({want, C.natdmax, std::max(0.0, g_dcBudget)});
             if (got < want) { ++g_dcCap; a.f[0] = (float)got; }
@@ -5926,9 +6047,11 @@ namespace
             g_dcAgeSum += age; g_dcAgeMax = std::max(g_dcAgeMax, age);
             if (C.natlog && (++g_dcLogN <= 30 || g_dcLogN % 50 == 0))
             {
-                char b[300];
-                snprintf(b, sizeof b, "NOLA b206 natdmg (cliente): seq=%d dano=%.2f%s armadura=%.2f perfuracao=%.2f osso=%s tipo=%u fonte=%u hp %.2f -> %.2f idade=%.0f ms #%d",
-                         sq, got, got < want ? " (teto)" : "", a.f[1], a.f[2], bone.c_str(), (unsigned)a.ty, (unsigned)a.src, hp0, hp1, age, g_dcLogN);
+                char b[360];
+                char ld[96] = {};
+                if (losDiag > 0) snprintf(ld, sizeof ld, " los_pass=%d atk=0x%x hdist=%.0fm", losDiag, a.atk, losHdm);
+                snprintf(b, sizeof b, "NOLA b206 natdmg (cliente): seq=%d dano=%.2f%s armadura=%.2f perfuracao=%.2f osso=%s tipo=%u fonte=%u hp %.2f -> %.2f idade=%.0f ms%s #%d",
+                         sq, got, got < want ? " (teto)" : "", a.f[1], a.f[2], bone.c_str(), (unsigned)a.ty, (unsigned)a.src, hp0, hp1, age, ld, g_dcLogN);
                 logl(b);
             }
         }
@@ -5951,8 +6074,8 @@ namespace
         if (g_dcRx)
         {
             char b[400];
-            snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (cliente): natdmg=%d (%s) entradas=%d novos=%d perdidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f morto=%d protecao=%d teto=%d sem_pawn=%d desligado=%d mal_formados=%d excecao=%d idade med=%.0f max=%.0f ms",
-                     C.natdmg, g_ddState, g_dcRx, g_dcNew, g_dcLost, g_dcOk, g_dcSum, g_dcHp, g_dcDead, g_dcProt, g_dcCap, g_dcNoEnt, g_dcOff, g_dcBad, g_dcExc,
+            snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (cliente): natdmg=%d (%s) entradas=%d novos=%d perdidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f morto=%d protecao=%d teto=%d los=%d sem_pawn=%d desligado=%d mal_formados=%d excecao=%d idade med=%.0f max=%.0f ms",
+                     C.natdmg, g_ddState, g_dcRx, g_dcNew, g_dcLost, g_dcOk, g_dcSum, g_dcHp, g_dcDead, g_dcProt, g_dcCap, g_dcLos, g_dcNoEnt, g_dcOff, g_dcBad, g_dcExc,
                      g_dcOk ? g_dcAgeSum / g_dcOk : 0.0, g_dcAgeMax);
             logl(b);
         }
@@ -5975,7 +6098,7 @@ namespace
         g_cpHpSet = g_cpHpOk = g_cpHpFail = 0; g_cpHpErrMax = 0;
         g_ddTgtN = g_ddKept = g_ddNoAtk = g_ddHost = g_ddBleed = g_ddRead = g_ddPupN = g_ddSentN = 0;
         AcquireSRWLockExclusive(&g_ddLock); g_ddSumKept = 0; ReleaseSRWLockExclusive(&g_ddLock);
-        g_dcRx = g_dcNew = g_dcLost = g_dcOk = g_dcDead = g_dcProt = g_dcCap = g_dcExc = g_dcNoEnt = g_dcOff = g_dcBad = 0;
+        g_dcRx = g_dcNew = g_dcLost = g_dcOk = g_dcDead = g_dcProt = g_dcCap = g_dcLos = g_dcExc = g_dcNoEnt = g_dcOff = g_dcBad = 0;
         g_dcSum = g_dcHp = g_dcAgeSum = g_dcAgeMax = 0;
     }
     auto dmg_install(uint8_t* base) -> void
@@ -7647,7 +7770,8 @@ namespace
             }
         }
         if (!C.natspawn || K.pending || busy || e.gaveUp) return;
-        if (!(e.h.fl & 1) && s2nmc::far_out(C.natfar != 0, me_dist(me, e.h.x, e.h.y), far_r(true))) { ++g_lsFarSkip; e.failUntil = now + 2; return; }
+        const double maxSpawnR = (e.h.fl & 1) ? std::max(far_r(false), 12000.0) : far_r(true);
+        if (s2nmc::far_out(C.natfar != 0, me_dist(me, e.h.x, e.h.y), maxSpawnR)) { ++g_lsFarSkip; e.failUntil = now + 2; return; }
         std::wstring sid = e.h.sid.empty() ? (e.h.mut() ? std::wstring() : C.natsid) : u2w(e.h.sid);
         if (sid.empty()) { ++K.noSid; e.failUntil = now + 5; return; }
         std::wstring ssid = (C.natcopy && !e.h.mut() && sid == C.natsid && !C.natcopysid.empty()) ? C.natcopysid : sid;
@@ -7715,7 +7839,7 @@ namespace
         Ent& e = it->second;
         UObject* best = nullptr;
         double bd = 800.0 * 800.0;
-        bool last = now - K.pend.at > 6;
+        bool last = now - K.pend.at > 2.5;
         int rj[6] = {};
         double nearD = 1e18;
         std::string nearWhy;
@@ -7765,12 +7889,12 @@ namespace
         }
         if (last)
         {
-            K.pending = false; e.st = NONE; e.failUntil = now + 5; ++K.spawnFail; K.lastErr = "spawn sem corpo em 6 s";
+            K.pending = false; e.st = NONE; e.failUntil = now + 5; ++K.spawnFail; K.lastErr = "spawn sem corpo em 2.5 s";
             ++g_pdTo; g_pdNear += rj[0]; g_pdCls += rj[1]; g_pdHp += rj[2]; g_pdDead += rj[3]; g_pdWorld += rj[4];
             if (C.natlog && g_pdTo <= 3)
             {
                 char b[420];
-                snprintf(b, sizeof b, "NOLA natnpc: spawn sem corpo em 6 s host uid=%d (_%s) em %.0f,%.0f,%.0f rejeitados longe=%d classe=%d hp=%d morto=%d mundo/quest=%d mais_perto=%s a %.0f cm",
+                snprintf(b, sizeof b, "NOLA natnpc: spawn sem corpo em 2.5 s host uid=%d (_%s) em %.0f,%.0f,%.0f rejeitados longe=%d classe=%d hp=%d morto=%d mundo/quest=%d mais_perto=%s a %.0f cm",
                          e.h.uid, e.h.nm.c_str(), K.pend.x, K.pend.y, K.pend.z, rj[0], rj[1], rj[2], rj[3], rj[4], nearWhy.empty() ? "-" : nearWhy.c_str(), nearD < 1e17 ? std::sqrt(nearD) : -1.0);
                 logl(b);
             }
@@ -8931,6 +9055,7 @@ namespace
         sec_add(T_IDX, tp);
         graves_tick(now);
         if (now - K.twinAt >= 1) { K.twinAt = now; twin_tick(now); }
+        std::vector<std::pair<double, int32_t>> spawnTry;
         for (auto it = K.E.begin(); it != K.E.end();)
         {
             Ent& e = it->second;
@@ -9134,8 +9259,22 @@ namespace
                     }
                 }
             }
-            else if (e.st == NONE && !host_hid(e)) try_body(e, it->first, now, busy, me, pup, tgt);
+            else if (e.st == NONE && !host_hid(e))
+            {
+                double d = me_dist(me, e.h.x, e.h.y);
+                spawnTry.push_back({d >= 0 ? d : 1e18, it->first});
+            }
             ++it;
+        }
+        if (!spawnTry.empty())
+        {
+            std::sort(spawnTry.begin(), spawnTry.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& st : spawnTry)
+            {
+                auto it = K.E.find(st.second);
+                if (it != K.E.end() && it->second.st == NONE && !host_hid(it->second))
+                    try_body(it->second, it->first, now, busy, me, pup, tgt);
+            }
         }
         sec_add(T_LOOP, tp);
         { double ms = (now_s() - now) * 1000; K.cliMs += ms; K.cliMax = std::max(K.cliMax, ms); ++K.cliN; }
@@ -9622,11 +9761,13 @@ namespace
         if (g_luDet) lu_tags();
         uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
         CpSnap& dst = g_cpRing[next];
+        const int cap = std::clamp(C.natcpcap, 64, kCpCap);
         int32_t n = 0;
+        bool trunc = false;
         for (auto& [k, e] : K.E)
         {
-            if (n >= kCpCap) break;
             if (e.st != LIVE) continue;
+            if (n >= cap) { trunc = true; break; }
             UObject* a = e.body.get();
             if (!a) continue;
             uint32_t id = 0;
@@ -9652,10 +9793,41 @@ namespace
             r.vy = (float)e.h.vy;
             ++n;
         }
+        if (trunc) g_profCpTrunc.fetch_add(1, std::memory_order_relaxed);
+        std::sort(dst.rows, dst.rows + n, [](const CpRow& a, const CpRow& b) { return a.e < b.e; });
+        int32_t tbN = 0;
+        for (int32_t i = 0; i < n; ++i)
+        {
+            if (dst.rows[i].xh && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xh, (uint16_t)i};
+            if (dst.rows[i].xm && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xm, (uint16_t)i};
+        }
+        std::sort(dst.tb, dst.tb + tbN, [](const CpPtrIdx& a, const CpPtrIdx& b) { return a.p < b.p; });
         dst.n = n;
+        dst.tbN = tbN;
         dst.at = GetTickCount64();
         g_cpCur.store(next, std::memory_order_release);
         if (n > g_cpMaxN) g_cpMaxN = n;
+        if (nola::diag::enabled())
+        {
+            double now = now_s();
+            if (now - g_profAt >= 10.0)
+            {
+                g_profAt = now;
+                uint64_t cl = g_profCpLook.exchange(0, std::memory_order_relaxed);
+                uint64_t ch = g_profCpHit.exchange(0, std::memory_order_relaxed);
+                uint64_t nl = g_profNwLook.exchange(0, std::memory_order_relaxed);
+                uint64_t nh = g_profNwHit.exchange(0, std::memory_order_relaxed);
+                uint64_t tr = g_profCpTrunc.exchange(0, std::memory_order_relaxed);
+                size_t dynN = g_cls.size() > g_clsBaseN ? g_cls.size() - g_clsBaseN : 0;
+                nola::diag::note("PROF|natcp", std::to_string(n) + "/" + std::to_string(cap), now, [&] {
+                    char b[256];
+                    std::snprintf(b, sizeof b, "NOLA PROF natcp: n=%d cap=%d max=%ld trunc=%llu cp=%llu/%llu nw=%llu/%llu dyncls=%zu",
+                                  n, cap, (long)g_cpMaxN, (unsigned long long)tr, (unsigned long long)ch, (unsigned long long)cl,
+                                  (unsigned long long)nh, (unsigned long long)nl, dynN);
+                    return std::string(b);
+                });
+            }
+        }
         cp_log_flush();
     }
     auto nw_refresh() -> void
@@ -9663,16 +9835,18 @@ namespace
         if (!g_nwDet) return;
         uint32_t next = (g_nwCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
         NwSnap& dst = g_nwRing[next];
+        const int cap = std::clamp(C.natcpcap, 64, kCpCap);
         int32_t n = 0;
         for (auto& [k, e] : K.E)
         {
-            if (n >= kCpCap) break;
+            if (n >= cap) break;
             if (e.st != LIVE || !e.kOn || e.vend || e.how == 3) continue;
             UObject* a = e.body.get();
             if (!a) continue;
             uintptr_t c = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
             if (c) dst.cmc[n++] = c;
         }
+        std::sort(dst.cmc, dst.cmc + n);
         dst.n = n;
         dst.at = GetTickCount64();
         g_nwCur.store(next, std::memory_order_release);
@@ -10489,6 +10663,8 @@ namespace s2nat
     void cfg_cp_vel(int on) { C.natcpvel = on ? 1 : 0; }
     void cfg_props(int on) { C.natprops = on ? 1 : 0; }
     void cfg_dupfix(int on) { C.natdupfix = on ? 1 : 0; }
+    void cfg_cpcap(int cap) { C.natcpcap = std::clamp(cap, 64, kCpCap); }
+    void cfg_dyncls(int on) { C.natdyncls = on ? 1 : 0; }
     void cfg_kin(int kin, int ord, int stop, int req, int pin) { C.natkin = kin ? 1 : 0; C.natkinord = ord ? 1 : 0; C.natkinstop = stop ? 1 : 0; C.natkinreq = req ? 1 : 0; C.natkinpin = pin ? 1 : 0; }
     void cfg_inert(int on, int dsrc, uint64_t me, uint64_t pup, uint64_t tgt)
     {
@@ -10505,6 +10681,7 @@ namespace s2nat
             if (!r.cls.empty() && (r.kind == "human" || r.kind == "mutant" || r.kind == "mutant_phantom")) v.push_back({u2w(r.cls), r.kind != "human", u2w(r.sid), r.hpmax, {r.walk, r.run, r.sprint}, r.invis > 0});
         if (v.empty()) return;
         g_cls = std::move(v);
+        g_clsBaseN = g_cls.size();
         g_clsOf.clear();
     }
     std::string lk_hold(const std::string& slot, const std::string& key, double age, double lease, double hmax) { return lk_hold_api(slot, key, age, lease, hmax); }
@@ -10584,3 +10761,25 @@ void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
 }
 
 extern "C" void s2n_nat_host_view_reset(int view) { host_view_reset(view); }
+
+extern "C" bool s2n_nat_redress(uint64_t actorAddr, const char* meshGenSid)
+{
+    if (!actorAddr || !meshGenSid || !meshGenSid[0]) return false;
+    if (!g_genRedress || !g_genSid || !g_genTab) return false;
+    UObject* a = reinterpret_cast<UObject*>(static_cast<uintptr_t>(actorAddr));
+    uintptr_t gen = gen_of(a);
+    if (!gen) return false;
+    std::string want(meshGenSid);
+    std::string curSid;
+    gen_picks(gen, &curSid);
+    if (curSid == want) return true;
+    uint32_t sidId = g_genSid(g_genTab, u2w(want).c_str(), 1);
+    if (!sidId) return false;
+    g_genPend = 0;
+    g_genN = 0;
+    bool ran = gen_redress_seh(a, &sidId);
+    if (!ran) return false;
+    std::string afterSid;
+    gen_picks(gen_of(a), &afterSid);
+    return afterSid == want;
+}

@@ -84,7 +84,7 @@ namespace lockbehind
         std::set<std::string> multi;
         each_line(text, [&](std::string_view ln) {
             auto c = cols(ln);
-            if (c.size() < 7 || c[5] != "close" || c[6] != "1" || c[3].size() != 32) return;
+            if (c.size() < 7 || (c[5] != "close" && c[5] != "restrictor") || c[6] != "1" || c[3].size() != 32) return;
             Row r{c[0], c[1], c[2], c[3]};
             std::string k = lower(r.node);
             if (multi.count(k)) return;
@@ -234,12 +234,13 @@ namespace lockbehind
         return &r;
     }
 
-    inline std::vector<Pend> release(Gate& g, const std::vector<int>& live)
+    inline std::vector<Pend> release(Gate& g, const std::vector<int>& live, double now = -1.0, double maxHold = 0.0)
     {
         std::vector<Pend> out, keep;
         for (auto& p : g.pend)
         {
-            if (all_in(g, p.trig, live)) out.push_back(p);
+            const bool expired = (maxHold > 0.0 && now >= 0.0 && now - p.at >= maxHold);
+            if (all_in(g, p.trig, live) || expired) out.push_back(p);
             else keep.push_back(p);
         }
         g.pend = keep;

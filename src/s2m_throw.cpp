@@ -27,6 +27,8 @@ namespace s2m_throw
         constexpr x0::Mod MOD = x0::Mod::bodies;
         const char* const kSfx = "/Game/_STALKER2/Audio/WwiseAudio/Events/Weapons/Grenades/Default_Grenade/Grenade_Explosion/SFX_Grenade_Explosion.SFX_Grenade_Explosion";
         const char* const kNs = "/Game/_Stalker_2/VFX/Explosions/Niagara/NS_GrenadeRGD5_Explo.NS_GrenadeRGD5_Explo";
+        const char* const kBoltThrow = "/Game/_STALKER2/Audio/WwiseAudio/Events/Equipment/bolt/SFX_Bolt_Throwing.SFX_Bolt_Throwing";
+        const char* const kBoltHit = "/Game/_STALKER2/Audio/WwiseAudio/Events/Equipment/bolt/SFX_Bolt_Collision.SFX_Bolt_Collision";
 
         bool valid(const Ref& r) { return r.valid(); }
         std::wstring wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
@@ -90,7 +92,22 @@ namespace s2m_throw
             Ref c = pref(a, k == 'b' ? "BoltComponent" : "StaticMeshComponent");
             if (!valid(c)) c = x0::call_o(a, L"K2_GetRootComponent");
             Ref sm = pref(c, "StaticMesh");
-            return valid(sm) ? lg::asset_path(x0::full_name(sm)) : std::string();
+            if (valid(sm)) return lg::asset_path(x0::full_name(sm));
+            Ref cls = x0::find_path(L"/Script/Engine.StaticMeshComponent");
+            if (valid(cls) && valid(a))
+            {
+                Call gc(a, L"K2_GetComponentsByClass");
+                gc.o(L"ComponentClass", cls);
+                if (gc.run())
+                {
+                    for (const Ref& sc : gc.rarr())
+                    {
+                        Ref s = pref(sc, "StaticMesh");
+                        if (valid(s)) return lg::asset_path(x0::full_name(s));
+                    }
+                }
+            }
+            return std::string();
         }
 
         std::string ns_of(const Ref& a)
@@ -136,9 +153,11 @@ namespace s2m_throw
                 if (!g.primed || !hasP) continue;
                 Vec3 v;
                 if (!loc(r, v)) continue;
-                if (!lg::mine(pp.x, pp.y, pp.z, v.x, v.y, v.z, x0::fd("thrnear", 400))) continue;
+                double nearR = x0::fd("thrnear", 400);
+                if (k == 'b' && nearR < 800) nearR = 800;
+                if (!lg::mine(pp.x, pp.y, pp.z, v.x, v.y, v.z, nearR)) continue;
                 int om = owner_match(r, pawn);
-                if (x0::fi("thrown", 1) == 1 && !lg::own_ok(om, now, m01::last_th_at(), x0::fd("thrhot", 3)))
+                if (x0::fi("thrown", 1) == 1 && !(k == 'b' && om != 0) && !lg::own_ok(om, now, m01::last_th_at(), x0::fd("thrhot", 3)))
                 {
                     if (++g.foreign <= 20) x0::log(lg::fmt_line("NOLA throw: %s alheio ignorado em %.0f,%.0f,%.0f dono=%d", k == 'b' ? "parafuso" : "granada", v.x, v.y, v.z, om));
                     continue;
@@ -226,7 +245,15 @@ namespace s2m_throw
             if (x0::fi("thr", 1) != 1) return;
             double now = x0::now();
             g.hotUntil = std::max(g.hotUntil, m01::last_th_at() + x0::fd("thrhot", 3));
-            bool hot = now < g.hotUntil || !g.own.empty();
+            bool holdThr = false;
+            Ref lp = local_pawn();
+            if (valid(lp))
+            {
+                Call et(lp, L"GetMainHandEquipType");
+                int64_t t = et.run() ? et.ri() : -1;
+                holdThr = (t == 5 || t == 6);
+            }
+            bool hot = holdThr || now < g.hotUntil || !g.own.empty();
             if (now >= g.scanAt)
             {
                 g.scanAt = now + (hot ? 0.09 : x0::fd("thridle", 0.5));
@@ -281,6 +308,16 @@ namespace s2m_throw
             x0::log(lg::fmt_line("NOLA throw: granada do parceiro seq=%d explodiu em %.0f,%.0f,%.0f fx=%s som=%s", e.seq, e.x, e.y, e.z, valid(ns) ? "ok" : "falta", valid(ev) ? "ok" : "falta"));
         }
 
+        void bolt_sfx(const char* path, const Vec3& L, const Ref& a)
+        {
+            Ref ctx = valid(a) ? a : local_pawn();
+            if (!valid(ctx)) return;
+            Ref ev = asset(path);
+            Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
+            if (valid(ev) && valid(ak))
+                Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", x0::Rot{}).o(L"WorldContextObject", ctx).run();
+        }
+
         Ref spawn_copy(const lg::Ent& e)
         {
             Ref mesh = asset(e.path);
@@ -289,12 +326,19 @@ namespace s2m_throw
             Ref a = p ? Ref::addr(p) : Ref{};
             if (!valid(a)) return Ref{};
             Ref c = pref(a, "StaticMeshComponent");
+            bool setOk = false;
             if (valid(c))
             {
                 Call(c, L"SetMobility").i(L"NewMobility", 2).run();
                 Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run();
-                Call(c, L"SetStaticMesh").o(L"NewMesh", mesh).run();
+                Call sm(c, L"SetStaticMesh");
+                sm.o(L"NewMesh", mesh);
+                setOk = sm.run() && sm.rb();
+                Call(c, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", true).run();
             }
+            Call(a, L"SetActorHiddenInGame").b(L"bNewHidden", false).run();
+            if (!setOk)
+                x0::log(lg::fmt_line("NOLA throw: spawn_copy SetStaticMesh falhou seq=%d comp=%d path=%s", e.seq, valid(c) ? 1 : 0, e.path.c_str()));
             g.spawned++;
             return a;
         }
@@ -303,8 +347,15 @@ namespace s2m_throw
         {
             if (!valid(a)) return;
             double x, y, z;
-            lg::fly(c.e, now - c.rxAt, 0.3, x, y, z);
+            double dt = now - c.rxAt;
+            lg::fly(c.e, dt, 0.3, x, y, z);
             Call(a, L"K2_SetActorLocation").v(L"NewLocation", Vec3{x, y, z}).b(L"bSweep", false).b(L"bTeleport", true).run();
+            if (c.e.st == 'f' && c.e.k == 'b')
+            {
+                double yaw = std::atan2(c.e.vy, c.e.vx) * 180.0 / 3.14159265358979;
+                double spin = std::fmod(std::max(0.0, now) * 720.0, 360.0);
+                Call(a, L"K2_SetActorRotation").r(L"NewRotation", x0::Rot{spin, yaw, spin * 0.5}).b(L"bTeleportPhysics", false).run();
+            }
         }
 
         void rx_view(int view, const std::vector<lg::Ent>& parsed, double now)
@@ -318,6 +369,7 @@ namespace s2m_throw
                 Ref a = spawn_copy(e);
                 act[s] = a;
                 g.flown++;
+                if (e.k == 'b') bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
                 x0::log(lg::fmt_line("NOLA throw: %s do parceiro seq=%d voando de %.0f,%.0f,%.0f vel=%.0f,%.0f,%.0f copia=%s malha=%s", e.k == 'b' ? "parafuso" : "granada", e.seq, e.x, e.y, e.z, e.vx, e.vy, e.vz,
                                      valid(a) ? "ok" : "falhou", e.path.c_str()));
             }
@@ -332,6 +384,7 @@ namespace s2m_throw
             {
                 const lg::RxCopy& c = V.cm[s];
                 place(act[s], c, now);
+                if (c.e.k == 'b') bolt_sfx(kBoltHit, Vec3{c.e.x, c.e.y, c.e.z}, act[s]);
                 x0::log(lg::fmt_line("NOLA throw: parafuso do parceiro seq=%d caiu em %.0f,%.0f,%.0f", s, c.e.x, c.e.y, c.e.z));
             }
             for (int s : o.despawn)

@@ -35,6 +35,23 @@ int main()
     sp[3] = true;
     check(!lg::spawn_turn(1, sp, 4) && lg::spawn_turn(3, sp, 4), "one spawn at a time across 4 views");
 
+    {
+        lg::Hold h;
+        lg::hold_arm(h, true, 0.0);
+        // Low queue while stable -> starts same_at at t=1.
+        lg::hold_step(h, true, true, 2, 1.0, 60.0, 8.0);
+        check(h.held && h.same_at.has_value() && *h.same_at == 1.0, "hold_step starts same_at on low count");
+        // Unstable tick -> must reset same_at!
+        lg::hold_step(h, true, false, 2, 5.0, 60.0, 8.0);
+        check(h.held && !h.same_at.has_value(), "hold_step resets same_at when !stable");
+        // Stable again at t=20 -> must NOT release immediately using stale t=1!
+        lg::hold_step(h, true, true, 2, 20.0, 60.0, 8.0);
+        check(h.held && h.same_at.has_value() && *h.same_at == 20.0, "hold_step restarts same_at cleanly after !stable");
+        // After stall elapsed (t=28) -> releases cleanly.
+        std::string msg = lg::hold_step(h, true, true, 2, 28.0, 60.0, 8.0);
+        check(!h.held && msg.find("qholdstall") != std::string::npos, "hold_step releases after stall duration");
+    }
+
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);
     return fails ? 1 : 0;
 }

@@ -34,6 +34,7 @@ namespace s2m_wshot
             double n = 0;
             bool dir = false;
             double ap = 0, ay = 0;
+            bool sil = false;
         };
         std::vector<WsEnt> ws_parse(std::string_view part);
         bool has_dot_leaf(std::string_view p);

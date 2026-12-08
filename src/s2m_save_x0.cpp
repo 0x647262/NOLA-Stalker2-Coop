@@ -276,7 +276,7 @@ public:
     bool saveInfo(std::string& dir, std::string& stamp, std::string& plat, std::string& newest) override
     {
         newest.clear();
-        return s2n_save_api_info(&dir, &stamp, &plat, nullptr);
+        return s2n_save_api_info(&dir, &stamp, &plat, &newest);
     }
     std::string saveList() override
     {

@@ -10,7 +10,7 @@ namespace s2x_is
 {
     namespace
     {
-        auto isW(char c) -> bool { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+        auto isW(char c) -> bool { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-'; }
         auto split(const std::string& s, char sep) -> std::vector<std::string>
         {
             std::vector<std::string> r;

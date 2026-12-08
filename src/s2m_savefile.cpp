@@ -336,11 +336,13 @@ namespace s2m_savefile
             d.sidT = s.first;
             d.sidI = s.second;
             uint16_t gx = r.u16(), gy = r.u16();
+            d.gx = gx;
+            d.gy = gy;
             d.owner = r.ref();
             d.count = r.u32();
             d.b60 = r.u8();
             uint32_t w = r.u32();
-            r.u8();
+            d.b41 = r.u8();
             d.b40 = r.u8();
             if (v)
             {
@@ -380,7 +382,12 @@ namespace s2m_savefile
             r.u32();
             d.at110 = r.p;
             r.arr([&] { d.arr110.push_back(r.ref()); });
-            r.arr([&] { r.ref(); r.u16(); r.u16(); });
+            r.arr([&] {
+                uint32_t id = r.ref();
+                uint16_t x = r.u16();
+                uint16_t y = r.u16();
+                d.grid.push_back({id, x, y});
+            });
             d.gw = r.u16();
             d.gh = r.u16();
             d.endGrid = r.p;
@@ -884,7 +891,8 @@ namespace s2m_savefile
             c.slots.push_back({u.slotK[k], u.slotV[k]});
             if (u.slotV[k] != kNone) add(u.slotV[k]);
         }
-        if (u.hand[0] != kNone) add(u.hand[0]);
+        for (int k = 0; k < 4; ++k)
+            if (u.hand[k] != kNone) add(u.hand[k]);
         for (auto& d : P.items)
             if (d.owner == u.inv) add(kItem | d.idx);
         std::set<uint32_t> inArr(cont->arr110.begin(), cont->arr110.end());
@@ -932,6 +940,25 @@ namespace s2m_savefile
         if (a.nArr != b.nArr) { why = "item list length differs"; return false; }
         if (a.gw != b.gw || a.gh != b.gh) { why = "grid size differs"; return false; }
         if (a.slotSids != b.slotSids) { why = "slots differ"; return false; }
+        return true;
+    }
+
+    auto same_char_spliced(const Char& out, const Char& donor, const Char& host, const std::set<std::string>& questSids, std::string& why) -> bool
+    {
+        auto keys = [&](const Char& c, bool wantQuest) {
+            std::vector<std::string> v;
+            for (auto& i : c.items)
+                if ((questSids.count(i.sid) > 0) == wantQuest) v.push_back(i.key());
+            std::sort(v.begin(), v.end());
+            return v;
+        };
+        if (keys(out, false) != keys(donor, false)) { why = "non-quest items differ"; return false; }
+        if (keys(out, true) != keys(host, true)) { why = "quest items differ from host"; return false; }
+        if (out.money != donor.money) { why = "money differs"; return false; }
+        for (int k = 0; k < 4; ++k)
+            if (out.quick[k] != donor.quick[k]) { why = "quick slots differ"; return false; }
+        if (std::memcmp(out.u148, donor.u148, sizeof out.u148) != 0) { why = "vitals differ"; return false; }
+        if (out.gw != donor.gw) { why = "grid width differs"; return false; }
         return true;
     }
 
@@ -1005,14 +1032,32 @@ namespace s2m_savefile
         Names hn = hP.names;
         uint32_t hinv = kNone, dinv = kNone;
         std::vector<uint32_t> hids = char_ids(hb, hP, hinv);
-        std::vector<uint32_t> dids = char_ids(db, dP, dinv);
+        std::vector<uint32_t> didsAll = char_ids(db, dP, dinv);
+        const bool keepQ = o.keepHostQuestItems && !o.questSids.empty();
+        auto isQItem = [&](const Parsed& P, uint32_t uid) -> bool {
+            if (!keepQ) return false;
+            auto it = P.itemAt.find(uid & kIdx);
+            if (it == P.itemAt.end()) return false;
+            const Item& d = P.items[it->second];
+            return o.questSids.count(P.names.name(1, d.sidT, d.sidI)) > 0;
+        };
+        std::set<uint32_t> hostQSet;
+        if (keepQ)
+        {
+            for (uint32_t x : hids)
+                if (isQItem(hP, x)) hostQSet.insert(x);
+        }
+        std::vector<uint32_t> dids;
+        dids.reserve(didsAll.size());
+        for (uint32_t x : didsAll)
+            if (!isQItem(dP, x)) dids.push_back(x);
         std::set<uint32_t> hset(hids.begin(), hids.end());
         std::unordered_map<uint32_t, uint32_t> idmap;
         for (uint32_t x : dids)
-            if (hset.count(x)) idmap[x] = x;
+            if (hset.count(x) && !hostQSet.count(x)) idmap[x] = x;
         std::deque<uint32_t> pool;
         for (uint32_t x : hids)
-            if (!idmap.count(x)) pool.push_back(x);
+            if (!hostQSet.count(x) && !idmap.count(x)) pool.push_back(x);
         for (uint32_t i = 0; i < hP.icnt; ++i)
             if (!hP.itemAt.count(i)) pool.push_back(kItem | i);
         uint32_t nxt = hP.icnt;
@@ -1037,7 +1082,7 @@ namespace s2m_savefile
         }
         std::set<uint32_t> drop;
         for (uint32_t h : hids)
-            if (!newrec.count(h & kIdx)) drop.insert(h & kIdx);
+            if (!hostQSet.count(h) && !newrec.count(h & kIdx)) drop.insert(h & kIdx);
         size_t hdrEnd = hP.isec + 2 + kItemSec.size();
         std::string sec;
         app32(sec, newcnt);
@@ -1083,12 +1128,78 @@ namespace s2m_savefile
         for (auto& c : dP.conts)
             if ((kCont | c.idx) == dinv) dc = &c;
         if (!hc || !dc) throw Unk("inventory container missing");
-        std::string grid = cx.remap(dc->at110, dc->endGrid, dc->tape, "container arr110+grid");
+        std::string grid;
+        if (!keepQ)
+        {
+            grid = cx.remap(dc->at110, dc->endGrid, dc->tape, "container arr110+grid");
+        }
+        else
+        {
+            std::vector<uint32_t> arr110Out;
+            arr110Out.reserve(dc->arr110.size() + hostQSet.size());
+            for (uint32_t v : dc->arr110)
+            {
+                auto it = idmap.find(v);
+                if (it != idmap.end()) arr110Out.push_back(it->second);
+            }
+            for (uint32_t v : hc->arr110)
+                if (hostQSet.count(v)) arr110Out.push_back(v);
+            std::vector<GridPos> gridOut;
+            gridOut.reserve(dc->grid.size() + hostQSet.size());
+            uint16_t maxY = 0;
+            for (const auto& g : dc->grid)
+            {
+                auto it = idmap.find(g.id);
+                if (it == idmap.end()) continue;
+                gridOut.push_back({it->second, g.x, g.y});
+                uint16_t ih = 1;
+                auto di = dP.itemAt.find(g.id & kIdx);
+                if (di != dP.itemAt.end()) ih = std::clamp<uint16_t>(dP.items[di->second].gy, 1, 8);
+                uint32_t ey = (uint32_t)g.y + ih;
+                if (ey > maxY && ey < 0xfff0u) maxY = (uint16_t)ey;
+            }
+            uint16_t gwOut = dc->gw;
+            uint16_t curX = 0, curY = maxY, rowH = 0;
+            uint16_t cols = std::max<uint16_t>(gwOut, 8);
+            for (const auto& g : hc->grid)
+            {
+                if (!hostQSet.count(g.id)) continue;
+                uint16_t iw = 1, ih = 1;
+                auto hi = hP.itemAt.find(g.id & kIdx);
+                if (hi != hP.itemAt.end())
+                {
+                    iw = std::clamp<uint16_t>(hP.items[hi->second].gx, 1, 8);
+                    ih = std::clamp<uint16_t>(hP.items[hi->second].gy, 1, 8);
+                }
+                if (curX > 0 && curX + iw > cols)
+                {
+                    curX = 0;
+                    curY = (uint16_t)(curY + std::max<uint16_t>(1, rowH));
+                    rowH = 0;
+                }
+                gridOut.push_back({g.id, curX, curY});
+                curX = (uint16_t)(curX + iw);
+                if (ih > rowH) rowH = ih;
+            }
+            uint16_t ghOut = std::max<uint16_t>(dc->gh, (uint16_t)(curY + rowH));
+            if (arr110Out.size() > 0xffff || gridOut.size() > 0xffff) throw Unk("spliced container exceeds u16 array count");
+            app16(grid, (uint16_t)arr110Out.size());
+            for (uint32_t v : arr110Out) app32(grid, v);
+            app16(grid, (uint16_t)gridOut.size());
+            for (const auto& g : gridOut)
+            {
+                app32(grid, g.id);
+                app16(grid, g.x);
+                app16(grid, g.y);
+            }
+            app16(grid, gwOut);
+            app16(grid, ghOut);
+        }
         std::string hcrec = hb.substr(hc->at, hc->at110 - hc->at) + grid + hb.substr(hc->endGrid, hc->end - hc->endGrid);
         put32(hcrec, hc->atD0 - hc->at, dc->money);
         const Unit& hu = hP.unit;
         const Unit& du = dP.unit;
-        std::string c668 = cx.remap(du.s668, du.e668, du.tape, "unit0 comp668");
+        std::string c668 = o.keepHostComp668 ? hb.substr(hu.s668, hu.e668 - hu.s668) : cx.remap(du.s668, du.e668, du.tape, "unit0 comp668");
         std::string c6a8 = cx.remap(du.s6a8, du.e6a8, du.tape, "unit0 comp6a8");
         std::string ueq = hb.substr(hu.s678, hu.e678 - hu.s678);
         auto mapv = [&](uint32_t v) -> uint32_t {
@@ -1096,12 +1207,24 @@ namespace s2m_savefile
             if (it != idmap.end()) return it->second;
             return (v >> 27) == 6 && v != kNone ? kNone : v;
         };
-        for (int k = 0; k < 4; ++k) put32(ueq, hu.atHand - hu.s678 + 4 * k, mapv(du.hand[k]));
+        for (int k = 0; k < 4; ++k)
+        {
+            uint32_t v = mapv(du.hand[k]);
+            if (keepQ && v == kNone && hostQSet.count(hu.hand[k])) v = hu.hand[k];
+            put32(ueq, hu.atHand - hu.s678 + 4 * k, v);
+        }
         put32(ueq, hu.atInv - hu.s678, hinv);
         for (int k = 0; k < 17; ++k)
         {
-            ueq[hu.atSlots - hu.s678 + 5 * k] = (char)du.slotK[k];
-            put32(ueq, hu.atSlots - hu.s678 + 5 * k + 1, mapv(du.slotV[k]));
+            uint32_t v = mapv(du.slotV[k]);
+            uint8_t sk = du.slotK[k];
+            if (keepQ && v == kNone && hostQSet.count(hu.slotV[k]))
+            {
+                v = hu.slotV[k];
+                sk = hu.slotK[k];
+            }
+            ueq[hu.atSlots - hu.s678 + 5 * k] = (char)sk;
+            put32(ueq, hu.atSlots - hu.s678 + 5 * k + 1, v);
         }
         std::string ub = hb.substr(hu.at, hu.end - hu.at);
         if (o.vitals)

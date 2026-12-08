@@ -2008,7 +2008,11 @@ namespace m01::lg
     inline std::string hold_step(Hold& h, bool on, bool stable, int q, double now, double maxs, double stall = 0)
     {
         if (h.held && !on) h.held = false;
-        if (!h.held || !stable) return std::string();
+        if (!h.held || !stable)
+        {
+            h.same_at.reset();
+            return std::string();
+        }
         double w = now - h.at.value_or(now);
         if (q <= 0)
         {
@@ -2028,7 +2032,7 @@ namespace m01::lg
             {
                 double st = now - *h.same_at;
                 h.held = false;
-                return fmt("NOLA corpos: fila nativa parada em %d nos ha %.0f s (%.0f s depois do pawn novo, qholdstall) -> mundo solto", q, st, w);
+                return fmt("NOLA corpos: fila nativa baixa em %d nos ha %.0f s (%.0f s depois do pawn novo, qholdstall) -> mundo solto", q, st, w);
             }
         }
         else

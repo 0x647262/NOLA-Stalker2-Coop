@@ -315,6 +315,10 @@ static int run_console()
     if (!s2m_console::handle("nola help join", &reply) || reply.find("[filter]") == std::string::npos) return 7;
     if (!s2m_console::handle("nola logging help", &reply) || reply.find("nola logging debug") == std::string::npos) return 8;
     if (!s2m_console::handle("nola help config", &reply) || reply.find("nola config list") == std::string::npos) return 9;
+    {
+        auto v = s2m_wshot::pure::ws_parse("1,PLY,s,SK_AK74,1,d10.5:-20.0,s1;2,PLY,s,SK_PM,2");
+        if (v.size() != 2 || !v[0].sil || !v[0].dir || v[1].sil) return 10;
+    }
     return 0;
 }
 

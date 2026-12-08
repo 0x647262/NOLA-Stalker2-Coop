@@ -20,6 +20,12 @@
 #include <vector>
 
 extern "C" uint64_t s2x_load_asset(const wchar_t* path);
+extern "C" bool s2n_hand_sid(char* out, int cap);
+extern "C" bool s2x_isn_hand_suppressed(uint64_t pawn, const char* handSid);
+extern "C" bool s2m_wshot_hand_sid_none(char*, int) { return false; }
+extern "C" bool s2m_wshot_hand_sup_none(uint64_t, const char*) { return false; }
+#pragma comment(linker, "/alternatename:s2n_hand_sid=s2m_wshot_hand_sid_none")
+#pragma comment(linker, "/alternatename:s2x_isn_hand_suppressed=s2m_wshot_hand_sup_none")
 
 
 namespace s2m_wshot::pure
@@ -131,24 +137,34 @@ namespace s2m_wshot::pure
             w.k = std::string(1, s[c]);
             w.pl = std::string(s.substr(d, e4 - d));
             w.n = std::strtod(std::string(s.substr(f, e5 - f)).c_str(), nullptr);
-            if (e5 + 1 < n && s[e5] == ',' && s[e5 + 1] == 'd')
+            while (e5 + 1 < n && s[e5] == ',')
             {
-                size_t g = e5 + 2, e6 = run(g, tok);
-                std::string t(s.substr(g, e6 - g));
-                size_t m = t.find(':');
-                if (m != std::string::npos)
+                if (s[e5 + 1] == 'd')
                 {
-                    std::string sp = t.substr(0, m), sy = t.substr(m + 1);
-                    char *ep = nullptr, *ey = nullptr;
-                    double vp = std::strtod(sp.c_str(), &ep), vy = std::strtod(sy.c_str(), &ey);
-                    if (!sp.empty() && !sy.empty() && ep && !*ep && ey && !*ey && std::abs(vp) <= 360 && std::abs(vy) <= 720)
+                    size_t g = e5 + 2, e6 = run(g, tok);
+                    std::string t(s.substr(g, e6 - g));
+                    size_t m = t.find(':');
+                    if (m != std::string::npos)
                     {
-                        w.dir = true;
-                        w.ap = vp;
-                        w.ay = vy;
+                        std::string sp = t.substr(0, m), sy = t.substr(m + 1);
+                        char *ep = nullptr, *ey = nullptr;
+                        double vp = std::strtod(sp.c_str(), &ep), vy = std::strtod(sy.c_str(), &ey);
+                        if (!sp.empty() && !sy.empty() && ep && !*ep && ey && !*ey && std::abs(vp) <= 360 && std::abs(vy) <= 720)
+                        {
+                            w.dir = true;
+                            w.ap = vp;
+                            w.ay = vy;
+                        }
                     }
+                    e5 = e6;
                 }
-                e5 = e6;
+                else if (s[e5 + 1] == 's')
+                {
+                    size_t g = e5 + 2, e6 = run(g, tok);
+                    if (e6 > g && s[g] == '1') w.sil = true;
+                    e5 = e6;
+                }
+                else break;
             }
             out.push_back(w);
             i = e5;
@@ -296,7 +312,7 @@ namespace s2m_wshot
         {
             double until = 0, next = 0;
             std::string nm, sk;
-            bool tr = false, hasAim = false;
+            bool tr = false, hasAim = false, sil = false;
             double ap = 0, ay = 0;
             uint64_t key = 0;
             int tries = 0;
@@ -313,7 +329,7 @@ namespace s2m_wshot
             double at = 0;
             int hook = 0, npc = 0, mine = 0, noself = 0, far = 0, sent = 0, voice = 0, vnpc = 0, rx = 0, play = 0, vplay = 0, notgt = 0, noev = 0, cap = 0, err = 0, ply = 0, pplay = 0, pnotgt = 0, psnd = 0, pmz = 0, ptr = 0, pw = 0, pdir = 0;
             int vok = 0, vfind = 0, vmiss = 0, vnorule = 0, vdup = 0, vlong = 0, vface = 0, vspk = 0, vsw = 0, vswf = 0;
-            int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0;
+            int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0, psil = 0;
             uint64_t sq = 0; // diagnostic only: partner shot-FX attempt sequence
         };
         constexpr const char* PLY = "PLY";
@@ -334,6 +350,7 @@ namespace s2m_wshot
             std::string plySk, plyRx;
             std::map<std::string, double> pend;
             std::map<std::string, std::pair<double, double>> pdir;
+            std::set<std::string> psil;
             std::vector<WsQ> q;
             std::vector<FxPend> fxq;
             std::set<uint64_t> fxDone, fxPending;
@@ -433,6 +450,56 @@ namespace s2m_wshot
         }
         std::string what(const std::exception& e) { return e.what(); }
 
+        bool has_sil_tok(std::string s)
+        {
+            for (char& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            return s.find("silen") != std::string::npos || s.find("suppr") != std::string::npos;
+        }
+        bool local_suppressed(const Ref& lp, const Ref& w)
+        {
+            static uint64_t cPawn = 0, cWpn = 0;
+            static double cAt = -100;
+            static bool cVal = false;
+            const double now = x0::now();
+            const uint64_t pa = lp.address(), wa = valid(w) ? w.address() : 0;
+            if (pa == cPawn && wa == cWpn && now - cAt < 0.25) return cVal;
+            cPawn = pa;
+            cWpn = wa;
+            cAt = now;
+            cVal = false;
+            char hs[128] = {};
+            if (s2n_hand_sid(hs, (int)sizeof hs) && hs[0] && s2x_isn_hand_suppressed(pa, hs))
+            {
+                cVal = true;
+                return true;
+            }
+            if (valid(w))
+            {
+                Ref cls = x0::find_path(L"/Script/Engine.StaticMeshComponent");
+                if (valid(cls))
+                {
+                    Call gc(lp, L"K2_GetComponentsByClass");
+                    gc.o(L"ComponentClass", cls);
+                    if (gc.run())
+                    {
+                        for (const Ref& sc : gc.rarr())
+                        {
+                            if (!valid(sc) || !x0::call_b(sc, L"IsVisible", false)) continue;
+                            Ref par = ocall(sc, L"GetAttachParent");
+                            if (!valid(par) || par.address() != wa) continue;
+                            Ref sm = pref(sc, "StaticMesh");
+                            if (valid(sm) && has_sil_tok(x0::obj_name(sm)))
+                            {
+                                cVal = true;
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            return cVal;
+        }
+
         void ws_shot(Ws& W, const Ref& self)
         {
             W.s.hook++;
@@ -456,6 +523,7 @@ namespace s2m_wshot
                 W.s.ply++;
                 std::string key = std::string(PLY) + ",s," + sk;
                 W.pend[key] += 1;
+                if (local_suppressed(lp, w)) W.psil.insert(key);
                 Rot cr;
                 Call cc(lp, L"GetControlRotation");
                 if (x0::fi("wstrdir", 1) == 1 && cc.run() && cc.rr(cr))
@@ -725,19 +793,24 @@ namespace s2m_wshot
 
         void ws_flush(Ws& W, double now)
         {
-            if (now - W.flushAt < 0.2) return;
+            if (now - W.flushAt < 0.03) return;
             W.flushAt = now;
+            bool pushed = false;
             for (auto& [key, n] : W.pend)
             {
                 W.seq++;
                 std::string ln = std::to_string(W.seq) + "," + key + "," + std::to_string((long long)std::floor(n));
                 auto d = W.pdir.find(key);
-                if (d != W.pdir.end()) ln += sf(",d%.1f:%.1f",d->second.first, d->second.second);
+                if (d != W.pdir.end()) ln += sf(",d%.1f:%.1f", d->second.first, d->second.second);
+                if (W.psil.count(key)) ln += ",s1";
                 W.q.push_back({now, ln});
                 W.s.sent++;
+                pushed = true;
             }
+            if (pushed) x0::io_urgent("wshot");
             W.pend.clear();
             W.pdir.clear();
+            W.psil.clear();
             std::vector<WsQ> keep;
             for (auto& x : W.q)
                 if (now - x.t < 0.6) keep.push_back(x);
@@ -868,9 +941,9 @@ namespace s2m_wshot
         }
 
         void ws_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, std::optional<std::pair<double, double>> aim,
-                   uint64_t key, bool retry);
+                   uint64_t key, bool retry, bool sil);
         bool ws_far_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr,
-                       const std::optional<std::pair<double, double>>& aim, std::string* why = nullptr);
+                       const std::optional<std::pair<double, double>>& aim, bool sil, std::string* why = nullptr);
         std::string far_diag(const std::string& nm);
         bool target_i(const std::string& nm, Ref& a, Ref& w, Ref& b);
 
@@ -899,7 +972,7 @@ namespace s2m_wshot
                         std::optional<std::pair<double, double>> aim;
                         if (p.hasAim) aim = std::make_pair(p.ap, p.ay);
                         W.fxPending.erase(p.key);
-                        ws_fx(W, p.nm, p.sk, p.tr, aim, p.key, false);
+                        ws_fx(W, p.nm, p.sk, p.tr, aim, p.key, false, p.sil);
                         if (W.fxDone.count(p.key)) continue;
                         W.fxPending.insert(p.key);
                     }
@@ -908,7 +981,7 @@ namespace s2m_wshot
                         std::optional<std::pair<double, double>> aim;
                         if (p.hasAim) aim = std::make_pair(p.ap, p.ay);
                         std::string why;
-                        if (ws_far_fx(W, p.nm, p.sk, p.tr, aim, &why))
+                        if (ws_far_fx(W, p.nm, p.sk, p.tr, aim, p.sil, &why))
                         {
                             W.fxPending.erase(p.key);
                             W.fxDone.insert(p.key);
@@ -982,11 +1055,38 @@ namespace s2m_wshot
             return b;
         }
 
+        bool ws_sil_sfx(Ws& W, const Ref& ak, const Ref& ev, const Vec3& L, const Rot& R, const Ref& wc)
+        {
+            Ref swSil = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/Silencer/Silencer-True.Silencer-True");
+            if (!valid(swSil)) return false;
+            Call sp(ak, L"SpawnAkComponentAtLocation");
+            sp.o(L"WorldContextObject", wc).o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).b(L"AutoPost", false).b(L"AutoDestroy", true);
+            Ref c = sp.run() ? sp.ro() : Ref{};
+            if (!valid(c)) return false;
+            Call(c, L"SetSwitch").o(L"SwitchValue", swSil).run();
+            Ref swTail = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/TailType/TailType-Tail_Silenced.TailType-Tail_Silenced");
+            if (valid(swTail)) Call(c, L"SetSwitch").o(L"SwitchValue", swTail).run();
+            Ref rtpc = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC");
+            if (valid(rtpc)) Call(c, L"SetRTPCValue").o(L"RTPCValue", rtpc).f(L"Value", 1.0f).i(L"InterpolationTimeMs", 0).run();
+            W.vuid = W.vuid % 1000000 + 1;
+            struct
+            {
+                int32_t linkage;
+                int32_t uuid;
+                uint32_t fnIdx;
+                uint32_t fnNum;
+                uint64_t target;
+            } li{-1, 147000000 + W.vuid, 0, 0, c.address()};
+            Call pe(c, L"PostAkEventAndWaitForEnd");
+            pe.o(L"AkEvent", ev).raw(L"LatentInfo", &li, (int)sizeof li);
+            return pe.run() && pe.ri() != 0;
+        }
+
         // Shared muzzle/trace emitter. Normal shots pass the resolved actor,
         // weapon and body; a far-body shot passes the remote anchor as the
         // world position with no local actor. `wc` is only the world context.
         void fx_emit(Ws& W, bool ply, const std::string& nm, const std::string& sk, bool tr, const std::optional<std::pair<double, double>>& aim,
-                     const Ref& wc, const Ref& w, const Ref& body, const Vec3& L, Rot& R, bool far)
+                     const Ref& wc, const Ref& w, const Ref& body, const Vec3& L, Rot& R, bool far, bool sil)
         {
             (void)body;
             const double now = x0::now();
@@ -997,10 +1097,28 @@ namespace s2m_wshot
             auto fam = fam_of(row.fam);
             Ref ev = ws_asset(W, PFX() + row.ev);
             Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
-            if (valid(ev)) Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).o(L"WorldContextObject", wc).run();
+            if (valid(ev))
+            {
+                bool sfxDone = false;
+                if (sil)
+                {
+                    try { sfxDone = ws_sil_sfx(W, ak, ev, L, R, wc); }
+                    catch (...) { sfxDone = false; }
+                    if (sfxDone) W.s.psil++;
+                }
+                if (!sfxDone)
+                    Call(ak, L"PostEventAtLocation").o(L"AkEvent", ev).v(L"Location", L).r(L"Orientation", R).o(L"WorldContextObject", wc).run();
+            }
             else W.s.noev++;
             Ref nf = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
-            Ref ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first);
+            Ref ns;
+            if (sil)
+            {
+                const bool small = row.fam == "H" || row.fam == "P";
+                ns = ws_asset(W, small ? "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Small.NS_MuzzleFlash_Silencer_Small"
+                                       : "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Medium.NS_MuzzleFlash_Silencer_Medium");
+            }
+            if (!valid(ns)) ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first);
             if (valid(ns)) spawn_fx(nf, wc, ns, L, R);
             if (tr)
             {
@@ -1039,7 +1157,7 @@ namespace s2m_wshot
         // anchor instead of suppressing the event. Returns false when there is
         // no usable snapshot (the caller then keeps the counted suppression).
         bool ws_far_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, const std::optional<std::pair<double, double>>& aim,
-                       std::string* why)
+                       bool sil, std::string* why)
         {
             int pv = ply_view(nm);
             if (pv < 0) { if (why) *why = "view"; return false; }
@@ -1060,12 +1178,12 @@ namespace s2m_wshot
                 L.x += std::cos(y) * 18;
                 L.y += std::sin(y) * 18;
             }
-            fx_emit(W, true, nm, sk, tr, aim, wc, Ref{}, Ref{}, L, R, true);
+            fx_emit(W, true, nm, sk, tr, aim, wc, Ref{}, Ref{}, L, R, true, sil);
             return true;
         }
 
         void ws_fx(Ws& W, const std::string& nm, const std::string& sk, bool tr, std::optional<std::pair<double, double>> aim = std::nullopt,
-                   uint64_t key = 0, bool retry = true)
+                   uint64_t key = 0, bool retry = true, bool sil = false)
         {
             Ref a, w, body;
             bool ply = is_ply(nm);
@@ -1078,12 +1196,12 @@ namespace s2m_wshot
                 if (ply && ws_far_body(nm))
                 {
                     std::string why;
-                    if (ws_far_fx(W, nm, sk, tr, aim, &why))
+                    if (ws_far_fx(W, nm, sk, tr, aim, sil, &why))
                     {
                         W.fxDone.insert(fxq);
                         W.s.pfar++;
                         if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "far-body-fx", now, [&] {
-                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk +
+                            return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " sil=" + (sil ? "1" : "0") +
                                    ": played at the remote snapshot anchor (far body has no local actor)" + far_diag(nm) + nola::time::st(x0::wall_ms());
                         });
                         return;
@@ -1094,7 +1212,7 @@ namespace s2m_wshot
                         FxPend p;
                         p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
                         p.next = now + 0.1;
-                        p.nm = nm; p.sk = sk; p.tr = tr; p.key = fxq; p.farBody = true;
+                        p.nm = nm; p.sk = sk; p.tr = tr; p.sil = sil; p.key = fxq; p.farBody = true;
                         if (aim) { p.hasAim = true; p.ap = aim->first; p.ay = aim->second; }
                         W.fxPending.insert(fxq);
                         W.fxq.push_back(std::move(p));
@@ -1120,7 +1238,7 @@ namespace s2m_wshot
                     FxPend p;
                     p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
                     p.next = now + 0.1;
-                    p.nm = nm; p.sk = sk; p.tr = tr; p.key = fxq; p.farBody = ply;
+                    p.nm = nm; p.sk = sk; p.tr = tr; p.sil = sil; p.key = fxq; p.farBody = ply;
                     if (aim) { p.hasAim = true; p.ap = aim->first; p.ay = aim->second; }
                     W.fxPending.insert(fxq);
                     W.fxq.push_back(std::move(p));
@@ -1143,7 +1261,7 @@ namespace s2m_wshot
             W.fxDone.insert(fxq);
             W.fxPending.erase(fxq);
             if (nola::diag::enabled()) nola::diag::note("C7|fx|" + nm, "target-ok", now, [&] {
-                return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " resolved" + nola::time::st(x0::wall_ms());
+                return "NOLA C7 shot FX #" + std::to_string(fxq) + " for " + nm + " sk=" + sk + " sil=" + (sil ? "1" : "0") + " resolved" + nola::time::st(x0::wall_ms());
             });
             Vec3 L;
             Rot R;
@@ -1157,7 +1275,7 @@ namespace s2m_wshot
                     if (s.ok && s.has_pt) R = Rot{s.pt, s.yaw, 0};
                 }
             }
-            fx_emit(W, ply, nm, sk, tr, aim, a, w, body, L, R, false);
+            fx_emit(W, ply, nm, sk, tr, aim, a, w, body, L, R, false, sil);
         }
 
         bool wv_switch(Ws& W, const Ref& G, const Ref& ev, const std::string& vx, const Vec3& L, const Ref& a)
@@ -1260,16 +1378,17 @@ namespace s2m_wshot
                 }
             }
             const uint64_t peerMix = (peer * 0x9E3779B97F4A7C15ULL) ^ sessMix;
-            ws_fx(W, e.nm, e.pl, tr, aim, fx::key_of(e.sq, 1) ^ peerMix);
+            bool sil = e.sil;
+            ws_fx(W, e.nm, e.pl, tr, aim, fx::key_of(e.sq, 1) ^ peerMix, true, sil);
             for (int i = 2; i <= n; ++i)
             {
                 long long ms = (long long)std::floor(fi * 1000 * (i - 1));
                 if (ms > 190) break;
                 std::string nm = e.nm, pl = e.pl;
                 const uint64_t key = fx::key_of(e.sq, i) ^ peerMix;
-                x0::after(MOD, (double)ms / 1000.0, [nm, pl, tr, aim, key] {
+                x0::after(MOD, (double)ms / 1000.0, [nm, pl, tr, aim, key, sil] {
                     if (!g_ws) return;
-                    try { ws_fx(*g_ws, nm, pl, tr, aim, key, true); }
+                    try { ws_fx(*g_ws, nm, pl, tr, aim, key, true, sil); }
                     catch (const std::exception& ex) { ws_err(*g_ws, "atraso", what(ex)); }
                 });
             }
@@ -1314,8 +1433,10 @@ namespace s2m_wshot
                     if (host && x0::views() > 1 && x0::fi("wsply", 2) >= 1 && W.pend.size() < 64)
                     {
                         double cap = (double)x0::fi("wsplynmax", 8);
-                        W.pend[e.nm + ",s," + e.pl] += std::min(e.n, cap);
-                        if (e.dir) W.pdir[e.nm + ",s," + e.pl] = {e.ap, e.ay};
+                        std::string rk = e.nm + ",s," + e.pl;
+                        W.pend[rk] += std::min(e.n, cap);
+                        if (e.dir) W.pdir[rk] = {e.ap, e.ay};
+                        if (e.sil) W.psil.insert(rk);
                     }
                 }
             }
@@ -1345,8 +1466,8 @@ namespace s2m_wshot
             {
                 if (s.ply + s.pplay + s.pnotgt + s.pfar > 0)
                 {
-                    LOG(sf("NOLA wshot 10 s (jogador): meus_tiros=%d arma=%s | parceiro: tocados=%d som=%d clarao=%d tracante=%d mira=%d arma_avatar=%d arma_rx=%s | sem_alvo=%d tentativas=%d longe=%d dup=%d",
-                           s.ply, W.plySk.c_str(), s.pplay, s.psnd, s.pmz, s.ptr, s.pdir, s.pw, W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
+                    LOG(sf("NOLA wshot 10 s (jogador): meus_tiros=%d arma=%s | parceiro: tocados=%d som=%d sil=%d clarao=%d tracante=%d mira=%d arma_avatar=%d arma_rx=%s | sem_alvo=%d tentativas=%d longe=%d dup=%d",
+                           s.ply, W.plySk.c_str(), s.pplay, s.psnd, s.psil, s.pmz, s.ptr, s.pdir, s.pw, W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
                     if (s.pfar > 0)
                         LOG(sf("NOLA wshot 10 s (jogador) far: com_fx=%d sem_ancora=%d", s.pfarfx, s.pfar - s.pfarfx));
                 }
@@ -1401,7 +1522,7 @@ namespace
     {
         constexpr x0::Mod M = x0::Mod::npc;
         x0::own_tag(M, "WS", [] { return s2m_wshot::out_ws(); });
-        x0::every(M, "wshotWs", x0::Rate::t100, [] { s2m_wshot::tick_ws(); }, x0::ord::t100_wsTick);
+        x0::every(M, "wshotWs", x0::Rate::t50, [] { s2m_wshot::tick_ws(); }, x0::ord::t100_wsTick);
         x0::every(M, "wshotTr", x0::Rate::frame, [] { s2m_wshot::tick_tr(); });
         x0::hook(M, L"/Script/Stalker2.ItemAppearanceComponent:OnShotSoundStart", false, [](const x0::Ref& self) { s2m_wshot::on_shot(self); });
     }

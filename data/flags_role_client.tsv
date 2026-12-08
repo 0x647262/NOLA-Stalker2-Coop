@@ -33,7 +33,7 @@ spupnoai	i	1
 spupabpstill	i	1
 sqitem	i	0
 sqirm	i	0
-sqdrop	i	1
+sqdrop	i	0
 sclammo	i	2
 spupmove	i	2
 sssbox	i	1
@@ -42,6 +42,10 @@ sorphsave	i	1
 slscont	i	1
 sldhold	i	10
 sqimirror	i	1
+sqihostauth	i	1
+sqrwledger	i	1
+sqevstream	i	1
+sqclivendonly	i	1
 sqpick	i	1
 sftfollow	i	1
 sn7eq	i	1

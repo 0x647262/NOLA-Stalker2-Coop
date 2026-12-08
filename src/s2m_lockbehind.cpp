@@ -142,7 +142,7 @@ namespace
             g.live = live;
             lockbehind::prune(g.gate, live);
             lockbehind::sample(g.gate, g.vols, pos, x0::fd("trigmargin", 150));
-            rel = lockbehind::release(g.gate, live);
+            rel = lockbehind::release(g.gate, live, now, x0::fd("lockbehindmax", 75));
             for (auto& p : rel) g.allow.insert(lockbehind::lower(p.node));
         }
         ReleaseSRWLockExclusive(&g_lk);

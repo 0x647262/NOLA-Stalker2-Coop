@@ -12,10 +12,12 @@
 #include "s2x_hot.h"
 #include "s2m_damage.h"
 #include "s2m_items.h"
+#include "s2m_worn.h"
 #include "nola_diag.h"
 #include "nola_time.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -37,8 +39,14 @@ extern "C" uint64_t s2x_load_asset(const wchar_t* path);
 extern "C" uint64_t s2m_bodies_load_asset_none(const wchar_t*) { return 0; }
 extern "C" uint64_t s2x_spawn_actor(const wchar_t* cls, double x, double y, double z, double pitch, double yaw, double roll);
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t*, double, double, double, double, double, double) { return 0; }
+extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
+extern "C" bool s2n_nat_redress(uint64_t actor, const char* meshGenSid);
+extern "C" bool s2m_bodies_worn_none(uint64_t, std::string*) { return false; }
+extern "C" bool s2m_bodies_redress_none(uint64_t, const char*) { return false; }
 #pragma comment(linker, "/alternatename:s2x_load_asset=s2m_bodies_load_asset_none")
 #pragma comment(linker, "/alternatename:s2x_spawn_actor=s2m_bodies_spawn_actor_none")
+#pragma comment(linker, "/alternatename:s2n_join_api_worn=s2m_bodies_worn_none")
+#pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
 
 namespace
 {
@@ -127,6 +135,21 @@ namespace
         return c.run() && c.rr(o);
     }
     bool hide_actor(const Ref& r, bool h) { return valid(r) && Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run(); }
+    void wake_audio(const Ref& r)
+    {
+        Ref k = x0::find_path(L"/Script/AkAudio.AkComponent");
+        if (!valid(k) || !valid(r)) return;
+        Call c(r, L"K2_GetComponentsByClass");
+        c.o(L"ComponentClass", k);
+        if (!c.run()) return;
+        for (const Ref& ak : c.rarr())
+        {
+            if (!valid(ak)) continue;
+            Call(ak, L"SetComponentTickEnabled").b(L"bEnabled", true).run();
+            Call(ak, L"SetActive").b(L"bNewActive", true).b(L"bReset", false).run();
+            Call(ak, L"SetOutputBusVolume").f(L"BusVolume", 1.0f).run();
+        }
+    }
     bool set_loc(const Ref& r, const Vec3& v) { return valid(r) && Call(r, L"K2_SetActorLocation").v(L"NewLocation", v).b(L"bSweep", false).b(L"bTeleport", true).run(); }
     bool set_yaw(const Ref& r, double yaw) { return valid(r) && Call(r, L"K2_SetActorRotation").r(L"NewRotation", Rot{0, yaw, 0}).b(L"bTeleportPhysics", false).run(); }
     bool no_collision(const Ref& r) { return valid(r) && Call(r, L"SetActorEnableCollision").b(L"bNewActorEnableCollision", false).run(); }
@@ -266,6 +289,12 @@ namespace
         std::vector<Ref> oldW;
         std::optional<std::string> wstr;
         std::optional<std::string> det;
+        std::optional<std::string> eqStr;
+        std::string armorGen;
+        double armorTryAt = 0;
+        int armorFails = 0;
+        std::optional<bool> tgtCrouch;
+        int tgtCrouchN = 0;
         std::optional<double> spawnAt;
         bool hasBefore = false;
         std::unordered_set<std::string> before;
@@ -932,6 +961,11 @@ namespace
             P.yaw.reset();
             P.wstr.reset();
             P.det.reset();
+            P.eqStr.reset();
+            P.armorGen.clear();
+            P.armorTryAt = 0;
+            P.armorFails = 0;
+            P.tgtCrouch.reset();
             int freed = 0;
             if (FL("pupwfree", 1) == 1) P.oldW.insert(P.oldW.end(), P.wcomps.begin(), P.wcomps.end());
             P.rlAmmo = false;
@@ -948,7 +982,9 @@ namespace
             if (!isPup) hide_actor(best, true);
             if (isPup)
             {
+                set_loc(best, Vec3{r.x, r.y, r.z});
                 hide_actor(best, false);
+                wake_audio(best);
                 bool okC = no_collision(best);
                 LOG(std::string("NOLA puppet: colisao desligada ok=") + tf(okC));
             }
@@ -1138,14 +1174,22 @@ namespace
         {
             if (!g.hasFarLook) far_capture(P.pawn);
             if (!P.hidden) { P.hidden = true; hide_actor(P.pawn, true); }
+            bool dok = false;
+            if (P.uid && *P.uid > 0) dok = destroy_model(*P.uid);
+            if (!dok) dok = destroy_actor(P.pawn);
+            if (P.path) P.bad.insert(*P.path);
             P.pawn.reset();
             P.path.reset();
             P.state.reset();
             P.pos = lg::PupPos{};
             P.uid.reset();
             P.hidden = false;
-            LOG(x0::is_host() ? "NOLA farbody: referencia do boneco largada (alvo mantido ativo)"
-                              : "NOLA farbody: referencia do boneco largada (corpo escondido)");
+            P.eqStr.reset();
+            P.armorGen.clear();
+            P.armorTryAt = 0;
+            P.armorFails = 0;
+            LOG(fmt(x0::is_host() ? "NOLA farbody: boneco destruido ok=%s (alvo mantido ativo)"
+                                  : "NOLA farbody: boneco destruido ok=%s (corpo distante)", tf(dok)));
         }
         if (!x0::is_host() && has(s.tgt.pawn))
         {
@@ -1565,7 +1609,7 @@ namespace
     struct RoHook
     {
         std::mutex mu;
-        uint64_t mesh = 0;
+        std::atomic<uint64_t> mesh{0};
         int n = 0;
         uint64_t at = 0;
         std::vector<int> par;
@@ -1575,10 +1619,10 @@ namespace
         std::vector<ro::Loc> cap;
         std::atomic<uint64_t> hits{0}, done{0};
     };
-    RoHook& roh()
+    RoHook& roh(int v = g_cv)
     {
-        static RoHook h;
-        return h;
+        static std::array<RoHook, x0::kMaxClients> h;
+        return h[std::clamp(v, 0, x0::kMaxClients - 1)];
     }
     constexpr uintptr_t kFinBone = 0x96a08;
     const uint8_t kFinBoneSig[] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0xe8};
@@ -1630,10 +1674,12 @@ namespace
     struct RoSkel
     {
         uint64_t mesh = 0;
+        Ref m;
         ro::Skel k;
         bool bad = false;
     };
-    RoSkel g_roSk;
+    std::unordered_map<uint64_t, RoSkel> g_roSk;
+    uint64_t g_roSkEpoch = 0;
     std::map<std::string, std::map<int, ro::Loc>> g_roCap;
     int g_roCapGen = 0;
 
@@ -1673,22 +1719,33 @@ namespace
     }
     void ro_post(uint8_t* m)
     {
-        RoHook& h = roh();
-        if ((uint64_t)m != h.mesh) return;
-        std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
-        if (!g.owns_lock() || (uint64_t)m != h.mesh || GetTickCount64() - h.at > 500) return;
-        if (h.capReq && !h.capDone && ro_cap_seh(m, h)) h.capDone = true;
-        if (h.tg.empty()) return;
-        h.hits++;
-        if (ro_apply_seh(m, h)) h.done++;
+        const uint64_t ma = (uint64_t)m;
+        for (int i = 0; i < x0::kMaxClients; ++i)
+        {
+            RoHook& h = roh(i);
+            if (h.mesh.load(std::memory_order_relaxed) != ma) continue;
+            std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
+            if (!g.owns_lock() || h.mesh.load(std::memory_order_relaxed) != ma || GetTickCount64() - h.at > 500) return;
+            if (h.capReq && !h.capDone && ro_cap_seh(m, h)) h.capDone = true;
+            if (h.tg.empty()) return;
+            h.hits++;
+            if (ro_apply_seh(m, h)) h.done++;
+            return;
+        }
     }
     const ro::Skel* ro_skel(const Ref& mesh)
     {
+        uint64_t ep = x0::local_world_epoch();
+        if (ep != g_roSkEpoch) { g_roSk.clear(); g_roSkEpoch = ep; }
         uint64_t a = mesh.address();
-        if (g_roSk.mesh == a) return g_roSk.bad ? nullptr : &g_roSk.k;
-        g_roSk = RoSkel{};
-        g_roSk.mesh = a;
-        g_roSk.bad = true;
+        auto it = g_roSk.find(a);
+        if (it != g_roSk.end() && valid(it->second.m)) return it->second.bad ? nullptr : &it->second.k;
+        if (g_roSk.size() >= 16) g_roSk.clear();
+        RoSkel& sk = g_roSk[a];
+        sk = RoSkel{};
+        sk.mesh = a;
+        sk.m = mesh;
+        sk.bad = true;
         Call cn(mesh, L"GetNumBones");
         int n = cn.run() ? (int)cn.ri() : 0;
         if (n <= 0 || n > 1024) return nullptr;
@@ -1712,15 +1769,15 @@ namespace
             k.par[i] = k.idx(pn);
         }
         int hr = ro::hand_r(k), cr = ro::clav(k, hr), hl = hr >= 0 ? k.idx(ro::mirror(k.names[hr])) : -1, cl = ro::clav(k, hl);
-        int w = k.idx("jnt_r_weapon"), it = k.idx("jnt_item");
+        int w = k.idx("jnt_r_weapon"), itb = k.idx("jnt_item");
         auto nm = [&](int i) { return i >= 0 ? k.names[i] + "<" + (k.par[i] >= 0 ? k.names[k.par[i]] : std::string("-")) : std::string("?"); };
-        LOG(fmt("NOLA pupanim: braco do boneco %d ossos, mao dir %s, clav dir %s, mao esq %s, clav esq %s, arma %s, item %s", n, nm(hr).c_str(), nm(cr).c_str(), nm(hl).c_str(), nm(cl).c_str(), nm(w).c_str(), nm(it).c_str()));
+        LOG(fmt("NOLA pupanim: braco do boneco %d ossos, mao dir %s, clav dir %s, mao esq %s, clav esq %s, arma %s, item %s", n, nm(hr).c_str(), nm(cr).c_str(), nm(hl).c_str(), nm(cl).c_str(), nm(w).c_str(), nm(itb).c_str()));
         if (FL("parobones", 0) == 1)
             for (int i = 0; i < n; i++) LOG(fmt("NOLA pupanim: osso %d %s pai %d", i, k.names[i].c_str(), k.par[i]));
         if (hr < 0 || cr < 0) return nullptr;
-        g_roSk.k = std::move(k);
-        g_roSk.bad = false;
-        return &g_roSk.k;
+        sk.k = std::move(k);
+        sk.bad = false;
+        return &sk.k;
     }
     void ro_tick(Body& P, const std::string& rh, bool detBase, const std::string& use, bool isAc)
     {
@@ -1762,8 +1819,8 @@ namespace
             LOG(fmt("NOLA pupanim: pose do braco item %s detector %s estado %s -> familias [%s] ossos %d (aplicado %llu de %llu)", rh.empty() ? "-" : rh.c_str(), tf(P.det.has_value()), use.c_str(), ro::key(want).c_str(), (int)tg.size(), (unsigned long long)h.done.load(), (unsigned long long)h.hits.load()));
         }
         std::lock_guard<std::mutex> g(h.mu);
-        if (h.mesh != mesh.address()) { h.capReq = false; h.capDone = false; }
-        h.mesh = mesh.address();
+        if (h.mesh.load(std::memory_order_relaxed) != mesh.address()) { h.capReq = false; h.capDone = false; }
+        h.mesh.store(mesh.address(), std::memory_order_relaxed);
         h.n = (int)sk->names.size();
         h.par = sk->par;
         h.tg = std::move(tg);
@@ -2057,7 +2114,7 @@ namespace
     struct LnHook
     {
         std::mutex mu;
-        uint64_t mesh = 0;
+        std::atomic<uint64_t> mesh{0};
         int n = 0;
         double deg = 0;
         uint64_t at = 0;
@@ -2065,12 +2122,12 @@ namespace
         std::vector<lg::LnStage> st;
         std::atomic<uint64_t> hits{0}, done{0};
     };
-    LnHook& lnh()
+    LnHook& lnh(int v = g_cv)
     {
-        static LnHook h;
-        return h;
+        static std::array<LnHook, x0::kMaxClients> h;
+        return h[std::clamp(v, 0, x0::kMaxClients - 1)];
     }
-    uint64_t g_lnBad = 0;
+    std::set<uint64_t> g_lnBad;
 
     bool ln_apply_seh(uint8_t* m, const std::vector<lg::LnStage>& st, const double* ax, double deg, int n)
     {
@@ -2087,18 +2144,23 @@ namespace
     }
     void ln_post(uint8_t* m)
     {
-        LnHook& h = lnh();
-        if ((uint64_t)m != h.mesh) return;
-        std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
-        if (!g.owns_lock() || (uint64_t)m != h.mesh || std::fabs(h.deg) < 0.05 || GetTickCount64() - h.at > 500) return;
-        h.hits++;
-        if (ln_apply_seh(m, h.st, h.ax, h.deg, h.n)) h.done++;
+        const uint64_t ma = (uint64_t)m;
+        for (int i = 0; i < x0::kMaxClients; ++i)
+        {
+            LnHook& h = lnh(i);
+            if (h.mesh.load(std::memory_order_relaxed) != ma) continue;
+            std::unique_lock<std::mutex> g(h.mu, std::try_to_lock);
+            if (!g.owns_lock() || h.mesh.load(std::memory_order_relaxed) != ma || std::fabs(h.deg) < 0.05 || GetTickCount64() - h.at > 500) return;
+            h.hits++;
+            if (ln_apply_seh(m, h.st, h.ax, h.deg, h.n)) h.done++;
+            return;
+        }
     }
     void ln_set(uint64_t mesh, double deg)
     {
         LnHook& h = lnh();
         std::lock_guard<std::mutex> g(h.mu);
-        if (h.mesh == mesh) { h.deg = deg; h.at = GetTickCount64(); }
+        if (h.mesh.load(std::memory_order_relaxed) == mesh) { h.deg = deg; h.at = GetTickCount64(); }
     }
     bool ln_bind(Body& P, const Ref& mesh)
     {
@@ -2106,10 +2168,11 @@ namespace
         uint64_t a = mesh.address();
         {
             std::lock_guard<std::mutex> g(h.mu);
-            if (h.mesh == a && !h.st.empty()) return true;
+            if (h.mesh.load(std::memory_order_relaxed) == a && !h.st.empty()) return true;
         }
-        if (g_lnBad == a) return false;
-        g_lnBad = a;
+        if (g_lnBad.count(a)) return false;
+        if (g_lnBad.size() >= 16) g_lnBad.clear();
+        g_lnBad.insert(a);
         Call cn(mesh, L"GetNumBones");
         int n = cn.run() ? (int)cn.ri() : 0;
         if (n <= 0 || n > 1024) return false;
@@ -2136,11 +2199,11 @@ namespace
         size_t nb = st.empty() ? 0 : st[0].bones.size();
         LOG(fmt("NOLA pupanim: tronco do boneco %d ossos, %d etapas, %d ossos na etapa 1", n, (int)st.size(), (int)nb));
         if (st.empty()) return false;
-        g_lnBad = 0;
+        g_lnBad.erase(a);
         double ax[3];
         lg::ln_axis(*P.lnBase, ax);
         std::lock_guard<std::mutex> g(h.mu);
-        h.mesh = a;
+        h.mesh.store(a, std::memory_order_relaxed);
         h.n = n;
         h.st = std::move(st);
         h.deg = 0;
@@ -2783,9 +2846,11 @@ namespace
             ro::Loc it;
             bool got = false;
             auto ci = g_roCap.find("bo");
-            if (ci != g_roCap.end() && !g_roSk.bad)
+            Ref pmesh = pref(P.pawn, "Mesh");
+            auto si = valid(pmesh) ? g_roSk.find(pmesh.address()) : g_roSk.end();
+            if (ci != g_roCap.end() && si != g_roSk.end() && !si->second.bad)
             {
-                auto f = ci->second.find(g_roSk.k.idx("jnt_item"));
+                auto f = ci->second.find(si->second.k.idx("jnt_item"));
                 if (f != ci->second.end()) { it = f->second; got = true; src = "captura"; }
             }
             if (!got)
@@ -3177,6 +3242,18 @@ namespace
             P.wd = P.wdOut = P.wdGod = false;
             P.wdTry = 0;
             P.wdNext = P.wdLogAt = 0;
+            if (valid(P.pawn) && !down)
+            {
+                int st = wd_state(P.pawn);
+                if (st > 0 && st != 3)
+                {
+                    P.wdOut = true;
+                    P.wdAt = 0;
+                    double mh = 0;
+                    bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
+                    LOG(fmt("NOLA puppet: boneco adotado ainda caido (estado=%d) -> levantando HP %.0f ok=%s", st, mh, tf(hpOk)));
+                }
+            }
         }
         if (!valid(P.pawn)) return;
         bool want = down && FL("downanim", 1) == 1;
@@ -3364,6 +3441,141 @@ namespace
         }
     }
 
+    const std::unordered_map<std::string, std::string>& armor_gen_map()
+    {
+        static bool init = false;
+        static std::unordered_map<std::string, std::string> map;
+        if (!init)
+        {
+            init = true;
+            std::string txt;
+            if (x0::data("pup_armor_gen.tsv", txt))
+            {
+                for (std::string ln : x0::split(txt, '\n', false))
+                {
+                    if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+                    auto c = x0::split(ln, '\t', true);
+                    if (c.size() >= 2 && !c[0].empty() && !c[1].empty()) map[c[0]] = c[1];
+                }
+            }
+        }
+        return map;
+    }
+    const std::unordered_set<std::string>& armor_sids()
+    {
+        static bool init = false;
+        static std::unordered_set<std::string> set;
+        if (!init)
+        {
+            init = true;
+            std::string txt;
+            if (x0::data("s2u_equip.tsv", txt))
+            {
+                for (std::string ln : x0::split(txt, '\n', false))
+                {
+                    if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+                    auto c = x0::split(ln, '\t', true);
+                    if (c.size() >= 2 && c[1] == "armor" && !c[0].empty()) set.insert(c[0]);
+                }
+            }
+            for (const auto& [k, _] : armor_gen_map()) set.insert(k);
+        }
+        return set;
+    }
+    bool is_armor_sid(const std::string& sid)
+    {
+        const auto& s = armor_sids();
+        if (s.count(sid)) return true;
+        return sid.find("Armor") != std::string::npos || sid.find("Helmet") != std::string::npos || sid.find("GasMask") != std::string::npos || sid.find("Mask") != std::string::npos;
+    }
+    std::string eq_str()
+    {
+        if (FL("puparmor", 0) != 1) return "";
+        static double nextAt = 0;
+        static uint64_t lastPawn = 0;
+        static std::string cached;
+        Ref pawn = local_pawn();
+        if (!valid(pawn)) { cached.clear(); lastPawn = 0; return ""; }
+        double now = x0::now();
+        uint64_t pa = pawn.address();
+        if (pa == lastPawn && now < nextAt) return cached;
+        lastPawn = pa;
+        nextAt = now + 0.5;
+        std::string ws;
+        if (!s2n_join_api_worn(pa, &ws)) return cached;
+        s2m_worn::Worn filt;
+        for (const auto& [slot, sid] : s2m_worn::parse(ws))
+            if (is_armor_sid(sid)) filt[slot] = sid;
+        std::string out = s2m_worn::str(filt);
+        if (out.empty()) out = "-";
+        if (out != cached)
+        {
+            cached = out;
+            LOG(fmt("NOLA puparmor: local eq=[%s]", out.c_str()));
+        }
+        return cached;
+    }
+    void pup_armor(Body& P)
+    {
+        if (FL("puparmor", 0) != 1 || !valid(P.pawn)) return;
+        std::string eqs;
+        x0::rpart("EQ", eqs, g_cv);
+        if (eqs.empty()) return;
+        if (P.eqStr && *P.eqStr == eqs) return;
+        double now = x0::now();
+        if (now < P.armorTryAt) return;
+        const auto& gmap = armor_gen_map();
+        std::string wantGen;
+        if (eqs == "-")
+        {
+            wantGen = "STA_22_a_MeshGenerator";
+        }
+        else
+        {
+            s2m_worn::Worn want = s2m_worn::parse(eqs);
+            auto s6 = want.find(6);
+            if (s6 != want.end())
+            {
+                auto gi = gmap.find(s6->second);
+                if (gi != gmap.end()) wantGen = gi->second;
+            }
+            if (wantGen.empty())
+            {
+                for (const auto& [slot, sid] : want)
+                {
+                    auto gi = gmap.find(sid);
+                    if (gi != gmap.end()) { wantGen = gi->second; break; }
+                }
+            }
+            if (wantGen.empty())
+            {
+                P.eqStr = eqs;
+                LOG(fmt("NOLA puparmor: eq=[%s] no MeshGenerator mapping (table=%zu)", eqs.c_str(), gmap.size()));
+                return;
+            }
+        }
+        if (wantGen == P.armorGen) { P.eqStr = eqs; return; }
+        int mBefore = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
+        bool ok = s2n_nat_redress(P.pawn.address(), wantGen.c_str());
+        if (ok)
+        {
+            P.eqStr = eqs;
+            P.armorGen = wantGen;
+            P.armorFails = 0;
+            P.state.reset();
+            S().hasFarLook = false;
+            int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
+            LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=1 meshes=%d->%d", eqs.c_str(), wantGen.c_str(), mBefore, mAfter));
+        }
+        else
+        {
+            P.armorFails++;
+            P.armorTryAt = now + (P.armorFails < 5 ? 0.5 : 5.0);
+            if (P.armorFails <= 3 || P.armorFails % 10 == 0)
+                LOG(fmt("NOLA puparmor: eq=[%s] redress gen=%s ok=0 try=%d", eqs.c_str(), wantGen.c_str(), P.armorFails));
+        }
+    }
+
     void pup_tick()
     {
         Pl& s = V();
@@ -3486,6 +3698,7 @@ namespace
         }
         vault_lift(P, now);
         pup_weapon(P);
+        pup_armor(P);
     }
 
     int g_hitN = 0;
@@ -3672,6 +3885,25 @@ namespace
         tgt_still(T);
         tgt_walk(T);
         tgt_cmc(T);
+        {
+            lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
+            bool wantCr = mv.c && *mv.c == "1";
+            if (!T.tgtCrouch || *T.tgtCrouch != wantCr)
+            {
+                bool ok = Call(T.pawn, wantCr ? L"Crouch" : L"UnCrouch").b(L"bClientSimulation", false).run();
+                T.tgtCrouch = wantCr;
+                T.tgtCrouchN++;
+                if (T.tgtCrouchN <= 8 || T.tgtCrouchN % 50 == 0)
+                {
+                    bool isCr = false;
+                    x0::prop<bool>(T.pawn, "bIsCrouched", isCr);
+                    Ref cap = pref(T.pawn, "CapsuleComponent");
+                    float hh = 0;
+                    if (valid(cap)) fcall(cap, L"GetScaledCapsuleHalfHeight", hh);
+                    LOG(fmt("NOLA target: crouch=%d ok=%s isCr=%d hh=%.1f (vez %d)", wantCr ? 1 : 0, tf(ok), isCr ? 1 : 0, hh, T.tgtCrouchN));
+                }
+            }
+        }
         lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;
         if (!pos.has) { pos.x = r.x; pos.y = r.y; pos.z = r.z; }
         if (!set_loc(T.pawn, Vec3{pos.x, pos.y, pos.z})) return;
@@ -4838,6 +5070,7 @@ X0_MODULE(bodies)
     x0::own_tag(MOD, "MV", [] { return mv_str(); });
     x0::own_tag(MOD, "FH", [] { return fh_str(); });
     x0::own_tag(MOD, "AB", [] { return ab_str(); });
+    x0::own_tag(MOD, "EQ", [] { return eq_str(); });
     x0::every(MOD, "bodies100", x0::Rate::t100, [] { tick100(); });
     x0::every(MOD, "bodies1000", x0::Rate::t1000, [] { tick1000(); });
     x0::every(MOD, "bodiesFrame", x0::Rate::frame, [] { tick_frame(); pup_frame(); vz_frame(); });

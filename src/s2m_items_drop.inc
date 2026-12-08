@@ -147,6 +147,7 @@ std::string dropHostAdd(int owner, long long seq, const std::string& tok, const 
     e.z = z;
     e.st = st;
     e.t = NOW();
+    if (auto g = E().gameSecs()) e.gs = *g;
     D.ents.push_back(e);
     D.ever = true;
     D.nReg += 1;
@@ -278,7 +279,18 @@ void dropScan(Obj pw, double now)
     if (open && wornOk && now - D.baseAt >= F("idropbase", 1.5))
     {
         D.baseAt = now;
-        Counts base = countAll(pw);
+        Counts base;
+        bool natBase = false;
+        if (isOn())
+        {
+            auto insts = isRead(pw, 0, natBase, false);
+            if (natBase)
+            {
+                for (const auto& i : insts)
+                    if (!i.st.sid.empty() && i.n > 0) base[i.st.sid] += i.n;
+            }
+        }
+        if (!natBase) base = countAll(pw);
         for (auto& kv : wn) base[kv.first] += kv.second;
         for (auto& kv : base)
         {
@@ -288,7 +300,7 @@ void dropScan(Obj pw, double now)
         if (isOn())
         {
             bool ok = false;
-            for (auto& i : isRead(pw, 0, ok))
+            for (auto& i : isRead(pw, 0, ok, true))
                 if (!i.st.plain()) D.binst[i.uid] = i;
         }
     }
@@ -350,9 +362,33 @@ void dropScan(Obj pw, double now)
     std::vector<Pick> picks;
     for (size_t i = 0; i < cds.size(); ++i)
     {
-        auto m = D.m2s.find(cds[i].mesh);
         bool ok = false;
-        if (m != D.m2s.end())
+        if (isOn())
+        {
+            bool gok = false;
+            auto ginst = isRead(cds[i].o, 2, gok, false);
+            if (gok && !ginst.empty())
+            {
+                Pick best{i, "", 0, 0};
+                for (const auto& gi : ginst)
+                {
+                    const std::string& s = gi.st.sid;
+                    if (s.empty() || qs(s) || !s2x_is::sidOk(s)) continue;
+                    long long cur = 0;
+                    if (!dCount(pw, s, cur)) continue;
+                    cur += dWornN(wn, s);
+                    long long dec = g0(D.base, s) - cur;
+                    if (dec > best.dec) best = Pick{i, s, dec, cur};
+                }
+                if (best.dec > 0)
+                {
+                    picks.push_back(best);
+                    ok = true;
+                }
+            }
+        }
+        auto m = D.m2s.find(cds[i].mesh);
+        if (!ok && m != D.m2s.end())
         {
             Pick best{i, "", 0, 0};
             for (auto& s : m->second)
@@ -374,7 +410,7 @@ void dropScan(Obj pw, double now)
         {
             int& r = D.rej[cds[i].key];
             r += 1;
-            if (m != D.m2s.end() && r < 6) D.known[cds[i].key] = false;
+            if ((m != D.m2s.end() || isOn()) && r < 6) D.known[cds[i].key] = false;
         }
     }
     std::map<std::string, std::vector<size_t>> bySid;
@@ -423,8 +459,8 @@ void dropIntake(double now)
             if (D.rseen.count(key)) continue;
             D.rseen[key] = now;
             double seq, n, x, y, z;
-            if (!fullInt(f[0], seq) || !allOf(f[1], isW) || !fullInt(f[2], n) || !fullNum(f[3], x) || !fullNum(f[4], y) || !fullNum(f[5], z) || !wq(f[6])) continue;
-            if (n < 1 || n > 100000 || !D.s2m.count(f[1])) continue;
+            if (!fullInt(f[0], seq) || !s2x_is::sidOk(f[1]) || !fullInt(f[2], n) || !fullNum(f[3], x) || !fullNum(f[4], y) || !fullNum(f[5], z) || !wq(f[6])) continue;
+            if (n < 1 || n > 100000 || qs(f[1]) || (!isOn() && !D.s2m.count(f[1]))) continue;
             dropHostAdd(pid, (long long)seq, tok, f[1], f[6], (long long)n, x, y, z, f.size() == 8 ? dStOk(f[7]) : std::string());
         }
     }
@@ -578,7 +614,7 @@ void dropRollback(double now)
 {
     Drop& D = S().drop;
     if (D.rbAt <= 0 || now < D.rbAt) return;
-    if (!HOST() || !dRbOn() || D.kept.empty())
+    if (!HOST() || !dRbOn() || (D.kept.empty() && D.ents.empty()))
     {
         D.rbAt = 0;
         D.kept.clear();
@@ -598,6 +634,23 @@ void dropRollback(double now)
     }
     D.rbAt = 0;
     D.rbGsOk = false;
+    int pruned = 0;
+    for (size_t i = D.ents.size(); i-- > 0;)
+    {
+        const DEnt& e = D.ents[i];
+        if (e.gs <= 0 || e.gs <= *gt) continue;
+        std::string did = e.id;
+        int downer = e.owner;
+        double dgs = e.gs;
+        D.ents.erase(D.ents.begin() + (long)i);
+        D.takes.push_back(DTake{did, 0, now});
+        D.fail.erase(did);
+        for (size_t j = D.cl.size(); j-- > 0;)
+            if (D.cl[j].id == did) D.cl.erase(D.cl.begin() + (long)j);
+        ++pruned;
+        LOG(sf("NOLA idrop: host load before drop %s owner=%d (game time %.0f < %.0f), registry entry pruned", did.c_str(), downer, *gt, dgs));
+    }
+    if (pruned) LOG(sf("NOLA idrop: %d drop(s) pruned by the load", pruned));
     int back = 0;
     for (auto& k : D.kept)
     {
@@ -620,6 +673,7 @@ void dropRollback(double now)
             continue;
         }
         if (k.gs <= *gt) continue;
+        if (k.e.gs > 0 && k.e.gs > *gt) continue;
         const DTake* t = dTake(k.e.id);
         if (dEnt(k.e.id) || (t && t->pid != 0)) continue;
         for (size_t i = D.takes.size(); i-- > 0;)
@@ -1176,7 +1230,7 @@ void dropTick()
         D.snapEpoch.clear();
         D.snapSeq = 0;
         D.snapSeen = -1;
-        if (!D.wk.empty() && HOST() && dRbOn() && !D.kept.empty())
+        if (!D.wk.empty() && HOST() && dRbOn() && (!D.kept.empty() || !D.ents.empty()))
         {
             D.rbAt = now + F("idroprbsec", 3);
             auto g0 = E().gameSecs();

@@ -13,6 +13,7 @@
 
 #include "s2m_lshold_logic.h"
 #include "s2m_oodle.h"
+#include "s2m_quest.h"
 #include "s2m_strip.h"
 namespace s2m_strip
 {
@@ -251,13 +252,15 @@ namespace
         resume(a, g_h.fresh ? "host world" : "host world + own character");
     }
 
-    void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip)
+    void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ, std::set<std::string> qSids)
     {
         std::string raw, err, d;
         s2m_savefile::Opt o;
         o.keepPos = !own;
         o.vitals = true;
         o.strip = strip;
+        o.keepHostQuestItems = keepHostQ;
+        o.questSids = std::move(qSids);
         s2m_wsplice::Out out;
         int st = 2;
         try
@@ -315,9 +318,19 @@ namespace
             g_job.detail.clear();
         }
         g_h.splicing = true;
-        x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s", k.id.c_str(), k.hs, k.kh,
-                 g_h.cid.c_str(), k.data.size(), a.cid ? a.cid->c_str() : "-", a.n, g_h.fresh ? "other campaign, the host save's player is used" : "splice with this client's character");
-        std::thread(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, x0::fi("wspos", 1) == 1, x0::fi("wstrip", 1) == 1).detach();
+        const bool hostProgressed = k.kh > a.n;
+        const bool ownPos = x0::fi("wspos", 1) == 1 && !hostProgressed;
+        const bool keepQ = x0::fi("wskeepqi", 1) == 1;
+        std::set<std::string> qSids;
+        if (keepQ)
+        {
+            const auto& ql = s2m_quest::qi_list();
+            qSids.insert(ql.begin(), ql.end());
+        }
+        x0::logf("NOLA lshold: host world package %s received (save #%d, kh=%d, campaign %s, %zu B); client record: campaign %s, %d host steps: %s%s", k.id.c_str(), k.hs, k.kh,
+                 g_h.cid.c_str(), k.data.size(), a.cid ? a.cid->c_str() : "-", a.n, g_h.fresh ? "other campaign, the host save's player is used" : "splice with this client's character",
+                 hostProgressed ? " (host progressed: keepPos=true)" : "");
+        std::thread(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids)).detach();
     }
 
     void tick()

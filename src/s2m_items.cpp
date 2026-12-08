@@ -589,7 +589,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::string id, sid, mesh, st;
             int owner = -1;
             long long seq = 0, n = 1;
-            double x = 0, y = 0, z = 0, t = 0;
+            double x = 0, y = 0, z = 0, t = 0, gs = -1;
         };
         struct DTake
         {
@@ -685,7 +685,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             double at = 0, waitT = 0, freshAt = -1e9;
             size_t ix = 0;
             std::optional<QgWin> win;
-            std::optional<std::pair<std::string, double>> g;
+            std::vector<std::pair<std::string, double>> g;
             std::map<std::string, std::vector<std::string>> led;
             std::map<std::string, double> hold;
             std::vector<std::string> todo;
@@ -786,11 +786,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (s.empty() || s == "sid" || st.qS.count(s) || !st.qSh.insert(s).second) continue;
                     st.qList.push_back(s);
                 }
+            if (!st.qS.count("Gun_SkifGun_HG"))
+            {
+                st.qS["Gun_SkifGun_HG"] = 1;
+                st.qList.push_back("Gun_SkifGun_HG");
+            }
         }
         bool qs(const std::string& sid)
         {
             qtLoad();
-            return S().qS.count(sid) != 0;
+            return S().qS.count(sid) != 0 || S().qSh.count(sid) != 0;
         }
         bool qtOk()
         {
@@ -809,6 +814,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (st.sidS.empty())
                 for (auto& x : sids()) st.sidS.insert(x);
             return st.sidS.count(s) != 0;
+        }
+        bool isOn();
+        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state = true);
+        bool syncableSid(const std::string& s)
+        {
+            return !qs(s) && (isSid(s) || (isOn() && s2x_is::sidOk(s)));
         }
 
         Counts countAll(Obj o)
@@ -1668,7 +1679,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                                 Counts c = countAll(o);
                                 for (auto& s : sids()) { auto f = c.find(s); if (f != c.end()) items.push_back(s + "x" + lld(f->second)); }
                                 L.given.insert(id);
-                                if (FI("qitem", 0) == 1 && E().qiCorpse(o, id)) L.qkeep.insert(id);
+                                bool hasQi = false;
+                                if (FI("qitem", 0) == 1) hasQi = E().qiCorpse(o, id);
+                                else if (FI("qimirror", 0) == 1)
+                                {
+                                    for (auto& kv : c)
+                                        if (kv.second > 0 && (qs(kv.first) || qsh(kv.first))) { hasQi = true; break; }
+                                }
+                                if (hasQi) L.qkeep.insert(id);
                                 else takenAdd(corpseKey(o));
                                 L.replyQ.push_back(LootReply{sqn, id, join(items, "|"), std::nullopt});
                                 LOG(sf("NOLA LOOT_REQ %s seq=%lld: %d itens em %.3f s: %s (corpo marcado como entregue)", id.c_str(), sqn, (int)items.size(), NOW() - t0, join(items, " ").c_str()));
@@ -2384,7 +2402,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     G.takes.insert(G.takes.begin(), GTake{e, now + 10});
                     while (G.takes.size() > 8) G.takes.pop_back();
                     LOG("NOLA GROUND_TAKE " + e + ST());
-                    S().qg.g = std::make_pair(sf("g%.0f,%.0f,%.0f", cc.x / 100, cc.y / 100, cc.z / 100), now);
+                    S().qg.g.emplace_back(sf("g%.0f,%.0f,%.0f", cc.x / 100, cc.y / 100, cc.z / 100), now);
+                    while (S().qg.g.size() > 8) S().qg.g.erase(S().qg.g.begin());
                     if (MC() && HOST()) mcGOwnTake(0, cc.x, cc.y, cc.z, cc.cls, mesh, e);
                     if (FON("taken") && HOST()) takenAdd(sf("item@%.0f,%.0f,%.0f;%s;%s", cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str()));
                 }
@@ -2770,8 +2789,45 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             LOG(sf("NOLA itake: local %s %s %s %s -> %s (%d nos na fila)", kind.c_str(), a.c_str(), b.c_str(), hasC ? c.c_str() : "nil", bstr(ok).c_str(), (int)S().it.run.size()));
             return ok;
         }
-        void rmC(const std::string& sid, const std::string& it, long long n) { itemRemoveI("C", sid, it, lld(n), true); }
-        void rmP(const std::string& sid, long long n) { itemRemoveI("P", sid, lld(n), "", false); }
+        void rmC(const std::string& sid, const std::string& it, long long n)
+        {
+            if (!isSid(it))
+            {
+                LOG(sf("NOLA itake: modded SID %s x%lld in %s deferred to native open-container sync", it.c_str(), n, sid.c_str()));
+                return;
+            }
+            itemRemoveI("C", sid, it, lld(n), true);
+        }
+        void rmP(const std::string& sid, long long n)
+        {
+            if (n <= 0) return;
+            if (isOn())
+            {
+                Obj pw = E().pawn();
+                if (VAL(pw))
+                {
+                    bool ok = false;
+                    auto hv = isRead(pw, 0, ok, false);
+                    if (ok)
+                    {
+                        long long rem = n;
+                        for (const auto& inst : hv)
+                        {
+                            if (rem <= 0) break;
+                            if (inst.st.sid != sid || inst.n <= 0) continue;
+                            long long take = std::min(rem, inst.n), done = 0;
+                            if (E().natRmI(pw, 0, inst.uid, take, done) && done > 0) rem -= done;
+                        }
+                        if (rem < n)
+                            LOG(sf("NOLA itake: native rmP %s -%lld (left %lld)", sid.c_str(), n - rem, rem));
+                        if (rem <= 0) return;
+                        n = rem;
+                    }
+                }
+            }
+            if (!isSid(sid)) return;
+            itemRemoveI("P", sid, lld(n), "", false);
+        }
         bool isOn() { return FON("istate"); }
         int invWidgetState()
         {
@@ -2796,7 +2852,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             return !anyValid ? 0 : (anyReadable ? 1 : 3);
         }
-        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state = true)
+        std::vector<s2x_is::Inst> isRead(Obj o, int where, bool& ok, bool state)
         {
             std::vector<s2x_is::Inst> v;
             ok = VAL(o) && E().natInst(o, where, state, v);
@@ -3504,7 +3560,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 K.cpre.clear();
                 for (auto& kv : lost)
                 {
-                    if (qs(kv.first) || !isSid(kv.first)) continue;
+                    if (!syncableSid(kv.first)) continue;
                     long long tt = std::max<long long>(0, g0(t, kv.first));
                     long long a = std::min<long long>(kv.second, std::max<long long>(0, g0(cur, kv.first) - tt));
                     if (a <= 0) continue;
@@ -3530,7 +3586,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             for (auto& it : all)
             {
-                if (qs(it) || !isSid(it)) continue;
+                if (!syncableSid(it)) continue;
                 long long d = std::max<long long>(0, g0(t, it)) - g0(cur, it);
                 if (d == 0) continue;
                 long long done = 0, k = 0;
@@ -4248,7 +4304,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             }
             bool tkn = FON("taken") && id && st.tk.loaded && keyGet(st.tk.set, *id, keyfix, tol)
                        && !(FON("takenown") && mineSet().count(*id)) && !contKey(*id) && !has(*id, "PlayerStash")
-                       && !(FI("qitem", 0) == 1 && E().qiHostKeep(*id, pw));
+                       && !((FI("qitem", 0) == 1 || FI("qimirror", 0) == 1) && E().qiHostKeep(*id, pw));
             if (tkn && *id != K.mine.value_or("\x01") && !K.denied)
             {
                 K.denied = id;
@@ -4601,6 +4657,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 bool boxDirty = false;
                 for (auto& sid : sids())
                 {
+                    if (qs(sid) || qsh(sid)) continue;
                     long long d = g0(after, sid) - g0(before, sid);
                     if (d != 0 && FON("ssbox")) { boxAdd(sid, -d, false); boxDirty = true; }
                     if (d != 0)

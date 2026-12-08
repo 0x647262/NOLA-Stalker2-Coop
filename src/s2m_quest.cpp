@@ -1,5 +1,6 @@
 #include "s2m_quest.h"
 #include "s2m_dlgview.h"
+#include "s2m_evstream.h"
 #include "s2m_text.h"
 #include "s2x_fr.h"
 #include "s2x_hot_logic.h"
@@ -352,6 +353,10 @@ namespace s2m_quest
             bool hotIn = false;
             std::string hotKept;
             std::string hotKeptX;
+            uint64_t authVer = 0;
+            std::map<std::string, int> authInv;
+            std::string authOut;
+            int authSess = -1;
         };
 
         struct TrigRow
@@ -604,6 +609,14 @@ namespace s2m_quest
             std::string e;
             double untilT = 0;
         };
+        struct RwLed
+        {
+            long long seq = 0;
+            size_t logN = 0;
+            std::string q;
+            long long dm = 0;
+            std::string items;
+        };
         struct Rw
         {
             long long seq = 0;
@@ -614,6 +627,12 @@ namespace s2m_quest
             double snapAt = 0;
             bool hotIn = false;
             std::string hotKept;
+            bool ledLoaded = false;
+            std::vector<RwLed> ledger;
+            bool seenLoaded = false;
+            std::set<std::string> seenDisk;
+            int peerSess[4] = {-1, -1, -1, -1};
+            double replayUntil = -1e9;
         };
 
         struct QcRow
@@ -700,6 +719,7 @@ namespace s2m_quest
         {
             bool on = false;
             int n = 0;
+            size_t lastIdx = 0;
         };
         struct Ha
         {
@@ -736,6 +756,9 @@ namespace s2m_quest
             std::optional<Qc> qc;
             std::optional<Qb> qb;
             std::optional<std::set<std::string>> qskip;
+            s2m_evstream::Host evHost;
+            s2m_evstream::Client evCli;
+            bool evSynced = false;
             int qrN = 0, cuVN = 0, cuIRN = 0;
             long long beat = 0;
             int b6err = 0, c22err = 0;
@@ -858,6 +881,14 @@ namespace s2m_quest
             log(F("NOLA qcond: %s: ninguem dentro (%s): o jogador do host sai do gatilho %s r=%d %s", sid.c_str(), why, c.guid.c_str(), r, e.c_str()));
         }
 
+        void condSyncHold(const Trig& T)
+        {
+            std::set<std::string> gs;
+            for (const auto& kv : T.condIn)
+                if (!kv.second.views.empty() && !kv.second.guid.empty()) gs.insert(kv.second.guid);
+            E->trig_hold_set(gs);
+        }
+
         void condEnter(Trig& T, int v, const std::string& sid)
         {
             const TrigRow* row = condRow(T, sid);
@@ -867,6 +898,7 @@ namespace s2m_quest
             if (c.views.empty()) c.rc = -100;
             if (!c.views.insert(v).second) return;
             log(F("NOLA qcond: %s: cliente%s entrou, %d dentro", sid.c_str(), vwho(v).c_str(), static_cast<int>(c.views.size())));
+            condSyncHold(T);
             condHold(sid, c);
         }
 
@@ -877,8 +909,10 @@ namespace s2m_quest
             log(F("NOLA qcond: %s: cliente%s saiu, %d dentro", sid.c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
             if (it->second.views.empty())
             {
-                condRelease(sid, it->second, "cliente saiu");
+                CondIn c = it->second;
                 T.condIn.erase(it);
+                condSyncHold(T);
+                condRelease(sid, c, "cliente saiu");
             }
         }
 
@@ -888,6 +922,7 @@ namespace s2m_quest
             const bool live = fl("qcondtrig", 1) == 1;
             if (live && t - T.condAt < 0.5) return;
             T.condAt = t;
+            bool changed = false;
             for (auto it = T.condIn.begin(); it != T.condIn.end();)
             {
                 CondIn& c = it->second;
@@ -904,13 +939,18 @@ namespace s2m_quest
                 }
                 if (c.views.empty())
                 {
-                    condRelease(it->first, c, live ? "cliente desconectou" : "recurso desligado");
+                    std::string k = it->first;
+                    CondIn rel = c;
                     it = T.condIn.erase(it);
+                    changed = true;
+                    condSyncHold(T);
+                    condRelease(k, rel, live ? "cliente desconectou" : "recurso desligado");
                     continue;
                 }
                 condHold(it->first, c);
                 ++it;
             }
+            if (changed) condSyncHold(T);
         }
 
         struct EvRow
@@ -1211,6 +1251,7 @@ namespace s2m_quest
                 T.hfire.clear();
                 T.condRe.clear();
                 T.condIn.clear();
+                condSyncHold(T);
                 T.distIn.clear();
                 T.rt.clear();
                 T.pend.clear();
@@ -1244,6 +1285,17 @@ namespace s2m_quest
                 for (int v = 0; v < nvNow; ++v)
                 {
                     if (!sessCh[v]) continue;
+                    for (auto it = T.condIn.begin(); it != T.condIn.end();)
+                    {
+                        it->second.views.erase(v);
+                        it = it->second.views.empty() ? T.condIn.erase(it) : std::next(it);
+                    }
+                    for (auto it = T.distIn.begin(); it != T.distIn.end();)
+                    {
+                        it->second.views.erase(v);
+                        it = it->second.views.empty() ? T.distIn.erase(it) : std::next(it);
+                    }
+                    condSyncHold(T);
                     T.qnRaw[v].clear();
                     T.pend.erase(std::remove_if(T.pend.begin(), T.pend.end(), [v](const TrigPend& p) { return p.view == v; }), T.pend.end());
                     if (nvNow <= 1)
@@ -2621,7 +2673,7 @@ namespace s2m_quest
         {
             const QbRec* best = nullptr;
             for (auto& [k, r] : B.peer)
-                if (r.node == node && r.fin == fin && !B.used.count(k) && (!best || r.seq < best->seq)) best = &r;
+                if (r.node == node && r.fin == fin && !B.used.count(k) && r.tp >= B.loadAt && (!best || r.seq < best->seq)) best = &r;
             return best;
         }
 
@@ -2720,6 +2772,22 @@ namespace s2m_quest
 
         bool qbAnswer(const std::string& phrase0)
         {
+            if (!host() && E->in_scene() && qcPeerUp(0))
+            {
+                Qb& B = qbSt();
+                if (qbLc(B.mirror) != qbLc(phrase0))
+                {
+                    double t = now();
+                    B.nref += 1;
+                    if (t - B.noteAt >= 4)
+                    {
+                        B.noteAt = t;
+                        E->screen("s2m_session_qb", nola_text::tx(nola_text::T::qb_host_only), 6);
+                    }
+                    return false;
+                }
+                return true;
+            }
             if (!qbOn() || fl("qbgate", 1) != 1) return true;
             Qb& B = qbSt();
             const std::string* nm = qbName(B.lcA, phrase0);
@@ -2753,6 +2821,35 @@ namespace s2m_quest
                 B.refAt[phrase] = t;
             }
             return false;
+        }
+
+        void qbOnShow(const std::string& phrase0)
+        {
+            if (host() || !qbOn() || fl("qbmirror", 1) != 1 || !qcPeerUp(0)) return;
+            Qb& B = qbSt();
+            const std::string* nm = qbName(B.lcA, phrase0);
+            if (!nm) return;
+            const std::string phrase = *nm;
+            double t = now();
+            for (auto& [k, r] : B.peerA)
+            {
+                if (r.node != phrase || B.used.count(k) || r.tp < B.loadAt || t - r.tp > fl("qbkeep", 900)) continue;
+                B.used.insert(k);
+                std::string ph = r.node;
+                std::string dlg = B.ans[ph];
+                E->post_dlg_pick(ph, [ph, dlg]() {
+                    if (!E || !S.qb || !E->dlg_has(ph)) return;
+                    Qb& B2 = *S.qb;
+                    std::string e;
+                    B2.mirror = ph;
+                    bool ok = E->dlg_pick(ph, e);
+                    B2.mirror.clear();
+                    if (ok) B2.nmir += 1;
+                    else B2.nerr += 1;
+                    log(F("NOLA qbranch: resposta imediata do host %s (dialogo %s) espelhada no cliente%s", ph.c_str(), dlg.c_str(), ok ? "" : (": falhou: " + e).c_str()));
+                });
+                break;
+            }
         }
 
         std::string qbSig(const std::string& s)
@@ -2881,6 +2978,7 @@ namespace s2m_quest
                 B.tries.clear();
                 B.lastRaw.clear();
                 B.lastSess = -1;
+                if (S.qp) S.qp->loc.clear();
             }
             if (!qcPeerUp(0))
             {
@@ -2918,7 +3016,7 @@ namespace s2m_quest
             if (fl("qbmirror", 1) == 1)
                 for (auto& [k, r] : B.peerA)
                 {
-                    if (B.used.count(k) || t - r.tp > fl("qbkeep", 900) || !E->dlg_has(r.node)) continue;
+                    if (B.used.count(k) || r.tp < B.loadAt || t - r.tp > fl("qbkeep", 900) || !E->dlg_has(r.node)) continue;
                     std::string e;
                     B.used.insert(k);
                     B.mirror = r.node;
@@ -2957,7 +3055,8 @@ namespace s2m_quest
                     gone.push_back(k);
                     continue;
                 }
-                if (N.kind == 'D' || N.kind == 'T' || t - h.at < fl("qbhold", 120)) continue;
+                double holdLim = (N.kind == 'D' || N.kind == 'T') ? fl("qbholddlg", 300) : fl("qbhold", 120);
+                if (holdLim <= 0 || t - h.at < holdLim) continue;
                 std::string e;
                 int ok = qbForce(B, h.node, h.pin, h.fin, e);
                 B.nrel += 1;
@@ -2972,7 +3071,7 @@ namespace s2m_quest
             {
                 if (!r.fin || B.used.count(k) || r.tp < B.loadAt || t - r.tp < fl("qbwait", 10) || t - r.tp > fl("qbkeep", 900)) continue;
                 auto it = B.tab.find(r.node);
-                if (it == B.tab.end() || it->second.kind == 'C' || B.held.count(qbHeldKey(r.node, "", true))) continue;
+                if (it == B.tab.end() || it->second.kind == 'C' || E->quest_muted(it->second.q) || B.held.count(qbHeldKey(r.node, "", true))) continue;
                 auto tr = B.tries.find(k);
                 if (tr != B.tries.end() && t - tr->second.first < fl("qbretry", 5)) continue;
                 todo.push_back(r);
@@ -3207,7 +3306,7 @@ namespace s2m_quest
             qlogLoad();
             std::string old = campId();
             size_t n = Q.log.size();
-            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt", "stash_ledger.txt", "ss_box.txt"})
+            for (const char* p : {"quest_log.txt", "taken.txt", "art_taken.txt", "taken_mine.txt", "stash_ledger.txt", "ss_box.txt", "rw_ledger.txt"})
             {
                 if (E->exists(p))
                 {
@@ -3215,6 +3314,13 @@ namespace s2m_quest
                     E->rename(p, std::string(p) + "." + old);
                 }
             }
+            if (S.rw)
+            {
+                S.rw->ledger.clear();
+                S.rw->ledLoaded = true;
+            }
+            S.evHost.reset(static_cast<uint64_t>(rbGen() + 2), 0);
+            S.evSynced = false;
             E->remove("quest_log.id");
             Q.cid.reset();
             Q.log.clear();
@@ -3435,6 +3541,21 @@ namespace s2m_quest
             log(F("NOLA quest: save mais antigo carregado (relogio %.0f s < %.0f s): %d eventos do log descartados", gt, newest, static_cast<int>(Q.log.size() - keep.size())));
             Q.log = keep;
             qlogRewrite();
+            S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2));
+            S.evSynced = false;
+            if (S.rw && !S.rw->ledger.empty())
+            {
+                size_t before = S.rw->ledger.size();
+                S.rw->ledger.erase(std::remove_if(S.rw->ledger.begin(), S.rw->ledger.end(), [&](const RwLed& l) { return l.logN > Q.log.size(); }), S.rw->ledger.end());
+                if (S.rw->ledger.size() != before)
+                {
+                    std::string txt;
+                    for (const auto& l : S.rw->ledger)
+                        txt += F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
+                    E->write("rw_ledger.txt", txt);
+                    log(F("NOLA reward: rollback truncou %zu entrada(s) do rw_ledger.txt (log=%zu)", before - S.rw->ledger.size(), Q.log.size()));
+                }
+            }
             Q.cu.reset();
             for (auto& c : Q.cuv) c.cu.reset();
             rbBumpI("relogio do jogo voltou");
@@ -3524,6 +3645,7 @@ namespace s2m_quest
                     {
                         n.on = true;
                         n.n += 1;
+                        n.lastIdx = H.folded + 1;
                     }
                     else n.on = false;
                     H.ver += 1;
@@ -3563,15 +3685,22 @@ namespace s2m_quest
             if (H.outVer != H.ver)
             {
                 H.outVer = H.ver;
-                std::vector<std::string> v;
-                const size_t cap = static_cast<size_t>(std::max(1.0, fl("qhmax", 100)));
-                size_t on = 0;
+                std::vector<std::pair<size_t, std::string>> active;
+                const size_t cap = static_cast<size_t>(std::max(1.0, fl("qhmax", 200)));
                 for (auto& [sid, nd] : H.st)
                 {
                     if (!nd.on) continue;
-                    on += 1;
-                    if (v.size() < cap) v.push_back(F("%08x.%d", haFnv(sid), nd.n));
+                    active.emplace_back(nd.lastIdx, F("%08x.%d", haFnv(sid), nd.n));
                 }
+                const size_t on = active.size();
+                if (active.size() > cap)
+                {
+                    std::sort(active.begin(), active.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                    active.resize(cap);
+                }
+                std::vector<std::string> v;
+                v.reserve(active.size());
+                for (auto& kv : active) v.push_back(std::move(kv.second));
                 H.out = v.empty() ? std::string("-") : join(v, "|");
                 H.cut = on > v.size() ? static_cast<int>(on - v.size()) : 0;
                 log(F("NOLA qh: conjunto ativo de ouvintes H do host: %d, enviados %d%s", static_cast<int>(on), static_cast<int>(v.size()),
@@ -3690,10 +3819,10 @@ namespace s2m_quest
                 if (H.started.count(sid)) continue;
                 std::string e;
                 int r = E->aa("XStartQuestNodeBySID", sid + "_S2C", e);
-                H.started[sid] = n;
                 budget -= 1;
                 if (r == call_ok)
                 {
+                    H.started[sid] = n;
                     H.nstart += 1;
                     qcSt().s2c[sid] = t;
                 }
@@ -4019,11 +4148,15 @@ namespace s2m_quest
             std::vector<std::string> queue = Q.rbQueue ? *Q.rbQueue : std::vector<std::string>();
             for (auto& rest : queue)
             {
+                if (ap.count(rest) && ap[rest] > 0) continue;
                 Applied r = questApplyEv(rest, false);
                 if (r.ok && r.r == 1) ++okN;
-                ap[rest] += 1;
-                Q.csDirty = true;
-                Q.csAt = now();
+                if (r.ok && (r.r == 1 || r.r == -1))
+                {
+                    ap[rest] += 1;
+                    Q.csDirty = true;
+                    Q.csAt = now();
+                }
             }
             log(F("NOLA rollback: cliente pronto (%s) depois de %.0f s; %d eventos ao vivo guardados, %d aplicados", why.c_str(), now() - Q.rbWait->at, static_cast<int>(n), okN));
             Q.rbWait.reset();
@@ -4516,29 +4649,53 @@ namespace s2m_quest
             int have = qiCount(pw, sid);
             Q.pend.erase(sid);
             Q.re.erase(sid);
-            Q.sent[sid] = {t, tc};
             Q.hold[sid] = t + 2 * fl("qmset", 3);
             std::string r;
-            if (tc == have) r = "ja igual";
+            bool okApply = false;
+            if (tc == have) { r = "ja igual"; okApply = true; }
             else if (tc > have)
             {
                 std::string e;
                 bool ok = E->give(sid, tc - have, e);
+                okApply = ok;
                 r = F("+%d ok=%s%s", tc - have, tf(ok), ok ? "" : (" " + e).c_str());
             }
-            else if (T.norm.count(sid) || (host() && fl("qmrmhost", 0) != 1))
+            else if (host() && fl("qmrmhost", 0) != 1)
             {
-                Q.sent[sid].n = have;
+                Q.sent[sid] = {t, have};
                 Q.hold.erase(sid);
-                r = T.norm.count(sid) ? "sem no de remocao (item fora do kit): fica" : "host sem o pak S2QI (qmrmhost=0): fica";
+                r = "host sem remocao remota (qmrmhost=0): fica";
+                log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
+                return;
             }
             else
             {
-                std::string e;
-                bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
-                if (ok && tc > 0) Q.re[sid] = {tc, t + fl("qmre", 1)};
-                r = F("S2QI_%s ok=%s%s%s", sid.c_str(), tf(ok), ok ? "" : (" " + e).c_str(), (ok && tc > 0) ? F(", depois +%d", tc).c_str() : "");
+                int need = have - tc;
+                int done = 0;
+                if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, need, done) && done >= need)
+                {
+                    okApply = true;
+                    r = F("nat_rm -%d ok=true", done);
+                }
+                else if (T.norm.count(sid))
+                {
+                    Q.sent[sid] = {t, have};
+                    Q.hold.erase(sid);
+                    r = "sem no de remocao (item fora do kit): fica";
+                    log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
+                    return;
+                }
+                else
+                {
+                    std::string e;
+                    bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
+                    okApply = ok;
+                    if (ok && tc > 0) Q.re[sid] = {tc, t + fl("qmre", 1)};
+                    r = F("S2QI_%s ok=%s%s%s", sid.c_str(), tf(ok), ok ? "" : (" " + e).c_str(), (ok && tc > 0) ? F(", depois +%d", tc).c_str() : "");
+                }
             }
+            Q.sent[sid] = {t, okApply ? tc : have};
+            if (!okApply) Q.hold.erase(sid);
             log(F("NOLA qimirror: o outro jogador tem %s x%d (seq %s); eu tinha %d -> %s", sid.c_str(), tc, seq.c_str(), have, r.c_str()));
         }
 
@@ -4555,7 +4712,7 @@ namespace s2m_quest
                 Q.pAddr = a;
                 std::map<std::string, int> agr;
                 int n = 0;
-                if (!host() && E->n7_idle())
+                if (!host() && E->n7_idle() && fl("qmagr", 0) == 1)
                 {
                     for (auto& [sid, s] : Q.sent)
                         if (s.n > 0)
@@ -4612,22 +4769,109 @@ namespace s2m_quest
             }
         };
 
+        bool parseQiAuth(const std::string& ent, uint64_t& ver, std::map<std::string, int>& inv)
+        {
+            if (ent.size() < 3 || ent[0] != 'v' || ent[1] != ',') return false;
+            size_t sc = ent.find(';', 2);
+            if (sc == std::string::npos) return false;
+            std::string vs = ent.substr(2, sc - 2);
+            if (!all_digits(vs)) return false;
+            ver = std::strtoull(vs.c_str(), nullptr, 10);
+            inv.clear();
+            for (const auto& kv : gm(ent.substr(sc + 1), ','))
+            {
+                size_t eq = kv.find('=');
+                if (eq == std::string::npos || eq == 0 || eq + 1 >= kv.size()) continue;
+                std::string sid = kv.substr(0, eq), ns = kv.substr(eq + 1);
+                if (!all_digits(ns)) continue;
+                int n = std::atoi(ns.c_str());
+                if (n > 0) inv[sid] = n;
+            }
+            return true;
+        }
+
+        bool parseQiClaim(const std::string& ent, std::string& seq, std::string& sid, int& n)
+        {
+            if (ent.size() < 5 || ent[0] != 'c' || ent[1] != ',') return false;
+            std::string ns;
+            if (!parse3(ent.substr(2), seq, sid, ns)) return false;
+            n = std::atoi(ns.c_str());
+            return n > 0;
+        }
+
         void qmTick(QiTab& T, Qi& Q, double t)
         {
             double set = fl("qmset", 3);
+            const bool authMode = fl("qihostauth", 0) == 1;
             int NV = nv();
+            if (authMode)
+            {
+                int sess = E->peer_sessions();
+                if (Q.authSess != sess)
+                {
+                    Q.authSess = sess;
+                    if (!host()) Q.authVer = 0;
+                }
+            }
             for (int v = 0; v < NV; ++v)
             for (auto& ent : gm(partv(v, "QI"), '|'))
             {
+                if (authMode && !host() && ent.size() >= 3 && ent[0] == 'v' && ent[1] == ',')
+                {
+                    uint64_t ver = 0;
+                    std::map<std::string, int> hinv;
+                    if (parseQiAuth(ent, ver, hinv) && ver != Q.authVer)
+                    {
+                        Id pw = E->pawn();
+                        if (pw && !qgDead(pw, false).skip)
+                        {
+                            QiSnap snap(pw);
+                            std::set<std::string> keys;
+                            for (const auto& kv : hinv)
+                            {
+                                keys.insert(kv.first);
+                                if (!T.S.count(kv.first)) T.S[kv.first] = std::max(1, kv.second);
+                            }
+                            if (snap.has)
+                            {
+                                for (const auto& kv : snap.nat)
+                                    if (kv.second > 0 && T.S.count(kv.first)) keys.insert(kv.first);
+                            }
+                            for (const auto& kv : Q.sent)
+                                if (kv.second.n > 0) keys.insert(kv.first);
+                            for (const auto& sid : keys)
+                            {
+                                int want = hinv.count(sid) ? hinv[sid] : 0;
+                                int have = snap.get(sid);
+                                if (have != want) qmApply(T, Q, sid, want, "v" + std::to_string(ver), t);
+                                else Q.sent[sid] = {t, have};
+                            }
+                            Q.authVer = ver;
+                            Q.authInv = std::move(hinv);
+                        }
+                    }
+                    continue;
+                }
                 std::string sk = vpfx(v) + ent;
                 if (Q.seen.count(sk)) continue;
                 Q.seen[sk] = t;
                 std::string seq, sid, n;
+                int cnt = 0;
+                if (authMode && host() && parseQiClaim(ent, seq, sid, cnt))
+                {
+                    if (!T.S.count(sid)) T.S[sid] = std::max(1, cnt);
+                    Id pw = E->pawn();
+                    int have = pw ? qiCount(pw, sid) : 0;
+                    if (cnt > have) qmApply(T, Q, sid, cnt, "c" + seq, t);
+                    continue;
+                }
                 if (parse3(ent, seq, sid, n) && T.S.count(sid))
                 {
+                    int target = std::atoi(n.c_str());
+                    if (authMode && !host()) continue;
                     int had = NV > 1 && E->pawn() ? qiCount(E->pawn(), sid) : 0;
-                    qmApply(T, Q, sid, std::atoi(n.c_str()), seq, t);
-                    if (NV > 1 && E->pawn() && had != std::atoi(n.c_str())) qiFwd(Q, sid, std::atoi(n.c_str()), v, "qimirror");
+                    qmApply(T, Q, sid, target, seq, t);
+                    if (NV > 1 && !authMode && E->pawn() && had != target) qiFwd(Q, sid, target, v, "qimirror");
                 }
                 else if (parse3(ent, seq, sid, n)) log("NOLA qimirror: relay ignorado (fora da tabela): " + ent);
             }
@@ -4653,33 +4897,81 @@ namespace s2m_quest
             size_t nL = T.list.size();
             if (nL == 0) return;
             QiSnap snap(pw);
+            if (fl("qilivebit", 1) == 1)
+            {
+                std::vector<std::string> liveQ;
+                if (E->nat_quest_sids(pw, liveQ))
+                    for (const auto& s : liveQ)
+                        if (!T.S.count(s))
+                        {
+                            T.S[s] = 1;
+                            T.list.push_back(s);
+                            nL = T.list.size();
+                        }
+            }
             std::set<std::string> look;
             std::vector<std::string> order;
             auto add = [&](const std::string& sid) {
                 if (look.insert(sid).second) order.push_back(sid);
             };
-            size_t lim = std::min(static_cast<size_t>(std::max(0.0, fl("qiper", 80))), nL);
-            for (size_t k = 0; k < lim; ++k)
+            if (snap.has)
             {
-                Q.i = Q.i % nL + 1;
-                const std::string& sid = T.list[Q.i - 1];
                 if (!Q.based)
                 {
-                    int n = snap.get(sid);
-                    if (Q.agr.count(sid))
+                    for (const auto& [sid, cnt] : snap.nat)
                     {
-                        n = qmTop(Q, sid, n, t);
-                        if (snap.has) snap.nat[sid] = n;
+                        if (!T.S.count(sid)) continue;
+                        int n = cnt;
+                        if (Q.agr.count(sid))
+                        {
+                            n = qmTop(Q, sid, n, t);
+                            snap.nat[sid] = n;
+                        }
+                        if (n > 0) Q.sent[sid] = {t, n};
                     }
-                    if (n > 0) Q.sent[sid] = {t, n};
-                    Q.bn += 1;
-                    if (static_cast<size_t>(Q.bn) >= nL)
+                    for (auto it = Q.agr.begin(); it != Q.agr.end();)
                     {
-                        Q.based = true;
-                        log("NOLA qimirror: inventario base lido (" + std::to_string(nL) + " itens de missao); a partir de agora a contagem de cada um e espelhada");
+                        std::string sid = it->first;
+                        ++it;
+                        if (!T.S.count(sid)) continue;
+                        int n = qmTop(Q, sid, 0, t);
+                        if (n > 0) { snap.nat[sid] = n; Q.sent[sid] = {t, n}; }
                     }
+                    Q.bn = static_cast<int>(nL);
+                    Q.based = true;
+                    log("NOLA qimirror: inventario base lido nativamente (" + std::to_string(nL) + " itens de missao); a partir de agora a contagem de cada um e espelhada");
                 }
-                else add(sid);
+                else
+                {
+                    for (const auto& [sid, cnt] : snap.nat)
+                        if (cnt > 0 && T.S.count(sid)) add(sid);
+                }
+            }
+            else
+            {
+                size_t lim = std::min(static_cast<size_t>(std::max(0.0, fl("qiper", 80))), nL);
+                for (size_t k = 0; k < lim; ++k)
+                {
+                    Q.i = Q.i % nL + 1;
+                    const std::string& sid = T.list[Q.i - 1];
+                    if (!Q.based)
+                    {
+                        int n = snap.get(sid);
+                        if (Q.agr.count(sid))
+                        {
+                            n = qmTop(Q, sid, n, t);
+                            if (snap.has) snap.nat[sid] = n;
+                        }
+                        if (n > 0) Q.sent[sid] = {t, n};
+                        Q.bn += 1;
+                        if (static_cast<size_t>(Q.bn) >= nL)
+                        {
+                            Q.based = true;
+                            log("NOLA qimirror: inventario base lido (" + std::to_string(nL) + " itens de missao); a partir de agora a contagem de cada um e espelhada");
+                        }
+                    }
+                    else add(sid);
+                }
             }
             if (!Q.based) return;
             for (auto& [sid, s] : Q.sent)
@@ -4700,15 +4992,59 @@ namespace s2m_quest
                     {
                         Q.pend.erase(p);
                         Q.sent[sid] = {t, n};
-                        Q.seq += 1;
-                        Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                        log(F("NOLA qimirror: %s %d -> %d aqui (estavel %.0f s); contagem enviada ao outro (seq %lld)", sid.c_str(), base, n, set, Q.seq));
+                        if (authMode)
+                        {
+                            if (!host())
+                            {
+                                int hKnown = Q.authInv.count(sid) ? Q.authInv[sid] : 0;
+                                if (n > hKnown)
+                                {
+                                    Q.seq += 1;
+                                    Q.out.push_back({"c," + std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
+                                    log(F("NOLA qimirror: cliente pegou %s x%d -> pedido ao host (seq %lld)", sid.c_str(), n, Q.seq));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            Q.seq += 1;
+                            Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
+                            log(F("NOLA qimirror: %s %d -> %d aqui (estavel %.0f s); contagem enviada ao outro (seq %lld)", sid.c_str(), base, n, set, Q.seq));
+                        }
                     }
                 }
                 else if (Q.pend.count(sid))
                 {
                     Q.pend.erase(sid);
                     log(F("NOLA qimirror: %s voltou a %d em menos de %.0f s: nada enviado", sid.c_str(), n, set));
+                }
+            }
+            if (authMode && host())
+            {
+                std::map<std::string, int> cur;
+                if (snap.has)
+                {
+                    for (const auto& [sid, cnt] : snap.nat)
+                        if (cnt > 0 && T.S.count(sid)) cur[sid] = cnt;
+                }
+                else
+                {
+                    for (const auto& [sid, s] : Q.sent)
+                        if (s.n > 0) cur[sid] = s.n;
+                }
+                if (Q.authVer == 0 || cur != Q.authInv)
+                {
+                    Q.authInv = std::move(cur);
+                    Q.authVer += 1;
+                    std::string s = "v," + std::to_string(Q.authVer) + ";";
+                    bool first = true;
+                    for (const auto& kv : Q.authInv)
+                    {
+                        if (!first) s.push_back(',');
+                        first = false;
+                        s += kv.first + "=" + std::to_string(kv.second);
+                    }
+                    Q.authOut = std::move(s);
                 }
             }
         }
@@ -4861,10 +5197,10 @@ namespace s2m_quest
         {
             if (fl("lead", 0) != 1 && (fl("qitem", 0) != 1 || host())) return "";
             Qi& Q = S.qi;
-            if (Q.out.empty()) return "";
             double t = now();
             std::vector<QiOut> keep;
             std::vector<std::string> r;
+            if (host() && fl("qihostauth", 0) == 1 && !Q.authOut.empty()) r.push_back(Q.authOut);
             for (auto& o : Q.out)
             {
                 if (r.size() < 8 && !o.untilT) o.untilT = t + fl("resend", 4);
@@ -5112,9 +5448,11 @@ namespace s2m_quest
 
         std::string invDelta(const std::map<std::string, int>& a, const std::map<std::string, int>& b)
         {
+            QiTab* qt = qiTab();
             std::vector<std::string> r;
             for (auto& [s, n] : b)
             {
+                if (qt && qt->S.count(s)) continue;
                 auto it = a.find(s);
                 int d = n - (it != a.end() ? it->second : 0);
                 if (d > 0) r.push_back(s + "x" + std::to_string(d));
@@ -5133,14 +5471,67 @@ namespace s2m_quest
             hotOut(rwInit(), "RW");
         }
 
+        void rwLedgerLoad(Rw& R)
+        {
+            if (R.ledLoaded) return;
+            R.ledLoaded = true;
+            std::string txt;
+            if (!E->read("rw_ledger.txt", txt)) return;
+            for (const auto& ln : lines(txt))
+            {
+                auto c = split_keep(ln, '\t');
+                if (c.size() < 5 || !all_digits(c[0]) || !all_digits(c[1]) || !all_digits(c[3])) continue;
+                RwLed l;
+                l.seq = std::atoll(c[0].c_str());
+                l.logN = static_cast<size_t>(std::strtoull(c[1].c_str(), nullptr, 10));
+                l.q = c[2];
+                l.dm = std::atoll(c[3].c_str());
+                l.items = c[4];
+                if (l.seq > R.seq) R.seq = l.seq;
+                R.ledger.push_back(std::move(l));
+            }
+        }
+
+        void rwSeenLoad(Rw& R)
+        {
+            if (R.seenLoaded) return;
+            R.seenLoaded = true;
+            std::string txt;
+            if (!E->read("rw_seen.txt", txt)) return;
+            for (const auto& ln : lines(txt))
+                if (!ln.empty()) R.seenDisk.insert(ln);
+        }
+
+        std::string rwPeerCid()
+        {
+            std::string b = part("B");
+            auto p = split_keep(b, ',');
+            return p.size() >= 6 && !p[5].empty() && p[5] != "-" ? p[5] : std::string("c0");
+        }
+
         void rewardTickRun()
         {
             Rw& R = rwInit();
             double t = now();
             Id pw = E->pawn();
             if (!pw) return;
+            const bool ledOn = fl("qrwledger", 0) == 1;
             if (host())
             {
+                if (ledOn)
+                {
+                    rwLedgerLoad(R);
+                    int NV = std::min(4, std::max(1, nv()));
+                    for (int v = 0; v < NV; ++v)
+                    {
+                        int sv = E->peer_sessions_v(v);
+                        if (sv != R.peerSess[v])
+                        {
+                            R.peerSess[v] = sv;
+                            if (sv > 0 && !R.ledger.empty()) R.replayUntil = t + 15.0;
+                        }
+                    }
+                }
                 if (t >= R.snapAt)
                 {
                     R.snapAt = t + 3;
@@ -5170,6 +5561,13 @@ namespace s2m_quest
                                 R.seq += 1;
                                 std::string e = F("%lld;%s;%lld;%s", R.seq, p.q.c_str(), dm, items.c_str());
                                 R.out.push_back({e, t + fl("resend", 6)});
+                                if (ledOn)
+                                {
+                                    qlogLoad();
+                                    RwLed l{R.seq, S.qs.log.size(), p.q, dm, items};
+                                    R.ledger.push_back(l);
+                                    E->append("rw_ledger.txt", F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str()));
+                                }
                                 log(F("NOLA reward: missao %s terminou; ganho do host desde %.0f s antes: dinheiro +%lld, itens %s -> enviado ao cliente", p.q.c_str(), p.at - base->t, dm,
                                       items.empty() ? "-" : items.c_str()));
                             }
@@ -5179,6 +5577,8 @@ namespace s2m_quest
             }
             if (!host() || fl("rwtest", 0) == 1)
             {
+                if (ledOn && !host()) rwSeenLoad(R);
+                std::string cid = ledOn ? rwPeerCid() : std::string();
                 for (auto& ent : gm(part("W"), '|'))
                 {
                     if (R.seen.count(ent)) continue;
@@ -5188,14 +5588,21 @@ namespace s2m_quest
                     std::string items = ent.substr(p[0].size() + p[1].size() + p[2].size() + 3);
                     if (!all_digits(p[0]) || p[1].empty() || !all_digits(p[2])) continue;
                     const std::string& q = p[1];
+                    std::string dkey = cid + ":" + p[0] + ":" + q;
+                    if (ledOn && !host() && R.seenDisk.count(dkey)) continue;
                     if (E->n7_rw(q)) continue;
+                    if (ledOn && !host())
+                    {
+                        R.seenDisk.insert(dkey);
+                        E->append("rw_seen.txt", dkey + "\n");
+                    }
                     double m0 = E->money(pw);
                     long long dm = std::atoll(p[2].c_str());
                     if (dm > 0) E->add_money(pw, dm);
                     double m1 = E->money(pw);
                     std::vector<std::string> got;
                     size_t i = 0;
-                    auto w = [](char c) { return lalnum(c) || c == '_'; };
+                    auto w = [](char c) { return lalnum(c) || c == '_' || c == '-'; };
                     while (i < items.size())
                     {
                         if (!w(items[i]))
@@ -5230,8 +5637,19 @@ namespace s2m_quest
             if (!S.rw || fl("qreward", 1) != 1 || !host()) return "";
             double t = now();
             std::vector<std::string> r;
+            std::set<std::string> dup;
             for (auto& o : S.rw->out)
-                if (t < o.untilT) r.push_back(o.e);
+                if (t < o.untilT && dup.insert(o.e).second) r.push_back(o.e);
+            if (fl("qrwledger", 0) == 1 && t < S.rw->replayUntil && !S.rw->ledger.empty())
+            {
+                size_t start = S.rw->ledger.size() > 16 ? S.rw->ledger.size() - 16 : 0;
+                for (size_t i = start; i < S.rw->ledger.size(); ++i)
+                {
+                    const auto& l = S.rw->ledger[i];
+                    std::string e = F("%lld;%s;%lld;%s", l.seq, l.q.c_str(), l.dm, l.items.c_str());
+                    if (dup.insert(e).second) r.push_back(std::move(e));
+                }
+            }
             return r.empty() ? std::string() : "#W:" + join(r, "|");
         }
 
@@ -5295,12 +5713,73 @@ namespace s2m_quest
         tick100_qb();
     }
 
-    void tick100_rb()
-    {
-        if (!E) return;
-        guarded("rbTick", &S.b6err, " erro: ", [] { rbTick(); });
-        guarded("rewardTick", &S.c22err, " erro ", [] { rewardTick(); });
-    }
+        void evStreamTick()
+        {
+            if (fl("qevstream", 0) != 1 || fl("qsync", 0) != 1) return;
+            if (host())
+            {
+                qlogLoad();
+                const uint64_t ep = static_cast<uint64_t>(std::max<long long>(1, rbGen() + 1));
+                if (!S.evSynced || S.evHost.log.size() != S.qs.log.size() || S.evHost.epoch != ep)
+                {
+                    std::vector<std::string> items;
+                    items.reserve(S.qs.log.size());
+                    uint64_t kh = 0;
+                    for (size_t i = 0; i < S.qs.log.size(); ++i)
+                    {
+                        items.push_back(S.qs.log[i].e);
+                        if (!S.qs.log[i].live) kh = static_cast<uint64_t>(i + 1);
+                    }
+                    S.evHost.sync_from_log(items, ep);
+                    S.evHost.set_save_kh(kh);
+                    S.evSynced = true;
+                }
+                int NV = std::min(4, std::max(1, nv()));
+                for (int v = 0; v < NV; ++v)
+                {
+                    std::string ea;
+                    if (has_partv(v, "EA", ea)) S.evHost.on_ack(v, ea);
+                }
+                return;
+            }
+            if (!rbReadyI()) return;
+            std::string evp;
+            if (!E->part("EV", evp) || evp.empty()) return;
+            uint64_t skh = 0;
+            S.evCli.ingest(evp, skh);
+            auto& ap = E->applied();
+            S.evCli.drain([&](uint64_t /*seq*/, const std::string& ev, bool live) -> bool {
+                if (ap[ev] > 0) return true;
+                Applied r = questApplyEv(ev, live);
+                if (r.ok && (r.r == 1 || r.r == -1))
+                {
+                    ap[ev] += 1;
+                    return true;
+                }
+                return false;
+            }, 8);
+        }
+
+        std::string evOutV(int v)
+        {
+            if (!host() || fl("qevstream", 0) != 1 || fl("qsync", 0) != 1) return "";
+            if (v < 0 || v >= 4) return "";
+            return S.evHost.emit(v);
+        }
+
+        std::string eaOut()
+        {
+            if (host() || fl("qevstream", 0) != 1 || fl("qsync", 0) != 1) return "";
+            return S.evCli.ack();
+        }
+
+        void tick100_rb()
+        {
+            if (!E) return;
+            guarded("rbTick", &S.b6err, " erro: ", [] { rbTick(); });
+            guarded("evStreamTick", nullptr, "", [] { evStreamTick(); });
+            guarded("rewardTick", &S.c22err, " erro ", [] { rewardTick(); });
+        }
 
     void tick100_trig()
     {
@@ -5335,6 +5814,12 @@ namespace s2m_quest
         bool r = true;
         guarded("qbAnswer", nullptr, "", [&] { r = qbAnswer(phrase); });
         return r;
+    }
+
+    void qb_on_show(const std::string& phrase)
+    {
+        if (!E) return;
+        guarded("qbOnShow", nullptr, "", [&] { qbOnShow(phrase); });
     }
 
     bool qb_on() { return E && qbOn(); }
@@ -5381,6 +5866,9 @@ namespace s2m_quest
     std::string out_qp() { return E ? qpOut() : std::string(); }
     std::string out_qf() { return E ? qcOut() : std::string(); }
     std::string out_qb() { return E ? qbOut() : std::string(); }
+    std::string out_ev() { return E ? evOutV(0) : std::string(); }
+    std::string out_ev_v(int v) { return E ? evOutV(v) : std::string(); }
+    std::string out_ea() { return E ? eaOut() : std::string(); }
 
     bool qi_table_on() { return E && qiTab() != nullptr; }
     bool is_quest_item(std::string_view sid)
@@ -5587,6 +6075,8 @@ extern "C" void s2m_lockbehind_tick();
 
 extern "C" bool s2m_ls_before_load();
 extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out);
+extern "C" bool s2x_isn_remove_in_pawn(uint64_t pawn, const std::string* sid, int count, int* done);
+extern "C" bool s2x_isn_pawn_quest_sids(uint64_t pawn, std::vector<std::string>* out);
 
 namespace s2m_quest
 {
@@ -5805,6 +6295,14 @@ namespace s2m_quest
                     if (kv.second > 0) out[kv.first] = static_cast<int>(std::min<long long>(kv.second, INT_MAX));
                 return true;
             }
+            bool nat_rm(Id pw, const std::string& sid, int n, int& done) override
+            {
+                return pw != 0 && s2x_isn_remove_in_pawn(pw, &sid, n, &done);
+            }
+            bool nat_quest_sids(Id pw, std::vector<std::string>& out) override
+            {
+                return pw != 0 && s2x_isn_pawn_quest_sids(pw, &out);
+            }
             Inv inv_snap(Id pw) override
             {
                 Inv r;
@@ -5894,6 +6392,7 @@ namespace s2m_quest
             bool lead_mine() override { return s2m_lock::lead_mine(); }
             bool lead_dlg() override { return s2m_lock::lead_dlg(); }
             bool host_dlg_open() override { return s2m_lock::host_dlg_open(); }
+            bool in_scene() override { return s2m_lock::in_scene(); }
             bool busy(std::string& why) override
             {
                 BusyIn in;
@@ -5909,7 +6408,7 @@ namespace s2m_quest
             }
             bool trig_deny(const std::string& sid, const std::string& seq) override { return s2m_lock::trig_deny(sid, seq); }
             void trig_entered(const std::string& sid, double x, double y, double z) override { s2m_lock::trig_entered(sid, x, y, z); }
-            void mq_seen(const std::string& sid) override { s2m_lock::mq_seen(sid); }
+            void mq_seen(const std::string& sid) override { s2m_lock::mq_seen(sid); s2m_travel_mq_seen(sid); }
             bool mq_sid(const std::string& sid) override { return s2m_lock::mq_sid(sid); }
             void cj_cause(const std::string& sid) override { s2m_travel_cj_on_remote_cause(sid); }
             void cj_before(const std::string& sid) override { s2m_travel_cj_before_start(sid); }
@@ -5953,6 +6452,8 @@ namespace s2m_quest
             int qb_force(const std::string& node, const std::string& q, const std::string& pin, bool fin, std::string& err) override { return s2m_qbranch::force(node, q, pin, fin, err); }
             bool dlg_has(const std::string& phrase) override { return s2m_qbranch::has(phrase); }
             bool dlg_pick(const std::string& phrase, std::string& err) override { return s2m_qbranch::pick(phrase, err); }
+            void post_dlg_pick(const std::string&, std::function<void()> fn) override { x0::post(std::move(fn)); }
+            void trig_hold_set(const std::set<std::string>& guids) override { s2m_qbranch::trig_hold_set(guids); }
             int trig_enter(const std::string& guid, int mode, std::string& info) override
             {
                 Id p = pawn_pc();
@@ -5991,6 +6492,9 @@ X0_MODULE(quest)
     x0::own_tag(x0::Mod::quest, "QP", [] { return s2m_quest::out_qp(); });
     x0::own_tag(x0::Mod::quest, "QF", [] { return s2m_quest::out_qf(); });
     x0::own_tag(x0::Mod::quest, "QB", [] { return s2m_quest::out_qb(); });
+    x0::own_tag(x0::Mod::quest, "EV", [] { return s2m_quest::out_ev(); });
+    x0::own_tag_hub(x0::Mod::quest, "EV", [](int v) { return s2m_quest::out_ev_v(v); });
+    x0::own_tag(x0::Mod::quest, "EA", [] { return s2m_quest::out_ea(); });
     x0::cmd(x0::Mod::quest, "s2q", [](const std::vector<std::string>& args) {
         std::string line;
         for (auto& a : args)

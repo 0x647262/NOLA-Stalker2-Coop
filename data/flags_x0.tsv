@@ -419,3 +419,7 @@ slockbehind	i	1
 sio20	i	1
 snatkind	f	60
 sqholdstall	f	8
+sn7keeploot	i	0
+spuparmor	i	1
+sndlos	i	1
+sndlosr	f	12000

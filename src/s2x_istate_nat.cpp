@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include "s2x_istate_nat.h"
+#include "s2n_offsets.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -21,7 +22,7 @@ namespace s2x_isn
         constexpr uintptr_t kUpgMap = 0xadc5f08;
         constexpr int kMaxUpg = 48;
         constexpr int kMaxAtt = 24;
-        constexpr int kMaxList = 1024;
+        constexpr int kMaxList = 4096;
 
         struct RmStr
         {
@@ -493,6 +494,33 @@ namespace s2x_isn
             __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
         }
 
+        bool isQuestRaw(uint32_t uid)
+        {
+            __try
+            {
+                uintptr_t rec = recRaw(uid);
+                return rec != 0 && (rd<uint8_t>(rec + 0x41) & 0x02) != 0;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        }
+
+        bool uidSidRaw(uint32_t uid, int& sid, bool& quest, int& count)
+        {
+            sid = 0;
+            quest = false;
+            count = 0;
+            __try
+            {
+                uintptr_t rec = recRaw(uid);
+                if (!rec) return false;
+                sid = rd<int>(rec + 0x38);
+                quest = (rd<uint8_t>(rec + 0x41) & 0x02) != 0;
+                count = rd<int>(rec + 0x44);
+                return sid != 0 && count > 0;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        }
+
         bool groundOf(uintptr_t actor, uintptr_t& ctr)
         {
             __try
@@ -870,6 +898,53 @@ namespace s2x_isn
         }
         return false;
     }
+
+    auto is_quest_item(uint32_t uid) -> bool
+    {
+        return ready() && isQuestRaw(uid);
+    }
+
+    auto remove_in_pawn(uintptr_t ctr, const std::string& sid, int count, int& done) -> bool
+    {
+        done = 0;
+        if (!ready() || !ctr || sid.empty() || count <= 0) return false;
+        std::vector<uint32_t> uids(kMaxList);
+        int n = 0;
+        if (!listRaw(ctr, uids.data(), kMaxList, n)) return false;
+        int left = count;
+        for (int i = 0; i < n && left > 0; ++i)
+        {
+            int sh = 0, cnt = 0;
+            bool q = false;
+            if (!uidSidRaw(uids[(size_t)i], sh, q, cnt)) continue;
+            if (nmAny(sh) != sid) continue;
+            int64_t rm = 0;
+            if (remove(ctr, uids[(size_t)i], left, rm) && rm > 0)
+            {
+                left -= (int)rm;
+                done += (int)rm;
+            }
+        }
+        return done > 0;
+    }
+
+    auto pawn_quest_sids(uintptr_t ctr, std::vector<std::string>& out) -> bool
+    {
+        out.clear();
+        if (!ready() || !ctr) return false;
+        std::vector<uint32_t> uids(kMaxList);
+        int n = 0;
+        if (!listRaw(ctr, uids.data(), kMaxList, n)) return false;
+        for (int i = 0; i < n; ++i)
+        {
+            int sh = 0, cnt = 0;
+            bool q = false;
+            if (!uidSidRaw(uids[(size_t)i], sh, q, cnt) || !q) continue;
+            std::string s = nmAny(sh);
+            if (!s.empty()) out.push_back(std::move(s));
+        }
+        return true;
+    }
 }
 
 static uintptr_t pawnCtrSeh(uint64_t pawn)
@@ -911,6 +986,40 @@ extern "C" bool s2x_isn_hand_suppressed(uint64_t pawn, const char* handSid)
     {
         s2x_isn::HeldWpn hw;
         return s2x_isn::held_weapon(static_cast<uintptr_t>(pawn), std::string(handSid), hw) && hw.suppressed;
+    }
+    catch (...) { return false; }
+}
+
+extern "C" bool s2x_isn_is_quest_item(uint32_t uid)
+{
+    if (!uid || uid >= 0xfffffff0u) return false;
+    try
+    {
+        return s2x_isn::is_quest_item(uid);
+    }
+    catch (...) { return false; }
+}
+
+extern "C" bool s2x_isn_remove_in_pawn(uint64_t pawn, const std::string* sid, int count, int* done)
+{
+    if (!pawn || !sid || sid->empty() || count <= 0 || !done) return false;
+    *done = 0;
+    try
+    {
+        uintptr_t ctr = pawnCtrSeh(pawn);
+        return ctr != 0 && s2x_isn::remove_in_pawn(ctr, *sid, count, *done);
+    }
+    catch (...) { return false; }
+}
+
+extern "C" bool s2x_isn_pawn_quest_sids(uint64_t pawn, std::vector<std::string>* out)
+{
+    if (!pawn || !out) return false;
+    out->clear();
+    try
+    {
+        uintptr_t ctr = pawnCtrSeh(pawn);
+        return ctr != 0 && s2x_isn::pawn_quest_sids(ctr, *out);
     }
     catch (...) { return false; }
 }

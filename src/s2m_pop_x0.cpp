@@ -194,10 +194,39 @@ public:
         return true;
     }
 
+    void quietAudio(const x0::Ref& r, bool mute)
+    {
+        x0::Ref k = x0::find_path(L"/Script/AkAudio.AkComponent");
+        if (!k.valid() || !r.valid()) return;
+        x0::Call c(r, L"K2_GetComponentsByClass");
+        c.o(L"ComponentClass", k);
+        if (!c.run()) return;
+        for (const auto& ak : c.rarr())
+        {
+            if (!ak.valid()) continue;
+            if (mute)
+            {
+                x0::Call(ak, L"SetOutputBusVolume").f(L"BusVolume", 0.0f).run();
+                x0::call0(ak, L"Stop");
+                x0::call0(ak, L"Deactivate");
+                x0::Call(ak, L"SetActive").b(L"bNewActive", false).b(L"bReset", false).run();
+                x0::Call(ak, L"SetComponentTickEnabled").b(L"bEnabled", false).run();
+            }
+            else
+            {
+                x0::Call(ak, L"SetComponentTickEnabled").b(L"bEnabled", true).run();
+                x0::Call(ak, L"SetActive").b(L"bNewActive", true).b(L"bReset", false).run();
+                x0::Call(ak, L"SetOutputBusVolume").f(L"BusVolume", 1.0f).run();
+            }
+        }
+    }
     bool setHidden(Id p, bool h) override
     {
         x0::Ref r = ref(p);
-        return r.valid() && x0::Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run();
+        if (!r.valid()) return false;
+        bool ok = x0::Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run();
+        if (ok) quietAudio(r, h);
+        return ok;
     }
     bool setCollision(Id p, bool on) override
     {

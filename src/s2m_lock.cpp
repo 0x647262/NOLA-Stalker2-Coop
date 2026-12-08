@@ -641,7 +641,7 @@ namespace s2m_lock
             {
                 if (!W.scene_take())
                 {
-                    ld_hide(vw, false, "a cena do host acabou");
+                    W.close_dialog(vw);
                     d.mode.clear();
                     return;
                 }
@@ -674,6 +674,12 @@ namespace s2m_lock
                     d.mode = "held";
                     d.held_at = now;
                     x0::log(sf("NOLA lead: dialogo aberto com o outro lado liderando (%s #%d): SEGURADO (respostas escondidas)", p.why.c_str(), p.seq));
+                }
+                else if (!x0::is_host() && fint("qbranch", 1) == 1 && fint("qclivendonly", 0) == 1)
+                {
+                    d.mode = "held";
+                    d.held_at = now;
+                    x0::log("NOLA lead: dialogo de historia iniciado no cliente bloqueado (qclivendonly=1; apenas vendedores livres)");
                 }
                 else
                 {
@@ -1315,6 +1321,7 @@ namespace s2m_lock
         bool Engine::mine() { return p_->ld_mine(); }
         bool Engine::mine_dlg() { return p_->ld_mine() && p_->mine && p_->mine->why == "dlg"; }
         bool Engine::dlg_open() { return p_->dlg.has_value(); }
+        bool Engine::in_scene() { return p_->dlg && p_->dlg->mode == "scene"; }
         bool Engine::peer()
         {
             LockView v;
@@ -1349,6 +1356,7 @@ namespace s2m_lock
     bool lead_mine() { return live() && g_eng->mine(); }
     bool lead_dlg() { return live() && g_eng->mine_dlg(); }
     bool host_dlg_open() { return live() && g_eng->dlg_open(); }
+    bool in_scene() { return live() && g_eng->in_scene(); }
     bool peer_leads() { return live() && g_eng->peer(); }
     int lead_owner_pid() { return live() ? g_eng->owner_pid() : -1; }
 
@@ -1454,6 +1462,9 @@ namespace s2m_lock
 #include "nola_time.h"
 #include "s2m_ixtap.h"
 extern "C" bool s2m_solo_scene_take();
+extern "C" bool s2m_solo_host_scene_open();
+bool s2m_travel_frozen();
+bool s2m_travel_remote_cine();
 namespace s2m_lock
 {
     x0::Ref dialog_on_screen(double ttl_s)
@@ -1511,6 +1522,13 @@ namespace s2m_lock
                 double t = x0::now();
                 if (!vw_.valid() || t - vw_at_ > 2)
                 {
+                    vw_at_ = t;
+                    vw_ = dialog_on_screen();
+                }
+                if (vw_.valid())
+                {
+                    bool on = s2m_dlgview::shown(x0::call_b(vw_, L"IsInViewport", false), x0::call_b(vw_, L"IsVisible", false));
+                    if (on) return vw_;
                     vw_at_ = t;
                     vw_ = dialog_on_screen();
                 }
@@ -1856,6 +1874,13 @@ X0_MODULE(lock)
     x0::own_tag(Mod::lock, "LO", [] { return s2m_lock::g_engine->lo_out(); });
     x0::iface().story_locked = [] { return s2m_lock::peer_leads(); };
     x0::iface().lead_owner = [] { return s2m_lock::g_engine->owner(); };
+    s2m_ixtap::skip_gate([]() -> bool {
+        if (x0::is_host() || x0::fi("qskiplock", 1) != 1) return false;
+        if (x0::peer().state != x0::Peer::up) return false;
+        if (s2m_lock::in_scene() && s2m_solo_host_scene_open()) return true;
+        if (s2m_travel_frozen() || s2m_travel_remote_cine()) return true;
+        return false;
+    });
 }
 
 extern "C" bool s2m_story_npc(uint64_t addr, char* guid_out, int cap)

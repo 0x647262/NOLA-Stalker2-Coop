@@ -23,6 +23,7 @@
 
 extern "C" bool s2m_lock_dialog_shown();
 extern "C" unsigned long long s2m_lock_dialog_view();
+extern "C" bool s2m_qbranch_dlg_active();
 extern "C" void s2m_pcompass_before_save();
 extern "C" bool s2m_lockbehind_hold(const wchar_t* nodeLower);
 extern "C" bool s2m_lockbehind_on();
@@ -173,11 +174,7 @@ namespace
         InterlockedIncrement(&g_csN);
         mask_apply(slm, false);
         bool r = reinterpret_cast<CanSaveFn>(g_csTr)(slm, type);
-        if (r)
-        {
-            s2m_pcompass_before_save();
-            s2m_lockbehind_before_save();
-        }
+        if (r) s2m_pcompass_before_save();
         if (!r && g_pol != polStock) InterlockedIncrement(&g_csNo);
         solo::count_pass(g_passCount, g_joinPass != 0, type, r);
         return r;
@@ -186,6 +183,7 @@ namespace
     uint64_t w1_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
     {
         InterlockedIncrement(&g_w1N);
+        s2m_lockbehind_before_save();
         mask_stock(a);
         uint64_t r = reinterpret_cast<Pass4Fn>(g_w1Tr)(a, b, c, d);
         mask_apply(a, true);
@@ -195,6 +193,7 @@ namespace
     uint64_t w2_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
     {
         InterlockedIncrement(&g_w2N);
+        s2m_lockbehind_before_save();
         mask_stock(a);
         uint64_t r = reinterpret_cast<Pass4Fn>(g_w2Tr)(a, b, c, d);
         mask_apply(a, true);
@@ -229,6 +228,7 @@ namespace
     };
     std::unordered_map<std::wstring, ScnRow> g_scn;
     std::wstring g_scAllow;
+    std::wstring g_scAllowQuest;
     std::vector<std::wstring> g_scEv;
     bool g_snLogged = false;
     volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
@@ -364,7 +364,8 @@ namespace
             if (hit && sidOk && g_scActive)
             {
                 AcquireSRWLockShared(&g_mlk);
-                bool al = s == g_scAllow;
+                bool al = (s == g_scAllow) || (!g_scAllowQuest.empty() && s.size() > g_scAllowQuest.size() &&
+                                               s.compare(0, g_scAllowQuest.size(), g_scAllowQuest) == 0 && g_scn.count(s) > 0);
                 ReleaseSRWLockShared(&g_mlk);
                 if (al) hit = false;
             }
@@ -661,6 +662,7 @@ namespace
         std::string hNode;
         int hSt = 0;
         double hAt = 0;
+        double hCloseAt = 0;
         bool hClosed = false;
         bool hPrev = false;
         unsigned long long hView = 0;
@@ -685,7 +687,7 @@ namespace
 
     bool scene_following()
     {
-        return g_scActive != 0 || !g_sc.node.empty();
+        return g_scActive != 0 || (!g_sc.node.empty() && !g_sc.vid);
     }
 
     std::wstring scene_active_low()
@@ -736,6 +738,11 @@ namespace
         }
         g_sc.node.clear();
         g_sc.sawOpen = false;
+        g_sc.vid = false;
+        AcquireSRWLockExclusive(&g_mlk);
+        g_scAllow.clear();
+        g_scAllowQuest.clear();
+        ReleaseSRWLockExclusive(&g_mlk);
         InterlockedExchange(&g_scActive, 0);
     }
 
@@ -751,7 +758,8 @@ namespace
         double now = x0::now();
         if (host)
         {
-            const bool shown = !g_scn.empty() && s2m_lock_dialog_shown();
+            const bool dlgMgrOn = x0::fi("qscenedlgmgr", 1) == 1 && s2m_qbranch_dlg_active();
+            const bool shown = !g_scn.empty() && (s2m_lock_dialog_shown() || dlgMgrOn);
             const unsigned long long view = shown ? s2m_lock_dialog_view() : 0ull;
             for (auto& e : ev)
             {
@@ -785,7 +793,12 @@ namespace
                         g_sc.hSt = 0;
                     }
                 }
-                else if (!shown && !cine) g_sc.hSt = 0;
+                else if (!shown && !cine)
+                {
+                    if (g_sc.hCloseAt <= 0) g_sc.hCloseAt = now;
+                    if (now - g_sc.hCloseAt >= x0::fd("qscenedeb", 0.7)) { g_sc.hSt = 0; g_sc.hCloseAt = 0; }
+                }
+                else g_sc.hCloseAt = 0;
                 if (g_sc.hSt != 0 && now - g_sc.hAt > x0::fd("qscenecap", 600)) g_sc.hSt = 0;
             }
             InterlockedExchange(&g_scHostOpen, g_sc.hSt == 2 ? 1 : 0);
@@ -884,25 +897,36 @@ namespace
             g_sc.cSeq = seq;
             std::string a(nd);
             std::wstring w(a.begin(), a.end());
-            AcquireSRWLockExclusive(&g_mlk);
-            g_scAllow = lower_w(a);
-            ReleaseSRWLockExclusive(&g_mlk);
-            g_sc.node = w;
-            g_sc.at = now;
-            g_sc.sawOpen = false;
             auto kr = g_scn.find(lower_w(a));
-            g_sc.vid = kr != g_scn.end() && kr->second.kind == 'V';
-            const bool allowed = kr != g_scn.end() && (kr->second.kind != 'T' || x0::fi("qscenenpc", 1) == 1) && (!g_sc.vid || x0::fi("qscenevid", 1) == 1);
+            bool isVid = kr != g_scn.end() && kr->second.kind == 'V';
+            const bool allowed = kr != g_scn.end() && (kr->second.kind != 'T' || x0::fi("qscenenpc", 1) == 1) && (!isVid || x0::fi("qscenevid", 1) == 1);
             if (!allowed)
             {
                 x0::logf("NOLA cena: cliente NAO segue a cena #%d %s: %s", seq, nd,
                          kr == g_scn.end() ? "no fora da lista de cenas (qmute_client.txt S/T/V)" : kr->second.kind == 'T' ? "cena de NPC com qscenenpc desligada" : "video com qscenevid desligada");
                 g_sc.node.clear();
+                g_sc.vid = false;
                 g_sc.cSeq = seq;
                 g_sc.retrySeq = -1;
                 g_sc.gaveUp = true;
                 return;
             }
+            std::wstring lw = lower_w(a);
+            std::wstring qpfx;
+            size_t u1 = lw.find(L'_');
+            if (u1 != std::wstring::npos)
+            {
+                size_t u2 = lw.find(L'_', u1 + 1);
+                qpfx = (u2 != std::wstring::npos) ? lw.substr(0, u2 + 1) : lw.substr(0, u1 + 1);
+            }
+            AcquireSRWLockExclusive(&g_mlk);
+            g_scAllow = lw;
+            g_scAllowQuest = qpfx;
+            ReleaseSRWLockExclusive(&g_mlk);
+            g_sc.node = w;
+            g_sc.at = now;
+            g_sc.sawOpen = false;
+            g_sc.vid = isVid;
             InterlockedExchange(&g_scActive, 1);
             x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
             bool ok = false;
@@ -1097,6 +1121,11 @@ extern "C" bool s2m_solo_quest_hostonly(const char* quest)
 extern "C" bool s2m_solo_scene_take()
 {
     return g_scActive != 0;
+}
+
+extern "C" bool s2m_solo_host_scene_open()
+{
+    return g_scHostOpen != 0;
 }
 
 extern "C" bool s2m_solo_join_pass(int on, int* asked, int* allowed, unsigned* mask)

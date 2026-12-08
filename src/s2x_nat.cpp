@@ -69,6 +69,7 @@ int g_cpvel = -1;
 int g_props = -1;
 int g_dupfix = -1;
         int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_wd = -1, g_rh = -1, g_far = -1;
+        int g_cpcap = -1, g_dyncls = -1;
         double g_farDead = -1;
         bool g_hostWasOn = false;
         bool g_hostMcWasOn = false;
@@ -545,6 +546,18 @@ int g_dupfix = -1;
                 g_rh = rh;
                 s2nat::cfg_rhost(rh);
                 logf("NOLA natrhost: natrhost=%d (1 = host lists every NPC within its own live A-Life offline radius of the host player or of a client, and the client drops a copy as soon as a host snapshot leaves it out; 0 = fixed natr around clients, natlost timer)", rh);
+            }
+            int cpcap = (int)std::clamp<int64_t>(fi("natcpcap", 256), 64, 512);
+            if (cpcap != g_cpcap)
+            {
+                g_cpcap = cpcap;
+                s2nat::cfg_cpcap(cpcap);
+            }
+            int dyncls = fi("natdyncls", 1) == 1 ? 1 : 0;
+            if (dyncls != g_dyncls)
+            {
+                g_dyncls = dyncls;
+                s2nat::cfg_dyncls(dyncls);
             }
             }
             bool cli = !is_host() && coop();

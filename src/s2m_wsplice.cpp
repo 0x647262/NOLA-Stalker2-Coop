@@ -99,7 +99,8 @@ namespace s2m_wsplice
                 Char oc = character(raw, oP), dc = character(rc, dP);
                 if (!o.vitals) std::copy(std::begin(dc.u148), std::end(dc.u148), oc.u148);
                 std::string why;
-                if (!same_char(oc, dc, why)) { err = "spliced character differs from the client's: " + why; return false; }
+                const bool okChar = (o.keepHostQuestItems && !o.questSids.empty()) ? same_char_spliced(oc, dc, wc, o.questSids, why) : same_char(oc, dc, why);
+                if (!okChar) { err = "spliced character differs from the client's: " + why; return false; }
                 out.items = oc.items.size();
                 out.money = oc.money;
                 out.clientItems = dc.items.size();

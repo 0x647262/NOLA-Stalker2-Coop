@@ -3,11 +3,14 @@
 #include <windows.h>
 #include <intrin.h>
 
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -297,6 +300,7 @@ namespace
         s.s = ph;
         s.dlg = cur_dlg();
         s.t = t;
+        s2m_quest::qb_on_show(ph);
     }
 
     Hook g_hEnd{"EndQuestNode", kEnd, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x40, 0x4c, 0x89, 0xc6, 0x48, 0x89, 0xd7, 0x48, 0x89, 0xcb, 0x48},
@@ -311,6 +315,9 @@ namespace
     const uint8_t kMakePro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00, 0x44, 0x89, 0xcd, 0x49, 0x89};
     const uint8_t kRelPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
 
+    bool trig_code_ok();
+    void trig_install();
+
     void install()
     {
         g_tried = true;
@@ -321,6 +328,7 @@ namespace
         bool ans = base && hook(g_hAns);
         bool show = ans && hook(g_hShow);
         g_ready = end && pin;
+        trig_install();
         x0::logf("NOLA qbranch: ganchos fim de no=%s pino=%s resposta=%s respostas na tela=%s%s%s", end ? "ok" : "FALHOU", pin ? "ok" : "FALHOU", ans ? "ok" : "FALHOU", show ? "ok" : "FALHOU",
                  base ? "" : "; criador/liberador de SID com bytes diferentes", sites ? "" : "; chamadas do pino com bytes diferentes");
     }
@@ -358,11 +366,73 @@ namespace
     using TrigUpdFn = void (*)(uint64_t, const uint32_t*, uint64_t, uint64_t);
     using TrigRelFn = void (*)(uint32_t*);
 
+    uint64_t g_trigUpdTr = 0;
+    thread_local bool t_inTeCall = false;
+    SRWLOCK g_trigHoldLk = SRWLOCK_INIT;
+    std::vector<std::array<uint32_t, 4>> g_trigHold;
+    std::atomic<bool> g_trigHoldAny{false};
+
+    int te_listed(uint64_t trig, uint32_t uid);
+
+    bool trig_unit_listed_seh(const uint32_t* guid, uint64_t trig, uint64_t unit, uint32_t gOut[4])
+    {
+        __try
+        {
+            if (!guid || trig < 0x10000 || unit < 0x10000) return false;
+            uint32_t pid = *reinterpret_cast<uint32_t*>(exe() + kPlayerId);
+            uint32_t uid = *reinterpret_cast<uint32_t*>(unit + 0x10);
+            if (!pid || uid != pid) return false;
+            if (!te_listed(trig, uid)) return false;
+            gOut[0] = guid[0];
+            gOut[1] = guid[1];
+            gOut[2] = guid[2];
+            gOut[3] = guid[3];
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    bool trig_hold_match(const uint32_t* guid, uint64_t trig, uint64_t unit)
+    {
+        uint32_t g[4] = {};
+        if (!trig_unit_listed_seh(guid, trig, unit, g)) return false;
+        AcquireSRWLockShared(&g_trigHoldLk);
+        bool hit = false;
+        for (size_t i = 0; i < g_trigHold.size(); ++i)
+        {
+            const auto& h = g_trigHold[i];
+            if (h[0] == g[0] && h[1] == g[1] && h[2] == g[2] && h[3] == g[3])
+            {
+                hit = true;
+                break;
+            }
+        }
+        ReleaseSRWLockShared(&g_trigHoldLk);
+        return hit;
+    }
+
+    void trig_upd_detour(uint64_t mgr, const uint32_t* guid, uint64_t trig, uint64_t unit)
+    {
+        if (!t_inTeCall && g_trigHoldAny.load(std::memory_order_relaxed) && x0::is_host() && x0::fi("qcondtrig", 1) == 1 && trig_hold_match(guid, trig, unit))
+            return;
+        reinterpret_cast<TrigUpdFn>(g_trigUpdTr)(mgr, guid, trig, unit);
+    }
+
+    Hook g_hTrigUpd{"TriggerUpdate", kTrigUpd,
+                    {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78},
+                    &g_trigUpdTr, (uint64_t)&trig_upd_detour};
+
+    void trig_install()
+    {
+        if (g_trigUpdTr || !trig_code_ok()) return;
+        if (hook(g_hTrigUpd)) x0::log("NOLA qbranch: gancho TriggerUpdate (exe+0x2220860) instalado (retencao nativa de condtrig)");
+    }
+
     bool trig_code_ok()
     {
         uint8_t* b = exe();
         uint8_t c[6] = {};
-        if (!eq_seh(b + kTrigUpd, kUpdPro, sizeof kUpdPro) || !eq_seh(b + kTrigFind, kFindPro, sizeof kFindPro) ||
+        if ((!g_trigUpdTr && !eq_seh(b + kTrigUpd, kUpdPro, sizeof kUpdPro)) || !eq_seh(b + kTrigFind, kFindPro, sizeof kFindPro) ||
             !eq_seh(b + kUpdSimpleCmp, kSimpleCmp, sizeof kSimpleCmp) || !rd_seh(b + kUpdPlayerCmp, c, 6) || c[0] != 0x3B || c[1] != 0x05)
             return false;
         if (!eq_seh(b + kUnitTrig, kUnitTrigPro, sizeof kUnitTrigPro) || !eq_seh(b + kTrigRel, kTrigRelPro, sizeof kTrigRelPro) ||
@@ -427,6 +497,7 @@ namespace
         const float p0 = pos[0], p1 = pos[1], p2 = pos[2];
         const uint8_t s0 = *simple;
         ++*reinterpret_cast<int*>(r.trig + 0xd0);
+        t_inTeCall = true;
         __try
         {
             __try
@@ -435,10 +506,12 @@ namespace
                 pos[0] = c[0];
                 pos[1] = c[1];
                 pos[2] = c[2];
-                reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd)(r.mgr, r.g, r.trig, r.unit);
+                TrigUpdFn upd = g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
+                upd(r.mgr, r.g, r.trig, r.unit);
             }
             __finally
             {
+                t_inTeCall = false;
                 pos[0] = p0;
                 pos[1] = p1;
                 pos[2] = p2;
@@ -456,11 +529,20 @@ namespace
     void te_settle(TeRaw& r)
     {
         ++*reinterpret_cast<int*>(r.trig + 0xd0);
+        t_inTeCall = true;
         __try
         {
-            reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd)(r.mgr, r.g, r.trig, r.unit);
-            r.after = te_listed(r.trig, r.uid);
-            r.n2 = te_count(r.trig);
+            __try
+            {
+                TrigUpdFn upd = g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
+                upd(r.mgr, r.g, r.trig, r.unit);
+                r.after = te_listed(r.trig, r.uid);
+                r.n2 = te_count(r.trig);
+            }
+            __finally
+            {
+                t_inTeCall = false;
+            }
         }
         __finally
         {
@@ -620,4 +702,29 @@ namespace s2m_qbranch
         info = b;
         return rc;
     }
+
+    void trig_hold_set(const std::set<std::string>& guids)
+    {
+        std::vector<std::array<uint32_t, 4>> next;
+        next.reserve(guids.size());
+        for (const auto& s : guids)
+        {
+            std::array<uint32_t, 4> g{};
+            if (parse_guid(s, g.data())) next.push_back(g);
+        }
+        AcquireSRWLockExclusive(&g_trigHoldLk);
+        g_trigHold = std::move(next);
+        g_trigHoldAny.store(!g_trigHold.empty(), std::memory_order_relaxed);
+        ReleaseSRWLockExclusive(&g_trigHoldLk);
+    }
+
+    bool dlg_active()
+    {
+        return cur_dlg() != 0;
+    }
+}
+
+extern "C" bool s2m_qbranch_dlg_active()
+{
+    return s2m_qbranch::dlg_active();
 }

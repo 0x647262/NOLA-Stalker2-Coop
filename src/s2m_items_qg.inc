@@ -41,7 +41,7 @@
             Q.freshCid = false;
             Q.seenC.clear();
             Q.win.reset();
-            Q.g.reset();
+            Q.g.clear();
             Q.hold.clear();
             Q.put.clear();
             Q.based = false;
@@ -372,10 +372,14 @@
                     src = Q.win->src;
                     if (Q.win->hasC) n = std::min(d, g0(Q.win->c, sid));
                 }
-                else if (d > 0 && Q.g && now - Q.g->second <= qw)
+                else if (d > 0 && !Q.g.empty())
                 {
-                    src = Q.g->first;
-                    Q.g.reset();
+                    while (!Q.g.empty() && now - Q.g.front().second > qw) Q.g.erase(Q.g.begin());
+                    if (!Q.g.empty())
+                    {
+                        src = Q.g.front().first;
+                        Q.g.erase(Q.g.begin());
+                    }
                 }
                 if (d > 0 && !src)
                 {

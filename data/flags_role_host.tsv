@@ -30,7 +30,7 @@ sqitem	i	0
 sqirm	i	0
 sqdrop	i	1
 sclammo	i	2
-sqmrmhost	i	1
+sqmrmhost	i	0
 spupmove	i	2
 sssbox	i	1
 schoice	i	1
@@ -38,6 +38,9 @@ sorphsave	i	1
 slscont	i	1
 sldhold	i	10
 sqimirror	i	1
+sqihostauth	i	1
+sqrwledger	i	1
+sqevstream	i	1
 sqpick	i	1
 sftfollow	i	1
 shostcfg	i	1
