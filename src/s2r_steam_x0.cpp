@@ -24,25 +24,51 @@ namespace s2r
         bool g_hooked = false;
         bool g_invited = false;
         bool g_badnet = false;
+        bool g_cppNetOff = false;
+        steam::Net g_wanted = steam::Net::auto_net;
+        steam::Net g_resolved = steam::Net::ip;
+        std::string g_routeWhy;
         SteamNoteFn g_menu;
+
+        const char* net_name(steam::Net n)
+        {
+            switch (n)
+            {
+            case steam::Net::auto_net: return "auto";
+            case steam::Net::steam: return "steam";
+            case steam::Net::eos: return "eos";
+            case steam::Net::ip: return "ip";
+            }
+            return "?";
+        }
 
         void say(const std::string& s)
         {
             x0::post([s] { x0::log(s); });
         }
 
-        bool wanted()
+        steam::Net wanted()
         {
-            if (!x0::fon("cpp_net")) return false;
-            std::string v = x0::fs("net", "steam");
-            steam::Net n = steam::Net::steam;
+            std::string v = x0::fs("net", "auto");
+            steam::Net n = steam::Net::auto_net;
             if (!steam::parse_net(v, n))
             {
-                if (!g_badnet) x0::logf("S2NET net=%s is not steam or ip: using steam", v.c_str());
+                if (!g_badnet) x0::logf("S2NET net=%s is not auto, steam, eos or ip: using auto", v.c_str());
                 g_badnet = true;
-                n = steam::Net::steam;
+                n = steam::Net::auto_net;
             }
-            return n == steam::Net::steam;
+            return n;
+        }
+
+        std::string status_locked()
+        {
+            if (g_link && g_link->running()) return g_link->status();
+            if (g_failed) return "steam failed (LAN only)";
+            if (g_cppNetOff) return "steam off (cpp_net=0)";
+            if (g_resolved == steam::Net::eos) return "eos pending (LAN only)";
+            if (g_resolved == steam::Net::ip)
+                return g_wanted == steam::Net::auto_net ? "steam off (auto->ip: no SDK)" : "steam off (net=ip)";
+            return "steam off";
         }
 
         steam::HostOpts host_opts(int listen = 0)
@@ -167,17 +193,49 @@ namespace s2r
                 if (g_link && g_link->running()) g_link->stop();
                 g_failed = false;
             }
-            if (!wanted())
+            if (!x0::fon("cpp_net"))
             {
-                x0::log("S2NET steam: off (net=ip or cpp_net=0): LAN co-op only");
+                {
+                    std::lock_guard<std::mutex> g(g_smu);
+                    g_cppNetOff = true;
+                    g_wanted = steam::Net::ip;
+                    g_resolved = steam::Net::ip;
+                    g_routeWhy = "cpp_net=0";
+                }
+                x0::log("S2NET route: off (cpp_net=0): LAN co-op only");
                 return;
             }
+            steam::Net w = wanted();
+            std::string why;
+            steam::Sdk sdk = w == steam::Net::auto_net ? steam::detect_sdk(&why) : steam::Sdk::none;
+            steam::Net r = steam::resolve_net(w, sdk);
+            if (w != steam::Net::auto_net) why = "explicit";
+            {
+                std::lock_guard<std::mutex> g(g_smu);
+                g_cppNetOff = false;
+                g_wanted = w;
+                g_resolved = r;
+                g_routeWhy = why;
+            }
+            if (r == steam::Net::eos)
+            {
+                x0::logf("S2NET route: %s -> eos (%s; EOS transport not yet implemented, using LAN/IP)", net_name(w), why.c_str());
+                return;
+            }
+            if (r == steam::Net::ip)
+            {
+                if (w == steam::Net::auto_net) x0::logf("S2NET route: %s -> ip (%s; LAN/IP only)", net_name(w), why.c_str());
+                else x0::log("S2NET route: ip (LAN/IP only)");
+                return;
+            }
+            if (w == steam::Net::auto_net) x0::logf("S2NET route: %s -> steam (%s; Steam friends + LAN/IP)", net_name(w), why.c_str());
+            else x0::log("S2NET route: steam (Steam friends + LAN/IP)");
             Config c = x0_config();
             steam::Config sc;
             sc.role = x0::role();
             sc.net_port = c.listen;
-            double w = x0::fd("netsteamwait", 60);
-            sc.wait_s = w > 0 ? w : 60;
+            double sw = x0::fd("netsteamwait", 60);
+            sc.wait_s = sw > 0 ? sw : 60;
             const wchar_t* cl = GetCommandLineW();
             sc.cmdline = cl ? cl : L"";
             bool host = x0_session_mode() == 1;
@@ -267,7 +325,15 @@ namespace s2r
         std::lock_guard<std::mutex> g(g_smu);
         if (!g_link || !g_link->running())
         {
-            x0::log("S2NET steam: invite: Steam co-op is off (net=ip or Steam not available)");
+            if (g_cppNetOff)
+                x0::log("S2NET steam: invite: Steam co-op is off (cpp_net=0)");
+            else if (g_resolved == steam::Net::eos)
+                x0::log("S2NET steam: invite: EOS transport is not yet implemented (LAN/IP co-op only)");
+            else if (g_resolved == steam::Net::ip)
+                x0::logf("S2NET steam: invite: Steam co-op is off (%s; LAN/IP co-op only)",
+                         g_wanted == steam::Net::auto_net ? "auto->ip: no Steam SDK" : "net=ip");
+            else
+                x0::log("S2NET steam: invite: Steam co-op is not available this session (LAN/IP co-op only)");
             return;
         }
         g_link->invite();
@@ -276,8 +342,7 @@ namespace s2r
     std::string steam_status()
     {
         std::lock_guard<std::mutex> g(g_smu);
-        if (!g_link || !g_link->running()) return g_failed ? "steam failed (LAN only)" : "steam off";
-        return g_link->status();
+        return status_locked();
     }
 
     namespace
@@ -297,7 +362,7 @@ namespace s2r
                 return steam_status();
             }
             std::lock_guard<std::mutex> g(g_smu);
-            if (!g_link || !g_link->running()) return "steam off";
+            if (!g_link || !g_link->running()) return status_locked();
             if (sub == "join" && a.size() >= 3)
             {
                 g_link->join(std::strtoull(a[2].c_str(), nullptr, 10));

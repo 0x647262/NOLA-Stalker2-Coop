@@ -62,20 +62,23 @@ These two are NOT in `PKG\game`, on purpose, so that your own copies are not ove
 - If the file does not exist: copy `PKG\if-missing\game\Stalker2\Binaries\Win64\ue4ss\Mods\mods.txt` to `WIN64\ue4ss\Mods\` (it holds the single line `NolaNative : 1`).
 - If it exists: keep it and open it in Notepad. Delete any line that starts with `S2CoopAlife`, `S2CoopNative` or `NolaAlife`. Make sure there is exactly ONE line `NolaNative : 1` (if a line `NolaNative : 0` exists, change the 0 to 1; if there is none, add the line at the end). Leave the lines of your other mods as they are. Save.
 
-## 6. Choose the connection
-All PCs must use the same connection. Pick one:
+## 6. Configure the connection
+NOLA uses a single unified default (`net=auto`) so every PC can use Steam Friends, EOS, and direct LAN/IP without reinstalling:
 
-- **Steam friends (default).** Every player is a Steam friend of the host and runs the Steam copy of the game. Nobody types an IP, no VPN, no port forwarding, no firewall rule.
-- **IP address.** The PCs reach each other by IP: same LAN, or a VPN such as Radmin VPN.
+- **Auto (recommended default): `net=auto`.** Auto-detects Steam Friends (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by the SDK DLL shipped with the game, while keeping direct LAN/IP (`nola join <ip>` and `nola scan`) ready at the same time.
+- **Explicit overrides (optional):**
+  - `net=steam`: force Steam Friends only.
+  - `net=eos`: force EOS only (when `EOSSDK-Win64-Shipping.dll` is present).
+  - `net=ip`: force direct LAN or VPN (for example Radmin VPN) only.
 
 1. Open `{{BRIDGE}}\flags.txt` in Notepad and go to the end.
-2. Steam friends: add one new line `net=steam`. Save. Skip step 7.
-3. IP address: add two new lines, `net=ip` and then `netpeer=<IP addresses of the PCs that may host>`, separated by commas. Example: `netpeer=192.168.0.10,192.168.0.11,26.1.2.3`. Every player can write the same list, their own address included: Host co-op ignores it, Join co-op tries every address until a host answers. Use the LAN address, or the VPN address (for example the 26.x.x.x shown by Radmin VPN). Save. Then do step 7.
-4. If a `net=` or `netpeer=` line already exists, change it instead of adding a second one (the package file has neither). Write no spaces, no quotes. With Steam friends there is no `netpeer=` line.
-With IP address, the game listens on UDP {{HOST_PORT}} while it hosts and on UDP {{CLIENT_PORT}} while it joins; the menu choice picks the port, you do not set it.
+2. Add one new line `net=auto` (or an explicit override: `net=steam`, `net=eos`, or `net=ip`).
+3. Optional pre-seeded LAN/VPN host list (used in `net=auto` or `net=ip`): add `netpeer=<IP addresses of the PCs that may host>`, separated by commas, for example `netpeer=192.168.0.10,192.168.0.11,26.1.2.3`. Every player can write the same list, their own address included: Host co-op ignores it, Join co-op tries every address until a host answers. In `net=auto`, you can also leave `netpeer` out and run `nola join <ip>` or `nola scan` in game.
+4. If a `net=` or `netpeer=` line already exists, change it instead of adding a second one (the package file has neither). Write no spaces, no quotes. Save.
+With direct LAN/IP (whether via `net=auto` or `net=ip`), the game listens on UDP {{HOST_PORT}} while it hosts and on UDP {{CLIENT_PORT}} while it joins; the menu choice picks the port, you do not set it.
 
-## 7. Allow the game through the Windows firewall (IP address only)
-Skip this step if you chose Steam friends in step 6: Steam carries the traffic and no rule is needed.
+## 7. Allow the game through the Windows firewall (for direct LAN/IP)
+You only need this step if you want to host or join directly over LAN/VPN (`nola join <ip>`, `nola scan`, or `net=ip`). If you only play through Steam Friends, you can skip this step.
 
 Do this once per PC. The rule allows inbound UDP on the two co-op ports ({{HOST_PORT}} for hosting, {{CLIENT_PORT}} for joining) for the game program only, on the Private network profile. Your network must be set to Private in Windows (Settings > Network and Internet), or the rule does not apply.
 
@@ -107,10 +110,13 @@ The `delete` lines only remove an older rule of the same name; "No rules match" 
    `[NolaNative] loaded`
    If it is there, the UE4SS loader found `NolaNative` and started it. If the file does not exist, UE4SS did not start: re-check that `WIN64\dwmapi.dll` and the `WIN64\ue4ss` folder are there. If the file exists but the line is missing, re-check `ue4ss\Mods\mods.txt` (line `NolaNative : 1`) and `ue4ss\Mods\NolaNative\dlls\main.dll`.
 3. Check the connection route. In the same `UE4SS.log`, search for `S2NET route:`.
-   - Steam friends: the line reads `S2NET route: steam`. If it reads `S2NET route: ip` instead, the Steam route was not available (Steam not running or offline, or not the Steam copy of the game); the line before it says why.
-   - IP address: the line reads `S2NET route: ip`, followed by the other PC's address.
-4. Steam friends, connecting: every player starts the game as in item 1. Once in the world, the host presses **Home**: the Steam overlay opens the invite window; invite your friends. Each friend accepts the invite in Steam, or right-clicks the host in the Steam friends list and chooses **Join Game**. Nothing else to type.
-5. Once in the world, `WIN64\ue4ss\UE4SS.log` on every PC should contain a `NOLA PEER UP` line. If a game does not connect: with Steam friends, check that every player is logged in to Steam, is a friend of the host, and that the Steam overlay is enabled (Steam > Settings > In Game); with IP address, try `ping <other PC IP>` from each PC first, and check the firewall rule (step 7).
+   - Steam friends (`net=auto` on Steam or `net=steam`): the line reads `S2NET route: steam`. If it falls back to `S2NET route: ip` instead, Steam was not available (Steam not running or offline, or not the Steam copy of the game); the line before it says why.
+   - EOS (`net=auto` with `EOSSDK-Win64-Shipping.dll` or `net=eos`): the line reads `S2NET route: eos`.
+   - Direct LAN/IP (`net=ip`, or `nola join <ip>` / `nola scan` in `net=auto`): the line reads `S2NET route: ip`, followed by the host address.
+4. Connecting: every player starts the game as in item 1.
+   - Steam friends: once in the world, the host presses **Home**: the Steam overlay opens the invite window; invite your friends. Each friend accepts the invite in Steam, or right-clicks the host in the Steam friends list and chooses **Join Game**.
+   - Direct LAN/IP: in `net=auto` (or `net=ip`), run `nola join <host IP>` or `nola scan` in the console, or pre-seed `netpeer` in `flags.txt`.
+5. Once in the world, `WIN64\ue4ss\UE4SS.log` on every PC should contain a `NOLA PEER UP` line. If a game does not connect: with Steam friends, check that every player is logged in to Steam, is a friend of the host, and that the Steam overlay is enabled (Steam > Settings > In Game); with direct LAN/IP, try `ping <other PC IP>` from each PC first, and check the firewall rule (step 7).
 
 ## 9. Uninstall by hand
 With the game closed, and your backup folder from step 2 in hand:
@@ -119,16 +125,16 @@ With the game closed, and your backup folder from step 2 in hand:
 2. Copy back everything that is inside `NOLA-backup`: `Win64` into `WIN64`, `mods` into `GAME\Stalker2\Content\Paks\~mods`, `bridge` into `{{BRIDGE}}`. Replace when asked.
 3. If a file from the list in step 1 has no copy in `NOLA-backup`, it did not exist before you installed: leave it deleted. This also applies to `UE4SS-settings.ini` and `mods.txt` (if they were not in the backup, delete them).
 4. Delete these folders only if they did not exist before your install and they are now empty: `WIN64\ue4ss\UE4SS_Signatures`, `WIN64\ue4ss\Mods\NolaNative\dlls`, `WIN64\ue4ss\Mods\NolaNative`, `WIN64\ue4ss\Mods`, `WIN64\ue4ss`, `GAME\Stalker2\Content\Paks\~mods`, `{{BRIDGE}}`. (`{{BRIDGE}}` will not be empty if the game ran with the mod: it keeps the files the mod wrote, such as the quest log; delete it yourself if you do not want them.)
-5. Remove the firewall rule (IP address only; with Steam friends there is no rule to remove, skip this). Command prompt as administrator:
+5. Remove the firewall rule (if you added it in step 7; otherwise skip this). Command prompt as administrator:
    - `netsh advfirewall firewall delete rule name="NOLA co-op UDP {{HOST_PORT}},{{CLIENT_PORT}}"`
 
    Or in Windows Defender Firewall with Advanced Security > Inbound Rules, right-click the rule > Delete.
 
 ## What install.bat does that you do not
 - It keeps its backup in a journal under `WIN64\nola_backup`; by hand you keep the backup folder from step 2.
-- It writes `flags.txt` itself (and deletes an old `role.txt`); by hand they come from the package and you add the `net=steam` line, or the `net=ip` and `netpeer` lines.
-- It adds the firewall rule only for IP address; by hand you run step 7 only for IP address.
+- It writes `flags.txt` itself with `net=auto` by default (and deletes an old `role.txt`); by hand they come from the package and you add `net=auto` (or `net=steam`, `net=eos`, or `net=ip` with optional `netpeer`).
+- It adds the UDP {{HOST_PORT}},{{CLIENT_PORT}} firewall rule automatically when running with administrator rights (in `net=auto` or `net=ip`), or prints the optional `netsh` command when non-admin in `net=auto`; by hand you run step 7 when you want direct LAN/IP.
 - It edits `UE4SS-settings.ini` and `mods.txt` itself; by hand you edit them (step 5). If `UE4SS-settings.ini` has no `HookEngineTick` or `ModsFolderPath` line, it adds `HookEngineTick = 1` and `ModsFolderPath =`; by hand you can leave them out, those are the defaults. It also forces `MajorVersion = 5` and `MinorVersion = 5` under `[EngineVersionOverride]`; by hand you must set those two (step 5a).
-- It asks Windows for administrator rights only when needed (a protected game folder, or the firewall rule for IP address); by hand you need them only for step 7.
+- It asks Windows for administrator rights only when needed (a protected game folder, or explicit `-Net ip`); by hand you need them only for step 7.
 - `uninstall.bat` undoes it all from that journal; by hand you follow step 9.
 - Line endings: `install.bat` writes Windows (CRLF) line endings. Notepad on Windows 10 and 11 keeps the endings of the file you open.

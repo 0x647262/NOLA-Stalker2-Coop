@@ -3,10 +3,11 @@
 #include "nola_diag.h"
 
 #ifndef S2M_CONSOLE_PURE
+#include "s2m_menu_logic.h"
 #include "s2m_travel.h"
 #include "s2m_vault.h"
 namespace s2m_menu { std::string console(std::string_view full); }
-namespace s2m_console { std::string config_command(std::string_view full); std::string debug_command(const std::vector<std::string>& parts); }
+namespace s2m_console { std::string config_command(std::string_view full); std::string peers_command(const std::vector<std::string>& parts); std::string debug_command(const std::vector<std::string>& parts); }
 extern "C" void s2m_session_clock_ping();
 extern "C" void s2m_session_clock_state(char* out, int n);
 extern "C" bool s2m_session_hc_adopted(const char* key);
@@ -71,6 +72,7 @@ namespace s2m_console
                    "  nola join [filter]      same as Join co-op; optional host filter\n"
                    "  nola off                end co-op and return to solo\n"
                    "  nola scan [filter]      run a join scan without joining\n"
+                   "  nola peers [action]     manage direct IP peers: list, add, remove, clear, join\n"
                    "  nola status             show co-op mode, role and peer\n"
                    "  nola clock               sample the peer clock now and print sentinel state\n"
                    "  nola emresume            resume scheduled emissions (unstick paused save)\n"
@@ -125,6 +127,16 @@ namespace s2m_console
                    "  nola scan [filter]\n"
                    "Runs a join scan without joining. The optional filter narrows the\n"
                    "host name/address search. Results are written to the UE4SS log.";
+        }
+        if (t == "peers" || t == "peer")
+        {
+            return "NOLA peers:\n"
+                   "  nola peers                      list configured direct IP peers ([1]: ...)\n"
+                   "  nola peers add <addr...>        add one or more host IPs/names to netpeer\n"
+                   "  nola peers remove <#|addr>      remove a peer by 1-based index or address (aliases: rm, del)\n"
+                   "  nola peers clear                clear all configured direct peers\n"
+                   "  nola peers join <#>             join direct peer by 1-based index\n"
+                   "Changes update netpeer live and persist to flags.txt.";
         }
         if (t == "clock")
         {
@@ -304,6 +316,11 @@ namespace s2m_console
             say(s2m_console::config_command(full));
             return true;
         }
+        if (sub == "peers" || sub == "peer")
+        {
+            say(s2m_console::peers_command(parts));
+            return true;
+        }
         if (sub == "debug" || sub == "dbg")
         {
             say(s2m_console::debug_command(parts));
@@ -410,6 +427,78 @@ namespace s2m_console
                 return false;
             }
             return true;
+        }
+
+        bool remove_flag_line(const std::string& key, std::string& err)
+        {
+            const std::wstring path = x0::bridge_file(L"flags.txt");
+            std::string text;
+            if (!x0::read_text(path, text))
+            {
+                int rerr = x0::last_io_error();
+                if (rerr == 0 || rerr == ERROR_FILE_NOT_FOUND || rerr == ERROR_PATH_NOT_FOUND) return true;
+                err = "read failed, win32=" + std::to_string(rerr);
+                return false;
+            }
+            std::string out;
+            bool removed = false;
+            size_t pos = 0;
+            while (pos < text.size())
+            {
+                const size_t nl = text.find('\n', pos);
+                const bool has_nl = nl != std::string::npos;
+                std::string line = text.substr(pos, has_nl ? nl - pos : std::string::npos);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line_key(line) == key)
+                {
+                    removed = true;
+                }
+                else
+                {
+                    out += line;
+                    if (has_nl) out += '\n';
+                }
+                if (!has_nl) break;
+                pos = nl + 1;
+            }
+            if (!removed) return true;
+            if (!x0::write_text(path, out, true))
+            {
+                err = "write failed, win32=" + std::to_string(x0::last_io_error());
+                return false;
+            }
+            return true;
+        }
+
+        bool valid_peer_addr(const std::string& s)
+        {
+            if (s.empty() || s.size() > 128) return false;
+            for (unsigned char c : s)
+                if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':')) return false;
+            return true;
+        }
+
+        std::string format_peer_list(const std::vector<std::string>& ps)
+        {
+            if (ps.empty()) return "NOLA peers: none configured (add with: nola peers add <addr>)";
+            std::string out;
+            for (size_t i = 0; i < ps.size(); ++i)
+            {
+                if (i) out += '\n';
+                out += "[" + std::to_string(i + 1) + "]: " + ps[i];
+            }
+            return out;
+        }
+
+        std::string join_peers_csv(const std::vector<std::string>& ps)
+        {
+            std::string csv;
+            for (size_t i = 0; i < ps.size(); ++i)
+            {
+                if (i) csv += ',';
+                csv += ps[i];
+            }
+            return csv;
         }
 
         constexpr size_t kDbgDcMax = 512;
@@ -906,6 +995,121 @@ namespace s2m_console
             return out;
         }
         return "NOLA config:\n  unknown action '" + sub + "'\n" + nola_help("config");
+    }
+
+    std::string peers_command(const std::vector<std::string>& parts)
+    {
+        std::vector<std::string> ps = nola::peers(x0::fs("netpeer", ""));
+        if (parts.size() < 3) return format_peer_list(ps);
+        const std::string act = lower(parts[2]);
+        if (act == "help") return nola_help("peers");
+        if (act == "list" || act == "ls") return format_peer_list(ps);
+
+        auto save_peers = [&](const std::vector<std::string>& next, const std::string& note) -> std::string {
+            const std::string csv = join_peers_csv(next);
+            x0::fset("netpeer", x0::Val::S(csv), "console");
+            std::string err;
+            bool ok = next.empty() ? remove_flag_line("netpeer", err) : persist_flag("netpeer", x0::Val::S(csv), err);
+            std::string out = note + "\n" + format_peer_list(next);
+            if (!ok) out += "\nsave error: " + err;
+            return out;
+        };
+
+        if (act == "add")
+        {
+            if (parts.size() < 4) return "NOLA peers: usage: nola peers add <addr...>";
+            std::vector<std::string> toAdd;
+            for (size_t i = 3; i < parts.size(); ++i)
+            {
+                for (const auto& tok : nola::peers(parts[i]))
+                {
+                    if (!valid_peer_addr(tok))
+                        return "NOLA peers: invalid address '" + tok + "' (use letters, digits, . - _ :)";
+                    toAdd.push_back(tok);
+                }
+            }
+            if (toAdd.empty()) return "NOLA peers: no valid addresses provided";
+            // Replace untouched default loopback placeholder when adding a non-loopback peer.
+            if (ps.size() == 1 && ps[0] == "127.0.0.1")
+            {
+                bool addingLoop = false;
+                for (const auto& a : toAdd) if (a == "127.0.0.1") addingLoop = true;
+                if (!addingLoop)
+                {
+                    std::string ftxt;
+                    bool explicitInFile = false;
+                    if (x0::read_text(x0::bridge_file(L"flags.txt"), ftxt))
+                    {
+                        size_t pos = 0;
+                        while (pos < ftxt.size())
+                        {
+                            size_t nl = ftxt.find('\n', pos);
+                            std::string ln = ftxt.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+                            if (line_key(ln) == "netpeer") { explicitInFile = true; break; }
+                            if (nl == std::string::npos) break;
+                            pos = nl + 1;
+                        }
+                    }
+                    if (!explicitInFile) ps.clear();
+                }
+            }
+            int added = 0;
+            for (const auto& a : toAdd)
+            {
+                bool dup = false;
+                for (const auto& x : ps) if (x == a) { dup = true; break; }
+                if (!dup) { ps.push_back(a); ++added; }
+            }
+            if (added == 0) return "NOLA peers: already listed\n" + format_peer_list(ps);
+            return save_peers(ps, "NOLA peers: added " + std::to_string(added));
+        }
+
+        if (act == "remove" || act == "rm" || act == "del" || act == "delete")
+        {
+            if (parts.size() < 4) return "NOLA peers: usage: nola peers remove <index|addr>";
+            const std::string& arg = parts[3];
+            bool allDigits = !arg.empty();
+            for (unsigned char c : arg) if (!std::isdigit(c)) allDigits = false;
+            size_t idx = std::string::npos;
+            if (allDigits)
+            {
+                long long n = std::atoll(arg.c_str());
+                if (n >= 1 && (size_t)n <= ps.size()) idx = (size_t)(n - 1);
+                else return "NOLA peers: index " + arg + " out of range (1.." + std::to_string(ps.size()) + ")";
+            }
+            else
+            {
+                for (size_t i = 0; i < ps.size(); ++i)
+                    if (ps[i] == arg) { idx = i; break; }
+                if (idx == std::string::npos)
+                    return "NOLA peers: '" + arg + "' not found\n" + format_peer_list(ps);
+            }
+            std::string gone = ps[idx];
+            ps.erase(ps.begin() + (std::ptrdiff_t)idx);
+            return save_peers(ps, "NOLA peers: removed " + gone);
+        }
+
+        if (act == "clear")
+        {
+            if (ps.empty()) return "NOLA peers: already empty";
+            ps.clear();
+            return save_peers(ps, "NOLA peers: cleared");
+        }
+
+        if (act == "join")
+        {
+            if (parts.size() < 4) return "NOLA peers: usage: nola peers join <index>";
+            const std::string& arg = parts[3];
+            bool allDigits = !arg.empty();
+            for (unsigned char c : arg) if (!std::isdigit(c)) allDigits = false;
+            if (!allDigits) return "NOLA peers: expected 1-based index (e.g. nola peers join 1)";
+            long long n = std::atoll(arg.c_str());
+            if (n < 1 || (size_t)n > ps.size())
+                return "NOLA peers: index " + arg + " out of range (1.." + std::to_string(ps.size()) + ")";
+            return s2m_menu::console("nola join " + ps[(size_t)(n - 1)]);
+        }
+
+        return "NOLA peers: unknown action '" + parts[2] + "'\n" + nola_help("peers");
     }
 
     std::string debug_command(const std::vector<std::string>& parts)

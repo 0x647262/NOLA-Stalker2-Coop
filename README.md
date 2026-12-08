@@ -78,7 +78,7 @@ NOLA is made by one person, so every bit of help counts. You don't need to know 
 - Your **NOLA version** (for example v1.5.2) and your **game build** (Steam → right-click the game → Properties → Updates).
 - The **UE4SS.log** from **every player**. It's in `Stalker2\Binaries\Win64\ue4ss\` inside the game folder. Drag the file into the issue.
 - For deeper detail, open the UE4SS console and run `nola logging debug`; keyed diagnostic lines are off by default and appear in `UE4SS.log` after that. Use `nola logging off` to stop and `nola logging status` to check.
-- Console session shortcuts: `nola host` and `nola join [filter]` use the same actions as the Host co-op and Join co-op menu entries; `nola off` ends co-op and `nola scan` runs a join scan. Use `nola help` or `nola help <command>` for details.
+- Console session shortcuts: `nola host` and `nola join [filter]` use the same actions as the Host co-op and Join co-op menu entries; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
 - Config: `nola config list`, `nola config get <key>`, `nola config set <key> <value>`, and `nola config reload` operate on `C:\nola_bridge\flags.txt`; `nola config cli` lists startup-only command-line options.
 - A **screenshot or short video** if it's something you can see.
 

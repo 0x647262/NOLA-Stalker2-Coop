@@ -432,7 +432,7 @@ int main()
 
     setflag("net", "ip");
     pump();
-    check("net=ip -> Steam service off", s2r::steam_status() == "steam off", s2r::steam_status());
+    check("net=ip -> Steam service off", s2r::steam_status() == "steam off (net=ip)", s2r::steam_status());
     {
         size_t n0;
         {

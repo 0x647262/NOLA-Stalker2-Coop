@@ -15,10 +15,10 @@ You never have to touch this file to play. The defaults are the ones NOLA was te
   3. Change the value after the `=`, for example `friendlyfire=1` becomes `friendlyfire=0`.
   4. Save the file and start the game.
 - **Format:** one `key=value` per line, no spaces and no quotes.
-- **Values:** most settings are **1 = on** and **0 = off**. Some are numbers (seconds, a scale, a distance) or a word (like `steam` or `ip`).
+- **Values:** most settings are **1 = on** and **0 = off**. Some are numbers (seconds, a scale, a distance) or a word (like `auto`, `steam`, `eos` or `ip`).
 - **Make a backup first.** Copy `flags.txt` to something like `flags_backup.txt` before you change anything. If something goes wrong you can copy it back.
 - **Only change the lines on this page.** The file has many more lines. They are tuning values that the mod needs exactly as they are, so please leave them alone.
-- **The installer rewrites the file.** If you run `NOLA-Setup.exe` again (reinstall or update), your changes are replaced by the defaults, and the connection lines (`net` and `netpeer`) are written again from your answers. Keep your backup and copy your changes back afterwards.
+- **The installer rewrites the file.** If you run `install.bat` or `NOLA-Setup.exe` again (reinstall or update), your changes are replaced by the defaults (`net=auto`, plus `netpeer` if passed). Keep your backup and copy your changes back afterwards.
 
 ## Do all players need the same settings?
 
@@ -32,8 +32,8 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
-| `net` | `steam` | How the PCs connect: `steam` (Steam friends) or `ip` (LAN, or a VPN such as Radmin). The installer writes this line for you. | Not an on/off switch. Change it to `ip` to play by IP address, or back to `steam` for Steam friends. |
-| `netpeer` | your answer in the installer | IP play only: the IP addresses of the PCs that may host, separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3`. Join co-op tries each one until a host answers; Host co-op ignores it, so every player can use the same list. Not used with Steam. The installer writes this line for you. | Not an on/off switch. One address works too. |
+| `net` | `auto` | How the PCs connect: `auto` (default — smart-selects Steam via `steam_api64.dll` or EOS via `EOSSDK-Win64-Shipping.dll` by shipped SDK DLL while keeping direct LAN/IP `nola join <ip>` / `nola scan` active), `steam` (Steam Friends only), `eos` (EOS only), or `ip` (direct LAN/VPN only). The installer writes `net=auto` for you by default. | Not an on/off switch. Leave on `auto` for the unified setup, or force `steam`, `eos`, or `ip`. |
+| `netpeer` | none (optional) | Optional pre-seeded LAN/VPN host IP(s) for `auto` or `ip` mode, separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3` (manage live from the console with `nola peers`, `nola peers add <addr>`, `nola peers remove <#|addr>`, `nola peers join <#>`). Join co-op tries each one until a host answers; Host co-op ignores it, so every player can use the same list. Not needed for Steam Friends, or when joining in-game with `nola join <ip>` / `nola scan`. | Not an on/off switch. Leave unset or pass one or more comma-separated addresses. |
 | `maxclients` | `4` | How many other players the host accepts. The host plus 4 joiners is 5 players in total. | Use a smaller number for a smaller session. For example `2` means the host plus 2 friends. 4 is the most. |
 | `steaminvite` | `1` | Steam only: when you start hosting, the Steam invite window opens by itself so you can pick friends. | You open the invite window yourself by pressing **Home** in the world. |
 | `steamjoin` | `1` | Steam only: "Join co-op" looks for your Steam friends' hosted games. | "Join co-op" no longer finds Steam hosts. Leave this on if you use Steam. |

@@ -311,10 +311,22 @@ static void test_parse()
     ok &= !st::parse_connect_lobby(L"x.exe -log", l);
     check("parse_connect_lobby (+/-connect_lobby, =, quotes, rejects junk)", ok);
     st::Net n = st::Net::ip;
-    bool a = st::parse_net("steam", n) && n == st::Net::steam;
-    bool b = st::parse_net("ip", n) && n == st::Net::ip;
-    bool c = !st::parse_net("Steam", n) && !st::parse_net("", n);
-    check("parse_net steam|ip", a && b && c);
+    bool a = st::parse_net("auto", n) && n == st::Net::auto_net;
+    bool b = st::parse_net("steam", n) && n == st::Net::steam;
+    bool c = st::parse_net("eos", n) && n == st::Net::eos;
+    bool d = st::parse_net("ip", n) && n == st::Net::ip;
+    bool e = !st::parse_net("Steam", n) && !st::parse_net("Auto", n) && !st::parse_net("EOS", n) && !st::parse_net("", n);
+    check("parse_net auto|steam|eos|ip (lowercase only)", a && b && c && d && e);
+    bool r = st::resolve_net(st::Net::auto_net, st::Sdk::steam) == st::Net::steam &&
+             st::resolve_net(st::Net::auto_net, st::Sdk::eos) == st::Net::eos &&
+             st::resolve_net(st::Net::auto_net, st::Sdk::none) == st::Net::ip &&
+             st::resolve_net(st::Net::steam, st::Sdk::none) == st::Net::steam &&
+             st::resolve_net(st::Net::steam, st::Sdk::eos) == st::Net::steam &&
+             st::resolve_net(st::Net::eos, st::Sdk::none) == st::Net::eos &&
+             st::resolve_net(st::Net::eos, st::Sdk::steam) == st::Net::eos &&
+             st::resolve_net(st::Net::ip, st::Sdk::steam) == st::Net::ip &&
+             st::resolve_net(st::Net::ip, st::Sdk::eos) == st::Net::ip;
+    check("resolve_net auto SDK selection and explicit overrides", r);
 }
 
 static void test_slots()

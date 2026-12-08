@@ -152,8 +152,11 @@ namespace s2r::steam
         bool load(void* module, std::string& missing);
     };
 
-    enum class Net : uint8_t { steam = 0, ip };
+    enum class Net : uint8_t { steam = 0, ip, auto_net, eos };
+    enum class Sdk : uint8_t { none = 0, steam, eos };
     bool parse_net(std::string_view v, Net& out);
+    Sdk detect_sdk(std::string* why = nullptr);
+    Net resolve_net(Net wanted, Sdk detected);
     bool parse_connect_lobby(std::wstring_view cmdline, uint64_t& lobby);
     void** find_import_slot(void* module, const char* dll, const char* fn);
     const char* enter_text(int code);

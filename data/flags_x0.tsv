@@ -150,7 +150,7 @@ snatmc	i	1
 snatnpc	i	1
 snatqg	i	1
 sndtest	i	0
-snet	s	steam
+snet	s	auto
 snetdx	f	0
 snetfiles	i	0
 snetlisten	i	0

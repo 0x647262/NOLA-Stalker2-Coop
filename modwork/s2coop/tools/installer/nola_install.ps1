@@ -8,15 +8,18 @@
 #
 # Normally you start it through install.bat or uninstall.bat. It can also run
 # without questions, for example:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File nola_install.ps1 -Action install -Net steam -Yes
+#   powershell -NoProfile -ExecutionPolicy Bypass -File nola_install.ps1 -Action install -Yes
+#   powershell -NoProfile -ExecutionPolicy Bypass -File nola_install.ps1 -Action install -Peer 10.0.1.20 -Yes
 #   powershell -NoProfile -ExecutionPolicy Bypass -File nola_install.ps1 -Action install -Net ip -Peer 10.0.1.20 -Yes
 #   powershell -NoProfile -ExecutionPolicy Bypass -File nola_install.ps1 -Action uninstall -Yes
 #
 # Parameters:
 #   -Action   install, uninstall or find (find only prints the game folder). Without it, a menu asks.
 #   -Game     the "S.T.A.L.K.E.R. 2 Heart of Chornobyl" folder. Without it, the Steam libraries are searched.
-#   -Net      steam (Steam friends) or ip (LAN or VPN). Without it, a question asks (or steam with -Yes).
-#   -Peer     IP mode only: the IP address of the OTHER PC.
+#   -Net      auto (default: auto-detects Steam Friends or EOS when present, and keeps direct
+#             LAN/IP via nola join / nola scan active), steam, eos, or ip (LAN or VPN only).
+#   -Peer     optional pre-seeded LAN/VPN host IP(s) for auto or ip mode, comma-separated.
+#             Only prompted when -Net ip is passed without -Peer.
 #   -Bridge   the folder for the mod's settings file flags.txt. Default: the S2_BRIDGE
 #             environment variable if it is set, else C:\nola_bridge (the same folder the mod reads).
 #   -Steam    the Steam folder, if it is not found in the registry.
@@ -25,9 +28,11 @@
 #   -Yes      answer yes to every question (no prompts).
 #
 # Administrator rights are asked for ONLY when they are needed: when the game
-# folder or the settings folder cannot be written by your user, or when IP mode
-# needs the Windows firewall rule. Steam friends mode on a normal Steam install
-# does not ask.
+# folder or the settings folder cannot be written by your user, or when explicit
+# IP mode needs the Windows firewall rule. In default auto mode, if already
+# running as administrator (e.g. elevated for Program Files), the UDP 7778,7779
+# firewall rule is added automatically; otherwise a short note prints the
+# optional netsh command for direct LAN/IP hosting.
 
 param(
     [string]$Action = "",
@@ -338,17 +343,9 @@ function CheckRunning([string]$game) {
 # ---------------------------------------------------------------------------
 function PickNet {
     $n = $script:Net.ToLowerInvariant()
-    if ($n.Length -gt 0 -and $n -ne 'steam' -and $n -ne 'ip') { Fail '-Net must be steam or ip' }
-    if ($n.Length -eq 0 -and $Yes) { $n = 'steam' }
-    while ($n -ne 'steam' -and $n -ne 'ip') {
-        Say 'How do the PCs connect? NOLA takes up to five players: the host plus four friends.'
-        Say '1) Steam friends (default): the host invites friends in game; no IP, VPN or firewall rule'
-        Say '2) IP address: LAN or VPN; you type the IP addresses of the PCs that may host'
-        $c = (Ask 'Choose 1 or 2 (Enter = 1): ').ToLowerInvariant()
-        if ($c.Length -eq 0 -or $c -eq '1' -or $c -eq 'steam') { $n = 'steam' }
-        elseif ($c -eq '2' -or $c -eq 'ip') { $n = 'ip' }
-    }
-    if ($n -eq 'steam' -and $script:Peer.Length -gt 0) { Fail '-Peer is only used with -Net ip' }
+    if ($n.Length -eq 0) { $n = 'auto' }
+    if ($n -ne 'auto' -and $n -ne 'steam' -and $n -ne 'eos' -and $n -ne 'ip') { Fail '-Net must be auto, steam, eos or ip' }
+    if (($n -eq 'steam' -or $n -eq 'eos') -and $script:Peer.Length -gt 0) { Fail '-Peer is only used with -Net auto or -Net ip' }
     return $n
 }
 
@@ -374,7 +371,7 @@ function PickPeer {
 }
 
 # ---------------------------------------------------------------------------
-# The Windows firewall rule (IP mode only)
+# The Windows firewall rule (auto when admin, or IP mode)
 # ---------------------------------------------------------------------------
 function RuleName([string]$role, [string]$port) {
     if ($FwName.Length -gt 0) { return $FwName }
@@ -388,14 +385,21 @@ function Netsh([string[]]$a) {
     return @{ Code = $LASTEXITCODE; Out = $o.Trim() }
 }
 
-function FirewallAdd([string]$gameExe, [string]$role, [string]$port) {
+function FirewallAdd([string]$gameExe, [string]$role, [string]$port, [bool]$OptionalNote = $false) {
     $name = RuleName $role $port
     $show = 'advfirewall firewall add rule name="' + $name + '" dir=in action=allow protocol=UDP localport=' + $port +
             ' program="' + $gameExe + '" profile=private enable=yes'
     if ($NoFw) { Say ('[--] firewall skipped (-NoFw). Rule it would add: netsh ' + $show); return }
     if (-not (IsAdmin)) {
-        Say 'WARNING: not running as administrator, firewall rule not added. Run this as administrator, or run once in an administrator prompt:'
-        Say ('  netsh ' + $show)
+        if ($OptionalNote) {
+            Say '[--] firewall: not running as administrator, so the optional LAN/IP rule was not added (Steam Friends works without it).'
+            Say '     To allow direct LAN/IP hosting (nola join <ip> / nola scan), run once in an administrator prompt:'
+            Say ('       netsh ' + $show)
+        }
+        else {
+            Say 'WARNING: not running as administrator, firewall rule not added. Run this as administrator, or run once in an administrator prompt:'
+            Say ('  netsh ' + $show)
+        }
         return
     }
     # Remove older rules of the mod (and an earlier copy of this one), then add it.
@@ -498,7 +502,7 @@ function WriteFlags([string]$path, [string]$net, [string]$peer) {
         [void]$sb.Append($t).Append("`r`n")
     }
     [void]$sb.Append('net=').Append($net).Append("`r`n")
-    if ($net -eq 'ip') { [void]$sb.Append('netpeer=').Append($peer).Append("`r`n") }
+    if ($peer.Length -gt 0) { [void]$sb.Append('netpeer=').Append($peer).Append("`r`n") }
     Put $path ([System.Text.Encoding]::ASCII.GetBytes($sb.ToString()))
 }
 
@@ -532,13 +536,23 @@ function Install {
     $netMode = PickNet
     $peerIp = ''
     if ($netMode -eq 'ip') { $peerIp = PickPeer }
+    elseif ($netMode -eq 'auto' -and $script:Peer.Length -gt 0) {
+        $peerIp = PeerList $script:Peer
+        if ($peerIp.Length -eq 0) { Fail '-Peer contains an invalid IP address or host' }
+    }
     $br = PickBridge
     $w64 = Win64 $g
     $ue = Join-Path $w64 'ue4ss'
     $mods = Join-Path $g 'Stalker2\Content\Paks\~mods'
 
     Say ''
-    if ($netMode -eq 'steam') { Say 'Connection: Steam friends' }
+    if ($netMode -eq 'auto') {
+        $extraShow = ''
+        if ($peerIp.Length -gt 0) { $extraShow = '   pre-seeded hosts: ' + $peerIp }
+        Say ("Connection: Auto (Steam Friends / EOS auto-detected + direct LAN/IP via 'nola join <ip>' or 'nola scan')" + $extraShow)
+    }
+    elseif ($netMode -eq 'steam') { Say 'Connection: Steam friends (forced)' }
+    elseif ($netMode -eq 'eos') { Say 'Connection: EOS (forced)' }
     else { Say ('Connection: IP   hosts to try when joining: ' + $peerIp +'   listening on UDP ' + $HostPort + ' (when hosting) and ' + $ClientPort + ' (when joining)') }
     if (-not $Yes -and (Ask 'Install now? (y/n): ').ToLowerInvariant() -ne 'y') { Say 'Cancelled, nothing changed.'; return 1 }
 
@@ -554,7 +568,7 @@ function Install {
     }
     if ($why.Count -gt 0) {
         $a = @('-Action', 'install', '-Game', (Quote $g), '-Net', $netMode, '-Bridge', (Quote $br))
-        if ($netMode -eq 'ip') { $a += @('-Peer', $peerIp) }
+        if ($peerIp.Length -gt 0) { $a += @('-Peer', $peerIp) }
         if ($Steam.Length -gt 0) { $a += @('-Steam', (Quote $Steam)) }
         if ($FwName.Length -gt 0) { $a += @('-FwName', (Quote $FwName)) }
         if ($NoFw) { $a += '-NoFw' }
@@ -574,7 +588,7 @@ function Install {
     Journal-Begin (BackupDir $g)
     Journal-Meta 'version' $NolaVersion
     Journal-Meta 'net' $netMode
-    if ($netMode -eq 'ip') { Journal-Meta 'peer' $peerIp }
+    if ($peerIp.Length -gt 0) { Journal-Meta 'peer' $peerIp }
     Journal-Meta 'game' $g
     Journal-Meta 'bridge' $br
 
@@ -617,17 +631,25 @@ function Install {
     if ([System.IO.File]::Exists($oldRole)) { Remove $oldRole; Say '[ok] old role.txt removed (the role is picked in the main menu now)' }
     WriteFlags (Join-Path $br 'flags.txt') $netMode $peerIp
     $extra = ''
-    if ($netMode -eq 'ip') { $extra = ', netpeer=' + $peerIp }
+    if ($peerIp.Length -gt 0) { $extra = ', netpeer=' + $peerIp }
     Say ('[ok] settings: ' + $br + '\flags.txt net=' + $netMode + $extra)
 
-    # 5. The firewall rule, only for IP mode. Steam friends needs none.
-    if ($netMode -eq 'ip') { FirewallAdd (Join-Path $w64 $ExeName) 'co-op' ([string]$HostPort + ',' + $ClientPort) }
-    else { Say '[ok] firewall: no rule needed for Steam friends, none added' }
+    # 5. The firewall rule: added for auto (when running as admin) and ip modes unless -NoFw.
+    if ($netMode -eq 'auto' -or $netMode -eq 'ip') {
+        FirewallAdd (Join-Path $w64 $ExeName) 'co-op' ([string]$HostPort + ',' + $ClientPort) ($netMode -eq 'auto')
+    }
+    else { Say ('[ok] firewall: no rule needed for ' + $netMode + ' mode, none added') }
 
     Say ''
     Say "Done. Start the game. In the main menu pick Host co-op (then load your world) or Join co-op (the host's world follows)."
-    if ($netMode -eq 'steam') {
+    if ($netMode -eq 'auto') {
+        Say "Connection (auto): NOLA auto-detects Steam Friends (press Home in game to invite, or Join Game in Steam) or EOS when present, AND keeps direct LAN/IP ('nola join <ip>' / 'nola scan') active at the same time."
+    }
+    elseif ($netMode -eq 'steam') {
         Say 'Steam friends: the host presses Home in game to invite up to four friends; each friend accepts the invite or uses Join Game in the Steam friends list.'
+    }
+    elseif ($netMode -eq 'eos') {
+        Say 'EOS: uses Epic Online Services when EOSSDK-Win64-Shipping.dll is present.'
     }
     Say 'To remove everything and restore your files: run uninstall.bat.'
     return 0
@@ -686,7 +708,7 @@ function Uninstall {
         foreach ($b in @((JournalBridge $old), (JournalBridge $new))) {
             if ($b -and -not (Test-Writable $b)) { $why += ('the settings folder ' + $b + ' cannot be written by your user') }
         }
-        if (-not $NoFw -and ((JournalHasRule $old) -or (JournalHasRule $new))) { $why += 'the firewall rule of the IP mode has to be removed' }
+        if (-not $NoFw -and ((JournalHasRule $old) -or (JournalHasRule $new))) { $why += 'the NOLA firewall rule has to be removed' }
     }
     if ($why.Count -gt 0) {
         $a = @('-Action', 'uninstall', '-Game', (Quote $g))

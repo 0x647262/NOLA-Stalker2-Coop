@@ -306,7 +306,7 @@ namespace NolaSetup
             return "NOLA " + role + " UDP " + port;
         }
 
-        static void FirewallAdd(string gameExe, string role, string port)
+        static void FirewallAdd(string gameExe, string role, string port, bool optionalNote)
         {
             string name = RuleName(role, port);
             string add = "advfirewall firewall add rule name=\"" + name + "\" dir=in action=allow protocol=UDP localport=" + port +
@@ -318,8 +318,17 @@ namespace NolaSetup
             }
             if (!IsAdmin())
             {
-                Say("WARNING: not running as administrator, firewall rule not added. Run this as administrator, or run once in an administrator prompt:");
-                Say("  netsh " + add);
+                if (optionalNote)
+                {
+                    Say("[--] firewall: not running as administrator, so the optional LAN/IP rule was not added (Steam Friends works without it).");
+                    Say("     To allow direct LAN/IP hosting (nola join <ip> / nola scan), run once in an administrator prompt:");
+                    Say("       netsh " + add);
+                }
+                else
+                {
+                    Say("WARNING: not running as administrator, firewall rule not added. Run this as administrator, or run once in an administrator prompt:");
+                    Say("  netsh " + add);
+                }
                 return;
             }
             int code;
@@ -427,7 +436,7 @@ namespace NolaSetup
                 sb.Append(t).Append("\r\n");
             }
             sb.Append("net=").Append(net).Append("\r\n");
-            if (net == "ip") sb.Append("netpeer=").Append(peer).Append("\r\n");
+            if (peer.Length > 0) sb.Append("netpeer=").Append(peer).Append("\r\n");
             Put(path, Encoding.ASCII.GetBytes(sb.ToString()));
         }
 
@@ -447,27 +456,31 @@ namespace NolaSetup
         static string PickNet()
         {
             string n = opt.Net.ToLowerInvariant();
-            if (n.Length > 0 && n != "steam" && n != "ip") Fail("--net must be steam or ip");
-            if (n.Length == 0 && opt.Yes) n = "steam";
-            while (n != "steam" && n != "ip")
-            {
-                Say("How do the PCs connect? NOLA takes up to five players: the host plus four friends.");
-                Say("1) Steam friends (default): the host invites friends in game; no IP, VPN or firewall rule");
-                Say("2) IP address: LAN or VPN; you type the other PC's IP");
-                string c = Ask("Choose 1 or 2 (Enter = 1): ").ToLowerInvariant();
-                if (c.Length == 0 || c == "1" || c == "steam") n = "steam";
-                else if (c == "2" || c == "ip") n = "ip";
-            }
-            if (n == "steam" && opt.Peer.Length > 0) Fail("--peer is only used with --net ip");
+            if (n.Length == 0) n = "auto";
+            if (n != "auto" && n != "steam" && n != "eos" && n != "ip") Fail("--net must be auto, steam, eos or ip");
+            if ((n == "steam" || n == "eos") && opt.Peer.Length > 0) Fail("--peer is only used with --net auto or --net ip");
             return n;
+        }
+
+        static string PeerList(string s)
+        {
+            List<string> r = new List<string>();
+            foreach (string x in Regex.Split(s, @"[,;\s]+"))
+            {
+                if (x.Length == 0) continue;
+                if (!Regex.IsMatch(x, @"^[0-9A-Za-z\.\-:]+$")) return "";
+                if (!r.Contains(x)) r.Add(x);
+            }
+            return string.Join(",", r.ToArray());
         }
 
         static string PickPeer()
         {
-            string p = opt.Peer;
-            while (!Regex.IsMatch(p, @"^[0-9A-Za-z\.\-:]+$"))
+            string p = PeerList(opt.Peer);
+            while (p.Length == 0)
             {
-                p = Ask("IP address of the OTHER PC (LAN or VPN, for example 26.x.x.x for Radmin): ");
+                if (opt.Yes) Fail("IP mode needs the addresses of the PCs that may host (pass --peer <IP>, or several: --peer 10.0.1.20,26.1.2.3)");
+                p = PeerList(Ask("IP address(es) of the PC(s) that may host (LAN or VPN, comma-separated, e.g. 26.x.x.x): "));
             }
             return p;
         }
@@ -492,7 +505,13 @@ namespace NolaSetup
             CheckRunning(game);
             if (opt.Role.Length > 0) Say("Note: --role is no longer used. Every PC gets the same install; pick Host co-op or Join co-op in the game's main menu.");
             string net = PickNet();
-            string peer = net == "ip" ? PickPeer() : "";
+            string peer = "";
+            if (net == "ip") peer = PickPeer();
+            else if (net == "auto" && opt.Peer.Length > 0)
+            {
+                peer = PeerList(opt.Peer);
+                if (peer.Length == 0) Fail("--peer contains an invalid IP address or host");
+            }
             string bridge = opt.Bridge.Length > 0 ? opt.Bridge : @"C:\nola_bridge";
             string w64 = Win64(game);
             string ue = Path.Combine(w64, "ue4ss");
@@ -510,15 +529,22 @@ namespace NolaSetup
             }
 
             Say("");
-            if (net == "steam") Say("Connection: Steam friends");
-            else Say("Connection: IP   other PC: " + peer + "   listening on UDP " + HostPort + " (when hosting) and " + ClientPort + " (when joining)");
+            if (net == "auto")
+                Say("Connection: Auto (Steam Friends / EOS auto-detected + direct LAN/IP via 'nola join <ip>' or 'nola scan')" +
+                    (peer.Length > 0 ? "   pre-seeded hosts: " + peer : ""));
+            else if (net == "steam")
+                Say("Connection: Steam friends (forced)");
+            else if (net == "eos")
+                Say("Connection: EOS (forced)");
+            else
+                Say("Connection: IP   hosts to try when joining: " + peer + "   listening on UDP " + HostPort + " (when hosting) and " + ClientPort + " (when joining)");
             if (!opt.Yes && Ask("Install now? (y/n): ").ToLowerInvariant() != "y") { Say("Cancelled, nothing changed."); return 1; }
 
             journal = new Journal(BackupDir(game));
             journal.Begin();
             journal.Meta("version", version);
             journal.Meta("net", net);
-            if (net == "ip") journal.Meta("peer", peer);
+            if (peer.Length > 0) journal.Meta("peer", peer);
             journal.Meta("game", game);
             journal.Meta("bridge", bridge);
 
@@ -553,15 +579,19 @@ namespace NolaSetup
             string oldRole = Path.Combine(bridge, "role.txt");
             if (File.Exists(oldRole)) { Remove(oldRole); Say("[ok] old role.txt removed (the role is picked in the main menu now)"); }
             WriteFlags(Path.Combine(bridge, "flags.txt"), net, peer);
-            Say("[ok] settings: " + bridge + "\\flags.txt net=" + net + (net == "ip" ? ", netpeer=" + peer : ""));
+            Say("[ok] settings: " + bridge + "\\flags.txt net=" + net + (peer.Length > 0 ? ", netpeer=" + peer : ""));
 
-            if (net == "ip") FirewallAdd(Path.Combine(w64, ExeName), "co-op", HostPort + "," + ClientPort);
-            else Say("[ok] firewall: no rule needed for Steam friends, none added");
+            if (net == "auto" || net == "ip") FirewallAdd(Path.Combine(w64, ExeName), "co-op", HostPort + "," + ClientPort, net == "auto");
+            else Say("[ok] firewall: no rule needed for " + net + " mode, none added");
 
             Say("");
             Say("Done. Start the game. In the main menu pick Host co-op (then load your world) or Join co-op (the host's world follows).");
-            if (net == "steam")
+            if (net == "auto")
+                Say("Connection (auto): NOLA auto-detects Steam Friends (press Home in game to invite, or Join Game in Steam) or EOS when present, AND keeps direct LAN/IP ('nola join <ip>' / 'nola scan') active at the same time.");
+            else if (net == "steam")
                 Say("Steam friends: the host presses Home in game to invite up to four friends; each friend accepts the invite or uses Join Game in the Steam friends list.");
+            else if (net == "eos")
+                Say("EOS: uses Epic Online Services when EOSSDK-Win64-Shipping.dll is present.");
             Say("To remove everything and restore your files: run this installer again and choose Uninstall.");
             return 0;
         }

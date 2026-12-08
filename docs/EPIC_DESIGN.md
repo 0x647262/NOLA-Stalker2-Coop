@@ -1,6 +1,6 @@
 # Epic Online Services (EOS) multiplayer route (design note)
 
-Goal: let players connect across **all stores** (Steam, Epic Games Store, GOG, Xbox/Game Pass) without typing an IP, running a VPN, or forwarding ports. The host creates an EOS lobby and shares a short join code (or Epic friend invite if logged into Epic Account Services). Steam (`net=steam`) and direct UDP (`net=ip`, `netpeer`) remain untouched as peer routes and fallbacks.
+Goal: let players connect across **all stores** (Steam, Epic Games Store, GOG, Xbox/Game Pass) without typing an IP, running a VPN, or forwarding ports. The host creates an EOS lobby and shares a short join code (or Epic friend invite if logged into Epic Account Services). Unified default `net=auto` auto-selects Steam or EOS by shipped SDK DLL while keeping direct UDP (`nola join <ip>` / `nola scan`, `netpeer`) active alongside; explicit `net=steam`, `net=eos`, and `net=ip` remain available as overrides.
 
 ## 1. Recon & constraints
 
@@ -33,7 +33,7 @@ game relay (s2r::Net) 127.0.0.1:listen  <-UDP loopback->  shim 127.0.0.1:ephemer
 - **Host.** Initializes EOS Platform -> logs in via `EOS_Connect_Login` (`DeviceID`, creating one if missing) -> creates a lobby via `EOS_Lobby_CreateLobby` (`MaxLobbyMembers = max_clients + 1`, `EOS_LPL_PUBLICADVERTISED` or `INVITEONLY` with attribute `nola=2` and random 6-char `code` e.g. `K7M9P2`). Displays the join code in the NOLA menu/console (`nola eos code`). Tracks joined member `EOS_ProductUserId`s for multi-client routing (1 loopback shim port per peer, matching `s2r_steam.cpp` hub mode).
 - **Client.** Logs in via `EOS_Connect_Login` (`DeviceID`) -> joins via `nola join <code>` or `eos join <code>` (`EOS_Lobby_CreateLobbySearch` filtering `nola=2` + `code=<code>`, then `EOS_Lobby_JoinLobby`). Verifies host ownership and `nola=2`; leaves and returns to waiting if host disconnects.
 - **Sessions.** `EOS_P2P_AddNotifyPeerConnectionRequest` accepts only `EOS_ProductUserId`s currently present in the active lobby. Foreign P2P packets and non-relay loopback datagrams are dropped and counted (`foreign`, `local_foreign`).
-- **Fallback.** Extend `net=steam|eos|ip` with `neteoswait=30`. If `EOSSDK-Win64-Shipping.dll` is missing, credentials are unset, or EOS Connect fails within the wait, log `S2NET eos: <reason>: using the IP route instead` and fall back to `netpeer`. `net=steam` and `net=ip` never load `EOSSDK-Win64-Shipping.dll`.
+- **Fallback.** Route selection uses `net=auto|steam|eos|ip` (smart SDK DLL detection for `steam_api64.dll` / `EOSSDK-Win64-Shipping.dll` is already wired in `src/s2r_steam.cpp` / `src/s2r_steam_x0.cpp`, keeping direct LAN/IP `nola join` / `nola scan` active under `net=auto`), plus `neteoswait=30`. If `EOSSDK-Win64-Shipping.dll` is missing, credentials are unset, or EOS Connect fails within the wait, log `S2NET eos: <reason>: using the IP route instead` and fall back to `netpeer`. Explicit `net=steam` and `net=ip` never load `EOSSDK-Win64-Shipping.dll`.
 - **Stop.** Leave/destroy lobby, close P2P sessions, release `EOS_HPlatform`, call `EOS_Shutdown`, join the shim thread.
 - **Dev PCs.** Two instances on one PC cannot share the same `DeviceID` login simultaneously; either pass distinct device display names/temp credentials or keep `net=ip` for same-PC dev testing.
 

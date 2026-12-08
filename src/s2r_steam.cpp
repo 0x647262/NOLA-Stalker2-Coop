@@ -21,6 +21,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -129,6 +130,60 @@ namespace s2r::steam
             }
             return nullptr;
         }
+
+        bool file_exists(const std::wstring& path)
+        {
+            DWORD attr = GetFileAttributesW(path.c_str());
+            return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+        }
+
+        std::wstring parent_dir(const std::wstring& path)
+        {
+            size_t end = path.size();
+            while (end > 0 && (path[end - 1] == L'\\' || path[end - 1] == L'/')) --end;
+            if (end == 0) return {};
+            size_t pos = path.find_last_of(L"\\/", end - 1);
+            if (pos == std::wstring::npos) return {};
+            return path.substr(0, pos);
+        }
+
+        std::wstring module_dir(HMODULE mod)
+        {
+            std::wstring buf(MAX_PATH, L'\0');
+            for (;;)
+            {
+                DWORD n = GetModuleFileNameW(mod, buf.data(), static_cast<DWORD>(buf.size()));
+                if (n == 0) return {};
+                if (n < buf.size())
+                {
+                    buf.resize(n);
+                    return parent_dir(buf);
+                }
+                if (buf.size() >= 32768) return {};
+                buf.resize(buf.size() * 2);
+            }
+        }
+
+        bool find_in_subdirs(const std::wstring& dir, const wchar_t* suffix)
+        {
+            if (dir.empty()) return false;
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return false;
+            bool found = false;
+            do
+            {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
+                if (std::wcscmp(fd.cFileName, L".") == 0 || std::wcscmp(fd.cFileName, L"..") == 0) continue;
+                if (file_exists(dir + L"\\" + fd.cFileName + suffix))
+                {
+                    found = true;
+                    break;
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+            return found;
+        }
     }
 
     bool Api::load(void* module, std::string& missing)
@@ -192,9 +247,19 @@ namespace s2r::steam
 
     bool parse_net(std::string_view v, Net& out)
     {
+        if (v == "auto")
+        {
+            out = Net::auto_net;
+            return true;
+        }
         if (v == "steam")
         {
             out = Net::steam;
+            return true;
+        }
+        if (v == "eos")
+        {
+            out = Net::eos;
             return true;
         }
         if (v == "ip")
@@ -203,6 +268,50 @@ namespace s2r::steam
             return true;
         }
         return false;
+    }
+
+    Sdk detect_sdk(std::string* why)
+    {
+        auto set = [&](const char* msg, Sdk r) {
+            if (why) *why = msg;
+            return r;
+        };
+        if (GetModuleHandleW(L"steam_api64.dll")) return set("steam_api64.dll loaded", Sdk::steam);
+        if (GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll")) return set("EOSSDK-Win64-Shipping.dll loaded", Sdk::eos);
+
+        std::wstring exe_dir = module_dir(nullptr);
+        std::wstring game_root = exe_dir.empty() ? std::wstring{} : parent_dir(parent_dir(parent_dir(exe_dir)));
+
+        HMODULE selfMod = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&detect_sdk), &selfMod);
+        std::wstring dll_dir = selfMod ? module_dir(selfMod) : std::wstring{};
+        std::wstring dll_parent = dll_dir.empty() ? std::wstring{} : parent_dir(dll_dir);
+
+        if ((!exe_dir.empty() && file_exists(exe_dir + L"\\steam_api64.dll")) ||
+            (!game_root.empty() && find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\Steamworks", L"\\Win64\\steam_api64.dll")))
+        {
+            return set("steam_api64.dll present", Sdk::steam);
+        }
+
+        if ((!dll_dir.empty() && file_exists(dll_dir + L"\\EOSSDK-Win64-Shipping.dll")) ||
+            (!dll_parent.empty() && file_exists(dll_parent + L"\\EOSSDK-Win64-Shipping.dll")) ||
+            (!exe_dir.empty() && file_exists(exe_dir + L"\\EOSSDK-Win64-Shipping.dll")) ||
+            (!game_root.empty() && (find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\EOSSDK", L"\\Win64\\EOSSDK-Win64-Shipping.dll") ||
+                                    find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\EOSSDK", L"\\Bin\\EOSSDK-Win64-Shipping.dll"))))
+        {
+            return set("EOSSDK-Win64-Shipping.dll present", Sdk::eos);
+        }
+
+        return set("no Steam or EOS SDK DLL detected", Sdk::none);
+    }
+
+    Net resolve_net(Net wanted, Sdk detected)
+    {
+        if (wanted != Net::auto_net) return wanted;
+        if (detected == Sdk::steam) return Net::steam;
+        if (detected == Sdk::eos) return Net::eos;
+        return Net::ip;
     }
 
     bool parse_connect_lobby(std::wstring_view cmd, uint64_t& lobby)

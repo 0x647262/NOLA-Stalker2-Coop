@@ -742,7 +742,7 @@ def build_manual(out, version):
     if warmup_hits(text):
         die("MANUAL_INSTALL.md disables or skips the shader warmup / PSO cache: %s" % warmup_hits(text))
     isrc = open(INSTALLER_SRC, encoding="utf-8").read()
-    for need in ("`net=steam`", "`net=ip`", "`S2NET route: steam`"):
+    for need in ("`net=auto`", "`net=steam`", "`net=ip`", "`S2NET route: steam`"):
         if need not in text:
             die("MANUAL_INSTALL.md does not tell the player about " + need)
     for need in ("[string]$Net", "Append('net=')"):
