@@ -597,14 +597,23 @@ namespace s2x_isn
             return r;
         }
 
+        int hx_nibble(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+            if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+            return -1;
+        }
+
         bool unhx(const std::string& s, uint8_t* p, int n)
         {
             if ((int)s.size() != n * 2) return false;
             for (int i = 0; i < n; ++i)
             {
-                unsigned v = 0;
-                if (std::sscanf(s.c_str() + i * 2, "%2x", &v) != 1) return false;
-                p[i] = (uint8_t)v;
+                int hi = hx_nibble(s[(size_t)(i * 2)]);
+                int lo = hx_nibble(s[(size_t)(i * 2 + 1)]);
+                if (hi < 0 || lo < 0) return false;
+                p[i] = (uint8_t)((hi << 4) | lo);
             }
             return true;
         }
@@ -736,7 +745,7 @@ namespace s2x_isn
             if (s.hasAmmo)
             {
                 unsigned t = 0, c = 0;
-                if (std::sscanf(s.ammo.c_str(), "t%uc%u", &t, &c) == 2 && t < 256 && c < 256)
+                if (sscanf_s(s.ammo.c_str(), "t%uc%u", &t, &c) == 2 && t < 256 && c < 256)
                 {
                     r.hasAmmo = 1;
                     r.type = (uint8_t)t;

@@ -45,9 +45,9 @@ struct RemotePos {
 
 enum class SetTime { NoMgr, Fail, Ok };
 
-class Env {
+class SessionEnv {
 public:
-    virtual ~Env() {}
+    virtual ~SessionEnv() {}
     virtual double clock() = 0;
     virtual long long unixTime() = 0;
     // Wall clock in milliseconds. The default keeps old test environments working;
@@ -127,6 +127,7 @@ public:
     virtual bool setGamePaused(bool paused, bool& ret) = 0;
     virtual bool inCinematic() = 0;
 };
+using Env = SessionEnv;
 
 struct Peer {
     std::string state = "none";

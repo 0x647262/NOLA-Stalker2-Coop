@@ -41,8 +41,6 @@ extern "C" void s2n_join_shutdown();
 #include <Unreal/FMemory.hpp>
 #include <Unreal/FString.hpp>
 #include <Unreal/NameTypes.hpp>
-#include <Unreal/UClass.hpp>
-#include <Unreal/UFunction.hpp>
 #include <Unreal/UObject.hpp>
 #include <Unreal/UObjectArray.hpp>
 #include <Unreal/UObjectGlobals.hpp>

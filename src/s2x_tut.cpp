@@ -11,7 +11,7 @@
 #include <string>
 
 #include <Unreal/FText.hpp>
-#include <Unreal/UClass.hpp>
+#include <Unreal/CoreUObject/UObject/Class.hpp>
 #include <Unreal/UObject.hpp>
 
 using namespace RC;

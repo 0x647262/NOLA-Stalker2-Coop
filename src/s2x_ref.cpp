@@ -23,8 +23,6 @@
 #include <Unreal/FMemory.hpp>
 #include <Unreal/FString.hpp>
 #include <Unreal/NameTypes.hpp>
-#include <Unreal/UClass.hpp>
-#include <Unreal/UFunction.hpp>
 #include <Unreal/UObject.hpp>
 #include <Unreal/UObjectArray.hpp>
 #include <Unreal/UObjectGlobals.hpp>
@@ -475,7 +473,7 @@ namespace x0
             std::wstring k(seg);
             FProperty* found = nullptr;
             for (UStruct* s = st; s && !found; s = s->GetSuperStruct())
-                for (FProperty* q : s->ForEachProperty())
+                for (FProperty* q : TFieldRange<FProperty>(s, EFieldIterationFlags::IncludeDeprecated))
                     if (q->GetName() == k) { found = q; break; }
             m.emplace(std::move(k), found);
             return found;
@@ -558,7 +556,7 @@ namespace x0
             if (!f) return false;
             int32_t sz = f->GetPropertiesSize();
             if (sz < 0 || sz > 0x600) return false;
-            for (FProperty* p : f->ForEachProperty())
+            for (FProperty* p : TFieldRange<FProperty>(f, EFieldIterationFlags::IncludeDeprecated))
             {
                 if (!p || !(p->GetPropertyFlags() & CPF_Parm)) continue;
                 std::wstring pcn(p->GetClass().GetFName().ToString());
@@ -577,7 +575,7 @@ namespace x0
         }
         else
         {
-            for (UFunction* f : c->ForEachFunctionInChain())
+            for (UFunction* f : TFieldRange<UFunction>(c, EFieldIterationFlags::IncludeAll))
             {
                 if (!brk_fn_callable(f)) continue;
                 std::wstring nm(f->GetName());
@@ -954,7 +952,7 @@ namespace x0
             FProperty* found = nullptr;
             std::wstring w = u2w(seg);
             for (UStruct* s = st; s && !found; s = s->GetSuperStruct())
-                for (FProperty* p : s->ForEachProperty())
+                for (FProperty* p : TFieldRange<FProperty>(s, EFieldIterationFlags::IncludeDeprecated))
                     if (p->GetName() == w) { found = p; break; }
             PropEnt ent{found, prop_kind(found)};
             m.emplace(std::string(seg), ent);
@@ -1206,7 +1204,7 @@ namespace x0
         UClass* c = static_cast<UClass*>(o);
         try
         {
-            st = Ref::of(reinterpret_cast<UObject*>(c->GetSparseClassDataStruct().Get()));
+            st = Ref::of(static_cast<UObject*>(c->GetSparseClassDataStruct().Get()));
             data = reinterpret_cast<uint64_t>(c->GetSparseClassData());
         }
         catch (...)
@@ -1225,7 +1223,7 @@ namespace x0
         if (!o || !is_a(cls, L"Struct")) return out;
         std::wstring want = structName;
         for (UStruct* s = static_cast<UStruct*>(o); s; s = s->GetSuperStruct())
-            for (FProperty* p : s->ForEachProperty())
+            for (FProperty* p : TFieldRange<FProperty>(s, EFieldIterationFlags::IncludeDeprecated))
             {
                 auto* sp = CastField<FStructProperty>(p);
                 UScriptStruct* ss = sp ? sp->GetStruct() : nullptr;

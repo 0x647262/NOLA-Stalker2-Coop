@@ -46,6 +46,16 @@ namespace
         __try { std::memcpy(p, in, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 
+    std::string w2u_solo(const std::wstring& w)
+    {
+        if (w.empty()) return {};
+        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+        if (n <= 0) return {};
+        std::string s((size_t)n, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+        return s;
+    }
+
     bool eq_seh(const uint8_t* p, const uint8_t* b, size_t n)
     {
         __try { return std::memcmp(p, b, n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -514,16 +524,22 @@ namespace
             if (!activeLow.empty() && low == activeLow)
             {
                 if (nola::diag::enabled())
-                    nola::diag::note("B5|sweep|" + std::string(g_md[i].begin(), g_md[i].end()), "scene-sid-skipped", dn, [&] {
-                        return "NOLA B5 qmuteact sweep skipped active scene SID " + std::string(g_md[i].begin(), g_md[i].end());
+                {
+                    std::string sidUtf8 = w2u_solo(g_md[i]);
+                    nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid-skipped", dn, [&] {
+                        return "NOLA B5 qmuteact sweep skipped active scene SID " + sidUtf8;
                     });
+                }
                 continue;
             }
             if (g_scActive && nola::diag::enabled() && g_scn.count(low))
-                nola::diag::note("B5|sweep|" + std::string(g_md[i].begin(), g_md[i].end()), "scene-sid", dn, [&] {
-                    return "NOLA B5 qmuteact sweep ends scene SID " + std::string(g_md[i].begin(), g_md[i].end()) + " while the client follows scene '" +
-                           std::string(g_scAllow.begin(), g_scAllow.end()) + "'";
+            {
+                std::string sidUtf8 = w2u_solo(g_md[i]);
+                nola::diag::note("B5|sweep|" + sidUtf8, "scene-sid", dn, [&] {
+                    return "NOLA B5 qmuteact sweep ends scene SID " + sidUtf8 + " while the client follows scene '" +
+                           w2u_solo(g_scAllow) + "'";
                 });
+            }
             x0::Call c(aa, L"XEndQuestNodeBySID");
             c.s(L"SID", g_md[i]);
             if (c.run()) ++g_sw.ok;
@@ -791,7 +807,7 @@ namespace
             const unsigned long long view = shown ? s2m_lock_dialog_view() : 0ull;
             for (auto& e : ev)
             {
-                std::string n(e.begin(), e.end());
+                std::string n = w2u_solo(e);
                 auto it = g_scn.find(lower_w(n));
                 char k = it == g_scn.end() ? 'S' : it->second.kind;
                 if ((k == 'T' && x0::fi("qscenenpc", 1) != 1) || (k == 'V' && x0::fi("qscenevid", 1) != 1)) continue;
@@ -871,7 +887,7 @@ namespace
         long long ep = 0;
         int seq = 0, open = 0, alive = -1;
         char nd[160] = {};
-        if (std::sscanf(t.c_str(), "%lld,%d,%159[^,],%d,%d", &ep, &seq, nd, &open, &alive) < 4)
+        if (sscanf_s(t.c_str(), "%lld,%d,%159[^,],%d,%d", &ep, &seq, nd, (unsigned)sizeof(nd), &open, &alive) < 4)
         {
             sc_why("tag QS recebida mas ilegivel");
             return;

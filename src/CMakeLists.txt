@@ -4,6 +4,7 @@ set(TARGET NolaNative)
 project(${TARGET})
 
 option(S2X_RELEASE "one-file release build" OFF)
+option(NOLA_LTO "enable /GL whole-program optimization on shipping builds (skipped under compiler launchers)" ON)
 
 set(S2N_SOURCES "dllmain.cpp" "s2n_ai.cpp" "s2n_nat.cpp" "s2n_save.cpp" "s2n_join.cpp" "s2n_rel.cpp")
 set(S2X_SOURCES "s2x_flags.cpp" "s2x_io.cpp" "s2x_bridge.cpp" "s2x_sched.cpp" "s2x_ref.cpp" "s2x_lua.cpp" "s2x_ue.cpp" "s2x_nat.cpp" "s2x_istate.cpp" "s2x_istate_nat.cpp" "s2x_ui.cpp" "s2x_tut.cpp" "s2x_uiq.cpp" "s2x_buildchk.cpp" "s2x_data.rc")
@@ -42,3 +43,16 @@ endif()
 target_include_directories(${TARGET} PRIVATE .)
 target_link_libraries(${TARGET} PUBLIC UE4SS ws2_32 user32)
 target_link_options(${TARGET} PRIVATE "/PDBALTPATH:$<TARGET_PDB_FILE_NAME:${TARGET}>")
+if(MSVC)
+    target_compile_options(${TARGET} PRIVATE
+        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>>:/arch:AVX2;/Ob3;/Gw>
+    )
+    if(NOLA_LTO AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+        target_compile_options(${TARGET} PRIVATE
+            $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>>:/GL>
+        )
+        target_link_options(${TARGET} PRIVATE
+            $<$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>:/LTCG>
+        )
+    endif()
+endif()
