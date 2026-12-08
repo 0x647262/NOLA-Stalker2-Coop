@@ -1895,9 +1895,28 @@ namespace x0::in
     {
         std::string jstr(std::string_view s)
         {
-            std::string o = "\"";
-            for (char ch : s) o += ((unsigned char)ch < 32 || ch == 127 || ch == '"' || ch == 92) ? '_' : ch;
-            return o + "\"";
+            std::string o;
+            o.reserve(s.size() + 8);
+            o.push_back('"');
+            for (unsigned char ch : s)
+            {
+                if (ch == '"') o += "\\\"";
+                else if (ch == '\\') o += "\\\\";
+                else if (ch == '\b') o += "\\b";
+                else if (ch == '\f') o += "\\f";
+                else if (ch == '\n') o += "\\n";
+                else if (ch == '\r') o += "\\r";
+                else if (ch == '\t') o += "\\t";
+                else if (ch < 32 || ch == 127)
+                {
+                    char u[8];
+                    std::snprintf(u, sizeof u, "\\u%04x", (unsigned)ch);
+                    o += u;
+                }
+                else o.push_back((char)ch);
+            }
+            o.push_back('"');
+            return o;
         }
         bool head_num(const std::string& h, const char* k, double& v)
         {

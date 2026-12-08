@@ -276,7 +276,7 @@ namespace
 
     void sid_release(uint32_t* h)
     {
-        if (!h) return;
+        if (!h || !*h) return;
         reinterpret_cast<ReleaseFn>(exe() + kSidRelease)(exe() + kSidPool, *h);
         *h = 0;
     }

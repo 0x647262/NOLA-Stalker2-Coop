@@ -22,6 +22,8 @@ namespace x0::hot::logic
 
     inline bool enabled(std::string_view flags)
     {
+        if (flags.size() >= 3 && (unsigned char)flags[0] == 0xEF && (unsigned char)flags[1] == 0xBB && (unsigned char)flags[2] == 0xBF)
+            flags.remove_prefix(3);
         bool on = false;
         size_t i = 0;
         while (i <= flags.size())

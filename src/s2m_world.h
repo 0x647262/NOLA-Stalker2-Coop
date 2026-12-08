@@ -162,6 +162,9 @@ class World
 {
   public:
     explicit World(Env& env);
+    ~World();
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
     bool load();
     void frame();
     void tick100();

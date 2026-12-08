@@ -40,9 +40,10 @@ namespace s2r::steam
             char buf[1024];
             va_list ap;
             va_start(ap, f);
-            std::vsnprintf(buf, sizeof buf, f, ap);
+            int n = std::vsnprintf(buf, sizeof buf, f, ap);
             va_end(ap);
-            return buf;
+            if (n <= 0) return {};
+            return std::string(buf, (size_t)std::min<int>(n, (int)sizeof buf - 1));
         }
 
         double now_s()
@@ -534,6 +535,7 @@ namespace s2r::steam
         int last_code = 0;
         std::string last_why;
         double next_poll = 0, retry_at = 0;
+        double sdr_poll_at = -1e9, sdr_log_at = -1e9;
         std::mutex qmu;
         std::vector<Q> q;
         std::mutex smu;
@@ -670,6 +672,9 @@ namespace s2r::steam
             }
             catch (...)
             {
+                static std::atomic<int> s_loopErrs{0};
+                int n = ++s_loopErrs;
+                warn("steam_loop", fmt("worker loop exception #%d", n));
             }
         }
 
@@ -1580,7 +1585,6 @@ namespace s2r::steam
                     if (n < 32) break;
                 }
                 stt.socks = (int)socks.size();
-                static double sdr_poll_at = -1e9, sdr_log_at = -1e9;
                 if (ms && api.GetSessionConnectionInfo && t - sdr_poll_at >= 10.0)
                 {
                     sdr_poll_at = t;

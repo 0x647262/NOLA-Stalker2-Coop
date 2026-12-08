@@ -892,7 +892,8 @@ class XEnv : public Env
     }
     void clSwapTick() override
     {
-        try { s2nat::cl_swap_tick(); } catch (...) {}
+        try { s2nat::cl_swap_tick(); }
+        catch (...) { x0::log_every("items_x0_clswap", 10.0, "NOLA items: s2nat::cl_swap_tick threw exception"); }
     }
     bool removeItem(Obj o, const std::string& sid, long long n, long long& removed) override
     {
@@ -910,16 +911,19 @@ class XEnv : public Env
     uint64_t natBody(const std::string& hid, int& st) override
     {
         st = 0;
-        try { return s2nat::body(hid, st); } catch (...) { return 0; }
+        try { return s2nat::body(hid, st); }
+        catch (...) { x0::log_every("items_x0_natbody", 10.0, "NOLA items: s2nat::body threw exception"); return 0; }
     }
     void natClOwn(uint64_t a, bool on) override
     {
-        try { s2nat::cl_own(a, on ? 1 : 0); } catch (...) {}
+        try { s2nat::cl_own(a, on ? 1 : 0); }
+        catch (...) { x0::log_every("items_x0_clown", 10.0, "NOLA items: s2nat::cl_own threw exception"); }
     }
     void gcFeed(int mode, const std::vector<uint64_t>& keep) override { s2m_cgc::feed(mode, keep); }
     void natGcKeep(std::vector<uint64_t>& keep) override
     {
-        try { s2nat::gc_keep(keep); } catch (...) {}
+        try { s2nat::gc_keep(keep); }
+        catch (...) { x0::log_every("items_x0_gckeep", 10.0, "NOLA items: s2nat::gc_keep threw exception"); }
     }
     std::string gcStat() override { return s2m_cgc::stat(); }
     bool qiCorpse(Obj corpse, const std::string& id) override

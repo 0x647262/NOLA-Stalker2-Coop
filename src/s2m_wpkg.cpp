@@ -103,33 +103,58 @@ namespace s2m_wpkg
         for (auto& ev : order) o += std::to_string(cnt[ev]) + "\t" + ev + "\n";
         return o;
     }
+    static bool parse_i64(const std::string& s, long long& out)
+    {
+        if (s.empty()) return false;
+        char* end = nullptr;
+        errno = 0;
+        long long v = std::strtoll(s.c_str(), &end, 10);
+        if (errno != 0 || end != s.c_str() + s.size()) return false;
+        out = v;
+        return true;
+    }
+    static bool parse_u64_hex(const std::string& s, uint64_t& out)
+    {
+        if (s.empty()) return false;
+        char* end = nullptr;
+        errno = 0;
+        unsigned long long v = std::strtoull(s.c_str(), &end, 16);
+        if (errno != 0 || end != s.c_str() + s.size()) return false;
+        out = (uint64_t)v;
+        return true;
+    }
     auto pack(const Pkg& k) -> std::string
     {
-        char h[640];
-        int n = std::snprintf(h, sizeof h, "S2SX1 id=%s guid=%s size=%lld hash=%s kh=%d cid=%s ap=%zu", k.id.c_str(), k.guid.c_str(), (long long)k.data.size(),
-            hex16(fnv64(k.data.data(), k.data.size())).c_str(), k.kh, k.cid.empty() ? "-" : k.cid.c_str(), k.ap.size());
-        std::string s(h, (size_t)std::max(0, n));
+        std::string s = "S2SX1 id=" + k.id + " guid=" + k.guid + " size=" + std::to_string((long long)k.data.size()) +
+            " hash=" + hex16(fnv64(k.data.data(), k.data.size())) + " kh=" + std::to_string(k.kh) +
+            " cid=" + (k.cid.empty() ? std::string("-") : k.cid) + " ap=" + std::to_string(k.ap.size());
         if (k.hs >= 0) s += " hs=" + std::to_string(k.hs) + " own=" + (k.own.empty() ? std::string("-") : k.own);
         return s + "\n" + k.ap + k.data;
     }
     auto parse(const std::string& b, Pkg& k, std::string& err) -> bool
     {
         size_t e = b.find('\n');
-        if (b.compare(0, 6, "S2SX1 ") != 0 || e == std::string::npos || e > 600) { err = "bad header"; return false; }
+        if (b.compare(0, 6, "S2SX1 ") != 0 || e == std::string::npos || e > 2048) { err = "bad header"; return false; }
         std::string hdr = b.substr(0, e);
         k.id = field(hdr, "id");
         k.guid = field(hdr, "guid");
         k.cid = field(hdr, "cid");
-        k.size = _atoi64(field(hdr, "size").c_str());
-        k.kh = atoi(field(hdr, "kh").c_str());
-        k.hash = _strtoui64(field(hdr, "hash").c_str(), nullptr, 16);
+        long long sz = 0, khv = -1, apn = 0, hsv = -1;
+        uint64_t hsh = 0;
+        bool okSz = parse_i64(field(hdr, "size"), sz);
+        bool okKh = parse_i64(field(hdr, "kh"), khv);
+        bool okHash = parse_u64_hex(field(hdr, "hash"), hsh);
+        bool okAp = parse_i64(field(hdr, "ap"), apn);
         std::string hs = field(hdr, "hs");
-        k.hs = hs.empty() ? -1 : atoi(hs.c_str());
+        bool okHs = hs.empty() || parse_i64(hs, hsv);
+        k.size = sz;
+        k.kh = (int)khv;
+        k.hash = hsh;
+        k.hs = hs.empty() ? -1 : (int)hsv;
         k.own = field(hdr, "own");
         if (k.own == "-") k.own.clear();
-        long long apn = _atoi64(field(hdr, "ap").c_str());
         if (k.cid == "-") k.cid.clear();
-        if (k.id.empty() || k.size <= 0 || apn <= 0 || k.kh < 0) { err = "header fields"; return false; }
+        if (!okSz || !okKh || !okHash || !okAp || !okHs || k.id.empty() || k.size <= 0 || apn <= 0 || k.kh < 0) { err = "header fields"; return false; }
         if ((long long)(b.size() - e - 1) != apn + k.size) { err = "size " + std::to_string(b.size()) + " does not match"; return false; }
         k.ap = b.substr(e + 1, (size_t)apn);
         k.data = b.substr(e + 1 + (size_t)apn);

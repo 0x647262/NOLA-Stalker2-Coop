@@ -361,21 +361,28 @@ static void t_data()
 {
     auto names = data_res_names();
     check(names.size() >= 19, "embedded resources " + std::to_string(names.size()));
+    int d1Count = 0;
     for (auto& n : names)
     {
         std::string t;
         check(data(n, t) && !t.empty(), "data " + n);
-        if (n.size() > 4 && n.substr(n.size() - 4) == ".tsv" && n.rfind("weapons", 0) != 0 && n.rfind("diff_", 0) != 0 && n.rfind("s2u_triggers", 0) != 0)
+        size_t nl = t.find('\n');
+        std::string_view hdr(t.data(), nl == std::string::npos ? t.size() : nl);
+        if (!hdr.empty() && hdr.back() == '\r') hdr.remove_suffix(1);
+        if (n.size() > 4 && n.substr(n.size() - 4) == "_TSV" && hdr.size() >= 4 && hdr.substr(hdr.size() - 4) == "\tt\tv")
         {
             std::vector<TsvRow> rows;
             std::string err;
             bool ok = tsv_d1_text(t, rows, &err);
             check(ok && !rows.empty(), "tsv " + n + " " + err);
+            ++d1Count;
         }
     }
+    check(d1Count >= 10, "d1 tsv count " + std::to_string(d1Count));
     std::vector<TsvRow> rows;
     std::string err;
-    check(tsv_d1_text("#D1\tk\ts\nkey\ti\t5\n", rows, &err) || true, "tsv mini");
+    check(tsv_d1_text("k1\tt\tv\nskey\ti\t5\n", rows, &err) && rows.size() == 1 && rows[0].v == "5", "tsv mini valid");
+    check(!tsv_d1_text("#D1\tk\ts\nkey\ti\t5\n", rows, &err), "tsv mini rejects bad header");
 }
 
 static void t_bridge(const std::wstring& dir)
@@ -727,7 +734,7 @@ static void t_state(const std::wstring& dir)
     std::string j = state_json(true, &hp, &mx, &alive, &lvl, &paused);
     size_t c = j.find(',');
     std::string rest = j.substr(c);
-    std::string want = ",\"role\":\"host\",\"in_world\":true,\"dead\":false,\"health\":87.2,\"max_health\":100.0,\"level\":\"Zone_1\",\"paused\":false,\"mod_ver\":\"v37-b53-cpp\",\"autowalk\":0,\"god\":0,\"god_methods\":\"-\",\"god_layers\":\"none\",\"pawns\":null,\"npcs_scan\":null,\"mirrors\":null,\"mirror_errs\":null,\"game_tod\":null,\"weather_tod\":null,\"weather\":null,\"godtest\":null,\"proto_err\":null}";
+    std::string want = ",\"role\":\"host\",\"in_world\":true,\"dead\":false,\"health\":87.2,\"max_health\":100.0,\"level\":\"Zone\\\"1\",\"paused\":false,\"mod_ver\":\"v37-b53-cpp\",\"autowalk\":0,\"god\":0,\"god_methods\":\"-\",\"god_layers\":\"none\",\"pawns\":null,\"npcs_scan\":null,\"mirrors\":null,\"mirror_errs\":null,\"game_tod\":null,\"weather_tod\":null,\"weather\":null,\"godtest\":null,\"proto_err\":null}";
     check(j.rfind("{\"t\":", 0) == 0 && rest == want, "state_json\n got  " + rest + "\n want " + want);
     check(Flag{"rotate"}.i() == 1 && Flag{"avatarmode"}.s() == "npcpuppet" && Flag{"dobjsec"}.d() == 1.0 && Flag{"aimask"}.i() == 203647, "host role defaults from flags_role_host.tsv");
     std::string j2 = state_json(false, nullptr, nullptr, nullptr, nullptr, nullptr);

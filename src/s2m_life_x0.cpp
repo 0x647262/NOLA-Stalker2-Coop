@@ -223,18 +223,22 @@ namespace
     PLH::x64Detour* g_lbDet = nullptr;
     bool g_lbTried = false;
     volatile LONG g_lbN = 0;
+    SRWLOCK g_lbLock = SRWLOCK_INIT;
     uint32_t g_lbGuid[4] = {};
     bool g_lbHas = false;
 
     void lb_detour(int64_t gm, void* guid, void* extra)
     {
         uint32_t g[4] = {};
-        if (guid && cp_seh(g, guid, sizeof g))
+        bool has = guid && cp_seh(g, guid, sizeof g);
+        AcquireSRWLockExclusive(&g_lbLock);
+        if (has)
         {
             std::memcpy(g_lbGuid, g, sizeof g);
             g_lbHas = true;
         }
         else g_lbHas = false;
+        ReleaseSRWLockExclusive(&g_lbLock);
         InterlockedIncrement(&g_lbN);
         reinterpret_cast<LoadBeginFn>(g_lbTramp)(gm, guid, extra);
     }
@@ -701,8 +705,17 @@ extern "C" int s2m_load_begins(char* guid33)
 {
     if (guid33) std::snprintf(guid33, 33, "none");
     if (!lb_install()) return 0;
-    int n = (int)g_lbN;
-    if (guid33 && n > 0 && g_lbHas) std::snprintf(guid33, 33, "%08X%08X%08X%08X", g_lbGuid[0], g_lbGuid[1], g_lbGuid[2], g_lbGuid[3]);
+    int n = (int)InterlockedCompareExchange(&g_lbN, 0, 0);
+    if (guid33 && n > 0)
+    {
+        uint32_t g[4] = {};
+        bool has = false;
+        AcquireSRWLockShared(&g_lbLock);
+        has = g_lbHas;
+        if (has) std::memcpy(g, g_lbGuid, sizeof g);
+        ReleaseSRWLockShared(&g_lbLock);
+        if (has) std::snprintf(guid33, 33, "%08X%08X%08X%08X", g[0], g[1], g[2], g[3]);
+    }
     return n;
 }
 

@@ -269,25 +269,32 @@ static void tWeather() {
     CHECK(f.reqDur == 1e9);
     auto countLog = [&](const std::string& sub) { int n = 0; for (auto& l : f.lines) if (l.find(sub) != std::string::npos) ++n; return n; };
     int locksBefore8 = countLog("seletor travado (depois da troca)");
-    f.rwx = 8; // DWO / non-emission: #E unset -> follows slot 8 without wxLock
+    f.reqDur = 42;
+    f.rwx = 8; // DWO / non-emission: #E unset -> follows slot 8 AND locks selector
     for (int i = 0; i < 10; i++) { keepFresh(f, 20.0 + i); run(f, s, 1); }
     CHECK(f.weather == 8);
-    CHECK(countLog("seletor travado (depois da troca)") == locksBefore8);
+    CHECK(f.reqDur == 1e9);
+    CHECK(countLog("seletor travado (depois da troca)") == locksBefore8 + 1);
     CHECK(f.has("emNow=0"));
     f.reqDur = 42;
     for (int i = 0; i < 12; i++) { keepFresh(f, 30.0 + i); run(f, s, 1); }
+    CHECK(f.reqDur == 1e9);
+    f.x1["E"] = "1,1";
+    f.reqDur = 42; // During real emission, slot 8 must NOT be locked
+    for (int i = 0; i < 12; i++) { keepFresh(f, 45.0 + i); run(f, s, 1); }
     CHECK(f.reqDur == 42);
+    f.x1.erase("E");
     f.rwx = 3;
-    for (int i = 0; i < 5; i++) { keepFresh(f, 45.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 5; i++) { keepFresh(f, 60.0 + i); run(f, s, 1); }
     CHECK(f.weather == 3);
     f.x1["E"] = "1,1";
     f.rwx = 8; // Emission active on host -> skips slot 8
-    for (int i = 0; i < 10; i++) { keepFresh(f, 55.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++) { keepFresh(f, 70.0 + i); run(f, s, 1); }
     CHECK(f.weather == 3);
     CHECK(f.has("emNow=1"));
     f.x1.erase("E");
     f.rwx = 7;
-    for (int i = 0; i < 10; i++) { keepFresh(f, 70.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++) { keepFresh(f, 85.0 + i); run(f, s, 1); }
     CHECK(f.called("XForceWeather 7"));
     CHECK(f.has("clima de emissao so de um lado"));
 
@@ -894,7 +901,7 @@ static void tManifest() {
     run(g, s2, 1);
     CHECK(g.has("mod set differs"));
     CHECK(g.has("reporting only"));
-    CHECK(g.has("does not auto-mute"));
+    CHECK(g.has("fall back to the whitelist"));
     Fake h; defaults(h);
     Session s3(h);
     run(h, s3, 1);

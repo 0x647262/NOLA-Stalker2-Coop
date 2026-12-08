@@ -197,15 +197,25 @@ namespace
         }
     }
 
+    bool del_free_seh(Del* d, FreeFn fr)
+    {
+        __try
+        {
+            if (d->size != 0 && d->data)
+            {
+                auto vt = *reinterpret_cast<void (***)(void*, int)>(d->data);
+                vt[0](d->data, 0);
+            }
+            if (d->data) fr(d->data);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
     void del_free(Del* d)
     {
         auto fr = reinterpret_cast<FreeFn>(exe() + kFree);
-        if (d->size != 0 && d->data)
-        {
-            auto vt = *reinterpret_cast<void (***)(void*, int)>(d->data);
-            vt[0](d->data, 0);
-        }
-        if (d->data) fr(d->data);
+        if (!del_free_seh(d, fr)) x0::log("NOLA lshold: del_free exception while releasing held load delegate");
         d->data = nullptr;
         d->size = 0;
     }
@@ -421,6 +431,14 @@ namespace
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
             return;
         }
+        std::string reqId = s2m_wpkg::world_id(lsh::epoch_ms());
+        std::wstring br = x0::bridge_dir();
+        if (!s2n_join_api_want(&br, &reqId))
+        {
+            x0::logf("NOLA lshold: sx_want.txt write failed for request %s: releasing stock client save immediately", reqId.c_str());
+            reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
+            return;
+        }
         ++g_n;
         g_rearmUntil = 0;
         g_rearmPawn = 0;
@@ -438,12 +456,9 @@ namespace
         g_wf.begin("join_load");
         g_h.rxAt = g_h.t0;
         relay_rx(g_h.rx);
-        g_h.id = s2m_wpkg::world_id(lsh::epoch_ms());
-        std::wstring br = x0::bridge_dir();
-        bool ok = s2n_join_api_want(&br, &g_h.id);
+        g_h.id = std::move(reqId);
         g_last = "holding " + g_h.id;
-        x0::logf("NOLA lshold: load #%d: the client's save (%d B raw) waits in the loading screen for the host world (request %s, sx_want ok=%s)", g_n, g_h.raw.num, g_h.id.c_str(),
-                 ok ? "true" : "false");
+        x0::logf("NOLA lshold: load #%d: the client's save (%d B raw) waits in the loading screen for the host world (request %s, sx_want ok=true)", g_n, g_h.raw.num, g_h.id.c_str());
     }
 
     void install()

@@ -1273,6 +1273,7 @@ namespace
 
     bool steam_join_click()
     {
+        if (g_busy) return true;
         if (!s2r::steam_find()) return false;
         g_busy = true;
         g_sfind = true;
@@ -1560,7 +1561,13 @@ namespace
             if (g_mode == nola::Mode::join) on_click(2);
             else
             {
-                if (g_mode == nola::Mode::host) end_session("nola join command while hosting");
+                if (!x0::port(x0::Mod::session)) g_toggle.done();
+                if (!g_toggle.accept()) return "co-op switch still running";
+                if (g_mode == nola::Mode::host)
+                {
+                    end_session("nola join command while hosting");
+                    relabel(1);
+                }
                 std::string f = a.size() > 2 ? a[2] : "";
                 if (f.empty()) { if (!steam_join_click()) start_join(""); }
                 else start_join(f);

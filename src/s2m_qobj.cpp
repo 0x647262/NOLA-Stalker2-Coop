@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <cstring>
+#include <excpt.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -46,6 +47,17 @@ namespace
         return true;
     }
 
+    bool read_guid_seh(uint64_t addr, int64_t off, int32_t out[4])
+    {
+        __try
+        {
+            const int32_t* v = reinterpret_cast<const int32_t*>(addr + off);
+            out[0] = v[0]; out[1] = v[1]; out[2] = v[2]; out[3] = v[3];
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
     std::vector<std::string> guids_of(const Ref& a)
     {
         std::vector<std::string> out;
@@ -58,7 +70,8 @@ namespace
         {
             int64_t off = x0::prop_off(comp, "Guid");
             if (off < 0) continue;
-            const int32_t* v = reinterpret_cast<const int32_t*>(comp.address() + off);
+            int32_t v[4] = {};
+            if (!read_guid_seh(comp.address(), off, v)) continue;
             if (!(v[0] | v[1] | v[2] | v[3])) continue;
             out.push_back(qobj::guid_hex(v[0], v[1], v[2], v[3]));
         }

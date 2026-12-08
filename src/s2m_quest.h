@@ -131,6 +131,7 @@ namespace s2m_quest
         virtual void cj_cause(const std::string& sid) = 0;
         virtual void cj_before(const std::string& sid) = 0;
         virtual DeadRes qg_dead(Id pawn, bool rebase) = 0;
+        virtual void reset_qg() {}
         virtual void qf_arm(const char* why) = 0;
         virtual bool n7_idle() = 0;
         virtual void n7_follow() = 0;

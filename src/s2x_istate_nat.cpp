@@ -858,8 +858,20 @@ namespace s2x_isn
         uint32_t nu = 0;
         bool ok = create(ctr, st, 1, nu);
         if (!nu) return false;
+        if (!ok)
+        {
+            long long dc = 0;
+            remove(ctr, nu, 1, dc);
+            return false;
+        }
         long long d = 0;
-        return remove(ctr, uid, 1, d) && d == 1 && ok;
+        if (!remove(ctr, uid, 1, d) || d != 1)
+        {
+            long long dc = 0;
+            remove(ctr, nu, 1, dc);
+            return false;
+        }
+        return true;
 
     }
 

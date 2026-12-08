@@ -4206,6 +4206,8 @@ namespace s2r
         std::string out_text;
         bool out_new = false;
         uint64_t out_coalesce = 0;
+        uint64_t last_hdr_lost = 0, last_out_coalesce = 0;
+        double last_hdr_iat_max_ms = 0, last_hdr_jitter_ms = 0;
         std::string world_out;
         std::mutex mi;
         std::string in_text;
@@ -5045,6 +5047,10 @@ namespace s2r
                     double dt_stat = std::max(0.1, now - last_stat);
                     double tx_kbps = (double)st.bytes / (1024.0 * dt_stat);
                     double rx_kbps = (double)st.rx_bytes / (1024.0 * dt_stat);
+                    last_hdr_lost = hdr_lost_w;
+                    last_out_coalesce = coal_w;
+                    last_hdr_iat_max_ms = iat_max_w;
+                    last_hdr_jitter_ms = jit_w;
                     st.hdr_lost = hdr_lost_w;
                     st.out_coalesce = coal_w;
                     st.hdr_iat_max_ms = iat_max_w;
@@ -5153,6 +5159,10 @@ namespace s2r
                 {
                     std::lock_guard<std::mutex> g(ms);
                     pub = st;
+                    pub.hdr_lost = last_hdr_lost;
+                    pub.out_coalesce = last_out_coalesce;
+                    pub.hdr_iat_max_ms = last_hdr_iat_max_ms;
+                    pub.hdr_jitter_ms = last_hdr_jitter_ms;
                     pub.stale = asmb.stale;
                     pub.apps = asmb.apps.size();
                     pub.npcs = asmb.npc_count();

@@ -21,9 +21,10 @@ std::string fmt(const char* f, ...) {
     char buf[1024];
     va_list ap;
     va_start(ap, f);
-    vsnprintf(buf, sizeof buf, f, ap);
+    int n = vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    return buf;
+    if (n <= 0) return {};
+    return std::string(buf, (size_t)std::min<int>(n, (int)(sizeof buf - 1)));
 }
 
 std::string ns(double v) {
@@ -621,9 +622,10 @@ void Session::wxTick() {
             }
         }
     }
+    const bool emNow = hostEmOn || env_.emissionActive() == 1;
     if (now >= W.lockAt) {
         double cur;
-        if (env_.getReqDur(cur) && cur < 1e8 && mine != 8 && mine != 7) wxLock(now, "o jogo escolheu de novo");
+        if (env_.getReqDur(cur) && cur < 1e8 && mine != 7 && !(mine == 8 && emNow)) wxLock(now, "o jogo escolheu de novo");
         else W.lockAt = now + 10;
     }
     if (rwx != W.host) { W.host = rwx; W.done = false; W.retried = false; W.checkAt.reset(); }
@@ -650,7 +652,6 @@ void Session::wxTick() {
         W.done = false;
     }
     wxAt_ = now + 60;
-    bool emNow = hostEmOn || env_.emissionActive() == 1;
     if (rwx == 8) {
         if (emNow) {
             if (W.slot8Log != 1) {
@@ -691,7 +692,7 @@ void Session::wxTick() {
         W.checkAt = now + 2;
         W.checkWant = rwx;
         W.checkHow = how;
-        if (rwx != 7 && rwx != 8) wxLock(now, "depois da troca");
+        if (rwx != 7 && !(rwx == 8 && emNow)) wxLock(now, "depois da troca");
     }
     W.em7PrevHostOn = hostEmOn;
 }

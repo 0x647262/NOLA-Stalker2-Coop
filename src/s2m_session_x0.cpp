@@ -601,7 +601,10 @@ class XEnv : public Env
         x = v.x; y = v.y; z = v.z;
         return true;
     }
-    bool tpfNow(double, double, double, double, const char*) override { return false; }
+    bool tpfNow(double x, double y, double z, double yaw, const char* why) override
+    {
+        return x0::port(x0::Mod::travel) && s2m_travel_pull_now(x, y, z, yaw, why ? why : "");
+    }
 
     std::map<std::string, Ref> bedRefs_;
     void beds(std::vector<Bed>& out) override
@@ -630,9 +633,17 @@ class XEnv : public Env
         return c.run();
     }
 
-    bool nodeathDead() override { return false; }
+    bool nodeathDead() override { return x0::iface().nd_dead && x0::iface().nd_dead(); }
     bool lifeDown() override { return x0::iface().local_downed && x0::iface().local_downed(); }
-    std::string ftLock() override { return x0::story_locked() ? "dialogo" : ""; }
+    std::string ftLock() override
+    {
+        if (x0::port(x0::Mod::travel))
+        {
+            std::string lk = s2m_travel_ft_lock();
+            if (!lk.empty()) return lk;
+        }
+        return x0::story_locked() ? "dialogo" : "";
+    }
     bool cineGodHeld() override { return x0::fi("godown", 1) == 1 && ((x0::port(x0::Mod::travel) && s2m_travel_god_held()) || s2m_damage_god_held()); }
 
     Ref worldRef()

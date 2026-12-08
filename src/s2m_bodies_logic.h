@@ -131,6 +131,7 @@ namespace m01::lg
 
     inline std::string pa_fam(const std::string& w, bool bolt = false)
     {
+        (void)bolt;
         std::string c;
         bool got = false;
         for (size_t i = 0; i + 9 <= w.size() && !got; i++)

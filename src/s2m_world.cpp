@@ -396,6 +396,8 @@ std::string dump_tables(const Tables& t)
 
 World::World(Env& env) : env_(env) { world_aux_map()[this] = WorldAux{}; }
 
+World::~World() { world_aux_map().erase(this); }
+
 bool World::load()
 {
     if (loaded_) return true;

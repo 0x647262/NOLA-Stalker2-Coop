@@ -67,9 +67,10 @@ namespace x0::hot
         if (g_down) return 0;
         g_down = true;
         int n = 0;
-        try { s2r::x0_stop(); ++n; } catch (...) {}
-        try { s2r::steam_stop_exit(); ++n; } catch (...) {}
-        try { s2m_downview_unload(); ++n; } catch (...) {}
+        int errs = 0;
+        try { s2r::x0_stop(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in x0_stop"); }
+        try { s2r::steam_stop_exit(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in steam_stop_exit"); }
+        try { s2m_downview_unload(); ++n; } catch (...) { ++errs; say(L"NOLA hot reload: exception in downview_unload"); }
         std::vector<std::function<void()>> d;
         std::vector<uint64_t> c;
         std::vector<Reg::Ufn> u;
@@ -83,7 +84,7 @@ namespace x0::hot
         }
         for (auto it = d.rbegin(); it != d.rend(); ++it)
         {
-            try { (*it)(); ++n; } catch (...) {}
+            try { (*it)(); ++n; } catch (...) { ++errs; }
         }
         for (uint64_t id : c)
             if (Unreal::Hook::UnregisterCallback(id)) ++n;
@@ -95,9 +96,10 @@ namespace x0::hot
                 ++gone;
                 continue;
             }
-            try { UObjectGlobals::UnregisterHook(r.f, r.ids); ++n; } catch (...) {}
+            try { UObjectGlobals::UnregisterHook(r.f, r.ids); ++n; } catch (...) { ++errs; }
         }
         if (gone) say(L"NOLA hot reload: " + std::to_wstring(gone) + L" hooked UFunctions were already gone (GC): not unregistered");
+        if (errs) say(L"NOLA hot reload: " + std::to_wstring(errs) + L" shutdown exception(s) caught");
         for (auto it = h.rbegin(); it != h.rend(); ++it)
             if ((*it)->isHooked() && (*it)->unHook()) ++n;
         return n;
@@ -368,7 +370,7 @@ namespace x0::hot
                     for (auto& r : recs)
                     {
                         std::vector<LuaMadeSimple::Lua*> hooks = r.hooks;
-                        cur_->on_lua_start(r.name, *r.lua, *r.main, *r.main, hooks);
+                        cur_->on_lua_start(r.name, *r.lua, *r.main, *r.async, hooks);
                     }
 #pragma warning(pop)
                 }

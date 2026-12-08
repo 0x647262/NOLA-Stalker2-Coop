@@ -5856,6 +5856,10 @@ namespace s2m_quest
         g_qit = QiTab();
         g_qlogBase.reset();
         g_qdropKey.reset();
+        g_evLoaded = 0;
+        g_ev.clear();
+        g_cuApply = false;
+        if (E) E->reset_qg();
     }
 
     void tick100()
@@ -6575,9 +6579,10 @@ namespace s2m_quest
             bool mq_sid(const std::string& sid) override { return s2m_lock::mq_sid(sid); }
             void cj_cause(const std::string& sid) override { s2m_travel_cj_on_remote_cause(sid); }
             void cj_before(const std::string& sid) override { s2m_travel_cj_before_start(sid); }
+            s2m_pop::QGuard qg_;
+            void reset_qg() override { qg_ = s2m_pop::QGuard(); }
             DeadRes qg_dead(Id pw, bool rebase) override
             {
-                static s2m_pop::QGuard g;
                 s2m_pop::QSense s;
                 x0::Ref p = R(pw);
                 s.pawn = pw;
@@ -6592,7 +6597,7 @@ namespace s2m_quest
                 }
                 s.ndDead = x0::iface().nd_dead && x0::iface().nd_dead();
                 s.lifeDown = x0::iface().local_downed && x0::iface().local_downed();
-                s2m_pop::QRes q = s2m_pop::qgDead(g, s, rebase);
+                s2m_pop::QRes q = s2m_pop::qgDead(qg_, s, rebase);
                 return DeadRes{q.skip, q.dropPending, q.rebase};
             }
             void qf_arm(const char* why) override { s2m_pop::qfArm(why); }

@@ -93,6 +93,7 @@ namespace s2nat
     void cfg_dupfix(int on);
     void cfg_cpcap(int cap);
     void cfg_dyncls(int on);
+    void cfg_log(int on);
     void cfg_inert(int on, int dsrc, uint64_t me, uint64_t pup, uint64_t tgt);
     bool inert(uint64_t a, int32_t uid, int on);
     struct ClsRow { std::string cls, kind, sid; double hpmax = 0, walk = 0, run = 0, sprint = 0, invis = 0; };

@@ -648,16 +648,18 @@ namespace s2n_join
         if (!write_atomic(bak, old)) { err = "backup nao gravou"; return false; }
         if (!write_atomic(tgt, k.data))
         {
-            write_atomic(tgt, old);
-            err = "copia por cima de " + guid + " nao conferiu (original devolvido)";
+            bool rb = write_atomic(tgt, old);
+            err = rb ? ("copia por cima de " + guid + " nao conferiu (original devolvido)")
+                     : ("copia por cima de " + guid + " nao conferiu e rollback falhou (backup em sx_backup_" + guid + ".sav)");
             return false;
         }
         std::string info = guid + ".sav <- save do host " + k.guid + " (pedido " + id + ", kh=" + std::to_string(k.kh) + ", campanha " + k.cid + "); original em sx_backup_" + guid + ".sav\n";
         write_cache_atomic(br + L"sx_backup.txt", info);
         if (!write_atomic(br + L"client_applied.txt", k.ap) || !write_atomic(br + L"n7ap_" + widen(guid) + L".txt", k.ap))
         {
-            write_atomic(tgt, old);
-            err = "client_applied.txt nao gravou (original devolvido)";
+            bool rb = write_atomic(tgt, old);
+            err = rb ? "client_applied.txt nao gravou (original devolvido)"
+                     : ("client_applied.txt nao gravou e rollback falhou (backup em sx_backup_" + guid + ".sav)");
             return false;
         }
         kh = k.kh;
@@ -1417,6 +1419,8 @@ namespace s2n_join_wsp
         std::atomic<uint64_t> cancelGen{0};
         std::string state = "none";
         std::string detail;
+        std::thread th;
+        bool shutdownReg = false;
     };
 
     Job& job()
@@ -1480,8 +1484,9 @@ namespace s2n_join_wsp
                         s2m_wpkg::write_atomic(br + L"wsp_backup.txt", info);
                         if (!s2m_wpkg::write_atomic(sav, out.file))
                         {
-                            s2m_wpkg::write_atomic(sav, cf);
-                            failMsg = "spliced save not written or read back wrong: original put back";
+                            bool rb = s2m_wpkg::write_atomic(sav, cf);
+                            failMsg = rb ? "spliced save not written or read back wrong: original put back"
+                                         : "spliced save not written and rollback failed (backup in wsp_backup.sav)";
                         }
                     }
                 }
@@ -1504,6 +1509,8 @@ namespace s2n_join_wsp
     }
 }
 
+extern "C" void s2n_join_api_wspcancel();
+
 extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string* dir, const std::string* guid, const std::string* file, bool own, bool strip, std::string* err)
 {
     uint64_t myGen = 0;
@@ -1511,13 +1518,32 @@ extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string*
     {
         if (!s2m_oodle::ready(*err)) return false;
         if (guid->size() != 32 || file->empty() || file->find_first_of("\\/:") != std::string::npos) { *err = "bad save or package name"; return false; }
+        std::thread oldTh;
+        bool regShutdown = false;
         {
             std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
             if (s2n_join_wsp::job().state == "run") { *err = "a splice is already running"; return false; }
+            oldTh = std::move(s2n_join_wsp::job().th);
             myGen = ++s2n_join_wsp::job().gen;
             s2n_join_wsp::job().state = "run";
             s2n_join_wsp::job().detail.clear();
+            if (!s2n_join_wsp::job().shutdownReg) { s2n_join_wsp::job().shutdownReg = true; regShutdown = true; }
         }
+        if (oldTh.joinable()) oldTh.join();
+#ifndef S2N_JOIN_TEST
+        if (regShutdown)
+            x0::hot::on_shutdown([] {
+                s2n_join_api_wspcancel();
+                std::thread t;
+                {
+                    std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
+                    t = std::move(s2n_join_wsp::job().th);
+                }
+                if (t.joinable()) t.join();
+            });
+#else
+        (void)regShutdown;
+#endif
         bool keepHostQ = x0::fi("wskeepqi", 1) == 1;
         std::set<std::string> qSids;
         if (keepHostQ)
@@ -1525,7 +1551,11 @@ extern "C" bool s2n_join_api_wspstart(const std::wstring* br, const std::string*
             const auto& ql = s2m_quest::qi_list();
             qSids.insert(ql.begin(), ql.end());
         }
-        std::thread(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip, keepHostQ, std::move(qSids)).detach();
+        std::thread nw(s2n_join_wsp::work, myGen, *br, s2n_join::widen(*dir), *guid, *file, own, strip, keepHostQ, std::move(qSids));
+        {
+            std::lock_guard<std::mutex> l(s2n_join_wsp::job().m);
+            s2n_join_wsp::job().th = std::move(nw);
+        }
         return true;
     }
     catch (...)

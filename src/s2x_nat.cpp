@@ -69,7 +69,7 @@ int g_cpvel = -1;
 int g_props = -1;
 int g_dupfix = -1;
         int g_ci = -1, g_cs = -1, g_nv = -1, g_qg = -1, g_fd = -1, g_da = -1, g_hk = -1, g_dk = -1, g_dp = -1, g_wd = -1, g_rh = -1, g_far = -1;
-        int g_cpcap = -1, g_dyncls = -1;
+        int g_cpcap = -1, g_dyncls = -1, g_natlog = -1;
         double g_farDead = -1;
         bool g_hostWasOn = false;
         bool g_hostMcWasOn = false;
@@ -558,6 +558,12 @@ int g_dupfix = -1;
             {
                 g_dyncls = dyncls;
                 s2nat::cfg_dyncls(dyncls);
+            }
+            int nl = fi("natlog", 0) == 1 ? 1 : 0;
+            if (nl != g_natlog)
+            {
+                g_natlog = nl;
+                s2nat::cfg_log(nl);
             }
             }
             bool cli = !is_host() && coop();

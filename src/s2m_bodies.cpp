@@ -871,13 +871,21 @@ namespace
         B.yawFor.reset();
     }
 
+    int quests_pending_seh(const uint8_t* p)
+    {
+        __try
+        {
+            if (!*reinterpret_cast<void* const*>(p + 0x580)) return 0;
+            return *reinterpret_cast<const int32_t*>(p + 0x588) - *reinterpret_cast<const int32_t*>(p + 0x5b4);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    }
     int quests_pending()
     {
         x0::Ref m = x0::first_of(L"ScenarioManager");
         auto* p = reinterpret_cast<const uint8_t*>(m.get());
         if (!p) return -1;
-        if (!*reinterpret_cast<void* const*>(p + 0x580)) return 0;
-        return *reinterpret_cast<const int32_t*>(p + 0x588) - *reinterpret_cast<const int32_t*>(p + 0x5b4);
+        return quests_pending_seh(p);
     }
 
     bool body_gate()
@@ -1741,12 +1749,18 @@ namespace
         __try { return std::memcmp(p, kFinBoneSig, sizeof kFinBoneSig) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
     std::atomic<uint64_t> g_abSrc{0}, g_abSrcCalls{0};
+    std::atomic<bool> g_finShuttingDown{false};
     void fin_detour(uint8_t* m)
     {
+        if (g_finShuttingDown.load(std::memory_order_acquire))
+        {
+            reinterpret_cast<void (*)(uint8_t*)>(g_finTramp)(m);
+            return;
+        }
         if ((uint64_t)m == g_abSrc.load(std::memory_order_relaxed)) g_abSrcCalls.fetch_add(1, std::memory_order_relaxed);
         bool flip = (m[0x771] & 2) != 0;
         reinterpret_cast<void (*)(uint8_t*)>(g_finTramp)(m);
-        if (!flip) return;
+        if (!flip || g_finShuttingDown.load(std::memory_order_acquire)) return;
         ro_post(m);
         ln_post(m);
         ab_post(m);
@@ -1771,6 +1785,10 @@ namespace
             LOG("NOLA pupanim: desvio de FinalizeBoneTransform exe+0x96a08 falhou: pose do braco e inclinacao NAO instaladas");
             return false;
         }
+        x0::hot::on_shutdown([] {
+            g_finShuttingDown.store(true, std::memory_order_release);
+            if (g_finDet && g_finDet->isHooked()) g_finDet->unHook();
+        });
         LOG("NOLA pupanim: FinalizeBoneTransform exe+0x96a08 desviado (pose do braco por item + inclinacao do tronco)");
         return true;
     }
@@ -4601,13 +4619,21 @@ namespace
         if (bcall(med, L"IsEmissionActive", on)) return tf(on);
         return "?";
     }
+    bool raw_i64_seh(const uint8_t* p, size_t off, int64_t& out)
+    {
+        __try
+        {
+            out = *reinterpret_cast<const int64_t*>(p + off);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
     bool raw_i64(const Ref& o, size_t off, int64_t& out)
     {
         if (!x0::is_a(o, L"Agent")) return false;
         x0::UObject* p = o.get();
         if (!p) return false;
-        out = *reinterpret_cast<const int64_t*>(reinterpret_cast<const uint8_t*>(p) + off);
-        return true;
+        return raw_i64_seh(reinterpret_cast<const uint8_t*>(p), off, out);
     }
     std::string cap_str(const char* key, int def)
     {

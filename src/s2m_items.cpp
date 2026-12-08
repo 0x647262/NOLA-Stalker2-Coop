@@ -1082,9 +1082,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             {
                 std::string head = txt.substr(0, 1000);
                 size_t c = head.rfind(',');
-                size_t cut = c == std::string::npos ? 1000 : c + 1;
-                chunks.push_back(txt.substr(0, cut - 1));
-                txt = cut < txt.size() ? txt.substr(cut) : std::string();
+                if (c == std::string::npos)
+                {
+                    chunks.push_back(txt.substr(0, 1000));
+                    txt = txt.substr(1000);
+                }
+                else
+                {
+                    chunks.push_back(txt.substr(0, c));
+                    txt = c + 1 < txt.size() ? txt.substr(c + 1) : std::string();
+                }
             }
             chunks.push_back(txt);
             return chunks;
@@ -7546,8 +7553,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.mc.gc.reset();
         }
         guarded("ptakeTick", st.c22err, " erro ", [] { ptakeTick(); });
-        guarded("lsTick", dummy, " erro ", [] { try { lsTick(); } catch (...) {} });
-        guarded("clTick", dummy, " erro ", [] { try { clTick(); } catch (...) {} });
+        guarded("lsTick", st.b6err, " erro ", [] { lsTick(); });
+        guarded("clTick", st.b6err, " erro ", [] { clTick(); });
         guarded("qgTick", st.qg.err, " erro ", [] { qgTick(); });
     }
 

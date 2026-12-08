@@ -352,7 +352,10 @@ namespace
             }
         }
         if (queued) g_ioCv.notify_one();
-        else x0::logf("NOLA fr: dump skipped (async queue busy) reason=%.*s", (int)reason.size(), reason.data());
+        else
+            x0::post([r = std::string(reason)] {
+                x0::logf("NOLA fr: dump skipped (async queue busy) reason=%s", r.c_str());
+            });
     }
 
     std::string status_line()
@@ -388,8 +391,19 @@ namespace
 
     Fam fam_of(std::string_view w)
     {
+        auto ieq = [](std::string_view a, std::string_view b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i)
+            {
+                unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+                if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+                if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+                if (ca != cb) return false;
+            }
+            return true;
+        };
         for (const auto& r : kFam)
-            if (w == r.word) return r.fam;
+            if (ieq(w, r.word)) return r.fam;
         return f_other;
     }
 

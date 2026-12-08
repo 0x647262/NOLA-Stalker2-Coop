@@ -15,10 +15,19 @@
     }
     inline auto ag_set(AgData* d, const uint32_t* ids, int n) -> void
     {
-        if (n <= 0) { d->on = 0; d->tid = 0xFFFFFFFFu; for (int k = 0; k < kAgTids - 1; ++k) d->tidx[k] = 0xFFFFFFFFu; return; }
+        if (n <= 0)
+        {
+            d->on = 0;
+            MemoryBarrier();
+            d->tid = 0xFFFFFFFFu;
+            for (int k = 0; k < kAgTids - 1; ++k) d->tidx[k] = 0xFFFFFFFFu;
+            return;
+        }
         d->on = 0;
+        MemoryBarrier();
         d->tid = ids[0];
         for (int k = 1; k < kAgTids; ++k) d->tidx[k - 1] = ids[k < n ? k : 0];
+        MemoryBarrier();
         d->on = 1;
     }
     inline auto ag_emit(uint8_t* st, uint8_t* base, AgData* d) -> AgStubs

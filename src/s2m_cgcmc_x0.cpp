@@ -61,7 +61,7 @@ namespace
     volatile LONG64 g_ring = 0;
     long long g_logHeld = -1;
     bool g_capLogged = false;
-    alignas(16) uint8_t g_scratch[0x400];
+    thread_local alignas(16) uint8_t g_scratch[0x400];
 
     bool corpse_seh(int64_t u, cgcmc::P& p)
     {

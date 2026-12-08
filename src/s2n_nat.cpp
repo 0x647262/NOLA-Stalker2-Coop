@@ -143,7 +143,7 @@ namespace
         int natspawn = 1;
         int natadopt = 1;
         int natlook = 1;
-        int natlog = 1;
+        int natlog = 0;
         int natcb = 1;
         int natmstop = 1;
         int natwound = 1, natwoundfix = 1, natdeathfx = 1;
@@ -1793,7 +1793,9 @@ namespace
                 if (it == names.end())
                 {
                     std::string s;
-                    try { s = w2u(FName(raw[r].idx, raw[r].num).ToString()); } catch (...) { s.clear(); }
+                    bool okName = false;
+                    try { s = w2u(FName(raw[r].idx, raw[r].num).ToString()); okName = true; } catch (...) { s.clear(); }
+                    if (!okName) continue;
                     if (!s2nlook::sc_name_ok(s) || !s2nlook::sc_name_gore(s)) s.clear();
                     it = names.emplace(key, s).first;
                 }
@@ -3717,10 +3719,28 @@ namespace
         uint8_t* stA = ss.a; uint8_t* stB = ss.b; uint8_t* stC = ss.c;
         FlushInstructionCache(GetCurrentProcess(), st, 0x1000);
         struct Site { uint8_t* at; uint8_t* to; size_t n; } sites[] = {{sA, stA, 12}, {sB, stB, 0x16}, {sC, stC, 0x13}};
+        struct Patched { uint8_t* at; std::vector<uint8_t> orig; };
+        std::vector<Patched> done;
+        auto restore_one = [](uint8_t* at, const std::vector<uint8_t>& orig) {
+            DWORD o = 0;
+            if (!VirtualProtect(at, orig.size(), PAGE_EXECUTE_READWRITE, &o)) return;
+            std::memcpy(at, orig.data(), orig.size());
+            VirtualProtect(at, orig.size(), o, &o);
+            FlushInstructionCache(GetCurrentProcess(), at, orig.size());
+        };
         for (auto& x : sites)
         {
             DWORD old = 0;
-            if (!VirtualProtect(x.at, x.n, PAGE_EXECUTE_READWRITE, &old)) { g_agState = "VirtualProtect falhou"; C.aggrop = 0; return; }
+            if (!VirtualProtect(x.at, x.n, PAGE_EXECUTE_READWRITE, &old))
+            {
+                for (auto it = done.rbegin(); it != done.rend(); ++it) restore_one(it->at, it->orig);
+                VirtualFree(st, 0, MEM_RELEASE);
+                g_agStub = nullptr;
+                g_agD = nullptr;
+                g_agState = "VirtualProtect falhou";
+                C.aggrop = 0;
+                return;
+            }
             uint8_t buf[0x16];
             std::memset(buf, 0x90, sizeof buf);
             buf[0] = 0xE9;
@@ -3729,14 +3749,14 @@ namespace
             std::vector<uint8_t> orig(x.at, x.at + x.n);
             std::memcpy(x.at, buf, x.n);
             VirtualProtect(x.at, x.n, old, &old);
-            x0::hot::on_shutdown([at = x.at, orig] {
-                DWORD o = 0;
-                if (!VirtualProtect(at, orig.size(), PAGE_EXECUTE_READWRITE, &o)) return;
-                std::memcpy(at, orig.data(), orig.size());
-                VirtualProtect(at, orig.size(), o, &o);
-                FlushInstructionCache(GetCurrentProcess(), at, orig.size());
-            });
+            done.push_back({x.at, std::move(orig)});
         }
+        x0::hot::on_shutdown([done = std::move(done), st, restore_one] {
+            for (auto it = done.rbegin(); it != done.rend(); ++it) restore_one(it->at, it->orig);
+            g_agD = nullptr;
+            g_agStub = nullptr;
+            VirtualFree(st, 0, MEM_RELEASE);
+        });
         FlushInstructionCache(GetCurrentProcess(), base + 0xaee000, 0x2000);
         g_agState = "on";
         logl("NOLA b200 aggrop: scorer FUN_140b83c56 player tests extended (exe+0xaeea43, +0xaeec03, +0xaeece9)");
@@ -4650,7 +4670,7 @@ namespace
     int g_maCopy = 0, g_maSkip = 0, g_mpCopy = 0, g_mpFree = 0;
     uintptr_t g_mpLastRet = 0;
     std::string g_mpLastWho = "-";
-    UObject* g_maCur = nullptr;
+    thread_local UObject* g_maCur = nullptr;
     const char* g_mpState = "nao instalado";
     const char* g_maState = "nao instalado";
     auto mem_eq_seh(const uint8_t* p, const uint8_t* b, size_t n) -> bool
@@ -4964,8 +4984,11 @@ namespace
         if (sp) { g_bE87 = e87; g_bTime = base + 0xa2c85a8; g_bState = "on"; }
         else
         {
-            if (g_bsDet) { g_bsDet->unHook(); } if (g_biDet) { g_biDet->unHook(); } if (g_bhDet) { g_bhDet->unHook(); }
-            if (g_bpDet) { g_bpDet->unHook(); } if (g_bvDet) { g_bvDet->unHook(); }
+            if (g_bsDet) { g_bsDet->unHook(); delete g_bsDet; g_bsDet = nullptr; g_bsTramp = 0; }
+            if (g_biDet) { g_biDet->unHook(); delete g_biDet; g_biDet = nullptr; g_biTramp = 0; }
+            if (g_bhDet) { g_bhDet->unHook(); delete g_bhDet; g_bhDet = nullptr; g_bhTramp = 0; }
+            if (g_bpDet) { g_bpDet->unHook(); delete g_bpDet; g_bpDet = nullptr; g_bpTramp = 0; }
+            if (g_bvDet) { g_bvDet->unHook(); delete g_bvDet; g_bvDet = nullptr; g_bvTramp = 0; }
             g_bState = !okE ? "bytes diferentes (exe novo?)" : !v ? "vf_370 falhou" : !pt ? "acfd68 falhou" : !h ? "6b73a6 falhou" : !i ? "ad6130 falhou" : "e88d2a falhou";
             C.natbullet = 0;
         }
@@ -6081,7 +6104,7 @@ namespace
     std::vector<CpLogEv> g_cpLogQ;
     auto cp_log_flush() -> void
     {
-        if (InterlockedExchange(&g_cpBleedNote, 0) != 0)
+        if (InterlockedExchange(&g_cpBleedNote, 0) != 0 && C.natlog)
             logl("NOLA cpbleed: suppressed native copy ArmorDamage/Bleeding/BleedingChance");
         std::vector<CpLogEv> q;
         AcquireSRWLockExclusive(&g_cpLogLock);
@@ -6091,7 +6114,7 @@ namespace
         ULONGLONG ct = GetTickCount64();
         if (ct - cpLogAt > 10000)
         {
-            if (cpLogTotal > 0)
+            if (C.natlog && cpLogTotal > 0)
             {
                 char sb[220];
                 snprintf(sb, sizeof sb, "NOLA cpdamage summary: hits=%d last_uid=%d last_pre_prot=%.2f", cpLogTotal, cpLastUid, cpLastKeep);
@@ -6100,7 +6123,7 @@ namespace
             LONG spTx = InterlockedExchange(&g_sp2Tx, 0);
             LONG spRats = InterlockedExchange(&g_sp2TxRats, 0);
             LONG spZero = InterlockedExchange(&g_sp2Zero, 0);
-            if (spTx > 0 || spZero > 0)
+            if (C.natlog && (spTx > 0 || spZero > 0))
             {
                 char sb[240];
                 snprintf(sb, sizeof sb, "NOLA natswarm client tx 10s: events=%ld rats=%ld zeroed=%ld last_uid=%ld last_dmg=%.2f",
@@ -6110,11 +6133,11 @@ namespace
             cpLogAt = ct; cpLogN = 0; cpLogTotal = 0;
         }
         if (q.empty()) return;
-        std::string diff = x0::flag("difficulty").str();
+        std::string diff = C.natlog ? x0::flag("difficulty").str() : std::string();
         for (const auto& ev : q)
         {
             ++cpLogTotal; cpLastUid = ev.uid; cpLastKeep = ev.keep;
-            if (cpLogN++ < 64)
+            if (C.natlog && cpLogN++ < 64)
             {
                 char cb[420];
                 std::string bone = ev.r.bi ? w2u(FName(ev.r.bi, 0u).ToString()) : std::string("None");
@@ -6444,43 +6467,48 @@ namespace
         ULONGLONG t = GetTickCount64();
         if (t - g_ddLogAt < 10000) return;
         g_ddLogAt = t;
-        if (!C.natlog) return;
-        if (g_ddTgtN || g_ddSentN || g_ddPupN)
+        LONG ddTgtN = InterlockedExchange(&g_ddTgtN, 0), ddKept = InterlockedExchange(&g_ddKept, 0);
+        LONG ddNoAtk = InterlockedExchange(&g_ddNoAtk, 0), ddHost = InterlockedExchange(&g_ddHost, 0);
+        LONG ddBleed = InterlockedExchange(&g_ddBleed, 0), ddRead = InterlockedExchange(&g_ddRead, 0);
+        LONG ddPupN = InterlockedExchange(&g_ddPupN, 0), ddSentN = InterlockedExchange(&g_ddSentN, 0);
+        double ddSum = 0;
+        AcquireSRWLockExclusive(&g_ddLock); ddSum = g_ddSumKept; g_ddSumKept = 0; ReleaseSRWLockExclusive(&g_ddLock);
+        LONG cpSeen = InterlockedExchange(&g_cpSeen, 0), cpDrop = InterlockedExchange(&g_cpDrop, 0);
+        LONG cpMaxN = InterlockedExchange(&g_cpMaxN, 0), cpFlinch = InterlockedExchange(&g_cpFlinch, 0);
+        LONG cpHpSet = InterlockedExchange(&g_cpHpSet, 0), cpHpOk = InterlockedExchange(&g_cpHpOk, 0), cpHpFail = InterlockedExchange(&g_cpHpFail, 0);
+        double cpHpErrMax = g_cpHpErrMax; g_cpHpErrMax = 0;
+        LONG killGun = InterlockedExchange(&g_killGun, 0), killFall = InterlockedExchange(&g_killFall, 0), killByp = InterlockedExchange(&g_killBypassHit, 0);
+        if (C.natlog)
         {
-            double sum;
-            AcquireSRWLockShared(&g_ddLock); sum = g_ddSumKept; ReleaseSRWLockShared(&g_ddLock);
-            char b[400];
-            snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (host): natdmg=%d (%s) golpes_no_alvo=%ld (consumidos) guardados=%ld dano=%.1f entradas_enviadas=%ld sem_atacante=%ld tiro_host=%ld sangramento=%ld falha_leitura=%ld golpes_no_boneco=%ld",
-                     C.natdmg, g_ddState, g_ddTgtN, g_ddKept, sum, g_ddSentN, g_ddNoAtk, g_ddHost, g_ddBleed, g_ddRead, g_ddPupN);
-            logl(b);
+            if (ddTgtN || ddSentN || ddPupN)
+            {
+                char b[400];
+                snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (host): natdmg=%d (%s) golpes_no_alvo=%ld (consumidos) guardados=%ld dano=%.1f entradas_enviadas=%ld sem_atacante=%ld tiro_host=%ld sangramento=%ld falha_leitura=%ld golpes_no_boneco=%ld",
+                         C.natdmg, g_ddState, ddTgtN, ddKept, ddSum, ddSentN, ddNoAtk, ddHost, ddBleed, ddRead, ddPupN);
+                logl(b);
+            }
+            if (g_dcRx)
+            {
+                char b[400];
+                snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (cliente): natdmg=%d (%s) entradas=%d novos=%d perdidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f morto=%d protecao=%d teto=%d los=%d sem_pawn=%d desligado=%d mal_formados=%d excecao=%d idade med=%.0f max=%.0f ms",
+                         C.natdmg, g_ddState, g_dcRx, g_dcNew, g_dcLost, g_dcOk, g_dcSum, g_dcHp, g_dcDead, g_dcProt, g_dcCap, g_dcLos, g_dcNoEnt, g_dcOff, g_dcBad, g_dcExc,
+                         g_dcOk ? g_dcAgeSum / g_dcOk : 0.0, g_dcAgeMax);
+                logl(b);
+            }
+            if (cpSeen || cpMaxN || cpHpSet)
+            {
+                char b[360];
+                snprintf(b, sizeof b, "NOLA natcpdmg 10 s (cliente): natcpdmg=%d copias_vivas_max=%ld golpes_nativos_nas_copias=%ld descartados=%ld reacao_sem_dano=%ld aplicados=%ld | natcphp=%d hp_espelhado=%ld ok=%ld falha=%ld erro_max_antes=%.1f",
+                         g_cpOn, cpMaxN, cpSeen, cpDrop, cpFlinch, cpSeen - cpDrop - cpFlinch, g_cpHp, cpHpSet, cpHpOk, cpHpFail, cpHpErrMax);
+                logl(b);
+            }
+            if (killGun || killFall || killByp)
+            {
+                char b[160];
+                snprintf(b, sizeof b, "NOLA natdeathfx 10 s (cliente): natdeathfx=%d gun=%ld fallback_apos_tiro=%ld bypass_dd=%ld", C.natdeathfx, killGun, killFall, (long)killByp);
+                logl(b);
+            }
         }
-        if (g_dcRx)
-        {
-            char b[400];
-            snprintf(b, sizeof b, "NOLA b206 natdmg 10 s (cliente): natdmg=%d (%s) entradas=%d novos=%d perdidos=%d aplicados=%d dano=%.1f hp_perdido=%.1f morto=%d protecao=%d teto=%d los=%d sem_pawn=%d desligado=%d mal_formados=%d excecao=%d idade med=%.0f max=%.0f ms",
-                     C.natdmg, g_ddState, g_dcRx, g_dcNew, g_dcLost, g_dcOk, g_dcSum, g_dcHp, g_dcDead, g_dcProt, g_dcCap, g_dcLos, g_dcNoEnt, g_dcOff, g_dcBad, g_dcExc,
-                     g_dcOk ? g_dcAgeSum / g_dcOk : 0.0, g_dcAgeMax);
-            logl(b);
-        }
-        if (g_cpSeen || g_cpMaxN || g_cpHpSet)
-        {
-            char b[360];
-            snprintf(b, sizeof b, "NOLA natcpdmg 10 s (cliente): natcpdmg=%d copias_vivas_max=%ld golpes_nativos_nas_copias=%ld descartados=%ld reacao_sem_dano=%ld aplicados=%ld | natcphp=%d hp_espelhado=%ld ok=%ld falha=%ld erro_max_antes=%.1f",
-                     g_cpOn, g_cpMaxN, g_cpSeen, g_cpDrop, g_cpFlinch, g_cpSeen - g_cpDrop - g_cpFlinch, g_cpHp, g_cpHpSet, g_cpHpOk, g_cpHpFail, g_cpHpErrMax);
-            logl(b);
-        }
-        if (g_killGun || g_killFall || g_killBypassHit)
-        {
-            char b[160];
-            snprintf(b, sizeof b, "NOLA natdeathfx 10 s (cliente): natdeathfx=%d gun=%ld fallback_apos_tiro=%ld bypass_dd=%ld", C.natdeathfx, g_killGun, g_killFall, (long)g_killBypassHit);
-            logl(b);
-        }
-        g_killGun = g_killFall = 0;
-        g_killBypassHit = 0;
-        g_cpSeen = g_cpDrop = g_cpMaxN = g_cpFlinch = 0;
-        g_cpHpSet = g_cpHpOk = g_cpHpFail = 0; g_cpHpErrMax = 0;
-        g_ddTgtN = g_ddKept = g_ddNoAtk = g_ddHost = g_ddBleed = g_ddRead = g_ddPupN = g_ddSentN = 0;
-        AcquireSRWLockExclusive(&g_ddLock); g_ddSumKept = 0; ReleaseSRWLockExclusive(&g_ddLock);
         g_dcRx = g_dcNew = g_dcLost = g_dcOk = g_dcDead = g_dcProt = g_dcCap = g_dcLos = g_dcExc = g_dcNoEnt = g_dcOff = g_dcBad = 0;
         g_dcSum = g_dcHp = g_dcAgeSum = g_dcAgeMax = 0;
     }
@@ -7815,16 +7843,19 @@ namespace
         g_inLogAt = now;
         long hits = 0;
         for (long v : g_dsCat) hits += v;
-        if (!g_inOn && !g_dsOn) return;
-        if (!C.natlog || (!hits && !g_inMaIn && !g_inMaHid && !g_inAdd && !g_inDrop && !g_dsBleed)) return;
-        std::string cs;
-        for (int i = 0; i < 10; ++i) if (g_dsCat[i]) cs += std::string(" ") + kDsCat[i] + "=" + std::to_string(g_dsCat[i]);
-        char b[600];
-        snprintf(b, sizeof b, "NOLA clinert 10 s: clinert=%d cldmgsrc=%d inertes=%zu novos=%ld largados=%ld segurar_ok=%ld falha=%ld ataques_cortados inerte=%ld escondido=%ld | golpes_no_jogador=%ld sangramento=%ld fila_cheia=%ld descartados_locais=%ld%s",
-                 g_inOn, g_dsOn, g_in.size(), g_inAdd, g_inDrop, g_inHoldOk, g_inHoldFail, g_inMaIn, g_inMaHid, hits, (long)g_dsBleed, (long)g_dsFull, (long)InterlockedExchange(&g_dsDropped, 0), cs.c_str());
-        logl(b);
+        LONG dsBleed = InterlockedExchange(&g_dsBleed, 0), dsFull = InterlockedExchange(&g_dsFull, 0);
+        LONG dsDrop = InterlockedExchange(&g_dsDropped, 0);
+        InterlockedExchange(&g_dsSeen, 0);
+        if ((g_inOn || g_dsOn) && C.natlog && (hits || g_inMaIn || g_inMaHid || g_inAdd || g_inDrop || dsBleed))
+        {
+            std::string cs;
+            for (int i = 0; i < 10; ++i) if (g_dsCat[i]) cs += std::string(" ") + kDsCat[i] + "=" + std::to_string(g_dsCat[i]);
+            char b[600];
+            snprintf(b, sizeof b, "NOLA clinert 10 s: clinert=%d cldmgsrc=%d inertes=%zu novos=%ld largados=%ld segurar_ok=%ld falha=%ld ataques_cortados inerte=%ld escondido=%ld | golpes_no_jogador=%ld sangramento=%ld fila_cheia=%ld descartados_locais=%ld%s",
+                     g_inOn, g_dsOn, g_in.size(), g_inAdd, g_inDrop, g_inHoldOk, g_inHoldFail, g_inMaIn, g_inMaHid, hits, (long)dsBleed, (long)dsFull, (long)dsDrop, cs.c_str());
+            logl(b);
+        }
         g_inAdd = g_inDrop = g_inHoldOk = g_inHoldFail = g_inMaIn = g_inMaHid = 0;
-        g_dsBleed = g_dsFull = g_dsSeen = 0;
         for (long& v : g_dsCat) v = 0;
     }
     auto inert_api(uintptr_t a, int32_t uid, int on) -> bool
@@ -9821,11 +9852,14 @@ namespace
                                " corpse=" + std::to_string((long long)e.h.x) + "," + std::to_string((long long)e.h.y) + "," + std::to_string((long long)e.h.zg) +
                                " copy_age=" + std::to_string((int)(now - e.takeAt)) + " action=kill copy";
                     });
-                    char b[260];
-                    snprintf(b, sizeof b, "NOLA natnpc: host uid=%d (_%s) morreu no host -> copia morta (%s %d) hp=%.1f corpse=%.0f,%.0f,%.0f copy_age=%.1f action=kill copy%s",
-                             e.h.uid, e.h.nm.c_str(), byGun ? "natdeathfx ReceiveDamageStruct type6 src2" : "XKillNpcByUID", e.luid, c_float(a, STR("GetHP"), -1.f), e.h.x, e.h.y,
-                             e.h.zg, now - e.takeAt, ST().c_str());
-                    logl(b);
+                    if (C.natlog)
+                    {
+                        char b[260];
+                        snprintf(b, sizeof b, "NOLA natnpc: host uid=%d (_%s) morreu no host -> copia morta (%s %d) hp=%.1f corpse=%.0f,%.0f,%.0f copy_age=%.1f action=kill copy%s",
+                                 e.h.uid, e.h.nm.c_str(), byGun ? "natdeathfx ReceiveDamageStruct type6 src2" : "XKillNpcByUID", e.luid, c_float(a, STR("GetHP"), -1.f), e.h.x, e.h.y,
+                                 e.h.zg, now - e.takeAt, ST().c_str());
+                        logl(b);
+                    }
                 }
                 else if (e.st == LIVE)
                 {
@@ -11401,6 +11435,7 @@ namespace s2nat
     void cfg_dupfix(int on) { C.natdupfix = on ? 1 : 0; }
     void cfg_cpcap(int cap) { C.natcpcap = std::clamp(cap, 64, kCpCap); }
     void cfg_dyncls(int on) { C.natdyncls = on ? 1 : 0; }
+    void cfg_log(int on) { C.natlog = on ? 1 : 0; }
     void cfg_kin(int kin, int ord, int stop, int req, int pin) { C.natkin = kin ? 1 : 0; C.natkinord = ord ? 1 : 0; C.natkinstop = stop ? 1 : 0; C.natkinreq = req ? 1 : 0; C.natkinpin = pin ? 1 : 0; }
     void cfg_inert(int on, int dsrc, uint64_t me, uint64_t pup, uint64_t tgt)
     {

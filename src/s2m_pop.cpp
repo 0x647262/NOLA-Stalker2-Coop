@@ -1038,9 +1038,18 @@ void tick1000()
     if (!g_env) return;
     loadCfg();
     g_beat++;
-    try { orphSweep(); } catch (...) {}
-    if (g_beat % 2 == 0) { try { alifeTick(); } catch (...) {} }
-    try { qfTick(); } catch (...) {}
+    auto run_guard = [&](const char* name, int& cnt, auto&& fn) {
+        try { fn(); }
+        catch (...)
+        {
+            if (++cnt <= 5 || cnt % 50 == 0)
+                g_env->log(std::string("NOLA alife: ") + name + " threw exception (#" + std::to_string(cnt) + ")");
+        }
+    };
+    static int eOrph = 0, eAlife = 0, eQf = 0;
+    run_guard("orphSweep", eOrph, [] { orphSweep(); });
+    if (g_beat % 2 == 0) run_guard("alifeTick", eAlife, [] { alifeTick(); });
+    run_guard("qfTick", eQf, [] { qfTick(); });
 }
 
 }

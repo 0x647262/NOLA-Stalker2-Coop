@@ -519,6 +519,7 @@ namespace
             reinterpret_cast<TrigRelFn>(exe() + kTrigRel)(g);
             return;
         }
+        bool decOk = true;
         __try
         {
             int* ref = reinterpret_cast<int*>(r.trig + 0xd0);
@@ -526,7 +527,9 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
+            decOk = false;
         }
+        if (!decOk) x0::log_every("qbranch_ref", 10.0, "NOLA qbranch: SEH exception decrementing trigger refcount");
     }
 
     void te_call(TeRaw& r)

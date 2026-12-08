@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <utility>
 #include <vector>
 #ifndef NOMINMAX
@@ -473,6 +474,8 @@ namespace x0
     {
         S2FR(fr::on_log(text));
         std::string line = "[NOLA:" + role() + "] " + std::string(text);
+        static std::mutex g_logMu;
+        std::lock_guard<std::mutex> lk(g_logMu);
         auto& s = in::log_sink();
         if (s.out) s.out(line);
         else
@@ -493,14 +496,20 @@ namespace x0
     }
     void log_every(std::string_view key, double secs, std::string_view text)
     {
+        static std::mutex g_everyMu;
         static std::unordered_map<std::string, std::pair<double, int>> m;
-        auto& e = m[std::string(key)];
-        double t = now();
-        if (e.first != 0 && t - e.first < secs) { ++e.second; return; }
-        if (e.second > 0) log(std::string(text) + " (+" + std::to_string(e.second) + " dropped)");
+        int dropped = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_everyMu);
+            auto& e = m[std::string(key)];
+            double t = now();
+            if (e.first != 0 && t - e.first < secs) { ++e.second; return; }
+            dropped = e.second;
+            e.first = t == 0 ? 1e-9 : t;
+            e.second = 0;
+        }
+        if (dropped > 0) log(std::string(text) + " (+" + std::to_string(dropped) + " dropped)");
         else log(text);
-        e.first = t == 0 ? 1e-9 : t;
-        e.second = 0;
     }
     bool log_n(int& counter, int max, std::string_view text)
     {

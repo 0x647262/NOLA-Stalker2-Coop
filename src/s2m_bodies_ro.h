@@ -45,8 +45,12 @@ namespace m01::ro
     inline void qnorm(double q[4])
     {
         double m = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        if (m > 0)
+        if (m > 0 && std::isfinite(m))
             for (int k = 0; k < 4; k++) q[k] /= m;
+        else
+        {
+            q[0] = 0; q[1] = 0; q[2] = 0; q[3] = 1;
+        }
     }
     inline Loc local(const Tf& p, const Tf& c)
     {
