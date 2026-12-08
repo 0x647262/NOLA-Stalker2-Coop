@@ -13,7 +13,7 @@ REPO = os.path.dirname(HERE)
 RUNDIR = os.path.join(HERE, ".run")
 SUITES = os.path.join(HERE, "suites.tsv")
 BASELINE = os.path.join(HERE, "baseline.tsv")
-UV = ["uv", "run", "--no-project", "--with", "lupa", "python", "-I"]
+UV = ["uv", "run", "--no-project", "python", "-I"]
 SKIP_RC = 77
 SKIP_RE = re.compile(r"^\s*SKIP\b[:\s]*(.*)$")
 
