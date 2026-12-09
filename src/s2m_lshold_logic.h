@@ -215,6 +215,11 @@ inline bool prefetch_valid(const std::string &id, double at, double now, double 
     return !id.empty() && std::isfinite(at) && std::isfinite(now) && now >= at && (now - at) < maxAge;
 }
 
+inline bool prefetch_expired(const std::string &id, double at, double now, double maxAge = 30.0)
+{
+    return !id.empty() && !prefetch_valid(id, at, now, maxAge);
+}
+
 inline bool read_raw_player_pos(const std::string &raw, float out[3])
 {
     if (!out || raw.size() < s2m_savefile::kMinRawBytes)
@@ -246,9 +251,11 @@ struct SpawnPosInput
     bool hasHostPkg = false;
     double hostPkg[3] = {0.0, 0.0, 0.0};
     bool sameCampaign = false;
+    bool allowClientPos = true;
     bool hasClientPos = false;
     double clientPos[3] = {0.0, 0.0, 0.0};
     double leashM = 350.0;
+    double maxDzCm = 2500.0;
     double xyMax = 5000000.0;
     double zMin = -20000.0;
     double zMax = 1000000.0;
@@ -287,16 +294,18 @@ inline SpawnPosOut decide_spawn_pos(const SpawnPosInput &in)
     if (!hasHost)
         return out;
 
-    const bool cliOk = in.sameCampaign && in.hasClientPos &&
+    const bool cliOk = in.allowClientPos && in.sameCampaign && in.hasClientPos &&
                        pos_in_world(in.clientPos[0], in.clientPos[1], in.clientPos[2], in.xyMax, in.zMin, in.zMax);
     if (cliOk)
     {
         const double dx = in.clientPos[0] - hx;
         const double dy = in.clientPos[1] - hy;
+        const double dz = std::fabs(in.clientPos[2] - hz);
         const double distCm = std::hypot(dx, dy);
         out.distM = distCm / 100.0;
         const double leashCm = (std::isfinite(in.leashM) && in.leashM > 0.0) ? (in.leashM * 100.0) : 0.0;
-        if (distCm <= leashCm)
+        const bool dzOk = std::isfinite(in.maxDzCm) && in.maxDzCm >= 0.0 && dz <= in.maxDzCm;
+        if (distCm <= leashCm && dzOk)
         {
             out.hasPos = true;
             out.pos[0] = static_cast<float>(in.clientPos[0]);

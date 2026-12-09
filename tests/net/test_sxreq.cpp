@@ -675,8 +675,105 @@ int main()
         }
         check(saw_legacy, "T5b: live rollback netbin=0 restores exact legacy ASCII #NN: parity");
 
+        // T5c (#3): Live toggle netbin 1 -> 0 -> 1 must NOT lock out T_NPCB!
+        host.set_netbin(true);
+        Sleep(25);
+        std::string re_x1 = "#H:host,v37,b205,Medium,hst1#SH:rebin#NN:t555200;r12000;h4;"
+                            "2002,1,99902,300,400,0,180,10,0,1,9500,abcd1234,2,0,0,0,0,0,0,0,Reenabled_Npc";
+        send_host_frame(3, 4.0, re_x1);
+        bool saw_reenabled = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            std::string tmp;
+            if (client.take_in(tmp, seq))
+            {
+                if (tmp.find("#NN:p1;") != std::string::npos && tmp.find("Reenabled_Npc") != std::string::npos)
+                {
+                    saw_reenabled = true;
+                    break;
+                }
+            }
+            Sleep(5);
+        }
+        check(saw_reenabled, "T5c: live netbin 1->0->1 resumes binary #NN:p1 delivery with zero lockout");
+
+        // T5d (#1): T_HDR arriving between T_NPCB and game-thread take_in() MUST NOT overwrite/lose unread #NN:/#NL:!
+        // Drain any pending messages first.
+        {
+            std::string drain;
+            while (client.take_in(drain, seq))
+            {
+            }
+        }
+        std::string f4_x1 = "#H:host,v37,b205,Medium,hst1#SH:f4_bin#NN:t555300;r12000;h4;"
+                            "3001,1,99903,500,600,0,45,0,0,1,8888,11223344,2,0,0,70001,131079,0,0,0,Survive_Npc;"
+                            "b3001,77,10,500,600,150,100,1,600,700,150#NL:3001=Look:/Game/T5d_Suit";
+        send_host_frame(4, 5.0, f4_x1);
+        // Wait for Client network thread to receive & render Frame 4 WITHOUT calling client.take_in()!
+        Sleep(50);
+        // Now send Frame 5 (T_HDR only, NO #NN:/#NL:) BEFORE game thread calls client.take_in()!
+        send_host_frame(5, 5.05, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f5");
+        // Wait for Client network thread to receive Frame 5 T_HDR and update in_text!
+        Sleep(50);
+
+        bool got_merged_f5 = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            std::string tmp;
+            if (client.take_in(tmp, seq))
+            {
+                if (tmp.find("#SH:hdr_only_f5") != std::string::npos && tmp.find("#NN:p1;") != std::string::npos &&
+                    tmp.find("Survive_Npc") != std::string::npos && tmp.find(";b3001,77,") != std::string::npos &&
+                    tmp.find("#NL:3001=Look:/Game/T5d_Suit") != std::string::npos)
+                {
+                    got_merged_f5 = true;
+                    break;
+                }
+            }
+            Sleep(5);
+        }
+        check(got_merged_f5,
+              "T5d: unread T_NPCB #NN:/#NL: (NPC+bullet+look) survives subsequent T_HDR overwrite until take_in()");
+
+        // Send Frame 6 (T_HDR only): already-consumed Frame 4 deltas MUST NOT re-emit!
+        send_host_frame(6, 5.10, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f6");
+        bool got_clean_f6 = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            std::string tmp;
+            if (client.take_in(tmp, seq))
+            {
+                if (tmp.find("#SH:hdr_only_f6") != std::string::npos)
+                {
+                    got_clean_f6 =
+                        (tmp.find(";b3001,77,") == std::string::npos && tmp.find("T5d_Suit") == std::string::npos &&
+                         tmp.find("#NN:p1;") == std::string::npos);
+                    break;
+                }
+            }
+            Sleep(5);
+        }
+        check(got_clean_f6, "T5d: consumed T_NPCB #NN:/#NL: deltas do NOT re-emit on subsequent T_HDR");
+
         host.stop();
         client.stop();
+    }
+    // T6 (#4): Verify data/mc_tags.tsv relays #WP: (PDA waypoints) in Hub mode.
+    {
+        std::string tsv;
+        for (const char *cand : {"data/mc_tags.tsv", "../../data/mc_tags.tsv", "../../../data/mc_tags.tsv"})
+        {
+            if (fs::exists(cand))
+            {
+                tsv = get(cand);
+                break;
+            }
+        }
+        auto rtags = relay_tags_d1(tsv);
+        check(!tsv.empty() && rtags.count("WP") == 1, "T6: data/mc_tags.tsv enables Hub relay=1 for #WP: waypoints");
     }
     fs::remove_all(d, ec);
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);

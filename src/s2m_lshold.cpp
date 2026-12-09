@@ -213,6 +213,22 @@ std::string sess_key()
     return std::to_string(s2r::x0_session_mode()) + "|" + s2r::x0_session_peer();
 }
 
+void clear_prefetch(bool cancelWant)
+{
+    const bool had = !g_prefetchId.empty();
+    g_prefetchId.clear();
+    g_prefetchAt = -1e9;
+    if (cancelWant && had && !g_h.on)
+    {
+        std::wstring br = x0::bridge_dir();
+        if (!br.empty())
+        {
+            std::string none;
+            s2n_join_api_want(&br, &none);
+        }
+    }
+}
+
 void track_joined()
 {
     std::string k = sess_key();
@@ -222,8 +238,7 @@ void track_joined()
             x0::logf("lshold.session act=reset sess=%s", lf_q(k).c_str());
         g_joined = false;
         g_sess = k;
-        g_prefetchId.clear();
-        g_prefetchAt = -1e9;
+        clear_prefetch(true);
         if (!x0::is_client() || !s2r::x0_active())
             return;
     }
@@ -305,8 +320,7 @@ void resume(Arr a, const char *how)
 
 void release_stock(const std::string &why)
 {
-    g_prefetchId.clear();
-    g_prefetchAt = -1e9;
+    clear_prefetch(false);
     std::wstring br = x0::bridge_dir();
     std::string none;
     s2n_join_api_want(&br, &none);
@@ -347,7 +361,7 @@ void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool ow
           std::set<std::string> qSids, lsh::SpawnPosInput spIn)
 {
     std::string raw, err, d;
-    if (spIn.sameCampaign && (spIn.hasHostLive || spIn.hasHostPkg))
+    if (spIn.allowClientPos && spIn.sameCampaign && (spIn.hasHostLive || spIn.hasHostPkg))
     {
         float cpos[3] = {};
         if (lsh::read_raw_player_pos(rc, cpos))
@@ -523,6 +537,7 @@ void take_pkg()
         spIn.hostPkg[2] = k.hostPos[2];
     }
     spIn.sameCampaign = sameCid;
+    spIn.allowClientPos = ownPos;
     spIn.leashM = leashM;
     spIn.xyMax = xyMax;
     spIn.zMin = zMin;
@@ -547,6 +562,8 @@ void tick()
     if (!g_h.on)
     {
         track_joined();
+        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, x0::now(), 30.0))
+            clear_prefetch(true);
         return;
     }
     double t = x0::now();
@@ -670,14 +687,13 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     const bool prefetched = lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, 30.0);
     if (prefetched)
     {
-        reqId = std::move(g_prefetchId);
-        g_prefetchId.clear();
-        g_prefetchAt = -1e9;
+        reqId = g_prefetchId;
+        clear_prefetch(false);
     }
     else
     {
-        g_prefetchId.clear();
-        g_prefetchAt = -1e9;
+        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, 30.0))
+            clear_prefetch(true);
         reqId = s2m_wpkg::world_id(lsh::epoch_ms());
         std::wstring br = x0::bridge_dir();
         if (!s2n_join_api_want(&br, &reqId))
@@ -761,8 +777,7 @@ extern "C" bool s2m_lshold_busy()
 extern "C" void s2m_lshold_rearm()
 {
     g_joined = false;
-    g_prefetchId.clear();
-    g_prefetchAt = -1e9;
+    clear_prefetch(true);
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     g_rearmPawn = pw.valid() ? pw.address() : 0;
     g_rearmUntil = x0::now() + 20.0;
@@ -779,11 +794,15 @@ extern "C" void s2m_lshold_prefetch()
     {
         g_joined = false;
         g_sess = k;
-        g_prefetchId.clear();
-        g_prefetchAt = -1e9;
+        clear_prefetch(true);
     }
     if (g_h.on || g_joined)
         return;
+    const double now = x0::now();
+    if (lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, 30.0))
+        return;
+    if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, 30.0))
+        clear_prefetch(true);
     std::wstring br = x0::bridge_dir();
     if (br.empty())
         return;
@@ -794,6 +813,6 @@ extern "C" void s2m_lshold_prefetch()
         return;
     }
     g_prefetchId = std::move(id);
-    g_prefetchAt = x0::now();
+    g_prefetchAt = now;
     x0::logf("lshold.prefetch ok=1 id=%s", g_prefetchId.c_str());
 }

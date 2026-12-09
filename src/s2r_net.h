@@ -231,6 +231,17 @@ class Sender
     double host_x_ = 0.0, host_y_ = 0.0, host_z_ = 0.0;
 };
 
+struct RenderX1Slot
+{
+    size_t pos = std::string::npos;
+    bool has_x1 = false;
+    bool prefix_comma = false;
+    bool has_ascii_nn = false;
+};
+
+std::string apply_bin_tags_to_json(const std::string &base_json, const RenderX1Slot &slot,
+                                   const bin::BinDeltaBatch &batch);
+
 class Assembler
 {
   public:
@@ -242,6 +253,8 @@ class Assembler
     };
     Err feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out = nullptr);
     bool render(const std::set<std::string> &local_need, double now, double dx, std::string &out, int pid = -1);
+    bool render_with_bin(const std::set<std::string> &local_need, double now, double dx, std::string &base_out,
+                         RenderX1Slot &slot, bin::BinDeltaBatch &bin_out, int pid = -1);
     AppCache apps;
     size_t npc_count() const
     {
@@ -299,6 +312,7 @@ class Assembler
     std::unordered_map<std::string, Npc> npcs_;
     bin::StrTable bin_str_;
     bin::NpcBinDecoder bin_dec_;
+    bool bin_reset_pending_ = false;
 };
 
 struct SxStats

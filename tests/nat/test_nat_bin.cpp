@@ -536,6 +536,379 @@ static void test_nn_nl_extract_and_full_subrecord_roundtrip()
           "format_bin_stats formats diagnostics");
 }
 
+static void test_audit_regressions()
+{
+    // #2: Cross-lane reordering (P0 arrives before delayed P1) + lane-change forces keyframe + no bogus future t
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        // Tick 1 (host_ms=100000): NPC 301 at 60m (T1 -> P1), NPC 302 at 60m (T1 -> P1)
+        NpcSnapshot s1;
+        s1.host_ms = 100000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        s1.hp_scale = 10000;
+        s1.npcs.push_back(make_npc(301, 6000, 0, 0, 0, 0, 0, kFlAlive, 10000, "T1_Shooter"));
+        s1.npcs.push_back(make_npc(302, 6100, 0, 0, 0, 0, 0, kFlAlive, 10000, "T1_Buddy"));
+
+        std::vector<std::string> t1_p0, t1_p1, t1_p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, t1_p0, t1_p1, t1_p2);
+        // Deliver initial keyframes so baselines exist
+        for (auto *v : {&t1_p0, &t1_p1, &t1_p2})
+            for (const auto &d : *v)
+            {
+                uint8_t tp = 0;
+                if (is_bin_pkt(d, tp))
+                    (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.0);
+            }
+        std::string nn, nl;
+        check(dec.take_rendered_tags(nn, nl), "#2 initial P1 tick rendered");
+
+        // Tick 2 (host_ms=100033): NPC 301 moves slightly on P1 (still T1, delta on P1) — HOLD THIS P1 PACKET!
+        NpcSnapshot s2 = s1;
+        s2.host_ms = 100033;
+        s2.npcs[0].x = 6050;
+        s2.npcs[0].hp = 9000;
+        s2.npcs[1].x = 6150;
+        s2.npcs[1].hp = 8500;
+        std::vector<std::string> t2_p0, t2_p1, t2_p2;
+        enc.encode(s2, interner, 0, 0, 0, 1.033, t2_p0, t2_p1, t2_p2);
+
+        // Tick 3 (host_ms=100066): NPC 301 shoots -> promoted to P0! MUST force keyframe since lane changed P1->P0!
+        NpcSnapshot s3 = s2;
+        s3.host_ms = 100066;
+        s3.npcs[0].x = 6120;
+        s3.npcs[0].hp = 7777;
+        s3.npcs[0].fl |= kFlShoot;
+        uint64_t keys_before = enc.stats.npcs_key;
+        std::vector<std::string> t3_p0, t3_p1, t3_p2;
+        enc.encode(s3, interner, 0, 0, 0, 1.066, t3_p0, t3_p1, t3_p2);
+        check(enc.stats.npcs_key > keys_before, "#2 P1->P0 lane transition forces keyframe");
+
+        // Deliver Tick 3 P0 FIRST (before delayed Tick 2 P1!)
+        for (const auto &d : t3_p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.066);
+        }
+        const NpcState *r301 = dec.find(301);
+        check(r301 != nullptr && r301->x == 6120 && r301->hp == 7777 && (r301->fl & kFlShoot) != 0,
+              "#2 P0 packet decodes exact position & state even when prior P1 was delayed");
+        check(dec.take_rendered_tags(nn, nl) && nn.find(";t100066;") != std::string::npos,
+              "#2 P0 tick consumed cleanly");
+
+        // Now deliver delayed Tick 2 P1 (host_ms=100033 < 100066):
+        // - NPC 301 (already at 100066) MUST NOT be corrupted back to x=6050/hp=9000!
+        // - NPC 302 (still at 100000 < 100033) SHOULD apply at x=6150/hp=8500 AND render with t100033 (NOT bogus future
+        // t100066!) AND NOT re-emit NPC 301!
+        for (const auto &d : t2_p1)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.080);
+        }
+        r301 = dec.find(301);
+        const NpcState *r302 = dec.find(302);
+        check(r301 != nullptr && r301->x == 6120 && r301->hp == 7777,
+              "#2 delayed P1 does not corrupt newer P0 baseline for UID 301");
+        check(r302 != nullptr && r302->x == 6150 && r302->hp == 8500,
+              "#2 delayed P1 still applies fresh record for UID 302 after advancing past stale UID 301");
+        check(dec.take_rendered_tags(nn, nl) && nn.find(";t100033;") != std::string::npos &&
+                  nn.find(";t100066;") == std::string::npos && nn.find(";301,") == std::string::npos &&
+                  nn.find(";302,") != std::string::npos,
+              "#2 delayed P1 uses its true host_ms (no bogus future t) and does not re-emit consumed UID 301");
+    }
+
+    // #3 (unit): RecipientEncoder::reset preserves monotonic lane_seq_ & NpcBinDecoder resets on epoch change
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        NpcSnapshot s1;
+        s1.host_ms = 500000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        s1.npcs.push_back(make_npc(401, 500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Epoch1_NPC"));
+        std::vector<std::string> p0, p1, p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.0);
+        }
+        check(dec.find(401) != nullptr, "#3 epoch 1 NPC decoded");
+
+        // Simulate live netbin 1->0->1 reset on host: interner resets (epoch 1->2), enc resets (monotonic lane_seq!)
+        interner.reset();
+        enc.reset(interner.epoch());
+        NpcSnapshot s2 = s1;
+        s2.host_ms = 501000;
+        s2.npcs[0].x = 777;
+        s2.npcs[0].sid = "Epoch2_NPC";
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        enc.encode(s2, interner, 0, 0, 0, 2.0, p0, p1, p2);
+        // Feed T_STR first (normal order), then T_NPCB — monotonic seq ensures zero lockout even after T_STR advances
+        // epoch!
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 2.0);
+        }
+        const NpcState *r = dec.find(401);
+        check(r != nullptr && r->x == 777 && r->sid == "Epoch2_NPC",
+              "#3 monotonic lane_seq survives reset when T_STR arrives before T_NPCB");
+
+        // Also verify decoder resets lane_seq & baselines if a brand new encoder starts at seq=1 with a new epoch
+        RecipientEncoder fresh_enc;
+        interner.reset();
+        fresh_enc.reset(interner.epoch());
+        NpcSnapshot s3 = s2;
+        s3.host_ms = 502000;
+        s3.npcs[0].x = 888;
+        s3.npcs[0].sid = "Epoch3_NPC";
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        fresh_enc.encode(s3, interner, 0, 0, 0, 3.0, p0, p1, p2);
+        // Feed T_NPCB BEFORE T_STR so decoder sees epoch change directly in feed() with lower seq=1!
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeNpcB)
+                check(dec.feed(d, cli_str, 3.0), "#3 decoder accepts lower seq on new epoch");
+        }
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeStr)
+                cli_str.feed_defs(d);
+        }
+        dec.resolve_pending(cli_str);
+        r = dec.find(401);
+        check(r != nullptr && r->x == 888 && r->sid == "Epoch3_NPC",
+              "#3 decoder resets lane_seq/baselines on epoch change even if seq restarts at 1");
+    }
+
+    // #5: Unresolved T_STR sid/nm survives intermediate non-kF_Ident delta tick
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        NpcSnapshot s1;
+        s1.host_ms = 600000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        NpcState n = make_npc(501, 1000, 0, 0, 0, 0, 0, kFlAlive, 10000, "Rare_Mod_SID");
+        n.nm = "CustomNamedNPC"; // non-numeric -> interned via T_STR
+        s1.npcs.push_back(n);
+
+        std::vector<std::string> p0, p1, p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        // Drop T_STR on tick 1, deliver only T_NPCB!
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeNpcB)
+                dec.feed(d, cli_str, 1.0);
+        }
+        check(cli_str.has_missing() && cli_str.missing_count() == 2, "#5 both sid & nm recorded missing");
+
+        // Tick 2: small position delta (NO kF_Ident!) arrives BEFORE T_STR resend
+        NpcSnapshot s2 = s1;
+        s2.host_ms = 600033;
+        s2.npcs[0].x += 50;
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        enc.encode(s2, interner, 0, 0, 0, 1.033, p0, p1, p2);
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeNpcB)
+                dec.feed(d, cli_str, 1.033);
+        }
+
+        // Tick 3: T_STR resend arrives -> BOTH sid and nm MUST still resolve!
+        std::string req;
+        check(cli_str.build_req(req) && enc.str_peer.on_request(req), "#5 T_STR request built & parsed");
+        std::vector<std::string> rp0, rp1;
+        enc.str_peer.flush_defs(interner, rp0, rp1);
+        for (const auto &d : rp0)
+            cli_str.feed_defs(d);
+        dec.resolve_pending(cli_str);
+        const NpcState *r = dec.find(501);
+        check(r != nullptr && r->x == 1050 && r->sid == "Rare_Mod_SID" && r->nm == "CustomNamedNPC",
+              "#5 unresolved T_STR sid & nm survive non-kF_Ident delta tick and resolve cleanly");
+    }
+
+    // #6: ;d beats delayed ;k (both same-batch ordering/stripping AND cross-tick delayed P2 presence)
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        NpcSnapshot s1;
+        s1.host_ms = 700000;
+        s1.has_radius = true;
+        s1.host_r = 15000.0;
+        s1.npcs.push_back(make_npc(601, 500, 0, 0, 0, 0, 0, kFlAlive, 10000, "KeepMe"));
+        s1.npcs.push_back(make_npc(602, 13000, 0, 0, 0, 0, 0, kFlAlive, 10000, "DespawnMe"));
+
+        std::vector<std::string> t1_p0, t1_p1, t1_p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, t1_p0, t1_p1, t1_p2);
+        // Deliver tick 1 P0, hold tick 1 P2 (which contains presence for 601 & 602!)
+        for (const auto &d : t1_p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.0);
+        }
+
+        // Tick 2 (host_ms=700033): UID 602 despawns on P0!
+        NpcSnapshot s2 = s1;
+        s2.host_ms = 700033;
+        s2.npcs.pop_back();
+        std::vector<std::string> t2_p0, t2_p1, t2_p2;
+        enc.encode(s2, interner, 0, 0, 0, 1.033, t2_p0, t2_p1, t2_p2);
+        // Feed Tick 2 P0 despawn AND delayed Tick 1 P2 presence into same unread batch
+        for (const auto &d : t2_p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeNpcB)
+                dec.feed(d, cli_str, 1.033);
+        }
+        for (const auto &d : t1_p2)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp) && tp == kTypeNpcB)
+                dec.feed(d, cli_str, 1.033);
+        }
+        std::string nn, nl;
+        check(dec.take_rendered_tags(nn, nl), "#6 rendered combined batch");
+        size_t pos_k = nn.find(";k");
+        size_t pos_d = nn.find(";d");
+        check(pos_d != std::string::npos && (pos_k == std::string::npos || pos_k < pos_d),
+              "#6 ;k is emitted BEFORE ;d");
+        // Verify 602 is in ;d and NOT in ;k!
+        std::string k_seg;
+        if (pos_k != std::string::npos)
+        {
+            size_t ke = nn.find(';', pos_k + 1);
+            k_seg = nn.substr(pos_k, ke == std::string::npos ? std::string::npos : ke - pos_k);
+        }
+        check(nn.find(";d602") != std::string::npos && k_seg.find("602") == std::string::npos,
+              "#6 despawned UID 602 stripped from ;k and retained in ;d");
+        check(dec.find(602) == nullptr, "#6 delayed P2 record did not resurrect despawned UID 602");
+
+        // Also test BinDeltaBatch::merge when presence and despawn arrive in separate batches
+        BinDeltaBatch b1, b2;
+        b1.dirty = true;
+        b1.presence[601] = 0;
+        b1.presence[602] = 3;
+        b2.dirty = true;
+        b2.despawns.insert(602);
+        b1.merge(std::move(b2));
+        check(b1.render(nn, nl), "#6 merged BinDeltaBatch rendered");
+        pos_k = nn.find(";k");
+        pos_d = nn.find(";d");
+        check(pos_k != std::string::npos && pos_d != std::string::npos && pos_k < pos_d &&
+                  nn.find(";d602") != std::string::npos &&
+                  nn.substr(pos_k, pos_d - pos_k).find("602") == std::string::npos,
+              "#6 BinDeltaBatch merge strips despawned UID from ;k and emits ;k before ;d");
+    }
+
+    // #9: Montage sequence IDs bs/ws > 65535 do not truncate to u16
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        NpcSnapshot s1;
+        s1.host_ms = 800000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        NpcState n = make_npc(701, 500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Seq32_NPC");
+        n.bs = 70001;
+        n.ws = 131079;
+        s1.npcs.push_back(n);
+
+        std::vector<std::string> p0, p1, p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.0);
+        }
+        const NpcState *r = dec.find(701);
+        check(r != nullptr && r->bs == 70001 && r->ws == 131079,
+              "#9 montage sequence IDs bs/ws > 65535 preserved as full int32");
+    }
+
+    // #13: StrInterner mid-tick kMaxId rollover headroom pre-check & uid == 0 safety
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        StrTable cli_str;
+        NpcBinDecoder dec;
+
+        // Fill interner close to kMaxId so a tick with 5 NPCs triggers headroom pre-check BEFORE encoding!
+        for (int i = 0; i < static_cast<int>(StrInterner::kMaxId) - 20; ++i)
+            interner.intern("pad_" + std::to_string(i));
+        uint16_t ep_before = interner.epoch();
+
+        NpcSnapshot s1;
+        s1.host_ms = 900000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        // Include two uid==0 rows + 3 valid UIDs with brand new strings
+        s1.npcs.push_back(make_npc(0, 100, 0, 0, 0, 0, 0, kFlAlive, 10000, "ZeroA"));
+        s1.npcs.push_back(make_npc(0, 200, 0, 0, 0, 0, 0, kFlAlive, 10000, "ZeroB"));
+        s1.npcs.push_back(make_npc(801, 300, 0, 0, 0, 0, 0, kFlAlive, 10000, "Rollover_SID_1"));
+        s1.npcs.push_back(make_npc(802, 400, 0, 0, 0, 0, 0, kFlAlive, 10000, "Rollover_SID_2"));
+        s1.npcs.push_back(make_npc(803, 500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Rollover_SID_3"));
+
+        std::vector<std::string> p0, p1, p2;
+        enc.encode(s1, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        check(interner.epoch() != ep_before && interner.size() < 16,
+              "#13 interner rolled over cleanly BEFORE encoding tick");
+
+        // Verify ALL packets in this tick have the exact same new epoch and decode cleanly
+        bool same_ep = true;
+        for (const auto &d : p0)
+        {
+            uint8_t tp = 0;
+            if (is_bin_pkt(d, tp))
+            {
+                BufR rr(d.substr(6));
+                uint16_t pkt_ep = 0;
+                rr.u16(pkt_ep);
+                if (pkt_ep != interner.epoch())
+                    same_ep = false;
+                (tp == kTypeStr) ? (void)cli_str.feed_defs(d) : (void)dec.feed(d, cli_str, 1.0);
+            }
+        }
+        check(same_ep, "#13 every T_STR and T_NPCB in rollover tick carries the single new epoch");
+        check(dec.npc_count() == 3 && dec.find(0) == nullptr && dec.find(801)->sid == "Rollover_SID_1" &&
+                  dec.find(802)->sid == "Rollover_SID_2" && dec.find(803)->sid == "Rollover_SID_3",
+              "#13 uid==0 skipped safely and all valid NPCs decode with exact post-rollover strings");
+    }
+}
+
 int main()
 {
     test_quantization_and_delta_overflow();
@@ -544,6 +917,7 @@ int main()
     test_explicit_despawn_and_presence();
     test_p0_unfragmented_budget_and_anti_starvation();
     test_nn_nl_extract_and_full_subrecord_roundtrip();
+    test_audit_regressions();
     std::printf("test_nat_bin: %s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

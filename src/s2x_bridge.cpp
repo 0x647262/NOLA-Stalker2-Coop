@@ -1275,6 +1275,7 @@ namespace
 {
 constexpr double kSlowProdTtl = 0.100; // 10 Hz producer cache for slow x1 tags
 constexpr double kSlowKeyGap = 2.5;    // 2.5 s keyframe interval (matching HC)
+constexpr double kSlowPulse = 0.20;    // 200 ms emit burst (~6 ticks at 30 Hz, matching #X: kXPulse)
 
 bool is_slow_cache_tag(std::string_view tag)
 {
@@ -1286,17 +1287,19 @@ bool is_slow_omit_tag(std::string_view tag)
     // Verified latch-safe AND not in nr_tag (NetRel):
     // - EV:  s2m_quest.cpp ignores absent EV.
     // - QB:  s2m_quest_x0.cpp + s2m_quest.cpp ignore absent QB.
-    // - MH:  s2m_session.cpp only updates P.detail when non-empty.
     // - IDS: s2m_items_drop.inc returns immediately when IDS is absent.
+    // MH is intentionally NOT omitted because Session::outManifestDetail() already
+    // self-throttles to 0.20 s bursts every 30 s, and #MH is first dropped under MTU pressure.
     // QI is intentionally NOT omitted because it is in nr_tag() (NetRel); omitting it
     // before NetRel triggers spurious #RS: resends on every emit and 2.5 s keyframe.
-    return tag == "EV" || tag == "QB" || tag == "MH" || tag == "IDS";
+    return tag == "EV" || tag == "QB" || tag == "IDS";
 }
 
 struct SlowEmitSlot
 {
     std::string lastSent;
     double lastSentAt = -1e9;
+    double pulseUntil = -1e9;
     std::string forceKey;
 };
 
@@ -1318,16 +1321,39 @@ struct SlowBridge
     nola::StrMap<SlowTagState> tags;
 };
 
+struct SlowStore
+{
+    std::mutex mu;
+    std::unordered_map<const Bridge *, SlowBridge> map;
+    static std::atomic<bool> &alive()
+    {
+        static std::atomic<bool> a{false};
+        return a;
+    }
+    SlowStore()
+    {
+        alive().store(true, std::memory_order_release);
+    }
+    ~SlowStore()
+    {
+        alive().store(false, std::memory_order_release);
+    }
+};
+
+SlowStore &slow_store()
+{
+    static SlowStore s;
+    return s;
+}
+
 std::mutex &slow_mu()
 {
-    static std::mutex m;
-    return m;
+    return slow_store().mu;
 }
 
 std::unordered_map<const Bridge *, SlowBridge> &slow_map()
 {
-    static std::unordered_map<const Bridge *, SlowBridge> m;
-    return m;
+    return slow_store().map;
 }
 
 SlowBridge &slow_bridge_locked(const Bridge &b)
@@ -1391,6 +1417,7 @@ bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std:
     {
         slot.lastSent.clear();
         slot.lastSentAt = -1e9;
+        slot.pulseUntil = -1e9;
         return false;
     }
     const bool forced = (pkey != slot.forceKey);
@@ -1402,11 +1429,30 @@ bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std:
     {
         slot.lastSent = val;
         slot.lastSentAt = t;
+        slot.pulseUntil = t + kSlowPulse;
         return true;
     }
+    if (t <= slot.pulseUntil)
+        return true;
     return false;
 }
 } // namespace
+
+Bridge::~Bridge()
+{
+    if (!SlowStore::alive().load(std::memory_order_acquire))
+        return;
+    std::lock_guard<std::mutex> lk(slow_mu());
+    slow_map().erase(this);
+}
+
+size_t slow_map_size_for_test()
+{
+    if (!SlowStore::alive().load(std::memory_order_acquire))
+        return 0;
+    std::lock_guard<std::mutex> lk(slow_mu());
+    return slow_map().size();
+}
 
 void Bridge::run_producers()
 {
@@ -2405,6 +2451,7 @@ void coop_session_reset()
     B.my_x1.clear();
     B.vx1.clear();
     B.proto_err.clear();
+    if (in::SlowStore::alive().load(std::memory_order_acquire))
     {
         std::lock_guard<std::mutex> slk(in::slow_mu());
         in::slow_map().erase(&B);

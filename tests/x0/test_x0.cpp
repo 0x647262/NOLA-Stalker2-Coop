@@ -1856,7 +1856,7 @@ static void t_slow_x1_tags()
               x1_first(x0_0, "IDS", tmp) && tmp == vIDS,
           "#18 slow tags: initial tick emits EV/QB/QI/MH/IDS");
 
-    // t = 10.033 and 10.066 (< 100 ms): slow producers cached; EV/QB/MH/IDS omitted; QI kept (nr_tag!)
+    // t = 10.033 and 10.066 (< 100 ms): slow producers cached; EV/QB/IDS still emit during 0.20 s pulse; QI & MH kept
     clk = 10.033;
     H.run_producers();
     std::string x0_1 = H.make_x1(clk);
@@ -1865,55 +1865,85 @@ static void t_slow_x1_tags()
     std::string x0_2 = H.make_x1(clk);
     check(cH == 3 && cEV == 1 && cQB == 1 && cQI == 1 && cMH == 1 && cIDS == 1,
           "#18 slow tags: 10 Hz producer cache skips slow producers within 100 ms");
-    check(!x1_first(x0_1, "EV", tmp) && !x1_first(x0_1, "QB", tmp) && !x1_first(x0_1, "MH", tmp) &&
-              !x1_first(x0_1, "IDS", tmp) && x1_first(x0_1, "QI", tmp) && tmp == vQI,
-          "#18 slow tags: EV/QB/MH/IDS omitted while unchanged; QI retained for NetRel safety");
-    check(!x1_first(x0_2, "IDS", tmp) && x1_first(x0_2, "H", tmp), "#18 slow tags: H still emitted every frame");
+    check(x1_first(x0_1, "EV", tmp) && tmp == vEV && x1_first(x0_1, "QB", tmp) && tmp == vQB &&
+              x1_first(x0_1, "MH", tmp) && tmp == vMH && x1_first(x0_1, "IDS", tmp) && tmp == vIDS &&
+              x1_first(x0_1, "QI", tmp) && tmp == vQI,
+          "#18 slow tags: EV/QB/IDS continue emitting during 0.20 s pulse; QI and MH retained");
+    check(x1_first(x0_2, "IDS", tmp) && x1_first(x0_2, "H", tmp),
+          "#18 slow tags: IDS still pulsing at +66 ms and H emitted every frame");
 
-    // t = 10.105 (>= 100 ms): slow producers refresh, still unchanged -> EV/QB/MH/IDS still omitted
+    // t = 10.105 (>= 100 ms, still <= 10.200 pulse): slow producers refresh and pulse continues
     clk = 10.105;
     H.run_producers();
     std::string x0_3 = H.make_x1(clk);
     check(cEV == 2 && cQB == 2 && cQI == 2 && cMH == 2 && cIDS == 2,
           "#18 slow tags: slow producers refresh after 100 ms");
-    check(!x1_first(x0_3, "EV", tmp) && !x1_first(x0_3, "QB", tmp) && !x1_first(x0_3, "MH", tmp) &&
-              !x1_first(x0_3, "IDS", tmp),
-          "#18 slow tags: unchanged payloads remain omitted after 100 ms refresh");
+    check(x1_first(x0_3, "EV", tmp) && x1_first(x0_3, "QB", tmp) && x1_first(x0_3, "MH", tmp) &&
+              x1_first(x0_3, "IDS", tmp),
+          "#18 slow tags: EV/QB/IDS still emitted inside 0.20 s pulse window");
 
-    // t = 12.400 (< 2.5 s keyframe): still omitted
+    // t = 10.233 (> 10.200 pulse): EV/QB/IDS now omitted; MH & QI NOT omitted
+    clk = 10.233;
+    H.run_producers();
+    std::string x0_3b = H.make_x1(clk);
+    check(!x1_first(x0_3b, "EV", tmp) && !x1_first(x0_3b, "QB", tmp) && !x1_first(x0_3b, "IDS", tmp) &&
+              x1_first(x0_3b, "MH", tmp) && tmp == vMH && x1_first(x0_3b, "QI", tmp) && tmp == vQI,
+          "#18 slow tags: EV/QB/IDS omitted after 0.20 s pulse; MH and QI not omitted");
+
+    // t = 12.400 (< 2.5 s keyframe): EV/QB/IDS still omitted; MH still emitted
     clk = 12.400;
     H.run_producers();
     std::string x0_4 = H.make_x1(clk);
-    check(!x1_first(x0_4, "EV", tmp) && !x1_first(x0_4, "IDS", tmp),
-          "#18 slow tags: still omitted at 2.4 s before keyframe");
+    check(!x1_first(x0_4, "EV", tmp) && !x1_first(x0_4, "IDS", tmp) && x1_first(x0_4, "MH", tmp) && tmp == vMH,
+          "#18 slow tags: EV/IDS still omitted at 2.4 s before keyframe; MH kept");
 
-    // t = 12.500 (>= 2.5 s keyframe): EV/QB/MH/IDS re-emitted
+    // t = 12.500 (>= 2.5 s keyframe): EV/QB/IDS re-emitted for a 0.20 s pulse
     clk = 12.500;
     H.run_producers();
     std::string x0_5 = H.make_x1(clk);
     check(x1_first(x0_5, "EV", tmp) && tmp == vEV && x1_first(x0_5, "QB", tmp) && tmp == vQB &&
               x1_first(x0_5, "MH", tmp) && tmp == vMH && x1_first(x0_5, "IDS", tmp) && tmp == vIDS,
-          "#18 slow tags: 2.5 s keyframe re-emits EV/QB/MH/IDS");
+          "#18 slow tags: 2.5 s keyframe re-emits EV/QB/IDS");
 
-    // t = 12.533: omitted again right after keyframe
-    clk = 12.533;
+    // t = 12.600 (inside keyframe 0.20 s pulse): still emitted
+    clk = 12.600;
+    H.run_producers();
+    std::string x0_5b = H.make_x1(clk);
+    check(x1_first(x0_5b, "EV", tmp) && x1_first(x0_5b, "QB", tmp) && x1_first(x0_5b, "IDS", tmp),
+          "#18 slow tags: keyframe pulses for 0.20 s");
+
+    // t = 12.733 (past keyframe 0.20 s pulse): omitted again
+    clk = 12.733;
     H.run_producers();
     std::string x0_6 = H.make_x1(clk);
-    check(!x1_first(x0_6, "IDS", tmp) && !x1_first(x0_6, "EV", tmp),
-          "#18 slow tags: omitted again right after keyframe");
+    check(!x1_first(x0_6, "IDS", tmp) && !x1_first(x0_6, "EV", tmp) && !x1_first(x0_6, "QB", tmp) &&
+              x1_first(x0_6, "MH", tmp),
+          "#18 slow tags: omitted again after keyframe 0.20 s pulse; MH still emitted");
 
-    // Change IDS payload at t = 12.650 (> 100 ms): emits IDS immediately while others stay omitted
+    // Change IDS payload at t = 12.850 (> 100 ms): pulses IDS for 0.20 s while others stay omitted
     vIDS = "V;ep1;2|E;1.1;0;1;Med;2;0;0;0;m";
-    clk = 12.650;
+    clk = 12.850;
     H.run_producers();
     std::string x0_7 = H.make_x1(clk);
     check(x1_first(x0_7, "IDS", tmp) && tmp == vIDS && !x1_first(x0_7, "EV", tmp) && !x1_first(x0_7, "QB", tmp),
           "#18 slow tags: changed IDS emits immediately while unchanged EV/QB stay omitted");
 
-    // Peer reconnect / session increment at t = 12.680 (< 100 ms since last run): refreshes producer AND emits all
+    clk = 12.950;
+    H.run_producers();
+    std::string x0_7b = H.make_x1(clk);
+    check(x1_first(x0_7b, "IDS", tmp) && tmp == vIDS && !x1_first(x0_7b, "EV", tmp) && !x1_first(x0_7b, "QB", tmp),
+          "#18 slow tags: changed IDS continues pulsing during 0.20 s window");
+
+    clk = 13.080;
+    H.run_producers();
+    std::string x0_7c = H.make_x1(clk);
+    check(!x1_first(x0_7c, "IDS", tmp) && !x1_first(x0_7c, "EV", tmp) && !x1_first(x0_7c, "QB", tmp),
+          "#18 slow tags: changed IDS suppresses after 0.20 s pulse expires");
+
+    // Peer reconnect / session increment at t = 13.110 (< 100 ms since last run): refreshes producer AND emits all
     int evBefore = cEV;
     H.vw[0].peer.p.sessions = 2;
-    clk = 12.680;
+    clk = 13.110;
     H.run_producers();
     std::string x0_8 = H.make_x1(clk);
     check(cEV == evBefore + 1, "#18 slow tags: peer session change bypasses 100 ms producer cache");
@@ -1956,6 +1986,49 @@ static void t_slow_x1_tags()
               x1_first(Hub.vx1[0], "EV", tmp) && tmp == "1,0;1:v1" && x1_first(Hub.vx1[0], "IDS", tmp) &&
               tmp == "V;ep;1",
           "#18 hub: view 1 reconnect emits EV/IDS to view 1 only, keeping view 0 omitted");
+
+    // Bridge::~Bridge() cleans up slow_map() on destruction (no memory/address-reuse leak).
+    const size_t mapBefore = slow_map_size_for_test();
+    {
+        alignas(Bridge) unsigned char raw[sizeof(Bridge)];
+        Bridge *b1 = new (raw) Bridge();
+        b1->sid = "502-reuse";
+        b1->nonce = "cc5566";
+        b1->vw[0].peer.p.state = Peer::up;
+        b1->vw[0].peer.p.live = true;
+        b1->vw[0].peer.p.id = "c/1";
+        b1->vw[0].peer.p.sessions = 1;
+        b1->own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,cc5566"); }, "", false});
+        b1->own.push_back({Mod::x0, "EV", [] { return std::string("1,0;1:evR"); }, "", false});
+        clk = 30.0;
+        b1->run_producers();
+        std::string r1 = b1->make_x1(clk);
+        check(x1_first(r1, "EV", tmp) && slow_map_size_for_test() == mapBefore + 1,
+              "#18 slow_map: Bridge entry inserted on emit");
+        clk = 30.3;
+        b1->run_producers();
+        std::string r2 = b1->make_x1(clk);
+        check(!x1_first(r2, "EV", tmp), "#18 slow_map: entry suppresses after pulse before destruction");
+        b1->~Bridge();
+        check(slow_map_size_for_test() == mapBefore, "#18 slow_map: ~Bridge() erases entry on destruction");
+
+        // Reconstruct at the exact same address with identical sid/nonce/tag at t=30.3 -> must emit fresh!
+        Bridge *b2 = new (raw) Bridge();
+        b2->sid = "502-reuse";
+        b2->nonce = "cc5566";
+        b2->vw[0].peer.p.state = Peer::up;
+        b2->vw[0].peer.p.live = true;
+        b2->vw[0].peer.p.id = "c/1";
+        b2->vw[0].peer.p.sessions = 1;
+        b2->own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,cc5566"); }, "", false});
+        b2->own.push_back({Mod::x0, "EV", [] { return std::string("1,0;1:evR"); }, "", false});
+        b2->run_producers();
+        std::string r3 = b2->make_x1(clk);
+        check(x1_first(r3, "EV", tmp) && tmp == "1,0;1:evR",
+              "#18 slow_map: reused Bridge address starts clean and emits immediately");
+        b2->~Bridge();
+        check(slow_map_size_for_test() == mapBefore, "#18 slow_map: second ~Bridge() cleans up");
+    }
 
     sched().clock = nullptr;
     fset("netrel", Val::I(1), "test");

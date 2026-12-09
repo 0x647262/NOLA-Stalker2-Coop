@@ -438,14 +438,11 @@ std::wstring vault_dir()
     return d;
 }
 
-struct CloudMirrorState
+struct CloudMirrorState : cloud::MirrorQueue
 {
-    std::mutex mu;
     PTP_WORK work = nullptr;
-    std::atomic<bool> stopping{false};
     bool restoreDone = false;
     std::wstring lastMirrorDir;
-    std::unordered_map<std::wstring, std::optional<std::string>> pending;
 } CM;
 
 bool is_win_dir(const std::wstring &p)
@@ -481,16 +478,19 @@ std::wstring resolve_mirror_dir()
     return wdir + wplat + L"\\" + wcd + L"\\Host\\NolaMeta\\";
 }
 
-VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
+void cloud_drain_pending()
 {
-    while (!CM.stopping.load(std::memory_order_acquire))
+    for (;;)
     {
-        std::unordered_map<std::wstring, std::optional<std::string>> batch;
+        std::unordered_map<std::wstring, cloud::PendingOp> batch;
+        bool doPrune = false;
         {
             std::lock_guard<std::mutex> lk(CM.mu);
-            if (CM.pending.empty())
+            if (CM.pending.empty() && !CM.prunePending)
                 break;
             batch.swap(CM.pending);
+            doPrune = CM.prunePending;
+            CM.prunePending = false;
         }
         std::wstring mdir = resolve_mirror_dir();
         std::wstring bdir = x0::bridge_dir();
@@ -498,73 +498,92 @@ VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
             continue;
         std::filesystem::path mpath(mdir);
         std::filesystem::path bpath(bdir);
-        for (const auto &kv : batch)
-        {
-            if (CM.stopping.load(std::memory_order_acquire))
-                break;
-            if (kv.second.has_value())
-            {
-                if (cloud::mirror_bytes(mpath, kv.first, *kv.second))
-                {
-                    std::wstring savName;
-                    if (cloud::local_to_mirror_name(kv.first, savName))
-                    {
-                        std::error_code ec;
-                        auto mt = std::filesystem::last_write_time(bpath / kv.first, ec);
-                        if (!ec)
-                            std::filesystem::last_write_time(mpath / savName, mt, ec);
-                    }
-                }
-            }
-            else
-            {
-                cloud::mirror_file(bpath, mpath, kv.first);
-            }
-        }
+        std::lock_guard<std::mutex> ioLk(CM.ioMu);
+        cloud::apply_batch(bpath, mpath, batch, doPrune, kMaxKeepFiles);
     }
+}
+
+VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
+{
+    cloud_drain_pending();
 }
 
 void cloud_init_worker()
 {
     std::lock_guard<std::mutex> lk(CM.mu);
-    CM.stopping.store(false, std::memory_order_release);
+    CM.accepting.store(true, std::memory_order_release);
     if (!CM.work)
         CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
 }
 
 void cloud_shutdown_worker()
 {
-    CM.stopping.store(true, std::memory_order_release);
     PTP_WORK w = nullptr;
     {
         std::lock_guard<std::mutex> lk(CM.mu);
+        CM.accepting.store(false, std::memory_order_release);
         w = CM.work;
         CM.work = nullptr;
-        CM.pending.clear();
     }
     if (w)
     {
-        WaitForThreadpoolWorkCallbacks(w, TRUE);
+        WaitForThreadpoolWorkCallbacks(w, FALSE);
         CloseThreadpoolWork(w);
     }
+    cloud_drain_pending();
 }
 
 void cloud_enqueue(const std::wstring &localRel, std::optional<std::string> bytes)
 {
-    if (!x0::is_host() || localRel.empty() || CM.stopping.load(std::memory_order_acquire))
+    if (!x0::is_host() || localRel.empty() || !CM.accepting.load(std::memory_order_acquire))
         return;
     std::wstring savName;
     if (!cloud::local_to_mirror_name(localRel, savName))
         return;
+    cloud::PendingOp op;
+    op.bytes = std::move(bytes);
+    if (op.bytes.has_value())
+    {
+        std::wstring bdir = x0::bridge_dir();
+        if (!bdir.empty())
+        {
+            std::error_code ec;
+            auto mt = std::filesystem::last_write_time(std::filesystem::path(bdir) / localRel, ec);
+            if (!ec)
+                op.mtime = mt;
+        }
+    }
     std::lock_guard<std::mutex> lk(CM.mu);
-    if (CM.stopping.load(std::memory_order_acquire))
+    if (!CM.accepting.load(std::memory_order_acquire))
         return;
+    CM.pending[localRel] = std::move(op);
     if (!CM.work)
         CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
-    if (!CM.work)
+    if (CM.work)
+        SubmitThreadpoolWork(CM.work);
+}
+
+void cloud_enqueue_prune(const std::vector<std::wstring> &removedRels)
+{
+    if (!x0::is_host() || !CM.accepting.load(std::memory_order_acquire))
         return;
-    CM.pending[localRel] = std::move(bytes);
-    SubmitThreadpoolWork(CM.work);
+    std::lock_guard<std::mutex> lk(CM.mu);
+    if (!CM.accepting.load(std::memory_order_acquire))
+        return;
+    for (const auto &rel : removedRels)
+    {
+        std::wstring savName;
+        if (!cloud::local_to_mirror_name(rel, savName))
+            continue;
+        cloud::PendingOp op;
+        op.remove = true;
+        CM.pending[rel] = std::move(op);
+    }
+    CM.prunePending = true;
+    if (!CM.work)
+        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
+    if (CM.work)
+        SubmitThreadpoolWork(CM.work);
 }
 
 void prune_vault(const std::wstring &dir)
@@ -588,8 +607,14 @@ void prune_vault(const std::wstring &dir)
     if (files.size() <= kMaxKeepFiles + 20)
         return;
     std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    std::vector<std::wstring> removedRels;
+    removedRels.reserve(files.size() - kMaxKeepFiles);
     for (size_t i = kMaxKeepFiles; i < files.size(); ++i)
+    {
         DeleteFileW((dir + files[i].second).c_str());
+        removedRels.push_back(L"vault\\" + files[i].second);
+    }
+    cloud_enqueue_prune(removedRels);
 }
 
 // -------------------------------------------------------------------------
@@ -2543,7 +2568,7 @@ void cloud_restore_on_boot()
         CM.restoreDone = true;
         CM.lastMirrorDir = mdir;
     }
-    cloud::RestoreReport rep = cloud::restore_from_mirror(std::filesystem::path(bdir), std::filesystem::path(mdir));
+    cloud::RestoreReport rep = CM.restore(std::filesystem::path(bdir), std::filesystem::path(mdir));
     for (const auto &f : rep.restoredFiles)
         x0::logf("vault.cloud_restore file=%s", f.c_str());
     if (rep.failed > 0)

@@ -2,6 +2,8 @@
 #include "../../src/s2m_inter.h"
 #include "../../src/s2m_items_a4_logic.h"
 
+extern "C" void s2m_items_before_save();
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -2785,6 +2787,100 @@ static int round31Fixes()
         w.acts[a].pos.x = 5229; // shifted 25 cm (> G_RADIUS = 15) while visible
         w.step(7.0);
         check(w.acts[a].hid, "R3.1-#14b2: gFindSweep re-hides visible G.gone actor even when displaced > G_RADIUS");
+    }
+
+    // A1 #2: dropClaimPending skips pre-existing world ground containers recorded in L.before.
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        // Pre-existing world ground item 160 cm away (> 150 cm dropAdopt radius, <= 250 cm dropClaimPending radius).
+        int worldBar = w.item(5180, "SM_EnergyBar", "BP_StaticItemContainer_C");
+        w.parts["IDR"] = "1;PIR_cns_EnergyBar;1;5020;300;10;SM_EnergyBar";
+        w.step(1.0);
+        w.parts.clear();
+        check(w.spawnCalls == 1, "A1-#2a: remote drop spawns and captures pre-existing worldBar in L.before");
+
+        // Player interacts with and picks up the pre-existing world item while L is still waiting to bind.
+        w.ia = worldBar;
+        w.step(1.05);
+        w.acts[worldBar].live = false;
+        w.ia = -1;
+        w.step(1.1);
+        check(!w.hasLog("drop.claim_pending"),
+              "A1-#2b: dropClaimPending skips pre-existing world ground item present in L.before");
+        check(w.hasLog("items.ground_take"),
+              "A1-#2c: pre-existing world ground item is recorded as normal items.ground_take");
+        std::string ids = outIDS();
+        check(ids.find("E;1.0.1;") != std::string::npos && ids.find("T;1.0.1;") == std::string::npos,
+              "A1-#2d: pending remote drop remains active in registry after world item pickup");
+
+        // The actual freshly-spawned drop appears and binds cleanly to L.
+        int spawnedDrop = w.item(5022, "SM_EnergyBar", "BP_StaticItemContainer_C");
+        w.step(1.2);
+        check(w.hasLog("drop.bind id=1.0.1 actor=" + w.acts[spawnedDrop].name),
+              "A1-#2e: freshly-spawned drop still binds cleanly after world item pickup");
+    }
+
+    // A1 #7: s2m_items_before_save restores parked artifacts' origZ (keeping hidden/no-collision),
+    // next apTick re-parks if still muted, and double-parking guard clamps already sky-parked artifacts.
+    {
+        R31World w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+
+        int art = w.item(8000, "ArtMesh", "Artifact");
+        Obj oa = w.objOf(art);
+        w.coll[oa] = true;
+        w.acts[art].pos = {8000, 300, 120};
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(w.acts[art].hid && !w.coll[oa] && std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "A1-#7a: taken artifact is hidden, no-collision, and parked at origZ + 50000");
+
+        // Before save: Z restores to origZ (120) while staying hidden & no-collision.
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.x - 8000.0) < 1e-3 && std::fabs(w.acts[art].pos.y - 300.0) < 1e-3 &&
+                  std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "A1-#7b: s2m_items_before_save restores parked artifact Z back to origZ");
+        check(w.acts[art].hid && !w.coll[oa],
+              "A1-#7c: s2m_items_before_save keeps artifact hidden and collision disabled");
+
+        // Next apTick while still muted re-parks at origZ + 50000 (50120), never double-parked.
+        w.step(4.0);
+        check(w.acts[art].hid && std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "A1-#7d: next apTick re-parks still-muted artifact back to origZ + 50000");
+    }
+    {
+        // Double-park guard: artifact already sky-parked (e.g. from pre-fix save) with empty P.origZ.
+        R31World w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+
+        int art = w.item(8000, "ArtMesh", "Artifact");
+        w.acts[art].pos = {8000, 300, 50120}; // already +500m in the sky on load
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(w.acts[art].hid && std::fabs(w.acts[art].pos.z - 50100.0) < 1e-3,
+              "A1-#7e: double-park guard uses placeZ (100) instead of adding another +50000 (no 100120 Z)");
+
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 100.0) < 1e-3,
+              "A1-#7f: s2m_items_before_save brings previously sky-parked artifact down to placeZ");
+
+        w.parts["AL"] = "";
+        w.step(4.0);
+        check(!w.acts[art].hid && std::fabs(w.acts[art].pos.z - 100.0) < 1e-3,
+              "A1-#7g: waking previously sky-parked artifact restores it cleanly to placeZ");
     }
 
     std::printf("round3.1 fixes: %s\n", fails > before ? "FAIL" : "ok");

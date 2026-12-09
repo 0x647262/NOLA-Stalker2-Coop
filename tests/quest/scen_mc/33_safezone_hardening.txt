@@ -1,0 +1,77 @@
+# A1 #4 Client SafeZone _S2C hardening: aftercutscene, hub skip, continuous cine tracking, timeout, retry
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+t 100
+# DalinAfterCutscene is NOT a cutscene SafeZone: allowed in catchup, survives cine 1->0 and >3s, ends on quest finish
+apply W,E06_MQ03_C03_Spawn_SafeZone_DalinAfterCutscene
+part V 1,1,c,1
+tick
+part V 0,1,c,0
+t 104
+tick
+applylive J,E06_MQ03_C03,-,Finish,-
+# Persistent SIRCAA hub SafeZone is NOT ended when E06_MQ02 finishes
+t 105
+applylive W,E06_MQ02_Spawn_BP_SafeZone_SIRCAA_OvergroundGeneralHub
+applylive J,E06_MQ02,-,Finish,E06_MQ02_End
+# Continuous szCineOn tracking while activeSafeZones is truly empty:
+# reset clears hub, cutscene starts while empty, SafeZone spawns mid-cutscene, then falls -> cutscene_end
+reset
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+t 106
+part V 1,1,c,1
+tick
+applylive W,E05_MQ02_Spawn_SafeZone_E05_MQ02_Cutscene
+part V 0,1,c,0
+tick
+# Missed falling edge: cutscene SafeZone spawned while !cineNow -> ends after >=3.0s with cutscene_timeout
+t 110
+applylive W,E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene
+t 112.9
+tick
+t 113
+tick
+# Cutscene starting within 3s resets timeout; stays active during long cutscene, then ends on falling edge
+t 120
+applylive W,E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene
+t 121
+part V 1,1,c,1
+tick
+t 126
+tick
+t 127
+part V 0,1,c,0
+tick
+# Transient mgr_missing on quest_end retries on subsequent ticks and succeeds once AA manager returns
+t 130
+applylive W,E05_MQ04_Spawn_SafeZone_Forestry
+aa 0
+applylive J,E05_MQ04,-,Finish,-
+t 131
+tick
+aa 1
+t 132
+tick
+t 133
+tick
+# Persistent XEndQuestNodeBySID failure retries up to 5 total attempts then gives up
+t 140
+applylive W,E09_MQ01_Spawn_SafeZone_1
+aafail 1
+applylive J,E09_MQ01,-,Finish,-
+t 141
+tick
+t 142
+tick
+t 143
+tick
+t 144
+tick
+t 145
+tick
+aafail 0

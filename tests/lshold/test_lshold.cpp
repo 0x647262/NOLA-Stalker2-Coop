@@ -335,12 +335,16 @@ int main()
         check(!lsh::override_pos_ok(in), "M5.1 override_pos: z > kztop rejected");
     }
 
-    // #16a: prefetch_valid window
+    // #16a: prefetch_valid / prefetch_expired window
     check(lsh::prefetch_valid("91760000000001", 100.0, 108.5), "#16a prefetch valid within 30s");
     check(lsh::prefetch_valid("91760000000001", 100.0, 129.9), "#16a prefetch valid at 29.9s");
     check(!lsh::prefetch_valid("91760000000001", 100.0, 130.0), "#16a prefetch expired at 30.0s");
     check(!lsh::prefetch_valid("", 100.0, 101.0), "#16a empty prefetch id rejected");
     check(!lsh::prefetch_valid("91760000000001", 105.0, 100.0), "#16a negative prefetch age rejected");
+    check(!lsh::prefetch_expired("", 100.0, 150.0), "#16a empty prefetch id is not expired");
+    check(!lsh::prefetch_expired("91760000000001", 100.0, 129.9), "#16a active prefetch is not expired");
+    check(lsh::prefetch_expired("91760000000001", 100.0, 130.0), "#16a prefetch at 30.0s is expired");
+    check(lsh::prefetch_expired("91760000000001", 105.0, 100.0), "#16a negative age prefetch is expired");
 
     // #16c: wpkg optional host_pos round-trip & backward compatibility
     {
@@ -439,6 +443,69 @@ int main()
         sp.hasHostPkg = false;
         r = lsh::decide_spawn_pos(sp);
         check(!r.hasPos && std::string(r.src) == "none", "#16c no host pos -> no override");
+
+        // A1 #1: allowClientPos=false (wspos=0 or hostProgressed) always spawns at Host live/pkg coords
+        {
+            lsh::SpawnPosInput g;
+            g.hasHostLive = true;
+            g.hostLive[0] = 100000.0;
+            g.hostLive[1] = 200000.0;
+            g.hostLive[2] = 500.0;
+            g.hasHostPkg = true;
+            g.hostPkg[0] = 90000.0;
+            g.hostPkg[1] = 190000.0;
+            g.hostPkg[2] = 400.0;
+            g.sameCampaign = true;
+            g.allowClientPos = false;
+            g.hasClientPos = true;
+            g.clientPos[0] = 100500.0; // only 5 m away, same Z
+            g.clientPos[1] = 200000.0;
+            g.clientPos[2] = 500.0;
+            auto out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "host_live" && std::fabs(out.pos[0] - 100000.0f) < 0.5f &&
+                      std::fabs(out.pos[1] - 200000.0f) < 0.5f && std::fabs(out.pos[2] - 500.0f) < 0.5f,
+                  "A1#1 allowClientPos=false forces host_live even within leash");
+
+            g.hasHostLive = false;
+            out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "host_pkg" && std::fabs(out.pos[0] - 90000.0f) < 0.5f &&
+                      std::fabs(out.pos[1] - 190000.0f) < 0.5f && std::fabs(out.pos[2] - 400.0f) < 0.5f,
+                  "A1#1 allowClientPos=false forces host_pkg when host_live absent");
+        }
+
+        // A1 #1: vertical dZ tolerance (25 m = 2500 cm) keeps surface client from sticking above underground host
+        {
+            lsh::SpawnPosInput g;
+            g.hasHostLive = true;
+            g.hostLive[0] = 100000.0;
+            g.hostLive[1] = 200000.0;
+            g.hostLive[2] = -3000.0; // underground lab
+            g.sameCampaign = true;
+            g.allowClientPos = true;
+            g.hasClientPos = true;
+            g.clientPos[0] = 101000.0; // 10 m horizontally (well within 350 m leash)
+            g.clientPos[1] = 200000.0;
+            g.clientPos[2] = -500.0; // exact 2500 cm (25 m) vertical diff -> accepted
+            auto out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "client_leash" && std::fabs(out.pos[2] - (-500.0f)) < 0.5f,
+                  "A1#1 exact 25 m vertical delta keeps client_leash");
+
+            g.clientPos[2] = -499.0; // 2501 cm (> 25 m) -> rejected to host_live
+            out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "host_live" && std::fabs(out.pos[0] - 100000.0f) < 0.5f &&
+                      std::fabs(out.pos[2] - (-3000.0f)) < 0.5f,
+                  "A1#1 vertical delta > 25 m above host forces host_live");
+
+            g.clientPos[2] = -5600.0; // 2600 cm below host -> rejected to host_live
+            out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "host_live" && std::fabs(out.pos[2] - (-3000.0f)) < 0.5f,
+                  "A1#1 vertical delta > 25 m below host forces host_live");
+
+            g.clientPos[2] = -3000.0;
+            g.maxDzCm = -1.0; // invalid negative maxDzCm rejects client_leash
+            out = lsh::decide_spawn_pos(g);
+            check(out.hasPos && std::string(out.src) == "host_live", "A1#1 negative maxDzCm forces host_live");
+        }
     }
 
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);

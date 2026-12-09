@@ -75,3 +75,4 @@ DA	x0	host	personal	0	host_debug_ack_per_client
 SS	vault	host	host	0	shared_stash_lock
 SC	vault	client	host	0	shared_stash_claim
 DB	bodies	both	peer	1	puppet_per_peer
+WP	bodies	both	peer	1	pda_waypoint_per_peer

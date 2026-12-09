@@ -1128,6 +1128,74 @@ static int runUnitTests()
         chk(w.svScanPollN == pollsBefore, "async svScan: roleChanged clears pending scanSeq");
     }
 
+    // A2 #11: leaveWait() polls V.recPend via svPollPendingRec() even when svTick() gates (n7/qsync/csave) are off
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t6_leavewait_recpend", sink);
+        w.svAsync = true;
+        w.svScanReady = true;
+        w.flags["n7"] = 1;
+        w.flags["qsync"] = 1;
+        w.flags["n7sv"] = 1;
+        w.flags["csave"] = 1;
+        w.flags["joinport"] = 0;
+        w.flags["clqwait"] = 12;
+        w.flags["csconfirm"] = 5;
+        w.stamp = "STEAM=1:1;NULL=-";
+        w.svScanNext.ok = true;
+        w.svScanNext.names = {G1};
+        w.svScanNext.sigs = {{G1, "100:111"}};
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+
+        reset();
+        bind(&w);
+        setLootSids({});
+
+        // Initialize session, N.cid, and baseline svScan
+        tick100();
+        w.t += 0.1;
+        tick100();
+
+        // Start leave save -> arms Q.csWait and Q.lvOn
+        std::string why;
+        int rc = leaveAsk(why);
+        chk(rc == 1 && qs().lvOn && qs().csWait.has_value(), "A2-#11a: leaveAsk arms Q.csWait and Q.lvOn");
+
+        // Save completes on disk and triggers async svRec() -> arms V.recPend
+        w.svScanReady = false;
+        w.svScanNext.names = {G1, G2};
+        w.svScanNext.sigs = {{G1, "100:111"}, {G2, "200:222"}};
+        w.stamp = "STEAM=2:2;NULL=-";
+        w.t += 0.2;
+        tick100(); // sees stamp change (sets W.okAt)
+        w.t += 5.1;
+        tick100(); // confirms csave -> calls svRec() -> V.recPend armed (not ready yet)
+        chk(!qs().csWait.has_value() && qs().lvOn, "A2-#11b: Q.csWait finished while V.recPend keeps leaveWait active");
+
+        // Turn OFF all svTick() gates (n7, qsync, csave)
+        w.flags["n7"] = 0;
+        w.flags["qsync"] = 0;
+        w.flags["csave"] = 0;
+        w.t += 0.2;
+        tick100(); // svTick() does NOT run while gates are off
+        chk(leaveWait(), "A2-#11c: leaveWait still waits while async svRec scan is in flight");
+
+        // Async scan completes -> leaveWait() must finish immediately via svPollPendingRec() (well before 12 s clqwait)
+        w.svScanReady = true;
+        w.t += 0.2;
+        tick100();
+        bool stillWaiting = leaveWait();
+        std::string pares;
+        rawRead(w.root / "B" / "n7sv_pares.txt", pares);
+        chk(!stillWaiting && !qs().lvOn,
+            "A2-#11d: leaveWait completes promptly via svPollPendingRec even with n7/qsync/csave off");
+        chk(sink.str().find("save.leave act=done ok=1") != std::string::npos &&
+                sink.str().find("why=timeout") == std::string::npos,
+            "A2-#11e: leaveWait logs ok=1 without hitting 12 s clqwait timeout");
+        chk(pares.find(G2) != std::string::npos, "A2-#11f: svPollPendingRec finished recording G2 into n7sv_pares.txt");
+    }
+
     fs::remove_all(base, ec);
     std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

@@ -456,6 +456,11 @@ class StrPeerState
   public:
     static constexpr uint8_t kRedundantTx = 3;
 
+    uint16_t epoch() const
+    {
+        return epoch_;
+    }
+
     void reset(uint16_t epoch = 0)
     {
         epoch_ = epoch;
@@ -744,6 +749,7 @@ struct NpcState
     bool has_qg = false;
     std::array<uint8_t, 16> qg{};
     uint8_t tier = 0;
+    int64_t last_host_ms = 0;
 };
 
 struct MontageRec
@@ -1196,7 +1202,7 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
             continue;
         NpcState s;
         int32_t yaw_i = 0, vx_i = 0, vy_i = 0, hp_i = 0;
-        if (!parse_i32_sv(f[0], s.uid) || !parse_i32_sv(f[1], s.pid) || !parse_i32_sv(f[3], s.x) ||
+        if (!parse_i32_sv(f[0], s.uid) || s.uid <= 0 || !parse_i32_sv(f[1], s.pid) || !parse_i32_sv(f[3], s.x) ||
             !parse_i32_sv(f[4], s.y) || !parse_i32_sv(f[5], s.zg) || !parse_i32_sv(f[6], yaw_i) ||
             !parse_i32_sv(f[7], vx_i) || !parse_i32_sv(f[8], vy_i) || !parse_u32_sv(f[9], s.fl, 10) ||
             !parse_i32_sv(f[10], hp_i) || !parse_u32_sv(f[11], s.lk, 16))
@@ -1385,8 +1391,8 @@ inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool fo
         w.i8(cur.eq);
         w.u8(cur.ls);
         w.u32(cur.cb);
-        w.u16(static_cast<uint16_t>(cur.bs & 0xFFFF));
-        w.u16(static_cast<uint16_t>(cur.ws & 0xFFFF));
+        w.i32(cur.bs);
+        w.i32(cur.ws);
     }
     if (mask & kF_Focus)
     {
@@ -1406,13 +1412,15 @@ struct DecodedNpcMeta
 {
     int32_t uid = 0;
     bool full_reset = false;
+    bool has_ident = false;
     bool ok = false;
     uint16_t pending_sid_id = 0;
     uint16_t pending_nm_id = 0;
 };
 
 inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int32_t, NpcState> &baselines,
-                              NpcState &out_state, DecodedNpcMeta &meta)
+                              NpcState &out_state, DecodedNpcMeta &meta, int64_t pkt_host_ms = 0,
+                              const std::unordered_map<int32_t, int64_t> *despawn_host_ms = nullptr)
 {
     meta = DecodedNpcMeta{};
     uint32_t uid_u = 0;
@@ -1422,10 +1430,22 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
     int32_t uid = static_cast<int32_t>(uid_u);
     meta.uid = uid;
     meta.full_reset = (mask & kF_FullReset) != 0;
+    meta.has_ident = (mask & kF_Ident) != 0;
 
     auto bit = baselines.find(uid);
     NpcState st;
     bool have_base = (bit != baselines.end());
+    bool skip_apply = (uid <= 0);
+    if (!skip_apply && have_base && pkt_host_ms > 0 && bit->second.last_host_ms > 0 &&
+        pkt_host_ms < bit->second.last_host_ms)
+        skip_apply = true;
+    if (!skip_apply && despawn_host_ms && pkt_host_ms > 0)
+    {
+        auto dit = despawn_host_ms->find(uid);
+        if (dit != despawn_host_ms->end() && pkt_host_ms <= dit->second)
+            skip_apply = true;
+    }
+
     if (meta.full_reset)
     {
         st.uid = uid;
@@ -1506,9 +1526,10 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
             uint16_t nm_id = 0;
             if (!r.u16(nm_id))
                 return false;
-            if (const std::string *sv = str_tab.lookup(nm_id))
+            const std::string *sv = skip_apply ? str_tab.peek(nm_id) : str_tab.lookup(nm_id);
+            if (sv)
                 st.nm = *sv;
-            else
+            else if (!skip_apply)
                 meta.pending_nm_id = nm_id;
         }
         else
@@ -1521,23 +1542,20 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
         {
             st.sid.clear();
         }
-        else if (const std::string *sv = str_tab.lookup(sid_id))
-        {
-            st.sid = *sv;
-        }
         else
         {
-            meta.pending_sid_id = sid_id;
+            const std::string *sv = skip_apply ? str_tab.peek(sid_id) : str_tab.lookup(sid_id);
+            if (sv)
+                st.sid = *sv;
+            else if (!skip_apply)
+                meta.pending_sid_id = sid_id;
         }
     }
 
     if (mask & kF_Ext)
     {
-        uint16_t bs_u = 0, ws_u = 0;
-        if (!r.i8(st.eq) || !r.u8(st.ls) || !r.u32(st.cb) || !r.u16(bs_u) || !r.u16(ws_u))
+        if (!r.i8(st.eq) || !r.u8(st.ls) || !r.u32(st.cb) || !r.i32(st.bs) || !r.i32(st.ws))
             return false;
-        st.bs = bs_u;
-        st.ws = ws_u;
     }
     else if (meta.full_reset && !st.ext)
     {
@@ -1578,12 +1596,18 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
         st.qg.fill(0);
     }
 
-    if (!meta.full_reset && !have_base)
+    if (skip_apply || (!meta.full_reset && !have_base))
     {
-        // Orphan delta without baseline: skip emitting corrupted relative pos, wait for next keyframe
+        // Stale cross-lane record, invalid uid <= 0, or orphan delta without baseline:
+        // binary reader has cleanly advanced; skip modifying baselines_.
         meta.ok = false;
         return true;
     }
+
+    if (pkt_host_ms > 0)
+        st.last_host_ms = pkt_host_ms;
+    else if (have_base)
+        st.last_host_ms = bit->second.last_host_ms;
 
     baselines[uid] = st;
     out_state = std::move(st);
@@ -1620,7 +1644,7 @@ class RecipientEncoder
     void reset(uint16_t str_epoch = 0)
     {
         tick_ = 0;
-        lane_seq_.fill(0);
+        // Keep lane_seq_ monotonically increasing across toggles/resets so peers never drop fresh T_NPCB.
         last_pres_at_ = -1e9;
         sent_.clear();
         active_uids_.clear();
@@ -1686,9 +1710,18 @@ class RecipientEncoder
                 std::vector<std::string> &out_p0, std::vector<std::string> &out_p1, std::vector<std::string> &out_p2,
                 size_t mtu_safe = kMtuSafe)
     {
+        // Pre-check string interner headroom BEFORE encoding any records so one T_NPCB never mixes epochs.
+        const size_t headroom =
+            snap.npcs.size() * 4 + snap.montages.size() + snap.weapons.size() + snap.looks.size() + 64;
+        if (interner.size() + headroom >= StrInterner::kMaxId)
+            interner.reset();
+        if (str_peer.epoch() != 0 && str_peer.epoch() != interner.epoch())
+            reset(interner.epoch());
+        else
+            str_peer.sync_epoch(interner.epoch());
+
         ++tick_;
         ++stats.ticks;
-        str_peer.sync_epoch(interner.epoch());
 
         std::unordered_set<int32_t> bullet_uids;
         for (const auto &b : snap.bullets)
@@ -1698,7 +1731,10 @@ class RecipientEncoder
         std::unordered_set<int32_t> cur_uids;
         cur_uids.reserve(snap.npcs.size() * 2 + 8);
         for (const auto &n : snap.npcs)
-            cur_uids.insert(n.uid);
+        {
+            if (n.uid > 0)
+                cur_uids.insert(n.uid);
+        }
 
         // Detect genuine despawns on full Host snapshots (not transient lost_uids)
         if (snap.has_radius)
@@ -1751,6 +1787,8 @@ class RecipientEncoder
 
         for (const NpcState &n : snap.npcs)
         {
+            if (n.uid <= 0)
+                continue;
             double dx = static_cast<double>(n.x) - rx;
             double dy = static_cast<double>(n.y) - ry;
             double dz = static_cast<double>(n.zg) - rz;
@@ -1799,17 +1837,6 @@ class RecipientEncoder
             if (wake && !first_seen && tier > 0)
                 ++stats.wakes;
 
-            bool force_key = first_seen;
-            if (!force_key)
-            {
-                const SentRec &sr = sit->second;
-                if (now - sr.last_key_at >= keyframe_period_s)
-                    force_key = true;
-                else if (!fits_delta_i16(n.x, sr.st.x) || !fits_delta_i16(n.y, sr.st.y) ||
-                         !fits_delta_i16(n.zg, sr.st.zg))
-                    force_key = true;
-            }
-
             uint8_t lane = kLaneP2;
             if (tier == 0 || promote_p0 || has_bullet)
                 lane = kLaneP0;
@@ -1817,6 +1844,19 @@ class RecipientEncoder
                 lane = kLaneP1;
             else
                 lane = kLaneP2;
+
+            bool force_key = first_seen;
+            if (!force_key)
+            {
+                const SentRec &sr = sit->second;
+                if (lane != sr.last_lane)
+                    force_key = true;
+                else if (now - sr.last_key_at >= keyframe_period_s)
+                    force_key = true;
+                else if (!fits_delta_i16(n.x, sr.st.x) || !fits_delta_i16(n.y, sr.st.y) ||
+                         !fits_delta_i16(n.zg, sr.st.zg))
+                    force_key = true;
+            }
 
             const NpcState *base_ptr = first_seen ? nullptr : &sit->second.st;
             std::string rec;
@@ -1832,6 +1872,7 @@ class RecipientEncoder
             SentRec &sr = sent_[n.uid];
             sr.st = n;
             sr.st.tier = tier;
+            sr.last_lane = lane;
             if (force_key)
                 sr.last_key_at = now;
             if ((n.fl & kFlAlive) == 0 && (n.fl & kFlZombFake) == 0)
@@ -2107,6 +2148,7 @@ class RecipientEncoder
         NpcState st;
         double last_key_at = -1e9;
         double dead_still_since = -1.0;
+        uint8_t last_lane = 0xFF;
     };
 
     uint64_t tick_ = 0;
@@ -2115,6 +2157,315 @@ class RecipientEncoder
     std::unordered_map<int32_t, SentRec> sent_;
     std::unordered_set<int32_t> active_uids_;
     std::unordered_map<int32_t, uint8_t> despawn_tx_;
+};
+
+// ============================================================================
+// Decoupled Pending Binary Delta Batch (Network Thread -> Game Thread Consume)
+// ============================================================================
+
+struct BinDeltaBatch
+{
+    static constexpr size_t kMaxVecCap = 512;
+
+    bool reset_before = false;
+    bool dirty = false;
+    int64_t host_ms = 0;
+    bool has_radius = false;
+    double host_r = 0.0;
+    int hp_scale = 100;
+    std::unordered_map<int32_t, NpcState> dirty_rows;
+    std::unordered_set<int32_t> despawns;
+    std::unordered_map<int32_t, int8_t> presence; // uid -> tier (-1 if unknown)
+    std::vector<MontageRec> montages;
+    std::vector<WeaponRec> weapons;
+    std::vector<BulletRec> bullets;
+    std::vector<CoverRec> covers;
+    std::vector<LookRec> looks;
+    std::vector<NuRec> nu;
+    std::vector<int32_t> lost;
+
+    bool empty() const
+    {
+        return !dirty;
+    }
+
+    void clear()
+    {
+        reset_before = false;
+        dirty = false;
+        host_ms = 0;
+        has_radius = false;
+        host_r = 0.0;
+        hp_scale = 100;
+        dirty_rows.clear();
+        despawns.clear();
+        presence.clear();
+        montages.clear();
+        weapons.clear();
+        bullets.clear();
+        covers.clear();
+        looks.clear();
+        nu.clear();
+        lost.clear();
+    }
+
+    void merge(BinDeltaBatch &&rhs)
+    {
+        if (rhs.reset_before)
+            clear();
+        if (!rhs.dirty)
+            return;
+        dirty = true;
+        if (rhs.host_ms > 0)
+            host_ms = (host_ms == 0) ? rhs.host_ms : (std::max)(host_ms, rhs.host_ms);
+        if (rhs.has_radius && rhs.host_r > 0.0)
+        {
+            has_radius = true;
+            host_r = rhs.host_r;
+        }
+        if (rhs.hp_scale > 0 && (rhs.hp_scale != 100 || hp_scale == 100))
+            hp_scale = rhs.hp_scale;
+
+        for (auto &[uid, st] : rhs.dirty_rows)
+        {
+            despawns.erase(uid);
+            auto it = dirty_rows.find(uid);
+            if (it == dirty_rows.end() || st.last_host_ms == 0 || it->second.last_host_ms == 0 ||
+                st.last_host_ms >= it->second.last_host_ms)
+                dirty_rows[uid] = std::move(st);
+        }
+        for (int32_t du : rhs.despawns)
+        {
+            dirty_rows.erase(du);
+            presence.erase(du);
+            despawns.insert(du);
+        }
+        for (const auto &[pu, tier] : rhs.presence)
+        {
+            if (despawns.count(pu) == 0)
+                presence[pu] = tier;
+        }
+        auto append_cap = [](auto &dst, auto &src) {
+            for (auto &item : src)
+                dst.push_back(std::move(item));
+            if (dst.size() > kMaxVecCap)
+                dst.erase(dst.begin(), dst.begin() + static_cast<ptrdiff_t>(dst.size() - kMaxVecCap));
+        };
+        append_cap(montages, rhs.montages);
+        append_cap(weapons, rhs.weapons);
+        append_cap(bullets, rhs.bullets);
+        append_cap(covers, rhs.covers);
+        append_cap(looks, rhs.looks);
+        append_cap(nu, rhs.nu);
+        append_cap(lost, rhs.lost);
+    }
+
+    // Non-destructive render to #NN:... and #NL:... for local Client s2n_nat.cpp consumption.
+    // Strips despawned UIDs from presence and emits ;k BEFORE ;d so delayed presence never cancels a P0 despawn.
+    bool render(std::string &nn_tag, std::string &nl_tag) const
+    {
+        nn_tag.clear();
+        nl_tag.clear();
+        if (!dirty)
+            return false;
+
+        std::string nn;
+        nn.reserve(1024);
+        nn += "#NN:p1";
+        if (host_ms > 0)
+        {
+            nn += ";t";
+            nn += std::to_string(host_ms);
+        }
+        if (has_radius && host_r > 0.0)
+        {
+            nn += ";r";
+            nn += std::to_string(static_cast<long long>(std::llround(host_r)));
+        }
+        if (hp_scale == 10000)
+            nn += ";h4";
+        else if (hp_scale == 1000)
+            nn += ";h3";
+
+        std::string ztok;
+        for (const auto &[u, s] : dirty_rows)
+        {
+            (void)u;
+            char b[384];
+            int yaw_i = dequantize_yaw_deg_i(s.yaw_q);
+            if (s.ext)
+            {
+                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x,%d,%u,%u,%d,%d,%d,%d,%d,%s", s.uid,
+                              s.pid, s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy,
+                              s.fl, (unsigned)s.hp, s.lk, (int)s.eq, (unsigned)s.ls, s.cb, s.bs, s.ws, s.fx, s.fy, s.fz,
+                              s.sid.empty() ? "-" : s.sid.c_str());
+            }
+            else
+            {
+                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x", s.uid, s.pid,
+                              s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy, s.fl,
+                              (unsigned)s.hp, s.lk);
+            }
+            nn.push_back(';');
+            nn.append(b);
+            if (s.ext && s.has_qg)
+            {
+                nn.push_back(',');
+                nn.append(bytes_to_hex(s.qg.data(), 16, true));
+            }
+            if (!ztok.empty())
+                ztok.push_back(',');
+            ztok += std::to_string(s.uid);
+            ztok.push_back(':');
+            ztok.push_back(static_cast<char>('0' + (s.tier & 3u)));
+        }
+
+        if (!ztok.empty())
+        {
+            nn += ";z";
+            nn += ztok;
+        }
+
+        // Emit ;k BEFORE ;d and strip any despawned UIDs from ;k
+        if (!presence.empty())
+        {
+            std::string ktok;
+            for (const auto &[pu, tier] : presence)
+            {
+                if (despawns.count(pu) != 0)
+                    continue;
+                if (!ktok.empty())
+                    ktok.push_back(',');
+                ktok += std::to_string(pu);
+                if (tier >= 0)
+                {
+                    ktok.push_back(':');
+                    ktok.push_back(static_cast<char>('0' + (static_cast<uint8_t>(tier) & 3u)));
+                }
+            }
+            if (!ktok.empty())
+            {
+                nn += ";k";
+                nn += ktok;
+            }
+        }
+
+        if (!despawns.empty())
+        {
+            nn += ";d";
+            bool first = true;
+            for (int32_t du : despawns)
+            {
+                if (!first)
+                    nn.push_back(',');
+                first = false;
+                nn += std::to_string(du);
+            }
+        }
+
+        if (!nu.empty())
+        {
+            nn += ";u";
+            for (size_t i = 0; i < nu.size(); ++i)
+            {
+                if (i)
+                    nn.push_back(',');
+                nn += std::to_string(nu[i].uid);
+                if (nu[i].has_qg)
+                {
+                    nn.push_back('/');
+                    nn += bytes_to_hex(nu[i].qg.data(), 16, true);
+                }
+            }
+        }
+
+        if (!lost.empty())
+        {
+            nn += ";l";
+            for (size_t i = 0; i < lost.size(); ++i)
+            {
+                if (i)
+                    nn.push_back(',');
+                nn += std::to_string(lost[i]);
+            }
+        }
+
+        for (const auto &m : montages)
+        {
+            char kc = m.kind == 1 ? 'w' : m.kind == 2 ? 'o' : 'b';
+            char mb[64];
+            std::snprintf(mb, sizeof mb, ";m%d,%c,%d,%d,", m.uid, kc, m.seq, m.pos_ms);
+            nn.append(mb);
+            if (m.has_rate)
+            {
+                char rb[20];
+                std::snprintf(rb, sizeof rb, "r%d,", (int)m.rate_milli);
+                nn.append(rb);
+            }
+            if (!m.nx.empty())
+            {
+                nn.push_back('x');
+                for (size_t q = 0; q < m.nx.size(); ++q)
+                {
+                    if (q)
+                        nn.push_back('.');
+                    nn += std::to_string((int)m.nx[q]);
+                }
+                nn.push_back(',');
+            }
+            nn.append(m.path);
+        }
+
+        for (const auto &wr : weapons)
+        {
+            nn += ";w";
+            nn += std::to_string(wr.uid);
+            nn.push_back(',');
+            nn += wr.sid.empty() ? "-" : wr.sid;
+        }
+
+        for (const auto &cr : covers)
+        {
+            nn += ";v";
+            nn += std::to_string(cr.uid);
+            nn.push_back(',');
+            nn += bytes_to_hex(cr.raw.data(), 160, false);
+            nn.push_back(',');
+            nn += std::to_string((int)cr.pp);
+            nn.push_back(',');
+            nn += std::to_string((int)cr.pv);
+        }
+
+        for (const auto &br : bullets)
+        {
+            char bb[96];
+            std::snprintf(bb, sizeof bb, ";b%d,%d,%u,%d,%d,%d,%d,%u", br.uid, br.seq, (unsigned)br.age_ms, br.sx, br.sy,
+                          br.sz, (int)br.f, (unsigned)br.n);
+            nn.append(bb);
+            for (int q = 0; q < 3 * br.n; ++q)
+            {
+                nn.push_back(',');
+                nn += std::to_string(br.d[(size_t)q]);
+            }
+        }
+
+        nn_tag = std::move(nn);
+
+        if (!looks.empty())
+        {
+            std::string nl = "#NL:";
+            for (size_t i = 0; i < looks.size(); ++i)
+            {
+                if (i)
+                    nl.push_back(';');
+                nl += std::to_string(looks[i].uid);
+                nl.push_back('=');
+                nl += looks[i].look;
+            }
+            nl_tag = std::move(nl);
+        }
+        return true;
+    }
 };
 
 // ============================================================================
@@ -2129,16 +2480,8 @@ class NpcBinDecoder
         lane_seq_.fill(0);
         has_lane_seq_.fill(false);
         baselines_.clear();
-        dirty_uids_.clear();
-        pending_despawns_.clear();
-        pending_presence_.clear();
-        pending_montages_.clear();
-        pending_weapons_.clear();
-        pending_bullets_.clear();
-        pending_covers_.clear();
-        pending_looks_.clear();
-        pending_nu_.clear();
-        pending_lost_.clear();
+        despawn_host_ms_.clear();
+        clear_pending();
         pending_sid_ids_.clear();
         pending_nm_ids_.clear();
         pending_look_ids_.clear();
@@ -2149,8 +2492,35 @@ class NpcBinDecoder
         has_radius_ = false;
         hp_scale_ = 100;
         has_any_ = false;
+    }
+
+    void on_str_epoch_change()
+    {
+        has_lane_seq_.fill(false);
+        lane_seq_.fill(0);
+        baselines_.clear();
+        despawn_host_ms_.clear();
+        pending_sid_ids_.clear();
+        pending_nm_ids_.clear();
+        pending_look_ids_.clear();
+        pending_wpn_ids_.clear();
+        pending_mon_ids_.clear();
+    }
+
+    void clear_pending()
+    {
+        dirty_uids_.clear();
+        pending_despawns_.clear();
+        pending_presence_.clear();
+        pending_montages_.clear();
+        pending_weapons_.clear();
+        pending_bullets_.clear();
+        pending_covers_.clear();
+        pending_looks_.clear();
+        pending_nu_.clear();
+        pending_lost_.clear();
+        pending_host_ms_ = 0;
         dirty_ = false;
-        rendered_tick_ = false;
     }
 
     bool has_pending_render() const
@@ -2259,39 +2629,19 @@ class NpcBinDecoder
         if (lane >= 3)
             lane = kLaneP2;
 
+        // Reset lane sequences and baselines cleanly BEFORE checking lane_seq_ when string epoch changes!
+        if (ep != 0 && str_tab.epoch() != 0 && ep != str_tab.epoch())
+            on_str_epoch_change();
+
         // Per-lane monotonic sequence check (allows cross-lane reordering without false drops)
         if (has_lane_seq_[lane] && static_cast<int32_t>(seq - lane_seq_[lane]) <= 0)
             return true; // stale duplicate in same lane; valid packet, ignore
         lane_seq_[lane] = seq;
         has_lane_seq_[lane] = true;
 
-        if (ep != 0 && str_tab.epoch() != 0 && ep != str_tab.epoch())
-        {
-            pending_sid_ids_.clear();
-            pending_nm_ids_.clear();
-            pending_look_ids_.clear();
-            pending_wpn_ids_.clear();
-            pending_mon_ids_.clear();
-        }
         str_tab.ensure_epoch(ep);
         if (host_ms > last_host_ms_)
-        {
-            if (rendered_tick_)
-            {
-                dirty_uids_.clear();
-                pending_despawns_.clear();
-                pending_presence_.clear();
-                pending_montages_.clear();
-                pending_weapons_.clear();
-                pending_bullets_.clear();
-                pending_covers_.clear();
-                pending_looks_.clear();
-                pending_nu_.clear();
-                pending_lost_.clear();
-                rendered_tick_ = false;
-            }
             last_host_ms_ = host_ms;
-        }
 
         if (pkt_fl & kPktHasRadius)
         {
@@ -2308,24 +2658,30 @@ class NpcBinDecoder
                 hp_scale_ = hs;
         }
 
+        bool any_applied = false;
         for (uint16_t i = 0; i < nc; ++i)
         {
             NpcState st;
             DecodedNpcMeta meta;
-            if (!decode_npc_record(r, str_tab, baselines_, st, meta))
+            if (!decode_npc_record(r, str_tab, baselines_, st, meta, host_ms, &despawn_host_ms_))
                 return false;
             if (meta.ok)
             {
+                any_applied = true;
                 dirty_uids_.insert(meta.uid);
                 pending_despawns_.erase(meta.uid);
-                if (meta.pending_sid_id != 0)
-                    pending_sid_ids_[meta.uid] = meta.pending_sid_id;
-                else
-                    pending_sid_ids_.erase(meta.uid);
-                if (meta.pending_nm_id != 0)
-                    pending_nm_ids_[meta.uid] = meta.pending_nm_id;
-                else
-                    pending_nm_ids_.erase(meta.uid);
+                despawn_host_ms_.erase(meta.uid);
+                if (meta.has_ident)
+                {
+                    if (meta.pending_sid_id != 0)
+                        pending_sid_ids_[meta.uid] = meta.pending_sid_id;
+                    else
+                        pending_sid_ids_.erase(meta.uid);
+                    if (meta.pending_nm_id != 0)
+                        pending_nm_ids_[meta.uid] = meta.pending_nm_id;
+                    else
+                        pending_nm_ids_.erase(meta.uid);
+                }
             }
         }
 
@@ -2336,13 +2692,29 @@ class NpcBinDecoder
                 return false;
             if (du > 0)
             {
+                auto bit = baselines_.find(du);
+                if (host_ms > 0 && bit != baselines_.end() && bit->second.last_host_ms > host_ms)
+                    continue; // ignore stale despawn older than a newer NPC update
+                any_applied = true;
                 baselines_.erase(du);
                 dirty_uids_.erase(du);
+                pending_presence_.erase(du);
                 pending_sid_ids_.erase(du);
                 pending_nm_ids_.erase(du);
                 pending_look_ids_.erase(du);
                 pending_wpn_ids_.erase(du);
                 pending_despawns_.insert(du);
+                if (host_ms > 0)
+                {
+                    if (despawn_host_ms_.size() > 4096)
+                    {
+                        for (auto dit = despawn_host_ms_.begin(); dit != despawn_host_ms_.end();)
+                            dit = (last_host_ms_ - dit->second > 30000) ? despawn_host_ms_.erase(dit) : std::next(dit);
+                        if (despawn_host_ms_.size() > 4096)
+                            despawn_host_ms_.clear();
+                    }
+                    despawn_host_ms_[du] = host_ms;
+                }
             }
         }
 
@@ -2357,7 +2729,18 @@ class NpcBinDecoder
                 if (!r.i32(pu))
                     return false;
                 if (pu > 0)
+                {
+                    if (pending_despawns_.count(pu) != 0)
+                        continue;
+                    if (host_ms > 0)
+                    {
+                        auto dit = despawn_host_ms_.find(pu);
+                        if (dit != despawn_host_ms_.end() && host_ms <= dit->second)
+                            continue;
+                    }
                     pending_presence_.insert(pu);
+                    any_applied = true;
+                }
             }
         }
 
@@ -2387,7 +2770,10 @@ class NpcBinDecoder
                     {
                         mr.path = *sv;
                         if (!mr.path.empty())
+                        {
                             pending_montages_.push_back(std::move(mr));
+                            any_applied = true;
+                        }
                     }
                     else if (mr.path_id != 0)
                     {
@@ -2404,11 +2790,13 @@ class NpcBinDecoder
                     {
                         wr.sid.clear();
                         pending_weapons_.push_back(std::move(wr));
+                        any_applied = true;
                     }
                     else if (const std::string *sv = str_tab.lookup(wr.sid_id))
                     {
                         wr.sid = *sv;
                         pending_weapons_.push_back(std::move(wr));
+                        any_applied = true;
                     }
                     else
                     {
@@ -2425,6 +2813,7 @@ class NpcBinDecoder
                         if (!r.i32(br.d[(size_t)q]))
                             return false;
                     pending_bullets_.push_back(br);
+                    any_applied = true;
                 }
                 else if (sec == kSecCover)
                 {
@@ -2432,6 +2821,7 @@ class NpcBinDecoder
                     if (!r.i32(cr.uid) || !r.i16(cr.pp) || !r.i16(cr.pv) || !r.bytes(cr.raw.data(), 160))
                         return false;
                     pending_covers_.push_back(cr);
+                    any_applied = true;
                 }
                 else if (sec == kSecLook)
                 {
@@ -2444,6 +2834,7 @@ class NpcBinDecoder
                         {
                             lr.look = *sv;
                             pending_looks_.push_back(std::move(lr));
+                            any_applied = true;
                         }
                     }
                     else if (lr.look_id != 0)
@@ -2466,6 +2857,7 @@ class NpcBinDecoder
                         if (nr.has_qg && !r.bytes(nr.qg.data(), 16))
                             return false;
                         pending_nu_.push_back(nr);
+                        any_applied = true;
                     }
                 }
                 else if (sec == kSecLost)
@@ -2479,6 +2871,7 @@ class NpcBinDecoder
                         if (!r.i32(lu))
                             return false;
                         pending_lost_.push_back(lu);
+                        any_applied = true;
                     }
                 }
                 else
@@ -2488,224 +2881,115 @@ class NpcBinDecoder
             }
         }
 
-        has_any_ = true;
-        dirty_ = true;
+        if (any_applied)
+        {
+            if (host_ms > 0)
+                pending_host_ms_ = (pending_host_ms_ == 0) ? host_ms : (std::max)(pending_host_ms_, host_ms);
+            has_any_ = true;
+            dirty_ = true;
+        }
         return true;
     }
 
-    // Reconstruct #NN:... and #NL:... for local Client s2n_nat.cpp consumption.
-    // Emits ONLY newly-updated NPC rows plus p1 partial-mode marker, z<uid:tier>,
-    // explicit d<despawn_uids>, and k<present_uids> so s2n_nat.cpp never drops live
-    // T1/T2/T3 NPCs or pollutes kinematic velocity buffers!
+    // Non-destructive render of currently accumulated pending deltas.
+    bool render_tags(std::string &nn_tag, std::string &nl_tag) const
+    {
+        nn_tag.clear();
+        nl_tag.clear();
+        if (!dirty_)
+            return false;
+        BinDeltaBatch batch;
+        build_batch_copy(batch);
+        return batch.render(nn_tag, nl_tag);
+    }
+
+    // Extract accumulated pending deltas into a standalone batch and clear pending queues.
+    bool extract_batch(BinDeltaBatch &out)
+    {
+        out.clear();
+        if (!dirty_)
+            return false;
+        out.dirty = true;
+        out.host_ms = pending_host_ms_ > 0 ? pending_host_ms_ : last_host_ms_;
+        out.has_radius = has_radius_;
+        out.host_r = host_r_;
+        out.hp_scale = hp_scale_;
+        for (int32_t u : dirty_uids_)
+        {
+            auto it = baselines_.find(u);
+            if (it != baselines_.end())
+                out.dirty_rows.emplace(u, it->second);
+        }
+        out.despawns = std::move(pending_despawns_);
+        for (int32_t pu : pending_presence_)
+        {
+            if (out.despawns.count(pu) != 0)
+                continue;
+            auto bit = baselines_.find(pu);
+            out.presence[pu] = (bit != baselines_.end()) ? static_cast<int8_t>(bit->second.tier & 3u) : int8_t{-1};
+        }
+        out.montages = std::move(pending_montages_);
+        out.weapons = std::move(pending_weapons_);
+        out.bullets = std::move(pending_bullets_);
+        out.covers = std::move(pending_covers_);
+        out.looks = std::move(pending_looks_);
+        out.nu = std::move(pending_nu_);
+        out.lost = std::move(pending_lost_);
+        clear_pending();
+        return true;
+    }
+
+    // Render and consume accumulated pending deltas (clears pending queues so consumed events never re-emit).
     bool take_rendered_tags(std::string &nn_tag, std::string &nl_tag)
     {
         nn_tag.clear();
         nl_tag.clear();
         if (!dirty_)
             return false;
-        dirty_ = false;
-        rendered_tick_ = true;
-
-        std::string nn;
-        nn.reserve(1024);
-        nn += "#NN:p1";
-        if (last_host_ms_ > 0)
-        {
-            nn += ";t";
-            nn += std::to_string(last_host_ms_);
-        }
-        if (has_radius_ && host_r_ > 0.0)
-        {
-            nn += ";r";
-            nn += std::to_string(static_cast<long long>(std::llround(host_r_)));
-        }
-        if (hp_scale_ == 10000)
-            nn += ";h4";
-        else if (hp_scale_ == 1000)
-            nn += ";h3";
-
-        std::string ztok;
-        for (int32_t u : dirty_uids_)
-        {
-            auto it = baselines_.find(u);
-            if (it == baselines_.end())
-                continue;
-            const NpcState &s = it->second;
-            char b[384];
-            int yaw_i = dequantize_yaw_deg_i(s.yaw_q);
-            if (s.ext)
-            {
-                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x,%d,%u,%u,%d,%d,%d,%d,%d,%s", s.uid,
-                              s.pid, s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy,
-                              s.fl, (unsigned)s.hp, s.lk, (int)s.eq, (unsigned)s.ls, s.cb, s.bs, s.ws, s.fx, s.fy, s.fz,
-                              s.sid.empty() ? "-" : s.sid.c_str());
-            }
-            else
-            {
-                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x", s.uid, s.pid,
-                              s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy, s.fl,
-                              (unsigned)s.hp, s.lk);
-            }
-            nn.push_back(';');
-            nn.append(b);
-            if (s.ext && s.has_qg)
-            {
-                nn.push_back(',');
-                nn.append(bytes_to_hex(s.qg.data(), 16, true));
-            }
-            if (!ztok.empty())
-                ztok.push_back(',');
-            ztok += std::to_string(s.uid);
-            ztok.push_back(':');
-            ztok.push_back(static_cast<char>('0' + (s.tier & 3u)));
-        }
-
-        if (!ztok.empty())
-        {
-            nn += ";z";
-            nn += ztok;
-        }
-
-        if (!pending_despawns_.empty())
-        {
-            nn += ";d";
-            bool first = true;
-            for (int32_t du : pending_despawns_)
-            {
-                if (!first)
-                    nn.push_back(',');
-                first = false;
-                nn += std::to_string(du);
-            }
-        }
-
-        if (!pending_presence_.empty())
-        {
-            nn += ";k";
-            bool first = true;
-            for (int32_t pu : pending_presence_)
-            {
-                if (!first)
-                    nn.push_back(',');
-                first = false;
-                nn += std::to_string(pu);
-                auto bit = baselines_.find(pu);
-                if (bit != baselines_.end())
-                {
-                    nn.push_back(':');
-                    nn.push_back(static_cast<char>('0' + (bit->second.tier & 3u)));
-                }
-            }
-        }
-
-        if (!pending_nu_.empty())
-        {
-            nn += ";u";
-            for (size_t i = 0; i < pending_nu_.size(); ++i)
-            {
-                if (i)
-                    nn.push_back(',');
-                nn += std::to_string(pending_nu_[i].uid);
-                if (pending_nu_[i].has_qg)
-                {
-                    nn.push_back('/');
-                    nn += bytes_to_hex(pending_nu_[i].qg.data(), 16, true);
-                }
-            }
-        }
-
-        if (!pending_lost_.empty())
-        {
-            nn += ";l";
-            for (size_t i = 0; i < pending_lost_.size(); ++i)
-            {
-                if (i)
-                    nn.push_back(',');
-                nn += std::to_string(pending_lost_[i]);
-            }
-        }
-
-        for (const auto &m : pending_montages_)
-        {
-            char kc = m.kind == 1 ? 'w' : m.kind == 2 ? 'o' : 'b';
-            char mb[64];
-            std::snprintf(mb, sizeof mb, ";m%d,%c,%d,%d,", m.uid, kc, m.seq, m.pos_ms);
-            nn.append(mb);
-            if (m.has_rate)
-            {
-                char rb[20];
-                std::snprintf(rb, sizeof rb, "r%d,", (int)m.rate_milli);
-                nn.append(rb);
-            }
-            if (!m.nx.empty())
-            {
-                nn.push_back('x');
-                for (size_t q = 0; q < m.nx.size(); ++q)
-                {
-                    if (q)
-                        nn.push_back('.');
-                    nn += std::to_string((int)m.nx[q]);
-                }
-                nn.push_back(',');
-            }
-            nn.append(m.path);
-        }
-
-        for (const auto &wr : pending_weapons_)
-        {
-            nn += ";w";
-            nn += std::to_string(wr.uid);
-            nn.push_back(',');
-            nn += wr.sid.empty() ? "-" : wr.sid;
-        }
-
-        for (const auto &cr : pending_covers_)
-        {
-            nn += ";v";
-            nn += std::to_string(cr.uid);
-            nn.push_back(',');
-            nn += bytes_to_hex(cr.raw.data(), 160, false);
-            nn.push_back(',');
-            nn += std::to_string((int)cr.pp);
-            nn.push_back(',');
-            nn += std::to_string((int)cr.pv);
-        }
-
-        for (const auto &br : pending_bullets_)
-        {
-            char bb[96];
-            std::snprintf(bb, sizeof bb, ";b%d,%d,%u,%d,%d,%d,%d,%u", br.uid, br.seq, (unsigned)br.age_ms, br.sx, br.sy,
-                          br.sz, (int)br.f, (unsigned)br.n);
-            nn.append(bb);
-            for (int q = 0; q < 3 * br.n; ++q)
-            {
-                nn.push_back(',');
-                nn += std::to_string(br.d[(size_t)q]);
-            }
-        }
-
-        nn_tag = std::move(nn);
-
-        if (!pending_looks_.empty())
-        {
-            std::string nl = "#NL:";
-            for (size_t i = 0; i < pending_looks_.size(); ++i)
-            {
-                if (i)
-                    nl.push_back(';');
-                nl += std::to_string(pending_looks_[i].uid);
-                nl.push_back('=');
-                nl += pending_looks_[i].look;
-            }
-            nl_tag = std::move(nl);
-        }
-        return true;
+        BinDeltaBatch batch;
+        if (!extract_batch(batch))
+            return false;
+        return batch.render(nn_tag, nl_tag);
     }
 
   private:
+    void build_batch_copy(BinDeltaBatch &out) const
+    {
+        out.clear();
+        if (!dirty_)
+            return;
+        out.dirty = true;
+        out.host_ms = pending_host_ms_ > 0 ? pending_host_ms_ : last_host_ms_;
+        out.has_radius = has_radius_;
+        out.host_r = host_r_;
+        out.hp_scale = hp_scale_;
+        for (int32_t u : dirty_uids_)
+        {
+            auto it = baselines_.find(u);
+            if (it != baselines_.end())
+                out.dirty_rows.emplace(u, it->second);
+        }
+        out.despawns = pending_despawns_;
+        for (int32_t pu : pending_presence_)
+        {
+            if (out.despawns.count(pu) != 0)
+                continue;
+            auto bit = baselines_.find(pu);
+            out.presence[pu] = (bit != baselines_.end()) ? static_cast<int8_t>(bit->second.tier & 3u) : int8_t{-1};
+        }
+        out.montages = pending_montages_;
+        out.weapons = pending_weapons_;
+        out.bullets = pending_bullets_;
+        out.covers = pending_covers_;
+        out.looks = pending_looks_;
+        out.nu = pending_nu_;
+        out.lost = pending_lost_;
+    }
+
     std::array<uint32_t, 3> lane_seq_{};
     std::array<bool, 3> has_lane_seq_{};
     std::unordered_map<int32_t, NpcState> baselines_;
+    std::unordered_map<int32_t, int64_t> despawn_host_ms_;
     std::unordered_set<int32_t> dirty_uids_;
     std::unordered_set<int32_t> pending_despawns_;
     std::unordered_set<int32_t> pending_presence_;
@@ -2722,12 +3006,12 @@ class NpcBinDecoder
     std::unordered_map<int32_t, uint16_t> pending_wpn_ids_;
     std::vector<MontageRec> pending_mon_ids_;
     int64_t last_host_ms_ = 0;
+    int64_t pending_host_ms_ = 0;
     double host_r_ = 0.0;
     bool has_radius_ = false;
     int hp_scale_ = 100;
     bool has_any_ = false;
     bool dirty_ = false;
-    bool rendered_tick_ = false;
 };
 
 // ============================================================================

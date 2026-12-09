@@ -371,6 +371,99 @@ int main(int argc, char **argv)
         check(r4.restored == 0 && r4.skipped == 4 && r4.failed == 0 &&
                   get(bridgeB / "art_taken.txt") == "2\t99999\t2\t1\n",
               "cloud: restore_from_mirror skips when local file is newer than NolaMeta");
+
+        // A2 #7: prune_mirror_vault & synced enqueue_prune remove old vault_*.sav while keeping protected files
+        fs::path pruneMeta = root / "p3_cloud" / "prune_meta";
+        fs::path pruneBridge = root / "p3_cloud" / "prune_bridge";
+        auto t0 = fs::file_time_type::clock::now() - std::chrono::hours(2);
+        for (int i = 0; i < 5; ++i)
+        {
+            fs::path p = pruneMeta / ("vault_guid" + std::to_string(i) + "_c0ffee.sav");
+            put(p, "V1|guid" + std::to_string(i));
+            fs::last_write_time(p, t0 + std::chrono::seconds(i * 10));
+        }
+        put(pruneMeta / "vault_latest_c0ffee.sav", "V1|latest");
+        put(pruneMeta / "vault_shared_stash.sav", "S1;1|Bandage");
+        put(pruneMeta / "taken.sav", "taken");
+        put(pruneMeta / "art_taken.sav", "art");
+        put(pruneMeta / "CampaignsSave.sav", "game");
+        size_t pruned = prune_mirror_vault(pruneMeta, 2);
+        check(pruned == 3 && !fs::exists(pruneMeta / "vault_guid0_c0ffee.sav") &&
+                  !fs::exists(pruneMeta / "vault_guid1_c0ffee.sav") &&
+                  !fs::exists(pruneMeta / "vault_guid2_c0ffee.sav") &&
+                  fs::exists(pruneMeta / "vault_guid3_c0ffee.sav") && fs::exists(pruneMeta / "vault_guid4_c0ffee.sav"),
+              "A2-#7a: prune_mirror_vault deletes oldest vault_*.sav beyond maxKeep");
+        check(fs::exists(pruneMeta / "vault_latest_c0ffee.sav") && fs::exists(pruneMeta / "vault_shared_stash.sav") &&
+                  fs::exists(pruneMeta / "taken.sav") && fs::exists(pruneMeta / "art_taken.sav") &&
+                  fs::exists(pruneMeta / "CampaignsSave.sav"),
+              "A2-#7b: prune_mirror_vault preserves vault_latest_*, vault_shared_stash, and non-vault files");
+
+        MirrorQueue pq;
+        check(pq.enqueue_prune({L"vault\\guid3_c0ffee.txt"}), "A2-#7c: enqueue_prune accepts deleted local vault rel");
+        pq.drain(pruneBridge, pruneMeta, 60);
+        check(!fs::exists(pruneMeta / "vault_guid3_c0ffee.sav") && fs::exists(pruneMeta / "vault_guid4_c0ffee.sav"),
+              "A2-#7d: drained enqueue_prune removes matching NolaMeta\\vault_<name>.sav");
+
+        // A2 #12: mtime is captured at enqueue time so later local overwrites never stamp old bytes with newer mtime
+        fs::path mtBridge = root / "p3_cloud" / "mt_bridge";
+        fs::path mtMeta = root / "p3_cloud" / "mt_meta";
+        fs::path mtLocal = mtBridge / "vault" / "latest_mt.txt";
+        put(mtLocal, "V1|old_bytes");
+        fs::last_write_time(mtLocal, t0);
+        auto oldMt = fs::last_write_time(mtLocal);
+        MirrorQueue mq;
+        check(mq.enqueue(mtBridge, L"vault\\latest_mt.txt", std::string("V1|old_bytes")),
+              "A2-#12a: MirrorQueue::enqueue captures enqueue-time mtime");
+        put(mtLocal, "V1|newer_bytes");
+        fs::last_write_time(mtLocal, t0 + std::chrono::seconds(120));
+        mq.drain(mtBridge, mtMeta, 60);
+        auto stampedMt = fs::last_write_time(mtMeta / "vault_latest_mt.sav");
+        check(get(mtMeta / "vault_latest_mt.sav") == "V1|old_bytes" && stampedMt == oldMt,
+              "A2-#12b: drained old bytes retain enqueue-time mtime instead of newer local file mtime");
+
+        // A2 #8: shutdown drains pending writes via WaitForThreadpoolWorkCallbacks(w, FALSE) and sync fallback
+        fs::path sdBridge = root / "p3_cloud" / "sd_bridge";
+        fs::path sdMeta = root / "p3_cloud" / "sd_meta";
+        struct ShutdownCtx
+        {
+            MirrorQueue q;
+            fs::path bdir;
+            fs::path mdir;
+        } ctx{{}, sdBridge, sdMeta};
+        auto workCb = [](PTP_CALLBACK_INSTANCE, PVOID p, PTP_WORK) {
+            auto *c = static_cast<ShutdownCtx *>(p);
+            c->q.drain(c->bdir, c->mdir, 60);
+        };
+        PTP_WORK w = CreateThreadpoolWork(workCb, &ctx, nullptr);
+        check(w != nullptr, "A2-#8a: CreateThreadpoolWork succeeds for shutdown flush test");
+        put(sdBridge / "vault" / "latest_sd1.txt", "V1|sd1");
+        put(sdBridge / "vault" / "latest_sd2.txt", "V1|sd2");
+        {
+            std::unique_lock<std::mutex> holdIo(ctx.q.ioMu);
+            ctx.q.enqueue(sdBridge, L"vault\\latest_sd1.txt", std::string("V1|sd1"));
+            ctx.q.enqueue(sdBridge, L"vault\\latest_sd2.txt", std::string("V1|sd2"));
+            SubmitThreadpoolWork(w);
+            {
+                std::lock_guard<std::mutex> lk(ctx.q.mu);
+                ctx.q.accepting.store(false, std::memory_order_release);
+            }
+            check(!ctx.q.enqueue(sdBridge, L"vault\\latest_sd3.txt", std::string("V1|sd3")),
+                  "A2-#8b: enqueues after accepting=false are rejected");
+        }
+        WaitForThreadpoolWorkCallbacks(w, FALSE);
+        CloseThreadpoolWork(w);
+        check(get(sdMeta / "vault_latest_sd1.sav") == "V1|sd1" && get(sdMeta / "vault_latest_sd2.sav") == "V1|sd2" &&
+                  !fs::exists(sdMeta / "vault_latest_sd3.sav"),
+              "A2-#8c: shutdown drains all pre-shutdown pending writes to disk without dropping them");
+
+        // Synchronous fallback when PTP_WORK is null
+        MirrorQueue fb;
+        put(sdBridge / "vault" / "latest_fb.txt", "V1|fallback");
+        fb.enqueue(sdBridge, L"vault\\latest_fb.txt", std::string("V1|fallback"));
+        fb.accepting.store(false, std::memory_order_release);
+        fb.drain(sdBridge, sdMeta, 60);
+        check(get(sdMeta / "vault_latest_fb.sav") == "V1|fallback",
+              "A2-#8d: synchronous drain flushes pending writes when accepting=false and work is null");
     }
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

@@ -7386,6 +7386,7 @@ auto parse_nn(std::string_view s, double now) -> void
     K.hpScale = 100;
     bool sawPartial = false;
     bool sawRow = false;
+    std::unordered_set<int32_t> batchDesp;
     while (i < s.size())
     {
         size_t j = s.find(';', i);
@@ -7409,7 +7410,10 @@ auto parse_nn(std::string_view s, double now) -> void
                     cm = e.size();
                 int32_t u = (int32_t)std::strtol(e.substr(q, cm - q).c_str(), nullptr, 10);
                 if (u > 0)
+                {
                     K.despawned.insert(u);
+                    batchDesp.insert(u);
+                }
                 q = cm + 1;
             }
             continue;
@@ -7428,12 +7432,12 @@ auto parse_nn(std::string_view s, double now) -> void
                 int32_t u = (int32_t)std::strtol(tok.c_str(), nullptr, 10);
                 if (u > 0)
                 {
-                    if (isPres)
+                    if (isPres && batchDesp.count(u) == 0)
                         K.despawned.erase(u);
                     auto it = K.E.find(u);
                     if (it != K.E.end())
                     {
-                        if (isPres)
+                        if (isPres && batchDesp.count(u) == 0)
                             it->second.h.presAt = now;
                         if (col != std::string::npos && col + 1 < tok.size())
                             it->second.h.tier = (uint8_t)std::clamp(std::atoi(tok.c_str() + col + 1), 0, 3);

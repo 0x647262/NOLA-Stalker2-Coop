@@ -771,7 +771,8 @@ void dropClaim(DLoc& L, double now)
     }
     D.cl.push_back(C);
 }
-bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, double now)
+bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, const std::string &dkey,
+                      double now)
 {
     if (!g_st || !FON("idrop")) return false;
     Drop& D = S().drop;
@@ -784,6 +785,7 @@ bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj
     {
         const DLoc& L = D.loc[i];
         if (!L.wait || L.o || L.gone || L.id.empty()) continue;
+        if (!dkey.empty() && L.before.count(dkey)) continue;
         if (!L.mesh.empty() && L.mesh != mesh) continue;
         double dxy = std::sqrt(sq(x - L.p.x) + sq(y - L.p.y));
         double d3 = dDist(pos, L.p);

@@ -1,0 +1,60 @@
+# A1 #3 Client quest.reward _ItemAdd_ dedupe hardening: quest-prefix filter, rxCredit, strict pre-grant baseline
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+# Build rolling 3s R.snaps baseline
+t 10
+tick
+t 13
+tick
+t 16
+tick
+t 19
+tick
+# Quest A (E05_MQ03) runs _ItemAdd_; unrelated Quest B (SQ_OTHER) must NOT be suppressed even if client looted Medkit
+t 20
+applylive W,E05_MQ03_ItemAdd_FaustGun
+inv Medkit 2
+t 23
+part W 1;SQ_OTHER;0;Medkitx2
+tick
+nopart W
+# Same quest (E06_MQ01) runs _ItemAdd_ (+5 A045D), then receives TWO sequential #W: rewards for A045D within 15s
+t 25
+applylive W,E06_MQ01_ItemAdd_Ammo
+inv A045D 5
+t 28
+part W 2;E06_MQ01;0;A045Dx15
+tick
+nopart W
+t 31
+part W 3;E06_MQ01;0;A045Dx10
+tick
+nopart W
+# Two sequential #W: rewards for Bandage (not granted by _ItemAdd_) within 15s of _ItemAdd_ both grant verbatim
+t 33
+part W 4;E06_MQ01;0;Bandagex2
+tick
+nopart W
+t 35
+part W 5;E06_MQ01;0;Bandagex2
+tick
+nopart W
+# Missing pre-grant baseline (all snaps >= earliestAdd): no bogus diff against R.snaps[0]
+reset
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+t 100
+tick
+applylive W,E07_MQ01_ItemAdd_Medkit
+inv ArmyMedkit 2
+t 103
+part W 1;E07_MQ01;0;ArmyMedkitx2
+tick
+nopart W

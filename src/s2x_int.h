@@ -504,8 +504,10 @@ struct Bridge
     {
         return tag == "@W";
     }
+    ~Bridge();
 };
 Bridge &bridge();
+size_t slow_map_size_for_test();
 bool owner_ported(std::string_view tag);
 
 using WorldEpochFn = uint64_t (*)();

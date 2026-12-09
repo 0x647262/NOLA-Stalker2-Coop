@@ -1,9 +1,15 @@
 #pragma once
+#include <algorithm>
+#include <atomic>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace s2m_vault
@@ -152,12 +158,80 @@ inline bool atomic_write_bytes(const std::filesystem::path &dst, const std::stri
     return true;
 }
 
-inline bool mirror_bytes(const std::filesystem::path &mirrorDir, std::wstring_view localRel, const std::string &bytes)
+inline bool mirror_bytes(const std::filesystem::path &mirrorDir, std::wstring_view localRel, const std::string &bytes,
+                         const std::optional<std::filesystem::file_time_type> &mtime = std::nullopt)
 {
     std::wstring savName;
     if (mirrorDir.empty() || !local_to_mirror_name(localRel, savName))
         return false;
-    return atomic_write_bytes(mirrorDir / savName, bytes);
+    std::filesystem::path dst = mirrorDir / savName;
+    if (!atomic_write_bytes(dst, bytes))
+        return false;
+    if (mtime.has_value())
+    {
+        std::error_code setEc;
+        std::filesystem::last_write_time(dst, *mtime, setEc);
+    }
+    return true;
+}
+
+inline bool remove_mirror_file(const std::filesystem::path &mirrorDir, std::wstring_view localRel)
+{
+    std::wstring savName;
+    if (mirrorDir.empty() || !local_to_mirror_name(localRel, savName))
+        return false;
+    std::error_code ec;
+    return std::filesystem::remove(mirrorDir / savName, ec) && !ec;
+}
+
+inline size_t prune_mirror_vault(const std::filesystem::path &mirrorDir, size_t maxKeep)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (mirrorDir.empty() || !fs::is_directory(mirrorDir, ec))
+        return 0;
+    struct Entry
+    {
+        fs::file_time_type mt;
+        std::wstring name;
+        fs::path path;
+    };
+    std::vector<Entry> files;
+    for (auto it = fs::directory_iterator(mirrorDir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    {
+        std::error_code fec;
+        if (!it->is_regular_file(fec))
+            continue;
+        std::wstring nm = it->path().filename().wstring();
+        if (nm.size() <= 10 || !same_ci(std::wstring_view(nm).substr(0, 6), L"vault_") ||
+            !same_ci(std::wstring_view(nm).substr(nm.size() - 4), L".sav"))
+            continue;
+        std::wstring_view stem = std::wstring_view(nm).substr(6, nm.size() - 10);
+        if (!safe_stem(stem))
+            continue;
+        if ((stem.size() >= 7 && same_ci(stem.substr(0, 7), L"latest_")) || same_ci(stem, L"shared_stash"))
+            continue;
+        std::error_code mtEc;
+        auto mt = fs::last_write_time(it->path(), mtEc);
+        if (mtEc)
+            continue;
+        files.push_back(Entry{mt, std::move(nm), it->path()});
+    }
+    if (files.size() <= maxKeep)
+        return 0;
+    std::sort(files.begin(), files.end(), [](const Entry &a, const Entry &b) {
+        if (a.mt != b.mt)
+            return a.mt > b.mt;
+        return a.name > b.name;
+    });
+    size_t removed = 0;
+    for (size_t i = maxKeep; i < files.size(); ++i)
+    {
+        std::error_code rmEc;
+        if (fs::remove(files[i].path, rmEc) && !rmEc)
+            ++removed;
+    }
+    return removed;
 }
 
 inline bool mirror_file(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir,
@@ -182,6 +256,35 @@ inline bool mirror_file(const std::filesystem::path &bridgeDir, const std::files
         std::filesystem::last_write_time(dst, mt, setEc);
     }
     return true;
+}
+
+struct PendingOp
+{
+    bool remove = false;
+    std::optional<std::string> bytes;
+    std::optional<std::filesystem::file_time_type> mtime;
+};
+
+inline void apply_batch(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir,
+                        const std::unordered_map<std::wstring, PendingOp> &batch, bool doPrune, size_t maxKeep)
+{
+    for (const auto &kv : batch)
+    {
+        if (kv.second.remove)
+        {
+            remove_mirror_file(mirrorDir, kv.first);
+        }
+        else if (kv.second.bytes.has_value())
+        {
+            mirror_bytes(mirrorDir, kv.first, *kv.second.bytes, kv.second.mtime);
+        }
+        else
+        {
+            mirror_file(bridgeDir, mirrorDir, kv.first);
+        }
+    }
+    if (doPrune)
+        prune_mirror_vault(mirrorDir, maxKeep);
 }
 
 inline std::string ascii_rel(const std::wstring &w)
@@ -249,5 +352,87 @@ inline RestoreReport restore_from_mirror(const std::filesystem::path &bridgeDir,
     }
     return rep;
 }
+
+struct MirrorQueue
+{
+    std::mutex mu;
+    std::mutex ioMu;
+    std::atomic<bool> accepting{true};
+    bool prunePending = false;
+    std::unordered_map<std::wstring, PendingOp> pending;
+
+    bool enqueue(const std::filesystem::path &bridgeDir, const std::wstring &localRel, std::optional<std::string> bytes)
+    {
+        if (localRel.empty() || !accepting.load(std::memory_order_acquire))
+            return false;
+        std::wstring savName;
+        if (!local_to_mirror_name(localRel, savName))
+            return false;
+        PendingOp op;
+        op.bytes = std::move(bytes);
+        if (op.bytes.has_value() && !bridgeDir.empty())
+        {
+            std::error_code ec;
+            auto mt = std::filesystem::last_write_time(bridgeDir / localRel, ec);
+            if (!ec)
+                op.mtime = mt;
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        if (!accepting.load(std::memory_order_acquire))
+            return false;
+        pending[localRel] = std::move(op);
+        return true;
+    }
+
+    bool enqueue_prune(const std::vector<std::wstring> &removedRels)
+    {
+        if (!accepting.load(std::memory_order_acquire))
+            return false;
+        std::lock_guard<std::mutex> lk(mu);
+        if (!accepting.load(std::memory_order_acquire))
+            return false;
+        for (const auto &rel : removedRels)
+        {
+            std::wstring savName;
+            if (!local_to_mirror_name(rel, savName))
+                continue;
+            PendingOp op;
+            op.remove = true;
+            pending[rel] = std::move(op);
+        }
+        prunePending = true;
+        return true;
+    }
+
+    size_t drain(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir, size_t maxKeep)
+    {
+        size_t batches = 0;
+        for (;;)
+        {
+            std::unordered_map<std::wstring, PendingOp> batch;
+            bool doPrune = false;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                if (pending.empty() && !prunePending)
+                    break;
+                batch.swap(pending);
+                doPrune = prunePending;
+                prunePending = false;
+            }
+            if (bridgeDir.empty() || mirrorDir.empty())
+                continue;
+            std::lock_guard<std::mutex> ioLk(ioMu);
+            apply_batch(bridgeDir, mirrorDir, batch, doPrune, maxKeep);
+            ++batches;
+        }
+        return batches;
+    }
+
+    RestoreReport restore(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir)
+    {
+        std::lock_guard<std::mutex> ioLk(ioMu);
+        return restore_from_mirror(bridgeDir, mirrorDir);
+    }
+};
 } // namespace cloud
 } // namespace s2m_vault

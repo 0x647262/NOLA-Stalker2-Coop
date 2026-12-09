@@ -1340,6 +1340,47 @@ static void tSleepTie()
     CHECK(f.has("session.sleep_req act=tie"));
 }
 
+static void tSleepFollowerCancelAndExpire()
+{
+    // Peer cancel clears stale 'Y' answer to 'C' immediately instead of clinging for 30 s.
+    {
+        Fake f;
+        defaults(f);
+        Session s(f);
+        run(f, s, 3);
+        long long ts = f.unix_;
+        f.x1["SL"] = peerSl(5, 'S', 0, ts, 0, 0, '-');
+        run(f, s, 1);
+        CHECK(s.outTail().find(",Y") != std::string::npos);
+        f.x1["SL"] = peerSl(5, 'C', 0, ts, 0, 0, '-');
+        run(f, s, 1);
+        CHECK(f.has("session.sleep_peer act=cancel seq=5"));
+        CHECK(s.outTail().find(",C") != std::string::npos);
+        CHECK(s.outTail().find(",Y") == std::string::npos);
+    }
+    // Follower expiry clears stale 'Y' answer to 'C' immediately on reset.
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("sleepmode", 1);
+        Session s(f);
+        run(f, s, 3);
+        long long ts = f.unix_;
+        f.x1["SL"] = peerSl(6, 'S', 0, ts, 0, 0, '-');
+        run(f, s, 1);
+        f.sleeping = true;
+        run(f, s, 1);
+        CHECK(f.has("session.sleep_follow act=native_start seq=6"));
+        CHECK(s.outTail().find(",Y") != std::string::npos);
+        // Advance clock beyond cap (sleepans 15 + sleepwait 60 + 180 = 255 s) without waking.
+        f.t += 260.0;
+        run(f, s, 1);
+        CHECK(f.has("session.sleep_follow act=expire seq=6"));
+        CHECK(s.outTail().find(",C") != std::string::npos);
+        CHECK(s.outTail().find(",Y") == std::string::npos);
+    }
+}
+
 static void tBeds()
 {
     Fake f;
@@ -2046,6 +2087,7 @@ int main()
     tSleepFollowerBusy();
     tSleepFollowerNative();
     tSleepTie();
+    tSleepFollowerCancelAndExpire();
     tBeds();
     tHostcfg();
     tNet2();

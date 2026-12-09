@@ -4626,8 +4626,12 @@ void pup_down(Body &P, bool down, const char *why, double now)
     LOG(fmt("body.puppet_wake_try ok=%d prev_state=%d try=%d", ok ? 1 : 0, st, P.wdTry));
 }
 
-void pup_sleep(Body &P, bool want)
+constexpr double kSleepMaxSpeed = 50.0; // cm/s: a moving/sprinting peer is never asleep in bed
+
+void pup_sleep(Body &P, bool want, double speed = 0.0)
 {
+    if (speed > kSleepMaxSpeed)
+        want = false;
     if (!want)
     {
         P.sleepFail = false;
@@ -5310,15 +5314,16 @@ void pup_tick()
                                                    : "revived";
         pup_down(P, dn && !away, why, now);
     }
-    pup_sleep(P, remote_sleeping() && !dn && !away);
     pup_diag(away ? ((life && *life == "d") ? "dead" : cine ? "cine" : P.closeHide ? "overlap" : "away") : "puppet");
     if (away)
     {
+        pup_sleep(P, false);
         pup_flash(P, F);
         return;
     }
     ab_tick(P);
     auto v = lg::r_vel(C, s.rvel, r, now);
+    const double rSpeed = now - r.recv > 0.6 ? 0.0 : std::sqrt(v.first * v.first + v.second * v.second);
     lg::PupStepIn in;
     in.now = now;
     in.recv = r.recv;
@@ -5328,8 +5333,9 @@ void pup_tick()
     in.vx = v.first;
     in.vy = v.second;
     in.tz = pf_z(P, r);
-    in.pa_yaw = pa_yaw(P, r, now - r.recv > 0.6 ? 0.0 : std::sqrt(v.first * v.first + v.second * v.second), now);
+    in.pa_yaw = pa_yaw(P, r, rSpeed, now);
     lg::PupStepOut o = lg::pup_step(C, P.pos, P.yaw, P.lastT, in);
+    pup_sleep(P, remote_sleeping() && !dn, std::max(rSpeed, o.speed));
     if (o.jump)
     {
         s.jumpUntil = now + 1.5;
@@ -5567,15 +5573,25 @@ void tgt_tick()
     {
         if (has(T.pawn))
         {
-            LOG("body.target_drop why=invalid_pawn");
+            std::string how = "gone";
+            bool ok = true;
+            if (T.uid && *T.uid > 0 && valid(local_pawn()))
+            {
+                how = "destroy_model_offline";
+                ok = destroy_model(*T.uid);
+            }
+            LOG(fmt("body.target_drop why=invalid_pawn ok=%d how=%s", ok ? 1 : 0, how.c_str()));
             tg_note("invalid", -1);
             pup_flash_reset(T);
             T.pawn.reset();
             T.path.reset();
+            T.uid.reset();
             T.setup = false;
             T.tgtNoColl = false;
             T.retryAt = now + 2;
-            body_lost();
+            publish_keep_uids();
+            if (!valid(local_pawn()))
+                body_lost();
         }
         if (P.spawnAt || (!body_ok(P) && !(s.far.on && x0::is_host())))
             return;

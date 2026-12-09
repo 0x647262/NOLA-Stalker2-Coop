@@ -69,7 +69,10 @@ bool isSafeZoneSpawnSid(std::string_view sid)
 
 bool isCutsceneSid(std::string_view sid)
 {
-    return asciiLower(sid).find("cutscene") != std::string::npos;
+    std::string low = asciiLower(sid);
+    if (low.find("aftercutscene") != std::string::npos)
+        return false;
+    return low.find("cutscene") != std::string::npos;
 }
 
 std::string safeZoneQuestPrefix(std::string_view sid)
@@ -903,6 +906,11 @@ struct RwLed
     long long dm = 0;
     std::string items;
 };
+struct RwCredit
+{
+    double at = 0;
+    int n = 0;
+};
 struct Rw
 {
     long long seq = 0;
@@ -910,6 +918,7 @@ struct Rw
     std::vector<RwPend> pend;
     std::vector<RwOut> out;
     std::map<std::string, double> seen;
+    std::map<std::string, std::vector<RwCredit>> rxCredit;
     double snapAt = 0;
     bool hotIn = false;
     std::string hotKept;
@@ -1052,6 +1061,10 @@ struct ActiveSafeZone
     std::string sid;
     std::string questPrefix;
     bool isCutscene = false;
+    double spawnAt = 0;
+    double nonCineSince = -1.0;
+    int retries = 0;
+    const char *pendingWhy = nullptr;
 };
 
 struct State
@@ -5005,7 +5018,9 @@ void safeZoneTrack(const std::string &sid)
     for (const auto &sz : S.activeSafeZones)
         if (sz.sid == sid)
             return;
-    S.activeSafeZones.push_back({sid, safeZoneQuestPrefix(sid), isCutsceneSid(sid)});
+    const double t = now();
+    S.activeSafeZones.push_back(
+        {sid, safeZoneQuestPrefix(sid), isCutsceneSid(sid), t, S.szCineOn ? -1.0 : t, 0, nullptr});
 }
 
 template <class Pred> void safeZoneEndIf(Pred &&pred, const char *why)
@@ -5019,13 +5034,18 @@ template <class Pred> void safeZoneEndIf(Pred &&pred, const char *why)
             ++it;
             continue;
         }
+        const char *reason = why ? why : (it->pendingWhy ? it->pendingWhy : "retry");
         std::string e;
         int r = E->aa("XEndQuestNodeBySID", it->sid + "_S2C", e);
-        log(F("quest.safezone_end ok=%d sid=%s why=%s", r == call_ok ? 1 : 0, lf_q(it->sid).c_str(), why));
-        it = S.activeSafeZones.erase(it);
+        log(F("quest.safezone_end ok=%d sid=%s why=%s", r == call_ok ? 1 : 0, lf_q(it->sid).c_str(), reason));
+        if (r == call_ok || ++it->retries >= 5)
+            it = S.activeSafeZones.erase(it);
+        else
+        {
+            it->pendingWhy = reason;
+            ++it;
+        }
     }
-    if (S.activeSafeZones.empty())
-        S.szCineOn = false;
 }
 
 void safeZoneEndForQuest(const std::string &quest)
@@ -5033,13 +5053,18 @@ void safeZoneEndForQuest(const std::string &quest)
     if (quest.empty())
         return;
     const std::string pre = quest + "_";
-    safeZoneEndIf([&](const ActiveSafeZone &sz) { return sz.questPrefix == quest || starts(sz.sid, pre); },
-                  "quest_end");
+    safeZoneEndIf(
+        [&](const ActiveSafeZone &sz) {
+            if (asciiLower(sz.sid).find("hub") != std::string::npos)
+                return false;
+            return sz.questPrefix == quest || starts(sz.sid, pre);
+        },
+        "quest_end");
 }
 
 void safeZoneTick()
 {
-    if (host() || S.activeSafeZones.empty())
+    if (host() || !E)
     {
         S.szCineOn = false;
         return;
@@ -5058,9 +5083,31 @@ void safeZoneTick()
         if (E->busy(why) && why == "cinematic")
             cineNow = true;
     }
-    if (S.szCineOn && !cineNow)
-        safeZoneEndIf([](const ActiveSafeZone &sz) { return sz.isCutscene; }, "cutscene_end");
+    const bool fell = S.szCineOn && !cineNow;
     S.szCineOn = cineNow;
+    if (S.activeSafeZones.empty())
+        return;
+    const double t = now();
+    for (auto &sz : S.activeSafeZones)
+    {
+        if (!sz.isCutscene)
+            continue;
+        if (cineNow)
+            sz.nonCineSince = -1.0;
+        else if (sz.nonCineSince < 0.0)
+            sz.nonCineSince = t;
+    }
+    safeZoneEndIf([](const ActiveSafeZone &sz) { return sz.pendingWhy != nullptr; }, nullptr);
+    if (fell)
+        safeZoneEndIf([](const ActiveSafeZone &sz) { return sz.isCutscene && sz.pendingWhy == nullptr; },
+                      "cutscene_end");
+    if (!cineNow)
+        safeZoneEndIf(
+            [t](const ActiveSafeZone &sz) {
+                return sz.isCutscene && sz.pendingWhy == nullptr && sz.nonCineSince >= 0.0 &&
+                       t - sz.nonCineSince >= 3.0;
+            },
+            "cutscene_timeout");
 }
 
 Applied questApplyI(const std::string &kind, const std::optional<std::string> &a, const std::optional<std::string> &b,
@@ -7040,9 +7087,11 @@ void rewardTickRun()
             double earliestAdd = t;
             if (!host() && S.qc)
             {
+                const std::string qPre = q.empty() ? std::string() : (q + "_");
                 for (const auto &kv : S.qc->s2c)
                 {
-                    if (t - kv.second <= 15.0 && kv.first.find("_ItemAdd_") != std::string::npos)
+                    if (t - kv.second <= 15.0 && kv.first.find("_ItemAdd_") != std::string::npos &&
+                        (qPre.empty() || starts(kv.first, qPre)))
                     {
                         hasItemAdd = true;
                         if (kv.second < earliestAdd)
@@ -7058,9 +7107,8 @@ void rewardTickRun()
                 for (const auto &s : R.snaps)
                     if (s.t <= cut)
                         base = &s;
-                if (!base)
-                    base = &R.snaps[0];
-                curInv = E->inv_snap(pw);
+                if (base)
+                    curInv = E->inv_snap(pw);
             }
             std::vector<std::string> got;
             size_t i = 0;
@@ -7095,17 +7143,31 @@ void rewardTickRun()
                     auto bi = base->items.find(sid);
                     int cn = ci != curInv.items.end() ? ci->second : 0;
                     int bn = bi != base->items.end() ? bi->second : 0;
-                    already_got = std::max(0, cn - bn);
+                    int credited = 0;
+                    auto cr = R.rxCredit.find(sid);
+                    if (cr != R.rxCredit.end())
+                    {
+                        for (const auto &c : cr->second)
+                            if (c.at > base->t)
+                                credited += c.n;
+                    }
+                    already_got = std::max(0, cn - bn - credited);
                 }
                 int need = want_n - already_got;
                 if (already_got > 0 && need <= 0)
                 {
+                    if (want_n > 0)
+                        R.rxCredit[sid].push_back({earliestAdd, want_n});
                     got.push_back(sid + "+0:dup");
                 }
                 else
                 {
                     int grant = already_got > 0 ? need : want_n;
+                    if (already_got > 0)
+                        R.rxCredit[sid].push_back({earliestAdd, already_got});
                     bool ok = E->give(sid, grant, e);
+                    if (ok && grant > 0)
+                        R.rxCredit[sid].push_back({t, grant});
                     got.push_back(sid + "+" + std::to_string(grant) + (ok ? "" : ":err"));
                 }
                 i = d;
@@ -7115,6 +7177,12 @@ void rewardTickRun()
         }
         for (auto it = R.seen.begin(); it != R.seen.end();)
             it = t - it->second > 30 ? R.seen.erase(it) : std::next(it);
+        for (auto it = R.rxCredit.begin(); it != R.rxCredit.end();)
+        {
+            auto &v = it->second;
+            v.erase(std::remove_if(v.begin(), v.end(), [&](const RwCredit &c) { return t - c.at > 30.0; }), v.end());
+            it = v.empty() ? R.rxCredit.erase(it) : std::next(it);
+        }
     }
 }
 

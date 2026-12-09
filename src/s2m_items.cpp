@@ -417,7 +417,7 @@ struct TOut
 struct GCand
 {
     Obj o = 0;
-    std::string cls, local;
+    std::string cls, local, dkey;
     double x = 0, y = 0, z = 0, t = 0;
     std::optional<std::string> mesh;
 };
@@ -1967,7 +1967,9 @@ bool takenHas(const std::string &k)
 }
 bool dropHas(Obj o);
 bool dropSeen(Obj o);
-bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, double now);
+std::string dKey(Obj o);
+bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, const std::string &dkey,
+                      double now);
 void dropClear(const char *why);
 void qgReset(const char *why);
 void gClear();
@@ -3169,6 +3171,7 @@ void groundTick()
                 c.o = a;
                 c.cls = cls;
                 c.local = gLocal(a);
+                c.dkey = dKey(a);
                 c.x = q.x;
                 c.y = q.y;
                 c.z = q.z;
@@ -3194,7 +3197,7 @@ void groundTick()
             if (dropSeen(cc.o))
                 continue;
             if (cc.cls == "BP_StaticItemContainer_C" &&
-                dropClaimPending(cc.x, cc.y, cc.z, cc.mesh.value_or(""), cc.o, now))
+                dropClaimPending(cc.x, cc.y, cc.z, cc.mesh.value_or(""), cc.o, cc.dkey, now))
                 continue;
             G.seq += 1;
             std::string mesh = cc.mesh.value_or("?");
@@ -6946,10 +6949,21 @@ void apTick()
                         double oz = q.z;
                         auto oit = P.origZ.find(a.id);
                         if (oit != P.origZ.end())
+                        {
                             oz = oit->second;
+                        }
                         else
+                        {
+                            if (place >= 1 && place <= (int)P.places.size())
+                            {
+                                double placeZ = P.places[(size_t)(place - 1)].z;
+                                if (std::isfinite(placeZ) && q.z > placeZ + 25000.0)
+                                    oz = placeZ;
+                            }
                             P.origZ[a.id] = oz;
-                        if (!E().setLoc(a.o, V3{q.x, q.y, oz + 50000.0}))
+                        }
+                        const double parkZ = oz + 50000.0;
+                        if (std::fabs(q.z - parkZ) > 1.0 && !E().setLoc(a.o, V3{q.x, q.y, parkZ}))
                             P.origZ.erase(a.id);
                     }
                 }
@@ -6971,7 +6985,45 @@ void apTick()
                 --curHid;
             }
         }
+        for (const auto &a : list)
+        {
+            if (!P.hid.count(a.id))
+                continue;
+            auto oit = P.origZ.find(a.id);
+            if (oit == P.origZ.end())
+                continue;
+            V3 q;
+            if (E().loc(a.o, q) && q.z < oit->second + 25000.0)
+                E().setLoc(a.o, V3{q.x, q.y, oit->second + 50000.0});
+        }
     }
+}
+
+void apBeforeSave()
+{
+    if (!g_env || !g_st)
+        return;
+    Ap &P = g_st->ap;
+    if (P.origZ.empty())
+        return;
+    int restored = 0;
+    for (const auto &kv : P.origZ)
+    {
+        auto hit = P.hid.find(kv.first);
+        if (hit == P.hid.end())
+            continue;
+        Obj o = hit->second;
+        if (!VAL(o))
+            continue;
+        V3 q;
+        if (E().loc(o, q) && std::fabs(q.z - kv.second) > 1.0)
+        {
+            if (E().setLoc(o, V3{q.x, q.y, kv.second}))
+                ++restored;
+        }
+    }
+    if (restored > 0)
+        LOG(sf("items.art_before_save restored=%d", restored));
 }
 
 const std::map<std::string, EqRow> &eqTab()
@@ -9998,4 +10050,13 @@ void census(std::vector<cen::Row> &out)
     }
 }
 #endif
+void beforeSave()
+{
+    apBeforeSave();
+}
 } // namespace s2m_items
+
+extern "C" void s2m_items_before_save()
+{
+    s2m_items::beforeSave();
+}

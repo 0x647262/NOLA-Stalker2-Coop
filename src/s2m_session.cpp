@@ -2147,13 +2147,19 @@ void Session::sleepStep()
                 slUndo(Fo.pre, now, "peer_cancel_seq_" + std::to_string(Fo.seq));
             if (Fo.phase != "done")
                 Fo.phase = "no";
+            if (S.ans && S.ans->seq == Fo.seq && S.ans->a == 'Y')
+                slAnswer(Fo, 'C', now);
         }
         if (Fo.closed || Fo.undone || now - Fo.t0 > cap)
         {
             if (!(Fo.closed || Fo.undone))
                 log(fmt("session.sleep_follow act=expire seq=%d cap_s=%.0f", Fo.seq, cap));
             if (Fo.phase == "done" || Fo.phase == "no" || now - Fo.t0 > cap)
+            {
+                if (S.ans && S.ans->seq == Fo.seq && S.ans->a == 'Y')
+                    slAnswer(Fo, 'C', now);
                 S.fol.reset();
+            }
         }
     }
     if (S.mine && !S.mine->endAt)

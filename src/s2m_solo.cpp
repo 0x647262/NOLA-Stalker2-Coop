@@ -31,6 +31,7 @@
 #include "nola_utf.h"
 
 bool s2m_travel_cine_on();
+extern "C" void s2m_items_before_save();
 
 namespace
 {
@@ -192,7 +193,10 @@ bool cs_detour(uint64_t slm, uint32_t type)
     mask_apply(slm, false);
     bool r = reinterpret_cast<CanSaveFn>(g_csTr)(slm, type);
     if (r)
+    {
         s2m_pcompass_before_save();
+        s2m_items_before_save();
+    }
     if (!r && g_pol != polStock)
         InterlockedIncrement(&g_csNo);
     solo::count_pass(g_passCount, g_joinPass != 0, type, r);

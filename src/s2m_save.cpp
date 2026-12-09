@@ -1083,30 +1083,35 @@ void svRec(int n, const std::string &wp = "-", const std::string *apText = nullp
 
 void n7FollowImpl();
 
+bool svPollPendingRec()
+{
+    if (!V.recPend)
+        return false;
+    Sv &v = svSt();
+    bool done = false;
+    Env::SvScanResult res;
+    if (!E->svScanPoll(v.recPend->seq, done, res))
+    {
+        v.recPend.reset();
+    }
+    else if (done)
+    {
+        Sv::PendingRec rp = std::move(*v.recPend);
+        v.recPend.reset();
+        if (res.ok)
+            svFinishRec(v, rp, res.names, std::move(res.sigs), false);
+    }
+    return v.recPend.has_value();
+}
+
 void svTick()
 {
     if (fl("n7sv") != 1 || !client() || fl("csave") != 1)
         return;
     Sv &v = svSt();
     double t = now();
-    if (v.recPend)
-    {
-        bool done = false;
-        Env::SvScanResult res;
-        if (!E->svScanPoll(v.recPend->seq, done, res))
-        {
-            v.recPend.reset();
-        }
-        else if (done)
-        {
-            Sv::PendingRec rp = std::move(*v.recPend);
-            v.recPend.reset();
-            if (res.ok)
-                svFinishRec(v, rp, res.names, std::move(res.sigs), false);
-        }
-        if (v.recPend)
-            return;
-    }
+    if (svPollPendingRec())
+        return;
     if (N.svPend)
     {
         if (Q.csWait && t < *N.svPend + 15)
@@ -3569,6 +3574,7 @@ bool leaveWait()
 {
     if (!Q.lvOn)
         return false;
+    svPollPendingRec();
     double t = now();
     if (!Q.csWait && !V.recPend)
     {

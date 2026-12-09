@@ -379,3 +379,8 @@ sDB	sfrom	s	both
 sDB	sscope	s	peer
 sDB	srelay	i	1
 sDB	srule	s	puppet_per_peer
+sWP	smodule	s	bodies
+sWP	sfrom	s	both
+sWP	sscope	s	peer
+sWP	srelay	i	1
+sWP	srule	s	pda_waypoint_per_peer

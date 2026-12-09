@@ -2783,11 +2783,14 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
         {
             if (bin::is_str_request(data))
                 return Err::none;
+            const uint16_t prev_ep = bin_str_.epoch();
             if (!bin_str_.feed_defs(data))
             {
                 msg = "corrupt T_STR";
                 return Err::corrupt;
             }
+            if (prev_ep != 0 && bin_str_.epoch() != prev_ep)
+                bin_dec_.on_str_epoch_change();
             bin_dec_.resolve_pending(bin_str_);
             return Err::none;
         }
@@ -2830,6 +2833,7 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
                 npcs_.clear();
                 bin_dec_.reset();
                 bin_str_.reset(0);
+                bin_reset_pending_ = true;
                 has_ws_ = false;
                 last_hdr_at_ = -1;
                 last_iat_ms_ = 0;
@@ -2950,8 +2954,47 @@ static void dump_obj_dx(const V &obj, double dx, std::string &o)
     o.push_back('}');
 }
 
-bool Assembler::render(const std::set<std::string> &local_need, double now, double dx, std::string &out, int pid)
+std::string apply_bin_tags_to_json(const std::string &base_json, const RenderX1Slot &slot,
+                                   const bin::BinDeltaBatch &batch)
 {
+    if (batch.empty() || slot.has_ascii_nn || slot.pos == std::string::npos || slot.pos > base_json.size())
+        return base_json;
+    std::string bin_nn, bin_nl;
+    if (!batch.render(bin_nn, bin_nl) || (bin_nn.empty() && bin_nl.empty()))
+        return base_json;
+    std::string tags;
+    tags.reserve(bin_nn.size() + bin_nl.size());
+    tags.append(bin_nn);
+    tags.append(bin_nl);
+    std::string esc;
+    esc.reserve(tags.size() + 16);
+    js::dump_str(tags, esc);
+    std::string out;
+    out.reserve(base_json.size() + esc.size() + 16);
+    out.append(base_json, 0, slot.pos);
+    if (slot.has_x1)
+    {
+        if (esc.size() >= 2)
+            out.append(esc, 1, esc.size() - 2);
+    }
+    else
+    {
+        if (slot.prefix_comma)
+            out.append(", ", 2);
+        out.append("\"x1\": ", 6);
+        out.append(esc);
+        if (!slot.prefix_comma && slot.pos + 1 < base_json.size())
+            out.append(", ", 2);
+    }
+    out.append(base_json, slot.pos, std::string::npos);
+    return out;
+}
+
+bool Assembler::render_with_bin(const std::set<std::string> &local_need, double now, double dx, std::string &out,
+                                RenderX1Slot &slot, bin::BinDeltaBatch &bin_out, int pid)
+{
+    slot = RenderX1Slot{};
+    bin_out.clear();
     if (!has_hdr_)
         return false;
     const V *ids_p = hdr_.get("ids");
@@ -3011,11 +3054,8 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
         }
         out.push_back(']');
     };
-    std::string bin_nn, bin_nl;
-    if (bin_dec_.has_pending_render())
-        bin_dec_.take_rendered_tags(bin_nn, bin_nl);
     out.clear();
-    out.reserve(4096 + bin_nn.size() + bin_nl.size());
+    out.reserve(4096);
     out.push_back('{');
     bool first_kv = true;
     bool wrote_pid = false, wrote_apps = false, wrote_npcs = false, wrote_x1 = false;
@@ -3046,14 +3086,12 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
             emit_npcs();
             wrote_npcs = true;
         }
-        else if (kv.first == "x1" && kv.second.t == V::string && (!bin_nn.empty() || !bin_nl.empty()))
+        else if (kv.first == "x1" && kv.second.t == V::string)
         {
-            std::string merged;
-            merged.reserve(kv.second.s.size() + bin_nn.size() + bin_nl.size());
-            merged.append(kv.second.s);
-            merged.append(bin_nn);
-            merged.append(bin_nl);
-            js::dump_str(merged, out);
+            js::dump_str(kv.second.s, out);
+            slot.has_x1 = true;
+            slot.pos = out.size() - 1; // right before closing quote of "x1"
+            slot.has_ascii_nn = (kv.second.s.find("#NN:") != std::string::npos);
             wrote_x1 = true;
         }
         else if (dx != 0 && kv.first == "x" && kv.second.is_num())
@@ -3067,10 +3105,11 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
             js::dump(kv.second, out, false);
         }
     }
-    if (!wrote_x1 && (!bin_nn.empty() || !bin_nl.empty()))
+    if (!wrote_x1)
     {
-        next_key("x1");
-        js::dump_str(bin_nn + bin_nl, out);
+        slot.has_x1 = false;
+        slot.pos = out.size();
+        slot.prefix_comma = !first_kv;
     }
     if (pid >= 0 && !wrote_pid)
     {
@@ -3088,6 +3127,31 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
         emit_npcs();
     }
     out.push_back('}');
+
+    const bool reset_pending = bin_reset_pending_;
+    bin_reset_pending_ = false;
+    if (bin_dec_.has_pending_render())
+        bin_dec_.extract_batch(bin_out);
+    if (slot.has_ascii_nn)
+    {
+        bin_out.clear();
+        bin_out.reset_before = true;
+    }
+    else if (reset_pending)
+    {
+        bin_out.reset_before = true;
+    }
+    return true;
+}
+
+bool Assembler::render(const std::set<std::string> &local_need, double now, double dx, std::string &out, int pid)
+{
+    RenderX1Slot slot;
+    bin::BinDeltaBatch bin_batch;
+    std::string base;
+    if (!render_with_bin(local_need, now, dx, base, slot, bin_batch, pid))
+        return false;
+    out = apply_bin_tags_to_json(base, slot, bin_batch);
     return true;
 }
 
@@ -4438,7 +4502,7 @@ struct Hub
             return;
         if (typ == proto::T_STR && bin::is_str_request(data))
         {
-            if (k.bin_enc.str_peer.on_request(data))
+            if (was_netbin && k.peer_netbin && k.bin_enc.str_peer.on_request(data))
             {
                 std::vector<std::string> p0, p1;
                 k.bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
@@ -4490,13 +4554,24 @@ struct Hub
                 {
                     if (hdr_has_frag(*h))
                         k.peer_frag = true;
-                    k.peer_netbin = hdr_netbin_val(*h, k.peer_netbin);
+                    const bool new_pnb = hdr_netbin_val(*h, k.peer_netbin);
+                    if (new_pnb != k.peer_netbin)
+                    {
+                        k.peer_netbin = new_pnb;
+                        k.lanes.reset();
+                        if (new_pnb)
+                            k.bin_enc.reset(bin_str.epoch());
+                    }
                     std::string sid = js::py_str(proto::get_or_null(*h, "sid"));
                     if (sid != k.sid)
                     {
                         if (!k.sid.empty())
+                        {
                             say(fmt("net.hub act=new_sid pid=%d sid=%s prev_sid=%s", k.pid, sid.c_str(),
                                     k.sid.c_str()));
+                            k.bin_enc.reset(bin_str.epoch());
+                            k.lanes.reset();
+                        }
                         k.sid = sid;
                         roster_dirty = true;
                     }
@@ -4649,6 +4724,30 @@ struct Hub
         say(fmt("net.sx act=queue_head req=%s waiting=%d", head.c_str(), (int)q.size()));
     }
 
+    void sync_netbin(bool netbin_on)
+    {
+        if (netbin_on != was_netbin)
+        {
+            was_netbin = netbin_on;
+            if (netbin_on)
+            {
+                bin_str.reset();
+                for (auto &k : c)
+                    if (k.used)
+                    {
+                        k.bin_enc.reset(bin_str.epoch());
+                        k.lanes.reset();
+                    }
+            }
+            else
+            {
+                for (auto &k : c)
+                    if (k.used)
+                        k.lanes.reset();
+            }
+        }
+    }
+
     proto::Sender::Err out(proto::Sender &snd, const std::string &txt, double now, Stats &st, uint64_t &tot_sent,
                            std::string &msg, bool netbin_on)
     {
@@ -4687,20 +4786,7 @@ struct Hub
             }
             return proto::Sender::Err::none;
         }
-        if (netbin_on != was_netbin)
-        {
-            was_netbin = netbin_on;
-            if (netbin_on)
-            {
-                bin_str.reset();
-                for (auto &k : c)
-                    if (k.used)
-                    {
-                        k.bin_enc.reset(bin_str.epoch());
-                        k.lanes.reset();
-                    }
-            }
-        }
+        sync_netbin(netbin_on);
         std::vector<const proto::AppCache *> hv((size_t)max, nullptr);
         std::vector<bool> no_budget((size_t)max, false);
         std::vector<bool> bin_views((size_t)max, false);
@@ -4725,7 +4811,10 @@ struct Hub
             bin_str.reset();
             for (auto &k : c)
                 if (k.used)
+                {
                     k.bin_enc.reset(bin_str.epoch());
+                    k.lanes.reset();
+                }
         }
         if (dropped)
         {
@@ -5023,8 +5112,8 @@ struct Hub
             roster(now);
     }
 
-    void render(const std::set<std::string> &need, double now, double dx,
-                const std::function<void(int, std::string)> &put)
+    void render_with_bin(const std::set<std::string> &need, double now, double dx,
+                         const std::function<void(int, std::string, proto::RenderX1Slot, bin::BinDeltaBatch)> &put)
     {
         for (auto &k : c)
         {
@@ -5036,9 +5125,20 @@ struct Hub
             k.dirty = false;
             k.npc_render_at = -1.0;
             std::string rin;
-            if (k.asmb.render(need, now, dx, rin, k.pid))
-                put(k.pid - 1, std::move(rin));
+            proto::RenderX1Slot slot;
+            bin::BinDeltaBatch bin_batch;
+            if (k.asmb.render_with_bin(need, now, dx, rin, slot, bin_batch, k.pid))
+                put(k.pid - 1, std::move(rin), slot, std::move(bin_batch));
         }
+    }
+
+    void render(const std::set<std::string> &need, double now, double dx,
+                const std::function<void(int, std::string)> &put)
+    {
+        render_with_bin(need, now, dx,
+                        [&](int v, std::string rin, proto::RenderX1Slot slot, bin::BinDeltaBatch bin_batch) {
+                            put(v, proto::apply_bin_tags_to_json(rin, slot, bin_batch));
+                        });
     }
 
     double next_render_at() const
@@ -5279,6 +5379,8 @@ struct Net::Impl
     uint64_t in_seq = 0;
     std::string vin_text[proto::MAXV];
     uint64_t vin_seq[proto::MAXV] = {};
+    proto::RenderX1Slot vin_x1[proto::MAXV];
+    bin::BinDeltaBatch vin_bin[proto::MAXV];
     std::atomic<bool> bye_req{false};
     std::atomic<bool> bye_done{false};
     uint64_t bye_n = 0;
@@ -5345,6 +5447,8 @@ bool Net::start(const Config &c, LogFn log)
         {
             p_->vin_text[i].clear();
             p_->vin_seq[i] = 0;
+            p_->vin_x1[i] = proto::RenderX1Slot{};
+            p_->vin_bin[i].clear();
         }
         p_->ros = Roster{};
         p_->bye_n = 0;
@@ -5411,7 +5515,15 @@ bool Net::take_in(std::string &text, uint64_t &seq)
     std::lock_guard<std::mutex> g(p_->mi);
     if (p_->in_seq == seq)
         return false;
-    text = p_->in_text;
+    if (!p_->vin_bin[0].empty() && !p_->vin_x1[0].has_ascii_nn)
+    {
+        text = proto::apply_bin_tags_to_json(p_->in_text, p_->vin_x1[0], p_->vin_bin[0]);
+        p_->vin_bin[0].clear();
+    }
+    else
+    {
+        text = p_->in_text;
+    }
     seq = p_->in_seq;
     return true;
 }
@@ -5425,7 +5537,15 @@ bool Net::take_in(int view, std::string &text, uint64_t &seq)
     std::lock_guard<std::mutex> g(p_->mi);
     if (p_->vin_seq[view] == seq)
         return false;
-    text = p_->vin_text[view];
+    if (!p_->vin_bin[view].empty() && !p_->vin_x1[view].has_ascii_nn)
+    {
+        text = proto::apply_bin_tags_to_json(p_->vin_text[view], p_->vin_x1[view], p_->vin_bin[view]);
+        p_->vin_bin[view].clear();
+    }
+    else
+    {
+        text = p_->vin_text[view];
+    }
     seq = p_->vin_seq[view];
     return true;
 }
@@ -5604,6 +5724,7 @@ void Net::Impl::run()
         bin::RecipientEncoder bin_enc;
         bin::LaneScheduler lanes;
         std::string bin_sid;
+        std::string peer_sid;
         double last_str_req_at = -1e9;
         std::mt19937_64 rng(std::random_device{}());
         std::uniform_real_distribution<double> uni(0.0, 1.0);
@@ -5656,29 +5777,57 @@ void Net::Impl::run()
         bool vfile_dirty[proto::MAXV] = {};
         double vfile_next[proto::MAXV] = {};
         std::string vfile_text[proto::MAXV];
+        proto::RenderX1Slot vfile_x1[proto::MAXV];
+        bin::BinDeltaBatch vfile_bin[proto::MAXV];
         auto view_path = [&](int v) -> std::wstring {
             return v == 0 ? in_path : bd + L"in_v" + std::to_wstring(v) + L".json";
         };
-        auto put_view = [&](int v, std::string rin, double now) {
+        auto put_view = [&](int v, std::string rin, proto::RenderX1Slot slot, bin::BinDeltaBatch bin_batch,
+                            double now) {
             bool wrote = true;
             if (cfg.files)
             {
+                if (slot.has_ascii_nn)
+                    vfile_bin[v].clear();
+                else if (bin_batch.reset_before || !bin_batch.empty())
+                {
+                    bin::BinDeltaBatch fcopy = bin_batch;
+                    vfile_bin[v].merge(std::move(fcopy));
+                }
                 if (now >= vfile_next[v])
                 {
-                    wrote = put_file(view_path(v), rin);
-                    vfile_next[v] = now + step_s;
-                    vfile_dirty[v] = false;
-                    vfile_text[v].clear();
+                    std::string out_file = proto::apply_bin_tags_to_json(rin, slot, vfile_bin[v]);
+                    wrote = put_file(view_path(v), out_file);
+                    if (wrote)
+                    {
+                        vfile_bin[v].clear();
+                        vfile_next[v] = now + step_s;
+                        vfile_dirty[v] = false;
+                        vfile_text[v].clear();
+                        vfile_x1[v] = proto::RenderX1Slot{};
+                    }
+                    else
+                    {
+                        vfile_text[v] = rin;
+                        vfile_x1[v] = slot;
+                        vfile_dirty[v] = true;
+                    }
                 }
                 else
                 {
                     vfile_text[v] = rin;
+                    vfile_x1[v] = slot;
                     vfile_dirty[v] = true;
                     wrote = false;
                 }
             }
             {
                 std::lock_guard<std::mutex> g(mi);
+                if (slot.has_ascii_nn)
+                    vin_bin[v].clear();
+                else
+                    vin_bin[v].merge(std::move(bin_batch));
+                vin_x1[v] = slot;
                 if (v == 0)
                 {
                     in_text = std::move(rin);
@@ -5754,7 +5903,9 @@ void Net::Impl::run()
             std::lock_guard<std::mutex> g(mi);
             return ros;
         };
-        crx.put_view = put_view;
+        crx.put_view = [&](int v, std::string rin, double now) {
+            put_view(v, std::move(rin), proto::RenderX1Slot{}, bin::BinDeltaBatch{}, now);
+        };
         double next_tick = clock_s() + step_s;
         bool first_iter = true;
         bool dirty_now = false;
@@ -5764,6 +5915,21 @@ void Net::Impl::run()
         {
             double now = clock_s();
             double iter_t0 = now;
+            const bool nb_loop = netbin_on.load();
+            if (hub)
+            {
+                hub->sync_netbin(nb_loop);
+            }
+            else if (nb_loop != was_netbin)
+            {
+                was_netbin = nb_loop;
+                lanes.reset();
+                if (nb_loop)
+                {
+                    bin_str.reset();
+                    bin_enc.reset(bin_str.epoch());
+                }
+            }
             bool tick_due = first_iter || now >= next_tick;
             if (tick_due)
                 next_tick = now + step_s;
@@ -5831,11 +5997,11 @@ void Net::Impl::run()
                         if (nb_now != was_netbin)
                         {
                             was_netbin = nb_now;
+                            lanes.reset();
                             if (nb_now)
                             {
                                 bin_str.reset();
                                 bin_enc.reset(bin_str.epoch());
-                                lanes.reset();
                             }
                         }
                         use_bin_1v1 = nb_now && peer_netbin;
@@ -5859,6 +6025,7 @@ void Net::Impl::run()
                                 bin_sid = snd.sid();
                                 bin_str.reset();
                                 bin_enc.reset(bin_str.epoch());
+                                lanes.reset();
                             }
                             dgs.reserve(common.size() + 1);
                             dgs.push_back(std::move(hdrs[0]));
@@ -6054,6 +6221,9 @@ void Net::Impl::run()
                             bye_real = true;
                         }
                         ++byes_rx;
+                        bin_enc.reset(bin_str.epoch());
+                        lanes.reset();
+                        peer_sid.clear();
                         if (!dup)
                             say("net.bye act=recv sid=" + lf_quote(bsid));
                         continue;
@@ -6082,7 +6252,7 @@ void Net::Impl::run()
                     }
                     if (bin::is_str_request(data))
                     {
-                        if (bin_enc.str_peer.on_request(data))
+                        if (was_netbin && peer_netbin && bin_enc.str_peer.on_request(data))
                         {
                             std::vector<std::string> p0, p1;
                             bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
@@ -6120,7 +6290,24 @@ void Net::Impl::run()
                             {
                                 if (hdr_has_frag(*h))
                                     peer_frag = true;
-                                peer_netbin = hdr_netbin_val(*h, peer_netbin);
+                                const bool new_pnb = hdr_netbin_val(*h, peer_netbin);
+                                if (new_pnb != peer_netbin)
+                                {
+                                    peer_netbin = new_pnb;
+                                    lanes.reset();
+                                    if (new_pnb)
+                                        bin_enc.reset(bin_str.epoch());
+                                }
+                                std::string psid = js::py_str(proto::get_or_null(*h, "sid"));
+                                if (!psid.empty() && psid != peer_sid)
+                                {
+                                    if (!peer_sid.empty())
+                                    {
+                                        bin_enc.reset(bin_str.epoch());
+                                        lanes.reset();
+                                    }
+                                    peer_sid = std::move(psid);
+                                }
                             }
                         st.recv++;
                         tot_recv++;
@@ -6195,8 +6382,11 @@ void Net::Impl::run()
                     }
                 }
                 hub->tick(now, st, tot_sent);
-                hub->render(snd.local_need(), now, cfg.dx,
-                            [&](int v, std::string rin) { put_view(v, std::move(rin), now); });
+                hub->render_with_bin(
+                    snd.local_need(), now, cfg.dx,
+                    [&](int v, std::string rin, proto::RenderX1Slot slot, bin::BinDeltaBatch bin_batch) {
+                        put_view(v, std::move(rin), slot, std::move(bin_batch), now);
+                    });
             }
             else
             {
@@ -6241,8 +6431,10 @@ void Net::Impl::run()
                 dirty_now = false;
                 npc_render_at = -1.0;
                 std::string rin;
-                if (asmb.render(snd.local_need(), now, cfg.dx, rin))
-                    put_view(0, std::move(rin), now);
+                proto::RenderX1Slot slot;
+                bin::BinDeltaBatch bin_batch;
+                if (asmb.render_with_bin(snd.local_need(), now, cfg.dx, rin, slot, bin_batch))
+                    put_view(0, std::move(rin), slot, std::move(bin_batch), now);
             }
             if (cfg.files)
             {
@@ -6250,13 +6442,16 @@ void Net::Impl::run()
                 {
                     if (vfile_dirty[v] && now >= vfile_next[v])
                     {
-                        if (put_file(view_path(v), vfile_text[v]))
+                        std::string out_file = proto::apply_bin_tags_to_json(vfile_text[v], vfile_x1[v], vfile_bin[v]);
+                        if (put_file(view_path(v), out_file))
                         {
+                            vfile_bin[v].clear();
+                            vfile_text[v].clear();
+                            vfile_x1[v] = proto::RenderX1Slot{};
+                            vfile_dirty[v] = false;
                             st.written++;
                             tot_written++;
                         }
-                        vfile_text[v].clear();
-                        vfile_dirty[v] = false;
                         vfile_next[v] = now + step_s;
                     }
                 }
@@ -6599,7 +6794,7 @@ void Net::Impl::run()
         {
             for (int v = 0; v < proto::MAXV; ++v)
                 if (vfile_dirty[v])
-                    put_file(view_path(v), vfile_text[v]);
+                    put_file(view_path(v), proto::apply_bin_tags_to_json(vfile_text[v], vfile_x1[v], vfile_bin[v]));
         }
         s.close();
         if (rx_ev != WSA_INVALID_EVENT)
