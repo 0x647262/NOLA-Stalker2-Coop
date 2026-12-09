@@ -7,16 +7,19 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src")
 
 THREADS = {
     "dllmain.cpp": "buildchk message box, detached, never touches mod state",
+    "nola_watchdog.h": "hang watchdog thread, stopped & joined by Watchdog::stop in s2x_lua.cpp x0::hot::on_shutdown",
     "s2m_lshold.cpp": "detached one-shot world splice worker, runs to its end in the old image (old images stay mapped)",
     "s2m_menu.cpp": "detached one-shot menu workers, run to their end in the old image",
     "s2m_session_x0.cpp": "detached one-shot mod manifest worker, runs to its end in the old image (old images stay mapped)",
     "s2n_join.cpp": "detached one-shot join world worker, runs to its end in the old image",
     "s2r_net.cpp": "relay thread, joined by s2r::x0_stop in hot::shutdown_all",
     "s2r_steam.cpp": "Steam link thread, stopped by s2r::steam_stop_exit in hot::shutdown_all",
+    "s2x_fr.cpp": "flight-recorder IO worker, stopped & joined by stop_io_worker in s2x_fr.cpp x0::hot::on_shutdown",
 }
 
 PATCHES = {
     "s2m_life_x0.cpp": "one byte code patch, not restored on reload (review item 5, queued)",
+    "s2n_nat.cpp": "aggrop stub patches restored by x0::hot::on_shutdown via restore_one",
     "s2r_steam.cpp": "Steam interface vtable slot swap, not restored on reload (review item 5, queued)",
 }
 

@@ -1023,7 +1023,7 @@ uiqmax	i	4			internal	0
 uitut	i	1			internal	0
 uitutwait	i	2			internal	0
 vaultmodsub	i	1			user	1
-vaultmodsub_deny	s	PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C			user	1
+vaultmodsub_deny	s	PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C			user	1
 velwrite	i	0			internal	0
 vendmir	i	1			internal	1
 vendone	i	1			internal	1

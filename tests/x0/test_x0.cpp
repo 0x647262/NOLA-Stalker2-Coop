@@ -175,7 +175,7 @@ static void t_flags_poll(const std::wstring &dir)
           "S1 wsplice flag rows");
     check(fi("uitut", 0) == 1 && fi("uitutwait", 0) == 2, "UM1 uitut flag rows");
     check(fi("vaultmodsub", 0) == 1 &&
-              fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C",
+              fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C",
           "ZK modsub vault flags");
     check(fi("pupyawhold", 0) == 1 && flag("pupyawmax").k != Val::nil && flag("pupyawdone").k != Val::nil &&
               flag("pupyawt").k != Val::nil && fi("paidlee", 1) == 0,

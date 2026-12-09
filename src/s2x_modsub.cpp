@@ -386,7 +386,8 @@ void arm_client_load_guard()
         g_armed.store(false, std::memory_order_release);
         return;
     }
-    g_armedDeny = parse_deny_list(x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_StashRework_C"));
+    g_armedDeny = parse_deny_list(
+        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
     g_armTid.store(GetCurrentThreadId(), std::memory_order_relaxed);
     g_suppressedCount.store(0, std::memory_order_relaxed);
     g_armed.store(true, std::memory_order_release);
@@ -410,7 +411,8 @@ bool capture_all(std::vector<Entry> &out)
     if (!g_binOk || !resolve_layout())
         return false;
 
-    const auto denyTokens = parse_deny_list(x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_StashRework_C"));
+    const auto denyTokens = parse_deny_list(
+        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
     int deniedCount = 0;
     const auto live = collect_live_subsystems(denyTokens, deniedCount);
     int emptyCount = 0, failCount = 0;
@@ -503,7 +505,8 @@ void restore_all(const std::vector<Entry> &saved)
     if (byClass.empty())
         return;
 
-    const auto denyTokens = parse_deny_list(x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_StashRework_C"));
+    const auto denyTokens = parse_deny_list(
+        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
     int deniedCount = 0;
     const auto live = collect_live_subsystems(denyTokens, deniedCount);
 

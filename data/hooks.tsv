@@ -94,3 +94,4 @@ pcompass.move	call	d2296		48 8B 02 48 89 41 10 8B 42 08 89 41 18 F3 0F 10 41 10 
 pcompass.fade0	patch	24ab1da	24ab1d7	F9 81 E1 00 1C 00 ?? 0F 84				FUN_1424ab1da	s2m_pcompass.cpp:36	26123434	pcompass
 pcompass.fade1	patch	24ab36c	24ab369	41 F7 C7 00 1C 00 ?? 0F 85				FUN_1424ab36c	s2m_pcompass.cpp:36	26123434	pcompass
 modsub.loadbytes	call	6c2220a		41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF	41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF			UModWorldSubsystem::LoadSaveDataFromBytes	s2x_modsub.cpp:55,s2x_modsub.cpp:241	26123434	vaultmodsub
+alifenull.bones	detour	a5864		41 57 41 56 56 57 53 48 83 EC 40 83 7A 08 00 74 50 4C 89 C3 48 89 C8 4C 8B 32 4D 8B 39 B9 0C 00 00 00	41 57 41 56 56 57 53 48 83 EC 40 83 7A 08 00			USkinnedMeshComponent::FillComponentSpaceTransforms	s2m_alifenull.cpp:30	26123434	alifenull

@@ -5522,6 +5522,7 @@ auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::strin
 int g_cpOn = 0, g_cpHp = 0;
 constexpr uint32_t kHostHid = 1u << 23;
 constexpr double kL1ReviveHold = 2.0;
+constexpr double kL1ZombieReviveHold = 0.25;
 constexpr int kCbProp = 1 << 21, kCbPropOk = 1 << 22;
 int g_prHostLog = 0, g_prLog = 0, g_prFail = 0, g_prCut = 0, g_prCutFail = 0, g_prEv = 0;
 auto props_raw(UObject *a, UObject **out, int cap) -> int
@@ -15848,13 +15849,14 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 {
                     if (K.deadMask.erase(dm_key(e)))
                         dm_note(e, "clear", now);
+                    const double revHold = (e.h.fl & kHostZombie) ? kL1ZombieReviveHold : kL1ReviveHold;
                     if (e.aliveAt < 0)
                     {
                         e.aliveAt = now;
                         logl("npc.revive_wait uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
-                             " hold_s=" + std::to_string((int)kL1ReviveHold) + ST());
+                             " hold_s=" + std::to_string(revHold) + ST());
                     }
-                    else if (now - e.aliveAt >= kL1ReviveHold)
+                    else if (now - e.aliveAt >= revHold)
                     {
                         const double held = now - e.aliveAt;
                         if (a)
@@ -15872,7 +15874,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                                    " age_s=" + std::to_string((int)(now - e.h.recv));
                         });
                         logl("npc.revive_release uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
-                             " hold_s=" + std::to_string((int)kL1ReviveHold) + ST());
+                             " hold_s=" + std::to_string(revHold) + ST());
                         ++it;
                         continue;
                     }

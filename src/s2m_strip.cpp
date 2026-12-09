@@ -590,7 +590,7 @@ auto e67f048d(R &r) -> void
 }
 auto e2f96ae8(R &r) -> void
 {
-    r.ref(K("hid2"));
+    r.ref(K("hid2_e2f"));
     if (r.u8())
         e67f048d(r);
     r.skip(24);
@@ -606,7 +606,7 @@ auto e8337b6(R &r) -> void
 {
     r.u32();
     r.u8();
-    r.optref(K("hid2"));
+    r.optref(K("hid2_e83"));
     if (r.u8())
         r.u32();
     r.skip(24);
@@ -621,14 +621,14 @@ auto b83255b(R &r) -> void
     r.ref();
     r.arr([&] { e2f96ae8(r); });
     r.u32();
-    r.arr([&] { r.ref(K("hid2")); });
+    r.arr([&] { r.ref(K("hid2_b832a")); });
     r.u16a_u32();
     r.arr([&] { e8337b6(r); });
     r.sidref();
     r.u32();
     r.u16a_u32();
     r.arr([&] {
-        r.ref(K("hid2"));
+        r.ref(K("hid2_b832b"));
         r.u32();
         r.u32();
     });
@@ -650,7 +650,7 @@ auto b834500(R &r) -> void
 {
     r.ref();
     r.ref();
-    r.arr([&] { r.ref(K("hid2")); });
+    r.arr([&] { r.ref(K("hid2_b834")); });
     r.ref();
     r.bstr();
     r.ref();
@@ -718,7 +718,7 @@ auto variant(R &r) -> void
         r.ref();
         return;
     case 10:
-        r.ref(K("hid2"));
+        r.ref(K("hid2_var10"));
         r.ref();
         return;
     default:
@@ -790,7 +790,7 @@ auto cond(R &r) -> void
     case 3:
         c3head(r);
         r.opt32();
-        r.optref(K("hid2"));
+        r.optref(K("hid2_cond3"));
         break;
     case 4:
         r.skip(24);
@@ -848,7 +848,7 @@ auto cond(R &r) -> void
     case 15: {
         uint32_t n = r.u32();
         for (uint32_t i = 0; i < n; ++i)
-            r.ref(K("hid2"));
+            r.ref(K("hid2_cond15"));
         r.u8();
         r.u8();
         r.u8();
@@ -909,7 +909,7 @@ auto cond(R &r) -> void
     case 29:
         r.ref();
         r.u32();
-        r.optref(K("hid2"));
+        r.optref(K("hid2_cond29"));
         r.opt32();
         break;
     case 30:

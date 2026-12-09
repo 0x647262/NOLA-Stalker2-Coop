@@ -27,23 +27,27 @@ const uintptr_t kAlifeRad = 0x236663a;
 const uintptr_t kAlifeChk = 0x2410880;
 const uintptr_t kAlifeChk2 = 0x241064a;
 const uintptr_t kAlifeTick = 0x221dae6;
+const uintptr_t kAlifeBones = 0x0a5864;
 const uint32_t *g_playerUidPtr = nullptr;
 
 using AlifeRadFn = void *(__fastcall *)(void *, uint8_t *);
 using AlifeChkFn = uint64_t(__fastcall *)(uint8_t *, uint32_t);
 using AlifeChk2Fn = uint64_t(__fastcall *)(uint8_t *, void *);
 using AlifeTickFn = void(__fastcall *)(uint8_t *, float);
+using AlifeBonesFn = void(__fastcall *)(void *, void *, void *, void *);
 
-uint64_t g_arTramp = 0, g_acTramp = 0, g_ac2Tramp = 0, g_atTramp = 0;
+uint64_t g_arTramp = 0, g_acTramp = 0, g_ac2Tramp = 0, g_atTramp = 0, g_abTramp = 0;
 PLH::x64Detour *g_arDet = nullptr;
 PLH::x64Detour *g_acDet = nullptr;
 PLH::x64Detour *g_ac2Det = nullptr;
 PLH::x64Detour *g_atDet = nullptr;
+PLH::x64Detour *g_abDet = nullptr;
 bool g_alifeTried = false;
 volatile LONG g_alifeOn = 1;
 volatile LONG64 g_alifeSaved = 0;
 volatile LONG64 g_alife98Saved = 0;
 volatile LONG64 g_alifeTickSaved = 0;
+volatile LONG64 g_alifeBonesSaved = 0;
 
 bool ai_beh_null_disarm_seh(uint8_t *unit, uint32_t &uid)
 {
@@ -194,6 +198,53 @@ void __fastcall alife_tick_detour(uint8_t *unit, float dt)
     reinterpret_cast<AlifeTickFn>(g_atTramp)(unit, dt);
 }
 
+bool bones_bad_seh(const void *srcArr, const void *dstArr, int32_t &srcNum, int32_t &dstNum, uintptr_t &srcData,
+                   uintptr_t &dstData)
+{
+    srcNum = 0;
+    dstNum = 0;
+    srcData = 0;
+    dstData = 0;
+    if (reinterpret_cast<uintptr_t>(srcArr) < 0x10000 || reinterpret_cast<uintptr_t>(dstArr) < 0x10000)
+        return true;
+    __try
+    {
+        const uint8_t *s = reinterpret_cast<const uint8_t *>(srcArr);
+        const uint8_t *d = reinterpret_cast<const uint8_t *>(dstArr);
+        srcNum = *reinterpret_cast<const volatile int32_t *>(s + 8);
+        if (srcNum <= 0)
+            return false;
+        srcData = reinterpret_cast<uintptr_t>(*reinterpret_cast<void *const volatile *>(s));
+        dstData = reinterpret_cast<uintptr_t>(*reinterpret_cast<void *const volatile *>(d));
+        dstNum = *reinterpret_cast<const volatile int32_t *>(d + 8);
+        return srcData < 0x10000 || dstData < 0x10000 || dstNum < srcNum;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return true;
+    }
+}
+
+void __fastcall alife_bones_detour(void *asset, void *srcArr, void *reqBones, void *dstArr)
+{
+    if (g_alifeOn)
+    {
+        int32_t srcNum = 0, dstNum = 0;
+        uintptr_t srcData = 0, dstData = 0;
+        if (bones_bad_seh(srcArr, dstArr, srcNum, dstNum, srcData, dstData))
+        {
+            LONG64 n = InterlockedIncrement64(&g_alifeBonesSaved);
+            if (n <= 10 || (n & (n - 1)) == 0)
+                x0::logf(x0::LogLevel::Warn,
+                         "alifenull.skip_bones site=0x0a5864 src_n=%d dst_n=%d src=0x%llx dst=0x%llx n=%lld%s",
+                         (int)srcNum, (int)dstNum, (unsigned long long)srcData, (unsigned long long)dstData,
+                         (long long)n, nola::time::st(x0::wall_ms()).c_str());
+            return;
+        }
+    }
+    reinterpret_cast<AlifeBonesFn>(g_abTramp)(asset, srcArr, reqBones, dstArr);
+}
+
 void install_alife_guard()
 {
     InterlockedExchange(&g_alifeOn, x0::fi("alifenull", 1) == 1 ? 1 : 0);
@@ -220,6 +271,8 @@ void install_alife_guard()
     static const uint8_t kAtPlJe[] = {0x74, 0x0f};
     static const uint8_t kAtSite[] = {0x48, 0x8b, 0x8e, 0x98, 0x06, 0x00, 0x00, 0x0f,
                                       0x28, 0xce, 0xe8, 0x8d, 0x08, 0x00, 0x00};
+    static const uint8_t kAbPro[] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
+                                     0x83, 0xec, 0x40, 0x83, 0x7a, 0x08, 0x00};
     if (eq_seh(b + kAlifeRad, kArPro, sizeof kArPro) && eq_seh(b + kAlifeRad + 0x87, kArSite, sizeof kArSite))
     {
         g_arDet = new x0::hot::Detour((uint64_t)(b + kAlifeRad), (uint64_t)&alife_rad_detour, &g_arTramp);
@@ -268,8 +321,19 @@ void install_alife_guard()
             }
         }
     }
-    x0::logf("alifenull.install rad=%s chk=%s chk2=%s tick=%s enabled=%ld", g_arDet ? "on" : "off",
-             g_acDet ? "on" : "off", g_ac2Det ? "on" : "off", g_atDet ? "on" : "off", (long)g_alifeOn);
+    if (eq_seh(b + kAlifeBones, kAbPro, sizeof kAbPro))
+    {
+        g_abDet = new x0::hot::Detour((uint64_t)(b + kAlifeBones), (uint64_t)&alife_bones_detour, &g_abTramp);
+        if (!g_abDet->hook())
+        {
+            delete g_abDet;
+            g_abDet = nullptr;
+            g_abTramp = 0;
+        }
+    }
+    x0::logf("alifenull.install rad=%s chk=%s chk2=%s tick=%s bones=%s enabled=%ld", g_arDet ? "on" : "off",
+             g_acDet ? "on" : "off", g_ac2Det ? "on" : "off", g_atDet ? "on" : "off", g_abDet ? "on" : "off",
+             (long)g_alifeOn);
 }
 
 void init()
@@ -278,9 +342,11 @@ void init()
     x0::status(x0::Mod::save, [] {
         return std::string("alifenull=") + std::to_string((long)g_alifeOn) + " rad=" + (g_arDet ? "on" : "off") +
                " chk=" + (g_acDet ? "on" : "off") + " chk2=" + (g_ac2Det ? "on" : "off") +
-               " tick=" + (g_atDet ? "on" : "off") + " disarmed=" + std::to_string((long long)g_alifeSaved) +
+               " tick=" + (g_atDet ? "on" : "off") + " bones=" + (g_abDet ? "on" : "off") +
+               " disarmed=" + std::to_string((long long)g_alifeSaved) +
                " null98=" + std::to_string((long long)g_alife98Saved) +
-               " nulltick=" + std::to_string((long long)g_alifeTickSaved);
+               " nulltick=" + std::to_string((long long)g_alifeTickSaved) +
+               " nullbones=" + std::to_string((long long)g_alifeBonesSaved);
     });
 }
 
