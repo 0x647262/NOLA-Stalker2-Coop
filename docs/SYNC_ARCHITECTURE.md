@@ -2,7 +2,7 @@
 
 This document describes NOLA's core runtime synchronization protocols and hardening layers across inventory, artifacts, Wwise audio, async save pipelines, and world/AI replication.
 
-See also: [DATA_DESIGN.md](DATA_DESIGN.md) (embedded tables vs. reflection) and [RELEASE.md](RELEASE.md) (runtime file classes).
+See also: [DATA_DESIGN.md](DATA_DESIGN.md) (embedded tables vs. reflection), [MOD_SUPPORT.md](MOD_SUPPORT.md) (runtime overlays & ZoneKit isolation), and [RELEASE.md](RELEASE.md) (runtime file classes).
 
 ---
 
@@ -54,7 +54,7 @@ Artifact spawner sites are mapped to 1-based row indices (`1..85`) in `data/s2u_
 
 ---
 
-## 3. Wwise `AK::SoundEngine::PostEvent` Audio Sync (`src/s2m_bodies.cpp:5291-5845`)
+## 3. Wwise `AK::SoundEngine::PostEvent` Audio Sync (`src/s2m_audio.cpp`)
 
 Detector beeps and player campfire guitar audio are synchronized via a single native detour on `AK::SoundEngine::PostEvent` and carried on wire tag `#DB:<idx>,<seq>;...` (registered in `data/mc_tags.tsv`, 0.6 s transmit window, capped at 8 queued entries).
 
@@ -115,4 +115,31 @@ Implemented across `src/s2n_nat.cpp:1053-1111, 7254, 9776`, `src/s2m_pop_x0.cpp:
 - **Live deduplication & recreation (`src/s2m_pcompass.cpp`)**:
   - `find_recs()` detects and deletes duplicate synthetic `PartyLeader` records per view.
   - `s2m_pcompass_before_save()` is guarded to the game thread and holds marker creation for `kSaveHold = 2.0 s` across saves.
-  - On jumps `> 25 m` (`2500 cm`) or World Partition cell rebucket, markers are deleted and recreated (`recreate-del` + `recreate-add`, throttled to 1 s) so the compass/world-map UI never strands a marker in an old cell.
+  - **On jumps `> 25 m` (`2500 cm`) or World Partition cell rebucket**, markers are deleted and recreated (`recreate-del` + `recreate-add`, throttled to 1 s) so the compass/world-map UI never strands a marker in an old cell.
+
+---
+
+## 6. Join-Time Spawn Placement (`lshold` `override_pos` / V2 Splice `overridePos`)
+
+Implemented across `src/s2m_lshold.cpp`, `src/s2m_lshold_logic.h`, `src/s2m_wsplice.cpp`, and `src/s2m_savefile.cpp`:
+
+- When a client receives the host's world package during `lshold`, `lsh::override_pos_ok()` checks whether a recent, valid host position snapshot (`sn.ok`, within safe Z bounds `killz`..`kztop`) is available.
+- If valid (`override_pos=1`), the worker passes `(ovX, ovY, ovZ)` into `s2m_wsplice` / `s2m_savefile::patch_pos()`, overwriting the client's player spawn coordinates inside the spliced `.sav` **before** the game loads the world.
+- This lands the joiner beside the host on initial spawn without waiting for a post-load cross-map teleport.
+
+---
+
+## 7. ZoneKit `UModWorldSubsystem` Co-op Isolation (`src/s2x_modsub.cpp`, `src/s2m_vault.cpp`)
+
+To support UE5 ZoneKit mods cleanly in co-op (see [MOD_SUPPORT.md](MOD_SUPPORT.md#5-zonekit-umodworldsubsystem-co-op-isolation)):
+
+- **`vaultmodsub=1` (`hc=1`):** On clients, NOLA intercepts `OnSaveDataLoaded` for non-denied `UModWorldSubsystem` classes so the host's `.sav` subsystem blobs do not clobber per-player client state (e.g., Backpacks PoNR `#2022`).
+- **Vault V1 persistence:** Client subsystem blobs are serialized alongside inventory/vital records in the host's Vault V1 payload as `;M|<ClassPath>|bin|<Base64Url>` entries and restored automatically on rejoin or reload.
+- **`vaultmodsub_deny` (`hc=1`, default `PIR_ModWorldSubSystem_StashRework_C`):** Comma-separated class-name or path-segment substrings (restricted to `[A-Za-z0-9._-,:]` — no `/`, `;`, or spaces) identifying world-scoped subsystems that should keep the host's `.sav` state.
+
+---
+
+## 8. Steam SDR Save-Transfer Tuning & Performance Coexistence
+
+- **Steam SDR throughput (`src/s2r_steam.cpp`, `src/s2r_net.cpp`):** Globally tunes `ISteamNetworkingUtils::SetConfigValue` to `SendRateMax = 4 MB/s` (`SDR_SEND_RATE_MAX_BPS`) and `SendBufferSize = 2 MB` (`SDR_SEND_BUFFER_SIZE_B`), combined with bounded in-flight `SaveXfer` pacing (`serve_checked` / `tick_checked`) and `MTU_SAFE = 1150` (`FRAG_SLICE = 1140`) for fast, drop-free join save transfers over Steam SDR and VPN tunnels.
+- **Tier-1 Performance CVars & `Stalker2PerfFix` coexistence (`src/s2x_ue.cpp`):** `perfcvar=1` (`hc=0`) applies 9 safe UE5 parallel render/FX/audio CVars once per world epoch via `KismetSystemLibrary` (0 new EXE RVAs) only when each CVar still holds its stock value. If `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini` or `Stalker2PerfFix.log` next to `Stalker2-Win64-Shipping.exe`) is detected, NOLA logs `perf.sibling_detected mod=Stalker2PerfFix` and yields automatically.

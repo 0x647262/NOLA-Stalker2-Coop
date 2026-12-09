@@ -12,8 +12,8 @@ You never have to touch this file to play. The defaults are the ones NOLA was te
 - **How to edit it:**
   - In-game from the UE4SS console: `nola config list` (shows player options), `nola config list all`, `nola config get <key>`, `nola config set <key> <value>` (updates live and saves to `flags.txt`).
   - Or edit `flags.txt` in Notepad while the game is closed — only add lines you want to override (every default is embedded inside `main.dll` from `data/flags.tsv`).
-- **Format:** one `key=value` per line, no spaces and no quotes.
-- **Values:** most settings are **1 = on** and **0 = off**. Some are numbers (seconds, a scale, a distance) or a word (like `auto`, `steam`, `eos` or `ip`).
+- **Format:** one `key=value` per line, no spaces and no quotes. Values in `flags.txt` and `nola config set` may only contain `[A-Za-z0-9._-,:]` (no `/`, `;`, or spaces).
+- **Values:** most settings are **1 = on** and **0 = off**. Some are numbers (seconds, a scale, a distance) or a word (like `auto`, `info`, or a comma-separated list).
 - **To reset to defaults:** delete or rename `flags.txt` (the DLL falls back to built-in defaults). Your saves are never touched.
 
 ## Do all players need the same settings?
@@ -26,10 +26,11 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 
 ## Connecting
 
+NOLA automatically detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back cleanly to IP/LAN (the old `net` flag has been removed). Direct IP connect (`nola join <ip[:port]>`, `nola scan`, or `netpeer`) stays available alongside Steam Friends at all times.
+
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
-| `net` | `auto` | How the PCs connect: `auto` (default — smart-selects Steam via `steam_api64.dll` or EOS via `EOSSDK-Win64-Shipping.dll` by shipped SDK DLL while keeping direct LAN/IP `nola join <ip>` / `nola scan` active), `steam` (Steam Friends only), `eos` (EOS only), or `ip` (direct LAN/VPN only). | Not an on/off switch. Leave on `auto` for the unified setup, or force `steam`, `eos`, or `ip`. |
-| `netpeer` | none (optional) | Optional pre-seeded LAN/VPN host IP(s) for `auto` or `ip` mode, separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3` (manage live from the console with `nola peers`, `nola peers add <addr>`, `nola peers remove <#|addr>`, `nola peers join <#>`). Join co-op tries each one until a host answers; hosting ignores it, so every player can use the same list. Not needed for Steam Friends, or when joining in-game with `nola join <ip>` / `nola scan`. | Not an on/off switch. Leave unset or pass one or more comma-separated addresses. |
+| `netpeer` | `127.0.0.1` (optional list) | Optional pre-seeded LAN/VPN host IP(s), separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3` (manage live from the console with `nola peers`, `nola peers add <addr>`, `nola peers remove <#|addr>`, `nola peers join <#>`). Join co-op tries each one until a host answers; hosting ignores it, so every player can use the same list. Not needed for Steam Friends, or when joining directly via `nola join <ip[:port]>` / `nola scan`. | Not an on/off switch. Leave unset or pass one or more comma-separated addresses. |
 | `hostdefault` | `1` | Drop-in hosting by default: your normal save is host-ready automatically (press **Home** in-game to invite), and the main menu shows a single **Join co-op** button. | Restores the legacy **Host co-op** + **Join co-op** menu buttons and only hosts when you click **Host co-op**. |
 | `maxclients` | `4` | How many other players the host accepts. The host plus 4 joiners is 5 players in total. | Use a smaller number for a smaller session. For example `2` means the host plus 2 friends. 4 is the most. |
 | `steaminvite` | `0` | Steam only: when `1`, automatically opens the Steam invite overlay as soon as hosting starts. Default `0` so normal play is never interrupted — press **Home** in-game to invite friends. | Leave `0` to open the invite overlay manually with **Home**; set `1` to pop it open automatically on host start. |
@@ -128,12 +129,24 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `lsgate`, `lshold` | `1` | ⚠️ **Don't change.** A joiner waits on the loading screen until the host's world is ready. | The joiner no longer waits for the host's world, and joining can go wrong. |
 | `uitut` | `1` | NOLA's session messages (someone joined, someone left, connection lost) show in the game's tutorial-style box. | The messages stop using that box. |
 
-## Menu and look
+## Menu, language and performance
 
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
+| `lang` | `auto` | UI language for NOLA's 91 menu/status strings (`auto` follows the game's language across 17 built-in locales: `en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-hans`, `zh-hant`, `es`, `tr`, plus optional community overlay files at `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv`). | Not an on/off switch. Leave on `auto`, or set a specific tag such as `en`, `pt-br`, or `zh-hans`. |
+| `perfcvar` | `1` | Local-only (`hc=0`): applies 9 safe Tier-1 UE5 parallel render/FX/audio CVars once per world load for smoother co-op frame pacing. Automatically yields (does nothing) if `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is installed. | `0` = leaves stock UE5 CVars untouched. |
 | `nolatitle` | `1` | The small NOLA logo in the main menu. | The logo is hidden. |
 | `nolatitleimg` | `1` | The picture of the logo. | The logo is hidden (same as `nolatitle=0`). |
+
+## Mods and ZoneKit isolation
+
+See [Mod support](docs/MOD_SUPPORT.md) for the full guide to modpacks, overlays, and ZoneKit subsystems.
+
+| Setting | Default | What it does | What happens if you turn it off |
+|---|---|---|---|
+| `modstrict` 🔗 | `0` | When `1`, shows a prominent warning banner if host and client mod manifests (`~mods`, `ue4ss\Mods\` including `pack_data\` and `mod_data\`, and `mods.txt`) differ. | `0` (default) = log-only notice (`session.mod` / `session.mod_diff`) on mod mismatch. |
+| `vaultmodsub` 🔗 | `1` | Host-controlled (`hc=1`): isolates per-player ZoneKit `UModWorldSubsystem` state (for example Backpacks PoNR `#2022`) on clients by blocking host `.sav` `OnSaveDataLoaded` overwrites and persisting each client's own subsystem blobs in Vault V1 (`;M\|<ClassPath>\|bin\|<Base64Url>`). | `0` = clients load the host's `.sav` subsystem blobs directly (per-player ZoneKit mod state is overwritten by the host). |
+| `vaultmodsub_deny` 🔗 | `PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C` | Host-controlled (`hc=1`): comma-separated **class-name or path-segment substrings** for world-scoped `UModWorldSubsystem` classes that should keep the host's `.sav` state instead of per-client Vault isolation. **Syntax rule:** no `/`, `;`, or spaces (only `[A-Za-z0-9._-,:]`). | Leave empty to isolate all `UModWorldSubsystem` classes, or list comma-separated substrings for world-scoped mods. |
 
 ## Diagnostics and debug
 
@@ -142,7 +155,6 @@ For this to work, `hostcfg` must stay on (see "Don't change" below).
 | `nlogdebug` | `0` | Writes extra keyed diagnostic lines to `UE4SS.log` for bug reports (the same switch toggled by `nola logging debug` / `nola logging off` in the UE4SS console). | Normal, quieter logging (recommended unless you are troubleshooting a bug). |
 | `nloglvl` | `info` | Minimum log severity written to `UE4SS.log`: `debug`, `info`, `warn`, `error`, or `silent` (`off`). Toggled in console via `nola logging <mode>`. | `info` (default) writes `Info`, `Warn`, and `Error` lines while suppressing `Debug` traces. |
 | `tphost` | `0` | Host: when `1`, allows a connected joiner to run `nola debug tphosttome` in the console to teleport the host to their position. | `0` (default) = host refuses remote teleport requests from joiners. |
-| `modstrict` 🔗 | `0` | When `1`, shows a prominent warning banner if host and client `~mods` pak manifests differ. | `0` (default) = log-only notice on mod mismatch. |
 | `flightrec` | `0` | Opt-in binary flight recorder (memory-mapped ring under `%LOCALAPPDATA%\Stalker2\Saved\NOLA\nola_debug\`, Ctrl+F11 dump). | `0` (default) = off, zero disk/memory overhead. |
 | `hotreload` | `0` | Opt-in developer DLL hot-reload stub (requires restart after setting in `flags.txt`). | `0` (default) = off. |
 

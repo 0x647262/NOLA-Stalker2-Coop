@@ -17,11 +17,11 @@ Every row says honestly how far it has been checked.
 
 | Feature | What it does | Status |
 |---|---|---|
-| Host co-op / Join co-op in the main menu | Two new entries in the main menu. The host picks "Host co-op" and loads a world, the others pick "Join co-op". | ✅ |
-| Connect by IP address (LAN or VPN) | Join a host on your local network, or through a VPN such as Radmin. This is what almost all testing used. | ✅ |
-| Connect through Steam friends | The host opens a Steam lobby and invites a friend (overlay invite, Home key in the world). | 🧪 A Steam lobby join, leave and rejoin worked in a live test. |
+| Drop-in hosting & Join co-op in the main menu | Drop-in hosting is on by default (`hostdefault=1`, `hostcoopsave=0`, `steaminvite=0`): load your normal save and press **Home** anytime to invite friends, or pick **Join co-op** in the main menu. Set `hostdefault=0` to restore the separate **Host co-op** menu entry. | ✅ |
+| Automatic transport detection (Steam / EOS / IP) | NOLA auto-detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back to LAN/IP automatically (`net` flag removed). Direct IP join (`nola join <ip[:port]>`, `nola scan`, or VPN such as Radmin) stays available alongside. | ✅ |
+| Connect through Steam friends (SDR save-transfer tuning) | Host opens a Steam friends-only lobby silently and invites friends on demand with **Home**. Steam SDR save transfers use tuned `SendRateMax` (4 MB/s), `SendBufferSize` (2 MB), and bounded in-flight `SaveXfer` pacing. | 🧪 Live Steam lobby join, leave, rejoin, and SDR save transfer verified. |
 | Up to 5 players | The host plus up to four friends. | 🧪 Two players tested a lot, three players tested in shorter runs (join, leave, rejoin, damage). Four and five players: not tested yet. |
-| Join and land beside the host | A joining player is teleported next to the host as soon as the area around the host has loaded (about a second in the test, it used to take far longer). | ✅ |
+| Join and land beside the host (`overridePos`) | A joining player's position is patched directly to the host's coordinates during save splice (`lshold` `override_pos` / V2 splice `overridePos`), so they spawn beside the host immediately on load. | ✅ |
 | Leave and rejoin | When someone leaves, their body disappears for the others. When they come back there is still one body, not two. | ✅ |
 | Switch between Host and Join in one session | You can go back to the menu and pick the other role without restarting the game. | ✅ |
 | Solo play unchanged | Without pressing Host or Join, the game plays as normal. | 🧪 Checked on earlier test builds. |
@@ -59,7 +59,7 @@ Every row says honestly how far it has been checked.
 | Feature | What it does | Status |
 |---|---|---|
 | Each player keeps their own character | A joiner keeps their own gear, condition, attachments, quick slots and health. The host's world is merged with the joiner's character when they join. | ✅ |
-| Co-op has its own save slots | Co-op games are saved in a separate place, so your normal solo saves are not touched. The co-op slots start empty. | ✅ |
+| Co-op save isolation (`hostcoopsave` / `coopsaves`) | Joiner saves always use `SaveGamesNOLA\` so solo saves are never touched; hosts use their normal `SaveGames\` for drop-in hosting by default (`hostcoopsave=0`, set `hostcoopsave=1` to isolate host saves too). | ✅ |
 | Weapon upgrades | Weapon upgrades on your items after a join or reload. | 🔧 Not verified. See Known issues. |
 | Worn gear on rejoin | A joiner's game, with their worn gear, is saved when they exit or disconnect, so it comes back when they join again. | ✅ |
 
@@ -94,7 +94,7 @@ Every row says honestly how far it has been checked.
 |---|---|---|
 | Load together | A joiner waits on the loading screen until the host's world is up. When the host loads, reloads, or reloads after a death, the joiner follows. | ✅ |
 | "Corrupt save" popup fixed | Starting Host co-op and then Continue no longer shows a false "file is corrupted" message. The host popup also tells you to pick Load or New Game when the co-op slots are empty. | ✅ |
-| Session messages | A small box in the game's own tutorial style tells you when somebody joins, leaves or loses the connection. English, Portuguese and Spanish, following the game's text language. | ✅ |
+| Session messages | A small box in the game's own tutorial style tells you when somebody joins, leaves or loses the connection, localized in 17 built-in languages following the game's language (or `lang` override). | ✅ |
 | Back to the main menu when the host goes silent | If the host disappears for long enough, the joiner is taken back to the main menu. | 🔧 Not tested in game. |
 
 ## Menu and look
@@ -102,7 +102,17 @@ Every row says honestly how far it has been checked.
 | Feature | What it does | Status |
 |---|---|---|
 | NOLA logo in the main menu | A small NOLA logo sits next to the game's logo, in the bottom corner beside the Cost of Hope badge. | ✅ |
-| Menu texts in three languages | Host / Join entries and popups in English, Portuguese and Spanish. | ✅ |
+| Menu & UI texts in 17 languages + community overlays | All 91 UI strings (`data/nola_texts.tsv`) translated into 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` override, and runtime `texts\<tag>.tsv` community translation overlays. | ✅ |
+
+## Mods, performance & diagnostics
+
+| Feature | What it does | Status |
+|---|---|---|
+| Zero-rebuild modpack & mod-author overlays | 4-layer runtime TSV overlay engine (`pack_data\<pak_sig>\` via `python tools/sync_modpack.py` + stackable Vortex/MO2 `mod_data\<ModName>\*.tsv` + quest-mod `mod_quests.txt` pak regeneration) — zero C++ compiler needed. See [Mod support](docs/MOD_SUPPORT.md). | 🧪 Unit-tested across all 4 merge modes and live-tested with modpacks. |
+| ZoneKit `UModWorldSubsystem` co-op isolation | Keeps per-player ZoneKit mod state (e.g. Backpacks PoNR `#2022`) isolated per client in Vault V1 (`vaultmodsub=1`) while letting world-scoped mods (e.g. PIR StashRework via `vaultmodsub_deny`) keep host `.sav` state. | 🧪 |
+| Peer mod parity checks (`#HM` / `#MH`) | Automatically hashes `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt` and warns (`modstrict=0\|1`) with per-file diffs (`session.mod_diff`). | ✅ |
+| Safe performance CVars & `Stalker2PerfFix` coexistence | `perfcvar=1` (`hc=0`) applies 9 Tier-1 parallel render/FX/audio CVars and automatically yields when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is detected, alongside native spine & GameThread optimizations (0 PerfFix RVAs). | ✅ |
+| 4-tier logfmt diagnostics & offline auditor | `nola logging debug\|info\|warn\|error\|silent` (`nloglvl`), uniform `<mod>.<event> k=v` logfmt, and `python tools/log_audit.py` (`--lint`) for multi-peer telemetry analysis. | ✅ |
 
 ## Turned off in this release
 

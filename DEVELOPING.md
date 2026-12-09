@@ -6,68 +6,108 @@ For module boundaries, contributor invariants and sharp edges, read [AGENTS.md](
 
 ## Requirements
 
-- Windows 10/11 x64 and your own copy of S.T.A.L.K.E.R. 2 on Steam (game build 26123434).
-- Visual Studio 2022 Build Tools (MSVC, CMake, Ninja) and Rust stable (MSVC toolchain), both needed by RE-UE4SS.
-- A [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) checkout (tested at `5e62799`).
-- [uv](https://docs.astral.sh/uv/) for the Python tools and tests, Node.js 20+ for the RE helper scripts.
+- Windows 10/11 x64 and your own copy of S.T.A.L.K.E.R. 2 on Steam (game build 26123434) for live testing or pak/GameData generation (not needed for offline unit tests).
+- Visual Studio 2022 or VS 18 (2026) — any edition (Community, Professional, Enterprise, or Build Tools) with *Desktop development with C++* (MSVC x64, Windows SDK, CMake, Ninja; auto-discovered via `vswhere.exe`), plus Rust stable (`x86_64-pc-windows-msvc`, needed by RE-UE4SS `patternsleuth_bind`).
+- A [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) checkout (tested at `5e62799`), placed as sibling `../RE-UE4SS` or pointed to via `NOLA_RE_UE4SS_DIR`.
+- Python 3.10+ (or [uv](https://docs.astral.sh/uv/) — **zero third-party pip packages required** for core build/test/modpack scripts). Optional: `repak` (bootstrapped automatically via `tools/repak_bootstrap.py` or `REPAK`), `sccache` / `lld-link` for fast incremental builds, Node.js 20+ for `re/` scripts.
 
-## Folder setup
+## Environment setup
 
-Several scripts still use the original dev machine's absolute paths. The easiest fix is to create these junctions (run in an admin `cmd`), or change the paths in the scripts:
+Core DLL builds (`tools/build.py`) and portable offline tests work on a fresh Windows machine without hardcoded drive letters or manual junctions (CI still creates legacy junctions only for optional local-fixture suites). Configure paths via environment variables or CLI flags:
 
-| Expected path | Point it at |
+| Variable | Purpose |
 |---|---|
-| `D:\modding\cpp\S2CoopPort` | this checkout |
-| `D:\modding\cpp\RE-UE4SS` | your RE-UE4SS checkout (used by `cppbuild/CMakeLists.txt`) |
-| `<game>\ModWork` | `modwork\` in this checkout |
+| `NOLA_RE_UE4SS_DIR` | Path to your [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) checkout (auto-detected if placed at sibling `../RE-UE4SS`; also `--re-ue4ss`). |
+| `NOLA_GIT_SSH=1` | Opt out of `tools/build.py`'s default SSH→HTTPS rewrite (`url.https://github.com/.insteadOf=git@github.com:`) used so contributors without GitHub SSH keys can clone RE-UE4SS submodules. |
+| `NOLA_SCCACHE`, `NOLA_SCCACHE_DIR`, `NOLA_LINKER`, `NOLA_FAST_LINK` | Optional compiler-cache / linker overrides used by `tools/build.py` (`--fast` / `--cached`). |
+| `NOLA_GAMEDATA_DIR` / `S2_GAMEDATA` / `S2_ZONEKIT` | Unpacked vanilla STALKER 2 `GameData` path (resolved in that order by `tools/s2cfg.py` across all `.cfg` generators, automatically folding sibling `../DLCGameData/*/` overlays). |
+| `NOLA_PAKSRC` / `S2_PAKSRC` | Optional override for `s2cfg.default_paksrc()` (defaults to `modwork/s2coop/paksrc`). |
+| `REPAK` | Optional `repak_cli` executable path (`tools/repak_bootstrap.py` auto-caches into `.tools/repak` if unset). |
+| `NOLA_BENCH_DIR` | Optional local `nbot` benchmark/harness workspace directory. |
+| `WT_MAIN` / `WT_UE4SS` | Overrides for `tools/wt.ps1` worktree helper (`WT_MAIN` defaults to the current repo root). |
 
-```
-mklink /J D:\modding\cpp\S2CoopPort <this checkout>
-mklink /J D:\modding\cpp\RE-UE4SS <your RE-UE4SS checkout>
-mklink /J "<game>\ModWork" <this checkout>\modwork
-```
+*Note: Baked mod builds (`--mods-dir` / `-DNOLA_MODS_DIR`, `--mod-quests` / `-DNOLA_MOD_QUESTS`, `--game-dir` / `-DNOLA_GAME_DIR`) are CLI / CMake cache options rather than environment variables.*
 
-Pull requests that replace a hard-coded path with a relative one are welcome.
+Verify your local toolchain (MSVC via `tests/_vsenv.cmd`, CMake, Ninja, Rust, RE-UE4SS) before building:
+
+```powershell
+python tools/build.py --check-env
+```
 
 ## Build the DLL
 
+Use the unified `tools/build.py` CLI (replaces the deleted `cppbuild/build.bat`, `tools/ue4ss_env.bat`, `tools/nola_build_fast.bat`, `tools/nola_build_cached.bat`, `tools/ue4ss_cache_build.bat`, `tools/vc.bat`, and `modwork/s2coop/tools/s2fake/loop.sh`). `tools/wt.ps1` also delegates to `python tools/build.py` and auto-discovers Visual Studio via `vswhere.exe`.
+
+```powershell
+# Standard build -> cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll
+python tools/build.py
+
+# Build and cache prebuilt RE-UE4SS static libs once (speeds up incremental builds)
+python tools/build.py --cache-ue4ss <cache_dir>
+
+# Fast Ninja + sccache incremental build (links only NolaNative.dll against cached UE4SS libs)
+python tools/build.py --fast <cppbuild_dir> <ue4ss_build_dir>
+
+# Cached VS build reusing prebuilt UE4SS Output libs
+python tools/build.py --cached <cppbuild_dir> <cache_dir>
+
+# Optional baked mod-integrated build (isolated in build dir so repo data/ stays clean)
+python tools/build.py --mods-dir "C:\path\to\~mods" [--mod-quests [QuestA,QuestB]]
 ```
-cppbuild\build.bat
-```
+
+Useful options: `--re-ue4ss <path>`, `--cppbuild-dir <dir>`, `--build-dir <dir>`, `--target <name>` (e.g. `NolaNative`, `nola_pak`, `nola_dist`), `--check-env`, and `--dry-run`.
 
 The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` (staged as `main.dll` in the drop-in `Stalker2\` layout). All features ship in a single unified GPLv3 build with developer/diagnostic tools safe-off by default (`flightrec=0`, `hotreload=0`, `devinv=0`, `devwh=0`).
 
-## Automated game-patch refresh & drop-in packaging
+## Automated game-patch refresh, modpack sync & drop-in packaging
 
-When S.T.A.L.K.E.R. 2 updates, the CMake/Python tooling can regenerate tables, verify UE4SS EXE signatures, rebuild the pak, and stage a drop-in `Stalker2\` folder + zip:
+When S.T.A.L.K.E.R. 2 updates — or when players sync third-party modpacks without a C++ compiler — the Python/CMake tooling handles table generation, EXE verification, pak building, and drop-in staging:
 
-- `tools\refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools\bin2cfg.py`, and runs the `.cfg`-driven `tools\gen_*.py` scripts + `gen_x0_data.py --rc`. Pass `--mods-dir <~mods>` and `--out-data <dir>` to overlay third-party mod `.pak`s (via `tools\mod_overlay.py`, supporting `{bpatch}`, `{bskipref}`, `{refkey}`, `removenode`, `[*]`, `.cfg_patch*`, and UE5 `_P.pak` load order) without mutating tracked `data/`.
-- `tools\check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
-- `tools\gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`. Brand-new modded utility quests are skipped by default (`--mod-quests=off`, or pass a comma-separated QuestSID allowlist).
-- `tools\stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`. Pass `--data <dir>` when verifying a modded build.
+- `tools/sync_modpack.py` — **zero-compiler modpack + quest-mod sync** for players and modders. Computes `<pak_sig>` (XXH64 over non-NOLA `~mods\**\*.pak`), generates diff-only Layer 2 overlays into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` via `refresh_gamedata.py --overlay-out ... --diff-only`, and conditionally regenerates `~mods\zzzzzz_Nola_P.pak` if `QuestNodePrototypes` overrides or `mod_data\<ModName>\mod_quests.txt` files are present. See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
+- `tools/refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools/bin2cfg.py`, and runs the `.cfg`-driven `tools/gen_*.py` scripts + `gen_x0_data.py --rc`. Pass `--mods-dir <~mods>` with either `--overlay-out <dir> --diff-only` (runtime Layer 2 overlay) or `--out-data <dir>` (baked build) to merge third-party `.pak`s via `tools/mod_overlay.py` without mutating tracked `data/`.
+- `tools/check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
+- `tools/gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`. Brand-new modded quests are skipped by default (`--mod-quests=off`), or included via `--mod-quests`, `--mod-quests-file`, or `--mod-data-dir` (discovering `mod_data\*\mod_quests.txt`).
+- `tools/stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`. Pass `--data <dir>` when verifying a modded build.
 
-To build a custom mod-integrated DLL and pak with CMake (kept isolated in `${CMAKE_BINARY_DIR}/mod_data/` so repo `data/` stays clean):
+To build a custom baked mod-integrated DLL and pak with CMake (kept isolated in `${CMAKE_BINARY_DIR}/mod_data/` so repo `data/` stays clean):
 
-```
-cmake -DNOLA_MODS_DIR="C:/path/to/~mods" ...
+```powershell
+python tools/build.py --mods-dir "C:\path\to\~mods"
+# or raw CMake:
+cmake -DNOLA_MODS_DIR="C:/path/to/~mods" -DNOLA_MOD_QUESTS=QuestA,QuestB ...
 cmake --build <build_dir> --target nola_refresh_data NolaNative nola_pak nola_dist
 ```
 
-Optional `-DNOLA_MOD_QUESTS=QuestA,QuestB` mirrors specific brand-new modded quests into `zzzzzz_Nola_P.pak` (default `off`). All players (host and clients) must use the same mod-integrated build; NOLA's `#HM` / `#HC` handshake checks verify parity.
+All players (host and clients) must have matching mods and overlays; NOLA's `#HM` / `#MH` handshake verifies parity across `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt`.
 
-The DLL embeds the tables in `data/`. Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
+The DLL embeds 37 runtime tables in `data/` via `src/s2x_data.rc` (including `s2u_vendor.tsv` and `s2u_b164.tsv`). Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
 
 How runtime tables are embedded and refreshed for a new game patch is in [docs/RELEASE.md](docs/RELEASE.md) and [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md).
 
-## Run the tests
+## Run the tests & diagnostics checks
 
-```
+```powershell
+# 1. CI data, localization & logfmt integrity checks (< 2 s, no game install needed)
+uv run --no-project python -I tools\check_ci_data.py
+uv run --no-project python -I tools\log_audit.py --self-test
+uv run --no-project python -I tests\text\check.py
+
+# 2. All 26 clean portable offline C++/Python test suites (no game install or CMake build dir needed)
+# NOTE: tests/run_tests.py requires --only <comma-separated-list> (no positional suite names; world suite is `m5`)
+uv run --no-project python -I tests\run_tests.py --only x0,lock,damage,items,istate,save,bodies,m5,menu,m11,pop,travel,ui,pid,lshold,loadscreen,title,pcompass,text,flight,census,fuzz,nbot,buildchk_self,worn,mod_overlay
+
+# 3. Full runner across all 44 suites in tests/suites.tsv (missing local `needs` auto-SKIP)
 powershell -File tools\run_tests.ps1 --all --jobs 4
+
+# 4. Audit multi-peer UE4SS.log files or lint logfmt syntax
+uv run --no-project python -I tools\log_audit.py path\to\host\UE4SS.log path\to\client\UE4SS.log
+uv run --no-project python -I tools\log_audit.py --lint path\to\UE4SS.log
+
+# 5. Verify modified .expect / _spec.txt baselines have zero non-LOG behavioral diffs
+uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The runner reads `tests/suites.tsv` (one row per suite: steps, needed files, the source globs that trigger it) and compares the result with `tests/baseline.tsv`. A suite whose `needs` files are missing prints `SKIP`. CI runs the same command on every pull request.
-
-Some suites need things you make yourself and never commit: a save from your own game, the game exe, a local decompile, or the quest node sources unpacked from your game's paks. They `SKIP` until you have them.
+The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **26** clean portable offline suites (including `bodies` with `test_avbones.exe`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\modwork\s2coop\paksrc`, no Steam `ModWork` junction). *(Note: `nat`, `hot`, and `lockbehind` currently carry pre-existing offline failures unrelated to fresh contributor changes.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 
@@ -77,7 +117,7 @@ Some suites need things you make yourself and never commit: a save from your own
 
 ## Install a dev build
 
-Extract the staged `Stalker2\` folder onto your game root, or copy `NolaNative.dll` directly to `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\dlls\main.dll`. `tools\hotreload.ps1` swaps a new DLL into a running game when `hotreload=1` is set in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`.
+Extract the staged `Stalker2\` folder onto your game root, or copy `NolaNative.dll` directly to `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\dlls\main.dll`. *(When `hotreload=1` is enabled in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`, NOLA supports in-process DLL hot-reload; note `tools\hotreload.ps1` is a local multi-instance developer helper containing author-specific `C:\nola_inst` / `C:\S2DevRoot*` paths.)*
 
 For live debugging, [Game Crawler](https://github.com/Joaovitor404silva/Game-Crawler) (an in-process debugger with an MCP server) and its [Anomaly Scanner](https://github.com/Joaovitor404silva/Anomaly-Scanner) plugin work with NOLA.
 
@@ -95,6 +135,7 @@ Use what you learn to write your own code. Don't commit decompiler output (see [
 
 ## Design notes
 
+- [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md): player and mod-author guide to zero-rebuild 4-layer overlays (`pack_data\`, `mod_data\`), `sync_modpack.py`, ZoneKit `UModWorldSubsystem` isolation, and peer parity.
 - [docs/RELEASE.md](docs/RELEASE.md): what a release contains, how runtime tables are embedded, and how to regenerate tables for a new game patch.
 - [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md): static table architecture, `.cfg` vs `.uasset` sources, and runtime UE reflection boundaries.
 - [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md): `x0` UE5 reflection playbook, dynamic `UClass`/`UFunction` scanning, GC/SEH rules, and MSVC `vcvars64` build/test workflows.

@@ -26,11 +26,13 @@ NOLA is free and open source under the [GPL-3.0 licence](LICENSE).
 ## At a glance
 
 - Up to **5 players**: the host plus four friends.
-- Connect through **Steam friends** or **LAN / IP** (VPN works too).
+- Connect through **Steam friends** or **LAN / IP** (VPN works too) — transport auto-detects Steam/EOS SDKs with direct `nola join <ip[:port]>` fallback.
 - One shared Zone: same NPCs, enemies, loot and story, run by the host.
-- Every player keeps their **own character**.
+- Every player keeps their **own character** (including per-player ZoneKit mod state via Vault V1 isolation).
 - Downed and revive, friendly fire, and everyone loads together with the host.
-- Drop-in hosting by default: load your normal save (`hostcoopsave=0`) and press **Home** anytime to invite friends, or click **Join co-op** in the main menu.
+- Drop-in hosting by default: load your normal save (`hostdefault=1`, `hostcoopsave=0`, `steaminvite=0`) and press **Home** anytime to invite friends, or click **Join co-op** in the main menu.
+- **Zero-rebuild mod support:** run gameplay, balance, weapon, armor, stash, vendor, and quest mods without compiling C++ (see [Mod support](docs/MOD_SUPPORT.md)).
+- **17 built-in languages** with runtime community translation overlays (`texts\<tag>.tsv`).
 
 ## Play
 
@@ -43,6 +45,7 @@ Download the latest release from [Nexus Mods](https://www.nexusmods.com/stalker2
 | [Changelog](CHANGELOG.md) | What changed in each version |
 | [Roadmap](ROADMAP.md) | What is released, what is next, what is planned for V2, and ideas |
 | [Install and play](INSTALL.md) | Requirements and a quick start |
+| [Mod support](docs/MOD_SUPPORT.md) | Using third-party mods, zero-rebuild modpack overlays, ZoneKit isolation, and mod-author patches |
 | [Settings](FLAGS.md) | What each setting does and how to turn features off |
 | [FAQ](FAQ.md) | Common questions |
 | [Credits](CREDITS.md) | Credits, disclaimer and AI disclosure |
@@ -61,7 +64,7 @@ This repository holds the full source of the mod: the native UE4SS C++ mod, the 
 | `assets/` | NOLA's own art (title logo) |
 | `modwork/` | Pak verification and offline simulation/dev tools |
 | `re/` | Ghidra scripts and the name database builder (you generate the data from your own game) |
-| `docs/` | Design notes ([release & tables](docs/RELEASE.md), [data design](docs/DATA_DESIGN.md), [UE reflection & MSVC](docs/UE_REFLECTION.md), [sync architecture](docs/SYNC_ARCHITECTURE.md), [Steam](docs/STEAM_DESIGN.md), [EOS](docs/EPIC_DESIGN.md), [World Partition](docs/WORLD_PARTITION_STREAMING_SOURCE.md)) |
+| `docs/` | Design notes ([mod support](docs/MOD_SUPPORT.md), [release & tables](docs/RELEASE.md), [data design](docs/DATA_DESIGN.md), [UE reflection & MSVC](docs/UE_REFLECTION.md), [sync architecture](docs/SYNC_ARCHITECTURE.md), [Steam](docs/STEAM_DESIGN.md), [EOS](docs/EPIC_DESIGN.md), [World Partition](docs/WORLD_PARTITION_STREAMING_SOURCE.md)) |
 
 Building, testing and the folder setup are in [DEVELOPING.md](DEVELOPING.md). Contributor architecture notes and invariants (also used by AI coding assistants) are in [AGENTS.md](AGENTS.md).
 
@@ -77,8 +80,8 @@ NOLA is made by one person, so every bit of help counts. You don't need to know 
 - **Who was hosting**, how many players were in, and whether you used **Steam** or **LAN / IP**.
 - Your **NOLA version** (for example v1.5.2) and your **game build** (Steam → right-click the game → Properties → Updates).
 - The **UE4SS.log** from **every player**. It's in `Stalker2\Binaries\Win64\ue4ss\` inside the game folder. Drag the file into the issue.
-- For deeper detail, open the UE4SS console and run `nola logging debug`; keyed diagnostic lines are off by default and appear in `UE4SS.log` after that. Use `nola logging off` to stop and `nola logging status` to check.
-- Console session shortcuts: `nola host` and `nola join [filter]` control hosting and the Join co-op flow; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
+- For deeper detail, open the UE4SS console and run `nola logging debug` (4-tier logging via `nola logging debug|info|warn|error|silent`, persisted as `nloglvl` / `nlogdebug`). All lines use structured `<mod>.<event> k=v` logfmt that can be audited offline with `python tools/log_audit.py UE4SS.log`. Use `nola logging off` to turn debug off and `nola logging status` to check.
+- Console session shortcuts: `nola host` and `nola join [ip[:port]|filter]` control hosting and joining; `nola off` ends co-op, `nola scan` runs a join scan, and `nola peers` lists/adds/removes direct IP peers (`netpeer`). Use `nola help` or `nola help <command>` for details.
 - Config: `nola config list`, `nola config list all`, `nola config get <key>`, `nola config set <key> <value>`, and `nola config reload` operate on `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`; `nola config cli` lists startup-only command-line options.
 - A **screenshot or short video** if it's something you can see.
 
@@ -91,7 +94,7 @@ Check [Known issues](KNOWN_ISSUES.md) first. Your bug might already be on the li
 Most wanted: **4 and 5 player** sessions, **long sessions**, **missions further into the story**, and **other mods** next to NOLA. Tell us how it went in an issue with **[Test]** in the title, even if everything worked.
 
 ### 🌍 Translations
-NOLA's texts are in English, Portuguese and Spanish. They live in `data/nola_texts.tsv`. Open an issue or a pull request with **[Translation]** in the title.
+NOLA ships with **17 built-in languages** (English, Ukrainian, Arabic, Czech, French, German, Italian, Japanese, Korean, Polish, Portuguese, Russian, Serbian, Simplified Chinese, Traditional Chinese, Spanish, and Turkish — 91 UI strings in `data/nola_texts.tsv`), auto-following the game's language or forced via `lang` in `flags.txt`. Community translation overlays can also be dropped into `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv` without rebuilding. Open an issue or a pull request with **[Translation]** in the title.
 
 ### 🛠️ Code
 Fixes and features are welcome as pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the rules, the PR checklist and how CI checks your change.
@@ -120,6 +123,6 @@ Copyright (C) 2026 Jaumn and NOLA contributors.
 
 NOLA is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
 
-Third-party parts keep their own licences: [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (MIT, including `modwork/s2coop/Mods/shared/UEHelpers`) and [PolyHook 2](https://github.com/stevemk14ebr/PolyHook_2_0) (MIT, pulled in by RE-UE4SS). Neither is copied into this repository except `UEHelpers`.
+Third-party parts keep their own licences: [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (MIT) and [PolyHook 2](https://github.com/stevemk14ebr/PolyHook_2_0) (MIT, pulled in by RE-UE4SS). Neither is copied into this repository.
 
 [![made with universal-modder](https://raw.githubusercontent.com/rehan-remade/universal-modder/main/docs/media/made-with-dark.svg)](https://github.com/rehan-remade/universal-modder)

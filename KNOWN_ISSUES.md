@@ -25,6 +25,7 @@
 - **Throwing the bolt** on the partner uses the rifle grenade-throw motion.
 - **Grenade throw on the partner** has not been tested in a live session yet.
 - **Movement smoothing over the Steam relay** is in, but the remaining delay there was not measured (testing used LAN).
+- **Third-party mods with custom `.uasset` animations or interactables:** Mods that add brand-new weapon fire/reload `AnimSequence` assets or custom interactable Blueprint delegate names fall back to stock puppet animations because 4 NOLA tables are derived from cooked `.uasset` exports rather than `.cfg` files (see [Mod support](docs/MOD_SUPPORT.md#62-uasset-only-table-limits-4-tables)).
 - **Four or five players and long play sessions** have not had proper testing yet.
 
 If something breaks, please say what you were doing. Back up your saves before you try it.

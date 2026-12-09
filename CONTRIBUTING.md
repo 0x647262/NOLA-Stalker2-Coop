@@ -18,7 +18,7 @@ By opening a pull request you agree that your change is released under the [GPL-
 ## How a change gets in
 
 1. Fork the repo and branch from `main`.
-2. One fix or feature per pull request. Keep it small.
+2. One fix or feature per pull request. Keep it small, squash WIP history into logical, self-contained commits (separating mechanical refactors/docs from functional fixes) so individual changes stay easy to review and cherry-pick, and write freestanding commit messages with no references to external scratch docs or local paths.
 3. Add or update an offline test in `tests/` that fails before your change and passes after it.
 4. Run the tests (see [DEVELOPING.md](DEVELOPING.md)).
 5. If you changed a table generator, regenerate the table in `data/` and commit both.
@@ -32,13 +32,21 @@ By opening a pull request you agree that your change is released under the [GPL-
 The `ci` workflow runs on every pull request:
 
 - **Repo rules**: no game files, binaries, saves, or files over 5 MB.
-- **Offline tests**: `tools\run_tests.ps1 --all` builds the C++ test programs with MSVC and runs every suite against `tests/baseline.tsv`. Suites that need the game, a save or a local decompile are reported as `SKIP`; that is fine.
+- **Data & logfmt integrity**: `uv run --no-project python -I tools\check_ci_data.py` validates `data/flags.tsv`, `data/s2u_artspawn.tsv`, `src/s2x_data.rc` (`gen_x0_data.py --check`), `src/s2m_text_tab.inc` (`gen_texts.py --check`), and canonical `<mod>.<event>` logfmt across all `.expect` baselines (`tools/log_audit.py --lint`).
+- **Offline tests**: `tools\run_tests.ps1 --all` builds the C++ test programs with MSVC (via `tests/_vsenv.cmd` and `tests/_cl_test.cmd` using `/utf-8 /std:c++latest`) and runs every suite in `tests/suites.tsv`. Suites that need a configured CMake build dir (`steam`, `net`, `net_udp`, `natlayer`) or local game/save fixtures (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) report `SKIP` cleanly when absent. To run targeted suites locally, pass a comma-separated `--only` list (no positional args; world suite is `m5`), e.g. `python tests/run_tests.py --only x0,items,m5`.
+
+Pre-PR local checklist:
+1. `python tools/build.py --check-env` (verify toolchain) and `uv run --no-project python -I tools\check_ci_data.py` (flags, embedded tables, i18n, logfmt lint).
+2. `uv run --no-project python -I tests\run_tests.py --only <affected_suites>` (or the 26 clean portable suites listed in [DEVELOPING.md](DEVELOPING.md)).
+3. If your change updates `.expect` or `_spec.txt` log lines without changing behavior, run `uv run --no-project python -I tools\verify_expect_diff.py` to confirm zero non-LOG behavioral diffs.
+4. Keep the working tree free of stray `*.obj`/`*.exe` artifacts (never run ad-hoc `cl.exe` compiles into repo root without `/Fo` and `/Fe`).
 
 Live tests in the real game are run by the maintainer before a release. If your change affects what players see or do, describe how you tested it in game (two PCs, or two game copies on one PC) and add screenshots if you can.
 
 ## Style
 
-- C++ in `src/` follows the code around it: short names, one module per `s2*_` prefix.
+- C++ in `src/` targets **C++23** (`cxx_std_23` / `/utf-8 /std:c++latest` across both `NolaNative.dll` and all offline test `.bat` scripts), with short names and one module per `s2*_` prefix. Prefer `nola::StrMap`/`nola::StrSet` (`src/nola_strmap.h`) and non-throwing `src/nola_parse.h` helpers, and see [AGENTS.md](AGENTS.md#c23-touch-as-you-edit--do-not-adopt-policy) for the C++23 Do-Not-Adopt ban list. `.clang-format` (`BasedOnStyle: Microsoft`, `SortIncludes: Never`) and `.clang-format-ignore` are checked in for touched code (avoid unrelated bulk-reformatting diffs).
+- New log lines follow canonical `<mod>.<event> k=v` logfmt with an explicit `x0::LogLevel` (`Debug`/`Info`/`Warn`/`Error`), and new user-facing UI strings go in `data/nola_texts.tsv`.
 - No commented-out code.
-- Python tools run with `uv run --no-project python -I`.
+- Python tools run with `uv run --no-project python -I` (or `python tools/build.py` / `python tools/sync_modpack.py`).
 - Text files keep their current line endings (the repo stores them as they are).

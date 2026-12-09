@@ -2,6 +2,26 @@
 
 [← Back to the overview](README.md)
 
+## Unreleased
+
+### New
+- **Zero-rebuild dynamic mod support (4-layer runtime TSV overlays):** Gameplay, weapon, armor, balance, stash, vendor, and quest mods now work without compiling C++. Added `tools/sync_modpack.py` (pure Python + `repak`) to generate diff-only Layer 2 overlays (`ue4ss\Mods\NolaNative\pack_data\<pak_sig>\*.tsv`) keyed by a `< 2 ms` XXH64 `<pak_sig>` (auto-falling back to embedded vanilla tables when mods are removed) and conditionally regenerate `~mods\zzzzzz_Nola_P.pak` when `QuestNodePrototypes` overrides or `mod_data\<ModName>\mod_quests.txt` files are detected. Mod authors can also ship stackable Vortex/MO2-friendly Layer 3 patches under `ue4ss\Mods\NolaNative\mod_data\<ModName>\*.tsv` using a 4-mode schema merge engine (`src/s2x_overlay_logic.h`). Moved `s2u_vendor.tsv` and `s2u_b164.tsv` from compiled `.inc` headers to runtime RCDATA tables (37 embedded tables total). See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
+- **ZoneKit `UModWorldSubsystem` co-op isolation:** Added `vaultmodsub=1` (`hc=1`) and `vaultmodsub_deny` (`hc=1`, default `PIR_ModWorldSubSystem_StashRework_C`) so per-player ZoneKit mods (such as Backpacks PoNR `#2022`) persist per client in Vault V1 (`;M|<ClassPath>|bin|<Base64Url>`) without host `.sav` overwrites, while world-scoped subsystems keep host `.sav` state.
+- **Drop-in hosting & simplified transport UX:** Hosting is now on by default (`hostdefault=1`, `hostcoopsave=0`, `steaminvite=0`) — load any normal save and press **Home** to invite friends. Removed the legacy `net` flag: NOLA now auto-detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back cleanly to IP/LAN, with `nola join <ip[:port]>` always available.
+- **17-language UI localization & community overlays:** Expanded `data/nola_texts.tsv` to 91 UI string IDs across 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` flag override, and runtime community translation overlays in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv`.
+- **4-tier logfmt diagnostics & offline tooling:** Added `nola logging debug|info|warn|error|silent` (`nloglvl`), unified all modules onto `<mod>.<event> k=v` logfmt, and added `tools/log_audit.py` (including `--lint`) and `tools/verify_expect_diff.py`.
+- **Performance & `Stalker2PerfFix` coexistence:** Added `perfcvar=1` (`hc=0`) applying 9 safe Tier-1 parallel render/FX/audio CVars that automatically yield when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is present, alongside native spine and GameThread optimizations (0 new EXE RVAs).
+
+### Fixed
+- **Faster Steam SDR save transfers:** Tuned Steam Networking Sockets `SendRateMax` (4 MB/s) and `SendBufferSize` (2 MB) with bounded in-flight `SaveXfer` pacing (`serve_checked` / `tick_checked`).
+- **Join spawn placement (`overridePos`):** Clients now splice the host's live coordinates directly into the join save during `lshold` (`override_pos` / V2 splice `overridePos`) so they spawn beside the host immediately.
+- **Peer armor visual sync:** Fixed remote armor redress and added `body.armor_unmapped` diagnostics for unmapped modded armor SIDs.
+- **Client sidecar isolation & role swaps:** Hardened host/client role switches and isolated client save sidecars.
+
+### Developer & Build
+- **Unified portable build CLI:** Replaced 7 legacy machine-specific build scripts (`cppbuild/build.bat`, `tools/ue4ss_env.bat`, `tools/nola_build_fast.bat`, `tools/nola_build_cached.bat`, `tools/ue4ss_cache_build.bat`, `tools/vc.bat`, `modwork/s2coop/tools/s2fake/loop.sh`) with `python tools/build.py` (`--fast`, `--cached`, `--cache-ue4ss`, `--mods-dir`, `--mod-quests`, `--re-ue4ss`, `--build-dir`, `--target`, `--cppbuild-dir`, `--check-env`, `--dry-run`) and portable env vars (`NOLA_RE_UE4SS_DIR`, `NOLA_MODS_DIR`, `NOLA_GAMEDATA_DIR`, `NOLA_BENCH_DIR`, `NOLA_GIT_SSH=1`, `WT_MAIN`, `WT_UE4SS`).
+- **Module & data cleanup:** Consolidated all flags into single canonical `data/flags.tsv` (driving `FlagEnt::hc` directly), split large TUs (`s2m_quest_x0.cpp`, `s2m_audio.cpp`, `s2m_alifenull.cpp`, `s2n_ag.cpp`, `s2x_modsub.cpp`), removed dead Lua/shims, dropped `MTU_SAFE` to `1150` for EOS/VPN compatibility, and added `tools/check_ci_data.py` to CI.
+
 ## v1.5.2 (2026-11-21)
 
 Revive and sync fixes. Same game build as v1.5.1 (Update 2.1, Steam build 26123434). Every player must install the same version: v1.5.2 does not connect to older versions.

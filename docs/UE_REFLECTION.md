@@ -150,7 +150,7 @@ When replacing a static class-to-callback table (as done for `s2u_lockbrk.tsv` i
 ### 2.1 Why `vcvars64.bat` Is Required
 
 Windows PowerShell and standard `cmd.exe` terminals do **not** put MSVC on `PATH` or populate `INCLUDE` / `LIB` / Windows SDK variables by default. Running `vcvars64.bat` initializes the x64 native build environment for:
-- `cl.exe` (MSVC C++20 compiler)
+- `cl.exe` (MSVC C++23 compiler)
 - `link.exe` / `lib.exe` (linker & librarian)
 - `rc.exe` (Win32 resource compiler for `src/s2x_data.rc` embedded RCDATA tables)
 - `dumpbin.exe` (PE export/import/section inspection)
@@ -160,11 +160,11 @@ Windows PowerShell and standard `cmd.exe` terminals do **not** put MSVC on `PATH
 
 Never hard-code `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\...` in new scripts — contributors use different editions (Community, Professional, Enterprise, BuildTools) and newer Visual Studio releases (VS 2022 / VS 18).
 
-Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat`:
+Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat` (for standard single-TU `/W4 /O2` offline tests, call [`tests/_cl_test.cmd`](../tests/_cl_test.cmd) directly):
 
 ```bat
 call tests\_vsenv.cmd || exit /b 1
-cl /nologo /EHsc /std:c++20 /O2 /W3 ...
+cl /nologo /utf-8 /EHsc /std:c++latest /O2 /W3 ...
 ```
 
 ### 2.3 Critical PowerShell Gotcha (Environment Persistence)
@@ -175,10 +175,10 @@ Always chain the environment setup and the compiler/tool invocation inside **one
 
 ```powershell
 # Compile and run a single offline C++ test cleanly from PowerShell 5.1:
-cmd /c "call tests\_vsenv.cmd && cl /nologo /EHsc /std:c++20 /O2 /Isrc tests\wsplice\test_cap.cpp src\s2m_wsplice.cpp /Fe:tests\wsplice\test_cap.exe && tests\wsplice\test_cap.exe"
+cmd /c tests\wsplice\build_cap.bat
 
 # Syntax/compile-check a single pure logic header or standalone test without a full DLL build:
-cmd /c "call tests\_vsenv.cmd && cl /nologo /EHsc /std:c++20 /Zs /W3 /Isrc src\s2r_budget_logic.h"
+cmd /c "call tests\_vsenv.cmd && cl /nologo /utf-8 /EHsc /std:c++latest /Zs /W3 /Isrc src\s2r_budget_logic.h"
 
 # Inspect PE exports or delay-load imports (e.g. verifying AK::SoundEngine::PostEvent or steam_api64):
 cmd /c "call tests\_vsenv.cmd && dumpbin /exports Stalker2-Win64-Shipping.exe | findstr PostEvent"
@@ -187,13 +187,18 @@ cmd /c "call tests\_vsenv.cmd && dumpbin /imports NolaNative.dll | findstr /i st
 
 ### 2.4 Full DLL & Fast Incremental Builds
 
+All DLL builds go through the unified portable `tools/build.py` CLI (auto-discovering MSVC via `vswhere.exe` and reading optional env vars `NOLA_RE_UE4SS_DIR`, `NOLA_GIT_SSH=1`, `NOLA_CMAKE_ARGS`, `NOLA_SCCACHE`, `NOLA_SCCACHE_DIR`, `NOLA_LINKER`, `NOLA_FAST_LINK`; pass mod/game paths via CLI flags `--mods-dir`, `--mod-quests`, `--game-dir`):
+
 | Workflow | Command | Notes |
 |---|---|---|
-| **Standard full build** | `cppbuild\build.bat` | Visual Studio generator (`Game__Shipping__Win64`), compiles RE-UE4SS + `NolaNative.dll`. |
-| **Fast incremental build** | `tools\nola_build_fast.bat <cppbuild> <ue4ss_build>` | Ninja + `sccache` + prebuilt UE4SS `.lib` cache; skips rebuilding UE4SS and links only `NolaNative.dll` in seconds. |
-| **Cached local build** | `tools\nola_build_cached.bat` | Wrapper driving the fast Ninja + `sccache` flow. |
+| **Toolchain preflight** | `python tools/build.py --check-env` | Verifies MSVC, CMake, Ninja, Rust, and RE-UE4SS paths without building (use `--dry-run` to preview commands). |
+| **Standard full build** | `python tools/build.py` | Compiles RE-UE4SS + `NolaNative.dll` (`Game__Shipping__Win64`). Supports `--re-ue4ss`, `--cppbuild-dir`, `--build-dir`, `--target`. |
+| **Prebuild RE-UE4SS cache** | `python tools/build.py --cache-ue4ss <cache_dir>` | Builds cached RE-UE4SS static `.lib`s once for fast incremental linking. |
+| **Fast incremental build** | `python tools/build.py --fast <cppbuild_dir> <ue4ss_build_dir>` | Ninja + `sccache` + prebuilt RE-UE4SS `.lib` cache; links only `NolaNative.dll` in seconds. |
+| **Cached VS build** | `python tools/build.py --cached <cppbuild_dir> <cache_dir>` | VS build reusing cached RE-UE4SS Output `.lib`s without rebuilding project references. |
+| **Baked mod-integrated build** | `python tools/build.py --mods-dir <~mods> [--mod-quests ...]` | Runs mod overlay into build dir and embeds modded tables into `NolaNative.dll`. |
 | **Offline test suite** | `powershell -File tools\run_tests.ps1 --all --jobs 4` | Calls `tests/_vsenv.cmd` inside each C++ test's `build_*.bat` automatically. |
-| **C# installer check** | `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /t:exe /out:%TEMP%\NolaSetup.exe modwork\s2coop\tools\installer\NolaSetup.cs` | Verifies `NolaSetup.cs` compiles cleanly with zero extra SDKs. |
+| **CI data & logfmt checks** | `uv run --no-project python -I tools\check_ci_data.py` | Validates `flags.tsv`, `s2u_artspawn.tsv`, `s2x_data.rc`, `nola_texts.tsv`, and `.expect` logfmt. |
 
 ### 2.5 Common MSVC Build Pitfalls in NOLA
 
