@@ -1,0 +1,2867 @@
+#pragma once
+// Dynamic binary quantized NPC wire codec (T_NPCB), session-scoped dynamic
+// string interning (T_STR), per-recipient distance-tiered scheduling
+// (<40 m / <80 m / <120 m / >=120 m), and wire priority lane splitting.
+// Pure C++23 with zero UE4SS or Win32 dependencies.
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace s2r::bin
+{
+
+constexpr uint8_t kProtoVer = 2;
+constexpr uint8_t kTypeNpcB = 14;
+constexpr uint8_t kTypeStr = 15;
+constexpr uint8_t kBinVer = 1;
+constexpr size_t kMtuSafe = 1150;
+
+// Wire priority lanes
+constexpr uint8_t kLaneP0 = 0; // Fast lane: T_HDR + T0 (<40 m) + gunfire + urgent events (<1150 B unfragmented)
+constexpr uint8_t kLaneP1 = 1; // Medium lane: T1 (40-80 m) + T2 wake events + string defs
+constexpr uint8_t kLaneP2 = 2; // Bulk lane: T2/T3 (>=80 m / settled corpses) + looks + cover + AppCache + SaveXfer
+
+// Distance tier thresholds in cm (Unreal units)
+constexpr double kTier0MaxCm = 4000.0;  // < 40 m  -> T0 (30 Hz, div 1, P0)
+constexpr double kTier1MaxCm = 8000.0;  // < 80 m  -> T1 (15 Hz, div 2, P1)
+constexpr double kTier2MaxCm = 12000.0; // < 120 m -> T2 (6 Hz,  div 5, P1/P2)
+                                        // >= 120 m -> T3 (2 Hz, div 15; settled corpse 1 Hz, div 30, P2)
+
+// NPC flag bit constants mirrored from s2n_nat.cpp
+constexpr uint32_t kFlAlive = 1u << 0;
+constexpr uint32_t kFlCrouch = 1u << 1;
+constexpr uint32_t kFlAim = 1u << 2;
+constexpr uint32_t kFlShoot = 1u << 3;
+constexpr uint32_t kFlThreat = 1u << 4;
+constexpr uint32_t kFlRun = 1u << 7;
+constexpr uint32_t kFlMut = 1u << 10;
+constexpr uint32_t kFlZombie = 1u << 14;
+constexpr uint32_t kFlZombFake = 1u << 15;
+constexpr uint32_t kFlHidden = 1u << 23;
+
+// T_STR flags
+constexpr uint8_t kStrFlagDefs = 0x00;
+constexpr uint8_t kStrFlagReq = 0x01;
+constexpr uint8_t kStrFlagReset = 0x02;
+
+// T_NPCB packet flags
+constexpr uint8_t kPktHasRadius = 1u << 0;
+constexpr uint8_t kPktIsPresence = 1u << 1;
+constexpr uint8_t kPktLaneShift = 2;
+constexpr uint8_t kPktLaneMask = 0x03u << kPktLaneShift;
+constexpr uint8_t kPktHasExtra = 1u << 4;
+
+// T_NPCB per-NPC field bitmask (uint16_t)
+constexpr uint16_t kF_KeyPos = 1u << 0;   // int32_t x, y, zg (12 B)
+constexpr uint16_t kF_DeltaPos = 1u << 1; // int16_t dx, dy, dz (6 B)
+constexpr uint16_t kF_Vel = 1u << 2;      // int16_t vx, vy, vz (6 B)
+constexpr uint16_t kF_Yaw = 1u << 3;      // uint16_t yaw_q (2 B)
+constexpr uint16_t kF_FlHp = 1u << 4;     // uint32_t fl + uint16_t hp (6 B)
+constexpr uint16_t kF_Ident = 1u << 5;    // pid + nm + lk + sid_id
+constexpr uint16_t kF_Ext = 1u << 6;      // eq + ls + cb + bs + ws
+constexpr uint16_t kF_Focus = 1u << 7;    // int32_t fx, fy, fz (12 B)
+constexpr uint16_t kF_Qg = 1u << 8;       // 16-byte quest GUID
+constexpr uint16_t kF_TierShift = 9;      // bits 9..10: distance tier 0..3
+constexpr uint16_t kF_TierMask = 0x03u << kF_TierShift;
+constexpr uint16_t kF_FullReset = 1u << 11; // full keyframe reset for this UID
+constexpr uint16_t kF_ExtFlag = 1u << 12;   // NpcState::ext == true
+
+// Extra section IDs inside T_NPCB
+constexpr uint8_t kSecEnd = 0;
+constexpr uint8_t kSecMontage = 1;
+constexpr uint8_t kSecWeapon = 2;
+constexpr uint8_t kSecBullet = 3;
+constexpr uint8_t kSecCover = 4;
+constexpr uint8_t kSecLook = 5;
+constexpr uint8_t kSecNu = 6;
+constexpr uint8_t kSecLost = 7;
+
+// Client-side timeout helpers for tiered presence & kinematics (shared with s2n_nat.cpp)
+inline double tier_lost_timeout(uint8_t tier, double base_natlost)
+{
+    double t = base_natlost > 0.0 ? base_natlost : 3.0;
+    switch (tier)
+    {
+    case 0:
+        return t;
+    case 1:
+        return (std::max)(t, 4.0);
+    case 2:
+        return (std::max)(t, 6.0);
+    default:
+        return (std::max)(t, 10.0);
+    }
+}
+
+inline double tier_kin_timeout(uint8_t tier)
+{
+    switch (tier)
+    {
+    case 0:
+        return 1.5;
+    case 1:
+        return 2.0;
+    case 2:
+        return 3.0;
+    default:
+        return 5.0;
+    }
+}
+
+inline uint8_t distance_tier(double dist_cm)
+{
+    if (dist_cm < kTier0MaxCm)
+        return 0;
+    if (dist_cm < kTier1MaxCm)
+        return 1;
+    if (dist_cm < kTier2MaxCm)
+        return 2;
+    return 3;
+}
+
+inline uint32_t tier_cadence_div(uint8_t tier, bool settled_corpse)
+{
+    if (settled_corpse)
+        return 30; // 1 Hz @ 30 Hz
+    switch (tier)
+    {
+    case 0:
+        return 1; // 30 Hz
+    case 1:
+        return 2; // 15 Hz
+    case 2:
+        return 5; // 6 Hz
+    default:
+        return 15; // 2 Hz
+    }
+}
+
+inline int16_t clamp_i16(int32_t v)
+{
+    if (v > 32767)
+        return 32767;
+    if (v < -32767)
+        return -32767;
+    return static_cast<int16_t>(v);
+}
+
+inline bool fits_delta_i16(int32_t cur, int32_t base)
+{
+    int64_t d = static_cast<int64_t>(cur) - static_cast<int64_t>(base);
+    return d >= -32767 && d <= 32767;
+}
+
+inline uint16_t quantize_yaw(double deg)
+{
+    double a = std::fmod(deg, 360.0);
+    if (a < 0.0)
+        a += 360.0;
+    long long q = std::llround(a * (65536.0 / 360.0));
+    return static_cast<uint16_t>(q & 0xFFFFll);
+}
+
+inline double dequantize_yaw(uint16_t q)
+{
+    return static_cast<double>(q) * (360.0 / 65536.0);
+}
+
+inline int dequantize_yaw_deg_i(uint16_t q)
+{
+    int d = static_cast<int>(std::lround(dequantize_yaw(q))) % 360;
+    if (d < 0)
+        d += 360;
+    return d;
+}
+
+// Little-endian binary read/write helpers
+struct BufW
+{
+    std::string &b;
+    void u8(uint8_t v)
+    {
+        b.push_back(static_cast<char>(v));
+    }
+    void i8(int8_t v)
+    {
+        u8(static_cast<uint8_t>(v));
+    }
+    void u16(uint16_t v)
+    {
+        b.push_back(static_cast<char>(v & 0xFFu));
+        b.push_back(static_cast<char>((v >> 8) & 0xFFu));
+    }
+    void i16(int16_t v)
+    {
+        u16(static_cast<uint16_t>(v));
+    }
+    void u32(uint32_t v)
+    {
+        for (int i = 0; i < 4; ++i)
+            b.push_back(static_cast<char>((v >> (i * 8)) & 0xFFu));
+    }
+    void i32(int32_t v)
+    {
+        u32(static_cast<uint32_t>(v));
+    }
+    void i64(int64_t v)
+    {
+        uint64_t u = static_cast<uint64_t>(v);
+        for (int i = 0; i < 8; ++i)
+            b.push_back(static_cast<char>((u >> (i * 8)) & 0xFFu));
+    }
+    void bytes(const void *p, size_t n)
+    {
+        if (n)
+            b.append(static_cast<const char *>(p), n);
+    }
+};
+
+struct BufR
+{
+    const uint8_t *p = nullptr;
+    size_t n = 0;
+    size_t pos = 0;
+    BufR(std::string_view sv) : p(reinterpret_cast<const uint8_t *>(sv.data())), n(sv.size()), pos(0)
+    {
+    }
+    size_t rem() const
+    {
+        return pos <= n ? n - pos : 0;
+    }
+    bool u8(uint8_t &v)
+    {
+        if (rem() < 1)
+            return false;
+        v = p[pos++];
+        return true;
+    }
+    bool i8(int8_t &v)
+    {
+        uint8_t t = 0;
+        if (!u8(t))
+            return false;
+        v = static_cast<int8_t>(t);
+        return true;
+    }
+    bool u16(uint16_t &v)
+    {
+        if (rem() < 2)
+            return false;
+        v = static_cast<uint16_t>(p[pos]) | (static_cast<uint16_t>(p[pos + 1]) << 8);
+        pos += 2;
+        return true;
+    }
+    bool i16(int16_t &v)
+    {
+        uint16_t t = 0;
+        if (!u16(t))
+            return false;
+        v = static_cast<int16_t>(t);
+        return true;
+    }
+    bool u32(uint32_t &v)
+    {
+        if (rem() < 4)
+            return false;
+        v = static_cast<uint32_t>(p[pos]) | (static_cast<uint32_t>(p[pos + 1]) << 8) |
+            (static_cast<uint32_t>(p[pos + 2]) << 16) | (static_cast<uint32_t>(p[pos + 3]) << 24);
+        pos += 4;
+        return true;
+    }
+    bool i32(int32_t &v)
+    {
+        uint32_t t = 0;
+        if (!u32(t))
+            return false;
+        v = static_cast<int32_t>(t);
+        return true;
+    }
+    bool i64(int64_t &v)
+    {
+        if (rem() < 8)
+            return false;
+        uint64_t u = 0;
+        for (int i = 0; i < 8; ++i)
+            u |= static_cast<uint64_t>(p[pos + i]) << (i * 8);
+        pos += 8;
+        v = static_cast<int64_t>(u);
+        return true;
+    }
+    bool bytes(void *dst, size_t cnt)
+    {
+        if (rem() < cnt)
+            return false;
+        if (cnt)
+            std::memcpy(dst, p + pos, cnt);
+        pos += cnt;
+        return true;
+    }
+    bool str_view(size_t cnt, std::string_view &out)
+    {
+        if (rem() < cnt)
+            return false;
+        out = std::string_view(reinterpret_cast<const char *>(p + pos), cnt);
+        pos += cnt;
+        return true;
+    }
+};
+
+// Hex helpers for 16-byte Quest GUID and 160-byte cover state
+inline int hex_nib(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+inline bool hex_to_bytes(std::string_view hex, uint8_t *out, size_t byte_len)
+{
+    if (hex.size() != byte_len * 2)
+        return false;
+    for (size_t i = 0; i < byte_len; ++i)
+    {
+        int hi = hex_nib(hex[i * 2]);
+        int lo = hex_nib(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return true;
+}
+
+inline std::string bytes_to_hex(const uint8_t *in, size_t byte_len, bool upper)
+{
+    static const char kUp[] = "0123456789ABCDEF";
+    static const char kLo[] = "0123456789abcdef";
+    const char *tab = upper ? kUp : kLo;
+    std::string s;
+    s.reserve(byte_len * 2);
+    for (size_t i = 0; i < byte_len; ++i)
+    {
+        s.push_back(tab[(in[i] >> 4) & 0xFu]);
+        s.push_back(tab[in[i] & 0xFu]);
+    }
+    return s;
+}
+
+// ============================================================================
+// Dynamic Session-Scoped String Interning (T_STR = 15)
+// ============================================================================
+
+inline bool is_bin_pkt(std::string_view dg, uint8_t &typ_out)
+{
+    if (dg.size() < 5 || dg[0] != 'S' || dg[1] != '2' || static_cast<uint8_t>(dg[2]) != kProtoVer)
+        return false;
+    uint8_t t = static_cast<uint8_t>(dg[3]);
+    if (t == kTypeNpcB || t == kTypeStr)
+    {
+        typ_out = t;
+        return true;
+    }
+    return false;
+}
+
+inline bool is_str_request(std::string_view dg)
+{
+    if (dg.size() < 10 || dg[0] != 'S' || dg[1] != '2' || static_cast<uint8_t>(dg[2]) != kProtoVer ||
+        static_cast<uint8_t>(dg[3]) != kTypeStr)
+        return false;
+    return (static_cast<uint8_t>(dg[5]) & kStrFlagReq) != 0;
+}
+
+inline uint8_t npcb_lane(std::string_view dg)
+{
+    if (dg.size() < 6 || static_cast<uint8_t>(dg[3]) != kTypeNpcB)
+        return kLaneP1;
+    return static_cast<uint8_t>((static_cast<uint8_t>(dg[5]) & kPktLaneMask) >> kPktLaneShift);
+}
+
+class StrInterner
+{
+  public:
+    static constexpr uint16_t kMaxId = 65534;
+
+    uint16_t epoch() const
+    {
+        return epoch_;
+    }
+
+    size_t size() const
+    {
+        return id_to_str_.size();
+    }
+
+    void reset(uint16_t new_epoch = 0)
+    {
+        id_to_str_.clear();
+        str_to_id_.clear();
+        next_id_ = 1;
+        if (new_epoch != 0)
+            epoch_ = new_epoch;
+        else
+            epoch_ = (epoch_ == 65535) ? 1 : static_cast<uint16_t>(epoch_ + 1);
+    }
+
+    uint16_t intern(std::string_view s)
+    {
+        if (s.empty())
+            return 0;
+        if (s.size() > 65535)
+            s = s.substr(0, 65535);
+        std::string key(s);
+        auto it = str_to_id_.find(key);
+        if (it != str_to_id_.end())
+            return it->second;
+        if (next_id_ > kMaxId)
+            reset();
+        uint16_t id = next_id_++;
+        id_to_str_.emplace(id, key);
+        str_to_id_.emplace(std::move(key), id);
+        return id;
+    }
+
+    const std::string *get(uint16_t id) const
+    {
+        if (id == 0)
+            return nullptr;
+        auto it = id_to_str_.find(id);
+        return it == id_to_str_.end() ? nullptr : &it->second;
+    }
+
+  private:
+    uint16_t epoch_ = 1;
+    uint16_t next_id_ = 1;
+    std::unordered_map<uint16_t, std::string> id_to_str_;
+    std::unordered_map<std::string, uint16_t> str_to_id_;
+};
+
+class StrPeerState
+{
+  public:
+    static constexpr uint8_t kRedundantTx = 3;
+
+    void reset(uint16_t epoch = 0)
+    {
+        epoch_ = epoch;
+        sent_cnt_.clear();
+        urgent_.clear();
+        normal_.clear();
+        resends_.clear();
+        need_reset_flag_ = true;
+    }
+
+    void sync_epoch(uint16_t epoch)
+    {
+        if (epoch_ != epoch)
+            reset(epoch);
+    }
+
+    void note_used(uint16_t id, bool urgent)
+    {
+        if (id == 0)
+            return;
+        auto it = sent_cnt_.find(id);
+        if (it != sent_cnt_.end() && it->second >= kRedundantTx)
+            return;
+        if (urgent)
+            urgent_.insert(id);
+        else
+            normal_.insert(id);
+    }
+
+    // Parse client T_STR request packet and queue missing IDs for immediate resend
+    bool on_request(std::string_view dg)
+    {
+        if (!is_str_request(dg))
+            return false;
+        BufR r(dg.substr(4));
+        uint8_t ver = 0, fl = 0;
+        uint16_t ep = 0, cnt = 0;
+        if (!r.u8(ver) || ver != kBinVer || !r.u8(fl) || !r.u16(ep) || !r.u16(cnt))
+            return false;
+        if (cnt > 256)
+            return false;
+        for (uint16_t i = 0; i < cnt; ++i)
+        {
+            uint16_t id = 0;
+            if (!r.u16(id))
+                return false;
+            if (id != 0)
+                resends_.insert(id);
+        }
+        return true;
+    }
+
+    void flush_defs(const StrInterner &tab, std::vector<std::string> &out_p0, std::vector<std::string> &out_p1,
+                    size_t max_dg = kMtuSafe)
+    {
+        sync_epoch(tab.epoch());
+        std::vector<uint16_t> p0_ids, p1_ids;
+        for (uint16_t id : resends_)
+            p0_ids.push_back(id);
+        resends_.clear();
+        for (uint16_t id : urgent_)
+        {
+            if (sent_cnt_[id] < kRedundantTx)
+                p0_ids.push_back(id);
+        }
+        urgent_.clear();
+        for (uint16_t id : normal_)
+        {
+            if (sent_cnt_[id] < kRedundantTx)
+                p1_ids.push_back(id);
+        }
+        normal_.clear();
+
+        auto pack_list = [&](std::vector<uint16_t> &ids, std::vector<std::string> &out) {
+            if (ids.empty())
+                return;
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            size_t idx = 0;
+            while (idx < ids.size())
+            {
+                std::string dg;
+                dg.reserve((std::min)(max_dg, size_t{1200}));
+                dg.append("S2", 2);
+                dg.push_back(static_cast<char>(kProtoVer));
+                dg.push_back(static_cast<char>(kTypeStr));
+                BufW w(dg);
+                w.u8(kBinVer);
+                uint8_t fl = kStrFlagDefs;
+                if (need_reset_flag_)
+                {
+                    fl |= kStrFlagReset;
+                    need_reset_flag_ = false;
+                }
+                w.u8(fl);
+                w.u16(epoch_);
+                size_t cnt_pos = dg.size();
+                w.u16(0); // placeholder for count
+                uint16_t packed = 0;
+                while (idx < ids.size())
+                {
+                    uint16_t id = ids[idx];
+                    const std::string *sv = tab.get(id);
+                    if (!sv)
+                    {
+                        ++idx;
+                        continue;
+                    }
+                    size_t need = 4 + sv->size();
+                    if (packed > 0 && dg.size() + need > max_dg)
+                        break;
+                    w.u16(id);
+                    w.u16(static_cast<uint16_t>(sv->size()));
+                    w.bytes(sv->data(), sv->size());
+                    ++packed;
+                    uint8_t &sc = sent_cnt_[id];
+                    if (sc < kRedundantTx)
+                        ++sc;
+                    ++idx;
+                }
+                if (packed > 0)
+                {
+                    dg[cnt_pos] = static_cast<char>(packed & 0xFFu);
+                    dg[cnt_pos + 1] = static_cast<char>((packed >> 8) & 0xFFu);
+                    out.push_back(std::move(dg));
+                }
+            }
+        };
+        pack_list(p0_ids, out_p0);
+        pack_list(p1_ids, out_p1);
+    }
+
+  private:
+    uint16_t epoch_ = 0;
+    bool need_reset_flag_ = true;
+    std::unordered_map<uint16_t, uint8_t> sent_cnt_;
+    std::unordered_set<uint16_t> urgent_;
+    std::unordered_set<uint16_t> normal_;
+    std::unordered_set<uint16_t> resends_;
+};
+
+class StrTable
+{
+  public:
+    uint16_t epoch() const
+    {
+        return epoch_;
+    }
+    size_t size() const
+    {
+        return by_id_.size();
+    }
+    bool has_missing() const
+    {
+        return !missing_.empty();
+    }
+    size_t missing_count() const
+    {
+        return missing_.size();
+    }
+
+    void reset(uint16_t new_epoch = 0)
+    {
+        epoch_ = new_epoch;
+        by_id_.clear();
+        missing_.clear();
+    }
+
+    void ensure_epoch(uint16_t ep)
+    {
+        if (ep != 0 && epoch_ != 0 && ep != epoch_)
+            reset(ep);
+        else if (epoch_ == 0 && ep != 0)
+            epoch_ = ep;
+    }
+
+    bool feed_defs(std::string_view dg)
+    {
+        if (dg.size() < 10 || dg[0] != 'S' || dg[1] != '2' || static_cast<uint8_t>(dg[2]) != kProtoVer ||
+            static_cast<uint8_t>(dg[3]) != kTypeStr)
+            return false;
+        BufR r(dg.substr(4));
+        uint8_t ver = 0, fl = 0;
+        uint16_t ep = 0, cnt = 0;
+        if (!r.u8(ver) || ver != kBinVer || !r.u8(fl) || !r.u16(ep) || !r.u16(cnt))
+            return false;
+        if ((fl & kStrFlagReq) != 0)
+            return true;
+        if ((fl & kStrFlagReset) != 0 && ep != epoch_)
+            reset(ep);
+        else
+            ensure_epoch(ep);
+        for (uint16_t i = 0; i < cnt; ++i)
+        {
+            uint16_t id = 0, len = 0;
+            std::string_view sv;
+            if (!r.u16(id) || !r.u16(len) || !r.str_view(len, sv))
+                return false;
+            if (id != 0)
+            {
+                by_id_[id].assign(sv);
+                missing_.erase(id);
+            }
+        }
+        return true;
+    }
+
+    const std::string *lookup(uint16_t id)
+    {
+        if (id == 0)
+        {
+            static const std::string kEmpty;
+            return &kEmpty;
+        }
+        auto it = by_id_.find(id);
+        if (it != by_id_.end())
+            return &it->second;
+        missing_.insert(id);
+        return nullptr;
+    }
+
+    const std::string *peek(uint16_t id) const
+    {
+        if (id == 0)
+        {
+            static const std::string kEmpty;
+            return &kEmpty;
+        }
+        auto it = by_id_.find(id);
+        return it == by_id_.end() ? nullptr : &it->second;
+    }
+
+    bool build_req(std::string &out_dg) const
+    {
+        if (missing_.empty())
+            return false;
+        out_dg.clear();
+        out_dg.append("S2", 2);
+        out_dg.push_back(static_cast<char>(kProtoVer));
+        out_dg.push_back(static_cast<char>(kTypeStr));
+        BufW w(out_dg);
+        w.u8(kBinVer);
+        w.u8(kStrFlagReq);
+        w.u16(epoch_);
+        uint16_t cnt = static_cast<uint16_t>((std::min)(missing_.size(), size_t{64}));
+        w.u16(cnt);
+        uint16_t n = 0;
+        for (uint16_t id : missing_)
+        {
+            if (n >= cnt)
+                break;
+            w.u16(id);
+            ++n;
+        }
+        return true;
+    }
+
+  private:
+    uint16_t epoch_ = 0;
+    std::unordered_map<uint16_t, std::string> by_id_;
+    std::unordered_set<uint16_t> missing_;
+};
+
+// ============================================================================
+// Structured NPC Snapshot Types (100% lossless representation of #NN: and #NL:)
+// ============================================================================
+
+struct NpcState
+{
+    int32_t uid = 0;
+    int32_t pid = 0;
+    std::string nm;
+    int32_t x = 0, y = 0, zg = 0;
+    uint16_t yaw_q = 0;
+    int16_t vx = 0, vy = 0, vz = 0;
+    uint32_t fl = 0;
+    uint16_t hp = 0;
+    uint32_t lk = 0;
+    bool ext = false;
+    int8_t eq = -1;
+    uint8_t ls = 0;
+    uint32_t cb = 0;
+    int32_t bs = 0, ws = 0;
+    int32_t fx = 0, fy = 0, fz = 0;
+    std::string sid;
+    bool has_qg = false;
+    std::array<uint8_t, 16> qg{};
+    uint8_t tier = 0;
+};
+
+struct MontageRec
+{
+    int32_t uid = 0;
+    uint8_t kind = 0; // 0='b', 1='w', 2='o'
+    int32_t seq = 0;
+    int32_t pos_ms = 0;
+    int16_t rate_milli = 0;
+    bool has_rate = false;
+    std::vector<int8_t> nx;
+    std::string path;
+    uint16_t path_id = 0;
+};
+
+struct WeaponRec
+{
+    int32_t uid = 0;
+    std::string sid; // empty == "-"
+    uint16_t sid_id = 0;
+};
+
+struct BulletRec
+{
+    int32_t uid = 0;
+    int32_t seq = 0;
+    uint16_t age_ms = 0;
+    int32_t sx = 0, sy = 0, sz = 0;
+    int16_t f = 0;
+    uint8_t n = 0;
+    std::array<int32_t, 36> d{};
+};
+
+struct CoverRec
+{
+    int32_t uid = 0;
+    int16_t pp = 0, pv = 0;
+    std::array<uint8_t, 160> raw{};
+};
+
+struct LookRec
+{
+    int32_t uid = 0;
+    std::string look;
+    uint16_t look_id = 0;
+};
+
+struct NuRec
+{
+    int32_t uid = 0;
+    bool has_qg = false;
+    std::array<uint8_t, 16> qg{};
+};
+
+struct NpcSnapshot
+{
+    int64_t host_ms = 0;
+    bool has_radius = false;
+    double host_r = 0.0;
+    int hp_scale = 100;
+    std::vector<NpcState> npcs;
+    std::vector<MontageRec> montages;
+    std::vector<WeaponRec> weapons;
+    std::vector<BulletRec> bullets;
+    std::vector<CoverRec> covers;
+    std::vector<LookRec> looks;
+    std::vector<NuRec> nu;
+    std::vector<int32_t> lost_uids;
+};
+
+// ============================================================================
+// #NN: and #NL: Extractor / Parser / Renderer
+// ============================================================================
+
+inline size_t find_next_x1_tag(std::string_view s, size_t pos)
+{
+    for (size_t i = pos; i < s.size(); ++i)
+    {
+        if (s[i] != '#' || i + 2 >= s.size())
+            continue;
+        char c = s[i + 1];
+        if (!(c >= 'A' && c <= 'Z'))
+            continue;
+        size_t j = i + 2;
+        while (j < s.size() && ((s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= '0' && s[j] <= '9')))
+            ++j;
+        if (j < s.size() && s[j] == ':')
+            return i;
+    }
+    return std::string_view::npos;
+}
+
+// Extracts #NN:... and #NL:... from x1, returning x1 with those tags stripped.
+inline bool extract_nn_nl(std::string_view x1, std::string &stripped_x1, std::string &nn_payload,
+                          std::string &nl_payload)
+{
+    nn_payload.clear();
+    nl_payload.clear();
+    bool found = false;
+    stripped_x1.clear();
+    size_t pos = 0;
+    while (pos < x1.size())
+    {
+        size_t h = find_next_x1_tag(x1, pos);
+        if (h == std::string_view::npos)
+        {
+            if (found)
+                stripped_x1.append(x1.substr(pos));
+            break;
+        }
+        size_t col = x1.find(':', h + 1);
+        std::string_view tag = x1.substr(h + 1, col - h - 1);
+        size_t val_b = col + 1;
+        size_t val_e = find_next_x1_tag(x1, val_b);
+        if (val_e == std::string_view::npos)
+            val_e = x1.size();
+        if (tag == "NN" || tag == "NL")
+        {
+            if (!found)
+            {
+                found = true;
+                stripped_x1.reserve(x1.size());
+                stripped_x1.append(x1.substr(0, h));
+            }
+            else if (h > pos)
+            {
+                stripped_x1.append(x1.substr(pos, h - pos));
+            }
+            if (tag == "NN")
+                nn_payload.assign(x1.substr(val_b, val_e - val_b));
+            else
+                nl_payload.assign(x1.substr(val_b, val_e - val_b));
+            pos = val_e;
+        }
+        else
+        {
+            if (found)
+                stripped_x1.append(x1.substr(pos, val_e - pos));
+            pos = val_e;
+        }
+    }
+    if (!found)
+        stripped_x1.assign(x1);
+    return found;
+}
+
+inline bool parse_i32_sv(std::string_view sv, int32_t &out)
+{
+    if (sv.empty())
+        return false;
+    char buf[32];
+    if (sv.size() >= sizeof(buf))
+        return false;
+    std::memcpy(buf, sv.data(), sv.size());
+    buf[sv.size()] = '\0';
+    char *end = nullptr;
+    long long v = std::strtoll(buf, &end, 10);
+    if (end != buf + sv.size())
+        return false;
+    out = static_cast<int32_t>(v);
+    return true;
+}
+
+inline bool parse_u32_sv(std::string_view sv, uint32_t &out, int base = 10)
+{
+    if (sv.empty())
+        return false;
+    char buf[32];
+    if (sv.size() >= sizeof(buf))
+        return false;
+    std::memcpy(buf, sv.data(), sv.size());
+    buf[sv.size()] = '\0';
+    char *end = nullptr;
+    unsigned long long v = std::strtoull(buf, &end, base);
+    if (end != buf + sv.size())
+        return false;
+    out = static_cast<uint32_t>(v);
+    return true;
+}
+
+inline bool parse_i64_sv(std::string_view sv, int64_t &out)
+{
+    if (sv.empty())
+        return false;
+    char buf[40];
+    if (sv.size() >= sizeof(buf))
+        return false;
+    std::memcpy(buf, sv.data(), sv.size());
+    buf[sv.size()] = '\0';
+    char *end = nullptr;
+    long long v = std::strtoll(buf, &end, 10);
+    if (end != buf + sv.size())
+        return false;
+    out = static_cast<int64_t>(v);
+    return true;
+}
+
+inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &out)
+{
+    out = NpcSnapshot{};
+    size_t i = 0;
+    while (i < nn.size())
+    {
+        size_t j = nn.find(';', i);
+        if (j == std::string_view::npos)
+            j = nn.size();
+        std::string_view e = nn.substr(i, j - i);
+        i = j + 1;
+        if (e.empty())
+            continue;
+        char c0 = e[0];
+        if (c0 == 't')
+        {
+            int64_t ms = 0;
+            if (parse_i64_sv(e.substr(1), ms) && ms > 0)
+                out.host_ms = ms;
+            continue;
+        }
+        if (c0 == 'r')
+        {
+            std::string tmp(e.substr(1));
+            double r = std::atof(tmp.c_str());
+            if (r > 0.0)
+            {
+                out.host_r = r;
+                out.has_radius = true;
+            }
+            continue;
+        }
+        if (c0 == 'h' && e.size() == 2 && e[1] >= '1' && e[1] <= '6')
+        {
+            int s = 1;
+            for (int k = 0; k < e[1] - '0'; ++k)
+                s *= 10;
+            out.hp_scale = s;
+            continue;
+        }
+        if (c0 == 'l')
+        {
+            size_t q = 1;
+            while (q < e.size())
+            {
+                size_t cm = e.find(',', q);
+                if (cm == std::string_view::npos)
+                    cm = e.size();
+                std::string_view tok = e.substr(q, cm - q);
+                size_t sl = tok.find('/');
+                int32_t u = 0;
+                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u > 0)
+                    out.lost_uids.push_back(u);
+                q = cm + 1;
+            }
+            continue;
+        }
+        if (c0 == 'u')
+        {
+            size_t q = 1;
+            while (q < e.size())
+            {
+                size_t cm = e.find(',', q);
+                if (cm == std::string_view::npos)
+                    cm = e.size();
+                std::string_view tok = e.substr(q, cm - q);
+                size_t sl = tok.find('/');
+                int32_t u = 0;
+                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u > 0)
+                {
+                    NuRec nr;
+                    nr.uid = u;
+                    if (sl != std::string_view::npos)
+                    {
+                        std::string_view gsv = tok.substr(sl + 1);
+                        if (hex_to_bytes(gsv, nr.qg.data(), 16))
+                            nr.has_qg = true;
+                    }
+                    out.nu.push_back(nr);
+                }
+                q = cm + 1;
+            }
+            continue;
+        }
+        if (c0 == 'w')
+        {
+            size_t cm = e.find(',');
+            if (cm != std::string_view::npos && cm >= 2)
+            {
+                int32_t u = 0;
+                if (parse_i32_sv(e.substr(1, cm - 1), u) && u != 0)
+                {
+                    std::string_view sv = e.substr(cm + 1);
+                    WeaponRec wr;
+                    wr.uid = u;
+                    if (sv != "-")
+                        wr.sid.assign(sv);
+                    out.weapons.push_back(std::move(wr));
+                }
+            }
+            continue;
+        }
+        if (c0 == 'v')
+        {
+            size_t c1 = e.find(',');
+            if (c1 != std::string_view::npos && c1 >= 2)
+            {
+                int32_t u = 0;
+                if (parse_i32_sv(e.substr(1, c1 - 1), u) && e.size() > c1 + 1 + 320)
+                {
+                    CoverRec cr;
+                    cr.uid = u;
+                    if (hex_to_bytes(e.substr(c1 + 1, 320), cr.raw.data(), 160))
+                    {
+                        std::string_view rest = e.substr(c1 + 1 + 320);
+                        if (!rest.empty() && rest[0] == ',')
+                        {
+                            rest.remove_prefix(1);
+                            size_t c2 = rest.find(',');
+                            int32_t pp = 0, pv = 0;
+                            if (c2 != std::string_view::npos && parse_i32_sv(rest.substr(0, c2), pp) &&
+                                parse_i32_sv(rest.substr(c2 + 1), pv))
+                            {
+                                cr.pp = clamp_i16(pp);
+                                cr.pv = clamp_i16(pv);
+                                out.covers.push_back(cr);
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if (c0 == 'm')
+        {
+            // m<uid>,<b|w|o>,<seq>,<pos_ms>,[r<rate>,][x<nx>,]<path>
+            size_t p = 1;
+            auto next_tok = [&](std::string_view &tok) -> bool {
+                if (p > e.size())
+                    return false;
+                size_t cm = e.find(',', p);
+                if (cm == std::string_view::npos)
+                {
+                    tok = e.substr(p);
+                    p = e.size() + 1;
+                }
+                else
+                {
+                    tok = e.substr(p, cm - p);
+                    p = cm + 1;
+                }
+                return true;
+            };
+            std::string_view tu, tk, ts, tp;
+            if (next_tok(tu) && next_tok(tk) && next_tok(ts) && next_tok(tp) && tk.size() == 1 &&
+                (tk[0] == 'b' || tk[0] == 'w' || tk[0] == 'o'))
+            {
+                MontageRec mr;
+                mr.kind = tk[0] == 'w' ? 1 : tk[0] == 'o' ? 2 : 0;
+                if (parse_i32_sv(tu, mr.uid) && parse_i32_sv(ts, mr.seq) && parse_i32_sv(tp, mr.pos_ms))
+                {
+                    while (p < e.size() && (e[p] == 'r' || e[p] == 'x'))
+                    {
+                        size_t cm = e.find(',', p);
+                        if (cm == std::string_view::npos)
+                            break;
+                        std::string_view opt = e.substr(p, cm - p);
+                        if (opt[0] == 'r')
+                        {
+                            int32_t rv = 0;
+                            if (parse_i32_sv(opt.substr(1), rv))
+                            {
+                                mr.rate_milli = clamp_i16(rv);
+                                mr.has_rate = true;
+                            }
+                        }
+                        else if (opt[0] == 'x')
+                        {
+                            size_t q = 1;
+                            while (q < opt.size())
+                            {
+                                size_t dt = opt.find('.', q);
+                                if (dt == std::string_view::npos)
+                                    dt = opt.size();
+                                int32_t nv = 0;
+                                if (parse_i32_sv(opt.substr(q, dt - q), nv))
+                                    mr.nx.push_back(static_cast<int8_t>(std::clamp(nv, -128, 127)));
+                                q = dt + 1;
+                            }
+                        }
+                        p = cm + 1;
+                    }
+                    if (p < e.size())
+                    {
+                        mr.path.assign(e.substr(p));
+                        out.montages.push_back(std::move(mr));
+                    }
+                }
+            }
+            continue;
+        }
+        if (c0 == 'b')
+        {
+            int32_t vals[8 + 36];
+            int k = 0;
+            size_t p = 1;
+            while (p < e.size() && k < 8 + 36)
+            {
+                size_t cm = e.find(',', p);
+                if (cm == std::string_view::npos)
+                    cm = e.size();
+                if (!parse_i32_sv(e.substr(p, cm - p), vals[k]))
+                {
+                    k = -1;
+                    break;
+                }
+                ++k;
+                p = cm + 1;
+            }
+            if (k >= 8 && vals[7] >= 1 && vals[7] <= 12 && k == 8 + 3 * vals[7])
+            {
+                BulletRec br;
+                br.uid = vals[0];
+                br.seq = vals[1];
+                br.age_ms = static_cast<uint16_t>(std::clamp(vals[2], 0, 65535));
+                br.sx = vals[3];
+                br.sy = vals[4];
+                br.sz = vals[5];
+                br.f = clamp_i16(vals[6]);
+                br.n = static_cast<uint8_t>(vals[7]);
+                for (int q = 0; q < 3 * vals[7]; ++q)
+                    br.d[(size_t)q] = vals[8 + q];
+                out.bullets.push_back(br);
+            }
+            continue;
+        }
+        // NPC row: 12, 20, 21, or 22 comma-separated fields
+        std::string_view f[24];
+        int nf = 0;
+        size_t p = 0;
+        while (p <= e.size() && nf < 24)
+        {
+            size_t cm = e.find(',', p);
+            if (cm == std::string_view::npos)
+            {
+                f[nf++] = e.substr(p);
+                break;
+            }
+            f[nf++] = e.substr(p, cm - p);
+            p = cm + 1;
+        }
+        if (nf != 12 && nf != 20 && nf != 21 && nf != 22)
+            continue;
+        NpcState s;
+        int32_t yaw_i = 0, vx_i = 0, vy_i = 0, hp_i = 0;
+        if (!parse_i32_sv(f[0], s.uid) || !parse_i32_sv(f[1], s.pid) || !parse_i32_sv(f[3], s.x) ||
+            !parse_i32_sv(f[4], s.y) || !parse_i32_sv(f[5], s.zg) || !parse_i32_sv(f[6], yaw_i) ||
+            !parse_i32_sv(f[7], vx_i) || !parse_i32_sv(f[8], vy_i) || !parse_u32_sv(f[9], s.fl, 10) ||
+            !parse_i32_sv(f[10], hp_i) || !parse_u32_sv(f[11], s.lk, 16))
+            continue;
+        s.nm.assign(f[2]);
+        s.yaw_q = quantize_yaw(static_cast<double>(yaw_i));
+        s.vx = clamp_i16(vx_i);
+        s.vy = clamp_i16(vy_i);
+        s.vz = 0;
+        s.hp = static_cast<uint16_t>(std::clamp(hp_i, 0, 65535));
+        if (nf >= 20)
+        {
+            int32_t eq_i = -1, ls_i = 0, cb_i = 0;
+            if (!parse_i32_sv(f[12], eq_i) || !parse_i32_sv(f[13], ls_i) || !parse_i32_sv(f[14], cb_i) ||
+                !parse_i32_sv(f[15], s.bs) || !parse_i32_sv(f[16], s.ws) || !parse_i32_sv(f[17], s.fx) ||
+                !parse_i32_sv(f[18], s.fy) || !parse_i32_sv(f[19], s.fz))
+                continue;
+            s.ext = true;
+            s.eq = static_cast<int8_t>(std::clamp(eq_i, -128, 127));
+            s.ls = static_cast<uint8_t>(std::clamp(ls_i, 0, 255));
+            s.cb = static_cast<uint32_t>(cb_i);
+        }
+        if (nf >= 21 && f[20] != "-")
+            s.sid.assign(f[20]);
+        if (nf >= 22 && hex_to_bytes(f[21], s.qg.data(), 16))
+            s.has_qg = true;
+        out.npcs.push_back(std::move(s));
+    }
+
+    // Parse #NL: uid=look;uid2=look2
+    size_t li = 0;
+    while (li < nl.size())
+    {
+        size_t lj = nl.find(';', li);
+        if (lj == std::string_view::npos)
+            lj = nl.size();
+        std::string_view tok = nl.substr(li, lj - li);
+        li = lj + 1;
+        size_t eq = tok.find('=');
+        if (eq == std::string_view::npos)
+            continue;
+        int32_t u = 0;
+        if (parse_i32_sv(tok.substr(0, eq), u))
+        {
+            LookRec lr;
+            lr.uid = u;
+            lr.look.assign(tok.substr(eq + 1));
+            out.looks.push_back(std::move(lr));
+        }
+    }
+}
+
+// ============================================================================
+// Binary Record Encode/Decode Helpers
+// ============================================================================
+
+inline bool is_u32_digits(std::string_view s, uint32_t &out)
+{
+    if (s.empty() || s.size() > 10)
+        return false;
+    uint64_t v = 0;
+    for (char c : s)
+    {
+        if (c < '0' || c > '9')
+            return false;
+        v = v * 10u + static_cast<uint64_t>(c - '0');
+        if (v > 0xFFFFFFFFull)
+            return false;
+    }
+    if (s.size() > 1 && s[0] == '0')
+        return false;
+    out = static_cast<uint32_t>(v);
+    return true;
+}
+
+inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool force_key, uint8_t tier,
+                              StrInterner &interner, StrPeerState &peer_str, bool urgent_str, std::string &out)
+{
+    bool key = force_key || !base || !fits_delta_i16(cur.x, base->x) || !fits_delta_i16(cur.y, base->y) ||
+               !fits_delta_i16(cur.zg, base->zg);
+
+    uint16_t mask = static_cast<uint16_t>((tier & 3u) << kF_TierShift);
+    if (cur.ext)
+        mask |= kF_ExtFlag;
+
+    uint16_t sid_id = interner.intern(cur.sid);
+    if (sid_id != 0)
+        peer_str.note_used(sid_id, urgent_str);
+
+    uint32_t nm_num = 0;
+    uint16_t nm_str_id = 0;
+    bool nm_is_num = is_u32_digits(cur.nm, nm_num);
+    if (!nm_is_num && !cur.nm.empty())
+    {
+        nm_str_id = interner.intern(cur.nm);
+        peer_str.note_used(nm_str_id, urgent_str);
+    }
+
+    if (key)
+    {
+        mask |= kF_FullReset | kF_KeyPos | kF_Yaw | kF_FlHp | kF_Ident;
+        if (cur.vx != 0 || cur.vy != 0 || cur.vz != 0)
+            mask |= kF_Vel;
+        if (cur.ext)
+            mask |= kF_Ext;
+        if (cur.fx != 0 || cur.fy != 0 || cur.fz != 0)
+            mask |= kF_Focus;
+        if (cur.has_qg)
+            mask |= kF_Qg;
+    }
+    else
+    {
+        if (cur.x != base->x || cur.y != base->y || cur.zg != base->zg)
+            mask |= kF_DeltaPos;
+        if (cur.vx != base->vx || cur.vy != base->vy || cur.vz != base->vz)
+            mask |= kF_Vel;
+        if (cur.yaw_q != base->yaw_q)
+            mask |= kF_Yaw;
+        if (cur.fl != base->fl || cur.hp != base->hp)
+            mask |= kF_FlHp;
+        if (cur.pid != base->pid || cur.nm != base->nm || cur.lk != base->lk || cur.sid != base->sid)
+            mask |= kF_Ident;
+        if (cur.ext && (!base->ext || cur.eq != base->eq || cur.ls != base->ls || cur.cb != base->cb ||
+                        cur.bs != base->bs || cur.ws != base->ws))
+            mask |= kF_Ext;
+        if (cur.fx != base->fx || cur.fy != base->fy || cur.fz != base->fz)
+            mask |= kF_Focus;
+        if (cur.has_qg != base->has_qg || (cur.has_qg && cur.qg != base->qg))
+            mask |= kF_Qg;
+    }
+
+    BufW w(out);
+    w.u32(static_cast<uint32_t>(cur.uid));
+    w.u16(mask);
+
+    if (mask & kF_KeyPos)
+    {
+        w.i32(cur.x);
+        w.i32(cur.y);
+        w.i32(cur.zg);
+    }
+    else if (mask & kF_DeltaPos)
+    {
+        w.i16(static_cast<int16_t>(cur.x - base->x));
+        w.i16(static_cast<int16_t>(cur.y - base->y));
+        w.i16(static_cast<int16_t>(cur.zg - base->zg));
+    }
+
+    if (mask & kF_Vel)
+    {
+        w.i16(cur.vx);
+        w.i16(cur.vy);
+        w.i16(cur.vz);
+    }
+    if (mask & kF_Yaw)
+    {
+        w.u16(cur.yaw_q);
+    }
+    if (mask & kF_FlHp)
+    {
+        w.u32(cur.fl);
+        w.u16(cur.hp);
+    }
+    if (mask & kF_Ident)
+    {
+        w.i32(cur.pid);
+        if (cur.nm.empty())
+        {
+            w.u8(0);
+        }
+        else if (nm_is_num)
+        {
+            w.u8(1);
+            w.u32(nm_num);
+        }
+        else
+        {
+            w.u8(2);
+            w.u16(nm_str_id);
+        }
+        w.u32(cur.lk);
+        w.u16(sid_id);
+    }
+    if (mask & kF_Ext)
+    {
+        w.i8(cur.eq);
+        w.u8(cur.ls);
+        w.u32(cur.cb);
+        w.u16(static_cast<uint16_t>(cur.bs & 0xFFFF));
+        w.u16(static_cast<uint16_t>(cur.ws & 0xFFFF));
+    }
+    if (mask & kF_Focus)
+    {
+        w.i32(cur.fx);
+        w.i32(cur.fy);
+        w.i32(cur.fz);
+    }
+    if (mask & kF_Qg)
+    {
+        w.u8(cur.has_qg ? 1 : 0);
+        if (cur.has_qg)
+            w.bytes(cur.qg.data(), 16);
+    }
+}
+
+struct DecodedNpcMeta
+{
+    int32_t uid = 0;
+    bool full_reset = false;
+    bool ok = false;
+    uint16_t pending_sid_id = 0;
+    uint16_t pending_nm_id = 0;
+};
+
+inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int32_t, NpcState> &baselines,
+                              NpcState &out_state, DecodedNpcMeta &meta)
+{
+    meta = DecodedNpcMeta{};
+    uint32_t uid_u = 0;
+    uint16_t mask = 0;
+    if (!r.u32(uid_u) || !r.u16(mask))
+        return false;
+    int32_t uid = static_cast<int32_t>(uid_u);
+    meta.uid = uid;
+    meta.full_reset = (mask & kF_FullReset) != 0;
+
+    auto bit = baselines.find(uid);
+    NpcState st;
+    bool have_base = (bit != baselines.end());
+    if (meta.full_reset)
+    {
+        st.uid = uid;
+        if (have_base)
+        {
+            // Keep previously resolved strings as fallback if T_STR is in flight
+            st.sid = bit->second.sid;
+            st.nm = bit->second.nm;
+        }
+    }
+    else if (have_base)
+    {
+        st = bit->second;
+    }
+    else
+    {
+        st.uid = uid;
+    }
+
+    st.tier = static_cast<uint8_t>((mask & kF_TierMask) >> kF_TierShift);
+    st.ext = (mask & kF_ExtFlag) != 0;
+
+    if (mask & kF_KeyPos)
+    {
+        if (!r.i32(st.x) || !r.i32(st.y) || !r.i32(st.zg))
+            return false;
+    }
+    else if (mask & kF_DeltaPos)
+    {
+        int16_t dx = 0, dy = 0, dz = 0;
+        if (!r.i16(dx) || !r.i16(dy) || !r.i16(dz))
+            return false;
+        st.x += dx;
+        st.y += dy;
+        st.zg += dz;
+    }
+
+    if (mask & kF_Vel)
+    {
+        if (!r.i16(st.vx) || !r.i16(st.vy) || !r.i16(st.vz))
+            return false;
+    }
+    else if (meta.full_reset)
+    {
+        st.vx = st.vy = st.vz = 0;
+    }
+
+    if (mask & kF_Yaw)
+    {
+        if (!r.u16(st.yaw_q))
+            return false;
+    }
+
+    if (mask & kF_FlHp)
+    {
+        if (!r.u32(st.fl) || !r.u16(st.hp))
+            return false;
+    }
+
+    if (mask & kF_Ident)
+    {
+        uint8_t nm_mode = 0;
+        if (!r.i32(st.pid) || !r.u8(nm_mode))
+            return false;
+        if (nm_mode == 0)
+        {
+            st.nm.clear();
+        }
+        else if (nm_mode == 1)
+        {
+            uint32_t num = 0;
+            if (!r.u32(num))
+                return false;
+            st.nm = std::to_string(num);
+        }
+        else if (nm_mode == 2)
+        {
+            uint16_t nm_id = 0;
+            if (!r.u16(nm_id))
+                return false;
+            if (const std::string *sv = str_tab.lookup(nm_id))
+                st.nm = *sv;
+            else
+                meta.pending_nm_id = nm_id;
+        }
+        else
+            return false;
+
+        uint16_t sid_id = 0;
+        if (!r.u32(st.lk) || !r.u16(sid_id))
+            return false;
+        if (sid_id == 0)
+        {
+            st.sid.clear();
+        }
+        else if (const std::string *sv = str_tab.lookup(sid_id))
+        {
+            st.sid = *sv;
+        }
+        else
+        {
+            meta.pending_sid_id = sid_id;
+        }
+    }
+
+    if (mask & kF_Ext)
+    {
+        uint16_t bs_u = 0, ws_u = 0;
+        if (!r.i8(st.eq) || !r.u8(st.ls) || !r.u32(st.cb) || !r.u16(bs_u) || !r.u16(ws_u))
+            return false;
+        st.bs = bs_u;
+        st.ws = ws_u;
+    }
+    else if (meta.full_reset && !st.ext)
+    {
+        st.eq = -1;
+        st.ls = 0;
+        st.cb = 0;
+        st.bs = 0;
+        st.ws = 0;
+    }
+
+    if (mask & kF_Focus)
+    {
+        if (!r.i32(st.fx) || !r.i32(st.fy) || !r.i32(st.fz))
+            return false;
+    }
+    else if (meta.full_reset)
+    {
+        st.fx = st.fy = st.fz = 0;
+    }
+
+    if (mask & kF_Qg)
+    {
+        uint8_t hq = 0;
+        if (!r.u8(hq))
+            return false;
+        st.has_qg = (hq != 0);
+        if (st.has_qg)
+        {
+            if (!r.bytes(st.qg.data(), 16))
+                return false;
+        }
+        else
+            st.qg.fill(0);
+    }
+    else if (meta.full_reset)
+    {
+        st.has_qg = false;
+        st.qg.fill(0);
+    }
+
+    if (!meta.full_reset && !have_base)
+    {
+        // Orphan delta without baseline: skip emitting corrupted relative pos, wait for next keyframe
+        meta.ok = false;
+        return true;
+    }
+
+    baselines[uid] = st;
+    out_state = std::move(st);
+    meta.ok = true;
+    return true;
+}
+
+// ============================================================================
+// Per-Recipient Distance-Tiered Binary Encoder (Host side)
+// ============================================================================
+
+class RecipientEncoder
+{
+  public:
+    double keyframe_period_s = 2.0;
+    double presence_period_s = 1.0;
+    double corpse_settle_s = 2.0;
+
+    struct Stats
+    {
+        uint64_t ticks = 0;
+        uint64_t npcs_key = 0;
+        uint64_t npcs_delta = 0;
+        uint64_t npcs_skipped = 0;
+        uint64_t wakes = 0;
+        uint64_t despawns = 0;
+        uint64_t p0_dgs = 0, p1_dgs = 0, p2_dgs = 0;
+        uint64_t p0_bytes = 0, p1_bytes = 0, p2_bytes = 0;
+    };
+
+    Stats stats;
+    StrPeerState str_peer;
+
+    void reset(uint16_t str_epoch = 0)
+    {
+        tick_ = 0;
+        lane_seq_.fill(0);
+        last_pres_at_ = -1e9;
+        sent_.clear();
+        active_uids_.clear();
+        despawn_tx_.clear();
+        str_peer.reset(str_epoch);
+    }
+
+    // Immediate wake check for T1 / T2 / T3 against recipient's last-sent state
+    static bool needs_wake(uint8_t tier, const NpcState &cur, const NpcState &prev, bool has_bullet, bool &promote_p0)
+    {
+        promote_p0 = false;
+        const bool alive_chg = ((cur.fl ^ prev.fl) & kFlAlive) != 0;
+        const bool zfake_chg = ((cur.fl ^ prev.fl) & kFlZombFake) != 0;
+        const bool gunfire = has_bullet || (!(prev.fl & kFlShoot) && (cur.fl & kFlShoot));
+
+        if (tier == 0)
+            return true;
+
+        if (tier == 1)
+        {
+            if (gunfire)
+            {
+                promote_p0 = true;
+                return true;
+            }
+            if (alive_chg || zfake_chg)
+                return true;
+            if (cur.hp != prev.hp)
+                return true;
+            if (((cur.cb >> 8) & 0xFFu) != ((prev.cb >> 8) & 0xFFu))
+                return true; // hit counter
+            if (cur.eq != prev.eq || cur.ls != prev.ls)
+                return true;
+            constexpr uint32_t kStateFl = kFlCrouch | kFlAim | kFlThreat | kFlRun | kFlHidden;
+            if (((cur.fl ^ prev.fl) & kStateFl) != 0)
+                return true;
+            if (((cur.cb ^ prev.cb) & 0x3Fu) != 0)
+                return true;
+            if (cur.bs != prev.bs || cur.ws != prev.ws)
+                return true;
+            return false;
+        }
+        if (tier == 2)
+        {
+            if (gunfire)
+            {
+                promote_p0 = true;
+                return true;
+            }
+            if (alive_chg || zfake_chg)
+                return true;
+            const bool enter_alert = !(prev.fl & kFlThreat) && (cur.fl & kFlThreat);
+            const bool enter_combat = !(prev.cb & 1u) && (cur.cb & 1u);
+            return enter_alert || enter_combat;
+        }
+        // tier == 3 (or settled corpse)
+        if (alive_chg || zfake_chg)
+            return true;
+        return false;
+    }
+
+    void encode(const NpcSnapshot &snap, StrInterner &interner, double rx, double ry, double rz, double now,
+                std::vector<std::string> &out_p0, std::vector<std::string> &out_p1, std::vector<std::string> &out_p2,
+                size_t mtu_safe = kMtuSafe)
+    {
+        ++tick_;
+        ++stats.ticks;
+        str_peer.sync_epoch(interner.epoch());
+
+        std::unordered_set<int32_t> bullet_uids;
+        for (const auto &b : snap.bullets)
+            bullet_uids.insert(b.uid);
+
+        std::unordered_set<int32_t> lost_set(snap.lost_uids.begin(), snap.lost_uids.end());
+        std::unordered_set<int32_t> cur_uids;
+        cur_uids.reserve(snap.npcs.size() * 2 + 8);
+        for (const auto &n : snap.npcs)
+            cur_uids.insert(n.uid);
+
+        // Detect genuine despawns on full Host snapshots (not transient lost_uids)
+        if (snap.has_radius)
+        {
+            std::unordered_set<int32_t> next_active = cur_uids;
+            for (int32_t old_u : active_uids_)
+            {
+                if (cur_uids.count(old_u) == 0)
+                {
+                    if (lost_set.count(old_u) != 0)
+                    {
+                        next_active.insert(old_u); // transiently noData; retain until genuinely gone
+                    }
+                    else
+                    {
+                        despawn_tx_[old_u] = 2; // retransmit twice for UDP loss resilience
+                        sent_.erase(old_u);
+                        ++stats.despawns;
+                    }
+                }
+            }
+            active_uids_ = std::move(next_active);
+        }
+        else
+        {
+            for (int32_t u : cur_uids)
+                active_uids_.insert(u);
+        }
+
+        // Cancel despawn if UID re-appeared
+        for (int32_t u : cur_uids)
+            despawn_tx_.erase(u);
+
+        std::vector<int32_t> despawn_now;
+        for (auto it = despawn_tx_.begin(); it != despawn_tx_.end();)
+        {
+            despawn_now.push_back(it->first);
+            if (--(it->second) == 0)
+                it = despawn_tx_.erase(it);
+            else
+                ++it;
+        }
+
+        // Partition NPCs into P0 / P1 / P2 encoded records
+        struct EncItem
+        {
+            std::string rec;
+        };
+        std::vector<EncItem> lane_npcs[3];
+
+        for (const NpcState &n : snap.npcs)
+        {
+            double dx = static_cast<double>(n.x) - rx;
+            double dy = static_cast<double>(n.y) - ry;
+            double dz = static_cast<double>(n.zg) - rz;
+            double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            uint8_t tier = distance_tier(dist);
+
+            auto sit = sent_.find(n.uid);
+            bool first_seen = (sit == sent_.end());
+            bool has_bullet = bullet_uids.count(n.uid) > 0;
+            bool settled_corpse = false;
+
+            if (!first_seen)
+            {
+                SentRec &sr = sit->second;
+                bool is_dead = (n.fl & kFlAlive) == 0 && (n.fl & kFlZombFake) == 0;
+                if (is_dead)
+                {
+                    if (sr.dead_still_since < 0.0 || n.x != sr.st.x || n.y != sr.st.y || n.zg != sr.st.zg)
+                        sr.dead_still_since = now;
+                    else if (now - sr.dead_still_since >= corpse_settle_s)
+                        settled_corpse = true;
+                }
+                else
+                {
+                    sr.dead_still_since = -1.0;
+                }
+            }
+
+            if (settled_corpse)
+                tier = 3;
+
+            bool wake = first_seen;
+            bool promote_p0 = false;
+            if (!first_seen)
+                wake = needs_wake(tier, n, sit->second.st, has_bullet, promote_p0);
+
+            uint32_t div = tier_cadence_div(tier, settled_corpse);
+            uint32_t phase = static_cast<uint32_t>(n.uid) % div;
+            bool cadence_due = (div <= 1) || ((tick_ % div) == phase);
+
+            if (!wake && !cadence_due)
+            {
+                ++stats.npcs_skipped;
+                continue;
+            }
+            if (wake && !first_seen && tier > 0)
+                ++stats.wakes;
+
+            bool force_key = first_seen;
+            if (!force_key)
+            {
+                const SentRec &sr = sit->second;
+                if (now - sr.last_key_at >= keyframe_period_s)
+                    force_key = true;
+                else if (!fits_delta_i16(n.x, sr.st.x) || !fits_delta_i16(n.y, sr.st.y) ||
+                         !fits_delta_i16(n.zg, sr.st.zg))
+                    force_key = true;
+            }
+
+            uint8_t lane = kLaneP2;
+            if (tier == 0 || promote_p0 || has_bullet)
+                lane = kLaneP0;
+            else if (tier == 1 || (tier == 2 && wake))
+                lane = kLaneP1;
+            else
+                lane = kLaneP2;
+
+            const NpcState *base_ptr = first_seen ? nullptr : &sit->second.st;
+            std::string rec;
+            rec.reserve(64);
+            encode_npc_record(n, base_ptr, force_key, tier, interner, str_peer, lane == kLaneP0, rec);
+            lane_npcs[lane].push_back({std::move(rec)});
+
+            if (force_key)
+                ++stats.npcs_key;
+            else
+                ++stats.npcs_delta;
+
+            SentRec &sr = sent_[n.uid];
+            sr.st = n;
+            sr.st.tier = tier;
+            if (force_key)
+                sr.last_key_at = now;
+            if ((n.fl & kFlAlive) == 0 && (n.fl & kFlZombFake) == 0)
+            {
+                if (sr.dead_still_since < 0.0)
+                    sr.dead_still_since = now;
+            }
+            else
+                sr.dead_still_since = -1.0;
+        }
+
+        // Encode extra sub-records into binary TLV blobs per lane
+        std::vector<std::string> extra_blobs[3];
+
+        // Bullets -> P0 (gunfire!)
+        for (const auto &b : snap.bullets)
+        {
+            std::string blob;
+            blob.reserve(48 + 12 * b.n);
+            BufW w(blob);
+            w.u8(kSecBullet);
+            w.i32(b.uid);
+            w.i32(b.seq);
+            w.u16(b.age_ms);
+            w.i32(b.sx);
+            w.i32(b.sy);
+            w.i32(b.sz);
+            w.i16(b.f);
+            w.u8(b.n);
+            for (int q = 0; q < 3 * b.n; ++q)
+                w.i32(b.d[(size_t)q]);
+            extra_blobs[kLaneP0].push_back(std::move(blob));
+        }
+
+        // Montages -> P0 if T0/known close, else P1
+        for (const auto &m : snap.montages)
+        {
+            uint16_t pid = interner.intern(m.path);
+            uint8_t lane = kLaneP1;
+            auto sit = sent_.find(m.uid);
+            if (sit != sent_.end() && sit->second.st.tier == 0)
+                lane = kLaneP0;
+            str_peer.note_used(pid, lane == kLaneP0);
+            std::string blob;
+            blob.reserve(24 + m.nx.size());
+            BufW w(blob);
+            w.u8(kSecMontage);
+            w.i32(m.uid);
+            w.u8(static_cast<uint8_t>((m.kind & 3u) | (m.has_rate ? 0x80u : 0u)));
+            w.i32(m.seq);
+            w.i32(m.pos_ms);
+            w.i16(m.rate_milli);
+            w.u16(pid);
+            uint8_t nxc = static_cast<uint8_t>((std::min)(m.nx.size(), size_t{32}));
+            w.u8(nxc);
+            for (uint8_t q = 0; q < nxc; ++q)
+                w.i8(m.nx[q]);
+            extra_blobs[lane].push_back(std::move(blob));
+        }
+
+        // Weapons -> P1
+        for (const auto &wr : snap.weapons)
+        {
+            uint16_t sid = interner.intern(wr.sid);
+            str_peer.note_used(sid, false);
+            std::string blob;
+            blob.reserve(8);
+            BufW w(blob);
+            w.u8(kSecWeapon);
+            w.i32(wr.uid);
+            w.u16(sid);
+            extra_blobs[kLaneP1].push_back(std::move(blob));
+        }
+
+        // Covers -> P2 (160 raw bytes)
+        for (const auto &cr : snap.covers)
+        {
+            std::string blob;
+            blob.reserve(170);
+            BufW w(blob);
+            w.u8(kSecCover);
+            w.i32(cr.uid);
+            w.i16(cr.pp);
+            w.i16(cr.pv);
+            w.bytes(cr.raw.data(), 160);
+            extra_blobs[kLaneP2].push_back(std::move(blob));
+        }
+
+        // Looks -> P2 (interned via T_STR!)
+        for (const auto &lr : snap.looks)
+        {
+            uint16_t lid = interner.intern(lr.look);
+            str_peer.note_used(lid, false);
+            std::string blob;
+            blob.reserve(8);
+            BufW w(blob);
+            w.u8(kSecLook);
+            w.i32(lr.uid);
+            w.u16(lid);
+            extra_blobs[kLaneP2].push_back(std::move(blob));
+        }
+
+        // Nu (known parked UIDs) -> P2
+        if (!snap.nu.empty())
+        {
+            std::string blob;
+            blob.reserve(4 + snap.nu.size() * 6);
+            BufW w(blob);
+            w.u8(kSecNu);
+            uint16_t cnt = static_cast<uint16_t>((std::min)(snap.nu.size(), size_t{256}));
+            w.u16(cnt);
+            for (uint16_t q = 0; q < cnt; ++q)
+            {
+                w.i32(snap.nu[q].uid);
+                w.u8(snap.nu[q].has_qg ? 1 : 0);
+                if (snap.nu[q].has_qg)
+                    w.bytes(snap.nu[q].qg.data(), 16);
+            }
+            extra_blobs[kLaneP2].push_back(std::move(blob));
+        }
+
+        // Lost (transient noData) -> P2
+        if (!snap.lost_uids.empty())
+        {
+            std::string blob;
+            blob.reserve(4 + snap.lost_uids.size() * 4);
+            BufW w(blob);
+            w.u8(kSecLost);
+            uint16_t cnt = static_cast<uint16_t>((std::min)(snap.lost_uids.size(), size_t{256}));
+            w.u16(cnt);
+            for (uint16_t q = 0; q < cnt; ++q)
+                w.i32(snap.lost_uids[q]);
+            extra_blobs[kLaneP2].push_back(std::move(blob));
+        }
+
+        // Flush any newly-interned / requested T_STR definitions FIRST so they arrive before/with T_NPCB
+        str_peer.flush_defs(interner, out_p0, out_p1, mtu_safe);
+
+        bool send_presence = !active_uids_.empty() && (now - last_pres_at_ >= presence_period_s);
+        if (send_presence)
+            last_pres_at_ = now;
+        std::vector<int32_t> pres_list;
+        if (send_presence)
+            pres_list.assign(active_uids_.begin(), active_uids_.end());
+
+        // Helper to emit chunked <= mtu_safe T_NPCB datagrams for a lane
+        auto emit_lane = [&](uint8_t lane, std::vector<std::string> &out_dgs, bool attach_despawns,
+                             bool attach_presence) {
+            const auto &npcs = lane_npcs[lane];
+            const auto &extras = extra_blobs[lane];
+            bool has_work = !npcs.empty() || !extras.empty() || (attach_despawns && !despawn_now.empty()) ||
+                            (attach_presence && !pres_list.empty());
+            if (!has_work)
+                return;
+
+            size_t ni = 0, ei = 0, di = 0, pi = 0;
+            bool first_chunk = true;
+            while (first_chunk || ni < npcs.size() || ei < extras.size() ||
+                   (attach_despawns && di < despawn_now.size()) || (attach_presence && pi < pres_list.size()))
+            {
+                first_chunk = false;
+                std::string dg;
+                dg.reserve((std::min)(mtu_safe, size_t{1200}));
+                dg.append("S2", 2);
+                dg.push_back(static_cast<char>(kProtoVer));
+                dg.push_back(static_cast<char>(kTypeNpcB));
+                BufW w(dg);
+                w.u8(kBinVer);
+                size_t fl_pos = dg.size();
+                uint8_t pkt_fl = static_cast<uint8_t>((lane & 3u) << kPktLaneShift);
+                if (snap.has_radius)
+                    pkt_fl |= kPktHasRadius;
+                w.u8(pkt_fl);
+                w.u16(interner.epoch());
+                w.u32(++lane_seq_[lane]);
+                w.i64(snap.host_ms);
+                size_t nc_pos = dg.size();
+                w.u16(0); // npc_count placeholder
+                size_t dc_pos = dg.size();
+                w.u16(0); // despawn_count placeholder
+                if (snap.has_radius)
+                {
+                    w.u32(static_cast<uint32_t>(std::llround((std::max)(0.0, snap.host_r))));
+                    w.u16(static_cast<uint16_t>(std::clamp(snap.hp_scale, 1, 65535)));
+                }
+
+                uint16_t nc = 0, dc = 0;
+                // Pack NPCs while fitting within mtu_safe (leaving room for extras/despawns if needed)
+                while (ni < npcs.size())
+                {
+                    const auto &rec = npcs[ni].rec;
+                    if ((nc > 0 || dc > 0) && dg.size() + rec.size() > mtu_safe)
+                        break;
+                    dg.append(rec);
+                    ++nc;
+                    ++ni;
+                }
+                if (attach_despawns)
+                {
+                    while (di < despawn_now.size())
+                    {
+                        if ((nc > 0 || dc > 0) && dg.size() + 4 > mtu_safe)
+                            break;
+                        w.i32(despawn_now[di]);
+                        ++dc;
+                        ++di;
+                    }
+                }
+                if (attach_presence && pi < pres_list.size())
+                {
+                    size_t avail = dg.size() + 2 <= mtu_safe ? (mtu_safe - dg.size() - 2) / 4 : 0;
+                    if (avail > 0 || (nc == 0 && dc == 0))
+                    {
+                        uint16_t pc =
+                            static_cast<uint16_t>((std::min)(pres_list.size() - pi, (std::max)(avail, size_t{1})));
+                        pkt_fl |= kPktIsPresence;
+                        w.u16(pc);
+                        for (uint16_t q = 0; q < pc; ++q)
+                            w.i32(pres_list[pi++]);
+                    }
+                }
+                if (ei < extras.size())
+                {
+                    bool any_extra = false;
+                    while (ei < extras.size())
+                    {
+                        const auto &eb = extras[ei];
+                        size_t need = eb.size() + 1; // +1 for kSecEnd
+                        if ((nc > 0 || dc > 0 || any_extra) && dg.size() + need > mtu_safe)
+                            break;
+                        dg.append(eb);
+                        any_extra = true;
+                        ++ei;
+                    }
+                    if (any_extra)
+                    {
+                        pkt_fl |= kPktHasExtra;
+                        w.u8(kSecEnd);
+                    }
+                }
+                dg[fl_pos] = static_cast<char>(pkt_fl);
+                dg[nc_pos] = static_cast<char>(nc & 0xFFu);
+                dg[nc_pos + 1] = static_cast<char>((nc >> 8) & 0xFFu);
+                dg[dc_pos] = static_cast<char>(dc & 0xFFu);
+                dg[dc_pos + 1] = static_cast<char>((dc >> 8) & 0xFFu);
+                if (lane == kLaneP0)
+                {
+                    ++stats.p0_dgs;
+                    stats.p0_bytes += dg.size();
+                }
+                else if (lane == kLaneP1)
+                {
+                    ++stats.p1_dgs;
+                    stats.p1_bytes += dg.size();
+                }
+                else
+                {
+                    ++stats.p2_dgs;
+                    stats.p2_bytes += dg.size();
+                }
+                out_dgs.push_back(std::move(dg));
+            }
+        };
+
+        emit_lane(kLaneP0, out_p0, true, false);
+        emit_lane(kLaneP1, out_p1, false, false);
+        emit_lane(kLaneP2, out_p2, false, send_presence);
+    }
+
+  private:
+    struct SentRec
+    {
+        NpcState st;
+        double last_key_at = -1e9;
+        double dead_still_since = -1.0;
+    };
+
+    uint64_t tick_ = 0;
+    std::array<uint32_t, 3> lane_seq_{};
+    double last_pres_at_ = -1e9;
+    std::unordered_map<int32_t, SentRec> sent_;
+    std::unordered_set<int32_t> active_uids_;
+    std::unordered_map<int32_t, uint8_t> despawn_tx_;
+};
+
+// ============================================================================
+// Client Binary NPC Decoder (Assembler side)
+// ============================================================================
+
+class NpcBinDecoder
+{
+  public:
+    void reset()
+    {
+        lane_seq_.fill(0);
+        has_lane_seq_.fill(false);
+        baselines_.clear();
+        dirty_uids_.clear();
+        pending_despawns_.clear();
+        pending_presence_.clear();
+        pending_montages_.clear();
+        pending_weapons_.clear();
+        pending_bullets_.clear();
+        pending_covers_.clear();
+        pending_looks_.clear();
+        pending_nu_.clear();
+        pending_lost_.clear();
+        pending_sid_ids_.clear();
+        pending_nm_ids_.clear();
+        pending_look_ids_.clear();
+        pending_wpn_ids_.clear();
+        pending_mon_ids_.clear();
+        last_host_ms_ = 0;
+        host_r_ = 0.0;
+        has_radius_ = false;
+        hp_scale_ = 100;
+        has_any_ = false;
+        dirty_ = false;
+        rendered_tick_ = false;
+    }
+
+    bool has_pending_render() const
+    {
+        return dirty_;
+    }
+
+    size_t npc_count() const
+    {
+        return baselines_.size();
+    }
+
+    const NpcState *find(int32_t uid) const
+    {
+        auto it = baselines_.find(uid);
+        return it == baselines_.end() ? nullptr : &it->second;
+    }
+
+    // Resolve any strings that arrived late via T_STR resend
+    void resolve_pending(StrTable &str_tab)
+    {
+        for (auto it = pending_sid_ids_.begin(); it != pending_sid_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->second))
+            {
+                auto bit = baselines_.find(it->first);
+                if (bit != baselines_.end())
+                {
+                    bit->second.sid = *sv;
+                    dirty_uids_.insert(it->first);
+                    dirty_ = true;
+                }
+                it = pending_sid_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+        for (auto it = pending_nm_ids_.begin(); it != pending_nm_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->second))
+            {
+                auto bit = baselines_.find(it->first);
+                if (bit != baselines_.end())
+                {
+                    bit->second.nm = *sv;
+                    dirty_uids_.insert(it->first);
+                    dirty_ = true;
+                }
+                it = pending_nm_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+        for (auto it = pending_look_ids_.begin(); it != pending_look_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->second))
+            {
+                pending_looks_.push_back({it->first, *sv, it->second});
+                dirty_ = true;
+                it = pending_look_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+        for (auto it = pending_wpn_ids_.begin(); it != pending_wpn_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->second))
+            {
+                pending_weapons_.push_back({it->first, *sv, it->second});
+                dirty_ = true;
+                it = pending_wpn_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+        for (auto it = pending_mon_ids_.begin(); it != pending_mon_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->path_id))
+            {
+                it->path = *sv;
+                pending_montages_.push_back(std::move(*it));
+                dirty_ = true;
+                it = pending_mon_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+
+    bool feed(std::string_view dg, StrTable &str_tab, double now)
+    {
+        (void)now;
+        if (dg.size() < 24 || dg[0] != 'S' || dg[1] != '2' || static_cast<uint8_t>(dg[2]) != kProtoVer ||
+            static_cast<uint8_t>(dg[3]) != kTypeNpcB)
+            return false;
+        BufR r(dg.substr(4));
+        uint8_t ver = 0, pkt_fl = 0;
+        uint16_t ep = 0, nc = 0, dc = 0;
+        uint32_t seq = 0;
+        int64_t host_ms = 0;
+        if (!r.u8(ver) || ver != kBinVer || !r.u8(pkt_fl) || !r.u16(ep) || !r.u32(seq) || !r.i64(host_ms) ||
+            !r.u16(nc) || !r.u16(dc))
+            return false;
+
+        uint8_t lane = static_cast<uint8_t>((pkt_fl & kPktLaneMask) >> kPktLaneShift);
+        if (lane >= 3)
+            lane = kLaneP2;
+
+        // Per-lane monotonic sequence check (allows cross-lane reordering without false drops)
+        if (has_lane_seq_[lane] && static_cast<int32_t>(seq - lane_seq_[lane]) <= 0)
+            return true; // stale duplicate in same lane; valid packet, ignore
+        lane_seq_[lane] = seq;
+        has_lane_seq_[lane] = true;
+
+        if (ep != 0 && str_tab.epoch() != 0 && ep != str_tab.epoch())
+        {
+            pending_sid_ids_.clear();
+            pending_nm_ids_.clear();
+            pending_look_ids_.clear();
+            pending_wpn_ids_.clear();
+            pending_mon_ids_.clear();
+        }
+        str_tab.ensure_epoch(ep);
+        if (host_ms > last_host_ms_)
+        {
+            if (rendered_tick_)
+            {
+                dirty_uids_.clear();
+                pending_despawns_.clear();
+                pending_presence_.clear();
+                pending_montages_.clear();
+                pending_weapons_.clear();
+                pending_bullets_.clear();
+                pending_covers_.clear();
+                pending_looks_.clear();
+                pending_nu_.clear();
+                pending_lost_.clear();
+                rendered_tick_ = false;
+            }
+            last_host_ms_ = host_ms;
+        }
+
+        if (pkt_fl & kPktHasRadius)
+        {
+            uint32_t rc = 0;
+            uint16_t hs = 100;
+            if (!r.u32(rc) || !r.u16(hs))
+                return false;
+            if (rc > 0)
+            {
+                host_r_ = static_cast<double>(rc);
+                has_radius_ = true;
+            }
+            if (hs > 0)
+                hp_scale_ = hs;
+        }
+
+        for (uint16_t i = 0; i < nc; ++i)
+        {
+            NpcState st;
+            DecodedNpcMeta meta;
+            if (!decode_npc_record(r, str_tab, baselines_, st, meta))
+                return false;
+            if (meta.ok)
+            {
+                dirty_uids_.insert(meta.uid);
+                pending_despawns_.erase(meta.uid);
+                if (meta.pending_sid_id != 0)
+                    pending_sid_ids_[meta.uid] = meta.pending_sid_id;
+                else
+                    pending_sid_ids_.erase(meta.uid);
+                if (meta.pending_nm_id != 0)
+                    pending_nm_ids_[meta.uid] = meta.pending_nm_id;
+                else
+                    pending_nm_ids_.erase(meta.uid);
+            }
+        }
+
+        for (uint16_t i = 0; i < dc; ++i)
+        {
+            int32_t du = 0;
+            if (!r.i32(du))
+                return false;
+            if (du > 0)
+            {
+                baselines_.erase(du);
+                dirty_uids_.erase(du);
+                pending_sid_ids_.erase(du);
+                pending_nm_ids_.erase(du);
+                pending_look_ids_.erase(du);
+                pending_wpn_ids_.erase(du);
+                pending_despawns_.insert(du);
+            }
+        }
+
+        if (pkt_fl & kPktIsPresence)
+        {
+            uint16_t pc = 0;
+            if (!r.u16(pc))
+                return false;
+            for (uint16_t i = 0; i < pc; ++i)
+            {
+                int32_t pu = 0;
+                if (!r.i32(pu))
+                    return false;
+                if (pu > 0)
+                    pending_presence_.insert(pu);
+            }
+        }
+
+        if (pkt_fl & kPktHasExtra)
+        {
+            while (r.rem() > 0)
+            {
+                uint8_t sec = 0;
+                if (!r.u8(sec))
+                    return false;
+                if (sec == kSecEnd)
+                    break;
+                if (sec == kSecMontage)
+                {
+                    MontageRec mr;
+                    uint8_t kf = 0, nxc = 0;
+                    if (!r.i32(mr.uid) || !r.u8(kf) || !r.i32(mr.seq) || !r.i32(mr.pos_ms) || !r.i16(mr.rate_milli) ||
+                        !r.u16(mr.path_id) || !r.u8(nxc))
+                        return false;
+                    mr.kind = kf & 3u;
+                    mr.has_rate = (kf & 0x80u) != 0;
+                    mr.nx.resize(nxc);
+                    for (uint8_t q = 0; q < nxc; ++q)
+                        if (!r.i8(mr.nx[q]))
+                            return false;
+                    if (const std::string *sv = str_tab.lookup(mr.path_id))
+                    {
+                        mr.path = *sv;
+                        if (!mr.path.empty())
+                            pending_montages_.push_back(std::move(mr));
+                    }
+                    else if (mr.path_id != 0)
+                    {
+                        if (pending_mon_ids_.size() < 64)
+                            pending_mon_ids_.push_back(std::move(mr));
+                    }
+                }
+                else if (sec == kSecWeapon)
+                {
+                    WeaponRec wr;
+                    if (!r.i32(wr.uid) || !r.u16(wr.sid_id))
+                        return false;
+                    if (wr.sid_id == 0)
+                    {
+                        wr.sid.clear();
+                        pending_weapons_.push_back(std::move(wr));
+                    }
+                    else if (const std::string *sv = str_tab.lookup(wr.sid_id))
+                    {
+                        wr.sid = *sv;
+                        pending_weapons_.push_back(std::move(wr));
+                    }
+                    else
+                    {
+                        pending_wpn_ids_[wr.uid] = wr.sid_id;
+                    }
+                }
+                else if (sec == kSecBullet)
+                {
+                    BulletRec br;
+                    if (!r.i32(br.uid) || !r.i32(br.seq) || !r.u16(br.age_ms) || !r.i32(br.sx) || !r.i32(br.sy) ||
+                        !r.i32(br.sz) || !r.i16(br.f) || !r.u8(br.n) || br.n < 1 || br.n > 12)
+                        return false;
+                    for (int q = 0; q < 3 * br.n; ++q)
+                        if (!r.i32(br.d[(size_t)q]))
+                            return false;
+                    pending_bullets_.push_back(br);
+                }
+                else if (sec == kSecCover)
+                {
+                    CoverRec cr;
+                    if (!r.i32(cr.uid) || !r.i16(cr.pp) || !r.i16(cr.pv) || !r.bytes(cr.raw.data(), 160))
+                        return false;
+                    pending_covers_.push_back(cr);
+                }
+                else if (sec == kSecLook)
+                {
+                    LookRec lr;
+                    if (!r.i32(lr.uid) || !r.u16(lr.look_id))
+                        return false;
+                    if (const std::string *sv = str_tab.lookup(lr.look_id))
+                    {
+                        if (!sv->empty())
+                        {
+                            lr.look = *sv;
+                            pending_looks_.push_back(std::move(lr));
+                        }
+                    }
+                    else if (lr.look_id != 0)
+                    {
+                        pending_look_ids_[lr.uid] = lr.look_id;
+                    }
+                }
+                else if (sec == kSecNu)
+                {
+                    uint16_t cnt = 0;
+                    if (!r.u16(cnt))
+                        return false;
+                    for (uint16_t q = 0; q < cnt; ++q)
+                    {
+                        NuRec nr;
+                        uint8_t hq = 0;
+                        if (!r.i32(nr.uid) || !r.u8(hq))
+                            return false;
+                        nr.has_qg = (hq != 0);
+                        if (nr.has_qg && !r.bytes(nr.qg.data(), 16))
+                            return false;
+                        pending_nu_.push_back(nr);
+                    }
+                }
+                else if (sec == kSecLost)
+                {
+                    uint16_t cnt = 0;
+                    if (!r.u16(cnt))
+                        return false;
+                    for (uint16_t q = 0; q < cnt; ++q)
+                    {
+                        int32_t lu = 0;
+                        if (!r.i32(lu))
+                            return false;
+                        pending_lost_.push_back(lu);
+                    }
+                }
+                else
+                {
+                    return false;
+                }
+            }
+        }
+
+        has_any_ = true;
+        dirty_ = true;
+        return true;
+    }
+
+    // Reconstruct #NN:... and #NL:... for local Client s2n_nat.cpp consumption.
+    // Emits ONLY newly-updated NPC rows plus p1 partial-mode marker, z<uid:tier>,
+    // explicit d<despawn_uids>, and k<present_uids> so s2n_nat.cpp never drops live
+    // T1/T2/T3 NPCs or pollutes kinematic velocity buffers!
+    bool take_rendered_tags(std::string &nn_tag, std::string &nl_tag)
+    {
+        nn_tag.clear();
+        nl_tag.clear();
+        if (!dirty_)
+            return false;
+        dirty_ = false;
+        rendered_tick_ = true;
+
+        std::string nn;
+        nn.reserve(1024);
+        nn += "#NN:p1";
+        if (last_host_ms_ > 0)
+        {
+            nn += ";t";
+            nn += std::to_string(last_host_ms_);
+        }
+        if (has_radius_ && host_r_ > 0.0)
+        {
+            nn += ";r";
+            nn += std::to_string(static_cast<long long>(std::llround(host_r_)));
+        }
+        if (hp_scale_ == 10000)
+            nn += ";h4";
+        else if (hp_scale_ == 1000)
+            nn += ";h3";
+
+        std::string ztok;
+        for (int32_t u : dirty_uids_)
+        {
+            auto it = baselines_.find(u);
+            if (it == baselines_.end())
+                continue;
+            const NpcState &s = it->second;
+            char b[384];
+            int yaw_i = dequantize_yaw_deg_i(s.yaw_q);
+            if (s.ext)
+            {
+                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x,%d,%u,%u,%d,%d,%d,%d,%d,%s", s.uid,
+                              s.pid, s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy,
+                              s.fl, (unsigned)s.hp, s.lk, (int)s.eq, (unsigned)s.ls, s.cb, s.bs, s.ws, s.fx, s.fy, s.fz,
+                              s.sid.empty() ? "-" : s.sid.c_str());
+            }
+            else
+            {
+                std::snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%u,%08x", s.uid, s.pid,
+                              s.nm.empty() ? "0" : s.nm.c_str(), s.x, s.y, s.zg, yaw_i, (int)s.vx, (int)s.vy, s.fl,
+                              (unsigned)s.hp, s.lk);
+            }
+            nn.push_back(';');
+            nn.append(b);
+            if (s.ext && s.has_qg)
+            {
+                nn.push_back(',');
+                nn.append(bytes_to_hex(s.qg.data(), 16, true));
+            }
+            if (!ztok.empty())
+                ztok.push_back(',');
+            ztok += std::to_string(s.uid);
+            ztok.push_back(':');
+            ztok.push_back(static_cast<char>('0' + (s.tier & 3u)));
+        }
+
+        if (!ztok.empty())
+        {
+            nn += ";z";
+            nn += ztok;
+        }
+
+        if (!pending_despawns_.empty())
+        {
+            nn += ";d";
+            bool first = true;
+            for (int32_t du : pending_despawns_)
+            {
+                if (!first)
+                    nn.push_back(',');
+                first = false;
+                nn += std::to_string(du);
+            }
+        }
+
+        if (!pending_presence_.empty())
+        {
+            nn += ";k";
+            bool first = true;
+            for (int32_t pu : pending_presence_)
+            {
+                if (!first)
+                    nn.push_back(',');
+                first = false;
+                nn += std::to_string(pu);
+                auto bit = baselines_.find(pu);
+                if (bit != baselines_.end())
+                {
+                    nn.push_back(':');
+                    nn.push_back(static_cast<char>('0' + (bit->second.tier & 3u)));
+                }
+            }
+        }
+
+        if (!pending_nu_.empty())
+        {
+            nn += ";u";
+            for (size_t i = 0; i < pending_nu_.size(); ++i)
+            {
+                if (i)
+                    nn.push_back(',');
+                nn += std::to_string(pending_nu_[i].uid);
+                if (pending_nu_[i].has_qg)
+                {
+                    nn.push_back('/');
+                    nn += bytes_to_hex(pending_nu_[i].qg.data(), 16, true);
+                }
+            }
+        }
+
+        if (!pending_lost_.empty())
+        {
+            nn += ";l";
+            for (size_t i = 0; i < pending_lost_.size(); ++i)
+            {
+                if (i)
+                    nn.push_back(',');
+                nn += std::to_string(pending_lost_[i]);
+            }
+        }
+
+        for (const auto &m : pending_montages_)
+        {
+            char kc = m.kind == 1 ? 'w' : m.kind == 2 ? 'o' : 'b';
+            char mb[64];
+            std::snprintf(mb, sizeof mb, ";m%d,%c,%d,%d,", m.uid, kc, m.seq, m.pos_ms);
+            nn.append(mb);
+            if (m.has_rate)
+            {
+                char rb[20];
+                std::snprintf(rb, sizeof rb, "r%d,", (int)m.rate_milli);
+                nn.append(rb);
+            }
+            if (!m.nx.empty())
+            {
+                nn.push_back('x');
+                for (size_t q = 0; q < m.nx.size(); ++q)
+                {
+                    if (q)
+                        nn.push_back('.');
+                    nn += std::to_string((int)m.nx[q]);
+                }
+                nn.push_back(',');
+            }
+            nn.append(m.path);
+        }
+
+        for (const auto &wr : pending_weapons_)
+        {
+            nn += ";w";
+            nn += std::to_string(wr.uid);
+            nn.push_back(',');
+            nn += wr.sid.empty() ? "-" : wr.sid;
+        }
+
+        for (const auto &cr : pending_covers_)
+        {
+            nn += ";v";
+            nn += std::to_string(cr.uid);
+            nn.push_back(',');
+            nn += bytes_to_hex(cr.raw.data(), 160, false);
+            nn.push_back(',');
+            nn += std::to_string((int)cr.pp);
+            nn.push_back(',');
+            nn += std::to_string((int)cr.pv);
+        }
+
+        for (const auto &br : pending_bullets_)
+        {
+            char bb[96];
+            std::snprintf(bb, sizeof bb, ";b%d,%d,%u,%d,%d,%d,%d,%u", br.uid, br.seq, (unsigned)br.age_ms, br.sx, br.sy,
+                          br.sz, (int)br.f, (unsigned)br.n);
+            nn.append(bb);
+            for (int q = 0; q < 3 * br.n; ++q)
+            {
+                nn.push_back(',');
+                nn += std::to_string(br.d[(size_t)q]);
+            }
+        }
+
+        nn_tag = std::move(nn);
+
+        if (!pending_looks_.empty())
+        {
+            std::string nl = "#NL:";
+            for (size_t i = 0; i < pending_looks_.size(); ++i)
+            {
+                if (i)
+                    nl.push_back(';');
+                nl += std::to_string(pending_looks_[i].uid);
+                nl.push_back('=');
+                nl += pending_looks_[i].look;
+            }
+            nl_tag = std::move(nl);
+        }
+        return true;
+    }
+
+  private:
+    std::array<uint32_t, 3> lane_seq_{};
+    std::array<bool, 3> has_lane_seq_{};
+    std::unordered_map<int32_t, NpcState> baselines_;
+    std::unordered_set<int32_t> dirty_uids_;
+    std::unordered_set<int32_t> pending_despawns_;
+    std::unordered_set<int32_t> pending_presence_;
+    std::vector<MontageRec> pending_montages_;
+    std::vector<WeaponRec> pending_weapons_;
+    std::vector<BulletRec> pending_bullets_;
+    std::vector<CoverRec> pending_covers_;
+    std::vector<LookRec> pending_looks_;
+    std::vector<NuRec> pending_nu_;
+    std::vector<int32_t> pending_lost_;
+    std::unordered_map<int32_t, uint16_t> pending_sid_ids_;
+    std::unordered_map<int32_t, uint16_t> pending_nm_ids_;
+    std::unordered_map<int32_t, uint16_t> pending_look_ids_;
+    std::unordered_map<int32_t, uint16_t> pending_wpn_ids_;
+    std::vector<MontageRec> pending_mon_ids_;
+    int64_t last_host_ms_ = 0;
+    double host_r_ = 0.0;
+    bool has_radius_ = false;
+    int hp_scale_ = 100;
+    bool has_any_ = false;
+    bool dirty_ = false;
+    bool rendered_tick_ = false;
+};
+
+// ============================================================================
+// Wire Priority Lane Scheduler (P0 Fast Lane / P1 Medium / P2 Bulk + Anti-Starvation)
+// ============================================================================
+
+class LaneScheduler
+{
+  public:
+    size_t max_q_p1 = 32;
+    size_t max_q_p2 = 64;
+    double p2_starve_s = 0.20;         // guarantee P2 gets at least 1 datagram every 200 ms
+    size_t p2_min_bps = 4096;          // minimum 4 KB/s trickle reserved for P2
+    size_t default_tick_budget = 6144; // ~180 KB/s per-recipient ceiling per 33 ms tick
+
+    struct Stats
+    {
+        uint64_t p0_tx = 0, p1_tx = 0, p2_tx = 0;
+        uint64_t p0_bytes = 0, p1_bytes = 0, p2_bytes = 0;
+        uint64_t p2_starve_saves = 0;
+        uint64_t p1_drop = 0, p2_drop = 0;
+    };
+
+    Stats stats;
+
+    void reset()
+    {
+        for (auto &q : q_)
+            q.clear();
+        last_p2_at_ = -1e9;
+        sec_win_at_ = -1e9;
+        p2_bytes_in_sec_ = 0;
+    }
+
+    void push(uint8_t lane, std::string dg)
+    {
+        if (lane >= 3)
+            lane = kLaneP2;
+        if (lane == kLaneP1 && q_[1].size() >= max_q_p1)
+        {
+            q_[1].pop_front();
+            ++stats.p1_drop;
+        }
+        else if (lane == kLaneP2 && q_[2].size() >= max_q_p2)
+        {
+            q_[2].pop_front();
+            ++stats.p2_drop;
+        }
+        q_[lane].push_back(std::move(dg));
+    }
+
+    bool empty() const
+    {
+        return q_[0].empty() && q_[1].empty() && q_[2].empty();
+    }
+
+    size_t queued(uint8_t lane) const
+    {
+        return lane < 3 ? q_[lane].size() : 0;
+    }
+
+    template <class EmitFn> size_t drain(double now, size_t tick_budget, EmitFn &&emit)
+    {
+        if (sec_win_at_ < 0.0 || now - sec_win_at_ >= 1.0)
+        {
+            sec_win_at_ = now;
+            p2_bytes_in_sec_ = 0;
+        }
+        size_t sent_bytes = 0;
+
+        // 1. P0 Fast Lane ALWAYS drains completely first (never stalled by P1/P2)
+        while (!q_[0].empty())
+        {
+            std::string dg = std::move(q_[0].front());
+            q_[0].pop_front();
+            size_t sz = dg.size();
+            emit(dg, kLaneP0);
+            sent_bytes += sz;
+            ++stats.p0_tx;
+            stats.p0_bytes += sz;
+        }
+
+        // 2. Anti-starvation reserve for P2: guarantee minimum trickle even if P0/P1 used budget
+        if (!q_[2].empty() && (last_p2_at_ < 0.0 || now - last_p2_at_ >= p2_starve_s || p2_bytes_in_sec_ < p2_min_bps))
+        {
+            std::string dg = std::move(q_[2].front());
+            q_[2].pop_front();
+            size_t sz = dg.size();
+            emit(dg, kLaneP2);
+            sent_bytes += sz;
+            p2_bytes_in_sec_ += sz;
+            last_p2_at_ = now;
+            ++stats.p2_tx;
+            stats.p2_bytes += sz;
+            if (sent_bytes >= tick_budget)
+                ++stats.p2_starve_saves;
+        }
+
+        // 3. Drain P1 within remaining tick budget
+        while (!q_[1].empty() && sent_bytes < tick_budget)
+        {
+            std::string dg = std::move(q_[1].front());
+            q_[1].pop_front();
+            size_t sz = dg.size();
+            emit(dg, kLaneP1);
+            sent_bytes += sz;
+            ++stats.p1_tx;
+            stats.p1_bytes += sz;
+        }
+
+        // 4. Drain P2 within remaining tick budget
+        while (!q_[2].empty() && sent_bytes < tick_budget)
+        {
+            std::string dg = std::move(q_[2].front());
+            q_[2].pop_front();
+            size_t sz = dg.size();
+            emit(dg, kLaneP2);
+            sent_bytes += sz;
+            p2_bytes_in_sec_ += sz;
+            last_p2_at_ = now;
+            ++stats.p2_tx;
+            stats.p2_bytes += sz;
+        }
+        return sent_bytes;
+    }
+
+  private:
+    std::array<std::deque<std::string>, 3> q_;
+    double last_p2_at_ = -1e9;
+    double sec_win_at_ = -1e9;
+    size_t p2_bytes_in_sec_ = 0;
+};
+
+// Diagnostics helper defined in s2r_bin.cpp
+std::string format_bin_stats(const RecipientEncoder::Stats &es, const LaneScheduler::Stats &ls, size_t str_count);
+
+} // namespace s2r::bin

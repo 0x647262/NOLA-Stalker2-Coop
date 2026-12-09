@@ -150,6 +150,23 @@ class Env
     virtual void statTailInvalidate(const std::string & /*path*/)
     {
     }
+    struct SvScanResult
+    {
+        bool ok = false;
+        std::vector<std::string> names;
+        std::map<std::string, std::string> sigs;
+    };
+    virtual bool svScanStart(uint64_t &seq)
+    {
+        seq = 0;
+        return false;
+    }
+    virtual bool svScanPoll(uint64_t /*seq*/, bool &done, SvScanResult &out)
+    {
+        done = false;
+        out = {};
+        return false;
+    }
     virtual bool saveInfo(std::string &dir, std::string &stamp, std::string &plat, std::string &newest) = 0;
     virtual bool saveInfoNoNewest(std::string &dir, std::string &stamp, std::string &plat)
     {

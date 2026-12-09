@@ -3548,7 +3548,8 @@ auto removal(const Parsed &P, Removal &rm) -> void
     const Sec &SM = P.secs[S_Marker];
     for (size_t i = 0; i < SM.recs.size(); ++i)
         if (rm.U.count(SM.own[i]) || pcomp::synthetic(static_cast<int32_t>(SM.own[i])) ||
-            pcomp::is_dead_synthetic(static_cast<int32_t>(SM.own[i])) || pcomp::is_map_synthetic(SM.own[i]))
+            pcomp::is_dead_synthetic(static_cast<int32_t>(SM.own[i])) || pcomp::is_map_synthetic(SM.own[i]) ||
+            pcomp::is_wp_synthetic(SM.own[i]))
             rm.marker.insert(SM.recs[i].idx);
     const Sec &SQ = P.secs[S_Squad];
     std::unordered_map<uint32_t, size_t> sqIdx;

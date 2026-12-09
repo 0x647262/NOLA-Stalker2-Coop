@@ -28,6 +28,7 @@
 #include <Unreal/UObjectArray.hpp>
 #include <Unreal/UObjectGlobals.hpp>
 
+#include "s2m_csave_logic.h"
 #include "s2m_lockbehind_api.h"
 #include "s2m_lshold_api.h"
 #include "s2m_menu_logic.h"
@@ -136,7 +137,7 @@ bool g_sigName = false;
 bool g_sigRefresh = false;
 int g_builds = 0;
 int g_refreshes = 0;
-x0::SaveStore g_builtStore = x0::SaveStore::normal;
+csx::Store g_builtStore = csx::Store::normal;
 bool g_builtSwitching = false;
 int g_added = 0;
 bool g_listLogged = false;
@@ -316,24 +317,19 @@ bool host_default_on()
     return F_menu.on() && x0::fi("hostdefault", 1) == 1 && (x0::fi("menurole", 1) == 1 || x0::is_host());
 }
 
-x0::SaveStore default_host_store()
+csx::Store default_host_store()
 {
-    return x0::fi("hostcoopsave", 0) == 1 ? x0::SaveStore::coop : x0::SaveStore::normal;
+    return x0::fi("hostcoopsave", 1) == 1 ? csx::Store::coop_host : csx::Store::normal;
 }
 
-x0::SaveStore host_store()
+csx::Store host_store()
 {
-    return host_default_on() ? default_host_store() : x0::SaveStore::coop;
+    return default_host_store();
 }
 
 nola::Mode default_mode()
 {
     return (!g_forcedOff && host_default_on()) ? nola::Mode::host : nola::Mode::none;
-}
-
-const char *store_name(x0::SaveStore st)
-{
-    return st == x0::SaveStore::coop ? "coop" : "normal";
 }
 
 void exec_host(int64_t self)
@@ -510,7 +506,7 @@ void park_at_menu(const char *why, bool keepPendingSteamJoin, bool settleIt = tr
         s2r::x0_session(0, "", 0, w);
     }
     g_mode = default_mode();
-    x0::save_store_want(g_mode == nola::Mode::host ? default_host_store() : x0::SaveStore::normal);
+    s2m_csave::want_store(g_mode == nola::Mode::host ? default_host_store() : csx::Store::normal);
     relabel(MenuBtn::Join);
     if (!host_default_on())
         relabel(MenuBtn::Host);
@@ -566,10 +562,12 @@ bool build_prep(int64_t pair, int64_t holder, Prep &P)
         }
     }
     if (g_mode == nola::Mode::none)
-        x0::save_store_want(x0::SaveStore::normal);
+        s2m_csave::want_store(csx::Store::normal);
     else if (g_mode == nola::Mode::host)
-        x0::save_store_want(host_store());
-    g_builtStore = x0::save_store();
+        s2m_csave::want_store(host_store());
+    else if (g_mode == nola::Mode::join)
+        s2m_csave::want_store(csx::Store::coop_client);
+    g_builtStore = s2m_csave::active_store();
     g_builtSwitching = x0::save_store_switching();
     if (g_builtSwitching)
     {
@@ -1225,7 +1223,7 @@ void refresh_menu(const char *why)
     x0::Ref sv = g_sv;
     if (!F_refresh.on() || !g_sigRefresh || !sv.valid() || !x0::is_a(sv, L"MainMenuSubView") || pawn())
         return;
-    x0::SaveStore now = x0::save_store();
+    csx::Store now = s2m_csave::active_store();
     if (g_builtStore == now && !g_builtSwitching)
         return;
     int64_t o = (int64_t)sv.address();
@@ -1233,7 +1231,7 @@ void refresh_menu(const char *why)
     SelFn sel = nullptr;
     if (!rd_seh(reinterpret_cast<void *>(o), &vt, 8) || !vt || !rd_seh(vt + kSelect, &sel, 8) || !sel)
         return;
-    x0::SaveStore was = g_builtStore;
+    csx::Store was = g_builtStore;
     bool wasSwitching = g_builtSwitching;
     int b = g_builds;
     bool ok = refresh_seh(o, sel);
@@ -1452,7 +1450,7 @@ bool begin_join(const std::string &ip, int port, const std::string &name, int n,
     else
         x0::logf("menu.join via=lan name=%s ip=%s port=%d players=%d max=%d reason=%s", lf_q(name).c_str(), ip.c_str(),
                  port, n, max, lf_q(via).c_str());
-    x0::save_store_want(x0::SaveStore::coop);
+    s2m_csave::want_store(csx::Store::coop_client);
     join_continue(name, n, max, 40);
     return true;
 }
@@ -1662,7 +1660,7 @@ void on_click(MenuBtn which)
                 if (g_mode == nola::Mode::host)
                     x0::set_session_role("host", "menu_host_click");
             });
-        x0::save_store_want(host_store());
+        s2m_csave::want_store(host_store());
         relabel(MenuBtn::Host);
         settle("host_entry", [] {
             if (g_mode == nola::Mode::host)
@@ -1779,7 +1777,7 @@ void world_exit(uint8_t from)
 {
     ++g_exits;
     x0::logf("menu.world_exit n=%d req=%d from=%d mode=%s store=%s", g_exits, (int)kFlowMainMenu, (int)from,
-             nola::mode_name(g_mode), x0::save_store() == x0::SaveStore::coop ? "coop" : "normal");
+             nola::mode_name(g_mode), store_name(s2m_csave::active_store()));
     x0::save_store_world_exit();
     ui_end();
     park_at_menu("world_exit", true, false);
@@ -1960,7 +1958,7 @@ std::string cmd(const std::vector<std::string> &a)
         {
             g_mode = nola::Mode::host;
             g_hostFailWorld = false;
-            x0::save_store_want(default_host_store());
+            s2m_csave::want_store(default_host_store());
             relabel(MenuBtn::Join);
         }
         return status_line();
@@ -2024,8 +2022,8 @@ std::string cmd(const std::vector<std::string> &a)
 void menu_init()
 {
     g_mode = default_mode();
-    if (g_mode == nola::Mode::host && default_host_store() == x0::SaveStore::coop)
-        x0::save_store_want(x0::SaveStore::coop);
+    if (g_mode == nola::Mode::host && default_host_store() != csx::Store::normal)
+        s2m_csave::want_store(default_host_store());
     x0::every(x0::Mod::session, "nolamenu1000", x0::Rate::t1000, [] {
         install();
         tick();

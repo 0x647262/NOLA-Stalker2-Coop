@@ -519,6 +519,165 @@ int main()
                   st.big == 0 && st.frag_tx_msg >= 1,
               "T4: PROTO=2 fragments > MTU_SAFE (1150 B) immediately before any client RX with 0 over_mtu");
     }
+    // T5: End-to-end live UDP netbin=1 (unfragmented T_HDR + T_NPCB + T_STR) and live rollback to netbin=0 parity.
+    {
+        WSADATA wd{};
+        WSAStartup(MAKEWORD(2, 2), &wd);
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        int hport = pick_port();
+        int cport = pick_port();
+
+        fs::path hd = d / "t5_h", cd = d / "t5_c";
+        fs::create_directories(hd);
+        fs::create_directories(cd);
+
+        Config hc;
+        hc.role = "host";
+        hc.listen = hport;
+        hc.peer_host = "127.0.0.1";
+        hc.peer_port = cport;
+        hc.dir = hd.wstring();
+        hc.loop_ms = 5;
+        hc.local_only = true;
+        hc.netbin = true;
+
+        Config cc = hc;
+        cc.role = "client";
+        cc.listen = cport;
+        cc.peer_port = hport;
+        cc.dir = cd.wstring();
+
+        Net host, client;
+        bool hok = host.start(hc, [](const std::string &) {});
+        bool cok = client.start(cc, [](const std::string &) {});
+        check(hok && cok, "T5: host and client started with netbin=1");
+
+        // Client sends its position so Host computes per-recipient distance from Client
+        {
+            js::V cdoc = js::V::Object();
+            cdoc.set("v", js::V::Int(proto::PROTO));
+            cdoc.set("sid", js::V::Str("t5-cli"));
+            cdoc.set("f", js::V::Int(1));
+            cdoc.set("t", js::V::Real(1.0));
+            cdoc.set("x", js::V::Real(0.0));
+            cdoc.set("y", js::V::Real(0.0));
+            cdoc.set("z", js::V::Real(0.0));
+            cdoc.set("x1", js::V::Str("#H:client,v37,b205,Medium,cli1"));
+            cdoc.set("need", js::V::Str(""));
+            cdoc.set("apps", js::V::Arr());
+            cdoc.set("npcs", js::V::Arr());
+            client.put_out(js::dumps(cdoc, true));
+        }
+        Sleep(40);
+
+        // Build a large Host #NN:/#NL: snapshot (18 NPCs -> >2 KB ASCII)
+        std::string nn = "#H:host,v37,b205,Medium,hst1#SH:fire1#NN:t555001;r12000;h4";
+        std::string nl = "#NL:";
+        for (int i = 1; i <= 18; ++i)
+        {
+            char row[256];
+            std::snprintf(row, sizeof row, ";%d,1,%d,%d,%d,0,%d,50,-20,1,9000,1234abcd,2,1,5,1,0,0,0,0,Bandit_T5_%d",
+                          1000 + i, 50000 + i, i * 150, i * 50, (i * 20) % 360, i % 3);
+            nn += row;
+            if (i > 1)
+                nl += ";";
+            nl += std::to_string(1000 + i) + "=Body:/Game/Look/Suit_" + std::to_string(i % 2) +
+                  "|Head:/Game/Look/Helm_" + std::to_string(i % 2);
+        }
+        std::string full_x1 = nn + nl;
+
+        auto send_host_frame = [&](int fnum, double ts, const std::string &x1s) {
+            js::V doc = js::V::Object();
+            doc.set("v", js::V::Int(proto::PROTO));
+            doc.set("sid", js::V::Str("t5-host"));
+            doc.set("f", js::V::Int(fnum));
+            doc.set("t", js::V::Real(ts));
+            doc.set("x", js::V::Real(0.0));
+            doc.set("y", js::V::Real(0.0));
+            doc.set("z", js::V::Real(0.0));
+            doc.set("x1", js::V::Str(x1s));
+            doc.set("need", js::V::Str(""));
+            doc.set("apps", js::V::Arr());
+            doc.set("npcs", js::V::Arr());
+            host.put_out(js::dumps(doc, true));
+        };
+
+        send_host_frame(1, 2.0, full_x1);
+
+        uint64_t seq = 0;
+        std::string got_txt;
+        bool saw_p1 = false, saw_sh = false, saw_nl = false, no_nb_leak = true;
+        double t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            std::string tmp;
+            if (client.take_in(tmp, seq))
+            {
+                got_txt = tmp;
+                if (got_txt.find("\"nb\"") != std::string::npos)
+                    no_nb_leak = false;
+                if (got_txt.find("#SH:fire1") != std::string::npos)
+                    saw_sh = true;
+                if (got_txt.find("#NN:p1;") != std::string::npos && got_txt.find("Bandit_T5_") != std::string::npos)
+                    saw_p1 = true;
+                if (got_txt.find("#NL:") != std::string::npos && got_txt.find("Suit_") != std::string::npos)
+                    saw_nl = true;
+                if (saw_p1 && saw_sh && saw_nl)
+                    break;
+            }
+            Sleep(5);
+        }
+        Stats hst = host.stats();
+        std::printf(
+            "  [T5a] saw_p1=%d saw_sh=%d saw_nl=%d no_nb=%d npcb=%llu str=%llu frag=%llu hdr_max=%llu p0=%llu\n",
+            (int)saw_p1, (int)saw_sh, (int)saw_nl, (int)no_nb_leak, (unsigned long long)hst.dg_n[proto::T_NPCB],
+            (unsigned long long)hst.dg_n[proto::T_STR], (unsigned long long)hst.frag_tx_msg,
+            (unsigned long long)hst.dg_max[proto::T_HDR], (unsigned long long)hst.p0_tx);
+        check(saw_p1 && saw_sh && saw_nl && no_nb_leak,
+              "T5a: netbin=1 live UDP delivers reconstructed #NN:p1 + #NL + #SH with zero nb leak");
+        check(hst.dg_n[proto::T_NPCB] >= 1 && hst.dg_n[proto::T_STR] >= 1 && hst.frag_tx_msg == 0 &&
+                  hst.dg_max[proto::T_HDR] <= proto::MTU_SAFE && hst.p0_tx >= 1,
+              "T5a: netbin=1 keeps T_HDR unfragmented on P0 and emits T_NPCB + T_STR");
+
+        // T5b: Live rollback to netbin=0 -> ASCII NN parity with no p1 marker
+        host.set_netbin(false);
+        Sleep(20);
+        std::string ascii_x1 = "#H:host,v37,b205,Medium,hst1#NN:t555099;r12000;h4;"
+                               "2001,1,99901,100,200,0,90,0,0,1,10000,abcd1234,2,0,0,0,0,0,0,0,Legacy_Npc";
+        send_host_frame(2, 3.0, ascii_x1);
+        bool saw_legacy = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            std::string tmp;
+            if (client.take_in(tmp, seq))
+            {
+                if (tmp.find("#NN:t555099;") != std::string::npos && tmp.find("Legacy_Npc") != std::string::npos &&
+                    tmp.find("#NN:p1;") == std::string::npos)
+                {
+                    saw_legacy = true;
+                    break;
+                }
+            }
+            Sleep(5);
+        }
+        check(saw_legacy, "T5b: live rollback netbin=0 restores exact legacy ASCII #NN: parity");
+
+        host.stop();
+        client.stop();
+    }
     fs::remove_all(d, ec);
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

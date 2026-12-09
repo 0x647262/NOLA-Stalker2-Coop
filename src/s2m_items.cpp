@@ -26,6 +26,22 @@
 #include <unordered_map>
 #include <unordered_set>
 
+extern "C"
+{
+    void s2m_vault_cloud_mirror_file(const char *rel);
+    void s2m_vault_cloud_ensure_restored();
+    void s2m_items_no_cloud_mirror(const char *)
+    {
+    }
+    void s2m_items_no_cloud_restore()
+    {
+    }
+}
+#if defined(_MSC_VER)
+#pragma comment(linker, "/alternatename:s2m_vault_cloud_mirror_file=s2m_items_no_cloud_mirror")
+#pragma comment(linker, "/alternatename:s2m_vault_cloud_ensure_restored=s2m_items_no_cloud_restore")
+#endif
+
 namespace s2m_items
 {
 namespace
@@ -1846,6 +1862,7 @@ void takenLoad()
     S().pt.retry.clear();
     if (!HOST())
         return;
+    s2m_vault_cloud_ensure_restored();
     std::string text;
     if (E().readText("taken.txt", text))
         for (auto &l : lines(text))
@@ -1917,6 +1934,7 @@ bool takenAdd(const std::string &key)
     if (HOST())
     {
         E().appendText("taken.txt", key + "\n");
+        s2m_vault_cloud_mirror_file("taken.txt");
         if (T.loaded)
         {
             Loot &L = S().loot;
@@ -6561,6 +6579,7 @@ Ap &apInit()
         }
     if (HOST())
     {
+        s2m_vault_cloud_ensure_restored();
         std::string t2;
         if (E().readText("art_taken.txt", t2))
             for (auto &l : lines(t2))
@@ -6595,6 +6614,8 @@ void apSave(Ap &P)
     for (auto &kv : P.taken)
         out += sf("%d\t%.0f\t%d\t%d\n", kv.first, kv.second.until, kv.second.count, kv.second.myCount);
     E().writeText("art_taken.txt", out);
+    if (HOST())
+        s2m_vault_cloud_mirror_file("art_taken.txt");
 }
 std::optional<int> apPlace(Ap &P, double x, double y)
 {

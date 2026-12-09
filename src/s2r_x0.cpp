@@ -205,6 +205,7 @@ Config x0_config_role(bool host)
     int64_t mc = x0::fi("maxclients", 4);
     c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
     c.local_only = x0::fi("netlocal", 0) == 1;
+    c.netbin = x0::fi("netbin", 1) == 1;
     if (g_mode == SessionMode::Host && c.maxclients <= 1)
     {
         std::string sh;
@@ -516,6 +517,13 @@ void x0_world(const std::string &w)
         g_net->put_world(w);
 }
 
+void x0_set_netbin(bool on)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_net)
+        g_net->set_netbin(on);
+}
+
 bool x0_stats(Stats &out)
 {
     std::lock_guard<std::mutex> g(g_mu);
@@ -562,6 +570,9 @@ void x0_init()
         g_hooked = true;
         for (const char *k : kKeys)
             x0::on_flag(x0::Mod::x0, k, [](const std::string &, const x0::Val &, const x0::Val &) { x0_start(); });
+        x0::on_flag(x0::Mod::x0, "netbin", [](const std::string &, const x0::Val &, const x0::Val &) {
+            x0_set_netbin(x0::fi("netbin", 1) == 1);
+        });
         x0::status(x0::Mod::x0, [] { return x0_status(); });
         pe_install();
     }

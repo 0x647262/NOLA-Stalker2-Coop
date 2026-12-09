@@ -113,6 +113,14 @@ struct World : Env
     std::string wspSt = "none", wspD = "-";
     int wspCancelN = 0;
     int saveInfoN = 0;
+    int saveListN = 0;
+    int statTailN = 0;
+    bool svAsync = false;
+    bool svScanReady = false;
+    uint64_t svScanSeq = 0;
+    int svScanStartN = 0;
+    int svScanPollN = 0;
+    Env::SvScanResult svScanNext;
     int wpLastN = 0;
     int emSaveEndN = 0;
     int joinParkDropN = 0;
@@ -228,11 +236,36 @@ struct World : Env
     }
     bool statTail(const std::string &path, long long &size, std::string &tail) override
     {
+        ++statTailN;
         std::string d;
         if (!rawRead(fs::path(path), d))
             return false;
         size = (long long)d.size();
         tail = d.size() >= 16 ? d.substr(d.size() - 16) : std::string();
+        return true;
+    }
+    bool svScanStart(uint64_t &seq) override
+    {
+        if (!svAsync)
+        {
+            seq = 0;
+            return false;
+        }
+        ++svScanStartN;
+        seq = ++svScanSeq;
+        return true;
+    }
+    bool svScanPoll(uint64_t seq, bool &done, SvScanResult &res) override
+    {
+        ++svScanPollN;
+        done = false;
+        res = {};
+        if (!svAsync || seq == 0 || seq != svScanSeq)
+            return false;
+        if (!svScanReady)
+            return true;
+        done = true;
+        res = svScanNext;
         return true;
     }
     bool saveInfo(std::string &dir, std::string &st, std::string &plat, std::string &newest) override
@@ -248,6 +281,7 @@ struct World : Env
     }
     std::string saveList() override
     {
+        ++saveListN;
         std::string o;
         std::error_code ec;
         fs::path d = root / "saved" / "STEAM" / "SaveGames" / "Data";
@@ -1019,6 +1053,79 @@ static int runUnitTests()
         tick100(); // sees "refused: host must save" -> triggers joinAutoSave
         chk(sink.str().find("STUB joinAutoSave") != std::string::npos,
             "JoinHostStatus: English 'refused:' prefix triggers host joinAutoSave");
+    }
+
+    // Async svScan (P3: non-blocking save/saveIn background directory scan + drift detection)
+    {
+        fs::path root = base / "async_svscan";
+        fs::create_directories(root / "B");
+        fs::create_directories(root / "saved" / "STEAM" / "SaveGames" / "Data");
+        World w;
+        w.root = root;
+        std::ostringstream sink;
+        w.out = &sink;
+        w.host = false;
+        w.svAsync = true;
+        w.svScanReady = false;
+        w.flags["n7"] = 1;
+        w.flags["qsync"] = 1;
+        w.flags["n7sv"] = 1;
+        w.flags["csave"] = 1;
+        w.flags["hostinvsave"] = 1;
+        w.flags["joinport"] = 0;
+        w.pst = 1;
+        w.psess = 1;
+        w.pw = 700;
+        w.t = 10.0;
+        const std::string AG1 = "11111111111111111111111111111111";
+        w.svScanNext.ok = true;
+        w.svScanNext.names = {AG1};
+        w.svScanNext.sigs = {{AG1, "100:111"}};
+
+        reset();
+        bind(&w);
+        setLootSids({});
+
+        tick100(); // svTick starts async scan seq=1 without blocking on saveList/statTail
+        chk(w.svScanStartN == 1 && w.saveListN == 0 && w.statTailN == 0,
+            "async svScan: svTick starts background scan with zero sync disk I/O");
+
+        w.t += 0.1;
+        tick100(); // still in progress -> polls only, no second start
+        chk(w.svScanStartN == 1 && w.svScanPollN == 1 && w.saveListN == 0 && w.statTailN == 0,
+            "async svScan: in-flight poll does zero sync disk I/O");
+
+        w.svScanReady = true;
+        w.t += 0.1;
+        tick100(); // completes baseline scan
+        std::string pares;
+        chk(rawRead(root / "B" / "n7sv_pares.txt", pares) && pares.find(AG1) != std::string::npos,
+            "async svScan: completed baseline scan writes n7sv_pares.txt");
+
+        // Advance 11s -> next drift scan detects changed signature asynchronously
+        w.svScanReady = false;
+        w.svScanNext.sigs[AG1] = "100:222";
+        w.t += 11.0;
+        tick100();
+        chk(w.svScanStartN == 2 && w.saveListN == 0 && w.statTailN == 0,
+            "async svScan: 10s cadence starts second background scan");
+        w.svScanReady = true;
+        w.t += 0.1;
+        tick100();
+        chk(sink.str().find("save.pair_drift changed=1") != std::string::npos && w.saveListN == 0 && w.statTailN == 0,
+            "async svScan: detects save drift from background scan with zero sync I/O");
+
+        // roleChanged cancels pending async scan cleanly
+        w.svScanReady = false;
+        w.t += 11.0;
+        tick100();
+        chk(w.svScanStartN == 3, "async svScan: third scan started before roleChanged");
+        int pollsBefore = w.svScanPollN;
+        roleChanged();
+        w.host = true;
+        w.t += 0.1;
+        tick100();
+        chk(w.svScanPollN == pollsBefore, "async svScan: roleChanged clears pending scanSeq");
     }
 
     fs::remove_all(base, ec);

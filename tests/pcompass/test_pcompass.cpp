@@ -1,6 +1,8 @@
 #include "s2m_pcompass_logic.h"
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -144,6 +146,142 @@ int main()
     ops = plan(Flags{}, want, map_marker_type(30) > 0);
     check(ops.size() == 1 && count(ops, true, 0) == 1 && fresh_of(ops, 0),
           "pmapmark=30 adds fresh map marker for live peer");
+
+    // Synced PDA Custom Waypoints (kWpUidBase / PlayerLandmark)
+    check(kWpUidBase == 0x0BB30000u, "kWpUidBase is 0x0BB30000");
+    check(kFollowLandmark == 5 && kPlayerLandmarkDanger == 6 && kPlayerLandmarkRadiation == 7 &&
+              kPlayerLandmarkLoot == 8 && kPlayerLandmarkAnomaly == 9,
+          "EMarkerType player landmark enum values 5..9");
+    check(!is_player_landmark(0) && !is_player_landmark(4) && is_player_landmark(5) && is_player_landmark(6) &&
+              is_player_landmark(7) && is_player_landmark(8) && is_player_landmark(9) && !is_player_landmark(10) &&
+              !is_player_landmark(kDeadBody) && !is_player_landmark(kPartyLeader) && !is_player_landmark(kHubLeader),
+          "is_player_landmark accepts 5..9 only");
+    for (int v = 0; v < kViews; ++v)
+    {
+        uint32_t wu = static_cast<uint32_t>(wp_uid_for(v));
+        uint32_t pu = static_cast<uint32_t>(uid_for(v));
+        uint32_t du = static_cast<uint32_t>(dead_uid_for(v));
+        uint32_t mu = static_cast<uint32_t>(map_uid_for(v));
+        check(wu >= kUidNoObject && wu < kUidReserved, "wp synthetic uid in safe no-object range");
+        check(is_wp_synthetic(wu) && wp_view_of(wp_uid_for(v)) == v, "wp synthetic uid recognised and mapped");
+        check(!synthetic(wp_uid_for(v)) && !is_dead_synthetic(wp_uid_for(v)) && !is_map_synthetic(wu),
+              "wp synthetic uid disjoint from party, dead, and map ranges");
+        check(!is_wp_synthetic(pu) && !is_wp_synthetic(du) && !is_wp_synthetic(mu),
+              "party, dead, and map uids not recognised as wp synthetic");
+        check(is_any_synthetic(pu) && is_any_synthetic(du) && is_any_synthetic(mu) && is_any_synthetic(wu),
+              "is_any_synthetic matches all 4 synthetic UID ranges");
+    }
+    check(wp_uid_for(1) == wp_uid_for(0) + 1 && wp_uid_for(3) != wp_uid_for(2), "one wp uid per view");
+    check(!is_wp_synthetic(0) && !is_wp_synthetic(3216) &&
+              !is_wp_synthetic(static_cast<uint32_t>(wp_uid_for(kViews))) && wp_view_of(77) == -1 &&
+              wp_view_of(wp_uid_for(kViews)) == -1 && !is_any_synthetic(0) && !is_any_synthetic(3216),
+          "stock and out-of-range uids are never wp or any synthetic");
+
+    // format_wp / parse_wp round-trip & malformed rejection
+    check(format_wp(false, 100.0, 200.0, 300.0, kFollowLandmark).empty(), "format_wp cleared produces empty string");
+    check(format_wp(true, 402400.4, -578997.6, 125.5, kFollowLandmark) == "5,402400,-578998,126",
+          "format_wp rounds coords to integer cm");
+    check(format_wp(true, 0.0, -0.0, 0.0, kPlayerLandmarkLoot) == "8,0,0,0", "format_wp normalizes -0.0 to 0");
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    check(format_wp(true, qnan, 0, 0, 5).empty() && format_wp(true, 0, inf, 0, 5).empty() &&
+              format_wp(true, 0, 0, -inf, 5).empty(),
+          "format_wp rejects NaN and Inf");
+    check(format_wp(true, 100, 200, 300, kPartyLeader).empty() && format_wp(true, 100, 200, 300, 0).empty() &&
+              format_wp(true, kWpMaxCoordCm + 1.0, 0, 0, 5).empty(),
+          "format_wp rejects non-landmark mark or out-of-range coord");
+
+    WpState parsed{};
+    for (uint8_t m = kPlayerLandmarkMin; m <= kPlayerLandmarkMax; ++m)
+    {
+        std::string wire = format_wp(true, 402400.0 + m * 10.0, -578997.0, 350.0, m);
+        check(!wire.empty() && parse_wp(wire, parsed) && parsed.on && parsed.mark == m &&
+                  parsed.x == 402400.0 + m * 10.0 && parsed.y == -578997.0 && parsed.z == 350.0,
+              "format_wp/parse_wp round-trip for all player landmark types 5..9");
+    }
+    check(parse_wp("", parsed) && !parsed.on, "parse_wp empty string clears waypoint");
+    parsed.on = true;
+    check(parse_wp("0", parsed) && !parsed.on, "parse_wp \"0\" clears waypoint");
+    check(parse_wp("6,1234.5,-5678.25,90.0", parsed) && parsed.on && parsed.mark == 6 &&
+              std::fabs(parsed.x - 1234.5) < 1e-6 && std::fabs(parsed.y - (-5678.25)) < 1e-6 &&
+              std::fabs(parsed.z - 90.0) < 1e-6,
+          "parse_wp accepts decimal coordinates");
+
+    const char *badWps[] = {
+        "5,nan,0,0",      "5,0,NaN,0",         "5,0,0,inf",      "5,-inf,0,0",      "5,1e5,0,0",
+        "5,100,200",      "5,100,200,300,400", "5,100,200,300,", ",100,200,300",    "5,,200,300",
+        "4,100,200,300",  "10,100,200,300",    "29,100,200,300", "256,100,200,300", "5,100.,200,300",
+        "5, 100,200,300", "5,100,200,300abc",  "5,99999999,0,0", "garbage",         "5,-",
+    };
+    for (const char *bad : badWps)
+    {
+        parsed = {true, 5, 1, 2, 3};
+        check(!parse_wp(bad, parsed) && !parsed.on, "parse_wp rejects malformed/NaN/Inf/out-of-range wire string");
+    }
+
+    // plan_wp create / steady / move / clear / flag-off / multi-view
+    WpStates wpPres{};
+    WpStates wpWant{};
+    check(plan_wp(wpPres, wpWant, true).empty(), "plan_wp: no peer wp, no present: empty");
+
+    wpWant[0] = {true, kFollowLandmark, 402400.0, 578997.0, 120.0};
+    auto wops = plan_wp(wpPres, wpWant, true);
+    check(wops.size() == 1 && wops[0].action == WpAction::Create && wops[0].view == 0 &&
+              wops[0].mark == kFollowLandmark && wops[0].x == 402400.0,
+          "plan_wp: peer places waypoint -> Create");
+
+    wpPres[0] = wpWant[0];
+    check(plan_wp(wpPres, wpWant, true).empty(), "plan_wp: steady waypoint -> no ops");
+
+    wpWant[0].x += 50.0;
+    check(plan_wp(wpPres, wpWant, true).empty(), "plan_wp: small move (50 cm <= 100 cm) -> no ops");
+    wpWant[0].x = wpPres[0].x + kWpMoveCm;
+    check(plan_wp(wpPres, wpWant, true).empty(), "plan_wp: exact threshold move (100 cm) -> no ops");
+
+    wpWant[0].x = wpPres[0].x + 101.0;
+    wops = plan_wp(wpPres, wpWant, true);
+    check(wops.size() == 1 && wops[0].action == WpAction::Move && wops[0].view == 0 && wops[0].x == wpPres[0].x + 101.0,
+          "plan_wp: move > 100 cm -> Move");
+
+    wpWant[0] = wpPres[0];
+    wpWant[0].mark = kPlayerLandmarkDanger;
+    wops = plan_wp(wpPres, wpWant, true);
+    check(wops.size() == 1 && wops[0].action == WpAction::Move && wops[0].view == 0 &&
+              wops[0].mark == kPlayerLandmarkDanger,
+          "plan_wp: mark type change at same coords -> Move");
+
+    wpWant[0] = {};
+    wops = plan_wp(wpPres, wpWant, true);
+    check(wops.size() == 1 && wops[0].action == WpAction::Remove && wops[0].view == 0,
+          "plan_wp: peer clears waypoint -> Remove");
+
+    // Multi-view simultaneous create, move, steady, remove
+    wpPres = {};
+    wpWant = {};
+    wpPres[0] = {true, 5, 1000.0, 2000.0, 100.0}; // steady
+    wpWant[0] = {true, 5, 1020.0, 2000.0, 100.0};
+    wpPres[1] = {true, 6, 3000.0, 4000.0, 100.0}; // moved
+    wpWant[1] = {true, 6, 3500.0, 4000.0, 100.0};
+    wpPres[2] = {true, 7, 5000.0, 6000.0, 100.0}; // removed
+    wpWant[3] = {true, 8, 7000.0, 8000.0, 200.0}; // created
+    wops = plan_wp(wpPres, wpWant, true);
+    check(wops.size() == 3 && wops[0].action == WpAction::Move && wops[0].view == 1 &&
+              wops[1].action == WpAction::Remove && wops[1].view == 2 && wops[2].action == WpAction::Create &&
+              wops[2].view == 3,
+          "plan_wp: multi-view steady/move/remove/create");
+
+    wops = plan_wp(wpPres, wpWant, false);
+    check(wops.size() == 3 && wops[0].action == WpAction::Remove && wops[0].view == 0 &&
+              wops[1].action == WpAction::Remove && wops[1].view == 1 && wops[2].action == WpAction::Remove &&
+              wops[2].view == 2,
+          "plan_wp: pwpsync=0 removes all present waypoints and creates none");
+    check(plan_wp(WpStates{}, wpWant, false).empty(), "plan_wp: pwpsync=0 steady -> no ops");
+
+    WpStates ghostPres{};
+    ghostPres[2] = {true, 5, 100.0, 200.0, 300.0};
+    wops = plan_wp(ghostPres, WpStates{}, true);
+    check(wops.size() == 1 && wops[0].action == WpAction::Remove && wops[0].view == 2,
+          "plan_wp: ghost waypoint after load removed");
 
     if (fails == 0)
         std::printf("ok test_pcompass\n");

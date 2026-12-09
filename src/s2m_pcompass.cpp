@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -51,6 +52,7 @@ x0::Flag F_pcompass("pcompass");
 x0::Flag F_pcompexpl("pcompexpl");
 x0::Flag F_pcompmark("pcompmark");
 x0::Flag F_pmapmark("pmapmark");
+x0::Flag F_pwpsync("pwpsync", int64_t(1));
 
 uint8_t cur_mark()
 {
@@ -107,6 +109,14 @@ struct St
     int mapFails = 0;
     bool mapFailed = false;
 
+    // Synced PDA custom peer waypoints (kWpUidBase, gated by pwpsync)
+    std::mutex wpMu;
+    std::string localWpWire;
+    double wpScanAt = -1e9;
+    int wpFails = 0;
+    bool wpFailed = false;
+    int wpActive = 0;
+
     // Synthetic DeadBody (EMarkerType=14) compass markers on Client
     std::mutex deadMu;
     std::vector<s2m_pcompass::DeadMark> wantDead;
@@ -123,6 +133,7 @@ struct St
 };
 St g;
 const double kSaveHold = 2.0;
+const double kWpScanInterval = 0.5;
 
 uint64_t mgr()
 {
@@ -234,7 +245,8 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
             if (!rec)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
-            if (pcomp::is_map_synthetic(static_cast<uint32_t>(uid)))
+            if (pcomp::is_map_synthetic(static_cast<uint32_t>(uid)) ||
+                pcomp::is_wp_synthetic(static_cast<uint32_t>(uid)))
                 continue;
             int v = pcomp::view_of(uid);
             uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
@@ -366,6 +378,9 @@ int find_dead_recs_seh(uint64_t m, uint64_t synRecs[pcomp::kMaxDead], NativeDead
             if (!rec || *reinterpret_cast<uint8_t *>(rec + 0x81) != pcomp::kDeadBody)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            if (pcomp::synthetic(uid) || pcomp::is_map_synthetic(static_cast<uint32_t>(uid)) ||
+                pcomp::is_wp_synthetic(static_cast<uint32_t>(uid)))
+                continue;
             ++n;
             int sl = pcomp::dead_slot_of(uid);
             if (sl >= 0)
@@ -504,6 +519,244 @@ void fail_map(const char *what, int view)
         g.mapFailed = true;
     x0::logf(x0::LogLevel::Warn, "pcompass.map_fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d", what, view,
              view >= 0 ? static_cast<uint32_t>(pcomp::map_uid_for(view)) : 0u, g.mapFails, g.mapFailed ? 1 : 0);
+}
+
+void fail_wp(const char *what, int view)
+{
+    if (++g.wpFails >= 3)
+        g.wpFailed = true;
+    x0::logf(x0::LogLevel::Warn, "pcompass.wp_fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d", what, view,
+             view >= 0 ? static_cast<uint32_t>(pcomp::wp_uid_for(view)) : 0u, g.wpFails, g.wpFailed ? 1 : 0);
+}
+
+void clear_local_wp()
+{
+    std::lock_guard<std::mutex> l(g.wpMu);
+    g.localWpWire.clear();
+}
+
+int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], pcomp::WpStates &present)
+{
+    int n = 0;
+    present = {};
+    for (int v = 0; v < pcomp::kViews; ++v)
+    {
+        recs[v] = 0;
+        counts[v] = 0;
+    }
+    __try
+    {
+        int32_t cnt = *reinterpret_cast<int32_t *>(m + 0x188);
+        uint64_t arr = *reinterpret_cast<uint64_t *>(m + 0x180);
+        if (cnt <= 0 || cnt > 100000 || !arr)
+            return 0;
+        for (int32_t i = 0; i < cnt; ++i)
+        {
+            uint64_t rec = *reinterpret_cast<uint64_t *>(arr + uint64_t(i) * 0x40 + 8);
+            if (!rec)
+                continue;
+            int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            int v = pcomp::wp_view_of(uid);
+            if (v < 0)
+                continue;
+            ++n;
+            if (!recs[v])
+            {
+                recs[v] = rec;
+                uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
+                float fx = *reinterpret_cast<float *>(rec + 0x20);
+                float fy = *reinterpret_cast<float *>(rec + 0x24);
+                float fz = *reinterpret_cast<float *>(rec + 0x28);
+                present[v].on = true;
+                if (std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fz))
+                {
+                    present[v].mark = mt;
+                    present[v].x = static_cast<double>(fx);
+                    present[v].y = static_cast<double>(fy);
+                    present[v].z = static_cast<double>(fz);
+                }
+                else
+                {
+                    present[v].mark = 0;
+                }
+            }
+            ++counts[v];
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return -1;
+    }
+    return n;
+}
+
+int find_wp_recs(uint64_t m, uint64_t recs[pcomp::kViews], pcomp::WpStates &present)
+{
+    int counts[pcomp::kViews]{};
+    int n = find_wp_recs_raw(m, recs, counts, present);
+    if (n <= 0)
+        return n;
+    bool wipedAny = false;
+    for (int v = 0; v < pcomp::kViews; ++v)
+    {
+        if (counts[v] > 1)
+        {
+            int32_t uid = pcomp::wp_uid_for(v);
+            int dels = std::min(counts[v], 8);
+            int okDel = 0;
+            for (int k = 0; k < dels; ++k)
+                if (del_seh(m, uid))
+                    ++okDel;
+            x0::logf(x0::LogLevel::Warn, "pcompass.wp_dedup view=%d uid=0x%x wiped=%d dup=%d", v,
+                     static_cast<uint32_t>(uid), okDel, counts[v]);
+            wipedAny = true;
+        }
+    }
+    if (wipedAny)
+        n = find_wp_recs_raw(m, recs, counts, present);
+    return n;
+}
+
+int find_local_landmark_seh(uint64_t m, pcomp::WpState &out)
+{
+    out = {};
+    pcomp::WpState fallback{};
+    bool foundFollow = false;
+    __try
+    {
+        int32_t cnt = *reinterpret_cast<int32_t *>(m + 0x188);
+        uint64_t arr = *reinterpret_cast<uint64_t *>(m + 0x180);
+        if (cnt <= 0 || cnt > 100000 || !arr)
+            return 0;
+        for (int32_t i = 0; i < cnt; ++i)
+        {
+            uint64_t rec = *reinterpret_cast<uint64_t *>(arr + uint64_t(i) * 0x40 + 8);
+            if (!rec)
+                continue;
+            int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            if (pcomp::is_any_synthetic(static_cast<uint32_t>(uid)))
+                continue;
+            uint8_t st = *reinterpret_cast<uint8_t *>(rec + 0x80);
+            if (st == 0)
+                continue;
+            uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
+            if (!pcomp::is_player_landmark(mt))
+                continue;
+            float fx = *reinterpret_cast<float *>(rec + 0x20);
+            float fy = *reinterpret_cast<float *>(rec + 0x24);
+            float fz = *reinterpret_cast<float *>(rec + 0x28);
+            if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz))
+                continue;
+            if (mt == pcomp::kFollowLandmark)
+            {
+                out = {true, mt, static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fz)};
+                foundFollow = true;
+            }
+            else if (!foundFollow)
+            {
+                fallback = {true, mt, static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fz)};
+            }
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        out = {};
+        return -1;
+    }
+    if (!foundFollow && fallback.on)
+        out = fallback;
+    return out.on ? 1 : 0;
+}
+
+void tick_wp(uint64_t m, bool held, bool gateOk, double now)
+{
+    bool wpOn = F_pwpsync.on();
+    if (!wpOn)
+    {
+        clear_local_wp();
+    }
+    else if (!held && now - g.wpScanAt >= kWpScanInterval)
+    {
+        g.wpScanAt = now;
+        pcomp::WpState local{};
+        int rc = find_local_landmark_seh(m, local);
+        if (rc >= 0)
+        {
+            std::string wire;
+            if (local.on && x0::in_world(local.x, local.y, local.z))
+                wire = pcomp::format_wp(true, local.x, local.y, local.z, local.mark);
+            std::lock_guard<std::mutex> l(g.wpMu);
+            g.localWpWire = std::move(wire);
+        }
+    }
+
+    if (g.wpFailed)
+        return;
+
+    pcomp::WpStates want{};
+    bool peerUp[pcomp::kViews]{};
+    if (wpOn && !held)
+    {
+        for (int v = 0; v < pcomp::kViews; ++v)
+        {
+            if (v >= x0::kMaxClients || !m01::view_live(v) || x0::peer(v).state != x0::Peer::up)
+                continue;
+            peerUp[v] = true;
+            std::string raw;
+            pcomp::WpState wp{};
+            if (x0::rpart("WP", raw, v) && pcomp::parse_wp(raw, wp) && wp.on && x0::in_world(wp.x, wp.y, wp.z))
+                want[v] = wp;
+        }
+    }
+
+    uint64_t recs[pcomp::kViews]{};
+    pcomp::WpStates present{};
+    if (find_wp_recs(m, recs, present) < 0)
+        return fail_wp("read_markers", -1);
+
+    std::vector<pcomp::WpOp> ops = pcomp::plan_wp(present, want, wpOn && !held);
+    for (const pcomp::WpOp &op : ops)
+    {
+        int32_t uid = pcomp::wp_uid_for(op.view);
+        if (op.action == pcomp::WpAction::Remove)
+        {
+            if (!del_seh(m, uid))
+                return fail_wp("del", op.view);
+            const char *why =
+                !wpOn ? "flag_off" : (held ? "save_hold" : (peerUp[op.view] ? "wp_cleared" : "peer_gone"));
+            x0::logf("pcompass.wp_remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid), why);
+            if (find_wp_recs(m, recs, present) < 0)
+                return fail_wp("read_after_del", op.view);
+            continue;
+        }
+        if (!gateOk)
+            continue;
+        const bool moved = (op.action == pcomp::WpAction::Move);
+        if (moved && !del_seh(m, uid))
+            return fail_wp("move_del", op.view);
+        if (!add_type_seh(m, uid, op.mark))
+            return fail_wp(moved ? "move_add" : "add", op.view);
+        if (find_wp_recs(m, recs, present) < 0 || !recs[op.view])
+            return fail_wp(moved ? "move_lookup" : "add_missing", op.view);
+        int st0 = -1, st1 = -1;
+        if (!state_seh(recs[op.view], st0, st1))
+            return fail_wp(moved ? "move_state" : "state", op.view);
+        double pos[3] = {op.x, op.y, op.z};
+        bool rebucket = false;
+        if (!place_seh(recs[op.view], pos, rebucket))
+            return fail_wp(moved ? "move_place" : "place", op.view);
+        x0::logf("pcompass.wp_create view=%d uid=0x%x mark=%u moved=%d state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
+                 "cell=%u",
+                 op.view, static_cast<uint32_t>(uid), static_cast<unsigned>(op.mark), moved ? 1 : 0, st0, st1, op.x,
+                 op.y, op.z, pcomp::cell(op.x, op.y));
+    }
+
+    int active = 0;
+    for (int v = 0; v < pcomp::kViews; ++v)
+        if (recs[v] != 0)
+            ++active;
+    g.wpActive = active;
+    g.wpFails = 0;
 }
 
 void tick_map(uint64_t m, bool on, bool gateOk, const pcomp::Flags &want, const double pos[pcomp::kViews][3],
@@ -810,6 +1063,11 @@ void tick()
         g.mapFails = 0;
         g.deadFailed = false;
         g.deadFails = 0;
+        g.wpFailed = false;
+        g.wpFails = 0;
+        g.wpScanAt = -1e9;
+        g.wpActive = 0;
+        clear_local_wp();
         for (int v = 0; v < pcomp::kViews; ++v)
         {
             g.viewPos[v] = {};
@@ -834,10 +1092,14 @@ void tick()
     uint8_t mark = cur_mark();
     fade_apply(on, mark);
     if (!world_ready())
+    {
+        clear_local_wp();
         return;
+    }
     if (!m)
     {
         g.mgr = 0;
+        clear_local_wp();
         return;
     }
     double now = x0::now();
@@ -1027,16 +1289,24 @@ void tick()
     }
     tick_map(m, on, gateOk, want, pos, now);
     tick_dead(m, on, held, gateOk);
+    tick_wp(m, held, gateOk, now);
 }
 
 void init()
 {
+    x0::own_tag(x0::Mod::bodies, "WP", [] {
+        if (!F_pwpsync.on())
+            return std::string();
+        std::lock_guard<std::mutex> l(g.wpMu);
+        return g.localWpWire;
+    });
     x0::every(x0::Mod::bodies, "pcompass", x0::Rate::t100, [] { tick(); });
     x0::status(x0::Mod::bodies, [] {
         return "pcompass: on=" + std::to_string(F_pcompass.on() ? 1 : 0) + " mark=" + std::to_string(cur_mark()) +
                " map_mark=" + std::to_string(cur_map_mark()) + " dead_active=" + std::to_string(g.deadActive) +
                " dead_add=" + std::to_string(g.deadAdded) + " dead_del=" + std::to_string(g.deadDel) +
-               " dead_dedup=" + std::to_string(g.deadNativeDedup) + " dead_fails=" + std::to_string(g.deadFails);
+               " dead_dedup=" + std::to_string(g.deadNativeDedup) + " dead_fails=" + std::to_string(g.deadFails) +
+               " wp_on=" + std::to_string(F_pwpsync.on() ? 1 : 0) + " wp_active=" + std::to_string(g.wpActive);
     });
 }
 ::x0::ModReg g_reg(::x0::Mod::bodies, "pcompass", &init);
@@ -1108,6 +1378,17 @@ extern "C" void s2m_pcompass_before_save()
         }
         g.deadActive = 0;
     }
-    if ((n || mn || dn) && g.saves++ < 10)
-        x0::logf("pcompass.save_strip party=%d map=%d dead=%d hold_s=%.1f", n, mn, dn, kSaveHold);
+    int wn = 0;
+    if (!g.wpFailed)
+    {
+        uint64_t wpRecs[pcomp::kViews]{};
+        pcomp::WpStates wpPres{};
+        if (find_wp_recs(m, wpRecs, wpPres) >= 0)
+            for (int v = 0; v < pcomp::kViews; ++v)
+                if (wpRecs[v] && del_seh(m, pcomp::wp_uid_for(v)))
+                    ++wn;
+        g.wpActive = 0;
+    }
+    if ((n || mn || dn || wn) && g.saves++ < 10)
+        x0::logf("pcompass.save_strip party=%d map=%d dead=%d wp=%d hold_s=%.1f", n, mn, dn, wn, kSaveHold);
 }

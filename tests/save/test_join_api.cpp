@@ -1,9 +1,13 @@
 #include <Windows.h>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+
+#include "s2m_csave_logic.h"
+#include "s2m_vault.h"
 
 extern "C" bool s2n_join_api_host(const std::wstring *br, int kh, double nowS, std::string *out);
 extern "C" bool s2n_join_api_get(const std::wstring *br, std::string *state, std::string *id, double *money,
@@ -179,6 +183,195 @@ int main(int argc, char **argv)
     put(H / "B_new/sx_req.txt", "SX8\n");
     check(s2n_join_api_host(&nb, 3, 53.0, &out) && fs::exists(H / "B_new/sx_req.txt") && out != "idle",
           "request newer than the game start: kept and handled");
+
+    // -------------------------------------------------------------------------
+    // P3: 3-Store Co-op Saves path mapping, traversal checks, and legacy migration
+    // -------------------------------------------------------------------------
+    {
+        using namespace csx;
+        check(std::string(store_name(Store::normal)) == "normal" &&
+                  std::string(store_name(Store::coop_host)) == "coop_host" &&
+                  std::string(store_name(Store::coop_client)) == "coop_client",
+              "3store: store_name maps normal / coop_host / coop_client");
+        std::wstring sp;
+        check(store_path(L"SaveGames\\", L"SaveGamesNOLA", Store::normal, sp) && sp == L"SaveGames\\",
+              "3store: normal -> SaveGames\\");
+        check(store_path(L"SaveGames\\", L"SaveGamesNOLA", Store::coop_host, sp) && sp == L"SaveGamesNOLA\\Host\\",
+              "3store: coop_host -> SaveGamesNOLA\\Host\\");
+        check(store_path(L"SaveGames\\", L"SaveGamesNOLA", Store::coop_client, sp) && sp == L"SaveGamesNOLA\\Client\\",
+              "3store: coop_client -> SaveGamesNOLA\\Client\\");
+        check(store_path(L"SaveGames/", L"SaveGamesNOLA", Store::coop_host, sp) && sp == L"SaveGamesNOLA/Host/",
+              "3store: preserves forward slash separator from normal");
+        check(store_path(L"SaveGames", L"SaveGamesNOLA", Store::coop_client, sp) && sp == L"SaveGamesNOLA\\Client\\",
+              "3store: defaults to backslash when normal has no trailing sep");
+
+        check(coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\Host", sp) && sp == L"SaveGamesNOLA\\Host\\",
+              "3store: coop_subpath accepts single subfolder");
+        check(coop_subpath(L"SaveGames\\", L"SaveGamesNOLA/Client", sp) && sp == L"SaveGamesNOLA\\Client\\",
+              "3store: coop_subpath normalizes forward slash to normal sep");
+        check(!coop_subpath(L"SaveGames\\", L"..\\Host", sp) && sp.empty(),
+              "3store: rejects parent traversal in first segment");
+        check(!coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\..", sp),
+              "3store: rejects parent traversal in second segment");
+        check(!coop_subpath(L"SaveGames\\", L".\\Host", sp) && !coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\.", sp),
+              "3store: rejects dot segments");
+        check(!coop_subpath(L"SaveGames\\", L"\\SaveGamesNOLA\\Host", sp) &&
+                  !coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\Host\\", sp) &&
+                  !coop_subpath(L"SaveGames\\", L"/SaveGamesNOLA/Host", sp),
+              "3store: rejects leading/trailing separators");
+        check(!coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\\\Host", sp) &&
+                  !coop_subpath(L"SaveGames\\", L"SaveGamesNOLA//Host", sp) &&
+                  !coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\/Host", sp),
+              "3store: rejects double separators");
+        check(!coop_subpath(L"SaveGames\\", L"SaveGamesNOLA\\Host\\Extra", sp),
+              "3store: rejects more than one subfolder level");
+        check(!coop_subpath(L"SaveGames\\", L"C:SaveGamesNOLA\\Host", sp) &&
+                  !coop_subpath(L"SaveGames\\", L"C:\\Host", sp),
+              "3store: rejects drive letters");
+        check(!coop_subpath(L"SaveGames\\", L"SaveGames\\Host", sp),
+              "3store: rejects subfolder under normal SaveGames");
+
+        check(detect_store(L"SaveGames\\", L"SaveGamesNOLA") == Store::normal, "3store: detect normal");
+        check(detect_store(L"SaveGamesNOLA\\Host\\", L"SaveGamesNOLA") == Store::coop_host &&
+                  detect_store(L"savegamesnola/host/", L"SaveGamesNOLA") == Store::coop_host,
+              "3store: detect coop_host case/sep-insensitive");
+        check(detect_store(L"SaveGamesNOLA\\Client\\", L"SaveGamesNOLA") == Store::coop_client &&
+                  detect_store(L"savegamesnola/client/", L"SaveGamesNOLA") == Store::coop_client,
+              "3store: detect coop_client case/sep-insensitive");
+        check(is_legacy_flat(L"SaveGamesNOLA\\", L"SaveGamesNOLA") &&
+                  !is_legacy_flat(L"SaveGamesNOLA\\Host\\", L"SaveGamesNOLA"),
+              "3store: detect legacy flat SaveGamesNOLA");
+
+        fs::path platDir = root / "p3_plat" / "STEAM";
+        check(ensure_store_dirs(platDir.wstring(), L"SaveGamesNOLA\\Host") &&
+                  fs::is_directory(platDir / "SaveGamesNOLA" / "Host" / "Data"),
+              "3store: ensure_store_dirs creates Host\\Data");
+        check(ensure_store_dirs(platDir.wstring(), L"SaveGamesNOLA\\Client") &&
+                  fs::is_directory(platDir / "SaveGamesNOLA" / "Client" / "Data"),
+              "3store: ensure_store_dirs creates Client\\Data");
+
+        // Legacy flat SaveGamesNOLA -> SaveGamesNOLA\Host non-destructive migration
+        fs::path legRoot = root / "p3_mig" / "STEAM" / "SaveGamesNOLA";
+        put(legRoot / "CampaignsSave.sav", "LEG_IDX_BYTES");
+        put(legRoot / "Data" / (G1 + ".sav"), "LEG_SAVE_1");
+        put(legRoot / "extra.sav", "LEG_EXTRA");
+        put(legRoot / "Client" / "CampaignsSave.sav", "CLIENT_DO_NOT_COPY");
+        put(legRoot / "NolaMeta" / "taken.sav", "META_DO_NOT_COPY");
+
+        MigrateResult m1 = migrate_legacy_flat_to_host(legRoot.wstring());
+        check(m1.needed && m1.ok && m1.files == 3 && m1.failed == 0,
+              "3store: legacy migration copies flat files + Data\\ into Host\\");
+        check(get(legRoot / "Host" / "CampaignsSave.sav") == "LEG_IDX_BYTES" &&
+                  get(legRoot / "Host" / "Data" / (G1 + ".sav")) == "LEG_SAVE_1" &&
+                  get(legRoot / "Host" / "extra.sav") == "LEG_EXTRA",
+              "3store: migrated Host\\ files match originals byte-for-byte");
+        check(!fs::exists(legRoot / "Host" / "Client") && !fs::exists(legRoot / "Host" / "NolaMeta"),
+              "3store: legacy migration excludes Client\\ and NolaMeta\\ subdirs");
+        check(get(legRoot / "CampaignsSave.sav") == "LEG_IDX_BYTES" &&
+                  get(legRoot / "Data" / (G1 + ".sav")) == "LEG_SAVE_1",
+              "3store: legacy migration is non-destructive (originals preserved)");
+        MigrateResult m2 = migrate_legacy_flat_to_host(legRoot.wstring());
+        check(!m2.needed && m2.ok && m2.files == 0,
+              "3store: legacy migration is idempotent once Host\\CampaignsSave.sav exists");
+
+        // Verify s2n_save_api works with subfolder store paths (SaveGamesNOLA\Host vs SaveGamesNOLA\Client)
+        std::wstring hostRel = L"SaveGamesNOLA\\Host";
+        std::wstring clientRel = L"SaveGamesNOLA\\Client";
+        put(H / "saved/STEAM/SaveGamesNOLA/Host/CampaignsSave.sav", "idx_h");
+        put(H / ("saved/STEAM/SaveGamesNOLA/Host/Data/" + G3 + ".sav"), hostCoop);
+        put(C / "saved/STEAM/SaveGamesNOLA/Client/CampaignsSave.sav", "idx_c");
+        put(C / ("saved/STEAM/SaveGamesNOLA/Client/Data/" + G4 + ".sav"), cliCoop);
+        s2n_save_api_set_folder(&hostRel);
+        check(s2n_save_api_folder(&fo) && fo == hostRel, "3store: s2n_save_api_folder stores SaveGamesNOLA\\Host");
+        std::string sx4 = "SX4";
+        put(H / "B/sx_req.txt", "SX4\n");
+        s2n_join_api_test_dir(&hs);
+        check(s2n_join_api_host(&hb, 3, 60.0, &out) && out == "packaged SX4",
+              "3store: host packages from SaveGamesNOLA\\Host");
+        std::string pkg4 = get(H / "B/sx_out.pkg");
+        put(C / "B/sx_in.pkg", pkg4);
+        s2n_save_api_set_folder(&clientRel);
+        s2n_join_api_test_dir(&cs);
+        std::string g4;
+        check(s2n_join_api_install(&cb, &sx4, &g4, &kh, &cid, &err) && g4 == G4 &&
+                  get(C / ("saved/STEAM/SaveGamesNOLA/Client/Data/" + G4 + ".sav")) == hostCoop,
+              "3store: client installs into SaveGamesNOLA\\Client without touching Host or SaveGames");
+        s2n_save_api_set_folder(&norm);
+    }
+
+    // -------------------------------------------------------------------------
+    // P3: Steam-Cloud NolaMeta\*.sav vault & taken mirror + restore
+    // -------------------------------------------------------------------------
+    {
+        using namespace s2m_vault::cloud;
+        std::wstring sav, loc;
+        check(local_to_mirror_name(L"taken.txt", sav) && sav == L"taken.sav", "cloud: taken.txt -> taken.sav");
+        check(local_to_mirror_name(L"art_taken.txt", sav) && sav == L"art_taken.sav",
+              "cloud: art_taken.txt -> art_taken.sav");
+        check(local_to_mirror_name(L"vault\\shared_stash.txt", sav) && sav == L"vault_shared_stash.sav",
+              "cloud: vault\\shared_stash.txt -> vault_shared_stash.sav");
+        check(local_to_mirror_name(L"vault/latest_abc123.txt", sav) && sav == L"vault_latest_abc123.sav",
+              "cloud: vault/latest_abc123.txt -> vault_latest_abc123.sav");
+        check(!local_to_mirror_name(L"vault\\..\\evil.txt", sav) && !local_to_mirror_name(L"other.txt", sav),
+              "cloud: rejects unsafe or non-mirrored local paths");
+        check(mirror_name_to_local(L"taken.sav", loc) && loc == L"taken.txt" &&
+                  mirror_name_to_local(L"art_taken.sav", loc) && loc == L"art_taken.txt" &&
+                  mirror_name_to_local(L"vault_latest_abc123.sav", loc) && loc == L"vault\\latest_abc123.txt",
+              "cloud: reverse mapping NolaMeta\\*.sav -> Saved\\NOLA\\*");
+        check(!mirror_name_to_local(L"CampaignsSave.sav", loc) && !mirror_name_to_local(L"vault_..sav", loc) &&
+                  !mirror_name_to_local(L"vault_bad.name.sav", loc),
+              "cloud: ignores non-NOLA or malformed .sav filenames");
+
+        fs::path bridgeA = root / "p3_cloud" / "bridgeA";
+        fs::path bridgeB = root / "p3_cloud" / "bridgeB";
+        fs::path metaDir = root / "p3_cloud" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        put(bridgeA / "taken.txt", "item@1,2,3;BP_Box;Bandage\n");
+        put(bridgeA / "art_taken.txt", "2\t12345\t1\t1\n");
+        put(bridgeA / "vault" / "shared_stash.txt", "S1;1|Bandage");
+        put(bridgeA / "vault" / "latest_c0ffee.txt", "V1|500|100;I|2|Medkit");
+
+        check(mirror_file(bridgeA, metaDir, L"taken.txt") && fs::is_regular_file(metaDir / "taken.sav") &&
+                  !fs::exists(metaDir / "taken.sav.tmp"),
+              "cloud: mirror_file writes taken.sav atomically");
+        check(mirror_file(bridgeA, metaDir, L"art_taken.txt") && fs::is_regular_file(metaDir / "art_taken.sav"),
+              "cloud: mirror_file writes art_taken.sav");
+        check(mirror_bytes(metaDir, L"vault\\shared_stash.txt", "S1;1|Bandage") &&
+                  mirror_bytes(metaDir, L"vault\\latest_c0ffee.txt", "V1|500|100;I|2|Medkit"),
+              "cloud: mirror_bytes writes vault_*.sav");
+        put(metaDir / "CampaignsSave.sav", "IGNORED");
+
+        // Restore when missing (fresh PC / bridgeB)
+        RestoreReport r1 = restore_from_mirror(bridgeB, metaDir);
+        check(r1.restored == 4 && r1.skipped == 0 && r1.failed == 0,
+              "cloud: restore_from_mirror restores all 4 missing files into Saved\\NOLA");
+        check(get(bridgeB / "taken.txt") == "item@1,2,3;BP_Box;Bandage\n" &&
+                  get(bridgeB / "art_taken.txt") == "2\t12345\t1\t1\n" &&
+                  get(bridgeB / "vault" / "shared_stash.txt") == "S1;1|Bandage" &&
+                  get(bridgeB / "vault" / "latest_c0ffee.txt") == "V1|500|100;I|2|Medkit",
+              "cloud: restored contents match byte-for-byte");
+
+        // Equal mtime -> skipped
+        RestoreReport r2 = restore_from_mirror(bridgeB, metaDir);
+        check(r2.restored == 0 && r2.skipped == 4 && r2.failed == 0,
+              "cloud: equal mtime files are skipped on repeat restore");
+
+        // Mirror strictly newer -> restored
+        auto baseTime = fs::last_write_time(metaDir / "taken.sav");
+        put(metaDir / "taken.sav", "item@1,2,3;BP_Box;Bandage\nitem@4,5,6;BP_Box;Medkit\n");
+        fs::last_write_time(metaDir / "taken.sav", baseTime + std::chrono::seconds(30));
+        RestoreReport r3 = restore_from_mirror(bridgeB, metaDir);
+        check(r3.restored == 1 && r3.skipped == 3 && r3.failed == 0 &&
+                  get(bridgeB / "taken.txt") == "item@1,2,3;BP_Box;Bandage\nitem@4,5,6;BP_Box;Medkit\n",
+              "cloud: restore_from_mirror overwrites local when NolaMeta is strictly newer");
+
+        // Local strictly newer -> skipped (mirror is older)
+        put(bridgeB / "art_taken.txt", "2\t99999\t2\t1\n");
+        fs::last_write_time(bridgeB / "art_taken.txt", baseTime + std::chrono::seconds(60));
+        RestoreReport r4 = restore_from_mirror(bridgeB, metaDir);
+        check(r4.restored == 0 && r4.skipped == 4 && r4.failed == 0 &&
+                  get(bridgeB / "art_taken.txt") == "2\t99999\t2\t1\n",
+              "cloud: restore_from_mirror skips when local file is newer than NolaMeta");
+    }
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;
 }

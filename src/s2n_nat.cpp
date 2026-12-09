@@ -15,6 +15,7 @@
 #include "s2n_gait.h"
 #include "s2n_mab.h"
 #include "s2n_mc.h"
+#include "s2r_bin.h"
 #include "s2n_look.h"
 #include "s2n_l1_logic.h"
 #include "s2m_cgcmc_logic.h"
@@ -6699,6 +6700,8 @@ struct HRec
     int hp = 10000;
     int hpS = 100;
     double recv = -100;
+    double presAt = -100;
+    uint8_t tier = 0;
     int gen = 0;
     bool ext = false;
     int eq = -1, ls = 0, cb = 0, bs = 0, ws = 0;
@@ -6911,6 +6914,8 @@ struct CliSt
     std::string lastNN, lastNL;
     int nnGen = 0;
     bool nnFull = false;
+    bool nnPartial = false;
+    std::unordered_set<int32_t> despawned;
     double hostR = 0;
     int hpScale = 100;
     AddrRef me, pup, tgt;
@@ -7359,17 +7364,28 @@ auto mark_cp_nw_dirty() -> void
 
 auto cli_lost(const HRec &h, double now) -> bool
 {
+    if (K.nnPartial)
+    {
+        if (h.uid != 0 && K.despawned.count(h.uid) > 0)
+            return true;
+        const double lastSeen = std::max(h.recv, h.presAt);
+        return now - lastSeen > s2r::bin::tier_lost_timeout(h.tier, C.natlost);
+    }
     return now - h.recv > C.natlost ||
            s2nmc::cli_gone(C.natrhost != 0, K.nnFull, h.gen, K.nnGen, K.lostSeen.has(K.nnGen, h.uid));
 }
 auto parse_nn(std::string_view s, double now) -> void
 {
+    if (s.empty() && K.nnPartial)
+        return;
     size_t i = 0;
     double recv = now;
     K.hasStamp = false;
     ++K.nnGen;
     K.nnFull = false;
     K.hpScale = 100;
+    bool sawPartial = false;
+    bool sawRow = false;
     while (i < s.size())
     {
         size_t j = s.find(';', i);
@@ -7377,6 +7393,56 @@ auto parse_nn(std::string_view s, double now) -> void
             j = s.size();
         std::string e(s.substr(i, j - i));
         i = j + 1;
+        if (e == "p1")
+        {
+            sawPartial = true;
+            K.nnPartial = true;
+            continue;
+        }
+        if (!e.empty() && e[0] == 'd')
+        {
+            size_t q = 1;
+            while (q < e.size())
+            {
+                size_t cm = e.find(',', q);
+                if (cm == std::string::npos)
+                    cm = e.size();
+                int32_t u = (int32_t)std::strtol(e.substr(q, cm - q).c_str(), nullptr, 10);
+                if (u > 0)
+                    K.despawned.insert(u);
+                q = cm + 1;
+            }
+            continue;
+        }
+        if (!e.empty() && (e[0] == 'k' || e[0] == 'z'))
+        {
+            const bool isPres = (e[0] == 'k');
+            size_t q = 1;
+            while (q < e.size())
+            {
+                size_t cm = e.find(',', q);
+                if (cm == std::string::npos)
+                    cm = e.size();
+                std::string tok = e.substr(q, cm - q);
+                size_t col = tok.find(':');
+                int32_t u = (int32_t)std::strtol(tok.c_str(), nullptr, 10);
+                if (u > 0)
+                {
+                    if (isPres)
+                        K.despawned.erase(u);
+                    auto it = K.E.find(u);
+                    if (it != K.E.end())
+                    {
+                        if (isPres)
+                            it->second.h.presAt = now;
+                        if (col != std::string::npos && col + 1 < tok.size())
+                            it->second.h.tier = (uint8_t)std::clamp(std::atoi(tok.c_str() + col + 1), 0, 3);
+                    }
+                }
+                q = cm + 1;
+            }
+            continue;
+        }
         if (!e.empty() && e[0] == 't')
         {
             int64_t ht = _strtoi64(e.c_str() + 1, nullptr, 10);
@@ -7560,7 +7626,11 @@ auto parse_nn(std::string_view s, double now) -> void
         E.h.hpS = K.hpScale;
         E.h.lk = lk;
         E.h.recv = recv;
+        E.h.presAt = now;
         E.h.gen = K.nnGen;
+        sawRow = true;
+        if (uid > 0)
+            K.despawned.erase(uid);
         if (E.kn == 0 || recv > E.ks[E.kn - 1].t + 0.001)
         {
             if (E.kn >= 16)
@@ -7589,6 +7659,11 @@ auto parse_nn(std::string_view s, double now) -> void
             E.h.fy = fy;
             E.h.fz = fz;
         }
+    }
+    if (!sawPartial && (K.nnFull || sawRow))
+    {
+        K.nnPartial = false;
+        K.despawned.clear();
     }
     mark_cp_nw_dirty();
 }
@@ -12843,6 +12918,8 @@ auto release_all(const char *why, double now) -> void
     K.noAdoptUid.clear();
     K.lastNN.clear();
     K.lastNL.clear();
+    K.nnPartial = false;
+    K.despawned.clear();
 }
 
 auto hot_out() -> void
@@ -15664,10 +15741,17 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 continue;
             }
             if (e.st == LIVE || e.st == DEAD)
-                release(e, now - e.h.recv > C.natlost ? "host_timeout" : "outside_host_snapshot", now);
+            {
+                const bool expDespawn = K.nnPartial && e.h.uid != 0 && K.despawned.count(e.h.uid) > 0;
+                const double lastSeen = K.nnPartial ? std::max(e.h.recv, e.h.presAt) : e.h.recv;
+                const double lim = K.nnPartial ? s2r::bin::tier_lost_timeout(e.h.tier, C.natlost) : C.natlost;
+                release(e, (!expDespawn && now - lastSeen > lim) ? "host_timeout" : "outside_host_snapshot", now);
+            }
             if (e.st == PEND)
                 K.pending = false;
             unhide_local_uid(e.h.uid);
+            if (e.h.uid > 0)
+                K.despawned.erase(e.h.uid);
             it = K.E.erase(it);
             mark_cp_nw_dirty();
             continue;
@@ -16822,7 +16906,8 @@ auto kin_frame() -> void
     for (auto &[k, e] : K.E)
     {
         UObject *a = e.st == LIVE ? e.body.get() : nullptr;
-        if (!a || !(e.h.fl & 1) || e.how == CopyHow::kAdoptSoft || e.vend || now - e.h.recv > 1.5 || e.kn <= 0 ||
+        const double kinMaxAge = K.nnPartial ? s2r::bin::tier_kin_timeout(e.h.tier) : 1.5;
+        if (!a || !(e.h.fl & 1) || e.how == CopyHow::kAdoptSoft || e.vend || now - e.h.recv > kinMaxAge || e.kn <= 0 ||
             (e.h.cb & (16 | 32)) != 0 || e.knockActive || now < e.knockUpUntil)
         {
             kin_release(e);

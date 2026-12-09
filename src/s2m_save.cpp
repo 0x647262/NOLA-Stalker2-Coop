@@ -35,6 +35,17 @@ struct Row
 };
 struct Sv
 {
+    struct PendingRec
+    {
+        uint64_t seq = 0;
+        int n = 0;
+        std::string wp = "-";
+        std::string ap;
+        std::string cid = "-";
+        std::optional<std::string> wc;
+        std::string pos;
+        double at = 0;
+    };
     bool made = false;
     std::vector<Row> rows;
     int seq = 0;
@@ -42,6 +53,8 @@ struct Sv
     std::optional<std::map<std::string, std::string>> base;
     std::vector<std::string> names;
     std::optional<double> tickAt;
+    uint64_t scanSeq = 0;
+    std::optional<PendingRec> recPend;
 };
 struct Snapshot
 {
@@ -958,13 +971,11 @@ std::string upperGuid(const std::string &s)
     std::string g = firstGuid32(s);
     return g;
 }
-void svRec(int n, const std::string &wp = "-", const std::string *apText = nullptr)
+void svFinishRec(Sv &v, const Sv::PendingRec &rp, const std::vector<std::string> &names,
+                 std::map<std::string, std::string> cur, bool allowSyncRetry)
 {
-    if (fl("n7sv") != 1 || !client())
-        return;
-    Sv &v = svSt();
+    v.names = names;
     std::map<std::string, std::string> base = v.base ? *v.base : std::map<std::string, std::string>{};
-    auto cur = svSigs(v);
     std::vector<std::string> ch;
     for (auto &kv : cur)
     {
@@ -972,7 +983,7 @@ void svRec(int n, const std::string &wp = "-", const std::string *apText = nullp
         if (kv.second != "-" && (it == base.end() || kv.second != it->second))
             ch.push_back(kv.first);
     }
-    if (ch.empty())
+    if (ch.empty() && allowSyncRetry)
     {
         std::set<std::string> old;
         for (auto &kv : cur)
@@ -992,71 +1003,35 @@ void svRec(int n, const std::string &wp = "-", const std::string *apText = nullp
         Row r;
         r.seq = v.seq;
         r.guid = g;
-        r.tot = n;
+        r.tot = rp.n;
         r.sig = cur[g];
-        r.cid = Q.apCid ? *Q.apCid : "-";
-        r.clk = now();
-        r.wc = Q.apW;
-        r.wp = wp.empty() ? "-" : wp;
+        r.cid = rp.cid;
+        r.clk = rp.at;
+        r.wc = rp.wc;
+        r.wp = rp.wp.empty() ? "-" : rp.wp;
         std::string hg = wpLastHostGuid();
         if (!hg.empty())
             r.hguid = hg;
         v.rows.push_back(r);
-        std::string ap;
-        if (apText)
-            ap = *apText;
-        else if (!E->readText("client_applied.txt", ap))
-            ap.clear();
-        E->writeBin("n7ap_" + g + ".txt", ap);
+        E->writeBin("n7ap_" + g + ".txt", rp.ap);
         v.dirty = false;
         N.wspWake = true;
         N.wspCheckedFile.clear();
-        std::string pos = lastPos();
-        L(F("save.pair_rec ok=1 save=%s kh=%d seq=%d rows=%d%s", sub8(g).c_str(), n, v.seq, (int)v.rows.size(),
-            pos.c_str()));
+        L(F("save.pair_rec ok=1 save=%s kh=%d seq=%d rows=%d%s", sub8(g).c_str(), rp.n, v.seq, (int)v.rows.size(),
+            rp.pos.c_str()));
     }
     else
     {
         v.dirty = true;
         Lw(F("save.pair_rec ok=0 why=ambiguous changed=%d", (int)ch.size()));
     }
-    v.base = cur;
+    v.base = std::move(cur);
     svSave(v);
 }
 
-void n7FollowImpl();
-
-void svTick()
+void svApplyDrift(Sv &v, const std::vector<std::string> &names, const std::map<std::string, std::string> &cur)
 {
-    if (fl("n7sv") != 1 || !client() || fl("csave") != 1)
-        return;
-    Sv &v = svSt();
-    double t = now();
-    if (N.svPend)
-    {
-        if (Q.csWait && t < *N.svPend + 15)
-            return;
-        N.svPend.reset();
-        bool die = N.svDie;
-        N.svDie = false;
-        N.svGo = true;
-        L("save.follow act=resume why=csave_done_or_15s");
-        n7FollowImpl();
-        N.svGo = false;
-        if (N.stage == "idle" && N.early)
-        {
-            N.early.reset();
-            N.dieGo = die;
-            L("save.early act=defer why=follow_not_started");
-        }
-        return;
-    }
-    if (Q.csWait || N.stage != "idle" || (v.tickAt && t < *v.tickAt))
-        return;
-    if (N.wsp && N.wsp->run)
-        return;
-    v.tickAt = t + 10;
-    auto cur = svSigs(v);
+    v.names = names;
     std::vector<std::string> ch;
     if (v.base)
         for (auto &kv : cur)
@@ -1076,6 +1051,114 @@ void svTick()
     v.base = cur;
     if (first || !ch.empty())
         svSave(v);
+}
+
+void svRec(int n, const std::string &wp = "-", const std::string *apText = nullptr)
+{
+    if (fl("n7sv") != 1 || !client())
+        return;
+    Sv &v = svSt();
+    Sv::PendingRec rp;
+    rp.n = n;
+    rp.wp = wp.empty() ? "-" : wp;
+    rp.cid = Q.apCid ? *Q.apCid : "-";
+    rp.wc = Q.apW;
+    rp.pos = lastPos();
+    rp.at = now();
+    if (apText)
+        rp.ap = *apText;
+    else if (!E->readText("client_applied.txt", rp.ap))
+        rp.ap.clear();
+    v.scanSeq = 0;
+    uint64_t seq = 0;
+    if (E->svScanStart(seq) && seq != 0)
+    {
+        rp.seq = seq;
+        v.recPend = std::move(rp);
+        return;
+    }
+    auto cur = svSigs(v);
+    svFinishRec(v, rp, v.names, std::move(cur), true);
+}
+
+void n7FollowImpl();
+
+void svTick()
+{
+    if (fl("n7sv") != 1 || !client() || fl("csave") != 1)
+        return;
+    Sv &v = svSt();
+    double t = now();
+    if (v.recPend)
+    {
+        bool done = false;
+        Env::SvScanResult res;
+        if (!E->svScanPoll(v.recPend->seq, done, res))
+        {
+            v.recPend.reset();
+        }
+        else if (done)
+        {
+            Sv::PendingRec rp = std::move(*v.recPend);
+            v.recPend.reset();
+            if (res.ok)
+                svFinishRec(v, rp, res.names, std::move(res.sigs), false);
+        }
+        if (v.recPend)
+            return;
+    }
+    if (N.svPend)
+    {
+        if (Q.csWait && t < *N.svPend + 15)
+            return;
+        N.svPend.reset();
+        bool die = N.svDie;
+        N.svDie = false;
+        N.svGo = true;
+        L("save.follow act=resume why=csave_done_or_15s");
+        n7FollowImpl();
+        N.svGo = false;
+        if (N.stage == "idle" && N.early)
+        {
+            N.early.reset();
+            N.dieGo = die;
+            L("save.early act=defer why=follow_not_started");
+        }
+        return;
+    }
+    if (v.scanSeq != 0)
+    {
+        bool done = false;
+        Env::SvScanResult res;
+        if (!E->svScanPoll(v.scanSeq, done, res))
+        {
+            v.scanSeq = 0;
+            v.tickAt = t + 10;
+            return;
+        }
+        if (!done)
+            return;
+        v.scanSeq = 0;
+        v.tickAt = t + 10;
+        if (Q.csWait || N.stage != "idle" || (N.wsp && N.wsp->run))
+            return;
+        if (res.ok)
+            svApplyDrift(v, res.names, res.sigs);
+        return;
+    }
+    if (Q.csWait || N.stage != "idle" || (v.tickAt && t < *v.tickAt))
+        return;
+    if (N.wsp && N.wsp->run)
+        return;
+    uint64_t seq = 0;
+    if (E->svScanStart(seq) && seq != 0)
+    {
+        v.scanSeq = seq;
+        return;
+    }
+    v.tickAt = t + 10;
+    auto cur = svSigs(v);
+    svApplyDrift(v, v.names, cur);
 }
 
 const Row *newestRow(const Sv &v)
@@ -3487,7 +3570,7 @@ bool leaveWait()
     if (!Q.lvOn)
         return false;
     double t = now();
-    if (!Q.csWait)
+    if (!Q.csWait && !V.recPend)
     {
         Q.lvOn = false;
         L(F("save.leave act=done ok=%d elapsed_s=%.1f", Q.csRefused ? 0 : 1, t - Q.lvAt));

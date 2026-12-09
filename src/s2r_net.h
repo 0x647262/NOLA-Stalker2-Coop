@@ -1,4 +1,5 @@
 #pragma once
+#include "s2r_bin.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -74,11 +75,11 @@ namespace proto
 {
 constexpr int PROTO = 2;
 constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9,
-                  T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13;
+                  T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13, T_NPCB = 14, T_STR = 15;
 constexpr int MAXV = 4;
 constexpr size_t MTU_SAFE = 1150; // wire datagram size cap when peer supports T_FRAG (diagnostic threshold otherwise;
                                   // fits EOS 1170 B + VPN/PPPoE)
-constexpr int DG_TYPES = 14;
+constexpr int DG_TYPES = 16;
 constexpr size_t FRAG_HDR = 10;                    // "S2" | PROTO | T_FRAG | u32 msg_id (LE) | u8 idx | u8 total
 constexpr size_t FRAG_SLICE = MTU_SAFE - FRAG_HDR; // 1140 B max payload per TX wire fragment
 constexpr size_t FRAG_SLICE_RX_MAX = 1190;         // RX accepts legacy 1200 B MTU peers (1200 - FRAG_HDR)
@@ -174,7 +175,9 @@ class Sender
     Err split_n(std::string_view txt, double now, const std::vector<const AppCache *> &haves,
                 std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
                 const std::vector<std::string> *strip_tags = nullptr, int *budget_dropped = nullptr,
-                bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr);
+                bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr,
+                const std::vector<bool> *bin_views = nullptr,
+                std::vector<std::pair<std::string, std::string>> *nn_nl_out = nullptr, bool netbin_cap = false);
     const std::set<std::string> &local_need() const
     {
         return local_need_;
@@ -182,6 +185,18 @@ class Sender
     const std::string &sid() const
     {
         return sid_;
+    }
+    double host_x() const
+    {
+        return host_x_;
+    }
+    double host_y() const
+    {
+        return host_y_;
+    }
+    double host_z() const
+    {
+        return host_z_;
     }
 
     // Diagnostic only (P1.1a): x1 lengths and per-tag payload maxima per header index.
@@ -213,6 +228,7 @@ class Sender
     std::array<std::map<std::string, size_t>, MAXV> x1_tags_{};
     std::array<size_t, MAXV> x1_len_{};
     std::array<uint64_t, MAXV> hdr_wseq_{};
+    double host_x_ = 0.0, host_y_ = 0.0, host_z_ = 0.0;
 };
 
 class Assembler
@@ -229,7 +245,27 @@ class Assembler
     AppCache apps;
     size_t npc_count() const
     {
-        return npcs_.size();
+        return npcs_.size() + bin_dec_.npc_count();
+    }
+    bool bin_str_missing() const
+    {
+        return bin_str_.has_missing();
+    }
+    bool build_bin_str_req(std::string &out_dg) const
+    {
+        return bin_str_.build_req(out_dg);
+    }
+    bool bin_dec_dirty() const
+    {
+        return bin_dec_.has_pending_render();
+    }
+    const bin::NpcBinDecoder &bin_dec() const
+    {
+        return bin_dec_;
+    }
+    const bin::StrTable &bin_str() const
+    {
+        return bin_str_;
     }
     const js::V *hdr() const
     {
@@ -261,6 +297,8 @@ class Assembler
     double last_iat_ms_ = 0;
     js::V hdr_;
     std::unordered_map<std::string, Npc> npcs_;
+    bin::StrTable bin_str_;
+    bin::NpcBinDecoder bin_dec_;
 };
 
 struct SxStats
@@ -365,6 +403,7 @@ struct Config
     double peer_gap = 0.1;
     std::set<std::string> relay_tags;
     std::string disc_name;
+    bool netbin = false;
 };
 
 struct RosterEnt
@@ -402,6 +441,7 @@ struct Stats
     uint64_t disc_rx = 0, disc_tx = 0;
     uint64_t tag_drop = 0, last_drop = 0; // optional x1 tags removed by the all-tag budget
     uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
+    uint64_t p0_tx = 0, p1_tx = 0, p2_tx = 0, p2_starve_saves = 0;
     uint64_t rxmax = 0; // largest datagram received (non-hub: the single peer)
     uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
     int x1budget[proto::MAXV] = {}; // per-view x1 byte budget measured from that peer
@@ -437,6 +477,8 @@ class Net
     Stats stats() const;
     int x1_budget(int view) const;
     const Config &config() const;
+    void set_netbin(bool on);
+    bool netbin() const;
 
   private:
     struct Impl;

@@ -19,11 +19,14 @@
 #include "nola_utf.h"
 
 #include <Windows.h>
+#include <atomic>
+#include <cctype>
 #include <clocale>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -335,9 +338,206 @@ class XEnv : public Env
         long long size = -1;
         std::string tail16;
     };
+    std::mutex statMu_;
     std::unordered_map<std::string, StatTailCacheEnt> statCache_;
     uint64_t statHits_ = 0;
     uint64_t statMisses_ = 0;
+
+    std::mutex scanMu_;
+    PTP_WORK scanWork_ = nullptr;
+    std::atomic<bool> scanStop_{false};
+    bool scanRunning_ = false;
+    uint64_t scanReqSeq_ = 0;
+    uint64_t scanDoneSeq_ = 0;
+    SvScanResult scanResult_;
+
+    void initAsync()
+    {
+        std::lock_guard<std::mutex> lk(scanMu_);
+        scanStop_.store(false, std::memory_order_release);
+        if (!scanWork_)
+            scanWork_ = CreateThreadpoolWork(&svScanCb, this, nullptr);
+    }
+
+    void shutdownAsync()
+    {
+        scanStop_.store(true, std::memory_order_release);
+        PTP_WORK w = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(scanMu_);
+            w = scanWork_;
+            scanWork_ = nullptr;
+        }
+        if (w)
+        {
+            WaitForThreadpoolWorkCallbacks(w, TRUE);
+            CloseThreadpoolWork(w);
+        }
+    }
+
+    bool statTailWithMeta(const std::string &path, const std::wstring &w, uint64_t mt, long long fsz, long long &size,
+                          std::string &tail16)
+    {
+        uint64_t hits = 0, misses = 0;
+        size_t entries = 0;
+        {
+            std::lock_guard<std::mutex> lk(statMu_);
+            auto it = statCache_.find(path);
+            if (it != statCache_.end() && it->second.mtime == mt && it->second.size == fsz)
+            {
+                size = it->second.size;
+                tail16 = it->second.tail16;
+                hits = ++statHits_;
+                misses = statMisses_;
+                entries = statCache_.size();
+                if (nola::diag::enabled())
+                    nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
+                        return "save.stat_cache hits=" + std::to_string(hits) + " misses=" + std::to_string(misses) +
+                               " entries=" + std::to_string(entries);
+                    });
+                return true;
+            }
+            misses = ++statMisses_;
+        }
+        HANDLE h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+        {
+            std::lock_guard<std::mutex> lk(statMu_);
+            statCache_.erase(path);
+            return false;
+        }
+        LARGE_INTEGER sz{};
+        FILETIME ft{};
+        bool ok = GetFileSizeEx(h, &sz) != 0 && GetFileTime(h, nullptr, nullptr, &ft) != 0;
+        tail16.clear();
+        if (ok)
+        {
+            size = sz.QuadPart;
+            if (size >= 16)
+            {
+                LARGE_INTEGER off;
+                off.QuadPart = size - 16;
+                char buf[16];
+                DWORD got = 0;
+                ok = SetFilePointerEx(h, off, nullptr, FILE_BEGIN) && ReadFile(h, buf, 16, &got, nullptr) && got == 16;
+                if (ok)
+                    tail16.assign(buf, 16);
+            }
+        }
+        CloseHandle(h);
+        {
+            std::lock_guard<std::mutex> lk(statMu_);
+            if (ok)
+            {
+                if (statCache_.size() > 512)
+                    statCache_.clear();
+                const uint64_t hmt = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+                statCache_[path] = StatTailCacheEnt{hmt, size, tail16};
+            }
+            else
+            {
+                statCache_.erase(path);
+            }
+            hits = statHits_;
+            misses = statMisses_;
+            entries = statCache_.size();
+        }
+        if (nola::diag::enabled())
+            nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
+                return "save.stat_cache hits=" + std::to_string(hits) + " misses=" + std::to_string(misses) +
+                       " entries=" + std::to_string(entries);
+            });
+        return ok;
+    }
+
+    SvScanResult runSvScan()
+    {
+        SvScanResult res;
+        std::string dir, stamp, plat;
+        if (!s2n_save_api_info(&dir, &stamp, &plat, nullptr) || dir.empty())
+            return res;
+        std::string folder = saveFolder();
+        std::string dataDir = dir + (plat.empty() ? std::string("STEAM") : plat) + "\\" + folder + "\\Data\\";
+        std::wstring wDataDir = wide(dataDir);
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((wDataDir + L"*.sav").c_str(), &fd);
+        res.ok = true;
+        if (h == INVALID_HANDLE_VALUE)
+            return res;
+        do
+        {
+            if (scanStop_.load(std::memory_order_acquire))
+            {
+                FindClose(h);
+                res.ok = false;
+                return res;
+            }
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            std::wstring fn = fd.cFileName;
+            if (fn.size() != 36)
+                continue;
+            bool hexOk = true;
+            std::string guid;
+            guid.reserve(32);
+            for (size_t i = 0; i < 32; ++i)
+            {
+                wchar_t c = fn[i];
+                if (c >= 0x80 || !std::isxdigit(static_cast<unsigned char>(c)))
+                {
+                    hexOk = false;
+                    break;
+                }
+                guid.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+            }
+            if (!hexOk)
+                continue;
+            const uint64_t mt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+            const long long fsz = (long long)(((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+            const std::string fullPath = dataDir + guid + ".sav";
+            long long size = 0;
+            std::string tail;
+            res.names.push_back(guid);
+            if (statTailWithMeta(fullPath, wDataDir + fn, mt, fsz, size, tail))
+            {
+                long long hh = 0;
+                for (unsigned char c : tail)
+                    hh = (hh * 31 + c) % 2147483647LL;
+                res.sigs[guid] = std::to_string(size) + ":" + std::to_string(hh);
+            }
+            else
+            {
+                res.sigs[guid] = "-";
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        return res;
+    }
+
+    static VOID CALLBACK svScanCb(PTP_CALLBACK_INSTANCE, PVOID ctx, PTP_WORK)
+    {
+        auto *self = static_cast<XEnv *>(ctx);
+        for (;;)
+        {
+            uint64_t seq = 0;
+            {
+                std::lock_guard<std::mutex> lk(self->scanMu_);
+                if (self->scanStop_.load(std::memory_order_acquire) || self->scanReqSeq_ <= self->scanDoneSeq_)
+                {
+                    self->scanRunning_ = false;
+                    return;
+                }
+                seq = self->scanReqSeq_;
+            }
+            SvScanResult res = self->runSvScan();
+            {
+                std::lock_guard<std::mutex> lk(self->scanMu_);
+                self->scanResult_ = std::move(res);
+                self->scanDoneSeq_ = seq;
+            }
+        }
+    }
 
     x0::Ref pawnRef(Id a)
     {
@@ -412,7 +612,10 @@ class XEnv : public Env
     }
     bool writeAbs(const std::string &path, const std::string &bytes) override
     {
-        statCache_.erase(path);
+        {
+            std::lock_guard<std::mutex> lk(statMu_);
+            statCache_.erase(path);
+        }
         std::wstring w = wide(path);
         if (!x0::write_bin(w, bytes, true))
         {
@@ -422,7 +625,10 @@ class XEnv : public Env
             });
             return false;
         }
-        statCache_.erase(path);
+        {
+            std::lock_guard<std::mutex> lk(statMu_);
+            statCache_.erase(path);
+        }
         WIN32_FILE_ATTRIBUTE_DATA a;
         if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &a))
         {
@@ -445,6 +651,7 @@ class XEnv : public Env
     }
     void statTailInvalidate(const std::string &path) override
     {
+        std::lock_guard<std::mutex> lk(statMu_);
         if (path.empty())
             statCache_.clear();
         else
@@ -457,74 +664,55 @@ class XEnv : public Env
         HANDLE fh = FindFirstFileW(w.c_str(), &fd);
         if (fh == INVALID_HANDLE_VALUE)
         {
+            std::lock_guard<std::mutex> lk(statMu_);
             statCache_.erase(path);
             return false;
         }
         FindClose(fh);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
+            std::lock_guard<std::mutex> lk(statMu_);
             statCache_.erase(path);
             return false;
         }
         const uint64_t mt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
         const long long fsz = (long long)(((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
-        auto it = statCache_.find(path);
-        if (it != statCache_.end() && it->second.mtime == mt && it->second.size == fsz)
-        {
-            size = it->second.size;
-            tail16 = it->second.tail16;
-            ++statHits_;
-            if (nola::diag::enabled())
-                nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
-                    return "save.stat_cache hits=" + std::to_string(statHits_) +
-                           " misses=" + std::to_string(statMisses_) + " entries=" + std::to_string(statCache_.size());
-                });
-            return true;
-        }
-        ++statMisses_;
-        HANDLE h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE)
-        {
-            statCache_.erase(path);
+        return statTailWithMeta(path, w, mt, fsz, size, tail16);
+    }
+    bool svScanStart(uint64_t &seq) override
+    {
+        seq = 0;
+        if (scanStop_.load(std::memory_order_acquire))
             return false;
-        }
-        LARGE_INTEGER sz{};
-        FILETIME ft{};
-        bool ok = GetFileSizeEx(h, &sz) != 0 && GetFileTime(h, nullptr, nullptr, &ft) != 0;
-        tail16.clear();
-        if (ok)
+        std::lock_guard<std::mutex> lk(scanMu_);
+        if (scanStop_.load(std::memory_order_acquire))
+            return false;
+        if (!scanWork_)
+            scanWork_ = CreateThreadpoolWork(&svScanCb, this, nullptr);
+        if (!scanWork_)
+            return false;
+        seq = ++scanReqSeq_;
+        if (!scanRunning_)
         {
-            size = sz.QuadPart;
-            if (size >= 16)
-            {
-                LARGE_INTEGER off;
-                off.QuadPart = size - 16;
-                char buf[16];
-                DWORD got = 0;
-                ok = SetFilePointerEx(h, off, nullptr, FILE_BEGIN) && ReadFile(h, buf, 16, &got, nullptr) && got == 16;
-                if (ok)
-                    tail16.assign(buf, 16);
-            }
+            scanRunning_ = true;
+            SubmitThreadpoolWork(scanWork_);
         }
-        CloseHandle(h);
-        if (ok)
-        {
-            if (statCache_.size() > 512)
-                statCache_.clear();
-            const uint64_t hmt = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-            statCache_[path] = StatTailCacheEnt{hmt, size, tail16};
-        }
-        else
-        {
-            statCache_.erase(path);
-        }
-        if (nola::diag::enabled())
-            nola::diag::note("P1|save|statTail", "cache", x0::now(), [&] {
-                return "save.stat_cache hits=" + std::to_string(statHits_) + " misses=" + std::to_string(statMisses_) +
-                       " entries=" + std::to_string(statCache_.size());
-            });
-        return ok;
+        return true;
+    }
+    bool svScanPoll(uint64_t seq, bool &done, SvScanResult &out) override
+    {
+        done = false;
+        out = {};
+        if (seq == 0)
+            return false;
+        std::lock_guard<std::mutex> lk(scanMu_);
+        if (seq > scanReqSeq_ || scanDoneSeq_ > seq)
+            return false;
+        if (scanDoneSeq_ < seq)
+            return true;
+        done = true;
+        out = scanResult_;
+        return true;
     }
     bool saveInfo(std::string &dir, std::string &stamp, std::string &plat, std::string &newest) override
     {
@@ -1217,6 +1405,8 @@ void qh_tick()
 
 X0_MODULE(save)
 {
+    s2m_save::g_xenv.initAsync();
+    x0::hot::on_shutdown([] { s2m_save::g_xenv.shutdownAsync(); });
     s2m_save::bind(&s2m_save::g_xenv);
     x0::on_role(x0::Mod::save, [](const std::string &, const std::string &) { s2m_save::roleChanged(); });
     s2m::damage::links().die_follow = [] {

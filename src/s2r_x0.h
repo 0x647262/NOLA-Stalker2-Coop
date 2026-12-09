@@ -31,4 +31,5 @@ std::string x0_session_peer();
 bool x0_dormant();
 bool x0_stats(Stats &out);
 void x0_world(const std::string &w);
+void x0_set_netbin(bool on);
 } // namespace s2r

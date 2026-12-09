@@ -2510,10 +2510,14 @@ inline bool headers_over(const std::vector<std::string> &hdrs, const std::vector
 
 inline Sender::Err split_budget(Sender &snd, std::string_view txt, double now, const std::vector<const AppCache *> &hv,
                                 std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
-                                int &dropped, bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr)
+                                int &dropped, bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr,
+                                const std::vector<bool> *bin_views = nullptr,
+                                std::vector<std::pair<std::string, std::string>> *nn_nl_out = nullptr,
+                                bool netbin_cap = false)
 {
     dropped = 0;
-    return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked, no_budget);
+    return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked, no_budget, bin_views,
+                       nn_nl_out, netbin_cap);
 }
 
 Sender::Err Sender::split(std::string_view txt, double now, const AppCache &have, std::vector<std::string> &out,
@@ -2535,10 +2539,13 @@ Sender::Err Sender::split(std::string_view txt, double now, const AppCache &have
 Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<const AppCache *> &haves,
                             std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
                             const std::vector<std::string> *strip_tags, int *budget_dropped, bool utf8_checked,
-                            const std::vector<bool> *no_budget)
+                            const std::vector<bool> *no_budget, const std::vector<bool> *bin_views,
+                            std::vector<std::pair<std::string, std::string>> *nn_nl_out, bool netbin_cap)
 {
     common.clear();
     hdrs.assign(haves.size(), std::string());
+    if (nn_nl_out)
+        nn_nl_out->assign(haves.size(), {});
     V m;
     if (!(utf8_checked ? js::parse_checked(txt, m, nullptr) : js::parse(txt, m)))
         return Err::json;
@@ -2613,10 +2620,42 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
     V sid = get_or_null(m, "sid");
     sid_ = js::py_str(sid);
     V f = get_or_null(m, "f");
+    if (const V *vx_p = m.get("x"); vx_p && vx_p->is_num())
+        host_x_ = vx_p->num();
+    if (const V *vy_p = m.get("y"); vy_p && vy_p->is_num())
+        host_y_ = vy_p->num();
+    if (const V *vz_p = m.get("z"); vz_p && vz_p->is_num())
+        host_z_ = vz_p->num();
     std::array<uint64_t, MAXV> cur_wseq{};
     for (size_t hi = 0; hi < haves.size() && hi < (size_t)MAXV; ++hi)
         if (haves[hi])
             cur_wseq[hi] = ++hdr_wseq_[hi];
+    std::vector<std::string> bin_x1(haves.size());
+    std::vector<bool> has_bin_x1(haves.size(), false);
+    if (bin_views)
+    {
+        for (size_t hi = 0; hi < haves.size(); ++hi)
+        {
+            if (!haves[hi] || hi >= bin_views->size() || !(*bin_views)[hi])
+                continue;
+            const V *xv = (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) ? &vx1.a[hi - 1]
+                                                                                                      : m.get("x1");
+            if (xv && xv->t == V::string && !xv->s.empty())
+            {
+                std::string stripped, nn_p, nl_p;
+                if (bin::extract_nn_nl(xv->s, stripped, nn_p, nl_p))
+                {
+                    bin_x1[hi] = std::move(stripped);
+                    has_bin_x1[hi] = true;
+                    if (nn_nl_out && hi < nn_nl_out->size())
+                    {
+                        (*nn_nl_out)[hi].first = std::move(nn_p);
+                        (*nn_nl_out)[hi].second = std::move(nl_p);
+                    }
+                }
+            }
+        }
+    }
     auto build_hdrs = [&](const std::vector<std::string> *st, bool skip_no_budget) {
         for (size_t hi = 0; hi < haves.size(); ++hi)
         {
@@ -2637,11 +2676,13 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
             V mm = m;
             mm.set("need", V::Str(std::move(joined)));
             mm.set("ids", ids);
-            mm.set("frag", V::Int(1));
+            mm.set("frag", V::Int(netbin_cap ? 2 : 1));
             if (hi < (size_t)MAXV && cur_wseq[hi] > 0)
                 mm.set("ws", V::Int((int64_t)cur_wseq[hi]));
             if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string)
                 mm.set("x1", vx1.a[hi - 1]);
+            if (has_bin_x1[hi])
+                mm.set("x1", V::Str(bin_x1[hi]));
             std::string x1v;
             if (const V *xv = mm.get("x1"); xv && xv->t == V::string)
                 x1v = xv->s;
@@ -2733,6 +2774,33 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
 
 Assembler::Err Assembler::feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out)
 {
+    uint8_t btyp = 0;
+    if (bin::is_bin_pkt(data, btyp))
+    {
+        if (typ_out)
+            *typ_out = btyp;
+        if (btyp == T_STR)
+        {
+            if (bin::is_str_request(data))
+                return Err::none;
+            if (!bin_str_.feed_defs(data))
+            {
+                msg = "corrupt T_STR";
+                return Err::corrupt;
+            }
+            bin_dec_.resolve_pending(bin_str_);
+            return Err::none;
+        }
+        if (btyp == T_NPCB)
+        {
+            if (!bin_dec_.feed(data, bin_str_, now))
+            {
+                msg = "corrupt T_NPCB";
+                return Err::corrupt;
+            }
+            return Err::none;
+        }
+    }
     uint8_t typ = 0;
     V obj;
     Unpack u = unpack(data, typ, obj, msg);
@@ -2760,6 +2828,8 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             if (!same_sid)
             {
                 npcs_.clear();
+                bin_dec_.reset();
+                bin_str_.reset(0);
                 has_ws_ = false;
                 last_hdr_at_ = -1;
                 last_iat_ms_ = 0;
@@ -2941,11 +3011,14 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
         }
         out.push_back(']');
     };
+    std::string bin_nn, bin_nl;
+    if (bin_dec_.has_pending_render())
+        bin_dec_.take_rendered_tags(bin_nn, bin_nl);
     out.clear();
-    out.reserve(4096);
+    out.reserve(4096 + bin_nn.size() + bin_nl.size());
     out.push_back('{');
     bool first_kv = true;
-    bool wrote_pid = false, wrote_apps = false, wrote_npcs = false;
+    bool wrote_pid = false, wrote_apps = false, wrote_npcs = false, wrote_x1 = false;
     auto next_key = [&](const std::string &key) {
         if (!first_kv)
             out.append(", ", 2);
@@ -2973,14 +3046,31 @@ bool Assembler::render(const std::set<std::string> &local_need, double now, doub
             emit_npcs();
             wrote_npcs = true;
         }
+        else if (kv.first == "x1" && kv.second.t == V::string && (!bin_nn.empty() || !bin_nl.empty()))
+        {
+            std::string merged;
+            merged.reserve(kv.second.s.size() + bin_nn.size() + bin_nl.size());
+            merged.append(kv.second.s);
+            merged.append(bin_nn);
+            merged.append(bin_nl);
+            js::dump_str(merged, out);
+            wrote_x1 = true;
+        }
         else if (dx != 0 && kv.first == "x" && kv.second.is_num())
         {
             js::dump(V::Real(kv.second.num() + dx), out, false);
         }
         else
         {
+            if (kv.first == "x1")
+                wrote_x1 = true;
             js::dump(kv.second, out, false);
         }
+    }
+    if (!wrote_x1 && (!bin_nn.empty() || !bin_nl.empty()))
+    {
+        next_key("x1");
+        js::dump_str(bin_nn + bin_nl, out);
     }
     if (pid >= 0 && !wrote_pid)
     {
@@ -3874,6 +3964,28 @@ bool hdr_has_frag(const V &h)
     return v && py_int(*v, fv) && fv >= 1;
 }
 
+bool hdr_netbin_val(const V &h, bool /*def*/)
+{
+    const V *v = h.get("frag");
+    int64_t fv = 0;
+    return v && py_int(*v, fv) && fv >= 2;
+}
+
+bool hdr_pos(const V *h, double &x, double &y, double &z)
+{
+    if (!h)
+        return false;
+    const V *vx = h->get("x");
+    const V *vy = h->get("y");
+    const V *vz = h->get("z");
+    if (!vx || !vy || !vz || !vx->is_num() || !vy->is_num() || !vz->is_num())
+        return false;
+    x = vx->num();
+    y = vy->num();
+    z = vz->num();
+    return true;
+}
+
 std::string roster_json(const Roster &r)
 {
     V o = V::Object();
@@ -3970,12 +4082,16 @@ struct Hub
         uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
         size_t hdr_over = 0;
         bool peer_frag = (proto::PROTO >= 2);
+        bool peer_netbin = false;
         proto::FragRing frag_rx;
         uint32_t frag_seq = 0;
         uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
         int sx_win = proto::SX_WIN;
         double sx_until = 0.0, sx_backoff = 0.0;
         nola::StrMap<double> fwd;
+        bin::RecipientEncoder bin_enc;
+        bin::LaneScheduler lanes;
+        double last_str_req_at = -1e9;
     };
     struct PreFrag
     {
@@ -4014,6 +4130,9 @@ struct Hub
     proto::SxStats sxs;
     uint64_t peer_tx = 0, roster_tx = 0, full_tx = 0, app_fwd = 0, byes_rx = 0;
     uint64_t pre_frag_rx_ok = 0, pre_frag_rx_drop = 0;
+    bin::StrInterner bin_str;
+    std::string bin_sid;
+    bool was_netbin = false;
 
     explicit Hub(const Config &k)
         : cfg(k), max(std::clamp(k.maxclients, 1, proto::MAXV)), c((size_t)std::clamp(k.maxclients, 1, proto::MAXV))
@@ -4061,6 +4180,9 @@ struct Hub
         k.akey = ak;
         k.sid = sid;
         k.last_rx = now;
+        k.peer_netbin = false;
+        k.bin_enc.reset(bin_str.epoch());
+        k.lanes.reset();
         by_addr[ak] = i;
         refused.erase(ak);
         roster_dirty = true;
@@ -4259,6 +4381,7 @@ struct Hub
                 }
                 if (hdr_has_frag(obj))
                     c[(size_t)i].peer_frag = true;
+                c[(size_t)i].peer_netbin = hdr_netbin_val(obj, false);
             }
             else if (typ == proto::T_SXW)
             {
@@ -4313,6 +4436,28 @@ struct Hub
         if (typ == proto::T_SXI || typ == proto::T_SXC || typ == proto::T_PEER || typ == proto::T_ROSTER ||
             typ == proto::T_FULL)
             return;
+        if (typ == proto::T_STR && bin::is_str_request(data))
+        {
+            if (k.bin_enc.str_peer.on_request(data))
+            {
+                std::vector<std::string> p0, p1;
+                k.bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
+                for (auto &d : p0)
+                    k.lanes.push(bin::kLaneP0, std::move(d));
+                for (auto &d : p1)
+                    k.lanes.push(bin::kLaneP1, std::move(d));
+                TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
+                uint64_t dummy_tot = 0;
+                auto tx_wire = [&](const std::string &wdg) -> bool {
+                    return tx_wire_account(wdg, i, k.peer_frag, st, dummy_tot, &kst,
+                                           [&](const std::string &dg) { return send(dg, k.addr); });
+                };
+                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
+                    proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
+                });
+            }
+            return;
+        }
         static constexpr double kNpcCoalesceS = 0.003;
         std::string msg;
         uint64_t h0 = k.asmb.hdr_n;
@@ -4322,10 +4467,18 @@ struct Hub
         {
             st.recv++;
             tot_recv++;
-            if (ftyp == proto::T_NPC)
+            if (ftyp == proto::T_NPC || (ftyp == proto::T_NPCB && bin::npcb_lane(data) != bin::kLaneP0))
             {
                 if (!k.dirty && k.npc_render_at < 0.0)
                     k.npc_render_at = now + kNpcCoalesceS;
+            }
+            else if (ftyp == proto::T_STR)
+            {
+                if (k.asmb.bin_dec_dirty())
+                {
+                    k.dirty = true;
+                    k.npc_render_at = -1.0;
+                }
             }
             else
             {
@@ -4337,6 +4490,7 @@ struct Hub
                 {
                     if (hdr_has_frag(*h))
                         k.peer_frag = true;
+                    k.peer_netbin = hdr_netbin_val(*h, k.peer_netbin);
                     std::string sid = js::py_str(proto::get_or_null(*h, "sid"));
                     if (sid != k.sid)
                     {
@@ -4496,7 +4650,7 @@ struct Hub
     }
 
     proto::Sender::Err out(proto::Sender &snd, const std::string &txt, double now, Stats &st, uint64_t &tot_sent,
-                           std::string &msg)
+                           std::string &msg, bool netbin_on)
     {
         auto extract_nonce = [&] {
             size_t h = txt.find("#H:");
@@ -4533,20 +4687,46 @@ struct Hub
             }
             return proto::Sender::Err::none;
         }
+        if (netbin_on != was_netbin)
+        {
+            was_netbin = netbin_on;
+            if (netbin_on)
+            {
+                bin_str.reset();
+                for (auto &k : c)
+                    if (k.used)
+                    {
+                        k.bin_enc.reset(bin_str.epoch());
+                        k.lanes.reset();
+                    }
+            }
+        }
         std::vector<const proto::AppCache *> hv((size_t)max, nullptr);
         std::vector<bool> no_budget((size_t)max, false);
+        std::vector<bool> bin_views((size_t)max, false);
         for (int i = 0; i < max; ++i)
             if (c[(size_t)i].used)
             {
                 hv[(size_t)i] = &c[(size_t)i].asmb.apps;
                 no_budget[(size_t)i] = c[(size_t)i].peer_frag;
+                bin_views[(size_t)i] = netbin_on && c[(size_t)i].peer_netbin;
             }
         std::vector<std::string> common, hdrs;
+        std::vector<std::pair<std::string, std::string>> nn_nl;
         int dropped = 0;
-        auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget);
+        auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget, &bin_views,
+                                     &nn_nl, netbin_on);
         if (e != proto::Sender::Err::none)
             return e;
         sid = snd.sid();
+        if (netbin_on && sid != bin_sid)
+        {
+            bin_sid = sid;
+            bin_str.reset();
+            for (auto &k : c)
+                if (k.used)
+                    k.bin_enc.reset(bin_str.epoch());
+        }
         if (dropped)
         {
             st.tag_drop += (uint64_t)dropped;
@@ -4569,9 +4749,34 @@ struct Hub
             auto tx = [&](const std::string &dg) {
                 proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
             };
-            tx(hdrs[(size_t)i]);
-            for (auto &d : common)
-                tx(d);
+            if (bin_views[(size_t)i])
+            {
+                k.lanes.push(bin::kLaneP0, std::move(hdrs[(size_t)i]));
+                if ((size_t)i < nn_nl.size() && (!nn_nl[(size_t)i].first.empty() || !nn_nl[(size_t)i].second.empty()))
+                {
+                    bin::NpcSnapshot snap;
+                    bin::parse_nn_nl(nn_nl[(size_t)i].first, nn_nl[(size_t)i].second, snap);
+                    double rx = snd.host_x(), ry = snd.host_y(), rz = snd.host_z();
+                    hdr_pos(k.asmb.hdr(), rx, ry, rz);
+                    std::vector<std::string> p0, p1, p2;
+                    k.bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
+                    for (auto &d : p0)
+                        k.lanes.push(bin::kLaneP0, std::move(d));
+                    for (auto &d : p1)
+                        k.lanes.push(bin::kLaneP1, std::move(d));
+                    for (auto &d : p2)
+                        k.lanes.push(bin::kLaneP2, std::move(d));
+                }
+                for (const auto &d : common)
+                    k.lanes.push(bin::kLaneP2, d);
+                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) { tx(dg); });
+            }
+            else
+            {
+                tx(hdrs[(size_t)i]);
+                for (auto &d : common)
+                    tx(d);
+            }
         }
         return e;
     }
@@ -4664,8 +4869,19 @@ struct Hub
                                 return "net.diag act=appcache_hit pid=" + std::to_string(k.pid) +
                                        " app=" + std::string(hh) + " wire_b=" + std::to_string(pi->second.size());
                             });
-                        if (proto::send_maybe_frag(pi->second, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
-                                                   [&](const std::string &wdg) { return send(wdg, j.addr); }))
+                        bool fwd_ok = false;
+                        if (was_netbin && j.peer_netbin)
+                        {
+                            j.lanes.push(bin::kLaneP2, pi->second);
+                            fwd_ok = true;
+                        }
+                        else
+                        {
+                            fwd_ok = proto::send_maybe_frag(pi->second, j.peer_frag, j.frag_seq, &j.frag_tx_msg,
+                                                            &j.frag_tx_dg,
+                                                            [&](const std::string &wdg) { return send(wdg, j.addr); });
+                        }
+                        if (fwd_ok)
                             ++app_fwd;
                         if (fi != j.fwd.end())
                             fi->second = now;
@@ -4731,11 +4947,29 @@ struct Hub
 
     void tick(double now)
     {
+        Stats st{};
+        uint64_t tot = 0;
+        tick(now, st, tot);
+    }
+
+    void tick(double now, Stats &st, uint64_t &tot_sent)
+    {
         for (int i = 0; i < max; ++i)
         {
             Conn &k = c[(size_t)i];
             if (!k.used)
                 continue;
+            if (!k.lanes.empty())
+            {
+                TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
+                auto tx_wire = [&](const std::string &dg) -> bool {
+                    return tx_wire_account(dg, i, k.peer_frag, st, tot_sent, &kst,
+                                           [&](const std::string &wdg) { return send(wdg, k.addr); });
+                };
+                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
+                    proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
+                });
+            }
             uint64_t d0 = k.frag_rx.rx_drop;
             k.frag_rx.evict_expired(now);
             k.frag_rx_drop += (k.frag_rx.rx_drop - d0);
@@ -5031,6 +5265,7 @@ struct Net::Impl
     std::atomic<bool> stop{false};
     std::atomic<bool> alive{false};
     std::atomic<bool> hubm{false};
+    std::atomic<bool> netbin_on{false};
     HANDLE wake = nullptr;
     std::mutex mo;
     std::string out_text;
@@ -5091,6 +5326,7 @@ bool Net::start(const Config &c, LogFn log)
     p_->bye_req = false;
     p_->bye_done = false;
     p_->hubm = c.role == "host" && c.maxclients > 1;
+    p_->netbin_on.store(c.netbin);
     {
         std::lock_guard<std::mutex> g(p_->mo);
         p_->out_text.clear();
@@ -5268,6 +5504,18 @@ const Config &Net::config() const
     return p_->cfg;
 }
 
+void Net::set_netbin(bool on)
+{
+    p_->netbin_on.store(on);
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+bool Net::netbin() const
+{
+    return p_->netbin_on.load();
+}
+
 void Net::Impl::run()
 {
     auto emit_log = [&](uint8_t lv, const std::string &s) {
@@ -5350,6 +5598,13 @@ void Net::Impl::run()
         frag_rx.reset();
         peer_frag = (proto::PROTO >= 2);
         frag_seq = 0;
+        bool peer_netbin = false;
+        bool was_netbin = false;
+        bin::StrInterner bin_str;
+        bin::RecipientEncoder bin_enc;
+        bin::LaneScheduler lanes;
+        std::string bin_sid;
+        double last_str_req_at = -1e9;
         std::mt19937_64 rng(std::random_device{}());
         std::uniform_real_distribution<double> uni(0.0, 1.0);
         Stats st;
@@ -5564,17 +5819,33 @@ void Net::Impl::run()
                     has_last = true;
                     std::string msg;
                     proto::Sender::Err e;
+                    const bool nb_now = netbin_on.load();
+                    std::vector<std::pair<std::string, std::string>> nn_nl;
+                    bool use_bin_1v1 = false;
                     if (hub)
                     {
-                        e = hub->out(snd, txt, now, st, tot_sent, msg);
+                        e = hub->out(snd, txt, now, st, tot_sent, msg, nb_now);
                     }
                     else
                     {
+                        if (nb_now != was_netbin)
+                        {
+                            was_netbin = nb_now;
+                            if (nb_now)
+                            {
+                                bin_str.reset();
+                                bin_enc.reset(bin_str.epoch());
+                                lanes.reset();
+                            }
+                        }
+                        use_bin_1v1 = nb_now && peer_netbin;
                         std::vector<const proto::AppCache *> hv{&asmb.apps};
                         std::vector<bool> no_budget{peer_frag};
+                        std::vector<bool> bin_views{use_bin_1v1};
                         std::vector<std::string> common, hdrs;
                         int dropped = 0;
-                        e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget);
+                        e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget,
+                                                &bin_views, &nn_nl, nb_now);
                         if (dropped)
                         {
                             st.tag_drop += (uint64_t)dropped;
@@ -5583,6 +5854,12 @@ void Net::Impl::run()
                         dgs.clear();
                         if (e == proto::Sender::Err::none)
                         {
+                            if (use_bin_1v1 && snd.sid() != bin_sid)
+                            {
+                                bin_sid = snd.sid();
+                                bin_str.reset();
+                                bin_enc.reset(bin_str.epoch());
+                            }
                             dgs.reserve(common.size() + 1);
                             dgs.push_back(std::move(hdrs[0]));
                             for (auto &d : common)
@@ -5614,9 +5891,37 @@ void Net::Impl::run()
                                         return false;
                                     });
                             };
-                            for (auto &dg : dgs)
-                                proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
-                                                       tx_wire);
+                            if (use_bin_1v1 && !dgs.empty())
+                            {
+                                lanes.push(bin::kLaneP0, std::move(dgs[0]));
+                                if (!nn_nl.empty() && (!nn_nl[0].first.empty() || !nn_nl[0].second.empty()))
+                                {
+                                    bin::NpcSnapshot snap;
+                                    bin::parse_nn_nl(nn_nl[0].first, nn_nl[0].second, snap);
+                                    double rx = snd.host_x(), ry = snd.host_y(), rz = snd.host_z();
+                                    hdr_pos(asmb.hdr(), rx, ry, rz);
+                                    std::vector<std::string> p0, p1, p2;
+                                    bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
+                                    for (auto &d : p0)
+                                        lanes.push(bin::kLaneP0, std::move(d));
+                                    for (auto &d : p1)
+                                        lanes.push(bin::kLaneP1, std::move(d));
+                                    for (auto &d : p2)
+                                        lanes.push(bin::kLaneP2, std::move(d));
+                                }
+                                for (size_t di = 1; di < dgs.size(); ++di)
+                                    lanes.push(bin::kLaneP2, std::move(dgs[di]));
+                                lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
+                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
+                                                           tx_wire);
+                                });
+                            }
+                            else
+                            {
+                                for (auto &dg : dgs)
+                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
+                                                           tx_wire);
+                            }
                         }
                         if (!cfg.record.empty())
                             fs::append(cfg.record, fs::text_mode(txt + "\n"));
@@ -5775,6 +6080,34 @@ void Net::Impl::run()
                         crx.rx(data, (uint8_t)data[3], now, st);
                         continue;
                     }
+                    if (bin::is_str_request(data))
+                    {
+                        if (bin_enc.str_peer.on_request(data))
+                        {
+                            std::vector<std::string> p0, p1;
+                            bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
+                            for (auto &d : p0)
+                                lanes.push(bin::kLaneP0, std::move(d));
+                            for (auto &d : p1)
+                                lanes.push(bin::kLaneP1, std::move(d));
+                            if (s.valid() && peer_ok)
+                            {
+                                auto tx_wire = [&](const std::string &wdg) -> bool {
+                                    return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr,
+                                                           [&](const std::string &dg) {
+                                                               return sendto(s.get(), dg.data(), (int)dg.size(), 0,
+                                                                             reinterpret_cast<sockaddr *>(&peer),
+                                                                             sizeof(peer)) != SOCKET_ERROR;
+                                                           });
+                                };
+                                lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
+                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
+                                                           tx_wire);
+                                });
+                            }
+                        }
+                        continue;
+                    }
                     std::string msg;
                     uint8_t ftyp = 0;
                     auto e = asmb.feed(data, now, msg, &ftyp);
@@ -5783,14 +6116,26 @@ void Net::Impl::run()
                         if (!from_frag)
                             rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                         if (ftyp == proto::T_HDR)
-                            if (const js::V *h = asmb.hdr(); h && hdr_has_frag(*h))
-                                peer_frag = true;
+                            if (const js::V *h = asmb.hdr())
+                            {
+                                if (hdr_has_frag(*h))
+                                    peer_frag = true;
+                                peer_netbin = hdr_netbin_val(*h, peer_netbin);
+                            }
                         st.recv++;
                         tot_recv++;
-                        if (ftyp == proto::T_NPC)
+                        if (ftyp == proto::T_NPC || (ftyp == proto::T_NPCB && bin::npcb_lane(data) != bin::kLaneP0))
                         {
                             if (!dirty_now && npc_render_at < 0.0)
                                 npc_render_at = now + kNpcCoalesceS;
+                        }
+                        else if (ftyp == proto::T_STR)
+                        {
+                            if (asmb.bin_dec_dirty())
+                            {
+                                dirty_now = true;
+                                npc_render_at = -1.0;
+                            }
                         }
                         else
                         {
@@ -5849,12 +6194,36 @@ void Net::Impl::run()
                         hub->roster_dirty = true;
                     }
                 }
-                hub->tick(now);
+                hub->tick(now, st, tot_sent);
                 hub->render(snd.local_need(), now, cfg.dx,
                             [&](int v, std::string rin) { put_view(v, std::move(rin), now); });
             }
             else
             {
+                if (!lanes.empty() && s.valid() && peer_ok)
+                {
+                    auto tx_wire = [&](const std::string &wdg) -> bool {
+                        return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr, [&](const std::string &dg) {
+                            return sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                          sizeof(peer)) != SOCKET_ERROR;
+                        });
+                    };
+                    lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
+                        proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg, tx_wire);
+                    });
+                }
+                if (asmb.bin_str_missing() && s.valid() && peer_ok && now - last_str_req_at >= 0.10)
+                {
+                    std::string req_dg;
+                    if (asmb.build_bin_str_req(req_dg))
+                    {
+                        last_str_req_at = now;
+                        tx_wire_account(req_dg, 0, peer_frag, st, tot_sent, nullptr, [&](const std::string &dg) {
+                            return sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                          sizeof(peer)) != SOCKET_ERROR;
+                        });
+                    }
+                }
                 uint64_t fd0 = frag_rx.rx_drop;
                 frag_rx.evict_expired(now);
                 st.frag_rx_drop += (frag_rx.rx_drop - fd0);
@@ -5992,8 +6361,8 @@ void Net::Impl::run()
                     r10 += fmt(" dropped_test=%llu", (unsigned long long)st.lost);
                 say(r10);
                 loop_max_ms = 0.0;
-                static const char *DT[] = {"-",   "HDR",  "NPC",    "APP",  "SXW",  "SXI",   "SXC",
-                                           "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG"};
+                static const char *DT[] = {"-",    "HDR",    "NPC",  "APP",  "SXW",   "SXI",  "SXC",  "BYE",
+                                           "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG", "NPCB", "STR"};
                 auto dgstr = [](const uint64_t *n, const uint64_t *mx, std::string &o) {
                     for (int i = 1; i < proto::DG_TYPES; ++i)
                         if (n[i])
@@ -6125,6 +6494,10 @@ void Net::Impl::run()
                 pub.full_rx = crx.full_rx;
                 pub.disc_rx = disc_rx;
                 pub.disc_tx = disc_tx;
+                pub.p0_tx = lanes.stats.p0_tx;
+                pub.p1_tx = lanes.stats.p1_tx;
+                pub.p2_tx = lanes.stats.p2_tx;
+                pub.p2_starve_saves = lanes.stats.p2_starve_saves;
                 if (hub)
                 {
                     pub.stale = 0;
@@ -6132,6 +6505,10 @@ void Net::Impl::run()
                     pub.npcs = 0;
                     pub.frag_tx_msg = 0;
                     pub.frag_tx_dg = 0;
+                    pub.p0_tx = 0;
+                    pub.p1_tx = 0;
+                    pub.p2_tx = 0;
+                    pub.p2_starve_saves = 0;
                     pub.frag_rx_ok = hub->pre_frag_rx_ok;
                     pub.frag_rx_drop = hub->pre_frag_rx_drop;
                     for (auto &k : hub->c)
@@ -6144,6 +6521,10 @@ void Net::Impl::run()
                             pub.frag_tx_dg += k.frag_tx_dg;
                             pub.frag_rx_ok += k.frag_rx_ok;
                             pub.frag_rx_drop += k.frag_rx_drop;
+                            pub.p0_tx += k.lanes.stats.p0_tx;
+                            pub.p1_tx += k.lanes.stats.p1_tx;
+                            pub.p2_tx += k.lanes.stats.p2_tx;
+                            pub.p2_starve_saves += k.lanes.stats.p2_starve_saves;
                         }
                     pub.byes_rx = hub->byes_rx;
                     pub.peer_tx = hub->peer_tx;

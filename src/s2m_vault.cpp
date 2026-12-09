@@ -1,9 +1,12 @@
 #include "s2m_vault.h"
+#include "s2m_csave_logic.h"
 #include "s2m_quest.h"
 #include "s2m_save.h"
 #include "s2m_text.h"
+#include "s2n_save_api.h"
 #include "s2x.h"
 #include "s2x_extern.h"
+#include "s2x_hot.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
 #include "s2x_modsub.h"
@@ -12,12 +15,16 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <optional>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -431,6 +438,135 @@ std::wstring vault_dir()
     return d;
 }
 
+struct CloudMirrorState
+{
+    std::mutex mu;
+    PTP_WORK work = nullptr;
+    std::atomic<bool> stopping{false};
+    bool restoreDone = false;
+    std::wstring lastMirrorDir;
+    std::unordered_map<std::wstring, std::optional<std::string>> pending;
+} CM;
+
+bool is_win_dir(const std::wstring &p)
+{
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+std::wstring resolve_mirror_dir()
+{
+    std::string dir, stamp, plat;
+    if (!s2n_save_api_info(&dir, &stamp, &plat, nullptr) || dir.empty())
+        return {};
+    std::wstring wdir = wide(dir);
+    if (!wdir.empty() && !csx::is_sep(wdir.back()))
+        wdir.push_back(L'\\');
+    std::wstring wcd = wide(x0::fs("coopsavedir", "SaveGamesNOLA"));
+    std::wstring dummy;
+    if (!csx::coop_path(L"SaveGames\\", wcd, dummy))
+        wcd = L"SaveGamesNOLA";
+    std::wstring wplat = wide(plat);
+    if (wplat.empty())
+    {
+        if (is_win_dir(wdir + L"STEAM\\" + wcd + L"\\Host\\NolaMeta") || is_win_dir(wdir + L"STEAM\\" + wcd) ||
+            is_win_dir(wdir + L"STEAM\\SaveGames") || is_win_dir(wdir + L"STEAM"))
+            wplat = L"STEAM";
+        else if (is_win_dir(wdir + L"NULL\\" + wcd + L"\\Host\\NolaMeta") || is_win_dir(wdir + L"NULL\\" + wcd) ||
+                 is_win_dir(wdir + L"NULL\\SaveGames") || is_win_dir(wdir + L"NULL"))
+            wplat = L"NULL";
+        else
+            return {};
+    }
+    return wdir + wplat + L"\\" + wcd + L"\\Host\\NolaMeta\\";
+}
+
+VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
+{
+    while (!CM.stopping.load(std::memory_order_acquire))
+    {
+        std::unordered_map<std::wstring, std::optional<std::string>> batch;
+        {
+            std::lock_guard<std::mutex> lk(CM.mu);
+            if (CM.pending.empty())
+                break;
+            batch.swap(CM.pending);
+        }
+        std::wstring mdir = resolve_mirror_dir();
+        std::wstring bdir = x0::bridge_dir();
+        if (mdir.empty() || bdir.empty())
+            continue;
+        std::filesystem::path mpath(mdir);
+        std::filesystem::path bpath(bdir);
+        for (const auto &kv : batch)
+        {
+            if (CM.stopping.load(std::memory_order_acquire))
+                break;
+            if (kv.second.has_value())
+            {
+                if (cloud::mirror_bytes(mpath, kv.first, *kv.second))
+                {
+                    std::wstring savName;
+                    if (cloud::local_to_mirror_name(kv.first, savName))
+                    {
+                        std::error_code ec;
+                        auto mt = std::filesystem::last_write_time(bpath / kv.first, ec);
+                        if (!ec)
+                            std::filesystem::last_write_time(mpath / savName, mt, ec);
+                    }
+                }
+            }
+            else
+            {
+                cloud::mirror_file(bpath, mpath, kv.first);
+            }
+        }
+    }
+}
+
+void cloud_init_worker()
+{
+    std::lock_guard<std::mutex> lk(CM.mu);
+    CM.stopping.store(false, std::memory_order_release);
+    if (!CM.work)
+        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
+}
+
+void cloud_shutdown_worker()
+{
+    CM.stopping.store(true, std::memory_order_release);
+    PTP_WORK w = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(CM.mu);
+        w = CM.work;
+        CM.work = nullptr;
+        CM.pending.clear();
+    }
+    if (w)
+    {
+        WaitForThreadpoolWorkCallbacks(w, TRUE);
+        CloseThreadpoolWork(w);
+    }
+}
+
+void cloud_enqueue(const std::wstring &localRel, std::optional<std::string> bytes)
+{
+    if (!x0::is_host() || localRel.empty() || CM.stopping.load(std::memory_order_acquire))
+        return;
+    std::wstring savName;
+    if (!cloud::local_to_mirror_name(localRel, savName))
+        return;
+    std::lock_guard<std::mutex> lk(CM.mu);
+    if (CM.stopping.load(std::memory_order_acquire))
+        return;
+    if (!CM.work)
+        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
+    if (!CM.work)
+        return;
+    CM.pending[localRel] = std::move(bytes);
+    SubmitThreadpoolWork(CM.work);
+}
+
 void prune_vault(const std::wstring &dir)
 {
     WIN32_FIND_DATAW fd{};
@@ -618,10 +754,18 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
     if (!tok_ok(ckey, 32) || payload.rfind("V1|", 0) != 0)
         return;
     std::wstring d = vault_dir();
-    bool okLatest = x0::write_text(d + L"latest_" + wide(ckey) + L".txt", payload, true);
+    std::wstring latestName = L"latest_" + wide(ckey) + L".txt";
+    bool okLatest = x0::write_text(d + latestName, payload, true);
+    if (okLatest)
+        cloud_mirror_async(L"vault\\" + latestName, payload);
     bool okExact = false;
     if (hguid != "latest" && tok_ok(hguid, 40))
-        okExact = x0::write_text(d + wide(hguid) + L"_" + wide(ckey) + L".txt", payload, true);
+    {
+        std::wstring exactName = wide(hguid) + L"_" + wide(ckey) + L".txt";
+        okExact = x0::write_text(d + exactName, payload, true);
+        if (okExact)
+            cloud_mirror_async(L"vault\\" + exactName, payload);
+    }
     prune_vault(d);
     ++H.savedN;
     x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d exact=%d latest=%d", view, ckey.c_str(),
@@ -634,6 +778,7 @@ bool host_load_payload(const std::string &hguid, const std::string &ckey, std::s
     src.clear();
     if (!tok_ok(ckey, 32))
         return false;
+    cloud_restore_on_boot();
     std::wstring d = vault_dir();
     if (!hguid.empty() && hguid != "latest" && tok_ok(hguid, 40))
     {
@@ -847,6 +992,7 @@ void host_in_vb(int vi, std::string_view val)
                 hv.stClientVer = H.stash.ver;
                 hv.stRxDoneVer = H.stash.ver;
                 x0::write_text(vault_dir() + L"shared_stash.txt", H.stash.payload, true);
+                cloud_mirror_async(L"vault\\shared_stash.txt", H.stash.payload);
                 x0::logf("stash.ts ok=1 pid=%d view=%d seq=%llu ver=%llu bytes=%zu items=%d", pid, vi,
                          (unsigned long long)seq, (unsigned long long)H.stash.ver, H.stash.payload.size(),
                          count_recs(H.stash.payload));
@@ -1142,6 +1288,7 @@ void host_stash_tick(double now)
             ++H.stash.ver;
             H.stash.hostAppliedVer = H.stash.ver;
             x0::write_text(vault_dir() + L"shared_stash.txt", H.stash.payload, true);
+            cloud_mirror_async(L"vault\\shared_stash.txt", H.stash.payload);
             x0::logf("stash.update ok=1 ver=%llu bytes=%zu items=%d", (unsigned long long)H.stash.ver,
                      H.stash.payload.size(), count_recs(H.stash.payload));
         }
@@ -2179,6 +2326,9 @@ void client_tick()
 
 void init()
 {
+    cloud_init_worker();
+    x0::hot::on_shutdown([] { cloud_shutdown_worker(); });
+    cloud_restore_on_boot();
     s2x_modsub::init();
     x0::own_tag(x0::Mod::save, "VA", [] { return host_out_va(0); });
     x0::own_tag_hub(x0::Mod::save, "VA", [](int v) { return host_out_va(v); });
@@ -2209,6 +2359,12 @@ void init()
         C.ckey = std::move(ckey);
         x0::screen_text_clear("vault");
         x0::screen_text_clear("stash");
+        {
+            std::lock_guard<std::mutex> lk(CM.mu);
+            CM.restoreDone = false;
+        }
+        if (x0::is_host())
+            cloud_restore_on_boot();
     });
     x0::status(x0::Mod::save, [] {
         std::string st;
@@ -2239,6 +2395,7 @@ void host_on_load(const std::string &hguid)
 {
     if (!x0::is_host())
         return;
+    cloud_restore_on_boot();
     if (enabled())
     {
         H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
@@ -2285,7 +2442,9 @@ void host_on_save(const std::string &hguid)
         return;
     if (stash_on() && H.stash.ver > 0 && !H.stash.payload.empty() && tok_ok(hguid, 40))
     {
-        x0::write_text(vault_dir() + wide(hguid) + L"_stash.txt", H.stash.payload, true);
+        std::wstring stashName = wide(hguid) + L"_stash.txt";
+        x0::write_text(vault_dir() + stashName, H.stash.payload, true);
+        cloud_mirror_async(L"vault\\" + stashName, H.stash.payload);
         x0::logf("stash.host_save ok=1 save=%s ver=%llu items=%d", sub8(hguid).c_str(), (unsigned long long)H.stash.ver,
                  count_recs(H.stash.payload));
     }
@@ -2368,4 +2527,48 @@ bool client_restore_pending()
 {
     return x0::is_client() && enabled() && C.rs != RState::none;
 }
+
+void cloud_restore_on_boot()
+{
+    if (!x0::is_host())
+        return;
+    std::wstring mdir = resolve_mirror_dir();
+    std::wstring bdir = x0::bridge_dir();
+    if (mdir.empty() || bdir.empty())
+        return;
+    {
+        std::lock_guard<std::mutex> lk(CM.mu);
+        if (CM.restoreDone && CM.lastMirrorDir == mdir)
+            return;
+        CM.restoreDone = true;
+        CM.lastMirrorDir = mdir;
+    }
+    cloud::RestoreReport rep = cloud::restore_from_mirror(std::filesystem::path(bdir), std::filesystem::path(mdir));
+    for (const auto &f : rep.restoredFiles)
+        x0::logf("vault.cloud_restore file=%s", f.c_str());
+    if (rep.failed > 0)
+        x0::logf(x0::LogLevel::Warn, "vault.cloud_restore ok=0 restored=%d failed=%d", rep.restored, rep.failed);
+}
+
+void cloud_mirror_async(const std::wstring &localRel, const std::string &bytes)
+{
+    cloud_enqueue(localRel, bytes);
+}
+
+void cloud_mirror_file_async(const std::wstring &localRel)
+{
+    cloud_enqueue(localRel, std::nullopt);
+}
 } // namespace s2m_vault
+
+extern "C" void s2m_vault_cloud_mirror_file(const char *rel)
+{
+    if (!rel || !*rel)
+        return;
+    s2m_vault::cloud_mirror_file_async(nola::utf::u2w(rel));
+}
+
+extern "C" void s2m_vault_cloud_ensure_restored()
+{
+    s2m_vault::cloud_restore_on_boot();
+}

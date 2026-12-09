@@ -11,6 +11,7 @@
 #include "nola_seh.h"
 #include "nola_utf.h"
 #include "s2m_csave_logic.h"
+#include "s2m_vault.h"
 #include "s2n_offsets.h"
 #include "s2n_save_api.h"
 #include "s2x.h"
@@ -62,7 +63,9 @@ struct St
 {
     bool tried = false, codeOk = false, newestOk = false;
     bool haveNormal = false;
-    std::wstring normal, coop, coopDir;
+    bool legacyActive = false;
+    bool migrateChecked = false;
+    std::wstring normal, coopHost, coopClient, coopDir, legacyPath;
     csx::Store active = csx::Store::normal;
     bool hasOv = false;
     csx::Store ov = csx::Store::normal;
@@ -171,7 +174,24 @@ using nola::lf_q;
 
 const std::wstring &name_of(csx::Store s)
 {
-    return s == csx::Store::coop ? S().coop : S().normal;
+    switch (s)
+    {
+    case csx::Store::coop_host:
+        return S().coopHost;
+    case csx::Store::coop_client:
+        return S().coopClient;
+    case csx::Store::normal:
+    default:
+        return S().normal;
+    }
+}
+
+const std::wstring &active_path()
+{
+    St &s = S();
+    if (s.legacyActive && !s.legacyPath.empty())
+        return s.legacyPath;
+    return name_of(s.active);
 }
 
 void install()
@@ -187,11 +207,77 @@ void install()
              s.codeOk ? 1 : 0, a ? 1 : 0, r ? 1 : 0, s.newestOk ? 1 : 0, kAssign, kReread, kNewest);
 }
 
-void folder_push(csx::Store st)
+void folder_push_path(const std::wstring &p)
 {
-    std::wstring f = csx::folder_of(name_of(st));
+    std::wstring f = csx::folder_of(p);
     if (!f.empty())
         s2n_save_api_set_folder(&f);
+}
+
+void folder_push(csx::Store st)
+{
+    folder_push_path(name_of(st));
+}
+
+bool is_win_dir(const std::wstring &p)
+{
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool resolve_plat_roots(std::wstring &savedDir, std::vector<std::wstring> &plats)
+{
+    savedDir.clear();
+    plats.clear();
+    std::string dir, stamp, plat;
+    if (!s2n_save_api_info(&dir, &stamp, &plat, nullptr) || dir.empty())
+        return false;
+    savedDir = nola::utf::u2w(dir);
+    if (!savedDir.empty() && !csx::is_sep(savedDir.back()))
+        savedDir.push_back(L'\\');
+    if (is_win_dir(savedDir + L"STEAM"))
+        plats.push_back(L"STEAM");
+    if (is_win_dir(savedDir + L"NULL"))
+        plats.push_back(L"NULL");
+    if (plats.empty())
+        plats.push_back(plat.empty() ? L"STEAM" : nola::utf::u2w(plat));
+    return true;
+}
+
+void run_legacy_migration(const std::wstring &coopDir)
+{
+    if (coopDir.empty())
+        return;
+    std::wstring savedDir;
+    std::vector<std::wstring> plats;
+    if (!resolve_plat_roots(savedDir, plats))
+        return;
+    for (const auto &pl : plats)
+    {
+        csx::MigrateResult r = csx::migrate_legacy_flat_to_host(savedDir + pl + L"\\" + coopDir);
+        if (r.needed)
+            x0::logf(r.ok ? x0::LogLevel::Info : x0::LogLevel::Warn, "csave.migrate ok=%d files=%d failed=%d plat=%s",
+                     r.ok ? 1 : 0, r.files, r.failed, narrow(pl).c_str());
+    }
+}
+
+void prepare_store_dirs(csx::Store to)
+{
+    if (to == csx::Store::normal)
+        return;
+    St &s = S();
+    if (to == csx::Store::coop_host)
+    {
+        run_legacy_migration(s.coopDir);
+        s2m_vault::cloud_restore_on_boot();
+    }
+    std::wstring savedDir;
+    std::vector<std::wstring> plats;
+    if (!resolve_plat_roots(savedDir, plats))
+        return;
+    const std::wstring rel = csx::folder_of(name_of(to));
+    for (const auto &pl : plats)
+        csx::ensure_store_dirs(savedDir + pl, rel);
 }
 
 bool capture(uint64_t cm, uint64_t slm)
@@ -199,44 +285,62 @@ bool capture(uint64_t cm, uint64_t slm)
     St &s = S();
     std::string d = x0::fs("coopsavedir", "SaveGamesNOLA");
     std::wstring dir = nola::utf::u2w(d);
-    if (s.haveNormal && (dir == s.coopDir || s.active == csx::Store::coop))
-        return !s.coop.empty();
-    std::wstring seen;
-    if (!s.haveNormal)
+    if (s.haveNormal && (dir == s.coopDir || s.active != csx::Store::normal))
+        return !s.coopHost.empty() && !s.coopClient.empty();
+    bool firstCapture = !s.haveNormal;
+    if (firstCapture)
     {
-        std::wstring b;
+        std::wstring seen, b;
         if (!fstr_read(cm + kCmPath, seen) || !fstr_read(slm + kSlmPath, b) || seen.empty() || seen != b)
             return false;
-        if (csx::same_ci(csx::folder_of(seen), dir))
+        const wchar_t sep = csx::is_sep(seen.back()) ? seen.back() : L'\\';
+        csx::Store det = csx::detect_store(seen, dir);
+        if (det != csx::Store::normal)
         {
-            s.normal = L"SaveGames" + std::wstring(1, csx::is_sep(seen.back()) ? seen.back() : L'\\');
-            s.active = csx::Store::coop;
-            s.coop = seen;
-            s.coopDir = dir;
-            x0::logf("csave.capture act=already_coop coop=%s normal=%s", lf_q(narrow(seen)).c_str(),
+            s.normal = L"SaveGames" + std::wstring(1, sep);
+            s.active = det;
+            x0::logf("csave.capture act=already_coop store=%s path=%s normal=%s", csx::store_name(det),
+                     lf_q(narrow(seen)).c_str(), lf_q(narrow(s.normal)).c_str());
+        }
+        else if (csx::is_legacy_flat(seen, dir))
+        {
+            s.normal = L"SaveGames" + std::wstring(1, sep);
+            s.active = csx::Store::normal;
+            s.legacyActive = true;
+            s.legacyPath = seen;
+            x0::logf("csave.capture act=already_legacy path=%s normal=%s", lf_q(narrow(seen)).c_str(),
                      lf_q(narrow(s.normal)).c_str());
         }
         else
+        {
             s.normal = seen;
+        }
         s.haveNormal = true;
-        folder_push(s.active);
-        if (s.active == csx::Store::coop)
-            return true;
     }
-    std::wstring cp;
-    if (!csx::coop_path(s.normal, dir, cp))
+    std::wstring cpHost, cpClient;
+    if (!csx::store_path(s.normal, dir, csx::Store::coop_host, cpHost) ||
+        !csx::store_path(s.normal, dir, csx::Store::coop_client, cpClient))
     {
         if (s.lastNote != d)
         {
             s.lastNote = d;
             x0::logf(x0::LogLevel::Warn, "csave.config ok=0 why=invalid_dir dir=%s", lf_q(d).c_str());
         }
-        s.coop.clear();
+        s.coopHost.clear();
+        s.coopClient.clear();
         s.coopDir = dir;
         return false;
     }
-    s.coop = cp;
+    s.coopHost = cpHost;
+    s.coopClient = cpClient;
     s.coopDir = dir;
+    if (firstCapture)
+        folder_push_path(active_path());
+    if (!s.migrateChecked)
+    {
+        s.migrateChecked = true;
+        run_legacy_migration(dir);
+    }
     return true;
 }
 
@@ -249,7 +353,7 @@ csx::Probe probe(uint64_t cm, uint64_t slm)
     if (!p.objs)
         return p;
     std::wstring a, b;
-    const std::wstring &cur = name_of(s.active);
+    const std::wstring &cur = active_path();
     p.paths_match = fstr_read(cm + kCmPath, a) && fstr_read(slm + kSlmPath, b) && a == cur && b == cur;
     rd_seh(reinterpret_cast<void *>(cm + kCmCount), &p.campaigns, 4);
     if (p.campaigns > 0 || s.switches > 0)
@@ -264,7 +368,8 @@ csx::Probe probe(uint64_t cm, uint64_t slm)
 bool do_switch(uint64_t cm, uint64_t slm, csx::Store to)
 {
     St &s = S();
-    const std::wstring &from = name_of(s.active);
+    prepare_store_dirs(to);
+    const std::wstring &from = active_path();
     const std::wstring &dst = name_of(to);
     bool c1 = fstr_assign(cm + kCmPath, dst);
     bool c2 = c1 && fstr_assign(slm + kSlmPath, dst);
@@ -290,6 +395,8 @@ bool do_switch(uint64_t cm, uint64_t slm, csx::Store to)
     }
     csx::Store was = s.active;
     s.active = to;
+    s.legacyActive = false;
+    s.legacyPath.clear();
     s.pending = true;
     s.pendAt = x0::now();
     s.timedOut = false;
@@ -354,7 +461,7 @@ void step()
     if (!cm || !slm || !capture(cm, slm))
         return;
     csx::Store w = wanted();
-    if (w == s.active)
+    if (w == s.active && !s.legacyActive)
     {
         s.lastBlock = csx::Block::ok;
         if (s.exiting && !s.pending)
@@ -379,12 +486,14 @@ void step()
 std::string status_line()
 {
     St &s = S();
-    char b[400];
+    char b[480];
     std::snprintf(b, sizeof b,
-                  "csave: store=%s want=%s ready=%d code=%s normal=%s coop=%s driver=%s switches=%d fails=%d wait=%s",
+                  "csave: store=%s want=%s ready=%d code=%s normal=%s host=%s client=%s driver=%s switches=%d fails=%d "
+                  "wait=%s",
                   csx::store_name(s.active), csx::store_name(wanted()), (int)x0::save_store_ready(),
-                  s.codeOk ? "ok" : (s.tried ? "no" : "?"), narrow(s.normal).c_str(), narrow(s.coop).c_str(),
-                  s.hasOv ? "cmd" : "menu", s.switches, s.fails, csx::block_name(s.lastBlock));
+                  s.codeOk ? "ok" : (s.tried ? "no" : "?"), narrow(s.normal).c_str(), narrow(s.coopHost).c_str(),
+                  narrow(s.coopClient).c_str(), s.hasOv ? "cmd" : "menu", s.switches, s.fails,
+                  csx::block_name(s.lastBlock));
     return b;
 }
 
@@ -394,10 +503,22 @@ void csave_init()
     x0::cmd(x0::Mod::save, "savestore", [](const std::vector<std::string> &args) {
         St &s = S();
         std::string a = args.size() < 2 ? "status" : args[1];
-        if (a == "coop" || a == "normal")
+        if (a == "normal")
         {
             s.hasOv = true;
-            s.ov = a == "coop" ? csx::Store::coop : csx::Store::normal;
+            s.ov = csx::Store::normal;
+            step();
+        }
+        else if (a == "coop_host" || a == "coop" || a == "host")
+        {
+            s.hasOv = true;
+            s.ov = csx::Store::coop_host;
+            step();
+        }
+        else if (a == "coop_client" || a == "client")
+        {
+            s.hasOv = true;
+            s.ov = csx::Store::coop_client;
             step();
         }
         else if (a == "auto")
@@ -406,7 +527,7 @@ void csave_init()
             step();
         }
         else if (a != "status")
-            return std::string("usage: savestore [normal|coop|auto|status]");
+            return std::string("usage: savestore [normal|coop_host|coop_client|auto|status]");
         return status_line();
     });
     x0::status(x0::Mod::save, [] { return status_line(); });
@@ -415,19 +536,35 @@ void csave_init()
 ::x0::ModReg g_csave_reg(::x0::Mod::save, "csave", &csave_init);
 } // namespace
 
+namespace s2m_csave
+{
+void want_store(csx::Store st)
+{
+    St &s = S();
+    s.apiWant = st;
+    if (x0::on_game_thread())
+        step();
+}
+
+csx::Store active_store()
+{
+    return S().active;
+}
+} // namespace s2m_csave
+
 namespace x0
 {
 void save_store_want(SaveStore st)
 {
-    St &s = S();
-    s.apiWant = st == SaveStore::coop ? csx::Store::coop : csx::Store::normal;
-    if (on_game_thread())
-        step();
+    csx::Store target = csx::Store::normal;
+    if (st == SaveStore::coop)
+        target = is_client() ? csx::Store::coop_client : csx::Store::coop_host;
+    s2m_csave::want_store(target);
 }
 
 SaveStore save_store()
 {
-    return S().active == csx::Store::coop ? SaveStore::coop : SaveStore::normal;
+    return S().active == csx::Store::normal ? SaveStore::normal : SaveStore::coop;
 }
 
 void save_store_world_exit()
@@ -440,13 +577,13 @@ void save_store_world_exit()
 bool save_store_ready()
 {
     St &s = S();
-    return !s.pending && s.haveNormal && wanted() == s.active;
+    return !s.pending && s.haveNormal && !s.legacyActive && wanted() == s.active;
 }
 
 bool save_store_switching()
 {
     St &s = S();
-    return s.codeOk && s.haveNormal && (s.pending || wanted() != s.active);
+    return s.codeOk && s.haveNormal && (s.pending || s.legacyActive || wanted() != s.active);
 }
 
 int save_store_has_save()
