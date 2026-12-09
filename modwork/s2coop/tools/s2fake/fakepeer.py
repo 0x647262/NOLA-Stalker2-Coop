@@ -66,7 +66,10 @@ class FakePeer:
         self.sl_until = -1.0
         self.sl_log = []
         self.rv = [0, 0, 0]
-        self.revives = [tuple(int(float(x)) if i else float(x) for i, x in enumerate(v.split(":"))) for v in (a.revive or [])]
+        self.revives = [
+            tuple(int(float(x)) if i else float(x) for i, x in enumerate(v.split(":")))
+            for v in (a.revive or [])
+        ]
         self.rv_seen = {}
         self.revived_by = None
         self.go_last = None
@@ -85,7 +88,9 @@ class FakePeer:
             return
         if rev > old[0]:
             mine = tpid is not None and tpid == self.slot
-            self.log("REVIVE pid=%s -> pid %s (%s)" % (pid, tpid, "me" if mine else "other"))
+            self.log(
+                "REVIVE pid=%s -> pid %s (%s)" % (pid, tpid, "me" if mine else "other")
+            )
             if mine and self.downed_now and self.revived_by is None:
                 self.revived_by = pid
                 self.log("REVIVED by pid=%s: #L back to a" % pid)
@@ -102,7 +107,13 @@ class FakePeer:
         self.go_last = seq
         who = f[2] if len(f) > 2 else None
         self.go_events.append(v)
-        if f[1] == "bleed" and who is not None and self.slot is not None and who.isdigit() and int(who) == self.slot:
+        if (
+            f[1] == "bleed"
+            and who is not None
+            and self.slot is not None
+            and who.isdigit()
+            and int(who) == self.slot
+        ):
             self.log("GAME OVER #GO:%s is my own death" % v)
             return
         self.go_dead = v
@@ -116,7 +127,9 @@ class FakePeer:
             if self.bad <= 5:
                 self.log("bad datagram: %s" % e)
             return
-        self.cnt[P.NAMES.get(typ, str(typ))] = self.cnt.get(P.NAMES.get(typ, str(typ)), 0) + 1
+        self.cnt[P.NAMES.get(typ, str(typ))] = (
+            self.cnt.get(P.NAMES.get(typ, str(typ)), 0) + 1
+        )
         if typ == P.T_HDR:
             self.hdr_n += 1
             self.hdr_bytes += len(data)
@@ -130,17 +143,31 @@ class FakePeer:
             if r != self.roster:
                 self.roster = r
                 self.slot = obj.get("you")
-                self.log("ROSTER you=%s max=%s peers=%s" % (obj.get("you"), obj.get("max"), [(p.get("pid"), p.get("st")) for p in obj.get("peers", [])]))
+                self.log(
+                    "ROSTER you=%s max=%s peers=%s"
+                    % (
+                        obj.get("you"),
+                        obj.get("max"),
+                        [(p.get("pid"), p.get("st")) for p in obj.get("peers", [])],
+                    )
+                )
         elif typ == P.T_FULL:
             if not self.full:
-                self.log("HOST FULL: max %s clients, this client was not admitted" % obj.get("max"))
+                self.log(
+                    "HOST FULL: max %s clients, this client was not admitted"
+                    % obj.get("max")
+                )
             self.full = True
         elif typ == P.T_BYE:
             self.log("host BYE (sid=%s): the host game is closing" % obj.get("sid"))
             self.host_up = False
 
     def on_host(self, m, now):
-        if self.host and m.get("sid") == self.host.get("sid") and m.get("f", 0) < self.host.get("f", 0):
+        if (
+            self.host
+            and m.get("sid") == self.host.get("sid")
+            and m.get("f", 0) < self.host.get("f", 0)
+        ):
             return
         sid = m.get("sid")
         x1 = m.get("x1", "")
@@ -153,12 +180,19 @@ class FakePeer:
             self.log("HOST SESSION #%d sid=%s hello=%s" % (self.host_sessions, sid, h))
         if not self.host_up:
             self.host_up = True
-            self.log("PEER UP: host at %.0f,%.0f,%.0f" % (m.get("x", 0), m.get("y", 0), m.get("z", 0)))
+            self.log(
+                "PEER UP: host at %.0f,%.0f,%.0f"
+                % (m.get("x", 0), m.get("y", 0), m.get("z", 0))
+            )
         self.host = m
         self.host_rx = now
         if not self.anchor_set:
             self.anchor_set = True
-            self.anchor = (m.get("x", 0) + self.a.dx, m.get("y", 0) + self.a.dy, m.get("z", 0))
+            self.anchor = (
+                m.get("x", 0) + self.a.dx,
+                m.get("y", 0) + self.a.dy,
+                m.get("z", 0),
+            )
         cur = {}
         for t, v in P.tags(x1):
             cur.setdefault(t, v)
@@ -167,7 +201,10 @@ class FakePeer:
             g = (cur.get("GO") or "").split(",")
             self.go_last = int(g[0]) if g[0].isdigit() else 0
             if self.go_last:
-                self.log("GAME OVER #GO:%s was already up when I joined: ignored" % cur.get("GO"))
+                self.log(
+                    "GAME OVER #GO:%s was already up when I joined: ignored"
+                    % cur.get("GO")
+                )
         for t, v in cur.items():
             s = self.tlen.setdefault(t, [0, 0, 0])
             s[0] += 1
@@ -183,7 +220,10 @@ class FakePeer:
                 continue
             v = cur.get(t)
             if v != self.host_tags.get(t):
-                self.log("host #%s: %s" % (t, "(gone)" if v is None else P.short(v, self.a.width)))
+                self.log(
+                    "host #%s: %s"
+                    % (t, "(gone)" if v is None else P.short(v, self.a.width))
+                )
                 if t == "SL" and v:
                     self.sleep_ask(v, now)
                 if t == "GO" and v:
@@ -206,7 +246,9 @@ class FakePeer:
         ans = self.a.sl_answer
         self.sl_log.append({"seq": int(f[0]), "ts": f[3], "answer": ans or "-"})
         if not ans:
-            self.log("SLEEP ask #SL %s from the host: no answer (--sl-answer not set)" % f[0])
+            self.log(
+                "SLEEP ask #SL %s from the host: no answer (--sl-answer not set)" % f[0]
+            )
             return
         self.sl_ans = "0,-,0.00,0,%s,%s,%s,0" % (f[0], f[3], ans)
         self.sl_until = now + max(self.a.sl_hold, 1.0)
@@ -217,20 +259,36 @@ class FakePeer:
             cur = holders_of(v)
             self.holders[t] = cur
             for key, pid in sorted(cur.items()):
-                self.log("ITEM %s: %s held by pid %d (%s)" % (t, key, pid, "me" if pid == self.slot else "other"))
+                self.log(
+                    "ITEM %s: %s held by pid %d (%s)"
+                    % (t, key, pid, "me" if pid == self.slot else "other")
+                )
             if not cur:
                 self.log("ITEM %s: no holder" % t)
         elif t in ("GR", "UR", "YR"):
             for e in [x for x in v.split("|") if x]:
                 tok = e.split(";" if t == "GR" else ",", 1)[0]
-                pid = int(tok.split(".", 1)[0]) if tok.split(".", 1)[0].isdigit() else -1
+                pid = (
+                    int(tok.split(".", 1)[0]) if tok.split(".", 1)[0].isdigit() else -1
+                )
                 if e not in self.relayed:
                     self.relayed.append(e)
-                    self.log("ITEM %s relayed by the host from pid %d (%s): %s" % (t, pid, "me" if pid == self.slot else "other", P.short(e, self.a.width)))
+                    self.log(
+                        "ITEM %s relayed by the host from pid %d (%s): %s"
+                        % (
+                            t,
+                            pid,
+                            "me" if pid == self.slot else "other",
+                            P.short(e, self.a.width),
+                        )
+                    )
         elif t == "LO":
             f = v.split(",", 1)[0]
             self.lead_owner = int(f) if f.isdigit() else None
-            self.log("LEAD owner pid %s (%s)" % (self.lead_owner, "me" if self.lead_owner == self.slot else "other"))
+            self.log(
+                "LEAD owner pid %s (%s)"
+                % (self.lead_owner, "me" if self.lead_owner == self.slot else "other")
+            )
 
     def on_peer(self, o, now):
         pid = o.get("pid")
@@ -238,7 +296,10 @@ class FakePeer:
         p = self.peers.get(pid)
         life = P.first(x1, "L")
         if p is None or p["sid"] != o.get("sid"):
-            self.log("OTHER PLAYER pid=%s sid=%s hello=%s at %.0f,%.0f" % (pid, o.get("sid"), P.hello(x1), o.get("x", 0), o.get("y", 0)))
+            self.log(
+                "OTHER PLAYER pid=%s sid=%s hello=%s at %.0f,%.0f"
+                % (pid, o.get("sid"), P.hello(x1), o.get("x", 0), o.get("y", 0))
+            )
             p = {"sid": o.get("sid"), "life": None, "n": 0}
             self.peers[pid] = p
         if life != p["life"]:
@@ -262,9 +323,16 @@ class FakePeer:
     def life(self, el):
         a = self.a
         self.downed_now = False
-        if self.go_dead or (a.dead_at is not None and a.dead_at >= 0 and el >= a.dead_at):
+        if self.go_dead or (
+            a.dead_at is not None and a.dead_at >= 0 and el >= a.dead_at
+        ):
             return "d,0,100"
-        if a.down_at is not None and a.down_at >= 0 and el >= a.down_at and not (a.up_at is not None and a.up_at >= 0 and el >= a.up_at):
+        if (
+            a.down_at is not None
+            and a.down_at >= 0
+            and el >= a.down_at
+            and not (a.up_at is not None and a.up_at >= 0 and el >= a.up_at)
+        ):
             if self.revived_by is not None:
                 return "a,30,100"
             self.downed_now = True
@@ -284,7 +352,9 @@ class FakePeer:
         yaw = (math.degrees(math.atan2(vy, vx)) + 360.0) % 360.0
         self.last_pos = (x, y, az)
         hh = P.hello(self.host.get("x1", "")) if self.host else None
-        mod, core, diff = (hh["mod"], hh["core"], hh["diff"]) if hh else (a.mod, a.core, a.diff)
+        mod, core, diff = (
+            (hh["mod"], hh["core"], hh["diff"]) if hh else (a.mod, a.core, a.diff)
+        )
         crouch = 1 if a.crouch_every > 0 and int(el / a.crouch_every) % 2 == 1 else 0
         x1 = "W1~~#H:client,%s,%s,%s,%s" % (mod, core, diff, self.nonce)
         x1 += "#L:" + self.life(el)
@@ -295,12 +365,21 @@ class FakePeer:
                 self.rv[0] += 1
                 self.rv[2] = pid
                 self.log("SEND revive #RV %d -> pid %d" % (self.rv[0], pid))
-        rv = ("%d,%d,%d" % tuple(self.rv)) if self.slot is not None else ("%d,%d" % tuple(self.rv[:2]))
+        rv = (
+            ("%d,%d,%d" % tuple(self.rv))
+            if self.slot is not None
+            else ("%d,%d" % tuple(self.rv[:2]))
+        )
         x1 += "#MV:%d,0,0#FH:88.0#RV:%s" % (crouch, rv)
         if self.due("take", a.take_at, el):
             self.g_seq += 1
             self.rel += 1
-            gx, gy, gz = (int(v) for v in (a.ground.split(";")[0].split(",") if a.ground else (x + 80, y, az)))
+            gx, gy, gz = (
+                int(v)
+                for v in (
+                    a.ground.split(";")[0].split(",") if a.ground else (x + 80, y, az)
+                )
+            )
             rest = a.ground.split(";", 1)[1] if a.ground else "S2FakeItem;SM_S2Fake"
             self.g_entry = "%d;%d,%d,%d;%s" % (self.g_seq, gx, gy, gz, rest)
             self.g_until = now + 4
@@ -315,7 +394,11 @@ class FakePeer:
             self.log("SEND quest signal #QN:%s" % self.q_entry)
         if now < self.q_until:
             x1 += "#QN:" + self.q_entry
-        for name, at, msg in (("down", a.down_at, "SEND life downed #L:w"), ("up", a.up_at, "SEND life back #L:a"), ("dead", a.dead_at, "SEND life dead #L:d")):
+        for name, at, msg in (
+            ("down", a.down_at, "SEND life downed #L:w"),
+            ("up", a.up_at, "SEND life back #L:a"),
+            ("dead", a.dead_at, "SEND life dead #L:d"),
+        ):
             if self.due(name, at, el):
                 self.log(msg)
         for i, (at, tag, pay, hold) in enumerate(self.sends):
@@ -333,7 +416,21 @@ class FakePeer:
         x1 += self.host_ack
         hm = self.host or {}
         self.f += 1
-        return P.snapshot(self.sid, self.f, now, x, y, az, yaw, vx, vy, hm.get("gt", -1.0), hm.get("wt", -1.0), hm.get("wx", -1), x1)
+        return P.snapshot(
+            self.sid,
+            self.f,
+            now,
+            x,
+            y,
+            az,
+            yaw,
+            vx,
+            vy,
+            hm.get("gt", -1.0),
+            hm.get("wt", -1.0),
+            hm.get("wx", -1),
+            x1,
+        )
 
     def tick(self, now):
         out = []
@@ -344,18 +441,57 @@ class FakePeer:
         self.sent += 1
         if now - self.stat_at >= 10:
             self.stat_at = now
-            self.log("stats: rx %s bad=%d others=%s sent=%d host_up=%s" % ({k: v for k, v in self.cnt.items() if v}, self.bad, sorted(self.peers), self.sent, self.host_up))
+            self.log(
+                "stats: rx %s bad=%d others=%s sent=%d host_up=%s"
+                % (
+                    {k: v for k, v in self.cnt.items() if v},
+                    self.bad,
+                    sorted(self.peers),
+                    self.sent,
+                    self.host_up,
+                )
+            )
         return out
 
     def summary(self):
-        return {"name": self.a.name, "sid": self.sid, "nonce": self.nonce, "sent": self.sent, "rx": {k: v for k, v in self.cnt.items() if v},
-                "host_sessions": self.host_sessions, "host_up": self.host_up, "slot": self.slot, "full": self.full,
-                "others": {str(k): {"sid": v["sid"], "n": v["n"], "life": v["life"]} for k, v in self.peers.items()}, "go": self.go_seen,
-                "host_tags": sorted(self.host_tags), "holders": {t: dict(sorted(v.items())) for t, v in sorted(self.holders.items())},
-                "relayed": self.relayed, "lead_owner": self.lead_owner, "sleep": self.sl_log, "rv": self.rv, "revived_by": self.revived_by,
-                "go_events": self.go_events, "go_dead": self.go_dead,
-                "tag_len": {t: {"n": s[0], "avg": round(s[1] / max(1, s[0]), 1), "max": s[2]} for t, s in sorted(self.tlen.items())},
-                "hdr": {"n": self.hdr_n, "avg": round(self.hdr_bytes / max(1, self.hdr_n), 1), "max": self.hdr_max, "big": self.hdr_big}, "nn_first": self.nn_first}
+        return {
+            "name": self.a.name,
+            "sid": self.sid,
+            "nonce": self.nonce,
+            "sent": self.sent,
+            "rx": {k: v for k, v in self.cnt.items() if v},
+            "host_sessions": self.host_sessions,
+            "host_up": self.host_up,
+            "slot": self.slot,
+            "full": self.full,
+            "others": {
+                str(k): {"sid": v["sid"], "n": v["n"], "life": v["life"]}
+                for k, v in self.peers.items()
+            },
+            "go": self.go_seen,
+            "host_tags": sorted(self.host_tags),
+            "holders": {
+                t: dict(sorted(v.items())) for t, v in sorted(self.holders.items())
+            },
+            "relayed": self.relayed,
+            "lead_owner": self.lead_owner,
+            "sleep": self.sl_log,
+            "rv": self.rv,
+            "revived_by": self.revived_by,
+            "go_events": self.go_events,
+            "go_dead": self.go_dead,
+            "tag_len": {
+                t: {"n": s[0], "avg": round(s[1] / max(1, s[0]), 1), "max": s[2]}
+                for t, s in sorted(self.tlen.items())
+            },
+            "hdr": {
+                "n": self.hdr_n,
+                "avg": round(self.hdr_bytes / max(1, self.hdr_n), 1),
+                "max": self.hdr_max,
+                "big": self.hdr_big,
+            },
+            "nn_first": self.nn_first,
+        }
 
 
 ITEM_TAGS = ("KH", "GH", "CLH", "GR", "UR", "YR", "LO")
@@ -384,31 +520,84 @@ def parse_send(v):
 
 
 def args(argv=None):
-    ap = argparse.ArgumentParser(description="S2 co-op fake client: no game, Python 3 standard library only (Linux or Windows).")
-    ap.add_argument("--peer", required=True, help="host relay address <ip>:<port> (today the host listens on netlisten, default 7779)")
-    ap.add_argument("--listen", type=int, default=7778, help="UDP port to bind; today it must equal the host's netpeerport (default 7778); 0 = any (hub host only)")
+    ap = argparse.ArgumentParser(
+        description="S2 co-op fake client: no game, Python 3 standard library only (Linux or Windows)."
+    )
+    ap.add_argument(
+        "--peer",
+        required=True,
+        help="host relay address <ip>:<port> (today the host listens on netlisten, default 7779)",
+    )
+    ap.add_argument(
+        "--listen",
+        type=int,
+        default=7778,
+        help="UDP port to bind; today it must equal the host's netpeerport (default 7778); 0 = any (hub host only)",
+    )
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--name", default="fake1")
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--hz", type=float, default=10)
-    ap.add_argument("--anchor", help="x,y,z centre of the walk in cm; default: 0,0,0 until the first host snapshot, then the host position + (--dx, --dy)")
+    ap.add_argument(
+        "--anchor",
+        help="x,y,z centre of the walk in cm; default: 0,0,0 until the first host snapshot, then the host position + (--dx, --dy)",
+    )
     ap.add_argument("--dx", type=float, default=300)
     ap.add_argument("--dy", type=float, default=0)
     ap.add_argument("--radius", type=float, default=400)
     ap.add_argument("--period", type=float, default=20)
     ap.add_argument("--phase", type=float, default=0)
     ap.add_argument("--crouch-every", type=float, default=8)
-    ap.add_argument("--take-at", type=float, default=15, help="seconds after start: one ground take (#G); -1 = never")
-    ap.add_argument("--ground", help="'x,y,z;Class;Mesh' of the taken item (default: 80 cm in front, class S2FakeItem: matches no real item)")
-    ap.add_argument("--quest-at", type=float, default=20, help="seconds after start: one quest signal (#QN c); -1 = never")
-    ap.add_argument("--quest-sid", default="S2FakeNode_M1", help="quest node SID sent in #QN (default matches no node, so the host only logs it)")
+    ap.add_argument(
+        "--take-at",
+        type=float,
+        default=15,
+        help="seconds after start: one ground take (#G); -1 = never",
+    )
+    ap.add_argument(
+        "--ground",
+        help="'x,y,z;Class;Mesh' of the taken item (default: 80 cm in front, class S2FakeItem: matches no real item)",
+    )
+    ap.add_argument(
+        "--quest-at",
+        type=float,
+        default=20,
+        help="seconds after start: one quest signal (#QN c); -1 = never",
+    )
+    ap.add_argument(
+        "--quest-sid",
+        default="S2FakeNode_M1",
+        help="quest node SID sent in #QN (default matches no node, so the host only logs it)",
+    )
     ap.add_argument("--down-at", type=float, default=-1)
     ap.add_argument("--up-at", type=float, default=-1)
-    ap.add_argument("--dead-at", type=float, default=-1, help="seconds after start: dies (#L:d and #RV die+1: the host answers #GO:<seq>,bleed,<my pid>)")
-    ap.add_argument("--revive", action="append", help="'AT:PID': at AT s revive pid PID (#RV rev+1 with target pid PID; the target stands up if it is downed); repeatable")
-    ap.add_argument("--send", action="append", help="'AT:TAG:PAYLOAD[:HOLD]': from AT s after start send #TAG:PAYLOAD for HOLD s (default 6), e.g. 5:K:BP_Box_C@520,30,1 (container lock), 5:GC:Class@x,y,z (ground claim), 8:U:1,P,A012A,2 (item event); repeatable")
-    ap.add_argument("--sl-answer", default="", help="answer to every new host sleep ask (#SL): Y = accept, N = refuse, empty = never answer")
-    ap.add_argument("--sl-hold", type=float, default=20, help="seconds the #SL answer stays in the snapshot")
+    ap.add_argument(
+        "--dead-at",
+        type=float,
+        default=-1,
+        help="seconds after start: dies (#L:d and #RV die+1: the host answers #GO:<seq>,bleed,<my pid>)",
+    )
+    ap.add_argument(
+        "--revive",
+        action="append",
+        help="'AT:PID': at AT s revive pid PID (#RV rev+1 with target pid PID; the target stands up if it is downed); repeatable",
+    )
+    ap.add_argument(
+        "--send",
+        action="append",
+        help="'AT:TAG:PAYLOAD[:HOLD]': from AT s after start send #TAG:PAYLOAD for HOLD s (default 6), e.g. 5:K:BP_Box_C@520,30,1 (container lock), 5:GC:Class@x,y,z (ground claim), 8:U:1,P,A012A,2 (item event); repeatable",
+    )
+    ap.add_argument(
+        "--sl-answer",
+        default="",
+        help="answer to every new host sleep ask (#SL): Y = accept, N = refuse, empty = never answer",
+    )
+    ap.add_argument(
+        "--sl-hold",
+        type=float,
+        default=20,
+        help="seconds the #SL answer stays in the snapshot",
+    )
     ap.add_argument("--x1", default="", help="extra x1 text appended to every snapshot")
     ap.add_argument("--mod", default="0")
     ap.add_argument("--core", default="0")
@@ -430,7 +619,10 @@ def main(argv=None):
     dst = (host, int(port))
     s = P.udp(a.listen, a.bind)
     fp = FakePeer(a, log)
-    log("fake client up: UDP %s:%d -> host %s:%d, sid=%s nonce=%s" % (a.bind, s.getsockname()[1], dst[0], dst[1], fp.sid, fp.nonce))
+    log(
+        "fake client up: UDP %s:%d -> host %s:%d, sid=%s nonce=%s"
+        % (a.bind, s.getsockname()[1], dst[0], dst[1], fp.sid, fp.nonce)
+    )
     t0 = time.time()
     nxt = t0
     try:
@@ -457,7 +649,10 @@ def main(argv=None):
         log("BYE sent")
     sm = fp.summary()
     if fp.host is None:
-        log("NO host snapshot was ever received: is the host relay running, does it send to this PC's IP and UDP port %d, is the port open?" % s.getsockname()[1])
+        log(
+            "NO host snapshot was ever received: is the host relay running, does it send to this PC's IP and UDP port %d, is the port open?"
+            % s.getsockname()[1]
+        )
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:
         open(a.summary, "w", encoding="utf-8").write(json.dumps(sm, sort_keys=True))

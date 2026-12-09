@@ -15,7 +15,9 @@ for sp in sorted((here / "scen_cpp").glob("*.txt")):
     root = Path(tempfile.mkdtemp(prefix="s2scen_"))
     (root / "B").mkdir()
     (root / "saved" / "STEAM" / "SaveGames" / "Data").mkdir(parents=True)
-    r = subprocess.run([str(exe), str(sp), str(root), str(loot)], capture_output=True, text=True)
+    r = subprocess.run(
+        [str(exe), str(sp), str(root), str(loot)], capture_output=True, text=True
+    )
     out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
     ep = sp.with_suffix(".expect")
     if bless:

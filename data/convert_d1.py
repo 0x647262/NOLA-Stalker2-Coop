@@ -10,6 +10,7 @@ Every TSV is read back by an independent reader and compared with the Lua value 
 Block tables (main.lua WEAPONS, DIFF_WEAPON_MULT, FL, s2core M.FLAGS) are cut out of the source by a brace matcher
 that skips strings and comments; nothing else of those files is executed.
 """
+
 import hashlib
 import math
 import os
@@ -19,7 +20,9 @@ from collections import Counter
 
 from lupa import LuaRuntime
 
-GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+GAME = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 MW = os.path.join(GAME, "ModWork")
 BRIDGE = os.path.join(MW, "release", "S2Coop", "bridge")
 SCRIPTS = os.path.join(MW, "s2coop", "Mods", "S2CoopAlife", "Scripts")
@@ -84,7 +87,7 @@ def block_at(src, open_idx):
         elif c == "}":
             depth -= 1
             if depth == 0:
-                return i, "".join(buf[open_idx:i + 1])
+                return i, "".join(buf[open_idx : i + 1])
         i += 1
     raise ValueError("unclosed block at offset %d" % open_idx)
 
@@ -100,7 +103,7 @@ def extract_block(src, start_regex):
     close_idx, stripped = block_at(src, open_idx)
     first = src.count("\n", 0, m.start()) + 1
     last = src.count("\n", 0, close_idx) + 1
-    return src[open_idx:close_idx + 1], first, last, stripped
+    return src[open_idx : close_idx + 1], first, last, stripped
 
 
 def top_level_keys(stripped):
@@ -129,7 +132,6 @@ def top_level_keys(stripped):
             continue
         i += 1
     return keys
-
 
 
 def to_py(v):
@@ -187,9 +189,13 @@ def leaves(py, path=()):
         raise ValueError("cannot write " + repr(py))
 
 
-
 def esc(s):
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
+    return (
+        s.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
 
 
 def unesc(s):
@@ -292,7 +298,6 @@ def count_leaves(py):
     return sum(1 for _ in leaves(py))
 
 
-
 def whole_file(path, drop_keys=()):
     src = read_src(path)
     val = lua.execute(src)
@@ -301,7 +306,15 @@ def whole_file(path, drop_keys=()):
     for k in drop_keys:
         if k in py:
             dropped[k] = count_leaves({k: py.pop(k)})
-    return py, dropped, {"source": path, "md5": md5(path), "lines": "1-%d (whole file)" % (src.count("\n") + 1)}
+    return (
+        py,
+        dropped,
+        {
+            "source": path,
+            "md5": md5(path),
+            "lines": "1-%d (whole file)" % (src.count("\n") + 1),
+        },
+    )
 
 
 def block_file(path, start_regex, expect_keys=None):
@@ -321,17 +334,35 @@ JOBS = [
     ("s2u_choice", lambda: whole_file(os.path.join(BRIDGE, "s2u_choice.lua"))),
     ("s2u_cine", lambda: whole_file(os.path.join(BRIDGE, "s2u_cine.lua"))),
     ("s2u_destruct", lambda: whole_file(os.path.join(BRIDGE, "s2u_destruct.lua"))),
-    ("s2u_dlg_header", lambda: whole_file(os.path.join(BRIDGE, "s2u_dlg.lua"), drop_keys=("set",))),
+    (
+        "s2u_dlg_header",
+        lambda: whole_file(os.path.join(BRIDGE, "s2u_dlg.lua"), drop_keys=("set",)),
+    ),
     ("s2u_qdrop", lambda: whole_file(os.path.join(BRIDGE, "s2u_qdrop.lua"))),
     ("s2u_qitems", lambda: whole_file(os.path.join(BRIDGE, "s2u_qitems.lua"))),
     ("s2u_qpick", lambda: whole_file(os.path.join(BRIDGE, "s2u_qpick.lua"))),
     ("s2u_vendor", lambda: whole_file(os.path.join(BRIDGE, "s2u_vendor.lua"))),
-    ("flags_s2core", lambda: block_file(os.path.join(SCRIPTS, "s2core.lua"), r"^M\.FLAGS\s*=\s*\{")),
-    ("flags_main", lambda: block_file(os.path.join(SCRIPTS, "main.lua"), r"^FL\s*=\s*\{")),
-    ("weapons_main", lambda: block_file(os.path.join(SCRIPTS, "main.lua"), r"^local WEAPONS\s*=\s*\{")),
-    ("diff_weapon_mult_main", lambda: block_file(os.path.join(SCRIPTS, "main.lua"), r"^local DIFF_WEAPON_MULT\s*=\s*\{")),
+    (
+        "flags_s2core",
+        lambda: block_file(os.path.join(SCRIPTS, "s2core.lua"), r"^M\.FLAGS\s*=\s*\{"),
+    ),
+    (
+        "flags_main",
+        lambda: block_file(os.path.join(SCRIPTS, "main.lua"), r"^FL\s*=\s*\{"),
+    ),
+    (
+        "weapons_main",
+        lambda: block_file(
+            os.path.join(SCRIPTS, "main.lua"), r"^local WEAPONS\s*=\s*\{"
+        ),
+    ),
+    (
+        "diff_weapon_mult_main",
+        lambda: block_file(
+            os.path.join(SCRIPTS, "main.lua"), r"^local DIFF_WEAPON_MULT\s*=\s*\{"
+        ),
+    ),
 ]
-
 
 
 def main():
@@ -353,15 +384,33 @@ def main():
         if not ok:
             failed.append((name, "round trip mismatch"))
         if isinstance(extra, dict):
-            extra_txt = ("dropped " + ", ".join("%s (%d rows)" % kv for kv in extra.items())) if extra else ""
+            extra_txt = (
+                ("dropped " + ", ".join("%s (%d rows)" % kv for kv in extra.items()))
+                if extra
+                else ""
+            )
         else:
-            extra_txt = ("duplicate top-level keys in source: " + ", ".join(extra)) if extra else ""
-        summary.append({
-            "name": name, "tsv": out_path, "rows": rows, "depth": depth,
-            "status": status, "src": src_info, "extra": extra_txt,
-            "top": sorted(py.keys(), key=key_order) if isinstance(py, dict) else [],
-        })
-        print("%-24s rows=%-7d depth=%d round-trip=%s %s" % (name, rows, depth, status, extra_txt))
+            extra_txt = (
+                ("duplicate top-level keys in source: " + ", ".join(extra))
+                if extra
+                else ""
+            )
+        summary.append(
+            {
+                "name": name,
+                "tsv": out_path,
+                "rows": rows,
+                "depth": depth,
+                "status": status,
+                "src": src_info,
+                "extra": extra_txt,
+                "top": sorted(py.keys(), key=key_order) if isinstance(py, dict) else [],
+            }
+        )
+        print(
+            "%-24s rows=%-7d depth=%d round-trip=%s %s"
+            % (name, rows, depth, status, extra_txt)
+        )
     write_readme(summary)
     if failed:
         print("FAILED:", failed)
@@ -374,45 +423,91 @@ def write_readme(summary):
     lines = []
     lines.append("# data/ (D1 Lua data tables -> TSV)")
     lines.append("")
-    lines.append("Generated by `convert_d1.py` (run: `uv run --no-project --with lupa python -I convert_d1.py`). Do not edit the TSV files by hand.")
+    lines.append(
+        "Generated by `convert_d1.py` (run: `uv run --no-project --with lupa python -I convert_d1.py`). Do not edit the TSV files by hand."
+    )
     lines.append("")
     lines.append("## Format (long form, one row per leaf value)")
-    lines.append("- Line 1 is the header. Tab separated, UTF-8, LF line endings, no comments, no BOM.")
-    lines.append("- Columns: `k1` .. `kD` (key path, D = depth of that file, see the table below), `t` (value type), `v` (value).")
-    lines.append("- A key cell is the key with a type letter: `s` + text for a string key, `i` + digits for an integer key. Unused key cells are empty.")
+    lines.append(
+        "- Line 1 is the header. Tab separated, UTF-8, LF line endings, no comments, no BOM."
+    )
+    lines.append(
+        "- Columns: `k1` .. `kD` (key path, D = depth of that file, see the table below), `t` (value type), `v` (value)."
+    )
+    lines.append(
+        "- A key cell is the key with a type letter: `s` + text for a string key, `i` + digits for an integer key. Unused key cells are empty."
+    )
     lines.append("  Key cells fill from `k1` to the left; an empty cell ends the path.")
-    lines.append("- `t`: `s` string, `i` integer, `f` float (Lua float, shown with a dot or exponent), `b` boolean (`true`/`false`), `e` empty table (`v` empty).")
-    lines.append("- `v`: the value. Escapes: `\\\\` = backslash, `\\t` = tab, `\\r` = CR, `\\n` = LF. Other text is raw.")
-    lines.append("- Lua arrays are integer keys 1..n in the `i` form. Rows are sorted by key path.")
-    lines.append("- Loader rule: split each line on tab, rebuild the path from the key cells, and set the leaf. Duplicate paths are an error.")
+    lines.append(
+        "- `t`: `s` string, `i` integer, `f` float (Lua float, shown with a dot or exponent), `b` boolean (`true`/`false`), `e` empty table (`v` empty)."
+    )
+    lines.append(
+        "- `v`: the value. Escapes: `\\\\` = backslash, `\\t` = tab, `\\r` = CR, `\\n` = LF. Other text is raw."
+    )
+    lines.append(
+        "- Lua arrays are integer keys 1..n in the `i` form. Rows are sorted by key path."
+    )
+    lines.append(
+        "- Loader rule: split each line on tab, rebuild the path from the key cells, and set the leaf. Duplicate paths are an error."
+    )
     lines.append("")
     lines.append("## Files")
     lines.append("")
-    lines.append("| TSV | Source (ModWork) | Lines | Rows | Depth | Round trip | Notes |")
+    lines.append(
+        "| TSV | Source (ModWork) | Lines | Rows | Depth | Round trip | Notes |"
+    )
     lines.append("|---|---|---|---|---|---|---|")
     for s in summary:
         src = s["src"]["source"].replace(MW + "\\", "")
-        lines.append("| %s.tsv | %s (md5 %s) | %s | %d | %d | %s | %s |" % (
-            s["name"], src, s["src"]["md5"][:8], s["src"]["lines"], s["rows"], s["depth"], s["status"], s["extra"] or "-"))
+        lines.append(
+            "| %s.tsv | %s (md5 %s) | %s | %d | %d | %s | %s |"
+            % (
+                s["name"],
+                src,
+                s["src"]["md5"][:8],
+                s["src"]["lines"],
+                s["rows"],
+                s["depth"],
+                s["status"],
+                s["extra"] or "-",
+            )
+        )
     lines.append("")
     lines.append("## Top-level keys per file (first key column)")
     lines.append("")
     for s in summary:
-        lines.append("- `%s.tsv`: %s" % (s["name"], ", ".join(str(k) for k in s["top"]) if s["top"] else "(none)"))
+        lines.append(
+            "- `%s.tsv`: %s"
+            % (s["name"], ", ".join(str(k) for k in s["top"]) if s["top"] else "(none)")
+        )
     lines.append("")
     lines.append("## Not converted (plan says drop or code)")
-    lines.append("- `s2u_dlg.lua` key `set` (per-node dialog table): DROP (PORT_PLAN 1c). Header keys are in `s2u_dlg_header.tsv`.")
-    lines.append("- `s2u_interact.lua`, `s2u_items.lua`: DROP (ia71 and idrop are OFF).")
-    lines.append("- `dm70.lua`, `cj68.lua`, `ia71.lua`: code, not data (ported by hand or deleted).")
+    lines.append(
+        "- `s2u_dlg.lua` key `set` (per-node dialog table): DROP (PORT_PLAN 1c). Header keys are in `s2u_dlg_header.tsv`."
+    )
+    lines.append(
+        "- `s2u_interact.lua`, `s2u_items.lua`: DROP (ia71 and idrop are OFF)."
+    )
+    lines.append(
+        "- `dm70.lua`, `cj68.lua`, `ia71.lua`: code, not data (ported by hand or deleted)."
+    )
     lines.append("- `dm70.lua` `M.FLAGS` (dlg* flags, line 184): not converted here.")
-    lines.append("- Already TSV and kept as they are: s2u_triggers, s2u_cont, s2u_contk, s2u_equip, s2u_trade, s2u_art, s2u_artspawn, s2u_kit, s2u_basekit.txt.")
+    lines.append(
+        "- Already TSV and kept as they are: s2u_triggers, s2u_cont, s2u_contk, s2u_equip, s2u_trade, s2u_art, s2u_artspawn, s2u_kit, s2u_basekit.txt."
+    )
     lines.append("")
     lines.append("## Column meaning per file")
     lines.append("")
-    lines.append("The source comment lines are copied from each Lua file (they describe the key meaning):")
+    lines.append(
+        "The source comment lines are copied from each Lua file (they describe the key meaning):"
+    )
     lines.append("")
     for s in summary:
-        if s["src"]["source"].endswith(".lua") and "lines" in s["src"] and "(whole file)" in s["src"]["lines"]:
+        if (
+            s["src"]["source"].endswith(".lua")
+            and "lines" in s["src"]
+            and "(whole file)" in s["src"]["lines"]
+        ):
             comment = []
             with open(s["src"]["source"], "r", encoding="utf-8") as f:
                 for line in f:
@@ -423,11 +518,17 @@ def write_readme(summary):
                     else:
                         break
             lines.append("### %s.tsv" % s["name"])
-            lines.extend("    " + c for c in comment) if comment else lines.append("    (no comment lines)")
+            lines.extend("    " + c for c in comment) if comment else lines.append(
+                "    (no comment lines)"
+            )
             lines.append("")
-    lines.append("Block tables (flags, weapons) have no comments of their own: `k1` = key name (`flags_*`: flag name, value in `v`), `weapons_main`: `k1` = weapon mesh key (e.g. `SK_pm`), `k2` = index 1..7 (BaseDamage, ArmorPiercing, EffectiveFireDistanceMax cm, DistanceDropOffLength cm, MinBulletDistanceDamageModifier, BaseBleeding, ChanceBleedingPerShot), `diff_weapon_mult_main`: `k1` = difficulty name.")
+    lines.append(
+        "Block tables (flags, weapons) have no comments of their own: `k1` = key name (`flags_*`: flag name, value in `v`), `weapons_main`: `k1` = weapon mesh key (e.g. `SK_pm`), `k2` = index 1..7 (BaseDamage, ArmorPiercing, EffectiveFireDistanceMax cm, DistanceDropOffLength cm, MinBulletDistanceDamageModifier, BaseBleeding, ChanceBleedingPerShot), `diff_weapon_mult_main`: `k1` = difficulty name."
+    )
     lines.append("")
-    with open(os.path.join(OUT, "README_D1.md"), "w", encoding="utf-8", newline="\n") as f:
+    with open(
+        os.path.join(OUT, "README_D1.md"), "w", encoding="utf-8", newline="\n"
+    ) as f:
         f.write("\n".join(lines) + "\n")
 
 

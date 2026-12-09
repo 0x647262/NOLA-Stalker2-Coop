@@ -1,4 +1,5 @@
 """Generate data/s2u_qevent.tsv from QuestNodePrototypes."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,18 +10,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EV_TYPES = frozenset((
-    "OnSignalReceived",
-    "OnPlayerGetItem",
-    "OnInteract",
-    "OnDialogFinished",
-    "OnQuestInteractionFinish",
-    "OnPlayerLostItem",
-    "OnPlayerRankReached",
-    "OnUpgradeInstall",
-    "OnGetCompatibleAttachment",
-    "OnMoneyAmountReached",
-))
+EV_TYPES = frozenset(
+    (
+        "OnSignalReceived",
+        "OnPlayerGetItem",
+        "OnInteract",
+        "OnDialogFinished",
+        "OnQuestInteractionFinish",
+        "OnPlayerLostItem",
+        "OnPlayerRankReached",
+        "OnUpgradeInstall",
+        "OnGetCompatibleAttachment",
+        "OnMoneyAmountReached",
+    )
+)
 
 
 def build_qevent(gd: str) -> dict[str, str]:
@@ -54,9 +57,19 @@ def render_tsv(rows: dict[str, str]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate s2u_qevent.tsv from GameData.")
-    ap.add_argument("--gamedata", default=s2cfg.default_gamedata(), help="Path to GameData (or root containing Stalker2/...)")
-    ap.add_argument("--out", default=os.path.join(ROOT, "data"), help="Output directory")
-    ap.add_argument("--check", action="store_true", help="Compare generated output against existing file without writing")
+    ap.add_argument(
+        "--gamedata",
+        default=s2cfg.default_gamedata(),
+        help="Path to GameData (or root containing Stalker2/...)",
+    )
+    ap.add_argument(
+        "--out", default=os.path.join(ROOT, "data"), help="Output directory"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare generated output against existing file without writing",
+    )
     args = ap.parse_args()
 
     rows = build_qevent(args.gamedata)

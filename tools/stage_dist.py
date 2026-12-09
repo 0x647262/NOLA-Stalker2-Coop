@@ -5,6 +5,7 @@ Extract the output folder or zip directly onto the S.T.A.L.K.E.R. 2 install root
 Zero installer scripts, zero files outside the game root: NOLA creates its own per-user
 state directory at %LOCALAPPDATA%\\Stalker2\\Saved\\NOLA\\ on first launch.
 """
+
 import argparse
 import hashlib
 import os
@@ -17,7 +18,9 @@ import zipfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(REPO, "data")
 TITLE_SRC = os.path.join(REPO, "assets", "nola_title.png")
-DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+DEFAULT_GAME = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 DEFAULT_UE4SS_SRC = os.environ.get(
     "NOLA_RE_UE4SS_DIR",
     os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
@@ -79,7 +82,7 @@ def pe_pdb_patch(data):
         e = base + 28 * i
         typ = struct.unpack_from("<I", b, e + 12)[0]
         ptr = struct.unpack_from("<I", b, e + 24)[0]
-        if typ == 2 and bytes(b[ptr:ptr + 4]) == b"RSDS":
+        if typ == 2 and bytes(b[ptr : ptr + 4]) == b"RSDS":
             s = ptr + 24
             end = b.index(0, s)
             new = b"NolaNative.pdb"
@@ -95,7 +98,11 @@ def verify_embedded_tables(dll_bytes, data_dir):
         die("missing " + rt_path)
     lines = open(rt_path, encoding="utf-8").read().splitlines()
     head = lines[0].split("\t")
-    rows = [dict(zip(head, ln.split("\t") + [""] * len(head))) for ln in lines[1:] if ln.strip()]
+    rows = [
+        dict(zip(head, ln.split("\t") + [""] * len(head)))
+        for ln in lines[1:]
+        if ln.strip()
+    ]
     missing = []
     count = 0
     for r in rows:
@@ -122,7 +129,9 @@ def find_first(cands):
 
 def patch_ue4ss_ini(raw):
     for key in (b"MajorVersion", b"MinorVersion"):
-        raw, n = re.subn(rb"(?m)^" + key + rb"[ \t]*=[^\r\n]*", key + b" = 5", raw, count=1)
+        raw, n = re.subn(
+            rb"(?m)^" + key + rb"[ \t]*=[^\r\n]*", key + b" = 5", raw, count=1
+        )
         if n != 1:
             die("UE4SS-settings.ini missing " + key.decode())
     return raw
@@ -135,19 +144,60 @@ def write_file(path, data):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Stage a drop-in Stalker2/ NOLA release folder and optional zip.")
+    ap = argparse.ArgumentParser(
+        description="Stage a drop-in Stalker2/ NOLA release folder and optional zip."
+    )
     ap.add_argument("--dll", required=True, help="Path to built NolaNative.dll")
-    ap.add_argument("--out", required=True, help="Staging output folder (will contain Stalker2/)")
-    ap.add_argument("--zip", dest="zip_path", default="", help="Optional output .zip path (rooted at Stalker2/)")
-    ap.add_argument("--ue4ss-src", default=DEFAULT_UE4SS_SRC, help="RE-UE4SS repo checkout (for Stalker2 config + LICENSE)")
-    ap.add_argument("--ue4ss-dll", default="", help="Path to UE4SS.dll (auto-detected next to --dll or in --game-dir)")
-    ap.add_argument("--dwmapi", default="", help="Path to dwmapi.dll proxy (auto-detected from build or --game-dir)")
-    ap.add_argument("--pak", default="", help="Path to zzzzzz_Nola_P.pak (overrides --pak-dir)")
-    ap.add_argument("--pak-dir", default="", help="Folder containing zzzzzz_Nola_P.pak (defaults to <game-dir>/Stalker2/Content/Paks/~mods)")
-    ap.add_argument("--no-pak", action="store_true", help="Skip staging paks (DLL/UE4SS only)")
-    ap.add_argument("--data", default=DATA_DIR, help="Data dir used to verify embedded tables (defaults to repo data/)")
-    ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME), help="STALKER 2 install dir fallback")
-    ap.add_argument("--keep-pdb-path", action="store_true", help="Do not neutralize embedded PDB path in main.dll")
+    ap.add_argument(
+        "--out", required=True, help="Staging output folder (will contain Stalker2/)"
+    )
+    ap.add_argument(
+        "--zip",
+        dest="zip_path",
+        default="",
+        help="Optional output .zip path (rooted at Stalker2/)",
+    )
+    ap.add_argument(
+        "--ue4ss-src",
+        default=DEFAULT_UE4SS_SRC,
+        help="RE-UE4SS repo checkout (for Stalker2 config + LICENSE)",
+    )
+    ap.add_argument(
+        "--ue4ss-dll",
+        default="",
+        help="Path to UE4SS.dll (auto-detected next to --dll or in --game-dir)",
+    )
+    ap.add_argument(
+        "--dwmapi",
+        default="",
+        help="Path to dwmapi.dll proxy (auto-detected from build or --game-dir)",
+    )
+    ap.add_argument(
+        "--pak", default="", help="Path to zzzzzz_Nola_P.pak (overrides --pak-dir)"
+    )
+    ap.add_argument(
+        "--pak-dir",
+        default="",
+        help="Folder containing zzzzzz_Nola_P.pak (defaults to <game-dir>/Stalker2/Content/Paks/~mods)",
+    )
+    ap.add_argument(
+        "--no-pak", action="store_true", help="Skip staging paks (DLL/UE4SS only)"
+    )
+    ap.add_argument(
+        "--data",
+        default=DATA_DIR,
+        help="Data dir used to verify embedded tables (defaults to repo data/)",
+    )
+    ap.add_argument(
+        "--game-dir",
+        default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME),
+        help="STALKER 2 install dir fallback",
+    )
+    ap.add_argument(
+        "--keep-pdb-path",
+        action="store_true",
+        help="Do not neutralize embedded PDB path in main.dll",
+    )
     a = ap.parse_args()
 
     if not os.path.isfile(a.dll):
@@ -157,31 +207,51 @@ def main():
     build_root = os.path.normpath(os.path.join(dll_dir, "..", ".."))
     game_win64 = os.path.join(a.game_dir, "Stalker2", "Binaries", "Win64")
 
-    ue4ss_dll = a.ue4ss_dll or find_first([
-        os.path.join(build_root, "Game__Shipping__Win64", "bin", "UE4SS.dll"),
-        os.path.join(game_win64, "ue4ss", "UE4SS.dll"),
-    ])
+    ue4ss_dll = a.ue4ss_dll or find_first(
+        [
+            os.path.join(build_root, "Game__Shipping__Win64", "bin", "UE4SS.dll"),
+            os.path.join(game_win64, "ue4ss", "UE4SS.dll"),
+        ]
+    )
     if not ue4ss_dll:
         die("UE4SS.dll not found; pass --ue4ss-dll")
 
-    dwmapi_dll = a.dwmapi or find_first([
-        os.path.join(build_root, "Game__Shipping__Win64", "bin", "dwmapi.dll"),
-        os.path.join(build_root, "RE-UE4SS", "UE4SS", "proxy_generator", "proxy", "Game__Shipping__Win64", "dwmapi.dll"),
-        os.path.join(game_win64, "dwmapi.dll"),
-    ])
+    dwmapi_dll = a.dwmapi or find_first(
+        [
+            os.path.join(build_root, "Game__Shipping__Win64", "bin", "dwmapi.dll"),
+            os.path.join(
+                build_root,
+                "RE-UE4SS",
+                "UE4SS",
+                "proxy_generator",
+                "proxy",
+                "Game__Shipping__Win64",
+                "dwmapi.dll",
+            ),
+            os.path.join(game_win64, "dwmapi.dll"),
+        ]
+    )
     if not dwmapi_dll:
         die("dwmapi.dll not found; build RE-UE4SS proxy target or pass --dwmapi")
 
     live_cfg = os.path.join(game_win64, "ue4ss")
-    repo_cfg = os.path.join(a.ue4ss_src, "assets", "CustomGameConfigs", "Stalker2", "steam")
-    cfg_dir = live_cfg if os.path.isfile(os.path.join(live_cfg, "VTableLayout.ini")) else repo_cfg
+    repo_cfg = os.path.join(
+        a.ue4ss_src, "assets", "CustomGameConfigs", "Stalker2", "steam"
+    )
+    cfg_dir = (
+        live_cfg
+        if os.path.isfile(os.path.join(live_cfg, "VTableLayout.ini"))
+        else repo_cfg
+    )
     if not os.path.isfile(os.path.join(cfg_dir, "VTableLayout.ini")):
         die("VTableLayout.ini not found under " + cfg_dir)
 
-    license_path = find_first([
-        os.path.join(a.ue4ss_src, "LICENSE"),
-        os.path.join(game_win64, "ue4ss", "LICENSE"),
-    ])
+    license_path = find_first(
+        [
+            os.path.join(a.ue4ss_src, "LICENSE"),
+            os.path.join(game_win64, "ue4ss", "LICENSE"),
+        ]
+    )
     if not os.path.isfile(TITLE_SRC):
         die("missing title art: " + TITLE_SRC)
     title_bytes = open(TITLE_SRC, "rb").read()
@@ -209,16 +279,24 @@ def main():
     shutil.copy2(ue4ss_dll, os.path.join(ue4ss_out, "UE4SS.dll"))
     if license_path:
         shutil.copy2(license_path, os.path.join(ue4ss_out, "LICENSE"))
-    shutil.copy2(os.path.join(cfg_dir, "VTableLayout.ini"), os.path.join(ue4ss_out, "VTableLayout.ini"))
+    shutil.copy2(
+        os.path.join(cfg_dir, "VTableLayout.ini"),
+        os.path.join(ue4ss_out, "VTableLayout.ini"),
+    )
 
-    ini_src = find_first([
-        os.path.join(cfg_dir, "UE4SS-settings.ini"),
-        os.path.join(a.ue4ss_src, "assets", "UE4SS-settings.ini"),
-        os.path.join(game_win64, "ue4ss", "UE4SS-settings.ini"),
-    ])
+    ini_src = find_first(
+        [
+            os.path.join(cfg_dir, "UE4SS-settings.ini"),
+            os.path.join(a.ue4ss_src, "assets", "UE4SS-settings.ini"),
+            os.path.join(game_win64, "ue4ss", "UE4SS-settings.ini"),
+        ]
+    )
     if not ini_src:
         die("UE4SS-settings.ini not found")
-    write_file(os.path.join(ue4ss_out, "UE4SS-settings.ini"), patch_ue4ss_ini(open(ini_src, "rb").read()))
+    write_file(
+        os.path.join(ue4ss_out, "UE4SS-settings.ini"),
+        patch_ue4ss_ini(open(ini_src, "rb").read()),
+    )
 
     for sig in SIGNATURES:
         sp = os.path.join(cfg_dir, "UE4SS_Signatures", sig)
@@ -246,7 +324,11 @@ def main():
                 shutil.copy2(built_pak, os.path.join(mods_out, "zzzzzz_Nola_P.pak"))
                 staged_paks.append("zzzzzz_Nola_P.pak (generated)")
             else:
-                pdir = a.pak_dir or os.environ.get("NOLA_PAK_DIR") or os.path.join(a.game_dir, "Stalker2", "Content", "Paks", "~mods")
+                pdir = (
+                    a.pak_dir
+                    or os.environ.get("NOLA_PAK_DIR")
+                    or os.path.join(a.game_dir, "Stalker2", "Content", "Paks", "~mods")
+                )
                 for pname in ("zzzzzz_Nola_P.pak", "zzzzzzz_NolaNpcCopy_P.pak"):
                     pp = os.path.join(pdir, pname)
                     if os.path.isfile(pp):
@@ -258,7 +340,18 @@ def main():
 
     mod_manifest = os.path.join(a.data, "mod_build_manifest.txt")
     if os.path.isfile(mod_manifest):
-        shutil.copy2(mod_manifest, os.path.join(st_root, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative", "mod_build_manifest.txt"))
+        shutil.copy2(
+            mod_manifest,
+            os.path.join(
+                st_root,
+                "Binaries",
+                "Win64",
+                "ue4ss",
+                "Mods",
+                "NolaNative",
+                "mod_build_manifest.txt",
+            ),
+        )
 
     # Collect relative file list + SHA256
     staged = []
@@ -275,7 +368,10 @@ def main():
             fh.write("%s  %s\n" % (h, rel))
 
     if os.path.isfile(mod_manifest):
-        shutil.copy2(mod_manifest, os.path.join(os.path.dirname(out_root), "mod_build_manifest.txt"))
+        shutil.copy2(
+            mod_manifest,
+            os.path.join(os.path.dirname(out_root), "mod_build_manifest.txt"),
+        )
 
     if a.zip_path:
         zp = os.path.abspath(a.zip_path)
@@ -285,10 +381,20 @@ def main():
         with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for rel, full, _, _ in staged:
                 z.write(full, rel)
-        print("zip    %s (%d files, %d bytes, sha256 %s)" % (zp, len(staged), os.path.getsize(zp), sha256_file(zp)))
+        print(
+            "zip    %s (%d files, %d bytes, sha256 %s)"
+            % (zp, len(staged), os.path.getsize(zp), sha256_file(zp))
+        )
 
-    print("staged %s (%d files, %d embedded tables verified, paks=%s)" % (
-        out_root, len(staged), emb_count, ",".join(staged_paks) if staged_paks else "none"))
+    print(
+        "staged %s (%d files, %d embedded tables verified, paks=%s)"
+        % (
+            out_root,
+            len(staged),
+            emb_count,
+            ",".join(staged_paks) if staged_paks else "none",
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 Escuta UDP, ecoa cada pacote ao remetente (mede RTT/perda pelo lado do host) e, se --send for dado,
 envia posicoes em circulo (como o fakeplayer.py) para o host.
 Uso: python3 peer_sim.py --listen 7778 --host IP_DO_HOST:7777 --send"""
+
 import argparse
 import json
 import math
@@ -29,6 +30,11 @@ while time.time() - t0 < a.seconds:
         last_send = time.time()
         h, p = a.host.rsplit(":", 1)
         ang = (time.time() - t0) * 0.5
-        msg = {"x": 400000 + 800 * math.cos(ang), "y": 550000 + 800 * math.sin(ang), "z": 500, "npcs": []}
+        msg = {
+            "x": 400000 + 800 * math.cos(ang),
+            "y": 550000 + 800 * math.sin(ang),
+            "z": 500,
+            "npcs": [],
+        }
         s.sendto(json.dumps(msg).encode(), (h, int(p)))
 print("recebidos:", n_in)

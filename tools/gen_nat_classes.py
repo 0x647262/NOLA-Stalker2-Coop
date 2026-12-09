@@ -67,7 +67,21 @@ def parse(path, cache):
             m = TOP.match(ln)
             if m:
                 r = refs(m.group(2))
-                cur = {"name": m.group(1), "sid": None, "bp": None, "hp": None, "walk": None, "run": None, "sprint": None, "invis": None, "tovis": None, "refurl": r.get("refurl"), "refkey": r.get("refkey"), "file": path, "bpall": []}
+                cur = {
+                    "name": m.group(1),
+                    "sid": None,
+                    "bp": None,
+                    "hp": None,
+                    "walk": None,
+                    "run": None,
+                    "sprint": None,
+                    "invis": None,
+                    "tovis": None,
+                    "refurl": r.get("refurl"),
+                    "refkey": r.get("refkey"),
+                    "file": path,
+                    "bpall": [],
+                }
                 stack = []
             continue
         if END.match(ln):
@@ -80,7 +94,11 @@ def parse(path, cache):
             continue
         m = OPEN.match(ln)
         if m:
-            if not stack and m.group(1) == "InvisibilityFeatureData" and cur["invis"] is None:
+            if (
+                not stack
+                and m.group(1) == "InvisibilityFeatureData"
+                and cur["invis"] is None
+            ):
                 cur["invis"] = 1.0
             stack.append(m.group(1))
             continue
@@ -122,7 +140,11 @@ def parent(s, cache):
     f = os.path.join(os.path.dirname(s["file"]), url) if url else s["file"]
     structs, order = parse(f, cache)
     m = re.fullmatch(r"\[(\d+)\]", key)
-    p = order[int(m.group(1))] if m and int(m.group(1)) < len(order) else structs.get(key)
+    p = (
+        order[int(m.group(1))]
+        if m and int(m.group(1)) < len(order)
+        else structs.get(key)
+    )
     return p if p is not s else None
 
 
@@ -171,18 +193,22 @@ def main():
             hp = resolved(s, "hp", cache)
             sp = tuple(resolved(s, f, cache) for _, f in SPEEDS)
             iv = tuple(resolved(s, f, cache) for _, f in INVIS)
-            cls[bp]["own" if s.get("bp") else "inh"].append((sid, hp, id(s) not in par, sp, iv))
+            cls[bp]["own" if s.get("bp") else "inh"].append(
+                (sid, hp, id(s) not in par, sp, iv)
+            )
     rows = []
     for bp, v in cls.items():
         name = bp.rsplit(".", 1)[-1] + "_C"
         all_ = v["own"] + v["inh"]
-        stem = name[len("BP_AI_"):-2].lower() if name.startswith("BP_AI_") else ""
+        stem = name[len("BP_AI_") : -2].lower() if name.startswith("BP_AI_") else ""
         pick = [e for e in all_ if e[0].lower() == stem] or v["own"] or all_
         sid = pick[0][0] if pick else ""
         hps = [e[1] for e in all_ if e[1] is not None]
         sp = pick[0][3] if pick else (None, None, None)
         iv = pick[0][4] if pick else (None, None)
-        rows.append((name, kind_of(bp), sid, max(hps) if hps else 0.0, len(all_), sp, iv))
+        rows.append(
+            (name, kind_of(bp), sid, max(hps) if hps else 0.0, len(all_), sp, iv)
+        )
     order = {k: i for i, k in enumerate(KINDS)}
     rows.sort(key=lambda r: (order[r[1]], r[0]))
     if os.path.dirname(os.path.abspath(a.out)):
@@ -203,7 +229,18 @@ def main():
                         f.write("s%s\ts%s\tf\t%g\n" % (name, fld, v))
     for name, kind, sid, hp, n, sp, iv in rows:
         inv = " invis=%g/%g" % (iv[0], iv[1] or 0) if iv[0] is not None else ""
-        print("%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s" % (name, kind, sid or "-", hp, n, "/".join("-" if v is None else "%g" % v for v in sp), inv))
+        print(
+            "%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s"
+            % (
+                name,
+                kind,
+                sid or "-",
+                hp,
+                n,
+                "/".join("-" if v is None else "%g" % v for v in sp),
+                inv,
+            )
+        )
     print("classes=%d out=%s" % (len(rows), a.out))
     mont = set()
     for p in s2cfg.cfg_sources(gd, "AbilityPrototypes"):
@@ -218,7 +255,10 @@ def main():
         f.write("file\tmontage\n")
         for fn, p in sorted(mont):
             f.write("%s\t%s\n" % (fn, p))
-    print("ability_montages=%d files=%d out=%s" % (len(mont), len({m[0] for m in mont}), a.mont))
+    print(
+        "ability_montages=%d files=%d out=%s"
+        % (len(mont), len({m[0] for m in mont}), a.mont)
+    )
     return 0
 
 

@@ -7,8 +7,12 @@ OUT = os.path.join(HERE, "out")
 
 
 def main():
-    text = open(os.path.join(OUT, "imports.txt"), encoding="utf-8", errors="replace").read()
-    block = re.search(r"^\s+UE4SS\.dll\s*$(.*?)^\s+\S+\.dll\s*$", text, re.DOTALL | re.MULTILINE)
+    text = open(
+        os.path.join(OUT, "imports.txt"), encoding="utf-8", errors="replace"
+    ).read()
+    block = re.search(
+        r"^\s+UE4SS\.dll\s*$(.*?)^\s+\S+\.dll\s*$", text, re.DOTALL | re.MULTILINE
+    )
     if not block:
         print("no UE4SS.dll import block")
         return 1

@@ -1,4 +1,5 @@
 """Unit tests for tools/mod_overlay.py AST merger, subtable layout, and UE5 pak precedence."""
+
 import collections
 import os
 import sys
@@ -23,7 +24,9 @@ import sync_modpack as sm
 class TestModOverlayAST(unittest.TestCase):
     def test_inline_comments_preserve_ue_paths(self):
         self.assertEqual(
-            mo.strip_inline_comment("Icon = Texture2D'/Game/UI/Icon.Icon' // trailing comment"),
+            mo.strip_inline_comment(
+                "Icon = Texture2D'/Game/UI/Icon.Icon' // trailing comment"
+            ),
             "Icon = Texture2D'/Game/UI/Icon.Icon'",
         )
         self.assertEqual(
@@ -199,8 +202,12 @@ struct.end
         self.assertEqual(base.items["Durability"], "100")
 
     def test_scoped_refkey_prevents_global_zero_collision(self):
-        gvar_zero = mo.parse_cfg_text("[0] : struct.begin\n   GVarOnly = 1\nstruct.end\n")[0][1]
-        item_zero = mo.parse_cfg_text("[0] : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n")[0][1]
+        gvar_zero = mo.parse_cfg_text(
+            "[0] : struct.begin\n   GVarOnly = 1\nstruct.end\n"
+        )[0][1]
+        item_zero = mo.parse_cfg_text(
+            "[0] : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n"
+        )[0][1]
         db = {
             "GlobalVariablePrototypes": collections.OrderedDict([("[0]", gvar_zero)]),
             "ItemPrototypes": collections.OrderedDict([("[0]", item_zero)]),
@@ -255,49 +262,102 @@ struct.end
 
     def test_subtable_classification_and_layout_preservation(self):
         self.assertEqual(
-            mo.classify_subtable("Stalker2/Content/GameLite/GameData/WeaponData/WeaponGeneralSetupPrototypes/Mod.cfg"),
+            mo.classify_subtable(
+                "Stalker2/Content/GameLite/GameData/WeaponData/WeaponGeneralSetupPrototypes/Mod.cfg"
+            ),
             "WeaponData/WeaponGeneralSetupPrototypes",
         )
         self.assertEqual(
-            mo.classify_subtable("Stalker2/Content/GameLite/GameData/WeaponData/CharacterWeaponSettingsPrototypes.cfg_patch_1"),
+            mo.classify_subtable(
+                "Stalker2/Content/GameLite/GameData/WeaponData/CharacterWeaponSettingsPrototypes.cfg_patch_1"
+            ),
             "WeaponData/CharacterWeaponSettingsPrototypes",
         )
         self.assertEqual(
-            mo.classify_subtable("Stalker2/Content/GameLite/GameData/ItemPrototypes/QuestItemPrototypes.cfg"),
+            mo.classify_subtable(
+                "Stalker2/Content/GameLite/GameData/ItemPrototypes/QuestItemPrototypes.cfg"
+            ),
             "ItemPrototypes/QuestItemPrototypes",
         )
         self.assertEqual(
-            mo.classify_subtable("Stalker2/Mods/Backpacks/Content/GameLite/ModGameData/Backpacks/ItemPrototypes/BP.cfg"),
+            mo.classify_subtable(
+                "Stalker2/Mods/Backpacks/Content/GameLite/ModGameData/Backpacks/ItemPrototypes/BP.cfg"
+            ),
             "ItemPrototypes",
         )
 
         with tempfile.TemporaryDirectory() as td:
             # Simulate split GameData with ItemPrototypes/QuestItemPrototypes.cfg and WeaponData/*
             os.makedirs(os.path.join(td, "ItemPrototypes"), exist_ok=True)
-            os.makedirs(os.path.join(td, "WeaponData", "WeaponGeneralSetupPrototypes"), exist_ok=True)
-            with open(os.path.join(td, "ItemPrototypes", "QuestItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+            os.makedirs(
+                os.path.join(td, "WeaponData", "WeaponGeneralSetupPrototypes"),
+                exist_ok=True,
+            )
+            with open(
+                os.path.join(td, "ItemPrototypes", "QuestItemPrototypes.cfg"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
                 fh.write("QItem1 : struct.begin\n   IsQuestItem = true\nstruct.end\n")
-            with open(os.path.join(td, "ItemPrototypes", "Consumable.cfg"), "w", encoding="utf-8") as fh:
-                fh.write("Medkit : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n")
+            with open(
+                os.path.join(td, "ItemPrototypes", "Consumable.cfg"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
+                fh.write(
+                    "Medkit : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n"
+                )
 
-            _, item_node = mo.parse_cfg_text("Medkit : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n")[0]
-            _, wgs_node = mo.parse_cfg_text("Wgs1 : struct.begin\n   MaxAmmo = 30\nstruct.end\n")[0]
-            _, cws_node = mo.parse_cfg_text("Cws1 : struct.begin\n   BaseDamage = 25\nstruct.end\n")[0]
+            _, item_node = mo.parse_cfg_text(
+                "Medkit : struct.begin\n   Type = EItemType::Consumable\nstruct.end\n"
+            )[0]
+            _, wgs_node = mo.parse_cfg_text(
+                "Wgs1 : struct.begin\n   MaxAmmo = 30\nstruct.end\n"
+            )[0]
+            _, cws_node = mo.parse_cfg_text(
+                "Cws1 : struct.begin\n   BaseDamage = 25\nstruct.end\n"
+            )[0]
 
-            mo.write_subtable(td, "ItemPrototypes", collections.OrderedDict([("Medkit", item_node)]))
-            mo.write_subtable(td, "WeaponData/WeaponGeneralSetupPrototypes", collections.OrderedDict([("Wgs1", wgs_node)]))
-            mo.write_subtable(td, "WeaponData/CharacterWeaponSettingsPrototypes", collections.OrderedDict([("Cws1", cws_node)]))
+            mo.write_subtable(
+                td, "ItemPrototypes", collections.OrderedDict([("Medkit", item_node)])
+            )
+            mo.write_subtable(
+                td,
+                "WeaponData/WeaponGeneralSetupPrototypes",
+                collections.OrderedDict([("Wgs1", wgs_node)]),
+            )
+            mo.write_subtable(
+                td,
+                "WeaponData/CharacterWeaponSettingsPrototypes",
+                collections.OrderedDict([("Cws1", cws_node)]),
+            )
 
             # QuestItemPrototypes.cfg MUST still exist separately and NOT be merged into ItemPrototypes.cfg
-            self.assertTrue(os.path.isfile(os.path.join(td, "ItemPrototypes", "QuestItemPrototypes.cfg")))
-            self.assertFalse(os.path.isfile(os.path.join(td, "ItemPrototypes", "Consumable.cfg")))
+            self.assertTrue(
+                os.path.isfile(
+                    os.path.join(td, "ItemPrototypes", "QuestItemPrototypes.cfg")
+                )
+            )
+            self.assertFalse(
+                os.path.isfile(os.path.join(td, "ItemPrototypes", "Consumable.cfg"))
+            )
             with open(os.path.join(td, "ItemPrototypes.cfg"), encoding="utf-8") as fh:
                 ip_txt = fh.read()
             self.assertIn("Medkit", ip_txt)
             self.assertNotIn("QItem1", ip_txt)
             # Both WeaponData subtables MUST exist distinctly under WeaponData/
-            self.assertTrue(os.path.isfile(os.path.join(td, "WeaponData", "WeaponGeneralSetupPrototypes.cfg")))
-            self.assertTrue(os.path.isfile(os.path.join(td, "WeaponData", "CharacterWeaponSettingsPrototypes.cfg")))
+            self.assertTrue(
+                os.path.isfile(
+                    os.path.join(td, "WeaponData", "WeaponGeneralSetupPrototypes.cfg")
+                )
+            )
+            self.assertTrue(
+                os.path.isfile(
+                    os.path.join(
+                        td, "WeaponData", "CharacterWeaponSettingsPrototypes.cfg"
+                    )
+                )
+            )
 
     def test_cfg_patch_discovery_and_ue_pak_order(self):
         self.assertTrue(mo.is_cfg_filename("Weapon.cfg"))
@@ -316,7 +376,13 @@ struct.end
         # Non-_P paks first (alphabetical), then _P paks (alphabetical)
         self.assertEqual(
             ordered,
-            ["0_plain.pak", "m_base_OC.pak", "z_base_NC.pak", "a_mod_P.pak", "b_mod_P.pak"],
+            [
+                "0_plain.pak",
+                "m_base_OC.pak",
+                "z_base_NC.pak",
+                "a_mod_P.pak",
+                "b_mod_P.pak",
+            ],
         )
 
 
@@ -324,7 +390,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
     def test_xxh64_canonical_vectors(self):
         self.assertEqual(f"{rg.xxh64(b'', 0):016X}", "EF46DB3751D8E999")
         self.assertEqual(f"{rg.xxh64(b'abc', 0):016X}", "44BC2CF5AD770999")
-        self.assertEqual(f"{rg.xxh64(b'a.pak|123\nb/c.pak|456\n', 0):016X}", "D0EDAC1A4ED60B14")
+        self.assertEqual(
+            f"{rg.xxh64(b'a.pak|123\nb/c.pak|456\n', 0):016X}", "D0EDAC1A4ED60B14"
+        )
         # Multi-stripe (>32 bytes) official xxHash64 sanity buffer vectors
         buf = bytearray(101)
         bg = 2654435761
@@ -338,7 +406,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             # Empty dir -> ("vanilla", 0)
             self.assertEqual(rg.compute_pak_sig(td), ("vanilla", 0))
-            self.assertEqual(rg.compute_pak_sig(os.path.join(td, "missing")), ("vanilla", 0))
+            self.assertEqual(
+                rg.compute_pak_sig(os.path.join(td, "missing")), ("vanilla", 0)
+            )
 
             # Only NOLA paks -> still ("vanilla", 0)
             with open(os.path.join(td, "zzzzzz_Nola_P.pak"), "wb") as fh:
@@ -374,9 +444,19 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             os.makedirs(overlay)
 
             # Seed stale file and pack_manifest.txt in overlay
-            with open(os.path.join(overlay, "stale_old.tsv"), "w", encoding="utf-8", newline="\n") as fh:
+            with open(
+                os.path.join(overlay, "stale_old.tsv"),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as fh:
                 fh.write("stale\n")
-            with open(os.path.join(overlay, "pack_manifest.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            with open(
+                os.path.join(overlay, "pack_manifest.txt"),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as fh:
                 fh.write("pak_sig=OLD\n")
 
             # Vanilla files (CRLF on one to test LF normalization)
@@ -384,7 +464,12 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 fh.write(b"k\tv\r\na\t1\r\n")
             with open(os.path.join(vanilla, "changed.tsv"), "wb") as fh:
                 fh.write(b"k\tv\na\t1\n")
-            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+            for denied in (
+                "flags.tsv",
+                "mc_tags.tsv",
+                "nola_runtime.tsv",
+                "s2x_data.rc",
+            ):
                 with open(os.path.join(vanilla, denied), "wb") as fh:
                     fh.write(b"old\n")
 
@@ -394,20 +479,35 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             with open(os.path.join(staged, "changed.tsv"), "wb") as fh:
                 fh.write(b"k\tv\r\na\t2\r\n")  # modified
             with open(os.path.join(staged, "s2u_b164.tsv"), "wb") as fh:
-                fh.write(b"add\tNodeA\nrem\tNodeB\t" + b"1" * 32 + b"\n")  # new file not in vanilla
-            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+                fh.write(
+                    b"add\tNodeA\nrem\tNodeB\t" + b"1" * 32 + b"\n"
+                )  # new file not in vanilla
+            for denied in (
+                "flags.tsv",
+                "mc_tags.tsv",
+                "nola_runtime.tsv",
+                "s2x_data.rc",
+            ):
                 with open(os.path.join(staged, denied), "wb") as fh:
                     fh.write(b"MODIFIED_SHOULD_NEVER_COPY\n")
 
             res = rg.write_overlay_diff(staged, vanilla, overlay, diff_only=True)
             self.assertEqual(res["written"], ["changed.tsv", "s2u_b164.tsv"])
             self.assertEqual(res["unchanged"], ["same.tsv"])
-            self.assertEqual(sorted(res["denied"]), ["flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"])
+            self.assertEqual(
+                sorted(res["denied"]),
+                ["flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"],
+            )
 
             self.assertFalse(os.path.exists(os.path.join(overlay, "same.tsv")))
             self.assertFalse(os.path.exists(os.path.join(overlay, "stale_old.tsv")))
             self.assertTrue(os.path.isfile(os.path.join(overlay, "pack_manifest.txt")))
-            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+            for denied in (
+                "flags.tsv",
+                "mc_tags.tsv",
+                "nola_runtime.tsv",
+                "s2x_data.rc",
+            ):
                 self.assertFalse(os.path.exists(os.path.join(overlay, denied)))
             # Output written with normalized LF endings
             with open(os.path.join(overlay, "changed.tsv"), "rb") as fh:
@@ -430,11 +530,17 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             qf1 = os.path.join(td, "extra.txt")
             with open(qf1, "w", encoding="utf-8") as fh:
-                fh.write("# comment line\n\n  CustomQuest_A  \nCustomQuest_B # inline note\n")
+                fh.write(
+                    "# comment line\n\n  CustomQuest_A  \nCustomQuest_B # inline note\n"
+                )
             mod_data = os.path.join(td, "mod_data")
             os.makedirs(os.path.join(mod_data, "story_mod_1"))
             os.makedirs(os.path.join(mod_data, "weapon_mod_only"))
-            with open(os.path.join(mod_data, "story_mod_1", "mod_quests.txt"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(mod_data, "story_mod_1", "mod_quests.txt"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
                 fh.write("ModStory_01\n# ignored\nModStory_02\n")
 
             sids = gen_pak.load_mod_quests(
@@ -442,25 +548,43 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 mod_quests_files=[qf1],
                 mod_data_dir=mod_data,
             )
-            self.assertEqual(sids, {"CliQuest_1", "CustomQuest_A", "CustomQuest_B", "ModStory_01", "ModStory_02"})
+            self.assertEqual(
+                sids,
+                {
+                    "CliQuest_1",
+                    "CustomQuest_A",
+                    "CustomQuest_B",
+                    "ModStory_01",
+                    "ModStory_02",
+                },
+            )
 
     def test_sync_modpack_conditional_quest_pak_decision(self):
         with tempfile.TemporaryDirectory() as td:
             game_dir = os.path.join(td, "Stalker2")
             mods_dir = os.path.join(game_dir, "Content", "Paks", "~mods")
-            mod_dir = os.path.join(game_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative")
+            mod_dir = os.path.join(
+                game_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative"
+            )
             os.makedirs(mods_dir)
             os.makedirs(mod_dir)
 
             # 1. Vanilla (no paks) exits cleanly without invoking refresh_gamedata or gen_pak
             calls = []
+
             def fake_runner(cmd, cwd):
                 calls.append(cmd)
-                return 0, "subtables_touched=ItemPrototypes\nchanged_tables=loot_sids.tsv\n"
+                return (
+                    0,
+                    "subtables_touched=ItemPrototypes\nchanged_tables=loot_sids.tsv\n",
+                )
 
             res_v = sm.sync_modpack(
-                game_dir=game_dir, mods_dir=mods_dir, mod_dir=mod_dir,
-                runner=fake_runner, list_pak_fn=lambda p: [],
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=fake_runner,
+                list_pak_fn=lambda p: [],
             )
             self.assertEqual(res_v["pak_sig"], "vanilla")
             self.assertEqual(calls, [])
@@ -480,12 +604,16 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 mods_dir=mods_dir,
                 mod_dir=mod_dir,
                 runner=fake_runner,
-                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"],
+                list_pak_fn=lambda p: [
+                    "Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"
+                ],
             )
             self.assertFalse(res_nq["quest_pak_rebuilt"])
             self.assertEqual(len(calls), 1)
             self.assertIn("refresh_gamedata.py", os.path.basename(calls[0][2]))
-            self.assertTrue(os.path.isfile(os.path.join(res_nq["overlay_out"], "pack_manifest.txt")))
+            self.assertTrue(
+                os.path.isfile(os.path.join(res_nq["overlay_out"], "pack_manifest.txt"))
+            )
             with open(stock_nola, "rb") as fh:
                 self.assertEqual(fh.read(), b"STOCK_NOLA")
 
@@ -496,7 +624,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 mods_dir=mods_dir,
                 mod_dir=mod_dir,
                 runner=fake_runner,
-                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg"],
+                list_pak_fn=lambda p: [
+                    "Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg"
+                ],
             )
             self.assertTrue(res_q["quest_pak_rebuilt"])
             self.assertEqual(len(calls), 2)
@@ -504,8 +634,14 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             self.assertIn("gen_pak.py", os.path.basename(calls[1][2]))
 
             # 4. mod_quests.txt under <mod_dir>/mod_data/<mod>/ triggers gen_pak.py with --mod-data-dir
-            os.makedirs(os.path.join(mod_dir, "mod_data", "my_story_mod"), exist_ok=True)
-            with open(os.path.join(mod_dir, "mod_data", "my_story_mod", "mod_quests.txt"), "w", encoding="utf-8") as fh:
+            os.makedirs(
+                os.path.join(mod_dir, "mod_data", "my_story_mod"), exist_ok=True
+            )
+            with open(
+                os.path.join(mod_dir, "mod_data", "my_story_mod", "mod_quests.txt"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
                 fh.write("MyStoryQuest_01\n")
 
             calls.clear()
@@ -514,7 +650,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 mods_dir=mods_dir,
                 mod_dir=mod_dir,
                 runner=fake_runner,
-                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"],
+                list_pak_fn=lambda p: [
+                    "Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"
+                ],
             )
             self.assertTrue(res_mq["quest_pak_rebuilt"])
             self.assertEqual(len(calls), 2)
@@ -523,7 +661,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             # 5. --clean-stale removes old 16-hex sig dirs while keeping current sig
             stale_dir = os.path.join(mod_dir, "pack_data", "0123456789ABCDEF")
             os.makedirs(stale_dir, exist_ok=True)
-            with open(os.path.join(stale_dir, "pack_manifest.txt"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(stale_dir, "pack_manifest.txt"), "w", encoding="utf-8"
+            ) as fh:
                 fh.write("pak_sig=0123456789ABCDEF\n")
             res_clean = sm.sync_modpack(
                 game_dir=game_dir,
@@ -568,7 +708,9 @@ class TestS2CfgAndDLCParity(unittest.TestCase):
         self.assertEqual(s2cfg.parse_attrs("bpatch"), {"bpatch": True})
         self.assertEqual(s2cfg.parse_attrs("bskipref"), {"bskipref": True})
         self.assertEqual(
-            s2cfg.parse_attrs("bpatch; bskipref; refurl=../ItemPrototypes.cfg; refkey=BaseItem"),
+            s2cfg.parse_attrs(
+                "bpatch; bskipref; refurl=../ItemPrototypes.cfg; refkey=BaseItem"
+            ),
             {
                 "bpatch": True,
                 "bskipref": True,
@@ -677,7 +819,9 @@ struct.end
             os.makedirs(os.path.join(dlc_deluxe, "WeaponData"), exist_ok=True)
             os.makedirs(os.path.join(dlc_ult, "WeaponData"), exist_ok=True)
 
-            with open(os.path.join(gd, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(gd, "ItemPrototypes.cfg"), "w", encoding="utf-8"
+            ) as fh:
                 fh.write(
                     """
 Ammo556 : struct.begin
@@ -703,7 +847,11 @@ struct.end
 """
                 )
 
-            with open(os.path.join(gd, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(gd, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
                 fh.write(
                     """
 GunM16_GS : struct.begin
@@ -713,7 +861,9 @@ struct.end
 """
                 )
 
-            with open(os.path.join(dlc_deluxe, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(dlc_deluxe, "ItemPrototypes.cfg"), "w", encoding="utf-8"
+            ) as fh:
                 fh.write(
                     """
 SEVA_Monolith_Armor : struct.begin {refurl=../../../GameData/ItemPrototypes/ArmorPrototypes.cfg; refkey=SEVA_Neutral_Armor}
@@ -735,7 +885,9 @@ struct.end
                 )
 
             with open(
-                os.path.join(dlc_deluxe, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"),
+                os.path.join(
+                    dlc_deluxe, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"
+                ),
                 "w",
                 encoding="utf-8",
             ) as fh:
@@ -747,7 +899,9 @@ struct.end
 """
                 )
 
-            with open(os.path.join(dlc_ult, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+            with open(
+                os.path.join(dlc_ult, "ItemPrototypes.cfg"), "w", encoding="utf-8"
+            ) as fh:
                 fh.write(
                     """
 Deluxe_GunAK74_ST : struct.begin {refurl=../../GameData/ItemPrototypes/WeaponPrototypes.cfg; refkey=GunM16_ST}
@@ -761,14 +915,25 @@ struct.end
             armor_map = dict(armor_gen_rows)
 
             self.assertIn("SEVA_Monolith_Armor", equip_map)
-            self.assertEqual(equip_map["SEVA_Monolith_Armor"], ("SEVA_Monolith_Armor", "armor", "", ""))
-            self.assertEqual(armor_map.get("SEVA_Monolith_Armor"), "MON_03_a_MeshGenerator")
+            self.assertEqual(
+                equip_map["SEVA_Monolith_Armor"],
+                ("SEVA_Monolith_Armor", "armor", "", ""),
+            )
+            self.assertEqual(
+                armor_map.get("SEVA_Monolith_Armor"), "MON_03_a_MeshGenerator"
+            )
 
             self.assertIn("Gun_RifleMonolith_AR", equip_map)
-            self.assertEqual(equip_map["Gun_RifleMonolith_AR"], ("Gun_RifleMonolith_AR", "weapon", "Ammo556", "30"))
+            self.assertEqual(
+                equip_map["Gun_RifleMonolith_AR"],
+                ("Gun_RifleMonolith_AR", "weapon", "Ammo556", "30"),
+            )
 
             self.assertIn("Deluxe_GunAK74_ST", equip_map)
-            self.assertEqual(equip_map["Deluxe_GunAK74_ST"], ("Deluxe_GunAK74_ST", "weapon", "Ammo556", "30"))
+            self.assertEqual(
+                equip_map["Deluxe_GunAK74_ST"],
+                ("Deluxe_GunAK74_ST", "weapon", "Ammo556", "30"),
+            )
 
             # Base monolithic quest item and DLC QuestItemPrototypes refurl remain excluded
             self.assertNotIn("QuestOnlyArmor", equip_map)

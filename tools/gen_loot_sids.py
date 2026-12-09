@@ -1,4 +1,5 @@
 """Generate data/loot_sids.tsv from GameData ItemPrototypes.cfg."""
+
 from __future__ import annotations
 
 import argparse
@@ -44,13 +45,18 @@ def _inherits_from(nodes: dict, key: str, target: str) -> bool:
 
 def build(gd: str) -> list[str]:
     paths = [
-        p for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
+        p
+        for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
         if os.path.basename(p).lower() != "questitemprototypes.cfg"
     ]
     items = s2cfg.load_cfg(paths)
     sids: list[str] = []
     for key, node in items.items():
-        if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
+        if (
+            key.startswith("[")
+            or "Template" in key
+            or key.lower().endswith(("patch", "_patch"))
+        ):
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
@@ -71,7 +77,9 @@ def render(sids: list[str]) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Generate loot_sids.tsv from GameData ItemPrototypes.cfg")
+    ap = argparse.ArgumentParser(
+        description="Generate loot_sids.tsv from GameData ItemPrototypes.cfg"
+    )
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
     ap.add_argument("--check", action="store_true")

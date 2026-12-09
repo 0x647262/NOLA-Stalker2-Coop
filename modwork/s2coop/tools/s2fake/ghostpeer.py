@@ -77,8 +77,16 @@ class Recording:
         hdrs = [r for r in self.c2h if r.typ == P.T_HDR]
         self.a1 = hdrs[0].t if hdrs else None
         self.base = self.a1 if self.a1 is not None else self.a0
-        self.marks = [(r.t, r.data.decode("utf-8", "replace")) for r in recs if r.dir == netcap.MARK]
-        self.h2c = [r for r in recs if r.dir == netcap.H2C and r.cli == self.cli and r.t >= self.a0]
+        self.marks = [
+            (r.t, r.data.decode("utf-8", "replace"))
+            for r in recs
+            if r.dir == netcap.MARK
+        ]
+        self.h2c = [
+            r
+            for r in recs
+            if r.dir == netcap.H2C and r.cli == self.cli and r.t >= self.a0
+        ]
         self.sid, self.nonce = None, None
         self.events = []
         self.values = {}
@@ -115,14 +123,25 @@ class Recording:
                     wid = str(o.get("id"))
                     if wid not in self.pkgs:
                         size, ch = int(o["size"]), int(o["ch"])
-                        self.pkgs[wid] = {"id": wid, "size": size, "crc": int(o["crc"]), "ch": ch, "buf": bytearray(size), "got": set(), "n": (size + ch - 1) // ch, "t": r.t}
+                        self.pkgs[wid] = {
+                            "id": wid,
+                            "size": size,
+                            "crc": int(o["crc"]),
+                            "ch": ch,
+                            "buf": bytearray(size),
+                            "got": set(),
+                            "n": (size + ch - 1) // ch,
+                            "t": r.t,
+                        }
                 continue
             if typ == T_SXC:
                 if len(r.data) >= 16:
                     wid, i = struct.unpack_from("<QI", r.data, 4)
                     k = self.pkgs.get(str(wid))
                     if k and i < k["n"]:
-                        k["buf"][i * k["ch"]:i * k["ch"] + len(r.data) - 16] = r.data[16:]
+                        k["buf"][i * k["ch"] : i * k["ch"] + len(r.data) - 16] = r.data[
+                            16:
+                        ]
                         k["got"].add(i)
                 continue
             if typ in (T_DISCR,):
@@ -137,7 +156,10 @@ class Recording:
             ph = 1 if (self.a1 is not None and r.t < self.a1) else 2
             self.stream.append(Item(r.t, typ, r.data, ph, npc))
         for k in self.pkgs.values():
-            k["ok"] = len(k["got"]) == k["n"] and (zlib.crc32(bytes(k["buf"])) & 0xFFFFFFFF) == k["crc"]
+            k["ok"] = (
+                len(k["got"]) == k["n"]
+                and (zlib.crc32(bytes(k["buf"])) & 0xFFFFFFFF) == k["crc"]
+            )
             if k["ok"] and (self.pkg is None or k["t"] > self.pkg["t"]):
                 self.pkg = k
 
@@ -156,12 +178,33 @@ class Recording:
             k = "h2c " + P.NAMES.get(r.typ, str(r.typ))
             cnt[k] = cnt.get(k, 0) + 1
         end = max([self.c2h[-1].t] + [r.t for r in self.h2c[-1:]])
-        return {"path": self.path, "meta": self.meta, "wrapped": self.wrapped, "clients": self.clients, "cli": self.cli, "client_sid": self.sid, "client_nonce": self.nonce,
-                "a0": round(self.a0, 3), "a1": None if self.a1 is None else round(self.a1, 3), "world_after_s": None if self.a1 is None else round(self.a1 - self.a0, 3),
-                "length_s": round(end - self.base, 3), "counts": dict(sorted(cnt.items())), "stream": len(self.stream),
-                "marks": [[round(t - self.base, 3), m] for t, m in self.marks],
-                "packages": [{"id": k["id"], "size": k["size"], "chunks": "%d/%d" % (len(k["got"]), k["n"]), "ok": k["ok"]} for k in self.pkgs.values()],
-                "client_events": len(self.events), "event_tags": sorted({e[1] for e in self.events})}
+        return {
+            "path": self.path,
+            "meta": self.meta,
+            "wrapped": self.wrapped,
+            "clients": self.clients,
+            "cli": self.cli,
+            "client_sid": self.sid,
+            "client_nonce": self.nonce,
+            "a0": round(self.a0, 3),
+            "a1": None if self.a1 is None else round(self.a1, 3),
+            "world_after_s": None if self.a1 is None else round(self.a1 - self.a0, 3),
+            "length_s": round(end - self.base, 3),
+            "counts": dict(sorted(cnt.items())),
+            "stream": len(self.stream),
+            "marks": [[round(t - self.base, 3), m] for t, m in self.marks],
+            "packages": [
+                {
+                    "id": k["id"],
+                    "size": k["size"],
+                    "chunks": "%d/%d" % (len(k["got"]), k["n"]),
+                    "ok": k["ok"],
+                }
+                for k in self.pkgs.values()
+            ],
+            "client_events": len(self.events),
+            "event_tags": sorted({e[1] for e in self.events}),
+        }
 
 
 def event_tags(table=None):
@@ -169,7 +212,11 @@ def event_tags(table=None):
         rows = table if table is not None else P.load_tag_table()
     except OSError:
         rows = {}
-    s = {t for t, r in rows.items() if r["from"] in ("client", "both") and not t.startswith("@")}
+    s = {
+        t
+        for t, r in rows.items()
+        if r["from"] in ("client", "both") and not t.startswith("@")
+    }
     return sorted(s - DIV_IGNORE)
 
 
@@ -192,7 +239,10 @@ class Ghost:
         if a.stop_at_mark:
             mt = rec.mark_t(a.stop_at_mark)
             if mt is None:
-                raise ValueError("mark %r not in the capture (marks: %s)" % (a.stop_at_mark, [m for _, m in rec.marks]))
+                raise ValueError(
+                    "mark %r not in the capture (marks: %s)"
+                    % (a.stop_at_mark, [m for _, m in rec.marks])
+                )
             self.stop_rel = mt if self.stop_rel is None else min(self.stop_rel, mt)
         self.last_hdr = None
         self.last_roster = None
@@ -261,7 +311,12 @@ class Ghost:
         x1 = o.get("x1", "")
         nn = x1_tags(x1).get("NN")
         if nn:
-            add = int(round((now - (self.stopped_at if self.stopped_at is not None else now)) * 1000))
+            add = int(
+                round(
+                    (now - (self.stopped_at if self.stopped_at is not None else now))
+                    * 1000
+                )
+            )
             x1 = set_tag(x1, "NN", hold_nn(nn, add))
         o["x1"] = x1
         return self.rewrite(P.T_HDR, P.pack(P.T_HDR, o))
@@ -276,7 +331,16 @@ class Ghost:
         self.stopped = why
         self.stopped_at = now
         r = self.rel_now(now)
-        self.log("GHOST STOP %s at rec t=%s s (stream %d of %d sent)%s" % (why, "?" if r is None else "%.2f" % r, self.idx, len(self.rec.stream), "; holding the last host state" if self.a.hold else ""))
+        self.log(
+            "GHOST STOP %s at rec t=%s s (stream %d of %d sent)%s"
+            % (
+                why,
+                "?" if r is None else "%.2f" % r,
+                self.idx,
+                len(self.rec.stream),
+                "; holding the last host state" if self.a.hold else "",
+            )
+        )
 
     def serve_want(self, o):
         wid = str(o.get("id", ""))
@@ -285,12 +349,32 @@ class Ghost:
         self.sx["wants"] += 1
         if wid not in self.sx["ids"]:
             self.sx["ids"].append(wid)
-            self.log("GHOST sx: the client asks for the host world (request %s): %s" % (wid, "serving recorded package %s (%d B)" % (self.rec.pkg["id"], self.rec.pkg["size"]) if self.rec.pkg else "NO complete package in the capture"))
+            self.log(
+                "GHOST sx: the client asks for the host world (request %s): %s"
+                % (
+                    wid,
+                    "serving recorded package %s (%d B)"
+                    % (self.rec.pkg["id"], self.rec.pkg["size"])
+                    if self.rec.pkg
+                    else "NO complete package in the capture",
+                )
+            )
         k = self.rec.pkg
         if k is None:
             self.sx["waits"] += 1
             return [P.pack(T_SXI, {"id": wid, "st": "wait"})]
-        out = [P.pack(T_SXI, {"id": wid, "st": "ok", "size": k["size"], "crc": k["crc"], "ch": k["ch"]})]
+        out = [
+            P.pack(
+                T_SXI,
+                {
+                    "id": wid,
+                    "st": "ok",
+                    "size": k["size"],
+                    "crc": k["crc"],
+                    "ch": k["ch"],
+                },
+            )
+        ]
         n, ch, buf = k["n"], k["ch"], k["buf"]
         c = 0
         for ab in (o.get("r") or [])[:16]:
@@ -301,7 +385,12 @@ class Ghost:
             for i in range(max(0, lo), min(n, hi + 1)):
                 if c >= SX_WIN:
                     break
-                out.append(P.MAGIC + bytes([P.PROTO, T_SXC]) + struct.pack("<QI", int(wid), i) + bytes(buf[i * ch:(i + 1) * ch]))
+                out.append(
+                    P.MAGIC
+                    + bytes([P.PROTO, T_SXC])
+                    + struct.pack("<QI", int(wid), i)
+                    + bytes(buf[i * ch : (i + 1) * ch])
+                )
                 c += 1
         self.sx["chunks"] += c
         return out
@@ -313,21 +402,32 @@ class Ghost:
         if sid != self.sid:
             self.sid = sid
             self.nonce = h.get("nonce") if h else None
-            self.log("GHOST client session sid=%s nonce=%s (recorded sid=%s nonce=%s)" % (sid, self.nonce, self.rec.sid, self.rec.nonce))
+            self.log(
+                "GHOST client session sid=%s nonce=%s (recorded sid=%s nonce=%s)"
+                % (sid, self.nonce, self.rec.sid, self.rec.nonce)
+            )
         cur = x1_tags(x1)
         ash = cur.get("AS")
         if ash and "." in ash:
             self.live_as = ash
         if self.t1 is None:
             self.t1 = now
-            self.log("GHOST client in world (first snapshot) %.2f s after its first datagram; recorded %.2f s" % (now - self.t0, (self.rec.a1 - self.rec.a0) if self.rec.a1 is not None else -1))
+            self.log(
+                "GHOST client in world (first snapshot) %.2f s after its first datagram; recorded %.2f s"
+                % (
+                    now - self.t0,
+                    (self.rec.a1 - self.rec.a0) if self.rec.a1 is not None else -1,
+                )
+            )
         rel = self.rel_now(now)
         for t in sorted(set(cur) | set(self.live_tags)):
             v = cur.get(t)
             if v == self.live_tags.get(t):
                 continue
             if t not in ("AS", "AK", "RS", "MV", "FH") and self.a.verbose:
-                self.log("client #%s: %s" % (t, "(gone)" if v is None else P.short(v, 90)))
+                self.log(
+                    "client #%s: %s" % (t, "(gone)" if v is None else P.short(v, 90))
+                )
             if t in self.rec.event_tags and v and t not in self.ignore:
                 self.live_events.append((rel, t, v))
                 self.check_div(t, v, rel, now)
@@ -345,8 +445,25 @@ class Ghost:
         if not why:
             return
         rv = sorted(seen.items(), key=lambda kv: kv[1])[:5]
-        self.div = {"tag": t, "value": v, "rel": None if rel is None else round(rel, 3), "why": why, "recorded": [[x, round(y, 3)] for x, y in rv], "stream_sent": self.idx}
-        self.log("GHOST DIVERGENCE client #%s:%s at rec t=%s s (%s); recorded values of #%s: %s" % (t, P.short(v, 80), "?" if rel is None else "%.2f" % rel, why, t, [x for x, _ in rv] or "none"))
+        self.div = {
+            "tag": t,
+            "value": v,
+            "rel": None if rel is None else round(rel, 3),
+            "why": why,
+            "recorded": [[x, round(y, 3)] for x, y in rv],
+            "stream_sent": self.idx,
+        }
+        self.log(
+            "GHOST DIVERGENCE client #%s:%s at rec t=%s s (%s); recorded values of #%s: %s"
+            % (
+                t,
+                P.short(v, 80),
+                "?" if rel is None else "%.2f" % rel,
+                why,
+                t,
+                [x for x, _ in rv] or "none",
+            )
+        )
         if self.a.div == "stop":
             self.stop("divergence", now)
 
@@ -354,7 +471,16 @@ class Ghost:
         if self.addr is None:
             self.addr = addr
             self.t0 = now
-            self.log("GHOST client %s:%d first datagram: replay starts (scale %.2f, %d host datagrams, world package %s)" % (addr[0], addr[1], self.scale, len(self.rec.stream), "%d B" % self.rec.pkg["size"] if self.rec.pkg else "none"))
+            self.log(
+                "GHOST client %s:%d first datagram: replay starts (scale %.2f, %d host datagrams, world package %s)"
+                % (
+                    addr[0],
+                    addr[1],
+                    self.scale,
+                    len(self.rec.stream),
+                    "%d B" % self.rec.pkg["size"] if self.rec.pkg else "none",
+                )
+            )
         elif addr != self.addr:
             return []
         self.client_rx = now
@@ -429,39 +555,120 @@ class Ghost:
                         if i in self.last_npc:
                             out.append((self.last_npc[i], self.addr))
                     if self.last_roster is not None:
-                        out.append((self.rewrite(T_ROSTER, self.last_roster), self.addr))
+                        out.append(
+                            (self.rewrite(T_ROSTER, self.last_roster), self.addr)
+                        )
         return out
 
     def status(self, now):
         r = self.rel_now(now)
-        return {"capture": self.rec.path, "client": None if self.addr is None else "%s:%d" % self.addr, "client_sid": self.sid, "client_nonce": self.nonce,
-                "rec_t": None if r is None else round(r, 3), "stream_sent": self.idx, "stream_total": len(self.rec.stream), "stopped": self.stopped,
-                "holds": self.holds, "sent": dict(sorted(self.sent.items())), "rx": dict(sorted(self.rx.items())), "sx": self.sx, "divergence": self.div,
-                "client_events": len(self.live_events), "recorded_events": len(self.rec.events), "client_bye": self.client_bye,
-                "world_after_s": None if self.t1 is None or self.t0 is None else round(self.t1 - self.t0, 3), "scale": self.scale, "stop_rel": self.stop_rel}
+        return {
+            "capture": self.rec.path,
+            "client": None if self.addr is None else "%s:%d" % self.addr,
+            "client_sid": self.sid,
+            "client_nonce": self.nonce,
+            "rec_t": None if r is None else round(r, 3),
+            "stream_sent": self.idx,
+            "stream_total": len(self.rec.stream),
+            "stopped": self.stopped,
+            "holds": self.holds,
+            "sent": dict(sorted(self.sent.items())),
+            "rx": dict(sorted(self.rx.items())),
+            "sx": self.sx,
+            "divergence": self.div,
+            "client_events": len(self.live_events),
+            "recorded_events": len(self.rec.events),
+            "client_bye": self.client_bye,
+            "world_after_s": None
+            if self.t1 is None or self.t0 is None
+            else round(self.t1 - self.t0, 3),
+            "scale": self.scale,
+            "stop_rel": self.stop_rel,
+        }
 
 
 def args(argv=None):
-    ap = argparse.ArgumentParser(description="Ghost peer: plays the HOST side of a recorded NOLA session (relay_v2.py --tap capture) to ONE real client: the same datagrams at the same relative times, the host world package served from the recording, acks answered for the live client; stops at a divergence, a mark or the end and then holds the last host state.")
+    ap = argparse.ArgumentParser(
+        description="Ghost peer: plays the HOST side of a recorded NOLA session (relay_v2.py --tap capture) to ONE real client: the same datagrams at the same relative times, the host world package served from the recording, acks answered for the live client; stops at a divergence, a mark or the end and then holds the last host state."
+    )
     ap.add_argument("capture", help=".ncap ring file written by relay_v2.py --tap")
-    ap.add_argument("--listen", type=int, default=7796, help="UDP port the client sends to (its netpeerport)")
+    ap.add_argument(
+        "--listen",
+        type=int,
+        default=7796,
+        help="UDP port the client sends to (its netpeerport)",
+    )
     ap.add_argument("--bind", default="127.0.0.1")
-    ap.add_argument("--cli", type=int, default=None, help="which recorded client to replay (default: the first one)")
-    ap.add_argument("--scale", type=float, default=1.0, help="time scale: 2 = twice as slow, 0.5 = twice as fast")
-    ap.add_argument("--stop-at", type=float, default=None, help="stop at this recording time (s after the client's first snapshot)")
-    ap.add_argument("--stop-at-mark", default="", help="stop at the time of this mark (relay_v2 --mark-file)")
-    ap.add_argument("--div", choices=("stop", "log", "off"), default="stop", help="on the first client-originated difference: stop the replay (default), only log it, or ignore")
-    ap.add_argument("--div-ignore", default="", help="comma list of client tags not checked for divergence")
-    ap.add_argument("--div-window", type=float, default=0, help="also flag a recorded client value that comes more than this many s off its recorded time (0 = values only)")
-    ap.add_argument("--no-hold", dest="hold", action="store_false", help="after the stop, send nothing (default: resend the last host snapshot, NPCs and roster)")
+    ap.add_argument(
+        "--cli",
+        type=int,
+        default=None,
+        help="which recorded client to replay (default: the first one)",
+    )
+    ap.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="time scale: 2 = twice as slow, 0.5 = twice as fast",
+    )
+    ap.add_argument(
+        "--stop-at",
+        type=float,
+        default=None,
+        help="stop at this recording time (s after the client's first snapshot)",
+    )
+    ap.add_argument(
+        "--stop-at-mark",
+        default="",
+        help="stop at the time of this mark (relay_v2 --mark-file)",
+    )
+    ap.add_argument(
+        "--div",
+        choices=("stop", "log", "off"),
+        default="stop",
+        help="on the first client-originated difference: stop the replay (default), only log it, or ignore",
+    )
+    ap.add_argument(
+        "--div-ignore",
+        default="",
+        help="comma list of client tags not checked for divergence",
+    )
+    ap.add_argument(
+        "--div-window",
+        type=float,
+        default=0,
+        help="also flag a recorded client value that comes more than this many s off its recorded time (0 = values only)",
+    )
+    ap.add_argument(
+        "--no-hold",
+        dest="hold",
+        action="store_false",
+        help="after the stop, send nothing (default: resend the last host snapshot, NPCs and roster)",
+    )
     ap.add_argument("--hold-hz", type=float, default=10)
-    ap.add_argument("--bye", action="store_true", help="also replay a recorded host BYE")
-    ap.add_argument("--seconds", type=float, default=0, help="run time limit (0 = until the client leaves or Ctrl+C)")
-    ap.add_argument("--client-silent", type=float, default=120, help="end when the client sent nothing for this long after it started")
-    ap.add_argument("--status", default="", help="write the status JSON here every second")
+    ap.add_argument(
+        "--bye", action="store_true", help="also replay a recorded host BYE"
+    )
+    ap.add_argument(
+        "--seconds",
+        type=float,
+        default=0,
+        help="run time limit (0 = until the client leaves or Ctrl+C)",
+    )
+    ap.add_argument(
+        "--client-silent",
+        type=float,
+        default=120,
+        help="end when the client sent nothing for this long after it started",
+    )
+    ap.add_argument(
+        "--status", default="", help="write the status JSON here every second"
+    )
     ap.add_argument("--summary", default="")
     ap.add_argument("--log", default="")
-    ap.add_argument("--info", action="store_true", help="print what the capture holds and exit")
+    ap.add_argument(
+        "--info", action="store_true", help="print what the capture holds and exit"
+    )
     ap.add_argument("--verbose", action="store_true")
     return ap.parse_args(argv)
 
@@ -483,8 +690,20 @@ def main(argv=None):
     g = Ghost(rec, a, log)
     s = P.udp(a.listen, a.bind)
     inf = rec.info()
-    log("ghost peer up: UDP %s:%d, capture %s: %d host datagrams over %.1f s, client world after %s s, package %s, %d recorded client events, stop %s" % (
-        a.bind, a.listen, a.capture, inf["stream"], inf["length_s"], inf["world_after_s"], inf["packages"], inf["client_events"], "at %.2f s" % g.stop_rel if g.stop_rel is not None else "at the end"))
+    log(
+        "ghost peer up: UDP %s:%d, capture %s: %d host datagrams over %.1f s, client world after %s s, package %s, %d recorded client events, stop %s"
+        % (
+            a.bind,
+            a.listen,
+            a.capture,
+            inf["stream"],
+            inf["length_s"],
+            inf["world_after_s"],
+            inf["packages"],
+            inf["client_events"],
+            "at %.2f s" % g.stop_rel if g.stop_rel is not None else "at the end",
+        )
+    )
     t_start = time.time()
     stat_at = 0.0
     try:
@@ -506,7 +725,9 @@ def main(argv=None):
                 write_json(a.status, g.status(now))
             if a.seconds and now - t_start >= a.seconds:
                 break
-            if g.client_bye or (g.t0 is not None and now - g.client_rx > a.client_silent):
+            if g.client_bye or (
+                g.t0 is not None and now - g.client_rx > a.client_silent
+            ):
                 if not g.client_bye:
                     log("GHOST client silent for %.0f s: end" % (now - g.client_rx))
                 break

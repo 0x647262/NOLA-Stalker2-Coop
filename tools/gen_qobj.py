@@ -46,7 +46,9 @@ def parse(path, rows):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate s2u_qobj.tsv from QuestNodePrototypes")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_qobj.tsv from QuestNodePrototypes"
+    )
     ap.add_argument("pos_gd", nargs="?", default=None)
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
     ap.add_argument("--out", default=OUT)
@@ -63,7 +65,10 @@ def main(argv=None):
     txt = "guid\tquest\tnode\n" + "".join("%s\t%s\t%s\n" % r for r in rows)
     if s2cfg.write_or_check(a.out, txt, a.check):
         sys.exit(1)
-    print("%d objective rows (%d guids, %d quests) -> %s" % (len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out))
+    print(
+        "%d objective rows (%d guids, %d quests) -> %s"
+        % (len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out)
+    )
 
 
 if __name__ == "__main__":

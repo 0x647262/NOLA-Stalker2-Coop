@@ -26,8 +26,23 @@ def fresh(d):
 
 
 def run(role, listen, peer, d, seconds, extra=()):
-    args = [TOOL, "run", "--role", role, "--listen", str(listen), "--peer", "127.0.0.1:%d" % peer, "--dir", d, "--seconds", str(seconds)] + list(extra)
-    return subprocess.Popen(args, stdout=open(os.path.join(d, "log.txt"), "w"), stderr=subprocess.STDOUT)
+    args = [
+        TOOL,
+        "run",
+        "--role",
+        role,
+        "--listen",
+        str(listen),
+        "--peer",
+        "127.0.0.1:%d" % peer,
+        "--dir",
+        d,
+        "--seconds",
+        str(seconds),
+    ] + list(extra)
+    return subprocess.Popen(
+        args, stdout=open(os.path.join(d, "log.txt"), "w"), stderr=subprocess.STDOUT
+    )
 
 
 def roster(d):
@@ -62,10 +77,26 @@ def case(name, world, port):
 
 r, hr = case("up", "4,3", 28110)
 check("client admitted by the hub", bool(r) and r.get("you", -1) >= 1, json.dumps(r))
-check("client roster carries the host world 'epoch,state'", bool(r) and r.get("w") == "4,3", json.dumps(r))
-check("hub roster.json carries the same world", bool(hr) and hr.get("w") == "4,3", json.dumps(hr))
+check(
+    "client roster carries the host world 'epoch,state'",
+    bool(r) and r.get("w") == "4,3",
+    json.dumps(r),
+)
+check(
+    "hub roster.json carries the same world",
+    bool(hr) and hr.get("w") == "4,3",
+    json.dumps(hr),
+)
 r, hr = case("none", "", 28120)
-check("host without a world value: client admitted", bool(r) and r.get("you", -1) >= 1, json.dumps(r))
-check("host without a world value: no 'w' field (old hosts and parity unchanged)", bool(r) and "w" not in r, json.dumps(r))
+check(
+    "host without a world value: client admitted",
+    bool(r) and r.get("you", -1) >= 1,
+    json.dumps(r),
+)
+check(
+    "host without a world value: no 'w' field (old hosts and parity unchanged)",
+    bool(r) and "w" not in r,
+    json.dumps(r),
+)
 print("%d failed" % len(fails))
 sys.exit(1 if fails else 0)

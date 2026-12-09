@@ -8,14 +8,20 @@ import tempfile
 
 S2COOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(S2COOP))
-GAME = "C:/Program Files (x86)/Steam/steamapps/common/S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+GAME = (
+    "C:/Program Files (x86)/Steam/steamapps/common/S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 PAKSRC = os.path.join(S2COOP, "paksrc")
 DATA = os.path.join(REPO, "data")
-REPAK = os.environ.get("REPAK", os.path.join(REPO, ".tools", "repak", "bin", "repak.exe"))
+REPAK = os.environ.get(
+    "REPAK", os.path.join(REPO, ".tools", "repak", "bin", "repak.exe")
+)
 GD = "stalker2/content/gamelite/gamedata/"
 DEV_ONLY_SRC = {"client_nosave"}
 TOP = re.compile(r"^(\S+)\s*:\s*struct\.begin")
 KV = re.compile(r"^\s+(SID|ConsoleCommand|Repeatable|QuestSID)\s*=\s*(.*?)\s*$")
+
+
 def verb(n, *vs):
     w = (n["ConsoleCommand"] or "").split()
     return len(w) >= 2 and w[0] == "s2q" and w[1] in vs
@@ -29,7 +35,11 @@ FAMILIES = [
     ("quest pick s2q L", lambda s, n: verb(n, "L"), 16000),
     ("dialog pick s2q D", lambda s, n: verb(n, "D"), 3000),
     ("client replays _S2C", lambda s, n: s.endswith("_S2C"), 16000),
-    ("quest event relay s2q E _S2E (qevent)", lambda s, n: s.endswith("_S2E") and verb(n, "E"), 1600),
+    (
+        "quest event relay s2q E _S2E (qevent)",
+        lambda s, n: s.endswith("_S2E") and verb(n, "E"),
+        1600,
+    ),
     ("quest drop S2QD0_/S2QD1_", lambda s, n: s.startswith("S2QD"), 1),
     ("quest item guard S2QI_", lambda s, n: s.startswith("S2QI_"), 1),
     ("container add S2U_K_", lambda s, n: s.startswith("S2U_K_"), 1000),
@@ -67,7 +77,14 @@ def scan(roots):
                 for ln in fh:
                     m = TOP.match(ln)
                     if m:
-                        cur = {"file": p, "SID": None, "ConsoleCommand": None, "Repeatable": None, "QuestSID": None, "links": []}
+                        cur = {
+                            "file": p,
+                            "SID": None,
+                            "ConsoleCommand": None,
+                            "Repeatable": None,
+                            "QuestSID": None,
+                            "links": [],
+                        }
                         nodes[m.group(1)] = cur
                         continue
                     if cur is None:
@@ -84,7 +101,9 @@ def scan(roots):
 
 def unpack(pak, work):
     out = os.path.join(work, "u")
-    r = subprocess.run([REPAK, "unpack", "-q", "-f", "-o", out, pak], capture_output=True, text=True)
+    r = subprocess.run(
+        [REPAK, "unpack", "-q", "-f", "-o", out, pak], capture_output=True, text=True
+    )
     if r.returncode != 0:
         sys.exit("repak unpack failed: " + (r.stderr or r.stdout)[-300:])
     return out
@@ -92,7 +111,11 @@ def unpack(pak, work):
 
 def check(nodes, data, fails, info):
     def need(ok, what, detail=""):
-        (info if ok else fails).append(("PASS " if ok else "FAIL ") + what + ("" if ok or not detail else ": " + detail))
+        (info if ok else fails).append(
+            ("PASS " if ok else "FAIL ")
+            + what
+            + ("" if ok or not detail else ": " + detail)
+        )
 
     for name, pred, least in FAMILIES:
         n = sum(1 for s, d in nodes.items() if pred(s, d))
@@ -106,26 +129,58 @@ def check(nodes, data, fails, info):
     have = {s[:-4]: s for s in nodes if s.endswith("_S2E")}
     miss = sorted(set(ev) - set(have))
     extra = sorted(set(have) - set(ev))
-    need(not miss, "s2u_qevent.tsv: every one of %d event SIDs has its <sid>_S2E relay node" % len(ev), "%d missing, e.g. %s" % (len(miss), miss[:3]))
-    need(not extra, "every _S2E node is listed in s2u_qevent.tsv", "%d not listed, e.g. %s" % (len(extra), extra[:3]))
+    need(
+        not miss,
+        "s2u_qevent.tsv: every one of %d event SIDs has its <sid>_S2E relay node"
+        % len(ev),
+        "%d missing, e.g. %s" % (len(miss), miss[:3]),
+    )
+    need(
+        not extra,
+        "every _S2E node is listed in s2u_qevent.tsv",
+        "%d not listed, e.g. %s" % (len(extra), extra[:3]),
+    )
     bad = []
     for base, sid in have.items():
         n = nodes[sid]
         q, rep = ev.get(base, (None, False))
-        if n["SID"] != sid or n["ConsoleCommand"] != "s2q E " + base or base not in n["links"] or (q and n["QuestSID"] != q) or ((n["Repeatable"] == "true") != rep):
+        if (
+            n["SID"] != sid
+            or n["ConsoleCommand"] != "s2q E " + base
+            or base not in n["links"]
+            or (q and n["QuestSID"] != q)
+            or ((n["Repeatable"] == "true") != rep)
+        ):
             bad.append(sid)
-    need(not bad, "every _S2E node: SID, launcher = event node, 'ConsoleCommand = s2q E <sid>', QuestSID and Repeatable match s2u_qevent.tsv", "%d wrong, e.g. %s" % (len(bad), bad[:3]))
+    need(
+        not bad,
+        "every _S2E node: SID, launcher = event node, 'ConsoleCommand = s2q E <sid>', QuestSID and Repeatable match s2u_qevent.tsv",
+        "%d wrong, e.g. %s" % (len(bad), bad[:3]),
+    )
 
-    qd = {cell(r[1]) for r in read_tsv(os.path.join(data, "s2u_qdrop.tsv")) if len(r) >= 2 and cell(r[0]) == "D"}
+    qd = {
+        cell(r[1])
+        for r in read_tsv(os.path.join(data, "s2u_qdrop.tsv"))
+        if len(r) >= 2 and cell(r[0]) == "D"
+    }
     for pfx in ("S2QD0_", "S2QD1_"):
         m = sorted(s for s in qd if pfx + s not in nodes)
-        need(not m, "s2u_qdrop.tsv: every one of %d items has its %s node" % (len(qd), pfx), "%d missing, e.g. %s" % (len(m), m[:3]))
+        need(
+            not m,
+            "s2u_qdrop.tsv: every one of %d items has its %s node" % (len(qd), pfx),
+            "%d missing, e.g. %s" % (len(m), m[:3]),
+        )
 
     qi = read_tsv(os.path.join(data, "s2u_qitems.tsv"))
     norm = {cell(r[1]) for r in qi if len(r) >= 2 and cell(r[0]) == "norm"}
     qs = {cell(r[1]) for r in qi if len(r) >= 2 and cell(r[0]) == "S"} - norm
     m = sorted(s for s in qs if "S2QI_" + s not in nodes)
-    need(not m, "s2u_qitems.tsv: every one of %d removable quest items has its S2QI_ node" % len(qs), "%d missing, e.g. %s" % (len(m), m[:3]))
+    need(
+        not m,
+        "s2u_qitems.tsv: every one of %d removable quest items has its S2QI_ node"
+        % len(qs),
+        "%d missing, e.g. %s" % (len(m), m[:3]),
+    )
 
     obs = set()
     for sid, n in nodes.items():
@@ -135,7 +190,11 @@ def check(nodes, data, fails, info):
         elif len(w) >= 3 and w[0] == "s2q" and w[1] in ("N", "W"):
             obs.add(w[2])
     m = sorted(s for s in obs if s != "-" and s + "_S2C" not in nodes)
-    need(not m, "every SID a host observer reports (s2q J/G/N/W) has its <sid>_S2C client replay", "%d missing, e.g. %s" % (len(m), m[:3]))
+    need(
+        not m,
+        "every SID a host observer reports (s2q J/G/N/W) has its <sid>_S2C client replay",
+        "%d missing, e.g. %s" % (len(m), m[:3]),
+    )
 
 
 def check_tree(roots, data):
@@ -154,15 +213,25 @@ def check_pak(pak, data):
 
 
 def paksrc_roots(src):
-    return [os.path.join(src, d) for d in sorted(os.listdir(src)) if os.path.isdir(os.path.join(src, d)) and d not in DEV_ONLY_SRC]
+    return [
+        os.path.join(src, d)
+        for d in sorted(os.listdir(src))
+        if os.path.isdir(os.path.join(src, d)) and d not in DEV_ONLY_SRC
+    ]
 
 
 def main():
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--pak", help="merged pak to check (zzzzzz_Nola_P.pak)")
-    g.add_argument("--paksrc", default=None, help="paksrc folder to check instead of a pak")
-    ap.add_argument("--data", default=DATA, help="NolaNative data folder (s2u_qevent.tsv, s2u_qdrop.tsv, s2u_qitems.tsv)")
+    g.add_argument(
+        "--paksrc", default=None, help="paksrc folder to check instead of a pak"
+    )
+    ap.add_argument(
+        "--data",
+        default=DATA,
+        help="NolaNative data folder (s2u_qevent.tsv, s2u_qdrop.tsv, s2u_qitems.tsv)",
+    )
     a = ap.parse_args()
     if a.pak:
         what = a.pak

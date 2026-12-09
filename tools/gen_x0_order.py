@@ -1,7 +1,14 @@
 import re
 import sys
 
-REMOVED = {"t1000_fcTickP", "t100_msTick", "t100_nsTick", "t100_NP_tickP", "t1000_offaTick", "t1000_hlTick"}
+REMOVED = {
+    "t1000_fcTickP",
+    "t100_msTick",
+    "t100_nsTick",
+    "t100_NP_tickP",
+    "t1000_offaTick",
+    "t1000_hlTick",
+}
 
 
 def calls(lines, a, b):
@@ -13,9 +20,21 @@ def calls(lines, a, b):
                 out.append((m.group(1), ln * 100 + i))
             continue
         i = 0
-        for m in re.finditer(r'pcall\(((?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]+),\s*ST\b|(?<![A-Za-z0-9_.:])((?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]+)\(ST\b', text):
+        for m in re.finditer(
+            r"pcall\(((?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]+),\s*ST\b|(?<![A-Za-z0-9_.:])((?:[A-Za-z0-9_]+\.)*[A-Za-z0-9_]+)\(ST\b",
+            text,
+        ):
             name = m.group(1) or m.group(2)
-            if name in ("pcall", "valid", "log", "f", "M.ownsAvatar", "S2L.nsErr", "S2L.natBrRecent", "tostring"):
+            if name in (
+                "pcall",
+                "valid",
+                "log",
+                "f",
+                "M.ownsAvatar",
+                "S2L.nsErr",
+                "S2L.natBrRecent",
+                "tostring",
+            ):
                 continue
             out.append((name, ln * 100 + i))
             i += 1
@@ -38,7 +57,10 @@ def body_end(lines, start):
 def main():
     lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n")
     rows = []
-    for fn, pre in (("function M.tick100(ST)", "t100_"), ("function M.tick1000(ST, n)", "t1000_")):
+    for fn, pre in (
+        ("function M.tick100(ST)", "t100_"),
+        ("function M.tick1000(ST, n)", "t1000_"),
+    ):
         s = next(i for i, l in enumerate(lines) if l.startswith(fn)) + 1
         e = body_end(lines, s)
         seen = set()

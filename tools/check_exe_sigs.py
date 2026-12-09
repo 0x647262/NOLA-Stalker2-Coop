@@ -4,6 +4,7 @@ Run this immediately after a S.T.A.L.K.E.R. 2 update to catch broken UE4SS engin
 before launching the game. Note: full UObject/UClass/UFunction reflection checks still require
 a live game boot since UE5 builds reflection metadata at runtime.
 """
+
 import argparse
 import datetime
 import hashlib
@@ -13,7 +14,9 @@ import struct
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+DEFAULT_GAME = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 DEFAULT_UE4SS = os.environ.get(
     "NOLA_RE_UE4SS_DIR",
     os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
@@ -25,7 +28,7 @@ def parse_pe_text(data):
     if data[:2] != b"MZ":
         raise SystemExit("ERROR: not a PE executable")
     pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe:pe + 4] != b"PE\0\0":
+    if data[pe : pe + 4] != b"PE\0\0":
         raise SystemExit("ERROR: bad PE header")
     nsec = struct.unpack_from("<H", data, pe + 6)[0]
     ts = struct.unpack_from("<I", data, pe + 8)[0]
@@ -34,7 +37,7 @@ def parse_pe_text(data):
     text_sec = None
     for i in range(nsec):
         off = so + 40 * i
-        name = data[off:off + 8].rstrip(b"\x00").decode("ascii", "replace")
+        name = data[off : off + 8].rstrip(b"\x00").decode("ascii", "replace")
         vsz, vad, rsz, rptr = struct.unpack_from("<IIII", data, off + 8)
         if name == ".text":
             text_sec = (vad, rptr, rsz)
@@ -56,21 +59,36 @@ def compile_aob(pattern):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Verify UE4SS Stalker2 AOB signatures against Stalker2-Win64-Shipping.exe.")
+    ap = argparse.ArgumentParser(
+        description="Verify UE4SS Stalker2 AOB signatures against Stalker2-Win64-Shipping.exe."
+    )
     ap.add_argument("--exe", default="", help="Path to Stalker2-Win64-Shipping.exe")
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME))
-    ap.add_argument("--sigs-dir", default="", help="Folder containing UE4SS_Signatures/*.lua")
+    ap.add_argument(
+        "--sigs-dir", default="", help="Folder containing UE4SS_Signatures/*.lua"
+    )
     ap.add_argument("--ue4ss-src", default=DEFAULT_UE4SS)
     a = ap.parse_args()
 
-    exe_path = a.exe or os.path.join(a.game_dir, "Stalker2", "Binaries", "Win64", "Stalker2-Win64-Shipping.exe")
+    exe_path = a.exe or os.path.join(
+        a.game_dir, "Stalker2", "Binaries", "Win64", "Stalker2-Win64-Shipping.exe"
+    )
     if not os.path.isfile(exe_path):
         sys.exit("ERROR: game EXE not found: " + exe_path)
 
     sigs_dir = a.sigs_dir
     if not sigs_dir:
-        live_sigs = os.path.join(a.game_dir, "Stalker2", "Binaries", "Win64", "ue4ss", "UE4SS_Signatures")
-        repo_sigs = os.path.join(a.ue4ss_src, "assets", "CustomGameConfigs", "Stalker2", "steam", "UE4SS_Signatures")
+        live_sigs = os.path.join(
+            a.game_dir, "Stalker2", "Binaries", "Win64", "ue4ss", "UE4SS_Signatures"
+        )
+        repo_sigs = os.path.join(
+            a.ue4ss_src,
+            "assets",
+            "CustomGameConfigs",
+            "Stalker2",
+            "steam",
+            "UE4SS_Signatures",
+        )
         sigs_dir = live_sigs if os.path.isdir(live_sigs) else repo_sigs
     if not os.path.isdir(sigs_dir):
         sys.exit("ERROR: UE4SS_Signatures folder not found: " + sigs_dir)
@@ -78,19 +96,26 @@ def main():
     data = open(exe_path, "rb").read()
     sha = hashlib.sha256(data).hexdigest().upper()
     ts, (vad, rptr, rsz) = parse_pe_text(data)
-    ts_str = datetime.datetime.fromtimestamp(ts, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    ts_str = datetime.datetime.fromtimestamp(ts, datetime.UTC).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
     print("EXE    %s" % exe_path)
     print("SHA256 %s" % sha)
-    print("PE     TimeDateStamp=%s (0x%08X) .text RVA=0x%X size=%d bytes" % (ts_str, ts, vad, rsz))
+    print(
+        "PE     TimeDateStamp=%s (0x%08X) .text RVA=0x%X size=%d bytes"
+        % (ts_str, ts, vad, rsz)
+    )
 
-    text_bytes = data[rptr:rptr + rsz]
+    text_bytes = data[rptr : rptr + rsz]
     lua_files = sorted(f for f in os.listdir(sigs_dir) if f.lower().endswith(".lua"))
     if not lua_files:
         sys.exit("ERROR: no .lua signatures in " + sigs_dir)
 
     fails = 0
     for fn in lua_files:
-        src = open(os.path.join(sigs_dir, fn), encoding="utf-8", errors="replace").read()
+        src = open(
+            os.path.join(sigs_dir, fn), encoding="utf-8", errors="replace"
+        ).read()
         m = RET_RE.search(src)
         if not m:
             print("FAIL   %-32s could not parse Register() pattern" % fn)
@@ -104,9 +129,15 @@ def main():
             print("FAIL   %-32s 0 matches (signature broken on this EXE!)" % fn)
             fails += 1
         else:
-            print("WARN   %-32s %d matches (first RVA 0x%X)" % (fn, len(hits), vad + hits[0]))
+            print(
+                "WARN   %-32s %d matches (first RVA 0x%X)"
+                % (fn, len(hits), vad + hits[0])
+            )
 
-    print("RESULT %s (%d/%d signatures matched)" % ("PASS" if fails == 0 else "FAIL", len(lua_files) - fails, len(lua_files)))
+    print(
+        "RESULT %s (%d/%d signatures matched)"
+        % ("PASS" if fails == 0 else "FAIL", len(lua_files) - fails, len(lua_files))
+    )
     sys.exit(1 if fails else 0)
 
 

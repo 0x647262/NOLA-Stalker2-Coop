@@ -11,7 +11,10 @@ SEGMENTS = [
     [(2140, 2517, "local function dobjKey(o)")],
     [(2518, 2564, "-- ===== batch 59: interactable power")],
     [(2826, 2949, "local function ienTick(ST)")],
-    [(7027, 7038, "function B73.ld(T, name)"), (7153, 7233, "-- ---------- (c) anomalies")],
+    [
+        (7027, 7038, "function B73.ld(T, name)"),
+        (7153, 7233, "-- ---------- (c) anomalies"),
+    ],
 ]
 
 
@@ -24,8 +27,10 @@ def segment(lines, parts):
     out = []
     for a, b, head in parts:
         if not lines[a - 1].startswith(head):
-            raise SystemExit("core anchor moved at line %d: %r" % (a, lines[a - 1][:60]))
-        out.extend(lines[a - 1:b])
+            raise SystemExit(
+                "core anchor moved at line %d: %r" % (a, lines[a - 1][:60])
+            )
+        out.extend(lines[a - 1 : b])
     return "\n".join(out)
 
 

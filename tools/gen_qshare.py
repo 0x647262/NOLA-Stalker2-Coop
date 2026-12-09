@@ -27,10 +27,22 @@ def resolve_src(pos_src, opt_src, gamedata):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate data/s2u_qshare.tsv from qitems_report.tsv")
-    ap.add_argument("pos_src", nargs="?", default=None, help="Path to qitems_report.tsv")
-    ap.add_argument("--src", default=None, help="Path to qitems_report.tsv (or set NOLA_QITEMS_REPORT)")
-    ap.add_argument("--gamedata", default=None, help="Directory containing qitems_report.tsv (or set NOLA_GAMEDATA_DIR)")
+    ap = argparse.ArgumentParser(
+        description="Generate data/s2u_qshare.tsv from qitems_report.tsv"
+    )
+    ap.add_argument(
+        "pos_src", nargs="?", default=None, help="Path to qitems_report.tsv"
+    )
+    ap.add_argument(
+        "--src",
+        default=None,
+        help="Path to qitems_report.tsv (or set NOLA_QITEMS_REPORT)",
+    )
+    ap.add_argument(
+        "--gamedata",
+        default=None,
+        help="Directory containing qitems_report.tsv (or set NOLA_GAMEDATA_DIR)",
+    )
     ap.add_argument("--out", default=OUT)
     a = ap.parse_args(argv)
 
@@ -38,7 +50,8 @@ def main(argv=None):
     if not os.path.isfile(src):
         sys.exit(
             "qitems_report.tsv not found at %s "
-            "(pass path as positional arg / --src / --gamedata, or set NOLA_QITEMS_REPORT / NOLA_GAMEDATA_DIR)" % src
+            "(pass path as positional arg / --src / --gamedata, or set NOLA_QITEMS_REPORT / NOLA_GAMEDATA_DIR)"
+            % src
         )
     rows = []
     with open(src, encoding="utf-8") as f:
@@ -46,7 +59,11 @@ def main(argv=None):
         col = {n: i for i, n in enumerate(head)}
         for ln in f:
             p = ln.rstrip("\n").split("\t")
-            if len(p) < len(head) or p[col["isquest"]] != "1" or p[col["guarded"]] != "0":
+            if (
+                len(p) < len(head)
+                or p[col["isquest"]] != "1"
+                or p[col["guarded"]] != "0"
+            ):
                 continue
             nb = set(x for x in p[col["needed_by"]].split(",") if x)
             if not nb & NEED:

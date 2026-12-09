@@ -76,7 +76,9 @@ class Hub:
         s = self.by_addr.get(addr)
         if typ == P.T_BYE:
             if s and s.state != "left":
-                self.log("S2HUB PEER LEFT pid=%d (BYE, sid=%s)" % (s.pid, obj.get("sid")))
+                self.log(
+                    "S2HUB PEER LEFT pid=%d (BYE, sid=%s)" % (s.pid, obj.get("sid"))
+                )
                 self.drop(s)
             return out
         if typ != P.T_HDR:
@@ -89,7 +91,10 @@ class Hub:
         if s is None:
             for o in self.slots.values():
                 if o.sid and o.sid == obj.get("sid"):
-                    self.log("S2HUB pid=%d moved %s:%d -> %s:%d" % (o.pid, o.addr[0], o.addr[1], addr[0], addr[1]))
+                    self.log(
+                        "S2HUB pid=%d moved %s:%d -> %s:%d"
+                        % (o.pid, o.addr[0], o.addr[1], addr[0], addr[1])
+                    )
                     del self.by_addr[o.addr]
                     o.addr = addr
                     self.by_addr[addr] = o
@@ -100,7 +105,10 @@ class Hub:
             if pid is None:
                 if now - self.refused.get(addr, -1e9) >= 1:
                     if addr not in self.refused:
-                        self.log("S2HUB FULL: %s:%d refused (max %d clients)" % (addr[0], addr[1], self.a.max))
+                        self.log(
+                            "S2HUB FULL: %s:%d refused (max %d clients)"
+                            % (addr[0], addr[1], self.a.max)
+                        )
                     self.refused[addr] = now
                     out.append((P.pack(P.T_FULL, {"max": self.a.max}), addr))
                 return out
@@ -121,13 +129,35 @@ class Hub:
             s.tags = {}
             s.qseen = set()
             s.rv = None
-            self.log("S2HUB PEER SESSION pid=%d #%d sid=%s role=%s mod=%s core=%s diff=%s nonce=%s addr=%s:%d" % (
-                s.pid, s.sessions, s.sid, h.get("role"), h.get("mod"), h.get("core"), h.get("diff"), s.nonce, s.addr[0], s.addr[1]))
+            self.log(
+                "S2HUB PEER SESSION pid=%d #%d sid=%s role=%s mod=%s core=%s diff=%s nonce=%s addr=%s:%d"
+                % (
+                    s.pid,
+                    s.sessions,
+                    s.sid,
+                    h.get("role"),
+                    h.get("mod"),
+                    h.get("core"),
+                    h.get("diff"),
+                    s.nonce,
+                    s.addr[0],
+                    s.addr[1],
+                )
+            )
             if h.get("role") == "host":
                 self.log("S2HUB PEER ERRO pid=%d: role=host (two hosts)" % s.pid)
         if s.state != "up":
-            self.log("S2HUB PEER UP pid=%d%s; players: %d of %d clients" % (s.pid, " (back after %.0f s silent)" % (now - s.silent_at) if s.state == "silent" else "",
-                                                                       sum(1 for o in self.slots.values() if o.state == "up" or o is s), self.a.max))
+            self.log(
+                "S2HUB PEER UP pid=%d%s; players: %d of %d clients"
+                % (
+                    s.pid,
+                    " (back after %.0f s silent)" % (now - s.silent_at)
+                    if s.state == "silent"
+                    else "",
+                    sum(1 for o in self.slots.values() if o.state == "up" or o is s),
+                    self.a.max,
+                )
+            )
             s.state = "up"
         s.hdr = m
         s.recv = now
@@ -142,15 +172,23 @@ class Hub:
                 continue
             v = cur.get(t)
             if v != s.tags.get(t):
-                self.log("pid=%d #%s: %s" % (s.pid, t, "(gone)" if v is None else P.short(v, self.a.width)))
+                self.log(
+                    "pid=%d #%s: %s"
+                    % (s.pid, t, "(gone)" if v is None else P.short(v, self.a.width))
+                )
                 if t == "QN" and v:
                     for e in v.split("|"):
                         f = e.split(",", 2)
                         if len(f) == 3 and f[0] == "c" and (f[1], f[2]) not in s.qseen:
                             s.qseen.add((f[1], f[2]))
-                            self.log("S2HUB qn: origem c pid=%d %s seq=%s (key %d:%s:%s)" % (s.pid, f[2], f[1], s.pid, f[2], f[1]))
+                            self.log(
+                                "S2HUB qn: origem c pid=%d %s seq=%s (key %d:%s:%s)"
+                                % (s.pid, f[2], f[1], s.pid, f[2], f[1])
+                            )
                 if t == "G" and v:
-                    self.log("S2HUB ground take pid=%d %s -> host taken list" % (s.pid, v))
+                    self.log(
+                        "S2HUB ground take pid=%d %s -> host taken list" % (s.pid, v)
+                    )
         s.tags = cur
         lf = cur.get("L", "a,100,100")
         s.life = lf[:1] if lf else "a"
@@ -181,14 +219,24 @@ class Hub:
 
     def raise_go(self, kind, pid, now):
         if self.go_latch:
-            self.log("S2HUB GAME OVER #%d already sent; %s pid=%s ignored" % (self.go_seq, kind, pid))
+            self.log(
+                "S2HUB GAME OVER #%d already sent; %s pid=%s ignored"
+                % (self.go_seq, kind, pid)
+            )
             return
         self.go_latch = True
         self.go_at = now
         self.go_seq += 1
-        txt = "%d,%s" % (self.go_seq, kind) if pid is None else "%d,%s,%d" % (self.go_seq, kind, pid)
+        txt = (
+            "%d,%s" % (self.go_seq, kind)
+            if pid is None
+            else "%d,%s,%d" % (self.go_seq, kind, pid)
+        )
         self.go = [(now + self.a.gosend, txt)]
-        self.log("S2HUB GAME OVER #%d (%s): every player dies now, the host loads, clients follow" % (self.go_seq, txt.split(",", 1)[1]))
+        self.log(
+            "S2HUB GAME OVER #%d (%s): every player dies now, the host loads, clients follow"
+            % (self.go_seq, txt.split(",", 1)[1])
+        )
         self.host_dead = True
 
     def drop(self, s):
@@ -202,7 +250,11 @@ class Hub:
             return "d"
         if self.host_revived:
             return "a"
-        if a.host_down_at >= 0 and el >= a.host_down_at and not (a.host_up_at >= 0 and el >= a.host_up_at):
+        if (
+            a.host_down_at >= 0
+            and el >= a.host_down_at
+            and not (a.host_up_at >= 0 and el >= a.host_up_at)
+        ):
             return "w"
         return "a"
 
@@ -242,9 +294,14 @@ class Hub:
             if s.state == "up" and age >= a.silent:
                 s.state = "silent"
                 s.silent_at = now
-                self.log("S2HUB PEER SILENT pid=%d: no snapshot for %.0f s" % (s.pid, age))
+                self.log(
+                    "S2HUB PEER SILENT pid=%d: no snapshot for %.0f s" % (s.pid, age)
+                )
             if s.state == "silent" and now - s.silent_at >= a.left:
-                self.log("S2HUB PEER LEFT pid=%d (no answer for %.0f s): slot freed" % (s.pid, a.left))
+                self.log(
+                    "S2HUB PEER LEFT pid=%d (no answer for %.0f s): slot freed"
+                    % (s.pid, a.left)
+                )
                 self.drop(s)
         hl = self.host_life(el)
         self.hl = hl
@@ -253,22 +310,48 @@ class Hub:
                 self.done.add("hr%d" % i)
                 self.host_rv[0] += 1
                 self.host_rv[2] = pid
-                self.log("S2HUB HOST SEND revive #%d -> pid %d" % (self.host_rv[0], pid))
+                self.log(
+                    "S2HUB HOST SEND revive #%d -> pid %d" % (self.host_rv[0], pid)
+                )
         self.rules(now, hl)
         hl = self.host_life(el)
         self.hl = hl
         self.go = [g for g in self.go if now < g[0]]
         ang = 2 * math.pi * el / 30.0
         hx, hy, hz = a.x + 200 * math.cos(ang), a.y + 200 * math.sin(ang), a.z
-        base = "W1~~#H:host,%s,%s,%s,%s#L:%s#MV:0,0,0#FH:88.0" % (a.mod, a.core, a.diff, self.nonce, {"w": "w,15,100", "d": "d,0,100"}.get(hl, "a,100,100"))
-        base += ("#RV:%d,%d,%d" % tuple(self.host_rv)) if a.max > 1 else ("#RV:%d,%d" % tuple(self.host_rv[:2]))
+        base = "W1~~#H:host,%s,%s,%s,%s#L:%s#MV:0,0,0#FH:88.0" % (
+            a.mod,
+            a.core,
+            a.diff,
+            self.nonce,
+            {"w": "w,15,100", "d": "d,0,100"}.get(hl, "a,100,100"),
+        )
+        base += (
+            ("#RV:%d,%d,%d" % tuple(self.host_rv))
+            if a.max > 1
+            else ("#RV:%d,%d" % tuple(self.host_rv[:2]))
+        )
         if self.go:
             base += "#GO:" + "|".join(g[1] for g in self.go)
         self.f += 1
         live = [s for s in self.slots.values() if s.state in ("up", "silent")]
         for s in live:
             x1 = base + "#D:#AS:%s.%d%s" % (self.nonce, self.rel, s.ack)
-            m = P.snapshot(self.sid, self.f, now, hx, hy, hz, 0.0, 0.0, 0.0, 43200.0, 43200.0, 0, x1)
+            m = P.snapshot(
+                self.sid,
+                self.f,
+                now,
+                hx,
+                hy,
+                hz,
+                0.0,
+                0.0,
+                0.0,
+                43200.0,
+                43200.0,
+                0,
+                x1,
+            )
             for dg in P.snapshot_datagrams(m):
                 out.append((dg, s.addr))
             if a.max > 1:
@@ -276,29 +359,86 @@ class Hub:
                     if o is s or o.hdr is None or o.state != "up":
                         continue
                     h = o.hdr
-                    po = {"pid": o.pid, "sid": o.sid, "f": h.get("f", 0), "t": h.get("t", -1), "x": h.get("x", 0), "y": h.get("y", 0), "z": h.get("z", 0),
-                          "yaw": h.get("yaw", 0), "vx": h.get("vx", 0), "vy": h.get("vy", 0), "x1": P.filter_x1(h.get("x1", ""), self.relay)}
+                    po = {
+                        "pid": o.pid,
+                        "sid": o.sid,
+                        "f": h.get("f", 0),
+                        "t": h.get("t", -1),
+                        "x": h.get("x", 0),
+                        "y": h.get("y", 0),
+                        "z": h.get("z", 0),
+                        "yaw": h.get("yaw", 0),
+                        "vx": h.get("vx", 0),
+                        "vy": h.get("vy", 0),
+                        "x1": P.filter_x1(h.get("x1", ""), self.relay),
+                    }
                     out.append((P.pack(P.T_PEER, po), s.addr))
                     self.peer_dg += 1
         if a.max > 1 and now - self.roster_at >= 1:
             self.roster_at = now
-            peers = [{"pid": s.pid, "sid": s.sid, "st": s.state} for s in sorted(live, key=lambda q: q.pid)]
+            peers = [
+                {"pid": s.pid, "sid": s.sid, "st": s.state}
+                for s in sorted(live, key=lambda q: q.pid)
+            ]
             for s in live:
-                out.append((P.pack(P.T_ROSTER, {"you": s.pid, "max": a.max, "host": self.nonce, "peers": peers}), s.addr))
+                out.append(
+                    (
+                        P.pack(
+                            P.T_ROSTER,
+                            {
+                                "you": s.pid,
+                                "max": a.max,
+                                "host": self.nonce,
+                                "peers": peers,
+                            },
+                        ),
+                        s.addr,
+                    )
+                )
         if now - self.stat_at >= 10:
             self.stat_at = now
-            self.log("S2HUB peers up=%d of %d: %s host_life=%s peer_dg=%d" % (sum(1 for s in self.slots.values() if s.state == "up"), a.max,
-                                                                        ["%d:%s:%s" % (s.pid, s.state, s.life) for s in sorted(self.slots.values(), key=lambda q: q.pid)], hl, self.peer_dg))
+            self.log(
+                "S2HUB peers up=%d of %d: %s host_life=%s peer_dg=%d"
+                % (
+                    sum(1 for s in self.slots.values() if s.state == "up"),
+                    a.max,
+                    [
+                        "%d:%s:%s" % (s.pid, s.state, s.life)
+                        for s in sorted(self.slots.values(), key=lambda q: q.pid)
+                    ],
+                    hl,
+                    self.peer_dg,
+                )
+            )
         return out
 
     def summary(self):
-        return {"max": self.a.max, "slots": {str(s.pid): {"sid": s.sid, "state": s.state, "life": s.life, "sessions": s.sessions, "tags": sorted(s.tags)} for s in self.slots.values()},
-                "go": self.go_seq, "go_txt": [g[1] for g in self.go], "revives": self.revives, "host_rv": self.host_rv, "host_revived": self.host_revived,
-                "peer_dg": self.peer_dg, "refused": len(self.refused)}
+        return {
+            "max": self.a.max,
+            "slots": {
+                str(s.pid): {
+                    "sid": s.sid,
+                    "state": s.state,
+                    "life": s.life,
+                    "sessions": s.sessions,
+                    "tags": sorted(s.tags),
+                }
+                for s in self.slots.values()
+            },
+            "go": self.go_seq,
+            "go_txt": [g[1] for g in self.go],
+            "revives": self.revives,
+            "host_rv": self.host_rv,
+            "host_revived": self.host_revived,
+            "peer_dg": self.peer_dg,
+            "refused": len(self.refused),
+        }
 
 
 def args(argv=None):
-    ap = argparse.ArgumentParser(description="S2 co-op reference HUB host (no game): 1 host + up to --max clients, fan-out of client state to the other clients.")
+    ap = argparse.ArgumentParser(
+        description="S2 co-op reference HUB host (no game): 1 host + up to --max clients, fan-out of client state to the other clients."
+    )
     ap.add_argument("--listen", type=int, default=7779)
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--max", type=int, default=4)
@@ -311,10 +451,30 @@ def args(argv=None):
     ap.add_argument("--left", type=float, default=60)
     ap.add_argument("--host-down-at", type=float, default=-1)
     ap.add_argument("--host-up-at", type=float, default=-1)
-    ap.add_argument("--host-dead-at", type=float, default=-1, help="the host dies (bleeds out): #RV die+1 and #GO:<seq>,bleed,0")
-    ap.add_argument("--host-revive", action="append", type=lambda v: (float(v.split(":")[0]), int(v.split(":")[1])), help="'AT:PID': the host revives pid PID (#RV rev+1, tpid PID); repeatable")
-    ap.add_argument("--gosend", type=float, default=10, help="seconds #GO stays in the host snapshot (C++: 10)")
-    ap.add_argument("--golatch", type=float, default=60, help="seconds a game over blocks a new one (C++: 60)")
+    ap.add_argument(
+        "--host-dead-at",
+        type=float,
+        default=-1,
+        help="the host dies (bleeds out): #RV die+1 and #GO:<seq>,bleed,0",
+    )
+    ap.add_argument(
+        "--host-revive",
+        action="append",
+        type=lambda v: (float(v.split(":")[0]), int(v.split(":")[1])),
+        help="'AT:PID': the host revives pid PID (#RV rev+1, tpid PID); repeatable",
+    )
+    ap.add_argument(
+        "--gosend",
+        type=float,
+        default=10,
+        help="seconds #GO stays in the host snapshot (C++: 10)",
+    )
+    ap.add_argument(
+        "--golatch",
+        type=float,
+        default=60,
+        help="seconds a game over blocks a new one (C++: 60)",
+    )
     ap.add_argument("--mod", default="v37-b53")
     ap.add_argument("--core", default="b205")
     ap.add_argument("--diff", default="Medium")
@@ -329,7 +489,10 @@ def main(argv=None):
     log = P.Log(a.log, "[hub] ")
     s = P.udp(a.listen, a.bind)
     hub = Hub(a, log)
-    log("hub host up: UDP %s:%d max=%d clients, relay tags=%s" % (a.bind, a.listen, a.max, ",".join(sorted(hub.relay))))
+    log(
+        "hub host up: UDP %s:%d max=%d clients, relay tags=%s"
+        % (a.bind, a.listen, a.max, ",".join(sorted(hub.relay)))
+    )
     t0 = time.time()
     nxt = t0
     try:

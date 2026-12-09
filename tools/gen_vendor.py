@@ -1,4 +1,5 @@
 """Generate data/s2u_vendor.tsv (srows only) and data/s2u_trade.tsv from GameData."""
+
 from __future__ import annotations
 
 import argparse
@@ -34,7 +35,12 @@ def _count_ig_items(ig: dict, ig_sid: str, seen: set[str]) -> set[str]:
     return out
 
 
-def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str, str, str, str, str, str, str, int]]]:
+def build(
+    gd: str,
+) -> tuple[
+    list[tuple[int, int, int, str, str]],
+    list[tuple[str, str, str, str, str, str, str, int]],
+]:
     objs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ObjPrototypes"))
     trades = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "TradePrototypes"))
     dcp = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "DialogChainPrototypes"))
@@ -48,12 +54,16 @@ def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str
         items_set: set[str] = set()
         for tg in s2cfg.list_values(tm.get("TradeGenerators")):
             if isinstance(tg, dict):
-                items_set |= _count_ig_items(ig, tg.get("ItemGeneratorPrototypeSID", ""), set())
+                items_set |= _count_ig_items(
+                    ig, tg.get("ItemGeneratorPrototypeSID", ""), set()
+                )
         trade_counts[tk] = len(items_set)
 
     # Scan DialogPrototypes for vendor dialog actions bound to an NPC DialogMemberIndex (>= 0)
     chain_idx_acts: dict[tuple[str, str], set[str]] = {}
-    for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "DialogPrototypes")):
+    for key, _attrs, lines in s2cfg.iter_top_blocks(
+        s2cfg.cfg_sources(gd, "DialogPrototypes")
+    ):
         if key.startswith("QA_"):
             continue
         chain = ""
@@ -108,13 +118,27 @@ def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str
         acts |= member_actions.get(k.lower(), set())
 
         kind = None
-        if nt == "ENPCType::Technician" or "technician" in acts or (tp and "Technician" in tp) or "technician" in k.lower():
+        if (
+            nt == "ENPCType::Technician"
+            or "technician" in acts
+            or (tp and "Technician" in tp)
+            or "technician" in k.lower()
+        ):
             kind = "technician"
         elif "medic" in acts or (tp and "Medic" in tp):
             kind = "medic"
         elif tp and "Bartender" in tp:
             kind = "bartender"
-        elif nt == "ENPCType::Trader" or "trader" in acts or (tp and tp in trade_counts and tp != "BasicTrader" and not tp.startswith("GeneralNPC_TradePrototype")):
+        elif (
+            nt == "ENPCType::Trader"
+            or "trader" in acts
+            or (
+                tp
+                and tp in trade_counts
+                and tp != "BasicTrader"
+                and not tp.startswith("GeneralNPC_TradePrototype")
+            )
+        ):
             kind = "trader"
         if kind:
             obj_kind[k] = kind
@@ -122,7 +146,9 @@ def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str
     vendor_rows: list[tuple[int, int, int, str, str]] = []
     trade_rows: list[tuple[str, str, str, str, str, str, str, int]] = []
 
-    for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
+    for key, _attrs, lines in s2cfg.iter_top_blocks(
+        s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
+    ):
         psid = stype = px = py = pz = level = ""
         for ln in lines:
             if ln.startswith("SpawnedPrototypeSID ="):
@@ -140,7 +166,18 @@ def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str
 
         if psid in trade_objs and level.startswith("WorldMap_WP"):
             tp = trade_objs[psid]
-            trade_rows.append((key, stype.replace("ESpawnType::", ""), psid, px, py, pz, tp, trade_counts[tp]))
+            trade_rows.append(
+                (
+                    key,
+                    stype.replace("ESpawnType::", ""),
+                    psid,
+                    px,
+                    py,
+                    pz,
+                    tp,
+                    trade_counts[tp],
+                )
+            )
 
         if psid in obj_kind and stype in ("ESpawnType::Obj", "ESpawnType::DeadBody"):
             if level and not level.startswith("WorldMap_WP"):
@@ -170,23 +207,42 @@ def render_vendor_tsv(rows: list[tuple[int, int, int, str, str]]) -> str:
 
 
 def render_trade_tsv(rows: list[tuple[str, str, str, str, str, str, str, int]]) -> str:
-    return "".join(f"{g}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{tp}\t{cnt}\n" for g, st, ps, px, py, pz, tp, cnt in rows)
+    return "".join(
+        f"{g}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{tp}\t{cnt}\n"
+        for g, st, ps, px, py, pz, tp, cnt in rows
+    )
 
 
 def main(argv=None) -> int:
     default_out = os.path.join(ROOT, "data")
-    ap = argparse.ArgumentParser(description="Generate s2u_vendor.tsv and s2u_trade.tsv from GameData")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_vendor.tsv and s2u_trade.tsv from GameData"
+    )
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=default_out)
-    ap.add_argument("--inc-out", default=None, help="Deprecated no-op (s2n_vend.inc is no longer generated; vendors load from s2u_vendor.tsv)")
+    ap.add_argument(
+        "--inc-out",
+        default=None,
+        help="Deprecated no-op (s2n_vend.inc is no longer generated; vendors load from s2u_vendor.tsv)",
+    )
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
 
     vendor_rows, trade_rows = build(args.gamedata)
 
     outputs = [
-        (os.path.join(args.out, "s2u_vendor.tsv"), "s2u_vendor.tsv", render_vendor_tsv(vendor_rows), len(vendor_rows) * 5 + 1),
-        (os.path.join(args.out, "s2u_trade.tsv"), "s2u_trade.tsv", render_trade_tsv(trade_rows), len(trade_rows)),
+        (
+            os.path.join(args.out, "s2u_vendor.tsv"),
+            "s2u_vendor.tsv",
+            render_vendor_tsv(vendor_rows),
+            len(vendor_rows) * 5 + 1,
+        ),
+        (
+            os.path.join(args.out, "s2u_trade.tsv"),
+            "s2u_trade.tsv",
+            render_trade_tsv(trade_rows),
+            len(trade_rows),
+        ),
     ]
 
     bad = 0

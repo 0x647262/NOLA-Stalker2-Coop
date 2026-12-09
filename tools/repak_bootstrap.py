@@ -4,6 +4,7 @@ Usage:
   uv run --no-project python -I tools/repak_bootstrap.py --print-path
   uv run --no-project python -I tools/repak_bootstrap.py --cache-dir <dir>
 """
+
 import argparse
 import os
 import shutil
@@ -31,12 +32,28 @@ def ensure_repak(cache_dir):
     found = find_repak(cache_dir)
     if found:
         return found
-    cargo = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo.exe")
+    cargo = shutil.which("cargo") or os.path.join(
+        os.path.expanduser("~"), ".cargo", "bin", "cargo.exe"
+    )
     if not cargo or not os.path.isfile(cargo):
-        sys.exit("ERROR: repak.exe not found and cargo is not installed (install Rust or set REPAK env var)")
+        sys.exit(
+            "ERROR: repak.exe not found and cargo is not installed (install Rust or set REPAK env var)"
+        )
     os.makedirs(cache_dir, exist_ok=True)
-    cmd = [cargo, "install", "--locked", "--git", "https://github.com/trumank/repak", "repak_cli", "--root", cache_dir]
-    print("Building repak_cli via cargo (one-time cache in %s)..." % cache_dir, file=sys.stderr)
+    cmd = [
+        cargo,
+        "install",
+        "--locked",
+        "--git",
+        "https://github.com/trumank/repak",
+        "repak_cli",
+        "--root",
+        cache_dir,
+    ]
+    print(
+        "Building repak_cli via cargo (one-time cache in %s)..." % cache_dir,
+        file=sys.stderr,
+    )
     r = subprocess.run(cmd)
     if r.returncode != 0:
         sys.exit("ERROR: cargo install repak_cli failed (%d)" % r.returncode)
@@ -48,7 +65,9 @@ def ensure_repak(cache_dir):
 
 def main():
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser(description="Ensure repak CLI is installed and print its path.")
+    ap = argparse.ArgumentParser(
+        description="Ensure repak CLI is installed and print its path."
+    )
     ap.add_argument("--cache-dir", default=os.path.join(repo, ".tools", "repak"))
     ap.add_argument("--print-path", action="store_true")
     a = ap.parse_args()

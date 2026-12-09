@@ -10,6 +10,7 @@ Pipeline:
      (gen_loot_sids BEFORE gen_drop_data; gen_triggers -> gen_lockbehind;
       gen_qitems BEFORE gen_qbranch), then tools/gen_x0_data.py --data-dir --rc-out.
 """
+
 import argparse
 import glob
 import os
@@ -23,15 +24,19 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 REPO_DATA = os.path.join(REPO, "data")
 REPO_RC = os.path.join(REPO, "src", "s2x_data.rc")
-DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+DEFAULT_GAME = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 
 # Internal/runtime-config files that MUST NEVER be written into a user modpack overlay.
-OVERLAY_DENYLIST = frozenset((
-    "flags.tsv",
-    "mc_tags.tsv",
-    "nola_runtime.tsv",
-    "s2x_data.rc",
-))
+OVERLAY_DENYLIST = frozenset(
+    (
+        "flags.tsv",
+        "mc_tags.tsv",
+        "nola_runtime.tsv",
+        "s2x_data.rc",
+    )
+)
 
 _MASK64 = (1 << 64) - 1
 _XXH_P1 = 11400714785074694791
@@ -82,7 +87,9 @@ def xxh64(data, seed=0):
             v3 = _round64(v3, k3)
             v4 = _round64(v4, k4)
             pos += 32
-        h = (_rotl64(v1, 1) + _rotl64(v2, 7) + _rotl64(v3, 12) + _rotl64(v4, 18)) & _MASK64
+        h = (
+            _rotl64(v1, 1) + _rotl64(v2, 7) + _rotl64(v3, 12) + _rotl64(v4, 18)
+        ) & _MASK64
         h = _merge64(h, v1)
         h = _merge64(h, v2)
         h = _merge64(h, v3)
@@ -157,7 +164,9 @@ def _read_norm_lf(path):
         return fh.read().replace(b"\r\n", b"\n")
 
 
-def write_overlay_diff(staged_dir, vanilla_dir, overlay_out, diff_only=True, denylist=OVERLAY_DENYLIST):
+def write_overlay_diff(
+    staged_dir, vanilla_dir, overlay_out, diff_only=True, denylist=OVERLAY_DENYLIST
+):
     """Compare staged tables against vanilla_dir (normalized LF) and write overlay files to overlay_out.
 
     Never writes files listed in `denylist`. When `diff_only` is True, omits files whose normalized LF
@@ -217,7 +226,8 @@ def unpack_and_decode(repak, game_dir, work_dir):
     os.makedirs(cfg_dir, exist_ok=True)
 
     paks = sorted(
-        p for p in glob.glob(os.path.join(paks_dir, "pakchunk*-Windows.pak"))
+        p
+        for p in glob.glob(os.path.join(paks_dir, "pakchunk*-Windows.pak"))
         if os.path.getsize(p) > 10000
     )
     if not paks:
@@ -226,7 +236,21 @@ def unpack_and_decode(repak, game_dir, work_dir):
     print("Unpacking %d game pak(s) with repak..." % len(paks))
     for pak in paks:
         print("  unpack", os.path.basename(pak))
-        run([repak, "unpack", "-q", "-f", "-o", raw_dir, "-i", "Stalker2/Content/GameLite/GameData", "-i", "Stalker2/Content/GameLite/DLCGameData", pak])
+        run(
+            [
+                repak,
+                "unpack",
+                "-q",
+                "-f",
+                "-o",
+                raw_dir,
+                "-i",
+                "Stalker2/Content/GameLite/GameData",
+                "-i",
+                "Stalker2/Content/GameLite/DLCGameData",
+                pak,
+            ]
+        )
 
     gl_raw = os.path.join(raw_dir, "Stalker2", "Content", "GameLite")
     gl_cfg = os.path.join(cfg_dir, "Stalker2", "Content", "GameLite")
@@ -247,9 +271,21 @@ def unpack_and_decode(repak, game_dir, work_dir):
                 shutil.copy2(src, dst)
                 plain_count += 1
 
-    print("Decoding %d .cfg.bin files with tools/bin2cfg.py (plus %d plain .cfg)..." % (bin_count, plain_count))
+    print(
+        "Decoding %d .cfg.bin files with tools/bin2cfg.py (plus %d plain .cfg)..."
+        % (bin_count, plain_count)
+    )
     if bin_count > 0:
-        run([sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), gl_raw, "-o", gl_cfg])
+        run(
+            [
+                sys.executable,
+                "-I",
+                os.path.join(TOOLS, "bin2cfg.py"),
+                gl_raw,
+                "-o",
+                gl_cfg,
+            ]
+        )
 
     gd = os.path.join(gl_cfg, "GameData")
     if not os.path.isdir(gd):
@@ -266,31 +302,147 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
 
     cmds = [
         # 1. Items & Weapons (strict order: gen_loot_sids BEFORE gen_drop_data!)
-        ("gen_loot_sids.py", py + [gpath("gen_loot_sids.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_drop_data.py", py + [gpath("gen_drop_data.py"), "--gamedata", gd, "--loot", os.path.join(out_data, "loot_sids.tsv"), "--out", os.path.join(out_data, "s2u_drop.tsv")]),
-        ("gen_equip.py", py + [gpath("gen_equip.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_weapons_main.py", py + [gpath("gen_weapons_main.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_revive_heal.py", py + [gpath("gen_revive_heal.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_cont.py", py + [gpath("gen_cont.py"), "--gamedata", gd, "--out", out_data]),
+        (
+            "gen_loot_sids.py",
+            py + [gpath("gen_loot_sids.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_drop_data.py",
+            py
+            + [
+                gpath("gen_drop_data.py"),
+                "--gamedata",
+                gd,
+                "--loot",
+                os.path.join(out_data, "loot_sids.tsv"),
+                "--out",
+                os.path.join(out_data, "s2u_drop.tsv"),
+            ],
+        ),
+        (
+            "gen_equip.py",
+            py + [gpath("gen_equip.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_weapons_main.py",
+            py + [gpath("gen_weapons_main.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_revive_heal.py",
+            py + [gpath("gen_revive_heal.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_cont.py",
+            py + [gpath("gen_cont.py"), "--gamedata", gd, "--out", out_data],
+        ),
         # 2. Vendors (s2u_vendor.tsv + s2u_trade.tsv; s2n_vend.inc retired)
-        ("gen_vendor.py", py + [gpath("gen_vendor.py"), "--gamedata", gd, "--out", out_data]),
+        (
+            "gen_vendor.py",
+            py + [gpath("gen_vendor.py"), "--gamedata", gd, "--out", out_data],
+        ),
         # 3. Cinematics, Triggers -> LockBehind
-        ("gen_cine.py", py + [gpath("gen_cine.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_triggers.py", py + [gpath("gen_triggers.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_lockbehind.py", py + [gpath("gen_lockbehind.py"), "--gamedata", gd, "--trig", os.path.join(out_data, "s2u_triggers.tsv"), "--out", os.path.join(out_data, "s2u_lockbehind.tsv")]),
+        (
+            "gen_cine.py",
+            py + [gpath("gen_cine.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_triggers.py",
+            py + [gpath("gen_triggers.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_lockbehind.py",
+            py
+            + [
+                gpath("gen_lockbehind.py"),
+                "--gamedata",
+                gd,
+                "--trig",
+                os.path.join(out_data, "s2u_triggers.tsv"),
+                "--out",
+                os.path.join(out_data, "s2u_lockbehind.tsv"),
+            ],
+        ),
         # 4. Quests (strict order: gen_qitems BEFORE gen_qbranch)
-        ("gen_qitems.py", py + [gpath("gen_qitems.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_qevent.py", py + [gpath("gen_qevent.py"), "--gamedata", gd, "--out", out_data]),
-        ("gen_qbranch.py", py + [gpath("gen_qbranch.py"), "--gamedata", gd, "--qitems", os.path.join(out_data, "s2u_qitems.tsv"), "--out", os.path.join(out_data, "s2u_qbranch.tsv")]),
-        ("gen_qcatch.py", py + [gpath("gen_qcatch.py"), "--gamedata", gd, "--out", os.path.join(out_data, "s2u_qcatch.tsv")]),
-        ("gen_qobj.py", py + [gpath("gen_qobj.py"), "--gamedata", gd, "--out", os.path.join(out_data, "s2u_qobj.tsv")]),
-        ("gen_qmute.py", py + [gpath("gen_qmute.py"), "--gamedata", gd, "--out", os.path.join(out_data, "qmute_client.txt")]),
-        ("gen_b164.py", py + [gpath("gen_b164.py"), "--gamedata", gd, "--out", os.path.join(out_data, "s2u_b164.tsv")]),
+        (
+            "gen_qitems.py",
+            py + [gpath("gen_qitems.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_qevent.py",
+            py + [gpath("gen_qevent.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
+            "gen_qbranch.py",
+            py
+            + [
+                gpath("gen_qbranch.py"),
+                "--gamedata",
+                gd,
+                "--qitems",
+                os.path.join(out_data, "s2u_qitems.tsv"),
+                "--out",
+                os.path.join(out_data, "s2u_qbranch.tsv"),
+            ],
+        ),
+        (
+            "gen_qcatch.py",
+            py
+            + [
+                gpath("gen_qcatch.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "s2u_qcatch.tsv"),
+            ],
+        ),
+        (
+            "gen_qobj.py",
+            py
+            + [
+                gpath("gen_qobj.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "s2u_qobj.tsv"),
+            ],
+        ),
+        (
+            "gen_qmute.py",
+            py
+            + [
+                gpath("gen_qmute.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "qmute_client.txt"),
+            ],
+        ),
+        (
+            "gen_b164.py",
+            py
+            + [
+                gpath("gen_b164.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "s2u_b164.tsv"),
+            ],
+        ),
     ]
 
     if include_pinned:
-        cmds.append(("gen_choice.py", py + [gpath("gen_choice.py"), "--gamedata", gd, "--out", out_data]))
-        cmds.append(("gen_world_data.py", py + [gpath("gen_world_data.py"), "--gamedata", gd, "--out", out_data]))
+        cmds.append(
+            (
+                "gen_choice.py",
+                py + [gpath("gen_choice.py"), "--gamedata", gd, "--out", out_data],
+            )
+        )
+        cmds.append(
+            (
+                "gen_world_data.py",
+                py + [gpath("gen_world_data.py"), "--gamedata", gd, "--out", out_data],
+            )
+        )
 
     if check_mode:
         cmds = [(n, c + ["--check"]) for n, c in cmds]
@@ -298,41 +450,104 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Unpack STALKER 2 configs via repak+bin2cfg (plus optional --mods-dir overlay) and refresh NOLA static tables.")
+    ap = argparse.ArgumentParser(
+        description="Unpack STALKER 2 configs via repak+bin2cfg (plus optional --mods-dir overlay) and refresh NOLA static tables."
+    )
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME))
     ap.add_argument("--work-dir", default=os.path.join(REPO, ".tools", "gamedata"))
-    ap.add_argument("--gamedata", "--game-data", dest="gamedata", default="", help="Use an already-decoded GameData directory (skips unpack+decode)")
-    ap.add_argument("--mods-dir", default="", help="Optional third-party ~mods directory to overlay via tools/mod_overlay.py")
-    ap.add_argument("--out-data", default="", help="Output data directory (defaults to repo data/; required/recommended with --mods-dir)")
-    ap.add_argument("--overlay-out", default="", help="Zero-compiler runtime overlay output directory (e.g. pack_data/<pak_sig>)")
-    ap.add_argument("--diff-only", action="store_true", help="With --overlay-out, write only tables that differ from vanilla data/ (excluding deny-listed internal tables)")
-    ap.add_argument("--emit-rc", action="store_true", help="Also emit s2x_data.rc when using --overlay-out")
-    ap.add_argument("--rc-out", default="", help="Output path for s2x_data.rc (defaults to <out-data>/s2x_data.rc for custom out, else src/s2x_data.rc)")
-    ap.add_argument("--reuse-work", action="store_true", help="Reuse decoded base GameData in --work-dir if already present")
-    ap.add_argument("--extract-only", action="store_true", help="Only unpack + decode (+ overlay if --mods-dir) .cfg files")
-    ap.add_argument("--check", action="store_true", help="Run generators in --check mode (no writes)")
-    ap.add_argument("--include-pinned", action="store_true", help="Also run pinned generators (gen_choice, gen_world_data)")
-    ap.add_argument("--skip-bad-bin", action="store_true", help="Warn instead of failing if a mod .cfg.bin fails decode")
+    ap.add_argument(
+        "--gamedata",
+        "--game-data",
+        dest="gamedata",
+        default="",
+        help="Use an already-decoded GameData directory (skips unpack+decode)",
+    )
+    ap.add_argument(
+        "--mods-dir",
+        default="",
+        help="Optional third-party ~mods directory to overlay via tools/mod_overlay.py",
+    )
+    ap.add_argument(
+        "--out-data",
+        default="",
+        help="Output data directory (defaults to repo data/; required/recommended with --mods-dir)",
+    )
+    ap.add_argument(
+        "--overlay-out",
+        default="",
+        help="Zero-compiler runtime overlay output directory (e.g. pack_data/<pak_sig>)",
+    )
+    ap.add_argument(
+        "--diff-only",
+        action="store_true",
+        help="With --overlay-out, write only tables that differ from vanilla data/ (excluding deny-listed internal tables)",
+    )
+    ap.add_argument(
+        "--emit-rc",
+        action="store_true",
+        help="Also emit s2x_data.rc when using --overlay-out",
+    )
+    ap.add_argument(
+        "--rc-out",
+        default="",
+        help="Output path for s2x_data.rc (defaults to <out-data>/s2x_data.rc for custom out, else src/s2x_data.rc)",
+    )
+    ap.add_argument(
+        "--reuse-work",
+        action="store_true",
+        help="Reuse decoded base GameData in --work-dir if already present",
+    )
+    ap.add_argument(
+        "--extract-only",
+        action="store_true",
+        help="Only unpack + decode (+ overlay if --mods-dir) .cfg files",
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Run generators in --check mode (no writes)",
+    )
+    ap.add_argument(
+        "--include-pinned",
+        action="store_true",
+        help="Also run pinned generators (gen_choice, gen_world_data)",
+    )
+    ap.add_argument(
+        "--skip-bad-bin",
+        action="store_true",
+        help="Warn instead of failing if a mod .cfg.bin fails decode",
+    )
     a = ap.parse_args()
 
     work_dir = os.path.abspath(a.work_dir)
     gd = a.gamedata
     if not gd:
-        cached = os.path.join(work_dir, "cfg", "Stalker2", "Content", "GameLite", "GameData")
+        cached = os.path.join(
+            work_dir, "cfg", "Stalker2", "Content", "GameLite", "GameData"
+        )
         if a.reuse_work and os.path.isdir(cached):
             gd = cached
             print("Reusing decoded base GameData:", gd)
         else:
             sys.path.insert(0, TOOLS)
             import repak_bootstrap
+
             repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
             gd = unpack_and_decode(repak, a.game_dir, work_dir)
 
     overlay_out = os.path.abspath(a.overlay_out) if a.overlay_out else ""
     out_data = os.path.abspath(a.out_data) if a.out_data else REPO_DATA
-    is_custom_out = bool(overlay_out) or (os.path.normcase(out_data) != os.path.normcase(REPO_DATA))
-    rc_out = os.path.abspath(a.rc_out) if a.rc_out else (
-        os.path.join(overlay_out or out_data, "s2x_data.rc") if is_custom_out else REPO_RC
+    is_custom_out = bool(overlay_out) or (
+        os.path.normcase(out_data) != os.path.normcase(REPO_DATA)
+    )
+    rc_out = (
+        os.path.abspath(a.rc_out)
+        if a.rc_out
+        else (
+            os.path.join(overlay_out or out_data, "s2x_data.rc")
+            if is_custom_out
+            else REPO_RC
+        )
     )
 
     pak_sig, pak_count = compute_pak_sig(a.mods_dir) if a.mods_dir else ("vanilla", 0)
@@ -346,8 +561,15 @@ def main():
             sys.exit("ERROR: --mods-dir not found: " + a.mods_dir)
         sys.path.insert(0, TOOLS)
         import mod_overlay
+
         merged_gd = os.path.join(work_dir, "merged", "GameData")
-        rep = mod_overlay.merge_mods_into_gamedata(gd, a.mods_dir, out_gamedata=merged_gd, dry_run=False, skip_bad_bin=a.skip_bad_bin)
+        rep = mod_overlay.merge_mods_into_gamedata(
+            gd,
+            a.mods_dir,
+            out_gamedata=merged_gd,
+            dry_run=False,
+            skip_bad_bin=a.skip_bad_bin,
+        )
         mod_overlay.print_report(rep)
         touched_subtables = list(rep.get("subtables_touched") or [])
         gd = merged_gd
@@ -377,7 +599,9 @@ def main():
                     if os.path.isfile(mp):
                         shutil.copy2(mp, os.path.join(gen_target, meta_fn))
 
-        cmds = build_generator_commands(gd, gen_target, is_custom_out, a.check, a.include_pinned)
+        cmds = build_generator_commands(
+            gd, gen_target, is_custom_out, a.check, a.include_pinned
+        )
         failed = []
         for name, cmd in cmds:
             if not os.path.isfile(os.path.join(TOOLS, name)):
@@ -400,18 +624,46 @@ def main():
             )
             if a.emit_rc:
                 print("Updating %s..." % rc_out)
-                run([sys.executable, "-I", os.path.join(TOOLS, "gen_x0_data.py"), "--data-dir", gen_target, "--rc-out", rc_out], cwd=REPO)
+                run(
+                    [
+                        sys.executable,
+                        "-I",
+                        os.path.join(TOOLS, "gen_x0_data.py"),
+                        "--data-dir",
+                        gen_target,
+                        "--rc-out",
+                        rc_out,
+                    ],
+                    cwd=REPO,
+                )
             print("subtables_touched=%s" % ",".join(touched_subtables))
             print("changed_tables=%s" % ",".join(diff_res["written"]))
             print(
                 "PASS: overlay pak_sig=%s wrote %d changed table(s) into %s (unchanged=%d, denied=%d)"
-                % (pak_sig, len(diff_res["written"]), overlay_out, len(diff_res["unchanged"]), len(diff_res["denied"]))
+                % (
+                    pak_sig,
+                    len(diff_res["written"]),
+                    overlay_out,
+                    len(diff_res["unchanged"]),
+                    len(diff_res["denied"]),
+                )
             )
             return
 
         if not a.check:
             print("Updating %s..." % rc_out)
-            run([sys.executable, "-I", os.path.join(TOOLS, "gen_x0_data.py"), "--data-dir", out_data, "--rc-out", rc_out], cwd=REPO)
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    os.path.join(TOOLS, "gen_x0_data.py"),
+                    "--data-dir",
+                    out_data,
+                    "--rc-out",
+                    rc_out,
+                ],
+                cwd=REPO,
+            )
 
         print("PASS: refreshed %d generators into %s" % (len(cmds), out_data))
     finally:

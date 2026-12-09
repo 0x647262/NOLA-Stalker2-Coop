@@ -31,7 +31,11 @@ def parse_nodes(paths):
                 if m:
                     if not stack:
                         ref = re.search(r"refkey=([^;}\s]+)", m.group(2) or "")
-                        cur = {"ref": ref.group(1) if ref else None, "kv": {}, "lists": {}}
+                        cur = {
+                            "ref": ref.group(1) if ref else None,
+                            "kv": {},
+                            "lists": {},
+                        }
                         nodes[m.group(1)] = cur
                         stack.append(m.group(1))
                     else:
@@ -76,7 +80,11 @@ def num(s):
 def build(gd):
     gd = s2cfg.normalize_gamedata(gd)
     consumable = os.path.join(gd, "ItemPrototypes", "ConsumablePrototypes.cfg")
-    item_paths = [consumable] if os.path.isfile(consumable) else s2cfg.cfg_sources(gd, "ItemPrototypes")
+    item_paths = (
+        [consumable]
+        if os.path.isfile(consumable)
+        else s2cfg.cfg_sources(gd, "ItemPrototypes")
+    )
     if not item_paths:
         raise SystemExit("no ItemPrototypes found under " + gd)
     effect_paths = s2cfg.cfg_sources(gd, "EffectPrototypes")
@@ -97,7 +105,9 @@ def build(gd):
         total = 0.0
         for i, e in enumerate(fx, 1):
             if e not in effects:
-                raise SystemExit("%s: effect %s not found in EffectPrototypes.cfg" % (sid, e))
+                raise SystemExit(
+                    "%s: effect %s not found in EffectPrototypes.cfg" % (sid, e)
+                )
             heal.append(("s" + sid, "i%d" % i, "s", e))
             if resolve(effects, e, "Type", "kv") == "EEffectType::Health":
                 total += num(resolve(effects, e, "ValueMin", "kv"))
@@ -106,13 +116,17 @@ def build(gd):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="revive_items.tsv + revive_heal.tsv from the GameData configs (items tagged Item.WoundedHeal)")
+    ap = argparse.ArgumentParser(
+        description="revive_items.tsv + revive_heal.tsv from the GameData configs (items tagged Item.WoundedHeal)"
+    )
     ap.add_argument("--gamedata", default=GAMEDATA)
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     sids, heal = build(a.gamedata)
-    items_txt = "k1\tt\tv\n" + "".join("i%d\ts\t%s\n" % (i, s) for i, s in enumerate(sids, 1))
+    items_txt = "k1\tt\tv\n" + "".join(
+        "i%d\ts\t%s\n" % (i, s) for i, s in enumerate(sids, 1)
+    )
     heal_txt = "k1\tk2\tt\tv\n" + "".join("%s\t%s\t%s\t%s\n" % r for r in heal)
     files = {"revive_items.tsv": items_txt, "revive_heal.tsv": heal_txt}
     bad = 0

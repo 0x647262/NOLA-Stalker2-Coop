@@ -5,7 +5,14 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src", "s2m_world.cpp")
 FLAGS = os.path.join(HERE, "build", "flags.txt")
-NEW = {"dobjfast": 1, "dobjfsec": 0.15, "dobjfmiss": 1, "mcworld": 1, "lockbrk": 1, "qobjsync": 1}
+NEW = {
+    "dobjfast": 1,
+    "dobjfsec": 0.15,
+    "dobjfmiss": 1,
+    "mcworld": 1,
+    "lockbrk": 1,
+    "qobjsync": 1,
+}
 SITE = {"dobjnear": 120, "dobjquiet": 6, "dobjrot": 10, "doorfix": 1, "ienecho": 10}
 
 
@@ -38,7 +45,10 @@ def main():
             bad += 1
             continue
         if vals != want:
-            print("DEFAULT MISMATCH %s: cpp=%s %s=%s" % (k, sorted(vals), tag, sorted(want)))
+            print(
+                "DEFAULT MISMATCH %s: cpp=%s %s=%s"
+                % (k, sorted(vals), tag, sorted(want))
+            )
             bad += 1
     print("FLAGS %s checked=%d" % ("OK" if not bad else "FAIL", len(seen)))
     sys.exit(1 if bad else 0)

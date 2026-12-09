@@ -37,7 +37,16 @@ def fresh(d):
 
 
 def relay(kind, listen, peer, d, log, seconds, extra=()):
-    args = ["--listen", str(listen), "--peer", "127.0.0.1:%d" % peer, "--dir", d, "--seconds", str(seconds)] + list(extra)
+    args = [
+        "--listen",
+        str(listen),
+        "--peer",
+        "127.0.0.1:%d" % peer,
+        "--dir",
+        d,
+        "--seconds",
+        str(seconds),
+    ] + list(extra)
     if kind == "py":
         cmd = [sys.executable, "-I", RELAY] + args
     else:
@@ -74,7 +83,18 @@ class Feeder(threading.Thread):
         m["x"] = round(self.base["x"] + i * 2.5, 1)
         npcs = []
         if self.npcs_on:
-            src = self.base.get("npcs") or [{"id": "n%d" % k, "x": 1.0 * k, "y": 2.0, "z": 3.0, "yaw": 0.0, "a": "%08x" % k, "s": k} for k in range(8)]
+            src = self.base.get("npcs") or [
+                {
+                    "id": "n%d" % k,
+                    "x": 1.0 * k,
+                    "y": 2.0,
+                    "z": 3.0,
+                    "yaw": 0.0,
+                    "a": "%08x" % k,
+                    "s": k,
+                }
+                for k in range(8)
+            ]
             for k, p in enumerate(src):
                 q = dict(p)
                 if k % 3 == 0:
@@ -83,7 +103,18 @@ class Feeder(threading.Thread):
                     continue
                 npcs.append(q)
         m["npcs"] = npcs
-        m["apps"] = [{"a": "%08x" % (k * 7919), "mesh": "/Game/M_%d.M_%d" % (k, k), "parts": "x;y"} for k in range(4)] if self.apps_on else []
+        m["apps"] = (
+            [
+                {
+                    "a": "%08x" % (k * 7919),
+                    "mesh": "/Game/M_%d.M_%d" % (k, k),
+                    "parts": "x;y",
+                }
+                for k in range(4)
+            ]
+            if self.apps_on
+            else []
+        )
         return m
 
     def run(self):
@@ -144,7 +175,15 @@ def pair_run(ka, kb, tag, seconds=6.0, frames=50, extra_a=(), extra_b=(), proxy=
         px.start()
     time.sleep(0.4)
     fa = Feeder(da, BASE_A, 1, frames, need="")
-    fb = Feeder(db, BASE_B, 2, frames, npcs=False, apps=False, need="%08x,%08x,%08x" % (0, 7919, 99))
+    fb = Feeder(
+        db,
+        BASE_B,
+        2,
+        frames,
+        npcs=False,
+        apps=False,
+        need="%08x,%08x,%08x" % (0, 7919, 99),
+    )
     rd = Reader(db)
     rd.start()
     rda = Reader(da)
@@ -165,7 +204,17 @@ def pair_run(ka, kb, tag, seconds=6.0, frames=50, extra_a=(), extra_b=(), proxy=
     by_f, first = settled(rd.seen)
     lat = [first[f] - fa.sent[f] for f in first if f in fa.sent]
     by_f_a, _ = settled(rda.seen)
-    return dict(by_f_a=by_f_a, by_f=by_f, first=first, lat=lat, seen=rd.seen, alog=open(os.path.join(base, "a.log")).read(), blog=open(os.path.join(base, "b.log")).read(), dir_a=da, dir_b=db)
+    return dict(
+        by_f_a=by_f_a,
+        by_f=by_f,
+        first=first,
+        lat=lat,
+        seen=rd.seen,
+        alog=open(os.path.join(base, "a.log")).read(),
+        blog=open(os.path.join(base, "b.log")).read(),
+        dir_a=da,
+        dir_b=db,
+    )
 
 
 class Proxy(threading.Thread):
@@ -184,7 +233,9 @@ class Proxy(threading.Thread):
         while not self.stop:
             try:
                 d, _ = self.s.recvfrom(65535)
-                self.q.append((time.perf_counter() + self.rnd.uniform(0, self.jitter), d))
+                self.q.append(
+                    (time.perf_counter() + self.rnd.uniform(0, self.jitter), d)
+                )
             except (TimeoutError, ConnectionResetError):
                 pass
             now = time.perf_counter()
@@ -212,40 +263,84 @@ def test_pairings():
         p95 = lat[int(len(lat) * 0.95) - 1] * 1000 if lat else -1
         upd = len(r["seen"])
         ok = nf >= 20 and len(common) >= 20 and len(same) == len(common)
-        check("udp %s->%s settled in.json byte-equal to py->py" % k, ok,
-              "frames seen %d/50, common %d, equal %d; latency out.json->in.json median %.1f ms p95 %.1f ms; in.json updates %d" % (nf, len(common), len(same), med, p95, upd))
-        hdr = re.findall(r"^net\.listen proto=2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.MULTILINE)
-        check("start line format (%s)" % k[0], bool(hdr), hdr[0] if hdr else r["alog"][:200])
+        check(
+            "udp %s->%s settled in.json byte-equal to py->py" % k,
+            ok,
+            "frames seen %d/50, common %d, equal %d; latency out.json->in.json median %.1f ms p95 %.1f ms; in.json updates %d"
+            % (nf, len(common), len(same), med, p95, upd),
+        )
+        hdr = re.findall(
+            r"^net\.listen proto=2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.MULTILINE
+        )
+        check(
+            "start line format (%s)" % k[0],
+            bool(hdr),
+            hdr[0] if hdr else r["alog"][:200],
+        )
 
 
 def test_loss_reorder():
     for kb in ("py", "cpp"):
-        r = pair_run("py", kb, "loss_%s" % kb, seconds=11.5, frames=105, extra_b=("--loss", "0.3"))
+        r = pair_run(
+            "py",
+            kb,
+            "loss_%s" % kb,
+            seconds=11.5,
+            frames=105,
+            extra_b=("--loss", "0.3"),
+        )
         st = re.findall(r"^net\.relay10 .*$", r["blog"], re.MULTILINE)
         m = re.search(r"dropped_test=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
-        check("loss 0.3 on %s receiver" % kb, bool(m) and int(m.group(1)) > 0 and mono and len(r["by_f"]) > 25,
-              "frames seen %d/105, f monotonic %s, stats: %s" % (len(r["by_f"]), mono, st[0] if st else "none"))
+        check(
+            "loss 0.3 on %s receiver" % kb,
+            bool(m) and int(m.group(1)) > 0 and mono and len(r["by_f"]) > 25,
+            "frames seen %d/105, f monotonic %s, stats: %s"
+            % (len(r["by_f"]), mono, st[0] if st else "none"),
+        )
     for kb in ("py", "cpp"):
         r = pair_run("py", kb, "reorder_%s" % kb, seconds=11.5, frames=105, proxy=0.25)
         st = re.findall(r"^net\.relay10 .*$", r["blog"], re.MULTILINE)
         m = re.search(r"stale=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
-        check("reorder proxy 0-250 ms jitter into %s receiver" % kb, bool(m) and int(m.group(1)) > 0 and mono,
-              "frames seen %d/105, f monotonic %s, stats: %s" % (len(r["by_f"]), mono, st[0] if st else "none"))
+        check(
+            "reorder proxy 0-250 ms jitter into %s receiver" % kb,
+            bool(m) and int(m.group(1)) > 0 and mono,
+            "frames seen %d/105, f monotonic %s, stats: %s"
+            % (len(r["by_f"]), mono, st[0] if st else "none"),
+        )
 
 
 def test_stats_format():
     a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
     b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
-    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$", re.MULTILINE)
+    rx = re.compile(
+        r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$",
+        re.MULTILINE,
+    )
     ma, mb = rx.search(a), rx.search(b)
-    omitted_zeros = all(tok not in (mb.group(0) if mb else "") for tok in ("over_mtu=0", "tag_drop=0", "frag_tx=0", "send_err=0", "bad_local=0", "bad_peer=0"))
-    has_drop = bool(ma and "dropped_test=" in ma.group(0) and mb and "dropped_test=" in mb.group(0))
-    check("stats line format py/cpp compact shape", bool(ma) and bool(mb) and omitted_zeros and has_drop,
-          "py=%s | cpp=%s" % (ma.group(0) if ma else "none", mb.group(0) if mb else "none"))
+    omitted_zeros = all(
+        tok not in (mb.group(0) if mb else "")
+        for tok in (
+            "over_mtu=0",
+            "tag_drop=0",
+            "frag_tx=0",
+            "send_err=0",
+            "bad_local=0",
+            "bad_peer=0",
+        )
+    )
+    has_drop = bool(
+        ma and "dropped_test=" in ma.group(0) and mb and "dropped_test=" in mb.group(0)
+    )
+    check(
+        "stats line format py/cpp compact shape",
+        bool(ma) and bool(mb) and omitted_zeros and has_drop,
+        "py=%s | cpp=%s"
+        % (ma.group(0) if ma else "none", mb.group(0) if mb else "none"),
+    )
 
 
 def sx_run(kh, kc, tag, loss, size, late_pkg):
@@ -282,18 +377,45 @@ def sx_run(kh, kc, tag, loss, size, late_pkg):
     rc.kill()
     rh.wait()
     rc.wait()
-    got = open(os.path.join(dc, "sx_in.pkg"), "rb").read() if os.path.exists(os.path.join(dc, "sx_in.pkg")) else b""
-    prog = open(os.path.join(dc, "sx_in.prog"), "rb").read() if os.path.exists(os.path.join(dc, "sx_in.prog")) else b""
-    return dict(ok=got == pkg, t=done_t, req=req, prog=prog, clog=open(os.path.join(base, "c.log")).read(), hlog=open(os.path.join(base, "h.log")).read())
+    got = (
+        open(os.path.join(dc, "sx_in.pkg"), "rb").read()
+        if os.path.exists(os.path.join(dc, "sx_in.pkg"))
+        else b""
+    )
+    prog = (
+        open(os.path.join(dc, "sx_in.prog"), "rb").read()
+        if os.path.exists(os.path.join(dc, "sx_in.prog"))
+        else b""
+    )
+    return dict(
+        ok=got == pkg,
+        t=done_t,
+        req=req,
+        prog=prog,
+        clog=open(os.path.join(base, "c.log")).read(),
+        hlog=open(os.path.join(base, "h.log")).read(),
+    )
 
 
 def test_sx():
     for kh, kc in (("cpp", "cpp"), ("py", "cpp"), ("cpp", "py")):
         r = sx_run(kh, kc, "sx_%s_%s" % (kh, kc), 0.2, 300000, True)
         msgs = re.findall(r"^net\.sx .*$", r["clog"] + r["hlog"], re.MULTILINE)
-        check("save transfer host=%s client=%s loss 0.2, host asked first (sx_req.txt) then pkg appears" % (kh, kc),
-              r["ok"] and r["req"] == b"4242\r\n" and r["prog"] == b"4242 273/273 done\r\n",
-              "pkg byte-equal %s in %s s, sx_req.txt=%r, sx_in.prog=%r, %d sx log lines" % (r["ok"], None if r["t"] is None else round(r["t"], 2), r["req"], r["prog"], len(msgs)))
+        check(
+            "save transfer host=%s client=%s loss 0.2, host asked first (sx_req.txt) then pkg appears"
+            % (kh, kc),
+            r["ok"]
+            and r["req"] == b"4242\r\n"
+            and r["prog"] == b"4242 273/273 done\r\n",
+            "pkg byte-equal %s in %s s, sx_req.txt=%r, sx_in.prog=%r, %d sx log lines"
+            % (
+                r["ok"],
+                None if r["t"] is None else round(r["t"], 2),
+                r["req"],
+                r["prog"],
+                len(msgs),
+            ),
+        )
 
 
 def test_glue():
@@ -302,12 +424,21 @@ def test_glue():
     fa = Feeder(da, BASE_A, 1, 50, need="")
     fh = os.path.join(base, "frames.hex")
     with open(fh, "w") as f:
-        f.writelines(json.dumps(fa.frame(i), separators=(",", ":")).encode().hex() + chr(10) for i in range(50))
+        f.writelines(
+            json.dumps(fa.frame(i), separators=(",", ":")).encode().hex() + chr(10)
+            for i in range(50)
+        )
     rb = relay("py", PORT0 + 22, PORT0 + 21, db, os.path.join(base, "b.log"), 9)
     time.sleep(0.3)
     outp = os.path.join(base, "glue_out.txt")
-    g = subprocess.Popen([GLUE, str(PORT0 + 21), str(PORT0 + 22), fh, outp, da], stdout=open(os.path.join(base, "glue.log"), "w"), stderr=subprocess.STDOUT)
-    fb = Feeder(db, BASE_B, 2, 50, npcs=False, apps=False, need="%08x,%08x,%08x" % (0, 7919, 99))
+    g = subprocess.Popen(
+        [GLUE, str(PORT0 + 21), str(PORT0 + 22), fh, outp, da],
+        stdout=open(os.path.join(base, "glue.log"), "w"),
+        stderr=subprocess.STDOUT,
+    )
+    fb = Feeder(
+        db, BASE_B, 2, 50, npcs=False, apps=False, need="%08x,%08x,%08x" % (0, 7919, 99)
+    )
     rd = Reader(db)
     rd.start()
     fb.start()
@@ -318,6 +449,7 @@ def test_glue():
     rd.join()
     rb.wait(timeout=20)
     by_f, _ = settled(rd.seen)
+
     def nopid(b):
         d = json.loads(b)
         d.pop("pid", None)
@@ -325,6 +457,7 @@ def test_glue():
         d.pop("apps", None)
         d.pop("npcs", None)
         return d
+
     ref = REF["b"]
     common = [f for f in by_f if f in ref]
     same = [f for f in common if nopid(by_f[f]) == nopid(ref[f])]
@@ -349,9 +482,27 @@ def test_glue():
             x, y = nopid(by_fa[f]), nopid(refa[f])
             dk |= {k for k in set(x) | set(y) if x.get(k) != y.get(k)}
     glog = open(os.path.join(base, "glue.log")).read()
-    check("X0 glue mailbox mode (DLL side) against a real relay_v2.py: in.json on the Python side byte-equal", len(common) >= 20 and len(same) == len(common), "frames %d, common %d, equal %d, differing keys %s" % (len(by_f), len(common), len(same), sorted(dkb)))
-    check("X0 glue mailbox mode: x0_in text byte-equal to the in.json relay_v2.py writes", len(ca) >= 20 and len(sa) == len(ca), "frames %d, common %d, equal %d, differing keys %s" % (len(by_fa), len(ca), len(sa), sorted(dk)))
-    check("X0 glue flag switch cpp_net 0->1->0->1 and netfiles toggle", "GLUE OK" in glog and "net.listen proto=2 listen=" in glog, " | ".join(l for l in glog.splitlines() if l.startswith(("LOG net.", "STATUS", "OK", "FAIL", "GLUE"))))
+    check(
+        "X0 glue mailbox mode (DLL side) against a real relay_v2.py: in.json on the Python side byte-equal",
+        len(common) >= 20 and len(same) == len(common),
+        "frames %d, common %d, equal %d, differing keys %s"
+        % (len(by_f), len(common), len(same), sorted(dkb)),
+    )
+    check(
+        "X0 glue mailbox mode: x0_in text byte-equal to the in.json relay_v2.py writes",
+        len(ca) >= 20 and len(sa) == len(ca),
+        "frames %d, common %d, equal %d, differing keys %s"
+        % (len(by_fa), len(ca), len(sa), sorted(dk)),
+    )
+    check(
+        "X0 glue flag switch cpp_net 0->1->0->1 and netfiles toggle",
+        "GLUE OK" in glog and "net.listen proto=2 listen=" in glog,
+        " | ".join(
+            l
+            for l in glog.splitlines()
+            if l.startswith(("LOG net.", "STATUS", "OK", "FAIL", "GLUE"))
+        ),
+    )
 
 
 def main():

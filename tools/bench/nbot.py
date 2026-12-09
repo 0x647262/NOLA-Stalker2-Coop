@@ -43,6 +43,7 @@ def send(side, lines, timeout=10.0):
 
 def wait_goal(side, timeout=120.0, poll=0.5):
     import json
+
     end = time.time() + timeout
     last = None
     while time.time() < end:

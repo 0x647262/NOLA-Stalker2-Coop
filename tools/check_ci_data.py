@@ -46,7 +46,9 @@ def check_flags_tsv(path):
             errs.append("%s:%d duplicate key %r" % (path, lineno, key))
         seen.add(key)
         if prev_key is not None and key < prev_key:
-            errs.append("%s:%d keys not sorted (%r after %r)" % (path, lineno, key, prev_key))
+            errs.append(
+                "%s:%d keys not sorted (%r after %r)" % (path, lineno, key, prev_key)
+            )
         prev_key = key
         if typ not in ("i", "f", "s"):
             errs.append("%s:%d invalid type %r for %s" % (path, lineno, typ, key))
@@ -55,23 +57,39 @@ def check_flags_tsv(path):
             errs.append("%s:%d invalid scope %r for %s" % (path, lineno, scope, key))
         if hc not in ("0", "1"):
             errs.append("%s:%d invalid hc %r for %s" % (path, lineno, hc, key))
-        for colname, val in (("default", default), ("role_host", role_host), ("role_client", role_client)):
+        for colname, val in (
+            ("default", default),
+            ("role_host", role_host),
+            ("role_client", role_client),
+        ):
             if val == "":
                 if colname == "default" and typ in ("i", "f"):
-                    errs.append("%s:%d empty numeric default for %s (%s)" % (path, lineno, key, typ))
+                    errs.append(
+                        "%s:%d empty numeric default for %s (%s)"
+                        % (path, lineno, key, typ)
+                    )
                 continue
             if typ == "i":
                 try:
                     int(val)
                 except ValueError:
-                    errs.append("%s:%d invalid int in %s=%r for %s" % (path, lineno, colname, val, key))
+                    errs.append(
+                        "%s:%d invalid int in %s=%r for %s"
+                        % (path, lineno, colname, val, key)
+                    )
             elif typ == "f":
                 try:
                     fv = float(val)
                     if not math.isfinite(fv):
-                        errs.append("%s:%d non-finite float in %s=%r for %s" % (path, lineno, colname, val, key))
+                        errs.append(
+                            "%s:%d non-finite float in %s=%r for %s"
+                            % (path, lineno, colname, val, key)
+                        )
                 except ValueError:
-                    errs.append("%s:%d invalid float in %s=%r for %s" % (path, lineno, colname, val, key))
+                    errs.append(
+                        "%s:%d invalid float in %s=%r for %s"
+                        % (path, lineno, colname, val, key)
+                    )
     if not errs:
         print("PASS flags.tsv: %d rows valid, sorted, unique" % (len(lines) - 1))
     return errs
@@ -108,11 +126,17 @@ def check_artspawn_tsv(path):
             try:
                 fv = float(val)
                 if not math.isfinite(fv):
-                    errs.append("%s:%d non-finite %s=%r for %s" % (path, lineno, axis, val, sid))
+                    errs.append(
+                        "%s:%d non-finite %s=%r for %s" % (path, lineno, axis, val, sid)
+                    )
             except ValueError:
-                errs.append("%s:%d invalid float %s=%r for %s" % (path, lineno, axis, val, sid))
+                errs.append(
+                    "%s:%d invalid float %s=%r for %s" % (path, lineno, axis, val, sid)
+                )
         if onstart not in ("true", "false"):
-            errs.append("%s:%d invalid onstart %r for %s" % (path, lineno, onstart, sid))
+            errs.append(
+                "%s:%d invalid onstart %r for %s" % (path, lineno, onstart, sid)
+            )
     if not errs:
         print("PASS s2u_artspawn.tsv: %d unique valid rows" % (len(lines) - 1))
     return errs
@@ -120,7 +144,9 @@ def check_artspawn_tsv(path):
 
 def check_gen_x0_data():
     script = os.path.join(TOOLS, "gen_x0_data.py")
-    r = subprocess.run([sys.executable, "-I", script, "--check"], capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, "-I", script, "--check"], capture_output=True, text=True
+    )
     if r.stdout.strip():
         print(r.stdout.strip())
     if r.returncode != 0:
@@ -131,7 +157,9 @@ def check_gen_x0_data():
 
 def check_gen_texts():
     script = os.path.join(TOOLS, "gen_texts.py")
-    r = subprocess.run([sys.executable, "-I", script, "--check"], capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, "-I", script, "--check"], capture_output=True, text=True
+    )
     if r.stdout.strip():
         print(r.stdout.strip())
     if r.returncode != 0:
@@ -168,9 +196,15 @@ def check_logfmt_lint():
         n, viols = mod.lint_file(full)
         checked_lines += n
         for v in viols:
-            errs.append("logfmt %s:%d [%s:%s] %s" % (rel, v.lineno, v.kind, v.detail, v.line[:120]))
+            errs.append(
+                "logfmt %s:%d [%s:%s] %s"
+                % (rel, v.lineno, v.kind, v.detail, v.line[:120])
+            )
     if not errs:
-        print("PASS logfmt_lint: %d .expect files, %d LOG lines valid" % (len(files), checked_lines))
+        print(
+            "PASS logfmt_lint: %d .expect files, %d LOG lines valid"
+            % (len(files), checked_lines)
+        )
     return errs
 
 

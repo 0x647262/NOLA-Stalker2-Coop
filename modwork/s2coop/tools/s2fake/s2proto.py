@@ -8,7 +8,18 @@ import zlib
 PROTO = 2
 T_HDR, T_NPC, T_APP, T_SXW, T_SXI, T_SXC, T_BYE = 1, 2, 3, 4, 5, 6, 7
 T_PEER, T_ROSTER, T_FULL = 8, 9, 10
-NAMES = {1: "HDR", 2: "NPC", 3: "APP", 4: "SXW", 5: "SXI", 6: "SXC", 7: "BYE", 8: "PEER", 9: "ROSTER", 10: "FULL"}
+NAMES = {
+    1: "HDR",
+    2: "NPC",
+    3: "APP",
+    4: "SXW",
+    5: "SXI",
+    6: "SXC",
+    7: "BYE",
+    8: "PEER",
+    9: "ROSTER",
+    10: "FULL",
+}
 MAGIC = b"S2"
 TAG_RE = re.compile(r"#([A-Z][A-Z0-9]*):([^#]*)")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,7 +40,11 @@ def unpack(data):
         raise ValueError("protocol v%d, this tool v%d" % (data[2], PROTO))
     typ = data[3]
     if typ == T_SXC:
-        return typ, {"wid": int.from_bytes(data[4:12], "little"), "i": int.from_bytes(data[12:16], "little"), "n": len(data) - 16}
+        return typ, {
+            "wid": int.from_bytes(data[4:12], "little"),
+            "i": int.from_bytes(data[12:16], "little"),
+            "n": len(data) - 16,
+        }
     return typ, json.loads(zlib.decompress(data[4:]).decode("utf-8"))
 
 
@@ -48,7 +63,7 @@ def tags(x1):
                 e = x1.find("#", j + 1)
                 if e < 0:
                     e = n
-                out.append((x1[i + 1:j], x1[j + 1:e]))
+                out.append((x1[i + 1 : j], x1[j + 1 : e]))
                 i = e
                 continue
         i += 1
@@ -72,7 +87,9 @@ def hello(x1):
     if h is None:
         return None
     f = h.split(",")
-    return dict(zip(("role", "mod", "core", "diff", "nonce"), f)) if len(f) == 5 else None
+    return (
+        dict(zip(("role", "mod", "core", "diff", "nonce"), f)) if len(f) == 5 else None
+    )
 
 
 def filter_x1(x1, keep):
@@ -84,9 +101,28 @@ def filter_x1(x1, keep):
 
 
 def snapshot(sid, f, t, x, y, z, yaw, vx, vy, gt, wt, wx, x1, need=""):
-    return {"v": PROTO, "sid": sid, "f": f, "t": round(t, 3), "x": round(x, 1), "y": round(y, 1), "z": round(z, 1), "vx": round(vx, 1),
-            "vy": round(vy, 1), "yaw": round(yaw, 1), "gt": gt, "wt": wt, "wx": wx, "avmesh": "", "avparts": "", "x1": x1, "shots": "",
-            "need": need, "apps": [], "npcs": []}
+    return {
+        "v": PROTO,
+        "sid": sid,
+        "f": f,
+        "t": round(t, 3),
+        "x": round(x, 1),
+        "y": round(y, 1),
+        "z": round(z, 1),
+        "vx": round(vx, 1),
+        "vy": round(vy, 1),
+        "yaw": round(yaw, 1),
+        "gt": gt,
+        "wt": wt,
+        "wx": wx,
+        "avmesh": "",
+        "avparts": "",
+        "x1": x1,
+        "shots": "",
+        "need": need,
+        "apps": [],
+        "npcs": [],
+    }
 
 
 def snapshot_datagrams(m):
@@ -106,7 +142,13 @@ def load_tag_table(path=None):
         f = ln.rstrip("\r\n").split("\t")
         if len(f) < 5 or f[0] == "tag":
             continue
-        rows[f[0]] = {"module": f[1], "from": f[2], "scope": f[3], "relay": f[4] == "1", "rule": f[5] if len(f) > 5 else ""}
+        rows[f[0]] = {
+            "module": f[1],
+            "from": f[2],
+            "scope": f[3],
+            "relay": f[4] == "1",
+            "rule": f[5] if len(f) > 5 else "",
+        }
     return rows
 
 

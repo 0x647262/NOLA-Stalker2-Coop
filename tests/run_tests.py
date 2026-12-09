@@ -20,7 +20,9 @@ SKIP_RE = re.compile(r"^\s*SKIP\b[:\s]*(.*)$")
 FAIL_RE = re.compile(r"^\s*(?:EXPECT )?(?:FAIL|FAILED|not ok)\b[:\s]*(.*)$")
 FAIL_TAIL_RE = re.compile(r"^(\S+) (?:idempotence )?FAIL\b")
 MISMATCH_RE = re.compile(r"^\s*([A-Za-z0-9_ ]*?MISMATCH\b.*)$")
-SUMMARY_FAIL_RE = re.compile(r"^(?:\d+(?:/\d+)?\s*(?:\(|failed|failure|fail|FAIL)|\(\d+ fail|RESULT)")
+SUMMARY_FAIL_RE = re.compile(
+    r"^(?:\d+(?:/\d+)?\s*(?:\(|failed|failure|fail|FAIL)|\(\d+ fail|RESULT)"
+)
 PASS_RE = re.compile(r"^\s*(?:ok|OK|PASS)\s+(?!\d+(?:/\d+)?\s*(?:$|\())\S")
 
 
@@ -49,30 +51,59 @@ def load_suites():
                 d = toks[1].replace("\\", "/").split("/")[0]
                 if d not in dirs:
                     dirs.append(d)
-        out.append({"name": r[0], "group": r[1] or "par", "weight": int(r[2] or 0), "needs": [n for n in r[3].split(",") if n], "steps": steps, "globs": [g.strip() for g in r[5].split(";") if g.strip()], "dirs": dirs})
+        out.append(
+            {
+                "name": r[0],
+                "group": r[1] or "par",
+                "weight": int(r[2] or 0),
+                "needs": [n for n in r[3].split(",") if n],
+                "steps": steps,
+                "globs": [g.strip() for g in r[5].split(";") if g.strip()],
+                "dirs": dirs,
+            }
+        )
     return out
 
 
 def git(*a):
-    r = subprocess.run(["git", "-C", REPO] + list(a), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(
+        ["git", "-C", REPO] + list(a),
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def parent_base():
     br = git("rev-parse", "--abbrev-ref", "HEAD")
     if br and br != "HEAD":
-        made = [l for l in git("reflog", "show", "--format=%gs", "refs/heads/" + br).splitlines() if l.startswith("branch: Created from ")]
+        made = [
+            l
+            for l in git(
+                "reflog", "show", "--format=%gs", "refs/heads/" + br
+            ).splitlines()
+            if l.startswith("branch: Created from ")
+        ]
         if made:
-            src = made[-1][len("branch: Created from "):].strip()
+            src = made[-1][len("branch: Created from ") :].strip()
             if src != "HEAD" and git("rev-parse", "--verify", "-q", src + "^{commit}"):
                 mb = git("merge-base", "HEAD", src)
                 if mb:
                     return mb, src
     best = None
-    for b in git("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines():
+    for b in git(
+        "for-each-ref", "--format=%(refname:short)", "refs/heads"
+    ).splitlines():
         if b == br:
             continue
-        if subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", b], capture_output=True).returncode == 0:
+        if (
+            subprocess.run(
+                ["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", b],
+                capture_output=True,
+            ).returncode
+            == 0
+        ):
             continue
         mb = git("merge-base", "HEAD", b)
         if not mb:
@@ -88,11 +119,26 @@ def parent_base():
 def changed_files(base):
     names = set(git("diff", "--name-only", base).splitlines())
     names |= set(git("ls-files", "--others", "--exclude-standard").splitlines())
-    return sorted(n.replace("\\", "/") for n in names if n and not n.startswith("tests/.run/"))
+    return sorted(
+        n.replace("\\", "/") for n in names if n and not n.startswith("tests/.run/")
+    )
 
 
 CODE_EXT = (".cpp", ".h", ".hpp", ".inc", ".rc", ".c")
-TEST_EXT = (".cpp", ".h", ".hpp", ".inc", ".rc", ".c", ".bat", ".py", ".ps1", ".tsv", ".txt", ".json")
+TEST_EXT = (
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".inc",
+    ".rc",
+    ".c",
+    ".bat",
+    ".py",
+    ".ps1",
+    ".tsv",
+    ".txt",
+    ".json",
+)
 
 
 def read_dir(root, exts):
@@ -144,14 +190,19 @@ def select_changed(suites, files):
         hit = False
         for s in suites:
             for g in s["globs"] + ["tests/%s/*" % d for d in s["dirs"]]:
-                if fnmatch.fnmatchcase(f, g) or (g.endswith("/*") and f.startswith(g[:-1])):
+                if fnmatch.fnmatchcase(f, g) or (
+                    g.endswith("/*") and f.startswith(g[:-1])
+                ):
                     add(s["name"], f)
                     hit = True
                     break
         top = f.split("/")[0]
         if top in ("src", "data", "tools", "assets"):
             if src_texts is None:
-                src_texts = {p: tokens(t) for p, t in read_dir(os.path.join(REPO, "src"), CODE_EXT).items()}
+                src_texts = {
+                    p: tokens(t)
+                    for p, t in read_dir(os.path.join(REPO, "src"), CODE_EXT).items()
+                }
             names = closure({os.path.basename(f)}, src_texts)
             for s in suites:
                 for d in s["dirs"]:
@@ -185,11 +236,17 @@ def step_cmd(step):
     kind, rest = parts[0], parts[1] if len(parts) > 1 else ""
     toks = rest.split()
     if kind == "bat":
-        return ["cmd.exe", "/c", os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[1:], os.path.dirname(os.path.join(HERE, toks[0]))
+        return ["cmd.exe", "/c", os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
+            1:
+        ], os.path.dirname(os.path.join(HERE, toks[0]))
     if kind == "exe":
-        return [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[1:], os.path.dirname(os.path.join(HERE, toks[0]))
+        return [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
+            1:
+        ], os.path.dirname(os.path.join(HERE, toks[0]))
     if kind == "py":
-        return UV + [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[1:], os.path.dirname(os.path.join(HERE, toks[0]))
+        return UV + [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
+            1:
+        ], os.path.dirname(os.path.join(HERE, toks[0]))
     raise SystemExit("bad step " + step)
 
 
@@ -200,7 +257,12 @@ def parse(text):
         m = FAIL_RE.match(line)
         if m:
             tail = m.group(1).strip()
-            if not tail or SUMMARY_FAIL_RE.match(tail) or re.fullmatch(r"\d+/\d+", tail) or re.fullmatch(r"\(\d+ fail.*", tail):
+            if (
+                not tail
+                or SUMMARY_FAIL_RE.match(tail)
+                or re.fullmatch(r"\d+/\d+", tail)
+                or re.fullmatch(r"\(\d+ fail.*", tail)
+            ):
                 continue
             fails.append(re.sub(r"\s+", " ", tail)[:120])
             continue
@@ -219,7 +281,15 @@ def parse(text):
 
 def run_suite(s, timeout):
     t0 = time.time()
-    res = {"name": s["name"], "fails": [], "passes": 0, "skipped": "", "secs": 0.0, "crash": "", "skipsteps": []}
+    res = {
+        "name": s["name"],
+        "fails": [],
+        "passes": 0,
+        "skipped": "",
+        "secs": 0.0,
+        "crash": "",
+        "skipsteps": [],
+    }
     missing = [expand(n) for n in s["needs"] if not os.path.exists(expand(n))]
     if missing:
         res["skipped"] = "missing " + ", ".join(missing)
@@ -229,7 +299,13 @@ def run_suite(s, timeout):
         cmd, cwd = step_cmd(step)
         log.append(">>> " + step)
         try:
-            r = subprocess.run(cmd, cwd=cwd, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+            r = subprocess.run(
+                cmd,
+                cwd=cwd,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+            )
             text = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
             rc = r.returncode
         except subprocess.TimeoutExpired:
@@ -237,8 +313,12 @@ def run_suite(s, timeout):
             res["crash"] = "timeout %ds in step: %s" % (timeout, step)
         log.append(text)
         if rc == SKIP_RC:
-            why = [m.group(1).strip() for m in map(SKIP_RE.match, text.splitlines()) if m]
-            res["skipsteps"].append("%s (%s)" % (step, why[-1] if why else "external dependency missing"))
+            why = [
+                m.group(1).strip() for m in map(SKIP_RE.match, text.splitlines()) if m
+            ]
+            res["skipsteps"].append(
+                "%s (%s)" % (step, why[-1] if why else "external dependency missing")
+            )
             continue
         f, p = parse(text)
         res["fails"] += f
@@ -248,7 +328,9 @@ def run_suite(s, timeout):
         if rc == -999:
             break
     os.makedirs(RUNDIR, exist_ok=True)
-    with open(os.path.join(RUNDIR, s["name"] + ".log"), "w", encoding="utf-8", newline="\n") as fh:
+    with open(
+        os.path.join(RUNDIR, s["name"] + ".log"), "w", encoding="utf-8", newline="\n"
+    ) as fh:
         fh.write("\n".join(log))
     res["secs"] = time.time() - t0
     return res
@@ -279,7 +361,17 @@ def main():
     baseline = load_baseline()
     if args.list:
         for s in suites:
-            print("%-12s %-5s w=%-4d steps=%d needs=%s globs=%s" % (s["name"], s["group"], s["weight"], len(s["steps"]), ",".join(s["needs"]) or "-", ";".join(s["globs"]) or "-"))
+            print(
+                "%-12s %-5s w=%-4d steps=%d needs=%s globs=%s"
+                % (
+                    s["name"],
+                    s["group"],
+                    s["weight"],
+                    len(s["steps"]),
+                    ",".join(s["needs"]) or "-",
+                    ";".join(s["globs"]) or "-",
+                )
+            )
         return 0
     only = {x for x in args.only.split(",") if x}
     skip = {x for x in args.skip.split(",") if x}
@@ -299,7 +391,10 @@ def main():
                 raise SystemExit("unknown base " + args.changed)
         files = changed_files(base)
         pick = select_changed([s for s in suites if s["group"] != "full"], files)
-        print("changed mode: base %s (%s), %d changed files, %d suites (full run: --full)" % (base[:10], parent, len(files), len(pick)))
+        print(
+            "changed mode: base %s (%s), %d changed files, %d suites (full run: --full)"
+            % (base[:10], parent, len(files), len(pick))
+        )
         for n in sorted(pick):
             print("  %-12s <- %s" % (n, "; ".join(pick[n])))
         suites = [s for s in suites if s["name"] in pick]
@@ -316,7 +411,9 @@ def main():
     if args.dry:
         print("would run: " + ",".join(s["name"] for s in suites))
         return 0
-    par = sorted([s for s in suites if s["group"] not in ("excl",)], key=lambda s: -s["weight"])
+    par = sorted(
+        [s for s in suites if s["group"] not in ("excl",)], key=lambda s: -s["weight"]
+    )
     excl = [s for s in suites if s["group"] == "excl"]
     t0 = time.time()
     results = []
@@ -351,7 +448,10 @@ def main():
             else:
                 nf.append("(suite) " + r["crash"])
         if r["skipsteps"] and not nf:
-            r["skipped"] = "; ".join(["skipped step " + x for x in r["skipsteps"]] + ([r["skipped"]] if r["skipped"] else []))
+            r["skipped"] = "; ".join(
+                ["skipped step " + x for x in r["skipsteps"]]
+                + ([r["skipped"]] if r["skipped"] else [])
+            )
         if r["skipped"]:
             status = "SKIP"
         elif nf:
@@ -362,21 +462,47 @@ def main():
             status = "PASS"
         new_fail += len(nf)
         known += len(kn)
-        lines.append((r["name"], status, r["passes"], len(nf), len(kn), r["secs"], r["skipped"], nf, kn))
+        lines.append(
+            (
+                r["name"],
+                status,
+                r["passes"],
+                len(nf),
+                len(kn),
+                r["secs"],
+                r["skipped"],
+                nf,
+                kn,
+            )
+        )
     print()
-    print("%-12s %-6s %6s %6s %6s %8s" % ("suite", "status", "pass", "new", "known", "secs"))
+    print(
+        "%-12s %-6s %6s %6s %6s %8s"
+        % ("suite", "status", "pass", "new", "known", "secs")
+    )
     print("-" * 52)
     for n, st, p, nf, kn, secs, sk, nfl, knl in lines:
-        print("%-12s %-6s %6d %6d %6d %8.1f%s" % (n, st, p, nf, kn, secs, ("  " + sk) if sk else ""))
+        print(
+            "%-12s %-6s %6d %6d %6d %8.1f%s"
+            % (n, st, p, nf, kn, secs, ("  " + sk) if sk else "")
+        )
         for c in nfl:
             print("    NEW   " + c)
         for c in knl:
             print("    known " + c)
-    fixed = [b for b in baseline if (b["suite"], b["case"]) not in seen_base and any(l[0] == b["suite"] and not l[6] for l in lines)]
+    fixed = [
+        b
+        for b in baseline
+        if (b["suite"], b["case"]) not in seen_base
+        and any(l[0] == b["suite"] and not l[6] for l in lines)
+    ]
     for b in fixed:
         print("FIXED (remove from baseline.tsv): %s | %s" % (b["suite"], b["case"]))
     print("-" * 52)
-    print("mode %s, suites %d, new failures %d, known failures %d, stale baseline rows %d, wall %.1f s (%d jobs)" % (mode, len(lines), new_fail, known, len(fixed), wall, args.jobs))
+    print(
+        "mode %s, suites %d, new failures %d, known failures %d, stale baseline rows %d, wall %.1f s (%d jobs)"
+        % (mode, len(lines), new_fail, known, len(fixed), wall, args.jobs)
+    )
     print(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     if new_fail:
         return 1

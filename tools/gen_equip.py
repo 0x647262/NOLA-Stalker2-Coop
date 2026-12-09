@@ -1,4 +1,5 @@
 """Generate data/s2u_equip.tsv and data/pup_armor_gen.tsv from GameData."""
+
 from __future__ import annotations
 
 import argparse
@@ -24,11 +25,16 @@ TYPE_TO_KIND = {
 
 def build(gd: str) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str]]]:
     ip_paths = [
-        p for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
+        p
+        for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
         if os.path.basename(p).lower() != "questitemprototypes.cfg"
     ]
     items = s2cfg.load_cfg(ip_paths)
-    wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
+    wgs = s2cfg.load_cfg(
+        s2cfg.cfg_sources(
+            gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")
+        )
+    )
 
     cal_ammo: dict[str, str] = {}
     for key in items:
@@ -36,7 +42,10 @@ def build(gd: str) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str
             continue
         if s2cfg.resolve_get(items, key, "Type", default="") != "EItemType::Ammo":
             continue
-        if s2cfg.resolve_get(items, key, "AmmoType", default="") != "EAmmoType::Default":
+        if (
+            s2cfg.resolve_get(items, key, "AmmoType", default="")
+            != "EAmmoType::Default"
+        ):
             continue
         cal = s2cfg.resolve_get(items, key, "Caliber", default="")
         if cal and cal not in cal_ammo:
@@ -46,7 +55,11 @@ def build(gd: str) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str
     armor_gen_rows: list[tuple[str, str]] = []
 
     for key, node in items.items():
-        if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
+        if (
+            key.startswith("[")
+            or "Template" in key
+            or key.lower().endswith(("patch", "_patch"))
+        ):
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
@@ -86,7 +99,9 @@ def build(gd: str) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Generate s2u_equip.tsv + pup_armor_gen.tsv from GameData")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_equip.tsv + pup_armor_gen.tsv from GameData"
+    )
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
     ap.add_argument("--check", action="store_true")

@@ -16,6 +16,17 @@ for name, h, d, flags in pairs:
         continue
     hb = open(os.path.join(src, h), "rb").read()
     db = open(os.path.join(src, d), "rb").read()
-    ob, rep = transplant.build(hb, db, keep_pos="p" not in flags, vitals="v" not in flags)
+    ob, rep = transplant.build(
+        hb, db, keep_pos="p" not in flags, vitals="v" not in flags
+    )
     open(q, "wb").write(ob)
-    print(name, len(ob), "names", len(rep["names_added"]), "dropped", len(rep["dropped_host_slots"]), "log", len(rep["log"]))
+    print(
+        name,
+        len(ob),
+        "names",
+        len(rep["names_added"]),
+        "dropped",
+        len(rep["dropped_host_slots"]),
+        "log",
+        len(rep["log"]),
+    )

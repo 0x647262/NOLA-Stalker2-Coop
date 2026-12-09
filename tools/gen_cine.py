@@ -1,4 +1,5 @@
 """Generate data/s2u_cine.tsv (active fields consumed by src/s2m_travel.cpp:117-197) from QuestNodePrototypes + DialogPrototypes."""
+
 from __future__ import annotations
 
 import argparse
@@ -12,28 +13,32 @@ import s2cfg
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLAYER = s2cfg.PLAYER_GUID
 
-CAUSE_TYPES = frozenset((
-    "Trigger",
-    "OnSignalReceived",
-    "OnTickEvent",
-    "OnPlayerGetItemEvent",
-    "OnJournalQuestEvent",
-    "OnNPCDeathEvent",
-    "OnHitEvent",
-    "OnInteractEvent",
-))
+CAUSE_TYPES = frozenset(
+    (
+        "Trigger",
+        "OnSignalReceived",
+        "OnTickEvent",
+        "OnPlayerGetItemEvent",
+        "OnJournalQuestEvent",
+        "OnNPCDeathEvent",
+        "OnHitEvent",
+        "OnInteractEvent",
+    )
+)
 
-PASSTHRU_TYPES = frozenset((
-    "Technical",
-    "Trigger",
-    "SendSignal",
-    "SetDialog",
-    "Container",
-    "If",
-    "TeleportCharacter",
-    "SetJournal",
-    "SetAIBehavior",
-))
+PASSTHRU_TYPES = frozenset(
+    (
+        "Technical",
+        "Trigger",
+        "SendSignal",
+        "SetDialog",
+        "Container",
+        "If",
+        "TeleportCharacter",
+        "SetJournal",
+        "SetAIBehavior",
+    )
+)
 
 MAX_LEAD_DEPTH = 8
 
@@ -68,11 +73,31 @@ def build_cine(gd: str) -> tuple[str, dict[str, int]]:
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         d = s2cfg.parse_block(lines, attrs)
-        nt = (d.get("NodeType") or "").split("::")[-1] if isinstance(d.get("NodeType"), str) else ""
-        ch = d.get("DialogChainPrototypeSID", "") if isinstance(d.get("DialogChainPrototypeSID"), str) else ""
-        sfd = (d.get("StartForcedDialog") or "").lower() == "true" if isinstance(d.get("StartForcedDialog"), str) else False
-        loop = (d.get("LoopSequence") or "").lower() == "true" if isinstance(d.get("LoopSequence"), str) else False
-        tgt = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
+        nt = (
+            (d.get("NodeType") or "").split("::")[-1]
+            if isinstance(d.get("NodeType"), str)
+            else ""
+        )
+        ch = (
+            d.get("DialogChainPrototypeSID", "")
+            if isinstance(d.get("DialogChainPrototypeSID"), str)
+            else ""
+        )
+        sfd = (
+            (d.get("StartForcedDialog") or "").lower() == "true"
+            if isinstance(d.get("StartForcedDialog"), str)
+            else False
+        )
+        loop = (
+            (d.get("LoopSequence") or "").lower() == "true"
+            if isinstance(d.get("LoopSequence"), str)
+            else False
+        )
+        tgt = (
+            (d.get("TargetQuestGuid") or "").upper()
+            if isinstance(d.get("TargetQuestGuid"), str)
+            else ""
+        )
         nodes[k] = (nt, ch, sfd, loop, tgt)
 
         launchers = d.get("Launchers")
@@ -108,7 +133,9 @@ def build_cine(gd: str) -> tuple[str, dict[str, int]]:
         scenes[k] = tp_first
 
     # 3. Backward BFS from each scene to find lead cause nodes + tpOnPath
-    leads: dict[str, tuple[str, int, bool]] = {}  # cause_sid -> (scene_sid, steps, tpOnPath)
+    leads: dict[
+        str, tuple[str, int, bool]
+    ] = {}  # cause_sid -> (scene_sid, steps, tpOnPath)
     for sc in sorted(scenes):
         vis: set[str] = {sc}
         queue: list[tuple[str, int, bool]] = [(sc, 0, False)]
@@ -155,9 +182,19 @@ def build_cine(gd: str) -> tuple[str, dict[str, int]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate s2u_cine.tsv from GameData.")
-    ap.add_argument("--gamedata", default=s2cfg.default_gamedata(), help="Path to GameData (or root containing Stalker2/...)")
-    ap.add_argument("--out", default=os.path.join(ROOT, "data"), help="Output directory")
-    ap.add_argument("--check", action="store_true", help="Compare generated output against existing file without writing")
+    ap.add_argument(
+        "--gamedata",
+        default=s2cfg.default_gamedata(),
+        help="Path to GameData (or root containing Stalker2/...)",
+    )
+    ap.add_argument(
+        "--out", default=os.path.join(ROOT, "data"), help="Output directory"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare generated output against existing file without writing",
+    )
     args = ap.parse_args()
 
     content, meta = build_cine(args.gamedata)

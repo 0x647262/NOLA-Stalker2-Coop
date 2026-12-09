@@ -54,7 +54,9 @@ def normalize_rel(p: str) -> str:
 def check_file(base: str, rel: str) -> bool:
     rc, base_raw, err = git_bytes("show", f"{base}:{rel}")
     if rc != 0:
-        print(f"FAIL {rel}: not found in {base} ({err.decode('utf-8', errors='replace').strip()})")
+        print(
+            f"FAIL {rel}: not found in {base} ({err.decode('utf-8', errors='replace').strip()})"
+        )
         return False
     work_path = REPO / rel
     if not work_path.is_file():
@@ -86,8 +88,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description="Assert 100%% byte-identical non-LOG lines in modified .expect / _spec.txt files."
     )
-    ap.add_argument("--base", default="HEAD", help="Git base ref to diff against (default: HEAD)")
-    ap.add_argument("files", nargs="*", help="Specific .expect / _spec.txt files to check (default: all git-modified)")
+    ap.add_argument(
+        "--base", default="HEAD", help="Git base ref to diff against (default: HEAD)"
+    )
+    ap.add_argument(
+        "files",
+        nargs="*",
+        help="Specific .expect / _spec.txt files to check (default: all git-modified)",
+    )
     args = ap.parse_args()
 
     if args.files:

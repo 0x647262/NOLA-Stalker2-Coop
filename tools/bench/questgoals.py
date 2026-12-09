@@ -4,7 +4,16 @@ import sys
 
 QDIR = r"C:\modding\s2update\gd\paks_d11a43b457411b559e574d402fc7a314\Stalker2\Content\GameLite_text\GameData\QuestNodePrototypes"
 TRIG = r"D:\modding\cpp\S2CoopPort\data\s2u_triggers.tsv"
-EVENT_TYPES = {"Trigger", "OnSignalReceived", "OnInteractEvent", "OnPlayerGetItemEvent", "OnNPCDeathEvent", "OnJournalQuestEvent", "OnHitEvent", "OnItemContainerLoot"}
+EVENT_TYPES = {
+    "Trigger",
+    "OnSignalReceived",
+    "OnInteractEvent",
+    "OnPlayerGetItemEvent",
+    "OnNPCDeathEvent",
+    "OnJournalQuestEvent",
+    "OnHitEvent",
+    "OnItemContainerLoot",
+}
 
 
 def parse_nodes(text):
@@ -39,7 +48,12 @@ def parse_nodes(text):
         if path and path[0] == "Launchers" and k == "SID":
             cur["launch"].append(v)
             continue
-        if path and path[0] == "Markers" and "MarkerLocation" in path and k in ("X", "Y", "Z"):
+        if (
+            path
+            and path[0] == "Markers"
+            and "MarkerLocation" in path
+            and k in ("X", "Y", "Z")
+        ):
             if cur["marker"] is None:
                 cur["marker"] = {}
             if len(cur["marker"]) < 3 and k not in cur["marker"]:
@@ -89,7 +103,9 @@ def build(qdir, trig):
     for fn in sorted(os.listdir(qdir)):
         if not fn.endswith(".cfg"):
             continue
-        nodes = parse_nodes(open(os.path.join(qdir, fn), encoding="utf-8", errors="replace").read())
+        nodes = parse_nodes(
+            open(os.path.join(qdir, fn), encoding="utf-8", errors="replace").read()
+        )
         rows += stage_rows(nodes, trig)
     return rows
 
@@ -98,7 +114,10 @@ def stage_rows(nodes, trig):
     rows = []
     starts, finishes = {}, {}
     for sid, n in nodes.items():
-        if node_type(n) != "SetJournal" or n.get("JournalEntity", "") != "EJournalEntity::QuestStage":
+        if (
+            node_type(n) != "SetJournal"
+            or n.get("JournalEntity", "") != "EJournalEntity::QuestStage"
+        ):
             continue
         st = n.get("JournalQuestStageSID", "")
         act = n.get("JournalAction", "")
@@ -108,7 +127,14 @@ def stage_rows(nodes, trig):
             finishes.setdefault(st, []).append(sid)
     for st, ss in starts.items():
         quest = nodes[ss[0]].get("QuestSID", "")
-        mk = next((nodes[s]["marker"] for s in ss if nodes[s]["marker"] and len(nodes[s]["marker"]) == 3), None)
+        mk = next(
+            (
+                nodes[s]["marker"]
+                for s in ss
+                if nodes[s]["marker"] and len(nodes[s]["marker"]) == 3
+            ),
+            None,
+        )
         evs = []
         for f in finishes.get(st, []):
             for l in nodes[f]["launch"]:
@@ -118,20 +144,45 @@ def stage_rows(nodes, trig):
         goal = None
         for e in evs:
             n = nodes[e]
-            if node_type(n) == "Trigger" and not n.get("EventType", "").endswith("OnTriggerExit") and e in trig:
+            if (
+                node_type(n) == "Trigger"
+                and not n.get("EventType", "").endswith("OnTriggerExit")
+                and e in trig
+            ):
                 goal = ("trigger", e, trig[e])
                 break
         if goal is None and mk:
             goal = ("marker", ss[0], (mk["X"], mk["Y"], mk["Z"]))
         g = goal or ("none", "-", (0.0, 0.0, 0.0))
         m = (mk["X"], mk["Y"], mk["Z"]) if mk else (0.0, 0.0, 0.0)
-        rows.append([quest, st, ",".join(ss), ",".join(finishes.get(st, [])) or "-", "%.1f" % m[0], "%.1f" % m[1], "%.1f" % m[2],
-                     g[0], g[1], "%.1f" % g[2][0], "%.1f" % g[2][1], "%.1f" % g[2][2], ",".join(evs) or "-"])
+        rows.append(
+            [
+                quest,
+                st,
+                ",".join(ss),
+                ",".join(finishes.get(st, [])) or "-",
+                "%.1f" % m[0],
+                "%.1f" % m[1],
+                "%.1f" % m[2],
+                g[0],
+                g[1],
+                "%.1f" % g[2][0],
+                "%.1f" % g[2][1],
+                "%.1f" % g[2][2],
+                ",".join(evs) or "-",
+            ]
+        )
     return rows
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "nbot", "quest_goals.tsv")
+    out = (
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "nbot", "quest_goals.tsv"
+        )
+    )
     qdir = sys.argv[2] if len(sys.argv) > 2 else QDIR
     rows = build(qdir, load_triggers(TRIG))
     rows.sort(key=lambda r: (r[0], r[1]))

@@ -11,6 +11,7 @@ Pure Python + repak (no Visual Studio, CMake, or C++ compiler required):
      invokes tools/gen_pak.py to regenerate <mods_dir>/zzzzzz_Nola_P.pak;
      otherwise leaves stock vanilla zzzzzz_Nola_P.pak untouched.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -35,7 +36,9 @@ _SIG_DIR_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 
 def resolve_game_dirs(game_dir_arg: str = "") -> tuple[str, str]:
     """Return (game_root, stalker2_dir) whether caller passed install root or <install_root>/Stalker2."""
-    raw = os.path.abspath(game_dir_arg or os.environ.get("S2_GAME_DIR", "") or DEFAULT_GAME_ROOT)
+    raw = os.path.abspath(
+        game_dir_arg or os.environ.get("S2_GAME_DIR", "") or DEFAULT_GAME_ROOT
+    )
     if os.path.basename(raw).lower() == "stalker2" or (
         os.path.isdir(os.path.join(raw, "Content", "Paks"))
         and not os.path.isdir(os.path.join(raw, "Stalker2"))
@@ -46,10 +49,15 @@ def resolve_game_dirs(game_dir_arg: str = "") -> tuple[str, str]:
 
 def _default_list_pak(repak_exe: str):
     def _list(pak_path: str) -> list[str]:
-        r = subprocess.run([repak_exe, "list", pak_path], capture_output=True, text=True)
+        r = subprocess.run(
+            [repak_exe, "list", pak_path], capture_output=True, text=True
+        )
         if r.returncode != 0:
-            raise RuntimeError(f"repak list failed on {os.path.basename(pak_path)}: {(r.stderr or r.stdout).strip()[:200]}")
+            raise RuntimeError(
+                f"repak list failed on {os.path.basename(pak_path)}: {(r.stderr or r.stdout).strip()[:200]}"
+            )
         return [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+
     return _list
 
 
@@ -58,12 +66,19 @@ def _entry_is_quest_node_proto(entry_path: str) -> bool:
     low = p.lower()
     if "gamelite/" not in low:
         return False
-    if not (mod_overlay.is_cfg_filename(os.path.basename(low)) or low.endswith(".cfg.bin")):
+    if not (
+        mod_overlay.is_cfg_filename(os.path.basename(low)) or low.endswith(".cfg.bin")
+    ):
         return False
-    return mod_overlay.classify_subtable(p) == "QuestNodePrototypes" or "questnodeprototypes" in low
+    return (
+        mod_overlay.classify_subtable(p) == "QuestNodePrototypes"
+        or "questnodeprototypes" in low
+    )
 
 
-def inspect_paks_for_quest_overrides(mods_dir: str, repak: str | None = None, list_pak_fn=None) -> list[str]:
+def inspect_paks_for_quest_overrides(
+    mods_dir: str, repak: str | None = None, list_pak_fn=None
+) -> list[str]:
     """Return list of non-NOLA mod pak relative paths that override QuestNodePrototypes."""
     entries = refresh_gamedata.iter_mod_paks(mods_dir)
     if not entries:
@@ -72,6 +87,7 @@ def inspect_paks_for_quest_overrides(mods_dir: str, repak: str | None = None, li
     if list_pak_fn is None:
         if not repak:
             import repak_bootstrap
+
             repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
         list_pak_fn = _default_list_pak(repak)
 
@@ -107,9 +123,13 @@ def decide_quest_pak_rebuild(
     if touched_subtables is not None and "QuestNodePrototypes" in touched_subtables:
         reasons.append("QuestNodePrototypes overridden in mod overlay")
     if touched_subtables is None or list_pak_fn is not None:
-        quest_paks = inspect_paks_for_quest_overrides(mods_dir, repak=repak, list_pak_fn=list_pak_fn)
+        quest_paks = inspect_paks_for_quest_overrides(
+            mods_dir, repak=repak, list_pak_fn=list_pak_fn
+        )
         if quest_paks:
-            reasons.append("QuestNodePrototypes overridden in: " + ", ".join(quest_paks))
+            reasons.append(
+                "QuestNodePrototypes overridden in: " + ", ".join(quest_paks)
+            )
 
     if force_pak:
         reasons.append("--force-pak requested")
@@ -117,7 +137,9 @@ def decide_quest_pak_rebuild(
     return (bool(reasons), reasons, mod_quests_files)
 
 
-def clean_stale_overlays(pack_data_dir: str, keep_sig: str, dry_run: bool = False) -> list[str]:
+def clean_stale_overlays(
+    pack_data_dir: str, keep_sig: str, dry_run: bool = False
+) -> list[str]:
     """Remove stale <pak_sig> subdirectories under pack_data_dir (keeping keep_sig)."""
     removed: list[str] = []
     if not os.path.isdir(pack_data_dir):
@@ -128,7 +150,10 @@ def clean_stale_overlays(pack_data_dir: str, keep_sig: str, dry_run: bool = Fals
         sub = os.path.join(pack_data_dir, entry)
         if not os.path.isdir(sub):
             continue
-        if not (_SIG_DIR_RE.match(entry) or os.path.isfile(os.path.join(sub, "pack_manifest.txt"))):
+        if not (
+            _SIG_DIR_RE.match(entry)
+            or os.path.isfile(os.path.join(sub, "pack_manifest.txt"))
+        ):
             continue
         if not dry_run:
             shutil.rmtree(sub)
@@ -158,7 +183,9 @@ def write_pack_manifest(
 
 
 def _default_runner(cmd: list[str], cwd: str) -> tuple[int, str]:
-    r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = subprocess.run(
+        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
     if r.stdout:
         sys.stdout.write(r.stdout)
         sys.stdout.flush()
@@ -170,7 +197,7 @@ def _parse_kv_line(output: str, key: str) -> list[str] | None:
     for ln in reversed(output.splitlines()):
         s = ln.strip()
         if s.startswith(prefix):
-            val = s[len(prefix):].strip()
+            val = s[len(prefix) :].strip()
             return [x for x in val.split(",") if x]
     return None
 
@@ -189,8 +216,18 @@ def sync_modpack(
 ) -> dict:
     """Execute the zero-compiler modpack + quest-mod sync pipeline."""
     game_root, stalker2_dir = resolve_game_dirs(game_dir)
-    mods_dir = os.path.abspath(mods_dir) if mods_dir else os.path.join(stalker2_dir, "Content", "Paks", "~mods")
-    mod_dir = os.path.abspath(mod_dir) if mod_dir else os.path.join(stalker2_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative")
+    mods_dir = (
+        os.path.abspath(mods_dir)
+        if mods_dir
+        else os.path.join(stalker2_dir, "Content", "Paks", "~mods")
+    )
+    mod_dir = (
+        os.path.abspath(mod_dir)
+        if mod_dir
+        else os.path.join(
+            stalker2_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative"
+        )
+    )
     pack_data_dir = os.path.join(mod_dir, "pack_data")
 
     pak_sig, pak_count = refresh_gamedata.compute_pak_sig(mods_dir)
@@ -202,10 +239,14 @@ def sync_modpack(
         stale_removed = clean_stale_overlays(pack_data_dir, pak_sig, dry_run=dry_run)
         for sd in stale_removed:
             verb = "would remove" if dry_run else "removed"
-            print(f"sync_modpack: {verb} stale overlay {os.path.join(pack_data_dir, sd)}")
+            print(
+                f"sync_modpack: {verb} stale overlay {os.path.join(pack_data_dir, sd)}"
+            )
 
     if pak_sig == "vanilla":
-        print("sync_modpack: vanilla (no third-party .pak files found) — nothing to overlay.")
+        print(
+            "sync_modpack: vanilla (no third-party .pak files found) — nothing to overlay."
+        )
         return {
             "pak_sig": "vanilla",
             "pak_count": 0,
@@ -225,14 +266,19 @@ def sync_modpack(
     changed_tables: list[str] = []
 
     if dry_run:
-        print(f"sync_modpack [dry-run]: would generate diff-only overlay into {overlay_out}")
+        print(
+            f"sync_modpack [dry-run]: would generate diff-only overlay into {overlay_out}"
+        )
     else:
         refresh_cmd = py + [
             os.path.join(TOOLS, "refresh_gamedata.py"),
             "--reuse-work",
-            "--game-dir", game_root,
-            "--mods-dir", mods_dir,
-            "--overlay-out", overlay_out,
+            "--game-dir",
+            game_root,
+            "--mods-dir",
+            mods_dir,
+            "--overlay-out",
+            overlay_out,
             "--diff-only",
         ]
         if gamedata:
@@ -248,8 +294,10 @@ def sync_modpack(
             changed_tables = sorted(parsed_changed)
         elif os.path.isdir(overlay_out):
             changed_tables = sorted(
-                fn for fn in os.listdir(overlay_out)
-                if os.path.isfile(os.path.join(overlay_out, fn)) and fn.lower() != "pack_manifest.txt"
+                fn
+                for fn in os.listdir(overlay_out)
+                if os.path.isfile(os.path.join(overlay_out, fn))
+                and fn.lower() != "pack_manifest.txt"
             )
 
     need_pak, reasons, mod_quests_files = decide_quest_pak_rebuild(
@@ -270,10 +318,14 @@ def sync_modpack(
             print(f"sync_modpack: rebuilding {pak_out} ({reason_str})")
             pak_cmd = py + [
                 os.path.join(TOOLS, "gen_pak.py"),
-                "--game-dir", game_root,
-                "--mods-dir", mods_dir,
-                "--data", overlay_out,
-                "--out", pak_out,
+                "--game-dir",
+                game_root,
+                "--mods-dir",
+                mods_dir,
+                "--data",
+                overlay_out,
+                "--out",
+                pak_out,
             ]
             merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
             if os.path.isdir(merged_gd):
@@ -290,7 +342,9 @@ def sync_modpack(
                 raise SystemExit(f"ERROR: gen_pak.py failed ({rc})")
             quest_pak_rebuilt = True
     else:
-        print(f"sync_modpack: no QuestNodePrototypes overrides or mod_quests.txt — leaving stock {os.path.basename(pak_out)} untouched.")
+        print(
+            f"sync_modpack: no QuestNodePrototypes overrides or mod_quests.txt — leaving stock {os.path.basename(pak_out)} untouched."
+        )
 
     if not dry_run:
         manifest_path = write_pack_manifest(
@@ -300,7 +354,9 @@ def sync_modpack(
             changed_tables=changed_tables,
             quest_pak_rebuilt=quest_pak_rebuilt,
         )
-        print(f"sync_modpack: wrote {manifest_path} ({len(changed_tables)} changed table(s), quest_pak_rebuilt={quest_pak_rebuilt})")
+        print(
+            f"sync_modpack: wrote {manifest_path} ({len(changed_tables)} changed table(s), quest_pak_rebuilt={quest_pak_rebuilt})"
+        )
 
     return {
         "pak_sig": pak_sig,
@@ -319,14 +375,48 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="Zero-compiler NOLA modpack + quest-mod sync (pure Python + repak; no C++ compiler required)."
     )
-    ap.add_argument("--game-dir", default="", help="STALKER 2 install root or Stalker2/ dir (auto-detects Steam default if omitted)")
-    ap.add_argument("--mods-dir", default="", help="Mod .pak directory (defaults to <game-dir>/Content/Paks/~mods)")
-    ap.add_argument("--mod-dir", default="", help="NolaNative UE4SS mod directory (defaults to <game-dir>/Binaries/Win64/ue4ss/Mods/NolaNative)")
-    ap.add_argument("--game-data", "--gamedata", dest="gamedata", default="", help="Optional pre-decoded GameData directory")
-    ap.add_argument("--dry-run", action="store_true", help="Inspect modpack and print planned actions without writing files")
-    ap.add_argument("--force-pak", action="store_true", help="Force regeneration of zzzzzz_Nola_P.pak even if no quest overrides were detected")
-    ap.add_argument("--clean-stale", action="store_true", help="Remove stale <mod_dir>/pack_data/<old_sig> directories")
-    ap.add_argument("--skip-bad-bin", action="store_true", help="Warn instead of failing if a mod .cfg.bin fails decode")
+    ap.add_argument(
+        "--game-dir",
+        default="",
+        help="STALKER 2 install root or Stalker2/ dir (auto-detects Steam default if omitted)",
+    )
+    ap.add_argument(
+        "--mods-dir",
+        default="",
+        help="Mod .pak directory (defaults to <game-dir>/Content/Paks/~mods)",
+    )
+    ap.add_argument(
+        "--mod-dir",
+        default="",
+        help="NolaNative UE4SS mod directory (defaults to <game-dir>/Binaries/Win64/ue4ss/Mods/NolaNative)",
+    )
+    ap.add_argument(
+        "--game-data",
+        "--gamedata",
+        dest="gamedata",
+        default="",
+        help="Optional pre-decoded GameData directory",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Inspect modpack and print planned actions without writing files",
+    )
+    ap.add_argument(
+        "--force-pak",
+        action="store_true",
+        help="Force regeneration of zzzzzz_Nola_P.pak even if no quest overrides were detected",
+    )
+    ap.add_argument(
+        "--clean-stale",
+        action="store_true",
+        help="Remove stale <mod_dir>/pack_data/<old_sig> directories",
+    )
+    ap.add_argument(
+        "--skip-bad-bin",
+        action="store_true",
+        help="Warn instead of failing if a mod .cfg.bin fails decode",
+    )
     a = ap.parse_args(argv)
 
     sync_modpack(

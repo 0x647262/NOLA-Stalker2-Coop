@@ -8,6 +8,7 @@ def secs(p):
     pe = pefile.PE(p)
     return pe, {s.Name.rstrip(b"\0").decode(): s for s in pe.sections}
 
+
 pa, sa = secs(sys.argv[1])
 pb, sb = secs(sys.argv[2])
 ta, tb = sa[".text"].get_data(), sb[".text"].get_data()
@@ -50,6 +51,8 @@ inv = {}
 for a, b in mapping.items():
     inv.setdefault(b, set()).add(a)
 coll = [b for b, a in inv.items() if len(a) > 1]
-print(f"text diff runs={len(runs)} explained_as_data_displacements={fields} unexplained={len(bad)} distinct_targets={len(mapping)} many_to_one={len(coll)}")
+print(
+    f"text diff runs={len(runs)} explained_as_data_displacements={fields} unexplained={len(bad)} distinct_targets={len(mapping)} many_to_one={len(coll)}"
+)
 for r in bad[:20]:
     print("unexplained", hex(r[0]), hex(r[1]))

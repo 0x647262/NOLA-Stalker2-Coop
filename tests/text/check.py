@@ -16,30 +16,42 @@ def check(ok, what):
         fails += 1
 
 
-r = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "gen_texts.py"), "--check"], capture_output=True, text=True)
-check(r.returncode == 0, (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else "gen_texts --check")
+r = subprocess.run(
+    [sys.executable, "-I", os.path.join(REPO, "tools", "gen_texts.py"), "--check"],
+    capture_output=True,
+    text=True,
+)
+check(
+    r.returncode == 0,
+    (r.stdout + r.stderr).strip().splitlines()[-1]
+    if (r.stdout + r.stderr).strip()
+    else "gen_texts --check",
+)
 
 LIT = re.compile(r'"(?:[^"\\n]|\.)*"')
 SINKS = [
-    (re.compile(r"\bscreen\(\s*(?:[^,()]|\(\))+,\s*(?:\w+\()?\""), "screen(id, \"literal\")"),
-    (re.compile(r"\bscreen\([^;]*\?\s*\""), "screen(id, cond ? \"literal\")"),
-    (re.compile(r"\bui_msg\(\s*[^,()]+,\s*\""), "ui_msg(id, \"literal\")"),
-    (re.compile(r"\bui_msg\([^;]*\?\s*\""), "ui_msg(id, cond ? \"literal\")"),
-    (re.compile(r"\bui_top\(\s*[^,()]+,\s*\""), "ui_top(id, \"literal\")"),
-    (re.compile(r"\bui_top\([^;]*\?\s*\""), "ui_top(id, cond ? \"literal\")"),
-    (re.compile(r"\btext_set\(\s*[^,()]+,\s*\""), "text_set(tb, \"literal\")"),
-    (re.compile(r"\btext_set\([^;]*\?\s*\""), "text_set(tb, cond ? \"literal\")"),
-    (re.compile(r"\bpopup\(\s*\"|\bpopup\([^,()]+,\s*\""), "popup(\"literal\")"),
-    (re.compile(r"\bpopup\([^;]*\?\s*\""), "popup(cond ? \"literal\")"),
+    (
+        re.compile(r"\bscreen\(\s*(?:[^,()]|\(\))+,\s*(?:\w+\()?\""),
+        'screen(id, "literal")',
+    ),
+    (re.compile(r"\bscreen\([^;]*\?\s*\""), 'screen(id, cond ? "literal")'),
+    (re.compile(r"\bui_msg\(\s*[^,()]+,\s*\""), 'ui_msg(id, "literal")'),
+    (re.compile(r"\bui_msg\([^;]*\?\s*\""), 'ui_msg(id, cond ? "literal")'),
+    (re.compile(r"\bui_top\(\s*[^,()]+,\s*\""), 'ui_top(id, "literal")'),
+    (re.compile(r"\bui_top\([^;]*\?\s*\""), 'ui_top(id, cond ? "literal")'),
+    (re.compile(r"\btext_set\(\s*[^,()]+,\s*\""), 'text_set(tb, "literal")'),
+    (re.compile(r"\btext_set\([^;]*\?\s*\""), 'text_set(tb, cond ? "literal")'),
+    (re.compile(r"\bpopup\(\s*\"|\bpopup\([^,()]+,\s*\""), 'popup("literal")'),
+    (re.compile(r"\bpopup\([^;]*\?\s*\""), 'popup(cond ? "literal")'),
 ]
 FILE_SINKS = {
     "s2m_menu.cpp": [
-        (re.compile(r"\bsay\(\s*\""), "say(\"literal\")"),
-        (re.compile(r"\bsay\([^;]*\?\s*\""), "say(cond ? \"literal\")"),
+        (re.compile(r"\bsay\(\s*\""), 'say("literal")'),
+        (re.compile(r"\bsay\([^;]*\?\s*\""), 'say(cond ? "literal")'),
     ],
     "s2m_loadscreen.cpp": [
-        (re.compile(r"\bshow\(\s*\""), "show(\"literal\")"),
-        (re.compile(r"\bshow\([^;]*\?\s*\""), "show(cond ? \"literal\")"),
+        (re.compile(r"\bshow\(\s*\""), 'show("literal")'),
+        (re.compile(r"\bshow\([^;]*\?\s*\""), 'show(cond ? "literal")'),
     ],
 }
 SKIP = {"s2m_text_tab.inc", "s2m_text.h", "s2m_text.cpp"}
@@ -69,17 +81,31 @@ for fn in sinkfiles:
         for rx, name in sinks:
             if rx.search(line):
                 hits.append("%s:%d %s" % (fn, n, name))
-    check(not hits, "no hard-coded player text in " + fn + (": " + ", ".join(hits) if hits else ""))
+    check(
+        not hits,
+        "no hard-coded player text in " + fn + (": " + ", ".join(hits) if hits else ""),
+    )
 
 legacy = []
 for fn in os.listdir(SRC):
     if not fn.endswith((".cpp", ".h", ".inc")) or fn in SKIP:
         continue
     txt = open(os.path.join(SRC, fn), encoding="utf-8", errors="replace").read()
-    for pat in ("nola::Texts", "nola::texts(", "nola_steam::Texts", "nola_steam::texts(", "lang_pt(", "virtual bool pt()"):
+    for pat in (
+        "nola::Texts",
+        "nola::texts(",
+        "nola_steam::Texts",
+        "nola_steam::texts(",
+        "lang_pt(",
+        "virtual bool pt()",
+    ):
         if pat in txt:
             legacy.append(fn + " " + pat)
-check(not legacy, "no duplicate text table or language probe left" + (": " + ", ".join(legacy) if legacy else ""))
+check(
+    not legacy,
+    "no duplicate text table or language probe left"
+    + (": " + ", ".join(legacy) if legacy else ""),
+)
 
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

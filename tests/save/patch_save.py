@@ -6,7 +6,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent.parent / "src"
 
-SAVE_API = r'''
+SAVE_API = r"""
 extern "C" bool s2n_save_api_info(std::string* dir, std::string* stamp, std::string* plat, std::string* newest)
 {
     std::wstring d = s2n_save::saved_dir();
@@ -28,9 +28,9 @@ extern "C" bool s2n_save_api_list(std::string* out)
     *out = s2n_save::data(d, pl, true);
     return true;
 }
-'''
+"""
 
-JOIN_API = r'''
+JOIN_API = r"""
 extern "C" bool s2n_join_api_host(const std::wstring* br, int kh, double nowS, std::string* out)
 {
     try { *out = br->empty() ? std::string("sem bridge") : s2n_join::host_tick(*br, kh, nowS); return true; }
@@ -125,7 +125,7 @@ extern "C" bool s2n_join_api_snap(const std::wstring* br, uint64_t addr, const s
 #else
 extern "C" void s2n_join_api_test_dir(const std::wstring* d) { s2n_join::g_testDir = *d; }
 #endif
-'''
+"""
 
 
 def strip_comments(src):
@@ -135,71 +135,81 @@ def strip_comments(src):
     removed = 0
     while i < n:
         c = src[i]
-        if c == 'R' and src.startswith('R"', i) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == '_')):
-            j = src.index('(', i)
-            delim = src[i + 2:j]
-            end = src.index(')' + delim + '"', j) + len(delim) + 2
+        if (
+            c == "R"
+            and src.startswith('R"', i)
+            and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))
+        ):
+            j = src.index("(", i)
+            delim = src[i + 2 : j]
+            end = src.index(")" + delim + '"', j) + len(delim) + 2
             out.append(src[i:end])
             i = end
         elif c == '"' or c == "'":
             j = i + 1
             while j < n and src[j] != c:
-                j += 2 if src[j] == '\\' else 1
-            out.append(src[i:j + 1])
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i : j + 1])
             i = j + 1
-        elif src.startswith('//', i):
-            j = src.find('\n', i)
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
             j = n if j < 0 else j
             removed += 1
             i = j
-        elif src.startswith('/*', i):
-            j = src.index('*/', i + 2) + 2
+        elif src.startswith("/*", i):
+            j = src.index("*/", i + 2) + 2
             removed += 1
-            out.append('\n' * src.count('\n', i, j))
+            out.append("\n" * src.count("\n", i, j))
             i = j
         else:
             out.append(c)
             i += 1
-    text = ''.join(out)
-    return '\n'.join(ln.rstrip() for ln in text.split('\n')), removed
+    text = "".join(out)
+    return "\n".join(ln.rstrip() for ln in text.split("\n")), removed
 
 
 def patch(name, api, anchor):
     p = SRC / name
     raw = p.read_bytes()
-    crlf = b'\r\n' in raw
-    text = raw.decode('utf-8').replace('\r\n', '\n')
-    if 'extern "C" bool ' + api.strip().split('extern "C" bool ', 1)[1].split('(', 1)[0] in text:
-        return None, 'already patched', 0, hashlib.md5(raw).hexdigest()
+    crlf = b"\r\n" in raw
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    if (
+        'extern "C" bool '
+        + api.strip().split('extern "C" bool ', 1)[1].split("(", 1)[0]
+        in text
+    ):
+        return None, "already patched", 0, hashlib.md5(raw).hexdigest()
     body, removed = strip_comments(text)
     k = body.rfind(anchor)
     if k < 0:
-        sys.exit('%s: anchor not found: %s' % (name, anchor))
-    body = body[:k] + api.lstrip('\n') + '\n' + body[k:]
+        sys.exit("%s: anchor not found: %s" % (name, anchor))
+    body = body[:k] + api.lstrip("\n") + "\n" + body[k:]
     if crlf:
-        body = body.replace('\n', '\r\n')
-    return body.encode('utf-8'), 'patched', removed, hashlib.md5(raw).hexdigest()
+        body = body.replace("\n", "\r\n")
+    return body.encode("utf-8"), "patched", removed, hashlib.md5(raw).hexdigest()
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--apply', action='store_true')
-    ap.add_argument('--out', default=str(HERE / 'out' / 'patched'))
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--out", default=str(HERE / "out" / "patched"))
     a = ap.parse_args()
-    jobs = [('s2n_save.cpp', SAVE_API, '#ifndef S2N_SAVE_TEST\nvoid s2n_save_register'),
-            ('s2n_join.cpp', JOIN_API, '#ifndef S2N_JOIN_TEST\nvoid s2n_join_register')]
+    jobs = [
+        ("s2n_save.cpp", SAVE_API, "#ifndef S2N_SAVE_TEST\nvoid s2n_save_register"),
+        ("s2n_join.cpp", JOIN_API, "#ifndef S2N_JOIN_TEST\nvoid s2n_join_register"),
+    ]
     outd = Path(a.out)
     outd.mkdir(parents=True, exist_ok=True)
     for name, api, anchor in jobs:
         data, st, removed, md5 = patch(name, api, anchor)
-        print('%s md5 %s: %s, %d comments stripped' % (name, md5, st, removed))
+        print("%s md5 %s: %s, %d comments stripped" % (name, md5, st, removed))
         if data is None:
             continue
         target = (SRC / name) if a.apply else (outd / name)
         target.write_bytes(data)
-        print('  ->', target)
+        print("  ->", target)
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

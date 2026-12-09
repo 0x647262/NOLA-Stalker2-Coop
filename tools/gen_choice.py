@@ -1,4 +1,5 @@
 """Generate data/s2u_choice.tsv (active fields consumed by src/s2m_lock.cpp:255-334) from QuestNodePrototypes + DialogPrototypes + SpawnActorPrototypes."""
+
 from __future__ import annotations
 
 import argparse
@@ -44,26 +45,42 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     sp_paths = s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     if not qn_paths or not sp_paths:
-        raise FileNotFoundError(f"QuestNodePrototypes or SpawnActorPrototypes not found under {gd}")
+        raise FileNotFoundError(
+            f"QuestNodePrototypes or SpawnActorPrototypes not found under {gd}"
+        )
 
     mutant_protos = _load_mutant_protos(gd)
     dlg_bridges = _load_dialog_bridges(gd)
 
     # 1. Stream QuestNodePrototypes to build quest graph + candidate sources
-    nodes: dict[str, tuple[str, str, str]] = {}  # sid -> (NodeType, QuestSID, JournalAction)
+    nodes: dict[
+        str, tuple[str, str, str]
+    ] = {}  # sid -> (NodeType, QuestSID, JournalAction)
     out_edges: dict[str, list[tuple[str, bool]]] = defaultdict(list)
     bridge_listeners: dict[str, list[str]] = defaultdict(list)
 
-    npc_events: list[tuple[str, str]] = []   # (node_sid, target_guid)
-    use_events: list[tuple[str, str]] = []   # (node_sid, sender_or_interact_guid)
+    npc_events: list[tuple[str, str]] = []  # (node_sid, target_guid)
+    use_events: list[tuple[str, str]] = []  # (node_sid, sender_or_interact_guid)
     trig_events: list[tuple[str, str]] = []  # (node_sid, trigger_guid)
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         d = s2cfg.parse_block(lines, attrs)
-        nt = (d.get("NodeType") or "").split("::")[-1] if isinstance(d.get("NodeType"), str) else ""
+        nt = (
+            (d.get("NodeType") or "").split("::")[-1]
+            if isinstance(d.get("NodeType"), str)
+            else ""
+        )
         qsid = d.get("QuestSID", "") if isinstance(d.get("QuestSID"), str) else ""
-        jact = (d.get("JournalAction") or "").split("::")[-1] if isinstance(d.get("JournalAction"), str) else ""
-        linked = d.get("LinkedNodePrototypeSID", "") if isinstance(d.get("LinkedNodePrototypeSID"), str) else ""
+        jact = (
+            (d.get("JournalAction") or "").split("::")[-1]
+            if isinstance(d.get("JournalAction"), str)
+            else ""
+        )
+        linked = (
+            d.get("LinkedNodePrototypeSID", "")
+            if isinstance(d.get("LinkedNodePrototypeSID"), str)
+            else ""
+        )
 
         nodes[k] = (nt, qsid, jact)
         if nt == "BridgeEvent" and linked:
@@ -83,33 +100,69 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
                             if isinstance(src, str) and src:
                                 out_edges[src].append((k, ex))
 
-        if not qsid or s2cfg.TEST_QUEST_RE.match(qsid) or qsid.endswith(("_Audio", "_VFX")):
+        if (
+            not qsid
+            or s2cfg.TEST_QUEST_RE.match(qsid)
+            or qsid.endswith(("_Audio", "_VFX"))
+        ):
             continue
 
         if nt in ("OnNPCDeathEvent", "OnNPCBecomeEnemyEvent"):
-            g = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
+            g = (
+                (d.get("TargetQuestGuid") or "").upper()
+                if isinstance(d.get("TargetQuestGuid"), str)
+                else ""
+            )
             if s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnHitEvent":
-            hp = (d.get("HitProducer") or "").upper() if isinstance(d.get("HitProducer"), str) else ""
-            g = (d.get("HitReceiver") or "").upper() if isinstance(d.get("HitReceiver"), str) else ""
+            hp = (
+                (d.get("HitProducer") or "").upper()
+                if isinstance(d.get("HitProducer"), str)
+                else ""
+            )
+            g = (
+                (d.get("HitReceiver") or "").upper()
+                if isinstance(d.get("HitReceiver"), str)
+                else ""
+            )
             if (not hp or hp == s2cfg.PLAYER_GUID) and s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnKillerCheckEvent":
-            g = (d.get("ShouldBeKilled") or "").upper() if isinstance(d.get("ShouldBeKilled"), str) else ""
+            g = (
+                (d.get("ShouldBeKilled") or "").upper()
+                if isinstance(d.get("ShouldBeKilled"), str)
+                else ""
+            )
             if s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnSignalReceived":
-            g = (d.get("SignalSenderGuid") or "").upper() if isinstance(d.get("SignalSenderGuid"), str) else ""
+            g = (
+                (d.get("SignalSenderGuid") or "").upper()
+                if isinstance(d.get("SignalSenderGuid"), str)
+                else ""
+            )
             if s2cfg.is_valid_npc_guid(g):
                 use_events.append((k, g))
         elif nt == "OnInteractEvent":
-            g = (d.get("InteractableQuestGuid") or "").upper() if isinstance(d.get("InteractableQuestGuid"), str) else ""
+            g = (
+                (d.get("InteractableQuestGuid") or "").upper()
+                if isinstance(d.get("InteractableQuestGuid"), str)
+                else ""
+            )
             if s2cfg.is_valid_npc_guid(g):
                 use_events.append((k, g))
         elif nt == "Trigger":
-            tgt = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
-            tg = (d.get("TriggerQuestGuid") or "").upper() if isinstance(d.get("TriggerQuestGuid"), str) else ""
+            tgt = (
+                (d.get("TargetQuestGuid") or "").upper()
+                if isinstance(d.get("TargetQuestGuid"), str)
+                else ""
+            )
+            tg = (
+                (d.get("TriggerQuestGuid") or "").upper()
+                if isinstance(d.get("TriggerQuestGuid"), str)
+                else ""
+            )
             if tgt == s2cfg.PLAYER_GUID and s2cfg.is_valid_npc_guid(tg):
                 trig_events.append((k, tg))
 
@@ -143,7 +196,11 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
                             vnt == "SetJournal" and vjact in ("Fail", "Cancel")
                         ):
                             t1 = True
-                    step = 0 if vnt in ("Technical", "Condition", "If", "BridgeEvent") else 1
+                    step = (
+                        0
+                        if vnt in ("Technical", "Condition", "If", "BridgeEvent")
+                        else 1
+                    )
                     ndep = dep + step
                     if ndep < max_hops and (v not in vis or ndep < vis[v]):
                         vis[v] = ndep
@@ -231,20 +288,33 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
                 if "=" not in ln:
                     continue
                 fv = s2cfg.strip_comment(ln.split("=", 1)[1]).upper()
-                if len(fv) == 32 and fv != ku and fv.strip("0") and s2cfg.HEX32_RE.match(fv):
+                if (
+                    len(fv) == 32
+                    and fv != ku
+                    and fv.strip("0")
+                    and s2cfg.HEX32_RE.match(fv)
+                ):
                     mems.append(fv)
             squad_info[ku] = (proto, mems)
-        elif st == "Trigger" and ku in wanted_trig_guids and level.startswith("WorldMap_WP"):
+        elif (
+            st == "Trigger"
+            and ku in wanted_trig_guids
+            and level.startswith("WorldMap_WP")
+        ):
             worldmap_trigs.add(ku)
 
     # 4. Assemble final npc, trig, use tables (filtering out mutants, expanding squads)
-    final_npc: dict[str, tuple[int, int, int, int]] = {}  # guid -> (x, y, tier, is_squad)
+    final_npc: dict[
+        str, tuple[int, int, int, int]
+    ] = {}  # guid -> (x, y, tier, is_squad)
     for g, tier in raw_npc.items():
         if g in squad_info:
             sq_proto, mems = squad_info[g]
             if sq_proto in mutant_protos:
                 continue
-            non_mut = [m for m in mems if obj_info.get(m, (0, 0, ""))[2] not in mutant_protos]
+            non_mut = [
+                m for m in mems if obj_info.get(m, (0, 0, ""))[2] not in mutant_protos
+            ]
             if mems and not non_mut:
                 continue
             final_npc[g] = (0, 0, tier, 1)
@@ -254,7 +324,12 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
                 if prev is None:
                     final_npc[m] = (mx, my, tier, 0)
                 else:
-                    final_npc[m] = (prev[0] or mx, prev[1] or my, min(prev[2], tier), prev[3])
+                    final_npc[m] = (
+                        prev[0] or mx,
+                        prev[1] or my,
+                        min(prev[2], tier),
+                        prev[3],
+                    )
         else:
             ox, oy, oproto = obj_info.get(g, (0, 0, ""))
             if oproto in mutant_protos:
@@ -263,7 +338,12 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
             if prev is None:
                 final_npc[g] = (ox, oy, tier, 0)
             else:
-                final_npc[g] = (prev[0] or ox, prev[1] or oy, min(prev[2], tier), prev[3])
+                final_npc[g] = (
+                    prev[0] or ox,
+                    prev[1] or oy,
+                    min(prev[2], tier),
+                    prev[3],
+                )
 
     final_trig: dict[str, int] = {
         sid: tier for sid, (tier, tg) in raw_trig.items() if tg in worldmap_trigs
@@ -306,10 +386,22 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate s2u_choice.tsv (active fields) from GameData.")
-    ap.add_argument("--gamedata", default=s2cfg.default_gamedata(), help="Path to GameData (or root containing Stalker2/...)")
-    ap.add_argument("--out", default=os.path.join(ROOT, "data"), help="Output directory")
-    ap.add_argument("--check", action="store_true", help="Compare generated output against existing file without writing")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_choice.tsv (active fields) from GameData."
+    )
+    ap.add_argument(
+        "--gamedata",
+        default=s2cfg.default_gamedata(),
+        help="Path to GameData (or root containing Stalker2/...)",
+    )
+    ap.add_argument(
+        "--out", default=os.path.join(ROOT, "data"), help="Output directory"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare generated output against existing file without writing",
+    )
     args = ap.parse_args()
 
     content, meta = build_choice(args.gamedata)

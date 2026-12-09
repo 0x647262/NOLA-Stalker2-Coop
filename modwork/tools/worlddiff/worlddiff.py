@@ -11,12 +11,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RULES = os.path.join(HERE, "diffrules.tsv")
 INV_CANDIDATES = [
     os.environ.get("NOLA_INV", ""),
-    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "data", "invariants.tsv"),
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(HERE))),
+        "data",
+        "invariants.tsv",
+    ),
     r"D:\modding\cpp\S2CoopPort\data\invariants.tsv",
     r"D:\modding\cpp\wt\tc1\data\invariants.tsv",
 ]
 SEV_ORDER = {"error": 0, "warn": 1, "info": 2}
-WH_RX = re.compile(r"census\.wh wall_ms=(\d+) role=(\S+) t_s=(\S+)((?: \w+=[0-9a-f]{8}/\d+)+)")
+WH_RX = re.compile(
+    r"census\.wh wall_ms=(\d+) role=(\S+) t_s=(\S+)((?: \w+=[0-9a-f]{8}/\d+)+)"
+)
 INV_RX = re.compile(r"census\.inv id=(\S+) first_s=(\S+) key=(\S+) ?(.*)$")
 
 
@@ -82,7 +88,7 @@ def parse_where(text):
         if not best or best[0] == 0:
             raise ValueError("bad condition %r" % p)
         k = p[: best[0]].strip()
-        v = p[best[0] + len(best[1]):].strip()
+        v = p[best[0] + len(best[1]) :].strip()
         nv = to_num(v)
         if best[1] in ("<", "<=", ">", ">=") and nv is None:
             raise ValueError("non-numeric compare %r" % p)
@@ -97,7 +103,14 @@ def cond_ok(row, fam, c):
         return op == "!="
     rv = to_num(tv)
     if nv is not None and rv is not None:
-        return {"=": rv == nv, "!=": rv != nv, "<": rv < nv, "<=": rv <= nv, ">": rv > nv, ">=": rv >= nv}[op]
+        return {
+            "=": rv == nv,
+            "!=": rv != nv,
+            "<": rv < nv,
+            "<=": rv <= nv,
+            ">": rv > nv,
+            ">=": rv >= nv,
+        }[op]
     if op == "=":
         return tv == v
     if op == "!=":
@@ -111,11 +124,16 @@ def match(row, fam, conds):
 
 def read_tsv(path):
     with open(path, encoding="utf-8", newline="") as f:
-        rows = [r for r in csv.reader(f, delimiter="\t") if r and any(x.strip() for x in r)]
+        rows = [
+            r for r in csv.reader(f, delimiter="\t") if r and any(x.strip() for x in r)
+        ]
     if not rows:
         return []
     head = [h.strip() for h in rows[0]]
-    return [dict(zip(head, [x.strip() for x in r] + [""] * (len(head) - len(r)))) for r in rows[1:]]
+    return [
+        dict(zip(head, [x.strip() for x in r] + [""] * (len(head) - len(r))))
+        for r in rows[1:]
+    ]
 
 
 def load_rules(path):
@@ -134,7 +152,9 @@ def load_inv(path):
     out = []
     for r in read_tsv(path):
         r["conds"] = parse_where(r["where"])
-        r["detail_fields"] = [x for x in r.get("detail", "-").split(",") if x and x != "-"]
+        r["detail_fields"] = [
+            x for x in r.get("detail", "-").split(",") if x and x != "-"
+        ]
         out.append(r)
     return out
 
@@ -167,7 +187,22 @@ def near(row, me, radius):
     return math.hypot(x - me[0], y - me[1]) <= radius
 
 
-def short(row, fields=("cls", "x", "y", "z", "alive", "hidden", "ai", "items", "locked", "n", "kind")):
+def short(
+    row,
+    fields=(
+        "cls",
+        "x",
+        "y",
+        "z",
+        "alive",
+        "hidden",
+        "ai",
+        "items",
+        "locked",
+        "n",
+        "kind",
+    ),
+):
     o = []
     for k in fields:
         if k in row and row[k] is not None:
@@ -192,13 +227,37 @@ def diff_pair(host, cli, rules, cname):
             for k, row in sorted(crows.items()):
                 if k in hrows or not match(row, fam, conds) or not near(row, hme, rad):
                     continue
-                out.append(dict(client=cname, family=fam, rule="client_extra", severity=sev, key=k, host="-", cli=short(row), note=note, row=row))
+                out.append(
+                    dict(
+                        client=cname,
+                        family=fam,
+                        rule="client_extra",
+                        severity=sev,
+                        key=k,
+                        host="-",
+                        cli=short(row),
+                        note=note,
+                        row=row,
+                    )
+                )
         elif r["rule"] == "host_missing":
             rad = to_num(arg) if arg not in ("", "-") else None
             for k, row in sorted(hrows.items()):
                 if k in crows or not match(row, fam, conds) or not near(row, cme, rad):
                     continue
-                out.append(dict(client=cname, family=fam, rule="host_missing", severity=sev, key=k, host=short(row), cli="-", note=note, row=row))
+                out.append(
+                    dict(
+                        client=cname,
+                        family=fam,
+                        rule="host_missing",
+                        severity=sev,
+                        key=k,
+                        host=short(row),
+                        cli="-",
+                        note=note,
+                        row=row,
+                    )
+                )
         elif r["rule"] == "field":
             for k in sorted(set(hrows) & set(crows)):
                 h, c = hrows[k], crows[k]
@@ -206,24 +265,65 @@ def diff_pair(host, cli, rules, cname):
                     continue
                 hv, cv = row_text(h, fam, arg), row_text(c, fam, arg)
                 if hv != cv:
-                    out.append(dict(client=cname, family=fam, rule="field " + arg, severity=sev, key=k, host="%s=%s" % (arg, hv), cli="%s=%s" % (arg, cv), note=note, row=h))
+                    out.append(
+                        dict(
+                            client=cname,
+                            family=fam,
+                            rule="field " + arg,
+                            severity=sev,
+                            key=k,
+                            host="%s=%s" % (arg, hv),
+                            cli="%s=%s" % (arg, cv),
+                            note=note,
+                            row=h,
+                        )
+                    )
         elif r["rule"] == "pos":
             tol = to_num(arg) or 0
             for k in sorted(set(hrows) & set(crows)):
                 h, c = hrows[k], crows[k]
                 if not match(h, fam, conds):
                     continue
-                hx, hy, cx, cy = (to_num(h.get("x")), to_num(h.get("y")), to_num(c.get("x")), to_num(c.get("y")))
+                hx, hy, cx, cy = (
+                    to_num(h.get("x")),
+                    to_num(h.get("y")),
+                    to_num(c.get("x")),
+                    to_num(c.get("y")),
+                )
                 if None in (hx, hy, cx, cy):
                     continue
                 d = math.hypot(hx - cx, hy - cy)
                 if d > tol:
-                    out.append(dict(client=cname, family=fam, rule="pos", severity=sev, key=k, host="%.0f,%.0f" % (hx, hy), cli="%.0f,%.0f d=%.0f" % (cx, cy, d), note=note, row=h))
+                    out.append(
+                        dict(
+                            client=cname,
+                            family=fam,
+                            rule="pos",
+                            severity=sev,
+                            key=k,
+                            host="%.0f,%.0f" % (hx, hy),
+                            cli="%.0f,%.0f d=%.0f" % (cx, cy, d),
+                            note=note,
+                            row=h,
+                        )
+                    )
         elif r["rule"] == "count":
             hn = sum(1 for x in hrows.values() if match(x, fam, conds))
             cn = sum(1 for x in crows.values() if match(x, fam, conds))
             if hn != cn:
-                out.append(dict(client=cname, family=fam, rule="count " + (r.get("where") or "-"), severity=sev, key="*", host=str(hn), cli=str(cn), note=note, row={}))
+                out.append(
+                    dict(
+                        client=cname,
+                        family=fam,
+                        rule="count " + (r.get("where") or "-"),
+                        severity=sev,
+                        key="*",
+                        host=str(hn),
+                        cli=str(cn),
+                        note=note,
+                        row={},
+                    )
+                )
     return out
 
 
@@ -247,15 +347,29 @@ def local_inv(census, invs):
                 continue
             if mx == 0:
                 for row in rs:
-                    out.append((v["id"], row["key"], " ".join("%s=%s" % (k, row_text(row, fam, k) or "-") for k in v["detail_fields"]), float(v["grace"])))
+                    out.append(
+                        (
+                            v["id"],
+                            row["key"],
+                            " ".join(
+                                "%s=%s" % (k, row_text(row, fam, k) or "-")
+                                for k in v["detail_fields"]
+                            ),
+                            float(v["grace"]),
+                        )
+                    )
             else:
-                out.append((v["id"], g, "count=%d max=%d" % (len(rs), mx), float(v["grace"])))
+                out.append(
+                    (v["id"], g, "count=%d max=%d" % (len(rs), mx), float(v["grace"]))
+                )
     return out
 
 
 def fmt_wall(ms):
     try:
-        return datetime.datetime.fromtimestamp(int(ms) / 1000.0).strftime("%H:%M:%S.%f")[:-3]
+        return datetime.datetime.fromtimestamp(int(ms) / 1000.0).strftime(
+            "%H:%M:%S.%f"
+        )[:-3]
     except (OverflowError, OSError, ValueError):
         return str(ms)
 
@@ -268,19 +382,27 @@ def summary_line(divs, invs):
     errs = sum(1 for d in divs if d["severity"] == "error")
     warns = sum(1 for d in divs if d["severity"] == "warn")
     parts = []
-    for fam in sorted(by, key=lambda f: (min(SEV_ORDER[d["severity"]] for d in by[f]), f)):
+    for fam in sorted(
+        by, key=lambda f: (min(SEV_ORDER[d["severity"]] for d in by[f]), f)
+    ):
         ds = by[fam]
         d0 = ds[0]
         where = ""
         x, y = d0["row"].get("x"), d0["row"].get("y")
         if x is not None and y is not None:
             where = " at %s,%s" % (num_text(x), num_text(y))
-        parts.append("%s x%d (%s %s %s%s)" % (fam, len(ds), d0["client"], d0["rule"], d0["key"], where))
+        parts.append(
+            "%s x%d (%s %s %s%s)"
+            % (fam, len(ds), d0["client"], d0["rule"], d0["key"], where)
+        )
     s = "%d divergences (errors %d, warn %d)" % (n, errs, warns)
     if parts:
         s += ": " + ", ".join(parts)
     if invs:
-        s += "; INV %d (%s)" % (len(invs), ", ".join(sorted(set("%s:%s" % (i[0], i[1]) for i in invs))))
+        s += "; INV %d (%s)" % (
+            len(invs),
+            ", ".join(sorted(set("%s:%s" % (i[0], i[1]) for i in invs))),
+        )
     return s
 
 
@@ -298,30 +420,64 @@ def cmd_run(a):
         name = "client%d" % (i + 1) if len(clients) > 1 else "client"
         divs += diff_pair(host, c, rules, name)
     mod_inv = []
-    for name, c in [("host", host)] + [("client%d" % (i + 1) if len(clients) > 1 else "client", c) for i, c in enumerate(clients)]:
+    for name, c in [("host", host)] + [
+        ("client%d" % (i + 1) if len(clients) > 1 else "client", c)
+        for i, c in enumerate(clients)
+    ]:
         for h in c.get("inv", []):
             if h.get("due", True):
-                mod_inv.append((name, h["id"], h["key"], h.get("detail", ""), h.get("first")))
+                mod_inv.append(
+                    (name, h["id"], h["key"], h.get("detail", ""), h.get("first"))
+                )
     pend = []
-    for name, c in [("host", host)] + [("client%d" % (i + 1) if len(clients) > 1 else "client", c) for i, c in enumerate(clients)]:
+    for name, c in [("host", host)] + [
+        ("client%d" % (i + 1) if len(clients) > 1 else "client", c)
+        for i, c in enumerate(clients)
+    ]:
         for iid, key, det, grace in local_inv(c, invs):
             if not any(m[0] == name and m[1] == iid and m[2] == key for m in mod_inv):
                 pend.append((name, iid, key, det, grace))
-    divs.sort(key=lambda d: (SEV_ORDER[d["severity"]], d["family"], d["client"], d["key"]))
-    lines.append("worlddiff host=%s (t=%s) clients=%s" % (a.host, host.get("t"), " ".join("%s (t=%s)" % (c["_path"], c.get("t")) for c in clients)))
-    lines.append("rules=%s (%d)  invariants=%s (%d)" % (a.rules, len(rules), inv_path or "-", len(invs)))
+    divs.sort(
+        key=lambda d: (SEV_ORDER[d["severity"]], d["family"], d["client"], d["key"])
+    )
+    lines.append(
+        "worlddiff host=%s (t=%s) clients=%s"
+        % (
+            a.host,
+            host.get("t"),
+            " ".join("%s (t=%s)" % (c["_path"], c.get("t")) for c in clients),
+        )
+    )
+    lines.append(
+        "rules=%s (%d)  invariants=%s (%d)"
+        % (a.rules, len(rules), inv_path or "-", len(invs))
+    )
     fam = None
     for d in divs:
         if d["family"] != fam:
             fam = d["family"]
             lines.append("[%s]" % fam)
-        lines.append("  %-5s %-7s %-16s %-40s host: %-30s %s: %s%s" % (d["severity"], d["client"], d["rule"], d["key"][:40], d["host"][:30], d["client"], d["cli"], ("  # " + d["note"]) if d["note"] else ""))
+        lines.append(
+            "  %-5s %-7s %-16s %-40s host: %-30s %s: %s%s"
+            % (
+                d["severity"],
+                d["client"],
+                d["rule"],
+                d["key"][:40],
+                d["host"][:30],
+                d["client"],
+                d["cli"],
+                ("  # " + d["note"]) if d["note"] else "",
+            )
+        )
     if mod_inv:
         lines.append("[inv] in-mod invariant breaks past their grace")
         for m in mod_inv:
             lines.append("  error %-7s %-22s %s %s" % (m[0], m[1], m[2], m[3]))
     if pend:
-        lines.append("[inv-pending] rows that break an invariant in this snapshot but are still inside its grace or were not checked in-mod")
+        lines.append(
+            "[inv-pending] rows that break an invariant in this snapshot but are still inside its grace or were not checked in-mod"
+        )
         for p in pend:
             lines.append("  info  %-7s %-22s %s %s (grace %ss)" % p)
     inv_errs = [(m[1], m[0]) for m in mod_inv]
@@ -333,14 +489,42 @@ def cmd_run(a):
         os.makedirs(a.out, exist_ok=True)
         with open(os.path.join(a.out, "worlddiff.txt"), "w", encoding="utf-8") as f:
             f.write(text + "\n")
-        with open(os.path.join(a.out, "worlddiff.tsv"), "w", encoding="utf-8", newline="") as f:
+        with open(
+            os.path.join(a.out, "worlddiff.tsv"), "w", encoding="utf-8", newline=""
+        ) as f:
             w = csv.writer(f, delimiter="\t", lineterminator="\n")
-            w.writerow(["severity", "client", "family", "rule", "key", "host", "client_value", "note"])
+            w.writerow(
+                [
+                    "severity",
+                    "client",
+                    "family",
+                    "rule",
+                    "key",
+                    "host",
+                    "client_value",
+                    "note",
+                ]
+            )
             for d in divs:
-                w.writerow([d["severity"], d["client"], d["family"], d["rule"], d["key"], d["host"], d["cli"], d["note"]])
+                w.writerow(
+                    [
+                        d["severity"],
+                        d["client"],
+                        d["family"],
+                        d["rule"],
+                        d["key"],
+                        d["host"],
+                        d["cli"],
+                        d["note"],
+                    ]
+                )
             for m in mod_inv:
-                w.writerow(["error", m[0], "inv", m[1], m[2], "-", m[3], "in-mod invariant"])
-    bad = sum(1 for d in divs if SEV_ORDER[d["severity"]] <= SEV_ORDER[a.fail_on]) + len(mod_inv)
+                w.writerow(
+                    ["error", m[0], "inv", m[1], m[2], "-", m[3], "in-mod invariant"]
+                )
+    bad = sum(
+        1 for d in divs if SEV_ORDER[d["severity"]] <= SEV_ORDER[a.fail_on]
+    ) + len(mod_inv)
     return 1 if bad else 0
 
 
@@ -393,7 +577,9 @@ def cmd_logs(a):
                 hv = best[3].get(fam)
                 if hv is None:
                     continue
-                st = state.setdefault(fam, {"run": 0, "start": None, "open": False, "spans": []})
+                st = state.setdefault(
+                    fam, {"run": 0, "start": None, "open": False, "spans": []}
+                )
                 if hv != cv:
                     if st["run"] == 0:
                         st["start"] = (wall, hv, cv)
@@ -408,16 +594,35 @@ def cmd_logs(a):
                     st["run"] = 0
                     st["open"] = False
         if not first:
-            lines.append("  no divergence (debounce %d samples, window %d s)" % (a.debounce, a.window))
+            lines.append(
+                "  no divergence (debounce %d samples, window %d s)"
+                % (a.debounce, a.window)
+            )
         for fam in sorted(first, key=lambda f: first[f][0]):
             w, hv, cv = first[fam]
             spans = state[fam]["spans"]
             end = spans[-1][1]
-            lines.append("  FIRST DIVERGENCE %-6s at %s (wall %d) host %s %s %s; %d span(s), %s" % (fam, fmt_wall(w), w, hv, name, cv, len(spans), "re-converged at " + fmt_wall(end) if end else "still diverged at the end"))
+            lines.append(
+                "  FIRST DIVERGENCE %-6s at %s (wall %d) host %s %s %s; %d span(s), %s"
+                % (
+                    fam,
+                    fmt_wall(w),
+                    w,
+                    hv,
+                    name,
+                    cv,
+                    len(spans),
+                    "re-converged at " + fmt_wall(end)
+                    if end
+                    else "still diverged at the end",
+                )
+            )
             rc = 1
     for p in [a.host] + a.clients:
         for n, iid, key, det in parse_inv_lines(p):
-            lines.append("  INV %s:%d %s key=%s %s" % (os.path.basename(p), n, iid, key, det))
+            lines.append(
+                "  INV %s:%d %s key=%s %s" % (os.path.basename(p), n, iid, key, det)
+            )
             rc = 1
     print("\n".join(lines))
     return rc
@@ -442,7 +647,9 @@ def cmd_check(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="NOLA worlddiff: compare census JSON from host and clients, or find the first WH digest divergence in logs")
+    ap = argparse.ArgumentParser(
+        description="NOLA worlddiff: compare census JSON from host and clients, or find the first WH digest divergence in logs"
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="host.json client.json [client2.json]")
     r.add_argument("host")

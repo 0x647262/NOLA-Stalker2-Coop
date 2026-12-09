@@ -7,8 +7,23 @@ REPO = os.path.dirname(HERE)
 TSV = os.path.join(REPO, "data", "nola_texts.tsv")
 OUT = os.path.join(REPO, "src", "s2m_text_tab.inc")
 LANGS = [
-    "en", "uk", "ar", "cs", "fr", "de", "it", "ja", "ko",
-    "pl", "pt", "ru", "sr", "zh_Hans", "zh_Hant", "es", "tr",
+    "en",
+    "uk",
+    "ar",
+    "cs",
+    "fr",
+    "de",
+    "it",
+    "ja",
+    "ko",
+    "pl",
+    "pt",
+    "ru",
+    "sr",
+    "zh_Hans",
+    "zh_Hant",
+    "es",
+    "tr",
 ]
 PH = re.compile(r"\{[a-z]+\}")
 BAD_PCT = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?(?:ll|l|hh|h|z)?[a-zA-Z]")
@@ -24,12 +39,16 @@ def load():
     if lines and lines[-1] == "":
         lines.pop()
     if lines[0].split("\t") != ["id"] + LANGS:
-        raise SystemExit("nola_texts.tsv: header must be id" + "".join("\t" + l for l in LANGS))
+        raise SystemExit(
+            "nola_texts.tsv: header must be id" + "".join("\t" + l for l in LANGS)
+        )
     seen = set()
     for n, line in enumerate(lines[1:], 2):
         c = line.split("\t")
         if len(c) != 1 + len(LANGS):
-            raise SystemExit("nola_texts.tsv:%d: %d columns, need %d" % (n, len(c), 1 + len(LANGS)))
+            raise SystemExit(
+                "nola_texts.tsv:%d: %d columns, need %d" % (n, len(c), 1 + len(LANGS))
+            )
         if not re.fullmatch(r"[a-z][a-z0-9_]*", c[0]):
             raise SystemExit("nola_texts.tsv:%d: bad id %r" % (n, c[0]))
         if c[0] in seen:
@@ -37,10 +56,15 @@ def load():
         seen.add(c[0])
         for l, t in zip(LANGS, c[1:]):
             if not t.strip():
-                raise SystemExit("nola_texts.tsv:%d: empty %s text for %s" % (n, l, c[0]))
+                raise SystemExit(
+                    "nola_texts.tsv:%d: empty %s text for %s" % (n, l, c[0])
+                )
             m = BAD_PCT.search(t)
             if m:
-                raise SystemExit("nola_texts.tsv:%d: printf specifier %r banned in %s for %s" % (n, m.group(0), l, c[0]))
+                raise SystemExit(
+                    "nola_texts.tsv:%d: printf specifier %r banned in %s for %s"
+                    % (n, m.group(0), l, c[0])
+                )
         base = sorted(PH.findall(c[1]))
         for l, t in zip(LANGS[1:], c[2:]):
             if sorted(PH.findall(t)) != base:
@@ -75,17 +99,28 @@ def lit(s):
 
 
 def render(rows):
-    return "".join("X(%s, %s)\n" % (c[0], ", ".join(lit(t) for t in c[1:])) for c in rows)
+    return "".join(
+        "X(%s, %s)\n" % (c[0], ", ".join(lit(t) for t in c[1:])) for c in rows
+    )
 
 
 def main():
     text = render(load())
     if "--check" in sys.argv:
-        cur = open(OUT, encoding="ascii", newline="").read() if os.path.exists(OUT) else ""
+        cur = (
+            open(OUT, encoding="ascii", newline="").read()
+            if os.path.exists(OUT)
+            else ""
+        )
         if cur != text:
-            print("FAIL s2m_text_tab.inc is not generated from nola_texts.tsv: run tools/gen_texts.py")
+            print(
+                "FAIL s2m_text_tab.inc is not generated from nola_texts.tsv: run tools/gen_texts.py"
+            )
             return 1
-        print("ok s2m_text_tab.inc matches nola_texts.tsv (%d ids, %d langs)" % (text.count("\n"), len(LANGS)))
+        print(
+            "ok s2m_text_tab.inc matches nola_texts.tsv (%d ids, %d langs)"
+            % (text.count("\n"), len(LANGS))
+        )
         return 0
     with open(OUT, "w", encoding="ascii", newline="") as f:
         f.write(text)

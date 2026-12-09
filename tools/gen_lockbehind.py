@@ -19,7 +19,17 @@ CLOSE = re.compile(r"^\s*struct\.end")
 KV = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 CLOSE_WORDS = ("close", "shut", "lock", "block", "seal", "restrict")
-DOOR_WORDS = ("door", "gate", "hatch", "elevator", "locker", "ladder", "stairs", "barrier", "grate")
+DOOR_WORDS = (
+    "door",
+    "gate",
+    "hatch",
+    "elevator",
+    "locker",
+    "ladder",
+    "stairs",
+    "barrier",
+    "grate",
+)
 OFF_WORDS = ("receiveroff", "_off", "disable", "hide", "collision")
 OPEN_WORDS = ("open", "enable", "receiveron", "_on", "show")
 SEAL_TYPES = ("SendSignal", "ActivateRestrictor", "SetSpaceRestrictor")
@@ -33,7 +43,15 @@ def parse_text(text, nodes):
         if m:
             depth += 1
             if depth == 1:
-                node = {"sid": m.group(1), "q": "", "type": "", "event": "", "guid": "", "recv": "", "from": []}
+                node = {
+                    "sid": m.group(1),
+                    "q": "",
+                    "type": "",
+                    "event": "",
+                    "guid": "",
+                    "recv": "",
+                    "from": [],
+                }
             continue
         if CLOSE.match(ln):
             if depth == 1 and node:
@@ -116,19 +134,31 @@ def rows_of(nodes, geo, full=False):
             if kind == "open":
                 continue
             has_geo = "1" if t["sid"] in geo else "0"
-            if not full and (kind not in ("close", "restrictor") or has_geo != "1" or len(t["guid"]) != 32):
+            if not full and (
+                kind not in ("close", "restrictor")
+                or has_geo != "1"
+                or len(t["guid"]) != 32
+            ):
                 continue
-            rows.append((n["q"], t["sid"], n["sid"], t["guid"], n["recv"], kind, has_geo))
+            rows.append(
+                (n["q"], t["sid"], n["sid"], t["guid"], n["recv"], kind, has_geo)
+            )
     return sorted(set(rows))
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate s2u_lockbehind.tsv from QuestNodePrototypes")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_lockbehind.tsv from QuestNodePrototypes"
+    )
     ap.add_argument("pos_gd", nargs="?", default=None)
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
     ap.add_argument("--trig", default=TRIG)
     ap.add_argument("--out", default=OUT)
-    ap.add_argument("--full", action="store_true", help="Emit unfiltered rows (including unknown/off/geo=0)")
+    ap.add_argument(
+        "--full",
+        action="store_true",
+        help="Emit unfiltered rows (including unknown/off/geo=0)",
+    )
     ap.add_argument("--stats", action="store_true")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
@@ -151,13 +181,26 @@ def main(argv=None):
             print("%6d %s" % (v, k))
         return
     rows = rows_of(nodes, geo, full=a.full)
-    txt = "quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n" + "".join("\t".join(r) + "\n" for r in rows)
+    txt = "quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n" + "".join(
+        "\t".join(r) + "\n" for r in rows
+    )
     if s2cfg.write_or_check(a.out, txt, a.check):
         sys.exit(1)
     kinds = Counter(r[5] for r in rows)
-    print("%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d restrictor=%d ambiguous=%d unknown=%d; without trigger geometry=%d" % (
-        len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out, kinds["close"], kinds["restrictor"], kinds["ambiguous"], kinds["unknown"],
-        sum(1 for r in rows if r[6] == "0")))
+    print(
+        "%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d restrictor=%d ambiguous=%d unknown=%d; without trigger geometry=%d"
+        % (
+            len(rows),
+            len({r[0] for r in rows}),
+            len({r[1] for r in rows}),
+            a.out,
+            kinds["close"],
+            kinds["restrictor"],
+            kinds["ambiguous"],
+            kinds["unknown"],
+            sum(1 for r in rows if r[6] == "0"),
+        )
+    )
 
 
 if __name__ == "__main__":

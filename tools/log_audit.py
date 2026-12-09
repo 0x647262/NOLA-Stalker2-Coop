@@ -39,7 +39,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 RE_TS = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s*")
-RE_NOLA_PREFIX = re.compile(r"\[NOLA:([A-Za-z0-9_]+)\]\s+(?:\[(DBG|WARN|ERR)\]\s+)?(.*)$")
+RE_NOLA_PREFIX = re.compile(
+    r"\[NOLA:([A-Za-z0-9_]+)\]\s+(?:\[(DBG|WARN|ERR)\]\s+)?(.*)$"
+)
 RE_EXPECT_LOG = re.compile(r"^(?:(?:h|c\d+)\s+)?LOG\s+(.*)$")
 RE_EVENT_BODY = re.compile(r"^([a-z][a-z0-9_]*\.[a-z0-9_]+)(?:\s+(.*))?$")
 RE_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -127,12 +129,25 @@ def lint_body(body: str, path: str, lineno: int, raw_line: str) -> LintViolation
     """Validate `<mod>.<event> [k=v ...]` logfmt payload (syntax + unique keys)."""
     em = RE_EVENT_BODY.match(body)
     if not em:
-        return LintViolation(path=path, lineno=lineno, kind="non_logfmt", detail="missing_or_invalid_event", line=raw_line)
+        return LintViolation(
+            path=path,
+            lineno=lineno,
+            kind="non_logfmt",
+            detail="missing_or_invalid_event",
+            line=raw_line,
+        )
     event = em.group(1)
     rest = em.group(2) or ""
     _, dups, err = parse_logfmt_strict(rest)
     if err is not None:
-        return LintViolation(path=path, lineno=lineno, kind="non_logfmt", detail=err, event=event, line=raw_line)
+        return LintViolation(
+            path=path,
+            lineno=lineno,
+            kind="non_logfmt",
+            detail=err,
+            event=event,
+            line=raw_line,
+        )
     if dups:
         return LintViolation(
             path=path,
@@ -145,7 +160,9 @@ def lint_body(body: str, path: str, lineno: int, raw_line: str) -> LintViolation
     return None
 
 
-def lint_lines(lines: Iterable[str], path: str = "<memory>", expect_mode: bool = False) -> tuple[int, list[LintViolation]]:
+def lint_lines(
+    lines: Iterable[str], path: str = "<memory>", expect_mode: bool = False
+) -> tuple[int, list[LintViolation]]:
     """Lint NOLA logfmt lines in UE4SS.log or test `.expect` format.
 
     Returns (checked_lines, violations).
@@ -493,13 +510,21 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
                 parts.append(f"mod={mod_ms:.1f}ms")
             if "top" in kv:
                 top_ms = _opt_float(kv, "top_ms")
-                parts.append(f"top={kv['top']}({top_ms:.1f}ms)" if top_ms is not None else f"top={kv['top']}")
+                parts.append(
+                    f"top={kv['top']}({top_ms:.1f}ms)"
+                    if top_ms is not None
+                    else f"top={kv['top']}"
+                )
             nat_ms = _opt_float(kv, "nat_ms", "nat_prev_ms")
             if nat_ms is not None:
                 parts.append(f"nat={nat_ms:.1f}ms")
             if "nat_top" in kv:
                 nt_ms = _opt_float(kv, "nat_top_ms")
-                parts.append(f"nat_top={kv['nat_top']}({nt_ms:.1f}ms)" if nt_ms is not None else f"nat_top={kv['nat_top']}")
+                parts.append(
+                    f"nat_top={kv['nat_top']}({nt_ms:.1f}ms)"
+                    if nt_ms is not None
+                    else f"nat_top={kv['nat_top']}"
+                )
             d.stalls.append((ms, ts, " ".join(parts)))
         elif event == "perf.stat60":
             d.perf_windows += 1
@@ -538,7 +563,9 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
             d.sys_peak_mb_max = max(d.sys_peak_mb_max, rec["peak_mb"])
             cpu = _opt_float(kv, "cpu_pct")
             if cpu is not None:
-                d.sys_cpu_max = cpu if d.sys_cpu_max is None else max(d.sys_cpu_max, cpu)
+                d.sys_cpu_max = (
+                    cpu if d.sys_cpu_max is None else max(d.sys_cpu_max, cpu)
+                )
             d.sys_max_hangs = max(d.sys_max_hangs, _int(kv, "hangs"))
         elif event == "net.relay10":
             d.relay_windows += 1
@@ -551,7 +578,9 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
             d.relay_over_mtu += _int(kv, "over_mtu")
             rtt = _opt_float(kv, "rtt_ms")
             if rtt is not None and rtt >= 0.0:
-                d.relay_rtt_ms_max = rtt if d.relay_rtt_ms_max is None else max(d.relay_rtt_ms_max, rtt)
+                d.relay_rtt_ms_max = (
+                    rtt if d.relay_rtt_ms_max is None else max(d.relay_rtt_ms_max, rtt)
+                )
             d.relay_loss_pct_max = max(d.relay_loss_pct_max, _float(kv, "loss_pct"))
             d.relay_tag_drop += _int(kv, "tag_drop")
             d.relay_frag_tx += _int(kv, "frag_tx")
@@ -579,9 +608,13 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
             ql = _opt_float(kv, "quality_local")
             qr = _opt_float(kv, "quality_remote")
             if ql is not None and ql >= 0.0:
-                d.sdr_min_q_local = ql if d.sdr_min_q_local is None else min(d.sdr_min_q_local, ql)
+                d.sdr_min_q_local = (
+                    ql if d.sdr_min_q_local is None else min(d.sdr_min_q_local, ql)
+                )
             if qr is not None and qr >= 0.0:
-                d.sdr_min_q_remote = qr if d.sdr_min_q_remote is None else min(d.sdr_min_q_remote, qr)
+                d.sdr_min_q_remote = (
+                    qr if d.sdr_min_q_remote is None else min(d.sdr_min_q_remote, qr)
+                )
             st = kv.get("state")
             if st:
                 d.sdr_states[st] += 1
@@ -591,13 +624,15 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
                 d.sx_pkg_ready += 1
                 d.sx_pkg_ready_max_b = max(d.sx_pkg_ready_max_b, _int(kv, "size_b"))
             elif act == "complete":
-                d.sx_complete.append((
-                    _int(kv, "size_b"),
-                    _float(kv, "dur_s"),
-                    _float(kv, "rate_kbps"),
-                    _int(kv, "dup"),
-                    _int(kv, "crc_retry"),
-                ))
+                d.sx_complete.append(
+                    (
+                        _int(kv, "size_b"),
+                        _float(kv, "dur_s"),
+                        _float(kv, "rate_kbps"),
+                        _int(kv, "dup"),
+                        _int(kv, "crc_retry"),
+                    )
+                )
             elif act == "stalled":
                 d.sx_stalled += 1
             elif act == "crc_bad":
@@ -685,7 +720,9 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         nola_str = ""
         if d.fg_nola_avg_n:
             nola_str = f" nola_avg={d.fg_nola_avg_sum / d.fg_nola_avg_n:.2f}ms nola_max={d.fg_nola_max_ms:.1f}ms"
-        print(f"FRAMES ({d.fg_windows * 10}s): avg={avg_fps:.1f} fps max_gap={d.fg_max_ms:.1f}ms{nola_str}")
+        print(
+            f"FRAMES ({d.fg_windows * 10}s): avg={avg_fps:.1f} fps max_gap={d.fg_max_ms:.1f}ms{nola_str}"
+        )
         if b_tot:
             pcts = [100.0 * b / b_tot for b in d.fg_buckets]
             print(
@@ -700,12 +737,26 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
             print(f"  {ms:6.1f}ms [{ts}] {desc}")
 
     if d.perf_row_ms:
-        top_rows = sorted(d.perf_row_ms.items(), key=lambda kv: kv[1], reverse=True)[:top_n]
-        print("PERF TOP x0 ROWS (sum ms): " + ", ".join(f"{k}={v:.1f}ms" for k, v in top_rows))
+        top_rows = sorted(d.perf_row_ms.items(), key=lambda kv: kv[1], reverse=True)[
+            :top_n
+        ]
+        print(
+            "PERF TOP x0 ROWS (sum ms): "
+            + ", ".join(f"{k}={v:.1f}ms" for k, v in top_rows)
+        )
     if d.perf_nat_ms:
         top_nat = sorted(d.perf_nat_ms.items(), key=lambda kv: kv[1], reverse=True)[:5]
-        print("PERF TOP nat STEPS (sum ms): " + ", ".join(f"{k}={v:.1f}ms" for k, v in top_nat))
-    if d.findall_calls or d.max_drops != (0, 0) or d.max_pe_fail != (0, 0) or d.max_tcb_exc or d.max_no_fn:
+        print(
+            "PERF TOP nat STEPS (sum ms): "
+            + ", ".join(f"{k}={v:.1f}ms" for k, v in top_nat)
+        )
+    if (
+        d.findall_calls
+        or d.max_drops != (0, 0)
+        or d.max_pe_fail != (0, 0)
+        or d.max_tcb_exc
+        or d.max_no_fn
+    ):
         hit_pct = 100.0 * d.findall_hits / max(1, d.findall_calls + d.findall_hits)
         tops = ", ".join(f"{k}({v})" for k, v in d.findall_tops.most_common(3)) or "-"
         print(
@@ -730,7 +781,11 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         )
 
     if d.relay_windows:
-        rtt_s = f" rtt_max={d.relay_rtt_ms_max:.1f}ms" if d.relay_rtt_ms_max is not None else ""
+        rtt_s = (
+            f" rtt_max={d.relay_rtt_ms_max:.1f}ms"
+            if d.relay_rtt_ms_max is not None
+            else ""
+        )
         print(
             f"NET ({d.relay_windows * 10}s): tx_max={d.relay_tx_kbps_max:.1f}KB/s rx_max={d.relay_rx_kbps_max:.1f}KB/s "
             f"max_b={d.relay_max_b} rx_max_b={d.relay_rx_max_b} over_mtu={d.relay_over_mtu} "
@@ -745,7 +800,11 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
             f"rx_recover={d.rel_rx_recover} dup={d.rel_dup} drop={d.rel_drop} unapplied={d.rel_unapplied}{err_s}"
         )
     if d.sdr_pings or d.sdr_states:
-        ping_s = f"ping avg={sum(d.sdr_pings) / len(d.sdr_pings):.0f}ms max={max(d.sdr_pings)}ms" if d.sdr_pings else "ping=-"
+        ping_s = (
+            f"ping avg={sum(d.sdr_pings) / len(d.sdr_pings):.0f}ms max={max(d.sdr_pings)}ms"
+            if d.sdr_pings
+            else "ping=-"
+        )
         ql_s = f"{d.sdr_min_q_local:.2f}" if d.sdr_min_q_local is not None else "-"
         qr_s = f"{d.sdr_min_q_remote:.2f}" if d.sdr_min_q_remote is not None else "-"
         st_s = ",".join(f"{k}:{v}" for k, v in d.sdr_states.most_common())
@@ -762,11 +821,15 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
             f"sx_complete={len(d.sx_complete)} ({tot_b / (1024 * 1024):.2f}MB dur={tot_s:.2f}s max_rate={max_rate:.1f}KB/s dup={tot_dup} crc_retry={tot_crc})"
         )
     if d.sx_pkg_ready:
-        join_parts.append(f"sx_pkg_ready={d.sx_pkg_ready} (max={d.sx_pkg_ready_max_b / (1024 * 1024):.2f}MB)")
+        join_parts.append(
+            f"sx_pkg_ready={d.sx_pkg_ready} (max={d.sx_pkg_ready_max_b / (1024 * 1024):.2f}MB)"
+        )
     if d.sx_stalled or d.sx_crc_bad:
         join_parts.append(f"sx_stalled={d.sx_stalled} sx_crc_bad={d.sx_crc_bad}")
     if not d.sx_complete and (d.sx10_dup_max or d.sx10_crc_retry_max):
-        join_parts.append(f"sx10_dup={d.sx10_dup_max} sx10_crc_retry={d.sx10_crc_retry_max}")
+        join_parts.append(
+            f"sx10_dup={d.sx10_dup_max} sx10_crc_retry={d.sx10_crc_retry_max}"
+        )
     if d.lshold_pkg_recv or d.lshold_releases:
         modes = ",".join(f"{k}:{v}" for k, v in d.lshold_modes.most_common()) or "-"
         hows = ",".join(f"{k}:{v}" for k, v in d.lshold_hows.most_common()) or "-"
@@ -780,10 +843,21 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
     gv_parts: list[str] = []
     if d.armor_local_n or d.armor_redress_ok or d.armor_redress_fail:
         gen_s = f" gen={d.armor_redress_gen}" if d.armor_redress_gen else ""
-        gv_parts.append(f"armor local={d.armor_local_n} redress={d.armor_redress_ok}ok/{d.armor_redress_fail}fail{gen_s}")
-    if d.vault_restore_ok or d.vault_restore_fail or d.vault_restore_tx or d.vault_upload_ok or d.vault_upload_fail or d.vault_upload_start:
+        gv_parts.append(
+            f"armor local={d.armor_local_n} redress={d.armor_redress_ok}ok/{d.armor_redress_fail}fail{gen_s}"
+        )
+    if (
+        d.vault_restore_ok
+        or d.vault_restore_fail
+        or d.vault_restore_tx
+        or d.vault_upload_ok
+        or d.vault_upload_fail
+        or d.vault_upload_start
+    ):
         v_fail = (
-            " [" + ",".join(f"{k}:{v}" for k, v in d.vault_restore_fails.most_common(3)) + "]"
+            " ["
+            + ",".join(f"{k}:{v}" for k, v in d.vault_restore_fails.most_common(3))
+            + "]"
             if d.vault_restore_fails
             else ""
         )
@@ -794,7 +868,9 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
     if d.session_mod_ok or d.session_mod_fail:
         if d.session_mod_fail:
             whys = ",".join(f"{k}:{v}" for k, v in d.session_mod_whys.most_common())
-            gv_parts.append(f"session.mod match={d.session_mod_ok} mismatch={d.session_mod_fail} ({whys})")
+            gv_parts.append(
+                f"session.mod match={d.session_mod_ok} mismatch={d.session_mod_fail} ({whys})"
+            )
         else:
             mf = f" manifest={d.session_mod_manifest}" if d.session_mod_manifest else ""
             gv_parts.append(f"session.mod match={d.session_mod_ok} mismatch=0{mf}")
@@ -806,18 +882,34 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         print(f"TOP EVENTS (volume): {top5}")
 
     if d.lvl_counts:
-        parts = [f"{k}={d.lvl_counts[k]}" for k in ("ERR", "WARN", "INF", "DBG") if d.lvl_counts[k]]
+        parts = [
+            f"{k}={d.lvl_counts[k]}"
+            for k in ("ERR", "WARN", "INF", "DBG")
+            if d.lvl_counts[k]
+        ]
         if parts:
             print("LOG LEVELS: " + ", ".join(parts))
     if d.err_events:
-        print("ERRORS BY EVENT: " + ", ".join(f"{k}={v}" for k, v in d.err_events.most_common(10)))
+        print(
+            "ERRORS BY EVENT: "
+            + ", ".join(f"{k}={v}" for k, v in d.err_events.most_common(10))
+        )
     if d.warn_events:
-        print("WARNINGS BY EVENT: " + ", ".join(f"{k}={v}" for k, v in d.warn_events.most_common(10)))
+        print(
+            "WARNINGS BY EVENT: "
+            + ", ".join(f"{k}={v}" for k, v in d.warn_events.most_common(10))
+        )
     if d.lint_non_logfmt or d.lint_dup_keys:
         dup_s = ""
         if d.lint_dup_events:
-            dup_s = " [" + ", ".join(f"{k}x{v}" for k, v in d.lint_dup_events.most_common(5)) + "]"
-        print(f"LOGFMT LINT: non_logfmt={d.lint_non_logfmt} duplicate_key={d.lint_dup_keys}{dup_s}")
+            dup_s = (
+                " ["
+                + ", ".join(f"{k}x{v}" for k, v in d.lint_dup_events.most_common(5))
+                + "]"
+            )
+        print(
+            f"LOGFMT LINT: non_logfmt={d.lint_non_logfmt} duplicate_key={d.lint_dup_keys}{dup_s}"
+        )
         for lv in d.lint_samples[:top_n]:
             print(f"  L{lv.lineno} [{lv.kind}:{lv.detail}] {lv.line[:140]}")
 
@@ -825,28 +917,28 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
 def self_test() -> int:
     sample = [
         '[2026-12-08 20:00:01.100] [NOLA:host] role.switch from=client to=host why="coop host start" boot=host',
-        '[2026-12-08 20:00:02.000] [NOLA:host] clock.sync offset_ms=-4.5 rtt_ms=28.2 jitter_ms=1.7 wall_skew_ms=-12',
-        '[2026-12-08 20:00:10.000] [NOLA:host] perf.framegap10 frames=600 max_ms=42.5 b0=550 b1=40 b2=8 b3=2 b4=0 nola_avg_ms=0.85 nola_max_ms=3.4',
-        '[2026-12-08 20:00:12.500] [NOLA:host] [WARN] perf.stall ms=145.2 mod_ms=4.1 top=npc_tick top_ms=3.2 nat_ms=1.5 nat_top=npc_step nat_top_ms=1.1',
+        "[2026-12-08 20:00:02.000] [NOLA:host] clock.sync offset_ms=-4.5 rtt_ms=28.2 jitter_ms=1.7 wall_skew_ms=-12",
+        "[2026-12-08 20:00:10.000] [NOLA:host] perf.framegap10 frames=600 max_ms=42.5 b0=550 b1=40 b2=8 b3=2 b4=0 nola_avg_ms=0.85 nola_max_ms=3.4",
+        "[2026-12-08 20:00:12.500] [NOLA:host] [WARN] perf.stall ms=145.2 mod_ms=4.1 top=npc_tick top_ms=3.2 nat_ms=1.5 nat_top=npc_step nat_top_ms=1.1",
         '[2026-12-08 20:01:00.000] [NOLA:host] perf.stat60 top="npc:18.5,world:6.2" nat="pe:4.4" tcb_exc=1 nat_pe=2 post_drop=3 hook_drop=4 pe_fail=5 no_fn=6 findall=12 findall_hit=88 findall_ms=9.5 findall_max_ms=2.3 findall_top=BP_AI_Human_C:7',
-        '[2026-12-08 20:01:00.100] [NOLA:host] sys.stat60 ws_mb=4100 peak_mb=4500 priv_mb=5200 cpu_pct=38.5 hnd=1200 thd=92 uobj=150000 epoch=2 hangs=0',
-        '[2026-12-08 20:02:00.100] [NOLA:host] sys.stat60 ws_mb=4250 peak_mb=4620 priv_mb=5400 cpu_pct=44.0 hnd=1250 thd=96 uobj=152000 epoch=3 hangs=1',
-        '[2026-12-08 20:01:10.000] [NOLA:host] net.relay10 tx=500 tx_b=120000 tx_kbps=11.7 max_b=980 over_mtu=2 rx=480 rx_b=95000 rx_kbps=9.3 rx_max_b=870 rtt_ms=26.4 loss_pct=1.2 tag_drop=3 frag_tx=4 frag_tx_dg=8 frag_rx=5 frag_drop=1 hdr_lost=6 coal=7 iat_max_ms=55 jit_ms=3.5',
+        "[2026-12-08 20:01:00.100] [NOLA:host] sys.stat60 ws_mb=4100 peak_mb=4500 priv_mb=5200 cpu_pct=38.5 hnd=1200 thd=92 uobj=150000 epoch=2 hangs=0",
+        "[2026-12-08 20:02:00.100] [NOLA:host] sys.stat60 ws_mb=4250 peak_mb=4620 priv_mb=5400 cpu_pct=44.0 hnd=1250 thd=96 uobj=152000 epoch=3 hangs=1",
+        "[2026-12-08 20:01:10.000] [NOLA:host] net.relay10 tx=500 tx_b=120000 tx_kbps=11.7 max_b=980 over_mtu=2 rx=480 rx_b=95000 rx_kbps=9.3 rx_max_b=870 rtt_ms=26.4 loss_pct=1.2 tag_drop=3 frag_tx=4 frag_tx_dg=8 frag_rx=5 frag_drop=1 hdr_lost=6 coal=7 iat_max_ms=55 jit_ms=3.5",
         '[2026-12-08 20:01:10.100] [NOLA:host] net.rel10 pend=4 resend=2 rx_recover=1 dup=3 drop=1 ack_rx=50 ack_tx=48 unapplied=2 last_err="ack \\"timeout\\""',
-        '[2026-12-08 20:01:30.000] [NOLA:host] net.sdr30 ping_ms=34 quality_local=0.98 quality_remote=0.95 state=connected peer=76561198000000002',
-        '[2026-12-08 20:01:30.200] [NOLA:host] net.sx act=pkg_ready req=91796770242518 size_b=4992740 asking=1',
-        '[2026-12-08 20:01:30.500] [NOLA:host] net.sx act=complete req=91796770242518 size_b=4992740 dur_s=4.20 rate_kbps=1160.8 dup=2 crc_retry=1',
-        '[2026-12-08 20:01:30.600] [NOLA:host] lshold.pkg_recv id=91796770242518 mode=join hs=1 kh=0 cid=ABCD pkg_b=4992740 cli_cid=EFGH cli_n=0 keep_pos=0 override_pos=0',
-        '[2026-12-08 20:01:30.700] [NOLA:host] lshold.release seq=1 how=load_done held_s=6.5 raw_b=4096',
+        "[2026-12-08 20:01:30.000] [NOLA:host] net.sdr30 ping_ms=34 quality_local=0.98 quality_remote=0.95 state=connected peer=76561198000000002",
+        "[2026-12-08 20:01:30.200] [NOLA:host] net.sx act=pkg_ready req=91796770242518 size_b=4992740 asking=1",
+        "[2026-12-08 20:01:30.500] [NOLA:host] net.sx act=complete req=91796770242518 size_b=4992740 dur_s=4.20 rate_kbps=1160.8 dup=2 crc_retry=1",
+        "[2026-12-08 20:01:30.600] [NOLA:host] lshold.pkg_recv id=91796770242518 mode=join hs=1 kh=0 cid=ABCD pkg_b=4992740 cli_cid=EFGH cli_n=0 keep_pos=0 override_pos=0",
+        "[2026-12-08 20:01:30.700] [NOLA:host] lshold.release seq=1 how=load_done held_s=6.5 raw_b=4096",
         '[2026-12-08 20:01:30.800] [NOLA:host] body.armor_local eq="5=Light_Neutral_Helmet,6=Nasos_Neutral_Armor"',
         '[2026-12-08 20:01:30.900] [NOLA:host] body.armor_redress ok=1 eq="5=Light_Neutral_Helmet" gen=STA_01_a_MeshGenerator meshes_before=9 meshes_after=9 pid=1',
-        '[2026-12-08 20:01:30.950] [NOLA:host] vault.restore ok=1 src=host save=abc12345 worn=2/2 created=5 fail=0 wiped=3 wipe_fail=0 unreq=0 kept_q=1 money_from=0 money_to=5000',
-        '[2026-12-08 20:01:30.960] [NOLA:host] vault.upload ok=1 seq=7 save=abc12345 chunks=3',
-        '[2026-12-08 20:01:30.970] [NOLA:host] session.mod ok=1 pid=1 view=0 manifest=1,xxh64,203,F3E3F7CBD320A162',
-        '[2026-12-08 20:01:31.000] [NOLA:host] [DBG] net.diag act=x1_tags view=0 len_b=128 tags=4',
-        '[2026-12-08 20:01:32.000] [NOLA:host] [ERR] net.err act=wsa_init err=wsastartup_failed',
-        '[2026-12-08 20:01:33.000] [NOLA:host] [WARN] steam.fail ok=0 why=user_not_ready wait_s=60',
-        'unrelated engine line without NOLA envelope',
+        "[2026-12-08 20:01:30.950] [NOLA:host] vault.restore ok=1 src=host save=abc12345 worn=2/2 created=5 fail=0 wiped=3 wipe_fail=0 unreq=0 kept_q=1 money_from=0 money_to=5000",
+        "[2026-12-08 20:01:30.960] [NOLA:host] vault.upload ok=1 seq=7 save=abc12345 chunks=3",
+        "[2026-12-08 20:01:30.970] [NOLA:host] session.mod ok=1 pid=1 view=0 manifest=1,xxh64,203,F3E3F7CBD320A162",
+        "[2026-12-08 20:01:31.000] [NOLA:host] [DBG] net.diag act=x1_tags view=0 len_b=128 tags=4",
+        "[2026-12-08 20:01:32.000] [NOLA:host] [ERR] net.err act=wsa_init err=wsastartup_failed",
+        "[2026-12-08 20:01:33.000] [NOLA:host] [WARN] steam.fail ok=0 why=user_not_ready wait_s=60",
+        "unrelated engine line without NOLA envelope",
     ]
     d = parse_lines(sample, path="self_test.log")
     assert d.role == "host", d.role
@@ -858,25 +950,88 @@ def self_test() -> int:
     assert d.err_events["net.err"] == 1
     assert d.warn_events["perf.stall"] == 1 and d.warn_events["steam.fail"] == 1
     assert len(d.role_switches) == 1 and d.role_switches[0][3] == "coop host start"
-    assert d.clock_offset_ms == -4.5 and d.clock_rtt_ms == 28.2 and d.clock_jitter_ms == 1.7 and d.wall_skew_ms == -12.0
-    assert d.fg_windows == 1 and d.fg_frames_total == 600 and d.fg_max_ms == 42.5 and d.fg_buckets == [550, 40, 8, 2, 0]
-    assert len(d.stalls) == 1 and d.stalls[0][0] == 145.2 and "top=npc_tick(3.2ms)" in d.stalls[0][2]
-    assert d.perf_row_ms["npc"] == 18.5 and d.perf_nat_ms["pe"] == 4.4 and d.max_drops == (3, 4) and d.max_pe_fail == (5, 2)
-    assert d.findall_calls == 12 and d.findall_hits == 88 and d.findall_tops["BP_AI_Human_C"] == 1
+    assert (
+        d.clock_offset_ms == -4.5
+        and d.clock_rtt_ms == 28.2
+        and d.clock_jitter_ms == 1.7
+        and d.wall_skew_ms == -12.0
+    )
+    assert (
+        d.fg_windows == 1
+        and d.fg_frames_total == 600
+        and d.fg_max_ms == 42.5
+        and d.fg_buckets == [550, 40, 8, 2, 0]
+    )
+    assert (
+        len(d.stalls) == 1
+        and d.stalls[0][0] == 145.2
+        and "top=npc_tick(3.2ms)" in d.stalls[0][2]
+    )
+    assert (
+        d.perf_row_ms["npc"] == 18.5
+        and d.perf_nat_ms["pe"] == 4.4
+        and d.max_drops == (3, 4)
+        and d.max_pe_fail == (5, 2)
+    )
+    assert (
+        d.findall_calls == 12
+        and d.findall_hits == 88
+        and d.findall_tops["BP_AI_Human_C"] == 1
+    )
     assert d.sys_first is not None and d.sys_last is not None
-    assert d.sys_first["ws_mb"] == 4100 and d.sys_last["ws_mb"] == 4250 and d.sys_peak_mb_max == 4620 and d.sys_cpu_max == 44.0 and d.sys_max_hangs == 1
-    assert d.relay_windows == 1 and d.relay_tx_total == 500 and d.relay_rx_total == 480 and d.relay_over_mtu == 2
-    assert d.relay_rtt_ms_max == 26.4 and d.relay_loss_pct_max == 1.2 and d.relay_tag_drop == 3 and d.relay_frag_drop == 1
-    assert d.rel_windows == 1 and d.rel_max_pend == 4 and d.rel_resend == 2 and d.rel_unapplied == 2 and d.rel_last_err == 'ack "timeout"'
-    assert d.sdr_pings == [34] and d.sdr_min_q_local == 0.98 and d.sdr_min_q_remote == 0.95 and d.sdr_states["connected"] == 1
+    assert (
+        d.sys_first["ws_mb"] == 4100
+        and d.sys_last["ws_mb"] == 4250
+        and d.sys_peak_mb_max == 4620
+        and d.sys_cpu_max == 44.0
+        and d.sys_max_hangs == 1
+    )
+    assert (
+        d.relay_windows == 1
+        and d.relay_tx_total == 500
+        and d.relay_rx_total == 480
+        and d.relay_over_mtu == 2
+    )
+    assert (
+        d.relay_rtt_ms_max == 26.4
+        and d.relay_loss_pct_max == 1.2
+        and d.relay_tag_drop == 3
+        and d.relay_frag_drop == 1
+    )
+    assert (
+        d.rel_windows == 1
+        and d.rel_max_pend == 4
+        and d.rel_resend == 2
+        and d.rel_unapplied == 2
+        and d.rel_last_err == 'ack "timeout"'
+    )
+    assert (
+        d.sdr_pings == [34]
+        and d.sdr_min_q_local == 0.98
+        and d.sdr_min_q_remote == 0.95
+        and d.sdr_states["connected"] == 1
+    )
     # Join / transfer digest assertions
     assert d.sx_pkg_ready == 1 and d.sx_pkg_ready_max_b == 4992740
     assert len(d.sx_complete) == 1 and d.sx_complete[0] == (4992740, 4.2, 1160.8, 2, 1)
-    assert d.lshold_pkg_recv == 1 and d.lshold_modes["join"] == 1 and d.lshold_releases == 1 and d.lshold_held_max_s == 6.5
+    assert (
+        d.lshold_pkg_recv == 1
+        and d.lshold_modes["join"] == 1
+        and d.lshold_releases == 1
+        and d.lshold_held_max_s == 6.5
+    )
     # Gameplay / visual digest assertions
-    assert d.armor_local_n == 1 and d.armor_redress_ok == 1 and d.armor_redress_gen == "STA_01_a_MeshGenerator"
+    assert (
+        d.armor_local_n == 1
+        and d.armor_redress_ok == 1
+        and d.armor_redress_gen == "STA_01_a_MeshGenerator"
+    )
     assert d.vault_restore_ok == 1 and d.vault_upload_ok == 1
-    assert d.session_mod_ok == 1 and d.session_mod_fail == 0 and d.session_mod_manifest == "1,xxh64,203,F3E3F7CBD320A162"
+    assert (
+        d.session_mod_ok == 1
+        and d.session_mod_fail == 0
+        and d.session_mod_manifest == "1,xxh64,203,F3E3F7CBD320A162"
+    )
     # Volume & clean lint assertions
     assert d.event_counts["sys.stat60"] == 2 and d.event_counts["net.sx"] == 2
     assert d.lint_non_logfmt == 0 and d.lint_dup_keys == 0
@@ -885,29 +1040,40 @@ def self_test() -> int:
     checked_ok, viol_ok = lint_lines(sample, path="clean.log")
     assert checked_ok == len(sample) - 1 and not viol_ok, (checked_ok, viol_ok)
     exp_ok_lines = [
-        'MARK t=start',
-        'h LOG items.taken_sync count=2 total=5',
-        'c1 LOG quest.qn_trig ok=1 rc=ok sid=S1 seq=1 guid=G1 pid=1 uid=0 obj_pid=0',
+        "MARK t=start",
+        "h LOG items.taken_sync count=2 total=5",
+        "c1 LOG quest.qn_trig ok=1 rc=ok sid=S1 seq=1 guid=G1 pid=1 uid=0 obj_pid=0",
     ]
-    exp_checked, exp_viol = lint_lines(exp_ok_lines, path="clean.expect", expect_mode=True)
+    exp_checked, exp_viol = lint_lines(
+        exp_ok_lines, path="clean.expect", expect_mode=True
+    )
     assert exp_checked == 2 and not exp_viol, (exp_checked, exp_viol)
 
     # Lint FAIL cases: non-logfmt, duplicate key, bare token, unclosed quote
     bad_lines = [
-        '[2026-12-08 20:01:35.000] [NOLA:host] [DBG] NOLA net oversize: view=0 type=1 size=1337 mtu_safe=1150',
-        '[2026-12-08 20:01:36.000] [NOLA:host] quest.qn_trig ok=0 rc=not_loaded sid=S1 seq=1 guid=G1 pid=1 uid=0 pid=0 trig=0x0',
-        '[2026-12-08 20:01:37.000] [NOLA:host] net.diag act=ok bare_word k=1',
+        "[2026-12-08 20:01:35.000] [NOLA:host] [DBG] NOLA net oversize: view=0 type=1 size=1337 mtu_safe=1150",
+        "[2026-12-08 20:01:36.000] [NOLA:host] quest.qn_trig ok=0 rc=not_loaded sid=S1 seq=1 guid=G1 pid=1 uid=0 pid=0 trig=0x0",
+        "[2026-12-08 20:01:37.000] [NOLA:host] net.diag act=ok bare_word k=1",
         '[2026-12-08 20:01:38.000] [NOLA:host] net.diag act="unclosed',
     ]
     bad_checked, bad_viol = lint_lines(bad_lines, path="bad.log")
     assert bad_checked == 4 and len(bad_viol) == 4, bad_viol
     assert bad_viol[0].kind == "non_logfmt", bad_viol[0]
-    assert bad_viol[1].kind == "duplicate_key" and "pid" in bad_viol[1].detail, bad_viol[1]
-    assert bad_viol[2].kind == "non_logfmt" and "bare_token" in bad_viol[2].detail, bad_viol[2]
-    assert bad_viol[3].kind == "non_logfmt" and "unclosed_quote" in bad_viol[3].detail, bad_viol[3]
+    assert bad_viol[1].kind == "duplicate_key" and "pid" in bad_viol[1].detail, (
+        bad_viol[1]
+    )
+    assert bad_viol[2].kind == "non_logfmt" and "bare_token" in bad_viol[2].detail, (
+        bad_viol[2]
+    )
+    assert (
+        bad_viol[3].kind == "non_logfmt" and "unclosed_quote" in bad_viol[3].detail
+    ), bad_viol[3]
 
     d_bad = parse_lines(bad_lines, path="bad.log")
-    assert d_bad.lint_non_logfmt == 3 and d_bad.lint_dup_keys == 1, (d_bad.lint_non_logfmt, d_bad.lint_dup_keys)
+    assert d_bad.lint_non_logfmt == 3 and d_bad.lint_dup_keys == 1, (
+        d_bad.lint_non_logfmt,
+        d_bad.lint_dup_keys,
+    )
 
     print_digest(d, top_n=5)
     print("SELF-TEST PASS")
@@ -928,24 +1094,47 @@ def run_lint(paths: list[str], max_show: int = 50) -> int:
         all_viols.extend(viols)
     if all_viols:
         for v in all_viols[:max_show]:
-            print(f"FAIL {v.path}:{v.lineno} [{v.kind}:{v.detail}] {v.line[:160]}", file=sys.stderr)
+            print(
+                f"FAIL {v.path}:{v.lineno} [{v.kind}:{v.detail}] {v.line[:160]}",
+                file=sys.stderr,
+            )
         if len(all_viols) > max_show:
-            print(f"... and {len(all_viols) - max_show} more violation(s)", file=sys.stderr)
+            print(
+                f"... and {len(all_viols) - max_show} more violation(s)",
+                file=sys.stderr,
+            )
         print(
             f"FAIL log_audit --lint: {len(all_viols)} violation(s) across {total_files} file(s) ({total_lines} NOLA lines checked)",
             file=sys.stderr,
         )
         return 1
-    print(f"PASS log_audit --lint: {total_files} file(s), {total_lines} NOLA lines checked, 0 violations")
+    print(
+        f"PASS log_audit --lint: {total_files} file(s), {total_lines} NOLA lines checked, 0 violations"
+    )
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Analyze NOLA-Stalker2-Coop logfmt UE4SS.log files")
+    ap = argparse.ArgumentParser(
+        description="Analyze NOLA-Stalker2-Coop logfmt UE4SS.log files"
+    )
     ap.add_argument("logs", nargs="*", help="One or more UE4SS.log or .expect files")
-    ap.add_argument("--top", type=int, default=5, help="Top-N stalls/hotspots to display (default: 5)")
-    ap.add_argument("--lint", action="store_true", help="Validate strict logfmt syntax and unique keys (exit 1 on violations)")
-    ap.add_argument("--self-test", action="store_true", help="Run built-in logfmt parser & linter self-test")
+    ap.add_argument(
+        "--top",
+        type=int,
+        default=5,
+        help="Top-N stalls/hotspots to display (default: 5)",
+    )
+    ap.add_argument(
+        "--lint",
+        action="store_true",
+        help="Validate strict logfmt syntax and unique keys (exit 1 on violations)",
+    )
+    ap.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run built-in logfmt parser & linter self-test",
+    )
     args = ap.parse_args()
 
     if args.self_test:

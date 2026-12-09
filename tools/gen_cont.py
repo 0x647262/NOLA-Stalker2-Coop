@@ -1,4 +1,5 @@
 """Generate data/s2u_cont.tsv from GameData SpawnActorPrototypes + ItemGeneratorPrototypes."""
+
 from __future__ import annotations
 
 import argparse
@@ -16,7 +17,11 @@ import s2cfg
 
 def build(gd: str) -> list[tuple[str, str, str, str, str, str, str, int]]:
     items = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemPrototypes"))
-    wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
+    wgs = s2cfg.load_cfg(
+        s2cfg.cfg_sources(
+            gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")
+        )
+    )
     ig = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemGeneratorPrototypes"))
     objs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ObjPrototypes"))
 
@@ -78,7 +83,9 @@ def build(gd: str) -> list[tuple[str, str, str, str, str, str, str, int]]:
         return res
 
     stash_cache: dict[str, frozenset[str]] = {}
-    for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "StashPrototypes")):
+    for key, _attrs, lines in s2cfg.iter_top_blocks(
+        s2cfg.cfg_sources(gd, "StashPrototypes")
+    ):
         txt = "\n".join(lines)
         out: set[str] = set()
         for isid in re.findall(r"ItemPrototypeSID\s*=\s*(\S+)", txt):
@@ -90,7 +97,9 @@ def build(gd: str) -> list[tuple[str, str, str, str, str, str, str, int]]:
         stash_cache[key] = frozenset(out)
 
     rows: list[tuple[str, str, str, str, str, str, str, int]] = []
-    for key, attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
+    for key, attrs, lines in s2cfg.iter_top_blocks(
+        s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
+    ):
         stype = psid = px = py = pz = level = dl = ons = stash = ""
         for ln in lines:
             if ln.startswith("SpawnType ="):
@@ -128,19 +137,37 @@ def build(gd: str) -> list[tuple[str, str, str, str, str, str, str, int]]:
             for sn in (x.strip() for x in stash.split(",") if x.strip()):
                 items_set |= stash_cache.get(sn, frozenset())
         else:
-            ig_sid = s2cfg.resolve_get(objs, psid, "ItemGeneratorPrototypeSID", default="") if psid in objs else ""
+            ig_sid = (
+                s2cfg.resolve_get(objs, psid, "ItemGeneratorPrototypeSID", default="")
+                if psid in objs
+                else ""
+            )
             items_set |= ig_items(ig_sid)
 
         x, y = float(px), float(py)
         reg = f"R{int(x // 200000):02d}_{int(y // 200000):02d}"
-        rows.append((key, stype.replace("ESpawnType::", ""), psid, px, py, pz, reg, len(items_set)))
+        rows.append(
+            (
+                key,
+                stype.replace("ESpawnType::", ""),
+                psid,
+                px,
+                py,
+                pz,
+                reg,
+                len(items_set),
+            )
+        )
 
     rows.sort(key=lambda r: r[0])
     return rows
 
 
 def render(rows: list[tuple[str, str, str, str, str, str, str, int]]) -> str:
-    return "".join(f"{k}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{reg}\t{cnt}\n" for k, st, ps, px, py, pz, reg, cnt in rows)
+    return "".join(
+        f"{k}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{reg}\t{cnt}\n"
+        for k, st, ps, px, py, pz, reg, cnt in rows
+    )
 
 
 def main(argv=None) -> int:

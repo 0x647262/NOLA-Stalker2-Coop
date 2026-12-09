@@ -17,13 +17,44 @@ OUT = os.path.join(ROOT, "data", "s2u_qcatch.tsv")
 DEPTH = 3
 
 EVENTS = {
-    "Trigger", "OnPlayerGetItemEvent", "OnPlayerLostItemEvent", "OnSignalReceived", "OnInteractEvent", "OnNPCDeathEvent",
-    "OnNPCDefeatEvent", "OnKillerCheckEvent", "OnHitEvent", "OnNPCCreateEvent", "OnNPCBecomeEnemyEvent", "OnNPCBecomeFriendEvent",
-    "OnFactionBecomeEnemyEvent", "OnFactionBecomeFriendEvent", "OnPlayerNoticedEvent", "OnTickEvent", "OnJournalQuestEvent",
-    "OnEmissionStartEvent", "OnEmissionFinishEvent", "OnEmissionStageActivated", "OnEmissionStageFinished", "OnAbilityUsedEvent",
-    "OnAbilityEndedEvent", "OnPlayerRankReachedEvent", "OnUpgradeInstallEvent", "OnMoneyAmountReachedEvent", "OnGetCompatibleAttachEvent",
+    "Trigger",
+    "OnPlayerGetItemEvent",
+    "OnPlayerLostItemEvent",
+    "OnSignalReceived",
+    "OnInteractEvent",
+    "OnNPCDeathEvent",
+    "OnNPCDefeatEvent",
+    "OnKillerCheckEvent",
+    "OnHitEvent",
+    "OnNPCCreateEvent",
+    "OnNPCBecomeEnemyEvent",
+    "OnNPCBecomeFriendEvent",
+    "OnFactionBecomeEnemyEvent",
+    "OnFactionBecomeFriendEvent",
+    "OnPlayerNoticedEvent",
+    "OnTickEvent",
+    "OnJournalQuestEvent",
+    "OnEmissionStartEvent",
+    "OnEmissionFinishEvent",
+    "OnEmissionStageActivated",
+    "OnEmissionStageFinished",
+    "OnAbilityUsedEvent",
+    "OnAbilityEndedEvent",
+    "OnPlayerRankReachedEvent",
+    "OnUpgradeInstallEvent",
+    "OnMoneyAmountReachedEvent",
+    "OnGetCompatibleAttachEvent",
 }
-STOP = {"SetDialog", "Random", "OnInfotopicFinishEvent", "BridgeEvent", "SetTimer", "Container", "ScheduledContainer", "End"}
+STOP = {
+    "SetDialog",
+    "Random",
+    "OnInfotopicFinishEvent",
+    "BridgeEvent",
+    "SetTimer",
+    "Container",
+    "ScheduledContainer",
+    "End",
+}
 
 KV = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 OPEN = re.compile(r"^\s*(\S+)\s*:\s*struct\.begin")
@@ -42,7 +73,12 @@ def parse(path, nodes):
                     node = {"type": "", "q": "", "start": False, "alts": []}
                 elif node is not None and len(stack) == 3 and stack[1] == "Launchers":
                     node["alts"].append({"ex": False, "c": []})
-                elif node is not None and len(stack) == 5 and stack[1] == "Launchers" and stack[3] == "Connections":
+                elif (
+                    node is not None
+                    and len(stack) == 5
+                    and stack[1] == "Launchers"
+                    and stack[3] == "Connections"
+                ):
                     node["alts"][-1]["c"].append(["", ""])
                 continue
             if CLOSE.match(ln):
@@ -67,11 +103,26 @@ def parse(path, nodes):
                     node["q"] = v
                 elif k == "LaunchOnQuestStart":
                     node["start"] = v.lower() == "true"
-                elif k in ("ItemSID", "ItemsCount", "TargetQuestGuid", "AddToPlayerStash", "ItemPrototypeSID", "ExpectedItemsCount"):
+                elif k in (
+                    "ItemSID",
+                    "ItemsCount",
+                    "TargetQuestGuid",
+                    "AddToPlayerStash",
+                    "ItemPrototypeSID",
+                    "ExpectedItemsCount",
+                ):
                     node[k] = v
-            elif d == 3 and stack[1] == "Launchers" and k == "Excluding" and node["alts"]:
+            elif (
+                d == 3 and stack[1] == "Launchers" and k == "Excluding" and node["alts"]
+            ):
                 node["alts"][-1]["ex"] = v.lower() == "true"
-            elif d == 5 and stack[1] == "Launchers" and stack[3] == "Connections" and node["alts"] and node["alts"][-1]["c"]:
+            elif (
+                d == 5
+                and stack[1] == "Launchers"
+                and stack[3] == "Connections"
+                and node["alts"]
+                and node["alts"][-1]["c"]
+            ):
                 if k == "SID":
                     node["alts"][-1]["c"][-1][0] = v
                 elif k == "Name":
@@ -89,7 +140,9 @@ def milestones_from_paksrc(pick):
         for fn in sorted(fs):
             if not fn.endswith(".cfg"):
                 continue
-            with open(os.path.join(dp, fn), encoding="utf-8-sig", errors="replace") as f:
+            with open(
+                os.path.join(dp, fn), encoding="utf-8-sig", errors="replace"
+            ) as f:
                 for ln in f:
                     m = rx.search(ln)
                     if m:
@@ -162,7 +215,9 @@ def to_player(n):
     if n["type"] != "ItemAdd" or not n.get("ItemSID"):
         return False
     g = n.get("TargetQuestGuid", "")
-    return n.get("AddToPlayerStash", "").lower() != "true" and (not g or set(g) == {"A"})
+    return n.get("AddToPlayerStash", "").lower() != "true" and (
+        not g or set(g) == {"A"}
+    )
 
 
 def items(nodes, ev):
@@ -171,7 +226,10 @@ def items(nodes, ev):
         n = nodes[e]
         if n["type"] == "OnPlayerGetItemEvent" and n.get("ItemPrototypeSID"):
             c = n.get("ExpectedItemsCount", "1")
-            out.append("%s=%s:%s" % (e, n["ItemPrototypeSID"], c if c.isdigit() and int(c) > 0 else "1"))
+            out.append(
+                "%s=%s:%s"
+                % (e, n["ItemPrototypeSID"], c if c.isdigit() and int(c) > 0 else "1")
+            )
     return out
 
 
@@ -183,24 +241,42 @@ def djb2(s):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate s2u_qcatch.tsv from QuestNodePrototypes and milestone list")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_qcatch.tsv from QuestNodePrototypes and milestone list"
+    )
     ap.add_argument("pos_gd", nargs="?", default=None)
     ap.add_argument("pos_pick", nargs="?", default=None)
     ap.add_argument("pos_out", nargs="?", default=None)
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None)
-    ap.add_argument("--paksrc", default=None, help="QuestPick paksrc dir with ConsoleCommand = s2q L <sid>")
-    ap.add_argument("--milestones", default=None, help="File with milestone SIDs (column 0 per line); defaults to paksrc or existing data/s2u_qcatch.tsv")
+    ap.add_argument(
+        "--paksrc",
+        default=None,
+        help="QuestPick paksrc dir with ConsoleCommand = s2q L <sid>",
+    )
+    ap.add_argument(
+        "--milestones",
+        default=None,
+        help="File with milestone SIDs (column 0 per line); defaults to paksrc or existing data/s2u_qcatch.tsv",
+    )
     ap.add_argument("--out", default=None)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or s2cfg.default_gamedata())
-    pick = a.paksrc or a.pos_pick or s2cfg.default_paksrc("QuestPick/QuestNodePrototypes")
+    pick = (
+        a.paksrc or a.pos_pick or s2cfg.default_paksrc("QuestPick/QuestNodePrototypes")
+    )
     out = a.out or a.pos_out or OUT
     if not os.path.exists(gd):
-        sys.exit("GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+        sys.exit(
+            "GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
+            % gd
+        )
     paths = s2cfg.quest_paths(gd)
     if not paths:
-        sys.exit("no QuestNodePrototypes found under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+        sys.exit(
+            "no QuestNodePrototypes found under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
+            % gd
+        )
     nodes = {}
     for p in paths:
         parse(p, nodes)
@@ -224,7 +300,16 @@ def main(argv=None):
             it = items(nodes, ev)
             adds += add
             gets += len(it)
-            rows.append("%s\t%s\t%s\t%s\t%s\n" % (s, nodes[s]["q"], " ".join(ev) or "-", "A" if add else "-", " ".join(it) or "-"))
+            rows.append(
+                "%s\t%s\t%s\t%s\t%s\n"
+                % (
+                    s,
+                    nodes[s]["q"],
+                    " ".join(ev) or "-",
+                    "A" if add else "-",
+                    " ".join(it) or "-",
+                )
+            )
         else:
             none += 1
     hs = {}
@@ -237,7 +322,10 @@ def main(argv=None):
     txt = "".join(rows)
     if s2cfg.write_or_check(out, txt, a.check):
         sys.exit(1)
-    print("%d nodes, %d milestones, %d rows (%d ItemAdd to the player, %d item events), %d without, %d not in GameData -> %s" % (len(nodes), len(mile), len(rows), adds, gets, none, miss, out))
+    print(
+        "%d nodes, %d milestones, %d rows (%d ItemAdd to the player, %d item events), %d without, %d not in GameData -> %s"
+        % (len(nodes), len(mile), len(rows), adds, gets, none, miss, out)
+    )
 
 
 if __name__ == "__main__":

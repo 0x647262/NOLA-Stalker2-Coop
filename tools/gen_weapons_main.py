@@ -1,4 +1,5 @@
 """Generate data/weapons_main.tsv, data/diff_weapon_mult_main.tsv, and data/s2u_wshot.tsv from GameData."""
+
 from __future__ import annotations
 
 import argparse
@@ -99,11 +100,26 @@ def _mesh_family(mesh_path: str, chain: list[str]) -> str:
     return "A"
 
 
-def build(gd: str) -> tuple[list[tuple[str, list[float]]], list[tuple[str, float]], list[tuple[str, str, str, float]]]:
-    cws = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "CharacterWeaponSettingsPrototypes")))
-    wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
+def build(
+    gd: str,
+) -> tuple[
+    list[tuple[str, list[float]]],
+    list[tuple[str, float]],
+    list[tuple[str, str, str, float]],
+]:
+    cws = s2cfg.load_cfg(
+        s2cfg.cfg_sources(
+            gd, os.path.join("WeaponData", "CharacterWeaponSettingsPrototypes")
+        )
+    )
+    wgs = s2cfg.load_cfg(
+        s2cfg.cfg_sources(
+            gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")
+        )
+    )
     ip_paths = [
-        p for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
+        p
+        for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
         if os.path.basename(p).lower() != "questitemprototypes.cfg"
     ]
     items = s2cfg.load_cfg(ip_paths)
@@ -112,7 +128,11 @@ def build(gd: str) -> tuple[list[tuple[str, list[float]]], list[tuple[str, float
 
     by_sk: dict[str, list[tuple[int, str, str, list[str]]]] = {}
     for key, node in items.items():
-        if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
+        if (
+            key.startswith("[")
+            or "Template" in key
+            or key.lower().endswith(("patch", "_patch"))
+        ):
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
@@ -123,9 +143,14 @@ def build(gd: str) -> tuple[list[tuple[str, list[float]]], list[tuple[str, float
         msid = s2cfg.resolve_get(items, key, "MeshPrototypeSID", default="")
         if not msid or msid not in meshes:
             continue
-        if s2cfg.resolve_get(meshes, msid, "MeshType", default="") != "EMeshSubType::Skeletal":
+        if (
+            s2cfg.resolve_get(meshes, msid, "MeshType", default="")
+            != "EMeshSubType::Skeletal"
+        ):
             continue
-        mpath = s2cfg.asset_path(s2cfg.resolve_get(meshes, msid, "MeshPath", default=""))
+        mpath = s2cfg.asset_path(
+            s2cfg.resolve_get(meshes, msid, "MeshPath", default="")
+        )
         sk = s2cfg.asset_name(mpath)
         if not sk:
             continue
@@ -167,7 +192,9 @@ def build(gd: str) -> tuple[list[tuple[str, list[float]]], list[tuple[str, float
     for key in sorted(diffs.keys()):
         if key in DIFF_SKIP or key.endswith("_Xbox"):
             continue
-        val = s2cfg.resolve_get(diffs, key, "EnvironmentDifficulty", "Weapon_BaseDamage", default=None)
+        val = s2cfg.resolve_get(
+            diffs, key, "EnvironmentDifficulty", "Weapon_BaseDamage", default=None
+        )
         if val is not None:
             diff_rows.append((key, _parse_num(val)))
 
@@ -208,7 +235,9 @@ def render_wshot(wshots: list[tuple[str, str, str, float]]) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Generate weapons_main.tsv, diff_weapon_mult_main.tsv, s2u_wshot.tsv")
+    ap = argparse.ArgumentParser(
+        description="Generate weapons_main.tsv, diff_weapon_mult_main.tsv, s2u_wshot.tsv"
+    )
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
     ap.add_argument("--check", action="store_true")

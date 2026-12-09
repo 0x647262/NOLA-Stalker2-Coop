@@ -1,4 +1,5 @@
 """Shared UE animation JSON export helpers for gen_wrl_tab.py and gen_wsh_tab.py."""
+
 import glob
 import json
 import os

@@ -60,7 +60,18 @@ def geometry_from_props(p):
     if p.get("SpawnType") != "ESpawnType::Trigger":
         return None
     try:
-        v = [float(p[k]) for k in ("PositionX", "PositionY", "PositionZ", "RotatorAngleYaw", "ScaleX", "ScaleY", "ScaleZ")]
+        v = [
+            float(p[k])
+            for k in (
+                "PositionX",
+                "PositionY",
+                "PositionZ",
+                "RotatorAngleYaw",
+                "ScaleX",
+                "ScaleY",
+                "ScaleZ",
+            )
+        ]
     except (KeyError, ValueError):
         return None
     shape = p.get("TriggerShape", "ETriggerShape::Box").split("::")[-1]
@@ -119,7 +130,9 @@ def num(x):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Annotate TriggerQuestGuid and append _CondTrigger rows to s2u_triggers.tsv")
+    ap = argparse.ArgumentParser(
+        description="Annotate TriggerQuestGuid and append _CondTrigger rows to s2u_triggers.tsv"
+    )
     ap.add_argument("pos_qn", nargs="?", default=None)
     ap.add_argument("pos_sp", nargs="?", default=None)
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=GD)
@@ -164,9 +177,27 @@ def main(argv=None):
         v, shape = gm
         used[node] = used.get(node, 0) + 1
         name = node + SUFFIX + ("" if used[node] == 1 else f"_{used[node]}")
-        res.append("\t".join([name, quest, num(v[0]), num(v[1]), num(v[2]), num(v[3]), num(v[4]), num(v[5]), num(v[6]), shape, guid]))
+        res.append(
+            "\t".join(
+                [
+                    name,
+                    quest,
+                    num(v[0]),
+                    num(v[1]),
+                    num(v[2]),
+                    num(v[3]),
+                    num(v[4]),
+                    num(v[5]),
+                    num(v[6]),
+                    shape,
+                    guid,
+                ]
+            )
+        )
     s2cfg.write_or_check(out_path, "\n".join(res) + "\n", False)
-    print(f"gen_trigguid: {len(res)} rows, {hit} with TriggerQuestGuid, {len(g)} guid nodes; {len(res) - base} {SUFFIX} rows added, {miss} cond guids without trigger geometry -> {out_path}")
+    print(
+        f"gen_trigguid: {len(res)} rows, {hit} with TriggerQuestGuid, {len(g)} guid nodes; {len(res) - base} {SUFFIX} rows added, {miss} cond guids without trigger geometry -> {out_path}"
+    )
 
 
 if __name__ == "__main__":

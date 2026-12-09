@@ -14,6 +14,7 @@ applies STALKER 2 {bpatch} / {bskipref} / {refkey} / removenode / [*] semantics 
 nested struct AST with subtable-scoped refkey resolution, and writes a clean merged
 GameData tree (with DLC folded in and no duplicate sibling DLCGameData).
 """
+
 import argparse
 import collections
 import hashlib
@@ -27,16 +28,29 @@ import tempfile
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 
-STRUCT_BEGIN_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?\s*$")
-REMOVE_COLON_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*removenode\s*$", re.IGNORECASE)
+STRUCT_BEGIN_RE = re.compile(
+    r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?\s*$"
+)
+REMOVE_COLON_RE = re.compile(
+    r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*removenode\s*$", re.IGNORECASE
+)
 KV_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*=\s*(.*)$")
 IDX_RE = re.compile(r"^\[(\d+)\]$")
 
 # Subtables whose files live under a subfolder and MUST stay distinct (never flattened together!)
 SUBTABLE_PATTERNS = (
-    ("WeaponData/WeaponGeneralSetupPrototypes", ("weapongeneralsetupprototypes", "weapongeneralsetup")),
-    ("WeaponData/CharacterWeaponSettingsPrototypes", ("characterweaponsettingsprototypes", "characterweaponsettings")),
-    ("WeaponData/WeaponAttributesPrototypes", ("weaponattributesprototypes", "weaponattributes")),
+    (
+        "WeaponData/WeaponGeneralSetupPrototypes",
+        ("weapongeneralsetupprototypes", "weapongeneralsetup"),
+    ),
+    (
+        "WeaponData/CharacterWeaponSettingsPrototypes",
+        ("characterweaponsettingsprototypes", "characterweaponsettings"),
+    ),
+    (
+        "WeaponData/WeaponAttributesPrototypes",
+        ("weaponattributesprototypes", "weaponattributes"),
+    ),
     ("ItemPrototypes/QuestItemPrototypes", ("questitemprototypes",)),
 )
 
@@ -160,7 +174,12 @@ class CfgStruct:
 
     def __init__(self, name, meta=None):
         self.name = name
-        self.meta = meta or {"bpatch": False, "bskipref": False, "refurl": None, "refkey": None}
+        self.meta = meta or {
+            "bpatch": False,
+            "bskipref": False,
+            "refurl": None,
+            "refkey": None,
+        }
         self.items = collections.OrderedDict()
 
     def clone(self):
@@ -323,7 +342,9 @@ def merge_inherited_struct(parent, child):
                 out.items[nk] = val
             continue
         if isinstance(val, CfgStruct):
-            if val.meta.get("bskipref") or not isinstance(out.items.get(raw_k), CfgStruct):
+            if val.meta.get("bskipref") or not isinstance(
+                out.items.get(raw_k), CfgStruct
+            ):
                 c = val.clone()
                 c.meta["bpatch"] = False
                 c.meta["bskipref"] = False
@@ -401,21 +422,35 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
         pak_manifest.append((pname, sz, sha256_file(pak)))
         if sz <= 500:
             continue
-        u_dir = os.path.join(work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}")
+        u_dir = os.path.join(
+            work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}"
+        )
         os.makedirs(u_dir, exist_ok=True)
-        r = subprocess.run([repak, "unpack", "-q", "-f", "-o", u_dir, pak], capture_output=True, text=True)
+        r = subprocess.run(
+            [repak, "unpack", "-q", "-f", "-o", u_dir, pak],
+            capture_output=True,
+            text=True,
+        )
         if r.returncode != 0:
-            sys.exit("ERROR: repak unpack failed on %s: %s" % (pname, (r.stderr or r.stdout).strip()[:200]))
+            sys.exit(
+                "ERROR: repak unpack failed on %s: %s"
+                % (pname, (r.stderr or r.stdout).strip()[:200])
+            )
 
         has_bin = any(
-            f.lower().endswith(".cfg.bin")
-            for _, _, fs in os.walk(u_dir)
-            for f in fs
+            f.lower().endswith(".cfg.bin") for _, _, fs in os.walk(u_dir) for f in fs
         )
         if has_bin:
-            br = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir], capture_output=True, text=True)
+            br = subprocess.run(
+                [sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir],
+                capture_output=True,
+                text=True,
+            )
             if br.returncode != 0:
-                msg = "bin2cfg failed on %s: %s" % (pname, (br.stderr or br.stdout).strip()[-200:])
+                msg = "bin2cfg failed on %s: %s" % (
+                    pname,
+                    (br.stderr or br.stdout).strip()[-200:],
+                )
                 if skip_bad_bin:
                     print("WARN:", msg, file=sys.stderr)
                 else:
@@ -475,7 +510,10 @@ def base_files_for_subtable(gamedata, subtable):
                             continue
                         full = os.path.join(r, fn)
                         # Keep QuestItemPrototypes.cfg out of base ItemPrototypes!
-                        if subtable == "ItemPrototypes" and fn.lower() == "questitemprototypes.cfg":
+                        if (
+                            subtable == "ItemPrototypes"
+                            and fn.lower() == "questitemprototypes.cfg"
+                        ):
                             continue
                         files.append(full)
     return files
@@ -528,7 +566,9 @@ def resolve_refkey_scoped(node, subtable, db, patch_templates=None, depth=0):
         normalize_wildcards(c)
         return c
 
-    resolved_parent = resolve_refkey_scoped(parent, tgt_sub, db, patch_templates, depth + 1)
+    resolved_parent = resolve_refkey_scoped(
+        parent, tgt_sub, db, patch_templates, depth + 1
+    )
     merged = merge_inherited_struct(resolved_parent, node)
     # Preserve refkey so downstream generators (gen_weapons_main chain depth, gen_loot_sids MoneyCardTemplate)
     # keep accurate inheritance chains! Normalize @BaseGame/... refurl to canonical form only when target is same group.
@@ -540,7 +580,9 @@ def resolve_refkey_scoped(node, subtable, db, patch_templates=None, depth=0):
     return merged
 
 
-def apply_bpatch_with_templates(tgt, patch, subtable, patch_templates, stats, seen=None):
+def apply_bpatch_with_templates(
+    tgt, patch, subtable, patch_templates, stats, seen=None
+):
     """Apply a {bpatch} block, first applying any refkey patch template chain."""
     if seen is None:
         seen = set()
@@ -549,7 +591,9 @@ def apply_bpatch_with_templates(tgt, patch, subtable, patch_templates, stats, se
         tpl = patch_templates.get(subtable, {}).get(rk)
         if tpl is not None and tpl is not patch:
             seen.add(rk)
-            apply_bpatch_with_templates(tgt, tpl, subtable, patch_templates, stats, seen)
+            apply_bpatch_with_templates(
+                tgt, tpl, subtable, patch_templates, stats, seen
+            )
     apply_bpatch(tgt, patch, stats)
 
 
@@ -584,34 +628,46 @@ def write_subtable(out_gamedata, subtable, store):
         fh.write("\n".join(lines) + "\n")
 
 
-def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run=False, skip_bad_bin=False):
+def merge_mods_into_gamedata(
+    base_gamedata, mods_dir, out_gamedata=None, dry_run=False, skip_bad_bin=False
+):
     sys.path.insert(0, TOOLS)
     import repak_bootstrap
+
     repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
 
     work = tempfile.mkdtemp(prefix="nola_modov_")
     try:
-        pak_manifest, mod_cfgs = collect_mod_cfgs(mods_dir, repak, work, skip_bad_bin=skip_bad_bin)
+        pak_manifest, mod_cfgs = collect_mod_cfgs(
+            mods_dir, repak, work, skip_bad_bin=skip_bad_bin
+        )
 
         # Lazy loading: only load subtables actually touched by mods (plus QuestNodePrototypes if writing merged output)
         touched = sorted({sub for _, sub, _, _ in mod_cfgs})
         load_list = list(touched)
         if not dry_run and out_gamedata:
             # Discover and fold ALL DLCGameData subtables into out_gamedata so no sibling DLCGameData copy is needed
-            dlc_root = os.path.join(os.path.dirname(os.path.abspath(base_gamedata)), "DLCGameData")
+            dlc_root = os.path.join(
+                os.path.dirname(os.path.abspath(base_gamedata)), "DLCGameData"
+            )
             if os.path.isdir(dlc_root):
                 for r, _, fs in os.walk(dlc_root):
                     for fn in fs:
                         if not fn.lower().endswith(".cfg"):
                             continue
-                        rel = os.path.relpath(os.path.join(r, fn), dlc_root).replace("\\", "/")
+                        rel = os.path.relpath(os.path.join(r, fn), dlc_root).replace(
+                            "\\", "/"
+                        )
                         st = classify_subtable(rel)
                         if st and st not in load_list:
                             load_list.append(st)
             if "QuestNodePrototypes" not in load_list:
                 load_list.append("QuestNodePrototypes")
 
-        if "ItemPrototypes/QuestItemPrototypes" in load_list and "ItemPrototypes" not in load_list:
+        if (
+            "ItemPrototypes/QuestItemPrototypes" in load_list
+            and "ItemPrototypes" not in load_list
+        ):
             load_list.append("ItemPrototypes")
 
         db = load_subtables(base_gamedata, load_list)
@@ -622,7 +678,9 @@ def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run
         patched_by_sub = collections.defaultdict(set)
         replaced_by_sub = collections.defaultdict(set)
         missing_bpatch = collections.defaultdict(list)
-        patch_templates = collections.defaultdict(dict)  # subtable -> {sid -> CfgStruct}
+        patch_templates = collections.defaultdict(
+            dict
+        )  # subtable -> {sid -> CfgStruct}
 
         for pname, sub, rel, txt in mod_cfgs:
             store = db.setdefault(sub, collections.OrderedDict())
@@ -639,7 +697,11 @@ def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run
                 if node.meta.get("bpatch"):
                     tgt = store.get(name)
                     tgt_sub = sub
-                    if tgt is None and sub == "ItemPrototypes/QuestItemPrototypes" and name in db.get("ItemPrototypes", {}):
+                    if (
+                        tgt is None
+                        and sub == "ItemPrototypes/QuestItemPrototypes"
+                        and name in db.get("ItemPrototypes", {})
+                    ):
                         tgt = db["ItemPrototypes"][name]
                         tgt_sub = "ItemPrototypes"
                     if tgt is None:
@@ -660,8 +722,14 @@ def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run
                         replaced_by_sub[sub].add(name)
                         stats["full_replaced"] += 1
                     else:
-                        ty = resolved.items.get("Type") or resolved.items.get("NodeType") or ""
-                        new_by_sub[sub].append((name, pname, ty if isinstance(ty, str) else ""))
+                        ty = (
+                            resolved.items.get("Type")
+                            or resolved.items.get("NodeType")
+                            or ""
+                        )
+                        new_by_sub[sub].append(
+                            (name, pname, ty if isinstance(ty, str) else "")
+                        )
                         stats["new_proto"] += 1
 
         report = {
@@ -689,9 +757,19 @@ def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run
 
             # Record vanilla QuestNodePrototypes SIDs and mod pak manifest next to out_gamedata
             meta_dir = os.path.dirname(out_gd)
-            with open(os.path.join(meta_dir, "vanilla_quest_sids.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            with open(
+                os.path.join(meta_dir, "vanilla_quest_sids.txt"),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as fh:
                 fh.writelines(s + "\n" for s in sorted(vanilla_quest_sids))
-            with open(os.path.join(meta_dir, "mod_build_manifest.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            with open(
+                os.path.join(meta_dir, "mod_build_manifest.txt"),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as fh:
                 for pname, sz, h in pak_manifest:
                     fh.write(f"{h}  {sz}  {pname}\n")
 
@@ -704,14 +782,22 @@ def print_report(rep):
     print("MOD OVERLAY SUMMARY")
     print(f"  paks scanned      : {rep['paks_found']}")
     print(f"  mod .cfg read     : {rep['mod_cfgs_read']}")
-    print(f"  subtables touched : {len(rep['subtables_touched'])} ({', '.join(rep['subtables_touched'])})")
+    print(
+        f"  subtables touched : {len(rep['subtables_touched'])} ({', '.join(rep['subtables_touched'])})"
+    )
     st = rep["stats"]
     print(f"  new prototypes    : {st.get('new_proto', 0)}")
-    print(f"  bpatch applied    : {st.get('bpatch_applied', 0)} (scalar={st.get('scalar_patch', 0)}, bskipref={st.get('bskipref_replace', 0)}, removenode={st.get('removenode', 0)}, wildcard={st.get('wildcard_append', 0)})")
+    print(
+        f"  bpatch applied    : {st.get('bpatch_applied', 0)} (scalar={st.get('scalar_patch', 0)}, bskipref={st.get('bskipref_replace', 0)}, removenode={st.get('removenode', 0)}, wildcard={st.get('wildcard_append', 0)})"
+    )
     print(f"  full replacements : {st.get('full_replaced', 0)}")
     print(f"  bpatch templates  : {st.get('bpatch_template_only', 0)}")
     print(f"  bpatch unmatched  : {st.get('bpatch_unmatched', 0)}")
-    for sub in sorted(set(rep["new_by_sub"]) | set(rep["patched_counts"]) | set(rep["replaced_counts"])):
+    for sub in sorted(
+        set(rep["new_by_sub"])
+        | set(rep["patched_counts"])
+        | set(rep["replaced_counts"])
+    ):
         nw = rep["new_by_sub"].get(sub, [])
         pt = rep["patched_counts"].get(sub, 0)
         rp = rep["replaced_counts"].get(sub, 0)
@@ -723,14 +809,48 @@ def print_report(rep):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Overlay STALKER 2 mod paks ({bpatch} + new protos) onto decoded GameData.")
-    ap.add_argument("--gamedata", default=os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData"))
-    ap.add_argument("--mods-dir", required=True, help="Directory of mod .pak files (e.g. ~mods)")
-    ap.add_argument("--out", default="", help="Output merged GameData directory (omit with --dry-run)")
-    ap.add_argument("--dry-run", action="store_true", help="Analyze and print report without writing merged files")
-    ap.add_argument("--skip-bad-bin", action="store_true", help="Warn instead of failing if a mod .cfg.bin fails decode")
+    ap = argparse.ArgumentParser(
+        description="Overlay STALKER 2 mod paks ({bpatch} + new protos) onto decoded GameData."
+    )
+    ap.add_argument(
+        "--gamedata",
+        default=os.path.join(
+            REPO,
+            ".tools",
+            "gamedata",
+            "cfg",
+            "Stalker2",
+            "Content",
+            "GameLite",
+            "GameData",
+        ),
+    )
+    ap.add_argument(
+        "--mods-dir", required=True, help="Directory of mod .pak files (e.g. ~mods)"
+    )
+    ap.add_argument(
+        "--out",
+        default="",
+        help="Output merged GameData directory (omit with --dry-run)",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Analyze and print report without writing merged files",
+    )
+    ap.add_argument(
+        "--skip-bad-bin",
+        action="store_true",
+        help="Warn instead of failing if a mod .cfg.bin fails decode",
+    )
     a = ap.parse_args()
-    rep = merge_mods_into_gamedata(a.gamedata, a.mods_dir, out_gamedata=a.out or None, dry_run=a.dry_run, skip_bad_bin=a.skip_bad_bin)
+    rep = merge_mods_into_gamedata(
+        a.gamedata,
+        a.mods_dir,
+        out_gamedata=a.out or None,
+        dry_run=a.dry_run,
+        skip_bad_bin=a.skip_bad_bin,
+    )
     print_report(rep)
 
 

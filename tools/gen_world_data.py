@@ -1,4 +1,5 @@
 """Generate data/s2u_destruct.tsv, data/s2u_artspawn.tsv, and data/s2u_anomaly.tsv from GameData."""
+
 from __future__ import annotations
 
 import argparse
@@ -83,7 +84,11 @@ def build_destruct(gd: str) -> dict[str, dict[str, str]]:
                 at = act.get("ActionType", "")
                 acts.add(at)
                 opts = s2cfg.list_values(act.get("AssetOptions"))
-                ap = s2cfg.asset_path(opts[0].get("AssetPath", "")) if opts and isinstance(opts[0], dict) else ""
+                ap = (
+                    s2cfg.asset_path(opts[0].get("AssetPath", ""))
+                    if opts and isinstance(opts[0], dict)
+                    else ""
+                )
                 if at == "EDestructionActionType::PlayVisualEffect" and not fx and ap:
                     fx = ap
                 elif at == "EDestructionActionType::SetNewMesh" and not nm and ap:
@@ -115,7 +120,9 @@ def build_destruct(gd: str) -> dict[str, dict[str, str]]:
 
 def build_artspawn(gd: str) -> list[tuple[str, str, str, str, str, str]]:
     rows: list[tuple[str, str, str, str, str, str]] = []
-    for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
+    for key, _attrs, lines in s2cfg.iter_top_blocks(
+        s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
+    ):
         stype = psid = px = py = pz = ons = level = ""
         for ln in lines:
             if ln.startswith("SpawnType ="):
@@ -199,7 +206,9 @@ def render_anomaly(anom_map: dict[str, tuple[int, int, str, int]]) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Generate s2u_destruct.tsv, s2u_artspawn.tsv, s2u_anomaly.tsv")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_destruct.tsv, s2u_artspawn.tsv, s2u_anomaly.tsv"
+    )
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
     ap.add_argument("--check", action="store_true")

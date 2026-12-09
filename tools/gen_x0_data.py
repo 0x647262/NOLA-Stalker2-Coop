@@ -14,9 +14,17 @@ def rc_name(fn):
 
 
 def runtime_rows(data_dir):
-    lines = open(os.path.join(data_dir, RUNTIME), encoding="utf-8", newline="").read().split("\n")
+    lines = (
+        open(os.path.join(data_dir, RUNTIME), encoding="utf-8", newline="")
+        .read()
+        .split("\n")
+    )
     head = lines[0].rstrip("\r").split("\t")
-    rows = [dict(zip(head, l.rstrip("\r").split("\t") + [""] * len(head))) for l in lines[1:] if l.strip()]
+    rows = [
+        dict(zip(head, l.rstrip("\r").split("\t") + [""] * len(head)))
+        for l in lines[1:]
+        if l.strip()
+    ]
     return head, rows
 
 
@@ -56,16 +64,28 @@ def validate_and_render(data_dir=DATA, rc_out=None):
 
 
 def write_rc(data_dir=DATA, rc_out=None, check=False):
-    data_dir, rc_out, head, rows, emb, expected_rc = validate_and_render(data_dir, rc_out)
+    data_dir, rc_out, head, rows, emb, expected_rc = validate_and_render(
+        data_dir, rc_out
+    )
     if check:
         if not os.path.isfile(rc_out):
             raise SystemExit("missing rc file: %s" % rc_out)
-        actual_rc = open(rc_out, encoding="ascii", newline="").read().replace("\r\n", "\n")
+        actual_rc = (
+            open(rc_out, encoding="ascii", newline="").read().replace("\r\n", "\n")
+        )
         if actual_rc != expected_rc:
-            raise SystemExit("%s is out of date with %s (rerun tools/gen_x0_data.py)" % (rc_out, RUNTIME))
-        print("PASS gen_x0_data --check: %d runtime rows, %d class-a entries match %s" % (len(rows), len(emb), os.path.basename(rc_out)))
+            raise SystemExit(
+                "%s is out of date with %s (rerun tools/gen_x0_data.py)"
+                % (rc_out, RUNTIME)
+            )
+        print(
+            "PASS gen_x0_data --check: %d runtime rows, %d class-a entries match %s"
+            % (len(rows), len(emb), os.path.basename(rc_out))
+        )
         return
-    with open(os.path.join(data_dir, RUNTIME), "w", encoding="utf-8", newline="\n") as f:
+    with open(
+        os.path.join(data_dir, RUNTIME), "w", encoding="utf-8", newline="\n"
+    ) as f:
         f.write("\t".join(head) + "\n")
         f.writelines("\t".join(r[c] for c in head) + "\n" for r in rows)
     rc_dir = os.path.dirname(rc_out)
@@ -77,11 +97,27 @@ def write_rc(data_dir=DATA, rc_out=None, check=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Validate nola_runtime.tsv and generate s2x_data.rc.")
-    ap.add_argument("--rc", action="store_true", help="Accepted for backward compatibility")
-    ap.add_argument("--check", action="store_true", help="Validate nola_runtime.tsv and verify s2x_data.rc matches without writing")
-    ap.add_argument("--data-dir", default=DATA, help="Directory containing nola_runtime.tsv and class-a tables")
-    ap.add_argument("--rc-out", default=os.path.join(SRC, "s2x_data.rc"), help="Output path for s2x_data.rc")
+    ap = argparse.ArgumentParser(
+        description="Validate nola_runtime.tsv and generate s2x_data.rc."
+    )
+    ap.add_argument(
+        "--rc", action="store_true", help="Accepted for backward compatibility"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate nola_runtime.tsv and verify s2x_data.rc matches without writing",
+    )
+    ap.add_argument(
+        "--data-dir",
+        default=DATA,
+        help="Directory containing nola_runtime.tsv and class-a tables",
+    )
+    ap.add_argument(
+        "--rc-out",
+        default=os.path.join(SRC, "s2x_data.rc"),
+        help="Output path for s2x_data.rc",
+    )
     a = ap.parse_args()
     write_rc(a.data_dir, a.rc_out, check=a.check)
 

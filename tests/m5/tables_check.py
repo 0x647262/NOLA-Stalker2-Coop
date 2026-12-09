@@ -42,7 +42,9 @@ def main():
     lua.globals().BRIDGE = BRIDGE.replace("\\", "/")
     rows = lua.execute(DUMP)
     want = [rows[i] for i in range(1, len(rows) + 1)]
-    r = subprocess.run([EXE, "dump", DATA], capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run(
+        [EXE, "dump", DATA], capture_output=True, text=True, encoding="utf-8"
+    )
     got = sorted(x for x in r.stdout.split("\n") if x)
     want = sorted(want)
     counts = {}
@@ -55,7 +57,14 @@ def main():
         print("only lua: " + x[:200])
     for x in extra[:5]:
         print("only cpp: " + x[:200])
-    print("TABLES %s lua=%d cpp=%d" % ("OK" if not miss and not extra and len(want) == len(got) else "FAIL", len(want), len(got)))
+    print(
+        "TABLES %s lua=%d cpp=%d"
+        % (
+            "OK" if not miss and not extra and len(want) == len(got) else "FAIL",
+            len(want),
+            len(got),
+        )
+    )
     sys.exit(0 if not miss and not extra else 1)
 
 

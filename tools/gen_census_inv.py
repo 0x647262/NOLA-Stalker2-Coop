@@ -16,13 +16,19 @@ def render(text):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="data/invariants.tsv -> src/s2m_census_inv.inc (dev-only census invariant table)")
+    ap = argparse.ArgumentParser(
+        description="data/invariants.tsv -> src/s2m_census_inv.inc (dev-only census invariant table)"
+    )
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     with open(SRC, encoding="utf-8", newline="") as f:
         want = render(f.read())
     if a.check:
-        have = open(OUT, encoding="utf-8", newline="").read() if os.path.exists(OUT) else ""
+        have = (
+            open(OUT, encoding="utf-8", newline="").read()
+            if os.path.exists(OUT)
+            else ""
+        )
         if have != want:
             print("FAIL s2m_census_inv.inc is stale: run tools/gen_census_inv.py")
             return 1

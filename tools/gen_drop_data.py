@@ -44,7 +44,11 @@ def build(gd, loot_path):
         if sid not in items:
             continue
         m = s2cfg.resolve_merged(items, sid)
-        if is_true(m.get("Invisible")) or is_true(m.get("InvisibleInPlayerInventory")) or is_true(m.get("IsQuestItemPrototype")):
+        if (
+            is_true(m.get("Invisible"))
+            or is_true(m.get("InvisibleInPlayerInventory"))
+            or is_true(m.get("IsQuestItemPrototype"))
+        ):
             continue
         if m.get("ConsumableType") == "EConsumableType::Guitar":
             continue
@@ -63,7 +67,9 @@ def build(gd, loot_path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate s2u_drop.tsv from ItemPrototypes + MeshPrototypes + loot_sids.tsv")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_drop.tsv from ItemPrototypes + MeshPrototypes + loot_sids.tsv"
+    )
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=GAMEDATA)
     ap.add_argument("--loot", default=LOOT)
     ap.add_argument("--out", default=OUT)

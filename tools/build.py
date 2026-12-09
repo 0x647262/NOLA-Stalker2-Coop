@@ -5,6 +5,7 @@ Replaces cppbuild/build.bat, tools/ue4ss_env.bat, tools/nola_build_fast.bat,
 tools/nola_build_cached.bat, and tools/ue4ss_cache_build.bat with dynamic
 Visual Studio (vswhere), CMake, Ninja, Rust, and RE-UE4SS discovery.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -105,7 +106,12 @@ def find_vs(generator_override: str | None = None) -> dict[str, str | None]:
                 if isinstance(items, list):
                     for item in items:
                         ip = item.get("installationPath")
-                        if ip and (Path(ip) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat").is_file():
+                        if (
+                            ip
+                            and (
+                                Path(ip) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+                            ).is_file()
+                        ):
                             vs_dir = Path(ip)
                             vs_ver = item.get("installationVersion")
                             break
@@ -131,12 +137,16 @@ def find_vs(generator_override: str | None = None) -> dict[str, str | None]:
                 vs_dir = cand
                 break
 
-    vcvars = str(vs_dir / "VC" / "Auxiliary" / "Build" / "vcvars64.bat") if vs_dir else None
+    vcvars = (
+        str(vs_dir / "VC" / "Auxiliary" / "Build" / "vcvars64.bat") if vs_dir else None
+    )
 
     cmake_exe: str | None = None
     ninja_exe: str | None = None
     if vs_dir:
-        cm_root = vs_dir / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake"
+        cm_root = (
+            vs_dir / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake"
+        )
         bundled_cmake = cm_root / "CMake" / "bin" / "cmake.exe"
         bundled_ninja = cm_root / "Ninja" / "ninja.exe"
         if bundled_cmake.is_file():
@@ -169,7 +179,12 @@ def find_rustc(override: str | None = None) -> str | None:
     home = Path(os.environ.get("USERPROFILE") or str(Path.home()))
     for cand in (
         home / ".cargo" / "bin" / "rustc.exe",
-        home / ".rustup" / "toolchains" / "stable-x86_64-pc-windows-msvc" / "bin" / "rustc.exe",
+        home
+        / ".rustup"
+        / "toolchains"
+        / "stable-x86_64-pc-windows-msvc"
+        / "bin"
+        / "rustc.exe",
     ):
         if cand.is_file():
             return str(cand)
@@ -207,7 +222,10 @@ def apply_git_https_rewrite(env: dict[str, str]) -> bool:
     except ValueError:
         count = 0
     for i in range(count):
-        if env.get(f"GIT_CONFIG_KEY_{i}") == GIT_HTTPS_KEY and env.get(f"GIT_CONFIG_VALUE_{i}") == GIT_HTTPS_VAL:
+        if (
+            env.get(f"GIT_CONFIG_KEY_{i}") == GIT_HTTPS_KEY
+            and env.get(f"GIT_CONFIG_VALUE_{i}") == GIT_HTTPS_VAL
+        ):
             return True
     env[f"GIT_CONFIG_KEY_{count}"] = GIT_HTTPS_KEY
     env[f"GIT_CONFIG_VALUE_{count}"] = GIT_HTTPS_VAL
@@ -215,14 +233,19 @@ def apply_git_https_rewrite(env: dict[str, str]) -> bool:
     return True
 
 
-def build_tool_env(vs_info: dict[str, str | None], *, load_vcvars: bool) -> dict[str, str]:
+def build_tool_env(
+    vs_info: dict[str, str | None], *, load_vcvars: bool
+) -> dict[str, str]:
     env = dict(os.environ)
 
     if load_vcvars:
         vcvars = vs_info.get("vcvars64")
         if not vcvars or not Path(vcvars).is_file():
             raise RuntimeError("Visual Studio C++ toolchain (vcvars64.bat) not found")
-        already_x64 = bool(env.get("VSCMD_VER")) and env.get("VSCMD_ARG_TGT_ARCH", "").lower() == "x64"
+        already_x64 = (
+            bool(env.get("VSCMD_VER"))
+            and env.get("VSCMD_ARG_TGT_ARCH", "").lower() == "x64"
+        )
         if not already_x64:
             sentinel = "__NOLA_VCVARS_ENV_START__"
             cmd = f'call "{vcvars}" >nul && echo {sentinel} && set'
@@ -323,12 +346,19 @@ def check_env(
     if not vs_info["cmake"]:
         missing_required.append("cmake.exe")
     if missing_required:
-        print("ERROR: missing required build tools: " + ", ".join(missing_required), file=sys.stderr)
+        print(
+            "ERROR: missing required build tools: " + ", ".join(missing_required),
+            file=sys.stderr,
+        )
         return 1
     if not rustc:
-        print("WARN: rustc.exe not found (required when compiling RE-UE4SS from scratch)")
+        print(
+            "WARN: rustc.exe not found (required when compiling RE-UE4SS from scratch)"
+        )
     if not re_ue4ss_ok:
-        print("WARN: RE-UE4SS checkout not found yet (clone RE-UE4SS or set NOLA_RE_UE4SS_DIR before building)")
+        print(
+            "WARN: RE-UE4SS checkout not found yet (clone RE-UE4SS or set NOLA_RE_UE4SS_DIR before building)"
+        )
     print("OK: core MSVC + CMake toolchain ready")
     return 0
 
@@ -438,13 +468,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.dry_run:
         if not vs_info["vs_dir"] or not vs_info["vcvars64"]:
-            print("ERROR: Visual Studio C++ toolchain (vcvars64.bat) not found.", file=sys.stderr)
+            print(
+                "ERROR: Visual Studio C++ toolchain (vcvars64.bat) not found.",
+                file=sys.stderr,
+            )
             return 1
         if not vs_info["cmake"]:
-            print("ERROR: cmake.exe not found (install Visual Studio CMake tools or add cmake to PATH).", file=sys.stderr)
+            print(
+                "ERROR: cmake.exe not found (install Visual Studio CMake tools or add cmake to PATH).",
+                file=sys.stderr,
+            )
             return 1
         if args.fast and not vs_info["ninja"]:
-            print("ERROR: ninja.exe not found (required for --fast mode).", file=sys.stderr)
+            print(
+                "ERROR: ninja.exe not found (required for --fast mode).",
+                file=sys.stderr,
+            )
             return 1
         if not re_ue4ss_ok:
             print(
@@ -463,11 +502,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if re_ue4ss and (re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")):
+    if re_ue4ss and (
+        re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")
+    ):
         env["NOLA_RE_UE4SS_DIR"] = cmake_path(re_ue4ss)
 
     common_defs: list[str] = []
-    if re_ue4ss and (re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")):
+    if re_ue4ss and (
+        re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")
+    ):
         common_defs.append(f"-DNOLA_RE_UE4SS_DIR={cmake_path(re_ue4ss)}")
     if rustc:
         common_defs.append(f"-DRust_COMPILER={cmake_path(rustc)}")
@@ -505,7 +548,9 @@ def main(argv: list[str] | None = None) -> int:
                 "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded",
             ]
             if env.get("NOLA_SCCACHE"):
-                cfg_cmd.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER={cmake_path(env['NOLA_SCCACHE'])}")
+                cfg_cmd.append(
+                    f"-DCMAKE_CXX_COMPILER_LAUNCHER={cmake_path(env['NOLA_SCCACHE'])}"
+                )
             if env.get("NOLA_LINKER"):
                 cfg_cmd.append(f"-DCMAKE_LINKER={cmake_path(env['NOLA_LINKER'])}")
             cfg_cmd += [
@@ -555,7 +600,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[build.py] copy UE4SS cache {src_cfg} -> {dst_cfg}", flush=True)
             if not args.dry_run:
                 if not src_cfg.is_dir():
-                    print(f"ERROR: UE4SS cache directory not found: {src_cfg}", file=sys.stderr)
+                    print(
+                        f"ERROR: UE4SS cache directory not found: {src_cfg}",
+                        file=sys.stderr,
+                    )
                     return 1
                 shutil.copytree(src_cfg, dst_cfg, dirs_exist_ok=True)
 
@@ -578,7 +626,17 @@ def main(argv: list[str] | None = None) -> int:
         build_dir = args.build_dir or "Output"
         target = args.target or "UE4SS"
 
-        cfg_cmd = [cmake_exe, "-S", "src", "-B", build_dir, "-G", generator, "-A", "x64"]
+        cfg_cmd = [
+            cmake_exe,
+            "-S",
+            "src",
+            "-B",
+            build_dir,
+            "-G",
+            generator,
+            "-A",
+            "x64",
+        ]
         cfg_cmd += common_defs + list(args.cmake_arg)
         rc = run_step(cfg_cmd, cwd=cache_dir, env=env, dry_run=args.dry_run)
         if rc != 0:
@@ -598,7 +656,11 @@ def main(argv: list[str] | None = None) -> int:
         return run_step(build_cmd, cwd=cache_dir, env=env, dry_run=args.dry_run)
 
     # Default mode (replaces cppbuild/build.bat)
-    cppbuild_dir = Path(args.cppbuild_dir).resolve() if args.cppbuild_dir else (REPO_ROOT / "cppbuild")
+    cppbuild_dir = (
+        Path(args.cppbuild_dir).resolve()
+        if args.cppbuild_dir
+        else (REPO_ROOT / "cppbuild")
+    )
     build_dir = args.build_dir or "Output"
     target = args.target or "NolaNative"
 

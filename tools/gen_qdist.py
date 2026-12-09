@@ -26,11 +26,24 @@ def scan(paths):
         def flush():
             if cur and ntype == "Condition" and ncond == 1 and dist == 1:
                 try:
-                    if (p.get("TargetCharacter") == PLAYER and p.get("ConditionComparance") in ("Less", "LessOrEqual")
-                            and p.get("ConditionCheckType", "And") == "And"):
-                        if float(p["X"]) == 0 and float(p["Y"]) == 0 and float(p["Z"]) == 0:
+                    if (
+                        p.get("TargetCharacter") == PLAYER
+                        and p.get("ConditionComparance") in ("Less", "LessOrEqual")
+                        and p.get("ConditionCheckType", "And") == "And"
+                    ):
+                        if (
+                            float(p["X"]) == 0
+                            and float(p["Y"]) == 0
+                            and float(p["Z"]) == 0
+                        ):
                             raise ValueError
-                        out[cur] = (p["QuestSID"], float(p["X"]), float(p["Y"]), float(p["Z"]), float(p["NumericValue"]))
+                        out[cur] = (
+                            p["QuestSID"],
+                            float(p["X"]),
+                            float(p["Y"]),
+                            float(p["Z"]),
+                            float(p["NumericValue"]),
+                        )
                 except (KeyError, ValueError):
                     pass
 
@@ -55,14 +68,23 @@ def scan(paths):
                     dist += v.endswith("::DistanceToPoint")
                 elif k == "ConditionComparance" or k == "ConditionCheckType":
                     p[k] = v.split("::")[-1]
-                elif k in ("TargetCharacter", "QuestSID", "NumericValue", "X", "Y", "Z"):
+                elif k in (
+                    "TargetCharacter",
+                    "QuestSID",
+                    "NumericValue",
+                    "X",
+                    "Y",
+                    "Z",
+                ):
                     p.setdefault(k, v)
         flush()
     return out
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Append _CondDist rows from QuestNodePrototypes to s2u_triggers.tsv")
+    ap = argparse.ArgumentParser(
+        description="Append _CondDist rows from QuestNodePrototypes to s2u_triggers.tsv"
+    )
     ap.add_argument("pos_qn", nargs="?", default=None)
     ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=GD)
     ap.add_argument("--in", dest="inp", default=TSV)
@@ -75,10 +97,29 @@ def main(argv=None):
     out_path = a.out or a.inp
     nodes = scan(paths)
     with open(a.inp, encoding="utf-8", newline="") as h:
-        rows = [ln for ln in h.read().splitlines() if ln.split("\t")[0].endswith(SUFFIX) is False]
+        rows = [
+            ln
+            for ln in h.read().splitlines()
+            if ln.split("\t")[0].endswith(SUFFIX) is False
+        ]
     for sid in sorted(nodes):
         q, x, y, z, r = nodes[sid]
-        rows.append("\t".join([sid + SUFFIX, q, f"{x:.1f}", f"{y:.1f}", f"{z:.1f}", "0.0", f"{r:.1f}", f"{r:.1f}", f"{r:.1f}", "Dist"]))
+        rows.append(
+            "\t".join(
+                [
+                    sid + SUFFIX,
+                    q,
+                    f"{x:.1f}",
+                    f"{y:.1f}",
+                    f"{z:.1f}",
+                    "0.0",
+                    f"{r:.1f}",
+                    f"{r:.1f}",
+                    f"{r:.1f}",
+                    "Dist",
+                ]
+            )
+        )
     s2cfg.write_or_check(out_path, "\n".join(rows) + "\n", False)
     print(f"gen_qdist: {len(nodes)} {SUFFIX} rows ({len(rows)} total) -> {out_path}")
 

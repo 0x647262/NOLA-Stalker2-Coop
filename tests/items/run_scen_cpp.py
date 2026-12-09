@@ -14,7 +14,11 @@ for sp in sorted((here / "scen_cpp").glob("*.txt")):
     if only and sp.stem not in only:
         continue
     root = Path(tempfile.mkdtemp(prefix="s2items_"))
-    r = subprocess.run([str(exe), str(sp), str(root) + "\\", str(loot), str(qtsv)], capture_output=True, text=True)
+    r = subprocess.run(
+        [str(exe), str(sp), str(root) + "\\", str(loot), str(qtsv)],
+        capture_output=True,
+        text=True,
+    )
     out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
     ep = sp.with_suffix(".expect")
     if bless:

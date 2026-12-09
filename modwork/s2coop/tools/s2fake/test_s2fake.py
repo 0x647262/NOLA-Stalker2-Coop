@@ -17,13 +17,18 @@ NET_TOOL = os.environ.get("S2_NET_TOOL", "")
 def mklog(store):
     def log(m):
         store.append(m)
+
     return log
 
 
 def peer_args(**kw):
     argv = ["--peer", "127.0.0.1:1", "--name", kw.pop("name", "t")]
     for k, v in kw.items():
-        argv += ["--" + k.replace("_", "-")] if v is True else ["--" + k.replace("_", "-"), str(v)]
+        argv += (
+            ["--" + k.replace("_", "-")]
+            if v is True
+            else ["--" + k.replace("_", "-"), str(v)]
+        )
     return fakepeer.args(argv)
 
 
@@ -36,7 +41,12 @@ def hub_args(**kw):
 
 class Codec(unittest.TestCase):
     def test_roundtrip(self):
-        o = {"v": 2, "sid": "1-2", "x1": "W1~~#H:client,a,b,Medium,ab12#L:a,100,100", "u": "é"}
+        o = {
+            "v": 2,
+            "sid": "1-2",
+            "x1": "W1~~#H:client,a,b,Medium,ab12#L:a,100,100",
+            "u": "é",
+        }
         t, back = P.unpack(P.pack(P.T_HDR, o))
         self.assertEqual(t, P.T_HDR)
         self.assertEqual(back, o)
@@ -53,7 +63,12 @@ class Codec(unittest.TestCase):
             P.unpack(b"S2\x01\x01xx")
 
     def test_sxc(self):
-        d = b"S2\x02\x06" + (7).to_bytes(8, "little") + (3).to_bytes(4, "little") + b"abc"
+        d = (
+            b"S2\x02\x06"
+            + (7).to_bytes(8, "little")
+            + (3).to_bytes(4, "little")
+            + b"abc"
+        )
         t, o = P.unpack(d)
         self.assertEqual((t, o["wid"], o["i"], o["n"]), (P.T_SXC, 7, 3, 3))
 
@@ -61,13 +76,25 @@ class Codec(unittest.TestCase):
 class Tags(unittest.TestCase):
     def test_rules(self):
         x1 = "W1~~#H:host,a,b,c,d#L:a,1,1#D2:x#lower:no#9X:no#AS:ab.3#E:"
-        self.assertEqual(P.tags(x1), [("H", "host,a,b,c,d"), ("L", "a,1,1"), ("D2", "x"), ("AS", "ab.3"), ("E", "")])
+        self.assertEqual(
+            P.tags(x1),
+            [
+                ("H", "host,a,b,c,d"),
+                ("L", "a,1,1"),
+                ("D2", "x"),
+                ("AS", "ab.3"),
+                ("E", ""),
+            ],
+        )
         self.assertEqual(P.lead(x1), "W1~~")
         self.assertEqual(P.hello(x1)["nonce"], "d")
 
     def test_filter(self):
         x1 = "W1~~#H:client,a,b,c,n#L:w,15,100#QN:c,1,X#G:1;1,2,3;A;B#MV:1,0,0"
-        self.assertEqual(P.filter_x1(x1, {"@W", "H", "L", "MV"}), "W1~~#H:client,a,b,c,n#L:w,15,100#MV:1,0,0")
+        self.assertEqual(
+            P.filter_x1(x1, {"@W", "H", "L", "MV"}),
+            "W1~~#H:client,a,b,c,n#L:w,15,100#MV:1,0,0",
+        )
         self.assertEqual(P.filter_x1(x1, {"L"}), "#L:w,15,100")
 
     def test_table(self):
@@ -82,12 +109,19 @@ class Tags(unittest.TestCase):
 
 
 class Peer(unittest.TestCase):
-    def host_hdr(self, f=1, sid="h1", x1="W1~~#H:host,v37,b205,Medium,abc#L:a,100,100#AS:abc.4"):
-        return P.pack(P.T_HDR, P.snapshot(sid, f, 1.0, 1000, 2000, 300, 0, 0, 0, 100.0, 100.0, 3, x1))
+    def host_hdr(
+        self, f=1, sid="h1", x1="W1~~#H:host,v37,b205,Medium,abc#L:a,100,100#AS:abc.4"
+    ):
+        return P.pack(
+            P.T_HDR,
+            P.snapshot(sid, f, 1.0, 1000, 2000, 300, 0, 0, 0, 100.0, 100.0, 3, x1),
+        )
 
     def test_handshake_and_stream(self):
         logs = []
-        fp = fakepeer.FakePeer(peer_args(take_at=1, quest_at=2, down_at=3, crouch_every=1), mklog(logs))
+        fp = fakepeer.FakePeer(
+            peer_args(take_at=1, quest_at=2, down_at=3, crouch_every=1), mklog(logs)
+        )
         t0, o0 = P.unpack(fp.tick(0.0)[0])
         self.assertEqual((t0, P.hello(o0["x1"])["role"]), (P.T_HDR, "client"))
         fp.feed(self.host_hdr(), 0.0)
@@ -103,7 +137,10 @@ class Peer(unittest.TestCase):
         self.assertEqual(s0["v"], 2)
         self.assertEqual(s0["ids"], [])
         h = P.hello(s0["x1"])
-        self.assertEqual((h["role"], h["mod"], h["core"], h["diff"]), ("client", "v37", "b205", "Medium"))
+        self.assertEqual(
+            (h["role"], h["mod"], h["core"], h["diff"]),
+            ("client", "v37", "b205", "Medium"),
+        )
         self.assertTrue(all(c in "0123456789abcdef" for c in h["nonce"]))
         self.assertIn("#AK:abc.4", s0["x1"])
         self.assertEqual((s0["gt"], s0["wx"]), (100.0, 3))
@@ -117,10 +154,36 @@ class Peer(unittest.TestCase):
 
     def test_sleep_answer(self):
         logs = []
-        a = fakepeer.args(["--peer", "127.0.0.1:1", "--name", "sl", "--take-at", "-1", "--quest-at", "-1", "--sl-answer", "Y", "--sl-hold", "1"])
+        a = fakepeer.args(
+            [
+                "--peer",
+                "127.0.0.1:1",
+                "--name",
+                "sl",
+                "--take-at",
+                "-1",
+                "--quest-at",
+                "-1",
+                "--sl-answer",
+                "Y",
+                "--sl-hold",
+                "1",
+            ]
+        )
         fp = fakepeer.FakePeer(a, mklog(logs))
-        fp.feed(self.host_hdr(x1="W1~~#H:host,v37,b205,Medium,abc#SL:4,S,0.00,1700000000,0,0,-"), 0.0)
-        fp.feed(self.host_hdr(f=2, x1="W1~~#H:host,v37,b205,Medium,abc#SL:4,S,0.00,1700000000,0,0,-#AS:abc.5"), 0.1)
+        fp.feed(
+            self.host_hdr(
+                x1="W1~~#H:host,v37,b205,Medium,abc#SL:4,S,0.00,1700000000,0,0,-"
+            ),
+            0.0,
+        )
+        fp.feed(
+            self.host_hdr(
+                f=2,
+                x1="W1~~#H:host,v37,b205,Medium,abc#SL:4,S,0.00,1700000000,0,0,-#AS:abc.5",
+            ),
+            0.1,
+        )
         x1s = []
         for i in range(1, 20):
             for dg in fp.tick(i * 0.1):
@@ -130,15 +193,36 @@ class Peer(unittest.TestCase):
         on = [t for t, x in x1s if "#SL:0,-,0.00,0,4,1700000000,Y,0" in x]
         self.assertTrue(on)
         self.assertLess(max(on), 1.05)
-        self.assertEqual(fp.summary()["sleep"], [{"seq": 4, "ts": "1700000000", "answer": "Y"}])
+        self.assertEqual(
+            fp.summary()["sleep"], [{"seq": 4, "ts": "1700000000", "answer": "Y"}]
+        )
 
     def test_item_sends_and_holders(self):
         logs = []
-        a = fakepeer.args(["--peer", "127.0.0.1:1", "--name", "it", "--take-at", "-1", "--quest-at", "-1",
-                           "--send", "0.2:K:BP_Box_C@520,30,1:1", "--send", "0.5:U:1,P,A012A,2"])
+        a = fakepeer.args(
+            [
+                "--peer",
+                "127.0.0.1:1",
+                "--name",
+                "it",
+                "--take-at",
+                "-1",
+                "--quest-at",
+                "-1",
+                "--send",
+                "0.2:K:BP_Box_C@520,30,1:1",
+                "--send",
+                "0.5:U:1,P,A012A,2",
+            ]
+        )
         fp = fakepeer.FakePeer(a, mklog(logs))
         fp.slot = 2
-        fp.feed(self.host_hdr(x1="W1~~#H:host,v37,b205,Medium,abc#KH:2:BP_Box_C@520,30,1|3:Box@1,2,3#UR:3.0,1,P,A045A,1#LO:3,4,17,dlg,1,2,3"), 0.0)
+        fp.feed(
+            self.host_hdr(
+                x1="W1~~#H:host,v37,b205,Medium,abc#KH:2:BP_Box_C@520,30,1|3:Box@1,2,3#UR:3.0,1,P,A045A,1#LO:3,4,17,dlg,1,2,3"
+            ),
+            0.0,
+        )
         x1s = []
         for i in range(1, 30):
             for dg in fp.tick(i * 0.1):
@@ -170,17 +254,64 @@ class Peer(unittest.TestCase):
 
     def test_revive_by_third_and_go(self):
         logs = []
-        fp = fakepeer.FakePeer(peer_args(down_at=0, take_at=-1, quest_at=-1), mklog(logs))
-        fp.feed(P.pack(P.T_ROSTER, {"you": 2, "max": 4, "peers": [{"pid": 1, "st": "up"}, {"pid": 2, "st": "up"}, {"pid": 3, "st": "up"}]}), 0.0)
-        fp.feed(self.host_hdr(x1="W1~~#H:host,v37,b205,Medium,abc#L:a,100,100#GO:4,bleed,1"), 0.0)
+        fp = fakepeer.FakePeer(
+            peer_args(down_at=0, take_at=-1, quest_at=-1), mklog(logs)
+        )
+        fp.feed(
+            P.pack(
+                P.T_ROSTER,
+                {
+                    "you": 2,
+                    "max": 4,
+                    "peers": [
+                        {"pid": 1, "st": "up"},
+                        {"pid": 2, "st": "up"},
+                        {"pid": 3, "st": "up"},
+                    ],
+                },
+            ),
+            0.0,
+        )
+        fp.feed(
+            self.host_hdr(
+                x1="W1~~#H:host,v37,b205,Medium,abc#L:a,100,100#GO:4,bleed,1"
+            ),
+            0.0,
+        )
         x1 = lambda o: [P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR][0]["x1"]
         self.assertIn("#L:w,15,100", x1(fp.tick(0.1)))
         self.assertIn("#RV:0,0,0", x1(fp.tick(0.2)))
         for rv in ("0,0,0", "1,0,3"):
-            fp.feed(P.pack(P.T_PEER, {"pid": 1, "sid": "s1", "x": 1, "y": 2, "z": 3, "x1": "#L:a,100,100#RV:" + rv}), 0.3)
+            fp.feed(
+                P.pack(
+                    P.T_PEER,
+                    {
+                        "pid": 1,
+                        "sid": "s1",
+                        "x": 1,
+                        "y": 2,
+                        "z": 3,
+                        "x1": "#L:a,100,100#RV:" + rv,
+                    },
+                ),
+                0.3,
+            )
         self.assertIn("#L:w,15,100", x1(fp.tick(0.4)))
         for rv in ("0,0,0", "1,0,2"):
-            fp.feed(P.pack(P.T_PEER, {"pid": 3, "sid": "s3", "x": 1, "y": 2, "z": 3, "x1": "#L:a,100,100#RV:" + rv}), 0.5)
+            fp.feed(
+                P.pack(
+                    P.T_PEER,
+                    {
+                        "pid": 3,
+                        "sid": "s3",
+                        "x": 1,
+                        "y": 2,
+                        "z": 3,
+                        "x1": "#L:a,100,100#RV:" + rv,
+                    },
+                ),
+                0.5,
+            )
         self.assertIn("#L:a,30,100", x1(fp.tick(0.6)))
         self.assertEqual(fp.revived_by, 3)
         fp.feed(self.host_hdr(f=2, x1="#GO:4,bleed,1"), 0.7)
@@ -193,8 +324,13 @@ class Peer(unittest.TestCase):
         self.assertEqual(fp.summary()["go_events"], ["5,bleed,2", "6,alldown"])
 
     def test_dead_counts_and_revive_send(self):
-        fp = fakepeer.FakePeer(peer_args(dead_at=1, revive="0.5:3", take_at=-1, quest_at=-1), mklog([]))
-        fp.feed(P.pack(P.T_ROSTER, {"you": 1, "max": 4, "peers": [{"pid": 1, "st": "up"}]}), 0.0)
+        fp = fakepeer.FakePeer(
+            peer_args(dead_at=1, revive="0.5:3", take_at=-1, quest_at=-1), mklog([])
+        )
+        fp.feed(
+            P.pack(P.T_ROSTER, {"you": 1, "max": 4, "peers": [{"pid": 1, "st": "up"}]}),
+            0.0,
+        )
         x1 = lambda o: [P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR][0]["x1"]
         fp.tick(0.0)
         self.assertIn("#RV:1,0,3", x1(fp.tick(0.6)))
@@ -204,8 +340,31 @@ class Peer(unittest.TestCase):
     def test_peer_roster_full(self):
         logs = []
         fp = fakepeer.FakePeer(peer_args(), mklog(logs))
-        fp.feed(P.pack(P.T_PEER, {"pid": 2, "sid": "s2", "x": 1, "y": 2, "z": 3, "x1": "#H:client,a,b,c,n2#L:w,15,100"}), 0.0)
-        fp.feed(P.pack(P.T_ROSTER, {"you": 1, "max": 4, "peers": [{"pid": 1, "st": "up"}, {"pid": 2, "st": "up"}]}), 0.0)
+        fp.feed(
+            P.pack(
+                P.T_PEER,
+                {
+                    "pid": 2,
+                    "sid": "s2",
+                    "x": 1,
+                    "y": 2,
+                    "z": 3,
+                    "x1": "#H:client,a,b,c,n2#L:w,15,100",
+                },
+            ),
+            0.0,
+        )
+        fp.feed(
+            P.pack(
+                P.T_ROSTER,
+                {
+                    "you": 1,
+                    "max": 4,
+                    "peers": [{"pid": 1, "st": "up"}, {"pid": 2, "st": "up"}],
+                },
+            ),
+            0.0,
+        )
         fp.feed(P.pack(P.T_FULL, {"max": 4}), 0.0)
         sm = fp.summary()
         self.assertEqual(sm["others"]["2"]["life"], "w,15,100")
@@ -215,8 +374,15 @@ class Peer(unittest.TestCase):
 
 class HubT(unittest.TestCase):
     def client(self, hub, addr, name, now, life="a,100,100", extra=""):
-        x1 = "W1~~#H:client,v,c,Medium,%s#L:%s#MV:0,0,0#QN:c,1,Node_%s%s" % (name, life, name, extra)
-        m = P.snapshot("sid-" + name, int(now * 10), now, 10, 20, 30, 0, 0, 0, 1.0, 1.0, 0, x1)
+        x1 = "W1~~#H:client,v,c,Medium,%s#L:%s#MV:0,0,0#QN:c,1,Node_%s%s" % (
+            name,
+            life,
+            name,
+            extra,
+        )
+        m = P.snapshot(
+            "sid-" + name, int(now * 10), now, 10, 20, 30, 0, 0, 0, 1.0, 1.0, 0, x1
+        )
         out = []
         for dg in P.snapshot_datagrams(m):
             out += hub.feed(dg, addr, now)
@@ -361,7 +527,10 @@ class HubT(unittest.TestCase):
         self.assertEqual(hub.revives, [(2, 0)])
 
 
-@unittest.skipUnless(NET_TOOL and os.path.exists(NET_TOOL), "set S2_NET_TOOL to a net_tool.exe built from src/s2r_net.cpp")
+@unittest.skipUnless(
+    NET_TOOL and os.path.exists(NET_TOOL),
+    "set S2_NET_TOOL to a net_tool.exe built from src/s2r_net.cpp",
+)
 class Cpp(unittest.TestCase):
     def script(self, lines):
         d = tempfile.mkdtemp()
@@ -387,12 +556,35 @@ class Cpp(unittest.TestCase):
         lines = []
         for k in range(6):
             t = 1.0 + k * 0.1
-            lines += ["F\t%.1f\t%s" % (t, a.tick(t)[0].hex()), "R\t%.1f" % t, "F\t%.1f\t%s" % (t, b.tick(t)[0].hex()), "R\t%.1f" % t]
-        rs = [json.loads(bytes.fromhex(l.split("\t")[1]).decode())["sid"] for l in self.script(lines) if l.startswith("R\t")]
+            lines += [
+                "F\t%.1f\t%s" % (t, a.tick(t)[0].hex()),
+                "R\t%.1f" % t,
+                "F\t%.1f\t%s" % (t, b.tick(t)[0].hex()),
+                "R\t%.1f" % t,
+            ]
+        rs = [
+            json.loads(bytes.fromhex(l.split("\t")[1]).decode())["sid"]
+            for l in self.script(lines)
+            if l.startswith("R\t")
+        ]
         self.assertEqual(rs, [a.sid, b.sid] * 6)
 
     def test_python_decodes_cpp(self):
-        m = P.snapshot("s", 1, 1.0, 1, 2, 3, 0, 0, 0, -1.0, -1.0, -1, "W1~~#H:host,a,b,c,ab#L:a,1,1")
+        m = P.snapshot(
+            "s",
+            1,
+            1.0,
+            1,
+            2,
+            3,
+            0,
+            0,
+            0,
+            -1.0,
+            -1.0,
+            -1,
+            "W1~~#H:host,a,b,c,ab#L:a,1,1",
+        )
         r = self.script(["S\t1.0\t" + P.dumps(m).encode().hex()])
         dgs = [bytes.fromhex(l.split("\t")[2]) for l in r if l.startswith("D\t")]
         t, o = P.unpack(dgs[0])

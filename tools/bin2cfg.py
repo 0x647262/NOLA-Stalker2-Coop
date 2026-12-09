@@ -23,6 +23,7 @@ If the input path is a directory, every "*.cfg.bin" file found in it
 written right next to its source ".cfg.bin" file. Pass -o/--output-dir
 to instead mirror the directory tree under a separate output root.
 """
+
 from __future__ import annotations
 
 import re
@@ -143,17 +144,22 @@ class Node:
 
         rendered_lines = []
         for key, value in self.entries():
-
             if parent_node and key in parent_node:
                 parent_val = parent_node[key]
                 if isinstance(value, Node) and isinstance(parent_val, Node):
-                    if value.to_string(known_roots) == parent_val.to_string(known_roots):
+                    if value.to_string(known_roots) == parent_val.to_string(
+                        known_roots
+                    ):
                         continue
                 elif value == parent_val:
                     continue
 
-            name_already_rendered = isinstance(value, Node) and value.__internal__.isRoot
-            use_asterisk = bool(self.__internal__.isArray and self.__internal__.useAsterisk)
+            name_already_rendered = (
+                isinstance(value, Node) and value.__internal__.isRoot
+            )
+            use_asterisk = bool(
+                self.__internal__.isArray and self.__internal__.useAsterisk
+            )
 
             key_or_index = ""
             equals_or_colon = ""
@@ -232,6 +238,7 @@ def is_number(ref: str | int) -> bool:
     # the whole key must be an integer: "2DEvent" or a GUID like "65A1..." is a name, not an index
     return re.fullmatch(r"\s*[+-]?\d+\s*", str(ref)) is not None
 
+
 def extract_key_from_brackets(key: str) -> str:
     m = re.search(r"\[(.+)]", key)
     if m:
@@ -288,7 +295,9 @@ def parse_value(value: str) -> str | float | bool:
     return value
 
 
-def assign_field(parent: Node, raw_key: str, value, index: int, raw: str | None = None) -> None:
+def assign_field(
+    parent: Node, raw_key: str, value, index: int, raw: str | None = None
+) -> None:
     key = parse_key(raw_key, parent, index)
     parent[key] = value
     if raw is not None:
@@ -345,7 +354,7 @@ class BinaryCursor:
         self.ensure_available(length)
         start = self.position
         self.position += length
-        return self.bytes[start:self.position]
+        return self.bytes[start : self.position]
 
 
 def get_binary_string(index: int, string_pool: list[str]) -> str:
@@ -404,7 +413,9 @@ class BinaryBlock:
         self.position = position
 
 
-def read_binary_cfg_config(reader: BinaryCursor, pool_size: int, version: int) -> BinaryBlock:
+def read_binary_cfg_config(
+    reader: BinaryCursor, pool_size: int, version: int
+) -> BinaryBlock:
     position = reader.position
     values: list[int] = []
 
@@ -450,14 +461,16 @@ def read_binary_link_pair(reader: BinaryCursor) -> tuple[str, str | None]:
     return parent_name, ref_path
 
 
-def read_binary_struct(reader: BinaryCursor, string_pool: list[str], version: int) -> Node:
+def read_binary_struct(
+    reader: BinaryCursor, string_pool: list[str], version: int
+) -> Node:
     block = read_binary_cfg_config(reader, len(string_pool), version)
-    
+
     if version >= 2:
         name_idx = block.values[0] if len(block.values) > 0 else 0
     else:
         name_idx = block.values[1] if len(block.values) > 1 else 0
-        
+
     name = get_binary_string(name_idx, string_pool) if name_idx else ""
     node = Node(name)
 
@@ -471,21 +484,21 @@ def read_binary_struct(reader: BinaryCursor, string_pool: list[str], version: in
     fields_count = reader.read_int32()
     for current_field in range(fields_count):
         field_block = read_binary_cfg_config(reader, len(string_pool), version)
-        
+
         if version >= 2:
             if len(field_block.values) < 3:
                 continue
             field_name = get_binary_string(field_block.values[0], string_pool)
             n_values = len(field_block.values)
-            is_struct = (n_values == 4)
-            has_value = (n_values == 5)
+            is_struct = n_values == 4
+            has_value = n_values == 5
         else:
             if len(field_block.values) <= 1:
                 continue
             field_name = get_binary_string(field_block.values[0], string_pool)
             n_values = len(field_block.values)
-            is_struct = (n_values == 2)
-            has_value = (n_values in (3, 4))
+            is_struct = n_values == 2
+            has_value = n_values in (3, 4)
 
         if is_struct:
             reader.position = field_block.position
@@ -498,7 +511,9 @@ def read_binary_struct(reader: BinaryCursor, string_pool: list[str], version: in
             )
         elif has_value:
             raw_value = get_binary_string(field_block.values[2], string_pool).strip()
-            assign_field(node, field_name, parse_value(raw_value), current_field, raw=raw_value)
+            assign_field(
+                node, field_name, parse_value(raw_value), current_field, raw=raw_value
+            )
 
     return node
 
@@ -529,7 +544,9 @@ def read_binary_cfg(data: bytes) -> list[Node]:
 # --------------------------------------------------------------------------
 
 
-def convert(input_path: Path, output_path: Path, *, verbose: bool = True) -> tuple[int, int]:
+def convert(
+    input_path: Path, output_path: Path, *, verbose: bool = True
+) -> tuple[int, int]:
     """Converts one .cfg.bin file to text. Returns (num_roots, output_char_count)."""
     data = input_path.read_bytes()
     roots = read_binary_cfg(data)
@@ -570,14 +587,16 @@ def _format_size(num_bytes: int) -> str:
     return f"{size:.1f}GB"
 
 
-def _progress_line(done: int, total: int, failed: int, size_bytes: int, current: str) -> str:
+def _progress_line(
+    done: int, total: int, failed: int, size_bytes: int, current: str
+) -> str:
     width = len(str(total))
     pct = (done / total * 100) if total else 100.0
     prefix = f"[{done:>{width}}/{total}] {pct:5.1f}%  failed:{failed}  {_format_size(size_bytes):>7}  "
     term_width = shutil.get_terminal_size((100, 20)).columns
     room = max(term_width - len(prefix) - 1, 10)
     if len(current) > room:
-        current = "…" + current[-(room - 1):]
+        current = "…" + current[-(room - 1) :]
     return prefix + current
 
 
@@ -657,7 +676,9 @@ def main(argv: list[str]) -> int:
     if input_path.is_dir():
         return convert_directory(input_path, output_dir)
 
-    output_path = Path(positional[1]) if len(positional) > 1 else default_output_path(input_path)
+    output_path = (
+        Path(positional[1]) if len(positional) > 1 else default_output_path(input_path)
+    )
     convert(input_path, output_path)
     return 0
 

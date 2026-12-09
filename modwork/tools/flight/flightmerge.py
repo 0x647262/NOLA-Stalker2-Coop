@@ -9,9 +9,38 @@ import sys
 MAGIC = b"NOLAFR1\x00"
 HDR_SIZE = 4096
 REC_SIZE = 128
-KINDS = {0: "none", 1: "tx_snap", 2: "rx_snap", 3: "tx", 4: "rx", 5: "handled", 6: "log", 7: "state", 8: "trigger", 9: "meta", 10: "drop"}
+KINDS = {
+    0: "none",
+    1: "tx_snap",
+    2: "rx_snap",
+    3: "tx",
+    4: "rx",
+    5: "handled",
+    6: "log",
+    7: "state",
+    8: "trigger",
+    9: "meta",
+    10: "drop",
+}
 KIND_IDS = {v: k for k, v in KINDS.items()}
-FAMS = ["net", "session", "load", "travel", "npc", "body", "combat", "container", "lock", "quest", "item", "save", "world", "ui", "inv", "other"]
+FAMS = [
+    "net",
+    "session",
+    "load",
+    "travel",
+    "npc",
+    "body",
+    "combat",
+    "container",
+    "lock",
+    "quest",
+    "item",
+    "save",
+    "world",
+    "ui",
+    "inv",
+    "other",
+]
 REC = struct.Struct("<QQqIIIHbBB3s8s76s")
 HDR = struct.Struct("<8sIIIIQQQqIIIiqQ16s32s64s32s64s256s")
 SNAP_RE = re.compile(r"sid=(\S*) f=(\d+)")
@@ -53,14 +82,44 @@ def read_dump(path):
     if len(data) < HDR_SIZE or data[:8] != MAGIC:
         raise ValueError("%s: not a NOLA flight recorder file" % path)
     f = HDR.unpack_from(data, 0)
-    hdr = {"version": f[1], "hdr_size": f[2], "rec_size": f[3], "cap": f[4], "next": f[5], "qpc_freq": f[6], "qpc0": f[7], "wall0_us": f[8], "pid": f[9],
-           "state": f[10], "dumps": f[11], "net_pid": f[12], "dump_wall_us": f[13], "dump_qpc": f[14], "role": cstr(f[15]), "sid": cstr(f[16]), "host": cstr(f[17]),
-           "build": cstr(f[18]), "reason": cstr(f[19]), "tracked": [t for t in cstr(f[20]).split(",") if t], "path": path}
-    if hdr["rec_size"] != REC_SIZE or hdr["hdr_size"] != HDR_SIZE or hdr["version"] != 1:
-        raise ValueError("%s: unsupported layout v%d hdr %d rec %d" % (path, hdr["version"], hdr["hdr_size"], hdr["rec_size"]))
+    hdr = {
+        "version": f[1],
+        "hdr_size": f[2],
+        "rec_size": f[3],
+        "cap": f[4],
+        "next": f[5],
+        "qpc_freq": f[6],
+        "qpc0": f[7],
+        "wall0_us": f[8],
+        "pid": f[9],
+        "state": f[10],
+        "dumps": f[11],
+        "net_pid": f[12],
+        "dump_wall_us": f[13],
+        "dump_qpc": f[14],
+        "role": cstr(f[15]),
+        "sid": cstr(f[16]),
+        "host": cstr(f[17]),
+        "build": cstr(f[18]),
+        "reason": cstr(f[19]),
+        "tracked": [t for t in cstr(f[20]).split(",") if t],
+        "path": path,
+    }
+    if (
+        hdr["rec_size"] != REC_SIZE
+        or hdr["hdr_size"] != HDR_SIZE
+        or hdr["version"] != 1
+    ):
+        raise ValueError(
+            "%s: unsupported layout v%d hdr %d rec %d"
+            % (path, hdr["version"], hdr["hdr_size"], hdr["rec_size"])
+        )
     cap, nxt = hdr["cap"], hdr["next"]
     if len(data) < HDR_SIZE + cap * REC_SIZE:
-        raise ValueError("%s: truncated (%d bytes, need %d)" % (path, len(data), HDR_SIZE + cap * REC_SIZE))
+        raise ValueError(
+            "%s: truncated (%d bytes, need %d)"
+            % (path, len(data), HDR_SIZE + cap * REC_SIZE)
+        )
     recs, torn = [], 0
     lo = max(0, nxt - cap)
     for slot in range(min(cap, nxt)):
@@ -69,8 +128,22 @@ def read_dump(path):
         if n == 0 or (n - 1) % cap != slot or n - 1 < lo or n - 1 >= nxt:
             torn += 1
             continue
-        recs.append({"n": n, "qpc": v[1], "wall_us": v[2], "seq": v[3], "hash": v[4], "size": v[5], "aux": v[6], "peer": v[7], "kind": KINDS.get(v[8], str(v[8])),
-                     "fam": FAMS[v[9]] if v[9] < len(FAMS) else "other", "tag": cstr(v[11]), "text": cstr(v[12])})
+        recs.append(
+            {
+                "n": n,
+                "qpc": v[1],
+                "wall_us": v[2],
+                "seq": v[3],
+                "hash": v[4],
+                "size": v[5],
+                "aux": v[6],
+                "peer": v[7],
+                "kind": KINDS.get(v[8], str(v[8])),
+                "fam": FAMS[v[9]] if v[9] < len(FAMS) else "other",
+                "tag": cstr(v[11]),
+                "text": cstr(v[12]),
+            }
+        )
     return hdr, recs, torn
 
 
@@ -111,10 +184,17 @@ def load(paths):
         s.torn += torn
         for r in recs:
             s.recs.setdefault(r["n"], r)
-    srcs = sorted(by.values(), key=lambda s: (0 if s.hdr["role"] == "host" else 1, s.hdr["wall0_us"]))
+    srcs = sorted(
+        by.values(),
+        key=lambda s: (0 if s.hdr["role"] == "host" else 1, s.hdr["wall0_us"]),
+    )
     for i, s in enumerate(srcs):
         s.idx = i
-        s.label = "%s@%s:%d" % (s.hdr["role"] or "?", s.hdr["host"] or "pc", s.hdr["pid"])
+        s.label = "%s@%s:%d" % (
+            s.hdr["role"] or "?",
+            s.hdr["host"] or "pc",
+            s.hdr["pid"],
+        )
     return srcs
 
 
@@ -176,7 +256,11 @@ def align(srcs):
         k = (x.idx, y.idx)
         d[k] = min(d.get(k, v), v)
     ref = srcs[0]
-    info = {"method": method if pairs else "wall clock only", "pairs": len(pairs), "offsets": {}}
+    info = {
+        "method": method if pairs else "wall clock only",
+        "pairs": len(pairs),
+        "offsets": {},
+    }
     done = {ref.idx}
     changed = True
     while changed:
@@ -195,19 +279,34 @@ def align(srcs):
                     how = "two-way"
                 elif ab is not None:
                     e = ab
-                    how = "one-way %s->%s (latency counted as offset)" % (r.label, s.label)
+                    how = "one-way %s->%s (latency counted as offset)" % (
+                        r.label,
+                        s.label,
+                    )
                 else:
                     e = -ba
-                    how = "one-way %s->%s (latency counted as offset)" % (s.label, r.label)
+                    how = "one-way %s->%s (latency counted as offset)" % (
+                        s.label,
+                        r.label,
+                    )
                 s.offset = r.offset + e
-                info["offsets"][s.label] = {"vs": r.label, "offset_s": round(s.offset, 6), "how": how,
-                                            "min_ab_ms": None if ab is None else round(ab * 1000, 3), "min_ba_ms": None if ba is None else round(ba * 1000, 3)}
+                info["offsets"][s.label] = {
+                    "vs": r.label,
+                    "offset_s": round(s.offset, 6),
+                    "how": how,
+                    "min_ab_ms": None if ab is None else round(ab * 1000, 3),
+                    "min_ba_ms": None if ba is None else round(ba * 1000, 3),
+                }
                 done.add(s.idx)
                 changed = True
                 break
     for s in srcs:
         if s.idx not in done:
-            info["offsets"][s.label] = {"vs": ref.label, "offset_s": 0.0, "how": "no pairs: wall clock only"}
+            info["offsets"][s.label] = {
+                "vs": ref.label,
+                "offset_s": 0.0,
+                "how": "no pairs: wall clock only",
+            }
     return info
 
 
@@ -253,9 +352,16 @@ def match_flows(srcs, idx, window):
                 continue
             t = r["_t"]
             for y in rec:
-                if r["peer"] >= 0 and y.hdr["net_pid"] >= 0 and any(z.hdr["net_pid"] == r["peer"] for z in rec) and y.hdr["net_pid"] != r["peer"]:
+                if (
+                    r["peer"] >= 0
+                    and y.hdr["net_pid"] >= 0
+                    and any(z.hdr["net_pid"] == r["peer"] for z in rec)
+                    and y.hdr["net_pid"] != r["peer"]
+                ):
                     continue
-                rr = first_in(idx.get((y.idx, "rx", r["tag"], r["hash"])), t - 0.5, t + window)
+                rr = first_in(
+                    idx.get((y.idx, "rx", r["tag"], r["hash"])), t - 0.5, t + window
+                )
                 if rr:
                     flows.append((x, r, y, rr))
     return flows
@@ -276,21 +382,54 @@ def never_handled(srcs, idx, window=10.0, persist=1.0):
             for y in rec:
                 if r["tag"] not in y.hdr["tracked"]:
                     continue
-                if r["peer"] >= 0 and y.hdr["net_pid"] >= 0 and any(z.hdr["net_pid"] == r["peer"] for z in rec) and y.hdr["net_pid"] != r["peer"]:
+                if (
+                    r["peer"] >= 0
+                    and y.hdr["net_pid"] >= 0
+                    and any(z.hdr["net_pid"] == r["peer"] for z in rec)
+                    and y.hdr["net_pid"] != r["peer"]
+                ):
                     continue
                 t = r["_t"]
                 if nxt.get(id(r), 1e18) - t < persist:
                     continue
                 if not first_in(idx.get((y.idx, "rx_snap")), t, t + window):
                     continue
-                rr = first_in(idx.get((y.idx, "rx", r["tag"], r["hash"])), t - 0.5, t + window)
+                rr = first_in(
+                    idx.get((y.idx, "rx", r["tag"], r["hash"])), t - 0.5, t + window
+                )
                 if not rr:
-                    out.append({"query": "sent, never received", "tag": r["tag"], "from": x.label, "to": y.label, "t": t, "seq": r["seq"], "hash": "%08x" % r["hash"], "text": r["text"]})
+                    out.append(
+                        {
+                            "query": "sent, never received",
+                            "tag": r["tag"],
+                            "from": x.label,
+                            "to": y.label,
+                            "t": t,
+                            "seq": r["seq"],
+                            "hash": "%08x" % r["hash"],
+                            "text": r["text"],
+                        }
+                    )
                     continue
-                hd = first_in(idx.get((y.idx, "handled", r["tag"], r["hash"])), rr["_t"] - 0.5, rr["_t"] + window)
+                hd = first_in(
+                    idx.get((y.idx, "handled", r["tag"], r["hash"])),
+                    rr["_t"] - 0.5,
+                    rr["_t"] + window,
+                )
                 if not hd:
-                    out.append({"query": "sent, never handled", "tag": r["tag"], "from": x.label, "to": y.label, "t": t, "t_rx": rr["_t"], "seq": r["seq"],
-                                "hash": "%08x" % r["hash"], "text": r["text"]})
+                    out.append(
+                        {
+                            "query": "sent, never handled",
+                            "tag": r["tag"],
+                            "from": x.label,
+                            "to": y.label,
+                            "t": t,
+                            "t_rx": rr["_t"],
+                            "seq": r["seq"],
+                            "hash": "%08x" % r["hash"],
+                            "text": r["text"],
+                        }
+                    )
     out.sort(key=lambda q: q["t"])
     return out
 
@@ -306,7 +445,18 @@ def all_events(srcs):
 
 def line_of(r, t0):
     k = r["kind"]
-    kk = {"tx": "TX", "rx": "RX", "tx_snap": "TXS", "rx_snap": "RXS", "handled": "HND", "log": "LOG", "state": "ST", "trigger": "TRG", "meta": "META", "drop": "DROP"}.get(k, k)
+    kk = {
+        "tx": "TX",
+        "rx": "RX",
+        "tx_snap": "TXS",
+        "rx_snap": "RXS",
+        "handled": "HND",
+        "log": "LOG",
+        "state": "ST",
+        "trigger": "TRG",
+        "meta": "META",
+        "drop": "DROP",
+    }.get(k, k)
     extra = ""
     if k in ("tx", "rx", "tx_snap", "rx_snap", "handled"):
         extra = "seq=%d h=%08x %dB " % (r["seq"], r["hash"], r["size"])
@@ -314,18 +464,58 @@ def line_of(r, t0):
             extra += "peer=%d " % r["peer"]
         if r["aux"] and k in ("tx", "rx"):
             extra += "coalesced=%d " % r["aux"]
-    return "%12.6f  %-28s %-9s %-4s %-8s %s%s" % (r["_t"] - t0, r["_src"].label[:28], r["fam"], kk, r["tag"], extra, json.dumps(r["text"]))
+    return "%12.6f  %-28s %-9s %-4s %-8s %s%s" % (
+        r["_t"] - t0,
+        r["_src"].label[:28],
+        r["fam"],
+        kk,
+        r["tag"],
+        extra,
+        json.dumps(r["text"]),
+    )
 
 
 def chrome_trace(srcs, ev, flows, queries, t0):
     out = []
     qtid = 100
     for s in srcs:
-        out.append({"ph": "M", "name": "process_name", "pid": s.idx + 1, "tid": 0, "args": {"name": s.label}})
-        out.append({"ph": "M", "name": "process_sort_index", "pid": s.idx + 1, "tid": 0, "args": {"sort_index": s.idx}})
+        out.append(
+            {
+                "ph": "M",
+                "name": "process_name",
+                "pid": s.idx + 1,
+                "tid": 0,
+                "args": {"name": s.label},
+            }
+        )
+        out.append(
+            {
+                "ph": "M",
+                "name": "process_sort_index",
+                "pid": s.idx + 1,
+                "tid": 0,
+                "args": {"sort_index": s.idx},
+            }
+        )
         for i, f in enumerate(FAMS):
-            out.append({"ph": "M", "name": "thread_name", "pid": s.idx + 1, "tid": i, "args": {"name": f}})
-        out.append({"ph": "M", "name": "thread_name", "pid": s.idx + 1, "tid": qtid, "args": {"name": "queries"}})
+            out.append(
+                {
+                    "ph": "M",
+                    "name": "thread_name",
+                    "pid": s.idx + 1,
+                    "tid": i,
+                    "args": {"name": f},
+                }
+            )
+        out.append(
+            {
+                "ph": "M",
+                "name": "thread_name",
+                "pid": s.idx + 1,
+                "tid": qtid,
+                "args": {"name": "queries"},
+            }
+        )
 
     def us(t):
         return round((t - t0) * 1e6, 3)
@@ -333,15 +523,64 @@ def chrome_trace(srcs, ev, flows, queries, t0):
     for r in ev:
         s = r["_src"]
         name = r["kind"] + (" " + r["tag"] if r["tag"] else "")
-        out.append({"ph": "X", "name": name, "cat": r["kind"], "ts": us(r["_t"]), "dur": 20, "pid": s.idx + 1, "tid": FAMS.index(r["fam"]),
-                    "args": {"seq": r["seq"], "hash": "%08x" % r["hash"], "size": r["size"], "peer": r["peer"], "text": r["text"], "n": r["n"]}})
+        out.append(
+            {
+                "ph": "X",
+                "name": name,
+                "cat": r["kind"],
+                "ts": us(r["_t"]),
+                "dur": 20,
+                "pid": s.idx + 1,
+                "tid": FAMS.index(r["fam"]),
+                "args": {
+                    "seq": r["seq"],
+                    "hash": "%08x" % r["hash"],
+                    "size": r["size"],
+                    "peer": r["peer"],
+                    "text": r["text"],
+                    "n": r["n"],
+                },
+            }
+        )
     for i, (x, r, y, rr) in enumerate(flows):
-        out.append({"ph": "s", "id": i + 1, "name": "msg " + r["tag"], "cat": "flow", "ts": us(r["_t"]), "pid": x.idx + 1, "tid": FAMS.index(r["fam"])})
-        out.append({"ph": "f", "bp": "e", "id": i + 1, "name": "msg " + r["tag"], "cat": "flow", "ts": us(rr["_t"]), "pid": y.idx + 1, "tid": FAMS.index(rr["fam"])})
+        out.append(
+            {
+                "ph": "s",
+                "id": i + 1,
+                "name": "msg " + r["tag"],
+                "cat": "flow",
+                "ts": us(r["_t"]),
+                "pid": x.idx + 1,
+                "tid": FAMS.index(r["fam"]),
+            }
+        )
+        out.append(
+            {
+                "ph": "f",
+                "bp": "e",
+                "id": i + 1,
+                "name": "msg " + r["tag"],
+                "cat": "flow",
+                "ts": us(rr["_t"]),
+                "pid": y.idx + 1,
+                "tid": FAMS.index(rr["fam"]),
+            }
+        )
     lab = {s.label: s for s in srcs}
     for q in queries:
         s = lab[q["to"]]
-        out.append({"ph": "i", "s": "p", "name": "%s %s" % (q["query"], q["tag"]), "cat": "query", "ts": us(q.get("t_rx", q["t"])), "pid": s.idx + 1, "tid": qtid, "args": q})
+        out.append(
+            {
+                "ph": "i",
+                "s": "p",
+                "name": "%s %s" % (q["query"], q["tag"]),
+                "cat": "query",
+                "ts": us(q.get("t_rx", q["t"])),
+                "pid": s.idx + 1,
+                "tid": qtid,
+                "args": q,
+            }
+        )
     return {"traceEvents": out, "displayTimeUnit": "ms"}
 
 
@@ -363,29 +602,91 @@ def cmd_merge(a):
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "timeline.json"), "w", encoding="utf-8") as fh:
         json.dump(chrome_trace(srcs, ev, flows, qs, t0), fh)
-    with open(os.path.join(a.out, "timeline.txt"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("# NOLA merged timeline, t=0 at %.6f (unix s), %d sources, alignment %s (%d pairs)\n" % (t0, len(srcs), info["method"], info["pairs"]))
+    with open(
+        os.path.join(a.out, "timeline.txt"), "w", encoding="utf-8", newline="\n"
+    ) as fh:
+        fh.write(
+            "# NOLA merged timeline, t=0 at %.6f (unix s), %d sources, alignment %s (%d pairs)\n"
+            % (t0, len(srcs), info["method"], info["pairs"])
+        )
         for s in srcs:
             o = info["offsets"].get(s.label, {})
-            fh.write("# %s files=%d records=%d torn=%d tracked=%s offset=%+.6f s (%s) reason=%s\n" % (s.label, len(s.files), len(s.recs), s.torn, ",".join(s.hdr["tracked"]) or "-",
-                                                                                                s.offset, o.get("how", "reference"), s.hdr["reason"] or "-"))
+            fh.write(
+                "# %s files=%d records=%d torn=%d tracked=%s offset=%+.6f s (%s) reason=%s\n"
+                % (
+                    s.label,
+                    len(s.files),
+                    len(s.recs),
+                    s.torn,
+                    ",".join(s.hdr["tracked"]) or "-",
+                    s.offset,
+                    o.get("how", "reference"),
+                    s.hdr["reason"] or "-",
+                )
+            )
         fh.writelines(line_of(r, t0) + "\n" for r in ev)
-    with open(os.path.join(a.out, "queries.txt"), "w", encoding="utf-8", newline="\n") as fh:
+    with open(
+        os.path.join(a.out, "queries.txt"), "w", encoding="utf-8", newline="\n"
+    ) as fh:
         fh.writelines(query_line(q, t0) + "\n" for q in qs)
-    summ = {"sources": [{"label": s.label, "files": s.files, "records": len(s.recs), "torn": s.torn, "offset_s": s.offset, "tracked": s.hdr["tracked"], "role": s.hdr["role"],
-                         "state": s.hdr["state"], "reason": s.hdr["reason"]} for s in srcs], "align": info, "events": len(ev), "flows": len(flows), "queries": qs, "t0": t0}
+    summ = {
+        "sources": [
+            {
+                "label": s.label,
+                "files": s.files,
+                "records": len(s.recs),
+                "torn": s.torn,
+                "offset_s": s.offset,
+                "tracked": s.hdr["tracked"],
+                "role": s.hdr["role"],
+                "state": s.hdr["state"],
+                "reason": s.hdr["reason"],
+            }
+            for s in srcs
+        ],
+        "align": info,
+        "events": len(ev),
+        "flows": len(flows),
+        "queries": qs,
+        "t0": t0,
+    }
     with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as fh:
         json.dump(summ, fh, indent=1)
-    print("timeline: %d sources, %d events, %d send->receive flows, alignment %s (%d pairs)" % (len(srcs), len(ev), len(flows), info["method"], info["pairs"]))
+    print(
+        "timeline: %d sources, %d events, %d send->receive flows, alignment %s (%d pairs)"
+        % (len(srcs), len(ev), len(flows), info["method"], info["pairs"])
+    )
     for s in srcs:
-        print("  %-34s records=%-7d offset=%+.6f s files=%d" % (s.label, len(s.recs), s.offset, len(s.files)))
-    print("queries: %d (%s)" % (len(qs), ", ".join(sorted(set("%s %s" % (q["query"], q["tag"]) for q in qs))) or "none"))
-    print("out %s (timeline.json for ui.perfetto.dev, timeline.txt, queries.txt, summary.json)" % a.out)
+        print(
+            "  %-34s records=%-7d offset=%+.6f s files=%d"
+            % (s.label, len(s.recs), s.offset, len(s.files))
+        )
+    print(
+        "queries: %d (%s)"
+        % (
+            len(qs),
+            ", ".join(sorted(set("%s %s" % (q["query"], q["tag"]) for q in qs)))
+            or "none",
+        )
+    )
+    print(
+        "out %s (timeline.json for ui.perfetto.dev, timeline.txt, queries.txt, summary.json)"
+        % a.out
+    )
     return 0
 
 
 def query_line(q, t0):
-    return "%12.6f  %-22s %-6s %s -> %s seq=%d h=%s %s" % (q["t"] - t0, q["query"], q["tag"], q["from"], q["to"], q["seq"], q["hash"], json.dumps(q["text"]))
+    return "%12.6f  %-22s %-6s %s -> %s seq=%d h=%s %s" % (
+        q["t"] - t0,
+        q["query"],
+        q["tag"],
+        q["from"],
+        q["to"],
+        q["seq"],
+        q["hash"],
+        json.dumps(q["text"]),
+    )
 
 
 def cmd_query(a):
@@ -424,9 +725,18 @@ def cmd_events(a):
             continue
         sel.append(r)
     if a.last:
-        sel = sel[-a.last:]
+        sel = sel[-a.last :]
     if a.json:
-        print(json.dumps([{k: v for k, v in r.items() if not k.startswith("_")} | {"t": r["_t"] - t0, "src": r["_src"].label} for r in sel], indent=1))
+        print(
+            json.dumps(
+                [
+                    {k: v for k, v in r.items() if not k.startswith("_")}
+                    | {"t": r["_t"] - t0, "src": r["_src"].label}
+                    for r in sel
+                ],
+                indent=1,
+            )
+        )
     else:
         for r in sel:
             print(line_of(r, t0))
@@ -441,9 +751,24 @@ def cmd_info(a):
         except ValueError as e:
             print("skip " + str(e))
             continue
-        print("%s: role=%s host=%s pid=%d sid=%s state=%s cap=%d next=%d valid=%d torn=%d tracked=%s reason=%s build=%s" % (
-            p, h["role"], h["host"], h["pid"], h["sid"] or "-", {1: "open", 2: "closed"}.get(h["state"], h["state"]), h["cap"], h["next"], len(recs), torn,
-            ",".join(h["tracked"]) or "-", h["reason"] or "-", h["build"]))
+        print(
+            "%s: role=%s host=%s pid=%d sid=%s state=%s cap=%d next=%d valid=%d torn=%d tracked=%s reason=%s build=%s"
+            % (
+                p,
+                h["role"],
+                h["host"],
+                h["pid"],
+                h["sid"] or "-",
+                {1: "open", 2: "closed"}.get(h["state"], h["state"]),
+                h["cap"],
+                h["next"],
+                len(recs),
+                torn,
+                ",".join(h["tracked"]) or "-",
+                h["reason"] or "-",
+                h["build"],
+            )
+        )
     return 0
 
 
@@ -455,7 +780,14 @@ def cmd_collect(a):
         if not os.path.isdir(sd):
             print("no sessions in %s" % sd)
             continue
-        ss = sorted([d for d in os.listdir(sd) if SESSION_RE.match(d) and os.path.isdir(os.path.join(sd, d))], reverse=True)[: a.sessions]
+        ss = sorted(
+            [
+                d
+                for d in os.listdir(sd)
+                if SESSION_RE.match(d) and os.path.isdir(os.path.join(sd, d))
+            ],
+            reverse=True,
+        )[: a.sessions]
         tag = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(os.path.normpath(root)))
         for d in ss:
             dst = os.path.join(a.out, tag + "_" + d)
@@ -472,13 +804,30 @@ def cmd_collect(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="flightmerge", description="NOLA flight recorder: merge per-PC dumps into one timeline (Chrome/Perfetto JSON + text) and run queries")
+    ap = argparse.ArgumentParser(
+        prog="flightmerge",
+        description="NOLA flight recorder: merge per-PC dumps into one timeline (Chrome/Perfetto JSON + text) and run queries",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
-        p.add_argument("inputs", nargs="+", help=".frd dumps, .ring files or folders (searched recursively)")
-        p.add_argument("--window", type=float, default=10.0, help="seconds a receive/handle may lag the send")
-        p.add_argument("--persist", type=float, default=1.0, help="a sent value counts only if it stayed this long")
+        p.add_argument(
+            "inputs",
+            nargs="+",
+            help=".frd dumps, .ring files or folders (searched recursively)",
+        )
+        p.add_argument(
+            "--window",
+            type=float,
+            default=10.0,
+            help="seconds a receive/handle may lag the send",
+        )
+        p.add_argument(
+            "--persist",
+            type=float,
+            default=1.0,
+            help="a sent value counts only if it stayed this long",
+        )
 
     p = sub.add_parser("merge")
     common(p)
@@ -504,7 +853,13 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     p.add_argument("--sessions", type=int, default=1)
     a = ap.parse_args(argv)
-    return {"merge": cmd_merge, "query": cmd_query, "events": cmd_events, "info": cmd_info, "collect": cmd_collect}[a.cmd](a)
+    return {
+        "merge": cmd_merge,
+        "query": cmd_query,
+        "events": cmd_events,
+        "info": cmd_info,
+        "collect": cmd_collect,
+    }[a.cmd](a)
 
 
 if __name__ == "__main__":

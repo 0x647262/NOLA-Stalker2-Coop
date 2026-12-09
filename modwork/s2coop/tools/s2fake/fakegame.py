@@ -16,7 +16,9 @@ def view_path(d, v):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Stands in for the GAME side of the real C++ relay (net_tool run --dir, files mode): writes out.json, reads in.json + in_v1..3.json + roster.json, logs who it sees per view.")
+    ap = argparse.ArgumentParser(
+        description="Stands in for the GAME side of the real C++ relay (net_tool run --dir, files mode): writes out.json, reads in.json + in_v1..3.json + roster.json, logs who it sees per view."
+    )
     ap.add_argument("--dir", required=True)
     ap.add_argument("--role", default="host", choices=["host", "client"])
     ap.add_argument("--seconds", type=float, default=30)
@@ -31,7 +33,10 @@ def main(argv=None):
     ros_p = os.path.join(a.dir, "roster.json")
     t0 = time.time()
     f = 0
-    vw = [{"text": None, "sid": None, "pid": None, "flips": 0, "reads": 0, "sids": {}} for _ in range(MAXV)]
+    vw = [
+        {"text": None, "sid": None, "pid": None, "flips": 0, "reads": 0, "sids": {}}
+        for _ in range(MAXV)
+    ]
     ros_text = None
     roster = None
     roster_changes = 0
@@ -39,7 +44,9 @@ def main(argv=None):
         now = time.time()
         f += 1
         x1 = "W1~~#H:%s,v37-b53,b205,Medium,%s#L:a,100,100" % (a.role, nonce)
-        m = P.snapshot(sid, f, now, 100.0, 200.0, 300.0, 0.0, 0.0, 0.0, 43200.0, 43200.0, 0, x1)
+        m = P.snapshot(
+            sid, f, now, 100.0, 200.0, 300.0, 0.0, 0.0, 0.0, 43200.0, 43200.0, 0, x1
+        )
         open(tmp, "w", encoding="utf-8").write(P.dumps(m))
         for _ in range(50):
             try:
@@ -64,14 +71,26 @@ def main(argv=None):
             rs = r.get("sid")
             pid = r.get("pid")
             h = P.hello(r.get("x1", "")) or {}
-            e = st["sids"].setdefault(rs, {"nonce": h.get("nonce"), "n": 0, "L": None, "pid": pid})
+            e = st["sids"].setdefault(
+                rs, {"nonce": h.get("nonce"), "n": 0, "L": None, "pid": pid}
+            )
             e["n"] += 1
             e["L"] = P.first(r.get("x1", ""), "L")
             if rs != st["sid"] or pid != st["pid"]:
                 if st["sid"] is not None:
                     st["flips"] += 1
                 if st["flips"] <= 10 or st["flips"] % 50 == 0:
-                    log("view %d (in%s.json) now from pid=%s sid=%s nonce=%s (session change #%d, like NOLA PEER SESSION in the game)" % (v, "" if v == 0 else "_v%d" % v, pid, rs, h.get("nonce"), st["flips"]))
+                    log(
+                        "view %d (in%s.json) now from pid=%s sid=%s nonce=%s (session change #%d, like NOLA PEER SESSION in the game)"
+                        % (
+                            v,
+                            "" if v == 0 else "_v%d" % v,
+                            pid,
+                            rs,
+                            h.get("nonce"),
+                            st["flips"],
+                        )
+                    )
                 st["sid"] = rs
                 st["pid"] = pid
         try:
@@ -87,11 +106,40 @@ def main(argv=None):
             if r is not None:
                 roster_changes += 1
                 roster = r
-                log("roster seq=%s you=%s max=%s full=%s peers=%s" % (r.get("seq"), r.get("you"), r.get("max"), r.get("full"), [(p.get("pid"), p.get("sid"), p.get("st")) for p in r.get("peers", [])]))
+                log(
+                    "roster seq=%s you=%s max=%s full=%s peers=%s"
+                    % (
+                        r.get("seq"),
+                        r.get("you"),
+                        r.get("max"),
+                        r.get("full"),
+                        [
+                            (p.get("pid"), p.get("sid"), p.get("st"))
+                            for p in r.get("peers", [])
+                        ],
+                    )
+                )
         time.sleep(1.0 / a.hz)
-    views = {str(v): {"reads": vw[v]["reads"], "session_changes": vw[v]["flips"], "pid": vw[v]["pid"], "sid": vw[v]["sid"], "sids": vw[v]["sids"]} for v in range(MAXV) if vw[v]["reads"]}
-    sm = {"reads": vw[0]["reads"], "session_changes": vw[0]["flips"], "sids": vw[0]["sids"], "views": views, "session_changes_all": sum(x["flips"] for x in vw), "roster": roster,
-          "roster_changes": roster_changes}
+    views = {
+        str(v): {
+            "reads": vw[v]["reads"],
+            "session_changes": vw[v]["flips"],
+            "pid": vw[v]["pid"],
+            "sid": vw[v]["sid"],
+            "sids": vw[v]["sids"],
+        }
+        for v in range(MAXV)
+        if vw[v]["reads"]
+    }
+    sm = {
+        "reads": vw[0]["reads"],
+        "session_changes": vw[0]["flips"],
+        "sids": vw[0]["sids"],
+        "views": views,
+        "session_changes_all": sum(x["flips"] for x in vw),
+        "roster": roster,
+        "roster_changes": roster_changes,
+    }
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:
         open(a.summary, "w", encoding="utf-8").write(json.dumps(sm, sort_keys=True))

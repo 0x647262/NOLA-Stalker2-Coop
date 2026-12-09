@@ -1,4 +1,5 @@
 """Shared STALKER 2 .cfg parser supporting both monolithic (GameData/*.cfg) and split (ZoneKit) dumps."""
+
 from __future__ import annotations
 
 import os
@@ -12,7 +13,9 @@ _STEAM_PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2
 
 PLAYER_GUID = "A" * 32
 HEX32_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
-TEST_QUEST_RE = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.IGNORECASE)
+TEST_QUEST_RE = re.compile(
+    r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.IGNORECASE
+)
 
 _TOP_RE = re.compile(r"^([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 _OPEN_RE = re.compile(r"^\s*([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
@@ -28,7 +31,14 @@ def default_gamedata() -> str:
             if os.path.isdir(gd) or env == "NOLA_GAMEDATA_DIR":
                 return gd
     candidates = [
-        os.path.join(tempfile.gettempdir(), "nola_cfg_full", "Stalker2", "Content", "GameLite", "GameData"),
+        os.path.join(
+            tempfile.gettempdir(),
+            "nola_cfg_full",
+            "Stalker2",
+            "Content",
+            "GameLite",
+            "GameData",
+        ),
         r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData",
     ]
     for c in candidates:
@@ -87,7 +97,9 @@ def cfg_sources(gd: str, rel_no_ext: str) -> list[str]:
     return out
 
 
-def quest_paths(gd: str, spec: str | None = None, rel: str = "QuestNodePrototypes") -> list[str]:
+def quest_paths(
+    gd: str, spec: str | None = None, rel: str = "QuestNodePrototypes"
+) -> list[str]:
     """Resolve .cfg source files from an optional explicit spec (file/GameData/dir) or GameData root."""
     target = spec if spec else gd
     if not target:
@@ -109,7 +121,12 @@ def quest_paths(gd: str, spec: str | None = None, rel: str = "QuestNodePrototype
 
 
 def d1_esc(s: str) -> str:
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
+    return (
+        s.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
 
 
 def is_valid_npc_guid(g: str) -> bool:
@@ -136,7 +153,9 @@ def walk_dicts(obj: Any) -> Iterator[dict[str, Any]]:
                 yield from walk_dicts(v)
 
 
-def load_quest_item_meta(gd: str) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
+def load_quest_item_meta(
+    gd: str,
+) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     """Return (questflag, iqp_only, gd_items, weapon_sids, all_item_sids) from ItemPrototypes."""
     ip_paths = cfg_sources(gd, "ItemPrototypes")
     nodes: dict[str, dict[str, Any]] = {}
@@ -145,7 +164,9 @@ def load_quest_item_meta(gd: str) -> tuple[set[str], set[str], set[str], set[str
         d = parse_block(lines, attrs)
         d["__key__"] = k
         nodes[k] = d
-        sid_of[k] = d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
+        sid_of[k] = (
+            d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
+        )
 
     questflag: set[str] = set()
     iqp_only: set[str] = set()
@@ -208,7 +229,10 @@ def is_item_refurl(refurl: str) -> bool:
         return True
     if "/gamedata/itemprototypes/" in low or low.startswith("gamedata/itemprototypes/"):
         return True
-    if low.endswith("/gamedata/itemprototypes.cfg") or low == "gamedata/itemprototypes.cfg":
+    if (
+        low.endswith("/gamedata/itemprototypes.cfg")
+        or low == "gamedata/itemprototypes.cfg"
+    ):
         return True
     return False
 
@@ -247,7 +271,9 @@ def strip_comment(val: str) -> str:
     return val.strip()
 
 
-def iter_top_blocks(paths: list[str]) -> Iterator[tuple[str, dict[str, Any], list[str]]]:
+def iter_top_blocks(
+    paths: list[str],
+) -> Iterator[tuple[str, dict[str, Any], list[str]]]:
     """Stream top-level `Key : struct.begin ... struct.end` blocks without loading huge files into RAM."""
     for path in paths:
         if not os.path.isfile(path):
@@ -286,7 +312,9 @@ def iter_top_blocks(paths: list[str]) -> Iterator[tuple[str, dict[str, Any], lis
                 buf.append(s)
 
 
-def parse_block(lines: list[str], attrs: dict[str, Any] | None = None) -> dict[str, Any]:
+def parse_block(
+    lines: list[str], attrs: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Parse body lines of a top-level block into a nested dict."""
     root: dict[str, Any] = {}
     if attrs:
@@ -351,7 +379,9 @@ def _has_bskipref(node: dict[str, Any]) -> bool:
     return any(k.lower() == "bskipref" and v for k, v in attrs.items())
 
 
-def resolve_get(nodes: dict[str, dict[str, Any]], key: str, *field_path: str, default: Any = None) -> Any:
+def resolve_get(
+    nodes: dict[str, dict[str, Any]], key: str, *field_path: str, default: Any = None
+) -> Any:
     """Resolve a possibly-nested field following top-level refkey inheritance."""
     cur: str | None = key
     seen = set()
@@ -393,7 +423,11 @@ def resolve_merged(nodes: dict[str, dict[str, Any]], key: str) -> dict[str, Any]
         for k, v in src.items():
             if k in ("__attrs__", "__key__"):
                 continue
-            if isinstance(v, dict) and isinstance(dst.get(k), dict) and not _has_bskipref(v):
+            if (
+                isinstance(v, dict)
+                and isinstance(dst.get(k), dict)
+                and not _has_bskipref(v)
+            ):
                 _merge(dst[k], v)
             elif isinstance(v, dict):
                 sub: dict[str, Any] = {}

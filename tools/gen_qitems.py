@@ -1,4 +1,5 @@
 """Generate data/s2u_qitems.tsv and data/s2u_questitems.txt from ItemPrototypes, QuestNodePrototypes, and SpawnActorPrototypes."""
+
 from __future__ import annotations
 
 import argparse
@@ -17,7 +18,10 @@ EXCLUDED_DETECTORS = frozenset(("EchoE01",))
 
 def _load_basekit(out_dir: str) -> set[str]:
     bk = set(DEFAULT_BASEKIT)
-    for cand in (os.path.join(out_dir, "s2u_basekit.txt"), os.path.join(ROOT, "data", "s2u_basekit.txt")):
+    for cand in (
+        os.path.join(out_dir, "s2u_basekit.txt"),
+        os.path.join(ROOT, "data", "s2u_basekit.txt"),
+    ):
         if os.path.isfile(cand):
             with open(cand, encoding="utf-8", errors="replace") as f:
                 for ln in f:
@@ -34,12 +38,16 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
     sp_paths = s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     dp_paths = s2cfg.cfg_sources(gd, "DialogPrototypes")
     if not ip_paths or not qn_paths:
-        raise FileNotFoundError(f"ItemPrototypes or QuestNodePrototypes not found under {gd}")
+        raise FileNotFoundError(
+            f"ItemPrototypes or QuestNodePrototypes not found under {gd}"
+        )
 
     basekit = _load_basekit(out_dir)
 
     # 1. Load ItemPrototypes metadata
-    questflag, iqp_only, gd_items, weapon_sids, all_item_sids = s2cfg.load_quest_item_meta(gd)
+    questflag, iqp_only, gd_items, weapon_sids, all_item_sids = (
+        s2cfg.load_quest_item_meta(gd)
+    )
     all_is_quest_true = questflag
 
     # 2. Stream QuestNodePrototypes
@@ -58,7 +66,11 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
         if nt == "ItemAdd":
             d = s2cfg.parse_block(lines, attrs)
             isid = d.get("ItemSID", "")
-            tgt = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
+            tgt = (
+                (d.get("TargetQuestGuid") or "").upper()
+                if isinstance(d.get("TargetQuestGuid"), str)
+                else ""
+            )
             if isinstance(isid, str) and isid:
                 item_adds.append((k, isid, tgt))
         elif nt == "ItemRemove":
@@ -87,48 +99,96 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
                     ct = sub.get("ConditionType", "")
                     if not isinstance(ct, str):
                         continue
-                    if ct.endswith("::ItemInInventory") or ct.endswith("::ItemInContainer"):
-                        tc = (sub.get("TargetCharacter") or "").upper() if isinstance(sub.get("TargetCharacter"), str) else ""
+                    if ct.endswith("::ItemInInventory") or ct.endswith(
+                        "::ItemInContainer"
+                    ):
+                        tc = (
+                            (sub.get("TargetCharacter") or "").upper()
+                            if isinstance(sub.get("TargetCharacter"), str)
+                            else ""
+                        )
                         if tc and tc != s2cfg.PLAYER_GUID:
                             continue
                         ips = sub.get("ItemPrototypeSID")
-                        s = ips.get("VariableValue", "") if isinstance(ips, dict) else (ips if isinstance(ips, str) else "")
+                        s = (
+                            ips.get("VariableValue", "")
+                            if isinstance(ips, dict)
+                            else (ips if isinstance(ips, str) else "")
+                        )
                         ic = sub.get("ItemsCount")
-                        cnt_s = ic.get("VariableValue", "1") if isinstance(ic, dict) else (ic if isinstance(ic, str) else "1")
-                        cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
+                        cnt_s = (
+                            ic.get("VariableValue", "1")
+                            if isinstance(ic, dict)
+                            else (ic if isinstance(ic, str) else "1")
+                        )
+                        cnt = (
+                            int(cnt_s)
+                            if isinstance(cnt_s, str) and cnt_s.isdigit()
+                            else 1
+                        )
                         if s and cnt > needed_counts[s]:
                             needed_counts[s] = cnt
 
     # 3. Also scan DialogPrototypes for GiveItem/GetItem/ItemInInventory counts & refs
     if dp_paths:
         for k, attrs, lines in s2cfg.iter_top_blocks(dp_paths):
-            if not any("ItemInInventory" in ln or "GiveItem" in ln or "GetItem" in ln or "ShowItem" in ln for ln in lines):
+            if not any(
+                "ItemInInventory" in ln
+                or "GiveItem" in ln
+                or "GetItem" in ln
+                or "ShowItem" in ln
+                for ln in lines
+            ):
                 continue
             d = s2cfg.parse_block(lines, attrs)
             for sub in s2cfg.walk_dicts(d):
-                da = (sub.get("DialogAction") or "").split("::")[-1] if isinstance(sub.get("DialogAction"), str) else ""
+                da = (
+                    (sub.get("DialogAction") or "").split("::")[-1]
+                    if isinstance(sub.get("DialogAction"), str)
+                    else ""
+                )
                 if da in ("GiveItem", "GetItem", "ShowItem"):
                     s = sub.get("ItemPrototypeSID") or sub.get("ItemSID") or ""
                     if isinstance(s, str) and s:
                         cnt_s = sub.get("ItemsCount") or sub.get("Count") or "1"
-                        cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
+                        cnt = (
+                            int(cnt_s)
+                            if isinstance(cnt_s, str) and cnt_s.isdigit()
+                            else 1
+                        )
                         needed_counts[s] = max(needed_counts[s], cnt)
                 ct = sub.get("ConditionType", "")
                 if isinstance(ct, str) and ct.endswith("::ItemInInventory"):
                     ips = sub.get("ItemPrototypeSID")
-                    s = ips.get("VariableValue", "") if isinstance(ips, dict) else (ips if isinstance(ips, str) else "")
+                    s = (
+                        ips.get("VariableValue", "")
+                        if isinstance(ips, dict)
+                        else (ips if isinstance(ips, str) else "")
+                    )
                     ic = sub.get("ItemsCount")
-                    cnt_s = ic.get("VariableValue", "1") if isinstance(ic, dict) else (ic if isinstance(ic, str) else "1")
-                    cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
+                    cnt_s = (
+                        ic.get("VariableValue", "1")
+                        if isinstance(ic, dict)
+                        else (ic if isinstance(ic, str) else "1")
+                    )
+                    cnt = (
+                        int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
+                    )
                     if s and cnt > needed_counts[s]:
                         needed_counts[s] = cnt
 
     # 4. Assemble guarded quest-item set S
     referenced = set(needed_counts.keys())
-    sw_valid = {s for s in switched if s not in weapon_sids and not s2cfg.is_template_sid(s)}
+    sw_valid = {
+        s for s in switched if s not in weapon_sids and not s2cfg.is_template_sid(s)
+    }
     undef = {
-        s for s in (referenced | sw_valid)
-        if s not in all_item_sids and s.isascii() and not s2cfg.is_template_sid(s) and not s2cfg.is_equip_nonquest_name(s)
+        s
+        for s in (referenced | sw_valid)
+        if s not in all_item_sids
+        and s.isascii()
+        and not s2cfg.is_template_sid(s)
+        and not s2cfg.is_equip_nonquest_name(s)
     }
     byfile_used = (iqp_only & (referenced | sw_valid)) - gd_items
 
@@ -181,20 +241,28 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
                         pz = float(ln.split("=", 1)[1].strip())
                     except ValueError:
                         pass
-            if st in POS_SPAWN_TYPES and px is not None and py is not None and pz is not None:
+            if (
+                st in POS_SPAWN_TYPES
+                and px is not None
+                and py is not None
+                and pz is not None
+            ):
                 found_pos_guids.add(ku)
-                pos_rows.append((
-                    int(round(px)),
-                    int(round(py)),
-                    int(round(pz)),
-                    ku,
-                    st,
-                    ",".join(sorted(target_sids[ku])),
-                ))
+                pos_rows.append(
+                    (
+                        int(round(px)),
+                        int(round(py)),
+                        int(round(pz)),
+                        ku,
+                        st,
+                        ",".join(sorted(target_sids[ku])),
+                    )
+                )
     pos_rows.sort(key=lambda r: r[3])
 
     add_target_unindexed = sum(
-        1 for _, isid, tgt in item_adds
+        1
+        for _, isid, tgt in item_adds
         if isid in s_counts and tgt != s2cfg.PLAYER_GUID and tgt not in found_pos_guids
     )
     needed_not_guarded = len(referenced - s_set)
@@ -247,10 +315,22 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate s2u_qitems.tsv and s2u_questitems.txt from GameData.")
-    ap.add_argument("--gamedata", default=s2cfg.default_gamedata(), help="Path to GameData (or root containing Stalker2/...)")
-    ap.add_argument("--out", default=os.path.join(ROOT, "data"), help="Output directory")
-    ap.add_argument("--check", action="store_true", help="Compare generated outputs against existing files without writing")
+    ap = argparse.ArgumentParser(
+        description="Generate s2u_qitems.tsv and s2u_questitems.txt from GameData."
+    )
+    ap.add_argument(
+        "--gamedata",
+        default=s2cfg.default_gamedata(),
+        help="Path to GameData (or root containing Stalker2/...)",
+    )
+    ap.add_argument(
+        "--out", default=os.path.join(ROOT, "data"), help="Output directory"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Compare generated outputs against existing files without writing",
+    )
     args = ap.parse_args()
 
     tsv_content, txt_content, meta = build_qitems(args.gamedata, args.out)

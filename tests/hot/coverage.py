@@ -33,7 +33,10 @@ def check(ok, what):
 def files():
     for f in sorted(os.listdir(SRC)):
         if f.endswith((".cpp", ".h", ".inc")):
-            yield f, open(os.path.join(SRC, f), encoding="utf-8", errors="replace").read()
+            yield (
+                f,
+                open(os.path.join(SRC, f), encoding="utf-8", errors="replace").read(),
+            )
 
 
 def line(t, i):
@@ -47,37 +50,76 @@ for f, t in files():
     for m in re.finditer(r"new\s+PLH::\w+Detour\s*\(", t):
         raw_det.append("%s:%d" % (f, line(t, m.start())))
     for m in re.finditer(r"Hook::Register\w+Callback\s*\(", t):
-        if "x0::hot::cb(" not in t[max(0, m.start() - 40):m.start()]:
+        if "x0::hot::cb(" not in t[max(0, m.start() - 40) : m.start()]:
             raw_cb.append("%s:%d" % (f, line(t, m.start())))
     for m in re.finditer(r"(?<![A-Za-z0-9_])RegisterHook\s*\(", t):
-        if "x0::hot::ufn(" not in t[max(0, m.start() - 60):m.start()]:
+        if "x0::hot::ufn(" not in t[max(0, m.start() - 60) : m.start()]:
             raw_hook.append("%s:%d" % (f, line(t, m.start())))
-    sites = [line(t, m.start()) for m in re.finditer(r"\b(VirtualProtect(Ex)?|WriteProcessMemory)\s*\(", t)]
+    sites = [
+        line(t, m.start())
+        for m in re.finditer(r"\b(VirtualProtect(Ex)?|WriteProcessMemory)\s*\(", t)
+    ]
     if sites:
         vp[f] = sites
         offs = [line(t, m.start()) for m in re.finditer(r"x0::hot::on_shutdown\(", t)]
         for ln in sites:
             if not any(abs(o - ln) <= 15 for o in offs):
                 uncovered.setdefault(f, []).append(ln)
-    n = len(re.findall(r"std::thread\s*\(|std::thread\s*\[|CreateThread\s*\(|_beginthreadex\s*\(", t))
+    n = len(
+        re.findall(
+            r"std::thread\s*\(|std::thread\s*\[|CreateThread\s*\(|_beginthreadex\s*\(",
+            t,
+        )
+    )
     if n:
         thr[f] = n
 
-check(not raw_det, "every PolyHook detour is a tracked x0::hot::Detour (unhooked on reload) %s" % raw_det)
-check(not raw_cb, "every UE4SS Hook::Register*Callback id goes through x0::hot::cb (unregistered on reload) %s" % raw_cb)
-check(not raw_hook, "every RegisterHook (qualified or bare) goes through x0::hot::ufn (unregistered on reload) %s" % raw_hook)
+check(
+    not raw_det,
+    "every PolyHook detour is a tracked x0::hot::Detour (unhooked on reload) %s"
+    % raw_det,
+)
+check(
+    not raw_cb,
+    "every UE4SS Hook::Register*Callback id goes through x0::hot::cb (unregistered on reload) %s"
+    % raw_cb,
+)
+check(
+    not raw_hook,
+    "every RegisterHook (qualified or bare) goes through x0::hot::ufn (unregistered on reload) %s"
+    % raw_hook,
+)
 src_text = dict(files())
-bad_vp = sorted("%s:%s" % (f, ",".join(map(str, l))) for f, l in uncovered.items() if f not in PATCHES)
-check(not bad_vp, "every raw VirtualProtect/WriteProcessMemory (code or vtable write) call site has x0::hot::on_shutdown within 15 lines or its file is listed (new: %s)" % bad_vp)
+bad_vp = sorted(
+    "%s:%s" % (f, ",".join(map(str, l)))
+    for f, l in uncovered.items()
+    if f not in PATCHES
+)
+check(
+    not bad_vp,
+    "every raw VirtualProtect/WriteProcessMemory (code or vtable write) call site has x0::hot::on_shutdown within 15 lines or its file is listed (new: %s)"
+    % bad_vp,
+)
 for f in sorted(vp):
-    how = PATCHES.get(f) or ("restored by x0::hot::on_shutdown" if f not in uncovered else "UNKNOWN")
+    how = PATCHES.get(f) or (
+        "restored by x0::hot::on_shutdown" if f not in uncovered else "UNKNOWN"
+    )
     print("  patch site %s x%d: %s" % (f, len(vp[f]), how))
 unknown = sorted(set(thr) - set(THREADS))
-check(not unknown, "every thread site has a known stop path on reload (new: %s)" % unknown)
+check(
+    not unknown, "every thread site has a known stop path on reload (new: %s)" % unknown
+)
 for f in sorted(thr):
     print("  thread site %s x%d: %s" % (f, thr[f], THREADS.get(f, "UNKNOWN")))
 hot = open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8").read()
-for need in ("s2r::x0_stop()", "s2r::steam_stop_exit()", "s2m_downview_unload()", "UnregisterCallback", "UnregisterHook", "unHook()"):
+for need in (
+    "s2r::x0_stop()",
+    "s2r::steam_stop_exit()",
+    "s2m_downview_unload()",
+    "UnregisterCallback",
+    "UnregisterHook",
+    "unHook()",
+):
     check(need in hot, "hot::shutdown_all calls %s" % need)
 hl = open(os.path.join(SRC, "s2x_hot_logic.h"), encoding="utf-8").read()
 check("bool on = false;" in hl, "hotreload defaults off (opt-in via flags.txt)")

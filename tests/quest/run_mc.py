@@ -43,7 +43,9 @@ def fresh(root: Path):
 bless = "--bless" in sys.argv
 only = [a for a in sys.argv[1:] if not a.startswith("--")]
 nums, strs = flag_defaults()
-pre = ["flag %s %s" % (k, v) for k, v in sorted(nums.items())] + ["flags %s %s" % (k, v) for k, v in sorted(strs.items())]
+pre = ["flag %s %s" % (k, v) for k, v in sorted(nums.items())] + [
+    "flags %s %s" % (k, v) for k, v in sorted(strs.items())
+]
 loot_path = HERE / "out" / "loot_sids.txt"
 write_loot_sids(loot_path)
 fails = total = 0
@@ -57,12 +59,23 @@ for sp in sorted((HERE / "scen_mc").glob("*.txt")):
     fp.write_text("\n".join(pre + scen) + "\n", encoding="utf-8")
     root = WORK / ("mc_" + sp.stem)
     fresh(root)
-    r = subprocess.run([str(EXE), str(fp), str(root), str(DATA), str(loot_path)], capture_output=True, text=True)
+    r = subprocess.run(
+        [str(EXE), str(fp), str(root), str(DATA), str(loot_path)],
+        capture_output=True,
+        text=True,
+    )
     if r.returncode != 0:
         print("FAIL", sp.stem, "cpp error", r.stderr)
         fails += 1
         continue
-    out = "\n".join(x for x in (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n").split("\n") if not x.startswith("CMD flag"))
+    out = "\n".join(
+        x
+        for x in (root / "run.log")
+        .read_text(encoding="utf-8")
+        .replace("\r\n", "\n")
+        .split("\n")
+        if not x.startswith("CMD flag")
+    )
     ep = sp.with_suffix(".expect")
     if bless:
         ep.write_text(out, encoding="utf-8")
@@ -81,6 +94,10 @@ for sp in sorted((HERE / "scen_mc").glob("*.txt")):
                     print("  line", i, "\n  exp:", x[:300], "\n  got:", y[:300])
                     break
     else:
-        print("PASS", sp.stem, "(%d log lines)" % sum(1 for x in out.split("\n") if x.startswith("LOG ")))
+        print(
+            "PASS",
+            sp.stem,
+            "(%d log lines)" % sum(1 for x in out.split("\n") if x.startswith("LOG ")),
+        )
 print("%d/%d mc scenarios pass" % (total - fails, total))
 sys.exit(1 if fails else 0)

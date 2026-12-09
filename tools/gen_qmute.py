@@ -27,7 +27,13 @@ CLOSE = re.compile(r"^\s*struct\.end")
 KV = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 CUT = re.compile(r"^C_|Cutscene")
 TRADE = re.compile(r"Trad|Barter|Vendor|Shop", re.IGNORECASE)
-KEEP = ("StartForcedDialog", "IsComment", "OverrideDialogTopic", "DialogChainPrototypeSID", "LoopSequence")
+KEEP = (
+    "StartForcedDialog",
+    "IsComment",
+    "OverrideDialogTopic",
+    "DialogChainPrototypeSID",
+    "LoopSequence",
+)
 MEMBER = re.compile(r"^\s*\[\d+\]\s*=\s*(\S*)\s*$")
 
 
@@ -83,8 +89,16 @@ def load(root):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Generate qmute_client.txt from QuestNodePrototypes")
-    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None, help="GameData root or QuestNodePrototypes dir (or set NOLA_GAMEDATA_DIR)")
+    ap = argparse.ArgumentParser(
+        description="Generate qmute_client.txt from QuestNodePrototypes"
+    )
+    ap.add_argument(
+        "--gamedata",
+        "--cfg",
+        dest="gamedata",
+        default=None,
+        help="GameData root or QuestNodePrototypes dir (or set NOLA_GAMEDATA_DIR)",
+    )
     ap.add_argument("--paksrc", default=None)
     ap.add_argument("--seed", default=SEED)
     ap.add_argument("--out", default=OUT)
@@ -93,11 +107,17 @@ def main(argv=None):
     gd_raw = a.gamedata or s2cfg.default_gamedata()
     gd = s2cfg.normalize_gamedata(gd_raw)
     if not os.path.exists(gd):
-        sys.exit("GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+        sys.exit(
+            "GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
+            % gd
+        )
     paksrc = a.paksrc if a.paksrc is not None else s2cfg.default_paksrc()
     nodes = load(gd)
     if not nodes:
-        sys.exit("no GameData quest nodes under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+        sys.exit(
+            "no GameData quest nodes under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
+            % gd
+        )
     byq = defaultdict(list)
     for s, d in nodes.items():
         byq[d["q"]].append(s)
@@ -161,7 +181,9 @@ def main(argv=None):
         if n["q"] in muted:
             m = re.search(r"(_S2[A-Z0-9]+)$", s)
             inside[(n["dir"], m.group(1) if m else "-")] += 1
-    s2c_bad = sorted(s for s, n in pak.items() if s.endswith("_S2C") and n["q"] in muted)
+    s2c_bad = sorted(
+        s for s, n in pak.items() if s.endswith("_S2C") and n["q"] in muted
+    )
     if s2c_bad:
         sys.exit("host replay copies inside a muted quest: " + " ".join(s2c_bad[:10]))
 
@@ -174,7 +196,9 @@ def main(argv=None):
         rows.append("N\t%s\tabertura (lista antiga)\n" % s)
     for x in REPORT:
         rows.append("P\t%s\trelato de evento ao host\n" % x)
-    dlg = sorted(s for s, d in nodes.items() if d["t"] == "SetDialog" and d["q"] in muted)
+    dlg = sorted(
+        s for s, d in nodes.items() if d["t"] == "SetDialog" and d["q"] in muted
+    )
     for s in dlg:
         rows.append("D\t%s\tSetDialog de missao so do host\n" % s)
     scn = {}
@@ -182,15 +206,26 @@ def main(argv=None):
         d = nodes[s]
         if d.get("StartForcedDialog") != "true" or d.get("IsComment") != "false":
             continue
-        if d.get("OverrideDialogTopic") in ("EOverrideDialogTopic::Trade", "EOverrideDialogTopic::Upgrade") or TRADE.search(d.get("DialogChainPrototypeSID", "")):
+        if d.get("OverrideDialogTopic") in (
+            "EOverrideDialogTopic::Trade",
+            "EOverrideDialogTopic::Upgrade",
+        ) or TRADE.search(d.get("DialogChainPrototypeSID", "")):
             continue
         scn[s] = "S" if not d.get("dm", 0) else "T"
     for s, d in nodes.items():
         if d["q"] not in muted:
             continue
-        if d["t"] == "PlayVideo" or (d["t"] == "SequenceStart" and CUT.search(d["q"]) and d.get("LoopSequence") == "false"):
+        if d["t"] == "PlayVideo" or (
+            d["t"] == "SequenceStart"
+            and CUT.search(d["q"])
+            and d.get("LoopSequence") == "false"
+        ):
             scn[s] = "V"
-    desc = {"S": "cena de dialogo sem NPC no no, o host abre e os clientes seguem", "T": "dialogo de NPC forcado, o host abre e os clientes seguem", "V": "cutscene de video ou sequencia, o host inicia e os clientes seguem"}
+    desc = {
+        "S": "cena de dialogo sem NPC no no, o host abre e os clientes seguem",
+        "T": "dialogo de NPC forcado, o host abre e os clientes seguem",
+        "V": "cutscene de video ou sequencia, o host inicia e os clientes seguem",
+    }
     for s in sorted(scn):
         rows.append("%s\t%s\t%s\n" % (scn[s], s, desc[scn[s]]))
     out_txt = "".join(rows)
@@ -198,9 +233,35 @@ def main(argv=None):
         sys.exit(1)
 
     fam = Counter(v if not v.startswith("dentro") else "dentro" for v in muted.values())
-    print("%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s" % (len(nodes), len(quests), len(live), len(muted), dict(fam), len(frontier), len(dlg), dict(Counter(scn.values())), a.out))
-    print("seed %d: covered %d, uncovered %d %s; frontier not in seed %d %s" % (len(seed), len(seed) - len(uncovered), len(uncovered), uncovered[:8], len(extra_front), extra_front[:8]))
-    print("NOLA paksrc nodes inside muted quests (dir, suffix): " + " ".join("%s/%s=%d" % (k[0], k[1], v) for k, v in sorted(inside.items())))
+    print(
+        "%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s"
+        % (
+            len(nodes),
+            len(quests),
+            len(live),
+            len(muted),
+            dict(fam),
+            len(frontier),
+            len(dlg),
+            dict(Counter(scn.values())),
+            a.out,
+        )
+    )
+    print(
+        "seed %d: covered %d, uncovered %d %s; frontier not in seed %d %s"
+        % (
+            len(seed),
+            len(seed) - len(uncovered),
+            len(uncovered),
+            uncovered[:8],
+            len(extra_front),
+            extra_front[:8],
+        )
+    )
+    print(
+        "NOLA paksrc nodes inside muted quests (dir, suffix): "
+        + " ".join("%s/%s=%d" % (k[0], k[1], v) for k, v in sorted(inside.items()))
+    )
 
 
 if __name__ == "__main__":

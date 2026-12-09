@@ -11,10 +11,16 @@ SCOPES = ("peer", "host", "personal")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="mc_tags.tsv (s2fake tag table) -> data/mc_tags.tsv in D1 form (k1 tag, k2 column)")
+    ap = argparse.ArgumentParser(
+        description="mc_tags.tsv (s2fake tag table) -> data/mc_tags.tsv in D1 form (k1 tag, k2 column)"
+    )
     ap.add_argument("--src", default=SRC)
     ap.add_argument("--out", default=OUT)
-    ap.add_argument("--check", action="store_true", help="Verify --out matches generated content without writing")
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify --out matches generated content without writing",
+    )
     a = ap.parse_args(argv)
     with open(a.src, encoding="utf-8") as f:
         lines = f.read().splitlines()
@@ -50,9 +56,16 @@ def main(argv=None):
             print("FAIL: cannot read %s: %s" % (a.out, exc), file=sys.stderr)
             return 1
         if cur != rendered:
-            print("FAIL: %s differs from %s (%d vs %d bytes)" % (a.out, a.src, len(cur), len(rendered)), file=sys.stderr)
+            print(
+                "FAIL: %s differs from %s (%d vs %d bytes)"
+                % (a.out, a.src, len(cur), len(rendered)),
+                file=sys.stderr,
+            )
             return 1
-        print("OK: %s matches %s (%d tags, %d bytes)" % (a.out, a.src, len(seen), len(rendered)))
+        print(
+            "OK: %s matches %s (%d tags, %d bytes)"
+            % (a.out, a.src, len(seen), len(rendered))
+        )
         return 0
     with open(a.out, "wb") as f:
         f.write(rendered)

@@ -8,8 +8,9 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 NAT = os.path.join(SRC, "s2n_nat.cpp")
 B164 = os.path.join(SRC, "s2n_b164.inc")
 
-HOST = [(
-'''    auto lua_host(const LuaMadeSimple::Lua& lua) -> int
+HOST = [
+    (
+        """    auto lua_host(const LuaMadeSimple::Lua& lua) -> int
     {
         auto num = [&](double def) { return lua.is_number() ? lua.get_number() : def; };
         int mode = (int)num(0);
@@ -17,22 +18,24 @@ HOST = [(
         (void)rz;
         if (mode != 1) { ag_update(nullptr); dmg_update(nullptr, nullptr); if (!H.sel.empty()) { H.sel.clear(); H.order.clear(); } lua.set_string(""); return 1; }
         if (!selftest()) { lua.set_string(""); return 1; }
-''',
-'''    auto host_api(int mode, double meA, double rx, double ry, double rz, double pupA, double tgtA) -> std::string
+""",
+        """    auto host_api(int mode, double meA, double rx, double ry, double rz, double pupA, double tgtA) -> std::string
     {
         (void)rz;
         if (mode != 1) { ag_update(nullptr); dmg_update(nullptr, nullptr); if (!H.sel.empty()) { H.sel.clear(); H.order.clear(); } return std::string(); }
         if (!selftest()) return std::string();
-'''), (
-'''            g_wpReread = 0; g_covSent = 0; g_genSent = 0;
+""",
+    ),
+    (
+        """            g_wpReread = 0; g_covSent = 0; g_genSent = 0;
         }
         lua.set_string(out);
         return 1;
     }
 
     struct HRec
-''',
-'''            g_wpReread = 0; g_covSent = 0; g_genSent = 0;
+""",
+        """            g_wpReread = 0; g_covSent = 0; g_genSent = 0;
         }
         return out;
     }
@@ -46,15 +49,18 @@ HOST = [(
     }
 
     struct HRec
-''')]
+""",
+    ),
+]
 
-CLIENT = [(
-'''        double meA = num(0), pupA = num(0), tgtA = num(0);
+CLIENT = [
+    (
+        """        double meA = num(0), pupA = num(0), tgtA = num(0);
         int busy = (int)num(0);
         int via = (int)num(0);
         double now = now_s();
-''',
-'''        double meA = num(0), pupA = num(0), tgtA = num(0);
+""",
+        """        double meA = num(0), pupA = num(0), tgtA = num(0);
         int busy = (int)num(0);
         int via = (int)num(0);
         lua.set_bool(client_api(mode, nn, nl, meA, pupA, tgtA, busy, via));
@@ -63,32 +69,41 @@ CLIENT = [(
     auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool
     {
         double now = now_s();
-'''), (
-'''        if (mode == 1 && C.natpoll && now - g_poll.lastRun < 0.35) { ++g_pollSkip; lua.set_bool(true); return 1; }
+""",
+    ),
+    (
+        """        if (mode == 1 && C.natpoll && now - g_poll.lastRun < 0.35) { ++g_pollSkip; lua.set_bool(true); return 1; }
         lua.set_bool(client_run(mode, nn, nl, meA, pupA, tgtA, busy, via));
         return 1;
     }
-''',
-'''        if (mode == 1 && C.natpoll && now - g_poll.lastRun < 0.35) { ++g_pollSkip; return true; }
+""",
+        """        if (mode == 1 && C.natpoll && now - g_poll.lastRun < 0.35) { ++g_pollSkip; return true; }
         return client_run(mode, nn, nl, meA, pupA, tgtA, busy, via);
     }
-'''), (
-'''    auto lua_client(const LuaMadeSimple::Lua& lua) -> int
+""",
+    ),
+    (
+        """    auto lua_client(const LuaMadeSimple::Lua& lua) -> int
     {
-''',
-'''    auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool;
+""",
+        """    auto client_api(int mode, const std::string& nn, const std::string& nl, double meA, double pupA, double tgtA, int busy, int via) -> bool;
     auto lua_client(const LuaMadeSimple::Lua& lua) -> int
     {
-''')]
+""",
+    ),
+]
 
-POLL = [(
-'''    } g_poll;
-''',
-'''    } g_poll;
+POLL = [
+    (
+        """    } g_poll;
+""",
+        """    } g_poll;
     bool g_feedOn = false, g_feedNew = false;
     std::string g_feedText;
-'''), (
-'''        if (!g_poll.init) poll_path();
+""",
+    ),
+    (
+        """        if (!g_poll.init) poll_path();
         WIN32_FILE_ATTRIBUTE_DATA fa;
         if (!GetFileAttributesExW(g_poll.path.c_str(), GetFileExInfoStandard, &fa)) return;
         if (CompareFileTime(&fa.ftLastWriteTime, &g_poll.ft) == 0) return;
@@ -99,8 +114,8 @@ POLL = [(
         DWORD sz = GetFileSize(h, nullptr), got = 0;
         if (sz != INVALID_FILE_SIZE && sz > 0 && sz < (16u << 20)) { t.resize(sz); if (!ReadFile(h, t.data(), sz, &got, nullptr)) got = 0; t.resize(got); }
         CloseHandle(h);
-''',
-'''        WIN32_FILE_ATTRIBUTE_DATA fa{};
+""",
+        """        WIN32_FILE_ATTRIBUTE_DATA fa{};
         auto t0 = Clock::now();
         std::string t;
         if (g_feedOn)
@@ -122,60 +137,75 @@ POLL = [(
             if (sz != INVALID_FILE_SIZE && sz > 0 && sz < (16u << 20)) { t.resize(sz); if (!ReadFile(h, t.data(), sz, &got, nullptr)) got = 0; t.resize(got); }
             CloseHandle(h);
         }
-''')]
+""",
+    ),
+]
 
-ND = [(
-'''    auto dmg_host_str(int64_t wnow) -> std::string
+ND = [
+    (
+        """    auto dmg_host_str(int64_t wnow) -> std::string
     {
         if (!g_ddDet) return {};
-''',
-'''    auto dmg_host_str(int64_t wnow) -> std::string
+""",
+        """    auto dmg_host_str(int64_t wnow) -> std::string
     {
         if (!g_ddDet) return {};
         bool ndOk = s2x_nd_send_ok();
-'''), (
-'''        if (!C.natdmg) g_ddQ.clear();
+""",
+    ),
+    (
+        """        if (!C.natdmg) g_ddQ.clear();
         for (DHit& h : g_ddQ)
-''',
-'''        if (!C.natdmg || !ndOk) g_ddQ.clear();
+""",
+        """        if (!C.natdmg || !ndOk) g_ddQ.clear();
         for (DHit& h : g_ddQ)
-'''), (
-'''            if (!h.logged)
+""",
+    ),
+    (
+        """            if (!h.logged)
             {
                 h.logged = true;
                 if (C.natlog && (++g_ddLogN <= 30 || g_ddLogN % 50 == 0))
-''',
-'''            if (!h.logged)
+""",
+        """            if (!h.logged)
             {
                 h.logged = true;
                 s2x_nd_sent(r.f[0]);
                 if (C.natlog && (++g_ddLogN <= 30 || g_ddLogN % 50 == 0))
-'''), (
-'''            if (!C.natdmg || !g_ddBuild) { ++g_dcOff; continue; }
-''',
-'''            if (!C.natdmg || !g_ddBuild) { ++g_dcOff; continue; }
+""",
+    ),
+    (
+        """            if (!C.natdmg || !g_ddBuild) { ++g_dcOff; continue; }
+""",
+        """            if (!C.natdmg || !g_ddBuild) { ++g_dcOff; continue; }
             if (!s2x_nd_apply_ok()) { ++g_dcOff; continue; }
-'''), (
-'''            ++g_dcOk; g_dcSum += got; g_dcHp += hp0 - hp1;
-''',
-'''            ++g_dcOk; g_dcSum += got; g_dcHp += hp0 - hp1;
+""",
+    ),
+    (
+        """            ++g_dcOk; g_dcSum += got; g_dcHp += hp0 - hp1;
+""",
+        """            ++g_dcOk; g_dcSum += got; g_dcHp += hp0 - hp1;
             s2x_nd_applied(got, hp0, hp1);
-'''), (
-'''namespace
+""",
+    ),
+    (
+        """namespace
 {
-''',
-'''extern "C" bool s2x_nd_send_ok();
+""",
+        """extern "C" bool s2x_nd_send_ok();
 extern "C" bool s2x_nd_apply_ok();
 extern "C" void s2x_nd_sent(double amount);
 extern "C" void s2x_nd_applied(double amount, double hp0, double hp1);
 
 namespace
 {
-''')]
+""",
+    ),
+]
 
 SMALL_OLD_START = "    auto lua_own(const LuaMadeSimple::Lua& lua) -> int\n"
 SMALL_OLD_END = "    auto lua_status(const LuaMadeSimple::Lua& lua) -> int\n"
-SMALL_NEW = '''    auto own_api(double a) -> bool { return a != 0 && K.own.count(static_cast<uintptr_t>(a)) > 0; }
+SMALL_NEW = """    auto own_api(double a) -> bool { return a != 0 && K.own.count(static_cast<uintptr_t>(a)) > 0; }
     auto lua_own(const LuaMadeSimple::Lua& lua) -> int
     {
         double a = lua.is_number() ? lua.get_number() : 0;
@@ -339,10 +369,11 @@ SMALL_NEW = '''    auto own_api(double a) -> bool { return a != 0 && K.own.count
         lua.set_integer(n);
         return 2;
     }
-'''
+"""
 
-INSTALL = [(
-'''void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
+INSTALL = [
+    (
+        """void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
 {
     static bool b176 = false;
     if (!b176)
@@ -354,8 +385,8 @@ INSTALL = [(
         Unreal::Hook::RegisterEngineTickPreCallback([](Unreal::Hook::TCallbackIterationData<void>&, Unreal::UEngine*, float, bool) { tick_cb(); },
                                                     {false, false, STR("S2CoopNative"), STR("b176tick")});
     }
-''',
-'''void s2n_nat_install()
+""",
+        """void s2n_nat_install()
 {
     static bool b176 = false;
     if (!b176)
@@ -372,9 +403,11 @@ INSTALL = [(
 void s2n_nat_register(RC::LuaMadeSimple::Lua& l)
 {
     s2n_nat_install();
-''')]
+""",
+    )
+]
 
-TAIL = '''
+TAIL = """
 namespace s2nat
 {
     std::string host(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt)
@@ -414,10 +447,11 @@ namespace s2nat
     void feed_mode(bool on) { if (g_feedOn != on) { g_feedOn = on; g_feedNew = false; g_feedText.clear(); } }
     void feed(const std::string& text) { if (!g_feedOn) return; g_feedText = text; g_feedNew = true; }
 }
-'''
+"""
 
-B164_EDITS = [(
-'''    auto lua_lk_hold(const LuaMadeSimple::Lua& lua) -> int
+B164_EDITS = [
+    (
+        """    auto lua_lk_hold(const LuaMadeSimple::Lua& lua) -> int
     {
         std::string slot = lua.is_string() ? std::string(lua.get_string()) : std::string();
         std::string key = lua.is_string() ? std::string(lua.get_string()) : std::string();
@@ -425,18 +459,20 @@ B164_EDITS = [(
         double lease = lua.is_number() ? lua.get_number() : 3;
         double hmax = lua.is_number() ? lua.get_number() : 120;
         double now = now_s();
-''',
-'''    auto lk_hold_api(const std::string& slot, const std::string& key, double age, double lease, double hmax) -> std::string
+""",
+        """    auto lk_hold_api(const std::string& slot, const std::string& key, double age, double lease, double hmax) -> std::string
     {
         double now = now_s();
-'''), (
-'''            if (!s.capLog) { s.capLog = true; logl("S2CORE b164 lease: " + slot + " " + key + " solto (aberto ha mais de " + std::to_string((int)hmax) + " s)"); }
+""",
+    ),
+    (
+        """            if (!s.capLog) { s.capLog = true; logl("S2CORE b164 lease: " + slot + " " + key + " solto (aberto ha mais de " + std::to_string((int)hmax) + " s)"); }
         }
         lua.set_string(r);
         return 1;
     }
-''',
-'''            if (!s.capLog) { s.capLog = true; logl("S2CORE b164 lease: " + slot + " " + key + " solto (aberto ha mais de " + std::to_string((int)hmax) + " s)"); }
+""",
+        """            if (!s.capLog) { s.capLog = true; logl("S2CORE b164 lease: " + slot + " " + key + " solto (aberto ha mais de " + std::to_string((int)hmax) + " s)"); }
         }
         return r;
     }
@@ -450,34 +486,40 @@ B164_EDITS = [(
         lua.set_string(lk_hold_api(slot, key, age, lease, hmax));
         return 1;
     }
-'''), (
-'''    auto lua_lk_off(const LuaMadeSimple::Lua& lua) -> int
+""",
+    ),
+    (
+        """    auto lua_lk_off(const LuaMadeSimple::Lua& lua) -> int
     {
         double a = lua.is_number() ? lua.get_number() : 0;
         int on = lua.is_number() ? (int)lua.get_number() : 0;
         double lease = lua.is_number() ? lua.get_number() : 3;
         double now = now_s();
-''',
-'''    auto lk_off_api(double a, int on, double lease) -> int
+""",
+        """    auto lk_off_api(double a, int on, double lease) -> int
     {
         double now = now_s();
-'''), (
-'''            else it->second.at = now;
+""",
+    ),
+    (
+        """            else it->second.at = now;
             lua.set_number(0);
             return 1;
         }
-''',
-'''            else it->second.at = now;
+""",
+        """            else it->second.at = now;
             return 0;
         }
-'''), (
-'''            it = g_off.erase(it);
+""",
+    ),
+    (
+        """            it = g_off.erase(it);
         }
         lua.set_number(n);
         return 1;
     }
-''',
-'''            it = g_off.erase(it);
+""",
+        """            it = g_off.erase(it);
         }
         return n;
     }
@@ -489,36 +531,44 @@ B164_EDITS = [(
         lua.set_number(lk_off_api(a, on, lease));
         return 1;
     }
-'''), (
-'''    auto lua_cl_swap(const LuaMadeSimple::Lua& lua) -> int
+""",
+    ),
+    (
+        """    auto lua_cl_swap(const LuaMadeSimple::Lua& lua) -> int
     {
         std::string hid = lua.is_string() ? std::string(lua.get_string()) : std::string();
         double la = lua.is_number() ? lua.get_number() : 0;
         double sa = lua.is_number() ? lua.get_number() : 0;
         UObject* loot = obj_at(la);
-''',
-'''    auto cl_swap_api(const std::string& hid, double la, double sa, int& mism) -> bool
+""",
+        """    auto cl_swap_api(const std::string& hid, double la, double sa, int& mism) -> bool
     {
         UObject* loot = obj_at(la);
-'''), (
-'''        if (!loot || !src || loot == src) { lua.set_nil(); return 1; }
-''',
-'''        if (!loot || !src || loot == src) return false;
-'''), (
-'''        int mism = -1;
+""",
+    ),
+    (
+        """        if (!loot || !src || loot == src) { lua.set_nil(); return 1; }
+""",
+        """        if (!loot || !src || loot == src) return false;
+""",
+    ),
+    (
+        """        int mism = -1;
         std::string why;
-''',
-'''        mism = -1;
+""",
+        """        mism = -1;
         std::string why;
-'''), (
-'''        logl(b);
+""",
+    ),
+    (
+        """        logl(b);
         lua.set_number(mism);
         return 1;
     }
     auto lua_cl_swap_tick(const LuaMadeSimple::Lua& lua) -> int
     {
-''',
-'''        logl(b);
+""",
+        """        logl(b);
         return true;
     }
     auto lua_cl_swap(const LuaMadeSimple::Lua& lua) -> int
@@ -533,8 +583,10 @@ B164_EDITS = [(
     }
     auto cl_swap_tick_api() -> int
     {
-'''), (
-'''            if (!prop_bool(s, STR("bHidden"), true)) { set_hidden(s, true); interaction_off(s); }
+""",
+    ),
+    (
+        """            if (!prop_bool(s, STR("bHidden"), true)) { set_hidden(s, true); interaction_off(s); }
             ++it;
         }
         lua.set_number((double)g_sw.size());
@@ -561,8 +613,8 @@ B164_EDITS = [(
     auto lua_b164_status(const LuaMadeSimple::Lua& lua) -> int
     {
         char b[200];
-''',
-'''            if (!prop_bool(s, STR("bHidden"), true)) { set_hidden(s, true); interaction_off(s); }
+""",
+        """            if (!prop_bool(s, STR("bHidden"), true)) { set_hidden(s, true); interaction_off(s); }
             ++it;
         }
         return (int)g_sw.size();
@@ -604,13 +656,15 @@ B164_EDITS = [(
     auto b164_status_api() -> std::string
     {
         char b[200];
-'''), (
-'''                 (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
+""",
+    ),
+    (
+        """                 (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
         lua.set_string(b);
         return 1;
     }
-''',
-'''                 (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
+""",
+        """                 (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
         return b;
     }
     auto lua_b164_status(const LuaMadeSimple::Lua& lua) -> int
@@ -618,7 +672,9 @@ B164_EDITS = [(
         lua.set_string(b164_status_api());
         return 1;
     }
-''')]
+""",
+    ),
+]
 
 
 def main():
@@ -634,9 +690,11 @@ def main():
     edit(NAT, HOST + CLIENT + INSTALL + POLL + ND)
     edit(B164, B164_EDITS)
     s = open(NAT, encoding="utf-8", newline="").read()
-    marker = (nl + "}" + nl + nl + "void s2n_nat_install()")
+    marker = nl + "}" + nl + nl + "void s2n_nat_install()"
     assert s.count(marker) == 1
-    s = s.replace(marker, nl + "}" + nl + TAIL.replace("\n", nl) + nl + "void s2n_nat_install()")
+    s = s.replace(
+        marker, nl + "}" + nl + TAIL.replace("\n", nl) + nl + "void s2n_nat_install()"
+    )
     open(NAT, "w", encoding="utf-8", newline="").write(s)
     print("ok")
 

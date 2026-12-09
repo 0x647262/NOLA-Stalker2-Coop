@@ -5,6 +5,7 @@ QuestNodePrototypes (S2Q/S2C, S2SQ/S2SC, S2XQ/S2XC, S2P, S2E, S2U, S2QD, S2QI) i
 UE5 V3 pak using trumank's repak CLI, then verifies every required node family with
 modwork/s2coop/tools/check_pak_nodes.py.
 """
+
 import argparse
 import collections
 import hashlib
@@ -19,7 +20,9 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 DATA_DIR = os.path.join(REPO, "data")
 STATIC_DIR = os.path.join(REPO, "paksrc", "static")
-DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+DEFAULT_GAME = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+)
 GAMEDATA_REL = os.path.join("Stalker2", "Content", "GameLite", "GameData")
 
 QUEST_TYPES = {
@@ -203,7 +206,15 @@ def strip_for_replay(sid, lines):
 
     depth = 1
     skip_depth = 0
-    skip_keys = {"SID", "NodePrototypeVersion", "QuestSID", "Repeatable", "Launchers", "ExcludeAllNodesInContainer", "ContaineredQuestPrototypeSID"}
+    skip_keys = {
+        "SID",
+        "NodePrototypeVersion",
+        "QuestSID",
+        "Repeatable",
+        "Launchers",
+        "ExcludeAllNodesInContainer",
+        "ContaineredQuestPrototypeSID",
+    }
 
     for ln in lines[1:-1]:
         t = ln.strip()
@@ -240,7 +251,9 @@ def strip_for_replay(sid, lines):
     return "\n".join(out)
 
 
-def observer_node(node_sid, quest_sid, launchers, cmd, repeatable=False, broken_filter=""):
+def observer_node(
+    node_sid, quest_sid, launchers, cmd, repeatable=False, broken_filter=""
+):
     out = [
         f"{node_sid} : struct.begin",
         f"   SID = {node_sid}",
@@ -306,7 +319,9 @@ def write_text(path, text):
         fh.write(text)
 
 
-def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allow_mod_quests=None):
+def generate_stage(
+    gamedata, data_dir, stage_root, vanilla_quest_sids=None, allow_mod_quests=None
+):
     gd_out = os.path.join(stage_root, GAMEDATA_REL)
     qnp_out = os.path.join(gd_out, "QuestNodePrototypes")
     os.makedirs(qnp_out, exist_ok=True)
@@ -337,7 +352,9 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
     by_q_s2p = collections.defaultdict(list)
 
     dialog_nodes = {}  # sid -> quest_sid
-    dialog_pins = collections.defaultdict(list)  # dialog_sid -> ordered unique pin names
+    dialog_pins = collections.defaultdict(
+        list
+    )  # dialog_sid -> ordered unique pin names
     dialog_pin_seen = collections.defaultdict(set)
 
     counts = collections.Counter()
@@ -347,7 +364,11 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
         qsid = props.get("QuestSID", "").strip()
         if not qsid or not nt:
             continue
-        if vanilla_quest_sids is not None and sid not in vanilla_quest_sids and qsid not in allow_mod_quests:
+        if (
+            vanilla_quest_sids is not None
+            and sid not in vanilla_quest_sids
+            and qsid not in allow_mod_quests
+        ):
             counts["mod_quest_skipped"] += 1
             continue
         bf = props.get("BrokenGameDataFilter", "").strip()
@@ -366,39 +387,83 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
         observed = False
         if nt in QUEST_TYPES:
             cmd = s2q_cmd(sid, props)
-            by_q_s2q[qsid].append(observer_node(f"{sid}_S2Q", qsid, launchers, cmd, repeatable=rep, broken_filter=bf))
+            by_q_s2q[qsid].append(
+                observer_node(
+                    f"{sid}_S2Q", qsid, launchers, cmd, repeatable=rep, broken_filter=bf
+                )
+            )
             by_q_s2c[qsid].append(strip_for_replay(sid, lines))
             counts["s2q"] += 1
             observed = True
         # S2SQ / S2SC (Scene — SetDialog only when StartForcedDialog=true)
-        elif nt in SCENE_TYPES and (nt != "EQuestNodeType::SetDialog" or props.get("StartForcedDialog", "").strip().lower() == "true"):
-            by_q_s2sq[qsid].append(observer_node(f"{sid}_S2Q", qsid, launchers, f"s2q W {sid}", repeatable=rep, broken_filter=bf))
+        elif nt in SCENE_TYPES and (
+            nt != "EQuestNodeType::SetDialog"
+            or props.get("StartForcedDialog", "").strip().lower() == "true"
+        ):
+            by_q_s2sq[qsid].append(
+                observer_node(
+                    f"{sid}_S2Q",
+                    qsid,
+                    launchers,
+                    f"s2q W {sid}",
+                    repeatable=rep,
+                    broken_filter=bf,
+                )
+            )
             by_q_s2sc[qsid].append(strip_for_replay(sid, lines))
             counts["s2sq"] += 1
             observed = True
         # S2XQ / S2XC (World)
         elif nt in WORLD_TYPES:
-            by_q_s2xq[qsid].append(observer_node(f"{sid}_S2Q", qsid, launchers, f"s2q W {sid}", repeatable=rep, broken_filter=bf))
+            by_q_s2xq[qsid].append(
+                observer_node(
+                    f"{sid}_S2Q",
+                    qsid,
+                    launchers,
+                    f"s2q W {sid}",
+                    repeatable=rep,
+                    broken_filter=bf,
+                )
+            )
             by_q_s2xc[qsid].append(strip_for_replay(sid, lines))
             counts["s2xq"] += 1
             observed = True
 
         # S2P L (quest pick observer on observed nodes with launchers)
         if observed and conns:
-            by_q_s2p[qsid].append(observer_node(f"{sid}_S2L", qsid, launchers, f"s2q L {sid}", repeatable=rep, broken_filter=bf))
+            by_q_s2p[qsid].append(
+                observer_node(
+                    f"{sid}_S2L",
+                    qsid,
+                    launchers,
+                    f"s2q L {sid}",
+                    repeatable=rep,
+                    broken_filter=bf,
+                )
+            )
             counts["s2p_l"] += 1
 
     # S2P D (dialog branch observers for SetDialog output pins)
     for dsid, qsid in sorted(dialog_nodes.items()):
         pins = dialog_pins.get(dsid, [])
         for idx, pname in enumerate(pins, 1):
-            by_q_s2p[qsid].append(observer_node(f"{dsid}_S2D{idx}", qsid, conn_launcher(dsid, pname), f"s2q D {dsid} {idx}"))
+            by_q_s2p[qsid].append(
+                observer_node(
+                    f"{dsid}_S2D{idx}",
+                    qsid,
+                    conn_launcher(dsid, pname),
+                    f"s2q D {dsid} {idx}",
+                )
+            )
             counts["s2p_d"] += 1
 
     def flush_group(mapping, prefix, hdr):
         for qsid, blocks in sorted(mapping.items()):
             safe_q = re.sub(r"[^A-Za-z0-9_.\-]", "_", qsid)
-            write_text(os.path.join(qnp_out, f"zzzzzz_{prefix}_{safe_q}.cfg"), f"// {hdr} ({qsid})\n" + "\n".join(blocks) + "\n")
+            write_text(
+                os.path.join(qnp_out, f"zzzzzz_{prefix}_{safe_q}.cfg"),
+                f"// {hdr} ({qsid})\n" + "\n".join(blocks) + "\n",
+            )
 
     flush_group(by_q_s2q, "S2Q", "NOLA quest observer (gen_pak.py)")
     flush_group(by_q_s2c, "S2C", "NOLA quest replay (gen_pak.py)")
@@ -417,13 +482,27 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
         w = cell(r[3]).split()
         qsid = w[0] if w else "GDEQ_Global"
         rep = len(w) >= 3 and w[2] == "1"
-        by_q_s2e[qsid].append(observer_node(f"{esid}_S2E", qsid, conn_launcher(esid), f"s2q E {esid}", repeatable=rep))
+        by_q_s2e[qsid].append(
+            observer_node(
+                f"{esid}_S2E",
+                qsid,
+                conn_launcher(esid),
+                f"s2q E {esid}",
+                repeatable=rep,
+            )
+        )
         counts["s2e"] += 1
     flush_group(by_q_s2e, "S2E", "NOLA quest event relay (gen_pak.py)")
 
     # 4. S2QD from data/s2u_qdrop.tsv
     qd_blocks = []
-    qd_sids = sorted({cell(r[1]) for r in read_tsv(os.path.join(data_dir, "s2u_qdrop.tsv")) if len(r) >= 2 and cell(r[0]) == "D"})
+    qd_sids = sorted(
+        {
+            cell(r[1])
+            for r in read_tsv(os.path.join(data_dir, "s2u_qdrop.tsv"))
+            if len(r) >= 2 and cell(r[0]) == "D"
+        }
+    )
     for s in qd_sids:
         for flag, val in (("0", "false"), ("1", "true")):
             qd_blocks.append(
@@ -437,13 +516,18 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
                 f"   QuestItem = {val}\n"
                 "struct.end"
             )
-    write_text(os.path.join(qnp_out, "zzzzzz_S2QD.cfg"), "// NOLA quest item drop toggle (gen_pak.py)\n" + "\n".join(qd_blocks) + "\n")
+    write_text(
+        os.path.join(qnp_out, "zzzzzz_S2QD.cfg"),
+        "// NOLA quest item drop toggle (gen_pak.py)\n" + "\n".join(qd_blocks) + "\n",
+    )
     counts["s2qd"] = len(qd_blocks)
 
     # 5. S2QI from data/s2u_qitems.tsv (S minus norm)
     qi_rows = read_tsv(os.path.join(data_dir, "s2u_qitems.tsv"))
     qi_norm = {cell(r[1]) for r in qi_rows if len(r) >= 2 and cell(r[0]) == "norm"}
-    qi_sids = sorted({cell(r[1]) for r in qi_rows if len(r) >= 2 and cell(r[0]) == "S"} - qi_norm)
+    qi_sids = sorted(
+        {cell(r[1]) for r in qi_rows if len(r) >= 2 and cell(r[0]) == "S"} - qi_norm
+    )
     qi_blocks = []
     for s in qi_sids:
         qi_blocks.append(
@@ -458,11 +542,20 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
             "   ItemsCount = 999\n"
             "struct.end"
         )
-    write_text(os.path.join(qnp_out, "zzzzzz_S2QI_Client.cfg"), "// NOLA quest item client remove (gen_pak.py)\n" + "\n".join(qi_blocks) + "\n")
+    write_text(
+        os.path.join(qnp_out, "zzzzzz_S2QI_Client.cfg"),
+        "// NOLA quest item client remove (gen_pak.py)\n" + "\n".join(qi_blocks) + "\n",
+    )
     counts["s2qi"] = len(qi_blocks)
 
     # 6. S2U_P and S2U_SA from data/loot_sids.tsv
-    loot_sids = sorted({r[2] for r in read_tsv(os.path.join(data_dir, "loot_sids.tsv")) if len(r) >= 3 and r[2]})
+    loot_sids = sorted(
+        {
+            r[2]
+            for r in read_tsv(os.path.join(data_dir, "loot_sids.tsv"))
+            if len(r) >= 3 and r[2]
+        }
+    )
     p_blocks, sa_blocks = [], []
     for item in loot_sids:
         for n in POW2_COUNTS:
@@ -491,8 +584,14 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
                 "   AddToPlayerStash = true\n"
                 "struct.end"
             )
-    write_text(os.path.join(qnp_out, "zzzzzz_S2U_Player.cfg"), "// NOLA item take-back, player (gen_pak.py)\n" + "\n".join(p_blocks) + "\n")
-    write_text(os.path.join(qnp_out, "zzzzzz_S2U_Stash.cfg"), "// NOLA shared stash add (gen_pak.py)\n" + "\n".join(sa_blocks) + "\n")
+    write_text(
+        os.path.join(qnp_out, "zzzzzz_S2U_Player.cfg"),
+        "// NOLA item take-back, player (gen_pak.py)\n" + "\n".join(p_blocks) + "\n",
+    )
+    write_text(
+        os.path.join(qnp_out, "zzzzzz_S2U_Stash.cfg"),
+        "// NOLA shared stash add (gen_pak.py)\n" + "\n".join(sa_blocks) + "\n",
+    )
     counts["s2u_p"] = len(p_blocks)
     counts["s2u_sa"] = len(sa_blocks)
 
@@ -537,9 +636,15 @@ def generate_stage(gamedata, data_dir, stage_root, vanilla_quest_sids=None, allo
             )
             counts["s2u_ck"] += 1
     for reg, blocks in sorted(by_reg_c.items()):
-        write_text(os.path.join(qnp_out, f"zzzzzz_S2U_C1_{reg}.cfg"), f"// NOLA container remove {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n")
+        write_text(
+            os.path.join(qnp_out, f"zzzzzz_S2U_C1_{reg}.cfg"),
+            f"// NOLA container remove {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n",
+        )
     for reg, blocks in sorted(by_reg_k.items()):
-        write_text(os.path.join(qnp_out, f"zzzzzz_S2U_K1_{reg}.cfg"), f"// NOLA container add {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n")
+        write_text(
+            os.path.join(qnp_out, f"zzzzzz_S2U_K1_{reg}.cfg"),
+            f"// NOLA container add {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n",
+        )
 
     return static_count, counts
 
@@ -589,7 +694,7 @@ def load_mod_quests(mod_quests_arg="off", mod_quests_files=None, mod_data_dir=""
     sids = set()
     if mod_quests_arg and mod_quests_arg.strip().lower() != "off":
         sids.update(x.strip() for x in mod_quests_arg.split(",") if x.strip())
-    for fp in (mod_quests_files or []):
+    for fp in mod_quests_files or []:
         if not os.path.isfile(fp):
             sys.exit("ERROR: --mod-quests-file not found: " + fp)
         sids.update(parse_mod_quests_file(fp))
@@ -629,13 +734,38 @@ def prepare_effective_data_dir(data_dir, work_dir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Generate zzzzzz_Nola_P.pak from GameData configs + data/*.tsv + paksrc/static.")
+    ap = argparse.ArgumentParser(
+        description="Generate zzzzzz_Nola_P.pak from GameData configs + data/*.tsv + paksrc/static."
+    )
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME))
-    ap.add_argument("--gamedata", "--game-data", dest="gamedata", default="", help="Decoded GameData folder (defaults to .tools/gamedata/cfg/.../GameData)")
-    ap.add_argument("--mods-dir", default="", help="Optional third-party ~mods directory (uses merged GameData + filters new mod quests)")
-    ap.add_argument("--mod-quests", default="off", help="Brand-new modded QuestSIDs to mirror: 'off' (default) or comma-separated QuestSID allowlist")
-    ap.add_argument("--mod-quests-file", action="append", default=[], help="Optional text file listing custom QuestSIDs (1 per non-empty non-# line; repeatable)")
-    ap.add_argument("--mod-data-dir", default="", help="Optional mod_data directory to scan <mod_data_dir>/*/mod_quests.txt for custom QuestSIDs")
+    ap.add_argument(
+        "--gamedata",
+        "--game-data",
+        dest="gamedata",
+        default="",
+        help="Decoded GameData folder (defaults to .tools/gamedata/cfg/.../GameData)",
+    )
+    ap.add_argument(
+        "--mods-dir",
+        default="",
+        help="Optional third-party ~mods directory (uses merged GameData + filters new mod quests)",
+    )
+    ap.add_argument(
+        "--mod-quests",
+        default="off",
+        help="Brand-new modded QuestSIDs to mirror: 'off' (default) or comma-separated QuestSID allowlist",
+    )
+    ap.add_argument(
+        "--mod-quests-file",
+        action="append",
+        default=[],
+        help="Optional text file listing custom QuestSIDs (1 per non-empty non-# line; repeatable)",
+    )
+    ap.add_argument(
+        "--mod-data-dir",
+        default="",
+        help="Optional mod_data directory to scan <mod_data_dir>/*/mod_quests.txt for custom QuestSIDs",
+    )
     ap.add_argument("--data", default=DATA_DIR)
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "zzzzzz_Nola_P.pak"))
     ap.add_argument("--skip-verify", action="store_true")
@@ -644,6 +774,7 @@ def main():
 
     sys.path.insert(0, TOOLS)
     import repak_bootstrap
+
     repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
 
     gd = a.gamedata
@@ -654,25 +785,59 @@ def main():
         mod_data_dir=a.mod_data_dir,
     )
     if allow_mod_quests:
-        print("Allowing %d custom mod QuestSID(s): %s" % (len(allow_mod_quests), ", ".join(sorted(allow_mod_quests)[:10])))
+        print(
+            "Allowing %d custom mod QuestSID(s): %s"
+            % (len(allow_mod_quests), ", ".join(sorted(allow_mod_quests)[:10]))
+        )
 
     if a.mods_dir:
         merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
         if not gd:
-            base_gd = os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData")
+            base_gd = os.path.join(
+                REPO,
+                ".tools",
+                "gamedata",
+                "cfg",
+                "Stalker2",
+                "Content",
+                "GameLite",
+                "GameData",
+            )
             if not os.path.isdir(base_gd):
                 import refresh_gamedata
-                base_gd = refresh_gamedata.unpack_and_decode(repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata"))
+
+                base_gd = refresh_gamedata.unpack_and_decode(
+                    repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata")
+                )
             import mod_overlay
-            mod_overlay.merge_mods_into_gamedata(base_gd, a.mods_dir, out_gamedata=merged_gd, dry_run=False, skip_bad_bin=a.skip_bad_bin)
+
+            mod_overlay.merge_mods_into_gamedata(
+                base_gd,
+                a.mods_dir,
+                out_gamedata=merged_gd,
+                dry_run=False,
+                skip_bad_bin=a.skip_bad_bin,
+            )
             gd = merged_gd
     elif not gd:
-        cached = os.path.join(REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData")
+        cached = os.path.join(
+            REPO,
+            ".tools",
+            "gamedata",
+            "cfg",
+            "Stalker2",
+            "Content",
+            "GameLite",
+            "GameData",
+        )
         if os.path.isdir(cached):
             gd = cached
         else:
             import refresh_gamedata
-            gd = refresh_gamedata.unpack_and_decode(repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata"))
+
+            gd = refresh_gamedata.unpack_and_decode(
+                repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata")
+            )
 
     for cand in (
         os.path.join(os.path.dirname(os.path.abspath(gd)), "vanilla_quest_sids.txt"),
@@ -688,12 +853,21 @@ def main():
         eff_data = prepare_effective_data_dir(a.data, work)
         stage = os.path.join(work, "zzzzzz_Nola_P")
         os.makedirs(stage)
-        st_n, counts = generate_stage(gd, eff_data, stage, vanilla_quest_sids=vanilla_q_sids, allow_mod_quests=allow_mod_quests)
-        print("Staged %d static cfgs + nodes: %s" % (st_n, dict(sorted(counts.items()))))
+        st_n, counts = generate_stage(
+            gd,
+            eff_data,
+            stage,
+            vanilla_quest_sids=vanilla_q_sids,
+            allow_mod_quests=allow_mod_quests,
+        )
+        print(
+            "Staged %d static cfgs + nodes: %s" % (st_n, dict(sorted(counts.items())))
+        )
 
         if not a.skip_verify:
             sys.path.insert(0, os.path.join(REPO, "modwork", "s2coop", "tools"))
             import check_pak_nodes
+
             nodes, fails, info = check_pak_nodes.check_tree([stage], eff_data)
             for ln in info:
                 print("  " + ln)
@@ -703,7 +877,20 @@ def main():
                 sys.exit("ERROR: check_pak_nodes failed (%d failures)" % len(fails))
             print("PASS: check_pak_nodes (%d total nodes verified)" % len(nodes))
 
-        r = subprocess.run([repak, "pack", "-q", "--version", "V3", "--mount-point", "../../../", stage], capture_output=True, text=True)
+        r = subprocess.run(
+            [
+                repak,
+                "pack",
+                "-q",
+                "--version",
+                "V3",
+                "--mount-point",
+                "../../../",
+                stage,
+            ],
+            capture_output=True,
+            text=True,
+        )
         if r.returncode != 0:
             sys.exit("ERROR: repak pack failed:\n" + r.stderr + r.stdout)
 
@@ -711,7 +898,10 @@ def main():
         out_path = os.path.abspath(a.out)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         shutil.copy2(built, out_path)
-        print("pak    %s (%d bytes, sha256 %s)" % (out_path, os.path.getsize(out_path), sha256_file(out_path)))
+        print(
+            "pak    %s (%d bytes, sha256 %s)"
+            % (out_path, os.path.getsize(out_path), sha256_file(out_path))
+        )
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
