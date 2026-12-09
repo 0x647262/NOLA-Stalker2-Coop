@@ -241,6 +241,7 @@ struct Cfg
     int natkinpin = 1;
     int natkinmv = 1;
     double natkinlead = 3.0;
+    int natfloor = 1;
     int nateqsync = 1;
     int natturn = 1;
     int natgaitcp = 1;
@@ -327,6 +328,7 @@ struct Cfg
     std::wstring natcls = L"BP_AI_Human_C";
     std::wstring natcopysid = L"Nola_NpcCopy";
 } C;
+const x0::Flag f_natfloor("natfloor", int64_t{1});
 
 auto pe_seh(UObject *o, UFunction *f, void *p) -> bool
 {
@@ -2173,6 +2175,51 @@ auto half_height(UObject *a) -> double
     UObject *cap = prop_obj(a, STR("CapsuleComponent"));
     double h = cap ? c_float(cap, STR("GetScaledCapsuleHalfHeight"), 88.f) : 88.0;
     return (h > 10 && h < 300) ? h : 88.0;
+}
+auto half_height_try(UObject *a, double &out) -> bool
+{
+    UObject *cap = prop_obj(a, STR("CapsuleComponent"));
+    if (!cap)
+        return false;
+    double h = c_float(cap, STR("GetScaledCapsuleHalfHeight"), -1.f);
+    if (h > 10.0 && h < 250.0)
+    {
+        out = h;
+        return true;
+    }
+    return false;
+}
+auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, double zg, double &outZ) -> bool
+{
+    if (!worldCtx)
+        return false;
+    x0::Ref ksl = x0::find_path(L"/Script/Engine.Default__KismetSystemLibrary");
+    x0::Ref ctx = x0::Ref::of(worldCtx);
+    if (!ksl.valid() || !ctx.valid())
+        return false;
+    void *skip[1] = {ignoreActor};
+    struct Arr
+    {
+        void *d;
+        int32_t n, m;
+    } ign{ignoreActor ? skip : nullptr, ignoreActor ? 1 : 0, ignoreActor ? 1 : 0};
+    x0::Call c(ksl, L"LineTraceSingle");
+    c.o(L"WorldContextObject", ctx)
+        .v(L"Start", x0::Vec3{x, y, zg + 40.0})
+        .v(L"End", x0::Vec3{x, y, zg - 40.0})
+        .i(L"TraceChannel", 0)
+        .b(L"bTraceComplex", false)
+        .raw(L"ActorsToIgnore", &ign, static_cast<int>(sizeof ign))
+        .i(L"DrawDebugType", 0)
+        .b(L"bIgnoreSelf", true)
+        .f(L"DrawTime", 0.0f);
+    if (!c.run() || !c.rb())
+        return false;
+    x0::Vec3 ip;
+    if (!c.rv(ip, L"OutHit.ImpactPoint"))
+        return false;
+    outZ = ip.z;
+    return true;
 }
 
 auto c_u8(UObject *o, const wchar_t *fnName, int def) -> int
@@ -4671,6 +4718,8 @@ struct HSel
     int32_t uid = 0, pid = 0;
     std::string nm;
     double hh = 88;
+    double hhAt = -100;
+    bool hhCrouch = false;
     double px = 0, py = 0, pt = -1, vx = 0, vy = 0;
     bool dead = false, fd = false, zombFake = false;
     double deadAt = 0;
@@ -4917,6 +4966,8 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
         s.pid = pid_of(o);
         s.nm = host_name_no(o);
         s.hh = half_height(o);
+        s.hhAt = now;
+        s.hhCrouch = false;
         s.ci = ci;
         s.mut = cls_mut(ci);
         s.sid = w2u(cls_sid(ci));
@@ -6000,6 +6051,16 @@ auto host_chunk(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UO
                 z = qz;
             }
         }
+        const bool crouchNow = al && ((fl & 2) != 0);
+        if (al && (now - s.hhAt >= 1.0 || crouchNow != s.hhCrouch))
+        {
+            const bool crouchFlip = crouchNow != s.hhCrouch;
+            double h = 0;
+            if (half_height_try(o, h))
+                s.hh = h;
+            s.hhAt = crouchFlip ? (now - 0.7) : now;
+            s.hhCrouch = crouchNow;
+        }
         char b[320];
         snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%d,%08x,%d,%d,%d,%d,%d,%d,%d,%d,%s", s.uid, s.pid,
                  s.nm.c_str(), (int)std::lround(x), (int)std::lround(y), (int)std::lround(z - s.hh),
@@ -6766,6 +6827,10 @@ struct Ent
     int ogait = 0;
     bool crouch = false, aim = false;
     double hh = 88;
+    double hhAt = -100;
+    bool hhCrouch = false;
+    double floorZ = 0, floorAt = -100, floorX = 0, floorY = 0;
+    bool hasFloor = false;
     UObject *relMe = nullptr;
     UObject *relPup = nullptr;
     UObject *relTgt = nullptr;
@@ -11761,6 +11826,10 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     if (e.h.fl & 1 && K.deadMask.erase(dm_key(e)))
         dm_note(e, "clear", now);
     e.hh = half_height(a);
+    e.hhAt = now;
+    e.hhCrouch = false;
+    e.hasFloor = false;
+    e.floorAt = -100;
     e.hpMax = c_float(a, STR("GetMaxHP"), 0.f);
     e.ordAt = -100;
     e.ogait = 0;
@@ -12058,6 +12127,8 @@ auto rm_mode_talk(Ent &e, UObject *a, double now, bool talking) -> void
 auto kin_release(Ent &e) -> void
 {
     e.kHasLast = false;
+    e.hasFloor = false;
+    e.floorAt = -100;
     if (!e.kOn)
         return;
     e.kOn = false;
@@ -16055,6 +16126,15 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 auto td = Clock::now();
                 drive(e, a, now, me, pup, tgt);
+                if (now - e.hhAt >= 1.0 || e.crouch != e.hhCrouch)
+                {
+                    const bool crouchFlip = e.crouch != e.hhCrouch;
+                    double h = 0;
+                    if (half_height_try(a, h))
+                        e.hh = h;
+                    e.hhAt = crouchFlip ? (now - 0.7) : now;
+                    e.hhCrouch = e.crouch;
+                }
                 hp_mirror(e, a);
                 sec_add(T_DRV, td);
             }
@@ -16203,6 +16283,64 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             auto it = K.E.find(st.second);
             if (it != K.E.end() && it->second.st == NONE && !host_hid(it->second))
                 try_body(it->second, it->first, now, busy, me, pup, tgt);
+        }
+    }
+    C.natfloor = f_natfloor.i() != 0 ? 1 : 0;
+    if (C.natfloor && me)
+    {
+        double meX = 0, meY = 0, meZ = 0;
+        if (loc_of(me, meX, meY, meZ))
+        {
+            struct FloorCand
+            {
+                double floorAt;
+                Ent *e;
+                UObject *a;
+            };
+            std::vector<FloorCand> cands;
+            for (auto &[k, e] : K.E)
+            {
+                if (std::fabs(e.kvz) >= 20.0)
+                {
+                    e.hasFloor = false;
+                    continue;
+                }
+                if (!e.kOn || e.kAt < 0 || e.st != LIVE || !(e.h.fl & 1) || e.h.mut() || e.vend || e.knockActive ||
+                    now < e.knockUpUntil || (e.h.cb & (16 | 32)) != 0)
+                    continue;
+                UObject *a = e.body.get();
+                if (!a)
+                    continue;
+                if (std::hypot(e.kx - meX, e.ky - meY) > 6000.0)
+                    continue;
+                if ((now - e.floorAt >= 0.5) || (e.hasFloor && std::hypot(e.kx - e.floorX, e.ky - e.floorY) >= 5.0))
+                    cands.push_back({e.floorAt, &e, a});
+            }
+            constexpr int kFloorBudget = 8;
+            if ((int)cands.size() > kFloorBudget)
+                std::nth_element(cands.begin(), cands.begin() + kFloorBudget, cands.end(),
+                                 [](const FloorCand &lhs, const FloorCand &rhs) { return lhs.floorAt < rhs.floorAt; });
+            const int nProbe = std::min<int>((int)cands.size(), kFloorBudget);
+            for (int i = 0; i < nProbe; ++i)
+            {
+                Ent &e = *cands[i].e;
+                double hitZ = 0;
+                if (floor_trace_z(me, cands[i].a, e.kx, e.ky, e.h.zg, hitZ) && std::fabs(hitZ - e.h.zg) <= 20.0)
+                {
+                    e.floorZ = hitZ;
+                    e.hasFloor = true;
+                    e.floorX = e.kx;
+                    e.floorY = e.ky;
+                    e.floorAt = now;
+                }
+                else
+                {
+                    e.hasFloor = false;
+                    e.floorAt = now;
+                    e.floorX = e.kx;
+                    e.floorY = e.ky;
+                }
+            }
         }
     }
     sec_add(T_LOOP, tp);
@@ -16938,6 +17076,9 @@ auto kin_frame() -> void
         e.kvx = tvx;
         e.kvy = tvy;
         e.kvz = tvz;
+        if (!mut && C.natfloor && e.hasFloor && now - e.floorAt < 2.0 && std::fabs(tvz) < 20.0 &&
+            std::hypot(e.kx - e.floorX, e.ky - e.floorY) <= 25.0 && std::fabs(e.floorZ - tz) <= 20.0)
+            tz = e.floorZ;
         tz += e.hh;
         if (!e.kOn)
         {
@@ -17662,6 +17803,7 @@ void apply_config(const Config &cfg)
     C.natkinstop = cfg.natkinstop ? 1 : 0;
     C.natkinreq = cfg.natkinreq ? 1 : 0;
     C.natkinpin = cfg.natkinpin ? 1 : 0;
+    C.natfloor = f_natfloor.i() != 0 ? 1 : 0;
     C.natgaitcp = cfg.natgaitcp ? 1 : 0;
     C.natloco = cfg.natloco ? 1 : 0;
     C.natlocoprm = cfg.natlocoprm ? 1 : 0;

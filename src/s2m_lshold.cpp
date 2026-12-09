@@ -110,6 +110,7 @@ std::string g_sess;
 int g_n = 0;
 std::string g_prefetchId;
 double g_prefetchAt = -1e9;
+constexpr double kPrefetchMaxAge = 60.0;
 
 struct Job
 {
@@ -562,7 +563,7 @@ void tick()
     if (!g_h.on)
     {
         track_joined();
-        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, x0::now(), 30.0))
+        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, x0::now(), kPrefetchMaxAge))
             clear_prefetch(true);
         return;
     }
@@ -684,7 +685,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     }
     const double now = x0::now();
     std::string reqId;
-    const bool prefetched = lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, 30.0);
+    const bool prefetched = lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge);
     if (prefetched)
     {
         reqId = g_prefetchId;
@@ -692,7 +693,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     }
     else
     {
-        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, 30.0))
+        if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
             clear_prefetch(true);
         reqId = s2m_wpkg::world_id(lsh::epoch_ms());
         std::wstring br = x0::bridge_dir();
@@ -780,8 +781,18 @@ extern "C" void s2m_lshold_rearm()
     clear_prefetch(true);
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     g_rearmPawn = pw.valid() ? pw.address() : 0;
-    g_rearmUntil = x0::now() + 20.0;
-    x0::logf("lshold.rearm pawn=0x%llx grace_s=20", (unsigned long long)g_rearmPawn);
+    g_rearmUntil = x0::now() + 45.0;
+    x0::logf("lshold.rearm pawn=0x%llx grace_s=45", (unsigned long long)g_rearmPawn);
+}
+extern "C" void s2m_lshold_adopt_prefetch(const std::string *reqId)
+{
+    if (!reqId || reqId->empty())
+        return;
+    g_joined = false;
+    g_sess = sess_key();
+    g_prefetchId = *reqId;
+    g_prefetchAt = x0::now();
+    x0::logf("lshold.adopt_prefetch id=%s", g_prefetchId.c_str());
 }
 extern "C" void s2m_lshold_prefetch()
 {
@@ -799,9 +810,9 @@ extern "C" void s2m_lshold_prefetch()
     if (g_h.on || g_joined)
         return;
     const double now = x0::now();
-    if (lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, 30.0))
+    if (lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
         return;
-    if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, 30.0))
+    if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
         clear_prefetch(true);
     std::wstring br = x0::bridge_dir();
     if (br.empty())

@@ -8,6 +8,8 @@ namespace s2m_wpkg
 struct Pkg
 {
     std::string id, guid, cid, ap, data, own;
+    std::string camp;
+    std::string newestGuid;
     long long size = -1;
     uint64_t hash = 0;
     int kh = -1;
@@ -19,10 +21,13 @@ struct Pkg
 struct Frozen
 {
     std::string guid, cid;
+    std::string newestGuid;
     int kh = -1;
     int hs = -1;
     long long size = -1;
     uint64_t hash = 0;
+    long long campSize = 0;
+    uint64_t campHash = 0;
 };
 
 struct Stored
@@ -48,7 +53,8 @@ auto write_atomic(const std::wstring &p, const std::string &data) -> bool;
 
 auto freeze(const std::wstring &br, const std::wstring &savFile, const std::string &guid, int hs, int kh,
             const std::string &cid, std::string &err) -> bool;
-auto frozen(const std::wstring &br, Frozen &f, std::string *data, std::string &err) -> bool;
+auto frozen(const std::wstring &br, Frozen &f, std::string *data, std::string &err, std::string *camp = nullptr)
+    -> bool;
 auto pack_world(const std::wstring &br, const std::string &req, const std::string &questLog, const std::string &own,
                 std::string &out, Frozen &f, std::string &err, const float *hostPos = nullptr) -> bool;
 auto store(const std::wstring &br, const std::string &blob, int keep, Stored &s, std::string &err) -> bool;

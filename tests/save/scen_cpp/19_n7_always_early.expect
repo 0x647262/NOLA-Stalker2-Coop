@@ -124,7 +124,7 @@ CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 LOG save.host_load act=follow why=both_died hl=2
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 hl=2
+LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=2
 CMD t 80
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -167,7 +167,7 @@ CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 LOG save.host_load act=follow why=both_died hl=3
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 hl=3
+LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=3
 CMD pawn 4000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -223,7 +223,7 @@ CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 LOG save.host_load act=follow why=both_died hl=4
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 hl=4
+LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=4
 CMD role host
 CMD kh 5
 CMD hld

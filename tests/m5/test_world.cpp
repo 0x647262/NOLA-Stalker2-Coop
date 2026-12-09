@@ -102,6 +102,7 @@ class FakeEnv : public Env
     std::map<std::string, int> assets;
     int flushes = 0;
     int list_calls = 0;
+    int pawn_calls = 0;
     std::vector<std::string> quiets;
 
     void rec(const std::string &s)
@@ -209,6 +210,7 @@ class FakeEnv : public Env
     }
     bool local_pawn(Vec3 &pos, int64_t &id) override
     {
+        ++pawn_calls;
         if (!pawn_set || pawn < 0)
             return false;
         Obj *o = live(ref(pawn));
@@ -933,10 +935,179 @@ bool load_flag_file(FakeEnv &e, const std::string &path)
     return true;
 }
 
+int run_throttle_selftest(const std::string &datadir)
+{
+    int fails = 0;
+    auto check = [&](bool cond, const char *msg) {
+        if (!cond)
+        {
+            ++fails;
+            std::printf("SELFTEST FAIL: %s\n", msg);
+        }
+    };
+
+    // 1. Host: stationary throttling (2.5 s), <10 m stays throttled, >=10 m wakes immediately,
+    //    active window after break restores 1.0 s cadence for 3.0 s then returns to 2.5 s.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",
+            "flag dobj 1",
+            "flag doors 0",
+            "flag dobjgen 1",
+            "flag dobjfast 1",
+            "flag dobjfsec 0.15",
+            "flag dobjfmiss 1",
+            "flag dobjsec 1",
+            "flag dobjfx 0",
+            "flag meshsafe 1",
+            "flag dobjstat 1",
+            "level LvlA",
+            "gate k1 1",
+            "pawn 0 0 0",
+            "obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0",
+            "mesh P1 SM_foo_potato_01_c",
+            "obj P2 BP_DestructibleObject_C DestructibleObject destr 1200 0 0",
+            "mesh P2 SM_foo_potato_01_c",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+
+        r.exec("time 1");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "host initial scan");
+
+        r.exec("time 2.0");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "host stationary throttled at +1.0s");
+
+        // Sub-period ticks between 1.0 s and 2.5 s must early-return without spinning local_pawn()
+        int pawns_before = r.env.pawn_calls;
+        r.exec("time 2.02");
+        r.exec("tick");
+        r.exec("time 2.05");
+        r.exec("tick");
+        r.exec("time 2.10");
+        r.exec("tick");
+        check(r.env.pawn_calls == pawns_before, "host idle sub-period ticks skip without per-frame spin");
+
+        r.exec("time 3.0");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "host stationary throttled at +2.0s");
+
+        r.exec("time 3.4");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "host stationary throttled at +2.4s");
+
+        r.exec("time 3.5");
+        r.exec("tick");
+        check(r.env.list_calls == 2, "host stationary scan fires at +2.5s");
+
+        r.exec("pawn 500 0 0");
+        r.exec("time 4.6");
+        r.exec("tick");
+        check(r.env.list_calls == 2, "host <10m move stays throttled at +1.1s");
+
+        r.exec("pawn 1000 0 0");
+        r.exec("time 4.8");
+        r.exec("tick");
+        check(r.env.list_calls == 3, "host >=10m move wakes scan immediately");
+
+        r.exec("destroy P2");
+        r.exec("time 5.0");
+        r.exec("tick");
+        check(r.any_since("world.dobj_broken dry=0 key=120,0,0"), "host detects break during poll");
+        check(r.env.list_calls == 4, "host break confirm calls list_class");
+
+        r.exec("time 5.8");
+        r.exec("tick");
+        check(r.env.list_calls == 5, "host active window scans at 1.0s cadence");
+
+        r.exec("time 8.1");
+        r.exec("tick");
+        check(r.env.list_calls == 5, "host returns to 2.5s throttle after 3s active window");
+
+        r.exec("time 8.3");
+        r.exec("tick");
+        check(r.env.list_calls == 6, "host throttled scan fires at +2.5s after quiet");
+    }
+
+    // 2. Client: idle throttling (3.0 s), immediate 0-delay wake on incoming #Z:, and >=10 m wake.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client",
+            "flag dobj 1",
+            "flag doors 0",
+            "flag dobjgen 1",
+            "flag dobjfast 1",
+            "flag dobjfsec 0.15",
+            "flag dobjfmiss 1",
+            "flag dobjsec 1",
+            "flag dobjfx 0",
+            "flag meshsafe 1",
+            "flag dobjstat 1",
+            "level LvlA",
+            "gate k1 1",
+            "pawn 0 0 0",
+            "obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0",
+            "mesh P1 SM_foo_potato_01_c",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+
+        r.exec("time 1");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "client initial scan");
+
+        r.exec("time 2.5");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "client idle throttled at +1.5s");
+
+        r.exec("time 3.5");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "client idle throttled at +2.5s");
+
+        r.exec("time 3.9");
+        r.exec("tick");
+        check(r.env.list_calls == 1, "client idle throttled at +2.9s");
+
+        r.exec("time 4.0");
+        r.exec("tick");
+        check(r.env.list_calls == 2, "client idle fallback scan fires at +3.0s");
+
+        r.exec("remote Z 30,0,0");
+        r.exec("time 4.2");
+        r.exec("tick");
+        check(r.any_since("world.dobj_recv ok=1 ent=30,0,0"), "client #Z: applies immediately with 0 delay");
+        check(r.env.list_calls == 3, "client #Z: ensure_index runs immediately");
+
+        r.exec("time 7.5");
+        r.exec("tick");
+        check(r.env.list_calls == 4, "client periodic scan resumes after quiet");
+
+        r.exec("pawn 1100 0 0");
+        r.exec("time 7.8");
+        r.exec("tick");
+        check(r.env.list_calls == 5, "client >=10m move wakes scan immediately");
+    }
+
+    std::printf("SELFTEST %s fails=%d\n", fails ? "FAIL" : "OK", fails);
+    return fails ? 1 : 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && std::string(argv[1]) == "selftest")
+        return run_throttle_selftest(argv[2]);
     if (argc >= 3 && std::string(argv[1]) == "dump")
     {
         FakeEnv env;

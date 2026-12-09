@@ -22,8 +22,10 @@ extern "C"
     void s2r_x0_no_void()
     {
     }
+    void s2m_menu_shutdown();
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
+#pragma comment(linker, "/alternatename:s2m_menu_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_wshot_unroot_all=s2r_x0_no_void")
 
 namespace s2r
@@ -156,6 +158,7 @@ void x0_pre_exit()
     S2FR(x0::fr::session_end("quit"));
     nola::diag::summary();
     s2n_join_shutdown();
+    s2m_menu_shutdown();
     s2m_wshot_unroot_all();
     if (x0::fi("peerbye", 1) == 1)
     {

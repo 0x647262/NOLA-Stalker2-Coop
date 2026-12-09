@@ -10,7 +10,7 @@
 
 #include "nola_seh.h"
 #include "nola_utf.h"
-#include "s2m_csave_logic.h"
+#include "s2m_csave.h"
 #include "s2m_vault.h"
 #include "s2n_offsets.h"
 #include "s2n_save_api.h"
@@ -223,6 +223,15 @@ bool is_win_dir(const std::wstring &p)
 {
     DWORD a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool file_mtime(const std::wstring &p, ULONGLONG &mt)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return false;
+    mt = ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+    return true;
 }
 
 bool resolve_plat_roots(std::wstring &savedDir, std::vector<std::wstring> &plats)
@@ -549,6 +558,71 @@ void want_store(csx::Store st)
 csx::Store active_store()
 {
     return S().active;
+}
+
+bool reread_active()
+{
+    St &s = S();
+    if (!s.tried)
+        install();
+    uint64_t cm = global(kCmGlobal);
+    if (!s.codeOk || !cm || s.pending)
+        return false;
+    if (!call_reread(cm))
+    {
+        s.codeOk = false;
+        x0::log(x0::LogLevel::Error, "csave.reread ok=0 why=reread_exception");
+        return false;
+    }
+    s.pending = true;
+    s.pendAt = x0::now();
+    s.timedOut = false;
+    x0::logf("csave.reread ok=1 store=%s", csx::store_name(s.active));
+    return true;
+}
+
+bool active_store_dir(std::wstring &out)
+{
+    out.clear();
+    const std::wstring rel = csx::norm_rel(active_path());
+    if (rel.empty())
+        return false;
+    std::string dir, stamp, plat;
+    if (!s2n_save_api_info(&dir, &stamp, &plat, nullptr) || dir.empty())
+        return false;
+    std::wstring savedDir = nola::utf::u2w(dir);
+    if (!savedDir.empty() && !csx::is_sep(savedDir.back()))
+        savedDir.push_back(L'\\');
+    std::wstring chosen;
+    if (!plat.empty())
+    {
+        chosen = nola::utf::u2w(plat);
+    }
+    else
+    {
+        std::wstring sd;
+        std::vector<std::wstring> plats;
+        if (!resolve_plat_roots(sd, plats) || plats.empty())
+            return false;
+        const std::wstring normRel = csx::norm_rel(S().normal).empty() ? L"SaveGames" : csx::norm_rel(S().normal);
+        ULONGLONG bestMt = 0;
+        for (const auto &pl : plats)
+        {
+            ULONGLONG mt = 0;
+            if (file_mtime(savedDir + pl + L"\\" + normRel + L"\\CampaignsSave.sav", mt) &&
+                (chosen.empty() || mt > bestMt))
+            {
+                chosen = pl;
+                bestMt = mt;
+            }
+        }
+        if (chosen.empty())
+            chosen = plats.front();
+    }
+    if (!csx::ensure_store_dirs(savedDir + chosen, rel))
+        return false;
+    out = savedDir + chosen + L"\\" + rel + L"\\";
+    return true;
 }
 } // namespace s2m_csave
 

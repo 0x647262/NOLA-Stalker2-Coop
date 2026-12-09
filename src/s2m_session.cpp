@@ -4,11 +4,14 @@
 #include "nola_diag.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <mutex>
+#include <unordered_map>
 
 namespace s2m
 {
@@ -460,6 +463,37 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
     }
 }
 
+struct SessionAux
+{
+    bool wtBackFailed = false;
+    int wtBackSess = -1;
+};
+
+struct SessionAuxStore
+{
+    std::mutex mu;
+    std::unordered_map<const Session *, SessionAux> map;
+    static std::atomic<bool> &alive()
+    {
+        static std::atomic<bool> a{false};
+        return a;
+    }
+    SessionAuxStore()
+    {
+        alive().store(true, std::memory_order_release);
+    }
+    ~SessionAuxStore()
+    {
+        alive().store(false, std::memory_order_release);
+    }
+};
+
+SessionAuxStore &session_aux_store()
+{
+    static SessionAuxStore s;
+    return s;
+}
+
 } // namespace
 
 std::string Val::str() const
@@ -480,6 +514,9 @@ const char *Session::kHcKeys =
 
 Session::Session(Env &env) : env_(env)
 {
+    auto &st = session_aux_store();
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.map[this] = SessionAux{false, peer_.sessions};
 }
 
 std::unique_ptr<Session> session_create(Env &env)
@@ -569,6 +606,18 @@ void Session::onSnapshot()
         fastTime();
     if (st && gtod_ && wtod_)
     {
+        bool wtBackFailed = false;
+        {
+            auto &stAux = session_aux_store();
+            std::lock_guard<std::mutex> lk(stAux.mu);
+            auto &aux = stAux.map[this];
+            if (aux.wtBackSess != peer_.sessions)
+            {
+                aux.wtBackFailed = false;
+                aux.wtBackSess = peer_.sessions;
+            }
+            wtBackFailed = aux.wtBackFailed;
+        }
         struct C
         {
             const char *k;
@@ -592,7 +641,9 @@ void Session::onSnapshot()
                 if (diff > 43200)
                     diff = 86400 - diff;
                 bool ahead = lmod(tod - c.mine, 86400) > 43200;
-                if (ahead && F("syncback", 0) != 1)
+                bool blockBack = c.w ? (wtBackFailed || (F("syncbackwt", 1) != 1 && F("syncback", 0) != 1))
+                                     : (F("syncback", 0) != 1);
+                if (ahead && blockBack)
                 {
                     if (diff > F("syncthresh", 600) && env_.clock() > *c.at)
                     {
@@ -613,8 +664,44 @@ void Session::onSnapshot()
                 if (diff > F("syncthresh", 600) && env_.clock() > *c.at)
                 {
                     *c.at = env_.clock() + F("syncgap", 30);
-                    setGameTime((int)std::floor(tod / 3600), (int)std::floor(lmod(tod, 3600) / 60),
-                                (int)std::floor(lmod(tod, 60)), fmt("sync_%s_diff_%.0fs", c.k, diff), c.w);
+                    const bool wtBack = c.w && ahead;
+                    std::optional<double> gsBefore = gameSecs_, gtBefore = gtod_, wtBefore = wtod_;
+                    std::string why =
+                        wtBack ? fmt("sync_wt_back_diff_%.0fs", diff) : fmt("sync_%s_diff_%.0fs", c.k, diff);
+                    bool ok = setGameTime((int)std::floor(tod / 3600), (int)std::floor(lmod(tod, 3600) / 60),
+                                          (int)std::floor(lmod(tod, 60)), why, c.w);
+                    if (wtBack && ok)
+                    {
+                        double gsDelta = (gsBefore && gameSecs_) ? (*gameSecs_ - *gsBefore) : 0.0;
+                        double gtDiff = 0.0;
+                        if (gtBefore && gtod_)
+                        {
+                            gtDiff = std::fabs(*gtod_ - *gtBefore);
+                            if (gtDiff > 43200)
+                                gtDiff = 86400 - gtDiff;
+                        }
+                        double wtMove = 0.0;
+                        if (wtBefore && wtod_)
+                        {
+                            wtMove = std::fabs(*wtod_ - *wtBefore);
+                            if (wtMove > 43200)
+                                wtMove = 86400 - wtMove;
+                        }
+                        bool gtJumped = (gsBefore && gameSecs_ && std::fabs(gsDelta) > 900.0) || gtDiff > 21600.0;
+                        bool wtStuck = diff > 300.0 && wtBefore && wtod_ && wtMove <= 60.0;
+                        if (gtJumped || wtStuck)
+                        {
+                            wtBackFailed = true;
+                            auto &stAux = session_aux_store();
+                            std::lock_guard<std::mutex> lk(stAux.mu);
+                            auto &aux = stAux.map[this];
+                            aux.wtBackFailed = true;
+                            aux.wtBackSess = peer_.sessions;
+                            log(fmt("session.time_skip why=wt_back_guard_disable kind=wt diff_s=%.0f dgs=%.0f "
+                                    "gt_jump_s=%.0f wt_move_s=%.0f",
+                                    diff, gsDelta, gtDiff, wtMove));
+                        }
+                    }
                 }
             }
         }
@@ -643,6 +730,14 @@ void Session::peerTick()
     tickPeerSlot(
         env_, peer_, 0, r, have, env_.clock(), "s2m_session_peer", [&] { return playersUp(); },
         [&](int pid) { return leftMsg(pid); }, [&](Peer &p, const std::string &who) { modCheck(p, who); });
+    auto &stAux = session_aux_store();
+    std::lock_guard<std::mutex> lk(stAux.mu);
+    auto &aux = stAux.map[this];
+    if (aux.wtBackSess != peer_.sessions)
+    {
+        aux.wtBackFailed = false;
+        aux.wtBackSess = peer_.sessions;
+    }
 }
 
 int Session::playersUp() const
@@ -2275,7 +2370,7 @@ std::string Session::outHc()
     const bool forced = key != hc_.forceKey;
     if (forced)
         hc_.forceKey = key;
-    const double keyGap = std::max(1.0, F("hckey", 2.5));
+    const double keyGap = std::max(1.0, F("hckey", 5.0));
     if (!forced && cur == hc_.lastSent && now - hc_.lastSentAt < keyGap)
     {
         ++hc_.omitN;

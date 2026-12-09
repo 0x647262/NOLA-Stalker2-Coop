@@ -8,10 +8,13 @@
 #include <Windows.h>
 
 #include <atomic>
+#include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -28,13 +31,15 @@
 #include <Unreal/UObjectArray.hpp>
 #include <Unreal/UObjectGlobals.hpp>
 
-#include "s2m_csave_logic.h"
+#include "s2m_csave.h"
 #include "s2m_lockbehind_api.h"
 #include "s2m_lshold_api.h"
 #include "s2m_menu_logic.h"
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
 #include "s2m_title_logic.h"
+#include "s2m_wpkg.h"
+#include "s2n_join_api.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include "s2x.h"
@@ -173,6 +178,51 @@ int g_fullN = 0;
 int g_fullMax = 0;
 double g_joinAt = -1;
 bool g_peerSeen = false;
+
+struct JoinBoot
+{
+    bool on = false;
+    int gen = 0;
+    int clickGen = 0;
+    std::string reqId;
+    std::string name;
+    int n = 0;
+    int max = 0;
+    double t0 = 0;
+    bool writing = false;
+};
+JoinBoot g_boot;
+int g_bootSeq = 0;
+
+struct BootIo
+{
+    std::mutex mu;
+    std::thread th;
+    uint64_t id = 0;
+    std::atomic<bool> stopping{false};
+    bool shutdownReg = false;
+    ~BootIo()
+    {
+        stopping.store(true, std::memory_order_release);
+        if (th.joinable())
+            th.detach();
+    }
+};
+BootIo g_bootIo;
+
+void join_bootstrap_io_shutdown()
+{
+    g_bootIo.stopping.store(true, std::memory_order_release);
+    std::thread t;
+    {
+        std::lock_guard<std::mutex> lk(g_bootIo.mu);
+        t = std::move(g_bootIo.th);
+    }
+    if (t.joinable())
+        t.join();
+}
+
+void join_bootstrap_cancel(const char *why);
 
 int64_t weak_get(int64_t p)
 {
@@ -466,6 +516,8 @@ void ui_end()
 
 void park_at_menu(const char *why, bool keepPendingSteamJoin, bool settleIt = true)
 {
+    if (g_boot.on)
+        join_bootstrap_cancel(why);
     ui_end();
     ++g_clicks;
     if (g_sfind)
@@ -1218,13 +1270,13 @@ void say(const std::string &s, double secs = 6)
     x0::ui_msg("nola", s, secs);
 }
 
-void refresh_menu(const char *why)
+void refresh_menu(const char *why, bool force = false)
 {
     x0::Ref sv = g_sv;
     if (!F_refresh.on() || !g_sigRefresh || !sv.valid() || !x0::is_a(sv, L"MainMenuSubView") || pawn())
         return;
     csx::Store now = s2m_csave::active_store();
-    if (g_builtStore == now && !g_builtSwitching)
+    if (!force && g_builtStore == now && !g_builtSwitching)
         return;
     int64_t o = (int64_t)sv.address();
     void **vt = nullptr;
@@ -1375,6 +1427,323 @@ Scan scan_now(const std::string &forced)
     return r;
 }
 
+long long boot_epoch_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+bool boot_guid_ok(const std::string &g)
+{
+    if (g.size() != 32)
+        return false;
+    for (char c : g)
+        if (!std::isalnum((unsigned char)c))
+            return false;
+    return true;
+}
+
+void join_bootstrap_cancel(const char *why)
+{
+    ++g_bootSeq;
+    if (!g_boot.on)
+        return;
+    std::string id = g_boot.reqId;
+    g_boot = JoinBoot{};
+    std::wstring br = x0::bridge_dir();
+    if (!br.empty())
+    {
+        std::string none;
+        s2n_join_api_want(&br, &none);
+    }
+    x0::logf("menu.join_bootstrap act=cancel why=%s id=%s", lf_q(why).c_str(), id.empty() ? "-" : id.c_str());
+}
+
+void join_bootstrap_wait_index(int gen, int tries)
+{
+    if (!g_boot.on || g_boot.gen != gen)
+        return;
+    if (g_mode != nola::Mode::join || g_boot.clickGen != g_clicks.load() || pawn())
+    {
+        join_bootstrap_cancel("aborted_index");
+        return;
+    }
+    bool ready = x0::save_store_ready();
+    int hs = ready ? x0::save_store_has_save() : -1;
+    if (ready && hs == 1)
+    {
+        refresh_menu("join_bootstrap", true);
+        std::string reqId = g_boot.reqId;
+        std::string name = g_boot.name;
+        int n = g_boot.n;
+        int max = g_boot.max;
+        g_boot = JoinBoot{};
+        if (g_cont.valid())
+        {
+            void **vt = nullptr;
+            ExecFn f = nullptr;
+            int64_t o = (int64_t)g_cont.address();
+            if (rd_seh(reinterpret_cast<void *>(o), &vt, 8) && vt && rd_seh(vt + kExec, &f, 8) && f)
+            {
+                s2m_lshold::adopt_prefetch(reqId);
+                say(nola::fmt(tx(nola_text::T::say_joining), name, n, max), 10);
+                bool ok = exec_seh(f, o);
+                x0::logf("menu.join_bootstrap ok=%d act=stock_continue id=%s", ok ? 1 : 0, reqId.c_str());
+                if (ok)
+                    return;
+            }
+        }
+        std::wstring br = x0::bridge_dir();
+        if (!br.empty())
+        {
+            std::string none;
+            s2n_join_api_want(&br, &none);
+        }
+        x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=continue_unavailable id=%s cont_valid=%d",
+                 reqId.c_str(), g_cont.valid() ? 1 : 0);
+        popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+        return;
+    }
+    if (tries > 0)
+    {
+        x0::after(x0::Mod::session, 0.25, [gen, tries] { join_bootstrap_wait_index(gen, tries - 1); });
+        return;
+    }
+    std::string name = g_boot.name;
+    int n = g_boot.n;
+    int max = g_boot.max;
+    x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=index_timeout id=%s ready=%d hs=%d",
+             g_boot.reqId.c_str(), ready ? 1 : 0, hs);
+    join_bootstrap_cancel("index_timeout");
+    popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+}
+
+void join_bootstrap_poll(int gen)
+{
+    if (!g_boot.on || g_boot.gen != gen)
+        return;
+    if (g_mode != nola::Mode::join || g_boot.clickGen != g_clicks.load() || pawn())
+    {
+        join_bootstrap_cancel("aborted");
+        return;
+    }
+    if (g_boot.writing)
+        return;
+    std::wstring br = x0::bridge_dir();
+    std::string st, detail;
+    if (!br.empty())
+        s2n_join_api_in(&br, &g_boot.reqId, &st, &detail);
+    if (st == "ready")
+    {
+        if (s2m_csave::active_store() != csx::Store::coop_client)
+        {
+            std::string name = g_boot.name;
+            int n = g_boot.n;
+            int max = g_boot.max;
+            x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=store_not_coop_client id=%s store=%d",
+                     g_boot.reqId.c_str(), (int)s2m_csave::active_store());
+            join_bootstrap_cancel("store_not_coop_client");
+            popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+            return;
+        }
+        std::wstring clientDir;
+        if (!s2m_csave::active_store_dir(clientDir) || clientDir.empty())
+        {
+            std::string name = g_boot.name;
+            int n = g_boot.n;
+            int max = g_boot.max;
+            x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=no_client_dir id=%s", g_boot.reqId.c_str());
+            join_bootstrap_cancel("no_client_dir");
+            popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+            return;
+        }
+        g_boot.writing = true;
+        std::string reqId = g_boot.reqId;
+        std::thread oldTh;
+        bool regShutdown = false;
+        {
+            std::lock_guard<std::mutex> lk(g_bootIo.mu);
+            oldTh = std::move(g_bootIo.th);
+            if (!g_bootIo.shutdownReg)
+            {
+                g_bootIo.shutdownReg = true;
+                regShutdown = true;
+            }
+        }
+        if (oldTh.joinable())
+            oldTh.join();
+        if (regShutdown)
+            x0::hot::on_shutdown([] { join_bootstrap_io_shutdown(); });
+        uint64_t workerId = 0;
+        bool stoppingNow = false;
+        {
+            std::lock_guard<std::mutex> lk(g_bootIo.mu);
+            if (g_bootIo.stopping.load(std::memory_order_acquire))
+                stoppingNow = true;
+            else
+                workerId = ++g_bootIo.id;
+        }
+        if (stoppingNow)
+        {
+            join_bootstrap_cancel("stopping");
+            return;
+        }
+        std::thread nw([br, clientDir, reqId, gen, workerId] {
+            bool ok = false;
+            std::string err, guid, newestGuid;
+            size_t campBytes = 0, savBytes = 0;
+            try
+            {
+                if (g_bootIo.stopping.load(std::memory_order_acquire))
+                    return;
+                std::string blob;
+                s2m_wpkg::Pkg k;
+                if (!s2m_wpkg::read_file(br + L"sx_in.pkg", blob))
+                    err = "read_pkg_failed";
+                else if (!s2m_wpkg::parse(blob, k, err))
+                {
+                    if (err.empty())
+                        err = "parse_pkg_failed";
+                }
+                else if (k.id != reqId)
+                    err = "req_id_mismatch";
+                else if (k.camp.empty())
+                    err = "no_campaign_save";
+                else if (k.data.empty() || !boot_guid_ok(k.guid))
+                    err = "bad_save_or_guid";
+                else if (!g_bootIo.stopping.load(std::memory_order_acquire))
+                {
+                    std::wstring dataDir = clientDir + L"Data\\";
+                    CreateDirectoryW(clientDir.c_str(), nullptr);
+                    CreateDirectoryW(dataDir.c_str(), nullptr);
+                    bool wOk = s2m_wpkg::write_atomic(dataDir + nola::utf::u2w(k.guid) + L".sav", k.data);
+                    if (wOk && !k.newestGuid.empty() && k.newestGuid != k.guid && boot_guid_ok(k.newestGuid))
+                        wOk = s2m_wpkg::write_atomic(dataDir + nola::utf::u2w(k.newestGuid) + L".sav", k.data);
+                    if (wOk)
+                        wOk = s2m_wpkg::write_atomic(clientDir + L"CampaignsSave.sav", k.camp);
+                    if (!wOk)
+                        err = "write_client_store_failed";
+                    else
+                    {
+                        ok = true;
+                        guid = k.guid;
+                        newestGuid = k.newestGuid;
+                        campBytes = k.camp.size();
+                        savBytes = k.data.size();
+                    }
+                }
+            }
+            catch (...)
+            {
+                ok = false;
+                err = "exception";
+            }
+            if (g_bootIo.stopping.load(std::memory_order_acquire))
+                return;
+            x0::post([ok, err, guid, newestGuid, campBytes, savBytes, reqId, gen, workerId] {
+                std::thread doneTh;
+                {
+                    std::lock_guard<std::mutex> lk(g_bootIo.mu);
+                    if (g_bootIo.id == workerId)
+                        doneTh = std::move(g_bootIo.th);
+                }
+                if (doneTh.joinable())
+                    doneTh.join();
+                if (!g_boot.on || g_boot.gen != gen || g_boot.clickGen != g_clicks.load() ||
+                    g_mode != nola::Mode::join || pawn())
+                {
+                    if (g_boot.on && g_boot.gen == gen)
+                        join_bootstrap_cancel("aborted_after_write");
+                    return;
+                }
+                if (!ok)
+                {
+                    std::string name = g_boot.name;
+                    int n = g_boot.n;
+                    int max = g_boot.max;
+                    x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=%s id=%s", lf_q(err).c_str(),
+                             reqId.c_str());
+                    join_bootstrap_cancel("write_failed");
+                    popup(tx(nola_text::T::popup_title_join),
+                          nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+                    return;
+                }
+                x0::logf("menu.join_bootstrap act=written guid=%s newest=%s camp_b=%zu sav_b=%zu", guid.c_str(),
+                         newestGuid.empty() ? "-" : newestGuid.c_str(), campBytes, savBytes);
+                if (!s2m_csave::reread_active())
+                {
+                    std::string name = g_boot.name;
+                    int n = g_boot.n;
+                    int max = g_boot.max;
+                    x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=reread_failed id=%s", reqId.c_str());
+                    join_bootstrap_cancel("reread_failed");
+                    popup(tx(nola_text::T::popup_title_join),
+                          nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+                    return;
+                }
+                x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_wait_index(gen, 20); });
+            });
+        });
+        bool stopNow = false;
+        {
+            std::lock_guard<std::mutex> lk(g_bootIo.mu);
+            if (g_bootIo.stopping.load(std::memory_order_acquire))
+                stopNow = true;
+            else
+                g_bootIo.th = std::move(nw);
+        }
+        if (stopNow && nw.joinable())
+            nw.join();
+        return;
+    }
+    if (x0::now() - g_boot.t0 > x0::fd("lsholdwait", 120))
+    {
+        std::string name = g_boot.name;
+        int n = g_boot.n;
+        int max = g_boot.max;
+        x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=timeout id=%s", g_boot.reqId.c_str());
+        join_bootstrap_cancel("timeout");
+        popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+        return;
+    }
+    x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_poll(gen); });
+}
+
+void join_bootstrap_start(const std::string &name, int n, int max)
+{
+    if (g_boot.on)
+        join_bootstrap_cancel("restart");
+    std::wstring br = x0::bridge_dir();
+    std::wstring clientDir;
+    if (br.empty() || !s2m_csave::active_store_dir(clientDir) || clientDir.empty())
+    {
+        x0::log(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=no_dirs");
+        popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+        return;
+    }
+    std::string reqId = s2m_wpkg::world_id(boot_epoch_ms());
+    if (!s2n_join_api_want(&br, &reqId))
+    {
+        x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=want_fail id=%s", reqId.c_str());
+        popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));
+        return;
+    }
+    g_boot = JoinBoot{};
+    g_boot.on = true;
+    g_boot.gen = ++g_bootSeq;
+    g_boot.clickGen = g_clicks.load();
+    g_boot.reqId = reqId;
+    g_boot.name = name;
+    g_boot.n = n;
+    g_boot.max = max;
+    g_boot.t0 = x0::now();
+    g_boot.writing = false;
+    say(nola::fmt(tx(nola_text::T::say_joining), name, n, max), 30);
+    x0::logf("menu.join_bootstrap act=start id=%s name=%s", reqId.c_str(), lf_q(name).c_str());
+    int gen = g_boot.gen;
+    x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_poll(gen); });
+}
+
 void join_continue(std::string name, int n, int max, int tries)
 {
     if (g_mode != nola::Mode::join)
@@ -1393,7 +1762,22 @@ void join_continue(std::string name, int n, int max, int tries)
         refresh_menu("join");
     int hs = x0::save_store_has_save();
     if (hs == 0)
-        x0::log("menu.join_continue act=skip_continue why=no_coop_save");
+    {
+        if (x0::fi("lshold", 1) == 1 && x0::fi("sxjoin", 1) == 1 && x0::fi("wpkg", 1) == 1)
+        {
+            const bool storeReady = x0::save_store_ready();
+            const csx::Store curStore = s2m_csave::active_store();
+            if (storeReady && curStore == csx::Store::coop_client)
+            {
+                join_bootstrap_start(name, n, max);
+                return;
+            }
+            x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap act=skip why=store_not_coop_client ready=%d store=%d",
+                     storeReady ? 1 : 0, (int)curStore);
+        }
+        else
+            x0::log("menu.join_continue act=skip_continue why=no_coop_save");
+    }
     else if (hs < 0)
         x0::log(x0::LogLevel::Warn, "menu.join_continue act=skip_continue why=store_unknown hs=-1");
     if (g_cont.valid() && hs == 1)
@@ -1419,6 +1803,8 @@ void join_continue(std::string name, int n, int max, int tries)
 bool begin_join(const std::string &ip, int port, const std::string &name, int n, int max, uint64_t lobby,
                 const char *via, bool fromSteam)
 {
+    if (g_boot.on)
+        join_bootstrap_cancel("begin_join");
     std::string why;
     if (!s2r::x0_session(2, ip, port, why))
     {
@@ -2077,3 +2463,8 @@ CoopMode coop_mode()
     }
 }
 } // namespace x0
+
+extern "C" void s2m_menu_shutdown()
+{
+    join_bootstrap_io_shutdown();
+}

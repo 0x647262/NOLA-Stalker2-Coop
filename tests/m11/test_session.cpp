@@ -228,10 +228,13 @@ struct Fake : Env
         reqDur = d;
         return true;
     }
+    std::function<SetTime(int, int, int, bool)> onCmdSetTime;
     SetTime cmdSetTime(int h, int m, int s, bool w) override
     {
         calls.push_back("SetTime " + std::to_string(h) + ":" + std::to_string(m) + ":" + std::to_string(s) +
                         (w ? " w" : " g"));
+        if (onCmdSetTime)
+            return onCmdSetTime(h, m, s, w);
         double tod = h * 3600 + m * 60 + s;
         if (w)
             clk.wt = tod;
@@ -993,6 +996,8 @@ static void tSynctime()
 
 static void tSynctimeAhead()
 {
+    // Component 4: by default (syncback=0, syncbackwt=1), gt stays protected against backward wrap
+    // while wt reconciles backward via XSetWeatherTime with sync_wt_back_diff_ reason.
     Fake f;
     defaults(f);
     f.setNum("synctime", 1);
@@ -1005,16 +1010,124 @@ static void tSynctimeAhead()
     f.clk.wt = 14 * 3600;
     s.onSnapshot();
     CHECK(!f.called("SetTime 10:0:0 g"));
+    CHECK(f.called("SetTime 10:0:0 w"));
+    CHECK(f.has("session.time_skip why=client_ahead kind=gt"));
+    CHECK(f.has("session.time_set ok=1 cmd=XSetWeatherTime why=sync_wt_back_diff_"));
+    CHECK(s.wtBackBlocked() == 0);
+
+    // Explicit syncbackwt=0 (with syncback=0) blocks backward wt sync and logs client_ahead_no_wrap.
+    f.calls.clear();
+    f.lines.clear();
+    f.setNum("syncbackwt", 0);
+    f.clk.wt = 14 * 3600;
+    f.t += 31;
+    f.ri.recv = f.t;
+    s.onSnapshot();
+    CHECK(!f.called("SetTime 10:0:0 g"));
     CHECK(!f.called("SetTime 10:0:0 w"));
     CHECK(f.has("session.time_skip why=client_ahead kind=gt"));
     CHECK(f.has("session.time_skip why=client_ahead_no_wrap kind=wt"));
     CHECK(s.wtBackBlocked() == 1);
+
+    // syncback=1 overrides both gt and wt blocks (even when syncbackwt=0).
+    f.calls.clear();
+    f.lines.clear();
     f.setNum("syncback", 1);
     f.t += 31;
     f.ri.recv = f.t;
     s.onSnapshot();
     CHECK(f.called("SetTime 10:0:0 g"));
     CHECK(f.called("SetTime 10:0:0 w"));
+    CHECK(f.has("session.time_set ok=1 cmd=XSetWeatherTime why=sync_wt_back_diff_"));
+}
+
+static void tSynctimeWtBackGuard()
+{
+    // Case A: XSetWeatherTime refuses to move wt backward (wt stays within 60 s of wtBefore) -> disable guard
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("synctime", 1);
+        f.setNum("syncthresh", 600);
+        f.setNum("syncgap", 30);
+        f.ri.sid = "s1";
+        f.ri.hello = "host,v37-b53,b205,Medium,HHH1";
+        f.ri.t = 1;
+        f.ri.recv = f.t;
+        f.onCmdSetTime = [&](int, int, int, bool w) {
+            // Mock UE5 ignoring backward XSetWeatherTime (clk.wt stays at 14h)
+            (void)w;
+            return SetTime::Ok;
+        };
+        Session s(f);
+        s.tick100();
+        f.clk.gs = 150 * 3.0; // gt = 12:00
+        f.clk.wt = 14 * 3600;
+        f.remoteGt = 10 * 3600;
+        f.remoteWt = 10 * 3600;
+        s.onSnapshot();
+        CHECK(f.called("SetTime 10:0:0 w"));
+        CHECK(f.has("session.time_skip why=wt_back_guard_disable kind=wt"));
+
+        // 31 s later: guard keeps backward wt disabled (no 30 s retry loop!)
+        f.calls.clear();
+        f.lines.clear();
+        f.t += 31;
+        f.ri.recv = f.t;
+        s.onSnapshot();
+        CHECK(!f.called("SetTime 10:0:0 w"));
+        CHECK(f.has("session.time_skip why=client_ahead_no_wrap kind=wt"));
+        CHECK(s.wtBackBlocked() == 1);
+
+        // Reconnect (new peer session) resets the guard so backward wt can work again
+        f.calls.clear();
+        f.lines.clear();
+        f.onCmdSetTime = nullptr;
+        f.ri.sid = "s2";
+        f.ri.hello = "host,v37-b53,b205,Medium,HHH2";
+        f.ri.t = 2;
+        f.t += 31;
+        f.ri.recv = f.t;
+        s.tick100();
+        s.onSnapshot();
+        CHECK(f.called("SetTime 10:0:0 w"));
+        CHECK(!f.has("wt_back_guard_disable"));
+    }
+
+    // Case B: XSetWeatherTime moves wt backward BUT jumps gt forward by +24 h (+3600 gs) -> disable guard
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("synctime", 1);
+        f.setNum("syncthresh", 600);
+        f.setNum("syncgap", 30);
+        f.onCmdSetTime = [&](int h, int m, int sec, bool w) {
+            if (w)
+            {
+                f.clk.wt = h * 3600 + m * 60 + sec;
+                f.clk.gs += 24 * 150; // +24h game time wrap
+            }
+            return SetTime::Ok;
+        };
+        Session s(f);
+        f.clk.gs = 150 * 3.0;
+        f.clk.wt = 14 * 3600;
+        f.remoteGt = 10 * 3600;
+        f.remoteWt = 10 * 3600;
+        s.onSnapshot();
+        CHECK(f.called("SetTime 10:0:0 w"));
+        CHECK(f.has("session.time_skip why=wt_back_guard_disable kind=wt"));
+
+        // 31 s later with client wt ahead again: backward wt stays disabled
+        f.calls.clear();
+        f.lines.clear();
+        f.clk.wt = 14 * 3600;
+        f.t += 31;
+        f.ri.recv = f.t;
+        s.onSnapshot();
+        CHECK(!f.called("SetTime 10:0:0 w"));
+        CHECK(f.has("session.time_skip why=client_ahead_no_wrap kind=wt"));
+    }
 }
 
 static void tSynctimeStale()
@@ -1428,6 +1541,14 @@ static void tHostcfg()
     CHECK(out.find("bad#") == std::string::npos && out.find(";bad") == std::string::npos &&
           out.find(";drop") == std::string::npos);
 
+    // Component 6: default hckey gap raised from 2.5 s to 5.0 s
+    h.t += 2.6;
+    CHECK(sh.outHc().empty());
+    h.t += 2.3;
+    CHECK(sh.outHc().empty());
+    h.t += 0.2;
+    CHECK(sh.outHc() == out);
+
     Fake c;
     defaults(c);
     c.setNum("lead", 0);
@@ -1775,6 +1896,8 @@ static void tNet2()
     run(h, sh, 1);
     CHECK(sh.outHc().empty());
     run(h, sh, 3);
+    CHECK(sh.outHc().empty()); // < 5.0 s default hckey
+    run(h, sh, 1.1);
     std::string key = sh.outHc();
     CHECK(!key.empty() && key.find("#HC:deadbeef;") == 0);
     CHECK(sh.outHc().empty());
@@ -1795,6 +1918,8 @@ static void tNet2()
     CHECK(!ca.empty() && ca.find("#HC:deadbeef") == 0);
     CHECK(sc.outHc().empty());
     run(c, sc, 4);
+    CHECK(sc.outHc().empty()); // < 5.0 s default hckey
+    run(c, sc, 1.1);
     CHECK(!sc.outHc().empty());
 }
 
@@ -2075,6 +2200,7 @@ int main()
     tWeatherDoubleEmission();
     tSynctime();
     tSynctimeAhead();
+    tSynctimeWtBackGuard();
     tSynctimeStale();
     tNoPause();
     tSleepStarter();

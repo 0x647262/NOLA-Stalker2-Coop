@@ -97,6 +97,7 @@ struct Hold
 
 Hold g_h;
 lsx::HostW g_hw;
+x0::Ref g_hostLsWr;
 std::string g_hwOut;
 std::string g_last = "none";
 
@@ -133,10 +134,14 @@ bool press(int64_t w)
     return ok;
 }
 
-lsx::Why decide_now(int64_t gf)
+bool waits_now(int64_t gf)
 {
     uint8_t b[2] = {};
-    bool wait = gf && rd_seh(reinterpret_cast<const void *>(gf + 0x31), b, 2) && lsx::waits(b[0], b[1]);
+    return gf && rd_seh(reinterpret_cast<const void *>(gf + 0x31), b, 2) && lsx::waits(b[0], b[1]);
+}
+
+lsx::Why decide_now(bool wait)
+{
     const x0::Peer &p = x0::peer();
     return lsx::decide(F_lsskip.i(), x0::is_client(), p.state == x0::Peer::up, p.state == x0::Peer::silent, p.left,
                        wait, x0::is_host() && F_lshostskip.i() == 1 && x0::coop());
@@ -350,6 +355,7 @@ void host_tick()
 {
     if (!x0::is_host() || !s2r::x0_active())
     {
+        g_hostLsWr.reset();
         g_hwOut.clear();
         return;
     }
@@ -360,11 +366,21 @@ void host_tick()
     if (sm.valid() && rd_seh(reinterpret_cast<const uint8_t *>(sm.get()) + 0x83, &b, 1))
         tick = b;
     int pend = m01::quests_held();
+    bool pressHeld = g_hostLsWr.valid();
+    if (pressHeld && !x0::call_b(g_hostLsWr, L"IsInViewport", true))
+    {
+        x0::logf("loadscreen.host_press_clear why=not_in_viewport widget=0x%llx",
+                 (unsigned long long)g_hostLsWr.address());
+        g_hostLsWr.reset();
+        pressHeld = false;
+    }
+    else if (!pressHeld)
+        g_hostLsWr.reset();
     lsx::Hw was = g_hw.st;
     if (lsx::host_step(g_hw, x0::now(), pw.valid() ? pw.address() : 0, s2m_load_begins(nullptr), tick, pend, 10, 30, 30,
-                       x0::fd("lshostcap", 90)))
-        x0::logf("loadscreen.host_state from=%s to=%s epoch=%u sm_tick=%d pend=%d", lsx::hw_name(was),
-                 lsx::hw_name(g_hw.st), g_hw.epoch, tick, pend);
+                       x0::fd("lshostcap", 90), pressHeld))
+        x0::logf("loadscreen.host_state from=%s to=%s epoch=%u sm_tick=%d pend=%d press=%d", lsx::hw_name(was),
+                 lsx::hw_name(g_hw.st), g_hw.epoch, tick, pend, pressHeld ? 1 : 0);
     std::string o = lsx::hw_str(g_hw);
     s2r::x0_world(o);
     g_hwOut = o;
@@ -372,7 +388,17 @@ void host_tick()
 
 void press_detour(int64_t w)
 {
-    if (g_pass || !g_h.on || !x0::is_client())
+    if (!x0::is_client())
+    {
+        if (g_hostLsWr.valid() && g_hostLsWr.address() == (uint64_t)w)
+        {
+            x0::logf("loadscreen.host_press_clear widget=0x%llx", (unsigned long long)w);
+            g_hostLsWr.reset();
+        }
+        reinterpret_cast<WidgetFn>(g_pressTramp)(w);
+        return;
+    }
+    if (g_pass || !g_h.on)
     {
         reinterpret_cast<WidgetFn>(g_pressTramp)(w);
         return;
@@ -383,7 +409,8 @@ void press_detour(int64_t w)
 
 void vf154_detour(int64_t w)
 {
-    lsx::Why y = decide_now(flow_seh());
+    bool wait = waits_now(flow_seh());
+    lsx::Why y = decide_now(wait);
     uint64_t pab = 0;
     bool hasPab = w && rd_seh(reinterpret_cast<const void *>(w + 0x300), &pab, 8) && pab != 0;
     bool gate = g_pressDet && hasPab && x0::Ref::addr((uint64_t)w).valid() && arm_now();
@@ -406,6 +433,8 @@ void vf154_detour(int64_t w)
         client_tick();
         return;
     }
+    if (!x0::is_client() && F_lsgate.on() && wait && hasPab && g_pressDet && y != lsx::Why::skip)
+        g_hostLsWr = x0::Ref::addr((uint64_t)w);
     if (y == lsx::Why::nowait || y == lsx::Why::off)
         return;
     ++g_n;
@@ -437,7 +466,8 @@ bool hook(PLH::x64Detour *&d, uintptr_t at, void *fn, uint64_t &tramp)
 
 void install()
 {
-    if (x0::is_client() && F_lsgate.on() && g_det && !g_pressDet && !g_pressTried)
+    const bool wantPress = (x0::is_client() && F_lsgate.on()) || x0::is_host();
+    if (wantPress && g_det && !g_pressDet && !g_pressTried)
     {
         g_pressTried = true;
         if (eq_seh(exe() + kPress, kPressSig, sizeof kPressSig) &&
@@ -448,7 +478,8 @@ void install()
     }
     if (g_det || g_tried)
         return;
-    if (x0::is_client() ? (!F_lsskip.on() && !F_lsgate.on()) : !(x0::is_host() && F_lsskip.on() && F_lshostskip.on()))
+    if (x0::is_client() ? (!F_lsskip.on() && !F_lsgate.on())
+                        : !(x0::is_host() && (F_lsgate.on() || (F_lsskip.on() && F_lshostskip.on()))))
         return;
     g_tried = true;
     uint8_t *b = exe();
@@ -458,9 +489,9 @@ void install()
         x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 why=sig_mismatch rva=0x3679f5c");
         return;
     }
-    if (x0::is_client() && F_lsgate.on())
+    if (wantPress)
         g_pressTried = true;
-    if (x0::is_client() && F_lsgate.on() && !hook(g_pressDet, kPress, (void *)&press_detour, g_pressTramp))
+    if (wantPress && !hook(g_pressDet, kPress, (void *)&press_detour, g_pressTramp))
         x0::log(x0::LogLevel::Warn, "loadscreen.install ok=0 act=press why=hook_fail rva=0x3551ba6");
     if (!hook(g_det, kVf154, (void *)&vf154_detour, g_tramp))
     {
@@ -473,6 +504,7 @@ void install()
 
 void ls_init()
 {
+    x0::hot::on_shutdown([] { g_hostLsWr.reset(); });
     x0::every(x0::Mod::session, "loadscreen1000", x0::Rate::t1000, [] { install(); });
     x0::every(x0::Mod::session, "loadscreen100", x0::Rate::t100, [] {
         if (x0::is_client())
@@ -492,6 +524,7 @@ void ls_init()
 
 extern "C" bool s2m_ls_before_load()
 {
+    g_hostLsWr.reset();
     if (!g_h.on)
         return false;
     release("new_save_load");

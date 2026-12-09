@@ -126,6 +126,10 @@ extern "C"
     void s2m_save_no_void_cstr(const char *)
     {
     }
+    void s2m_save_no_void_bool(bool)
+    {
+    }
+    void s2m_life_load_bypass(bool on);
     bool s2m_save_no_wptake(const std::wstring *, const std::string *, int *kh, int *hs, std::string *, long long *,
                             std::string *err)
     {
@@ -185,6 +189,7 @@ extern "C"
 }
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
+#pragma comment(linker, "/alternatename:s2m_life_load_bypass=s2m_save_no_void_bool")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_guid=s2m_save_no_wpfreeze_guid")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_start=s2m_save_no_wpfreeze_start")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_poll=s2m_save_no_wpfreeze_poll")
@@ -902,6 +907,11 @@ class XEnv : public Env
         pw = x0::first_of(L"BP_Stalker2Character_C");
         return pw.valid() ? pw.address() : 0;
     }
+    bool pawnAlive(Id pw) override
+    {
+        x0::Ref p = pawnRef(pw);
+        return p.valid() && x0::call_b(p, L"IsAlive", true);
+    }
     bool hp(Id pawn, double &out) override
     {
         x0::Ref p = pawnRef(pawn);
@@ -1072,6 +1082,17 @@ class XEnv : public Env
             return false;
         }
         s2m_ls_before_load();
+        struct LoadBypassGuard
+        {
+            LoadBypassGuard()
+            {
+                s2m_life_load_bypass(true);
+            }
+            ~LoadBypassGuard()
+            {
+                s2m_life_load_bypass(false);
+            }
+        } bypass;
         if (!x0::call0(mp, L"XLoadLastSave"))
         {
             err = "XLoadLastSave failed";
@@ -1308,6 +1329,14 @@ void qh_act(int i, uint64_t self)
     if (g_held.self)
     {
         x0::logf("save.leave act=ignored btn=%s active=%s", g_qh[i].name, g_qh[g_held.which].name);
+        return;
+    }
+    x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
+    const bool pawnDead = pw.valid() && !x0::call_b(pw, L"IsAlive", true);
+    if (pawnDead)
+    {
+        x0::logf("save.leave act=pass btn=%s why=pawn_dead", g_qh[i].name);
+        qh_run(i, self);
         return;
     }
     std::string why;

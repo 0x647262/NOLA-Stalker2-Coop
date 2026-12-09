@@ -1804,14 +1804,45 @@ static void t_slow_x1_tags()
     H.vw[0].peer.p.id = "cli/1";
     H.vw[0].peer.p.sessions = 1;
 
-    int cH = 0, cEV = 0, cQB = 0, cQI = 0, cMH = 0, cIDS = 0;
+    int cH = 0, cEV = 0, cQB = 0, cQI = 0, cMH = 0, cIDS = 0, cHC = 0, cCR = 0, cB = 0, cHM = 0;
+    int cSS = 0, cHLD = 0, cCL = 0, cAL = 0, cFH = 0, cQD = 0, cQF = 0, cQH = 0, cSB = 0;
     std::string vEV = "1,0;1:evA", vQB = "1;1:deadbeef:0:1:0;", vQI = "v,1,KeyA=1", vMH = "mod1=aaa",
-                vIDS = "V;ep1;1|E;1.1;0;1;Med;1;0;0;0;m";
+                vIDS = "V;ep1;1|E;1.1;0;1;Med;1;0;0;0;m", vB = "1,5,campA", vHM = "mhash123";
+    bool hcEmitNext = true;
 
     H.own.push_back({Mod::x0, "H",
                      [&] {
                          ++cH;
                          return std::string("#H:host,v37,c1,Medium,aa1122");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "HC",
+                     [&] {
+                         ++cHC;
+                         if (hcEmitNext)
+                         {
+                             hcEmitNext = false;
+                             return std::string("deadbeef;lead=1");
+                         }
+                         return std::string();
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "CR",
+                     [&] {
+                         ++cCR;
+                         return std::string("n1,1000,2000");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "B",
+                     [&] {
+                         ++cB;
+                         return vB;
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "HM",
+                     [&] {
+                         ++cHM;
+                         return vHM;
                      },
                      "", false});
     H.own.push_back({Mod::x0, "EV",
@@ -1844,112 +1875,218 @@ static void t_slow_x1_tags()
                          return vIDS;
                      },
                      "", false});
+    H.own.push_back({Mod::x0, "SS",
+                     [&] {
+                         ++cSS;
+                         return std::string("lock1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "HLD",
+                     [&] {
+                         ++cHLD;
+                         return std::string("1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "CL",
+                     [&] {
+                         ++cCL;
+                         return std::string("cl1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "AL",
+                     [&] {
+                         ++cAL;
+                         return std::string("al1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "FH",
+                     [&] {
+                         ++cFH;
+                         return std::string("fh1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "QD",
+                     [&] {
+                         ++cQD;
+                         return std::string("qd1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "QF",
+                     [&] {
+                         ++cQF;
+                         return std::string("qf1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "QH",
+                     [&] {
+                         ++cQH;
+                         return std::string("qh1");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "SB",
+                     [&] {
+                         ++cSB;
+                         return std::string("sb1");
+                     },
+                     "", false});
 
     // t = 10.00: initial run invokes all producers and emits all tags
     H.run_producers();
     std::string x0_0 = H.make_x1(clk);
-    check(cH == 1 && cEV == 1 && cQB == 1 && cQI == 1 && cMH == 1 && cIDS == 1,
+    check(cH == 1 && cHC == 1 && cCR == 1 && cMH == 1 && cQB == 1 && cSS == 1 && cHLD == 1 && cQI == 1 && cB == 1 &&
+              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cFH == 1 && cQD == 1 && cQF == 1 &&
+              cQH == 1 && cSB == 1,
           "#18 slow tags: initial tick calls every producer once");
     std::string tmp;
-    check(x1_first(x0_0, "EV", tmp) && tmp == vEV && x1_first(x0_0, "QB", tmp) && tmp == vQB &&
-              x1_first(x0_0, "QI", tmp) && tmp == vQI && x1_first(x0_0, "MH", tmp) && tmp == vMH &&
-              x1_first(x0_0, "IDS", tmp) && tmp == vIDS,
-          "#18 slow tags: initial tick emits EV/QB/QI/MH/IDS");
+    check(x1_first(x0_0, "HC", tmp) && tmp == "deadbeef;lead=1" && x1_first(x0_0, "EV", tmp) && tmp == vEV &&
+              x1_first(x0_0, "QB", tmp) && tmp == vQB && x1_first(x0_0, "QI", tmp) && tmp == vQI &&
+              x1_first(x0_0, "MH", tmp) && tmp == vMH && x1_first(x0_0, "IDS", tmp) && tmp == vIDS &&
+              x1_first(x0_0, "B", tmp) && tmp == vB && x1_first(x0_0, "HM", tmp) && tmp == vHM,
+          "#18 slow tags: initial tick emits HC/EV/QB/QI/MH/IDS/B/HM");
 
-    // t = 10.033 and 10.066 (< 100 ms): slow producers cached; EV/QB/IDS still emit during 0.20 s pulse; QI & MH kept
+    // t = 10.033 and 10.066 (< 100 ms, inside 0.07 s pulse):
+    // - H/HC/CR/MH/QB/SS/HLD are NOT cached (called every tick); HC omits on tick 2 (no repeated 1 KB keyframe!)
+    // - 10 Hz (EV/IDS/B/CL/AL/FH/HM/QD/QF/QH/SB) and 4 Hz (QI) producers stay cached
+    // - EV/QB/IDS continue pulsing during 0.07 s window
     clk = 10.033;
     H.run_producers();
     std::string x0_1 = H.make_x1(clk);
     clk = 10.066;
     H.run_producers();
     std::string x0_2 = H.make_x1(clk);
-    check(cH == 3 && cEV == 1 && cQB == 1 && cQI == 1 && cMH == 1 && cIDS == 1,
-          "#18 slow tags: 10 Hz producer cache skips slow producers within 100 ms");
+    check(cH == 3 && cHC == 3 && cCR == 3 && cMH == 3 && cQB == 3 && cSS == 3 && cHLD == 3 && cQI == 1 && cB == 1 &&
+              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cFH == 1 && cQD == 1 && cQF == 1 &&
+              cQH == 1 && cSB == 1,
+          "#18 slow tags: H/HC/CR/MH/QB/SS/HLD uncached; 10 Hz and 4 Hz (QI) producers cached within 100 ms");
+    check(!x1_first(x0_1, "HC", tmp) && !x1_first(x0_2, "HC", tmp),
+          "#18 slow tags: self-omitting HC does NOT repeat keyframe on subsequent ticks");
     check(x1_first(x0_1, "EV", tmp) && tmp == vEV && x1_first(x0_1, "QB", tmp) && tmp == vQB &&
               x1_first(x0_1, "MH", tmp) && tmp == vMH && x1_first(x0_1, "IDS", tmp) && tmp == vIDS &&
               x1_first(x0_1, "QI", tmp) && tmp == vQI,
-          "#18 slow tags: EV/QB/IDS continue emitting during 0.20 s pulse; QI and MH retained");
+          "#18 slow tags: EV/QB/IDS continue emitting during 0.07 s pulse; QI and MH retained");
     check(x1_first(x0_2, "IDS", tmp) && x1_first(x0_2, "H", tmp),
           "#18 slow tags: IDS still pulsing at +66 ms and H emitted every frame");
 
-    // t = 10.105 (>= 100 ms, still <= 10.200 pulse): slow producers refresh and pulse continues
+    // t = 10.105 (>= 100 ms, < 250 ms, > 0.07 s pulse):
+    // - 10 Hz tags (EV/IDS/B/CL/AL/FH/HM/QD/QF/QH/SB) refresh; 4 Hz tag (QI) STILL cached; uncached tags keep ticking!
+    // - EV/QB/IDS omitted after 0.07 s pulse; MH/QI/B/HM NOT omitted
     clk = 10.105;
     H.run_producers();
     std::string x0_3 = H.make_x1(clk);
-    check(cEV == 2 && cQB == 2 && cQI == 2 && cMH == 2 && cIDS == 2,
-          "#18 slow tags: slow producers refresh after 100 ms");
-    check(x1_first(x0_3, "EV", tmp) && x1_first(x0_3, "QB", tmp) && x1_first(x0_3, "MH", tmp) &&
-              x1_first(x0_3, "IDS", tmp),
-          "#18 slow tags: EV/QB/IDS still emitted inside 0.20 s pulse window");
+    check(cMH == 4 && cQB == 4 && cSS == 4 && cHLD == 4 && cB == 2 && cHM == 2 && cEV == 2 && cIDS == 2 && cCL == 2 &&
+              cAL == 2 && cFH == 2 && cQD == 2 && cQF == 2 && cQH == 2 && cSB == 2 && cQI == 1,
+          "#18 slow tags: 10 Hz tags refresh at 105 ms while QI (4 Hz) stays cached under 250 ms and MH/QB/SS/HLD stay "
+          "uncached");
+    check(!x1_first(x0_3, "EV", tmp) && !x1_first(x0_3, "QB", tmp) && !x1_first(x0_3, "IDS", tmp) &&
+              x1_first(x0_3, "MH", tmp) && tmp == vMH && x1_first(x0_3, "QI", tmp) && tmp == vQI &&
+              x1_first(x0_3, "B", tmp) && tmp == vB && x1_first(x0_3, "HM", tmp) && tmp == vHM,
+          "#18 slow tags: EV/QB/IDS omitted after 0.07 s pulse; MH/QI/B/HM retained");
 
-    // t = 10.233 (> 10.200 pulse): EV/QB/IDS now omitted; MH & QI NOT omitted
-    clk = 10.233;
+    // t = 10.255 (>= 250 ms): 4 Hz ultra-slow tag (QI) now refreshes
+    clk = 10.255;
     H.run_producers();
     std::string x0_3b = H.make_x1(clk);
-    check(!x1_first(x0_3b, "EV", tmp) && !x1_first(x0_3b, "QB", tmp) && !x1_first(x0_3b, "IDS", tmp) &&
-              x1_first(x0_3b, "MH", tmp) && tmp == vMH && x1_first(x0_3b, "QI", tmp) && tmp == vQI,
-          "#18 slow tags: EV/QB/IDS omitted after 0.20 s pulse; MH and QI not omitted");
+    check(cQI == 2 && cMH == 5 && cQB == 5 && cSS == 5 && cHLD == 5,
+          "#18 slow tags: QI refreshes after 250 ms; MH/QB/SS/HLD remain uncached");
+    check(!x1_first(x0_3b, "EV", tmp) && !x1_first(x0_3b, "QB", tmp) && !x1_first(x0_3b, "IDS", tmp),
+          "#18 slow tags: EV/QB/IDS remain omitted at 10.255 s");
 
-    // t = 12.400 (< 2.5 s keyframe): EV/QB/IDS still omitted; MH still emitted
-    clk = 12.400;
+    // Component 6: 5.0 s keyframe + phase staggering (HC=0.0, QB=1.3, EV=2.7, IDS=3.9)
+    // t = 15.000 (+5.0 s, HC slot): QB/EV/IDS all still omitted (zero collision with HC!)
+    clk = 15.000;
     H.run_producers();
     std::string x0_4 = H.make_x1(clk);
-    check(!x1_first(x0_4, "EV", tmp) && !x1_first(x0_4, "IDS", tmp) && x1_first(x0_4, "MH", tmp) && tmp == vMH,
-          "#18 slow tags: EV/IDS still omitted at 2.4 s before keyframe; MH kept");
+    check(!x1_first(x0_4, "QB", tmp) && !x1_first(x0_4, "EV", tmp) && !x1_first(x0_4, "IDS", tmp) &&
+              x1_first(x0_4, "MH", tmp) && tmp == vMH,
+          "#18 slow tags: at +5.0 s (HC slot), staggered QB/EV/IDS stay omitted");
 
-    // t = 12.500 (>= 2.5 s keyframe): EV/QB/IDS re-emitted for a 0.20 s pulse
-    clk = 12.500;
+    // t = 16.300 (+5.0 + 1.3): ONLY QB keyframes (pulses 0.07 s), EV and IDS still omitted
+    clk = 16.300;
     H.run_producers();
-    std::string x0_5 = H.make_x1(clk);
-    check(x1_first(x0_5, "EV", tmp) && tmp == vEV && x1_first(x0_5, "QB", tmp) && tmp == vQB &&
-              x1_first(x0_5, "MH", tmp) && tmp == vMH && x1_first(x0_5, "IDS", tmp) && tmp == vIDS,
-          "#18 slow tags: 2.5 s keyframe re-emits EV/QB/IDS");
-
-    // t = 12.600 (inside keyframe 0.20 s pulse): still emitted
-    clk = 12.600;
+    std::string x0_qb = H.make_x1(clk);
+    check(x1_first(x0_qb, "QB", tmp) && tmp == vQB && !x1_first(x0_qb, "EV", tmp) && !x1_first(x0_qb, "IDS", tmp),
+          "#18 slow tags: QB keyframes alone at +6.3 s (phase 1.3)");
+    clk = 16.350;
     H.run_producers();
-    std::string x0_5b = H.make_x1(clk);
-    check(x1_first(x0_5b, "EV", tmp) && x1_first(x0_5b, "QB", tmp) && x1_first(x0_5b, "IDS", tmp),
-          "#18 slow tags: keyframe pulses for 0.20 s");
-
-    // t = 12.733 (past keyframe 0.20 s pulse): omitted again
-    clk = 12.733;
+    std::string x0_qb_p = H.make_x1(clk);
+    check(x1_first(x0_qb_p, "QB", tmp) && !x1_first(x0_qb_p, "EV", tmp) && !x1_first(x0_qb_p, "IDS", tmp),
+          "#18 slow tags: QB continues pulsing within 0.07 s window");
+    clk = 16.400;
     H.run_producers();
-    std::string x0_6 = H.make_x1(clk);
-    check(!x1_first(x0_6, "IDS", tmp) && !x1_first(x0_6, "EV", tmp) && !x1_first(x0_6, "QB", tmp) &&
-              x1_first(x0_6, "MH", tmp),
-          "#18 slow tags: omitted again after keyframe 0.20 s pulse; MH still emitted");
+    std::string x0_qb_off = H.make_x1(clk);
+    check(!x1_first(x0_qb_off, "QB", tmp) && !x1_first(x0_qb_off, "EV", tmp) && !x1_first(x0_qb_off, "IDS", tmp),
+          "#18 slow tags: QB suppresses after 0.07 s pulse expires");
 
-    // Change IDS payload at t = 12.850 (> 100 ms): pulses IDS for 0.20 s while others stay omitted
+    // t = 17.700 (+5.0 + 2.7): ONLY EV keyframes, QB and IDS omitted
+    clk = 17.700;
+    H.run_producers();
+    std::string x0_ev = H.make_x1(clk);
+    check(x1_first(x0_ev, "EV", tmp) && tmp == vEV && !x1_first(x0_ev, "QB", tmp) && !x1_first(x0_ev, "IDS", tmp),
+          "#18 slow tags: EV keyframes alone at +7.7 s (phase 2.7)");
+    clk = 17.800;
+    H.run_producers();
+    std::string x0_ev_off = H.make_x1(clk);
+    check(!x1_first(x0_ev_off, "EV", tmp) && !x1_first(x0_ev_off, "QB", tmp) && !x1_first(x0_ev_off, "IDS", tmp),
+          "#18 slow tags: EV suppresses after 0.07 s pulse expires");
+
+    // t = 18.900 (+5.0 + 3.9): ONLY IDS keyframes, QB and EV omitted
+    clk = 18.900;
+    H.run_producers();
+    std::string x0_ids = H.make_x1(clk);
+    check(x1_first(x0_ids, "IDS", tmp) && tmp == vIDS && !x1_first(x0_ids, "QB", tmp) && !x1_first(x0_ids, "EV", tmp),
+          "#18 slow tags: IDS keyframes alone at +8.9 s (phase 3.9)");
+    clk = 19.000;
+    H.run_producers();
+    std::string x0_ids_off = H.make_x1(clk);
+    check(!x1_first(x0_ids_off, "IDS", tmp) && !x1_first(x0_ids_off, "QB", tmp) && !x1_first(x0_ids_off, "EV", tmp),
+          "#18 slow tags: IDS suppresses after 0.07 s pulse expires");
+
+    // Second cycle steady 5.0 s period: QB fires again at 16.3 + 5.0 = 21.3 alone
+    clk = 21.200;
+    H.run_producers();
+    std::string x0_qb2_pre = H.make_x1(clk);
+    check(!x1_first(x0_qb2_pre, "QB", tmp) && !x1_first(x0_qb2_pre, "EV", tmp) && !x1_first(x0_qb2_pre, "IDS", tmp),
+          "#18 slow tags: steady-state QB still omitted at 21.2 s");
+    clk = 21.300;
+    H.run_producers();
+    std::string x0_qb2 = H.make_x1(clk);
+    check(x1_first(x0_qb2, "QB", tmp) && !x1_first(x0_qb2, "EV", tmp) && !x1_first(x0_qb2, "IDS", tmp),
+          "#18 slow tags: steady-state QB keyframes on exact 5.0 s period at 21.3 s");
+    clk = 21.400;
+    H.run_producers();
+    (void)H.make_x1(clk);
+
+    // Change IDS payload at t = 21.600 (> 100 ms): emits immediately without phase delay, pulses 0.07 s
     vIDS = "V;ep1;2|E;1.1;0;1;Med;2;0;0;0;m";
-    clk = 12.850;
+    clk = 21.600;
     H.run_producers();
     std::string x0_7 = H.make_x1(clk);
     check(x1_first(x0_7, "IDS", tmp) && tmp == vIDS && !x1_first(x0_7, "EV", tmp) && !x1_first(x0_7, "QB", tmp),
-          "#18 slow tags: changed IDS emits immediately while unchanged EV/QB stay omitted");
+          "#18 slow tags: changed IDS emits immediately without phase delay while EV/QB stay omitted");
 
-    clk = 12.950;
+    clk = 21.650;
     H.run_producers();
     std::string x0_7b = H.make_x1(clk);
     check(x1_first(x0_7b, "IDS", tmp) && tmp == vIDS && !x1_first(x0_7b, "EV", tmp) && !x1_first(x0_7b, "QB", tmp),
-          "#18 slow tags: changed IDS continues pulsing during 0.20 s window");
+          "#18 slow tags: changed IDS continues pulsing during 0.07 s window");
 
-    clk = 13.080;
+    clk = 21.700;
     H.run_producers();
     std::string x0_7c = H.make_x1(clk);
     check(!x1_first(x0_7c, "IDS", tmp) && !x1_first(x0_7c, "EV", tmp) && !x1_first(x0_7c, "QB", tmp),
-          "#18 slow tags: changed IDS suppresses after 0.20 s pulse expires");
+          "#18 slow tags: changed IDS suppresses after 0.07 s pulse expires");
 
-    // Peer reconnect / session increment at t = 13.110 (< 100 ms since last run): refreshes producer AND emits all
-    int evBefore = cEV;
+    // Peer reconnect / session increment at t = 21.730 (< 100 ms since last run): refreshes all caches AND emits all
+    int evBefore = cEV, qiBefore = cQI;
     H.vw[0].peer.p.sessions = 2;
-    clk = 13.110;
+    clk = 21.730;
     H.run_producers();
     std::string x0_8 = H.make_x1(clk);
-    check(cEV == evBefore + 1, "#18 slow tags: peer session change bypasses 100 ms producer cache");
+    check(cEV == evBefore + 1 && cQI == qiBefore + 1,
+          "#18 slow tags: peer session change bypasses both 100 ms and 250 ms producer caches");
     check(x1_first(x0_8, "EV", tmp) && tmp == vEV && x1_first(x0_8, "QB", tmp) && tmp == vQB &&
               x1_first(x0_8, "MH", tmp) && tmp == vMH && x1_first(x0_8, "IDS", tmp) && tmp == vIDS,
-          "#18 slow tags: peer reconnect forces immediate keyframe");
+          "#18 slow tags: peer reconnect forces immediate keyframe without phase delay");
 
     // Hub mode per-view independence: view 1 reconnect emits to view 1 without forcing view 0
     Bridge Hub;

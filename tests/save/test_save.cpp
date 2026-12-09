@@ -128,7 +128,13 @@ struct World : Env
     bool wpAsync = false;
     uint64_t wpStartSeq = 0;
     int wpPollN = 0;
+    bool wpPollDone = false;
+    bool wpPollOk = true;
+    std::string wpPollGuid = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     int vaultLoadN = 0;
+    int lsholdRearmN = 0;
+    int loadLastSaveN = 0;
+    bool alive = true;
     bool wpTakeOk = false;
     int wpTakeKh = -1, wpTakeHs = -1;
     std::string wpTakeCid;
@@ -392,11 +398,15 @@ struct World : Env
     bool wpFreezePoll(uint64_t, bool &done, bool &ok, std::string &guid, std::string &err) override
     {
         ++wpPollN;
-        done = false;
-        ok = false;
-        guid.clear();
-        err.clear();
+        done = wpPollDone;
+        ok = wpPollDone && wpPollOk;
+        guid = ok ? wpPollGuid : std::string();
+        err = (wpPollDone && !wpPollOk) ? std::string("freeze_failed") : std::string();
         return true;
+    }
+    void lsholdRearm() override
+    {
+        ++lsholdRearmN;
     }
     void vaultHostLoad(const std::string &) override
     {
@@ -447,6 +457,10 @@ struct World : Env
     Id localPawn() override
     {
         return pw;
+    }
+    bool pawnAlive(Id p) override
+    {
+        return p != 0 && alive;
     }
     bool hp(Id, double &o) override
     {
@@ -530,6 +544,7 @@ struct World : Env
     }
     bool loadLastSave(std::string &err) override
     {
+        ++loadLastSaveN;
         stub("loadLastSave");
         if (!loadOk)
         {
@@ -1194,6 +1209,205 @@ static int runUnitTests()
                 sink.str().find("why=timeout") == std::string::npos,
             "A2-#11e: leaveWait logs ok=1 without hitting 12 s clqwait timeout");
         chk(pares.find(G2) != std::string::npos, "A2-#11f: svPollPendingRec finished recording G2 into n7sv_pares.txt");
+    }
+
+    // 7. Round 5 Component 2b: n7Follow() under hostinvsave=1 defers on HLD pending, then hl > N.hl follows (even on
+    // same gen)
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t7_hostinv_hld_defer", sink);
+        w.flags["hostinvsave"] = 1;
+        w.flags["n7early"] = 1;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        w.parts["HLD"] = "1,3," + G1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session (hl=1, g=5)
+        w.t += 1.0;
+        tick100(); // baseline hldSeen=1
+        // Host begins reload -> HLD seq increments to 2 -> sets N.hldPendingAt
+        w.t += 1.0;
+        w.parts["HLD"] = "2,3," + G2;
+        tick100();
+        chk(sink.str().find("save.early act=defer why=hostinvsave") != std::string::npos,
+            "R5-2b.1a: n7Early defers and arms hldPendingAt under hostinvsave=1");
+
+        // Premature qdiv triggers n7Follow() while HLD is pending -> must defer, NEVER lock N.stage="load"
+        w.t += 1.0;
+        n7Follow();
+        chk(n7Idle() && w.loadLastSaveN == 0 && w.lsholdRearmN == 0 &&
+                sink.str().find("save.follow act=defer why=hostinvsave_hld_pending") != std::string::npos,
+            "R5-2b.1b: n7Follow defers while HLD pending and keeps N.stage idle");
+
+        // Subsequent hl > N.hl with SAME gen (g=5, no_step_loss) must still follow via lsholdRearm + loadLastSave!
+        w.t += 5.0;
+        w.parts["B"] = "5,3," + CID + ",2,0,3,abc";
+        tick100();
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load hl=2") != std::string::npos,
+            "R5-2b.2: hl > N.hl under hostinvsave=1 follows even when N.g == g (no_step_loss)");
+    }
+
+    // 8. Round 5 Component 2b: n7Follow() with no HLD pending under hostinvsave=1 runs lsholdRearm + loadLastSave (not
+    // legacy svPair)
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t8_hostinv_qdiv_follow", sink);
+        w.flags["hostinvsave"] = 1;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session
+        w.t += 1.0;
+        n7Follow();
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 && n7Idle() &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=qdiv") != std::string::npos &&
+                sink.str().find("save.follow ok=") == std::string::npos,
+            "R5-2b.3: n7Follow without HLD pending uses hostinvFollow (lsholdRearm + loadLastSave), not legacy svPair");
+    }
+
+    // 9. Round 5 Component 2b: empty Client\Data\ guard triggers pre_autosave, then reloads once save appears
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t9_hostinv_empty_dir", sink);
+        w.flags["hostinvsave"] = 1;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        // Intentionally NO .sav file in saved/STEAM/SaveGames/Data!
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session (hl=1)
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",2,0,3,abc"; // hl=2
+        tick100();
+        chk(w.loadLastSaveN == 0 && w.lsholdRearmN == 0 &&
+                sink.str().find("save.host_load act=pre_autosave ok=1 why=host_load") != std::string::npos &&
+                sink.str().find("STUB forcedAutoSave") != std::string::npos,
+            "R5-2b.empty_a: empty Client/Data triggers pre_autosave before loadLastSave");
+        // Now the autosave lands on disk -> next tick fires lsholdRearm + loadLastSave
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-autosave");
+        w.t += 2.0;
+        tick100();
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load hl=2") != std::string::npos,
+            "R5-2b.empty_b: once local save appears on disk, pending hostinvFollow fires lsholdRearm + loadLastSave");
+    }
+
+    // 10. Round 5 R1: Host reload under hostinvsave=1 with async wpFreezeStart does NOT bump hl until wpFreezePoll
+    // completes
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t10_r1_defer_hl", sink);
+        w.host = true;
+        w.wpAsync = true;
+        w.wpPollDone = false;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.pw = 100;
+        w.kh = 3;
+        w.gen = 10;
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // first pawn arms N.pend
+        w.t += 12.0;
+        tick100(); // host_ready (first=true -> starts async freeze #1, hl stays 0)
+        w.wpPollDone = true;
+        w.t += 1.0;
+        tick100(); // finishes initial freeze
+        std::string b0 = n7B();
+        chk(b0.find(",0,0,3,") == 0, "R5-R1a: initial host_ready keeps hl=0");
+
+        // Now Host reloads (pawn changes 100 -> 200) while async freeze is pending
+        w.wpPollDone = false;
+        w.vaultLoadN = 0;
+        w.pw = 200;
+        w.t += 1.0;
+        tick100(); // detects pawn change, arms N.pend
+        w.t += 12.0;
+        tick100(); // settles -> starts async wpFreezeStart with bumpHl=true; hl MUST NOT bump yet!
+        std::string bMid = n7B();
+        chk(bMid.find(",0,0,3,") == 0 && w.vaultLoadN == 0 &&
+                sink.str().find("save.host_load hl=1") == std::string::npos,
+            "R5-R1b: hl stays 0 while async wpFreezeStart is still in flight");
+
+        // Async freeze finishes -> vaultHostLoad runs, THEN hl bumps to 1!
+        w.wpPollDone = true;
+        w.t += 1.0;
+        tick100();
+        std::string bDone = n7B();
+        chk(bDone.find(",1,0,3,") == 0 && w.vaultLoadN == 1 &&
+                sink.str().find("save.host_load hl=1 gen=10 kh=3") != std::string::npos,
+            "R5-R1c: hl bumps to 1 and vaultHostLoad fires once wpFreezePoll completes");
+    }
+
+    // 11. Round 5 Component 5: leaveAsk returns 0 ("pawn dead: no save") when pawnAlive(pw) is false
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t11_c5_pawn_dead", sink);
+        w.flags["clqsave"] = 1;
+        w.alive = false;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100();
+        std::string why;
+        int rc = leaveAsk(why);
+        chk(rc == 0 && why == "pawn dead: no save" && !qs().lvOn && !qs().csWait.has_value(),
+            "R5-C5: leaveAsk returns 0 ('pawn dead: no save') when pawnAlive is false");
+    }
+
+    // 12. Round 5 Component 2b: n7Boot under hostinvsave=1 bootstraps when R.n==0 && !R.wc && kh>0
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t12_hostinv_boot_bootstrap", sink);
+        w.flags["hostinvsave"] = 1;
+        // No client_applied.txt (or empty -> R.n == 0, !R.wc), local save present on disk, Host has kh=5
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,5," + CID + ",0,0,5,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session -> n7Boot sees R.n==0 && !R.wc && kh==5 -> bootstrap!
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.boot act=hostinvsave_bootstrap cli_n=0 kh=5") != std::string::npos &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=boot_no_lshold") != std::string::npos,
+            "R5-2b.boot: n7Boot bootstraps client via hostinvFollow when R.n==0 && !R.wc && kh>0");
+    }
+
+    // 13. Counterfactual audit #9: hostinvFollow skips doomed pre_autosave when pawn is dead and loads immediately
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t13_hostinv_dead_skip_autosave", sink);
+        w.flags["hostinvsave"] = 1;
+        w.alive = false;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        // Intentionally NO .sav file in saved/STEAM/SaveGames/Data!
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session (hl=1)
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",2,0,3,abc"; // hl=2
+        tick100();
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.host_load act=skip_pre_autosave why=pawn_dead") != std::string::npos &&
+                sink.str().find("STUB forcedAutoSave") == std::string::npos &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load hl=2") != std::string::npos,
+            "R5-audit9: hostinvFollow skips pre_autosave when pawn is dead and executes load immediately");
     }
 
     fs::remove_all(base, ec);

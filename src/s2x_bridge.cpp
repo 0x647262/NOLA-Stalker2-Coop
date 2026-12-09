@@ -1273,13 +1273,41 @@ std::string Bridge::personal(int v) const
 
 namespace
 {
-constexpr double kSlowProdTtl = 0.100; // 10 Hz producer cache for slow x1 tags
-constexpr double kSlowKeyGap = 2.5;    // 2.5 s keyframe interval (matching HC)
-constexpr double kSlowPulse = 0.20;    // 200 ms emit burst (~6 ticks at 30 Hz, matching #X: kXPulse)
+constexpr double kSlowKeyGap = 5.0; // 5.0 s keyframe interval (matching HC)
+constexpr double kSlowPulse = 0.07; // 70 ms emit burst (~2 ticks at 30 Hz)
 
-bool is_slow_cache_tag(std::string_view tag)
+double slow_key_phase(std::string_view tag)
 {
-    return tag == "EV" || tag == "QB" || tag == "QI" || tag == "MH" || tag == "IDS";
+    if (tag == "QB")
+        return 1.3;
+    if (tag == "EV")
+        return 2.7;
+    if (tag == "IDS")
+        return 3.9;
+    return 0.0;
+}
+
+double slow_prod_ttl(std::string_view tag)
+{
+    // Ultra-slow tags (4 Hz):
+    // - HC intentionally excluded: Session::outHc() self-omits ({} on omit ticks, ~1 KB keyframe on 1 tick);
+    //   caching HC for 250 ms would re-emit the 1 KB keyframe ~7-8x in a row.
+    // - MH intentionally excluded: Session::outManifestDetail() uses 200 ms burst windows; caching for 250 ms
+    //   would hold a burst payload past its window or miss burst transitions.
+    // - QB intentionally excluded: self-omitting producer + urgent io_urgent("qb_pick"); caching would re-emit
+    //   omitted payloads and delay urgent quest-branch picks.
+    if (tag == "QI")
+        return 0.250;
+    // Slow metadata tags (10 Hz):
+    // - CR intentionally excluded: NTP-style clock RTT reply; caching delays t3 after t2 was stamped,
+    //   inflating RTT by up to 100 ms and skewing clock offset by up to 50 ms.
+    // - SS intentionally excluded: shared-stash lock handshake uses io_urgent("vault") and needs full 30 Hz
+    //   responsiveness without 100 ms cache lag.
+    // - HLD intentionally excluded: urgent host-load-begin signal; caching delays client load-screen gating.
+    if (tag == "EV" || tag == "IDS" || tag == "B" || tag == "CL" || tag == "AL" || tag == "FH" || tag == "HM" ||
+        tag == "QD" || tag == "QF" || tag == "QH" || tag == "SB")
+        return 0.100;
+    return 0.0;
 }
 
 bool is_slow_omit_tag(std::string_view tag)
@@ -1299,6 +1327,7 @@ struct SlowEmitSlot
 {
     std::string lastSent;
     double lastSentAt = -1e9;
+    double nextKeyAt = -1e9;
     double pulseUntil = -1e9;
     std::string forceKey;
 };
@@ -1417,6 +1446,7 @@ bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std:
     {
         slot.lastSent.clear();
         slot.lastSentAt = -1e9;
+        slot.nextKeyAt = -1e9;
         slot.pulseUntil = -1e9;
         return false;
     }
@@ -1424,12 +1454,14 @@ bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std:
     if (forced)
         slot.forceKey = pkey;
     const bool changed = (val != slot.lastSent);
-    const bool keyDue = (t < slot.lastSentAt) || (t - slot.lastSentAt >= kSlowKeyGap);
+    const bool rewind = (t < slot.lastSentAt);
+    const bool keyDue = rewind || (t >= slot.nextKeyAt);
     if (forced || changed || keyDue)
     {
         slot.lastSent = val;
         slot.lastSentAt = t;
         slot.pulseUntil = t + kSlowPulse;
+        slot.nextKeyAt = (forced || changed || rewind) ? (t + kSlowKeyGap + slow_key_phase(tag)) : (t + kSlowKeyGap);
         return true;
     }
     if (t <= slot.pulseUntil)
@@ -1482,7 +1514,8 @@ void Bridge::run_producers()
     };
     for (auto &o : own)
     {
-        const bool slowCache = is_slow_cache_tag(o.tag);
+        const double prodTtl = slow_prod_ttl(o.tag);
+        const bool slowCache = prodTtl > 0.0;
         if (!port(o.m))
         {
             if (slowCache)
@@ -1508,7 +1541,7 @@ void Bridge::run_producers()
                     const auto &sc = it->second;
                     const bool haveVal = useHubP ? o.vhas[0] : o.has;
                     if (haveVal && sc.prodHubv == useHubP && sc.prodNvh == nvh && sc.prodPeerKey == pk &&
-                        pnow >= sc.prodAt && (pnow - sc.prodAt) < kSlowProdTtl)
+                        pnow >= sc.prodAt && (pnow - sc.prodAt) < prodTtl)
                         cached = true;
                 }
             }

@@ -1,0 +1,43 @@
+CMD role host
+CMD peer up 1 0
+CMD pawn 1
+CMD t 100
+CMD run 2
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD pawn 0
+CMD part QD c,-,0;S2QDIVTEST_C2:40
+CMD run 3
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD pawn 2
+CMD run 3
+LOG quest.qmload act=new_pawn load=1 wait_s=8 restore=0
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD t 112
+CMD run 3
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD t 118
+CMD run 2
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD t 125
+CMD run 2
+LOG quest.qimirror act=base_ready native=0 items=566
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qdiv act=detect sid=S2QDIVTEST_C2 quest=S2QDIVTEST age_s=40
+LOG quest.qdiv act=host_win sid=S2QDIVTEST_C2 quest=S2QDIVTEST rn=1 ev=test_s1
+OUT #QD:h,-,1,S2QDIVTEST_C2,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,1,S2QDIVTEST_C2,0;#B:0,0,c6553f1001234#QI:v,1;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=1 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

@@ -1,0 +1,27 @@
+# Round 5 Component 2b: suppress Host qdHost divergence/host_win while Host is mid-load
+role host
+flag lead 1
+flag qsync 1
+flag qrollback 1
+flag qdiv 1
+flag qdivroll 1
+peer up 1 0
+pawn 1
+t 100
+run 2
+# Host begins loading (pawn disappears) while client reports a divergence candidate
+pawn 0
+part QD c,-,0;S2QDIVTEST_C2:40
+run 3
+# Host spawns new pawn (reload complete, still settling < 15s + rbCheckPending)
+pawn 2
+run 3
+t 112
+run 3
+# Still inside 15s post-reload grace window (hostPawnAt set at t=105)
+t 118
+run 2
+# Past 15s grace window and rbCheckPending cleared -> qdiv fires normally
+t 125
+run 2
+status

@@ -164,6 +164,10 @@ struct N7
     bool dieGo = false;
     std::optional<std::string> goSeq;
     std::optional<int> hldSeen;
+    std::optional<double> hldPendingAt;
+    std::string hostinvPendWhy;
+    std::optional<double> hostinvPendAt;
+    int hostinvPendHl = 0;
     std::optional<Early> early;
     bool again = false;
     int hldN = 0, hldKh = -1;
@@ -191,6 +195,7 @@ struct N7
         int kh = 0;
         bool forLoad = false;
         bool hadWant = false;
+        bool bumpHl = false;
         uint64_t gen = 0;
     };
     bool wpFreezing = false;
@@ -2060,6 +2065,95 @@ int csCount()
     return n;
 }
 
+bool hostinvHasLocalSave()
+{
+    auto dir = svDir();
+    if (!dir)
+        return true;
+    if (!svNewestDisk().empty())
+        return true;
+    return !firstGuid32(E->saveList()).empty();
+}
+
+bool hostinvExecLoad(const char *why, int hl)
+{
+    N.stage = "idle";
+    N.snap.reset();
+    N.svPend.reset();
+    N.svGo = false;
+    N.svDie = false;
+    N.early.reset();
+    N.again = false;
+    Q.rbWait.reset();
+    Q.rbQueue.reset();
+    std::string err;
+    E->lsholdRearm();
+    bool ldo = E->loadLastSave(err);
+    L(F("save.host_load act=lshold_rearm ok=%d why=%s hl=%d%s", ldo ? 1 : 0, why ? why : "-", hl,
+        err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
+    return ldo;
+}
+
+bool hostinvFollow(const char *why)
+{
+    if (!hostinvHasLocalSave())
+    {
+        if (!E->pawnAlive(pawn()))
+        {
+            L("save.host_load act=skip_pre_autosave why=pawn_dead");
+            N.hostinvPendAt.reset();
+            N.hostinvPendWhy.clear();
+            return hostinvExecLoad(why, N.hl);
+        }
+        if (!N.hostinvPendAt)
+        {
+            N.hostinvPendWhy = why ? why : "host_load";
+            N.hostinvPendAt = now();
+            N.hostinvPendHl = N.hl;
+            std::string err;
+            bool ok = true;
+            if (!Q.csWait)
+                ok = E->forcedAutoSave(err);
+            L(F("save.host_load act=pre_autosave ok=%d why=%s%s", ok ? 1 : 0, N.hostinvPendWhy.c_str(),
+                err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
+        }
+        else
+        {
+            N.hostinvPendWhy = why ? why : N.hostinvPendWhy;
+            N.hostinvPendHl = N.hl;
+        }
+        return false;
+    }
+    N.hostinvPendAt.reset();
+    N.hostinvPendWhy.clear();
+    return hostinvExecLoad(why, N.hl);
+}
+
+void hostinvPendPoll(double t)
+{
+    if (!N.hostinvPendAt)
+        return;
+    if (hostinvHasLocalSave())
+    {
+        std::string why = N.hostinvPendWhy;
+        int phl = N.hostinvPendHl;
+        N.hostinvPendAt.reset();
+        N.hostinvPendWhy.clear();
+        hostinvExecLoad(why.c_str(), phl);
+        return;
+    }
+    double elapsed = t - *N.hostinvPendAt;
+    if (elapsed >= 15.0)
+    {
+        std::string why = N.hostinvPendWhy;
+        int phl = N.hostinvPendHl;
+        N.hostinvPendAt.reset();
+        N.hostinvPendWhy.clear();
+        Lw(F("save.host_load act=pre_autosave_timeout why=%s elapsed_s=%.1f", why.c_str(), elapsed));
+        hostinvExecLoad(why.c_str(), phl);
+    }
+}
+
 void n7Boot(const std::string &cid, int kh)
 {
     if (fl("csave") != 1)
@@ -2079,6 +2173,13 @@ void n7Boot(const std::string &cid, int kh)
     }
     if (fl("hostinvsave", 1) == 1)
     {
+        if (R.n == 0 && !R.wc.has_value() && kh > 0 && client() && !E->lsholdBusy() &&
+            (!N.shared || fl("n7shared") == 1))
+        {
+            L(F("save.boot act=hostinvsave_bootstrap cli_n=0 kh=%d", kh));
+            hostinvFollow("boot_no_lshold");
+            return;
+        }
         L(F("save.boot act=hostinvsave cli_n=%d kh=%d", R.n, kh));
         return;
     }
@@ -2189,6 +2290,7 @@ void n7Early(double t, bool ok)
     N.hldSeen = n;
     if (fl("hostinvsave", 1) == 1)
     {
+        N.hldPendingAt = t;
         L(F("save.early act=defer why=hostinvsave save=%s seq=%d kh=%d", guid.substr(0, 8).c_str(), n, kh));
         return;
     }
@@ -2233,8 +2335,8 @@ void n7Early(double t, bool ok)
     }
 }
 
-void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, uint64_t gen, bool ok, const std::string &g,
-                    const std::string &e)
+void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uint64_t gen, bool ok,
+                    const std::string &g, const std::string &e)
 {
     if (ok)
     {
@@ -2256,6 +2358,12 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, uint64_t gen, bo
     {
         Lw(F("wpkg.freeze ok=0 hs=%d kh=%d err=%s", hs, kh, lf_q(e).c_str()));
     }
+    if (bumpHl && gen == N.wpGen)
+    {
+        N.hl += 1;
+        auto hgen = E->hostGen();
+        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil", kh));
+    }
 }
 
 void wpFreezePoll()
@@ -2270,7 +2378,7 @@ void wpFreezePoll()
             N7::WpJob stale = j;
             N.wpJobs.pop_front();
             N.wpFreezing = !N.wpJobs.empty();
-            wpFreezeFinish(stale.hs, stale.kh, stale.forLoad, stale.hadWant, stale.gen, false, {},
+            wpFreezeFinish(stale.hs, stale.kh, stale.forLoad, stale.hadWant, stale.bumpHl, stale.gen, false, {},
                            "worker result missing");
             continue;
         }
@@ -2279,12 +2387,12 @@ void wpFreezePoll()
         N7::WpJob fin = j;
         N.wpJobs.pop_front();
         N.wpFreezing = !N.wpJobs.empty();
-        wpFreezeFinish(fin.hs, fin.kh, fin.forLoad, fin.hadWant, fin.gen, ok, g, e);
+        wpFreezeFinish(fin.hs, fin.kh, fin.forLoad, fin.hadWant, fin.bumpHl, fin.gen, ok, g, e);
     }
     N.wpFreezing = !N.wpJobs.empty();
 }
 
-void wpFreezeBegin(const std::string &wantGuid, bool forLoad)
+void wpFreezeBegin(const std::string &wantGuid, bool forLoad, bool bumpHl = false)
 {
     if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh)
         return;
@@ -2296,15 +2404,15 @@ void wpFreezeBegin(const std::string &wantGuid, bool forLoad)
     const uint64_t gen = N.wpGen;
     if (!E->wpFreezeStart(hs, kh, wantGuid, seq, g, e))
     {
-        wpFreezeFinish(hs, kh, forLoad, hadWant, gen, false, g, e);
+        wpFreezeFinish(hs, kh, forLoad, hadWant, bumpHl, gen, false, g, e);
         return;
     }
     if (seq == 0)
     {
-        wpFreezeFinish(hs, kh, forLoad, hadWant, gen, true, g, e);
+        wpFreezeFinish(hs, kh, forLoad, hadWant, bumpHl, gen, true, g, e);
         return;
     }
-    N.wpJobs.push_back(N7::WpJob{seq, hs, kh, forLoad, hadWant, gen});
+    N.wpJobs.push_back(N7::WpJob{seq, hs, kh, forLoad, hadWant, bumpHl, gen});
     N.wpFreezing = true;
 }
 
@@ -2531,6 +2639,8 @@ void n7Client()
     std::string cid, tag;
     int hl = 0, hs = 0, kh = 0;
     double t = now();
+    if (N.hldPendingAt && t - *N.hldPendingAt >= 60.0)
+        N.hldPendingAt.reset();
     if (!parseB(b, g, cid, hl, hs, kh, tag))
     {
         if (!b.empty() && !N.warned)
@@ -2538,6 +2648,7 @@ void n7Client()
             N.warned = true;
             Lw("save.n7 ok=0 why=missing_b_fields");
         }
+        hostinvPendPoll(t);
         if (N.stage != "idle")
             n7Stage();
         return;
@@ -2547,6 +2658,9 @@ void n7Client()
     {
         N.sess = sess;
         N.hldSeen.reset();
+        N.hldPendingAt.reset();
+        N.hostinvPendAt.reset();
+        N.hostinvPendWhy.clear();
         N.early.reset();
         N.again = false;
         N.g = g;
@@ -2605,6 +2719,7 @@ void n7Client()
     wpTick(t);
     wspTick(t);
     n7Early(t, ok);
+    hostinvPendPoll(t);
     if (N.again && N.stage == "idle" && hl <= N.hl)
     {
         N.again = false;
@@ -2613,6 +2728,7 @@ void n7Client()
     }
     if (hl > N.hl && N.early)
     {
+        N.hldPendingAt.reset();
         Early e = *N.early;
         N.early.reset();
         N.hl = hl;
@@ -2634,10 +2750,12 @@ void n7Client()
     }
     else if (hl > N.hl)
     {
+        N.hldPendingAt.reset();
         bool die = N.dieGo;
         N.dieGo = false;
+        bool his = fl("hostinvsave", 1) == 1;
         bool always = fl("n7always") == 1;
-        bool cut = N.g != std::optional<long long>(g) || die;
+        bool cut = his || N.g != std::optional<long long>(g) || die;
         if (die)
             L(F("save.host_load act=follow why=both_died hl=%d", hl));
         else if (!cut && always)
@@ -2646,19 +2764,15 @@ void n7Client()
         N.g = g;
         if (!cut && !always)
             L(F("save.host_load act=skip why=no_step_loss hl=%d gen=%lld", hl, g));
-        else if (N.stage != "idle")
+        else if (!his && N.stage != "idle")
             L(F("save.host_load act=skip why=busy hl=%d", hl));
         else if (!ok)
             L(F("save.host_load act=skip why=shared_dir hl=%d gen=%lld", hl, g));
         else if (fl("csave") != 1 || fl("qrollback") != 1)
             L(F("save.host_load act=skip why=flags_off hl=%d", hl));
-        else if (fl("hostinvsave", 1) == 1)
+        else if (his)
         {
-            std::string err;
-            E->lsholdRearm();
-            bool ldo = E->loadLastSave(err);
-            L(F("save.host_load act=lshold_rearm ok=%d hl=%d%s", ldo ? 1 : 0, hl,
-                err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
+            hostinvFollow(die ? "both_died" : "host_load");
         }
         else
             n7FollowImpl();
@@ -2703,12 +2817,14 @@ void n7Host()
         N.kh = E->hostLogSize();
         N.sxLd = true;
         N.sig = n7Sig();
-        if (N.first)
+        const bool wasFirst = N.first;
+        const bool deferHl = !wasFirst && fl("hostinvsave", 1) == 1 && fl("wpkg", 1) == 1 && fl("sxjoin") == 1;
+        if (wasFirst)
         {
             N.first = false;
             L(F("save.host_ready kh=%d", *N.kh));
         }
-        else
+        else if (!deferHl)
         {
             N.hl += 1;
             auto gen = E->hostGen();
@@ -2721,7 +2837,7 @@ void n7Host()
             std::string want = (loadedGuid.size() == 32 && loadedGuid != "none")
                                    ? loadedGuid
                                    : ((N.hldGuid.size() == 32 && N.hldGuid != "none") ? N.hldGuid : std::string());
-            wpFreezeBegin(want, true);
+            wpFreezeBegin(want, true, deferHl);
         }
         return;
     }
@@ -3513,6 +3629,11 @@ int leaveAsk(std::string &why)
         why = "no pawn";
         return 0;
     }
+    if (!E->pawnAlive(pw))
+    {
+        why = "pawn dead: no save";
+        return 0;
+    }
     if (!N.cid)
     {
         why = "no host campaign seen in this game";
@@ -3662,6 +3783,17 @@ bool n7Rw(const std::string &q)
 void n7Follow()
 {
     n7St();
+    if (fl("hostinvsave", 1) == 1)
+    {
+        if (N.hldPendingAt && now() - *N.hldPendingAt < 60.0)
+        {
+            L("save.follow act=defer why=hostinvsave_hld_pending");
+            return;
+        }
+        N.hldPendingAt.reset();
+        hostinvFollow("qdiv");
+        return;
+    }
     n7FollowImpl();
 }
 

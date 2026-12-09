@@ -13,12 +13,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
 #include <unordered_map>
 
 namespace s2m_wpkg
 {
 namespace
 {
+constexpr size_t kMaxCampBytes = 4u * 1024u * 1024u;
 auto narrow(const std::wstring &w) -> std::string
 {
     return nola::utf::w2u(w);
@@ -49,6 +51,73 @@ auto first_line(const std::string &d) -> std::string
     while (!s.empty() && (s.back() == '\r' || s.back() == ' '))
         s.pop_back();
     return s;
+}
+auto data_dir_of_sav(const std::wstring &savFile) -> std::wstring
+{
+    size_t p = savFile.find_last_of(L"\\/");
+    if (p == std::wstring::npos)
+        return {};
+    return savFile.substr(0, p + 1);
+}
+auto store_dir_of_data(const std::wstring &dd) -> std::wstring
+{
+    std::wstring d0 = dd;
+    while (!d0.empty() && (d0.back() == L'\\' || d0.back() == L'/'))
+        d0.pop_back();
+    if (d0.size() < 5)
+        return {};
+    wchar_t sep = d0[d0.size() - 5];
+    if (sep != L'\\' && sep != L'/')
+        return {};
+    std::wstring tail = d0.substr(d0.size() - 4);
+    for (auto &c : tail)
+        c = (wchar_t)std::towlower(c);
+    if (tail != L"data")
+        return {};
+    return d0.substr(0, d0.size() - 4);
+}
+auto is_guid_sav_name(const std::wstring &nm) -> bool
+{
+    if (nm.size() != 36)
+        return false;
+    if (nm[32] != L'.' || std::towlower(nm[33]) != L's' || std::towlower(nm[34]) != L'a' ||
+        std::towlower(nm[35]) != L'v')
+        return false;
+    for (size_t i = 0; i < 32; ++i)
+    {
+        wchar_t c = nm[i];
+        bool hex = (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f');
+        if (!hex)
+            return false;
+    }
+    return true;
+}
+auto newest_guid_in(const std::wstring &ddir) -> std::string
+{
+    if (ddir.empty())
+        return {};
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((ddir + L"*.sav").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return {};
+    std::wstring best;
+    ULONGLONG bm = 0;
+    do
+    {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        std::wstring nm = fd.cFileName;
+        if (!is_guid_sav_name(nm))
+            continue;
+        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        if (best.empty() || mt > bm)
+        {
+            best = nm.substr(0, 32);
+            bm = mt;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return narrow(best);
 }
 } // namespace
 
@@ -175,10 +244,17 @@ auto pack(const Pkg &k) -> std::string
         std::snprintf(pb, sizeof pb, " hpos=%.1f,%.1f,%.1f", k.hostPos[0], k.hostPos[1], k.hostPos[2]);
         s += pb;
     }
-    return s + "\n" + k.ap + k.data;
+    if (!k.newestGuid.empty())
+        s += " newest=" + k.newestGuid;
+    if (!k.camp.empty())
+        s += " camp=" + std::to_string((long long)k.camp.size()) +
+             " camphash=" + hex16(fnv64(k.camp.data(), k.camp.size()));
+    return s + "\n" + k.ap + k.data + k.camp;
 }
 auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
 {
+    k.camp.clear();
+    k.newestGuid.clear();
     size_t e = b.find('\n');
     if (b.compare(0, 6, "S2SX1 ") != 0 || e == std::string::npos || e > 2048)
     {
@@ -189,14 +265,19 @@ auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
     k.id = field(hdr, "id");
     k.guid = field(hdr, "guid");
     k.cid = field(hdr, "cid");
-    long long sz = 0, khv = -1, apn = 0, hsv = -1;
-    uint64_t hsh = 0;
+    long long sz = 0, khv = -1, apn = 0, hsv = -1, campn = 0;
+    uint64_t hsh = 0, campHsh = 0;
     bool okSz = parse_i64(field(hdr, "size"), sz);
     bool okKh = parse_i64(field(hdr, "kh"), khv);
     bool okHash = parse_u64_hex(field(hdr, "hash"), hsh);
     bool okAp = parse_i64(field(hdr, "ap"), apn);
     std::string hs = field(hdr, "hs");
     bool okHs = hs.empty() || parse_i64(hs, hsv);
+    std::string campS = field(hdr, "camp");
+    bool okCamp = campS.empty() || (parse_i64(campS, campn) && campn >= 0 && campn <= (long long)kMaxCampBytes);
+    std::string campHashS = field(hdr, "camphash");
+    bool hasCampHash = !campHashS.empty();
+    bool okCampHash = !hasCampHash || parse_u64_hex(campHashS, campHsh);
     k.size = sz;
     k.kh = (int)khv;
     k.hash = hsh;
@@ -206,27 +287,47 @@ auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
         k.own.clear();
     if (k.cid == "-")
         k.cid.clear();
+    std::string ng = field(hdr, "newest");
+    if (ng.size() == 32 && tok(ng))
+        k.newestGuid = ng;
     k.hasHostPos = false;
     k.hostPos[0] = k.hostPos[1] = k.hostPos[2] = 0.0f;
     std::string hpos = field(hdr, "hpos");
     if (!hpos.empty() && parse_hpos(hpos, k.hostPos))
         k.hasHostPos = true;
-    if (!okSz || !okKh || !okHash || !okAp || !okHs || k.id.empty() || k.size <= 0 || apn <= 0 || k.kh < 0)
+    if (!okSz || !okKh || !okHash || !okAp || !okHs || !okCamp || !okCampHash || k.id.empty() || k.size <= 0 ||
+        apn <= 0 || k.kh < 0)
     {
         err = "header fields";
         return false;
     }
-    if ((long long)(b.size() - e - 1) != apn + k.size)
+    if (campn > 0 && !hasCampHash)
+    {
+        err = "missing campaign hash";
+        return false;
+    }
+    const size_t rem = b.size() - e - 1;
+    if ((uint64_t)apn > rem || (uint64_t)k.size > rem - (uint64_t)apn ||
+        (uint64_t)campn != rem - (uint64_t)apn - (uint64_t)k.size)
     {
         err = "size " + std::to_string(b.size()) + " does not match";
         return false;
     }
     k.ap = b.substr(e + 1, (size_t)apn);
-    k.data = b.substr(e + 1 + (size_t)apn);
+    k.data = b.substr(e + 1 + (size_t)apn, (size_t)k.size);
     if (fnv64(k.data.data(), k.data.size()) != k.hash)
     {
         err = "save hash does not match";
         return false;
+    }
+    if (campn > 0)
+    {
+        k.camp = b.substr(e + 1 + (size_t)apn + (size_t)k.size, (size_t)campn);
+        if (fnv64(k.camp.data(), k.camp.size()) != campHsh)
+        {
+            err = "campaign hash does not match";
+            return false;
+        }
     }
     if (k.ap.compare(0, 7, "#S2CA 1") != 0)
     {
@@ -351,9 +452,34 @@ auto freeze(const std::wstring &br0, const std::wstring &savFile, const std::str
         err = "wp_host.sav not written";
         return false;
     }
-    char hd[400];
-    std::snprintf(hd, sizeof hd, "#S2WP 1 guid=%s kh=%d hs=%d cid=%s size=%lld hash=%s\n", guid.c_str(), kh, hs,
-                  cid.empty() ? "-" : cid.c_str(), (long long)d.size(), hex16(h).c_str());
+    std::wstring dd = data_dir_of_sav(savFile);
+    std::wstring storeDir = store_dir_of_data(dd);
+    std::string newest;
+    long long campSize = 0;
+    uint64_t campHash = 0;
+    if (!storeDir.empty())
+    {
+        newest = newest_guid_in(dd);
+        std::string camp;
+        if (read_file(storeDir + L"CampaignsSave.sav", camp) && !camp.empty() && camp.size() <= kMaxCampBytes)
+        {
+            if (write_atomic(br + L"wp_host_camp.sav", camp))
+            {
+                campSize = (long long)camp.size();
+                campHash = fnv64(camp.data(), camp.size());
+            }
+        }
+    }
+    if (campSize == 0)
+        DeleteFileW((br + L"wp_host_camp.sav").c_str());
+    std::string hd = "#S2WP 1 guid=" + guid + " kh=" + std::to_string(kh) + " hs=" + std::to_string(hs) +
+                     " cid=" + (cid.empty() ? std::string("-") : cid) + " size=" + std::to_string((long long)d.size()) +
+                     " hash=" + hex16(h);
+    if (newest.size() == 32 && tok(newest))
+        hd += " newest=" + newest;
+    if (campSize > 0)
+        hd += " camp_size=" + std::to_string(campSize) + " camp_hash=" + hex16(campHash);
+    hd += "\n";
     if (!write_atomic(br + L"wp_host.txt", hd))
     {
         err = "wp_host.txt not written";
@@ -361,7 +487,7 @@ auto freeze(const std::wstring &br0, const std::wstring &savFile, const std::str
     }
     return true;
 }
-auto frozen(const std::wstring &br0, Frozen &f, std::string *data, std::string &err) -> bool
+auto frozen(const std::wstring &br0, Frozen &f, std::string *data, std::string &err, std::string *camp) -> bool
 {
     std::wstring br = slash(br0);
     std::string t;
@@ -384,6 +510,22 @@ auto frozen(const std::wstring &br0, Frozen &f, std::string *data, std::string &
     f.hs = atoi(field(hd, "hs").c_str());
     f.size = _atoi64(field(hd, "size").c_str());
     f.hash = _strtoui64(field(hd, "hash").c_str(), nullptr, 16);
+    f.newestGuid.clear();
+    f.campSize = 0;
+    f.campHash = 0;
+    std::string ng = field(hd, "newest");
+    if (ng.size() == 32 && tok(ng))
+        f.newestGuid = ng;
+    long long csz = 0;
+    uint64_t chsh = 0;
+    if (parse_i64(field(hd, "camp_size"), csz) && csz > 0 && csz <= (long long)kMaxCampBytes &&
+        parse_u64_hex(field(hd, "camp_hash"), chsh))
+    {
+        f.campSize = csz;
+        f.campHash = chsh;
+    }
+    if (camp)
+        camp->clear();
     if (f.guid.size() != 32 || f.size <= 0 || f.kh < 0 || f.hs < 0)
     {
         err = "wp_host.txt fields";
@@ -397,6 +539,13 @@ auto frozen(const std::wstring &br0, Frozen &f, std::string *data, std::string &
         err = "wp_host.sav does not match wp_host.txt";
         return false;
     }
+    if (camp && f.campSize > 0)
+    {
+        std::string c;
+        if (read_file(br + L"wp_host_camp.sav", c) && (long long)c.size() == f.campSize &&
+            fnv64(c.data(), c.size()) == f.campHash)
+            *camp = std::move(c);
+    }
     return true;
 }
 auto pack_world(const std::wstring &br, const std::string &req, const std::string &questLog, const std::string &own,
@@ -408,7 +557,7 @@ auto pack_world(const std::wstring &br, const std::string &req, const std::strin
         return false;
     }
     Pkg k;
-    if (!frozen(br, f, &k.data, err))
+    if (!frozen(br, f, &k.data, err, &k.camp))
         return false;
     int have = 0;
     k.ap = build_ap(questLog, f.kh, f.cid, have);
@@ -423,6 +572,7 @@ auto pack_world(const std::wstring &br, const std::string &req, const std::strin
     k.kh = f.kh;
     k.hs = f.hs;
     k.own = own;
+    k.newestGuid = f.newestGuid;
     if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
     {
         k.hasHostPos = true;

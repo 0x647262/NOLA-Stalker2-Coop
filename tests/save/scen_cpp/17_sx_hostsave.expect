@@ -42,8 +42,8 @@ STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1
-LOG save.host_load hl=1 gen=4 kh=3
 LOG wpkg.freeze ok=0 hs=0 kh=3 err=unsupported
+LOG save.host_load hl=1 gen=4 kh=3
 STUB sxHost -1
 STUB sxHost -1
 STUB sxHost -1

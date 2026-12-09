@@ -770,6 +770,8 @@ struct Qd
     std::map<std::string, std::set<int>> wonV;
     std::array<long long, 4> ack{};
     Id pawnAt = 0;
+    Id hostPawn = 0;
+    double hostPawnAt = -1e9;
     int ndrop = 0;
 };
 
@@ -2403,6 +2405,25 @@ void qdFix(Qd &D, const std::string &sid, QdPend p, double t)
 
 void qdHost(Qd &D, double t)
 {
+    Id pw = E->pawn();
+    if (!pw)
+    {
+        if (D.hostPawn)
+            D.hostPawnAt = t;
+        D.pend.clear();
+        return;
+    }
+    if (D.hostPawn && pw != D.hostPawn)
+    {
+        D.hostPawnAt = t;
+        D.pend.clear();
+    }
+    D.hostPawn = pw;
+    if (SQ().rbCheckPending || !E->ql_settled() || (t - D.hostPawnAt < 15.0))
+    {
+        D.pend.clear();
+        return;
+    }
     auto &L = S.qs.log;
     if (t - (D.histAt ? *D.histAt : -1e9) >= 5)
     {

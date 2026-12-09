@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -100,12 +101,38 @@ struct WorldAux
     std::optional<std::string> door_level;
     std::optional<std::string> ien_wkey;
     std::optional<std::string> ien_level;
+    double dobj_scanX = 0, dobj_scanY = 0, dobj_scanZ = 0;
+    bool dobj_hasScanPos = false;
+    double dobj_activeUntil = -1e9;
 };
+
+struct WorldAuxStore
+{
+    std::unordered_map<const World *, WorldAux> map;
+    static std::atomic<bool> &alive()
+    {
+        static std::atomic<bool> a{false};
+        return a;
+    }
+    WorldAuxStore()
+    {
+        alive().store(true, std::memory_order_release);
+    }
+    ~WorldAuxStore()
+    {
+        alive().store(false, std::memory_order_release);
+    }
+};
+
+WorldAuxStore &world_aux_store()
+{
+    static WorldAuxStore s;
+    return s;
+}
 
 std::unordered_map<const World *, WorldAux> &world_aux_map()
 {
-    static std::unordered_map<const World *, WorldAux> m;
-    return m;
+    return world_aux_store().map;
 }
 
 WorldAux &aux_of(const World *w)
@@ -542,6 +569,8 @@ World::World(Env &env) : env_(env)
 
 World::~World()
 {
+    if (!WorldAuxStore::alive().load(std::memory_order_acquire))
+        return;
     world_aux_map().erase(this);
 }
 
@@ -1265,7 +1294,11 @@ void World::dobj_reset()
     B.last_z.clear();
     B.crate_log_at = -1e9;
     B.crate_log_sup = 0;
-    aux_of(this).dobj_cache.clear();
+    auto &aux = aux_of(this);
+    aux.dobj_cache.clear();
+    aux.dobj_hasScanPos = false;
+    aux.dobj_scanX = aux.dobj_scanY = aux.dobj_scanZ = 0;
+    aux.dobj_activeUntil = -1e9;
 }
 
 std::string World::dg_name(Ref o)
@@ -1571,6 +1604,7 @@ bool World::dg_alive(const std::string &name, bool has_pos, double x, double y, 
 
 void World::dg_report(const std::string &k, double now, const std::string &why)
 {
+    aux_of(this).dobj_activeUntil = std::max(aux_of(this).dobj_activeUntil, now + 3.0);
     if ((int)env_.flag("dobjgen", 0) == 2)
     {
         env_.log("world.dobj_broken dry=1 key=" + k + " " + why);
@@ -1636,6 +1670,7 @@ void World::dobj_receive(double now)
         if (B.broken.count(ent))
             continue;
         B.broken.insert(ent);
+        aux_of(this).dobj_activeUntil = std::max(aux_of(this).dobj_activeUntil, now + 3.0);
         if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end())
             B.mine.push_back(ent);
         std::string k = ent;
@@ -1828,6 +1863,8 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
         {
             DMiss m = e;
             it = B.miss.erase(it);
+            if (B.broken.count(m.k))
+                continue;
             const std::vector<Ref> *list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
             bool alive = false;
             if (aux.scan_by_name)
@@ -1887,6 +1924,10 @@ void World::dobj_scan(double now, const Vec3 &lpos, double r2)
 {
     Dobj &B = dobj_;
     auto &aux = aux_of(this);
+    aux.dobj_scanX = lpos.x;
+    aux.dobj_scanY = lpos.y;
+    aux.dobj_scanZ = lpos.z;
+    aux.dobj_hasScanPos = true;
     auto &cache = aux.dobj_cache;
     double t0 = env_.now();
     std::map<std::string, DSeen> cur;
@@ -2043,11 +2084,16 @@ void World::dobj_tick()
         B.list_at = 0;
     }
     bool fast = env_.flag("dobjfast", 1) == 1;
-    double period = fast ? env_.flag("dobjfsec", 0.15) : env_.flag("dobjsec", 1);
+    double dobjsec = env_.flag("dobjsec", 1);
+    double period = fast ? env_.flag("dobjfsec", 0.15) : dobjsec;
     double t0 = env_.now();
     if (fast)
     {
-        if (t0 - B.poll_at < period && t0 - B.list_at < env_.flag("dobjsec", 1))
+        auto &aux0 = aux_of(this);
+        double idle_sec = dobjsec;
+        if (aux0.dobj_hasScanPos && t0 >= aux0.dobj_activeUntil && B.pend.empty() && B.miss.empty())
+            idle_sec = std::max(idle_sec, env_.is_host() ? 2.5 : 3.0);
+        if (t0 - B.poll_at < period && t0 - B.list_at < idle_sec)
             return;
     }
     else
@@ -2083,8 +2129,30 @@ void World::dobj_tick()
         env_.log("world.dobj_reset why=level_changed level=" + lf_quote(lvl.substr(0, 60)));
     }
     dobj_receive(now);
-    double full_period = env_.flag("dobjsec", 1);
-    bool full_due = now - B.list_at >= full_period;
+    auto &aux = aux_of(this);
+    double base_period = env_.flag("dobjsec", 1);
+    double full_period = base_period;
+    bool moved_far = false;
+    if (fast)
+    {
+        if (!aux.dobj_hasScanPos)
+            moved_far = true;
+        else
+        {
+            double dx = lpos.x - aux.dobj_scanX;
+            double dy = lpos.y - aux.dobj_scanY;
+            double dz = lpos.z - aux.dobj_scanZ;
+            moved_far = (dx * dx + dy * dy + dz * dz) >= 1000.0 * 1000.0;
+        }
+        bool active = (now < aux.dobj_activeUntil) || !B.pend.empty() || !B.miss.empty();
+        if (!moved_far && !active)
+        {
+            double idle_sec = env_.is_host() ? 2.5 : 3.0;
+            if (full_period < idle_sec)
+                full_period = idle_sec;
+        }
+    }
+    bool full_due = (now - B.list_at >= full_period) || (fast && moved_far && aux.dobj_hasScanPos);
     if (!fast)
     {
         B.poll_at = now;

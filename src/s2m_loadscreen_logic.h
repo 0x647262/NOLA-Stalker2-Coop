@@ -86,16 +86,18 @@ struct HostW
     uint64_t pawn = 0;
     int lb = -1;
     double pawnAt = 0, loadAt = 0, tickAt = -1;
+    bool pressWas = false;
 };
 
 inline bool host_step(HostW &h, double t, uint64_t pawn, int lb, int tick, int pending, double noSm = 10,
-                      double drain = 30, double stuck = 30, double cap = 90)
+                      double drain = 30, double stuck = 30, double cap = 90, bool pressKeyHeld = false)
 {
     Hw was = h.st;
     if (!pawn)
     {
         h.pawn = 0;
         h.st = Hw::loading;
+        h.pressWas = false;
     }
     else if (pawn != h.pawn)
     {
@@ -104,29 +106,52 @@ inline bool host_step(HostW &h, double t, uint64_t pawn, int lb, int tick, int p
         h.tickAt = -1;
         h.lb = lb;
         h.st = Hw::held;
+        h.pressWas = false;
     }
     else if (lb > h.lb)
     {
         h.lb = lb;
         h.loadAt = t;
         h.st = Hw::loading;
+        h.pressWas = false;
     }
     else if (h.st == Hw::loading && t - h.loadAt > stuck)
     {
         h.pawnAt = t;
         h.tickAt = -1;
         h.st = Hw::held;
+        h.pressWas = false;
+    }
+    if (h.st == Hw::up && pressKeyHeld && !h.pressWas && h.pawnAt >= 0 && (t - h.pawnAt) < 10.0)
+    {
+        h.st = Hw::held;
+        h.pressWas = true;
+        h.tickAt = -1;
     }
     if (h.st == Hw::held)
     {
-        if (tick > 0 && h.tickAt < 0)
-            h.tickAt = t;
-        bool loose = tick < 0 ? t - h.pawnAt >= noSm
-                              : tick > 0 && (pending <= 0 || t - h.tickAt >= drain || t - h.pawnAt >= cap);
-        if (loose)
+        if (pressKeyHeld)
         {
-            h.st = Hw::up;
-            ++h.epoch;
+            h.pressWas = true;
+            h.tickAt = -1;
+        }
+        else
+        {
+            if (h.pressWas)
+            {
+                h.pressWas = false;
+                h.pawnAt = t;
+                h.tickAt = -1;
+            }
+            if (tick > 0 && h.tickAt < 0)
+                h.tickAt = t;
+            bool loose = tick < 0 ? t - h.pawnAt >= noSm
+                                  : tick > 0 && (pending <= 0 || t - h.tickAt >= drain || t - h.pawnAt >= cap);
+            if (loose)
+            {
+                h.st = Hw::up;
+                ++h.epoch;
+            }
         }
     }
     return h.st != was;

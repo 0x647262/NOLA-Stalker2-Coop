@@ -1,0 +1,52 @@
+role host
+flag dobj 1
+flag doors 0
+flag dobjgen 1
+flag dobjfast 1
+flag dobjfsec 0.15
+flag dobjfmiss 1
+flag dobjsec 1
+flag dobjfx 0
+flag meshsafe 1
+flag dobjstat 1
+level LvlA
+gate k1 1
+pawn 0 0 0
+obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0
+mesh P1 SM_foo_potato_01_c
+obj P2 BP_DestructibleObject_C DestructibleObject destr 1200 0 0
+mesh P2 SM_foo_potato_01_c
+time 1
+tick
+expect_lists 1
+time 2.0
+tick
+expect_lists 1
+time 3.4
+tick
+expect_lists 1
+time 3.5
+tick
+expect_lists 2
+pawn 500 0 0
+time 4.6
+tick
+expect_lists 2
+pawn 1000 0 0
+time 4.8
+tick
+expect_lists 3
+destroy P2
+time 5.0
+tick
+expect_new world.dobj_broken dry=0 key=120,0,0
+expect_lists 4
+time 5.8
+tick
+expect_lists 5
+time 8.1
+tick
+expect_lists 5
+time 8.3
+tick
+expect_lists 6

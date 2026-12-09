@@ -1,0 +1,40 @@
+role client
+flag dobj 1
+flag doors 0
+flag dobjgen 1
+flag dobjfast 1
+flag dobjfsec 0.15
+flag dobjfmiss 1
+flag dobjsec 1
+flag dobjfx 0
+flag meshsafe 1
+flag dobjstat 1
+level LvlA
+gate k1 1
+pawn 0 0 0
+obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0
+mesh P1 SM_foo_potato_01_c
+time 1
+tick
+expect_lists 1
+time 2.5
+tick
+expect_lists 1
+time 3.9
+tick
+expect_lists 1
+time 4.0
+tick
+expect_lists 2
+remote Z 30,0,0
+time 4.2
+tick
+expect_new world.dobj_recv ok=1 ent=30,0,0
+expect_lists 3
+time 7.5
+tick
+expect_lists 4
+pawn 1100 0 0
+time 7.8
+tick
+expect_lists 5

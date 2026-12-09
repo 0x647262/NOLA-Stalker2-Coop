@@ -105,6 +105,79 @@ int main()
               "host without lshostskip (solo or flag 0): stock");
     }
     {
+        // Component 1: Host "Press any key to continue" gate in host_step()
+        lsx::HostW p;
+        check(lsx::host_step(p, 10, 0x700, 1, 1, 0, 10, 30, 30, 90, true) && p.st == Hw::held && p.pressWas &&
+                  p.tickAt < 0 && p.epoch == 0,
+              "host press-key held: stays held even when sm_tick=1 and pending=0");
+        check(!lsx::host_step(p, 45, 0x700, 1, 1, 0, 10, 30, 30, 90, true) && p.st == Hw::held && p.pressWas &&
+                  p.tickAt < 0,
+              "host press-key held past drain (30s): still held");
+        check(!lsx::host_step(p, 150, 0x700, 1, 1, 5, 10, 30, 30, 90, true) && p.st == Hw::held && p.pressWas &&
+                  p.tickAt < 0 && p.epoch == 0,
+              "host press-key held past cap (90s): still held");
+        // Host dismisses press-any-key at t=160 while 5 quests still pending -> fresh drain/cap window!
+        check(!lsx::host_step(p, 160, 0x700, 1, 1, 5, 10, 30, 30, 90, false) && p.st == Hw::held && !p.pressWas &&
+                  p.pawnAt == 160 && p.tickAt == 160 && p.epoch == 0,
+              "host press-key released with pending quests: gets fresh pawnAt/tickAt window");
+        check(!lsx::host_step(p, 189, 0x700, 1, 1, 5, 10, 30, 30, 90, false) && p.st == Hw::held,
+              "host press-key released: still held at +29s of fresh drain window");
+        check(lsx::host_step(p, 190, 0x700, 1, 1, 5, 10, 30, 30, 90, false) && p.st == Hw::up && p.epoch == 1,
+              "host press-key released: promotes at +30s of fresh drain window");
+
+        // Immediate promotion when quests already drained upon press-key dismissal
+        lsx::HostW p2;
+        lsx::host_step(p2, 10, 0x701, 1, 1, 0, 10, 30, 30, 90, true);
+        check(p2.st == Hw::held && p2.pressWas, "host press-key held (drained): held");
+        check(lsx::host_step(p2, 200, 0x701, 1, 1, 0, 10, 30, 30, 90, false) && p2.st == Hw::up && p2.epoch == 1 &&
+                  !p2.pressWas,
+              "host press-key released with 0 pending: promotes immediately to up");
+
+        // No ScenarioManager (tick=-1): pressKeyHeld blocks noSm (10s), then gets fresh 10s window on release
+        lsx::HostW p3;
+        lsx::host_step(p3, 10, 0x702, 1, -1, -1, 10, 30, 30, 90, true);
+        check(!lsx::host_step(p3, 50, 0x702, 1, -1, -1, 10, 30, 30, 90, true) && p3.st == Hw::held && p3.pressWas,
+              "host press-key held without ScenarioManager: blocks noSm timeout");
+        check(!lsx::host_step(p3, 60, 0x702, 1, -1, -1, 10, 30, 30, 90, false) && p3.st == Hw::held && !p3.pressWas &&
+                  p3.pawnAt == 60,
+              "host press-key released without ScenarioManager: fresh noSm window starts at release");
+        check(!lsx::host_step(p3, 69, 0x702, 1, -1, -1, 10, 30, 30, 90, false) && p3.st == Hw::held &&
+                  lsx::host_step(p3, 70, 0x702, 1, -1, -1, 10, 30, 30, 90, false) && p3.st == Hw::up,
+              "host press-key released without ScenarioManager: up after fresh 10s");
+
+        // Transition to loading or new pawn resets pressWas
+        lsx::HostW p4;
+        lsx::host_step(p4, 10, 0x703, 1, 1, 0, 10, 30, 30, 90, true);
+        check(p4.pressWas, "host press-key: pressWas armed");
+        check(lsx::host_step(p4, 15, 0x703, 2, 1, 0, 10, 30, 30, 90, false) && p4.st == Hw::loading && !p4.pressWas,
+              "host press-key: load begin resets pressWas");
+        lsx::host_step(p4, 20, 0x704, 2, 1, 0, 10, 30, 30, 90, true);
+        check(p4.pressWas, "host press-key: pressWas re-armed on new pawn");
+        check(!lsx::host_step(p4, 25, 0x705, 2, 1, 2, 10, 30, 30, 90, false) && p4.st == Hw::held && !p4.pressWas,
+              "host press-key: new pawn resets pressWas");
+
+        // Pawn-before-vf154 race: pawn promotes to up before vf154 sets pressKeyHeld; demote back to held within 10 s
+        lsx::HostW p5;
+        check(lsx::host_step(p5, 100, 0x706, 1, 1, 0, 10, 30, 30, 90, false) && p5.st == Hw::up && p5.epoch == 1 &&
+                  !p5.pressWas,
+              "host race: pawn appears before vf154 and promotes to up");
+        check(lsx::host_step(p5, 100.3, 0x706, 1, 1, 0, 10, 30, 30, 90, true) && p5.st == Hw::held && p5.pressWas &&
+                  p5.tickAt < 0 && p5.epoch == 1,
+              "host race: vf154 arrives within 10s of pawnAt -> demotes up back to held");
+        check(!lsx::host_step(p5, 135, 0x706, 1, 1, 0, 10, 30, 30, 90, true) && p5.st == Hw::held && p5.pressWas,
+              "host race: stays held while press-any-key remains open");
+        check(lsx::host_step(p5, 136, 0x706, 1, 1, 0, 10, 30, 30, 90, false) && p5.st == Hw::up && p5.epoch == 2 &&
+                  !p5.pressWas,
+              "host race: promotes back to up once key is pressed");
+
+        // Late pressKeyHeld >= 10s after pawnAt must NOT demote an established Hw::up state
+        lsx::HostW p6;
+        check(lsx::host_step(p6, 100, 0x707, 1, 1, 0, 10, 30, 30, 90, false) && p6.st == Hw::up && p6.epoch == 1,
+              "host race guard: established up state");
+        check(!lsx::host_step(p6, 110.0, 0x707, 1, 1, 0, 10, 30, 30, 90, true) && p6.st == Hw::up && !p6.pressWas,
+              "host race guard: pressKeyHeld at >= 10s after pawnAt does not demote up");
+    }
+    {
         uint32_t e = 0;
         check(lsx::hw_parse("7,3", &e) == Hw::up && e == 7, "parse up");
         check(lsx::hw_parse("12,1", &e) == Hw::loading && e == 12, "parse loading");

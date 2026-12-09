@@ -274,6 +274,11 @@ class Env
     }
 
     virtual Id localPawn() = 0;
+    virtual bool pawnAlive(Id pw)
+    {
+        (void)pw;
+        return true;
+    }
     virtual bool hp(Id pawn, double &out) = 0;
     virtual bool movementMode(Id pawn, int &out) = 0;
     virtual bool setMovementMode(Id pawn, int mode) = 0;

@@ -1,13 +1,16 @@
 #include <Windows.h>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 
 #include "s2m_csave_logic.h"
+#include "s2m_savefile.h"
 #include "s2m_vault.h"
+#include "s2m_wpkg.h"
 
 extern "C" bool s2n_join_api_host(const std::wstring *br, int kh, double nowS, std::string *out);
 extern "C" bool s2n_join_api_get(const std::wstring *br, std::string *state, std::string *id, double *money,
@@ -18,6 +21,8 @@ extern "C" bool s2n_join_api_in(const std::wstring *br, const std::string *id, s
 extern "C" bool s2n_join_api_install(const std::wstring *br, const std::string *id, std::string *guid, int *kh,
                                      std::string *cid, std::string *err);
 extern "C" bool s2n_join_api_undo(const std::wstring *br, const std::string *guid);
+extern "C" bool s2n_join_api_wpfreeze_guid(const std::wstring *br, int hs, int kh, const std::string *wantGuid,
+                                           std::string *guid, std::string *err);
 extern "C" void s2n_join_api_test_dir(const std::wstring *d);
 extern "C" void s2n_join_api_test_boot(long long ms);
 extern "C" void s2n_save_api_set_folder(const std::wstring *f);
@@ -464,6 +469,73 @@ int main(int argc, char **argv)
         fb.drain(sdBridge, sdMeta, 60);
         check(get(sdMeta / "vault_latest_fb.sav") == "V1|fallback",
               "A2-#8d: synchronous drain flushes pending writes when accepting=false and work is null");
+    }
+
+    // -------------------------------------------------------------------------
+    // Round 5: wp_freeze_do bundles CampaignsSave.sav + newestGuid into wp_host
+    // -------------------------------------------------------------------------
+    {
+        fs::path r5H = root / "r5_host";
+        std::wstring r5s = (r5H / "saved").wstring() + L"\\";
+        std::wstring r5b = (r5H / "B").wstring() + L"\\";
+        auto makeValidSav = [](char fill) {
+            std::string s(2048, fill);
+            uint32_t c = s2m_savefile::crc32(s.data(), s.size() - 4);
+            std::memcpy(s.data() + s.size() - 4, &c, 4);
+            return s;
+        };
+        const std::string gOld = "11111111111111111111111111111111";
+        const std::string gNew = "22222222222222222222222222222222";
+        const std::string savOld = makeValidSav('O');
+        const std::string savNew = makeValidSav('N');
+        const std::string campBytes = std::string("R5_CAMP\x00\x01\x02\xfeIDX", 14);
+        put(r5H / "saved/STEAM/SaveGames/CampaignsSave.sav", campBytes);
+        put(r5H / ("saved/STEAM/SaveGames/Data/" + gOld + ".sav"), savOld);
+        put(r5H / ("saved/STEAM/SaveGames/Data/" + gNew + ".sav"), savNew);
+        auto tOld = fs::file_time_type::clock::now() - std::chrono::minutes(10);
+        auto tNew = fs::file_time_type::clock::now();
+        fs::last_write_time(r5H / ("saved/STEAM/SaveGames/Data/" + gOld + ".sav"), tOld);
+        fs::last_write_time(r5H / ("saved/STEAM/SaveGames/Data/" + gNew + ".sav"), tNew);
+        put(r5H / "B/quest_log.id", "r5cid\n");
+        put(r5H / "B/quest_log.txt", "1.0\tJ,a\n2.0\tJ,b\n");
+
+        s2n_save_api_set_folder(&norm);
+        s2n_join_api_test_dir(&r5s);
+        std::string gotGuid, ferr;
+        check(s2n_join_api_wpfreeze_guid(&r5b, 4, 2, &gOld, &gotGuid, &ferr) && gotGuid == gOld,
+              "R5: wp_freeze_do freezes requested older guid with CampaignsSave.sav");
+        check(get(r5H / "B/wp_host_camp.sav") == campBytes, "R5: wp_host_camp.sav holds host CampaignsSave.sav");
+
+        put(r5H / "B/sx_req.txt", "91760000000101\n");
+        std::string hOut;
+        check(s2n_join_api_host(&r5b, 2, 100.0, &hOut) && hOut == "packed world 91760000000101",
+              "R5: host_do packs world package with camp + newestGuid");
+        s2m_wpkg::Pkg wPkg;
+        std::string pErr;
+        check(s2m_wpkg::parse(get(r5H / "B/sx_out.pkg"), wPkg, pErr) && wPkg.guid == gOld && wPkg.newestGuid == gNew &&
+                  wPkg.camp == campBytes && wPkg.data == savOld,
+              "R5: parsed world package carries camp, newestGuid, and frozen save");
+
+        // Counterfactual audit #8 & #10: non-hex 36-char .sav ignored by newest_guid(), and stale wp_host_camp.sav
+        // deleted
+        put(r5H / "saved/STEAM/SaveGames/Data/ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ.sav", savNew);
+        fs::last_write_time(r5H / "saved/STEAM/SaveGames/Data/ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ.sav",
+                            fs::file_time_type::clock::now() + std::chrono::minutes(10));
+        std::string emptyWant;
+        gotGuid.clear();
+        ferr.clear();
+        check(s2n_join_api_wpfreeze_guid(&r5b, 5, 2, &emptyWant, &gotGuid, &ferr) && gotGuid == gNew,
+              "R5-audit8: newest_guid ignores non-hex 36-char .sav");
+
+        // Remove CampaignsSave.sav -> freeze cannot find CampaignsSave.sav (data_dir needs CampaignsSave.sav in NULL or
+        // STEAM; test stale wp_host_camp.sav removal when CampaignsSave.sav is empty (0 bytes) so data_dir still
+        // resolves)
+        put(r5H / "saved/STEAM/SaveGames/CampaignsSave.sav", "");
+        check(fs::exists(r5H / "B/wp_host_camp.sav"), "R5-audit10: stale wp_host_camp.sav present before re-freeze");
+        gotGuid.clear();
+        ferr.clear();
+        check(s2n_join_api_wpfreeze_guid(&r5b, 6, 2, &gOld, &gotGuid, &ferr) && !fs::exists(r5H / "B/wp_host_camp.sav"),
+              "R5-audit10: wp_freeze_do deletes stale wp_host_camp.sav when CampaignsSave.sav not written");
     }
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

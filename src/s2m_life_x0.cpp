@@ -66,11 +66,12 @@ uint64_t g_luTramp = 0;
 PLH::x64Detour *g_luDet = nullptr;
 bool g_luTried = false;
 volatile LONG g_luBlock = 0;
+volatile LONG g_luBypass = 0;
 volatile LONG g_luTries = 0;
 
 void lu_detour(int64_t a, uint8_t b, uint8_t c, uint8_t d, uint8_t e)
 {
-    if (g_luBlock)
+    if (g_luBlock && !g_luBypass)
     {
         InterlockedIncrement(&g_luTries);
         return;
@@ -881,6 +882,11 @@ extern "C" bool s2m_life_load_block(bool on)
         return false;
     InterlockedExchange(&g_luBlock, on ? 1 : 0);
     return true;
+}
+
+extern "C" void s2m_life_load_bypass(bool on)
+{
+    InterlockedExchange(&g_luBypass, on ? 1 : 0);
 }
 
 extern "C" bool s2m_life_load_hook()

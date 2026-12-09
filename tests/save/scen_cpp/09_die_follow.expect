@@ -86,7 +86,8 @@ CMD t 51
 CMD part B 5,5,c6ad219ea28b4,1,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.host_load act=skip why=no_step_loss hl=1 gen=5
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 why=host_load hl=1
 CMD t 52
 CMD diefollow
 LOG save.die act=arm
@@ -99,7 +100,7 @@ CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
 LOG save.host_load act=follow why=both_died hl=2
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 hl=2
+LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=2
 CMD t 61
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -107,4 +108,5 @@ CMD t 70
 CMD part B 5,5,c6ad219ea28b4,3,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.host_load act=skip why=no_step_loss hl=3 gen=5
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 why=host_load hl=3

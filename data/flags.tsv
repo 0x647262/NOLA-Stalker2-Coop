@@ -253,7 +253,7 @@ godtest	i	0			dev	0
 godtoggle	i	0			internal	0
 ground	i	1			internal	1
 gsweepr	f	25000.0			internal	0
-hckey	f	2.5			internal	0
+hckey	f	5.0			internal	0
 hidnpc	i	1			internal	0
 hidnpcd	i	0			internal	0
 hidnpchp	i	4999			internal	0
@@ -429,6 +429,7 @@ nateqsync	i	1			internal	0
 natfar	i	1			internal	0
 natfardead	f	4500			internal	0
 natfd	i	1			internal	0
+natfloor	i	1			internal	0
 natgait	i	1			internal	0
 natgaitcp	i	1			internal	0
 natgenmk	i	1			internal	0
@@ -980,6 +981,7 @@ sxtries	i	3			internal	0
 sxwait	i	180			internal	0
 sxworn	i	1			internal	0
 syncback	i	0			internal	0
+syncbackwt	i	1			internal	0
 syncgap	i	30			internal	0
 syncthresh	i	600		300	internal	0
 synctime	i	0		1	internal	0
