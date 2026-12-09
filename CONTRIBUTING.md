@@ -45,8 +45,8 @@ Live tests in the real game are run by the maintainer before a release. If your 
 
 ## Style
 
-- C++ in `src/` targets **C++23** (`cxx_std_23` / `/utf-8 /std:c++latest` across both `NolaNative.dll` and all offline test `.bat` scripts), with short names and one module per `s2*_` prefix. Prefer `nola::StrMap`/`nola::StrSet` (`src/nola_strmap.h`) and non-throwing `src/nola_parse.h` helpers, and see [AGENTS.md](AGENTS.md#c23-touch-as-you-edit--do-not-adopt-policy) for the C++23 Do-Not-Adopt ban list. `.clang-format` (`BasedOnStyle: Microsoft`, `SortIncludes: Never`) and `.clang-format-ignore` are checked in for touched code (avoid unrelated bulk-reformatting diffs).
+- C++ in `src/` targets **C++23** (`cxx_std_23` / `/utf-8 /std:c++latest` across both `NolaNative.dll` and all offline test `.bat` scripts), with short names and one module per `s2*_` prefix. Prefer `nola::StrMap`/`nola::StrSet` (`src/nola_strmap.h`) and non-throwing `src/nola_parse.h` helpers, and see [AGENTS.md](AGENTS.md#c23-touch-as-you-edit--do-not-adopt-policy) for the C++23 Do-Not-Adopt ban list. C/C++ formatting follows `.clang-format` (`BasedOnStyle: Microsoft`, `SortIncludes: Never`) + `.clang-format-ignore` (`src/*.inc` excluded); run `clang-format -i` on touched files and keep bulk formatting commits listed in `.git-blame-ignore-revs`.
 - New log lines follow canonical `<mod>.<event> k=v` logfmt with an explicit `x0::LogLevel` (`Debug`/`Info`/`Warn`/`Error`), and new user-facing UI strings go in `data/nola_texts.tsv`.
 - No commented-out code.
-- Python tools run with `uv run --no-project python -I` (or `python tools/build.py` / `python tools/sync_modpack.py`).
+- Python tools run via `uv run --no-project python -I` (CI runs Python **3.15** via `UV_PYTHON=3.15`; scripts remain stdlib-compatible with Python **3.11+**). Lint and format touched `.py` files with stock Ruff defaults (`uvx ruff check --isolated --fix` and `uvx ruff format --isolated`).
 - Text files keep their current line endings (the repo stores them as they are).

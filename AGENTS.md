@@ -63,6 +63,7 @@ NOLA (*No One Left Alone*) is a native RE-UE4SS C++ co-op mod (`main.dll`) for *
 2. **Isolate refactors, formatting, and docs**: Never mix mechanical cleanups, formatting passes, or unrelated refactors into a bug-fix or feature commit — keep each concern in its own commit so it can be cherry-picked, reviewed, or dropped independently.
 3. **Keep `main` aligned with upstream**: Work on topic/integration branches (e.g. `dev`), and keep every commit building and passing `tools/check_ci_data.py` + affected offline suites on its own.
 4. **Write freestanding, comprehensive commit messages**: Use Conventional Commits with a clear multi-line body explaining what changed, why, and key files/flags/tests affected — never reference external scratch docs, agent plans, local machine paths/hostnames, or internal session labels.
+5. **Formatting & linting**: C/C++ uses `.clang-format` (`BasedOnStyle: Microsoft`, `SortIncludes: Never`) + `.clang-format-ignore` (`src/*.inc` excluded; verify with `clang-format --dry-run --Werror`). Python uses stock `uvx ruff` defaults (`uvx ruff check --isolated` / `uvx ruff format --isolated --check`, no custom `ruff.toml`; CI runs `UV_PYTHON=3.15`, keeping stdlib `3.11+` compatibility). Bulk formatting commits are listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs`).
 
 ## Build, Test & Generator Commands
 

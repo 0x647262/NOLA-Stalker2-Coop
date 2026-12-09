@@ -1,0 +1,8 @@
+# Bulk formatting commits to ignore in `git blame` (honored automatically by GitHub).
+# Enable locally via: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style(cpp): reformat C++ source and tests with clang-format (Microsoft style)
+8bf574332bfcccc762853d74a662f34dae42f6f0
+
+# style(python): format all Python tools and tests with ruff format
+ce2df0349cc84a25972882abec3ab1d9646f5987
