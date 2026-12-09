@@ -91,3 +91,4 @@ file	nola_bread.bin	b	nola_watchdog.h			4 KB mmap game-thread breadcrumb page (s
 file	nola_hang.txt	b	nola_watchdog.h			suspend-safe hang watchdog diagnostic report
 file	s2u_lockbrk.tsv	c	s2m_world.cpp load_lockbrk			optional legacy override (replaced at runtime by UE reflection x0::find_brk_event)
 file	texts\*.tsv	b	s2m_text.cpp			optional player UI translation overlays
+file	s2u_b164.tsv	a	s2n_b164.inc data			NPC quest item add and NPC despawn/hide/teleport lookup table (b164)

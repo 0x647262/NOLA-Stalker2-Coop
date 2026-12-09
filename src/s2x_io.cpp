@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "s2x_overlay_logic.h"
 #include <algorithm>
 #include "s2x_fr.h"
 #include "nola_diag.h"
@@ -420,6 +421,200 @@ namespace x0::in
         if (HMODULE m = self_module()) EnumResourceNamesW(m, MAKEINTRESOURCEW(10), enum_names, reinterpret_cast<LONG_PTR>(&v));
         return v;
     }
+
+    namespace
+    {
+        struct OverlaySnap
+        {
+            std::string pak_sig;
+            bool pack_hit = false;
+            std::wstring pack_dir;
+            std::vector<std::pair<std::string, std::wstring>> mod_dirs;
+        };
+
+        struct OverlayState
+        {
+            std::mutex mu;
+            bool init = false;
+            bool test_override = false;
+            std::wstring test_mod_dir;
+            std::wstring test_mods_pak_dir;
+            OverlaySnap snap;
+        };
+
+        OverlayState& ov_state()
+        {
+            static OverlayState s;
+            return s;
+        }
+
+        std::wstring self_module_path()
+        {
+            HMODULE m = self_module();
+            if (!m) return {};
+            wchar_t buf[32768];
+            DWORD n = GetModuleFileNameW(m, buf, (DWORD)(sizeof buf / sizeof buf[0]));
+            return n ? std::wstring(buf, n) : std::wstring();
+        }
+
+        std::wstring strip_trailing_seps(std::wstring p)
+        {
+            while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+            return p;
+        }
+
+        std::wstring detect_mod_dir(const std::wstring& mod_file)
+        {
+            size_t sl = mod_file.find_last_of(L"\\/");
+            if (sl == std::wstring::npos) return {};
+            std::wstring dir = strip_trailing_seps(mod_file.substr(0, sl));
+            size_t sl2 = dir.find_last_of(L"\\/");
+            if (sl2 != std::wstring::npos)
+            {
+                std::wstring leaf = dir.substr(sl2 + 1);
+                if (_wcsicmp(leaf.c_str(), L"dlls") == 0)
+                    dir = strip_trailing_seps(dir.substr(0, sl2));
+            }
+            return dir;
+        }
+
+        std::wstring detect_mods_pak_dir(const std::wstring& mod_file)
+        {
+            std::wstring p = mod_file;
+            for (int i = 0; i < 10; ++i)
+            {
+                size_t k = p.find_last_of(L"\\/");
+                if (k == std::wstring::npos) break;
+                p.resize(k);
+                std::wstring cand = p + L"\\Content\\Paks\\~mods";
+                if (dir_ok(cand)) return cand;
+            }
+            return {};
+        }
+
+        void scan_pak_entries(const std::wstring& dir, const std::string& rel_prefix, std::vector<overlay::PakEntry>& out, int depth)
+        {
+            if (depth > 16 || dir.empty()) return;
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return;
+            do
+            {
+                std::wstring nm(fd.cFileName);
+                if (nm == L"." || nm == L"..") continue;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+                std::string nm_u8 = w2u(nm);
+                std::string rel = rel_prefix.empty() ? nm_u8 : (rel_prefix + "/" + nm_u8);
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                {
+                    scan_pak_entries(dir + L"\\" + nm, rel, out, depth + 1);
+                    continue;
+                }
+                if (overlay::is_pak_ext(overlay::ascii_lower(nm_u8)))
+                {
+                    uint64_t sz = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | static_cast<uint64_t>(fd.nFileSizeLow);
+                    out.push_back({std::move(rel), sz});
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+
+        std::vector<std::pair<std::string, std::wstring>> scan_mod_data_dirs(const std::wstring& mod_data_root)
+        {
+            std::vector<std::pair<std::string, std::wstring>> out;
+            if (mod_data_root.empty() || !dir_ok(mod_data_root)) return out;
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((mod_data_root + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) return out;
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+                std::wstring nm(fd.cFileName);
+                if (nm == L"." || nm == L"..") continue;
+                out.push_back({w2u(nm), mod_data_root + L"\\" + nm});
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+            std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            return out;
+        }
+
+        OverlaySnap overlay_snapshot()
+        {
+            auto& st = ov_state();
+            OverlaySnap snap;
+            bool do_log = false;
+            {
+                std::lock_guard<std::mutex> lk(st.mu);
+                if (!st.init)
+                {
+                    std::wstring mod_dir;
+                    std::wstring mods_pak_dir;
+                    if (st.test_override)
+                    {
+                        mod_dir = strip_trailing_seps(st.test_mod_dir);
+                        mods_pak_dir = strip_trailing_seps(st.test_mods_pak_dir);
+                    }
+                    else
+                    {
+                        std::wstring mf = self_module_path();
+                        mod_dir = detect_mod_dir(mf);
+                        mods_pak_dir = detect_mods_pak_dir(mf);
+                    }
+                    std::vector<overlay::PakEntry> paks;
+                    if (!mods_pak_dir.empty() && dir_ok(mods_pak_dir))
+                        scan_pak_entries(mods_pak_dir, {}, paks, 0);
+                    OverlaySnap s;
+                    s.pak_sig = overlay::compute_pak_sig(paks);
+                    if (!mod_dir.empty() && s.pak_sig != "vanilla")
+                    {
+                        std::wstring pd = mod_dir + L"\\pack_data\\" + u2w(s.pak_sig);
+                        if (dir_ok(pd))
+                        {
+                            s.pack_hit = true;
+                            s.pack_dir = std::move(pd);
+                        }
+                    }
+                    if (!mod_dir.empty())
+                        s.mod_dirs = scan_mod_data_dirs(mod_dir + L"\\mod_data");
+                    st.snap = std::move(s);
+                    st.init = true;
+                    do_log = true;
+                }
+                snap = st.snap;
+            }
+            if (do_log)
+                x0::logf("io.overlay pak_sig=%s pack_hit=%d mods=%zu", snap.pak_sig.c_str(), snap.pack_hit ? 1 : 0, snap.mod_dirs.size());
+            return snap;
+        }
+    }
+
+    void set_overlay_dirs_for_test(const std::wstring& mod_dir, const std::wstring& mods_pak_dir)
+    {
+        auto& st = ov_state();
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.test_override = true;
+        st.test_mod_dir = mod_dir;
+        st.test_mods_pak_dir = mods_pak_dir;
+        st.init = false;
+        st.snap = {};
+    }
+
+    void reset_overlay_for_test()
+    {
+        auto& st = ov_state();
+        std::lock_guard<std::mutex> lk(st.mu);
+        st.test_override = false;
+        st.test_mod_dir.clear();
+        st.test_mods_pak_dir.clear();
+        st.init = false;
+        st.snap = {};
+    }
+
+    std::string overlay_pak_sig()
+    {
+        return overlay_snapshot().pak_sig;
+    }
 }
 
 namespace x0
@@ -700,8 +895,53 @@ namespace x0
     }
     bool data(std::string_view name, std::string& out)
     {
+        // Layer 1 (dev/debug): loose bridge\s2x_data\<name>
         if (in::read_all(data_file(in::u2w(name)), out)) return true;
-        return in::data_res(name, out);
+
+        // Layer 4 (base): embedded vanilla RCDATA
+        std::string cur;
+        bool has = in::data_res(name, cur);
+
+        // Deny-listed core tables NEVER accept pack_data or mod_data overlays.
+        if (overlay::is_denied(name) || !overlay::is_safe_table_name(name))
+        {
+            if (!has) return false;
+            out = std::move(cur);
+            return true;
+        }
+
+        auto snap = in::overlay_snapshot();
+        std::wstring wname = in::u2w(name);
+
+        // Layer 2 (whole-modpack snapshot): <ModDir>\pack_data\<pak_sig>\<name>
+        if (snap.pack_hit)
+        {
+            std::string pack_txt;
+            if (in::read_all(snap.pack_dir + L"\\" + wname, pack_txt) && !pack_txt.empty())
+            {
+                cur = std::move(pack_txt);
+                has = true;
+            }
+        }
+
+        // Layer 3 (stackable mod-author compat patches): <ModDir>\mod_data\<ModName>\<name>
+        for (const auto& md : snap.mod_dirs)
+        {
+            std::string patch_txt;
+            if (in::read_all(md.second + L"\\" + wname, patch_txt) && !patch_txt.empty())
+            {
+                std::string merged;
+                if (overlay::apply_overlay(name, has ? std::string_view(cur) : std::string_view(), patch_txt, merged))
+                {
+                    cur = std::move(merged);
+                    has = true;
+                }
+            }
+        }
+
+        if (!has) return false;
+        out = std::move(cur);
+        return true;
     }
     bool data_tsv(std::string_view name, std::vector<TsvRow>& rows, std::string* err)
     {

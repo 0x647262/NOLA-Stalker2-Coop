@@ -552,12 +552,90 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def parse_mod_quests_file(path):
+    """Read custom story QuestSIDs from a text file (1 QuestSID per non-empty non-# line)."""
+    sids = set()
+    with open(path, encoding="utf-8-sig") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "#" in line:
+                line = line.split("#", 1)[0].strip()
+            if line:
+                sids.add(line)
+    return sids
+
+
+def discover_mod_quests_files(mod_data_dir):
+    """Return sorted list of mod_quests.txt paths under <mod_data_dir>/*/mod_quests.txt (and direct)."""
+    found = []
+    if not mod_data_dir or not os.path.isdir(mod_data_dir):
+        return found
+    direct = os.path.join(mod_data_dir, "mod_quests.txt")
+    if os.path.isfile(direct):
+        found.append(direct)
+    for entry in sorted(os.listdir(mod_data_dir)):
+        sub = os.path.join(mod_data_dir, entry)
+        if os.path.isdir(sub):
+            cand = os.path.join(sub, "mod_quests.txt")
+            if os.path.isfile(cand):
+                found.append(cand)
+    return found
+
+
+def load_mod_quests(mod_quests_arg="off", mod_quests_files=None, mod_data_dir=""):
+    """Merge custom QuestSIDs from --mod-quests, --mod-quests-file (repeatable), and --mod-data-dir."""
+    sids = set()
+    if mod_quests_arg and mod_quests_arg.strip().lower() != "off":
+        sids.update(x.strip() for x in mod_quests_arg.split(",") if x.strip())
+    for fp in (mod_quests_files or []):
+        if not os.path.isfile(fp):
+            sys.exit("ERROR: --mod-quests-file not found: " + fp)
+        sids.update(parse_mod_quests_file(fp))
+    for fp in discover_mod_quests_files(mod_data_dir):
+        sids.update(parse_mod_quests_file(fp))
+    return sids
+
+
+_PAK_REQUIRED_TSVS = (
+    "s2u_qevent.tsv",
+    "s2u_qdrop.tsv",
+    "s2u_qitems.tsv",
+    "loot_sids.tsv",
+    "s2u_cont.tsv",
+    "s2u_contk.tsv",
+)
+
+
+def prepare_effective_data_dir(data_dir, work_dir):
+    """If data_dir is a diff-only overlay missing vanilla TSVs, merge it over DATA_DIR in work_dir."""
+    abs_data = os.path.abspath(data_dir)
+    if all(os.path.isfile(os.path.join(abs_data, fn)) for fn in _PAK_REQUIRED_TSVS):
+        return abs_data
+    merged_data = os.path.join(work_dir, "eff_data")
+    os.makedirs(merged_data, exist_ok=True)
+    if os.path.isdir(DATA_DIR):
+        for fn in os.listdir(DATA_DIR):
+            src = os.path.join(DATA_DIR, fn)
+            if os.path.isfile(src):
+                shutil.copy2(src, os.path.join(merged_data, fn))
+    if os.path.isdir(abs_data):
+        for fn in os.listdir(abs_data):
+            src = os.path.join(abs_data, fn)
+            if os.path.isfile(src):
+                shutil.copy2(src, os.path.join(merged_data, fn))
+    return merged_data
+
+
 def main():
     ap = argparse.ArgumentParser(description="Generate zzzzzz_Nola_P.pak from GameData configs + data/*.tsv + paksrc/static.")
     ap.add_argument("--game-dir", default=os.environ.get("S2_GAME_DIR", DEFAULT_GAME))
-    ap.add_argument("--gamedata", default="", help="Decoded GameData folder (defaults to .tools/gamedata/cfg/.../GameData)")
+    ap.add_argument("--gamedata", "--game-data", dest="gamedata", default="", help="Decoded GameData folder (defaults to .tools/gamedata/cfg/.../GameData)")
     ap.add_argument("--mods-dir", default="", help="Optional third-party ~mods directory (uses merged GameData + filters new mod quests)")
     ap.add_argument("--mod-quests", default="off", help="Brand-new modded QuestSIDs to mirror: 'off' (default) or comma-separated QuestSID allowlist")
+    ap.add_argument("--mod-quests-file", action="append", default=[], help="Optional text file listing custom QuestSIDs (1 per non-empty non-# line; repeatable)")
+    ap.add_argument("--mod-data-dir", default="", help="Optional mod_data directory to scan <mod_data_dir>/*/mod_quests.txt for custom QuestSIDs")
     ap.add_argument("--data", default=DATA_DIR)
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "zzzzzz_Nola_P.pak"))
     ap.add_argument("--skip-verify", action="store_true")
@@ -570,9 +648,13 @@ def main():
 
     gd = a.gamedata
     vanilla_q_sids = None
-    allow_mod_quests = set()
-    if a.mod_quests and a.mod_quests.strip().lower() != "off":
-        allow_mod_quests = {x.strip() for x in a.mod_quests.split(",") if x.strip()}
+    allow_mod_quests = load_mod_quests(
+        mod_quests_arg=a.mod_quests,
+        mod_quests_files=a.mod_quests_file,
+        mod_data_dir=a.mod_data_dir,
+    )
+    if allow_mod_quests:
+        print("Allowing %d custom mod QuestSID(s): %s" % (len(allow_mod_quests), ", ".join(sorted(allow_mod_quests)[:10])))
 
     if a.mods_dir:
         merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
@@ -603,15 +685,16 @@ def main():
 
     work = tempfile.mkdtemp(prefix="nola_pak_")
     try:
+        eff_data = prepare_effective_data_dir(a.data, work)
         stage = os.path.join(work, "zzzzzz_Nola_P")
         os.makedirs(stage)
-        st_n, counts = generate_stage(gd, a.data, stage, vanilla_quest_sids=vanilla_q_sids, allow_mod_quests=allow_mod_quests)
+        st_n, counts = generate_stage(gd, eff_data, stage, vanilla_quest_sids=vanilla_q_sids, allow_mod_quests=allow_mod_quests)
         print("Staged %d static cfgs + nodes: %s" % (st_n, dict(sorted(counts.items()))))
 
         if not a.skip_verify:
             sys.path.insert(0, os.path.join(REPO, "modwork", "s2coop", "tools"))
             import check_pak_nodes
-            nodes, fails, info = check_pak_nodes.check_tree([stage], a.data)
+            nodes, fails, info = check_pak_nodes.check_tree([stage], eff_data)
             for ln in info:
                 print("  " + ln)
             if fails:

@@ -88,9 +88,6 @@ set_source_files_properties("${S2X_DATA_RC}" PROPERTIES OBJECT_DEPENDS "${S2X_DA
 
 add_library(${TARGET} SHARED ${S2N_SOURCES} ${S2X_SOURCES} ${S2M_SOURCES} ${S2R_SOURCES})
 target_compile_definitions(${TARGET} PRIVATE NOMINMAX S2X_DEVCMD S2X_FR)
-if(NOLA_MODS_DIR AND EXISTS "${NOLA_DATA_DIR}/s2n_vend.inc")
-    target_compile_definitions(${TARGET} PRIVATE "NOLA_VEND_INC=\"${NOLA_DATA_DIR}/s2n_vend.inc\"")
-endif()
 target_include_directories(${TARGET} PRIVATE .)
 target_link_libraries(${TARGET} PUBLIC UE4SS ws2_32 user32)
 target_link_options(${TARGET} PRIVATE "/PDBALTPATH:$<TARGET_PDB_FILE_NAME:${TARGET}>")

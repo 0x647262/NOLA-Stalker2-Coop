@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "s2x_overlay_logic.h"
 #include "s2m_csave_logic.h"
 #include "tables_check.h"
 #include "nola_diag.h"
@@ -1068,6 +1069,260 @@ static void t_flag_atomics_and_reentry()
     check(nested_seen == 1 && Flag("test_reentry_b").i() == 7, "on_flag fires outside lock and handles re-entrant fset/on_flag");
 }
 
+static void rm_tree_test(const std::wstring& root)
+{
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            std::wstring nm(fd.cFileName);
+            if (nm == L"." || nm == L"..") continue;
+            std::wstring full = root + L"\\" + nm;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) rm_tree_test(full);
+            else DeleteFileW(full.c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(root.c_str());
+}
+
+static void t_overlay(const std::wstring& dir)
+{
+    using namespace x0::overlay;
+
+    // 1. pak_sig unit tests + canonical test vector
+    check(compute_pak_sig({}) == "vanilla", "overlay pak_sig empty -> vanilla");
+    check(compute_pak_sig({{"zzzzzz_Nola_P.pak", 1234}, {"sub/zzzzzz_nola_patch.pak", 55}, {"readme.txt", 10}}) == "vanilla",
+          "overlay pak_sig only NOLA paks & non-paks -> vanilla");
+    const std::string canon = "a.pak|123\nb/c.pak|456\n";
+    const std::string expect_vec = "D0EDAC1A4ED60B14";
+    check(nola::hash::hex64(nola::hash::xxh64(canon.data(), canon.size(), 0)) == expect_vec, "overlay pak_sig xxh64 pinned literal");
+    const std::string got_vec = compute_pak_sig({{"a.pak", 123}, {"b/c.pak", 456}});
+    check(got_vec == expect_vec && got_vec.size() == 16, "overlay pak_sig canonical vector " + got_vec);
+    const std::string got_norm = compute_pak_sig({
+        {"B\\C.PAK", 456},
+        {"zzzzzz_Nola_P.pak", 99999},
+        {"sub\\zzzzzz_nola_compat.pak", 777},
+        {"A.pak", 123},
+        {"notes.txt", 42},
+    });
+    check(got_norm == expect_vec, "overlay pak_sig normalizes case/slashes, sorts, excludes zzzzzz*_nola*");
+
+    // 2. Deny-list tests
+    check(is_denied("flags.tsv") && is_denied("mc_tags.tsv") && is_denied("nola_runtime.tsv") && is_denied("FLAGS.TSV"),
+          "overlay deny-list covers core tables");
+    check(!is_denied("weapons_main.tsv") && !is_denied("s2u_b164.tsv"), "overlay allows game data tables");
+    {
+        std::string out;
+        check(!apply_overlay("flags.tsv", "key\ttype\nfoo\ti\n", "#replace\nhacked\n", out) && out == "key\ttype\nfoo\ti\n",
+              "overlay refuses flags.tsv even with #replace");
+        check(!apply_overlay("mc_tags.tsv", "k1\tt\tv\nsH\ts\tx\n", "k1\tt\tv\nsH\ts\ty\n", out) && out == "k1\tt\tv\nsH\ts\tx\n",
+              "overlay refuses mc_tags.tsv");
+        check(!apply_overlay("nola_runtime.tsv", "kind\tname\n", "kind\tname\nfile\tx\n", out) && out == "kind\tname\n",
+              "overlay refuses nola_runtime.tsv");
+    }
+
+    // 3. Mode 1: d1_eav upsert + duplicate prevention + exact/subtree tombstone
+    {
+        const std::string base =
+            "k1\tk2\tt\tv\n"
+            "sSK_AK74\ti1\tf\t23.0\n"
+            "sSK_AK74\ti2\tf\t1.0\n"
+            "sSK_AK74\ti3\tf\t3000.0\n"
+            "sSK_M16\ti1\tf\t25.0\n"
+            "sSK_M16\ti2\tf\t1.2\n";
+        const std::string patch =
+            "# comment\n"
+            "k1\tk2\tt\tv\n"
+            "sSK_AK74\ti1\tf\t31.5\n"
+            "-sSK_AK74\ti2\n"
+            "-sSK_M16\n"
+            "sMod_SVD\ti1\tf\t85.0\n";
+        std::string out;
+        check(apply_overlay("weapons_main.tsv", base, patch, out), "overlay d1_eav applies");
+        std::vector<TsvRow> rows;
+        std::string err;
+        check(tsv_d1_text(out, rows, &err), "overlay d1_eav output valid for tsv_parse: " + err);
+        check(rows.size() == 3 &&
+                  rows[0].key[0] == "SK_AK74" && rows[0].key[1] == "1" && rows[0].v == "31.5" &&
+                  rows[1].key[0] == "SK_AK74" && rows[1].key[1] == "3" && rows[1].v == "3000.0" &&
+                  rows[2].key[0] == "Mod_SVD" && rows[2].key[1] == "1" && rows[2].v == "85.0",
+              "overlay d1_eav upsert, exact delete, subtree delete, insert");
+        std::string replOut;
+        check(apply_overlay("weapons_main.tsv", base, "#replace\nk1\tk2\tt\tv\nsOnly\ti1\tf\t9.0\n", replOut) &&
+                  replOut == "k1\tk2\tt\tv\nsOnly\ti1\tf\t9.0\n",
+              "overlay #replace overrides d1_eav");
+    }
+
+    // 4. Mode 2: keyed_tsv (1-col headerless, 1-col with header, 2-col headerless)
+    {
+        std::string out;
+        check(apply_overlay("s2u_kit.tsv", "A918D\t85\nBandage\t2\nMedkit\t2\n",
+                            "Bandage\t5\n-Medkit\nModItem\t1\n", out) &&
+                  out == "A918D\t85\nBandage\t5\nModItem\t1\n",
+              "overlay keyed_tsv 1-col headerless upsert + tombstone");
+
+        const std::string dropBase = "sid\tmesh\tmax_stack\tkind\nA012A\tM1\t900\tAmmo\nA012D\tM2\t900\tAmmo\n";
+        const std::string dropPatch = "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\n-A012D\nModAmmo\tMM\t300\tAmmo\n";
+        check(apply_overlay("s2u_drop.tsv", dropBase, dropPatch, out) &&
+                  out == "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\nModAmmo\tMM\t300\tAmmo\n",
+              "overlay keyed_tsv 1-col with header preserves header + upsert + delete");
+
+        const std::string b164Base =
+            "add\tNodeA\n"
+            "add\tNodeB\n"
+            "rem\tNodeA\t00000000000000000000000000000001\n"
+            "rem\tNodeC\t00000000000000000000000000000002\n";
+        const std::string b164Patch =
+            "-add\tNodeA\n"
+            "rem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\n"
+            "-rem\tNodeC\n"
+            "add\tModNode\n";
+        check(apply_overlay("s2u_b164.tsv", b164Base, b164Patch, out) &&
+                  out == "add\tNodeB\nrem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\nadd\tModNode\n",
+              "overlay keyed_tsv 2-col (s2u_b164.tsv) keys on (col0, col1)");
+    }
+
+    // 5. Mode 3: line_set
+    {
+        std::string out;
+        check(apply_overlay("s2c_skip.txt", "CutA\nCutB\nCutC\n", "CutB\n-CutA\nCutD\n", out) &&
+                  out == "CutB\nCutC\nCutD\n",
+              "overlay line_set dedupe + tombstone + append");
+    }
+
+    // 6. Mode 4: full_replace + append_indexed (loot_sids.tsv & s2u_vendor.tsv)
+    {
+        std::string out;
+        check(apply_overlay("s2u_qobj.tsv", "guid\tquest\tnode\nG1\tQ1\tN1\n", "guid\tquest\tnode\nG2\tQ2\tN2\n", out) &&
+                  out == "guid\tquest\tnode\nG2\tQ2\tN2\n",
+              "overlay full_replace replaces positional/multi-row table");
+
+        const std::string lootBase = "k1\tt\tv\ni1\ts\tA012A\ni2\ts\tA012D\n";
+        const std::string lootPatch = "k1\tt\tv\ni1\ts\tA012D\ni2\ts\tModItem1\ni3\ts\tModItem2\n";
+        check(apply_overlay("loot_sids.tsv", lootBase, lootPatch, out) &&
+                  out == "k1\tt\tv\ni1\ts\tA012A\ni2\ts\tA012D\ni3\ts\tModItem1\ni4\ts\tModItem2\n",
+              "overlay append_indexed loot_sids appends sequential iN and dedupes");
+        std::vector<TsvRow> lrows;
+        std::string lerr;
+        check(tsv_d1_text(out, lrows, &lerr) && lrows.size() == 4, "overlay append_indexed loot_sids passes tsv_parse");
+
+        const std::string vendBase =
+            "k1\tk2\tk3\tt\tv\n"
+            "sn\t\t\ti\t1\n"
+            "srows\ti1\ti1\ti\t100\n"
+            "srows\ti1\ti2\ti\t200\n"
+            "srows\ti1\ti3\ti\t300\n"
+            "srows\ti1\ti4\ts\ttrader\n"
+            "srows\ti1\ti5\ts\tSidorovich\n";
+        const std::string vendPatch =
+            "k1\tk2\tk3\tt\tv\n"
+            "sn\t\t\ti\t1\n"
+            "srows\ti1\ti1\ti\t400\n"
+            "srows\ti1\ti2\ti\t500\n"
+            "srows\ti1\ti3\ti\t600\n"
+            "srows\ti1\ti4\ts\tmedic\n"
+            "srows\ti1\ti5\ts\tModMedic\n";
+        check(apply_overlay("s2u_vendor.tsv", vendBase, vendPatch, out), "overlay append_indexed s2u_vendor applies");
+        std::vector<TsvRow> vrows;
+        std::string verr;
+        check(tsv_d1_text(out, vrows, &verr) &&
+                  out.find("sn\t\t\ti\t2\n") != std::string::npos &&
+                  out.find("srows\ti2\ti5\ts\tModMedic\n") != std::string::npos,
+              "overlay append_indexed s2u_vendor increments srows iN and updates sn");
+    }
+
+    // 7. Embedded s2u_b164.tsv sanity check (361 add, 2424 rem)
+    {
+        std::string b164;
+        check(data("s2u_b164.tsv", b164) && !b164.empty(), "s2u_b164.tsv embedded in RCDATA");
+        int nAdd = 0, nRem = 0;
+        bool hasSampleAdd = false, hasSampleRem = false;
+        for (const auto& ln : split(b164, '\n', false))
+        {
+            auto c = split(ln, '\t', true);
+            if (c.size() == 2 && c[0] == "add")
+            {
+                ++nAdd;
+                if (c[1] == "ANCQ01_ItemAdd_VadaHvorostPDA") hasSampleAdd = true;
+            }
+            else if (c.size() == 3 && c[0] == "rem")
+            {
+                ++nRem;
+                if (c[1] == "A-life_interrupts_Despawn_BP_NPCPlaceholder71" && c[2] == "E6AA83D248BEE9357568C28CA59C9095") hasSampleRem = true;
+            }
+        }
+        check(nAdd == 361 && nRem == 2424 && hasSampleAdd && hasSampleRem,
+              "s2u_b164.tsv exact counts add=" + std::to_string(nAdd) + " rem=" + std::to_string(nRem));
+    }
+
+    // 8. End-to-end 4-layer integration test through x0::data() and x0::table()
+    {
+        std::wstring root = dir + L"ov_e2e";
+        rm_tree_test(root);
+        std::wstring modsPak = root + L"\\~mods";
+        std::wstring modDir = root + L"\\mod";
+        CreateDirectoryW(root.c_str(), nullptr);
+        CreateDirectoryW(modsPak.c_str(), nullptr);
+        CreateDirectoryW((modsPak + L"\\b").c_str(), nullptr);
+        CreateDirectoryW(modDir.c_str(), nullptr);
+        CreateDirectoryW((modDir + L"\\pack_data").c_str(), nullptr);
+        CreateDirectoryW((modDir + L"\\mod_data").c_str(), nullptr);
+
+        write_bin(modsPak + L"\\a.pak", std::string(123, 'x'), false);
+        write_bin(modsPak + L"\\b\\c.pak", std::string(456, 'y'), false);
+        write_bin(modsPak + L"\\zzzzzz_Nola_P.pak", std::string(99, 'z'), false);
+
+        std::wstring packSigDir = modDir + L"\\pack_data\\" + u2w(expect_vec);
+        std::wstring modA = modDir + L"\\mod_data\\01_alpha";
+        std::wstring modB = modDir + L"\\mod_data\\02_beta";
+        CreateDirectoryW(packSigDir.c_str(), nullptr);
+        CreateDirectoryW(modA.c_str(), nullptr);
+        CreateDirectoryW(modB.c_str(), nullptr);
+
+        // Layer 2 (pack_data) replaces base s2u_kit.tsv and attempts to override denied flags.tsv
+        write_bin(packSigDir + L"\\s2u_kit.tsv", "PackItem\t10\nSharedItem\t1\nDropMe\t3\n", false);
+        write_bin(packSigDir + L"\\flags.tsv", "key\ttype\tdefault\trole_host\trole_client\tscope\thc\nhacked\ti\t1\t\t\tuser\t0\n", false);
+
+        // Layer 3 (mod_data) stacks 01_alpha then 02_beta alphabetically
+        write_bin(modA + L"\\s2u_kit.tsv", "SharedItem\t2\nAlphaItem\t4\n-DropMe\n", false);
+        write_bin(modA + L"\\flags.tsv", "#replace\nhacked_mod\n", false);
+        write_bin(modB + L"\\s2u_kit.tsv", "SharedItem\t9\nBetaItem\t7\n", false);
+
+        std::string vanillaFlags;
+        check(data("flags.tsv", vanillaFlags) && !vanillaFlags.empty(), "e2e capture vanilla flags.tsv");
+
+        g_log.clear();
+        set_overlay_dirs_for_test(modDir, modsPak);
+
+        // Denied table stays vanilla even with pack_data & mod_data present
+        std::string gotFlags;
+        check(data("flags.tsv", gotFlags) && gotFlags == vanillaFlags, "e2e deny-list blocks pack_data and mod_data for flags.tsv");
+
+        // Non-denied table resolves Layer 4 -> Layer 2 -> Layer 3 (01_alpha -> 02_beta)
+        std::string gotKit, gotKitTab;
+        check(data("s2u_kit.tsv", gotKit) &&
+                  gotKit == "PackItem\t10\nSharedItem\t9\nAlphaItem\t4\nBetaItem\t7\n",
+              "e2e 4-layer stack resolves pack_data -> 01_alpha -> 02_beta via x0::data()");
+        check(table("s2u_kit.tsv", gotKitTab) && gotKitTab == gotKit,
+              "e2e 4-layer stack identical via x0::table()");
+        check(overlay_pak_sig() == expect_vec, "e2e computed pak_sig matches test vector");
+        check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 mods=2"),
+              "e2e logs io.overlay once in logfmt");
+
+        // Layer 1 (dev bridge) still wins over pack_data + mod_data
+        write_text(dir + L"s2u_kit.tsv", "DevWin\t99\n", false);
+        std::string gotDev;
+        check(table("s2u_kit.tsv", gotDev) && gotDev == "DevWin\t99\n", "e2e Layer 1 bridge wins over Layer 2/3");
+        remove_file(dir + L"s2u_kit.tsv");
+
+        reset_overlay_for_test();
+        rm_tree_test(root);
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::wstring dir = tmpdir();
@@ -1096,6 +1351,7 @@ int main(int argc, char** argv)
     t_csave();
     t_flag_atomics_and_reentry();
     t_io_atomic(dir);
+    t_overlay(dir);
     tc_tables(check, L"dev");
     remove_file(dir + L"flags.txt");
     RemoveDirectoryW(dir.c_str());

@@ -1,5 +1,3 @@
-#include "s2n_b164_tab.inc"
-
     auto obj_from_addr(uint64_t a) -> UObject*
     {
         auto p = static_cast<uintptr_t>(a);
@@ -145,26 +143,69 @@
         return (int)g_sw.size();
     }
 
+    struct B164Tab
+    {
+        std::unordered_set<std::string> qi;
+        std::unordered_map<std::string, std::string> qr;
+    };
+    auto b164_tab() -> const B164Tab&
+    {
+        static const B164Tab tab = [] {
+            B164Tab t;
+            std::string raw;
+            if (!x0::data("s2u_b164.tsv", raw)) return t;
+            size_t pos = 0;
+            while (pos < raw.size())
+            {
+                size_t nl = raw.find('\n', pos);
+                std::string_view line(raw.data() + pos, (nl == std::string::npos ? raw.size() : nl) - pos);
+                pos = (nl == std::string::npos) ? raw.size() : nl + 1;
+                if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+                if (line.empty()) continue;
+                size_t t1 = line.find('\t');
+                if (t1 == std::string_view::npos) continue;
+                std::string_view kind = line.substr(0, t1);
+                std::string_view rest = line.substr(t1 + 1);
+                if (kind == "add")
+                {
+                    size_t t2 = rest.find('\t');
+                    std::string_view sid = (t2 == std::string_view::npos) ? rest : rest.substr(0, t2);
+                    if (!sid.empty()) t.qi.emplace(sid);
+                }
+                else if (kind == "rem")
+                {
+                    size_t t2 = rest.find('\t');
+                    if (t2 == std::string_view::npos) continue;
+                    std::string_view sid = rest.substr(0, t2);
+                    std::string_view guid = rest.substr(t2 + 1);
+                    size_t t3 = guid.find('\t');
+                    if (t3 != std::string_view::npos) guid = guid.substr(0, t3);
+                    if (!sid.empty() && !guid.empty()) t.qr[std::string(sid)] = std::string(guid);
+                }
+            }
+            return t;
+        }();
+        return tab;
+    }
     auto qi_npcadd_api(const std::string& s) -> bool
     {
-        static std::unordered_set<std::string> S;
-        if (S.empty()) for (const char* const* p = kQiNpcAdd; *p; ++p) S.insert(*p);
-        return !s.empty() && S.count(s) > 0;
+        const auto& t = b164_tab();
+        return !s.empty() && t.qi.count(s) > 0;
     }
     auto qr_npc_api(const std::string& s, std::string& guid) -> bool
     {
-        static std::unordered_map<std::string, std::string> M;
-        if (M.empty()) for (const QrRow* r = kQrNpc; r->sid; ++r) M[r->sid] = r->guid;
-        auto it = M.find(s);
-        if (it == M.end()) return false;
+        const auto& t = b164_tab();
+        auto it = t.qr.find(s);
+        if (it == t.qr.end()) return false;
         guid = it->second;
         return true;
     }
     auto b164_status_api() -> std::string
     {
+        const auto& t = b164_tab();
         char b[200];
         snprintf(b, sizeof b, "b164: leases=%d claims_off=%d swap_pairs=%d swaps=%d unswaps=%d qi_npc=%d qr_npc=%d",
                  (int)g_lk.size(), (int)g_off.size(), (int)g_sw.size(), g_swN, g_unswN,
-                 (int)(sizeof(kQiNpcAdd) / sizeof(kQiNpcAdd[0])) - 1, (int)(sizeof(kQrNpc) / sizeof(kQrNpc[0])) - 1);
+                 (int)t.qi.size(), (int)t.qr.size());
         return b;
     }

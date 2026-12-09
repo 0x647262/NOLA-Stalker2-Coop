@@ -10,8 +10,12 @@ TOOLS = os.path.join(REPO, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
+import gen_b164
+import gen_pak
 import mod_overlay as mo
+import refresh_gamedata as rg
 import s2cfg
+import sync_modpack as sm
 
 
 class TestModOverlayAST(unittest.TestCase):
@@ -312,6 +316,225 @@ struct.end
             ordered,
             ["0_plain.pak", "m_base_OC.pak", "z_base_NC.pak", "a_mod_P.pak", "b_mod_P.pak"],
         )
+
+
+class TestZeroCompilerModpackTooling(unittest.TestCase):
+    def test_xxh64_canonical_vectors(self):
+        self.assertEqual(f"{rg.xxh64(b'', 0):016X}", "EF46DB3751D8E999")
+        self.assertEqual(f"{rg.xxh64(b'abc', 0):016X}", "44BC2CF5AD770999")
+        self.assertEqual(f"{rg.xxh64(b'a.pak|123\nb/c.pak|456\n', 0):016X}", "D0EDAC1A4ED60B14")
+        # Multi-stripe (>32 bytes) official xxHash64 sanity buffer vectors
+        buf = bytearray(101)
+        bg = 2654435761
+        for i in range(101):
+            buf[i] = (bg >> 24) & 0xFF
+            bg = (bg * bg) & 0xFFFFFFFF
+        self.assertEqual(f"{rg.xxh64(bytes(buf[:14]), 0):016X}", "CFFA8DB881BC3A3D")
+        self.assertEqual(f"{rg.xxh64(bytes(buf[:101]), 0):016X}", "0EAB543384F878AD")
+
+    def test_compute_pak_sig_sorting_case_nested_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as td:
+            # Empty dir -> ("vanilla", 0)
+            self.assertEqual(rg.compute_pak_sig(td), ("vanilla", 0))
+            self.assertEqual(rg.compute_pak_sig(os.path.join(td, "missing")), ("vanilla", 0))
+
+            # Only NOLA paks -> still ("vanilla", 0)
+            with open(os.path.join(td, "zzzzzz_Nola_P.pak"), "wb") as fh:
+                fh.write(b"x" * 999)
+            with open(os.path.join(td, "zzzzzz9_nola_test.pak"), "wb") as fh:
+                fh.write(b"y" * 500)
+            os.makedirs(os.path.join(td, "SubDir"), exist_ok=True)
+            with open(os.path.join(td, "SubDir", "ZZZZZZ_Extra_NOLA.PAK"), "wb") as fh:
+                fh.write(b"z" * 100)
+            # Non-.pak file ignored
+            with open(os.path.join(td, "readme.txt"), "wb") as fh:
+                fh.write(b"hello")
+            self.assertEqual(rg.compute_pak_sig(td), ("vanilla", 0))
+
+            # Add two third-party paks with mixed case and nested subdir matching exact vector
+            with open(os.path.join(td, "A.PAK"), "wb") as fh:
+                fh.write(b"a" * 123)
+            os.makedirs(os.path.join(td, "B"), exist_ok=True)
+            with open(os.path.join(td, "B", "C.Pak"), "wb") as fh:
+                fh.write(b"b" * 456)
+
+            sig, count = rg.compute_pak_sig(td)
+            self.assertEqual(count, 2)
+            self.assertEqual(sig, "D0EDAC1A4ED60B14")
+
+    def test_diff_only_overlay_filtering_and_denylist(self):
+        with tempfile.TemporaryDirectory() as td:
+            vanilla = os.path.join(td, "vanilla")
+            staged = os.path.join(td, "staged")
+            overlay = os.path.join(td, "overlay")
+            os.makedirs(vanilla)
+            os.makedirs(staged)
+            os.makedirs(overlay)
+
+            # Seed stale file and pack_manifest.txt in overlay
+            with open(os.path.join(overlay, "stale_old.tsv"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("stale\n")
+            with open(os.path.join(overlay, "pack_manifest.txt"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("pak_sig=OLD\n")
+
+            # Vanilla files (CRLF on one to test LF normalization)
+            with open(os.path.join(vanilla, "same.tsv"), "wb") as fh:
+                fh.write(b"k\tv\r\na\t1\r\n")
+            with open(os.path.join(vanilla, "changed.tsv"), "wb") as fh:
+                fh.write(b"k\tv\na\t1\n")
+            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+                with open(os.path.join(vanilla, denied), "wb") as fh:
+                    fh.write(b"old\n")
+
+            # Staged files
+            with open(os.path.join(staged, "same.tsv"), "wb") as fh:
+                fh.write(b"k\tv\na\t1\n")  # identical after LF normalization
+            with open(os.path.join(staged, "changed.tsv"), "wb") as fh:
+                fh.write(b"k\tv\r\na\t2\r\n")  # modified
+            with open(os.path.join(staged, "s2u_b164.tsv"), "wb") as fh:
+                fh.write(b"add\tNodeA\nrem\tNodeB\t" + b"1" * 32 + b"\n")  # new file not in vanilla
+            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+                with open(os.path.join(staged, denied), "wb") as fh:
+                    fh.write(b"MODIFIED_SHOULD_NEVER_COPY\n")
+
+            res = rg.write_overlay_diff(staged, vanilla, overlay, diff_only=True)
+            self.assertEqual(res["written"], ["changed.tsv", "s2u_b164.tsv"])
+            self.assertEqual(res["unchanged"], ["same.tsv"])
+            self.assertEqual(sorted(res["denied"]), ["flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"])
+
+            self.assertFalse(os.path.exists(os.path.join(overlay, "same.tsv")))
+            self.assertFalse(os.path.exists(os.path.join(overlay, "stale_old.tsv")))
+            self.assertTrue(os.path.isfile(os.path.join(overlay, "pack_manifest.txt")))
+            for denied in ("flags.tsv", "mc_tags.tsv", "nola_runtime.tsv", "s2x_data.rc"):
+                self.assertFalse(os.path.exists(os.path.join(overlay, denied)))
+            # Output written with normalized LF endings
+            with open(os.path.join(overlay, "changed.tsv"), "rb") as fh:
+                self.assertEqual(fh.read(), b"k\tv\na\t2\n")
+
+    def test_gen_b164_tsv_format(self):
+        tsv = gen_b164.render_tsv(
+            ["NodeAddA", "NodeAddB"],
+            [("NodeRem1", "A" * 32), ("NodeRem2", "B" * 32)],
+        )
+        self.assertEqual(
+            tsv,
+            "add\tNodeAddA\nadd\tNodeAddB\n"
+            f"rem\tNodeRem1\t{'A' * 32}\n"
+            f"rem\tNodeRem2\t{'B' * 32}\n",
+        )
+        self.assertNotIn("\r", tsv)
+
+    def test_gen_pak_mod_quests_file_and_mod_data_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            qf1 = os.path.join(td, "extra.txt")
+            with open(qf1, "w", encoding="utf-8") as fh:
+                fh.write("# comment line\n\n  CustomQuest_A  \nCustomQuest_B # inline note\n")
+            mod_data = os.path.join(td, "mod_data")
+            os.makedirs(os.path.join(mod_data, "story_mod_1"))
+            os.makedirs(os.path.join(mod_data, "weapon_mod_only"))
+            with open(os.path.join(mod_data, "story_mod_1", "mod_quests.txt"), "w", encoding="utf-8") as fh:
+                fh.write("ModStory_01\n# ignored\nModStory_02\n")
+
+            sids = gen_pak.load_mod_quests(
+                mod_quests_arg="CliQuest_1",
+                mod_quests_files=[qf1],
+                mod_data_dir=mod_data,
+            )
+            self.assertEqual(sids, {"CliQuest_1", "CustomQuest_A", "CustomQuest_B", "ModStory_01", "ModStory_02"})
+
+    def test_sync_modpack_conditional_quest_pak_decision(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir = os.path.join(td, "Stalker2")
+            mods_dir = os.path.join(game_dir, "Content", "Paks", "~mods")
+            mod_dir = os.path.join(game_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative")
+            os.makedirs(mods_dir)
+            os.makedirs(mod_dir)
+
+            # 1. Vanilla (no paks) exits cleanly without invoking refresh_gamedata or gen_pak
+            calls = []
+            def fake_runner(cmd, cwd):
+                calls.append(cmd)
+                return 0, "subtables_touched=ItemPrototypes\nchanged_tables=loot_sids.tsv\n"
+
+            res_v = sm.sync_modpack(
+                game_dir=game_dir, mods_dir=mods_dir, mod_dir=mod_dir,
+                runner=fake_runner, list_pak_fn=lambda p: [],
+            )
+            self.assertEqual(res_v["pak_sig"], "vanilla")
+            self.assertEqual(calls, [])
+
+            # 2. Non-quest mod (ItemPrototypes only): runs refresh_gamedata, SKIPS gen_pak.py
+            nonquest_pak = os.path.join(mods_dir, "weapons_pack_P.pak")
+            with open(nonquest_pak, "wb") as fh:
+                fh.write(b"w" * 1024)
+            # Pre-create stock zzzzzz_Nola_P.pak to confirm it is untouched
+            stock_nola = os.path.join(mods_dir, "zzzzzz_Nola_P.pak")
+            with open(stock_nola, "wb") as fh:
+                fh.write(b"STOCK_NOLA")
+
+            calls.clear()
+            res_nq = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=fake_runner,
+                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"],
+            )
+            self.assertFalse(res_nq["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("refresh_gamedata.py", os.path.basename(calls[0][2]))
+            self.assertTrue(os.path.isfile(os.path.join(res_nq["overlay_out"], "pack_manifest.txt")))
+            with open(stock_nola, "rb") as fh:
+                self.assertEqual(fh.read(), b"STOCK_NOLA")
+
+            # 3. QuestNodePrototypes override in mod pak: triggers gen_pak.py
+            calls.clear()
+            res_q = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=fake_runner,
+                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg"],
+            )
+            self.assertTrue(res_q["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 2)
+            self.assertIn("refresh_gamedata.py", os.path.basename(calls[0][2]))
+            self.assertIn("gen_pak.py", os.path.basename(calls[1][2]))
+
+            # 4. mod_quests.txt under <mod_dir>/mod_data/<mod>/ triggers gen_pak.py with --mod-data-dir
+            os.makedirs(os.path.join(mod_dir, "mod_data", "my_story_mod"), exist_ok=True)
+            with open(os.path.join(mod_dir, "mod_data", "my_story_mod", "mod_quests.txt"), "w", encoding="utf-8") as fh:
+                fh.write("MyStoryQuest_01\n")
+
+            calls.clear()
+            res_mq = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=fake_runner,
+                list_pak_fn=lambda p: ["Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"],
+            )
+            self.assertTrue(res_mq["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 2)
+            self.assertIn("--mod-data-dir", calls[1])
+
+            # 5. --clean-stale removes old 16-hex sig dirs while keeping current sig
+            stale_dir = os.path.join(mod_dir, "pack_data", "0123456789ABCDEF")
+            os.makedirs(stale_dir, exist_ok=True)
+            with open(os.path.join(stale_dir, "pack_manifest.txt"), "w", encoding="utf-8") as fh:
+                fh.write("pak_sig=0123456789ABCDEF\n")
+            res_clean = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                clean_stale=True,
+                dry_run=False,
+                runner=fake_runner,
+                list_pak_fn=lambda p: [],
+            )
+            self.assertEqual(res_clean["stale_removed"], ["0123456789ABCDEF"])
+            self.assertFalse(os.path.exists(stale_dir))
+            self.assertTrue(os.path.isdir(res_clean["overlay_out"]))
 
 
 if __name__ == "__main__":

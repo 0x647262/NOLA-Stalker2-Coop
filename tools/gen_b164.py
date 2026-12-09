@@ -1,4 +1,4 @@
-"""Generate src/s2n_b164_tab.inc (kQiNpcAdd[] + kQrNpc[]) from QuestNodePrototypes + ItemPrototypes."""
+"""Generate data/s2u_b164.tsv (qi_npc_add + qr_npc) from QuestNodePrototypes + ItemPrototypes."""
 from __future__ import annotations
 
 import argparse
@@ -39,10 +39,6 @@ def _walk(obj):
         for v in obj.values():
             if isinstance(v, dict):
                 yield from _walk(v)
-
-
-def _c_escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def load_quest_item_meta(gd: str) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
@@ -149,29 +145,22 @@ def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     return qi_npc_add, qr_npc
 
 
-def render_inc(qi_npc_add: List[str], qr_npc: List[Tuple[str, str]]) -> str:
-    out: List[str] = ["static const char* const kQiNpcAdd[] = {"]
-    for sid in qi_npc_add:
-        out.append(f'    "{_c_escape(sid)}",')
-    out.append("    nullptr};")
-    out.append("struct QrRow { const char* sid; const char* guid; };")
-    out.append("static const QrRow kQrNpc[] = {")
-    for sid, guid in qr_npc:
-        out.append(f'    {{"{_c_escape(sid)}", "{guid}"}},')
-    out.append("    {nullptr, nullptr}};")
-    return "\n".join(out) + "\n"
+def render_tsv(qi_npc_add: List[str], qr_npc: List[Tuple[str, str]]) -> str:
+    out: List[str] = [f"add\t{sid}\n" for sid in qi_npc_add]
+    out.extend(f"rem\t{sid}\t{guid}\n" for sid, guid in qr_npc)
+    return "".join(out)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate s2n_b164_tab.inc from GameData.")
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Generate s2u_b164.tsv from GameData.")
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata(), help="Path to GameData (or root containing Stalker2/...)")
-    ap.add_argument("--out", default=os.path.join(ROOT, "src"), help="Output directory")
+    ap.add_argument("--out", default=os.path.join(ROOT, "data", "s2u_b164.tsv"), help="Output file path or directory (defaults to data/s2u_b164.tsv)")
     ap.add_argument("--check", action="store_true", help="Compare generated output against existing file without writing")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     qi_npc_add, qr_npc = build_tables(args.gamedata)
-    content = render_inc(qi_npc_add, qr_npc)
-    target = os.path.join(args.out, "s2n_b164_tab.inc")
+    content = render_tsv(qi_npc_add, qr_npc)
+    target = args.out if args.out.lower().endswith(".tsv") else os.path.join(args.out, "s2u_b164.tsv")
 
     if args.check:
         if not os.path.isfile(target):
@@ -180,15 +169,15 @@ def main() -> int:
         with open(target, encoding="utf-8", newline="") as f:
             cur = f.read()
         if cur == content:
-            print(f"gen_b164 --check: OK ({len(qi_npc_add)} kQiNpcAdd, {len(qr_npc)} kQrNpc)")
+            print(f"gen_b164 --check: OK ({len(qi_npc_add)} add, {len(qr_npc)} rem)")
             return 0
-        print(f"gen_b164 --check: DIFF vs {target} (generated {len(qi_npc_add)} kQiNpcAdd, {len(qr_npc)} kQrNpc)")
+        print(f"gen_b164 --check: DIFF vs {target} (generated {len(qi_npc_add)} add, {len(qr_npc)} rem)")
         return 1
 
-    os.makedirs(args.out, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
     with open(target, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)
-    print(f"gen_b164: {len(qi_npc_add)} kQiNpcAdd, {len(qr_npc)} kQrNpc -> {target}")
+    print(f"gen_b164: {len(qi_npc_add)} add, {len(qr_npc)} rem -> {target}")
     return 0
 
 

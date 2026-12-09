@@ -702,18 +702,55 @@ namespace
         return (int64_t)(u.QuadPart / 10000ULL);
     }
 
-    struct VRow { double x, y, z; const char* kind; const char* sid; };
-    const VRow kVend[] = {
-#ifdef NOLA_VEND_INC
-#include NOLA_VEND_INC
-#else
-#include "s2n_vend.inc"
-#endif
-    };
+    struct VRow { double x, y, z; std::string kind; std::string sid; };
+    auto vend_table() -> const std::vector<VRow>&
+    {
+        static const std::vector<VRow> rows = [] {
+            std::vector<VRow> out;
+            std::string txt;
+            if (!x0::data("s2u_vendor.tsv", txt)) return out;
+            std::map<long long, std::vector<std::string>> cols;
+            size_t pos = 0;
+            while (pos < txt.size())
+            {
+                size_t nl = txt.find('\n', pos);
+                std::string_view line(txt.data() + pos, (nl == std::string::npos ? txt.size() : nl) - pos);
+                pos = (nl == std::string::npos) ? txt.size() : nl + 1;
+                if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+                if (line.empty()) continue;
+                std::vector<std::string_view> c;
+                size_t b = 0;
+                while (true)
+                {
+                    size_t t = line.find('\t', b);
+                    c.push_back(line.substr(b, t == std::string_view::npos ? std::string_view::npos : t - b));
+                    if (t == std::string_view::npos) break;
+                    b = t + 1;
+                }
+                if (c.size() < 5 || c[0] != "srows") continue;
+                if (c[1].size() < 2 || c[2].size() < 2 || c[1][0] != 'i' || c[2][0] != 'i') continue;
+                long long ri = std::atoll(std::string(c[1].substr(1)).c_str());
+                long long ci = std::atoll(std::string(c[2].substr(1)).c_str());
+                if (ri < 1 || ci < 1 || ci > 5) continue;
+                auto& r = cols[ri];
+                if (r.size() < 5) r.resize(5);
+                r[static_cast<size_t>(ci - 1)] = std::string(c[4]);
+            }
+            out.reserve(cols.size());
+            for (const auto& kv : cols)
+            {
+                const auto& r = kv.second;
+                out.push_back({std::atof(r[0].c_str()), std::atof(r[1].c_str()), std::atof(r[2].c_str()), r[3], r[4]});
+            }
+            return out;
+        }();
+        return rows;
+    }
     struct VPos { UObject* o; double x, y, z; };
     auto vend_pick(const std::vector<VPos>& live, const std::vector<s2nmc::Pt>& cs, double R, std::unordered_set<UObject*>& out) -> int
     {
-        return s2nmc::vend_rows(kVend, sizeof kVend / sizeof kVend[0], live, cs, R, C.natvendr, out);
+        const auto& vt = vend_table();
+        return s2nmc::vend_rows(vt.data(), vt.size(), live, cs, R, C.natvendr, out);
     }
 
     struct WRef
@@ -7464,7 +7501,7 @@ namespace
         double x = 0, y = 0, z = 0;
         if (!loc_of(a, x, y, z) || pooled(x, y)) return false;
         const double vr2 = C.natvendr * C.natvendr;
-        for (const VRow& v : kVend)
+        for (const VRow& v : vend_table())
         {
             double dx = x - v.x, dy = y - v.y;
             double h2 = dx * dx + dy * dy;
@@ -9914,7 +9951,7 @@ namespace
                     const double CR = cli_r();
                     const double R2 = (CR + C.natvendr) * (CR + C.natvendr);
                     bool any = false;
-                    for (const VRow& v : kVend) if ((v.x - mx) * (v.x - mx) + (v.y - my) * (v.y - my) <= R2) { any = true; break; }
+                    for (const VRow& v : vend_table()) if ((v.x - mx) * (v.x - mx) + (v.y - my) * (v.y - my) <= R2) { any = true; break; }
                     if (any)
                         for (UObject* o : K.idxList)
                         {

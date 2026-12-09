@@ -1,4 +1,4 @@
-"""Generate data/s2u_vendor.tsv (srows only), src/s2n_vend.inc, and data/s2u_trade.tsv from GameData."""
+"""Generate data/s2u_vendor.tsv (srows only) and data/s2u_trade.tsv from GameData."""
 from __future__ import annotations
 
 import argparse
@@ -170,34 +170,23 @@ def render_vendor_tsv(rows: List[Tuple[int, int, int, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_vendor_inc(rows: List[Tuple[int, int, int, str, str]]) -> str:
-    return "".join(f'{{{x}, {y}, {z}, "{kind}", "{sid}"}},\n' for x, y, z, kind, sid in rows)
-
-
 def render_trade_tsv(rows: List[Tuple[str, str, str, str, str, str, str, int]]) -> str:
     return "".join(f"{g}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{tp}\t{cnt}\n" for g, st, ps, px, py, pz, tp, cnt in rows)
 
 
 def main(argv=None) -> int:
     default_out = os.path.join(ROOT, "data")
-    ap = argparse.ArgumentParser(description="Generate s2u_vendor.tsv, s2n_vend.inc, and s2u_trade.tsv from GameData")
+    ap = argparse.ArgumentParser(description="Generate s2u_vendor.tsv and s2u_trade.tsv from GameData")
     ap.add_argument("--gamedata", default=s2cfg.default_gamedata())
     ap.add_argument("--out", default=default_out)
-    ap.add_argument("--inc-out", default=None, help="Output path for s2n_vend.inc (defaults to src/s2n_vend.inc when --out is repo data/, else <out>/s2n_vend.inc)")
+    ap.add_argument("--inc-out", default=None, help="Deprecated no-op (s2n_vend.inc is no longer generated; vendors load from s2u_vendor.tsv)")
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
 
     vendor_rows, trade_rows = build(args.gamedata)
-    inc_path = args.inc_out
-    if inc_path is None:
-        if os.path.abspath(args.out) == os.path.abspath(default_out):
-            inc_path = os.path.join(ROOT, "src", "s2n_vend.inc")
-        else:
-            inc_path = os.path.join(args.out, "s2n_vend.inc")
 
     outputs = [
         (os.path.join(args.out, "s2u_vendor.tsv"), "s2u_vendor.tsv", render_vendor_tsv(vendor_rows), len(vendor_rows) * 5 + 1),
-        (inc_path, "s2n_vend.inc", render_vendor_inc(vendor_rows), len(vendor_rows)),
         (os.path.join(args.out, "s2u_trade.tsv"), "s2u_trade.tsv", render_trade_tsv(trade_rows), len(trade_rows)),
     ]
 
