@@ -5,7 +5,7 @@
 
 namespace s2m_cgc
 {
-    void feed(int mode, const std::vector<uint64_t>& keep);
-    std::string stat();
-    bool installed();
-}
+void feed(int mode, const std::vector<uint64_t> &keep);
+std::string stat();
+bool installed();
+} // namespace s2m_cgc

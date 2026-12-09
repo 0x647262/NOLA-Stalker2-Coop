@@ -6,7 +6,7 @@
 namespace lg = m01::lg;
 
 static int fails = 0;
-static void check(bool ok, const char* what)
+static void check(bool ok, const char *what)
 {
     if (!ok)
     {
@@ -39,9 +39,11 @@ int main()
     lg::hold_arm(h, false, 4000);
     check(!h.held, "arm off");
     lg::hold_arm(h, true, 5000);
-    check(lg::hold_step(h, true, true, 50, 5005, 300, 8).find("nodes=50") != std::string::npos && h.held, "high q holds");
+    check(lg::hold_step(h, true, true, 50, 5005, 300, 8).find("nodes=50") != std::string::npos && h.held,
+          "high q holds");
     check(lg::hold_step(h, true, true, 1, 5010, 300, 8).empty() && h.held, "low q starts stall timer");
-    check(lg::hold_step(h, true, true, 2, 5014, 300, 8).empty() && h.held, "low q bounce within 1..5 does not reset stall timer");
+    check(lg::hold_step(h, true, true, 2, 5014, 300, 8).empty() && h.held,
+          "low q bounce within 1..5 does not reset stall timer");
     m = lg::hold_step(h, true, true, 1, 5018, 300, 8);
     check(!h.held && m.find("qholdstall") != std::string::npos, "stalled low q releases early despite 1..5 bounce");
     std::printf("hold: %s\n", fails ? "FAIL" : "ok");

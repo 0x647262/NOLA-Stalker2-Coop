@@ -18,28 +18,60 @@ struct FlagV
 static std::map<std::string, FlagV> g_fl;
 static int g_line = 0;
 
-static double FL(const char* k, double d)
+static double FL(const char *k, double d)
 {
     auto it = g_fl.find(k);
     return it == g_fl.end() ? d : it->second.v;
 }
-static std::string FS(const char* k)
+static std::string FS(const char *k)
 {
     auto it = g_fl.find(k);
-    if (it == g_fl.end()) return "nil";
+    if (it == g_fl.end())
+        return "nil";
     return it->second.isint ? lg::inum((int64_t)it->second.v) : lg::num(it->second.v);
 }
-static void LOG(const std::string& s) { std::printf("L %d %s\n", g_line, s.c_str()); }
+static void LOG(const std::string &s)
+{
+    std::printf("L %d %s\n", g_line, s.c_str());
+}
 static const lg::Ctx C{&FL, &FS, &LOG};
 
-static bool isnil(const std::string& t) { return t == "nil"; }
-static double D(const std::string& t) { return std::strtod(t.c_str(), nullptr); }
-static std::optional<double> OD(const std::string& t) { if (isnil(t)) return std::nullopt; return D(t); }
-static std::optional<std::string> OS(const std::string& t) { if (isnil(t)) return std::nullopt; return t; }
-static std::string G(double v) { return lg::fmt("%.9g", v); }
-static std::string GO(const std::optional<double>& v) { return v ? G(*v) : std::string("nil"); }
-static std::string SO(const std::optional<std::string>& v) { return v ? *v : std::string("nil"); }
-static void R(const std::string& s) { std::printf("R %d %s\n", g_line, s.c_str()); }
+static bool isnil(const std::string &t)
+{
+    return t == "nil";
+}
+static double D(const std::string &t)
+{
+    return std::strtod(t.c_str(), nullptr);
+}
+static std::optional<double> OD(const std::string &t)
+{
+    if (isnil(t))
+        return std::nullopt;
+    return D(t);
+}
+static std::optional<std::string> OS(const std::string &t)
+{
+    if (isnil(t))
+        return std::nullopt;
+    return t;
+}
+static std::string G(double v)
+{
+    return lg::fmt("%.9g", v);
+}
+static std::string GO(const std::optional<double> &v)
+{
+    return v ? G(*v) : std::string("nil");
+}
+static std::string SO(const std::optional<std::string> &v)
+{
+    return v ? *v : std::string("nil");
+}
+static void R(const std::string &s)
+{
+    std::printf("R %d %s\n", g_line, s.c_str());
+}
 
 struct DmgEvent
 {
@@ -92,9 +124,10 @@ struct PfxT
     std::vector<double> R;
 };
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
-    if (argc < 2) return 2;
+    if (argc < 2)
+        return 2;
     std::ifstream in(argv[1]);
     std::string line;
     PupSt pup;
@@ -109,19 +142,24 @@ int main(int argc, char** argv)
     while (std::getline(in, line))
     {
         g_line++;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
         std::vector<std::string> t;
         {
             std::istringstream ss(line);
             std::string w;
-            while (ss >> w) t.push_back(w);
+            while (ss >> w)
+                t.push_back(w);
         }
-        if (t.empty()) continue;
-        const std::string& c = t[0];
+        if (t.empty())
+            continue;
+        const std::string &c = t[0];
         if (c == "F")
         {
-            if (isnil(t[2])) g_fl.erase(t[1]);
-            else g_fl[t[1]] = FlagV{D(t[2]), t[2].find_first_of(".eE") == std::string::npos};
+            if (isnil(t[2]))
+                g_fl.erase(t[1]);
+            else
+                g_fl[t[1]] = FlagV{D(t[2]), t[2].find_first_of(".eE") == std::string::npos};
         }
         else if (c == "RESET")
         {
@@ -131,8 +169,10 @@ int main(int argc, char** argv)
             ns = NsT{};
             pfx = PfxT{};
         }
-        else if (c == "fam") R(lg::pa_fam(t.size() > 1 ? t[1] : std::string()));
-        else if (c == "sec") R(lg::pa_sector(OD(t[1]), D(t[2]), D(t[3]), D(t[4])));
+        else if (c == "fam")
+            R(lg::pa_fam(t.size() > 1 ? t[1] : std::string()));
+        else if (c == "sec")
+            R(lg::pa_sector(OD(t[1]), D(t[2]), D(t[3]), D(t[4])));
         else if (c == "pick")
         {
             auto p = lg::pa_pick(C, D(t[1]), t[2], t[3] == "1", t[4] == "1", t[5] == "1", OS(t[6]));
@@ -141,23 +181,29 @@ int main(int argc, char** argv)
         else if (c == "clip")
         {
             int miss = (int)D(t[3]);
-            auto pk = lg::pa_clip(C, t[1], t[2], [&](const lg::PaEnt& e) {
+            auto pk = lg::pa_clip(C, t[1], t[2], [&](const lg::PaEnt &e) {
                 std::string full = lg::pa_path(e.rel);
                 bool ok = !(miss > 0 && (int)full.size() % miss == 0);
-                if (!ok) LOG("NOLA pupanim: clipe nao carregou " + full);
+                if (!ok)
+                    LOG("NOLA pupanim: clipe nao carregou " + full);
                 return ok;
             });
-            if (!pk) R("nil");
-            else R(std::string(pk->e->rel) + " " + pk->st + " " + (pk->e->has_nat ? G(pk->e->nat) : std::string("nil")));
+            if (!pk)
+                R("nil");
+            else
+                R(std::string(pk->e->rel) + " " + pk->st + " " + (pk->e->has_nat ? G(pk->e->nat) : std::string("nil")));
         }
         else if (c == "mv")
         {
             auto m = lg::mv_parse(t.size() > 1 ? t[1] : std::string());
             R(SO(m.c) + " " + SO(m.a) + " " + (m.f ? (m.f->empty() ? std::string("<e>") : *m.f) : std::string("nil")));
         }
-        else if (c == "life") R(SO(lg::remote_life(OS(t[1]))));
-        else if (c == "ang") R(G(lg::ang_diff(D(t[1]), D(t[2]))));
-        else if (c == "num") R(lg::num(D(t[1])));
+        else if (c == "life")
+            R(SO(lg::remote_life(OS(t[1]))));
+        else if (c == "ang")
+            R(G(lg::ang_diff(D(t[1]), D(t[2]))));
+        else if (c == "num")
+            R(lg::num(D(t[1])));
         else if (c == "pup")
         {
             double now = D(t[1]);
@@ -181,7 +227,8 @@ int main(int argc, char** argv)
             }
             if (away)
             {
-                R(pup.pos.has ? G(pup.pos.x) + " " + G(pup.pos.y) + " " + G(pup.pos.z) + " " + GO(pup.yaw) : std::string("nil nil nil ") + GO(pup.yaw));
+                R(pup.pos.has ? G(pup.pos.x) + " " + G(pup.pos.y) + " " + G(pup.pos.z) + " " + GO(pup.yaw)
+                              : std::string("nil nil nil ") + GO(pup.yaw));
                 continue;
             }
             auto v = lg::r_vel(C, pup.rvel, r, now);
@@ -198,21 +245,25 @@ int main(int argc, char** argv)
             if (o.jump)
             {
                 pup.jumpUntil = now + 1.5;
-                LOG(lg::fmt("NOLA puppet: salto de %.0f m; corpos movidos de uma vez, leitura de dano suspensa 1.5 s", o.jump_m));
+                LOG(lg::fmt("NOLA puppet: salto de %.0f m; corpos movidos de uma vez, leitura de dano suspensa 1.5 s",
+                            o.jump_m));
             }
             lg::sm_stat(C, pup.sm, r.recv, now, o.step);
             R(G(pup.pos.x) + " " + G(pup.pos.y) + " " + G(pup.pos.z) + " " + GO(pup.yaw));
         }
-        else if (c == "tjump") tgt.jumpUntil = D(t[1]);
-        else if (c == "tquiet") tgt.quiet = lg::Quiet{D(t[1]), D(t[2]), D(t[3]), D(t[4])};
-        else if (c == "tshot") tgt.shot = lg::Shot{D(t[1]), D(t[2]), D(t[3]), D(t[4]), D(t[5]), D(t[6]), D(t[7])};
+        else if (c == "tjump")
+            tgt.jumpUntil = D(t[1]);
+        else if (c == "tquiet")
+            tgt.quiet = lg::Quiet{D(t[1]), D(t[2]), D(t[3]), D(t[4])};
+        else if (c == "tshot")
+            tgt.shot = lg::Shot{D(t[1]), D(t[2]), D(t[3]), D(t[4]), D(t[5]), D(t[6]), D(t[7])};
         else if (c == "tgt")
         {
             double now = D(t[1]), hp = D(t[2]);
             double px = D(t[3]), py = D(t[4]), pz = D(t[5]);
             if (tgt.ref && hp < *tgt.ref - 0.05)
             {
-                Dmg& Dm = tgt.dmg;
+                Dmg &Dm = tgt.dmg;
                 double amount = (*tgt.ref - hp) * FL("dmgscale", 1);
                 lg::HitIn hi;
                 hi.ref = *tgt.ref;
@@ -228,17 +279,21 @@ int main(int argc, char** argv)
                 if (why)
                 {
                     Dm.dropped++;
-                    if (Dm.dropped <= 20 || Dm.dropped % 50 == 0) LOG(lg::fmt("NOLA target: dano %.1f IGNORADO (%s) ignorados=%d", amount, why->c_str(), (int)Dm.dropped));
+                    if (Dm.dropped <= 20 || Dm.dropped % 50 == 0)
+                        LOG(lg::fmt("NOLA target: dano %.1f IGNORADO (%s) ignorados=%d", amount, why->c_str(),
+                                    (int)Dm.dropped));
                 }
                 else
                 {
                     Dm.seq++;
                     Dm.total += amount;
                     Dm.list.push_back(DmgEvent{Dm.seq, amount, now});
-                    LOG(lg::fmt("NOLA target: DANO seq=%d %.1f (hp %.1f -> %.1f) total=%.1f vivo=%s", (int)Dm.seq, amount, *tgt.ref, hp, Dm.total, "true"));
+                    LOG(lg::fmt("NOLA target: DANO seq=%d %.1f (hp %.1f -> %.1f) total=%.1f vivo=%s", (int)Dm.seq,
+                                amount, *tgt.ref, hp, Dm.total, "true"));
                 }
             }
-            if (hp < lg::kTgtHp - 0.05) hp = lg::kTgtHp;
+            if (hp < lg::kTgtHp - 0.05)
+                hp = lg::kTgtHp;
             tgt.ref = hp;
             R(GO(tgt.ref) + " " + lg::inum(tgt.dmg.seq) + " " + G(tgt.dmg.total) + " " + lg::inum(tgt.dmg.dropped));
         }
@@ -258,74 +313,98 @@ int main(int argc, char** argv)
                 auto turn = lg::pa_turn_now(pa.pa, now);
                 lg::Mv mv = lg::mv_parse(mvs.value_or(""));
                 std::string sec = lg::pa_sector(ryaw, vx, vy, speed);
-                auto pk = lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", mv.a && *mv.a == "1", mv.f && *mv.f == "1", turn);
+                auto pk =
+                    lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", mv.a && *mv.a == "1", mv.f && *mv.f == "1", turn);
                 std::string fam = lg::pa_famc(C, wstr);
                 std::string st = lg::pa_pistol_run(C, pk.first, sec, speed, fam);
                 lg::pa_hold(C, pa.pa, st, pk.second);
                 pa.paFace = pa.pa.face;
-                auto pick = lg::pa_clip(C, *pa.pa.st, fam, [&](const lg::PaEnt& e) {
+                auto pick = lg::pa_clip(C, *pa.pa.st, fam, [&](const lg::PaEnt &e) {
                     std::string full = lg::pa_path(e.rel);
-                    if (pa.loaded.count(full)) return true;
-                    if (pa.miss.count(full)) return false;
+                    if (pa.loaded.count(full))
+                        return true;
+                    if (pa.miss.count(full))
+                        return false;
                     bool ok = !(miss > 0 && (int)full.size() % miss == 0);
-                    if (!ok) { pa.miss[full] = true; LOG("NOLA pupanim: clipe nao carregou " + full); }
-                    else pa.loaded[full] = true;
+                    if (!ok)
+                    {
+                        pa.miss[full] = true;
+                        LOG("NOLA pupanim: clipe nao carregou " + full);
+                    }
+                    else
+                        pa.loaded[full] = true;
                     return ok;
                 });
                 if (!pick)
                 {
                     pa.clipBad++;
-                    LOG(lg::fmt("NOLA pupanim: estado %s familia %s sem clipe (falha %d)%s", pa.pa.st->c_str(), fam.c_str(), pa.clipBad, pa.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
+                    LOG(lg::fmt("NOLA pupanim: estado %s familia %s sem clipe (falha %d)%s", pa.pa.st->c_str(),
+                                fam.c_str(), pa.clipBad,
+                                pa.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
                 }
                 else
                 {
-                    const lg::PaEnt& e = *pick->e;
+                    const lg::PaEnt &e = *pick->e;
                     double rate = lg::pa_rate(C, e, speed);
                     std::string ck = std::string("pa:") + e.rel;
                     if (!pa.clip || ck != *pa.clip)
                     {
                         pa.clipN++;
                         if (pa.clipN <= 30 || pa.clipN % 50 == 0 || pa.clipBad == 5)
-                            LOG(lg::fmt("NOLA pupanim: estado %s -> %s (clipe de %s, familia %s, v=%.0f dir=%s agach=%s mira=%s queda=%s giro=%s olhar=%s ritmo=%.2f) %s ok=%s montagem=%s%s%s",
-                                        SO(pa.paLog).c_str(), pa.pa.st->c_str(), pick->st.c_str(), fam.c_str(), speed, sec.c_str(), SO(mv.c).c_str(), SO(mv.a).c_str(), SO(mv.f).c_str(),
-                                        SO(turn).c_str(), pa.pa.face->c_str(), rate, lg::leaf_of(e.rel, '/').c_str(), "true", "true", "", pa.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
+                            LOG(lg::fmt(
+                                "NOLA pupanim: estado %s -> %s (clipe de %s, familia %s, v=%.0f dir=%s agach=%s "
+                                "mira=%s queda=%s giro=%s olhar=%s ritmo=%.2f) %s ok=%s montagem=%s%s%s",
+                                SO(pa.paLog).c_str(), pa.pa.st->c_str(), pick->st.c_str(), fam.c_str(), speed,
+                                sec.c_str(), SO(mv.c).c_str(), SO(mv.a).c_str(), SO(mv.f).c_str(), SO(turn).c_str(),
+                                pa.pa.face->c_str(), rate, lg::leaf_of(e.rel, '/').c_str(), "true", "true", "",
+                                pa.clipBad == 5 ? " -> clipes desligados para este corpo" : ""));
                         pa.clip = ck;
                         pa.rate = rate;
                         pa.paLog = pa.pa.st;
                     }
-                    else if (std::fabs(rate - pa.rate.value_or(1)) > 0.15) pa.rate = rate;
+                    else if (std::fabs(rate - pa.rate.value_or(1)) > 0.15)
+                        pa.rate = rate;
                 }
             }
-            R(SO(pa.pa.st) + " " + SO(pa.pa.face) + " " + SO(pa.clip) + " " + GO(pa.rate) + " " + lg::inum(pa.clipBad) + " " + SO(pa.paFace));
+            R(SO(pa.pa.st) + " " + SO(pa.pa.face) + " " + SO(pa.clip) + " " + GO(pa.rate) + " " + lg::inum(pa.clipBad) +
+              " " + SO(pa.paFace));
         }
-        else if (c == "nsk") ns.K = lg::Mover{};
+        else if (c == "nsk")
+            ns.K = lg::Mover{};
         else if (c == "nss")
         {
-            bool ok = lg::ns_sample(C, ns.K, D(t[1]), D(t[2]), D(t[3]), OD(t[4]), OD(t[5]), D(t[6]), OD(t[7]), OD(t[8]), OD(t[9]), t[10] == "1");
+            bool ok = lg::ns_sample(C, ns.K, D(t[1]), D(t[2]), D(t[3]), OD(t[4]), OD(t[5]), D(t[6]), OD(t[7]), OD(t[8]),
+                                    OD(t[9]), t[10] == "1");
             R(ok ? "true" : "false");
         }
         else if (c == "nsd")
         {
             double now = D(t[1]);
             std::optional<double> cur;
-            if (ns.K.yaw) cur = D(t[5]);
+            if (ns.K.yaw)
+                cur = D(t[5]);
             lg::DriveOut o = lg::ns_drive(C, ns.nb, ns.s, ns.K, D(t[2]), D(t[3]), D(t[4]), cur, now);
-            if (!o.ok) R("false");
+            if (!o.ok)
+                R("false");
             else
-                R(std::string("true ") + (o.snap ? G(o.sx) + "," + G(o.sy) + "," + G(o.sz) : std::string("-")) + " " + G(o.vx) + " " + G(o.vy) + " " + G(o.vz) + " " +
-                  (o.rot ? G(o.yaw) : std::string("-")) + " " + lg::inum(ns.s.dr) + " " + lg::inum(ns.s.sn) + " " + G(ns.s.emax));
+                R(std::string("true ") + (o.snap ? G(o.sx) + "," + G(o.sy) + "," + G(o.sz) : std::string("-")) + " " +
+                  G(o.vx) + " " + G(o.vy) + " " + G(o.vz) + " " + (o.rot ? G(o.yaw) : std::string("-")) + " " +
+                  lg::inum(ns.s.dr) + " " + lg::inum(ns.s.sn) + " " + G(ns.s.emax));
         }
         else if (c == "pfx")
         {
             double now = D(t[1]);
             auto path = OS(t[2]);
             std::optional<int64_t> uid;
-            if (!isnil(t[3])) uid = (int64_t)D(t[3]);
+            if (!isnil(t[3]))
+                uid = (int64_t)D(t[3]);
             double ax = D(t[4]), ay = D(t[5]), az = D(t[6]), wx = D(t[7]), wy = D(t[8]), speed = D(t[9]);
             double f = std::sqrt((ax - wx) * (ax - wx) + (ay - wy) * (ay - wy));
-            R(lg::pfx_tick(C, pfx.H, pfx.R, path, uid, f, ax, ay, az, speed, now) == lg::Pfx::recycle ? "true" : "false");
+            R(lg::pfx_tick(C, pfx.H, pfx.R, path, uid, f, ax, ay, az, speed, now) == lg::Pfx::recycle ? "true"
+                                                                                                      : "false");
         }
-        else R("?" + c);
+        else
+            R("?" + c);
     }
     return 0;
 }

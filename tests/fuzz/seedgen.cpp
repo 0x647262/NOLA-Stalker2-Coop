@@ -6,72 +6,76 @@
 
 namespace sg
 {
-    using namespace s2r;
-    using js::V;
+using namespace s2r;
+using js::V;
 
-    struct Rec
+struct Rec
+{
+    std::string b;
+    void add(int route, int who, int dt, std::string_view dg)
     {
-        std::string b;
-        void add(int route, int who, int dt, std::string_view dg)
-        {
-            if (dg.size() > 0xFFFF) dg = dg.substr(0, 0xFFFF);
-            b.push_back((char)((route & 3) | ((who & 3) << 2) | ((dt & 15) << 4)));
-            b.push_back((char)(dg.size() & 0xFF));
-            b.push_back((char)(dg.size() >> 8));
-            b.append(dg);
-        }
-    };
-
-    static std::string slurp(const std::filesystem::path& p)
-    {
-        std::ifstream f(p, std::ios::binary);
-        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (dg.size() > 0xFFFF)
+            dg = dg.substr(0, 0xFFFF);
+        b.push_back((char)((route & 3) | ((who & 3) << 2) | ((dt & 15) << 4)));
+        b.push_back((char)(dg.size() & 0xFF));
+        b.push_back((char)(dg.size() >> 8));
+        b.append(dg);
     }
+};
 
-    static int written = 0;
-    static std::filesystem::path outdir;
-
-    static void put(const char* name, const Rec& r)
-    {
-        std::ofstream f(outdir / name, std::ios::binary);
-        f.write(r.b.data(), (std::streamsize)r.b.size());
-        ++written;
-    }
-
-    static std::vector<std::string> split(const std::string& txt, double now)
-    {
-        proto::Sender s;
-        proto::AppCache have;
-        std::vector<std::string> out;
-        std::string msg;
-        s.split(txt, now, have, out, msg);
-        return out;
-    }
-
-    static std::string sxc(uint64_t wid, uint32_t i, std::string_view data)
-    {
-        std::string d = "S2";
-        d.push_back((char)proto::PROTO);
-        d.push_back((char)proto::T_SXC);
-        for (int s = 0; s < 8; ++s) d.push_back((char)(wid >> (8 * s)));
-        for (int s = 0; s < 4; ++s) d.push_back((char)(i >> (8 * s)));
-        d.append(data);
-        return d;
-    }
-
-    static uint32_t crc32(std::string_view s)
-    {
-        uint32_t c = 0xFFFFFFFFu;
-        for (unsigned char ch : s)
-        {
-            c ^= ch;
-            for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-        }
-        return ~c;
-    }
+static std::string slurp(const std::filesystem::path &p)
+{
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-int main(int argc, char** argv)
+static int written = 0;
+static std::filesystem::path outdir;
+
+static void put(const char *name, const Rec &r)
+{
+    std::ofstream f(outdir / name, std::ios::binary);
+    f.write(r.b.data(), (std::streamsize)r.b.size());
+    ++written;
+}
+
+static std::vector<std::string> split(const std::string &txt, double now)
+{
+    proto::Sender s;
+    proto::AppCache have;
+    std::vector<std::string> out;
+    std::string msg;
+    s.split(txt, now, have, out, msg);
+    return out;
+}
+
+static std::string sxc(uint64_t wid, uint32_t i, std::string_view data)
+{
+    std::string d = "S2";
+    d.push_back((char)proto::PROTO);
+    d.push_back((char)proto::T_SXC);
+    for (int s = 0; s < 8; ++s)
+        d.push_back((char)(wid >> (8 * s)));
+    for (int s = 0; s < 4; ++s)
+        d.push_back((char)(i >> (8 * s)));
+    d.append(data);
+    return d;
+}
+
+static uint32_t crc32(std::string_view s)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (unsigned char ch : s)
+    {
+        c ^= ch;
+        for (int k = 0; k < 8; ++k)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+} // namespace sg
+
+int main(int argc, char **argv)
 {
     using namespace sg;
     if (argc < 3)
@@ -82,7 +86,8 @@ int main(int argc, char** argv)
     std::filesystem::path fx(argv[1]);
     outdir = argv[2];
     std::filesystem::create_directories(outdir);
-    std::string a_out = slurp(fx / "A_out.json"), b_in = slurp(fx / "B_in.json"), a_in = slurp(fx / "A_in.json"), b_out = slurp(fx / "B_out.json");
+    std::string a_out = slurp(fx / "A_out.json"), b_in = slurp(fx / "B_in.json"), a_in = slurp(fx / "A_in.json"),
+                b_out = slurp(fx / "B_out.json");
     if (a_out.empty() || b_in.empty() || a_in.empty() || b_out.empty())
     {
         std::printf("FAIL fixtures missing in %s\n", argv[1]);
@@ -97,13 +102,16 @@ int main(int argc, char** argv)
 
     {
         Rec r;
-        for (auto& d : da) r.add(1, 0, 0, d);
-        for (auto& d : da2) r.add(1, 0, 2, d);
+        for (auto &d : da)
+            r.add(1, 0, 0, d);
+        for (auto &d : da2)
+            r.add(1, 0, 2, d);
         put("cl_a_stream", r);
     }
     {
         Rec r;
-        for (auto& d : db) r.add(1, 0, 0, d);
+        for (auto &d : db)
+            r.add(1, 0, 0, d);
         put("cl_b_stream", r);
     }
 
@@ -115,38 +123,40 @@ int main(int argc, char** argv)
     cfg.peer_gap = 0;
     Hub hub(cfg);
     std::vector<std::pair<int, std::string>> hub_out;
-    hub.send = [&](const std::string& dg, const sockaddr_in& to) { hub_out.push_back({(int)(ntohs(to.sin_port) - 40000), dg}); return true; };
-    hub.say = [](const std::string&) {};
-    hub.warn = [](const char*, const std::string&) {};
-    hub.view_bye = [](int, const std::string&, bool) {};
-    hub.publish = [](const Roster&) {};
+    hub.send = [&](const std::string &dg, const sockaddr_in &to) {
+        hub_out.push_back({(int)(ntohs(to.sin_port) - 40000), dg});
+        return true;
+    };
+    hub.say = [](const std::string &) {};
+    hub.warn = [](const char *, const std::string &) {};
+    hub.view_bye = [](int, const std::string &, bool) {};
+    hub.publish = [](const Roster &) {};
     {
         Rec r;
         Stats st;
         uint64_t tot = 0;
         double now = 100.0;
-        auto from = [](int i)
-        {
+        auto from = [](int i) {
             sockaddr_in a{};
             a.sin_family = AF_INET;
             a.sin_port = htons((u_short)(40000 + i));
             a.sin_addr.s_addr = htonl(0x7F000001u + (uint32_t)i);
             return a;
         };
-        for (auto& d : db)
+        for (auto &d : db)
         {
             now += 0.02;
             r.add(0, 1, 0, d);
             hub.rx(d, from(1), now, st, tot);
         }
-        for (auto& d : da)
+        for (auto &d : da)
         {
             now += 0.02;
             r.add(0, 2, 0, d);
             hub.rx(d, from(2), now, st, tot);
         }
         hub.tick(now);
-        for (auto& d : da2)
+        for (auto &d : da2)
         {
             now += 0.27;
             r.add(0, 2, 1, d);
@@ -157,9 +167,11 @@ int main(int argc, char** argv)
     }
     {
         Rec r;
-        for (auto& [who, d] : hub_out)
-            if (who == 1) r.add(1, 0, 0, d);
-        for (auto& d : da) r.add(1, 0, 0, d);
+        for (auto &[who, d] : hub_out)
+            if (who == 1)
+                r.add(1, 0, 0, d);
+        for (auto &d : da)
+            r.add(1, 0, 0, d);
         put("cl_from_hub", r);
     }
     {
@@ -200,7 +212,8 @@ int main(int argc, char** argv)
     {
         Rec r;
         std::string pkg(3000, '\0');
-        for (size_t i = 0; i < pkg.size(); ++i) pkg[i] = (char)(i * 7 + 3);
+        for (size_t i = 0; i < pkg.size(); ++i)
+            pkg[i] = (char)(i * 7 + 3);
         V in = V::Object();
         in.set("id", V::Str("123"));
         in.set("st", V::Str("ok"));
@@ -208,7 +221,8 @@ int main(int argc, char** argv)
         in.set("crc", V::Int((int64_t)crc32(pkg)));
         in.set("ch", V::Int((int64_t)proto::SX_CH));
         r.add(2, 0, 1, proto::pack(proto::T_SXI, in));
-        for (uint32_t i = 0; i * proto::SX_CH < pkg.size(); ++i) r.add(2, 0, 0, sxc(123, i, std::string_view(pkg).substr(i * proto::SX_CH, proto::SX_CH)));
+        for (uint32_t i = 0; i * proto::SX_CH < pkg.size(); ++i)
+            r.add(2, 0, 0, sxc(123, i, std::string_view(pkg).substr(i * proto::SX_CH, proto::SX_CH)));
         put("sx_full_transfer", r);
     }
     {
@@ -249,10 +263,12 @@ int main(int argc, char** argv)
         r.add(3, 0, 0, "10.0.0.5:27015");
         V pe;
         js::parse(a_out, pe);
-        if (const V* x1 = pe.get("x1"))
-            if (x1->t == V::string) r.add(3, 0, 0, x1->s);
+        if (const V *x1 = pe.get("x1"))
+            if (x1->t == V::string)
+                r.add(3, 0, 0, x1->s);
         put("disc_x1", r);
     }
-    std::printf("PASS wrote %d seeds to %s (A=%zu B=%zu hub_out=%zu datagrams)\n", written, argv[2], da.size(), db.size(), hub_out.size());
+    std::printf("PASS wrote %d seeds to %s (A=%zu B=%zu hub_out=%zu datagrams)\n", written, argv[2], da.size(),
+                db.size(), hub_out.size());
     return 0;
 }

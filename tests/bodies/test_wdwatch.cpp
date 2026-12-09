@@ -6,7 +6,7 @@
 namespace lg = m01::lg;
 
 static int fails = 0;
-static void check(bool ok, const char* what)
+static void check(bool ok, const char *what)
 {
     if (!ok)
     {
@@ -31,11 +31,13 @@ int main()
     check(lg::wd_watch(w, 2, 10, 140, 35).empty(), "no more samples");
     lg::wd_arm(w, 200);
     m = lg::wd_watch(w, 3, 2542, 203.5, 35);
-    check(m.find("body.puppet_woke dt_s=3.5") != std::string::npos && m.find("why=regen_hp") != std::string::npos, "stock wake by HP regen named");
+    check(m.find("body.puppet_woke dt_s=3.5") != std::string::npos && m.find("why=regen_hp") != std::string::npos,
+          "stock wake by HP regen named");
     check(lg::wd_watch(w, 0, 2542, 204, 35).empty(), "wake logged once");
     lg::wd_arm(w, 300);
     m = lg::wd_watch(w, 0, 10, 301, 35);
-    check(m.find("body.puppet_woke") != std::string::npos && m.find("why=regen_hp") == std::string::npos, "wake below 35 not blamed on regen");
+    check(m.find("body.puppet_woke") != std::string::npos && m.find("why=regen_hp") == std::string::npos,
+          "wake below 35 not blamed on regen");
     lg::wd_arm(w, 400);
     check(lg::wd_watch(w, -1, -1, 401, 35).empty(), "unknown state before 2 s quiet");
     std::printf("wdwatch: %s\n", fails ? "FAIL" : "ok");

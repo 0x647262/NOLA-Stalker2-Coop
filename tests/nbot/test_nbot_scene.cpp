@@ -8,20 +8,36 @@
 #include <vector>
 
 static int g_fail = 0, g_ok = 0;
-static void check(bool c, const std::string& what)
+static void check(bool c, const std::string &what)
 {
-    if (c) ++g_ok;
-    else { ++g_fail; std::printf("FAIL %s\n", what.c_str()); }
+    if (c)
+        ++g_ok;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL %s\n", what.c_str());
+    }
 }
 
-static cen::Row npc(const std::string& key, const std::string& cls, bool alive, bool player, bool nola, double dist)
+static cen::Row npc(const std::string &key, const std::string &cls, bool alive, bool player, bool nola, double dist)
 {
     cen::Row r("npc", key);
-    r.s("cls", cls).n("uid", 7).b("alive", alive).b("hidden", false).b("player", player).b("nola", nola).n("dist", dist).n("x", 100).n("y", -200.5).n("z", 30).b("rendered", true).n("hp", alive ? 80 : 0);
+    r.s("cls", cls)
+        .n("uid", 7)
+        .b("alive", alive)
+        .b("hidden", false)
+        .b("player", player)
+        .b("nola", nola)
+        .n("dist", dist)
+        .n("x", 100)
+        .n("y", -200.5)
+        .n("z", 30)
+        .b("rendered", true)
+        .n("hp", alive ? 80 : 0);
     return r;
 }
 
-static std::string slurp(const std::string& p)
+static std::string slurp(const std::string &p)
 {
     std::ifstream f(p, std::ios::binary);
     std::stringstream ss;
@@ -29,7 +45,7 @@ static std::string slurp(const std::string& p)
     return ss.str();
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     std::string scenes = argc > 1 ? argv[1] : "..\\..\\tools\\bench\\scenes";
 
@@ -44,8 +60,14 @@ int main(int argc, char** argv)
     cen::Row body("body", "puppet:1");
     body.n("x", 10).n("y", 11).n("z", 55).b("hidden", false);
     rows.push_back(body);
-    std::vector<std::pair<std::string, std::string>> head = {{"role", cen::jstr("host")}, {"pid", "0"}, {"views", "2"}, {"t", "12.5"}, {"wall_ms", "1700000000000"},
-                                                             {"radius", "5000"}, {"me", "[1.5,-2.5,30]"}, {"peers", "[{\"view\":1,\"x\":10,\"y\":11}]"}};
+    std::vector<std::pair<std::string, std::string>> head = {{"role", cen::jstr("host")},
+                                                             {"pid", "0"},
+                                                             {"views", "2"},
+                                                             {"t", "12.5"},
+                                                             {"wall_ms", "1700000000000"},
+                                                             {"radius", "5000"},
+                                                             {"me", "[1.5,-2.5,30]"},
+                                                             {"peers", "[{\"view\":1,\"x\":10,\"y\":11}]"}};
     std::vector<cen::Hit> hits;
     std::string text = cen::census_json(rows, head, hits, rows, 1700000000000LL, 12.5, "host");
 
@@ -55,11 +77,16 @@ int main(int argc, char** argv)
     check(c.me[0] == 1.5 && c.me[1] == -2.5 && c.me[2] == 30, "me array");
     check(c.peers.size() == 1 && c.peers[0].view == 1 && c.peers[0].x == 10, "peers");
     int npcs = 0, bodies = 0;
-    for (auto& r : c.rows) { npcs += r.fam == "npc"; bodies += r.fam == "body"; }
+    for (auto &r : c.rows)
+    {
+        npcs += r.fam == "npc";
+        bodies += r.fam == "body";
+    }
     check(npcs == 6, "6 npc rows, got " + std::to_string(npcs));
     check(bodies == 1, "1 body row");
-    for (auto& r : c.rows) check(r.fam == "npc" || r.fam == "body", "no digest/wh/inv rows leak: " + r.fam + " " + r.key);
-    const nsc::CRow* u12 = c.find("npc", "u12");
+    for (auto &r : c.rows)
+        check(r.fam == "npc" || r.fam == "body", "no digest/wh/inv rows leak: " + r.fam + " " + r.key);
+    const nsc::CRow *u12 = c.find("npc", "u12");
     check(u12 && u12->str("alive") == "false" && u12->num("hp") == 0 && u12->num("y") == -200.5, "row u12 fields");
     check(u12 && u12->str("cls") == "BP_AI_Human_Bandit_C", "row cls");
     check(c.find("*", "puppet:1") != nullptr, "any-family find");
@@ -90,14 +117,25 @@ int main(int argc, char** argv)
         h = nsc::hostiles(c, 10000, {});
         check(h.size() == 3, "player, nola puppet and dead skipped");
         nsc::Census c2 = c;
-        for (auto& r : c2.rows)
-            if (r.key == "u11") { nsc::JVal v; v.t = 's'; v.s = "none"; v.raw = "none"; r.f["ai"] = v; }
+        for (auto &r : c2.rows)
+            if (r.key == "u11")
+            {
+                nsc::JVal v;
+                v.t = 's';
+                v.s = "none";
+                v.raw = "none";
+                r.f["ai"] = v;
+            }
         check(nsc::hostiles(c2, 1000, {}).empty(), "npc without an AI controller is not a threat");
     }
 
     {
         std::vector<std::string> errs;
-        auto st = nsc::parse_scene("\xEF\xBB\xBFscene demo\n\nnote hi\r\nrequire nohostile 3000 allow=Neutral\nspawn sid=GeneralNPC_Bandit at=player+4 freeze=1 as=npc\nkill $npc\nwait census npc $npc alive=false timeout=12\ntime 12:30\nframe $npc dist=3 fov=60\nbox $npc at=1700000000000\ntp peer+150\nwait 2\nwait log NOLA.*CAIDO timeout=30\n", errs);
+        auto st = nsc::parse_scene(
+            "\xEF\xBB\xBFscene demo\n\nnote hi\r\nrequire nohostile 3000 allow=Neutral\nspawn sid=GeneralNPC_Bandit "
+            "at=player+4 freeze=1 as=npc\nkill $npc\nwait census npc $npc alive=false timeout=12\ntime 12:30\nframe "
+            "$npc dist=3 fov=60\nbox $npc at=1700000000000\ntp peer+150\nwait 2\nwait log NOLA.*CAIDO timeout=30\n",
+            errs);
         check(errs.empty(), "scene parses clean");
         check(st.size() == 11, "11 steps, got " + std::to_string(st.size()));
         if (st.size() == 11)
@@ -108,14 +146,16 @@ int main(int argc, char** argv)
             check(nsc::opt(st[2].t, "as") == "npc" && nsc::opt(st[2].t, "freeze") == "1", "spawn options");
         }
         errs.clear();
-        nsc::parse_scene("time 25:00\nspawn at=player+3\nfly away\nrequire nohostile x\nwait census npc\ntp nowhere\n", errs);
+        nsc::parse_scene("time 25:00\nspawn at=player+3\nfly away\nrequire nohostile x\nwait census npc\ntp nowhere\n",
+                         errs);
         check(errs.size() == 6, "6 bad lines rejected, got " + std::to_string(errs.size()));
         errs.clear();
         auto sd = nsc::parse_scene("@C give Medkit 2\n@D   wait log NOLA\\sLIFE timeout=6\nkey F 150\n# x\n", errs);
         check(errs.empty() && sd.size() == 3, "side prefixed scene");
         if (sd.size() == 3)
         {
-            check(sd[0].side == "C" && sd[0].op == "give" && sd[0].text == "give Medkit 2", "side C step text without prefix");
+            check(sd[0].side == "C" && sd[0].op == "give" && sd[0].text == "give Medkit 2",
+                  "side C step text without prefix");
             check(sd[1].side == "D" && sd[1].timeout == 6 && sd[1].t[2] == "NOLA\\sLIFE", "side D wait log");
             check(sd[2].side.empty() && sd[2].op == "key", "unprefixed harness key step");
         }
@@ -142,8 +182,10 @@ int main(int argc, char** argv)
         check(ox == 305 && oy == 5, "stand point degenerate");
         double cs[8][3];
         nsc::bounds_corners(10, 20, 30, 1, 2, 3, cs);
-        check(cs[0][0] == 9 && cs[0][1] == 18 && cs[0][2] == 27 && cs[7][0] == 11 && cs[7][1] == 22 && cs[7][2] == 33, "bounds corners");
-        std::vector<std::pair<bool, std::pair<double, double>>> pts = {{true, {100, 100}}, {true, {200, 300}}, {false, {9999, 9999}}};
+        check(cs[0][0] == 9 && cs[0][1] == 18 && cs[0][2] == 27 && cs[7][0] == 11 && cs[7][1] == 22 && cs[7][2] == 33,
+              "bounds corners");
+        std::vector<std::pair<bool, std::pair<double, double>>> pts = {
+            {true, {100, 100}}, {true, {200, 300}}, {false, {9999, 9999}}};
         nsc::Box b = nsc::screen_box(pts, 1366, 768);
         check(b.any && b.x0 == 100 && b.y1 == 300 && b.inFront == 2 && b.vis == 1, "screen box inside");
         pts = {{true, {-100, 0}}, {true, {100, 100}}};
@@ -167,7 +209,7 @@ int main(int argc, char** argv)
     }
 
     {
-        const char* names[] = {"corpse_loot.scene", "downed_revive.scene", "mutant_frame.scene"};
+        const char *names[] = {"corpse_loot.scene", "downed_revive.scene", "mutant_frame.scene"};
         for (auto n : names)
         {
             std::string t = slurp(scenes + "\\" + n);
@@ -175,7 +217,8 @@ int main(int argc, char** argv)
             std::vector<std::string> errs;
             auto st = nsc::parse_scene(t, errs);
             std::string e;
-            for (auto& x : errs) e += x + "; ";
+            for (auto &x : errs)
+                e += x + "; ";
             check(errs.empty() && st.size() >= 4, std::string("scene ") + n + " parses: " + e);
         }
     }

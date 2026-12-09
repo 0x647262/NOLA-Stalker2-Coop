@@ -4,9 +4,9 @@
 
 namespace x0::modsub
 {
-    void init();
-    void arm_client_load_guard();
-    void disarm_client_load_guard();
-    bool capture_all(std::vector<Entry>& out);
-    void restore_all(const std::vector<Entry>& saved);
-}
+void init();
+void arm_client_load_guard();
+void disarm_client_load_guard();
+bool capture_all(std::vector<Entry> &out);
+void restore_all(const std::vector<Entry> &saved);
+} // namespace x0::modsub

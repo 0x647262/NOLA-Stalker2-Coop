@@ -24,17 +24,18 @@ namespace fs = std::filesystem;
 using namespace s2r;
 
 static int fails = 0;
-static void check(bool ok, const char* what)
+static void check(bool ok, const char *what)
 {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    if (!ok) ++fails;
+    if (!ok)
+        ++fails;
 }
-static void put(const fs::path& p, const std::string& d)
+static void put(const fs::path &p, const std::string &d)
 {
     std::ofstream f(p, std::ios::binary);
     f << d;
 }
-static std::string get(const fs::path& p)
+static std::string get(const fs::path &p)
 {
     std::ifstream f(p, std::ios::binary);
     std::ostringstream s;
@@ -52,11 +53,12 @@ int main()
     put(req, "91760000000001\n");
     std::vector<std::string> said;
     std::vector<std::string> sent;
-    proto::SaveXfer::Send send = [&](const std::string& b) { sent.push_back(b); };
+    proto::SaveXfer::Send send = [&](const std::string &b) { sent.push_back(b); };
     {
-        proto::SaveXfer sx(d.wstring() + L"\\", [&](const std::string& s) { said.push_back(s); });
+        proto::SaveXfer sx(d.wstring() + L"\\", [&](const std::string &s) { said.push_back(s); });
         check(!fs::exists(req), "relay start removes a request left by an earlier run");
-        check(!said.empty() && said.back().find("91760000000001") != std::string::npos, "relay start says which stale request it removed");
+        check(!said.empty() && said.back().find("91760000000001") != std::string::npos,
+              "relay start says which stale request it removed");
 
         sx.tick(100.0, send);
         js::V o = js::V::Object();
@@ -86,7 +88,7 @@ int main()
     {
         fs::remove(req, ec);
         size_t n = said.size();
-        proto::SaveXfer sx(d.wstring() + L"\\", [&](const std::string& s) { said.push_back(s); });
+        proto::SaveXfer sx(d.wstring() + L"\\", [&](const std::string &s) { said.push_back(s); });
         check(said.size() == n, "relay start with no request file: nothing said");
     }
     {
@@ -94,8 +96,8 @@ int main()
         fs::create_directories(d);
         const std::string id = "91792417733373";
         std::vector<std::string> said2, sent2;
-        proto::SaveXfer::Send send2 = [&](const std::string& x) { sent2.push_back(x); };
-        proto::SaveXfer sx2(d.wstring() + L"\\", [&](const std::string& s) { said2.push_back(s); });
+        proto::SaveXfer::Send send2 = [&](const std::string &x) { sent2.push_back(x); };
+        proto::SaveXfer sx2(d.wstring() + L"\\", [&](const std::string &s) { said2.push_back(s); });
         put(d / "sx_want.txt", id + "\n");
         sx2.tick(1.0, send2);
         js::V info = js::V::Object();
@@ -110,8 +112,10 @@ int main()
         auto chunk = [&](uint64_t wid, uint32_t i, std::string payload) {
             std::string x(16, '\0');
             x[3] = (char)proto::T_SXC;
-            for (int s = 0; s < 8; ++s) x[4 + s] = (char)((wid >> (8 * s)) & 0xFF);
-            for (int s = 0; s < 4; ++s) x[12 + s] = (char)((i >> (8 * s)) & 0xFF);
+            for (int s = 0; s < 8; ++s)
+                x[4 + s] = (char)((wid >> (8 * s)) & 0xFF);
+            for (int s = 0; s < 4; ++s)
+                x[12 + s] = (char)((i >> (8 * s)) & 0xFF);
             x += std::move(payload);
             return x;
         };
@@ -144,7 +148,8 @@ int main()
         std::string comp = z::compress(big);
         std::string out;
         check(!z::decompress(comp, out, nullptr, 4096), "z::decompress rejects output exceeding max_out");
-        check(z::decompress(comp, out, nullptr, 65536) && out.size() == 65536, "z::decompress accepts output within max_out");
+        check(z::decompress(comp, out, nullptr, 65536) && out.size() == 65536,
+              "z::decompress accepts output within max_out");
     }
     {
         // Decision 3: Sender::split_n strips #MH safely inside parsed x1 and vx1 JSON strings.
@@ -160,7 +165,7 @@ int main()
         std::string raw = js::dumps(doc, true);
         proto::Sender snd;
         proto::AppCache ac;
-        std::vector<const proto::AppCache*> haves{&ac, &ac, &ac};
+        std::vector<const proto::AppCache *> haves{&ac, &ac, &ac};
         std::vector<std::string> common, hdrs;
         std::string msg;
         std::vector<std::string> strip{"MH"};
@@ -172,14 +177,18 @@ int main()
             js::V h;
             std::string uerr;
             bool ok = proto::unpack(hdrs[i], typ, h, uerr) == proto::Unpack::ok && typ == proto::T_HDR;
-            const js::V* px1 = ok ? h.get("x1") : nullptr;
-            if (i == 0) check(px1 && px1->s == "#NN:t1", "view 0 header stripped trailing #MH from x1 safely");
-            if (i == 1) check(px1 && px1->s == "#NN:v0#AS:1", "view 1 header stripped #MH from vx1[0] safely");
-            if (i == 2) check(px1 && px1->s.empty(), "view 2 header stripped entire #MH from vx1[1] safely");
+            const js::V *px1 = ok ? h.get("x1") : nullptr;
+            if (i == 0)
+                check(px1 && px1->s == "#NN:t1", "view 0 header stripped trailing #MH from x1 safely");
+            if (i == 1)
+                check(px1 && px1->s == "#NN:v0#AS:1", "view 1 header stripped #MH from vx1[0] safely");
+            if (i == 2)
+                check(px1 && px1->s.empty(), "view 2 header stripped entire #MH from vx1[1] safely");
         }
     }
     {
-        // T2a: SaveXfer over a 256 KB/s throttled link (with 40 ms one-way latency) completes with dup / recv < 0.15 and bounded in-flight.
+        // T2a: SaveXfer over a 256 KB/s throttled link (with 40 ms one-way latency) completes with dup / recv < 0.15
+        // and bounded in-flight.
         fs::path dh = d / "t2a_h", dc = d / "t2a_c";
         fs::remove_all(dh, ec);
         fs::remove_all(dc, ec);
@@ -188,16 +197,21 @@ int main()
         const std::string id = "770011";
         std::mt19937_64 rng(42);
         std::string body(256 * 1024, '\0');
-        for (char& ch : body) ch = (char)(rng() & 0xFF);
+        for (char &ch : body)
+            ch = (char)(rng() & 0xFF);
         std::string pkg = "S2SX v=1 id=" + id + " save=t2a\n" + body;
         put(dh / "sx_out.pkg", pkg);
         put(dc / "sx_want.txt", id + "\n");
 
         std::vector<std::string> sh_log, sc_log;
-        proto::SaveXfer sxh(dh.wstring() + L"\\", [&](const std::string& s) { sh_log.push_back(s); });
-        proto::SaveXfer sxc(dc.wstring() + L"\\", [&](const std::string& s) { sc_log.push_back(s); });
+        proto::SaveXfer sxh(dh.wstring() + L"\\", [&](const std::string &s) { sh_log.push_back(s); });
+        proto::SaveXfer sxc(dc.wstring() + L"\\", [&](const std::string &s) { sc_log.push_back(s); });
 
-        struct WirePkt { double deliver_at; std::string data; };
+        struct WirePkt
+        {
+            double deliver_at;
+            std::string data;
+        };
         std::deque<WirePkt> h2c, c2h;
         double h_free_at = 0.0;
         const double rate_bps = 256.0 * 1024.0;
@@ -205,14 +219,14 @@ int main()
         double now = 1.0;
         uint64_t max_asked = 0;
 
-        proto::SaveXfer::SendOk h_send = [&](const std::string& dg) -> bool {
+        proto::SaveXfer::SendOk h_send = [&](const std::string &dg) -> bool {
             double start = std::max(now, h_free_at);
             double dur = (double)dg.size() / rate_bps;
             h_free_at = start + dur;
             h2c.push_back({h_free_at + rtt_half, dg});
             return true;
         };
-        proto::SaveXfer::SendOk c_send = [&](const std::string& dg) -> bool {
+        proto::SaveXfer::SendOk c_send = [&](const std::string &dg) -> bool {
             c2h.push_back({now + rtt_half, dg});
             return true;
         };
@@ -236,7 +250,8 @@ int main()
             }
             sxh.tick_checked(now, h_send);
             sxc.tick_checked(now, c_send);
-            if (sxc.stats.asked > max_asked) max_asked = sxc.stats.asked;
+            if (sxc.stats.asked > max_asked)
+                max_asked = sxc.stats.asked;
             if (sxc.stats.done >= 1)
             {
                 completed = true;
@@ -246,12 +261,15 @@ int main()
         }
         double dup_ratio = sxc.stats.recv ? (double)sxc.stats.dup / (double)sxc.stats.recv : 1.0;
         std::printf("  [T2a 256KB/s] done=%d dur=%.2fs recv=%llu dup=%llu dup/recv=%.3f max_asked=%llu\n",
-                    (int)completed, done_at - 1.0, (unsigned long long)sxc.stats.recv, (unsigned long long)sxc.stats.dup, dup_ratio, (unsigned long long)max_asked);
+                    (int)completed, done_at - 1.0, (unsigned long long)sxc.stats.recv,
+                    (unsigned long long)sxc.stats.dup, dup_ratio, (unsigned long long)max_asked);
         check(completed && get(dc / "sx_in.pkg") == pkg, "T2a: 256 KB/s throttled SaveXfer completes byte-identical");
-        check(dup_ratio < 0.15 && max_asked <= (uint64_t)proto::SX_WIN, "T2a: 256 KB/s throttled SaveXfer dup/recv < 0.15 and inflight <= SX_WIN");
+        check(dup_ratio < 0.15 && max_asked <= (uint64_t)proto::SX_WIN,
+              "T2a: 256 KB/s throttled SaveXfer dup/recv < 0.15 and inflight <= SX_WIN");
     }
     {
-        // T2b: SaveXfer under send-limit backpressure (sender buffer holds 20 KB, rejects overflow like k_EResultLimitExceeded) backs off and completes with dup / recv < 0.15.
+        // T2b: SaveXfer under send-limit backpressure (sender buffer holds 20 KB, rejects overflow like
+        // k_EResultLimitExceeded) backs off and completes with dup / recv < 0.15.
         fs::path dh = d / "t2b_h", dc = d / "t2b_c";
         fs::remove_all(dh, ec);
         fs::remove_all(dc, ec);
@@ -260,24 +278,30 @@ int main()
         const std::string id = "770022";
         std::mt19937_64 rng(99);
         std::string body(180 * 1024, '\0');
-        for (char& ch : body) ch = (char)(rng() & 0xFF);
+        for (char &ch : body)
+            ch = (char)(rng() & 0xFF);
         std::string pkg = "S2SX v=1 id=" + id + " save=t2b\n" + body;
         put(dh / "sx_out.pkg", pkg);
         put(dc / "sx_want.txt", id + "\n");
 
-        proto::SaveXfer sxh(dh.wstring() + L"\\", [](const std::string&) {});
-        proto::SaveXfer sxc(dc.wstring() + L"\\", [](const std::string&) {});
+        proto::SaveXfer sxh(dh.wstring() + L"\\", [](const std::string &) {});
+        proto::SaveXfer sxc(dc.wstring() + L"\\", [](const std::string &) {});
 
-        struct WirePkt { double deliver_at; std::string data; };
+        struct WirePkt
+        {
+            double deliver_at;
+            std::string data;
+        };
         std::deque<WirePkt> h2c, c2h;
         double h_free_at = 0.0;
         const double rate_bps = 256.0 * 1024.0;
-        const double buf_cap_s = (20.0 * 1024.0) / rate_bps; // 20 KB send buffer -> triggers backpressure on initial 32-chunk burst
+        const double buf_cap_s =
+            (20.0 * 1024.0) / rate_bps; // 20 KB send buffer -> triggers backpressure on initial 32-chunk burst
         const double rtt_half = 0.025;
         double now = 1.0;
         uint64_t rejected = 0;
 
-        proto::SaveXfer::SendOk h_send = [&](const std::string& dg) -> bool {
+        proto::SaveXfer::SendOk h_send = [&](const std::string &dg) -> bool {
             double queued_s = std::max(0.0, h_free_at - now);
             double dur = (double)dg.size() / rate_bps;
             if (queued_s + dur > buf_cap_s)
@@ -290,7 +314,7 @@ int main()
             h2c.push_back({h_free_at + rtt_half, dg});
             return true;
         };
-        proto::SaveXfer::SendOk c_send = [&](const std::string& dg) -> bool {
+        proto::SaveXfer::SendOk c_send = [&](const std::string &dg) -> bool {
             c2h.push_back({now + rtt_half, dg});
             return true;
         };
@@ -323,8 +347,10 @@ int main()
         }
         double dup_ratio = sxc.stats.recv ? (double)sxc.stats.dup / (double)sxc.stats.recv : 1.0;
         std::printf("  [T2b backpressure] done=%d dur=%.2fs recv=%llu dup=%llu dup/recv=%.3f rej=%llu\n",
-                    (int)completed, done_at - 1.0, (unsigned long long)sxc.stats.recv, (unsigned long long)sxc.stats.dup, dup_ratio, (unsigned long long)rejected);
-        check(completed && get(dc / "sx_in.pkg") == pkg && rejected > 0, "T2b: backpressure SaveXfer handles send-limit rejections and completes byte-identical");
+                    (int)completed, done_at - 1.0, (unsigned long long)sxc.stats.recv,
+                    (unsigned long long)sxc.stats.dup, dup_ratio, (unsigned long long)rejected);
+        check(completed && get(dc / "sx_in.pkg") == pkg && rejected > 0,
+              "T2b: backpressure SaveXfer handles send-limit rejections and completes byte-identical");
         check(dup_ratio < 0.15, "T2b: backpressure SaveXfer keeps dup/recv < 0.15");
     }
     {
@@ -337,18 +363,29 @@ int main()
         const std::string id = "770033";
         std::mt19937_64 rng(7);
         std::string body(512 * 1024, '\0');
-        for (char& ch : body) ch = (char)(rng() & 0xFF);
+        for (char &ch : body)
+            ch = (char)(rng() & 0xFF);
         std::string pkg = "S2SX v=1 id=" + id + " save=t2c\n" + body;
         put(dh / "sx_out.pkg", pkg);
         put(dc / "sx_want.txt", id + "\n");
 
-        proto::SaveXfer sxh(dh.wstring() + L"\\", [](const std::string&) {});
-        proto::SaveXfer sxc(dc.wstring() + L"\\", [](const std::string&) {});
-        struct WirePkt { double deliver_at; std::string data; };
+        proto::SaveXfer sxh(dh.wstring() + L"\\", [](const std::string &) {});
+        proto::SaveXfer sxc(dc.wstring() + L"\\", [](const std::string &) {});
+        struct WirePkt
+        {
+            double deliver_at;
+            std::string data;
+        };
         std::deque<WirePkt> h2c, c2h;
         double now = 1.0;
-        proto::SaveXfer::SendOk h_send = [&](const std::string& dg) -> bool { h2c.push_back({now + 0.002, dg}); return true; };
-        proto::SaveXfer::SendOk c_send = [&](const std::string& dg) -> bool { c2h.push_back({now + 0.002, dg}); return true; };
+        proto::SaveXfer::SendOk h_send = [&](const std::string &dg) -> bool {
+            h2c.push_back({now + 0.002, dg});
+            return true;
+        };
+        proto::SaveXfer::SendOk c_send = [&](const std::string &dg) -> bool {
+            c2h.push_back({now + 0.002, dg});
+            return true;
+        };
         bool completed = false;
         double done_at = 0.0;
         for (int step = 0; step < 1000; ++step)
@@ -377,9 +414,10 @@ int main()
         }
         double dur = std::max(0.001, done_at - 1.0);
         double mbps = (double)pkg.size() / (1024.0 * 1024.0 * dur);
-        std::printf("  [T2c fast LAN] done=%d dur=%.3fs rate=%.2f MiB/s dup=%llu\n",
-                    (int)completed, dur, mbps, (unsigned long long)sxc.stats.dup);
-        check(completed && get(dc / "sx_in.pkg") == pkg && mbps >= 1.0 && sxc.stats.dup == 0, "T2c: fast LAN SaveXfer >= 1 MiB/s with 0 duplicates");
+        std::printf("  [T2c fast LAN] done=%d dur=%.3fs rate=%.2f MiB/s dup=%llu\n", (int)completed, dur, mbps,
+                    (unsigned long long)sxc.stats.dup);
+        check(completed && get(dc / "sx_in.pkg") == pkg && mbps >= 1.0 && sxc.stats.dup == 0,
+              "T2c: fast LAN SaveXfer >= 1 MiB/s with 0 duplicates");
     }
     {
         // T4: PROTO=2 fragments packets > MTU_SAFE (1150 B) immediately before any client RX (0 over_mtu).
@@ -391,8 +429,8 @@ int main()
         a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         a.sin_port = 0;
         int al = sizeof(a);
-        bind(rx, reinterpret_cast<sockaddr*>(&a), sizeof(a));
-        getsockname(rx, reinterpret_cast<sockaddr*>(&a), &al);
+        bind(rx, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+        getsockname(rx, reinterpret_cast<sockaddr *>(&a), &al);
         int rx_port = ntohs(a.sin_port);
         u_long nb = 1;
         ioctlsocket(rx, FIONBIO, &nb);
@@ -403,8 +441,8 @@ int main()
         b.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         b.sin_port = 0;
         int bl = sizeof(b);
-        bind(tmp, reinterpret_cast<sockaddr*>(&b), sizeof(b));
-        getsockname(tmp, reinterpret_cast<sockaddr*>(&b), &bl);
+        bind(tmp, reinterpret_cast<sockaddr *>(&b), sizeof(b));
+        getsockname(tmp, reinterpret_cast<sockaddr *>(&b), &bl);
         int tx_port = ntohs(b.sin_port);
         closesocket(tmp);
 
@@ -420,13 +458,14 @@ int main()
         cfg.loop_ms = 5;
         cfg.files = false;
         Net net;
-        bool started = net.start(cfg, [](const std::string&) {});
+        bool started = net.start(cfg, [](const std::string &) {});
 
         // Build a snapshot with a large uncompressible x1 tag so the compressed T_HDR exceeds MTU_SAFE (1150 B).
         std::mt19937_64 rng(2026);
         static const char kAlpha[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         std::string payload = "#BG:";
-        for (int i = 0; i < 3200; ++i) payload.push_back(kAlpha[rng() % (sizeof(kAlpha) - 1)]);
+        for (int i = 0; i < 3200; ++i)
+            payload.push_back(kAlpha[rng() % (sizeof(kAlpha) - 1)]);
         js::V doc = js::V::Object();
         doc.set("v", js::V::Int(proto::PROTO));
         doc.set("sid", js::V::Str("t4-host"));
@@ -449,7 +488,7 @@ int main()
         {
             sockaddr_in from{};
             int fl = sizeof(from);
-            int r = recvfrom(rx, rbuf.data(), (int)rbuf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+            int r = recvfrom(rx, rbuf.data(), (int)rbuf.size(), 0, reinterpret_cast<sockaddr *>(&from), &fl);
             if (r > 0)
             {
                 std::string_view dg(rbuf.data(), (size_t)r);
@@ -457,10 +496,12 @@ int main()
                 if (proto::is_frag(dg))
                 {
                     ++frag_dgs;
-                    if (ring.feed(dg, clock_s(), reasm) == 1) got_full = true;
+                    if (ring.feed(dg, clock_s(), reasm) == 1)
+                        got_full = true;
                 }
             }
-            else Sleep(2);
+            else
+                Sleep(2);
         }
         Stats st = net.stats();
         net.stop();
@@ -470,9 +511,12 @@ int main()
         std::string uerr;
         bool hdr_ok = got_full && proto::unpack(reasm, typ, hdr, uerr) == proto::Unpack::ok && typ == proto::T_HDR &&
                       hdr.get("x1") && hdr.get("x1")->s == payload;
-        std::printf("  [T4 pre-handshake frag] started=%d frag_dgs=%d max_wire=%zu reasm=%zu over_mtu=%llu frag_tx=%llu\n",
-                    (int)started, frag_dgs, max_wire, reasm.size(), (unsigned long long)st.big, (unsigned long long)st.frag_tx_msg);
-        check(started && frag_dgs >= 2 && max_wire <= proto::MTU_SAFE && reasm.size() > proto::MTU_SAFE && hdr_ok && st.big == 0 && st.frag_tx_msg >= 1,
+        std::printf(
+            "  [T4 pre-handshake frag] started=%d frag_dgs=%d max_wire=%zu reasm=%zu over_mtu=%llu frag_tx=%llu\n",
+            (int)started, frag_dgs, max_wire, reasm.size(), (unsigned long long)st.big,
+            (unsigned long long)st.frag_tx_msg);
+        check(started && frag_dgs >= 2 && max_wire <= proto::MTU_SAFE && reasm.size() > proto::MTU_SAFE && hdr_ok &&
+                  st.big == 0 && st.frag_tx_msg >= 1,
               "T4: PROTO=2 fragments > MTU_SAFE (1150 B) immediately before any client RX with 0 over_mtu");
     }
     fs::remove_all(d, ec);

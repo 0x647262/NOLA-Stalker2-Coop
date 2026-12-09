@@ -20,17 +20,24 @@ using namespace x0::in;
 static int g_fail = 0, g_pass = 0;
 static std::vector<std::string> g_log;
 
-static void check(bool ok, const std::string& what)
+static void check(bool ok, const std::string &what)
 {
-    if (ok) ++g_pass;
-    else { ++g_fail; std::printf("FAIL %s\n", what.c_str()); }
+    if (ok)
+        ++g_pass;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL %s\n", what.c_str());
+    }
 }
-static bool has_log(const std::string& sub)
+static bool has_log(const std::string &sub)
 {
-    for (auto& l : g_log) if (l.find(sub) != std::string::npos) return true;
+    for (auto &l : g_log)
+        if (l.find(sub) != std::string::npos)
+            return true;
     return false;
 }
-static std::string slurp(const char* p)
+static std::string slurp(const char *p)
 {
     std::ifstream f(p, std::ios::binary);
     std::stringstream s;
@@ -45,7 +52,10 @@ static std::wstring tmpdir()
     CreateDirectoryW(d.c_str(), nullptr);
     return d;
 }
-static const char* kind(const Val& v) { return v.k == Val::i ? "i" : v.k == Val::f ? "f" : v.k == Val::s ? "s" : "n"; }
+static const char *kind(const Val &v)
+{
+    return v.k == Val::i ? "i" : v.k == Val::f ? "f" : v.k == Val::s ? "s" : "n";
+}
 
 static int mode_defaults()
 {
@@ -53,17 +63,18 @@ static int mode_defaults()
     std::vector<std::string> logs;
     load_default_tables(F, &logs);
     std::vector<std::string> ks;
-    for (auto& [k, e] : F.m) ks.push_back(k);
+    for (auto &[k, e] : F.m)
+        ks.push_back(k);
     std::sort(ks.begin(), ks.end());
-    for (auto& k : ks)
+    for (auto &k : ks)
     {
-        auto& e = F.m[k];
+        auto &e = F.m[k];
         std::printf("%s\t%s\t%s\t%d\n", k.c_str(), kind(e.v), e.v.str().c_str(), e.lua_known ? 1 : 0);
     }
     return 0;
 }
 
-static int mode_flags(const char* path, bool all)
+static int mode_flags(const char *path, bool all)
 {
     Flags F;
     std::vector<std::string> logs;
@@ -71,28 +82,34 @@ static int mode_flags(const char* path, bool all)
     logs.clear();
     F.apply_text(slurp(path), &logs, all);
     std::vector<std::string> ks;
-    for (auto& [k, e] : F.m) ks.push_back(k);
+    for (auto &[k, e] : F.m)
+        ks.push_back(k);
     std::sort(ks.begin(), ks.end());
-    for (auto& k : ks) std::printf("V\t%s\t%s\t%s\n", k.c_str(), kind(F.m[k].v), F.m[k].v.str().c_str());
-    for (auto& l : logs) std::printf("L\t%s\n", l.c_str());
+    for (auto &k : ks)
+        std::printf("V\t%s\t%s\t%s\n", k.c_str(), kind(F.m[k].v), F.m[k].v.str().c_str());
+    for (auto &l : logs)
+        std::printf("L\t%s\n", l.c_str());
     return 0;
 }
 
-static int mode_num(const char* path)
+static int mode_num(const char *path)
 {
     std::ifstream f(path);
     std::string line;
     while (std::getline(f, line))
     {
-        if (line.empty()) continue;
+        if (line.empty())
+            continue;
         Val v;
-        if (lua_tonumber(line, v)) std::printf("%s\t%s\t%s\n", line.c_str(), kind(v), v.str().c_str());
-        else std::printf("%s\tn\tnil\n", line.c_str());
+        if (lua_tonumber(line, v))
+            std::printf("%s\t%s\t%s\n", line.c_str(), kind(v), v.str().c_str());
+        else
+            std::printf("%s\tn\tnil\n", line.c_str());
     }
     return 0;
 }
 
-static int mode_netrel(const char* path)
+static int mode_netrel(const char *path)
 {
     std::ifstream f(path, std::ios::binary);
     std::string line;
@@ -102,27 +119,33 @@ static int mode_netrel(const char* path)
     R[1].logs = &logs[1];
     while (std::getline(f, line))
     {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty()) continue;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
+            continue;
         auto c = split(line, '\t', true);
-        while (c.size() < 8) c.push_back("");
+        while (c.size() < 8)
+            c.push_back("");
         int s = c[0] == "B" ? 1 : 0;
         double t = std::strtod(c[2].c_str(), nullptr);
         bool haspid = c[3] != "-";
         std::string pid = c[3];
         bool ok = c[4] == "1";
-        const std::string& nonce = c[5];
+        const std::string &nonce = c[5];
         std::string r;
-        if (c[1] == "out") r = R[s].out(c[6], t, c[7], haspid ? &pid : nullptr, ok, nonce, 120, 40, 6, 300, false);
-        else r = R[s].x1in(c[6], t, haspid ? &pid : nullptr, ok, nonce, 6, 300, false);
+        if (c[1] == "out")
+            r = R[s].out(c[6], t, c[7], haspid ? &pid : nullptr, ok, nonce, 120, 40, 6, 300, false);
+        else
+            r = R[s].x1in(c[6], t, haspid ? &pid : nullptr, ok, nonce, 6, 300, false);
         std::printf("R\t%s\n", r.c_str());
-        for (auto& l : logs[s]) std::printf("L\t%s\n", l.c_str());
+        for (auto &l : logs[s])
+            std::printf("L\t%s\n", l.c_str());
         logs[s].clear();
     }
     return 0;
 }
 
-static void t_flags_poll(const std::wstring& dir)
+static void t_flags_poll(const std::wstring &dir)
 {
     std::wstring fp = dir + L"flags.txt";
     write_text(fp, "beacon=1\nnatnpc=1\nnatnpc=0\nzzunknown=3\nnatnpc=1\n", false);
@@ -131,36 +154,63 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("cpp_port", 0) == 1, "cpp_port default 1");
     check(fi("aggrop", -1) == 1 || flag("aggrop").k == Val::nil, "aggrop default");
     check(fi("natcover", 0) == 1, "natcover default 1");
-    check(fi("sxjoin", 0) == 1 && fi("n7", 0) == 1 && fi("csave", 0) == 1 && fi("qsync", 0) == 1 && fi("qrollback", 0) == 1 && fi("n7sv", 0) == 1, "M9 defaults 1");
+    check(fi("sxjoin", 0) == 1 && fi("n7", 0) == 1 && fi("csave", 0) == 1 && fi("qsync", 0) == 1 &&
+              fi("qrollback", 0) == 1 && fi("n7sv", 0) == 1,
+          "M9 defaults 1");
     check(fi("cpp_net", -1) == 1 && fi("netfiles", -1) == 0, "net defaults");
     check(fi("natnpc", 0) == 1, "dup last wins");
     check(fi("coopsaves", 0) == 1 && fs("coopsavedir") == "SaveGamesNOLA", "coop saves defaults");
     check(flag("zzunknown").k == Val::nil, "key without a default ignored (Lua FL[k] == nil)");
-    check(flag("fpscap").k == Val::nil && flag("fpsenemy").k == Val::nil && flag("fpsver").k == Val::nil, "fpscap removed");
-    check(fi("clmir", 0) == 1 && fi("dmgin", 0) == 1 && fi("repsync", 0) == 1 && fi("lead", 0) == 1 && fi("playergod", 1) == 0 && fi("flightrec", 1) == 0 && fi("hotreload", 1) == 0 && flag("luacmd").k == Val::nil, "default flags and safe-off dev tools");
+    check(flag("fpscap").k == Val::nil && flag("fpsenemy").k == Val::nil && flag("fpsver").k == Val::nil,
+          "fpscap removed");
+    check(fi("clmir", 0) == 1 && fi("dmgin", 0) == 1 && fi("repsync", 0) == 1 && fi("lead", 0) == 1 &&
+              fi("playergod", 1) == 0 && fi("flightrec", 1) == 0 && fi("hotreload", 1) == 0 &&
+              flag("luacmd").k == Val::nil,
+          "default flags and safe-off dev tools");
     check(fi("offanim", 0) == 1 && fi("offvb", 0) == 1 && fi("b168off", 1) == 0, "M3 flag rows");
     check(fi("uiq", 0) == 1 && fi("uiqmax", 0) == 4, "U1 uiq flag rows");
     check(fd("uimaxlife", 0) == 120.0, "UM2 uimaxlife flag row");
     check(fi("wpkg", 0) == 1 && fi("wpkgwait", 0) == 180, "S1 wpkg flag rows");
-    check(fi("wsplice", 0) == 1 && fi("wsplicewait", 0) == 120 && fi("wspos", 0) == 1 && fi("wstrip", 0) == 1, "S1 wsplice flag rows");
+    check(fi("wsplice", 0) == 1 && fi("wsplicewait", 0) == 120 && fi("wspos", 0) == 1 && fi("wstrip", 0) == 1,
+          "S1 wsplice flag rows");
     check(fi("uitut", 0) == 1 && fi("uitutwait", 0) == 2, "UM1 uitut flag rows");
-    check(fi("vaultmodsub", 0) == 1 && fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C", "ZK modsub vault flags");
-    check(fi("pupyawhold", 0) == 1 && flag("pupyawmax").k != Val::nil && flag("pupyawdone").k != Val::nil && flag("pupyawt").k != Val::nil && fi("paidlee", 1) == 0, "AN1 pupyawhold flag rows");
+    check(fi("vaultmodsub", 0) == 1 &&
+              fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C",
+          "ZK modsub vault flags");
+    check(fi("pupyawhold", 0) == 1 && flag("pupyawmax").k != Val::nil && flag("pupyawdone").k != Val::nil &&
+              flag("pupyawt").k != Val::nil && fi("paidlee", 1) == 0,
+          "AN1 pupyawhold flag rows");
     check(fi("paaimmv", 0) == 1, "AN1 paaimmv flag row");
-    check(fi("paaimdef", 0) == 1 && flag("pafire").k == Val::nil && flag("pafireh").k == Val::nil, "HS1 paaimdef flag row, pafire gone");
+    check(fi("paaimdef", 0) == 1 && flag("pafire").k == Val::nil && flag("pafireh").k == Val::nil,
+          "HS1 paaimdef flag row, pafire gone");
     check(fi("pahrelax", 0) == 1 && fi("pahrsafe", 0) == 1, "HS2 pahrelax and pahrsafe flag rows");
-    check(fi("pacwalk", 1) == 0 && fi("paladder", 0) == 1 && fi("paequip", 0) == 1 && flag("paeqt").k != Val::nil, "AN2 pacwalk paladder paequip paeqt flag rows");
-    check(fi("parl", 0) == 1 && fi("paml", 0) == 1 && fi("pahl", 0) == 1 && fi("paia", 0) == 1 && flag("pacwin").k != Val::nil && flag("pacmax").k != Val::nil && fd("pablendin", 0) == 0.2 && fd("pablendout", 0) == 0.25 && fi("avuro", 0) == 1 && fi("pablendearly", 0) == 1, "AN3 action flag rows");
+    check(fi("pacwalk", 1) == 0 && fi("paladder", 0) == 1 && fi("paequip", 0) == 1 && flag("paeqt").k != Val::nil,
+          "AN2 pacwalk paladder paequip paeqt flag rows");
+    check(fi("parl", 0) == 1 && fi("paml", 0) == 1 && fi("pahl", 0) == 1 && fi("paia", 0) == 1 &&
+              flag("pacwin").k != Val::nil && flag("pacmax").k != Val::nil && fd("pablendin", 0) == 0.2 &&
+              fd("pablendout", 0) == 0.25 && fi("avuro", 0) == 1 && fi("pablendearly", 0) == 1,
+          "AN3 action flag rows");
     check(fi("paix", 0) == 1, "IA1 interaction tap flag row");
-    check(fi("padet", 0) == 1 && fs("padetsock") == "jnt_item" && flag("padetx").k != Val::nil && flag("padetr").k != Val::nil, "SC1 padet flag rows");
+    check(fi("padet", 0) == 1 && fs("padetsock") == "jnt_item" && flag("padetx").k != Val::nil &&
+              flag("padetr").k != Val::nil,
+          "SC1 padet flag rows");
     check(fi("palean", 0) == 1, "LN1 partner lean flag row");
     check(fi("palt", 0) == 1, "LT1 corpse loot tap flag row");
-    check(fi("palthold", 0) == 1 && flag("palhmax").k != Val::nil && flag("palhstale").k != Val::nil && flag("palhwalk").k != Val::nil && flag("palhwait").k != Val::nil && flag("palhgap").k != Val::nil, "ST6 container search hold flag rows");
+    check(fi("palthold", 0) == 1 && flag("palhmax").k != Val::nil && flag("palhstale").k != Val::nil &&
+              flag("palhwalk").k != Val::nil && flag("palhwait").k != Val::nil && flag("palhgap").k != Val::nil,
+          "ST6 container search hold flag rows");
     check(fi("pavt", 0) == 1, "VT1 vault action flag row");
-    check(fi("pavtz", 0) == 1 && fd("pavtzup", 0) == 150 && fd("pavtzrate", 0) == 800 && fd("pavtzt", 0) == 0.4, "VH1 vault body lift flag rows");
-    check(fd("pavtzscan", 0) == 250 && fd("pavtzmin", 0) == 25 && fd("pavtzr", 0) == 40 && fd("pavtzramp", 0) == 60 && fd("pavtzm", 0) == 5, "VH2 vault arc lift flag rows");
-    check(fi("clqsave", 0) == 1 && fd("clqwait", 0) == 12 && fd("clqconf", 0) == 2 && fi("lscrlf", 0) == 1, "CS1 client leave save flag rows");
-    check(fi("paladclip", 0) == 1 && fd("paladv", 0) == 130 && fd("paladmin", 0) == 15 && fd("paladminr", 0) == 0.5 && fd("paladmaxr", 0) == 2 && fd("paladlen", 0) == 0.5 && fd("paladtau", 0) == 0.2 && fd("paladbi", 0) == 0.1 && fi("paladhide", 0) == 1, "LD1 ladder step clip flag rows");
+    check(fi("pavtz", 0) == 1 && fd("pavtzup", 0) == 150 && fd("pavtzrate", 0) == 800 && fd("pavtzt", 0) == 0.4,
+          "VH1 vault body lift flag rows");
+    check(fd("pavtzscan", 0) == 250 && fd("pavtzmin", 0) == 25 && fd("pavtzr", 0) == 40 && fd("pavtzramp", 0) == 60 &&
+              fd("pavtzm", 0) == 5,
+          "VH2 vault arc lift flag rows");
+    check(fi("clqsave", 0) == 1 && fd("clqwait", 0) == 12 && fd("clqconf", 0) == 2 && fi("lscrlf", 0) == 1,
+          "CS1 client leave save flag rows");
+    check(fi("paladclip", 0) == 1 && fd("paladv", 0) == 130 && fd("paladmin", 0) == 15 && fd("paladminr", 0) == 0.5 &&
+              fd("paladmaxr", 0) == 2 && fd("paladlen", 0) == 0.5 && fd("paladtau", 0) == 0.2 &&
+              fd("paladbi", 0) == 0.1 && fi("paladhide", 0) == 1,
+          "LD1 ladder step clip flag rows");
     check(fi("tgtstill", 0) == 1, "AN2 tgtstill flag row");
     check(fi("downwatch", 0) == 1, "DV2 downwatch flag row");
     check(fi("reviveheal", 0) == 1, "RV1 reviveheal flag row");
@@ -172,7 +222,8 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("corpsemc", 0) == 1, "BD1 corpsemc flag row");
     check(fi("natqg", 0) == 1, "ZK1 natqg flag row");
     check(fi("natfd", 0) == 1, "CB2 natfd flag row");
-    check(fi("qdmir", 0) == 1 && fi("qdroll1", 0) == 1 && fi("trigjoin", 0) == 1, "QS1 qdmir qdroll1 trigjoin flag rows");
+    check(fi("qdmir", 0) == 1 && fi("qdroll1", 0) == 1 && fi("trigjoin", 0) == 1,
+          "QS1 qdmir qdroll1 trigjoin flag rows");
     check(fi("buildchk", 0) == 1, "GP1 buildchk flag row default 1");
     check(fi("contall", 0) == 1, "ST3 contall flag row");
     check(fi("cbusy", 0) == 1, "CB1 cbusy flag row");
@@ -185,7 +236,8 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("qdrop", 0) == 1, "RL1 qdrop default row");
     {
         auto pl = parse_flags_text("netpeer=10.0.1.20,26.1.2.3,host-b:7799 # c\nnetlisten=7798\n");
-        check(pl.size() == 2 && pl[0].v == "10.0.1.20,26.1.2.3,host-b:7799" && pl[1].v == "7798", "MI1 netpeer address list kept whole in flags.txt");
+        check(pl.size() == 2 && pl[0].v == "10.0.1.20,26.1.2.3,host-b:7799" && pl[1].v == "7798",
+              "MI1 netpeer address list kept whole in flags.txt");
     }
     check(has_log("flags.dup key=natnpc lines=2:1,3:0,5:1 win=1"), "dup logged with line numbers");
     check(has_log("flags.summary clientalife="), "first load summary line");
@@ -206,13 +258,20 @@ static void t_flags_poll(const std::wstring& dir)
     g_log.clear();
     write_text(fp, "beacon=1\nnatnpc=1\npahitslot=MainActionSlot\n", false);
     flags_poll(32, true);
-    check(fs("pahitslot") == "MainActionSlot" && has_log("flags.change key=pahitslot from=ContextualSlot to=MainActionSlot src=file"), "HIT7 pahitslot live-read from flags.txt");
+    check(fs("pahitslot") == "MainActionSlot" &&
+              has_log("flags.change key=pahitslot from=ContextualSlot to=MainActionSlot src=file"),
+          "HIT7 pahitslot live-read from flags.txt");
     g_log.clear();
     write_text(fp, "beacon=1\nnatnpc=1\npahitslot=ContextualSlot\n", false);
     flags_poll(34, true);
-    check(fs("pahitslot") == "ContextualSlot" && has_log("flags.change key=pahitslot from=MainActionSlot to=ContextualSlot src=file"), "HIT7 pahitslot live-read back");
-    check(Flag{"paadd"}.i() == 1 && fs("paaddslot") == "ContextualSlot" && Flag{"paaddbi"}.d() == 0.2 && Flag{"paaddbo"}.d() == 0.25, "RL1 additive action layer default rows");
-    check(Flag{"pawrl"}.i() == 1 && Flag{"pawrlchr"}.i() == 1 && Flag{"pawrlhold"}.i() == 1 && Flag{"pwskel"}.i() == 1, "RL2 weapon reload clip default rows");
+    check(fs("pahitslot") == "ContextualSlot" &&
+              has_log("flags.change key=pahitslot from=MainActionSlot to=ContextualSlot src=file"),
+          "HIT7 pahitslot live-read back");
+    check(Flag{"paadd"}.i() == 1 && fs("paaddslot") == "ContextualSlot" && Flag{"paaddbi"}.d() == 0.2 &&
+              Flag{"paaddbo"}.d() == 0.25,
+          "RL1 additive action layer default rows");
+    check(Flag{"pawrl"}.i() == 1 && Flag{"pawrlchr"}.i() == 1 && Flag{"pawrlhold"}.i() == 1 && Flag{"pwskel"}.i() == 1,
+          "RL2 weapon reload clip default rows");
     // N1: unchanged flags.txt does not re-read after 5s, and external hc_hook prevents hostcfg flapping
     {
         write_text(fp, "beacon=1\ndifficulty=Hard\n", false);
@@ -223,30 +282,33 @@ static void t_flags_poll(const std::wstring& dir)
         Val extOwn = Val::S("Hard");
         bool extOn = true;
         int cbFires = 0;
-        on_flag(Mod::x0, "difficulty", [&](const std::string&, const Val&, const Val&) { ++cbFires; });
-        flags_set_hc_hook({
-            [&](const std::string& k, Val& out) -> bool {
-                if (!extOn || k != extKey) return false;
-                out = extOwn;
-                return true;
-            },
-            [&](const std::string& k, const Val& nv) {
-                if (extOn && k == extKey) extOwn = nv;
-            }
-        });
+        on_flag(Mod::x0, "difficulty", [&](const std::string &, const Val &, const Val &) { ++cbFires; });
+        flags_set_hc_hook({[&](const std::string &k, Val &out) -> bool {
+                               if (!extOn || k != extKey)
+                                   return false;
+                               out = extOwn;
+                               return true;
+                           },
+                           [&](const std::string &k, const Val &nv) {
+                               if (extOn && k == extKey)
+                                   extOwn = nv;
+                           }});
         fset("difficulty", Val::S("Easy"), "hostcfg");
         cbFires = 0;
         g_log.clear();
         // Poll 10s later with unchanged file: must not re-read or flap
         flags_poll(60, false);
-        check(fs("difficulty") == "Easy" && cbFires == 0 && !has_log("flags.change key=difficulty"), "N1 unchanged file after 10s does not flap");
+        check(fs("difficulty") == "Easy" && cbFires == 0 && !has_log("flags.change key=difficulty"),
+              "N1 unchanged file after 10s does not flap");
         // Force reload with same file: external hc_hook must keep live=Easy and not bounce
         flags_poll(61, true);
-        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Hard", "N1 forced reload skips live overwrite of session-adopted key");
+        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Hard",
+              "N1 forced reload skips live overwrite of session-adopted key");
         // Edit file mid-session: updates saved own without bouncing live Easy
         write_text(fp, "beacon=1\ndifficulty=Stalker\n", false);
         flags_poll(63, true);
-        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Stalker", "N1 mid-session edit updates hc_own without flapping live value");
+        check(fs("difficulty") == "Easy" && cbFires == 0 && extOwn.str() == "Stalker",
+              "N1 mid-session edit updates hc_own without flapping live value");
         flags_set_hc_hook({});
         fset("difficulty", Val::S("Medium"), "test_reset");
         write_text(fp, "beacon=1\nnatnpc=1\n", false);
@@ -254,25 +316,33 @@ static void t_flags_poll(const std::wstring& dir)
     }
 }
 
-static void t_role(const std::wstring& dir)
+static void t_role(const std::wstring &dir)
 {
     std::wstring fp = dir + L"flags.txt";
     write_text(fp, "beacon=1\nrelfoe=1\n", false);
     flags_poll(40, true);
     static int cbs = 0;
     static std::string cbTo;
-    on_role(Mod::x0, [](const std::string&, const std::string& to) { ++cbs; cbTo = to; });
+    on_role(Mod::x0, [](const std::string &, const std::string &to) {
+        ++cbs;
+        cbTo = to;
+    });
     check(role() == "host" && boot_role() == "host" && is_host(), "J3 boot role host");
-    check(fi("alifeoff", -1) == 0 && fi("synctime", -1) == 0 && fi("aiwatch", -1) == 1 && fi("relmir", -1) == 1, "J3 host role defaults at boot");
+    check(fi("alifeoff", -1) == 0 && fi("synctime", -1) == 0 && fi("aiwatch", -1) == 1 && fi("relmir", -1) == 1,
+          "J3 host role defaults at boot");
     check(fi("menurole", 0) == 1, "J3 menurole flag row default 1");
     check(!set_session_role("host", "same"), "J3 same role: no switch");
     g_log.clear();
     bool sw = set_session_role("client", "test join");
-    check(sw && role() == "client" && is_client() && !is_host() && boot_role() == "host", "J3 runtime switch to client");
+    check(sw && role() == "client" && is_client() && !is_host() && boot_role() == "host",
+          "J3 runtime switch to client");
     check(cbs == 1 && cbTo == "client", "J3 role callback fired once");
     check(has_log("role.switch from=host to=client why=\"test join\" boot=host"), "J3 role switch logged");
-    check(fi("alifeoff", -1) == 1 && fi("synctime", -1) == 1 && fi("syncthresh", -1) == 300 && fi("qnode", -1) == 1 && fi("emstart", -1) == 2, "J3 client role defaults applied");
-    check(fi("aiwatch", -1) == 0 && fi("relmir", -1) == 0 && fi("lockfirst", -1) == 0 && fi("qmrmhost", -1) == 0, "J3 host-only defaults back to base");
+    check(fi("alifeoff", -1) == 1 && fi("synctime", -1) == 1 && fi("syncthresh", -1) == 300 && fi("qnode", -1) == 1 &&
+              fi("emstart", -1) == 2,
+          "J3 client role defaults applied");
+    check(fi("aiwatch", -1) == 0 && fi("relmir", -1) == 0 && fi("lockfirst", -1) == 0 && fi("qmrmhost", -1) == 0,
+          "J3 host-only defaults back to base");
     flags_poll(41, true);
     check(fi("relfoe", -1) == 1, "J3 flags.txt value wins over the role default");
     check(has_log("flags.role_defaults role=client changed="), "J3 role defaults logged");
@@ -291,7 +361,7 @@ static void t_role(const std::wstring& dir)
 
 static void t_sched()
 {
-    auto& S = sched();
+    auto &S = sched();
     std::vector<std::string> seq;
     int base = (int)S.rows.size();
     every(Mod::x0, "kitT", Rate::t100, [&] { seq.push_back("kit"); }, ord::t100_kitTick);
@@ -305,7 +375,10 @@ static void t_sched()
     every(Mod::x0, "c100", Rate::t100, [&] { ++n100; });
     every(Mod::x0, "c1000", Rate::t1000, [&] { ++n1000; });
     every(Mod::x0, "cframe", Rate::frame, [&] { ++nframe; });
-    every(Mod::x0, "thrower", Rate::frame, [&] { ++nthrow; throw std::runtime_error("x"); });
+    every(Mod::x0, "thrower", Rate::frame, [&] {
+        ++nthrow;
+        throw std::runtime_error("x");
+    });
     int gated = 0;
     every(Mod::bodies, "gated", Rate::frame, [&] { ++gated; });
     S.active = [](Mod m) { return m != Mod::bodies; };
@@ -319,7 +392,8 @@ static void t_sched()
     S.tick(t);
     seq.clear();
     n50 = n100 = n1000 = nframe = 0;
-    for (int i = 1; i <= 600; ++i) S.tick(t + i / 60.0);
+    for (int i = 1; i <= 600; ++i)
+        S.tick(t + i / 60.0);
     check(nframe == 600, "frame rows every tick");
     check(n50 >= 199 && n50 <= 201, "t50 cadence " + std::to_string(n50));
     check(n100 >= 99 && n100 <= 101, "t100 cadence " + std::to_string(n100));
@@ -330,14 +404,25 @@ static void t_sched()
     check(n50 == beforeUrg + 1, "io_urgent fires t50 on next frame");
     check(nthrow == 5, "thrower off after x0errmax " + std::to_string(nthrow));
     check(gated == 0, "inactive module rows skipped");
-    check(seq.size() >= 6 && seq[0] == "join" && seq[1] == "rb" && seq[2] == "qin" && seq[3] == "cu" && seq[4] == "kit" && seq[5] == "qi", "row order join rb questIn catchupIn kit qi:" + [&] { std::string r; for (size_t i = 0; i < seq.size() && i < 6; ++i) r += " " + seq[i]; return r; }());
-    check(order_of("save100") == ord::t100_joinTick && order_of("quest100") == ord::t100_rbTick && order_of("nosuchrow") == ord::none, "order_of name table");
+    check(
+        seq.size() >= 6 && seq[0] == "join" && seq[1] == "rb" && seq[2] == "qin" && seq[3] == "cu" && seq[4] == "kit" &&
+            seq[5] == "qi",
+        "row order join rb questIn catchupIn kit qi:" + [&] {
+            std::string r;
+            for (size_t i = 0; i < seq.size() && i < 6; ++i)
+                r += " " + seq[i];
+            return r;
+        }());
+    check(order_of("save100") == ord::t100_joinTick && order_of("quest100") == ord::t100_rbTick &&
+              order_of("nosuchrow") == ord::none,
+          "order_of name table");
     bool posted = false, aft = false;
     post([&] { posted = true; });
     after(Mod::x0, -1, [&] { aft = true; });
     S.tick(t + 11);
     check(posted && aft, "post and after run");
-    for (size_t i = base; i < S.rows.size(); ++i) S.rows[i].off = true;
+    for (size_t i = base; i < S.rows.size(); ++i)
+        S.rows[i].off = true;
     S.active = nullptr;
 }
 
@@ -351,14 +436,31 @@ static void t_ref()
     r.name = 42;
     SlotView s{true, &a, 7, false, &a, 42};
     check(ref_check(r, s), "ref ok");
-    SlotView s2 = s; s2.serial = 8; check(!ref_check(r, s2), "ref serial change");
-    SlotView s3 = s; s3.obj = nullptr; check(!ref_check(r, s3), "ref slot reused");
-    SlotView s4 = s; s4.dead = true; check(!ref_check(r, s4), "ref dead");
-    SlotView s5 = s; s5.name = 43; check(!ref_check(r, s5), "ref renamed");
-    SlotView s6 = s; s6.cls = nullptr; check(!ref_check(r, s6), "ref no class");
-    SlotView s7 = s; s7.ok = false; check(!ref_check(r, s7), "ref slot gone");
-    Ref r0 = r; r0.serial = 0; SlotView s8 = s; s8.serial = 99; check(ref_check(r0, s8), "ref serial 0 not compared");
-    Ref rn; check(!ref_check(rn, s), "ref empty");
+    SlotView s2 = s;
+    s2.serial = 8;
+    check(!ref_check(r, s2), "ref serial change");
+    SlotView s3 = s;
+    s3.obj = nullptr;
+    check(!ref_check(r, s3), "ref slot reused");
+    SlotView s4 = s;
+    s4.dead = true;
+    check(!ref_check(r, s4), "ref dead");
+    SlotView s5 = s;
+    s5.name = 43;
+    check(!ref_check(r, s5), "ref renamed");
+    SlotView s6 = s;
+    s6.cls = nullptr;
+    check(!ref_check(r, s6), "ref no class");
+    SlotView s7 = s;
+    s7.ok = false;
+    check(!ref_check(r, s7), "ref slot gone");
+    Ref r0 = r;
+    r0.serial = 0;
+    SlotView s8 = s;
+    s8.serial = 99;
+    check(ref_check(r0, s8), "ref serial 0 not compared");
+    Ref rn;
+    check(!ref_check(rn, s), "ref empty");
 }
 
 static void t_data()
@@ -366,14 +468,16 @@ static void t_data()
     auto names = data_res_names();
     check(names.size() >= 19, "embedded resources " + std::to_string(names.size()));
     int d1Count = 0;
-    for (auto& n : names)
+    for (auto &n : names)
     {
         std::string t;
         check(data(n, t) && !t.empty(), "data " + n);
         size_t nl = t.find('\n');
         std::string_view hdr(t.data(), nl == std::string::npos ? t.size() : nl);
-        if (!hdr.empty() && hdr.back() == '\r') hdr.remove_suffix(1);
-        if (n.size() > 4 && n.substr(n.size() - 4) == "_TSV" && hdr.size() >= 4 && hdr.substr(hdr.size() - 4) == "\tt\tv")
+        if (!hdr.empty() && hdr.back() == '\r')
+            hdr.remove_suffix(1);
+        if (n.size() > 4 && n.substr(n.size() - 4) == "_TSV" && hdr.size() >= 4 &&
+            hdr.substr(hdr.size() - 4) == "\tt\tv")
         {
             std::vector<TsvRow> rows;
             std::string err;
@@ -389,7 +493,7 @@ static void t_data()
     check(!tsv_d1_text("#D1\tk\ts\nkey\ti\t5\n", rows, &err), "tsv mini rejects bad header");
 }
 
-static void t_bridge(const std::wstring& dir)
+static void t_bridge(const std::wstring &dir)
 {
     Bridge H, C;
     H.sid = "1700000000-42";
@@ -398,10 +502,20 @@ static void t_bridge(const std::wstring& dir)
     H.own.push_back({Mod::x0, "J", nullptr, "#J:e1|e2", true});
     H.own.push_back({Mod::x0, "@W", nullptr, "W1~rifle", true});
     Bridge::LocalIn L;
-    L.ok = true; L.x = 100.04; L.y = -20.06; L.z = 3; L.vx = 1.25; L.vy = -0.05; L.yaw = 90.44; L.pt = -12.34;
+    L.ok = true;
+    L.x = 100.04;
+    L.y = -20.06;
+    L.z = 3;
+    L.vx = 1.25;
+    L.vy = -0.05;
+    L.yaw = 90.44;
+    L.pt = -12.34;
     fset("netrel", Val::I(0), "test");
     std::string body = H.make_body(L, 1.5);
-    std::string want = "{\"v\":2,\"sid\":\"1700000000-42\",\"f\":1,\"t\":1.500,\"x\":100.0,\"y\":-20.1,\"z\":3.0,\"vx\":1.2,\"vy\":-0.1,\"yaw\":90.4,\"pt\":-12.3,\"gt\":-1.0,\"wt\":-1.0,\"wx\":-1,\"avmesh\":\"\",\"avparts\":\"\",\"x1\":\"W1~rifle#H:host,v37,c1,Medium,a1b2c3#J:e1|e2\",\"shots\":\"\",\"need\":\"\",\"apps\":[],\"npcs\":[]}";
+    std::string want =
+        "{\"v\":2,\"sid\":\"1700000000-42\",\"f\":1,\"t\":1.500,\"x\":100.0,\"y\":-20.1,\"z\":3.0,\"vx\":1.2,\"vy\":-0."
+        "1,\"yaw\":90.4,\"pt\":-12.3,\"gt\":-1.0,\"wt\":-1.0,\"wx\":-1,\"avmesh\":\"\",\"avparts\":\"\",\"x1\":\"W1~"
+        "rifle#H:host,v37,c1,Medium,a1b2c3#J:e1|e2\",\"shots\":\"\",\"need\":\"\",\"apps\":[],\"npcs\":[]}";
     check(body == want, "make_body format\n got  " + body + "\n want " + want);
     char lua[512];
     std::snprintf(lua, sizeof lua, "%.1f %.1f %.1f %.1f", 100.04, -20.06, 1.25, -0.05);
@@ -412,7 +526,8 @@ static void t_bridge(const std::wstring& dir)
     check(C.snap.x == 100.0 && C.snap.y == -20.1 && C.snap.yaw == 90.4 && C.snap.t == 1.5, "take_in numbers");
     check(C.snap.x1raw == "W1~rifle#H:host,v37,c1,Medium,a1b2c3#J:e1|e2", "take_in x1");
     check(C.snap.sid == "1700000000-42", "take_in sid");
-    check(C.peer.p.state == Peer::up && C.peer.p.role == "host" && C.peer.p.nonce == "a1b2c3" && !C.peer.p.live, "peer up, not live yet");
+    check(C.peer.p.state == Peer::up && C.peer.p.role == "host" && C.peer.p.nonce == "a1b2c3" && !C.peer.p.live,
+          "peer up, not live yet");
     std::string b2 = H.make_body(L, 1.6);
     C.take_in(b2, 1.7, ch);
     check(ch && C.peer.p.live && C.snap.seq == 2, "peer live after second t");
@@ -420,21 +535,35 @@ static void t_bridge(const std::wstring& dir)
     check(!ch && C.snap.seq == 2, "same t not new");
     C.take_in("{\"v\":1,\"t\":1}", 1.9, ch);
     check(!ch && C.proto_err == "remote_v=1 local_v=2", "proto error text");
-    check(!C.logs.empty() && C.logs.back().rfind("net.proto_err view=0 remote_v=1 local_v=2 act=ignore", 0) == 0, "proto error log");
+    check(!C.logs.empty() && C.logs.back().rfind("net.proto_err view=0 remote_v=1 local_v=2 act=ignore", 0) == 0,
+          "proto error log");
     std::string q;
     bool qhas = false;
     H.mbox.on = [] { return true; };
-    H.mbox.put = [&](std::string s) { q = std::move(s); qhas = true; };
-    H.mbox.get = [&](std::string& s) { s = std::string("{\"v\":2,\"sid\":\"z\",\"f\":1,\"t\":3.000,\"x\":1.0,\"y\":2.0,\"z\":3.0,\"vx\":0.0,\"vy\":0.0,\"yaw\":0.0,\"x1\":\"#K:a\"}") + '\x1a' + "junk"; return true; };
+    H.mbox.put = [&](std::string s) {
+        q = std::move(s);
+        qhas = true;
+    };
+    H.mbox.get = [&](std::string &s) {
+        s = std::string("{\"v\":2,\"sid\":\"z\",\"f\":1,\"t\":3.000,\"x\":1.0,\"y\":2.0,\"z\":3.0,\"vx\":0.0,\"vy\":0."
+                        "0,\"yaw\":0.0,\"x1\":\"#K:a\"}") +
+            '\x1a' + "junk";
+        return true;
+    };
     int64_t outs = H.outs;
     bool c2 = H.io_step(L, 3.1);
     check(qhas && H.outs == outs + 1 && c2 && H.snap.x1raw == "#K:a" && H.reads == 1, "mailbox io_step + 0x1A cut");
     Bridge F;
     F.sid = "s";
-    write_text(bridge_file(L"in.json"), "{\"v\":2,\"sid\":\"q\",\"f\":1,\"t\":4.000,\"x\":5.0,\"y\":6.0,\"z\":7.0,\"vx\":0.0,\"vy\":0.0,\"yaw\":0.0,\"x1\":\"\"}", false);
+    write_text(bridge_file(L"in.json"),
+               "{\"v\":2,\"sid\":\"q\",\"f\":1,\"t\":4.000,\"x\":5.0,\"y\":6.0,\"z\":7.0,\"vx\":0.0,\"vy\":0.0,\"yaw\":"
+               "0.0,\"x1\":\"\"}",
+               false);
     bool c3 = F.io_step(L, 4.0);
     std::string outj;
-    check(c3 && F.snap.z == 7.0 && read_text(bridge_file(L"out.json"), outj) && outj.rfind("{\"v\":2,\"sid\":\"s\"", 0) == 0, "file io_step");
+    check(c3 && F.snap.z == 7.0 && read_text(bridge_file(L"out.json"), outj) &&
+              outj.rfind("{\"v\":2,\"sid\":\"s\"", 0) == 0,
+          "file io_step");
     Bridge::LocalIn none;
     int64_t np = F.nopawn;
     check(!F.io_step(none, 4.1) && F.nopawn == np + 1, "no pawn: no write");
@@ -459,11 +588,29 @@ static void t_fake_pair()
     std::string h2c, c2h;
     bool h2cNew = false, c2hNew = false;
     H.mbox.on = C.mbox.on = [] { return true; };
-    H.mbox.put = [&](std::string s) { h2c = std::move(s); h2cNew = true; };
-    C.mbox.put = [&](std::string s) { c2h = std::move(s); c2hNew = true; };
+    H.mbox.put = [&](std::string s) {
+        h2c = std::move(s);
+        h2cNew = true;
+    };
+    C.mbox.put = [&](std::string s) {
+        c2h = std::move(s);
+        c2hNew = true;
+    };
     bool link = true;
-    H.mbox.get = [&](std::string& s) { if (!c2hNew || !link) return false; s = c2h; c2hNew = false; return true; };
-    C.mbox.get = [&](std::string& s) { if (!h2cNew || !link) return false; s = h2c; h2cNew = false; return true; };
+    H.mbox.get = [&](std::string &s) {
+        if (!c2hNew || !link)
+            return false;
+        s = c2h;
+        c2hNew = false;
+        return true;
+    };
+    C.mbox.get = [&](std::string &s) {
+        if (!h2cNew || !link)
+            return false;
+        s = h2c;
+        h2cNew = false;
+        return true;
+    };
     Bridge::LocalIn L;
     L.ok = true;
     std::map<std::string, int> seenJ;
@@ -472,30 +619,39 @@ static void t_fake_pair()
     {
         double t = 10 + i * 0.1;
         link = !(t >= 20 && t < 23);
-        if (i == 50) H.own[1].cache = "#J:ev1";
-        if (i == 52) H.own[1].cache = "";
-        if (i == 105) H.own[1].cache = "#J:ev2";
-        if (i == 106) H.own[1].cache = "";
+        if (i == 50)
+            H.own[1].cache = "#J:ev1";
+        if (i == 52)
+            H.own[1].cache = "";
+        if (i == 105)
+            H.own[1].cache = "#J:ev2";
+        if (i == 106)
+            H.own[1].cache = "";
         L.x = i;
         H.io_step(L, t);
         C.io_step(L, t + 0.01);
         std::string cur = C.has_merged ? std::string() : C.snap.x1;
         std::string j;
         if (x1_first(C.snap.x1, "J", j) && j != lastJ)
-            for (auto e : split_nonempty(j, '|')) seenJ[std::string(e)]++;
+            for (auto e : split_nonempty(j, '|'))
+                seenJ[std::string(e)]++;
         lastJ = j;
     }
     check(seenJ.count("ev1") == 1, "fake pair: ev1 delivered");
     check(seenJ.count("ev2") == 1, "fake pair: ev2 (sent inside the 3 s gap) delivered by netrel resend");
     check(H.nr.acked && C.nr.acked, "fake pair: both sides acked");
-    check(C.peer.p.role == "host" && H.peer.p.role == "client" && C.peer.p.live && H.peer.p.live, "fake pair: peers up and live");
+    check(C.peer.p.role == "host" && H.peer.p.role == "client" && C.peer.p.live && H.peer.p.live,
+          "fake pair: peers up and live");
     std::string hs = H.nr.ack_out;
     check(!hs.empty() && hs.rfind("#AK:bbbb02.", 0) == 0, "fake pair: host acks the client nonce");
     bool resent = false, rel10 = false;
-    for (auto& l : H.logs)
+    for (auto &l : H.logs)
     {
-        if (l.find("net.rel_resend item=J=ev2") != std::string::npos) resent = true;
-        if (l.find("net.rel10 pend=") != std::string::npos && l.find(" resend=") != std::string::npos && l.find(" ack_rx=") != std::string::npos && l.find(" ack_tx=") != std::string::npos) rel10 = true;
+        if (l.find("net.rel_resend item=J=ev2") != std::string::npos)
+            resent = true;
+        if (l.find("net.rel10 pend=") != std::string::npos && l.find(" resend=") != std::string::npos &&
+            l.find(" ack_rx=") != std::string::npos && l.find(" ack_tx=") != std::string::npos)
+            rel10 = true;
     }
     check(resent, "fake pair: resend logged");
     check(rel10, "fake pair: net.rel10 telemetry logged");
@@ -509,11 +665,12 @@ static void t_fake_pair()
     check(C.peer.p.state == Peer::silent, "fake pair: unchanged snapshots still age the peer");
 }
 
-static std::string hub_split(const std::string& body, int v)
+static std::string hub_split(const std::string &body, int v)
 {
     size_t vb = body.find(",\"vx1\":[");
     std::string base = vb == std::string::npos ? body : body.substr(0, vb) + "}";
-    if (v == 0 || vb == std::string::npos) return base;
+    if (v == 0 || vb == std::string::npos)
+        return base;
     std::vector<std::string> xs;
     size_t i = vb + 8;
     while (i < body.size() && body[i] == '"')
@@ -521,9 +678,11 @@ static std::string hub_split(const std::string& body, int v)
         size_t e = body.find('"', i + 1);
         xs.push_back(body.substr(i + 1, e - i - 1));
         i = e + 1;
-        if (i < body.size() && body[i] == ',') ++i;
+        if (i < body.size() && body[i] == ',')
+            ++i;
     }
-    if ((size_t)v > xs.size()) return base;
+    if ((size_t)v > xs.size())
+        return base;
     size_t xb = base.find("\"x1\":\"") + 6;
     size_t xe = base.find('"', xb);
     return base.substr(0, xb) + xs[(size_t)v - 1] + base.substr(xe);
@@ -554,24 +713,51 @@ static void t_views()
     ro.max = 4;
     ro.seq = 1;
     bool ros_on = true;
-    H.mbox.roster = [&](Roster& r) { if (!ros_on) return false; r = ro; return true; };
+    H.mbox.roster = [&](Roster &r) {
+        if (!ros_on)
+            return false;
+        r = ro;
+        return true;
+    };
     std::string h_out, c_out[4];
     bool c_new[4] = {false, false, false, false};
     H.mbox.on = [] { return true; };
     H.mbox.put = [&](std::string s) { h_out = std::move(s); };
-    auto with_pid = [](const std::string& s, int pid) { return "{\"v\":2,\"pid\":" + std::to_string(pid) + "," + s.substr(7); };
-    H.mbox.get = [&](std::string& s) { if (!c_new[0]) return false; s = with_pid(c_out[0], 1); c_new[0] = false; return true; };
-    H.mbox.vget = [&](int v, std::string& s) { if (v < 1 || v > 3 || !c_new[v]) return false; s = with_pid(c_out[v], v + 1); c_new[v] = false; return true; };
+    auto with_pid = [](const std::string &s, int pid) {
+        return "{\"v\":2,\"pid\":" + std::to_string(pid) + "," + s.substr(7);
+    };
+    H.mbox.get = [&](std::string &s) {
+        if (!c_new[0])
+            return false;
+        s = with_pid(c_out[0], 1);
+        c_new[0] = false;
+        return true;
+    };
+    H.mbox.vget = [&](int v, std::string &s) {
+        if (v < 1 || v > 3 || !c_new[v])
+            return false;
+        s = with_pid(c_out[v], v + 1);
+        c_new[v] = false;
+        return true;
+    };
     for (int k = 0; k < 4; ++k)
     {
         C[k].mbox.on = [] { return true; };
-        C[k].mbox.put = [&, k](std::string s) { c_out[k] = std::move(s); c_new[k] = true; };
-        C[k].mbox.get = [&, k](std::string& s) { if (h_out.empty()) return false; s = hub_split(h_out, k); return true; };
+        C[k].mbox.put = [&, k](std::string s) {
+            c_out[k] = std::move(s);
+            c_new[k] = true;
+        };
+        C[k].mbox.get = [&, k](std::string &s) {
+            if (h_out.empty())
+                return false;
+            s = hub_split(h_out, k);
+            return true;
+        };
     }
     int con0 = 0, conv[4] = {0, 0, 0, 0}, sess[4] = {0, 0, 0, 0};
-    H.cons.push_back({Mod::x0, "U", [&](std::string_view, const Snap&) { ++con0; }});
-    H.consv.push_back({Mod::x0, "U", [&](std::string_view, const Snap&, int v) { ++conv[v]; }});
-    H.sesscbs.push_back({Mod::x0, [&](int v, const Peer&) { ++sess[v]; }});
+    H.cons.push_back({Mod::x0, "U", [&](std::string_view, const Snap &) { ++con0; }});
+    H.consv.push_back({Mod::x0, "U", [&](std::string_view, const Snap &, int v) { ++conv[v]; }});
+    H.sesscbs.push_back({Mod::x0, [&](int v, const Peer &) { ++sess[v]; }});
     std::map<int, std::set<std::string>> seenJ;
     std::string dlast[4];
     Bridge::LocalIn L;
@@ -580,10 +766,14 @@ static void t_views()
     {
         double t = 50 + i * 0.1;
         L.x = i;
-        if (i == 40) jv = "#J:ev1";
-        if (i == 42) jv.clear();
-        if (i == 60) C[2].own[1].cache = "#U:u2";
-        if (i == 62) C[2].own[1].cache = "";
+        if (i == 40)
+            jv = "#J:ev1";
+        if (i == 42)
+            jv.clear();
+        if (i == 60)
+            C[2].own[1].cache = "#U:u2";
+        if (i == 62)
+            C[2].own[1].cache = "";
         H.run_producers();
         H.io_step(L, t);
         H.dispatch();
@@ -592,7 +782,8 @@ static void t_views()
             C[k].io_step(L, t + 0.01 * (k + 1));
             std::string j;
             if (x1_first(C[k].snap.x1, "J", j))
-                for (auto e : split_nonempty(j, '|')) seenJ[k].insert(std::string(e));
+                for (auto e : split_nonempty(j, '|'))
+                    seenJ[k].insert(std::string(e));
             x1_first(C[k].snap.x1, "D", dlast[k]);
         }
     }
@@ -601,8 +792,10 @@ static void t_views()
     std::set<std::string> sids;
     for (int v = 0; v < 4; ++v)
     {
-        up = up && H.vw[(size_t)v].peer.p.state == Peer::up && H.vw[(size_t)v].peer.p.live && H.vw[(size_t)v].peer.p.sessions == 1;
-        acked = acked && H.vw[(size_t)v].nr.acked && C[v].nr.acked && H.vw[(size_t)v].nr.ack_out.rfind("#AK:" + nonces[v] + ".", 0) == 0;
+        up = up && H.vw[(size_t)v].peer.p.state == Peer::up && H.vw[(size_t)v].peer.p.live &&
+             H.vw[(size_t)v].peer.p.sessions == 1;
+        acked = acked && H.vw[(size_t)v].nr.acked && C[v].nr.acked &&
+                H.vw[(size_t)v].nr.ack_out.rfind("#AK:" + nonces[v] + ".", 0) == 0;
         pids = pids && H.vw[(size_t)v].snap.pid == v + 1 && H.vw[(size_t)v].peer.p.pid == v + 1;
         sids.insert(H.vw[(size_t)v].snap.sid);
     }
@@ -610,37 +803,44 @@ static void t_views()
     check(pids, "views: pid from the relay text = view + 1");
     check(acked, "views: one NetRel per view, every client acked by its own #AK");
     bool allJ = true;
-    for (int k = 0; k < 4; ++k) allJ = allJ && seenJ[k].count("ev1") == 1;
+    for (int k = 0; k < 4; ++k)
+        allJ = allJ && seenJ[k].count("ev1") == 1;
     check(allJ, "views: a common reliable tag reaches all 4 clients");
-    check(dlast[0] == "d0" && dlast[1] == "d1" && dlast[2] == "d2" && dlast[3] == "d3", "views: personal producer, each client gets its own part (" + dlast[0] + " " + dlast[1] + " " + dlast[2] + " " + dlast[3] + ")");
-    check(con0 == 0 && conv[2] >= 1 && conv[0] == 0 && conv[1] == 0 && conv[3] == 0, "views: #U of view 2 goes to on_tag_view(view 2) only, not to the view-0 on_tag");
+    check(dlast[0] == "d0" && dlast[1] == "d1" && dlast[2] == "d2" && dlast[3] == "d3",
+          "views: personal producer, each client gets its own part (" + dlast[0] + " " + dlast[1] + " " + dlast[2] +
+              " " + dlast[3] + ")");
+    check(con0 == 0 && conv[2] >= 1 && conv[0] == 0 && conv[1] == 0 && conv[3] == 0,
+          "views: #U of view 2 goes to on_tag_view(view 2) only, not to the view-0 on_tag");
     check(sess[0] == 1 && sess[1] == 1 && sess[2] == 1 && sess[3] == 1, "views: on_view_session once per view");
     check(H.rneed.empty() && H.vx1.size() == 3, "views: vx1 carries views 1-3");
     ros_on = false;
     H.io_step(L, 80);
-    check(H.views_n() == 1 && !H.vw[1].snap.ok && !H.vw[3].snap.ok && H.vw[0].snap.ok, "views: roster off closes views 1-3, view 0 kept");
+    check(H.views_n() == 1 && !H.vw[1].snap.ok && !H.vw[3].snap.ok && H.vw[0].snap.ok,
+          "views: roster off closes views 1-3, view 0 kept");
     Bridge G;
     G.sid = "200-1";
     G.nonce = "ab0001";
     G.own.push_back({Mod::x0, "H", nullptr, "#H:host,v37,c1,Medium,ab0001", true});
     G.own.push_back({Mod::x0, "J", nullptr, "", true});
-    G.mbox.roster = [](Roster&) { return false; };
+    G.mbox.roster = [](Roster &) { return false; };
     fset("netrel", Val::I(0), "test");
     std::string fb = F.make_body(L, 90), gb = G.make_body(L, 90);
-    check(fb == gb && fb.find("vx1") == std::string::npos, "views: roster off, body byte-equal to a bridge without views");
+    check(fb == gb && fb.find("vx1") == std::string::npos,
+          "views: roster off, body byte-equal to a bridge without views");
     fset("netrel", Val::I(1), "test");
 }
 
 static void t_hub_tag()
 {
     fset("netrel", Val::I(0), "test");
-    auto mk = [](Bridge& B, bool hubp) {
+    auto mk = [](Bridge &B, bool hubp) {
         B.sid = "200-1";
         B.nonce = "ab0001";
         B.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,ab0001"); }, "", false});
         B.own.push_back({Mod::x0, "QD", [] { return std::string("#QD:h,common"); }, "", false});
         B.own.push_back({Mod::x0, "J", [] { return std::string("#J:ev1"); }, "", false});
-        if (hubp) B.own[1].pv = [](int v) { return v == 0 ? std::string("#QD:h,common") : "#QD:h,v" + std::to_string(v); };
+        if (hubp)
+            B.own[1].pv = [](int v) { return v == 0 ? std::string("#QD:h,common") : "#QD:h,v" + std::to_string(v); };
     };
     Bridge P, Q;
     mk(P, true);
@@ -653,8 +853,14 @@ static void t_hub_tag()
     ro.on = true;
     ro.max = 3;
     ro.seq = 1;
-    P.mbox.roster = [&](Roster& r) { r = ro; return true; };
-    Q.mbox.roster = [&](Roster& r) { r = ro; return true; };
+    P.mbox.roster = [&](Roster &r) {
+        r = ro;
+        return true;
+    };
+    Q.mbox.roster = [&](Roster &r) {
+        r = ro;
+        return true;
+    };
     P.ros = ro;
     Q.ros = ro;
     P.run_producers();
@@ -662,8 +868,10 @@ static void t_hub_tag()
     px = P.make_x1(11);
     qx = Q.make_x1(11);
     check(px == qx, "hub tag: view 0 equal to the common value");
-    check(P.vx1.size() == 2 && P.vx1[0] == "#H:host,v37,c1,Medium,ab0001#QD:h,v1#J:ev1" && P.vx1[1] == "#H:host,v37,c1,Medium,ab0001#QD:h,v2#J:ev1",
-          "hub tag: each view gets its own value in the tag's own slot (" + (P.vx1.empty() ? std::string() : P.vx1[0]) + ")");
+    check(P.vx1.size() == 2 && P.vx1[0] == "#H:host,v37,c1,Medium,ab0001#QD:h,v1#J:ev1" &&
+              P.vx1[1] == "#H:host,v37,c1,Medium,ab0001#QD:h,v2#J:ev1",
+          "hub tag: each view gets its own value in the tag's own slot (" + (P.vx1.empty() ? std::string() : P.vx1[0]) +
+              ")");
     check(Q.vx1.size() == 2 && Q.vx1[0] == qx, "hub tag: without a hub producer every view gets the common value");
     bool refused = !own_tag_hub(Mod::x0, "NOPE_TAG", [](int) { return std::string(); });
     check(refused, "hub tag: refused for a tag that has no own_tag");
@@ -690,20 +898,45 @@ static void t_views_ur()
     ro.on = true;
     ro.max = 3;
     ro.seq = 1;
-    H.mbox.roster = [&](Roster& r) { r = ro; return true; };
+    H.mbox.roster = [&](Roster &r) {
+        r = ro;
+        return true;
+    };
     std::string h_out, c_out[3];
     bool c_new[3] = {false, false, false};
     bool link[3] = {true, true, true};
     H.mbox.on = [] { return true; };
     H.mbox.put = [&](std::string s) { h_out = std::move(s); };
-    auto with_pid = [](const std::string& s, int pid) { return "{\"v\":2,\"pid\":" + std::to_string(pid) + "," + s.substr(7); };
-    H.mbox.get = [&](std::string& s) { if (!c_new[0] || !link[0]) return false; s = with_pid(c_out[0], 1); c_new[0] = false; return true; };
-    H.mbox.vget = [&](int v, std::string& s) { if (v < 1 || v > 2 || !c_new[v] || !link[v]) return false; s = with_pid(c_out[v], v + 1); c_new[v] = false; return true; };
+    auto with_pid = [](const std::string &s, int pid) {
+        return "{\"v\":2,\"pid\":" + std::to_string(pid) + "," + s.substr(7);
+    };
+    H.mbox.get = [&](std::string &s) {
+        if (!c_new[0] || !link[0])
+            return false;
+        s = with_pid(c_out[0], 1);
+        c_new[0] = false;
+        return true;
+    };
+    H.mbox.vget = [&](int v, std::string &s) {
+        if (v < 1 || v > 2 || !c_new[v] || !link[v])
+            return false;
+        s = with_pid(c_out[v], v + 1);
+        c_new[v] = false;
+        return true;
+    };
     for (int k = 0; k < 3; ++k)
     {
         C[k].mbox.on = [] { return true; };
-        C[k].mbox.put = [&, k](std::string s) { c_out[k] = std::move(s); c_new[k] = true; };
-        C[k].mbox.get = [&, k](std::string& s) { if (h_out.empty() || !link[k]) return false; s = hub_split(h_out, k); return true; };
+        C[k].mbox.put = [&, k](std::string s) {
+            c_out[k] = std::move(s);
+            c_new[k] = true;
+        };
+        C[k].mbox.get = [&, k](std::string &s) {
+            if (h_out.empty() || !link[k])
+                return false;
+            s = hub_split(h_out, k);
+            return true;
+        };
     }
     std::map<int, std::set<std::string>> seen;
     Bridge::LocalIn L;
@@ -713,8 +946,10 @@ static void t_views_ur()
         double t = 50 + i * 0.1;
         L.x = i;
         link[1] = !(t >= 55 && t < 58);
-        if (i == 60) ur = "#UR:2.0,1,P,A012A,2";
-        if (i == 62) ur.clear();
+        if (i == 60)
+            ur = "#UR:2.0,1,P,A012A,2";
+        if (i == 62)
+            ur.clear();
         H.run_producers();
         H.io_step(L, t);
         H.dispatch();
@@ -723,19 +958,25 @@ static void t_views_ur()
             C[k].io_step(L, t + 0.01 * (k + 1));
             std::string u;
             if (x1_first(C[k].snap.x1, "UR", u))
-                for (auto e : split_nonempty(u, '|')) seen[k].insert(std::string(e));
+                for (auto e : split_nonempty(u, '|'))
+                    seen[k].insert(std::string(e));
         }
     }
     bool all = true;
-    for (int k = 0; k < 3; ++k) all = all && seen[k].count("2.0,1,P,A012A,2") == 1;
-    check(all, "views: #UR relayed by the host reaches all 3 clients, client 2 through its own NetRel resend after a 3 s gap");
+    for (int k = 0; k < 3; ++k)
+        all = all && seen[k].count("2.0,1,P,A012A,2") == 1;
+    check(
+        all,
+        "views: #UR relayed by the host reaches all 3 clients, client 2 through its own NetRel resend after a 3 s gap");
     check(seen[1].size() == 1, "views: #UR delivered once to the client behind the gap");
     bool resent = false;
-    for (auto& l : H.logs) if (l.find("net.rel_resend item=UR=2.0,1,P,A012A,2") != std::string::npos) resent = true;
+    for (auto &l : H.logs)
+        if (l.find("net.rel_resend item=UR=2.0,1,P,A012A,2") != std::string::npos)
+            resent = true;
     check(resent, "views: host resend of #UR to the client behind the gap logged");
 }
 
-static void t_state(const std::wstring& dir)
+static void t_state(const std::wstring &dir)
 {
     double hp = 87.25, mx = 100;
     bool alive = true, paused = false;
@@ -743,18 +984,29 @@ static void t_state(const std::wstring& dir)
     std::string j = state_json(true, &hp, &mx, &alive, &lvl, &paused);
     size_t c = j.find(',');
     std::string rest = j.substr(c);
-    std::string want = ",\"role\":\"host\",\"in_world\":true,\"dead\":false,\"health\":87.2,\"max_health\":100.0,\"level\":\"Zone\\\"1\",\"paused\":false,\"mod_ver\":\"v37-b53-cpp\",\"autowalk\":0,\"god\":0,\"god_methods\":\"-\",\"god_layers\":\"none\",\"pawns\":null,\"npcs_scan\":null,\"mirrors\":null,\"mirror_errs\":null,\"game_tod\":null,\"weather_tod\":null,\"weather\":null,\"godtest\":null,\"proto_err\":null}";
+    std::string want =
+        ",\"role\":\"host\",\"in_world\":true,\"dead\":false,\"health\":87.2,\"max_health\":100.0,\"level\":"
+        "\"Zone\\\"1\",\"paused\":false,\"mod_ver\":\"v37-b53-cpp\",\"autowalk\":0,\"god\":0,\"god_methods\":\"-\","
+        "\"god_layers\":\"none\",\"pawns\":null,\"npcs_scan\":null,\"mirrors\":null,\"mirror_errs\":null,\"game_tod\":"
+        "null,\"weather_tod\":null,\"weather\":null,\"godtest\":null,\"proto_err\":null}";
     check(j.rfind("{\"t\":", 0) == 0 && rest == want, "state_json\n got  " + rest + "\n want " + want);
-    check(Flag{"rotate"}.i() == 1 && Flag{"avatarmode"}.s() == "npcpuppet" && Flag{"dobjsec"}.d() == 1.0 && Flag{"aimask"}.i() == 203647, "host role defaults from flags_role_host.tsv");
+    check(Flag{"rotate"}.i() == 1 && Flag{"avatarmode"}.s() == "npcpuppet" && Flag{"dobjsec"}.d() == 1.0 &&
+              Flag{"aimask"}.i() == 203647,
+          "host role defaults from flags_role_host.tsv");
     std::string j2 = state_json(false, nullptr, nullptr, nullptr, nullptr, nullptr);
-    check(j2.find("\"in_world\":false,\"dead\":null,\"health\":null,\"max_health\":null,\"level\":null,\"paused\":null") != std::string::npos, "state_json out of world");
+    check(j2.find(
+              "\"in_world\":false,\"dead\":null,\"health\":null,\"max_health\":null,\"level\":null,\"paused\":null") !=
+              std::string::npos,
+          "state_json out of world");
 }
 
 static void t_log()
 {
     g_log.clear();
     set_log_level(LogLevel::Info);
-    check(log_level() == LogLevel::Info && !log_enabled(LogLevel::Debug) && log_enabled(LogLevel::Info) && log_enabled(LogLevel::Warn), "log_level default info");
+    check(log_level() == LogLevel::Info && !log_enabled(LogLevel::Debug) && log_enabled(LogLevel::Info) &&
+              log_enabled(LogLevel::Warn),
+          "log_level default info");
     log("hello");
     check(!g_log.empty() && g_log.back() == "[NOLA:host] hello", "log line format");
     log(LogLevel::Debug, "suppressed_dbg");
@@ -764,24 +1016,31 @@ static void t_log()
     log(LogLevel::Error, "err_msg");
     check(g_log.back() == "[NOLA:host] [ERR] err_msg", "err tag format");
     int dbgCnt = 0;
-    check(!log_n(LogLevel::Debug, dbgCnt, 1, "not_counted") && dbgCnt == 0, "log_n does not burn counter when level disabled");
+    check(!log_n(LogLevel::Debug, dbgCnt, 1, "not_counted") && dbgCnt == 0,
+          "log_n does not burn counter when level disabled");
     set_log_level(LogLevel::Debug);
-    check(log_n(LogLevel::Debug, dbgCnt, 1, "now_counted") && dbgCnt == 1 && g_log.back() == "[NOLA:host] [DBG] now_counted", "debug tag format & counter");
+    check(log_n(LogLevel::Debug, dbgCnt, 1, "now_counted") && dbgCnt == 1 &&
+              g_log.back() == "[NOLA:host] [DBG] now_counted",
+          "debug tag format & counter");
     std::string big(2600, 'x');
     logf(LogLevel::Info, "BIG:%s:END", big.c_str());
     check(g_log.back().size() > 2600 && g_log.back().find(":END") != std::string::npos, "logf >2048 B dynamic buffer");
     std::vector<std::pair<LogLevel, std::string>> lvlGot;
-    in::log_sink().out_lvl = [&](LogLevel lv, const std::string& ln) { lvlGot.push_back({lv, ln}); };
+    in::log_sink().out_lvl = [&](LogLevel lv, const std::string &ln) { lvlGot.push_back({lv, ln}); };
     log(LogLevel::Warn, "via_out_lvl");
     in::log_sink().out_lvl = nullptr;
-    check(lvlGot.size() == 1 && lvlGot[0].first == LogLevel::Warn && lvlGot[0].second == "[NOLA:host] [WARN] via_out_lvl", "out_lvl dispatch");
+    check(lvlGot.size() == 1 && lvlGot[0].first == LogLevel::Warn &&
+              lvlGot[0].second == "[NOLA:host] [WARN] via_out_lvl",
+          "out_lvl dispatch");
     set_log_level(LogLevel::Info);
     int n = 0;
     log_n(n, 2, "a");
     log_n(n, 2, "a");
     log_n(n, 2, "a");
     int cnt = 0;
-    for (auto& l : g_log) if (l == "[NOLA:host] a") ++cnt;
+    for (auto &l : g_log)
+        if (l == "[NOLA:host] a")
+            ++cnt;
     check(cnt == 2, "log_n cap");
     g_log.clear();
     log_every("test_sup_key", 0.02, "io.ping v=1");
@@ -789,15 +1048,19 @@ static void t_log()
     log_every("test_sup_key", 0.02, "io.ping v=3");
     Sleep(35);
     log_every("test_sup_key", 0.02, "io.ping v=4");
-    check(g_log.size() == 2 && g_log[0] == "[NOLA:host] io.ping v=1" && g_log[1] == "[NOLA:host] io.ping v=4 suppressed=2",
+    check(g_log.size() == 2 && g_log[0] == "[NOLA:host] io.ping v=1" &&
+              g_log[1] == "[NOLA:host] io.ping v=4 suppressed=2",
           "log_every appends suppressed=N in logfmt");
     std::string sl = sys_line();
-    check(sl.rfind("sys.stat60 ws_mb=", 0) == 0 && sl.find(" peak_mb=") != std::string::npos && sl.find(" priv_mb=") != std::string::npos &&
-              sl.find(" hnd=") != std::string::npos && sl.find(" uobj=") != std::string::npos && sl.find(" epoch=") != std::string::npos && sl.find(" hangs=") != std::string::npos,
+    check(sl.rfind("sys.stat60 ws_mb=", 0) == 0 && sl.find(" peak_mb=") != std::string::npos &&
+              sl.find(" priv_mb=") != std::string::npos && sl.find(" hnd=") != std::string::npos &&
+              sl.find(" uobj=") != std::string::npos && sl.find(" epoch=") != std::string::npos &&
+              sl.find(" hangs=") != std::string::npos,
           "sys_line emits locked sys.stat60 logfmt");
     std::string pl = perf_window_line(false);
-    check(pl.rfind("perf.stat60 top=\"", 0) == 0 && pl.find("\" nat=\"") != std::string::npos && pl.find(" tcb_exc=") != std::string::npos &&
-              pl.find(" post_drop=") != std::string::npos && pl.find(" findall_top=") != std::string::npos,
+    check(pl.rfind("perf.stat60 top=\"", 0) == 0 && pl.find("\" nat=\"") != std::string::npos &&
+              pl.find(" tcb_exc=") != std::string::npos && pl.find(" post_drop=") != std::string::npos &&
+              pl.find(" findall_top=") != std::string::npos,
           "perf_window_line emits locked perf.stat60 logfmt");
 }
 
@@ -811,23 +1074,29 @@ static void t_diag()
     nola::diag::set_enabled(true);
     nola::diag::note("test|on", "on", 0, [] { return std::string("NOLA diag first line"); });
     nola::diag::note("test|on", "on", 1, [] { return std::string("NOLA diag suppressed line"); });
-    check(g_log.size() == 1 && g_log[0].find("NOLA diag first line") != std::string::npos, "diag enabled logs the first key");
+    check(g_log.size() == 1 && g_log[0].find("NOLA diag first line") != std::string::npos,
+          "diag enabled logs the first key");
     // Heartbeat span after >=60s uses now - e.last (not 0.0s).
     nola::diag::note("test|on", "on", 65.0, [] { return std::string("diag.test step=hb"); });
-    check(g_log.size() == 2 && g_log[1].find("hb_suppressed=1 hb_span_s=65.0") != std::string::npos, "diag heartbeat reports real span in logfmt");
+    check(g_log.size() == 2 && g_log[1].find("hb_suppressed=1 hb_span_s=65.0") != std::string::npos,
+          "diag heartbeat reports real span in logfmt");
     // Re-entrant note() inside msg() must not deadlock.
     nola::diag::note("test|reent", "a", 70.0, [] {
         nola::diag::note("test|reent2", "b", 70.0, [] { return std::string("diag.test step=nested"); });
         return std::string("diag.test step=outer");
     });
-    check(has_log("diag.test step=nested") && has_log("diag.test step=outer"), "diag re-entrant note inside msg does not deadlock");
+    check(has_log("diag.test step=nested") && has_log("diag.test step=outer"),
+          "diag re-entrant note inside msg does not deadlock");
     // Overflow cap keeps table bounded and normalizes cause to overflow.
     for (int i = 0; i < 4200; ++i)
-        nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001, [&] { return "diag.ovf i=" + std::to_string(i); });
+        nola::diag::note("ovf|" + std::to_string(i), "c" + std::to_string(i), 80.0 + i * 0.001,
+                         [&] { return "diag.ovf i=" + std::to_string(i); });
     // Summary still emits even when min log level is Warn.
     set_log_level(LogLevel::Warn);
     nola::diag::summary();
-    check(!g_log.empty() && g_log.back().find("diag.summary unique=4096") != std::string::npos && g_log.back().find(" span_s=") != std::string::npos, "diag summary caps keys at kMaxKeys and emits under Warn");
+    check(!g_log.empty() && g_log.back().find("diag.summary unique=4096") != std::string::npos &&
+              g_log.back().find(" span_s=") != std::string::npos,
+          "diag summary caps keys at kMaxKeys and emits under Warn");
     set_log_level(LogLevel::Info);
     nola::diag::set_enabled(false);
     nola::diag::reset();
@@ -838,12 +1107,14 @@ static void t_hash()
 {
     check(nola::hash::xxh64("", 0) == 0xEF46DB3751D8E999ULL, "xxh64 empty vector");
     check(nola::hash::xxh64("abc", 3) == 0x44BC2CF5AD770999ULL, "xxh64 abc vector");
-    check(nola::hash::xxh64((const char*)nullptr) == 0xEF46DB3751D8E999ULL, "xxh64 null cstr safe");
+    check(nola::hash::xxh64((const char *)nullptr) == 0xEF46DB3751D8E999ULL, "xxh64 null cstr safe");
     nola::hash::Xxh64 h;
     h.update(nullptr, 0);
     std::string buf(100, '\0');
-    for (size_t i = 0; i < buf.size(); ++i) buf[i] = (char)(i * 31 + 7);
-    for (size_t i = 0; i < buf.size(); ++i) h.update(&buf[i], 1);
+    for (size_t i = 0; i < buf.size(); ++i)
+        buf[i] = (char)(i * 31 + 7);
+    for (size_t i = 0; i < buf.size(); ++i)
+        h.update(&buf[i], 1);
     check(h.digest() == nola::hash::xxh64(buf.data(), buf.size()), "xxh64 streaming 1-byte parity");
 }
 
@@ -856,9 +1127,15 @@ static void t_bye_and_reset()
     bool fireBye = false;
     B.mbox.on = [] { return true; };
     B.mbox.put = [](std::string) {};
-    B.mbox.get = [&](std::string& s) { if (mb.empty()) return false; s = mb; return true; };
-    B.mbox.bye = [&](uint64_t& seen, std::string& bsid, bool& real) {
-        if (!fireBye) return false;
+    B.mbox.get = [&](std::string &s) {
+        if (mb.empty())
+            return false;
+        s = mb;
+        return true;
+    };
+    B.mbox.bye = [&](uint64_t &seen, std::string &bsid, bool &real) {
+        if (!fireBye)
+            return false;
         fireBye = false;
         ++seen;
         bsid = "s1";
@@ -872,15 +1149,17 @@ static void t_bye_and_reset()
     B.io_step(L, 10.0);
     mb = "{\"v\":2,\"t\":1.5,\"sid\":\"s1\",\"x\":11,\"y\":20,\"z\":30,\"x1\":\"#H:client,v1,b1,Medium,N1\"}";
     B.io_step(L, 10.5);
-    check(B.vw[0].peer.p.state == Peer::up && B.vw[0].peer.p.live && !B.vw[0].peer.p.left, "bye regression: peer starts up");
+    check(B.vw[0].peer.p.state == Peer::up && B.vw[0].peer.p.live && !B.vw[0].peer.p.left,
+          "bye regression: peer starts up");
     // Synthetic BYE (!real): mb_last must NOT revive peer on next tick when mb stays identical.
     fireBye = true;
     B.io_step(L, 11.0);
     check(B.vw[0].peer.p.left && !B.vw[0].peer.p.bye, "bye regression: synthetic BYE marks peer left without bye");
     B.io_step(L, 12.0);
-    check(B.vw[0].peer.p.left && B.vw[0].peer.p.state == Peer::silent, "bye regression: stale identical mb_last keeps peer left");
+    check(B.vw[0].peer.p.left && B.vw[0].peer.p.state == Peer::silent,
+          "bye regression: stale identical mb_last keeps peer left");
     // Session reset clears p.live, has_first, NetRel, and Bridge caches.
-    Bridge& gB = bridge();
+    Bridge &gB = bridge();
     bool savedLive = gB.vw[0].peer.p.live;
     bool savedHF = gB.vw[0].peer.has_first;
     gB.vw[0].peer.p.live = true;
@@ -898,8 +1177,10 @@ static void t_bye_and_reset()
     gB.proto_err = "old err";
     coop_session_reset();
     check(!gB.vw[0].peer.p.live && !gB.vw[0].peer.has_first, "coop_session_reset clears live and has_first");
-    check(!gB.vw[0].nr.has_pid && gB.vw[0].nr.p.empty() && gB.vw[0].nr.seen.empty() && gB.vw[0].x1_idx.empty(), "coop_session_reset clears NetRel and x1_idx");
-    check(gB.rneed.empty() && gB.need.empty() && gB.lapps.empty() && gB.rapps.empty() && gB.put_text.empty() && gB.put_h.empty() && gB.my_x1.empty() && gB.vx1.empty() && gB.proto_err.empty(),
+    check(!gB.vw[0].nr.has_pid && gB.vw[0].nr.p.empty() && gB.vw[0].nr.seen.empty() && gB.vw[0].x1_idx.empty(),
+          "coop_session_reset clears NetRel and x1_idx");
+    check(gB.rneed.empty() && gB.need.empty() && gB.lapps.empty() && gB.rapps.empty() && gB.put_text.empty() &&
+              gB.put_h.empty() && gB.my_x1.empty() && gB.vx1.empty() && gB.proto_err.empty(),
           "coop_session_reset clears Bridge caches");
     gB.vw[0].peer.p.live = savedLive;
     gB.vw[0].peer.has_first = savedHF;
@@ -912,18 +1193,34 @@ static void t_bye_and_reset()
     mr.on = true;
     mr.max = 3;
     mr.seq = 1;
-    M.mbox.roster = [&](Roster& r) { r = mr; return true; };
+    M.mbox.roster = [&](Roster &r) {
+        r = mr;
+        return true;
+    };
     M.mbox.on = [] { return true; };
     M.mbox.put = [](std::string) {};
-    M.mbox.get = [](std::string&) { return false; }; // view 0 empty!
+    M.mbox.get = [](std::string &) { return false; }; // view 0 empty!
     bool v1new = true, v2new = true;
-    M.mbox.vget = [&](int v, std::string& s) {
-        if (v == 1 && v1new) { v1new = false; s = "{\"v\":2,\"pid\":2,\"sid\":\"c2\",\"f\":1,\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:client,v1,b1,Medium,nn2#K:v1ok\"}"; return true; }
-        if (v == 2 && v2new) { v2new = false; s = "{\"v\":2,\"pid\":3,\"sid\":\"c3\",\"f\":1,\"t\":3.0,\"x\":4,\"y\":5,\"z\":6,\"x1\":\"#H:client,v1,b1,Medium,nn3#K:v2ok\"}"; return true; }
+    M.mbox.vget = [&](int v, std::string &s) {
+        if (v == 1 && v1new)
+        {
+            v1new = false;
+            s = "{\"v\":2,\"pid\":2,\"sid\":\"c2\",\"f\":1,\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:client,v1,b1,"
+                "Medium,nn2#K:v1ok\"}";
+            return true;
+        }
+        if (v == 2 && v2new)
+        {
+            v2new = false;
+            s = "{\"v\":2,\"pid\":3,\"sid\":\"c3\",\"f\":1,\"t\":3.0,\"x\":4,\"y\":5,\"z\":6,\"x1\":\"#H:client,v1,b1,"
+                "Medium,nn3#K:v2ok\"}";
+            return true;
+        }
         return false;
     };
     bool mchg = M.io_step(L, 20.0);
-    check(mchg && !M.vw[0].snap.ok && M.vw[1].snap.ok && M.vw[2].snap.ok && M.vw[1].snap.sid == "c2" && M.vw[2].snap.sid == "c3",
+    check(mchg && !M.vw[0].snap.ok && M.vw[1].snap.ok && M.vw[2].snap.ok && M.vw[1].snap.sid == "c2" &&
+              M.vw[2].snap.sid == "c3",
           "W2.7 io_step processes views 1..nv-1 when view 0 is empty and ORs chv");
     bool mchg2 = M.io_step(L, 20.1);
     check(!mchg2, "W2.7 io_step returns false when no view changed");
@@ -932,11 +1229,12 @@ static void t_bye_and_reset()
 static void t_w43_parser_and_idx()
 {
     // Single-pass parse_snap with escaped quotes, nested objects/arrays containing decoy keys, and apps slice.
-    std::string js = "{\"v\":2,\"sid\":\"s\\\"1\",\"t\":12.5,\"x\":1.0,\"y\":2.0,\"z\":3.0,"
-                     "\"extra\":{\"x\":999,\"v\":9,\"nested\":[{\"z\":888},\"str}with]brackets\\\"\"]},"
-                     "\"apps\":[{\"a\":\"deadbeef\",\"mesh\":\"@x\",\"parts\":\"p1;p2\",\"mats\":\"\",\"statics\":\"\"}],"
-                     "\"npcs\":[{\"id\":\"n1\",\"x\":777,\"y\":666,\"z\":555}],"
-                     "\"x1\":\"leadW#H:host,v1,b1,Medium,n1#AB1:val1#low:val2\",\"pid\":2}";
+    std::string js =
+        "{\"v\":2,\"sid\":\"s\\\"1\",\"t\":12.5,\"x\":1.0,\"y\":2.0,\"z\":3.0,"
+        "\"extra\":{\"x\":999,\"v\":9,\"nested\":[{\"z\":888},\"str}with]brackets\\\"\"]},"
+        "\"apps\":[{\"a\":\"deadbeef\",\"mesh\":\"@x\",\"parts\":\"p1;p2\",\"mats\":\"\",\"statics\":\"\"}],"
+        "\"npcs\":[{\"id\":\"n1\",\"x\":777,\"y\":666,\"z\":555}],"
+        "\"x1\":\"leadW#H:host,v1,b1,Medium,n1#AB1:val1#low:val2\",\"pid\":2}";
     Snap s;
     std::string_view apps_slice;
     size_t x1b = 0, x1e = 0;
@@ -944,15 +1242,20 @@ static void t_w43_parser_and_idx()
     check(ok && s.v == 2 && s.sid == "s\\\"1" && s.x == 1.0 && s.y == 2.0 && s.z == 3.0 && s.pid == 2 && s.has_pos,
           "W4.3 parse_snap handles escapes, nested values, and trailing keys");
     auto apps = parse_apps_slice(apps_slice);
-    check(apps.size() == 1 && apps[0].a == "deadbeef" && apps[0].parts == "p1;p2", "W4.3 parse_snap apps_slice -> parse_apps_slice");
+    check(apps.size() == 1 && apps[0].a == "deadbeef" && apps[0].parts == "p1;p2",
+          "W4.3 parse_snap apps_slice -> parse_apps_slice");
     check(x1e > x1b && js.substr(x1b, x1e - x1b) == s.x1raw, "W4.3 parse_snap records exact x1 bounds");
 
     // rpart via x1_idx for standard tags and fallback to x1_first for non-standard tags.
-    Bridge& B = bridge();
+    Bridge &B = bridge();
     coop_session_reset();
     bool ch = false;
-    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":1.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:hello#low:fallback\"}", 100.0, ch);
-    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:hello#low:fallback\"}", 100.1, ch);
+    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":1.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:"
+              "hello#low:fallback\"}",
+              100.0, ch);
+    B.take_in("{\"v\":2,\"sid\":\"rp1\",\"t\":2.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"W0#H:host,v1,b1,Medium,nx1#AB1:"
+              "hello#low:fallback\"}",
+              100.1, ch);
     std::string v1, v2, v3;
     check(rpart("AB1", v1) && v1 == "hello", "W4.3 rpart standard tag via x1_idx");
     check(rpart("low", v2) && v2 == "fallback", "W4.3 rpart non-standard tag falls back to x1_first");
@@ -967,16 +1270,19 @@ static void t_w43_parser_and_idx()
     nr.out("#J:z_first|a_second|m_third", 1.0, "#H:c,v,b,M,nn#AS:nn.1", &pid, true, "hh", 10.0, 40, 6, 300, false);
     nrlogs.clear();
     nr.out("", 20.0, "#H:c,v,b,M,nn#AS:nn.1", &pid, true, "hh", 10.0, 40, 6, 300, false);
-    check(nrlogs.size() >= 3 && nrlogs[0].find("J=z_first") != std::string::npos && nrlogs[1].find("J=a_second") != std::string::npos && nrlogs[2].find("J=m_third") != std::string::npos,
+    check(nrlogs.size() >= 3 && nrlogs[0].find("J=z_first") != std::string::npos &&
+              nrlogs[1].find("J=a_second") != std::string::npos && nrlogs[2].find("J=m_third") != std::string::npos,
           "W4.3 NetRel simultaneous expiry sorted deterministically by o");
 }
 
-static void t_io_atomic(const std::wstring& dir)
+static void t_io_atomic(const std::wstring &dir)
 {
     std::wstring p = dir + L"atomic_save.bin";
     std::string back;
-    check(write_bin(p, std::string("first"), true) && read_bin(p, back) && back == "first", "atomic save write creates the file");
-    check(write_bin(p, std::string("second-longer"), true) && read_bin(p, back) && back == "second-longer", "atomic save write replaces the file");
+    check(write_bin(p, std::string("first"), true) && read_bin(p, back) && back == "first",
+          "atomic save write creates the file");
+    check(write_bin(p, std::string("second-longer"), true) && read_bin(p, back) && back == "second-longer",
+          "atomic save write replaces the file");
     check(!file_exists(p + L".tmp"), "atomic save write leaves no temp after success");
     HANDLE hold = CreateFileW(p.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     check(hold != INVALID_HANDLE_VALUE, "atomic save replace test holds the file");
@@ -988,7 +1294,8 @@ static void t_io_atomic(const std::wstring& dir)
     WIN32_FIND_DATAW fd{};
     HANDLE fh = FindFirstFileW((p + L".*.tmp").c_str(), &fd);
     check(fh == INVALID_HANDLE_VALUE, "failed atomic replace leaves no temp file");
-    if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+    if (fh != INVALID_HANDLE_VALUE)
+        FindClose(fh);
     DeleteFileW((p + L".tmp").c_str());
     DeleteFileW(p.c_str());
 }
@@ -1060,19 +1367,20 @@ static void t_flag_atomics_and_reentry()
     check(fs_t.i() == 12 && fs_t.d() == 12.5 && fs_t.s() == "12.5", "Flag atomic numeric-string mirror + locked s()");
     int nested_seen = 0;
     bool added = false;
-    on_flag(Mod::x0, "test_reentry_a", [&](const std::string&, const Val&, const Val& after) {
+    on_flag(Mod::x0, "test_reentry_a", [&](const std::string &, const Val &, const Val &after) {
         if (!added)
         {
             added = true;
-            on_flag(Mod::x0, "test_reentry_b", [&](const std::string&, const Val&, const Val&) { ++nested_seen; });
+            on_flag(Mod::x0, "test_reentry_b", [&](const std::string &, const Val &, const Val &) { ++nested_seen; });
         }
         fset("test_reentry_b", after, "nested");
     });
     fset("test_reentry_a", Val::I(7), "t");
-    check(nested_seen == 1 && Flag("test_reentry_b").i() == 7, "on_flag fires outside lock and handles re-entrant fset/on_flag");
+    check(nested_seen == 1 && Flag("test_reentry_b").i() == 7,
+          "on_flag fires outside lock and handles re-entrant fset/on_flag");
 }
 
-static void rm_tree_test(const std::wstring& root)
+static void rm_tree_test(const std::wstring &root)
 {
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
@@ -1081,27 +1389,32 @@ static void rm_tree_test(const std::wstring& root)
         do
         {
             std::wstring nm(fd.cFileName);
-            if (nm == L"." || nm == L"..") continue;
+            if (nm == L"." || nm == L"..")
+                continue;
             std::wstring full = root + L"\\" + nm;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) rm_tree_test(full);
-            else DeleteFileW(full.c_str());
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                rm_tree_test(full);
+            else
+                DeleteFileW(full.c_str());
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     RemoveDirectoryW(root.c_str());
 }
 
-static void t_overlay(const std::wstring& dir)
+static void t_overlay(const std::wstring &dir)
 {
     using namespace x0::overlay;
 
     // 1. pak_sig unit tests + canonical test vector
     check(compute_pak_sig({}) == "vanilla", "overlay pak_sig empty -> vanilla");
-    check(compute_pak_sig({{"zzzzzz_Nola_P.pak", 1234}, {"sub/zzzzzz_nola_patch.pak", 55}, {"readme.txt", 10}}) == "vanilla",
+    check(compute_pak_sig({{"zzzzzz_Nola_P.pak", 1234}, {"sub/zzzzzz_nola_patch.pak", 55}, {"readme.txt", 10}}) ==
+              "vanilla",
           "overlay pak_sig only NOLA paks & non-paks -> vanilla");
     const std::string canon = "a.pak|123\nb/c.pak|456\n";
     const std::string expect_vec = "D0EDAC1A4ED60B14";
-    check(nola::hash::hex64(nola::hash::xxh64(canon.data(), canon.size(), 0)) == expect_vec, "overlay pak_sig xxh64 pinned literal");
+    check(nola::hash::hex64(nola::hash::xxh64(canon.data(), canon.size(), 0)) == expect_vec,
+          "overlay pak_sig xxh64 pinned literal");
     const std::string got_vec = compute_pak_sig({{"a.pak", 123}, {"b/c.pak", 456}});
     check(got_vec == expect_vec && got_vec.size() == 16, "overlay pak_sig canonical vector " + got_vec);
     const std::string got_norm = compute_pak_sig({
@@ -1119,9 +1432,11 @@ static void t_overlay(const std::wstring& dir)
     check(!is_denied("weapons_main.tsv") && !is_denied("s2u_b164.tsv"), "overlay allows game data tables");
     {
         std::string out;
-        check(!apply_overlay("flags.tsv", "key\ttype\nfoo\ti\n", "#replace\nhacked\n", out) && out == "key\ttype\nfoo\ti\n",
+        check(!apply_overlay("flags.tsv", "key\ttype\nfoo\ti\n", "#replace\nhacked\n", out) &&
+                  out == "key\ttype\nfoo\ti\n",
               "overlay refuses flags.tsv even with #replace");
-        check(!apply_overlay("mc_tags.tsv", "k1\tt\tv\nsH\ts\tx\n", "k1\tt\tv\nsH\ts\ty\n", out) && out == "k1\tt\tv\nsH\ts\tx\n",
+        check(!apply_overlay("mc_tags.tsv", "k1\tt\tv\nsH\ts\tx\n", "k1\tt\tv\nsH\ts\ty\n", out) &&
+                  out == "k1\tt\tv\nsH\ts\tx\n",
               "overlay refuses mc_tags.tsv");
         check(!apply_overlay("nola_runtime.tsv", "kind\tname\n", "kind\tname\nfile\tx\n", out) && out == "kind\tname\n",
               "overlay refuses nola_runtime.tsv");
@@ -1129,27 +1444,24 @@ static void t_overlay(const std::wstring& dir)
 
     // 3. Mode 1: d1_eav upsert + duplicate prevention + exact/subtree tombstone
     {
-        const std::string base =
-            "k1\tk2\tt\tv\n"
-            "sSK_AK74\ti1\tf\t23.0\n"
-            "sSK_AK74\ti2\tf\t1.0\n"
-            "sSK_AK74\ti3\tf\t3000.0\n"
-            "sSK_M16\ti1\tf\t25.0\n"
-            "sSK_M16\ti2\tf\t1.2\n";
-        const std::string patch =
-            "# comment\n"
-            "k1\tk2\tt\tv\n"
-            "sSK_AK74\ti1\tf\t31.5\n"
-            "-sSK_AK74\ti2\n"
-            "-sSK_M16\n"
-            "sMod_SVD\ti1\tf\t85.0\n";
+        const std::string base = "k1\tk2\tt\tv\n"
+                                 "sSK_AK74\ti1\tf\t23.0\n"
+                                 "sSK_AK74\ti2\tf\t1.0\n"
+                                 "sSK_AK74\ti3\tf\t3000.0\n"
+                                 "sSK_M16\ti1\tf\t25.0\n"
+                                 "sSK_M16\ti2\tf\t1.2\n";
+        const std::string patch = "# comment\n"
+                                  "k1\tk2\tt\tv\n"
+                                  "sSK_AK74\ti1\tf\t31.5\n"
+                                  "-sSK_AK74\ti2\n"
+                                  "-sSK_M16\n"
+                                  "sMod_SVD\ti1\tf\t85.0\n";
         std::string out;
         check(apply_overlay("weapons_main.tsv", base, patch, out), "overlay d1_eav applies");
         std::vector<TsvRow> rows;
         std::string err;
         check(tsv_d1_text(out, rows, &err), "overlay d1_eav output valid for tsv_parse: " + err);
-        check(rows.size() == 3 &&
-                  rows[0].key[0] == "SK_AK74" && rows[0].key[1] == "1" && rows[0].v == "31.5" &&
+        check(rows.size() == 3 && rows[0].key[0] == "SK_AK74" && rows[0].key[1] == "1" && rows[0].v == "31.5" &&
                   rows[1].key[0] == "SK_AK74" && rows[1].key[1] == "3" && rows[1].v == "3000.0" &&
                   rows[2].key[0] == "Mod_SVD" && rows[2].key[1] == "1" && rows[2].v == "85.0",
               "overlay d1_eav upsert, exact delete, subtree delete, insert");
@@ -1162,27 +1474,26 @@ static void t_overlay(const std::wstring& dir)
     // 4. Mode 2: keyed_tsv (1-col headerless, 1-col with header, 2-col headerless)
     {
         std::string out;
-        check(apply_overlay("s2u_kit.tsv", "A918D\t85\nBandage\t2\nMedkit\t2\n",
-                            "Bandage\t5\n-Medkit\nModItem\t1\n", out) &&
+        check(apply_overlay("s2u_kit.tsv", "A918D\t85\nBandage\t2\nMedkit\t2\n", "Bandage\t5\n-Medkit\nModItem\t1\n",
+                            out) &&
                   out == "A918D\t85\nBandage\t5\nModItem\t1\n",
               "overlay keyed_tsv 1-col headerless upsert + tombstone");
 
         const std::string dropBase = "sid\tmesh\tmax_stack\tkind\nA012A\tM1\t900\tAmmo\nA012D\tM2\t900\tAmmo\n";
-        const std::string dropPatch = "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\n-A012D\nModAmmo\tMM\t300\tAmmo\n";
+        const std::string dropPatch =
+            "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\n-A012D\nModAmmo\tMM\t300\tAmmo\n";
         check(apply_overlay("s2u_drop.tsv", dropBase, dropPatch, out) &&
                   out == "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\nModAmmo\tMM\t300\tAmmo\n",
               "overlay keyed_tsv 1-col with header preserves header + upsert + delete");
 
-        const std::string b164Base =
-            "add\tNodeA\n"
-            "add\tNodeB\n"
-            "rem\tNodeA\t00000000000000000000000000000001\n"
-            "rem\tNodeC\t00000000000000000000000000000002\n";
-        const std::string b164Patch =
-            "-add\tNodeA\n"
-            "rem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\n"
-            "-rem\tNodeC\n"
-            "add\tModNode\n";
+        const std::string b164Base = "add\tNodeA\n"
+                                     "add\tNodeB\n"
+                                     "rem\tNodeA\t00000000000000000000000000000001\n"
+                                     "rem\tNodeC\t00000000000000000000000000000002\n";
+        const std::string b164Patch = "-add\tNodeA\n"
+                                      "rem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\n"
+                                      "-rem\tNodeC\n"
+                                      "add\tModNode\n";
         check(apply_overlay("s2u_b164.tsv", b164Base, b164Patch, out) &&
                   out == "add\tNodeB\nrem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\nadd\tModNode\n",
               "overlay keyed_tsv 2-col (s2u_b164.tsv) keys on (col0, col1)");
@@ -1199,9 +1510,10 @@ static void t_overlay(const std::wstring& dir)
     // 6. Mode 4: full_replace + append_indexed (loot_sids.tsv & s2u_vendor.tsv)
     {
         std::string out;
-        check(apply_overlay("s2u_qobj.tsv", "guid\tquest\tnode\nG1\tQ1\tN1\n", "guid\tquest\tnode\nG2\tQ2\tN2\n", out) &&
-                  out == "guid\tquest\tnode\nG2\tQ2\tN2\n",
-              "overlay full_replace replaces positional/multi-row table");
+        check(
+            apply_overlay("s2u_qobj.tsv", "guid\tquest\tnode\nG1\tQ1\tN1\n", "guid\tquest\tnode\nG2\tQ2\tN2\n", out) &&
+                out == "guid\tquest\tnode\nG2\tQ2\tN2\n",
+            "overlay full_replace replaces positional/multi-row table");
 
         const std::string lootBase = "k1\tt\tv\ni1\ts\tA012A\ni2\ts\tA012D\n";
         const std::string lootPatch = "k1\tt\tv\ni1\ts\tA012D\ni2\ts\tModItem1\ni3\ts\tModItem2\n";
@@ -1212,27 +1524,24 @@ static void t_overlay(const std::wstring& dir)
         std::string lerr;
         check(tsv_d1_text(out, lrows, &lerr) && lrows.size() == 4, "overlay append_indexed loot_sids passes tsv_parse");
 
-        const std::string vendBase =
-            "k1\tk2\tk3\tt\tv\n"
-            "sn\t\t\ti\t1\n"
-            "srows\ti1\ti1\ti\t100\n"
-            "srows\ti1\ti2\ti\t200\n"
-            "srows\ti1\ti3\ti\t300\n"
-            "srows\ti1\ti4\ts\ttrader\n"
-            "srows\ti1\ti5\ts\tSidorovich\n";
-        const std::string vendPatch =
-            "k1\tk2\tk3\tt\tv\n"
-            "sn\t\t\ti\t1\n"
-            "srows\ti1\ti1\ti\t400\n"
-            "srows\ti1\ti2\ti\t500\n"
-            "srows\ti1\ti3\ti\t600\n"
-            "srows\ti1\ti4\ts\tmedic\n"
-            "srows\ti1\ti5\ts\tModMedic\n";
+        const std::string vendBase = "k1\tk2\tk3\tt\tv\n"
+                                     "sn\t\t\ti\t1\n"
+                                     "srows\ti1\ti1\ti\t100\n"
+                                     "srows\ti1\ti2\ti\t200\n"
+                                     "srows\ti1\ti3\ti\t300\n"
+                                     "srows\ti1\ti4\ts\ttrader\n"
+                                     "srows\ti1\ti5\ts\tSidorovich\n";
+        const std::string vendPatch = "k1\tk2\tk3\tt\tv\n"
+                                      "sn\t\t\ti\t1\n"
+                                      "srows\ti1\ti1\ti\t400\n"
+                                      "srows\ti1\ti2\ti\t500\n"
+                                      "srows\ti1\ti3\ti\t600\n"
+                                      "srows\ti1\ti4\ts\tmedic\n"
+                                      "srows\ti1\ti5\ts\tModMedic\n";
         check(apply_overlay("s2u_vendor.tsv", vendBase, vendPatch, out), "overlay append_indexed s2u_vendor applies");
         std::vector<TsvRow> vrows;
         std::string verr;
-        check(tsv_d1_text(out, vrows, &verr) &&
-                  out.find("sn\t\t\ti\t2\n") != std::string::npos &&
+        check(tsv_d1_text(out, vrows, &verr) && out.find("sn\t\t\ti\t2\n") != std::string::npos &&
                   out.find("srows\ti2\ti5\ts\tModMedic\n") != std::string::npos,
               "overlay append_indexed s2u_vendor increments srows iN and updates sn");
     }
@@ -1243,18 +1552,21 @@ static void t_overlay(const std::wstring& dir)
         check(data("s2u_b164.tsv", b164) && !b164.empty(), "s2u_b164.tsv embedded in RCDATA");
         int nAdd = 0, nRem = 0;
         bool hasSampleAdd = false, hasSampleRem = false;
-        for (const auto& ln : split(b164, '\n', false))
+        for (const auto &ln : split(b164, '\n', false))
         {
             auto c = split(ln, '\t', true);
             if (c.size() == 2 && c[0] == "add")
             {
                 ++nAdd;
-                if (c[1] == "ANCQ01_ItemAdd_VadaHvorostPDA") hasSampleAdd = true;
+                if (c[1] == "ANCQ01_ItemAdd_VadaHvorostPDA")
+                    hasSampleAdd = true;
             }
             else if (c.size() == 3 && c[0] == "rem")
             {
                 ++nRem;
-                if (c[1] == "A-life_interrupts_Despawn_BP_NPCPlaceholder71" && c[2] == "E6AA83D248BEE9357568C28CA59C9095") hasSampleRem = true;
+                if (c[1] == "A-life_interrupts_Despawn_BP_NPCPlaceholder71" &&
+                    c[2] == "E6AA83D248BEE9357568C28CA59C9095")
+                    hasSampleRem = true;
             }
         }
         check(nAdd == 429 && nRem == 2430 && hasSampleAdd && hasSampleRem,
@@ -1287,7 +1599,8 @@ static void t_overlay(const std::wstring& dir)
 
         // Layer 2 (pack_data) replaces base s2u_kit.tsv and attempts to override denied flags.tsv
         write_bin(packSigDir + L"\\s2u_kit.tsv", "PackItem\t10\nSharedItem\t1\nDropMe\t3\n", false);
-        write_bin(packSigDir + L"\\flags.tsv", "key\ttype\tdefault\trole_host\trole_client\tscope\thc\nhacked\ti\t1\t\t\tuser\t0\n", false);
+        write_bin(packSigDir + L"\\flags.tsv",
+                  "key\ttype\tdefault\trole_host\trole_client\tscope\thc\nhacked\ti\t1\t\t\tuser\t0\n", false);
 
         // Layer 3 (mod_data) stacks 01_alpha then 02_beta alphabetically
         write_bin(modA + L"\\s2u_kit.tsv", "SharedItem\t2\nAlphaItem\t4\n-DropMe\n", false);
@@ -1302,18 +1615,16 @@ static void t_overlay(const std::wstring& dir)
 
         // Denied table stays vanilla even with pack_data & mod_data present
         std::string gotFlags;
-        check(data("flags.tsv", gotFlags) && gotFlags == vanillaFlags, "e2e deny-list blocks pack_data and mod_data for flags.tsv");
+        check(data("flags.tsv", gotFlags) && gotFlags == vanillaFlags,
+              "e2e deny-list blocks pack_data and mod_data for flags.tsv");
 
         // Non-denied table resolves Layer 4 -> Layer 2 -> Layer 3 (01_alpha -> 02_beta)
         std::string gotKit, gotKitTab;
-        check(data("s2u_kit.tsv", gotKit) &&
-                  gotKit == "PackItem\t10\nSharedItem\t9\nAlphaItem\t4\nBetaItem\t7\n",
+        check(data("s2u_kit.tsv", gotKit) && gotKit == "PackItem\t10\nSharedItem\t9\nAlphaItem\t4\nBetaItem\t7\n",
               "e2e 4-layer stack resolves pack_data -> 01_alpha -> 02_beta via x0::data()");
-        check(table("s2u_kit.tsv", gotKitTab) && gotKitTab == gotKit,
-              "e2e 4-layer stack identical via x0::table()");
+        check(table("s2u_kit.tsv", gotKitTab) && gotKitTab == gotKit, "e2e 4-layer stack identical via x0::table()");
         check(overlay_pak_sig() == expect_vec, "e2e computed pak_sig matches test vector");
-        check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 mods=2"),
-              "e2e logs io.overlay once in logfmt");
+        check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 mods=2"), "e2e logs io.overlay once in logfmt");
 
         // Layer 1 (dev bridge) still wins over pack_data + mod_data
         write_text(dir + L"s2u_kit.tsv", "DevWin\t99\n", false);
@@ -1334,12 +1645,15 @@ static void t_modsub()
         std::vector<uint8_t> dec;
         check(b64url_encode(nullptr, 0).empty() && b64url_decode("", dec) && dec.empty(), "modsub b64 empty");
         std::vector<uint8_t> all256(256);
-        for (int i = 0; i < 256; ++i) all256[(size_t)i] = static_cast<uint8_t>(i);
+        for (int i = 0; i < 256; ++i)
+            all256[(size_t)i] = static_cast<uint8_t>(i);
         for (size_t n : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(256)})
         {
             std::string enc = b64url_encode(all256.data(), n);
-            bool charsOk = enc.find('=') == std::string::npos && enc.find('+') == std::string::npos && enc.find('/') == std::string::npos;
-            bool decOk = b64url_decode(enc, dec) && dec.size() == n && std::equal(dec.begin(), dec.end(), all256.begin());
+            bool charsOk = enc.find('=') == std::string::npos && enc.find('+') == std::string::npos &&
+                           enc.find('/') == std::string::npos;
+            bool decOk =
+                b64url_decode(enc, dec) && dec.size() == n && std::equal(dec.begin(), dec.end(), all256.begin());
             check(charsOk && decOk, "modsub b64 round-trip n=" + std::to_string(n));
         }
         check(!b64url_decode("A", dec), "modsub b64 rejects len%4==1");
@@ -1351,10 +1665,14 @@ static void t_modsub()
 
     // 2. Deny list matching (comma-separated, trims empty/spaces, case-insensitive, rejects / and ;)
     {
-        auto toks = parse_deny_list(", PIR_ModWorldSubSystem_StashRework_C , , FooSub_C , bad/slash , bad;semi , has space ");
-        check(toks.size() == 2 && toks[0] == "pir_modworldsubsystem_stashrework_c" && toks[1] == "foosub_c", "modsub deny list parse");
-        const std::string pirPath = "/PIR/Blueprints/PIR_ModWorldSubSystem_StashRework.PIR_ModWorldSubSystem_StashRework_C";
-        const std::string bpPath = "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
+        auto toks =
+            parse_deny_list(", PIR_ModWorldSubSystem_StashRework_C , , FooSub_C , bad/slash , bad;semi , has space ");
+        check(toks.size() == 2 && toks[0] == "pir_modworldsubsystem_stashrework_c" && toks[1] == "foosub_c",
+              "modsub deny list parse");
+        const std::string pirPath =
+            "/PIR/Blueprints/PIR_ModWorldSubSystem_StashRework.PIR_ModWorldSubSystem_StashRework_C";
+        const std::string bpPath =
+            "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
         check(is_denied(pirPath, toks), "modsub deny matches PIR stash rework");
         check(is_denied("/Mod/Sub/FOOSUB_C", toks), "modsub deny case-insensitive match");
         check(!is_denied(bpPath, toks), "modsub deny does not match BackpacksPackInit");
@@ -1363,7 +1681,8 @@ static void t_modsub()
 
     // 3. Vault V1 ;M| encode / decode & caps (8 KB entry, 24 KB aggregate, 100 KB vault cap, 32 max entries)
     {
-        const std::string bpPath = "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
+        const std::string bpPath =
+            "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
         std::vector<uint8_t> raw = {0x01, 0x02, 0x03, 0xFA, 0xFB, 0xFC, 0x00, 0xFF};
         Entry good{bpPath, "bin", b64url_encode(raw.data(), raw.size())};
         Entry badPath{"/Bad;Path|Here", "bin", good.b64_data};
@@ -1372,11 +1691,12 @@ static void t_modsub()
 
         std::string payload = "V1|12345|98;W|1|Ak74;I|2|Medkit";
         auto ar = append_mod_entries(payload, {good, badPath, badFmt, badB64});
-        check(ar.appended == 1 && ar.dropped_invalid == 3 && ar.dropped_cap == 0, "modsub append keeps valid and drops invalid");
+        check(ar.appended == 1 && ar.dropped_invalid == 3 && ar.dropped_cap == 0,
+              "modsub append keeps valid and drops invalid");
 
         std::vector<Entry> parsed;
-        check(parse_v1_mod_entries(payload, parsed) && parsed.size() == 1 &&
-                  parsed[0].class_path == bpPath && parsed[0].fmt == "bin" && parsed[0].b64_data == good.b64_data,
+        check(parse_v1_mod_entries(payload, parsed) && parsed.size() == 1 && parsed[0].class_path == bpPath &&
+                  parsed[0].fmt == "bin" && parsed[0].b64_data == good.b64_data,
               "modsub V1 parse extracts M| records cleanly alongside W| and I|");
         std::vector<uint8_t> dec;
         check(b64url_decode(parsed[0].b64_data, dec) && dec == raw, "modsub V1 decoded bytes match original");
@@ -1387,13 +1707,15 @@ static void t_modsub()
         std::string pCap = "V1|0|100";
         std::vector<std::string> dropped;
         auto arHuge = append_mod_entries(pCap, {huge, good}, &dropped);
-        check(arHuge.appended == 1 && arHuge.dropped_cap == 1 && dropped.size() == 1 && dropped[0] == "/Mod/Huge.Huge_C",
+        check(arHuge.appended == 1 && arHuge.dropped_cap == 1 && dropped.size() == 1 &&
+                  dropped[0] == "/Mod/Huge.Huge_C",
               "modsub 8KB entry cap drops huge entry without starving small entry");
 
         // 24 KB aggregate cap: 4 x 7000 B entries -> 3 kept (21 KB), 4th dropped
         std::vector<Entry> batch;
         std::string chunk6900(6900, 'A');
-        for (int i = 0; i < 4; ++i) batch.push_back({"/Mod/S" + std::to_string(i) + ".S_C", "bin", chunk6900});
+        for (int i = 0; i < 4; ++i)
+            batch.push_back({"/Mod/S" + std::to_string(i) + ".S_C", "bin", chunk6900});
         std::string p24 = "V1|0|100";
         auto ar24 = append_mod_entries(p24, batch);
         check(ar24.appended == 3 && ar24.dropped_cap == 1 && ar24.mod_bytes <= kMaxTotalModBytes,
@@ -1409,7 +1731,8 @@ static void t_modsub()
 
         // 32 max entries cap
         std::vector<Entry> many;
-        for (int i = 0; i < 35; ++i) many.push_back({"/Mod/E" + std::to_string(i) + ".E_C", "bin", "AAAA"});
+        for (int i = 0; i < 35; ++i)
+            many.push_back({"/Mod/E" + std::to_string(i) + ".E_C", "bin", "AAAA"});
         std::string p32 = "V1|0|100";
         auto ar32 = append_mod_entries(p32, many);
         check(ar32.appended == kMaxEntries && ar32.dropped_cap == 3, "modsub 32 max entries cap enforced");
@@ -1466,15 +1789,19 @@ static void t_parse()
     check(!nola::parse_f64("notanumber", f64) && f64 == 3.5, "parse_f64 non-numeric");
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     std::wstring dir = tmpdir();
     set_role_for_test("host", dir);
-    if (argc >= 2 && std::string(argv[1]) == "defaults") return mode_defaults();
-    if (argc >= 3 && std::string(argv[1]) == "flags") return mode_flags(argv[2], argc >= 4 && std::string(argv[3]) == "all");
-    if (argc >= 3 && std::string(argv[1]) == "num") return mode_num(argv[2]);
-    if (argc >= 3 && std::string(argv[1]) == "netrel") return mode_netrel(argv[2]);
-    log_sink().out = [](const std::string& l) { g_log.push_back(l); };
+    if (argc >= 2 && std::string(argv[1]) == "defaults")
+        return mode_defaults();
+    if (argc >= 3 && std::string(argv[1]) == "flags")
+        return mode_flags(argv[2], argc >= 4 && std::string(argv[3]) == "all");
+    if (argc >= 3 && std::string(argv[1]) == "num")
+        return mode_num(argv[2]);
+    if (argc >= 3 && std::string(argv[1]) == "netrel")
+        return mode_netrel(argv[2]);
+    log_sink().out = [](const std::string &l) { g_log.push_back(l); };
     t_flags_poll(dir);
     t_role(dir);
     t_log();

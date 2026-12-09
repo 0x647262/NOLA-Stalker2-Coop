@@ -11,18 +11,23 @@
 #include <ctime>
 #include <memory>
 
-namespace s2t {
+namespace s2t
+{
 
-namespace {
+namespace
+{
 
-std::string fmt(const char* f, ...) {
+std::string fmt(const char *f, ...)
+{
     char buf[1024];
     va_list ap;
     va_start(ap, f);
     int n = std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    if (n < 0) return std::string();
-    if (static_cast<size_t>(n) < sizeof buf) return std::string(buf, static_cast<size_t>(n));
+    if (n < 0)
+        return std::string();
+    if (static_cast<size_t>(n) < sizeof buf)
+        return std::string(buf, static_cast<size_t>(n));
     std::string big(static_cast<size_t>(n) + 1, '\0');
     va_start(ap, f);
     std::vsnprintf(&big[0], big.size(), f, ap);
@@ -31,55 +36,96 @@ std::string fmt(const char* f, ...) {
     return big;
 }
 
-const char* tf(bool b) { return b ? "true" : "false"; }
+const char *tf(bool b)
+{
+    return b ? "true" : "false";
+}
 
-std::string lfQuote(const std::string& s) {
-    if (s.empty()) return "\"\"";
+std::string lfQuote(const std::string &s)
+{
+    if (s.empty())
+        return "\"\"";
     bool need = false;
     for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
-    if (!need) return s;
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
+        {
+            need = true;
+            break;
+        }
+    if (!need)
+        return s;
     std::string o;
     o.reserve(s.size() + 2);
     o.push_back('"');
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
-        else if (c == '\n') o += "\\n";
-        else if (c == '\r') o += "\\r";
-        else if (c == '\t') o += "\\t";
-        else o.push_back((char)c);
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\')
+        {
+            o.push_back('\\');
+            o.push_back((char)c);
+        }
+        else if (c == '\n')
+            o += "\\n";
+        else if (c == '\r')
+            o += "\\r";
+        else if (c == '\t')
+            o += "\\t";
+        else
+            o.push_back((char)c);
     }
     o.push_back('"');
     return o;
 }
 
-double rad(double deg) { return deg * 3.14159265358979323846 / 180.0; }
+double rad(double deg)
+{
+    return deg * 3.14159265358979323846 / 180.0;
+}
 
-double dist3(const Vec3& a, double bx, double by, double bz) {
+double dist3(const Vec3 &a, double bx, double by, double bz)
+{
     return std::sqrt((a.x - bx) * (a.x - bx) + (a.y - by) * (a.y - by) + (a.z - bz) * (a.z - bz));
 }
 
-double dist2(double ax, double ay, double bx, double by) {
+double dist2(double ax, double ay, double bx, double by)
+{
     return std::sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
 }
 
-bool isDigit(char c) { return c >= '0' && c <= '9'; }
-bool isAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool isDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+bool isAlpha(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
 
-size_t spanWhile(const std::string& s, size_t i, bool (*pred)(char)) {
-    while (i < s.size() && pred(s[i])) ++i;
+size_t spanWhile(const std::string &s, size_t i, bool (*pred)(char))
+{
+    while (i < s.size() && pred(s[i]))
+        ++i;
     return i;
 }
 
-bool numChar(char c) { return isDigit(c) || c == '.'; }
-bool wordChar(char c) { return isDigit(c) || isAlpha(c) || c == '_'; }
+bool numChar(char c)
+{
+    return isDigit(c) || c == '.';
+}
+bool wordChar(char c)
+{
+    return isDigit(c) || isAlpha(c) || c == '_';
+}
 
-std::vector<std::string> splitTabs(const std::string& line) {
+std::vector<std::string> splitTabs(const std::string &line)
+{
     std::vector<std::string> out;
     size_t a = 0;
-    for (;;) {
+    for (;;)
+    {
         size_t b = line.find('\t', a);
-        if (b == std::string::npos) {
+        if (b == std::string::npos)
+        {
             out.push_back(line.substr(a));
             break;
         }
@@ -89,93 +135,141 @@ std::vector<std::string> splitTabs(const std::string& line) {
     return out;
 }
 
-std::string unescape(const std::string& v) {
+std::string unescape(const std::string &v)
+{
     std::string o;
-    for (size_t i = 0; i < v.size(); ++i) {
-        if (v[i] == '\\' && i + 1 < v.size()) {
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        if (v[i] == '\\' && i + 1 < v.size())
+        {
             char c = v[i + 1];
-            if (c == '\\') { o += '\\'; ++i; }
-            else if (c == 't') { o += '\t'; ++i; }
-            else if (c == 'r') { o += '\r'; ++i; }
-            else if (c == 'n') { o += '\n'; ++i; }
-            else o += v[i];
-        } else {
+            if (c == '\\')
+            {
+                o += '\\';
+                ++i;
+            }
+            else if (c == 't')
+            {
+                o += '\t';
+                ++i;
+            }
+            else if (c == 'r')
+            {
+                o += '\r';
+                ++i;
+            }
+            else if (c == 'n')
+            {
+                o += '\n';
+                ++i;
+            }
+            else
+                o += v[i];
+        }
+        else
+        {
             o += v[i];
         }
     }
     return o;
 }
 
-}
+} // namespace
 
-std::string luaNum(double v) {
-    if (std::isnan(v)) return "nan";
-    if (std::isinf(v)) return v > 0 ? "inf" : "-inf";
+std::string luaNum(double v)
+{
+    if (std::isnan(v))
+        return "nan";
+    if (std::isinf(v))
+        return v > 0 ? "inf" : "-inf";
     return fmt("%.14g", v);
 }
 
-std::string luaFloat(double v) {
+std::string luaFloat(double v)
+{
     std::string s = luaNum(v);
-    if (s.find_first_of(".en") == std::string::npos) s += ".0";
+    if (s.find_first_of(".en") == std::string::npos)
+        s += ".0";
     return s;
 }
 
-bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
+bool parseCineTsv(const std::string &text, CineTable &out, std::string &err)
+{
     out.scene.clear();
     out.lead.clear();
     size_t pos = 0;
     int lineNo = 0;
     bool header = true;
     std::map<std::string, int> seen;
-    while (pos < text.size()) {
+    while (pos < text.size())
+    {
         size_t nl = text.find('\n', pos);
         std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
         pos = nl == std::string::npos ? text.size() : nl + 1;
         ++lineNo;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (header) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (header)
+        {
             header = false;
             continue;
         }
-        if (line.empty()) continue;
+        if (line.empty())
+            continue;
         std::vector<std::string> c = splitTabs(line);
-        if (c.size() < 5) {
+        if (c.size() < 5)
+        {
             err = fmt("line_%d_cols", lineNo);
             return false;
         }
-        const std::string& tbl = c[0];
-        if (c[1].size() < 2 || c[1][0] != 's' || c[2].size() < 2 || c[2][0] != 'i') {
+        const std::string &tbl = c[0];
+        if (c[1].size() < 2 || c[1][0] != 's' || c[2].size() < 2 || c[2][0] != 'i')
+        {
             err = fmt("line_%d_key", lineNo);
             return false;
         }
         std::string id = c[1].substr(1);
         int idx = std::atoi(c[2].c_str() + 1);
-        const std::string& ty = c[3];
+        const std::string &ty = c[3];
         std::string v = unescape(c[4]);
         std::string key = tbl + "/" + id + "/" + std::to_string(idx);
-        if (seen[key]++) {
+        if (seen[key]++)
+        {
             err = fmt("line_%d_dup_key", lineNo);
             return false;
         }
-        if (tbl == "sscene") {
-            SceneRow& r = out.scene[id];
-            if (idx == 1 && ty == "s") r.kind = v;
-            else if (idx == 2 && ty == "b") r.tpFirst = (v == "true");
-            else if (idx == 3 && ty == "b") r.s2c = (v == "true");
-            else {
+        if (tbl == "sscene")
+        {
+            SceneRow &r = out.scene[id];
+            if (idx == 1 && ty == "s")
+                r.kind = v;
+            else if (idx == 2 && ty == "b")
+                r.tpFirst = (v == "true");
+            else if (idx == 3 && ty == "b")
+                r.s2c = (v == "true");
+            else
+            {
                 err = fmt("line_%d_scene_col", lineNo);
                 return false;
             }
-        } else if (tbl == "slead") {
-            LeadRow& r = out.lead[id];
-            if (idx == 1 && ty == "s") r.scene = v;
-            else if (idx == 2 && ty == "i") r.steps = std::atoi(v.c_str());
-            else if (idx == 3 && ty == "b") r.tpOnPath = (v == "true");
-            else {
+        }
+        else if (tbl == "slead")
+        {
+            LeadRow &r = out.lead[id];
+            if (idx == 1 && ty == "s")
+                r.scene = v;
+            else if (idx == 2 && ty == "i")
+                r.steps = std::atoi(v.c_str());
+            else if (idx == 3 && ty == "b")
+                r.tpOnPath = (v == "true");
+            else
+            {
                 err = fmt("line_%d_lead_col", lineNo);
                 return false;
             }
-        } else {
+        }
+        else
+        {
             err = fmt("line_%d_table_%s", lineNo, tbl.c_str());
             return false;
         }
@@ -183,16 +277,20 @@ bool parseCineTsv(const std::string& text, CineTable& out, std::string& err) {
     return true;
 }
 
-double Travel::fl(const char* name, double def) {
+double Travel::fl(const char *name, double def)
+{
     double v = 0;
-    if (env_->flag(name, v)) return v;
+    if (env_->flag(name, v))
+        return v;
     return def;
 }
 
-bool Travel::loadCine(const std::string& tsvText) {
+bool Travel::loadCine(const std::string &tsvText)
+{
     std::string err;
     CineTable t;
-    if (!parseCineTsv(tsvText, t, err)) {
+    if (!parseCineTsv(tsvText, t, err))
+    {
         log("travel.cine_load ok=0 err=" + lfQuote(err) + " file=s2u_cine.tsv");
         cjLoaded_ = false;
         return false;
@@ -202,72 +300,101 @@ bool Travel::loadCine(const std::string& tsvText) {
     return true;
 }
 
-bool Travel::isMain(const std::string& sid) {
+bool Travel::isMain(const std::string &sid)
+{
     return s2m::mq::is_main_sid(sid);
 }
 
-void Travel::mqSeen(const std::string& sid) {
-    if (isMain(sid)) {
+void Travel::mqSeen(const std::string &sid)
+{
+    if (isMain(sid))
+    {
         mq_.has = true;
         mq_.at = env_->now();
         mq_.sid = sid;
     }
 }
 
-bool Travel::mqSid(const std::string& sid) { return fl("mqpull", 0) != 1 || isMain(sid); }
+bool Travel::mqSid(const std::string &sid)
+{
+    return fl("mqpull", 0) != 1 || isMain(sid);
+}
 
-bool Travel::mqOk() { return fl("mqpull", 0) != 1 || cv_.mEp; }
+bool Travel::mqOk()
+{
+    return fl("mqpull", 0) != 1 || cv_.mEp;
+}
 
-int Travel::mqFlag() {
-    if (!cv_.on) {
+int Travel::mqFlag()
+{
+    if (!cv_.on)
+    {
         cv_.hasMq0 = false;
         cv_.mqOn = false;
         return 0;
     }
     double now = env_->now();
-    if (!cv_.hasMq0) {
+    if (!cv_.hasMq0)
+    {
         cv_.hasMq0 = true;
         cv_.mq0 = now;
     }
-    if (!cv_.mqOn && (cv_.sleep || (mq_.has && mq_.at >= cv_.mq0 - fl("mqwin", 15)))) {
+    if (!cv_.mqOn && (cv_.sleep || (mq_.has && mq_.at >= cv_.mq0 - fl("mqwin", 15))))
+    {
         cv_.mqOn = true;
         if (cv_.sleep)
             log(fmt("travel.mq kind=%s why=sleeping", cv_.kind == "d" ? "dialog" : "cinematic"));
         else
-            log(fmt("travel.mq kind=%s why=recent_sid sid=%s age_s=%.1f", cv_.kind == "d" ? "dialog" : "cinematic", lfQuote(mq_.sid).c_str(), now - mq_.at));
+            log(fmt("travel.mq kind=%s why=recent_sid sid=%s age_s=%.1f", cv_.kind == "d" ? "dialog" : "cinematic",
+                    lfQuote(mq_.sid).c_str(), now - mq_.at));
     }
     return cv_.mqOn ? 1 : 0;
 }
 
-std::string Travel::lrFmt(double m) {
-    if (m >= 1e9) return "paused";
+std::string Travel::lrFmt(double m)
+{
+    if (m >= 1e9)
+        return "paused";
     return fmt("%g", m);
 }
 
-double Travel::lrEff(double now) {
+double Travel::lrEff(double now)
+{
     bool hard = false, soft = false, havePull = false;
     double pull = 0;
-    for (auto& kv : lr_.req) {
-        const LeashReq& q = kv.second;
-        if (!q.hasUntil || now < q.untilT) {
-            if (q.m >= 1e9) {
-                if (q.hard) hard = true;
-                else soft = true;
-            } else if (!havePull || q.m < pull) {
+    for (auto &kv : lr_.req)
+    {
+        const LeashReq &q = kv.second;
+        if (!q.hasUntil || now < q.untilT)
+        {
+            if (q.m >= 1e9)
+            {
+                if (q.hard)
+                    hard = true;
+                else
+                    soft = true;
+            }
+            else if (!havePull || q.m < pull)
+            {
                 havePull = true;
                 pull = q.m;
             }
         }
     }
     double base = lr_.base;
-    if (hard) return 1e9;
-    if (havePull) return std::min(pull, base);
-    if (soft) return 1e9;
+    if (hard)
+        return 1e9;
+    if (havePull)
+        return std::min(pull, base);
+    if (soft)
+        return 1e9;
     return base;
 }
 
-void Travel::lrOn() {
-    if (lr_.on) return;
+void Travel::lrOn()
+{
+    if (lr_.on)
+        return;
     lr_.on = true;
     lr_.req.clear();
     lr_.refused.clear();
@@ -281,12 +408,14 @@ void Travel::lrOn() {
     log("travel.leash_init own=1 base_m=" + lrFmt(lr_.base));
 }
 
-void Travel::lrSet(const std::string& name, double m, double secs, const std::string& why, bool hard) {
+void Travel::lrSet(const std::string &name, double m, double secs, const std::string &why, bool hard)
+{
     lrOn();
     double now = env_->now();
     bool hasSecs = secs >= 0;
     auto it = lr_.req.find(name);
-    if (it != lr_.req.end() && !hasSecs && !it->second.hasUntil && it->second.m == m) {
+    if (it != lr_.req.end() && !hasSecs && !it->second.hasUntil && it->second.m == m)
+    {
         it->second.why = why;
         return;
     }
@@ -298,37 +427,47 @@ void Travel::lrSet(const std::string& name, double m, double secs, const std::st
     q.why = why;
     lr_.req[name] = q;
     std::string s = fmt("travel.leash_set name=%s req_m=%s", lfQuote(name).c_str(), lrFmt(m).c_str());
-    if (hasSecs) s += fmt(" dur_s=%g", secs);
-    if (!why.empty()) s += " why=" + lfQuote(why);
+    if (hasSecs)
+        s += fmt(" dur_s=%g", secs);
+    if (!why.empty())
+        s += " why=" + lfQuote(why);
     s += " eff_m=" + lrFmt(lrEff(now));
     log(s);
 }
 
-void Travel::lrDrop(const std::string& name, const std::string& why) {
+void Travel::lrDrop(const std::string &name, const std::string &why)
+{
     auto it = lr_.req.find(name);
-    if (it == lr_.req.end()) return;
+    if (it == lr_.req.end())
+        return;
     lr_.req.erase(it);
     log("travel.leash_drop name=" + lfQuote(name) + " why=" + lfQuote(why) + " eff_m=" + lrFmt(lrEff(env_->now())));
 }
 
-bool Travel::lrPull(const std::string& name, double m, double secs, const std::string& why) {
+bool Travel::lrPull(const std::string &name, double m, double secs, const std::string &why)
+{
     lrOn();
     double now = env_->now();
     std::string by, detail;
-    for (auto& kv : lr_.req) {
-        const LeashReq& q = kv.second;
-        if (q.hard && q.m >= 1e9 && (!q.hasUntil || now < q.untilT)) {
+    for (auto &kv : lr_.req)
+    {
+        const LeashReq &q = kv.second;
+        if (q.hard && q.m >= 1e9 && (!q.hasUntil || now < q.untilT))
+        {
             by = kv.first;
             detail = "why=paused_by holder=" + lfQuote(kv.first);
         }
     }
-    if (by.empty() && lr_.hasPull && lr_.pullName != name && now < lr_.pullUntil) {
+    if (by.empty() && lr_.hasPull && lr_.pullName != name && now < lr_.pullUntil)
+    {
         by = lr_.pullName;
         detail = fmt("why=active_pull holder=%s rem_s=%.0f", lfQuote(lr_.pullName).c_str(), lr_.pullUntil - now);
     }
-    if (!by.empty()) {
-        auto& ref = lr_.refused[name];
-        if (ref != by) {
+    if (!by.empty())
+    {
+        auto &ref = lr_.refused[name];
+        if (ref != by)
+        {
             ref = by;
             log("travel.leash_pull ok=0 " + detail + " name=" + lfQuote(name) + " req_m=" + lrFmt(m));
         }
@@ -342,98 +481,128 @@ bool Travel::lrPull(const std::string& name, double m, double secs, const std::s
     return true;
 }
 
-void Travel::lrApply() {
+void Travel::lrApply()
+{
     lrOn();
     double now = env_->now();
     double f = 0;
-    if (env_->flag("leashm", f) && lr_.hasFlagSeen && f != lr_.flagSeen) {
+    if (env_->flag("leashm", f) && lr_.hasFlagSeen && f != lr_.flagSeen)
+    {
         log("travel.leash_flag from_m=" + luaNum(lr_.base) + " to_m=" + luaNum(f));
         lr_.base = f;
         lr_.flagSeen = f;
     }
     std::string gone;
-    for (auto it = lr_.req.begin(); it != lr_.req.end();) {
-        if (it->second.hasUntil && now >= it->second.untilT) {
+    for (auto it = lr_.req.begin(); it != lr_.req.end();)
+    {
+        if (it->second.hasUntil && now >= it->second.untilT)
+        {
             gone += (gone.empty() ? "" : ",") + it->first;
             it = lr_.req.erase(it);
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
-    if (lr_.hasPull && now >= lr_.pullUntil) lr_.hasPull = false;
+    if (lr_.hasPull && now >= lr_.pullUntil)
+        lr_.hasPull = false;
     double e = lrEff(now);
-    if (!gone.empty()) log("travel.leash_expire names=" + lfQuote(gone) + " eff_m=" + lrFmt(e));
+    if (!gone.empty())
+        log("travel.leash_expire names=" + lfQuote(gone) + " eff_m=" + lrFmt(e));
     lr_.last = e;
     lr_.hasLast = true;
 }
 
-double Travel::leashM() {
-    if (lr_.hasLast) return lr_.last;
+double Travel::leashM()
+{
+    if (lr_.hasLast)
+        return lr_.last;
     return fl("leashm", 350);
 }
 
-void Travel::leashCheck(const Remote& r, const Vec3& p) {
+void Travel::leashCheck(const Remote &r, const Vec3 &p)
+{
     double leash = leashM();
     double d = dist2(r.x, r.y, p.x, p.y) / 100;
-    const char* st = d > leash ? "out" : (d > leash - 50 ? "warn" : "ok");
-    if (leashState_ != st) {
+    const char *st = d > leash ? "out" : (d > leash - 50 ? "warn" : "ok");
+    if (leashState_ != st)
+    {
         leashState_ = st;
         log(fmt("travel.leash state=%s dist_m=%.0f", st, d));
     }
-    if (std::strcmp(st, "out") == 0 && role_client()) {
-        if (!tpfLeash(r.x + 300, r.y, r.z)) env_->legacySafeTeleport(r.x + 300, r.y, r.z);
+    if (std::strcmp(st, "out") == 0 && role_client())
+    {
+        if (!tpfLeash(r.x + 300, r.y, r.z))
+            env_->legacySafeTeleport(r.x + 300, r.y, r.z);
     }
 }
 
-bool Travel::remoteCine() {
-    if (cv_.rk == "d") return false;
+bool Travel::remoteCine()
+{
+    if (cv_.rk == "d")
+        return false;
     return fl("cine", 0) == 1 && (cv_.rc || env_->now() < cv_.hideUntil);
 }
 
-std::string Travel::outV() {
-    if (fl("cine", 0) != 1 || !(env_->isHost() || fl("cinetest", 0) == 1)) return "";
+std::string Travel::outV()
+{
+    if (fl("cine", 0) != 1 || !(env_->isHost() || fl("cinetest", 0) == 1))
+        return "";
     int mf = mqFlag();
     return fmt("#V:%d,%d,%s,%d", cv_.on ? 1 : 0, cv_.tseq, cv_.kind.empty() ? "c" : cv_.kind.c_str(), mf == 1 ? 1 : 0);
 }
 
-void Travel::cineTick0() {
+void Travel::cineTick0()
+{
     double now = env_->now();
-    if (fl("cine", 0) != 1) {
+    if (fl("cine", 0) != 1)
+    {
         cv_.on = false;
         cv_.rc = false;
         return;
     }
     bool host = env_->isHost();
     bool test = fl("cinetest", 0) == 1;
-    if (host || test) {
+    if (host || test)
+    {
         bool on = env_->pcCinematicLocked();
-        if (fl("cinesleep", 0) == 1) {
+        if (fl("cinesleep", 0) == 1)
+        {
             bool slp = env_->pawnSleeping();
-            if (slp != cv_.sleep) {
+            if (slp != cv_.sleep)
+            {
                 cv_.sleep = slp;
                 log(fmt("travel.cine_sleep sleeping=%d", slp ? 1 : 0));
             }
             on = on || slp;
         }
         bool dlg = false;
-        if (fl("cinedlg", 0) == 1 && !on && (fl("lead", 0) != 1 || env_->leadLockMine())) {
-            if (!env_->dialogValid() || now - cv_.dwAt > 2) {
+        if (fl("cinedlg", 0) == 1 && !on && (fl("lead", 0) != 1 || env_->leadLockMine()))
+        {
+            if (!env_->dialogValid() || now - cv_.dwAt > 2)
+            {
                 cv_.dwAt = now;
                 env_->dialogRescan();
             }
-            if (env_->dialogValid()) dlg = env_->dialogVisible();
+            if (env_->dialogValid())
+                dlg = env_->dialogVisible();
             on = dlg;
         }
         cv_.kind = dlg ? "d" : "c";
-        if (on != cv_.on) {
+        if (on != cv_.on)
+        {
             cv_.on = on;
             log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, dlg ? "dialog" : "cinematic"));
         }
         Vec3 q;
-        if (env_->pawnValid() && env_->pawnPos(q)) {
-            if (cv_.hasPos && now - cv_.posT < 1) {
+        if (env_->pawnValid() && env_->pawnPos(q))
+        {
+            if (cv_.hasPos && now - cv_.posT < 1)
+            {
                 double d = dist3(q, cv_.pos.x, cv_.pos.y, cv_.pos.z);
-                if (d > fl("cinejump", 3000)) {
+                if (d > fl("cinejump", 3000))
+                {
                     cv_.tseq += 1;
                     log(fmt("travel.cine_jump dist_cm=%.0f seq=%d", d, cv_.tseq));
                 }
@@ -443,7 +612,8 @@ void Travel::cineTick0() {
             cv_.hasPos = true;
         }
     }
-    if (host && !test) return;
+    if (host && !test)
+        return;
 
     std::string v;
     bool have = env_->x1part("V", v);
@@ -451,48 +621,69 @@ void Travel::cineTick0() {
     bool cOn = false;
     long ts = 0;
     std::string rk, rm;
-    if (have) {
+    if (have)
+    {
         size_t i = 0;
-        if (i < v.size() && isDigit(v[i])) {
+        if (i < v.size() && isDigit(v[i]))
+        {
             char c = v[i];
             ++i;
-            if (i < v.size() && v[i] == ',') {
+            if (i < v.size() && v[i] == ',')
+            {
                 ++i;
                 size_t j = spanWhile(v, i, isDigit);
-                if (j > i) {
+                if (j > i)
+                {
                     ts = std::strtol(v.substr(i, j - i).c_str(), nullptr, 10);
                     i = j;
-                    if (i < v.size() && v[i] == ',') ++i;
-                    if (i < v.size() && isAlpha(v[i])) { rk = std::string(1, v[i]); ++i; }
-                    if (i < v.size() && v[i] == ',') ++i;
-                    if (i < v.size() && isDigit(v[i])) rm = std::string(1, v[i]);
+                    if (i < v.size() && v[i] == ',')
+                        ++i;
+                    if (i < v.size() && isAlpha(v[i]))
+                    {
+                        rk = std::string(1, v[i]);
+                        ++i;
+                    }
+                    if (i < v.size() && v[i] == ',')
+                        ++i;
+                    if (i < v.size() && isDigit(v[i]))
+                        rm = std::string(1, v[i]);
                     parsed = true;
                     cOn = (c == '1');
                     cv_.rk = rk.empty() ? "c" : rk;
                     cv_.rm = (rm == "1");
-                    if (cOn && cv_.rm) cv_.mEp = true;
+                    if (cOn && cv_.rm)
+                        cv_.mEp = true;
                 }
             }
         }
     }
-    if (!parsed) {
-        if (cv_.rc) {
+    if (!parsed)
+    {
+        if (cv_.rc)
+        {
             cv_.rc = false;
             cv_.hideUntil = now + 1;
         }
         return;
     }
-    if (cOn != cv_.rc) {
+    if (cOn != cv_.rc)
+    {
         cv_.rc = cOn;
-        if (cOn) {
+        if (cOn)
+        {
             cv_.mEp = cv_.rm;
             cv_.cjWant = (cv_.rk == "d");
         }
-        if (cOn && cv_.rk == "d") {
+        if (cOn && cv_.rk == "d")
+        {
             log(fmt("travel.cine_remote on=1 kind=dialog mq_ok=%d", mqOk() ? 1 : 0));
-        } else if (cOn) {
+        }
+        else if (cOn)
+        {
             log(fmt("travel.cine_remote on=1 kind=cinematic mq_ok=%d", mqOk() ? 1 : 0));
-        } else {
+        }
+        else
+        {
             cv_.hideUntil = now + 1;
             cv_.cjWant = false;
             bool ok = mqOk();
@@ -501,43 +692,57 @@ void Travel::cineTick0() {
             log(fmt("travel.cine_remote on=0 mq_ok=%d", ok ? 1 : 0));
         }
     }
-    if (cv_.cjWant && mqOk()) {
+    if (cv_.cjWant && mqOk())
+    {
         cv_.cjWant = false;
         Remote r;
         bool hr = env_->remoteIn("cjoin", r);
         Vec3 q;
-        if (fl("cjoin", 0) == 1 && hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q)) {
+        if (fl("cjoin", 0) == 1 && hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q))
+        {
             double d = dist3(q, r.x, r.y, r.z);
-            if (d > fl("cjoinm", 1500)) {
+            if (d > fl("cjoinm", 1500))
+            {
                 bool ok;
-                if (fl("tpfloor", 0) == 1) ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cjoin_dialog");
-                else ok = env_->pawnSetLocation(r.x + fl("cjoff", 150), r.y, r.z + 50);
+                if (fl("tpfloor", 0) == 1)
+                    ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cjoin_dialog");
+                else
+                    ok = env_->pawnSetLocation(r.x + fl("cjoff", 150), r.y, r.z + 50);
                 log(fmt("travel.cjoin ok=%d act=dialog dist_cm=%.0f", ok ? 1 : 0, d));
             }
         }
     }
-    if (cv_.hasRts && ts != cv_.rts) {
+    if (cv_.hasRts && ts != cv_.rts)
+    {
         cv_.hasFollow = true;
         cv_.followUntil = now + 3;
         log(fmt("travel.cine_tp seq=%ld", ts));
     }
     cv_.rts = ts;
     cv_.hasRts = true;
-    if (cv_.hasFollow && !cOn && !cv_.fz) {
-        if (now > cv_.followUntil) {
+    if (cv_.hasFollow && !cOn && !cv_.fz)
+    {
+        if (now > cv_.followUntil)
+        {
             cv_.hasFollow = false;
-        } else {
+        }
+        else
+        {
             Remote r;
             bool hr = env_->remoteIn("cine_follow", r);
             Vec3 q;
-            if (hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q)) {
+            if (hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q))
+            {
                 double d = dist2(r.x, r.y, q.x, q.y);
-                if (d > fl("cinejump", 3000)) {
+                if (d > fl("cinejump", 3000))
+                {
                     double follow = fl("cinefollow", 25);
                     double hold = fl("cinehold", 6);
-                    if (lrPull("cine", follow, hold, fmt("host_dist_%.0fm", d / 100))) {
+                    if (lrPull("cine", follow, hold, fmt("host_dist_%.0fm", d / 100)))
+                    {
                         cv_.hasFollow = false;
-                        log(fmt("travel.cine_follow dist_cm=%.0f leash_m=%s hold_s=%s", d, luaNum(follow).c_str(), luaNum(hold).c_str()));
+                        log(fmt("travel.cine_follow dist_cm=%.0f leash_m=%s hold_s=%s", d, luaNum(follow).c_str(),
+                                luaNum(hold).c_str()));
                     }
                 }
             }
@@ -545,169 +750,228 @@ void Travel::cineTick0() {
     }
 }
 
-bool Travel::cineRestore(const std::string& why) {
-    if (!cv_.fz) return false;
+bool Travel::cineRestore(const std::string &why)
+{
+    if (!cv_.fz)
+        return false;
     Freeze F = *cv_.fz;
     cv_.fz.reset();
     std::string r;
-    if (env_->pawnValid()) {
-        auto add = [&](const std::string& s) { r += " " + s; };
-        if (F.move && !env_->lifeDownFrozen()) add(std::string("mov=") + (env_->setMovementMode(1) ? "1" : "0"));
-        if (F.input && *F.input) add(std::string("input=") + (env_->enableInput() ? "1" : "0"));
-        if (!F.god.empty() && !env_->emGodHeld()) add(std::string("god=") + (env_->unkillableOff(F.god) ? "1" : "0"));
+    if (env_->pawnValid())
+    {
+        auto add = [&](const std::string &s) { r += " " + s; };
+        if (F.move && !env_->lifeDownFrozen())
+            add(std::string("mov=") + (env_->setMovementMode(1) ? "1" : "0"));
+        if (F.input && *F.input)
+            add(std::string("input=") + (env_->enableInput() ? "1" : "0"));
+        if (!F.god.empty() && !env_->emGodHeld())
+            add(std::string("god=") + (env_->unkillableOff(F.god) ? "1" : "0"));
     }
     log(fmt("travel.cine_unfreeze why=%s dur_s=%.1f%s", lfQuote(why).c_str(), env_->now() - F.at, r.c_str()));
     return true;
 }
 
-void Travel::cineFreeze() {
+void Travel::cineFreeze()
+{
     double now = env_->now();
-    if (env_->isHost() && fl("cinetest", 0) != 1) return;
+    if (env_->isHost() && fl("cinetest", 0) != 1)
+        return;
     bool want = false;
     std::string why = "cinematic_end";
-    if (fl("cine", 0) != 1 || fl("cinefreeze", 1) != 1) why = "cine_off";
-    else if (!env_->peerUp()) why = "peer_silent";
-    else if (!mqOk()) why = "non_main_quest";
-    else if (cv_.rc || now < cv_.hideUntil) want = true;
-    if (!cv_.rc) cv_.fzBlock = false;
-    if (want && cv_.fzBlock) return;
+    if (fl("cine", 0) != 1 || fl("cinefreeze", 1) != 1)
+        why = "cine_off";
+    else if (!env_->peerUp())
+        why = "peer_silent";
+    else if (!mqOk())
+        why = "non_main_quest";
+    else if (cv_.rc || now < cv_.hideUntil)
+        want = true;
+    if (!cv_.rc)
+        cv_.fzBlock = false;
+    if (want && cv_.fzBlock)
+        return;
     double cinemax = fl("cinemax", 180);
-    if (want && cv_.fz && now - cv_.fz->at > cinemax) {
+    if (want && cv_.fz && now - cv_.fz->at > cinemax)
+    {
         cineRestore("timeout_" + luaNum(cinemax) + "s");
         cv_.fzBlock = true;
         return;
     }
-    if (!want) {
-        if (cv_.fz) cineRestore(why);
+    if (!want)
+    {
+        if (cv_.fz)
+            cineRestore(why);
         return;
     }
-    if (!env_->pawnValid()) return;
-    if (!cv_.fz) {
+    if (!env_->pawnValid())
+        return;
+    if (!cv_.fz)
+    {
         cv_.fz = Freeze();
         cv_.fz->at = now;
         log("travel.cine_freeze act=start");
     }
-    Freeze& F = *cv_.fz;
+    Freeze &F = *cv_.fz;
     std::uint64_t addr = env_->pawnAddr();
-    if (!F.hasAddr || F.addr != addr) {
+    if (!F.hasAddr || F.addr != addr)
+    {
         F.hasAddr = true;
         F.addr = addr;
         double hp = 0;
         bool gotHp = env_->getHP(hp);
         F.hp.reset();
-        if (gotHp && hp > 0) F.hp = hp;
+        if (gotHp && hp > 0)
+            F.hp = hp;
         F.move = env_->disableMovement();
-        if (fl("cineinput", 0) == 1) F.input = env_->disableInput();
-        if (fl("cinegod", 1) == 1) F.god = env_->unkillableOn();
-        log(fmt("travel.cine_freeze act=apply mov=%d input=%s god=%s hp=%s", F.move ? 1 : 0, F.input ? (*F.input ? "1" : "0") : "nil",
-                F.god.empty() ? "nil" : lfQuote(F.god).c_str(), F.hp ? luaFloat(*F.hp).c_str() : "nil"));
+        if (fl("cineinput", 0) == 1)
+            F.input = env_->disableInput();
+        if (fl("cinegod", 1) == 1)
+            F.god = env_->unkillableOn();
+        log(fmt("travel.cine_freeze act=apply mov=%d input=%s god=%s hp=%s", F.move ? 1 : 0,
+                F.input ? (*F.input ? "1" : "0") : "nil", F.god.empty() ? "nil" : lfQuote(F.god).c_str(),
+                F.hp ? luaFloat(*F.hp).c_str() : "nil"));
     }
-    if (env_->movementMode() != 0) env_->disableMovement();
-    if (F.hp) {
+    if (env_->movementMode() != 0)
+        env_->disableMovement();
+    if (F.hp)
+    {
         double hp = 0;
-        if (env_->getHP(hp)) {
-            if ((hp > 0 || !F.god.empty()) && hp < *F.hp) {
+        if (env_->getHP(hp))
+        {
+            if ((hp > 0 || !F.god.empty()) && hp < *F.hp)
+            {
                 env_->forceSetHP(*F.hp);
                 F.held += 1;
             }
         }
     }
     double b = 0;
-    if (env_->getBleeding(b) && b > 0) env_->forceSetBleeding(0.0);
+    if (env_->getBleeding(b) && b > 0)
+        env_->forceSetBleeding(0.0);
     env_->dmgProtectUntil(now + 1);
 }
 
-void Travel::shutdown() {
+void Travel::shutdown()
+{
     cineRestore("module_shutdown");
     tpfEnd(nullptr);
 }
 
-void Travel::cjTables() {
-    if (cjLoaded_ && !cjAnnounced_) {
+void Travel::cjTables()
+{
+    if (cjLoaded_ && !cjAnnounced_)
+    {
         cjAnnounced_ = true;
         log("travel.cjoin act=tables_loaded");
     }
 }
 
-bool Travel::cjBeside(double x, double y, double z) {
+bool Travel::cjBeside(double x, double y, double z)
+{
     double off = fl("cjoff", 150);
     double tx = x + off, tz = z + 50;
-    if (fl("tpfloor", 0) == 1) return tpfNow(tx - off, y, tz - 50, std::nullopt, "cjoin_scene");
+    if (fl("tpfloor", 0) == 1)
+        return tpfNow(tx - off, y, tz - 50, std::nullopt, "cjoin_scene");
     return env_->pawnSetLocation(tx, y, tz);
 }
 
-double Travel::cjBeforeStart(const std::string& sid) {
-    if (fl("cjoin", 0) != 1 || !mqSid(sid)) return 0;
+double Travel::cjBeforeStart(const std::string &sid)
+{
+    if (fl("cjoin", 0) != 1 || !mqSid(sid))
+        return 0;
     cjTables();
-    if (!cjLoaded_) return 0;
+    if (!cjLoaded_)
+        return 0;
     auto it = cj_.scene.find(sid);
-    if (it == cj_.scene.end() || it->second.tpFirst) return 0;
+    if (it == cj_.scene.end() || it->second.tpFirst)
+        return 0;
     Remote r;
     bool hr = env_->remoteIn("cj68", r);
     Vec3 p;
     bool hp = env_->pawnValid() && env_->pawnPos(p);
-    if (!(hr && hp) || env_->now() - r.recv > 1) return 0;
-    if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500)) return 0;
+    if (!(hr && hp) || env_->now() - r.recv > 1)
+        return 0;
+    if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
+        return 0;
     bool ok = cjBeside(r.x, r.y, r.z);
     log(fmt("travel.cjoin ok=%d act=before_start sid=%s", ok ? 1 : 0, lfQuote(sid).c_str()));
     return ok ? fl("cjdelay", 0.7) : 0;
 }
 
-bool Travel::cjOnRemoteCause(const std::string& cause) {
-    if (fl("cjoin", 0) != 1 || !mqSid(cause)) return false;
+bool Travel::cjOnRemoteCause(const std::string &cause)
+{
+    if (fl("cjoin", 0) != 1 || !mqSid(cause))
+        return false;
     cjTables();
-    if (!cjLoaded_) return false;
+    if (!cjLoaded_)
+        return false;
     auto it = cj_.lead.find(cause);
-    if (it == cj_.lead.end() || it->second.tpOnPath) return false;
+    if (it == cj_.lead.end() || it->second.tpOnPath)
+        return false;
     Remote r;
     bool hr = env_->remoteIn("cj68", r);
     Vec3 p;
     bool hp = env_->pawnValid() && env_->pawnPos(p);
-    if (!(hr && hp) || env_->now() - r.recv > 1) return false;
-    if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500)) return false;
+    if (!(hr && hp) || env_->now() - r.recv > 1)
+        return false;
+    if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
+        return false;
     bool ok = cjBeside(r.x, r.y, r.z);
-    log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lfQuote(cause).c_str(), lfQuote(it->second.scene).c_str()));
+    log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lfQuote(cause).c_str(),
+            lfQuote(it->second.scene).c_str()));
     return ok;
 }
 
-std::optional<double> Travel::tpfFloor(double x, double y, double z) {
+std::optional<double> Travel::tpfFloor(double x, double y, double z)
+{
     TraceHit t = env_->trace(x, y, z + 60, x, y, z - 300);
-    if (t.ok && t.hit && t.hasZ && std::fabs(t.z - (z - 90)) <= 150) return t.z;
+    if (t.ok && t.hit && t.hasZ && std::fabs(t.z - (z - 90)) <= 150)
+        return t.z;
     return std::nullopt;
 }
 
-Travel::Spot Travel::tpfSpot(double x, double y, double z, std::optional<double> yaw) {
+Travel::Spot Travel::tpfSpot(double x, double y, double z, std::optional<double> yaw)
+{
     double b = fl("tpfback", 100);
-    if (b > 0 && yaw) {
+    if (b > 0 && yaw)
+    {
         double a = rad(*yaw + 180);
         double bx = x + std::cos(a) * b, by = y + std::sin(a) * b;
         TraceHit blk = env_->trace(x, y, z + 60, bx, by, z + 60);
         bool clear = blk.ok && !blk.hit;
         std::optional<double> fz;
-        if (clear) fz = tpfFloor(bx, by, z);
-        if (fz) return {bx, by, z + 10, "behind", fmt("clear_floor_%.0f", *fz)};
+        if (clear)
+            fz = tpfFloor(bx, by, z);
+        if (fz)
+            return {bx, by, z + 10, "behind", fmt("clear_floor_%.0f", *fz)};
         std::string tr = clear ? "behind_no_floor" : (blk.ok ? "behind_wall" : "behind_no_trace");
         return {x, y, z + 10, "peer_pos", tr};
     }
     return {x, y, z + 10, "peer_pos", "no_yaw_or_back"};
 }
 
-std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<double> yaw) {
+std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<double> yaw)
+{
     double b = fl("tpfback", 100), r = fl("tpfring", 150), y0 = yaw ? *yaw : 0;
     std::vector<Cand> C;
-    struct Dir {
+    struct Dir
+    {
         double ang;
-        const char* name;
+        const char *name;
     };
     const Dir dirs[] = {{180, "behind"}, {-90, "left"}, {90, "right"}, {0, "front"}};
-    for (const Dir& d : dirs) {
-        if (b > 0) {
+    for (const Dir &d : dirs)
+    {
+        if (b > 0)
+        {
             double a = rad(y0 + d.ang);
             C.push_back({x + std::cos(a) * b, y + std::sin(a) * b, d.name});
         }
     }
-    if (r > 0) {
-        for (int k = 0; k <= 7; ++k) {
+    if (r > 0)
+    {
+        for (int k = 0; k <= 7; ++k)
+        {
             double a = rad(y0 + 180 + k * 45);
             C.push_back({x + std::cos(a) * r, y + std::sin(a) * r, "ring_" + luaNum(r) + "_" + std::to_string(k + 1)});
         }
@@ -716,51 +980,69 @@ std::vector<Travel::Cand> Travel::tpfCands(double x, double y, std::optional<dou
     return C;
 }
 
-Travel::FitResult Travel::tpfFit(double x, double y, double z, std::optional<double> yaw, bool floor, const std::string& why) {
+Travel::FitResult Travel::tpfFit(double x, double y, double z, std::optional<double> yaw, bool floor,
+                                 const std::string &why)
+{
     double rotYaw = yaw ? *yaw : 0;
     double py = 0;
-    if (env_->pawnYaw(py)) rotYaw = py;
+    if (env_->pawnYaw(py))
+        rotYaw = py;
     std::vector<Cand> C = tpfCands(x, y, yaw);
     int nt = 0, ns = 0;
-    for (size_t n = 0; n < C.size(); ++n) {
-        const Cand& c = C[n];
+    for (size_t n = 0; n < C.size(); ++n)
+    {
+        const Cand &c = C[n];
         bool skip = false;
-        if (c.x != x || c.y != y) {
+        if (c.x != x || c.y != y)
+        {
             TraceHit w = env_->trace(x, y, z + 60, c.x, c.y, z + 60);
-            if (w.ok && w.hit) skip = true;
-            else if (floor && !tpfFloor(c.x, c.y, z)) skip = true;
+            if (w.ok && w.hit)
+                skip = true;
+            else if (floor && !tpfFloor(c.x, c.y, z))
+                skip = true;
         }
-        if (skip) {
+        if (skip)
+        {
             ++ns;
             continue;
         }
         ++nt;
-        if (env_->pawnTeleportTo(c.x, c.y, z + 10, rotYaw)) {
+        if (env_->pawnTeleportTo(c.x, c.y, z + 10, rotYaw))
+        {
             Vec3 q;
-            if (!env_->pawnPos(q)) q = {c.x, c.y, z + 10};
+            if (!env_->pawnPos(q))
+                q = {c.x, c.y, z + 10};
             log(fmt("travel.tpf_fit ok=1 why=%s try=%d label=%s refused=%d skipped=%d x=%.0f y=%.0f z=%.0f",
                     lfQuote(why).c_str(), static_cast<int>(n + 1), c.label.c_str(), nt - 1, ns, q.x, q.y, q.z));
             return {true, q.x, q.y, q.z, c.label};
         }
     }
     Vec3 q;
-    if (!env_->pawnPos(q)) q = {0, 0, 0};
-    log(fmt("travel.tpf_fit ok=0 why=%s tries=%d skipped=%d x=%.0f y=%.0f z=%.0f",
-            lfQuote(why).c_str(), nt, ns, q.x, q.y, q.z));
+    if (!env_->pawnPos(q))
+        q = {0, 0, 0};
+    log(fmt("travel.tpf_fit ok=0 why=%s tries=%d skipped=%d x=%.0f y=%.0f z=%.0f", lfQuote(why).c_str(), nt, ns, q.x,
+            q.y, q.z));
     return {false, q.x, q.y, q.z, "stayed"};
 }
 
-void Travel::tpfEnd(const char* why) {
-    if (!tpf_.job) return;
+void Travel::tpfEnd(const char *why)
+{
+    if (!tpf_.job)
+        return;
     TpfJob J = *tpf_.job;
     tpf_.job.reset();
-    if (J.src) env_->destroyActor(J.src);
-    if (why) log("travel.tpf_end tag=" + lfQuote(J.why) + " why=" + lfQuote(why));
+    if (J.src)
+        env_->destroyActor(J.src);
+    if (why)
+        log("travel.tpf_end tag=" + lfQuote(J.why) + " why=" + lfQuote(why));
 }
 
-bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, const std::string& why) {
-    if (tpf_.job) return false;
-    if (!env_->inWorld(x, y, z)) {
+bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, const std::string &why)
+{
+    if (tpf_.job)
+        return false;
+    if (!env_->inWorld(x, y, z))
+    {
         log("travel.tpf_start ok=0 why=out_of_world tag=" + lfQuote(why));
         return false;
     }
@@ -783,23 +1065,30 @@ bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, c
     return true;
 }
 
-bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, const std::string& why) {
-    if (!env_->pawnValid()) return false;
+bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, const std::string &why)
+{
+    if (!env_->pawnValid())
+        return false;
     tpfEnd(tpf_.job ? ("replaced_by_" + why).c_str() : nullptr);
-    if (!yaw) {
+    if (!yaw)
+    {
         Remote r;
-        if (env_->remoteIn("tpfloor", r) && (r.x - ax) * (r.x - ax) + (r.y - ay) * (r.y - ay) < 250000 && r.hasYaw) yaw = r.yaw;
+        if (env_->remoteIn("tpfloor", r) && (r.x - ax) * (r.x - ax) + (r.y - ay) * (r.y - ay) < 250000 && r.hasYaw)
+            yaw = r.yaw;
     }
     bool fly = !tpfFloor(ax, ay, az).has_value();
     double tx, ty, tz;
     std::string how, tr;
-    if (fly) {
+    if (fly)
+    {
         tx = ax;
         ty = ay;
         tz = az + 10;
         how = "peer_pos";
         tr = "peer_floor_unloaded";
-    } else {
+    }
+    else
+    {
         Spot s = tpfSpot(ax, ay, az, yaw);
         tx = s.x;
         ty = s.y;
@@ -809,7 +1098,8 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
     }
     bool ok;
     bool fit = fl("tpfit", 0) == 1 && !fly;
-    if (fit) {
+    if (fit)
+    {
         FitResult f = tpfFit(ax, ay, az, yaw, true, why);
         ok = f.ok;
         tx = f.x;
@@ -817,10 +1107,13 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         tz = f.z;
         how = f.label;
         tr = "k2_teleport_to";
-    } else {
+    }
+    else
+    {
         ok = env_->pawnSetLocation(tx, ty, tz);
     }
-    if (fly) {
+    if (fly)
+    {
         env_->setMovementMode(5);
         double now = env_->now();
         tpf_.n += 1;
@@ -840,43 +1133,53 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         J.aside = true;
         tpf_.job = J;
     }
-    log(fmt("travel.tpf_now ok=%d why=%s how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
-            ok ? 1 : 0, lfQuote(why).c_str(), how.c_str(), fly ? 1 : 0, lfQuote(tr).c_str(), tx, ty, tz, az, tz - az));
+    log(fmt("travel.tpf_now ok=%d why=%s how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f", ok ? 1 : 0,
+            lfQuote(why).c_str(), how.c_str(), fly ? 1 : 0, lfQuote(tr).c_str(), tx, ty, tz, az, tz - az));
     return ok;
 }
 
-bool Travel::tpfLeash(double x, double y, double z) {
-    if (fl("tpfloor", 0) != 1 || !role_client()) return false;
-    if (tpf_.job) return true;
+bool Travel::tpfLeash(double x, double y, double z)
+{
+    if (fl("tpfloor", 0) != 1 || !role_client())
+        return false;
+    if (tpf_.job)
+        return true;
     double ax = x - 300, ay = y, az = z;
     std::optional<double> yaw;
     Remote r;
-    if (env_->remoteIn("tpfloor", r) && r.hasYaw && std::fabs(r.x + 300 - x) < 5 && std::fabs(r.y - y) < 5) yaw = r.yaw;
+    if (env_->remoteIn("tpfloor", r) && r.hasYaw && std::fabs(r.x + 300 - x) < 5 && std::fabs(r.y - y) < 5)
+        yaw = r.yaw;
     tpfStart(ax, ay, az, yaw, "leash");
     return true;
 }
 
-void Travel::tpfStep(TpfJob& J, double now) {
-    if (J.stage == "wait") {
+void Travel::tpfStep(TpfJob &J, double now)
+{
+    if (J.stage == "wait")
+    {
         J.w += 1;
         Remote r;
-        if (env_->remoteIn("tpfloor", r) && now - r.recv < 2 && (r.x - J.x) * (r.x - J.x) + (r.y - J.y) * (r.y - J.y) < 1e8) {
+        if (env_->remoteIn("tpfloor", r) && now - r.recv < 2 &&
+            (r.x - J.x) * (r.x - J.x) + (r.y - J.y) * (r.y - J.y) < 1e8)
+        {
             J.x = r.x;
             J.y = r.y;
             J.z = r.z;
-            if (r.hasYaw) {
+            if (r.hasYaw)
+            {
                 J.yaw = r.yaw;
                 J.hasYaw = true;
             }
         }
         bool loaded = tpfFloor(J.x, J.y, J.z).has_value();
         int ready = loaded ? 1 : env_->streamReady(J.x, J.y, J.z, fl("tpfsr", 2000));
-        if (ready != 1 && J.w < static_cast<int>(fl("tpfwait", 40))) return;
+        if (ready != 1 && J.w < static_cast<int>(fl("tpfwait", 40)))
+            return;
         std::optional<double> jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
         double tx = J.x, ty = J.y, tz = J.z + 10;
-        std::string how = "peer_pos",
-                    tr = ready == 1 ? "stream_ready_no_local_coll" : "stream_unloaded";
-        if (loaded) {
+        std::string how = "peer_pos", tr = ready == 1 ? "stream_ready_no_local_coll" : "stream_unloaded";
+        if (loaded)
+        {
             Spot s = tpfSpot(J.x, J.y, J.z, jy);
             tx = s.x;
             ty = s.y;
@@ -886,7 +1189,8 @@ void Travel::tpfStep(TpfJob& J, double now) {
         }
         bool ok;
         bool fit = fl("tpfit", 0) == 1 && loaded;
-        if (fit) {
+        if (fit)
+        {
             FitResult f = tpfFit(J.x, J.y, J.z, jy, true, J.why);
             ok = f.ok;
             tx = f.x;
@@ -894,29 +1198,37 @@ void Travel::tpfStep(TpfJob& J, double now) {
             tz = f.z;
             how = f.label;
             tr = "k2_teleport_to";
-        } else {
+        }
+        else
+        {
             ok = env_->pawnSetLocation(tx, ty, tz);
         }
-        if (!ok && fit) {
+        if (!ok && fit)
+        {
             std::string m = fmt("no_free_spot_after_%ds", J.w);
             tpfEnd(m.c_str());
             env_->setMovementMode(1);
             return;
         }
-        if (!loaded) env_->setMovementMode(5);
+        if (!loaded)
+            env_->setMovementMode(5);
         J.tx = tx;
         J.ty = ty;
         J.tz = tz;
         J.aside = !loaded;
         J.stage = "land";
-        log(fmt("travel.tpf_step ok=%d why=%s wait_s=%d how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
-                ok ? 1 : 0, lfQuote(J.why).c_str(), J.w, how.c_str(), loaded ? 0 : 1, lfQuote(tr).c_str(), tx, ty, tz, J.z, tz - J.z));
+        log(fmt(
+            "travel.tpf_step ok=%d why=%s wait_s=%d how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
+            ok ? 1 : 0, lfQuote(J.why).c_str(), J.w, how.c_str(), loaded ? 0 : 1, lfQuote(tr).c_str(), tx, ty, tz, J.z,
+            tz - J.z));
         return;
     }
     J.m += 1;
     Vec3 q;
-    if (!env_->pawnPos(q)) return;
-    if (q.z < J.tz - 3000 && J.falls < 3) {
+    if (!env_->pawnPos(q))
+        return;
+    if (q.z < J.tz - 3000 && J.falls < 3)
+    {
         J.falls += 1;
         J.tx = J.x;
         J.ty = J.y;
@@ -928,12 +1240,15 @@ void Travel::tpfStep(TpfJob& J, double now) {
         return;
     }
     std::optional<double> g = tpfFloor(q.x, q.y, q.z);
-    if (g && J.aside && fl("tpfit", 0) == 1) {
+    if (g && J.aside && fl("tpfit", 0) == 1)
+    {
         std::optional<double> jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
         FitResult f = tpfFit(J.x, J.y, J.z, jy, true, J.why + "_floor_ready");
-        if (f.ok) q = {f.x, f.y, f.z};
+        if (f.ok)
+            q = {f.x, f.y, f.z};
     }
-    if (g || J.m >= 60) {
+    if (g || J.m >= 60)
+    {
         env_->setMovementMode(1);
         Remote r;
         bool hr = env_->remoteIn("tpfloor", r);
@@ -945,86 +1260,118 @@ void Travel::tpfStep(TpfJob& J, double now) {
     }
 }
 
-void Travel::tpfTick() {
+void Travel::tpfTick()
+{
     double now = env_->now();
-    if (fl("tpfloor", 0) != 1) {
-        if (tpf_.job) {
+    if (fl("tpfloor", 0) != 1)
+    {
+        if (tpf_.job)
+        {
             tpfEnd("tpfloor_off");
-            if (env_->pawnValid()) env_->setMovementMode(1);
+            if (env_->pawnValid())
+                env_->setMovementMode(1);
         }
         return;
     }
-    if (!tpf_.job || now < tpf_.job->next) return;
+    if (!tpf_.job || now < tpf_.job->next)
+        return;
     tpf_.job->next = now + 1;
     bool pawnOk = env_->pawnValid();
-    if (now - tpf_.job->t0 > fl("tpfwait", 40) + 75) {
+    if (now - tpf_.job->t0 > fl("tpfwait", 40) + 75)
+    {
         tpfEnd("timeout");
-        if (pawnOk) env_->setMovementMode(1);
+        if (pawnOk)
+            env_->setMovementMode(1);
         return;
     }
-    if (pawnOk) {
+    if (pawnOk)
+    {
         TpfJob J = *tpf_.job;
         tpfStep(J, now);
-        if (tpf_.job) *tpf_.job = J;
+        if (tpf_.job)
+            *tpf_.job = J;
     }
 }
 
-void Travel::cfollowTick() {
-    if (!role_client()) return;
+void Travel::cfollowTick()
+{
+    if (!role_client())
+        return;
     Remote r;
-    if (!env_->remoteIn("cfollow/cfall", r)) return;
-    if (!env_->peerUp()) return;
+    if (!env_->remoteIn("cfollow/cfall", r))
+        return;
+    if (!env_->peerUp())
+        return;
     double now = env_->now();
-    if (now - r.recv > 3) return;
-    if (!env_->pawnValid()) return;
+    if (now - r.recv > 3)
+        return;
+    if (!env_->pawnValid())
+        return;
     Vec3 p;
-    if (!env_->pawnPos(p)) return;
-    if (fl("cfall", 1) == 1) {
+    if (!env_->pawnPos(p))
+        return;
+    if (fl("cfall", 1) == 1)
+    {
         bool falling = false;
         env_->isFalling(falling);
-        if (falling) {
-            if (!hasCfFall_) {
+        if (falling)
+        {
+            if (!hasCfFall_)
+            {
                 hasCfFall_ = true;
                 cfFallT_ = now;
             }
-        } else {
+        }
+        else
+        {
             hasCfFall_ = false;
         }
-        if (hasCfFall_ && now - cfFallT_ >= fl("cfallsec", 3) && p.z < r.z - fl("cfallm", 30) * 100) {
+        if (hasCfFall_ && now - cfFallT_ >= fl("cfallsec", 3) && p.z < r.z - fl("cfallm", 30) * 100)
+        {
             hasCfFall_ = false;
             bool ok;
-            if (fl("tpfloor", 0) == 1) ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cfall");
-            else ok = env_->pawnSetLocation(r.x + 100, r.y, r.z + 150);
+            if (fl("tpfloor", 0) == 1)
+                ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cfall");
+            else
+                ok = env_->pawnSetLocation(r.x + 100, r.y, r.z + 150);
             bool okS = env_->stopMovement();
             log(fmt("travel.cfall ok=%d stop=%d z_cm=%.0f host_z_cm=%.0f", ok ? 1 : 0, okS ? 1 : 0, p.z, r.z));
             return;
         }
     }
-    if (fl("cfollow", 0) != 1) return;
+    if (fl("cfollow", 0) != 1)
+        return;
     bool f = false;
     env_->isFalling(f);
-    if (f) return;
+    if (f)
+        return;
     double dx = r.x - p.x, dy = r.y - p.y;
     double d = std::sqrt(dx * dx + dy * dy);
     double keep = fl("cfollowm", 30) * 100;
-    if (d <= keep) return;
+    if (d <= keep)
+        return;
     double step = std::min(fl("cfollowstep", 3) * 100, d - keep);
     double nx = p.x + dx / d * step, ny = p.y + dy / d * step;
     bool ok = env_->pawnSetLocation(nx, ny, p.z + fl("cfollowlift", 100));
-    if (!ok) log("travel.cfollow ok=0 err=pawn_set_location");
-    else if (cfLog_ < now) {
+    if (!ok)
+        log("travel.cfollow ok=0 err=pawn_set_location");
+    else if (cfLog_ < now)
+    {
         cfLog_ = now + 2;
         log(fmt("travel.cfollow ok=1 dist_cm=%.0f step_cm=%.0f", d, step));
     }
 }
 
-const char* Travel::ftNear(double x, double y, double z, double& dist) {
-    const char* best = nullptr;
+const char *Travel::ftNear(double x, double y, double z, double &dist)
+{
+    const char *best = nullptr;
     bool have = false;
     double bd = 0;
-    for (const s2m::hubs::HubPoint& g : s2m::hubs::kHubs) {
+    for (const s2m::hubs::HubPoint &g : s2m::hubs::kHubs)
+    {
         double d = std::sqrt((x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) + (z - g.z) * (z - g.z));
-        if (!have || d < bd) {
+        if (!have || d < bd)
+        {
             best = g.sid;
             bd = d;
             have = true;
@@ -1034,52 +1381,74 @@ const char* Travel::ftNear(double x, double y, double z, double& dist) {
     return best;
 }
 
-bool Travel::ftMe(Vec3& out) { return env_->pawnValid() && env_->pawnPos(out); }
+bool Travel::ftMe(Vec3 &out)
+{
+    return env_->pawnValid() && env_->pawnPos(out);
+}
 
-bool Travel::ftRemote(double now, double maxAge, Vec3& out) {
+bool Travel::ftRemote(double now, double maxAge, Vec3 &out)
+{
     Remote r;
     int v = ft_.pend ? ft_.pend->view : 0;
-    if ((v == 0 ? env_->remoteIn("ft", r) : env_->remoteInV(v, "ft", r)) && now - r.recv < maxAge) {
+    if ((v == 0 ? env_->remoteIn("ft", r) : env_->remoteInV(v, "ft", r)) && now - r.recv < maxAge)
+    {
         out = {r.x, r.y, r.z};
         return true;
     }
     return false;
 }
 
-std::string Travel::ftLockNow() { return ftLock(env_->now()); }
+std::string Travel::ftLockNow()
+{
+    return ftLock(env_->now());
+}
 
-void Travel::ftSuppress(double secs) {
-    if (secs <= 0 || !env_) return;
+void Travel::ftSuppress(double secs)
+{
+    if (secs <= 0 || !env_)
+        return;
     ft_.selfUntil = std::max(ft_.selfUntil, env_->now() + secs);
 }
 
-std::string Travel::ftLock(double now) {
-    if (env_->pcCinematicLocked()) return "cinematic";
-    if (!env_->dialogValid() || now - ft_.dwAt > 2) {
+std::string Travel::ftLock(double now)
+{
+    if (env_->pcCinematicLocked())
+        return "cinematic";
+    if (!env_->dialogValid() || now - ft_.dwAt > 2)
+    {
         ft_.dwAt = now;
         env_->dialogRescan();
     }
-    if (env_->dialogValid() && env_->dialogVisible()) return "dialog";
-    if (cv_.fz) return "frozen_host_cinematic";
-    if (env_->ndDead() || env_->lifeDown()) return "dead_or_downed";
+    if (env_->dialogValid() && env_->dialogVisible())
+        return "dialog";
+    if (cv_.fz)
+        return "frozen_host_cinematic";
+    if (env_->ndDead() || env_->lifeDown())
+        return "dead_or_downed";
     return "";
 }
 
-void Travel::ftPark(bool on, const std::string& why) {
-    if (on) {
+void Travel::ftPark(bool on, const std::string &why)
+{
+    if (on)
+    {
         ft_.hasPark = true;
         ft_.park = why;
         lrSet("ft_park", 1e9, -1, why, false);
-    } else if (ft_.hasPark) {
+    }
+    else if (ft_.hasPark)
+    {
         ft_.hasPark = false;
         ft_.park.clear();
         lrDrop("ft_park", why);
     }
 }
 
-void Travel::ftSee(double now) {
+void Travel::ftSee(double now)
+{
     Vec3 q;
-    if (!ftMe(q)) return;
+    if (!ftMe(q))
+        return;
     FtLp cur;
     cur.p = q;
     cur.addr = env_->pawnAddr();
@@ -1087,22 +1456,30 @@ void Travel::ftSee(double now) {
     FtLp L = ft_.lp;
     ft_.lp = cur;
     ft_.hasLp = true;
-    if (!hadLp) return;
+    if (!hadLp)
+        return;
     double d = dist3(q, L.p.x, L.p.y, L.p.z);
-    if (d < fl("ftjump", 30000)) return;
+    if (d < fl("ftjump", 30000))
+        return;
     double dd = 0;
-    const char* sid = ftNear(q.x, q.y, q.z, dd);
+    const char *sid = ftNear(q.x, q.y, q.z, dd);
     std::string why;
-    if (dd > fl("ftrad", 10000)) why = "far_from_hub";
-    else if (cur.addr != L.addr && fl("ftpawn", 0) != 1) why = "pawn_changed";
-    else if (now < ft_.selfUntil) why = "self_tp";
-    else {
+    if (dd > fl("ftrad", 10000))
+        why = "far_from_hub";
+    else if (cur.addr != L.addr && fl("ftpawn", 0) != 1)
+        why = "pawn_changed";
+    else if (now < ft_.selfUntil)
+        why = "self_tp";
+    else
+    {
         Vec3 r;
-        if (ftRemote(now, 2, r) && dist3(r, q.x, q.y, q.z) <= fl("ftnear", 5000)) why = "peer_already_near";
+        if (ftRemote(now, 2, r) && dist3(r, q.x, q.y, q.z) <= fl("ftnear", 5000))
+            why = "peer_already_near";
     }
-    log(fmt("travel.ft_see act=%s why=%s sid=%s jump_cm=%.0f hub_dist_cm=%.0f",
-            why.empty() ? "candidate" : "skip", why.empty() ? "fast_travel" : why.c_str(), sid, d, dd));
-    if (why.empty()) {
+    log(fmt("travel.ft_see act=%s why=%s sid=%s jump_cm=%.0f hub_dist_cm=%.0f", why.empty() ? "candidate" : "skip",
+            why.empty() ? "fast_travel" : why.c_str(), sid, d, dd));
+    if (why.empty())
+    {
         FtCand c;
         c.sid = sid;
         c.at = now;
@@ -1112,16 +1489,22 @@ void Travel::ftSee(double now) {
     }
 }
 
-void Travel::ftSend(double now) {
-    if (!ft_.cand) return;
+void Travel::ftSend(double now)
+{
+    if (!ft_.cand)
+        return;
     FtCand C = *ft_.cand;
-    if (now - C.at < fl("ftsettle", 3)) return;
-    if (ft_.lk == "cinematic" && now - C.at < 30) return;
+    if (now - C.at < fl("ftsettle", 3))
+        return;
+    if (ft_.lk == "cinematic" && now - C.at < 30)
+        return;
     Vec3 q;
-    if (!ftMe(q)) return;
+    if (!ftMe(q))
+        return;
     double dd = 0;
-    const char* sid = ftNear(q.x, q.y, q.z, dd);
-    if (C.sid != sid || dd > fl("ftrad", 10000)) {
+    const char *sid = ftNear(q.x, q.y, q.z, dd);
+    if (C.sid != sid || dd > fl("ftrad", 10000))
+    {
         ft_.cand.reset();
         log("travel.ft_send ok=0 why=left_hub sid=" + lfQuote(C.sid));
         return;
@@ -1138,89 +1521,118 @@ void Travel::ftSend(double now) {
     log(fmt("travel.ft_send ok=1 seq=%d sid=%s jump_cm=%.0f", ft_.seq, C.sid.c_str(), C.d));
 }
 
-void Travel::ftWaitOther(double now) {
-    if (!ft_.mine) return;
+void Travel::ftWaitOther(double now)
+{
+    if (!ft_.mine)
+        return;
     FtMine Mi = *ft_.mine;
     Vec3 q, r;
     bool hq = ftMe(q);
     bool hr = ftRemote(now, 1, r);
-    if (hq && hr && dist3(q, r.x, r.y, r.z) <= fl("ftnear", 5000)) {
-        log(fmt("travel.ft_wait ok=1 sid=%s dist_cm=%.0f dur_s=%.0f", Mi.sid.c_str(), dist3(q, r.x, r.y, r.z), now - Mi.at));
+    if (hq && hr && dist3(q, r.x, r.y, r.z) <= fl("ftnear", 5000))
+    {
+        log(fmt("travel.ft_wait ok=1 sid=%s dist_cm=%.0f dur_s=%.0f", Mi.sid.c_str(), dist3(q, r.x, r.y, r.z),
+                now - Mi.at));
         ft_.mine.reset();
-    } else if (now - Mi.at > 2 * fl("ftwait", 45)) {
+    }
+    else if (now - Mi.at > 2 * fl("ftwait", 45))
+    {
         log(fmt("travel.ft_wait ok=0 why=timeout sid=%s dur_s=%.0f", Mi.sid.c_str(), now - Mi.at));
         ft_.mine.reset();
     }
 }
 
-int Travel::ftNv() {
-    if (!env_->isHost() || !env_->hub() || fl("mcft", 1) != 1) return 1;
+int Travel::ftNv()
+{
+    if (!env_->isHost() || !env_->hub() || fl("mcft", 1) != 1)
+        return 1;
     return std::max(1, std::min(4, env_->views()));
 }
 
-void Travel::ftIn(double now) {
+void Travel::ftIn(double now)
+{
     int nv = ftNv();
-    for (int v = 0; v < nv; ++v) {
+    for (int v = 0; v < nv; ++v)
+    {
         std::string sg;
-        if (!(v == 0 ? env_->x1part("FT", sg) : env_->x1partV(v, "FT", sg))) continue;
+        if (!(v == 0 ? env_->x1part("FT", sg) : env_->x1partV(v, "FT", sg)))
+            continue;
         ftInV(now, v, sg);
     }
 }
 
-void Travel::ftInV(double now, int v, const std::string& sg) {
+void Travel::ftInV(double now, int v, const std::string &sg)
+{
     size_t i = 0;
     size_t j = spanWhile(sg, i, isDigit);
-    if (j == i || j >= sg.size() || sg[j] != ',') return;
+    if (j == i || j >= sg.size() || sg[j] != ',')
+        return;
     std::string seq = sg.substr(i, j - i);
     i = j + 1;
     j = spanWhile(sg, i, wordChar);
-    if (j == i || j >= sg.size() || sg[j] != ',') return;
+    if (j == i || j >= sg.size() || sg[j] != ',')
+        return;
     std::string sid = sg.substr(i, j - i);
     i = j + 1;
     std::string nums[3];
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 3; ++k)
+    {
         size_t s = i;
-        if (i < sg.size() && sg[i] == '-') ++i;
+        if (i < sg.size() && sg[i] == '-')
+            ++i;
         size_t e = spanWhile(sg, i, numChar);
-        if (e == i || e >= sg.size() || sg[e] != ',') return;
+        if (e == i || e >= sg.size() || sg[e] != ',')
+            return;
         nums[k] = sg.substr(s, e - s);
         i = e + 1;
     }
     j = spanWhile(sg, i, isDigit);
-    if (j == i) return;
+    if (j == i)
+        return;
     std::string ts = sg.substr(i, j - i);
     std::string opid;
-    if (j < sg.size() && sg[j] == ',') {
+    if (j < sg.size() && sg[j] == ',')
+    {
         size_t k = spanWhile(sg, j + 1, isDigit);
-        if (k > j + 1) opid = sg.substr(j + 1, k - j - 1);
+        if (k > j + 1)
+            opid = sg.substr(j + 1, k - j - 1);
     }
     std::string key = seq + "@" + ts;
-    std::string& rk = v == 0 ? ft_.rkey : ft_.rkeyV[v & 3];
-    if (key == rk) return;
+    std::string &rk = v == 0 ? ft_.rkey : ft_.rkeyV[v & 3];
+    if (key == rk)
+        return;
     rk = key;
     int nv = ftNv();
     std::string pidKv = nv > 1 ? fmt(" pid=%d", env_->viewPid(v)) : std::string();
-    if (!opid.empty() && !env_->isHost() && fl("mcft", 1) == 1 && std::atoi(opid.c_str()) == env_->myPid()) {
+    if (!opid.empty() && !env_->isHost() && fl("mcft", 1) == 1 && std::atoi(opid.c_str()) == env_->myPid())
+    {
         log("travel.ft_in act=echo_skip seq=" + seq + " sid=" + lfQuote(sid));
         return;
     }
     long long age = env_->unixTime() - std::strtoll(ts.c_str(), nullptr, 10);
-    if (age > fl("ftmaxage", 120)) {
+    if (age > fl("ftmaxage", 120))
+    {
         log("travel.ft_in act=stale_skip seq=" + seq + " sid=" + lfQuote(sid) + " age_s=" + std::to_string(age));
         return;
     }
-    const std::string* ownSid = nullptr;
-    if (ft_.cand) ownSid = &ft_.cand->sid;
-    else if (ft_.mine && now - ft_.mine->at < fl("ftkeep", 30)) ownSid = &ft_.mine->sid;
-    if (ownSid) {
-        if (env_->isHost()) {
+    const std::string *ownSid = nullptr;
+    if (ft_.cand)
+        ownSid = &ft_.cand->sid;
+    else if (ft_.mine && now - ft_.mine->at < fl("ftkeep", 30))
+        ownSid = &ft_.mine->sid;
+    if (ownSid)
+    {
+        if (env_->isHost())
+        {
             log("travel.ft_in act=tie_host_wins mine=" + lfQuote(*ownSid) + " peer=" + lfQuote(sid) + pidKv);
             return;
         }
         log("travel.ft_in act=tie_follow_host host=" + lfQuote(sid) + " mine=" + lfQuote(*ownSid));
     }
-    if (nv > 1 && ft_.pend && ft_.pend->view != v) {
-        log(fmt("travel.ft_in act=busy_skip%s seq=%s sid=%s active_sid=%s", pidKv.c_str(), seq.c_str(), lfQuote(sid).c_str(), lfQuote(ft_.pend->sid).c_str()));
+    if (nv > 1 && ft_.pend && ft_.pend->view != v)
+    {
+        log(fmt("travel.ft_in act=busy_skip%s seq=%s sid=%s active_sid=%s", pidKv.c_str(), seq.c_str(),
+                lfQuote(sid).c_str(), lfQuote(ft_.pend->sid).c_str()));
         return;
     }
     ft_.cand.reset();
@@ -1235,33 +1647,41 @@ void Travel::ftInV(double now, int v, const std::string& sg) {
     P.view = v;
     ft_.pend = P;
     log(fmt("travel.ft_in act=follow seq=%s sid=%s%s", seq.c_str(), lfQuote(sid).c_str(), pidKv.c_str()));
-    if (nv > 1) {
+    if (nv > 1)
+    {
         ft_.seq += 1;
-        ft_.ev = fmt("#FT:%d,%s,%s,%s,%s,%s,%d", ft_.seq, sid.c_str(), nums[0].c_str(), nums[1].c_str(), nums[2].c_str(), ts.c_str(), env_->viewPid(v));
+        ft_.ev = fmt("#FT:%d,%s,%s,%s,%s,%s,%d", ft_.seq, sid.c_str(), nums[0].c_str(), nums[1].c_str(),
+                     nums[2].c_str(), ts.c_str(), env_->viewPid(v));
         ft_.evUntil = now + fl("ftkeep", 30);
         log(fmt("travel.ft_relay seq=%d%s sid=%s", ft_.seq, pidKv.c_str(), lfQuote(sid).c_str()));
     }
 }
 
-bool Travel::ftArrived(const Vec3* q, double now, double t0) {
+bool Travel::ftArrived(const Vec3 *q, double now, double t0)
+{
     Vec3 r;
     bool hr = ftRemote(now, 2, r);
     bool have = q && hr;
     double d = have ? dist3(*q, r.x, r.y, r.z) : 0;
     bool ok = have && d <= fl("ftnear", 5000);
-    log(fmt("travel.ft_arrived ok=%d dist_cm=%s dur_s=%.1f", ok ? 1 : 0, have ? fmt("%.0f", d).c_str() : "?", now - t0));
+    log(fmt("travel.ft_arrived ok=%d dist_cm=%s dur_s=%.1f", ok ? 1 : 0, have ? fmt("%.0f", d).c_str() : "?",
+            now - t0));
     return ok;
 }
 
-bool Travel::ftGround(double x, double y, double z) {
+bool Travel::ftGround(double x, double y, double z)
+{
     TraceHit t = env_->trace(x, y, z + 2000, x, y, z - 6000);
     return t.ok && t.hit && t.hasZ && std::fabs(t.z - z) < 3000;
 }
 
-void Travel::ftTpStep(double now) {
-    FtTp& T = *ft_.tp;
-    if (T.tpf) {
-        if (!tpf_.job) {
+void Travel::ftTpStep(double now)
+{
+    FtTp &T = *ft_.tp;
+    if (T.tpf)
+    {
+        if (!tpf_.job)
+        {
             Vec3 q;
             bool hq = ftMe(q);
             ftArrived(hq ? &q : nullptr, now, T.t0);
@@ -1270,115 +1690,149 @@ void Travel::ftTpStep(double now) {
         }
         return;
     }
-    if (now < T.next) return;
+    if (now < T.next)
+        return;
     T.next = now + 1;
     Vec3 q;
     bool hq = ftMe(q);
-    auto go = [&](bool& okF) {
+    auto go = [&](bool &okF) {
         bool ok = env_->pawnSetLocation(T.x, T.y, T.z + 100);
         okF = env_->setMovementMode(5);
         T.stage = "fly";
         T.t1 = now;
         return ok;
     };
-    if (T.stage == "go") {
+    if (T.stage == "go")
+    {
         bool okF;
         bool ok = go(okF);
-        log(fmt("travel.ft_tp ok=%d fly=%d sid=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, okF ? 1 : 0, lfQuote(T.sid).c_str(), T.x, T.y, T.z));
-    } else if (T.stage == "fly") {
+        log(fmt("travel.ft_tp ok=%d fly=%d sid=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, okF ? 1 : 0,
+                lfQuote(T.sid).c_str(), T.x, T.y, T.z));
+    }
+    else if (T.stage == "fly")
+    {
         bool g = now - T.t1 >= 3 && ftGround(T.x, T.y, T.z);
-        if (g || now - T.t1 >= fl("ftfly", 40)) {
+        if (g || now - T.t1 >= fl("ftfly", 40))
+        {
             bool okW = env_->setMovementMode(1);
             T.stage = "walk";
             T.t2 = now;
             log(fmt("travel.ft_walk ok=%d floor=%d dur_s=%.0f", okW ? 1 : 0, g ? 1 : 0, now - T.t1));
-            if (!T.told) {
+            if (!T.told)
+            {
                 T.told = true;
                 ftArrived(hq ? &q : nullptr, now, T.t0);
                 ft_.pend.reset();
             }
         }
-    } else if (T.stage == "walk") {
-        if (hq && q.z < T.z - 300 && T.falls < 2) {
+    }
+    else if (T.stage == "walk")
+    {
+        if (hq && q.z < T.z - 300 && T.falls < 2)
+        {
             T.falls += 1;
             bool okF;
             bool ok = go(okF);
             log(fmt("travel.ft_fall ok=%d z_cm=%.0f target_z_cm=%.0f falls=%d", ok ? 1 : 0, q.z, T.z, T.falls));
-        } else if (now - T.t2 >= 15) {
+        }
+        else if (now - T.t2 >= 15)
+        {
             ft_.tp.reset();
         }
     }
 }
 
-void Travel::ftFollow(double now) {
-    if (ft_.tp) {
+void Travel::ftFollow(double now)
+{
+    if (ft_.tp)
+    {
         ftTpStep(now);
         return;
     }
-    if (ft_.fol) {
+    if (ft_.fol)
+    {
         FtFol Fo = *ft_.fol;
         Vec3 q, r;
         bool hq = ftMe(q);
         bool hr = ftRemote(now, 1, r);
-        if (hq && hr && dist3(q, r.x, r.y, r.z) <= fl("ftnear", 5000)) {
+        if (hq && hr && dist3(q, r.x, r.y, r.z) <= fl("ftnear", 5000))
+        {
             ftArrived(&q, now, Fo.t0);
             ft_.fol.reset();
             ft_.pend.reset();
-        } else if (now > Fo.waitUntil) {
+        }
+        else if (now > Fo.waitUntil)
+        {
             ft_.fol.reset();
-            if (ft_.pend && Fo.tries >= 3) {
-                log("travel.ft_follow ok=0 why=giveup sid=" + lfQuote(ft_.pend->sid) + " tries=" + std::to_string(Fo.tries));
+            if (ft_.pend && Fo.tries >= 3)
+            {
+                log("travel.ft_follow ok=0 why=giveup sid=" + lfQuote(ft_.pend->sid) +
+                    " tries=" + std::to_string(Fo.tries));
                 ft_.pend.reset();
-            } else if (ft_.pend) {
+            }
+            else if (ft_.pend)
+            {
                 ft_.pend->tries = Fo.tries;
                 log("travel.ft_follow act=retry wait_s=" + luaNum(fl("ftwait", 45)));
             }
         }
         return;
     }
-    if (!ft_.pend) return;
-    FtPend& P = *ft_.pend;
-    if (now - P.at > fl("ftqmax", 300)) {
+    if (!ft_.pend)
+        return;
+    FtPend &P = *ft_.pend;
+    if (now - P.at > fl("ftqmax", 300))
+    {
         log("travel.ft_follow ok=0 why=queue_timeout sid=" + lfQuote(P.sid) + " held=" + lfQuote(P.held));
         ft_.pend.reset();
         return;
     }
-    if (!ft_.lk.empty()) {
-        if (P.held != ft_.lk) {
+    if (!ft_.lk.empty())
+    {
+        if (P.held != ft_.lk)
+        {
             P.held = ft_.lk;
             log("travel.ft_follow act=hold why=" + lfQuote(ft_.lk));
         }
         return;
     }
-    if (!P.held.empty()) {
+    if (!P.held.empty())
+    {
         log("travel.ft_follow act=resume prev_held=" + lfQuote(P.held));
         P.held.clear();
     }
     double tx = P.x, ty = P.y, tz = P.z;
     Vec3 r;
-    if (ftRemote(now, 1, r) && dist3(r, P.x, P.y, P.z) <= fl("ftrad", 10000)) {
+    if (ftRemote(now, 1, r) && dist3(r, P.x, P.y, P.z) <= fl("ftrad", 10000))
+    {
         tx = r.x;
         ty = r.y;
         tz = r.z;
     }
-    if (!env_->inWorld(tx, ty, tz)) {
+    if (!env_->inWorld(tx, ty, tz))
+    {
         log("travel.ft_follow ok=0 why=out_of_world");
         ft_.pend.reset();
         return;
     }
     Vec3 q;
-    if (!ftMe(q)) return;
+    if (!ftMe(q))
+        return;
     double d = dist3(q, tx, ty, tz);
-    if (d <= fl("ftnear", 5000)) {
+    if (d <= fl("ftnear", 5000))
+    {
         log(fmt("travel.ft_follow ok=1 why=already_there sid=%s dist_cm=%.0f", lfQuote(P.sid).c_str(), d));
         ft_.pend.reset();
         return;
     }
     ft_.selfUntil = now + fl("ftwait", 45) + 20;
-    if (role_client()) {
+    if (role_client())
+    {
         double leash = fl("ftleash", 30);
-        if (!lrPull("ft", leash, 1, P.sid)) return;
-        if (ft_.hasPark) {
+        if (!lrPull("ft", leash, 1, P.sid))
+            return;
+        if (ft_.hasPark)
+        {
             ft_.hasPark = false;
             ft_.park.clear();
             lrDrop("ft_park", "follow");
@@ -1391,14 +1845,19 @@ void Travel::ftFollow(double now) {
         Fo.t0 = now;
         Fo.tries = P.tries + 1;
         ft_.fol = Fo;
-        log(fmt("travel.ft_follow act=leash sid=%s leash_m=%s dist_cm=%.0f tries=%d", lfQuote(P.sid).c_str(), luaNum(leash).c_str(), d, Fo.tries));
-    } else if (fl("tpfloor", 0) == 1 && tpfStart(tx, ty, tz, std::nullopt, "ft_host_" + P.sid)) {
+        log(fmt("travel.ft_follow act=leash sid=%s leash_m=%s dist_cm=%.0f tries=%d", lfQuote(P.sid).c_str(),
+                luaNum(leash).c_str(), d, Fo.tries));
+    }
+    else if (fl("tpfloor", 0) == 1 && tpfStart(tx, ty, tz, std::nullopt, "ft_host_" + P.sid))
+    {
         FtTp T;
         T.tpf = true;
         T.t0 = now;
         T.sid = P.sid;
         ft_.tp = T;
-    } else {
+    }
+    else
+    {
         FtTp T;
         T.x = tx + fl("ftoff", 200);
         T.y = ty;
@@ -1411,17 +1870,24 @@ void Travel::ftFollow(double now) {
     }
 }
 
-std::string Travel::outFt() {
-    if (fl("ftfollow", 0) != 1 || ft_.ev.empty() || env_->now() > ft_.evUntil) return "";
+std::string Travel::outFt()
+{
+    if (fl("ftfollow", 0) != 1 || ft_.ev.empty() || env_->now() > ft_.evUntil)
+        return "";
     return ft_.ev;
 }
 
-void Travel::ftTick() {
-    if (fl("ftfollow", 0) != 1) {
+void Travel::ftTick()
+{
+    if (fl("ftfollow", 0) != 1)
+    {
         bool held = ft_.hasPark || ft_.fol || ft_.tp || ft_.pend || ft_.cand || ft_.mine || ft_.hasLp;
-        if (held) {
-            if (ft_.hasPark) ftPark(false, "ftfollow_off");
-            if (ft_.tp && env_->pawnValid()) env_->setMovementMode(1);
+        if (held)
+        {
+            if (ft_.hasPark)
+                ftPark(false, "ftfollow_off");
+            if (ft_.tp && env_->pawnValid())
+                env_->setMovementMode(1);
             ft_.fol.reset();
             ft_.tp.reset();
             ft_.pend.reset();
@@ -1432,74 +1898,169 @@ void Travel::ftTick() {
         return;
     }
     double now = env_->now();
-    if (now < ft_.nextAt) return;
+    if (now < ft_.nextAt)
+        return;
     ft_.nextAt = now + 0.2;
-    if (!env_->pawnValid()) return;
+    if (!env_->pawnValid())
+        return;
     ft_.lk = ftLock(now);
     ftIn(now);
     ftSee(now);
     ftSend(now);
     ftWaitOther(now);
     ftFollow(now);
-    if (role_client()) {
+    if (role_client())
+    {
         bool talk = ft_.lk == "dialog" || ft_.lk == "cinematic";
-        if (talk) ft_.dlgAt = now;
+        if (talk)
+            ft_.dlgAt = now;
         std::string want;
-        if (!ft_.fol) {
-            if (talk) want = ft_.lk;
-            else if (now - ft_.dlgAt < fl("ftgrace", 15)) want = "post_dialog_grace";
-            else if (ft_.cand) want = "own_ft";
-            else if (ft_.mine) want = "own_ft_wait_host";
+        if (!ft_.fol)
+        {
+            if (talk)
+                want = ft_.lk;
+            else if (now - ft_.dlgAt < fl("ftgrace", 15))
+                want = "post_dialog_grace";
+            else if (ft_.cand)
+                want = "own_ft";
+            else if (ft_.mine)
+                want = "own_ft_wait_host";
         }
-        if (!want.empty()) ftPark(true, want);
-        else if (ft_.hasPark) ftPark(false, ft_.fol ? "follow" : "free");
+        if (!want.empty())
+            ftPark(true, want);
+        else if (ft_.hasPark)
+            ftPark(false, ft_.fol ? "follow" : "free");
     }
 }
 
-void Travel::tickA() {
+void Travel::tickA()
+{
     cineTick0();
     cineFreeze();
 }
 
-void Travel::tickB() {
+void Travel::tickB()
+{
     cfollowTick();
     ftTick();
     lrApply();
     tpfTick();
 }
 
-}
+} // namespace s2t
 
-namespace {
+namespace
+{
 std::unique_ptr<s2t::Travel> g_travel;
 }
 
-void s2m_travel_init(s2t::Env* env, const std::string& cineTsvText) {
+void s2m_travel_init(s2t::Env *env, const std::string &cineTsvText)
+{
     g_travel = std::make_unique<s2t::Travel>(env);
     g_travel->loadCine(cineTsvText);
 }
 
-bool s2m_travel_ready() { return g_travel != nullptr; }
-void s2m_travel_tick_a() { if (g_travel) g_travel->tickA(); }
-void s2m_travel_tick_b() { if (g_travel) g_travel->tickB(); }
-std::string s2m_travel_out_v() { return g_travel ? g_travel->outV() : std::string(); }
-std::string s2m_travel_out_ft() { return g_travel ? g_travel->outFt() : std::string(); }
-bool s2m_travel_remote_cine() { return g_travel && g_travel->remoteCine(); }
-bool s2m_travel_cine_on() { return g_travel && g_travel->cineOn(); }
-bool s2m_travel_frozen() { return g_travel && g_travel->frozen(); }
-bool s2m_travel_god_held() { return g_travel && g_travel->godHeld(); }
-bool s2m_travel_tpf_busy() { return g_travel && g_travel->tpf().job.has_value(); }
-std::string s2m_travel_ft_lock() { return g_travel ? g_travel->ftLockNow() : std::string(); }
-void s2m_travel_suppress_ft(double secs) { if (g_travel) g_travel->ftSuppress(secs); }
-void s2m_travel_shutdown() { if (g_travel) g_travel->shutdown(); }
-double s2m_travel_leash_m() { return g_travel ? g_travel->leashM() : 350; }
-void s2m_travel_leash_check(const s2t::Remote& r, const s2t::Vec3& p) { if (g_travel) g_travel->leashCheck(r, p); }
-void s2m_travel_lr_set(const std::string& n, double m, double secs, const std::string& why, bool hard) { if (g_travel) g_travel->lrSet(n, m, secs, why, hard); }
-void s2m_travel_lr_drop(const std::string& n, const std::string& why) { if (g_travel) g_travel->lrDrop(n, why); }
-bool s2m_travel_lr_pull(const std::string& n, double m, double secs, const std::string& why) { return g_travel && g_travel->lrPull(n, m, secs, why); }
-bool s2m_travel_pull_now(double x, double y, double z, std::optional<double> yaw, const std::string& why) { return g_travel && g_travel->tpfNow(x, y, z, yaw, why); }
-void s2m_travel_mq_seen(const std::string& sid) { if (g_travel) g_travel->mqSeen(sid); }
-bool s2m_travel_mq_sid(const std::string& sid) { return g_travel ? g_travel->mqSid(sid) : true; }
-bool s2m_travel_is_main(const std::string& sid) { return s2t::Travel::isMain(sid); }
-double s2m_travel_cj_before_start(const std::string& sid) { return g_travel ? g_travel->cjBeforeStart(sid) : 0; }
-bool s2m_travel_cj_on_remote_cause(const std::string& sid) { return g_travel && g_travel->cjOnRemoteCause(sid); }
+bool s2m_travel_ready()
+{
+    return g_travel != nullptr;
+}
+void s2m_travel_tick_a()
+{
+    if (g_travel)
+        g_travel->tickA();
+}
+void s2m_travel_tick_b()
+{
+    if (g_travel)
+        g_travel->tickB();
+}
+std::string s2m_travel_out_v()
+{
+    return g_travel ? g_travel->outV() : std::string();
+}
+std::string s2m_travel_out_ft()
+{
+    return g_travel ? g_travel->outFt() : std::string();
+}
+bool s2m_travel_remote_cine()
+{
+    return g_travel && g_travel->remoteCine();
+}
+bool s2m_travel_cine_on()
+{
+    return g_travel && g_travel->cineOn();
+}
+bool s2m_travel_frozen()
+{
+    return g_travel && g_travel->frozen();
+}
+bool s2m_travel_god_held()
+{
+    return g_travel && g_travel->godHeld();
+}
+bool s2m_travel_tpf_busy()
+{
+    return g_travel && g_travel->tpf().job.has_value();
+}
+std::string s2m_travel_ft_lock()
+{
+    return g_travel ? g_travel->ftLockNow() : std::string();
+}
+void s2m_travel_suppress_ft(double secs)
+{
+    if (g_travel)
+        g_travel->ftSuppress(secs);
+}
+void s2m_travel_shutdown()
+{
+    if (g_travel)
+        g_travel->shutdown();
+}
+double s2m_travel_leash_m()
+{
+    return g_travel ? g_travel->leashM() : 350;
+}
+void s2m_travel_leash_check(const s2t::Remote &r, const s2t::Vec3 &p)
+{
+    if (g_travel)
+        g_travel->leashCheck(r, p);
+}
+void s2m_travel_lr_set(const std::string &n, double m, double secs, const std::string &why, bool hard)
+{
+    if (g_travel)
+        g_travel->lrSet(n, m, secs, why, hard);
+}
+void s2m_travel_lr_drop(const std::string &n, const std::string &why)
+{
+    if (g_travel)
+        g_travel->lrDrop(n, why);
+}
+bool s2m_travel_lr_pull(const std::string &n, double m, double secs, const std::string &why)
+{
+    return g_travel && g_travel->lrPull(n, m, secs, why);
+}
+bool s2m_travel_pull_now(double x, double y, double z, std::optional<double> yaw, const std::string &why)
+{
+    return g_travel && g_travel->tpfNow(x, y, z, yaw, why);
+}
+void s2m_travel_mq_seen(const std::string &sid)
+{
+    if (g_travel)
+        g_travel->mqSeen(sid);
+}
+bool s2m_travel_mq_sid(const std::string &sid)
+{
+    return g_travel ? g_travel->mqSid(sid) : true;
+}
+bool s2m_travel_is_main(const std::string &sid)
+{
+    return s2t::Travel::isMain(sid);
+}
+double s2m_travel_cj_before_start(const std::string &sid)
+{
+    return g_travel ? g_travel->cjBeforeStart(sid) : 0;
+}
+bool s2m_travel_cj_on_remote_cause(const std::string &sid)
+{
+    return g_travel && g_travel->cjOnRemoteCause(sid);
+}

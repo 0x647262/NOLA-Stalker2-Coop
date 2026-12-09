@@ -2,7 +2,19 @@
 #include "../../src/s2n_dsdrop.h"
 
 static int g_fail = 0, g_ok = 0;
-#define CHECK(c, ...) do { if (c) ++g_ok; else { ++g_fail; std::printf("FAIL %s:%d ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+#define CHECK(c, ...)                                                                                                  \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (c)                                                                                                         \
+            ++g_ok;                                                                                                    \
+        else                                                                                                           \
+        {                                                                                                              \
+            ++g_fail;                                                                                                  \
+            std::printf("FAIL %s:%d ", __FILE__, __LINE__);                                                            \
+            std::printf(__VA_ARGS__);                                                                                  \
+            std::printf("\n");                                                                                         \
+        }                                                                                                              \
+    } while (0)
 
 using namespace s2n_ds;
 
@@ -18,13 +30,16 @@ int main()
     CHECK(classify(npc, pl, true, false, false, false, true, false) == Target, "target");
     CHECK(classify(npc, pl, true, false, false, false, false, true) == LocalHidden, "hidden");
     CHECK(classify(npc, pl, true, false, false, false, false, false) == LocalVisible, "visible");
-    CHECK(is_local(LocalHidden) && is_local(LocalVisible) && !is_local(Copy) && !is_local(Inert) && !is_local(Self), "is_local");
+    CHECK(is_local(LocalHidden) && is_local(LocalVisible) && !is_local(Copy) && !is_local(Inert) && !is_local(Self),
+          "is_local");
 
     Tracker t;
     int64_t now = 1000;
-    for (uint32_t id : {npc, bloodsucker}) t.note(id, now);
+    for (uint32_t id : {npc, bloodsucker})
+        t.note(id, now);
     CHECK(t.drop(npc, pl, 1, 3, now + 5), "first hit dropped");
-    for (int64_t m = now; m <= now + 6000; m += 1000) t.note(npc, m);
+    for (int64_t m = now; m <= now + 6000; m += 1000)
+        t.note(npc, m);
     CHECK(t.drop(npc, pl, 1, 3, now + 6000), "hit 6 s later dropped while refreshed");
     CHECK(!t.drop(bloodsucker, pl, 1, 3, now + 6000), "unrefreshed id expires after 5 s");
     CHECK(!t.drop(anomaly, pl, 1, 3, now + 6000), "anomaly kept");
@@ -35,7 +50,8 @@ int main()
     CHECK(!t.drop(555, pl, 1, 3, now + 6000), "host copy (never noted) kept");
 
     Tracker full;
-    for (uint32_t i = 0; i < kMax + 20; ++i) full.note(1000 + i, 0);
+    for (uint32_t i = 0; i < kMax + 20; ++i)
+        full.note(1000 + i, 0);
     CHECK(full.v.size() == kMax, "cap");
 
     std::printf("nat_dsdrop ok=%d fail=%d\n", g_ok, g_fail);

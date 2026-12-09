@@ -8,10 +8,15 @@
 using namespace x0::in;
 
 static int g_pass = 0, g_fail = 0;
-static void check(bool ok, const std::string& what)
+static void check(bool ok, const std::string &what)
 {
-    if (ok) ++g_pass;
-    else { ++g_fail; std::printf("FAIL %s\n", what.c_str()); }
+    if (ok)
+        ++g_pass;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL %s\n", what.c_str());
+    }
 }
 
 static tutl::WState ws(bool vis, int active, int fin, int fout, float op)
@@ -26,12 +31,16 @@ static tutl::WState ws(bool vis, int active, int fin, int fout, float op)
     return s;
 }
 
-static bool old_busy(const tutl::WState& w) { return w.exists && (w.active || w.fade_in || w.fade_out || w.visible); }
+static bool old_busy(const tutl::WState &w)
+{
+    return w.exists && (w.active || w.fade_in || w.fade_out || w.visible);
+}
 
 static void busy_rules()
 {
     tutl::WState none;
-    for (uint32_t n = 18; n <= 21; ++n) check(!tutl::busy(n, none), "absent widget " + std::to_string(n) + " is free");
+    for (uint32_t n = 18; n <= 21; ++n)
+        check(!tutl::busy(n, none), "absent widget " + std::to_string(n) + " is free");
 
     tutl::WState hiddenActive = ws(false, 1, 0, 0, 0.f);
     check(old_busy(hiddenActive), "old rule: hidden stock-active widget 18 counted busy (P3T-2 client D)");
@@ -86,7 +95,7 @@ struct Sim
     int next = 0, boxCreates = 0, textCreates = 0;
     static constexpr int kBox = 1 << 30;
 
-    int show(const std::string&, std::string& why)
+    int show(const std::string &, std::string &why)
     {
         if (forever || t < boxBusyUntil)
         {
@@ -99,32 +108,60 @@ struct Sim
     uiq::Backend be()
     {
         return uiq::Backend{
-            [this](const std::string& s) {
+            [this](const std::string &s) {
                 int h = tutl::create(
-                    wt, last, s, t, busyMax, kBox, [this](const std::string& x, std::string& why) { return show(x, why); },
-                    [this](const std::string& x) { ++textCreates; texts[++next] = x; return next; }, [this](const std::string& m) { logs.push_back(m); });
-                if (h == kBox) { ++boxCreates; box = true; }
+                    wt, last, s, t, busyMax, kBox,
+                    [this](const std::string &x, std::string &why) { return show(x, why); },
+                    [this](const std::string &x) {
+                        ++textCreates;
+                        texts[++next] = x;
+                        return next;
+                    },
+                    [this](const std::string &m) { logs.push_back(m); });
+                if (h == kBox)
+                {
+                    ++boxCreates;
+                    box = true;
+                }
                 return h;
             },
-            [this](int h, const std::string& s) { if (h == kBox) return box; auto it = texts.find(h); if (it == texts.end()) return false; it->second = s; return true; },
-            [this](int h) { if (h == kBox) box = false; else texts.erase(h); },
+            [this](int h, const std::string &s) {
+                if (h == kBox)
+                    return box;
+                auto it = texts.find(h);
+                if (it == texts.end())
+                    return false;
+                it->second = s;
+                return true;
+            },
+            [this](int h) {
+                if (h == kBox)
+                    box = false;
+                else
+                    texts.erase(h);
+            },
             [this](int h) { return h == kBox ? box : texts.count(h) > 0; },
         };
     }
 
-    bool visible() const { return box || !texts.empty(); }
+    bool visible() const
+    {
+        return box || !texts.empty();
+    }
 };
 
-static double run_until_visible(Sim& s, uiq::Board& b, double life, double step = 0.1)
+static double run_until_visible(Sim &s, uiq::Board &b, double life, double step = 0.1)
 {
     b.show("s2m_session_peer_left_2", "Stalker 2 left the Zone!", life, s.t, true, 4);
     double start = s.t;
     while (s.t - start < life + 1)
     {
-        if (s.visible()) return s.t - start;
+        if (s.visible())
+            return s.t - start;
         s.t += step;
         b.tick(s.t, true, 4);
-        if (b.lines() == 0) s.wt.reset();
+        if (b.lines() == 0)
+            s.wt.reset();
     }
     return -1;
 }
@@ -144,12 +181,15 @@ static void board_flow()
         s.forever = true;
         uiq::Board b(s.be());
         double at = run_until_visible(s, b, 10);
-        check(at > 1.9 && at < 2.25, "box busy for good: 10 s line shows as text after ~2 s (at " + std::to_string(at) + ")");
+        check(at > 1.9 && at < 2.25,
+              "box busy for good: 10 s line shows as text after ~2 s (at " + std::to_string(at) + ")");
         check(s.textCreates == 1 && s.boxCreates == 0, "one text widget, no box");
-        check(!s.logs.empty() && s.logs.back().rfind("text fallback after the wait: widget 18", 0) == 0, "fallback logged: " + (s.logs.empty() ? std::string() : s.logs.back()));
+        check(!s.logs.empty() && s.logs.back().rfind("text fallback after the wait: widget 18", 0) == 0,
+              "fallback logged: " + (s.logs.empty() ? std::string() : s.logs.back()));
         s.t += 9;
         b.tick(s.t, true, 4);
-        if (b.lines() == 0) s.wt.reset();
+        if (b.lines() == 0)
+            s.wt.reset();
         check(!s.visible() && b.lines() == 0, "line expires and the text widget goes");
         double at2 = run_until_visible(s, b, 6);
         check(at2 > 1.9 && at2 < 2.25, "next 6 s line also shows after ~2 s (at " + std::to_string(at2) + ")");
@@ -166,7 +206,8 @@ static void board_flow()
         s.boxBusyUntil = 1;
         uiq::Board b(s.be());
         double at = run_until_visible(s, b, 10);
-        check(at > 0.9 && at < 1.15 && s.boxCreates == 1 && s.textCreates == 0, "stock hint fading out for 1 s: line goes into the box after it (at " + std::to_string(at) + ")");
+        check(at > 0.9 && at < 1.15 && s.boxCreates == 1 && s.textCreates == 0,
+              "stock hint fading out for 1 s: line goes into the box after it (at " + std::to_string(at) + ")");
         check(!s.logs.empty() && s.logs.back() == "shown in the box", "shown after a wait is logged");
     }
     {
@@ -175,7 +216,8 @@ static void board_flow()
         uiq::Board b(s.be());
         run_until_visible(s, b, 10);
         b.show("s2m_session_peer_up_3", "Player 3 is back!", 6, s.t, true, 4);
-        check(s.texts.size() == 1 && s.texts.begin()->second.find("Player 3 is back!") != std::string::npos, "a second line joins the shown text widget");
+        check(s.texts.size() == 1 && s.texts.begin()->second.find("Player 3 is back!") != std::string::npos,
+              "a second line joins the shown text widget");
     }
 }
 

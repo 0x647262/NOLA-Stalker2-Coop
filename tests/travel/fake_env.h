@@ -12,7 +12,8 @@
 
 using namespace s2t;
 
-struct FakeEnv : Env {
+struct FakeEnv : Env
+{
     bool host = false;
     double t = 100;
     long long unix = 1700000000;
@@ -54,125 +55,309 @@ struct FakeEnv : Env {
     std::map<int, std::map<std::string, std::string>> vx1;
     std::map<int, Remote> vremote;
 
-    FakeEnv() {
+    FakeEnv()
+    {
         flags["leashm"] = 350;
         traceFn = [](double, double, double, double, double, double) { return TraceHit{true, false, false, 0}; };
     }
 
-    void advance(double dt) { t += dt; }
-    bool isHost() override { return host; }
-    double now() override { return t; }
-    long long unixTime() override { return unix + static_cast<long long>(t - 100); }
-    void log(const std::string& line) override { logs.push_back(line); }
-    bool flag(const char* name, double& out) override {
+    void advance(double dt)
+    {
+        t += dt;
+    }
+    bool isHost() override
+    {
+        return host;
+    }
+    double now() override
+    {
+        return t;
+    }
+    long long unixTime() override
+    {
+        return unix + static_cast<long long>(t - 100);
+    }
+    void log(const std::string &line) override
+    {
+        logs.push_back(line);
+    }
+    bool flag(const char *name, double &out) override
+    {
         auto it = flags.find(name);
-        if (it == flags.end()) return false;
+        if (it == flags.end())
+            return false;
         out = it->second;
         return true;
     }
-    bool peerUp() override { return peer; }
-    bool x1part(const char* tag, std::string& out) override {
+    bool peerUp() override
+    {
+        return peer;
+    }
+    bool x1part(const char *tag, std::string &out) override
+    {
         auto it = x1.find(tag);
-        if (it == x1.end()) return false;
+        if (it == x1.end())
+            return false;
         out = it->second;
         return true;
     }
-    int views() override { return nviews; }
-    bool hub() override { return hubOn; }
-    bool x1partV(int v, const char* tag, std::string& out) override {
-        if (v == 0) return x1part(tag, out);
+    int views() override
+    {
+        return nviews;
+    }
+    bool hub() override
+    {
+        return hubOn;
+    }
+    bool x1partV(int v, const char *tag, std::string &out) override
+    {
+        if (v == 0)
+            return x1part(tag, out);
         auto it = vx1[v].find(tag);
-        if (it == vx1[v].end()) return false;
+        if (it == vx1[v].end())
+            return false;
         out = it->second;
         return true;
     }
-    bool remoteInV(int v, const char* what, Remote& out) override {
-        if (v == 0) return remoteIn(what, out);
+    bool remoteInV(int v, const char *what, Remote &out) override
+    {
+        if (v == 0)
+            return remoteIn(what, out);
         auto it = vremote.find(v);
-        if (it == vremote.end()) return false;
+        if (it == vremote.end())
+            return false;
         out = it->second;
         return true;
     }
-    int viewPid(int v) override { return host ? v + 1 : (v == 0 ? 0 : -1); }
-    int myPid() override { return host ? 0 : mypid; }
-    bool remoteIn(const char*, Remote& out) override {
-        if (!hasRemote || kzOut) return false;
+    int viewPid(int v) override
+    {
+        return host ? v + 1 : (v == 0 ? 0 : -1);
+    }
+    int myPid() override
+    {
+        return host ? 0 : mypid;
+    }
+    bool remoteIn(const char *, Remote &out) override
+    {
+        if (!hasRemote || kzOut)
+            return false;
         out = remote;
         return true;
     }
-    bool inWorld(double x, double y, double z) override {
-        if (std::isnan(x) || std::isnan(y) || std::isnan(z)) return false;
-        if (std::fabs(x) > 5000000 || std::fabs(y) > 5000000) return false;
+    bool inWorld(double x, double y, double z) override
+    {
+        if (std::isnan(x) || std::isnan(y) || std::isnan(z))
+            return false;
+        if (std::fabs(x) > 5000000 || std::fabs(y) > 5000000)
+            return false;
         return z >= -20000 && z <= 1000000;
     }
-    bool pawnValid() override { return pawnOk; }
-    bool pawnPos(Vec3& o) override { if (!pawnOk) return false; o = pos; return true; }
-    bool pawnYaw(double& o) override { if (!pawnOk) return false; o = yaw; return true; }
-    std::uint64_t pawnAddr() override { return addr; }
-    bool pawnSetLocation(double x, double y, double z) override {
-        calls.push_back("set " + std::to_string((long)x) + "," + std::to_string((long)y) + "," + std::to_string((long)z));
-        if (!pawnOk || !accept) return false;
+    bool pawnValid() override
+    {
+        return pawnOk;
+    }
+    bool pawnPos(Vec3 &o) override
+    {
+        if (!pawnOk)
+            return false;
+        o = pos;
+        return true;
+    }
+    bool pawnYaw(double &o) override
+    {
+        if (!pawnOk)
+            return false;
+        o = yaw;
+        return true;
+    }
+    std::uint64_t pawnAddr() override
+    {
+        return addr;
+    }
+    bool pawnSetLocation(double x, double y, double z) override
+    {
+        calls.push_back("set " + std::to_string((long)x) + "," + std::to_string((long)y) + "," +
+                        std::to_string((long)z));
+        if (!pawnOk || !accept)
+            return false;
         pos = {x, y, z};
         return true;
     }
-    bool pawnTeleportTo(double x, double y, double z, double) override {
+    bool pawnTeleportTo(double x, double y, double z, double) override
+    {
         ++teleportTries;
-        calls.push_back("tp " + std::to_string((long)x) + "," + std::to_string((long)y) + "," + std::to_string((long)z));
-        if (!pawnOk) return false;
-        if (teleportOk && !teleportOk(x, y, z)) return false;
-        if (!teleportAccept) return false;
+        calls.push_back("tp " + std::to_string((long)x) + "," + std::to_string((long)y) + "," +
+                        std::to_string((long)z));
+        if (!pawnOk)
+            return false;
+        if (teleportOk && !teleportOk(x, y, z))
+            return false;
+        if (!teleportAccept)
+            return false;
         pos = {x, y, z};
         return true;
     }
-    bool setMovementMode(int m) override { calls.push_back("mm" + std::to_string(m)); mm = m; return pawnOk; }
-    int movementMode() override { return mm; }
-    bool disableMovement() override { calls.push_back("disable"); mm = 0; return pawnOk; }
-    bool stopMovement() override { calls.push_back("stop"); return pawnOk; }
-    bool isFalling(bool& o) override { o = falling; return pawnOk; }
-    bool getHP(double& o) override { o = hp; return pawnOk; }
-    bool forceSetHP(double v) override { calls.push_back("hp" + std::to_string((long)v)); hp = v; return pawnOk; }
-    bool getBleeding(double& o) override { o = bleed; return pawnOk; }
-    bool forceSetBleeding(double v) override { bleed = v; return pawnOk; }
-    bool enableInput() override { return true; }
-    bool disableInput() override { return true; }
-    std::string unkillableOn() override { calls.push_back("god on"); return godUid; }
-    bool unkillableOff(const std::string&) override { calls.push_back("god off"); return true; }
-    bool pcCinematicLocked() override { return cinLocked; }
-    bool pawnSleeping() override { return sleeping; }
-    void dialogRescan() override { dlgValid = dlgFound; }
-    bool dialogValid() override { return dlgValid; }
-    bool dialogVisible() override { return dlgVis; }
-    TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) override { return traceFn(ax, ay, az, bx, by, bz); }
-    ActorRef spawnStreamingSource(double, double, double) override { calls.push_back("src"); return ++nextActor; }
-    int streamReady(double, double, double, double radius) override { calls.push_back("stream " + std::to_string(static_cast<int>(radius))); return stream; }
-    void destroyActor(ActorRef r) override { destroyed.push_back(r); }
-    bool legacySafeTeleport(double x, double y, double z) override {
-        calls.push_back("legacy " + std::to_string((long)x) + "," + std::to_string((long)y) + "," + std::to_string((long)z));
+    bool setMovementMode(int m) override
+    {
+        calls.push_back("mm" + std::to_string(m));
+        mm = m;
+        return pawnOk;
+    }
+    int movementMode() override
+    {
+        return mm;
+    }
+    bool disableMovement() override
+    {
+        calls.push_back("disable");
+        mm = 0;
+        return pawnOk;
+    }
+    bool stopMovement() override
+    {
+        calls.push_back("stop");
+        return pawnOk;
+    }
+    bool isFalling(bool &o) override
+    {
+        o = falling;
+        return pawnOk;
+    }
+    bool getHP(double &o) override
+    {
+        o = hp;
+        return pawnOk;
+    }
+    bool forceSetHP(double v) override
+    {
+        calls.push_back("hp" + std::to_string((long)v));
+        hp = v;
+        return pawnOk;
+    }
+    bool getBleeding(double &o) override
+    {
+        o = bleed;
+        return pawnOk;
+    }
+    bool forceSetBleeding(double v) override
+    {
+        bleed = v;
+        return pawnOk;
+    }
+    bool enableInput() override
+    {
         return true;
     }
-    bool lifeDown() override { return lifeDownV; }
-    bool lifeDownFrozen() override { return lifeFrozenV; }
-    bool emGodHeld() override { return emGodV; }
-    bool ndDead() override { return ndDeadV; }
-    bool leadLockMine() override { return leadMine; }
-    void dmgProtectUntil(double v) override { if (v > protect) protect = v; }
+    bool disableInput() override
+    {
+        return true;
+    }
+    std::string unkillableOn() override
+    {
+        calls.push_back("god on");
+        return godUid;
+    }
+    bool unkillableOff(const std::string &) override
+    {
+        calls.push_back("god off");
+        return true;
+    }
+    bool pcCinematicLocked() override
+    {
+        return cinLocked;
+    }
+    bool pawnSleeping() override
+    {
+        return sleeping;
+    }
+    void dialogRescan() override
+    {
+        dlgValid = dlgFound;
+    }
+    bool dialogValid() override
+    {
+        return dlgValid;
+    }
+    bool dialogVisible() override
+    {
+        return dlgVis;
+    }
+    TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) override
+    {
+        return traceFn(ax, ay, az, bx, by, bz);
+    }
+    ActorRef spawnStreamingSource(double, double, double) override
+    {
+        calls.push_back("src");
+        return ++nextActor;
+    }
+    int streamReady(double, double, double, double radius) override
+    {
+        calls.push_back("stream " + std::to_string(static_cast<int>(radius)));
+        return stream;
+    }
+    void destroyActor(ActorRef r) override
+    {
+        destroyed.push_back(r);
+    }
+    bool legacySafeTeleport(double x, double y, double z) override
+    {
+        calls.push_back("legacy " + std::to_string((long)x) + "," + std::to_string((long)y) + "," +
+                        std::to_string((long)z));
+        return true;
+    }
+    bool lifeDown() override
+    {
+        return lifeDownV;
+    }
+    bool lifeDownFrozen() override
+    {
+        return lifeFrozenV;
+    }
+    bool emGodHeld() override
+    {
+        return emGodV;
+    }
+    bool ndDead() override
+    {
+        return ndDeadV;
+    }
+    bool leadLockMine() override
+    {
+        return leadMine;
+    }
+    void dmgProtectUntil(double v) override
+    {
+        if (v > protect)
+            protect = v;
+    }
 
-    bool hasLog(const std::string& sub) const {
-        for (auto& l : logs) if (l.find(sub) != std::string::npos) return true;
+    bool hasLog(const std::string &sub) const
+    {
+        for (auto &l : logs)
+            if (l.find(sub) != std::string::npos)
+                return true;
         return false;
     }
-    int countLog(const std::string& sub) const {
+    int countLog(const std::string &sub) const
+    {
         int n = 0;
-        for (auto& l : logs) if (l.find(sub) != std::string::npos) ++n;
+        for (auto &l : logs)
+            if (l.find(sub) != std::string::npos)
+                ++n;
         return n;
     }
-    bool hasCall(const std::string& s) const {
-        for (auto& c : calls) if (c == s) return true;
+    bool hasCall(const std::string &s) const
+    {
+        for (auto &c : calls)
+            if (c == s)
+                return true;
         return false;
     }
 };
 
-inline std::string slurp(const char* path) {
+inline std::string slurp(const char *path)
+{
     std::ifstream f(path, std::ios::binary);
     std::stringstream ss;
     ss << f.rdbuf();

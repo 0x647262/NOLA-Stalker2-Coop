@@ -1,7 +1,7 @@
 #include "s2m_strip.h"
 namespace s2m_strip
 {
-    auto strip(const std::string& raw, Report& rep, std::string& err, bool copyClean) -> int;
+auto strip(const std::string &raw, Report &rep, std::string &err, bool copyClean) -> int;
 }
 
 #include <chrono>
@@ -16,335 +16,585 @@ namespace s2m_strip
 
 namespace
 {
-    auto slurp(const std::string& p, std::string& out) -> bool
-    {
-        std::ifstream f(p, std::ios::binary);
-        if (!f) return false;
-        std::ostringstream o;
-        o << f.rdbuf();
-        out = o.str();
-        return true;
-    }
-
-    struct Oracle
-    {
-        std::string file;
-        int code = -1;
-        size_t sizeIn = 0, sizeOut = 0;
-        uint32_t removed[5] = {};
-        std::map<std::tuple<std::string, std::string, std::string>, uint32_t> fixes;
-    };
-
-    auto read_log(const std::string& p, Oracle& o) -> bool
-    {
-        std::ifstream f(p);
-        if (!f) return false;
-        std::string line;
-        static const char* names[5] = {"Unit", "Container", "Item", "Marker", "Squad"};
-        while (std::getline(f, line))
-        {
-            std::istringstream s(line);
-            std::string k;
-            s >> k;
-            if (k == "file") o.file = line.substr(5);
-            else if (k == "exit") s >> o.code;
-            else if (k == "size") s >> o.sizeIn >> o.sizeOut;
-            else if (k == "removed")
-            {
-                std::string t;
-                uint32_t n;
-                s >> t >> n;
-                for (int i = 0; i < 5; ++i)
-                    if (t == names[i]) o.removed[i] = n;
-            }
-            else if (k == "fix")
-            {
-                std::string a, sec, kind;
-                uint32_t n;
-                s >> a >> sec >> kind >> n;
-                o.fixes[{a, sec, kind}] = n;
-            }
-        }
-        return o.code >= 0;
-    }
-
-    auto plant_refusal(const std::string& raw, const s2m_strip::Report& rep, std::string& out) -> bool
-    {
-        if (rep.puppets.empty()) return false;
-        uint32_t nto;
-        std::memcpy(&nto, raw.data() + 5, 4);
-        const char hdr[] = "struct FUnitModel";
-        size_t at = raw.find(hdr);
-        if (at == std::string::npos) return false;
-        size_t p = at + sizeof(hdr) - 1 + 4;
-        uint16_t n;
-        std::memcpy(&n, raw.data() + p, 2);
-        p += 2 + (size_t)n * 8;
-        while (p < nto && raw[p] == 0) ++p;
-        if (p >= nto || raw[p] != 1) return false;
-        out = raw;
-        uint32_t id = rep.puppets.front();
-        std::memcpy(&out[p + 1], &id, 4);
-        return true;
-    }
-
-    struct W
-    {
-        std::string b;
-        void u8(uint8_t v) { b.push_back((char)v); }
-        void u16(uint16_t v) { b.append((const char*)&v, 2); }
-        void u32(uint32_t v) { b.append((const char*)&v, 4); }
-        void u64(uint64_t v) { b.append((const char*)&v, 8); }
-        void zeros(size_t n) { b.append(n, '\0'); }
-        void sid(uint16_t idx) { u8(0); u16(idx); }
-        void fn(uint16_t idx) { u8(0); u16(idx); }
-        void sec(const char* name) { u16((uint16_t)std::strlen(name)); b.append(name); }
-    };
-
-    void write_unit(W& w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withInv, uint32_t invRef)
-    {
-        constexpr uint32_t kNull = 0xffffffffu;
-        w.u32(ref58); w.zeros(2); w.zeros(12);
-        w.u32(kNull); w.u32(kNull); w.u64(0); w.u32(kNull); w.zeros(16); w.u32(kNull); w.u32(kNull);
-        w.u64(0); w.u64(0);
-        w.sid(sidIdx);
-        w.u64(q140);
-        w.zeros(32); w.u16(0); w.u32(0); w.zeros(48); w.zeros(8); w.zeros(3);
-        w.u32(kNull); w.zeros(12); w.u32(0); w.u8(0); w.u64(0); w.zeros(8);
-        w.u16(0); w.zeros(24); w.zeros(92);
-        w.zeros(3); w.u8(0); w.u16(0);
-        w.sid(0); w.u16(0); w.u16(0); w.zeros(0x60); w.u8(0);
-        w.u32(kNull); w.u32(kNull); w.sid(0);
-        // 14 component bools: c660(0), c668(1), c670(2), c678(3), ... c6c8(13)
-        for (int c = 0; c < 14; ++c)
-        {
-            if (c == 3 && withInv)
-            {
-                w.u8(1);
-                w.u32(kNull); w.zeros(5); w.u8(0); w.zeros(8); w.zeros(2);
-                for (int i = 0; i < 4; ++i) w.u32(kNull);
-                w.u32(invRef);
-                for (int i = 0; i < 17; ++i) { w.u8(0); w.u32(kNull); }
-            }
-            else w.u8(0);
-        }
-        // unit_tail
-        w.zeros(2); w.u8(0); w.u8(0); w.u8(0);
-        w.zeros(20); w.zeros(3); w.zeros(28); w.u8(0);
-        w.zeros(20); w.zeros(4); w.zeros(2); w.zeros(4);
-        w.u16(0); w.u32(0); w.zeros(2);
-        w.u8(0);
-    }
-
-    auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu, bool corruptBark = false) -> std::string
-    {
-        constexpr uint32_t kNull = 0xffffffffu;
-        constexpr uint64_t kSubj = 0x1122334455667788ULL;
-        const uint32_t kContRef = (7u << 27) | 1u;
-        const uint32_t kItemRef = (6u << 27) | 1u;
-        W w;
-        // Header (version 0xBC, pad, nto placeholder, plus planted IDs to prove HEADER is skipped)
-        w.u32(0xBC);
-        w.u8(0);
-        w.u32(0); // nto patched later
-        w.u32(1u);
-        w.u32(kItemRef);
-
-        // S_Unit
-        w.sec("struct FUnitModel");
-        w.u32(withPuppet ? 2 : 1);
-        w.u16(0);
-        w.u8(1);
-        write_unit(w, 0, 0x9999ULL, unit0Ref58, false, kNull);
-        if (withPuppet)
-        {
-            w.u8(1);
-            write_unit(w, 1, kSubj, kNull, true, kContRef);
-        }
-
-        w.sec("struct FModelAnomaly"); w.u32(0);
-        w.sec("struct FModelAnomalySpawner"); w.u32(0);
-        w.sec("struct FModelArtifactSpawner"); w.u32(0);
-        w.sec("struct FModelLair"); w.u32(0); w.u16(0);
-        w.sec("struct FModelMarker"); w.u32(0);
-        w.sec("struct FModelSquad"); w.u32(0);
-
-        w.sec("struct FModelItem");
-        if (withPuppet)
-        {
-            w.u32(2);
-            w.u8(0);
-            w.u8(1);
-            w.u8(0); w.sid(0); w.u16(0); w.u16(0); w.u32(kContRef);
-            w.u32(0); w.u8(0); w.u32(0); w.u8(0); w.u8(0); w.u8(0); w.u32(0); w.u32(0);
-        }
-        else w.u32(0);
-
-        w.sec("struct FModelItemContainer");
-        if (withPuppet)
-        {
-            w.u32(2);
-            w.u16(0);
-            w.u8(0);
-            w.u8(1);
-            w.u8(0); w.zeros(12); w.u32(1); w.sid(0); w.u16(0); w.sid(0); w.zeros(8);
-            w.u16(1); w.u32(kItemRef);
-            w.u16(0); w.zeros(4); w.u8(0); w.u32(0); w.u16(0); w.zeros(12); w.u32(0); w.u8(0);
-            w.u8(0); w.u32(kNull); w.u32(0); w.zeros(16); w.u32(0); w.zeros(2);
-        }
-        else { w.u32(0); w.u16(0); }
-
-        w.sec("struct FModelContextualAction"); w.u32(0);
-
-        // S_Zone: shape 7 with list of 5 unit refs [0, 10, 1, 20, 30]
-        w.sec("struct FModelZone");
-        w.u32(1);
-        w.u8(1);
-        w.zeros(12); w.u8(1); w.u32(7); w.u16(0); w.zeros(16); w.u32(0); w.u32(kNull);
-        w.u16(5); w.u32(0); w.u32(10); w.u32(1); w.u32(20); w.u32(30);
-        w.u16(0); w.zeros(8); w.u16(0); w.u8(0);
-
-        w.sec("struct FDestructibleObjectModel"); w.u32(0);
-        w.sec("struct FModelPatrol"); w.u32(0);
-        w.sec("struct FInteractableObjectModel"); w.u32(0);
-
-        // S_Quicksilver: 0 pool + 11 tail records (exercises s64_a1_node_key deletion & kFh2[0..4])
-        w.sec("struct FModelQuicksilverAnomaly");
-        w.u32(0);
-        // tail 1
-        w.u64(0);
-        w.u32(withPuppet ? 2 : 1);
-        w.u64(0x5555ULL); w.fn(0); w.u64(0); w.u8(0); w.u64(0);
-        if (withPuppet) { w.u64(kSubj); w.fn(0); w.u64(0); w.u8(0); w.u64(0); }
-        w.u32(0); w.u32(0); w.u64(0); w.u8(0); w.u16(0);
-        // tail 2..8
-        w.u32(0); w.u32(0); w.u32(0);
-        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
-        w.u32(0); w.u16(0);
-        // tail 9
-        w.u16(0); w.u16(0); w.u16(0); w.u16(0); w.zeros(64); w.u16(0);
-        // tail 10
-        w.u16(0); w.u16(0); w.u16(0);
-        // tail 11 (f_h2_0..4)
-        w.u16(1); w.u8(0);
-        for (int i = 0; i < 5; ++i) w.u32(kNull);
-        w.u8(0); w.u32(0);
-
-        w.sec("class UGlobalVariableManager"); w.u16(0);
-        w.sec("class UScenarioManager");
-        w.u32(0);
-        for (int i = 0; i < 8; ++i) w.u16(0);
-        w.sid(0); w.sid(0); w.u8(0);
-        w.u16(0); w.u16(0); w.u16(0); w.u16(0);
-        w.u32(0); w.u32(0);
-
-        w.sec("class UWorldMapManager"); w.u16(0); w.u16(0); w.u16(0);
-        w.sec("class UTriggerManager"); w.u16(0);
-        w.sec("class UAIFlashlightUseManager"); w.u16(0);
-        w.sec("class UALifePopulationManager"); w.u32(0); for (int i = 0; i < 5; ++i) w.u16(0);
-        w.sec("class UALifeDirector");
-        w.u16(0); w.u8(0); w.sid(0); w.u8(0); w.u32(kNull); w.u16(0); w.u32(0);
-        w.u16(0); w.u16(0); w.u16(0); w.u32(0); w.u8(0);
-
-        w.sec("class UTeleportManager");
-        w.u16(0);
-        w.u16(0); w.u16(0); w.zeros(2); w.u16(0); w.zeros(16); w.u16(0); w.sid(0);
-        w.zeros(12); w.zeros(16); w.u32(0); w.u8(0); w.zeros(16); w.u8(0);
-        w.u16(0); w.u16(0); w.u32(kNull); w.u8(0); w.u32(0); w.zeros(10);
-        for (int i = 0; i < 4; ++i) w.u16(0);
-
-        w.sec("class UBarkManager");
-        w.u16(0); w.zeros(64 * 12); w.u16(0); w.u16(0); w.zeros(64 * 2); w.zeros(64 * 8);
-        w.u16(0); w.u16(0); w.u16(0); w.u32(0); w.u8(0);
-        if (corruptBark) w.u8(0x7f); // extra trailing byte causes S.end != S.e0 -> kParse
-
-        w.sec("struct FVolumeForEffectsModel"); w.u32(0);
-
-        // Undecoded section body
-        w.sec("struct FUndecodedTestSection");
-        w.u32(undecodedWord);
-
-        // Patch nto
-        uint32_t nto = (uint32_t)w.b.size();
-        std::memcpy(&w.b[5], &nto, 4);
-
-        // Name tables (2 groups: FName, SID) — also embed removed tagged ID in SID text to prove NAMETABLES is skipped
-        w.u16(1); w.u16(1); w.u16(4); w.b.append("None");
-        w.u16(1); w.u16(3);
-        w.u16(10); w.b.append("NPC_Normal");
-        w.u16(11); w.b.append("Nola_Coop_1");
-        w.u16(4); w.u32(kItemRef);
-        return w.b;
-    }
-
-    auto run_unit_tests() -> int
-    {
-        int fails = 0;
-        auto chk = [&](bool ok, const char* what) {
-            std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-            if (!ok) ++fails;
-        };
-
-        // 1. Clean save copyClean=true vs copyClean=false
-        {
-            std::string raw = make_synthetic_save(false, 0u);
-            s2m_strip::Report r1, r2;
-            std::string e1, e2;
-            int c1 = s2m_strip::strip(raw, r1, e1);
-            int c2 = s2m_strip::strip(raw, r2, e2, false);
-            chk(c1 == s2m_strip::kOk && r1.removed[0] == 0 && r1.raw == raw && r1.outSize == raw.size(), "clean save copyClean=true copies raw");
-            chk(c2 == s2m_strip::kOk && r2.removed[0] == 0 && r2.raw.empty() && r2.outSize == raw.size(), "clean save copyClean=false skips 23MiB copy");
-        }
-
-        // 2. Clean save with corrupt later section still returns kParse (schema validation parity when tape recording skipped)
-        {
-            std::string raw = make_synthetic_save(false, 0u, 0xffffffffu, true);
-            s2m_strip::Report rep;
-            std::string err;
-            int rc = s2m_strip::strip(raw, rep, err, false);
-            chk(rc == s2m_strip::kParse, "clean save skips tapes on secs 1..24 but still catches kParse schema errors");
-        }
-
-        // 3. Puppet save with low reused FUnitModel index (1) in undecoded section + HEADER + NAMETABLES -> no false-positive, strips cleanly, idempotent
-        {
-            std::string raw = make_synthetic_save(true, 1u);
-            s2m_strip::Report rep;
-            std::string err;
-            int rc = s2m_strip::strip(raw, rep, err);
-            chk(rc == s2m_strip::kOk && rep.removed[0] == 1 && rep.removed[1] == 1 && rep.removed[2] == 1 && rep.fixTotal == 2,
-                "puppet strip succeeds without false-positive on low type-0 int in undecoded section / HEADER / NAMETABLES");
-            s2m_strip::Report r2;
-            std::string e2;
-            int rc2 = s2m_strip::strip(rep.raw, r2, e2);
-            chk(rc2 == s2m_strip::kOk && r2.raw == rep.raw && r2.fixTotal == 0 && r2.removed[0] == 0, "stripped synthetic save is idempotent");
-        }
-
-        // 4. Undecoded section containing removed tagged ID ((6u<<27)|1) -> caught as kResidual
-        {
-            std::string raw = make_synthetic_save(true, (6u << 27) | 1u);
-            s2m_strip::Report rep;
-            std::string err;
-            int rc = s2m_strip::strip(raw, rep, err);
-            chk(rc == s2m_strip::kResidual && !rep.residual.empty(), "undecoded section tagged ID ((v>>27)>=4) still triggers kResidual");
-        }
-
-        // 5. Unhandled decoded ref -> kUnhandled
-        {
-            std::string raw = make_synthetic_save(true, 1u, 1u);
-            s2m_strip::Report rep;
-            std::string err;
-            int rc = s2m_strip::strip(raw, rep, err);
-            chk(rc == s2m_strip::kUnhandled, "unhandled decoded ref triggers kUnhandled");
-        }
-
-        std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
-        return fails ? 1 : 0;
-    }
+auto slurp(const std::string &p, std::string &out) -> bool
+{
+    std::ifstream f(p, std::ios::binary);
+    if (!f)
+        return false;
+    std::ostringstream o;
+    o << f.rdbuf();
+    out = o.str();
+    return true;
 }
 
-int main(int argc, char** argv)
+struct Oracle
 {
-    if (argc >= 2 && std::string(argv[1]) == "--unit") return run_unit_tests();
+    std::string file;
+    int code = -1;
+    size_t sizeIn = 0, sizeOut = 0;
+    uint32_t removed[5] = {};
+    std::map<std::tuple<std::string, std::string, std::string>, uint32_t> fixes;
+};
+
+auto read_log(const std::string &p, Oracle &o) -> bool
+{
+    std::ifstream f(p);
+    if (!f)
+        return false;
+    std::string line;
+    static const char *names[5] = {"Unit", "Container", "Item", "Marker", "Squad"};
+    while (std::getline(f, line))
+    {
+        std::istringstream s(line);
+        std::string k;
+        s >> k;
+        if (k == "file")
+            o.file = line.substr(5);
+        else if (k == "exit")
+            s >> o.code;
+        else if (k == "size")
+            s >> o.sizeIn >> o.sizeOut;
+        else if (k == "removed")
+        {
+            std::string t;
+            uint32_t n;
+            s >> t >> n;
+            for (int i = 0; i < 5; ++i)
+                if (t == names[i])
+                    o.removed[i] = n;
+        }
+        else if (k == "fix")
+        {
+            std::string a, sec, kind;
+            uint32_t n;
+            s >> a >> sec >> kind >> n;
+            o.fixes[{a, sec, kind}] = n;
+        }
+    }
+    return o.code >= 0;
+}
+
+auto plant_refusal(const std::string &raw, const s2m_strip::Report &rep, std::string &out) -> bool
+{
+    if (rep.puppets.empty())
+        return false;
+    uint32_t nto;
+    std::memcpy(&nto, raw.data() + 5, 4);
+    const char hdr[] = "struct FUnitModel";
+    size_t at = raw.find(hdr);
+    if (at == std::string::npos)
+        return false;
+    size_t p = at + sizeof(hdr) - 1 + 4;
+    uint16_t n;
+    std::memcpy(&n, raw.data() + p, 2);
+    p += 2 + (size_t)n * 8;
+    while (p < nto && raw[p] == 0)
+        ++p;
+    if (p >= nto || raw[p] != 1)
+        return false;
+    out = raw;
+    uint32_t id = rep.puppets.front();
+    std::memcpy(&out[p + 1], &id, 4);
+    return true;
+}
+
+struct W
+{
+    std::string b;
+    void u8(uint8_t v)
+    {
+        b.push_back((char)v);
+    }
+    void u16(uint16_t v)
+    {
+        b.append((const char *)&v, 2);
+    }
+    void u32(uint32_t v)
+    {
+        b.append((const char *)&v, 4);
+    }
+    void u64(uint64_t v)
+    {
+        b.append((const char *)&v, 8);
+    }
+    void zeros(size_t n)
+    {
+        b.append(n, '\0');
+    }
+    void sid(uint16_t idx)
+    {
+        u8(0);
+        u16(idx);
+    }
+    void fn(uint16_t idx)
+    {
+        u8(0);
+        u16(idx);
+    }
+    void sec(const char *name)
+    {
+        u16((uint16_t)std::strlen(name));
+        b.append(name);
+    }
+};
+
+void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withInv, uint32_t invRef)
+{
+    constexpr uint32_t kNull = 0xffffffffu;
+    w.u32(ref58);
+    w.zeros(2);
+    w.zeros(12);
+    w.u32(kNull);
+    w.u32(kNull);
+    w.u64(0);
+    w.u32(kNull);
+    w.zeros(16);
+    w.u32(kNull);
+    w.u32(kNull);
+    w.u64(0);
+    w.u64(0);
+    w.sid(sidIdx);
+    w.u64(q140);
+    w.zeros(32);
+    w.u16(0);
+    w.u32(0);
+    w.zeros(48);
+    w.zeros(8);
+    w.zeros(3);
+    w.u32(kNull);
+    w.zeros(12);
+    w.u32(0);
+    w.u8(0);
+    w.u64(0);
+    w.zeros(8);
+    w.u16(0);
+    w.zeros(24);
+    w.zeros(92);
+    w.zeros(3);
+    w.u8(0);
+    w.u16(0);
+    w.sid(0);
+    w.u16(0);
+    w.u16(0);
+    w.zeros(0x60);
+    w.u8(0);
+    w.u32(kNull);
+    w.u32(kNull);
+    w.sid(0);
+    // 14 component bools: c660(0), c668(1), c670(2), c678(3), ... c6c8(13)
+    for (int c = 0; c < 14; ++c)
+    {
+        if (c == 3 && withInv)
+        {
+            w.u8(1);
+            w.u32(kNull);
+            w.zeros(5);
+            w.u8(0);
+            w.zeros(8);
+            w.zeros(2);
+            for (int i = 0; i < 4; ++i)
+                w.u32(kNull);
+            w.u32(invRef);
+            for (int i = 0; i < 17; ++i)
+            {
+                w.u8(0);
+                w.u32(kNull);
+            }
+        }
+        else
+            w.u8(0);
+    }
+    // unit_tail
+    w.zeros(2);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
+    w.zeros(20);
+    w.zeros(3);
+    w.zeros(28);
+    w.u8(0);
+    w.zeros(20);
+    w.zeros(4);
+    w.zeros(2);
+    w.zeros(4);
+    w.u16(0);
+    w.u32(0);
+    w.zeros(2);
+    w.u8(0);
+}
+
+auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu,
+                         bool corruptBark = false) -> std::string
+{
+    constexpr uint32_t kNull = 0xffffffffu;
+    constexpr uint64_t kSubj = 0x1122334455667788ULL;
+    const uint32_t kContRef = (7u << 27) | 1u;
+    const uint32_t kItemRef = (6u << 27) | 1u;
+    W w;
+    // Header (version 0xBC, pad, nto placeholder, plus planted IDs to prove HEADER is skipped)
+    w.u32(0xBC);
+    w.u8(0);
+    w.u32(0); // nto patched later
+    w.u32(1u);
+    w.u32(kItemRef);
+
+    // S_Unit
+    w.sec("struct FUnitModel");
+    w.u32(withPuppet ? 2 : 1);
+    w.u16(0);
+    w.u8(1);
+    write_unit(w, 0, 0x9999ULL, unit0Ref58, false, kNull);
+    if (withPuppet)
+    {
+        w.u8(1);
+        write_unit(w, 1, kSubj, kNull, true, kContRef);
+    }
+
+    w.sec("struct FModelAnomaly");
+    w.u32(0);
+    w.sec("struct FModelAnomalySpawner");
+    w.u32(0);
+    w.sec("struct FModelArtifactSpawner");
+    w.u32(0);
+    w.sec("struct FModelLair");
+    w.u32(0);
+    w.u16(0);
+    w.sec("struct FModelMarker");
+    w.u32(0);
+    w.sec("struct FModelSquad");
+    w.u32(0);
+
+    w.sec("struct FModelItem");
+    if (withPuppet)
+    {
+        w.u32(2);
+        w.u8(0);
+        w.u8(1);
+        w.u8(0);
+        w.sid(0);
+        w.u16(0);
+        w.u16(0);
+        w.u32(kContRef);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u8(0);
+        w.u8(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+    }
+    else
+        w.u32(0);
+
+    w.sec("struct FModelItemContainer");
+    if (withPuppet)
+    {
+        w.u32(2);
+        w.u16(0);
+        w.u8(0);
+        w.u8(1);
+        w.u8(0);
+        w.zeros(12);
+        w.u32(1);
+        w.sid(0);
+        w.u16(0);
+        w.sid(0);
+        w.zeros(8);
+        w.u16(1);
+        w.u32(kItemRef);
+        w.u16(0);
+        w.zeros(4);
+        w.u8(0);
+        w.u32(0);
+        w.u16(0);
+        w.zeros(12);
+        w.u32(0);
+        w.u8(0);
+        w.u8(0);
+        w.u32(kNull);
+        w.u32(0);
+        w.zeros(16);
+        w.u32(0);
+        w.zeros(2);
+    }
+    else
+    {
+        w.u32(0);
+        w.u16(0);
+    }
+
+    w.sec("struct FModelContextualAction");
+    w.u32(0);
+
+    // S_Zone: shape 7 with list of 5 unit refs [0, 10, 1, 20, 30]
+    w.sec("struct FModelZone");
+    w.u32(1);
+    w.u8(1);
+    w.zeros(12);
+    w.u8(1);
+    w.u32(7);
+    w.u16(0);
+    w.zeros(16);
+    w.u32(0);
+    w.u32(kNull);
+    w.u16(5);
+    w.u32(0);
+    w.u32(10);
+    w.u32(1);
+    w.u32(20);
+    w.u32(30);
+    w.u16(0);
+    w.zeros(8);
+    w.u16(0);
+    w.u8(0);
+
+    w.sec("struct FDestructibleObjectModel");
+    w.u32(0);
+    w.sec("struct FModelPatrol");
+    w.u32(0);
+    w.sec("struct FInteractableObjectModel");
+    w.u32(0);
+
+    // S_Quicksilver: 0 pool + 11 tail records (exercises s64_a1_node_key deletion & kFh2[0..4])
+    w.sec("struct FModelQuicksilverAnomaly");
+    w.u32(0);
+    // tail 1
+    w.u64(0);
+    w.u32(withPuppet ? 2 : 1);
+    w.u64(0x5555ULL);
+    w.fn(0);
+    w.u64(0);
+    w.u8(0);
+    w.u64(0);
+    if (withPuppet)
+    {
+        w.u64(kSubj);
+        w.fn(0);
+        w.u64(0);
+        w.u8(0);
+        w.u64(0);
+    }
+    w.u32(0);
+    w.u32(0);
+    w.u64(0);
+    w.u8(0);
+    w.u16(0);
+    // tail 2..8
+    w.u32(0);
+    w.u32(0);
+    w.u32(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u32(0);
+    w.u16(0);
+    // tail 9
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.zeros(64);
+    w.u16(0);
+    // tail 10
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    // tail 11 (f_h2_0..4)
+    w.u16(1);
+    w.u8(0);
+    for (int i = 0; i < 5; ++i)
+        w.u32(kNull);
+    w.u8(0);
+    w.u32(0);
+
+    w.sec("class UGlobalVariableManager");
+    w.u16(0);
+    w.sec("class UScenarioManager");
+    w.u32(0);
+    for (int i = 0; i < 8; ++i)
+        w.u16(0);
+    w.sid(0);
+    w.sid(0);
+    w.u8(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u32(0);
+    w.u32(0);
+
+    w.sec("class UWorldMapManager");
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.sec("class UTriggerManager");
+    w.u16(0);
+    w.sec("class UAIFlashlightUseManager");
+    w.u16(0);
+    w.sec("class UALifePopulationManager");
+    w.u32(0);
+    for (int i = 0; i < 5; ++i)
+        w.u16(0);
+    w.sec("class UALifeDirector");
+    w.u16(0);
+    w.u8(0);
+    w.sid(0);
+    w.u8(0);
+    w.u32(kNull);
+    w.u16(0);
+    w.u32(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u32(0);
+    w.u8(0);
+
+    w.sec("class UTeleportManager");
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.zeros(2);
+    w.u16(0);
+    w.zeros(16);
+    w.u16(0);
+    w.sid(0);
+    w.zeros(12);
+    w.zeros(16);
+    w.u32(0);
+    w.u8(0);
+    w.zeros(16);
+    w.u8(0);
+    w.u16(0);
+    w.u16(0);
+    w.u32(kNull);
+    w.u8(0);
+    w.u32(0);
+    w.zeros(10);
+    for (int i = 0; i < 4; ++i)
+        w.u16(0);
+
+    w.sec("class UBarkManager");
+    w.u16(0);
+    w.zeros(64 * 12);
+    w.u16(0);
+    w.u16(0);
+    w.zeros(64 * 2);
+    w.zeros(64 * 8);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.u32(0);
+    w.u8(0);
+    if (corruptBark)
+        w.u8(0x7f); // extra trailing byte causes S.end != S.e0 -> kParse
+
+    w.sec("struct FVolumeForEffectsModel");
+    w.u32(0);
+
+    // Undecoded section body
+    w.sec("struct FUndecodedTestSection");
+    w.u32(undecodedWord);
+
+    // Patch nto
+    uint32_t nto = (uint32_t)w.b.size();
+    std::memcpy(&w.b[5], &nto, 4);
+
+    // Name tables (2 groups: FName, SID) — also embed removed tagged ID in SID text to prove NAMETABLES is skipped
+    w.u16(1);
+    w.u16(1);
+    w.u16(4);
+    w.b.append("None");
+    w.u16(1);
+    w.u16(3);
+    w.u16(10);
+    w.b.append("NPC_Normal");
+    w.u16(11);
+    w.b.append("Nola_Coop_1");
+    w.u16(4);
+    w.u32(kItemRef);
+    return w.b;
+}
+
+auto run_unit_tests() -> int
+{
+    int fails = 0;
+    auto chk = [&](bool ok, const char *what) {
+        std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            ++fails;
+    };
+
+    // 1. Clean save copyClean=true vs copyClean=false
+    {
+        std::string raw = make_synthetic_save(false, 0u);
+        s2m_strip::Report r1, r2;
+        std::string e1, e2;
+        int c1 = s2m_strip::strip(raw, r1, e1);
+        int c2 = s2m_strip::strip(raw, r2, e2, false);
+        chk(c1 == s2m_strip::kOk && r1.removed[0] == 0 && r1.raw == raw && r1.outSize == raw.size(),
+            "clean save copyClean=true copies raw");
+        chk(c2 == s2m_strip::kOk && r2.removed[0] == 0 && r2.raw.empty() && r2.outSize == raw.size(),
+            "clean save copyClean=false skips 23MiB copy");
+    }
+
+    // 2. Clean save with corrupt later section still returns kParse (schema validation parity when tape recording
+    // skipped)
+    {
+        std::string raw = make_synthetic_save(false, 0u, 0xffffffffu, true);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err, false);
+        chk(rc == s2m_strip::kParse, "clean save skips tapes on secs 1..24 but still catches kParse schema errors");
+    }
+
+    // 3. Puppet save with low reused FUnitModel index (1) in undecoded section + HEADER + NAMETABLES -> no
+    // false-positive, strips cleanly, idempotent
+    {
+        std::string raw = make_synthetic_save(true, 1u);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err);
+        chk(rc == s2m_strip::kOk && rep.removed[0] == 1 && rep.removed[1] == 1 && rep.removed[2] == 1 &&
+                rep.fixTotal == 2,
+            "puppet strip succeeds without false-positive on low type-0 int in undecoded section / HEADER / "
+            "NAMETABLES");
+        s2m_strip::Report r2;
+        std::string e2;
+        int rc2 = s2m_strip::strip(rep.raw, r2, e2);
+        chk(rc2 == s2m_strip::kOk && r2.raw == rep.raw && r2.fixTotal == 0 && r2.removed[0] == 0,
+            "stripped synthetic save is idempotent");
+    }
+
+    // 4. Undecoded section containing removed tagged ID ((6u<<27)|1) -> caught as kResidual
+    {
+        std::string raw = make_synthetic_save(true, (6u << 27) | 1u);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err);
+        chk(rc == s2m_strip::kResidual && !rep.residual.empty(),
+            "undecoded section tagged ID ((v>>27)>=4) still triggers kResidual");
+    }
+
+    // 5. Unhandled decoded ref -> kUnhandled
+    {
+        std::string raw = make_synthetic_save(true, 1u, 1u);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err);
+        chk(rc == s2m_strip::kUnhandled, "unhandled decoded ref triggers kUnhandled");
+    }
+
+    std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
+    return fails ? 1 : 0;
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc >= 2 && std::string(argv[1]) == "--unit")
+        return run_unit_tests();
     if (argc < 2)
     {
         std::puts("usage: test_strip <oracle dir> [max files]");
@@ -357,7 +607,8 @@ int main(int argc, char** argv)
         std::ifstream f(dir + "/files.txt");
         std::string l;
         while (std::getline(f, l))
-            if (!l.empty()) files.push_back(l);
+            if (!l.empty())
+                files.push_back(l);
     }
     int total = 0, okBytes = 0, okCounts = 0, okIdem = 0, idemTried = 0, refuseOk = 0, refuseTried = 0;
     double maxMs = 0, sumMs = 0;
@@ -367,7 +618,8 @@ int main(int argc, char** argv)
         char base[16];
         std::snprintf(base, sizeof base, "%03zu", i);
         Oracle o;
-        if (!read_log(dir + "/" + base + ".log", o)) continue;
+        if (!read_log(dir + "/" + base + ".log", o))
+            continue;
         std::string raw;
         if (!slurp(files[i], raw))
         {
@@ -391,8 +643,10 @@ int main(int argc, char** argv)
         if (rc == 0)
         {
             for (int k = 0; k < 5; ++k)
-                if (rep.removed[k] != o.removed[k]) counts = false;
-            if (rep.fixes != o.fixes) counts = false;
+                if (rep.removed[k] != o.removed[k])
+                    counts = false;
+            if (rep.fixes != o.fixes)
+                counts = false;
         }
         bool bytes = false;
         if (rc == 0 && o.code == 0)
@@ -400,7 +654,8 @@ int main(int argc, char** argv)
             std::string exp;
             bytes = slurp(dir + "/" + base + ".bin", exp) && exp == rep.raw && rep.outSize == o.sizeOut;
         }
-        else bytes = rc == o.code && rep.raw.empty();
+        else
+            bytes = rc == o.code && rep.raw.empty();
         okBytes += bytes;
         okCounts += counts;
         bool pass = bytes && counts;
@@ -412,7 +667,8 @@ int main(int argc, char** argv)
             ++idemTried;
             bool idem = rc2 == 0 && r2.raw == rep.raw && r2.fixTotal == 0;
             for (int k = 0; k < 5; ++k)
-                if (r2.removed[k]) idem = false;
+                if (r2.removed[k])
+                    idem = false;
             okIdem += idem;
             if (!idem)
             {
@@ -430,20 +686,28 @@ int main(int argc, char** argv)
                     ++refuseTried;
                     bool ok = rc3 == 2 && r3.raw.empty() && r3.outSize == 0;
                     refuseOk += ok;
-                    std::printf("%s refusal rc=%d raw=%zu %s %s\n", base, rc3, r3.raw.size(), ok ? "ok" : "FAIL", e3.c_str());
+                    std::printf("%s refusal rc=%d raw=%zu %s %s\n", base, rc3, r3.raw.size(), ok ? "ok" : "FAIL",
+                                e3.c_str());
                 }
             }
         }
-        if (!pass) std::printf("%s FAIL rc=%d oracle=%d bytes=%d counts=%d err=%s\n", base, rc, o.code, (int)bytes, (int)counts, err.c_str());
-        else std::printf("%s ok %s %.0f ms\n", base, rep.summary().c_str(), ms);
+        if (!pass)
+            std::printf("%s FAIL rc=%d oracle=%d bytes=%d counts=%d err=%s\n", base, rc, o.code, (int)bytes,
+                        (int)counts, err.c_str());
+        else
+            std::printf("%s ok %s %.0f ms\n", base, rep.summary().c_str(), ms);
         std::fflush(stdout);
     }
     int pass = 0;
     pass = okBytes < okCounts ? okBytes : okCounts;
-    std::printf("bytes %d/%d counts %d/%d idempotent %d/%d refusal %d/%d\n", okBytes, total, okCounts, total, okIdem, idemTried, refuseOk, refuseTried);
+    std::printf("bytes %d/%d counts %d/%d idempotent %d/%d refusal %d/%d\n", okBytes, total, okCounts, total, okIdem,
+                idemTried, refuseOk, refuseTried);
     std::printf("time: max %.0f ms (file %zu), mean %.0f ms\n", maxMs, maxMsIdx, total ? sumMs / total : 0.0);
-    bool all = total > 0 && okBytes == total && okCounts == total && okIdem == idemTried && refuseOk == refuseTried && refuseTried > 0;
-    if (all) std::printf("PASS %d/%d\n", pass, total);
-    else std::printf("FAIL %d/%d\n", pass, total);
+    bool all = total > 0 && okBytes == total && okCounts == total && okIdem == idemTried && refuseOk == refuseTried &&
+               refuseTried > 0;
+    if (all)
+        std::printf("PASS %d/%d\n", pass, total);
+    else
+        std::printf("FAIL %d/%d\n", pass, total);
     return all ? 0 : 1;
 }

@@ -30,30 +30,27 @@ namespace
 {
 using namespace s2m;
 
-std::wstring W(const std::string& s)
+std::wstring W(const std::string &s)
 {
     std::wstring r;
     r.reserve(s.size());
-    for (unsigned char c : s) r += (wchar_t)c;
+    for (unsigned char c : s)
+        r += (wchar_t)c;
     return r;
 }
 
 struct ParamSpec
 {
-    const char* fn;
-    const wchar_t* name;
+    const char *fn;
+    const wchar_t *name;
     char kind;
 };
 
 const ParamSpec kParams[] = {
-    {"SetEnabled", L"bInEnabled", 'b'},
-    {"SetBroken", L"bInBroken", 'b'},
-    {"PauseSkeletalComponent", L"bPause", 'b'},
-    {"SetInteractionActive", L"bActive", 'b'},
-    {"SetActorHiddenInGame", L"bNewHidden", 'b'},
-    {"SetActorEnableCollision", L"bNewActorEnableCollision", 'b'},
-    {"SetSimulatePhysics", L"bSimulate", 'b'},
-    {"SetStaticMesh", L"NewMesh", 'o'},
+    {"SetEnabled", L"bInEnabled", 'b'},           {"SetBroken", L"bInBroken", 'b'},
+    {"PauseSkeletalComponent", L"bPause", 'b'},   {"SetInteractionActive", L"bActive", 'b'},
+    {"SetActorHiddenInGame", L"bNewHidden", 'b'}, {"SetActorEnableCollision", L"bNewActorEnableCollision", 'b'},
+    {"SetSimulatePhysics", L"bSimulate", 'b'},    {"SetStaticMesh", L"NewMesh", 'o'},
 };
 
 class XEnv : public Env
@@ -67,7 +64,7 @@ class XEnv : public Env
     };
     std::vector<Slot> slots_;
     std::vector<int32_t> free_;
-    std::map<std::tuple<int32_t, void*, int32_t>, int32_t> index_;
+    std::map<std::tuple<int32_t, void *, int32_t>, int32_t> index_;
     double prune_at_ = 0;
     x0::Ref gate_pw_;
     std::string gate_key_;
@@ -80,16 +77,26 @@ class XEnv : public Env
     std::unordered_map<std::string, std::pair<bool, std::pair<int, int>>> anomShapeCache_;
     uint64_t anomShapeEpoch_ = 0;
 
-    Ref to_s(const x0::Ref& r)
+    Ref to_s(const x0::Ref &r)
     {
-        if (r.idx < 0 || !r.raw) return Ref{};
+        if (r.idx < 0 || !r.raw)
+            return Ref{};
         auto k = std::make_tuple(r.idx, r.raw, r.serial);
         auto it = index_.find(k);
-        if (it != index_.end() && slots_[it->second].used) return Ref{it->second, slots_[it->second].gen};
+        if (it != index_.end() && slots_[it->second].used)
+            return Ref{it->second, slots_[it->second].gen};
         int32_t at;
-        if (!free_.empty()) { at = free_.back(); free_.pop_back(); }
-        else { at = (int32_t)slots_.size(); slots_.emplace_back(); }
-        Slot& s = slots_[at];
+        if (!free_.empty())
+        {
+            at = free_.back();
+            free_.pop_back();
+        }
+        else
+        {
+            at = (int32_t)slots_.size();
+            slots_.emplace_back();
+        }
+        Slot &s = slots_[at];
         s.r = r;
         s.used = true;
         index_[k] = at;
@@ -97,17 +104,20 @@ class XEnv : public Env
     }
     x0::Ref to_x(Ref r) const
     {
-        if (r.idx < 0 || r.idx >= (int32_t)slots_.size()) return x0::Ref{};
-        const Slot& s = slots_[r.idx];
-        if (!s.used || s.gen != r.ser) return x0::Ref{};
+        if (r.idx < 0 || r.idx >= (int32_t)slots_.size())
+            return x0::Ref{};
+        const Slot &s = slots_[r.idx];
+        if (!s.used || s.gen != r.ser)
+            return x0::Ref{};
         return s.r;
     }
     void prune()
     {
         for (size_t i = 0; i < slots_.size(); ++i)
         {
-            Slot& s = slots_[i];
-            if (!s.used || s.r.valid()) continue;
+            Slot &s = slots_[i];
+            if (!s.used || s.r.valid())
+                continue;
             index_.erase(std::make_tuple(s.r.idx, s.r.raw, s.r.serial));
             s.r.reset();
             s.used = false;
@@ -118,35 +128,70 @@ class XEnv : public Env
             clicker_cache_invalidate();
     }
 
-    double now() override { return x0::now(); }
-    double flag(const char* name, double def) override
+    double now() override
+    {
+        return x0::now();
+    }
+    double flag(const char *name, double def) override
     {
         x0::Val v = x0::flag(name);
         return v.k == x0::Val::i || v.k == x0::Val::f ? v.num() : def;
     }
-    bool is_host() override { return x0::is_host(); }
-    void log(const std::string& line) override { x0::log(line); }
-    void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
-    bool remote(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
-    bool peer_loopback() override { return x0::peer().loopback; }
-    int peer_sessions() override { return x0::peer().sessions; }
-    int views() override { return x0::views(); }
-    bool remote_view(const char* tag, std::string& out, int view) override { return x0::rpart(tag, out, view); }
-    int view_sessions(int view) override { return x0::peer(view).sessions; }
-    bool view_loopback(int view) override { return x0::peer(view).loopback; }
+    bool is_host() override
+    {
+        return x0::is_host();
+    }
+    void log(const std::string &line) override
+    {
+        x0::log(line);
+    }
+    void log(nola::LogLevel lvl, const std::string &line) override
+    {
+        x0::log(lvl, line);
+    }
+    bool remote(const char *tag, std::string &out) override
+    {
+        return x0::rpart(tag, out);
+    }
+    bool peer_loopback() override
+    {
+        return x0::peer().loopback;
+    }
+    int peer_sessions() override
+    {
+        return x0::peer().sessions;
+    }
+    int views() override
+    {
+        return x0::views();
+    }
+    bool remote_view(const char *tag, std::string &out, int view) override
+    {
+        return x0::rpart(tag, out, view);
+    }
+    int view_sessions(int view) override
+    {
+        return x0::peer(view).sessions;
+    }
+    bool view_loopback(int view) override
+    {
+        return x0::peer(view).loopback;
+    }
 
-    bool local_pawn(Vec3& pos, int64_t& id) override
+    bool local_pawn(Vec3 &pos, int64_t &id) override
     {
         x0::Ref pc = x0::first_of(L"PlayerController");
         x0::Ref pw;
-        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid()) return false;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid())
+            return false;
         x0::Vec3 v;
-        if (!x0::call_v(pw, L"K2_GetActorLocation", v)) return false;
+        if (!x0::call_v(pw, L"K2_GetActorLocation", v))
+            return false;
         pos = {v.x, v.y, v.z};
         id = (int64_t)pw.address();
         return true;
     }
-    bool gate(std::string& key, bool& open) override
+    bool gate(std::string &key, bool &open) override
     {
         x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
         if (!pw.valid())
@@ -161,11 +206,11 @@ class XEnv : public Env
             gate_key_ = std::to_string(pw.address()) + "|" + x0::full_name(pw);
         }
         key = gate_key_;
-        const auto& f = x0::iface().body_gate;
+        const auto &f = x0::iface().body_gate;
         open = f ? f() : true;
         return true;
     }
-    bool level_name(std::string& out) override
+    bool level_name(std::string &out) override
     {
         x0::Ref w = x0::first_of(L"World");
         if (!w.valid())
@@ -182,27 +227,33 @@ class XEnv : public Env
         out = level_name_;
         return !out.empty();
     }
-    bool read_data(const char* name, std::string& out) override
+    bool read_data(const char *name, std::string &out) override
     {
-        if (x0::data(name, out)) return true;
+        if (x0::data(name, out))
+            return true;
         return x0::read_text(x0::bridge_file(W(name)), out);
     }
 
-    void list_class(const char* cls, std::vector<Ref>& out) override
+    void list_class(const char *cls, std::vector<Ref> &out) override
     {
         out.clear();
         const double ttl = (cls && std::strcmp(cls, "DestructibleObject") == 0) ? 0.35 : 0.1;
-        for (const x0::Ref& r : x0::all_of(W(cls).c_str(), ttl))
+        for (const x0::Ref &r : x0::all_of(W(cls).c_str(), ttl))
         {
             Ref s = to_s(r);
-            if (s) out.push_back(s);
+            if (s)
+                out.push_back(s);
         }
     }
-    bool valid(Ref r) override { return to_x(r).valid(); }
-    bool location(Ref r, Vec3& out) override
+    bool valid(Ref r) override
+    {
+        return to_x(r).valid();
+    }
+    bool location(Ref r, Vec3 &out) override
     {
         x0::Vec3 v;
-        if (!x0::call_v(to_x(r), L"K2_GetActorLocation", v)) return false;
+        if (!x0::call_v(to_x(r), L"K2_GetActorLocation", v))
+            return false;
         out = {v.x, v.y, v.z};
         return true;
     }
@@ -216,94 +267,115 @@ class XEnv : public Env
         x0::Ref x = to_x(r);
         return x.valid() ? x0::class_name(x) : std::string();
     }
-    bool class_chain_has(Ref r, const char* cls, int) override
+    bool class_chain_has(Ref r, const char *cls, int) override
     {
         x0::Ref x = to_x(r);
         return x.valid() && x0::is_a(x, W(cls).c_str());
     }
-    bool prop_bool(Ref r, const char* prop, bool& out) override
+    bool prop_bool(Ref r, const char *prop, bool &out) override
     {
         x0::Ref x = to_x(r);
         return x.valid() && x0::prop<bool>(x, prop, out);
     }
-    bool prop_obj(Ref r, const char* prop, Ref& out) override
+    bool prop_obj(Ref r, const char *prop, Ref &out) override
     {
         x0::Ref x = to_x(r);
         x0::Ref o;
-        if (!x.valid() || !x0::prop<x0::Ref>(x, prop, o) || !o.valid()) return false;
+        if (!x.valid() || !x0::prop<x0::Ref>(x, prop, o) || !o.valid())
+            return false;
         out = to_s(o);
         return (bool)out;
     }
-    bool call_vec(Ref r, const char* fn, Vec3& out) override
+    bool call_vec(Ref r, const char *fn, Vec3 &out) override
     {
         x0::Ref x = to_x(r);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring f = W(fn);
         x0::Call c(x, f.c_str());
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         if (std::string(fn) == "K2_GetComponentRotation")
         {
             x0::Rot rot;
-            if (!c.rr(rot)) return false;
+            if (!c.rr(rot))
+                return false;
             out = {rot.pitch, rot.yaw, rot.roll};
             return true;
         }
         x0::Vec3 v;
-        if (!c.rv(v)) return false;
+        if (!c.rv(v))
+            return false;
         out = {v.x, v.y, v.z};
         return true;
     }
-    bool call_bool(Ref r, const char* fn, bool& out) override
+    bool call_bool(Ref r, const char *fn, bool &out) override
     {
         x0::Ref x = to_x(r);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring f = W(fn);
         x0::Call c(x, f.c_str());
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = c.rb();
         return true;
     }
-    bool call_int(Ref r, const char* fn, int& out) override
+    bool call_int(Ref r, const char *fn, int &out) override
     {
         x0::Ref x = to_x(r);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring f = W(fn);
         x0::Call c(x, f.c_str());
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = (int)c.ri();
         return true;
     }
-    bool call(Ref r, const char* fn, const std::vector<Arg>& args) override
+    bool call(Ref r, const char *fn, const std::vector<Arg> &args) override
     {
         x0::Ref x = to_x(r);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring f = W(fn);
         x0::Call c(x, f.c_str());
         if (!args.empty())
         {
-            const ParamSpec* spec = nullptr;
-            for (const ParamSpec& p : kParams)
-                if (std::string(p.fn) == fn) { spec = &p; break; }
-            if (!spec || args.size() != 1) return false;
-            const Arg& a = args[0];
-            if (spec->kind == 'b' && a.kind == Arg::Bool) c.b(spec->name, a.b);
-            else if (spec->kind == 'o' && a.kind == Arg::Obj) c.o(spec->name, to_x(a.o));
-            else return false;
+            const ParamSpec *spec = nullptr;
+            for (const ParamSpec &p : kParams)
+                if (std::string(p.fn) == fn)
+                {
+                    spec = &p;
+                    break;
+                }
+            if (!spec || args.size() != 1)
+                return false;
+            const Arg &a = args[0];
+            if (spec->kind == 'b' && a.kind == Arg::Bool)
+                c.b(spec->name, a.b);
+            else if (spec->kind == 'o' && a.kind == Arg::Obj)
+                c.o(spec->name, to_x(a.o));
+            else
+                return false;
         }
         return c.run();
     }
-    MeshRead mesh_name(Ref actor, std::string& out) override
+    MeshRead mesh_name(Ref actor, std::string &out) override
     {
         x0::Ref a = to_x(actor);
-        if (!a.valid()) return MeshRead::NoActor;
+        if (!a.valid())
+            return MeshRead::NoActor;
         x0::Ref comp;
-        if (!x0::prop<x0::Ref>(a, "StaticMeshComponent", comp) || !comp.valid()) return MeshRead::NoComponent;
+        if (!x0::prop<x0::Ref>(a, "StaticMeshComponent", comp) || !comp.valid())
+            return MeshRead::NoComponent;
         x0::Ref mesh;
-        if (!x0::prop<x0::Ref>(comp, "StaticMesh", mesh) || !mesh.valid()) return MeshRead::NullMesh;
+        if (!x0::prop<x0::Ref>(comp, "StaticMesh", mesh) || !mesh.valid())
+            return MeshRead::NullMesh;
         out = x0::obj_name(mesh);
         return out.empty() ? MeshRead::NullMesh : MeshRead::Ok;
     }
-    Ref asset(const char* path) override
+    Ref asset(const char *path) override
     {
         x0::Ref a = x0::find_path(W(path).c_str());
         return a.valid() ? to_s(a) : Ref{};
@@ -312,36 +384,47 @@ class XEnv : public Env
     {
         x0::Ref a = to_x(at), ns = to_x(niagara);
         x0::Ref lib = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
-        if (!a.valid() || !ns.valid() || !lib.valid()) return false;
+        if (!a.valid() || !ns.valid() || !lib.valid())
+            return false;
         x0::Vec3 loc;
         x0::Rot rot;
-        if (!x0::call_v(a, L"K2_GetActorLocation", loc)) return false;
+        if (!x0::call_v(a, L"K2_GetActorLocation", loc))
+            return false;
         x0::Call rc(a, L"K2_GetActorRotation");
-        if (!rc.run() || !rc.rr(rot)) return false;
+        if (!rc.run() || !rc.rr(rot))
+            return false;
         x0::Call c(lib, L"SpawnSystemAtLocation");
         c.o(L"WorldContextObject", a).o(L"SystemTemplate", ns).v(L"Location", loc).r(L"Rotation", rot);
-        c.v(L"Scale", x0::Vec3{1, 1, 1}).b(L"bAutoDestroy", true).b(L"bAutoActivate", true).i(L"PoolingMethod", 0).b(L"bPreCullCheck", true);
+        c.v(L"Scale", x0::Vec3{1, 1, 1})
+            .b(L"bAutoDestroy", true)
+            .b(L"bAutoActivate", true)
+            .i(L"PoolingMethod", 0)
+            .b(L"bPreCullCheck", true);
         return c.run();
     }
     bool play_sound(Ref at, Ref event) override
     {
         x0::Ref a = to_x(at), ev = to_x(event);
         x0::Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
-        if (!a.valid() || !ev.valid() || !ak.valid()) return false;
+        if (!a.valid() || !ev.valid() || !ak.valid())
+            return false;
         x0::Vec3 loc;
         x0::Rot rot;
-        if (!x0::call_v(a, L"K2_GetActorLocation", loc)) return false;
+        if (!x0::call_v(a, L"K2_GetActorLocation", loc))
+            return false;
         x0::Call rc(a, L"K2_GetActorRotation");
-        if (!rc.run() || !rc.rr(rot)) return false;
+        if (!rc.run() || !rc.rr(rot))
+            return false;
         x0::Call c(ak, L"PostEventAtLocation");
         c.o(L"AkEvent", ev).v(L"Location", loc).r(L"Orientation", rot).o(L"WorldContextObject", a);
         return c.run();
     }
-    bool spawn_fx_at(Ref ctx, Ref niagara, const Vec3& loc) override
+    bool spawn_fx_at(Ref ctx, Ref niagara, const Vec3 &loc) override
     {
         x0::Ref a = to_x(ctx), ns = to_x(niagara);
         x0::Ref lib = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
-        if (!a.valid() || !ns.valid() || !lib.valid()) return false;
+        if (!a.valid() || !ns.valid() || !lib.valid())
+            return false;
         x0::Call c(lib, L"SpawnSystemAtLocation");
         c.o(L"WorldContextObject", a)
             .o(L"SystemTemplate", ns)
@@ -354,11 +437,12 @@ class XEnv : public Env
             .b(L"bPreCullCheck", true);
         return c.run();
     }
-    bool play_sound_at(Ref ctx, Ref event, const Vec3& loc) override
+    bool play_sound_at(Ref ctx, Ref event, const Vec3 &loc) override
     {
         x0::Ref a = to_x(ctx), ev = to_x(event);
         x0::Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
-        if (!a.valid() || !ev.valid() || !ak.valid()) return false;
+        if (!a.valid() || !ev.valid() || !ak.valid())
+            return false;
         x0::Call c(ak, L"PostEventAtLocation");
         c.o(L"AkEvent", ev)
             .v(L"Location", x0::Vec3{loc.x, loc.y, loc.z})
@@ -366,14 +450,14 @@ class XEnv : public Env
             .o(L"WorldContextObject", a);
         return c.run();
     }
-    void owned_components(Ref actor, const char* comp_class, std::vector<NamedRef>& out) override
+    void owned_components(Ref actor, const char *comp_class, std::vector<NamedRef> &out) override
     {
         out.clear();
         x0::Ref a = to_x(actor);
-        if (!a.valid() || !comp_class || !*comp_class) return;
-        std::wstring path = (comp_class[0] == '/')
-            ? W(comp_class)
-            : (std::wstring(L"/Script/Stalker2.") + W(comp_class));
+        if (!a.valid() || !comp_class || !*comp_class)
+            return;
+        std::wstring path =
+            (comp_class[0] == '/') ? W(comp_class) : (std::wstring(L"/Script/Stalker2.") + W(comp_class));
         x0::Ref cls = x0::find_path(path.c_str());
         if (cls.valid())
         {
@@ -381,9 +465,10 @@ class XEnv : public Env
             c.o(L"ComponentClass", cls);
             if (c.run())
             {
-                for (const x0::Ref& comp : c.rarr())
+                for (const x0::Ref &comp : c.rarr())
                 {
-                    if (!comp.valid()) continue;
+                    if (!comp.valid())
+                        continue;
                     NamedRef n;
                     n.name = x0::obj_name(comp);
                     n.ref = to_s(comp);
@@ -392,28 +477,35 @@ class XEnv : public Env
                 return;
             }
         }
-        for (const x0::Ref& c : x0::all_of(W(comp_class).c_str(), 0.5))
+        for (const x0::Ref &c : x0::all_of(W(comp_class).c_str(), 0.5))
         {
             x0::Ref own = x0::call_o(c, L"GetOwner");
-            if (!own.valid() || !own.same(a)) continue;
+            if (!own.valid() || !own.same(a))
+                continue;
             NamedRef n;
             n.name = x0::obj_name(c);
             n.ref = to_s(c);
             out.push_back(std::move(n));
         }
     }
-    bool set_anim_door_state(Ref actor, const char* comp_prop, int value) override
+    bool set_anim_door_state(Ref actor, const char *comp_prop, int value) override
     {
         x0::Ref a = to_x(actor);
         x0::Ref comp;
-        if (!a.valid() || !x0::prop<x0::Ref>(a, comp_prop, comp) || !comp.valid()) return false;
+        if (!a.valid() || !x0::prop<x0::Ref>(a, comp_prop, comp) || !comp.valid())
+            return false;
         x0::Ref ai = x0::call_o(comp, L"GetAnimInstance");
-        if (!ai.valid()) return false;
+        if (!ai.valid())
+            return false;
         uint8_t u8;
-        if (x0::prop<uint8_t>(ai, "DoorState", u8)) return x0::prop_set<uint8_t>(ai, "DoorState", (uint8_t)value);
+        if (x0::prop<uint8_t>(ai, "DoorState", u8))
+            return x0::prop_set<uint8_t>(ai, "DoorState", (uint8_t)value);
         return false;
     }
-    void note_anom_quiet(double x, double y, double r, double until) override { m01::note_anom_quiet(x, y, r, until); }
+    void note_anom_quiet(double x, double y, double r, double until) override
+    {
+        m01::note_anom_quiet(x, y, r, until);
+    }
     bool quest_obj(Ref r) override
     {
         x0::Ref x = to_x(r);
@@ -424,28 +516,35 @@ class XEnv : public Env
         x0::Ref x = to_x(r);
         return x.valid() ? x.address() : 0;
     }
-    bool near_local_bolt(const Vec3& q, double radius) override
+    bool near_local_bolt(const Vec3 &q, double radius) override
     {
         double th = m01::last_th_at();
-        if (th <= 0 || x0::now() - th > 6.0) return false;
+        if (th <= 0 || x0::now() - th > 6.0)
+            return false;
         x0::Ref pc = x0::first_of(L"PlayerController");
         x0::Ref pw;
-        if (pc.valid()) x0::prop<x0::Ref>(pc, "Pawn", pw);
-        static constexpr const wchar_t* kCls[2] = {L"Bolt", L"BP_Bolt_C"};
+        if (pc.valid())
+            x0::prop<x0::Ref>(pc, "Pawn", pw);
+        static constexpr const wchar_t *kCls[2] = {L"Bolt", L"BP_Bolt_C"};
         const double r2 = radius * radius;
-        for (const x0::Ref& b : x0::all_of_any(kCls, 2, 0.1))
+        for (const x0::Ref &b : x0::all_of_any(kCls, 2, 0.1))
         {
-            if (!b.valid()) continue;
+            if (!b.valid())
+                continue;
             if (pw.valid() || pc.valid())
             {
                 x0::Ref own = x0::call_o(b, L"GetOwner");
-                if (!own.valid()) own = x0::call_o(b, L"GetInstigator");
-                if (own.valid() && !(pw.valid() && own.same(pw)) && !(pc.valid() && own.same(pc))) continue;
+                if (!own.valid())
+                    own = x0::call_o(b, L"GetInstigator");
+                if (own.valid() && !(pw.valid() && own.same(pw)) && !(pc.valid() && own.same(pc)))
+                    continue;
             }
             x0::Vec3 v;
-            if (!x0::call_v(b, L"K2_GetActorLocation", v)) continue;
+            if (!x0::call_v(b, L"K2_GetActorLocation", v))
+                continue;
             double dx = v.x - q.x, dy = v.y - q.y, dz = v.z - q.z;
-            if (dx * dx + dy * dy + dz * dz <= r2) return true;
+            if (dx * dx + dy * dy + dz * dz <= r2)
+                return true;
         }
         return false;
     }
@@ -462,9 +561,11 @@ class XEnv : public Env
     {
         x0::Ref pc = x0::first_of(L"PlayerController");
         x0::Ref pw;
-        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid()) return;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "Pawn", pw) || !pw.valid())
+            return;
         x0::Ref w = x0::first_of(L"World");
-        if (!w.valid()) return;
+        if (!w.valid())
+            return;
         x0::Ref xns = to_x(ns);
         x0::Ref xev = to_x(ev);
         clickerNs_ = xns.valid() ? xns : x0::Ref{};
@@ -472,7 +573,7 @@ class XEnv : public Env
         clickerPawn_ = pw;
         clickerWorld_ = w;
     }
-    bool clicker_play_cached(const Vec3& loc, bool& fxOk, bool& sfxOk) override
+    bool clicker_play_cached(const Vec3 &loc, bool &fxOk, bool &sfxOk) override
     {
         fxOk = false;
         sfxOk = false;
@@ -496,11 +597,14 @@ class XEnv : public Env
         }
         const bool hasNs = clickerNs_.valid();
         const bool hasEv = clickerEv_.valid();
-        if (!hasNs && !hasEv) return false;
+        if (!hasNs && !hasEv)
+            return false;
         x0::Vec3 pp;
-        if (!x0::call_v(pw, L"K2_GetActorLocation", pp)) return false;
+        if (!x0::call_v(pw, L"K2_GetActorLocation", pp))
+            return false;
         const double dx = loc.x - pp.x, dy = loc.y - pp.y, dz = loc.z - pp.z;
-        if (dx * dx + dy * dy + dz * dz > 4500.0 * 4500.0) return false;
+        if (dx * dx + dy * dy + dz * dz > 4500.0 * 4500.0)
+            return false;
         if (hasNs)
         {
             x0::Ref lib = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
@@ -539,7 +643,7 @@ class XEnv : public Env
         x0::Ref x = to_x(r);
         return x.valid() ? x0::find_brk_event(x) : std::string();
     }
-    bool anom_shape_bounds(Ref r, int& out_r, int& out_h) override
+    bool anom_shape_bounds(Ref r, int &out_r, int &out_h) override
     {
         const uint64_t ep = x0::local_world_epoch();
         if (ep != anomShapeEpoch_)
@@ -548,14 +652,16 @@ class XEnv : public Env
             anomShapeEpoch_ = ep;
         }
         x0::Ref a = to_x(r);
-        if (!a.valid()) return false;
+        if (!a.valid())
+            return false;
         std::string cls = x0::class_name(a);
         if (!cls.empty())
         {
             auto it = anomShapeCache_.find(cls);
             if (it != anomShapeCache_.end())
             {
-                if (!it->second.first) return false;
+                if (!it->second.first)
+                    return false;
                 out_r = it->second.second.first;
                 out_h = it->second.second.second;
                 return true;
@@ -570,9 +676,10 @@ class XEnv : public Env
             call.o(L"ComponentClass", k);
             if (call.run())
             {
-                for (const x0::Ref& c : call.rarr())
+                for (const x0::Ref &c : call.rarr())
                 {
-                    if (!c.valid()) continue;
+                    if (!c.valid())
+                        continue;
                     if (x0::is_a(c, L"SphereComponent"))
                     {
                         double rad = x0::call_d(c, L"GetScaledSphereRadius", 0.0);
@@ -597,8 +704,8 @@ class XEnv : public Env
                     else if (x0::is_a(c, L"BoxComponent"))
                     {
                         x0::Vec3 ext{};
-                        if (x0::call_v(c, L"GetScaledBoxExtent", ext) &&
-                            std::isfinite(ext.x) && std::isfinite(ext.y) && std::isfinite(ext.z))
+                        if (x0::call_v(c, L"GetScaledBoxExtent", ext) && std::isfinite(ext.x) && std::isfinite(ext.y) &&
+                            std::isfinite(ext.z))
                         {
                             double rad = std::max(std::fabs(ext.x), std::fabs(ext.y));
                             double hh = std::fabs(ext.z);
@@ -615,12 +722,14 @@ class XEnv : public Env
         }
         if (!found)
         {
-            if (!cls.empty()) anomShapeCache_.emplace(cls, std::make_pair(false, std::make_pair(0, 0)));
+            if (!cls.empty())
+                anomShapeCache_.emplace(cls, std::make_pair(false, std::make_pair(0, 0)));
             return false;
         }
         out_r = (int)std::lround(std::clamp(bestR, 50.0, 1200.0));
         out_h = (int)std::lround(std::clamp(bestH, 20.0, 800.0));
-        if (!cls.empty()) anomShapeCache_.emplace(cls, std::make_pair(true, std::make_pair(out_r, out_h)));
+        if (!cls.empty())
+            anomShapeCache_.emplace(cls, std::make_pair(true, std::make_pair(out_r, out_h)));
         return true;
     }
 };
@@ -634,19 +743,16 @@ constexpr uintptr_t kAnomalyOnActivation = 0x033944c6;
 constexpr uintptr_t kAnomalyOnActive = 0x03119d6c;
 
 const uint8_t kClickerPro[24] = {
-    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
-    0x83, 0xEC, 0x50, 0x4C, 0x89, 0xC6, 0x48, 0x89,
-    0xD3, 0x48, 0x89, 0xCF, 0x48, 0x8B, 0x05, 0x6B,
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x50, 0x4C,
+    0x89, 0xC6, 0x48, 0x89, 0xD3, 0x48, 0x89, 0xCF, 0x48, 0x8B, 0x05, 0x6B,
 };
 const uint8_t kAnomActPro[24] = {
-    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE,
-    0x48, 0x8B, 0x15, 0x73, 0x77, 0xF3, 0x06, 0xE8,
-    0xC8, 0x7C, 0xD4, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x15, 0x73,
+    0x77, 0xF3, 0x06, 0xE8, 0xC8, 0x7C, 0xD4, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
 };
 const uint8_t kAnomActivePro[24] = {
-    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE,
-    0x48, 0x8B, 0x15, 0xDD, 0x1E, 0x1B, 0x07, 0xE8,
-    0x22, 0x24, 0xFC, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x15, 0xDD,
+    0x1E, 0x1B, 0x07, 0xE8, 0x22, 0x24, 0xFC, 0xFE, 0x48, 0x8B, 0x0E, 0x4C,
 };
 
 enum class AnomHookKind : uint8_t
@@ -673,29 +779,31 @@ std::atomic<int> g_anomHookDrop{0};
 std::atomic<bool> g_anomHooksLive{false};
 std::atomic<bool> g_anomSyncOn{false};
 
-using ClickerSetStateFn = void(__fastcall*)(void* p, void* ns, void* sfx, uint8_t bExploding);
-using AnomalyStateFn = void(__fastcall*)(void* anomalyActor);
+using ClickerSetStateFn = void(__fastcall *)(void *p, void *ns, void *sfx, uint8_t bExploding);
+using AnomalyStateFn = void(__fastcall *)(void *anomalyActor);
 
 uint64_t g_anomClickerTramp = 0;
 uint64_t g_anomActTramp = 0;
 uint64_t g_anomActiveTramp = 0;
-x0::hot::Detour* g_anomClickerDet = nullptr;
-x0::hot::Detour* g_anomActDet = nullptr;
-x0::hot::Detour* g_anomActiveDet = nullptr;
+x0::hot::Detour *g_anomClickerDet = nullptr;
+x0::hot::Detour *g_anomActDet = nullptr;
+x0::hot::Detour *g_anomActiveDet = nullptr;
 bool g_anomHooksTried = false;
 
 double g_anomStatAt = 0;
 World::AnomStats g_anomStatPrev{};
 int g_anomDropPrev = 0;
 
-bool read_clicker_loc_seh(void* p, double& x, double& y, double& z)
+bool read_clicker_loc_seh(void *p, double &x, double &y, double &z)
 {
-    if (!p || reinterpret_cast<uintptr_t>(p) < 0x10000) return false;
+    if (!p || reinterpret_cast<uintptr_t>(p) < 0x10000)
+        return false;
     __try
     {
-        void* comp = *reinterpret_cast<void* const*>(reinterpret_cast<const uint8_t*>(p) + 0x10);
-        if (!comp || reinterpret_cast<uintptr_t>(comp) < 0x10000) return false;
-        const double* loc = reinterpret_cast<const double*>(reinterpret_cast<const uint8_t*>(comp) + 0x1F0);
+        void *comp = *reinterpret_cast<void *const *>(reinterpret_cast<const uint8_t *>(p) + 0x10);
+        if (!comp || reinterpret_cast<uintptr_t>(comp) < 0x10000)
+            return false;
+        const double *loc = reinterpret_cast<const double *>(reinterpret_cast<const uint8_t *>(comp) + 0x1F0);
         x = loc[0];
         y = loc[1];
         z = loc[2];
@@ -707,19 +815,23 @@ bool read_clicker_loc_seh(void* p, double& x, double& y, double& z)
     }
 }
 
-bool buildchk_ident_ok(const uint8_t* base)
+bool buildchk_ident_ok(const uint8_t *base)
 {
     bchk::MemImage img(base);
     uint16_t mz = 0;
     uint32_t lfanew = 0, sig = 0, ts = 0;
-    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D) return false;
-    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000) return false;
-    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550) return false;
-    if (!img.read(lfanew + 8, &ts, sizeof ts)) return false;
+    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D)
+        return false;
+    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000)
+        return false;
+    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550)
+        return false;
+    if (!img.read(lfanew + 8, &ts, sizeof ts))
+        return false;
     return ts == bchk::table().ts;
 }
 
-void anom_q_push(const AnomHookEv& ev)
+void anom_q_push(const AnomHookEv &ev)
 {
     std::lock_guard<std::mutex> lk(g_anomQMu);
     if (g_anomQ.size() >= kAnomQCap)
@@ -731,12 +843,11 @@ void anom_q_push(const AnomHookEv& ev)
     g_anomQHas.store(true, std::memory_order_release);
 }
 
-void __fastcall clicker_set_state_detour(void* p, void* ns, void* sfx, uint8_t bExploding)
+void __fastcall clicker_set_state_detour(void *p, void *ns, void *sfx, uint8_t bExploding)
 {
     bool captured = false;
     double x = 0, y = 0, z = 0;
-    if (bExploding != 0 &&
-        g_anomHooksLive.load(std::memory_order_acquire) &&
+    if (bExploding != 0 && g_anomHooksLive.load(std::memory_order_acquire) &&
         g_anomSyncOn.load(std::memory_order_relaxed))
     {
         if (read_clicker_loc_seh(p, x, y, z) && std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
@@ -747,23 +858,19 @@ void __fastcall clicker_set_state_detour(void* p, void* ns, void* sfx, uint8_t b
         anom_q_push(AnomHookEv{0, x, y, z, AnomHookKind::Clicker});
 }
 
-void __fastcall anom_activation_detour(void* anomalyActor)
+void __fastcall anom_activation_detour(void *anomalyActor)
 {
     reinterpret_cast<AnomalyStateFn>(g_anomActTramp)(anomalyActor);
-    if (anomalyActor &&
-        g_anomHooksLive.load(std::memory_order_acquire) &&
-        g_anomSyncOn.load(std::memory_order_relaxed))
+    if (anomalyActor && g_anomHooksLive.load(std::memory_order_acquire) && g_anomSyncOn.load(std::memory_order_relaxed))
     {
         anom_q_push(AnomHookEv{reinterpret_cast<uint64_t>(anomalyActor), 0, 0, 0, AnomHookKind::Activation});
     }
 }
 
-void __fastcall anom_active_detour(void* anomalyActor)
+void __fastcall anom_active_detour(void *anomalyActor)
 {
     reinterpret_cast<AnomalyStateFn>(g_anomActiveTramp)(anomalyActor);
-    if (anomalyActor &&
-        g_anomHooksLive.load(std::memory_order_acquire) &&
-        g_anomSyncOn.load(std::memory_order_relaxed))
+    if (anomalyActor && g_anomHooksLive.load(std::memory_order_acquire) && g_anomSyncOn.load(std::memory_order_relaxed))
     {
         anom_q_push(AnomHookEv{reinterpret_cast<uint64_t>(anomalyActor), 0, 0, 0, AnomHookKind::Active});
     }
@@ -771,9 +878,10 @@ void __fastcall anom_active_detour(void* anomalyActor)
 
 void anom_install_native_hooks()
 {
-    if (g_anomHooksTried) return;
+    if (g_anomHooksTried)
+        return;
     g_anomHooksTried = true;
-    uint8_t* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    uint8_t *base = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
     if (!base)
     {
         x0::log("world.anom_hooks ok=0 why=no_base clicker=0 act=0 active=0");
@@ -785,10 +893,9 @@ void anom_install_native_hooks()
     const bool sigActive = eq_seh(base + kAnomalyOnActive, kAnomActivePro, sizeof kAnomActivePro);
     if (sigC)
     {
-        g_anomClickerDet = new x0::hot::Detour(
-            reinterpret_cast<uint64_t>(base + kClickerSetParticleState),
-            reinterpret_cast<uint64_t>(&clicker_set_state_detour),
-            &g_anomClickerTramp);
+        g_anomClickerDet =
+            new x0::hot::Detour(reinterpret_cast<uint64_t>(base + kClickerSetParticleState),
+                                reinterpret_cast<uint64_t>(&clicker_set_state_detour), &g_anomClickerTramp);
         if (!g_anomClickerDet->hook())
         {
             delete g_anomClickerDet;
@@ -798,10 +905,8 @@ void anom_install_native_hooks()
     }
     if (sigAct)
     {
-        g_anomActDet = new x0::hot::Detour(
-            reinterpret_cast<uint64_t>(base + kAnomalyOnActivation),
-            reinterpret_cast<uint64_t>(&anom_activation_detour),
-            &g_anomActTramp);
+        g_anomActDet = new x0::hot::Detour(reinterpret_cast<uint64_t>(base + kAnomalyOnActivation),
+                                           reinterpret_cast<uint64_t>(&anom_activation_detour), &g_anomActTramp);
         if (!g_anomActDet->hook())
         {
             delete g_anomActDet;
@@ -811,10 +916,8 @@ void anom_install_native_hooks()
     }
     if (sigActive)
     {
-        g_anomActiveDet = new x0::hot::Detour(
-            reinterpret_cast<uint64_t>(base + kAnomalyOnActive),
-            reinterpret_cast<uint64_t>(&anom_active_detour),
-            &g_anomActiveTramp);
+        g_anomActiveDet = new x0::hot::Detour(reinterpret_cast<uint64_t>(base + kAnomalyOnActive),
+                                              reinterpret_cast<uint64_t>(&anom_active_detour), &g_anomActiveTramp);
         if (!g_anomActiveDet->hook())
         {
             delete g_anomActiveDet;
@@ -831,16 +934,17 @@ void anom_install_native_hooks()
         });
     }
     x0::logf("world.anom_hooks ok=%d buildchk=%s clicker=%d act=%d active=%d sig=%d/%d/%d",
-             (g_anomClickerDet || g_anomActDet || g_anomActiveDet) ? 1 : 0,
-             bcOk ? "ok" : "mismatch",
-             g_anomClickerDet ? 1 : 0, g_anomActDet ? 1 : 0, g_anomActiveDet ? 1 : 0,
-             sigC ? 1 : 0, sigAct ? 1 : 0, sigActive ? 1 : 0);
+             (g_anomClickerDet || g_anomActDet || g_anomActiveDet) ? 1 : 0, bcOk ? "ok" : "mismatch",
+             g_anomClickerDet ? 1 : 0, g_anomActDet ? 1 : 0, g_anomActiveDet ? 1 : 0, sigC ? 1 : 0, sigAct ? 1 : 0,
+             sigActive ? 1 : 0);
 }
 
-void anom_drain_queue(World* w)
+void anom_drain_queue(World *w)
 {
-    if (!w) return;
-    if (!g_anomQHas.load(std::memory_order_acquire)) return;
+    if (!w)
+        return;
+    if (!g_anomQHas.load(std::memory_order_acquire))
+        return;
     std::vector<AnomHookEv> batch;
     {
         std::lock_guard<std::mutex> lk(g_anomQMu);
@@ -852,46 +956,51 @@ void anom_drain_queue(World* w)
         batch.swap(g_anomQ);
         g_anomQHas.store(false, std::memory_order_release);
     }
-    if (x0::fi("anomsync", 0) != 1) return;
-    for (const AnomHookEv& ev : batch)
+    if (x0::fi("anomsync", 0) != 1)
+        return;
+    for (const AnomHookEv &ev : batch)
     {
         switch (ev.kind)
         {
         case AnomHookKind::Clicker:
             w->anom_clicker_hit(Vec3{ev.x, ev.y, ev.z});
             break;
-        case AnomHookKind::Activation:
-        {
+        case AnomHookKind::Activation: {
             x0::Ref actor = x0::Ref::addr(ev.actor);
-            if (!actor.valid() || !x0::is_a(actor, L"Anomaly")) continue;
+            if (!actor.valid() || !x0::is_a(actor, L"Anomaly"))
+                continue;
             Ref s = g_env.to_s(actor);
-            if (s) w->anom_on_activate(s, "OnActivationStateStarted", false);
+            if (s)
+                w->anom_on_activate(s, "OnActivationStateStarted", false);
             break;
         }
-        case AnomHookKind::Active:
-        {
+        case AnomHookKind::Active: {
             x0::Ref actor = x0::Ref::addr(ev.actor);
-            if (!actor.valid() || !x0::is_a(actor, L"Anomaly")) continue;
+            if (!actor.valid() || !x0::is_a(actor, L"Anomaly"))
+                continue;
             Ref s = g_env.to_s(actor);
-            if (s) w->anom_on_activate(s, "OnActiveStateStarted", true);
+            if (s)
+                w->anom_on_activate(s, "OnActiveStateStarted", true);
             break;
         }
         }
     }
 }
 
-void anom_diag_summary(const World* w)
+void anom_diag_summary(const World *w)
 {
-    if (!w || x0::fi("anomsync", 0) != 1) return;
+    if (!w || x0::fi("anomsync", 0) != 1)
+        return;
     double now = x0::now();
     if (g_anomStatAt <= 0)
     {
         g_anomStatAt = now;
         return;
     }
-    if (now - g_anomStatAt < 10.0) return;
+    if (now - g_anomStatAt < 10.0)
+        return;
     g_anomStatAt = now;
-    const World::AnomStats& cur = w->anom_stats();
+    const World::AnomStats &cur = w->anom_stats();
     const int curDrop = g_anomHookDrop.load(std::memory_order_relaxed);
     const int dClickTx = cur.clicker_tx - g_anomStatPrev.clicker_tx;
     const int dClickRx = cur.clicker_rx - g_anomStatPrev.clicker_rx;
@@ -908,38 +1017,42 @@ void anom_diag_summary(const World* w)
     g_anomDropPrev = curDrop;
     if ((dClickTx | dClickRx | dActTx | dActRx | dActiveTx | dAmbSkip | dNoAsset | dDrop | dEcho | dFar | dMiss) == 0)
         return;
-    x0::logf("world.anom_stat10 clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
+    x0::logf("world.anom_stat10 clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d "
+             "no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
              dClickTx, dClickRx, dActTx, dActRx, dActiveTx, dAmbSkip, dNoAsset, dDrop, dEcho, dFar, dMiss);
 }
-}
+} // namespace
 
 #if defined(S2X_DEVCMD)
 namespace s2m_world_cen
 {
-    void census(std::vector<s2m::World::CenRow>& out)
-    {
-        if (g_world) g_world->census(out);
-    }
+void census(std::vector<s2m::World::CenRow> &out)
+{
+    if (g_world)
+        g_world->census(out);
 }
+} // namespace s2m_world_cen
 #endif
 
 X0_MODULE(world)
 {
     g_world = std::make_unique<World>(g_env);
-    World* w = g_world.get();
-    w->set_use_deny([](Ref hit, const std::string& key) {
+    World *w = g_world.get();
+    w->set_use_deny([](Ref hit, const std::string &key) {
         x0::Ref x = g_env.to_x(hit);
         return x.valid() && s2m_lock::use_deny(x, key);
     });
     x0::every(x0::Mod::world, "worldFrame", x0::Rate::frame, [w] {
-        if (!x0::port(x0::Mod::world)) return;
+        if (!x0::port(x0::Mod::world))
+            return;
         anom_drain_queue(w);
         w->frame();
     });
     x0::every(x0::Mod::world, "worldT100", x0::Rate::t100, [w] {
         const bool portOn = x0::port(x0::Mod::world);
         g_anomSyncOn.store(portOn && x0::fi("anomsync", 0) == 1, std::memory_order_relaxed);
-        if (!portOn) return;
+        if (!portOn)
+            return;
         anom_install_native_hooks();
         anom_drain_queue(w);
         w->tick100();

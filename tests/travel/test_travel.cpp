@@ -6,25 +6,32 @@
 static int g_fail = 0;
 static int g_pass = 0;
 
-#define CHECK(cond)                                                                    \
-    do {                                                                               \
-        if (cond) {                                                                    \
-            ++g_pass;                                                                  \
-        } else {                                                                       \
-            ++g_fail;                                                                  \
-            std::cout << "FAIL " << __func__ << ":" << __LINE__ << " " #cond << "\n"; \
-        }                                                                              \
+#define CHECK(cond)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (cond)                                                                                                      \
+        {                                                                                                              \
+            ++g_pass;                                                                                                  \
+        }                                                                                                              \
+        else                                                                                                           \
+        {                                                                                                              \
+            ++g_fail;                                                                                                  \
+            std::cout << "FAIL " << __func__ << ":" << __LINE__ << " " #cond << "\n";                                  \
+        }                                                                                                              \
     } while (0)
 
-static const char* kCineTsv = "..\\..\\data\\s2u_cine.tsv";
+static const char *kCineTsv = "..\\..\\data\\s2u_cine.tsv";
 static std::string g_outDir = "out\\";
 
-static void dump(const char* name, const FakeEnv& e) {
+static void dump(const char *name, const FakeEnv &e)
+{
     std::ofstream f(g_outDir + name + ".log", std::ios::binary);
-    for (auto& l : e.logs) f << l << "\n";
+    for (auto &l : e.logs)
+        f << l << "\n";
 }
 
-static void test_tsv() {
+static void test_tsv()
+{
     CineTable t;
     std::string err;
     CHECK(parseCineTsv(slurp(kCineTsv), t, err));
@@ -42,7 +49,8 @@ static void test_tsv() {
     CHECK(!parseCineTsv("k1\tk2\tk3\tt\tv\nsfoo\tsA\ti1\ts\tB\n", bad, err));
 }
 
-static void test_ismain() {
+static void test_ismain()
+{
     CHECK(Travel::isMain("C_E02_MQ01_Bar"));
     CHECK(Travel::isMain("E05_MQ01_X"));
     CHECK(Travel::isMain("C_E06_MQ02_Signal_B_Cutscene_OnTickEvent_1"));
@@ -58,7 +66,8 @@ static void test_ismain() {
     CHECK(!Travel::isMain(""));
 }
 
-static void test_leash() {
+static void test_leash()
+{
     FakeEnv e;
     Travel T(&e);
     CHECK(T.leashM() == 350);
@@ -100,7 +109,8 @@ static void test_leash() {
     dump("leash", e);
 }
 
-static void test_leash_check() {
+static void test_leash_check()
+{
     FakeEnv e;
     Travel T(&e);
     e.pos = {0, 0, 0};
@@ -125,7 +135,8 @@ static void test_leash_check() {
     CHECK(e.calls.empty());
 }
 
-static void test_cine_host() {
+static void test_cine_host()
+{
     FakeEnv e;
     e.host = true;
     e.flags["cine"] = 1;
@@ -172,7 +183,8 @@ static void test_cine_host() {
     dump("cine_host", e);
 }
 
-static void test_cine_client() {
+static void test_cine_client()
+{
     FakeEnv e;
     e.flags["cine"] = 1;
     e.pos = {0, 0, 0};
@@ -216,7 +228,8 @@ static void test_cine_client() {
     dump("cine_client", e);
 }
 
-static void test_cine_mqpull() {
+static void test_cine_mqpull()
+{
     FakeEnv e;
     e.flags["cine"] = 1;
     e.flags["mqpull"] = 1;
@@ -235,7 +248,8 @@ static void test_cine_mqpull() {
     CHECK(T.frozen());
 }
 
-static void test_cine_follow() {
+static void test_cine_follow()
+{
     FakeEnv e;
     e.flags["cine"] = 1;
     e.pos = {0, 0, 0};
@@ -258,7 +272,8 @@ static void test_cine_follow() {
     CHECK(e.hasLog("travel.leash_set name=cine req_m=25 dur_s=6 why=host_dist_200m eff_m=25"));
 }
 
-static void test_cine_cjoin_dialog() {
+static void test_cine_cjoin_dialog()
+{
     FakeEnv e;
     e.flags["cine"] = 1;
     e.flags["cjoin"] = 1;
@@ -272,7 +287,8 @@ static void test_cine_cjoin_dialog() {
     CHECK(e.hasCall("set 50150,100,70"));
 }
 
-static void test_cj() {
+static void test_cj()
+{
     FakeEnv e;
     e.flags["cjoin"] = 1;
     e.pos = {0, 0, 0};
@@ -296,7 +312,8 @@ static void test_cj() {
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0);
     e.remote.recv = e.t;
     CHECK(T.cjOnRemoteCause("BarScene_Test_OnTriggerEnterEvent_Bar"));
-    CHECK(e.hasLog("travel.cjoin ok=1 act=remote_cause cause=BarScene_Test_OnTriggerEnterEvent_Bar scene=BarScene_Test_SetDialog_C_E02_MQ01_Bar"));
+    CHECK(e.hasLog("travel.cjoin ok=1 act=remote_cause cause=BarScene_Test_OnTriggerEnterEvent_Bar "
+                   "scene=BarScene_Test_SetDialog_C_E02_MQ01_Bar"));
     CHECK(!T.cjOnRemoteCause("no_such_cause"));
     e.flags["mqpull"] = 1;
     e.pos = {0, 0, 0};
@@ -307,7 +324,8 @@ static void test_cj() {
     e.flags["tpfloor"] = 1;
     e.flags["mqpull"] = 0;
     e.traceFn = [](double, double, double az, double, double, double bz) {
-        if (bz < az - 100) return TraceHit{true, true, true, bz + 210};
+        if (bz < az - 100)
+            return TraceHit{true, true, true, bz + 210};
         return TraceHit{true, false, false, 0};
     };
     e.calls.clear();
@@ -316,22 +334,30 @@ static void test_cj() {
     dump("cj", e);
 }
 
-static TraceHit floorAt(double surfaceZ, double ax, double ay, double az, double bx, double by, double bz) {
-    (void)ax; (void)ay; (void)by;
-    if (bz < az - 100) {
-        if (surfaceZ <= az && surfaceZ >= bz) return TraceHit{true, true, true, surfaceZ};
+static TraceHit floorAt(double surfaceZ, double ax, double ay, double az, double bx, double by, double bz)
+{
+    (void)ax;
+    (void)ay;
+    (void)by;
+    if (bz < az - 100)
+    {
+        if (surfaceZ <= az && surfaceZ >= bz)
+            return TraceHit{true, true, true, surfaceZ};
         return TraceHit{true, false, false, 0};
     }
     (void)bx;
     return TraceHit{true, false, false, 0};
 }
 
-static void test_tpf_now_basic() {
+static void test_tpf_now_basic()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 0;
     e.pos = {0, 0, 0};
-    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) { return floorAt(910, ax, ay, az, bx, by, bz); };
+    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) {
+        return floorAt(910, ax, ay, az, bx, by, bz);
+    };
     Travel T(&e);
     CHECK(T.tpfNow(1000, 2000, 1000, 90.0, "test"));
     CHECK(e.pos.z == 1010);
@@ -348,14 +374,16 @@ static void test_tpf_now_basic() {
     dump("tpf_now_basic", e);
 }
 
-static void test_tpf_now_fly() {
+static void test_tpf_now_fly()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 0;
     e.pos = {0, 0, 0};
     bool loaded = false;
     e.traceFn = [&](double ax, double ay, double az, double bx, double by, double bz) {
-        if (!loaded) return TraceHit{true, false, false, 0};
+        if (!loaded)
+            return TraceHit{true, false, false, 0};
         return floorAt(910, ax, ay, az, bx, by, bz);
     };
     Travel T(&e);
@@ -375,17 +403,24 @@ static void test_tpf_now_fly() {
     dump("tpf_now_fly", e);
 }
 
-static void test_tpf_fit() {
+static void test_tpf_fit()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 1;
     e.pos = {0, 0, 0};
     e.yaw = 45;
-    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) { return floorAt(910, ax, ay, az, bx, by, bz); };
+    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) {
+        return floorAt(910, ax, ay, az, bx, by, bz);
+    };
     Travel T(&e);
     int refuse = 2;
     e.teleportOk = [&](double, double, double) {
-        if (refuse > 0) { --refuse; return false; }
+        if (refuse > 0)
+        {
+            --refuse;
+            return false;
+        }
         return true;
     };
     CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "fit"));
@@ -401,7 +436,8 @@ static void test_tpf_fit() {
     e.teleportTries = 0;
     e.teleportAccept = true;
     e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) {
-        if (bz == az) return TraceHit{true, true, true, ax};
+        if (bz == az)
+            return TraceHit{true, true, true, ax};
         return floorAt(910, ax, ay, az, bx, by, bz);
     };
     CHECK(T.tpfNow(1000, 2000, 1000, 0.0, "walls"));
@@ -410,7 +446,8 @@ static void test_tpf_fit() {
     dump("tpf_fit", e);
 }
 
-static void test_tpf_job() {
+static void test_tpf_job()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 1;
@@ -419,7 +456,8 @@ static void test_tpf_job() {
     e.remote = {100000, 0, 500, 90, true, e.t};
     bool loaded = false;
     e.traceFn = [&](double ax, double ay, double az, double bx, double by, double bz) {
-        if (!loaded) return TraceHit{true, false, false, 0};
+        if (!loaded)
+            return TraceHit{true, false, false, 0};
         return floorAt(410, ax, ay, az, bx, by, bz);
     };
     Travel T(&e);
@@ -432,7 +470,8 @@ static void test_tpf_job() {
     CHECK(e.hasLog("travel.tpf_start ok=1 tag=leash n=1 x=100000 y=0 z=500"));
     T.leashCheck(r, e.pos);
     CHECK(e.countLog("travel.tpf_start ok=1") == 1);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 3; ++i)
+    {
         e.advance(1.1);
         e.remote.recv = e.t;
         T.tickB();
@@ -454,7 +493,8 @@ static void test_tpf_job() {
     dump("tpf_job", e);
 }
 
-static void test_tpf_job_guards() {
+static void test_tpf_job_guards()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.pos = {0, 0, 0};
@@ -473,7 +513,8 @@ static void test_tpf_job_guards() {
     CHECK(T.tpf().job.has_value());
     e.pawnOk = false;
     int before = static_cast<int>(e.calls.size());
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 5; ++i)
+    {
         e.advance(1.1);
         T.tickB();
     }
@@ -496,7 +537,8 @@ static void test_tpf_job_guards() {
     CHECK(e.destroyed.size() == 2);
 }
 
-static void test_tpf_job_shutdown() {
+static void test_tpf_job_shutdown()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.pos = {0, 0, 0};
@@ -510,7 +552,8 @@ static void test_tpf_job_shutdown() {
     CHECK(e.destroyed.size() == 1);
 }
 
-static void test_tpf_fall() {
+static void test_tpf_fall()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 0;
@@ -524,17 +567,20 @@ static void test_tpf_fall() {
     CHECK(e.hasLog("travel.tpf_fall why=fall z_cm=-5000 falls=1"));
     CHECK(e.pos.z == 1010);
     e.pos.z = 500;
-    for (int i = 0; i < 61; ++i) {
+    for (int i = 0; i < 61; ++i)
+    {
         e.advance(1.1);
         T.tickB();
-        if (!T.tpf().job) break;
+        if (!T.tpf().job)
+            break;
     }
     CHECK(!T.tpf().job);
     CHECK(e.hasLog("travel.tpf_arrive why=fall"));
     CHECK(e.hasLog("floor=0"));
 }
 
-static void test_tpf_stream_ready() {
+static void test_tpf_stream_ready()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 1;
@@ -543,7 +589,8 @@ static void test_tpf_stream_ready() {
     e.remote = {100000, 0, 500, 90, true, e.t};
     bool near = false;
     e.traceFn = [&](double ax, double ay, double az, double bx, double by, double bz) {
-        if (!near) return TraceHit{true, false, false, 0};
+        if (!near)
+            return TraceHit{true, false, false, 0};
         return floorAt(410, ax, ay, az, bx, by, bz);
     };
     Travel T(&e);
@@ -583,7 +630,8 @@ static void test_tpf_stream_ready() {
     dump("tpf_stream_ready", e);
 }
 
-static void test_tpf_stream_unknown() {
+static void test_tpf_stream_unknown()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 1;
@@ -594,7 +642,8 @@ static void test_tpf_stream_unknown() {
     e.stream = -1;
     Travel T(&e);
     T.leashCheck(e.remote, e.pos);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 4; ++i)
+    {
         e.advance(1.1);
         e.remote.recv = e.t;
         T.tickB();
@@ -610,7 +659,8 @@ static void test_tpf_stream_unknown() {
     dump("tpf_stream_unknown", e);
 }
 
-static void test_tpf_fit_no_floor() {
+static void test_tpf_fit_no_floor()
+{
     FakeEnv e;
     e.flags["tpfloor"] = 1;
     e.flags["tpfit"] = 1;
@@ -630,7 +680,8 @@ static void test_tpf_fit_no_floor() {
     dump("tpf_fit_no_floor", e);
 }
 
-static void test_ft_client_travel() {
+static void test_ft_client_travel()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.pos = {0, 0, 0};
@@ -664,7 +715,8 @@ static void test_ft_client_travel() {
     dump("ft_client_travel", e);
 }
 
-static void test_ft_ignores() {
+static void test_ft_ignores()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.pos = {0, 0, 0};
@@ -688,7 +740,8 @@ static void test_ft_ignores() {
     CHECK(e.hasLog("travel.ft_see act=skip why=peer_already_near"));
 }
 
-static void test_ft_follow_client() {
+static void test_ft_follow_client()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.pos = {0, 0, 0};
@@ -720,7 +773,8 @@ static void test_ft_follow_client() {
     dump("ft_follow_client", e);
 }
 
-static void test_ft_follow_retry() {
+static void test_ft_follow_retry()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.flags["ftwait"] = 5;
@@ -729,7 +783,8 @@ static void test_ft_follow_retry() {
     e.remote = {665202, 617990, 252, 0, false, e.t};
     Travel T(&e);
     e.x1["FT"] = "1,sultansk,665202,617990,252," + std::to_string(e.unixTime());
-    for (int i = 0; i < 80; ++i) {
+    for (int i = 0; i < 80; ++i)
+    {
         e.remote.recv = e.t;
         T.tickB();
         e.advance(0.3);
@@ -739,7 +794,8 @@ static void test_ft_follow_retry() {
     CHECK(!T.ft().pend);
 }
 
-static void test_ft_in_rules() {
+static void test_ft_in_rules()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.host = true;
@@ -765,7 +821,8 @@ static void test_ft_in_rules() {
     CHECK(e.hasLog("travel.ft_in act=follow seq=4 sid=sultansk"));
 }
 
-static void test_ft_hub_relay() {
+static void test_ft_hub_relay()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.host = true;
@@ -807,7 +864,8 @@ static void test_ft_hub_relay() {
     CHECK(T0.outFt().empty());
 }
 
-static void test_ft_hub_client_echo() {
+static void test_ft_hub_client_echo()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.mypid = 2;
@@ -833,7 +891,8 @@ static void test_ft_hub_client_echo() {
     CHECK(T2.ft().fol.has_value());
 }
 
-static void test_ft_host_follow() {
+static void test_ft_host_follow()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.host = true;
@@ -842,7 +901,8 @@ static void test_ft_host_follow() {
     e.remote = {665202, 617990, 252, 0, false, e.t};
     bool ground = false;
     e.traceFn = [&](double, double, double, double, double, double) {
-        if (ground) return TraceHit{true, true, true, 252};
+        if (ground)
+            return TraceHit{true, true, true, 252};
         return TraceHit{true, false, false, 0};
     };
     Travel T(&e);
@@ -861,7 +921,8 @@ static void test_ft_host_follow() {
     CHECK(!T.ft().tp);
 }
 
-static void test_ft_host_follow_tpf() {
+static void test_ft_host_follow_tpf()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.flags["tpfloor"] = 1;
@@ -870,13 +931,16 @@ static void test_ft_host_follow_tpf() {
     e.pos = {0, 0, 0};
     e.hasRemote = true;
     e.remote = {665202, 617990, 252, 0, true, e.t};
-    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) { return floorAt(162, ax, ay, az, bx, by, bz); };
+    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) {
+        return floorAt(162, ax, ay, az, bx, by, bz);
+    };
     Travel T(&e);
     e.x1["FT"] = "9,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
     CHECK(e.hasLog("travel.tpf_start ok=1 tag=ft_host_sultansk n=1"));
     CHECK(T.ft().tp.has_value() && T.ft().tp->tpf);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 4; ++i)
+    {
         e.advance(1.1);
         e.remote.recv = e.t;
         T.tickB();
@@ -885,7 +949,8 @@ static void test_ft_host_follow_tpf() {
     CHECK(e.hasLog("travel.ft_arrived ok="));
 }
 
-static void test_ft_hold_in_dialog() {
+static void test_ft_hold_in_dialog()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.host = true;
@@ -905,7 +970,8 @@ static void test_ft_hold_in_dialog() {
     CHECK(T.ft().tp.has_value());
 }
 
-static void test_ft_tie() {
+static void test_ft_tie()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.pos = {0, 0, 0};
@@ -922,7 +988,8 @@ static void test_ft_tie() {
     CHECK(!T.ft().cand);
 }
 
-static void test_cfall_cfollow() {
+static void test_cfall_cfollow()
+{
     FakeEnv e;
     e.flags["cfollow"] = 1;
     e.flags["cfollowm"] = 40;
@@ -956,7 +1023,8 @@ static void test_cfall_cfollow() {
     CHECK(e.calls.empty());
 }
 
-static void test_ft_off() {
+static void test_ft_off()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.host = true;
@@ -974,7 +1042,8 @@ static void test_ft_off() {
     CHECK(e.hasCall("mm1"));
 }
 
-static void test_client_ft_park() {
+static void test_client_ft_park()
+{
     FakeEnv e;
     e.flags["ftfollow"] = 1;
     e.pos = {0, 0, 0};
@@ -995,7 +1064,8 @@ static void test_client_ft_park() {
     CHECK(e.hasLog("travel.leash_drop name=ft_park why=free eff_m=350"));
 }
 
-static void test_cine_god_handoff() {
+static void test_cine_god_handoff()
+{
     FakeEnv e;
     e.flags["cine"] = 1;
     e.pos = {0, 0, 0};
@@ -1032,7 +1102,8 @@ static void test_cine_god_handoff() {
     CHECK(!T.godHeld());
 }
 
-int main() {
+int main()
+{
     test_tsv();
     test_ismain();
     test_leash();

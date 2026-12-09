@@ -12,7 +12,8 @@
 
 using namespace s2m;
 
-struct Fake : Env {
+struct Fake : Env
+{
     double t = 100;
     long long unix_ = 1000000;
     bool isHost = false;
@@ -44,141 +45,408 @@ struct Fake : Env {
     bool paused = false;
     bool cine = false, dead = false, down = false, frozen = false;
     long long wall = 5000000;
-    long long wallMs() override { return wall; }
+    long long wallMs() override
+    {
+        return wall;
+    }
     std::vector<std::string> calls;
     int silent = 0, newsess = 0;
     bool godOk = true;
     int nviews = 1, mypid = 1;
     std::map<int, std::map<std::string, std::string>> vx1;
     std::map<int, int> vstate;
-    int views() override { return nviews; }
-    int viewPid(int v) override { return isHost ? v + 1 : (v == 0 ? 0 : (v < mypid ? v : v + 1)); }
-    bool x1partView(int v, const char* tag, std::string& out) override {
-        if (v == 0) return x1part(tag, out);
+    int views() override
+    {
+        return nviews;
+    }
+    int viewPid(int v) override
+    {
+        return isHost ? v + 1 : (v == 0 ? 0 : (v < mypid ? v : v + 1));
+    }
+    bool x1partView(int v, const char *tag, std::string &out) override
+    {
+        if (v == 0)
+            return x1part(tag, out);
         auto it = vx1[v].find(tag);
-        if (it == vx1[v].end()) return false;
+        if (it == vx1[v].end())
+            return false;
         out = it->second;
         return true;
     }
-    int viewState(int v) override { return v == 0 ? 1 : vstate[v]; }
-    int myPid() override { return isHost ? 0 : mypid; }
+    int viewState(int v) override
+    {
+        return v == 0 ? 1 : vstate[v];
+    }
+    int myPid() override
+    {
+        return isHost ? 0 : mypid;
+    }
 
-    double clock() override { return t; }
-    long long unixTime() override { return unix_; }
-    void log(const std::string& l) override { lines.push_back(l); }
-    bool host() override { return isHost; }
-    double fnum(const char* k, double d) override {
+    double clock() override
+    {
+        return t;
+    }
+    long long unixTime() override
+    {
+        return unix_;
+    }
+    void log(const std::string &l) override
+    {
+        lines.push_back(l);
+    }
+    bool host() override
+    {
+        return isHost;
+    }
+    double fnum(const char *k, double d) override
+    {
         auto it = flags.find(k);
-        if (it == flags.end()) return d;
+        if (it == flags.end())
+            return d;
         return it->second.t == 1 ? it->second.n : d;
     }
-    std::string fstr(const char* k, const std::string& d) override {
+    std::string fstr(const char *k, const std::string &d) override
+    {
         auto it = flags.find(k);
         return it == flags.end() ? d : it->second.str();
     }
-    int ftype(const char* k) override { auto it = flags.find(k); return it == flags.end() ? 0 : it->second.t; }
-    Val fget(const char* k) override { return flags[k]; }
-    std::function<void(const std::string&, const Val&)> onFset;
-    void fset(const char* k, const Val& v) override { flags[k] = v; if (onFset) onFset(k, v); }
-    bool x1part(const char* tag, std::string& out) override {
+    int ftype(const char *k) override
+    {
+        auto it = flags.find(k);
+        return it == flags.end() ? 0 : it->second.t;
+    }
+    Val fget(const char *k) override
+    {
+        return flags[k];
+    }
+    std::function<void(const std::string &, const Val &)> onFset;
+    void fset(const char *k, const Val &v) override
+    {
+        flags[k] = v;
+        if (onFset)
+            onFset(k, v);
+    }
+    bool x1part(const char *tag, std::string &out) override
+    {
         auto it = x1.find(tag);
-        if (it == x1.end()) return false;
+        if (it == x1.end())
+            return false;
         out = it->second;
         return true;
     }
-    int remoteWx() override { return rwx; }
-    bool remoteTod(const char* key, double& out) override {
+    int remoteWx() override
+    {
+        return rwx;
+    }
+    bool remoteTod(const char *key, double &out) override
+    {
         double v = std::string(key) == "gt" ? remoteGt : remoteWt;
-        if (v < 0) return false;
+        if (v < 0)
+            return false;
         out = v;
         return true;
     }
-    bool remote(RemoteInfo& o) override { if (!haveRemote) return false; o = ri; o.recv = ri.recv; return true; }
-    bool remotePos(RemotePos& o) override { o.x = 5000; o.y = 0; o.z = 0; o.yaw = 0; o.recv = t; return true; }
-    void onPeerSilent() override { silent++; }
-    void onNewSession() override { newsess++; }
-    std::string myNonce() override { return nonce; }
-    std::string modVer() override { return mver; }
-    std::string coreVer() override { return cver; }
-    std::string buildMd5() override { return md5; }
-    std::string modManifest() override { return manifest; }
-    std::string modDetail() override { return detail; }
+    bool remote(RemoteInfo &o) override
+    {
+        if (!haveRemote)
+            return false;
+        o = ri;
+        o.recv = ri.recv;
+        return true;
+    }
+    bool remotePos(RemotePos &o) override
+    {
+        o.x = 5000;
+        o.y = 0;
+        o.z = 0;
+        o.yaw = 0;
+        o.recv = t;
+        return true;
+    }
+    void onPeerSilent() override
+    {
+        silent++;
+    }
+    void onNewSession() override
+    {
+        newsess++;
+    }
+    std::string myNonce() override
+    {
+        return nonce;
+    }
+    std::string modVer() override
+    {
+        return mver;
+    }
+    std::string coreVer() override
+    {
+        return cver;
+    }
+    std::string buildMd5() override
+    {
+        return md5;
+    }
+    std::string modManifest() override
+    {
+        return manifest;
+    }
+    std::string modDetail() override
+    {
+        return detail;
+    }
     int modBudget = 0;
-    int modDetailBudget() override { return modBudget; }
-    std::string modDetailForBudget(int b) override {
-        if (b <= 0) return detail;
+    int modDetailBudget() override
+    {
+        return modBudget;
+    }
+    std::string modDetailForBudget(int b) override
+    {
+        if (b <= 0)
+            return detail;
         return b >= 40 ? "F;BIG" : b >= 10 ? "G;MID" : "S;";
     }
-    bool readClock(Clock& c) override { ++readClockCalls; if (!clkOk) return false; c = clk; return true; }
-    int targetWeather() override { return weather; }
-    bool getReqDur(double& d) override { d = reqDur; return true; }
-    bool setReqDur(double d) override { reqDur = d; return true; }
-    SetTime cmdSetTime(int h, int m, int s, bool w) override {
-        calls.push_back("SetTime " + std::to_string(h) + ":" + std::to_string(m) + ":" + std::to_string(s) + (w ? " w" : " g"));
+    bool readClock(Clock &c) override
+    {
+        ++readClockCalls;
+        if (!clkOk)
+            return false;
+        c = clk;
+        return true;
+    }
+    int targetWeather() override
+    {
+        return weather;
+    }
+    bool getReqDur(double &d) override
+    {
+        d = reqDur;
+        return true;
+    }
+    bool setReqDur(double d) override
+    {
+        reqDur = d;
+        return true;
+    }
+    SetTime cmdSetTime(int h, int m, int s, bool w) override
+    {
+        calls.push_back("SetTime " + std::to_string(h) + ":" + std::to_string(m) + ":" + std::to_string(s) +
+                        (w ? " w" : " g"));
         double tod = h * 3600 + m * 60 + s;
-        if (w) clk.wt = tod;
-        else clk.gs = ((tod / 3600 - 9 + 24 * 1000) * 150);
+        if (w)
+            clk.wt = tod;
+        else
+            clk.gs = ((tod / 3600 - 9 + 24 * 1000) * 150);
         return SetTime::Ok;
     }
-    bool cmdWeather(bool force, int w) override { calls.push_back(std::string(force ? "XForceWeather " : "XSwitchToWeather ") + std::to_string(w)); if (wxFail) return false; weather = w; return true; }
-    bool cmdEm(const char* fn) override { calls.push_back(fn); return emOk; }
-    bool cmdStartSleep() override { calls.push_back("XStartSleep"); return true; }
-    bool cmdSkipHours(int h) override { calls.push_back("XSkipTimeHours " + std::to_string(h)); return true; }
-    bool cmdUnkillable(const std::string& u, bool on) override { calls.push_back("Unkillable " + u + (on ? " 1" : " 0")); return godOk; }
-    int emissionActive() override { return emActive; }
-    bool ioPawn(uintptr_t& a) override { if (!ioOk) return false; a = pawn; return true; }
-    bool anyPawn(uintptr_t& a) override { if (!ioOk) return false; a = pawn; return true; }
-    bool pawnSleeping() override { return sleeping; }
-    bool pawnAlive(bool& v) override { v = alive; return true; }
-    bool pawnHp(double& v) override { v = hp; return true; }
-    bool pawnGuid(std::string& u) override { u = "GUID1"; return true; }
-    bool getSleepiness(double& v) override { v = sleepiness; return true; }
-    bool setSleepiness(double v) override { sleepiness = v; return true; }
-    bool getHunger(double& v) override { v = hunger; return true; }
-    bool forceSetHp(double v) override { calls.push_back("ForceSetHP " + std::to_string((int)v)); hp = v; return true; }
-    bool localPos(double& x, double& y, double& z) override { x = y = z = 0; return true; }
-    bool tpfNow(double, double, double, double, const char*) override { calls.push_back("tpfNow"); return true; }
-    void beds(std::vector<Bed>& o) override { o = bedList; }
-    bool bedSet(const std::string& k, int v) override { bedSets[k] = v; for (auto& b : bedList) if (b.key == k) b.cur = v; return true; }
-    bool nodeathDead() override { return dead; }
-    bool lifeDown() override { return down; }
-    std::string ftLock() override { return lock; }
-    bool cineGodHeld() override { return frozen; }
-    bool gamePaused(bool& p) override { p = paused; return true; }
-    bool setGamePaused(bool p, bool& r) override { calls.push_back("SetGamePaused"); paused = p; r = true; return true; }
-    bool inCinematic() override { return cine; }
+    bool cmdWeather(bool force, int w) override
+    {
+        calls.push_back(std::string(force ? "XForceWeather " : "XSwitchToWeather ") + std::to_string(w));
+        if (wxFail)
+            return false;
+        weather = w;
+        return true;
+    }
+    bool cmdEm(const char *fn) override
+    {
+        calls.push_back(fn);
+        return emOk;
+    }
+    bool cmdStartSleep() override
+    {
+        calls.push_back("XStartSleep");
+        return true;
+    }
+    bool cmdSkipHours(int h) override
+    {
+        calls.push_back("XSkipTimeHours " + std::to_string(h));
+        return true;
+    }
+    bool cmdUnkillable(const std::string &u, bool on) override
+    {
+        calls.push_back("Unkillable " + u + (on ? " 1" : " 0"));
+        return godOk;
+    }
+    int emissionActive() override
+    {
+        return emActive;
+    }
+    bool ioPawn(uintptr_t &a) override
+    {
+        if (!ioOk)
+            return false;
+        a = pawn;
+        return true;
+    }
+    bool anyPawn(uintptr_t &a) override
+    {
+        if (!ioOk)
+            return false;
+        a = pawn;
+        return true;
+    }
+    bool pawnSleeping() override
+    {
+        return sleeping;
+    }
+    bool pawnAlive(bool &v) override
+    {
+        v = alive;
+        return true;
+    }
+    bool pawnHp(double &v) override
+    {
+        v = hp;
+        return true;
+    }
+    bool pawnGuid(std::string &u) override
+    {
+        u = "GUID1";
+        return true;
+    }
+    bool getSleepiness(double &v) override
+    {
+        v = sleepiness;
+        return true;
+    }
+    bool setSleepiness(double v) override
+    {
+        sleepiness = v;
+        return true;
+    }
+    bool getHunger(double &v) override
+    {
+        v = hunger;
+        return true;
+    }
+    bool forceSetHp(double v) override
+    {
+        calls.push_back("ForceSetHP " + std::to_string((int)v));
+        hp = v;
+        return true;
+    }
+    bool localPos(double &x, double &y, double &z) override
+    {
+        x = y = z = 0;
+        return true;
+    }
+    bool tpfNow(double, double, double, double, const char *) override
+    {
+        calls.push_back("tpfNow");
+        return true;
+    }
+    void beds(std::vector<Bed> &o) override
+    {
+        o = bedList;
+    }
+    bool bedSet(const std::string &k, int v) override
+    {
+        bedSets[k] = v;
+        for (auto &b : bedList)
+            if (b.key == k)
+                b.cur = v;
+        return true;
+    }
+    bool nodeathDead() override
+    {
+        return dead;
+    }
+    bool lifeDown() override
+    {
+        return down;
+    }
+    std::string ftLock() override
+    {
+        return lock;
+    }
+    bool cineGodHeld() override
+    {
+        return frozen;
+    }
+    bool gamePaused(bool &p) override
+    {
+        p = paused;
+        return true;
+    }
+    bool setGamePaused(bool p, bool &r) override
+    {
+        calls.push_back("SetGamePaused");
+        paused = p;
+        r = true;
+        return true;
+    }
+    bool inCinematic() override
+    {
+        return cine;
+    }
     std::vector<std::string> screens;
-    void screen(const char*, const std::string& m, double) override { screens.push_back(m); }
-    bool shown(const std::string& s) {
-        for (auto& l : screens) if (l.find(s) != std::string::npos) return true;
+    void screen(const char *, const std::string &m, double) override
+    {
+        screens.push_back(m);
+    }
+    bool shown(const std::string &s)
+    {
+        for (auto &l : screens)
+            if (l.find(s) != std::string::npos)
+                return true;
         return false;
     }
 
-    bool has(const std::string& s) {
-        for (auto& l : lines) if (l.find(s) != std::string::npos) return true;
+    bool has(const std::string &s)
+    {
+        for (auto &l : lines)
+            if (l.find(s) != std::string::npos)
+                return true;
         return false;
     }
-    bool called(const std::string& s) {
-        for (auto& c : calls) if (c.find(s) != std::string::npos) return true;
+    bool called(const std::string &s)
+    {
+        for (auto &c : calls)
+            if (c.find(s) != std::string::npos)
+                return true;
         return false;
     }
-    void setNum(const char* k, double v) { Val x; x.t = 1; x.n = v; flags[k] = x; }
-    void setStr(const char* k, const std::string& v) { Val x; x.t = 2; x.s = v; flags[k] = x; }
+    void setNum(const char *k, double v)
+    {
+        Val x;
+        x.t = 1;
+        x.n = v;
+        flags[k] = x;
+    }
+    void setStr(const char *k, const std::string &v)
+    {
+        Val x;
+        x.t = 2;
+        x.s = v;
+        flags[k] = x;
+    }
 };
 
 static int fails = 0;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            printf("FAIL line %d: %s\n", __LINE__, #c);                                                                \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
-static void run(Fake& f, Session& s, double secs, double step = 0.1) {
-    for (double a = 0; a < secs; a += step) {
+static void run(Fake &f, Session &s, double secs, double step = 0.1)
+{
+    for (double a = 0; a < secs; a += step)
+    {
         f.t += step;
         f.unix_ = 1000000 + (long long)f.t;
         s.tick100();
-        if (((int)(f.t * 10)) % 10 == 0) s.tick1000();
+        if (((int)(f.t * 10)) % 10 == 0)
+            s.tick1000();
     }
 }
 
-static void defaults(Fake& f) {
+static void defaults(Fake &f)
+{
     f.setNum("emsync", 1);
     f.setNum("sleepsync", 1);
     f.setNum("nopause", 1);
@@ -201,19 +469,39 @@ static void defaults(Fake& f) {
     f.clk.wt = 3600 * 12;
 }
 
-static void keepFresh(Fake& f, double t1) {
+static void keepFresh(Fake &f, double t1)
+{
     f.ri.recv = f.t;
     f.ri.t = t1;
 }
 
-static void tEmission() {
-    Fake f; defaults(f);
+static void tEmission()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 1);
     CHECK(f.has("session.peer_session pid=0 view=0 n=1"));
     CHECK(f.has("session.peer_up pid=0 view=0 n=1"));
     f.ri.t = 2.0;
-    for (int i = 0; i < 150; i++) { keepFresh(f, 2.0 + i); run(f, s, 1); if (i == 3) { f.x1["E"] = "1,1"; f.weather = 7; f.emActive = 1; } if (i == 60) { f.x1["E"] = "0,1"; f.emActive = 1; } if (i == 80) f.emActive = 0; }
+    for (int i = 0; i < 150; i++)
+    {
+        keepFresh(f, 2.0 + i);
+        run(f, s, 1);
+        if (i == 3)
+        {
+            f.x1["E"] = "1,1";
+            f.weather = 7;
+            f.emActive = 1;
+        }
+        if (i == 60)
+        {
+            f.x1["E"] = "0,1";
+            f.emActive = 1;
+        }
+        if (i == 80)
+            f.emActive = 0;
+    }
     CHECK(f.has("session.em_pause ok=1 act=init"));
     CHECK(f.has("session.em_state host=1 mine=1"));
     CHECK(!f.called("XStartEmission"));
@@ -224,25 +512,39 @@ static void tEmission() {
     CHECK(f.has("session.em_wait host_s=20 mine=active"));
 }
 
-static void tEmissionProtect() {
-    Fake f; defaults(f);
+static void tEmissionProtect()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 1);
     f.emActive = 1;
     f.pawn = 2000;
-    for (int i = 0; i < 40; i++) { keepFresh(f, 5.0 + i); run(f, s, 1); if (i == 2) f.hp = 50; }
+    for (int i = 0; i < 40; i++)
+    {
+        keepFresh(f, 5.0 + i);
+        run(f, s, 1);
+        if (i == 2)
+            f.hp = 50;
+    }
     CHECK(f.has("session.em_protect act=arm why=loaded_in_emission"));
     CHECK(f.called("Unkillable GUID1 1"));
     CHECK(s.emNoSave());
     f.emActive = 0;
-    for (int i = 0; i < 200; i++) { keepFresh(f, 100.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 200; i++)
+    {
+        keepFresh(f, 100.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.has("session.em_protect act=end"));
     CHECK(f.called("Unkillable GUID1 0"));
     CHECK(!s.emNoSave());
 }
 
-static void tEmissionHost() {
-    Fake f; defaults(f);
+static void tEmissionHost()
+{
+    Fake f;
+    defaults(f);
     f.isHost = true;
     Session s(f);
     run(f, s, 2);
@@ -257,106 +559,198 @@ static void tEmissionHost() {
     CHECK(s.outEm() == "#E:0,1");
 }
 
-static void tWeather() {
-    Fake f; defaults(f);
+static void tWeather()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     f.rwx = 3;
     f.weather = 0;
-    for (int i = 0; i < 10; i++) { keepFresh(f, 2.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f, 2.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.called("XForceWeather 3"));
     CHECK(f.has("session.wx_apply ok=1 host=3 mine=0 cmd=XForceWeather"));
     CHECK(f.has("session.wx_confirm ok=1 want=3"));
     CHECK(f.reqDur == 1e9);
-    auto countLog = [&](const std::string& sub) { int n = 0; for (auto& l : f.lines) if (l.find(sub) != std::string::npos) ++n; return n; };
+    auto countLog = [&](const std::string &sub) {
+        int n = 0;
+        for (auto &l : f.lines)
+            if (l.find(sub) != std::string::npos)
+                ++n;
+        return n;
+    };
     int locksBefore8 = countLog("session.wx_lock why=after_switch");
     f.reqDur = 42;
     f.rwx = 8; // DWO / non-emission: #E unset -> follows slot 8 AND locks selector
-    for (int i = 0; i < 10; i++) { keepFresh(f, 20.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f, 20.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.weather == 8);
     CHECK(f.reqDur == 1e9);
     CHECK(countLog("session.wx_lock why=after_switch") == locksBefore8 + 1);
     CHECK(f.has("session.wx_slot8 act=sync em_now=0"));
     f.reqDur = 42;
-    for (int i = 0; i < 12; i++) { keepFresh(f, 30.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 12; i++)
+    {
+        keepFresh(f, 30.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.reqDur == 1e9);
     f.x1["E"] = "1,1";
     f.reqDur = 42; // During real emission, slot 8 must NOT be locked
-    for (int i = 0; i < 12; i++) { keepFresh(f, 45.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 12; i++)
+    {
+        keepFresh(f, 45.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.reqDur == 42);
     f.x1.erase("E");
     f.rwx = 3;
-    for (int i = 0; i < 5; i++) { keepFresh(f, 60.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 5; i++)
+    {
+        keepFresh(f, 60.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.weather == 3);
     f.x1["E"] = "1,1";
     f.rwx = 8; // Emission active on host -> skips slot 8
-    for (int i = 0; i < 10; i++) { keepFresh(f, 70.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f, 70.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.weather == 3);
     CHECK(f.has("session.wx_slot8 act=skip em_now=1"));
     f.x1.erase("E");
     f.rwx = 7;
-    for (int i = 0; i < 10; i++) { keepFresh(f, 85.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f, 85.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.called("XForceWeather 7"));
     CHECK(f.has("em_mismatch=1"));
 
-    Fake f2; defaults(f2);
+    Fake f2;
+    defaults(f2);
     Session s2(f2);
     f2.rwx = 3;
     f2.weather = 3;
-    for (int i = 0; i < 10; i++) { keepFresh(f2, 2.0 + i); run(f2, s2, 1); }
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f2, 2.0 + i);
+        run(f2, s2, 1);
+    }
     f2.rwx = 4;
     f2.wxFail = true;
-    for (int i = 0; i < 8; i++) { keepFresh(f2, 20.0 + i); run(f2, s2, 1); }
-    auto count = [&](const std::string& s) { int n = 0; for (auto& c : f2.calls) n += c == s; return n; };
+    for (int i = 0; i < 8; i++)
+    {
+        keepFresh(f2, 20.0 + i);
+        run(f2, s2, 1);
+    }
+    auto count = [&](const std::string &s) {
+        int n = 0;
+        for (auto &c : f2.calls)
+            n += c == s;
+        return n;
+    };
     CHECK(count("XForceWeather 4") >= 1);
     int tries = (int)f2.calls.size();
-    for (int i = 0; i < 5; i++) { keepFresh(f2, 40.0 + i); run(f2, s2, 1); }
+    for (int i = 0; i < 5; i++)
+    {
+        keepFresh(f2, 40.0 + i);
+        run(f2, s2, 1);
+    }
     CHECK((int)f2.calls.size() == tries);
-    for (int i = 0; i < 25; i++) { keepFresh(f2, 100.0 + i); run(f2, s2, 1); }
+    for (int i = 0; i < 25; i++)
+    {
+        keepFresh(f2, 100.0 + i);
+        run(f2, s2, 1);
+    }
     CHECK((int)f2.calls.size() > tries);
     CHECK(count("XForceWeather 4") >= 2);
     CHECK(f2.has("session.wx_confirm ok=0 why=force_failed") && f2.has("retry_s=15"));
 }
 
-static void tWeatherDoubleEmission() {
-    auto countCall = [](const Fake& fx, const std::string& name) {
+static void tWeatherDoubleEmission()
+{
+    auto countCall = [](const Fake &fx, const std::string &name) {
         int n = 0;
-        for (auto& c : fx.calls) if (c == name) ++n;
+        for (auto &c : fx.calls)
+            if (c == name)
+                ++n;
         return n;
     };
-    auto countLog = [](const Fake& fx, const std::string& sub) {
+    auto countLog = [](const Fake &fx, const std::string &sub) {
         int n = 0;
-        for (auto& l : fx.lines) if (l.find(sub) != std::string::npos) ++n;
+        for (auto &l : fx.lines)
+            if (l.find(sub) != std::string::npos)
+                ++n;
         return n;
     };
 
     // (a) Run 8 root cause: Host sets rwx=7, #E lags 6.5s (0,0 -> 1,1).
     // Client runs weather 7 (>15s), exits 7->6 while Host still rwx=7 -> suppressed!
     {
-        Fake f; defaults(f);
+        Fake f;
+        defaults(f);
         Session s(f);
-        f.rwx = 3; f.weather = 3; f.x1["E"] = "0,0";
+        f.rwx = 3;
+        f.weather = 3;
+        f.x1["E"] = "0,0";
         double rt = 2.0;
-        for (int i = 0; i < 3; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 3; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         f.rwx = 7;
-        for (int i = 0; i < 7; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 7; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 7);
         f.x1["E"] = "1,1";
-        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 20; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         // Client naturally exits emission weather 7 -> 6 while Host is still rwx=7
         f.weather = 6;
-        for (int i = 0; i < 22; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 22; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 6);
         int supLogs = countLog(f, "session.wx_em7_suppress");
         CHECK(supLogs >= 2 && supLogs <= 4);
 
         // (d) Host exits 7 -> 3 and later starts brand-new Emission #2 -> allowed!
-        f.rwx = 3; f.x1["E"] = "0,1";
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.rwx = 3;
+        f.x1["E"] = "0,1";
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(f.weather == 3);
-        f.rwx = 7; f.x1["E"] = "1,2";
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.rwx = 7;
+        f.x1["E"] = "1,2";
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 2);
         CHECK(f.weather == 7);
     }
@@ -364,88 +758,158 @@ static void tWeatherDoubleEmission() {
     // (a2) Lagging #E:0,0->1,1 arriving within 30s AFTER em7Done latched is absorbed
     // (does not re-trigger), while a subsequent new emission #2 IS allowed.
     {
-        Fake f; defaults(f);
+        Fake f;
+        defaults(f);
         Session s(f);
-        f.rwx = 7; f.weather = 3; f.x1["E"] = "0,0";
+        f.rwx = 7;
+        f.weather = 3;
+        f.x1["E"] = "0,0";
         double rt = 2.0;
-        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 20; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 7);
         f.weather = 6;
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         f.x1["E"] = "1,1"; // lagged #E flips ON 5s after latch -> absorbed
-        for (int i = 0; i < 10; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 10; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 6);
         // Back-to-back emission #2 without rwx leaving 7 -> resets latch & fires!
         f.x1["E"] = "0,1";
-        for (int i = 0; i < 2; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 2; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         f.x1["E"] = "1,2";
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 2);
         CHECK(f.weather == 7);
     }
 
     // (b) fresh save reload while Host rwx=7 must NOT false-latch em7Done
     {
-        Fake f; defaults(f);
+        Fake f;
+        defaults(f);
         Session s(f);
-        f.rwx = 7; f.weather = 3; f.x1["E"] = "1,1";
+        f.rwx = 7;
+        f.weather = 3;
+        f.x1["E"] = "1,1";
         double rt = 2.0;
-        for (int i = 0; i < 20; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 20; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 7);
         // Simulate save reload: new pawn address and non-7 weather
         f.pawn = 2000;
         f.weather = 3;
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 2);
         CHECK(f.weather == 7);
     }
 
     // (c) early flicker (<15s) clears em7Active/em7Since without latching
     {
-        Fake f; defaults(f);
+        Fake f;
+        defaults(f);
         Session s(f);
-        f.rwx = 7; f.weather = 3; f.x1["E"] = "1,1";
+        f.rwx = 7;
+        f.weather = 3;
+        f.x1["E"] = "1,1";
         double rt = 2.0;
-        for (int i = 0; i < 6; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 6; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 1);
         CHECK(f.weather == 7);
         // Flicker out after 6s (<15s) -> must NOT latch; must retry and clear stale em7Since
         f.weather = 3;
-        for (int i = 0; i < 4; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 4; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 2);
         CHECK(f.weather == 7);
         // Stay 10s (<15s from new em7Since, even though >15s from first entry) and flicker again
-        for (int i = 0; i < 8; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 8; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         f.weather = 3;
-        for (int i = 0; i < 4; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 4; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(countCall(f, "XForceWeather 7") == 3);
         CHECK(f.weather == 7);
     }
 
     // (e) emTick() emstart=1 guard: E.seenK == E.hk prevents re-starting same Host emission
     {
-        Fake f; defaults(f);
+        Fake f;
+        defaults(f);
         f.setNum("emstart", 1);
         Session s(f);
         double rt = 2.0;
-        f.x1["E"] = "0,0"; f.emActive = 0;
-        for (int i = 0; i < 3; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.x1["E"] = "0,0";
+        f.emActive = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         // Both Host and Client enter emission #1 (e.g. via weather 7)
-        f.x1["E"] = "1,1"; f.emActive = 1;
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        f.x1["E"] = "1,1";
+        f.emActive = 1;
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         // Client emission finishes while Host #E is still 1,1 -> must NOT call XStartEmission!
         f.emActive = 0;
-        for (int i = 0; i < 5; ++i) { keepFresh(f, rt += 1.0); run(f, s, 1); }
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
         CHECK(!f.called("XStartEmission"));
     }
 }
 
-static void tSynctime() {
-    Fake f; defaults(f);
+static void tSynctime()
+{
+    Fake f;
+    defaults(f);
     f.setNum("synctime", 1);
     f.setNum("syncthresh", 600);
     f.setNum("syncgap", 30);
@@ -463,16 +927,23 @@ static void tSynctime() {
     CHECK(f.calls.empty());
 
     // Host calls fastTime() every 1 s in tick1000
-    Fake h; defaults(h);
+    Fake h;
+    defaults(h);
     h.isHost = true;
     Session sh(h);
     h.readClockCalls = 0;
-    for (int i = 0; i < 4; ++i) { h.t += 1.0; sh.tick1000(); }
+    for (int i = 0; i < 4; ++i)
+    {
+        h.t += 1.0;
+        sh.tick1000();
+    }
     CHECK(h.readClockCalls == 4);
 }
 
-static void tSynctimeAhead() {
-    Fake f; defaults(f);
+static void tSynctimeAhead()
+{
+    Fake f;
+    defaults(f);
     f.setNum("synctime", 1);
     f.setNum("syncthresh", 600);
     f.setNum("syncgap", 30);
@@ -495,8 +966,10 @@ static void tSynctimeAhead() {
     CHECK(f.called("SetTime 10:0:0 w"));
 }
 
-static void tSynctimeStale() {
-    Fake f; defaults(f);
+static void tSynctimeStale()
+{
+    Fake f;
+    defaults(f);
     f.setNum("synctime", 1);
     f.setNum("syncthresh", 90);
     f.setNum("syncback", 1);
@@ -510,8 +983,10 @@ static void tSynctimeStale() {
     CHECK(!f.called("SetTime"));
 }
 
-static void tNoPause() {
-    Fake f; defaults(f);
+static void tNoPause()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 5);
     f.paused = true;
@@ -538,13 +1013,19 @@ static void tNoPause() {
     f.alive = true;
     f.paused = false;
     int n = 0;
-    for (int i = 0; i < 40; i++) { f.paused = true; run(f, s, 0.1); n++; }
+    for (int i = 0; i < 40; i++)
+    {
+        f.paused = true;
+        run(f, s, 0.1);
+        n++;
+    }
     CHECK(f.has("session.nopause act=hold why=rate_limit"));
     f.calls.clear();
     f.paused = true;
     run(f, s, 1);
     CHECK(!f.called("SetGamePaused"));
-    Fake g; defaults(g);
+    Fake g;
+    defaults(g);
     g.setNum("nopause", 0);
     Session s2(g);
     run(g, s2, 5);
@@ -559,24 +1040,34 @@ static void tNoPause() {
     CHECK(!f.called("SetGamePaused"));
 }
 
-static std::string peerSl(int seq, char st, double h, long long ts, int aseq, long long ats, char ans) {
+static std::string peerSl(int seq, char st, double h, long long ts, int aseq, long long ats, char ans)
+{
     char b[200];
     snprintf(b, sizeof b, "%d,%c,%.2f,%lld,%d,%lld,%c", seq, st, h, ts, aseq, ats, ans);
     return b;
 }
 
-static long long mineTs(Session& s) {
+static long long mineTs(Session &s)
+{
     std::string o = s.outTail();
     size_t p = o.find("#SL:");
-    if (p == std::string::npos) return 0;
+    if (p == std::string::npos)
+        return 0;
     int c = 0;
     size_t i = p;
-    while (c < 3 && i < o.size()) { if (o[i] == ',') c++; i++; }
+    while (c < 3 && i < o.size())
+    {
+        if (o[i] == ',')
+            c++;
+        i++;
+    }
     return atoll(o.c_str() + i);
 }
 
-static void tSleepStarter() {
-    Fake f; defaults(f);
+static void tSleepStarter()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 3);
     f.clk.gs = 150 * 10;
@@ -601,8 +1092,10 @@ static void tSleepStarter() {
     CHECK(!f.called("SetTime"));
 }
 
-static void tSleepAllConfirm() {
-    Fake f; defaults(f);
+static void tSleepAllConfirm()
+{
+    Fake f;
+    defaults(f);
     f.isHost = true;
     f.nviews = 3;
     f.vstate[1] = 1;
@@ -642,8 +1135,10 @@ static void tSleepAllConfirm() {
     CHECK(f.has("session.sleep_done seq=1"));
 }
 
-static void tSleepOneRefuses() {
-    Fake f; defaults(f);
+static void tSleepOneRefuses()
+{
+    Fake f;
+    defaults(f);
     f.isHost = true;
     f.nviews = 3;
     f.vstate[1] = 1;
@@ -664,8 +1159,10 @@ static void tSleepOneRefuses() {
     CHECK(f.has("session.sleep_undo") && f.has("why=seq_1_busy_dialog_or_cinematic_pid_2"));
 }
 
-static void tSleepHubFollower() {
-    Fake f; defaults(f);
+static void tSleepHubFollower()
+{
+    Fake f;
+    defaults(f);
     f.nviews = 3;
     f.mypid = 2;
     f.vstate[1] = 1;
@@ -683,8 +1180,10 @@ static void tSleepHubFollower() {
     CHECK(f.has("session.sleep_req act=supersede seq=3 prev_seq=3"));
 }
 
-static void tSleepRefused() {
-    Fake f; defaults(f);
+static void tSleepRefused()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 3);
     f.clk.gs = 1500;
@@ -703,8 +1202,10 @@ static void tSleepRefused() {
     CHECK(s.outTail().find("#SL:1,C,") != std::string::npos);
 }
 
-static void tSleepNoAnswer() {
-    Fake f; defaults(f);
+static void tSleepNoAnswer()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 3);
     f.sleeping = true;
@@ -713,8 +1214,10 @@ static void tSleepNoAnswer() {
     CHECK(f.has("session.sleep_timeout seq=1 lim_s=15"));
 }
 
-static void tSleepFollower() {
-    Fake f; defaults(f);
+static void tSleepFollower()
+{
+    Fake f;
+    defaults(f);
     f.isHost = true;
     Session s(f);
     run(f, s, 3);
@@ -738,8 +1241,10 @@ static void tSleepFollower() {
     CHECK(f.has("session.sleep_follow act=expire") == false);
 }
 
-static void tSleepFollowerBusy() {
-    Fake f; defaults(f);
+static void tSleepFollowerBusy()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 3);
     f.lock = "dialog";
@@ -751,8 +1256,10 @@ static void tSleepFollowerBusy() {
     CHECK(s.outTail().find(",B") != std::string::npos);
 }
 
-static void tSleepFollowerNative() {
-    Fake f; defaults(f);
+static void tSleepFollowerNative()
+{
+    Fake f;
+    defaults(f);
     f.setNum("sleepmode", 1);
     Session s(f);
     run(f, s, 3);
@@ -768,8 +1275,10 @@ static void tSleepFollowerNative() {
     CHECK(s.outTail().find(",D") != std::string::npos);
 }
 
-static void tSleepTie() {
-    Fake f; defaults(f);
+static void tSleepTie()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 3);
     f.sleeping = true;
@@ -780,11 +1289,17 @@ static void tSleepTie() {
     CHECK(f.has("session.sleep_req act=tie"));
 }
 
-static void tBeds() {
-    Fake f; defaults(f);
+static void tBeds()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
-    Bed b1; b1.key = "BP_Bed_C_1"; b1.cur = 3;
-    Bed b2; b2.key = "Default__BP_Bed_C"; b2.cur = 3;
+    Bed b1;
+    b1.key = "BP_Bed_C_1";
+    b1.cur = 3;
+    Bed b2;
+    b2.key = "Default__BP_Bed_C";
+    b2.cur = 3;
     f.bedList = {b1, b2};
     run(f, s, 3);
     f.x1["SB"] = "B";
@@ -798,8 +1313,10 @@ static void tBeds() {
     CHECK(f.has("session.sleep_bed act=unlock ok_n=1 total=1"));
 }
 
-static void tHostcfg() {
-    Fake h; defaults(h);
+static void tHostcfg()
+{
+    Fake h;
+    defaults(h);
     h.isHost = true;
     h.setNum("lead", 1);
     h.setNum("qsync", 1);
@@ -816,9 +1333,11 @@ static void tHostcfg() {
     CHECK(out.find("vaultmodsub=1") != std::string::npos);
     CHECK(out.find("vaultmodsub_deny=PIR_ModWorldSubSystem_StashRework_C,Other_Sub_Cbadstrip") != std::string::npos);
     CHECK(out.find("reviveextra=Medkit_Army,Bandage:2drop") != std::string::npos);
-    CHECK(out.find("bad#") == std::string::npos && out.find(";bad") == std::string::npos && out.find(";drop") == std::string::npos);
+    CHECK(out.find("bad#") == std::string::npos && out.find(";bad") == std::string::npos &&
+          out.find(";drop") == std::string::npos);
 
-    Fake c; defaults(c);
+    Fake c;
+    defaults(c);
     c.setNum("lead", 0);
     c.setNum("qsync", 1);
     c.setStr("difficulty", "Medium");
@@ -834,7 +1353,8 @@ static void tHostcfg() {
     CHECK(c.flags["reviveextra"].s == "Medkit_Army,Bandage:2drop");
     // Verify #H: still strips commas via cleanNum()
     h.mver = "v37-b53,bad";
-    CHECK(sh.outHello().find("v37-b53bad") != std::string::npos && sh.outHello().find("v37-b53,bad") == std::string::npos);
+    CHECK(sh.outHello().find("v37-b53bad") != std::string::npos &&
+          sh.outHello().find("v37-b53,bad") == std::string::npos);
     h.mver = "v37-b53";
     // Restore original client assertions on explicit payload
     c.setNum("lead", 0);
@@ -846,7 +1366,9 @@ static void tHostcfg() {
     CHECK(!c.flags.count("zzz"));
     CHECK(c.has("session.hostcfg_adopt ok=1 key=lead from=0 to=1 own=0"));
     CHECK(c.has("session.hostcfg_build ok=1"));
-    Val fv; fv.t = 1; fv.n = 0;
+    Val fv;
+    fv.t = 1;
+    fv.n = 0;
     c.flags["lead"] = fv;
     sc.onFlagChanged("lead", fv);
     CHECK(c.flags["lead"].n == 1);
@@ -859,18 +1381,25 @@ static void tHostcfg() {
     CHECK(c.has("session.hostcfg_build ok=0 why=build_mismatch"));
     c.x1.erase("HC");
     // Latched #HC delivered via on_tag must survive subsequent #HC-less snapshots before hcTick runs.
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 6; i++)
+    {
         keepFresh(c, 450.0 + i * 2.5);
         sc.onHc("cafe0000;qsync=1");
         run(c, sc, 2.5);
     }
     CHECK(!c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
-    for (int i = 0; i < 12; i++) { keepFresh(c, 500.0 + i); run(c, sc, 1); }
+    for (int i = 0; i < 12; i++)
+    {
+        keepFresh(c, 500.0 + i);
+        run(c, sc, 1);
+    }
     CHECK(c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
 }
 
-static void tPeer() {
-    Fake f; defaults(f);
+static void tPeer()
+{
+    Fake f;
+    defaults(f);
     f.mver = "v37-b53";
     Session s(f);
     run(f, s, 1);
@@ -889,7 +1418,8 @@ static void tPeer() {
     CHECK(!f.shown("The other stalker is back in the Zone!"));
     CHECK(f.has("session.peer_session pid=0 view=0 n=2 relaunch=1"));
     CHECK(f.newsess == 2);
-    Fake g; defaults(g);
+    Fake g;
+    defaults(g);
     g.ri.hello = "client,v1,b1,Easy,DDD";
     Session s2(g);
     run(g, s2, 1);
@@ -897,33 +1427,39 @@ static void tPeer() {
     CHECK(g.shown("Two stalkers calling, nobody answering: both games are set as client!"));
     CHECK(g.has("session.peer_ver ok=0 why=mod_mismatch pid=0 view=0 here=v37-b53 there=v1"));
     CHECK(g.has("session.peer_ver ok=0 why=core_mismatch pid=0 view=0 here=b205 there=b1"));
-    Fake h; defaults(h);
+    Fake h;
+    defaults(h);
     h.ri.hello = "host,v37-b53,b205,Medium,AAA";
     Session s3(h);
     run(h, s3, 1);
     CHECK(h.has("session.peer_hello ok=1 why=loopback"));
     CHECK(s3.outHello() == "#H:client,v37-b53,b205,Medium,AAA");
-    Fake k; defaults(k);
+    Fake k;
+    defaults(k);
     k.ri.hello = "";
     Session s4(k);
     run(k, s4, 1);
     CHECK(k.has("session.peer_hello ok=0 why=no_hello"));
 }
 
-static void tManifest() {
-    Fake f; defaults(f);
+static void tManifest()
+{
+    Fake f;
+    defaults(f);
     f.ri.manifest = f.manifest;
     Session s(f);
     run(f, s, 1);
     CHECK(f.has("session.mod ok=1 pid=0 view=0 manifest=" + f.manifest));
-    Fake g; defaults(g);
+    Fake g;
+    defaults(g);
     g.ri.manifest = "1,xxh64,9,0123456789ABCDEF";
     Session s2(g);
     run(g, s2, 1);
     CHECK(g.has("session.mod ok=0 why=manifest_mismatch"));
     CHECK(g.has("strict=0"));
     CHECK(g.has("fallback=whitelist"));
-    Fake h; defaults(h);
+    Fake h;
+    defaults(h);
     Session s3(h);
     run(h, s3, 1);
     CHECK(!h.has("why=no_manifest"));
@@ -931,7 +1467,8 @@ static void tManifest() {
     CHECK(h.has("session.mod ok=0 why=no_manifest"));
     CHECK(h.has("fallback=whitelist"));
     CHECK(s3.outManifest() == h.manifest);
-    Fake k; defaults(k);
+    Fake k;
+    defaults(k);
     k.manifest = "1,xxh64,3,AAAAAAAAAAAAAAAA";
     k.detail = "F;Content/Paks/~mods/mine.pak=1111111111111111;"
                "Binaries/Win64/ue4ss/Mods/shared/changed.lua=2222222222222222;"
@@ -947,13 +1484,19 @@ static void tManifest() {
     CHECK(k.has("there_only=Content/Paks/~mods/theirs.pak"));
     CHECK(k.has("changed=Binaries/Win64/ue4ss/Mods/shared/changed.lua"));
     CHECK(!k.has("gone/no.txt"));
-    std::string safe = moddetail::safe_path("Binaries\\Mods\\Mod #1|" "\xC3\xA9" ".lua");
+    std::string safe = moddetail::safe_path("Binaries\\Mods\\Mod #1|"
+                                            "\xC3\xA9"
+                                            ".lua");
     CHECK(safe.find('\\') == std::string::npos);
     CHECK(safe.find('#') == std::string::npos);
     CHECK(safe.find('|') == std::string::npos);
-    for (unsigned char c : safe) CHECK(c >= 0x20 && c < 0x7F);
-    CHECK(moddetail::unescape_path(safe) == "Binaries/Mods/Mod #1|" "\xC3\xA9" ".lua");
-    Fake x; defaults(x);
+    for (unsigned char c : safe)
+        CHECK(c >= 0x20 && c < 0x7F);
+    CHECK(moddetail::unescape_path(safe) == "Binaries/Mods/Mod #1|"
+                                            "\xC3\xA9"
+                                            ".lua");
+    Fake x;
+    defaults(x);
     x.manifest = "1,xxh64,1,CCCCCCCCCCCCCCCC";
     x.detail = "F;A/B=1111;";
     x.ri.manifest = "1,xxh64,1,DDDDDDDDDDDDDDDD";
@@ -961,7 +1504,8 @@ static void tManifest() {
     Session s5(x);
     run(x, s5, 1);
     CHECK(x.has("why=granularity_mismatch"));
-    Fake y; defaults(y);
+    Fake y;
+    defaults(y);
     y.manifest = "1,xxh64,1,EEEEEEEEEEEEEEEE";
     y.detail = "T;A=1=3333;";
     y.ri.manifest = "1,xxh64,1,FFFFFFFFFFFFFFFF";
@@ -972,9 +1516,11 @@ static void tManifest() {
     CHECK(y.has("truncated=1"));
 }
 
-static void tModDetailVariants() {
+static void tModDetailVariants()
+{
     std::vector<std::string> lines;
-    for (int i = 0; i < 4; ++i) lines.push_back("Binaries\\Win64\\ue4ss\\Mods\\mod0\\file" + std::to_string(i) + ".lua\t12\t0123456789abcdef");
+    for (int i = 0; i < 4; ++i)
+        lines.push_back("Binaries\\Win64\\ue4ss\\Mods\\mod0\\file" + std::to_string(i) + ".lua\t12\t0123456789abcdef");
     auto v = moddetail::build(lines, 700);
     CHECK(v.fullComplete);
     CHECK(v.full.rfind("F;", 0) == 0 && v.group.rfind("G;", 0) == 0);
@@ -983,68 +1529,74 @@ static void tModDetailVariants() {
     CHECK(moddetail::pick(v, (int)v.full.size() + 4) == v.full);
     CHECK(moddetail::pick(v, (int)v.group.size() + 4) == v.group);
     CHECK(moddetail::pick(v, 8).empty());
-    for (auto& s : {v.full, v.group, v.shortv}) CHECK(!s.empty() && s.back() == ';');
+    for (auto &s : {v.full, v.group, v.shortv})
+        CHECK(!s.empty() && s.back() == ';');
     // a cap smaller than the first record must not produce a cut record
     auto w = moddetail::build(lines, 20);
     CHECK(!w.fullComplete && w.full.empty());
     CHECK(!w.group.empty() && w.group.back() == ';');
     CHECK(moddetail::build(std::vector<std::string>{}, 700).full.empty());
 
-    Fake f; defaults(f);
+    Fake f;
+    defaults(f);
     f.detail = "F;A=1;";
     Session s(f);
     f.t = 100.0;
-    CHECK(!s.outManifestDetail().empty());          // pulse 1 start
+    CHECK(!s.outManifestDetail().empty()); // pulse 1 start
     f.t = 100.15;
-    CHECK(!s.outManifestDetail().empty());          // pulse 1 width
+    CHECK(!s.outManifestDetail().empty()); // pulse 1 width
     f.t = 100.5;
-    CHECK(s.outManifestDetail().empty());           // gap after pulse 1
+    CHECK(s.outManifestDetail().empty()); // gap after pulse 1
     f.t = 101.05;
-    CHECK(!s.outManifestDetail().empty());          // pulse 2
+    CHECK(!s.outManifestDetail().empty()); // pulse 2
     f.t = 101.5;
-    CHECK(s.outManifestDetail().empty());           // gap after pulse 2
+    CHECK(s.outManifestDetail().empty()); // gap after pulse 2
     f.t = 102.05;
-    CHECK(!s.outManifestDetail().empty());          // pulse 3
+    CHECK(!s.outManifestDetail().empty()); // pulse 3
     f.t = 104.0;
-    CHECK(s.outManifestDetail().empty());           // burst over, next at +30 s
+    CHECK(s.outManifestDetail().empty()); // burst over, next at +30 s
     f.t = 106.0;
     CHECK(s.outManifestDetail().empty());
     f.t = 131.0;
-    CHECK(!s.outManifestDetail().empty());          // periodic pulse start
+    CHECK(!s.outManifestDetail().empty()); // periodic pulse start
     f.t = 131.15;
-    CHECK(!s.outManifestDetail().empty());          // periodic pulse 0.20s width
+    CHECK(!s.outManifestDetail().empty()); // periodic pulse 0.20s width
     f.t = 131.3;
-    CHECK(s.outManifestDetail().empty());           // periodic pulse ended
+    CHECK(s.outManifestDetail().empty()); // periodic pulse ended
 
-    Fake b; defaults(b);
+    Fake b;
+    defaults(b);
     b.detail = "F;BIG;";
     b.modBudget = 12;
     Session sb(b);
     b.t = 100;
-    CHECK(sb.outManifestDetail() == "G;MID");       // budget picked the smaller variant
+    CHECK(sb.outManifestDetail() == "G;MID"); // budget picked the smaller variant
     b.modBudget = 4;
     b.t = 100.1;
     CHECK(sb.outManifestDetail() == "S;");
 
-    Fake n; defaults(n);
+    Fake n;
+    defaults(n);
     n.detail = "F;A=1;";
     Session sn(n);
     n.t = 100;
-    CHECK(!sn.outManifestDetail().empty());         // initial burst
+    CHECK(!sn.outManifestDetail().empty()); // initial burst
     n.t = 110;
-    CHECK(sn.outManifestDetail().empty());          // burst over, next at +30 s
+    CHECK(sn.outManifestDetail().empty()); // burst over, next at +30 s
     n.t = 200;
-    CHECK(!sn.outManifestDetail().empty());         // periodic
+    CHECK(!sn.outManifestDetail().empty()); // periodic
     n.t = 201;
     CHECK(sn.outManifestDetail().empty());
-    n.ri.sid = "S2";                                // the other side relaunched
+    n.ri.sid = "S2"; // the other side relaunched
     n.ri.recv = n.t;
     run(n, sn, 0.3);
-    CHECK(!sn.outManifestDetail().empty());         // new session re-bursts
+    CHECK(!sn.outManifestDetail().empty()); // new session re-bursts
 }
 
-static void tPeerLocalEnd() {
-    Fake f; defaults(f);
+static void tPeerLocalEnd()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 1);
     CHECK(f.has("session.peer_up pid=0 view=0 n=1"));
@@ -1055,7 +1607,8 @@ static void tPeerLocalEnd() {
     CHECK(!f.has("session.peer_left"));
     CHECK(!f.shown("closed the game"));
     CHECK(!f.shown("left (no response)"));
-    Fake g; defaults(g);
+    Fake g;
+    defaults(g);
     Session s2(g);
     run(g, s2, 1);
     g.ri.left = true;
@@ -1070,8 +1623,10 @@ static void tPeerLocalEnd() {
     CHECK(g.shown("The other stalker is back in the Zone!"));
 }
 
-static void tClockFields() {
-    Fake f; defaults(f);
+static void tClockFields()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     f.clk.gs = 150 * 3;
     f.clk.wt = 7200;
@@ -1085,18 +1640,28 @@ static void tClockFields() {
     CHECK(f.called("SetTime 12:30:0 g"));
 }
 
-static void tEmissionCineKeep() {
-    Fake f; defaults(f);
+static void tEmissionCineKeep()
+{
+    Fake f;
+    defaults(f);
     Session s(f);
     run(f, s, 1);
     f.emActive = 1;
     f.pawn = 2000;
-    for (int i = 0; i < 40; i++) { keepFresh(f, 5.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 40; i++)
+    {
+        keepFresh(f, 5.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.called("Unkillable GUID1 1"));
     CHECK(s.emGod());
     f.frozen = true;
     f.emActive = 0;
-    for (int i = 0; i < 200; i++) { keepFresh(f, 100.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 200; i++)
+    {
+        keepFresh(f, 100.0 + i);
+        run(f, s, 1);
+    }
     CHECK(f.has("session.em_protect act=end"));
     CHECK(!f.called("Unkillable GUID1 0"));
     CHECK(!s.emGod());
@@ -1112,7 +1677,8 @@ static void tNet2()
     Session sh(h);
     run(h, sh, 1);
     std::string a = sh.outHc();
-    CHECK(a.find("#HC:deadbeef;") == 0 && a.find("lead=1") != std::string::npos && a.find("difficulty=Hard") != std::string::npos);
+    CHECK(a.find("#HC:deadbeef;") == 0 && a.find("lead=1") != std::string::npos &&
+          a.find("difficulty=Hard") != std::string::npos);
     CHECK(sh.outHc().empty());
     run(h, sh, 1);
     CHECK(sh.outHc().empty());
@@ -1149,11 +1715,19 @@ static void tClock()
     run(f, s, 0.5);
     std::string ck = s.outClock();
     CHECK(ck.compare(0, 4, "#CK:") == 0);
-    if (ck.compare(0, 4, "#CK:") != 0) return;
+    if (ck.compare(0, 4, "#CK:") != 0)
+        return;
     std::string rest = ck.substr(4);
     std::vector<std::string> p;
     size_t at = 0;
-    for (;;) { size_t q = rest.find(',', at); p.push_back(rest.substr(at, q == std::string::npos ? std::string::npos : q - at)); if (q == std::string::npos) break; at = q + 1; }
+    for (;;)
+    {
+        size_t q = rest.find(',', at);
+        p.push_back(rest.substr(at, q == std::string::npos ? std::string::npos : q - at));
+        if (q == std::string::npos)
+            break;
+        at = q + 1;
+    }
     CHECK(p.size() == 3);
     long long t0 = std::atoll(p[1].c_str()), w0 = std::atoll(p[2].c_str());
     f.t += 0.1;
@@ -1161,7 +1735,8 @@ static void tClock()
     long long w3 = f.wall;
     long long t1 = t0 + 1050, t2 = t3 + 1000;
     long long w1 = w0 + 1050, w2 = w3 + 1000;
-    f.x1["CR"] = p[0] + "," + std::to_string(t1) + "," + std::to_string(t2) + "," + std::to_string(w1) + "," + std::to_string(w2);
+    f.x1["CR"] = p[0] + "," + std::to_string(t1) + "," + std::to_string(t2) + "," + std::to_string(w1) + "," +
+                 std::to_string(w2);
     s.tick100();
     std::string st = s.clockState();
     CHECK(st.find("valid=1") != std::string::npos);
@@ -1179,18 +1754,27 @@ static void tClock()
     s.tick100();
     std::string ckSlip = s.outClock();
     CHECK(ckSlip.compare(0, 4, "#CK:") == 0);
-    if (ckSlip.compare(0, 4, "#CK:") == 0) {
+    if (ckSlip.compare(0, 4, "#CK:") == 0)
+    {
         std::string r = ckSlip.substr(4);
         std::vector<std::string> ps;
         size_t p0 = 0;
-        for (;;) { size_t z = r.find(',', p0); ps.push_back(r.substr(p0, z == std::string::npos ? std::string::npos : z - p0)); if (z == std::string::npos) break; p0 = z + 1; }
+        for (;;)
+        {
+            size_t z = r.find(',', p0);
+            ps.push_back(r.substr(p0, z == std::string::npos ? std::string::npos : z - p0));
+            if (z == std::string::npos)
+                break;
+            p0 = z + 1;
+        }
         long long st0 = std::atoll(ps[1].c_str()), sw0 = std::atoll(ps[2].c_str());
         f.t += 0.25;
         f.wall += 250;
         long long st3 = (long long)std::llround(f.t * 1000.0);
         long long sw3 = f.wall;
         // Asymmetric 200 ms RTT sample (t1=t0+1200, t2=t3+1000 => offset=1100, skew=-1100, rtt=200 > 50).
-        f.x1["CR"] = ps[0] + "," + std::to_string(st0 + 1200) + "," + std::to_string(st3 + 1000) + "," + std::to_string(sw0 + 1200) + "," + std::to_string(sw3 + 1000);
+        f.x1["CR"] = ps[0] + "," + std::to_string(st0 + 1200) + "," + std::to_string(st3 + 1000) + "," +
+                     std::to_string(sw0 + 1200) + "," + std::to_string(sw3 + 1000);
         s.tick100();
         std::string stSlip = s.clockState();
         CHECK(stSlip.find("rtt_ms=50") != std::string::npos);
@@ -1205,14 +1789,22 @@ static void tClock()
     std::string r2 = ck2.substr(4);
     std::vector<std::string> q;
     at = 0;
-    for (;;) { size_t z = r2.find(',', at); q.push_back(r2.substr(at, z == std::string::npos ? std::string::npos : z - at)); if (z == std::string::npos) break; at = z + 1; }
+    for (;;)
+    {
+        size_t z = r2.find(',', at);
+        q.push_back(r2.substr(at, z == std::string::npos ? std::string::npos : z - at));
+        if (z == std::string::npos)
+            break;
+        at = z + 1;
+    }
     long long u0 = std::atoll(q[1].c_str()), v0 = std::atoll(q[2].c_str());
     g.t += 0.1;
     long long u3 = (long long)std::llround(g.t * 1000.0);
     long long v3 = g.wall;
     long long u1 = u0, u2 = u3 - 150;
     long long v1 = v0, v2 = v3 - 150;
-    g.x1["CR"] = q[0] + "," + std::to_string(u1) + "," + std::to_string(u2) + "," + std::to_string(v1) + "," + std::to_string(v2);
+    g.x1["CR"] = q[0] + "," + std::to_string(u1) + "," + std::to_string(u2) + "," + std::to_string(v1) + "," +
+                 std::to_string(v2);
     s2.tick100();
     std::string st2 = s2.clockState();
     CHECK(st2.find("valid=1") != std::string::npos);
@@ -1224,7 +1816,11 @@ static void tClock()
     s2.tick100();
     CHECK(g.has("session.time_reset why=wall_jump"));
     g.x1.erase("CR");
-    for (int i = 0; i < 130; i++) { g.t += 1.0; s2.tick100(); }
+    for (int i = 0; i < 130; i++)
+    {
+        g.t += 1.0;
+        s2.tick100();
+    }
     CHECK(!s2.sentinelPeer(v0, sp));
 }
 
@@ -1262,12 +1858,13 @@ static void tBudget()
 static void tRegressions()
 {
     // CRIT-2: live fset invoking onFlagChanged must not re-enter or drop host-adopted difficulty.
-    Fake f; defaults(f);
+    Fake f;
+    defaults(f);
     f.isHost = false;
     f.setStr("difficulty", "Easy");
     f.x1["HC"] = "deadbeef;difficulty=Hard";
     Session s(f);
-    f.onFset = [&](const std::string& k, const Val& v) { s.onFlagChanged(k, v); };
+    f.onFset = [&](const std::string &k, const Val &v) { s.onFlagChanged(k, v); };
     run(f, s, 1);
     CHECK(f.fstr("difficulty", "") == "Hard");
     CHECK(s.hcAdopted("difficulty"));
@@ -1283,7 +1880,8 @@ static void tRegressions()
     CHECK(!s.hcAdopted("difficulty"));
 
     // Per-view #CK/#CR isolation + invalid nonce rejection.
-    Fake g; defaults(g);
+    Fake g;
+    defaults(g);
     g.isHost = true;
     g.nviews = 2;
     g.vstate[1] = 1;
@@ -1300,7 +1898,8 @@ static void tRegressions()
 
 static void tEmissionHygiene()
 {
-    Fake f; defaults(f);
+    Fake f;
+    defaults(f);
     f.emOk = false;
     Session s(f);
     // emSaveBegin is a no-op when !paused (never overrides story-quest pauses)
@@ -1311,7 +1910,11 @@ static void tEmissionHygiene()
     CHECK(!s.emPaused());
     f.emOk = true;
     f.calls.clear();
-    for (int i = 0; i < 6; ++i) { keepFresh(f, 10.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 6; ++i)
+    {
+        keepFresh(f, 10.0 + i);
+        run(f, s, 1);
+    }
     CHECK(s.emPaused());
     CHECK(f.has("session.em_pause ok=1 act=retry n=1"));
     // Save-time unpause / re-pause cycle
@@ -1330,7 +1933,11 @@ static void tEmissionHygiene()
     // 12 s safety timeout cap
     f.calls.clear();
     CHECK(s.emSaveBegin("csave"));
-    for (int i = 0; i < 14; ++i) { keepFresh(f, 30.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 14; ++i)
+    {
+        keepFresh(f, 30.0 + i);
+        run(f, s, 1);
+    }
     CHECK(!s.emSaveHeld());
     CHECK(s.emPaused());
     CHECK(f.has("session.em_save_end ok=1 why=timeout_12s"));
@@ -1344,7 +1951,11 @@ static void tEmissionHygiene()
     CHECK(!s.emPaused());
     // Host role transition releases client pause
     f.setNum("emsync", 1);
-    for (int i = 0; i < 2; ++i) { keepFresh(f, 60.0 + i); run(f, s, 1); }
+    for (int i = 0; i < 2; ++i)
+    {
+        keepFresh(f, 60.0 + i);
+        run(f, s, 1);
+    }
     CHECK(s.emPaused());
     f.isHost = true;
     run(f, s, 2);
@@ -1357,7 +1968,8 @@ static void tEmissionHygiene()
     CHECK(st.find("wt_back_blk=") != std::string::npos);
 }
 
-int main() {
+int main()
+{
     tPeer();
     tManifest();
     tModDetailVariants();

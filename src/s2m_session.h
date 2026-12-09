@@ -7,28 +7,36 @@
 #include <string>
 #include <vector>
 
-namespace s2m {
+namespace s2m
+{
 
-struct Val {
+struct Val
+{
     int t = 0;
     double n = 0;
     std::string s;
     std::string str() const;
-    bool operator==(const Val& o) const { return t == o.t && n == o.n && s == o.s; }
+    bool operator==(const Val &o) const
+    {
+        return t == o.t && n == o.n && s == o.s;
+    }
 };
 
-struct Clock {
+struct Clock
+{
     double gs = 0;
     double gt = 0;
     std::optional<double> wt;
 };
 
-struct Bed {
+struct Bed
+{
     std::string key;
     int cur = -1;
 };
 
-struct RemoteInfo {
+struct RemoteInfo
+{
     double recv = 0;
     std::optional<double> t;
     std::string sid;
@@ -40,46 +48,92 @@ struct RemoteInfo {
     bool local = false;
 };
 
-struct RemotePos {
+struct RemotePos
+{
     double x = 0, y = 0, z = 0, yaw = 0, recv = 0;
 };
 
-enum class SetTime { NoMgr, Fail, Ok };
+enum class SetTime
+{
+    NoMgr,
+    Fail,
+    Ok
+};
 
-class SessionEnv {
-public:
-    virtual ~SessionEnv() {}
+class SessionEnv
+{
+  public:
+    virtual ~SessionEnv()
+    {
+    }
     virtual double clock() = 0;
     virtual long long unixTime() = 0;
     // Wall clock in milliseconds. The default keeps old test environments working;
     // the game environment overrides it with the precise system clock.
-    virtual long long wallMs() { return unixTime() * 1000; }
-    virtual void log(const std::string& line) = 0;
-    virtual void log(nola::LogLevel, const std::string& line) { log(line); }
-    virtual void screen(const char*, const std::string&, double) {}
-    virtual void screenClear(const char*) {}
+    virtual long long wallMs()
+    {
+        return unixTime() * 1000;
+    }
+    virtual void log(const std::string &line) = 0;
+    virtual void log(nola::LogLevel, const std::string &line)
+    {
+        log(line);
+    }
+    virtual void screen(const char *, const std::string &, double)
+    {
+    }
+    virtual void screenClear(const char *)
+    {
+    }
     virtual bool host() = 0;
-    virtual bool coop() { return true; }
+    virtual bool coop()
+    {
+        return true;
+    }
 
-    virtual double fnum(const char* key, double def) = 0;
-    virtual std::string fstr(const char* key, const std::string& def) = 0;
-    virtual int ftype(const char* key) = 0;
-    virtual Val fget(const char* key) = 0;
-    virtual void fset(const char* key, const Val& v) = 0;
+    virtual double fnum(const char *key, double def) = 0;
+    virtual std::string fstr(const char *key, const std::string &def) = 0;
+    virtual int ftype(const char *key) = 0;
+    virtual Val fget(const char *key) = 0;
+    virtual void fset(const char *key, const Val &v) = 0;
 
-    virtual bool x1part(const char* tag, std::string& out) = 0;
+    virtual bool x1part(const char *tag, std::string &out) = 0;
     virtual int remoteWx() = 0;
-    virtual bool remoteTod(const char* key, double& out) = 0;
-    virtual bool remote(RemoteInfo& out) = 0;
-    virtual bool remotePos(RemotePos& out) = 0;
-    virtual int views() { return 1; }
-    virtual int maxClients() { return 1; }
-    virtual int viewPid(int v) { return v == 0 ? (host() ? 1 : 0) : -1; }
-    virtual bool remoteView(int v, RemoteInfo& out) { return v == 0 && remote(out); }
-    virtual bool x1partView(int v, const char* tag, std::string& out) { return v == 0 && x1part(tag, out); }
-    virtual bool remotePosView(int v, RemotePos& out) { return v == 0 && remotePos(out); }
-    virtual int viewState(int v) { return v == 0 ? 1 : 0; }
-    virtual int myPid() { return host() ? 0 : 1; }
+    virtual bool remoteTod(const char *key, double &out) = 0;
+    virtual bool remote(RemoteInfo &out) = 0;
+    virtual bool remotePos(RemotePos &out) = 0;
+    virtual int views()
+    {
+        return 1;
+    }
+    virtual int maxClients()
+    {
+        return 1;
+    }
+    virtual int viewPid(int v)
+    {
+        return v == 0 ? (host() ? 1 : 0) : -1;
+    }
+    virtual bool remoteView(int v, RemoteInfo &out)
+    {
+        return v == 0 && remote(out);
+    }
+    virtual bool x1partView(int v, const char *tag, std::string &out)
+    {
+        return v == 0 && x1part(tag, out);
+    }
+    virtual bool remotePosView(int v, RemotePos &out)
+    {
+        return v == 0 && remotePos(out);
+    }
+    virtual int viewState(int v)
+    {
+        return v == 0 ? 1 : 0;
+    }
+    virtual int myPid()
+    {
+        return host() ? 0 : 1;
+    }
     virtual void onPeerSilent() = 0;
     virtual void onNewSession() = 0;
     virtual std::string myNonce() = 0;
@@ -87,52 +141,66 @@ public:
     virtual std::string coreVer() = 0;
     virtual std::string buildMd5() = 0;
     virtual std::string modManifest() = 0;
-    virtual std::string modDetail() { return {}; }
+    virtual std::string modDetail()
+    {
+        return {};
+    }
     // Budget for the #MH payload measured per peer; 0 = not measured yet.
-    virtual int modDetailBudget() { return 0; }
-    virtual std::string modDetailForBudget(int budget) { (void)budget; return modDetail(); }
+    virtual int modDetailBudget()
+    {
+        return 0;
+    }
+    virtual std::string modDetailForBudget(int budget)
+    {
+        (void)budget;
+        return modDetail();
+    }
 
-    virtual bool readClock(Clock& c) = 0;
+    virtual bool readClock(Clock &c) = 0;
     virtual int targetWeather() = 0;
-    virtual bool getReqDur(double& d) = 0;
+    virtual bool getReqDur(double &d) = 0;
     virtual bool setReqDur(double d) = 0;
     virtual SetTime cmdSetTime(int h, int m, int s, bool weather) = 0;
     virtual bool cmdWeather(bool force, int w) = 0;
-    virtual bool cmdEm(const char* fn) = 0;
+    virtual bool cmdEm(const char *fn) = 0;
     virtual bool cmdStartSleep() = 0;
     virtual bool cmdSkipHours(int h) = 0;
-    virtual bool cmdUnkillable(const std::string& uid, bool on) = 0;
+    virtual bool cmdUnkillable(const std::string &uid, bool on) = 0;
     virtual int emissionActive() = 0;
 
-    virtual bool ioPawn(uintptr_t& addr) = 0;
-    virtual bool anyPawn(uintptr_t& addr) = 0;
+    virtual bool ioPawn(uintptr_t &addr) = 0;
+    virtual bool anyPawn(uintptr_t &addr) = 0;
     virtual bool pawnSleeping() = 0;
-    virtual bool pawnAlive(bool& v) = 0;
-    virtual bool pawnHp(double& v) = 0;
-    virtual bool pawnGuid(std::string& uid) = 0;
-    virtual bool getSleepiness(double& v) = 0;
+    virtual bool pawnAlive(bool &v) = 0;
+    virtual bool pawnHp(double &v) = 0;
+    virtual bool pawnGuid(std::string &uid) = 0;
+    virtual bool getSleepiness(double &v) = 0;
     virtual bool setSleepiness(double v) = 0;
-    virtual bool getHunger(double& v) = 0;
+    virtual bool getHunger(double &v) = 0;
     virtual bool forceSetHp(double v) = 0;
-    virtual bool localPos(double& x, double& y, double& z) = 0;
-    virtual bool tpfNow(double x, double y, double z, double yaw, const char* why) = 0;
+    virtual bool localPos(double &x, double &y, double &z) = 0;
+    virtual bool tpfNow(double x, double y, double z, double yaw, const char *why) = 0;
 
-    virtual void beds(std::vector<Bed>& out) = 0;
-    virtual bool bedSet(const std::string& key, int v) = 0;
+    virtual void beds(std::vector<Bed> &out) = 0;
+    virtual bool bedSet(const std::string &key, int v) = 0;
 
     virtual bool nodeathDead() = 0;
     virtual bool lifeDown() = 0;
     virtual std::string ftLock() = 0;
     virtual bool cineGodHeld() = 0;
 
-    virtual bool gamePaused(bool& paused) = 0;
-    virtual bool setGamePaused(bool paused, bool& ret) = 0;
+    virtual bool gamePaused(bool &paused) = 0;
+    virtual bool setGamePaused(bool paused, bool &ret) = 0;
     virtual bool inCinematic() = 0;
-    virtual std::string hcKeys() { return {}; }
+    virtual std::string hcKeys()
+    {
+        return {};
+    }
 };
 using Env = SessionEnv;
 
-struct Peer {
+struct Peer
+{
     std::string state = "none";
     int live = 0;
     bool loopback = false;
@@ -152,18 +220,21 @@ struct Peer {
     double leftAt = 0;
 };
 
-struct Stats {
+struct Stats
+{
     std::optional<double> sl, hp, hu;
 };
 
-struct Pre {
+struct Pre
+{
     bool valid = false;
     Clock c;
     Stats st;
     double at = 0;
 };
 
-struct Mine {
+struct Mine
+{
     int seq = 0;
     long long ts = 0;
     char st = 'S';
@@ -179,7 +250,8 @@ struct Mine {
     std::map<int, char> va;
 };
 
-struct Fol {
+struct Fol
+{
     std::string key;
     int seq = 0;
     long long ts = 0;
@@ -193,7 +265,8 @@ struct Fol {
     int pid = -1;
 };
 
-struct Ans {
+struct Ans
+{
     int seq = 0;
     long long ts = 0;
     char a = '-';
@@ -201,16 +274,17 @@ struct Ans {
     int pid = -1;
 };
 
-class Session {
-public:
-    explicit Session(Env& env);
+class Session
+{
+  public:
+    explicit Session(Env &env);
     void tick100();
     void tick1000();
     void onSnapshot();
-    void onHc(const std::string& payload);
-    void onClock(int view, const std::string& payload);
-    void onClockReply(int view, const std::string& payload);
-    void onFlagChanged(const std::string& key, const Val& after);
+    void onHc(const std::string &payload);
+    void onClock(int view, const std::string &payload);
+    void onClockReply(int view, const std::string &payload);
+    void onFlagChanged(const std::string &key, const Val &after);
     std::string outHello();
     std::string outManifest();
     std::string outManifestDetail();
@@ -226,39 +300,66 @@ public:
     std::string outClockReplyView(int view);
     void clockPing();
     std::string clockState() const;
-    bool sentinelLocal(long long wallMs, long long& out) const;
-    bool sentinelPeer(long long peerWallMs, long long& out) const;
-    bool sentinelPeerView(int view, long long peerWallMs, long long& out) const;
-    bool hcAdopted(const std::string& key) const { return hc_.ad.count(key) != 0; }
-    bool hcOwn(const std::string& key, Val& out) const
+    bool sentinelLocal(long long wallMs, long long &out) const;
+    bool sentinelPeer(long long peerWallMs, long long &out) const;
+    bool sentinelPeerView(int view, long long peerWallMs, long long &out) const;
+    bool hcAdopted(const std::string &key) const
     {
-        if (!hc_.ad.count(key)) return false;
+        return hc_.ad.count(key) != 0;
+    }
+    bool hcOwn(const std::string &key, Val &out) const
+    {
+        if (!hc_.ad.count(key))
+            return false;
         auto it = hc_.own.find(key);
         out = (it != hc_.own.end()) ? it->second : Val{};
         return true;
     }
-    void hcSetOwn(const std::string& key, const Val& v)
+    void hcSetOwn(const std::string &key, const Val &v)
     {
-        if (hc_.ad.count(key)) hc_.own[key] = v;
+        if (hc_.ad.count(key))
+            hc_.own[key] = v;
     }
     std::string headTimeFields();
-    bool emNoSave() const { return em_.noSave; }
-    bool emGod() const { return !em_.god.empty(); }
-    bool emPaused() const { return em_.paused; }
-    bool emSaveHeld() const { return em_.saveHold; }
-    bool emSaveBegin(const char* why = "save");
-    bool emSaveEnd(const char* why = "done");
+    bool emNoSave() const
+    {
+        return em_.noSave;
+    }
+    bool emGod() const
+    {
+        return !em_.god.empty();
+    }
+    bool emPaused() const
+    {
+        return em_.paused;
+    }
+    bool emSaveHeld() const
+    {
+        return em_.saveHold;
+    }
+    bool emSaveBegin(const char *why = "save");
+    bool emSaveEnd(const char *why = "done");
     bool emResumeManual();
-    int wtBackBlocked() const { return wtBackBlk_; }
+    int wtBackBlocked() const
+    {
+        return wtBackBlk_;
+    }
     std::string status() const;
-    const Peer& peer() const { return peer_; }
-    int errors() const { return errs_; }
-    bool setGameTime(int h, int m, int s, const std::string& why, bool weather);
+    const Peer &peer() const
+    {
+        return peer_;
+    }
+    int errors() const
+    {
+        return errs_;
+    }
+    bool setGameTime(int h, int m, int s, const std::string &why, bool weather);
 
-    static const char* kHcKeys;
+    static const char *kHcKeys;
 
-private:
-    struct Wx {
+  private:
+    struct Wx
+    {
         std::optional<uintptr_t> paddr;
         int sess = -1;
         bool instant = false;
@@ -282,7 +383,8 @@ private:
         double em7DoneAt = 0.0;
         int em7DoneN = -1;
         double em7Log = -1e9;
-        void resetEm7Wave() {
+        void resetEm7Wave()
+        {
             em7Done = false;
             em7Active = false;
             em7SawHostOn = false;
@@ -292,7 +394,8 @@ private:
             em7Log = -1e9;
         }
     };
-    struct Em {
+    struct Em
+    {
         int n = 0;
         std::optional<bool> on;
         double at = 0;
@@ -324,7 +427,8 @@ private:
         int chkK = -1;
         int startedN = -1;
     };
-    struct Sl {
+    struct Sl
+    {
         int seq = 0;
         bool active = false;
         std::optional<uintptr_t> addr;
@@ -347,7 +451,8 @@ private:
         double bedAt = 0;
         std::map<std::string, int> bedSv;
     };
-    struct Hc {
+    struct Hc
+    {
         std::map<std::string, Val> own, ad;
         std::string sumKey, mdKey, noLog, lastAdopt;
         std::optional<double> noAt;
@@ -366,13 +471,15 @@ private:
     };
     // Per-session clock sentinel. All steady values are local steady milliseconds;
     // the offset/skew are only valid while `valid` and `now - at` is fresh.
-    struct CkSample {
+    struct CkSample
+    {
         double at = -1e9;
         double rttMs = 0;
         double offsetMs = 0;
         long long wallSkewLocalMs = 0;
     };
-    struct Ck {
+    struct Ck
+    {
         bool valid = false;
         std::string nonce;
         double at = -1e9;
@@ -383,7 +490,8 @@ private:
         std::string lastReject;
         std::vector<CkSample> win;
     };
-    struct CkReq {
+    struct CkReq
+    {
         bool pending = false;
         bool emit = false;
         std::string nonce;
@@ -392,7 +500,8 @@ private:
         double sentAt = -1e9;
         long long n = 0;
     };
-    struct Tb {
+    struct Tb
+    {
         bool on = false;
         long long wall0 = 0;
         double steady0 = 0;
@@ -400,7 +509,8 @@ private:
         double lastSteady = 0;
         int resets = 0;
     };
-    struct Np {
+    struct Np
+    {
         int n = 0, sup = 0;
         double logAt = -1e9;
         std::vector<double> hits;
@@ -409,14 +519,20 @@ private:
         double holdUntil = 0;
     };
 
-    double F(const char* k, double d) { return env_.fnum(k, d); }
-    void log(const std::string& s) { env_.log(s); }
+    double F(const char *k, double d)
+    {
+        return env_.fnum(k, d);
+    }
+    void log(const std::string &s)
+    {
+        env_.log(s);
+    }
 
     void refreshClock();
     void fastTime();
     void peerTick();
     void viewsTick();
-    void modCheck(Peer& p, const std::string& who);
+    void modCheck(Peer &p, const std::string &who);
     int playersUp() const;
     std::string leftMsg(int pid) const;
     void wxTick();
@@ -426,34 +542,36 @@ private:
     void sleepStep();
     void hcTick();
     void clockTick();
-    void clockReply(int v, const std::string& in, double now);
-    void clockAnswer(int v, const std::string& in, double now);
+    void clockReply(int v, const std::string &in, double now);
+    void clockAnswer(int v, const std::string &in, double now);
 
-    void emRelease(const std::string& why);
-    bool emReset(const std::string& why);
-    void wxLock(double now, const std::string& why);
+    void emRelease(const std::string &why);
+    bool emReset(const std::string &why);
+    void wxLock(double now, const std::string &why);
 
     std::optional<Clock> slClock();
     Stats slStats();
-    bool slSetTod(std::optional<double> gt, std::optional<double> wt, const std::string& why);
-    bool slSetChk(std::optional<double> gt, std::optional<double> wt, const std::string& why, std::optional<Clock> c0, std::string& msg, std::optional<Clock>& r0, std::optional<Clock>& r1);
-    bool slSkip(double h, const std::string& why, const Pre& pre, std::string& msg);
-    void slUndo(const Pre& pre, double now, const std::string& why);
+    bool slSetTod(std::optional<double> gt, std::optional<double> wt, const std::string &why);
+    bool slSetChk(std::optional<double> gt, std::optional<double> wt, const std::string &why, std::optional<Clock> c0,
+                  std::string &msg, std::optional<Clock> &r0, std::optional<Clock> &r1);
+    bool slSkip(double h, const std::string &why, const Pre &pre, std::string &msg);
+    void slUndo(const Pre &pre, double now, const std::string &why);
     void slBed(double now);
     void slBeds(char ob, double now);
     void slPark(std::optional<double> untilT);
     char slBusy(double now);
-    void slAnswer(const Fol& Fo, char a, double now);
-    void slAsk(double now, const std::string& key, int seq, long long ts, std::optional<double> h, int view = 0, int pid = -1);
+    void slAnswer(const Fol &Fo, char a, double now);
+    void slAsk(double now, const std::string &key, int seq, long long ts, std::optional<double> h, int view = 0,
+               int pid = -1);
     bool slPull(int seq, int view = 0);
     void slIn(double now);
-    void slInV(double now, int v, const std::string& sg);
+    void slInV(double now, int v, const std::string &sg);
     int slNv();
     void slMineAns(int v, char ans, double now);
-    void hcGiveBack(const std::string& why, const std::string* only);
-    void hcAdopt(const std::string& rest);
+    void hcGiveBack(const std::string &why, const std::string *only);
+    void hcAdopt(const std::string &rest);
 
-    Env& env_;
+    Env &env_;
     Peer peer_;
     static constexpr int kViews = 4;
     Peer vpeer_[kViews];
@@ -490,6 +608,6 @@ private:
     int errSleep_ = 0, errHc_ = 0, errNp_ = 0, errTick_ = 0;
 };
 
-std::unique_ptr<Session> session_create(Env& env);
+std::unique_ptr<Session> session_create(Env &env);
 
-}
+} // namespace s2m

@@ -11,39 +11,61 @@
 
 namespace nola
 {
-    struct StringHash
+struct StringHash
+{
+    using is_transparent = void;
+    size_t operator()(std::string_view s) const noexcept
     {
-        using is_transparent = void;
-        size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
-        size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
-        size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
-    };
-
-    struct StringEq
+        return std::hash<std::string_view>{}(s);
+    }
+    size_t operator()(const std::string &s) const noexcept
     {
-        using is_transparent = void;
-        bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
-    };
-
-    struct WStringHash
+        return std::hash<std::string_view>{}(s);
+    }
+    size_t operator()(const char *s) const noexcept
     {
-        using is_transparent = void;
-        size_t operator()(std::wstring_view s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-        size_t operator()(const std::wstring& s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-        size_t operator()(const wchar_t* s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-    };
+        return std::hash<std::string_view>{}(s);
+    }
+};
 
-    struct WStringEq
+struct StringEq
+{
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept
     {
-        using is_transparent = void;
-        bool operator()(std::wstring_view a, std::wstring_view b) const noexcept { return a == b; }
-    };
+        return a == b;
+    }
+};
 
-    template <class V>
-    using StrMap = std::unordered_map<std::string, V, StringHash, StringEq>;
-    using StrSet = std::unordered_set<std::string, StringHash, StringEq>;
+struct WStringHash
+{
+    using is_transparent = void;
+    size_t operator()(std::wstring_view s) const noexcept
+    {
+        return std::hash<std::wstring_view>{}(s);
+    }
+    size_t operator()(const std::wstring &s) const noexcept
+    {
+        return std::hash<std::wstring_view>{}(s);
+    }
+    size_t operator()(const wchar_t *s) const noexcept
+    {
+        return std::hash<std::wstring_view>{}(s);
+    }
+};
 
-    template <class V>
-    using WStrMap = std::unordered_map<std::wstring, V, WStringHash, WStringEq>;
-    using WStrSet = std::unordered_set<std::wstring, WStringHash, WStringEq>;
-}
+struct WStringEq
+{
+    using is_transparent = void;
+    bool operator()(std::wstring_view a, std::wstring_view b) const noexcept
+    {
+        return a == b;
+    }
+};
+
+template <class V> using StrMap = std::unordered_map<std::string, V, StringHash, StringEq>;
+using StrSet = std::unordered_set<std::string, StringHash, StringEq>;
+
+template <class V> using WStrMap = std::unordered_map<std::wstring, V, WStringHash, WStringEq>;
+using WStrSet = std::unordered_set<std::wstring, WStringHash, WStringEq>;
+} // namespace nola

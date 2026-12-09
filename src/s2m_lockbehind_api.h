@@ -8,5 +8,5 @@ extern "C"
     bool s2m_lockbehind_on();
     void s2m_lockbehind_before_save();
     void s2m_lockbehind_world_exit();
-    bool s2m_lockbehind_hold(const wchar_t* nodeLower);
+    bool s2m_lockbehind_hold(const wchar_t *nodeLower);
 }

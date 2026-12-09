@@ -9,24 +9,29 @@ using namespace s2m_savefile;
 namespace
 {
 int g_n = 0, g_ok = 0;
-auto check(bool c, const std::string& what) -> void
+auto check(bool c, const std::string &what) -> void
 {
     ++g_n;
-    if (c) ++g_ok;
+    if (c)
+        ++g_ok;
     std::printf("%s %s\n", c ? "ok  " : "FAIL", what.c_str());
 }
 
 // Identity codec that records whether the decoder was reached at all.
-auto identity(bool& called) -> s2m_wsplice::Codec
+auto identity(bool &called) -> s2m_wsplice::Codec
 {
     s2m_wsplice::Codec c;
-    c.dec = [&called](const std::string& st, uint32_t rs, std::string& raw, std::string& err) -> bool {
+    c.dec = [&called](const std::string &st, uint32_t rs, std::string &raw, std::string &err) -> bool {
         called = true;
-        if (st.size() != rs) { err = "identity size"; return false; }
+        if (st.size() != rs)
+        {
+            err = "identity size";
+            return false;
+        }
         raw = st;
         return true;
     };
-    c.enc = [](const std::string& raw, std::string& st, std::string&) -> bool {
+    c.enc = [](const std::string &raw, std::string &st, std::string &) -> bool {
         st = raw;
         return true;
     };
@@ -39,7 +44,7 @@ auto raw_save(size_t n) -> std::string
     raw[0] = (char)kVersion;
     return raw;
 }
-}
+} // namespace
 
 auto main() -> int
 {
@@ -49,7 +54,8 @@ auto main() -> int
         std::string f = file_wrap(std::string(8, 'x'), 0xFFFFFFFFu);
         std::string raw, err;
         bool rej = !s2m_wsplice::decode(f, c, raw, err);
-        check(rej && !called && err.find("cap") != std::string::npos, "4 GiB raw header refused before the decoder: " + err);
+        check(rej && !called && err.find("cap") != std::string::npos,
+              "4 GiB raw header refused before the decoder: " + err);
     }
     {
         bool called = false;
@@ -58,7 +64,8 @@ auto main() -> int
         std::string f = file_wrap(big, (uint32_t)big.size());
         std::string raw, err;
         bool rej = !s2m_wsplice::decode(f, c, raw, err);
-        check(rej && !called && err.find("cap") != std::string::npos, "just above the 256 MiB cap refused before the decoder: " + err);
+        check(rej && !called && err.find("cap") != std::string::npos,
+              "just above the 256 MiB cap refused before the decoder: " + err);
     }
     {
         bool called = false;

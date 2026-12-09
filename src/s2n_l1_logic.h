@@ -12,67 +12,81 @@
 
 namespace s2n_l1
 {
-    struct Tomb
+struct Tomb
+{
+    int32_t uid = 0;
+    uint32_t gen = 0;
+    double released = 0;
+    double seen = 0;
+    std::string name;
+    int cls = -1;
+};
+
+class RelMap
+{
+  public:
+    void release(uintptr_t ptr, int32_t uid, uint32_t gen, double now, const std::string &name, int cls)
     {
-        int32_t uid = 0;
-        uint32_t gen = 0;
-        double released = 0;
-        double seen = 0;
-        std::string name;
-        int cls = -1;
-    };
+        if (!ptr)
+            return;
+        Tomb t;
+        t.uid = uid;
+        t.gen = gen;
+        t.released = now;
+        t.seen = now;
+        t.name = name;
+        t.cls = cls;
+        m_[ptr] = std::move(t);
+        if (m_.size() > 1024)
+            prune(now, 60.0);
+    }
 
-    class RelMap
+    bool has(uintptr_t ptr) const
     {
-      public:
-        void release(uintptr_t ptr, int32_t uid, uint32_t gen, double now, const std::string& name, int cls)
+        return m_.find(ptr) != m_.end();
+    }
+
+    // True when this object is the released body and must stay out of the
+    // live index. A live object at a reused address is a new body: drop the
+    // tombstone and let it be indexed. A UID/generation mismatch is stale.
+    bool skip(uintptr_t ptr, int32_t uid, uint32_t gen, double now, bool alive)
+    {
+        auto it = m_.find(ptr);
+        if (it == m_.end())
+            return false;
+        if (it->second.uid != uid || it->second.gen != gen || alive)
         {
-            if (!ptr) return;
-            Tomb t;
-            t.uid = uid;
-            t.gen = gen;
-            t.released = now;
-            t.seen = now;
-            t.name = name;
-            t.cls = cls;
-            m_[ptr] = std::move(t);
-            if (m_.size() > 1024) prune(now, 60.0);
+            m_.erase(it);
+            return false;
         }
+        it->second.seen = now;
+        return true;
+    }
 
-        bool has(uintptr_t ptr) const { return m_.find(ptr) != m_.end(); }
+    void erase_identity(int32_t uid, uint32_t gen, const std::string &name)
+    {
+        for (auto it = m_.begin(); it != m_.end();)
+            it = (it->second.uid == uid && it->second.gen == gen && (name.empty() || it->second.name == name))
+                     ? m_.erase(it)
+                     : std::next(it);
+    }
 
-        // True when this object is the released body and must stay out of the
-        // live index. A live object at a reused address is a new body: drop the
-        // tombstone and let it be indexed. A UID/generation mismatch is stale.
-        bool skip(uintptr_t ptr, int32_t uid, uint32_t gen, double now, bool alive)
-        {
-            auto it = m_.find(ptr);
-            if (it == m_.end()) return false;
-            if (it->second.uid != uid || it->second.gen != gen || alive)
-            {
-                m_.erase(it);
-                return false;
-            }
-            it->second.seen = now;
-            return true;
-        }
+    void prune(double now, double window)
+    {
+        for (auto it = m_.begin(); it != m_.end();)
+            it = now - it->second.seen > window ? m_.erase(it) : std::next(it);
+    }
 
-        void erase_identity(int32_t uid, uint32_t gen, const std::string& name)
-        {
-            for (auto it = m_.begin(); it != m_.end();)
-                it = (it->second.uid == uid && it->second.gen == gen && (name.empty() || it->second.name == name)) ? m_.erase(it) : std::next(it);
-        }
+    size_t size() const
+    {
+        return m_.size();
+    }
+    void clear()
+    {
+        m_.clear();
+    }
 
-        void prune(double now, double window)
-        {
-            for (auto it = m_.begin(); it != m_.end();)
-                it = now - it->second.seen > window ? m_.erase(it) : std::next(it);
-        }
-
-        size_t size() const { return m_.size(); }
-        void clear() { m_.clear(); }
-
-      private:
-        std::unordered_map<uintptr_t, Tomb> m_;
-    };
-}
+  private:
+    std::unordered_map<uintptr_t, Tomb> m_;
+};
+} // namespace s2n_l1

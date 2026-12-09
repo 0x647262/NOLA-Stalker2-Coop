@@ -9,123 +9,130 @@ using namespace s2m_pid;
 
 namespace
 {
-    int g_total = 0;
-    int g_pass = 0;
-    bool g_bad = false;
-    std::string g_why;
+int g_total = 0;
+int g_pass = 0;
+bool g_bad = false;
+std::string g_why;
 
-    void expect(bool ok, const char* what, int line)
-    {
-        if (ok || g_bad) return;
-        g_bad = true;
-        g_why = std::string(what) + " (line " + std::to_string(line) + ")";
-    }
+void expect(bool ok, const char *what, int line)
+{
+    if (ok || g_bad)
+        return;
+    g_bad = true;
+    g_why = std::string(what) + " (line " + std::to_string(line) + ")";
+}
 
 #define EXPECT(x) expect((x), #x, __LINE__)
 
-    template <class F>
-    void run(const char* name, F f)
+template <class F> void run(const char *name, F f)
+{
+    g_bad = false;
+    g_why.clear();
+    f();
+    ++g_total;
+    if (!g_bad)
     {
-        g_bad = false;
-        g_why.clear();
-        f();
-        ++g_total;
-        if (!g_bad)
-        {
-            ++g_pass;
-            std::printf("ok   %s\n", name);
-        }
-        else std::printf("FAIL %s: %s\n", name, g_why.c_str());
+        ++g_pass;
+        std::printf("ok   %s\n", name);
     }
-
-    const std::string A = "aaaaaaaaaaaaaaaa";
-    const std::string B = "bbbbbbbbbbbbbbbb";
-    const std::string C = "cccccccccccccccc";
-    const std::string D = "0123456789abcdef";
-
-    auto utf8_ok(const std::string& s) -> bool
-    {
-        size_t i = 0;
-        while (i < s.size())
-        {
-            unsigned char c = static_cast<unsigned char>(s[i]);
-            size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-            if (n == 0 || i + n > s.size()) return false;
-            for (size_t k = 1; k < n; ++k)
-                if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
-            i += n;
-        }
-        return true;
-    }
-
-    auto count_cp(const std::string& s) -> size_t
-    {
-        size_t n = 0;
-        for (char c : s)
-            if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
-        return n;
-    }
-
-    auto temp_dir() -> std::wstring
-    {
-        wchar_t t[MAX_PATH];
-        GetTempPathW(MAX_PATH, t);
-        return std::wstring(t) + L"nola_pid_test_" + std::to_wstring(GetCurrentProcessId()) + L"\\";
-    }
-
-    void rm_dir(const std::wstring& d)
-    {
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((d + L"*").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE)
-        {
-            do
-            {
-                std::wstring n = fd.cFileName;
-                if (n == L"." || n == L"..") continue;
-                DeleteFileW((d + n).c_str());
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
-        }
-        RemoveDirectoryW(d.c_str());
-    }
-
-    auto slurp(const std::wstring& p) -> std::string
-    {
-        std::string o;
-        HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return "<absent>";
-        char b[512];
-        DWORD n = 0;
-        while (ReadFile(h, b, sizeof b, &n, nullptr) && n) o.append(b, n);
-        CloseHandle(h);
-        return o;
-    }
-
-    void spit(const std::wstring& p, const std::string& s)
-    {
-        HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-        DWORD n = 0;
-        WriteFile(h, s.data(), static_cast<DWORD>(s.size()), &n, nullptr);
-        CloseHandle(h);
-    }
-
-    auto exists(const std::wstring& p) -> bool
-    {
-        return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
-    }
-
-    auto fresh_dir(const wchar_t* sub) -> std::wstring
-    {
-        std::wstring d = temp_dir() + sub + L"\\";
-        rm_dir(d);
-        CreateDirectoryW(temp_dir().c_str(), nullptr);
-        CreateDirectoryW(d.c_str(), nullptr);
-        return d;
-    }
-
-    const char* kGoodCampaign = "#NOLA campaign 1\ncid\tc1\nmember\tBob\tBob\t0123456789abcdef\nentry\tg1\tBob\t3\thost\n";
+    else
+        std::printf("FAIL %s: %s\n", name, g_why.c_str());
 }
+
+const std::string A = "aaaaaaaaaaaaaaaa";
+const std::string B = "bbbbbbbbbbbbbbbb";
+const std::string C = "cccccccccccccccc";
+const std::string D = "0123456789abcdef";
+
+auto utf8_ok(const std::string &s) -> bool
+{
+    size_t i = 0;
+    while (i < s.size())
+    {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+        if (n == 0 || i + n > s.size())
+            return false;
+        for (size_t k = 1; k < n; ++k)
+            if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80)
+                return false;
+        i += n;
+    }
+    return true;
+}
+
+auto count_cp(const std::string &s) -> size_t
+{
+    size_t n = 0;
+    for (char c : s)
+        if ((static_cast<unsigned char>(c) & 0xC0) != 0x80)
+            ++n;
+    return n;
+}
+
+auto temp_dir() -> std::wstring
+{
+    wchar_t t[MAX_PATH];
+    GetTempPathW(MAX_PATH, t);
+    return std::wstring(t) + L"nola_pid_test_" + std::to_wstring(GetCurrentProcessId()) + L"\\";
+}
+
+void rm_dir(const std::wstring &d)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((d + L"*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            std::wstring n = fd.cFileName;
+            if (n == L"." || n == L"..")
+                continue;
+            DeleteFileW((d + n).c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(d.c_str());
+}
+
+auto slurp(const std::wstring &p) -> std::string
+{
+    std::string o;
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return "<absent>";
+    char b[512];
+    DWORD n = 0;
+    while (ReadFile(h, b, sizeof b, &n, nullptr) && n)
+        o.append(b, n);
+    CloseHandle(h);
+    return o;
+}
+
+void spit(const std::wstring &p, const std::string &s)
+{
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD n = 0;
+    WriteFile(h, s.data(), static_cast<DWORD>(s.size()), &n, nullptr);
+    CloseHandle(h);
+}
+
+auto exists(const std::wstring &p) -> bool
+{
+    return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+auto fresh_dir(const wchar_t *sub) -> std::wstring
+{
+    std::wstring d = temp_dir() + sub + L"\\";
+    rm_dir(d);
+    CreateDirectoryW(temp_dir().c_str(), nullptr);
+    CreateDirectoryW(d.c_str(), nullptr);
+    return d;
+}
+
+const char *kGoodCampaign = "#NOLA campaign 1\ncid\tc1\nmember\tBob\tBob\t0123456789abcdef\nentry\tg1\tBob\t3\thost\n";
+} // namespace
 
 int main()
 {
@@ -133,7 +140,8 @@ int main()
     run("normalize collapses spaces, tabs, newlines", [] {
         EXPECT(normalize("  Ivan \t  the   Great \n") == "Ivan the Great");
         EXPECT(normalize("\t\n ") == "");
-        EXPECT(normalize("a\x01" "b") == "a b");
+        EXPECT(normalize("a\x01"
+                         "b") == "a b");
         EXPECT(normalize("Solo") == "Solo");
     });
 
@@ -146,13 +154,15 @@ int main()
 
     run("normalize caps UTF-8 without cutting a sequence", [] {
         std::string two;
-        for (int i = 0; i < 40; ++i) two += "\xC3\xA9";
+        for (int i = 0; i < 40; ++i)
+            two += "\xC3\xA9";
         std::string r = normalize(two);
         EXPECT(utf8_ok(r));
         EXPECT(count_cp(r) == 32);
         EXPECT(r.size() == 64);
         std::string four;
-        for (int i = 0; i < 40; ++i) four += "\xF0\x9F\x98\x80";
+        for (int i = 0; i < 40; ++i)
+            four += "\xF0\x9F\x98\x80";
         r = normalize(four);
         EXPECT(utf8_ok(r));
         EXPECT(count_cp(r) == 32);
@@ -164,7 +174,8 @@ int main()
     });
 
     run("normalize replaces invalid UTF-8 bytes", [] {
-        std::string r = normalize("ab\xFF" "cd\xC3");
+        std::string r = normalize("ab\xFF"
+                                  "cd\xC3");
         EXPECT(r == "ab?cd?");
         EXPECT(utf8_ok(r));
     });
@@ -321,7 +332,7 @@ int main()
         EXPECT(c.cid == "c1" && c.members.size() == 1 && c.entries.size() == 1);
         EXPECT(c.entries[0].kh == 3 && c.entries[0].made == "host" && c.entries[0].owner == "Bob");
         Campaign e;
-        const char* nameless = "#NOLA campaign 1\ncid\tc2\nmember\t#0123456789abcdef\t\t0123456789abcdef\n";
+        const char *nameless = "#NOLA campaign 1\ncid\tc2\nmember\t#0123456789abcdef\t\t0123456789abcdef\n";
         EXPECT(parse_campaign(nameless, e, err));
         EXPECT(e.members[0].name.empty());
         EXPECT(dump_campaign(e) == nameless);
@@ -343,7 +354,8 @@ int main()
         EXPECT(file_form(c, "end.") == "end_");
         EXPECT(file_form(c, "CON") == "CON_");
         EXPECT(file_form(c, "lpt3.x") == "lpt3_.x");
-        for (const Member& m : c.members) EXPECT(file_form(c, m.key).find('#') == std::string::npos);
+        for (const Member &m : c.members)
+            EXPECT(file_form(c, m.key).find('#') == std::string::npos);
     });
 
     run("file form collision appends _iid6 to the later member only", [] {
@@ -393,8 +405,13 @@ int main()
 
     run("invalid nola_player.txt is never overwritten", [] {
         std::wstring d = fresh_dir(L"iid3");
-        const char* bads[] = {"#NOLA player 1\niid=XYZ\n", "#NOLA player 1\n", "iid=0123456789ABCDEF\n", "iid=0123456789abcde\n", "iid=0123456789abcdef\niid=0123456789abcdef\n", ""};
-        for (const char* b : bads)
+        const char *bads[] = {"#NOLA player 1\niid=XYZ\n",
+                              "#NOLA player 1\n",
+                              "iid=0123456789ABCDEF\n",
+                              "iid=0123456789abcde\n",
+                              "iid=0123456789abcdef\niid=0123456789abcdef\n",
+                              ""};
+        for (const char *b : bads)
         {
             spit(d + L"nola_player.txt", b);
             std::string i = "keep", err;
@@ -415,7 +432,7 @@ int main()
     });
 
     run("campaign parse rejects bad input", [] {
-        const char* bads[] = {
+        const char *bads[] = {
             "",
             "cid\tc1\n",
             "#NOLA campaign 2\ncid\tc1\n",
@@ -445,7 +462,7 @@ int main()
             "#NOLA campaign 1\ncid\tc1\nentry\tg\tBob\t1\tmaybe\n",
             "#NOLA campaign 1\ncid\tc1\nentry\tg\tBob\t1\tHost\n",
         };
-        for (const char* b : bads)
+        for (const char *b : bads)
         {
             Campaign c;
             c.cid = "untouched";
@@ -454,8 +471,9 @@ int main()
             if (ok || err.empty() || c.cid != "untouched")
             {
                 std::string w = std::string("accepted or no error: ") + b;
-                for (char& ch : w)
-                    if (ch == '\n' || ch == '\t' || ch == '\r') ch = '|';
+                for (char &ch : w)
+                    if (ch == '\n' || ch == '\t' || ch == '\r')
+                        ch = '|';
                 expect(false, w.c_str(), __LINE__);
             }
         }

@@ -4,9 +4,17 @@
 #include <sstream>
 
 static int fails = 0;
-#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                                                         \
+            fails++;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
-static std::string slurp(const char* p)
+static std::string slurp(const char *p)
 {
     std::ifstream f(p, std::ios::binary);
     std::stringstream s;
@@ -14,20 +22,23 @@ static std::string slurp(const char* p)
     return s.str();
 }
 
-static int find(const std::vector<npl::Stage>& v, const std::string& st)
+static int find(const std::vector<npl::Stage> &v, const std::string &st)
 {
-    for (size_t i = 0; i < v.size(); i++) if (v[i].stage == st) return (int)i;
+    for (size_t i = 0; i < v.size(); i++)
+        if (v[i].stage == st)
+            return (int)i;
     return -1;
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     std::string text = slurp(argc > 1 ? argv[1] : "quest_goals.tsv");
     auto st = npl::load_goals(text);
     CHECK(st.size() > 1000);
     int b = find(st, "E01_MQ01_Bunker");
     CHECK(b >= 0);
-    if (b < 0) return 1;
+    if (b < 0)
+        return 1;
     CHECK(st[b].kind == "trigger");
     CHECK(st[b].goalSid == "E01_MQ01_OnTriggerEnterEvent_InsideBunker");
     CHECK(st[b].gz > 100 && st[b].gz < 330);
@@ -35,15 +46,19 @@ int main(int argc, char** argv)
     CHECK(ps >= 0 && st[ps].goalSid == "E01_MQ01_Trigger_SeverPassed");
 
     npl::World w;
-    auto& q = w["E01_MQ01"];
-    for (auto s : {"E01_MQ01_EnterTheZone_Start", "E01_MQ01_EnterTheZone_Finish", "E01_MQ01_EnterSever_Start", "E01_MQ01_EnterSever_Finish", "E01_MQ01_PassSever_Start"}) q.done.insert(s);
-    for (auto s : {"E01_MQ01_Trigger_SeverPassed", "E01_MQ01_OnTriggerEnterEvent_InsideBunker", "E01_MQ01_OnTriggerEnterEvent_NearBunker"}) q.active.insert(s);
+    auto &q = w["E01_MQ01"];
+    for (auto s : {"E01_MQ01_EnterTheZone_Start", "E01_MQ01_EnterTheZone_Finish", "E01_MQ01_EnterSever_Start",
+                   "E01_MQ01_EnterSever_Finish", "E01_MQ01_PassSever_Start"})
+        q.done.insert(s);
+    for (auto s : {"E01_MQ01_Trigger_SeverPassed", "E01_MQ01_OnTriggerEnterEvent_InsideBunker",
+                   "E01_MQ01_OnTriggerEnterEvent_NearBunker"})
+        q.active.insert(s);
     w["SQ01"].active.insert("SQ01_Trigger_X");
     auto p = npl::pick_stage(st, w, "E01_MQ01", 348000, 642000);
     CHECK(p.idx == ps);
 
     npl::World w2 = w;
-    auto& q2 = w2["E01_MQ01"];
+    auto &q2 = w2["E01_MQ01"];
     q2.active.erase("E01_MQ01_Trigger_SeverPassed");
     q2.done.insert("E01_MQ01_Trigger_SeverPassed");
     q2.done.insert("E01_MQ01_PassSever_Finish");
@@ -54,12 +69,18 @@ int main(int argc, char** argv)
 
     auto ch = npl::diff(w, w2);
     int ended = 0, opened = 0;
-    for (auto& c : ch) { if (c.node == "E01_MQ01_Trigger_SeverPassed" && c.state == 3) ended++; if (c.state == 1) opened++; }
+    for (auto &c : ch)
+    {
+        if (c.node == "E01_MQ01_Trigger_SeverPassed" && c.state == 3)
+            ended++;
+        if (c.state == 1)
+            opened++;
+    }
     CHECK(ended == 1);
     CHECK(opened == 0);
 
     npl::World w3 = w2;
-    auto& q3 = w3["E01_MQ01"];
+    auto &q3 = w3["E01_MQ01"];
     q3.active.erase("E01_MQ01_OnTriggerEnterEvent_InsideBunker");
     q3.done.insert("E01_MQ01_OnTriggerEnterEvent_InsideBunker");
     CHECK(npl::stage_finished(st[b], q3));
@@ -91,15 +112,31 @@ int main(int argc, char** argv)
         auto navOk = [&](npl::P3 a, npl::P3 q) { return npl::dist2d(a, q) <= 4000 && !segHits(a, q); };
         CHECK(!navOk(cur, aim));
         npl::StepProg sp;
-        int steps = 0; bool ok = true, inObs = false;
+        int steps = 0;
+        bool ok = true, inObs = false;
         while (npl::dist2d(cur, aim) > 2500)
         {
-            if (!sp.update(npl::dist2d(cur, aim))) { ok = false; break; }
+            if (!sp.update(npl::dist2d(cur, aim)))
+            {
+                ok = false;
+                break;
+            }
             auto cs = npl::step_candidates(cur, aim, 3000);
             bool moved = false;
-            for (auto& c : cs) if (navOk(cur, c)) { cur = c; moved = true; break; }
-            if (!moved) { ok = false; break; }
-            if (npl::dist2d(cur, o) < 1500) inObs = true;
+            for (auto &c : cs)
+                if (navOk(cur, c))
+                {
+                    cur = c;
+                    moved = true;
+                    break;
+                }
+            if (!moved)
+            {
+                ok = false;
+                break;
+            }
+            if (npl::dist2d(cur, o) < 1500)
+                inObs = true;
             steps++;
         }
         CHECK(ok);
@@ -121,7 +158,9 @@ int main(int argc, char** argv)
         CHECK(npl::same_layer(npl::P3{350950, 640837, 836}, npl::P3{350950, 640837, 700}, 300));
 
         npl::StepProg stuck;
-        int n = 0; while (stuck.update(5000)) n++;
+        int n = 0;
+        while (stuck.update(5000))
+            n++;
         CHECK(n == 8);
     }
 

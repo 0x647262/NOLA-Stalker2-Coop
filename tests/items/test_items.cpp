@@ -42,7 +42,10 @@ struct Act
 std::string g_root;
 std::vector<std::string> g_out;
 std::string g_nm;
-void emit(const std::string& s) { g_out.push_back(g_nm + s); }
+void emit(const std::string &s)
+{
+    g_out.push_back(g_nm + s);
+}
 
 struct FlagV
 {
@@ -99,94 +102,160 @@ class Fake : public Env
         acts.push_back(me);
         order.push_back(0);
     }
-    Act* act(Obj o)
+    Act *act(Obj o)
     {
-        if (o == ME) return &acts[0];
-        if (o >= BASE && o - BASE < acts.size()) return &acts[(size_t)(o - BASE)];
+        if (o == ME)
+            return &acts[0];
+        if (o >= BASE && o - BASE < acts.size())
+            return &acts[(size_t)(o - BASE)];
         return nullptr;
     }
-    Obj objOf(int i) const { return i == 0 ? ME : BASE + (Obj)i; }
+    Obj objOf(int i) const
+    {
+        return i == 0 ? ME : BASE + (Obj)i;
+    }
 
-    double now() override { return t; }
-    bool host() override { return isHost; }
-    double fnum(const char* key, double def) override
+    double now() override
+    {
+        return t;
+    }
+    bool host() override
+    {
+        return isHost;
+    }
+    double fnum(const char *key, double def) override
     {
         auto f = fl.find(key);
         return f != fl.end() && f->second.num ? f->second.d : def;
     }
-    bool fhas(const char* key) override { return fl.count(key) != 0; }
-    std::string fstr(const char* key, const std::string& def) override
+    bool fhas(const char *key) override
+    {
+        return fl.count(key) != 0;
+    }
+    std::string fstr(const char *key, const std::string &def) override
     {
         auto f = fl.find(key);
-        if (f == fl.end()) return def;
+        if (f == fl.end())
+            return def;
         return f->second.s;
     }
-    void log(const std::string& line) override { emit("LOG " + line); }
-
-    bool part(const char* tag, std::string& out) override
+    void log(const std::string &line) override
     {
-        if (mcOn && vdown[0]) return false;
+        emit("LOG " + line);
+    }
+
+    bool part(const char *tag, std::string &out) override
+    {
+        if (mcOn && vdown[0])
+            return false;
         auto f = parts.find(tag);
-        if (f == parts.end()) return false;
+        if (f == parts.end())
+            return false;
         out = f->second;
         return true;
     }
-    bool peerLoopback() override { return false; }
-    int peerSessions() override { return 0; }
-    bool peerSilent() override { return false; }
-    bool remote(double& x, double& y, double& r) override
+    bool peerLoopback() override
     {
-        if (!remOn) return false;
+        return false;
+    }
+    int peerSessions() override
+    {
+        return 0;
+    }
+    bool peerSilent() override
+    {
+        return false;
+    }
+    bool remote(double &x, double &y, double &r) override
+    {
+        if (!remOn)
+            return false;
         x = remX;
         y = remY;
         r = t;
         return true;
     }
-    bool lookOn() override { return false; }
-    std::string lookPut(const std::string&) override { return std::string(); }
-    bool lookGet(const std::string&, std::string&) override { return false; }
-    std::optional<double> gameSecs() override { return gs; }
-    double wallSecs() override { return 0; }
-    int random(int, int) override { return 1000 + ++rnd; }
-    std::optional<double> keyLatch() override { return latch; }
-    bool keyDownG() override { return keyDown; }
+    bool lookOn() override
+    {
+        return false;
+    }
+    std::string lookPut(const std::string &) override
+    {
+        return std::string();
+    }
+    bool lookGet(const std::string &, std::string &) override
+    {
+        return false;
+    }
+    std::optional<double> gameSecs() override
+    {
+        return gs;
+    }
+    double wallSecs() override
+    {
+        return 0;
+    }
+    int random(int, int) override
+    {
+        return 1000 + ++rnd;
+    }
+    std::optional<double> keyLatch() override
+    {
+        return latch;
+    }
+    bool keyDownG() override
+    {
+        return keyDown;
+    }
 
     std::string pfx;
-    std::string path(const std::string& n) { return g_root + pfx + n; }
-    bool readText(const std::string& name, std::string& out) override
+    std::string path(const std::string &n)
+    {
+        return g_root + pfx + n;
+    }
+    bool readText(const std::string &name, std::string &out) override
     {
         std::ifstream f(path(name), std::ios::binary);
-        if (!f) return false;
+        if (!f)
+            return false;
         std::stringstream ss;
         ss << f.rdbuf();
         out = ss.str();
         return true;
     }
-    bool appendText(const std::string& name, const std::string& text) override
+    bool appendText(const std::string &name, const std::string &text) override
     {
         std::ofstream f(path(name), std::ios::binary | std::ios::app);
-        if (!f) return false;
+        if (!f)
+            return false;
         f << text;
         return true;
     }
-    bool writeText(const std::string& name, const std::string& text) override
+    bool writeText(const std::string &name, const std::string &text) override
     {
         std::ofstream f(path(name), std::ios::binary | std::ios::trunc);
-        if (!f) return false;
+        if (!f)
+            return false;
         f << text;
         return true;
     }
-    bool dataText(const std::string& name, std::string& out) override
+    bool dataText(const std::string &name, std::string &out) override
     {
         if (auto r = res.find(name); r != res.end())
         {
             out = r->second;
             return true;
         }
-        const std::string& p = name == "loot_sids.tsv" ? lootTsv : name == "s2u_qitems.tsv" ? qTsv : name == "s2u_drop.tsv" ? dropTsv : name == "s2u_qshare.tsv" ? shareTsv : std::string();
-        if (p.empty()) return false;
+        const std::string &p = name == "loot_sids.tsv"    ? lootTsv
+                               : name == "s2u_qitems.tsv" ? qTsv
+                               : name == "s2u_drop.tsv"   ? dropTsv
+                               : name == "s2u_qshare.tsv" ? shareTsv
+                                                          : std::string();
+        if (p.empty())
+            return false;
         std::ifstream f(p, std::ios::binary);
-        if (!f) return false;
+        if (!f)
+            return false;
         std::stringstream ss;
         ss << f.rdbuf();
         out = ss.str();
@@ -195,94 +264,117 @@ class Fake : public Env
 
     bool valid(Obj o) override
     {
-        if (o == PC || o == WID || o == RK) return true;
-        if (o == AA) return aa;
-        Act* a = act(o);
+        if (o == PC || o == WID || o == RK)
+            return true;
+        if (o == AA)
+            return aa;
+        Act *a = act(o);
         return a && a->live;
     }
-    Obj pawn() override { return ME; }
-    Obj controller() override { return PC; }
-    Obj first(const char* cls) override
+    Obj pawn() override
+    {
+        return ME;
+    }
+    Obj controller() override
+    {
+        return PC;
+    }
+    Obj first(const char *cls) override
     {
         std::string c = cls;
-        if (c == "InventoryNew") return WID;
-        if (c == "PlayerController") return PC;
-        if (c == "CustomConsoleManagerRK") return RK;
-        if (c == "CustomConsoleManagerAA") return aa ? AA : 0;
+        if (c == "InventoryNew")
+            return WID;
+        if (c == "PlayerController")
+            return PC;
+        if (c == "CustomConsoleManagerRK")
+            return RK;
+        if (c == "CustomConsoleManagerAA")
+            return aa ? AA : 0;
         return 0;
     }
-    std::vector<Obj> all(const char* cls) override
+    std::vector<Obj> all(const char *cls) override
     {
         std::vector<Obj> r;
         if (std::string(cls) == "BP_AI_Human_C")
         {
             for (size_t i = 1; i < acts.size(); ++i)
-                if (acts[i].lb && acts[i].live) r.push_back(objOf((int)i));
+                if (acts[i].lb && acts[i].live)
+                    r.push_back(objOf((int)i));
             return r;
         }
         if (mcWorld && std::string(cls) != "Pawn")
         {
             for (size_t i = 1; i < acts.size(); ++i)
-                if (acts[i].cls == cls && acts[i].live) r.push_back(objOf((int)i));
+                if (acts[i].cls == cls && acts[i].live)
+                    r.push_back(objOf((int)i));
             return r;
         }
-        if (std::string(cls) != "Pawn") return r;
-        for (int i : order) r.push_back(objOf(i));
+        if (std::string(cls) != "Pawn")
+            return r;
+        for (int i : order)
+            r.push_back(objOf(i));
         return r;
     }
-    uint64_t addr(Obj o) override { return o * 16 + (o == ME ? pawnGen * 1000000 : 0); }
+    uint64_t addr(Obj o) override
+    {
+        return o * 16 + (o == ME ? pawnGen * 1000000 : 0);
+    }
     std::string name(Obj o) override
     {
-        Act* a = act(o);
+        Act *a = act(o);
         return a ? a->name : std::string();
     }
     std::string cls(Obj o) override
     {
-        Act* a = act(o);
+        Act *a = act(o);
         return a ? a->cls : std::string();
     }
     std::string full(Obj o) override
     {
-        Act* a = act(o);
+        Act *a = act(o);
         return a ? a->cls + " /Game/W/World.World:PersistentLevel." + a->name : std::string();
     }
-    bool loc(Obj o, V3& out) override
+    bool loc(Obj o, V3 &out) override
     {
-        Act* a = act(o);
-        if (!a) return false;
+        Act *a = act(o);
+        if (!a)
+            return false;
         out = a->pos;
         return true;
     }
-    bool setLoc(Obj o, const V3& v) override
+    bool setLoc(Obj o, const V3 &v) override
     {
-        Act* a = act(o);
-        if (!a) return false;
+        Act *a = act(o);
+        if (!a)
+            return false;
         a->pos = v;
         return true;
     }
-    bool alive(Obj o, bool& out) override
+    bool alive(Obj o, bool &out) override
     {
-        Act* a = act(o);
-        if (!a) return false;
+        Act *a = act(o);
+        if (!a)
+            return false;
         out = a->alive;
         return true;
     }
-    bool maxHp(Obj o, double& out) override
+    bool maxHp(Obj o, double &out) override
     {
-        Act* a = act(o);
-        if (!a || a->mh <= 0) return false;
+        Act *a = act(o);
+        if (!a || a->mh <= 0)
+            return false;
         out = a->mh;
         return true;
     }
-    bool hidden(Obj o, bool& out) override
+    bool hidden(Obj o, bool &out) override
     {
-        Act* a = mcWorld ? act(o) : nullptr;
+        Act *a = mcWorld ? act(o) : nullptr;
         out = a ? a->hid : false;
         return true;
     }
     bool setHidden(Obj o, bool on) override
     {
-        Act* a = mcWorld ? act(o) : nullptr;
+        Act *a = mcWorld ? act(o) : nullptr;
         if (a && a->hid != on)
         {
             a->hid = on;
@@ -290,40 +382,57 @@ class Fake : public Env
         }
         return true;
     }
-    bool setCollision(Obj, bool) override { return true; }
-    bool setActorTick(Obj, bool) override { return true; }
-    Obj interacted(Obj) override { return ia < 0 ? 0 : objOf(ia); }
+    bool setCollision(Obj, bool) override
+    {
+        return true;
+    }
+    bool setActorTick(Obj, bool) override
+    {
+        return true;
+    }
+    Obj interacted(Obj) override
+    {
+        return ia < 0 ? 0 : objOf(ia);
+    }
     bool closeLoot(Obj) override
     {
         emit("STUB close");
         return true;
     }
-    bool visible(Obj, bool& out) override
+    bool visible(Obj, bool &out) override
     {
         out = vis;
         return true;
     }
     bool natFail = false;
-    Act* natAct(Obj o, int where) { return where == 1 ? (ia < 0 ? nullptr : &acts[(size_t)ia]) : act(o); }
-    bool natItems(Obj o, int where, bool, Counts& out) override
+    Act *natAct(Obj o, int where)
+    {
+        return where == 1 ? (ia < 0 ? nullptr : &acts[(size_t)ia]) : act(o);
+    }
+    bool natItems(Obj o, int where, bool, Counts &out) override
     {
         out.clear();
-        Act* a = natFail ? nullptr : natAct(o, where);
-        if (!a) return false;
-        for (auto& kv : a->inv)
-            if (kv.second > 0) out[kv.first] = kv.second;
+        Act *a = natFail ? nullptr : natAct(o, where);
+        if (!a)
+            return false;
+        for (auto &kv : a->inv)
+            if (kv.second > 0)
+                out[kv.first] = kv.second;
         return true;
     }
-    bool natPut(Obj, const std::string& sid, long long d, long long& done) override
+    bool natPut(Obj, const std::string &sid, long long d, long long &done) override
     {
         done = 0;
-        Act* a = natFail ? nullptr : natAct(0, 1);
-        if (!a) return false;
-        long long& c = a->inv[sid];
-        if (d < 0) d = -std::min(c, -d);
+        Act *a = natFail ? nullptr : natAct(0, 1);
+        if (!a)
+            return false;
+        long long &c = a->inv[sid];
+        if (d < 0)
+            d = -std::min(c, -d);
         c += d;
         done = d;
-        if (c <= 0) a->inv.erase(sid);
+        if (c <= 0)
+            a->inv.erase(sid);
         emit("STUB nput " + sid + " " + std::to_string(d) + " " + a->name);
         return true;
     }
@@ -333,43 +442,50 @@ class Fake : public Env
         return true;
     }
     uint32_t nextUid = 5000;
-    Act* instAct(Obj o, int where) { return where == 1 ? (ia < 0 ? nullptr : &acts[(size_t)ia]) : act(o); }
-    uint32_t synth(const Act* a, const std::string& sid) const
+    Act *instAct(Obj o, int where)
+    {
+        return where == 1 ? (ia < 0 ? nullptr : &acts[(size_t)ia]) : act(o);
+    }
+    uint32_t synth(const Act *a, const std::string &sid) const
     {
         uint32_t h = 2166136261u;
-        for (char c : a->name + "|" + sid) h = (h ^ (uint8_t)c) * 16777619u;
+        for (char c : a->name + "|" + sid)
+            h = (h ^ (uint8_t)c) * 16777619u;
         return 0x40000000u | (h & 0x0fffffffu);
     }
-    void fixInst(Act* a)
+    void fixInst(Act *a)
     {
         std::map<std::string, long long> k;
         std::vector<s2x_is::Inst> keep;
-        for (auto& i : a->st)
+        for (auto &i : a->st)
         {
             auto f = a->inv.find(i.st.sid);
             long long have = f == a->inv.end() ? 0 : f->second;
-            if (k[i.st.sid] + 1 > have) continue;
+            if (k[i.st.sid] + 1 > have)
+                continue;
             k[i.st.sid] += 1;
             keep.push_back(i);
         }
         a->st = keep;
     }
-    bool natInst(Obj o, int where, bool, std::vector<s2x_is::Inst>& out) override
+    bool natInst(Obj o, int where, bool, std::vector<s2x_is::Inst> &out) override
     {
         out.clear();
-        Act* a = natFail ? nullptr : instAct(o, where);
-        if (!a) return false;
+        Act *a = natFail ? nullptr : instAct(o, where);
+        if (!a)
+            return false;
         fixInst(a);
         std::map<std::string, long long> k;
-        for (auto& i : a->st)
+        for (auto &i : a->st)
         {
             out.push_back(i);
             k[i.st.sid] += 1;
         }
-        for (auto& kv : a->inv)
+        for (auto &kv : a->inv)
         {
             long long r = kv.second - k[kv.first];
-            if (r <= 0) continue;
+            if (r <= 0)
+                continue;
             s2x_is::Inst p;
             p.uid = synth(a, kv.first);
             p.n = r;
@@ -378,11 +494,12 @@ class Fake : public Env
         }
         return true;
     }
-    bool natPutI(Obj o, int where, const s2x_is::IState& s, long long n, uint32_t& uid) override
+    bool natPutI(Obj o, int where, const s2x_is::IState &s, long long n, uint32_t &uid) override
     {
         uid = 0;
-        Act* a = natFail ? nullptr : instAct(o, where);
-        if (!a || n <= 0) return false;
+        Act *a = natFail ? nullptr : instAct(o, where);
+        if (!a || n <= 0)
+            return false;
         fixInst(a);
         a->inv[s.sid] += n;
         if (!s.plain())
@@ -393,15 +510,17 @@ class Fake : public Env
             i.st = s;
             a->st.push_back(i);
         }
-        else uid = synth(a, s.sid);
+        else
+            uid = synth(a, s.sid);
         emit("STUB iput " + s2x_is::show(s) + " x" + std::to_string(n) + " " + a->name);
         return true;
     }
-    bool natRmI(Obj o, int where, uint32_t uid, long long n, long long& done) override
+    bool natRmI(Obj o, int where, uint32_t uid, long long n, long long &done) override
     {
         done = 0;
-        Act* a = natFail ? nullptr : instAct(o, where);
-        if (!a) return false;
+        Act *a = natFail ? nullptr : instAct(o, where);
+        if (!a)
+            return false;
         fixInst(a);
         for (size_t k = 0; k < a->st.size(); ++k)
             if (a->st[k].uid == uid)
@@ -409,38 +528,46 @@ class Fake : public Env
                 std::string sid = a->st[k].st.sid;
                 emit("STUB irm " + s2x_is::show(a->st[k].st) + " " + a->name);
                 a->st.erase(a->st.begin() + (long)k);
-                if (--a->inv[sid] <= 0) a->inv.erase(sid);
+                if (--a->inv[sid] <= 0)
+                    a->inv.erase(sid);
                 done = 1;
                 return true;
             }
-        for (auto& kv : a->inv)
+        for (auto &kv : a->inv)
             if (synth(a, kv.first) == uid)
             {
                 std::string sid = kv.first;
                 long long c = 0;
-                for (auto& i : a->st) if (i.st.sid == sid) ++c;
+                for (auto &i : a->st)
+                    if (i.st.sid == sid)
+                        ++c;
                 done = std::min(n, kv.second - c);
-                if (done <= 0) { done = 0; return false; }
+                if (done <= 0)
+                {
+                    done = 0;
+                    return false;
+                }
                 kv.second -= done;
                 emit("STUB irm " + sid + " x" + std::to_string(done) + " " + a->name);
-                if (kv.second <= 0) a->inv.erase(sid);
+                if (kv.second <= 0)
+                    a->inv.erase(sid);
                 return true;
             }
         return false;
     }
-    bool natApplyI(uint32_t uid, const s2x_is::IState& s) override
+    bool natApplyI(uint32_t uid, const s2x_is::IState &s) override
     {
-        for (auto& a : acts)
+        for (auto &a : acts)
         {
             fixInst(&a);
-            for (auto& i : a.st)
+            for (auto &i : a.st)
                 if (i.uid == uid)
                 {
                     i.st = s;
                     emit("STUB iapply " + s2x_is::show(s) + " " + a.name);
                     return true;
                 }
-            for (auto& kv : a.inv)
+            for (auto &kv : a.inv)
                 if (synth(&a, kv.first) == uid && kv.first == s.sid)
                 {
                     s2x_is::Inst i;
@@ -455,70 +582,103 @@ class Fake : public Env
         return false;
     }
     std::set<Obj> unread;
-    bool invReadable(Obj o) override { return act(o) != nullptr && !unread.count(o); }
-    bool count(Obj o, const std::string& sid, long long& out) override
+    bool invReadable(Obj o) override
     {
-        Act* a = act(o);
-        if (!a) return false;
-        if (unread.count(o)) emit("BADREAD " + a->name);
+        return act(o) != nullptr && !unread.count(o);
+    }
+    bool count(Obj o, const std::string &sid, long long &out) override
+    {
+        Act *a = act(o);
+        if (!a)
+            return false;
+        if (unread.count(o))
+            emit("BADREAD " + a->name);
         auto f = a->inv.find(sid);
         out = f == a->inv.end() ? 0 : f->second;
         return true;
     }
-    bool worn(Obj o, std::string& out) override
+    bool worn(Obj o, std::string &out) override
     {
         out.clear();
-        if (!act(o) || !wornOk) return false;
+        if (!act(o) || !wornOk)
+            return false;
         out = wornSids;
         return true;
     }
     std::optional<long long> guid(Obj o) override
     {
-        Act* a = act(o);
-        if (!a || a->uid <= 0) return std::nullopt;
+        Act *a = act(o);
+        if (!a || a->uid <= 0)
+            return std::nullopt;
         return a->uid;
     }
-    bool money(Obj o, long long& out) override
+    bool money(Obj o, long long &out) override
     {
-        Act* a = act(o);
-        if (!a) return false;
+        Act *a = act(o);
+        if (!a)
+            return false;
         out = a->money;
         return true;
     }
-    bool guidHex(Obj, std::string&) override { return false; }
-    std::optional<std::string> meshName(Obj o, const char*) override
+    bool guidHex(Obj, std::string &) override
     {
-        Act* a = act(o);
-        if (!a || a->mesh.empty()) return std::nullopt;
+        return false;
+    }
+    std::optional<std::string> meshName(Obj o, const char *) override
+    {
+        Act *a = act(o);
+        if (!a || a->mesh.empty())
+            return std::nullopt;
         return a->mesh;
     }
-    bool meshVisible(Obj, bool&) override { return false; }
-    bool setMeshVisible(Obj, bool) override { return false; }
+    bool meshVisible(Obj, bool &) override
+    {
+        return false;
+    }
+    bool setMeshVisible(Obj, bool) override
+    {
+        return false;
+    }
     int setInteraction(Obj o, bool on) override
     {
-        if (Act* b = act(o))
-            for (auto& k : b->ic)
-                if (s2inter::flip(s2inter::stockOwned([&](const char* n) { return k.first == n; }), true, k.second, on)) k.second = on;
-        Act* a = mcWorld ? act(o) : nullptr;
-        if (!a) return 0;
+        if (Act *b = act(o))
+            for (auto &k : b->ic)
+                if (s2inter::flip(s2inter::stockOwned([&](const char *n) { return k.first == n; }), true, k.second, on))
+                    k.second = on;
+        Act *a = mcWorld ? act(o) : nullptr;
+        if (!a)
+            return 0;
         a->ion = on;
         emit("STUB inter " + a->name + " " + (on ? "1" : "0"));
         return 1;
     }
-    std::vector<Obj> comps(Obj o, const char* path) override
+    std::vector<Obj> comps(Obj o, const char *path) override
     {
-        Act* a = act(o);
-        if (!a) return {};
+        Act *a = act(o);
+        if (!a)
+            return {};
         std::string p = path;
-        if (a->cc && (p == "/Script/Stalker2.ItemContainerInteractionComponent" || p == "/Script/Stalker2.ItemContainerHoldComponent")) return {o};
-        if (a->lb && p == "/Script/Stalker2.DeadBody") return {o};
+        if (a->cc && (p == "/Script/Stalker2.ItemContainerInteractionComponent" ||
+                      p == "/Script/Stalker2.ItemContainerHoldComponent"))
+            return {o};
+        if (a->lb && p == "/Script/Stalker2.DeadBody")
+            return {o};
         return {};
     }
-    bool compActive(Obj, bool&) override { return false; }
-    bool compQuiet(Obj, bool) override { return false; }
-    bool compWake(Obj, bool) override { return false; }
+    bool compActive(Obj, bool &) override
+    {
+        return false;
+    }
+    bool compQuiet(Obj, bool) override
+    {
+        return false;
+    }
+    bool compWake(Obj, bool) override
+    {
+        return false;
+    }
 
-    bool startNode(const std::string& sid, std::string&) override
+    bool startNode(const std::string &sid, std::string &) override
     {
         emit("STUB node " + sid);
         if (nodeApply && sid.rfind("S2U_P_", 0) == 0)
@@ -532,7 +692,8 @@ class Fake : public Env
     }
     void loadMeshes()
     {
-        if (!sid2mesh.empty() || dropTsv.empty()) return;
+        if (!sid2mesh.empty() || dropTsv.empty())
+            return;
         std::ifstream f(dropTsv, std::ios::binary);
         std::string l;
         while (std::getline(f, l))
@@ -547,14 +708,16 @@ class Fake : public Env
     bool uiDrop(uint32_t uid, long long n) override
     {
         long long done = 0;
-        if (!natRmI(pawn(), 0, uid, n, done)) return false;
+        if (!natRmI(pawn(), 0, uid, n, done))
+            return false;
         emit("STUB uidrop " + std::to_string(done));
         return true;
     }
-    bool spawnItem(const std::string& sid, double x, double y, double z) override
+    bool spawnItem(const std::string &sid, double x, double y, double z) override
     {
         loadMeshes();
-        emit("STUB spawnitem " + sid + " " + std::to_string((long long)x) + " " + std::to_string((long long)y) + " " + std::to_string((long long)z));
+        emit("STUB spawnitem " + sid + " " + std::to_string((long long)x) + " " + std::to_string((long long)y) + " " +
+             std::to_string((long long)z));
         Act a;
         a.name = "BP_StaticItemContainer_C_s" + std::to_string(++spawned);
         a.cls = "BP_StaticItemContainer_C";
@@ -566,10 +729,11 @@ class Fake : public Env
         byName[a.name] = (int)acts.size() - 1;
         return true;
     }
-    bool natSpawnI(const s2x_is::IState& s, double x, double y, double z) override
+    bool natSpawnI(const s2x_is::IState &s, double x, double y, double z) override
     {
         loadMeshes();
-        emit("STUB ispawn " + s2x_is::show(s) + " " + std::to_string((long long)x) + " " + std::to_string((long long)y) + " " + std::to_string((long long)z));
+        emit("STUB ispawn " + s2x_is::show(s) + " " + std::to_string((long long)x) + " " +
+             std::to_string((long long)y) + " " + std::to_string((long long)z));
         Act a;
         a.name = "BP_StaticItemContainer_C_s" + std::to_string(++spawned);
         a.cls = "BP_StaticItemContainer_C";
@@ -589,16 +753,21 @@ class Fake : public Env
         byName[a.name] = (int)acts.size() - 1;
         return true;
     }
-    bool createItem(const std::string& sid, long long uid, long long n) override
+    bool createItem(const std::string &sid, long long uid, long long n) override
     {
         emit("STUB create " + sid + " " + std::to_string(uid) + " " + std::to_string(n));
-        if (uid == 0) acts[0].inv[sid] += n;
-        else if (fakeSp || !natB.empty()) for (auto& a : acts) if (a.uid == uid) a.inv[sid] += n;
+        if (uid == 0)
+            acts[0].inv[sid] += n;
+        else if (fakeSp || !natB.empty())
+            for (auto &a : acts)
+                if (a.uid == uid)
+                    a.inv[sid] += n;
         return true;
     }
-    bool spawnObj(const std::string& sid, double x, double y, double z, std::string&) override
+    bool spawnObj(const std::string &sid, double x, double y, double z, std::string &) override
     {
-        emit("STUB spawn " + sid + " " + std::to_string((long long)x) + " " + std::to_string((long long)y) + " " + std::to_string((long long)z));
+        emit("STUB spawn " + sid + " " + std::to_string((long long)x) + " " + std::to_string((long long)y) + " " +
+             std::to_string((long long)z));
         if (fakeSp)
         {
             ++spN;
@@ -619,143 +788,253 @@ class Fake : public Env
     }
     bool killUid(long long u) override
     {
-        if (!fakeSp) return false;
-        for (auto& a : acts) if (a.uid == u) a.alive = false;
+        if (!fakeSp)
+            return false;
+        for (auto &a : acts)
+            if (a.uid == u)
+                a.alive = false;
         return true;
     }
-    bool setUnkillable(long long, bool) override { return false; }
+    bool setUnkillable(long long, bool) override
+    {
+        return false;
+    }
     bool destroyModel(long long u) override
     {
         emit("STUB destroy " + std::to_string(u));
-        for (auto& a : acts)
-            if (a.uid == u) a.live = false;
+        for (auto &a : acts)
+            if (a.uid == u)
+                a.live = false;
         return true;
     }
 
-    bool isOwnBody(Obj) override { return false; }
-    Obj targetPawn() override { return 0; }
-    Obj puppetPawn() override { return 0; }
-    bool bodySpawning() override { return false; }
-    std::string worldKey() override { return "1|me" + std::to_string(wkGen); }
-    bool worldOpen() override { return open; }
-    bool storyNpc(Obj) override { return true; }
-    std::optional<long long> npcUid(uint64_t, const std::string&) override { return std::nullopt; }
-    bool natOn() override { return natStub; }
-    bool natDead(const std::string&) override { return false; }
-    bool natCorpse(const std::string&, V3&) override { return false; }
-    std::string lkHold(const std::string&, const std::string&, double, double, double) override { return std::string(); }
-    int lkOff(uint64_t, int, double) override { return 0; }
-    std::optional<double> clSwap(const std::string& h, uint64_t, uint64_t) override
+    bool isOwnBody(Obj) override
     {
-        if (!swapOk) return std::nullopt;
+        return false;
+    }
+    Obj targetPawn() override
+    {
+        return 0;
+    }
+    Obj puppetPawn() override
+    {
+        return 0;
+    }
+    bool bodySpawning() override
+    {
+        return false;
+    }
+    std::string worldKey() override
+    {
+        return "1|me" + std::to_string(wkGen);
+    }
+    bool worldOpen() override
+    {
+        return open;
+    }
+    bool storyNpc(Obj) override
+    {
+        return true;
+    }
+    std::optional<long long> npcUid(uint64_t, const std::string &) override
+    {
+        return std::nullopt;
+    }
+    bool natOn() override
+    {
+        return natStub;
+    }
+    bool natDead(const std::string &) override
+    {
+        return false;
+    }
+    bool natCorpse(const std::string &, V3 &) override
+    {
+        return false;
+    }
+    std::string lkHold(const std::string &, const std::string &, double, double, double) override
+    {
+        return std::string();
+    }
+    int lkOff(uint64_t, int, double) override
+    {
+        return 0;
+    }
+    std::optional<double> clSwap(const std::string &h, uint64_t, uint64_t) override
+    {
+        if (!swapOk)
+            return std::nullopt;
         emit("STUB swap " + h);
         return 0.0;
     }
-    void clSwapTick() override {}
+    void clSwapTick() override
+    {
+    }
     std::map<std::string, std::pair<std::string, int>> natB;
     int gcMode = 0;
     std::vector<uint64_t> gcKeep;
     bool rmOff = false;
-    bool removeItem(Obj o, const std::string& sid, long long n, long long& removed) override
+    bool removeItem(Obj o, const std::string &sid, long long n, long long &removed) override
     {
         removed = 0;
-        Act* a = act(o);
-        if (!a || rmOff) return false;
-        long long& c = a->inv[sid];
+        Act *a = act(o);
+        if (!a || rmOff)
+            return false;
+        long long &c = a->inv[sid];
         removed = std::min(c, n);
         c -= removed;
-        if (c <= 0) a->inv.erase(sid);
+        if (c <= 0)
+            a->inv.erase(sid);
         emit("STUB remove " + sid + " " + a->name + " " + std::to_string(removed));
         return true;
     }
-    uint64_t natBody(const std::string& hid, int& st) override
+    uint64_t natBody(const std::string &hid, int &st) override
     {
         st = 0;
         auto f = natB.find(hid);
-        if (f == natB.end()) return 0;
+        if (f == natB.end())
+            return 0;
         auto b = byName.find(f->second.first);
-        if (b == byName.end()) return 0;
+        if (b == byName.end())
+            return 0;
         st = f->second.second;
         return addr(objOf(b->second));
     }
     void natClOwn(uint64_t a, bool on) override
     {
-        Act* x = act(a / 16);
+        Act *x = act(a / 16);
         emit("STUB natown " + (x ? x->name : std::string("?")) + " " + (on ? "1" : "0"));
     }
-    void gcFeed(int mode, const std::vector<uint64_t>& keep) override
+    void gcFeed(int mode, const std::vector<uint64_t> &keep) override
     {
         gcMode = mode;
         gcKeep = keep;
     }
-    std::string gcStat() override { return "gc=" + std::to_string(gcMode) + " keep=" + std::to_string(gcKeep.size()); }
-    void natGcKeep(std::vector<uint64_t>&) override {}
-    bool qiCorpse(Obj, const std::string&) override { return false; }
-    bool qiHostKeep(const std::string&, Obj) override { return false; }
+    std::string gcStat() override
+    {
+        return "gc=" + std::to_string(gcMode) + " keep=" + std::to_string(gcKeep.size());
+    }
+    void natGcKeep(std::vector<uint64_t> &) override
+    {
+    }
+    bool qiCorpse(Obj, const std::string &) override
+    {
+        return false;
+    }
+    bool qiHostKeep(const std::string &, Obj) override
+    {
+        return false;
+    }
 
-    std::string peerId() override { return "P1"; }
+    std::string peerId() override
+    {
+        return "P1";
+    }
     std::string cid;
-    std::string campaign() override { return cid; }
-    bool cuOn() override { return false; }
-    s2m_save::QState* cuQ() override { return nullptr; }
-    std::map<std::string, int>* cuApplied() override { return nullptr; }
-    int cuApply(const std::string&) override { return -1; }
-    bool cuRbReady() override { return true; }
-    void cuRbDone(const std::string&) override {}
+    std::string campaign() override
+    {
+        return cid;
+    }
+    bool cuOn() override
+    {
+        return false;
+    }
+    s2m_save::QState *cuQ() override
+    {
+        return nullptr;
+    }
+    std::map<std::string, int> *cuApplied() override
+    {
+        return nullptr;
+    }
+    int cuApply(const std::string &) override
+    {
+        return -1;
+    }
+    bool cuRbReady() override
+    {
+        return true;
+    }
+    void cuRbDone(const std::string &) override
+    {
+    }
 
-    bool mc() override { return mcOn; }
-    int views() override { return mcOn ? nviews : 1; }
+    bool mc() override
+    {
+        return mcOn;
+    }
+    int views() override
+    {
+        return mcOn ? nviews : 1;
+    }
     int viewPid(int v) override
     {
-        if (isHost) return v + 1;
+        if (isHost)
+            return v + 1;
         return v == 0 ? 0 : -1;
     }
-    int myPid() override { return isHost ? 0 : me; }
-    bool partV(const char* tag, std::string& out, int v) override
+    int myPid() override
     {
-        if (v == 0) return part(tag, out);
-        if (vdown[v]) return false;
-        auto& m = vparts[v];
+        return isHost ? 0 : me;
+    }
+    bool partV(const char *tag, std::string &out, int v) override
+    {
+        if (v == 0)
+            return part(tag, out);
+        if (vdown[v])
+            return false;
+        auto &m = vparts[v];
         auto f = m.find(tag);
-        if (f == m.end()) return false;
+        if (f == m.end())
+            return false;
         out = f->second;
         return true;
     }
-    bool remoteV(int v, double& x, double& y, double& recv) override
+    bool remoteV(int v, double &x, double &y, double &recv) override
     {
         auto f = vpos.find(v);
-        if (f == vpos.end() || vdown[v]) return false;
+        if (f == vpos.end() || vdown[v])
+            return false;
         x = f->second.x;
         y = f->second.y;
         recv = t;
         return true;
     }
-    int viewSessions(int v) override { return v == 0 ? peerSessions() + vsess[0] : vsess[v]; }
+    int viewSessions(int v) override
+    {
+        return v == 0 ? peerSessions() + vsess[0] : vsess[v];
+    }
 };
 
-std::vector<std::string> words(const std::string& l)
+std::vector<std::string> words(const std::string &l)
 {
     std::vector<std::string> w;
     std::istringstream is(l);
     std::string x;
-    while (is >> x) w.push_back(x);
+    while (is >> x)
+        w.push_back(x);
     return w;
 }
 
-double num(const std::string& s) { return std::strtod(s.c_str(), nullptr); }
-
-bool isNum(const std::string& s)
+double num(const std::string &s)
 {
-    if (s.empty()) return false;
-    char* e = nullptr;
+    return std::strtod(s.c_str(), nullptr);
+}
+
+bool isNum(const std::string &s)
+{
+    if (s.empty())
+        return false;
+    char *e = nullptr;
     std::strtod(s.c_str(), &e);
     return e && *e == 0;
 }
 
-void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const std::string& root)
+void cmd(Fake &F, const std::string &l, const std::vector<std::string> &w, const std::string &root)
 {
-    const std::string& c = w[0];
-    if (c == "role") F.isHost = w[1] == "host";
+    const std::string &c = w[0];
+    if (c == "role")
+        F.isHost = w[1] == "host";
     else if (c == "flag")
     {
         FlagV v;
@@ -764,12 +1043,18 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         v.d = v.num ? num(v.s) : 0;
         F.fl[w[1]] = v;
     }
-    else if (c == "t") F.t = num(w[1]);
-    else if (c == "me") F.acts[0].pos = {num(w[1]), num(w[2]), num(w[3])};
-    else if (c == "myinv") F.acts[0].inv[w[1]] = (long long)num(w[2]);
-    else if (c == "myworn") F.wornSids = w.size() > 1 ? w[1] : "";
-    else if (c == "wornok") F.wornOk = w[1] == "1";
-    else if (c == "money") F.acts[0].money = (long long)num(w[1]);
+    else if (c == "t")
+        F.t = num(w[1]);
+    else if (c == "me")
+        F.acts[0].pos = {num(w[1]), num(w[2]), num(w[3])};
+    else if (c == "myinv")
+        F.acts[0].inv[w[1]] = (long long)num(w[2]);
+    else if (c == "myworn")
+        F.wornSids = w.size() > 1 ? w[1] : "";
+    else if (c == "wornok")
+        F.wornOk = w[1] == "1";
+    else if (c == "money")
+        F.acts[0].money = (long long)num(w[1]);
     else if (c == "npc")
     {
         Act a;
@@ -783,47 +1068,68 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         F.order.push_back(i);
         F.byName[a.name] = i;
     }
-    else if (c == "npcinv") F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].inv[w[2]] = (long long)num(w[3]);
-    else if (c == "kill") F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].alive = false;
-    else if (c == "npcuid") F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].uid = (long long)num(w[2]);
+    else if (c == "npcinv")
+        F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].inv[w[2]] = (long long)num(w[3]);
+    else if (c == "kill")
+        F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].alive = false;
+    else if (c == "npcuid")
+        F.acts[(size_t)F.byName["BP_AI_Human_C_" + w[1]]].uid = (long long)num(w[2]);
     else if (c == "natbody")
     {
-        if (w[2] == "-") F.natB.erase(w[1]);
-        else F.natB[w[1]] = {w[2], (int)num(w[3])};
+        if (w[2] == "-")
+            F.natB.erase(w[1]);
+        else
+            F.natB[w[1]] = {w[2], (int)num(w[3])};
     }
-    else if (c == "rmoff") F.rmOff = w[1] == "1";
-    else if (c == "natfail") F.natFail = w[1] == "1";
+    else if (c == "rmoff")
+        F.rmOff = w[1] == "1";
+    else if (c == "natfail")
+        F.natFail = w[1] == "1";
     else if (c == "res")
     {
         std::string v;
-        for (size_t i = 2; i < w.size(); ++i) v += (i > 2 ? "\r\n" : "") + w[i];
-        for (size_t i = 0; (i = v.find("\\t", i)) != std::string::npos;) v.replace(i, 2, "\t");
+        for (size_t i = 2; i < w.size(); ++i)
+            v += (i > 2 ? "\r\n" : "") + w[i];
+        for (size_t i = 0; (i = v.find("\\t", i)) != std::string::npos;)
+            v.replace(i, 2, "\t");
         F.res[w[1]] = v + "\r\n";
     }
     else if (c == "file")
     {
         std::string v;
-        for (size_t i = 2; i < w.size(); ++i) v += (i > 2 ? "\n" : "") + w[i];
-        for (size_t i = 0; (i = v.find("\\t", i)) != std::string::npos;) v.replace(i, 2, "\t");
+        for (size_t i = 2; i < w.size(); ++i)
+            v += (i > 2 ? "\n" : "") + w[i];
+        for (size_t i = 0; (i = v.find("\\t", i)) != std::string::npos;)
+            v.replace(i, 2, "\t");
         F.writeText(w[1], v + "\n");
     }
-    else if (c == "newpawn") F.pawnGen += 1;
-    else if (c == "newworld") F.wkGen += 1;
-    else if (c == "gs") { if (w[1] == "-") F.gs.reset(); else F.gs = num(w[1]); }
+    else if (c == "newpawn")
+        F.pawnGen += 1;
+    else if (c == "newworld")
+        F.wkGen += 1;
+    else if (c == "gs")
+    {
+        if (w[1] == "-")
+            F.gs.reset();
+        else
+            F.gs = num(w[1]);
+    }
     else if (c == "ainv")
     {
         auto f = F.byName.find(w[1]);
-        if (f != F.byName.end()) F.acts[(size_t)f->second].inv[w[2]] = (long long)num(w[3]);
+        if (f != F.byName.end())
+            F.acts[(size_t)f->second].inv[w[2]] = (long long)num(w[3]);
     }
     else if (c == "take")
     {
         auto f = F.byName.find(w[1]);
         if (f != F.byName.end())
         {
-            long long& c2 = F.acts[(size_t)f->second].inv[w[2]];
+            long long &c2 = F.acts[(size_t)f->second].inv[w[2]];
             long long n = std::min(c2, (long long)num(w[3]));
             c2 -= n;
-            if (c2 <= 0) F.acts[(size_t)f->second].inv.erase(w[2]);
+            if (c2 <= 0)
+                F.acts[(size_t)f->second].inv.erase(w[2]);
             F.acts[0].inv[w[2]] += n;
         }
     }
@@ -832,17 +1138,18 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         auto f = F.byName.find(w[1]);
         if (f != F.byName.end())
         {
-            long long& c2 = F.acts[0].inv[w[2]];
+            long long &c2 = F.acts[0].inv[w[2]];
             long long n = std::min(c2, (long long)num(w[3]));
             c2 -= n;
-            if (c2 <= 0) F.acts[0].inv.erase(w[2]);
+            if (c2 <= 0)
+                F.acts[0].inv.erase(w[2]);
             F.acts[(size_t)f->second].inv[w[2]] += n;
         }
     }
     else if (c == "myst" || c == "ast")
     {
         size_t o = c == "ast" ? 1 : 0;
-        Act* a = o ? (F.byName.count(w[1]) ? &F.acts[(size_t)F.byName[w[1]]] : nullptr) : &F.acts[0];
+        Act *a = o ? (F.byName.count(w[1]) ? &F.acts[(size_t)F.byName[w[1]]] : nullptr) : &F.acts[0];
         s2x_is::Inst i;
         i.st.sid = w[1 + o];
         if (a && s2x_is::dec(w.size() > 2 + o ? w[2 + o] : "", i.st))
@@ -853,11 +1160,12 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
             a->inv[i.st.sid] += 1;
             a->st.push_back(i);
         }
-        else emit("BAD " + l);
+        else
+            emit("BAD " + l);
     }
     else if (c == "puti" || c == "takei" || c == "dropi")
     {
-        Act* box = nullptr;
+        Act *box = nullptr;
         if (c == "dropi")
         {
             F.loadMeshes();
@@ -870,72 +1178,101 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
             F.acts.push_back(g);
             F.byName[g.name] = (int)F.acts.size() - 1;
         }
-        if (F.byName.count(w[1])) box = &F.acts[(size_t)F.byName[w[1]]];
-        Act* me = &F.acts[0];
-        Act* from = c == "takei" ? box : me;
-        Act* to = c == "takei" ? me : box;
+        if (F.byName.count(w[1]))
+            box = &F.acts[(size_t)F.byName[w[1]]];
+        Act *me = &F.acts[0];
+        Act *from = c == "takei" ? box : me;
+        Act *to = c == "takei" ? me : box;
         s2x_is::IState want;
         want.sid = w[2];
-        if (!from || !to || !s2x_is::dec(w.size() > 3 ? w[3] : "", want)) { emit("BAD " + l); return; }
+        if (!from || !to || !s2x_is::dec(w.size() > 3 ? w[3] : "", want))
+        {
+            emit("BAD " + l);
+            return;
+        }
         F.fixInst(from);
         F.fixInst(to);
         int best = -1;
         for (size_t k = 0; k < from->st.size(); ++k)
-            if (s2x_is::same(from->st[k].st, want)) { best = (int)k; break; }
+            if (s2x_is::same(from->st[k].st, want))
+            {
+                best = (int)k;
+                break;
+            }
         if (want.plain() || best < 0)
         {
-            if (!want.plain()) { emit("BAD no instance " + l); return; }
-            if (from->inv[want.sid] <= 0) { emit("BAD none " + l); return; }
-            if (--from->inv[want.sid] <= 0) from->inv.erase(want.sid);
+            if (!want.plain())
+            {
+                emit("BAD no instance " + l);
+                return;
+            }
+            if (from->inv[want.sid] <= 0)
+            {
+                emit("BAD none " + l);
+                return;
+            }
+            if (--from->inv[want.sid] <= 0)
+                from->inv.erase(want.sid);
             to->inv[want.sid] += 1;
             return;
         }
         s2x_is::Inst i = from->st[(size_t)best];
         from->st.erase(from->st.begin() + best);
-        if (--from->inv[want.sid] <= 0) from->inv.erase(want.sid);
+        if (--from->inv[want.sid] <= 0)
+            from->inv.erase(want.sid);
         to->inv[want.sid] += 1;
         to->st.push_back(i);
     }
     else if (c == "pickupi")
     {
         auto f = F.byName.find(w[1]);
-        if (f == F.byName.end()) { emit("BAD " + l); return; }
-        Act& g = F.acts[(size_t)f->second];
+        if (f == F.byName.end())
+        {
+            emit("BAD " + l);
+            return;
+        }
+        Act &g = F.acts[(size_t)f->second];
         F.fixInst(&g);
         F.fixInst(&F.acts[0]);
-        for (auto& kv : g.inv) F.acts[0].inv[kv.first] += kv.second;
-        for (auto& i : g.st) F.acts[0].st.push_back(i);
+        for (auto &kv : g.inv)
+            F.acts[0].inv[kv.first] += kv.second;
+        for (auto &i : g.st)
+            F.acts[0].st.push_back(i);
         g.inv.clear();
         g.st.clear();
         g.pos = {0, 0, 0};
     }
     else if (c == "insts")
     {
-        Act* a = w[1] == "me" ? &F.acts[0] : (F.byName.count(w[1]) ? &F.acts[(size_t)F.byName[w[1]]] : nullptr);
+        Act *a = w[1] == "me" ? &F.acts[0] : (F.byName.count(w[1]) ? &F.acts[(size_t)F.byName[w[1]]] : nullptr);
         std::string k;
         if (a)
         {
             std::vector<s2x_is::Inst> v;
             F.natInst(w[1] == "me" ? Fake::ME : F.objOf(F.byName[w[1]]), 0, true, v);
             std::vector<std::string> r;
-            for (auto& i : v) r.push_back(s2x_is::show(i.st) + (i.n != 1 ? " x" + std::to_string(i.n) : std::string()));
+            for (auto &i : v)
+                r.push_back(s2x_is::show(i.st) + (i.n != 1 ? " x" + std::to_string(i.n) : std::string()));
             std::sort(r.begin(), r.end());
-            for (auto& x : r) k += " | " + x;
+            for (auto &x : r)
+                k += " | " + x;
         }
         emit("INSTS " + w[1] + k);
     }
     else if (c == "mine")
     {
         std::string k;
-        for (auto& kv : F.acts[0].inv)
-            if (kv.second != 0) k += " " + kv.first + "*" + std::to_string(kv.second);
+        for (auto &kv : F.acts[0].inv)
+            if (kv.second != 0)
+                k += " " + kv.first + "*" + std::to_string(kv.second);
         emit("MINE" + k);
     }
     else if (c == "myqi")
     {
         std::string k;
-        for (auto& kv : F.acts[0].inv)
-            if (kv.second != 0 && (isQuestItem(kv.first) || kv.first == "EchoE01")) k += " " + kv.first + "*" + std::to_string(kv.second);
+        for (auto &kv : F.acts[0].inv)
+            if (kv.second != 0 && (isQuestItem(kv.first) || kv.first == "EchoE01"))
+                k += " " + kv.first + "*" + std::to_string(kv.second);
         emit("MYQI" + k);
     }
     else if (c == "gcstat")
@@ -943,7 +1280,7 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         std::string k;
         for (uint64_t a : F.gcKeep)
         {
-            Act* x = F.act(a / 16);
+            Act *x = F.act(a / 16);
             k += " " + (x ? x->name : std::string("?"));
         }
         emit("GC mode=" + std::to_string(F.gcMode) + k);
@@ -953,13 +1290,15 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         auto f = F.byName.find(w[1]);
         std::string k;
         if (f != F.byName.end())
-            for (auto& kv : F.acts[(size_t)f->second].inv) k += " " + kv.first + "*" + std::to_string(kv.second);
+            for (auto &kv : F.acts[(size_t)f->second].inv)
+                k += " " + kv.first + "*" + std::to_string(kv.second);
         emit("INV " + w[1] + k);
     }
     else if (c == "gone")
     {
         auto f = F.byName.find(w[1]);
-        if (f != F.byName.end()) F.acts[(size_t)f->second].live = false;
+        if (f != F.byName.end())
+            F.acts[(size_t)f->second].live = false;
     }
     else if (c == "cont")
     {
@@ -972,13 +1311,17 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         F.acts.push_back(a);
         F.byName[a.name] = (int)F.acts.size() - 1;
     }
-    else if (c == "open") F.ia = w[1] == "-" ? -1 : F.byName.count(w[1]) ? F.byName[w[1]] : -1;
-    else if (c == "vis") F.vis = w[1] == "1";
+    else if (c == "open")
+        F.ia = w[1] == "-" ? -1 : F.byName.count(w[1]) ? F.byName[w[1]] : -1;
+    else if (c == "vis")
+        F.vis = w[1] == "1";
     else if (c == "use")
     {
         auto f = F.byName.find(w[1]);
-        if (f == F.byName.end()) emit("STUB use ? " + w[1]);
-        else if (!F.acts[(size_t)f->second].ion) emit("STUB no prompt on " + w[1] + ": cannot open");
+        if (f == F.byName.end())
+            emit("STUB use ? " + w[1]);
+        else if (!F.acts[(size_t)f->second].ion)
+            emit("STUB no prompt on " + w[1] + ": cannot open");
         else
         {
             F.ia = f->second;
@@ -986,18 +1329,25 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
             emit("STUB window open " + w[1]);
         }
     }
-    else if (c == "key") F.keyDown = w[1] == "1";
-    else if (c == "latch") F.latch = F.t;
+    else if (c == "key")
+        F.keyDown = w[1] == "1";
+    else if (c == "latch")
+        F.latch = F.t;
     else if (c == "part")
     {
         size_t p = l.find(w[1], 4) + w[1].size();
-        while (p < l.size() && l[p] == ' ') ++p;
+        while (p < l.size() && l[p] == ' ')
+            ++p;
         F.parts[w[1]] = l.substr(p);
     }
-    else if (c == "nopart") F.parts.erase(w[1]);
-    else if (c == "aa") F.aa = w[1] == "1";
-    else if (c == "worldopen") F.open = w[1] == "1";
-    else if (c == "mark") emit("MARK t=" + w[1]);
+    else if (c == "nopart")
+        F.parts.erase(w[1]);
+    else if (c == "aa")
+        F.aa = w[1] == "1";
+    else if (c == "worldopen")
+        F.open = w[1] == "1";
+    else if (c == "mark")
+        emit("MARK t=" + w[1]);
     else if (c == "lootbody")
     {
         Act a;
@@ -1013,47 +1363,74 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
     }
     else if (c == "send" || c == "remove")
     {
-        std::string a = w.size() > 2 ? w[2] : "", b = w.size() > 3 ? w[3] : "", d = w.size() > 4 ? w[4] : "", e = w.size() > 5 ? w[5] : "";
+        std::string a = w.size() > 2 ? w[2] : "", b = w.size() > 3 ? w[3] : "", d = w.size() > 4 ? w[4] : "",
+                    e = w.size() > 5 ? w[5] : "";
         bool ok = c == "send" ? itemSend(w[1], a, b, d) : itemRemove(w[1], a, b, d);
         (void)e;
         emit(std::string("RET ") + (ok ? "true" : "false"));
     }
-    else if (c == "idropnow") emit("IDROPNOW " + idropNow(w[1], (long long)num(w[2])));
-    else if (c == "camp") F.cid = w.size() > 1 ? w[1] : "";
-    else if (c == "rotate") campaignRotated();
-    else if (c == "rm") std::remove(F.path(w[1]).c_str());
-    else if (c == "status") emit("STATUS " + status());
-    else if (c == "tick") tick100();
-    else if (c == "outcl") emit("OUTCL " + outCl());
-    else if (c == "out") emit("OUT " + outK() + "|" + outLoot() + "|" + outU());
+    else if (c == "idropnow")
+        emit("IDROPNOW " + idropNow(w[1], (long long)num(w[2])));
+    else if (c == "camp")
+        F.cid = w.size() > 1 ? w[1] : "";
+    else if (c == "rotate")
+        campaignRotated();
+    else if (c == "rm")
+        std::remove(F.path(w[1]).c_str());
+    else if (c == "status")
+        emit("STATUS " + status());
+    else if (c == "tick")
+        tick100();
+    else if (c == "outcl")
+        emit("OUTCL " + outCl());
+    else if (c == "out")
+        emit("OUT " + outK() + "|" + outLoot() + "|" + outU());
     else if (c == "mc")
     {
         F.mcOn = w[1] != "0";
         F.nviews = w.size() > 2 ? (int)num(w[2]) : 1;
-        if (w.size() > 3) F.me = (int)num(w[3]);
+        if (w.size() > 3)
+            F.me = (int)num(w[3]);
     }
-    else if (c == "mcworld") F.mcWorld = w[1] == "1";
-    else if (c == "remote") { F.remOn = true; F.remX = num(w[1]); F.remY = num(w[2]); }
-    else if (c == "fakespawn") F.fakeSp = w[1] == "1";
-    else if (c == "natstub") F.natStub = w[1] == "1";
-    else if (c == "swapok") F.swapOk = w[1] == "1";
+    else if (c == "mcworld")
+        F.mcWorld = w[1] == "1";
+    else if (c == "remote")
+    {
+        F.remOn = true;
+        F.remX = num(w[1]);
+        F.remY = num(w[2]);
+    }
+    else if (c == "fakespawn")
+        F.fakeSp = w[1] == "1";
+    else if (c == "natstub")
+        F.natStub = w[1] == "1";
+    else if (c == "swapok")
+        F.swapOk = w[1] == "1";
     else if (c == "vpart")
     {
         int v = (int)num(w[1]);
         std::string val;
-        for (size_t i = 3; i < w.size(); ++i) val += (i > 3 ? " " : "") + w[i];
-        if (v == 0) F.parts[w[2]] = val;
-        else F.vparts[v][w[2]] = val;
+        for (size_t i = 3; i < w.size(); ++i)
+            val += (i > 3 ? " " : "") + w[i];
+        if (v == 0)
+            F.parts[w[2]] = val;
+        else
+            F.vparts[v][w[2]] = val;
     }
     else if (c == "vnopart")
     {
         int v = (int)num(w[1]);
-        if (v == 0) F.parts.erase(w[2]);
-        else F.vparts[v].erase(w[2]);
+        if (v == 0)
+            F.parts.erase(w[2]);
+        else
+            F.vparts[v].erase(w[2]);
     }
-    else if (c == "vdown") F.vdown[(int)num(w[1])] = w[2] == "1";
-    else if (c == "vsess") F.vsess[(int)num(w[1])] = (int)num(w[2]);
-    else if (c == "vpos") F.vpos[(int)num(w[1])] = {num(w[2]), num(w[3]), num(w[4])};
+    else if (c == "vdown")
+        F.vdown[(int)num(w[1])] = w[2] == "1";
+    else if (c == "vsess")
+        F.vsess[(int)num(w[1])] = (int)num(w[2]);
+    else if (c == "vpos")
+        F.vpos[(int)num(w[1])] = {num(w[2]), num(w[3]), num(w[4])};
     else if (c == "item")
     {
         Act a;
@@ -1064,7 +1441,8 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         F.acts.push_back(a);
         F.byName[a.name] = (int)F.acts.size() - 1;
     }
-    else if (c == "nodeapply") F.nodeApply = w[1] == "1";
+    else if (c == "nodeapply")
+        F.nodeApply = w[1] == "1";
     else if (c == "dropitem")
     {
         F.loadMeshes();
@@ -1093,14 +1471,17 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
     else if (c == "pickup")
     {
         auto f = F.byName.find(w[1]);
-        if (f != F.byName.end()) F.acts[(size_t)f->second].pos = {0, 0, 0};
+        if (f != F.byName.end())
+            F.acts[(size_t)f->second].pos = {0, 0, 0};
         F.acts[0].inv[w[2]] += (long long)num(w[3]);
     }
-    else if (c == "dstat") emit("DSTAT " + status());
+    else if (c == "dstat")
+        emit("DSTAT " + status());
     else if (c == "pick")
     {
         auto f = F.byName.find(w[1]);
-        if (f != F.byName.end()) F.acts[(size_t)f->second].live = false;
+        if (f != F.byName.end())
+            F.acts[(size_t)f->second].live = false;
     }
     else if (c == "hidden")
     {
@@ -1112,7 +1493,8 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         auto f = F.byName.find(w[1]);
         std::string s;
         if (f != F.byName.end())
-            for (auto& k : F.acts[(size_t)f->second].ic) s += " " + k.first + "=" + (k.second ? "1" : "0");
+            for (auto &k : F.acts[(size_t)f->second].ic)
+                s += " " + k.first + "=" + (k.second ? "1" : "0");
         emit("INTER " + w[1] + s);
     }
     else if (c == "press")
@@ -1120,36 +1502,45 @@ void cmd(Fake& F, const std::string& l, const std::vector<std::string>& w, const
         auto f = F.byName.find(w[1]);
         std::string r = "none";
         if (f != F.byName.end())
-            for (auto& k : F.acts[(size_t)f->second].ic)
-                if (k.second && (k.first == "DeadBody" || k.first == "NPCComponent")) { r = k.first == "DeadBody" ? "drag" : "search"; break; }
+            for (auto &k : F.acts[(size_t)f->second].ic)
+                if (k.second && (k.first == "DeadBody" || k.first == "NPCComponent"))
+                {
+                    r = k.first == "DeadBody" ? "drag" : "search";
+                    break;
+                }
         emit("PRESS " + w[1] + " " + r);
     }
     else if (c == "drag")
     {
         auto f = F.byName.find(w[1]);
         if (f != F.byName.end())
-            for (auto& k : F.acts[(size_t)f->second].ic)
-                if (k.first == "DeadBody") k.second = w[2] == "1";
+            for (auto &k : F.acts[(size_t)f->second].ic)
+                if (k.first == "DeadBody")
+                    k.second = w[2] == "1";
     }
-    else if (c == "mcout") emit("MCOUT " + outKH() + outGH() + outGC() + outGR() + outUR() + outYR() + outCLH() + "|" + outGround() + "|" + outStash() + "|" + outU());
-    else emit("BAD " + l);
+    else if (c == "mcout")
+        emit("MCOUT " + outKH() + outGH() + outGC() + outGR() + outUR() + outYR() + outCLH() + "|" + outGround() + "|" +
+             outStash() + "|" + outU());
+    else
+        emit("BAD " + l);
 }
 
 struct Node
 {
     std::string nm;
     Fake F;
-    void* st = nullptr;
+    void *st = nullptr;
     std::string x1, inject;
     bool up = true, drop = false;
 };
 
 std::string x1Of()
 {
-    return outK() + outLoot() + outGround() + outU() + outStash() + outArt() + outCl() + outKH() + outGH() + outGC() + outGR() + outUR() + outYR() + outCLH() + outIDR() + outIDS() + outIDU();
+    return outK() + outLoot() + outGround() + outU() + outStash() + outArt() + outCl() + outKH() + outGH() + outGC() +
+           outGR() + outUR() + outYR() + outCLH() + outIDR() + outIDS() + outIDU();
 }
 
-std::map<std::string, std::string> tagsOf(const std::string& x1)
+std::map<std::string, std::string> tagsOf(const std::string &x1)
 {
     std::map<std::string, std::string> r;
     size_t i = 0;
@@ -1157,49 +1548,57 @@ std::map<std::string, std::string> tagsOf(const std::string& x1)
     while ((i = x1.find('#', i)) != std::string::npos)
     {
         size_t j = i + 1;
-        while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9'))) ++j;
-        if (j > i + 1 && j < x1.size() && x1[j] == ':' && x1[i + 1] >= 'A' && x1[i + 1] <= 'Z') at.push_back({x1.substr(i + 1, j - i - 1), i});
+        while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9')))
+            ++j;
+        if (j > i + 1 && j < x1.size() && x1[j] == ':' && x1[i + 1] >= 'A' && x1[i + 1] <= 'Z')
+            at.push_back({x1.substr(i + 1, j - i - 1), i});
         i = j;
     }
     for (size_t k = 0; k < at.size(); ++k)
     {
         size_t b = at[k].second + at[k].first.size() + 2;
         size_t e = k + 1 < at.size() ? at[k + 1].second : x1.size();
-        if (!r.count(at[k].first)) r[at[k].first] = x1.substr(b, e - b);
+        if (!r.count(at[k].first))
+            r[at[k].first] = x1.substr(b, e - b);
     }
     return r;
 }
 
-void enter(Node& n)
+void enter(Node &n)
 {
     g_nm = n.nm + " ";
     bind(&n.F);
     swapState(n.st);
 }
-void leaveNode(Node& n)
+void leaveNode(Node &n)
 {
     n.st = swapState(nullptr);
     g_nm.clear();
 }
-void setView(Fake& F, int v, const std::map<std::string, std::string>& m)
+void setView(Fake &F, int v, const std::map<std::string, std::string> &m)
 {
-    if (v == 0) F.parts = m;
-    else F.vparts[v] = m;
+    if (v == 0)
+        F.parts = m;
+    else
+        F.vparts[v] = m;
 }
 
-std::string dataOf(const std::string& q, const char* n)
+std::string dataOf(const std::string &q, const char *n)
 {
     size_t p = q.rfind("s2u_qitems.tsv");
     return p == std::string::npos ? std::string() : q.substr(0, p) + n;
 }
-std::string dropOf(const std::string& q) { return dataOf(q, "s2u_drop.tsv"); }
+std::string dropOf(const std::string &q)
+{
+    return dataOf(q, "s2u_drop.tsv");
+}
 
-int runMc(std::ifstream& in, int n, const std::string& root, const std::string& lootTsv, const std::string& qTsv)
+int runMc(std::ifstream &in, int n, const std::string &root, const std::string &lootTsv, const std::string &qTsv)
 {
     std::vector<Node> N((size_t)n);
     for (int k = 0; k < n; ++k)
     {
-        Node& d = N[(size_t)k];
+        Node &d = N[(size_t)k];
         d.nm = k == 0 ? "h" : "c" + std::to_string(k);
         d.F.isHost = k == 0;
         d.F.me = k;
@@ -1212,28 +1611,34 @@ int runMc(std::ifstream& in, int n, const std::string& root, const std::string& 
         d.F.shareTsv = dataOf(qTsv, "s2u_qshare.tsv");
         d.F.pfx = d.nm + "_";
     }
-    auto byName = [&](const std::string& s2) -> Node* {
-        for (auto& d : N)
-            if (d.nm == s2) return &d;
+    auto byName = [&](const std::string &s2) -> Node * {
+        for (auto &d : N)
+            if (d.nm == s2)
+                return &d;
         return nullptr;
     };
     double T = 0;
     std::string l;
     while (std::getline(in, l))
     {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
         auto w = words(l);
-        if (w.empty() || w[0][0] == '#') continue;
+        if (w.empty() || w[0][0] == '#')
+            continue;
         if (w[0][0] == '@')
         {
             std::string who = w[0].substr(1);
             std::string rest = l.substr(l.find(w[0]) + w[0].size());
-            while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+            while (!rest.empty() && rest[0] == ' ')
+                rest.erase(0, 1);
             auto w2 = words(rest);
-            if (w2.empty()) continue;
-            for (auto& d : N)
+            if (w2.empty())
+                continue;
+            for (auto &d : N)
             {
-                if (who != "all" && who != d.nm) continue;
+                if (who != "all" && who != d.nm)
+                    continue;
                 d.F.t = T;
                 enter(d);
                 cmd(d.F, rest, w2, root);
@@ -1241,26 +1646,27 @@ int runMc(std::ifstream& in, int n, const std::string& root, const std::string& 
             }
             continue;
         }
-        const std::string& c = w[0];
+        const std::string &c = w[0];
         if (c == "run")
         {
             double end = T + num(w[1]) - 1e-9;
             while (T < end)
             {
                 T = std::round((T + 0.1) * 10) / 10;
-                for (auto& d : N)
+                for (auto &d : N)
                 {
-                    if (!d.up) continue;
+                    if (!d.up)
+                        continue;
                     d.F.t = T;
                     enter(d);
                     tick100();
                     d.x1 = x1Of() + d.inject;
                     leaveNode(d);
                 }
-                Node& h = N[0];
+                Node &h = N[0];
                 for (int k = 1; k < n; ++k)
                 {
-                    Node& d = N[(size_t)k];
+                    Node &d = N[(size_t)k];
                     int v = k - 1;
                     h.F.vdown[v] = !d.up;
                     if (d.up && !d.drop)
@@ -1273,10 +1679,11 @@ int runMc(std::ifstream& in, int n, const std::string& root, const std::string& 
                 }
             }
         }
-        else if (c == "mark") emit("MARK t=" + w[1]);
+        else if (c == "mark")
+            emit("MARK t=" + w[1]);
         else if (c == "leave" || c == "join")
         {
-            Node* d = byName(w[1]);
+            Node *d = byName(w[1]);
             if (!d || d == &N[0])
             {
                 emit("BAD " + l);
@@ -1304,7 +1711,7 @@ int runMc(std::ifstream& in, int n, const std::string& root, const std::string& 
         }
         else if (c == "restart")
         {
-            Node* d = byName(w[1]);
+            Node *d = byName(w[1]);
             if (!d)
             {
                 emit("BAD " + l);
@@ -1317,38 +1724,44 @@ int runMc(std::ifstream& in, int n, const std::string& root, const std::string& 
             d->F.parts.clear();
             d->F.vparts.clear();
             d->F.pawnGen += 1;
-            if (d != &N[0]) N[0].F.vsess[(int)(d - &N[0]) - 1] += 1;
+            if (d != &N[0])
+                N[0].F.vsess[(int)(d - &N[0]) - 1] += 1;
             emit("RESTART " + w[1]);
         }
         else if (c == "drop")
         {
-            Node* d = byName(w[1]);
-            if (d) d->drop = w[2] == "1";
+            Node *d = byName(w[1]);
+            if (d)
+                d->drop = w[2] == "1";
         }
         else if (c == "inject")
         {
-            Node* d = byName(w[1]);
-            if (d) d->inject = w[2] == "-" ? std::string() : w[2];
+            Node *d = byName(w[1]);
+            if (d)
+                d->inject = w[2] == "-" ? std::string() : w[2];
         }
         else if (c == "x1")
         {
-            Node* d = byName(w[1]);
-            if (d) emit("X1 " + w[1] + " " + d->x1);
+            Node *d = byName(w[1]);
+            if (d)
+                emit("X1 " + w[1] + " " + d->x1);
         }
-        else emit("BAD " + l);
+        else
+            emit("BAD " + l);
     }
-    for (auto& d : N)
+    for (auto &d : N)
     {
         enter(d);
         reset();
         leaveNode(d);
     }
     std::ofstream o(root + "run.log", std::ios::binary);
-    for (auto& s2 : g_out) o << s2 << "\n";
+    for (auto &s2 : g_out)
+        o << s2 << "\n";
     return 0;
 }
 
-int runScenario(const std::string& scen, const std::string& root, const std::string& lootTsv, const std::string& qTsv)
+int runScenario(const std::string &scen, const std::string &root, const std::string &lootTsv, const std::string &qTsv)
 {
     g_root = root;
     Fake F;
@@ -1359,23 +1772,28 @@ int runScenario(const std::string& scen, const std::string& root, const std::str
     bind(&F);
     reset();
     std::ifstream in(scen, std::ios::binary);
-    if (!in) return 2;
+    if (!in)
+        return 2;
     std::string l;
     while (std::getline(in, l))
     {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
         auto w = words(l);
-        if (w.empty() || w[0][0] == '#') continue;
-        if (w[0] == "nodes") return runMc(in, (int)num(w[1]), root, lootTsv, qTsv);
+        if (w.empty() || w[0][0] == '#')
+            continue;
+        if (w[0] == "nodes")
+            return runMc(in, (int)num(w[1]), root, lootTsv, qTsv);
         cmd(F, l, w, root);
     }
     std::ofstream o(root + "run.log", std::ios::binary);
-    for (auto& s : g_out) o << s << "\n";
+    for (auto &s : g_out)
+        o << s << "\n";
     return 0;
 }
 
 int fails = 0;
-void check(bool ok, const char* what)
+void check(bool ok, const char *what)
 {
     if (!ok)
     {
@@ -1403,8 +1821,11 @@ int unit()
     check(s["A"] == 3 && s["B"] == 1, "clAdd");
     long long kx, ky, kz;
     std::string kp;
-    check(keyParts("BP_Box_C@12,-6,0", kp, kx, ky, kz) && kp == "BP_Box_C@" && kx == 12 && ky == -6 && kz == 0, "keyParts");
-    check(keyClose("P@1,2,3", "P@2,2,3", true, 1) && !keyClose("P@1,2,3", "P@3,2,3", true, 1) && !keyClose("P@1,2,3", "P@2,2,3", false, 1), "keyClose");
+    check(keyParts("BP_Box_C@12,-6,0", kp, kx, ky, kz) && kp == "BP_Box_C@" && kx == 12 && ky == -6 && kz == 0,
+          "keyParts");
+    check(keyClose("P@1,2,3", "P@2,2,3", true, 1) && !keyClose("P@1,2,3", "P@3,2,3", true, 1) &&
+              !keyClose("P@1,2,3", "P@2,2,3", false, 1),
+          "keyClose");
     std::set<std::string> m{"P@2,2,3"};
     check(keyGet(m, "P@1,2,3", true, 1).value_or("") == "P@2,2,3" && !keyGet(m, "P@1,2,3", false, 1), "keyGet");
     auto nb = nodeBits("S2U_P_", "Medkit", 1500);
@@ -1413,17 +1834,28 @@ int unit()
     check(idCoords("BP_Box_C@12,-6,0", x, y, z) && x == 12 && y == -6 && z == 0, "idCoords");
     check(tokOk("Ab_1-2.3") && !tokOk("a b") && !tokOk(""), "tokOk");
     check(stripWs(" a b\t\n") == "ab", "stripWs");
-    check(qgGive(3, 3, 0) == 3 && qgGive(3, 3, 3) == 0 && qgGive(3, 4, 2) == 2 && qgGive(1, 1, 5) == 0 && qgGive(2, 5, 4) == 1, "qgGive");
+    check(qgGive(3, 3, 0) == 3 && qgGive(3, 3, 3) == 0 && qgGive(3, 4, 2) == 2 && qgGive(1, 1, 5) == 0 &&
+              qgGive(2, 5, 4) == 1,
+          "qgGive");
     std::string qk = qgKey("qc", "wBP_Box_C@1,2,3", "EchoE01", 2, 2, "c1");
     check(qk == "qc@wBP_Box_C@1,2,3;EchoE01;2;2;c1", "qgKey");
     std::string k1, k2, k3, k4;
     long long n1 = 0, n2 = 0;
-    check(qgParse(qk, k1, k2, k3, n1, n2, k4) && k1 == "qc" && k2 == "wBP_Box_C@1,2,3" && k3 == "EchoE01" && n1 == 2 && n2 == 2 && k4 == "c1", "qgParse");
+    check(qgParse(qk, k1, k2, k3, n1, n2, k4) && k1 == "qc" && k2 == "wBP_Box_C@1,2,3" && k3 == "EchoE01" && n1 == 2 &&
+              n2 == 2 && k4 == "c1",
+          "qgParse");
     check(qgParse("qg@bh7;EchoE01;1;1;h.1", k1, k2, k3, n1, n2, k4) && k1 == "qg" && k4 == "h.1", "qgParse qg");
     check(!qgParse("qg@bh7;EchoE01;0;1;h.1", k1, k2, k3, n1, n2, k4), "qgParse n0");
-    check(!qgParse("qg@bh7;Echo E01;1;1;h", k1, k2, k3, n1, n2, k4) && !qgParse("qg@bh7;EchoE01;1;1;h|x", k1, k2, k3, n1, n2, k4), "qgParse bad chars");
-    check(!qgParse("qg@b|7;EchoE01;1;1;h", k1, k2, k3, n1, n2, k4) && !qgParse("qg@bh7;EchoE01;1;1", k1, k2, k3, n1, n2, k4) && !qgParse("qx@bh7;EchoE01;1;1;h", k1, k2, k3, n1, n2, k4), "qgParse shape");
-    check(!qgParse("qg@bh7;EchoE01;1x;1;h", k1, k2, k3, n1, n2, k4) && !qgParse("qg@bh7;EchoE01;1234567890;1;h", k1, k2, k3, n1, n2, k4), "qgParse digits");
+    check(!qgParse("qg@bh7;Echo E01;1;1;h", k1, k2, k3, n1, n2, k4) &&
+              !qgParse("qg@bh7;EchoE01;1;1;h|x", k1, k2, k3, n1, n2, k4),
+          "qgParse bad chars");
+    check(!qgParse("qg@b|7;EchoE01;1;1;h", k1, k2, k3, n1, n2, k4) &&
+              !qgParse("qg@bh7;EchoE01;1;1", k1, k2, k3, n1, n2, k4) &&
+              !qgParse("qx@bh7;EchoE01;1;1;h", k1, k2, k3, n1, n2, k4),
+          "qgParse shape");
+    check(!qgParse("qg@bh7;EchoE01;1x;1;h", k1, k2, k3, n1, n2, k4) &&
+              !qgParse("qg@bh7;EchoE01;1234567890;1;h", k1, k2, k3, n1, n2, k4),
+          "qgParse digits");
     Counts led;
     ssOps(led, "+A545Ax30,+MedkitCx2,-A545Ax10");
     check(led["A545A"] == 20 && led["MedkitC"] == 2, "ssOps");
@@ -1431,7 +1863,7 @@ int unit()
     return fails;
 }
 
-std::string slurp(const std::string& p)
+std::string slurp(const std::string &p)
 {
     std::ifstream f(p, std::ios::binary);
     std::stringstream ss;
@@ -1444,7 +1876,9 @@ int roleSwitch()
     std::filesystem::path rp = std::filesystem::temp_directory_path() / "nola_items_role";
     std::filesystem::create_directories(rp);
     std::string root = rp.string() + "\\";
-    auto put = [&](const char* n, const std::string& t) { std::ofstream(root + n, std::ios::binary | std::ios::trunc) << t; };
+    auto put = [&](const char *n, const std::string &t) {
+        std::ofstream(root + n, std::ios::binary | std::ios::trunc) << t;
+    };
     int before = fails;
     for (int pass = 0; pass < 2; ++pass)
     {
@@ -1472,14 +1906,17 @@ int roleSwitch()
         {
             check(c == "ClientKitx1", "role: client stash before the switch");
             check(h == "HostKitx5,NewKitx2", "role: client -> host reloads the host stash book");
-            check(art && at.find("2\t") != std::string::npos && at.find("1\t") != std::string::npos, "role: client -> host keeps the art_taken.txt rows on the next save");
-            check(led.find("+HostKitx5") != std::string::npos && led.find("+NewKitx2") != std::string::npos, "role: host stash ledger keeps the old ops");
+            check(art && at.find("2\t") != std::string::npos && at.find("1\t") != std::string::npos,
+                  "role: client -> host keeps the art_taken.txt rows on the next save");
+            check(led.find("+HostKitx5") != std::string::npos && led.find("+NewKitx2") != std::string::npos,
+                  "role: host stash ledger keeps the old ops");
             F.isHost = false;
             roleChanged();
             check(stashNote("+Ax1") == "Ax1", "role: host -> client drops the host book from the client stash");
         }
         else
-            check(h == "ClientKitx1,NewKitx2" && at.find("2\t") == std::string::npos, "role: rolereset=0 keeps the old behaviour");
+            check(h == "ClientKitx1,NewKitx2" && at.find("2\t") == std::string::npos,
+                  "role: rolereset=0 keeps the old behaviour");
         reset();
         bind(nullptr);
     }
@@ -1490,7 +1927,9 @@ int roleSwitch()
         std::filesystem::remove_all(iso, ec);
         std::filesystem::create_directories(iso);
         std::string iroot = iso.string() + "\\";
-        auto iput = [&](const char* n, const std::string& t) { std::ofstream(iroot + n, std::ios::binary | std::ios::trunc) << t; };
+        auto iput = [&](const char *n, const std::string &t) {
+            std::ofstream(iroot + n, std::ios::binary | std::ios::trunc) << t;
+        };
         iput("taken.txt", "item@100,200,300;BP_ItemContainer_C;Bandage\n");
         iput("taken_mine.txt", "item@100,200,300;BP_ItemContainer_C;Bandage\n");
         iput("qshare_mine.txt", "c|cAB12;EchoE01\n");
@@ -1518,7 +1957,8 @@ int roleSwitch()
               "sidecar: client tkReset preserves host taken_mine.txt");
         check(slurp(iroot + "qshare_mine.txt").find("c|cAB12;EchoE01") != std::string::npos,
               "sidecar: client tkReset preserves host qshare_mine.txt");
-        check(std::filesystem::exists(iso / "client_taken_mine.txt") && std::filesystem::exists(iso / "client_qshare_mine.txt"),
+        check(std::filesystem::exists(iso / "client_taken_mine.txt") &&
+                  std::filesystem::exists(iso / "client_qshare_mine.txt"),
               "sidecar: client tkReset writes client_taken_mine.txt and client_qshare_mine.txt");
         // Switch back to Host and verify host sidecars remain intact
         F.parts.clear();
@@ -1526,8 +1966,9 @@ int roleSwitch()
         roleChanged();
         F.t = 4.0;
         tick100();
-        check(slurp(iroot + "taken_mine.txt").find("item@100,200,300;BP_ItemContainer_C;Bandage") != std::string::npos &&
-              slurp(iroot + "qshare_mine.txt").find("c|cAB12;EchoE01") != std::string::npos,
+        check(slurp(iroot + "taken_mine.txt").find("item@100,200,300;BP_ItemContainer_C;Bandage") !=
+                      std::string::npos &&
+                  slurp(iroot + "qshare_mine.txt").find("c|cAB12;EchoE01") != std::string::npos,
               "sidecar: Host -> Client (tkReset) -> Host keeps host sidecars intact");
         reset();
         bind(nullptr);
@@ -1546,23 +1987,43 @@ class GroundWorld : public Fake
     {
         mcWorld = true;
         acts[0].pos = {5000, 100, 0};
-        for (const char* k : {"ground", "taken", "loot"}) fl[k] = FlagV{true, 1, ""};
+        for (const char *k : {"ground", "taken", "loot"})
+            fl[k] = FlagV{true, 1, ""};
         bind(this);
         reset();
     }
-    ~GroundWorld() { reset(); bind(nullptr); }
-    bool readText(const std::string& n, std::string& out) override
+    ~GroundWorld()
+    {
+        reset();
+        bind(nullptr);
+    }
+    bool readText(const std::string &n, std::string &out) override
     {
         auto i = files.find(n);
-        if (i == files.end()) return false;
+        if (i == files.end())
+            return false;
         out = i->second;
         return true;
     }
-    bool writeText(const std::string& n, const std::string& s) override { files[n] = s; return true; }
-    bool appendText(const std::string& n, const std::string& s) override { files[n] += s; return true; }
-    bool dataText(const std::string&, std::string&) override { return false; }
-    bool setHidden(Obj o, bool on) override { return !hideFails && Fake::setHidden(o, on); }
-    int item(double x, const std::string& mesh = "Bandage", const std::string& cls = "BP_ItemContainer_C")
+    bool writeText(const std::string &n, const std::string &s) override
+    {
+        files[n] = s;
+        return true;
+    }
+    bool appendText(const std::string &n, const std::string &s) override
+    {
+        files[n] += s;
+        return true;
+    }
+    bool dataText(const std::string &, std::string &) override
+    {
+        return false;
+    }
+    bool setHidden(Obj o, bool on) override
+    {
+        return !hideFails && Fake::setHidden(o, on);
+    }
+    int item(double x, const std::string &mesh = "Bandage", const std::string &cls = "BP_ItemContainer_C")
     {
         Act a;
         a.name = "ground_" + std::to_string(acts.size());
@@ -1573,7 +2034,11 @@ class GroundWorld : public Fake
         acts.push_back(a);
         return (int)acts.size() - 1;
     }
-    void step(double at) { t = at; tick100(); }
+    void step(double at)
+    {
+        t = at;
+        tick100();
+    }
 };
 
 int groundIdentity()
@@ -1592,7 +2057,8 @@ int groundIdentity()
         w.step(7);
         w.step(12);
         check(!w.acts[b].hid, "ground: own pickup never sweeps a neighbour");
-        check(w.files["taken.txt"].find("item@5200,300,10;") != std::string::npos, "ground: own pickup remains recorded");
+        check(w.files["taken.txt"].find("item@5200,300,10;") != std::string::npos,
+              "ground: own pickup remains recorded");
     }
     for (bool host : {false, true})
     {
@@ -1638,7 +2104,8 @@ int groundIdentity()
         w.parts["G"] = take;
         w.step(1);
         w.step(7);
-        check(!w.acts[a].hid && !w.acts[b].hid && !w.acts[c].hid, "ground: mesh, class and out-of-range copies stay distinct");
+        check(!w.acts[a].hid && !w.acts[b].hid && !w.acts[c].hid,
+              "ground: mesh, class and out-of-range copies stay distinct");
     }
     {
         GroundWorld w;
@@ -1647,7 +2114,8 @@ int groundIdentity()
         w.step(1);
         w.acts[a].hid = false;
         w.step(7);
-        check(w.acts[a].hid && !w.acts[b].hid, "ground: legacy taken key re-hides its settled copy without sweeping a neighbour");
+        check(w.acts[a].hid && !w.acts[b].hid,
+              "ground: legacy taken key re-hides its settled copy without sweeping a neighbour");
     }
     {
         GroundWorld w;
@@ -1668,18 +2136,18 @@ int groundIdentity()
               "ground: a second player taking the same key is still a duplicate");
     }
     for (const std::string cls : {"BP_ItemContainer_C", "BP_StaticItemContainer_C"})
-    for (bool host : {false, true})
-    for (double offset : {1.0, 3.0, 8.0, 13.0, 15.0})
-    {
-        GroundWorld w;
-        w.isHost = host;
-        int a = w.item(5200 + offset, "Bandage", cls), b = w.item(5230, "Bandage", cls);
-        w.parts["G"] = "1;5200,300,10;" + cls + ";Bandage";
-        w.step(1);
-        w.parts.clear();
-        w.step(7);
-        check(w.acts[a].hid && !w.acts[b].hid, "ground: real settling offsets match once on either role");
-    }
+        for (bool host : {false, true})
+            for (double offset : {1.0, 3.0, 8.0, 13.0, 15.0})
+            {
+                GroundWorld w;
+                w.isHost = host;
+                int a = w.item(5200 + offset, "Bandage", cls), b = w.item(5230, "Bandage", cls);
+                w.parts["G"] = "1;5200,300,10;" + cls + ";Bandage";
+                w.step(1);
+                w.parts.clear();
+                w.step(7);
+                check(w.acts[a].hid && !w.acts[b].hid, "ground: real settling offsets match once on either role");
+            }
     for (double offset : {15.01, 16.0, 124.0})
     {
         GroundWorld w;
@@ -1712,23 +2180,23 @@ int groundIdentity()
         check(!w.acts[b].hid, "ground: hidden nearest copy cannot redirect a take to a visible sibling");
     }
     for (bool host : {false, true})
-    for (int offset : {1, 4, 6, 7})
-    {
-        GroundWorld w;
-        w.isHost = host;
-        int a = w.item(5200), b = w.item(5214);
-        w.ia = a;
-        w.step(1);
-        w.acts[a].live = false;
-        w.ia = -1;
-        w.step(2);
-        w.parts["G"] = "2;" + std::to_string(5200 + offset) + ",300,10;BP_ItemContainer_C;Bandage";
-        w.step(3);
-        w.parts.clear();
-        w.step(7);
-        w.step(64);
-        check(!w.acts[b].hid, "ground: late take of a locally collected copy cannot consume a neighbour");
-    }
+        for (int offset : {1, 4, 6, 7})
+        {
+            GroundWorld w;
+            w.isHost = host;
+            int a = w.item(5200), b = w.item(5214);
+            w.ia = a;
+            w.step(1);
+            w.acts[a].live = false;
+            w.ia = -1;
+            w.step(2);
+            w.parts["G"] = "2;" + std::to_string(5200 + offset) + ",300,10;BP_ItemContainer_C;Bandage";
+            w.step(3);
+            w.parts.clear();
+            w.step(7);
+            w.step(64);
+            check(!w.acts[b].hid, "ground: late take of a locally collected copy cannot consume a neighbour");
+        }
     for (bool host : {false, true})
     {
         GroundWorld w;
@@ -1845,7 +2313,10 @@ int groundIdentity()
         w.parts.clear();
         w.acts[a].live = false;
         int b = w.item(5208);
-        if (role) roleChanged(); else campaignRotated();
+        if (role)
+            roleChanged();
+        else
+            campaignRotated();
         w.step(7);
         check(w.acts[b].hid, "ground: role/campaign reset discards local bindings before reading saved keys");
     }
@@ -1899,7 +2370,7 @@ int groundIdentity()
     std::printf("ground identity: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
-}
+} // namespace
 
 static int a4Logic()
 {
@@ -1925,7 +2396,7 @@ static int run4Fixes()
         int stateTrueBp = 0;
         int stateFalseBp = 0;
         std::map<std::string, uint64_t> natBodies;
-        bool dataText(const std::string& n, std::string& out) override
+        bool dataText(const std::string &n, std::string &out) override
         {
             if (n == "s2u_drop.tsv")
             {
@@ -1939,26 +2410,28 @@ static int run4Fixes()
             }
             return false;
         }
-        bool spawnItem(const std::string& sid, double x, double y, double z) override
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
         {
             ++spawnCalls;
             return GroundWorld::spawnItem(sid, x, y, z);
         }
-        bool natSpawnI(const s2x_is::IState& s, double x, double y, double z) override
+        bool natSpawnI(const s2x_is::IState &s, double x, double y, double z) override
         {
             ++spawnCalls;
             return GroundWorld::natSpawnI(s, x, y, z);
         }
-        bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst>& out) override
+        bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst> &out) override
         {
             if (o == ME && where == 0)
             {
-                if (state) ++stateTrueBp;
-                else ++stateFalseBp;
+                if (state)
+                    ++stateTrueBp;
+                else
+                    ++stateFalseBp;
             }
             return GroundWorld::natInst(o, where, state, out);
         }
-        bool worn(Obj o, std::string& out) override
+        bool worn(Obj o, std::string &out) override
         {
             if (useWornExtra)
             {
@@ -1967,7 +2440,7 @@ static int run4Fixes()
             }
             return GroundWorld::worn(o, out);
         }
-        bool wornExtra(Obj o, std::string& out) override
+        bool wornExtra(Obj o, std::string &out) override
         {
             if (useWornExtra)
             {
@@ -1979,11 +2452,15 @@ static int run4Fixes()
         bool useWornExtra = false;
         std::string wornVal;
         std::string extraWornStr;
-        bool natOn() override { return !natBodies.empty(); }
-        uint64_t natBody(const std::string& hid, int& st) override
+        bool natOn() override
+        {
+            return !natBodies.empty();
+        }
+        uint64_t natBody(const std::string &hid, int &st) override
         {
             auto it = natBodies.find(hid);
-            if (it == natBodies.end()) return 0;
+            if (it == natBodies.end())
+                return 0;
             st = 3;
             return it->second;
         }
@@ -2004,7 +2481,8 @@ static int run4Fixes()
         w.step(1.0);
         w.step(1.5);
         check(w.spawnCalls == 0, "R4-1: pre-join drop adopts existing ground container without spawning duplicate");
-        check(w.stateTrueBp == 0 && w.stateFalseBp > 0, "R4-3: dropTick D.tbi reads backpack with state=false (zero state=true captures)");
+        check(w.stateTrueBp == 0 && w.stateFalseBp > 0,
+              "R4-3: dropTick D.tbi reads backpack with state=false (zero state=true captures)");
 
         w.acts[0].pos = {50000, 0, 0};
         w.acts[existing].live = false;
@@ -2048,7 +2526,7 @@ static int run4Fixes()
         w.step(4.5);
         std::string clOut = outCl();
         check(clOut.find("#CLT:") != std::string::npos && clOut.find("BP_AI_Human_C_host1") != std::string::npos &&
-              clOut.find("A919D*5") != std::string::npos && clOut.find("Bread") == std::string::npos,
+                  clOut.find("A919D*5") != std::string::npos && clOut.find("Bread") == std::string::npos,
               "R4-2: client passive corpse recount detects local take without InventoryNew and emits #CLT");
     }
 
@@ -2082,9 +2560,10 @@ static int run4Fixes()
     return fails - before;
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
-    if (argc >= 5) return runScenario(argv[1], argv[2], argv[3], argv[4]);
+    if (argc >= 5)
+        return runScenario(argv[1], argv[2], argv[3], argv[4]);
     int u = unit();
     int r = roleSwitch();
     int g = groundIdentity();

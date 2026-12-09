@@ -7,19 +7,28 @@
 namespace lg = m01::lg;
 
 static int fails = 0;
-static void check(bool ok, const char* what)
+static void check(bool ok, const char *what)
 {
-    if (!ok) { ++fails; std::printf("FAIL %s\n", what); }
-    else std::printf("ok   %s\n", what);
+    if (!ok)
+    {
+        ++fails;
+        std::printf("FAIL %s\n", what);
+    }
+    else
+        std::printf("ok   %s\n", what);
 }
 
-static bool is(const char* a, const char* b) { return a && b ? std::strcmp(a, b) == 0 : a == b; }
+static bool is(const char *a, const char *b)
+{
+    return a && b ? std::strcmp(a, b) == 0 : a == b;
+}
 
 int main()
 {
     check(is(lg::view_why(false, 1, 1, false, false, false), "no_hub"), "single mode: views 1..3 closed with no hub");
     check(is(lg::view_why(false, 0, 1, true, false, false), "no_hub"), "single mode reason is only used for v>0");
-    check(is(lg::view_why(true, 2, 2, false, false, false), "view_closed"), "4-slot host with 2 clients: view 2 closed");
+    check(is(lg::view_why(true, 2, 2, false, false, false), "view_closed"),
+          "4-slot host with 2 clients: view 2 closed");
     check(is(lg::view_why(true, 1, 3, false, false, false), "no_snap"), "client slot not yet heard");
     check(lg::view_why(true, 1, 3, true, false, false) == nullptr, "live client keeps its bodies");
     check(is(lg::view_why(true, 1, 3, true, true, false), "left"), "silent client past peerleft: bodies removed");
@@ -46,7 +55,8 @@ int main()
         check(h.held && !h.same_at.has_value(), "hold_step resets same_at when !stable");
         // Stable again at t=20 -> must NOT release immediately using stale t=1!
         lg::hold_step(h, true, true, 2, 20.0, 60.0, 8.0);
-        check(h.held && h.same_at.has_value() && *h.same_at == 20.0, "hold_step restarts same_at cleanly after !stable");
+        check(h.held && h.same_at.has_value() && *h.same_at == 20.0,
+              "hold_step restarts same_at cleanly after !stable");
         // After stall elapsed (t=28) -> releases cleanly.
         std::string msg = lg::hold_step(h, true, true, 2, 28.0, 60.0, 8.0);
         check(!h.held && msg.find("qholdstall") != std::string::npos, "hold_step releases after stall duration");

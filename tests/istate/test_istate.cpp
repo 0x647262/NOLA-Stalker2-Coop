@@ -9,16 +9,17 @@ using namespace s2x_is;
 namespace
 {
 int g_fail = 0, g_ok = 0;
-void check(bool c, const char* what)
+void check(bool c, const char *what)
 {
-    if (c) ++g_ok;
+    if (c)
+        ++g_ok;
     else
     {
         ++g_fail;
         std::printf("FAIL %s\n", what);
     }
 }
-IState mk(const std::string& sid, float dur)
+IState mk(const std::string &sid, float dur)
 {
     IState s;
     s.sid = sid;
@@ -37,7 +38,7 @@ IState full()
     s.ext = {{'c', "3f800000"}, {'q', "2"}};
     return s;
 }
-Inst in(uint32_t uid, long long n, const IState& s)
+Inst in(uint32_t uid, long long n, const IState &s)
 {
     Inst i;
     i.uid = uid;
@@ -45,7 +46,7 @@ Inst in(uint32_t uid, long long n, const IState& s)
     i.st = s;
     return i;
 }
-}
+} // namespace
 
 int main()
 {
@@ -80,7 +81,8 @@ int main()
     check(textOk(le) && le.find_first_of("|#:; \t") == std::string::npos, "list text is safe for keys");
 
     std::vector<IState> big;
-    for (int i = 0; i < 40; ++i) big.push_back(f);
+    for (int i = 0; i < 40; ++i)
+        big.push_back(f);
     std::string be = encList(big);
     check(be.size() <= kMaxText, "list is bounded");
     std::vector<IState> bd;
@@ -120,9 +122,11 @@ int main()
     IState plainAk;
     plainAk.sid = "GunAK74_ST";
     std::vector<Inst> h2 = {in(10, 1, mk("GunAK74_ST", 0.6f)), in(11, 2, plainAk)};
-    Plan pl = plan({f, mk("GunAK74_ST", 0.6f), mk("GunAK74_ST", 0.2f), mk("GunAK74_ST", 0.1f), mk("GunAK74_ST", 0.05f)}, h2);
+    Plan pl =
+        plan({f, mk("GunAK74_ST", 0.6f), mk("GunAK74_ST", 0.2f), mk("GunAK74_ST", 0.1f), mk("GunAK74_ST", 0.05f)}, h2);
     check(pl.keep.size() == 1 && pl.keep[0] == 0, "plan keeps the exact instance");
-    check(pl.apply.size() == 2 && pl.apply[0].first == 1 && pl.apply[1].first == 1, "plan applies state to default units first");
+    check(pl.apply.size() == 2 && pl.apply[0].first == 1 && pl.apply[1].first == 1,
+          "plan applies state to default units first");
     check(pl.create.size() == 2, "plan creates what has no item");
     check(pl.left[0] == 0 && pl.left[1] == 0, "plan uses every unit once");
 
@@ -134,9 +138,12 @@ int main()
     std::vector<IState> b = {mk("GunAK74_ST", 0.9f)};
     check(minus(a, b).size() == 2 && common(a, b).size() == 1, "multiset minus and common");
     check(ofSid(a, "GunAK74_ST").size() == 3 && ofSid(a, "X").empty(), "of sid");
-    check(expand({in(1, 3, plainAk), in(2, 1, f)}, true).size() == 1 && expand({in(1, 3, plainAk)}, false).size() == 3, "expand");
+    check(expand({in(1, 3, plainAk), in(2, 1, f)}, true).size() == 1 && expand({in(1, 3, plainAk)}, false).size() == 3,
+          "expand");
 
-    check(show(f) == "GunAK74_ST dur=0.3500 upg=Upg_A.Upg_B att=Scope_PSO.GunAK74_MagExt ammo=17xAmmo_545x39 c=3f800000 q=2", "show");
+    check(show(f) ==
+              "GunAK74_ST dur=0.3500 upg=Upg_A.Upg_B att=Scope_PSO.GunAK74_MagExt ammo=17xAmmo_545x39 c=3f800000 q=2",
+          "show");
 
     std::printf("istate: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;

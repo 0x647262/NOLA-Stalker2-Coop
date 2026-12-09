@@ -16,13 +16,13 @@ using namespace s2m_wpkg;
 
 static int fails = 0, passes = 0;
 
-static void check(bool ok, const std::string& what)
+static void check(bool ok, const std::string &what)
 {
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", what.c_str());
     ok ? ++passes : ++fails;
 }
 
-static std::string rd(const fs::path& p)
+static std::string rd(const fs::path &p)
 {
     std::ifstream f(p, std::ios::binary);
     std::ostringstream s;
@@ -30,22 +30,24 @@ static std::string rd(const fs::path& p)
     return s.str();
 }
 
-static void wr(const fs::path& p, const std::string& d)
+static void wr(const fs::path &p, const std::string &d)
 {
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(d.data(), (std::streamsize)d.size());
 }
 
-static int count_pkgs(const fs::path& dir)
+static int count_pkgs(const fs::path &dir)
 {
     int n = 0;
-    if (!fs::exists(dir)) return 0;
-    for (auto& e : fs::directory_iterator(dir))
-        if (e.path().extension() == ".pkg") ++n;
+    if (!fs::exists(dir))
+        return 0;
+    for (auto &e : fs::directory_iterator(dir))
+        if (e.path().extension() == ".pkg")
+            ++n;
     return n;
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     if (argc < 2)
     {
@@ -75,7 +77,8 @@ int main(int argc, char** argv)
     std::string e;
     {
         e.clear();
-        bool r = parse(pack(a), b, e) && b.id == a.id && b.guid == a.guid && b.cid == a.cid && b.kh == 2 && b.hs == 7 && b.own == a.own && b.ap == a.ap && b.data == a.data;
+        bool r = parse(pack(a), b, e) && b.id == a.id && b.guid == a.guid && b.cid == a.cid && b.kh == 2 && b.hs == 7 &&
+                 b.own == a.own && b.ap == a.ap && b.data == a.data;
         check(r, "pack/parse round trip with hs and own " + e);
     }
     Pkg o = a;
@@ -85,7 +88,8 @@ int main(int argc, char** argv)
     std::string op = pack(o);
     {
         e.clear();
-        bool r = op.find(" hs=") == std::string::npos && parse(op, ob, e) && ob.hs == -1 && ob.own.empty() && ob.data == a.data;
+        bool r = op.find(" hs=") == std::string::npos && parse(op, ob, e) && ob.hs == -1 && ob.own.empty() &&
+                 ob.data == a.data;
         check(r, "old join package has no hs and parses as hs=-1");
     }
     std::string bad = pack(a);
@@ -115,7 +119,8 @@ int main(int argc, char** argv)
     std::string fd;
     {
         e.clear();
-        bool r = frozen(br, f, &fd, e) && f.guid == g && f.cid == "camp1" && f.kh == 2 && f.hs == 3 && f.size == (long long)sav.size() && fd == sav;
+        bool r = frozen(br, f, &fd, e) && f.guid == g && f.cid == "camp1" && f.kh == 2 && f.hs == 3 &&
+                 f.size == (long long)sav.size() && fd == sav;
         check(r, "frozen reads the copy back " + e);
     }
 
@@ -159,10 +164,12 @@ int main(int argc, char** argv)
     Pkg w;
     {
         e.clear();
-        bool r = parse(out, w, e) && w.id == "91760000000002" && w.hs == 3 && w.kh == 2 && w.own == "p_ab12" && w.guid == g && w.data == sav;
+        bool r = parse(out, w, e) && w.id == "91760000000002" && w.hs == 3 && w.kh == 2 && w.own == "p_ab12" &&
+                 w.guid == g && w.data == sav;
         check(r, "world package carries the frozen save, hs and own");
     }
-    check(w.ap == "#S2CA 1 camp1\nW\tcamp1\n1\tQ1\n1\tQ2\n", "world package applied record holds the first kh quest events");
+    check(w.ap == "#S2CA 1 camp1\nW\tcamp1\n1\tQ1\n1\tQ2\n",
+          "world package applied record holds the first kh quest events");
 
     Stored s;
     {
@@ -188,12 +195,15 @@ int main(int argc, char** argv)
         pack_world(br, ids[i], log, "", o2, f2, e);
         {
             e.clear();
-            bool r = store(cl, o2, 2, s, e) && s.id == ids[i] && s.hs == 3 && s.kh == 2 && s.cid == "camp1" && s.size == (long long)sav.size();
+            bool r = store(cl, o2, 2, s, e) && s.id == ids[i] && s.hs == 3 && s.kh == 2 && s.cid == "camp1" &&
+                     s.size == (long long)sav.size();
             check(r, "store world package " + ids[i] + " " + e);
         }
     }
     check(count_pkgs(root / "cl" / "wp_in") == 2, "store keeps the newest 2 packages");
-    check(!fs::exists(root / "cl" / "wp_in" / ("camp1__" + ids[0] + ".pkg")) && fs::exists(root / "cl" / "wp_in" / ("camp1__" + ids[2] + ".pkg")), "store pruned the oldest");
+    check(!fs::exists(root / "cl" / "wp_in" / ("camp1__" + ids[0] + ".pkg")) &&
+              fs::exists(root / "cl" / "wp_in" / ("camp1__" + ids[2] + ".pkg")),
+          "store pruned the oldest");
     Pkg back;
     {
         e.clear();
@@ -201,7 +211,9 @@ int main(int argc, char** argv)
         check(r, "stored package holds the host save bytes");
     }
     Stored ls;
-    check(last(cl, ls) && ls.id == ids[2] && ls.cid == "camp1" && ls.hs == 3 && ls.kh == 2 && ls.guid == g && ls.file == "camp1__" + ids[2] + ".pkg", "last.txt names the newest package");
+    check(last(cl, ls) && ls.id == ids[2] && ls.cid == "camp1" && ls.hs == 3 && ls.kh == 2 && ls.guid == g &&
+              ls.file == "camp1__" + ids[2] + ".pkg",
+          "last.txt names the newest package");
 
     std::string hs = rd(root / "br" / "wp_host.sav");
     hs[100] ^= 1;

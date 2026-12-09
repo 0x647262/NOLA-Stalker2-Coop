@@ -7,7 +7,7 @@
 #include <vector>
 
 static int g_fail = 0, g_ok = 0;
-static void check(bool c, const char* what)
+static void check(bool c, const char *what)
 {
     if (c)
         ++g_ok;
@@ -18,7 +18,7 @@ static void check(bool c, const char* what)
     }
 }
 
-static std::string slurp(const char* p)
+static std::string slurp(const char *p)
 {
     std::ifstream f(p, std::ios::binary);
     std::stringstream ss;
@@ -26,24 +26,51 @@ static std::string slurp(const char* p)
     return ss.str();
 }
 
-static cen::Row npc(const std::string& key, bool alive, bool hidden, bool paired, double dist)
+static cen::Row npc(const std::string &key, bool alive, bool hidden, bool paired, double dist)
 {
     cen::Row r("npc", key);
-    r.s("cls", "BP_AI_Human_C").n("uid", 0).b("alive", alive).b("hidden", hidden).b("paired", paired).b("twin", false).b("inert", false).b("own", false).b("vend", false);
-    r.b("hk", false).b("player", false).b("nola", false).s("nolak", "-").n("natnpc", 1).n("dist", dist).n("x", 100).n("y", 200).n("z", 0).s("ai", "none").b("rendered", true).b("coll", true).b("hutab", true);
+    r.s("cls", "BP_AI_Human_C")
+        .n("uid", 0)
+        .b("alive", alive)
+        .b("hidden", hidden)
+        .b("paired", paired)
+        .b("twin", false)
+        .b("inert", false)
+        .b("own", false)
+        .b("vend", false);
+    r.b("hk", false)
+        .b("player", false)
+        .b("nola", false)
+        .s("nolak", "-")
+        .n("natnpc", 1)
+        .n("dist", dist)
+        .n("x", 100)
+        .n("y", 200)
+        .n("z", 0)
+        .s("ai", "none")
+        .b("rendered", true)
+        .b("coll", true)
+        .b("hutab", true);
     r.b("shared", true);
     return r;
 }
 
-static void write(const char* path, const std::vector<cen::Row>& rows, const std::string& role, const std::vector<cen::Hit>& hits)
+static void write(const char *path, const std::vector<cen::Row> &rows, const std::string &role,
+                  const std::vector<cen::Hit> &hits)
 {
-    std::vector<std::pair<std::string, std::string>> head = {{"role", cen::jstr(role)}, {"pid", role == "host" ? "0" : "1"}, {"views", "1"}, {"t", "1234.5"}, {"wall_ms", "1700000000000"},
-                                                             {"radius", "5000"}, {"me", "[0,0,0]"}, {"peers", "[{\"view\":0,\"x\":10,\"y\":10}]"}};
+    std::vector<std::pair<std::string, std::string>> head = {{"role", cen::jstr(role)},
+                                                             {"pid", role == "host" ? "0" : "1"},
+                                                             {"views", "1"},
+                                                             {"t", "1234.5"},
+                                                             {"wall_ms", "1700000000000"},
+                                                             {"radius", "5000"},
+                                                             {"me", "[0,0,0]"},
+                                                             {"peers", "[{\"view\":0,\"x\":10,\"y\":10}]"}};
     std::ofstream f(path, std::ios::binary);
     f << cen::census_json(rows, head, hits, rows, 1700000000000LL, 1234.5, role);
 }
 
-int main(int argc, char** argv)
+int main(int argc, char **argv)
 {
     std::string dataDir = argc > 1 ? argv[1] : "..\\..\\data";
     std::string outDir = argc > 2 ? argv[2] : "out";
@@ -80,10 +107,12 @@ int main(int argc, char** argv)
         std::string t2 = text;
         std::string norm;
         for (char ch : t2)
-            if (ch != '\r') norm += ch;
+            if (ch != '\r')
+                norm += ch;
         check(inc == "R\"NOLAINV(" + norm + ")NOLAINV\"\n", "s2m_census_inv.inc matches data/invariants.tsv");
         std::vector<cen::Inv> bad;
-        check(!cen::parse_inv("id\trole\tfam\twhere\tper\tmax\tgrace\tdetail\nx\tnobody\tnpc\t-\t-\t0\t0\t-\n", bad, e), "bad role rejected");
+        check(!cen::parse_inv("id\trole\tfam\twhere\tper\tmax\tgrace\tdetail\nx\tnobody\tnpc\t-\t-\t0\t0\t-\n", bad, e),
+              "bad role rejected");
         check(!cen::parse_inv("x\tall\tnpc\t-\t-\tz\t0\t-\n", bad, e), "bad max rejected");
     }
 
@@ -97,8 +126,9 @@ int main(int argc, char** argv)
         std::vector<cen::Hit> cur;
         auto f0 = st.eval(inv, rows, "client", 1, 100, &cur);
         bool unp = false;
-        for (auto& h : cur)
-            if (h.id == "unpaired_visible_npc" && h.gkey == "u10") unp = true;
+        for (auto &h : cur)
+            if (h.id == "unpaired_visible_npc" && h.gkey == "u10")
+                unp = true;
         check(unp, "GH1 row u10 is a current violation");
         check(f0.empty(), "grace 15 s: nothing fired at first sight");
         auto f1 = st.eval(inv, rows, "client", 1, 110, &cur);
@@ -129,10 +159,12 @@ int main(int argc, char** argv)
         st.eval(inv, rows, "host", 1, 0, &cur);
         auto f = st.eval(inv, rows, "host", 1, 11, &cur);
         bool pup = false, orph = false;
-        for (auto& h : f)
+        for (auto &h : f)
         {
-            if (h.id == "one_puppet_per_peer" && h.detail.find("count=2 max=1") != std::string::npos) pup = true;
-            if (h.id == "orphan_nola_body") orph = true;
+            if (h.id == "one_puppet_per_peer" && h.detail.find("count=2 max=1") != std::string::npos)
+                pup = true;
+            if (h.id == "orphan_nola_body")
+                orph = true;
         }
         check(pup, "two puppets for one live view fires one_puppet_per_peer");
         check(orph, "untracked nola actor fires orphan_nola_body");
@@ -140,8 +172,9 @@ int main(int argc, char** argv)
         st2.eval(inv, rows, "host", 2, 0, &cur);
         auto g = st2.eval(inv, rows, "host", 2, 11, &cur);
         bool pup2 = false;
-        for (auto& h : g)
-            if (h.id == "one_puppet_per_peer") pup2 = true;
+        for (auto &h : g)
+            if (h.id == "one_puppet_per_peer")
+                pup2 = true;
         check(!pup2, "two puppets for two live views is fine");
     }
 
@@ -155,7 +188,8 @@ int main(int argc, char** argv)
         rows.push_back(e2);
         cen::InvState st;
         auto f = st.eval(inv, rows, "host", 1, 5);
-        check(f.size() == 1 && f[0].id == "loot_autoclose" && f[0].gkey == "1", "ST3 auto-close event fires at once, lock_deny does not");
+        check(f.size() == 1 && f[0].id == "loot_autoclose" && f[0].gkey == "1",
+              "ST3 auto-close event fires at once, lock_deny does not");
     }
 
     {
@@ -166,17 +200,21 @@ int main(int argc, char** argv)
         b.push_back(std::move(cen::Row("quest", "Q1").n("n", 1)));
         std::vector<cen::Cond> none;
         int na = 0, nb = 0;
-        check(cen::digest(a, "quest", none, {}, na) == cen::digest(b, "quest", none, {}, nb) && na == 2 && nb == 2, "digest ignores order and counts");
+        check(cen::digest(a, "quest", none, {}, na) == cen::digest(b, "quest", none, {}, nb) && na == 2 && nb == 2,
+              "digest ignores order and counts");
         b.push_back(std::move(cen::Row("quest", "Q3")));
         check(cen::digest(a, "quest", none, {}, na) != cen::digest(b, "quest", none, {}, nb), "digest sees a new node");
         std::string wh = cen::wh_line(a, 1700000000123LL, 55.7, "host");
-        check(wh.rfind("census.wh wall_ms=1700000000123 role=host t_s=55 npc=", 0) == 0 && wh.find(" quest=") != std::string::npos && wh.find("/2 taken=") != std::string::npos, "WH line format");
+        check(wh.rfind("census.wh wall_ms=1700000000123 role=host t_s=55 npc=", 0) == 0 &&
+                  wh.find(" quest=") != std::string::npos && wh.find("/2 taken=") != std::string::npos,
+              "WH line format");
     }
 
     {
         cen::Row r("x", "k\"\\\n\x01");
         r.s("s", "a\tb").n("n", 1.5).b("b", true).n("i", 3);
-        check(cen::row_json(r) == "{\"key\":\"k\\\"\\\\\\n\\u0001\",\"s\":\"a\\tb\",\"n\":1.500,\"b\":true,\"i\":3}", "row_json escaping");
+        check(cen::row_json(r) == "{\"key\":\"k\\\"\\\\\\n\\u0001\",\"s\":\"a\\tb\",\"n\":1.500,\"b\":true,\"i\":3}",
+              "row_json escaping");
         std::vector<cen::Row> rows = {cen::Row("npc", "u1"), cen::Row("npc", "u1"), cen::Row("npc", "u2")};
         cen::dedupe_keys(rows);
         check(rows[1].key == "u1#2" && rows[1].get("dupkey") && rows[2].key == "u2", "dedupe keys");
@@ -184,7 +222,7 @@ int main(int argc, char** argv)
 
     {
         std::vector<cen::Row> host, cli;
-        auto add = [](std::vector<cen::Row>& v, cen::Row r) { v.push_back(std::move(r)); };
+        auto add = [](std::vector<cen::Row> &v, cen::Row r) { v.push_back(std::move(r)); };
         add(host, npc("u100", true, false, false, 800));
         add(cli, npc("u100", true, false, true, 800));
         add(host, npc("u101", false, false, false, 900));
@@ -197,7 +235,10 @@ int main(int argc, char** argv)
         add(host, cen::Row("quest", "Q_Main_A").n("n", 1));
         add(host, cen::Row("quest", "Q_Main_B").n("n", 1));
         add(cli, cen::Row("quest", "Q_Main_A").n("n", 1));
-        add(host, cen::Row("taken", "ctake@79E147E1411AB60C018BB79CCC1BB2B1;h1;A556Dx40").s("kind", "ctake").s("cont", "79E147E1411AB60C018BB79CCC1BB2B1").s("items", "A556Dx40"));
+        add(host, cen::Row("taken", "ctake@79E147E1411AB60C018BB79CCC1BB2B1;h1;A556Dx40")
+                      .s("kind", "ctake")
+                      .s("cont", "79E147E1411AB60C018BB79CCC1BB2B1")
+                      .s("items", "A556Dx40"));
         add(cli, cen::Row("taken", "BP_Box_C@520,30,1").s("kind", "BP_Box_C"));
         add(host, cen::Row("window", "BP_Box_C@520,30,1").s("cls", "BP_Box_C").s("items", "EcoMedkitx2"));
         add(cli, cen::Row("window", "BP_Box_C@520,30,1").s("cls", "BP_Box_C").s("items", "A556Dx40,EcoMedkitx2"));
@@ -211,7 +252,8 @@ int main(int argc, char** argv)
         st.eval(inv, cli, "client", 1, 0, &hits);
         write((outDir + "\\fixture_host.json").c_str(), host, "host", {});
         write((outDir + "\\fixture_client.json").c_str(), cli, "client", hits);
-        check(slurp((outDir + "\\fixture_client.json").c_str()).find("\"loot_autoclose\"") != std::string::npos, "client fixture carries in-mod INV hits");
+        check(slurp((outDir + "\\fixture_client.json").c_str()).find("\"loot_autoclose\"") != std::string::npos,
+              "client fixture carries in-mod INV hits");
     }
 
     std::printf("census logic: %d ok, %d fail\n", g_ok, g_fail);

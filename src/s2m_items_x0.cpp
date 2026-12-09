@@ -18,8 +18,8 @@
 #include "s2m_pcompass.h"
 #include "s2x_istate_nat.h"
 
-extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
-extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string* out);
+extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string *out);
+extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string *out);
 
 #include <algorithm>
 #include <cstring>
@@ -36,9 +36,15 @@ namespace
 {
 using namespace s2m_items;
 
-std::wstring W(const std::string& s) { return nola::utf::u2w(s); }
+std::wstring W(const std::string &s)
+{
+    return nola::utf::u2w(s);
+}
 
-std::string N(const std::wstring& s) { return nola::utf::w2u(s); }
+std::string N(const std::wstring &s)
+{
+    return nola::utf::w2u(s);
+}
 
 enum class InvWhere : int
 {
@@ -47,36 +53,56 @@ enum class InvWhere : int
     Ground = 2,
 };
 
-constexpr int inv_where_id(InvWhere w) { return static_cast<int>(w); }
+constexpr int inv_where_id(InvWhere w)
+{
+    return static_cast<int>(w);
+}
 
-constexpr const char* inv_where_name(int w)
+constexpr const char *inv_where_name(int w)
 {
     switch (static_cast<InvWhere>(w))
     {
-    case InvWhere::Pawn: return "pawn";
-    case InvWhere::Container: return "container";
-    case InvWhere::Ground: return "ground";
+    case InvWhere::Pawn:
+        return "pawn";
+    case InvWhere::Container:
+        return "container";
+    case InvWhere::Ground:
+        return "ground";
     }
     return "unknown";
 }
 
 std::string lf_q(std::string_view s)
 {
-    if (s.empty()) return "\"\"";
+    if (s.empty())
+        return "\"\"";
     bool need = false;
     for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
-    if (!need) return std::string(s);
+        if (c <= ' ' || c == '"' || c == '\\')
+        {
+            need = true;
+            break;
+        }
+    if (!need)
+        return std::string(s);
     std::string o;
     o.reserve(s.size() + 2);
     o.push_back('"');
     for (unsigned char c : s)
     {
-        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
-        else if (c == '\n') o += "\\n";
-        else if (c == '\r') o += "\\r";
-        else if (c == '\t') o += "\\t";
-        else o.push_back((char)c);
+        if (c == '"' || c == '\\')
+        {
+            o.push_back('\\');
+            o.push_back((char)c);
+        }
+        else if (c == '\n')
+            o += "\\n";
+        else if (c == '\r')
+            o += "\\r";
+        else if (c == '\t')
+            o += "\\t";
+        else
+            o.push_back((char)c);
     }
     o.push_back('"');
     return o;
@@ -84,45 +110,63 @@ std::string lf_q(std::string_view s)
 
 bool invReadableSeh(uintptr_t a)
 {
-    if (a < s2n::off::kMinValidPtr) return false;
+    if (a < s2n::off::kMinValidPtr)
+        return false;
     __try
     {
-        uintptr_t p = *reinterpret_cast<volatile uintptr_t*>(a + s2n::off::kObjData);
-        if (p < s2n::off::kMinValidPtr) return false;
-        uintptr_t c = *reinterpret_cast<volatile uintptr_t*>(p + s2n::off::kObjEquip);
+        uintptr_t p = *reinterpret_cast<volatile uintptr_t *>(a + s2n::off::kObjData);
+        if (p < s2n::off::kMinValidPtr)
+            return false;
+        uintptr_t c = *reinterpret_cast<volatile uintptr_t *>(p + s2n::off::kObjEquip);
         (void)c;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
-uint8_t* exeBase() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
-
-bool bytesEq(const uint8_t* p, const uint8_t* b, size_t n)
+uint8_t *exeBase()
 {
-    __try { return std::memcmp(p, b, n) == 0; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
+}
+
+bool bytesEq(const uint8_t *p, const uint8_t *b, size_t n)
+{
+    __try
+    {
+        return std::memcmp(p, b, n) == 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
 struct RmStr
 {
-    const wchar_t* d;
+    const wchar_t *d;
     int32_t n;
     int32_t m;
 };
-using RmInternFn = int(__fastcall*)(void*, RmStr*, bool);
-using RmRefFn = void(__fastcall*)(void*, int);
-using RmRemoveFn = int(__fastcall*)(void*, int*, int, char);
+using RmInternFn = int(__fastcall *)(void *, RmStr *, bool);
+using RmRefFn = void(__fastcall *)(void *, int);
+using RmRemoveFn = int(__fastcall *)(void *, int *, int, char);
 
 int rmNative()
 {
     static int ok = -1;
-    if (ok >= 0) return ok;
-    const uint8_t* b = exeBase();
-    static const uint8_t kRemove[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x78, 0x44, 0x88, 0x4c, 0x24, 0x2b};
-    static const uint8_t kRel[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
+    if (ok >= 0)
+        return ok;
+    const uint8_t *b = exeBase();
+    static const uint8_t kRemove[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55,
+                                      0x53, 0x48, 0x83, 0xec, 0x78, 0x44, 0x88, 0x4c, 0x24, 0x2b};
+    static const uint8_t kRel[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                                   0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
     static const uint8_t kIntern[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x05};
-    static const uint8_t kRef[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b, 0x89, 0xd6, 0x48, 0x89, 0xcf};
+    static const uint8_t kRef[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85,
+                                   0xd2, 0x7e, 0x3b, 0x89, 0xd6, 0x48, 0x89, 0xcf};
     ok = b && bytesEq(b + s2n::off::kFnRemoveBySid, kRemove, sizeof kRemove) &&
                  bytesEq(b + s2n::off::kFnSidRelease, kRel, sizeof kRel) &&
                  bytesEq(b + s2n::off::kFnSidIntern, kIntern, sizeof kIntern) &&
@@ -132,25 +176,35 @@ int rmNative()
     return ok;
 }
 
-bool rmSeh(uintptr_t pawn, const wchar_t* w, int n, int cnt, int& out)
+bool rmSeh(uintptr_t pawn, const wchar_t *w, int n, int cnt, int &out)
 {
     __try
     {
-        uint8_t* b = exeBase();
-        if (!b) return false;
-        void* ctr = reinterpret_cast<void*>(s2n::equip_raw::pawn_pack_ctr_unchecked(pawn));
-        if (!ctr) return false;
-        void* tab = b + s2n::off::kGlobStrTab;
+        uint8_t *b = exeBase();
+        if (!b)
+            return false;
+        void *ctr = reinterpret_cast<void *>(s2n::equip_raw::pawn_pack_ctr_unchecked(pawn));
+        if (!ctr)
+            return false;
+        void *tab = b + s2n::off::kGlobStrTab;
         RmStr s{w, n, n};
         int h = reinterpret_cast<RmInternFn>(b + s2n::off::kFnSidIntern)(tab, &s, true);
-        if (h <= 0) { out = 0; return true; }
+        if (h <= 0)
+        {
+            out = 0;
+            return true;
+        }
         int cp = h;
         reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRef)(tab, cp);
         out = reinterpret_cast<RmRemoveFn>(b + s2n::off::kFnRemoveBySid)(ctr, &cp, cnt, 1);
-        if (cp > 0) reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
+        if (cp > 0)
+            reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
 struct NatRaw
@@ -161,31 +215,38 @@ struct NatRaw
     uint8_t fl;
     uint8_t q;
 };
-using CtCreateFn = void(__fastcall*)(void*, uint32_t*, uint32_t, int*, int, float);
-using CtPostFn = void(__fastcall*)(void*);
-using WRefreshFn = void(__fastcall*)(void*);
+using CtCreateFn = void(__fastcall *)(void *, uint32_t *, uint32_t, int *, int, float);
+using CtPostFn = void(__fastcall *)(void *);
+using WRefreshFn = void(__fastcall *)(void *);
 
 int ctNative()
 {
     static int ok = -1;
-    if (ok >= 0) return ok;
-    const uint8_t* b = exeBase();
-    static const uint8_t kList[] = {0x48, 0x63, 0xa9, 0x18, 0x01, 0x00, 0x00, 0x48, 0x85, 0xed, 0x0f, 0x84, 0x8a, 0x03, 0x00, 0x00, 0x4c, 0x8b, 0xa9, 0x10, 0x01, 0x00, 0x00, 0x48, 0xc1, 0xe5, 0x04};
+    if (ok >= 0)
+        return ok;
+    const uint8_t *b = exeBase();
+    static const uint8_t kList[] = {0x48, 0x63, 0xa9, 0x18, 0x01, 0x00, 0x00, 0x48, 0x85, 0xed, 0x0f, 0x84, 0x8a, 0x03,
+                                    0x00, 0x00, 0x4c, 0x8b, 0xa9, 0x10, 0x01, 0x00, 0x00, 0x48, 0xc1, 0xe5, 0x04};
     static const uint8_t kPool[] = {0x4c, 0x8d, 0x3d, 0x13, 0xb2, 0x25, 0x08, 0x81, 0xfe, 0x00, 0x10, 0x00, 0x00};
     static const uint8_t kRec[] = {0x48, 0xc1, 0xe1, 0x07, 0x48, 0x8d, 0x04, 0xc1};
     static const uint8_t kSid[] = {0x44, 0x8b, 0x72, 0x38};
     static const uint8_t kTake[] = {0x8a, 0x41, 0x40, 0x24, 0x01, 0xc3};
     static const uint8_t kCnt[] = {0x03, 0x7c, 0x11, 0x54};
     static const uint8_t kTab[] = {0x48, 0x8d, 0x05, 0x6c, 0x82, 0xc5, 0x0a};
-    static const uint8_t kPage[] = {0x89, 0xf0, 0x25, 0xff, 0x03, 0x00, 0x00, 0xc1, 0xee, 0x0a, 0x48, 0x8b, 0x0c, 0xf7, 0xc1, 0xe0, 0x05};
+    static const uint8_t kPage[] = {0x89, 0xf0, 0x25, 0xff, 0x03, 0x00, 0x00, 0xc1, 0xee,
+                                    0x0a, 0x48, 0x8b, 0x0c, 0xf7, 0xc1, 0xe0, 0x05};
     static const uint8_t kStore[] = {0x4c, 0x8b, 0x35, 0xe9, 0x3c, 0x70, 0x03};
-    static const uint8_t kMk[] = {0xe8, 0x2d, 0x0c, 0x37, 0xfc, 0x48, 0x89, 0xd9, 0xe8, 0xc3, 0x71, 0xc8, 0xf9, 0x48, 0x89, 0xd9, 0xe8, 0xbf, 0x83, 0xea, 0xf9};
+    static const uint8_t kMk[] = {0xe8, 0x2d, 0x0c, 0x37, 0xfc, 0x48, 0x89, 0xd9, 0xe8, 0xc3, 0x71,
+                                  0xc8, 0xf9, 0x48, 0x89, 0xd9, 0xe8, 0xbf, 0x83, 0xea, 0xf9};
     static const uint8_t kId[] = {0x48, 0x89, 0xd0, 0x8b, 0x49, 0x08, 0x89, 0x0a, 0xc3};
     static const uint8_t kWin[] = {0x48, 0x8b, 0x8e, 0xe0, 0x06, 0x00, 0x00};
     static const uint8_t kRef[] = {0xff, 0x90, 0x70, 0x05, 0x00, 0x00};
-    ok = b && rmNative() == 1 && bytesEq(b + 0x24efea0, kList, sizeof kList) && bytesEq(b + 0x24eff06, kPool, sizeof kPool) && bytesEq(b + 0x24eff56, kRec, sizeof kRec) &&
-                 bytesEq(b + 0x68f5304, kSid, sizeof kSid) && bytesEq(b + 0x1fb59ea, kTake, sizeof kTake) && bytesEq(b + 0x4b74ea, kCnt, sizeof kCnt) && bytesEq(b + 0x4b7315, kTab, sizeof kTab) &&
-                 bytesEq(b + 0x259c4bc, kPage, sizeof kPage) && bytesEq(b + 0x6bc4908, kStore, sizeof kStore) && bytesEq(b + 0x6bc4952, kMk, sizeof kMk) && bytesEq(b + 0xec4464, kId, sizeof kId) &&
+    ok = b && rmNative() == 1 && bytesEq(b + 0x24efea0, kList, sizeof kList) &&
+                 bytesEq(b + 0x24eff06, kPool, sizeof kPool) && bytesEq(b + 0x24eff56, kRec, sizeof kRec) &&
+                 bytesEq(b + 0x68f5304, kSid, sizeof kSid) && bytesEq(b + 0x1fb59ea, kTake, sizeof kTake) &&
+                 bytesEq(b + 0x4b74ea, kCnt, sizeof kCnt) && bytesEq(b + 0x4b7315, kTab, sizeof kTab) &&
+                 bytesEq(b + 0x259c4bc, kPage, sizeof kPage) && bytesEq(b + 0x6bc4908, kStore, sizeof kStore) &&
+                 bytesEq(b + 0x6bc4952, kMk, sizeof kMk) && bytesEq(b + 0xec4464, kId, sizeof kId) &&
                  bytesEq(b + 0x2ef5135, kWin, sizeof kWin) && bytesEq(b + 0x2ef51a2, kRef, sizeof kRef)
              ? 1
              : 0;
@@ -194,72 +255,95 @@ int ctNative()
 
 uintptr_t ctOf(uintptr_t a, int where)
 {
-    if (a < s2n::off::kMinValidPtr) return 0;
-    if (static_cast<InvWhere>(where) != InvWhere::Container) return s2n::equip_raw::pawn_pack_ctr_seh(a);
+    if (a < s2n::off::kMinValidPtr)
+        return 0;
+    if (static_cast<InvWhere>(where) != InvWhere::Container)
+        return s2n::equip_raw::pawn_pack_ctr_seh(a);
     __try
     {
-        uintptr_t ctr = *reinterpret_cast<volatile uintptr_t*>(a + s2n::off::kWidgetCtr);
+        uintptr_t ctr = *reinterpret_cast<volatile uintptr_t *>(a + s2n::off::kWidgetCtr);
         return ctr < s2n::off::kMinValidPtr ? 0 : ctr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
 }
 
-bool ctListSeh(uintptr_t ctr, NatRaw* out, int cap, int& n)
+bool ctListSeh(uintptr_t ctr, NatRaw *out, int cap, int &n)
 {
     n = 0;
-    if (ctr < s2n::off::kMinValidPtr) return false;
+    if (ctr < s2n::off::kMinValidPtr)
+        return false;
     __try
     {
-        uint8_t* b = exeBase();
-        if (!b) return false;
-        int cnt = *reinterpret_cast<volatile int*>(ctr + s2n::off::kCtrCount);
-        uintptr_t arr = *reinterpret_cast<volatile uintptr_t*>(ctr + s2n::off::kCtrArr);
-        if (cnt < 0 || cnt > cap) return false;
-        if (cnt > 0 && arr < s2n::off::kMinValidPtr) return false;
+        uint8_t *b = exeBase();
+        if (!b)
+            return false;
+        int cnt = *reinterpret_cast<volatile int *>(ctr + s2n::off::kCtrCount);
+        uintptr_t arr = *reinterpret_cast<volatile uintptr_t *>(ctr + s2n::off::kCtrArr);
+        if (cnt < 0 || cnt > cap)
+            return false;
+        if (cnt > 0 && arr < s2n::off::kMinValidPtr)
+            return false;
         uintptr_t tab = reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab);
         uintptr_t pool = reinterpret_cast<uintptr_t>(b + s2n::off::kGlobRecPool);
         for (int i = 0; i < cnt; ++i)
         {
-            uint32_t uid = *reinterpret_cast<volatile uint32_t*>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
-            if (uid >= s2n::off::kUidInvalidMin) continue;
+            uint32_t uid =
+                *reinterpret_cast<volatile uint32_t *>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
+            if (uid >= s2n::off::kUidInvalidMin)
+                continue;
             uintptr_t r = s2n::equip_raw::rec_raw_unchecked(pool, uid);
-            if (!r) continue;
-            int h = *reinterpret_cast<volatile int*>(r + s2n::off::kRecSid);
-            NatRaw& o = out[n];
-            int slen = s2n::equip_raw::sid_read_wide_unchecked(tab, h, o.s, static_cast<int>(sizeof(o.s) / sizeof(o.s[0])), false);
-            if (slen <= 0) return false;
+            if (!r)
+                continue;
+            int h = *reinterpret_cast<volatile int *>(r + s2n::off::kRecSid);
+            NatRaw &o = out[n];
+            int slen = s2n::equip_raw::sid_read_wide_unchecked(tab, h, o.s,
+                                                               static_cast<int>(sizeof(o.s) / sizeof(o.s[0])), false);
+            if (slen <= 0)
+                return false;
             o.len = slen;
-            o.n = *reinterpret_cast<volatile int*>(r + s2n::off::kRecCount);
-            o.fl = *reinterpret_cast<volatile uint8_t*>(r + s2n::off::kRecFlags40);
-            o.q = (*reinterpret_cast<volatile uint8_t*>(r + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0 ? 1 : 0;
+            o.n = *reinterpret_cast<volatile int *>(r + s2n::off::kRecCount);
+            o.fl = *reinterpret_cast<volatile uint8_t *>(r + s2n::off::kRecFlags40);
+            o.q = (*reinterpret_cast<volatile uint8_t *>(r + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0 ? 1
+                                                                                                                    : 0;
             ++n;
         }
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
-bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
+bool ctPutSeh(uintptr_t w, const wchar_t *s, int len, int d, int &done)
 {
     done = 0;
-    if (w < s2n::off::kMinValidPtr) return false;
+    if (w < s2n::off::kMinValidPtr)
+        return false;
     __try
     {
-        uint8_t* b = exeBase();
-        if (!b) return false;
-        uintptr_t ctrAddr = *reinterpret_cast<volatile uintptr_t*>(w + s2n::off::kWidgetCtr);
-        if (ctrAddr < s2n::off::kMinValidPtr) return false;
-        void* ctr = reinterpret_cast<void*>(ctrAddr);
-        void* tab = b + s2n::off::kGlobStrTab;
+        uint8_t *b = exeBase();
+        if (!b)
+            return false;
+        uintptr_t ctrAddr = *reinterpret_cast<volatile uintptr_t *>(w + s2n::off::kWidgetCtr);
+        if (ctrAddr < s2n::off::kMinValidPtr)
+            return false;
+        void *ctr = reinterpret_cast<void *>(ctrAddr);
+        void *tab = b + s2n::off::kGlobStrTab;
         RmStr st{s, len, len};
         int h = reinterpret_cast<RmInternFn>(b + s2n::off::kFnSidIntern)(tab, &st, true);
-        if (h <= 0) return false;
+        if (h <= 0)
+            return false;
         if (d > 0)
         {
-            uintptr_t storeAddr = *reinterpret_cast<volatile uintptr_t*>(b + 0xa2c85f8);
-            if (storeAddr < s2n::off::kMinValidPtr) return false;
-            void* store = reinterpret_cast<void*>(storeAddr);
-            uint32_t id = *reinterpret_cast<volatile uint32_t*>(ctrAddr + 8);
+            uintptr_t storeAddr = *reinterpret_cast<volatile uintptr_t *>(b + 0xa2c85f8);
+            if (storeAddr < s2n::off::kMinValidPtr)
+                return false;
+            void *store = reinterpret_cast<void *>(storeAddr);
+            uint32_t id = *reinterpret_cast<volatile uint32_t *>(ctrAddr + 8);
             uint32_t made = 0;
             int hh = h;
             reinterpret_cast<CtCreateFn>(b + 0x2f35584)(store, &made, id, &hh, d, 1.0f);
@@ -271,25 +355,35 @@ bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
         int cp = h;
         reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRef)(tab, cp);
         done = reinterpret_cast<RmRemoveFn>(b + s2n::off::kFnRemoveBySid)(ctr, &cp, -d, 1);
-        if (cp > 0) reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
+        if (cp > 0)
+            reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
 bool ctRefreshSeh(uintptr_t w)
 {
-    if (w < s2n::off::kMinValidPtr) return false;
+    if (w < s2n::off::kMinValidPtr)
+        return false;
     __try
     {
-        uintptr_t vt = *reinterpret_cast<volatile uintptr_t*>(w);
-        if (vt < s2n::off::kMinValidPtr) return false;
-        WRefreshFn f = *reinterpret_cast<WRefreshFn volatile*>(vt + 0x570);
-        if (reinterpret_cast<uintptr_t>(f) < s2n::off::kMinValidPtr) return false;
-        f(reinterpret_cast<void*>(w));
+        uintptr_t vt = *reinterpret_cast<volatile uintptr_t *>(w);
+        if (vt < s2n::off::kMinValidPtr)
+            return false;
+        WRefreshFn f = *reinterpret_cast<WRefreshFn volatile *>(vt + 0x570);
+        if (reinterpret_cast<uintptr_t>(f) < s2n::off::kMinValidPtr)
+            return false;
+        f(reinterpret_cast<void *>(w));
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }
 
 class XEnv : public Env
@@ -303,7 +397,7 @@ class XEnv : public Env
     };
     std::vector<Slot> slots_;
     std::vector<uint32_t> free_;
-    std::map<std::tuple<int32_t, void*, int32_t>, uint32_t> index_;
+    std::map<std::tuple<int32_t, void *, int32_t>, uint32_t> index_;
     std::optional<double> latch_;
     std::mt19937 rng_{(unsigned)std::time(nullptr)};
     int meshNull_ = 0;
@@ -316,18 +410,31 @@ class XEnv : public Env
     int32_t wkSerial_ = 0;
     uint64_t wkEpoch_ = 0;
     std::string wkStr_;
-    void bumpInvKey() { ++invKeyGen_; }
-
-    Obj to_s(const x0::Ref& r)
+    void bumpInvKey()
     {
-        if (r.idx < 0 || !r.raw || !r.valid()) return 0;
+        ++invKeyGen_;
+    }
+
+    Obj to_s(const x0::Ref &r)
+    {
+        if (r.idx < 0 || !r.raw || !r.valid())
+            return 0;
         auto k = std::make_tuple(r.idx, r.raw, r.serial);
         auto it = index_.find(k);
-        if (it != index_.end() && slots_[it->second].used) return ((uint64_t)slots_[it->second].gen << 32) | (uint64_t)(it->second + 1);
+        if (it != index_.end() && slots_[it->second].used)
+            return ((uint64_t)slots_[it->second].gen << 32) | (uint64_t)(it->second + 1);
         uint32_t at;
-        if (!free_.empty()) { at = free_.back(); free_.pop_back(); }
-        else { at = (uint32_t)slots_.size(); slots_.emplace_back(); }
-        Slot& s = slots_[at];
+        if (!free_.empty())
+        {
+            at = free_.back();
+            free_.pop_back();
+        }
+        else
+        {
+            at = (uint32_t)slots_.size();
+            slots_.emplace_back();
+        }
+        Slot &s = slots_[at];
         s.r = r;
         s.used = true;
         index_[k] = at;
@@ -336,17 +443,20 @@ class XEnv : public Env
     x0::Ref to_x(Obj o) const
     {
         uint32_t lo = (uint32_t)(o & 0xffffffffu);
-        if (lo == 0 || lo > slots_.size()) return x0::Ref{};
-        const Slot& s = slots_[lo - 1];
-        if (!s.used || s.gen != (uint32_t)(o >> 32)) return x0::Ref{};
+        if (lo == 0 || lo > slots_.size())
+            return x0::Ref{};
+        const Slot &s = slots_[lo - 1];
+        if (!s.used || s.gen != (uint32_t)(o >> 32))
+            return x0::Ref{};
         return s.r;
     }
     void prune()
     {
         for (size_t i = 0; i < slots_.size(); ++i)
         {
-            Slot& s = slots_[i];
-            if (!s.used || s.r.valid()) continue;
+            Slot &s = slots_[i];
+            if (!s.used || s.r.valid())
+                continue;
             index_.erase(std::make_tuple(s.r.idx, s.r.raw, s.r.serial));
             s.r.reset();
             s.used = false;
@@ -354,17 +464,24 @@ class XEnv : public Env
             free_.push_back((uint32_t)i);
         }
     }
-    void latch() { latch_ = x0::now(); }
+    void latch()
+    {
+        latch_ = x0::now();
+    }
 
-    x0::Ref med() { return x0::find_path(L"/Script/Stalker2.Default__CppMediator"); }
+    x0::Ref med()
+    {
+        return x0::find_path(L"/Script/Stalker2.Default__CppMediator");
+    }
     x0::Ref pawnRef()
     {
         x0::Ref pc = x0::first_of(L"PlayerController");
         x0::Ref pw;
-        if (pc.valid() && x0::prop<x0::Ref>(pc, "Pawn", pw) && pw.valid()) return pw;
+        if (pc.valid() && x0::prop<x0::Ref>(pc, "Pawn", pw) && pw.valid())
+            return pw;
         return x0::first_of(L"BP_Stalker2Character_C");
     }
-    bool callB(Obj o, const wchar_t* fn, const wchar_t* p, bool v)
+    bool callB(Obj o, const wchar_t *fn, const wchar_t *p, bool v)
     {
         x0::Ref x = to_x(o);
         return x.valid() && x0::Call(x, fn).b(p, v).run();
@@ -372,71 +489,150 @@ class XEnv : public Env
     x0::Ref meshComp(Obj o)
     {
         x0::Ref a = to_x(o), m;
-        if (!a.valid() || !x0::prop<x0::Ref>(a, "Mesh", m) || !m.valid()) return x0::Ref{};
+        if (!a.valid() || !x0::prop<x0::Ref>(a, "Mesh", m) || !m.valid())
+            return x0::Ref{};
         return m;
     }
 
-    double now() override { return x0::now(); }
-    bool host() override { return x0::is_host(); }
-    double fnum(const char* key, double def) override
+    double now() override
+    {
+        return x0::now();
+    }
+    bool host() override
+    {
+        return x0::is_host();
+    }
+    double fnum(const char *key, double def) override
     {
         x0::Val v = x0::flag(key);
         return v.k == x0::Val::i || v.k == x0::Val::f ? v.num() : def;
     }
-    bool fhas(const char* key) override { return x0::flag(key).k != x0::Val::nil; }
-    std::string fstr(const char* key, const std::string& def) override
+    bool fhas(const char *key) override
+    {
+        return x0::flag(key).k != x0::Val::nil;
+    }
+    std::string fstr(const char *key, const std::string &def) override
     {
         x0::Val v = x0::flag(key);
         return v.k == x0::Val::nil ? def : v.str();
     }
-    void log(const std::string& line) override { x0::log(line); }
-    void log(nola::LogLevel lvl, const std::string& line) override { x0::log(lvl, line); }
-
-    bool part(const char* tag, std::string& out) override { return x0::rpart(tag, out); }
-    bool peerLoopback() override { return x0::peer().loopback; }
-    int peerSessions() override { return x0::peer().sessions; }
-    bool peerSilent() override { return x0::peer().state == x0::Peer::silent; }
-    bool remote(double& x, double& y, double& recv) override
+    void log(const std::string &line) override
     {
-        const x0::Snap& s = x0::remote();
-        if (!s.ok || !s.has_pos || s.recv < 0) return false;
+        x0::log(line);
+    }
+    void log(nola::LogLevel lvl, const std::string &line) override
+    {
+        x0::log(lvl, line);
+    }
+
+    bool part(const char *tag, std::string &out) override
+    {
+        return x0::rpart(tag, out);
+    }
+    bool peerLoopback() override
+    {
+        return x0::peer().loopback;
+    }
+    int peerSessions() override
+    {
+        return x0::peer().sessions;
+    }
+    bool peerSilent() override
+    {
+        return x0::peer().state == x0::Peer::silent;
+    }
+    bool remote(double &x, double &y, double &recv) override
+    {
+        const x0::Snap &s = x0::remote();
+        if (!s.ok || !s.has_pos || s.recv < 0)
+            return false;
         x = s.x;
         y = s.y;
         recv = s.recv;
         return true;
     }
-    bool lookOn() override { return true; }
-    std::string lookPut(const std::string& text) override { return x0::look_put(text); }
-    bool lookGet(const std::string& hash, std::string& text) override { return x0::look_get(hash, text); }
+    bool lookOn() override
+    {
+        return true;
+    }
+    std::string lookPut(const std::string &text) override
+    {
+        return x0::look_put(text);
+    }
+    bool lookGet(const std::string &hash, std::string &text) override
+    {
+        return x0::look_get(hash, text);
+    }
     std::optional<double> gameSecs() override
     {
         x0::Ref tm = x0::first_of(L"TimeManager");
         double v = 0;
-        if (!tm.valid() || !x0::prop<double>(tm, "GameTimeSeconds", v)) return std::nullopt;
+        if (!tm.valid() || !x0::prop<double>(tm, "GameTimeSeconds", v))
+            return std::nullopt;
         return v;
     }
-    uint64_t localEpoch() override { return x0::local_world_epoch(); }
-    double wallSecs() override { return (double)x0::wall_ms() / 1000.0; }
-    int random(int lo, int hi) override { return std::uniform_int_distribution<int>(lo, hi)(rng_); }
-    std::optional<double> keyLatch() override { return latch_; }
-    bool keyDownG() override { return x0::key_down('G'); }
+    uint64_t localEpoch() override
+    {
+        return x0::local_world_epoch();
+    }
+    double wallSecs() override
+    {
+        return (double)x0::wall_ms() / 1000.0;
+    }
+    int random(int lo, int hi) override
+    {
+        return std::uniform_int_distribution<int>(lo, hi)(rng_);
+    }
+    std::optional<double> keyLatch() override
+    {
+        return latch_;
+    }
+    bool keyDownG() override
+    {
+        return x0::key_down('G');
+    }
 
-    bool readText(const std::string& name, std::string& out) override { return x0::table(name, out); }
-    bool appendText(const std::string& name, const std::string& text) override { return x0::append_text(x0::bridge_file(W(name)), text); }
-    bool writeText(const std::string& name, const std::string& text) override { return x0::write_text(x0::bridge_file(W(name)), text); }
-    bool dataText(const std::string& name, std::string& out) override { return x0::data(name, out); }
+    bool readText(const std::string &name, std::string &out) override
+    {
+        return x0::table(name, out);
+    }
+    bool appendText(const std::string &name, const std::string &text) override
+    {
+        return x0::append_text(x0::bridge_file(W(name)), text);
+    }
+    bool writeText(const std::string &name, const std::string &text) override
+    {
+        return x0::write_text(x0::bridge_file(W(name)), text);
+    }
+    bool dataText(const std::string &name, std::string &out) override
+    {
+        return x0::data(name, out);
+    }
 
-    bool valid(Obj o) override { return o != 0 && to_x(o).valid(); }
-    Obj pawn() override { return to_s(pawnRef()); }
-    Obj controller() override { return to_s(x0::first_of(L"PlayerController")); }
-    Obj first(const char* cls) override { return to_s(x0::first_of(W(cls).c_str())); }
-    std::vector<Obj> all(const char* cls) override
+    bool valid(Obj o) override
+    {
+        return o != 0 && to_x(o).valid();
+    }
+    Obj pawn() override
+    {
+        return to_s(pawnRef());
+    }
+    Obj controller() override
+    {
+        return to_s(x0::first_of(L"PlayerController"));
+    }
+    Obj first(const char *cls) override
+    {
+        return to_s(x0::first_of(W(cls).c_str()));
+    }
+    std::vector<Obj> all(const char *cls) override
     {
         std::vector<Obj> r;
-        for (const x0::Ref& x : x0::all_of(W(cls).c_str()))
+        for (const x0::Ref &x : x0::all_of(W(cls).c_str()))
         {
             Obj o = to_s(x);
-            if (o) r.push_back(o);
+            if (o)
+                r.push_back(o);
         }
         return r;
     }
@@ -460,49 +656,68 @@ class XEnv : public Env
         x0::Ref x = to_x(o);
         return x.valid() ? x0::full_name(x) : std::string();
     }
-    bool loc(Obj o, V3& out) override
+    bool loc(Obj o, V3 &out) override
     {
         x0::Vec3 v;
         x0::Ref x = to_x(o);
-        if (!x.valid() || !x0::call_v(x, L"K2_GetActorLocation", v)) return false;
+        if (!x.valid() || !x0::call_v(x, L"K2_GetActorLocation", v))
+            return false;
         out = {v.x, v.y, v.z};
         return true;
     }
-    bool setLoc(Obj o, const V3& v) override
+    bool setLoc(Obj o, const V3 &v) override
     {
         x0::Ref x = to_x(o);
-        return x.valid() && x0::Call(x, L"K2_SetActorLocation").v(L"NewLocation", x0::Vec3{v.x, v.y, v.z}).b(L"bSweep", false).b(L"bTeleport", true).run();
+        return x.valid() && x0::Call(x, L"K2_SetActorLocation")
+                                .v(L"NewLocation", x0::Vec3{v.x, v.y, v.z})
+                                .b(L"bSweep", false)
+                                .b(L"bTeleport", true)
+                                .run();
     }
-    bool alive(Obj o, bool& out) override
+    bool alive(Obj o, bool &out) override
     {
         x0::Ref x = to_x(o);
-        if (!x.valid() || !x0::is_a(x, L"Obj")) return false;
+        if (!x.valid() || !x0::is_a(x, L"Obj"))
+            return false;
         x0::Call c(x, L"IsAlive");
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = c.rb();
         return true;
     }
-    bool maxHp(Obj o, double& out) override
+    bool maxHp(Obj o, double &out) override
     {
         x0::Ref x = to_x(o);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         x0::Call c(x, L"GetMaxHP");
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = c.rd();
         return true;
     }
-    bool hidden(Obj o, bool& out) override
+    bool hidden(Obj o, bool &out) override
     {
         x0::Ref x = to_x(o);
         return x.valid() && x0::prop<bool>(x, "bHidden", out);
     }
-    bool setHidden(Obj o, bool on) override { return callB(o, L"SetActorHiddenInGame", L"bNewHidden", on); }
-    bool setCollision(Obj o, bool on) override { return callB(o, L"SetActorEnableCollision", L"bNewActorEnableCollision", on); }
-    bool setActorTick(Obj o, bool on) override { return callB(o, L"SetActorTickEnabled", L"bEnabled", on); }
+    bool setHidden(Obj o, bool on) override
+    {
+        return callB(o, L"SetActorHiddenInGame", L"bNewHidden", on);
+    }
+    bool setCollision(Obj o, bool on) override
+    {
+        return callB(o, L"SetActorEnableCollision", L"bNewActorEnableCollision", on);
+    }
+    bool setActorTick(Obj o, bool on) override
+    {
+        return callB(o, L"SetActorTickEnabled", L"bEnabled", on);
+    }
     Obj interacted(Obj pawnOrPc) override
     {
         x0::Ref x = to_x(pawnOrPc);
-        if (!x.valid()) return 0;
+        if (!x.valid())
+            return 0;
         return to_s(x0::call_o(x, L"GetInteractedActor"));
     }
     bool closeLoot(Obj pawnOrPc) override
@@ -510,26 +725,32 @@ class XEnv : public Env
         x0::Ref x = to_x(pawnOrPc);
         return x.valid() && x0::call0(x, L"CloseLootMenu");
     }
-    bool visible(Obj widget, bool& out) override
+    bool visible(Obj widget, bool &out) override
     {
         x0::Ref x = to_x(widget);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         x0::Call c(x, L"IsVisible");
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = c.rb();
         return true;
     }
-    bool natItems(Obj o, int where, bool all, Counts& out) override
+    bool natItems(Obj o, int where, bool all, Counts &out) override
     {
         out.clear();
-        if (ctNative() != 1) return false;
+        if (ctNative() != 1)
+            return false;
         x0::Ref x = to_x(o);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         uintptr_t ctr = ctOf(static_cast<uintptr_t>(x.address()), where);
-        if (!ctr) return false;
+        if (!ctr)
+            return false;
         thread_local std::vector<NatRaw> buf;
         const bool grow = buf.size() < 1024;
-        if (grow) buf.resize(1024);
+        if (grow)
+            buf.resize(1024);
         int n = 0;
         if (!ctListSeh(ctr, buf.data(), (int)buf.size(), n))
         {
@@ -541,8 +762,9 @@ class XEnv : public Env
         }
         if (nola::diag::enabled())
             nola::diag::note("P1|items|natbuf", grow ? "grow" : "reuse", x0::now(), [&] {
-                return std::string("items.nat_buf ok=1 act=") + (grow ? "grow" : "reuse") + " where=" + inv_where_name(where) +
-                       " n=" + std::to_string(n) + " cap=" + std::to_string(buf.size());
+                return std::string("items.nat_buf ok=1 act=") + (grow ? "grow" : "reuse") +
+                       " where=" + inv_where_name(where) + " n=" + std::to_string(n) +
+                       " cap=" + std::to_string(buf.size());
             });
         int skipped = 0;
         uint64_t ep = x0::local_world_epoch();
@@ -553,13 +775,20 @@ class XEnv : public Env
         }
         for (int i = 0; i < n; ++i)
         {
-            const NatRaw& r = buf[(size_t)i];
-            if (r.n <= 0) continue;
-            if (!all && !(r.fl & 1)) { ++skipped; continue; }
+            const NatRaw &r = buf[(size_t)i];
+            if (r.n <= 0)
+                continue;
+            if (!all && !(r.fl & 1))
+            {
+                ++skipped;
+                continue;
+            }
             std::string sid;
             sid.reserve((size_t)r.len);
-            for (int k = 0; k < r.len; ++k) sid += (char)(r.s[k] < 128 ? r.s[k] : '?');
-            if (r.q) liveQuestSids_.insert(sid);
+            for (int k = 0; k < r.len; ++k)
+                sid += (char)(r.s[k] < 128 ? r.s[k] : '?');
+            if (r.q)
+                liveQuestSids_.insert(sid);
             out[sid] += r.n;
         }
         if (!all && static_cast<InvWhere>(where) == InvWhere::Pawn && skipped > 0)
@@ -574,135 +803,160 @@ class XEnv : public Env
         }
         return true;
     }
-    bool natPut(Obj widget, const std::string& sid, long long d, long long& done) override
+    bool natPut(Obj widget, const std::string &sid, long long d, long long &done) override
     {
         done = 0;
-        if (d == 0) return true;
-        if (ctNative() != 1) return false;
+        if (d == 0)
+            return true;
+        if (ctNative() != 1)
+            return false;
         x0::Ref x = to_x(widget);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring w = W(sid);
         int k = 0;
         int dd = (int)std::max<long long>(-1000000, std::min<long long>(1000000, d));
-        if (!ctPutSeh(static_cast<uintptr_t>(x.address()), w.c_str(), (int)w.size() + 1, dd, k)) return false;
+        if (!ctPutSeh(static_cast<uintptr_t>(x.address()), w.c_str(), (int)w.size() + 1, dd, k))
+            return false;
         done = k;
         return true;
     }
     bool natRefresh(Obj widget) override
     {
-        if (ctNative() != 1) return false;
+        if (ctNative() != 1)
+            return false;
         x0::Ref x = to_x(widget);
         return x.valid() && ctRefreshSeh(static_cast<uintptr_t>(x.address()));
     }
     uintptr_t isCtr(Obj o, int where)
     {
-        if (ctNative() != 1 || !s2x_isn::ready()) return 0;
+        if (ctNative() != 1 || !s2x_isn::ready())
+            return 0;
         x0::Ref x = to_x(o);
-        if (!x.valid()) return 0;
+        if (!x.valid())
+            return 0;
         uintptr_t a = static_cast<uintptr_t>(x.address());
         return static_cast<InvWhere>(where) == InvWhere::Ground ? s2x_isn::groundCtr(a) : ctOf(a, where);
     }
-    bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst>& out) override
+    bool natInst(Obj o, int where, bool state, std::vector<s2x_is::Inst> &out) override
     {
         out.clear();
         uintptr_t ctr = isCtr(o, where);
         return ctr && s2x_isn::list(ctr, static_cast<InvWhere>(where) == InvWhere::Container, state, out);
     }
-    bool natPutI(Obj o, int where, const s2x_is::IState& st, long long n, uint32_t& uid) override
+    bool natPutI(Obj o, int where, const s2x_is::IState &st, long long n, uint32_t &uid) override
     {
         uid = 0;
         uintptr_t ctr = isCtr(o, where);
-        if (!ctr || n <= 0) return false;
-        if (st.plain()) return s2x_isn::create(ctr, st, n, uid);
+        if (!ctr || n <= 0)
+            return false;
+        if (st.plain())
+            return s2x_isn::create(ctr, st, n, uid);
         bool ok = true;
-        for (long long i = 0; i < n; ++i) ok = s2x_isn::create(ctr, st, 1, uid) && ok;
+        for (long long i = 0; i < n; ++i)
+            ok = s2x_isn::create(ctr, st, 1, uid) && ok;
         return ok;
     }
-    bool natRmI(Obj o, int where, uint32_t uid, long long n, long long& done) override
+    bool natRmI(Obj o, int where, uint32_t uid, long long n, long long &done) override
     {
         done = 0;
         uintptr_t ctr = isCtr(o, where);
         return ctr && s2x_isn::remove(ctr, uid, n, done);
     }
-    bool natApplyI(uint32_t uid, const s2x_is::IState& st) override
+    bool natApplyI(uint32_t uid, const s2x_is::IState &st) override
     {
-        if (ctNative() != 1) return false;
+        if (ctNative() != 1)
+            return false;
         std::string how;
         bool r = s2x_isn::apply(uid, st, how);
-        x0::log(r ? x0::LogLevel::Info : x0::LogLevel::Warn,
-                "items.istate_apply ok=" + std::string(r ? "1" : "0") + " uid=" + std::to_string(uid) +
-                " how=" + lf_q(how.empty() ? "not_set" : how));
+        x0::log(r ? x0::LogLevel::Info : x0::LogLevel::Warn, "items.istate_apply ok=" + std::string(r ? "1" : "0") +
+                                                                 " uid=" + std::to_string(uid) +
+                                                                 " how=" + lf_q(how.empty() ? "not_set" : how));
         return r;
     }
-    bool natSpawnI(const s2x_is::IState& st, double x, double y, double z) override
+    bool natSpawnI(const s2x_is::IState &st, double x, double y, double z) override
     {
-        if (ctNative() != 1) return false;
+        if (ctNative() != 1)
+            return false;
         uint32_t uid = 0;
         return s2x_isn::spawn(st, x, y, z, uid);
     }
     bool invReadable(Obj o) override
     {
         x0::Ref x = to_x(o);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         return invReadableSeh(static_cast<uintptr_t>(x.address()));
     }
-    bool count(Obj pawn, const std::string& sid, long long& out) override
+    bool count(Obj pawn, const std::string &sid, long long &out) override
     {
         x0::Ref x = to_x(pawn), m = med();
-        if (!x.valid() || !m.valid()) return false;
+        if (!x.valid() || !m.valid())
+            return false;
         x0::Call c(m, L"GetItemsCountInInventory");
         c.o(L"Obj", x).s(L"ItemName", W(sid));
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = (long long)c.ri();
         return true;
     }
-    bool worn(Obj pawn, std::string& out) override
+    bool worn(Obj pawn, std::string &out) override
     {
         out.clear();
         x0::Ref x = to_x(pawn);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         return s2n_join_api_worn(x.address(), &out);
     }
-    bool wornExtra(Obj pawn, std::string& out) override
+    bool wornExtra(Obj pawn, std::string &out) override
     {
         out.clear();
         x0::Ref x = to_x(pawn);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         return s2n_join_api_worn_extra(x.address(), &out);
     }
     std::optional<long long> guid(Obj pawn) override
     {
         x0::Ref x = to_x(pawn), m = med();
-        if (!x.valid() || !m.valid()) return std::nullopt;
+        if (!x.valid() || !m.valid())
+            return std::nullopt;
         x0::Call c(m, L"GetGUID");
         c.o(L"Actor", x);
-        if (!c.run()) return std::nullopt;
+        if (!c.run())
+            return std::nullopt;
         return (long long)c.ri();
     }
-    bool money(Obj pawn, long long& out) override
+    bool money(Obj pawn, long long &out) override
     {
         x0::Ref x = to_x(pawn);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         x0::Call c(x, L"GetMoney");
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = (long long)c.rf();
         return true;
     }
-    bool guidHex(Obj o, std::string& out) override
+    bool guidHex(Obj o, std::string &out) override
     {
         x0::Ref x = to_x(o);
         int32_t a = 0, b = 0, c = 0, d = 0;
-        if (!x.valid() || !x0::prop<int32_t>(x, "Guid.A", a) || !x0::prop<int32_t>(x, "Guid.B", b) || !x0::prop<int32_t>(x, "Guid.C", c) || !x0::prop<int32_t>(x, "Guid.D", d)) return false;
+        if (!x.valid() || !x0::prop<int32_t>(x, "Guid.A", a) || !x0::prop<int32_t>(x, "Guid.B", b) ||
+            !x0::prop<int32_t>(x, "Guid.C", c) || !x0::prop<int32_t>(x, "Guid.D", d))
+            return false;
         char buf[40];
         snprintf(buf, sizeof buf, "%08X%08X%08X%08X", (uint32_t)a, (uint32_t)b, (uint32_t)c, (uint32_t)d);
         out = buf;
         return true;
     }
-    std::optional<std::string> meshName(Obj o, const char* comp) override
+    std::optional<std::string> meshName(Obj o, const char *comp) override
     {
         x0::Ref a = to_x(o), c, sm;
-        if (!a.valid()) return std::nullopt;
-        if (!x0::prop<x0::Ref>(a, comp, c) || !c.valid()) return std::nullopt;
+        if (!a.valid())
+            return std::nullopt;
+        if (!x0::prop<x0::Ref>(a, comp, c) || !c.valid())
+            return std::nullopt;
         if (!x0::prop<x0::Ref>(c, "StaticMesh", sm) || !sm.valid())
         {
             meshNull_ += 1;
@@ -711,97 +965,117 @@ class XEnv : public Env
                 std::string f = x0::full_name(a);
                 size_t p = f.find_last_of(".:");
                 std::string tail = p == std::string::npos ? f : f.substr(p + 1);
-                x0::logf("items.mesh_null comp=%s prop=StaticMesh n=%d actor=%s", comp, meshNull_, lf_q(tail.empty() ? "?" : tail).c_str());
+                x0::logf("items.mesh_null comp=%s prop=StaticMesh n=%d actor=%s", comp, meshNull_,
+                         lf_q(tail.empty() ? "?" : tail).c_str());
             }
             return std::nullopt;
         }
         return x0::obj_name(sm);
     }
-    bool meshVisible(Obj o, bool& out) override
+    bool meshVisible(Obj o, bool &out) override
     {
         x0::Ref m = meshComp(o);
-        if (!m.valid()) return false;
+        if (!m.valid())
+            return false;
         x0::Call c(m, L"IsVisible");
-        if (!c.run()) return false;
+        if (!c.run())
+            return false;
         out = c.rb();
         return true;
     }
     bool setMeshVisible(Obj o, bool on) override
     {
         x0::Ref m = meshComp(o);
-        return m.valid() && x0::Call(m, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run();
+        return m.valid() &&
+               x0::Call(m, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run();
     }
     int setInteraction(Obj o, bool on) override
     {
         x0::Ref a = to_x(o);
-        if (!a.valid()) return 0;
+        if (!a.valid())
+            return 0;
         std::vector<x0::Ref> list = compsX(a, L"/Script/Stalker2.InteractionComponent");
         if (list.empty())
         {
             x0::Ref c;
-            if (x0::prop<x0::Ref>(a, "NPCComponent", c) && c.valid()) list.push_back(c);
+            if (x0::prop<x0::Ref>(a, "NPCComponent", c) && c.valid())
+                list.push_back(c);
         }
         int n = 0;
-        for (const x0::Ref& c : list)
+        for (const x0::Ref &c : list)
         {
-            if (!c.valid()) continue;
+            if (!c.valid())
+                continue;
             bool act = false;
             bool has = x0::prop<bool>(c, "bIsInteractionActive", act);
-            bool owned = s2inter::stockOwned([&](const char* k) { return x0::is_a(c, W(k).c_str()); });
+            bool owned = s2inter::stockOwned([&](const char *k) { return x0::is_a(c, W(k).c_str()); });
             if (s2inter::flip(owned, has, act, on))
             {
-                if (x0::Call(c, L"SetInteractionActive").b(L"bActive", on).run()) n += 1;
+                if (x0::Call(c, L"SetInteractionActive").b(L"bActive", on).run())
+                    n += 1;
             }
         }
         return n;
     }
-    std::vector<x0::Ref> compsX(const x0::Ref& a, const wchar_t* path)
+    std::vector<x0::Ref> compsX(const x0::Ref &a, const wchar_t *path)
     {
         x0::Ref k = x0::find_path(path);
-        if (!k.valid() || !a.valid()) return {};
+        if (!k.valid() || !a.valid())
+            return {};
         x0::Call c(a, L"K2_GetComponentsByClass");
         c.o(L"ComponentClass", k);
-        if (!c.run()) return {};
+        if (!c.run())
+            return {};
         return c.rarr();
     }
-    std::vector<Obj> comps(Obj o, const char* clsPath) override
+    std::vector<Obj> comps(Obj o, const char *clsPath) override
     {
         std::vector<Obj> r;
-        for (const x0::Ref& c : compsX(to_x(o), W(clsPath).c_str()))
+        for (const x0::Ref &c : compsX(to_x(o), W(clsPath).c_str()))
         {
             Obj s = to_s(c);
-            if (s) r.push_back(s);
+            if (s)
+                r.push_back(s);
         }
         return r;
     }
-    bool compActive(Obj c, bool& out) override
+    bool compActive(Obj c, bool &out) override
     {
         x0::Ref x = to_x(c);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         x0::Call k(x, L"IsActive");
-        if (!k.run()) return false;
+        if (!k.run())
+            return false;
         out = k.rb();
         return true;
     }
     bool compQuiet(Obj c, bool stopAudio) override
     {
         x0::Ref x = to_x(c);
-        if (!x.valid()) return false;
-        if (stopAudio && !x0::call0(x, L"Stop")) return false;
-        if (!x0::call0(x, L"Deactivate")) return false;
-        if (!x0::Call(x, L"SetActive").b(L"bNewActive", false).b(L"bReset", false).run()) return false;
+        if (!x.valid())
+            return false;
+        if (stopAudio && !x0::call0(x, L"Stop"))
+            return false;
+        if (!x0::call0(x, L"Deactivate"))
+            return false;
+        if (!x0::Call(x, L"SetActive").b(L"bNewActive", false).b(L"bReset", false).run())
+            return false;
         return x0::Call(x, L"SetComponentTickEnabled").b(L"bEnabled", false).run();
     }
     bool compWake(Obj c, bool activate) override
     {
         x0::Ref x = to_x(c);
-        if (!x.valid()) return false;
-        if (!x0::Call(x, L"SetComponentTickEnabled").b(L"bEnabled", true).run()) return false;
-        if (activate) return x0::Call(x, L"SetActive").b(L"bNewActive", true).b(L"bReset", false).run();
+        if (!x.valid())
+            return false;
+        if (!x0::Call(x, L"SetComponentTickEnabled").b(L"bEnabled", true).run())
+            return false;
+        if (activate)
+            return x0::Call(x, L"SetActive").b(L"bNewActive", true).b(L"bReset", false).run();
         return true;
     }
 
-    bool startNode(const std::string& sid, std::string& err) override
+    bool startNode(const std::string &sid, std::string &err) override
     {
         x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
         if (!aa.valid())
@@ -816,12 +1090,17 @@ class XEnv : public Env
         }
         return true;
     }
-    bool createItem(const std::string& sid, long long uid, long long n) override
+    bool createItem(const std::string &sid, long long uid, long long n) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
-        return rk.valid() && x0::Call(rk, L"XCreateItemInInventoryByID").s(L"PrototypeID", W(sid)).i(L"ObjUID", uid).i(L"Count", n).f(L"Durability", 1.0f).run();
+        return rk.valid() && x0::Call(rk, L"XCreateItemInInventoryByID")
+                                 .s(L"PrototypeID", W(sid))
+                                 .i(L"ObjUID", uid)
+                                 .i(L"Count", n)
+                                 .f(L"Durability", 1.0f)
+                                 .run();
     }
-    bool spawnObj(const std::string& sid, double x, double y, double z, std::string& err) override
+    bool spawnObj(const std::string &sid, double x, double y, double z, std::string &err) override
     {
         x0::Ref rk = x0::first_of(L"CustomConsoleManagerRK");
         if (!rk.valid())
@@ -829,24 +1108,40 @@ class XEnv : public Env
             err = "CustomConsoleManagerRK_missing";
             return false;
         }
-        bool ok = x0::Call(rk, L"XSpawnObjBySID").s(L"PrototypeSID", W(sid)).i(L"Rank", 1).b(L"bDestroyOnOffline", false)
-                      .f(L"Px", (float)x).f(L"Py", (float)y).f(L"Pz", (float)z).f(L"Pitch", 0.f).f(L"Yaw", 0.f).f(L"Roll", 0.f).run();
-        if (!ok) err = "XSpawnObjBySID_failed";
+        bool ok = x0::Call(rk, L"XSpawnObjBySID")
+                      .s(L"PrototypeSID", W(sid))
+                      .i(L"Rank", 1)
+                      .b(L"bDestroyOnOffline", false)
+                      .f(L"Px", (float)x)
+                      .f(L"Py", (float)y)
+                      .f(L"Pz", (float)z)
+                      .f(L"Pitch", 0.f)
+                      .f(L"Yaw", 0.f)
+                      .f(L"Roll", 0.f)
+                      .run();
+        if (!ok)
+            err = "XSpawnObjBySID_failed";
         return ok;
     }
     bool uiDrop(uint32_t uid, long long n) override
     {
-        for (const x0::Ref& w : x0::all_of(L"InventoryNew"))
+        for (const x0::Ref &w : x0::all_of(L"InventoryNew"))
         {
-            if (!w.valid() || x0::obj_name(w).rfind("Default__", 0) == 0) continue;
+            if (!w.valid() || x0::obj_name(w).rfind("Default__", 0) == 0)
+                continue;
             return x0::Call(w, L"OnSplitConfirmed").i(L"ItemAmountSplitForDrop", n).raw(L"ItemUID", &uid, 4).run();
         }
         return false;
     }
-    bool spawnItem(const std::string& sid, double x, double y, double z) override
+    bool spawnItem(const std::string &sid, double x, double y, double z) override
     {
         x0::Ref m = x0::first_of(L"CustomConsoleManagerBuild");
-        return m.valid() && x0::Call(m, L"XSpawnItemInCoordinatesBySID").s(L"ItemPrototypeSID", W(sid)).f(L"Px", (float)x).f(L"Py", (float)y).f(L"Pz", (float)z).run();
+        return m.valid() && x0::Call(m, L"XSpawnItemInCoordinatesBySID")
+                                .s(L"ItemPrototypeSID", W(sid))
+                                .f(L"Px", (float)x)
+                                .f(L"Py", (float)y)
+                                .f(L"Pz", (float)z)
+                                .run();
     }
     bool killUid(long long uid) override
     {
@@ -856,7 +1151,8 @@ class XEnv : public Env
     bool setUnkillable(long long uid, bool on) override
     {
         x0::Ref m = x0::first_of(L"CustomConsoleManagerBuild");
-        return m.valid() && x0::Call(m, L"XSetEntityUnkillableByUID").i(L"EntityUID", uid).b(L"bGodModeState", on).run();
+        return m.valid() &&
+               x0::Call(m, L"XSetEntityUnkillableByUID").i(L"EntityUID", uid).b(L"bGodModeState", on).run();
     }
     bool destroyModel(long long uid) override
     {
@@ -869,13 +1165,23 @@ class XEnv : public Env
         x0::Ref x = to_x(o);
         return x.valid() && m01::is_own_body(x);
     }
-    Obj targetPawn() override { return to_s(m01::target()); }
-    Obj puppetPawn() override { return to_s(m01::puppet()); }
-    bool bodySpawning() override { return m01::spawn_pending(); }
+    Obj targetPawn() override
+    {
+        return to_s(m01::target());
+    }
+    Obj puppetPawn() override
+    {
+        return to_s(m01::puppet());
+    }
+    bool bodySpawning() override
+    {
+        return m01::spawn_pending();
+    }
     std::string worldKey() override
     {
         x0::Ref pw = pawnRef();
-        if (!pw.valid()) return std::string();
+        if (!pw.valid())
+            return std::string();
         const uint64_t addr = pw.address();
         const int32_t ser = pw.serial;
         const uint64_t ep = x0::local_world_epoch();
@@ -885,104 +1191,184 @@ class XEnv : public Env
             wkSerial_ = ser;
             wkEpoch_ = ep;
             char buf[64];
-            int n = std::snprintf(buf, sizeof buf, "%llu|%d|%llu",
-                                  (unsigned long long)addr, ser, (unsigned long long)ep);
+            int n =
+                std::snprintf(buf, sizeof buf, "%llu|%d|%llu", (unsigned long long)addr, ser, (unsigned long long)ep);
             wkStr_.assign(buf, n > 0 ? (size_t)n : 0);
         }
         return wkStr_;
     }
-    bool worldOpen() override { return m01::body_gate(); }
+    bool worldOpen() override
+    {
+        return m01::body_gate();
+    }
     bool storyNpc(Obj o) override
     {
         x0::Ref x = to_x(o);
-        if (!x.valid()) return false;
-        if (!x0::port(x0::Mod::lock)) return true;
+        if (!x.valid())
+            return false;
+        if (!x0::port(x0::Mod::lock))
+            return true;
         return !s2m_lock::story_guid(x).empty();
     }
-    std::optional<long long> npcUid(uint64_t, const std::string&) override { return std::nullopt; }
-    bool natOn() override { return true; }
-    bool natDead(const std::string& hid) override
+    std::optional<long long> npcUid(uint64_t, const std::string &) override
     {
-        try { return s2nat::dead(hid); } catch (...) { return false; }
+        return std::nullopt;
     }
-    bool natCorpse(const std::string& hid, V3& out) override
+    bool natOn() override
+    {
+        return true;
+    }
+    bool natDead(const std::string &hid) override
+    {
+        try
+        {
+            return s2nat::dead(hid);
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+    bool natCorpse(const std::string &hid, V3 &out) override
     {
         try
         {
             double x = 0, y = 0, z = 0;
-            if (!s2nat::corpse(hid, x, y, z)) return false;
+            if (!s2nat::corpse(hid, x, y, z))
+                return false;
             out = V3{x, y, z};
             return true;
         }
-        catch (...) { return false; }
+        catch (...)
+        {
+            return false;
+        }
     }
-    std::string lkHold(const std::string& slot, const std::string& key, double age, double lease, double hmax) override
+    std::string lkHold(const std::string &slot, const std::string &key, double age, double lease, double hmax) override
     {
-        try { return s2nat::lk_hold(slot, key, age, lease, hmax); } catch (...) { return key; }
+        try
+        {
+            return s2nat::lk_hold(slot, key, age, lease, hmax);
+        }
+        catch (...)
+        {
+            return key;
+        }
     }
     int lkOff(uint64_t addr, int on, double lease) override
     {
-        try { return s2nat::lk_off(addr, on, lease); } catch (...) { return 0; }
+        try
+        {
+            return s2nat::lk_off(addr, on, lease);
+        }
+        catch (...)
+        {
+            return 0;
+        }
     }
-    std::optional<double> clSwap(const std::string& hid, uint64_t loot, uint64_t src) override
+    std::optional<double> clSwap(const std::string &hid, uint64_t loot, uint64_t src) override
     {
         try
         {
             int mism = -1;
-            if (!s2nat::cl_swap(hid, loot, src, mism)) return std::nullopt;
+            if (!s2nat::cl_swap(hid, loot, src, mism))
+                return std::nullopt;
             return (double)mism;
         }
-        catch (...) { return std::nullopt; }
+        catch (...)
+        {
+            return std::nullopt;
+        }
     }
     void clSwapTick() override
     {
-        try { s2nat::cl_swap_tick(); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clswap", 10.0, "items.nat_err ok=0 act=cl_swap_tick err=exception"); }
+        try
+        {
+            s2nat::cl_swap_tick();
+        }
+        catch (...)
+        {
+            x0::log_every(x0::LogLevel::Error, "items_x0_clswap", 10.0,
+                          "items.nat_err ok=0 act=cl_swap_tick err=exception");
+        }
     }
-    bool removeItem(Obj o, const std::string& sid, long long n, long long& removed) override
+    bool removeItem(Obj o, const std::string &sid, long long n, long long &removed) override
     {
         removed = 0;
-        if (n <= 0) return true;
-        if (rmNative() != 1) return false;
+        if (n <= 0)
+            return true;
+        if (rmNative() != 1)
+            return false;
         x0::Ref x = to_x(o);
-        if (!x.valid()) return false;
+        if (!x.valid())
+            return false;
         std::wstring w = W(sid);
         int out = 0;
-        if (!rmSeh(static_cast<uintptr_t>(x.address()), w.c_str(), (int)w.size() + 1, (int)std::min<long long>(n, 1000000), out)) return false;
+        if (!rmSeh(static_cast<uintptr_t>(x.address()), w.c_str(), (int)w.size() + 1,
+                   (int)std::min<long long>(n, 1000000), out))
+            return false;
         removed = out;
         return true;
     }
-    uint64_t natBody(const std::string& hid, int& st) override
+    uint64_t natBody(const std::string &hid, int &st) override
     {
         st = 0;
-        try { return s2nat::body(hid, st); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_natbody", 10.0, "items.nat_err ok=0 act=nat_body err=exception"); return 0; }
+        try
+        {
+            return s2nat::body(hid, st);
+        }
+        catch (...)
+        {
+            x0::log_every(x0::LogLevel::Error, "items_x0_natbody", 10.0,
+                          "items.nat_err ok=0 act=nat_body err=exception");
+            return 0;
+        }
     }
     void natClOwn(uint64_t a, bool on) override
     {
-        try { s2nat::cl_own(a, on ? 1 : 0); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_clown", 10.0, "items.nat_err ok=0 act=cl_own err=exception"); }
+        try
+        {
+            s2nat::cl_own(a, on ? 1 : 0);
+        }
+        catch (...)
+        {
+            x0::log_every(x0::LogLevel::Error, "items_x0_clown", 10.0, "items.nat_err ok=0 act=cl_own err=exception");
+        }
     }
-    void gcFeed(int mode, const std::vector<uint64_t>& keep) override { s2m_cgc::feed(mode, keep); }
-    void natGcKeep(std::vector<uint64_t>& keep) override
+    void gcFeed(int mode, const std::vector<uint64_t> &keep) override
     {
-        try { s2nat::gc_keep(keep); }
-        catch (...) { x0::log_every(x0::LogLevel::Error, "items_x0_gckeep", 10.0, "items.nat_err ok=0 act=gc_keep err=exception"); }
+        s2m_cgc::feed(mode, keep);
     }
-    std::string gcStat() override { return s2m_cgc::stat(); }
-    bool qiCorpse(Obj corpse, const std::string& id) override
+    void natGcKeep(std::vector<uint64_t> &keep) override
     {
-        if (!x0::port(x0::Mod::quest)) return false;
+        try
+        {
+            s2nat::gc_keep(keep);
+        }
+        catch (...)
+        {
+            x0::log_every(x0::LogLevel::Error, "items_x0_gckeep", 10.0, "items.nat_err ok=0 act=gc_keep err=exception");
+        }
+    }
+    std::string gcStat() override
+    {
+        return s2m_cgc::stat();
+    }
+    bool qiCorpse(Obj corpse, const std::string &id) override
+    {
+        if (!x0::port(x0::Mod::quest))
+            return false;
         x0::Ref x = to_x(corpse);
         return x.valid() && s2m_quest::qi_corpse(x.address(), id);
     }
-    bool qiHostKeep(const std::string& id, Obj pawn) override
+    bool qiHostKeep(const std::string &id, Obj pawn) override
     {
-        if (!x0::port(x0::Mod::quest)) return false;
+        if (!x0::port(x0::Mod::quest))
+            return false;
         x0::Ref x = to_x(pawn);
         return x.valid() && s2m_quest::qi_host_keep(id, x.address());
     }
-    bool isLiveQuest(const std::string& sid) override
+    bool isLiveQuest(const std::string &sid) override
     {
         uint64_t ep = x0::local_world_epoch();
         if (ep != liveQuestEpoch_)
@@ -990,89 +1376,155 @@ class XEnv : public Env
             liveQuestEpoch_ = ep;
             liveQuestSids_.clear();
         }
-        return liveQuestSids_.count(sid) != 0 || (x0::port(x0::Mod::quest) && s2m_quest::qi_table_on() && s2m_quest::is_quest_item(sid));
+        return liveQuestSids_.count(sid) != 0 ||
+               (x0::port(x0::Mod::quest) && s2m_quest::qi_table_on() && s2m_quest::is_quest_item(sid));
     }
 
-    bool mc() override { return x0::max_clients() > 1 && (x0::is_host() ? x0::hub() : x0::roster().on); }
-    int views() override { return x0::views(); }
-    int viewPid(int v) override { return x0::view_pid(v); }
-    int myPid() override { return x0::my_pid(); }
-    bool partV(const char* tag, std::string& out, int v) override { return x0::rpart(tag, out, v); }
-    bool remoteV(int v, double& x, double& y, double& recv) override
+    bool mc() override
     {
-        const x0::Snap& s = x0::remote(v);
-        if (!s.ok || !s.has_pos || s.recv < 0) return false;
+        return x0::max_clients() > 1 && (x0::is_host() ? x0::hub() : x0::roster().on);
+    }
+    int views() override
+    {
+        return x0::views();
+    }
+    int viewPid(int v) override
+    {
+        return x0::view_pid(v);
+    }
+    int myPid() override
+    {
+        return x0::my_pid();
+    }
+    bool partV(const char *tag, std::string &out, int v) override
+    {
+        return x0::rpart(tag, out, v);
+    }
+    bool remoteV(int v, double &x, double &y, double &recv) override
+    {
+        const x0::Snap &s = x0::remote(v);
+        if (!s.ok || !s.has_pos || s.recv < 0)
+            return false;
         x = s.x;
         y = s.y;
         recv = s.recv;
         return true;
     }
-    int viewSessions(int v) override { return x0::peer(v).sessions; }
-    void setDeadMarkers(const std::vector<DeadMark>& marks) override
+    int viewSessions(int v) override
+    {
+        return x0::peer(v).sessions;
+    }
+    void setDeadMarkers(const std::vector<DeadMark> &marks) override
     {
         std::vector<s2m_pcompass::DeadMark> out;
         out.reserve(marks.size());
-        for (const auto& m : marks) out.push_back({m.key, m.x, m.y, m.z});
+        for (const auto &m : marks)
+            out.push_back({m.key, m.x, m.y, m.z});
         s2m_pcompass::set_dead_markers(out);
     }
     std::vector<Obj> invWidgets() override
     {
         std::vector<Obj> r;
-        for (const x0::Ref& x : x0::all_of(L"InventoryNew", 0.0))
+        for (const x0::Ref &x : x0::all_of(L"InventoryNew", 0.0))
         {
-            if (!x.valid() || x0::obj_name(x).rfind("Default__", 0) == 0) continue;
+            if (!x.valid() || x0::obj_name(x).rfind("Default__", 0) == 0)
+                continue;
             Obj o = to_s(x);
-            if (o) r.push_back(o);
+            if (o)
+                r.push_back(o);
         }
         return r;
     }
-    uint64_t invKeyGen() override { return invKeyGen_; }
+    uint64_t invKeyGen() override
+    {
+        return invKeyGen_;
+    }
     uintptr_t widgetCtr(Obj widget) override
     {
-        if (ctNative() != 1 || !s2x_isn::ready()) return 0;
+        if (ctNative() != 1 || !s2x_isn::ready())
+            return 0;
         x0::Ref x = to_x(widget);
-        if (!x.valid()) return 0;
+        if (!x.valid())
+            return 0;
         return ctOf(static_cast<uintptr_t>(x.address()), inv_where_id(InvWhere::Container));
     }
-    std::string peerId() override { return x0::peer().id; }
-    std::string campaign() override { return x0::port(x0::Mod::quest) ? s2m_quest::camp_id() : std::string(); }
-    bool cuOn() override { return x0::port(x0::Mod::save) && x0::port(x0::Mod::quest); }
-    s2m_save::QState* cuQ() override { return &s2m_save::qs(); }
-    std::map<std::string, int>* cuApplied() override { return &s2m_save::applied(); }
-    int cuApply(const std::string& ev) override
+    std::string peerId() override
+    {
+        return x0::peer().id;
+    }
+    std::string campaign() override
+    {
+        return x0::port(x0::Mod::quest) ? s2m_quest::camp_id() : std::string();
+    }
+    bool cuOn() override
+    {
+        return x0::port(x0::Mod::save) && x0::port(x0::Mod::quest);
+    }
+    s2m_save::QState *cuQ() override
+    {
+        return &s2m_save::qs();
+    }
+    std::map<std::string, int> *cuApplied() override
+    {
+        return &s2m_save::applied();
+    }
+    int cuApply(const std::string &ev) override
     {
         s2m_quest::Applied a = s2m_quest::quest_apply_ev(ev, false);
-        if (!a.ok) return -2;
+        if (!a.ok)
+            return -2;
         return a.r;
     }
-    bool cuRbReady() override { return s2m_quest::rb_ready(); }
-    void cuRbDone(const std::string& why) override { s2m_quest::rb_done(why); }
+    bool cuRbReady() override
+    {
+        return s2m_quest::rb_ready();
+    }
+    void cuRbDone(const std::string &why) override
+    {
+        s2m_quest::rb_done(why);
+    }
 };
 
 XEnv g_env;
 
-bool on() { return x0::port(x0::Mod::items); }
+bool on()
+{
+    return x0::port(x0::Mod::items);
 }
+} // namespace
 
 X0_MODULE(items)
 {
     s2m_items::bind(&g_env);
-    x0::every(x0::Mod::items, "itemsT100", x0::Rate::t100, [] { if (on()) s2m_items::tick100(); });
+    x0::every(x0::Mod::items, "itemsT100", x0::Rate::t100, [] {
+        if (on())
+            s2m_items::tick100();
+    });
     x0::every(x0::Mod::items, "itemsT1000", x0::Rate::t1000, [] {
         g_env.prune();
-        if (on() && s2m_save::lootSids().empty() && !s2m_items::lootSids().empty()) s2m_save::setLootSids(s2m_items::lootSids());
+        if (on() && s2m_save::lootSids().empty() && !s2m_items::lootSids().empty())
+            s2m_save::setLootSids(s2m_items::lootSids());
     });
     x0::key(x0::Mod::items, 'G', [] { g_env.latch(); });
     x0::key(x0::Mod::items, 'I', [] { g_env.bumpInvKey(); });
     x0::key(x0::Mod::items, VK_TAB, [] { g_env.bumpInvKey(); });
     x0::key(x0::Mod::items, 'F', [] { g_env.bumpInvKey(); });
-    s2m::damage::links().item_take = [](const std::string& sid) { return on() && s2m_items::itemRemove("P", sid, "1", ""); };
+    s2m::damage::links().item_take = [](const std::string &sid) {
+        return on() && s2m_items::itemRemove("P", sid, "1", "");
+    };
     s2m::damage::links().item_refresh = [] { return on() ? s2m_items::refreshUI() : std::string("items off"); };
-    s2m_quest::hooks().campaign_rotated = [] { if (on()) s2m_items::campaignRotated(); };
-    x0::on_role(x0::Mod::items, [](const std::string&, const std::string&) { if (on()) s2m_items::roleChanged(); });
+    s2m_quest::hooks().campaign_rotated = [] {
+        if (on())
+            s2m_items::campaignRotated();
+    };
+    x0::on_role(x0::Mod::items, [](const std::string &, const std::string &) {
+        if (on())
+            s2m_items::roleChanged();
+    });
     x0::own_tag(x0::Mod::items, "K", [] { return s2m_items::outK(); });
     x0::own_tag(x0::Mod::items, "X", [] { return s2m_items::outLoot(); });
-    for (const char* t : {"C", "R", "Q", "T"}) x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
+    for (const char *t : {"C", "R", "Q", "T"})
+        x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
     x0::own_tag(x0::Mod::items, "G", [] { return s2m_items::outGround(); });
     x0::own_tag(x0::Mod::items, "GT", [] { return s2m_items::outGroundT(); });
     x0::own_tag(x0::Mod::items, "U", [] { return s2m_items::outU(); });
@@ -1080,7 +1532,8 @@ X0_MODULE(items)
     x0::own_tag(x0::Mod::items, "YL", [] { return std::string(); });
     x0::own_tag(x0::Mod::items, "AL", [] { return s2m_items::outArt(); });
     x0::own_tag(x0::Mod::items, "CL", [] { return s2m_items::outCl(); });
-    for (const char* t : {"CO", "CLT", "CLX"}) x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
+    for (const char *t : {"CO", "CLT", "CLX"})
+        x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
     x0::own_tag(x0::Mod::items, "KH", [] { return s2m_items::outKH(); });
     x0::own_tag(x0::Mod::items, "GH", [] { return s2m_items::outGH(); });
     x0::own_tag(x0::Mod::items, "GC", [] { return s2m_items::outGC(); });
@@ -1091,28 +1544,37 @@ X0_MODULE(items)
     x0::own_tag(x0::Mod::items, "IDU", [] { return s2m_items::outIDU(); });
     x0::own_tag(x0::Mod::items, "YR", [] { return s2m_items::outYR(); });
     x0::own_tag(x0::Mod::items, "CLH", [] { return s2m_items::outCLH(); });
-    m01::add_own_check(x0::Mod::items, [](const x0::Ref& r) { return on() && s2m_items::isLootBody(g_env.to_s(r)); });
-    m01::Ext& ex = m01::ext();
+    m01::add_own_check(x0::Mod::items, [](const x0::Ref &r) { return on() && s2m_items::isLootBody(g_env.to_s(r)); });
+    m01::Ext &ex = m01::ext();
     ex.loot_pending = [] { return on() && s2m_items::lootPending(); };
-    ex.loot_body = [](const x0::Ref& r) { return on() && s2m_items::isLootBody(g_env.to_s(r)); };
-    ex.loot_reshow = [](const x0::Ref& r) { if (on()) s2m_items::lootReshow(g_env.to_s(r)); };
+    ex.loot_body = [](const x0::Ref &r) { return on() && s2m_items::isLootBody(g_env.to_s(r)); };
+    ex.loot_reshow = [](const x0::Ref &r) {
+        if (on())
+            s2m_items::lootReshow(g_env.to_s(r));
+    };
     x0::status(x0::Mod::items, [] {
         return s2m_items::status() + s2m_items::statusExtra() + " cl_nt_skip=" + std::to_string(g_env.clNtSkip_);
     });
-    x0::cmd(x0::Mod::items, "idropnow", [](const std::vector<std::string>& a) { return a.size() >= 3 ? s2m_items::idropNow(a[1], std::atoll(a[2].c_str())) : std::string("idropnow <sid> <n>"); });
-    x0::cmd(x0::Mod::items, "items", [](const std::vector<std::string>&) { return s2m_items::status(); });
+    x0::cmd(x0::Mod::items, "idropnow", [](const std::vector<std::string> &a) {
+        return a.size() >= 3 ? s2m_items::idropNow(a[1], std::atoll(a[2].c_str())) : std::string("idropnow <sid> <n>");
+    });
+    x0::cmd(x0::Mod::items, "items", [](const std::vector<std::string> &) { return s2m_items::status(); });
 }
 
-extern "C" bool s2m_items_open_stash(uintptr_t* outCtr, uint64_t* outWidget)
+extern "C" bool s2m_items_open_stash(uintptr_t *outCtr, uint64_t *outWidget)
 {
-    if (outCtr) *outCtr = 0;
-    if (outWidget) *outWidget = 0;
-    if (ctNative() != 1 || !s2x_isn::ready()) return false;
+    if (outCtr)
+        *outCtr = 0;
+    if (outWidget)
+        *outWidget = 0;
+    if (ctNative() != 1 || !s2x_isn::ready())
+        return false;
     return s2m_items::openStash(outCtr, outWidget);
 }
 
 extern "C" bool s2m_items_refresh_widget(uint64_t widgetAddr)
 {
-    if (!widgetAddr || ctNative() != 1) return false;
+    if (!widgetAddr || ctNative() != 1)
+        return false;
     return ctRefreshSeh(static_cast<uintptr_t>(widgetAddr));
 }

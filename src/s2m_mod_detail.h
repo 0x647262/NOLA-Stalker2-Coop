@@ -19,11 +19,20 @@ inline std::string safe_path(std::string p)
     for (char ch : p)
     {
         unsigned char u = (unsigned char)ch;
-        if (ch == '\\') { o += '/'; continue; }
-        bool safe = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') ||
-                    ch == '/' || ch == '.' || ch == '_' || ch == '-' || ch == ' ' || ch == '+' || ch == '(' || ch == ')' ||
-                    ch == '[' || ch == ']' || ch == '@' || ch == ',' || ch == '!' || ch == '$' || ch == '&' || ch == '\'' || ch == '~';
-        if (safe) { o += ch; continue; }
+        if (ch == '\\')
+        {
+            o += '/';
+            continue;
+        }
+        bool safe = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || ch == '/' ||
+                    ch == '.' || ch == '_' || ch == '-' || ch == ' ' || ch == '+' || ch == '(' || ch == ')' ||
+                    ch == '[' || ch == ']' || ch == '@' || ch == ',' || ch == '!' || ch == '$' || ch == '&' ||
+                    ch == '\'' || ch == '~';
+        if (safe)
+        {
+            o += ch;
+            continue;
+        }
         char b[4];
         std::snprintf(b, sizeof b, "%%%02X", (unsigned)u);
         o += b;
@@ -31,14 +40,17 @@ inline std::string safe_path(std::string p)
     return o;
 }
 
-inline std::string unescape_path(const std::string& p)
+inline std::string unescape_path(const std::string &p)
 {
     std::string o;
     o.reserve(p.size());
     auto hex = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
         return -1;
     };
     for (size_t i = 0; i < p.size(); ++i)
@@ -46,7 +58,12 @@ inline std::string unescape_path(const std::string& p)
         if (p[i] == '%' && i + 2 < p.size())
         {
             int a = hex(p[i + 1]), b = hex(p[i + 2]);
-            if (a >= 0 && b >= 0) { o += (char)((a << 4) | b); i += 2; continue; }
+            if (a >= 0 && b >= 0)
+            {
+                o += (char)((a << 4) | b);
+                i += 2;
+                continue;
+            }
         }
         o += p[i];
     }
@@ -55,62 +72,77 @@ inline std::string unescape_path(const std::string& p)
 
 struct Variants
 {
-    std::string full;    // F;... when the whole file list fit the cap, otherwise empty
-    std::string group;   // G;... (T; when some groups were omitted)
-    std::string shortv;  // G;<all>=<count>=<digest>;  always small enough for a header
+    std::string full;   // F;... when the whole file list fit the cap, otherwise empty
+    std::string group;  // G;... (T; when some groups were omitted)
+    std::string shortv; // G;<all>=<count>=<digest>;  always small enough for a header
     bool fullComplete = false;
 };
 
 // Build the detail variants once from the manifest lines ("path\tsize\thash").
 // Records are never cut: a variant either contains a whole record or stops
 // before it, and the truncated group form is marked with T; as before.
-inline Variants build(const std::vector<std::string>& lines, size_t cap = 700)
+inline Variants build(const std::vector<std::string> &lines, size_t cap = 700)
 {
     Variants v;
-    if (lines.empty()) return v;
-    auto field = [](const std::string& line, std::string& path, std::string& hash) {
+    if (lines.empty())
+        return v;
+    auto field = [](const std::string &line, std::string &path, std::string &hash) {
         size_t a = line.find('\t');
         size_t b = line.rfind('\t');
-        if (a == std::string::npos || b == a) return false;
+        if (a == std::string::npos || b == a)
+            return false;
         path = line.substr(0, a);
         hash = line.substr(b + 1);
         return true;
     };
     v.full = "F;";
     v.fullComplete = true;
-    for (auto& line : lines)
+    for (auto &line : lines)
     {
         std::string path, hash;
-        if (!field(line, path, hash)) continue;
+        if (!field(line, path, hash))
+            continue;
         path = safe_path(path);
-        if (v.full.size() + path.size() + hash.size() + 2 > cap) { v.fullComplete = false; break; }
+        if (v.full.size() + path.size() + hash.size() + 2 > cap)
+        {
+            v.fullComplete = false;
+            break;
+        }
         v.full += path;
         v.full += '=';
         v.full += hash;
         v.full += ';';
     }
-    if (!v.fullComplete) v.full.clear();
-    auto group_path = [](const std::string& p) {
+    if (!v.fullComplete)
+        v.full.clear();
+    auto group_path = [](const std::string &p) {
         static const std::string ue1 = "Binaries\\Win64\\ue4ss\\Mods\\";
         static const std::string ue2 = "ue4ss\\Mods\\";
         static const std::string ue3 = "ue4ss/mods/";
-        for (const std::string& ue : {ue1, ue2, ue3})
+        for (const std::string &ue : {ue1, ue2, ue3})
         {
-            if (p.rfind(ue, 0) == 0) {
+            if (p.rfind(ue, 0) == 0)
+            {
                 size_t e = p.find_first_of("\\/", ue.size());
-                if (e != std::string::npos) return p.substr(0, e);
+                if (e != std::string::npos)
+                    return p.substr(0, e);
             }
         }
         return p;
     };
-    struct Group { int n = 0; nola::hash::Xxh64 h; };
+    struct Group
+    {
+        int n = 0;
+        nola::hash::Xxh64 h;
+    };
     std::map<std::string, Group> groups;
     nola::hash::Xxh64 all;
-    for (auto& line : lines)
+    for (auto &line : lines)
     {
         std::string path, hash;
-        if (!field(line, path, hash)) continue;
-        Group& g = groups[safe_path(group_path(path))];
+        if (!field(line, path, hash))
+            continue;
+        Group &g = groups[safe_path(group_path(path))];
         ++g.n;
         g.h.update(line.data(), line.size());
         g.h.update("\n", 1);
@@ -119,13 +151,18 @@ inline Variants build(const std::vector<std::string>& lines, size_t cap = 700)
     }
     v.group = "G;";
     size_t omitted = 0;
-    for (auto& [path, g] : groups)
+    for (auto &[path, g] : groups)
     {
         std::string line = path + "=" + std::to_string(g.n) + "=" + nola::hash::hex64(g.h.digest()) + ";";
-        if (v.group.size() + line.size() > cap) { ++omitted; continue; }
+        if (v.group.size() + line.size() > cap)
+        {
+            ++omitted;
+            continue;
+        }
         v.group += line;
     }
-    if (omitted) v.group[0] = 'T';
+    if (omitted)
+        v.group[0] = 'T';
     v.shortv = "G;all=" + std::to_string(lines.size()) + "=" + nola::hash::hex64(all.digest()) + ";";
     return v;
 }
@@ -133,14 +170,18 @@ inline Variants build(const std::vector<std::string>& lines, size_t cap = 700)
 // Pick the most precise variant that fits a "#MH:" payload budget. budget <= 0
 // means no usable measurement yet: send only the short variant; the output path
 // also has a per-peer datagram fallback.
-inline std::string pick(const Variants& v, int budget)
+inline std::string pick(const Variants &v, int budget)
 {
-    if (budget <= 0) return v.shortv;
+    if (budget <= 0)
+        return v.shortv;
     size_t fit = budget > 4 ? (size_t)budget - 4 : 0; // the bridge adds "#MH:"
-    if (!v.full.empty() && v.full.size() <= fit) return v.full;
-    if (!v.group.empty() && v.group.size() <= fit) return v.group;
-    if (!v.shortv.empty() && v.shortv.size() <= fit) return v.shortv;
+    if (!v.full.empty() && v.full.size() <= fit)
+        return v.full;
+    if (!v.group.empty() && v.group.size() <= fit)
+        return v.group;
+    if (!v.shortv.empty() && v.shortv.size() <= fit)
+        return v.shortv;
     return {};
 }
-}
-}
+} // namespace moddetail
+} // namespace s2m

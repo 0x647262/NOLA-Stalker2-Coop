@@ -4,47 +4,76 @@
 
 namespace nola
 {
-    enum class LogLevel : uint8_t
-    {
-        Debug = 0,
-        Info = 1,
-        Warn = 2,
-        Error = 3,
-        Off = 4
-    };
+enum class LogLevel : uint8_t
+{
+    Debug = 0,
+    Info = 1,
+    Warn = 2,
+    Error = 3,
+    Off = 4
+};
 
-    inline const char* log_level_name(LogLevel lvl)
+inline const char *log_level_name(LogLevel lvl)
+{
+    switch (lvl)
     {
-        switch (lvl)
-        {
-        case LogLevel::Debug: return "debug";
-        case LogLevel::Info: return "info";
-        case LogLevel::Warn: return "warn";
-        case LogLevel::Error: return "error";
-        case LogLevel::Off: return "silent";
-        }
+    case LogLevel::Debug:
+        return "debug";
+    case LogLevel::Info:
         return "info";
+    case LogLevel::Warn:
+        return "warn";
+    case LogLevel::Error:
+        return "error";
+    case LogLevel::Off:
+        return "silent";
     }
-
-    inline bool parse_log_level(std::string_view s, LogLevel& out)
-    {
-        auto ieq = [](std::string_view a, const char* b) {
-            size_t i = 0;
-            for (; b[i] && i < a.size(); ++i)
-            {
-                unsigned char ca = (unsigned char)a[i];
-                if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
-                if (ca != (unsigned char)b[i]) return false;
-            }
-            return b[i] == 0 && i == a.size();
-        };
-        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.remove_suffix(1);
-        if (ieq(s, "debug") || ieq(s, "dbg") || ieq(s, "verbose")) { out = LogLevel::Debug; return true; }
-        if (ieq(s, "info") || ieq(s, "inf") || ieq(s, "normal")) { out = LogLevel::Info; return true; }
-        if (ieq(s, "warn") || ieq(s, "warning")) { out = LogLevel::Warn; return true; }
-        if (ieq(s, "error") || ieq(s, "err")) { out = LogLevel::Error; return true; }
-        if (ieq(s, "silent") || ieq(s, "off") || ieq(s, "none")) { out = LogLevel::Off; return true; }
-        return false;
-    }
+    return "info";
 }
+
+inline bool parse_log_level(std::string_view s, LogLevel &out)
+{
+    auto ieq = [](std::string_view a, const char *b) {
+        size_t i = 0;
+        for (; b[i] && i < a.size(); ++i)
+        {
+            unsigned char ca = (unsigned char)a[i];
+            if (ca >= 'A' && ca <= 'Z')
+                ca = (unsigned char)(ca + 32);
+            if (ca != (unsigned char)b[i])
+                return false;
+        }
+        return b[i] == 0 && i == a.size();
+    };
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+        s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+        s.remove_suffix(1);
+    if (ieq(s, "debug") || ieq(s, "dbg") || ieq(s, "verbose"))
+    {
+        out = LogLevel::Debug;
+        return true;
+    }
+    if (ieq(s, "info") || ieq(s, "inf") || ieq(s, "normal"))
+    {
+        out = LogLevel::Info;
+        return true;
+    }
+    if (ieq(s, "warn") || ieq(s, "warning"))
+    {
+        out = LogLevel::Warn;
+        return true;
+    }
+    if (ieq(s, "error") || ieq(s, "err"))
+    {
+        out = LogLevel::Error;
+        return true;
+    }
+    if (ieq(s, "silent") || ieq(s, "off") || ieq(s, "none"))
+    {
+        out = LogLevel::Off;
+        return true;
+    }
+    return false;
+}
+} // namespace nola

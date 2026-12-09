@@ -20,15 +20,17 @@ namespace s2m
 namespace
 {
 
-std::string fmt(const char* f, ...)
+std::string fmt(const char *f, ...)
 {
     char buf[1024];
     va_list ap;
     va_start(ap, f);
     int n = std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    if (n < 0) return std::string();
-    if (n < (int)sizeof buf) return std::string(buf, (size_t)n);
+    if (n < 0)
+        return std::string();
+    if (n < (int)sizeof buf)
+        return std::string(buf, (size_t)n);
     std::string s((size_t)n + 1, '\0');
     va_start(ap, f);
     std::vsnprintf(&s[0], s.size(), f, ap);
@@ -37,22 +39,36 @@ std::string fmt(const char* f, ...)
     return s;
 }
 
-const char* tf(bool v) { return v ? "true" : "false"; }
+const char *tf(bool v)
+{
+    return v ? "true" : "false";
+}
 
-std::string lf_quote(const std::string& s)
+std::string lf_quote(const std::string &s)
 {
     bool need = s.empty();
     for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
-    if (!need) return s;
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
+        {
+            need = true;
+            break;
+        }
+    if (!need)
+        return s;
     std::string out;
     out.reserve(s.size() + 2);
     out += '"';
     for (unsigned char c : s)
     {
-        if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
-        else if (c < 0x20) out += ' ';
-        else out += (char)c;
+        if (c == '"' || c == '\\')
+        {
+            out += '\\';
+            out += (char)c;
+        }
+        else if (c < 0x20)
+            out += ' ';
+        else
+            out += (char)c;
     }
     out += '"';
     return out;
@@ -72,37 +88,46 @@ struct DobjCacheEnt
 
 uint64_t ref_key(Ref r)
 {
-    return (static_cast<uint64_t>(static_cast<uint32_t>(r.idx)) << 32) | static_cast<uint64_t>(static_cast<uint32_t>(r.ser));
+    return (static_cast<uint64_t>(static_cast<uint32_t>(r.idx)) << 32) |
+           static_cast<uint64_t>(static_cast<uint32_t>(r.ser));
 }
 
 struct WorldAux
 {
     std::unordered_map<uint64_t, DobjCacheEnt> dobj_cache;
-    const nola::StrMap<Ref>* scan_by_name = nullptr;
+    const nola::StrMap<Ref> *scan_by_name = nullptr;
     std::optional<std::string> door_wkey;
     std::optional<std::string> door_level;
     std::optional<std::string> ien_wkey;
     std::optional<std::string> ien_level;
 };
 
-std::unordered_map<const World*, WorldAux>& world_aux_map()
+std::unordered_map<const World *, WorldAux> &world_aux_map()
 {
-    static std::unordered_map<const World*, WorldAux> m;
+    static std::unordered_map<const World *, WorldAux> m;
     return m;
 }
 
-WorldAux& aux_of(const World* w) { return world_aux_map()[w]; }
+WorldAux &aux_of(const World *w)
+{
+    return world_aux_map()[w];
+}
 
 struct ByNameScope
 {
-    const nola::StrMap<Ref>*& slot;
-    const nola::StrMap<Ref>* prev;
-    ByNameScope(const nola::StrMap<Ref>*& s, const nola::StrMap<Ref>* p) : slot(s), prev(s) { slot = p; }
-    ~ByNameScope() { slot = prev; }
+    const nola::StrMap<Ref> *&slot;
+    const nola::StrMap<Ref> *prev;
+    ByNameScope(const nola::StrMap<Ref> *&s, const nola::StrMap<Ref> *p) : slot(s), prev(s)
+    {
+        slot = p;
+    }
+    ~ByNameScope()
+    {
+        slot = prev;
+    }
 };
 
-template <class DoorT>
-void door_reset(DoorT& D, ViewMerge& vm_o)
+template <class DoorT> void door_reset(DoorT &D, ViewMerge &vm_o)
 {
     D.seen.clear();
     D.out.clear();
@@ -119,8 +144,7 @@ void door_reset(DoorT& D, ViewMerge& vm_o)
     vm_o.m.clear();
 }
 
-template <class IenT>
-void ien_reset(IenT& I, ViewMerge& vm_p)
+template <class IenT> void ien_reset(IenT &I, ViewMerge &vm_p)
 {
     I.seen.clear();
     I.out.clear();
@@ -145,7 +169,7 @@ struct ListOnce
 {
     std::vector<Ref> v;
     bool loaded = false;
-    const std::vector<Ref>& get(Env& env, const char* cls)
+    const std::vector<Ref> &get(Env &env, const char *cls)
     {
         if (!loaded)
         {
@@ -161,29 +185,34 @@ struct ListOnce
 namespace
 {
 
-
-std::vector<std::string> split(const std::string& s, char c)
+std::vector<std::string> split(const std::string &s, char c)
 {
     std::vector<std::string> r;
     size_t a = 0;
     for (;;)
     {
         size_t b = s.find(c, a);
-        if (b == std::string::npos) { r.push_back(s.substr(a)); break; }
+        if (b == std::string::npos)
+        {
+            r.push_back(s.substr(a));
+            break;
+        }
         r.push_back(s.substr(a, b - a));
         a = b + 1;
     }
     return r;
 }
 
-std::vector<std::string> split_nonempty(const std::string& s, char c)
+std::vector<std::string> split_nonempty(const std::string &s, char c)
 {
     std::vector<std::string> r;
-    for (auto& p : split(s, c)) if (!p.empty()) r.push_back(p);
+    for (auto &p : split(s, c))
+        if (!p.empty())
+            r.push_back(p);
     return r;
 }
 
-std::string unescape(const std::string& s)
+std::string unescape(const std::string &s)
 {
     std::string r;
     r.reserve(s.size());
@@ -192,27 +221,51 @@ std::string unescape(const std::string& s)
         if (s[i] == '\\' && i + 1 < s.size())
         {
             char n = s[i + 1];
-            if (n == '\\') { r += '\\'; ++i; continue; }
-            if (n == 't') { r += '\t'; ++i; continue; }
-            if (n == 'r') { r += '\r'; ++i; continue; }
-            if (n == 'n') { r += '\n'; ++i; continue; }
+            if (n == '\\')
+            {
+                r += '\\';
+                ++i;
+                continue;
+            }
+            if (n == 't')
+            {
+                r += '\t';
+                ++i;
+                continue;
+            }
+            if (n == 'r')
+            {
+                r += '\r';
+                ++i;
+                continue;
+            }
+            if (n == 'n')
+            {
+                r += '\n';
+                ++i;
+                continue;
+            }
         }
         r += s[i];
     }
     return r;
 }
 
-bool all_of_set(const std::string& s, const char* set)
+bool all_of_set(const std::string &s, const char *set)
 {
-    if (s.empty()) return false;
-    for (char c : s) if (!std::strchr(set, c)) return false;
+    if (s.empty())
+        return false;
+    for (char c : s)
+        if (!std::strchr(set, c))
+            return false;
     return true;
 }
 
-bool parse_long(const std::string& s, long& out)
+bool parse_long(const std::string &s, long &out)
 {
-    if (s.empty()) return false;
-    char* e = nullptr;
+    if (s.empty())
+        return false;
+    char *e = nullptr;
     out = std::strtol(s.c_str(), &e, 10);
     return e && *e == '\0';
 }
@@ -224,24 +277,31 @@ struct TsvRow
     std::string v;
 };
 
-bool read_tsv(const std::string& text, std::vector<TsvRow>& rows)
+bool read_tsv(const std::string &text, std::vector<TsvRow> &rows)
 {
     std::istringstream in(text);
     std::string line;
-    if (!std::getline(in, line)) return false;
-    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!std::getline(in, line))
+        return false;
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
     auto hdr = split(line, '\t');
-    if (hdr.size() < 3) return false;
+    if (hdr.size() < 3)
+        return false;
     size_t depth = hdr.size() - 2;
     while (std::getline(in, line))
     {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty()) continue;
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty())
+            continue;
         auto c = split(line, '\t');
-        while (c.size() < depth + 2) c.push_back(std::string());
+        while (c.size() < depth + 2)
+            c.push_back(std::string());
         TsvRow r;
         for (size_t i = 0; i < depth; ++i)
-            if (!c[i].empty()) r.keys.push_back(c[i]);
+            if (!c[i].empty())
+                r.keys.push_back(c[i]);
         r.t = c[depth];
         r.v = unescape(c[depth + 1]);
         rows.push_back(std::move(r));
@@ -249,143 +309,197 @@ bool read_tsv(const std::string& text, std::vector<TsvRow>& rows)
     return true;
 }
 
-std::string key_text(const std::string& cell) { return cell.size() > 1 ? cell.substr(1) : std::string(); }
-
-bool key_index(const std::string& cell, long& out)
+std::string key_text(const std::string &cell)
 {
-    if (cell.empty() || cell[0] != 'i') return false;
+    return cell.size() > 1 ? cell.substr(1) : std::string();
+}
+
+bool key_index(const std::string &cell, long &out)
+{
+    if (cell.empty() || cell[0] != 'i')
+        return false;
     return parse_long(cell.substr(1), out);
 }
 
 double ang_diff(double a, double b)
 {
     double d = std::fmod(a - b, 360.0);
-    if (d < 0) d += 360.0;
-    if (d > 180) d -= 360;
+    if (d < 0)
+        d += 360.0;
+    if (d > 180)
+        d -= 360;
     return d;
 }
 
-double d2xy(const Vec3& a, const Vec3& b) { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); }
+double d2xy(const Vec3 &a, const Vec3 &b)
+{
+    return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+}
 
-std::string name_of(const std::string& full)
+std::string name_of(const std::string &full)
 {
     size_t sp = full.find(' ');
-    if (sp == std::string::npos) return full;
+    if (sp == std::string::npos)
+        return full;
     return full.substr(sp + 1);
 }
 
-std::string first_token(const std::string& full)
+std::string first_token(const std::string &full)
 {
     size_t sp = full.find(' ');
     return sp == std::string::npos ? full : full.substr(0, sp);
 }
 
-std::string last_segment(const std::string& full)
+std::string last_segment(const std::string &full)
 {
     size_t p = full.find_last_of(".:");
     return p == std::string::npos ? full : full.substr(p + 1);
 }
 
-template <class V>
-void put_out(std::vector<V>& v, const std::string& key, V&& e)
+template <class V> void put_out(std::vector<V> &v, const std::string &key, V &&e)
 {
-    for (auto& x : v) if (x.key == key) { x = std::move(e); return; }
+    for (auto &x : v)
+        if (x.key == key)
+        {
+            x = std::move(e);
+            return;
+        }
     v.push_back(std::move(e));
 }
 
-const char* kLeverPrefix = "BP_Lever";
-const char* kHatchEvent = "BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_4_InteractSignature__DelegateSignature";
+const char *kLeverPrefix = "BP_Lever";
+const char *kHatchEvent =
+    "BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_4_InteractSignature__DelegateSignature";
 
-}
+} // namespace
 
-bool load_destruct(Env& env, std::unordered_map<std::string, DestructRow>& out)
+bool load_destruct(Env &env, std::unordered_map<std::string, DestructRow> &out)
 {
     std::string text;
-    if (!env.read_data("s2u_destruct.tsv", text)) return false;
+    if (!env.read_data("s2u_destruct.tsv", text))
+        return false;
     std::vector<TsvRow> rows;
-    if (!read_tsv(text, rows)) return false;
-    for (auto& r : rows)
+    if (!read_tsv(text, rows))
+        return false;
+    for (auto &r : rows)
     {
-        if (r.keys.size() < 2) continue;
-        auto& d = out[key_text(r.keys[0])];
+        if (r.keys.size() < 2)
+            continue;
+        auto &d = out[key_text(r.keys[0])];
         std::string f = key_text(r.keys[1]);
-        if (f == "k") d.kind = r.v;
-        else if (f == "nm") d.mesh_asset = r.v;
-        else if (f == "fx") d.fx = r.v;
-        else if (f == "au") d.au = r.v;
-        else if (f == "p") { long n = 1; parse_long(r.v, n); d.phases = (int)n; }
+        if (f == "k")
+            d.kind = r.v;
+        else if (f == "nm")
+            d.mesh_asset = r.v;
+        else if (f == "fx")
+            d.fx = r.v;
+        else if (f == "au")
+            d.au = r.v;
+        else if (f == "p")
+        {
+            long n = 1;
+            parse_long(r.v, n);
+            d.phases = (int)n;
+        }
     }
     return true;
 }
 
-bool load_actions(Env& env, std::unordered_map<std::string, ActionRow>& out)
+bool load_actions(Env &env, std::unordered_map<std::string, ActionRow> &out)
 {
     std::string text;
-    if (!env.read_data("s2u_actions.tsv", text)) return false;
+    if (!env.read_data("s2u_actions.tsv", text))
+        return false;
     std::vector<TsvRow> rows;
-    if (!read_tsv(text, rows)) return false;
+    if (!read_tsv(text, rows))
+        return false;
     std::map<std::string, std::map<long, std::array<std::string, 4>>> clicks;
-    for (auto& r : rows)
+    for (auto &r : rows)
     {
-        if (r.keys.size() < 2) continue;
+        if (r.keys.size() < 2)
+            continue;
         std::string cls = key_text(r.keys[0]);
-        auto& a = out[cls];
+        auto &a = out[cls];
         std::string f = key_text(r.keys[1]);
         if (r.keys.size() == 2)
         {
-            if (f == "rule") a.rule = r.v;
-            else if (f == "cc") a.cc = r.v;
-            else if (f == "on") a.on = r.v;
-            else if (f == "off") a.off = r.v;
+            if (f == "rule")
+                a.rule = r.v;
+            else if (f == "cc")
+                a.cc = r.v;
+            else if (f == "on")
+                a.on = r.v;
+            else if (f == "off")
+                a.off = r.v;
         }
         else if (r.keys.size() == 4 && f == "click")
         {
             long i = 0, j = 0;
-            if (!key_index(r.keys[2], i) || !key_index(r.keys[3], j) || j < 1 || j > 4) continue;
+            if (!key_index(r.keys[2], i) || !key_index(r.keys[3], j) || j < 1 || j > 4)
+                continue;
             clicks[cls][i][(size_t)(j - 1)] = r.v;
         }
     }
-    for (auto& [cls, m] : clicks)
-        for (auto& [i, c] : m)
+    for (auto &[cls, m] : clicks)
+        for (auto &[i, c] : m)
             out[cls].click.push_back(ClickStep{c[0], c[1], c[2], c[3]});
     return true;
 }
 
-bool load_anomaly(Env& env, std::unordered_map<std::string, AnomalyRow>& out)
+bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out)
 {
     std::string text;
-    if (!env.read_data("s2u_anomaly.tsv", text)) return false;
+    if (!env.read_data("s2u_anomaly.tsv", text))
+        return false;
     std::vector<TsvRow> rows;
-    if (!read_tsv(text, rows)) return false;
-    for (auto& r : rows)
+    if (!read_tsv(text, rows))
+        return false;
+    for (auto &r : rows)
     {
-        if (r.keys.size() < 2) continue;
-        auto& a = out[key_text(r.keys[0])];
+        if (r.keys.size() < 2)
+            continue;
+        auto &a = out[key_text(r.keys[0])];
         std::string f = key_text(r.keys[1]);
         long n = 0;
-        if (f == "cd") { parse_long(r.v, n); a.cd = (int)n; }
-        else if (f == "h") { parse_long(r.v, n); a.h = (int)n; }
-        else if (f == "r") { parse_long(r.v, n); a.r = (int)n; }
-        else if (f == "n") a.n = r.v;
+        if (f == "cd")
+        {
+            parse_long(r.v, n);
+            a.cd = (int)n;
+        }
+        else if (f == "h")
+        {
+            parse_long(r.v, n);
+            a.h = (int)n;
+        }
+        else if (f == "r")
+        {
+            parse_long(r.v, n);
+            a.r = (int)n;
+        }
+        else if (f == "n")
+            a.n = r.v;
     }
     return true;
 }
 
-bool load_lockbrk(Env& env, std::unordered_map<std::string, std::string>& out)
+bool load_lockbrk(Env &env, std::unordered_map<std::string, std::string> &out)
 {
     std::string text;
-    if (!env.read_data("s2u_lockbrk.tsv", text)) return false;
+    if (!env.read_data("s2u_lockbrk.tsv", text))
+        return false;
     std::vector<TsvRow> rows;
-    if (!read_tsv(text, rows)) return false;
-    for (auto& r : rows)
+    if (!read_tsv(text, rows))
+        return false;
+    for (auto &r : rows)
     {
-        if (r.keys.size() < 2 || key_text(r.keys[1]) != "brk") continue;
+        if (r.keys.size() < 2 || key_text(r.keys[1]) != "brk")
+            continue;
         out[key_text(r.keys[0])] = r.v;
     }
     return true;
 }
 
-bool load_tables(Env& env, Tables& t)
+bool load_tables(Env &env, Tables &t)
 {
     t.have_destruct = load_destruct(env, t.destruct);
     t.have_actions = load_actions(env, t.actions);
@@ -394,59 +508,85 @@ bool load_tables(Env& env, Tables& t)
     return t.have_destruct && t.have_actions && t.have_anomaly;
 }
 
-std::string dump_tables(const Tables& t)
+std::string dump_tables(const Tables &t)
 {
     std::vector<std::string> lines;
-    for (auto& [m, d] : t.destruct)
-        lines.push_back(fmt("destruct\t%s\t%s\t%s\t%d\t%s\t%s", m.c_str(), d.kind.c_str(), d.mesh_asset.c_str(), d.phases, d.fx.c_str(), d.au.c_str()));
-    for (auto& [c, a] : t.actions)
+    for (auto &[m, d] : t.destruct)
+        lines.push_back(fmt("destruct\t%s\t%s\t%s\t%d\t%s\t%s", m.c_str(), d.kind.c_str(), d.mesh_asset.c_str(),
+                            d.phases, d.fx.c_str(), d.au.c_str()));
+    for (auto &[c, a] : t.actions)
     {
-        lines.push_back(fmt("action\t%s\t%s\t%s\t%s\t%s\t%d", c.c_str(), a.rule.c_str(), a.cc.c_str(), a.on.c_str(), a.off.c_str(), (int)a.click.size()));
+        lines.push_back(fmt("action\t%s\t%s\t%s\t%s\t%s\t%d", c.c_str(), a.rule.c_str(), a.cc.c_str(), a.on.c_str(),
+                            a.off.c_str(), (int)a.click.size()));
         int i = 0;
-        for (auto& s : a.click)
-            lines.push_back(fmt("click\t%s\t%d\t%s\t%s\t%s\t%s", c.c_str(), ++i, s.comp.c_str(), s.ev.c_str(), s.fn.c_str(), s.tag.c_str()));
+        for (auto &s : a.click)
+            lines.push_back(fmt("click\t%s\t%d\t%s\t%s\t%s\t%s", c.c_str(), ++i, s.comp.c_str(), s.ev.c_str(),
+                                s.fn.c_str(), s.tag.c_str()));
     }
-    for (auto& [c, a] : t.anomaly)
+    for (auto &[c, a] : t.anomaly)
         lines.push_back(fmt("anomaly\t%s\t%d\t%d\t%s\t%d", c.c_str(), a.cd, a.h, a.n.c_str(), a.r));
     std::sort(lines.begin(), lines.end());
     std::string out;
-    for (auto& l : lines) { out += l; out += '\n'; }
+    for (auto &l : lines)
+    {
+        out += l;
+        out += '\n';
+    }
     return out;
 }
 
-World::World(Env& env) : env_(env) { world_aux_map()[this] = WorldAux{}; }
+World::World(Env &env) : env_(env)
+{
+    world_aux_map()[this] = WorldAux{};
+}
 
-World::~World() { world_aux_map().erase(this); }
+World::~World()
+{
+    world_aux_map().erase(this);
+}
 
 bool World::load()
 {
-    if (loaded_) return true;
+    if (loaded_)
+        return true;
     loaded_ = true;
     return load_tables(env_, tab_);
 }
 
-std::string World::key_of(const Vec3& q) const { return fmt("%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10); }
+std::string World::key_of(const Vec3 &q) const
+{
+    return fmt("%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10);
+}
 
-bool World::key_parts(const std::string& k, std::string& p, long& x, long& y, long& z) const
+bool World::key_parts(const std::string &k, std::string &p, long &x, long &y, long &z) const
 {
     size_t c2 = k.rfind(',');
-    if (c2 == std::string::npos || c2 == 0) return false;
+    if (c2 == std::string::npos || c2 == 0)
+        return false;
     size_t c1 = k.rfind(',', c2 - 1);
-    if (c1 == std::string::npos || c1 == 0) return false;
+    if (c1 == std::string::npos || c1 == 0)
+        return false;
     std::string zs = k.substr(c2 + 1), ys = k.substr(c1 + 1, c2 - c1 - 1);
     size_t xe = c1;
     size_t xs = xe;
-    while (xs > 0 && std::isdigit((unsigned char)k[xs - 1])) --xs;
-    if (xs == xe) return false;
-    if (xs > 0 && k[xs - 1] == '-') --xs;
+    while (xs > 0 && std::isdigit((unsigned char)k[xs - 1]))
+        --xs;
+    if (xs == xe)
+        return false;
+    if (xs > 0 && k[xs - 1] == '-')
+        --xs;
     std::string xstr = k.substr(xs, xe - xs);
-    auto okint = [](const std::string& s) {
+    auto okint = [](const std::string &s) {
         size_t i = (!s.empty() && s[0] == '-') ? 1 : 0;
-        if (i >= s.size()) return false;
-        for (; i < s.size(); ++i) if (!std::isdigit((unsigned char)s[i])) return false;
+        if (i >= s.size())
+            return false;
+        for (; i < s.size(); ++i)
+            if (!std::isdigit((unsigned char)s[i]))
+                return false;
         return true;
     };
-    if (!okint(xstr) || !okint(ys) || !okint(zs)) return false;
+    if (!okint(xstr) || !okint(ys) || !okint(zs))
+        return false;
     p = k.substr(0, xs);
     x = std::strtol(xstr.c_str(), nullptr, 10);
     y = std::strtol(ys.c_str(), nullptr, 10);
@@ -454,19 +594,23 @@ bool World::key_parts(const std::string& k, std::string& p, long& x, long& y, lo
     return true;
 }
 
-bool World::key_close(const std::string& a, const std::string& b)
+bool World::key_close(const std::string &a, const std::string &b)
 {
-    if (a == b) return true;
-    if (env_.flag("keyfix", 0) != 1) return false;
+    if (a == b)
+        return true;
+    if (env_.flag("keyfix", 0) != 1)
+        return false;
     std::string pa, pb;
     long ax, ay, az, bx, by, bz;
-    if (!key_parts(a, pa, ax, ay, az) || !key_parts(b, pb, bx, by, bz)) return false;
-    if (pa != pb) return false;
+    if (!key_parts(a, pa, ax, ay, az) || !key_parts(b, pb, bx, by, bz))
+        return false;
+    if (pa != pb)
+        return false;
     long t = (long)env_.flag("keytol", 1);
     return std::labs(ax - bx) <= t && std::labs(ay - by) <= t && std::labs(az - bz) <= t;
 }
 
-Ref World::key_find(const std::vector<Ref>& objs, const std::string& k)
+Ref World::key_find(const std::vector<Ref> &objs, const std::string &k)
 {
     Ref best, exact;
     long bd = -1;
@@ -476,65 +620,87 @@ Ref World::key_find(const std::vector<Ref>& objs, const std::string& k)
     bool keyfix = env_.flag("keyfix", 0) == 1;
     for (Ref o : objs)
     {
-        if (exact) break;
-        if (!env_.valid(o)) continue;
+        if (exact)
+            break;
+        if (!env_.valid(o))
+            continue;
         std::string ok2;
-        if (!door_key(o, ok2)) continue;
-        if (ok2 == k) { exact = o; break; }
+        if (!door_key(o, ok2))
+            continue;
+        if (ok2 == k)
+        {
+            exact = o;
+            break;
+        }
         if (keyfix && kok && key_close(ok2, k))
         {
             std::string op;
             long ox, oy, oz;
-            if (!key_parts(ok2, op, ox, oy, oz)) continue;
+            if (!key_parts(ok2, op, ox, oy, oz))
+                continue;
             long d = std::labs(ox - kx) + std::labs(oy - ky) + std::labs(oz - kz);
-            if (bd < 0 || d < bd) { best = o; bd = d; }
+            if (bd < 0 || d < bd)
+            {
+                best = o;
+                bd = d;
+            }
         }
     }
     return exact ? exact : best;
 }
 
-bool World::door_key(Ref o, std::string& k)
+bool World::door_key(Ref o, std::string &k)
 {
     Vec3 q;
-    if (!env_.location(o, q)) return false;
+    if (!env_.location(o, q))
+        return false;
     k = key_of(q);
     return true;
 }
 
-bool World::door_leaf_yaw(Ref o, double& yaw)
+bool World::door_leaf_yaw(Ref o, double &yaw)
 {
     Ref c;
-    if (!env_.prop_obj(o, "FirstLeafMeshComponent", c) || !env_.valid(c)) return false;
+    if (!env_.prop_obj(o, "FirstLeafMeshComponent", c) || !env_.valid(c))
+        return false;
     Vec3 r;
-    if (!env_.call_vec(c, "K2_GetComponentRotation", r)) return false;
+    if (!env_.call_vec(c, "K2_GetComponentRotation", r))
+        return false;
     yaw = r.y;
     return true;
 }
 
-bool World::lock_on() { return env_.flag("lockbrk", 1) == 1; }
+bool World::lock_on()
+{
+    return env_.flag("lockbrk", 1) == 1;
+}
 
 std::string World::brk_event(Ref o)
 {
     std::string ev = env_.brk_event(o);
-    if (!ev.empty()) return ev;
+    if (!ev.empty())
+        return ev;
     load();
-    if (tab_.lockbrk.empty()) return {};
+    if (tab_.lockbrk.empty())
+        return {};
     auto it = tab_.lockbrk.find(env_.class_name(o));
     return it == tab_.lockbrk.end() ? std::string() : it->second;
 }
 
-void World::lock_scan(Ref o, const std::string& k, double now)
+void World::lock_scan(Ref o, const std::string &k, double now)
 {
-    Door& D = door_;
+    Door &D = door_;
     bool lk = false;
-    if (!env_.call_bool(o, "IsLocked", lk)) return;
+    if (!env_.call_bool(o, "IsLocked", lk))
+        return;
     auto it = D.lseen.find(k);
     bool first = it == D.lseen.end();
-    if (!first && it->second.locked == lk) return;
+    if (!first && it->second.locked == lk)
+        return;
     char st = lk ? 'l' : 'u';
     auto ap = D.lapp.find(k);
     bool echo = ap != D.lapp.end() && ap->second == st;
-    LockSeen& s = D.lseen[k];
+    LockSeen &s = D.lseen[k];
     s.locked = lk;
     if (first)
     {
@@ -547,35 +713,39 @@ void World::lock_scan(Ref o, const std::string& k, double now)
     }
     s.chg = true;
     D.lapp[k] = st;
-    if (echo) return;
+    if (echo)
+        return;
     put_out(D.lout, k, OutEnt{k, lk, now});
     env_.log(fmt("world.doorlock_state key=%s locked=%d", k.c_str(), lk ? 1 : 0));
 }
 
-void World::lock_receive(const std::string& k, char st, double now, ListOnce* list)
+void World::lock_receive(const std::string &k, char st, double now, ListOnce *list)
 {
-    Door& D = door_;
+    Door &D = door_;
     bool ask = st == 'l' && env_.is_host();
     std::string sts(1, st);
     auto pit = D.lpend.find(k);
     bool has_pn = pit != D.lpend.end() && pit->second.st == sts;
     DoorPend pn = has_pn ? pit->second : DoorPend();
-    if (has_pn && now - pn.at < (pn.n < 10 ? 2 : 10)) return;
+    if (has_pn && now - pn.at < (pn.n < 10 ? 2 : 10))
+        return;
     if (!has_pn)
     {
         if (ask)
         {
             auto a = D.lans.find(k);
-            if (a != D.lans.end() && now - a->second < env_.flag("doorhold", 6)) return;
+            if (a != D.lans.end() && now - a->second < env_.flag("doorhold", 6))
+                return;
         }
         else
         {
             auto ap = D.lapp.find(k);
-            if (ap != D.lapp.end() && ap->second == st) return;
+            if (ap != D.lapp.end() && ap->second == st)
+                return;
         }
     }
     std::vector<Ref> local;
-    const std::vector<Ref>* doors = list ? &list->get(env_, "DoorView") : nullptr;
+    const std::vector<Ref> *doors = list ? &list->get(env_, "DoorView") : nullptr;
     if (!doors)
     {
         env_.list_class("DoorView", local);
@@ -588,15 +758,19 @@ void World::lock_receive(const std::string& k, char st, double now, ListOnce* li
     if (!hit || !env_.call_bool(hit, "IsLocked", cur))
     {
         int n = pn.n + 1;
-        if (n == 1) env_.log("world.doorlock_miss why=not_found pending=1 key=" + k);
+        if (n == 1)
+            env_.log("world.doorlock_miss why=not_found pending=1 key=" + k);
         if (n > 200)
         {
             D.lpend.erase(k);
-            if (ask) D.lans[k] = now;
-            else D.lapp[k] = st;
+            if (ask)
+                D.lans[k] = now;
+            else
+                D.lapp[k] = st;
             env_.log("world.doorlock_giveup why=not_found key=" + k);
         }
-        else D.lpend[k] = DoorPend{sts, now, n};
+        else
+            D.lpend[k] = DoorPend{sts, now, n};
         return;
     }
     D.lpend.erase(k);
@@ -615,11 +789,13 @@ void World::lock_receive(const std::string& k, char st, double now, ListOnce* li
     bool want = st == 'l';
     D.lapp[k] = st;
     D.lapp[lk] = st;
-    if (cur == want) return;
+    if (cur == want)
+        return;
     bool ok = env_.call(hit, want ? "LockDoor" : "UnlockDoor", {});
     bool nl = cur;
     bool have = env_.call_bool(hit, "IsLocked", nl);
-    env_.log(fmt("world.doorlock_apply ok=%d act=%s key=%s locked=%s", ok ? 1 : 0, want ? "lock" : "unlock", k.c_str(), have ? (nl ? "1" : "0") : "nil"));
+    env_.log(fmt("world.doorlock_apply ok=%d act=%s key=%s locked=%s", ok ? 1 : 0, want ? "lock" : "unlock", k.c_str(),
+                 have ? (nl ? "1" : "0") : "nil"));
 }
 
 void World::frame()
@@ -636,13 +812,15 @@ void World::tick100()
 
 void World::door_tick()
 {
-    if (env_.flag("doors", 1) != 1) return;
-    Door& D = door_;
+    if (env_.flag("doors", 1) != 1)
+        return;
+    Door &D = door_;
     ListOnce doorsOnce;
     Vec3 lpos;
     int64_t pid = 0;
-    if (!env_.local_pawn(lpos, pid)) return;
-    auto& aux = aux_of(this);
+    if (!env_.local_pawn(lpos, pid))
+        return;
+    auto &aux = aux_of(this);
     {
         std::string gkey;
         bool gopen = true;
@@ -676,7 +854,8 @@ void World::door_tick()
             std::string nl;
             if ((mc_on() ? rem_union("N", nl) : env_.remote("N", nl)) && (!D.nl || *D.nl != nl))
             {
-                if (D.nl) D.sess = -1;
+                if (D.nl)
+                    D.sess = -1;
                 D.nl = nl;
             }
         }
@@ -704,22 +883,24 @@ void World::door_tick()
             if (D.sess)
             {
                 int c = 0;
-                for (auto& [k, e] : D.seen)
+                for (auto &[k, e] : D.seen)
                     if (e.open || e.chg)
                     {
                         put_out(D.out, k, OutEnt{k, e.open, now});
                         ++c;
                     }
-                if (c > 0) env_.log(fmt("world.door_resend sid=%d count=%d", sn, c));
+                if (c > 0)
+                    env_.log(fmt("world.door_resend sid=%d count=%d", sn, c));
                 int lc = 0;
                 if (lock_on())
-                    for (auto& [k, e] : D.lseen)
+                    for (auto &[k, e] : D.lseen)
                         if (e.chg)
                         {
                             put_out(D.lout, k, OutEnt{k, e.locked, now});
                             ++lc;
                         }
-                if (lc > 0) env_.log(fmt("world.doorlock_resend sid=%d count=%d", sn, lc));
+                if (lc > 0)
+                    env_.log(fmt("world.doorlock_resend sid=%d count=%d", sn, lc));
             }
             D.sess = sn;
         }
@@ -731,13 +912,15 @@ void World::door_tick()
     bool lon = lock_on();
     std::string rem;
     if (mc_on() ? rem_merge("O", rem, vm_o_, true) : env_.remote("O", rem))
-        for (auto& ent : split_nonempty(rem, '|'))
+        for (auto &ent : split_nonempty(rem, '|'))
         {
             size_t sc = ent.rfind(';');
-            if (sc == std::string::npos || sc + 2 != ent.size()) continue;
+            if (sc == std::string::npos || sc + 2 != ent.size())
+                continue;
             std::string k = ent.substr(0, sc);
             char st = ent[sc + 1];
-            if (!all_of_set(k, "-0123456789,")) continue;
+            if (!all_of_set(k, "-0123456789,"))
+                continue;
             if (st == 'u' || st == 'l')
             {
                 if (lon)
@@ -747,38 +930,44 @@ void World::door_tick()
                 }
                 continue;
             }
-            if (st != '0' && st != '1') continue;
+            if (st != '0' && st != '1')
+                continue;
             ents.push_back({k, std::string(1, st)});
             have.insert(k);
         }
     if (lon)
     {
-        for (auto& [k, p] : D.lpend)
-            if (!p.st.empty() && !lhave.count(k + p.st[0])) lents.push_back({k, p.st[0]});
-        for (auto& [k, st] : lents) lock_receive(k, st, now, &doorsOnce);
+        for (auto &[k, p] : D.lpend)
+            if (!p.st.empty() && !lhave.count(k + p.st[0]))
+                lents.push_back({k, p.st[0]});
+        for (auto &[k, st] : lents)
+            lock_receive(k, st, now, &doorsOnce);
     }
     if (dfix)
-        for (auto& [k, p] : D.pend)
-            if (!have.count(k)) ents.push_back({k, p.st});
-    for (auto& e2 : ents)
+        for (auto &[k, p] : D.pend)
+            if (!have.count(k))
+                ents.push_back({k, p.st});
+    for (auto &e2 : ents)
     {
-        const std::string& k = e2.first;
-        const std::string& st = e2.second;
+        const std::string &k = e2.first;
+        const std::string &st = e2.second;
         auto pit = D.pend.find(k);
         bool has_pn = pit != D.pend.end();
         DoorPend pn = has_pn ? pit->second : DoorPend();
         auto ap = D.applied.find(k);
         if (ap != D.applied.end() && ap->second == st)
         {
-            if (has_pn) D.pend.erase(k);
+            if (has_pn)
+                D.pend.erase(k);
             continue;
         }
         double lim = (has_pn ? (pn.n < 10 ? 2 : 10) : 0);
-        if (has_pn && pn.st == st && now - pn.at < lim) continue;
+        if (has_pn && pn.st == st && now - pn.at < lim)
+            continue;
         if (env_.flag("doorrot", 0) == 1 && !host)
         {
             bool fresh_local = false;
-            for (const auto& oe : D.out)
+            for (const auto &oe : D.out)
             {
                 if ((oe.key == k || key_close(oe.key, k)) && now - oe.at < 2.0 && (oe.open ? "1" : "0") != st)
                 {
@@ -786,9 +975,11 @@ void World::door_tick()
                     break;
                 }
             }
-            if (fresh_local) continue;
+            if (fresh_local)
+                continue;
         }
-        if (!dfix) D.applied[k] = st;
+        if (!dfix)
+            D.applied[k] = st;
         Ref hit = key_find(doorsOnce.get(env_, "DoorView"), k);
         if (hit)
         {
@@ -825,9 +1016,8 @@ void World::door_tick()
                 ns.quiet_until = now + 2.0;
                 ns.has_y0 = false;
                 D.seen[lk] = ns;
-                nola::diag::note("door|y0defer|" + lk, "defer", now, [&] {
-                    return fmt("world.door_y0 act=defer key=%s wait_s=2.0", lk.c_str());
-                });
+                nola::diag::note("door|y0defer|" + lk, "defer", now,
+                                 [&] { return fmt("world.door_y0 act=defer key=%s wait_s=2.0", lk.c_str()); });
                 if (env_.flag("doorrot", 0) != 0)
                 {
                     if (now - D.defer_log_at >= 2.0)
@@ -859,7 +1049,8 @@ void World::door_tick()
         else if (dfix)
         {
             int n = ((has_pn && pn.st == st) ? pn.n : 0) + 1;
-            if (n == 1) env_.log("world.door_miss why=not_found pending=1 key=" + k);
+            if (n == 1)
+                env_.log("world.door_miss why=not_found pending=1 key=" + k);
             if (n > 200)
             {
                 D.pend.erase(k);
@@ -875,23 +1066,30 @@ void World::door_tick()
                 D.pend[k] = np;
             }
         }
-        else env_.log("world.door_miss why=not_found pending=0 key=" + k);
+        else
+            env_.log("world.door_miss why=not_found pending=0 key=" + k);
     }
-    if (now - D.list_at < env_.flag("doorsec", 1)) return;
+    if (now - D.list_at < env_.flag("doorsec", 1))
+        return;
     D.list_at = now;
     double dr = env_.flag("doorr", 2000);
     double r2 = dr * dr;
-    const std::vector<Ref>& doors = doorsOnce.get(env_, "DoorView");
+    const std::vector<Ref> &doors = doorsOnce.get(env_, "DoorView");
     for (Ref o : doors)
     {
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o))
+            continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
-        if (d2xy(q, lpos) > r2) continue;
+        if (!env_.location(o, q))
+            continue;
+        if (d2xy(q, lpos) > r2)
+            continue;
         std::string k = key_of(q);
-        if (lon) lock_scan(o, k, now);
+        if (lon)
+            lock_scan(o, k, now);
         double y;
-        if (!door_leaf_yaw(o, y)) continue;
+        if (!door_leaf_yaw(o, y))
+            continue;
         auto sit = D.seen.find(k);
         if (sit == D.seen.end())
         {
@@ -902,15 +1100,15 @@ void World::door_tick()
             D.seen[k] = ns;
             continue;
         }
-        DoorSeen& s = sit->second;
-        if (now < s.quiet_until) continue;
+        DoorSeen &s = sit->second;
+        if (now < s.quiet_until)
+            continue;
         if (!s.has_y0)
         {
             s.y0 = y;
             s.has_y0 = true;
-            nola::diag::note("door|y0defer|" + k, "captured", now, [&] {
-                return fmt("world.door_y0 act=captured key=%s yaw=%.0f", k.c_str(), y);
-            });
+            nola::diag::note("door|y0defer|" + k, "captured", now,
+                             [&] { return fmt("world.door_y0 act=captured key=%s yaw=%.0f", k.c_str(), y); });
             if (env_.flag("doorrot", 0) != 0)
             {
                 if (now - D.defer_log_at >= 2.0)
@@ -947,22 +1145,24 @@ std::string World::out_o()
     double hold = env_.flag("doorhold", 6);
     std::string t;
     std::vector<OutEnt> keep;
-    for (auto& e : door_.out)
+    for (auto &e : door_.out)
     {
         if (now - e.at < hold)
         {
-            if (!t.empty()) t += '|';
+            if (!t.empty())
+                t += '|';
             t += e.key + ";" + (e.open ? "1" : "0");
             keep.push_back(e);
         }
     }
     door_.out = std::move(keep);
     std::vector<OutEnt> lkeep;
-    for (auto& e : door_.lout)
+    for (auto &e : door_.lout)
     {
         if (now - e.at < hold)
         {
-            if (!t.empty()) t += '|';
+            if (!t.empty())
+                t += '|';
             t += e.key + ";" + (e.open ? "l" : "u");
             lkeep.push_back(e);
         }
@@ -972,21 +1172,35 @@ std::string World::out_o()
     {
         std::vector<std::string> pool;
         pool.reserve(door_.seen.size() + door_.lseen.size());
-        for (const auto& [k, e] : door_.seen)
+        for (const auto &[k, e] : door_.seen)
         {
-            if (!e.open && !e.chg) continue;
+            if (!e.open && !e.chg)
+                continue;
             bool in_out = false;
-            for (const auto& oe : door_.out) if (oe.key == k) { in_out = true; break; }
-            if (!in_out) pool.push_back(k + ";" + (e.open ? "1" : "0"));
+            for (const auto &oe : door_.out)
+                if (oe.key == k)
+                {
+                    in_out = true;
+                    break;
+                }
+            if (!in_out)
+                pool.push_back(k + ";" + (e.open ? "1" : "0"));
         }
         if (lock_on())
         {
-            for (const auto& [k, e] : door_.lseen)
+            for (const auto &[k, e] : door_.lseen)
             {
-                if (!e.chg) continue;
+                if (!e.chg)
+                    continue;
                 bool in_out = false;
-                for (const auto& oe : door_.lout) if (oe.key == k) { in_out = true; break; }
-                if (!in_out) pool.push_back(k + ";" + (e.locked ? "l" : "u"));
+                for (const auto &oe : door_.lout)
+                    if (oe.key == k)
+                    {
+                        in_out = true;
+                        break;
+                    }
+                if (!in_out)
+                    pool.push_back(k + ";" + (e.locked ? "l" : "u"));
             }
         }
         const int n_pool = (int)pool.size();
@@ -1007,14 +1221,14 @@ std::string World::out_o()
             }
             for (int i = 0; i < n; ++i)
             {
-                if (!t.empty()) t += '|';
+                if (!t.empty())
+                    t += '|';
                 t += pool[(size_t)((door_.rot + i) % n_pool)];
             }
             if (advanced)
             {
-                nola::diag::note("door|rot", "emit", now, [&] {
-                    return fmt("world.door_rot emit=%d pool=%d idx=%d", n, n_pool, door_.rot);
-                });
+                nola::diag::note("door|rot", "emit", now,
+                                 [&] { return fmt("world.door_rot emit=%d pool=%d idx=%d", n, n_pool, door_.rot); });
                 if (now - door_.rot_log_at >= 30.0)
                 {
                     int sup = door_.rot_log_sup;
@@ -1030,13 +1244,14 @@ std::string World::out_o()
             }
         }
     }
-    if (t.empty()) return std::string();
+    if (t.empty())
+        return std::string();
     return "#O:" + t;
 }
 
 void World::dobj_reset()
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     B.broken.clear();
     B.seen.clear();
     B.miss.clear();
@@ -1056,7 +1271,8 @@ void World::dobj_reset()
 std::string World::dg_name(Ref o)
 {
     std::string f = env_.full_name(o);
-    if (f.empty()) return f;
+    if (f.empty())
+        return f;
     return name_of(f);
 }
 
@@ -1064,7 +1280,8 @@ std::string World::dg_mesh(Ref o)
 {
     std::string m;
     MeshRead r = env_.mesh_name(o, m);
-    if (r == MeshRead::Ok) return m;
+    if (r == MeshRead::Ok)
+        return m;
     if (r == MeshRead::NullMesh)
     {
         ++dobj_.mesh_null;
@@ -1072,36 +1289,42 @@ std::string World::dg_mesh(Ref o)
         if (n <= 10 || n % 100 == 0)
         {
             std::string tail = last_segment(env_.full_name(o));
-            env_.log(fmt("world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=%d actor=%s", n, tail.empty() ? "unknown" : lf_quote(tail).c_str()));
+            env_.log(fmt("world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=%d actor=%s", n,
+                         tail.empty() ? "unknown" : lf_quote(tail).c_str()));
         }
     }
     return std::string();
 }
 
-void World::dg_sig(Ref o, int& p, std::string& m)
+void World::dg_sig(Ref o, int &p, std::string &m)
 {
     p = -1;
     int v = 0;
-    if (env_.call_int(o, "GetCurrentPhaseIndex", v)) p = v;
+    if (env_.call_int(o, "GetCurrentPhaseIndex", v))
+        p = v;
     m = dg_mesh(o);
-    if (m.empty()) m = "?";
+    if (m.empty())
+        m = "?";
 }
 
-World::DCls World::dg_info(Ref o, const std::string& name)
+World::DCls World::dg_info(Ref o, const std::string &name)
 {
     auto it = dobj_.cls.find(name);
-    if (it != dobj_.cls.end()) return it->second;
+    if (it != dobj_.cls.end())
+        return it->second;
     std::string ms = dg_mesh(o);
-    const DestructRow* e = nullptr;
+    const DestructRow *e = nullptr;
     if (tab_.have_destruct && !ms.empty())
     {
         auto t = tab_.destruct.find(ms);
-        if (t != tab_.destruct.end()) e = &t->second;
+        if (t != tab_.destruct.end())
+            e = &t->second;
     }
     DCls c;
     c.k = e ? e->kind : "?";
     c.e = e;
-    if (e && (!e->mesh_asset.empty() || e->kind == "physics" || e->kind == "explode" || e->phases > 1)) c.w = true;
+    if (e && (!e->mesh_asset.empty() || e->kind == "physics" || e->kind == "explode" || e->phases > 1))
+        c.w = true;
     bool safe = env_.flag("meshsafe", 1) == 1;
     if (!ms.empty() || !safe)
     {
@@ -1112,41 +1335,50 @@ World::DCls World::dg_info(Ref o, const std::string& name)
 
 std::string World::dobj_hide(Ref o)
 {
-    bool ok = env_.call(o, "SetActorHiddenInGame", {Arg::boolean(true)}) && env_.call(o, "SetActorEnableCollision", {Arg::boolean(false)});
+    bool ok = env_.call(o, "SetActorHiddenInGame", {Arg::boolean(true)}) &&
+              env_.call(o, "SetActorEnableCollision", {Arg::boolean(false)});
     return fmt("act=hide act_ok=%d", ok ? 1 : 0);
 }
 
 bool World::dobj_hidden(Ref o)
 {
     bool h = false;
-    if (env_.prop_bool(o, "bHidden", h)) return h;
+    if (env_.prop_bool(o, "bHidden", h))
+        return h;
     return env_.call_bool(o, "IsHidden", h) && h;
 }
 
-std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double now)
+std::string World::dg_replay(Ref o, const DCls &c, std::optional<int> ph, double now)
 {
     static const DestructRow none;
-    const DestructRow& e = c.e ? *c.e : none;
+    const DestructRow &e = c.e ? *c.e : none;
     std::vector<std::string> r;
-    Dobj& B = dobj_;
-    if (now - B.fx_at >= 1) { B.fx_at = now; B.fx_n = 0; }
+    Dobj &B = dobj_;
+    if (now - B.fx_at >= 1)
+    {
+        B.fx_at = now;
+        B.fx_n = 0;
+    }
     if (B.fx_n < (int)env_.flag("dobjfxmax", 4))
     {
         ++B.fx_n;
         if (!e.fx.empty())
         {
             Ref ns = env_.asset(e.fx.c_str());
-            if (ns && env_.spawn_fx(o, ns)) r.push_back("vfx=1");
+            if (ns && env_.spawn_fx(o, ns))
+                r.push_back("vfx=1");
         }
         if (!e.au.empty())
         {
             Ref ev = env_.asset(e.au.c_str());
-            if (ev && env_.play_sound(o, ev)) r.push_back("sfx=1");
+            if (ev && env_.play_sound(o, ev))
+                r.push_back("sfx=1");
         }
     }
     const bool loot_crate = (c.e && c.e->phases > 1);
-    const std::string& k = c.k;
-    if (loot_crate || (!ph && (k == "destroy" || k == "fx" || k == "?"))) r.push_back(dobj_hide(o));
+    const std::string &k = c.k;
+    if (loot_crate || (!ph && (k == "destroy" || k == "fx" || k == "?")))
+        r.push_back(dobj_hide(o));
     else if (!e.mesh_asset.empty())
     {
         bool ok = false;
@@ -1163,31 +1395,34 @@ std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double
             ok = env_.call(comp, "SetSimulatePhysics", {Arg::boolean(true)});
         r.push_back(fmt("act=physics act_ok=%d", ok ? 1 : 0));
     }
-    else if (!ph) r.push_back(dobj_hide(o));
+    else if (!ph)
+        r.push_back(dobj_hide(o));
     std::string out = "mode=replay";
-    for (auto& s : r) out += " " + s;
+    for (auto &s : r)
+        out += " " + s;
     return out;
 }
 
-std::string World::dg_apply(Ref o, const std::string& name, const std::string& k, std::optional<int> ph, double now)
+std::string World::dg_apply(Ref o, const std::string &name, const std::string &k, std::optional<int> ph, double now)
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     DCls c = dg_info(o, name);
     double quiet = env_.flag("dobjquiet", 6);
     B.quiet[name] = now + quiet;
     const bool loot_crate = (c.e && c.e->phases > 1);
     if (!ph || loot_crate)
     {
-        if (loot_crate) B.broken.insert(k);
+        if (loot_crate)
+            B.broken.insert(k);
         auto h = B.home.find(name);
-        if (h != B.home.end()) B.broken.insert(h->second);
+        if (h != B.home.end())
+            B.broken.insert(h->second);
     }
     if (loot_crate)
     {
         std::string rep = dg_replay(o, c, std::nullopt, now);
-        nola::diag::note("dobj|crate|" + k, "no_loot", now, [&] {
-            return fmt("world.dobj_crate key=%s %s no_loot=1", k.c_str(), rep.c_str());
-        });
+        nola::diag::note("dobj|crate|" + k, "no_loot", now,
+                         [&] { return fmt("world.dobj_crate key=%s %s no_loot=1", k.c_str(), rep.c_str()); });
         if (now - B.crate_log_at >= 1.0)
         {
             int sup = B.crate_log_sup;
@@ -1203,7 +1438,8 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
         return "kind=" + c.k + " " + rep + " no_loot=1";
     }
     int m = (int)env_.flag("dobjfx", 0);
-    if (c.k == "explode" && env_.flag("dobjexp", 0) != 1) m = 2;
+    if (c.k == "explode" && env_.flag("dobjexp", 0) != 1)
+        m = 2;
     if (m == 1)
     {
         int p0;
@@ -1224,14 +1460,15 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
         }
         env_.log("world.dobj_sda ok=0 act=fallback_replay");
     }
-    else if (m == 0 && !ph) return "kind=" + c.k + " " + dobj_hide(o);
+    else if (m == 0 && !ph)
+        return "kind=" + c.k + " " + dobj_hide(o);
     return "kind=" + c.k + " " + dg_replay(o, c, ph, now);
 }
 
-bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const std::vector<Ref>* cached)
+bool World::dg_find(const std::string &k, Ref &found, std::string &fname, const std::vector<Ref> *cached)
 {
     ++g_dgFindCalls;
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     long kx = 0, ky = 0, kz = 0;
     std::string pre;
     bool kok = key_parts(k, pre, kx, ky, kz) && pre.empty();
@@ -1240,7 +1477,7 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const 
     Ref best;
     std::string bn;
     std::vector<Ref> local;
-    const std::vector<Ref>* all = cached;
+    const std::vector<Ref> *all = cached;
     if (!all)
     {
         env_.list_class("DestructibleObject", local);
@@ -1250,11 +1487,14 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const 
     }
     for (Ref o : *all)
     {
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o))
+            continue;
         std::string n = dg_name(o);
-        if (n.empty()) continue;
+        if (n.empty())
+            continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q))
+            continue;
         std::string ck = key_of(q);
         auto h = B.home.find(n);
         if ((h != B.home.end() && h->second == k) || (h == B.home.end() && ck == k))
@@ -1267,8 +1507,14 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const 
         env_.prop_bool(o, "bHidden", hidden);
         if (kok && !hidden)
         {
-            double d = (q.x - kx * 10.0) * (q.x - kx * 10.0) + (q.y - ky * 10.0) * (q.y - ky * 10.0) + (q.z - kz * 10.0) * (q.z - kz * 10.0);
-            if (d < bd) { best = o; bn = n; bd = d; }
+            double d = (q.x - kx * 10.0) * (q.x - kx * 10.0) + (q.y - ky * 10.0) * (q.y - ky * 10.0) +
+                       (q.z - kz * 10.0) * (q.z - kz * 10.0);
+            if (d < bd)
+            {
+                best = o;
+                bn = n;
+                bd = d;
+            }
         }
     }
     found = best;
@@ -1276,24 +1522,28 @@ bool World::dg_find(const std::string& k, Ref& found, std::string& fname, const 
     return (bool)best;
 }
 
-bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, const std::vector<Ref>* cached)
+bool World::dg_alive(const std::string &name, bool has_pos, double x, double y, const std::vector<Ref> *cached)
 {
     ++g_dgAliveCalls;
-    auto& aux = aux_of(this);
+    auto &aux = aux_of(this);
     if (aux.scan_by_name)
     {
         ++g_dgAliveEntries;
         auto it = aux.scan_by_name->find(name);
-        if (it == aux.scan_by_name->end()) return false;
+        if (it == aux.scan_by_name->end())
+            return false;
         Ref o = it->second;
-        if (!env_.valid(o) || dobj_hidden(o)) return false;
-        if (!has_pos) return true;
+        if (!env_.valid(o) || dobj_hidden(o))
+            return false;
+        if (!has_pos)
+            return true;
         Vec3 q;
-        if (!env_.location(o, q)) return false;
+        if (!env_.location(o, q))
+            return false;
         return (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) <= 500.0 * 500.0;
     }
     std::vector<Ref> local;
-    const std::vector<Ref>* all = cached;
+    const std::vector<Ref> *all = cached;
     if (!all)
     {
         env_.list_class("DestructibleObject", local);
@@ -1304,17 +1554,22 @@ bool World::dg_alive(const std::string& name, bool has_pos, double x, double y, 
     for (Ref o : *all)
     {
         ++g_dgAliveEntries;
-        if (!env_.valid(o) || dobj_hidden(o)) continue;
-        if (dg_name(o) != name) continue;
-        if (!has_pos) return true;
+        if (!env_.valid(o) || dobj_hidden(o))
+            continue;
+        if (dg_name(o) != name)
+            continue;
+        if (!has_pos)
+            return true;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
-        if ((q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) <= 500.0 * 500.0) return true;
+        if (!env_.location(o, q))
+            continue;
+        if ((q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) <= 500.0 * 500.0)
+            return true;
     }
     return false;
 }
 
-void World::dg_report(const std::string& k, double now, const std::string& why)
+void World::dg_report(const std::string &k, double now, const std::string &why)
 {
     if ((int)env_.flag("dobjgen", 0) == 2)
     {
@@ -1329,12 +1584,14 @@ void World::dg_report(const std::string& k, double now, const std::string& why)
 
 void World::dobj_receive(double now)
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     ListOnce dobjOnce;
     std::string z;
     bool mc = mc_on();
-    if (!(mc ? rem_union("Z", z) : env_.remote("Z", z))) z.clear();
-    if (z == B.last_z) return;
+    if (!(mc ? rem_union("Z", z) : env_.remote("Z", z)))
+        z.clear();
+    if (z == B.last_z)
+        return;
     B.last_z = z;
     int gen = (int)env_.flag("dobjgen", 0);
     bool keep = mc && env_.is_host();
@@ -1348,21 +1605,25 @@ void World::dobj_receive(double now)
     std::vector<RecvEnt> rentries;
     nola::StrMap<size_t> rby_key;
     auto ensure_index = [&]() {
-        if (indexed) return;
+        if (indexed)
+            return;
         indexed = true;
-        const std::vector<Ref>& all = dobjOnce.get(env_, "DestructibleObject");
-        auto& cache = aux_of(this).dobj_cache;
+        const std::vector<Ref> &all = dobjOnce.get(env_, "DestructibleObject");
+        auto &cache = aux_of(this).dobj_cache;
         rentries.reserve(all.size());
         rby_key.reserve(all.size());
         for (Ref o : all)
         {
-            if (!env_.valid(o)) continue;
+            if (!env_.valid(o))
+                continue;
             const uint64_t rk = ref_key(o);
             auto cit = cache.find(rk);
             std::string n = (cit != cache.end()) ? cit->second.name : dg_name(o);
-            if (n.empty()) continue;
+            if (n.empty())
+                continue;
             Vec3 q;
-            if (!env_.location(o, q)) continue;
+            if (!env_.location(o, q))
+                continue;
             auto h = B.home.find(n);
             std::string ek = (h != B.home.end()) ? h->second : key_of(q);
             size_t idx = rentries.size();
@@ -1370,11 +1631,13 @@ void World::dobj_receive(double now)
             rby_key.emplace(std::move(ek), idx);
         }
     };
-    for (auto& ent : split_nonempty(z, '|'))
+    for (auto &ent : split_nonempty(z, '|'))
     {
-        if (B.broken.count(ent)) continue;
+        if (B.broken.count(ent))
+            continue;
         B.broken.insert(ent);
-        if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end()) B.mine.push_back(ent);
+        if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end())
+            B.mine.push_back(ent);
         std::string k = ent;
         std::optional<int> ph;
         size_t at = ent.find('@');
@@ -1382,9 +1645,14 @@ void World::dobj_receive(double now)
         {
             std::string ks = ent.substr(0, at), ps = ent.substr(at + 1);
             long pv;
-            if (all_of_set(ks, "-0123456789,") && parse_long(ps, pv) && all_of_set(ps, "0123456789")) { k = ks; ph = (int)pv; }
+            if (all_of_set(ks, "-0123456789,") && parse_long(ps, pv) && all_of_set(ps, "0123456789"))
+            {
+                k = ks;
+                ph = (int)pv;
+            }
         }
-        if (gen == 2) env_.log("world.dobj_recv dry=1 ent=" + ent);
+        if (gen == 2)
+            env_.log("world.dobj_recv dry=1 ent=" + ent);
         else
         {
             ensure_index();
@@ -1395,7 +1663,7 @@ void World::dobj_receive(double now)
             auto kit = rby_key.find(k);
             if (kit != rby_key.end())
             {
-                const RecvEnt& re = rentries[kit->second];
+                const RecvEnt &re = rentries[kit->second];
                 o = re.o;
                 n = re.name;
                 hit = true;
@@ -1408,15 +1676,17 @@ void World::dobj_receive(double now)
                 {
                     double near = env_.flag("dobjnear", 120);
                     double bd = near * near;
-                    for (const RecvEnt& re : rentries)
+                    for (const RecvEnt &re : rentries)
                     {
                         double d = (re.q.x - kx * 10.0) * (re.q.x - kx * 10.0) +
                                    (re.q.y - ky * 10.0) * (re.q.y - ky * 10.0) +
                                    (re.q.z - kz * 10.0) * (re.q.z - kz * 10.0);
-                        if (d >= bd) continue;
+                        if (d >= bd)
+                            continue;
                         bool hidden = false;
                         env_.prop_bool(re.o, "bHidden", hidden);
-                        if (hidden) continue;
+                        if (hidden)
+                            continue;
                         o = re.o;
                         n = re.name;
                         bd = d;
@@ -1425,15 +1695,18 @@ void World::dobj_receive(double now)
                 }
             }
             if (hit)
-                env_.log(fmt("world.dobj_recv ok=1 ent=%s fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0), dg_apply(o, n, k, ph, now).c_str()));
-            else env_.log("world.dobj_recv ok=0 why=not_found ent=" + ent);
+                env_.log(fmt("world.dobj_recv ok=1 ent=%s fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0),
+                             dg_apply(o, n, k, ph, now).c_str()));
+            else
+                env_.log("world.dobj_recv ok=0 why=not_found ent=" + ent);
         }
     }
 }
 
-void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const Vec3& lpos, double r2, const std::vector<Ref>* cached)
+void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const Vec3 &lpos, double r2,
+                          const std::vector<Ref> *cached)
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     ListOnce dobjOnce;
     int gen = (int)env_.flag("dobjgen", 0);
     bool safe = env_.flag("meshsafe", 1) == 1;
@@ -1445,25 +1718,30 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
             DPend p = it->second;
             it = B.pend.erase(it);
             auto v = cur.find(name);
-            if (v == cur.end()) env_.log("world.dobj_sda_check ok=1 effect=gone key=" + p.k);
+            if (v == cur.end())
+                env_.log("world.dobj_sda_check ok=1 effect=gone key=" + p.k);
             else
             {
                 int ph;
                 std::string ms;
                 dg_sig(v->second.ref, ph, ms);
                 if (ph != p.p || ms != p.m || dobj_hidden(v->second.ref))
-                    env_.log(fmt("world.dobj_sda_check ok=1 effect=sig key=%s phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s", p.k.c_str(), p.p, ph, lf_quote(p.m).c_str(), lf_quote(ms).c_str()));
+                    env_.log(fmt(
+                        "world.dobj_sda_check ok=1 effect=sig key=%s phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s",
+                        p.k.c_str(), p.p, ph, lf_quote(p.m).c_str(), lf_quote(ms).c_str()));
                 else
                 {
                     DCls c = dg_info(v->second.ref, name);
-                    env_.log("world.dobj_sda_check ok=0 effect=none key=" + p.k + " " + dg_replay(v->second.ref, c, p.ph, now));
+                    env_.log("world.dobj_sda_check ok=0 effect=none key=" + p.k + " " +
+                             dg_replay(v->second.ref, c, p.ph, now));
                 }
                 B.quiet[name] = now + 2;
             }
         }
-        else ++it;
+        else
+            ++it;
     }
-    for (auto& [name, v] : cur)
+    for (auto &[name, v] : cur)
     {
         auto qt = B.quiet.find(name);
         double quiet = qt == B.quiet.end() ? 0 : qt->second;
@@ -1471,7 +1749,8 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         {
             std::string r = dobj_hide(v.ref);
             ++B.rehid;
-            if (B.rehid <= 20) env_.log(fmt("world.dobj_rehide key=%s %s n=%d", v.k.c_str(), r.c_str(), B.rehid));
+            if (B.rehid <= 20)
+                env_.log(fmt("world.dobj_rehide key=%s %s n=%d", v.k.c_str(), r.c_str(), B.rehid));
         }
         else if (v.watched && !(safe && v.m == "?"))
         {
@@ -1497,18 +1776,22 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
                 if (!B.broken.count(ent))
                 {
                     B.broken.insert(ent);
-                    dg_report(ent, now, fmt("why=sig phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s", old.p, v.p, lf_quote(old.m).c_str(), lf_quote(v.m).c_str()));
+                    dg_report(ent, now,
+                              fmt("why=sig phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s", old.p, v.p,
+                                  lf_quote(old.m).c_str(), lf_quote(v.m).c_str()));
                 }
             }
         }
     }
     bool fast = env_.flag("dobjfast", 1) == 1;
-    for (auto& [name, v] : B.seen)
+    for (auto &[name, v] : B.seen)
     {
         if (!cur.count(name) && !B.miss.count(name))
         {
             Vec3 still;
-            if (fast && env_.valid(v.ref) && !dobj_hidden(v.ref) && env_.location(v.ref, still) && (still.x - v.x) * (still.x - v.x) + (still.y - v.y) * (still.y - v.y) <= 500.0 * 500.0) continue;
+            if (fast && env_.valid(v.ref) && !dobj_hidden(v.ref) && env_.location(v.ref, still) &&
+                (still.x - v.x) * (still.x - v.x) + (still.y - v.y) * (still.y - v.y) <= 500.0 * 500.0)
+                continue;
             double dx = v.x - lpos.x, dy = v.y - lpos.y;
             if (dx * dx + dy * dy <= r2)
             {
@@ -1523,21 +1806,29 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
         }
     }
     int need = fast ? (int)env_.flag("dobjfmiss", 1) : (int)env_.flag("dobjmiss", 3);
-    auto& aux = aux_of(this);
+    auto &aux = aux_of(this);
     nola::StrMap<Ref> poll_by_name;
     bool poll_indexed = false;
     for (auto it = B.miss.begin(); it != B.miss.end();)
     {
         const std::string name = it->first;
-        DMiss& e = it->second;
-        if (cur.count(name)) { it = B.miss.erase(it); continue; }
-        if ((e.x - lpos.x) * (e.x - lpos.x) + (e.y - lpos.y) * (e.y - lpos.y) > r2) { it = B.miss.erase(it); continue; }
+        DMiss &e = it->second;
+        if (cur.count(name))
+        {
+            it = B.miss.erase(it);
+            continue;
+        }
+        if ((e.x - lpos.x) * (e.x - lpos.x) + (e.y - lpos.y) * (e.y - lpos.y) > r2)
+        {
+            it = B.miss.erase(it);
+            continue;
+        }
         ++e.n;
         if (e.n >= need)
         {
             DMiss m = e;
             it = B.miss.erase(it);
-            const std::vector<Ref>* list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
+            const std::vector<Ref> *list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
             bool alive = false;
             if (aux.scan_by_name)
             {
@@ -1551,17 +1842,20 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
                     poll_by_name.reserve(list->size());
                     for (Ref o : *list)
                     {
-                        if (!env_.valid(o)) continue;
+                        if (!env_.valid(o))
+                            continue;
                         const uint64_t rk = ref_key(o);
                         auto cit = aux.dobj_cache.find(rk);
                         if (cit != aux.dobj_cache.end())
                         {
-                            if (!cit->second.movable) poll_by_name[cit->second.name] = o;
+                            if (!cit->second.movable)
+                                poll_by_name[cit->second.name] = o;
                         }
                         else
                         {
                             std::string n = dg_name(o);
-                            if (!n.empty()) poll_by_name[std::move(n)] = o;
+                            if (!n.empty())
+                                poll_by_name[std::move(n)] = o;
                         }
                     }
                 }
@@ -1571,24 +1865,29 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
             if (!alive)
             {
                 auto qt = B.quiet.find(name);
-                if (B.broken.count(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second)) B.broken.insert(m.k);
+                if (B.broken.count(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second))
+                    B.broken.insert(m.k);
                 else
                 {
                     B.broken.insert(m.k);
-                    dg_report(m.k, now, fast ? fmt("why=gone scans=%d elapsed_s=%.2f seen_ago_s=%.2f", m.n, now - m.since, now - m.last_seen) : std::string("why=gone"));
+                    dg_report(m.k, now,
+                              fast ? fmt("why=gone scans=%d elapsed_s=%.2f seen_ago_s=%.2f", m.n, now - m.since,
+                                         now - m.last_seen)
+                                   : std::string("why=gone"));
                 }
             }
         }
-        else ++it;
+        else
+            ++it;
     }
     B.seen = cur;
 }
 
-void World::dobj_scan(double now, const Vec3& lpos, double r2)
+void World::dobj_scan(double now, const Vec3 &lpos, double r2)
 {
-    Dobj& B = dobj_;
-    auto& aux = aux_of(this);
-    auto& cache = aux.dobj_cache;
+    Dobj &B = dobj_;
+    auto &aux = aux_of(this);
+    auto &cache = aux.dobj_cache;
     double t0 = env_.now();
     std::map<std::string, DSeen> cur;
     nola::StrMap<Ref> by_name;
@@ -1600,18 +1899,23 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     for (Ref o : all)
     {
         ++n_all;
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o))
+            continue;
         const uint64_t rk = ref_key(o);
         auto cit = cache.find(rk);
-        if (cit != cache.end() && cit->second.movable) continue;
-        if (dobj_hidden(o)) continue;
+        if (cit != cache.end() && cit->second.movable)
+            continue;
+        if (dobj_hidden(o))
+            continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
+        if (!env_.location(o, q))
+            continue;
         double dx = q.x - lpos.x, dy = q.y - lpos.y;
         double d2 = dx * dx + dy * dy;
         if (d2 > r2)
         {
-            if (cit != cache.end() && d2 <= r_alive2) by_name[cit->second.name] = o;
+            if (cit != cache.end() && d2 <= r_alive2)
+                by_name[cit->second.name] = o;
             continue;
         }
         std::string name;
@@ -1630,18 +1934,25 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         else
         {
             name = dg_name(o);
-            if (name.empty()) continue;
+            if (name.empty())
+                continue;
             auto ct = B.cls.find(name);
             c = ct != B.cls.end() ? ct->second : dg_info(o, name);
             bool mov = (c.k == "movable");
             cache[rk] = DobjCacheEnt{name, mov};
-            if (mov) continue;
+            if (mov)
+                continue;
         }
         by_name[name] = o;
         auto h = B.home.find(name);
         std::string k;
-        if (h == B.home.end()) { k = key_of(q); B.home[name] = k; }
-        else k = h->second;
+        if (h == B.home.end())
+        {
+            k = key_of(q);
+            B.home[name] = k;
+        }
+        else
+            k = h->second;
         DSeen v;
         v.ref = o;
         v.x = q.x;
@@ -1665,15 +1976,18 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     B.st_all = n_all;
     B.st_near = (int)B.seen.size();
     B.st_w = n_w;
-    if (B.st_at == 0) B.st_at = now;
+    if (B.st_at == 0)
+        B.st_at = now;
     if (env_.flag("dobjstat", 1) == 1 && now - B.st_at >= 60)
     {
-        std::string line = fmt("world.dobj_stat scans=%d avg_ms=%.2f loaded=%d near=%d watched=%d",
-                               B.st_n, B.st_n ? B.st_ms / B.st_n : 0.0, B.st_all, B.st_near, B.st_w);
-        if (env_.flag("dobjfast", 1) == 1) line += fmt(" polls=%d poll_gap_max_ms=%.0f", B.poll_n, B.poll_gap_max * 1000);
+        std::string line = fmt("world.dobj_stat scans=%d avg_ms=%.2f loaded=%d near=%d watched=%d", B.st_n,
+                               B.st_n ? B.st_ms / B.st_n : 0.0, B.st_all, B.st_near, B.st_w);
+        if (env_.flag("dobjfast", 1) == 1)
+            line += fmt(" polls=%d poll_gap_max_ms=%.0f", B.poll_n, B.poll_gap_max * 1000);
         line += fmt(" lists=%llu entries=%llu dg_find=%llu dg_alive=%llu dg_entries=%llu",
                     (unsigned long long)g_worldListCalls, (unsigned long long)g_worldListEntries,
-                    (unsigned long long)g_dgFindCalls, (unsigned long long)g_dgAliveCalls, (unsigned long long)g_dgAliveEntries);
+                    (unsigned long long)g_dgFindCalls, (unsigned long long)g_dgAliveCalls,
+                    (unsigned long long)g_dgAliveEntries);
         g_worldListCalls = g_worldListEntries = g_dgFindCalls = g_dgAliveCalls = g_dgAliveEntries = 0;
         env_.log(line);
         B.st_at = now;
@@ -1684,22 +1998,26 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     }
 }
 
-void World::dobj_poll(double now, const Vec3& lpos, double r2)
+void World::dobj_poll(double now, const Vec3 &lpos, double r2)
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     std::map<std::string, DSeen> cur;
-    for (auto& [name, v] : B.seen)
+    for (auto &[name, v] : B.seen)
     {
-        if (!env_.valid(v.ref) || dobj_hidden(v.ref)) continue;
+        if (!env_.valid(v.ref) || dobj_hidden(v.ref))
+            continue;
         Vec3 q;
-        if (!env_.location(v.ref, q)) continue;
+        if (!env_.location(v.ref, q))
+            continue;
         double dx = q.x - lpos.x, dy = q.y - lpos.y;
-        if (dx * dx + dy * dy > r2) continue;
+        if (dx * dx + dy * dy > r2)
+            continue;
         DSeen n = v;
         n.x = q.x;
         n.y = q.y;
         n.at = now;
-        if (n.watched) dg_sig(v.ref, n.p, n.m);
+        if (n.watched)
+            dg_sig(v.ref, n.p, n.m);
         cur[name] = n;
     }
     dobj_evaluate(cur, now, lpos, r2);
@@ -1707,15 +2025,19 @@ void World::dobj_poll(double now, const Vec3& lpos, double r2)
 
 void World::dobj_tick()
 {
-    if (env_.flag("dobj", 0) != 1) return;
+    if (env_.flag("dobj", 0) != 1)
+        return;
     int gen = (int)env_.flag("dobjgen", 0);
-    if (gen < 1) return;
-    Dobj& B = dobj_;
+    if (gen < 1)
+        return;
+    Dobj &B = dobj_;
     if (!B.init)
     {
         load();
-        if (tab_.have_destruct) env_.log(fmt("world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=%d", (int)tab_.destruct.size()));
-        else env_.log("world.dobj_tab ok=0 why=missing file=s2u_destruct.tsv fallback=destroy");
+        if (tab_.have_destruct)
+            env_.log(fmt("world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=%d", (int)tab_.destruct.size()));
+        else
+            env_.log("world.dobj_tab ok=0 why=missing file=s2u_destruct.tsv fallback=destroy");
         dobj_reset();
         B.init = true;
         B.list_at = 0;
@@ -1725,22 +2047,26 @@ void World::dobj_tick()
     double t0 = env_.now();
     if (fast)
     {
-        if (t0 - B.poll_at < period && t0 - B.list_at < env_.flag("dobjsec", 1)) return;
+        if (t0 - B.poll_at < period && t0 - B.list_at < env_.flag("dobjsec", 1))
+            return;
     }
     else
     {
-        if (B.poll_at > 0 && t0 - B.poll_at < 0.1 && B.list_at > 0 && t0 - B.list_at < period) return;
+        if (B.poll_at > 0 && t0 - B.poll_at < 0.1 && B.list_at > 0 && t0 - B.list_at < period)
+            return;
     }
     Vec3 lpos;
     int64_t pid = 0;
-    if (!env_.local_pawn(lpos, pid)) return;
+    if (!env_.local_pawn(lpos, pid))
+        return;
     double now = env_.now();
     std::string key;
     bool open = true;
     bool has_gate = env_.gate(key, open);
     if (has_gate && (!B.wkey || *B.wkey != key))
     {
-        if (B.wkey) env_.log("world.dobj_reset why=pawn_changed");
+        if (B.wkey)
+            env_.log("world.dobj_reset why=pawn_changed");
         B.wkey = key;
         dobj_reset();
     }
@@ -1762,17 +2088,20 @@ void World::dobj_tick()
     if (!fast)
     {
         B.poll_at = now;
-        if (!full_due) return;
+        if (!full_due)
+            return;
     }
     else
     {
-        if (now - B.poll_at < period && !full_due) return;
+        if (now - B.poll_at < period && !full_due)
+            return;
     }
     double dr = env_.flag("dobjr", 2500);
     double r2 = dr * dr;
     if (fast)
     {
-        if (B.poll_at > 0) B.poll_gap_max = std::max(B.poll_gap_max, now - B.poll_at);
+        if (B.poll_at > 0)
+            B.poll_gap_max = std::max(B.poll_gap_max, now - B.poll_at);
         ++B.poll_n;
         B.poll_at = now;
     }
@@ -1781,19 +2110,24 @@ void World::dobj_tick()
         B.list_at = now;
         dobj_scan(now, lpos, r2);
     }
-    else dobj_poll(now, lpos, r2);
+    else
+        dobj_poll(now, lpos, r2);
 }
 
 std::string World::out_z()
 {
-    Dobj& B = dobj_;
+    Dobj &B = dobj_;
     double now = env_.now();
     double hold = env_.flag("dobjhold", 6);
     std::vector<std::string> t;
     std::vector<DOut> keep;
-    for (auto& e : B.out)
+    for (auto &e : B.out)
     {
-        if (now - e.at < hold) { t.push_back(e.key); keep.push_back(e); }
+        if (now - e.at < hold)
+        {
+            t.push_back(e.key);
+            keep.push_back(e);
+        }
     }
     B.out = std::move(keep);
     int n_mine = (int)B.mine.size();
@@ -1805,94 +2139,134 @@ std::string World::out_z()
             B.rot_at = now;
             B.rot = (B.rot + n) % n_mine;
         }
-        for (int i = 0; i < n; ++i) t.push_back(B.mine[(size_t)((B.rot + i) % n_mine)]);
+        for (int i = 0; i < n; ++i)
+            t.push_back(B.mine[(size_t)((B.rot + i) % n_mine)]);
     }
-    if (t.empty()) return std::string();
+    if (t.empty())
+        return std::string();
     std::string s = "#Z:";
-    for (size_t i = 0; i < t.size(); ++i) { if (i) s += '|'; s += t[i]; }
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        if (i)
+            s += '|';
+        s += t[i];
+    }
     return s;
 }
 
-std::string World::ien_apply_act(Ref o, const std::string& cls, bool target)
+std::string World::ien_apply_act(Ref o, const std::string &cls, bool target)
 {
-    auto en = [&](Ref r, bool& v) { bool b = false; if (!env_.call_bool(r, "IsEnabled", b)) return false; v = b; return true; };
-    if (env_.flag("ientab", 0) != 1) return "off";
+    auto en = [&](Ref r, bool &v) {
+        bool b = false;
+        if (!env_.call_bool(r, "IsEnabled", b))
+            return false;
+        v = b;
+        return true;
+    };
+    if (env_.flag("ientab", 0) != 1)
+        return "off";
     bool cur;
-    if (!en(o, cur)) return "noactor";
-    if (cur == target) return "same";
+    if (!en(o, cur))
+        return "noactor";
+    if (cur == target)
+        return "same";
     auto rit = tab_.actions.find(cls);
-    const ActionRow* r = rit == tab_.actions.end() ? nullptr : &rit->second;
+    const ActionRow *r = rit == tab_.actions.end() ? nullptr : &rit->second;
     std::vector<std::string> steps;
-    auto step = [&](const std::string& fn, const std::vector<Arg>& args) {
+    auto step = [&](const std::string &fn, const std::vector<Arg> &args) {
         bool ok = env_.call(o, fn.c_str(), args);
         steps.push_back(fn.substr(0, 40) + (ok ? "" : "!err"));
         return ok;
     };
-    const char* want = target ? "on" : "off";
+    const char *want = target ? "on" : "off";
     if (r)
     {
-        const std::string& named = target ? r->on : r->off;
+        const std::string &named = target ? r->on : r->off;
         bool bnd = named.rfind("BndEvt__", 0) == 0;
-        if (!named.empty() && !bnd) step(named, {});
+        if (!named.empty() && !bnd)
+            step(named, {});
         else if (!r->click.empty() && (r->cc == "toggle" || r->cc == want))
         {
             std::string comp;
             bool found = false;
-            for (auto& c : r->click)
+            for (auto &c : r->click)
             {
                 Ref co;
                 bool act = false;
-                if (env_.prop_obj(o, c.comp.c_str(), co) && env_.valid(co)) env_.prop_bool(co, "bIsInteractionActive", act);
-                if (act) { comp = c.comp; found = true; break; }
+                if (env_.prop_obj(o, c.comp.c_str(), co) && env_.valid(co))
+                    env_.prop_bool(co, "bIsInteractionActive", act);
+                if (act)
+                {
+                    comp = c.comp;
+                    found = true;
+                    break;
+                }
             }
-            if (!found) comp = r->click[0].comp;
-            for (auto& c : r->click) if (c.comp == comp) step(c.fn, {});
+            if (!found)
+                comp = r->click[0].comp;
+            for (auto &c : r->click)
+                if (c.comp == comp)
+                    step(c.fn, {});
         }
-        else if (!named.empty()) step(named, {});
+        else if (!named.empty())
+            step(named, {});
     }
     bool now_en;
-    if (!en(o, now_en) || now_en != target) step("SetEnabled", {Arg::boolean(target)});
+    if (!en(o, now_en) || now_en != target)
+        step("SetEnabled", {Arg::boolean(target)});
     if (env_.flag("ienanim", 0) == 1)
     {
         step("PauseSkeletalComponent", {Arg::boolean(false)});
-        if (!r || r->rule != "explicit") env_.call(o, "StateChange", {});
+        if (!r || r->rule != "explicit")
+            env_.call(o, "StateChange", {});
     }
     bool nw = false;
     bool have_now = en(o, nw);
     std::string nows = have_now ? (nw ? "1" : "0") : "nil";
     std::string joined;
-    for (size_t i = 0; i < steps.size(); ++i) { if (i) joined += ','; joined += steps[i]; }
-    env_.log(fmt("world.ien_tab cls=%s from=%d to=%d via=%s now=%s", cls.c_str(), cur ? 1 : 0, target ? 1 : 0, lf_quote(joined).c_str(), nows.c_str()));
+    for (size_t i = 0; i < steps.size(); ++i)
+    {
+        if (i)
+            joined += ',';
+        joined += steps[i];
+    }
+    env_.log(fmt("world.ien_tab cls=%s from=%d to=%d via=%s now=%s", cls.c_str(), cur ? 1 : 0, target ? 1 : 0,
+                 lf_quote(joined).c_str(), nows.c_str()));
     return (have_now && nw == target) ? "ok" : "miss";
 }
 
-void World::ien_apply_mask(Ref o, const std::string& mask, const std::string& k)
+void World::ien_apply_mask(Ref o, const std::string &mask, const std::string &k)
 {
-    if (!env_.valid(o)) return;
+    if (!env_.valid(o))
+        return;
     std::vector<NamedRef> cs;
     env_.owned_components(o, "InteractionComponent", cs);
-    std::sort(cs.begin(), cs.end(), [](const NamedRef& a, const NamedRef& b) { return a.name < b.name; });
+    std::sort(cs.begin(), cs.end(), [](const NamedRef &a, const NamedRef &b) { return a.name < b.name; });
     int n = 0;
     for (size_t i = 0; i < cs.size() && i < mask.size(); ++i)
     {
         char b = mask[i];
-        if (b != '0' && b != '1') continue;
+        if (b != '0' && b != '1')
+            continue;
         bool cur = false;
         bool got = env_.prop_bool(cs[i].ref, "bIsInteractionActive", cur);
         if (!got || cur != (b == '1'))
-            if (env_.call(cs[i].ref, "SetInteractionActive", {Arg::boolean(b == '1')})) ++n;
+            if (env_.call(cs[i].ref, "SetInteractionActive", {Arg::boolean(b == '1')}))
+                ++n;
     }
-    if (n > 0) env_.log(fmt("world.ien_prompt key=%s mask=%s changed=%d", k.c_str(), mask.c_str(), n));
+    if (n > 0)
+        env_.log(fmt("world.ien_prompt key=%s mask=%s changed=%d", k.c_str(), mask.c_str(), n));
 }
 
 std::string World::ien_mask(Ref o)
 {
     std::string m;
-    if (!env_.valid(o)) return m;
+    if (!env_.valid(o))
+        return m;
     std::vector<NamedRef> cs;
     env_.owned_components(o, "InteractionComponent", cs);
-    std::sort(cs.begin(), cs.end(), [](const NamedRef& a, const NamedRef& b) { return a.name < b.name; });
-    for (auto& c : cs)
+    std::sort(cs.begin(), cs.end(), [](const NamedRef &a, const NamedRef &b) { return a.name < b.name; });
+    for (auto &c : cs)
     {
         bool a = false;
         env_.prop_bool(c.ref, "bIsInteractionActive", a);
@@ -1903,7 +2277,7 @@ std::string World::ien_mask(Ref o)
 
 void World::ien_receive(double now)
 {
-    Ien& I = ien_;
+    Ien &I = ien_;
     ListOnce iensOnce;
     for (auto it = I.pm.begin(); it != I.pm.end();)
     {
@@ -1913,28 +2287,38 @@ void World::ien_receive(double now)
             IenPm q = it->second;
             it = I.pm.erase(it);
             Ref h = key_find(iensOnce.get(env_, "InteractableObject"), qk);
-            if (h && env_.valid(h)) ien_apply_mask(h, q.mask, qk);
+            if (h && env_.valid(h))
+                ien_apply_mask(h, q.mask, qk);
         }
-        else ++it;
+        else
+            ++it;
     }
     std::string rem;
     nola::StrSet bhave;
     bool got_rem = mc_on() ? rem_merge("P", rem, vm_p_, false) : env_.remote("P", rem);
-    for (auto& ent : split_nonempty(got_rem ? rem : std::string(), '|'))
+    for (auto &ent : split_nonempty(got_rem ? rem : std::string(), '|'))
     {
         size_t sc = ent.find(';');
-        if (sc == std::string::npos || sc + 1 >= ent.size()) continue;
+        if (sc == std::string::npos || sc + 1 >= ent.size())
+            continue;
         std::string k = ent.substr(0, sc);
-        if (!all_of_set(k, "-0123456789,")) continue;
+        if (!all_of_set(k, "-0123456789,"))
+            continue;
         char st = ent[sc + 1];
-        if (st != '0' && st != '1' && st != 'b') continue;
+        if (st != '0' && st != '1' && st != 'b')
+            continue;
         size_t pos = sc + 2;
-        if (pos < ent.size() && ent[pos] == ';') ++pos;
-        if (pos < ent.size() && ent[pos] == 'm') ++pos;
+        if (pos < ent.size() && ent[pos] == ';')
+            ++pos;
+        if (pos < ent.size() && ent[pos] == 'm')
+            ++pos;
         std::string mk = ent.substr(pos);
         bool okmk = true;
-        for (char c : mk) if (c != '0' && c != '1') okmk = false;
-        if (!okmk) continue;
+        for (char c : mk)
+            if (c != '0' && c != '1')
+                okmk = false;
+        if (!okmk)
+            continue;
         if (st == 'b')
         {
             bhave.insert(k);
@@ -1945,8 +2329,10 @@ void World::ien_receive(double now)
         std::string wants = want ? "1" : "0";
         auto sit = I.seen.find(k);
         auto apit = I.app.find(k);
-        bool recent = apit != I.app.end() && apit->second.w == wants && now - apit->second.at < env_.flag("ienecho", 10);
-        if (!((sit == I.seen.end() || sit->second != want) && !recent)) continue;
+        bool recent =
+            apit != I.app.end() && apit->second.w == wants && now - apit->second.at < env_.flag("ienecho", 10);
+        if (!((sit == I.seen.end() || sit->second != want) && !recent))
+            continue;
         Ref hit = key_find(iensOnce.get(env_, "InteractableObject"), k);
         bool refused = false;
         if (hit && use_deny_ && use_deny_(hit, k))
@@ -1962,29 +2348,35 @@ void World::ien_receive(double now)
             env_.log("world.ien_miss why=not_found key=" + k);
             continue;
         }
-        if (refused) continue;
+        if (refused)
+            continue;
         if (qobj::skip_sync(qobj_on(), env_.quest_obj(hit)))
         {
-            if (I.qmiss.insert("P" + k).second) env_.log("world.objstate_skip why=quest_obj src=P key=" + k + " cls=" + env_.class_name(hit));
+            if (I.qmiss.insert("P" + k).second)
+                env_.log("world.objstate_skip why=quest_obj src=P key=" + k + " cls=" + env_.class_name(hit));
             continue;
         }
         bool cur_val = false;
         bool cur_is_bool = env_.prop_bool(hit, "bEnabled", cur_val);
         bool lamp = false;
-        if (env_.flag("ienlamp", 0) == 1) lamp = env_.class_chain_has(hit, "BP_Light_Base_C", 4);
+        if (env_.flag("ienlamp", 0) == 1)
+            lamp = env_.class_chain_has(hit, "BP_Light_Base_C", 4);
         if (lamp)
         {
             bool ok = env_.call(hit, want ? "LightOn" : "LightOff", {});
             bool be = false;
-            if (env_.prop_bool(hit, "bEnabled", be) && be != want) env_.call(hit, "SetEnabled", {Arg::boolean(want)});
+            if (env_.prop_bool(hit, "bEnabled", be) && be != want)
+                env_.call(hit, "SetEnabled", {Arg::boolean(want)});
             std::string vis = "nil";
             Ref ml;
             if (env_.prop_obj(hit, "MainLight", ml) && env_.valid(ml))
             {
                 bool v = false;
-                if (env_.call_bool(ml, "IsVisible", v)) vis = v ? "1" : "0";
+                if (env_.call_bool(ml, "IsVisible", v))
+                    vis = v ? "1" : "0";
             }
-            env_.log(fmt("world.ien_apply ok=%d act=%s key=%s vis=%s", ok ? 1 : 0, want ? "light_on" : "light_off", k.c_str(), vis.c_str()));
+            env_.log(fmt("world.ien_apply ok=%d act=%s key=%s vis=%s", ok ? 1 : 0, want ? "light_on" : "light_off",
+                         k.c_str(), vis.c_str()));
             cur_val = want;
             cur_is_bool = true;
         }
@@ -2000,7 +2392,8 @@ void World::ien_receive(double now)
             std::string how = "SetEnabled";
             bool ok = false;
             bool hatch = false;
-            if (env_.flag("ienhatch", 0) == 1 && want) hatch = cls == "BP_BunkerHatch_Valve_C";
+            if (env_.flag("ienhatch", 0) == 1 && want)
+                hatch = cls == "BP_BunkerHatch_Valve_C";
             if (hatch)
             {
                 how = "HatchClick";
@@ -2018,11 +2411,12 @@ void World::ien_receive(double now)
                     ok = env_.call(hit, "SetEnabled", {Arg::boolean(want)});
                 }
             }
-            else ok = env_.call(hit, "SetEnabled", {Arg::boolean(want)});
+            else
+                ok = env_.call(hit, "SetEnabled", {Arg::boolean(want)});
             env_.call(hit, "StateChange", {});
             if (env_.flag("ienanim", 0) == 1)
             {
-                for (const char* cn : {"SkeletalMesh", "Hatch", "Mesh"})
+                for (const char *cn : {"SkeletalMesh", "Hatch", "Mesh"})
                 {
                     bool okA = env_.set_anim_door_state(hit, cn, want ? 0 : 1);
                     if (okA)
@@ -2031,9 +2425,11 @@ void World::ien_receive(double now)
                         break;
                     }
                 }
-                if (env_.call(hit, "PauseSkeletalComponent", {Arg::boolean(false)})) how += "+Unpause";
+                if (env_.call(hit, "PauseSkeletalComponent", {Arg::boolean(false)}))
+                    how += "+Unpause";
             }
-            env_.log(fmt("world.ien_apply ok=%d act=%s want=%d key=%s", ok ? 1 : 0, lf_quote(how + "+StateChange").c_str(), st == '1' ? 1 : 0, k.c_str()));
+            env_.log(fmt("world.ien_apply ok=%d act=%s want=%d key=%s", ok ? 1 : 0,
+                         lf_quote(how + "+StateChange").c_str(), st == '1' ? 1 : 0, k.c_str()));
         }
         I.seen[k] = want;
         IenApp a;
@@ -2054,24 +2450,29 @@ void World::ien_receive(double now)
             I.pm[k] = pm;
         }
     }
-    if (!lock_on()) return;
+    if (!lock_on())
+        return;
     std::vector<std::string> pk;
-    for (auto& [k, p] : I.bpend)
-        if (!bhave.count(k)) pk.push_back(k);
-    for (auto& k : pk) ien_break(k, now, &iensOnce);
+    for (auto &[k, p] : I.bpend)
+        if (!bhave.count(k))
+            pk.push_back(k);
+    for (auto &k : pk)
+        ien_break(k, now, &iensOnce);
 }
 
-bool World::ien_break(const std::string& k, double now, ListOnce* list)
+bool World::ien_break(const std::string &k, double now, ListOnce *list)
 {
-    Ien& I = ien_;
+    Ien &I = ien_;
     bool lon = lock_on();
     auto pit = I.bpend.find(k);
     bool has_pn = lon && pit != I.bpend.end();
-    if (has_pn && now - pit->second.at < (pit->second.n < 10 ? 2 : 10)) return false;
-    if (I.brk.count(k) && I.brk[k]) return true;
+    if (has_pn && now - pit->second.at < (pit->second.n < 10 ? 2 : 10))
+        return false;
+    if (I.brk.count(k) && I.brk[k])
+        return true;
     I.brk[k] = true;
     std::vector<Ref> local;
-    const std::vector<Ref>* objs = list ? &list->get(env_, "InteractableObject") : nullptr;
+    const std::vector<Ref> *objs = list ? &list->get(env_, "InteractableObject") : nullptr;
     if (!objs)
     {
         env_.list_class("InteractableObject", local);
@@ -2089,20 +2490,23 @@ bool World::ien_break(const std::string& k, double now, ListOnce* list)
             return false;
         }
         int n = (has_pn ? pit->second.n : 0) + 1;
-        if (n == 1) env_.log("world.ien_break_miss why=not_found pending=1 key=" + k);
+        if (n == 1)
+            env_.log("world.ien_break_miss why=not_found pending=1 key=" + k);
         if (n > 200)
         {
             I.bpend.erase(k);
             env_.log("world.ien_break_giveup why=not_found key=" + k);
         }
-        else I.bpend[k] = DoorPend{"b", now, n};
+        else
+            I.bpend[k] = DoorPend{"b", now, n};
         return false;
     }
     I.bpend.erase(k);
     if (qobj::skip_sync(qobj_on(), env_.quest_obj(hit)))
     {
         I.brk.erase(k);
-        if (I.qmiss.insert("b" + k).second) env_.log("world.objstate_skip why=quest_obj src=break key=" + k + " cls=" + env_.class_name(hit));
+        if (I.qmiss.insert("b" + k).second)
+            env_.log("world.objstate_skip why=quest_obj src=break key=" + k + " cls=" + env_.class_name(hit));
         return true;
     }
     std::string lk;
@@ -2120,25 +2524,29 @@ bool World::ien_break(const std::string& k, double now, ListOnce* list)
         bool rok = env_.call(hit, ev.c_str(), {});
         bool rb = false;
         bool have_rb = env_.prop_bool(hit, "bBroken", rb);
-        env_.log(fmt("world.ien_break_replay ok=%d key=%s cls=%s broken=%s", rok ? 1 : 0, k.c_str(), env_.class_name(hit).c_str(), have_rb ? (rb ? "1" : "0") : "nil"));
+        env_.log(fmt("world.ien_break_replay ok=%d key=%s cls=%s broken=%s", rok ? 1 : 0, k.c_str(),
+                     env_.class_name(hit).c_str(), have_rb ? (rb ? "1" : "0") : "nil"));
         if (have_rb && rb)
         {
             env_.call(hit, "StateChange", {});
             return true;
         }
     }
-    if (!(got && cur_broken)) ok = env_.call(hit, "SetBroken", {Arg::boolean(true)});
+    if (!(got && cur_broken))
+        ok = env_.call(hit, "SetBroken", {Arg::boolean(true)});
     env_.call(hit, "StateChange", {});
     bool nb = false;
     bool have_nb = env_.prop_bool(hit, "bBroken", nb);
-    env_.log(fmt("world.ien_break_apply ok=%d act=set_broken key=%s broken=%s", ok ? 1 : 0, k.c_str(), have_nb ? (nb ? "1" : "0") : "nil"));
+    env_.log(fmt("world.ien_break_apply ok=%d act=set_broken key=%s broken=%s", ok ? 1 : 0, k.c_str(),
+                 have_nb ? (nb ? "1" : "0") : "nil"));
     return true;
 }
 
-void World::ien_scan(double now, const Vec3& lpos)
+void World::ien_scan(double now, const Vec3 &lpos)
 {
-    Ien& I = ien_;
-    if (now - I.list_at < env_.flag("iensec", 1)) return;
+    Ien &I = ien_;
+    if (now - I.list_at < env_.flag("iensec", 1))
+        return;
     I.list_at = now;
     double rr = env_.flag("ienr", 2500);
     double r2 = rr * rr;
@@ -2148,13 +2556,18 @@ void World::ien_scan(double now, const Vec3& lpos)
     double echo = env_.flag("ienecho", 10);
     for (Ref o : objs)
     {
-        if (!env_.valid(o)) continue;
+        if (!env_.valid(o))
+            continue;
         Vec3 q;
-        if (!env_.location(o, q)) continue;
-        if (d2xy(q, lpos) > r2) continue;
-        if (qobj::skip_sync(qobj_on(), env_.quest_obj(o))) continue;
+        if (!env_.location(o, q))
+            continue;
+        if (d2xy(q, lpos) > r2)
+            continue;
+        if (qobj::skip_sync(qobj_on(), env_.quest_obj(o)))
+            continue;
         bool en = false;
-        if (!env_.prop_bool(o, "bEnabled", en)) continue;
+        if (!env_.prop_bool(o, "bEnabled", en))
+            continue;
         std::string k = key_of(q);
         bool br = false;
         bool has_br = env_.prop_bool(o, "bBroken", br);
@@ -2163,21 +2576,32 @@ void World::ien_scan(double now, const Vec3& lpos)
         {
             I.brk[k] = true;
             bool dup = false;
-            for (auto& b : I.bout) if (b.first == k) { b.second = now; dup = true; }
-            if (!dup) I.bout.push_back({k, now});
+            for (auto &b : I.bout)
+                if (b.first == k)
+                {
+                    b.second = now;
+                    dup = true;
+                }
+            if (!dup)
+                I.bout.push_back({k, now});
             env_.log("world.ien_broken key=" + k);
         }
         if (has_br && !br && bs != I.bseen.end() && bs->second)
-            nola::diag::note("D4|ien|" + k, "unbreak-not-sent", now, [&] {
-                return "world.ien_unbreak why=one_way key=" + k;
-            });
-        if (has_br) I.bseen[k] = br;
+            nola::diag::note("D4|ien|" + k, "unbreak-not-sent", now,
+                             [&] { return "world.ien_unbreak why=one_way key=" + k; });
+        if (has_br)
+            I.bseen[k] = br;
         auto sit = I.seen.find(k);
-        if (sit == I.seen.end()) { I.seen[k] = en; continue; }
+        if (sit == I.seen.end())
+        {
+            I.seen[k] = en;
+            continue;
+        }
         bool s = sit->second;
-        const IenApp* ap = nullptr;
+        const IenApp *ap = nullptr;
         auto ait = I.app.find(k);
-        if (ait != I.app.end()) ap = &ait->second;
+        if (ait != I.app.end())
+            ap = &ait->second;
         std::string foundk;
         if (s != en && !ap && keyfix)
         {
@@ -2191,14 +2615,16 @@ void World::ien_scan(double now, const Vec3& lpos)
                         for (long dz = -t; dz <= t && !ap; ++dz)
                         {
                             auto a2 = I.app.find(fmt("%s%ld,%ld,%ld", kp.c_str(), x + dx, y + dy, z + dz));
-                            if (a2 != I.app.end()) ap = &a2->second;
+                            if (a2 != I.app.end())
+                                ap = &a2->second;
                         }
             }
         }
         if (s != en && ap && now - ap->at < echo)
         {
             nola::diag::note("D4|ien|" + k, "echo-swallow", now, [&] {
-                return fmt("world.ien_echo_swallow key=%s state=%s dt_s=%.3f win_s=%.3f", k.c_str(), en ? "on" : "off", now - ap->at, echo);
+                return fmt("world.ien_echo_swallow key=%s state=%s dt_s=%.3f win_s=%.3f", k.c_str(), en ? "on" : "off",
+                           now - ap->at, echo);
             });
             I.seen[k] = en;
             continue;
@@ -2211,7 +2637,8 @@ void World::ien_scan(double now, const Vec3& lpos)
             e.en = en;
             e.at = now;
             std::string cn = env_.class_name(o);
-            if (env_.flag("ienprompt", 0) == 1 && cn.compare(0, 8, kLeverPrefix) == 0) e.mask = ien_mask(o);
+            if (env_.flag("ienprompt", 0) == 1 && cn.compare(0, 8, kLeverPrefix) == 0)
+                e.mask = ien_mask(o);
             put_out(I.out, k, std::move(e));
             env_.log(fmt("world.ien_state key=%s on=%d", k.c_str(), en ? 1 : 0));
         }
@@ -2224,21 +2651,25 @@ bool World::ien_table()
     {
         ien_logged_ = true;
         load();
-        if (tab_.have_actions) env_.log(fmt("world.ien_tab_load ok=1 file=s2u_actions.tsv classes=%d", (int)tab_.actions.size()));
-        else env_.log("world.ien_tab_load ok=0 why=missing file=s2u_actions.tsv");
+        if (tab_.have_actions)
+            env_.log(fmt("world.ien_tab_load ok=1 file=s2u_actions.tsv classes=%d", (int)tab_.actions.size()));
+        else
+            env_.log("world.ien_tab_load ok=0 why=missing file=s2u_actions.tsv");
     }
     return tab_.have_actions;
 }
 
 void World::ien_tick()
 {
-    if (env_.flag("ien", 0) != 1) return;
+    if (env_.flag("ien", 0) != 1)
+        return;
     Vec3 lpos;
     int64_t pid = 0;
-    if (!env_.local_pawn(lpos, pid)) return;
+    if (!env_.local_pawn(lpos, pid))
+        return;
     double now = env_.now();
-    Ien& I = ien_;
-    auto& aux = aux_of(this);
+    Ien &I = ien_;
+    auto &aux = aux_of(this);
     {
         std::string gkey;
         bool gopen = true;
@@ -2268,16 +2699,24 @@ void World::ien_tick()
         if (I.sess && *I.sess != sn)
         {
             int c = 0;
-            for (auto& [k, b] : I.brk)
+            for (auto &[k, b] : I.brk)
             {
                 auto bs = I.bseen.find(k);
-                if (!b || bs == I.bseen.end() || !bs->second) continue;
+                if (!b || bs == I.bseen.end() || !bs->second)
+                    continue;
                 bool dup = false;
-                for (auto& o : I.bout) if (o.first == k) { o.second = now; dup = true; }
-                if (!dup) I.bout.push_back({k, now});
+                for (auto &o : I.bout)
+                    if (o.first == k)
+                    {
+                        o.second = now;
+                        dup = true;
+                    }
+                if (!dup)
+                    I.bout.push_back({k, now});
                 ++c;
             }
-            if (c > 0) env_.log(fmt("world.ien_resend sid=%d broken=%d", sn, c));
+            if (c > 0)
+                env_.log(fmt("world.ien_resend sid=%d broken=%d", sn, c));
         }
         I.sess = sn;
     }
@@ -2286,9 +2725,12 @@ void World::ien_tick()
     qobj_tick(now);
 }
 
-bool World::qobj_on() { return env_.flag("qobjsync", 1) == 1; }
+bool World::qobj_on()
+{
+    return env_.flag("qobjsync", 1) == 1;
+}
 
-bool World::qobj_read(Ref o, qobj::ObjState& s)
+bool World::qobj_read(Ref o, qobj::ObjState &s)
 {
     bool b = false;
     s.hid = env_.prop_bool(o, "bHidden", b) && b;
@@ -2298,15 +2740,18 @@ bool World::qobj_read(Ref o, qobj::ObjState& s)
     std::vector<NamedRef> cs;
     env_.owned_components(o, "TopazScannerComponent", cs);
     int v = 0;
-    if (!cs.empty() && env_.call_int(cs[0].ref, "GetCurrentState", v)) s.st = v;
+    if (!cs.empty() && env_.call_int(cs[0].ref, "GetCurrentState", v))
+        s.st = v;
     return true;
 }
 
 void World::qobj_tick(double now)
 {
-    if (!qobj_on()) return;
-    Ien& I = ien_;
-    if (now - I.qlist_at < env_.flag("iensec", 1)) return;
+    if (!qobj_on())
+        return;
+    Ien &I = ien_;
+    if (now - I.qlist_at < env_.flag("iensec", 1))
+        return;
     I.qlist_at = now;
     std::vector<Ref> objs;
     env_.list_class("InteractableObject", objs);
@@ -2314,32 +2759,38 @@ void World::qobj_tick(double now)
     {
         for (Ref o : objs)
         {
-            if (!env_.valid(o) || !env_.quest_obj(o)) continue;
+            if (!env_.valid(o) || !env_.quest_obj(o))
+                continue;
             Vec3 q;
-            if (!env_.location(o, q)) continue;
+            if (!env_.location(o, q))
+                continue;
             std::string k = key_of(q);
             qobj::ObjState s;
             qobj_read(o, s);
             std::string e = qobj::enc(s);
             auto it = I.qst.find(k);
-            if (it != I.qst.end() && it->second == e) continue;
+            if (it != I.qst.end() && it->second == e)
+                continue;
             I.qst[k] = e;
-            env_.log(fmt("world.objstate cls=%s key=%s vis=%d active=%d broken=%d state=%d",
-                         env_.class_name(o).c_str(), k.c_str(), s.hid ? 0 : 1, s.en ? 1 : 0, s.br ? 1 : 0, s.st));
+            env_.log(fmt("world.objstate cls=%s key=%s vis=%d active=%d broken=%d state=%d", env_.class_name(o).c_str(),
+                         k.c_str(), s.hid ? 0 : 1, s.en ? 1 : 0, s.br ? 1 : 0, s.st));
         }
         return;
     }
     std::string rem;
-    if (!env_.remote("QO", rem)) return;
-    for (auto& ent : split_nonempty(rem, '|'))
+    if (!env_.remote("QO", rem))
+        return;
+    for (auto &ent : split_nonempty(rem, '|'))
     {
         std::string k;
         qobj::ObjState want;
-        if (!qobj::wire_parse(ent, k, want)) continue;
+        if (!qobj::wire_parse(ent, k, want))
+            continue;
         Ref hit = key_find(objs, k);
         if (!hit || !env_.valid(hit))
         {
-            if (I.qmiss.insert("Q" + k).second) env_.log("world.objstate_miss why=not_found pending=1 key=" + k);
+            if (I.qmiss.insert("Q" + k).second)
+                env_.log("world.objstate_miss why=not_found pending=1 key=" + k);
             continue;
         }
         qobj::ObjState have;
@@ -2347,10 +2798,11 @@ void World::qobj_tick(double now)
         std::vector<qobj::Step> calls;
         int steps = qobj::plan(have, want, calls);
         std::string how;
-        for (auto& c : calls)
+        for (auto &c : calls)
         {
             bool ok = env_.call(hit, c.fn.c_str(), {Arg::boolean(c.arg)});
-            if (!how.empty()) how += ',';
+            if (!how.empty())
+                how += ',';
             how += c.fn + "(" + tf(c.arg) + ")" + (ok ? "" : "!err");
         }
         if (steps > 0)
@@ -2360,10 +2812,12 @@ void World::qobj_tick(double now)
             int done = 0;
             for (int i = 0; i < steps && i < 5 && !cs.empty(); ++i)
             {
-                if (!env_.call(cs[0].ref, "ChangeState", {})) break;
+                if (!env_.call(cs[0].ref, "ChangeState", {}))
+                    break;
                 ++done;
             }
-            if (!how.empty()) how += ',';
+            if (!how.empty())
+                how += ',';
             how += fmt("ChangeState:%d/%d", done, steps);
         }
         qobj::ObjState after;
@@ -2372,26 +2826,29 @@ void World::qobj_tick(double now)
         auto ap = I.qapp.find(k);
         if (ap != I.qapp.end() && (how.empty() ? ap->second.rfind(base, 0) == 0 : ap->second == base + how))
         {
-            if (how.empty()) ap->second = base;
+            if (how.empty())
+                ap->second = base;
             continue;
         }
         I.qapp[k] = base + how;
         std::string cls = env_.class_name(hit);
-        env_.log(fmt("world.objstate cls=%s key=%s vis=%d active=%d broken=%d state=%d",
-                     cls.c_str(), k.c_str(), after.hid ? 0 : 1, after.en ? 1 : 0, after.br ? 1 : 0, after.st) +
+        env_.log(fmt("world.objstate cls=%s key=%s vis=%d active=%d broken=%d state=%d", cls.c_str(), k.c_str(),
+                     after.hid ? 0 : 1, after.en ? 1 : 0, after.br ? 1 : 0, after.st) +
                  (how.empty() ? std::string(" match=host") : " via=" + lf_quote(how) + " host=" + qobj::enc(want)));
     }
 }
 
 std::string World::out_qo()
 {
-    Ien& I = ien_;
-    if (!qobj_on() || !env_.is_host() || I.qst.empty()) return std::string();
+    Ien &I = ien_;
+    if (!qobj_on() || !env_.is_host() || I.qst.empty())
+        return std::string();
     std::string s = "#QO:";
     bool first = true;
-    for (auto& [k, e] : I.qst)
+    for (auto &[k, e] : I.qst)
     {
-        if (!first) s += '|';
+        if (!first)
+            s += '|';
         first = false;
         s += k + ";" + e;
     }
@@ -2400,12 +2857,12 @@ std::string World::out_qo()
 
 std::string World::out_p()
 {
-    Ien& I = ien_;
+    Ien &I = ien_;
     double now = env_.now();
     double hold = env_.flag("ienhold", 6);
     std::vector<std::string> t;
     std::vector<IenOut> keep;
-    for (auto& e : I.out)
+    for (auto &e : I.out)
     {
         if (now - e.at < hold)
         {
@@ -2415,109 +2872,139 @@ std::string World::out_p()
     }
     I.out = std::move(keep);
     std::vector<std::pair<std::string, double>> bk;
-    for (auto& b : I.bout)
+    for (auto &b : I.bout)
     {
-        if (now - b.second < hold) { t.push_back(b.first + ";b"); bk.push_back(b); }
+        if (now - b.second < hold)
+        {
+            t.push_back(b.first + ";b");
+            bk.push_back(b);
+        }
     }
     I.bout = std::move(bk);
-    if (t.empty()) return std::string();
+    if (t.empty())
+        return std::string();
     std::string s = "#P:";
-    for (size_t i = 0; i < t.size(); ++i) { if (i) s += '|'; s += t[i]; }
+    for (size_t i = 0; i < t.size(); ++i)
+    {
+        if (i)
+            s += '|';
+        s += t[i];
+    }
     return s;
 }
 
 void World::anom_tick()
 {
-    if (env_.flag("anomsync", 0) != 1) return;
-    Anom& A = anom_;
+    if (env_.flag("anomsync", 0) != 1)
+        return;
+    Anom &A = anom_;
     if (!anom_logged_)
     {
         anom_logged_ = true;
         load();
-        if (tab_.have_anomaly) env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
-        else env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
+        if (tab_.have_anomaly)
+            env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
+        else
+            env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
     }
     Vec3 pp;
     int64_t pid = 0;
-    if (!env_.local_pawn(pp, pid)) return;
+    if (!env_.local_pawn(pp, pid))
+        return;
     {
         bool changed = false;
         if (!A.lastPid || *A.lastPid != pid)
         {
-            if (A.lastPid) changed = true;
+            if (A.lastPid)
+                changed = true;
             A.lastPid = pid;
         }
         std::string lvl;
         if (env_.level_name(lvl))
         {
-            if (A.lastLevel && *A.lastLevel != lvl) changed = true;
+            if (A.lastLevel && *A.lastLevel != lvl)
+                changed = true;
             A.lastLevel = lvl;
         }
-        if (changed) env_.clicker_cache_invalidate();
+        if (changed)
+            env_.clicker_cache_invalidate();
     }
     double now = env_.now();
     if (tab_.have_anomaly)
     {
-    const bool movedFar = !A.hasScanPos ||
-        ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) + (pp.y - A.scanPos.y) * (pp.y - A.scanPos.y) + (pp.z - A.scanPos.z) * (pp.z - A.scanPos.z)) > 1000.0 * 1000.0;
-    if (now >= A.list_at || movedFar)
-    {
-        A.list_at = now + 4;
-        A.hasScanPos = true;
-        A.scanPos = pp;
-        double R = env_.flag("anomr", 6000);
-        std::vector<AnomEnt> L;
-        std::vector<Ref> objs;
-        env_.list_class("Anomaly", objs);
-        for (Ref o : objs)
+        const bool movedFar = !A.hasScanPos || ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) +
+                                                (pp.y - A.scanPos.y) * (pp.y - A.scanPos.y) +
+                                                (pp.z - A.scanPos.z) * (pp.z - A.scanPos.z)) > 1000.0 * 1000.0;
+        if (now >= A.list_at || movedFar)
         {
-            if (!env_.valid(o)) continue;
-            std::string c = first_token(env_.full_name(o));
-            auto row = tab_.anomaly.find(c);
-            if (row == tab_.anomaly.end()) continue;
-            Vec3 q;
-            if (!env_.location(o, q)) continue;
-            if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) >= R * R) continue;
-            Vec3 s{1, 1, 1};
-            Vec3 s2;
-            if (env_.call_vec(o, "GetActorScale3D", s2)) s = s2;
-            AnomEnt a;
-            a.key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
-            a.cls = c;
-            a.x = q.x;
-            a.y = q.y;
-            a.z = q.z;
-            a.r = row->second.r * std::max(s.x, s.y);
-            a.h = row->second.h * s.z;
-            a.cd = std::max((double)row->second.cd, env_.flag("anomcd", 3));
-            L.push_back(a);
+            A.list_at = now + 4;
+            A.hasScanPos = true;
+            A.scanPos = pp;
+            double R = env_.flag("anomr", 6000);
+            std::vector<AnomEnt> L;
+            std::vector<Ref> objs;
+            env_.list_class("Anomaly", objs);
+            for (Ref o : objs)
+            {
+                if (!env_.valid(o))
+                    continue;
+                std::string c = first_token(env_.full_name(o));
+                auto row = tab_.anomaly.find(c);
+                if (row == tab_.anomaly.end())
+                    continue;
+                Vec3 q;
+                if (!env_.location(o, q))
+                    continue;
+                if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) >= R * R)
+                    continue;
+                Vec3 s{1, 1, 1};
+                Vec3 s2;
+                if (env_.call_vec(o, "GetActorScale3D", s2))
+                    s = s2;
+                AnomEnt a;
+                a.key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
+                a.cls = c;
+                a.x = q.x;
+                a.y = q.y;
+                a.z = q.z;
+                a.r = row->second.r * std::max(s.x, s.y);
+                a.h = row->second.h * s.z;
+                a.cd = std::max((double)row->second.cd, env_.flag("anomcd", 3));
+                L.push_back(a);
+            }
+            A.list = std::move(L);
         }
-        A.list = std::move(L);
-    }
-    for (auto& a : A.list)
-    {
-        bool inside = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) <= a.r * a.r && std::fabs(pp.z - a.z) <= std::max(a.h, 200.0);
-        auto st = A.sent.find(a.key);
-        double last = st == A.sent.end() ? -1e9 : st->second;
-        const bool isClicker = a.cls.find("Clicker") != std::string::npos;
-        if (!isClicker && inside && !A.inside.count(a.key) && now - last >= a.cd)
+        for (auto &a : A.list)
         {
-            A.sent[a.key] = now;
-            ++A.seq;
-            std::string e = fmt("%d;%s;%s", A.seq, a.cls.c_str(), a.key.c_str());
-            A.out.push_back(AnomOut{e, now + 3});
-            env_.log("world.anom_enter ent=" + e);
+            bool inside = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) <= a.r * a.r &&
+                          std::fabs(pp.z - a.z) <= std::max(a.h, 200.0);
+            auto st = A.sent.find(a.key);
+            double last = st == A.sent.end() ? -1e9 : st->second;
+            const bool isClicker = a.cls.find("Clicker") != std::string::npos;
+            if (!isClicker && inside && !A.inside.count(a.key) && now - last >= a.cd)
+            {
+                A.sent[a.key] = now;
+                ++A.seq;
+                std::string e = fmt("%d;%s;%s", A.seq, a.cls.c_str(), a.key.c_str());
+                A.out.push_back(AnomOut{e, now + 3});
+                env_.log("world.anom_enter ent=" + e);
+            }
+            if (inside)
+                A.inside[a.key] = true;
+            else
+                A.inside.erase(a.key);
         }
-        if (inside) A.inside[a.key] = true;
-        else A.inside.erase(a.key);
-    }
     }
     if (nola::diag::enabled())
     {
-        const AnomEnt* z = nullptr;
-        for (auto& a : A.list)
-            if (A.inside.count(a.key)) { z = &a; break; }
-        const char* cause = z ? "inside" : "outside";
+        const AnomEnt *z = nullptr;
+        for (auto &a : A.list)
+            if (A.inside.count(a.key))
+            {
+                z = &a;
+                break;
+            }
+        const char *cause = z ? "inside" : "outside";
         if (now - A.diagAt >= 1.0 || cause != A.diagCause)
         {
             A.diagAt = now;
@@ -2531,18 +3018,26 @@ void World::anom_tick()
                 for (Ref o : objs)
                 {
                     Vec3 q;
-                    if (!env_.valid(o) || !env_.location(o, q)) continue;
-                    if ((q.x - z->x) * (q.x - z->x) + (q.y - z->y) * (q.y - z->y) + (q.z - z->z) * (q.z - z->z) <= 300.0 * 300.0) ++art;
+                    if (!env_.valid(o) || !env_.location(o, q))
+                        continue;
+                    if ((q.x - z->x) * (q.x - z->x) + (q.y - z->y) * (q.y - z->y) + (q.z - z->z) * (q.z - z->z) <=
+                        300.0 * 300.0)
+                        ++art;
                 }
                 artSrc = "scan";
             }
             // Windows FILETIME ms (1601 epoch) to match x0::wall_ms() / Session::tb_.wall0.
-            const long long wms =
-                (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 11644473600000LL;
+            const long long wms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::system_clock::now().time_since_epoch())
+                                      .count() +
+                                  11644473600000LL;
             nola::diag::note("ANOM|zone|" + (z ? z->key : std::string("none")), cause, now, [&] {
-                return "world.anom_zone zone=" + (z ? z->key : std::string("none")) + " actor=" + (z ? z->cls : std::string("-")) + " class=" + (z ? z->cls : std::string("-")) +
-                       " host_active=" + ((env_.is_host() && z) ? "1" : "0") + " client_active=" + ((!env_.is_host() && z) ? "1" : "0") +
-                       " pos=" + fmt("%.0f,%.0f,%.0f", pp.x, pp.y, pp.z) + " artifact_count=" + std::to_string(art) + " source=" + artSrc + nola::time::st(wms);
+                return "world.anom_zone zone=" + (z ? z->key : std::string("none")) +
+                       " actor=" + (z ? z->cls : std::string("-")) + " class=" + (z ? z->cls : std::string("-")) +
+                       " host_active=" + ((env_.is_host() && z) ? "1" : "0") +
+                       " client_active=" + ((!env_.is_host() && z) ? "1" : "0") +
+                       " pos=" + fmt("%.0f,%.0f,%.0f", pp.x, pp.y, pp.z) + " artifact_count=" + std::to_string(art) +
+                       " source=" + artSrc + nola::time::st(wms);
             });
         }
     }
@@ -2551,46 +3046,56 @@ void World::anom_tick()
         for (int v = 0; v < env_.views(); ++v)
         {
             std::string rv;
-            if (!env_.view_loopback(v) && env_.remote_view("AN", rv, v)) anom_recv(rv, v == 0 ? std::string() : std::to_string(v) + "/", now);
+            if (!env_.view_loopback(v) && env_.remote_view("AN", rv, v))
+                anom_recv(rv, v == 0 ? std::string() : std::to_string(v) + "/", now);
         }
     }
     else
     {
         bool echo = env_.peer_loopback();
         std::string rem;
-        if (!echo && env_.remote("AN", rem)) anom_recv(rem, std::string(), now);
+        if (!echo && env_.remote("AN", rem))
+            anom_recv(rem, std::string(), now);
     }
     for (auto it = A.seen.begin(); it != A.seen.end();)
     {
-        if (now - it->second > 30) it = A.seen.erase(it);
-        else ++it;
+        if (now - it->second > 30)
+            it = A.seen.erase(it);
+        else
+            ++it;
     }
     for (auto it = A.forcedUntil.begin(); it != A.forcedUntil.end();)
     {
-        if (now >= it->second) it = A.forcedUntil.erase(it);
-        else ++it;
+        if (now >= it->second)
+            it = A.forcedUntil.erase(it);
+        else
+            ++it;
     }
-    A.clickerSent.erase(
-        std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
-                       [now](const ClickerSent& s) { return now - s.at >= 1.0; }),
-        A.clickerSent.end());
+    A.clickerSent.erase(std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
+                                       [now](const ClickerSent &s) { return now - s.at >= 1.0; }),
+                        A.clickerSent.end());
 }
 
-void World::anom_clicker_hit(const Vec3& q)
+void World::anom_clicker_hit(const Vec3 &q)
 {
-    if (env_.flag("anomsync", 0) != 1) return;
-    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return;
-    Anom& A = anom_;
+    if (env_.flag("anomsync", 0) != 1)
+        return;
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z))
+        return;
+    Anom &A = anom_;
     if (!anom_logged_)
     {
         anom_logged_ = true;
         load();
-        if (tab_.have_anomaly) env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
-        else env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
+        if (tab_.have_anomaly)
+            env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
+        else
+            env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
     }
     Vec3 pp;
     int64_t pid = 0;
-    if (!env_.local_pawn(pp, pid)) return;
+    if (!env_.local_pawn(pp, pid))
+        return;
     const double dx = q.x - pp.x, dy = q.y - pp.y, dz = q.z - pp.z;
     const double d2 = dx * dx + dy * dy + dz * dz;
     const bool nearPlayer = d2 <= 1500.0 * 1500.0;
@@ -2604,14 +3109,14 @@ void World::anom_clicker_hit(const Vec3& q)
     double now = env_.now();
     constexpr double kClickerDedupSec = 0.3;
     constexpr double kClickerDedupR2 = 150.0 * 150.0;
-    A.clickerSent.erase(
-        std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
-                       [now](const ClickerSent& s) { return now - s.at >= kClickerDedupSec; }),
-        A.clickerSent.end());
-    for (const auto& s : A.clickerSent)
+    A.clickerSent.erase(std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
+                                       [now](const ClickerSent &s) { return now - s.at >= kClickerDedupSec; }),
+                        A.clickerSent.end());
+    for (const auto &s : A.clickerSent)
     {
         const double cx = s.x - q.x, cy = s.y - q.y, cz = s.z - q.z;
-        if (cx * cx + cy * cy + cz * cz <= kClickerDedupR2) return;
+        if (cx * cx + cy * cy + cz * cz <= kClickerDedupR2)
+            return;
     }
     A.clickerSent.push_back(ClickerSent{q.x, q.y, q.z, now});
     ++A.seq;
@@ -2626,8 +3131,8 @@ void World::anom_clicker_hit(const Vec3& q)
         A.clickerTxLogAt = now;
         A.clickerTxLogSup = 0;
         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-        env_.log(fmt("world.anom_clicker_tx ent=%s dist_cm=%.0f bolt=%d%s",
-                     e.c_str(), std::sqrt(d2), nearBolt ? 1 : 0, supStr.c_str()));
+        env_.log(fmt("world.anom_clicker_tx ent=%s dist_cm=%.0f bolt=%d%s", e.c_str(), std::sqrt(d2), nearBolt ? 1 : 0,
+                     supStr.c_str()));
     }
     else
     {
@@ -2635,17 +3140,21 @@ void World::anom_clicker_hit(const Vec3& q)
     }
 }
 
-void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
+void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
 {
-    if (env_.flag("anomsync", 0) != 1) return;
-    if (!env_.valid(actor)) return;
-    Anom& A = anom_;
+    if (env_.flag("anomsync", 0) != 1)
+        return;
+    if (!env_.valid(actor))
+        return;
+    Anom &A = anom_;
     if (!anom_logged_)
     {
         anom_logged_ = true;
         load();
-        if (tab_.have_anomaly) env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
-        else env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
+        if (tab_.have_anomaly)
+            env_.log(fmt("world.anom_tab ok=1 file=s2u_anomaly.tsv rows=%d", (int)tab_.anomaly.size()));
+        else
+            env_.log("world.anom_tab ok=0 why=missing file=s2u_anomaly.tsv");
     }
     double now = env_.now();
     uint64_t rawId = env_.actor_addr(actor);
@@ -2661,9 +3170,11 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
         }
     }
     std::string fn = env_.full_name(actor);
-    if (fn.empty() || fn.find("Default__") != std::string::npos) return;
+    if (fn.empty() || fn.find("Default__") != std::string::npos)
+        return;
     std::string c = first_token(fn);
-    if (c.empty() || !all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")) return;
+    if (c.empty() || !all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"))
+        return;
     if (c.find("Clicker") != std::string::npos || env_.class_chain_has(actor, "ClickerAnomaly", 4))
         return;
     auto it = tab_.anomaly.find(c);
@@ -2674,9 +3185,11 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
     }
     Vec3 pp;
     int64_t pid = 0;
-    if (!env_.local_pawn(pp, pid)) return;
+    if (!env_.local_pawn(pp, pid))
+        return;
     Vec3 q;
-    if (!env_.location(actor, q)) return;
+    if (!env_.location(actor, q))
+        return;
     const double d2 = (q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) + (q.z - pp.z) * (q.z - pp.z);
     const bool nearPlayer = d2 <= 1500.0 * 1500.0;
     const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
@@ -2711,12 +3224,15 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
     double cd = std::max((double)row.cd, env_.flag("anomcd", 3));
     std::string key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
     auto st = A.sent.find(key);
-    if (st != A.sent.end() && now - st->second < cd) return;
+    if (st != A.sent.end() && now - st->second < cd)
+        return;
     A.sent[key] = now;
     ++A.seq;
     ++A.hookTx;
-    if (is_active_state) ++A.stats.active_tx;
-    else ++A.stats.act_tx;
+    if (is_active_state)
+        ++A.stats.active_tx;
+    else
+        ++A.stats.act_tx;
     std::string e = fmt("%d;%s;%s", A.seq, c.c_str(), key.c_str());
     A.out.push_back(AnomOut{e, now + 3});
     if (now - A.hookTxLogAt >= 0.2)
@@ -2725,8 +3241,8 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
         A.hookTxLogAt = now;
         A.hookTxLogSup = 0;
         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-        env_.log(fmt("world.anom_hook_tx src=%s ent=%s dist_cm=%.0f bolt=%d%s",
-                     src && *src ? src : "unknown", e.c_str(), std::sqrt(d2), nearBolt ? 1 : 0, supStr.c_str()));
+        env_.log(fmt("world.anom_hook_tx src=%s ent=%s dist_cm=%.0f bolt=%d%s", src && *src ? src : "unknown",
+                     e.c_str(), std::sqrt(d2), nearBolt ? 1 : 0, supStr.c_str()));
     }
     else
     {
@@ -2734,26 +3250,34 @@ void World::anom_on_activate(Ref actor, const char* src, bool is_active_state)
     }
 }
 
-void World::anom_recv(const std::string& rem, const std::string& pre, double now)
+void World::anom_recv(const std::string &rem, const std::string &pre, double now)
 {
-    Anom& A = anom_;
+    Anom &A = anom_;
     ListOnce anomsOnce;
     {
-        for (auto& ent : split_nonempty(rem, '|'))
+        for (auto &ent : split_nonempty(rem, '|'))
         {
-            if (A.seen.count(pre + ent)) continue;
+            if (A.seen.count(pre + ent))
+                continue;
             A.seen[pre + ent] = now;
             auto f = split(ent, ';');
-            if (f.size() != 3) continue;
+            if (f.size() != 3)
+                continue;
             long seq;
-            if (!parse_long(f[0], seq) || !all_of_set(f[0], "0123456789")) continue;
-            const std::string& c = f[1];
-            if (!all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")) continue;
+            if (!parse_long(f[0], seq) || !all_of_set(f[0], "0123456789"))
+                continue;
+            const std::string &c = f[1];
+            if (!all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"))
+                continue;
             auto p = split(f[2], ',');
-            if (p.size() != 3) continue;
+            if (p.size() != 3)
+                continue;
             long lx, ly, lz;
-            if (!all_of_set(p[0], "-0123456789") || !all_of_set(p[1], "-0123456789") || !all_of_set(p[2], "-0123456789")) continue;
-            if (!parse_long(p[0], lx) || !parse_long(p[1], ly) || !parse_long(p[2], lz)) continue;
+            if (!all_of_set(p[0], "-0123456789") || !all_of_set(p[1], "-0123456789") ||
+                !all_of_set(p[2], "-0123456789"))
+                continue;
+            if (!parse_long(p[0], lx) || !parse_long(p[1], ly) || !parse_long(p[2], lz))
+                continue;
             double x = (double)lx, y = (double)ly, z = (double)lz;
             AnomalyRow row{3, 200, 250, c};
             auto it = tab_.anomaly.find(c);
@@ -2770,14 +3294,14 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             if (isClicker)
             {
                 if (unlisted && A.unseenLogged.insert(c).second)
-                    env_.log(fmt("world.anom_unlisted src=recv cls=%s cooldown_s=%d height_cm=%d radius_cm=%d", c.c_str(), row.cd, row.h, row.r));
+                    env_.log(fmt("world.anom_unlisted src=recv cls=%s cooldown_s=%d height_cm=%d radius_cm=%d",
+                                 c.c_str(), row.cd, row.h, row.r));
                 const Vec3 loc{x, y, z};
                 Vec3 pp;
                 int64_t pid = 0;
                 const bool havePawn = env_.local_pawn(pp, pid);
-                const double pd2 = havePawn
-                    ? ((x - pp.x) * (x - pp.x) + (y - pp.y) * (y - pp.y) + (z - pp.z) * (z - pp.z))
-                    : 0.0;
+                const double pd2 =
+                    havePawn ? ((x - pp.x) * (x - pp.x) + (y - pp.y) * (y - pp.y) + (z - pp.z) * (z - pp.z)) : 0.0;
                 if (havePawn && pd2 > 4500.0 * 4500.0)
                 {
                     ++A.rxMiss;
@@ -2811,7 +3335,8 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                         A.clickerRxLogSup = 0;
                         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
                         env_.log(fmt("world.anom_clicker_rx ok=%d src=cached ent=%s fx=%d sfx=%d dist_cm=%.0f%s",
-                                     (fxOk || sfxOk) ? 1 : 0, ent.c_str(), fxOk ? 1 : 0, sfxOk ? 1 : 0, std::sqrt(pd2), supStr.c_str()));
+                                     (fxOk || sfxOk) ? 1 : 0, ent.c_str(), fxOk ? 1 : 0, sfxOk ? 1 : 0, std::sqrt(pd2),
+                                     supStr.c_str()));
                     }
                     else
                     {
@@ -2821,16 +3346,23 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 }
                 Ref best;
                 double bd = 4000.0 * 4000.0;
-                const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
+                const std::vector<Ref> &objs = anomsOnce.get(env_, "Anomaly");
                 for (Ref o : objs)
                 {
-                    if (!env_.valid(o)) continue;
+                    if (!env_.valid(o))
+                        continue;
                     std::string oc = first_token(env_.full_name(o));
-                    if (oc != c && !env_.class_chain_has(o, "ClickerAnomaly", 4)) continue;
+                    if (oc != c && !env_.class_chain_has(o, "ClickerAnomaly", 4))
+                        continue;
                     Vec3 q;
-                    if (!env_.location(o, q)) continue;
+                    if (!env_.location(o, q))
+                        continue;
                     double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
-                    if (d < bd) { best = o; bd = d; }
+                    if (d < bd)
+                    {
+                        best = o;
+                        bd = d;
+                    }
                 }
                 if (!best)
                 {
@@ -2856,8 +3388,8 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                     if (now - A.clickerRxLogAt >= 1.0)
                     {
                         A.clickerRxLogAt = now;
-                        env_.log(fmt("world.anom_clicker_rx ok=0 why=no_assets ent=%s no_asset_drop=%d",
-                                     ent.c_str(), A.stats.no_asset_drop));
+                        env_.log(fmt("world.anom_clicker_rx ok=0 why=no_assets ent=%s no_asset_drop=%d", ent.c_str(),
+                                     A.stats.no_asset_drop));
                     }
                     continue;
                 }
@@ -2881,7 +3413,8 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                     A.clickerRxLogSup = 0;
                     std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
                     env_.log(fmt("world.anom_clicker_rx ok=%d src=field ent=%s fx=%d sfx=%d field_cm=%.0f%s",
-                                 (fxOk || sfxOk) ? 1 : 0, ent.c_str(), fxOk ? 1 : 0, sfxOk ? 1 : 0, std::sqrt(bd), supStr.c_str()));
+                                 (fxOk || sfxOk) ? 1 : 0, ent.c_str(), fxOk ? 1 : 0, sfxOk ? 1 : 0, std::sqrt(bd),
+                                 supStr.c_str()));
                 }
                 else
                 {
@@ -2891,34 +3424,55 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
             }
             const double matchR = 300.0;
             bool mine = false;
-            for (auto& [k, t] : A.sent)
+            for (auto &[k, t] : A.sent)
             {
                 size_t cm = k.find(',');
-                if (cm == std::string::npos) continue;
+                if (cm == std::string::npos)
+                    continue;
                 size_t c2 = k.find(',', cm + 1);
-                std::string xs = k.substr(0, cm), ys = k.substr(cm + 1, c2 == std::string::npos ? std::string::npos : c2 - cm - 1);
+                std::string xs = k.substr(0, cm),
+                            ys = k.substr(cm + 1, c2 == std::string::npos ? std::string::npos : c2 - cm - 1);
                 long kx, ky;
-                if (!parse_long(xs, kx) || !parse_long(ys, ky)) continue;
-                if (now - t < 3 && ((double)kx - x) * ((double)kx - x) + ((double)ky - y) * ((double)ky - y) < matchR * matchR) mine = true;
+                if (!parse_long(xs, kx) || !parse_long(ys, ky))
+                    continue;
+                if (now - t < 3 &&
+                    ((double)kx - x) * ((double)kx - x) + ((double)ky - y) * ((double)ky - y) < matchR * matchR)
+                    mine = true;
             }
-            if (mine) { env_.log("world.anom_rx ok=0 why=echo ent=" + ent); continue; }
+            if (mine)
+            {
+                env_.log("world.anom_rx ok=0 why=echo ent=" + ent);
+                continue;
+            }
             Ref best;
             double bd = matchR * matchR;
             double nearestCls2 = -1.0;
             double nearestAny2 = -1.0;
             std::string nearestAnyCls;
-            const std::vector<Ref>& objs = anomsOnce.get(env_, "Anomaly");
+            const std::vector<Ref> &objs = anomsOnce.get(env_, "Anomaly");
             for (Ref o : objs)
             {
-                if (!env_.valid(o)) continue;
+                if (!env_.valid(o))
+                    continue;
                 std::string oc = first_token(env_.full_name(o));
                 Vec3 q;
-                if (!env_.location(o, q)) continue;
+                if (!env_.location(o, q))
+                    continue;
                 double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
-                if (nearestAny2 < 0 || d < nearestAny2) { nearestAny2 = d; nearestAnyCls = oc; }
-                if (oc != c) continue;
-                if (nearestCls2 < 0 || d < nearestCls2) nearestCls2 = d;
-                if (d < bd) { best = o; bd = d; }
+                if (nearestAny2 < 0 || d < nearestAny2)
+                {
+                    nearestAny2 = d;
+                    nearestAnyCls = oc;
+                }
+                if (oc != c)
+                    continue;
+                if (nearestCls2 < 0 || d < nearestCls2)
+                    nearestCls2 = d;
+                if (d < bd)
+                {
+                    best = o;
+                    bd = d;
+                }
             }
             if (unlisted)
             {
@@ -2942,35 +3496,49 @@ void World::anom_recv(const std::string& rem, const std::string& pre, double now
                 env_.note_anom_quiet(x, y, A.quiet.r, A.quiet.until);
                 uint64_t rawId = env_.actor_addr(best);
                 uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(best));
-                if (aid) A.forcedUntil[aid] = now + 5.0;
+                if (aid)
+                    A.forcedUntil[aid] = now + 5.0;
                 bool ok = env_.call(best, "ForceActivateOnce", {});
-                if (ok) { ++A.rxOk; ++A.stats.act_rx; }
-                else { ++A.rxMiss; ++A.stats.rx_miss; }
-                env_.log(fmt("world.anom_rx ok=%d act=force_activate ent=%s dist_cm=%.0f", ok ? 1 : 0, ent.c_str(), std::sqrt(bd)));
+                if (ok)
+                {
+                    ++A.rxOk;
+                    ++A.stats.act_rx;
+                }
+                else
+                {
+                    ++A.rxMiss;
+                    ++A.stats.rx_miss;
+                }
+                env_.log(fmt("world.anom_rx ok=%d act=force_activate ent=%s dist_cm=%.0f", ok ? 1 : 0, ent.c_str(),
+                             std::sqrt(bd)));
             }
             else
             {
                 ++A.rxMiss;
                 ++A.stats.rx_miss;
                 std::string distStr = nearestCls2 >= 0
-                    ? fmt("nearest_cm=%.0f", std::sqrt(nearestCls2))
-                    : (nearestAny2 >= 0 ? fmt("nearest=none_same_cls any_cls=%s any_cm=%.0f", nearestAnyCls.c_str(), std::sqrt(nearestAny2))
-                                        : std::string("nearest=none"));
-                env_.log(fmt("world.anom_rx ok=0 why=not_found ent=%s radius_cm=%.0f %s", ent.c_str(), matchR, distStr.c_str()));
+                                          ? fmt("nearest_cm=%.0f", std::sqrt(nearestCls2))
+                                          : (nearestAny2 >= 0 ? fmt("nearest=none_same_cls any_cls=%s any_cm=%.0f",
+                                                                    nearestAnyCls.c_str(), std::sqrt(nearestAny2))
+                                                              : std::string("nearest=none"));
+                env_.log(fmt("world.anom_rx ok=0 why=not_found ent=%s radius_cm=%.0f %s", ent.c_str(), matchR,
+                             distStr.c_str()));
             }
         }
     }
 }
 
-std::vector<std::string> ViewMerge::merge(const std::vector<std::vector<std::pair<std::string, std::string>>>& per, double now)
+std::vector<std::string> ViewMerge::merge(const std::vector<std::vector<std::pair<std::string, std::string>>> &per,
+                                          double now)
 {
     std::set<std::pair<std::string, int>> live;
     for (int v = 0; v < (int)per.size(); ++v)
-        for (const auto& [k, e] : per[(size_t)v])
+        for (const auto &[k, e] : per[(size_t)v])
         {
-            auto& slot = m[k];
+            auto &slot = m[k];
             auto it = slot.find(v);
-            if (it == slot.end() || it->second.first != e) slot[v] = {e, now};
+            if (it == slot.end() || it->second.first != e)
+                slot[v] = {e, now};
             live.emplace(k, v);
         }
     std::vector<std::string> out;
@@ -2978,22 +3546,32 @@ std::vector<std::string> ViewMerge::merge(const std::vector<std::vector<std::pai
     {
         for (auto s = it->second.begin(); s != it->second.end();)
         {
-            if (!live.count({it->first, s->first})) s = it->second.erase(s);
-            else ++s;
+            if (!live.count({it->first, s->first}))
+                s = it->second.erase(s);
+            else
+                ++s;
         }
-        if (it->second.empty()) { it = m.erase(it); continue; }
-        const std::pair<std::string, double>* best = nullptr;
-        for (const auto& [v, e] : it->second)
-            if (!best || e.second > best->second) best = &e;
+        if (it->second.empty())
+        {
+            it = m.erase(it);
+            continue;
+        }
+        const std::pair<std::string, double> *best = nullptr;
+        for (const auto &[v, e] : it->second)
+            if (!best || e.second > best->second)
+                best = &e;
         out.push_back(best->first);
         ++it;
     }
     return out;
 }
 
-bool World::mc_on() { return env_.views() > 1 && env_.flag("mcworld", 1) == 1; }
+bool World::mc_on()
+{
+    return env_.views() > 1 && env_.flag("mcworld", 1) == 1;
+}
 
-bool World::rem_merge(const char* tag, std::string& out, ViewMerge& vm, bool door)
+bool World::rem_merge(const char *tag, std::string &out, ViewMerge &vm, bool door)
 {
     out.clear();
     bool any = false;
@@ -3001,34 +3579,46 @@ bool World::rem_merge(const char* tag, std::string& out, ViewMerge& vm, bool doo
     for (int v = 0; v < env_.views(); ++v)
     {
         std::string s;
-        if (!env_.remote_view(tag, s, v)) continue;
+        if (!env_.remote_view(tag, s, v))
+            continue;
         any = true;
-        for (auto& ent : split_nonempty(s, '|'))
+        for (auto &ent : split_nonempty(s, '|'))
         {
             size_t sc = door ? ent.rfind(';') : ent.find(';');
-            if (sc == std::string::npos) continue;
+            if (sc == std::string::npos)
+                continue;
             std::string k = ent.substr(0, sc);
-            if (!door && sc + 1 < ent.size() && ent[sc + 1] == 'b') k += "#b";
-            if (door && sc + 1 < ent.size() && (ent[sc + 1] == 'u' || ent[sc + 1] == 'l')) k += std::string("#") + ent[sc + 1];
+            if (!door && sc + 1 < ent.size() && ent[sc + 1] == 'b')
+                k += "#b";
+            if (door && sc + 1 < ent.size() && (ent[sc + 1] == 'u' || ent[sc + 1] == 'l'))
+                k += std::string("#") + ent[sc + 1];
             per[(size_t)v].push_back({k, ent});
         }
     }
     std::vector<std::string> m = vm.merge(per, env_.now());
-    for (size_t i = 0; i < m.size(); ++i) { if (i) out += '|'; out += m[i]; }
+    for (size_t i = 0; i < m.size(); ++i)
+    {
+        if (i)
+            out += '|';
+        out += m[i];
+    }
     return any;
 }
 
-bool World::rem_union(const char* tag, std::string& out)
+bool World::rem_union(const char *tag, std::string &out)
 {
     out.clear();
     bool any = false;
     for (int v = 0; v < env_.views(); ++v)
     {
         std::string s;
-        if (!env_.remote_view(tag, s, v)) continue;
+        if (!env_.remote_view(tag, s, v))
+            continue;
         any = true;
-        if (s.empty()) continue;
-        if (!out.empty()) out += '|';
+        if (s.empty())
+            continue;
+        if (!out.empty())
+            out += '|';
         out += s;
     }
     return any;
@@ -3037,51 +3627,72 @@ bool World::rem_union(const char* tag, std::string& out)
 int World::sessions_all()
 {
     int n = 0;
-    for (int v = 0; v < env_.views(); ++v) n += env_.view_sessions(v);
+    for (int v = 0; v < env_.views(); ++v)
+        n += env_.view_sessions(v);
     return n;
 }
 
 std::string World::out_an()
 {
-    Anom& A = anom_;
-    if (env_.flag("anomsync", 0) != 1) return std::string();
+    Anom &A = anom_;
+    if (env_.flag("anomsync", 0) != 1)
+        return std::string();
     double now = env_.now();
     std::vector<std::string> r;
     std::vector<AnomOut> keep;
-    for (auto& o : A.out)
-        if (now < o.until) { r.push_back(o.e); keep.push_back(o); }
+    for (auto &o : A.out)
+        if (now < o.until)
+        {
+            r.push_back(o.e);
+            keep.push_back(o);
+        }
     A.out = std::move(keep);
-    while (r.size() > 10) r.erase(r.begin());
-    if (r.empty()) return std::string();
+    while (r.size() > 10)
+        r.erase(r.begin());
+    if (r.empty())
+        return std::string();
     std::string s = "#AN:";
-    for (size_t i = 0; i < r.size(); ++i) { if (i) s += '|'; s += r[i]; }
+    for (size_t i = 0; i < r.size(); ++i)
+    {
+        if (i)
+            s += '|';
+        s += r[i];
+    }
     return s;
 }
 
 bool World::anom_quiet(double x, double y)
 {
-    const AnomQuiet& q = anom_.quiet;
-    if (env_.now() >= q.until) return false;
+    const AnomQuiet &q = anom_.quiet;
+    if (env_.now() >= q.until)
+        return false;
     return (x - q.x) * (x - q.x) + (y - q.y) * (y - q.y) < q.r * q.r;
 }
 
 #if defined(S2X_DEVCMD)
-void World::census(std::vector<CenRow>& out) const
+void World::census(std::vector<CenRow> &out) const
 {
-    for (auto& [k, s] : door_.seen) out.push_back({"door", k, s.open ? 1 : 0});
-    for (auto& [k, s] : door_.lseen) out.push_back({"lock", k, s.locked ? 1 : 0});
-    for (auto& k : dobj_.broken) out.push_back({"broken", k, 1});
+    for (auto &[k, s] : door_.seen)
+        out.push_back({"door", k, s.open ? 1 : 0});
+    for (auto &[k, s] : door_.lseen)
+        out.push_back({"lock", k, s.locked ? 1 : 0});
+    for (auto &k : dobj_.broken)
+        out.push_back({"broken", k, 1});
 }
 #endif
 
 std::string World::status()
 {
-    return fmt("world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d",
-               (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(), (int)dobj_.broken.size(),
-               (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(), (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(),
-               anom_.hookTx, anom_.hookSuppressedEcho, anom_.hookFarSkip, anom_.rxOk, anom_.rxMiss,
-               anom_.stats.clicker_tx, anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx,
-               anom_.stats.active_tx, anom_.stats.ambient_skip, anom_.stats.no_asset_drop);
+    return fmt(
+        "world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d "
+        "anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d "
+        "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d",
+        (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(),
+        (int)dobj_.broken.size(), (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(),
+        (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(), anom_.hookTx,
+        anom_.hookSuppressedEcho, anom_.hookFarSkip, anom_.rxOk, anom_.rxMiss, anom_.stats.clicker_tx,
+        anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx, anom_.stats.active_tx, anom_.stats.ambient_skip,
+        anom_.stats.no_asset_drop);
 }
 
-}
+} // namespace s2m

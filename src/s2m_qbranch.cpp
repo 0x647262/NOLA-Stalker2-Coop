@@ -27,831 +27,971 @@
 
 namespace
 {
-    uint8_t* exe() { return reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr)); }
+uint8_t *exe()
+{
+    return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
+}
 
-    const uint32_t kEnd = 0x7a8b56;
-    const uint32_t kPin = 0x7aa720;
-    const uint32_t kAns = 0x2ef4ad6;
-    const uint32_t kShow = 0x2f98a44;
-    const uint32_t kMake = 0x235663c;
-    const uint32_t kSm = 0xa2c8610;
-    const uint32_t kHash = 0x9ecfdc0;
-    const uint32_t kCallFin = 0x7a9520;
-    const uint32_t kCallDlg1 = 0x106184a;
-    const uint32_t kCallDlg2 = 0x1061e53;
-    const uint32_t kDlgCur = 0x350;
-    const uint32_t kWSid = 0x300;
-    const uint32_t kCloseDlg = 0x6b1e7c8;
-    const uint32_t kCanSkipDlg = 0x9b5f0a;
-    const uint32_t kCanSkipPhrase = 0xee5692;
-    const uint32_t kSkipPhrase = 0x30c9e58;
+const uint32_t kEnd = 0x7a8b56;
+const uint32_t kPin = 0x7aa720;
+const uint32_t kAns = 0x2ef4ad6;
+const uint32_t kShow = 0x2f98a44;
+const uint32_t kMake = 0x235663c;
+const uint32_t kSm = 0xa2c8610;
+const uint32_t kHash = 0x9ecfdc0;
+const uint32_t kCallFin = 0x7a9520;
+const uint32_t kCallDlg1 = 0x106184a;
+const uint32_t kCallDlg2 = 0x1061e53;
+const uint32_t kDlgCur = 0x350;
+const uint32_t kWSid = 0x300;
+const uint32_t kCloseDlg = 0x6b1e7c8;
+const uint32_t kCanSkipDlg = 0x9b5f0a;
+const uint32_t kCanSkipPhrase = 0xee5692;
+const uint32_t kSkipPhrase = 0x30c9e58;
 
-    using EndFn = void (*)(uint64_t, uint32_t*, uint32_t*);
-    using PinFn = void (*)(uint64_t, uint32_t*, uint32_t*, uint32_t*);
-    using AnsFn = void (*)(uint64_t, uint32_t*);
-    using ShowFn = void (*)(uint64_t, uint64_t, int*, uint64_t);
-    using MakeFn = uint32_t (*)(void*, void*, char, uint32_t);
-    using HashFn = uint32_t (*)(const void*, uint64_t, uint32_t);
-    using RelFn = void (*)(void*, uint32_t);
-    using CloseDlgFn = void(__fastcall*)(uint64_t);
-    using CanSkipFn = bool(__fastcall*)(uint64_t);
-    using SkipPhraseFn = void(__fastcall*)(uint64_t);
+using EndFn = void (*)(uint64_t, uint32_t *, uint32_t *);
+using PinFn = void (*)(uint64_t, uint32_t *, uint32_t *, uint32_t *);
+using AnsFn = void (*)(uint64_t, uint32_t *);
+using ShowFn = void (*)(uint64_t, uint64_t, int *, uint64_t);
+using MakeFn = uint32_t (*)(void *, void *, char, uint32_t);
+using HashFn = uint32_t (*)(const void *, uint64_t, uint32_t);
+using RelFn = void (*)(void *, uint32_t);
+using CloseDlgFn = void(__fastcall *)(uint64_t);
+using CanSkipFn = bool(__fastcall *)(uint64_t);
+using SkipPhraseFn = void(__fastcall *)(uint64_t);
 
-    struct Hook
+struct Hook
+{
+    const char *name;
+    uint32_t rva;
+    std::vector<uint8_t> pro;
+    uint64_t *tramp;
+    uint64_t fn;
+    PLH::x64Detour *det = nullptr;
+};
+
+bool hook(Hook &h)
+{
+    uint8_t *p = exe() + h.rva;
+    if (!eq_seh(p, h.pro.data(), h.pro.size()))
     {
-        const char* name;
-        uint32_t rva;
-        std::vector<uint8_t> pro;
-        uint64_t* tramp;
-        uint64_t fn;
-        PLH::x64Detour* det = nullptr;
-    };
-
-    bool hook(Hook& h)
+        x0::logf(x0::LogLevel::Warn, "qbranch.hook ok=0 why=bad_bytes name=%s rva=0x%x", h.name, h.rva);
+        return false;
+    }
+    h.det = new x0::hot::Detour((uint64_t)p, h.fn, h.tramp);
+    if (!h.det->hook())
     {
-        uint8_t* p = exe() + h.rva;
-        if (!eq_seh(p, h.pro.data(), h.pro.size()))
-        {
-            x0::logf(x0::LogLevel::Warn, "qbranch.hook ok=0 why=bad_bytes name=%s rva=0x%x", h.name, h.rva);
+        delete h.det;
+        h.det = nullptr;
+        *h.tramp = 0;
+        x0::logf(x0::LogLevel::Error, "qbranch.hook ok=0 why=detour_failed name=%s rva=0x%x", h.name, h.rva);
+        return false;
+    }
+    return true;
+}
+
+bool calls(uint32_t at, uint32_t to)
+{
+    uint8_t b[5] = {};
+    if (!rd_seh(exe() + at, b, 5) || b[0] != 0xe8)
+        return false;
+    int32_t rel = 0;
+    std::memcpy(&rel, b + 1, 4);
+    return at + 5 + rel == to;
+}
+
+uint64_t glob(uintptr_t rva)
+{
+    uint64_t v = 0;
+    rd_seh(exe() + rva, &v, 8);
+    return v;
+}
+
+bool sid_str(uint32_t h, std::string &out)
+{
+    uint8_t *b = exe();
+    if (!b)
+        return false;
+    wchar_t buf[257];
+    int n = s2n::equip_raw::sid_read_wide_seh(reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab),
+                                              static_cast<int32_t>(h), buf, 257, false);
+    if (n <= 0)
+        return false;
+    out.clear();
+    out.reserve(static_cast<size_t>(n));
+    for (int k = 0; k < n; ++k)
+    {
+        if (buf[k] > 0x7e)
             return false;
-        }
-        h.det = new x0::hot::Detour((uint64_t)p, h.fn, h.tramp);
-        if (!h.det->hook())
-        {
-            delete h.det;
-            h.det = nullptr;
-            *h.tramp = 0;
-            x0::logf(x0::LogLevel::Error, "qbranch.hook ok=0 why=detour_failed name=%s rva=0x%x", h.name, h.rva);
-            return false;
-        }
+        out += static_cast<char>(buf[k]);
+    }
+    return !out.empty();
+}
+
+void release(uint32_t *h)
+{
+    if (!h)
+        return;
+    if (*h)
+        reinterpret_cast<RelFn>(exe() + s2n::off::kFnSidRelease)(exe() + s2n::off::kGlobStrTab, *h);
+    *h = 0;
+}
+
+uint32_t make(const std::string &s)
+{
+    if (s.empty() || s.size() > 256)
+        return 0;
+    uint64_t hf = 0;
+    if (!rd_seh(exe() + kHash, &hf, 8) || !hf)
+        return 0;
+    std::wstring w(s.begin(), s.end());
+    struct
+    {
+        const wchar_t *p;
+        int n;
+    } sv{w.c_str(), (int)w.size()};
+    uint32_t hs = reinterpret_cast<HashFn>(hf)(w.c_str(), w.size() * 2, 0);
+    return reinterpret_cast<MakeFn>(exe() + kMake)(exe() + s2n::off::kGlobStrTab, &sv, 0, hs);
+}
+
+std::string lc(std::string s)
+{
+    for (auto &c : s)
+        c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+uint64_t cur_dlg()
+{
+    uint64_t m = glob(s2n::off::kGlobDialogMgr), d = 0;
+    if (m)
+        rd_seh(reinterpret_cast<void *>(m + kDlgCur), &d, 8);
+    return d;
+}
+
+bool code_ok_seh(uint32_t rva, uint8_t &b0)
+{
+    b0 = 0;
+    if (!rd_seh(exe() + rva, &b0, 1))
+        return false;
+    return b0 != 0xC3 && b0 != 0xCC && b0 != 0x00 && b0 != 0xFF;
+}
+
+bool close_dlg_seh(uint64_t m)
+{
+    __try
+    {
+        reinterpret_cast<CloseDlgFn>(exe() + kCloseDlg)(m);
         return true;
     }
-
-    bool calls(uint32_t at, uint32_t to)
+    __except (EXCEPTION_EXECUTE_HANDLER)
     {
-        uint8_t b[5] = {};
-        if (!rd_seh(exe() + at, b, 5) || b[0] != 0xe8) return false;
-        int32_t rel = 0;
-        std::memcpy(&rel, b + 1, 4);
-        return at + 5 + rel == to;
+        return false;
     }
+}
 
-    uint64_t glob(uintptr_t rva)
+int skip_phrase_seh(uint64_t m)
+{
+    __try
     {
-        uint64_t v = 0;
-        rd_seh(exe() + rva, &v, 8);
-        return v;
+        if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipDlg)(m))
+            return 1;
+        if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipPhrase)(m))
+            return 2;
+        reinterpret_cast<SkipPhraseFn>(exe() + kSkipPhrase)(m);
+        return 0;
     }
-
-    bool sid_str(uint32_t h, std::string& out)
+    __except (EXCEPTION_EXECUTE_HANDLER)
     {
-        uint8_t* b = exe();
-        if (!b) return false;
-        wchar_t buf[257];
-        int n = s2n::equip_raw::sid_read_wide_seh(
-            reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab), static_cast<int32_t>(h), buf, 257, false);
-        if (n <= 0) return false;
-        out.clear();
-        out.reserve(static_cast<size_t>(n));
-        for (int k = 0; k < n; ++k)
-        {
-            if (buf[k] > 0x7e) return false;
-            out += static_cast<char>(buf[k]);
-        }
-        return !out.empty();
+        return -1;
     }
+}
 
-    void release(uint32_t* h)
+struct Shown
+{
+    uint64_t w = 0, dlg = 0;
+    uint32_t h = 0;
+    std::string s;
+    double t = 0;
+};
+
+uint64_t g_endTr = 0, g_pinTr = 0, g_ansTr = 0, g_showTr = 0;
+std::map<std::string, Shown> g_shown;
+uint32_t g_forceH = 0;
+bool g_ended = false, g_ready = false, g_tried = false;
+
+bool live()
+{
+    return x0::on_game_thread() && s2m_quest::qb_on();
+}
+
+void swap_pin(uint32_t *p, const std::string &sub)
+{
+    uint32_t h = sub.empty() ? 0 : make(sub);
+    if (!sub.empty() && !h)
+        return;
+    release(p);
+    *p = h;
+}
+
+thread_local int t_endDepth = 0;
+int g_endCut = 0;
+
+bool depth_cut(int d)
+{
+    if (d < 64)
+        return false;
+    x0::Val v = x0::flag("qdepthguard");
+    return v.k == x0::Val::nil || v.num() != 0;
+}
+
+struct DepthGuard
+{
+    int &d;
+    explicit DepthGuard(int &x) : d(x)
     {
-        if (!h) return;
-        if (*h) reinterpret_cast<RelFn>(exe() + s2n::off::kFnSidRelease)(exe() + s2n::off::kGlobStrTab, *h);
-        *h = 0;
+        ++d;
     }
-
-    uint32_t make(const std::string& s)
+    ~DepthGuard()
     {
-        if (s.empty() || s.size() > 256) return 0;
-        uint64_t hf = 0;
-        if (!rd_seh(exe() + kHash, &hf, 8) || !hf) return 0;
-        std::wstring w(s.begin(), s.end());
-        struct
-        {
-            const wchar_t* p;
-            int n;
-        } sv{w.c_str(), (int)w.size()};
-        uint32_t hs = reinterpret_cast<HashFn>(hf)(w.c_str(), w.size() * 2, 0);
-        return reinterpret_cast<MakeFn>(exe() + kMake)(exe() + s2n::off::kGlobStrTab, &sv, 0, hs);
+        --d;
     }
+};
 
-    std::string lc(std::string s)
+void end_detour(uint64_t sm, uint32_t *n, uint32_t *p)
+{
+    if (depth_cut(t_endDepth))
     {
-        for (auto& c : s) c = (char)std::tolower((unsigned char)c);
-        return s;
-    }
-
-    uint64_t cur_dlg()
-    {
-        uint64_t m = glob(s2n::off::kGlobDialogMgr), d = 0;
-        if (m) rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8);
-        return d;
-    }
-
-    bool code_ok_seh(uint32_t rva, uint8_t& b0)
-    {
-        b0 = 0;
-        if (!rd_seh(exe() + rva, &b0, 1)) return false;
-        return b0 != 0xC3 && b0 != 0xCC && b0 != 0x00 && b0 != 0xFF;
-    }
-
-    bool close_dlg_seh(uint64_t m)
-    {
-        __try
-        {
-            reinterpret_cast<CloseDlgFn>(exe() + kCloseDlg)(m);
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    int skip_phrase_seh(uint64_t m)
-    {
-        __try
-        {
-            if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipDlg)(m)) return 1;
-            if (!reinterpret_cast<CanSkipFn>(exe() + kCanSkipPhrase)(m)) return 2;
-            reinterpret_cast<SkipPhraseFn>(exe() + kSkipPhrase)(m);
-            return 0;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
-    }
-
-    struct Shown
-    {
-        uint64_t w = 0, dlg = 0;
-        uint32_t h = 0;
-        std::string s;
-        double t = 0;
-    };
-
-    uint64_t g_endTr = 0, g_pinTr = 0, g_ansTr = 0, g_showTr = 0;
-    std::map<std::string, Shown> g_shown;
-    uint32_t g_forceH = 0;
-    bool g_ended = false, g_ready = false, g_tried = false;
-
-    bool live() { return x0::on_game_thread() && s2m_quest::qb_on(); }
-
-    void swap_pin(uint32_t* p, const std::string& sub)
-    {
-        uint32_t h = sub.empty() ? 0 : make(sub);
-        if (!sub.empty() && !h) return;
+        if (++g_endCut <= 5)
+            x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=end_quest_node depth=64");
+        release(n);
         release(p);
-        *p = h;
+        return;
     }
-
-    thread_local int t_endDepth = 0;
-    int g_endCut = 0;
-
-    bool depth_cut(int d)
+    DepthGuard dg(t_endDepth);
+    int r = 0;
+    std::string node, pin, sub;
+    if (n && p && live() && sid_str(*n, node))
     {
-        if (d < 64) return false;
-        x0::Val v = x0::flag("qdepthguard");
-        return v.k == x0::Val::nil || v.num() != 0;
+        if (*p)
+            sid_str(*p, pin);
+        r = s2m_quest::qb_fire(node, pin, true, sub);
     }
-
-    struct DepthGuard
+    if (r == 2)
     {
-        int& d;
-        explicit DepthGuard(int& x) : d(x) { ++d; }
-        ~DepthGuard() { --d; }
-    };
+        release(n);
+        release(p);
+        return;
+    }
+    if (r == 1)
+        swap_pin(p, sub);
+    reinterpret_cast<EndFn>(g_endTr)(sm, n, p);
+}
 
-    void end_detour(uint64_t sm, uint32_t* n, uint32_t* p)
+thread_local int t_pinDepth = 0;
+int g_pinCut = 0;
+
+void pin_detour(uint64_t sm, uint32_t *q, uint32_t *n, uint32_t *p)
+{
+    if (depth_cut(t_pinDepth))
     {
-        if (depth_cut(t_endDepth))
-        {
-            if (++g_endCut <= 5) x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=end_quest_node depth=64");
-            release(n);
-            release(p);
-            return;
-        }
-        DepthGuard dg(t_endDepth);
+        if (++g_pinCut <= 5)
+            x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=fire_quest_node_pin depth=64");
+        release(q);
+        release(n);
+        release(p);
+        return;
+    }
+    DepthGuard dg(t_pinDepth);
+    uint32_t ra = (uint32_t)(reinterpret_cast<uint8_t *>(_ReturnAddress()) - exe());
+    if (ra == kCallFin + 5)
+    {
+        if (g_forceH && n && *n == g_forceH)
+            g_ended = true;
+    }
+    else if ((ra == kCallDlg1 + 5 || ra == kCallDlg2 + 5) && q && n && p)
+    {
         int r = 0;
         std::string node, pin, sub;
-        if (n && p && live() && sid_str(*n, node))
+        if (live() && sid_str(*n, node))
         {
-            if (*p) sid_str(*p, pin);
-            r = s2m_quest::qb_fire(node, pin, true, sub);
+            if (*p)
+                sid_str(*p, pin);
+            r = s2m_quest::qb_fire(node, pin, false, sub);
         }
         if (r == 2)
         {
-            release(n);
-            release(p);
-            return;
-        }
-        if (r == 1) swap_pin(p, sub);
-        reinterpret_cast<EndFn>(g_endTr)(sm, n, p);
-    }
-
-    thread_local int t_pinDepth = 0;
-    int g_pinCut = 0;
-
-    void pin_detour(uint64_t sm, uint32_t* q, uint32_t* n, uint32_t* p)
-    {
-        if (depth_cut(t_pinDepth))
-        {
-            if (++g_pinCut <= 5) x0::log(x0::LogLevel::Warn, "qbranch.depth_cut act=fire_quest_node_pin depth=64");
             release(q);
             release(n);
             release(p);
             return;
         }
-        DepthGuard dg(t_pinDepth);
-        uint32_t ra = (uint32_t)(reinterpret_cast<uint8_t*>(_ReturnAddress()) - exe());
-        if (ra == kCallFin + 5)
-        {
-            if (g_forceH && n && *n == g_forceH) g_ended = true;
-        }
-        else if ((ra == kCallDlg1 + 5 || ra == kCallDlg2 + 5) && q && n && p)
-        {
-            int r = 0;
-            std::string node, pin, sub;
-            if (live() && sid_str(*n, node))
-            {
-                if (*p) sid_str(*p, pin);
-                r = s2m_quest::qb_fire(node, pin, false, sub);
-            }
-            if (r == 2)
-            {
-                release(q);
-                release(n);
-                release(p);
-                return;
-            }
-            if (r == 1) swap_pin(p, sub);
-        }
-        reinterpret_cast<PinFn>(g_pinTr)(sm, q, n, p);
+        if (r == 1)
+            swap_pin(p, sub);
     }
-
-    void ans_detour(uint64_t mgr, uint32_t* h)
-    {
-        std::string ph;
-        if (h && *h && live() && sid_str(*h, ph) && !s2m_quest::qb_answer(ph))
-        {
-            release(h);
-            return;
-        }
-        uint64_t d = cur_dlg();
-        if (d)
-            for (auto it = g_shown.begin(); it != g_shown.end();)
-                it = (it->second.dlg == d) ? g_shown.erase(it) : std::next(it);
-        reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
-    }
-
-    void show_detour(uint64_t w, uint64_t owner, int* e, uint64_t st)
-    {
-        reinterpret_cast<ShowFn>(g_showTr)(w, owner, e, st);
-        uint32_t h = 0;
-        std::string ph;
-        if (!e || !live() || !rd_seh(e, &h, 4) || !sid_str(h, ph)) return;
-        double t = x0::now();
-        if (g_shown.size() > 64)
-            for (auto it = g_shown.begin(); it != g_shown.end();)
-                it = t - it->second.t > 600 ? g_shown.erase(it) : std::next(it);
-        Shown& s = g_shown[lc(ph)];
-        s.w = w;
-        s.h = h;
-        s.s = ph;
-        s.dlg = cur_dlg();
-        s.t = t;
-        s2m_quest::qb_on_show(ph);
-    }
-
-    Hook g_hEnd{"EndQuestNode", kEnd, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x40, 0x4c, 0x89, 0xc6, 0x48, 0x89, 0xd7, 0x48, 0x89, 0xcb, 0x48},
-                &g_endTr, (uint64_t)&end_detour};
-    Hook g_hPin{"FireQuestNodePin", kPin, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68, 0x4c, 0x89, 0x4c, 0x24, 0x38, 0x4c, 0x89, 0xc7},
-                &g_pinTr, (uint64_t)&pin_detour};
-    Hook g_hAns{"DialogAnswerCommit", kAns, {0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x48, 0x89, 0xd6, 0x48, 0x8b, 0x05, 0xda, 0x4f, 0xf9, 0x06, 0x48, 0x31, 0xe0, 0x48, 0x89, 0x44, 0x24, 0x30},
-                &g_ansTr, (uint64_t)&ans_detour};
-    Hook g_hShow{"DialogAnswerShow", kShow, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x4c, 0x89, 0x81, 0x68, 0x03, 0x00, 0x00, 0x4c, 0x89, 0x89, 0x70, 0x03, 0x00, 0x00},
-                 &g_showTr, (uint64_t)&show_detour};
-
-    const uint8_t kMakePro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00, 0x44, 0x89, 0xcd, 0x49, 0x89};
-    const uint8_t kRelPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
-
-    bool trig_code_ok();
-    void trig_install();
-
-    void install()
-    {
-        g_tried = true;
-        bool base = eq_seh(exe() + kMake, kMakePro, sizeof kMakePro) && eq_seh(exe() + s2n::off::kFnSidRelease, kRelPro, sizeof kRelPro) && glob(kHash) != 0;
-        bool sites = calls(kCallFin, kPin) && calls(kCallDlg1, kPin) && calls(kCallDlg2, kPin);
-        bool end = base && sites && hook(g_hEnd);
-        bool pin = end && hook(g_hPin);
-        bool ans = base && hook(g_hAns);
-        bool show = ans && hook(g_hShow);
-        g_ready = end && pin;
-        trig_install();
-        x0::logf((end && pin && ans && show) ? x0::LogLevel::Info : x0::LogLevel::Warn,
-                 "qbranch.init ok=%d end=%d pin=%d ans=%d show=%d base=%d sites=%d",
-                 (end && pin && ans && show) ? 1 : 0, end ? 1 : 0, pin ? 1 : 0, ans ? 1 : 0, show ? 1 : 0, base ? 1 : 0, sites ? 1 : 0);
-    }
-
-    void init()
-    {
-        if (!g_tried) install();
-    }
-
-    ::x0::ModReg g_qbranch_reg(::x0::Mod::quest, "qbranch", &init);
-
-    const uint32_t kTrigMgr = 0xa2c8678;
-    const uint32_t kTrigFind = 0xb92b86;
-    const uint32_t kTrigUpd = 0x2220860;
-    const uint32_t kPlayerId = 0x9eda140;
-    const uint32_t kUpdPlayerCmp = 0x2220a2e;
-    const uint32_t kUpdSimpleCmp = 0x2220942;
-    const uint8_t kUpdPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78};
-    const uint8_t kFindPro[] = {0x56, 0x8B, 0x81, 0xB0, 0x00, 0x00, 0x00, 0x3B, 0x81, 0xDC, 0x00, 0x00, 0x00};
-    const uint8_t kSimpleCmp[] = {0x80, 0xBE, 0xC4, 0x00, 0x00, 0x00, 0x00};
-    const uint32_t kUnitTrig = 0x221fa8a;
-    const uint32_t kTrigRel = 0x222053a;
-    const uint32_t kUnitTrigOld = 0x221fb0a;
-    const uint32_t kUnitTrigLock = 0x221fd87;
-    const uint32_t kUnitTrigCall = 0x221febe;
-    const uint32_t kTrigRelDec = 0x22206c6;
-    const uint8_t kUnitTrigPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x01, 0x00, 0x00};
-    const uint8_t kTrigRelPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05};
-    const uint8_t kUnitTrigOldB[] = {0xF3, 0x0F, 0x10, 0x82, 0x2C, 0x02, 0x00, 0x00};
-    const uint8_t kUnitTrigLockB[] = {0xFF, 0x80, 0xD0, 0x00, 0x00, 0x00};
-    const uint8_t kUnitTrigCallB[] = {0xE8, 0x9D, 0x09, 0x00, 0x00};
-    const uint8_t kTrigRelDecB[] = {0x8B, 0x83, 0xD0, 0x00, 0x00, 0x00};
-
-    using TrigFindFn = uint64_t (*)(uint64_t, const uint32_t*);
-    using TrigUpdFn = void (*)(uint64_t, const uint32_t*, uint64_t, uint64_t);
-    using TrigRelFn = void (*)(uint32_t*);
-
-    uint64_t g_trigUpdTr = 0;
-    thread_local bool t_inTeCall = false;
-    SRWLOCK g_trigHoldLk = SRWLOCK_INIT;
-    std::vector<std::array<uint32_t, 4>> g_trigHold;
-    std::atomic<bool> g_trigHoldAny{false};
-
-    int te_listed(uint64_t trig, uint32_t uid);
-
-    bool trig_unit_listed_seh(const uint32_t* guid, uint64_t trig, uint64_t unit, uint32_t gOut[4])
-    {
-        __try
-        {
-            if (!guid || trig < 0x10000 || unit < 0x10000) return false;
-            uint32_t pid = *reinterpret_cast<uint32_t*>(exe() + kPlayerId);
-            uint32_t uid = *reinterpret_cast<uint32_t*>(unit + 0x10);
-            if (!pid || uid != pid) return false;
-            if (!te_listed(trig, uid)) return false;
-            gOut[0] = guid[0];
-            gOut[1] = guid[1];
-            gOut[2] = guid[2];
-            gOut[3] = guid[3];
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-
-    bool trig_hold_match(const uint32_t* guid, uint64_t trig, uint64_t unit)
-    {
-        uint32_t g[4] = {};
-        if (!trig_unit_listed_seh(guid, trig, unit, g)) return false;
-        AcquireSRWLockShared(&g_trigHoldLk);
-        bool hit = false;
-        for (size_t i = 0; i < g_trigHold.size(); ++i)
-        {
-            const auto& h = g_trigHold[i];
-            if (h[0] == g[0] && h[1] == g[1] && h[2] == g[2] && h[3] == g[3])
-            {
-                hit = true;
-                break;
-            }
-        }
-        ReleaseSRWLockShared(&g_trigHoldLk);
-        return hit;
-    }
-
-    void trig_upd_detour(uint64_t mgr, const uint32_t* guid, uint64_t trig, uint64_t unit)
-    {
-        if (!t_inTeCall && g_trigHoldAny.load(std::memory_order_relaxed) && x0::is_host() && x0::fi("qcondtrig", 1) == 1 && trig_hold_match(guid, trig, unit))
-            return;
-        reinterpret_cast<TrigUpdFn>(g_trigUpdTr)(mgr, guid, trig, unit);
-    }
-
-    Hook g_hTrigUpd{"TriggerUpdate", kTrigUpd,
-                    {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78},
-                    &g_trigUpdTr, (uint64_t)&trig_upd_detour};
-
-    void trig_install()
-    {
-        if (g_trigUpdTr || !trig_code_ok()) return;
-        if (hook(g_hTrigUpd)) x0::log("qbranch.hook ok=1 name=TriggerUpdate rva=0x2220860");
-    }
-
-    bool trig_code_ok()
-    {
-        uint8_t* b = exe();
-        uint8_t c[6] = {};
-        if ((!g_trigUpdTr && !eq_seh(b + kTrigUpd, kUpdPro, sizeof kUpdPro)) || !eq_seh(b + kTrigFind, kFindPro, sizeof kFindPro) ||
-            !eq_seh(b + kUpdSimpleCmp, kSimpleCmp, sizeof kSimpleCmp) || !rd_seh(b + kUpdPlayerCmp, c, 6) || c[0] != 0x3B || c[1] != 0x05)
-            return false;
-        if (!eq_seh(b + kUnitTrig, kUnitTrigPro, sizeof kUnitTrigPro) || !eq_seh(b + kTrigRel, kTrigRelPro, sizeof kTrigRelPro) ||
-            !eq_seh(b + kUnitTrigOld, kUnitTrigOldB, sizeof kUnitTrigOldB) || !eq_seh(b + kUnitTrigLock, kUnitTrigLockB, sizeof kUnitTrigLockB) ||
-            !eq_seh(b + kUnitTrigCall, kUnitTrigCallB, sizeof kUnitTrigCallB) || !eq_seh(b + kTrigRelDec, kTrigRelDecB, sizeof kTrigRelDecB))
-            return false;
-        int32_t rel = 0;
-        std::memcpy(&rel, c + 2, 4);
-        return kUpdPlayerCmp + 6 + rel == kPlayerId;
-    }
-
-    struct TeRaw
-    {
-        uint32_t g[4] = {};
-        uint64_t pawn = 0, mgr = 0, unit = 0, trig = 0;
-        uint32_t uid = 0, pid = 0;
-        int before = 0, mid = 0, after = 0;
-        int n0 = 0, n1 = 0, n2 = 0;
-        int mode = 0;
-    };
-
-    int te_listed(uint64_t trig, uint32_t uid)
-    {
-        int n = *reinterpret_cast<int*>(trig + 0xa8);
-        uint64_t a = *reinterpret_cast<uint64_t*>(trig + 0xa0);
-        if (n < 0 || n > 4096 || (n && !a)) return 0;
-        for (int i = 0; i < n; ++i)
-            if (*reinterpret_cast<uint32_t*>(a + uint64_t(i) * 0x10) == uid) return 1;
-        return 0;
-    }
-
-    int te_count(uint64_t trig)
-    {
-        int n = *reinterpret_cast<int*>(trig + 0xa8);
-        return n < 0 || n > 4096 ? -1 : n;
-    }
-
-    void te_release(const TeRaw& r)
-    {
-        uint64_t t2 = reinterpret_cast<TrigFindFn>(exe() + kTrigFind)(r.mgr, r.g);
-        if (t2 == r.trig)
-        {
-            uint32_t g[4] = {r.g[0], r.g[1], r.g[2], r.g[3]};
-            reinterpret_cast<TrigRelFn>(exe() + kTrigRel)(g);
-            return;
-        }
-        bool decOk = true;
-        __try
-        {
-            int* ref = reinterpret_cast<int*>(r.trig + 0xd0);
-            if (*ref > 0) --*ref;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            decOk = false;
-        }
-        if (!decOk) x0::log_every(x0::LogLevel::Error, "qbranch_ref", 10.0, "qbranch.trig_ref ok=0 err=seh_exc");
-    }
-
-    void te_call(TeRaw& r)
-    {
-        float* pos = reinterpret_cast<float*>(r.unit + 0x28);
-        const float* c = reinterpret_cast<const float*>(r.trig + 0x10);
-        uint8_t* simple = reinterpret_cast<uint8_t*>(r.trig + 0xc4);
-        const float p0 = pos[0], p1 = pos[1], p2 = pos[2];
-        const uint8_t s0 = *simple;
-        ++*reinterpret_cast<int*>(r.trig + 0xd0);
-        t_inTeCall = true;
-        __try
-        {
-            __try
-            {
-                *simple = 1;
-                pos[0] = c[0];
-                pos[1] = c[1];
-                pos[2] = c[2];
-                TrigUpdFn upd = g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
-                upd(r.mgr, r.g, r.trig, r.unit);
-            }
-            __finally
-            {
-                t_inTeCall = false;
-                pos[0] = p0;
-                pos[1] = p1;
-                pos[2] = p2;
-                *simple = s0;
-                r.mid = te_listed(r.trig, r.uid);
-                r.n1 = te_count(r.trig);
-            }
-        }
-        __finally
-        {
-            te_release(r);
-        }
-    }
-
-    void te_settle(TeRaw& r)
-    {
-        ++*reinterpret_cast<int*>(r.trig + 0xd0);
-        t_inTeCall = true;
-        __try
-        {
-            __try
-            {
-                TrigUpdFn upd = g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
-                upd(r.mgr, r.g, r.trig, r.unit);
-                r.after = te_listed(r.trig, r.uid);
-                r.n2 = te_count(r.trig);
-            }
-            __finally
-            {
-                t_inTeCall = false;
-            }
-        }
-        __finally
-        {
-            te_release(r);
-        }
-    }
-
-    enum TrigRc : int
-    {
-        kTrigNoGuid = -11,
-        kTrigNoNative = -10,
-        kTrigOffThread = -9,
-        kTrigSehExc = -8,
-        kTrigNotEntered = -7,
-        kTrigNotLoaded = -6,
-        kTrigNoMgr = -5,
-        kTrigWrongUnit = -4,
-        kTrigNoUnit = -3,
-        kTrigBadBuild = -2,
-        kTrigBadGuid = -1,
-        kTrigAlready = 0,
-        kTrigOk = 1,
-        kTrigChanged = 2,
-        kTrigStillIn = 3,
-    };
-
-    constexpr const char* trig_rc_name(int rc)
-    {
-        switch (rc)
-        {
-        case kTrigNoGuid: return "no_guid";
-        case kTrigNoNative: return "no_native";
-        case kTrigOffThread: return "off_thread";
-        case kTrigSehExc: return "seh_exc";
-        case kTrigNotEntered: return "not_entered";
-        case kTrigNotLoaded: return "not_loaded";
-        case kTrigNoMgr: return "no_mgr";
-        case kTrigWrongUnit: return "wrong_unit";
-        case kTrigNoUnit: return "no_unit";
-        case kTrigBadBuild: return "bad_build";
-        case kTrigBadGuid: return "bad_guid";
-        case kTrigAlready: return "already";
-        case kTrigOk: return "ok";
-        case kTrigChanged: return "trig_changed";
-        case kTrigStillIn: return "still_in";
-        default: return "unknown";
-        }
-    }
-
-    int te_raw(TeRaw& r)
-    {
-        __try
-        {
-            uint8_t* b = exe();
-            r.pid = *reinterpret_cast<uint32_t*>(b + kPlayerId);
-            r.unit = *reinterpret_cast<uint64_t*>(r.pawn + 0x650);
-            if (r.unit < 0x10000) return kTrigNoUnit;
-            r.uid = *reinterpret_cast<uint32_t*>(r.unit + 0x10);
-            if (r.uid != r.pid) return kTrigWrongUnit;
-            r.mgr = *reinterpret_cast<uint64_t*>(b + kTrigMgr);
-            if (!r.mgr) return kTrigNoMgr;
-            r.trig = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
-            if (!r.trig) return kTrigNotLoaded;
-            r.before = te_listed(r.trig, r.uid);
-            r.n0 = te_count(r.trig);
-            if (r.mode == 2)
-            {
-                if (!r.before) return kTrigAlready;
-                te_settle(r);
-                return r.after ? kTrigStillIn : kTrigOk;
-            }
-            if (r.before) return kTrigAlready;
-            te_call(r);
-            const uint64_t t2 = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
-            if (t2 != r.trig) return kTrigChanged;
-            if (r.mode == 1) return r.mid ? kTrigOk : kTrigNotEntered;
-            te_settle(r);
-            if (!r.mid) return kTrigNotEntered;
-            return kTrigOk;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            return kTrigSehExc;
-        }
-    }
-
-    bool parse_guid(const std::string& s, uint32_t g[4])
-    {
-        if (s.size() != 32) return false;
-        for (int k = 0; k < 4; ++k)
-        {
-            uint32_t v = 0;
-            for (int i = 0; i < 8; ++i)
-            {
-                char ch = s[size_t(k * 8 + i)];
-                int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1;
-                if (d < 0) return false;
-                v = (v << 4) | uint32_t(d);
-            }
-            g[k] = v;
-        }
-        return true;
-    }
+    reinterpret_cast<PinFn>(g_pinTr)(sm, q, n, p);
 }
 
-namespace s2m_qbranch
+void ans_detour(uint64_t mgr, uint32_t *h)
 {
-    int force(const std::string& node, const std::string& q, const std::string& pin, bool fin, std::string& err)
+    std::string ph;
+    if (h && *h && live() && sid_str(*h, ph) && !s2m_quest::qb_answer(ph))
     {
-        if (!g_ready)
-        {
-            err = "no_hooks";
-            return -1;
-        }
-        if (!x0::on_game_thread())
-        {
-            err = "off_thread";
-            return -1;
-        }
-        uint64_t sm = glob(kSm);
-        if (!sm)
-        {
-            err = "no_mgr";
-            return -1;
-        }
-        uint32_t nh = make(node);
-        uint32_t ph = pin.empty() ? 0 : make(pin);
-        uint32_t qh = fin ? 0 : make(q);
-        if (!nh || (!pin.empty() && !ph) || (!fin && !qh))
-        {
-            release(&nh);
-            release(&ph);
-            release(&qh);
-            err = "sid_make_failed";
-            return -1;
-        }
-        if (fin)
-        {
-            g_forceH = nh;
-            g_ended = false;
-            reinterpret_cast<EndFn>(g_endTr)(sm, &nh, &ph);
-            g_forceH = 0;
-            return g_ended ? 1 : 0;
-        }
-        reinterpret_cast<PinFn>(g_pinTr)(sm, &qh, &nh, &ph);
-        return 1;
+        release(h);
+        return;
     }
+    uint64_t d = cur_dlg();
+    if (d)
+        for (auto it = g_shown.begin(); it != g_shown.end();)
+            it = (it->second.dlg == d) ? g_shown.erase(it) : std::next(it);
+    reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
+}
 
-    bool has(const std::string& phrase)
-    {
-        if (!g_showTr || !g_ansTr) return false;
-        auto it = g_shown.find(lc(phrase));
-        if (it == g_shown.end()) return false;
-        uint64_t d = cur_dlg();
-        uint32_t h = 0;
-        return d && d == it->second.dlg && rd_seh(reinterpret_cast<void*>(it->second.w + kWSid), &h, 4) && h == it->second.h;
-    }
+void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
+{
+    reinterpret_cast<ShowFn>(g_showTr)(w, owner, e, st);
+    uint32_t h = 0;
+    std::string ph;
+    if (!e || !live() || !rd_seh(e, &h, 4) || !sid_str(h, ph))
+        return;
+    double t = x0::now();
+    if (g_shown.size() > 64)
+        for (auto it = g_shown.begin(); it != g_shown.end();)
+            it = t - it->second.t > 600 ? g_shown.erase(it) : std::next(it);
+    Shown &s = g_shown[lc(ph)];
+    s.w = w;
+    s.h = h;
+    s.s = ph;
+    s.dlg = cur_dlg();
+    s.t = t;
+    s2m_quest::qb_on_show(ph);
+}
 
-    bool pick(const std::string& phrase, std::string& err)
+Hook g_hEnd{"EndQuestNode",
+            kEnd,
+            {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+             0xec, 0x40, 0x4c, 0x89, 0xc6, 0x48, 0x89, 0xd7, 0x48, 0x89, 0xcb, 0x48},
+            &g_endTr,
+            (uint64_t)&end_detour};
+Hook g_hPin{"FireQuestNodePin",
+            kPin,
+            {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+             0x48, 0x83, 0xec, 0x68, 0x4c, 0x89, 0x4c, 0x24, 0x38, 0x4c, 0x89, 0xc7},
+            &g_pinTr,
+            (uint64_t)&pin_detour};
+Hook g_hAns{"DialogAnswerCommit",
+            kAns,
+            {0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x48, 0x89, 0xd6, 0x48, 0x8b, 0x05,
+             0xda, 0x4f, 0xf9, 0x06, 0x48, 0x31, 0xe0, 0x48, 0x89, 0x44, 0x24, 0x30},
+            &g_ansTr,
+            (uint64_t)&ans_detour};
+Hook g_hShow{"DialogAnswerShow",
+             kShow,
+             {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x4c, 0x89,
+              0x81, 0x68, 0x03, 0x00, 0x00, 0x4c, 0x89, 0x89, 0x70, 0x03, 0x00, 0x00},
+             &g_showTr,
+             (uint64_t)&show_detour};
+
+const uint8_t kMakePro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                            0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00, 0x44, 0x89, 0xcd, 0x49, 0x89};
+const uint8_t kRelPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                           0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
+
+bool trig_code_ok();
+void trig_install();
+
+void install()
+{
+    g_tried = true;
+    bool base = eq_seh(exe() + kMake, kMakePro, sizeof kMakePro) &&
+                eq_seh(exe() + s2n::off::kFnSidRelease, kRelPro, sizeof kRelPro) && glob(kHash) != 0;
+    bool sites = calls(kCallFin, kPin) && calls(kCallDlg1, kPin) && calls(kCallDlg2, kPin);
+    bool end = base && sites && hook(g_hEnd);
+    bool pin = end && hook(g_hPin);
+    bool ans = base && hook(g_hAns);
+    bool show = ans && hook(g_hShow);
+    g_ready = end && pin;
+    trig_install();
+    x0::logf((end && pin && ans && show) ? x0::LogLevel::Info : x0::LogLevel::Warn,
+             "qbranch.init ok=%d end=%d pin=%d ans=%d show=%d base=%d sites=%d", (end && pin && ans && show) ? 1 : 0,
+             end ? 1 : 0, pin ? 1 : 0, ans ? 1 : 0, show ? 1 : 0, base ? 1 : 0, sites ? 1 : 0);
+}
+
+void init()
+{
+    if (!g_tried)
+        install();
+}
+
+::x0::ModReg g_qbranch_reg(::x0::Mod::quest, "qbranch", &init);
+
+const uint32_t kTrigMgr = 0xa2c8678;
+const uint32_t kTrigFind = 0xb92b86;
+const uint32_t kTrigUpd = 0x2220860;
+const uint32_t kPlayerId = 0x9eda140;
+const uint32_t kUpdPlayerCmp = 0x2220a2e;
+const uint32_t kUpdSimpleCmp = 0x2220942;
+const uint8_t kUpdPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+                           0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78};
+const uint8_t kFindPro[] = {0x56, 0x8B, 0x81, 0xB0, 0x00, 0x00, 0x00, 0x3B, 0x81, 0xDC, 0x00, 0x00, 0x00};
+const uint8_t kSimpleCmp[] = {0x80, 0xBE, 0xC4, 0x00, 0x00, 0x00, 0x00};
+const uint32_t kUnitTrig = 0x221fa8a;
+const uint32_t kTrigRel = 0x222053a;
+const uint32_t kUnitTrigOld = 0x221fb0a;
+const uint32_t kUnitTrigLock = 0x221fd87;
+const uint32_t kUnitTrigCall = 0x221febe;
+const uint32_t kTrigRelDec = 0x22206c6;
+const uint8_t kUnitTrigPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                                0x55, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x01, 0x00, 0x00};
+const uint8_t kTrigRelPro[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                               0x48, 0x81, 0xEC, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05};
+const uint8_t kUnitTrigOldB[] = {0xF3, 0x0F, 0x10, 0x82, 0x2C, 0x02, 0x00, 0x00};
+const uint8_t kUnitTrigLockB[] = {0xFF, 0x80, 0xD0, 0x00, 0x00, 0x00};
+const uint8_t kUnitTrigCallB[] = {0xE8, 0x9D, 0x09, 0x00, 0x00};
+const uint8_t kTrigRelDecB[] = {0x8B, 0x83, 0xD0, 0x00, 0x00, 0x00};
+
+using TrigFindFn = uint64_t (*)(uint64_t, const uint32_t *);
+using TrigUpdFn = void (*)(uint64_t, const uint32_t *, uint64_t, uint64_t);
+using TrigRelFn = void (*)(uint32_t *);
+
+uint64_t g_trigUpdTr = 0;
+thread_local bool t_inTeCall = false;
+SRWLOCK g_trigHoldLk = SRWLOCK_INIT;
+std::vector<std::array<uint32_t, 4>> g_trigHold;
+std::atomic<bool> g_trigHoldAny{false};
+
+int te_listed(uint64_t trig, uint32_t uid);
+
+bool trig_unit_listed_seh(const uint32_t *guid, uint64_t trig, uint64_t unit, uint32_t gOut[4])
+{
+    __try
     {
-        auto it = g_shown.find(lc(phrase));
-        uint64_t m = glob(s2n::off::kGlobDialogMgr);
-        if (!g_ansTr || it == g_shown.end() || !m)
-        {
-            err = "no_dialog";
+        if (!guid || trig < 0x10000 || unit < 0x10000)
             return false;
-        }
-        uint32_t h = make(it->second.s);
-        if (!h)
-        {
-            err = "sid_make_failed";
+        uint32_t pid = *reinterpret_cast<uint32_t *>(exe() + kPlayerId);
+        uint32_t uid = *reinterpret_cast<uint32_t *>(unit + 0x10);
+        if (!pid || uid != pid)
             return false;
-        }
-        uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
-        g_shown.erase(it);
-        if (d)
-            for (auto sit = g_shown.begin(); sit != g_shown.end();)
-                sit = (sit->second.dlg == d) ? g_shown.erase(sit) : std::next(sit);
-        reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
+        if (!te_listed(trig, uid))
+            return false;
+        gOut[0] = guid[0];
+        gOut[1] = guid[1];
+        gOut[2] = guid[2];
+        gOut[3] = guid[3];
         return true;
     }
-
-    int trig_enter(const std::string& guid, uint64_t pawn, std::string& info, int mode)
+    __except (EXCEPTION_EXECUTE_HANDLER)
     {
-        TeRaw r;
-        int rc;
-        if (!x0::on_game_thread()) { info = "err=off_thread"; return kTrigOffThread; }
-        if (!pawn) { info = "err=no_pawn"; return kTrigNoUnit; }
-        if (!parse_guid(guid, r.g)) rc = kTrigBadGuid;
-        else if (!trig_code_ok()) rc = kTrigBadBuild;
-        else
-        {
-            r.pawn = pawn;
-            r.mode = mode;
-            rc = te_raw(r);
-        }
-        char b[240];
-        std::snprintf(b, sizeof b, "uid=%u pid=%u trig=0x%llx before=%d mid=%d after=%d list=%d/%d/%d%s%s", r.uid, r.pid,
-                      static_cast<unsigned long long>(r.trig), r.before, r.mid, r.after, r.n0, r.n1, r.n2,
-                      rc < 0 ? " err=" : "", rc < 0 ? trig_rc_name(rc) : "");
-        info = b;
-        return rc;
-    }
-
-    void trig_hold_set(const std::set<std::string>& guids)
-    {
-        std::vector<std::array<uint32_t, 4>> next;
-        next.reserve(guids.size());
-        for (const auto& s : guids)
-        {
-            std::array<uint32_t, 4> g{};
-            if (parse_guid(s, g.data())) next.push_back(g);
-        }
-        AcquireSRWLockExclusive(&g_trigHoldLk);
-        g_trigHold = std::move(next);
-        g_trigHoldAny.store(!g_trigHold.empty(), std::memory_order_relaxed);
-        ReleaseSRWLockExclusive(&g_trigHoldLk);
-    }
-
-    bool dlg_active()
-    {
-        return cur_dlg() != 0;
-    }
-
-    bool close_active_dlg()
-    {
-        if (!x0::on_game_thread()) return false;
-        uint64_t m = glob(s2n::off::kGlobDialogMgr);
-        if (!m) return false;
-        uint64_t d = 0;
-        if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;
-        uint8_t b0 = 0;
-        if (!code_ok_seh(kCloseDlg, b0))
-        {
-            static bool s_badLogged = false;
-            if (!s_badLogged)
-            {
-                s_badLogged = true;
-                x0::logf(x0::LogLevel::Warn, "qbranch.close_dlg ok=0 why=bad_prologue byte=0x%02x rva=0x%x", (unsigned)b0, kCloseDlg);
-            }
-            return false;
-        }
-        return close_dlg_seh(m);
-    }
-
-    bool skip_dialog_line()
-    {
-        if (!x0::on_game_thread()) return false;
-        uint64_t m = glob(s2n::off::kGlobDialogMgr);
-        if (!m) return false;
-        uint64_t d = 0;
-        if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;
-        uint8_t b1 = 0, b2 = 0, b3 = 0;
-        if (!code_ok_seh(kCanSkipDlg, b1) || !code_ok_seh(kCanSkipPhrase, b2) || !code_ok_seh(kSkipPhrase, b3))
-        {
-            static bool s_badSkipLogged = false;
-            if (!s_badSkipLogged)
-            {
-                s_badSkipLogged = true;
-                x0::logf(x0::LogLevel::Warn, "qbranch.skip_dlg ok=0 why=bad_prologue bytes=0x%02x/0x%02x/0x%02x",
-                         (unsigned)b1, (unsigned)b2, (unsigned)b3);
-            }
-            return false;
-        }
-        return skip_phrase_seh(m) == 0;
-    }
-
-    bool has_shown_answers()
-    {
-        if (!g_showTr || !g_ansTr) return false;
-        uint64_t d = cur_dlg();
-        if (!d) return false;
-        for (const auto& kv : g_shown)
-        {
-            const Shown& s = kv.second;
-            uint32_t h = 0;
-            if (s.dlg == d && s.w && rd_seh(reinterpret_cast<void*>(s.w + kWSid), &h, 4) && h == s.h)
-                return true;
-        }
         return false;
     }
 }
+
+bool trig_hold_match(const uint32_t *guid, uint64_t trig, uint64_t unit)
+{
+    uint32_t g[4] = {};
+    if (!trig_unit_listed_seh(guid, trig, unit, g))
+        return false;
+    AcquireSRWLockShared(&g_trigHoldLk);
+    bool hit = false;
+    for (size_t i = 0; i < g_trigHold.size(); ++i)
+    {
+        const auto &h = g_trigHold[i];
+        if (h[0] == g[0] && h[1] == g[1] && h[2] == g[2] && h[3] == g[3])
+        {
+            hit = true;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_trigHoldLk);
+    return hit;
+}
+
+void trig_upd_detour(uint64_t mgr, const uint32_t *guid, uint64_t trig, uint64_t unit)
+{
+    if (!t_inTeCall && g_trigHoldAny.load(std::memory_order_relaxed) && x0::is_host() && x0::fi("qcondtrig", 1) == 1 &&
+        trig_hold_match(guid, trig, unit))
+        return;
+    reinterpret_cast<TrigUpdFn>(g_trigUpdTr)(mgr, guid, trig, unit);
+}
+
+Hook g_hTrigUpd{"TriggerUpdate",
+                kTrigUpd,
+                {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78},
+                &g_trigUpdTr,
+                (uint64_t)&trig_upd_detour};
+
+void trig_install()
+{
+    if (g_trigUpdTr || !trig_code_ok())
+        return;
+    if (hook(g_hTrigUpd))
+        x0::log("qbranch.hook ok=1 name=TriggerUpdate rva=0x2220860");
+}
+
+bool trig_code_ok()
+{
+    uint8_t *b = exe();
+    uint8_t c[6] = {};
+    if ((!g_trigUpdTr && !eq_seh(b + kTrigUpd, kUpdPro, sizeof kUpdPro)) ||
+        !eq_seh(b + kTrigFind, kFindPro, sizeof kFindPro) ||
+        !eq_seh(b + kUpdSimpleCmp, kSimpleCmp, sizeof kSimpleCmp) || !rd_seh(b + kUpdPlayerCmp, c, 6) || c[0] != 0x3B ||
+        c[1] != 0x05)
+        return false;
+    if (!eq_seh(b + kUnitTrig, kUnitTrigPro, sizeof kUnitTrigPro) ||
+        !eq_seh(b + kTrigRel, kTrigRelPro, sizeof kTrigRelPro) ||
+        !eq_seh(b + kUnitTrigOld, kUnitTrigOldB, sizeof kUnitTrigOldB) ||
+        !eq_seh(b + kUnitTrigLock, kUnitTrigLockB, sizeof kUnitTrigLockB) ||
+        !eq_seh(b + kUnitTrigCall, kUnitTrigCallB, sizeof kUnitTrigCallB) ||
+        !eq_seh(b + kTrigRelDec, kTrigRelDecB, sizeof kTrigRelDecB))
+        return false;
+    int32_t rel = 0;
+    std::memcpy(&rel, c + 2, 4);
+    return kUpdPlayerCmp + 6 + rel == kPlayerId;
+}
+
+struct TeRaw
+{
+    uint32_t g[4] = {};
+    uint64_t pawn = 0, mgr = 0, unit = 0, trig = 0;
+    uint32_t uid = 0, pid = 0;
+    int before = 0, mid = 0, after = 0;
+    int n0 = 0, n1 = 0, n2 = 0;
+    int mode = 0;
+};
+
+int te_listed(uint64_t trig, uint32_t uid)
+{
+    int n = *reinterpret_cast<int *>(trig + 0xa8);
+    uint64_t a = *reinterpret_cast<uint64_t *>(trig + 0xa0);
+    if (n < 0 || n > 4096 || (n && !a))
+        return 0;
+    for (int i = 0; i < n; ++i)
+        if (*reinterpret_cast<uint32_t *>(a + uint64_t(i) * 0x10) == uid)
+            return 1;
+    return 0;
+}
+
+int te_count(uint64_t trig)
+{
+    int n = *reinterpret_cast<int *>(trig + 0xa8);
+    return n < 0 || n > 4096 ? -1 : n;
+}
+
+void te_release(const TeRaw &r)
+{
+    uint64_t t2 = reinterpret_cast<TrigFindFn>(exe() + kTrigFind)(r.mgr, r.g);
+    if (t2 == r.trig)
+    {
+        uint32_t g[4] = {r.g[0], r.g[1], r.g[2], r.g[3]};
+        reinterpret_cast<TrigRelFn>(exe() + kTrigRel)(g);
+        return;
+    }
+    bool decOk = true;
+    __try
+    {
+        int *ref = reinterpret_cast<int *>(r.trig + 0xd0);
+        if (*ref > 0)
+            --*ref;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        decOk = false;
+    }
+    if (!decOk)
+        x0::log_every(x0::LogLevel::Error, "qbranch_ref", 10.0, "qbranch.trig_ref ok=0 err=seh_exc");
+}
+
+void te_call(TeRaw &r)
+{
+    float *pos = reinterpret_cast<float *>(r.unit + 0x28);
+    const float *c = reinterpret_cast<const float *>(r.trig + 0x10);
+    uint8_t *simple = reinterpret_cast<uint8_t *>(r.trig + 0xc4);
+    const float p0 = pos[0], p1 = pos[1], p2 = pos[2];
+    const uint8_t s0 = *simple;
+    ++*reinterpret_cast<int *>(r.trig + 0xd0);
+    t_inTeCall = true;
+    __try
+    {
+        __try
+        {
+            *simple = 1;
+            pos[0] = c[0];
+            pos[1] = c[1];
+            pos[2] = c[2];
+            TrigUpdFn upd =
+                g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
+            upd(r.mgr, r.g, r.trig, r.unit);
+        }
+        __finally
+        {
+            t_inTeCall = false;
+            pos[0] = p0;
+            pos[1] = p1;
+            pos[2] = p2;
+            *simple = s0;
+            r.mid = te_listed(r.trig, r.uid);
+            r.n1 = te_count(r.trig);
+        }
+    }
+    __finally
+    {
+        te_release(r);
+    }
+}
+
+void te_settle(TeRaw &r)
+{
+    ++*reinterpret_cast<int *>(r.trig + 0xd0);
+    t_inTeCall = true;
+    __try
+    {
+        __try
+        {
+            TrigUpdFn upd =
+                g_trigUpdTr ? reinterpret_cast<TrigUpdFn>(g_trigUpdTr) : reinterpret_cast<TrigUpdFn>(exe() + kTrigUpd);
+            upd(r.mgr, r.g, r.trig, r.unit);
+            r.after = te_listed(r.trig, r.uid);
+            r.n2 = te_count(r.trig);
+        }
+        __finally
+        {
+            t_inTeCall = false;
+        }
+    }
+    __finally
+    {
+        te_release(r);
+    }
+}
+
+enum TrigRc : int
+{
+    kTrigNoGuid = -11,
+    kTrigNoNative = -10,
+    kTrigOffThread = -9,
+    kTrigSehExc = -8,
+    kTrigNotEntered = -7,
+    kTrigNotLoaded = -6,
+    kTrigNoMgr = -5,
+    kTrigWrongUnit = -4,
+    kTrigNoUnit = -3,
+    kTrigBadBuild = -2,
+    kTrigBadGuid = -1,
+    kTrigAlready = 0,
+    kTrigOk = 1,
+    kTrigChanged = 2,
+    kTrigStillIn = 3,
+};
+
+constexpr const char *trig_rc_name(int rc)
+{
+    switch (rc)
+    {
+    case kTrigNoGuid:
+        return "no_guid";
+    case kTrigNoNative:
+        return "no_native";
+    case kTrigOffThread:
+        return "off_thread";
+    case kTrigSehExc:
+        return "seh_exc";
+    case kTrigNotEntered:
+        return "not_entered";
+    case kTrigNotLoaded:
+        return "not_loaded";
+    case kTrigNoMgr:
+        return "no_mgr";
+    case kTrigWrongUnit:
+        return "wrong_unit";
+    case kTrigNoUnit:
+        return "no_unit";
+    case kTrigBadBuild:
+        return "bad_build";
+    case kTrigBadGuid:
+        return "bad_guid";
+    case kTrigAlready:
+        return "already";
+    case kTrigOk:
+        return "ok";
+    case kTrigChanged:
+        return "trig_changed";
+    case kTrigStillIn:
+        return "still_in";
+    default:
+        return "unknown";
+    }
+}
+
+int te_raw(TeRaw &r)
+{
+    __try
+    {
+        uint8_t *b = exe();
+        r.pid = *reinterpret_cast<uint32_t *>(b + kPlayerId);
+        r.unit = *reinterpret_cast<uint64_t *>(r.pawn + 0x650);
+        if (r.unit < 0x10000)
+            return kTrigNoUnit;
+        r.uid = *reinterpret_cast<uint32_t *>(r.unit + 0x10);
+        if (r.uid != r.pid)
+            return kTrigWrongUnit;
+        r.mgr = *reinterpret_cast<uint64_t *>(b + kTrigMgr);
+        if (!r.mgr)
+            return kTrigNoMgr;
+        r.trig = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
+        if (!r.trig)
+            return kTrigNotLoaded;
+        r.before = te_listed(r.trig, r.uid);
+        r.n0 = te_count(r.trig);
+        if (r.mode == 2)
+        {
+            if (!r.before)
+                return kTrigAlready;
+            te_settle(r);
+            return r.after ? kTrigStillIn : kTrigOk;
+        }
+        if (r.before)
+            return kTrigAlready;
+        te_call(r);
+        const uint64_t t2 = reinterpret_cast<TrigFindFn>(b + kTrigFind)(r.mgr, r.g);
+        if (t2 != r.trig)
+            return kTrigChanged;
+        if (r.mode == 1)
+            return r.mid ? kTrigOk : kTrigNotEntered;
+        te_settle(r);
+        if (!r.mid)
+            return kTrigNotEntered;
+        return kTrigOk;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return kTrigSehExc;
+    }
+}
+
+bool parse_guid(const std::string &s, uint32_t g[4])
+{
+    if (s.size() != 32)
+        return false;
+    for (int k = 0; k < 4; ++k)
+    {
+        uint32_t v = 0;
+        for (int i = 0; i < 8; ++i)
+        {
+            char ch = s[size_t(k * 8 + i)];
+            int d = ch >= '0' && ch <= '9'   ? ch - '0'
+                    : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
+                    : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+                                             : -1;
+            if (d < 0)
+                return false;
+            v = (v << 4) | uint32_t(d);
+        }
+        g[k] = v;
+    }
+    return true;
+}
+} // namespace
+
+namespace s2m_qbranch
+{
+int force(const std::string &node, const std::string &q, const std::string &pin, bool fin, std::string &err)
+{
+    if (!g_ready)
+    {
+        err = "no_hooks";
+        return -1;
+    }
+    if (!x0::on_game_thread())
+    {
+        err = "off_thread";
+        return -1;
+    }
+    uint64_t sm = glob(kSm);
+    if (!sm)
+    {
+        err = "no_mgr";
+        return -1;
+    }
+    uint32_t nh = make(node);
+    uint32_t ph = pin.empty() ? 0 : make(pin);
+    uint32_t qh = fin ? 0 : make(q);
+    if (!nh || (!pin.empty() && !ph) || (!fin && !qh))
+    {
+        release(&nh);
+        release(&ph);
+        release(&qh);
+        err = "sid_make_failed";
+        return -1;
+    }
+    if (fin)
+    {
+        g_forceH = nh;
+        g_ended = false;
+        reinterpret_cast<EndFn>(g_endTr)(sm, &nh, &ph);
+        g_forceH = 0;
+        return g_ended ? 1 : 0;
+    }
+    reinterpret_cast<PinFn>(g_pinTr)(sm, &qh, &nh, &ph);
+    return 1;
+}
+
+bool has(const std::string &phrase)
+{
+    if (!g_showTr || !g_ansTr)
+        return false;
+    auto it = g_shown.find(lc(phrase));
+    if (it == g_shown.end())
+        return false;
+    uint64_t d = cur_dlg();
+    uint32_t h = 0;
+    return d && d == it->second.dlg && rd_seh(reinterpret_cast<void *>(it->second.w + kWSid), &h, 4) &&
+           h == it->second.h;
+}
+
+bool pick(const std::string &phrase, std::string &err)
+{
+    auto it = g_shown.find(lc(phrase));
+    uint64_t m = glob(s2n::off::kGlobDialogMgr);
+    if (!g_ansTr || it == g_shown.end() || !m)
+    {
+        err = "no_dialog";
+        return false;
+    }
+    uint32_t h = make(it->second.s);
+    if (!h)
+    {
+        err = "sid_make_failed";
+        return false;
+    }
+    uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
+    g_shown.erase(it);
+    if (d)
+        for (auto sit = g_shown.begin(); sit != g_shown.end();)
+            sit = (sit->second.dlg == d) ? g_shown.erase(sit) : std::next(sit);
+    reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
+    return true;
+}
+
+int trig_enter(const std::string &guid, uint64_t pawn, std::string &info, int mode)
+{
+    TeRaw r;
+    int rc;
+    if (!x0::on_game_thread())
+    {
+        info = "err=off_thread";
+        return kTrigOffThread;
+    }
+    if (!pawn)
+    {
+        info = "err=no_pawn";
+        return kTrigNoUnit;
+    }
+    if (!parse_guid(guid, r.g))
+        rc = kTrigBadGuid;
+    else if (!trig_code_ok())
+        rc = kTrigBadBuild;
+    else
+    {
+        r.pawn = pawn;
+        r.mode = mode;
+        rc = te_raw(r);
+    }
+    char b[240];
+    std::snprintf(b, sizeof b, "uid=%u pid=%u trig=0x%llx before=%d mid=%d after=%d list=%d/%d/%d%s%s", r.uid, r.pid,
+                  static_cast<unsigned long long>(r.trig), r.before, r.mid, r.after, r.n0, r.n1, r.n2,
+                  rc < 0 ? " err=" : "", rc < 0 ? trig_rc_name(rc) : "");
+    info = b;
+    return rc;
+}
+
+void trig_hold_set(const std::set<std::string> &guids)
+{
+    std::vector<std::array<uint32_t, 4>> next;
+    next.reserve(guids.size());
+    for (const auto &s : guids)
+    {
+        std::array<uint32_t, 4> g{};
+        if (parse_guid(s, g.data()))
+            next.push_back(g);
+    }
+    AcquireSRWLockExclusive(&g_trigHoldLk);
+    g_trigHold = std::move(next);
+    g_trigHoldAny.store(!g_trigHold.empty(), std::memory_order_relaxed);
+    ReleaseSRWLockExclusive(&g_trigHoldLk);
+}
+
+bool dlg_active()
+{
+    return cur_dlg() != 0;
+}
+
+bool close_active_dlg()
+{
+    if (!x0::on_game_thread())
+        return false;
+    uint64_t m = glob(s2n::off::kGlobDialogMgr);
+    if (!m)
+        return false;
+    uint64_t d = 0;
+    if (!rd_seh(reinterpret_cast<void *>(m + kDlgCur), &d, 8) || !d)
+        return false;
+    uint8_t b0 = 0;
+    if (!code_ok_seh(kCloseDlg, b0))
+    {
+        static bool s_badLogged = false;
+        if (!s_badLogged)
+        {
+            s_badLogged = true;
+            x0::logf(x0::LogLevel::Warn, "qbranch.close_dlg ok=0 why=bad_prologue byte=0x%02x rva=0x%x", (unsigned)b0,
+                     kCloseDlg);
+        }
+        return false;
+    }
+    return close_dlg_seh(m);
+}
+
+bool skip_dialog_line()
+{
+    if (!x0::on_game_thread())
+        return false;
+    uint64_t m = glob(s2n::off::kGlobDialogMgr);
+    if (!m)
+        return false;
+    uint64_t d = 0;
+    if (!rd_seh(reinterpret_cast<void *>(m + kDlgCur), &d, 8) || !d)
+        return false;
+    uint8_t b1 = 0, b2 = 0, b3 = 0;
+    if (!code_ok_seh(kCanSkipDlg, b1) || !code_ok_seh(kCanSkipPhrase, b2) || !code_ok_seh(kSkipPhrase, b3))
+    {
+        static bool s_badSkipLogged = false;
+        if (!s_badSkipLogged)
+        {
+            s_badSkipLogged = true;
+            x0::logf(x0::LogLevel::Warn, "qbranch.skip_dlg ok=0 why=bad_prologue bytes=0x%02x/0x%02x/0x%02x",
+                     (unsigned)b1, (unsigned)b2, (unsigned)b3);
+        }
+        return false;
+    }
+    return skip_phrase_seh(m) == 0;
+}
+
+bool has_shown_answers()
+{
+    if (!g_showTr || !g_ansTr)
+        return false;
+    uint64_t d = cur_dlg();
+    if (!d)
+        return false;
+    for (const auto &kv : g_shown)
+    {
+        const Shown &s = kv.second;
+        uint32_t h = 0;
+        if (s.dlg == d && s.w && rd_seh(reinterpret_cast<void *>(s.w + kWSid), &h, 4) && h == s.h)
+            return true;
+    }
+    return false;
+}
+} // namespace s2m_qbranch
 
 extern "C" bool s2m_qbranch_dlg_active()
 {

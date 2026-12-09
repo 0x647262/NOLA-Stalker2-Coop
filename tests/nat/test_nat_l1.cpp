@@ -3,7 +3,15 @@
 #include <cstdio>
 
 static int fails = 0;
-#define CHECK(c, m) do { if (!(c)) { std::printf("FAIL %d: %s\n", __LINE__, m); ++fails; } } while (0)
+#define CHECK(c, m)                                                                                                    \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            std::printf("FAIL %d: %s\n", __LINE__, m);                                                                 \
+            ++fails;                                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
 int main()
 {
@@ -25,7 +33,8 @@ int main()
     r.prune(100.0, 30.0);
     CHECK(r.size() == 0, "tombstone not seen for 30 s is pruned");
     // Repeated revives with address reuse do not leak.
-    for (int i = 0; i < 1000; ++i) r.release(0x5000 + (uintptr_t)(i % 8), 3000 + i, 7, 200.0 + i, "BP_AI_Flesh_C_1", 1);
+    for (int i = 0; i < 1000; ++i)
+        r.release(0x5000 + (uintptr_t)(i % 8), 3000 + i, 7, 200.0 + i, "BP_AI_Flesh_C_1", 1);
     r.prune(1300.0, 30.0);
     CHECK(r.size() == 0, "repeated release/re-adopt leaves no unbounded tombstone set");
     return fails ? 1 : 0;

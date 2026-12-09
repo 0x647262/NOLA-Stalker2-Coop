@@ -7,130 +7,192 @@
 
 namespace s2m_wsplice
 {
-    using namespace s2m_savefile;
+using namespace s2m_savefile;
 
-    // Current raw saves measure 21.5-23.0 MiB; 256 MiB leaves ~11x headroom and keeps a
-    // crafted header from forcing a multi-GiB allocation in the codec.
-    constexpr uint32_t kMaxRawSize = 256u * 1024u * 1024u;
+// Current raw saves measure 21.5-23.0 MiB; 256 MiB leaves ~11x headroom and keeps a
+// crafted header from forcing a multi-GiB allocation in the codec.
+constexpr uint32_t kMaxRawSize = 256u * 1024u * 1024u;
 
-    auto decode(const std::string& file, const Codec& c, std::string& raw, std::string& err) -> bool
+auto decode(const std::string &file, const Codec &c, std::string &raw, std::string &err) -> bool
+{
+    uint32_t rs = 0;
+    std::string st;
+    if (!file_split(file, rs, st, err))
+        return false;
+    if (rs < kMinRawBytes)
     {
-        uint32_t rs = 0;
-        std::string st;
-        if (!file_split(file, rs, st, err)) return false;
-        if (rs < kMinRawBytes) { err = "raw size " + std::to_string(rs); return false; }
-        if (rs > kMaxRawSize)
+        err = "raw size " + std::to_string(rs);
+        return false;
+    }
+    if (rs > kMaxRawSize)
+    {
+        err = "raw size " + std::to_string(rs) + " above the " + std::to_string(kMaxRawSize) + " B cap";
+        return false;
+    }
+    if (!c.dec || !c.dec(st, rs, raw, err))
+    {
+        if (err.empty())
+            err = "decode failed";
+        return false;
+    }
+    if (raw.size() != rs)
+    {
+        err = "decoded " + std::to_string(raw.size()) + " B, header says " + std::to_string(rs);
+        return false;
+    }
+    if (!known_version(u32at(raw, 0)))
+    {
+        err = "raw does not start with the save version";
+        return false;
+    }
+    return true;
+}
+
+auto encode(const std::string &raw, const Codec &c, std::string &file, std::string &err) -> bool
+{
+    std::string st;
+    if (!c.enc || !c.enc(raw, st, err))
+    {
+        if (err.empty())
+            err = "encode failed";
+        return false;
+    }
+    if (st.empty())
+    {
+        err = "encoder returned nothing";
+        return false;
+    }
+    std::string back;
+    if (!c.dec || !c.dec(st, (uint32_t)raw.size(), back, err))
+    {
+        err = "read-back decode: " + (err.empty() ? std::string("decoder unavailable") : err);
+        return false;
+    }
+    if (back != raw)
+    {
+        err = "read-back differs from the spliced raw";
+        return false;
+    }
+    file = file_wrap(st, (uint32_t)raw.size());
+    return true;
+}
+
+auto run_raw(const std::string &rc, const std::string &worldFile, const Codec &c, const Opt &o, bool fresh, Out &out,
+             std::string &raw, std::string &err) -> bool
+{
+    auto invStr = [](const Char &ch) -> std::string {
+        std::vector<std::string> v;
+        v.reserve(ch.items.size());
+        for (auto &it : ch.items)
+            v.push_back(it.sid + "x" + std::to_string(it.count));
+        std::sort(v.begin(), v.end());
+        std::string s;
+        size_t n = 0;
+        for (; n < v.size() && n < 40; ++n)
+            s += (n ? "," : "") + v[n];
+        if (v.size() > 40)
+            s += ",...(" + std::to_string(v.size() - 40) + " more)";
+        return s;
+    };
+    std::string rw, e;
+    if (!decode(worldFile, c, rw, e))
+    {
+        err = "host world: " + e;
+        return false;
+    }
+    out.clientRaw = rc.size();
+    out.worldRaw = rw.size();
+    if (o.strip)
+    {
+        s2m_strip::Report sr;
+        int sc = s2m_strip::strip(rw, sr, e);
+        if (sc == s2m_strip::kParse && u32at(rw, 0) == kVersionU21)
+            out.strip = "not stripped (save version be, " + e + ")";
+        else if (sc != s2m_strip::kOk)
         {
-            err = "raw size " + std::to_string(rs) + " above the " + std::to_string(kMaxRawSize) + " B cap";
+            err = "puppet strip refused the host world (" + std::to_string(sc) + "): " + e;
             return false;
         }
-        if (!c.dec || !c.dec(st, rs, raw, err)) { if (err.empty()) err = "decode failed"; return false; }
-        if (raw.size() != rs) { err = "decoded " + std::to_string(raw.size()) + " B, header says " + std::to_string(rs); return false; }
-        if (!known_version(u32at(raw, 0))) { err = "raw does not start with the save version"; return false; }
-        return true;
-    }
-
-    auto encode(const std::string& raw, const Codec& c, std::string& file, std::string& err) -> bool
-    {
-        std::string st;
-        if (!c.enc || !c.enc(raw, st, err)) { if (err.empty()) err = "encode failed"; return false; }
-        if (st.empty()) { err = "encoder returned nothing"; return false; }
-        std::string back;
-        if (!c.dec || !c.dec(st, (uint32_t)raw.size(), back, err)) { err = "read-back decode: " + (err.empty() ? std::string("decoder unavailable") : err); return false; }
-        if (back != raw) { err = "read-back differs from the spliced raw"; return false; }
-        file = file_wrap(st, (uint32_t)raw.size());
-        return true;
-    }
-
-    auto run_raw(const std::string& rc, const std::string& worldFile, const Codec& c, const Opt& o, bool fresh, Out& out, std::string& raw, std::string& err) -> bool
-    {
-        auto invStr = [](const Char& ch) -> std::string {
-            std::vector<std::string> v;
-            v.reserve(ch.items.size());
-            for (auto& it : ch.items) v.push_back(it.sid + "x" + std::to_string(it.count));
-            std::sort(v.begin(), v.end());
-            std::string s;
-            size_t n = 0;
-            for (; n < v.size() && n < 40; ++n) s += (n ? "," : "") + v[n];
-            if (v.size() > 40) s += ",...(" + std::to_string(v.size() - 40) + " more)";
-            return s;
-        };
-        std::string rw, e;
-        if (!decode(worldFile, c, rw, e)) { err = "host world: " + e; return false; }
-        out.clientRaw = rc.size();
-        out.worldRaw = rw.size();
-        if (o.strip)
+        else
         {
-            s2m_strip::Report sr;
-            int sc = s2m_strip::strip(rw, sr, e);
-            if (sc == s2m_strip::kParse && u32at(rw, 0) == kVersionU21)
-                out.strip = "not stripped (save version be, " + e + ")";
-            else if (sc != s2m_strip::kOk)
+            out.strip = sr.summary();
+            out.stripIn = sr.inSize;
+            out.stripOut = sr.outSize;
+            rw = std::move(sr.raw);
+        }
+    }
+    try
+    {
+        Parsed wP = parse(rw, false);
+        Char wc = character(rw, wP);
+        out.hostItems = wc.items.size();
+        out.hostMoney = wc.money;
+        out.hostInv = invStr(wc);
+        if (fresh)
+        {
+            if (o.hasOverridePos && wP.unit.atPos > 0)
+                s2m_savefile::patch_pos(rw, wP.unit.atPos, o.overridePos);
+            out.items = wc.items.size();
+            out.money = wc.money;
+            raw = std::move(rw);
+        }
+        else
+        {
+            Parsed dP = parse(rc, true);
+            raw = splice(rw, wP, rc, dP, o, out.rep);
+            Parsed oP = parse(raw, false);
+            Char oc = character(raw, oP), dc = character(rc, dP);
+            if (!o.vitals)
+                std::copy(std::begin(dc.u148), std::end(dc.u148), oc.u148);
+            std::string why;
+            const bool okChar = (o.keepHostQuestItems && !o.questSids.empty())
+                                    ? same_char_spliced(oc, dc, wc, o.questSids, why)
+                                    : same_char(oc, dc, why);
+            if (!okChar)
             {
-                err = "puppet strip refused the host world (" + std::to_string(sc) + "): " + e;
+                err = "spliced character differs from the client's: " + why;
                 return false;
             }
-            else
-            {
-                out.strip = sr.summary();
-                out.stripIn = sr.inSize;
-                out.stripOut = sr.outSize;
-                rw = std::move(sr.raw);
-            }
+            out.items = oc.items.size();
+            out.money = oc.money;
+            out.clientItems = dc.items.size();
+            out.clientMoney = dc.money;
+            out.clientInv = invStr(dc);
+            // Nothing is deleted by the splice: the donor container is
+            // copied whole; count the remap misses so a lost reference is
+            // visible instead of silent.
+            for (auto &l : out.rep.log)
+                if (l.find("has no mapping, kept") != std::string::npos)
+                    ++out.remapMiss;
+                else if (l.find("untracked donor id") != std::string::npos)
+                    ++out.remapUntracked;
         }
-        try
-        {
-            Parsed wP = parse(rw, false);
-            Char wc = character(rw, wP);
-            out.hostItems = wc.items.size();
-            out.hostMoney = wc.money;
-            out.hostInv = invStr(wc);
-            if (fresh)
-            {
-                if (o.hasOverridePos && wP.unit.atPos > 0)
-                    s2m_savefile::patch_pos(rw, wP.unit.atPos, o.overridePos);
-                out.items = wc.items.size();
-                out.money = wc.money;
-                raw = std::move(rw);
-            }
-            else
-            {
-                Parsed dP = parse(rc, true);
-                raw = splice(rw, wP, rc, dP, o, out.rep);
-                Parsed oP = parse(raw, false);
-                Char oc = character(raw, oP), dc = character(rc, dP);
-                if (!o.vitals) std::copy(std::begin(dc.u148), std::end(dc.u148), oc.u148);
-                std::string why;
-                const bool okChar = (o.keepHostQuestItems && !o.questSids.empty()) ? same_char_spliced(oc, dc, wc, o.questSids, why) : same_char(oc, dc, why);
-                if (!okChar) { err = "spliced character differs from the client's: " + why; return false; }
-                out.items = oc.items.size();
-                out.money = oc.money;
-                out.clientItems = dc.items.size();
-                out.clientMoney = dc.money;
-                out.clientInv = invStr(dc);
-                // Nothing is deleted by the splice: the donor container is
-                // copied whole; count the remap misses so a lost reference is
-                // visible instead of silent.
-                for (auto& l : out.rep.log)
-                    if (l.find("has no mapping, kept") != std::string::npos) ++out.remapMiss;
-                    else if (l.find("untracked donor id") != std::string::npos) ++out.remapUntracked;
-            }
-        }
-        catch (const std::exception& x)
-        {
-            err = std::string("splice: ") + x.what();
-            return false;
-        }
-        out.outRaw = raw.size();
-        return true;
     }
-
-    auto run(const std::string& clientFile, const std::string& worldFile, const Codec& c, const Opt& o, Out& out, std::string& err) -> bool
+    catch (const std::exception &x)
     {
-        std::string rc, raw, e;
-        if (!decode(clientFile, c, rc, e)) { err = "client save: " + e; return false; }
-        if (!run_raw(rc, worldFile, c, o, false, out, raw, err)) return false;
-        if (!encode(raw, c, out.file, e)) { err = "encode: " + e; return false; }
-        return true;
+        err = std::string("splice: ") + x.what();
+        return false;
     }
+    out.outRaw = raw.size();
+    return true;
 }
+
+auto run(const std::string &clientFile, const std::string &worldFile, const Codec &c, const Opt &o, Out &out,
+         std::string &err) -> bool
+{
+    std::string rc, raw, e;
+    if (!decode(clientFile, c, rc, e))
+    {
+        err = "client save: " + e;
+        return false;
+    }
+    if (!run_raw(rc, worldFile, c, o, false, out, raw, err))
+        return false;
+    if (!encode(raw, c, out.file, e))
+    {
+        err = "encode: " + e;
+        return false;
+    }
+    return true;
+}
+} // namespace s2m_wsplice

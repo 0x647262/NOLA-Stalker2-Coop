@@ -2,6 +2,10 @@
 
 namespace x0::in
 {
-    void io_tick() {}
-    void state_tick() {}
+void io_tick()
+{
 }
+void state_tick()
+{
+}
+} // namespace x0::in

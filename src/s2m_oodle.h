@@ -5,6 +5,6 @@
 
 namespace s2m_oodle
 {
-    auto ready(std::string& err) -> bool;
-    auto codec() -> s2m_wsplice::Codec;
-}
+auto ready(std::string &err) -> bool;
+auto codec() -> s2m_wsplice::Codec;
+} // namespace s2m_oodle

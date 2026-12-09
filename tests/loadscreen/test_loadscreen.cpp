@@ -4,7 +4,7 @@
 #include <cstdio>
 
 static int fails = 0;
-static void check(bool ok, const char* what)
+static void check(bool ok, const char *what)
 {
     if (!ok)
     {
@@ -16,68 +16,93 @@ static void check(bool ok, const char* what)
 int main()
 {
     using lsx::Why;
-    check(lsx::decide(1, true, true, false, false, true) == Why::skip, "client in session, press-any-button branch: skip");
-    check(lsx::decide(1, true, false, true, false, true) == Why::skip, "client, peer silent during the load and not left: skip");
+    check(lsx::decide(1, true, true, false, false, true) == Why::skip,
+          "client in session, press-any-button branch: skip");
+    check(lsx::decide(1, true, false, true, false, true) == Why::skip,
+          "client, peer silent during the load and not left: skip");
     check(lsx::decide(1, true, false, true, true, true) == Why::solo, "client, peer silent and left: stock");
     check(lsx::decide(1, true, false, false, false, true) == Why::solo, "client solo (no peer): stock");
     check(lsx::decide(1, false, true, false, false, true) == Why::host, "host in session: stock");
     check(lsx::decide(1, false, false, false, false, true) == Why::host, "host solo: stock");
     check(lsx::decide(0, true, true, false, false, true) == Why::off, "lsskip=0: stock");
     check(lsx::decide(2, true, true, false, false, true) == Why::off, "lsskip other than 1: stock");
-    check(lsx::decide(1, true, true, false, false, false) == Why::nowait, "screen already auto-completes: nothing to do");
+    check(lsx::decide(1, true, true, false, false, false) == Why::nowait,
+          "screen already auto-completes: nothing to do");
     check(lsx::waits(1, 0) && lsx::waits(0, 1) && !lsx::waits(0, 0), "wait branch = gameflow +0x31 || +0x32");
     check(lsx::peer_in(true, false, true) && !lsx::peer_in(false, false, false), "peer_in");
 
-    using lsx::Hw;
     using lsx::Hold;
+    using lsx::Hw;
     {
         lsx::HostW h;
         check(!lsx::host_step(h, 0, 0, 0, -1, -1) && h.st == Hw::loading, "host: no pawn = loading");
-        check(lsx::host_step(h, 1, 0x100, 1, 0, 3) && h.st == Hw::held, "host: new pawn, ScenarioManager tick off = held (press-any-key screen)");
-        check(!lsx::host_step(h, 5, 0x100, 1, 0, 3) && h.st == Hw::held && h.epoch == 0, "host: still on its loading screen = held");
-        check(!lsx::host_step(h, 6, 0x100, 1, 1, 2) && h.st == Hw::held, "host: tick on but quest starts pending = held");
-        check(lsx::host_step(h, 6.5, 0x100, 1, 1, 0) && h.st == Hw::up && h.epoch == 1, "host: tick on and quest queue drained = up, epoch 1");
+        check(lsx::host_step(h, 1, 0x100, 1, 0, 3) && h.st == Hw::held,
+              "host: new pawn, ScenarioManager tick off = held (press-any-key screen)");
+        check(!lsx::host_step(h, 5, 0x100, 1, 0, 3) && h.st == Hw::held && h.epoch == 0,
+              "host: still on its loading screen = held");
+        check(!lsx::host_step(h, 6, 0x100, 1, 1, 2) && h.st == Hw::held,
+              "host: tick on but quest starts pending = held");
+        check(lsx::host_step(h, 6.5, 0x100, 1, 1, 0) && h.st == Hw::up && h.epoch == 1,
+              "host: tick on and quest queue drained = up, epoch 1");
         check(lsx::hw_str(h) == "1,3", "host world string epoch,state");
-        check(lsx::host_step(h, 20, 0x100, 2, 1, 0) && h.st == Hw::loading, "host: load begin count rose with the old pawn still there = loading");
+        check(lsx::host_step(h, 20, 0x100, 2, 1, 0) && h.st == Hw::loading,
+              "host: load begin count rose with the old pawn still there = loading");
         check(!lsx::host_step(h, 22, 0, 2, -1, -1) && h.st == Hw::loading, "host: pawn gone during the load = loading");
-        check(lsx::host_step(h, 30, 0x100, 2, 0, 5) && h.st == Hw::held, "host: same pawn address reused after the load = held again");
+        check(lsx::host_step(h, 30, 0x100, 2, 0, 5) && h.st == Hw::held,
+              "host: same pawn address reused after the load = held again");
         check(lsx::host_step(h, 31, 0x100, 2, 1, 0) && h.st == Hw::up && h.epoch == 2, "host: up again, epoch 2");
         check(lsx::host_step(h, 40, 0x100, 3, 1, 0) && h.st == Hw::loading, "host: load begin");
-        check(!lsx::host_step(h, 60, 0x100, 3, 1, 0) && h.st == Hw::loading, "host: begin with pawn kept, under the stuck limit = loading");
-        check(lsx::host_step(h, 71, 0x100, 3, 1, 0) && h.st == Hw::up && h.epoch == 3, "host: load begin that never dropped the pawn (cancelled) falls back after 30 s");
+        check(!lsx::host_step(h, 60, 0x100, 3, 1, 0) && h.st == Hw::loading,
+              "host: begin with pawn kept, under the stuck limit = loading");
+        check(lsx::host_step(h, 71, 0x100, 3, 1, 0) && h.st == Hw::up && h.epoch == 3,
+              "host: load begin that never dropped the pawn (cancelled) falls back after 30 s");
     }
     {
         lsx::HostW h;
         lsx::host_step(h, 0, 0x200, 0, -1, -1);
         check(h.st == Hw::held, "host without ScenarioManager: held first");
-        check(!lsx::host_step(h, 9, 0x200, 0, -1, -1) && h.st == Hw::held, "host without ScenarioManager: held under 10 s");
-        check(lsx::host_step(h, 10, 0x200, 0, -1, -1) && h.st == Hw::up, "host without ScenarioManager: up after the pawn is 10 s stable");
+        check(!lsx::host_step(h, 9, 0x200, 0, -1, -1) && h.st == Hw::held,
+              "host without ScenarioManager: held under 10 s");
+        check(lsx::host_step(h, 10, 0x200, 0, -1, -1) && h.st == Hw::up,
+              "host without ScenarioManager: up after the pawn is 10 s stable");
     }
     {
         lsx::HostW h;
         lsx::host_step(h, 0, 0x300, 0, 1, 4);
         check(h.st == Hw::held, "host: quest queue never drains: held");
         check(!lsx::host_step(h, 29, 0x300, 0, 1, 4) && h.st == Hw::held, "host: still held at 29 s of tick");
-        check(lsx::host_step(h, 30, 0x300, 0, 1, 4) && h.st == Hw::up, "host: up after 30 s of tick even with a stuck quest queue");
+        check(lsx::host_step(h, 30, 0x300, 0, 1, 4) && h.st == Hw::up,
+              "host: up after 30 s of tick even with a stuck quest queue");
     }
     {
         lsx::HostW h;
         lsx::host_step(h, 200, 0x400, 0, 0, 530);
         check(h.st == Hw::held, "host: after a load, tick 0 and 530 quest starts pending: held");
         check(!lsx::host_step(h, 289, 0x400, 0, 0, 530) && h.st == Hw::held, "host: tick 0 at pawnAt+89: still held");
-        check(!lsx::host_step(h, 290, 0x400, 0, 0, 530) && h.st == Hw::held, "host: tick 0 at pawnAt+90: still held (press-any-button screen, no cap)");
-        check(!lsx::host_step(h, 500, 0x400, 0, 0, 530) && h.st == Hw::held && h.epoch == 0, "host: tick 0 at pawnAt+300: still held, the key has not been pressed");
-        check(lsx::host_step(h, 501, 0x400, 0, 1, 0) && h.st == Hw::up && h.epoch == 1, "host: key pressed, tick 1 and queue drained = up");
+        check(!lsx::host_step(h, 290, 0x400, 0, 0, 530) && h.st == Hw::held,
+              "host: tick 0 at pawnAt+90: still held (press-any-button screen, no cap)");
+        check(!lsx::host_step(h, 500, 0x400, 0, 0, 530) && h.st == Hw::held && h.epoch == 0,
+              "host: tick 0 at pawnAt+300: still held, the key has not been pressed");
+        check(lsx::host_step(h, 501, 0x400, 0, 1, 0) && h.st == Hw::up && h.epoch == 1,
+              "host: key pressed, tick 1 and queue drained = up");
         lsx::HostW k;
         lsx::host_step(k, 0, 0x500, 0, 1, 1, 10, 30, 30, 20);
-        check(!lsx::host_step(k, 19, 0x500, 0, 1, 1, 10, 30, 30, 20) && k.st == Hw::held && lsx::host_step(k, 20, 0x500, 0, 1, 1, 10, 30, 30, 20) && k.st == Hw::up, "host: tick on, queue stuck: lshostcap=20 leaves held at +20");
+        check(!lsx::host_step(k, 19, 0x500, 0, 1, 1, 10, 30, 30, 20) && k.st == Hw::held &&
+                  lsx::host_step(k, 20, 0x500, 0, 1, 1, 10, 30, 30, 20) && k.st == Hw::up,
+              "host: tick on, queue stuck: lshostcap=20 leaves held at +20");
         lsx::HostW z;
         lsx::host_step(z, 0, 0x600, 0, 0, 1, 10, 30, 30, 20);
-        check(!lsx::host_step(z, 20, 0x600, 0, 0, 1, 10, 30, 30, 20) && !lsx::host_step(z, 200, 0x600, 0, 0, 1, 10, 30, 30, 20) && z.st == Hw::held, "host: tick 0: lshostcap never applies");
-        check(lsx::decide(1, false, true, false, false, true, true) == Why::skip, "host in session with lshostskip: skip the press-any-button screen");
-        check(lsx::decide(1, false, true, false, false, false, true) == Why::nowait, "host with lshostskip, screen auto-completes: nothing to do");
-        check(lsx::decide(0, false, true, false, false, true, true) == Why::off, "lsskip=0 keeps the host screen stock even with lshostskip");
-        check(lsx::decide(1, false, false, false, false, true, false) == Why::host, "host without lshostskip (solo or flag 0): stock");
+        check(!lsx::host_step(z, 20, 0x600, 0, 0, 1, 10, 30, 30, 20) &&
+                  !lsx::host_step(z, 200, 0x600, 0, 0, 1, 10, 30, 30, 20) && z.st == Hw::held,
+              "host: tick 0: lshostcap never applies");
+        check(lsx::decide(1, false, true, false, false, true, true) == Why::skip,
+              "host in session with lshostskip: skip the press-any-button screen");
+        check(lsx::decide(1, false, true, false, false, false, true) == Why::nowait,
+              "host with lshostskip, screen auto-completes: nothing to do");
+        check(lsx::decide(0, false, true, false, false, true, true) == Why::off,
+              "lsskip=0 keeps the host screen stock even with lshostskip");
+        check(lsx::decide(1, false, false, false, false, true, false) == Why::host,
+              "host without lshostskip (solo or flag 0): stock");
     }
     {
         uint32_t e = 0;
@@ -85,7 +110,9 @@ int main()
         check(lsx::hw_parse("12,1", &e) == Hw::loading && e == 12, "parse loading");
         check(lsx::hw_parse("0,2") == Hw::held, "parse held");
         check(lsx::hw_parse("") == Hw::none, "old host without the roster field: none");
-        check(lsx::hw_parse("3,4") == Hw::none && lsx::hw_parse(",3") == Hw::none && lsx::hw_parse("a,3") == Hw::none && lsx::hw_parse("3,33") == Hw::none && lsx::hw_parse("3") == Hw::none, "parse rejects junk");
+        check(lsx::hw_parse("3,4") == Hw::none && lsx::hw_parse(",3") == Hw::none && lsx::hw_parse("a,3") == Hw::none &&
+                  lsx::hw_parse("3,33") == Hw::none && lsx::hw_parse("3") == Hw::none,
+              "parse rejects junk");
     }
     check(lsx::arm(1, true, true, true), "arm: client in a relay session with a pawn");
     check(!lsx::arm(0, true, true, true), "arm: lsgate=0");
@@ -169,7 +196,8 @@ int main()
         i.host = Hw::held;
         i.t = 1000;
         i.rxAt = 1000;
-        check(lsx::gate(i) == Hold::enter, "host waits on its own press-any-key screen: the client waits too, no timeout while the relay answers");
+        check(lsx::gate(i) == Hold::enter,
+              "host waits on its own press-any-key screen: the client waits too, no timeout while the relay answers");
         i.rxAt = 979;
         check(lsx::gate(i) == Hold::gone, "relay silent for lssilent: gone");
     }

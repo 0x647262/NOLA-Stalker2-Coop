@@ -8,19 +8,25 @@
 using namespace x0::in::uiq;
 
 static int g_pass = 0, g_fail = 0;
-static void check(bool ok, const std::string& what)
+static void check(bool ok, const std::string &what)
 {
-    if (ok) ++g_pass;
-    else { ++g_fail; std::printf("FAIL %s\n", what.c_str()); }
+    if (ok)
+        ++g_pass;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL %s\n", what.c_str());
+    }
 }
 
 struct Slot
 {
     double ax0 = 0, ay0 = 0, ax1 = 1, ay1 = 1, ox = 0, oy = 0, tx = 0, ty = 160;
     int z = 1000;
-    bool operator<(const Slot& o) const
+    bool operator<(const Slot &o) const
     {
-        return std::tie(ax0, ay0, ax1, ay1, ox, oy, tx, ty, z) < std::tie(o.ax0, o.ay0, o.ax1, o.ay1, o.ox, o.oy, o.tx, o.ty, o.z);
+        return std::tie(ax0, ay0, ax1, ay1, ox, oy, tx, ty, z) <
+               std::tie(o.ax0, o.ay0, o.ax1, o.ay1, o.ox, o.oy, o.tx, o.ty, o.z);
     }
 };
 
@@ -37,31 +43,52 @@ struct Fake
     Backend be()
     {
         return Backend{
-            [this](const std::string& t) { ++creates; live[++next] = W{t, Slot{}, world}; return next; },
-            [this](int h, const std::string& t) { auto it = live.find(h); if (it == live.end()) return false; ++sets; it->second.text = t; return true; },
-            [this](int h) { ++removes; live.erase(h); },
-            [this](int h) { auto it = live.find(h); return it != live.end() && it->second.world == world; },
+            [this](const std::string &t) {
+                ++creates;
+                live[++next] = W{t, Slot{}, world};
+                return next;
+            },
+            [this](int h, const std::string &t) {
+                auto it = live.find(h);
+                if (it == live.end())
+                    return false;
+                ++sets;
+                it->second.text = t;
+                return true;
+            },
+            [this](int h) {
+                ++removes;
+                live.erase(h);
+            },
+            [this](int h) {
+                auto it = live.find(h);
+                return it != live.end() && it->second.world == world;
+            },
         };
     }
     int visible() const
     {
         int n = 0;
-        for (auto& [h, w] : live) n += w.world == world && !w.text.empty();
+        for (auto &[h, w] : live)
+            n += w.world == world && !w.text.empty();
         return n;
     }
     int overlaps() const
     {
         std::map<Slot, int> at;
-        for (auto& [h, w] : live)
-            if (w.world == world && !w.text.empty()) ++at[w.slot];
+        for (auto &[h, w] : live)
+            if (w.world == world && !w.text.empty())
+                ++at[w.slot];
         int worst = 0;
-        for (auto& [s, n] : at) worst = std::max(worst, n);
+        for (auto &[s, n] : at)
+            worst = std::max(worst, n);
         return worst;
     }
     std::string only_text() const
     {
-        for (auto& [h, w] : live)
-            if (w.world == world) return w.text;
+        for (auto &[h, w] : live)
+            if (w.world == world)
+                return w.text;
         return "";
     }
 };
@@ -71,9 +98,11 @@ static void t_repro_old()
     Fake f;
     Board b(f.be());
     b.show("s2m_save_join", "Following the signal into the Zone (3 s)", 0, 0.0, false, 4);
-    b.show("s2m_session_ver", "Your radios are on different frequencies: install the same NOLA version on every PC!", 20, 0.5, false, 4);
+    b.show("s2m_session_ver", "Your radios are on different frequencies: install the same NOLA version on every PC!",
+           20, 0.5, false, 4);
     check(f.visible() == 2, "old: two ids give two live widgets");
-    check(f.overlaps() == 2, "old: both widgets share the AddToViewport default slot and translation (overlap reproduced)");
+    check(f.overlaps() == 2,
+          "old: both widgets share the AddToViewport default slot and translation (overlap reproduced)");
     b.show("s2m_session_peer", "The other player's signal is lost", 0, 1.0, false, 4);
     check(f.overlaps() == 3, "old: a third module stacks a third widget on the same spot");
 }
@@ -87,7 +116,10 @@ static void t_stack_new()
     b.show("s2m_session_peer", "The other player's signal is lost", 0, 1.0, true, 4);
     check(f.visible() == 1 && f.overlaps() == 1, "new: one board widget only");
     check(f.creates == 1, "new: the board widget is created once");
-    check(f.only_text() == "Co-op warning: builds differ\nFollowing the signal into the Zone (3 s)\nThe other player's signal is lost", "new: lines ordered by priority");
+    check(
+        f.only_text() ==
+            "Co-op warning: builds differ\nFollowing the signal into the Zone (3 s)\nThe other player's signal is lost",
+        "new: lines ordered by priority");
 }
 
 static void t_in_place()
@@ -95,9 +127,12 @@ static void t_in_place()
     Fake f;
     Board b(f.be());
     b.show("s2m_session_peer", "The other player's signal is lost", 0, 0.0, true, 4);
-    for (int n = 30; n >= 27; --n) b.show("s2m_save_join", "Following the signal into the Zone (" + std::to_string(n) + " s)", 0, 30.0 - n, true, 4);
+    for (int n = 30; n >= 27; --n)
+        b.show("s2m_save_join", "Following the signal into the Zone (" + std::to_string(n) + " s)", 0, 30.0 - n, true,
+               4);
     check(f.creates == 1 && f.visible() == 1, "in place: countdown never creates a second widget");
-    check(f.only_text() == "Following the signal into the Zone (27 s)\nThe other player's signal is lost", "in place: countdown keeps its own line");
+    check(f.only_text() == "Following the signal into the Zone (27 s)\nThe other player's signal is lost",
+          "in place: countdown keeps its own line");
     check(b.lines() == 2, "in place: two active lines");
     int s0 = f.sets;
     b.show("s2m_save_join", "Following the signal into the Zone (27 s)", 0, 4.0, true, 4);
@@ -156,7 +191,8 @@ static void t_cap()
 {
     Fake f;
     Board b(f.be());
-    for (int i = 0; i < 6; ++i) b.show("m" + std::to_string(i), "L" + std::to_string(i), 0, i * 0.1, true, 4);
+    for (int i = 0; i < 6; ++i)
+        b.show("m" + std::to_string(i), "L" + std::to_string(i), 0, i * 0.1, true, 4);
     check(f.only_text() == "L0\nL1\nL2\nL3", "cap: four lines shown, the rest wait");
     b.clear("m1", 1.0, true, 4);
     check(f.only_text() == "L0\nL2\nL3\nL4", "cap: a waiting line moves up when one is cleared");
@@ -246,8 +282,10 @@ static void t_clear_prefix()
 
 static void t_prio()
 {
-    check(prio_of("s2m_save_join") == 60 && prio_of("s2m_damage_down") == 40 && prio_of("s2m_travel_tpf") == 40, "prio: save and removed ids");
-    check(prio_of("s2m_session_peer_v3") == 50 && prio_of("s2m_session_role") == 70 && prio_of("x") == 40, "prio: session and default");
+    check(prio_of("s2m_save_join") == 60 && prio_of("s2m_damage_down") == 40 && prio_of("s2m_travel_tpf") == 40,
+          "prio: save and removed ids");
+    check(prio_of("s2m_session_peer_v3") == 50 && prio_of("s2m_session_role") == 70 && prio_of("x") == 40,
+          "prio: session and default");
 }
 
 int main()

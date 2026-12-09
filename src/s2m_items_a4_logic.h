@@ -7,20 +7,23 @@
 
 namespace s2m_items
 {
-    namespace a4
-    {
-        enum class Verdict
-        {
-            apply,
-            stale,
-            missing
-        };
+namespace a4
+{
+enum class Verdict
+{
+    apply,
+    stale,
+    missing
+};
 
-        inline Verdict version_ok(bool hasVer, const std::string& epoch, long long seq, const std::string& curEpoch, long long seen)
-        {
-            if (!hasVer) return Verdict::missing;
-            if (!epoch.empty() && epoch == curEpoch && seq <= seen) return Verdict::stale;
-            return Verdict::apply;
-        }
-    }
+inline Verdict version_ok(bool hasVer, const std::string &epoch, long long seq, const std::string &curEpoch,
+                          long long seen)
+{
+    if (!hasVer)
+        return Verdict::missing;
+    if (!epoch.empty() && epoch == curEpoch && seq <= seen)
+        return Verdict::stale;
+    return Verdict::apply;
 }
+} // namespace a4
+} // namespace s2m_items
