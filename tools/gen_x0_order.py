@@ -24,8 +24,7 @@ def calls(lines, a, b):
 
 def cname(n):
     for p in ("S2L.", "M."):
-        if n.startswith(p):
-            n = n[len(p):]
+        n = n.removeprefix(p)
     return n.replace(".", "_")
 
 

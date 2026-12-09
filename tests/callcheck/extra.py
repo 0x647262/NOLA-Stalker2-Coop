@@ -1,4 +1,7 @@
-import os, re, csv, collections
+import collections
+import csv
+import os
+import re
 
 SRC = None
 

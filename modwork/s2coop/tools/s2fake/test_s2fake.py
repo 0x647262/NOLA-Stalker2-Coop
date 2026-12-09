@@ -7,9 +7,9 @@ import unittest
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import s2proto as P
 import fakehub
 import fakepeer
+import s2proto as P
 
 NET_TOOL = os.environ.get("S2_NET_TOOL", "")
 

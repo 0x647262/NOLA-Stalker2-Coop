@@ -26,7 +26,7 @@ OPEN = re.compile(r"^\s*(\S+)\s*:\s*struct\.begin")
 CLOSE = re.compile(r"^\s*struct\.end")
 KV = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 CUT = re.compile(r"^C_|Cutscene")
-TRADE = re.compile(r"Trad|Barter|Vendor|Shop", re.I)
+TRADE = re.compile(r"Trad|Barter|Vendor|Shop", re.IGNORECASE)
 KEEP = ("StartForcedDialog", "IsComment", "OverrideDialogTopic", "DialogChainPrototypeSID", "LoopSequence")
 MEMBER = re.compile(r"^\s*\[\d+\]\s*=\s*(\S*)\s*$")
 

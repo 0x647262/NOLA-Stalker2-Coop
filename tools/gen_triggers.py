@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -24,16 +23,16 @@ def _num1(x: float) -> str:
     return f"{x:.1f}"
 
 
-def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
+def build_triggers(gd: str) -> tuple[list[str], dict[str, int]]:
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     sp_paths = s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     if not qn_paths or not sp_paths:
         raise FileNotFoundError(f"QuestNodePrototypes or SpawnActorPrototypes not found under {gd}")
 
-    base_nodes: Dict[str, Tuple[str, str]] = {}  # node_sid -> (quest_sid, trigger_guid)
-    cond_trigs: Dict[str, Tuple[str, str]] = {}  # trigger_guid -> (node_sid, quest_sid)
-    cond_dists: Dict[str, Tuple[str, float, float, float, float]] = {}  # node_sid -> (quest_sid, x, y, z, r)
-    needed_guids: Set[str] = set()
+    base_nodes: dict[str, tuple[str, str]] = {}  # node_sid -> (quest_sid, trigger_guid)
+    cond_trigs: dict[str, tuple[str, str]] = {}  # trigger_guid -> (node_sid, quest_sid)
+    cond_dists: dict[str, tuple[str, float, float, float, float]] = {}  # node_sid -> (quest_sid, x, y, z, r)
+    needed_guids: set[str] = set()
 
     for k, _attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         nt = ""
@@ -43,7 +42,7 @@ def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
         armed = False
         ncond = 0
         ndist = 0
-        dp: Dict[str, str] = {}
+        dp: dict[str, str] = {}
 
         for ln in lines:
             if "=" not in ln:
@@ -71,9 +70,7 @@ def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
                 if _valid_guid(g) and g not in cond_trigs:
                     cond_trigs[g] = (k, qsid)
                     needed_guids.add(g)
-            elif fk == "ConditionComparance":
-                dp[fk] = fv.split("::")[-1]
-            elif fk == "ConditionCheckType":
+            elif fk == "ConditionComparance" or fk == "ConditionCheckType":
                 dp[fk] = fv.split("::")[-1]
             elif fk in ("TargetCharacter", "NumericValue", "X", "Y", "Z"):
                 dp.setdefault(fk, fv)
@@ -99,12 +96,12 @@ def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
                 pass
 
     # Stream SpawnActorPrototypes ONLY for needed trigger GUIDs
-    sp_geom: Dict[str, Tuple[List[str], List[float], str, str]] = {}
+    sp_geom: dict[str, tuple[list[str], list[float], str, str]] = {}
     for k, _attrs, lines in s2cfg.iter_top_blocks(sp_paths):
         ku = k.upper()
         if ku not in needed_guids:
             continue
-        p: Dict[str, str] = {}
+        p: dict[str, str] = {}
         for ln in lines:
             if "=" not in ln:
                 continue
@@ -124,7 +121,7 @@ def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
         level = p.get("LevelName", "")
         sp_geom[ku] = (raw_vals, flt_vals, shape, level)
 
-    rows: List[str] = []
+    rows: list[str] = []
 
     # 1. Base Trigger nodes (WorldMap_WP triggers only)
     n_base = 0
@@ -141,7 +138,7 @@ def build_triggers(gd: str) -> Tuple[List[str], Dict[str, int]]:
 
     # 2. _CondTrigger rows (all trigger conditions with valid Trigger geometry)
     n_ct = 0
-    used: Dict[str, int] = {}
+    used: dict[str, int] = {}
     for g in sorted(cond_trigs, key=lambda x: (cond_trigs[x][1], cond_trigs[x][0], x)):
         gm = sp_geom.get(g)
         if not gm:

@@ -1,8 +1,12 @@
-import sys,os;sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import sys,re
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from odump import load
+
 d=load()
-pat=re.compile(sys.argv[1],re.I)
+pat=re.compile(sys.argv[1],re.IGNORECASE)
 for p,f in d["funcs"].items():
     if pat.search(p):
         out=[]

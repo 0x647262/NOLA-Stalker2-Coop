@@ -1,7 +1,7 @@
+import itertools
 import os
 import sys
 import time
-import itertools
 
 IO = r"C:\modding\s2harness\bench\io"
 PORTS = {"C": 27063, "D": 27062, "E": 27064, "A": 27063, "B": 27062}

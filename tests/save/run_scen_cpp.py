@@ -1,5 +1,8 @@
-import sys, subprocess, tempfile
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
+
 here = Path(__file__).resolve().parent
 exe = here / "out" / "test_save.exe"
 loot = here / "out" / "loot_sids.txt"

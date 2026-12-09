@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -14,16 +13,16 @@ QR_TYPES = frozenset(("Despawn", "ToggleNPCHidden", "TeleportCharacter", "SetMes
 EXCLUDED_QUEST_ITEMS = frozenset(("Gun_SkifGun_HG", "EchoE01"))
 
 
-def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
+def build_tables(gd: str) -> tuple[list[str], list[tuple[str, str]]]:
     questflag, iqp_only, gd_items, weapon_sids, all_sids = s2cfg.load_quest_item_meta(gd)
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     if not qn_paths:
         raise FileNotFoundError(f"QuestNodePrototypes not found under {gd}")
 
-    qr_map: Dict[str, str] = {}
-    npc_item_adds: List[Tuple[str, str]] = []
-    switched: Set[str] = set()
-    referenced: Set[str] = set()
+    qr_map: dict[str, str] = {}
+    npc_item_adds: list[tuple[str, str]] = []
+    switched: set[str] = set()
+    referenced: set[str] = set()
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         # Fast pre-filter before full dict parse
@@ -80,8 +79,8 @@ def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
     return qi_npc_add, qr_npc
 
 
-def render_tsv(qi_npc_add: List[str], qr_npc: List[Tuple[str, str]]) -> str:
-    out: List[str] = [f"add\t{sid}\n" for sid in qi_npc_add]
+def render_tsv(qi_npc_add: list[str], qr_npc: list[tuple[str, str]]) -> str:
+    out: list[str] = [f"add\t{sid}\n" for sid in qi_npc_add]
     out.extend(f"rem\t{sid}\t{guid}\n" for sid, guid in qr_npc)
     return "".join(out)
 

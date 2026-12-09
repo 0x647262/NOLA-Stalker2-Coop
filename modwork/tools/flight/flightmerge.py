@@ -369,11 +369,9 @@ def cmd_merge(a):
             o = info["offsets"].get(s.label, {})
             fh.write("# %s files=%d records=%d torn=%d tracked=%s offset=%+.6f s (%s) reason=%s\n" % (s.label, len(s.files), len(s.recs), s.torn, ",".join(s.hdr["tracked"]) or "-",
                                                                                                 s.offset, o.get("how", "reference"), s.hdr["reason"] or "-"))
-        for r in ev:
-            fh.write(line_of(r, t0) + "\n")
+        fh.writelines(line_of(r, t0) + "\n" for r in ev)
     with open(os.path.join(a.out, "queries.txt"), "w", encoding="utf-8", newline="\n") as fh:
-        for q in qs:
-            fh.write(query_line(q, t0) + "\n")
+        fh.writelines(query_line(q, t0) + "\n" for q in qs)
     summ = {"sources": [{"label": s.label, "files": s.files, "records": len(s.recs), "torn": s.torn, "offset_s": s.offset, "tracked": s.hdr["tracked"], "role": s.hdr["role"],
                          "state": s.hdr["state"], "reason": s.hdr["reason"]} for s in srcs], "align": info, "events": len(ev), "flows": len(flows), "queries": qs, "t0": t0}
     with open(os.path.join(a.out, "summary.json"), "w", encoding="utf-8") as fh:

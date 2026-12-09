@@ -4,14 +4,15 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from collections.abc import Iterator
+from typing import Any
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _STEAM_PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
 
 PLAYER_GUID = "A" * 32
 HEX32_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
-TEST_QUEST_RE = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.I)
+TEST_QUEST_RE = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.IGNORECASE)
 
 _TOP_RE = re.compile(r"^([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 _OPEN_RE = re.compile(r"^\s*([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
@@ -56,14 +57,14 @@ def normalize_gamedata(path: str) -> str:
     return gd if os.path.isdir(gd) else path
 
 
-def cfg_sources(gd: str, rel_no_ext: str) -> List[str]:
+def cfg_sources(gd: str, rel_no_ext: str) -> list[str]:
     """Return all .cfg files for a prototype group, supporting both monolithic <rel>.cfg and split <rel>/**/*.cfg.
 
     Also discovers and folds sibling ../DLCGameData/*/ overlays after base GameData
     (matching tools/mod_overlay.py precedence: base GameData first, then sorted DLCGameData/<dlc>/).
     """
     gd = os.path.normpath(normalize_gamedata(gd))
-    roots: List[str] = [gd]
+    roots: list[str] = [gd]
     dlc_root = os.path.join(os.path.dirname(os.path.abspath(gd)), "DLCGameData")
     if os.path.isdir(dlc_root):
         for dlc in sorted(os.listdir(dlc_root)):
@@ -71,7 +72,7 @@ def cfg_sources(gd: str, rel_no_ext: str) -> List[str]:
             if os.path.isdir(dp):
                 roots.append(dp)
 
-    out: List[str] = []
+    out: list[str] = []
     for root in roots:
         mono = os.path.join(root, rel_no_ext + ".cfg")
         if os.path.isfile(mono):
@@ -86,7 +87,7 @@ def cfg_sources(gd: str, rel_no_ext: str) -> List[str]:
     return out
 
 
-def quest_paths(gd: str, spec: Optional[str] = None, rel: str = "QuestNodePrototypes") -> List[str]:
+def quest_paths(gd: str, spec: str | None = None, rel: str = "QuestNodePrototypes") -> list[str]:
     """Resolve .cfg source files from an optional explicit spec (file/GameData/dir) or GameData root."""
     target = spec if spec else gd
     if not target:
@@ -97,7 +98,7 @@ def quest_paths(gd: str, spec: Optional[str] = None, rel: str = "QuestNodeProtot
     if paths:
         return paths
     if os.path.isdir(target):
-        out: List[str] = []
+        out: list[str] = []
         for dp, dirs, fs in os.walk(target):
             dirs.sort()
             for f in sorted(fs):
@@ -127,7 +128,7 @@ def is_equip_nonquest_name(sid: str) -> bool:
     return sid == "empty" or sid.startswith("Gun") or sid.endswith("_Armor")
 
 
-def walk_dicts(obj: Any) -> Iterator[Dict[str, Any]]:
+def walk_dicts(obj: Any) -> Iterator[dict[str, Any]]:
     if isinstance(obj, dict):
         yield obj
         for v in obj.values():
@@ -135,22 +136,22 @@ def walk_dicts(obj: Any) -> Iterator[Dict[str, Any]]:
                 yield from walk_dicts(v)
 
 
-def load_quest_item_meta(gd: str) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
+def load_quest_item_meta(gd: str) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     """Return (questflag, iqp_only, gd_items, weapon_sids, all_item_sids) from ItemPrototypes."""
     ip_paths = cfg_sources(gd, "ItemPrototypes")
-    nodes: Dict[str, Dict[str, Any]] = {}
-    sid_of: Dict[str, str] = {}
+    nodes: dict[str, dict[str, Any]] = {}
+    sid_of: dict[str, str] = {}
     for k, attrs, lines in iter_top_blocks(ip_paths):
         d = parse_block(lines, attrs)
         d["__key__"] = k
         nodes[k] = d
         sid_of[k] = d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
 
-    questflag: Set[str] = set()
-    iqp_only: Set[str] = set()
-    gd_items: Set[str] = set()
-    weapon_sids: Set[str] = set()
-    all_sids: Set[str] = set()
+    questflag: set[str] = set()
+    iqp_only: set[str] = set()
+    gd_items: set[str] = set()
+    weapon_sids: set[str] = set()
+    all_sids: set[str] = set()
 
     for k, d in nodes.items():
         sid = sid_of[k]
@@ -212,8 +213,8 @@ def is_item_refurl(refurl: str) -> bool:
     return False
 
 
-def parse_attrs(attr_str: Optional[str]) -> Dict[str, Any]:
-    d: Dict[str, Any] = {}
+def parse_attrs(attr_str: str | None) -> dict[str, Any]:
+    d: dict[str, Any] = {}
     if not attr_str:
         return d
     for part in attr_str.split(";"):
@@ -246,15 +247,15 @@ def strip_comment(val: str) -> str:
     return val.strip()
 
 
-def iter_top_blocks(paths: List[str]) -> Iterator[Tuple[str, Dict[str, Any], List[str]]]:
+def iter_top_blocks(paths: list[str]) -> Iterator[tuple[str, dict[str, Any], list[str]]]:
     """Stream top-level `Key : struct.begin ... struct.end` blocks without loading huge files into RAM."""
     for path in paths:
         if not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8-sig", errors="replace") as f:
-            key: Optional[str] = None
-            attrs: Dict[str, Any] = {}
-            buf: List[str] = []
+            key: str | None = None
+            attrs: dict[str, Any] = {}
+            buf: list[str] = []
             depth = 0
             for raw in f:
                 s = raw.strip()
@@ -285,12 +286,12 @@ def iter_top_blocks(paths: List[str]) -> Iterator[Tuple[str, Dict[str, Any], Lis
                 buf.append(s)
 
 
-def parse_block(lines: List[str], attrs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def parse_block(lines: list[str], attrs: dict[str, Any] | None = None) -> dict[str, Any]:
     """Parse body lines of a top-level block into a nested dict."""
-    root: Dict[str, Any] = {}
+    root: dict[str, Any] = {}
     if attrs:
         root["__attrs__"] = attrs
-    stack: List[Dict[str, Any]] = [root]
+    stack: list[dict[str, Any]] = [root]
     for s in lines:
         if _END_RE.match(s):
             if len(stack) > 1:
@@ -298,7 +299,7 @@ def parse_block(lines: List[str], attrs: Optional[Dict[str, Any]] = None) -> Dic
             continue
         m = _OPEN_RE.match(s)
         if m:
-            child: Dict[str, Any] = {}
+            child: dict[str, Any] = {}
             ca = parse_attrs(m.group(2))
             if ca:
                 child["__attrs__"] = ca
@@ -312,9 +313,9 @@ def parse_block(lines: List[str], attrs: Optional[Dict[str, Any]] = None) -> Dic
     return root
 
 
-def load_cfg(paths: List[str], key_by_sid: bool = False) -> Dict[str, Dict[str, Any]]:
+def load_cfg(paths: list[str], key_by_sid: bool = False) -> dict[str, dict[str, Any]]:
     """Load one or more .cfg files into {top_key_or_SID: nested_dict}."""
-    nodes: Dict[str, Dict[str, Any]] = {}
+    nodes: dict[str, dict[str, Any]] = {}
     for key, attrs, lines in iter_top_blocks(paths):
         d = parse_block(lines, attrs)
         d["__key__"] = key
@@ -326,7 +327,7 @@ def load_cfg(paths: List[str], key_by_sid: bool = False) -> Dict[str, Dict[str, 
     return nodes
 
 
-def _ref_parent(nodes: Dict[str, Dict[str, Any]], key: str) -> Optional[str]:
+def _ref_parent(nodes: dict[str, dict[str, Any]], key: str) -> str | None:
     node = nodes.get(key)
     if not node:
         return None
@@ -343,16 +344,16 @@ def _ref_parent(nodes: Dict[str, Dict[str, Any]], key: str) -> Optional[str]:
     return None
 
 
-def _has_bskipref(node: Dict[str, Any]) -> bool:
+def _has_bskipref(node: dict[str, Any]) -> bool:
     attrs = node.get("__attrs__")
     if not isinstance(attrs, dict):
         return False
     return any(k.lower() == "bskipref" and v for k, v in attrs.items())
 
 
-def resolve_get(nodes: Dict[str, Dict[str, Any]], key: str, *field_path: str, default: Any = None) -> Any:
+def resolve_get(nodes: dict[str, dict[str, Any]], key: str, *field_path: str, default: Any = None) -> Any:
     """Resolve a possibly-nested field following top-level refkey inheritance."""
-    cur: Optional[str] = key
+    cur: str | None = key
     seen = set()
     while cur and cur not in seen and cur in nodes:
         seen.add(cur)
@@ -375,10 +376,10 @@ def resolve_get(nodes: Dict[str, Dict[str, Any]], key: str, *field_path: str, de
     return default
 
 
-def resolve_merged(nodes: Dict[str, Dict[str, Any]], key: str) -> Dict[str, Any]:
+def resolve_merged(nodes: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
     """Return shallow+nested merged dict following refkey chain from root ancestor down to key."""
-    chain: List[Dict[str, Any]] = []
-    cur: Optional[str] = key
+    chain: list[dict[str, Any]] = []
+    cur: str | None = key
     seen = set()
     while cur and cur not in seen and cur in nodes:
         seen.add(cur)
@@ -388,31 +389,31 @@ def resolve_merged(nodes: Dict[str, Dict[str, Any]], key: str) -> Dict[str, Any]
             break
         cur = _ref_parent(nodes, cur)
 
-    def _merge(dst: Dict[str, Any], src: Dict[str, Any]) -> None:
+    def _merge(dst: dict[str, Any], src: dict[str, Any]) -> None:
         for k, v in src.items():
             if k in ("__attrs__", "__key__"):
                 continue
             if isinstance(v, dict) and isinstance(dst.get(k), dict) and not _has_bskipref(v):
                 _merge(dst[k], v)
             elif isinstance(v, dict):
-                sub: Dict[str, Any] = {}
+                sub: dict[str, Any] = {}
                 _merge(sub, v)
                 dst[k] = sub
             else:
                 dst[k] = v
 
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for node in reversed(chain):
         _merge(out, node)
     return out
 
 
-def list_values(obj: Any) -> List[Any]:
+def list_values(obj: Any) -> list[Any]:
     """Extract ordered values from a `[0]..[N]` or `[*]` dict struct."""
     if not isinstance(obj, dict):
         return []
-    indexed: List[Tuple[int, Any]] = []
-    other: List[Any] = []
+    indexed: list[tuple[int, Any]] = []
+    other: list[Any] = []
     for k, v in obj.items():
         if k in ("__attrs__", "__key__"):
             continue

@@ -1,9 +1,12 @@
-import sys, os, json
+import os
+import sys
+
 spec = sys.argv[1]
 src = sys.argv[2]
 dst = sys.argv[3]
 sys.path.insert(0, spec)
 import transplant
+
 pairs = [l.split() for l in open(sys.argv[4]) if l.strip() and not l.startswith("#")]
 os.makedirs(dst, exist_ok=True)
 for name, h, d, flags in pairs:

@@ -1,4 +1,5 @@
 import sys
+
 import lupa
 
 HERE = 'D:/modding/cpp/S2CoopPort/'

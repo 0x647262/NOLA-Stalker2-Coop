@@ -30,7 +30,6 @@ import shutil
 import struct
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
 
 TAB = "   "  # 3 spaces, matches Struct.mts's `const TAB = "   "`
 WILDCARD = "_wildcard"
@@ -45,27 +44,27 @@ REMOVE_NODE = "removenode"
 
 class Refs:
     __slots__ = (
-        "rawName",
-        "refurl",
-        "refkey",
-        "bskipref",
         "bpatch",
+        "bskipref",
         "isArray",
         "isRoot",
-        "useAsterisk",
+        "rawName",
+        "refkey",
+        "refurl",
         "removenode",
+        "useAsterisk",
     )
 
     def __init__(self):
-        self.rawName: Optional[str] = None
-        self.refurl: Optional[str] = None
-        self.refkey: Optional[Union[str, int]] = None
-        self.bskipref: Optional[bool] = None
-        self.bpatch: Optional[bool] = None
-        self.isArray: Optional[bool] = None
-        self.isRoot: Optional[bool] = None
-        self.useAsterisk: Optional[bool] = None
-        self.removenode: Optional[bool] = None
+        self.rawName: str | None = None
+        self.refurl: str | None = None
+        self.refkey: str | int | None = None
+        self.bskipref: bool | None = None
+        self.bpatch: bool | None = None
+        self.isArray: bool | None = None
+        self.isRoot: bool | None = None
+        self.useAsterisk: bool | None = None
+        self.removenode: bool | None = None
 
     def to_string(self) -> str:
         parts = []
@@ -109,13 +108,13 @@ class Node:
     def get(self, key, default=None):
         return self._data.get(str(key), default)
 
-    def entries(self) -> List[Tuple[str, object]]:
+    def entries(self) -> list[tuple[str, object]]:
         return list(self._data.items())
 
     def keys_count(self) -> int:
         return len(self._data)
 
-    def remember_raw_literal(self, key: Union[str, int], raw: str) -> None:
+    def remember_raw_literal(self, key: str | int, raw: str) -> None:
         value = self._data.get(str(key))
         # Only worth keeping when rendering the number would not reproduce
         # the original text (e.g. plain "3.2" round-trips fine on its own).
@@ -179,7 +178,7 @@ class Node:
         return text
 
 
-def render_literal(parent: "Node", key: str, value):
+def render_literal(parent: Node, key: str, value):
     """Port of Struct.mts's renderLiteral(): prefer the original source text
     for a numeric field when it still holds the value that was parsed from
     it (a reassigned field renders its new value instead)."""
@@ -218,7 +217,7 @@ def js_number_to_string(value: float) -> str:
 # --------------------------------------------------------------------------
 
 
-def js_parse_int(s: str) -> Optional[int]:
+def js_parse_int(s: str) -> int | None:
     """Mimic JS parseInt(): parses a leading (optionally signed) integer,
     ignoring any trailing non-numeric characters. Returns None for NaN."""
     m = re.match(r"^\s*([+-]?\d+)", s)
@@ -227,7 +226,7 @@ def js_parse_int(s: str) -> Optional[int]:
     return int(m.group(1))
 
 
-def is_number(ref: Union[str, int]) -> bool:
+def is_number(ref: str | int) -> bool:
     if isinstance(ref, int):
         return True
     # the whole key must be an integer: "2DEvent" or a GUID like "65A1..." is a name, not an index
@@ -240,7 +239,7 @@ def extract_key_from_brackets(key: str) -> str:
     return ""
 
 
-def render_key_name(key: Union[str, int], use_asterisk: Optional[bool] = None) -> str:
+def render_key_name(key: str | int, use_asterisk: bool | None = None) -> str:
     key = str(key)
     if key.startswith("_"):
         return render_key_name(key[1:], use_asterisk)
@@ -253,8 +252,8 @@ def render_key_name(key: Union[str, int], use_asterisk: Optional[bool] = None) -
     return key
 
 
-def parse_key(key: str, parent: Node, index: int) -> Union[str, int]:
-    norm_key: Union[str, int] = key
+def parse_key(key: str, parent: Node, index: int) -> str | int:
+    norm_key: str | int = key
     if key.startswith("[") and key.endswith("]"):
         parent.__internal__.isArray = True
         norm_key = extract_key_from_brackets(key)
@@ -272,7 +271,7 @@ def parse_key(key: str, parent: Node, index: int) -> Union[str, int]:
 _VALUE_RE = re.compile(r"^(-?)(\d*)\.?(\d*)f?$")
 
 
-def parse_value(value: str) -> Union[str, float, bool]:
+def parse_value(value: str) -> str | float | bool:
     if value in ("true", "false"):
         return value == "true"
     m = _VALUE_RE.match(value)
@@ -289,7 +288,7 @@ def parse_value(value: str) -> Union[str, float, bool]:
     return value
 
 
-def assign_field(parent: Node, raw_key: str, value, index: int, raw: Optional[str] = None) -> None:
+def assign_field(parent: Node, raw_key: str, value, index: int, raw: str | None = None) -> None:
     key = parse_key(raw_key, parent, index)
     parent[key] = value
     if raw is not None:
@@ -349,16 +348,16 @@ class BinaryCursor:
         return self.bytes[start:self.position]
 
 
-def get_binary_string(index: int, string_pool: List[str]) -> str:
+def get_binary_string(index: int, string_pool: list[str]) -> str:
     if 1 <= index <= len(string_pool):
         return string_pool[index - 1]
     return ""
 
 
-def read_binary_header(reader: BinaryCursor) -> Tuple[int, List[str]]:
+def read_binary_header(reader: BinaryCursor) -> tuple[int, list[str]]:
     version = reader.read_uint32()
     string_count = reader.read_int32()
-    string_pool: List[str] = []
+    string_pool: list[str] = []
     reader.read_uint32()  # reserved
 
     for _ in range(string_count - 1):
@@ -397,9 +396,9 @@ def skip_post_pool_padding(reader: BinaryCursor, version: int) -> None:
 
 
 class BinaryBlock:
-    __slots__ = ("values", "last_byte", "position")
+    __slots__ = ("last_byte", "position", "values")
 
-    def __init__(self, values: List[int], last_byte: int, position: int):
+    def __init__(self, values: list[int], last_byte: int, position: int):
         self.values = values
         self.last_byte = last_byte
         self.position = position
@@ -407,7 +406,7 @@ class BinaryBlock:
 
 def read_binary_cfg_config(reader: BinaryCursor, pool_size: int, version: int) -> BinaryBlock:
     position = reader.position
-    values: List[int] = []
+    values: list[int] = []
 
     if version >= 2:
         # 2.0.5 config block format
@@ -437,13 +436,13 @@ def read_binary_cfg_config(reader: BinaryCursor, pool_size: int, version: int) -
     return BinaryBlock(values, last_byte, position)
 
 
-def read_binary_link_pair(reader: BinaryCursor) -> Tuple[str, Optional[str]]:
+def read_binary_link_pair(reader: BinaryCursor) -> tuple[str, str | None]:
     parent_length = reader.read_int32()
     parent_bytes = reader.read_bytes(parent_length)
     parent_name = parent_bytes[:-1].decode("utf-8")
 
     ref_length = reader.read_int32()
-    ref_path: Optional[str] = None
+    ref_path: str | None = None
     if ref_length > 0:
         ref_bytes = reader.read_bytes(ref_length)
         ref_path = ref_bytes[:-1].decode("utf-8")
@@ -451,7 +450,7 @@ def read_binary_link_pair(reader: BinaryCursor) -> Tuple[str, Optional[str]]:
     return parent_name, ref_path
 
 
-def read_binary_struct(reader: BinaryCursor, string_pool: List[str], version: int) -> Node:
+def read_binary_struct(reader: BinaryCursor, string_pool: list[str], version: int) -> Node:
     block = read_binary_cfg_config(reader, len(string_pool), version)
     
     if version >= 2:
@@ -504,7 +503,7 @@ def read_binary_struct(reader: BinaryCursor, string_pool: List[str], version: in
     return node
 
 
-def read_binary_cfg(data: bytes) -> List[Node]:
+def read_binary_cfg(data: bytes) -> list[Node]:
     reader = BinaryCursor(data)
     if reader.length < 12:
         return []
@@ -512,7 +511,7 @@ def read_binary_cfg(data: bytes) -> List[Node]:
     version, string_pool = read_binary_header(reader)
     skip_post_pool_padding(reader, version)
 
-    roots: List[Node] = []
+    roots: list[Node] = []
     while reader.position < reader.length:
         if reader.position + 16 > reader.length:
             break
@@ -530,7 +529,7 @@ def read_binary_cfg(data: bytes) -> List[Node]:
 # --------------------------------------------------------------------------
 
 
-def convert(input_path: Path, output_path: Path, *, verbose: bool = True) -> Tuple[int, int]:
+def convert(input_path: Path, output_path: Path, *, verbose: bool = True) -> tuple[int, int]:
     """Converts one .cfg.bin file to text. Returns (num_roots, output_char_count)."""
     data = input_path.read_bytes()
     roots = read_binary_cfg(data)
@@ -558,7 +557,7 @@ def default_output_path(input_path: Path) -> Path:
     return input_path.with_suffix(input_path.suffix + ".cfg")
 
 
-def find_bin_files(root: Path) -> List[Path]:
+def find_bin_files(root: Path) -> list[Path]:
     return sorted(p for p in root.rglob("*.cfg.bin") if p.is_file())
 
 
@@ -582,7 +581,7 @@ def _progress_line(done: int, total: int, failed: int, size_bytes: int, current:
     return prefix + current
 
 
-def convert_directory(input_dir: Path, output_dir: Optional[Path]) -> int:
+def convert_directory(input_dir: Path, output_dir: Path | None) -> int:
     bin_files = find_bin_files(input_dir)
     total = len(bin_files)
     if total == 0:
@@ -626,13 +625,13 @@ def convert_directory(input_dir: Path, output_dir: Optional[Path]) -> int:
     return 1 if failed else 0
 
 
-def main(argv: List[str]) -> int:
+def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 1
 
-    output_dir: Optional[Path] = None
-    positional: List[str] = []
+    output_dir: Path | None = None
+    positional: list[str] = []
     i = 0
     while i < len(argv):
         arg = argv[i]

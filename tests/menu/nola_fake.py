@@ -33,7 +33,7 @@ def host(port, name, n, mx, seconds, nonce_add=0):
     while time.time() < end:
         try:
             d, a = s.recvfrom(4096)
-        except socket.timeout:
+        except TimeoutError:
             continue
         t, o = unpack(d)
         if t != T_DISC or not isinstance(o, dict) or o.get("nola") != 1:
@@ -59,7 +59,7 @@ def probe(ip, port, wait):
             nxt = time.time() + 0.4
         try:
             d, a = s.recvfrom(4096)
-        except socket.timeout:
+        except TimeoutError:
             continue
         t, o = unpack(d)
         if t == T_DISCR and isinstance(o, dict) and o.get("nonce") == nonce:

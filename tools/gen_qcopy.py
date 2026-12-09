@@ -251,7 +251,7 @@ def tsv_rows(path):
         for ln in f:
             c = ln.rstrip("\r\n").split("\t")
             if len(c) >= 2 and c[0].startswith("s"):
-                rows.append([x[1:] if x.startswith("s") else x for x in c])
+                rows.append([x.removeprefix("s") for x in c])
     return rows
 
 

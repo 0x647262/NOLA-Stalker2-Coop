@@ -1,6 +1,11 @@
 """Relay UDP entre o mod Lua (via arquivos) e o outro PC. Uso: python relay.py --listen 7777 --peer 127.0.0.1:7777 [--dx 1000]
 out.json: posicao local escrita pelo Lua; in.json: posicao remota que o Lua le. --dx desloca X do remoto (cm) para teste em loopback."""
-import argparse, json, os, socket, time
+import argparse
+import json
+import os
+import socket
+import time
+
 d = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument("--listen", type=int, default=7777)

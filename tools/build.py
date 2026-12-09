@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -33,10 +32,10 @@ def cmake_path(p: str | Path) -> str:
     return str(p).replace("\\", "/")
 
 
-def split_windows_args(raw: str) -> List[str]:
+def split_windows_args(raw: str) -> list[str]:
     """Split a Windows-style argument string without eating backslashes."""
-    args: List[str] = []
-    cur: List[str] = []
+    args: list[str] = []
+    cur: list[str] = []
     in_quotes = False
     for ch in raw:
         if ch == '"':
@@ -52,7 +51,7 @@ def split_windows_args(raw: str) -> List[str]:
     return args
 
 
-def vs_generator_from_version(version: Optional[str], vs_dir: Optional[Path]) -> str:
+def vs_generator_from_version(version: str | None, vs_dir: Path | None) -> str:
     if version:
         major_str = version.split(".", 1)[0]
         if major_str.isdigit():
@@ -68,7 +67,7 @@ def vs_generator_from_version(version: Optional[str], vs_dir: Optional[Path]) ->
     return "Visual Studio 17 2022"
 
 
-def find_vswhere() -> Optional[Path]:
+def find_vswhere() -> Path | None:
     for env_key in ("ProgramFiles(x86)", "ProgramFiles"):
         root = os.environ.get(env_key)
         if not root:
@@ -79,9 +78,9 @@ def find_vswhere() -> Optional[Path]:
     return None
 
 
-def find_vs(generator_override: Optional[str] = None) -> Dict[str, Optional[str]]:
-    vs_dir: Optional[Path] = None
-    vs_ver: Optional[str] = None
+def find_vs(generator_override: str | None = None) -> dict[str, str | None]:
+    vs_dir: Path | None = None
+    vs_ver: str | None = None
     vswhere = find_vswhere()
 
     if vswhere:
@@ -134,8 +133,8 @@ def find_vs(generator_override: Optional[str] = None) -> Dict[str, Optional[str]
 
     vcvars = str(vs_dir / "VC" / "Auxiliary" / "Build" / "vcvars64.bat") if vs_dir else None
 
-    cmake_exe: Optional[str] = None
-    ninja_exe: Optional[str] = None
+    cmake_exe: str | None = None
+    ninja_exe: str | None = None
     if vs_dir:
         cm_root = vs_dir / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake"
         bundled_cmake = cm_root / "CMake" / "bin" / "cmake.exe"
@@ -161,7 +160,7 @@ def find_vs(generator_override: Optional[str] = None) -> Dict[str, Optional[str]
     }
 
 
-def find_rustc(override: Optional[str] = None) -> Optional[str]:
+def find_rustc(override: str | None = None) -> str | None:
     if override:
         return override if Path(override).is_file() else None
     found = shutil.which("rustc")
@@ -177,7 +176,7 @@ def find_rustc(override: Optional[str] = None) -> Optional[str]:
     return None
 
 
-def find_re_ue4ss(cli_override: Optional[str], repo_root: Path) -> Tuple[Optional[str], bool]:
+def find_re_ue4ss(cli_override: str | None, repo_root: Path) -> tuple[str | None, bool]:
     if cli_override:
         p = Path(cli_override)
         return str(p), (p / "CMakeLists.txt").is_file()
@@ -194,7 +193,7 @@ def find_re_ue4ss(cli_override: Optional[str], repo_root: Path) -> Tuple[Optiona
     return str(sibling), False
 
 
-def apply_git_https_rewrite(env: Dict[str, str]) -> bool:
+def apply_git_https_rewrite(env: dict[str, str]) -> bool:
     """Append SSH->HTTPS rewrite rule unless NOLA_GIT_SSH=1 is set.
 
     Preserves any existing GIT_CONFIG_COUNT / GIT_CONFIG_KEY_* / GIT_CONFIG_VALUE_*
@@ -204,8 +203,7 @@ def apply_git_https_rewrite(env: Dict[str, str]) -> bool:
         return False
     try:
         count = int(env.get("GIT_CONFIG_COUNT", "0") or "0")
-        if count < 0:
-            count = 0
+        count = max(count, 0)
     except ValueError:
         count = 0
     for i in range(count):
@@ -217,7 +215,7 @@ def apply_git_https_rewrite(env: Dict[str, str]) -> bool:
     return True
 
 
-def build_tool_env(vs_info: Dict[str, Optional[str]], *, load_vcvars: bool) -> Dict[str, str]:
+def build_tool_env(vs_info: dict[str, str | None], *, load_vcvars: bool) -> dict[str, str]:
     env = dict(os.environ)
 
     if load_vcvars:
@@ -239,7 +237,7 @@ def build_tool_env(vs_info: Dict[str, Optional[str]], *, load_vcvars: bool) -> D
                 detail = (proc.stderr or proc.stdout).strip()
                 raise RuntimeError(f"vcvars64.bat failed ({proc.returncode}): {detail}")
             after = proc.stdout.split(sentinel, 1)[1]
-            captured: Dict[str, str] = {}
+            captured: dict[str, str] = {}
             for line in after.splitlines():
                 if "=" in line and not line.startswith("="):
                     k, v = line.split("=", 1)
@@ -248,7 +246,7 @@ def build_tool_env(vs_info: Dict[str, Optional[str]], *, load_vcvars: bool) -> D
                 env = captured
 
     # Prepend VS Installer, bundled CMake, Ninja, and Cargo bin to PATH.
-    prepend: List[str] = []
+    prepend: list[str] = []
     vswhere = vs_info.get("vswhere")
     if vswhere:
         prepend.append(str(Path(vswhere).parent))
@@ -272,11 +270,11 @@ def build_tool_env(vs_info: Dict[str, Optional[str]], *, load_vcvars: bool) -> D
     return env
 
 
-def format_cmd(cmd: List[str]) -> str:
+def format_cmd(cmd: list[str]) -> str:
     return subprocess.list2cmdline(cmd)
 
 
-def run_step(cmd: List[str], *, cwd: Path, env: Dict[str, str], dry_run: bool) -> int:
+def run_step(cmd: list[str], *, cwd: Path, env: dict[str, str], dry_run: bool) -> int:
     print(f"[build.py] ({cwd}) $ {format_cmd(cmd)}", flush=True)
     if dry_run:
         return 0
@@ -285,9 +283,9 @@ def run_step(cmd: List[str], *, cwd: Path, env: Dict[str, str], dry_run: bool) -
 
 
 def check_env(
-    vs_info: Dict[str, Optional[str]],
-    rustc: Optional[str],
-    re_ue4ss: Optional[str],
+    vs_info: dict[str, str | None],
+    rustc: str | None,
+    re_ue4ss: str | None,
     re_ue4ss_ok: bool,
 ) -> int:
     git_ssh_bypass = os.environ.get("NOLA_GIT_SSH", "").strip() == "1"
@@ -319,7 +317,7 @@ def check_env(
             f"appending to GIT_CONFIG_COUNT={git_count})"
         )
 
-    missing_required: List[str] = []
+    missing_required: list[str] = []
     if not vs_info["vs_dir"] or not vs_info["vcvars64"]:
         missing_required.append("Visual Studio C++ toolchain (vcvars64.bat)")
     if not vs_info["cmake"]:
@@ -335,7 +333,7 @@ def check_env(
     return 0
 
 
-def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Unified Windows build script for NolaNative and UE4SS caches."
     )
@@ -429,7 +427,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     vs_info = find_vs(args.generator)
     rustc = find_rustc(args.rustc)
@@ -468,7 +466,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if re_ue4ss and (re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")):
         env["NOLA_RE_UE4SS_DIR"] = cmake_path(re_ue4ss)
 
-    common_defs: List[str] = []
+    common_defs: list[str] = []
     if re_ue4ss and (re_ue4ss_ok or args.re_ue4ss or os.environ.get("NOLA_RE_UE4SS_DIR")):
         common_defs.append(f"-DNOLA_RE_UE4SS_DIR={cmake_path(re_ue4ss)}")
     if rustc:

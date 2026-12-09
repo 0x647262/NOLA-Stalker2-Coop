@@ -18,7 +18,7 @@ QITEMS = os.path.join(ROOT, "data", "s2u_qitems.tsv")
 KIND = {"SetDialog": "D", "If": "I", "Random": "R", "SetAIBehavior": "B", "Container": "C", "ScheduledContainer": "C", "BridgeEvent": "E",
         "ResetAI": "O", "ActivateInteractableObject": "O", "ShowTutorialWidget": "W", "OnInfotopicFinishEvent": "T"}
 TEST_Q = s2cfg.TEST_QUEST_RE
-TEST_C = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|QA_|.*Test|.*Benchmark|A-life)", re.I)
+TEST_C = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|QA_|.*Test|.*Benchmark|A-life)", re.IGNORECASE)
 TOKEN = re.compile(r"^[A-Za-z0-9_\-\.]+$")
 OPEN = re.compile(r"^\s*(\S+)\s*:\s*struct\.begin")
 CLOSE = re.compile(r"^\s*struct\.end")

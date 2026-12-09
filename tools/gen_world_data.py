@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -14,7 +13,7 @@ if SCRIPT_DIR not in sys.path:
 import s2cfg
 
 # Three arch-anomalies without matching stationary Blueprint rows in AnomalyPrototypes.cfg.
-MANUAL_ARCH_ANOMALIES: Dict[str, Tuple[int, int, str, int]] = {
+MANUAL_ARCH_ANOMALIES: dict[str, tuple[int, int, str, int]] = {
     "BP_LightningBallAnomaly_C": (3, 250, "LightningBallAnomaly", 300),
     "BP_VortexAnomaly_C": (4, 250, "VortexAnomaly", 300),
     "BP_WhirlwindAnomaly_C": (4, 250, "WhirlwindAnomaly", 300),
@@ -22,7 +21,7 @@ MANUAL_ARCH_ANOMALIES: Dict[str, Tuple[int, int, str, int]] = {
 
 # Runtime sync overrides for anomalies whose raw cfg values (Cooldown=0 -> C++ ambient_skip,
 # huge outer radius, or multi-shape Box/Cylinder split) need tuned sync parameters.
-ANOMALY_RUNTIME_OVERRIDES: Dict[str, Tuple[int, int, str, int]] = {
+ANOMALY_RUNTIME_OVERRIDES: dict[str, tuple[int, int, str, int]] = {
     "BP_ClickerAnomaly_C": (3, 250, "ClickerAnomaly", 400),
     "BP_DiamondAnomaly_C": (3, 250, "DiamondAnomaly", 300),
     "BP_PsyAnomaly_C": (3, 250, "PsyAnomaly", 300),
@@ -55,9 +54,9 @@ def _parse_int(val: object, default: int) -> int:
         return default
 
 
-def build_destruct(gd: str) -> Dict[str, Dict[str, str]]:
+def build_destruct(gd: str) -> dict[str, dict[str, str]]:
     dests = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "DestructibleObjectPrototypes"))
-    out: Dict[str, Dict[str, str]] = {}
+    out: dict[str, dict[str, str]] = {}
     for k in dests:
         if k in ("[0]", "Empty"):
             continue
@@ -114,8 +113,8 @@ def build_destruct(gd: str) -> Dict[str, Dict[str, str]]:
     return out
 
 
-def build_artspawn(gd: str) -> List[Tuple[str, str, str, str, str, str]]:
-    rows: List[Tuple[str, str, str, str, str, str]] = []
+def build_artspawn(gd: str) -> list[tuple[str, str, str, str, str, str]]:
+    rows: list[tuple[str, str, str, str, str, str]] = []
     for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
         stype = psid = px = py = pz = ons = level = ""
         for ln in lines:
@@ -139,9 +138,9 @@ def build_artspawn(gd: str) -> List[Tuple[str, str, str, str, str, str]]:
     return rows
 
 
-def build_anomaly(gd: str) -> Dict[str, Tuple[int, int, str, int]]:
+def build_anomaly(gd: str) -> dict[str, tuple[int, int, str, int]]:
     anoms = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "AnomalyPrototypes"))
-    out: Dict[str, Tuple[int, int, str, int]] = {}
+    out: dict[str, tuple[int, int, str, int]] = {}
     for k in sorted(anoms.keys()):
         if k in ("AnomalyBase", "Empty") or k.startswith("["):
             continue
@@ -166,7 +165,7 @@ def build_anomaly(gd: str) -> Dict[str, Tuple[int, int, str, int]]:
     return out
 
 
-def render_destruct(dest_map: Dict[str, Dict[str, str]]) -> str:
+def render_destruct(dest_map: dict[str, dict[str, str]]) -> str:
     lines = ["k1\tk2\tt\tv"]
     for mesh in sorted(dest_map.keys()):
         d = dest_map[mesh]
@@ -181,14 +180,14 @@ def render_destruct(dest_map: Dict[str, Dict[str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_artspawn(rows: List[Tuple[str, str, str, str, str, str]]) -> str:
+def render_artspawn(rows: list[tuple[str, str, str, str, str, str]]) -> str:
     lines = ["sid\tproto\tx\ty\tz\tonstart"]
     for r in rows:
         lines.append("\t".join(r))
     return "\n".join(lines) + "\n"
 
 
-def render_anomaly(anom_map: Dict[str, Tuple[int, int, str, int]]) -> str:
+def render_anomaly(anom_map: dict[str, tuple[int, int, str, int]]) -> str:
     lines = ["k1\tk2\tt\tv"]
     for bp_c in sorted(anom_map.keys()):
         cd, h, name, r = anom_map[bp_c]

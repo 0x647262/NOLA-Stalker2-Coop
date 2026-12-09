@@ -18,7 +18,15 @@ What changed against v1:
 Packet loss: HDR/NPC are state, the next one replaces a lost one; an NPC that did not change is resent within 1 s;
   a lost APP is asked again by the receiver (its "need" travels in every HDR) and answered within 1 s; shots ride in HDR
   and the mod repeats each shot for 1.5 s. Reordered datagrams older than what is already known are dropped (sid + f)."""
-import argparse, json, os, random, socket, struct, sys, time, zlib
+import argparse
+import json
+import os
+import random
+import socket
+import struct
+import sys
+import time
+import zlib
 
 PROTO = 2
 MAGIC = b"S2"
@@ -356,7 +364,7 @@ def main(argv=None):
             while True:
                 data, _ = s.recvfrom(65535)
                 st["rx_bytes"] += len(data)
-                if len(data) > st["rx_max_b"]: st["rx_max_b"] = len(data)
+                st["rx_max_b"] = max(st["rx_max_b"], len(data))
                 if a.loss and random.random() < a.loss:
                     st["lost"] += 1; continue
                 if data[:2] == MAGIC and len(data) >= 4 and data[2] == PROTO and data[3] == T_FRAG:

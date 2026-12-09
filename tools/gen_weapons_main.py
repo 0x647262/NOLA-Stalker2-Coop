@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -58,10 +57,10 @@ TPL_TO_FAM = {
 DIFF_SKIP = {"Default", "Empty", "Custom"}
 
 
-def _ref_chain(nodes: dict, key: str) -> List[str]:
+def _ref_chain(nodes: dict, key: str) -> list[str]:
     cur = key
     seen = set()
-    chain: List[str] = []
+    chain: list[str] = []
     while cur and cur not in seen and cur in nodes:
         seen.add(cur)
         chain.append(cur)
@@ -88,7 +87,7 @@ def _fmt_compact(v: float) -> str:
     return str(v)
 
 
-def _mesh_family(mesh_path: str, chain: List[str]) -> str:
+def _mesh_family(mesh_path: str, chain: list[str]) -> str:
     parts = mesh_path.lower().split("/")
     if "weapons" in parts:
         idx = parts.index("weapons")
@@ -100,7 +99,7 @@ def _mesh_family(mesh_path: str, chain: List[str]) -> str:
     return "A"
 
 
-def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float]], List[Tuple[str, str, str, float]]]:
+def build(gd: str) -> tuple[list[tuple[str, list[float]]], list[tuple[str, float]], list[tuple[str, str, str, float]]]:
     cws = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "CharacterWeaponSettingsPrototypes")))
     wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
     ip_paths = [
@@ -111,7 +110,7 @@ def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float
     meshes = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "MeshPrototypes"), key_by_sid=True)
     diffs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "DifficultyPrototypes"))
 
-    by_sk: Dict[str, List[Tuple[int, str, str, List[str]]]] = {}
+    by_sk: dict[str, list[tuple[int, str, str, list[str]]]] = {}
     for key, node in items.items():
         if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
             continue
@@ -133,8 +132,8 @@ def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float
         chain = _ref_chain(items, key)
         by_sk.setdefault(sk, []).append((len(chain), key, mpath, chain))
 
-    weapons: List[Tuple[str, List[float]]] = []
-    wshots: List[Tuple[str, str, str, float]] = []
+    weapons: list[tuple[str, list[float]]] = []
+    wshots: list[tuple[str, str, str, float]] = []
 
     for sk in sorted(by_sk.keys()):
         cands = sorted(by_sk[sk], key=lambda t: (t[0], t[1]))
@@ -159,13 +158,12 @@ def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float
         weapons.append((sk, stats))
 
         ev = s2cfg.asset_path(gm.get("FireEventOneShot", ""))
-        if ev.startswith(WSPFX):
-            ev = ev[len(WSPFX):]
+        ev = ev.removeprefix(WSPFX)
         fam = _mesh_family(mpath, chain)
         fi = _parse_num(gm.get("FireInterval", "0"))
         wshots.append((sk, ev, fam, fi))
 
-    diff_rows: List[Tuple[str, float]] = []
+    diff_rows: list[tuple[str, float]] = []
     for key in sorted(diffs.keys()):
         if key in DIFF_SKIP or key.endswith("_Xbox"):
             continue
@@ -176,7 +174,7 @@ def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float
     return weapons, diff_rows, wshots
 
 
-def render_weapons(weapons: List[Tuple[str, List[float]]]) -> str:
+def render_weapons(weapons: list[tuple[str, list[float]]]) -> str:
     lines = ["k1\tk2\tt\tv"]
     for sk, stats in weapons:
         for i in range(5):
@@ -187,14 +185,14 @@ def render_weapons(weapons: List[Tuple[str, List[float]]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_diff(diff_rows: List[Tuple[str, float]]) -> str:
+def render_diff(diff_rows: list[tuple[str, float]]) -> str:
     lines = ["k1\tt\tv"]
     for name, mult in diff_rows:
         lines.append(f"s{name}\tf\t{mult}")
     return "\n".join(lines) + "\n"
 
 
-def render_wshot(wshots: List[Tuple[str, str, str, float]]) -> str:
+def render_wshot(wshots: list[tuple[str, str, str, float]]) -> str:
     lines = ["k1\tk2\tk3\tt\tv"]
     for code, grp, sz in WSFAM:
         lines.append(f"sWSFAM\ts{code}\ti1\ts\t{grp}")

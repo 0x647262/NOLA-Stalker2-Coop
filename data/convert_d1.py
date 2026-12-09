@@ -91,10 +91,10 @@ def block_at(src, open_idx):
 
 def extract_block(src, start_regex):
     """Cut the table literal that follows start_regex. Returns (text, first_line, last_line, stripped)."""
-    m = re.search(start_regex, src, re.M)
+    m = re.search(start_regex, src, re.MULTILINE)
     if not m:
         raise ValueError("start not found: " + start_regex)
-    if len(re.findall(start_regex, src, re.M)) != 1:
+    if len(re.findall(start_regex, src, re.MULTILINE)) != 1:
         raise ValueError("start not unique: " + start_regex)
     open_idx = src.index("{", m.start())
     close_idx, stripped = block_at(src, open_idx)

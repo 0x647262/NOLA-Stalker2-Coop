@@ -5,7 +5,6 @@ import argparse
 import os
 import sys
 from collections import defaultdict
-from typing import Dict, List, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -14,12 +13,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "b91choice-1"
 
 
-def _load_mutant_protos(gd: str) -> Set[str]:
+def _load_mutant_protos(gd: str) -> set[str]:
     op_paths = s2cfg.cfg_sources(gd, "ObjPrototypes")
     if not op_paths:
         return set()
     op = s2cfg.load_cfg(op_paths)
-    mutants: Set[str] = set()
+    mutants: set[str] = set()
     for k in op:
         at = s2cfg.resolve_get(op, k, "AgentType")
         if isinstance(at, str) and at and at != "EAgentType::Human":
@@ -27,9 +26,9 @@ def _load_mutant_protos(gd: str) -> Set[str]:
     return mutants
 
 
-def _load_dialog_bridges(gd: str) -> Set[str]:
+def _load_dialog_bridges(gd: str) -> set[str]:
     dp_paths = s2cfg.cfg_sources(gd, "DialogPrototypes")
-    refs: Set[str] = set()
+    refs: set[str] = set()
     for _k, _attrs, lines in s2cfg.iter_top_blocks(dp_paths):
         for ln in lines:
             if "LinkedNodePrototypeSID" in ln and "=" in ln:
@@ -41,7 +40,7 @@ def _load_dialog_bridges(gd: str) -> Set[str]:
     return refs
 
 
-def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
+def build_choice(gd: str) -> tuple[str, dict[str, int]]:
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     sp_paths = s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     if not qn_paths or not sp_paths:
@@ -51,13 +50,13 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
     dlg_bridges = _load_dialog_bridges(gd)
 
     # 1. Stream QuestNodePrototypes to build quest graph + candidate sources
-    nodes: Dict[str, Tuple[str, str, str]] = {}  # sid -> (NodeType, QuestSID, JournalAction)
-    out_edges: Dict[str, List[Tuple[str, bool]]] = defaultdict(list)
-    bridge_listeners: Dict[str, List[str]] = defaultdict(list)
+    nodes: dict[str, tuple[str, str, str]] = {}  # sid -> (NodeType, QuestSID, JournalAction)
+    out_edges: dict[str, list[tuple[str, bool]]] = defaultdict(list)
+    bridge_listeners: dict[str, list[str]] = defaultdict(list)
 
-    npc_events: List[Tuple[str, str]] = []   # (node_sid, target_guid)
-    use_events: List[Tuple[str, str]] = []   # (node_sid, sender_or_interact_guid)
-    trig_events: List[Tuple[str, str]] = []  # (node_sid, trigger_guid)
+    npc_events: list[tuple[str, str]] = []   # (node_sid, target_guid)
+    use_events: list[tuple[str, str]] = []   # (node_sid, sender_or_interact_guid)
+    trig_events: list[tuple[str, str]] = []  # (node_sid, trigger_guid)
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         d = s2cfg.parse_block(lines, attrs)
@@ -118,8 +117,8 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
     def classify(start: str, max_hops: int = 2, use_dlg_bridge: bool = False) -> int:
         t1 = False
         t2 = False
-        vis: Dict[str, int] = {start: 0}
-        queue: List[Tuple[str, int, bool]] = [(start, 0, False)]
+        vis: dict[str, int] = {start: 0}
+        queue: list[tuple[str, int, bool]] = [(start, 0, False)]
         qi = 0
         while qi < len(queue):
             u, dep, cdlg = queue[qi]
@@ -156,7 +155,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
                         queue.append((v, dep, cdlg))
         return 1 if t1 else (2 if t2 else 0)
 
-    raw_npc: Dict[str, int] = {}
+    raw_npc: dict[str, int] = {}
     for node_sid, g in npc_events:
         t = classify(node_sid, use_dlg_bridge=True)
         if t:
@@ -164,7 +163,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
             if prev is None or t < prev:
                 raw_npc[g] = t
 
-    raw_use: Dict[str, int] = {}
+    raw_use: dict[str, int] = {}
     for node_sid, g in use_events:
         t = classify(node_sid, use_dlg_bridge=False)
         if t:
@@ -172,8 +171,8 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
             if prev is None or t < prev:
                 raw_use[g] = t
 
-    raw_trig: Dict[str, Tuple[int, str]] = {}
-    wanted_trig_guids: Set[str] = set()
+    raw_trig: dict[str, tuple[int, str]] = {}
+    wanted_trig_guids: set[str] = set()
     for node_sid, tg in trig_events:
         t = classify(node_sid, use_dlg_bridge=False)
         if t:
@@ -185,10 +184,10 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
     #    - collect Squad member lists for raw_npc squads
     #    - detect whether raw_use GUIDs exist in SpawnActorPrototypes (NPC/container/corpse/item -> use=2, omit)
     #    - verify WorldMap_WP Trigger geometry for raw_trig
-    obj_info: Dict[str, Tuple[int, int, str]] = {}  # guid -> (x, y, proto)
-    squad_info: Dict[str, Tuple[str, List[str]]] = {}  # guid -> (proto, members)
-    spawn_known_use: Set[str] = set()
-    worldmap_trigs: Set[str] = set()
+    obj_info: dict[str, tuple[int, int, str]] = {}  # guid -> (x, y, proto)
+    squad_info: dict[str, tuple[str, list[str]]] = {}  # guid -> (proto, members)
+    spawn_known_use: set[str] = set()
+    worldmap_trigs: set[str] = set()
 
     use_set = set(raw_use.keys())
     npc_set = set(raw_npc.keys())
@@ -227,7 +226,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
         if st == "Obj":
             obj_info[ku] = (int(round(px)), int(round(py)), proto)
         elif st == "Squad" and ku in npc_set:
-            mems: List[str] = []
+            mems: list[str] = []
             for ln in lines:
                 if "=" not in ln:
                     continue
@@ -239,7 +238,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
             worldmap_trigs.add(ku)
 
     # 4. Assemble final npc, trig, use tables (filtering out mutants, expanding squads)
-    final_npc: Dict[str, Tuple[int, int, int, int]] = {}  # guid -> (x, y, tier, is_squad)
+    final_npc: dict[str, tuple[int, int, int, int]] = {}  # guid -> (x, y, tier, is_squad)
     for g, tier in raw_npc.items():
         if g in squad_info:
             sq_proto, mems = squad_info[g]
@@ -266,13 +265,13 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
             else:
                 final_npc[g] = (prev[0] or ox, prev[1] or oy, min(prev[2], tier), prev[3])
 
-    final_trig: Dict[str, int] = {
+    final_trig: dict[str, int] = {
         sid: tier for sid, (tier, tg) in raw_trig.items() if tg in worldmap_trigs
     }
-    final_use: List[str] = sorted(g for g in raw_use if g not in spawn_known_use)
+    final_use: list[str] = sorted(g for g in raw_use if g not in spawn_known_use)
 
     # 5. Render compact D1 TSV (active fields consumed by src/s2m_lock.cpp:255-334 only)
-    out: List[str] = ["k1\tk2\tk3\tt\tv"]
+    out: list[str] = ["k1\tk2\tk3\tt\tv"]
     out.append(f"sV\t\t\ts\t{VERSION}")
     emitted_npc = 0
     emitted_squad = 0

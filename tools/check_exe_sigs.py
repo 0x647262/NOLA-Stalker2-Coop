@@ -18,7 +18,7 @@ DEFAULT_UE4SS = os.environ.get(
     "NOLA_RE_UE4SS_DIR",
     os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
 )
-RET_RE = re.compile(r'function\s+Register\s*\(\s*\).*?return\s+"([^"]+)"', re.S)
+RET_RE = re.compile(r'function\s+Register\s*\(\s*\).*?return\s+"([^"]+)"', re.DOTALL)
 
 
 def parse_pe_text(data):
@@ -78,7 +78,7 @@ def main():
     data = open(exe_path, "rb").read()
     sha = hashlib.sha256(data).hexdigest().upper()
     ts, (vad, rptr, rsz) = parse_pe_text(data)
-    ts_str = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    ts_str = datetime.datetime.fromtimestamp(ts, datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     print("EXE    %s" % exe_path)
     print("SHA256 %s" % sha)
     print("PE     TimeDateStamp=%s (0x%08X) .text RVA=0x%X size=%d bytes" % (ts_str, ts, vad, rsz))

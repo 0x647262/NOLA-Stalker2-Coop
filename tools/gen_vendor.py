@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Set, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -14,11 +13,11 @@ if SCRIPT_DIR not in sys.path:
 import s2cfg
 
 
-def _count_ig_items(ig: dict, ig_sid: str, seen: Set[str]) -> Set[str]:
+def _count_ig_items(ig: dict, ig_sid: str, seen: set[str]) -> set[str]:
     if not ig_sid or ig_sid in seen or ig_sid not in ig:
         return set()
     seen.add(ig_sid)
-    out: Set[str] = set()
+    out: set[str] = set()
     im = s2cfg.resolve_merged(ig, ig_sid)
     for cat in s2cfg.list_values(im.get("ItemGenerator")):
         if not isinstance(cat, dict):
@@ -35,31 +34,31 @@ def _count_ig_items(ig: dict, ig_sid: str, seen: Set[str]) -> Set[str]:
     return out
 
 
-def build(gd: str) -> Tuple[List[Tuple[int, int, int, str, str]], List[Tuple[str, str, str, str, str, str, str, int]]]:
+def build(gd: str) -> tuple[list[tuple[int, int, int, str, str]], list[tuple[str, str, str, str, str, str, str, int]]]:
     objs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ObjPrototypes"))
     trades = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "TradePrototypes"))
     dcp = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "DialogChainPrototypes"))
     ig = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemGeneratorPrototypes"))
 
-    trade_counts: Dict[str, int] = {}
+    trade_counts: dict[str, int] = {}
     for tk in trades:
         if tk.startswith("[") or tk in ("NoTrade", "BaseTraderNPC_Template"):
             continue
         tm = s2cfg.resolve_merged(trades, tk)
-        items_set: Set[str] = set()
+        items_set: set[str] = set()
         for tg in s2cfg.list_values(tm.get("TradeGenerators")):
             if isinstance(tg, dict):
                 items_set |= _count_ig_items(ig, tg.get("ItemGeneratorPrototypeSID", ""), set())
         trade_counts[tk] = len(items_set)
 
     # Scan DialogPrototypes for vendor dialog actions bound to an NPC DialogMemberIndex (>= 0)
-    chain_idx_acts: Dict[Tuple[str, str], Set[str]] = {}
+    chain_idx_acts: dict[tuple[str, str], set[str]] = {}
     for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "DialogPrototypes")):
         if key.startswith("QA_"):
             continue
         chain = ""
         idx = ""
-        acts: Set[str] = set()
+        acts: set[str] = set()
         for ln in lines:
             if ln.startswith("DialogChainPrototypeSID ="):
                 chain = ln.split("=", 1)[1].strip()
@@ -74,7 +73,7 @@ def build(gd: str) -> Tuple[List[Tuple[int, int, int, str, str]], List[Tuple[str
         if chain and acts and idx != "-1":
             chain_idx_acts.setdefault((chain, idx or "0"), set()).update(acts)
 
-    member_actions: Dict[str, Set[str]] = {}
+    member_actions: dict[str, set[str]] = {}
     for (chain, idx), acts in chain_idx_acts.items():
         if chain not in dcp:
             continue
@@ -89,8 +88,8 @@ def build(gd: str) -> Tuple[List[Tuple[int, int, int, str, str]], List[Tuple[str
                 if mn.endswith("_0"):
                     member_actions.setdefault(mn[:-2], set()).update(acts)
 
-    obj_kind: Dict[str, str] = {}
-    trade_objs: Dict[str, str] = {}
+    obj_kind: dict[str, str] = {}
+    trade_objs: dict[str, str] = {}
     for k in objs:
         if k.startswith("[") or "Template" in k:
             continue
@@ -120,8 +119,8 @@ def build(gd: str) -> Tuple[List[Tuple[int, int, int, str, str]], List[Tuple[str
         if kind:
             obj_kind[k] = kind
 
-    vendor_rows: List[Tuple[int, int, int, str, str]] = []
-    trade_rows: List[Tuple[str, str, str, str, str, str, str, int]] = []
+    vendor_rows: list[tuple[int, int, int, str, str]] = []
+    trade_rows: list[tuple[str, str, str, str, str, str, str, int]] = []
 
     for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
         psid = stype = px = py = pz = level = ""
@@ -159,7 +158,7 @@ def build(gd: str) -> Tuple[List[Tuple[int, int, int, str, str]], List[Tuple[str
     return vendor_rows, trade_rows
 
 
-def render_vendor_tsv(rows: List[Tuple[int, int, int, str, str]]) -> str:
+def render_vendor_tsv(rows: list[tuple[int, int, int, str, str]]) -> str:
     lines = ["k1\tk2\tk3\tt\tv", f"sn\t\t\ti\t{len(rows)}"]
     for i, (x, y, z, kind, sid) in enumerate(rows, 1):
         lines.append(f"srows\ti{i}\ti1\ti\t{x}")
@@ -170,7 +169,7 @@ def render_vendor_tsv(rows: List[Tuple[int, int, int, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_trade_tsv(rows: List[Tuple[str, str, str, str, str, str, str, int]]) -> str:
+def render_trade_tsv(rows: list[tuple[str, str, str, str, str, str, str, int]]) -> str:
     return "".join(f"{g}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{tp}\t{cnt}\n" for g, st, ps, px, py, pz, tp, cnt in rows)
 
 

@@ -5,7 +5,6 @@ import argparse
 import os
 import re
 import sys
-from typing import Dict, FrozenSet, List, Set, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -15,15 +14,15 @@ if SCRIPT_DIR not in sys.path:
 import s2cfg
 
 
-def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
+def build(gd: str) -> list[tuple[str, str, str, str, str, str, str, int]]:
     items = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemPrototypes"))
     wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
     ig = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemGeneratorPrototypes"))
     objs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ObjPrototypes"))
 
-    canon_item: Dict[str, str] = {}
-    cal_ammos: Dict[str, Set[str]] = {}
-    wpn_cal: Dict[str, str] = {}
+    canon_item: dict[str, str] = {}
+    cal_ammos: dict[str, set[str]] = {}
+    wpn_cal: dict[str, str] = {}
 
     for k in items:
         if k.startswith("[") or "Template" in k:
@@ -44,9 +43,9 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
     def norm_sid(s: str) -> str:
         return canon_item.get(s.lower(), s)
 
-    ig_cache: Dict[str, FrozenSet[str]] = {}
+    ig_cache: dict[str, frozenset[str]] = {}
 
-    def ig_items(ig_sid: str, seen: Set[str] | None = None) -> FrozenSet[str]:
+    def ig_items(ig_sid: str, seen: set[str] | None = None) -> frozenset[str]:
         if not ig_sid or ig_sid not in ig:
             return frozenset()
         if seen is None:
@@ -56,7 +55,7 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
         if ig_sid in seen:
             return frozenset()
         next_seen = seen | {ig_sid}
-        out: Set[str] = set()
+        out: set[str] = set()
         im = s2cfg.resolve_merged(ig, ig_sid)
         for cat in s2cfg.list_values(im.get("ItemGenerator")):
             if not isinstance(cat, dict):
@@ -78,10 +77,10 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
             ig_cache[ig_sid] = res
         return res
 
-    stash_cache: Dict[str, FrozenSet[str]] = {}
+    stash_cache: dict[str, frozenset[str]] = {}
     for key, _attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "StashPrototypes")):
         txt = "\n".join(lines)
-        out: Set[str] = set()
+        out: set[str] = set()
         for isid in re.findall(r"ItemPrototypeSID\s*=\s*(\S+)", txt):
             if isid.lower() != "empty":
                 out.add(norm_sid(isid))
@@ -90,7 +89,7 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
                 out |= cal_ammos.get(cal, set())
         stash_cache[key] = frozenset(out)
 
-    rows: List[Tuple[str, str, str, str, str, str, str, int]] = []
+    rows: list[tuple[str, str, str, str, str, str, str, int]] = []
     for key, attrs, lines in s2cfg.iter_top_blocks(s2cfg.cfg_sources(gd, "SpawnActorPrototypes")):
         stype = psid = px = py = pz = level = dl = ons = stash = ""
         for ln in lines:
@@ -118,7 +117,7 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
         if not level.startswith("WorldMap_WP") or ons != "true" or dl == "true":
             continue
 
-        items_set: Set[str] = set()
+        items_set: set[str] = set()
         if stype == "ESpawnType::ItemContainer":
             d = s2cfg.parse_block(lines, attrs)
             for rank_blk in s2cfg.list_values(d.get("ItemGeneratorSettings")):
@@ -140,7 +139,7 @@ def build(gd: str) -> List[Tuple[str, str, str, str, str, str, str, int]]:
     return rows
 
 
-def render(rows: List[Tuple[str, str, str, str, str, str, str, int]]) -> str:
+def render(rows: list[tuple[str, str, str, str, str, str, str, int]]) -> str:
     return "".join(f"{k}\t{st}\t{ps}\t{px}\t{py}\t{pz}\t{reg}\t{cnt}\n" for k, st, ps, px, py, pz, reg, cnt in rows)
 
 

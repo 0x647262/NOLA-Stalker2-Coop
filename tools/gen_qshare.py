@@ -58,8 +58,7 @@ def main(argv=None):
         os.makedirs(out_dir, exist_ok=True)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("sid\tneeded_by\n")
-        for r in rows:
-            f.write("\t".join(r) + "\n")
+        f.writelines("\t".join(r) + "\n" for r in rows)
     print("%s: %d rows" % (a.out, len(rows)))
 
 

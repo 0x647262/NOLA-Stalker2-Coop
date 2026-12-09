@@ -13,9 +13,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RELAY = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tools", "relay"))
 sys.path.insert(0, HERE)
 sys.path.insert(0, RELAY)
-import s2proto as P
-import netcap
 import ghostpeer as G
+import netcap
+import s2proto as P
 
 PY = [sys.executable, "-I"]
 RES = []

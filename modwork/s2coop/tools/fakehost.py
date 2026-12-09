@@ -35,7 +35,11 @@ Scenario file: one step per line, "<seconds to wait before it> <command> [argume
   x1 <seconds> <text>          any other x1 text for that long (e.g.  x1 3 #R:1;BP_AI_Human_C_1;Breadx1)
   key [text]                   wait for Enter in this window     say <text>          end
 """
-import argparse, os, re, sys, time
+import argparse
+import os
+import re
+import sys
+import time
 
 PROTO_VER = 2                                           # main.lua P2.VER
 
@@ -197,9 +201,15 @@ def read_scenario(path):
     return steps
 
 # ---------- transport: the local bridge files, or the real relay protocol over UDP (relay_v2.py: b"S2" + version + type + zlib(json)) ----------
-import json, random, socket, zlib
+import json
+import random
+import socket
+import zlib
+
 RELAY_MAGIC, T_HDR, T_APP = b"S2", 1, 3
-import hashlib, hmac
+import hashlib
+import hmac
+
 KEY = b""                                               # the relay's shared secret (--key): an 8-byte HMAC-SHA256 tag ends every datagram
 def dg_tag(body): return hmac.new(KEY, body, hashlib.sha256).digest()[:8]
 def dg_pack(typ, obj):

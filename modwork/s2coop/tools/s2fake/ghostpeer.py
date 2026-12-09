@@ -10,8 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 RELAY = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tools", "relay"))
 sys.path.insert(0, RELAY)
-import s2proto as P
 import netcap
+import s2proto as P
 
 T_SXW, T_SXI, T_SXC, T_BYE, T_ROSTER, T_DISC, T_DISCR = 4, 5, 6, 7, 9, 11, 12
 SX_WIN = 64
@@ -49,7 +49,7 @@ def hold_nn(v, add_ms):
 
 
 class Item:
-    __slots__ = ("t", "typ", "data", "phase", "npc")
+    __slots__ = ("data", "npc", "phase", "t", "typ")
 
     def __init__(self, t, typ, data, phase, npc=None):
         self.t, self.typ, self.data, self.phase, self.npc = t, typ, data, phase, npc

@@ -343,9 +343,9 @@ def pure_corpus():
 
 def lua_pure(lua, L, rows):
     G = lua.globals()
-    f_item = lua.eval("function(it, p) local u, pd, nm, x, y, z, yw, vx, vy, st = it:match(p) if not u then return 'nil' end "
-                      "return table.concat({tonumber(u), tonumber(pd), nm, string.format('%.17g', tonumber(x)), string.format('%.17g', tonumber(y)), string.format('%.17g', tonumber(z)), "
-                      "string.format('%.17g', tonumber(yw)), string.format('%.17g', tonumber(vx)), string.format('%.17g', tonumber(vy)), tonumber(st) or 0}, ',') end")
+    lua.eval("function(it, p) local u, pd, nm, x, y, z, yw, vx, vy, st = it:match(p) if not u then return 'nil' end "
+             "return table.concat({tonumber(u), tonumber(pd), nm, string.format('%.17g', tonumber(x)), string.format('%.17g', tonumber(y)), string.format('%.17g', tonumber(z)), "
+             "string.format('%.17g', tonumber(yw)), string.format('%.17g', tonumber(vx)), string.format('%.17g', tonumber(vy)), tonumber(st) or 0}, ',') end")
     f_rule = lua.eval("function(p) local a, b, c = S2L.wvRule(p) if not a then return 'nil' end return a .. '|' .. b .. '|' .. c end")
     f_parse = lua.eval("function(s) local r = {} for _, e in ipairs(S2L.wsParse(s)) do r[#r + 1] = string.format('%.17g', e.sq) .. ',' .. e.nm .. ',' .. e.k .. ',' .. e.pl .. ',' .. string.format('%.17g', e.n) .. ';' end return table.concat(r) end")
     f_strip = lua.eval("function(p) local a = (p:gsub('%.[^/]*$', '')) local b = (p:gsub('^%S+ ', '')) local c = p:find('/[^/]*%.[^/]*$') and '1' or '0' local d = p:match('([^/]+)$') or '' return a .. '|' .. b .. '|' .. c .. '|' .. d end")
@@ -378,8 +378,7 @@ def main():
     rows = pure_corpus()
     pin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "pure_in.tsv")
     with open(pin, "w", encoding="utf-8", newline="\n") as f:
-        for k, a in rows:
-            f.write("%s\t%s\n" % (k, hx(a)))
+        f.writelines("%s\t%s\n" % (k, hx(a)) for k, a in rows)
     want = lua_pure(lua, L, rows)
     got = subprocess.run([EXE, "pure", pin], capture_output=True, text=True).stdout.split("\n")
     got = [g for g in got if g]

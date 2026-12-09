@@ -9,7 +9,6 @@ import subprocess
 import sys
 import threading
 import time
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "out", "net_tool.exe")
@@ -186,7 +185,7 @@ class Proxy(threading.Thread):
             try:
                 d, _ = self.s.recvfrom(65535)
                 self.q.append((time.perf_counter() + self.rnd.uniform(0, self.jitter), d))
-            except (socket.timeout, ConnectionResetError):
+            except (TimeoutError, ConnectionResetError):
                 pass
             now = time.perf_counter()
             due = [x for x in self.q if x[0] <= now]
@@ -215,14 +214,14 @@ def test_pairings():
         ok = nf >= 20 and len(common) >= 20 and len(same) == len(common)
         check("udp %s->%s settled in.json byte-equal to py->py" % k, ok,
               "frames seen %d/50, common %d, equal %d; latency out.json->in.json median %.1f ms p95 %.1f ms; in.json updates %d" % (nf, len(common), len(same), med, p95, upd))
-        hdr = re.findall(r"^net\.listen proto=2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.M)
+        hdr = re.findall(r"^net\.listen proto=2 listen=\d+ peer=\S+ dir=.*$", r["alog"], re.MULTILINE)
         check("start line format (%s)" % k[0], bool(hdr), hdr[0] if hdr else r["alog"][:200])
 
 
 def test_loss_reorder():
     for kb in ("py", "cpp"):
         r = pair_run("py", kb, "loss_%s" % kb, seconds=11.5, frames=105, extra_b=("--loss", "0.3"))
-        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.M)
+        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.MULTILINE)
         m = re.search(r"dropped_test=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
@@ -230,7 +229,7 @@ def test_loss_reorder():
               "frames seen %d/105, f monotonic %s, stats: %s" % (len(r["by_f"]), mono, st[0] if st else "none"))
     for kb in ("py", "cpp"):
         r = pair_run("py", kb, "reorder_%s" % kb, seconds=11.5, frames=105, proxy=0.25)
-        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.M)
+        st = re.findall(r"^net\.relay10 .*$", r["blog"], re.MULTILINE)
         m = re.search(r"stale=(\d+)", st[0]) if st else None
         fs = [json.loads(b).get("f") for _, b in r["seen"]]
         mono = all(fs[i] <= fs[i + 1] for i in range(len(fs) - 1))
@@ -241,7 +240,7 @@ def test_loss_reorder():
 def test_stats_format():
     a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
     b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
-    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$", re.M)
+    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$", re.MULTILINE)
     ma, mb = rx.search(a), rx.search(b)
     omitted_zeros = all(tok not in (mb.group(0) if mb else "") for tok in ("over_mtu=0", "tag_drop=0", "frag_tx=0", "send_err=0", "bad_local=0", "bad_peer=0"))
     has_drop = bool(ma and "dropped_test=" in ma.group(0) and mb and "dropped_test=" in mb.group(0))
@@ -291,7 +290,7 @@ def sx_run(kh, kc, tag, loss, size, late_pkg):
 def test_sx():
     for kh, kc in (("cpp", "cpp"), ("py", "cpp"), ("cpp", "py")):
         r = sx_run(kh, kc, "sx_%s_%s" % (kh, kc), 0.2, 300000, True)
-        msgs = re.findall(r"^net\.sx .*$", r["clog"] + r["hlog"], re.M)
+        msgs = re.findall(r"^net\.sx .*$", r["clog"] + r["hlog"], re.MULTILINE)
         check("save transfer host=%s client=%s loss 0.2, host asked first (sx_req.txt) then pkg appears" % (kh, kc),
               r["ok"] and r["req"] == b"4242\r\n" and r["prog"] == b"4242 273/273 done\r\n",
               "pkg byte-equal %s in %s s, sx_req.txt=%r, sx_in.prog=%r, %d sx log lines" % (r["ok"], None if r["t"] is None else round(r["t"], 2), r["req"], r["prog"], len(msgs)))
@@ -303,8 +302,7 @@ def test_glue():
     fa = Feeder(da, BASE_A, 1, 50, need="")
     fh = os.path.join(base, "frames.hex")
     with open(fh, "w") as f:
-        for i in range(50):
-            f.write(json.dumps(fa.frame(i), separators=(",", ":")).encode().hex() + chr(10))
+        f.writelines(json.dumps(fa.frame(i), separators=(",", ":")).encode().hex() + chr(10) for i in range(50))
     rb = relay("py", PORT0 + 22, PORT0 + 21, db, os.path.join(base, "b.log"), 9)
     time.sleep(0.3)
     outp = os.path.join(base, "glue_out.txt")

@@ -1,7 +1,12 @@
 """Jogador 2 headless (so Python 3): recebe os snapshots do host por UDP, segue o host a ~10 m (dentro da coleira),
 reenvia sua posicao a 20 Hz e registra uma linha por segundo em --log. Roda como servico leve.
 Uso: python3 peer_headless.py --listen 7778 --host IP:7777 --seconds 600 --log /tmp/peer.log"""
-import argparse, json, math, socket, time
+import argparse
+import json
+import math
+import socket
+import time
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--listen", type=int, default=7778); ap.add_argument("--host", required=True)
 ap.add_argument("--seconds", type=float, default=600); ap.add_argument("--log", default="/tmp/peer.log")

@@ -363,7 +363,7 @@ def main():
         new_fail += len(nf)
         known += len(kn)
         lines.append((r["name"], status, r["passes"], len(nf), len(kn), r["secs"], r["skipped"], nf, kn))
-    print("")
+    print()
     print("%-12s %-6s %6s %6s %6s %8s" % ("suite", "status", "pass", "new", "known", "secs"))
     print("-" * 52)
     for n, st, p, nf, kn, secs, sk, nfl, knl in lines:

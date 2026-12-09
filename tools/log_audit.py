@@ -35,9 +35,8 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
-
 
 RE_TS = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s*")
 RE_NOLA_PREFIX = re.compile(r"\[NOLA:([A-Za-z0-9_]+)\]\s+(?:\[(DBG|WARN|ERR)\]\s+)?(.*)$")

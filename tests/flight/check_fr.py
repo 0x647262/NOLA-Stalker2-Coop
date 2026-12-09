@@ -12,7 +12,7 @@ TOOL = os.path.join(os.path.dirname(os.path.dirname(HERE)), "modwork", "tools", 
 if not os.path.isdir(TOOL):
     TOOL = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\tools\flight"
 sys.path.insert(0, TOOL)
-import flightmerge as fm  # noqa: E402
+import flightmerge as fm
 
 OUT = os.path.join(HERE, "out")
 FAILS = []
@@ -66,7 +66,7 @@ def scenario(folder, handled_bug, offset=3.217, seed=7):
     T0 = 1729500000.0
     host = Writer("host", "PCC", 1111, "1729500000-11", 0.0, T0, tracked="QB,QN", net_pid=0)
     cli = Writer("client", "PCD", 2222, "1729500000-22", offset, T0 + 0.4, tracked="QB,QN", net_pid=1)
-    for k in range(0, 60):
+    for k in range(60):
         t = T0 + 1.0 + k * 0.8
         f = (k + 1) * 8
         lat = 0.02 + rnd.random() * 0.04

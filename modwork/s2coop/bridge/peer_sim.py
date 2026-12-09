@@ -2,7 +2,11 @@
 Escuta UDP, ecoa cada pacote ao remetente (mede RTT/perda pelo lado do host) e, se --send for dado,
 envia posicoes em circulo (como o fakeplayer.py) para o host.
 Uso: python3 peer_sim.py --listen 7778 --host IP_DO_HOST:7777 --send"""
-import argparse, json, math, socket, time
+import argparse
+import json
+import math
+import socket
+import time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--listen", type=int, default=7778)

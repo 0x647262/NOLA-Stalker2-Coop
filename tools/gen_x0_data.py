@@ -1,7 +1,6 @@
 import argparse
 import os
 import re
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
@@ -68,8 +67,7 @@ def write_rc(data_dir=DATA, rc_out=None, check=False):
         return
     with open(os.path.join(data_dir, RUNTIME), "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(head) + "\n")
-        for r in rows:
-            f.write("\t".join(r[c] for c in head) + "\n")
+        f.writelines("\t".join(r[c] for c in head) + "\n" for r in rows)
     rc_dir = os.path.dirname(rc_out)
     os.makedirs(rc_dir, exist_ok=True)
     with open(rc_out, "w", encoding="ascii", newline="\n") as f:

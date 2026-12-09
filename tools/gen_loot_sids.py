@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import List
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -43,13 +42,13 @@ def _inherits_from(nodes: dict, key: str, target: str) -> bool:
     return False
 
 
-def build(gd: str) -> List[str]:
+def build(gd: str) -> list[str]:
     paths = [
         p for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
         if os.path.basename(p).lower() != "questitemprototypes.cfg"
     ]
     items = s2cfg.load_cfg(paths)
-    sids: List[str] = []
+    sids: list[str] = []
     for key, node in items.items():
         if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):
             continue
@@ -64,7 +63,7 @@ def build(gd: str) -> List[str]:
     return sids
 
 
-def render(sids: List[str]) -> str:
+def render(sids: list[str]) -> str:
     lines = ["k1\tt\tv"]
     for i, sid in enumerate(sids, 1):
         lines.append(f"i{i}\ts\t{sid}")

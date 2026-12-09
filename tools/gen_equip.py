@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPT_DIR)
@@ -23,7 +22,7 @@ TYPE_TO_KIND = {
 }
 
 
-def build(gd: str) -> Tuple[List[Tuple[str, str, str, str]], List[Tuple[str, str]]]:
+def build(gd: str) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str]]]:
     ip_paths = [
         p for p in s2cfg.cfg_sources(gd, "ItemPrototypes")
         if os.path.basename(p).lower() != "questitemprototypes.cfg"
@@ -31,7 +30,7 @@ def build(gd: str) -> Tuple[List[Tuple[str, str, str, str]], List[Tuple[str, str
     items = s2cfg.load_cfg(ip_paths)
     wgs = s2cfg.load_cfg(s2cfg.cfg_sources(gd, os.path.join("WeaponData", "WeaponGeneralSetupPrototypes")))
 
-    cal_ammo: Dict[str, str] = {}
+    cal_ammo: dict[str, str] = {}
     for key in items:
         if key.startswith("[") or "Template" in key:
             continue
@@ -43,8 +42,8 @@ def build(gd: str) -> Tuple[List[Tuple[str, str, str, str]], List[Tuple[str, str
         if cal and cal not in cal_ammo:
             cal_ammo[cal] = key
 
-    equip_rows: List[Tuple[str, str, str, str]] = []
-    armor_gen_rows: List[Tuple[str, str]] = []
+    equip_rows: list[tuple[str, str, str, str]] = []
+    armor_gen_rows: list[tuple[str, str]] = []
 
     for key, node in items.items():
         if key.startswith("[") or "Template" in key or key.lower().endswith(("patch", "_patch")):

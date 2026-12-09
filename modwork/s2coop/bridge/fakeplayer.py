@@ -1,5 +1,11 @@
 """Simula o jogador 2: envia por UDP posicoes em circulo ao redor da posicao do host (le out.json). Uso: python fakeplayer.py --to IP:7777 [--radius 800] [--seconds 60]"""
-import argparse, json, math, os, socket, time
+import argparse
+import json
+import math
+import os
+import socket
+import time
+
 d = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument("--to", default="127.0.0.1:7777"); ap.add_argument("--radius", type=float, default=800)

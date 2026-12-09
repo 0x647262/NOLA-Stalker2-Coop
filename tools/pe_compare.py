@@ -1,4 +1,7 @@
-import sys, pefile
+import sys
+
+import pefile
+
 
 def load(p):
     pe = pefile.PE(p)

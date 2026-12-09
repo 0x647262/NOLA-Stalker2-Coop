@@ -1,4 +1,10 @@
-import argparse, os, re, shutil, subprocess, sys, tempfile
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 
 S2COOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(S2COOP))

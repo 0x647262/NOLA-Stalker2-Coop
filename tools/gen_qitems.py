@@ -5,7 +5,6 @@ import argparse
 import os
 import sys
 from collections import defaultdict
-from typing import Dict, List, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -16,7 +15,7 @@ DEFAULT_BASEKIT = frozenset(("Gun_SkifGun_HG",))
 EXCLUDED_DETECTORS = frozenset(("EchoE01",))
 
 
-def _load_basekit(out_dir: str) -> Set[str]:
+def _load_basekit(out_dir: str) -> set[str]:
     bk = set(DEFAULT_BASEKIT)
     for cand in (os.path.join(out_dir, "s2u_basekit.txt"), os.path.join(ROOT, "data", "s2u_basekit.txt")):
         if os.path.isfile(cand):
@@ -29,7 +28,7 @@ def _load_basekit(out_dir: str) -> Set[str]:
     return bk
 
 
-def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
+def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
     ip_paths = s2cfg.cfg_sources(gd, "ItemPrototypes")
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     sp_paths = s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
@@ -44,9 +43,9 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
     all_is_quest_true = questflag
 
     # 2. Stream QuestNodePrototypes
-    switched: Set[str] = set()
-    needed_counts: Dict[str, int] = defaultdict(int)
-    item_adds: List[Tuple[str, str, str]] = []  # (node_sid, item_sid, target_guid)
+    switched: set[str] = set()
+    needed_counts: dict[str, int] = defaultdict(int)
+    item_adds: list[tuple[str, str, str]] = []  # (node_sid, item_sid, target_guid)
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         nt_raw = ""
@@ -68,8 +67,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
             cnt_s = d.get("ItemsCount", "1")
             cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
             if isinstance(isid, str) and isid:
-                if cnt > needed_counts[isid]:
-                    needed_counts[isid] = cnt
+                needed_counts[isid] = max(needed_counts[isid], cnt)
         elif nt == "SwitchQuestItemState":
             d = s2cfg.parse_block(lines, attrs)
             s = d.get("ItemPrototypeSID", "")
@@ -81,8 +79,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
             cnt_s = d.get("ExpectedItemsCount", "1")
             cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
             if isinstance(s, str) and s:
-                if cnt > needed_counts[s]:
-                    needed_counts[s] = cnt
+                needed_counts[s] = max(needed_counts[s], cnt)
         elif nt in ("Condition", "If"):
             if any("ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines):
                 d = s2cfg.parse_block(lines, attrs)
@@ -115,8 +112,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
                     if isinstance(s, str) and s:
                         cnt_s = sub.get("ItemsCount") or sub.get("Count") or "1"
                         cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
-                        if cnt > needed_counts[s]:
-                            needed_counts[s] = cnt
+                        needed_counts[s] = max(needed_counts[s], cnt)
                 ct = sub.get("ConditionType", "")
                 if isinstance(ct, str) and ct.endswith("::ItemInInventory"):
                     ips = sub.get("ItemPrototypeSID")
@@ -140,13 +136,13 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
     basekit_excluded = len(raw_s & basekit)
     s_set = raw_s - basekit
 
-    s_counts: Dict[str, int] = {sid: max(1, needed_counts.get(sid, 1)) for sid in s_set}
+    s_counts: dict[str, int] = {sid: max(1, needed_counts.get(sid, 1)) for sid in s_set}
     norm_set = sorted(undef & s_set)
 
     # 5. Skip nodes + placeholder targets for SpawnActorPrototypes lookup
-    skip_nodes: Set[str] = set()
+    skip_nodes: set[str] = set()
     add_player = 0
-    target_sids: Dict[str, Set[str]] = defaultdict(set)
+    target_sids: dict[str, set[str]] = defaultdict(set)
     for node_sid, isid, tgt in item_adds:
         if isid not in s_counts:
             continue
@@ -157,8 +153,8 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
             target_sids[tgt].add(isid)
 
     # 6. Stream SpawnActorPrototypes ONLY for target_sids keys
-    pos_rows: List[Tuple[int, int, int, str, str, str]] = []
-    found_pos_guids: Set[str] = set()
+    pos_rows: list[tuple[int, int, int, str, str, str]] = []
+    found_pos_guids: set[str] = set()
     if sp_paths and target_sids:
         wanted = set(target_sids.keys())
         for k, attrs, lines in s2cfg.iter_top_blocks(sp_paths):
@@ -219,7 +215,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
     }
 
     # 7. Render s2u_qitems.tsv in exact D1 long form (sorted by key path: S, norm, pos, skip, stats, v)
-    out: List[str] = ["k1\tk2\tk3\tt\tv"]
+    out: list[str] = ["k1\tk2\tk3\tt\tv"]
     for sid in sorted(s_counts):
         out.append(f"sS\ts{s2cfg.d1_esc(sid)}\t\ti\t{s_counts[sid]}")
     for sid in norm_set:

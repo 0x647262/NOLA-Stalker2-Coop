@@ -28,7 +28,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 
 STRUCT_BEGIN_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?\s*$")
-REMOVE_COLON_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*removenode\s*$", re.I)
+REMOVE_COLON_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*:\s*removenode\s*$", re.IGNORECASE)
 KV_RE = re.compile(r"^([A-Za-z0-9_.\-\[\]\*]+)\s*=\s*(.*)$")
 IDX_RE = re.compile(r"^\[(\d+)\]$")
 
@@ -156,7 +156,7 @@ def normalize_wildcards(node):
 
 
 class CfgStruct:
-    __slots__ = ("name", "meta", "items")
+    __slots__ = ("items", "meta", "name")
 
     def __init__(self, name, meta=None):
         self.name = name
@@ -375,7 +375,7 @@ def refurl_to_subtable(refurl, default_subtable):
 def pak_sort_key(path):
     """UE5 FPakPlatformFile order: non-_P base/NC/OC paks first, then _P patch paks, alphabetical within each."""
     base = os.path.basename(path).lower()
-    stem = base[:-4] if base.endswith(".pak") else base
+    stem = base.removesuffix(".pak")
     is_p = 1 if stem.endswith("_p") else 0
     return (is_p, base, path.lower())
 
@@ -690,8 +690,7 @@ def merge_mods_into_gamedata(base_gamedata, mods_dir, out_gamedata=None, dry_run
             # Record vanilla QuestNodePrototypes SIDs and mod pak manifest next to out_gamedata
             meta_dir = os.path.dirname(out_gd)
             with open(os.path.join(meta_dir, "vanilla_quest_sids.txt"), "w", encoding="utf-8", newline="\n") as fh:
-                for s in sorted(vanilla_quest_sids):
-                    fh.write(s + "\n")
+                fh.writelines(s + "\n" for s in sorted(vanilla_quest_sids))
             with open(os.path.join(meta_dir, "mod_build_manifest.txt"), "w", encoding="utf-8", newline="\n") as fh:
                 for pname, sz, h in pak_manifest:
                     fh.write(f"{h}  {sz}  {pname}\n")

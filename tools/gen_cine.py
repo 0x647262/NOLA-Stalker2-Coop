@@ -5,7 +5,6 @@ import argparse
 import os
 import sys
 from collections import defaultdict
-from typing import Dict, List, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -39,9 +38,9 @@ PASSTHRU_TYPES = frozenset((
 MAX_LEAD_DEPTH = 8
 
 
-def _load_sequence_dialog_chains(gd: str) -> Set[str]:
+def _load_sequence_dialog_chains(gd: str) -> set[str]:
     dp_paths = s2cfg.cfg_sources(gd, "DialogPrototypes")
-    chains: Set[str] = set()
+    chains: set[str] = set()
     for _k, _attrs, lines in s2cfg.iter_top_blocks(dp_paths):
         if not any("LevelSequence" in ln for ln in lines):
             continue
@@ -54,7 +53,7 @@ def _load_sequence_dialog_chains(gd: str) -> Set[str]:
     return chains
 
 
-def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
+def build_cine(gd: str) -> tuple[str, dict[str, int]]:
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     if not qn_paths:
         raise FileNotFoundError(f"QuestNodePrototypes not found under {gd}")
@@ -62,10 +61,10 @@ def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
     seq_chains = _load_sequence_dialog_chains(gd)
 
     # 1. Stream QuestNodePrototypes to collect node metadata and incoming launcher edges
-    nodes: Dict[str, Tuple[str, str, bool, bool, str]] = {}
+    nodes: dict[str, tuple[str, str, bool, bool, str]] = {}
     # sid -> (NodeType, DialogChainPrototypeSID, StartForcedDialog, LoopSequence, TargetQuestGuid)
-    in_all: Dict[str, List[str]] = defaultdict(list)
-    in_nonex: Dict[str, List[str]] = defaultdict(list)
+    in_all: dict[str, list[str]] = defaultdict(list)
+    in_nonex: dict[str, list[str]] = defaultdict(list)
 
     for k, attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         d = s2cfg.parse_block(lines, attrs)
@@ -93,7 +92,7 @@ def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
                                     in_nonex[k].append(src)
 
     # 2. Identify cutscene/cinematic scene nodes + tpFirst
-    scenes: Dict[str, bool] = {}  # scene_sid -> tpFirst
+    scenes: dict[str, bool] = {}  # scene_sid -> tpFirst
     for k, (nt, ch, sfd, loop, _tgt) in nodes.items():
         is_scene = (
             nt == "PlayVideo"
@@ -109,10 +108,10 @@ def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
         scenes[k] = tp_first
 
     # 3. Backward BFS from each scene to find lead cause nodes + tpOnPath
-    leads: Dict[str, Tuple[str, int, bool]] = {}  # cause_sid -> (scene_sid, steps, tpOnPath)
+    leads: dict[str, tuple[str, int, bool]] = {}  # cause_sid -> (scene_sid, steps, tpOnPath)
     for sc in sorted(scenes):
-        vis: Set[str] = {sc}
-        queue: List[Tuple[str, int, bool]] = [(sc, 0, False)]
+        vis: set[str] = {sc}
+        queue: list[tuple[str, int, bool]] = [(sc, 0, False)]
         qi = 0
         while qi < len(queue):
             u, dep, tp = queue[qi]
@@ -134,7 +133,7 @@ def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
                     queue.append((src, ndep, ntp))
 
     # 4. Render compact D1 TSV (active fields consumed by src/s2m_travel.cpp:117-197)
-    out: List[str] = ["k1\tk2\tk3\tt\tv"]
+    out: list[str] = ["k1\tk2\tk3\tt\tv"]
     for cause in sorted(leads):
         sc, _steps, tp_on_path = leads[cause]
         out.append(f"slead\ts{s2cfg.d1_esc(cause)}\ti1\ts\t{s2cfg.d1_esc(sc)}")

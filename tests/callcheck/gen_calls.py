@@ -1,7 +1,11 @@
-import sys, os, re, glob, collections
+import collections
+import os
+import re
+import sys
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from odump import load, DUMP as DUMP_PATH
+from odump import load
 
 SRC = os.path.normpath(os.path.join(HERE, "..", "..", "src"))
 DATA = os.path.normpath(os.path.join(HERE, "..", "..", "data"))
@@ -90,7 +94,6 @@ def find_prop(cls_paths, name):
 
 def struct_prop(sp, name):
     s = STRUCTS.get(sp)
-    cur = sp
     while s:
         for pr in s["props"]:
             if pr[0] == name:
@@ -123,7 +126,6 @@ def struct_member(sp, name):
 
 
 def struct_size(sp):
-    best = None
     for q in struct_chain(sp):
         s = STRUCTS[q]
         if not s["props"]:
@@ -441,7 +443,6 @@ def scan_file(mod, path):
     CUR[0] = base
     n = len(lines)
     i = 0
-    declared = []
     for i, ln in enumerate(lines):
         m = CALL_DECL.search(ln)
         if m and "x0::Call c(" not in ln.split("=")[0] or m:
@@ -464,7 +465,7 @@ def scan_file(mod, path):
                         break
                 bseg = lines[i + 1:run_at + 1]
                 if run_at == i:
-                    bseg = [lines[i][m.end():]]
+                    bseg = [ln[m.end():]]
                 for sl in bseg:
                     for b in re.finditer(r'\.\s*(i|f|d|b|o|n|v|r|s|raw)\(\s*L"([^"]+)"', sl):
                         builders.append((b.group(1), b.group(2)))
@@ -512,10 +513,7 @@ def eval_prop(mod, path, lines, i, kind, T, obj, pth):
     ln = i + 1
     ocls = recv_class(lines, i, obj)
     if T is None:
-        m = re.search(r'prop(?:_set)?\(\s*' + re.escape(obj) + r',\s*"' + re.escape(pth) + r'"\s*,\s*(?:\(?(float|double|int|bool)\)?)?\s*(\w+)', lines[i])
         T = "?"
-        win = " ".join(lines[max(0, i - 6):i + 1])
-        vm = re.search(r'\b(bool|float|double|int|int32_t|uint8_t|Ref)\s+(\w+)\b[^;]*;', win)
         mm = re.search(r',\s*(\w+)\s*\)', lines[i][lines[i].find(pth):])
         if mm:
             vn = mm.group(1)

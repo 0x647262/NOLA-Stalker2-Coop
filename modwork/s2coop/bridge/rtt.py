@@ -1,5 +1,10 @@
 """Mede RTT e perda UDP ate um peer que ecoa (peer_sim.py). Uso: python rtt.py --to IP:7778 --size 10000 --hz 10 --seconds 20"""
-import argparse, socket, struct, time, statistics
+import argparse
+import socket
+import statistics
+import struct
+import time
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--to", required=True); ap.add_argument("--size", type=int, default=10000)
 ap.add_argument("--hz", type=float, default=10); ap.add_argument("--seconds", type=float, default=20)

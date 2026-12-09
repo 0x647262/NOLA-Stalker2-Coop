@@ -8,9 +8,16 @@ Network mode, from ANOTHER machine (plain Python 3; fakehost.py must be next to 
   other machine:  python3 fakeclient.py --net --peer <game PC ip>:7779 --listen 7778 --script "..."
   game PC:        uv run --no-project python -I D:/modding/offline/b3/relay_v2.py --listen 7779 --peer <other machine ip>:7778 --dir <bridge>
 Both modes: --loss 5 --delay 80 [--jitter 40], or --profile internet-good|internet|internet-bad; --key <text> with a relay that has one."""
-import argparse, json, os, re, sys, time
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # "python -I" leaves the script's folder out of the path
 from fakehost import Transport, add_transport_args, check_transport_args
+
 ap = argparse.ArgumentParser(); add_transport_args(ap); ap.add_argument("--script", default="20:")
 ap.add_argument("--dx", type=float, default=300); ap.add_argument("--sep", default="||", help="step separator (default ||, so x1 text may contain ;)")
 a = ap.parse_args(); check_transport_args(ap, a)

@@ -10,7 +10,7 @@ OUT = os.path.join(HERE, "out")
 
 
 def tag(block, name):
-    m = re.search(r"<%s>(.*?)</%s>" % (name, name), block, re.S)
+    m = re.search(r"<%s>(.*?)</%s>" % (name, name), block, re.DOTALL)
     return m.group(1).strip() if m else ""
 
 
@@ -20,17 +20,17 @@ def main():
         return 2
     text = open(PROJ, encoding="utf-8").read()
     group = None
-    for m in re.finditer(r'<ItemDefinitionGroup Condition="[^"]*%s\|x64\'?"[^>]*>(.*?)</ItemDefinitionGroup>' % CONFIG, text, re.S):
+    for m in re.finditer(r'<ItemDefinitionGroup Condition="[^"]*%s\|x64\'?"[^>]*>(.*?)</ItemDefinitionGroup>' % CONFIG, text, re.DOTALL):
         group = m.group(1)
     if group is None:
-        for m in re.finditer(r'<ItemDefinitionGroup Condition="([^"]*)">(.*?)</ItemDefinitionGroup>', text, re.S):
+        for m in re.finditer(r'<ItemDefinitionGroup Condition="([^"]*)">(.*?)</ItemDefinitionGroup>', text, re.DOTALL):
             if CONFIG in m.group(1):
                 group = m.group(2)
     if group is None:
         print("no %s group in %s" % (CONFIG, PROJ))
         return 2
-    cl = re.search(r"<ClCompile>(.*?)</ClCompile>", group, re.S).group(1)
-    ln = re.search(r"<Link>(.*?)</Link>", group, re.S).group(1)
+    cl = re.search(r"<ClCompile>(.*?)</ClCompile>", group, re.DOTALL).group(1)
+    ln = re.search(r"<Link>(.*?)</Link>", group, re.DOTALL).group(1)
     defs = [d for d in tag(cl, "PreprocessorDefinitions").split(";") if d and not d.startswith("%(") and d != "S2X_FR"]
     incs = [i for i in tag(cl, "AdditionalIncludeDirectories").split(";") if i and not i.startswith("%(")]
     opts = tag(cl, "AdditionalOptions").replace("%(AdditionalOptions)", "").strip()

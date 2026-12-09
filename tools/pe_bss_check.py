@@ -1,4 +1,8 @@
-import sys, struct, pefile
+import struct
+import sys
+
+import pefile
+
 
 def secs(p):
     pe = pefile.PE(p)
@@ -26,7 +30,7 @@ for s, e in runs:
     for f in range(e - 4, s + 1):
         if f < 0:
             continue
-        for tail in range(0, 5):
+        for tail in range(5):
             da = struct.unpack_from("<i", ta, f)[0]
             db = struct.unpack_from("<i", tb, f)[0]
             xa = tva + f + 4 + tail + da

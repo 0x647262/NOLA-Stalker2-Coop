@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import Dict, List
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
@@ -24,12 +23,12 @@ EV_TYPES = frozenset((
 ))
 
 
-def build_qevent(gd: str) -> Dict[str, str]:
+def build_qevent(gd: str) -> dict[str, str]:
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     if not qn_paths:
         raise FileNotFoundError(f"QuestNodePrototypes not found under {gd}")
 
-    rows: Dict[str, str] = {}
+    rows: dict[str, str] = {}
     for k, _attrs, lines in s2cfg.iter_top_blocks(qn_paths):
         et = ""
         qsid = ""
@@ -46,8 +45,8 @@ def build_qevent(gd: str) -> Dict[str, str]:
     return rows
 
 
-def render_tsv(rows: Dict[str, str]) -> str:
-    out: List[str] = ["k1\tk2\tt\tv"]
+def render_tsv(rows: dict[str, str]) -> str:
+    out: list[str] = ["k1\tk2\tt\tv"]
     for sid in sorted(rows):
         out.append(f"sev\ts{s2cfg.d1_esc(sid)}\ts\t{s2cfg.d1_esc(rows[sid])}")
     return "\n".join(out) + "\n"

@@ -1,4 +1,6 @@
-import os, runpy, sys
+import os
+import runpy
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))

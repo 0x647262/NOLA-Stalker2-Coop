@@ -136,8 +136,7 @@ def main():
     rows = build(qdir, load_triggers(TRIG))
     rows.sort(key=lambda r: (r[0], r[1]))
     with open(out, "w", encoding="utf-8", newline="\n") as fp:
-        for r in rows:
-            fp.write("\t".join(r) + "\n")
+        fp.writelines("\t".join(r) + "\n" for r in rows)
     kinds = {}
     for r in rows:
         kinds[r[7]] = kinds.get(r[7], 0) + 1

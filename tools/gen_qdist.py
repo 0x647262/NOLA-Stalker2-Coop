@@ -53,9 +53,7 @@ def scan(paths):
                 elif k == "ConditionType":
                     ncond += 1
                     dist += v.endswith("::DistanceToPoint")
-                elif k == "ConditionComparance":
-                    p[k] = v.split("::")[-1]
-                elif k == "ConditionCheckType":
+                elif k == "ConditionComparance" or k == "ConditionCheckType":
                     p[k] = v.split("::")[-1]
                 elif k in ("TargetCharacter", "QuestSID", "NumericValue", "X", "Y", "Z"):
                     p.setdefault(k, v)
