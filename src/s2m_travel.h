@@ -316,6 +316,7 @@ class Travel
     std::string outV();
     std::string outFt();
     bool remoteCine();
+    bool localCine();
     bool cineOn() const
     {
         return cv_.on;
@@ -466,6 +467,7 @@ void s2m_travel_tick_b();
 std::string s2m_travel_out_v();
 std::string s2m_travel_out_ft();
 bool s2m_travel_remote_cine();
+bool s2m_travel_local_cine();
 bool s2m_travel_cine_on();
 bool s2m_travel_frozen();
 bool s2m_travel_god_held();

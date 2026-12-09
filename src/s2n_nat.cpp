@@ -1615,6 +1615,7 @@ auto cc_uid(WRef &r, const wchar_t *cls, const wchar_t *fnName, const wchar_t *a
     return c.run();
 }
 constexpr uint32_t kHostZombie = 1u << 14;
+constexpr uint32_t kHostZombFake = 1u << 15;
 long g_killGun = 0, g_killFall = 0;
 int g_zSyncN = 0, g_zKillN = 0, g_zClrN = 0;
 thread_local int t_killBypass = 0;
@@ -1681,7 +1682,7 @@ auto set_zombie_seh(UObject *a, bool on) -> bool
         return false;
     }
 }
-auto kill_gun(UObject *a, bool forceZombie = false) -> bool
+auto kill_gun(UObject *a, bool forceZombie = false, bool allowFake = false) -> bool
 {
     if (!C.natdeathfx || !a)
         return false;
@@ -1690,7 +1691,7 @@ auto kill_gun(UObject *a, bool forceZombie = false) -> bool
     uint8_t *d = c.at(STR("BriefDamageData"), 0);
     if (!d)
         return false;
-    const bool zombie = forceZombie || is_zombie_seh(a);
+    const bool zombie = !allowFake && (forceZombie || is_zombie_seh(a));
     *reinterpret_cast<float *>(d) = std::max(hp, 1.f) * 1000.f;
     *reinterpret_cast<uint32_t *>(d + 0x14) = 0xFFFFFFFEu;
     d[0x20] = 6;
@@ -2112,6 +2113,20 @@ auto interaction_off(UObject *a) -> int
                 ++n;
         }
     return n;
+}
+auto has_active_interaction(UObject *a) -> bool
+{
+    if (!a)
+        return false;
+    std::vector<UObject *> l;
+    comps_of(a, STR("/Script/Stalker2.InteractionComponent"), l);
+    if (l.empty())
+        if (UObject *n = prop_obj(a, STR("NPCComponent")))
+            l.push_back(n);
+    for (UObject *c : l)
+        if (c && prop_bool(c, STR("bIsInteractionActive"), false))
+            return true;
+    return false;
 }
 auto shooter_off(UObject *a) -> int
 {
@@ -5736,7 +5751,11 @@ auto host_chunk(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UO
             ++H.nMutSent;
         }
         else if (is_zombie_seh(o))
+        {
             fl |= kHostZombie;
+            if (!al && s.deadAt > 0 && (now - s.deadAt) < 6.5 && !has_active_interaction(o))
+                fl |= kHostZombFake;
+        }
         bool wchg = false;
         UObject *wpnComp = nullptr;
         if (!s.mut)
@@ -6759,6 +6778,11 @@ struct Ent
     int lsDone = -1, ows = -1, cbPrev = 0;
     double wfAt = -100, wfSince = -1, kfSince = -1;
     int wfTries = 0;
+    bool knockActive = false;
+    double knockAt = -100;
+    int kfTries = 0;
+    bool zombFake = false;
+    double knockUpUntil = -100;
     float mws0 = -1;
     int sh0 = 0, brain0 = -1;
     bool uk0 = false;
@@ -11669,6 +11693,11 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.lsDone = -1;
     e.ows = -1;
     e.cbPrev = e.h.cb;
+    e.knockActive = false;
+    e.knockAt = -100;
+    e.kfTries = 0;
+    e.zombFake = false;
+    e.knockUpUntil = -100;
     e.eqWant = e.eqDead = -1;
     e.eqSeen = -2;
     e.lg = LegSt{};
@@ -12229,6 +12258,11 @@ auto release(Ent &e, const char *why, double now) -> void
     e.shown = false;
     e.luid = 0;
     e.copyActorGen = 0;
+    e.knockActive = false;
+    e.knockAt = -100;
+    e.kfTries = 0;
+    e.zombFake = false;
+    e.knockUpUntil = -100;
 }
 
 auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
@@ -13574,7 +13608,7 @@ auto show_if_ready(Ent &e, UObject *a, double now) -> void
     }
     if ((C.natfixed && (e.h.fl & 256)) || e.h.mut())
     {
-        if (!e.shown)
+        if (!e.shown && (e.h.fl & 1))
         {
             set_hidden(a, false);
             e.shown = true;
@@ -13652,7 +13686,7 @@ auto show_if_ready(Ent &e, UObject *a, double now) -> void
     }
     const bool inCombat = ((e.h.cb & 1) != 0) || ((e.h.fl & 16) != 0);
     const double showLim = inCombat ? std::min(C.natshow, 0.5) : C.natshow;
-    if (!e.shown && (e.lookDone != 0 || !C.natlook || now - e.takeAt >= showLim))
+    if (!e.shown && (e.h.fl & 1) && (e.lookDone != 0 || !C.natlook || now - e.takeAt >= showLim))
     {
         if (e.lookDone == 0 && C.natlook)
         {
@@ -13821,8 +13855,20 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         }
         if ((e.h.cb & 32) && !(e.cbPrev & 32))
         {
+            kin_release(e);
+            if (UObject *bai = body_ai(e, a, now))
+                mont_stop_all(bai, nullptr, 0, 0.1f);
             cc_uid(g_vp, STR("CustomConsoleManagerVP"), STR("XKnockDownNpc"), STR("NpcUID"), e.luid);
             ++K.knock;
+            e.knockActive = true;
+            e.knockAt = now;
+            e.kfTries = 1;
+        }
+        else if (!(e.h.cb & 32) && (e.cbPrev & 32))
+        {
+            e.knockActive = false;
+            e.kfTries = 0;
+            e.knockUpUntil = now + 0.5;
         }
 
         if (C.natwoundfix)
@@ -13864,6 +13910,28 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 wlog("knock_up", "knock_down_npc");
             if (rw || fw)
                 e.wfTries = 0;
+            if (ck >= 0 && hk)
+            {
+                if (ck == 0)
+                {
+                    if (now - e.knockAt >= 1.5 && e.kfTries < 4 && alive_of(a))
+                    {
+                        ++e.kfTries;
+                        e.knockAt = now;
+                        e.knockActive = true;
+                        kin_release(e);
+                        if (UObject *bai = body_ai(e, a, now))
+                            mont_stop_all(bai, nullptr, 0, 0.1f);
+                        cc_uid(g_vp, STR("CustomConsoleManagerVP"), STR("XKnockDownNpc"), STR("NpcUID"), e.luid);
+                        ++K.knock;
+                        wlog("knock_retry", "knock_missing");
+                    }
+                    if ((e.h.fl & kHostZombie) != 0)
+                        e.knockActive = true;
+                }
+                else
+                    e.knockActive = true;
+            }
             if (cw >= 0)
             {
                 bool localW = !hw && cw > 0, missW = hw && cw == 0, localK = !hk && ck > 0;
@@ -13923,6 +13991,8 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
     UObject *insts[2] = {body_ai(e, a, now), weap_ai(e, a, now)};
     for (int k = 0; k < 2; ++k)
     {
+        if ((e.h.cb & 32) != 0)
+            break;
         UObject *ai = insts[k];
         if (!ai)
             continue;
@@ -15731,6 +15801,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 unkillable(e.luid, false);
                 if (UObject *bai = body_ai(e, a, now))
                     mont_stop_all(bai, nullptr, 0, 0.f);
+                e.knockActive = false;
+                e.kfTries = 0;
+                e.knockUpUntil = -100;
                 const bool silentCorpse = (now - e.takeAt < 0.5) || !e.shown;
                 if (silentCorpse)
                 {
@@ -15744,8 +15817,34 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         logl(sb);
                     }
                 }
-                bool byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0);
-                if (!e.shown && !host_hid(e))
+                bool byGun = false;
+                if (!silentCorpse && (e.h.fl & kHostZombFake))
+                {
+                    if (e.h.fl & kHostZombie)
+                        set_zombie_seh(a, true);
+                    byGun = kill_gun(a, false, true);
+                    if (byGun)
+                    {
+                        ++g_killGun;
+                        e.zombFake = true;
+                        char kb[160];
+                        snprintf(kb, sizeof kb,
+                                 "npc.deathfx_kill uid=%u via=gun_zomb_fake alive_after=%d hp_after=%.1f%s",
+                                 (unsigned)e.luid, alive_of(a) ? 1 : 0, c_float(a, STR("GetHP"), -1.f), ST().c_str());
+                        logl(kb);
+                    }
+                    else
+                    {
+                        byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0);
+                        e.zombFake = false;
+                    }
+                }
+                else
+                {
+                    byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0);
+                    e.zombFake = false;
+                }
+                if (!e.shown && !host_hid(e) && !alive_of(a))
                 {
                     set_hidden(a, false, false);
                     e.shown = true;
@@ -15858,7 +15957,30 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 {
                     if (K.deadMask.erase(dm_key(e)))
                         dm_note(e, "clear", now);
-                    const double revHold = (e.h.fl & kHostZombie) ? kL1ZombieReviveHold : kL1ReviveHold;
+                    if (e.zombFake && a && alive_of(a))
+                    {
+                        e.st = LIVE;
+                        e.zombFake = false;
+                        e.aliveAt = -1;
+                        e.hgtLog = 0;
+                        e.killTry = 0;
+                        e.knockUpUntil = now + 1.5;
+                        K.deadMask.erase(dm_key(e));
+                        if (!e.vend && e.how != CopyHow::kAdoptSoft)
+                            unkillable(e.luid, true);
+                        if (!e.shown && !host_hid(e))
+                        {
+                            set_hidden(a, false, false);
+                            e.shown = true;
+                        }
+                        logl("npc.zombie_revive_inplace uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                             " luid=" + std::to_string(e.luid) +
+                             " dead_s=" + std::to_string((int)std::lround(now - e.killAt)) + ST());
+                        ++it;
+                        continue;
+                    }
+                    const double revHold =
+                        (e.zombFake && a) ? 1.2 : ((e.h.fl & kHostZombie) ? kL1ZombieReviveHold : kL1ReviveHold);
                     if (e.aliveAt < 0)
                     {
                         e.aliveAt = now;
@@ -15897,13 +16019,35 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 });
                 if (!hostAlive)
                 {
+                    if (!e.shown && !host_hid(e) && (!alive_of(a) || now - e.killAt >= 0.45))
+                    {
+                        set_hidden(a, false, false);
+                        e.shown = true;
+                    }
+                    if (e.zombFake)
+                    {
+                        if (!(e.h.fl & kHostZombFake))
+                        {
+                            mute_ak(a, true);
+                            kill_copy(g_dc, a, e.luid, false, true);
+                            e.zombFake = false;
+                        }
+                        else if (now - e.killAt >= 2.0 && alive_of(a))
+                        {
+                            e.killTry = 1;
+                            set_zombie_seh(a, false);
+                            kill_copy(g_dc, a, e.luid, true, true);
+                            e.zombFake = false;
+                        }
+                    }
                     if (now - e.intAt >= 1)
                     {
                         e.intAt = now;
                         if (!g_clown.count(reinterpret_cast<uintptr_t>(a)))
                             interaction_off(a);
                     }
-                    if (!e.hgtLog && now - e.killAt >= 3)
+                    const bool skipFake = e.zombFake && (e.h.fl & kHostZombFake) != 0;
+                    if (!skipFake && !e.hgtLog && now - e.killAt >= 3)
                     {
                         bool upStill = false;
                         double dch = dead_pose_log(e, a, &upStill);
@@ -15916,7 +16060,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             continue;
                         }
                     }
-                    if (e.killTry == 0 && now - e.killAt >= 2 && alive_of(a))
+                    if (!skipFake && e.killTry == 0 && now - e.killAt >= 2 && alive_of(a))
                     {
                         e.killTry = 1;
                         unkillable(e.luid, false);
@@ -15924,7 +16068,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             mont_stop_all(bai, nullptr, 0, 0.f);
                         kill_copy(g_dc, a, e.luid, true, (e.h.fl & kHostZombie) != 0);
                     }
-                    else if (C.npcvis && e.killTry == 1 && now - e.killAt >= 6 && alive_of(a))
+                    else if (!skipFake && C.npcvis && e.killTry == 1 && now - e.killAt >= 6 && alive_of(a))
                         dead_out(e, a, now);
                 }
             }
@@ -16651,7 +16795,8 @@ auto kin_frame() -> void
     for (auto &[k, e] : K.E)
     {
         UObject *a = e.st == LIVE ? e.body.get() : nullptr;
-        if (!a || !(e.h.fl & 1) || e.how == CopyHow::kAdoptSoft || e.vend || now - e.h.recv > 1.5 || e.kn <= 0)
+        if (!a || !(e.h.fl & 1) || e.how == CopyHow::kAdoptSoft || e.vend || now - e.h.recv > 1.5 || e.kn <= 0 ||
+            (e.h.cb & (16 | 32)) != 0 || e.knockActive || now < e.knockUpUntil)
         {
             kin_release(e);
             continue;

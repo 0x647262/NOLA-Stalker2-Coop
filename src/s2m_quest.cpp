@@ -29,6 +29,19 @@ Env *E = nullptr;
 Hooks g_hooks;
 SceneBridge g_sb;
 void (*g_io_urgent)(const char *) = nullptr;
+void (*g_allow_radio)(const char *) = nullptr;
+
+bool is_radio_dialog_sid(const std::string &sid)
+{
+    std::string low;
+    low.reserve(sid.size());
+    for (char c : sid)
+        low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if (low.find("cutscene") != std::string::npos)
+        return false;
+    return low.find("emission") != std::string::npos || low.find("_radio_") != std::string::npos ||
+           low.find("radiocall") != std::string::npos || low.find("callplayer") != std::string::npos;
+}
 
 std::string F(const char *f, ...)
 {
@@ -5006,8 +5019,14 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
             return ret(-1, std::string("moment_effect_no_catchup"));
         }
     }
+    bool isRadioDlg = false;
     if (!cp && fl("qnodlg", 1) == 1 && sid && sid->find("Dialog") != std::string::npos)
-        return ret(-1, std::string("dialog_host_only"));
+    {
+        if (live && !g_cuApply && is_radio_dialog_sid(*sid))
+            isRadioDlg = true;
+        else
+            return ret(-1, std::string("dialog_host_only"));
+    }
     if (kind == "W" && fl("qworld", 1) != 1)
         return ret(-1, std::string("world_event_off"));
     if (kind == "X" && fl("qextra", 0) != 1)
@@ -5026,6 +5045,8 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
             {
             }
         }
+        if (isRadioDlg && g_allow_radio)
+            g_allow_radio(sid->c_str());
         std::string e;
         int r = E->aa("XStartQuestNodeBySID", *sid + "_S2C", e);
         if (r != call_ok)
@@ -7590,6 +7611,10 @@ SceneBridge &scene_bridge()
 void set_io_urgent(void (*fn)(const char *))
 {
     g_io_urgent = fn;
+}
+void set_allow_radio(void (*fn)(const char *))
+{
+    g_allow_radio = fn;
 }
 void qbOnRx(std::string_view val)
 {

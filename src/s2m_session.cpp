@@ -1015,9 +1015,19 @@ void Session::wxTick()
         W.em7PrevHostOn = hostEmOn;
         return;
     }
-    if (rwx == 7 && mine != 7)
-        W.instant = true;
-    else if (mine == rwx && W.instant)
+    if (rwx == 7 && !hostEmOn && mine != 7)
+    {
+        if (W.checkAt && W.checkWant == 7)
+            W.checkAt.reset();
+        if (now - W.em7Log >= 10.0)
+        {
+            W.em7Log = now;
+            log(fmt("session.wx_em7_wait mine=%d host_em=0", mine));
+        }
+        W.em7PrevHostOn = hostEmOn;
+        return;
+    }
+    if (mine == rwx && W.instant)
         W.instant = false;
     bool hard = (mine == 7) != (rwx == 7);
     if (mine != rwx && now >= W.next && (!W.done || now >= W.retryAt))

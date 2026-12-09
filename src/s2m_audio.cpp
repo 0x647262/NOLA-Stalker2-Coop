@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -560,7 +561,8 @@ struct DbState
     uint16_t preloadCursor = kDbGuitarFirst;
     double preloadNextAt = 0;
     int preloadLoaded = 0;
-    int detTx = 0, detRx = 0, anomTx = 0, anomRx = 0, gitTx = 0, gitRx = 0, noAsset = 0;
+    int latUid = 0;
+    int detTx = 0, detRx = 0, anomTx = 0, anomRx = 0, gitTx = 0, gitRx = 0, noAsset = 0, dropped = 0;
     double logAt = 0;
 };
 DbState g_db;
@@ -806,6 +808,28 @@ void db_play_remote(int v, uint16_t idx)
         gotPos = true;
     }
 
+    bool atten = false;
+    float detVol = 0.65f;
+    if (kind == 1 || kind == 2)
+    {
+        Vec3 myPos{};
+        if (loc(local_pawn(), myPos))
+        {
+            const double dx = L.x - myPos.x;
+            const double dy = L.y - myPos.y;
+            const double dz = L.z - myPos.z;
+            const double dist_cm = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist_cm > 1800.0)
+            {
+                g_db.dropped++;
+                return;
+            }
+            const double t = std::clamp((dist_cm - 150.0) / 1650.0, 0.0, 1.0);
+            detVol = static_cast<float>(0.65 * (1.0 - t) * (1.0 - t));
+            atten = true;
+        }
+    }
+
     Ref ev = db_load_ev(idx);
     Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
     if (!valid(ev))
@@ -826,12 +850,44 @@ void db_play_remote(int v, uint16_t idx)
             t_dbInMirror = false;
         }
     } mg;
-    Call(ak, L"PostEventAtLocation")
-        .o(L"AkEvent", ev)
-        .v(L"Location", L)
-        .r(L"Orientation", R)
-        .o(L"WorldContextObject", ctx)
-        .run();
+    bool played = false;
+    if (atten)
+    {
+        Call sp(ak, L"SpawnAkComponentAtLocation");
+        sp.o(L"WorldContextObject", ctx)
+            .o(L"AkEvent", ev)
+            .v(L"Location", L)
+            .r(L"Orientation", R)
+            .b(L"AutoPost", false)
+            .b(L"AutoDestroy", true);
+        Ref c = sp.run() ? sp.ro() : Ref{};
+        if (valid(c))
+        {
+            Call(c, L"SetOutputBusVolume").f(L"BusVolume", detVol).run();
+            g_db.latUid = g_db.latUid % 1000000 + 1;
+            struct
+            {
+                int32_t linkage;
+                int32_t uuid;
+                uint32_t fnIdx;
+                uint32_t fnNum;
+                uint64_t target;
+            } li{-1, 148000000 + g_db.latUid, 0, 0, c.address()};
+            Call pe(c, L"PostAkEventAndWaitForEnd");
+            pe.o(L"AkEvent", ev).raw(L"LatentInfo", &li, static_cast<int>(sizeof li));
+            pe.run();
+            played = true;
+        }
+    }
+    if (!played)
+    {
+        Call(ak, L"PostEventAtLocation")
+            .o(L"AkEvent", ev)
+            .v(L"Location", L)
+            .r(L"Orientation", R)
+            .o(L"WorldContextObject", ctx)
+            .run();
+    }
     if (kind == 1)
         g_db.detRx++;
     else if (kind == 2)
@@ -969,14 +1025,15 @@ void db_log_10s(double now)
     if (now - g_db.logAt < 10.0)
         return;
     const uint32_t drops = g_dbDropCount.exchange(0, std::memory_order_relaxed);
-    if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.noAsset || drops)
+    if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.noAsset ||
+        g_db.dropped || drops)
     {
         const int akN = g_dbAkBuf[g_dbAkIdx.load(std::memory_order_acquire)].n;
         LOG(fmt("audio.stat10 hook=%d det_tx=%d det_rx=%d anom_tx=%d anom_rx=%d guitar_tx=%d guitar_rx=%d preload=%d "
-                "preload_total=43 miss=%d drop=%u ak=%d",
+                "preload_total=43 miss=%d drop=%u far_drop=%d ak=%d",
                 (g_dbDet && g_dbDet->isHooked()) ? 1 : 0, g_db.detTx, g_db.detRx, g_db.anomTx, g_db.anomRx, g_db.gitTx,
-                g_db.gitRx, g_db.preloadLoaded, g_db.noAsset, drops, akN));
-        g_db.detTx = g_db.detRx = g_db.anomTx = g_db.anomRx = g_db.gitTx = g_db.gitRx = g_db.noAsset = 0;
+                g_db.gitRx, g_db.preloadLoaded, g_db.noAsset, drops, g_db.dropped, akN));
+        g_db.detTx = g_db.detRx = g_db.anomTx = g_db.anomRx = g_db.gitTx = g_db.gitRx = g_db.noAsset = g_db.dropped = 0;
     }
     g_db.logAt = now;
 }

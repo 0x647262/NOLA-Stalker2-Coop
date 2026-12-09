@@ -1483,17 +1483,41 @@ int main(int argc, char **argv)
             ROWS["md"]();
         }
         bool envBudgetOk = (mdCalls == 16);
-        // Stale shot (> 2.5s) -> rejected after 0.25s defer
+        // Stale shot (> 2.5s) -> rejected after 0.45s defer
         NOW = 203.0;
         SNAP.recv = 203.0;
         X1["MD"] = "530,424242,10,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
         ROWS["md"]();
-        NOW = 203.3;
-        SNAP.recv = 203.3;
+        NOW = 203.5;
+        SNAP.recv = 203.5;
         ROWS["md"]();
         bool envStaleRej = (mdCalls == 16);
         ck(env250Ok && envBehindRej && envUpRej && envBudgetOk && envStaleRej,
            "M1b: ballistic envelope accepts 250m drop+lead, rejects behind/up/budget>16/stale");
+
+        // R3 #9: 0.45s mdDefer accepts hit arriving 0.35s before shot_out
+        mdCalls = 0;
+        NOW = 205.00;
+        SNAP.recv = 205.00;
+        W[npc].x = 1000.0;
+        W[npc].y = 0.0;
+        W[npc].z = 0.0;
+        W[npc].hp = 100;
+        W[npc].alive = true;
+        X1["MD"] = "540,424242,20,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,540";
+        ROWS["md"]();
+        bool r9Deferred0 = (mdCalls == 0);
+        NOW = 205.35;
+        SNAP.recv = 205.35;
+        ROWS["md"]();
+        bool r9StillDeferred = (mdCalls == 0);
+        SNAP.shots = "540;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        ROWS["md"]();
+        bool r9Accepted = (mdCalls == 1);
+        ck(r9Deferred0 && r9StillDeferred && r9Accepted,
+           "R3 #9: Host 0.45s mdDefer holds MD hit 0.35s until shot_out arrives");
 
         // M1c: TSV fallback suppressed when target is replicated, active when not replicated.
         NOW = 210.0;
@@ -1523,6 +1547,140 @@ int main(int argc, char **argv)
         ROWS["md"]();
         bool fbWhenUnrep = (RDS_CALLS == 1);
         ck(supWhenRep && fbWhenUnrep, "M1c: 1.2s TSV fallback suppressed when replicated, active when un-replicated");
+
+        // R3 #2: Downed-partner persistent ui_top banner, 50cm hysteresis, throttle, F feedback, prox mode, clear
+        ROLE = "client";
+        NVIEWS = 1;
+        MAXC = 1;
+        HUB = false;
+        MYPID = 1;
+        PEER.state = x0::Peer::up;
+        PEER.left = false;
+        PEER.sessions = 9;
+        PEER.id = "r3p";
+        FL["lifeguard"] = x0::Val::I(1);
+        FL["reviveitem"] = x0::Val::I(1);
+        FL["reviveradius"] = x0::Val::F(300.0);
+        FL["revmsg"] = x0::Val::I(1);
+        W[ME].hp = 100;
+        W[ME].alive = true;
+        W[ME].x = 0;
+        W[ME].y = 0;
+        W[ME].z = 0;
+        INV.clear();
+        x0::UIREC.clear();
+        NOW = 300.0;
+        SNAP.ok = true;
+        SNAP.has_pos = true;
+        SNAP.x = 1500.0;
+        SNAP.y = 0.0;
+        SNAP.z = 0.0;
+        SNAP.recv = 300.0;
+        X1["L"] = "w,15,100";
+        ROWS["revive"]();
+        bool uiFar15 =
+            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (15 m) 0";
+        // Distance change 0.2s later is throttled
+        x0::UIREC.clear();
+        NOW = 300.2;
+        SNAP.recv = 300.2;
+        SNAP.x = 1400.0;
+        ROWS["revive"]();
+        bool uiThrottled = x0::UIREC.empty();
+        // Distance change >= 0.5s later updates
+        NOW = 300.6;
+        SNAP.recv = 300.6;
+        ROWS["revive"]();
+        bool uiDist14 =
+            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (14 m) 0";
+        // Enter <= 300cm: immediate switch to Press F prompt
+        x0::UIREC.clear();
+        NOW = 300.7;
+        SNAP.recv = 300.7;
+        SNAP.x = 290.0;
+        ROWS["revive"]();
+        bool uiNearIn = !x0::UIREC.empty() && x0::UIREC.back().find("TOP revpartner Press F to revive HOST") == 0;
+        // Wobble to 330cm (<= 350cm hysteresis): stays in prompt, zero flicker
+        x0::UIREC.clear();
+        NOW = 301.5;
+        SNAP.recv = 301.5;
+        SNAP.x = 330.0;
+        ROWS["revive"]();
+        bool uiHystHold = x0::UIREC.empty();
+        // Exit > 350cm: immediately switches back to distance banner
+        NOW = 301.6;
+        SNAP.recv = 301.6;
+        SNAP.x = 360.0;
+        ROWS["revive"]();
+        bool uiHystExit =
+            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (4 m) 0";
+        // Re-enter <= 300cm and press F with no medkit -> feedback routed via ui_top("revpartner", ..., 3)
+        x0::UIREC.clear();
+        NOW = 302.0;
+        SNAP.recv = 302.0;
+        SNAP.x = 200.0;
+        if (KEYF)
+            KEYF();
+        ROWS["revive"]();
+        bool uiNeedTop = !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner You need a medkit to revive HOST 3";
+        // After 3s feedback expires, switch to prox mode at 12m -> shows prox banner
+        x0::UIREC.clear();
+        FL["reviveitem"] = x0::Val::I(0);
+        NOW = 306.0;
+        SNAP.recv = 306.0;
+        SNAP.x = 1200.0;
+        ROWS["revive"]();
+        bool uiProx =
+            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Stand close to revive (12 m) 0";
+        // Partner stands up -> immediate TOPCLEAR revpartner
+        x0::UIREC.clear();
+        X1["L"] = "a,50,100";
+        NOW = 306.1;
+        SNAP.recv = 306.1;
+        ROWS["revive"]();
+        bool uiClear = !x0::UIREC.empty() && x0::UIREC.back() == "TOPCLEAR revpartner";
+        ck(uiFar15 && uiThrottled && uiDist14 && uiNearIn && uiHystHold && uiHystExit && uiNeedTop && uiProx && uiClear,
+           "R3 #2: downed-partner ui_top banner, 50cm hysteresis, throttle, F feedback, prox mode, and clear");
+
+        // R3 #4: 2.5s post-revive stand-up grace prevents instant 97ms redown during DoT
+        FL["lifeguard"] = x0::Val::I(1);
+        FL["downhp"] = x0::Val::F(15.0);
+        FL["downsecs"] = x0::Val::F(30.0);
+        FL["downdie"] = x0::Val::I(0);
+        FL["reviveitem"] = x0::Val::I(1);
+        FL["reviveheal"] = x0::Val::I(0);
+        FL["revivehp"] = x0::Val::F(30.0);
+        FL["revwait"] = x0::Val::F(0.0);
+        FL["testgod"] = x0::Val::I(0);
+        W[ME].hp = 10.0;
+        W[ME].alive = true;
+        X1["L"] = "a,100,100";
+        X1["RV"] = "0,0";
+        NOW = 320.0;
+        SNAP.recv = 320.0;
+        SNAP.x = 100.0;
+        ROWS["lifeGuard"]();
+        bool r4Down = s2m::damage::local_downed();
+        // Revive via #RV
+        X1["RV"] = "1,0";
+        NOW = 321.0;
+        SNAP.recv = 321.0;
+        ROWS["lifeGuard"]();
+        bool r4Up = !s2m::damage::local_downed();
+        // 0.1s later (within 2.5s grace), emission DoT drops HP to 14.0 -> clamped to 16.0, stays standing!
+        W[ME].hp = 14.0;
+        NOW = 321.1;
+        SNAP.recv = 321.1;
+        ROWS["lifeGuard"]();
+        bool r4GraceHeld = !s2m::damage::local_downed() && std::fabs(W[ME].hp - 16.0) < 0.01;
+        // 3.0s later (past 2.5s grace), dropping to 10.0 re-downs normally
+        W[ME].hp = 10.0;
+        NOW = 324.0;
+        SNAP.recv = 324.0;
+        ROWS["lifeGuard"]();
+        bool r4RedownAfterGrace = s2m::damage::local_downed();
+        ck(r4Down && r4Up && r4GraceHeld && r4RedownAfterGrace,
+           "R3 #4: 2.5s post-revive stand-up grace clamps HP to downhp+1 and prevents instant redown");
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
         return sf ? 1 : 0;

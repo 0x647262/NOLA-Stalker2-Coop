@@ -24,6 +24,7 @@
 
 namespace s2m_quest
 {
+void set_allow_radio(void (*fn)(const char *));
 namespace
 {
 std::wstring W(std::string_view s)
@@ -664,6 +665,7 @@ X0_MODULE(quest)
     sb.scene_start_at = &s2m_solo_scene_start_at;
     sb.scene_node = &s2m_solo_scene_node;
     s2m_quest::set_io_urgent(&x0::io_urgent);
+    s2m_quest::set_allow_radio(&s2m_solo_allow_radio);
     x0::iface().is_quest_item = [](std::string_view sid) { return s2m_quest::is_quest_item(sid); };
     x0::every(x0::Mod::quest, "questRb", x0::Rate::t100, [] { s2m_quest::tick100_rb(); }, x0::ord::t100_rbTick);
     x0::every(x0::Mod::quest, "questTrig", x0::Rate::t100, [] { s2m_quest::tick100_trig(); }, x0::ord::t100_trigTick);

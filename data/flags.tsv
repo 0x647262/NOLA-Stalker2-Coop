@@ -697,7 +697,7 @@ pupanimfix	i	1			internal	0
 puparmor	i	1			internal	0
 pupback	i	60			internal	0
 pupcmoff	i	1			internal	0
-pupfar	i	15000			internal	0
+pupfar	i	10500			internal	0
 pupfeet	i	1			internal	0
 pupfix	i	1			internal	0
 pupfixcm	i	150			internal	0

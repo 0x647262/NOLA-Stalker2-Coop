@@ -248,6 +248,13 @@ struct ScnRow
 std::unordered_map<std::wstring, ScnRow> g_scn;
 std::wstring g_scAllow;
 std::wstring g_scAllowQuest;
+struct RadioAllow
+{
+    std::wstring sid;
+    double until = 0;
+};
+std::vector<RadioAllow> g_radioAllow;
+volatile LONG g_radioAllowAny = 0;
 std::vector<std::wstring> g_scEv;
 bool g_snLogged = false;
 volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
@@ -398,6 +405,44 @@ void sn_detour(int64_t sm, uint32_t *q, uint32_t *n)
             ReleaseSRWLockShared(&g_mlk);
             if (al)
                 hit = false;
+        }
+        if (hit && sidOk && g_radioAllowAny)
+        {
+            const double now = x0::now();
+            bool al = false;
+            bool anyLive = false;
+            AcquireSRWLockShared(&g_mlk);
+            for (const auto &ra : g_radioAllow)
+            {
+                if (ra.until <= now)
+                    continue;
+                anyLive = true;
+                if (s == ra.sid || (s.size() > ra.sid.size() && s.compare(0, ra.sid.size(), ra.sid) == 0))
+                {
+                    al = true;
+                    break;
+                }
+            }
+            ReleaseSRWLockShared(&g_mlk);
+            if (!anyLive)
+            {
+                AcquireSRWLockExclusive(&g_mlk);
+                g_radioAllow.erase(std::remove_if(g_radioAllow.begin(), g_radioAllow.end(),
+                                                  [now](const RadioAllow &ra) { return ra.until <= now; }),
+                                   g_radioAllow.end());
+                if (g_radioAllow.empty())
+                    InterlockedExchange(&g_radioAllowAny, 0);
+                ReleaseSRWLockExclusive(&g_mlk);
+            }
+            if (al)
+            {
+                hit = false;
+                std::string ns;
+                ns.reserve(s.size());
+                for (wchar_t ch : s)
+                    ns += (ch > 0 && ch < 0x80) ? static_cast<char>(ch) : '?';
+                x0::logf("solo.radio_allow sid=%s", lf_q(ns).c_str());
+            }
         }
         if (hit)
         {
@@ -1349,4 +1394,24 @@ extern "C" bool s2m_solo_join_pass(int on, int *asked, int *allowed, unsigned *m
     if (mask)
         *mask = m;
     return true;
+}
+
+extern "C" void s2m_solo_allow_radio(const char *sid)
+{
+    if (!sid || !*sid)
+        return;
+    std::wstring low = lower_w(sid);
+    if (low.empty())
+        return;
+    const double now = x0::now();
+    const double exp = now + 5.0;
+    AcquireSRWLockExclusive(&g_mlk);
+    g_radioAllow.erase(std::remove_if(g_radioAllow.begin(), g_radioAllow.end(),
+                                      [now, &low](const RadioAllow &ra) { return ra.until <= now || ra.sid == low; }),
+                       g_radioAllow.end());
+    while (g_radioAllow.size() >= 8)
+        g_radioAllow.erase(g_radioAllow.begin());
+    g_radioAllow.push_back(RadioAllow{std::move(low), exp});
+    InterlockedExchange(&g_radioAllowAny, 1);
+    ReleaseSRWLockExclusive(&g_mlk);
 }

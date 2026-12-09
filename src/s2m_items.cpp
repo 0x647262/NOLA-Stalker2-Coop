@@ -7057,6 +7057,8 @@ bool clMeshHide(const std::string &hid)
 {
     if (F("clvis", 0) != 0)
         return false;
+    if (!has(hid, "BP_AI_Human_"))
+        return true;
     if (HOST())
         return true;
     if (E().natOn() && E().natDead(hid))
@@ -7729,7 +7731,7 @@ void clStep(Cl &C, Obj lp, double now)
         if (FI("clammo", 0) >= 1)
             clFillLog(C, hid, B, Pc);
         C.s.live += 1;
-        if (!HOST() && b164on() && E().natOn())
+        if (!HOST() && b164on() && E().natOn() && has(hid, "BP_AI_Human_"))
         {
             uint64_t tw = 0;
             if (C.tw)

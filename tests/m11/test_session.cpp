@@ -628,12 +628,26 @@ static void tWeather()
     CHECK(f.has("session.wx_slot8 act=skip em_now=1"));
     f.x1.erase("E");
     f.rwx = 7;
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < 6; i++)
     {
         keepFresh(f, 85.0 + i);
         run(f, s, 1);
     }
-    CHECK(f.called("XForceWeather 7"));
+    // Deferred while hostEmOn is false (pre-emission weather ramp)
+    CHECK(f.weather == 3);
+    CHECK(!f.called("XSwitchToWeather 7"));
+    CHECK(!f.called("XForceWeather 7"));
+    CHECK(f.has("session.wx_em7_wait mine=3 host_em=0"));
+    // Once hostEmOn turns true, live transition uses smooth XSwitchToWeather 7
+    f.x1["E"] = "1,2";
+    for (int i = 0; i < 6; i++)
+    {
+        keepFresh(f, 92.0 + i);
+        run(f, s, 1);
+    }
+    CHECK(f.called("XSwitchToWeather 7"));
+    CHECK(!f.called("XForceWeather 7"));
+    CHECK(f.weather == 7);
     CHECK(f.has("em_mismatch=1"));
 
     Fake f2;
@@ -695,8 +709,8 @@ static void tWeatherDoubleEmission()
         return n;
     };
 
-    // (a) Run 8 root cause: Host sets rwx=7, #E lags 6.5s (0,0 -> 1,1).
-    // Client runs weather 7 (>15s), exits 7->6 while Host still rwx=7 -> suppressed!
+    // (a) Host pre-emission ramp sets rwx=7 while #E is still 0,0 -> Client defers until #E=1,1,
+    // then enters via smooth XSwitchToWeather 7; after running >15s, exiting 7->6 while Host still rwx=7 is suppressed!
     {
         Fake f;
         defaults(f);
@@ -716,14 +730,18 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 1);
-        CHECK(f.weather == 7);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 0);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
+        CHECK(f.weather == 3);
         f.x1["E"] = "1,1";
         for (int i = 0; i < 20; ++i)
         {
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
+        CHECK(f.weather == 7);
         // Client naturally exits emission weather 7 -> 6 while Host is still rwx=7
         f.weather = 6;
         for (int i = 0; i < 22; ++i)
@@ -731,12 +749,13 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
         CHECK(f.weather == 6);
         int supLogs = countLog(f, "session.wx_em7_suppress");
         CHECK(supLogs >= 2 && supLogs <= 4);
 
-        // (d) Host exits 7 -> 3 and later starts brand-new Emission #2 -> allowed!
+        // (d) Host exits 7 -> 3 and later starts brand-new Emission #2 -> allowed (smooth XSwitchToWeather 7)!
         f.rwx = 3;
         f.x1["E"] = "0,1";
         for (int i = 0; i < 5; ++i)
@@ -752,7 +771,8 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 2);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
         CHECK(f.weather == 7);
     }
 
@@ -763,7 +783,7 @@ static void tWeatherDoubleEmission()
         defaults(f);
         Session s(f);
         f.rwx = 7;
-        f.weather = 3;
+        f.weather = 7;
         f.x1["E"] = "0,0";
         double rt = 2.0;
         for (int i = 0; i < 20; ++i)
@@ -771,7 +791,8 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 0);
         CHECK(f.weather == 7);
         f.weather = 6;
         for (int i = 0; i < 5; ++i)
@@ -779,16 +800,17 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 0);
         f.x1["E"] = "1,1"; // lagged #E flips ON 5s after latch -> absorbed
         for (int i = 0; i < 10; ++i)
         {
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 0);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
         CHECK(f.weather == 6);
-        // Back-to-back emission #2 without rwx leaving 7 -> resets latch & fires!
+        // Back-to-back emission #2 without rwx leaving 7 -> resets latch & fires smooth switch!
         f.x1["E"] = "0,1";
         for (int i = 0; i < 2; ++i)
         {
@@ -801,11 +823,12 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
         CHECK(f.weather == 7);
     }
 
-    // (b) fresh save reload while Host rwx=7 must NOT false-latch em7Done
+    // (b) fresh save reload while Host rwx=7 & #E=1,1 must NOT false-latch em7Done (and snaps via XForceWeather 7)
     {
         Fake f;
         defaults(f);
@@ -833,7 +856,7 @@ static void tWeatherDoubleEmission()
         CHECK(f.weather == 7);
     }
 
-    // (c) early flicker (<15s) clears em7Active/em7Since without latching
+    // (c) early flicker (<15s) clears em7Active/em7Since without latching; live retries use XSwitchToWeather 7
     {
         Fake f;
         defaults(f);
@@ -856,7 +879,7 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 2);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
         CHECK(f.weather == 7);
         // Stay 10s (<15s from new em7Since, even though >15s from first entry) and flicker again
         for (int i = 0; i < 8; ++i)
@@ -870,8 +893,35 @@ static void tWeatherDoubleEmission()
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
         }
-        CHECK(countCall(f, "XForceWeather 7") == 3);
+        CHECK(countCall(f, "XSwitchToWeather 7") == 2);
         CHECK(f.weather == 7);
+    }
+
+    // (f) If live XSwitchToWeather 7 fails to stick after 2s, XForceWeather_retry falls back to XForceWeather 7
+    {
+        Fake f;
+        defaults(f);
+        Session s(f);
+        f.rwx = 3;
+        f.weather = 3;
+        f.x1["E"] = "0,0";
+        double rt = 2.0;
+        for (int i = 0; i < 3; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        f.wxFail = true;
+        f.rwx = 7;
+        f.x1["E"] = "1,1";
+        for (int i = 0; i < 4; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 1);
+        CHECK(f.has("session.wx_retry") && f.has("want=7"));
     }
 
     // (e) emTick() emstart=1 guard: E.seenK == E.hk prevents re-starting same Host emission

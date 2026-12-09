@@ -545,6 +545,11 @@ bool Travel::remoteCine()
     return fl("cine", 0) == 1 && (cv_.rc || env_->now() < cv_.hideUntil);
 }
 
+bool Travel::localCine()
+{
+    return fl("cine", 0) == 1 && (env_->pcCinematicLocked() || (cv_.on && cv_.kind == "c"));
+}
+
 std::string Travel::outV()
 {
     if (fl("cine", 0) != 1 || !(env_->isHost() || fl("cinetest", 0) == 1))
@@ -1985,6 +1990,10 @@ std::string s2m_travel_out_ft()
 bool s2m_travel_remote_cine()
 {
     return g_travel && g_travel->remoteCine();
+}
+bool s2m_travel_local_cine()
+{
+    return g_travel && g_travel->localCine();
 }
 bool s2m_travel_cine_on()
 {

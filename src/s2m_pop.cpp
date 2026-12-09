@@ -1539,4 +1539,24 @@ void tick1000()
     run_guard("qfTick", eQf, [] { qfTick(); });
 }
 
+void tickAlifeFast()
+{
+    if (!g_env)
+        return;
+    loadCfg();
+    if (g_cfg.alifeoff != 1 || !g_env->coop())
+        return;
+    static int eAlifeFast = 0;
+    try
+    {
+        alifeTick();
+    }
+    catch (...)
+    {
+        if (++eAlifeFast <= 5 || eAlifeFast % 50 == 0)
+            g_env->log(nola::LogLevel::Error,
+                       std::string("pop.err act=alifeFast err=exception n=") + std::to_string(eAlifeFast));
+    }
+}
+
 } // namespace s2m_pop

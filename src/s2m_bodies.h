@@ -73,6 +73,7 @@ void add_own_check(x0::Mod m, OwnCheck f);
 struct Ext
 {
     std::function<bool()> remote_cine;
+    std::function<bool()> local_cine;
     std::function<bool()> loot_pending;
     std::function<bool(const x0::Ref &)> loot_body;
     std::function<void(const x0::Ref &)> loot_reshow;

@@ -400,6 +400,7 @@ struct FakeWorld : s2m_lock::detail::World
     Vec3 ppos;
     bool pawn_ok = true;
     bool view_on = false;
+    bool scene_on = false;
     bool has_q = false;
     Vec3 q;
     int hint = 0;
@@ -603,6 +604,10 @@ struct FakeWorld : s2m_lock::detail::World
         t = beds_total;
         o = beds_off;
         return true;
+    }
+    bool scene_take() override
+    {
+        return scene_on;
     }
 };
 
@@ -816,11 +821,135 @@ struct PopEnv : s2m_pop::Env
 };
 } // namespace
 
+int run_self_tests()
+{
+    int fails = 0;
+    auto chk = [&](bool ok, const char *name) {
+        if (ok)
+            std::cout << "PASS " << name << "\n";
+        else
+        {
+            std::cout << "FAIL " << name << "\n";
+            ++fails;
+        }
+    };
+    PopEnv popEnv;
+    s2m_pop::init(&popEnv);
+
+    // 1. host_scene uses HitTestInvisible (3) and restores original vis on next dialog.
+    {
+        g_host = false;
+        g_ms = 0;
+        g_peer_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["qscene"] = x0::Val::I(1);
+
+        FakeWorld w;
+        w.vis = 0;
+        w.view_on = true;
+        w.scene_on = true;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        g_ms += 100;
+        eng.ld_tick();
+        chk(eng.in_scene() && w.vis == 3, "host_scene_sets_hit_test_invisible_3");
+
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 3, "host_scene_keeps_3_on_repeat_tick");
+
+        w.scene_on = false;
+        g_ms += 100;
+        eng.ld_tick();
+        w.view_on = false;
+        g_ms += 100;
+        eng.ld_tick();
+
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{100, 100, 0};
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 0, "host_scene_restores_original_vis_0");
+    }
+
+    // 2. host_scene preserves non-zero original visibility (4 = SelfHitTestInvisible) on restore.
+    {
+        g_host = false;
+        g_ms = 0;
+        g_peer_set = false;
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["qscene"] = x0::Val::I(1);
+
+        FakeWorld w;
+        w.vis = 4;
+        w.view_on = true;
+        w.scene_on = true;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 3, "host_scene_from_4_sets_3");
+
+        w.scene_on = false;
+        g_ms += 100;
+        eng.ld_tick();
+        w.view_on = false;
+        g_ms += 100;
+        eng.ld_tick();
+
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{100, 100, 0};
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 4, "host_scene_restores_original_vis_4");
+    }
+
+    // 3. peer_leads still uses Collapsed (1) and restores cleanly when peer releases.
+    {
+        g_host = false;
+        g_ms = 0;
+        g_peer_set = true;
+        g_peer = "h,5,1700000010,dlg,100,100,0";
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["qscene"] = x0::Val::I(1);
+
+        FakeWorld w;
+        w.vis = 0;
+        w.view_on = true;
+        w.scene_on = false;
+        w.has_q = true;
+        w.q = Vec3{100, 100, 0};
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 1, "peer_leads_sets_collapsed_1");
+
+        g_peer_set = false;
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 0, "peer_leads_restores_original_vis_0");
+    }
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && (std::string(argv[1]) == "--self" || std::string(argv[1]) == "self"))
+        return run_self_tests();
     if (argc < 3)
     {
-        std::cerr << "usage: test_lock <data dir> <scenario>\n";
+        std::cerr << "usage: test_lock <data dir> <scenario> | test_lock --self\n";
         return 2;
     }
     std::string dd = argv[1];
@@ -898,6 +1027,8 @@ int main(int argc, char **argv)
             world.pawn_ok = false;
         else if (c == "view")
             world.view_on = w[1] == "on";
+        else if (c == "scene")
+            world.scene_on = w[1] == "on" || w[1] == "1";
         else if (c == "interact")
         {
             if (w[1] == "none")

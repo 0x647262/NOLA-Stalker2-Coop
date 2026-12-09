@@ -96,7 +96,7 @@
             src = e ? e->body.get() : nullptr;
             nat = src != nullptr;
         }
-        if (!loot || !src || loot == src) return false;
+        if (!loot || !src || loot == src || loot->GetClassPrivate() != src->GetClassPrivate()) return false;
         for (auto it = g_sw.begin(); it != g_sw.end();)
             if (it->hid == hid || it->loot.raw == loot) it = g_sw.erase(it); else ++it;
         std::vector<Part> ps;

@@ -296,9 +296,13 @@ bool set_yaw(const Ref &r, double yaw)
     static x0::FastCall fc;
     return valid(r) && fc.call_set_rot(r, L"K2_SetActorRotation", Rot{0, yaw, 0}, false);
 }
+bool set_collision(const Ref &r, bool on)
+{
+    return valid(r) && Call(r, L"SetActorEnableCollision").b(L"bNewActorEnableCollision", on).run();
+}
 bool no_collision(const Ref &r)
 {
-    return valid(r) && Call(r, L"SetActorEnableCollision").b(L"bNewActorEnableCollision", false).run();
+    return set_collision(r, false);
 }
 bool destroy_actor(const Ref &r)
 {
@@ -502,6 +506,8 @@ struct Body
     bool force = false;
     std::optional<int64_t> uid;
     bool hidden = false;
+    bool closeHide = false;
+    bool tgtNoColl = false;
     Ref abpFor, naFor, uroFor;
     bool uroBool = true;
     uint8_t uroVis = 1;
@@ -895,6 +901,15 @@ bool remote_cine()
     auto &f = S().ext.remote_cine;
     return f ? f() : false;
 }
+bool local_cine()
+{
+    auto &f = S().ext.local_cine;
+    return f ? f() : false;
+}
+bool any_cine()
+{
+    return remote_cine() || local_cine();
+}
 bool loot_pending()
 {
     auto &f = S().ext.loot_pending;
@@ -1147,6 +1162,8 @@ void drop_body(Body &B)
     B.findAt = 0;
     B.uid.reset();
     B.hidden = false;
+    B.closeHide = false;
+    B.tgtNoColl = false;
     B.abpFor.reset();
     B.naFor.reset();
     B.uroFor.reset();
@@ -1708,6 +1725,8 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
         P.pos = lg::PupPos{};
         P.uid.reset();
         P.hidden = false;
+        P.closeHide = false;
+        P.tgtNoColl = false;
         P.eqStr.reset();
         P.armorGen.clear();
         P.armorKey.clear();
@@ -1736,7 +1755,7 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
     }
     double age = now - r.recv;
     auto life = remote_life();
-    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || remote_cine();
+    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || any_cine();
     if (!valid(F.actor))
     {
         F.actor.reset();
@@ -3653,6 +3672,11 @@ bool pup_recycle(const char *why)
             ok = destroy_actor(P.pawn);
         }
     }
+    else if (!valid(P.pawn) && P.uid && *P.uid > 0 && valid(local_pawn()))
+    {
+        how = "destroy_model_offline";
+        ok = destroy_model(*P.uid);
+    }
     if (P.path)
         P.bad.insert(*P.path);
     LOG(fmt("body.pup_recycle ok=%d why=%s actor=%s how=%s", ok ? 1 : 0, lf_quote(why).c_str(), name.c_str(),
@@ -3661,6 +3685,8 @@ bool pup_recycle(const char *why)
     P.path.reset();
     P.state.reset();
     P.hidden = false;
+    P.closeHide = false;
+    P.tgtNoColl = false;
     P.abpFor.reset();
     P.naFor.reset();
     P.uid.reset();
@@ -5080,7 +5106,7 @@ void pup_tick()
         double d2 = (r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y);
         if (FL("kzsafe", 0) == 1)
             d2 += (r.z - lp.z) * (r.z - lp.z);
-        double pf = FL("pupfar", 15000);
+        double pf = FL("pupfar", 10500);
         if (!F.on && d2 > pf * pf)
         {
             F.on = true;
@@ -5145,7 +5171,14 @@ void pup_tick()
     }
     else
         P.wdDeadAt = -1;
-    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || remote_cine();
+    const double dxy = std::hypot(lp.x - r.x, lp.y - r.y);
+    const double dz = std::fabs(lp.z - r.z);
+    if (!P.closeHide && dxy < 45.0 && dz < 120.0)
+        P.closeHide = true;
+    else if (P.closeHide && (dxy > 65.0 || dz > 140.0))
+        P.closeHide = false;
+    const bool cine = any_cine();
+    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || cine || P.closeHide;
     if (away != P.hidden)
     {
         P.hidden = away;
@@ -5157,12 +5190,13 @@ void pup_tick()
         const char *why = FL("downanim", 1) != 1   ? "downanim_off"
                           : (life && *life == "d") ? "dead"
                           : age > 5                ? "stale_remote"
-                          : remote_cine()          ? "cinematic"
+                          : cine                   ? "cinematic"
+                          : P.closeHide            ? "overlap"
                           : FL("avatar", 1) != 1   ? "avatar_off"
                                                    : "revived";
         pup_down(P, dn && !away, why, now);
     }
-    pup_diag(away ? ((life && *life == "d") ? "dead" : (remote_cine() ? "cine" : "away")) : "puppet");
+    pup_diag(away ? ((life && *life == "d") ? "dead" : cine ? "cine" : P.closeHide ? "overlap" : "away") : "puppet");
     if (away)
     {
         pup_flash(P, F);
@@ -5402,6 +5436,17 @@ void tgt_tick()
         tg_park("far");
         return;
     }
+    if (any_cine())
+    {
+        tg_park("cine");
+        if (body_ok(T) && !T.tgtNoColl)
+        {
+            set_collision(T.pawn, false);
+            T.tgtNoColl = true;
+            LOG("body.target_coll on=0 why=cine");
+        }
+        return;
+    }
     tg_back();
     if (!body_ok(T))
     {
@@ -5413,6 +5458,7 @@ void tgt_tick()
             T.pawn.reset();
             T.path.reset();
             T.setup = false;
+            T.tgtNoColl = false;
             T.retryAt = now + 2;
             body_lost();
         }
@@ -5426,6 +5472,7 @@ void tgt_tick()
     if (!T.setup)
     {
         T.setup = true;
+        T.tgtNoColl = false;
         T.god = false;
         T.godAt = 0;
         T.deadAt.reset();
@@ -5509,6 +5556,17 @@ void tgt_tick()
         pos.y = r.y;
         pos.z = r.z;
     }
+    {
+        const double dxy = std::hypot(lp.x - pos.x, lp.y - pos.y);
+        const double dz = std::fabs(lp.z - pos.z);
+        const bool wantNoColl = T.tgtNoColl ? (dxy < 95.0 && dz < 200.0) : (dxy < 75.0 && dz < 180.0);
+        if (wantNoColl != T.tgtNoColl)
+        {
+            set_collision(T.pawn, !wantNoColl);
+            T.tgtNoColl = wantNoColl;
+            LOG(fmt("body.target_coll on=%d why=%s", wantNoColl ? 0 : 1, wantNoColl ? "overlap" : "clear"));
+        }
+    }
     if (!set_loc(T.pawn, Vec3{pos.x, pos.y, pos.z}))
         return;
     float hpf = 0;
@@ -5547,6 +5605,7 @@ void tgt_tick()
         T.pawn.reset();
         T.path.reset();
         T.setup = false;
+        T.tgtNoColl = false;
         T.ref.reset();
         T.retryAt = now + 5;
         return;
@@ -5955,6 +6014,11 @@ bool body_remove(Body &B, const char *what)
             ok = destroy_actor(B.pawn);
         }
     }
+    else if (B.uid && *B.uid > 0 && valid(local_pawn()))
+    {
+        how = "destroy_model_offline";
+        ok = destroy_model(*B.uid);
+    }
     std::string msg =
         std::string("body.remove ok=") + tf(ok) + " role=" + what + " obj=" + lf_quote(name) + " how=" + how;
     if (B.uid && *B.uid > 0)
@@ -6238,6 +6302,8 @@ void abp_guard()
                 P.path.reset();
                 P.state.reset();
                 P.hidden = false;
+                P.closeHide = false;
+                P.tgtNoColl = false;
                 P.abpFor.reset();
                 P.retryAt = now + 2;
                 body_lost();
@@ -6248,6 +6314,7 @@ void abp_guard()
                 T.pawn.reset();
                 T.path.reset();
                 T.setup = false;
+                T.tgtNoColl = false;
                 T.retryAt = now + 2;
                 body_lost();
             }
@@ -6374,6 +6441,8 @@ void pup_ai()
     P.path.reset();
     P.state.reset();
     P.hidden = false;
+    P.closeHide = false;
+    P.tgtNoColl = false;
     P.abpFor.reset();
     P.naFor.reset();
     P.uid.reset();

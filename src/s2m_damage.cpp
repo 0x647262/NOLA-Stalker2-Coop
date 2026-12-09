@@ -392,6 +392,7 @@ struct Life
     bool loadBlock = false;
     int loadTries = 0;
     int loadBuilds = 0;
+    double revGraceUntil = 0;
 } LF;
 
 struct TestGod
@@ -415,7 +416,12 @@ struct Revive
     bool downTxt = false;
     int downLeft = -1;
     std::string done;
-    double sentUntil = -1, noUntil = -1;
+    double sentUntil = -1, noUntil = -1, fbUntil = -1;
+    bool partnerUiOn = false, partnerUiFb = false, partnerUiNear = false;
+    int partnerUiDistM = -1, partnerUiView = -1;
+    std::string partnerUiWho;
+    double partnerUiAt = -1e9;
+    int ctxView = -1;
     bool pd = false, pdWait = false;
     double pdNext = 0;
     int pdTries = 0;
@@ -649,6 +655,7 @@ Links g_links;
 std::string g_peerId;
 int g_peerSes = -1;
 void shot_pend_clear();
+void rv_partner_clear();
 
 void session_check()
 {
@@ -657,6 +664,9 @@ void session_check()
         return;
     g_peerId = p.id;
     g_peerSes = p.sessions;
+    rv_partner_clear();
+    RV.ctx = false;
+    RV.ctxView = -1;
     shot_pend_clear();
     if (!g_shotCtx.empty())
         x0::logf("damage.shotctx act=session_clear dropped=%zu", g_shotCtx.size());
@@ -3019,36 +3029,74 @@ bool partner_death(const Ref &pw, double now)
 
 std::string rv_partner(int view)
 {
-    return view >= 0 ? pname(x0::view_pid(view)) : nola_text::tx(nola_text::T::rev_partner);
+    if (view >= 0)
+    {
+        int pid = x0::view_pid(view);
+        if (pid >= 0)
+            return pname(pid);
+    }
+    return nola_text::tx(nola_text::T::rev_partner);
 }
 
-void rv_say(const char *id, nola_text::T t, const std::string &name, double secs)
+void rv_partner_say_fb(nola_text::T t, const std::string &who, double secs, double now)
 {
+    RV.fbUntil = std::max(RV.fbUntil, now + secs);
+    RV.partnerUiFb = true;
     if (x0::fi("revmsg", 1) != 1)
         return;
-    x0::ui_msg(id, nola_text::fmt(t, {{"name", name}}), secs);
+    RV.partnerUiOn = true;
+    x0::ui_top("revpartner", nola_text::fmt(t, {{"name", who}}), secs);
 }
 
-void rv_prompt(bool ctx, const std::string &name, double now)
+void rv_partner_clear()
 {
-    static std::string lastName;
-    static double lastAt = -1e9;
-    static bool shown = false;
-    if (!ctx)
+    RV.fbUntil = -1;
+    RV.partnerUiFb = false;
+    if (!RV.partnerUiOn)
+        return;
+    RV.partnerUiOn = false;
+    RV.partnerUiNear = false;
+    RV.partnerUiDistM = -1;
+    RV.partnerUiView = -1;
+    RV.partnerUiWho.clear();
+    RV.partnerUiAt = -1e9;
+    x0::ui_top_clear("revpartner");
+    x0::log("damage.partner_down_ui on=0");
+}
+
+void rv_partner_ui(bool active, int view, const std::string &who, double dist, bool inRange, double now)
+{
+    if (!active || x0::fi("revmsg", 1) != 1)
     {
-        lastName.clear();
-        lastAt = -1e9;
-        if (shown)
-            x0::screen_text_clear("revprompt");
-        shown = false;
+        rv_partner_clear();
         return;
     }
-    if (name == lastName && now - lastAt < 1.5)
+    if (now < RV.sentUntil || now < RV.fbUntil)
         return;
-    lastName = name;
-    lastAt = now;
-    shown = true;
-    rv_say("revprompt", nola_text::T::rev_prompt, name, 2.5);
+    const int distM = dist >= 0.0 ? std::max(0, (int)std::lround(dist / 100.0)) : 0;
+    const bool stateChanged =
+        !RV.partnerUiOn || RV.partnerUiWho != who || RV.partnerUiNear != inRange || RV.partnerUiView != view;
+    const bool needRedraw =
+        stateChanged || RV.partnerUiFb || (!inRange && distM != RV.partnerUiDistM && (now - RV.partnerUiAt) >= 0.5);
+    if (!needRedraw)
+        return;
+    std::string msg;
+    if (inRange)
+        msg = nola_text::fmt(nola_text::T::rev_prompt, {{"name", who}});
+    else
+        msg = nola_text::fmt(F_reviveitem.i() == 1 ? nola_text::T::rev_partner_down_item
+                                                   : nola_text::T::rev_partner_down_prox,
+                             {{"name", who}, {"dist", std::to_string(distM)}});
+    x0::ui_top("revpartner", msg, 0);
+    if (stateChanged)
+        x0::logf("damage.partner_down_ui on=1 who=%s dist_m=%d near=%d", lf_quote(who).c_str(), distM, inRange ? 1 : 0);
+    RV.partnerUiOn = true;
+    RV.partnerUiFb = false;
+    RV.partnerUiNear = inRange;
+    RV.partnerUiDistM = distM;
+    RV.partnerUiView = view;
+    RV.partnerUiWho = who;
+    RV.partnerUiAt = now;
 }
 
 int rv_down_left()
@@ -3136,7 +3184,7 @@ void rv_request(const Ref &pw, int view, const std::string &who, double dist, co
         RV.noUntil = now + 1;
         x0::logf("damage.revive_req ok=0 why=no_medkit who=%s dist_cm=%.0f checked=%d%s", lf_quote(who).c_str(), dist,
                  (int)rv_items().size(), nola::time::st(x0::wall_ms()).c_str());
-        rv_say("revneed", nola_text::T::rev_nomedkit, who, 3);
+        rv_partner_say_fb(nola_text::T::rev_nomedkit, who, 3, now);
         return;
     }
     RV.rev++;
@@ -3157,7 +3205,7 @@ void rv_request(const Ref &pw, int view, const std::string &who, double dist, co
              (long long)RV.rev, (long long)RV.tpid, lf_quote(who).c_str(), got.c_str(), have,
              (long long)std::llround(dist), pr.best.src.c_str(), pr.str().c_str(),
              nola::time::st(x0::wall_ms()).c_str());
-    rv_say("revsent", nola_text::T::rev_sent, who, 3);
+    rv_partner_say_fb(nola_text::T::rev_sent, who, 3, now);
 }
 
 void rv_ack_in(std::string_view v, int view)
@@ -3241,6 +3289,7 @@ void rv_ack_tick(double now)
         {
             RV.noUntil = now + 1;
             RV.sentUntil = std::min(RV.sentUntil, now + 1);
+            RV.fbUntil = std::min(RV.fbUntil, now + 1);
             x0::logf("damage.revive_ack ok=0 why=refused seq=%lld item=%s had=%d host_cm=%.0f cli_cm=%.0f src=%s "
                      "host_pos=%.0f,%.0f,%.0f cli_pos=%.0f,%.0f,%.0f%s",
                      (long long)req, sid.c_str(), had, RV.ackHDist, RV.ackCDist, RV.ackSrc.c_str(), RV.ackHx, RV.ackHy,
@@ -3255,6 +3304,7 @@ void rv_ack_tick(double now)
     {
         RV.noUntil = now + 1;
         RV.sentUntil = std::min(RV.sentUntil, now + 1);
+        RV.fbUntil = std::min(RV.fbUntil, now + 1);
         x0::logf("damage.revive_ack ok=0 why=timeout seq=%lld wait_s=%.1f item=%s had=%d%s", (long long)RV.pendReq,
                  ackTimeout, RV.pendSid.c_str(), RV.pendHave, nola::time::st(x0::wall_ms()).c_str());
         RV.pendReq = 0;
@@ -3267,14 +3317,25 @@ void rv_tick_multi()
     bool press = RV.press || x0::key_down('F');
     RV.press = false;
     Ref pw = local_pawn();
-    bool on = F_reviveitem.i() == 1 && F_lifeguard.i() == 1;
-    bool meOk = on && pw && !LF.down && alive_of(pw);
+    bool meOk = F_lifeguard.i() == 1 && pw && !LF.down && alive_of(pw);
     int best = meOk ? rv_best_down(pw, now) : -1;
-    std::string who = best >= 0 ? pname(x0::view_pid(best)) : std::string();
+    std::string who = best >= 0 ? rv_partner(best) : std::string();
     double dist = -1;
     RvProbe pr;
-    RV.ctx = best >= 0 && remote_near(pw, now, F_reviveradius.d(), dist, best, &pr);
-    rv_prompt(RV.ctx && now >= RV.sentUntil, who, now);
+    if (best >= 0)
+    {
+        const double rr = F_reviveradius.d();
+        const double thresh = (RV.ctx && RV.ctxView == best) ? (rr + 50.0) : rr;
+        const bool inRange = remote_near(pw, now, thresh, dist, best, &pr);
+        RV.ctx = F_reviveitem.i() == 1 && inRange;
+        RV.ctxView = RV.ctx ? best : -1;
+    }
+    else
+    {
+        RV.ctx = false;
+        RV.ctxView = -1;
+    }
+    rv_partner_ui(best >= 0, best, who, dist, RV.ctx, now);
     if (!press || !RV.ctx)
         return;
     if (now < RV.sentUntil || now < RV.noUntil)
@@ -3304,13 +3365,25 @@ void rv_tick()
     Ref pw = local_pawn();
     char st = 0;
     double rh, rm;
-    bool on = F_reviveitem.i() == 1 && F_lifeguard.i() == 1;
-    bool partnerDown = on && parse_life(st, rh, rm) && st == 'w' && pw && !LF.down && alive_of(pw);
+    bool meOk = F_lifeguard.i() == 1 && pw && !LF.down && alive_of(pw);
+    bool partnerDown = meOk && view_fresh(0, now) && parse_life(st, rh, rm) && st == 'w';
     double dist = -1;
     RvProbe pr;
-    RV.ctx = partnerDown && remote_near(pw, now, F_reviveradius.d(), dist, 0, &pr);
-    std::string who = rv_partner(-1);
-    rv_prompt(RV.ctx && now >= RV.sentUntil, who, now);
+    if (partnerDown)
+    {
+        const double rr = F_reviveradius.d();
+        const double thresh = (RV.ctx && RV.ctxView == 0) ? (rr + 50.0) : rr;
+        const bool inRange = remote_near(pw, now, thresh, dist, 0, &pr);
+        RV.ctx = F_reviveitem.i() == 1 && inRange;
+        RV.ctxView = RV.ctx ? 0 : -1;
+    }
+    else
+    {
+        RV.ctx = false;
+        RV.ctxView = -1;
+    }
+    std::string who = rv_partner(0);
+    rv_partner_ui(partnerDown, 0, who, dist, RV.ctx, now);
     if (!press || !RV.ctx)
         return;
     if (now < RV.sentUntil || now < RV.noUntil)
@@ -3357,6 +3430,7 @@ void life_reset()
     DI.downUntil = 0;
     LF.dying = false;
     LF.both = false;
+    LF.revGraceUntil = 0;
 }
 
 void load_guard(const Ref &pw)
@@ -3408,6 +3482,7 @@ void death_watch(const Ref &pw)
         RV.dwPawn = pw;
         RV.dwAlive = false;
         GO.dying = false;
+        LF.revGraceUntil = 0;
     }
     Call c(pw, L"IsAlive");
     if (!c.run())
@@ -3489,6 +3564,10 @@ void life_guard()
         god_drop(pw ? "lifeguard_off" : "no_pawn");
         LF.down = false;
         LF.frozen = false;
+        LF.revGraceUntil = 0;
+        rv_partner_clear();
+        RV.ctx = false;
+        RV.ctxView = -1;
         return;
     }
     double hp = hp_of(pw, std::nan(""));
@@ -3504,6 +3583,10 @@ void life_guard()
             life_reset();
         LF.down = false;
         LF.frozen = false;
+        LF.revGraceUntil = 0;
+        rv_partner_clear();
+        RV.ctx = false;
+        RV.ctxView = -1;
         return;
     }
     if (god_always() && !LF.dying)
@@ -3517,8 +3600,17 @@ void life_guard()
             x0::logf("damage.revive_recv_skip why=not_downed seq=%lld", (long long)RV.req);
             RV.req = 0;
         }
+        if (now < LF.revGraceUntil)
+        {
+            if (hp < F_downhp.d() + 1.0)
+                force_hp(pw, F_downhp.d() + 1.0);
+            return;
+        }
         if (hp <= F_downhp.d() && peer_in() && F_testgod.i() != 1)
         {
+            rv_partner_clear();
+            RV.ctx = false;
+            RV.ctxView = -1;
             LF.down = true;
             LF.at = now;
             LF.hasNear = false;
@@ -3741,6 +3833,7 @@ void life_guard()
                      (long long)F_revivehp.i(), nola::time::st(x0::wall_ms()).c_str());
         LF.down = false;
         LF.frozen = false;
+        LF.revGraceUntil = now + 2.5;
         rv_down_clear();
         if (byReq || byNear)
             rv_done_set(byName);
@@ -4145,6 +4238,9 @@ void nobag_tick()
 void down_unload()
 {
     downview_unload();
+    rv_partner_clear();
+    RV.ctx = false;
+    RV.ctxView = -1;
     bool gt = x0::on_game_thread();
     if (NW.on && gt)
         x0::logf("damage.noweap ok=%d on=0 why=dll_unload", nw_effect(false) ? 1 : 0);
@@ -4686,7 +4782,7 @@ bool md_bullet_src(int s);
 
 void md_send(double now, bool on)
 {
-    if (!x0::is_host() && SO.pending > 0)
+    if (!x0::is_host() && on)
         shots_out_tick();
     std::vector<MdHit> hs;
     if (g_links.md_take)
@@ -5291,7 +5387,7 @@ void md_in(double now)
                     L.mdDefer[seq] = now;
                     continue;
                 }
-                if (now - di->second < 0.25)
+                if (now - di->second < 0.45)
                     continue;
                 L.mdDefer.erase(di);
                 L.mdSeen[seq] = now;
@@ -5386,6 +5482,10 @@ void respawn_reset(double protect_t)
 {
     DI.downUntil = 0;
     DI.protectUntil = protect_t;
+    LF.revGraceUntil = 0;
+    rv_partner_clear();
+    RV.ctx = false;
+    RV.ctxView = -1;
 }
 
 bool remote_life(char &st, double &hp, double &mx)

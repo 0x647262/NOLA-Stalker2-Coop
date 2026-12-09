@@ -614,6 +614,7 @@ struct Engine::Impl
     {
         if (on)
         {
+            const int want = (why == "host_scene") ? 3 : 1;
             int cur = W.answers_vis(vw);
             if (nola::diag::enabled())
                 nola::diag::note("L2|hide|" + std::to_string(vw.address()),
@@ -623,14 +624,14 @@ struct Engine::Impl
                                      return "lock.dlg_hide act=hide why=" + lf_q(why) + " cur=" + std::to_string(cur) +
                                             " av=" + (has_av ? std::to_string(av) : std::string("nil"));
                                  });
-            if (!has_av && cur >= 0 && cur != 1)
+            if (!has_av && cur >= 0 && cur != want)
             {
                 has_av = true;
                 av = cur;
                 x0::log("lock.dlg_hide act=hide why=" + lf_q(why));
             }
-            if (cur >= 0 && cur != 1)
-                W.set_answers_vis(vw, 1);
+            if (cur >= 0 && cur != want)
+                W.set_answers_vis(vw, want);
         }
         else if (has_av)
         {

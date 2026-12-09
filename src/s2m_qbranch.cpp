@@ -19,9 +19,12 @@
 
 #include "s2m_qbranch.h"
 #include "s2m_quest.h"
+#include "s2m_text.h"
 #include "s2n_equip_raw.h"
 #include "s2x.h"
+#include "s2x_ui.h"
 #include "nola_seh.h"
+#include "nola_utf.h"
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -790,6 +793,179 @@ bool parse_guid(const std::string &s, uint32_t g[4])
     }
     return true;
 }
+
+std::string clean_rich_text(const std::string &in)
+{
+    std::string stripped;
+    stripped.reserve(in.size());
+    for (size_t i = 0; i < in.size();)
+    {
+        if (in[i] == '<')
+        {
+            size_t close = in.find('>', i + 1);
+            if (close != std::string::npos)
+            {
+                i = close + 1;
+                continue;
+            }
+        }
+        stripped.push_back(in[i]);
+        ++i;
+    }
+    std::string out;
+    out.reserve(stripped.size());
+    bool sp = true;
+    for (unsigned char c : stripped)
+    {
+        if (c == '\r' || c == '\n' || c == '\t' || c == ' ')
+        {
+            if (!sp)
+            {
+                out.push_back(' ');
+                sp = true;
+            }
+        }
+        else if (c >= 0x20)
+        {
+            out.push_back(static_cast<char>(c));
+            sp = false;
+        }
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
+bool is_index_badge(const std::string &s)
+{
+    if (s.empty() || s.size() > 4)
+        return false;
+    bool hasDigit = false;
+    for (unsigned char c : s)
+    {
+        if (c >= '0' && c <= '9')
+            hasDigit = true;
+        else if (c != '.' && c != ')' && c != '[' && c != ']')
+            return false;
+    }
+    return hasDigit;
+}
+
+std::string pick_best_text(const std::vector<std::string> &cands)
+{
+    const std::string *best = nullptr;
+    const std::string *fallback = nullptr;
+    for (const std::string &c : cands)
+    {
+        if (c.empty())
+            continue;
+        if (!fallback || c.size() > fallback->size())
+            fallback = &c;
+        if (!is_index_badge(c) && (!best || c.size() > best->size()))
+            best = &c;
+    }
+    return best ? *best : (fallback ? *fallback : std::string{});
+}
+
+std::string text_from_tb(const x0::Ref &tb)
+{
+    if (!tb || (!x0::is_a(tb, L"TextBlock") && !x0::is_a(tb, L"RichTextBlock")))
+        return {};
+    x0::TextKeep tk;
+    if (!x0::text_keep(tb, tk) || tk.n <= 0)
+        return {};
+    x0::Ref ktl = x0::find_path(L"/Script/Engine.Default__KismetTextLibrary");
+    if (!ktl)
+        return {};
+    x0::Call c(ktl, L"Conv_TextToString");
+    c.raw(L"InText", tk.b, tk.n);
+    if (!c.ok() || !c.run())
+        return {};
+    return clean_rich_text(nola::utf::w2u(c.rs()));
+}
+
+void collect_texts(const x0::Ref &w, int depth, int &budget, std::set<uint64_t> &seen, std::vector<std::string> &out)
+{
+    if (!w || depth < 0 || budget <= 0)
+        return;
+    const uint64_t addr = w.address();
+    if (!addr || !seen.insert(addr).second)
+        return;
+    --budget;
+    if (x0::is_a(w, L"TextBlock") || x0::is_a(w, L"RichTextBlock"))
+    {
+        std::string t = text_from_tb(w);
+        if (!t.empty())
+            out.push_back(std::move(t));
+        return;
+    }
+    if (x0::is_a(w, L"PanelWidget"))
+    {
+        x0::Call n(w, L"GetChildrenCount");
+        if (n.ok() && n.run())
+        {
+            const int64_t k = n.ri();
+            for (int64_t j = 0; j < k && j < 32 && budget > 0; ++j)
+            {
+                x0::Call c(w, L"GetChildAt");
+                c.i(L"Index", j);
+                if (!c.ok() || !c.run())
+                    break;
+                collect_texts(c.ro(), depth - 1, budget, seen, out);
+            }
+        }
+    }
+    if (x0::is_a(w, L"UserWidget"))
+    {
+        x0::Ref tree;
+        if (x0::prop<x0::Ref>(w, "WidgetTree", tree) && tree)
+        {
+            x0::Ref root;
+            if (x0::prop<x0::Ref>(tree, "RootWidget", root) && root)
+                collect_texts(root, depth - 1, budget, seen, out);
+        }
+    }
+}
+
+std::string extract_answer_text(uint64_t wAddr, uint32_t expectedH)
+{
+    if (!x0::on_game_thread() || wAddr < 0x10000)
+        return {};
+    uint32_t wh = 0;
+    if (!rd_seh(reinterpret_cast<void *>(wAddr + kWSid), &wh, 4) || wh != expectedH)
+        return {};
+    try
+    {
+        x0::Ref slot = x0::Ref::addr(wAddr);
+        if (!slot)
+            return {};
+        static constexpr const char *kDirectProps[] = {"TextWidget", "AnswerText", "AnswerTextWidget", "RichTextWidget",
+                                                       "TextBlock"};
+        for (const char *propName : kDirectProps)
+        {
+            x0::Ref tw;
+            if (x0::prop<x0::Ref>(slot, propName, tw) && tw)
+            {
+                std::vector<std::string> cands;
+                std::set<uint64_t> seen;
+                int budget = 32;
+                collect_texts(tw, 6, budget, seen, cands);
+                std::string best = pick_best_text(cands);
+                if (!best.empty())
+                    return best;
+            }
+        }
+        std::vector<std::string> cands;
+        std::set<uint64_t> seen;
+        int budget = 64;
+        collect_texts(slot, 8, budget, seen, cands);
+        return pick_best_text(cands);
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
 } // namespace
 
 namespace s2m_qbranch
@@ -863,11 +1039,20 @@ bool pick(const std::string &phrase, std::string &err)
         err = "sid_make_failed";
         return false;
     }
+    uint64_t wAddr = it->second.w;
+    uint32_t expectedH = it->second.h;
+    std::string phraseSid = it->second.s;
+    std::string cleanText = extract_answer_text(wAddr, expectedH);
     uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
     g_shown.erase(it);
     if (d)
         for (auto sit = g_shown.begin(); sit != g_shown.end();)
             sit = (sit->second.dlg == d) ? g_shown.erase(sit) : std::next(sit);
+    if (!cleanText.empty())
+    {
+        x0::ui_top("qbchoice", nola_text::fmt(nola_text::T::qb_host_chose, {{"text", cleanText}}), 4.5);
+        x0::logf("qbranch.mirror_text phrase=%s text=%s", nola::lf_q(phraseSid).c_str(), nola::lf_q(cleanText).c_str());
+    }
     reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
     return true;
 }

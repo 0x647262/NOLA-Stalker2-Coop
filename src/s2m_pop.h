@@ -154,6 +154,7 @@ struct QRes
 void init(Env *env);
 void shutdown();
 void tick1000();
+void tickAlifeFast();
 
 bool nearHub(double x, double y);
 bool nearTrade(double x, double y);

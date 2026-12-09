@@ -535,6 +535,13 @@ X0_MODULE(pop)
         s2m_pop::g_xenv.beginTick();
         s2m_pop::tick1000();
     });
+    x0::every(x0::Mod::pop, "pop_alife", x0::Rate::t100, [] {
+        static int s_beat = 0;
+        if ((++s_beat & 1) != 0)
+            return;
+        s2m_pop::g_xenv.beginTick();
+        s2m_pop::tickAlifeFast();
+    });
     x0::iface().is_vendor = [](int32_t uid) -> bool {
         std::vector<s2m_pop::Id> ps;
         s2m_pop::g_xenv.pawns(s2m_pop::PawnClass::All, ps);
