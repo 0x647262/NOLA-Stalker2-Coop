@@ -24,25 +24,11 @@ namespace s2r
         bool g_failed = false;
         bool g_hooked = false;
         bool g_invited = false;
-        bool g_badnet = false;
         bool g_cppNetOff = false;
         bool g_livePeer = false;
-        steam::Net g_wanted = steam::Net::auto_net;
         steam::Net g_resolved = steam::Net::ip;
         std::string g_routeWhy;
         SteamNoteFn g_menu;
-
-        const char* net_name(steam::Net n)
-        {
-            switch (n)
-            {
-            case steam::Net::auto_net: return "auto";
-            case steam::Net::steam: return "steam";
-            case steam::Net::eos: return "eos";
-            case steam::Net::ip: return "ip";
-            }
-            return "?";
-        }
 
         void say(const std::string& s)
         {
@@ -75,27 +61,13 @@ namespace s2r
             return o;
         }
 
-        steam::Net wanted()
-        {
-            std::string v = x0::fs("net", "auto");
-            steam::Net n = steam::Net::auto_net;
-            if (!steam::parse_net(v, n))
-            {
-                if (!g_badnet) x0::logf(x0::LogLevel::Warn, "steam.route why=bad_flag net=%s fallback=auto", lf_quote(v).c_str());
-                g_badnet = true;
-                n = steam::Net::auto_net;
-            }
-            return n;
-        }
-
         std::string status_locked()
         {
             if (g_link && g_link->running()) return g_link->status();
             if (g_failed) return "steam failed (LAN only)";
             if (g_cppNetOff) return "steam off (cpp_net=0)";
             if (g_resolved == steam::Net::eos) return "eos pending (LAN only)";
-            if (g_resolved == steam::Net::ip)
-                return g_wanted == steam::Net::auto_net ? "steam off (auto->ip: no SDK)" : "steam off (net=ip)";
+            if (g_resolved == steam::Net::ip) return "steam off (auto->ip: no SDK)";
             return "steam off";
         }
 
@@ -227,38 +199,32 @@ namespace s2r
                 {
                     std::lock_guard<std::mutex> g(g_smu);
                     g_cppNetOff = true;
-                    g_wanted = steam::Net::ip;
                     g_resolved = steam::Net::ip;
                     g_routeWhy = "cpp_net=0";
                 }
                 x0::log("steam.route mode=off why=cpp_net_off");
                 return;
             }
-            steam::Net w = wanted();
             std::string why;
-            steam::Sdk sdk = w == steam::Net::auto_net ? steam::detect_sdk(&why) : steam::Sdk::none;
-            steam::Net r = steam::resolve_net(w, sdk);
-            if (w != steam::Net::auto_net) why = "explicit";
+            steam::Sdk sdk = steam::detect_sdk(&why);
+            steam::Net r = steam::resolve_net(steam::Net::auto_net, sdk);
             {
                 std::lock_guard<std::mutex> g(g_smu);
                 g_cppNetOff = false;
-                g_wanted = w;
                 g_resolved = r;
                 g_routeWhy = why;
             }
             if (r == steam::Net::eos)
             {
-                x0::logf("steam.route mode=eos wanted=%s why=%s fallback=ip", net_name(w), lf_quote(why).c_str());
+                x0::logf("steam.route mode=eos why=%s fallback=ip", lf_quote(why).c_str());
                 return;
             }
             if (r == steam::Net::ip)
             {
-                if (w == steam::Net::auto_net) x0::logf("steam.route mode=ip wanted=%s why=%s", net_name(w), lf_quote(why).c_str());
-                else x0::log("steam.route mode=ip wanted=ip why=explicit");
+                x0::logf("steam.route mode=ip why=%s", lf_quote(why).c_str());
                 return;
             }
-            if (w == steam::Net::auto_net) x0::logf("steam.route mode=steam wanted=%s why=%s", net_name(w), lf_quote(why).c_str());
-            else x0::log("steam.route mode=steam wanted=steam why=explicit");
+            x0::logf("steam.route mode=steam why=%s", lf_quote(why).c_str());
             Config c = x0_config();
             steam::Config sc;
             sc.role = x0::role();
@@ -377,7 +343,7 @@ namespace s2r
                 else if (g_resolved == steam::Net::eos)
                     x0::log("steam.invite ok=0 why=eos_unimplemented");
                 else if (g_resolved == steam::Net::ip)
-                    x0::logf("steam.invite ok=0 why=%s", g_wanted == steam::Net::auto_net ? "no_steam_sdk" : "net_ip");
+                    x0::log("steam.invite ok=0 why=no_steam_sdk");
                 else
                     x0::log("steam.invite ok=0 why=unavailable");
                 return;
@@ -444,7 +410,7 @@ namespace s2r
             if (g_hooked) return;
             g_hooked = true;
             // Only flags that change how the link starts need a stop/start.
-            for (const char* k : {"net", "cpp_net", "netlisten"})
+            for (const char* k : {"cpp_net", "netlisten"})
                 x0::on_flag(x0::Mod::x0, k, [](const std::string&, const x0::Val&, const x0::Val&) { restart(); });
             // netsteamwait only bounds a future start; retry now only when the link is not running.
             x0::on_flag(x0::Mod::x0, "netsteamwait", [](const std::string&, const x0::Val&, const x0::Val&) {

@@ -1712,7 +1712,7 @@ int groundIdentity()
         check(!w.acts[b].hid, "ground: hidden nearest copy cannot redirect a take to a visible sibling");
     }
     for (bool host : {false, true})
-    for (int offset : {1, 4, 8})
+    for (int offset : {1, 4, 6, 7})
     {
         GroundWorld w;
         w.isHost = host;
@@ -1728,6 +1728,41 @@ int groundIdentity()
         w.step(7);
         w.step(64);
         check(!w.acts[b].hid, "ground: late take of a locally collected copy cannot consume a neighbour");
+    }
+    for (bool host : {false, true})
+    {
+        GroundWorld w;
+        w.isHost = host;
+        int a = w.item(5200), b = w.item(5218);
+        w.ia = a;
+        w.step(1);
+        w.acts[a].live = false;
+        w.ia = -1;
+        w.step(2);
+        w.parts["G"] = "2;5208,300,10;BP_ItemContainer_C;Bandage";
+        w.step(3);
+        w.parts.clear();
+        w.step(7);
+        w.step(64);
+        check(!w.acts[b].hid, "ground: late take at +8 cm still bound to closer locally collected copy");
+    }
+    for (bool host : {false, true})
+    {
+        GroundWorld w;
+        w.isHost = host;
+        int a = w.item(5200), b = w.item(5214);
+        w.ia = a;
+        w.step(1);
+        w.acts[a].live = false;
+        w.ia = -1;
+        w.step(2);
+        // Remote take at 5208 is strictly closer to visible sibling b (6 cm) than already-collected a (8 cm):
+        // GROUND_SIBLING_UNBLOCK intentionally skips the already-bound gone sibling so b can be picked up.
+        w.parts["G"] = "2;5208,300,10;BP_ItemContainer_C;Bandage";
+        w.step(3);
+        w.parts.clear();
+        w.step(7);
+        check(w.acts[b].hid, "ground: sibling unblock hides visible neighbour when take is strictly closer to it");
     }
     {
         GroundWorld w;

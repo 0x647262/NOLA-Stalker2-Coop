@@ -9,10 +9,13 @@ h LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 h LOG items.mc_grant kind=container pid=0 key=BP_Box_C@520,30,1
 h LOG items.taken_add key=lsc@AB12;A012Ax30,Bandagex2 total=1
 h LOG loot.ls_canon act=already_match sid=AB12 list=A012Ax30,Bandagex2
+h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_cont_open sid=AB12 role=host list=A012Ax30,Bandagex2
 h LOG loot.ls_win kind=lscont where=container sid=AB12 takes=0 add="" rm=""
 c1 LOG items.taken_add key=lsc@AB12;A012Ax30,Bandagex2 total=1
+c1 LOG items.taken_sync count=1 total=1
 c1 LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax30,Bandagex2
+c1 LOG loot.ls_loaded count=1 total=1
 MARK t=host-first-open
 h INV BP_Box_C_1 A012A*30 Bandage*2
 h INV BP_Stalker2Character_C_0
@@ -21,6 +24,7 @@ h LOG items.taken_add key=ctake@AB12;h1001;A012Ax5 total=2
 h LOG items.ptake_take sid=AB12 items=A012Ax5
 h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.5
 c1 LOG items.taken_add key=ctake@AB12;h1001;A012Ax5 total=2
+c1 LOG items.taken_sync count=1 total=2
 c1 LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 MARK t=host-closed
 c1 LOG items.lock_req key=BP_Box_C@520,30,1

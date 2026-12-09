@@ -2572,7 +2572,7 @@ namespace s2r
             };
             for (const auto& kv : hdr_.o)
             {
-                if (kv.first == "ids" || kv.first == "frag") continue;
+                if (kv.first == "ids" || kv.first == "frag" || kv.first == "ws") continue;
                 next_key(kv.first);
                 if (pid >= 0 && kv.first == "pid")
                 {
@@ -2689,7 +2689,7 @@ namespace s2r
             pkg_crc_ = z::crc32(pkg_);
         }
 
-        void SaveXfer::on_want(const V& obj, const Send& send)
+        void SaveXfer::on_want(const V& obj, const SendOk& send)
         {
             const V* idv = obj.get("id");
             std::string wid = idv ? js::py_str(*idv) : std::string();
@@ -2716,10 +2716,27 @@ namespace s2r
                 send(pack(T_SXI, o));
                 return;
             }
-            serve(wid, pkg_, pkg_crc_, obj, send, stats);
+            if (serve_until_ > 0.0 && now_ < serve_until_) return;
+            if (!serve_checked(wid, pkg_, pkg_crc_, obj, send, stats, serve_win_))
+            {
+                serve_win_ = std::max(SX_WIN_MIN, serve_win_ / 2);
+                serve_backoff_ = serve_backoff_ > 0.0 ? std::min(SX_BACKOFF_MAX, serve_backoff_ * 2.0) : 0.05;
+                serve_until_ = now_ + serve_backoff_;
+            }
+            else
+            {
+                serve_backoff_ = 0.0;
+                serve_until_ = 0.0;
+                serve_win_ = std::min(SX_WIN, serve_win_ + 4);
+            }
         }
 
         void SaveXfer::serve(const std::string& wid, const std::string& pkg_, uint32_t pkg_crc_, const V& obj, const Send& send, SxStats& stats)
+        {
+            serve_checked(wid, pkg_, pkg_crc_, obj, [&](const std::string& d) { send(d); return true; }, stats, SX_WIN);
+        }
+
+        bool SaveXfer::serve_checked(const std::string& wid, const std::string& pkg_, uint32_t pkg_crc_, const V& obj, const SendOk& send, SxStats& stats, int max_chunks)
         {
             uint64_t n = (pkg_.size() + SX_CH - 1) / SX_CH;
             V o = V::Object();
@@ -2728,13 +2745,14 @@ namespace s2r
             o.set("size", V::Int((int64_t)pkg_.size()));
             o.set("crc", V::Int((int64_t)pkg_crc_));
             o.set("ch", V::Int((int64_t)SX_CH));
-            send(pack(T_SXI, o));
+            if (!send(pack(T_SXI, o))) return false;
             uint64_t widn = 0;
             auto pr = std::from_chars(wid.data(), wid.data() + wid.size(), widn);
             bool wid_ok = pr.ec == std::errc();
             int k = 0;
+            const int cap = std::clamp(max_chunks, 1, SX_WIN);
             const V* r = obj.get("r");
-            if (!r) return;
+            if (!r) return true;
             if (r->t != V::array) throw SxError("TypeError('r')");
             size_t lim = std::min<size_t>(r->a.size(), 16);
             for (size_t ri = 0; ri < lim; ++ri)
@@ -2747,7 +2765,7 @@ namespace s2r
                 int64_t hi = std::min<int64_t>((int64_t)n, b + 1);
                 for (int64_t i = lo; i < hi; ++i)
                 {
-                    if (k >= SX_WIN) return;
+                    if (k >= cap) return true;
                     if (!wid_ok || i > 0xFFFFFFFFll) throw SxError("error('argument out of range')");
                     std::string d = "S2";
                     d.push_back((char)PROTO);
@@ -2757,11 +2775,12 @@ namespace s2r
                     for (int s = 0; s < 4; ++s) d.push_back((char)((i32 >> (8 * s)) & 0xFF));
                     size_t off = (size_t)i * SX_CH;
                     d.append(pkg_, off, std::min<size_t>(SX_CH, pkg_.size() - off));
-                    send(d);
+                    if (!send(d)) return false;
                     ++k;
                     stats.sent++;
                 }
             }
+            return true;
         }
 
         void SaveXfer::reset()
@@ -2775,6 +2794,14 @@ namespace s2r
             map_dirty_ = false;
             got_.clear();
             asked_.clear();
+            cwnd_ = SX_WIN_INIT;
+            cwnd_acc_ = 0;
+            retry_s_ = SX_RETRY;
+            rtt_est_ = 0.0;
+            last_cut_ = -1e9;
+            want_backoff_ = 0.0;
+            info_req_at_ = -1e9;
+            info_req_n_ = 0;
             remaining_ = 0;
             expected_wid_ = 0;
             expected_ok_ = false;
@@ -2858,9 +2885,22 @@ namespace s2r
                 expected_wid_ = ev;
                 expected_ok_ = !want_id_.empty() && ec == std::errc() && ptr == want_id_.data() + want_id_.size() && std::to_string(ev) == want_id_;
             }
+            cwnd_ = SX_WIN_INIT;
+            cwnd_acc_ = 0;
+            retry_s_ = SX_RETRY;
+            rtt_est_ = 0.0;
+            last_cut_ = -1e9;
+            want_backoff_ = 0.0;
+            asked_.clear();
+            if (info_req_n_ > 0 && now_ - info_req_at_ < retry_s_)
+            {
+                uint64_t pre = std::min<uint64_t>(n, info_req_n_);
+                for (uint64_t j = 0; j < pre; ++j)
+                    if (!got_[(size_t)j]) asked_[j] = info_req_at_;
+            }
             stats.n = n;
             stats.got = n - remaining_;
-            stats.asked = 0;
+            stats.asked = asked_.size();
             last_recv_ = now_;
             last_stall_ = 0;
             if (!expected_ok_) say_(fmt("net.sx act=bad_req_id req=%s why=non_canonical", want_id_.c_str()));
@@ -2949,7 +2989,18 @@ namespace s2r
             for (int s = 0; s < 4; ++s) i |= (uint32_t)(uint8_t)data[12 + s] << (8 * s);
             if (!expected_ok_ || wid != expected_wid_) { stats.stale++; return; }
             if (i >= n_) { stats.bad++; return; }
-            if (got_[i]) { stats.dup++; return; }
+            if (got_[i])
+            {
+                stats.dup++;
+                if (now_ - last_cut_ >= 0.25)
+                {
+                    last_cut_ = now_;
+                    cwnd_ = std::max(SX_WIN_MIN, (cwnd_ * 3) / 4);
+                    retry_s_ = std::min(SX_RETRY_MAX, retry_s_ * 1.25);
+                    cwnd_acc_ = 0;
+                }
+                return;
+            }
             uint64_t off = (uint64_t)i * (uint64_t)ch_;
             uint64_t len = data.size() - 16;
             if (off >= (uint64_t)size_) { stats.bad++; return; }
@@ -2967,12 +3018,44 @@ namespace s2r
             stats.recv++;
             last_recv_ = now_;
             map_dirty_ = true;
-            asked_.erase(i);
+            double sample = 0.0;
+            bool had_ask = false;
+            if (auto it = asked_.find(i); it != asked_.end())
+            {
+                sample = std::max(0.0, now_ - it->second);
+                had_ask = true;
+                asked_.erase(it);
+            }
+            if (had_ask)
+            {
+                if (rtt_est_ <= 0.0) rtt_est_ = sample;
+                else rtt_est_ = 0.875 * rtt_est_ + 0.125 * sample;
+                double want_retry = std::clamp(std::max(SX_RETRY, rtt_est_ * 2.5 + 0.15), SX_RETRY, SX_RETRY_MAX);
+                if (want_retry > retry_s_) retry_s_ = want_retry;
+                else retry_s_ = 0.95 * retry_s_ + 0.05 * want_retry;
+            }
+            if (cwnd_ < SX_WIN)
+            {
+                if (!had_ask || sample < 0.08)
+                {
+                    cwnd_ = std::min(SX_WIN, cwnd_ + 1);
+                }
+                else if (++cwnd_acc_ >= 4)
+                {
+                    cwnd_acc_ = 0;
+                    cwnd_ = std::min(SX_WIN, cwnd_ + 1);
+                }
+            }
             stats.asked = asked_.size();
             if (remaining_ == 0) finish();
         }
 
         void SaveXfer::tick(double now, const Send& send)
+        {
+            tick_checked(now, [&](const std::string& d) { send(d); return true; });
+        }
+
+        void SaveXfer::tick_checked(double now, const SendOk& send)
         {
             now_ = now;
             if (has_info_ && want_id_.rfind("done:", 0) != 0)
@@ -3037,48 +3120,96 @@ namespace s2r
                     V r = V::Arr();
                     V pr = V::Arr();
                     pr.a.push_back(V::Int(0));
-                    pr.a.push_back(V::Int(SX_WIN - 1));
+                    pr.a.push_back(V::Int(SX_WIN_INIT - 1));
                     r.a.push_back(std::move(pr));
                     o.set("r", std::move(r));
-                    send(pack(T_SXW, o));
+                    if (send(pack(T_SXW, o)))
+                    {
+                        info_req_at_ = now;
+                        info_req_n_ = (uint64_t)SX_WIN_INIT;
+                        want_backoff_ = 0.0;
+                    }
+                    else
+                    {
+                        want_backoff_ = want_backoff_ > 0.0 ? std::min(SX_BACKOFF_MAX, want_backoff_ * 2.0) : SX_GAP;
+                        next_want_ = now + want_backoff_;
+                    }
                 }
                 return;
             }
-            V r = V::Arr();
-            int k = 0;
-            uint64_t i = 0;
-            auto askable = [&](uint64_t j)
+            const double cur_retry = retry_s_;
+            int fresh_inflight = 0;
+            int expired = 0;
+            for (auto it = asked_.begin(); it != asked_.end();)
             {
-                if (got_[(size_t)j]) return false;
-                auto it = asked_.find(j);
-                double at = it == asked_.end() ? -1e9 : it->second;
-                return now - at >= SX_RETRY;
-            };
-            while (i < n_ && k < SX_WIN && r.a.size() < 16)
-            {
-                if (askable(i))
+                if (it->first >= n_ || got_[(size_t)it->first])
                 {
-                    uint64_t a = i;
-                    while (i < n_ && k < SX_WIN && askable(i))
-                    {
-                        asked_[i] = now;
-                        ++i;
-                        ++k;
-                    }
-                    V pr = V::Arr();
-                    pr.a.push_back(V::Int((int64_t)a));
-                    pr.a.push_back(V::Int((int64_t)i - 1));
-                    r.a.push_back(std::move(pr));
+                    it = asked_.erase(it);
+                    continue;
                 }
-                else ++i;
+                if (now - it->second < cur_retry) ++fresh_inflight;
+                else ++expired;
+                ++it;
             }
-            if (!r.a.empty())
+            if (expired > 0 && now - last_cut_ >= cur_retry)
             {
-                V o = V::Object();
-                o.set("id", V::Str(want_id_));
-                o.set("r", std::move(r));
-                send(pack(T_SXW, o));
-                stats.asked = asked_.size();
+                last_cut_ = now;
+                cwnd_ = std::max(SX_WIN_MIN, cwnd_ / 2);
+                retry_s_ = std::min(SX_RETRY_MAX, retry_s_ * 1.25);
+                cwnd_acc_ = 0;
+            }
+            const int budget = std::min(SX_WIN, cwnd_) - fresh_inflight;
+            if (budget > 0)
+            {
+                V r = V::Arr();
+                int k = 0;
+                uint64_t i = 0;
+                std::vector<uint64_t> newly_asked;
+                newly_asked.reserve((size_t)budget);
+                auto askable = [&](uint64_t j)
+                {
+                    if (got_[(size_t)j]) return false;
+                    auto it = asked_.find(j);
+                    double at = it == asked_.end() ? -1e9 : it->second;
+                    return now - at >= cur_retry;
+                };
+                while (i < n_ && k < budget && r.a.size() < 16)
+                {
+                    if (askable(i))
+                    {
+                        uint64_t a = i;
+                        while (i < n_ && k < budget && askable(i))
+                        {
+                            newly_asked.push_back(i);
+                            ++i;
+                            ++k;
+                        }
+                        V pr = V::Arr();
+                        pr.a.push_back(V::Int((int64_t)a));
+                        pr.a.push_back(V::Int((int64_t)i - 1));
+                        r.a.push_back(std::move(pr));
+                    }
+                    else ++i;
+                }
+                if (!r.a.empty())
+                {
+                    V o = V::Object();
+                    o.set("id", V::Str(want_id_));
+                    o.set("r", std::move(r));
+                    if (send(pack(T_SXW, o)))
+                    {
+                        for (uint64_t idx : newly_asked) asked_[idx] = now;
+                        want_backoff_ = 0.0;
+                    }
+                    else
+                    {
+                        want_backoff_ = want_backoff_ > 0.0 ? std::min(SX_BACKOFF_MAX, want_backoff_ * 2.0) : SX_GAP;
+                        next_want_ = now + want_backoff_;
+                        cwnd_ = std::max(SX_WIN_MIN, cwnd_ / 2);
+                        cwnd_acc_ = 0;
+                    }
+                    stats.asked = asked_.size();
+                }
             }
             if (map_dirty_ && now >= map_at_)
             {
@@ -3088,6 +3219,11 @@ namespace s2r
         }
 
         void SaveXfer::feed(std::string_view data, const Send& send)
+        {
+            feed_checked(data, [&](const std::string& d) { send(d); return true; });
+        }
+
+        void SaveXfer::feed_checked(std::string_view data, const SendOk& send)
         {
             if (data.size() < 4) { stats.bad++; return; }
             uint8_t typ = (uint8_t)data[3];
@@ -3239,8 +3375,8 @@ namespace s2r
             {
                 const uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 255;
                 nola::diag::note("P1|net|oversize", "over_mtu_safe", p1_now(), [&] {
-                    return "NOLA net oversize: view=" + std::to_string(view) + " type=" + std::to_string((int)dt) +
-                           " size=" + std::to_string(dg.size()) + " mtu_safe=" + std::to_string(proto::MTU_SAFE) +
+                    return "net.oversize view=" + std::to_string(view) + " type=" + std::to_string((int)dt) +
+                           " bytes=" + std::to_string(dg.size()) + " mtu=" + std::to_string(proto::MTU_SAFE) +
                            " peer_frag=" + std::to_string((int)peer_frag);
                 });
             }
@@ -3291,10 +3427,12 @@ namespace s2r
                 uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
                 uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
                 size_t hdr_over = 0;
-                bool peer_frag = false;
+                bool peer_frag = (proto::PROTO >= 2);
                 proto::FragRing frag_rx;
                 uint32_t frag_seq = 0;
                 uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
+                int sx_win = proto::SX_WIN;
+                double sx_until = 0.0, sx_backoff = 0.0;
                 std::map<std::string, double> fwd;
             };
             struct PreFrag
@@ -3666,12 +3804,24 @@ namespace s2r
                 k.want_at = now;
                 pkg_scan(now);
                 sockaddr_in to = k.addr;
-                auto snd = [&](const std::string& d) { send(d, to); };
+                auto snd = [&](const std::string& d) -> bool { return send(d, to); };
                 auto it = pkgs.find(wid);
                 if (it != pkgs.end())
                 {
                     it->second.used = now;
-                    proto::SaveXfer::serve(wid, it->second.b, it->second.crc, obj, snd, sxs);
+                    if (k.sx_until > 0.0 && now < k.sx_until) return;
+                    if (!proto::SaveXfer::serve_checked(wid, it->second.b, it->second.crc, obj, snd, sxs, k.sx_win))
+                    {
+                        k.sx_win = std::max(proto::SX_WIN_MIN, k.sx_win / 2);
+                        k.sx_backoff = k.sx_backoff > 0.0 ? std::min(proto::SX_BACKOFF_MAX, k.sx_backoff * 2.0) : 0.05;
+                        k.sx_until = now + k.sx_backoff;
+                    }
+                    else
+                    {
+                        k.sx_backoff = 0.0;
+                        k.sx_until = 0.0;
+                        k.sx_win = std::min(proto::SX_WIN, k.sx_win + 4);
+                    }
                     return;
                 }
                 if (std::find(q.begin(), q.end(), wid) == q.end())
@@ -4246,7 +4396,7 @@ namespace s2r
         mutable std::mutex ms;
         Stats pub;
         proto::FragRing frag_rx;
-        bool peer_frag = false;
+        bool peer_frag = (proto::PROTO >= 2);
         uint32_t frag_seq = 0;
         void run();
     };
@@ -4499,7 +4649,7 @@ namespace s2r
             proto::Assembler asmb;
             proto::SaveXfer sx(cfg.dir, say);
             frag_rx.reset();
-            peer_frag = false;
+            peer_frag = (proto::PROTO >= 2);
             frag_seq = 0;
             std::mt19937_64 rng(std::random_device{}());
             std::uniform_real_distribution<double> uni(0.0, 1.0);
@@ -4514,15 +4664,19 @@ namespace s2r
             std::set<std::string> last_need;
             bool has_last_need = false;
             double last_stat = clock_s();
-            auto sx_send = [&](const std::string& dg)
+            auto sx_send = [&](const std::string& dg) -> bool
             {
                 if (!s.valid() || !peer_ok)
                 {
                     warn("sxsend", "net.err act=sx_send err=no_socket_or_peer");
-                    return;
+                    return false;
                 }
                 if (sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == SOCKET_ERROR)
+                {
                     warn("sxsend", fmt("net.err act=sx_send wsa=%d", WSAGetLastError()));
+                    return false;
+                }
+                return true;
             };
             std::vector<std::string> dgs;
             std::vector<char> buf(65536);
@@ -4873,7 +5027,7 @@ namespace s2r
                         {
                             try
                             {
-                                sx.feed(data, sx_send);
+                                sx.feed_checked(data, sx_send);
                             }
                             catch (const std::exception& ex)
                             {
@@ -4965,7 +5119,7 @@ namespace s2r
                     st.frag_rx_drop += (frag_rx.rx_drop - fd0);
                     try
                     {
-                        sx.tick(now, sx_send);
+                        sx.tick_checked(now, sx_send);
                     }
                     catch (const std::exception& ex)
                     {
@@ -5054,16 +5208,25 @@ namespace s2r
                     uint64_t zus = proto::g_zUs.exchange(0, std::memory_order_relaxed);
                     double zms = (double)zus / 1000.0;
                     double zpct = zin > 0 ? (100.0 * (double)zout / (double)zin) : 0.0;
-                    say(fmt("net.relay10 tx=%llu tx_b=%llu tx_kbps=%.1f max_b=%llu over_mtu=%llu rx=%llu rx_b=%llu rx_kbps=%.1f rx_max_b=%llu rtt_ms=-1.0 loss_pct=%.1f tag_drop=%llu frag_tx=%llu frag_tx_dg=%llu frag_rx=%llu frag_drop=%llu%s hdr_lost=%llu coal=%llu iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f z_ms=%.1f z_pct=%.0f dropped_test=%llu stale=%llu in_writes=%llu send_err=%llu bad_local=%llu bad_peer=%llu apps=%llu npcs=%llu",
-                            (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps, (unsigned long long)st.maxlen, (unsigned long long)st.big,
-                            (unsigned long long)st.recv, (unsigned long long)st.rx_bytes, rx_kbps, (unsigned long long)rx_max_b_w, loss_pct,
-                            (unsigned long long)st.last_drop,
-                            (unsigned long long)ftx_msg, (unsigned long long)ftx_dg, (unsigned long long)frx_ok, (unsigned long long)frx_drop,
-                            hub ? "" : (peer_frag ? " peer_frag=1" : " peer_frag=0"),
-                            (unsigned long long)hdr_lost_w, (unsigned long long)coal_w, iat_max_w, jit_w, loop_max_ms, zms, zpct,
-                            (unsigned long long)st.lost, (unsigned long long)stale, (unsigned long long)st.written,
-                            (unsigned long long)st.senderr, (unsigned long long)st.badlocal, (unsigned long long)st.badpeer, (unsigned long long)apps_n,
-                            (unsigned long long)npcs_n));
+                    std::string r10 = fmt("net.relay10 tx=%llu tx_b=%llu tx_kbps=%.1f max_b=%llu rx=%llu rx_b=%llu rx_kbps=%.1f rx_max_b=%llu rtt_ms=-1.0 loss_pct=%.1f iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f z_ms=%.1f z_pct=%.0f stale=%llu in_writes=%llu apps=%llu npcs=%llu",
+                            (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps, (unsigned long long)st.maxlen,
+                            (unsigned long long)st.recv, (unsigned long long)st.rx_bytes, rx_kbps, (unsigned long long)rx_max_b_w,
+                            loss_pct, iat_max_w, jit_w, loop_max_ms, zms, zpct,
+                            (unsigned long long)stale, (unsigned long long)st.written, (unsigned long long)apps_n,
+                            (unsigned long long)npcs_n);
+                    if (st.big) r10 += fmt(" over_mtu=%llu", (unsigned long long)st.big);
+                    if (st.last_drop) r10 += fmt(" tag_drop=%llu", (unsigned long long)st.last_drop);
+                    if (ftx_msg) r10 += fmt(" frag_tx=%llu", (unsigned long long)ftx_msg);
+                    if (ftx_dg) r10 += fmt(" frag_tx_dg=%llu", (unsigned long long)ftx_dg);
+                    if (frx_ok) r10 += fmt(" frag_rx=%llu", (unsigned long long)frx_ok);
+                    if (frx_drop) r10 += fmt(" frag_drop=%llu", (unsigned long long)frx_drop);
+                    if (hdr_lost_w) r10 += fmt(" hdr_lost=%llu", (unsigned long long)hdr_lost_w);
+                    if (coal_w) r10 += fmt(" coal=%llu", (unsigned long long)coal_w);
+                    if (st.senderr) r10 += fmt(" send_err=%llu", (unsigned long long)st.senderr);
+                    if (st.badlocal) r10 += fmt(" bad_local=%llu", (unsigned long long)st.badlocal);
+                    if (st.badpeer) r10 += fmt(" bad_peer=%llu", (unsigned long long)st.badpeer);
+                    if (st.lost) r10 += fmt(" dropped_test=%llu", (unsigned long long)st.lost);
+                    say(r10);
                     loop_max_ms = 0.0;
                     static const char* DT[] = {"-", "HDR", "NPC", "APP", "SXW", "SXI", "SXC", "BYE", "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG"};
                     auto dgstr = [](const uint64_t* n, const uint64_t* mx, std::string& o) {

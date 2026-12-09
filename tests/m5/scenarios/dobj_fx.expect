@@ -3,35 +3,35 @@ LOG world.dobj_tab ok=1 file=s2u_destruct.tsv meshes=391
 LOG world.dobj_reset why=level_changed level=LvlA
 TICK 2
 CALL P1.StartDestructActions()
-LOG world.dobj_recv ok=1 ent=30,0,0 fx=1 kind=destroy act=sda ok=1 check_s=2
+LOG world.dobj_recv ok=1 ent=30,0,0 fx=1 kind=destroy act=sda act_ok=1 check_s=2
 CALL P3.StartDestructActions()
-LOG world.dobj_recv ok=1 ent=50,-20,0 fx=1 kind=explode act=sda ok=1 check_s=2
+LOG world.dobj_recv ok=1 ent=50,-20,0 fx=1 kind=explode act=sda act_ok=1 check_s=2
 CALL P4.StartDestructActions()
-LOG world.dobj_recv ok=1 ent=60,0,0 fx=1 kind=mesh act=sda ok=1 check_s=2
+LOG world.dobj_recv ok=1 ent=60,0,0 fx=1 kind=mesh act=sda act_ok=1 check_s=2
 CALL P5.StartDestructActions()
-LOG world.dobj_recv ok=1 ent=70,0,0 fx=1 kind=physics act=sda ok=1 check_s=2
+LOG world.dobj_recv ok=1 ent=70,0,0 fx=1 kind=physics act=sda act_ok=1 check_s=2
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_ParcelBoxTop.NS_Destruct_ParcelBoxTop)
 CALL Default__AkGameplayStatics.PostEventAtLocation(/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox)
 CALL P6.SetActorHiddenInGame(true)
 CALL P6.SetActorEnableCollision(false)
-LOG world.dobj_crate key=80,0,0 mode=replay vfx=1 sfx=1 act=hide ok=1 no_loot=1
-LOG world.dobj_recv ok=1 ent=80,0,0@2 fx=1 kind=destroy mode=replay vfx=1 sfx=1 act=hide ok=1 no_loot=1
+LOG world.dobj_crate key=80,0,0 mode=replay vfx=1 sfx=1 act=hide act_ok=1 no_loot=1
+LOG world.dobj_recv ok=1 ent=80,0,0@2 fx=1 kind=destroy mode=replay vfx=1 sfx=1 act=hide act_ok=1 no_loot=1
 TICK 3
 TICK 4
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Vegetables/Niagara/NS_potato.NS_potato)
 CALL Default__AkGameplayStatics.PostEventAtLocation(/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_FoodSoft.SFX_PhysicsInteraction_Destruct_FoodSoft)
 CALL P1.SetActorHiddenInGame(true)
 CALL P1.SetActorEnableCollision(false)
-LOG world.dobj_sda_check ok=0 effect=none key=30,0,0 mode=replay vfx=1 sfx=1 act=hide ok=1
+LOG world.dobj_sda_check ok=0 effect=none key=30,0,0 mode=replay vfx=1 sfx=1 act=hide act_ok=1
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Metal/Niagara/NS_Destruct_Barrel.NS_Destruct_Barrel)
 CALL P3/StaticMeshComponent.SetStaticMesh(/Game/_Stalker_2/props/general/barells/SM_gen_explosive_barrel_01_c.SM_gen_explosive_barrel_01_c)
-LOG world.dobj_sda_check ok=0 effect=none key=50,-20,0 mode=replay vfx=1 act=mesh ok=1
+LOG world.dobj_sda_check ok=0 effect=none key=50,-20,0 mode=replay vfx=1 act=mesh act_ok=1
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Lamps/Niagara/NS_Destruct_Lamp.NS_Destruct_Lamp)
 CALL Default__AkGameplayStatics.PostEventAtLocation(/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_Lamp.SFX_PhysicsInteraction_Destruct_Lamp)
 CALL P4/StaticMeshComponent.SetStaticMesh(/Game/_Stalker_2/props/electric/SM_ele_lamp_06_a.SM_ele_lamp_06_a)
-LOG world.dobj_sda_check ok=0 effect=none key=60,0,0 mode=replay vfx=1 sfx=1 act=mesh ok=1
+LOG world.dobj_sda_check ok=0 effect=none key=60,0,0 mode=replay vfx=1 sfx=1 act=mesh act_ok=1
 CALL Default__AkGameplayStatics.PostEventAtLocation(/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_Houseware.SFX_PhysicsInteraction_Destruct_Houseware)
 CALL P5/StaticMeshComponent.SetSimulatePhysics(true)
-LOG world.dobj_sda_check ok=0 effect=none key=70,0,0 mode=replay sfx=1 act=physics ok=1
+LOG world.dobj_sda_check ok=0 effect=none key=70,0,0 mode=replay sfx=1 act=physics act_ok=1
 TICK 5
 END fails=0 flushes=0

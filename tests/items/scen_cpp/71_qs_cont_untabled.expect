@@ -20,6 +20,7 @@ h STUB create EchoE01 0 1
 h LOG qshare.grant ok=1 act=create sid=EchoE01 n=1 src=wBP_Box_C@520,30,1 who=c1 have=0 add=1
 c1 LOG items.taken_add key=qg@wBP_Box_C@520,30,1;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=1
 c1 LOG items.taken_add key=qg@wBP_Box_C@520,30,1;EchoE01;1;1;c1.1 total=2
+c1 LOG items.taken_sync count=2 total=2
 c1 LOG qshare.self key=qg@wBP_Box_C@520,30,1;ANCQ01_VadaHvorostPDA;2;2;c1.1 act=skip
 c1 LOG qshare.self key=qg@wBP_Box_C@520,30,1;EchoE01;1;1;c1.1 act=skip
 MARK t=c1-took
@@ -27,6 +28,7 @@ c1 LOG items.lock_rel key=BP_Box_C@520,30,1
 c1 LOG items.taken_add key=BP_Box_C@520,30,1 total=3
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
 h LOG items.taken_add key=BP_Box_C@520,30,1 total=3
+h LOG items.taken_sync count=1 total=3
 MARK t=granted
 h MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 c1 MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
@@ -43,6 +45,7 @@ c1 LOG qshare.base items=2 mode=native
 c1 LOG items.taken_add key=qg@wBP_Box_C@520,30,1;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=1
 c1 LOG items.taken_add key=qg@wBP_Box_C@520,30,1;EchoE01;1;1;c1.1 total=2
 c1 LOG items.taken_add key=BP_Box_C@520,30,1 total=3
+c1 LOG items.taken_sync count=3 total=3
 c1 MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 h MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 MARK t=host-reload

@@ -23,30 +23,44 @@ c3 LOG items.cbusy_hold pid=1 actor=BP_Box_C_1 comps=1 key=BP_Box_C@520,30,1
 c1 LOG loot.ls_cont_open sid=60E63E8B813B51B0 role=client list=Bandagex2,Medkitx1
 c1 LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=0 add="" rm=""
 h LOG items.taken_add key=lsl@60E63E8B813B51B0;c;Bandagex2,Medkitx1 total=1
+h LOG items.taken_sync count=1 total=1
 c1 LOG items.taken_add key=lsl@60E63E8B813B51B0;c;Bandagex2,Medkitx1 total=1
+c1 LOG items.taken_sync count=1 total=1
 c2 LOG items.taken_add key=lsl@60E63E8B813B51B0;c;Bandagex2,Medkitx1 total=1
+c2 LOG items.taken_sync count=1 total=1
 c3 LOG items.taken_add key=lsl@60E63E8B813B51B0;c;Bandagex2,Medkitx1 total=1
+c3 LOG items.taken_sync count=1 total=1
 h LOG loot.ls_client_first ok=1 sid=60E63E8B813B51B0
 h LOG items.taken_add key=lsc@60E63E8B813B51B0;Bandagex2,Medkitx1 total=2
 h LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=Bandagex2,Medkitx1
+h LOG loot.ls_loaded count=1 total=1
 MARK t=c1-open
 c2 STUB no prompt on BP_Box_C_1: cannot open
 c1 LOG items.taken_add key=lsc@60E63E8B813B51B0;Bandagex2,Medkitx1 total=2
+c1 LOG items.taken_sync count=1 total=2
 c2 LOG items.taken_add key=lsc@60E63E8B813B51B0;Bandagex2,Medkitx1 total=2
+c2 LOG items.taken_sync count=1 total=2
 c3 LOG items.taken_add key=lsc@60E63E8B813B51B0;Bandagex2,Medkitx1 total=2
+c3 LOG items.taken_sync count=1 total=2
 MARK t=c2-blocked
 c1 LOG loot.ls_canon act=already_match sid=60E63E8B813B51B0 list=Bandagex2,Medkitx1
+c1 LOG loot.ls_loaded count=1 total=1
 c2 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=Bandagex2,Medkitx1
+c2 LOG loot.ls_loaded count=1 total=1
 c3 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=Bandagex2,Medkitx1
+c3 LOG loot.ls_loaded count=1 total=1
 c1 LOG items.lock_rel key=BP_Box_C@520,30,1
 c1 LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;Bandagex2 total=3
 c1 LOG items.ptake_take sid=60E63E8B813B51B0 items=Bandagex2
 h LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;Bandagex2 total=3
+h LOG items.taken_sync count=1 total=3
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.9
 h STUB inter BP_Box_C_1 1
 h LOG items.cbusy_free why=host_released comps=1 key=BP_Box_C@520,30,1
 c2 LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;Bandagex2 total=3
+c2 LOG items.taken_sync count=1 total=3
 c3 LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;Bandagex2 total=3
+c3 LOG items.taken_sync count=1 total=3
 c2 STUB inter BP_Box_C_1 1
 c2 LOG items.cbusy_free why=host_released comps=1 key=BP_Box_C@520,30,1
 c3 STUB inter BP_Box_C_1 1

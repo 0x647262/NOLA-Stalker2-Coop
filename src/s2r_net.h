@@ -110,8 +110,12 @@ namespace s2r
         constexpr int64_t SX_MAX_CH = 65536;
         constexpr uint64_t SX_MAX_N = 1u << 20;
         constexpr int SX_WIN = 64;
+        constexpr int SX_WIN_MIN = 8;
+        constexpr int SX_WIN_INIT = 32;
         constexpr double SX_GAP = 0.05;
         constexpr double SX_RETRY = 0.6;
+        constexpr double SX_RETRY_MAX = 3.0;
+        constexpr double SX_BACKOFF_MAX = 0.5;
         constexpr double SX_REQ_LIVE = 10.0;
 
         std::string pack(uint8_t typ, const js::V& obj);
@@ -208,19 +212,23 @@ namespace s2r
         {
           public:
             using Send = std::function<void(const std::string&)>;
+            using SendOk = std::function<bool(const std::string&)>;
             using Say = std::function<void(const std::string&)>;
             explicit SaveXfer(std::wstring dir, Say say);
             ~SaveXfer();
             void feed(std::string_view data, const Send& send);
+            void feed_checked(std::string_view data, const SendOk& send);
             void tick(double now, const Send& send);
+            void tick_checked(double now, const SendOk& send);
             SxStats stats;
 
             static void serve(const std::string& wid, const std::string& pkg, uint32_t crc, const js::V& obj, const Send& send, SxStats& stats);
+            static bool serve_checked(const std::string& wid, const std::string& pkg, uint32_t crc, const js::V& obj, const SendOk& send, SxStats& stats, int max_chunks = SX_WIN);
 
           private:
             std::wstring p(const wchar_t* name) const;
             void load_pkg();
-            void on_want(const js::V& obj, const Send& send);
+            void on_want(const js::V& obj, const SendOk& send);
             void reset();
             void start(const js::V& info);
             void save_map();
@@ -245,6 +253,14 @@ namespace s2r
             bool expected_ok_ = false;
             double last_recv_ = 0, last_stall_ = 0, start_at_ = 0;
             std::map<uint64_t, double> asked_;
+            int cwnd_ = SX_WIN_INIT;
+            int cwnd_acc_ = 0;
+            double retry_s_ = SX_RETRY;
+            double rtt_est_ = 0.0;
+            double last_cut_ = -1e9;
+            double want_backoff_ = 0.0;
+            double info_req_at_ = -1e9;
+            uint64_t info_req_n_ = 0;
             void* part_ = nullptr;
             double next_want_ = 0, map_at_ = 0, last_info_ask_ = 0;
             bool has_pkg_ = false;
@@ -254,6 +270,9 @@ namespace s2r
             bool has_pkg_id_ = false;
             std::string pkg_id_;
             uint32_t pkg_crc_ = 0;
+            int serve_win_ = SX_WIN;
+            double serve_until_ = 0.0;
+            double serve_backoff_ = 0.0;
             std::string req_id_;
             double req_at_ = 0, now_ = 0;
         };

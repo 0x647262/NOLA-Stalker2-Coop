@@ -24,7 +24,10 @@ PROTO = 2
 MAGIC = b"S2"
 T_HDR, T_NPC, T_APP = 1, 2, 3
 T_SXW, T_SXI, T_SXC = 4, 5, 6
-MTU_SAFE = 1200
+T_FRAG = 13
+MTU_SAFE = 1150
+FRAG_HDR = 10
+FRAG_TTL = 0.25
 KEEPALIVE = 1.0
 APP_MIN_GAP = 0.5
 NPC_STALE = 5.0
@@ -198,6 +201,7 @@ class Sender:
     """out.json text -> datagrams."""
     def __init__(self):
         self.npc_sent, self.app_sent, self.local_need = {}, {}, set()
+        self.hdr_wseq = 0
     def split(self, txt, now, have=()):
         m = json.loads(txt)
         if m.get("v") != PROTO:
@@ -206,7 +210,10 @@ class Sender:
         need = [h for h in str(m.get("need", "")).split(",") if h]
         self.local_need = set(need)
         m["need"] = ",".join(h for h in need if h not in have)
+        self.hdr_wseq += 1
         m["ids"] = [n["id"] for n in npcs]
+        m["frag"] = 1
+        m["ws"] = self.hdr_wseq
         sid, f = m.get("sid"), m.get("f")
         out = [pack(T_HDR, m)]
         for n in npcs:
@@ -255,6 +262,8 @@ class Assembler:
             return None
         m = dict(self.hdr)
         ids = m.pop("ids", [])
+        m.pop("frag", None)
+        m.pop("ws", None)
         keep = set(ids)
         for k in [k for k, v in self.npcs.items() if (k not in keep and now - v["at"] > 2.0) or now - v["at"] > 30]:
             del self.npcs[k]
@@ -290,6 +299,25 @@ def main(argv=None):
     out, inn = os.path.join(d, "out.json"), os.path.join(d, "in.json")
     snd, asm = Sender(), Assembler()
     sx = SaveXfer(d)
+    frags = {}
+    def feed_frag(dg, now):
+        if len(dg) <= FRAG_HDR:
+            return None
+        msg_id, idx, total = struct.unpack("<IBB", dg[4:10])
+        if total == 0 or total > 64 or idx >= total:
+            return None
+        for k in [k for k, v in frags.items() if now - v[2] > FRAG_TTL]:
+            del frags[k]
+        rec = frags.get(msg_id)
+        if rec is None or rec[0] != total:
+            rec = [total, {}, now]
+            frags[msg_id] = rec
+        rec[1][idx] = dg[FRAG_HDR:]
+        rec[2] = now
+        if len(rec[1]) == total:
+            del frags[msg_id]
+            return b"".join(rec[1][i] for i in range(total))
+        return False
     def sx_send(dg):
         try: s.sendto(dg, (host, int(port)))
         except OSError as e: warn("sxsend", "sx sendto failed: %s" % e)
@@ -331,6 +359,14 @@ def main(argv=None):
                 if len(data) > st["rx_max_b"]: st["rx_max_b"] = len(data)
                 if a.loss and random.random() < a.loss:
                     st["lost"] += 1; continue
+                if data[:2] == MAGIC and len(data) >= 4 and data[2] == PROTO and data[3] == T_FRAG:
+                    reasm = feed_frag(data, now)
+                    if reasm is None:
+                        st["badpeer"] += 1; warn("peer", "corrupt frag")
+                        continue
+                    if reasm is False:
+                        continue
+                    data = reasm
                 if data[:2] == MAGIC and len(data) >= 4 and data[2] == PROTO and data[3] in (T_SXW, T_SXI, T_SXC):
                     try: sx.feed(data, sx_send)
                     except (ValueError, KeyError, OSError, zlib.error, struct.error) as e: warn("sx", "save transfer: %r" % (e,))
@@ -357,8 +393,14 @@ def main(argv=None):
             tx_kbps = st["bytes"] / (1024.0 * dt_stat)
             rx_kbps = st["rx_bytes"] / (1024.0 * dt_stat)
             loss_pct = (100.0 * st["lost"] / (st["recv"] + st["lost"])) if (st["recv"] + st["lost"]) > 0 else 0.0
-            print("net.relay10 tx=%d tx_b=%d tx_kbps=%.1f max_b=%d over_mtu=%d rx=%d rx_b=%d rx_kbps=%.1f rx_max_b=%d rtt_ms=-1.0 loss_pct=%.1f dropped_test=%d stale=%d in_writes=%d send_err=%d bad_local=%d bad_peer=%d apps=%d npcs=%d"
-                  % (st["sent"], st["bytes"], tx_kbps, st["maxlen"], st["big"], st["recv"], st["rx_bytes"], rx_kbps, st["rx_max_b"], loss_pct, st["lost"], asm.stale, st["written"], st["senderr"], st["badlocal"], st["badpeer"], len(asm.apps), len(asm.npcs)), flush=True)
+            r10 = ("net.relay10 tx=%d tx_b=%d tx_kbps=%.1f max_b=%d rx=%d rx_b=%d rx_kbps=%.1f rx_max_b=%d rtt_ms=-1.0 loss_pct=%.1f iat_max_ms=0 jit_ms=0.0 stale=%d in_writes=%d apps=%d npcs=%d"
+                   % (st["sent"], st["bytes"], tx_kbps, st["maxlen"], st["recv"], st["rx_bytes"], rx_kbps, st["rx_max_b"], loss_pct, asm.stale, st["written"], len(asm.apps), len(asm.npcs)))
+            if st["big"]: r10 += " over_mtu=%d" % st["big"]
+            if st["senderr"]: r10 += " send_err=%d" % st["senderr"]
+            if st["badlocal"]: r10 += " bad_local=%d" % st["badlocal"]
+            if st["badpeer"]: r10 += " bad_peer=%d" % st["badpeer"]
+            if st["lost"]: r10 += " dropped_test=%d" % st["lost"]
+            print(r10, flush=True)
             if any(sx.stats.values()):
                 print("net.sx10 sent=%d recv=%d done=%d crc_bad=%d req=%d" % (sx.stats["sent"], sx.stats["recv"], sx.stats["done"], sx.stats["crcbad"], sx.stats["req"]), flush=True)
                 for k in sx.stats: sx.stats[k] = 0

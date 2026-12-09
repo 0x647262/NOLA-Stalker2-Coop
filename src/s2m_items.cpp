@@ -208,6 +208,7 @@ namespace s2m_items
             return o;
         }
         void LOG(const std::string& s) { E().log(s); }
+        void LOGD(const std::string& s) { E().log(nola::LogLevel::Debug, s); }
         void LOGW(const std::string& s) { E().log(nola::LogLevel::Warn, s); }
         void LOGE(const std::string& s) { E().log(nola::LogLevel::Error, s); }
         double NOW() { return E().now(); }
@@ -1598,7 +1599,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             T.list.push_back(key);
             ++T.gen;
             if (HOST()) E().appendText("taken.txt", key + "\n");
-            LOG("items.taken_add key=" + lf_q(key) + " total=" + std::to_string(T.list.size()));
+            LOGD("items.taken_add key=" + lf_q(key) + " total=" + std::to_string(T.list.size()));
             return true;
         }
         bool takenHas(const std::string& k) { return S().tk.loaded && S().tk.set.count(k) != 0; }
@@ -1686,10 +1687,10 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         }
 
         void qgClaim(const std::string& k, int pid);
-        void tIn(const std::string& k, int pid)
+        bool tIn(const std::string& k, int pid)
         {
-            if (k.compare(0, 3, "qc@") == 0) qgClaim(k, pid);
-            else if (!takenHas(k)) takenAdd(k);
+            if (k.compare(0, 3, "qc@") == 0) { qgClaim(k, pid); return false; }
+            return !takenHas(k) && takenAdd(k);
         }
         bool lsNoG(Obj o);
 
@@ -1774,14 +1775,16 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     L.corpses = join(r, "|");
                 }
                 std::string tk;
+                int tkAdded = 0;
                 if (MC())
                 {
                     for (int v = 0; v < E().views(); ++v)
                         if (PARTV("T", tk, v) && !tk.empty() && FON("taken"))
-                            for (auto& k : splitNE(tk, '|')) tIn(k, E().viewPid(v));
+                            for (auto& k : splitNE(tk, '|')) if (tIn(k, E().viewPid(v))) ++tkAdded;
                 }
                 else if (PART("T", tk) && !tk.empty() && FON("taken"))
-                    for (auto& k : splitNE(tk, '|')) tIn(k, -1);
+                    for (auto& k : splitNE(tk, '|')) if (tIn(k, -1)) ++tkAdded;
+                if (tkAdded > 0) LOG(sf("items.taken_sync count=%d total=%zu", tkAdded, st.tk.list.size()));
                 std::string q;
                 if (PART("Q", q))
                 {
@@ -1876,7 +1879,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (st.tk.cid && *st.tk.cid != xc) tkReset("host_campaign_changed:" + *st.tk.cid + "->" + xc);
                     st.tk.cid = xc;
                 }
-                for (auto& k : xk) if (!takenHas(k)) takenAdd(k);
+                int tkAdded = 0;
+                for (auto& k : xk) if (!takenHas(k) && takenAdd(k)) ++tkAdded;
+                if (tkAdded > 0) LOG(sf("items.taken_sync count=%d total=%zu", tkAdded, st.tk.list.size()));
                 bool down = E().keyDownG();
                 auto latch = E().keyLatch();
                 bool latched = latch && (now - *latch) < 1.0 && (!L.latchUsed || *L.latchUsed != *latch);
@@ -3004,7 +3009,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
         bool itemRemoveI(const std::string& kind, const std::string& a, const std::string& b, const std::string& c, bool hasC)
         {
             bool ok = itQueue(kind, a, b, c, hasC);
-            LOG(sf("items.itake_local ok=%d kind=%s a=%s b=%s c=%s queued=%d", ok ? 1 : 0, kind.c_str(), lf_q(a).c_str(), lf_q(b).c_str(), hasC ? lf_q(c).c_str() : "nil", (int)S().it.run.size()));
+            LOGD(sf("items.itake_local ok=%d kind=%s a=%s b=%s c=%s queued=%d", ok ? 1 : 0, kind.c_str(), lf_q(a).c_str(), lf_q(b).c_str(), hasC ? lf_q(c).c_str() : "nil", (int)S().it.run.size()));
             return ok;
         }
         void rmC(const std::string& sid, const std::string& it, long long n)
@@ -3483,6 +3488,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Ls& L = st.ls;
             if (!st.tk.loaded) return L;
             if (L.ix > st.tk.list.size()) L.ix = 0;
+            int loaded = 0;
             while (L.ix < st.tk.list.size())
             {
                 L.ix += 1;
@@ -3493,14 +3499,15 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     if (!L.canon.count(sid))
                     {
                         L.canon[sid] = lst;
+                        ++loaded;
                         auto m = L.mine.find(sid);
                         if (m != L.mine.end() && m->second == lst) L.done.insert(sid);
                         else
                         {
                             L.done.erase(sid);
-                            if (m != L.mine.end()) LOG("loot.ls_canon act=diff_from_mine sid=" + sid + " list=" + lf_q(lst));
+                            if (m != L.mine.end()) LOGD("loot.ls_canon act=diff_from_mine sid=" + sid + " list=" + lf_q(lst));
                         }
-                        LOG(sf("loot.ls_canon act=%s sid=%s list=%s", L.done.count(sid) ? "already_match" : "will_sync", sid.c_str(), lf_q(lst).c_str()));
+                        LOGD(sf("loot.ls_canon act=%s sid=%s list=%s", L.done.count(sid) ? "already_match" : "will_sync", sid.c_str(), lf_q(lst).c_str()));
                     }
                 }
                 else if (HOST())
@@ -3517,6 +3524,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     }
                 }
             }
+            if (loaded > 0) LOG(sf("loot.ls_loaded count=%d total=%zu", loaded, L.canon.size()));
             return L;
         }
         Counts lsTarget(const std::string& sid, std::vector<std::string>& keys)

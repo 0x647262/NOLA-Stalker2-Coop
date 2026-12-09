@@ -1551,20 +1551,22 @@ std::string Session::outHc() {
                 std::snprintf(b, sizeof b, "session.hc_tx act=omit len_b=%zu omit_s=%.1f key_gap_s=%.1f st=%lld", cur.size(), now - hc_.lastSentAt, keyGap, st);
             else
                 std::snprintf(b, sizeof b, "session.hc_tx act=omit len_b=%zu omit_s=%.1f key_gap_s=%.1f", cur.size(), now - hc_.lastSentAt, keyGap);
-            log(b);
+            env_.log(nola::LogLevel::Debug, b);
         }
         return {};
     }
+    const bool initial = hc_.lastSent.empty();
     const bool changed = cur != hc_.lastSent;
     const double fullGap = hc_.lastFullAt < 0 ? 0.0 : (now - hc_.lastFullAt);
     hc_.lastFullAt = now;
     hc_.lastSent = cur;
     hc_.lastSentAt = now;
-    if (hc_.omitN || forced)
+    if (hc_.omitN || forced || changed)
     {
-        if (nola::diag::enabled())
+        const bool important = initial || changed;
+        if (important || nola::diag::enabled())
         {
-            const char* reason = forced ? "session" : (changed ? "change" : "keyframe");
+            const char* reason = initial ? "initial" : (changed ? "changed" : (forced ? "session" : "keyframe"));
             long long st = 0;
             const bool hasSt = sentinelLocal(env_.wallMs(), st);
             char b[240];
@@ -1574,7 +1576,7 @@ std::string Session::outHc() {
             else
                 std::snprintf(b, sizeof b, "session.hc_tx act=keyframe why=%s len_b=%zu omit_n=%llu gap_s=%.1f", reason, cur.size(),
                               (unsigned long long)hc_.omitN, fullGap);
-            log(b);
+            env_.log(important ? nola::LogLevel::Info : nola::LogLevel::Debug, b);
         }
         hc_.omitN = 0;
     }

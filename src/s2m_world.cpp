@@ -1112,7 +1112,7 @@ World::DCls World::dg_info(Ref o, const std::string& name)
 std::string World::dobj_hide(Ref o)
 {
     bool ok = env_.call(o, "SetActorHiddenInGame", {Arg::boolean(true)}) && env_.call(o, "SetActorEnableCollision", {Arg::boolean(false)});
-    return fmt("act=hide ok=%d", ok ? 1 : 0);
+    return fmt("act=hide act_ok=%d", ok ? 1 : 0);
 }
 
 bool World::dobj_hidden(Ref o)
@@ -1152,7 +1152,7 @@ std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double
         Ref comp, mesh = env_.asset(e.mesh_asset.c_str());
         if (mesh && env_.prop_obj(o, "StaticMeshComponent", comp) && env_.valid(comp))
             ok = env_.call(comp, "SetStaticMesh", {Arg::object(mesh)});
-        r.push_back(fmt("act=mesh ok=%d", ok ? 1 : 0));
+        r.push_back(fmt("act=mesh act_ok=%d", ok ? 1 : 0));
     }
     else if (k == "physics")
     {
@@ -1160,7 +1160,7 @@ std::string World::dg_replay(Ref o, const DCls& c, std::optional<int> ph, double
         Ref comp;
         if (env_.prop_obj(o, "StaticMeshComponent", comp) && env_.valid(comp))
             ok = env_.call(comp, "SetSimulatePhysics", {Arg::boolean(true)});
-        r.push_back(fmt("act=physics ok=%d", ok ? 1 : 0));
+        r.push_back(fmt("act=physics act_ok=%d", ok ? 1 : 0));
     }
     else if (!ph) r.push_back(dobj_hide(o));
     std::string out = "mode=replay";
@@ -1219,7 +1219,7 @@ std::string World::dg_apply(Ref o, const std::string& name, const std::string& k
             p.ph = ph;
             B.pend[name] = p;
             B.quiet[name] = now + quiet;
-            return "kind=" + c.k + " act=sda ok=1 check_s=2";
+            return "kind=" + c.k + " act=sda act_ok=1 check_s=2";
         }
         env_.log("world.dobj_sda ok=0 act=fallback_replay");
     }

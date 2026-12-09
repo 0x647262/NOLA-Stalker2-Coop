@@ -241,8 +241,12 @@ def test_loss_reorder():
 def test_stats_format():
     a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
     b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
-    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ over_mtu=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ (?:.* )?dropped_test=\d+ stale=\d+ in_writes=\d+ send_err=\d+ bad_local=\d+ bad_peer=\d+ apps=\d+ npcs=\d+$", re.M)
-    check("stats line format py/cpp identical shape", bool(rx.search(a)) and bool(rx.search(b)))
+    rx = re.compile(r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$", re.M)
+    ma, mb = rx.search(a), rx.search(b)
+    omitted_zeros = all(tok not in (mb.group(0) if mb else "") for tok in ("over_mtu=0", "tag_drop=0", "frag_tx=0", "send_err=0", "bad_local=0", "bad_peer=0"))
+    has_drop = bool(ma and "dropped_test=" in ma.group(0) and mb and "dropped_test=" in mb.group(0))
+    check("stats line format py/cpp compact shape", bool(ma) and bool(mb) and omitted_zeros and has_drop,
+          "py=%s | cpp=%s" % (ma.group(0) if ma else "none", mb.group(0) if mb else "none"))
 
 
 def sx_run(kh, kc, tag, loss, size, late_pkg):

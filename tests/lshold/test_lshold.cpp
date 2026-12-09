@@ -1,4 +1,5 @@
 #include "s2m_lshold_logic.h"
+#include <limits>
 #include <string>
 #include "s2m_solo_logic.h"
 #include "s2m_wpkg.h"
@@ -92,6 +93,44 @@ int main()
     count_pass(pc, true, kAutoType, false);
     count_pass(pc, true, kAutoType, true);
     check(pc.asked == 2 && pc.allowed == 1, "pass window counts CanSaveNow(Auto) asked/allowed");
+
+    // M5.1 override_pos eligibility predicate (must not require peer.live during loading screen)
+    auto ov_base = [] {
+        lsh::OverridePosInput in;
+        in.ok = true;
+        in.has_pos = true;
+        in.recv = 100.0;
+        in.now = 104.5;
+        in.x = 405000.0;
+        in.y = 540000.0;
+        in.z = 1200.0;
+        return in;
+    };
+    check(lsh::override_pos_ok(ov_base()), "M5.1 override_pos: fresh snapshot with ok+has_pos activates even when peer.live=false");
+    { auto in = ov_base(); in.now = 100.0; check(lsh::override_pos_ok(in), "M5.1 override_pos: zero age (now == recv) is fresh"); }
+    { auto in = ov_base(); in.now = 114.99; check(lsh::override_pos_ok(in), "M5.1 override_pos: 14.99s age is still fresh"); }
+    { auto in = ov_base(); in.now = 115.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: >= 15s age is stale"); }
+    { auto in = ov_base(); in.now = 130.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: 30s age is stale"); }
+    { auto in = ov_base(); in.now = 99.5; check(!lsh::override_pos_ok(in), "M5.1 override_pos: negative age rejected"); }
+    { auto in = ov_base(); in.recv = -1.0; in.now = 5.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: uninitialized recv=-1 rejected even when now-recv < 15"); }
+    { auto in = ov_base(); in.ok = false; check(!lsh::override_pos_ok(in), "M5.1 override_pos: !sn.ok rejected"); }
+    { auto in = ov_base(); in.has_pos = false; check(!lsh::override_pos_ok(in), "M5.1 override_pos: !sn.has_pos rejected"); }
+    {
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        { auto in = ov_base(); in.x = qnan; check(!lsh::override_pos_ok(in), "M5.1 override_pos: NaN x rejected"); }
+        { auto in = ov_base(); in.y = inf; check(!lsh::override_pos_ok(in), "M5.1 override_pos: +Inf y rejected"); }
+        { auto in = ov_base(); in.z = -inf; check(!lsh::override_pos_ok(in), "M5.1 override_pos: -Inf z rejected"); }
+        { auto in = ov_base(); in.now = qnan; check(!lsh::override_pos_ok(in), "M5.1 override_pos: NaN now rejected"); }
+        { auto in = ov_base(); in.recv = inf; check(!lsh::override_pos_ok(in), "M5.1 override_pos: Inf recv rejected"); }
+    }
+    { auto in = ov_base(); in.x = 5000000.0; in.y = -5000000.0; in.z = -20000.0; check(lsh::override_pos_ok(in), "M5.1 override_pos: exact world min/xy bounds accepted"); }
+    { auto in = ov_base(); in.z = 1000000.0; check(lsh::override_pos_ok(in), "M5.1 override_pos: exact world zMax bound accepted"); }
+    { auto in = ov_base(); in.x = 5000001.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: x > kzxy rejected"); }
+    { auto in = ov_base(); in.y = -5000001.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: y < -kzxy rejected"); }
+    { auto in = ov_base(); in.z = -20001.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: z < killz rejected"); }
+    { auto in = ov_base(); in.z = 1000001.0; check(!lsh::override_pos_ok(in), "M5.1 override_pos: z > kztop rejected"); }
+
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

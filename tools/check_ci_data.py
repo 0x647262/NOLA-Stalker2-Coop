@@ -1,3 +1,4 @@
+import importlib.util
 import math
 import os
 import re
@@ -7,6 +8,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 TOOLS = os.path.join(ROOT, "tools")
+TESTS = os.path.join(ROOT, "tests")
+
+LINT_EXPECT_SKIP = set()
 
 FLAGS_COLS = ("key", "type", "default", "role_host", "role_client", "scope", "hc")
 FLAGS_SCOPES = ("dev", "internal", "user")
@@ -136,12 +140,47 @@ def check_gen_texts():
     return []
 
 
+def check_logfmt_lint():
+    script = os.path.join(TOOLS, "log_audit.py")
+    spec = importlib.util.spec_from_file_location("log_audit", script)
+    if spec is None or spec.loader is None:
+        return ["unable to load %s" % script]
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+
+    files = []
+    if os.path.isdir(TESTS):
+        for root, dirs, names in os.walk(TESTS):
+            dirs[:] = sorted(d for d in dirs if d not in ("out", "build", ".run"))
+            for fn in sorted(names):
+                if not fn.endswith(".expect"):
+                    continue
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, TESTS).replace("\\", "/")
+                if rel in LINT_EXPECT_SKIP:
+                    continue
+                files.append((rel, full))
+
+    errs = []
+    checked_lines = 0
+    for rel, full in files:
+        n, viols = mod.lint_file(full)
+        checked_lines += n
+        for v in viols:
+            errs.append("logfmt %s:%d [%s:%s] %s" % (rel, v.lineno, v.kind, v.detail, v.line[:120]))
+    if not errs:
+        print("PASS logfmt_lint: %d .expect files, %d LOG lines valid" % (len(files), checked_lines))
+    return errs
+
+
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_gen_x0_data())
     errs.extend(check_gen_texts())
+    errs.extend(check_logfmt_lint())
     if errs:
         for e in errs:
             print("FAIL %s" % e, file=sys.stderr)

@@ -263,11 +263,17 @@ namespace
         g_h.del = Del{};
         g_h.raw = Arr{};
         x0::logf("lshold.release seq=%d how=%s held_s=%.1f raw_b=%d", g_n, how, held, a.num);
+        const auto deserT0 = std::chrono::steady_clock::now();
         g_pass = true;
+        // Synchronous UE5 save deserialization (~21 MB on loading screen) runs inside save/lshold;
+        // suppress spurious perf.stall attribution and log deser_ms + expected_stall=1 instead.
+        x0::suppress_stall_frame();
         reinterpret_cast<GateFn>(g_tramp)(d, g_h.code, &a);
+        x0::suppress_stall_frame();
         g_pass = false;
+        const double deserMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - deserT0).count();
         del_free(d);
-        x0::logf("lshold.deserialized seq=%d", g_n);
+        x0::logf("lshold.deserialized seq=%d raw_b=%d deser_ms=%.1f expected_stall=1", g_n, a.num, deserMs);
     }
 
     void release_stock(const std::string& why)
@@ -403,15 +409,26 @@ namespace
             qSids.insert(ql.begin(), ql.end());
         }
         const x0::Snap& sn = x0::remote(0);
-        const bool hasOverridePos = x0::peer(0).live && sn.ok && sn.has_pos &&
-                                    std::isfinite(sn.x) && std::isfinite(sn.y) && std::isfinite(sn.z) &&
-                                    x0::in_world(sn.x, sn.y, sn.z);
+        const double now = x0::now();
+        lsh::OverridePosInput ovIn;
+        ovIn.ok = sn.ok;
+        ovIn.has_pos = sn.has_pos;
+        ovIn.recv = sn.recv;
+        ovIn.now = now;
+        ovIn.x = sn.x;
+        ovIn.y = sn.y;
+        ovIn.z = sn.z;
+        ovIn.xyMax = x0::fd("kzxy", 5000000.0);
+        ovIn.zMin = x0::fd("killz", -20000.0);
+        ovIn.zMax = x0::fd("kztop", 1000000.0);
+        const bool hasOverridePos = lsh::override_pos_ok(ovIn);
+        const double snAge = sn.recv >= 0.0 ? (now - sn.recv) : -1.0;
         const float ovX = hasOverridePos ? static_cast<float>(sn.x) : 0.0f;
         const float ovY = hasOverridePos ? static_cast<float>(sn.y) : 0.0f;
         const float ovZ = hasOverridePos ? static_cast<float>(sn.z) : 0.0f;
-        x0::logf("lshold.pkg_recv id=%s mode=%s hs=%d kh=%d cid=%s pkg_b=%zu cli_cid=%s cli_n=%d keep_pos=%d override_pos=%d",
+        x0::logf("lshold.pkg_recv id=%s mode=%s hs=%d kh=%d cid=%s pkg_b=%zu cli_cid=%s cli_n=%d keep_pos=%d override_pos=%d sn_age_s=%.1f",
                  k.id.c_str(), g_h.fresh ? "host_player" : "splice", k.hs, k.kh, g_h.cid.c_str(), k.data.size(),
-                 a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, hasOverridePos ? 1 : 0);
+                 a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, hasOverridePos ? 1 : 0, snAge);
         std::thread nw(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids),
                        hasOverridePos, ovX, ovY, ovZ);
         {

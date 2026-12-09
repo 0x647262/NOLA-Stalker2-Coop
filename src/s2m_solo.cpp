@@ -548,7 +548,7 @@ namespace
         g_sw.cursor = end;
         if (g_sw.cursor < g_md.size())
         {
-            x0::logf("solo.sweep_chunk when=%s from=%d to=%d total=%d ms=%.1f", when, (int)(end - budget), (int)end, (int)g_md.size(), ms);
+            x0::logf(x0::LogLevel::Debug, "solo.sweep_chunk when=%s from=%d to=%d total=%d ms=%.1f", when, (int)(end - budget), (int)end, (int)g_md.size(), ms);
             return false;
         }
         g_sw.cursor = 0;

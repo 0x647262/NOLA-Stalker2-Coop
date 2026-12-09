@@ -483,7 +483,6 @@ natwpnlocal	i	1			internal	0
 natwpnsid	i	1			internal	0
 ndlos	i	1			internal	0
 ndlosr	f	12000			internal	0
-net	s	auto			user	0
 netdx	f	0			dev	0
 netfiles	i	0			dev	0
 netlisten	i	0			user	0

@@ -382,4 +382,5 @@ namespace x0
     void dll_register_lua(void* lua_state_wrapper);
     void dll_unreal_init();
     void dll_lua_mod_started(const wchar_t* mod_name);
+    void suppress_stall_frame();
 }

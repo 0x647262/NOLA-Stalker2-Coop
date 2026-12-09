@@ -4,6 +4,7 @@
 Usage:
     python tools/log_audit.py path/to/host/UE4SS.log [path/to/client/UE4SS.log ...]
     python tools/log_audit.py --top 10 UE4SS.log
+    python tools/log_audit.py --lint UE4SS.log [tests/items/scen_cpp/98_cs1_deposit.expect ...]
     python tools/log_audit.py --self-test
 
 Parses canonical NOLA logfmt lines:
@@ -17,9 +18,14 @@ Supported telemetry events:
   - net.relay10      relay throughput, MTU, loss, fragmentation, jitter
   - net.rel10        reliable channel pending, resends, recovery, drops
   - net.sdr30        Steam SDR ping, local/remote quality, connection state
+  - net.sx / lshold  join save transfer duration/rate/dups & load-screen hold
+  - body.armor_*     local armor snapshot & peer armor redress
+  - vault.*          vault restore / upload outcomes
+  - session.mod      mod manifest match / mismatch
   - clock.sync       RTT, offset, jitter, wall skew
   - role.switch      runtime host/client role transitions
   - WARN / ERR       aggregated by <mod>.<event>
+  - LOGFMT LINT      non-logfmt lines & duplicate keys
 """
 
 from __future__ import annotations
@@ -34,9 +40,142 @@ from typing import Iterable
 
 
 RE_TS = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s*")
+RE_NOLA_PREFIX = re.compile(r"\[NOLA:([A-Za-z0-9_]+)\]\s+(?:\[(DBG|WARN|ERR)\]\s+)?(.*)$")
+RE_EXPECT_LOG = re.compile(r"^(?:(?:h|c\d+)\s+)?LOG\s+(.*)$")
+RE_EVENT_BODY = re.compile(r"^([a-z][a-z0-9_]*\.[a-z0-9_]+)(?:\s+(.*))?$")
+RE_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 RE_ENVELOPE = re.compile(
     r"\[NOLA:([A-Za-z0-9_]+)\]\s+(?:\[(DBG|WARN|ERR)\]\s+)?([a-z][a-z0-9_]*\.[a-z0-9_]+)(?:\s+(.*))?$"
 )
+
+
+@dataclass
+class LintViolation:
+    path: str
+    lineno: int
+    kind: str  # "non_logfmt" | "duplicate_key"
+    detail: str
+    event: str = ""
+    line: str = ""
+
+
+def parse_logfmt_strict(rest: str) -> tuple[dict[str, str], list[str], str | None]:
+    """Parse logfmt k=v pairs strictly, returning (kv, dup_keys, syntax_err)."""
+    out: dict[str, str] = {}
+    dups: list[str] = []
+    seen: set[str] = set()
+    n = len(rest)
+    i = 0
+    while i < n:
+        while i < n and rest[i] in " \t":
+            i += 1
+        if i >= n:
+            break
+        ks = i
+        while i < n and rest[i] not in "= \t":
+            i += 1
+        key = rest[ks:i]
+        if not key or i >= n or rest[i] != "=":
+            tok = rest[ks : min(n, ks + 32)].split()[0] if ks < n else ""
+            return out, dups, f"bare_token={tok!r}"
+        if not RE_KEY.match(key):
+            return out, dups, f"bad_key={key!r}"
+        i += 1  # skip '='
+        if i < n and rest[i] == '"':
+            i += 1
+            buf: list[str] = []
+            closed = False
+            while i < n:
+                ch = rest[i]
+                if ch == "\\" and i + 1 < n:
+                    nxt = rest[i + 1]
+                    if nxt == "n":
+                        buf.append("\n")
+                    elif nxt == "r":
+                        buf.append("\r")
+                    elif nxt == "t":
+                        buf.append("\t")
+                    else:
+                        buf.append(nxt)
+                    i += 2
+                    continue
+                if ch == '"':
+                    i += 1
+                    closed = True
+                    break
+                buf.append(ch)
+                i += 1
+            if not closed:
+                return out, dups, f"unclosed_quote={key}"
+            if i < n and rest[i] not in " \t":
+                return out, dups, f"trailing_after_quote={key}"
+            val = "".join(buf)
+        else:
+            vs = i
+            while i < n and rest[i] not in " \t":
+                i += 1
+            if i == vs:
+                return out, dups, f"empty_value={key}"
+            val = rest[vs:i]
+        if key in seen and key not in dups:
+            dups.append(key)
+        seen.add(key)
+        out[key] = val
+    return out, dups, None
+
+
+def lint_body(body: str, path: str, lineno: int, raw_line: str) -> LintViolation | None:
+    """Validate `<mod>.<event> [k=v ...]` logfmt payload (syntax + unique keys)."""
+    em = RE_EVENT_BODY.match(body)
+    if not em:
+        return LintViolation(path=path, lineno=lineno, kind="non_logfmt", detail="missing_or_invalid_event", line=raw_line)
+    event = em.group(1)
+    rest = em.group(2) or ""
+    _, dups, err = parse_logfmt_strict(rest)
+    if err is not None:
+        return LintViolation(path=path, lineno=lineno, kind="non_logfmt", detail=err, event=event, line=raw_line)
+    if dups:
+        return LintViolation(
+            path=path,
+            lineno=lineno,
+            kind="duplicate_key",
+            detail="dup=" + ",".join(dups),
+            event=event,
+            line=raw_line,
+        )
+    return None
+
+
+def lint_lines(lines: Iterable[str], path: str = "<memory>", expect_mode: bool = False) -> tuple[int, list[LintViolation]]:
+    """Lint NOLA logfmt lines in UE4SS.log or test `.expect` format.
+
+    Returns (checked_lines, violations).
+    """
+    checked = 0
+    violations: list[LintViolation] = []
+    for lineno, raw in enumerate(lines, 1):
+        s = raw.rstrip("\r\n")
+        body: str | None = None
+        nm = RE_NOLA_PREFIX.search(s)
+        if nm:
+            body = nm.group(3)
+        elif expect_mode:
+            lm = RE_EXPECT_LOG.match(s)
+            if lm:
+                body = lm.group(1)
+        if body is None:
+            continue
+        checked += 1
+        v = lint_body(body, path, lineno, s)
+        if v is not None:
+            violations.append(v)
+    return checked, violations
+
+
+def lint_file(path: str) -> tuple[int, list[LintViolation]]:
+    expect_mode = path.endswith(".expect")
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return lint_lines(f, path=path, expect_mode=expect_mode)
 
 
 def tokenize_logfmt(rest: str) -> dict[str, str]:
@@ -229,6 +368,43 @@ class PeerDigest:
     sdr_min_q_remote: float | None = None
     sdr_states: Counter = field(default_factory=Counter)
 
+    sx_pkg_ready: int = 0
+    sx_pkg_ready_max_b: int = 0
+    sx_complete: list[tuple[int, float, float, int, int]] = field(default_factory=list)
+    sx_stalled: int = 0
+    sx_crc_bad: int = 0
+    sx10_dup_max: int = 0
+    sx10_crc_retry_max: int = 0
+    lshold_pkg_recv: int = 0
+    lshold_pkg_max_b: int = 0
+    lshold_modes: Counter = field(default_factory=Counter)
+    lshold_releases: int = 0
+    lshold_held_max_s: float = 0.0
+    lshold_hows: Counter = field(default_factory=Counter)
+
+    armor_local_n: int = 0
+    armor_local_last: str = ""
+    armor_redress_ok: int = 0
+    armor_redress_fail: int = 0
+    armor_redress_gen: str = ""
+    vault_restore_ok: int = 0
+    vault_restore_fail: int = 0
+    vault_restore_tx: int = 0
+    vault_restore_fails: Counter = field(default_factory=Counter)
+    vault_upload_ok: int = 0
+    vault_upload_fail: int = 0
+    vault_upload_start: int = 0
+    session_mod_ok: int = 0
+    session_mod_fail: int = 0
+    session_mod_whys: Counter = field(default_factory=Counter)
+    session_mod_manifest: str = ""
+
+    event_counts: Counter = field(default_factory=Counter)
+    lint_non_logfmt: int = 0
+    lint_dup_keys: int = 0
+    lint_dup_events: Counter = field(default_factory=Counter)
+    lint_samples: list[LintViolation] = field(default_factory=list)
+
     lvl_counts: Counter = field(default_factory=Counter)
     warn_events: Counter = field(default_factory=Counter)
     err_events: Counter = field(default_factory=Counter)
@@ -236,16 +412,40 @@ class PeerDigest:
 
 def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
     d = PeerDigest(path=path)
-    for raw in lines:
+    for lineno, raw in enumerate(lines, 1):
         d.lines += 1
-        parsed = parse_line(raw.rstrip("\r\n"))
-        if parsed is None:
+        s = raw.rstrip("\r\n")
+        nm = RE_NOLA_PREFIX.search(s)
+        if not nm:
             continue
-        ts, role, lvl, event, kv = parsed
+        ts = ""
+        tm = RE_TS.match(s)
+        if tm:
+            ts = tm.group(1)
+        role = nm.group(1)
+        lvl = nm.group(2) or "INF"
+        body = nm.group(3)
         d.nola_lines += 1
         if d.role == "unknown":
             d.role = role
         d.lvl_counts[lvl] += 1
+
+        lv = lint_body(body, path, lineno, s)
+        if lv is not None:
+            if lv.kind == "non_logfmt":
+                d.lint_non_logfmt += 1
+            elif lv.kind == "duplicate_key":
+                d.lint_dup_keys += 1
+                d.lint_dup_events[f"{lv.event}({lv.detail})"] += 1
+            if len(d.lint_samples) < 20:
+                d.lint_samples.append(lv)
+
+        em = RE_EVENT_BODY.match(body)
+        if not em:
+            continue
+        event = em.group(1)
+        kv = tokenize_logfmt(em.group(2) or "")
+        d.event_counts[event] += 1
         if lvl == "WARN":
             d.warn_events[event] += 1
         elif lvl == "ERR":
@@ -386,6 +586,73 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
             st = kv.get("state")
             if st:
                 d.sdr_states[st] += 1
+        elif event == "net.sx":
+            act = kv.get("act", "")
+            if act == "pkg_ready":
+                d.sx_pkg_ready += 1
+                d.sx_pkg_ready_max_b = max(d.sx_pkg_ready_max_b, _int(kv, "size_b"))
+            elif act == "complete":
+                d.sx_complete.append((
+                    _int(kv, "size_b"),
+                    _float(kv, "dur_s"),
+                    _float(kv, "rate_kbps"),
+                    _int(kv, "dup"),
+                    _int(kv, "crc_retry"),
+                ))
+            elif act == "stalled":
+                d.sx_stalled += 1
+            elif act == "crc_bad":
+                d.sx_crc_bad += 1
+        elif event == "net.sx10":
+            d.sx10_dup_max = max(d.sx10_dup_max, _int(kv, "dup"))
+            d.sx10_crc_retry_max = max(d.sx10_crc_retry_max, _int(kv, "crc_retry"))
+        elif event == "lshold.pkg_recv":
+            d.lshold_pkg_recv += 1
+            d.lshold_pkg_max_b = max(d.lshold_pkg_max_b, _int(kv, "pkg_b"))
+            mode = kv.get("mode", "")
+            if mode:
+                d.lshold_modes[mode] += 1
+        elif event == "lshold.release":
+            d.lshold_releases += 1
+            d.lshold_held_max_s = max(d.lshold_held_max_s, _float(kv, "held_s"))
+            how = kv.get("how", "")
+            if how:
+                d.lshold_hows[how] += 1
+        elif event == "body.armor_local":
+            d.armor_local_n += 1
+            d.armor_local_last = kv.get("eq", "")
+        elif event == "body.armor_redress":
+            if kv.get("ok") == "1":
+                d.armor_redress_ok += 1
+            elif kv.get("ok") == "0":
+                d.armor_redress_fail += 1
+            gen = kv.get("gen", "")
+            if gen:
+                d.armor_redress_gen = gen
+        elif event == "vault.restore":
+            if kv.get("ok") == "1":
+                d.vault_restore_ok += 1
+            elif kv.get("ok") == "0":
+                d.vault_restore_fail += 1
+                d.vault_restore_fails[kv.get("why") or kv.get("act") or "unknown"] += 1
+        elif event == "vault.restore_tx":
+            if kv.get("ok") == "1":
+                d.vault_restore_tx += 1
+        elif event == "vault.upload":
+            if kv.get("ok") == "1":
+                d.vault_upload_ok += 1
+            elif kv.get("ok") == "0":
+                d.vault_upload_fail += 1
+            elif kv.get("act") == "start":
+                d.vault_upload_start += 1
+        elif event == "session.mod":
+            if kv.get("ok") == "1":
+                d.session_mod_ok += 1
+                if kv.get("manifest"):
+                    d.session_mod_manifest = kv["manifest"]
+            elif kv.get("ok") == "0":
+                d.session_mod_fail += 1
+                d.session_mod_whys[kv.get("why", "unknown")] += 1
     return d
 
 
@@ -485,6 +752,60 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         st_s = ",".join(f"{k}:{v}" for k, v in d.sdr_states.most_common())
         print(f"STEAM SDR: {ping_s} min_qual={ql_s}/{qr_s} states={st_s}")
 
+    join_parts: list[str] = []
+    if d.sx_complete:
+        tot_b = sum(x[0] for x in d.sx_complete)
+        tot_s = sum(x[1] for x in d.sx_complete)
+        max_rate = max(x[2] for x in d.sx_complete)
+        tot_dup = sum(x[3] for x in d.sx_complete)
+        tot_crc = sum(x[4] for x in d.sx_complete)
+        join_parts.append(
+            f"sx_complete={len(d.sx_complete)} ({tot_b / (1024 * 1024):.2f}MB dur={tot_s:.2f}s max_rate={max_rate:.1f}KB/s dup={tot_dup} crc_retry={tot_crc})"
+        )
+    if d.sx_pkg_ready:
+        join_parts.append(f"sx_pkg_ready={d.sx_pkg_ready} (max={d.sx_pkg_ready_max_b / (1024 * 1024):.2f}MB)")
+    if d.sx_stalled or d.sx_crc_bad:
+        join_parts.append(f"sx_stalled={d.sx_stalled} sx_crc_bad={d.sx_crc_bad}")
+    if not d.sx_complete and (d.sx10_dup_max or d.sx10_crc_retry_max):
+        join_parts.append(f"sx10_dup={d.sx10_dup_max} sx10_crc_retry={d.sx10_crc_retry_max}")
+    if d.lshold_pkg_recv or d.lshold_releases:
+        modes = ",".join(f"{k}:{v}" for k, v in d.lshold_modes.most_common()) or "-"
+        hows = ",".join(f"{k}:{v}" for k, v in d.lshold_hows.most_common()) or "-"
+        join_parts.append(
+            f"lshold pkg_recv={d.lshold_pkg_recv} (modes={modes} max={d.lshold_pkg_max_b / (1024 * 1024):.2f}MB) "
+            f"release={d.lshold_releases} (how={hows} max_held={d.lshold_held_max_s:.1f}s)"
+        )
+    if join_parts:
+        print("JOIN / TRANSFER: " + " | ".join(join_parts))
+
+    gv_parts: list[str] = []
+    if d.armor_local_n or d.armor_redress_ok or d.armor_redress_fail:
+        gen_s = f" gen={d.armor_redress_gen}" if d.armor_redress_gen else ""
+        gv_parts.append(f"armor local={d.armor_local_n} redress={d.armor_redress_ok}ok/{d.armor_redress_fail}fail{gen_s}")
+    if d.vault_restore_ok or d.vault_restore_fail or d.vault_restore_tx or d.vault_upload_ok or d.vault_upload_fail or d.vault_upload_start:
+        v_fail = (
+            " [" + ",".join(f"{k}:{v}" for k, v in d.vault_restore_fails.most_common(3)) + "]"
+            if d.vault_restore_fails
+            else ""
+        )
+        gv_parts.append(
+            f"vault restore={d.vault_restore_ok}ok/{d.vault_restore_fail}fail{v_fail} tx={d.vault_restore_tx} "
+            f"upload={d.vault_upload_ok}ok/{d.vault_upload_fail}fail"
+        )
+    if d.session_mod_ok or d.session_mod_fail:
+        if d.session_mod_fail:
+            whys = ",".join(f"{k}:{v}" for k, v in d.session_mod_whys.most_common())
+            gv_parts.append(f"session.mod match={d.session_mod_ok} mismatch={d.session_mod_fail} ({whys})")
+        else:
+            mf = f" manifest={d.session_mod_manifest}" if d.session_mod_manifest else ""
+            gv_parts.append(f"session.mod match={d.session_mod_ok} mismatch=0{mf}")
+    if gv_parts:
+        print("GAMEPLAY / VISUAL: " + " | ".join(gv_parts))
+
+    if d.event_counts:
+        top5 = ", ".join(f"{k}={v}" for k, v in d.event_counts.most_common(5))
+        print(f"TOP EVENTS (volume): {top5}")
+
     if d.lvl_counts:
         parts = [f"{k}={d.lvl_counts[k]}" for k in ("ERR", "WARN", "INF", "DBG") if d.lvl_counts[k]]
         if parts:
@@ -493,6 +814,13 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         print("ERRORS BY EVENT: " + ", ".join(f"{k}={v}" for k, v in d.err_events.most_common(10)))
     if d.warn_events:
         print("WARNINGS BY EVENT: " + ", ".join(f"{k}={v}" for k, v in d.warn_events.most_common(10)))
+    if d.lint_non_logfmt or d.lint_dup_keys:
+        dup_s = ""
+        if d.lint_dup_events:
+            dup_s = " [" + ", ".join(f"{k}x{v}" for k, v in d.lint_dup_events.most_common(5)) + "]"
+        print(f"LOGFMT LINT: non_logfmt={d.lint_non_logfmt} duplicate_key={d.lint_dup_keys}{dup_s}")
+        for lv in d.lint_samples[:top_n]:
+            print(f"  L{lv.lineno} [{lv.kind}:{lv.detail}] {lv.line[:140]}")
 
 
 def self_test() -> int:
@@ -507,6 +835,15 @@ def self_test() -> int:
         '[2026-12-08 20:01:10.000] [NOLA:host] net.relay10 tx=500 tx_b=120000 tx_kbps=11.7 max_b=980 over_mtu=2 rx=480 rx_b=95000 rx_kbps=9.3 rx_max_b=870 rtt_ms=26.4 loss_pct=1.2 tag_drop=3 frag_tx=4 frag_tx_dg=8 frag_rx=5 frag_drop=1 hdr_lost=6 coal=7 iat_max_ms=55 jit_ms=3.5',
         '[2026-12-08 20:01:10.100] [NOLA:host] net.rel10 pend=4 resend=2 rx_recover=1 dup=3 drop=1 ack_rx=50 ack_tx=48 unapplied=2 last_err="ack \\"timeout\\""',
         '[2026-12-08 20:01:30.000] [NOLA:host] net.sdr30 ping_ms=34 quality_local=0.98 quality_remote=0.95 state=connected peer=76561198000000002',
+        '[2026-12-08 20:01:30.200] [NOLA:host] net.sx act=pkg_ready req=91796770242518 size_b=4992740 asking=1',
+        '[2026-12-08 20:01:30.500] [NOLA:host] net.sx act=complete req=91796770242518 size_b=4992740 dur_s=4.20 rate_kbps=1160.8 dup=2 crc_retry=1',
+        '[2026-12-08 20:01:30.600] [NOLA:host] lshold.pkg_recv id=91796770242518 mode=join hs=1 kh=0 cid=ABCD pkg_b=4992740 cli_cid=EFGH cli_n=0 keep_pos=0 override_pos=0',
+        '[2026-12-08 20:01:30.700] [NOLA:host] lshold.release seq=1 how=load_done held_s=6.5 raw_b=4096',
+        '[2026-12-08 20:01:30.800] [NOLA:host] body.armor_local eq="5=Light_Neutral_Helmet,6=Nasos_Neutral_Armor"',
+        '[2026-12-08 20:01:30.900] [NOLA:host] body.armor_redress ok=1 eq="5=Light_Neutral_Helmet" gen=STA_01_a_MeshGenerator meshes_before=9 meshes_after=9 pid=1',
+        '[2026-12-08 20:01:30.950] [NOLA:host] vault.restore ok=1 src=host save=abc12345 worn=2/2 created=5 fail=0 wiped=3 wipe_fail=0 unreq=0 kept_q=1 money_from=0 money_to=5000',
+        '[2026-12-08 20:01:30.960] [NOLA:host] vault.upload ok=1 seq=7 save=abc12345 chunks=3',
+        '[2026-12-08 20:01:30.970] [NOLA:host] session.mod ok=1 pid=1 view=0 manifest=1,xxh64,203,F3E3F7CBD320A162',
         '[2026-12-08 20:01:31.000] [NOLA:host] [DBG] net.diag act=x1_tags view=0 len_b=128 tags=4',
         '[2026-12-08 20:01:32.000] [NOLA:host] [ERR] net.err act=wsa_init err=wsastartup_failed',
         '[2026-12-08 20:01:33.000] [NOLA:host] [WARN] steam.fail ok=0 why=user_not_ready wait_s=60',
@@ -515,7 +852,7 @@ def self_test() -> int:
     d = parse_lines(sample, path="self_test.log")
     assert d.role == "host", d.role
     assert d.lines == len(sample) and d.nola_lines == len(sample) - 1
-    assert d.lvl_counts["INF"] == 9, d.lvl_counts
+    assert d.lvl_counts["INF"] == 18, d.lvl_counts
     assert d.lvl_counts["DBG"] == 1, d.lvl_counts
     assert d.lvl_counts["WARN"] == 2, d.lvl_counts
     assert d.lvl_counts["ERR"] == 1, d.lvl_counts
@@ -533,22 +870,91 @@ def self_test() -> int:
     assert d.relay_rtt_ms_max == 26.4 and d.relay_loss_pct_max == 1.2 and d.relay_tag_drop == 3 and d.relay_frag_drop == 1
     assert d.rel_windows == 1 and d.rel_max_pend == 4 and d.rel_resend == 2 and d.rel_unapplied == 2 and d.rel_last_err == 'ack "timeout"'
     assert d.sdr_pings == [34] and d.sdr_min_q_local == 0.98 and d.sdr_min_q_remote == 0.95 and d.sdr_states["connected"] == 1
+    # Join / transfer digest assertions
+    assert d.sx_pkg_ready == 1 and d.sx_pkg_ready_max_b == 4992740
+    assert len(d.sx_complete) == 1 and d.sx_complete[0] == (4992740, 4.2, 1160.8, 2, 1)
+    assert d.lshold_pkg_recv == 1 and d.lshold_modes["join"] == 1 and d.lshold_releases == 1 and d.lshold_held_max_s == 6.5
+    # Gameplay / visual digest assertions
+    assert d.armor_local_n == 1 and d.armor_redress_ok == 1 and d.armor_redress_gen == "STA_01_a_MeshGenerator"
+    assert d.vault_restore_ok == 1 and d.vault_upload_ok == 1
+    assert d.session_mod_ok == 1 and d.session_mod_fail == 0 and d.session_mod_manifest == "1,xxh64,203,F3E3F7CBD320A162"
+    # Volume & clean lint assertions
+    assert d.event_counts["sys.stat60"] == 2 and d.event_counts["net.sx"] == 2
+    assert d.lint_non_logfmt == 0 and d.lint_dup_keys == 0
+
+    # Lint PASS case (UE4SS + .expect format)
+    checked_ok, viol_ok = lint_lines(sample, path="clean.log")
+    assert checked_ok == len(sample) - 1 and not viol_ok, (checked_ok, viol_ok)
+    exp_ok_lines = [
+        'MARK t=start',
+        'h LOG items.taken_sync count=2 total=5',
+        'c1 LOG quest.qn_trig ok=1 rc=ok sid=S1 seq=1 guid=G1 pid=1 uid=0 obj_pid=0',
+    ]
+    exp_checked, exp_viol = lint_lines(exp_ok_lines, path="clean.expect", expect_mode=True)
+    assert exp_checked == 2 and not exp_viol, (exp_checked, exp_viol)
+
+    # Lint FAIL cases: non-logfmt, duplicate key, bare token, unclosed quote
+    bad_lines = [
+        '[2026-12-08 20:01:35.000] [NOLA:host] [DBG] NOLA net oversize: view=0 type=1 size=1337 mtu_safe=1150',
+        '[2026-12-08 20:01:36.000] [NOLA:host] quest.qn_trig ok=0 rc=not_loaded sid=S1 seq=1 guid=G1 pid=1 uid=0 pid=0 trig=0x0',
+        '[2026-12-08 20:01:37.000] [NOLA:host] net.diag act=ok bare_word k=1',
+        '[2026-12-08 20:01:38.000] [NOLA:host] net.diag act="unclosed',
+    ]
+    bad_checked, bad_viol = lint_lines(bad_lines, path="bad.log")
+    assert bad_checked == 4 and len(bad_viol) == 4, bad_viol
+    assert bad_viol[0].kind == "non_logfmt", bad_viol[0]
+    assert bad_viol[1].kind == "duplicate_key" and "pid" in bad_viol[1].detail, bad_viol[1]
+    assert bad_viol[2].kind == "non_logfmt" and "bare_token" in bad_viol[2].detail, bad_viol[2]
+    assert bad_viol[3].kind == "non_logfmt" and "unclosed_quote" in bad_viol[3].detail, bad_viol[3]
+
+    d_bad = parse_lines(bad_lines, path="bad.log")
+    assert d_bad.lint_non_logfmt == 3 and d_bad.lint_dup_keys == 1, (d_bad.lint_non_logfmt, d_bad.lint_dup_keys)
+
     print_digest(d, top_n=5)
     print("SELF-TEST PASS")
     return 0
 
 
+def run_lint(paths: list[str], max_show: int = 50) -> int:
+    total_files = 0
+    total_lines = 0
+    all_viols: list[LintViolation] = []
+    for p in paths:
+        if not os.path.isfile(p):
+            print(f"ERROR: file not found: {p}", file=sys.stderr)
+            return 2
+        total_files += 1
+        checked, viols = lint_file(p)
+        total_lines += checked
+        all_viols.extend(viols)
+    if all_viols:
+        for v in all_viols[:max_show]:
+            print(f"FAIL {v.path}:{v.lineno} [{v.kind}:{v.detail}] {v.line[:160]}", file=sys.stderr)
+        if len(all_viols) > max_show:
+            print(f"... and {len(all_viols) - max_show} more violation(s)", file=sys.stderr)
+        print(
+            f"FAIL log_audit --lint: {len(all_viols)} violation(s) across {total_files} file(s) ({total_lines} NOLA lines checked)",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"PASS log_audit --lint: {total_files} file(s), {total_lines} NOLA lines checked, 0 violations")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Analyze NOLA-Stalker2-Coop logfmt UE4SS.log files")
-    ap.add_argument("logs", nargs="*", help="One or more UE4SS.log files (host + clients)")
+    ap.add_argument("logs", nargs="*", help="One or more UE4SS.log or .expect files")
     ap.add_argument("--top", type=int, default=5, help="Top-N stalls/hotspots to display (default: 5)")
-    ap.add_argument("--self-test", action="store_true", help="Run built-in logfmt parser self-test")
+    ap.add_argument("--lint", action="store_true", help="Validate strict logfmt syntax and unique keys (exit 1 on violations)")
+    ap.add_argument("--self-test", action="store_true", help="Run built-in logfmt parser & linter self-test")
     args = ap.parse_args()
 
     if args.self_test:
         return self_test()
     if not args.logs:
         ap.error("provide one or more log files or pass --self-test")
+    if args.lint:
+        return run_lint(args.logs)
     for p in args.logs:
         if not os.path.isfile(p):
             print(f"ERROR: file not found: {p}", file=sys.stderr)

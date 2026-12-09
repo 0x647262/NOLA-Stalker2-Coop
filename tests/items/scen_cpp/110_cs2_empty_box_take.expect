@@ -15,6 +15,7 @@ h LOG items.lock_rel key=BP_Box_C@520,30,1
 h LOG items.ptake_noop sid=60E63E8B813B51B0
 h LOG items.taken_add key=lsc@60E63E8B813B51B0;- total=1
 h LOG loot.ls_canon act=already_match sid=60E63E8B813B51B0 list=-
+h LOG loot.ls_loaded count=1 total=1
 h LOG items.cdeposit_empty sid=60E63E8B813B51B0
 h LOG items.istate_put sid=60E63E8B813B51B0 state="{GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3}"
 h LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=2
@@ -22,7 +23,9 @@ h LOG items.cdeposit_put sid=60E63E8B813B51B0 items=GunAK74_STx1
 h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.5
 c1 LOG items.taken_add key=lsc@60E63E8B813B51B0;- total=1
 c1 LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=2
+c1 LOG items.taken_sync count=2 total=2
 c1 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=-
+c1 LOG loot.ls_loaded count=1 total=1
 MARK t=host-put
 h INSTS BP_Box_C_1 | GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3
 c1 LOG items.lock_req key=BP_Box_C@520,30,1
@@ -43,6 +46,7 @@ c1 LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_
 c1 LOG items.ptake_take sid=60E63E8B813B51B0 items=GunAK74_STx1
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
 h LOG items.taken_add key=ctake@60E63E8B813B51B0;c1001;GunAK74_STx1;is=GunAK74_ST=d3ed70a3d~uGunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1~aAK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1~r0.t1c4~m3 total=3
+h LOG items.taken_sync count=1 total=3
 MARK t=c1-took
 c1 INSTS me | GunAK74_ST dur=0.4200 upg=GunAK74_Upgrade_Barrel_1.GunAK74_Upgrade_Body_1 att=AK74_DefaultMuz.GunAK74_MagDefault.RU_X4Scope_1 ammo=0xt1c4 m=3
 h LOG items.lock_req key=BP_Box_C@520,30,1

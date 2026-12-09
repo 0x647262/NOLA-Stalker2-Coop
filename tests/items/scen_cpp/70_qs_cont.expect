@@ -14,6 +14,7 @@ h LOG items.mc_grant kind=container pid=1 key=BP_Box_C@520,30,1
 c1 LOG loot.ls_cont_open sid=AB12 role=client list=A012Ax5
 c1 LOG loot.ls_win kind=lscont where=container sid=AB12 takes=0 add="" rm=""
 h LOG items.taken_add key=lsl@AB12;c;A012Ax5 total=1
+h LOG items.taken_sync count=1 total=1
 c1 LOG qshare.claim act=ask_host sid=ANCQ01_VadaHvorostPDA n=2 src=cAB12 total=2
 c1 LOG qshare.claim act=ask_host sid=EchoE01 n=1 src=cAB12 total=1
 h LOG items.taken_add key=qg@cAB12;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=2
@@ -25,12 +26,15 @@ h LOG qshare.grant ok=1 act=create sid=ANCQ01_VadaHvorostPDA n=2 src=cAB12 who=c
 h STUB create EchoE01 0 1
 h LOG qshare.grant ok=1 act=create sid=EchoE01 n=1 src=cAB12 who=c1 have=0 add=1
 c1 LOG items.taken_add key=lsl@AB12;c;A012Ax5 total=1
+c1 LOG items.taken_sync count=1 total=1
 h LOG loot.ls_client_first ok=1 sid=AB12
 h LOG items.taken_add key=lsc@AB12;A012Ax5 total=4
 h LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax5
+h LOG loot.ls_loaded count=1 total=1
 c1 LOG items.taken_add key=qg@cAB12;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=2
 c1 LOG items.taken_add key=qg@cAB12;EchoE01;1;1;c1.1 total=3
 c1 LOG items.taken_add key=lsc@AB12;A012Ax5 total=4
+c1 LOG items.taken_sync count=3 total=4
 c1 LOG qshare.self key=qg@cAB12;ANCQ01_VadaHvorostPDA;2;2;c1.1 act=skip
 c1 LOG qshare.self key=qg@cAB12;EchoE01;1;1;c1.1 act=skip
 MARK t=c1-took
@@ -39,8 +43,10 @@ c1 LOG items.taken_add key=ctake@AB12;c1001;A012Ax3 total=5
 c1 LOG items.ptake_take sid=AB12 items=A012Ax3
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
 h LOG items.taken_add key=ctake@AB12;c1001;A012Ax3 total=5
+h LOG items.taken_sync count=1 total=5
 h LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 c1 LOG loot.ls_canon act=already_match sid=AB12 list=A012Ax5
+c1 LOG loot.ls_loaded count=1 total=1
 MARK t=granted
 h MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 c1 MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
@@ -74,9 +80,12 @@ c1 LOG items.taken_add key=ctake@AB12;c1001;A012Ax3 total=1
 c1 LOG items.taken_add key=lsl@AB12;c;A012Ax5 total=2
 c1 LOG items.taken_add key=qg@cAB12;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=3
 c1 LOG items.taken_add key=qg@cAB12;EchoE01;1;1;c1.1 total=4
+c1 LOG items.taken_sync count=4 total=4
 c1 LOG items.taken_add key=lsc@AB12;A012Ax5 total=5
+c1 LOG items.taken_sync count=1 total=5
 c1 LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 c1 LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax5
+c1 LOG loot.ls_loaded count=1 total=1
 c1 MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 h MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 MARK t=host-reload
@@ -84,6 +93,7 @@ RESTART h
 h LOG items.taken_load ok=1 file=taken.txt keys=5
 h LOG loot.ls_client_first ok=1 sid=AB12
 h LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax5
+h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 h LOG qshare.load marks=4 fresh=0 file=qshare_mine.txt
 h LOG qshare.base items=2 mode=native
@@ -94,6 +104,7 @@ RESTART h
 h LOG items.taken_load ok=1 file=taken.txt keys=5
 h LOG loot.ls_client_first ok=1 sid=AB12
 h LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax5
+h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 h LOG qshare.load marks=4 fresh=0 file=qshare_mine.txt
 h LOG qshare.base items=1 mode=native

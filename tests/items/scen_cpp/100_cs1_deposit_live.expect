@@ -9,16 +9,21 @@ h LOG loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=30
 h LOG items.mc_grant kind=container pid=0 key=BP_Box_C@520,30,1
 h LOG items.taken_add key=lsc@60E63E8B813B51B0;A012Ax30 total=1
 h LOG loot.ls_canon act=already_match sid=60E63E8B813B51B0 list=A012Ax30
+h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_cont_open sid=60E63E8B813B51B0 role=host cdeposit_back=0 list=A012Ax30
 h LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=0 add="" rm=""
 c1 LOG items.taken_add key=lsc@60E63E8B813B51B0;A012Ax30 total=1
+c1 LOG items.taken_sync count=1 total=1
 c1 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=A012Ax30
+c1 LOG loot.ls_loaded count=1 total=1
 MARK t=host-open
 h LOG items.taken_add key=cput@60E63E8B813B51B0;c777;Medkitx1 total=2
+h LOG items.taken_sync count=1 total=2
 h STUB nput Medkit 1 BP_Box_C_1
 h STUB refresh
 h LOG items.cdeposit_apply where=container sid=60E63E8B813B51B0 ops=+Medkitx1
 c1 LOG items.taken_add key=cput@60E63E8B813B51B0;c777;Medkitx1 total=2
+c1 LOG items.taken_sync count=1 total=2
 MARK t=key-in
 h INV BP_Box_C_1 A012A*30 Medkit*1
 h LOG items.lock_rel key=BP_Box_C@520,30,1
@@ -26,6 +31,7 @@ h LOG items.taken_add key=ctake@60E63E8B813B51B0;h1001;Medkitx1 total=3
 h LOG items.ptake_take sid=60E63E8B813B51B0 items=Medkitx1
 h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=2.5
 c1 LOG items.taken_add key=ctake@60E63E8B813B51B0;h1001;Medkitx1 total=3
+c1 LOG items.taken_sync count=1 total=3
 MARK t=host-closed
 c1 LOG items.lock_req key=BP_Box_C@520,30,1
 c1 LOG items.lock_grant conflict=0 key=BP_Box_C@520,30,1

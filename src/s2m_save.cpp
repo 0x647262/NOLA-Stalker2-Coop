@@ -242,6 +242,7 @@ namespace s2m_save
             return big;
         }
         void L(const std::string& s) { E->log(s); }
+        void Ld(const std::string& s) { E->log(nola::LogLevel::Debug, s); }
         void Lw(const std::string& s) { E->log(nola::LogLevel::Warn, s); }
         std::string lf_q(std::string_view s)
         {
@@ -2442,14 +2443,14 @@ namespace s2m_save
                 if (!Q.rbQueue) Q.rbQueue.emplace();
                 Q.rbQueue->push_back(rest);
                 size_t n = Q.rbQueue->size();
-                if (n == 1 || n % 25 == 0) L(F("save.quest act=hold why=rb_wait seq=%lld q=%d held_s=%.0f ev=%s", seq, (int)n, t - Q.rbWait->at, lf_q(rest).c_str()));
+                if (n == 1 || n % 25 == 0) Ld(F("save.quest act=hold why=rb_wait seq=%lld q=%d held_s=%.0f ev=%s", seq, (int)n, t - Q.rbWait->at, lf_q(rest).c_str()));
             }
             else if (Q.csWait)
             {
                 if (!Q.csQueue) Q.csQueue.emplace();
                 Q.csQueue->push_back(rest);
                 size_t n = Q.csQueue->size();
-                if (n == 1 || n % 25 == 0) L(F("save.quest act=hold why=cs_wait seq=%lld q=%d ev=%s", seq, (int)n, lf_q(rest).c_str()));
+                if (n == 1 || n % 25 == 0) Ld(F("save.quest act=hold why=cs_wait seq=%lld q=%d ev=%s", seq, (int)n, lf_q(rest).c_str()));
             }
             else if (Q.csAhead && Q.csAhead->count(rest) && (*Q.csAhead)[rest] > 0)
             {
@@ -2457,7 +2458,7 @@ namespace s2m_save
                 Counts& ap = applied();
                 ap[rest] += 1;
                 Q.csDirty = true;
-                L(F("save.quest act=skip why=ahead seq=%lld ev=%s", seq, lf_q(rest).c_str()));
+                Ld(F("save.quest act=skip why=ahead seq=%lld ev=%s", seq, lf_q(rest).c_str()));
             }
             else
             {
@@ -2472,7 +2473,7 @@ namespace s2m_save
                 if (r.ok && r.r == 1) Q.applied += 1;
                 else Q.skipped += 1;
                 std::string tail = r.ok ? (r.hasWhy ? " why=" + lf_q(r.why) : std::string()) : (" err=" + lf_q(r.why));
-                L(F("save.quest ok=%d seq=%lld kind=%s res=%s a=%s b=%s c=%s sid=%s%s",
+                Ld(F("save.quest ok=%d seq=%lld kind=%s res=%s a=%s b=%s c=%s sid=%s%s",
                     r.ok ? 1 : 0, seq, v.kind.c_str(), r.ok ? trv(r).c_str() : "err",
                     ts(v.a).c_str(), ts(v.b).c_str(), ts(v.c).c_str(), ts(v.sid).c_str(), tail.c_str()));
             }
@@ -2515,7 +2516,7 @@ namespace s2m_save
                     Q.gapN = 0;
                     Q.csLoads += 1;
                     Q.cuDone = false;
-                    L(F("save.quest act=gap_catchup host_n=%d have=%d loads=%d", (int)*hn, have, Q.csLoads));
+                    Ld(F("save.quest act=gap_catchup host_n=%d have=%d loads=%d", (int)*hn, have, Q.csLoads));
                 }
             }
             else Q.gapN = 0;
@@ -2530,7 +2531,7 @@ namespace s2m_save
                 {
                     (*Q.csAhead)[rest] -= 1;
                     ap[rest] += 1;
-                    L("save.quest act=skip why=ahead ev=" + lf_q(rest));
+                    Ld("save.quest act=skip why=ahead ev=" + lf_q(rest));
                 }
                 else
                 {

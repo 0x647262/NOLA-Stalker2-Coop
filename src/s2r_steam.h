@@ -60,6 +60,12 @@ namespace s2r::steam
     constexpr int FRIEND_FLAG_IMMEDIATE = 4;
     constexpr int LOBBY_CMP_EQUAL = 0;
     constexpr int LOBBY_DIST_WORLDWIDE = 3;
+    constexpr int NET_CFG_SEND_BUFFER_SIZE = 9;
+    constexpr int NET_CFG_SEND_RATE_MAX = 11;
+    constexpr int NET_CFG_SCOPE_GLOBAL = 1;
+    constexpr int NET_CFG_TYPE_INT32 = 1;
+    constexpr int32_t SDR_SEND_RATE_MAX_BPS = 4 * 1024 * 1024;
+    constexpr int32_t SDR_SEND_BUFFER_SIZE_B = 2 * 1024 * 1024;
     constexpr const char* LOBBY_KEY = "nola";
     constexpr const char* LOBBY_VAL = "2";
     constexpr const char* KEY_HOST = "host";
@@ -152,13 +158,16 @@ namespace s2r::steam
         void (*IdClear)(Identity*) = nullptr;
         void* (*NetUtils)() = nullptr;
         void (*InitRelay)(void*) = nullptr;
+        bool (*SetConfigValue)(void*, int, int, intptr_t, int, const void*) = nullptr;
         bool load(void* module, std::string& missing);
     };
 
     enum class Net : uint8_t { steam = 0, ip, auto_net, eos };
     enum class Sdk : uint8_t { none = 0, steam, eos };
+    using SdkDetectFn = std::function<Sdk(std::string*)>;
     bool parse_net(std::string_view v, Net& out);
     Sdk detect_sdk(std::string* why = nullptr);
+    void set_sdk_detector_for_test(SdkDetectFn fn);
     Net resolve_net(Net wanted, Sdk detected);
     bool parse_connect_lobby(std::wstring_view cmdline, uint64_t& lobby);
     void** find_import_slot(void* module, const char* dll, const char* fn);

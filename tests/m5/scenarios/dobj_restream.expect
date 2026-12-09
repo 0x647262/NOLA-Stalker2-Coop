@@ -12,7 +12,7 @@ OUT #Z:30,0,0|30,0,0
 TICK 7
 CALL P1b.SetActorHiddenInGame(true)
 CALL P1b.SetActorEnableCollision(false)
-LOG world.dobj_rehide key=30,0,0 act=hide ok=1 n=1
+LOG world.dobj_rehide key=30,0,0 act=hide act_ok=1 n=1
 OUT #Z:30,0,0|30,0,0
 TICK 8
 OUT #Z:30,0,0|30,0,0

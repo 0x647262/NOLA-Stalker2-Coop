@@ -32,6 +32,26 @@ namespace x0::in
         std::atomic<uint8_t> ak{0};
         std::atomic<int64_t> ai{0};
         std::atomic<double> ad{0.0};
+        FlagEnt() = default;
+        FlagEnt(const FlagEnt& o)
+            : def(o.def), v(o.v), scope(o.scope), lua_known(o.lua_known), has_def(o.has_def), hc(o.hc)
+        {
+            sync_atomics();
+        }
+        FlagEnt& operator=(const FlagEnt& o)
+        {
+            if (this != &o)
+            {
+                def = o.def;
+                v = o.v;
+                scope = o.scope;
+                lua_known = o.lua_known;
+                has_def = o.has_def;
+                hc = o.hc;
+                sync_atomics();
+            }
+            return *this;
+        }
         void sync_atomics()
         {
             ai.store(v.k == Val::nil ? 0 : v.integer(), std::memory_order_relaxed);

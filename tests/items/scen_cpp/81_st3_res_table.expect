@@ -10,17 +10,23 @@ h LOG items.mc_grant kind=container pid=1 key=BP_Box_C@520,30,1
 c1 LOG loot.ls_cont_open sid=AB12 role=client list=A012Ax30,Bandagex2
 c1 LOG loot.ls_win kind=lscont where=container sid=AB12 takes=0 add="" rm=""
 h LOG items.taken_add key=lsl@AB12;c;A012Ax30,Bandagex2 total=1
+h LOG items.taken_sync count=1 total=1
 h LOG loot.ls_client_first ok=1 sid=AB12
 h LOG items.taken_add key=lsc@AB12;A012Ax30,Bandagex2 total=2
 h LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax30,Bandagex2
+h LOG loot.ls_loaded count=1 total=1
 c1 LOG items.taken_add key=lsl@AB12;c;A012Ax30,Bandagex2 total=1
+c1 LOG items.taken_sync count=1 total=1
 c1 LOG items.taken_add key=lsc@AB12;A012Ax30,Bandagex2 total=2
+c1 LOG items.taken_sync count=1 total=2
 c1 LOG items.lock_rel key=BP_Box_C@520,30,1
 c1 LOG items.taken_add key=ctake@AB12;c1001;A012Ax30 total=3
 c1 LOG items.ptake_take sid=AB12 items=A012Ax30
 c1 LOG loot.ls_canon act=already_match sid=AB12 list=A012Ax30,Bandagex2
+c1 LOG loot.ls_loaded count=1 total=1
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
 h LOG items.taken_add key=ctake@AB12;c1001;A012Ax30 total=3
+h LOG items.taken_sync count=1 total=3
 h LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 MARK t=c1-took-all-ammo
 h LOG items.lock_req key=BP_Box_C@520,30,1
@@ -39,6 +45,7 @@ h LOG items.taken_add key=ctake@AB12;h1001;Bandagex2 total=4
 h LOG items.ptake_take sid=AB12 items=Bandagex2
 h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.5
 c1 LOG items.taken_add key=ctake@AB12;h1001;Bandagex2 total=4
+c1 LOG items.taken_sync count=1 total=4
 c1 LOG items.itake_local ok=1 kind=C a=AB12 b=Bandage c=2 queued=2
 c1 LOG items.ptake_apply key=ctake@AB12;h1001;Bandagex2
 c1 STUB node S2U_C_AB12_Bandage_1

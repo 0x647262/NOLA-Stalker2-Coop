@@ -478,32 +478,42 @@ namespace
         RArr ms;
         machine = outState = -1;
         bool okArr = o >= 0 && arr_at(cls.address() + o, ms);
-        snprintf(b, sizeof b, "off=0x%llx n=%d sm_stride=%d st_stride=%d st_name=%d machines=", (long long)o, okArr ? ms.n : -1, L.sm, L.st, L.stName);
+        snprintf(b, sizeof b, "off=0x%llx n=%d sm_stride=%d st_stride=%d st_name=%d ", (long long)o, okArr ? ms.n : -1, L.sm, L.st, L.stName);
         add(b);
-        if (!okArr) return false;
+        if (!okArr)
+        {
+            add("machines=-");
+            return false;
+        }
+        std::string mlist;
+        auto addm = [&](const std::string& t) { if (diag) mlist += t; };
+        bool ok = false;
         for (int i = 0; i < ms.n; ++i)
         {
             uint64_t m = ms.p + (uint64_t)i * L.sm, raw = 0;
             std::string nm = rd_seh(reinterpret_cast<void*>(m + L.smName), &raw, 8) ? x0::fname_str(raw) : "?";
-            add((i ? "," : "") + std::to_string(i) + ":" + nm);
+            addm((i ? "," : "") + std::to_string(i) + ":" + nm);
             if (!name_eq(nm, "KnockDown")) continue;
             RArr st;
             if (machine >= 0 || !arr_at(m + L.smStates, st))
             {
-                add(machine >= 0 ? "(dup)" : "(unreadable)");
+                addm(machine >= 0 ? "(dup)" : "(unreadable)");
+                add("machines=" + lf_quote(mlist));
                 return false;
             }
             machine = i;
-            add("{");
+            addm("{");
             for (int k = 0; k < st.n; ++k)
             {
                 std::string sn = rd_seh(reinterpret_cast<void*>(st.p + (uint64_t)k * L.st + L.stName), &raw, 8) ? x0::fname_str(raw) : "?";
-                add((k ? "," : "") + sn);
+                addm((k ? "," : "") + sn);
                 if (name_eq(sn, "Out")) outState = k;
             }
-            add("}");
+            addm("}");
         }
-        return machine >= 0 && outState >= 0;
+        add("machines=" + lf_quote(mlist));
+        ok = (machine >= 0 && outState >= 0);
+        return ok;
     }
 
     int kh_node(const x0::Ref& cls, uint64_t inst, int machine, std::string& diag)

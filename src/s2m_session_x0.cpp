@@ -136,7 +136,29 @@ bool hash_path(const std::wstring& path, unsigned long long& size, uint64_t& dig
     return hash_path_buf(path, buf, size, digest);
 }
 
-void scan_dir(const std::wstring& dir, const std::wstring& relPrefix, std::vector<char>& buf, std::vector<std::string>& lines, unsigned long long& unread, int depth)
+std::string lf_q(const std::string& s)
+{
+    if (s.empty()) return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
+    if (!need) return s;
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\') { o.push_back('\\'); o.push_back((char)c); }
+        else if (c == '\n') o += "\\n";
+        else if (c == '\r') o += "\\r";
+        else if (c == '\t') o += "\\t";
+        else o.push_back((char)c);
+    }
+    o.push_back('"');
+    return o;
+}
+
+void scan_dir(const std::wstring& dir, const std::wstring& relPrefix, std::vector<char>& buf, std::vector<std::string>& lines, unsigned long long& unread, std::string& firstUnread, int depth)
 {
     if (depth > 16) return;
     WIN32_FIND_DATAW fd{};
@@ -150,11 +172,17 @@ void scan_dir(const std::wstring& dir, const std::wstring& relPrefix, std::vecto
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
         std::wstring full = dir + L"\\" + nm;
         std::wstring rel = relPrefix.empty() ? nm : (relPrefix + L"\\" + nm);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { scan_dir(full, rel, buf, lines, unread, depth + 1); continue; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { scan_dir(full, rel, buf, lines, unread, firstUnread, depth + 1); continue; }
         if (skip_name(nm)) continue;
         unsigned long long sz = 0;
         uint64_t dg = 0;
-        if (!hash_path_buf(full, buf, sz, dg)) { sz = 0; dg = 0; ++unread; }
+        if (!hash_path_buf(full, buf, sz, dg))
+        {
+            sz = 0;
+            dg = 0;
+            ++unread;
+            if (firstUnread.empty()) firstUnread = u8(rel);
+        }
         lines.push_back(u8(lower_ws(rel)) + "\t" + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -166,6 +194,7 @@ struct ManifestData
     std::string digest;
     moddetail::Variants variants;
     std::string joined;
+    std::string firstUnread;
     bool rootEmpty = false;
     unsigned long long unread = 0;
 };
@@ -187,14 +216,18 @@ struct ManifestAsync
                 {
                     std::vector<char> buf(1u << 20);
                     unsigned long long unread = 0;
-                    scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, 0);
+                    scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, m.firstUnread, 0);
                     std::wstring udir = ue4ss_dir(root);
-                    scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, 0);
+                    scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, m.firstUnread, 0);
                     unsigned long long sz = 0;
                     uint64_t dg = 0;
                     if (hash_path_buf(udir + L"\\mods.txt", buf, sz, dg))
                         m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
-                    else ++unread;
+                    else
+                    {
+                        ++unread;
+                        if (m.firstUnread.empty()) m.firstUnread = "ue4ss\\mods.txt";
+                    }
                     m.unread = unread;
                     std::sort(m.lines.begin(), m.lines.end());
                     for (auto& l : m.lines) { m.joined += l; m.joined += '\n'; }
@@ -223,7 +256,9 @@ std::string mod_manifest()
     {
         a.logged = true;
         if (a.data.rootEmpty) x0::log(x0::LogLevel::Warn, "session.manifest ok=0 why=install_root_unresolved");
-        else if (a.data.unread) x0::logf(x0::LogLevel::Warn, "session.manifest ok=0 why=unreadable_files unread=%llu", a.data.unread);
+        else if (a.data.unread)
+            x0::logf(x0::LogLevel::Warn, "session.manifest ok=0 why=unreadable_files unread=%llu file=%s",
+                     a.data.unread, lf_q(a.data.firstUnread).c_str());
         if (!a.data.joined.empty()) x0::write_text(x0::bridge_file(L"mod_manifest.txt"), a.data.joined);
     }
     return a.data.digest;

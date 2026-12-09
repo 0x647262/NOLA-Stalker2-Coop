@@ -89,6 +89,9 @@ namespace s2m_throw
             std::map<int, std::map<int, Ref>> actors;
             int sent = 0, spawned = 0, flown = 0, fx = 0, noMesh = 0, err = 0, scans = 0, foreign = 0;
             double scanMs = 0, scanMax = 0, logAt = 0;
+            double diagAt = -1e9;
+            unsigned long long rxHits = 0, rxParses = 0, rxSess = 0;
+            size_t rxMaxEnts = 0, rxMaxB = 0;
         };
         St g;
 
@@ -502,30 +505,34 @@ namespace s2m_throw
                 const int sess = x0::peer(v).sessions;
                 if (C.sess != sess)
                 {
+                    const int prevSess = C.sess;
                     C.sess = sess;
                     C.raw.clear();
                     C.ents.clear();
                     clear_view(v);
-                    if (nola::diag::enabled())
-                        nola::diag::note("P1|throw|rx|" + std::to_string(v), "session", now, [&] {
-                            return "throw.diag act=rx_session view=" + std::to_string(v) + " session=" + std::to_string(sess);
-                        });
+                    if (prevSess >= 0) ++g.rxSess;
                 }
                 if (part != C.raw)
                 {
                     C.raw = part;
                     C.ents = lg::parse(part);
-                    if (nola::diag::enabled())
-                        nola::diag::note("P1|throw|rx|" + std::to_string(v), "miss", now, [&] {
-                            return "throw.diag act=rx_parse view=" + std::to_string(v) + " entries=" + std::to_string(C.ents.size()) + " bytes_b=" + std::to_string(part.size());
-                        });
+                    ++g.rxParses;
+                    if (C.ents.size() > g.rxMaxEnts) g.rxMaxEnts = C.ents.size();
+                    if (part.size() > g.rxMaxB) g.rxMaxB = part.size();
                 }
-                else if (nola::diag::enabled())
-                    nola::diag::note("P1|throw|rx|" + std::to_string(v), "hit", now, [&] {
-                        return "throw.diag act=rx_cache view=" + std::to_string(v) + " entries=" + std::to_string(C.ents.size());
-                    });
+                else
+                    ++g.rxHits;
                 try { rx_view(v, C.ents, now); }
                 catch (const std::exception& ex) { err("rx", ex.what()); }
+            }
+            if (nola::diag::enabled() && now - g.diagAt >= 60.0 && (g.rxParses || g.rxSess || g.rxHits))
+            {
+                g.diagAt = now;
+                x0::log(x0::LogLevel::Debug,
+                        lg::fmt_line("throw.diag act=rx_stat views=%d hits=%llu parses=%llu sess=%llu max_entries=%zu max_b=%zu",
+                                     nv, g.rxHits, g.rxParses, g.rxSess, g.rxMaxEnts, g.rxMaxB));
+                g.rxHits = g.rxParses = g.rxSess = 0;
+                g.rxMaxEnts = g.rxMaxB = 0;
             }
             if (now - g.logAt >= 10)
             {

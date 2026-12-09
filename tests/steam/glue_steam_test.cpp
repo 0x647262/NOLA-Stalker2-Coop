@@ -243,9 +243,13 @@ int main()
         std::lock_guard<std::mutex> g(notes.mu);
         notes.v.push_back(n);
     });
+    s2r::steam::set_sdk_detector_for_test([](std::string* why) {
+        if (why) *why = "test:steam";
+        return s2r::steam::Sdk::steam;
+    });
     for (auto f : stub::inits) f();
     pump();
-    check("Home key and steam command registered, defaults net=steam", stub::keys.count(VK_HOME) == 1 && stub::cmds.count("steam") == 1);
+    check("Home key and steam command registered, auto SDK resolves to steam", stub::keys.count(VK_HOME) == 1 && stub::cmds.count("steam") == 1 && has_log("steam.route mode=steam"));
     check("boot: relay dormant (solo until the menu), Steam service waits for the game's steam_api64", s2r::x0_dormant() && !s2r::x0_active() && st_is("waiting_for_steam"),
           s2r::steam_status());
 
@@ -466,7 +470,7 @@ int main()
     A.init(&w.be, A_ID, 0, 1, 1);
     stub::flags["netsteamwait"] = "1";
     notes.clear();
-    setflag("net", "steam");
+    stub::cmds["steam"]({"steam", "restart"});
     bool un = wait_for([&] { return notes.find(s2r::SteamNote::Kind::unavailable); }, 4);
     check("Steam never ready -> note unavailable after netsteamwait, status failed, Join co-op falls back to LAN", un && st_is("failed") && !s2r::steam_find(), s2r::steam_status());
 
@@ -540,9 +544,23 @@ int main()
         stub::flags.erase("steamexitstop");
     }
 
-    setflag("net", "ip");
+    s2r::steam::set_sdk_detector_for_test([](std::string* why) {
+        if (why) *why = "test:eos";
+        return s2r::steam::Sdk::eos;
+    });
+    stub::cmds["steam"]({"steam", "restart"});
     pump();
-    check("net=ip -> Steam service off", s2r::steam_status() == "steam off (net=ip)", s2r::steam_status());
+    check("injected EOS SDK -> eos pending (LAN only), Steam service off",
+          s2r::steam_status() == "eos pending (LAN only)" && has_log("steam.route mode=eos why=test:eos fallback=ip"), s2r::steam_status());
+
+    s2r::steam::set_sdk_detector_for_test([](std::string* why) {
+        if (why) *why = "test:none";
+        return s2r::steam::Sdk::none;
+    });
+    stub::cmds["steam"]({"steam", "restart"});
+    pump();
+    check("injected no-SDK -> auto IP/LAN fallback, Steam service off",
+          s2r::steam_status() == "steam off (auto->ip: no SDK)" && has_log("steam.route mode=ip why=test:none"), s2r::steam_status());
     {
         size_t n0;
         {
@@ -558,8 +576,9 @@ int main()
             for (size_t i = n0; i < stub::logs.size(); ++i)
                 if (stub::logs[i].find("steam.preexit") != std::string::npos) steam_line = true;
         }
-        check("PreExit with no Steam link (net=ip): no-op, no Steam line, returns at once", !steam_line && el < 0.1, std::to_string(el) + " s");
+        check("PreExit with no Steam link (no SDK): no-op, no Steam line, returns at once", !steam_line && el < 0.1, std::to_string(el) + " s");
     }
+    s2r::steam::set_sdk_detector_for_test({});
     setflag("menurole", "0");
     check("menurole=0: x0_session(1) refused on a client install", !s2r::x0_session(1, "", 0, why));
     stub::flags.erase("menurole");

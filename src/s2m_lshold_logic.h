@@ -1,6 +1,7 @@
 #pragma once
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
@@ -119,5 +120,33 @@ namespace lsh
     inline bool is_other(const Ap& a, const std::string& cid, int64_t cswc)
     {
         return (a.cid && *a.cid != cid) || (!a.cid && a.n > 0) || (cswc == 1 && a.w != std::optional<std::string>(cid));
+    }
+
+    struct OverridePosInput
+    {
+        bool ok = false;
+        bool has_pos = false;
+        double recv = -1.0;
+        double now = 0.0;
+        double x = 0.0;
+        double y = 0.0;
+        double z = 0.0;
+        double maxAge = 15.0;
+        double xyMax = 5000000.0;
+        double zMin = -20000.0;
+        double zMax = 1000000.0;
+    };
+
+    inline bool override_pos_ok(const OverridePosInput& in)
+    {
+        if (!in.ok || !in.has_pos) return false;
+        if (!std::isfinite(in.now) || !std::isfinite(in.recv) || in.recv < 0.0) return false;
+        if (!std::isfinite(in.maxAge) || in.maxAge <= 0.0) return false;
+        const double age = in.now - in.recv;
+        if (!(age >= 0.0 && age < in.maxAge)) return false;
+        if (!std::isfinite(in.x) || !std::isfinite(in.y) || !std::isfinite(in.z)) return false;
+        if (std::fabs(in.x) > in.xyMax || std::fabs(in.y) > in.xyMax) return false;
+        if (in.z < in.zMin || in.z > in.zMax) return false;
+        return true;
     }
 }

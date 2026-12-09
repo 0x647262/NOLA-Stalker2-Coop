@@ -81,7 +81,17 @@ namespace s2m_quest
             size_t sp = e.find(' ');
             size_t eq = e.find('=');
             if (eq != std::string::npos && (sp == std::string::npos || eq < sp))
-                return " " + e;
+            {
+                // Rename trigger-object pid= to obj_pid= so it never collides with peer pid= from vwho().
+                std::string out = " " + e;
+                size_t pos = 0;
+                while ((pos = out.find(" pid=", pos)) != std::string::npos)
+                {
+                    out.replace(pos, 5, " obj_pid=");
+                    pos += 9;
+                }
+                return out;
+            }
             return " detail=" + lf_q(e);
         }
 
@@ -505,6 +515,9 @@ namespace s2m_quest
             int sessV[4] = {-1, -1, -1, -1};
             uint64_t worldEpoch = 0;
             std::string qnRaw[4];
+            double qnCacheLogAt = -1e9;
+            unsigned long long qnHits = 0, qnMisses = 0;
+            size_t qnMaxB = 0;
             double dupAt = -1e9, dupLogAt = -1e9;
             long long dupN = 0;
             std::vector<size_t> near;
@@ -1188,7 +1201,7 @@ namespace s2m_quest
             {
                 if (d.rc == kTrigNoUnit) return;
                 d.rc = kTrigNoUnit;
-                log(F("quest.qdist act=defer why=world_held node=%s", distNode(sid).c_str()));
+                log(nola::LogLevel::Debug, F("quest.qdist act=defer why=world_held node=%s", distNode(sid).c_str()));
                 return;
             }
             std::string e;
@@ -1196,7 +1209,7 @@ namespace s2m_quest
             const int r = ok ? 1 : 0;
             if (r == d.rc) return;
             d.rc = r;
-            log(F("quest.qdist act=end ok=%d node=%s%s", ok ? 1 : 0, distNode(sid).c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
+            log(nola::LogLevel::Debug, F("quest.qdist act=end ok=%d node=%s%s", ok ? 1 : 0, distNode(sid).c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
         }
 
         void distEnter(Trig& T, int v, const std::string& sid)
@@ -1208,7 +1221,7 @@ namespace s2m_quest
             double rad = 0;
             for (auto& r : trigRows(T))
                 if (r.dist && r.sid == sid) { rad = r.sx; break; }
-            log(F("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(), vwho(v).c_str(), rad,
+            log(nola::LogLevel::Debug, F("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(), vwho(v).c_str(), rad,
                   static_cast<int>(d.views.size())));
             distFire(sid, d, now());
         }
@@ -1217,7 +1230,7 @@ namespace s2m_quest
         {
             auto it = T.distIn.find(sid);
             if (it == T.distIn.end() || !it->second.views.erase(v)) return;
-            log(F("quest.qdist act=leave node=%s%s in=%d", distNode(sid).c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
+            log(nola::LogLevel::Debug, F("quest.qdist act=leave node=%s%s in=%d", distNode(sid).c_str(), vwho(v).c_str(), static_cast<int>(it->second.views.size())));
             if (it->second.views.empty()) T.distIn.erase(it);
         }
 
@@ -1238,7 +1251,7 @@ namespace s2m_quest
                         ++v;
                         continue;
                     }
-                    log(F("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off", distNode(it->first).c_str(), vwho(*v).c_str(),
+                    log(nola::LogLevel::Debug, F("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off", distNode(it->first).c_str(), vwho(*v).c_str(),
                           static_cast<int>(d.views.size()) - 1));
                     v = d.views.erase(v);
                 }
@@ -1367,6 +1380,10 @@ namespace s2m_quest
                 T.dupAt = -1e9;
                 T.dupLogAt = -1e9;
                 T.dupN = 0;
+                T.qnCacheLogAt = -1e9;
+                T.qnHits = 0;
+                T.qnMisses = 0;
+                T.qnMaxB = 0;
                 if (nola::diag::enabled())
                     nola::diag::note("B1|epoch", "reset", t, [&] {
                         return F("quest.trig_epoch from=%llu to=%llu qn=%lld rows=%zu",
@@ -1465,17 +1482,12 @@ namespace s2m_quest
                     std::string qn = partv(v, "QN");
                     if (qn == T.qnRaw[v])
                     {
-                        if (nola::diag::enabled())
-                            nola::diag::note("P1|quest|qn", "hit", t, [&] {
-                                return F("quest.qn_cache hit=1 view=%d bytes=%zu", v, qn.size());
-                            });
+                        ++T.qnHits;
                         continue;
                     }
                     T.qnRaw[v] = qn;
-                    if (nola::diag::enabled())
-                        nola::diag::note("P1|quest|qn", "miss", t, [&] {
-                            return F("quest.qn_cache hit=0 view=%d bytes=%zu", v, qn.size());
-                        });
+                    ++T.qnMisses;
+                    if (qn.size() > T.qnMaxB) T.qnMaxB = qn.size();
                 for (auto& ent : gm(qn, '|'))
                 {
                     if (ent.size() < 5 || (ent[0] != 'h' && ent[0] != 'c' && ent[0] != 'x') || ent[1] != ',') continue;
@@ -1645,6 +1657,15 @@ namespace s2m_quest
                         log(F("quest.qn_skip why=host_echo sid=%s seq=%s%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
                 }
                 }
+                if (nola::diag::enabled() && t - T.qnCacheLogAt >= 60.0 && (T.qnHits || T.qnMisses))
+                {
+                    T.qnCacheLogAt = t;
+                    log(nola::LogLevel::Debug, F("quest.qn_cache hits=%llu misses=%llu max_b=%zu views=%d",
+                                                 T.qnHits, T.qnMisses, T.qnMaxB, NV));
+                    T.qnHits = 0;
+                    T.qnMisses = 0;
+                    T.qnMaxB = 0;
+                }
                 trigPendTick(T, t);
                 if (fl("lead", 0) != 1) return;
             }
@@ -1715,7 +1736,7 @@ namespace s2m_quest
                         T.qn += 1;
                         T.condRe[r.sid] = t;
                         if (!host()) T.out.push_back({r.sid, t, T.qn, -1, !inside});
-                        log(F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave", r.sid.c_str(), r.q.c_str()));
+                        log(nola::LogLevel::Debug, F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave", r.sid.c_str(), r.q.c_str()));
                     }
                     else if (inside && !host() && t - T.condRe[r.sid] >= fl("qcondre", 5))
                     {

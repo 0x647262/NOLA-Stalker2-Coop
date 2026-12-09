@@ -267,6 +267,7 @@ namespace s2r::steam
         ok &= get(m, "SteamAPI_SteamNetworkingIdentity_Clear", IdClear, missing);
         ok &= get(m, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004", NetUtils, missing);
         ok &= get(m, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess", InitRelay, missing);
+        SetConfigValue = reinterpret_cast<decltype(SetConfigValue)>(GetProcAddress(m, "SteamAPI_ISteamNetworkingUtils_SetConfigValue"));
         return ok;
     }
 
@@ -295,8 +296,26 @@ namespace s2r::steam
         return false;
     }
 
+    namespace
+    {
+        std::mutex g_sdkDetMu;
+        SdkDetectFn g_sdkDetTest;
+    }
+
+    void set_sdk_detector_for_test(SdkDetectFn fn)
+    {
+        std::lock_guard<std::mutex> g(g_sdkDetMu);
+        g_sdkDetTest = std::move(fn);
+    }
+
     Sdk detect_sdk(std::string* why)
     {
+        SdkDetectFn ov;
+        {
+            std::lock_guard<std::mutex> g(g_sdkDetMu);
+            ov = g_sdkDetTest;
+        }
+        if (ov) return ov(why);
         auto set = [&](const char* msg, Sdk r) {
             if (why) *why = msg;
             return r;
@@ -714,7 +733,18 @@ namespace s2r::steam
             api.RegisterCallback(&cbs->join_req, CB_LOBBY_JOIN_REQ);
             api.RegisterCallback(&cbs->sess_req, CB_SESSION_REQ);
             cb_reg = true;
-            if (void* nu = api.NetUtils()) api.InitRelay(nu);
+            if (void* nu = api.NetUtils())
+            {
+                if (api.SetConfigValue)
+                {
+                    int32_t rate_max = SDR_SEND_RATE_MAX_BPS;
+                    int32_t buf_sz = SDR_SEND_BUFFER_SIZE_B;
+                    bool ok_rate = api.SetConfigValue(nu, NET_CFG_SEND_RATE_MAX, NET_CFG_SCOPE_GLOBAL, 0, NET_CFG_TYPE_INT32, &rate_max);
+                    bool ok_buf = api.SetConfigValue(nu, NET_CFG_SEND_BUFFER_SIZE, NET_CFG_SCOPE_GLOBAL, 0, NET_CFG_TYPE_INT32, &buf_sz);
+                    say(fmt("steam.net_cfg send_rate_max=%d send_buf=%d ok=%d", rate_max, buf_sz, (ok_rate && ok_buf) ? 1 : 0));
+                }
+                api.InitRelay(nu);
+            }
             msgs.store(ms);
             const char* pn = api.PersonaName(f);
             say(fmt("steam.ready user=%s id=%llu app=%u role=%s overlay=%d", lf_quote(pn && *pn ? pn : "?").c_str(), (unsigned long long)me, api.AppID(tl), cfg.role.c_str(),

@@ -262,17 +262,24 @@ namespace x0::in
         return Val::S(raw);
     }
 
+    static bool is_deprecated_flag(std::string_view k)
+    {
+        return k == "net";
+    }
+
     int Flags::apply_text(std::string_view text, std::vector<std::string>* logs, bool all)
     {
         int changed = 0;
         std::vector<FlagNote> notes;
         {
             std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+            static std::set<std::string> g_dep_seen;
             auto lines = parse_flags_text(text);
             std::map<std::string, std::vector<std::pair<int, std::string>>> seen;
             std::vector<std::string> order;
             for (auto& l : lines)
             {
+                if (is_deprecated_flag(l.k)) continue;
                 auto& v = seen[l.k];
                 if (v.empty()) order.push_back(l.k);
                 v.push_back({l.line, l.v});
@@ -297,6 +304,12 @@ namespace x0::in
             std::map<std::string, Val> first;
             for (auto& l : lines)
             {
+                if (is_deprecated_flag(l.k))
+                {
+                    if (g_dep_seen.insert(l.k).second && logs)
+                        logs->push_back("flags.deprecated key=" + l.k + " action=ignored");
+                    continue;
+                }
                 auto it = m.find(l.k);
                 if (it == m.end() || !it->second.has_def || dev_locked(l.k)) continue;
                 FlagEnt& en = it->second;

@@ -9,26 +9,33 @@ h LOG loot.ls_cont_load ok=0 why=missing_or_empty file=s2u_contk.tsv retry_s=30
 h LOG items.mc_grant kind=container pid=0 key=BP_Box_C@520,30,1
 h LOG items.taken_add key=lsc@60E63E8B813B51B0;A012Ax30,GunAK74_STx1 total=1
 h LOG loot.ls_canon act=already_match sid=60E63E8B813B51B0 list=A012Ax30,GunAK74_STx1
+h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_cont_open sid=60E63E8B813B51B0 role=host cdeposit_back=0 list=A012Ax30,GunAK74_STx1
 h LOG loot.ls_win kind=lscont where=container sid=60E63E8B813B51B0 takes=0 add="" rm=""
 c1 LOG items.taken_add key=lsc@60E63E8B813B51B0;A012Ax30,GunAK74_STx1 total=1
+c1 LOG items.taken_sync count=1 total=1
 c1 LOG loot.ls_canon act=will_sync sid=60E63E8B813B51B0 list=A012Ax30,GunAK74_STx1
+c1 LOG loot.ls_loaded count=1 total=1
 MARK t=host-open
 h INSTS BP_Box_C_1 | A012A x30 | GunAK74_ST dur=0.6000
 h LOG items.taken_add key=cput@60E63E8B813B51B0;c777;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r17.Ammo_545x39 total=2
+h LOG items.taken_sync count=1 total=2
 h STUB iput GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=17xAmmo_545x39 x1 BP_Box_C_1
 h LOG items.istate_key where=container sid=60E63E8B813B51B0 key=cput@60E63E8B813B51B0;c7 ops="+{GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=17xAmmo_545x39}"
 h STUB refresh
 h LOG items.cdeposit_apply where=container sid=60E63E8B813B51B0 ops=+GunAK74_STx1
 c1 LOG items.taken_add key=cput@60E63E8B813B51B0;c777;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r17.Ammo_545x39 total=2
+c1 LOG items.taken_sync count=1 total=2
 MARK t=put-in
 h INSTS BP_Box_C_1 | A012A x30 | GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=17xAmmo_545x39 | GunAK74_ST dur=0.6000
 h LOG items.taken_add key=ctake@60E63E8B813B51B0;c778;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r17.Ammo_545x39 total=3
+h LOG items.taken_sync count=1 total=3
 h STUB irm GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=17xAmmo_545x39 BP_Box_C_1
 h LOG items.istate_key where=container sid=60E63E8B813B51B0 key=ctake@60E63E8B813B51B0;c ops="-{GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=17xAmmo_545x39}"
 h STUB refresh
 h LOG items.cdeposit_apply where=container sid=60E63E8B813B51B0 ops=-GunAK74_STx1
 c1 LOG items.taken_add key=ctake@60E63E8B813B51B0;c778;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r17.Ammo_545x39 total=3
+c1 LOG items.taken_sync count=1 total=3
 MARK t=take-in
 h INSTS BP_Box_C_1 | A012A x30 | GunAK74_ST dur=0.6000
 h LOG items.lock_rel key=BP_Box_C@520,30,1

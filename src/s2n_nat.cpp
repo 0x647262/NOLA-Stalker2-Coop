@@ -2343,6 +2343,9 @@ namespace
     PLH::x64Detour* g_genDet = nullptr;
     const char* g_genState = "not_installed";
     uintptr_t g_genPend = 0; uint32_t g_genIds[48] = {}; int g_genN = 0;
+    uintptr_t g_genArmorPend = 0;
+    bool g_genArmorActive = false;
+    std::string g_genArmorSid, g_genArmorHelmet;
     int g_genRe = 0, g_genOk = 0, g_genFail = 0, g_genHook = 0, g_genDrop = 0, g_genSent = 0, g_genMre = 0;
     double g_genMsMax = 0;
     auto gen_of(void* a) -> uintptr_t
@@ -2403,27 +2406,123 @@ namespace
         size_t a = k + 10, b = look.find('@', a);
         return b == std::string::npos ? "" : look.substr(a, b - a);
     }
+    auto gen_write_ids_seh(uintptr_t gen, const uint32_t* ids, int n) -> bool
+    {
+        if (!gen || !ids || n <= 0 || n > 48) return false;
+        __try
+        {
+            if (*reinterpret_cast<int*>(gen + 0x24) < n) g_genResize(gen + 0x18, n);
+            auto* d = *reinterpret_cast<uint32_t**>(gen + 0x18);
+            if (!d || *reinterpret_cast<int*>(gen + 0x24) < n) return false;
+            for (int i = 0; i < n; ++i) d[i] = ids[i];
+            *reinterpret_cast<int*>(gen + 0x20) = n;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    auto gen_closed_suit_face(const std::string& suitGen) -> const char*
+    {
+        if (suitGen == "DOL_06_a_MeshGenerator" || suitGen == "STA_04_a_MeshGenerator" || suitGen == "SVO_06_a_MeshGenerator")
+            return "Fac_20_00_with_Hea_sta_04_a_with_Mas_sta_04_fac_20_00_with_Bpa_sta_04_a";
+        if (suitGen == "ISK_18_a_MeshGenerator" || suitGen == "SCI_18_a_MeshGenerator")
+            return "Fac_20_01_with_Mas_sci_18_a_fac_20_01";
+        if (suitGen == "ISK_19_a_MeshGenerator" || suitGen == "SCI_19_a_MeshGenerator")
+            return "Fac_20_00_with_Hea_sci_19_a_with_Mas_sta_04_fac_20_00";
+        return "";
+    }
+    auto gen_armor_canonicalize(uintptr_t gen) -> void
+    {
+        uint32_t s118 = 0, rolledIds[48] = {};
+        int rn = gen_read(gen, &s118, rolledIds, 48);
+        if (rn <= 0) return;
+
+        std::string bodyArmor, cloPick, torPick, legPick, handPick;
+        char buf[256];
+        for (int i = 0; i < rn; ++i)
+        {
+            gen_cstr(rolledIds[i], buf, sizeof buf);
+            std::string p(buf);
+            if (p.empty() || p == "-" || p == "Empty") continue;
+            if (bodyArmor.empty() && p.rfind("Ful_", 0) == 0) bodyArmor = std::move(p);
+            else if (cloPick.empty() && p.rfind("Clo_", 0) == 0) cloPick = std::move(p);
+            else if (torPick.empty() && p.rfind("Tor_", 0) == 0) torPick = std::move(p);
+            else if (legPick.empty() && p.rfind("Leg_", 0) == 0) legPick = std::move(p);
+            else if (handPick.empty() && (p.rfind("Glo_", 0) == 0 || p.rfind("Han_", 0) == 0)) handPick = std::move(p);
+        }
+        // Unique story-NPC generators without a Ful_* BodyArmor slot keep their rolled picks intact.
+        if (bodyArmor.empty()) return;
+
+        std::vector<std::string> canon;
+        canon.reserve(7);
+        canon.push_back(bodyArmor);
+
+        const char* closedFace = gen_closed_suit_face(g_genArmorSid);
+        if (closedFace[0] != '\0')
+        {
+            canon.push_back(closedFace);
+        }
+        else if (g_genArmorSid == "SCI_17_a_MeshGenerator" && g_genArmorHelmet.empty())
+        {
+            canon.push_back("Fac_30_03_with_Mas_sci_17_a_fac_30_03_Hea_sci_17_a");
+        }
+        else if (!g_genArmorHelmet.empty() && g_genArmorHelmet.rfind("Fac_", 0) == 0)
+        {
+            canon.push_back(g_genArmorHelmet);
+        }
+        else
+        {
+            canon.push_back("Fac_30_04");
+            if (!g_genArmorHelmet.empty()) canon.push_back(g_genArmorHelmet);
+        }
+
+        if (!cloPick.empty())
+        {
+            if (g_genArmorSid == "STA_02_a_MeshGenerator") canon.push_back("Clo_sta_02_b");
+            else if (g_genArmorSid == "BAN_03_a_MeshGenerator") canon.push_back("Clo_ban_03_a");
+            else canon.push_back(cloPick);
+        }
+        if (!torPick.empty())
+        {
+            if (g_genArmorSid == "BAN_01_a_MeshGenerator") canon.push_back("Tor_ban_01_a");
+            else if (g_genArmorSid == "BAN_10_a_MeshGenerator") canon.push_back("Tor_ban_01_a_ban_10");
+            else canon.push_back(torPick);
+        }
+        if (!legPick.empty())
+        {
+            if (legPick.rfind("Leg_dol_01_", 0) == 0) canon.push_back("Leg_dol_01_a");
+            else canon.push_back(legPick);
+        }
+        if (!handPick.empty())
+        {
+            if (handPick == "Glo_gen_01_g") canon.push_back("Glo_gen_01_g");
+            else if (handPick.rfind("Glo_sci_01_", 0) == 0 || handPick == "Han_02_b") canon.push_back("Glo_sci_01_a");
+            else if (handPick.rfind("Glo_tec_01_", 0) == 0) canon.push_back("Glo_tec_01_a");
+            else canon.push_back("Glo_gen_01_a");
+        }
+
+        uint32_t outIds[48] = {};
+        int outN = 0;
+        for (const std::string& s : canon)
+        {
+            if (outN >= 48) break;
+            uint32_t id = g_genSid(g_genTab, u2w(s).c_str(), 1);
+            if (id != 0) outIds[outN++] = id;
+        }
+        if (outN > 0 && gen_write_ids_seh(gen, outIds, outN)) ++g_genHook;
+    }
     void gen_pick_detour(uintptr_t gen, uint32_t* p2)
     {
         if (gen && gen == g_genPend && g_genN > 0)
         {
             int n = g_genN; g_genN = 0;
-            bool ok = false;
-            __try
-            {
-                if (*reinterpret_cast<int*>(gen + 0x24) < n) g_genResize(gen + 0x18, n);
-                auto* d = *reinterpret_cast<uint32_t**>(gen + 0x18);
-                if (d && *reinterpret_cast<int*>(gen + 0x24) >= n)
-                {
-                    for (int i = 0; i < n; ++i) d[i] = g_genIds[i];
-                    *reinterpret_cast<int*>(gen + 0x20) = n;
-                    ok = true;
-                }
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-            if (ok) { ++g_genHook; return; }
+            if (gen_write_ids_seh(gen, g_genIds, n)) { ++g_genHook; return; }
         }
         reinterpret_cast<GenPickFn>(g_genTramp)(gen, p2);
+        if (g_genArmorActive && gen && gen == g_genArmorPend)
+        {
+            g_genArmorActive = false;
+            gen_armor_canonicalize(gen);
+        }
     }
     auto gen_redress_seh(void* a, uint32_t* sid) -> bool
     {
@@ -11357,24 +11456,52 @@ void s2n_nat_install()
 
 extern "C" void s2n_nat_host_view_reset(int view) { host_view_reset(view); }
 
-extern "C" bool s2n_nat_redress(uint64_t actorAddr, const char* meshGenSid)
+extern "C" bool s2n_nat_redress_ex(uint64_t actorAddr, const char* meshGenSid, const char* helmetMeshSid,
+                                   bool force, char* picksOut, int picksCap, int* noopOut)
 {
+    if (picksOut && picksCap > 0) picksOut[0] = 0;
+    if (noopOut) *noopOut = 0;
     if (!actorAddr || !meshGenSid || !meshGenSid[0]) return false;
     if (!g_genRedress || !g_genSid || !g_genTab) return false;
     UObject* a = reinterpret_cast<UObject*>(static_cast<uintptr_t>(actorAddr));
     uintptr_t gen = gen_of(a);
     if (!gen) return false;
-    std::string want(meshGenSid);
-    std::string curSid;
-    gen_picks(gen, &curSid);
-    if (curSid == want) return true;
+
+    const std::string want(meshGenSid);
+    const std::string wantHelmet(helmetMeshSid ? helmetMeshSid : "");
+    std::string beforeSid;
+    const std::string beforePicks = gen_picks(gen, &beforeSid);
+
+    if (!force && beforeSid == want && wantHelmet.empty())
+    {
+        if (noopOut) *noopOut = 1;
+        if (picksOut && picksCap > 0) snprintf(picksOut, static_cast<size_t>(picksCap), "%s", beforePicks.c_str());
+        return true;
+    }
+
     uint32_t sidId = g_genSid(g_genTab, u2w(want).c_str(), 1);
     if (!sidId) return false;
     g_genPend = 0;
     g_genN = 0;
+    g_genArmorPend = gen;
+    g_genArmorSid = want;
+    g_genArmorHelmet = wantHelmet;
+    g_genArmorActive = (g_genDet != nullptr && g_genTramp != 0);
     bool ran = gen_redress_seh(a, &sidId);
+    g_genArmorActive = false;
+    g_genArmorPend = 0;
+    g_genArmorSid.clear();
+    g_genArmorHelmet.clear();
     if (!ran) return false;
+
     std::string afterSid;
-    gen_picks(gen_of(a), &afterSid);
+    const std::string afterPicks = gen_picks(gen_of(a), &afterSid);
+    if (picksOut && picksCap > 0) snprintf(picksOut, static_cast<size_t>(picksCap), "%s", afterPicks.c_str());
+    if (noopOut) *noopOut = (afterSid == beforeSid && afterPicks == beforePicks) ? 1 : 0;
     return afterSid == want;
+}
+
+extern "C" bool s2n_nat_redress(uint64_t actorAddr, const char* meshGenSid)
+{
+    return s2n_nat_redress_ex(actorAddr, meshGenSid, nullptr, false, nullptr, 0, nullptr);
 }

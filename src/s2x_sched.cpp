@@ -802,6 +802,8 @@ namespace x0::in
         return fn;
     }
 
+    static std::atomic<bool> g_suppressStall{false};
+
     void x0_tick_frame()
     {
         if (g_gameThread == 0) g_gameThread = GetCurrentThreadId();
@@ -825,10 +827,16 @@ namespace x0::in
                 else if (gapMs < 100.0) ++g_fgBkt[3];
                 else ++g_fgBkt[4];
                 static const Flag f_stallms{"stallms", 250.0};
+                bool suppress = g_suppressStall.exchange(false, std::memory_order_acq_rel);
                 if (gapMs >= f_stallms.d())
-                    logf(LogLevel::Warn, "perf.stall ms=%.1f mod_ms=%.1f top=%s top_ms=%.1f nat_ms=%.1f nat_top=%s nat_top_ms=%.1f",
-                         gapMs, g_prevMod, g_prevTop.empty() ? "-" : lf_q(g_prevTop).c_str(), g_prevTopMs,
-                         g_prevNat, g_prevNatTop.empty() ? "-" : lf_q(g_prevNatTop).c_str(), g_prevNatTopMs);
+                {
+                    if (suppress)
+                        logf(LogLevel::Debug, "perf.stall_suppressed ms=%.1f why=lshold", gapMs);
+                    else
+                        logf(LogLevel::Warn, "perf.stall ms=%.1f mod_ms=%.1f top=%s top_ms=%.1f nat_ms=%.1f nat_top=%s nat_top_ms=%.1f",
+                             gapMs, g_prevMod, g_prevTop.empty() ? "-" : lf_q(g_prevTop).c_str(), g_prevTopMs,
+                             g_prevNat, g_prevNatTop.empty() ? "-" : lf_q(g_prevNatTop).c_str(), g_prevNatTopMs);
+                }
             }
             fl_last = t;
             ++g_fgN;
@@ -926,5 +934,13 @@ namespace x0::in
         double tot = g_prevMod + g_prevNat;
         g_fgNolaSum += tot;
         if (tot > g_fgNolaMax) g_fgNolaMax = tot;
+    }
+}
+
+namespace x0
+{
+    void suppress_stall_frame()
+    {
+        in::g_suppressStall.store(true, std::memory_order_release);
     }
 }

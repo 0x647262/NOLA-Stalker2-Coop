@@ -648,6 +648,7 @@ namespace
     {
         if (!w.valid() || depth < 0) return {};
         if (x0::is_a(w, cls)) return w;
+        if (!x0::is_a(w, L"PanelWidget")) return {};
         x0::Call n(w, L"GetChildrenCount");
         if (!n.ok() || !n.run()) return {};
         int64_t k = n.ri();
@@ -700,23 +701,26 @@ namespace
         if (rd_at(ind.address() + kBadgeContainer, ct) && ct)
         {
             x0::Ref hb = x0::Ref::addr(ct);
-            x0::Call n(hb, L"GetChildrenCount");
-            int64_t k = n.ok() && n.run() ? n.ri() : 0;
-            bool any = false;
-            for (int64_t j = 0; j < k && j < 16; ++j)
+            if (x0::is_a(hb, L"PanelWidget"))
             {
-                x0::Call c(hb, L"GetChildAt");
-                c.i(L"Index", j);
-                if (!c.ok() || !c.run()) break;
-                x0::Ref ch = c.ro();
-                x0::Call v(ch, L"GetVisibility");
-                int64_t vis = v.ok() && v.run() ? v.ri() : 1;
-                nola_title::Box cb;
-                if (!ch.valid() || vis == 1 || vis == 2 || !box_of(ch, ov, cb)) continue;
-                b = any ? nola_title::unite(b, cb) : cb;
-                any = true;
+                x0::Call n(hb, L"GetChildrenCount");
+                int64_t k = n.ok() && n.run() ? n.ri() : 0;
+                bool any = false;
+                for (int64_t j = 0; j < k && j < 16; ++j)
+                {
+                    x0::Call c(hb, L"GetChildAt");
+                    c.i(L"Index", j);
+                    if (!c.ok() || !c.run()) break;
+                    x0::Ref ch = c.ro();
+                    x0::Call v(ch, L"GetVisibility");
+                    int64_t vis = v.ok() && v.run() ? v.ri() : 1;
+                    nola_title::Box cb;
+                    if (!ch.valid() || vis == 1 || vis == 2 || !box_of(ch, ov, cb)) continue;
+                    b = any ? nola_title::unite(b, cb) : cb;
+                    any = true;
+                }
+                if (any) return true;
             }
-            if (any) return true;
         }
         return box_of(ind, ov, b);
     }

@@ -13,5 +13,5 @@ TICK 6
 TICK 7
 CALL P1.SetActorHiddenInGame(true)
 CALL P1.SetActorEnableCollision(false)
-LOG world.dobj_recv ok=1 ent=30,0,0 fx=0 kind=destroy act=hide ok=1
+LOG world.dobj_recv ok=1 ent=30,0,0 fx=0 kind=destroy act=hide act_ok=1
 END fails=0 flushes=0

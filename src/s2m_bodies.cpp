@@ -1,3 +1,323 @@
+#include "s2m_worn.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace s2m_armor
+{
+    inline constexpr int kSlotHelmet = 5;
+    inline constexpr int kSlotArmor = 6;
+    inline constexpr const char* kDefaultSuitGen = "STA_22_a_MeshGenerator";
+    inline constexpr const char* kCanonicalFace = "Fac_30_04";
+    inline constexpr const char* kCanonicalGloves = "Glo_gen_01_a";
+    inline constexpr const char* kDefaultHelmetMesh = "Mas_sta_03_d_fac_30_04";
+
+    inline std::string lower_ascii(const std::string& s)
+    {
+        std::string o;
+        o.reserve(s.size());
+        for (unsigned char c : s) o.push_back(static_cast<char>(std::tolower(c)));
+        return o;
+    }
+
+    inline bool has_ci(const std::string& lo, const char* sub)
+    {
+        return lo.find(sub) != std::string::npos;
+    }
+
+    inline bool is_armor_sid(const std::string& sid, const std::unordered_set<std::string>& known)
+    {
+        if (sid.empty()) return false;
+        if (known.count(sid)) return true;
+        const std::string lo = lower_ascii(sid);
+        static const char* const kDeny[] = {
+            "blueprint", "upgrade", "patch", "ammo", "gun", "wpn", "nvg", "detector", "artifact"
+        };
+        for (const char* d : kDeny)
+            if (has_ci(lo, d)) return false;
+        static const char* const kAllow[] = {
+            "armor", "helmet", "gasmask", "mask", "exoskeleton", "seva",
+            "spacesuit", "hazmat", "respirator", "headgear", "suit"
+        };
+        for (const char* a : kAllow)
+            if (has_ci(lo, a)) return true;
+        return false;
+    }
+
+    inline bool is_armor_entry(int slot, const std::string& sid, const std::unordered_set<std::string>& known)
+    {
+        if (!s2m_worn::sidOk(sid)) return false;
+        if (slot == kSlotHelmet || slot == kSlotArmor) return true;
+        return is_armor_sid(sid, known);
+    }
+
+    inline s2m_worn::Worn filter_worn_armor(const s2m_worn::Worn& raw, const std::unordered_set<std::string>& known)
+    {
+        s2m_worn::Worn filt;
+        for (const auto& [slot, sid] : raw)
+            if (is_armor_entry(slot, sid, known)) filt[slot] = sid;
+        return filt;
+    }
+
+    inline std::string resolve_suit_gen(const std::string& sid, const std::unordered_map<std::string, std::string>& gmap)
+    {
+        if (sid.empty()) return {};
+        auto exact = gmap.find(sid);
+        if (exact != gmap.end()) return exact->second;
+
+        // Modded/PIR clones commonly wrap a vanilla SID with a prefix/suffix
+        // (e.g. PIR_Nasos_Neutral_Armor_V2, Exoskeleton_Dolg_Armor_WeightEffect).
+        const std::string lo = lower_ascii(sid);
+        size_t bestLen = 0;
+        std::string bestGen;
+        for (const auto& [k, gen] : gmap)
+        {
+            if (k.size() > bestLen && has_ci(lo, lower_ascii(k).c_str()))
+            {
+                bestLen = k.size();
+                bestGen = gen;
+            }
+        }
+        if (!bestGen.empty()) return bestGen;
+
+        const bool isHeavy = has_ci(lo, "heavy") || has_ci(lo, "battle");
+        if (has_ci(lo, "exo"))
+        {
+            if (has_ci(lo, "dolg") || has_ci(lo, "duty")) return isHeavy ? "DOL_04_a_MeshGenerator" : "DOL_07_a_MeshGenerator";
+            if (has_ci(lo, "svoboda") || has_ci(lo, "freedom")) return isHeavy ? "SVO_03_a_MeshGenerator" : "SVO_07_a_MeshGenerator";
+            if (has_ci(lo, "monolith")) return isHeavy ? "MON_05_a_MeshGenerator" : "MON_06_a_MeshGenerator";
+            if (has_ci(lo, "merc")) return isHeavy ? "MER_04_a_MeshGenerator" : "MER_02_a_MeshGenerator";
+            if (has_ci(lo, "varta") || has_ci(lo, "ward")) return "WAR_02_a_MeshGenerator";
+            if (has_ci(lo, "spark") || has_ci(lo, "iskra")) return "ISK_23_a_MeshGenerator";
+            return "STA_05_a_MeshGenerator";
+        }
+        if (has_ci(lo, "seva"))
+        {
+            if (has_ci(lo, "dolg") || has_ci(lo, "duty")) return "DOL_06_a_MeshGenerator";
+            if (has_ci(lo, "svoboda") || has_ci(lo, "freedom")) return "SVO_06_a_MeshGenerator";
+            if (has_ci(lo, "spark") || has_ci(lo, "iskra")) return "ISK_19_a_MeshGenerator";
+            if (has_ci(lo, "sci") || has_ci(lo, "ssp") || has_ci(lo, "eco")) return "SCI_19_a_MeshGenerator";
+            return "STA_04_a_MeshGenerator";
+        }
+        if (has_ci(lo, "scientific") || has_ci(lo, "ssp") || has_ci(lo, "hazmat") || has_ci(lo, "eco"))
+            return isHeavy ? "SCI_18_a_MeshGenerator" : "SCI_17_a_MeshGenerator";
+        if (has_ci(lo, "bandit"))
+        {
+            if (has_ci(lo, "cloak") || has_ci(lo, "trench")) return "BAN_03_a_MeshGenerator";
+            if (has_ci(lo, "jacket")) return "BAN_10_a_MeshGenerator";
+            return "BAN_06_a_MeshGenerator";
+        }
+        if (has_ci(lo, "military") || has_ci(lo, "berill") || has_ci(lo, "skat") || has_ci(lo, "bulat"))
+            return (isHeavy || has_ci(lo, "skat") || has_ci(lo, "bulat")) ? "MIL_04_a_MeshGenerator" : "MIL_01_a_MeshGenerator";
+        if (has_ci(lo, "dolg") || has_ci(lo, "duty"))
+            return isHeavy ? "DOL_03_a_MeshGenerator" : "DOL_01_a_MeshGenerator";
+        if (has_ci(lo, "svoboda") || has_ci(lo, "freedom"))
+            return isHeavy ? "SVO_02_a_MeshGenerator" : "SVO_04_a_MeshGenerator";
+        if (has_ci(lo, "varta") || has_ci(lo, "ward"))
+            return "WAR_01_a_MeshGenerator";
+        if (has_ci(lo, "merc"))
+            return isHeavy ? "MER_03_a_MeshGenerator" : "MER_01_a_MeshGenerator";
+        if (has_ci(lo, "monolith"))
+            return isHeavy ? "MON_04_a_MeshGenerator" : "MON_01_a_MeshGenerator";
+        if (has_ci(lo, "spark") || has_ci(lo, "iskra"))
+            return isHeavy ? "ISK_22_a_MeshGenerator" : "ISK_20_a_MeshGenerator";
+        if (has_ci(lo, "zorya") || has_ci(lo, "sunrise"))
+            return "STA_02_a_MeshGenerator";
+        if (has_ci(lo, "nasos") || has_ci(lo, "ozorka") || has_ci(lo, "zircon"))
+            return "STA_01_a_MeshGenerator";
+        if (has_ci(lo, "jacket") || has_ci(lo, "rookie") || has_ci(lo, "newbee") || has_ci(lo, "novice"))
+            return kDefaultSuitGen;
+        return {};
+    }
+
+    inline std::string resolve_helmet_mesh(const std::string& sid)
+    {
+        if (sid.empty()) return {};
+        static const std::pair<const char*, const char*> kVanillaHelmets[] = {
+            {"Light_Neutral_Helmet", "Mas_sta_03_d_fac_30_04"},
+            {"Light_Military_Helmet", "Mas_mil_01_a_fac_30_04"},
+            {"Light_Duty_Helmet", "Fac_30_08_mas_01_a"},
+            {"Light_Bandit_Helmet", "Mas_ban_01_a_fac_30_04"},
+            {"Light_Mercenaries_Helmet", "Hea_mer_01_b_Hea_mer_01_c"},
+            {"Battle_Military_Helmet", "Hea_mil_04_a_fac_30_02_fac_30_04"},
+            {"Heavy_Military_Helmet", "Hea_mil_04_g_fac_30_04"},
+            {"Heavy_Duty_Helmet", "Hea_dol_03_a_with_Hea_dol_03_b"},
+            {"Heavy_Svoboda_Helmet", "Hea_svo_02_b_fac_20_01_with_Hea_dol_03_b"},
+            {"Heavy_Varta_Helmet", "Fac_30_08_mas_03_a_with_Fac_30_08_mas_03_b"},
+        };
+        for (const auto& [k, mesh] : kVanillaHelmets)
+            if (sid == k) return mesh;
+
+        const std::string lo = lower_ascii(sid);
+        for (const auto& [k, mesh] : kVanillaHelmets)
+            if (has_ci(lo, lower_ascii(k).c_str())) return mesh;
+
+        if (has_ci(lo, "varta") || has_ci(lo, "ward")) return "Fac_30_08_mas_03_a_with_Fac_30_08_mas_03_b";
+        if (has_ci(lo, "duty") || has_ci(lo, "dolg"))
+            return has_ci(lo, "heavy") ? "Hea_dol_03_a_with_Hea_dol_03_b" : "Fac_30_08_mas_01_a";
+        if (has_ci(lo, "svoboda") || has_ci(lo, "freedom")) return "Hea_svo_02_b_fac_20_01_with_Hea_dol_03_b";
+        if (has_ci(lo, "military") || has_ci(lo, "mil_") || has_ci(lo, "sphere") || has_ci(lo, "m20") || has_ci(lo, "berill"))
+        {
+            if (has_ci(lo, "battle") || has_ci(lo, "sphere") || has_ci(lo, "m20")) return "Hea_mil_04_a_fac_30_02_fac_30_04";
+            if (has_ci(lo, "heavy")) return "Hea_mil_04_g_fac_30_04";
+            return "Mas_mil_01_a_fac_30_04";
+        }
+        if (has_ci(lo, "merc")) return "Hea_mer_01_b_Hea_mer_01_c";
+        if (has_ci(lo, "bandit") || has_ci(lo, "balaclava")) return "Mas_ban_01_a_fac_30_04";
+        return kDefaultHelmetMesh;
+    }
+
+    inline const char* closed_suit_face(const std::string& suitGen)
+    {
+        if (suitGen == "DOL_06_a_MeshGenerator" || suitGen == "STA_04_a_MeshGenerator" || suitGen == "SVO_06_a_MeshGenerator")
+            return "Fac_20_00_with_Hea_sta_04_a_with_Mas_sta_04_fac_20_00_with_Bpa_sta_04_a";
+        if (suitGen == "ISK_18_a_MeshGenerator" || suitGen == "SCI_18_a_MeshGenerator")
+            return "Fac_20_01_with_Mas_sci_18_a_fac_20_01";
+        if (suitGen == "ISK_19_a_MeshGenerator" || suitGen == "SCI_19_a_MeshGenerator")
+            return "Fac_20_00_with_Hea_sci_19_a_with_Mas_sta_04_fac_20_00";
+        return "";
+    }
+
+    struct ResolvedArmor
+    {
+        std::string suitGen;
+        std::string helmetMesh;
+        bool mapped = false;
+        std::string key() const { return suitGen + "|" + helmetMesh; }
+    };
+
+    inline ResolvedArmor resolve_worn(const std::string& eqs, const std::unordered_map<std::string, std::string>& gmap)
+    {
+        ResolvedArmor r;
+        if (eqs.empty()) return r;
+        if (eqs == "-")
+        {
+            r.suitGen = kDefaultSuitGen;
+            r.mapped = true;
+            return r;
+        }
+        const s2m_worn::Worn want = s2m_worn::parse(eqs);
+        if (want.empty()) return r;
+
+        auto s5 = want.find(kSlotHelmet);
+        if (s5 != want.end()) r.helmetMesh = resolve_helmet_mesh(s5->second);
+
+        auto s6 = want.find(kSlotArmor);
+        if (s6 != want.end())
+        {
+            r.suitGen = resolve_suit_gen(s6->second, gmap);
+        }
+        else
+        {
+            for (const auto& [slot, sid] : want)
+            {
+                if (slot == kSlotHelmet) continue;
+                std::string g = resolve_suit_gen(sid, gmap);
+                if (!g.empty()) { r.suitGen = std::move(g); break; }
+            }
+            if (r.suitGen.empty() && !r.helmetMesh.empty())
+                r.suitGen = kDefaultSuitGen;
+        }
+
+        if (r.suitGen.empty())
+        {
+            if (!r.helmetMesh.empty())
+            {
+                r.suitGen = kDefaultSuitGen;
+            }
+            else
+            {
+                return r;
+            }
+        }
+        if (closed_suit_face(r.suitGen)[0] != '\0') r.helmetMesh.clear();
+        r.mapped = true;
+        return r;
+    }
+
+    inline bool should_redress(const std::string& curKey, const std::string& wantKey)
+    {
+        return !wantKey.empty() && curKey != wantKey;
+    }
+
+    inline std::vector<std::string> canonicalize_picks(const std::string& suitGen, const std::vector<std::string>& rolled, const std::string& helmetMesh)
+    {
+        std::string bodyArmor;
+        std::string cloPick;
+        std::string torPick;
+        std::string legPick;
+        std::string handPick;
+        for (const std::string& p : rolled)
+        {
+            if (p.empty() || p == "-" || p == "Empty") continue;
+            if (bodyArmor.empty() && p.rfind("Ful_", 0) == 0) bodyArmor = p;
+            else if (cloPick.empty() && p.rfind("Clo_", 0) == 0) cloPick = p;
+            else if (torPick.empty() && p.rfind("Tor_", 0) == 0) torPick = p;
+            else if (legPick.empty() && p.rfind("Leg_", 0) == 0) legPick = p;
+            else if (handPick.empty() && (p.rfind("Glo_", 0) == 0 || p.rfind("Han_", 0) == 0)) handPick = p;
+        }
+        // Unique named-NPC story generators have no Ful_* BodyArmor slot; keep their rolled picks intact.
+        if (bodyArmor.empty()) return rolled;
+
+        std::vector<std::string> out;
+        out.reserve(7);
+        out.push_back(bodyArmor);
+
+        const char* closedFace = closed_suit_face(suitGen);
+        if (closedFace[0] != '\0')
+        {
+            out.push_back(closedFace);
+        }
+        else if (suitGen == "SCI_17_a_MeshGenerator" && helmetMesh.empty())
+        {
+            out.push_back("Fac_30_03_with_Mas_sci_17_a_fac_30_03_Hea_sci_17_a");
+        }
+        else if (!helmetMesh.empty() && helmetMesh.rfind("Fac_", 0) == 0)
+        {
+            out.push_back(helmetMesh);
+        }
+        else
+        {
+            out.push_back(kCanonicalFace);
+            if (!helmetMesh.empty()) out.push_back(helmetMesh);
+        }
+
+        if (!cloPick.empty())
+        {
+            if (suitGen == "STA_02_a_MeshGenerator") out.push_back("Clo_sta_02_b");
+            else if (suitGen == "BAN_03_a_MeshGenerator") out.push_back("Clo_ban_03_a");
+            else out.push_back(cloPick);
+        }
+        if (!torPick.empty())
+        {
+            if (suitGen == "BAN_01_a_MeshGenerator") out.push_back("Tor_ban_01_a");
+            else if (suitGen == "BAN_10_a_MeshGenerator") out.push_back("Tor_ban_01_a_ban_10");
+            else out.push_back(torPick);
+        }
+        if (!legPick.empty())
+        {
+            if (legPick.rfind("Leg_dol_01_", 0) == 0) out.push_back("Leg_dol_01_a");
+            else out.push_back(legPick);
+        }
+        if (!handPick.empty())
+        {
+            if (handPick == "Glo_gen_01_g") out.push_back("Glo_gen_01_g");
+            else if (handPick.rfind("Glo_sci_01_", 0) == 0 || handPick == "Han_02_b") out.push_back("Glo_sci_01_a");
+            else if (handPick.rfind("Glo_tec_01_", 0) == 0) out.push_back("Glo_tec_01_a");
+            else out.push_back(kCanonicalGloves);
+        }
+        return out;
+    }
+}
+
+#ifndef S2M_BODIES_ARMOR_LOGIC_ONLY
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -13,28 +333,20 @@
 #include "s2x_hot.h"
 #include "s2m_damage.h"
 #include "s2m_items.h"
-#include "s2m_worn.h"
+#include "s2x_istate_nat.h"
 #include "s2n_offsets.h"
 #include "nola_diag.h"
 #include "nola_math.h"
 #include "nola_seh.h"
 #include "nola_time.h"
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <deque>
-#include <map>
-#include <mutex>
 #include <set>
-#include <string>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-#include <vector>
 
 #undef far
 #undef near
@@ -45,12 +357,16 @@ extern "C" uint64_t s2x_spawn_actor(const wchar_t* cls, double x, double y, doub
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t*, double, double, double, double, double, double) { return 0; }
 extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string* out);
 extern "C" bool s2n_nat_redress(uint64_t actor, const char* meshGenSid);
+extern "C" bool s2n_nat_redress_ex(uint64_t actor, const char* meshGenSid, const char* helmetMeshSid,
+                                   bool force, char* picksOut, int picksCap, int* noopOut);
 extern "C" bool s2m_bodies_worn_none(uint64_t, std::string*) { return false; }
 extern "C" bool s2m_bodies_redress_none(uint64_t, const char*) { return false; }
+extern "C" bool s2m_bodies_redress_ex_none(uint64_t, const char*, const char*, bool, char*, int, int*) { return false; }
 #pragma comment(linker, "/alternatename:s2x_load_asset=s2m_bodies_load_asset_none")
 #pragma comment(linker, "/alternatename:s2x_spawn_actor=s2m_bodies_spawn_actor_none")
 #pragma comment(linker, "/alternatename:s2n_join_api_worn=s2m_bodies_worn_none")
 #pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
+#pragma comment(linker, "/alternatename:s2n_nat_redress_ex=s2m_bodies_redress_ex_none")
 
 namespace
 {
@@ -318,6 +634,7 @@ namespace
         std::optional<std::string> det;
         std::optional<std::string> eqStr;
         std::string armorGen;
+        std::string armorKey;
         double armorTryAt = 0;
         int armorFails = 0;
         std::optional<bool> tgtCrouch;
@@ -1096,6 +1413,7 @@ namespace
             P.det.reset();
             P.eqStr.reset();
             P.armorGen.clear();
+            P.armorKey.clear();
             P.armorTryAt = 0;
             P.armorFails = 0;
             P.tgtCrouch.reset();
@@ -1320,6 +1638,7 @@ namespace
             P.hidden = false;
             P.eqStr.reset();
             P.armorGen.clear();
+            P.armorKey.clear();
             P.armorTryAt = 0;
             P.armorFails = 0;
             LOG(fmt("body.farbody_destroy_pup ok=%d target_kept=%d", dok ? 1 : 0, x0::is_host() ? 1 : 0));
@@ -3631,9 +3950,31 @@ namespace
     }
     bool is_armor_sid(const std::string& sid)
     {
-        const auto& s = armor_sids();
-        if (s.count(sid)) return true;
-        return sid.find("Armor") != std::string::npos || sid.find("Helmet") != std::string::npos || sid.find("GasMask") != std::string::npos || sid.find("Mask") != std::string::npos;
+        return s2m_armor::is_armor_sid(sid, armor_sids());
+    }
+    bool read_local_worn(uint64_t pa, s2m_worn::Worn& out)
+    {
+        out.clear();
+        std::string ws;
+        if (s2n_join_api_worn(pa, &ws))
+        {
+            out = s2m_worn::parse(ws);
+            return true;
+        }
+        // Fallback: s2n_join_api_worn aborts the entire map if any non-armor slot fails tok_ok;
+        // read slots individually via s2x_isn so slot 5/6 changes never get stuck.
+        if (!s2x_isn::ready()) return false;
+        uint32_t eqIds[17] = {};
+        if (!s2x_isn::eq_uids(static_cast<uintptr_t>(pa), eqIds)) return false;
+        for (int s = 1; s <= 16; ++s)
+        {
+            uint32_t uid = eqIds[s];
+            if (uid == 0 || uid >= 0xfffffff0u) continue;
+            s2x_is::IState st;
+            if (!s2x_isn::capture(uid, st) || !s2m_worn::sidOk(st.sid)) continue;
+            out[s] = st.sid;
+        }
+        return true;
     }
     std::string eq_str()
     {
@@ -3648,11 +3989,9 @@ namespace
         if (pa == lastPawn && now < nextAt) return cached;
         lastPawn = pa;
         nextAt = now + 0.5;
-        std::string ws;
-        if (!s2n_join_api_worn(pa, &ws)) return cached;
-        s2m_worn::Worn filt;
-        for (const auto& [slot, sid] : s2m_worn::parse(ws))
-            if (is_armor_sid(sid)) filt[slot] = sid;
+        s2m_worn::Worn parsed;
+        if (!read_local_worn(pa, parsed)) return cached;
+        s2m_worn::Worn filt = s2m_armor::filter_worn_armor(parsed, armor_sids());
         std::string out = s2m_worn::str(filt);
         if (out.empty()) out = "-";
         if (out != cached)
@@ -3672,55 +4011,49 @@ namespace
         double now = x0::now();
         if (now < P.armorTryAt) return;
         const auto& gmap = armor_gen_map();
-        std::string wantGen;
-        if (eqs == "-")
+        const s2m_armor::ResolvedArmor res = s2m_armor::resolve_worn(eqs, gmap);
+        if (!res.mapped)
         {
-            wantGen = "STA_22_a_MeshGenerator";
+            P.eqStr = eqs;
+            LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_quote(eqs).c_str(), gmap.size()));
+            return;
         }
-        else
+        const std::string wantKey = res.key();
+        if (!s2m_armor::should_redress(P.armorKey, wantKey))
         {
-            s2m_worn::Worn want = s2m_worn::parse(eqs);
-            auto s6 = want.find(6);
-            if (s6 != want.end())
-            {
-                auto gi = gmap.find(s6->second);
-                if (gi != gmap.end()) wantGen = gi->second;
-            }
-            if (wantGen.empty())
-            {
-                for (const auto& [slot, sid] : want)
-                {
-                    auto gi = gmap.find(sid);
-                    if (gi != gmap.end()) { wantGen = gi->second; break; }
-                }
-            }
-            if (wantGen.empty())
-            {
-                P.eqStr = eqs;
-                LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_quote(eqs).c_str(), gmap.size()));
-                return;
-            }
+            P.eqStr = eqs;
+            return;
         }
-        if (wantGen == P.armorGen) { P.eqStr = eqs; return; }
         int mBefore = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
-        bool ok = s2n_nat_redress(P.pawn.address(), wantGen.c_str());
+        char picksBuf[512] = {};
+        int noop = 0;
+        bool ok = s2n_nat_redress_ex(P.pawn.address(), res.suitGen.c_str(), res.helmetMesh.c_str(),
+                                     true, picksBuf, static_cast<int>(sizeof picksBuf), &noop);
         if (ok)
         {
             P.eqStr = eqs;
-            P.armorGen = wantGen;
+            P.armorGen = res.suitGen;
+            P.armorKey = wantKey;
             P.armorFails = 0;
             P.state.reset();
             P.flRedressAt = now;
             S().hasFarLook = false;
             int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
-            LOG(fmt("body.armor_redress ok=1 eq=%s gen=%s meshes_before=%d meshes_after=%d", lf_quote(eqs).c_str(), lf_quote(wantGen).c_str(), mBefore, mAfter));
+            LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s meshes_before=%d meshes_after=%d",
+                    noop, lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
+                    res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
+                    picksBuf[0] ? lf_quote(picksBuf).c_str() : "-",
+                    mBefore, mAfter));
         }
         else
         {
             P.armorFails++;
             P.armorTryAt = now + (P.armorFails < 5 ? 0.5 : 5.0);
             if (P.armorFails <= 3 || P.armorFails % 10 == 0)
-                LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s try=%d", lf_quote(eqs).c_str(), lf_quote(wantGen).c_str(), P.armorFails));
+                LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s helmet=%s try=%d",
+                        lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
+                        res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
+                        P.armorFails));
         }
     }
 
@@ -5523,3 +5856,4 @@ X0_MODULE(bodies)
         return o;
     });
 }
+#endif // !S2M_BODIES_ARMOR_LOGIC_ONLY

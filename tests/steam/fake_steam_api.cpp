@@ -543,3 +543,18 @@ EXP void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*)
     std::lock_guard<std::recursive_mutex> g(mu);
     ctr.relay_init++;
 }
+
+EXP bool SteamAPI_ISteamNetworkingUtils_SetConfigValue(void*, int eValue, int eScopeType, intptr_t scopeObj, int eDataType, const void* pArg)
+{
+    on_api();
+    if (!pArg || eScopeType != 1 || scopeObj != 0 || eDataType != 1) return false;
+    int32_t v = 0;
+    std::memcpy(&v, pArg, sizeof v);
+    std::lock_guard<std::recursive_mutex> g(mu);
+    ctr.cfg_calls++;
+    ctr.cfg_last_scope = eScopeType;
+    ctr.cfg_last_type = eDataType;
+    if (eValue == 11) ctr.cfg_send_rate_max = v;
+    else if (eValue == 9) ctr.cfg_send_buf_size = v;
+    return true;
+}

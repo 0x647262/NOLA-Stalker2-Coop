@@ -4,25 +4,25 @@ LOG world.dobj_reset why=level_changed level=LvlA
 TICK 2
 CALL P1.SetActorHiddenInGame(true)
 CALL P1.SetActorEnableCollision(false)
-LOG world.dobj_recv ok=1 ent=30,0,0 fx=0 kind=destroy act=hide ok=1
+LOG world.dobj_recv ok=1 ent=30,0,0 fx=0 kind=destroy act=hide act_ok=1
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Metal/Niagara/NS_Destruct_Barrel.NS_Destruct_Barrel)
 CALL P3/StaticMeshComponent.SetStaticMesh(/Game/_Stalker_2/props/general/barells/SM_gen_explosive_barrel_01_c.SM_gen_explosive_barrel_01_c)
-LOG world.dobj_recv ok=1 ent=50,-20,0 fx=0 kind=explode mode=replay vfx=1 act=mesh ok=1
+LOG world.dobj_recv ok=1 ent=50,-20,0 fx=0 kind=explode mode=replay vfx=1 act=mesh act_ok=1
 CALL P4.SetActorHiddenInGame(true)
 CALL P4.SetActorEnableCollision(false)
-LOG world.dobj_recv ok=1 ent=60,0,0 fx=0 kind=mesh act=hide ok=1
+LOG world.dobj_recv ok=1 ent=60,0,0 fx=0 kind=mesh act=hide act_ok=1
 CALL P5.SetActorHiddenInGame(true)
 CALL P5.SetActorEnableCollision(false)
-LOG world.dobj_recv ok=1 ent=70,0,0 fx=0 kind=physics act=hide ok=1
+LOG world.dobj_recv ok=1 ent=70,0,0 fx=0 kind=physics act=hide act_ok=1
 CALL Default__NiagaraFunctionLibrary.SpawnSystemAtLocation(/Game/_Stalker_2/VFX/Environment/Destruction/Wood_1/Niagara/NS_Destruct_ParcelBoxTop.NS_Destruct_ParcelBoxTop)
 CALL Default__AkGameplayStatics.PostEventAtLocation(/Game/_STALKER2/Audio/WwiseAudio/Events/PhysicsInteraction/Destruct/SFX_PhysicsInteraction_Destruct_BigBox.SFX_PhysicsInteraction_Destruct_BigBox)
 CALL P6.SetActorHiddenInGame(true)
 CALL P6.SetActorEnableCollision(false)
-LOG world.dobj_crate key=80,0,0 mode=replay vfx=1 sfx=1 act=hide ok=1 no_loot=1
-LOG world.dobj_recv ok=1 ent=80,0,0@2 fx=0 kind=destroy mode=replay vfx=1 sfx=1 act=hide ok=1 no_loot=1
+LOG world.dobj_crate key=80,0,0 mode=replay vfx=1 sfx=1 act=hide act_ok=1 no_loot=1
+LOG world.dobj_recv ok=1 ent=80,0,0@2 fx=0 kind=destroy mode=replay vfx=1 sfx=1 act=hide act_ok=1 no_loot=1
 CALL P7.SetActorHiddenInGame(true)
 CALL P7.SetActorEnableCollision(false)
-LOG world.dobj_recv ok=1 ent=90,0,0 fx=0 kind=? act=hide ok=1
+LOG world.dobj_recv ok=1 ent=90,0,0 fx=0 kind=? act=hide act_ok=1
 LOG world.dobj_recv ok=0 why=not_found ent=11,11,11
 TICK 3
 TICK 4
