@@ -219,14 +219,20 @@ struct ManifestAsync
                     scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, m.firstUnread, 0);
                     std::wstring udir = ue4ss_dir(root);
                     scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, m.firstUnread, 0);
-                    unsigned long long sz = 0;
-                    uint64_t dg = 0;
-                    if (hash_path_buf(udir + L"\\mods.txt", buf, sz, dg))
-                        m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
-                    else
+                    // ue4ss\Mods\mods.txt is already hashed by scan_dir(udir + L"\\Mods") above.
+                    // Only hash legacy ue4ss\mods.txt when present so modern UE4SS layouts do not warn unread=1.
+                    const std::wstring legacyModsTxt = udir + L"\\mods.txt";
+                    if (GetFileAttributesW(legacyModsTxt.c_str()) != INVALID_FILE_ATTRIBUTES)
                     {
-                        ++unread;
-                        if (m.firstUnread.empty()) m.firstUnread = "ue4ss\\mods.txt";
+                        unsigned long long sz = 0;
+                        uint64_t dg = 0;
+                        if (hash_path_buf(legacyModsTxt, buf, sz, dg))
+                            m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
+                        else
+                        {
+                            ++unread;
+                            if (m.firstUnread.empty()) m.firstUnread = "ue4ss\\mods.txt";
+                        }
                     }
                     m.unread = unread;
                     std::sort(m.lines.begin(), m.lines.end());

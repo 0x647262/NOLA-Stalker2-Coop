@@ -630,7 +630,7 @@ palhwait	f	4			internal	0
 palhwalk	f	150			internal	0
 palt	i	1			internal	0
 palthold	i	1			internal	0
-pamaxr	f	2.5			internal	0
+pamaxr	f	1.25			internal	0
 paml	i	1			internal	0
 papt	i	1			internal	0
 parl	i	1			internal	0
@@ -1022,6 +1022,8 @@ uiq	i	1			internal	0
 uiqmax	i	4			internal	0
 uitut	i	1			internal	0
 uitutwait	i	2			internal	0
+vaultmodsub	i	1			user	1
+vaultmodsub_deny	s	PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C			user	1
 velwrite	i	0			internal	0
 vendmir	i	1			internal	1
 vendone	i	1			internal	1

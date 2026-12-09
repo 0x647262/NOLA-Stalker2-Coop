@@ -93,3 +93,4 @@ ldmgr.cleanup	detour	361d26e		48 83 EC 28 48 39 15 ?? ?? ?? ?? 75 09 80 3D ?? ??
 pcompass.move	call	d2296		48 8B 02 48 89 41 10 8B 42 08 89 41 18 F3 0F 10 41 10 F3 0F 10 49 14 F3 0F 10 15 2B 40 D9 08 F3	48 8B 02 48 89 41 10 8B 42 08 89 41 18			FUN_1400d2296	s2m_pcompass.cpp:182	26123434	pcompass
 pcompass.fade0	patch	24ab1da	24ab1d7	F9 81 E1 00 1C 00 ?? 0F 84				FUN_1424ab1da	s2m_pcompass.cpp:36	26123434	pcompass
 pcompass.fade1	patch	24ab36c	24ab369	41 F7 C7 00 1C 00 ?? 0F 85				FUN_1424ab36c	s2m_pcompass.cpp:36	26123434	pcompass
+modsub.loadbytes	call	6c2220a		41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF	41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF			UModWorldSubsystem::LoadSaveDataFromBytes	s2x_modsub.cpp:55,s2x_modsub.cpp:241	26123434	vaultmodsub

@@ -1,5 +1,6 @@
 #include "s2x_int.h"
 #include "s2x_overlay_logic.h"
+#include "s2x_modsub_logic.h"
 #include "s2m_csave_logic.h"
 #include "tables_check.h"
 #include "nola_diag.h"
@@ -142,6 +143,7 @@ static void t_flags_poll(const std::wstring& dir)
     check(fi("wpkg", 0) == 1 && fi("wpkgwait", 0) == 180, "S1 wpkg flag rows");
     check(fi("wsplice", 0) == 1 && fi("wsplicewait", 0) == 120 && fi("wspos", 0) == 1 && fi("wstrip", 0) == 1, "S1 wsplice flag rows");
     check(fi("uitut", 0) == 1 && fi("uitutwait", 0) == 2, "UM1 uitut flag rows");
+    check(fi("vaultmodsub", 0) == 1 && fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C", "ZK modsub vault flags");
     check(fi("pupyawhold", 0) == 1 && flag("pupyawmax").k != Val::nil && flag("pupyawdone").k != Val::nil && flag("pupyawt").k != Val::nil && fi("paidlee", 1) == 0, "AN1 pupyawhold flag rows");
     check(fi("paaimmv", 0) == 1, "AN1 paaimmv flag row");
     check(fi("paaimdef", 0) == 1 && flag("pafire").k == Val::nil && flag("pafireh").k == Val::nil, "HS1 paaimdef flag row, pafire gone");
@@ -1323,6 +1325,100 @@ static void t_overlay(const std::wstring& dir)
     }
 }
 
+static void t_modsub()
+{
+    using namespace x0::modsub;
+    // 1. Base64url round-trip (empty, 1..4 bytes, full 0..255 byte range, no padding)
+    {
+        std::vector<uint8_t> dec;
+        check(b64url_encode(nullptr, 0).empty() && b64url_decode("", dec) && dec.empty(), "modsub b64 empty");
+        std::vector<uint8_t> all256(256);
+        for (int i = 0; i < 256; ++i) all256[(size_t)i] = static_cast<uint8_t>(i);
+        for (size_t n : {size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(256)})
+        {
+            std::string enc = b64url_encode(all256.data(), n);
+            bool charsOk = enc.find('=') == std::string::npos && enc.find('+') == std::string::npos && enc.find('/') == std::string::npos;
+            bool decOk = b64url_decode(enc, dec) && dec.size() == n && std::equal(dec.begin(), dec.end(), all256.begin());
+            check(charsOk && decOk, "modsub b64 round-trip n=" + std::to_string(n));
+        }
+        check(!b64url_decode("A", dec), "modsub b64 rejects len%4==1");
+        check(!b64url_decode("AB==", dec), "modsub b64 rejects '=' padding");
+        check(!b64url_decode("AB+C", dec), "modsub b64 rejects '+'");
+        check(!b64url_decode("AB/C", dec), "modsub b64 rejects '/'");
+        check(!b64url_decode("AB", dec), "modsub b64 rejects non-zero trailing pad bits");
+    }
+
+    // 2. Deny list matching (comma-separated, trims empty/spaces, case-insensitive, rejects / and ;)
+    {
+        auto toks = parse_deny_list(", PIR_ModWorldSubSystem_StashRework_C , , FooSub_C , bad/slash , bad;semi , has space ");
+        check(toks.size() == 2 && toks[0] == "pir_modworldsubsystem_stashrework_c" && toks[1] == "foosub_c", "modsub deny list parse");
+        const std::string pirPath = "/PIR/Blueprints/PIR_ModWorldSubSystem_StashRework.PIR_ModWorldSubSystem_StashRework_C";
+        const std::string bpPath = "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
+        check(is_denied(pirPath, toks), "modsub deny matches PIR stash rework");
+        check(is_denied("/Mod/Sub/FOOSUB_C", toks), "modsub deny case-insensitive match");
+        check(!is_denied(bpPath, toks), "modsub deny does not match BackpacksPackInit");
+        check(!is_denied(bpPath, parse_deny_list("")), "modsub empty deny list matches nothing");
+    }
+
+    // 3. Vault V1 ;M| encode / decode & caps (8 KB entry, 24 KB aggregate, 100 KB vault cap, 32 max entries)
+    {
+        const std::string bpPath = "/PointOfNoReturn-BackpacksPack/GameLite/Blueprints/BP_BackpacksPackInit.BP_BackpacksPackInit_C";
+        std::vector<uint8_t> raw = {0x01, 0x02, 0x03, 0xFA, 0xFB, 0xFC, 0x00, 0xFF};
+        Entry good{bpPath, "bin", b64url_encode(raw.data(), raw.size())};
+        Entry badPath{"/Bad;Path|Here", "bin", good.b64_data};
+        Entry badFmt{bpPath, "json", good.b64_data};
+        Entry badB64{bpPath, "bin", "not+valid/b64="};
+
+        std::string payload = "V1|12345|98;W|1|Ak74;I|2|Medkit";
+        auto ar = append_mod_entries(payload, {good, badPath, badFmt, badB64});
+        check(ar.appended == 1 && ar.dropped_invalid == 3 && ar.dropped_cap == 0, "modsub append keeps valid and drops invalid");
+
+        std::vector<Entry> parsed;
+        check(parse_v1_mod_entries(payload, parsed) && parsed.size() == 1 &&
+                  parsed[0].class_path == bpPath && parsed[0].fmt == "bin" && parsed[0].b64_data == good.b64_data,
+              "modsub V1 parse extracts M| records cleanly alongside W| and I|");
+        std::vector<uint8_t> dec;
+        check(b64url_decode(parsed[0].b64_data, dec) && dec == raw, "modsub V1 decoded bytes match original");
+
+        // 8 KB single-entry cap: oversized entry dropped, subsequent small entry still kept
+        std::string hugeB64(kMaxEntryBytes, 'A');
+        Entry huge{"/Mod/Huge.Huge_C", "bin", hugeB64};
+        std::string pCap = "V1|0|100";
+        std::vector<std::string> dropped;
+        auto arHuge = append_mod_entries(pCap, {huge, good}, &dropped);
+        check(arHuge.appended == 1 && arHuge.dropped_cap == 1 && dropped.size() == 1 && dropped[0] == "/Mod/Huge.Huge_C",
+              "modsub 8KB entry cap drops huge entry without starving small entry");
+
+        // 24 KB aggregate cap: 4 x 7000 B entries -> 3 kept (21 KB), 4th dropped
+        std::vector<Entry> batch;
+        std::string chunk6900(6900, 'A');
+        for (int i = 0; i < 4; ++i) batch.push_back({"/Mod/S" + std::to_string(i) + ".S_C", "bin", chunk6900});
+        std::string p24 = "V1|0|100";
+        auto ar24 = append_mod_entries(p24, batch);
+        check(ar24.appended == 3 && ar24.dropped_cap == 1 && ar24.mod_bytes <= kMaxTotalModBytes,
+              "modsub 24KB aggregate cap enforced");
+
+        // 100 KB total vault cap (100000 - basePayloadSize)
+        std::string p100(95000, 'X');
+        std::string chunk3000(3000, 'A');
+        std::vector<Entry> two3k = {{"/Mod/A.A_C", "bin", chunk3000}, {"/Mod/B.B_C", "bin", chunk3000}};
+        auto ar100 = append_mod_entries(p100, two3k);
+        check(ar100.appended == 1 && ar100.dropped_cap == 1 && p100.size() <= kVaultMaxBytes,
+              "modsub 100KB total vault cap enforced");
+
+        // 32 max entries cap
+        std::vector<Entry> many;
+        for (int i = 0; i < 35; ++i) many.push_back({"/Mod/E" + std::to_string(i) + ".E_C", "bin", "AAAA"});
+        std::string p32 = "V1|0|100";
+        auto ar32 = append_mod_entries(p32, many);
+        check(ar32.appended == kMaxEntries && ar32.dropped_cap == 3, "modsub 32 max entries cap enforced");
+    }
+
+    // 4. Vault client_finish_restore(ok) data-loss invariant
+    check(should_schedule_archive(true) && !should_schedule_archive(false),
+          "modsub vault restore archive only scheduled when apply succeeds");
+}
+
 int main(int argc, char** argv)
 {
     std::wstring dir = tmpdir();
@@ -1352,6 +1448,7 @@ int main(int argc, char** argv)
     t_flag_atomics_and_reentry();
     t_io_atomic(dir);
     t_overlay(dir);
+    t_modsub();
     tc_tables(check, L"dev");
     remove_file(dir + L"flags.txt");
     RemoveDirectoryW(dir.c_str());

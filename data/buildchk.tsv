@@ -93,6 +93,7 @@ ldmgr.cleanup	361d26e	361d26e	manifest:ldmgr	48 83 EC 28 48 39 15 ?? ?? ?? ?? 75
 pcompass.move	d2296	d2296	manifest:pcompass	48 8B 02 48 89 41 10 8B 42 08 89 41 18 F3 0F 10 41 10 F3 0F 10 49 14 F3 0F 10 15 2B 40 D9 08 F3
 pcompass.fade0	24ab1da	24ab1d7	manifest:pcompass	F9 81 E1 00 1C 00 ?? 0F 84
 pcompass.fade1	24ab36c	24ab369	manifest:pcompass	41 F7 C7 00 1C 00 ?? 0F 85
+modsub.loadbytes	6c2220a	6c2220a	manifest:vaultmodsub	41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF
 s2m_alifenull	236663a	236663a	s2m_alifenull.cpp	56 57 48 83 EC 28 48 89 D7 48 89 CE 0F 57 C0 0F 11 41 04 C7 41 14 00 00 80 BF C6 41 18 00 0F 57
 s2m_alifenull	2410880	2410880	s2m_alifenull.cpp	41 56 56 57 55 53 48 83 EC 30 89 D3 48 89 CE 48 8B 05 2A 92 A7 07 48 31 E0 48 89 44 24 28 48 8B
 s2m_alifenull	241064a	241064a	s2m_alifenull.cpp	56 48 83 EC 20 48 89 CE 8B 49 10 3B 0D E5 9A AC 07 0F 84 13 01 00 00 48 89 D0 8A 92 D0 01 00 00

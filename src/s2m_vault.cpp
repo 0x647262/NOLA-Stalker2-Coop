@@ -5,6 +5,7 @@
 #include "s2x.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
+#include "s2x_modsub.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -39,9 +40,11 @@ namespace
 
     x0::Flag F_on("hostinvsave");
     x0::Flag F_stash("sharedstash");
+    x0::Flag F_modsub("vaultmodsub");
 
     bool enabled() { return F_on.i() == 1; }
     bool stash_on() { return F_stash.i() == 1; }
+    bool modsub_on() { return F_modsub.i() == 1; }
 
     std::wstring wide(const std::string& s)
     {
@@ -1251,6 +1254,28 @@ namespace
             ++packN;
         }
 
+        if (modsub_on())
+        {
+            std::vector<s2x_modsub::Entry> modEntries;
+            if (s2x_modsub::capture_all(modEntries) && !modEntries.empty())
+            {
+                const size_t baseBytes = out.size();
+                auto ar = s2x_modsub::append_mod_entries(out, modEntries);
+                if (ar.dropped_cap > 0 || ar.dropped_invalid > 0)
+                {
+                    const char* topCls = "-";
+                    size_t topB64 = 0;
+                    for (const auto& me : modEntries)
+                    {
+                        if (me.b64_data.size() >= topB64) { topB64 = me.b64_data.size(); topCls = me.class_path.c_str(); }
+                    }
+                    x0::logf(x0::LogLevel::Warn,
+                             "vault.modsub_cap ok=0 kept=%zu drop_cap=%zu drop_bad=%zu mod_bytes=%zu base_bytes=%zu top_cls=%s top_b64=%zu",
+                             ar.appended, ar.dropped_cap, ar.dropped_invalid, ar.mod_bytes, baseBytes, lf_q(topCls).c_str(), topB64);
+                }
+            }
+        }
+
         payload = std::move(out);
         return true;
     }
@@ -1322,11 +1347,19 @@ namespace
 
         std::vector<WornRec> worn;
         std::vector<PackRec> pack;
+        std::vector<s2x_modsub::Entry> mods;
         for (size_t i = 1; i < recs.size(); ++i)
         {
             if (recs[i].empty()) continue;
             auto f = split(recs[i], '|');
             if (f.size() < 3) continue;
+            if (f[0] == "M")
+            {
+                s2x_modsub::Entry ent;
+                if (mods.size() < s2x_modsub::kMaxEntries && s2x_modsub::parse_mod_record(f, ent))
+                    mods.push_back(std::move(ent));
+                continue;
+            }
             s2x_is::IState st;
             if (!s2x_is::decSid(f[2], st) || st.sid.empty()) continue;
             if (f[0] == "W")
@@ -1409,14 +1442,18 @@ namespace
         if (get_money(pw, curMoney) && curMoney != wantMoney)
             mod_money(pw, wantMoney - curMoney);
 
+        if (modsub_on()) s2x_modsub::restore_all(mods);
+        else s2x_modsub::disarm_client_load_guard();
+
         ++C.restoresOk;
-        x0::logf("vault.restore ok=1 src=%s save=%s worn=%d/%zu created=%d fail=%d wiped=%d wipe_fail=%d unreq=%d kept_q=%d money_from=%lld money_to=%lld",
-                 C.rSrc.c_str(), sub8(C.rGuid).c_str(), eqOk, worn.size(), created, createFail, wiped, wipeFail, unequipped, keptProtected, curMoney, wantMoney);
+        x0::logf("vault.restore ok=1 src=%s save=%s worn=%d/%zu created=%d fail=%d wiped=%d wipe_fail=%d unreq=%d kept_q=%d mods=%zu money_from=%lld money_to=%lld",
+                 C.rSrc.c_str(), sub8(C.rGuid).c_str(), eqOk, worn.size(), created, createFail, wiped, wipeFail, unequipped, keptProtected, mods.size(), curMoney, wantMoney);
         return true;
     }
 
     void client_finish_restore(bool scheduleArchive)
     {
+        s2x_modsub::disarm_client_load_guard();
         C.rs = RState::none;
         C.rRx.abort();
         x0::screen_text_clear("vault");
@@ -1613,7 +1650,7 @@ namespace
                 C.rRx.bump_ack(now, 1.5);
                 bool ok = client_apply_payload(full);
                 if (!ok) x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 why=apply_fail bytes=%zu", full.size());
-                client_finish_restore(true);
+                client_finish_restore(s2x_modsub::should_schedule_archive(ok));
             }
             x0::io_urgent("vault");
             return;
@@ -1915,6 +1952,7 @@ namespace
 
     void init()
     {
+        s2x_modsub::init();
         x0::own_tag(x0::Mod::save, "VA", [] { return host_out_va(0); });
         x0::own_tag_hub(x0::Mod::save, "VA", [](int v) { return host_out_va(v); });
         x0::own_tag(x0::Mod::save, "VB", [] { return client_out_vb(); });
@@ -1930,6 +1968,7 @@ namespace
             else if (x0::is_client()) client_tick();
         });
         x0::on_role(x0::Mod::save, [](const std::string&, const std::string&) {
+            s2x_modsub::disarm_client_load_guard();
             const uint64_t hSeq = H.nextSeq;
             const uint64_t cSeq = C.nextSeq;
             std::string ckey = std::move(C.ckey);
@@ -2053,6 +2092,8 @@ void client_on_host_save_loaded(const std::string& hguid, int hs, int kh)
         x0::logf("stash.pull act=arm why=host_save_load seq=%llu hs=%d kh=%d",
                  (unsigned long long)C.stash.pullSeq, hs, kh);
     if (!enabled()) return;
+    if (modsub_on()) s2x_modsub::arm_client_load_guard();
+    else s2x_modsub::disarm_client_load_guard();
     x0::Ref pw = local_pawn();
     C.oldPawn = pw ? pw.address() : 0;
     C.rGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");

@@ -63,6 +63,12 @@ std::string cleanNum(const std::string& s) {
     return r;
 }
 
+std::string cleanHcVal(const std::string& s) {
+    std::string r;
+    for (char c : s) if (isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_' || c == ',' || c == ':') r += c;
+    return r;
+}
+
 std::string cleanAlnum(const std::string& s) {
     std::string r;
     for (char c : s) if (isalnum((unsigned char)c)) r += c;
@@ -304,7 +310,7 @@ const char* Session::kHcKeys =
     "qsync qrollback qrelay lead ldtrig ldkill ldhold ldclose ldblk ldblkr mqpull mqwin qpick choice n3kill n3trig n3use qitem qimirror qirm qdrop n7 cjoin "
     "locks taken takenown ground loot ptake contall cbusy cdeposit cown istate qreward itake lootshare lscont sstash sharedstash artsync artperplayer idrop qshare "
     "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync vendmir vendone "
-    "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict";
+    "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale modstrict vaultmodsub vaultmodsub_deny";
 
 Session::Session(Env& env) : env_(env) {}
 
@@ -1525,7 +1531,7 @@ std::string Session::outHc() {
                 i = j + 1;
                 if (k.empty() || env_.ftype(k.c_str()) == 0) continue;
                 if (!t.empty()) t += ";";
-                t += k + "=" + cleanNum(env_.fget(k.c_str()).str());
+                t += k + "=" + cleanHcVal(env_.fget(k.c_str()).str());
             }
             hc_.outS = t;
             hc_.outAt = now;

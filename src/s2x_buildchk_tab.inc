@@ -96,6 +96,7 @@ static const bchk::Sig kBcSigs[] = {
     {R"(pcompass.move)", 0xd2296, "48 8B 02 48 89 41 10 8B 42 08 89 41 18 F3 0F 10 41 10 F3 0F 10 49 14 F3 0F 10 15 2B 40 D9 08 F3", true},
     {R"(pcompass.fade0)", 0x24ab1d7, "F9 81 E1 00 1C 00 ?? 0F 84", true},
     {R"(pcompass.fade1)", 0x24ab369, "41 F7 C7 00 1C 00 ?? 0F 85", true},
+    {R"(modsub.loadbytes)", 0x6c2220a, "41 56 56 57 53 48 81 EC 88 01 00 00 48 89 D3 48 89 CF", true},
     {R"(s2m_alifenull)", 0x236663a, "56 57 48 83 EC 28 48 89 D7 48 89 CE 0F 57 C0 0F 11 41 04 C7 41 14 00 00 80 BF C6 41 18 00 0F 57", false},
     {R"(s2m_alifenull)", 0x2410880, "41 56 56 57 55 53 48 83 EC 30 89 D3 48 89 CE 48 8B 05 2A 92 A7 07 48 31 E0 48 89 44 24 28 48 8B", false},
     {R"(s2m_alifenull)", 0x241064a, "56 48 83 EC 20 48 89 CE 8B 49 10 3B 0D E5 9A AC 07 0F 84 13 01 00 00 48 89 D0 8A 92 D0 01 00 00", false},

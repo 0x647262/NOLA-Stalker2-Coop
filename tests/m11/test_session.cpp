@@ -804,19 +804,41 @@ static void tHostcfg() {
     h.setNum("lead", 1);
     h.setNum("qsync", 1);
     h.setStr("difficulty", "Hard");
+    h.setNum("vaultmodsub", 1);
+    h.setStr("vaultmodsub_deny", "PIR_ModWorldSubSystem_StashRework_C,Other_Sub_C;bad#strip\"\\ \t");
+    h.setStr("reviveextra", "Medkit_Army,Bandage:2;drop");
     Session sh(h);
     run(h, sh, 2);
     std::string out = sh.outHc();
     CHECK(out.find("#HC:deadbeef;") != std::string::npos);
     CHECK(out.find("lead=1") != std::string::npos);
     CHECK(out.find("difficulty=Hard") != std::string::npos);
+    CHECK(out.find("vaultmodsub=1") != std::string::npos);
+    CHECK(out.find("vaultmodsub_deny=PIR_ModWorldSubSystem_StashRework_C,Other_Sub_Cbadstrip") != std::string::npos);
+    CHECK(out.find("reviveextra=Medkit_Army,Bandage:2drop") != std::string::npos);
+    CHECK(out.find("bad#") == std::string::npos && out.find(";bad") == std::string::npos && out.find(";drop") == std::string::npos);
 
     Fake c; defaults(c);
     c.setNum("lead", 0);
     c.setNum("qsync", 1);
     c.setStr("difficulty", "Medium");
+    c.setNum("vaultmodsub", 0);
+    c.setStr("vaultmodsub_deny", "PIR_ModWorldSubSystem_StashRework_C");
+    c.setStr("reviveextra", "");
     Session sc(c);
     run(c, sc, 2);
+    c.x1["HC"] = out.substr(4);
+    run(c, sc, 1);
+    CHECK(c.flags["vaultmodsub"].n == 1);
+    CHECK(c.flags["vaultmodsub_deny"].s == "PIR_ModWorldSubSystem_StashRework_C,Other_Sub_Cbadstrip");
+    CHECK(c.flags["reviveextra"].s == "Medkit_Army,Bandage:2drop");
+    // Verify #H: still strips commas via cleanNum()
+    h.mver = "v37-b53,bad";
+    CHECK(sh.outHello().find("v37-b53bad") != std::string::npos && sh.outHello().find("v37-b53,bad") == std::string::npos);
+    h.mver = "v37-b53";
+    // Restore original client assertions on explicit payload
+    c.setNum("lead", 0);
+    c.setStr("difficulty", "Medium");
     c.x1["HC"] = "deadbeef;lead=1;qsync=1;difficulty=Hard;zzz=4";
     run(c, sc, 1);
     CHECK(c.flags["lead"].n == 1);

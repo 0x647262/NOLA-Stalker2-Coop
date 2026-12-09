@@ -109,10 +109,10 @@ namespace s2r
         constexpr int64_t SX_MAX_SIZE = 512ll << 20;
         constexpr int64_t SX_MAX_CH = 65536;
         constexpr uint64_t SX_MAX_N = 1u << 20;
-        constexpr int SX_WIN = 64;
+        constexpr int SX_WIN = 256;
         constexpr int SX_WIN_MIN = 8;
-        constexpr int SX_WIN_INIT = 32;
-        constexpr double SX_GAP = 0.05;
+        constexpr int SX_WIN_INIT = 48;
+        constexpr double SX_GAP = 0.025;
         constexpr double SX_RETRY = 0.6;
         constexpr double SX_RETRY_MAX = 3.0;
         constexpr double SX_BACKOFF_MAX = 0.5;

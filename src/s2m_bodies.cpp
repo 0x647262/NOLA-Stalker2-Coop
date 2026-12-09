@@ -2285,11 +2285,12 @@ namespace
                 for (auto& x : t) x.w = a;
                 tg.insert(tg.end(), t.begin(), t.end());
             }
-        std::string lk = ro::key(want) + "#" + std::to_string(tg.size());
+        std::string rk = ro::key(want);
+        std::string lk = rk + "#" + std::to_string(tg.size());
         if (lk != P.roLog)
         {
             P.roLog = lk;
-            LOG(fmt("body.ro_pose item=%s det=%d state=%s fams=%s bones=%d done=%llu hits=%llu", rh.empty() ? "-" : rh.c_str(), P.det.has_value() ? 1 : 0, use.c_str(), ro::key(want).c_str(), (int)tg.size(), (unsigned long long)h.done.load(), (unsigned long long)h.hits.load()));
+            LOG(fmt("body.ro_pose item=%s det=%d state=%s fams=%s bones=%d done=%llu hits=%llu", rh.empty() ? "-" : rh.c_str(), P.det.has_value() ? 1 : 0, use.c_str(), rk.empty() ? "-" : rk.c_str(), (int)tg.size(), (unsigned long long)h.done.load(), (unsigned long long)h.hits.load()));
         }
         std::lock_guard<std::mutex> g(h.mu);
         if (h.mesh.load(std::memory_order_relaxed) != mesh.address()) { h.capReq = false; h.capDone = false; }
