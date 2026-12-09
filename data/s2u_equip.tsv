@@ -56,6 +56,7 @@ CArtifactThorn	artifact
 CArtifactThorn_Fake	artifact		
 CPrologArtifactSlug	artifact		
 Default_Military_Armor	armor		
+Deluxe_GunAK74_ST	weapon	A545D	30
 EArtifactAtom	artifact		
 EArtifactAtom_Fake	artifact		
 EArtifactBattery	artifact		
@@ -255,19 +256,28 @@ Gun_Decider_AR	weapon	A545D	30
 Gun_Drowned_AR	weapon	A545D	30
 Gun_Encourage_HG	weapon	A918D	18
 Gun_GStreet_HG	weapon	A045D	40
+Gun_Gabion_AR	weapon	A939D	20
 Gun_Krivenko_HG	weapon	A919D	15
+Gun_Logarithm_SMG	weapon	A919D	20
 Gun_Lummox_AR	weapon	A545D	30
 Gun_Lynx_SR	weapon	A762SniperD	10
+Gun_Margach_SG	weapon	A012D	8
 Gun_Merc_AR	weapon	A939D	10
+Gun_ModelSpecial_HG	weapon	A939D	6
+Gun_Novator_AR	weapon	A545D	30
 Gun_Partner_SR	weapon	A762NATOD	10
+Gun_PistolMonolith_HG	weapon	A918D	8
 Gun_Predator_SG	weapon	A012D	8
 Gun_ProjectY_HG	weapon	A918D	8
 Gun_Rail_SG	weapon	A012D	2
 Gun_RatKiller_SMG	weapon	A918D	50
+Gun_RifleMonolith_AR	weapon	A556D	30
 Gun_S15_AR	weapon	A545D	20
+Gun_SMGMonolith_SMG	weapon	A919D	30
 Gun_SOFMOD_AR	weapon	A556D	30
 Gun_Shakh_SMG	weapon	A919D	40
 Gun_Sharpshooter_AR	weapon	A556D	30
+Gun_ShotgunMonolith_SG	weapon	A012D	6
 Gun_Silence_SMG	weapon	A545D	30
 Gun_SkifGun_HG	weapon	A918D	8
 Gun_Sledgehammer_SG	weapon	A012D	8
@@ -279,15 +289,19 @@ Gun_Tank_MG	weapon	A762SniperD	500
 Gun_Texas_SG	weapon	A012D	14
 Gun_Trophy_AR	weapon	A939D	20
 Gun_Unknown_AR	weapon	A556D	30
+Gun_Veteran_AR	weapon	A939D	10
 Gun_Whip_SR	weapon	A762SniperD	10
+Gun_Zvirolov_SR	weapon	A762NATOD	5
 Heavy2_Military_Armor	armor		
 HeavyAnomaly_Monolith_Armor	armor		
+HeavyAnomaly_SIRCA_Armor	armor		
 HeavyAnomaly_Scientific_Armor	armor		
 HeavyAnomaly_Spark_Armor	armor		
 HeavyBattle_Spark_Armor	armor		
 HeavyExoskeleton_Dolg_Armor	armor		
 HeavyExoskeleton_Monolith_Armor	armor		
 HeavyExoskeleton_Svoboda_Armor	armor		
+HeavyExoskeleton_Varta_Armor	armor		
 Heavy_Dolg_Armor	armor		
 Heavy_Duty_Helmet	armor		
 Heavy_Mercenaries_Armor	armor		
@@ -356,6 +370,7 @@ PQuestArtifactScraper_Fake	artifact
 Rook_Dolg_Armor	armor		
 Rook_Svoboda_Armor	armor		
 SEVA_Dolg_Armor	armor		
+SEVA_Monolith_Armor	armor		
 SEVA_Neutral_Armor	armor		
 SEVA_Spark_Armor	armor		
 SEVA_Svoboda_Armor	armor		
@@ -363,5 +378,7 @@ SciSEVA_Scientific_Armor	armor
 SkinJacket_Bandit_Armor	armor		
 UA_GLaunch_Weapon_Data_En	weapon	AHEDP	1
 UA_GLaunch_Weapon_Data_Ru	weapon	AVOG	1
+UltraLight_Mercenaries_Armor	armor		
 Veles	detector		
 Zorya_Neutral_Armor	armor		
+Zorya_Tourist_Armor	armor		

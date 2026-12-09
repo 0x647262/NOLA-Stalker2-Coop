@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #ifndef NOMINMAX
@@ -308,6 +309,7 @@ namespace x0::in
 
     std::string tsv_unescape(std::string_view v)
     {
+        if (v.find('\\') == std::string_view::npos) return std::string(v);
         std::string o;
         o.reserve(v.size());
         for (size_t i = 0; i < v.size(); ++i)
@@ -331,7 +333,9 @@ namespace x0::in
         size_t pos = 0;
         int ln = 0;
         int kcols = -1;
-        std::set<std::string> paths;
+        std::unordered_set<std::string> paths;
+        std::vector<std::string_view> c;
+        std::string path;
         while (pos < text.size())
         {
             size_t nl = text.find('\n', pos);
@@ -340,7 +344,7 @@ namespace x0::in
             ++ln;
             if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
             if (line.empty()) continue;
-            std::vector<std::string_view> c;
+            c.clear();
             size_t b = 0;
             while (true)
             {
@@ -357,7 +361,7 @@ namespace x0::in
             }
             if ((int)c.size() != kcols + 2) { if (err) *err = "line " + std::to_string(ln) + ": " + std::to_string(c.size()) + " cells"; return false; }
             TsvRow r;
-            std::string path;
+            path.clear();
             for (int k = 0; k < kcols; ++k)
             {
                 if (c[k].empty()) break;
@@ -365,7 +369,8 @@ namespace x0::in
                 if (ty != 's' && ty != 'i') { if (err) *err = "line " + std::to_string(ln) + ": key cell type"; return false; }
                 r.ktype += ty;
                 r.key.push_back(tsv_unescape(c[k].substr(1)));
-                path += std::string(c[k]) + '\x1f';
+                path.append(c[k]);
+                path.push_back('\x1f');
             }
             if (c[kcols].size() != 1) { if (err) *err = "line " + std::to_string(ln) + ": t"; return false; }
             r.t = c[kcols][0];

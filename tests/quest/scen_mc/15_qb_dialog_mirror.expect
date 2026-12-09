@@ -3,9 +3,9 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 CMD dlg E03_SQ01_Dialog_VetosInTrailer_Easier_44985 E03_SQ01_Dialog_VetosInTrailer_KickBandit_70289
@@ -28,4 +28,4 @@ CMD tick
 STUB qbForce E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer E03_SQ01_Dialog_VetosInTrailer_KiskHisAss_46660 fin
 LOG qbranch.force ok=1 act=held kind=dialog node=E03_SQ01_C1_SetDialog_E03_SQ01_Dialog_VetosInTrailer quest=E03_SQ01_C1 pin=E03_SQ01_Dialog_VetosInTrailer_KiskHisAss_46660 was=E03_SQ01_Dialog_VetosInTrailer_4_44991
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=1 force=1 rel=0 ref=1 mir=0 err=0 defer=1 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=1 force=1 rel=0 ref=1 mir=0 err=0 defer=1 dup=0 held=0

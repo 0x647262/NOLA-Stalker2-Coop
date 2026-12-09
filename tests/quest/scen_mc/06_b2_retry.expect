@@ -7,12 +7,12 @@ CMD vpeer 1 up 1
 CMD vpart 1 QN c,5,ANCQ01_OnTriggerEnterEvent_Roof
 CMD trigcode -6 -6 -6
 CMD run 1
-LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 STUB trig 35EA13774575CF2337E7258DEDB14432 x
 LOG quest.qn_trig ok=0 rc=not_loaded sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 guid=35EA13774575CF2337E7258DEDB14432 pid=2 detail=fake
 LOG quest.qn_retry act=queue rc=not_loaded sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 view=1 pid=2 max=3 wait_s=1.0
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
@@ -24,14 +24,14 @@ OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 STUB trig 35EA13774575CF2337E7258DEDB14432 x
 LOG quest.qn_retry ok=0 act=giveup rc=not_loaded sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 pid=2 tries=3
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
-LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qimirror act=base_ready native=0 items=566
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
 CMD vpeer 1 up 2
 CMD run 1
 LOG quest.qn_reset why=session_changed
 LOG quest.qn_skip why=cooldown sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 pid=2 age_s=4.0
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

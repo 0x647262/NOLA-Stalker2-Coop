@@ -3,9 +3,9 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 CMD t 115
@@ -38,4 +38,4 @@ LOG qbranch.release ok=1 why=qbranch_off node=ANCQ03_If_Distance pin=True
 CMD fire ANCQ03_If_Distance False fin
 RET fire 0 -
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=1 force=1 rel=1 ref=0 mir=0 err=3 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=1 force=1 rel=1 ref=0 mir=0 err=3 defer=0 dup=0 held=0

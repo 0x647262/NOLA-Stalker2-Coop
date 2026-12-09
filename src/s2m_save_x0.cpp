@@ -10,6 +10,7 @@
 #include "s2m_text.h"
 #include "s2x_hot.h"
 #include "nola_diag.h"
+#include "s2n_offsets.h"
 #include "s2n_join_api.h"
 #include "s2n_save_api.h"
 #include "s2x_extern.h"
@@ -165,7 +166,7 @@ int amNative()
     static const uint8_t kRef[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b, 0x89, 0xd6, 0x48, 0x89, 0xcf};
     static const uint8_t kSum[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x78};
     ok = b && amEq(b + 0x6b07eff, kCount, sizeof kCount) && amEq(b + 0x6b07f1a, kTab, sizeof kTab) && amEq(b + 0xff1646, kCtr, sizeof kCtr) &&
-                 amEq(b + 0x25a231a, kHandle, sizeof kHandle) && amEq(b + 0x259c49c, kRef, sizeof kRef) && amEq(b + 0x68eb5ae, kSum, sizeof kSum)
+                 amEq(b + s2n::off::kFnSidIntern, kHandle, sizeof kHandle) && amEq(b + s2n::off::kFnSidRef, kRef, sizeof kRef) && amEq(b + 0x68eb5ae, kSum, sizeof kSum)
              ? 1
              : 0;
     return ok;
@@ -182,12 +183,12 @@ bool amLoadedSeh(uintptr_t pawn, const wchar_t* w, int n, int& out)
         if (!c) return false;
         void* ctr = *reinterpret_cast<void* volatile*>(c + 0x1c0);
         if (!ctr) return false;
-        void* tab = b + 0xb10f588;
+        void* tab = b + s2n::off::kGlobStrTab;
         NStr s{w, n, n};
-        int h = reinterpret_cast<AmHandleFn>(b + 0x25a231a)(tab, &s, true);
+        int h = reinterpret_cast<AmHandleFn>(b + s2n::off::kFnSidIntern)(tab, &s, true);
         if (h <= 0) { out = 0; return true; }
         int cp = h;
-        reinterpret_cast<AmRefFn>(b + 0x259c49c)(tab, cp);
+        reinterpret_cast<AmRefFn>(b + s2n::off::kFnSidRef)(tab, cp);
         out = reinterpret_cast<AmSumFn>(b + 0x68eb5ae)(ctr, &cp);
         return true;
     }

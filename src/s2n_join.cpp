@@ -921,7 +921,7 @@ namespace s2n_join
     static auto eq_sid_raw(uint32_t uid, char* out, int cap) -> int
     {
         return s2n::equip_raw::uid_sid_ascii_seh(
-            reinterpret_cast<uintptr_t>(g_eqBase + 0xb10f588), reinterpret_cast<EqRecFn>(g_eqBase + 0x25f9944), uid, out, cap, true);
+            reinterpret_cast<uintptr_t>(g_eqBase + s2n::off::kGlobStrTab), reinterpret_cast<EqRecFn>(g_eqBase + 0x25f9944), uid, out, cap, true);
     }
     static auto eq_ids_raw(const uint8_t* obj, uint32_t* ids) -> bool
     {

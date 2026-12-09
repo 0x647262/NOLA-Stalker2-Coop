@@ -1,6 +1,6 @@
-h LOG drop.tbl ok=1 meshes=323 items=592
+h LOG drop.tbl ok=1 meshes=333 items=612
 h LOG drop.ui_state state=hidden
-c1 LOG drop.tbl ok=1 meshes=323 items=592
+c1 LOG drop.tbl ok=1 meshes=333 items=612
 c1 LOG drop.ui_state state=visible
 MARK t=after-scan
 X1 c1 #K:

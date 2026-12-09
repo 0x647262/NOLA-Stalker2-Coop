@@ -69,11 +69,17 @@ namespace s2n::off
     inline constexpr uint32_t kCmWriting = 0x238;
     inline constexpr uint32_t kCmWriteAgain = 0x239;
 
-    // Native function RVAs
+    // Native function & global RVAs
     inline constexpr uintptr_t kFnFlagGet = 0xf73f18;
     inline constexpr uintptr_t kFnFlagSet = 0x3491a6a;
     inline constexpr uintptr_t kFnRemoveBySid = 0x35f488c;
     inline constexpr uintptr_t kFnRemoveByRec = 0xc5bd5e;
+    inline constexpr uintptr_t kFnSidIntern = 0x25a231a;
+    inline constexpr uintptr_t kFnSidRef = 0x259c49c;
+    inline constexpr uintptr_t kFnSidRelease = 0x1ffefc6;
     inline constexpr uintptr_t kFnUnitTrig = 0x221fa8a;
     inline constexpr uintptr_t kGlobDialogMgr = 0xa2c85c8;
+    inline constexpr uintptr_t kGlobRecPool = 0xa74b120;
+    inline constexpr uintptr_t kGlobStrTab = 0xb10f588;
+    static_assert(kGlobStrTab + kStrTabNegBank == 0xb12f618);
 }

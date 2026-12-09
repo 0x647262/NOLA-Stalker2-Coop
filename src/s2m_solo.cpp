@@ -19,6 +19,7 @@
 
 #include "s2m_bodies.h"
 #include "s2m_solo_logic.h"
+#include "s2n_equip_raw.h"
 #include "s2x.h"
 #include "nola_diag.h"
 #include "nola_seh.h"
@@ -67,9 +68,6 @@ namespace
     const uint32_t kAsmGlobal = 0xa2c86a0;
     const uint32_t kMaskOff = 0x20c;
     const uint32_t kIvOff = 0x80;
-    const uint32_t kSidPool = 0xb10f588;
-    const uint32_t kSidPoolNeg = 0xb12f618;
-    const uint32_t kSidRelease = 0x1ffefc6;
 
     using solo::polStock;
     using solo::polHost;
@@ -258,20 +256,13 @@ namespace
 
     bool sid_str(uint32_t h, std::wstring& out)
     {
-        int32_t s = (int32_t)h;
-        if (s == 0) return false;
-        uint32_t i = s < 0 ? (uint32_t)~s : (uint32_t)s;
-        uint8_t* base = exe() + (s < 0 ? kSidPoolNeg : kSidPool);
-        uint64_t chunk = 0, str = 0;
-        int32_t len = 0;
-        if (!rd_seh(base + 8ull * (i >> 10), &chunk, 8) || !chunk) return false;
-        uint64_t e = chunk + (uint64_t(i & 0x3ff) << 5);
-        if (!rd_seh(reinterpret_cast<void*>(e), &str, 8) || !rd_seh(reinterpret_cast<void*>(e + 8), &len, 4)) return false;
-        if (!str || len <= 0 || len > 256) return false;
-        wchar_t buf[257] = {};
-        if (!rd_seh(reinterpret_cast<void*>(str), buf, size_t(len) * sizeof(wchar_t))) return false;
-        buf[len] = 0;
-        out.assign(buf);
+        uint8_t* b = exe();
+        if (!b) return false;
+        wchar_t buf[257];
+        int n = s2n::equip_raw::sid_read_wide_seh(
+            reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab), static_cast<int32_t>(h), buf, 257, false);
+        if (n <= 0) return false;
+        out.assign(buf, static_cast<size_t>(n));
         for (auto& c : out) c = (wchar_t)std::towlower(c);
         return !out.empty();
     }
@@ -279,7 +270,7 @@ namespace
     void sid_release(uint32_t* h)
     {
         if (!h || !*h) return;
-        reinterpret_cast<ReleaseFn>(exe() + kSidRelease)(exe() + kSidPool, *h);
+        reinterpret_cast<ReleaseFn>(exe() + s2n::off::kFnSidRelease)(exe() + s2n::off::kGlobStrTab, *h);
         *h = 0;
     }
 
@@ -668,7 +659,7 @@ namespace
                  "solo.init_save ok=%d cansave=%d w1=%d w2=%d iv=%d",
                  (cs && w1 && w2 && iv) ? 1 : 0, cs ? 1 : 0, w1 ? 1 : 0, w2 ? 1 : 0, iv ? 1 : 0);
         bool data = load_muted();
-        bool rel = eq_seh(exe() + kSidRelease, kRelPro, sizeof kRelPro);
+        bool rel = eq_seh(exe() + s2n::off::kFnSidRelease, kRelPro, sizeof kRelPro);
         bool sn = data && rel && hook(g_hSn);
         g.muteOk = sn;
         x0::logf(sn ? x0::LogLevel::Info : x0::LogLevel::Warn,

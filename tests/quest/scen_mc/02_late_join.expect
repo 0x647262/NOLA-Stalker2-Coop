@@ -12,8 +12,8 @@ CMD vpart 0 N 3
 CMD vpeer 1 up 1
 CMD vpart 1 N 2
 CMD vrun 2
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
@@ -41,7 +41,7 @@ CMD vpeer 2 up 1
 CMD vpart 2 N 0
 CMD vrun 2
 LOG quest.qn_reset why=session_changed
-LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qimirror act=base_ready native=0 items=566
 OUT #J:3,J,ANCQ02,-,Start,-#B:0,3,c6553f1001234#QI:v,1;
 VOUT 0 QD=#QD:h,-,0,-,0; S=
 VOUT 1 QD=#QD:h,-,0,-,0; S=

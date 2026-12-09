@@ -12,8 +12,8 @@
 
 #include "s2n_offsets.h"
 
-// Shared SEH-safe native equipment, backpack container, and global string-table SID readers
-// used by s2n_wpn.inc, s2n_join.cpp, s2x_istate_nat.cpp, and s2m_items_x0.cpp.
+// Shared SEH-safe native equipment, backpack container, item record pool, and global string-table SID readers
+// used by s2n_wpn.inc, s2n_join.cpp, s2x_istate_nat.cpp, s2m_items_x0.cpp, s2m_qbranch.cpp, s2m_solo.cpp, and s2n_nat.cpp.
 namespace s2n::equip_raw
 {
     using ItemRecFn = uint8_t* (*)(void*, uint32_t);
@@ -48,12 +48,31 @@ namespace s2n::equip_raw
         return ctr < s2n::off::kMinValidPtr ? 0 : ctr;
     }
 
-    // Reads FString entry from the global string table (handles positive and negative handle banks
-    // with bounds checking against *(tab + kStrTabCount)).
-    // Returns wchar count written (>0), -2 if filterSidChars rejects a char or cap exceeded, -1 on error.
+    // Walks the native item record pool linked chunks (0x1000 entries per chunk) and validates
+    // that the slot's stored UID matches uid (rejects stale/recycled generation slots).
+    inline uintptr_t rec_raw_unchecked(uintptr_t poolBase, uint32_t uid)
+    {
+        if (poolBase < s2n::off::kMinValidPtr || uid >= s2n::off::kUidInvalidMin) return 0;
+        uint32_t u = uid & 0x7ffffffu;
+        uintptr_t blk = poolBase;
+        while (u > 0xfffu)
+        {
+            blk = *reinterpret_cast<const volatile uintptr_t*>(blk);
+            if (blk < s2n::off::kMinValidPtr) return 0;
+            u -= 0x1000u;
+        }
+        const uintptr_t r = blk + static_cast<uintptr_t>(u) * s2n::off::kRecPoolStride + s2n::off::kRecPoolHdr;
+        return *reinterpret_cast<const volatile uint32_t*>(r + s2n::off::kRecUid) == uid ? r : 0;
+    }
+
+    // Reads NUL-terminated FString entry from the global string table (handles positive and negative
+    // handle banks with bounds checking against *(tab + kStrTabCount)).
+    // cap is the total capacity of out in wchar_t elements (including the NUL terminator).
+    // Returns wchar count written excluding NUL (>0), -2 if filterSidChars rejects a char or cap exceeded, -1 on error.
     inline int sid_read_wide_unchecked(uintptr_t strTabBase, int32_t idx, wchar_t* out, int cap, bool filterSidChars)
     {
-        if (idx == 0 || !out || cap <= 0 || strTabBase < s2n::off::kMinValidPtr) return -1;
+        if (out && cap > 0) out[0] = 0;
+        if (idx == 0 || !out || cap <= 1 || strTabBase < s2n::off::kMinValidPtr) return -1;
         const uintptr_t tab = strTabBase + (idx < 0 ? s2n::off::kStrTabNegBank : 0);
         const int32_t u = (idx >> 31) ^ idx;
         const int32_t cnt = *reinterpret_cast<const volatile int32_t*>(tab + s2n::off::kStrTabCount);
@@ -66,16 +85,23 @@ namespace s2n::equip_raw
         if (reinterpret_cast<uintptr_t>(s) < s2n::off::kMinValidPtr || len <= 0 || len > 256) return -1;
         if (!filterSidChars)
         {
-            if (len < 2 || len - 1 > cap) return -1;
-            for (int k = 0; k < len - 1; ++k) out[k] = s[k];
-            return len - 1;
+            if (len < 2 || len > cap) return -1;
+            int k = 0;
+            for (; k < len - 1 && s[k]; ++k) out[k] = s[k];
+            out[k] = 0;
+            return k > 0 ? k : -1;
         }
         int k = 0;
         for (int i = 0; i < len && s[i]; ++i)
         {
-            if (k >= cap || !sid_char_ok(s[i])) return -2;
+            if (k >= cap - 1 || !sid_char_ok(s[i]))
+            {
+                out[0] = 0;
+                return -2;
+            }
             out[k++] = s[i];
         }
+        out[k] = 0;
         return k > 0 ? k : -1;
     }
 
@@ -83,11 +109,11 @@ namespace s2n::equip_raw
     // Returns length (>0), -2 if filterSidChars rejects a char or cap exceeded, -1 on error.
     inline int sid_read_ascii_unchecked(uintptr_t strTabBase, int32_t idx, char* out, int cap, bool filterSidChars)
     {
+        if (out && cap > 0) out[0] = 0;
         if (!out || cap <= 1) return -1;
-        out[0] = 0;
-        wchar_t wbuf[256];
-        const int maxCh = (cap - 1) < 256 ? (cap - 1) : 256;
-        const int n = sid_read_wide_unchecked(strTabBase, idx, wbuf, maxCh, filterSidChars);
+        wchar_t wbuf[257];
+        const int wcap = cap < 257 ? cap : 257;
+        const int n = sid_read_wide_unchecked(strTabBase, idx, wbuf, wcap, filterSidChars);
         if (n <= 0) return n;
         for (int i = 0; i < n; ++i)
             out[i] = wbuf[i] < 128 ? static_cast<char>(wbuf[i]) : '?';
@@ -178,8 +204,13 @@ namespace s2n::equip_raw
 
     __declspec(noinline) inline int sid_read_wide_seh(uintptr_t strTabBase, int32_t idx, wchar_t* out, int cap, bool filterSidChars)
     {
+        if (out && cap > 0) out[0] = 0;
         __try { return sid_read_wide_unchecked(strTabBase, idx, out, cap, filterSidChars); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (out && cap > 0) out[0] = 0;
+            return -1;
+        }
     }
 
     __declspec(noinline) inline int uid_sid_ascii_seh(uintptr_t strTabBase, ItemRecFn recFn, uint32_t uid, char* out, int cap, bool filterSidChars)

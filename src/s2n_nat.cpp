@@ -9,6 +9,7 @@
 #include "s2n_dsdrop.h"
 #include "s2n_ag.h"
 #include "s2n_peframe.h"
+#include "s2n_equip_raw.h"
 #include "s2n_nat_api.h"
 #include "s2n_gait.h"
 #include "s2n_mab.h"
@@ -2754,19 +2755,19 @@ namespace
     }
     auto gen_cstr(uint32_t id, char* b, int n) -> void
     {
+        if (!b || n <= 0) return;
         b[0] = 0;
-        if (!id || (int)id < 0 || !g_genTab) { strcpy_s(b, n, "-"); return; }
-        __try
+        if (static_cast<int32_t>(id) <= 0 || !g_genTab) { strcpy_s(b, n, "-"); return; }
+        wchar_t wbuf[200];
+        int slen = s2n::equip_raw::sid_read_wide_seh(reinterpret_cast<uintptr_t>(g_genTab), static_cast<int32_t>(id), wbuf, 200, false);
+        if (slen <= 0) { strcpy_s(b, n, "-"); return; }
+        int k = 0;
+        for (int i = 0; i < slen && k < n - 1; ++i)
         {
-            uintptr_t ch = *reinterpret_cast<uintptr_t*>(g_genTab + (id >> 10) * 8);
-            uintptr_t e = ch + (id & 0x3ff) * 0x20;
-            const wchar_t* p = *reinterpret_cast<const wchar_t**>(e); int len = *reinterpret_cast<int*>(e + 8);
-            if (!p || len <= 0 || len > 200) { strcpy_s(b, n, "-"); return; }
-            int k = 0;
-            for (int i = 0; i < len && p[i] && k < n - 1; ++i) { wchar_t c = p[i]; b[k++] = (c < 128 && c != '/' && c != '|' && c != '@' && c != '+' && c != ';' && c != '#') ? (char)c : '_'; }
-            b[k] = 0;
+            wchar_t c = wbuf[i];
+            b[k++] = (c < 128 && c != '/' && c != '|' && c != '@' && c != '+' && c != ';' && c != '#') ? (char)c : '_';
         }
-        __except (EXCEPTION_EXECUTE_HANDLER) { strcpy_s(b, n, "-"); }
+        b[k] = 0;
     }
     auto gen_picks(uintptr_t gen, std::string* sid) -> std::string
     {
@@ -7693,7 +7694,7 @@ namespace
         g_genSid = reinterpret_cast<GenSidFn>(base + 0x25db0e4);
         g_genResize = reinterpret_cast<GenResizeFn>(base + 0x989d88);
         g_genRedress = reinterpret_cast<GenRedressFn>(base + 0x6898afe);
-        g_genTab = base + 0xb10f588;
+        g_genTab = base + s2n::off::kGlobStrTab;
         g_genDet = new x0::hot::Detour((uint64_t)(base + 0x854bbe), (uint64_t)&gen_pick_detour, &g_genTramp);
         if (g_genDet->hook()) g_genState = "on"; else { delete g_genDet; g_genDet = nullptr; g_genTramp = 0; g_genState = "failed"; }
     }

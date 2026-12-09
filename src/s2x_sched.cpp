@@ -494,6 +494,19 @@ namespace x0::in
         DWORD handles = 0;
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         RefPerf rp = ref_perf_fn() ? ref_perf_fn()(false) : RefPerf{};
+        static bool uobjHighWarned = false;
+        if (rp.uobjects >= 650000)
+        {
+            if (!uobjHighWarned)
+            {
+                uobjHighWarned = true;
+                logf(LogLevel::Warn, "sys.uobj_high uobj=%lld default_cap=750000 hint=CoreVariables.MaxUObjectsInGame", (long long)rp.uobjects);
+            }
+        }
+        else if (rp.uobjects < 600000)
+        {
+            uobjHighWarned = false;
+        }
         NatPerfInfo np = nat_perf_fn() ? nat_perf_fn()(false) : NatPerfInfo{};
         auto& B = bridge();
         size_t nrP = 0, nrSeen = 0, lappsN = 0, rappsN = 0;

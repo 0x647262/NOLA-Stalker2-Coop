@@ -4,9 +4,9 @@ CMD peer up 1 0
 CMD t 1
 CMD pos 0 0 0
 CMD run 2
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 OUT #QD:c,-,0;
@@ -27,10 +27,10 @@ LOG quest.trig_cond act=enter sid=EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantom
 LOG quest.trig_cond act=enter sid=EQ52_P_Technical_Pin_0_CondDist quest=EQ52_P
 LOG quest.trig_cond act=enter sid=GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist quest=GDEQ1107_BP
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,0;
-LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qimirror act=base_ready native=0 items=566
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist#QD:c,-,0;
 CMD s2q E E01_MQ01_OnSignalReceived_9
-LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
 LOG quest.qev_fire role=client sid=E01_MQ01_OnSignalReceived_9 seq=14 type=OnSignalReceived quest=E01_MQ01
 CMD run 2
 OUT #QN:c,1,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,2,ANCQ01_P_Container_Pin_1_CondDist|c,3,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|c,4,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|c,5,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|c,6,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|c,7,ANCQ01_SaveGame_Pin_0_CondDist|c,8,ANCQ01_Technical_Distance_Pin_0_CondDist|c,9,E02_MQ03_C05_Technical_Emission_Pin_0_CondDist|c,10,E07_MQ01_SetDialog_E07_MQ01_Comment_BatyaRadioAboutMonolith_1_Pin_0_CondDist|c,11,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|c,12,EQ52_P_Technical_Pin_0_CondDist|c,13,GDEQ1107_BP_SpawnObjectNPCMonster_BP_SquadPlaceholder11_1_Pin_0_CondDist|c,14,E01_MQ01_OnSignalReceived_9#QD:c,-,0;
@@ -152,4 +152,4 @@ OUT #QN:c,43,ANCQ02_OnTriggerEnterEvent_Trigger1|c,44,ANCQ02_Trigger_Player_3|x,
 CMD out
 OUT #QN:c,43,ANCQ02_OnTriggerEnterEvent_Trigger1|c,44,ANCQ02_Trigger_Player_3|x,45,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|x,46,ANCQ01_P_Container_Pin_1_CondDist|x,47,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,48,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,49,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,50,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,51,ANCQ01_SaveGame_Pin_0_CondDist|x,52,ANCQ01_Technical_Distance_Pin_0_CondDist|c,53,ANCQ02_P_Container_Pin_0_CondDist|c,54,ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist|c,55,ANCQ03_P_Container_Pin_1_CondDist|c,56,ANCQ03_P_Technical_Start_Pin_0_CondDist|x,57,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,58,EQ52_P_Technical_Pin_0_CondDist#QD:c,-,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=58 out=16 qdiv rn=0 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2897 respostas=1829 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=58 out=16 qdiv rn=0 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

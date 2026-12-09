@@ -3,6 +3,7 @@
 #include "s2m_census_logic.h"
 #endif
 #include "s2m_worn.h"
+#include "s2m_equip_parse.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
 #include "nola_time.h"
@@ -358,6 +359,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::deque<std::string> run;
             long long sent = 0, applied = 0;
             bool contLoaded = false;
+            bool contLogged = false;
             std::vector<ContRow> cont;
         };
         struct Pt
@@ -2931,7 +2933,7 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
             return true;
         }
-        const std::vector<ContRow>& itCont()
+        const std::vector<ContRow>& ensureContParsed()
         {
             It& I = S().it;
             if (I.contLoaded) return I.cont;
@@ -2949,8 +2951,18 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                     r.cls = f[2];
                     I.cont.push_back(r);
                 }
-            LOG("items.itake_load ok=1 file=s2u_cont.tsv conts=" + std::to_string(I.cont.size()));
             return I.cont;
+        }
+        const std::vector<ContRow>& itCont()
+        {
+            It& I = S().it;
+            const auto& cont = ensureContParsed();
+            if (!I.contLogged)
+            {
+                I.contLogged = true;
+                LOG("items.itake_load ok=1 file=s2u_cont.tsv conts=" + std::to_string(cont.size()));
+            }
+            return cont;
         }
         std::optional<std::string> contSidXYZ(double x, double y, double z)
         {
@@ -3552,17 +3564,12 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             if (S_.rowsLoaded) return S_.rows;
             S_.rowsLoaded = true;
             int n = 0;
-            std::string text;
-            if (tabText("s2u_cont.tsv", text))
-                for (auto& l : lines(text))
-                {
-                    auto f = splitAll(l, '\t');
-                    if (f.size() < 6 || !allOf(f[0], isX) || f[1] != "DeadBody") continue;
-                    LsRow r;
-                    if (!fullNum(f[3], r.x) || !fullNum(f[4], r.y) || !numPrefix(f[5], r.z)) continue;
-                    S_.rows[f[0]] = r;
-                    ++n;
-                }
+            for (const auto& c : ensureContParsed())
+            {
+                if (c.kind != "DeadBody") continue;
+                S_.rows[c.sid] = LsRow{c.x, c.y, c.z};
+                ++n;
+            }
             LOG("loot.ls_load ok=1 file=s2u_cont.tsv bodies=" + std::to_string(n));
             return S_.rows;
         }
@@ -5640,22 +5647,14 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             int nList = 0;
             std::string text;
             if (E().readText("s2u_equip.tsv", text))
-                for (auto& l : lines(text))
-                {
-                    auto f = splitAll(l, '\t');
-                    if (f.size() < 4 || f[0].empty()) continue;
-                    bool ok = true;
-                    for (int i = 0; i < 3; ++i) for (char c : f[i]) if (isSp(c)) ok = false;
-                    if (!ok) continue;
+                s2m_equip::parse(text, [&](s2m_equip::Row&& row) {
                     EqRow r;
-                    r.kind = f[1];
-                    if (!f[2].empty()) r.ammo = f[2];
-                    std::string mx = firstTok(f[3]);
-                    auto v = tonum(mx);
-                    if (v) r.max = *v;
-                    st.eq[f[0]] = r;
+                    r.kind = std::move(row.kind);
+                    r.ammo = std::move(row.ammo);
+                    if (row.max) r.max = static_cast<double>(*row.max);
+                    st.eq[std::move(row.sid)] = std::move(r);
                     ++nList;
-                }
+                });
             LOG(sf("items.equip_load ok=%d file=s2u_equip.tsv items=%d", st.eq.empty() ? 0 : 1, nList));
             if (st.eq.empty()) LOGW("loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv");
             return st.eq;

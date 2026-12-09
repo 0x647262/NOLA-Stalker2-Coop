@@ -123,8 +123,10 @@ int rmNative()
     static const uint8_t kRel[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x85, 0xd2, 0x7e, 0x50};
     static const uint8_t kIntern[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x05};
     static const uint8_t kRef[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b, 0x89, 0xd6, 0x48, 0x89, 0xcf};
-    ok = b && bytesEq(b + 0x35f488c, kRemove, sizeof kRemove) && bytesEq(b + 0x1ffefc6, kRel, sizeof kRel) && bytesEq(b + 0x25a231a, kIntern, sizeof kIntern) &&
-                 bytesEq(b + 0x259c49c, kRef, sizeof kRef)
+    ok = b && bytesEq(b + s2n::off::kFnRemoveBySid, kRemove, sizeof kRemove) &&
+                 bytesEq(b + s2n::off::kFnSidRelease, kRel, sizeof kRel) &&
+                 bytesEq(b + s2n::off::kFnSidIntern, kIntern, sizeof kIntern) &&
+                 bytesEq(b + s2n::off::kFnSidRef, kRef, sizeof kRef)
              ? 1
              : 0;
     return ok;
@@ -138,14 +140,14 @@ bool rmSeh(uintptr_t pawn, const wchar_t* w, int n, int cnt, int& out)
         if (!b) return false;
         void* ctr = reinterpret_cast<void*>(s2n::equip_raw::pawn_pack_ctr_unchecked(pawn));
         if (!ctr) return false;
-        void* tab = b + 0xb10f588;
+        void* tab = b + s2n::off::kGlobStrTab;
         RmStr s{w, n, n};
-        int h = reinterpret_cast<RmInternFn>(b + 0x25a231a)(tab, &s, true);
+        int h = reinterpret_cast<RmInternFn>(b + s2n::off::kFnSidIntern)(tab, &s, true);
         if (h <= 0) { out = 0; return true; }
         int cp = h;
-        reinterpret_cast<RmRefFn>(b + 0x259c49c)(tab, cp);
-        out = reinterpret_cast<RmRemoveFn>(b + 0x35f488c)(ctr, &cp, cnt, 1);
-        if (cp > 0) reinterpret_cast<RmRefFn>(b + 0x1ffefc6)(tab, cp);
+        reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRef)(tab, cp);
+        out = reinterpret_cast<RmRemoveFn>(b + s2n::off::kFnRemoveBySid)(ctr, &cp, cnt, 1);
+        if (cp > 0) reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -214,23 +216,17 @@ bool ctListSeh(uintptr_t ctr, NatRaw* out, int cap, int& n)
         uintptr_t arr = *reinterpret_cast<volatile uintptr_t*>(ctr + s2n::off::kCtrArr);
         if (cnt < 0 || cnt > cap) return false;
         if (cnt > 0 && arr < s2n::off::kMinValidPtr) return false;
-        uintptr_t tab = reinterpret_cast<uintptr_t>(b + 0xb10f588);
+        uintptr_t tab = reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab);
+        uintptr_t pool = reinterpret_cast<uintptr_t>(b + s2n::off::kGlobRecPool);
         for (int i = 0; i < cnt; ++i)
         {
             uint32_t uid = *reinterpret_cast<volatile uint32_t*>(arr + static_cast<uintptr_t>(i) * s2n::off::kCtrElemStride);
             if (uid >= s2n::off::kUidInvalidMin) continue;
-            uint32_t u = uid & 0x7ffffff;
-            uintptr_t blk = reinterpret_cast<uintptr_t>(b + 0xa74b120);
-            while (u > 0xfff)
-            {
-                blk = *reinterpret_cast<volatile uintptr_t*>(blk);
-                if (blk < s2n::off::kMinValidPtr) return false;
-                u -= 0x1000;
-            }
-            uintptr_t r = blk + static_cast<uintptr_t>(u) * s2n::off::kRecPoolStride + s2n::off::kRecPoolHdr;
+            uintptr_t r = s2n::equip_raw::rec_raw_unchecked(pool, uid);
+            if (!r) continue;
             int h = *reinterpret_cast<volatile int*>(r + s2n::off::kRecSid);
             NatRaw& o = out[n];
-            int slen = s2n::equip_raw::sid_read_wide_unchecked(tab, h, o.s, 95, false);
+            int slen = s2n::equip_raw::sid_read_wide_unchecked(tab, h, o.s, static_cast<int>(sizeof(o.s) / sizeof(o.s[0])), false);
             if (slen <= 0) return false;
             o.len = slen;
             o.n = *reinterpret_cast<volatile int*>(r + s2n::off::kRecCount);
@@ -254,9 +250,9 @@ bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
         uintptr_t ctrAddr = *reinterpret_cast<volatile uintptr_t*>(w + s2n::off::kWidgetCtr);
         if (ctrAddr < s2n::off::kMinValidPtr) return false;
         void* ctr = reinterpret_cast<void*>(ctrAddr);
-        void* tab = b + 0xb10f588;
+        void* tab = b + s2n::off::kGlobStrTab;
         RmStr st{s, len, len};
-        int h = reinterpret_cast<RmInternFn>(b + 0x25a231a)(tab, &st, true);
+        int h = reinterpret_cast<RmInternFn>(b + s2n::off::kFnSidIntern)(tab, &st, true);
         if (h <= 0) return false;
         if (d > 0)
         {
@@ -273,9 +269,9 @@ bool ctPutSeh(uintptr_t w, const wchar_t* s, int len, int d, int& done)
             return true;
         }
         int cp = h;
-        reinterpret_cast<RmRefFn>(b + 0x259c49c)(tab, cp);
-        done = reinterpret_cast<RmRemoveFn>(b + 0x35f488c)(ctr, &cp, -d, 1);
-        if (cp > 0) reinterpret_cast<RmRefFn>(b + 0x1ffefc6)(tab, cp);
+        reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRef)(tab, cp);
+        done = reinterpret_cast<RmRemoveFn>(b + s2n::off::kFnRemoveBySid)(ctr, &cp, -d, 1);
+        if (cp > 0) reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }

@@ -55,7 +55,7 @@ def build(gd: str) -> List[str]:
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
-        if refurl and refurl != "../ItemPrototypes.cfg" and not refurl.startswith("@BaseGame/ItemPrototypes"):
+        if not s2cfg.is_item_refurl(refurl):
             continue
         item_type = s2cfg.resolve_get(items, key, "Type", default="")
         if item_type in LOOT_TYPES or _inherits_from(items, key, "MoneyCardTemplate"):

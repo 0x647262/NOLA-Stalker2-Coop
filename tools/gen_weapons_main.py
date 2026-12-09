@@ -117,7 +117,7 @@ def build(gd: str) -> Tuple[List[Tuple[str, List[float]]], List[Tuple[str, float
             continue
         attrs = node.get("__attrs__") or {}
         refurl = attrs.get("refurl", "")
-        if refurl and refurl != "../ItemPrototypes.cfg" and not refurl.startswith("@BaseGame/ItemPrototypes"):
+        if not s2cfg.is_item_refurl(refurl):
             continue
         if s2cfg.resolve_get(items, key, "Type", default="") != "EItemType::Weapon":
             continue

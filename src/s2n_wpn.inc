@@ -72,7 +72,7 @@ namespace
     auto ws_hand_raw(const uint8_t* a, char* out, int cap) -> int
     {
         return s2n::equip_raw::pawn_hand_sid_ascii_seh(
-            reinterpret_cast<uintptr_t>(g_wsBase + 0xb10f588), g_wsRec, reinterpret_cast<uintptr_t>(a), out, cap, true);
+            reinterpret_cast<uintptr_t>(g_wsBase + s2n::off::kGlobStrTab), g_wsRec, reinterpret_cast<uintptr_t>(a), out, cap, true);
     }
     auto ws_core_raw(const uint8_t* a) -> uint8_t*
     {
@@ -83,7 +83,7 @@ namespace
         uintptr_t pf0 = s2n_pf::save();
         __try
         {
-            uint32_t id = g_wsIntern(g_wsBase + 0xb10f588, s, 1);
+            uint32_t id = g_wsIntern(g_wsBase + s2n::off::kGlobStrTab, s, 1);
             if ((int32_t)id <= 0) return -2;
             uint8_t r = g_wsEquip(core, type, &id);
             return r ? 1 : 0;

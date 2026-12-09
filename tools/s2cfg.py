@@ -37,29 +37,67 @@ def normalize_gamedata(path: str) -> str:
 
 
 def cfg_sources(gd: str, rel_no_ext: str) -> List[str]:
-    """Return all .cfg files for a prototype group, supporting both monolithic <rel>.cfg and split <rel>/**/*.cfg."""
-    gd = normalize_gamedata(gd)
+    """Return all .cfg files for a prototype group, supporting both monolithic <rel>.cfg and split <rel>/**/*.cfg.
+
+    Also discovers and folds sibling ../DLCGameData/*/ overlays after base GameData
+    (matching tools/mod_overlay.py precedence: base GameData first, then sorted DLCGameData/<dlc>/).
+    """
+    gd = os.path.normpath(normalize_gamedata(gd))
+    roots: List[str] = [gd]
+    dlc_root = os.path.join(os.path.dirname(os.path.abspath(gd)), "DLCGameData")
+    if os.path.isdir(dlc_root):
+        for dlc in sorted(os.listdir(dlc_root)):
+            dp = os.path.join(dlc_root, dlc)
+            if os.path.isdir(dp):
+                roots.append(dp)
+
     out: List[str] = []
-    mono = os.path.join(gd, rel_no_ext + ".cfg")
-    if os.path.isfile(mono):
-        out.append(mono)
-    sub = os.path.join(gd, rel_no_ext)
-    if os.path.isdir(sub):
-        for dp, _, fs in os.walk(sub):
-            for f in sorted(fs):
-                if f.lower().endswith(".cfg"):
-                    out.append(os.path.join(dp, f))
+    for root in roots:
+        mono = os.path.join(root, rel_no_ext + ".cfg")
+        if os.path.isfile(mono):
+            out.append(mono)
+        sub = os.path.join(root, rel_no_ext)
+        if os.path.isdir(sub):
+            for dp, dirs, fs in os.walk(sub):
+                dirs.sort()
+                for f in sorted(fs):
+                    if f.lower().endswith(".cfg"):
+                        out.append(os.path.join(dp, f))
     return out
 
 
-def parse_attrs(attr_str: Optional[str]) -> Dict[str, str]:
-    d: Dict[str, str] = {}
+def is_item_refurl(refurl: str) -> bool:
+    """Return True if refurl is an allowed non-quest ItemPrototypes reference (base, @BaseGame, or DLCGameData relative)."""
+    if not refurl:
+        return True
+    norm = refurl.replace("\\", "/")
+    low = norm.lower()
+    if low.endswith("/questitemprototypes.cfg") or low == "questitemprototypes.cfg":
+        return False
+    if norm == "../ItemPrototypes.cfg":
+        return True
+    if norm.startswith("@BaseGame/ItemPrototypes"):
+        return True
+    if "/gamedata/itemprototypes/" in low or low.startswith("gamedata/itemprototypes/"):
+        return True
+    if low.endswith("/gamedata/itemprototypes.cfg") or low == "gamedata/itemprototypes.cfg":
+        return True
+    return False
+
+
+def parse_attrs(attr_str: Optional[str]) -> Dict[str, Any]:
+    d: Dict[str, Any] = {}
     if not attr_str:
         return d
     for part in attr_str.split(";"):
+        part = part.strip()
+        if not part:
+            continue
         if "=" in part:
             k, v = part.split("=", 1)
             d[k.strip()] = v.strip()
+        else:
+            d[part] = True
     return d
 
 
@@ -75,19 +113,20 @@ def strip_comment(val: str) -> str:
         elif c == '"' and not in_sq:
             in_dq = not in_dq
         elif c == "/" and i + 1 < n and val[i + 1] == "/" and not in_sq and not in_dq:
-            return val[:i].strip()
+            if i == 0 or val[i - 1] != ":":
+                return val[:i].strip()
         i += 1
     return val.strip()
 
 
-def iter_top_blocks(paths: List[str]) -> Iterator[Tuple[str, Dict[str, str], List[str]]]:
+def iter_top_blocks(paths: List[str]) -> Iterator[Tuple[str, Dict[str, Any], List[str]]]:
     """Stream top-level `Key : struct.begin ... struct.end` blocks without loading huge files into RAM."""
     for path in paths:
         if not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             key: Optional[str] = None
-            attrs: Dict[str, str] = {}
+            attrs: Dict[str, Any] = {}
             buf: List[str] = []
             depth = 0
             for raw in f:
@@ -119,7 +158,7 @@ def iter_top_blocks(paths: List[str]) -> Iterator[Tuple[str, Dict[str, str], Lis
                 buf.append(s)
 
 
-def parse_block(lines: List[str], attrs: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def parse_block(lines: List[str], attrs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Parse body lines of a top-level block into a nested dict."""
     root: Dict[str, Any] = {}
     if attrs:
@@ -177,6 +216,13 @@ def _ref_parent(nodes: Dict[str, Dict[str, Any]], key: str) -> Optional[str]:
     return None
 
 
+def _has_bskipref(node: Dict[str, Any]) -> bool:
+    attrs = node.get("__attrs__")
+    if not isinstance(attrs, dict):
+        return False
+    return any(k.lower() == "bskipref" and v for k, v in attrs.items())
+
+
 def resolve_get(nodes: Dict[str, Dict[str, Any]], key: str, *field_path: str, default: Any = None) -> Any:
     """Resolve a possibly-nested field following top-level refkey inheritance."""
     cur: Optional[str] = key
@@ -185,14 +231,19 @@ def resolve_get(nodes: Dict[str, Dict[str, Any]], key: str, *field_path: str, de
         seen.add(cur)
         obj: Any = nodes[cur]
         ok = True
+        skip_parent = _has_bskipref(obj)
         for fp in field_path:
             if isinstance(obj, dict) and fp in obj:
                 obj = obj[fp]
+                if isinstance(obj, dict) and _has_bskipref(obj):
+                    skip_parent = True
             else:
                 ok = False
                 break
         if ok:
             return obj
+        if skip_parent:
+            break
         cur = _ref_parent(nodes, cur)
     return default
 
@@ -204,14 +255,17 @@ def resolve_merged(nodes: Dict[str, Dict[str, Any]], key: str) -> Dict[str, Any]
     seen = set()
     while cur and cur not in seen and cur in nodes:
         seen.add(cur)
-        chain.append(nodes[cur])
+        node = nodes[cur]
+        chain.append(node)
+        if _has_bskipref(node):
+            break
         cur = _ref_parent(nodes, cur)
 
     def _merge(dst: Dict[str, Any], src: Dict[str, Any]) -> None:
         for k, v in src.items():
             if k in ("__attrs__", "__key__"):
                 continue
-            if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            if isinstance(v, dict) and isinstance(dst.get(k), dict) and not _has_bskipref(v):
                 _merge(dst[k], v)
             elif isinstance(v, dict):
                 sub: Dict[str, Any] = {}

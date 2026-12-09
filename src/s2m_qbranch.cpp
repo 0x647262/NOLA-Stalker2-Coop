@@ -19,6 +19,7 @@
 
 #include "s2m_qbranch.h"
 #include "s2m_quest.h"
+#include "s2n_equip_raw.h"
 #include "s2x.h"
 #include "nola_seh.h"
 
@@ -33,12 +34,8 @@ namespace
     const uint32_t kAns = 0x2ef4ad6;
     const uint32_t kShow = 0x2f98a44;
     const uint32_t kMake = 0x235663c;
-    const uint32_t kRel = 0x1ffefc6;
     const uint32_t kSm = 0xa2c8610;
-    const uint32_t kDlg = 0xa2c85c8;
     const uint32_t kHash = 0x9ecfdc0;
-    const uint32_t kPool = 0xb10f588;
-    const uint32_t kPoolNeg = 0xb12f618;
     const uint32_t kCallFin = 0x7a9520;
     const uint32_t kCallDlg1 = 0x106184a;
     const uint32_t kCallDlg2 = 0x1061e53;
@@ -99,7 +96,7 @@ namespace
         return at + 5 + rel == to;
     }
 
-    uint64_t glob(uint32_t rva)
+    uint64_t glob(uintptr_t rva)
     {
         uint64_t v = 0;
         rd_seh(exe() + rva, &v, 8);
@@ -108,23 +105,18 @@ namespace
 
     bool sid_str(uint32_t h, std::string& out)
     {
-        int32_t s = (int32_t)h;
-        if (s == 0) return false;
-        uint32_t i = s < 0 ? (uint32_t)~s : (uint32_t)s;
-        uint8_t* base = exe() + (s < 0 ? kPoolNeg : kPool);
-        uint64_t chunk = 0, str = 0;
-        int32_t len = 0;
-        if (!rd_seh(base + 8ull * (i >> 10), &chunk, 8) || !chunk) return false;
-        uint64_t e = chunk + (uint64_t(i & 0x3ff) << 5);
-        if (!rd_seh(reinterpret_cast<void*>(e), &str, 8) || !rd_seh(reinterpret_cast<void*>(e + 8), &len, 4)) return false;
-        if (!str || len <= 0 || len > 256) return false;
-        wchar_t buf[257] = {};
-        if (!rd_seh(reinterpret_cast<void*>(str), buf, size_t(len) * sizeof(wchar_t))) return false;
+        uint8_t* b = exe();
+        if (!b) return false;
+        wchar_t buf[257];
+        int n = s2n::equip_raw::sid_read_wide_seh(
+            reinterpret_cast<uintptr_t>(b + s2n::off::kGlobStrTab), static_cast<int32_t>(h), buf, 257, false);
+        if (n <= 0) return false;
         out.clear();
-        for (int k = 0; k < len && buf[k]; ++k)
+        out.reserve(static_cast<size_t>(n));
+        for (int k = 0; k < n; ++k)
         {
             if (buf[k] > 0x7e) return false;
-            out += (char)buf[k];
+            out += static_cast<char>(buf[k]);
         }
         return !out.empty();
     }
@@ -132,7 +124,7 @@ namespace
     void release(uint32_t* h)
     {
         if (!h) return;
-        if (*h) reinterpret_cast<RelFn>(exe() + kRel)(exe() + kPool, *h);
+        if (*h) reinterpret_cast<RelFn>(exe() + s2n::off::kFnSidRelease)(exe() + s2n::off::kGlobStrTab, *h);
         *h = 0;
     }
 
@@ -148,7 +140,7 @@ namespace
             int n;
         } sv{w.c_str(), (int)w.size()};
         uint32_t hs = reinterpret_cast<HashFn>(hf)(w.c_str(), w.size() * 2, 0);
-        return reinterpret_cast<MakeFn>(exe() + kMake)(exe() + kPool, &sv, 0, hs);
+        return reinterpret_cast<MakeFn>(exe() + kMake)(exe() + s2n::off::kGlobStrTab, &sv, 0, hs);
     }
 
     std::string lc(std::string s)
@@ -159,7 +151,7 @@ namespace
 
     uint64_t cur_dlg()
     {
-        uint64_t m = glob(kDlg), d = 0;
+        uint64_t m = glob(s2n::off::kGlobDialogMgr), d = 0;
         if (m) rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8);
         return d;
     }
@@ -352,7 +344,7 @@ namespace
     void install()
     {
         g_tried = true;
-        bool base = eq_seh(exe() + kMake, kMakePro, sizeof kMakePro) && eq_seh(exe() + kRel, kRelPro, sizeof kRelPro) && glob(kHash) != 0;
+        bool base = eq_seh(exe() + kMake, kMakePro, sizeof kMakePro) && eq_seh(exe() + s2n::off::kFnSidRelease, kRelPro, sizeof kRelPro) && glob(kHash) != 0;
         bool sites = calls(kCallFin, kPin) && calls(kCallDlg1, kPin) && calls(kCallDlg2, kPin);
         bool end = base && sites && hook(g_hEnd);
         bool pin = end && hook(g_hPin);
@@ -739,7 +731,7 @@ namespace s2m_qbranch
     bool pick(const std::string& phrase, std::string& err)
     {
         auto it = g_shown.find(lc(phrase));
-        uint64_t m = glob(kDlg);
+        uint64_t m = glob(s2n::off::kGlobDialogMgr);
         if (!g_ansTr || it == g_shown.end() || !m)
         {
             err = "no_dialog";
@@ -805,7 +797,7 @@ namespace s2m_qbranch
     bool close_active_dlg()
     {
         if (!x0::on_game_thread()) return false;
-        uint64_t m = glob(kDlg);
+        uint64_t m = glob(s2n::off::kGlobDialogMgr);
         if (!m) return false;
         uint64_t d = 0;
         if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;
@@ -826,7 +818,7 @@ namespace s2m_qbranch
     bool skip_dialog_line()
     {
         if (!x0::on_game_thread()) return false;
-        uint64_t m = glob(kDlg);
+        uint64_t m = glob(s2n::off::kGlobDialogMgr);
         if (!m) return false;
         uint64_t d = 0;
         if (!rd_seh(reinterpret_cast<void*>(m + kDlgCur), &d, 8) || !d) return false;

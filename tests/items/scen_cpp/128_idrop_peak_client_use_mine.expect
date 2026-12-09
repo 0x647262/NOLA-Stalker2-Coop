@@ -1,8 +1,8 @@
-h LOG drop.tbl ok=1 meshes=323 items=592
+h LOG drop.tbl ok=1 meshes=333 items=612
 h LOG drop.ui_state state=hidden
-c1 LOG drop.tbl ok=1 meshes=323 items=592
+c1 LOG drop.tbl ok=1 meshes=333 items=612
 c1 LOG drop.ui_state state=visible
-c2 LOG drop.tbl ok=1 meshes=323 items=592
+c2 LOG drop.tbl ok=1 meshes=333 items=612
 c2 LOG drop.ui_state state=hidden
 c1 LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,100,0
 c1 LOG drop.send seq=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,100,0

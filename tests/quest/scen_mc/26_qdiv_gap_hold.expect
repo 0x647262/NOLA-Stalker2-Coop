@@ -5,9 +5,9 @@ CMD t 100
 CMD followto load
 CMD part QD h,-,1,SQX_1,2;
 CMD run 1
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 OUT #QD:c,-,1;
@@ -24,7 +24,7 @@ OUT #QD:c,-,1;
 OUT #QD:c,-,3;
 CMD part QD h,-,4,SQX_4,2;
 CMD run 2
-LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qimirror act=base_ready native=0 items=566
 LOG quest.qdiv act=roll_hold sid=SQX_4 rn=4 dt_s=3 gap_s=90
 OUT #QD:c,-,3;
 OUT #QD:c,-,3;

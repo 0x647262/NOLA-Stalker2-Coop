@@ -757,6 +757,9 @@ Q	SQ03_Audio	secundaria
 Q	SQ03_OWL	secundaria
 Q	SQ03_P	secundaria
 Q	SQ03_VFX	secundaria
+Q	SQ04	secundaria
+Q	SQ04_Audio	secundaria
+Q	SQ04_C01	secundaria
 Q	SQ04_OWL	secundaria
 Q	SQ05	secundaria
 Q	SQ05_OWL	secundaria
@@ -5407,6 +5410,39 @@ D	SQ03_SetDialog_SQ03_Dialog_RosaArrives	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_StalkersNotNow	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_SubbotaMeeting	SetDialog de missao so do host
 D	SQ03_SetDialog_SQ03_Dialog_SubbotaMeeting_1	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiAfterNo	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiCollar	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiFIndCollar	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiFindDogs	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiHelps	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiJoke1	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiJoke2	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiLeaveOnGo	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiLeft	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiReach	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiRobed	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_SoloveiTiredOfChase	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Comment_Solovei_Far	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Dialog_SoloveiCollar	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Dialog_SoloveiFound	SetDialog de missao so do host
+D	SQ04_C01_SetDialog_SQ04_Dialog_SoloveiOnGo	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Comment_SoloveiCalls	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Comment_SoloveiFIndCollar	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Dialog_HubSoloveiDead	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Dialog_InfoSoloveiJokes	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Dialog_SoloveiPrequest	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_Dialog_SoloveiStartField	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_BusyTopic	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_ByeTopic	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_CallPlayer	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_DefeatComment	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_DefeatTopic	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_EmissionFirstMessage	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_HelloTopic	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_InfoTopic_1	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_SQ04_solovej_0_ResumeComment	SetDialog de missao so do host
+D	SQ04_OWL_SetDialog_Solovei_Woof	SetDialog de missao so do host
+D	SQ04_SetDialog_SQ04_Comment_Radio_SoloveinDanger	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronAfterRadio	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronAsksHelp	SetDialog de missao so do host
 D	SQ05_OWL_SetDialog_SQ05_Dialog_GuronPDA	SetDialog de missao so do host
@@ -7457,6 +7493,10 @@ T	SQ03_SetDialog_SQ03_Comment_StalkersFromAbove	dialogo de NPC forcado, o host a
 T	SQ03_SetDialog_SQ03_Comment_Subbota_FeelBad	dialogo de NPC forcado, o host abre e os clientes seguem
 T	SQ03_SetDialog_SQ03_Dialog_DevatyjAfterRosaArrived	dialogo de NPC forcado, o host abre e os clientes seguem
 T	SQ03_SetDialog_SQ03_Dialog_RosaArrives	dialogo de NPC forcado, o host abre e os clientes seguem
+T	SQ04_C01_SetDialog_SQ04_Comment_SoloveiCollar	dialogo de NPC forcado, o host abre e os clientes seguem
+T	SQ04_C01_SetDialog_SQ04_Comment_SoloveiLeaveOnGo	dialogo de NPC forcado, o host abre e os clientes seguem
+T	SQ04_C01_SetDialog_SQ04_Comment_SoloveiReach	dialogo de NPC forcado, o host abre e os clientes seguem
+T	SQ04_C01_SetDialog_SQ04_Comment_SoloveiTiredOfChase	dialogo de NPC forcado, o host abre e os clientes seguem
 T	SQ05_SetDialog_SQ05_Dialog_DozentInBoilerRoom	dialogo de NPC forcado, o host abre e os clientes seguem
 T	SQ06_SetDialog_SQ06_Dialog_TihijEndQuest	dialogo de NPC forcado, o host abre e os clientes seguem
 T	SQ100_SetDialog_supack_SQ100_QC_Shelma_Upset	dialogo de NPC forcado, o host abre e os clientes seguem

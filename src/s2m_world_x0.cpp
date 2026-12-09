@@ -78,6 +78,7 @@ class XEnv : public Env
     x0::Ref clickerPawn_;
     x0::Ref clickerWorld_;
     std::unordered_map<std::string, std::pair<bool, std::pair<int, int>>> anomShapeCache_;
+    uint64_t anomShapeEpoch_ = 0;
 
     Ref to_s(const x0::Ref& r)
     {
@@ -455,6 +456,7 @@ class XEnv : public Env
         clickerPawn_.reset();
         clickerWorld_.reset();
         anomShapeCache_.clear();
+        anomShapeEpoch_ = 0;
     }
     void clicker_cache_assets(Ref ns, Ref ev) override
     {
@@ -539,6 +541,12 @@ class XEnv : public Env
     }
     bool anom_shape_bounds(Ref r, int& out_r, int& out_h) override
     {
+        const uint64_t ep = x0::local_world_epoch();
+        if (ep != anomShapeEpoch_)
+        {
+            anomShapeCache_.clear();
+            anomShapeEpoch_ = ep;
+        }
         x0::Ref a = to_x(r);
         if (!a.valid()) return false;
         std::string cls = x0::class_name(a);
@@ -553,52 +561,55 @@ class XEnv : public Env
                 return true;
             }
         }
-        auto comps = [&](const wchar_t* path) -> std::vector<x0::Ref> {
-            x0::Ref k = x0::find_path(path);
-            if (!k.valid()) return {};
-            x0::Call c(a, L"K2_GetComponentsByClass");
-            c.o(L"ComponentClass", k);
-            return c.run() ? c.rarr() : std::vector<x0::Ref>{};
-        };
         double bestR = 0.0, bestH = 0.0;
         bool found = false;
-        for (const x0::Ref& c : comps(L"/Script/Engine.SphereComponent"))
+        x0::Ref k = x0::find_path(L"/Script/Engine.ShapeComponent");
+        if (k.valid())
         {
-            if (!c.valid()) continue;
-            double rad = x0::call_d(c, L"GetScaledSphereRadius", 0.0);
-            if (std::isfinite(rad) && rad > 1.0)
+            x0::Call call(a, L"K2_GetComponentsByClass");
+            call.o(L"ComponentClass", k);
+            if (call.run())
             {
-                bestR = std::max(bestR, rad);
-                bestH = std::max(bestH, rad);
-                found = true;
-            }
-        }
-        for (const x0::Ref& c : comps(L"/Script/Engine.CapsuleComponent"))
-        {
-            if (!c.valid()) continue;
-            double rad = x0::call_d(c, L"GetScaledCapsuleRadius", 0.0);
-            double hh = x0::call_d(c, L"GetScaledCapsuleHalfHeight", 0.0);
-            if (std::isfinite(rad) && rad > 1.0 && std::isfinite(hh) && hh > 1.0)
-            {
-                bestR = std::max(bestR, rad);
-                bestH = std::max(bestH, hh);
-                found = true;
-            }
-        }
-        for (const x0::Ref& c : comps(L"/Script/Engine.BoxComponent"))
-        {
-            if (!c.valid()) continue;
-            x0::Vec3 ext{};
-            if (x0::call_v(c, L"GetScaledBoxExtent", ext) &&
-                std::isfinite(ext.x) && std::isfinite(ext.y) && std::isfinite(ext.z))
-            {
-                double rad = std::max(std::fabs(ext.x), std::fabs(ext.y));
-                double hh = std::fabs(ext.z);
-                if (rad > 1.0 && hh > 1.0)
+                for (const x0::Ref& c : call.rarr())
                 {
-                    bestR = std::max(bestR, rad);
-                    bestH = std::max(bestH, hh);
-                    found = true;
+                    if (!c.valid()) continue;
+                    if (x0::is_a(c, L"SphereComponent"))
+                    {
+                        double rad = x0::call_d(c, L"GetScaledSphereRadius", 0.0);
+                        if (std::isfinite(rad) && rad > 1.0)
+                        {
+                            bestR = std::max(bestR, rad);
+                            bestH = std::max(bestH, rad);
+                            found = true;
+                        }
+                    }
+                    else if (x0::is_a(c, L"CapsuleComponent"))
+                    {
+                        double rad = x0::call_d(c, L"GetScaledCapsuleRadius", 0.0);
+                        double hh = x0::call_d(c, L"GetScaledCapsuleHalfHeight", 0.0);
+                        if (std::isfinite(rad) && rad > 1.0 && std::isfinite(hh) && hh > 1.0)
+                        {
+                            bestR = std::max(bestR, rad);
+                            bestH = std::max(bestH, hh);
+                            found = true;
+                        }
+                    }
+                    else if (x0::is_a(c, L"BoxComponent"))
+                    {
+                        x0::Vec3 ext{};
+                        if (x0::call_v(c, L"GetScaledBoxExtent", ext) &&
+                            std::isfinite(ext.x) && std::isfinite(ext.y) && std::isfinite(ext.z))
+                        {
+                            double rad = std::max(std::fabs(ext.x), std::fabs(ext.y));
+                            double hh = std::fabs(ext.z);
+                            if (rad > 1.0 && hh > 1.0)
+                            {
+                                bestR = std::max(bestR, rad);
+                                bestH = std::max(bestH, hh);
+                                found = true;
+                            }
+                        }
+                    }
                 }
             }
         }

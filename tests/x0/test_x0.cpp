@@ -1256,7 +1256,7 @@ static void t_overlay(const std::wstring& dir)
                 if (c[1] == "A-life_interrupts_Despawn_BP_NPCPlaceholder71" && c[2] == "E6AA83D248BEE9357568C28CA59C9095") hasSampleRem = true;
             }
         }
-        check(nAdd == 361 && nRem == 2424 && hasSampleAdd && hasSampleRem,
+        check(nAdd == 429 && nRem == 2430 && hasSampleAdd && hasSampleRem,
               "s2u_b164.tsv exact counts add=" + std::to_string(nAdd) + " rem=" + std::to_string(nRem));
     }
 

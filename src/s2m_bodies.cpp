@@ -327,6 +327,7 @@ namespace s2m_armor
 #include "s2m_bodies_logic.h"
 #include "s2m_bodies_ro.h"
 #include "s2m_avbones_logic.h"
+#include "s2m_equip_parse.h"
 #include "s2m_ixtap.h"
 
 #include <polyhook2/Detour/x64Detour.hpp>
@@ -3929,7 +3930,7 @@ namespace
         {
             init = true;
             std::string txt;
-            if (x0::data("pup_armor_gen.tsv", txt))
+            if (x0::table("pup_armor_gen.tsv", txt))
             {
                 for (std::string ln : x0::split(txt, '\n', false))
                 {
@@ -3949,14 +3950,11 @@ namespace
         {
             init = true;
             std::string txt;
-            if (x0::data("s2u_equip.tsv", txt))
+            if (x0::table("s2u_equip.tsv", txt))
             {
-                for (std::string ln : x0::split(txt, '\n', false))
-                {
-                    if (!ln.empty() && ln.back() == '\r') ln.pop_back();
-                    auto c = x0::split(ln, '\t', true);
-                    if (c.size() >= 2 && c[1] == "armor" && !c[0].empty()) set.insert(c[0]);
-                }
+                s2m_equip::parse(txt, [&](s2m_equip::Row&& r) {
+                    if (r.kind == "armor") set.insert(std::move(r.sid));
+                });
             }
             for (const auto& [k, _] : armor_gen_map()) set.insert(k);
         }

@@ -592,7 +592,10 @@ namespace x0
             }
             auto miss = [&] { cache.emplace(std::wstring(pv), PoEnt{nullptr, 0, PropKind::other}); po_note_miss(fn, pv); return (FProperty*)nullptr; };
             size_t e = pv.find(L'.');
-            FProperty* pr = static_cast<UFunction*>(fn)->FindProperty(FName(std::wstring(pv.substr(0, e)).c_str(), FNAME_Add));
+            std::wstring seg(pv.substr(0, e));
+            FName fname(seg.c_str(), FNAME_Find);
+            if (fname == Unreal::NAME_None) return miss();
+            FProperty* pr = static_cast<UFunction*>(fn)->FindProperty(fname);
             if (!pr) return miss();
             off = pr->GetOffset_Internal();
             while (e != std::wstring_view::npos)

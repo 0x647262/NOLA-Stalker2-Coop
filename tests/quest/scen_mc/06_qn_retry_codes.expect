@@ -5,12 +5,12 @@ CMD pos 0 0 0
 CMD part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
 CMD trigcode -3 -4 1
 CMD run 4
-LOG quest.qev_load ok=1 count=1612 file=s2u_qevent.tsv
-LOG quest.trig_load ok=1 count=4009 file=s2u_triggers.tsv
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
 STUB trig 35EA13774575CF2337E7258DEDB14432 x
 LOG quest.qn_trig ok=0 rc=no_unit sid=ANCQ01_OnTriggerEnterEvent_Roof seq=1 guid=35EA13774575CF2337E7258DEDB14432 detail=fake
 LOG quest.qn_retry act=queue rc=no_unit sid=ANCQ01_OnTriggerEnterEvent_Roof seq=1 view=0 max=3 wait_s=1.0
-LOG quest.qitem_load ok=1 items=564 skip=465 pos=180
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
@@ -24,5 +24,5 @@ OUT #B:0,0,c6553f1001234
 OUT #B:0,0,c6553f1001234
 CMD part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
 CMD run 1
-LOG quest.qimirror act=base_ready native=0 items=564
+LOG quest.qimirror act=base_ready native=0 items=566
 OUT #B:0,0,c6553f1001234#QI:v,1;

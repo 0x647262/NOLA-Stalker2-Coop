@@ -14,8 +14,6 @@ namespace s2x_isn
 {
     namespace
     {
-        constexpr uintptr_t kTab = 0xb10f588;
-        constexpr uintptr_t kPool = 0xa74b120;
         constexpr uintptr_t kMgr = 0xa2c85f8;
         constexpr uintptr_t kPoster = 0xa2c85d8;
         constexpr uintptr_t kDtor = 0x8c95f90;
@@ -109,8 +107,8 @@ namespace s2x_isn
                      eq(0x650922, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xce}) &&
                      eq(0xc5a3a4, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x68, 0x48, 0x89, 0xce}) &&
                      eq(0x22cc2f2, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x89, 0xd6}) &&
-                     eq(0xf73f18, {0x8a, 0x41, 0x41, 0x24, 0x02, 0xd0, 0xe8, 0xc3}) &&
-                     eq(0x3491a6a, {0x8a, 0x41, 0x41, 0x00, 0xd2, 0x24, 0xfd, 0x08, 0xd0, 0x88, 0x41, 0x41}) &&
+                     eq(s2n::off::kFnFlagGet, {0x8a, 0x41, 0x41, 0x24, 0x02, 0xd0, 0xe8, 0xc3}) &&
+                     eq(s2n::off::kFnFlagSet, {0x8a, 0x41, 0x41, 0x00, 0xd2, 0x24, 0xfd, 0x08, 0xd0, 0x88, 0x41, 0x41}) &&
                      eq(0x4da52e, {0x48, 0x8b, 0x89, 0x90, 0x00, 0x00, 0x00, 0xe9}) &&
                      eq(0x2ead6c6, {0x8a, 0x41, 0x20, 0xc3}) &&
                      eq(0x1170dc4, {0xe9, 0x8b, 0xde, 0x3c, 0xff}) &&
@@ -124,7 +122,7 @@ namespace s2x_isn
                      eq(0x1190294, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x38, 0x48, 0x89, 0xce}) &&
                      eq(0x1fd524e, {0x89, 0x91, 0xdc, 0x02, 0x00, 0x00, 0xc3}) &&
                      eq(0x2dfbe74, {0x88, 0x51, 0x20, 0xc3}) &&
-                     eq(0xc5bd5e, {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x03, 0x51, 0x44, 0x89, 0x51, 0x44}) &&
+                     eq(s2n::off::kFnRemoveByRec, {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x03, 0x51, 0x44, 0x89, 0x51, 0x44}) &&
                      eq(0x2222242, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x58}) &&
                      eq(0x35f49d7, {0x89, 0x6c, 0x24, 0x40, 0x44, 0x89, 0x6c, 0x24, 0x44, 0xc6, 0x44, 0x24, 0x60, 0x12, 0xc7, 0x44, 0x24, 0x68, 0x2c, 0x00, 0x00}) &&
                      eq(0x2edf150, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x58}) &&
@@ -133,9 +131,9 @@ namespace s2x_isn
                      eq(0xa6cd26, {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x80, 0xb9, 0x38, 0x01, 0x00, 0x00, 0x00}) &&
                      eq(0xec446e, {0x48, 0x8d, 0x41, 0x78, 0xc3}) &&
                      eq(0x35e314, {0x48, 0x89, 0xd0, 0x48, 0x8b, 0x49, 0x08, 0x8b, 0x49, 0x08, 0x89, 0x0a}) &&
-                     eq(0x25a231a, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x05}) &&
-                     eq(0x259c49c, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b}) &&
-                     eq(0x1ffefc6, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48})
+                     eq(s2n::off::kFnSidIntern, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x05}) &&
+                     eq(s2n::off::kFnSidRef, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x85, 0xd2, 0x7e, 0x3b}) &&
+                     eq(s2n::off::kFnSidRelease, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48})
                          ? 1
                          : 0;
                 return true;
@@ -145,17 +143,8 @@ namespace s2x_isn
 
         uintptr_t recRaw(uint32_t uid)
         {
-            if (uid >= s2n::off::kUidInvalidMin) return 0;
-            uint32_t u = uid & 0x7ffffff;
-            uintptr_t blk = base() + kPool;
-            while (u > 0xfff)
-            {
-                blk = rd<uintptr_t>(blk);
-                if (blk < s2n::off::kMinValidPtr) return 0;
-                u -= 0x1000;
-            }
-            uintptr_t r = blk + static_cast<uintptr_t>(u) * s2n::off::kRecPoolStride + s2n::off::kRecPoolHdr;
-            return rd<uint32_t>(r + s2n::off::kRecUid) == uid ? r : 0;
+            uintptr_t b = base();
+            return b ? s2n::equip_raw::rec_raw_unchecked(b + s2n::off::kGlobRecPool, uid) : 0;
         }
 
         int readSet(uintptr_t set, int* out, int cap)
@@ -198,7 +187,7 @@ namespace s2x_isn
                 o.count = rd<int>(rec + s2n::off::kRecCount);
                 o.fl = rd<uint8_t>(rec + s2n::off::kRecFlags40);
                 if (!state) return true;
-                o.flag = (uint8_t)fn<FnRec>(0xf73f18)(rec);
+                o.flag = (uint8_t)fn<FnRec>(s2n::off::kFnFlagGet)(rec);
                 if (fn<FnRec>(0x650894)(rec))
                 {
                     uintptr_t d = fn<FnPtr>(0x650922)(rec);
@@ -272,7 +261,7 @@ namespace s2x_isn
         int nameRaw(int h, wchar_t* buf, int cap)
         {
             if (h <= 0) return 0;
-            int n = s2n::equip_raw::sid_read_wide_seh(base() + kTab, h, buf, cap, false);
+            int n = s2n::equip_raw::sid_read_wide_seh(base() + s2n::off::kGlobStrTab, h, buf, cap, false);
             return n > 0 ? n : 0;
         }
 
@@ -281,7 +270,7 @@ namespace s2x_isn
             __try
             {
                 RmStr s{w, len, len};
-                return fn<FnIntern>(0x25a231a)(base() + kTab, &s, true);
+                return fn<FnIntern>(s2n::off::kFnSidIntern)(base() + s2n::off::kGlobStrTab, &s, true);
             }
             __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
         }
@@ -291,14 +280,14 @@ namespace s2x_isn
             __try
             {
                 for (int i = 0; i < n; ++i)
-                    if (h[i] > 0) fn<FnRef>(0x1ffefc6)(base() + kTab, h[i]);
+                    if (h[i] > 0) fn<FnRef>(s2n::off::kFnSidRelease)(base() + s2n::off::kGlobStrTab, h[i]);
             }
             __except (EXCEPTION_EXECUTE_HANDLER) {}
         }
 
         int own(int h)
         {
-            fn<FnRef>(0x259c49c)(base() + kTab, h);
+            fn<FnRef>(s2n::off::kFnSidRef)(base() + s2n::off::kGlobStrTab, h);
             return h;
         }
 
@@ -317,7 +306,7 @@ namespace s2x_isn
                 uintptr_t b = base();
                 uintptr_t rec = recRaw(uid);
                 if (!rec) return false;
-                fn<FnFlagSet>(0x3491a6a)(rec, (char)w.flag);
+                fn<FnFlagSet>(s2n::off::kFnFlagSet)(rec, (char)w.flag);
                 if (fn<FnRec>(0x650894)(rec))
                 {
                     if (setDur && w.hasDur)
@@ -366,7 +355,7 @@ namespace s2x_isn
                     }
                     data = rd<uintptr_t>(rec + 0x30);
                     if (!data) return false;
-                    if (w.blk > 0 && fn<FnSidOk>(0x25fac38)(b + kTab, w.blk))
+                    if (w.blk > 0 && fn<FnSidOk>(0x25fac38)(b + s2n::off::kGlobStrTab, w.blk))
                     {
                         Blk s{};
                         s.sid = w.blk;
@@ -436,7 +425,7 @@ namespace s2x_isn
                 if (k <= 0) return false;
                 int sid = rd<int>(rec + s2n::off::kRecSid);
                 own(sid);
-                fn<FnInt>(0xc5bd5e)(rec, -k);
+                fn<FnInt>(s2n::off::kFnRemoveByRec)(rec, -k);
                 alignas(16) uint8_t evt[0x30] = {};
                 std::memcpy(evt, &sid, 4);
                 std::memcpy(evt + 4, &k, 4);
@@ -523,7 +512,7 @@ namespace s2x_isn
 
         int nameAnyRaw(int h, wchar_t* buf, int cap)
         {
-            int n = s2n::equip_raw::sid_read_wide_seh(base() + kTab, h, buf, cap, false);
+            int n = s2n::equip_raw::sid_read_wide_seh(base() + s2n::off::kGlobStrTab, h, buf, cap, false);
             return n > 0 ? n : 0;
         }
 

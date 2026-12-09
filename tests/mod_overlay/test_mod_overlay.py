@@ -11,6 +11,8 @@ if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
 import gen_b164
+import gen_equip
+import gen_loot_sids
 import gen_pak
 import mod_overlay as mo
 import refresh_gamedata as rg
@@ -535,6 +537,250 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             self.assertEqual(res_clean["stale_removed"], ["0123456789ABCDEF"])
             self.assertFalse(os.path.exists(stale_dir))
             self.assertTrue(os.path.isdir(res_clean["overlay_out"]))
+
+
+class TestS2CfgAndDLCParity(unittest.TestCase):
+    def test_strip_comment_preserves_unquoted_scheme_and_strips_comments(self):
+        self.assertEqual(
+            s2cfg.strip_comment("http://example.com/path // trailing comment"),
+            "http://example.com/path",
+        )
+        self.assertEqual(
+            s2cfg.strip_comment("https://example.com/a/b"),
+            "https://example.com/a/b",
+        )
+        self.assertEqual(
+            s2cfg.strip_comment("custom://foo/bar // inline note"),
+            "custom://foo/bar",
+        )
+        self.assertEqual(
+            s2cfg.strip_comment("Texture2D'/Game/UI/Icon.Icon' // trailing"),
+            "Texture2D'/Game/UI/Icon.Icon'",
+        )
+        self.assertEqual(
+            s2cfg.strip_comment('"https://example.com/a//b" // real comment'),
+            '"https://example.com/a//b"',
+        )
+        self.assertEqual(s2cfg.strip_comment("  // full line comment"), "")
+        self.assertEqual(s2cfg.strip_comment("123 // numeric comment"), "123")
+
+    def test_parse_attrs_preserves_bare_flags(self):
+        self.assertEqual(s2cfg.parse_attrs("bpatch"), {"bpatch": True})
+        self.assertEqual(s2cfg.parse_attrs("bskipref"), {"bskipref": True})
+        self.assertEqual(
+            s2cfg.parse_attrs("bpatch; bskipref; refurl=../ItemPrototypes.cfg; refkey=BaseItem"),
+            {
+                "bpatch": True,
+                "bskipref": True,
+                "refurl": "../ItemPrototypes.cfg",
+                "refkey": "BaseItem",
+            },
+        )
+        self.assertEqual(s2cfg.parse_attrs(" ; bskipref ; "), {"bskipref": True})
+        self.assertEqual(s2cfg.parse_attrs(None), {})
+
+    def test_resolve_merged_honors_bskipref_on_substructs_and_root(self):
+        cfg_txt = """
+BaseItem : struct.begin
+   KeepMe = 10
+   Items : struct.begin
+      [0] : struct.begin
+         SID = OldA
+      struct.end
+      [1] : struct.begin
+         SID = OldB
+      struct.end
+   struct.end
+   Nested : struct.begin
+      Outer = 1
+      Inner : struct.begin
+         X = 10
+         Y = 20
+      struct.end
+   struct.end
+struct.end
+ChildItem : struct.begin {refkey=BaseItem}
+   Items : struct.begin {bskipref}
+      [0] : struct.begin
+         SID = NewOnly
+      struct.end
+   struct.end
+   Nested : struct.begin
+      Inner : struct.begin {bskipref}
+         X = 99
+      struct.end
+   struct.end
+struct.end
+EmptySkipChild : struct.begin {refkey=BaseItem}
+   Items : struct.begin {bskipref}
+   struct.end
+struct.end
+RootSkipChild : struct.begin {refkey=BaseItem; bskipref}
+   OwnField = 42
+struct.end
+"""
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "Test.cfg")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(cfg_txt)
+            nodes = s2cfg.load_cfg([p])
+
+        merged = s2cfg.resolve_merged(nodes, "ChildItem")
+        self.assertEqual(merged["KeepMe"], "10")
+        self.assertEqual(list(merged["Items"].keys()), ["[0]"])
+        self.assertEqual(merged["Items"]["[0]"]["SID"], "NewOnly")
+        self.assertEqual(merged["Nested"]["Outer"], "1")
+        self.assertEqual(merged["Nested"]["Inner"], {"X": "99"})
+        self.assertNotIn("Y", merged["Nested"]["Inner"])
+        self.assertIsNone(s2cfg.resolve_get(nodes, "ChildItem", "Nested", "Inner", "Y"))
+
+        empty_skip = s2cfg.resolve_merged(nodes, "EmptySkipChild")
+        self.assertEqual(empty_skip["Items"], {})
+
+        root_skip = s2cfg.resolve_merged(nodes, "RootSkipChild")
+        self.assertEqual(root_skip, {"OwnField": "42"})
+        self.assertIsNone(s2cfg.resolve_get(nodes, "RootSkipChild", "KeepMe"))
+
+    def test_cfg_sources_discovers_sibling_dlc_gamedata_in_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            gl = os.path.join(td, "Stalker2", "Content", "GameLite")
+            gd = os.path.join(gl, "GameData")
+            os.makedirs(os.path.join(gd, "WeaponData"), exist_ok=True)
+            base_ip = os.path.join(gd, "ItemPrototypes.cfg")
+            with open(base_ip, "w", encoding="utf-8") as fh:
+                fh.write("BaseArmor : struct.begin\nstruct.end\n")
+
+            dlc_paths = []
+            for dlc in ("Ultimate", "Deluxe", "PreOrder"):
+                d_dir = os.path.join(gl, "DLCGameData", dlc)
+                os.makedirs(os.path.join(d_dir, "WeaponData"), exist_ok=True)
+                p = os.path.join(d_dir, "ItemPrototypes.cfg")
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(f"{dlc}Armor : struct.begin\nstruct.end\n")
+                dlc_paths.append((dlc, p))
+
+            found = s2cfg.cfg_sources(gd, "ItemPrototypes")
+            expected = [base_ip] + [p for _, p in sorted(dlc_paths, key=lambda t: t[0])]
+            self.assertEqual(found, expected)
+
+            # Also works with trailing slash and with project root passed to normalize_gamedata
+            self.assertEqual(s2cfg.cfg_sources(gd + os.sep, "ItemPrototypes"), expected)
+            self.assertEqual(s2cfg.cfg_sources(td, "ItemPrototypes"), expected)
+
+    def test_gen_equip_accepts_dlc_relative_refurls(self):
+        with tempfile.TemporaryDirectory() as td:
+            gl = os.path.join(td, "Stalker2", "Content", "GameLite")
+            gd = os.path.join(gl, "GameData")
+            dlc_deluxe = os.path.join(gl, "DLCGameData", "Deluxe")
+            dlc_ult = os.path.join(gl, "DLCGameData", "Ultimate")
+            os.makedirs(os.path.join(gd, "WeaponData"), exist_ok=True)
+            os.makedirs(os.path.join(dlc_deluxe, "WeaponData"), exist_ok=True)
+            os.makedirs(os.path.join(dlc_ult, "WeaponData"), exist_ok=True)
+
+            with open(os.path.join(gd, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    """
+Ammo556 : struct.begin
+   Type = EItemType::Ammo
+   AmmoType = EAmmoType::Default
+   Caliber = EAmmoCaliber::A556
+struct.end
+SEVA_Neutral_Armor : struct.begin {refurl=../ItemPrototypes.cfg}
+   Type = EItemType::Armor
+   NpcMeshGenerator : struct.begin
+      [0] : struct.begin
+         MeshGeneratorPrototypeSID = Base_SEVA_Gen
+      struct.end
+   struct.end
+struct.end
+GunM16_ST : struct.begin {refurl=../ItemPrototypes.cfg}
+   Type = EItemType::Weapon
+   GeneralWeaponSetup = GunM16_GS
+struct.end
+QuestOnlyArmor : struct.begin {refurl=ArmorPrototypes.cfg; refkey=SEVA_Neutral_Armor}
+   SID = QuestOnlyArmor
+struct.end
+"""
+                )
+
+            with open(os.path.join(gd, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    """
+GunM16_GS : struct.begin
+   AmmoCaliber = EAmmoCaliber::A556
+   MaxAmmo = 30
+struct.end
+"""
+                )
+
+            with open(os.path.join(dlc_deluxe, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    """
+SEVA_Monolith_Armor : struct.begin {refurl=../../../GameData/ItemPrototypes/ArmorPrototypes.cfg; refkey=SEVA_Neutral_Armor}
+   SID = SEVA_Monolith_Armor
+   NpcMeshGenerator : struct.begin
+      [0] : struct.begin
+         MeshGeneratorPrototypeSID = MON_03_a_MeshGenerator
+      struct.end
+   struct.end
+struct.end
+Gun_RifleMonolith_AR : struct.begin {refurl=../../../GameData/ItemPrototypes/WeaponPrototypes.cfg; refkey=GunM16_ST}
+   SID = Gun_RifleMonolith_AR
+   GeneralWeaponSetup = Gun_Monolit_AR_GS
+struct.end
+DLC00_QuestNote : struct.begin {refurl=../../../GameData/ItemPrototypes/QuestItemPrototypes.cfg; refkey=SEVA_Neutral_Armor}
+   SID = DLC00_QuestNote
+struct.end
+"""
+                )
+
+            with open(
+                os.path.join(dlc_deluxe, "WeaponData", "WeaponGeneralSetupPrototypes.cfg"),
+                "w",
+                encoding="utf-8",
+            ) as fh:
+                fh.write(
+                    """
+Gun_Monolit_AR_GS : struct.begin {refkey=GunM16_GS}
+   MaxAmmo = 30
+struct.end
+"""
+                )
+
+            with open(os.path.join(dlc_ult, "ItemPrototypes.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    """
+Deluxe_GunAK74_ST : struct.begin {refurl=../../GameData/ItemPrototypes/WeaponPrototypes.cfg; refkey=GunM16_ST}
+   SID = Deluxe_GunAK74_ST
+struct.end
+"""
+                )
+
+            equip_rows, armor_gen_rows = gen_equip.build(gd)
+            equip_map = {r[0]: r for r in equip_rows}
+            armor_map = dict(armor_gen_rows)
+
+            self.assertIn("SEVA_Monolith_Armor", equip_map)
+            self.assertEqual(equip_map["SEVA_Monolith_Armor"], ("SEVA_Monolith_Armor", "armor", "", ""))
+            self.assertEqual(armor_map.get("SEVA_Monolith_Armor"), "MON_03_a_MeshGenerator")
+
+            self.assertIn("Gun_RifleMonolith_AR", equip_map)
+            self.assertEqual(equip_map["Gun_RifleMonolith_AR"], ("Gun_RifleMonolith_AR", "weapon", "Ammo556", "30"))
+
+            self.assertIn("Deluxe_GunAK74_ST", equip_map)
+            self.assertEqual(equip_map["Deluxe_GunAK74_ST"], ("Deluxe_GunAK74_ST", "weapon", "Ammo556", "30"))
+
+            # Base monolithic quest item and DLC QuestItemPrototypes refurl remain excluded
+            self.assertNotIn("QuestOnlyArmor", equip_map)
+            self.assertNotIn("DLC00_QuestNote", equip_map)
+
+            # gen_loot_sids shares s2cfg.is_item_refurl parity
+            loot_sids = gen_loot_sids.build(gd)
+            self.assertIn("SEVA_Monolith_Armor", loot_sids)
+            self.assertIn("Gun_RifleMonolith_AR", loot_sids)
+            self.assertIn("Deluxe_GunAK74_ST", loot_sids)
+            self.assertNotIn("QuestOnlyArmor", loot_sids)
+            self.assertNotIn("DLC00_QuestNote", loot_sids)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 #include "s2m_save.h"
 #include "s2m_text.h"
 #include "s2m_worn.h"
+#include "s2m_equip_parse.h"
 #include "nola_diag.h"
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <unordered_set>
 
 namespace s2m_save
 {
@@ -219,6 +221,7 @@ namespace s2m_save
         Join J;
         Kit KT;
         EqTables EQ;
+        std::unordered_set<std::string> liveEquipSids_;
         std::vector<std::string> LOOT;
         uint64_t pairSerial = 0;
         uint64_t uiDeferSerial = 0;
@@ -476,6 +479,26 @@ namespace s2m_save
 
         bool qtOn() { return (on("qitem") || fl("lead") == 1) && E->questTableOn(); }
 
+        void noteLiveEquipSid(const std::string& sid)
+        {
+            if (sid != "-" && s2m_worn::sidOk(sid)) liveEquipSids_.insert(sid);
+        }
+        void noteLiveWorn(const s2m_worn::Worn& w)
+        {
+            for (const auto& kv : w) noteLiveEquipSid(kv.second);
+        }
+        void noteLiveWornStr(const std::string& ws)
+        {
+            if (ws.empty() || ws == "-") return;
+            noteLiveWorn(s2m_worn::parse(ws));
+        }
+        void sampleLiveWorn(Id pw)
+        {
+            if (!valid(pw)) return;
+            std::string ws;
+            if (E->worn(pw, ws)) noteLiveWornStr(ws);
+        }
+
         void cpTables()
         {
             if (EQ.loaded) return;
@@ -483,30 +506,14 @@ namespace s2m_save
             std::string d;
             if (E->readText("s2u_equip.tsv", d))
             {
-                for (auto& ln : lines(d))
-                {
-                    std::vector<std::string> c;
-                    size_t p = 0;
-                    bool bad = false;
-                    for (int i = 0; i < 4 && !bad; ++i)
-                    {
-                        size_t b = p;
-                        while (p < ln.size() && !std::isspace((unsigned char)ln[p])) ++p;
-                        c.push_back(ln.substr(b, p - b));
-                        if (i < 3)
-                        {
-                            if (p >= ln.size() || ln[p] != '\t') bad = true;
-                            else ++p;
-                        }
-                    }
-                    if (bad || c.size() < 4 || c[0].empty()) continue;
+                s2m_equip::parse(d, [&](s2m_equip::Row&& row) {
                     EqEntry e;
-                    e.kind = c[1];
-                    if (!c[2].empty()) e.ammo = c[2];
-                    if (!c[3].empty()) { char* end = nullptr; long v = std::strtol(c[3].c_str(), &end, 10); if (end && *end == 0) e.max = (int)v; }
-                    EQ.tab[c[0]] = e;
-                    EQ.list.push_back(c[0]);
-                }
+                    e.kind = std::move(row.kind);
+                    e.ammo = std::move(row.ammo);
+                    e.max = row.max;
+                    EQ.list.push_back(row.sid);
+                    EQ.tab[std::move(row.sid)] = std::move(e);
+                });
             }
             L(F("save.equip_table items=%d", (int)EQ.list.size()));
         }
@@ -565,11 +572,12 @@ namespace s2m_save
                     }
                 }
             }
+            const bool eqOn = fl("n7eq") == 1;
             for (auto& s : LOOT)
             {
                 if (T && T(s)) continue;
                 long long d = get(want, s) - get(cur, s);
-                if (d != 0 && Et && Et->count(s)) { eq.push_back({s, (int)d, false}); continue; }
+                if (d != 0 && ((Et && Et->count(s)) || (eqOn && liveEquipSids_.count(s)))) { eq.push_back({s, (int)d, false}); continue; }
                 long long m = mag.count(s) ? mag[s] : 0;
                 if ((m > 0 && d > 0) || (m < 0 && d < 0))
                 {
@@ -1068,6 +1076,7 @@ namespace s2m_save
             if (svPre()) return;
             Id pw = pawn();
             if (!valid(pw)) { Lw("save.follow ok=0 why=no_pawn"); return; }
+            sampleLiveWorn(pw);
             auto inv = invSnap(pw);
             Counts items = inv.first;
             int nq = 0;
@@ -1185,8 +1194,9 @@ namespace s2m_save
             S.items = itemPairs(items);
             S.qt = tokSet(qs);
             S.money = money; S.addr = pw; S.at = now(); S.sxId = id;
+            noteLiveEquipSid(hand);
             std::string ws;
-            if (fl("sxworn", 1) == 1 && E->sxWorn(ws)) S.worn = s2m_worn::parse(ws);
+            if (fl("sxworn", 1) == 1 && E->sxWorn(ws)) { S.worn = s2m_worn::parse(ws); noteLiveWorn(*S.worn); }
             N.snap = S;
             if (!load)
             {
@@ -1273,6 +1283,7 @@ namespace s2m_save
                 double money = 0;
                 bool reused = false;
                 if (!E->sxSnap(pw, sids, fl("sxscope", 1) == 1 ? X.cid : std::string(), id, n, money, hand, reused, err)) { sxAbort("snap: " + err); return; }
+                noteLiveEquipSid(hand);
                 X.id = id;
                 X.inst = reused;
                 L(F("join.sx act=snap_ok id=%s reused=%d items=%d money=%d hand=%s", id.c_str(), reused ? 1 : 0, n, (int)money, hand.empty() ? "-" : hand.c_str()));
@@ -1414,7 +1425,10 @@ namespace s2m_save
                     S.wornDone = true;
                     std::string cs, e;
                     if (!E->worn(pw, cs)) { Lw("join.worn ok=0 why=unreadable"); N.t = t + 1; return; }
-                    auto P = s2m_worn::plan(s2m_worn::parse(cs), *S.worn);
+                    auto curWorn = s2m_worn::parse(cs);
+                    noteLiveWorn(curWorn);
+                    noteLiveWorn(*S.worn);
+                    auto P = s2m_worn::plan(curWorn, *S.worn);
                     std::vector<std::string> off;
                     for (int s : P.off)
                     {
@@ -1433,6 +1447,7 @@ namespace s2m_save
                     N.t = t + 1.5;
                     return;
                 }
+                sampleLiveWorn(pw);
                 auto inv = invSnap(pw);
                 std::vector<Give> give, take;
                 std::vector<EqDiff> eq;
@@ -1494,11 +1509,12 @@ namespace s2m_save
                     }
                     S.reEq.clear();
                     std::string cs;
-                    E->worn(pw, cs);
+                    if (E->worn(pw, cs)) noteLiveWornStr(cs);
                     L("join.worn act=equip res=" + lf_q(join(r, ",")) + " cur=" + lf_q(cs));
                     N.t = t + 1.5;
                     return;
                 }
+                sampleLiveWorn(pw);
                 auto inv = invSnap(pw);
                 std::vector<Give> give, take;
                 std::vector<EqDiff> eq;
@@ -2177,6 +2193,7 @@ namespace s2m_save
         J = Join{};
         KT = Kit{};
         EQ = EqTables{};
+        liveEquipSids_.clear();
         pairSerial = 0;
         uiDeferSerial = 0;
     }
@@ -2199,6 +2216,7 @@ namespace s2m_save
         V = Sv{};
         J = Join{};
         KT = Kit{};
+        liveEquipSids_.clear();
         pairSerial = 0;
         uiDeferSerial = 0;
     }
