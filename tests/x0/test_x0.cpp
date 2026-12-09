@@ -395,7 +395,8 @@ static void t_sched()
     for (int i = 1; i <= 600; ++i)
         S.tick(t + i / 60.0);
     check(nframe == 600, "frame rows every tick");
-    check(n50 >= 199 && n50 <= 201, "t50 cadence " + std::to_string(n50));
+    int want50 = (int)(10 * std::clamp<int64_t>(fi("iohz", 30), 10, 60));
+    check(n50 >= want50 - 1 && n50 <= want50 + 1, "t50 cadence " + std::to_string(n50));
     check(n100 >= 99 && n100 <= 101, "t100 cadence " + std::to_string(n100));
     check(n1000 >= 9 && n1000 <= 10, "t1000 cadence " + std::to_string(n1000));
     int beforeUrg = n50;
@@ -1789,6 +1790,177 @@ static void t_parse()
     check(!nola::parse_f64("notanumber", f64) && f64 == 3.5, "parse_f64 non-numeric");
 }
 
+static void t_slow_x1_tags()
+{
+    fset("netrel", Val::I(0), "test");
+    double clk = 10.0;
+    sched().clock = [&] { return clk; };
+
+    Bridge H;
+    H.sid = "500-1";
+    H.nonce = "aa1122";
+    H.vw[0].peer.p.state = Peer::up;
+    H.vw[0].peer.p.live = true;
+    H.vw[0].peer.p.id = "cli/1";
+    H.vw[0].peer.p.sessions = 1;
+
+    int cH = 0, cEV = 0, cQB = 0, cQI = 0, cMH = 0, cIDS = 0;
+    std::string vEV = "1,0;1:evA", vQB = "1;1:deadbeef:0:1:0;", vQI = "v,1,KeyA=1", vMH = "mod1=aaa",
+                vIDS = "V;ep1;1|E;1.1;0;1;Med;1;0;0;0;m";
+
+    H.own.push_back({Mod::x0, "H",
+                     [&] {
+                         ++cH;
+                         return std::string("#H:host,v37,c1,Medium,aa1122");
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "EV",
+                     [&] {
+                         ++cEV;
+                         return vEV;
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "QB",
+                     [&] {
+                         ++cQB;
+                         return vQB;
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "QI",
+                     [&] {
+                         ++cQI;
+                         return vQI;
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "MH",
+                     [&] {
+                         ++cMH;
+                         return vMH;
+                     },
+                     "", false});
+    H.own.push_back({Mod::x0, "IDS",
+                     [&] {
+                         ++cIDS;
+                         return vIDS;
+                     },
+                     "", false});
+
+    // t = 10.00: initial run invokes all producers and emits all tags
+    H.run_producers();
+    std::string x0_0 = H.make_x1(clk);
+    check(cH == 1 && cEV == 1 && cQB == 1 && cQI == 1 && cMH == 1 && cIDS == 1,
+          "#18 slow tags: initial tick calls every producer once");
+    std::string tmp;
+    check(x1_first(x0_0, "EV", tmp) && tmp == vEV && x1_first(x0_0, "QB", tmp) && tmp == vQB &&
+              x1_first(x0_0, "QI", tmp) && tmp == vQI && x1_first(x0_0, "MH", tmp) && tmp == vMH &&
+              x1_first(x0_0, "IDS", tmp) && tmp == vIDS,
+          "#18 slow tags: initial tick emits EV/QB/QI/MH/IDS");
+
+    // t = 10.033 and 10.066 (< 100 ms): slow producers cached; EV/QB/MH/IDS omitted; QI kept (nr_tag!)
+    clk = 10.033;
+    H.run_producers();
+    std::string x0_1 = H.make_x1(clk);
+    clk = 10.066;
+    H.run_producers();
+    std::string x0_2 = H.make_x1(clk);
+    check(cH == 3 && cEV == 1 && cQB == 1 && cQI == 1 && cMH == 1 && cIDS == 1,
+          "#18 slow tags: 10 Hz producer cache skips slow producers within 100 ms");
+    check(!x1_first(x0_1, "EV", tmp) && !x1_first(x0_1, "QB", tmp) && !x1_first(x0_1, "MH", tmp) &&
+              !x1_first(x0_1, "IDS", tmp) && x1_first(x0_1, "QI", tmp) && tmp == vQI,
+          "#18 slow tags: EV/QB/MH/IDS omitted while unchanged; QI retained for NetRel safety");
+    check(!x1_first(x0_2, "IDS", tmp) && x1_first(x0_2, "H", tmp), "#18 slow tags: H still emitted every frame");
+
+    // t = 10.105 (>= 100 ms): slow producers refresh, still unchanged -> EV/QB/MH/IDS still omitted
+    clk = 10.105;
+    H.run_producers();
+    std::string x0_3 = H.make_x1(clk);
+    check(cEV == 2 && cQB == 2 && cQI == 2 && cMH == 2 && cIDS == 2,
+          "#18 slow tags: slow producers refresh after 100 ms");
+    check(!x1_first(x0_3, "EV", tmp) && !x1_first(x0_3, "QB", tmp) && !x1_first(x0_3, "MH", tmp) &&
+              !x1_first(x0_3, "IDS", tmp),
+          "#18 slow tags: unchanged payloads remain omitted after 100 ms refresh");
+
+    // t = 12.400 (< 2.5 s keyframe): still omitted
+    clk = 12.400;
+    H.run_producers();
+    std::string x0_4 = H.make_x1(clk);
+    check(!x1_first(x0_4, "EV", tmp) && !x1_first(x0_4, "IDS", tmp),
+          "#18 slow tags: still omitted at 2.4 s before keyframe");
+
+    // t = 12.500 (>= 2.5 s keyframe): EV/QB/MH/IDS re-emitted
+    clk = 12.500;
+    H.run_producers();
+    std::string x0_5 = H.make_x1(clk);
+    check(x1_first(x0_5, "EV", tmp) && tmp == vEV && x1_first(x0_5, "QB", tmp) && tmp == vQB &&
+              x1_first(x0_5, "MH", tmp) && tmp == vMH && x1_first(x0_5, "IDS", tmp) && tmp == vIDS,
+          "#18 slow tags: 2.5 s keyframe re-emits EV/QB/MH/IDS");
+
+    // t = 12.533: omitted again right after keyframe
+    clk = 12.533;
+    H.run_producers();
+    std::string x0_6 = H.make_x1(clk);
+    check(!x1_first(x0_6, "IDS", tmp) && !x1_first(x0_6, "EV", tmp),
+          "#18 slow tags: omitted again right after keyframe");
+
+    // Change IDS payload at t = 12.650 (> 100 ms): emits IDS immediately while others stay omitted
+    vIDS = "V;ep1;2|E;1.1;0;1;Med;2;0;0;0;m";
+    clk = 12.650;
+    H.run_producers();
+    std::string x0_7 = H.make_x1(clk);
+    check(x1_first(x0_7, "IDS", tmp) && tmp == vIDS && !x1_first(x0_7, "EV", tmp) && !x1_first(x0_7, "QB", tmp),
+          "#18 slow tags: changed IDS emits immediately while unchanged EV/QB stay omitted");
+
+    // Peer reconnect / session increment at t = 12.680 (< 100 ms since last run): refreshes producer AND emits all
+    int evBefore = cEV;
+    H.vw[0].peer.p.sessions = 2;
+    clk = 12.680;
+    H.run_producers();
+    std::string x0_8 = H.make_x1(clk);
+    check(cEV == evBefore + 1, "#18 slow tags: peer session change bypasses 100 ms producer cache");
+    check(x1_first(x0_8, "EV", tmp) && tmp == vEV && x1_first(x0_8, "QB", tmp) && tmp == vQB &&
+              x1_first(x0_8, "MH", tmp) && tmp == vMH && x1_first(x0_8, "IDS", tmp) && tmp == vIDS,
+          "#18 slow tags: peer reconnect forces immediate keyframe");
+
+    // Hub mode per-view independence: view 1 reconnect emits to view 1 without forcing view 0
+    Bridge Hub;
+    Hub.sid = "501-1";
+    Hub.nonce = "bb3344";
+    Hub.ros.on = true;
+    Hub.ros.max = 2;
+    Hub.ros.seq = 1;
+    Hub.vw[0].peer.p.state = Peer::up;
+    Hub.vw[0].peer.p.live = true;
+    Hub.vw[0].peer.p.id = "c0/1";
+    Hub.vw[0].peer.p.sessions = 1;
+    Hub.vw[1].peer.p.state = Peer::up;
+    Hub.vw[1].peer.p.live = true;
+    Hub.vw[1].peer.p.id = "c1/1";
+    Hub.vw[1].peer.p.sessions = 1;
+    Hub.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,bb3344"); }, "", false});
+    Hub.own.push_back({Mod::x0, "EV", [] { return std::string("1,0;1:v0"); }, "", false});
+    Hub.own.back().pv = [](int v) { return "1,0;1:v" + std::to_string(v); };
+    Hub.own.push_back({Mod::x0, "IDS", [] { return std::string("V;ep;1"); }, "", false});
+
+    clk = 20.0;
+    Hub.run_producers();
+    std::string hv0 = Hub.make_x1(clk);
+    check(x1_first(hv0, "EV", tmp) && tmp == "1,0;1:v0" && Hub.vx1.size() == 1 && x1_first(Hub.vx1[0], "EV", tmp) &&
+              tmp == "1,0;1:v1" && x1_first(Hub.vx1[0], "IDS", tmp) && tmp == "V;ep;1",
+          "#18 hub: initial tick emits per-view EV and IDS to both views");
+
+    clk = 20.5;
+    Hub.vw[1].peer.p.sessions = 2; // only view 1 reconnected
+    Hub.run_producers();
+    std::string hv0_2 = Hub.make_x1(clk);
+    check(!x1_first(hv0_2, "EV", tmp) && !x1_first(hv0_2, "IDS", tmp) && Hub.vx1.size() == 1 &&
+              x1_first(Hub.vx1[0], "EV", tmp) && tmp == "1,0;1:v1" && x1_first(Hub.vx1[0], "IDS", tmp) &&
+              tmp == "V;ep;1",
+          "#18 hub: view 1 reconnect emits EV/IDS to view 1 only, keeping view 0 omitted");
+
+    sched().clock = nullptr;
+    fset("netrel", Val::I(1), "test");
+}
+
 int main(int argc, char **argv)
 {
     std::wstring dir = tmpdir();
@@ -1819,6 +1991,7 @@ int main(int argc, char **argv)
     t_views();
     t_hub_tag();
     t_views_ur();
+    t_slow_x1_tags();
     t_csave();
     t_flag_atomics_and_reentry();
     t_io_atomic(dir);

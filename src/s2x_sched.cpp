@@ -340,10 +340,11 @@ void Sched::tick(double t)
     if (dt > 1)
         dt = 1;
     last = t;
-    static const Flag f_errmax{"x0errmax", (int64_t)5}, f_io20{"io20", (int64_t)1};
+    static const Flag f_errmax{"x0errmax", (int64_t)5}, f_io20{"io20", (int64_t)1}, f_iohz{"iohz", (int64_t)30};
     errmax = (int)std::max<int64_t>(1, f_errmax.i());
     const bool io20 = f_io20.i() == 1;
-    const double step50 = io20 ? 0.05 : 0.1;
+    const int rateHz = !io20 ? 10 : (int)std::clamp<int64_t>(f_iohz.i(), 10, 60);
+    const double step50 = !io20 ? 0.1 : (1.0 / (double)rateHz);
     a50 += dt;
     a100 += dt;
     a1000 += dt;
@@ -374,11 +375,13 @@ void Sched::tick(double t)
         a1000 -= 1.0 * (int)(a1000 / 1.0);
     if (do50 && nola::diag::enabled())
     {
-        nola::diag::note("SYNC|io|rate", io20 ? "20hz" : "10hz", t, [&] {
+        char sig[16];
+        std::snprintf(sig, sizeof sig, "%dhz", rateHz);
+        nola::diag::note("SYNC|io|rate", sig, t, [&] {
             char b[220];
-            std::snprintf(b, sizeof b, "sched.io_rate rate_hz=%d step_ms=%.0f urgent=%lld last_why=%s%s",
-                          io20 ? 20 : 10, step50 * 1000.0, (long long)ioUrgentN,
-                          ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), nola::time::st(wall_ms()).c_str());
+            std::snprintf(b, sizeof b, "sched.io_rate rate_hz=%d step_ms=%.1f urgent=%lld last_why=%s%s", rateHz,
+                          step50 * 1000.0, (long long)ioUrgentN, ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(),
+                          nola::time::st(wall_ms()).c_str());
             return std::string(b);
         });
         if (urgentFired)

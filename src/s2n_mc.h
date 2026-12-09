@@ -810,7 +810,7 @@ inline bool pick_garbage(bool garbage, bool unreachable)
 
 inline bool dead_corpse_ok(bool on, float distCm, float halfHeightCm)
 {
-    return !on || distCm <= 4.f * halfHeightCm;
+    return !on || distCm <= 1.75f * halfHeightCm;
 }
 
 inline bool released_dead_visible(int how, bool dead)

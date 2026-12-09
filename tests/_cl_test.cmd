@@ -13,6 +13,10 @@ shift /1
 call "%_ROOT%_vsenv.cmd" || exit /b 1
 cd /d "%_DIR%" || exit /b 1
 if not exist out mkdir out
+for %%F in ("%_EXE%") do set "_OBJ=%%~nF"
+if not exist "out\%_OBJ%" mkdir "out\%_OBJ%"
+set "_OPT=%NOLA_TEST_OPT%"
+if not defined _OPT set "_OPT=/O2"
 set "_ARGS="
 set "_RARGS="
 :collect
@@ -35,7 +39,7 @@ set "_RARGS=%_RARGS% "%~1""
 shift /1
 goto :collect_run
 :compile
-cl /nologo /utf-8 /std:c++latest /EHsc /W4 /O2 /I..\..\src /Fo:out\ /Fe:%_EXE% %_ARGS% || exit /b 1
+cl /nologo /utf-8 /std:c++latest /EHsc /W4 /MP %_OPT% /I..\..\src /Fo:out\%_OBJ%\ /Fe:%_EXE% %_ARGS% || exit /b 1
 if "%_RUN%"=="1" (
   "%_EXE%"%_RARGS% || exit /b 1
 )

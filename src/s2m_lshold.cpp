@@ -108,6 +108,8 @@ double g_rearmUntil = 0;
 int g_lbSeen = 0;
 std::string g_sess;
 int g_n = 0;
+std::string g_prefetchId;
+double g_prefetchAt = -1e9;
 
 struct Job
 {
@@ -220,6 +222,8 @@ void track_joined()
             x0::logf("lshold.session act=reset sess=%s", lf_q(k).c_str());
         g_joined = false;
         g_sess = k;
+        g_prefetchId.clear();
+        g_prefetchAt = -1e9;
         if (!x0::is_client() || !s2r::x0_active())
             return;
     }
@@ -301,6 +305,8 @@ void resume(Arr a, const char *how)
 
 void release_stock(const std::string &why)
 {
+    g_prefetchId.clear();
+    g_prefetchAt = -1e9;
     std::wstring br = x0::bridge_dir();
     std::string none;
     s2n_join_api_want(&br, &none);
@@ -338,21 +344,33 @@ void apply_splice(const std::string &raw, const std::string &detail)
 }
 
 void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ,
-          std::set<std::string> qSids, bool hasOverridePos, float ovX, float ovY, float ovZ)
+          std::set<std::string> qSids, lsh::SpawnPosInput spIn)
 {
     std::string raw, err, d;
+    if (spIn.sameCampaign && (spIn.hasHostLive || spIn.hasHostPkg))
+    {
+        float cpos[3] = {};
+        if (lsh::read_raw_player_pos(rc, cpos))
+        {
+            spIn.hasClientPos = true;
+            spIn.clientPos[0] = cpos[0];
+            spIn.clientPos[1] = cpos[1];
+            spIn.clientPos[2] = cpos[2];
+        }
+    }
+    const lsh::SpawnPosOut sp = lsh::decide_spawn_pos(spIn);
     s2m_savefile::Opt o;
     o.keepPos = !own;
     o.vitals = true;
     o.strip = strip;
     o.keepHostQuestItems = keepHostQ;
     o.questSids = std::move(qSids);
-    o.hasOverridePos = hasOverridePos;
-    if (hasOverridePos)
+    o.hasOverridePos = sp.hasPos;
+    if (sp.hasPos)
     {
-        o.overridePos[0] = ovX;
-        o.overridePos[1] = ovY;
-        o.overridePos[2] = ovZ;
+        o.overridePos[0] = sp.pos[0];
+        o.overridePos[1] = sp.pos[1];
+        o.overridePos[2] = sp.pos[2];
     }
     s2m_wsplice::Out out;
     int st = 2;
@@ -362,11 +380,20 @@ void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool ow
         if (s2m_wsplice::run_raw(rc, world, s2m_oodle::codec(), o, fresh, out, raw, err))
         {
             st = 1;
-            char b[400];
-            std::snprintf(b, sizeof b, "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, %s, %llu ms",
-                          out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money,
-                          out.strip.empty() ? "not stripped" : out.strip.c_str(),
-                          (unsigned long long)(GetTickCount64() - t0));
+            char b[480];
+            if (sp.distM >= 0.0)
+                std::snprintf(
+                    b, sizeof b,
+                    "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s(%.0fm), %s, %llu ms",
+                    out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src, sp.distM,
+                    out.strip.empty() ? "not stripped" : out.strip.c_str(),
+                    (unsigned long long)(GetTickCount64() - t0));
+            else
+                std::snprintf(b, sizeof b,
+                              "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s, %s, %llu ms",
+                              out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src,
+                              out.strip.empty() ? "not stripped" : out.strip.c_str(),
+                              (unsigned long long)(GetTickCount64() - t0));
             d = b;
         }
         else
@@ -461,6 +488,9 @@ void take_pkg()
     }
     const x0::Snap &sn = x0::remote(0);
     const double now = x0::now();
+    const double xyMax = x0::fd("kzxy", 5000000.0);
+    const double zMin = x0::fd("killz", -20000.0);
+    const double zMax = x0::fd("kztop", 1000000.0);
     lsh::OverridePosInput ovIn;
     ovIn.ok = sn.ok;
     ovIn.has_pos = sn.has_pos;
@@ -469,20 +499,42 @@ void take_pkg()
     ovIn.x = sn.x;
     ovIn.y = sn.y;
     ovIn.z = sn.z;
-    ovIn.xyMax = x0::fd("kzxy", 5000000.0);
-    ovIn.zMin = x0::fd("killz", -20000.0);
-    ovIn.zMax = x0::fd("kztop", 1000000.0);
-    const bool hasOverridePos = lsh::override_pos_ok(ovIn);
+    ovIn.xyMax = xyMax;
+    ovIn.zMin = zMin;
+    ovIn.zMax = zMax;
+    const bool hasLivePos = lsh::override_pos_ok(ovIn);
+    const bool hasPkgPos =
+        k.hasHostPos && lsh::pos_in_world(k.hostPos[0], k.hostPos[1], k.hostPos[2], xyMax, zMin, zMax);
+    const bool sameCid = a.cid.has_value() && !k.cid.empty() && *a.cid == k.cid;
+    const double leashM = x0::fd("leashm", 350.0);
+    lsh::SpawnPosInput spIn;
+    spIn.hasHostLive = hasLivePos;
+    if (hasLivePos)
+    {
+        spIn.hostLive[0] = sn.x;
+        spIn.hostLive[1] = sn.y;
+        spIn.hostLive[2] = sn.z;
+    }
+    spIn.hasHostPkg = hasPkgPos;
+    if (hasPkgPos)
+    {
+        spIn.hostPkg[0] = k.hostPos[0];
+        spIn.hostPkg[1] = k.hostPos[1];
+        spIn.hostPkg[2] = k.hostPos[2];
+    }
+    spIn.sameCampaign = sameCid;
+    spIn.leashM = leashM;
+    spIn.xyMax = xyMax;
+    spIn.zMin = zMin;
+    spIn.zMax = zMax;
     const double snAge = sn.recv >= 0.0 ? (now - sn.recv) : -1.0;
-    const float ovX = hasOverridePos ? static_cast<float>(sn.x) : 0.0f;
-    const float ovY = hasOverridePos ? static_cast<float>(sn.y) : 0.0f;
-    const float ovZ = hasOverridePos ? static_cast<float>(sn.z) : 0.0f;
     x0::logf("lshold.pkg_recv id=%s mode=%s hs=%d kh=%d cid=%s pkg_b=%zu cli_cid=%s cli_n=%d keep_pos=%d "
-             "override_pos=%d sn_age_s=%.1f",
+             "override_pos=%d pkg_hpos=%d sn_age_s=%.1f same_cid=%d leash_m=%.0f",
              k.id.c_str(), g_h.fresh ? "host_player" : "splice", k.hs, k.kh, g_h.cid.c_str(), k.data.size(),
-             a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, hasOverridePos ? 1 : 0, snAge);
+             a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, (hasLivePos || hasPkgPos) ? 1 : 0,
+             hasPkgPos ? 1 : 0, snAge, sameCid ? 1 : 0, leashM);
     std::thread nw(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1,
-                   keepQ && !qSids.empty(), std::move(qSids), hasOverridePos, ovX, ovY, ovZ);
+                   keepQ && !qSids.empty(), std::move(qSids), spIn);
     {
         std::lock_guard<std::mutex> l(g_job.m);
         g_job.worker = std::move(nw);
@@ -613,13 +665,27 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
         reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
         return;
     }
-    std::string reqId = s2m_wpkg::world_id(lsh::epoch_ms());
-    std::wstring br = x0::bridge_dir();
-    if (!s2n_join_api_want(&br, &reqId))
+    const double now = x0::now();
+    std::string reqId;
+    const bool prefetched = lsh::prefetch_valid(g_prefetchId, g_prefetchAt, now, 30.0);
+    if (prefetched)
     {
-        x0::logf(x0::LogLevel::Error, "lshold.want ok=0 id=%s why=write_fail", reqId.c_str());
-        reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
-        return;
+        reqId = std::move(g_prefetchId);
+        g_prefetchId.clear();
+        g_prefetchAt = -1e9;
+    }
+    else
+    {
+        g_prefetchId.clear();
+        g_prefetchAt = -1e9;
+        reqId = s2m_wpkg::world_id(lsh::epoch_ms());
+        std::wstring br = x0::bridge_dir();
+        if (!s2n_join_api_want(&br, &reqId))
+        {
+            x0::logf(x0::LogLevel::Error, "lshold.want ok=0 id=%s why=write_fail", reqId.c_str());
+            reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
+            return;
+        }
     }
     ++g_n;
     g_rearmUntil = 0;
@@ -634,13 +700,13 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     raw->data = nullptr;
     raw->num = 0;
     raw->max = 0;
-    g_h.t0 = x0::now();
+    g_h.t0 = now;
     g_wf.begin("join_load");
     g_h.rxAt = g_h.t0;
     relay_rx(g_h.rx);
     g_h.id = std::move(reqId);
     g_last = "holding " + g_h.id;
-    x0::logf("lshold.hold seq=%d id=%s raw_b=%d", g_n, g_h.id.c_str(), g_h.raw.num);
+    x0::logf("lshold.hold seq=%d id=%s raw_b=%d prefetched=%d", g_n, g_h.id.c_str(), g_h.raw.num, prefetched ? 1 : 0);
 }
 
 void install()
@@ -695,8 +761,39 @@ extern "C" bool s2m_lshold_busy()
 extern "C" void s2m_lshold_rearm()
 {
     g_joined = false;
+    g_prefetchId.clear();
+    g_prefetchAt = -1e9;
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     g_rearmPawn = pw.valid() ? pw.address() : 0;
     g_rearmUntil = x0::now() + 20.0;
     x0::logf("lshold.rearm pawn=0x%llx grace_s=20", (unsigned long long)g_rearmPawn);
+}
+extern "C" void s2m_lshold_prefetch()
+{
+    if (F_lshold.i() != 1 || x0::fi("sxjoin", 0) != 1 || x0::fi("wpkg", 1) != 1)
+        return;
+    if (!x0::is_client() || !s2r::x0_active())
+        return;
+    std::string k = sess_key();
+    if (k != g_sess)
+    {
+        g_joined = false;
+        g_sess = k;
+        g_prefetchId.clear();
+        g_prefetchAt = -1e9;
+    }
+    if (g_h.on || g_joined)
+        return;
+    std::wstring br = x0::bridge_dir();
+    if (br.empty())
+        return;
+    std::string id = s2m_wpkg::world_id(lsh::epoch_ms());
+    if (!s2n_join_api_want(&br, &id))
+    {
+        x0::logf(x0::LogLevel::Warn, "lshold.prefetch ok=0 id=%s why=write_fail", id.c_str());
+        return;
+    }
+    g_prefetchId = std::move(id);
+    g_prefetchAt = x0::now();
+    x0::logf("lshold.prefetch ok=1 id=%s", g_prefetchId.c_str());
 }

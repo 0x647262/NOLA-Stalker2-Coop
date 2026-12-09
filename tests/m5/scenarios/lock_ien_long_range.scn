@@ -1,0 +1,40 @@
+role host
+flag ien 1
+flag ienr 2500
+flag ienbrkr 15000
+flag ienhold 6
+flag iensec 1
+flag ientab 0
+flag lockbrk 1
+pawn 0 0 0
+obj PB1 BP_PsyBeacon_C InteractableObject inter 7000 0 0
+prop PB1 bEnabled 1
+prop PB1 bBroken 0
+obj LV1 BP_Lever_Horizontal_C InteractableObject inter 7500 0 0
+prop LV1 bEnabled 1
+obj PB2 BP_PsyBeacon_C InteractableObject inter 16000 0 0
+prop PB2 bEnabled 1
+prop PB2 bBroken 0
+obj PL1 BP_Padlock_Prototype_01_C InteractableObject inter 1000 0 0
+prop PL1 bEnabled 1
+prop PL1 bBroken 0
+time 1
+tick
+expect_none world.ien_broken
+expect_none world.ien_state
+time 2
+prop PB1 bBroken 1
+prop LV1 bEnabled 0
+prop PB2 bBroken 1
+tick
+expect_new LOG world.ien_broken key=700,0,0
+expect_new OUT #P:700,0,0;b
+expect_none world.ien_state key=750,0,0
+expect_none world.ien_broken key=1600,0,0
+time 3
+remote P 100,0,0;b
+tick
+expect_new CALL PL1.BndEvt__BP_Padlock_Prototype_01_DamageInteractable_K2Node_ComponentBoundEvent_0_OnDamageAccumulated__DelegateSignature()
+expect_new LOG world.ien_break_replay ok=1 key=100,0,0 cls=BP_Padlock_Prototype_01_C broken=1
+expect_none CALL PL1.StateChange
+expect_none CALL PL1.SetBroken

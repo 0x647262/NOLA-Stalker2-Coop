@@ -50,10 +50,16 @@ using MoveFn = void (*)(uint64_t, const float *);
 x0::Flag F_pcompass("pcompass");
 x0::Flag F_pcompexpl("pcompexpl");
 x0::Flag F_pcompmark("pcompmark");
+x0::Flag F_pmapmark("pmapmark");
 
 uint8_t cur_mark()
 {
     return pcomp::marker_type(static_cast<int>(F_pcompmark.i()));
+}
+
+uint8_t cur_map_mark()
+{
+    return pcomp::map_marker_type(static_cast<int>(F_pmapmark.i()));
 }
 
 struct DeadSlot
@@ -94,6 +100,12 @@ struct St
     double holdUntil = 0;
     int saves = 0;
     ViewPos viewPos[pcomp::kViews]{};
+
+    // Dedicated PDA World Map peer marker slot (kMapUidBase, gated by pmapmark 1..35)
+    uint8_t activeMapMark = 0;
+    ViewPos mapViewPos[pcomp::kViews]{};
+    int mapFails = 0;
+    bool mapFailed = false;
 
     // Synthetic DeadBody (EMarkerType=14) compass markers on Client
     std::mutex deadMu;
@@ -222,6 +234,8 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
             if (!rec)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            if (pcomp::is_map_synthetic(static_cast<uint32_t>(uid)))
+                continue;
             int v = pcomp::view_of(uid);
             uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
             if (mt != mark && v < 0)
@@ -268,6 +282,69 @@ int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t &firstUid, uint8
     }
     if (wipedAny)
         n = find_recs_raw(m, recs, counts, firstUid, mark);
+    return n;
+}
+
+int find_map_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews])
+{
+    int n = 0;
+    for (int v = 0; v < pcomp::kViews; ++v)
+    {
+        recs[v] = 0;
+        counts[v] = 0;
+    }
+    __try
+    {
+        int32_t cnt = *reinterpret_cast<int32_t *>(m + 0x188);
+        uint64_t arr = *reinterpret_cast<uint64_t *>(m + 0x180);
+        if (cnt <= 0 || cnt > 100000 || !arr)
+            return 0;
+        for (int32_t i = 0; i < cnt; ++i)
+        {
+            uint64_t rec = *reinterpret_cast<uint64_t *>(arr + uint64_t(i) * 0x40 + 8);
+            if (!rec)
+                continue;
+            int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            int v = pcomp::map_view_of(uid);
+            if (v < 0)
+                continue;
+            ++n;
+            if (!recs[v])
+                recs[v] = rec;
+            ++counts[v];
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return -1;
+    }
+    return n;
+}
+
+int find_map_recs(uint64_t m, uint64_t recs[pcomp::kViews])
+{
+    int counts[pcomp::kViews]{};
+    int n = find_map_recs_raw(m, recs, counts);
+    if (n <= 0)
+        return n;
+    bool wipedAny = false;
+    for (int v = 0; v < pcomp::kViews; ++v)
+    {
+        if (counts[v] > 1)
+        {
+            int32_t uid = pcomp::map_uid_for(v);
+            int dels = std::min(counts[v], 8);
+            int okDel = 0;
+            for (int k = 0; k < dels; ++k)
+                if (del_seh(m, uid))
+                    ++okDel;
+            x0::logf(x0::LogLevel::Warn, "pcompass.map_dedup view=%d uid=0x%x wiped=%d dup=%d", v,
+                     static_cast<uint32_t>(uid), okDel, counts[v]);
+            wipedAny = true;
+        }
+    }
+    if (wipedAny)
+        n = find_map_recs_raw(m, recs, counts);
     return n;
 }
 
@@ -419,6 +496,120 @@ void fail_dead(const char *what, int slot)
         g.deadFailed = true;
     x0::logf(x0::LogLevel::Warn, "pcompass.dead_fail ok=0 act=%s slot=%d uid=0x%x fails=%d disabled=%d", what, slot,
              slot >= 0 ? static_cast<uint32_t>(pcomp::dead_uid_for(slot)) : 0u, g.deadFails, g.deadFailed ? 1 : 0);
+}
+
+void fail_map(const char *what, int view)
+{
+    if (++g.mapFails >= 3)
+        g.mapFailed = true;
+    x0::logf(x0::LogLevel::Warn, "pcompass.map_fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d", what, view,
+             view >= 0 ? static_cast<uint32_t>(pcomp::map_uid_for(view)) : 0u, g.mapFails, g.mapFailed ? 1 : 0);
+}
+
+void tick_map(uint64_t m, bool on, bool gateOk, const pcomp::Flags &want, const double pos[pcomp::kViews][3],
+              double now)
+{
+    if (g.mapFailed)
+        return;
+    uint8_t mapMark = cur_map_mark();
+    bool mapOn = on && mapMark > 0;
+    uint64_t recs[pcomp::kViews]{};
+    int n = find_map_recs(m, recs);
+    if (n < 0)
+        return fail_map("read_markers", -1);
+    if (g.activeMapMark != mapMark)
+    {
+        for (int v = 0; v < pcomp::kViews; ++v)
+        {
+            if (recs[v] && del_seh(m, pcomp::map_uid_for(v)))
+                g.mapViewPos[v] = {};
+        }
+        g.activeMapMark = mapMark;
+        n = find_map_recs(m, recs);
+        if (n < 0)
+            return fail_map("read_after_mark", -1);
+    }
+    pcomp::Flags present{};
+    for (int v = 0; v < pcomp::kViews; ++v)
+        present[v] = recs[v] != 0;
+    std::vector<pcomp::Op> ops = pcomp::plan(present, want, mapOn);
+    for (const pcomp::Op &op : ops)
+    {
+        int32_t uid = pcomp::map_uid_for(op.view);
+        ViewPos &vp = g.mapViewPos[op.view];
+        if (!op.add)
+        {
+            if (!del_seh(m, uid))
+                return fail_map("del", op.view);
+            vp = {};
+            x0::logf("pcompass.map_remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid),
+                     mapOn ? "peer_gone" : "flag_off");
+            if (find_map_recs(m, recs) < 0)
+                return fail_map("read_after_del", op.view);
+            continue;
+        }
+        if (op.fresh && !gateOk)
+            continue;
+        uint64_t rec = recs[op.view];
+        int st0 = -1, st1 = -1;
+        if (op.fresh)
+        {
+            if (!add_type_seh(m, uid, mapMark))
+                return fail_map("add", op.view);
+            if (find_map_recs(m, recs) < 0 || !recs[op.view])
+                return fail_map("add_missing", op.view);
+            rec = recs[op.view];
+            if (!state_seh(rec, st0, st1))
+                return fail_map("state", op.view);
+        }
+        bool bigJump = false;
+        if (!op.fresh && vp.has)
+        {
+            double dx = pos[op.view][0] - vp.x;
+            double dy = pos[op.view][1] - vp.y;
+            double dz = pos[op.view][2] - vp.z;
+            bigJump = (dx * dx + dy * dy + dz * dz) > (2500.0 * 2500.0);
+        }
+        bool rebucket = false;
+        if (!place_seh(rec, pos[op.view], rebucket))
+            return fail_map("pos", op.view);
+        if (op.fresh)
+        {
+            vp.recreateAt = now;
+            vp.needRecreate = false;
+            x0::logf("pcompass.map_create view=%d uid=0x%x mark=%u state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
+                     "cell=%u",
+                     op.view, static_cast<uint32_t>(uid), static_cast<unsigned>(mapMark), st0, st1, pos[op.view][0],
+                     pos[op.view][1], pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
+        }
+        else
+        {
+            if (bigJump || rebucket)
+                vp.needRecreate = true;
+            if (vp.needRecreate && (now - vp.recreateAt >= 1.0))
+            {
+                vp.recreateAt = now;
+                vp.needRecreate = false;
+                if (!del_seh(m, uid))
+                    return fail_map("recreate_del", op.view);
+                if (!add_type_seh(m, uid, mapMark))
+                    return fail_map("recreate_add", op.view);
+                if (find_map_recs(m, recs) < 0 || !recs[op.view])
+                    return fail_map("recreate_lookup", op.view);
+                rec = recs[op.view];
+                if (!state_seh(rec, st0, st1))
+                    return fail_map("recreate_state", op.view);
+                bool rb2 = false;
+                if (!place_seh(rec, pos[op.view], rb2))
+                    return fail_map("recreate_place", op.view);
+            }
+        }
+        vp.has = true;
+        vp.x = pos[op.view][0];
+        vp.y = pos[op.view][1];
+        vp.z = pos[op.view][2];
+    }
+    g.mapFails = 0;
 }
 
 void tick_dead(uint64_t m, bool on, bool held, bool gateOk)
@@ -615,10 +806,15 @@ void tick()
         g.epoch = ep;
         g.failed = false;
         g.fails = 0;
+        g.mapFailed = false;
+        g.mapFails = 0;
         g.deadFailed = false;
         g.deadFails = 0;
         for (int v = 0; v < pcomp::kViews; ++v)
+        {
             g.viewPos[v] = {};
+            g.mapViewPos[v] = {};
+        }
         for (int s = 0; s < pcomp::kMaxDead; ++s)
             g.deadSlots[s] = {};
         g.deadActive = 0;
@@ -647,6 +843,20 @@ void tick()
     double now = x0::now();
     bool held = now < g.holdUntil;
     bool gateOk = m01::body_gate();
+    pcomp::Flags want{};
+    double pos[pcomp::kViews][3]{};
+    for (int v = 0; v < pcomp::kViews; ++v)
+    {
+        if (held || v >= x0::kMaxClients || !m01::view_live(v))
+            continue;
+        const x0::Snap &s = x0::remote(v);
+        if (!s.ok || !s.has_pos || x0::peer(v).state != x0::Peer::up || !x0::in_world(s.x, s.y, s.z))
+            continue;
+        want[v] = true;
+        pos[v][0] = s.x;
+        pos[v][1] = s.y;
+        pos[v][2] = s.z;
+    }
     if (!g.failed)
     {
         uint64_t recs[pcomp::kViews];
@@ -666,21 +876,9 @@ void tick()
             fail("read_markers", -1);
         else
         {
-            pcomp::Flags present{}, want{};
-            double pos[pcomp::kViews][3]{};
+            pcomp::Flags present{};
             for (int v = 0; v < pcomp::kViews; ++v)
-            {
                 present[v] = recs[v] != 0;
-                if (held || v >= x0::kMaxClients || !m01::view_live(v))
-                    continue;
-                const x0::Snap &s = x0::remote(v);
-                if (!s.ok || !s.has_pos || x0::peer(v).state != x0::Peer::up || !x0::in_world(s.x, s.y, s.z))
-                    continue;
-                want[v] = true;
-                pos[v][0] = s.x;
-                pos[v][1] = s.y;
-                pos[v][2] = s.z;
-            }
             std::vector<pcomp::Op> ops = pcomp::plan(present, want, on);
             bool ok = true;
             for (const pcomp::Op &op : ops)
@@ -827,6 +1025,7 @@ void tick()
             }
         }
     }
+    tick_map(m, on, gateOk, want, pos, now);
     tick_dead(m, on, held, gateOk);
 }
 
@@ -835,9 +1034,9 @@ void init()
     x0::every(x0::Mod::bodies, "pcompass", x0::Rate::t100, [] { tick(); });
     x0::status(x0::Mod::bodies, [] {
         return "pcompass: on=" + std::to_string(F_pcompass.on() ? 1 : 0) + " mark=" + std::to_string(cur_mark()) +
-               " dead_active=" + std::to_string(g.deadActive) + " dead_add=" + std::to_string(g.deadAdded) +
-               " dead_del=" + std::to_string(g.deadDel) + " dead_dedup=" + std::to_string(g.deadNativeDedup) +
-               " dead_fails=" + std::to_string(g.deadFails);
+               " map_mark=" + std::to_string(cur_map_mark()) + " dead_active=" + std::to_string(g.deadActive) +
+               " dead_add=" + std::to_string(g.deadAdded) + " dead_del=" + std::to_string(g.deadDel) +
+               " dead_dedup=" + std::to_string(g.deadNativeDedup) + " dead_fails=" + std::to_string(g.deadFails);
     });
 }
 ::x0::ModReg g_reg(::x0::Mod::bodies, "pcompass", &init);
@@ -879,6 +1078,18 @@ extern "C" void s2m_pcompass_before_save()
                     g.viewPos[v] = {};
                 }
     }
+    int mn = 0;
+    if (!g.mapFailed)
+    {
+        uint64_t mapRecs[pcomp::kViews]{};
+        if (find_map_recs(m, mapRecs) >= 0)
+            for (int v = 0; v < pcomp::kViews; ++v)
+                if (mapRecs[v] && del_seh(m, pcomp::map_uid_for(v)))
+                {
+                    ++mn;
+                    g.mapViewPos[v] = {};
+                }
+    }
     int dn = 0;
     if (!g.deadFailed)
     {
@@ -897,6 +1108,6 @@ extern "C" void s2m_pcompass_before_save()
         }
         g.deadActive = 0;
     }
-    if ((n || dn) && g.saves++ < 10)
-        x0::logf("pcompass.save_strip party=%d dead=%d hold_s=%.1f", n, dn, kSaveHold);
+    if ((n || mn || dn) && g.saves++ < 10)
+        x0::logf("pcompass.save_strip party=%d map=%d dead=%d hold_s=%.1f", n, mn, dn, kSaveHold);
 }

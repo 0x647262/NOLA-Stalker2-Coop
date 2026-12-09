@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cgcmc
@@ -110,5 +112,42 @@ inline bool live_ok(float r, float k)
     return r >= 1000.f && r <= 100000.f && k >= 1.f && k <= 2.f;
 }
 
+constexpr size_t kMaxKeepUids = 2 * kMaxCentres;
+
+inline size_t store_keep_uids(uint32_t *dst, size_t cap, const uint32_t *src, size_t n)
+{
+    size_t out = 0;
+    if (!dst || !src)
+        return 0;
+    for (size_t i = 0; i < n && out < cap; i++)
+    {
+        uint32_t uid = src[i] & 0x7ffffffu;
+        if (uid == 0)
+            continue;
+        bool dup = false;
+        for (size_t j = 0; j < out; j++)
+            if (dst[j] == uid)
+            {
+                dup = true;
+                break;
+            }
+        if (!dup)
+            dst[out++] = uid;
+    }
+    return out;
+}
+
+inline bool has_keep_uid(const uint32_t *uids, size_t n, uint32_t uid)
+{
+    uid &= 0x7ffffffu;
+    if (uid == 0 || !uids)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (uids[i] == uid)
+            return true;
+    return false;
+}
+
+void set_keep_uids(const uint32_t *uids, size_t n);
 bool online_radius(float &r, float &k);
 } // namespace cgcmc

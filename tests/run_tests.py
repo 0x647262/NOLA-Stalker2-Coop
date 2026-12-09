@@ -13,7 +13,7 @@ REPO = os.path.dirname(HERE)
 RUNDIR = os.path.join(HERE, ".run")
 SUITES = os.path.join(HERE, "suites.tsv")
 BASELINE = os.path.join(HERE, "baseline.tsv")
-UV = ["uv", "run", "--no-project", "python", "-I"]
+PY = [sys.executable, "-I"]
 SKIP_RC = 77
 SKIP_RE = re.compile(r"^\s*SKIP\b[:\s]*(.*)$")
 
@@ -244,7 +244,7 @@ def step_cmd(step):
             1:
         ], os.path.dirname(os.path.join(HERE, toks[0]))
     if kind == "py":
-        return UV + [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
+        return PY + [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
             1:
         ], os.path.dirname(os.path.join(HERE, toks[0]))
     raise SystemExit("bad step " + step)
@@ -279,7 +279,44 @@ def parse(text):
     return fails, passes
 
 
-def run_suite(s, timeout):
+def bootstrap_vsenv(suites, opt):
+    env = os.environ.copy()
+    env.setdefault("NOLA_TEST_OPT", "/O2" if opt else "/Od")
+    if opt:
+        env["NOLA_TEST_OPT"] = "/O2"
+    if "VSCMD_VER" in env:
+        return env
+    needs_vs = any(
+        st.startswith("bat ") or "bodies/run_all.py" in st
+        for s in suites
+        for st in s["steps"]
+    )
+    if not needs_vs:
+        return env
+    vsenv = os.path.join(HERE, "_vsenv.cmd")
+    if not os.path.isfile(vsenv):
+        return env
+    r = subprocess.run(
+        ["cmd.exe", "/c", f'call "{vsenv}" && set'],
+        check=False,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        env=env,
+    )
+    if r.returncode != 0:
+        return env
+    out = {}
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        if "=" in line and not line.startswith("="):
+            k, v = line.split("=", 1)
+            out[k] = v
+    if "VSCMD_VER" in out:
+        out["NOLA_TEST_OPT"] = env["NOLA_TEST_OPT"]
+        return out
+    return env
+
+
+def run_suite(s, timeout, base_env=None):
     t0 = time.time()
     res = {
         "name": s["name"],
@@ -305,6 +342,7 @@ def run_suite(s, timeout):
                 capture_output=True,
                 stdin=subprocess.DEVNULL,
                 timeout=timeout,
+                env=base_env,
             )
             text = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
             rc = r.returncode
@@ -347,7 +385,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--skip", default="")
-    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4))
+    ap.add_argument("--jobs", type=int, default=min(16, os.cpu_count() or 4))
+    ap.add_argument("--opt", action="store_true")
     ap.add_argument("--timeout", type=int, default=1200)
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--list", action="store_true")
@@ -416,13 +455,14 @@ def main():
     )
     excl = [s for s in suites if s["group"] == "excl"]
     t0 = time.time()
+    base_env = bootstrap_vsenv(suites, args.opt)
     results = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(run_suite, s, args.timeout) for s in par]
+        futs = [ex.submit(run_suite, s, args.timeout, base_env) for s in par]
         for f in futs:
             results.append(f.result())
     for s in excl:
-        results.append(run_suite(s, args.timeout))
+        results.append(run_suite(s, args.timeout, base_env))
     wall = time.time() - t0
     order = {s["name"]: i for i, s in enumerate(load_suites())}
     results.sort(key=lambda r: order.get(r["name"], 999))

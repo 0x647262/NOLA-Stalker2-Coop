@@ -268,7 +268,10 @@ Ref movement_of(const Ref &pw)
 bool move_off(const Ref &pw)
 {
     Ref cm = movement_of(pw);
-    return cm && x0::call0(cm, L"DisableMovement");
+    if (!cm)
+        return false;
+    x0::call0(cm, L"StopMovementImmediately");
+    return x0::call0(cm, L"DisableMovement");
 }
 
 bool move_on(const Ref &pw)
@@ -3654,6 +3657,23 @@ void life_guard()
     if (hp < F_downhp.d())
         force_hp(pw, F_downhp.d());
     LF.lastBleed = lnum(bleed_clear(pw));
+    if (F_downfreeze.i() == 1)
+    {
+        Ref cm = movement_of(pw);
+        uint8_t mm = 0;
+        const bool hasMm = cm && x0::prop<uint8_t>(cm, "MovementMode", mm);
+        if (now - LF.at >= 0.5 || !hasMm || mm != 3)
+        {
+            Vec3 pv{};
+            const bool hasVel = x0::call_v(pw, L"GetVelocity", pv);
+            const bool sliding = hasVel && (pv.x * pv.x + pv.y * pv.y) > 25.0;
+            if ((hasMm && mm != 0) || sliding)
+            {
+                if (move_off(pw))
+                    LF.frozen = true;
+            }
+        }
+    }
     std::string why;
     int standItem = 0;
     bool byReq = false;
@@ -5163,7 +5183,9 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             const double ry = snapRs.o.y + snapRs.d.y * t;
             const double rz = snapRs.o.z + snapRs.d.z * t;
             const double dh = std::hypot(q.x - rx, q.y - ry);
-            const double cone = std::max(250.0, tPos * 0.08);
+            const bool isMut = contains(full, "BP_AI_") && !contains(full, "BP_AI_Human");
+            const double coneFloor = isMut ? 450.0 : 250.0;
+            const double cone = std::max(coneFloor, tPos * 0.08);
             if (dh > cone)
             {
                 if (nola::diag::enabled())
@@ -5193,7 +5215,7 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             else
             {
                 const double tf = tPos / 30000.0;
-                const double dropAllow = std::max(250.0, 0.5 * 980.0 * tf * tf + tPos * 0.08);
+                const double dropAllow = std::max(coneFloor, 0.5 * 980.0 * tf * tf + tPos * 0.08);
                 if (-dz > dropAllow)
                 {
                     if (nola::diag::enabled())

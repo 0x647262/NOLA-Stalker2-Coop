@@ -12,6 +12,8 @@ struct Pkg
     uint64_t hash = 0;
     int kh = -1;
     int hs = -1;
+    bool hasHostPos = false;
+    float hostPos[3] = {0.0f, 0.0f, 0.0f};
 };
 
 struct Frozen
@@ -48,7 +50,7 @@ auto freeze(const std::wstring &br, const std::wstring &savFile, const std::stri
             const std::string &cid, std::string &err) -> bool;
 auto frozen(const std::wstring &br, Frozen &f, std::string *data, std::string &err) -> bool;
 auto pack_world(const std::wstring &br, const std::string &req, const std::string &questLog, const std::string &own,
-                std::string &out, Frozen &f, std::string &err) -> bool;
+                std::string &out, Frozen &f, std::string &err, const float *hostPos = nullptr) -> bool;
 auto store(const std::wstring &br, const std::string &blob, int keep, Stored &s, std::string &err) -> bool;
 auto last(const std::wstring &br, Stored &s) -> bool;
 } // namespace s2m_wpkg

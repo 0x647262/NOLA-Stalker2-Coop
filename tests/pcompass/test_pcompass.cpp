@@ -114,6 +114,37 @@ int main()
     check(start_state(3, true) == 3, "Explored stays Explored");
     check(start_state(1, false) == 1 && start_state(2, false) == 2, "pcompexpl=0: stock discovery state kept");
 
+    // Dedicated PDA World Map peer marker slot (pmapmark / kMapUidBase)
+    check(kMapUidBase == 0x0BB20000u, "kMapUidBase is 0x0BB20000");
+    for (int v = 0; v < kViews; ++v)
+    {
+        uint32_t u = static_cast<uint32_t>(map_uid_for(v));
+        check(u >= kUidNoObject && u < kUidReserved, "map synthetic uid in safe no-object range");
+        check(is_map_synthetic(u) && map_view_of(map_uid_for(v)) == v, "map synthetic uid recognised and mapped");
+        check(!synthetic(map_uid_for(v)) && !is_dead_synthetic(map_uid_for(v)),
+              "map synthetic uid disjoint from party and dead ranges");
+        check(!is_map_synthetic(static_cast<uint32_t>(uid_for(v))) &&
+                  !is_map_synthetic(static_cast<uint32_t>(dead_uid_for(v))),
+              "party and dead uids not recognised as map synthetic");
+    }
+    check(map_uid_for(1) == map_uid_for(0) + 1 && map_uid_for(3) != map_uid_for(2), "one map uid per view");
+    check(!is_map_synthetic(0) && !is_map_synthetic(3216) &&
+              !is_map_synthetic(static_cast<uint32_t>(map_uid_for(kViews))) && map_view_of(77) == -1 &&
+              map_view_of(map_uid_for(kViews)) == -1,
+          "stock and out-of-range uids are never map synthetic");
+    check(map_marker_type(0) == 0 && map_marker_type(-5) == 0 && map_marker_type(36) == 0 && map_marker_type(99) == 0,
+          "pmapmark=0 or out-of-range disables map slot");
+    check(map_marker_type(1) == 1 && map_marker_type(29) == 29 && map_marker_type(30) == 30 &&
+              map_marker_type(35) == 35,
+          "pmapmark 1..35 selects EMarkerType");
+    present = Flags{true, false, false, false};
+    want = Flags{true, false, false, false};
+    ops = plan(present, want, map_marker_type(0) > 0);
+    check(ops.size() == 1 && count(ops, false, 0) == 1, "pmapmark=0 removes present map marker");
+    ops = plan(Flags{}, want, map_marker_type(30) > 0);
+    check(ops.size() == 1 && count(ops, true, 0) == 1 && fresh_of(ops, 0),
+          "pmapmark=30 adds fresh map marker for live peer");
+
     if (fails == 0)
         std::printf("ok test_pcompass\n");
     return fails ? 1 : 0;

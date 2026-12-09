@@ -40,6 +40,7 @@ if(NOLA_MODS_DIR)
     endforeach()
     # Also stamp repo data/ tables so changes to flags.tsv, nola_runtime.tsv, or vanilla tables invalidate mod_data/.
     file(GLOB NOLA_REPO_DATA CONFIGURE_DEPENDS "${NOLA_REPO_ROOT}/data/*.tsv" "${NOLA_REPO_ROOT}/data/*.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NOLA_REPO_DATA})
     list(SORT NOLA_REPO_DATA)
     foreach(df ${NOLA_REPO_DATA})
         file(SHA256 "${df}" df_sha)

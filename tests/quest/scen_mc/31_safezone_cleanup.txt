@@ -1,0 +1,35 @@
+# Client SafeZone _S2C tracking & cleanup: catchup skip, cine 1->0, quest end, reset
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+t 100
+# Catchup skips cutscene SafeZones, allows non-cutscene SafeZones
+apply W,E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene
+apply W,E05_MQ04_Spawn_SafeZone_Forestry
+# Live spawns cutscene SafeZone and ignores Despawn SafeZone
+applylive W,E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene
+applylive W,E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1
+# Cutscene 1->0 via #V: ends only cutscene SafeZone, keeps Forestry SafeZone
+part V 1,1,c,1
+tick
+part V 0,1,c,0
+tick
+# Cutscene 1->0 via busy cinematic also ends cutscene SafeZones
+applylive W,E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene
+busy cinematic
+tick
+busy -
+tick
+# Stage finish does not end quest SafeZone; full quest finish (qnode=1 path) does
+applylive J,E05_MQ04,Stage1,Finish,E05_MQ04_Stg1
+applylive J,E05_MQ04,-,Finish,E05_MQ04_End
+# Subquest SafeZone ended when parent quest fails (XDKFinishQuest fallback path)
+applylive W,E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene
+applylive J,E02_MQ03,-,Fail,-
+# Despawn node quest finish produces no spurious safezone_end
+applylive J,E04_MQ01,-,Finish,E04_MQ01_End
+# Session reset clears tracked SafeZones
+applylive W,E09_MQ01_Spawn_SafeZone_1
+reset
+applylive J,E09_MQ01,-,Cancel,-

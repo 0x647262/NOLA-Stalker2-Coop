@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <unordered_map>
@@ -131,6 +133,35 @@ static bool parse_u64_hex(const std::string &s, uint64_t &out)
     out = (uint64_t)v;
     return true;
 }
+static bool parse_f32(const std::string &s, float &out)
+{
+    if (s.empty())
+        return false;
+    char *end = nullptr;
+    errno = 0;
+    float v = std::strtof(s.c_str(), &end);
+    if (errno != 0 || end != s.c_str() + s.size() || !std::isfinite(v))
+        return false;
+    out = v;
+    return true;
+}
+static bool parse_hpos(const std::string &s, float out[3])
+{
+    size_t c1 = s.find(',');
+    if (c1 == std::string::npos)
+        return false;
+    size_t c2 = s.find(',', c1 + 1);
+    if (c2 == std::string::npos || s.find(',', c2 + 1) != std::string::npos)
+        return false;
+    float v[3] = {};
+    if (!parse_f32(s.substr(0, c1), v[0]) || !parse_f32(s.substr(c1 + 1, c2 - c1 - 1), v[1]) ||
+        !parse_f32(s.substr(c2 + 1), v[2]))
+        return false;
+    out[0] = v[0];
+    out[1] = v[1];
+    out[2] = v[2];
+    return true;
+}
 auto pack(const Pkg &k) -> std::string
 {
     std::string s = "S2SX1 id=" + k.id + " guid=" + k.guid + " size=" + std::to_string((long long)k.data.size()) +
@@ -138,6 +169,12 @@ auto pack(const Pkg &k) -> std::string
                     " cid=" + (k.cid.empty() ? std::string("-") : k.cid) + " ap=" + std::to_string(k.ap.size());
     if (k.hs >= 0)
         s += " hs=" + std::to_string(k.hs) + " own=" + (k.own.empty() ? std::string("-") : k.own);
+    if (k.hasHostPos && std::isfinite(k.hostPos[0]) && std::isfinite(k.hostPos[1]) && std::isfinite(k.hostPos[2]))
+    {
+        char pb[96];
+        std::snprintf(pb, sizeof pb, " hpos=%.1f,%.1f,%.1f", k.hostPos[0], k.hostPos[1], k.hostPos[2]);
+        s += pb;
+    }
     return s + "\n" + k.ap + k.data;
 }
 auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
@@ -169,6 +206,11 @@ auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
         k.own.clear();
     if (k.cid == "-")
         k.cid.clear();
+    k.hasHostPos = false;
+    k.hostPos[0] = k.hostPos[1] = k.hostPos[2] = 0.0f;
+    std::string hpos = field(hdr, "hpos");
+    if (!hpos.empty() && parse_hpos(hpos, k.hostPos))
+        k.hasHostPos = true;
     if (!okSz || !okKh || !okHash || !okAp || !okHs || k.id.empty() || k.size <= 0 || apn <= 0 || k.kh < 0)
     {
         err = "header fields";
@@ -358,7 +400,7 @@ auto frozen(const std::wstring &br0, Frozen &f, std::string *data, std::string &
     return true;
 }
 auto pack_world(const std::wstring &br, const std::string &req, const std::string &questLog, const std::string &own,
-                std::string &out, Frozen &f, std::string &err) -> bool
+                std::string &out, Frozen &f, std::string &err, const float *hostPos) -> bool
 {
     if (!is_world_id(req))
     {
@@ -381,6 +423,13 @@ auto pack_world(const std::wstring &br, const std::string &req, const std::strin
     k.kh = f.kh;
     k.hs = f.hs;
     k.own = own;
+    if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
+    {
+        k.hasHostPos = true;
+        k.hostPos[0] = hostPos[0];
+        k.hostPos[1] = hostPos[1];
+        k.hostPos[2] = hostPos[2];
+    }
     out = pack(k);
     return true;
 }

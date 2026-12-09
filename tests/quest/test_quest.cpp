@@ -822,6 +822,31 @@ int main(int argc, char **argv)
             console(line);
         else if (c == "apply")
             emit(retApplied(quest_apply_ev(a[0], false)));
+        else if (c == "applylive")
+        {
+            std::vector<std::string> f;
+            size_t p = 0;
+            while (p <= a[0].size())
+            {
+                size_t q = a[0].find(',', p);
+                f.push_back(a[0].substr(p, q == std::string::npos ? std::string::npos : q - p));
+                if (q == std::string::npos)
+                    break;
+                p = q + 1;
+            }
+            auto at = [&](size_t i) -> std::optional<std::string> {
+                if (i < f.size())
+                    return f[i];
+                return std::nullopt;
+            };
+            std::string k = f.empty() ? std::string() : f[0];
+            if (k == "N" || k == "W" || k == "X" || k == "R" || k == "V" || k == "H")
+                emit(retApplied(quest_apply(k, std::nullopt, std::nullopt, std::nullopt, at(1), true)));
+            else
+                emit(retApplied(quest_apply(k, at(1), at(2), at(3), at(4), true)));
+        }
+        else if (c == "reset")
+            reset();
         else if (c == "ishost")
             emit("RET " + tfs(qi_host_keep(a[0], Wd.pw)));
         else if (c == "corpse")

@@ -108,6 +108,30 @@ int main()
     check(cgcmc::cap_hit(53, 52) && !cgcmc::cap_hit(52, 52) && !cgcmc::cap_hit(60, 0),
           "alifemc: the agent cap acts only above the live cap");
 
+    {
+        uint32_t keep[cgcmc::kMaxKeepUids] = {};
+        const uint32_t raw[] = {0u, 0x80000000u, 1234u, 1234u | 0x10000000u, 5678u};
+        size_t kn = cgcmc::store_keep_uids(keep, cgcmc::kMaxKeepUids, raw, 5);
+        check(kn == 2 && keep[0] == 1234u && keep[1] == 5678u,
+              "keep_uids: filters zero, masks to 27 bits, deduplicates");
+        check(cgcmc::has_keep_uid(keep, kn, 1234u), "keep_uids: matches exact uid");
+        check(cgcmc::has_keep_uid(keep, kn, 5678u | 0x28000000u),
+              "keep_uids: matches raw FUnitModel+0x10 uid with high bits");
+        check(!cgcmc::has_keep_uid(keep, kn, 9999u) && !cgcmc::has_keep_uid(keep, kn, 0u) &&
+                  !cgcmc::has_keep_uid(keep, kn, 0x80000000u),
+              "keep_uids: rejects unknown and zero uids");
+        check(cgcmc::store_keep_uids(keep, cgcmc::kMaxKeepUids, nullptr, 4) == 0 &&
+                  !cgcmc::has_keep_uid(nullptr, 2, 1234u),
+              "keep_uids: handles null safely");
+        uint32_t manyU[24];
+        for (uint32_t i = 0; i < 24; i++)
+            manyU[i] = i + 1;
+        size_t capped = cgcmc::store_keep_uids(keep, cgcmc::kMaxKeepUids, manyU, 24);
+        check(capped == cgcmc::kMaxKeepUids && cgcmc::kMaxKeepUids == 16 && cgcmc::has_keep_uid(keep, capped, 16u) &&
+                  !cgcmc::has_keep_uid(keep, capped, 17u),
+              "keep_uids: caps at 16 entries (2 * kMaxCentres)");
+    }
+
     std::printf(fails ? "cgcmc: %d FAIL\n" : "cgcmc: all ok\n", fails);
     return fails ? 1 : 0;
 }

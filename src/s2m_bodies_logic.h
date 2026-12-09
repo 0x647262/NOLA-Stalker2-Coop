@@ -1663,7 +1663,7 @@ inline std::optional<PathPt> ns_path(const Ctx &C, NB &B, Mover &K, double now)
     size_t n = h.size();
     if (n == 0 || !K.off)
         return std::nullopt;
-    double D = std::min(std::max(K.T.value_or(0.05), 0.05), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
+    double D = std::min(std::max(K.T.value_or(0.05), 0.025), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
     double xtra = 0;
     if (K.av)
     {
@@ -2659,6 +2659,32 @@ inline std::optional<std::string> remote_life(const std::optional<std::string> &
     if (k == j + 1)
         return std::nullopt;
     return s.substr(0, 1);
+}
+
+inline bool remote_sleeping(const std::optional<std::string> &sl)
+{
+    if (!sl || sl->empty())
+        return false;
+    std::string_view sv = *sl;
+    if (sv.size() >= 4 && sv.substr(0, 4) == "#SL:")
+        sv.remove_prefix(4);
+    int idx = 0;
+    size_t pos = 0;
+    std::string_view f1, f6;
+    while (pos <= sv.size())
+    {
+        size_t comma = sv.find(',', pos);
+        std::string_view tok = comma == std::string_view::npos ? sv.substr(pos) : sv.substr(pos, comma - pos);
+        if (idx == 1)
+            f1 = tok;
+        else if (idx == 6)
+            f6 = tok;
+        if (comma == std::string_view::npos)
+            break;
+        pos = comma + 1;
+        idx++;
+    }
+    return idx >= 6 && (f1 == "S" || f6 == "Y");
 }
 
 struct Hold

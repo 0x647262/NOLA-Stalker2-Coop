@@ -2560,6 +2560,237 @@ static int run4Fixes()
     return fails - before;
 }
 
+static int round31Fixes()
+{
+    int before = fails;
+
+    struct R31World : public GroundWorld
+    {
+        int spawnCalls = 0;
+        bool delaySpawn = false;
+        int hideCalls = 0;
+        std::map<Obj, bool> coll;
+        std::vector<std::string> logs;
+
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_drop.tsv")
+            {
+                out = "sid\tmesh\nPIR_cns_EnergyBar\tSM_EnergyBar\nBread\tSM_Bread\n";
+                return true;
+            }
+            return false;
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            if (delaySpawn)
+                return true;
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        bool setHidden(Obj o, bool on) override
+        {
+            if (on && !hideFails)
+                ++hideCalls;
+            return GroundWorld::setHidden(o, on);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+    };
+
+    // #3: Urgent priority queue for #X: container/safe taken keys.
+    {
+        R31World w;
+        w.isHost = true;
+        std::string pre;
+        for (int i = 0; i < 50; ++i)
+            pre += "k" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "\n";
+        w.files["taken.txt"] = pre;
+        w.step(1.0);
+        std::string x0 = outLoot();
+        check(x0 == "#X:k00|k01|k02|k03",
+              "R3.1-#3a: startup taken.txt replay uses normal round-robin without flooding xUrgent");
+
+        // Trigger a live takenAdd inside the 0.45 s kXPeriod cooldown via local ground pickup.
+        int a = w.item(5200);
+        w.ia = a;
+        w.step(1.05);
+        w.acts[a].live = false;
+        w.ia = -1;
+        w.step(1.1);
+        const std::string urgentKey = "item@5200,300,10;BP_ItemContainer_C;Bandage";
+        std::string x1 = outLoot();
+        check(x1.find("#X:" + urgentKey + "|") == 0,
+              "R3.1-#3b: live takenAdd resets xWinAt and emits urgent key first immediately");
+        check(x1.find(urgentKey, 4 + urgentKey.size()) == std::string::npos,
+              "R3.1-#3c: urgent key is not duplicated in the same #X: batch");
+
+        // Re-emitted within the 2.5 s UDP-loss window (1.1 + 2.5 = 3.6).
+        w.step(1.6);
+        std::string x2 = outLoot();
+        check(x2.find("#X:" + urgentKey + "|") == 0,
+              "R3.1-#3d: urgent key stays prioritized during 2.5 s re-send window");
+
+        // Expires after 2.5 s -> back to normal round-robin.
+        w.step(4.0);
+        std::string x3 = outLoot();
+        check(x3.find(urgentKey) == std::string::npos && x3.find("#X:k") == 0,
+              "R3.1-#3e: urgent key expires after 2.5 s and normal round-robin resumes");
+
+        // Session reset clears xUrgent.
+        int b = w.item(5250);
+        w.ia = b;
+        w.step(4.05);
+        w.acts[b].live = false;
+        w.ia = -1;
+        w.step(4.1);
+        const std::string urgentKey2 = "item@5250,300,10;BP_ItemContainer_C;Bandage";
+        check(outLoot().find("#X:" + urgentKey2) == 0, "R3.1-#3f: second live key enters xUrgent");
+        w.files["taken.txt"] = pre;
+        roleChanged();
+        w.step(4.2);
+        check(outLoot().find(urgentKey2) == std::string::npos, "R3.1-#3g: roleChanged clears xUrgent");
+    }
+
+    // #5a: Dropped item picked up before dropBind runs is claimed via dropClaimPending (no ground_take / no respawn).
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        w.parts["IDR"] = "1;PIR_cns_EnergyBar;1;5020;300;10;SM_EnergyBar";
+        w.step(1.0);
+        w.parts.clear();
+        check(w.spawnCalls == 1, "R3.1-#5a1: host spawned remote drop and entered L.wait");
+
+        // Actor appears temporarily hidden from dropBind (simulating spawn between dropBind checks),
+        // player interacts with it so groundTick tracks it in G.cand, then player picks it up before bind.
+        int gi = w.item(5020, "SM_EnergyBar", "BP_StaticItemContainer_C");
+        w.acts[gi].hid = true;
+        w.ia = gi;
+        w.step(1.05);
+        w.acts[gi].live = false;
+        w.ia = -1;
+        w.acts[0].inv["PIR_cns_EnergyBar"] = 1;
+        w.step(1.1);
+        check(w.hasLog("drop.claim_pending id=1.0.1"),
+              "R3.1-#5a2: vanishing unbound drop claims pending DLoc via dropClaimPending");
+        check(!w.hasLog("items.ground_take") && outGround().empty(),
+              "R3.1-#5a3: groundTick skips items.ground_take when dropClaimPending claims the drop");
+        std::string ids = outIDS();
+        check(ids.find("E;1.0.1;") == std::string::npos && ids.find("T;1.0.1;") != std::string::npos,
+              "R3.1-#5a4: claimed drop is removed from D.ents and broadcast as taken");
+        w.step(7.5);
+        check(w.spawnCalls == 1 && !w.hasLog("drop.spawn_timeout"),
+              "R3.1-#5a5: claimed drop does not time out or respawn a duplicate 5 s later");
+    }
+
+    // #5b: dropBind polls every 100 ms while L.wait is true and prefers exact mesh match over closer wrong mesh.
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        w.parts["IDR"] = "2;PIR_cns_EnergyBar;1;5020;300;10;SM_EnergyBar";
+        w.step(1.0);
+        w.parts.clear();
+        check(w.spawnCalls == 1, "R3.1-#5b1: drop spawned and waiting for bind");
+
+        // 0.1 s later (under old 0.4 s throttle), spawn a closer wrong-mesh container and a farther matching-mesh one.
+        int wrongMesh = w.item(5021, "SM_Bread", "BP_StaticItemContainer_C");
+        int rightMesh = w.item(5040, "SM_EnergyBar", "BP_StaticItemContainer_C");
+        (void)wrongMesh;
+        w.step(1.1);
+        check(w.hasLog("drop.bind id=1.0.2 actor=" + w.acts[rightMesh].name + " mesh=SM_EnergyBar mesh_match=1"),
+              "R3.1-#5b2: dropBind binds within 100 ms and prefers exact mesh match over closer wrong mesh");
+    }
+
+    // #9: Taken artifact parks at +50000 Z, keeps T.place sticky past artrad, uses artrad=3500, and restores Z on wake.
+    {
+        R31World w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+
+        // Place55 is at (5000, 300, 100); put artifact 3000 cm away (inside new 3500 cm default, outside old 2500 cm).
+        int art = w.item(8000, "ArtMesh", "Artifact");
+        w.acts[art].pos = {8000, 300, 120};
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(w.acts[art].hid, "R3.1-#9a: default artrad=3500 matches artifact 30 m from place and hides it");
+        check(std::fabs(w.acts[art].pos.x - 8000.0) < 1e-3 && std::fabs(w.acts[art].pos.y - 300.0) < 1e-3 &&
+                  std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "R3.1-#9b: hidden taken artifact is parked +50000 cm in Z while keeping X/Y unchanged");
+
+        // Drift artifact outside artrad (4500 cm from Place55) while still hidden: T.place must stay sticky (no wake).
+        w.acts[art].pos.x = 9500;
+        w.step(4.0);
+        check(w.acts[art].hid && std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "R3.1-#9c: sticky T.place keeps muted artifact hidden and parked even if it drifts outside artrad");
+
+        // Place reopens (#AL cleared): artifact wakes up and restores original Z (120).
+        w.parts["AL"] = "";
+        w.step(6.0);
+        check(!w.acts[art].hid && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "R3.1-#9d: waking artifact restores original Z and unhides cleanly");
+    }
+
+    // #14a: gFind keeps m.o = o when matched ground actor has hid == true and is not already hidden by NOLA.
+    {
+        R31World w;
+        int a = w.item(5200);
+        Obj oa = w.objOf(a);
+        w.acts[a].hid = true;
+        w.coll[oa] = true;
+        w.hideFails = true;
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;Bandage";
+        w.step(1.0);
+        check(w.coll[oa] && w.hideCalls == 0,
+              "R3.1-#14a1: failed gHide on temporarily-hidden actor keeps entry pending instead of silently dropping");
+        w.parts.clear();
+        w.hideFails = false;
+        w.step(4.0);
+        check(!w.coll[oa] && w.hideCalls > 0 && w.acts[a].hid,
+              "R3.1-#14a2: gFind runs gHide (disabling collision) on temporarily-hidden actor not yet in G.gone");
+    }
+
+    // #14b: gFindSweep re-hides a previously G.gone actor that visibly returns shifted > G_RADIUS.
+    {
+        R31World w;
+        w.files["taken.txt"] = "item@5200,300,10;BP_ItemContainer_C;Bandage\n";
+        int a = w.item(5204);
+        w.step(1.0);
+        check(w.acts[a].hid, "R3.1-#14b1: legacy sweep initially hides actor");
+        w.acts[a].hid = false;
+        w.acts[a].pos.x = 5229; // shifted 25 cm (> G_RADIUS = 15) while visible
+        w.step(7.0);
+        check(w.acts[a].hid, "R3.1-#14b2: gFindSweep re-hides visible G.gone actor even when displaced > G_RADIUS");
+    }
+
+    std::printf("round3.1 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -2569,5 +2800,6 @@ int main(int argc, char **argv)
     int g = groundIdentity();
     int a = a4Logic();
     int r4 = run4Fixes();
-    return u || r || g || a || r4 ? 1 : 0;
+    int r31 = round31Fixes();
+    return u || r || g || a || r4 || r31 ? 1 : 0;
 }

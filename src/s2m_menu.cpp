@@ -29,6 +29,7 @@
 #include <Unreal/UObjectGlobals.hpp>
 
 #include "s2m_lockbehind_api.h"
+#include "s2m_lshold_api.h"
 #include "s2m_menu_logic.h"
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
@@ -1408,7 +1409,10 @@ void join_continue(std::string name, int n, int max, int tries)
             bool ok = exec_seh(f, o);
             x0::logf("menu.join_continue ok=%d act=stock_continue", ok ? 1 : 0);
             if (ok)
+            {
+                s2m_lshold::prefetch();
                 return;
+            }
         }
     }
     popup(tx(nola_text::T::popup_title_join), nola::fmt(tx(nola_text::T::popup_joined_nosave), name, n, max));

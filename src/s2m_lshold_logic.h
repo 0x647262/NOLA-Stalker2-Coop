@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -183,6 +184,18 @@ struct OverridePosInput
     double zMax = 1000000.0;
 };
 
+inline bool pos_in_world(double x, double y, double z, double xyMax = 5000000.0, double zMin = -20000.0,
+                         double zMax = 1000000.0)
+{
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        return false;
+    if (std::fabs(x) > xyMax || std::fabs(y) > xyMax)
+        return false;
+    if (z < zMin || z > zMax)
+        return false;
+    return true;
+}
+
 inline bool override_pos_ok(const OverridePosInput &in)
 {
     if (!in.ok || !in.has_pos)
@@ -194,12 +207,111 @@ inline bool override_pos_ok(const OverridePosInput &in)
     const double age = in.now - in.recv;
     if (!(age >= 0.0 && age < in.maxAge))
         return false;
-    if (!std::isfinite(in.x) || !std::isfinite(in.y) || !std::isfinite(in.z))
+    return pos_in_world(in.x, in.y, in.z, in.xyMax, in.zMin, in.zMax);
+}
+
+inline bool prefetch_valid(const std::string &id, double at, double now, double maxAge = 30.0)
+{
+    return !id.empty() && std::isfinite(at) && std::isfinite(now) && now >= at && (now - at) < maxAge;
+}
+
+inline bool read_raw_player_pos(const std::string &raw, float out[3])
+{
+    if (!out || raw.size() < s2m_savefile::kMinRawBytes)
         return false;
-    if (std::fabs(in.x) > in.xyMax || std::fabs(in.y) > in.xyMax)
+    try
+    {
+        s2m_savefile::Parsed P = s2m_savefile::parse(raw, false);
+        if (P.unit.atPos == 0 || P.unit.atPos + 12 > raw.size())
+            return false;
+        float pos[3] = {};
+        std::memcpy(pos, raw.data() + P.unit.atPos, 12);
+        if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]))
+            return false;
+        out[0] = pos[0];
+        out[1] = pos[1];
+        out[2] = pos[2];
+        return true;
+    }
+    catch (...)
+    {
         return false;
-    if (in.z < in.zMin || in.z > in.zMax)
-        return false;
-    return true;
+    }
+}
+
+struct SpawnPosInput
+{
+    bool hasHostLive = false;
+    double hostLive[3] = {0.0, 0.0, 0.0};
+    bool hasHostPkg = false;
+    double hostPkg[3] = {0.0, 0.0, 0.0};
+    bool sameCampaign = false;
+    bool hasClientPos = false;
+    double clientPos[3] = {0.0, 0.0, 0.0};
+    double leashM = 350.0;
+    double xyMax = 5000000.0;
+    double zMin = -20000.0;
+    double zMax = 1000000.0;
+};
+
+struct SpawnPosOut
+{
+    bool hasPos = false;
+    float pos[3] = {0.0f, 0.0f, 0.0f};
+    double distM = -1.0;
+    const char *src = "none";
+};
+
+inline SpawnPosOut decide_spawn_pos(const SpawnPosInput &in)
+{
+    SpawnPosOut out;
+    bool hasHost = false;
+    double hx = 0.0, hy = 0.0, hz = 0.0;
+    const char *hostSrc = "none";
+    if (in.hasHostLive && pos_in_world(in.hostLive[0], in.hostLive[1], in.hostLive[2], in.xyMax, in.zMin, in.zMax))
+    {
+        hasHost = true;
+        hx = in.hostLive[0];
+        hy = in.hostLive[1];
+        hz = in.hostLive[2];
+        hostSrc = "host_live";
+    }
+    else if (in.hasHostPkg && pos_in_world(in.hostPkg[0], in.hostPkg[1], in.hostPkg[2], in.xyMax, in.zMin, in.zMax))
+    {
+        hasHost = true;
+        hx = in.hostPkg[0];
+        hy = in.hostPkg[1];
+        hz = in.hostPkg[2];
+        hostSrc = "host_pkg";
+    }
+    if (!hasHost)
+        return out;
+
+    const bool cliOk = in.sameCampaign && in.hasClientPos &&
+                       pos_in_world(in.clientPos[0], in.clientPos[1], in.clientPos[2], in.xyMax, in.zMin, in.zMax);
+    if (cliOk)
+    {
+        const double dx = in.clientPos[0] - hx;
+        const double dy = in.clientPos[1] - hy;
+        const double distCm = std::hypot(dx, dy);
+        out.distM = distCm / 100.0;
+        const double leashCm = (std::isfinite(in.leashM) && in.leashM > 0.0) ? (in.leashM * 100.0) : 0.0;
+        if (distCm <= leashCm)
+        {
+            out.hasPos = true;
+            out.pos[0] = static_cast<float>(in.clientPos[0]);
+            out.pos[1] = static_cast<float>(in.clientPos[1]);
+            out.pos[2] = static_cast<float>(in.clientPos[2]);
+            out.src = "client_leash";
+            return out;
+        }
+    }
+
+    out.hasPos = true;
+    out.pos[0] = static_cast<float>(hx);
+    out.pos[1] = static_cast<float>(hy);
+    out.pos[2] = static_cast<float>(hz);
+    out.src = hostSrc;
+    return out;
 }
 } // namespace lsh

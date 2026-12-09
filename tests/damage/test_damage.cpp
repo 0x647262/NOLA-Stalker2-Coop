@@ -24,6 +24,7 @@ struct Obj
     bool alive = true, wounded = false, live = true, pawn = false, god = false;
     int64_t uid = -1;
     int focus = -1, cm = -1, cap = -1, pwn = -1;
+    uint8_t mm = 0;
 };
 std::vector<Obj> W;
 double NOW = 0;
@@ -71,6 +72,8 @@ std::vector<s2m::damage::MdHit> MDQ;
 bool MDHOOK = true;
 int RDS_CALLS = 0;
 int64_t RDS_LAST_UID = -999;
+int STOP_MOVE_CALLS = 0;
+int DISABLE_MOVE_CALLS = 0;
 
 std::string ws2s(const wchar_t *w)
 {
@@ -204,13 +207,23 @@ bool dispatch(int i, CD &c)
         out("CALL " + o.id + " ForceSetBleeding " + f2("%.2f", o.bleed));
         return true;
     }
+    if (f == "StopMovementImmediately")
+    {
+        ++STOP_MOVE_CALLS;
+        if (o.pwn >= 0 && o.pwn < (int)W.size())
+            W[o.pwn].vx = W[o.pwn].vy = W[o.pwn].vz = 0;
+        return true;
+    }
     if (f == "DisableMovement")
     {
+        ++DISABLE_MOVE_CALLS;
+        o.mm = 0;
         out("CALL " + o.id + " DisableMovement");
         return true;
     }
     if (f == "SetMovementMode")
     {
+        o.mm = (uint8_t)c.num["NewMovementMode"];
         out("CALL " + o.id + " SetMovementMode " + std::to_string((int)c.num["NewMovementMode"]) + " " +
             std::to_string((int)c.num["NewCustomMode"]));
         return true;
@@ -763,6 +776,18 @@ template <> bool prop<Ref>(const Ref &self, const char *path, Ref &out)
     }
     return false;
 }
+template <> bool prop<uint8_t>(const Ref &self, const char *path, uint8_t &out)
+{
+    int i = idx_of(self);
+    if (i < 0)
+        return false;
+    if (std::string(path) == "MovementMode")
+    {
+        out = W[i].mm;
+        return true;
+    }
+    return false;
+}
 
 const Snap &remote()
 {
@@ -1121,6 +1146,10 @@ int main(int argc, char **argv)
         NOW = 10.0;
         PUP = -1; // no local puppet!
         ME = add("me", "BP_Stalker2Character_C /Game:PersistentLevel.me", true);
+        int meCm = add("me.cm", "CharacterMovementComponent /Game:PersistentLevel.me.cm", false);
+        W[ME].cm = meCm;
+        W[meCm].pwn = ME;
+        W[meCm].mm = 1;
         W[ME].hp = 100;
         W[ME].mx = 100;
         W[ME].alive = true;
@@ -1682,6 +1711,132 @@ int main(int argc, char **argv)
         ck(r4Down && r4Up && r4GraceHeld && r4RedownAfterGrace,
            "R3 #4: 2.5s post-revive stand-up grace clamps HP to downhp+1 and prevents instant redown");
 
+        // R3.1 #10: Downed player sliding fix (StopMovementImmediately + lifeGuard re-freeze on mm!=0 or vel>5)
+        {
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downfreeze"] = x0::Val::I(1);
+            FL["downhp"] = x0::Val::F(15.0);
+            FL["downsecs"] = x0::Val::F(30.0);
+            FL["downdie"] = x0::Val::I(0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["testgod"] = x0::Val::I(0);
+            // Stand up first from prior test via #RV
+            X1["RV"] = "2,0";
+            NOW = 330.0;
+            SNAP.recv = 330.0;
+            ROWS["lifeGuard"]();
+            // Advance past 2.5s stand-up grace, then go down with lateral sprint velocity
+            NOW = 340.0;
+            SNAP.recv = 340.0;
+            X1["RV"] = "2,0";
+            W[ME].hp = 10.0;
+            W[ME].alive = true;
+            W[ME].vx = 300.0;
+            W[ME].vy = 0.0;
+            W[meCm].mm = 1;
+            STOP_MOVE_CALLS = 0;
+            DISABLE_MOVE_CALLS = 0;
+            ROWS["lifeGuard"]();
+            bool dEntryOk = s2m::damage::local_downed() && STOP_MOVE_CALLS == 1 && DISABLE_MOVE_CALLS == 1 &&
+                            W[meCm].mm == 0 && W[ME].vx == 0.0;
+            // At +0.2s while falling (mm=3): do not re-freeze yet so player can land
+            NOW = 340.2;
+            SNAP.recv = 340.2;
+            W[meCm].mm = 3;
+            ROWS["lifeGuard"]();
+            bool dFallWaitOk = (STOP_MOVE_CALLS == 1 && DISABLE_MOVE_CALLS == 1);
+            // At +0.3s when Knockdown resets to walking (mm=1): immediately re-freezes
+            NOW = 340.3;
+            SNAP.recv = 340.3;
+            W[meCm].mm = 1;
+            ROWS["lifeGuard"]();
+            bool dMmResetOk = (STOP_MOVE_CALLS == 2 && DISABLE_MOVE_CALLS == 2 && W[meCm].mm == 0);
+            // At +0.6s when falling (mm=3) past 0.5s window: re-freezes
+            NOW = 340.6;
+            SNAP.recv = 340.6;
+            W[meCm].mm = 3;
+            ROWS["lifeGuard"]();
+            bool dFallAfterOk = (STOP_MOVE_CALLS == 3 && DISABLE_MOVE_CALLS == 3 && W[meCm].mm == 0);
+            // Blast push gives horizontal velocity > 5 cm/s while mm=0: re-freezes and zeroes velocity
+            NOW = 341.0;
+            SNAP.recv = 341.0;
+            W[ME].vx = 120.0;
+            W[ME].vy = 0.0;
+            ROWS["lifeGuard"]();
+            bool dSlideOk = (STOP_MOVE_CALLS == 4 && DISABLE_MOVE_CALLS == 4 && W[ME].vx == 0.0);
+            // Stationary (mm=0, vel<=5 cm/s): does NOT spam move_off
+            NOW = 341.2;
+            SNAP.recv = 341.2;
+            W[ME].vx = 3.0;
+            W[ME].vy = 0.0;
+            ROWS["lifeGuard"]();
+            bool dIdleOk = (STOP_MOVE_CALLS == 4 && DISABLE_MOVE_CALLS == 4);
+            ck(dEntryOk && dFallWaitOk && dMmResetOk && dFallAfterOk && dSlideOk && dIdleOk,
+               "R3.1 #10: downed move_off calls StopMovementImmediately and lifeGuard re-freezes on mm!=0 or vel>5");
+        }
+
+        // R3.1 #11: Host md_env raises cone floor to 450cm for non-human mutants while keeping humans at 250cm
+        {
+            ROLE = "host";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            PEER.state = x0::Peer::up;
+            PEER.sessions = 11;
+            PEER.id = "r31m";
+            SNAP.ok = true;
+            NOW = 360.0;
+            SNAP.recv = 360.0;
+            FL["meleesync"] = x0::Val::I(1);
+            FL["mdprimary"] = x0::Val::I(1);
+            FL["mdwin"] = x0::Val::F(2.5);
+            FL["mdmaxr"] = x0::Val::F(60000.0);
+            FL["repsync"] = x0::Val::I(0);
+            FL["shotlag"] = x0::Val::I(0);
+            int snork = add("snork", "BP_AI_Snork_C /Game/Maps/World:PersistentLevel.BP_AI_Snork_C_1", true);
+            W[snork].uid = 555777;
+            W[snork].hp = 500;
+            W[snork].mx = 500;
+            W[snork].alive = true;
+            W[npc].hp = 500;
+            W[npc].mx = 500;
+            W[npc].alive = true;
+            mdCalls = 0;
+            SNAP.shots = "701;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+            ROWS["shotsIn"]();
+            SNAP.shots.clear();
+            // Mutant at 10m forward, 404cm lateral -> accepted (<= 450cm mutant floor)
+            W[snork].x = 1000.0;
+            W[snork].y = 404.0;
+            W[snork].z = 0.0;
+            X1["MD"] = "701,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
+            ROWS["md"]();
+            bool mutLatOk = (mdCalls == 1);
+            // Mutant at 10m forward, +400cm upward leap -> accepted (<= 450cm mutant floor)
+            W[snork].x = 1000.0;
+            W[snork].y = 0.0;
+            W[snork].z = 400.0;
+            X1["MD"] = "702,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
+            ROWS["md"]();
+            bool mutUpOk = (mdCalls == 2);
+            // Mutant at 10m forward, 460cm lateral -> rejected (> 450cm)
+            W[snork].x = 1000.0;
+            W[snork].y = 460.0;
+            W[snork].z = 0.0;
+            X1["MD"] = "703,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
+            ROWS["md"]();
+            bool mutFarRej = (mdCalls == 2);
+            // Human at 10m forward, 300cm lateral -> rejected (> 250cm human floor)
+            W[npc].x = 1000.0;
+            W[npc].y = 300.0;
+            W[npc].z = 0.0;
+            X1["MD"] = "704,424242,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
+            ROWS["md"]();
+            bool humLatRej = (mdCalls == 2);
+            ck(mutLatOk && mutUpOk && mutFarRej && humLatRej, "R3.1 #11: host md_env accepts mutant within 450cm cone "
+                                                              "(lat/up) and rejects mutant>450cm / human>250cm");
+        }
+
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
         return sf ? 1 : 0;
     }
@@ -1821,6 +1976,8 @@ int main(int argc, char **argv)
             ME = add("me", "BP_Stalker2Character_C /Game:PersistentLevel.me", true);
             int cm = add("me.cm", "CharacterMovementComponent /Game:PersistentLevel.me.cm", false);
             W[ME].cm = cm;
+            W[cm].pwn = ME;
+            W[cm].mm = 1;
             if (cmd == "newpawn")
             {
                 W[ME].hp = keep.hp;

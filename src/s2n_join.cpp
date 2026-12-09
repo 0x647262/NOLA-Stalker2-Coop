@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -49,14 +50,7 @@
 #include <Unreal/UObjectGlobals.hpp>
 using namespace RC;
 using namespace RC::Unreal;
-namespace x0
-{
-bool table_res(std::string_view name, std::string &out);
-int64_t fi(std::string_view key, int64_t def);
-void post(std::function<void()> fn);
-const std::string &role();
-void log(nola::LogLevel lvl, std::string_view text);
-} // namespace x0
+#include "s2x.h"
 namespace s2m_quest
 {
 const std::vector<std::string> &qi_list();
@@ -432,7 +426,7 @@ static std::string g_packed;
 static std::string g_refused;
 static double g_hostAt = -10.0;
 static std::string g_hostSt = host_status(JoinHostStatus::Idle);
-static auto host_do(const std::wstring &br, int kh) -> std::string;
+static auto host_do(const std::wstring &br, int kh, const float *hostPos = nullptr) -> std::string;
 static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::string &wantGuid, std::string &guid,
                          std::string &err) -> bool;
 
@@ -451,6 +445,8 @@ struct HostWorker
         int kh = -1;
         std::string wantGuid;
         uint64_t seq = 0;
+        bool hasHostPos = false;
+        float hostPos[3] = {0.0f, 0.0f, 0.0f};
     };
     struct WpDone
     {
@@ -512,7 +508,7 @@ static auto worker_loop() -> void
             std::string st;
             try
             {
-                st = host_do(j.br, j.kh);
+                st = host_do(j.br, j.kh, j.hasHostPos ? j.hostPos : nullptr);
             }
             catch (...)
             {
@@ -597,6 +593,21 @@ static auto worker_diag_flush_gt() -> void
         return std::string(b);
     });
 }
+static auto read_host_live_pos(float out[3]) -> bool
+{
+    x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
+    if (!pw.valid())
+        return false;
+    x0::Vec3 p;
+    if (!x0::call_v(pw, L"K2_GetActorLocation", p))
+        return false;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !x0::in_world(p.x, p.y, p.z))
+        return false;
+    out[0] = static_cast<float>(p.x);
+    out[1] = static_cast<float>(p.y);
+    out[2] = static_cast<float>(p.z);
+    return true;
+}
 #endif
 
 static auto host_tick(const std::wstring &br, int kh, double nowS) -> std::string
@@ -610,6 +621,16 @@ static auto host_tick(const std::wstring &br, int kh, double nowS) -> std::strin
 #else
     HostWorker &w = worker();
     std::string cur;
+    bool wantEnqueue = false;
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        cur = w.hostSt;
+        wantEnqueue = !w.stopping && !w.hostQueued && (nowS >= g_hostAt + 1.0 || kh != w.lastHostKh);
+    }
+    bool hasHostPos = false;
+    float hostPos[3] = {0.0f, 0.0f, 0.0f};
+    if (wantEnqueue)
+        hasHostPos = read_host_live_pos(hostPos);
     bool enqueue = false;
     bool regShutdown = false;
     {
@@ -624,6 +645,9 @@ static auto host_tick(const std::wstring &br, int kh, double nowS) -> std::strin
             j.kind = HostWorker::Job::HostDo;
             j.br = br;
             j.kh = kh;
+            j.hasHostPos = hasHostPos;
+            if (hasHostPos)
+                std::memcpy(j.hostPos, hostPos, sizeof hostPos);
             w.q.push_back(std::move(j));
             if (w.q.size() > w.maxQDepth)
                 w.maxQDepth = w.q.size();
@@ -681,7 +705,7 @@ static auto drop_old_request(const std::wstring &br) -> void
     if (DeleteFileW(p.c_str()))
         note_async("join.req act=drop_stale req=" + lf_q(req));
 }
-static auto host_do(const std::wstring &br, int kh) -> std::string
+static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std::string
 {
     drop_old_request(br);
     std::string req = first_line(br + L"sx_req.txt");
@@ -706,7 +730,7 @@ static auto host_do(const std::wstring &br, int kh) -> std::string
         std::string log, out, err;
         s2m_wpkg::Frozen f;
         read_file(br + L"quest_log.txt", log);
-        if (!s2m_wpkg::pack_world(br, req, log, std::string(), out, f, err))
+        if (!s2m_wpkg::pack_world(br, req, log, std::string(), out, f, err, hostPos))
         {
             if (g_refused != req)
             {
@@ -721,9 +745,16 @@ static auto host_do(const std::wstring &br, int kh) -> std::string
             return host_status(JoinHostStatus::WriteError);
         }
         g_packed = req;
+        std::string hposLog;
+        if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
+        {
+            char pb[96];
+            std::snprintf(pb, sizeof pb, " hpos=%.0f,%.0f,%.0f", hostPos[0], hostPos[1], hostPos[2]);
+            hposLog = pb;
+        }
         note_async("join.world ok=1 req=" + lf_q(req) + " save=" + f.guid.substr(0, 8) + " hs=" + std::to_string(f.hs) +
                    " kh=" + std::to_string(f.kh) + " cid=" + (f.cid.empty() ? "-" : f.cid) +
-                   " bytes=" + std::to_string(f.size));
+                   " bytes=" + std::to_string(f.size) + hposLog);
         return host_status(JoinHostStatus::PackedWorld, req);
     }
     if (kh < 0)
@@ -767,6 +798,13 @@ static auto host_do(const std::wstring &br, int kh) -> std::string
                                                  " have=" + std::to_string(have) + " kh=" + std::to_string(kh));
         }
         return host_status(JoinHostStatus::ShortLog);
+    }
+    if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
+    {
+        k.hasHostPos = true;
+        k.hostPos[0] = hostPos[0];
+        k.hostPos[1] = hostPos[1];
+        k.hostPos[2] = hostPos[2];
     }
     if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k)))
     {

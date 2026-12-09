@@ -23,7 +23,7 @@ artcool	i	5400			internal	0
 artmute	i	1			internal	0
 artperplayer	i	0			user	1
 artquiet	i	20			internal	0
-artrad	i	2500			internal	0
+artrad	i	3500			internal	0
 artreach	i	600			internal	0
 artsync	i	2			user	1
 autobridge	i	1			internal	0
@@ -259,7 +259,7 @@ hidnpcd	i	0			internal	0
 hidnpchp	i	4999			internal	0
 hidnpcvia	i	1			internal	0
 hostcfg	i	1			internal	0
-hostcoopsave	i	0			internal	0
+hostcoopsave	i	1			user	0
 hostdefault	i	1			internal	0
 hostinvsave	i	1			internal	0
 hotreload	i	0			dev	0
@@ -286,6 +286,7 @@ idropwin	i	6			internal	0
 idropz	i	30			internal	0
 ien	i	1			internal	1
 ienanim	i	1			internal	1
+ienbrkr	i	15000			internal	0
 ienecho	f	10			internal	0
 ienhatch	i	0			internal	1
 ienhold	i	6			internal	0
@@ -297,6 +298,7 @@ ientab	i	1			internal	1
 ientoggle	i	1			internal	1
 inodes	i	4			internal	0
 io20	i	1			internal	0
+iohz	i	30			user	1
 ionly1	i	1			internal	0
 isame	i	0			internal	0
 istate	i	1			internal	1
@@ -488,7 +490,7 @@ netfiles	i	0			dev	0
 netlisten	i	0			user	0
 netlocal	i	0			internal	0
 netlockkeep	i	60			internal	0
-netloop	i	20			internal	0
+netloop	i	10			internal	0
 netloss	f	0			dev	0
 netpeer	s	127.0.0.1			user	0
 netpeerport	i	0			user	0
@@ -676,13 +678,14 @@ pawrlchr	i	1			internal	0
 pawrlhold	i	1			internal	0
 pcompass	i	1			user	0
 pcompexpl	i	1			internal	0
-pcompmark	i	29			user	1
+pcompmark	i	30			user	1
 peerbye	i	1			internal	0
 peerleft	f	60			internal	0
 peerleftmsg	i	10			internal	0
 peersilent	i	10			internal	0
 perfcvar	i	1			user	0
 playergod	i	0			dev	0
+pmapmark	i	0			user	0
 ptake	i	1			internal	1
 pupabpstill	i	1			internal	0
 pupadopt	i	1			internal	0

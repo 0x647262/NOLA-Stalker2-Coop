@@ -1,0 +1,56 @@
+# Client quest.reward deduplicates items already granted by recent _S2C _ItemAdd_ nodes
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+# Build rolling 3s R.snaps baseline on Client
+t 10
+tick
+t 13
+tick
+t 16
+tick
+t 19
+tick
+# Client replays _S2C ItemAdd and gains Gun_Deadeye_HG (+1) and A045D (+5)
+t 20
+applylive W,E05_MQ03_ItemAdd_FaustGun
+inv Gun_Deadeye_HG 1
+inv A045D 5
+# 3s later Host quest.reward arrives: Gun_Deadeye_HGx1 is deduped (+0:dup), A045Dx15 grants only +10
+t 23
+part W 1;E05_MQ03;500;A045Dx15,Gun_Deadeye_HGx1
+tick
+nopart W
+# Delayed reward 11s after _ItemAdd_ (still within 15s window, past 9s snap) still dedupes
+t 26
+tick
+t 29
+tick
+t 30
+applylive W,E06_MQ01_ItemAdd_Medkit
+inv ArmyMedkit 2
+t 32
+tick
+t 35
+tick
+t 38
+tick
+t 41
+part W 2;E06_MQ01;0;ArmyMedkitx2
+tick
+nopart W
+# After 15s with no recent _ItemAdd_, Client grants quest.reward verbatim even if Client looted locally
+t 50
+tick
+t 53
+tick
+t 56
+tick
+t 57
+inv Medkit 1
+t 58
+part W 3;SQ_OTHER;0;Medkitx1
+tick

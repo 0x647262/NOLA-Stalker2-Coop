@@ -20,6 +20,7 @@
 namespace
 {
 constexpr int kMax = 8;
+constexpr int kMaxKeep = 2 * kMax;
 constexpr double kAge = 5.0;
 
 x0::Flag F_mc("corpsemc");
@@ -58,6 +59,13 @@ volatile LONG64 g_ring = 0;
 long long g_logHeld = -1;
 bool g_capLogged = false;
 thread_local alignas(16) uint8_t g_scratch[0x400];
+
+SRWLOCK g_keepLk = SRWLOCK_INIT;
+uint32_t g_keep[kMaxKeep] = {};
+size_t g_keepN = 0;
+volatile LONG g_keepOn = 0;
+volatile LONG64 g_keepHeld = 0;
+long long g_logKeepHeld = -1;
 
 bool corpse_seh(int64_t u, cgcmc::P &p)
 {
@@ -208,12 +216,45 @@ int centres(cgcmc::P *cs)
     return n;
 }
 
+bool unit_uid_seh(int64_t u, uint32_t &uid)
+{
+    __try
+    {
+        uid = *reinterpret_cast<const volatile uint32_t *>(u + 0x10) & 0x7ffffffu;
+        return uid != 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+bool is_keep_uid(int64_t unit)
+{
+    if (!g_keepOn)
+        return false;
+    uint32_t uid = 0;
+    if (!unit_uid_seh(unit, uid))
+        return false;
+    AcquireSRWLockShared(&g_keepLk);
+    bool hit = cgcmc::has_keep_uid(g_keep, g_keepN, uid);
+    ReleaseSRWLockShared(&g_keepLk);
+    return hit;
+}
+
 uint64_t __fastcall far_detour(int64_t unit, float k)
 {
     if (unit)
         s2m_alife_disarm_unit(reinterpret_cast<void *>(unit), "0x221f7d8");
     uint64_t r = reinterpret_cast<FarFn>(g_ftramp)(unit, k);
-    if (!g_aon || !unit || !(r & 0xff))
+    if (!unit || !(r & 0xff))
+        return r;
+    if (is_keep_uid(unit))
+    {
+        InterlockedIncrement64(&g_keepHeld);
+        return r & ~0xffull;
+    }
+    if (!g_aon)
         return r;
     cgcmc::P u;
     if (!pos_seh(unit, u))
@@ -375,7 +416,7 @@ void feed()
     bool guard = x0::fi("alifenull", 1) == 1;
     if (((on && n > 0) || guard) && !install())
         on = false;
-    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard) && !install_alife())
+    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard || g_keepOn != 0) && !install_alife())
         al = false;
     if (!on && !al)
         n = 0;
@@ -409,9 +450,9 @@ void report()
         return;
     cap_log();
     double now = x0::now();
-    long long t = (long long)g_tests, k = (long long)g_kept, h = (long long)g_held;
+    long long t = (long long)g_tests, k = (long long)g_kept, h = (long long)g_held, kh = (long long)g_keepHeld;
     int n = g_n;
-    if (k == g_logKept && h == g_logHeld && n == g_logN && !g_aon)
+    if (k == g_logKept && h == g_logHeld && kh == g_logKeepHeld && n == g_logN && !g_aon)
         return;
     if (now - g_logAt < 30 && n == g_logN)
         return;
@@ -421,13 +462,14 @@ void report()
         int_seh(reinterpret_cast<const uint8_t *>(ring + 0x54), online);
     int_seh(exe() + 0x9eda13c, cap);
     x0::logf("cgc.corpsemc_stat remotes=%d tests=%lld tests_d=%lld kept=%lld kept_d=%lld alifemc=%d held=%lld "
-             "passes=%lld brought=%lld online=%d cap=%d",
-             n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, (long long)g_passes, (long long)g_brought, online,
-             cap);
+             "keep_held=%lld passes=%lld brought=%lld online=%d cap=%d",
+             n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, kh, (long long)g_passes, (long long)g_brought,
+             online, cap);
     g_logAt = now;
     g_logTests = t;
     g_logKept = k;
     g_logHeld = h;
+    g_logKeepHeld = kh;
     g_logN = n;
 }
 
@@ -452,6 +494,18 @@ bool raw_seh(float &r, float &k)
     }
 }
 } // namespace
+
+void cgcmc::set_keep_uids(const uint32_t *uids, size_t n)
+{
+    uint32_t tmp[kMaxKeep];
+    size_t cnt = cgcmc::store_keep_uids(tmp, kMaxKeep, uids, n);
+    AcquireSRWLockExclusive(&g_keepLk);
+    for (size_t i = 0; i < cnt; i++)
+        g_keep[i] = tmp[i];
+    g_keepN = cnt;
+    ReleaseSRWLockExclusive(&g_keepLk);
+    InterlockedExchange(&g_keepOn, cnt > 0 ? 1 : 0);
+}
 
 bool cgcmc::online_radius(float &r, float &k)
 {

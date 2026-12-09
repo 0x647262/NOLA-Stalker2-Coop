@@ -2527,10 +2527,7 @@ bool World::ien_break(const std::string &k, double now, ListOnce *list)
         env_.log(fmt("world.ien_break_replay ok=%d key=%s cls=%s broken=%s", rok ? 1 : 0, k.c_str(),
                      env_.class_name(hit).c_str(), have_rb ? (rb ? "1" : "0") : "nil"));
         if (have_rb && rb)
-        {
-            env_.call(hit, "StateChange", {});
             return true;
-        }
     }
     if (!(got && cur_broken))
         ok = env_.call(hit, "SetBroken", {Arg::boolean(true)});
@@ -2550,6 +2547,8 @@ void World::ien_scan(double now, const Vec3 &lpos)
     I.list_at = now;
     double rr = env_.flag("ienr", 2500);
     double r2 = rr * rr;
+    double brr = std::max(rr, env_.flag("ienbrkr", 15000));
+    double br2 = brr * brr;
     std::vector<Ref> objs;
     env_.list_class("InteractableObject", objs);
     bool keyfix = env_.flag("keyfix", 0) == 1;
@@ -2561,7 +2560,8 @@ void World::ien_scan(double now, const Vec3 &lpos)
         Vec3 q;
         if (!env_.location(o, q))
             continue;
-        if (d2xy(q, lpos) > r2)
+        double d2 = d2xy(q, lpos);
+        if (d2 > br2)
             continue;
         if (qobj::skip_sync(qobj_on(), env_.quest_obj(o)))
             continue;
@@ -2591,6 +2591,8 @@ void World::ien_scan(double now, const Vec3 &lpos)
                              [&] { return "world.ien_unbreak why=one_way key=" + k; });
         if (has_br)
             I.bseen[k] = br;
+        if (d2 > r2)
+            continue;
         auto sit = I.seen.find(k);
         if (sit == I.seen.end())
         {

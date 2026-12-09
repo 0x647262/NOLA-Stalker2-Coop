@@ -13,6 +13,7 @@ constexpr int kMaxDead = 64;
 constexpr uint8_t kExplored = 3;
 constexpr uint32_t kUidBase = 0x0BB00000u;
 constexpr uint32_t kDeadUidBase = 0x0BB10000u;
+constexpr uint32_t kMapUidBase = 0x0BB20000u;
 constexpr uint32_t kUidNoObject = 0x8000000u;
 constexpr uint32_t kUidReserved = 0xfffffff0u;
 constexpr double kDeadNativeDedupeCm = 200.0;
@@ -61,6 +62,22 @@ inline int dead_slot_of(int32_t uid)
     return is_dead_synthetic(uid) ? static_cast<int>(static_cast<uint32_t>(uid) - kDeadUidBase) : -1;
 }
 
+inline int32_t map_uid_for(int view)
+{
+    return static_cast<int32_t>(kMapUidBase + static_cast<uint32_t>(view));
+}
+
+inline bool is_map_synthetic(uint32_t uid)
+{
+    return uid >= kMapUidBase && uid < kMapUidBase + static_cast<uint32_t>(kViews);
+}
+
+inline int map_view_of(int32_t uid)
+{
+    uint32_t u = static_cast<uint32_t>(uid);
+    return is_map_synthetic(u) ? static_cast<int>(u - kMapUidBase) : -1;
+}
+
 inline int grid_axis(double v)
 {
     int i = static_cast<int>(v / kGridCell);
@@ -82,6 +99,11 @@ inline bool cell_valid(uint32_t c)
 inline uint8_t marker_type(int v)
 {
     return (v >= 1 && v <= 35) ? static_cast<uint8_t>(v) : kPartyLeader;
+}
+
+inline uint8_t map_marker_type(int v)
+{
+    return (v >= 1 && v <= 35) ? static_cast<uint8_t>(v) : 0;
 }
 
 inline uint8_t fade_byte(bool on, uint8_t mark = kPartyLeader)

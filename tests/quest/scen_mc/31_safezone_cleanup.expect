@@ -1,0 +1,63 @@
+CMD role client
+CMD pawn 7
+CMD t 100
+CMD apply W,E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+RET true nil cutscene_safezone_no_catchup
+CMD apply W,E05_MQ04_Spawn_SafeZone_Forestry
+STUB aa XStartQuestNodeBySID E05_MQ04_Spawn_SafeZone_Forestry_S2C
+RET true true node:E05_MQ04_Spawn_SafeZone_Forestry_S2C
+CMD applylive W,E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene
+STUB aa XStartQuestNodeBySID E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene_S2C
+RET true true node:E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene_S2C
+CMD applylive W,E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1
+STUB aa XStartQuestNodeBySID E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1_S2C
+RET true true node:E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1_S2C
+CMD part V 1,1,c,1
+CMD tick
+LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+CMD part V 0,1,c,0
+CMD tick
+STUB aa XEndQuestNodeBySID E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene_S2C
+LOG quest.safezone_end ok=1 sid=E05_MQ03_Spawn_BP_SafeZone_E05_MQ03_Cutscene why=cutscene_end
+CMD applylive W,E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene
+STUB aa XStartQuestNodeBySID E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene_S2C
+RET true true node:E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene_S2C
+CMD busy cinematic
+CMD tick
+CMD busy -
+CMD tick
+STUB aa XEndQuestNodeBySID E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene_S2C
+LOG quest.safezone_end ok=1 sid=E11_MQ01_SpawnObjectNPCMonster_BP_SafeZone_Cutscene why=cutscene_end
+CMD applylive J,E05_MQ04,Stage1,Finish,E05_MQ04_Stg1
+STUB aa XStartQuestNodeBySID E05_MQ04_Stg1_S2C
+RET true true node:E05_MQ04_Stg1_S2C
+CMD applylive J,E05_MQ04,-,Finish,E05_MQ04_End
+STUB aa XStartQuestNodeBySID E05_MQ04_End_S2C
+STUB aa XEndQuestNodeBySID E05_MQ04_Spawn_SafeZone_Forestry_S2C
+LOG quest.safezone_end ok=1 sid=E05_MQ04_Spawn_SafeZone_Forestry why=quest_end
+RET true true node:E05_MQ04_End_S2C
+CMD applylive W,E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene
+STUB aa XStartQuestNodeBySID E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene_S2C
+RET true true node:E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene_S2C
+CMD applylive J,E02_MQ03,-,Fail,-
+STUB dk XDKFinishQuest E02_MQ03 false
+STUB aa XEndQuestNodeBySID E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene_S2C
+LOG quest.safezone_end ok=1 sid=E02_MQ03_C05_Spawn_SafeZone_PripoyCutscene why=quest_end
+RET true true nil
+CMD applylive J,E04_MQ01,-,Finish,E04_MQ01_End
+STUB aa XStartQuestNodeBySID E04_MQ01_End_S2C
+RET true true node:E04_MQ01_End_S2C
+CMD applylive W,E09_MQ01_Spawn_SafeZone_1
+STUB aa XStartQuestNodeBySID E09_MQ01_Spawn_SafeZone_1_S2C
+RET true true node:E09_MQ01_Spawn_SafeZone_1_S2C
+CMD reset
+CMD applylive J,E09_MQ01,-,Cancel,-
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+STUB dk XDKFinishQuest E09_MQ01 false
+RET true true nil

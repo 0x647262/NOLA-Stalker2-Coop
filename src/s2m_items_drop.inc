@@ -771,6 +771,39 @@ void dropClaim(DLoc& L, double now)
     }
     D.cl.push_back(C);
 }
+bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, double now)
+{
+    if (!g_st || !FON("idrop")) return false;
+    Drop& D = S().drop;
+    if (D.loc.empty()) return false;
+    size_t bestIdx = D.loc.size();
+    double bestD = 0;
+    bool bestExactMesh = false;
+    const V3 pos{x, y, z};
+    for (size_t i = 0; i < D.loc.size(); ++i)
+    {
+        const DLoc& L = D.loc[i];
+        if (!L.wait || L.o || L.gone || L.id.empty()) continue;
+        if (!L.mesh.empty() && L.mesh != mesh) continue;
+        double dxy = std::sqrt(sq(x - L.p.x) + sq(y - L.p.y));
+        double d3 = dDist(pos, L.p);
+        if (dxy > 250.0 || d3 > 300.0) continue;
+        bool exactMesh = !L.mesh.empty() && L.mesh == mesh;
+        if (bestIdx == D.loc.size() || (exactMesh && !bestExactMesh) || (exactMesh == bestExactMesh && d3 < bestD))
+        {
+            bestIdx = i;
+            bestD = d3;
+            bestExactMesh = exactMesh;
+        }
+    }
+    if (bestIdx == D.loc.size()) return false;
+    DLoc L = D.loc[bestIdx];
+    dropClaim(L, now);
+    D.loc.erase(D.loc.begin() + (long)bestIdx);
+    if (actor) D.done[actor] = now;
+    LOG(sf("drop.claim_pending id=%s mesh=%s dist_cm=%.0f", L.id.c_str(), mesh.c_str(), bestD));
+    return true;
+}
 bool dClaimHas(const std::string& id)
 {
     for (auto& c : S().drop.cl) if (c.id == id) return true;
@@ -834,20 +867,29 @@ void dropGone(Obj pw, double now)
 }
 bool dropBind(DLoc& L)
 {
+    Drop& D = S().drop;
     Obj found = 0;
     double bd = 0;
+    bool foundMesh = false;
     for (Obj o : E().all("BP_StaticItemContainer_C"))
     {
-        if (!VAL(o) || dropHas(o)) continue;
+        if (!VAL(o) || dropHas(o) || D.done.count(o)) continue;
         bool h = false;
         if (E().hidden(o, h) && h) continue;
         V3 q;
         if (!dFar(o, q)) continue;
         if (L.before.count(dKey(o))) continue;
         double d = std::sqrt(sq(q.x - L.p.x) + sq(q.y - L.p.y));
-        if (d > 250 || (found && d >= bd)) continue;
+        if (d > 250) continue;
+        bool mMatch = !L.mesh.empty() && meshOf(o) == L.mesh;
+        if (found)
+        {
+            if (foundMesh && !mMatch) continue;
+            if (foundMesh == mMatch && d >= bd) continue;
+        }
         found = o;
         bd = d;
+        foundMesh = mMatch;
     }
     if (!found) return false;
     L.o = found;
@@ -1004,13 +1046,8 @@ void dropSync(Obj pw, double now)
             }
             L.wait = true;
             L.spawnT = now;
-            L.nextT = now + 0.4;
+            L.nextT = now;
             D.nSpawn += 1;
-        }
-        else
-        {
-            if (now < L.nextT) continue;
-            L.nextT = now + 0.4;
         }
         if (dropBind(L)) continue;
         if (now - L.spawnT > 5)

@@ -54,4 +54,4 @@ h MYQI ANCQ04_LokotPDA*3 EchoE01*1
 c1 MYQI ANCQ04_LokotPDA*3 EchoE01*1
 h INV BP_AI_Human_C_7 ANCQ01_VadaHvorostPDA*1
 c1 INV BP_AI_Human_C_7 ANCQ01_VadaHvorostPDA*1
-X1 h #K:#X:qg@wBP_AI_Human_C@520,30,1;EchoE01;1;1;h.1|qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;1;1;c1.1|qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;2;3;c1.2|BP_AI_Human_C@520,30,1#C:BP_AI_Human_C_7@5200,300,10
+X1 h #K:#C:BP_AI_Human_C_7@5200,300,10

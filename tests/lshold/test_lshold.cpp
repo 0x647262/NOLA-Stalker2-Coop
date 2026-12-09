@@ -335,6 +335,112 @@ int main()
         check(!lsh::override_pos_ok(in), "M5.1 override_pos: z > kztop rejected");
     }
 
+    // #16a: prefetch_valid window
+    check(lsh::prefetch_valid("91760000000001", 100.0, 108.5), "#16a prefetch valid within 30s");
+    check(lsh::prefetch_valid("91760000000001", 100.0, 129.9), "#16a prefetch valid at 29.9s");
+    check(!lsh::prefetch_valid("91760000000001", 100.0, 130.0), "#16a prefetch expired at 30.0s");
+    check(!lsh::prefetch_valid("", 100.0, 101.0), "#16a empty prefetch id rejected");
+    check(!lsh::prefetch_valid("91760000000001", 105.0, 100.0), "#16a negative prefetch age rejected");
+
+    // #16c: wpkg optional host_pos round-trip & backward compatibility
+    {
+        s2m_wpkg::Pkg p;
+        p.id = "91760000000099";
+        p.guid = "0123456789ABCDEF0123456789ABCDEF";
+        p.cid = "campA";
+        p.kh = 5;
+        p.hs = 2;
+        p.ap = "#S2CA 1 campA\nW\tcampA\n5\tQ1\n";
+        p.data = "PAYLOAD_BYTES_12345";
+        p.hasHostPos = true;
+        p.hostPos[0] = 405000.5f;
+        p.hostPos[1] = 540100.0f;
+        p.hostPos[2] = 1200.5f;
+        std::string blob = s2m_wpkg::pack(p);
+        s2m_wpkg::Pkg out;
+        std::string err;
+        check(s2m_wpkg::parse(blob, out, err) && out.hasHostPos && std::fabs(out.hostPos[0] - 405000.5f) < 0.2f &&
+                  std::fabs(out.hostPos[1] - 540100.0f) < 0.2f && std::fabs(out.hostPos[2] - 1200.5f) < 0.2f,
+              "#16c wpkg host_pos round-trip");
+        p.hasHostPos = false;
+        std::string blobOld = s2m_wpkg::pack(p);
+        s2m_wpkg::Pkg outOld;
+        check(blobOld.find(" hpos=") == std::string::npos && s2m_wpkg::parse(blobOld, outOld, err) &&
+                  !outOld.hasHostPos,
+              "#16c wpkg without host_pos omits hpos and parses hasHostPos=false");
+    }
+
+    // #16c: leashm spawn rule (live host vs pkg host_pos fallback, within-leash vs out-of-leash)
+    {
+        lsh::SpawnPosInput sp;
+        sp.hasHostLive = true;
+        sp.hostLive[0] = 100000.0;
+        sp.hostLive[1] = 200000.0;
+        sp.hostLive[2] = 500.0;
+        sp.hasHostPkg = true;
+        sp.hostPkg[0] = 90000.0;
+        sp.hostPkg[1] = 190000.0;
+        sp.hostPkg[2] = 400.0;
+        sp.sameCampaign = true;
+        sp.hasClientPos = true;
+        sp.clientPos[0] = 110000.0; // 100 m east of hostLive (within 350 m leash)
+        sp.clientPos[1] = 200000.0;
+        sp.clientPos[2] = 510.0;
+        sp.leashM = 350.0;
+        auto r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "client_leash" && std::fabs(r.pos[0] - 110000.0f) < 0.5f &&
+                  std::fabs(r.pos[1] - 200000.0f) < 0.5f && std::fabs(r.pos[2] - 510.0f) < 0.5f &&
+                  std::fabs(r.distM - 100.0) < 0.1,
+              "#16c same campaign within leash keeps client saved coords");
+
+        // Exact boundary (350 m = 35000 cm) still keeps client coords
+        sp.clientPos[0] = 135000.0;
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "client_leash" && std::fabs(r.pos[0] - 135000.0f) < 0.5f,
+              "#16c exact 350 m boundary keeps client saved coords");
+
+        // Out of leash (351 m > 350 m) patches to Host live coords
+        sp.clientPos[0] = 135100.0;
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "host_live" && std::fabs(r.pos[0] - 100000.0f) < 0.5f &&
+                  std::fabs(r.pos[1] - 200000.0f) < 0.5f && std::fabs(r.pos[2] - 500.0f) < 0.5f,
+              "#16c out of leash (351 m) patches to host live coords");
+
+        // Cold join (no live host snapshot) falls back to package host_pos and applies leashm
+        sp.hasHostLive = false;
+        sp.clientPos[0] = 95000.0; // 50 m from hostPkg (90000, 190000) -> 111.8 m <= 350 m
+        sp.clientPos[1] = 200000.0;
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "client_leash" && std::fabs(r.pos[0] - 95000.0f) < 0.5f,
+              "#16c cold join with pkg host_pos within leash keeps client coords");
+
+        sp.clientPos[0] = 200000.0; // 1100 m away from hostPkg -> out of leash -> host_pkg
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "host_pkg" && std::fabs(r.pos[0] - 90000.0f) < 0.5f &&
+                  std::fabs(r.pos[1] - 190000.0f) < 0.5f && std::fabs(r.pos[2] - 400.0f) < 0.5f,
+              "#16c cold join out of leash patches to pkg host_pos");
+
+        // Different campaign ignores client coords even if 10 m away
+        sp.sameCampaign = false;
+        sp.clientPos[0] = 91000.0;
+        sp.clientPos[1] = 190000.0;
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "host_pkg" && std::fabs(r.pos[0] - 90000.0f) < 0.5f,
+              "#16c different campaign patches to host_pkg even if close");
+
+        // No valid client coords patches to host
+        sp.sameCampaign = true;
+        sp.hasClientPos = false;
+        r = lsh::decide_spawn_pos(sp);
+        check(r.hasPos && std::string(r.src) == "host_pkg" && std::fabs(r.pos[0] - 90000.0f) < 0.5f,
+              "#16c missing client coords patches to host_pkg");
+
+        // Neither live nor pkg host pos -> no override
+        sp.hasHostPkg = false;
+        r = lsh::decide_spawn_pos(sp);
+        check(!r.hasPos && std::string(r.src) == "none", "#16c no host pos -> no override");
+    }
+
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

@@ -8,6 +8,7 @@
 #include "s2m_bodies_logic.h"
 #include "s2m_bodies_ro.h"
 #include "s2m_avbones_logic.h"
+#include "s2m_cgcmc_logic.h"
 #include "s2m_equip_parse.h"
 #include "s2m_ixtap.h"
 
@@ -547,6 +548,8 @@ struct Body
     std::vector<uint64_t> ladHid;
     Pm pm;
     bool wd = false, wdOut = false, wdGod = false;
+    bool sleepAnim = false, sleepFail = false;
+    Ref sleepMon;
     Ref wdFor;
     int wdTry = 0;
     double wdAt = 0, wwAt = 0;
@@ -782,6 +785,21 @@ Pl &VW(int v)
 {
     return S().pl[v >= 0 && v < x0::kMaxClients ? v : 0];
 }
+void publish_keep_uids()
+{
+    uint32_t uids[cgcmc::kMaxKeepUids];
+    size_t n = 0;
+    const St &st = S();
+    for (int v = 0; v < x0::kMaxClients && n < cgcmc::kMaxKeepUids; ++v)
+    {
+        const Pl &pl = st.pl[v];
+        if (has(pl.pup.pawn) && pl.pup.uid && *pl.pup.uid > 0 && n < cgcmc::kMaxKeepUids)
+            uids[n++] = static_cast<uint32_t>(*pl.pup.uid);
+        if (has(pl.tgt.pawn) && pl.tgt.uid && *pl.tgt.uid > 0 && n < cgcmc::kMaxKeepUids)
+            uids[n++] = static_cast<uint32_t>(*pl.tgt.uid);
+    }
+    cgcmc::set_keep_uids(uids, n);
+}
 struct CvScope
 {
     int was;
@@ -885,6 +903,10 @@ std::optional<std::string> rpart(const char *tag)
 std::optional<std::string> remote_life()
 {
     return lg::remote_life(rpart("L"));
+}
+bool remote_sleeping()
+{
+    return lg::remote_sleeping(rpart("SL"));
 }
 bool remote_down()
 {
@@ -1170,6 +1192,9 @@ void drop_body(Body &B)
     B.pm = Pm{};
     B.wdFor.reset();
     B.wd = false;
+    B.sleepAnim = false;
+    B.sleepFail = false;
+    B.sleepMon.reset();
     B.lnFor.reset();
     B.vzMesh.reset();
     B.vzOn = false;
@@ -1177,6 +1202,7 @@ void drop_body(Body &B)
     B.yawF.reset();
     B.yawSent.reset();
     B.yawFor.reset();
+    publish_keep_uids();
 }
 
 int quests_pending_seh(const uint8_t *p)
@@ -1457,6 +1483,10 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.wrlUntil = 0;
         P.ref.reset();
         P.uid = guid_of(best);
+        P.sleepAnim = false;
+        P.sleepFail = false;
+        P.sleepMon.reset();
+        publish_keep_uids();
         P.pendSeen.clear();
         if (!isPup)
             hide_actor(best, true);
@@ -1726,7 +1756,11 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
         P.uid.reset();
         P.hidden = false;
         P.closeHide = false;
+        P.sleepAnim = false;
+        P.sleepFail = false;
+        P.sleepMon.reset();
         P.tgtNoColl = false;
+        publish_keep_uids();
         P.eqStr.reset();
         P.armorGen.clear();
         P.armorKey.clear();
@@ -3638,12 +3672,12 @@ void pup_move(Body &P, double vx, double vy, double speed, double now, const lg:
     if (!P.nsYaw && P.yaw && !yaw_frame(P, now))
         set_yaw(P.pawn, *P.yaw);
     pa_lean(P, now);
-    if (clips && valid(ai) && !P.wd)
+    if (clips && valid(ai) && !P.wd && !P.sleepAnim)
     {
         if (FL("pupanim", 0) == 1)
             pa_clips(P, Q, ai, speed, vx, vy, r);
     }
-    else if (Q.clip)
+    else if (Q.clip && !P.sleepAnim)
         pm_clip_stop(Q, ai);
 }
 
@@ -3690,10 +3724,14 @@ bool pup_recycle(const char *why)
     P.abpFor.reset();
     P.naFor.reset();
     P.uid.reset();
+    P.sleepAnim = false;
+    P.sleepFail = false;
+    P.sleepMon.reset();
     P.pm = Pm{};
     P.pmW.reset();
     P.pos = lg::PupPos{};
     P.retryAt = now + 2;
+    publish_keep_uids();
     return ok;
 }
 bool pfx_tick(Body &P, double speed, double now)
@@ -4476,7 +4514,11 @@ int wd_state(const Ref &pawn)
 bool pup_god(Body &P, bool on)
 {
     if (!P.uid)
+    {
         P.uid = guid_of(P.pawn);
+        if (P.uid)
+            publish_keep_uids();
+    }
     Ref b = x0::first_of(L"CustomConsoleManagerBuild");
     bool ok = P.uid && valid(b) &&
               Call(b, L"XSetEntityUnkillableByUID").i(L"EntityUID", *P.uid).b(L"bGodModeState", on).run();
@@ -4582,6 +4624,75 @@ void pup_down(Body &P, bool down, const char *why, double now)
     P.wdTry++;
     P.wdAt = now + 0.5;
     LOG(fmt("body.puppet_wake_try ok=%d prev_state=%d try=%d", ok ? 1 : 0, st, P.wdTry));
+}
+
+void pup_sleep(Body &P, bool want)
+{
+    if (!want)
+    {
+        P.sleepFail = false;
+        if (!P.sleepAnim)
+            return;
+        if (valid(P.pawn))
+        {
+            Ref ai = pm_ai(P);
+            if (valid(ai) && valid(P.sleepMon))
+                Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.25f).o(L"Montage", P.sleepMon).run();
+        }
+        P.pm.clip.reset();
+        P.pm.mon.reset();
+        P.pm.clipAI = 0;
+        P.sleepAnim = false;
+        P.sleepMon.reset();
+        LOG("body.puppet_sleep act=stop");
+        return;
+    }
+    if (!valid(P.pawn))
+        return;
+    Ref ai = pm_ai(P);
+    if (!valid(ai))
+        return;
+    if (P.sleepAnim && valid(P.sleepMon))
+    {
+        Call isP(ai, L"Montage_IsPlaying");
+        isP.o(L"Montage", P.sleepMon);
+        if (isP.run() && isP.rb())
+            return;
+    }
+    static constexpr std::string_view kSleepMon =
+        "/Game/_STALKER2/Animations/Characters/AnimSequences/bh/contextual/lie_bed/MG_tp_bs.MG_tp_bs";
+    Ref mon = valid(P.sleepMon) ? P.sleepMon : seq_asset(kSleepMon);
+    bool ok = false;
+    if (valid(mon))
+    {
+        Call play(ai, L"Montage_Play");
+        play.o(L"MontageToPlay", mon)
+            .f(L"InPlayRate", 1.0f)
+            .i(L"ReturnValueType", 0)
+            .f(L"InTimeToStartMontageAt", 0.0f)
+            .b(L"bStopAllMontages", true);
+        ok = play.run() && play.rf() > 0.0f;
+        if (ok)
+        {
+            Call(ai, L"Montage_JumpToSection").n(L"SectionName", L"idle_a").o(L"Montage", mon).run();
+            P.sleepMon = mon;
+            P.pm.clip.reset();
+            P.pm.mon.reset();
+            P.pm.clipAI = 0;
+        }
+    }
+    if (ok)
+    {
+        if (!P.sleepAnim)
+            LOG("body.puppet_sleep act=start ok=1");
+        P.sleepAnim = true;
+        P.sleepFail = false;
+    }
+    else if (!P.sleepFail)
+    {
+        LOG("body.puppet_sleep act=start ok=0");
+        P.sleepFail = true;
+    }
 }
 
 std::optional<double> vz_trace(double x, double y, double z0, double z1)
@@ -5152,7 +5263,8 @@ void pup_tick()
         {
             LOG("body.puppet_drop why=invalid_pawn");
             pup_recycle("invalid_pawn");
-            body_lost();
+            if (!valid(local_pawn()))
+                body_lost();
         }
         if (FL("avatar", 1) == 1 && now - r.recv < 5)
             pup_spawn(P, r, lp, now, "Nola_RemotePlayer", 90000, 1e9, "puppet");
@@ -5171,11 +5283,14 @@ void pup_tick()
     }
     else
         P.wdDeadAt = -1;
+    const bool dn = life && *life == "w";
     const double dxy = std::hypot(lp.x - r.x, lp.y - r.y);
     const double dz = std::fabs(lp.z - r.z);
-    if (!P.closeHide && dxy < 45.0 && dz < 120.0)
+    if (dn)
+        P.closeHide = false;
+    else if (!P.closeHide && dxy < 25.0 && dz < 120.0)
         P.closeHide = true;
-    else if (P.closeHide && (dxy > 65.0 || dz > 140.0))
+    else if (P.closeHide && (dxy > 40.0 || dz > 140.0))
         P.closeHide = false;
     const bool cine = any_cine();
     bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || cine || P.closeHide;
@@ -5186,7 +5301,6 @@ void pup_tick()
         LOG(std::string("body.puppet_hide ok=") + tf(ok) + " hidden=" + tf(away));
     }
     {
-        bool dn = life && *life == "w";
         const char *why = FL("downanim", 1) != 1   ? "downanim_off"
                           : (life && *life == "d") ? "dead"
                           : age > 5                ? "stale_remote"
@@ -5196,6 +5310,7 @@ void pup_tick()
                                                    : "revived";
         pup_down(P, dn && !away, why, now);
     }
+    pup_sleep(P, remote_sleeping() && !dn && !away);
     pup_diag(away ? ((life && *life == "d") ? "dead" : cine ? "cine" : P.closeHide ? "overlap" : "away") : "puppet");
     if (away)
     {
@@ -5513,7 +5628,11 @@ void tgt_tick()
         T.godAt = now + 5;
         bool ok = false;
         if (!T.uid)
+        {
             T.uid = guid_of(T.pawn);
+            if (T.uid)
+                publish_keep_uids();
+        }
         if (T.uid)
         {
             Ref b = x0::first_of(L"CustomConsoleManagerBuild");
@@ -6301,11 +6420,16 @@ void abp_guard()
                 P.pawn.reset();
                 P.path.reset();
                 P.state.reset();
+                P.uid.reset();
                 P.hidden = false;
                 P.closeHide = false;
+                P.sleepAnim = false;
+                P.sleepFail = false;
+                P.sleepMon.reset();
                 P.tgtNoColl = false;
                 P.abpFor.reset();
                 P.retryAt = now + 2;
+                publish_keep_uids();
                 body_lost();
             }
             else if (role == "target")
@@ -6313,9 +6437,11 @@ void abp_guard()
                 pup_flash_reset(T);
                 T.pawn.reset();
                 T.path.reset();
+                T.uid.reset();
                 T.setup = false;
                 T.tgtNoColl = false;
                 T.retryAt = now + 2;
+                publish_keep_uids();
                 body_lost();
             }
             LOG(fmt("body.abp_recycle ok=%s role=%s obj=%s n=%d cap=%d win_s=600", tf(okD), role.c_str(),
@@ -6446,7 +6572,11 @@ void pup_ai()
     P.abpFor.reset();
     P.naFor.reset();
     P.uid.reset();
+    P.sleepAnim = false;
+    P.sleepFail = false;
+    P.sleepMon.reset();
     P.retryAt = now + 2;
+    publish_keep_uids();
     body_lost();
     Wp.hasBody = false;
     Wp.t0.reset();
@@ -6595,6 +6725,7 @@ void tick1000()
     }
     anim_fix();
     off_tick();
+    publish_keep_uids();
     {
         HlStat &h = S().hl;
         double now = x0::now();

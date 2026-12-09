@@ -384,6 +384,7 @@ struct Loot
     double xAt = 0;
     double xWinAt = -1e9;
     std::string xCached;
+    std::deque<std::pair<std::string, double>> xUrgent;
     long long xBatches = 0;
     long long xSuppressed = 0;
     size_t xPeakBytes = 0;
@@ -596,6 +597,7 @@ struct Ap
     std::map<int, std::pair<int, double>> myPend;
     std::map<std::string, ApTrack> track;
     std::map<std::string, Obj> hid;
+    std::map<std::string, double> origZ;
     std::map<std::string, std::map<std::string, std::vector<bool>>> was;
     double at = 0, quiet = 0;
     std::optional<V3> pp;
@@ -1913,7 +1915,31 @@ bool takenAdd(const std::string &key)
     T.list.push_back(key);
     ++T.gen;
     if (HOST())
+    {
         E().appendText("taken.txt", key + "\n");
+        if (T.loaded)
+        {
+            Loot &L = S().loot;
+            const double expAt = NOW() + 2.5;
+            bool dup = false;
+            for (auto &u : L.xUrgent)
+            {
+                if (u.first == key)
+                {
+                    u.second = expAt;
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup)
+            {
+                if (L.xUrgent.size() >= 32)
+                    L.xUrgent.pop_front();
+                L.xUrgent.emplace_back(key, expAt);
+            }
+            L.xWinAt = -1e9;
+        }
+    }
     LOGD("items.taken_add key=" + lf_q(key) + " total=" + std::to_string(T.list.size()));
     return true;
 }
@@ -1923,6 +1949,7 @@ bool takenHas(const std::string &k)
 }
 bool dropHas(Obj o);
 bool dropSeen(Obj o);
+bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, double now);
 void dropClear(const char *why);
 void qgReset(const char *why);
 void gClear();
@@ -1946,6 +1973,7 @@ void tkReset(const std::string &why)
     st.loot.xi = 0;
     st.loot.xWinAt = -1e9;
     st.loot.xCached.clear();
+    st.loot.xUrgent.clear();
     st.loot.given.clear();
     st.loot.qkeep.clear();
     qgReset(why.c_str());
@@ -2335,9 +2363,10 @@ std::string lootOutI()
     {
         auto &TL = st.tk.list;
         std::string cid = E().campaign();
-        if (cid.empty() && TL.empty())
+        if (cid.empty() && TL.empty() && L.xUrgent.empty())
         {
             L.xCached.clear();
+            L.xUrgent.clear();
             L.xWinAt = -1e9;
         }
         else
@@ -2356,24 +2385,61 @@ std::string lootOutI()
                     bytes += cp.size();
                     part.push_back(std::move(cp));
                 }
-                if (!TL.empty())
+                std::set<std::string> included;
+                long long emitted = 0;
+                for (auto it = L.xUrgent.begin(); it != L.xUrgent.end();)
+                {
+                    if (now >= it->second)
+                        it = L.xUrgent.erase(it);
+                    else
+                        ++it;
+                }
+                std::vector<std::pair<std::string, double>> requeue;
+                while (!L.xUrgent.empty())
+                {
+                    const auto &u = L.xUrgent.front();
+                    if (included.count(u.first))
+                    {
+                        requeue.push_back(std::move(L.xUrgent.front()));
+                        L.xUrgent.pop_front();
+                        continue;
+                    }
+                    size_t add = (part.empty() ? 0 : 1) + u.first.size();
+                    if (emitted > 0 && bytes + add > kXMaxBytes)
+                        break;
+                    bytes += add;
+                    part.push_back(u.first);
+                    included.insert(u.first);
+                    ++emitted;
+                    requeue.push_back(std::move(L.xUrgent.front()));
+                    L.xUrgent.pop_front();
+                }
+                for (auto &u : requeue)
+                    L.xUrgent.push_back(std::move(u));
+                if (!TL.empty() && emitted < 4)
                 {
                     long long n = (long long)TL.size();
                     if (L.xi < 0 || L.xi >= n)
                         L.xi = 0;
-                    long long emitted = 0;
-                    long long maxTake = std::min<long long>(4, n);
-                    for (long long i = 0; i < maxTake; ++i)
+                    long long stepped = 0;
+                    for (long long i = 0; i < n && emitted < 4; ++i)
                     {
                         const std::string &ent = TL[(size_t)((L.xi + i) % n)];
+                        if (included.count(ent))
+                        {
+                            ++stepped;
+                            continue;
+                        }
                         size_t add = (part.empty() ? 0 : 1) + ent.size();
                         if (emitted > 0 && bytes + add > kXMaxBytes)
                             break;
                         bytes += add;
                         part.push_back(ent);
+                        included.insert(ent);
                         ++emitted;
+                        ++stepped;
                     }
-                    L.xi = (L.xi + emitted) % n;
+                    L.xi = (L.xi + stepped) % n;
                 }
                 L.xCached = part.empty() ? std::string() : ("#X:" + join(part, "|"));
                 L.xWinAt = now;
@@ -2636,19 +2702,20 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
             auto u = G.gone.find(a.local);
             if (u != G.gone.end())
             {
-                if (gDist(q, u->second.pos) > G_RADIUS)
+                if (std::fabs(q.x) + std::fabs(q.y) < 1000)
                     hid = true;
                 q = u->second.pos;
             }
             if (!(gDist(q, at) <= G_RADIUS + G_MARGIN))
                 continue;
+            const bool alreadyDone = hid && G.usedLocal.count(a.local) != 0;
             if (hid)
             {
                 Ground::Copy gc{a.local, cls, mesh, q};
                 G.gone[a.local] = gc;
                 idx.syncGoneAdd(gc);
             }
-            copies.push_back(GMatch{hid ? 0 : a.o, a.local, q});
+            copies.push_back(GMatch{alreadyDone ? 0 : a.o, a.local, q});
             present.insert(a.local);
         }
     }
@@ -2723,15 +2790,16 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
         auto u = G.gone.find(local);
         if (u != G.gone.end())
         {
-            if (gDist(q, u->second.pos) > G_RADIUS)
+            if (std::fabs(q.x) + std::fabs(q.y) < 1000)
                 hid = true;
             q = u->second.pos;
         }
         if (!(gDist(q, at) <= G_RADIUS + G_MARGIN))
             continue;
+        const bool alreadyDone = hid && G.usedLocal.count(local) != 0;
         if (hid)
             G.gone[local] = Ground::Copy{local, cls, mesh, q};
-        copies.push_back(GMatch{hid ? 0 : o, local, q});
+        copies.push_back(GMatch{alreadyDone ? 0 : o, local, q});
         present.insert(local);
     }
     auto bound = G.used.find(key);
@@ -3106,6 +3174,9 @@ void groundTick()
             GCand cc = c;
             it = G.cand.erase(it);
             if (dropSeen(cc.o))
+                continue;
+            if (cc.cls == "BP_StaticItemContainer_C" &&
+                dropClaimPending(cc.x, cc.y, cc.z, cc.mesh.value_or(""), cc.o, now))
                 continue;
             G.seq += 1;
             std::string mesh = cc.mesh.value_or("?");
@@ -6528,7 +6599,7 @@ void apSave(Ap &P)
 std::optional<int> apPlace(Ap &P, double x, double y)
 {
     std::optional<int> best;
-    double bd = sq(F("artrad", 2500));
+    double bd = sq(F("artrad", 3500));
     for (size_t i = 0; i < P.places.size(); ++i)
     {
         double d = sq(P.places[i].x - x) + sq(P.places[i].y - y);
@@ -6762,7 +6833,8 @@ void apTick()
             continue;
         }
         ApTrack &T = P.track[id];
-        T.place = apPlace(P, q.x, q.y);
+        if (!P.hid.count(id) || !T.place)
+            T.place = apPlace(P, q.x, q.y);
         if (hasPp)
             T.pd = std::sqrt(sq(q.x - ppv.x) + sq(q.y - ppv.y) + sq(q.z - ppv.z));
         else
@@ -6772,6 +6844,17 @@ void apTick()
         else
             noPlace.push_back(LiveArt{id, o});
     }
+    auto restoreZ = [&](const std::string &id, Obj o) {
+        auto oit = P.origZ.find(id);
+        if (oit != P.origZ.end())
+        {
+            double oz = oit->second;
+            P.origZ.erase(oit);
+            V3 q;
+            if (E().loc(o, q))
+                E().setLoc(o, V3{q.x, q.y, oz});
+        }
+    };
     for (auto it = P.track.begin(); it != P.track.end();)
     {
         if (!live.count(it->first))
@@ -6780,6 +6863,7 @@ void apTick()
                 recordPickup(it->first, it->second, "left_world");
             P.hid.erase(it->first);
             P.was.erase(it->first);
+            P.origZ.erase(it->first);
             it = P.track.erase(it);
         }
         else
@@ -6790,6 +6874,7 @@ void apTick()
         if (P.hid.count(a.id))
         {
             P.hid.erase(a.id);
+            restoreZ(a.id, a.o);
             apSilence(P, a.id, a.o, false);
             E().setHidden(a.o, false);
             E().setCollision(a.o, true);
@@ -6833,6 +6918,20 @@ void apTick()
                 P.hid[a.id] = a.o;
                 gHide(a.o);
                 apSilence(P, a.id, a.o, true);
+                {
+                    V3 q;
+                    if (E().loc(a.o, q))
+                    {
+                        double oz = q.z;
+                        auto oit = P.origZ.find(a.id);
+                        if (oit != P.origZ.end())
+                            oz = oit->second;
+                        else
+                            P.origZ[a.id] = oz;
+                        if (!E().setLoc(a.o, V3{q.x, q.y, oz + 50000.0}))
+                            P.origZ.erase(a.id);
+                    }
+                }
                 ++curHid;
             }
         }
@@ -6844,6 +6943,7 @@ void apTick()
                 if (!P.hid.count(a.id))
                     continue;
                 P.hid.erase(a.id);
+                restoreZ(a.id, a.o);
                 apSilence(P, a.id, a.o, false);
                 E().setHidden(a.o, false);
                 E().setCollision(a.o, true);

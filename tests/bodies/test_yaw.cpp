@@ -1044,6 +1044,39 @@ int main()
     pk = lg::pa_clip(C, "awalk", "pt", all);
     check(pk && pk->st == "walk" && std::string(pk->e->rel) == "bh/locomotion/stand/AS_tp_bh_walk_fwd",
           "paaimmv 0 old pistol arms-down walk");
+    {
+        // #12 remote_sleeping parser (#SL:<seq>,<st>,<h>,<ts>,<aseq>,<ats>,<a>[,<pid>])
+        check(!lg::remote_sleeping(std::nullopt), "sleep: nullopt is false");
+        check(!lg::remote_sleeping(std::string("")), "sleep: empty is false");
+        check(!lg::remote_sleeping(std::string("1,S")), "sleep: truncated payload is false");
+        check(lg::remote_sleeping(std::string("1,S,0.00,1700000000,0,0,-")), "sleep: initiator S is true");
+        check(lg::remote_sleeping(std::string("#SL:1,S,0.00,1700000000,0,0,-")),
+              "sleep: initiator S with #SL: prefix is true");
+        check(lg::remote_sleeping(std::string("0,-,0.00,0,1,1700000000,Y")), "sleep: follower Y is true");
+        check(lg::remote_sleeping(std::string("0,-,0.00,0,1,1700000000,Y,2")), "sleep: follower Y with pid is true");
+        check(!lg::remote_sleeping(std::string("1,W,6.00,1700000000,0,0,-")), "sleep: woke W is false");
+        check(!lg::remote_sleeping(std::string("1,A,6.00,1700000000,0,0,-")), "sleep: ack A is false");
+        check(!lg::remote_sleeping(std::string("0,-,0.00,0,1,1700000000,D")), "sleep: done D is false");
+        check(!lg::remote_sleeping(std::string("0,-,0.00,0,1,1700000000,C")), "sleep: cancel C is false");
+        check(!lg::remote_sleeping(std::string("0,-,0.00,0,1,1700000000,T")), "sleep: timeout T is false");
+        check(!lg::remote_sleeping(std::string("0,-,0.00,0,0,0,-")), "sleep: idle dashes is false");
+    }
+    {
+        // #17 ns_path K.T clamp floor lowered from 0.05 to 0.025 (25 ms)
+        lg::Mover K;
+        K.off = 0.0;
+        K.T = 0.033;
+        K.h = {{10.0, 0.0, 0.0, 0.0}, {10.2, 200.0, 0.0, 0.0}};
+        lg::NB nb;
+        auto pt = lg::ns_path(C, nb, K, 10.2);
+        // D = max(0.033, 0.025) + 0.05 = 0.083 -> rt = 10.117 -> x = 117.0 (old 0.05 floor gave 100.0)
+        check(pt && std::fabs(pt->x - 117.0) < 0.01, "ns_path: 30 Hz K.T=0.033 uses 83 ms delay instead of 100 ms");
+
+        K.T = 0.010;
+        auto ptFloor = lg::ns_path(C, nb, K, 10.2);
+        // D = max(0.010, 0.025) + 0.05 = 0.075 -> rt = 10.125 -> x = 125.0
+        check(ptFloor && std::fabs(ptFloor->x - 125.0) < 0.01, "ns_path: sub-25 ms K.T clamps at 25 ms floor");
+    }
     std::printf(fails ? "yaw: %d FAIL\n" : "yaw: all ok\n", fails);
     return fails ? 1 : 0;
 }

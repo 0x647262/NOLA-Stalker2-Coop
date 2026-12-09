@@ -7,18 +7,18 @@ wsplice_be	par	40	D:\modding\offline\testsave\be_sav_26123434,D:\modding\tools\r
 strip_be	par	60	D:\modding\offline\testsave\be_26123434,D:\modding\offline\testsave\be_sav_26123434,D:\modding\tools\repak\oo2core_9_win64.dll	bat strip/build_be.bat	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
 wsplice	par	150	D:\modding\offline\s1\reA\dec	bat wsplice/build_test.bat	
 net	par	60	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat ;; bat net/build_sxreq.bat	
-x0	par	40		bat x0/build_test.bat ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/baseline.tsv;cppbuild/*
-lock	par	30		bat lock/build_test.bat ;; bat lock/build_prod_check.bat	
+x0	par	45		bat x0/build_test.bat ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/baseline.tsv;cppbuild/*
+lock	par	40		bat lock/build_test.bat ;; bat lock/build_prod_check.bat	
 damage	par	30		bat damage/build_test.bat	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv;tools/gen_mc_tags.py
-items	par	30		bat items/build_test.bat ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
+items	par	40		bat items/build_test.bat ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
 istate	par	10		bat istate/build_test.bat	
 quest	par	30		bat quest/build_test.bat ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
-save	par	30		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py	
-bodies	par	30		bat bodies/build_test.bat ;; bat bodies/build_views.bat ;; bat bodies/build_wdwatch.bat ;; bat bodies/build_yaw.bat ;; exe bodies/out/test_yaw.exe ;; bat bodies/build_adapter.bat ;; bat bodies/build_pend.bat ;; exe bodies/out/test_pend.exe ;; bat bodies/build_wsock.bat ;; exe bodies/out/test_wsock.exe ;; bat bodies/build_ro.bat ;; exe bodies/out/test_ro.exe ;; bat bodies/build_cgcmc.bat ;; exe bodies/out/test_cgcmc.exe ;; bat bodies/build_avbones.bat ;; exe bodies/out/test_avbones.exe	
+save	par	60		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py	
+bodies	par	95		py bodies/run_all.py	
 m5	par	30		bat m5/build.bat ;; py m5/compare.py ;; py m5/flags_check.py	
-menu	par	20		bat menu/build_test.bat	
-m11	par	20		bat m11/build_test.bat	
-pop	par	20		bat pop/build_test.bat ;; bat pop/build_adapter.bat	
+menu	par	35		bat menu/build_test.bat	
+m11	par	30		bat m11/build_test.bat	
+pop	par	30		bat pop/build_test.bat ;; bat pop/build_adapter.bat	
 travel	par	20		bat travel/build.bat	
 ui	par	20		bat ui/build_test.bat	
 pid	par	15		bat pid/build_test.bat	
@@ -35,7 +35,7 @@ natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	bat
 paknodes	par	15	{repo}\modwork\s2coop\paksrc	py paknodes/check.py	
 flight	par	20		bat flight/build_test.bat ;; exe flight/out/test_fr.exe wrap.frd ;; py flight/check_fr.py	
 census	par	15		bat census/build_test.bat ;; py census/worlddiff_test.py	
-fuzz	par	30		bat fuzz/build_test.bat	
+fuzz	par	65		bat fuzz/build_test.bat	
 nbot	par	10		bat nbot/build_test.bat	
 buildchk_self	par	15		bat buildchk/build_test.bat ;; exe buildchk/out/test_buildchk.exe self	
 buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	bat buildchk/build_test.bat ;; py buildchk/run.py	

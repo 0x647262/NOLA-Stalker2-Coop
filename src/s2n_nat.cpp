@@ -2119,10 +2119,7 @@ auto has_active_interaction(UObject *a) -> bool
     if (!a)
         return false;
     std::vector<UObject *> l;
-    comps_of(a, STR("/Script/Stalker2.InteractionComponent"), l);
-    if (l.empty())
-        if (UObject *n = prop_obj(a, STR("NPCComponent")))
-            l.push_back(n);
+    comps_of(a, STR("/Script/Stalker2.DeadBody"), l);
     for (UObject *c : l)
         if (c && prop_bool(c, STR("bIsInteractionActive"), false))
             return true;
@@ -4674,7 +4671,7 @@ struct HSel
     std::string nm;
     double hh = 88;
     double px = 0, py = 0, pt = -1, vx = 0, vy = 0;
-    bool dead = false, fd = false;
+    bool dead = false, fd = false, zombFake = false;
     double deadAt = 0;
     std::string look;
     uint32_t lk = 0;
@@ -4937,6 +4934,7 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
     {
         s.dead = false;
         s.deadAt = 0;
+        s.zombFake = false;
         logl("npc.host_revive uid=" + std::to_string(s.uid) + " nm=" + s.nm + " act=dead_latch_cleared");
         nola::diag::note("L1|host|" + std::to_string(s.uid), "alive_cleared", now, [&] {
             return "npc.l1_host act=dead_latch_cleared uid=" + std::to_string(s.uid) + " nm=" + s.nm;
@@ -5644,6 +5642,7 @@ auto host_chunk(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UO
         {
             s.dead = false;
             s.deadAt = 0;
+            s.zombFake = false;
             logl("npc.host_revive uid=" + std::to_string(s.uid) + " nm=" + s.nm +
                  " where=host_chunk act=dead_latch_cleared");
             nola::diag::note("L1|host|" + std::to_string(s.uid), "alive_cleared", now, [&] {
@@ -5745,6 +5744,7 @@ auto host_chunk(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UO
         }
         float mh = s.maxHp > 0.f ? s.maxHp : 1.f;
         int hpp = s2nmc::hp_wire(hp, mh, g_cpHp == 1);
+        bool zFakeNow = false;
         if (s.mut)
         {
             fl |= 1024;
@@ -5754,8 +5754,19 @@ auto host_chunk(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UO
         {
             fl |= kHostZombie;
             if (!al && s.deadAt > 0 && (now - s.deadAt) < 6.5 && !has_active_interaction(o))
+            {
                 fl |= kHostZombFake;
+                zFakeNow = true;
+            }
         }
+        if (zFakeNow && !s.zombFake)
+        {
+            char zb[220];
+            snprintf(zb, sizeof zb, "npc.host_zomb_fake uid=%d nm=%s dead_age=%.2f", s.uid, s.nm.c_str(),
+                     now - s.deadAt);
+            logl(zb);
+        }
+        s.zombFake = zFakeNow;
         bool wchg = false;
         UObject *wpnComp = nullptr;
         if (!s.mut)
@@ -6838,6 +6849,7 @@ struct Ent
     int bSeq = 0;
     LegSt lg;
     int lostN = 0, eqWant = -1, eqDead = -1, eqSeen = -2, lgait = 0;
+    double eqDeadAt = -100;
     int mDefer[2] = {0, 0};
     double turnAt = -100, turnTry = -100, yawHoldAt = -1;
     bool turnOk = false;
@@ -11699,6 +11711,7 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.zombFake = false;
     e.knockUpUntil = -100;
     e.eqWant = e.eqDead = -1;
+    e.eqDeadAt = -100;
     e.eqSeen = -2;
     e.lg = LegSt{};
     e.mDefer[0] = e.mDefer[1] = 0;
@@ -12003,6 +12016,8 @@ auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double
 {
     if (e.kn <= 0)
         return false;
+    const bool mut = e.h.mut();
+    const double vzLim = mut ? 900.0 : 400.0;
     const Ent::KSmp *s = e.ks;
     if (rt <= s[0].t)
     {
@@ -12027,11 +12042,12 @@ auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double
             yaw = a.yaw + std::remainder(b.yaw - a.yaw, 360.0) * k;
             vx = (b.x - a.x) / dt;
             vy = (b.y - a.y) / dt;
-            vz = std::clamp((b.zg - a.zg) / dt, -400.0, 400.0);
+            vz = std::clamp((b.zg - a.zg) / dt, -vzLim, vzLim);
             return true;
         }
     const Ent::KSmp &b = s[e.kn - 1];
-    double ex = std::min(rt - b.t, C.natkinext / 1000.0);
+    const double extMs = mut ? std::min(C.natkinext, 100.0) : C.natkinext;
+    double ex = std::min(rt - b.t, extMs / 1000.0);
     x = b.x + b.vx * ex;
     y = b.y + b.vy * ex;
     z = b.zg;
@@ -12263,6 +12279,8 @@ auto release(Ent &e, const char *why, double now) -> void
     e.kfTries = 0;
     e.zombFake = false;
     e.knockUpUntil = -100;
+    e.eqWant = e.eqDead = -1;
+    e.eqDeadAt = -100;
 }
 
 auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
@@ -12284,7 +12302,7 @@ auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
     snprintf(b, sizeof b,
              "npc.deadpos_remake act=remake uid=%d nm=%s how=%s dist_cm=%.0f tol_cm=%.0f n=%d host_alive=%d hp=%.1f "
              "corpse=%.0f,%.0f,%.0f copy_age_s=%.1f%s",
-             e.h.uid, e.h.nm.c_str(), copy_how_name(how), dch, 4.0 * e.hh, K.deadRemade, (e.h.fl & 1) ? 1 : 0,
+             e.h.uid, e.h.nm.c_str(), copy_how_name(how), dch, 1.75 * e.hh, K.deadRemade, (e.h.fl & 1) ? 1 : 0,
              a ? c_float(a, STR("GetHP"), -1.f) : -1.f, e.h.x, e.h.y, e.h.zg, now - e.takeAt, ST().c_str());
     logl(b);
     char mb[240];
@@ -12993,7 +13011,7 @@ auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr) -> double
              "npc.dead_pose uid=%d nm=%s luid=%d rag_from=%d rag_to=%d head_z=%.0f pelv_z=%.0f dz=%.0f hh=%.0f "
              "upright=%d hp=%.1f alive=%d dist_cm=%.0f tol_cm=%.0f",
              e.h.uid, e.h.nm.c_str(), e.luid, rag ? 1 : 0, ragAfter ? 1 : 0, headOk ? hz : -1.0, pelvOk ? pz : -1.0, dz,
-             e.hh, (up && !ragAfter) ? 1 : 0, hp, alive ? 1 : 0, dch, 4.0 * e.hh);
+             e.hh, (up && !ragAfter) ? 1 : 0, hp, alive ? 1 : 0, dch, 1.75 * e.hh);
     logl(b);
     return dch;
 }
@@ -13722,6 +13740,11 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 logl(eb);
             }
         }
+        if (eqNew && e.eqDead >= 0 && e.eqDead != e.h.eq)
+        {
+            e.eqDead = -1;
+            e.eqDeadAt = -100;
+        }
         e.eqAt = now;
         e.eqSeen = e.h.eq;
         int ceq = c_u8(a, STR("GetMainHandEquipType"), -1);
@@ -13729,6 +13752,7 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         {
             e.eqWant = -1;
             e.eqDead = -1;
+            e.eqDeadAt = -100;
             g_eqStuck.erase(e.h.uid);
         }
         if (g_eqOwnFlag != C.nateqsync)
@@ -13741,6 +13765,7 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         if (noFx && e.eqDead != e.h.eq)
         {
             e.eqDead = e.h.eq;
+            e.eqDeadAt = now;
             ++g_eqNoFx;
             g_eqStuck.insert(e.h.uid);
             if (C.natlog && g_eqNoFxLog < 40)
@@ -13775,9 +13800,11 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 logl(eb);
             }
         }
-        else if (ceq >= 0 && ceq != e.h.eq && !(C.nateqfix && e.eqDead == e.h.eq) &&
+        else if (ceq >= 0 && ceq != e.h.eq && !(C.nateqfix && e.eqDead == e.h.eq && (now - e.eqDeadAt) < 5.0) &&
                  !c_bool(a, STR("IsChangingWeapon"), false))
         {
+            if (e.eqDead == e.h.eq)
+                e.eqDeadAt = now;
             e.eqWant = e.h.eq;
             UObject *wm = obj_at(a, STR("Mesh"));
             bool noAnim = C.natwpnguard && (!wm || !obj_at(wm, STR("AnimScriptInstance")));
@@ -16814,8 +16841,10 @@ auto kin_frame() -> void
                 continue;
             }
         }
+        const bool mut = e.h.mut();
+        const double delayMs = mut ? std::min(C.natkind, 30.0) : C.natkind;
         double tx, ty, tz, tyaw, tvx, tvy, tvz;
-        if (!kin_target(e, now - C.natkind / 1000.0, tx, ty, tz, tyaw, tvx, tvy, tvz))
+        if (!kin_target(e, now - delayMs / 1000.0, tx, ty, tz, tyaw, tvx, tvy, tvz))
             continue;
         e.kvx = tvx;
         e.kvy = tvy;
@@ -16904,7 +16933,11 @@ auto kin_frame() -> void
         e.kx += tvx * dt;
         e.ky += tvy * dt;
         double ex = tx - e.kx, ey = ty - e.ky;
-        if (std::hypot(ex, ey) > C.natkinsnap)
+        const double snapXY = mut ? std::min(C.natkinsnap, 200.0) : C.natkinsnap;
+        const double gainXY = mut ? std::max(C.natking, 20.0) : C.natking;
+        const double gainZ = mut ? 20.0 : 12.0;
+        const double snapZ = mut ? 100.0 : 150.0;
+        if (std::hypot(ex, ey) > snapXY)
         {
             e.kx = tx;
             e.ky = ty;
@@ -16912,12 +16945,14 @@ auto kin_frame() -> void
         }
         else
         {
-            double kb = 1 - std::exp(-dt * C.natking);
+            double kb = 1 - std::exp(-dt * gainXY);
             e.kx += ex * kb;
             e.ky += ey * kb;
         }
-        e.kz += (tz - e.kz) * (1 - std::exp(-dt * 12));
-        if (std::fabs(tz - e.kz) > 150)
+        if (mut)
+            e.kz += tvz * dt;
+        e.kz += (tz - e.kz) * (1 - std::exp(-dt * gainZ));
+        if (std::fabs(tz - e.kz) > snapZ)
             e.kz = tz;
         bool yhold = false;
         double sp = std::hypot(tvx, tvy);

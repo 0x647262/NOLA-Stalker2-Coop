@@ -5,6 +5,7 @@
 
 #include "s2m_wpkg.h"
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -78,8 +79,32 @@ int main(int argc, char **argv)
     {
         e.clear();
         bool r = parse(pack(a), b, e) && b.id == a.id && b.guid == a.guid && b.cid == a.cid && b.kh == 2 && b.hs == 7 &&
-                 b.own == a.own && b.ap == a.ap && b.data == a.data;
+                 b.own == a.own && b.ap == a.ap && b.data == a.data && !b.hasHostPos;
         check(r, "pack/parse round trip with hs and own " + e);
+    }
+    {
+        Pkg hp = a;
+        hp.hasHostPos = true;
+        hp.hostPos[0] = 405123.5f;
+        hp.hostPos[1] = -540200.0f;
+        hp.hostPos[2] = 1234.5f;
+        std::string blob = pack(hp);
+        Pkg hpb;
+        e.clear();
+        bool r = blob.find(" hpos=405123.5,-540200.0,1234.5") != std::string::npos && parse(blob, hpb, e) &&
+                 hpb.hasHostPos && std::fabs(hpb.hostPos[0] - 405123.5f) < 0.2f &&
+                 std::fabs(hpb.hostPos[1] + 540200.0f) < 0.2f && std::fabs(hpb.hostPos[2] - 1234.5f) < 0.2f &&
+                 hpb.data == a.data;
+        check(r, "pack/parse round trip with optional host_pos " + e);
+    }
+    {
+        std::string blob = pack(a);
+        size_t nl = blob.find('\n');
+        blob.insert(nl, " hpos=bad,val,1");
+        Pkg hpb;
+        e.clear();
+        bool r = parse(blob, hpb, e) && !hpb.hasHostPos && hpb.data == a.data;
+        check(r, "malformed hpos is ignored cleanly without failing parse " + e);
     }
     Pkg o = a;
     o.hs = -1;
@@ -158,15 +183,17 @@ int main(int argc, char **argv)
     }
     {
         e.clear();
-        bool r = pack_world(br, "91760000000002", log, "p_ab12", out, f, e);
-        check(r, "pack_world from the frozen copy " + e);
+        const float hpos[3] = {111222.5f, 333444.0f, 555.5f};
+        bool r = pack_world(br, "91760000000002", log, "p_ab12", out, f, e, hpos);
+        check(r, "pack_world from the frozen copy with hostPos " + e);
     }
     Pkg w;
     {
         e.clear();
         bool r = parse(out, w, e) && w.id == "91760000000002" && w.hs == 3 && w.kh == 2 && w.own == "p_ab12" &&
-                 w.guid == g && w.data == sav;
-        check(r, "world package carries the frozen save, hs and own");
+                 w.guid == g && w.data == sav && w.hasHostPos && std::fabs(w.hostPos[0] - 111222.5f) < 0.2f &&
+                 std::fabs(w.hostPos[1] - 333444.0f) < 0.2f && std::fabs(w.hostPos[2] - 555.5f) < 0.2f;
+        check(r, "world package carries the frozen save, hs, own, and host_pos");
     }
     check(w.ap == "#S2CA 1 camp1\nW\tcamp1\n1\tQ1\n1\tQ2\n",
           "world package applied record holds the first kh quest events");

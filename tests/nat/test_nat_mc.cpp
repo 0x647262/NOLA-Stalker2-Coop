@@ -1391,10 +1391,10 @@ static void t_deadpos()
 {
     CHECK(s2nmc::pick_garbage(true, false) && s2nmc::pick_garbage(false, true) && !s2nmc::pick_garbage(false, false),
           "deadpos: a Garbage or Unreachable local actor is no local body (B1 re-copy refused at client.log:3384)");
-    CHECK(s2nmc::dead_corpse_ok(true, 100, 88) && s2nmc::dead_corpse_ok(true, 351, 88),
-          "deadpos: a corpse within its body length (4 x 88 cm) stays");
-    CHECK(!s2nmc::dead_corpse_ok(true, 353, 88) && !s2nmc::dead_corpse_ok(true, 3500, 88),
-          "deadpos: a corpse farther than its body length is re-made at the host corpse (B5)");
+    CHECK(s2nmc::dead_corpse_ok(true, 100, 88) && s2nmc::dead_corpse_ok(true, 154, 88),
+          "deadpos: a corpse within 1.75 x 88 cm (154 cm) stays");
+    CHECK(!s2nmc::dead_corpse_ok(true, 155, 88) && !s2nmc::dead_corpse_ok(true, 3500, 88),
+          "deadpos: a corpse farther than 1.75 x half-height is re-made at the host corpse (B5)");
     CHECK(s2nmc::dead_corpse_ok(false, 3500, 88), "deadpos: natdeadpos=0 keeps the old rule");
     CHECK(!s2nmc::released_dead_visible(3, true) && !s2nmc::released_dead_visible(4, true) &&
               s2nmc::released_dead_visible(4, false),
