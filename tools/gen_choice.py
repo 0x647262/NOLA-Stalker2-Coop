@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from collections import defaultdict
 from typing import Dict, List, Set, Tuple
@@ -12,18 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLAYER = "A" * 32
-HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
-TEST_Q = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.I)
 VERSION = "b91choice-1"
-
-
-def _valid_guid(g: str) -> bool:
-    return len(g) == 32 and g != PLAYER and bool(g.strip("0")) and bool(HEX32.match(g))
-
-
-def _d1_esc(s: str) -> str:
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 
 
 def _load_mutant_protos(gd: str) -> Set[str]:
@@ -96,34 +84,34 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
                             if isinstance(src, str) and src:
                                 out_edges[src].append((k, ex))
 
-        if not qsid or TEST_Q.match(qsid) or qsid.endswith(("_Audio", "_VFX")):
+        if not qsid or s2cfg.TEST_QUEST_RE.match(qsid) or qsid.endswith(("_Audio", "_VFX")):
             continue
 
         if nt in ("OnNPCDeathEvent", "OnNPCBecomeEnemyEvent"):
             g = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
-            if _valid_guid(g):
+            if s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnHitEvent":
             hp = (d.get("HitProducer") or "").upper() if isinstance(d.get("HitProducer"), str) else ""
             g = (d.get("HitReceiver") or "").upper() if isinstance(d.get("HitReceiver"), str) else ""
-            if (not hp or hp == PLAYER) and _valid_guid(g):
+            if (not hp or hp == s2cfg.PLAYER_GUID) and s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnKillerCheckEvent":
             g = (d.get("ShouldBeKilled") or "").upper() if isinstance(d.get("ShouldBeKilled"), str) else ""
-            if _valid_guid(g):
+            if s2cfg.is_valid_npc_guid(g):
                 npc_events.append((k, g))
         elif nt == "OnSignalReceived":
             g = (d.get("SignalSenderGuid") or "").upper() if isinstance(d.get("SignalSenderGuid"), str) else ""
-            if _valid_guid(g):
+            if s2cfg.is_valid_npc_guid(g):
                 use_events.append((k, g))
         elif nt == "OnInteractEvent":
             g = (d.get("InteractableQuestGuid") or "").upper() if isinstance(d.get("InteractableQuestGuid"), str) else ""
-            if _valid_guid(g):
+            if s2cfg.is_valid_npc_guid(g):
                 use_events.append((k, g))
         elif nt == "Trigger":
             tgt = (d.get("TargetQuestGuid") or "").upper() if isinstance(d.get("TargetQuestGuid"), str) else ""
             tg = (d.get("TriggerQuestGuid") or "").upper() if isinstance(d.get("TriggerQuestGuid"), str) else ""
-            if tgt == PLAYER and _valid_guid(tg):
+            if tgt == s2cfg.PLAYER_GUID and s2cfg.is_valid_npc_guid(tg):
                 trig_events.append((k, tg))
 
     # 2. Classify each event node via short-depth BFS (Technical/Condition/If/BridgeEvent are 0-cost pass-through)
@@ -244,7 +232,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
                 if "=" not in ln:
                     continue
                 fv = s2cfg.strip_comment(ln.split("=", 1)[1]).upper()
-                if len(fv) == 32 and fv != ku and fv.strip("0") and HEX32.match(fv):
+                if len(fv) == 32 and fv != ku and fv.strip("0") and s2cfg.HEX32_RE.match(fv):
                     mems.append(fv)
             squad_info[ku] = (proto, mems)
         elif st == "Trigger" and ku in wanted_trig_guids and level.startswith("WorldMap_WP"):
@@ -304,7 +292,7 @@ def build_choice(gd: str) -> Tuple[str, Dict[str, int]]:
                 out.append(f"snpc\ts{g}\ti4\ti\t{tier}")
             emitted_npc += 1
     for sid in sorted(final_trig):
-        out.append(f"strig\ts{_d1_esc(sid)}\t\ti\t{final_trig[sid]}")
+        out.append(f"strig\ts{s2cfg.d1_esc(sid)}\t\ti\t{final_trig[sid]}")
     for g in final_use:
         out.append(f"suse\ts{g}\t\ti\t1")
 
@@ -328,24 +316,14 @@ def main() -> int:
     content, meta = build_choice(args.gamedata)
     target = os.path.join(args.out, "s2u_choice.tsv")
 
-    if args.check:
-        if not os.path.isfile(target):
-            print(f"gen_choice --check: MISSING {target}")
-            return 1
-        with open(target, encoding="utf-8", newline="") as f:
-            if f.read() == content:
-                print(f"gen_choice --check: OK ({meta['rows']} rows: npc={meta['npc']}, trig={meta['trig']}, use={meta['use']})")
-                return 0
-        print(f"gen_choice --check: DIFF vs {target} (generated {meta['rows']} rows)")
-        return 1
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print(
-        f"gen_choice: {meta['rows']} rows (npc={meta['npc']} [{meta['npc_squad']} squads], "
-        f"trig={meta['trig']}, use={meta['use']}) -> {target}"
-    )
+    rc = s2cfg.write_or_check(target, content, args.check)
+    if rc:
+        return rc
+    if not args.check:
+        print(
+            f"gen_choice: {meta['rows']} rows (npc={meta['npc']} [{meta['npc_squad']} squads], "
+            f"trig={meta['trig']}, use={meta['use']}) -> {target}"
+        )
     return 0
 
 

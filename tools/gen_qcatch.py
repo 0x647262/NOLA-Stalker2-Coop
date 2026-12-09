@@ -9,8 +9,10 @@ if TOOLS_DIR not in sys.path:
 import s2cfg
 
 ROOT = os.path.dirname(TOOLS_DIR)
+
+
 GAMEDATA = s2cfg.default_gamedata()
-PICK = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc\QuestPick\QuestNodePrototypes"
+PICK = s2cfg.default_paksrc("QuestPick/QuestNodePrototypes")
 OUT = os.path.join(ROOT, "data", "s2u_qcatch.tsv")
 DEPTH = 3
 
@@ -54,6 +56,7 @@ def parse(path, nodes):
             if not m or node is None:
                 continue
             k, v = m.group(1), m.group(2)
+            v = s2cfg.strip_comment(v) if "//" in v else v
             d = len(stack)
             if d == 1:
                 if k == "SID":
@@ -105,15 +108,6 @@ def milestones_from_file(path):
                 continue
             out.append(s.split("\t", 1)[0].split()[0])
     return out
-
-
-def quest_paths(gd):
-    if os.path.isfile(gd):
-        return [gd]
-    paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
-    if not paths and os.path.isdir(gd):
-        paths = [os.path.join(gd, f) for f in sorted(os.listdir(gd)) if f.endswith(".cfg")]
-    return paths
 
 
 def dialog_gated(nodes, sid):
@@ -199,12 +193,14 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
-    gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GAMEDATA)
-    pick = a.paksrc or a.pos_pick or PICK
+    gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or s2cfg.default_gamedata())
+    pick = a.paksrc or a.pos_pick or s2cfg.default_paksrc("QuestPick/QuestNodePrototypes")
     out = a.out or a.pos_out or OUT
-    paths = quest_paths(gd)
+    if not os.path.exists(gd):
+        sys.exit("GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+    paths = s2cfg.quest_paths(gd)
     if not paths:
-        sys.exit("no QuestNodePrototypes found under " + gd)
+        sys.exit("no QuestNodePrototypes found under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
     nodes = {}
     for p in paths:
         parse(p, nodes)
@@ -239,17 +235,8 @@ def main(argv=None):
             raise SystemExit("djb2 collision: %s %s" % (hs[h], k))
         hs[h] = k
     txt = "".join(rows)
-    if a.check:
-        cur = open(out, encoding="utf-8", newline="").read() if os.path.exists(out) else ""
-        if cur != txt:
-            print("DIFF " + out)
-            sys.exit(1)
-        print("OK " + out)
-    else:
-        if os.path.dirname(os.path.abspath(out)):
-            os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-        with open(out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(txt)
+    if s2cfg.write_or_check(out, txt, a.check):
+        sys.exit(1)
     print("%d nodes, %d milestones, %d rows (%d ItemAdd to the player, %d item events), %d without, %d not in GameData -> %s" % (len(nodes), len(mile), len(rows), adds, gets, none, miss, out))
 
 

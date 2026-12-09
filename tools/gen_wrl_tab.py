@@ -1,31 +1,18 @@
-import json, os, sys, glob
+import os
+import sys
 
-ADD = {"EAdditiveAnimationType::AAT_None": 0, "EAdditiveAnimationType::AAT_LocalSpaceBase": 1, "EAdditiveAnimationType::AAT_RotationOffsetMeshSpace": 2}
-
-
-def load_dir(root):
-    out = {}
-    for p in glob.glob(os.path.join(root, '**', '*.json'), recursive=True):
-        d = json.load(open(p, encoding='utf-8'))
-        out[d[0]['Name']] = d
-    return out
-
-
-def leaf(op):
-    return op.split('/')[-1].split('.')[0]
-
-
-def game_path(op):
-    base = op.rsplit('.', 1)[0]
-    return base + '.' + base.split('/')[-1]
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+from _anim_json import ADD, game_path, leaf, load_dirs
 
 
 def main():
     src = sys.argv[1]
     dst = sys.argv[2]
-    colls = load_dir(os.path.join(src, 'coll'))
-    monts = load_dir(os.path.join(src, 'mont'))
-    seqs = load_dir(os.path.join(src, 'seq'))
+    colls = load_dirs(os.path.join(src, 'coll'))
+    monts = load_dirs(os.path.join(src, 'mont'))
+    seqs = load_dirs(os.path.join(src, 'seq'))
     rows = {}
     skipped = []
     for name in sorted(colls):
@@ -83,4 +70,5 @@ def main():
         print('skipped', s)
 
 
-main()
+if __name__ == "__main__":
+    main()

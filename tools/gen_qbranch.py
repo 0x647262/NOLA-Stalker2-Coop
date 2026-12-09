@@ -17,7 +17,7 @@ QITEMS = os.path.join(ROOT, "data", "s2u_qitems.tsv")
 
 KIND = {"SetDialog": "D", "If": "I", "Random": "R", "SetAIBehavior": "B", "Container": "C", "ScheduledContainer": "C", "BridgeEvent": "E",
         "ResetAI": "O", "ActivateInteractableObject": "O", "ShowTutorialWidget": "W", "OnInfotopicFinishEvent": "T"}
-TEST_Q = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.I)
+TEST_Q = s2cfg.TEST_QUEST_RE
 TEST_C = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|QA_|.*Test|.*Benchmark|A-life)", re.I)
 TOKEN = re.compile(r"^[A-Za-z0-9_\-\.]+$")
 OPEN = re.compile(r"^\s*(\S+)\s*:\s*struct\.begin")
@@ -51,7 +51,9 @@ def iter_trees(path):
                 continue
             m = KV.match(ln)
             if m and stack:
-                stack[-1][1].append([m.group(1), m.group(2)])
+                v = m.group(2)
+                v = s2cfg.strip_comment(v) if "//" in v else v
+                stack[-1][1].append([m.group(1), v])
 
 
 def get(t, k, d=None):
@@ -191,7 +193,9 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     ap.add_argument("--cov", default=None)
     ap.add_argument("--qitems", default=QITEMS)
+    ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
+    check = a.check
     gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GD)
     out = a.out or a.pos_out or OUT
     is_custom_out = bool(a.out) and os.path.normcase(os.path.abspath(a.out)) != os.path.normcase(os.path.abspath(OUT))
@@ -365,16 +369,15 @@ def main(argv=None):
         seen.add(key)
         uniq.append(a)
     cnt["A"] = len(uniq)
-    if os.path.dirname(os.path.abspath(out)):
-        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(rows)
-        f.writelines(uniq)
-    if os.path.dirname(os.path.abspath(cov)):
-        os.makedirs(os.path.dirname(os.path.abspath(cov)), exist_ok=True)
-    with open(cov, "w", encoding="utf-8", newline="\n") as f:
-        f.write("family\tchain\tchoice\tanswer\tverdict\teffects\tsig\n")
-        f.writelines(covrows)
+    out_txt = "".join(rows) + "".join(uniq)
+    cov_txt = "family\tchain\tchoice\tanswer\tverdict\teffects\tsig\n" + "".join(covrows)
+    bad = 0
+    if s2cfg.write_or_check(out, out_txt, check):
+        bad += 1
+    if s2cfg.write_or_check(cov, cov_txt, check):
+        bad += 1
+    if bad:
+        sys.exit(1)
     print("%d quest nodes, %d phrases -> %d branch nodes, %d gated answers -> %s" % (len(N), len(P), len(rows), len(uniq), out))
     print(" ".join("%s=%d" % kv for kv in sorted(cnt.items())))
 

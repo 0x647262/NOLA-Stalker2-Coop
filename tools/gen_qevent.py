@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from typing import Dict, List
 
@@ -11,7 +10,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEST_Q = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.I)
 EV_TYPES = frozenset((
     "OnSignalReceived",
     "OnPlayerGetItem",
@@ -24,10 +22,6 @@ EV_TYPES = frozenset((
     "OnGetCompatibleAttachment",
     "OnMoneyAmountReached",
 ))
-
-
-def _d1_esc(s: str) -> str:
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 
 
 def build_qevent(gd: str) -> Dict[str, str]:
@@ -47,7 +41,7 @@ def build_qevent(gd: str) -> Dict[str, str]:
                 qsid = s2cfg.strip_comment(ln.split("=", 1)[1])
             elif ln.startswith("Repeatable"):
                 rep = s2cfg.strip_comment(ln.split("=", 1)[1]).lower() == "true"
-        if et in EV_TYPES and qsid and not TEST_Q.match(qsid):
+        if et in EV_TYPES and qsid and not s2cfg.TEST_QUEST_RE.match(qsid):
             rows[k] = f"{qsid} {et} {'1' if rep else '0'}"
     return rows
 
@@ -55,7 +49,7 @@ def build_qevent(gd: str) -> Dict[str, str]:
 def render_tsv(rows: Dict[str, str]) -> str:
     out: List[str] = ["k1\tk2\tt\tv"]
     for sid in sorted(rows):
-        out.append(f"sev\ts{_d1_esc(sid)}\ts\t{_d1_esc(rows[sid])}")
+        out.append(f"sev\ts{s2cfg.d1_esc(sid)}\ts\t{s2cfg.d1_esc(rows[sid])}")
     return "\n".join(out) + "\n"
 
 
@@ -70,21 +64,11 @@ def main() -> int:
     content = render_tsv(rows)
     target = os.path.join(args.out, "s2u_qevent.tsv")
 
-    if args.check:
-        if not os.path.isfile(target):
-            print(f"gen_qevent --check: MISSING {target}")
-            return 1
-        with open(target, encoding="utf-8", newline="") as f:
-            if f.read() == content:
-                print(f"gen_qevent --check: OK ({len(rows)} rows)")
-                return 0
-        print(f"gen_qevent --check: DIFF vs {target} (generated {len(rows)} rows)")
-        return 1
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print(f"gen_qevent: {len(rows)} rows -> {target}")
+    rc = s2cfg.write_or_check(target, content, args.check)
+    if rc:
+        return rc
+    if not args.check:
+        print(f"gen_qevent: {len(rows)} rows -> {target}")
     return 0
 
 

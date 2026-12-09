@@ -4,7 +4,14 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_STEAM_PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
+
+PLAYER_GUID = "A" * 32
+HEX32_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
+TEST_QUEST_RE = re.compile(r"^(AI2Quest|AI_|ALifeGym|UI_|.*Test|.*Benchmark|A-life)", re.I)
 
 _TOP_RE = re.compile(r"^([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 _OPEN_RE = re.compile(r"^\s*([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
@@ -13,14 +20,12 @@ _KV_RE = re.compile(r"^\s*([^\s=]+)\s*=\s*(.*)$")
 
 
 def default_gamedata() -> str:
-    for env in ("S2_GAMEDATA", "S2_ZONEKIT"):
+    for env in ("NOLA_GAMEDATA_DIR", "S2_GAMEDATA", "S2_ZONEKIT"):
         v = os.environ.get(env)
         if v:
-            gd = os.path.join(v, "Stalker2", "Content", "GameLite", "GameData")
-            if os.path.isdir(gd):
+            gd = normalize_gamedata(v)
+            if os.path.isdir(gd) or env == "NOLA_GAMEDATA_DIR":
                 return gd
-            if os.path.isdir(v):
-                return v
     candidates = [
         os.path.join(tempfile.gettempdir(), "nola_cfg_full", "Stalker2", "Content", "GameLite", "GameData"),
         r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData",
@@ -29,6 +34,21 @@ def default_gamedata() -> str:
         if os.path.isdir(c):
             return c
     return candidates[0]
+
+
+def default_paksrc(subdir: str = "") -> str:
+    sub_parts = [p for p in subdir.replace("\\", "/").split("/") if p] if subdir else []
+    for env in ("NOLA_PAKSRC", "S2_PAKSRC"):
+        v = os.environ.get(env)
+        if v:
+            if sub_parts:
+                sub = os.path.join(v, *sub_parts)
+                return sub if os.path.isdir(sub) else v
+            return v
+    repo_paksrc = os.path.join(_REPO_ROOT, "modwork", "s2coop", "paksrc", *sub_parts)
+    if os.path.isdir(repo_paksrc):
+        return repo_paksrc
+    return os.path.join(_STEAM_PAKSRC, *sub_parts)
 
 
 def normalize_gamedata(path: str) -> str:
@@ -64,6 +84,113 @@ def cfg_sources(gd: str, rel_no_ext: str) -> List[str]:
                     if f.lower().endswith(".cfg"):
                         out.append(os.path.join(dp, f))
     return out
+
+
+def quest_paths(gd: str, spec: Optional[str] = None, rel: str = "QuestNodePrototypes") -> List[str]:
+    """Resolve .cfg source files from an optional explicit spec (file/GameData/dir) or GameData root."""
+    target = spec if spec else gd
+    if not target:
+        return []
+    if os.path.isfile(target):
+        return [target]
+    paths = cfg_sources(target, rel)
+    if paths:
+        return paths
+    if os.path.isdir(target):
+        out: List[str] = []
+        for dp, dirs, fs in os.walk(target):
+            dirs.sort()
+            for f in sorted(fs):
+                if f.lower().endswith(".cfg"):
+                    out.append(os.path.join(dp, f))
+        return out
+    return []
+
+
+def d1_esc(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
+
+
+def is_valid_npc_guid(g: str) -> bool:
+    if not g or len(g) != 32:
+        return False
+    u = g.upper()
+    return u != PLAYER_GUID and bool(u.strip("0")) and bool(HEX32_RE.match(u))
+
+
+def is_template_sid(sid: str) -> bool:
+    sl = sid.lower()
+    return "template" in sl or "tamplate" in sl
+
+
+def is_equip_nonquest_name(sid: str) -> bool:
+    return sid == "empty" or sid.startswith("Gun") or sid.endswith("_Armor")
+
+
+def walk_dicts(obj: Any) -> Iterator[Dict[str, Any]]:
+    if isinstance(obj, dict):
+        yield obj
+        for v in obj.values():
+            if isinstance(v, dict):
+                yield from walk_dicts(v)
+
+
+def load_quest_item_meta(gd: str) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
+    """Return (questflag, iqp_only, gd_items, weapon_sids, all_item_sids) from ItemPrototypes."""
+    ip_paths = cfg_sources(gd, "ItemPrototypes")
+    nodes: Dict[str, Dict[str, Any]] = {}
+    sid_of: Dict[str, str] = {}
+    for k, attrs, lines in iter_top_blocks(ip_paths):
+        d = parse_block(lines, attrs)
+        d["__key__"] = k
+        nodes[k] = d
+        sid_of[k] = d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
+
+    questflag: Set[str] = set()
+    iqp_only: Set[str] = set()
+    gd_items: Set[str] = set()
+    weapon_sids: Set[str] = set()
+    all_sids: Set[str] = set()
+
+    for k, d in nodes.items():
+        sid = sid_of[k]
+        all_sids.add(sid)
+        itype = resolve_get(nodes, k, "Type")
+        if isinstance(itype, str) and itype.endswith("::Weapon"):
+            weapon_sids.add(sid)
+        if is_template_sid(sid):
+            continue
+        iqi = resolve_get(nodes, k, "IsQuestItem")
+        iqp = resolve_get(nodes, k, "IsQuestItemPrototype")
+        rk = (d.get("__attrs__") or {}).get("refkey", "")
+        if isinstance(iqi, str) and iqi.lower() == "true":
+            questflag.add(sid)
+        elif isinstance(iqp, str) and iqp.lower() == "true":
+            iqp_only.add(sid)
+        if rk == "GDItemTemplate":
+            gd_items.add(sid)
+
+    return questflag, iqp_only, gd_items, weapon_sids, all_sids
+
+
+def write_or_check(target_path: str, content: str, check: bool) -> int:
+    """Write UTF-8 LF content to target_path, or compare against existing file when check=True."""
+    if check:
+        if not os.path.isfile(target_path):
+            print(f"MISSING {target_path}")
+            return 1
+        with open(target_path, encoding="utf-8", newline="") as f:
+            if f.read() != content:
+                print(f"DIFF {target_path}")
+                return 1
+        print(f"OK {target_path}")
+        return 0
+    parent = os.path.dirname(os.path.abspath(target_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(target_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return 0
 
 
 def is_item_refurl(refurl: str) -> bool:

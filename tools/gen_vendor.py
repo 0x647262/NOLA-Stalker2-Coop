@@ -191,18 +191,11 @@ def main(argv=None) -> int:
     ]
 
     bad = 0
-    for path, label, txt, nrows in outputs:
-        if args.check:
-            cur = open(path, encoding="utf-8", newline="").read() if os.path.exists(path) else ""
-            if cur != txt:
-                bad += 1
-                print(f"DIFF {label} ({nrows} rows)")
-            else:
-                print(f"OK {label} ({nrows} rows)")
-        else:
-            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-            with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(txt)
+    for path, _label, txt, nrows in outputs:
+        rc = s2cfg.write_or_check(path, txt, args.check)
+        if rc:
+            bad += 1
+        elif not args.check:
             print(f"wrote {path} ({nrows} rows)")
     return 1 if bad else 0
 

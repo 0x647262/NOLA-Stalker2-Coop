@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -11,8 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLAYER = "A" * 32
-HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
+PLAYER = s2cfg.PLAYER_GUID
+HEX32 = s2cfg.HEX32_RE
 CT_SUFFIX = "_CondTrigger"
 CD_SUFFIX = "_CondDist"
 
@@ -186,21 +185,11 @@ def main() -> int:
     content = "\n".join(rows) + "\n"
     target = os.path.join(args.out, "s2u_triggers.tsv")
 
-    if args.check:
-        if not os.path.isfile(target):
-            print(f"gen_triggers --check: MISSING {target}")
-            return 1
-        with open(target, encoding="utf-8", newline="") as f:
-            if f.read() == content:
-                print(f"gen_triggers --check: OK ({meta['total']} rows: {meta['base']} base, {meta['cond_trigger']} _CondTrigger, {meta['cond_dist']} _CondDist)")
-                return 0
-        print(f"gen_triggers --check: DIFF vs {target} (generated {meta['total']} rows)")
-        return 1
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print(f"gen_triggers: {meta['total']} rows ({meta['base']} base, {meta['cond_trigger']} _CondTrigger, {meta['cond_dist']} _CondDist) -> {target}")
+    rc = s2cfg.write_or_check(target, content, args.check)
+    if rc:
+        return rc
+    if not args.check:
+        print(f"gen_triggers: {meta['total']} rows ({meta['base']} base, {meta['cond_trigger']} _CondTrigger, {meta['cond_dist']} _CondDist) -> {target}")
     return 0
 
 

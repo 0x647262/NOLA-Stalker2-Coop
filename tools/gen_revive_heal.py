@@ -118,17 +118,10 @@ def main(argv=None):
     bad = 0
     for name, txt in files.items():
         p = os.path.join(a.out, name)
-        if a.check:
-            cur = open(p, encoding="utf-8", newline="").read() if os.path.exists(p) else ""
-            if cur != txt:
-                bad += 1
-                print("DIFF %s" % name)
-            else:
-                print("OK %s" % name)
-        else:
-            os.makedirs(a.out, exist_ok=True)
-            with open(p, "w", encoding="utf-8", newline="\n") as f:
-                f.write(txt)
+        rc = s2cfg.write_or_check(p, txt, a.check)
+        if rc:
+            bad += 1
+        elif not a.check:
             print("wrote %s (%d rows)" % (p, txt.count("\n") - 1))
     return 1 if bad else 0
 

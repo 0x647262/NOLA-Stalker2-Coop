@@ -12,27 +12,10 @@ ROOT = os.path.dirname(TOOLS_DIR)
 TSV = os.path.join(ROOT, "data", "s2u_triggers.tsv")
 GD = s2cfg.default_gamedata()
 SUFFIX = "_CondDist"
-PLAYER = "A" * 32
+PLAYER = s2cfg.PLAYER_GUID
 
 top = re.compile(r"^(\S+)\s*:\s*struct\.begin")
-kv = re.compile(r"^\s*(\w+)\s*=\s*(\S+)\s*$")
-
-
-def quest_paths(spec, gd):
-    if spec:
-        if os.path.isfile(spec):
-            return [spec]
-        paths = s2cfg.cfg_sources(spec, "QuestNodePrototypes")
-        if paths:
-            return paths
-        if os.path.isdir(spec):
-            out = []
-            for dp, _, fs in os.walk(spec):
-                for f in sorted(fs):
-                    if f.lower().endswith(".cfg"):
-                        out.append(os.path.join(dp, f))
-            return out
-    return s2cfg.cfg_sources(gd, "QuestNodePrototypes")
+kv = re.compile(r"^\s*(\w+)\s*=\s*(.*?)\s*$")
 
 
 def scan(paths):
@@ -62,6 +45,9 @@ def scan(paths):
                 if not m or not cur:
                     continue
                 k, v = m.group(1), m.group(2)
+                v = s2cfg.strip_comment(v) if "//" in v else v
+                if not v:
+                    continue
                 if k == "NodeType":
                     ntype = v.split("::")[-1]
                 elif k == "ConditionType":
@@ -85,7 +71,7 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.gamedata)
-    paths = quest_paths(a.pos_qn, gd)
+    paths = s2cfg.quest_paths(gd, a.pos_qn)
     if not paths:
         sys.exit("no QuestNodePrototypes found under " + (a.pos_qn or gd))
     out_path = a.out or a.inp
@@ -95,10 +81,7 @@ def main(argv=None):
     for sid in sorted(nodes):
         q, x, y, z, r = nodes[sid]
         rows.append("\t".join([sid + SUFFIX, q, f"{x:.1f}", f"{y:.1f}", f"{z:.1f}", "0.0", f"{r:.1f}", f"{r:.1f}", f"{r:.1f}", "Dist"]))
-    if os.path.dirname(os.path.abspath(out_path)):
-        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8", newline="\n") as h:
-        h.write("\n".join(rows) + "\n")
+    s2cfg.write_or_check(out_path, "\n".join(rows) + "\n", False)
     print(f"gen_qdist: {len(nodes)} {SUFFIX} rows ({len(rows)} total) -> {out_path}")
 
 

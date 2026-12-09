@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLAYER = "A" * 32
+PLAYER = s2cfg.PLAYER_GUID
 
 CAUSE_TYPES = frozenset((
     "Trigger",
@@ -37,10 +37,6 @@ PASSTHRU_TYPES = frozenset((
 ))
 
 MAX_LEAD_DEPTH = 8
-
-
-def _d1_esc(s: str) -> str:
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 
 
 def _load_sequence_dialog_chains(gd: str) -> Set[str]:
@@ -141,12 +137,12 @@ def build_cine(gd: str) -> Tuple[str, Dict[str, int]]:
     out: List[str] = ["k1\tk2\tk3\tt\tv"]
     for cause in sorted(leads):
         sc, _steps, tp_on_path = leads[cause]
-        out.append(f"slead\ts{_d1_esc(cause)}\ti1\ts\t{_d1_esc(sc)}")
+        out.append(f"slead\ts{s2cfg.d1_esc(cause)}\ti1\ts\t{s2cfg.d1_esc(sc)}")
         if tp_on_path:
-            out.append(f"slead\ts{_d1_esc(cause)}\ti3\tb\ttrue")
+            out.append(f"slead\ts{s2cfg.d1_esc(cause)}\ti3\tb\ttrue")
     for sc in sorted(scenes):
         tp_first = "true" if scenes[sc] else "false"
-        out.append(f"sscene\ts{_d1_esc(sc)}\ti2\tb\t{tp_first}")
+        out.append(f"sscene\ts{s2cfg.d1_esc(sc)}\ti2\tb\t{tp_first}")
 
     meta = {
         "rows": len(out) - 1,
@@ -168,24 +164,14 @@ def main() -> int:
     content, meta = build_cine(args.gamedata)
     target = os.path.join(args.out, "s2u_cine.tsv")
 
-    if args.check:
-        if not os.path.isfile(target):
-            print(f"gen_cine --check: MISSING {target}")
-            return 1
-        with open(target, encoding="utf-8", newline="") as f:
-            if f.read() == content:
-                print(f"gen_cine --check: OK ({meta['rows']} rows: {meta['lead']} leads, {meta['scene']} scenes)")
-                return 0
-        print(f"gen_cine --check: DIFF vs {target} (generated {meta['rows']} rows: {meta['lead']} leads, {meta['scene']} scenes)")
-        return 1
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print(
-        f"gen_cine: {meta['rows']} rows ({meta['lead']} leads [{meta['lead_tp']} tpOnPath], "
-        f"{meta['scene']} scenes [{meta['scene_tp']} tpFirst]) -> {target}"
-    )
+    rc = s2cfg.write_or_check(target, content, args.check)
+    if rc:
+        return rc
+    if not args.check:
+        print(
+            f"gen_cine: {meta['rows']} rows ({meta['lead']} leads [{meta['lead_tp']} tpOnPath], "
+            f"{meta['scene']} scenes [{meta['scene_tp']} tpFirst]) -> {target}"
+        )
     return 0
 
 

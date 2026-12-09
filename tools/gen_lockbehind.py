@@ -46,6 +46,7 @@ def parse_text(text, nodes):
         if not m or not node:
             continue
         k, v = m.group(1), m.group(2)
+        v = s2cfg.strip_comment(v) if "//" in v else v
         if depth == 1:
             if k == "QuestSID":
                 node["q"] = v
@@ -121,15 +122,6 @@ def rows_of(nodes, geo, full=False):
     return sorted(set(rows))
 
 
-def quest_paths(gd):
-    if os.path.isfile(gd):
-        return [gd]
-    paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
-    if not paths and os.path.isdir(gd):
-        paths = [os.path.join(gd, f) for f in sorted(os.listdir(gd)) if f.endswith(".cfg")]
-    return paths
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Generate s2u_lockbehind.tsv from QuestNodePrototypes")
     ap.add_argument("pos_gd", nargs="?", default=None)
@@ -141,7 +133,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.gamedata or a.pos_gd or GD)
-    paths = quest_paths(gd)
+    paths = s2cfg.quest_paths(gd)
     if not paths:
         sys.exit("no QuestNodePrototypes found under " + gd)
     nodes = {}
@@ -160,17 +152,8 @@ def main(argv=None):
         return
     rows = rows_of(nodes, geo, full=a.full)
     txt = "quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n" + "".join("\t".join(r) + "\n" for r in rows)
-    if a.check:
-        cur = open(a.out, encoding="utf-8", newline="").read() if os.path.exists(a.out) else ""
-        if cur != txt:
-            print("DIFF " + a.out)
-            sys.exit(1)
-        print("OK " + a.out)
-    else:
-        if os.path.dirname(os.path.abspath(a.out)):
-            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        with open(a.out, "w", encoding="utf-8", newline="\n") as o:
-            o.write(txt)
+    if s2cfg.write_or_check(a.out, txt, a.check):
+        sys.exit(1)
     kinds = Counter(r[5] for r in rows)
     print("%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d restrictor=%d ambiguous=%d unknown=%d; without trigger geometry=%d" % (
         len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out, kinds["close"], kinds["restrictor"], kinds["ambiguous"], kinds["unknown"],

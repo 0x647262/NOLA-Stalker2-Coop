@@ -81,18 +81,10 @@ def main(argv=None) -> int:
     sids = build(args.gamedata)
     txt = render(sids)
     out_path = os.path.join(args.out, "loot_sids.tsv")
-    if args.check:
-        cur = open(out_path, encoding="utf-8", newline="").read() if os.path.exists(out_path) else ""
-        if cur != txt:
-            print(f"DIFF loot_sids.tsv ({len(sids)} rows)")
-            return 1
-        print(f"OK loot_sids.tsv ({len(sids)} rows)")
-        return 0
-    os.makedirs(args.out, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(txt)
-    print(f"wrote {out_path} ({len(sids)} rows)")
-    return 0
+    rc = s2cfg.write_or_check(out_path, txt, args.check)
+    if not args.check and rc == 0:
+        print(f"wrote {out_path} ({len(sids)} rows)")
+    return rc
 
 
 if __name__ == "__main__":

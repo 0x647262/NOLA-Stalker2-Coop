@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from typing import Dict, List, Set, Tuple
 
@@ -11,76 +10,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLAYER = "A" * 32
-HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
 QR_TYPES = frozenset(("Despawn", "ToggleNPCHidden", "TeleportCharacter", "SetMeshGenerator"))
 EXCLUDED_QUEST_ITEMS = frozenset(("Gun_SkifGun_HG", "EchoE01"))
 
 
-def _is_valid_npc_guid(g: str) -> bool:
-    if not g or len(g) != 32:
-        return False
-    u = g.upper()
-    return u != PLAYER and bool(u.strip("0")) and bool(HEX32.match(u))
-
-
-def _is_template(sid: str) -> bool:
-    sl = sid.lower()
-    return "template" in sl or "tamplate" in sl
-
-
-def _is_equip_nonquest_name(sid: str) -> bool:
-    return sid == "empty" or sid.startswith("Gun") or sid.endswith("_Armor")
-
-
-def _walk(obj):
-    if isinstance(obj, dict):
-        yield obj
-        for v in obj.values():
-            if isinstance(v, dict):
-                yield from _walk(v)
-
-
-def load_quest_item_meta(gd: str) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
-    """Return (questflag, iqp_only, gd_items, weapon_sids, all_item_sids) from ItemPrototypes."""
-    ip_paths = s2cfg.cfg_sources(gd, "ItemPrototypes")
-    nodes: Dict[str, Dict] = {}
-    sid_of: Dict[str, str] = {}
-    for k, attrs, lines in s2cfg.iter_top_blocks(ip_paths):
-        d = s2cfg.parse_block(lines, attrs)
-        d["__key__"] = k
-        nodes[k] = d
-        sid_of[k] = d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
-
-    questflag: Set[str] = set()
-    iqp_only: Set[str] = set()
-    gd_items: Set[str] = set()
-    weapon_sids: Set[str] = set()
-    all_sids: Set[str] = set()
-
-    for k, d in nodes.items():
-        sid = sid_of[k]
-        all_sids.add(sid)
-        itype = s2cfg.resolve_get(nodes, k, "Type")
-        if isinstance(itype, str) and itype.endswith("::Weapon"):
-            weapon_sids.add(sid)
-        if _is_template(sid):
-            continue
-        iqi = s2cfg.resolve_get(nodes, k, "IsQuestItem")
-        iqp = s2cfg.resolve_get(nodes, k, "IsQuestItemPrototype")
-        rk = (d.get("__attrs__") or {}).get("refkey", "")
-        if isinstance(iqi, str) and iqi.lower() == "true":
-            questflag.add(sid)
-        elif isinstance(iqp, str) and iqp.lower() == "true":
-            iqp_only.add(sid)
-        if rk == "GDItemTemplate":
-            gd_items.add(sid)
-
-    return questflag, iqp_only, gd_items, weapon_sids, all_sids
-
-
 def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
-    questflag, iqp_only, gd_items, weapon_sids, all_sids = load_quest_item_meta(gd)
+    questflag, iqp_only, gd_items, weapon_sids, all_sids = s2cfg.load_quest_item_meta(gd)
     qn_paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
     if not qn_paths:
         raise FileNotFoundError(f"QuestNodePrototypes not found under {gd}")
@@ -101,18 +36,18 @@ def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         if nt in QR_TYPES:
             d = s2cfg.parse_block(lines, attrs)
             tgt = d.get("TargetQuestGuid", "")
-            if isinstance(tgt, str) and _is_valid_npc_guid(tgt):
+            if isinstance(tgt, str) and s2cfg.is_valid_npc_guid(tgt):
                 qr_map[k] = tgt.upper()
         elif nt == "ItemAdd":
             d = s2cfg.parse_block(lines, attrs)
             tgt = d.get("TargetQuestGuid", "")
             isid = d.get("ItemSID", "")
-            if isinstance(tgt, str) and isinstance(isid, str) and isid and _is_valid_npc_guid(tgt):
+            if isinstance(tgt, str) and isinstance(isid, str) and isid and s2cfg.is_valid_npc_guid(tgt):
                 npc_item_adds.append((k, isid))
         elif nt == "SwitchQuestItemState":
             d = s2cfg.parse_block(lines, attrs)
             s = d.get("ItemPrototypeSID", "")
-            if isinstance(s, str) and s and not _is_template(s):
+            if isinstance(s, str) and s and not s2cfg.is_template_sid(s):
                 switched.add(s)
         elif nt == "OnPlayerGetItemEvent":
             d = s2cfg.parse_block(lines, attrs)
@@ -122,11 +57,11 @@ def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
         elif nt in ("Condition", "If"):
             if any("ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines):
                 d = s2cfg.parse_block(lines, attrs)
-                for sub in _walk(d):
+                for sub in s2cfg.walk_dicts(d):
                     ct = sub.get("ConditionType", "")
                     if isinstance(ct, str) and (ct.endswith("::ItemInInventory") or ct.endswith("::ItemInContainer")):
                         tc = (sub.get("TargetCharacter") or "").upper() if isinstance(sub.get("TargetCharacter"), str) else ""
-                        if tc and tc != PLAYER:
+                        if tc and tc != s2cfg.PLAYER_GUID:
                             continue
                         ips = sub.get("ItemPrototypeSID")
                         s = ips.get("VariableValue", "") if isinstance(ips, dict) else (ips if isinstance(ips, str) else "")
@@ -135,9 +70,9 @@ def build_tables(gd: str) -> Tuple[List[str], List[Tuple[str, str]]]:
 
     undef = {
         s for s in (referenced | switched)
-        if s not in all_sids and not _is_template(s) and not _is_equip_nonquest_name(s)
+        if s not in all_sids and not s2cfg.is_template_sid(s) and not s2cfg.is_equip_nonquest_name(s)
     }
-    sw_valid = {s for s in switched if s not in weapon_sids and not _is_template(s)}
+    sw_valid = {s for s in switched if s not in weapon_sids and not s2cfg.is_template_sid(s)}
     quest_sids = (questflag | (iqp_only & (referenced | switched)) | sw_valid | gd_items | undef) - EXCLUDED_QUEST_ITEMS
 
     qi_npc_add = sorted({node for node, isid in npc_item_adds if isid in quest_sids})
@@ -162,22 +97,11 @@ def main(argv=None) -> int:
     content = render_tsv(qi_npc_add, qr_npc)
     target = args.out if args.out.lower().endswith(".tsv") else os.path.join(args.out, "s2u_b164.tsv")
 
-    if args.check:
-        if not os.path.isfile(target):
-            print(f"gen_b164 --check: MISSING {target}")
-            return 1
-        with open(target, encoding="utf-8", newline="") as f:
-            cur = f.read()
-        if cur == content:
-            print(f"gen_b164 --check: OK ({len(qi_npc_add)} add, {len(qr_npc)} rem)")
-            return 0
-        print(f"gen_b164 --check: DIFF vs {target} (generated {len(qi_npc_add)} add, {len(qr_npc)} rem)")
-        return 1
-
-    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
-    with open(target, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print(f"gen_b164: {len(qi_npc_add)} add, {len(qr_npc)} rem -> {target}")
+    rc = s2cfg.write_or_check(target, content, args.check)
+    if rc:
+        return rc
+    if not args.check:
+        print(f"gen_b164: {len(qi_npc_add)} add, {len(qr_npc)} rem -> {target}")
     return 0
 
 

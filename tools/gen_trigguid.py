@@ -23,23 +23,6 @@ hexname = re.compile(r"^[0-9A-Fa-f]{32}\.cfg$")
 prop = re.compile(r"^\s*(\w+)\s*=\s*(\S+)\s*$")
 
 
-def resolve_sources(spec, gd, rel):
-    if spec:
-        if os.path.isfile(spec):
-            return [spec]
-        paths = s2cfg.cfg_sources(spec, rel)
-        if paths:
-            return paths
-        if os.path.isdir(spec):
-            out = []
-            for dp, _, fs in os.walk(spec):
-                for f in sorted(fs):
-                    if f.lower().endswith(".cfg"):
-                        out.append(os.path.join(dp, f))
-            return out
-    return s2cfg.cfg_sources(gd, rel)
-
-
 def scan(qn_paths):
     out, cond = {}, {}
     for p in qn_paths:
@@ -144,8 +127,8 @@ def main(argv=None):
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.gamedata)
-    qn_paths = resolve_sources(a.pos_qn, gd, "QuestNodePrototypes")
-    sp_paths = resolve_sources(a.pos_sp, gd, "SpawnActorPrototypes")
+    qn_paths = s2cfg.quest_paths(gd, a.pos_qn, "QuestNodePrototypes")
+    sp_paths = s2cfg.quest_paths(gd, a.pos_sp, "SpawnActorPrototypes")
     if not qn_paths:
         sys.exit("no QuestNodePrototypes found under " + (a.pos_qn or gd))
     if not sp_paths:
@@ -182,10 +165,7 @@ def main(argv=None):
         used[node] = used.get(node, 0) + 1
         name = node + SUFFIX + ("" if used[node] == 1 else f"_{used[node]}")
         res.append("\t".join([name, quest, num(v[0]), num(v[1]), num(v[2]), num(v[3]), num(v[4]), num(v[5]), num(v[6]), shape, guid]))
-    if os.path.dirname(os.path.abspath(out_path)):
-        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8", newline="\n") as h:
-        h.write("\n".join(res) + "\n")
+    s2cfg.write_or_check(out_path, "\n".join(res) + "\n", False)
     print(f"gen_trigguid: {len(res)} rows, {hit} with TriggerQuestGuid, {len(g)} guid nodes; {len(res) - base} {SUFFIX} rows added, {miss} cond guids without trigger geometry -> {out_path}")
 
 

@@ -12,7 +12,7 @@ import s2cfg
 
 ROOT = os.path.dirname(TOOLS_DIR)
 GD = s2cfg.default_gamedata()
-PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
+PAKSRC = s2cfg.default_paksrc()
 OUT = os.path.join(ROOT, "data", "qmute_client.txt")
 SEED = os.path.join(ROOT, "tools", "qmute_seed.txt")
 
@@ -58,6 +58,7 @@ def parse(path, out):
             if not m or n is None or len(st) != 1:
                 continue
             k, v = m.groups()
+            v = s2cfg.strip_comment(v) if "//" in v else v
             if k == "NodeType":
                 n["t"] = v.split("::")[-1]
             elif k == "QuestSID":
@@ -83,16 +84,20 @@ def load(root):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Generate qmute_client.txt from QuestNodePrototypes")
-    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=GD)
-    ap.add_argument("--paksrc", default=PAKSRC)
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None, help="GameData root or QuestNodePrototypes dir (or set NOLA_GAMEDATA_DIR)")
+    ap.add_argument("--paksrc", default=None)
     ap.add_argument("--seed", default=SEED)
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
-    gd = s2cfg.normalize_gamedata(a.gamedata)
+    gd_raw = a.gamedata or s2cfg.default_gamedata()
+    gd = s2cfg.normalize_gamedata(gd_raw)
+    if not os.path.exists(gd):
+        sys.exit("GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+    paksrc = a.paksrc if a.paksrc is not None else s2cfg.default_paksrc()
     nodes = load(gd)
     if not nodes:
-        sys.exit("no GameData quest nodes under " + gd)
+        sys.exit("no GameData quest nodes under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
     byq = defaultdict(list)
     for s, d in nodes.items():
         byq[d["q"]].append(s)
@@ -145,9 +150,9 @@ def main(argv=None):
     extra_front = sorted(set(frontier) - set(seed))
 
     pak = {}
-    if a.paksrc and os.path.isdir(a.paksrc):
-        for d in sorted(os.listdir(a.paksrc)):
-            tmp = load(os.path.join(a.paksrc, d))
+    if paksrc and os.path.isdir(paksrc):
+        for d in sorted(os.listdir(paksrc)):
+            tmp = load(os.path.join(paksrc, d))
             for s, n in tmp.items():
                 n["dir"] = d
                 pak[s] = n
@@ -189,17 +194,8 @@ def main(argv=None):
     for s in sorted(scn):
         rows.append("%s\t%s\t%s\n" % (scn[s], s, desc[scn[s]]))
     out_txt = "".join(rows)
-    if a.check:
-        cur = open(a.out, encoding="utf-8", newline="").read() if os.path.exists(a.out) else ""
-        if cur != out_txt:
-            print("DIFF " + a.out)
-            sys.exit(1)
-        print("OK " + a.out)
-    else:
-        if os.path.dirname(os.path.abspath(a.out)):
-            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(out_txt)
+    if s2cfg.write_or_check(a.out, out_txt, a.check):
+        sys.exit(1)
 
     fam = Counter(v if not v.startswith("dentro") else "dentro" for v in muted.values())
     print("%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s" % (len(nodes), len(quests), len(live), len(muted), dict(fam), len(frontier), len(dlg), dict(Counter(scn.values())), a.out))

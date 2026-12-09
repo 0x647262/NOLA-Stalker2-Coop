@@ -71,19 +71,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rows = build(a.gamedata, a.loot)
     txt = "sid\tmesh\tmax_stack\tkind\n" + "".join("\t".join(r) + "\n" for r in rows)
-    if a.check:
-        cur = open(a.out, encoding="utf-8", newline="").read() if os.path.exists(a.out) else ""
-        if cur != txt:
-            print("DIFF " + a.out)
-            return 1
-        print("OK " + a.out)
-        return 0
-    if os.path.dirname(os.path.abspath(a.out)):
-        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write(txt)
-    print("%s: %d rows" % (a.out, len(rows)))
-    return 0
+    rc = s2cfg.write_or_check(a.out, txt, a.check)
+    if not a.check and rc == 0:
+        print("%s: %d rows" % (a.out, len(rows)))
+    return rc
 
 
 if __name__ == "__main__":

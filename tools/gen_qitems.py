@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from collections import defaultdict
 from typing import Dict, List, Set, Tuple
@@ -12,39 +11,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLAYER = "A" * 32
-HEX32 = re.compile(r"^[0-9A-Fa-f]{32}$")
 POS_SPAWN_TYPES = frozenset(("DeadBody", "ItemContainer"))
 DEFAULT_BASEKIT = frozenset(("Gun_SkifGun_HG",))
 EXCLUDED_DETECTORS = frozenset(("EchoE01",))
-
-
-def _is_valid_guid(g: str) -> bool:
-    if not g or len(g) != 32:
-        return False
-    u = g.upper()
-    return u != PLAYER and bool(u.strip("0")) and bool(HEX32.match(u))
-
-
-def _is_template(sid: str) -> bool:
-    sl = sid.lower()
-    return "template" in sl or "tamplate" in sl
-
-
-def _is_equip_nonquest_name(sid: str) -> bool:
-    return sid == "empty" or sid.startswith("Gun") or sid.endswith("_Armor")
-
-
-def _walk(obj):
-    if isinstance(obj, dict):
-        yield obj
-        for v in obj.values():
-            if isinstance(v, dict):
-                yield from _walk(v)
-
-
-def _d1_esc(s: str) -> str:
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 
 
 def _load_basekit(out_dir: str) -> Set[str]:
@@ -70,42 +39,9 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
 
     basekit = _load_basekit(out_dir)
 
-    # 1. Load ItemPrototypes (preserving block keys for refkey inheritance, indexing by SID)
-    ip_nodes: Dict[str, Dict] = {}
-    sid_of: Dict[str, str] = {}
-    for k, attrs, lines in s2cfg.iter_top_blocks(ip_paths):
-        d = s2cfg.parse_block(lines, attrs)
-        d["__key__"] = k
-        ip_nodes[k] = d
-        sid_of[k] = d.get("SID", k) if isinstance(d.get("SID"), str) and d.get("SID") else k
-
-    all_is_quest_true: Set[str] = set()
-    questflag: Set[str] = set()
-    iqp_only: Set[str] = set()
-    gd_items: Set[str] = set()
-    weapon_sids: Set[str] = set()
-    all_item_sids: Set[str] = set()
-
-    for k, d in ip_nodes.items():
-        sid = sid_of[k]
-        all_item_sids.add(sid)
-        itype = s2cfg.resolve_get(ip_nodes, k, "Type")
-        if isinstance(itype, str) and itype.endswith("::Weapon"):
-            weapon_sids.add(sid)
-        iqi = s2cfg.resolve_get(ip_nodes, k, "IsQuestItem")
-        iqp = s2cfg.resolve_get(ip_nodes, k, "IsQuestItemPrototype")
-        rk = (d.get("__attrs__") or {}).get("refkey", "")
-        is_qi = isinstance(iqi, str) and iqi.lower() == "true"
-        is_iqp = isinstance(iqp, str) and iqp.lower() == "true"
-        if _is_template(sid):
-            continue
-        if is_qi:
-            all_is_quest_true.add(sid)
-            questflag.add(sid)
-        elif is_iqp:
-            iqp_only.add(sid)
-        if rk == "GDItemTemplate":
-            gd_items.add(sid)
+    # 1. Load ItemPrototypes metadata
+    questflag, iqp_only, gd_items, weapon_sids, all_item_sids = s2cfg.load_quest_item_meta(gd)
+    all_is_quest_true = questflag
 
     # 2. Stream QuestNodePrototypes
     switched: Set[str] = set()
@@ -137,7 +73,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
         elif nt == "SwitchQuestItemState":
             d = s2cfg.parse_block(lines, attrs)
             s = d.get("ItemPrototypeSID", "")
-            if isinstance(s, str) and s and not _is_template(s):
+            if isinstance(s, str) and s and not s2cfg.is_template_sid(s):
                 switched.add(s)
         elif nt == "OnPlayerGetItemEvent":
             d = s2cfg.parse_block(lines, attrs)
@@ -150,13 +86,13 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
         elif nt in ("Condition", "If"):
             if any("ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines):
                 d = s2cfg.parse_block(lines, attrs)
-                for sub in _walk(d):
+                for sub in s2cfg.walk_dicts(d):
                     ct = sub.get("ConditionType", "")
                     if not isinstance(ct, str):
                         continue
                     if ct.endswith("::ItemInInventory") or ct.endswith("::ItemInContainer"):
                         tc = (sub.get("TargetCharacter") or "").upper() if isinstance(sub.get("TargetCharacter"), str) else ""
-                        if tc and tc != PLAYER:
+                        if tc and tc != s2cfg.PLAYER_GUID:
                             continue
                         ips = sub.get("ItemPrototypeSID")
                         s = ips.get("VariableValue", "") if isinstance(ips, dict) else (ips if isinstance(ips, str) else "")
@@ -172,7 +108,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
             if not any("ItemInInventory" in ln or "GiveItem" in ln or "GetItem" in ln or "ShowItem" in ln for ln in lines):
                 continue
             d = s2cfg.parse_block(lines, attrs)
-            for sub in _walk(d):
+            for sub in s2cfg.walk_dicts(d):
                 da = (sub.get("DialogAction") or "").split("::")[-1] if isinstance(sub.get("DialogAction"), str) else ""
                 if da in ("GiveItem", "GetItem", "ShowItem"):
                     s = sub.get("ItemPrototypeSID") or sub.get("ItemSID") or ""
@@ -193,10 +129,10 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
 
     # 4. Assemble guarded quest-item set S
     referenced = set(needed_counts.keys())
-    sw_valid = {s for s in switched if s not in weapon_sids and not _is_template(s)}
+    sw_valid = {s for s in switched if s not in weapon_sids and not s2cfg.is_template_sid(s)}
     undef = {
         s for s in (referenced | sw_valid)
-        if s not in all_item_sids and s.isascii() and not _is_template(s) and not _is_equip_nonquest_name(s)
+        if s not in all_item_sids and s.isascii() and not s2cfg.is_template_sid(s) and not s2cfg.is_equip_nonquest_name(s)
     }
     byfile_used = (iqp_only & (referenced | sw_valid)) - gd_items
 
@@ -215,9 +151,9 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
         if isid not in s_counts:
             continue
         skip_nodes.add(node_sid)
-        if tgt == PLAYER:
+        if tgt == s2cfg.PLAYER_GUID:
             add_player += 1
-        elif _is_valid_guid(tgt):
+        elif s2cfg.is_valid_npc_guid(tgt):
             target_sids[tgt].add(isid)
 
     # 6. Stream SpawnActorPrototypes ONLY for target_sids keys
@@ -263,7 +199,7 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
 
     add_target_unindexed = sum(
         1 for _, isid, tgt in item_adds
-        if isid in s_counts and tgt != PLAYER and tgt not in found_pos_guids
+        if isid in s_counts and tgt != s2cfg.PLAYER_GUID and tgt not in found_pos_guids
     )
     needed_not_guarded = len(referenced - s_set)
 
@@ -285,18 +221,18 @@ def build_qitems(gd: str, out_dir: str) -> Tuple[str, str, Dict[str, int]]:
     # 7. Render s2u_qitems.tsv in exact D1 long form (sorted by key path: S, norm, pos, skip, stats, v)
     out: List[str] = ["k1\tk2\tk3\tt\tv"]
     for sid in sorted(s_counts):
-        out.append(f"sS\ts{_d1_esc(sid)}\t\ti\t{s_counts[sid]}")
+        out.append(f"sS\ts{s2cfg.d1_esc(sid)}\t\ti\t{s_counts[sid]}")
     for sid in norm_set:
-        out.append(f"snorm\ts{_d1_esc(sid)}\t\ti\t1")
+        out.append(f"snorm\ts{s2cfg.d1_esc(sid)}\t\ti\t1")
     for idx, (x, y, z, guid, st, sids_csv) in enumerate(pos_rows, 1):
         out.append(f"spos\ti{idx}\ti1\ti\t{x}")
         out.append(f"spos\ti{idx}\ti2\ti\t{y}")
         out.append(f"spos\ti{idx}\ti3\ti\t{z}")
         out.append(f"spos\ti{idx}\ti4\ts\t{guid}")
         out.append(f"spos\ti{idx}\ti5\ts\t{st}")
-        out.append(f"spos\ti{idx}\ti6\ts\t{_d1_esc(sids_csv)}")
+        out.append(f"spos\ti{idx}\ti6\ts\t{s2cfg.d1_esc(sids_csv)}")
     for node_sid in sorted(skip_nodes):
-        out.append(f"sskip\ts{_d1_esc(node_sid)}\t\ti\t1")
+        out.append(f"sskip\ts{s2cfg.d1_esc(node_sid)}\t\ti\t1")
     for mk in sorted(stats):
         out.append(f"sstats\ts{mk}\t\ti\t{stats[mk]}")
     out.append("sv\t\t\ti\t1")
@@ -325,31 +261,17 @@ def main() -> int:
     tsv_path = os.path.join(args.out, "s2u_qitems.tsv")
     txt_path = os.path.join(args.out, "s2u_questitems.txt")
 
-    if args.check:
-        ok = True
-        for label, path, content in (("s2u_qitems.tsv", tsv_path, tsv_content), ("s2u_questitems.txt", txt_path, txt_content)):
-            if not os.path.isfile(path):
-                print(f"gen_qitems --check: MISSING {path}")
-                ok = False
-            else:
-                with open(path, encoding="utf-8", newline="") as f:
-                    if f.read() != content:
-                        print(f"gen_qitems --check: DIFF vs {path}")
-                        ok = False
-        if ok:
-            print(f"gen_qitems --check: OK ({meta['tsv_rows']} tsv rows, S={meta['S']}, skip={meta['skip']}, pos={meta['pos']}, txt={meta['questitems_txt']})")
-            return 0
+    bad = 0
+    for path, content in ((tsv_path, tsv_content), (txt_path, txt_content)):
+        if s2cfg.write_or_check(path, content, args.check):
+            bad += 1
+    if bad:
         return 1
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(tsv_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(tsv_content)
-    with open(txt_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(txt_content)
-    print(
-        f"gen_qitems: {meta['tsv_rows']} rows (S={meta['S']}, norm={meta['norm']}, pos={meta['pos']}, skip={meta['skip']}) -> {tsv_path}; "
-        f"{meta['questitems_txt']} items -> {txt_path}"
-    )
+    if not args.check:
+        print(
+            f"gen_qitems: {meta['tsv_rows']} rows (S={meta['S']}, norm={meta['norm']}, pos={meta['pos']}, skip={meta['skip']}) -> {tsv_path}; "
+            f"{meta['questitems_txt']} items -> {txt_path}"
+        )
     return 0
 
 

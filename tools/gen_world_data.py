@@ -220,17 +220,10 @@ def main(argv=None) -> int:
     for name, txt in files.items():
         out_path = os.path.join(args.out, name)
         nrows = txt.count("\n") - 1
-        if args.check:
-            cur = open(out_path, encoding="utf-8", newline="").read() if os.path.exists(out_path) else ""
-            if cur != txt:
-                bad += 1
-                print(f"DIFF {name} ({nrows} rows)")
-            else:
-                print(f"OK {name} ({nrows} rows)")
-        else:
-            os.makedirs(args.out, exist_ok=True)
-            with open(out_path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(txt)
+        rc = s2cfg.write_or_check(out_path, txt, args.check)
+        if rc:
+            bad += 1
+        elif not args.check:
             print(f"wrote {out_path} ({nrows} rows)")
     return 1 if bad else 0
 

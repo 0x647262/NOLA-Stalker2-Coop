@@ -6,15 +6,22 @@ import shutil
 import sys
 from collections import Counter, defaultdict
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GD = os.environ.get("S2_ZONEKIT", r"D:\modding\zk_keep") + r"\Stalker2\Content\GameLite\GameData\QuestNodePrototypes"
-PAKSRC = os.environ.get("S2_PAKSRC", r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc")
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+import s2cfg
+
+ROOT = os.path.dirname(TOOLS_DIR)
+
+
+GD = s2cfg.default_gamedata()
+PAKSRC = s2cfg.default_paksrc()
 MUTE = os.path.join(ROOT, "data", "qmute_client.txt")
 QEVENT = os.path.join(ROOT, "data", "s2u_qevent.tsv")
 QITEMS = os.path.join(ROOT, "data", "s2u_qitems.tsv")
 DIR_C = "EffectReplay_ClientOnly"
 DIR_H = "EffectObserver_HostOnly"
-PLAYER = "A" * 32
+PLAYER = s2cfg.PLAYER_GUID
 TOKEN = re.compile(r"^[A-Za-z0-9_\-\.]+$")
 COPY_KEYS = ("Repeatable", "LaunchOnQuestStart", "StartDelay", "BrokenGameDataFilter")
 IND = "   "
@@ -271,10 +278,24 @@ TYPES = ("ItemRemove", "DisableNPCInteraction", "AchievementUnlock", "Reputation
          "EquipItemInHands", "SetCharacterParam", "MoveInventory")
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=PAKSRC)
-    a = ap.parse_args()
+def quest_files(gd):
+    if os.path.isfile(gd):
+        return [gd]
+    paths = s2cfg.cfg_sources(gd, "QuestNodePrototypes")
+    if not paths and os.path.isdir(gd):
+        paths = sorted(glob.glob(os.path.join(gd, "**", "*.cfg"), recursive=True))
+    return paths
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Generate EffectObserver_HostOnly / EffectReplay_ClientOnly cfg copies")
+    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=None, help="GameData root or QuestNodePrototypes dir (or set NOLA_GAMEDATA_DIR)")
+    ap.add_argument("--paksrc", default=None, help="Existing paksrc root to scan for SID collisions")
+    ap.add_argument("--out", default=None, help="Output paksrc directory (defaults to NOLA_PAKSRC / S2_PAKSRC / repo paksrc)")
+    a = ap.parse_args(argv)
+    gd = s2cfg.normalize_gamedata(a.gamedata or s2cfg.default_gamedata())
+    out_root = a.out or s2cfg.default_paksrc()
+    paksrc_scan = a.paksrc or (out_root if os.path.isdir(out_root) else s2cfg.default_paksrc())
     muted = set()
     with open(MUTE, encoding="utf-8") as f:
         for ln in f:
@@ -286,17 +307,19 @@ def main():
     events = {r[1] for r in tsv_rows(QEVENT) if len(r) >= 2 and r[0] == "ev"}
     qitems = {r[1] for r in tsv_rows(QITEMS) if len(r) >= 2 and r[0] == "S"}
     taken = set()
-    if os.path.isdir(PAKSRC):
-        for d in os.listdir(PAKSRC):
+    if paksrc_scan and os.path.isdir(paksrc_scan):
+        for d in os.listdir(paksrc_scan):
             if d in (DIR_C, DIR_H):
                 continue
-            for p in glob.glob(os.path.join(PAKSRC, d, "**", "*.cfg"), recursive=True):
+            for p in glob.glob(os.path.join(paksrc_scan, d, "**", "*.cfg"), recursive=True):
                 with open(p, encoding="utf-8-sig", errors="replace") as f:
                     for name, _, _ in blocks(f.read()):
                         taken.add(name)
-    files = sorted(glob.glob(os.path.join(GD, "**", "*.cfg"), recursive=True))
+    if not os.path.exists(gd):
+        sys.exit("GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
+    files = quest_files(gd)
     if not files:
-        sys.exit("no GameData quest nodes under " + GD)
+        sys.exit("no GameData quest nodes under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)" % gd)
     stock = set()
     texts = {}
     for p in files:
@@ -358,7 +381,7 @@ def main():
             rows.append((kind, name, t, q))
     for d, idx, tag, what in ((DIR_H, 0, "S2RQ", "observer, HOST ONLY: ConsoleCommand s2q R/V/H <sid> with the stock node's launchers"),
                               (DIR_C, 1, "S2RC", "replay, CLIENT ONLY: copies <sid>_S2C (GDEQ_Global, Repeatable, no launchers); event copies relay s2q E <sid> by <sid>_S2CR")):
-        out = os.path.join(a.out, d)
+        out = os.path.join(out_root, d)
         shutil.rmtree(out, ignore_errors=True)
         qn = os.path.join(out, "QuestNodePrototypes")
         os.makedirs(qn)
@@ -367,7 +390,7 @@ def main():
                 continue
             with open(os.path.join(qn, "zzzzzz_%s_%s" % (tag, fn)), "w", encoding="utf-8", newline="\r\n") as f:
                 f.write("// NOLA effect %s (gen_qcopy.py from %s). No stock node is changed.\n" % (what, fn) + "\n".join(pair[idx]) + "\n")
-    print("muted quests %d, events %d, quest items %d, out %s" % (len(muted), len(events), len(qitems), a.out))
+    print("muted quests %d, events %d, quest items %d, out %s" % (len(muted), len(events), len(qitems), out_root))
     for k in sorted(cnt):
         print("  made %-34s %d" % (k, cnt[k]))
     for k in sorted(skip):

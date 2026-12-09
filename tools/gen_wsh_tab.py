@@ -1,25 +1,14 @@
-import json, os, sys, glob, re
+import glob
+import os
+import re
+import sys
 
-ADD = {"EAdditiveAnimationType::AAT_None": 0, "EAdditiveAnimationType::AAT_LocalSpaceBase": 1, "EAdditiveAnimationType::AAT_RotationOffsetMeshSpace": 2}
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if TOOLS_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_DIR)
+from _anim_json import ADD, game_path, leaf, load_dirs
+
 FB = {"pt": "SK_pm_Skeleton", "ar": "SK_AK74_Skeleton"}
-
-
-def load_dirs(roots):
-    out = {}
-    for root in roots:
-        for p in glob.glob(os.path.join(root, '**', '*.json'), recursive=True):
-            d = json.load(open(p, encoding='utf-8'))
-            out[d[0]['Name']] = d
-    return out
-
-
-def leaf(op):
-    return op.split('/')[-1].split('.')[0]
-
-
-def game_path(op):
-    base = op.rsplit('.', 1)[0]
-    return base + '.' + base.split('/')[-1]
 
 
 def seg0(m):
@@ -194,4 +183,5 @@ def main():
         print('skipped', s)
 
 
-main()
+if __name__ == "__main__":
+    main()
