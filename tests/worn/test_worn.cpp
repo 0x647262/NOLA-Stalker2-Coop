@@ -1,6 +1,4 @@
-#include "s2m_worn.h"
-#define S2M_BODIES_ARMOR_LOGIC_ONLY
-#include "s2m_bodies.cpp"
+#include "s2m_armor_logic.h"
 #include <cstdio>
 
 static int fails = 0;
