@@ -341,6 +341,8 @@ class XEnv : public s2t::Env
     }
     bool dialogVisible() override
     {
+        if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
+            return false;
         return dlg_ &&
                s2m_dlgview::shown(x0::call_b(dlg_, L"IsInViewport", false), x0::call_b(dlg_, L"IsVisible", false));
     }

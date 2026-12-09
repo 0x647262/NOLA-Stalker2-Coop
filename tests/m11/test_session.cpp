@@ -659,6 +659,7 @@ static void tWeather()
             n += c == s;
         return n;
     };
+    CHECK(count("XSwitchToWeather 4") >= 1);
     CHECK(count("XForceWeather 4") >= 1);
     int tries = (int)f2.calls.size();
     for (int i = 0; i < 5; i++)

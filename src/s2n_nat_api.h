@@ -79,7 +79,7 @@ struct Config
     int nattraj = 1;
     int nattrajv = 1;
     int natlocosf = 1;
-    int nattrajown = 0;
+    int nattrajown = 1;
     int natcpvel = 1;
     int natprops = 1;
     int natdupfix = 1;

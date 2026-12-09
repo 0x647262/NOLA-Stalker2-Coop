@@ -283,7 +283,7 @@ void tick100()
         cfg.nattraj = fi("nattraj", 1) == 1 ? 1 : 0;
         cfg.nattrajv = fi("nattrajv", 1) == 1 ? 1 : 0;
         cfg.natlocosf = fi("natlocosf", 1) == 1 ? 1 : 0;
-        cfg.nattrajown = fi("nattrajown", 0) == 1 ? 1 : 0;
+        cfg.nattrajown = fi("nattrajown", 1) == 1 ? 1 : 0;
         cfg.natcpvel = fi("natcpvel", 1) == 1 ? 1 : 0;
         cfg.natprops = fi("natprops", 1) == 1 ? 1 : 0;
         cfg.natdupfix = fi("natdupfix", 1) == 1 ? 1 : 0;

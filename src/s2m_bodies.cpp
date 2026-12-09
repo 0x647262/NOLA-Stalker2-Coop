@@ -544,7 +544,7 @@ struct Body
     Ref wdFor;
     int wdTry = 0;
     double wdAt = 0, wwAt = 0;
-    double wdNext = 0, wdLogAt = 0;
+    double wdNext = 0, wdLogAt = 0, wdDeadAt = -1;
     lg::WdWatch ww;
     double wsnap = 0;
     std::string wsock;
@@ -686,13 +686,18 @@ struct Offt
 };
 struct SelfLook
 {
+    struct LastStatics
+    {
+        std::string wname;
+        std::string statics;
+    };
     bool has = false;
     std::string wname, str, meshPath;
     double at = 0;
     double changedAt = 0;
     bool emptyStatics = false;
     int emptyRescans = 0;
-    std::map<std::string, std::string> lastStatics;
+    std::map<std::string, LastStatics> lastStatics;
     int64_t eqType = -2;
 };
 struct Pl
@@ -5131,6 +5136,15 @@ void pup_tick()
     cm_off(P, now);
     double age = now - r.recv;
     auto life = remote_life();
+    if (P.wd && life && *life == "d")
+    {
+        if (P.wdDeadAt < 0)
+            P.wdDeadAt = now;
+        if (now - P.wdDeadAt < 0.6)
+            *life = "w";
+    }
+    else
+        P.wdDeadAt = -1;
     bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || remote_cine();
     if (away != P.hidden)
     {
@@ -6677,6 +6691,10 @@ std::string weapon_str()
                 Ref sm = pref(sc, "StaticMesh");
                 if (!valid(sm))
                     continue;
+                std::string smPath = sfull(sm);
+                if (FL("pupammo", 1) == 1 &&
+                    (smPath.find("bullet") != std::string::npos || smPath.find("shell") != std::string::npos))
+                    continue;
                 Vec3 l, k;
                 Rot rr;
                 if (!x0::prop<Vec3>(sc, "RelativeLocation", l) || !x0::prop<Rot>(sc, "RelativeRotation", rr) ||
@@ -6687,9 +6705,9 @@ std::string weapon_str()
                 std::string ssock;
                 if (ks.run())
                     ssock = ks.rn();
-                if (statics.size() < 14)
+                if (statics.size() < 32)
                     statics.push_back(fmt("%s>%s>%s>%s>%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f", scn.c_str(),
-                                          pn.c_str(), ssock.c_str(), sfull(sm).c_str(), l.x, l.y, l.z, rr.pitch, rr.yaw,
+                                          pn.c_str(), ssock.c_str(), smPath.c_str(), l.x, l.y, l.z, rr.pitch, rr.yaw,
                                           rr.roll, k.x, k.y, k.z));
             }
         }
@@ -6707,7 +6725,7 @@ std::string weapon_str()
             {
                 if (c.lastStatics.size() >= 64 && !c.lastStatics.count(meshPath))
                     c.lastStatics.clear();
-                c.lastStatics[meshPath] = j;
+                c.lastStatics[meshPath] = {wname, j};
             }
         }
         else
@@ -6720,8 +6738,21 @@ std::string weapon_str()
             if (!meshPath.empty() && (now - c.changedAt <= 1.5))
             {
                 auto it = c.lastStatics.find(meshPath);
-                if (it != c.lastStatics.end() && !it->second.empty())
-                    j = it->second;
+                if (it != c.lastStatics.end() && !it->second.statics.empty())
+                {
+                    j = it->second.statics;
+                    if (!it->second.wname.empty() && it->second.wname != wname)
+                    {
+                        std::string needle = ">" + it->second.wname + ">";
+                        std::string repl = ">" + wname + ">";
+                        size_t pos = 0;
+                        while ((pos = j.find(needle, pos)) != std::string::npos)
+                        {
+                            j.replace(pos, needle.size(), repl);
+                            pos += repl.size();
+                        }
+                    }
+                }
             }
         }
         c.has = true;

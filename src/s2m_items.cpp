@@ -5705,7 +5705,12 @@ void lockTick()
         if (a && E().loc(a, q))
         {
             std::string c = firstTok(E().full(a));
-            if (FON("sharedstash") && has(c, "PlayerStash"))
+            bool aliveAi = false;
+            if (has(c, "BP_AI_") && E().alive(a, aliveAi) && aliveAi)
+                id.reset();
+            else if (has(c, "DoorView"))
+                id.reset();
+            else if (FON("sharedstash") && has(c, "PlayerStash"))
                 id.reset();
             else
                 id = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);

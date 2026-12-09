@@ -21,6 +21,9 @@
 #include "s2m_wshot_fx_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
+#include "s2m_lock.h"
+#include "s2m_qbranch.h"
+#include "s2m_solo_api.h"
 #include "s2x_hot.h"
 #include <Unreal/UObject.hpp>
 #include <Unreal/UObjectArray.hpp>
@@ -544,6 +547,7 @@ struct Ws
     int vmaN = 0;
     int vsc = -1;
     int vuid = 0;
+    double vDlgUntil = -1e9;
     struct Tr
     {
         Ref c;
@@ -1862,6 +1866,17 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         return;
     }
 #ifndef S2M_CONSOLE_PURE
+    if (s2m_solo_scene_take() || s2m_lock::in_scene() || s2m_qbranch_dlg_active())
+    {
+        W.vDlgUntil = now + 1.0;
+        W.s.cap++;
+        return;
+    }
+    if (now < W.vDlgUntil)
+    {
+        W.s.cap++;
+        return;
+    }
     if (s2nat::dead(e.nm))
         return;
 #endif

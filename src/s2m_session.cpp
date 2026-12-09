@@ -977,8 +977,6 @@ void Session::wxTick()
     }
     if (mine != W.mine)
     {
-        if (W.mine != -2 && mine != W.setTo)
-            W.instant = true;
         W.mine = mine;
         W.done = false;
     }
@@ -1019,6 +1017,8 @@ void Session::wxTick()
     }
     if (rwx == 7 && mine != 7)
         W.instant = true;
+    else if (mine == rwx && W.instant)
+        W.instant = false;
     bool hard = (mine == 7) != (rwx == 7);
     if (mine != rwx && now >= W.next && (!W.done || now >= W.retryAt))
     {

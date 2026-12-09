@@ -250,7 +250,7 @@ struct Cfg
     int nattraj = 1;
     int nattrajv = 1;
     int natlocosf = 1;
-    int nattrajown = 0;
+    int nattrajown = 1;
     int natcpvel = 1;
     double nattrajvmax = 1800;
     int nattrajn = 30;
@@ -6786,7 +6786,7 @@ struct Ent
     KSmp ks[16];
     int kn = 0;
     bool kOn = false;
-    double kx = 0, ky = 0, kz = 0, kyaw = 0, kAt = -1, kmx = 0, kmy = 0, kmt = -1, kcsp = 0;
+    double kx = 0, ky = 0, kz = 0, kyaw = 0, kvx = 0, kvy = 0, kvz = 0, kAt = -1, kmx = 0, kmy = 0, kmt = -1, kcsp = 0;
     bool kHasLast = false;
     double kLastX = 0, kLastY = 0, kLastZ = 0, kLastYaw = 0;
     float kmws0 = -1, rms0 = -1;
@@ -8343,6 +8343,7 @@ struct CpRow
     uintptr_t cmc = 0;
     float vx = 0.f;
     float vy = 0.f;
+    float vz = 0.f;
     float hpMax = 0.f;
 };
 struct CpPtrIdx
@@ -8961,7 +8962,7 @@ auto tb_own_seh(uint8_t *data, int32_t num, double vx, double vy, int mut) -> in
     }
     return k + 1;
 }
-auto tb_fill_seh(uint8_t *x, double vx, double vy, bool mv, int mut) -> int
+auto tb_fill_seh(uint8_t *x, double vx, double vy, double vz, bool mv, int mut) -> int
 {
     __try
     {
@@ -9000,7 +9001,8 @@ auto tb_fill_seh(uint8_t *x, double vx, double vy, bool mv, int mut) -> int
             base = data + (size_t)(num - 1) * kSz;
             InterlockedIncrement(&g_tbGrow);
         }
-        double bx = *reinterpret_cast<double *>(base + 0x20), by = *reinterpret_cast<double *>(base + 0x28);
+        double bx = *reinterpret_cast<double *>(base + 0x20), by = *reinterpret_cast<double *>(base + 0x28),
+               bz = *reinterpret_cast<double *>(base + 0x30);
         for (int i = 1; i <= n; ++i)
         {
             uint8_t *s = base + (size_t)i * kSz;
@@ -9009,6 +9011,7 @@ auto tb_fill_seh(uint8_t *x, double vx, double vy, bool mv, int mut) -> int
             double dt = (double)t - (double)t0;
             *reinterpret_cast<double *>(s + 0x20) = bx + vx * dt;
             *reinterpret_cast<double *>(s + 0x28) = by + vy * dt;
+            *reinterpret_cast<double *>(s + 0x30) = bz + vz * dt;
             *reinterpret_cast<float *>(s + 0x38) = t;
         }
         *reinterpret_cast<int32_t *>(d + 8) = need;
@@ -9019,7 +9022,7 @@ auto tb_fill_seh(uint8_t *x, double vx, double vy, bool mv, int mut) -> int
         return -1;
     }
 }
-auto tb_vel_seh(uint8_t *x, double vx, double vy) -> int
+auto tb_vel_seh(uint8_t *x, double vx, double vy, double vz) -> int
 {
     __try
     {
@@ -9040,6 +9043,7 @@ auto tb_vel_seh(uint8_t *x, double vx, double vy) -> int
             {
                 *reinterpret_cast<double *>(s + 0x40) = vx;
                 *reinterpret_cast<double *>(s + 0x48) = vy;
+                *reinterpret_cast<double *>(s + 0x50) = vz;
                 continue;
             }
             int j0 = i > 0 ? i - 1 : i, j1 = i + 1 < num ? i + 1 : i;
@@ -9055,7 +9059,7 @@ auto tb_vel_seh(uint8_t *x, double vx, double vy) -> int
             {
                 v[0] = vx;
                 v[1] = vy;
-                v[2] = 0;
+                v[2] = vz;
                 InterlockedIncrement(&g_tbVelJump);
             }
             for (int c = 0; c < 3; ++c)
@@ -9069,7 +9073,7 @@ auto tb_vel_seh(uint8_t *x, double vx, double vy) -> int
     }
 }
 volatile LONG g_tbCv = 0, g_tbCvBad = 0, g_tbCvMut = 0;
-auto tb_cv_seh(uint8_t *x, uintptr_t cmc, double vx, double vy) -> int
+auto tb_cv_seh(uint8_t *x, uintptr_t cmc, double vx, double vy, double vz) -> int
 {
     __try
     {
@@ -9079,7 +9083,7 @@ auto tb_cv_seh(uint8_t *x, uintptr_t cmc, double vx, double vy) -> int
         auto *v = reinterpret_cast<double *>(cmc + 0x12d0);
         v[0] = vx;
         v[1] = vy;
-        v[2] = 0;
+        v[2] = vz;
         return 1;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -9093,11 +9097,11 @@ uint64_t tb_detour(uint8_t *x, float dt)
     CpRow row;
     if (!(C.nattraj || C.natcpvel) || !cp_find_tb(reinterpret_cast<uintptr_t>(x), row))
         return reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
-    double vx = row.vx, vy = row.vy;
+    double vx = row.vx, vy = row.vy, vz = row.vz;
     int mut = row.xm == reinterpret_cast<uintptr_t>(x) ? 1 : 0;
     if (C.natcpvel)
     {
-        if (tb_cv_seh(x, row.cmc, vx, vy))
+        if (tb_cv_seh(x, row.cmc, vx, vy, vz))
         {
             InterlockedIncrement(&g_tbCv);
             if (mut)
@@ -9115,16 +9119,16 @@ uint64_t tb_detour(uint8_t *x, float dt)
     uint64_t r = reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
     if (mv)
     {
-        int f = tb_fill_seh(x, vx, vy, true, mut);
+        int f = tb_fill_seh(x, vx, vy, vz, true, mut);
         InterlockedIncrement(f == 1 ? &g_tbFill : f == 2 ? &g_tbStock : &g_tbFail);
     }
     else
     {
         InterlockedIncrement(&g_tbStill);
-        tb_fill_seh(x, vx, vy, false, mut);
+        tb_fill_seh(x, vx, vy, 0.0, false, mut);
     }
     if (C.nattrajv)
-        InterlockedIncrement(tb_vel_seh(x, mv ? vx : 0.0, mv ? vy : 0.0) == 1 ? &g_tbVel : &g_tbVelBad);
+        InterlockedIncrement(tb_vel_seh(x, mv ? vx : 0.0, mv ? vy : 0.0, mv ? vz : 0.0) == 1 ? &g_tbVel : &g_tbVelBad);
     return r;
 }
 auto tb_install(uint8_t *base) -> void
@@ -11938,6 +11942,7 @@ auto kin_release(Ent &e) -> void
     e.kOn = false;
     e.kAt = -1;
     e.kmt = -1;
+    e.kvx = e.kvy = e.kvz = 0;
     ++g_kRel;
     mark_cp_nw_dirty();
     UObject *a = e.body.get();
@@ -11964,7 +11969,8 @@ auto kin_release(Ent &e) -> void
     }
     e.kmws0 = -1;
 }
-auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double &yaw, double &vx, double &vy) -> bool
+auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double &yaw, double &vx, double &vy,
+                double &vz) -> bool
 {
     if (e.kn <= 0)
         return false;
@@ -11977,6 +11983,7 @@ auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double
         yaw = s[0].yaw;
         vx = s[0].vx;
         vy = s[0].vy;
+        vz = 0.0;
         return true;
     }
     for (int i = e.kn - 1; i > 0; --i)
@@ -11991,6 +11998,7 @@ auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double
             yaw = a.yaw + std::remainder(b.yaw - a.yaw, 360.0) * k;
             vx = (b.x - a.x) / dt;
             vy = (b.y - a.y) / dt;
+            vz = std::clamp((b.zg - a.zg) / dt, -400.0, 400.0);
             return true;
         }
     const Ent::KSmp &b = s[e.kn - 1];
@@ -12001,6 +12009,7 @@ auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double
     yaw = b.yaw;
     vx = b.vx;
     vy = b.vy;
+    vz = 0.0;
     return true;
 }
 
@@ -16660,9 +16669,12 @@ auto kin_frame() -> void
                 continue;
             }
         }
-        double tx, ty, tz, tyaw, tvx, tvy;
-        if (!kin_target(e, now - C.natkind / 1000.0, tx, ty, tz, tyaw, tvx, tvy))
+        double tx, ty, tz, tyaw, tvx, tvy, tvz;
+        if (!kin_target(e, now - C.natkind / 1000.0, tx, ty, tz, tyaw, tvx, tvy, tvz))
             continue;
+        e.kvx = tvx;
+        e.kvy = tvy;
+        e.kvz = tvz;
         tz += e.hh;
         if (!e.kOn)
         {
@@ -16816,7 +16828,7 @@ auto kin_frame() -> void
                     ob = fpHasReq.off(cmc, STR("bHasRequestedVelocity")), om = fpMaxSpd.off(cmc, STR("MaxWalkSpeed"));
                 if (orv >= 0 && ob >= 0)
                 {
-                    wr_v3_seh(b + orv, tvx, tvy, 0);
+                    wr_v3_seh(b + orv, tvx, tvy, tvz);
                     int v = rd_u8_seh(b + ob);
                     if (v >= 0)
                         wr_u8_seh(b + ob, (v | 1) & ~2);
@@ -16859,7 +16871,8 @@ auto cp_refresh() -> void
     if (g_luDet)
         lu_tags();
     const uint64_t tickNow = GetTickCount64();
-    if (g_cpDirty || tickNow - g_cpBuiltAt >= 200)
+    const uint64_t period = g_kAny ? 50ULL : 200ULL;
+    if (g_cpDirty || tickNow - g_cpBuiltAt >= period)
     {
         g_cpDirty = false;
         uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
@@ -16889,7 +16902,6 @@ auto cp_refresh() -> void
             r.u = e.h.uid;
             r.g = e.lgait;
             r.a = reinterpret_cast<uintptr_t>(a);
-            r.sp = (int32_t)std::lround(std::hypot(e.h.vx, e.h.vy));
             r.hc = (C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
             r.xh = r.xm = r.cmc = 0;
             if (e.kOn)
@@ -16899,9 +16911,18 @@ auto cp_refresh() -> void
                 r.xh = u ? u + 0x620 : 0;
                 r.xm = u2 ? u2 + 0x450 : 0;
                 r.cmc = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t *>(a) + 0x338));
+                r.vx = (float)e.kvx;
+                r.vy = (float)e.kvy;
+                r.vz = (float)e.kvz;
+                r.sp = (int32_t)std::lround(std::hypot(e.kvx, e.kvy));
             }
-            r.vx = (float)e.h.vx;
-            r.vy = (float)e.h.vy;
+            else
+            {
+                r.vx = (float)e.h.vx;
+                r.vy = (float)e.h.vy;
+                r.vz = 0.f;
+                r.sp = (int32_t)std::lround(std::hypot(e.h.vx, e.h.vy));
+            }
             r.hpMax = e.hpMax > 0.f ? e.hpMax : 60.f;
             ++n;
         }

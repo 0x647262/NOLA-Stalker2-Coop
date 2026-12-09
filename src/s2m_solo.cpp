@@ -889,6 +889,8 @@ void scene_tick()
             char k = it == g_scn.end() ? 'S' : it->second.kind;
             if ((k == 'T' && x0::fi("qscenenpc", 1) != 1) || (k == 'V' && x0::fi("qscenevid", 1) != 1))
                 continue;
+            if (g_sc.hSt != 0 && lower_w(n) == lower_w(g_sc.hNode) && now - g_sc.hAt < 2.0)
+                continue;
             ++g_sc.hSeq;
             g_sc.hNode = n;
             g_sc.hSt = k == 'V' ? 0 : 1;

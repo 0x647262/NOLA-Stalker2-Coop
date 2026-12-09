@@ -55,9 +55,14 @@ int main()
     check(cell_valid(0) && cell_valid(kGridCells - 1) && !cell_valid(kGridCells) && !cell_valid(kNoCell),
           "cell_valid bounds");
 
-    check(fade_byte_known(0x08) && fade_byte_known(0x28) && !fade_byte_known(0x00) && !fade_byte_known(0x18),
+    check(fade_byte_known(0x08) && fade_byte_known(0x28) && fade_byte_known(0x48) && !fade_byte_known(0x00) &&
+              !fade_byte_known(0x18),
           "fade mask byte: stock or patched only");
     check(fade_byte(true) == 0x28 && fade_byte(false) == 0x08, "fade mask: bit 29 (PartyLeader) added when on");
+    check(fade_byte(true, kHubLeader) == 0x48 && fade_byte(false, kHubLeader) == 0x08,
+          "fade mask: bit 30 (HubLeader) added when on");
+    check(marker_type(29) == 29 && marker_type(30) == 30 && marker_type(0) == 29 && marker_type(99) == 29,
+          "marker_type clamps out-of-range values to PartyLeader");
     check((0x28001c00u >> kPartyLeader & 1u) == 1u && (0x08001c00u >> kPartyLeader & 1u) == 0u,
           "patched mask includes type 29, stock does not");
     check((0x28001c00u & 0x08001c00u) == 0x08001c00u, "patched mask keeps the stock quest types");

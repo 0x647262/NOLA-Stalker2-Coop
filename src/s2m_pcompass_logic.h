@@ -7,6 +7,7 @@ namespace pcomp
 {
 constexpr uint8_t kDeadBody = 14;
 constexpr uint8_t kPartyLeader = 29;
+constexpr uint8_t kHubLeader = 30;
 constexpr int kViews = 4;
 constexpr int kMaxDead = 64;
 constexpr uint8_t kExplored = 3;
@@ -78,13 +79,21 @@ inline bool cell_valid(uint32_t c)
     return c < static_cast<uint32_t>(kGridCells);
 }
 
-inline bool fade_byte_known(uint8_t b)
+inline uint8_t marker_type(int v)
 {
-    return b == kFadeMaskStock || b == kFadeMaskPatched;
+    return (v >= 1 && v <= 35) ? static_cast<uint8_t>(v) : kPartyLeader;
 }
-inline uint8_t fade_byte(bool on)
+
+inline uint8_t fade_byte(bool on, uint8_t mark = kPartyLeader)
 {
-    return on ? kFadeMaskPatched : kFadeMaskStock;
+    if (!on || mark < 24 || mark > 31)
+        return kFadeMaskStock;
+    return static_cast<uint8_t>(kFadeMaskStock | (1u << (mark - 24)));
+}
+inline bool fade_byte_known(uint8_t b, uint8_t mark = kPartyLeader)
+{
+    return b == kFadeMaskStock || b == kFadeMaskPatched || b == fade_byte(true, kHubLeader) ||
+           b == fade_byte(true, mark);
 }
 
 struct Op

@@ -472,7 +472,7 @@ natqgsafe	i	1			internal	0
 natrhost	i	1			internal	0
 natrmoff	i	1			internal	0
 nattraj	i	1			internal	0
-nattrajown	i	0			internal	0
+nattrajown	i	1			internal	0
 nattrajv	i	1			internal	0
 natturn	i	1			internal	0
 natwide	i	1			internal	0
@@ -676,6 +676,7 @@ pawrlchr	i	1			internal	0
 pawrlhold	i	1			internal	0
 pcompass	i	1			user	0
 pcompexpl	i	1			internal	0
+pcompmark	i	29			user	1
 peerbye	i	1			internal	0
 peerleft	f	60			internal	0
 peerleftmsg	i	10			internal	0

@@ -49,6 +49,12 @@ using MoveFn = void (*)(uint64_t, const float *);
 
 x0::Flag F_pcompass("pcompass");
 x0::Flag F_pcompexpl("pcompexpl");
+x0::Flag F_pcompmark("pcompmark");
+
+uint8_t cur_mark()
+{
+    return pcomp::marker_type(static_cast<int>(F_pcompmark.i()));
+}
 
 struct DeadSlot
 {
@@ -79,6 +85,9 @@ struct St
     bool failed = false;
     bool fadeOn = false;
     bool fadeBad = false;
+    uint8_t fadeMark = pcomp::kPartyLeader;
+    uint8_t fadeByte = pcomp::kFadeMaskStock;
+    uint8_t activeMark = pcomp::kPartyLeader;
     int lastN = -2;
     int32_t lastU = 0;
     int moveLog = 0;
@@ -109,7 +118,7 @@ uint64_t mgr()
     return rd_val(exe() + kMapMgr, v) ? v : 0;
 }
 
-bool fade_site_ok(const FadeSite &s, uint8_t &cur)
+bool fade_site_ok(const FadeSite &s, uint8_t &cur, uint8_t mark)
 {
     __try
     {
@@ -119,7 +128,7 @@ bool fade_site_ok(const FadeSite &s, uint8_t &cur)
         if (p[0] != 0x00 || p[1] != 0x1C || p[2] != 0x00)
             return false;
         cur = p[kFadeOff];
-        return pcomp::fade_byte_known(cur);
+        return pcomp::fade_byte_known(cur, mark) || cur == g.fadeByte;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -151,7 +160,7 @@ void fade_restore_on_reload()
     once = true;
     x0::hot::on_shutdown([] {
         for (const FadeSite &s : kFade)
-            if (*fade_at(s) == pcomp::kFadeMaskPatched)
+            if (*fade_at(s) != pcomp::kFadeMaskStock)
                 fade_poke(fade_at(s), pcomp::kFadeMaskStock);
     });
 }
@@ -162,15 +171,15 @@ bool fade_write(const FadeSite &s, uint8_t v)
     return fade_poke(fade_at(s), v);
 }
 
-void fade_apply(bool on)
+void fade_apply(bool on, uint8_t mark)
 {
-    if (g.fadeBad || g.fadeOn == on)
+    if (g.fadeBad || (g.fadeOn == on && (!on || g.fadeMark == mark)))
         return;
-    uint8_t v = pcomp::fade_byte(on);
+    uint8_t v = pcomp::fade_byte(on, mark);
     for (const FadeSite &s : kFade)
     {
         uint8_t cur = 0;
-        if (!fade_site_ok(s, cur))
+        if (!fade_site_ok(s, cur, mark))
         {
             g.fadeBad = true;
             x0::logf(x0::LogLevel::Warn, "pcompass.fade ok=0 why=sig_mismatch rva=0x%x", s.rva);
@@ -184,12 +193,15 @@ void fade_apply(bool on)
         }
     }
     g.fadeOn = on;
-    x0::logf("pcompass.fade ok=1 act=%s rva0=0x%x rva1=0x%x", on ? "disabled" : "restored", kFade[0].rva, kFade[1].rva);
+    g.fadeMark = mark;
+    g.fadeByte = v;
+    x0::logf("pcompass.fade ok=1 act=%s mark=%u rva0=0x%x rva1=0x%x", on ? "disabled" : "restored",
+             static_cast<unsigned>(mark), kFade[0].rva, kFade[1].rva);
 }
 
 bool del_seh(uint64_t m, int32_t uid);
 
-int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], int32_t &firstUid)
+int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], int32_t &firstUid, uint8_t mark)
 {
     int n = 0;
     firstUid = 0;
@@ -207,13 +219,16 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
         for (int32_t i = 0; i < cnt; ++i)
         {
             uint64_t rec = *reinterpret_cast<uint64_t *>(arr + uint64_t(i) * 0x40 + 8);
-            if (!rec || *reinterpret_cast<uint8_t *>(rec + 0x81) != pcomp::kPartyLeader)
+            if (!rec)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
+            int v = pcomp::view_of(uid);
+            uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
+            if (mt != mark && v < 0)
+                continue;
             if (!n)
                 firstUid = uid;
             ++n;
-            int v = pcomp::view_of(uid);
             if (v >= 0)
             {
                 if (!recs[v])
@@ -229,10 +244,10 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
     return n;
 }
 
-int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t &firstUid)
+int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t &firstUid, uint8_t mark)
 {
     int counts[pcomp::kViews]{};
-    int n = find_recs_raw(m, recs, counts, firstUid);
+    int n = find_recs_raw(m, recs, counts, firstUid, mark);
     if (n <= 0)
         return n;
     bool wipedAny = false;
@@ -252,7 +267,7 @@ int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t &firstUid)
         }
     }
     if (wipedAny)
-        n = find_recs_raw(m, recs, counts, firstUid);
+        n = find_recs_raw(m, recs, counts, firstUid, mark);
     return n;
 }
 
@@ -318,9 +333,9 @@ bool add_type_seh(uint64_t m, int32_t uid, uint8_t markerType)
     }
 }
 
-bool add_seh(uint64_t m, int32_t uid)
+bool add_seh(uint64_t m, int32_t uid, uint8_t mark)
 {
-    return add_type_seh(m, uid, pcomp::kPartyLeader);
+    return add_type_seh(m, uid, mark);
 }
 
 bool state_seh(uint64_t rec, int &st0, int &st1)
@@ -620,7 +635,8 @@ void tick()
         }
     }
     bool on = F_pcompass.on();
-    fade_apply(on);
+    uint8_t mark = cur_mark();
+    fade_apply(on, mark);
     if (!world_ready())
         return;
     if (!m)
@@ -635,7 +651,17 @@ void tick()
     {
         uint64_t recs[pcomp::kViews];
         int32_t firstUid = 0;
-        int n = find_recs(m, recs, firstUid);
+        int n = find_recs(m, recs, firstUid, mark);
+        if (n >= 0 && g.activeMark != mark)
+        {
+            for (int v = 0; v < pcomp::kViews; ++v)
+            {
+                if (recs[v] && del_seh(m, pcomp::uid_for(v)))
+                    g.viewPos[v] = {};
+            }
+            g.activeMark = mark;
+            n = find_recs(m, recs, firstUid, mark);
+        }
         if (n < 0)
             fail("read_markers", -1);
         else
@@ -672,7 +698,7 @@ void tick()
                     vp = {};
                     x0::logf("pcompass.remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid),
                              on ? "peer_gone" : "flag_off");
-                    n = find_recs(m, recs, firstUid);
+                    n = find_recs(m, recs, firstUid, mark);
                     if (n < 0)
                     {
                         fail("read_after_del", op.view);
@@ -687,13 +713,13 @@ void tick()
                 int st0 = -1, st1 = -1;
                 if (op.fresh)
                 {
-                    if (!add_seh(m, uid))
+                    if (!add_seh(m, uid, mark))
                     {
                         fail("add", op.view);
                         ok = false;
                         break;
                     }
-                    n = find_recs(m, recs, firstUid);
+                    n = find_recs(m, recs, firstUid, mark);
                     if (n < 0 || !recs[op.view])
                     {
                         fail("add_missing", op.view);
@@ -727,9 +753,11 @@ void tick()
                 {
                     vp.recreateAt = now;
                     vp.needRecreate = false;
-                    x0::logf("pcompass.create view=%d uid=0x%x state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f cell=%u",
-                             op.view, static_cast<uint32_t>(uid), st0, st1, pos[op.view][0], pos[op.view][1],
-                             pos[op.view][2], pcomp::cell(pos[op.view][0], pos[op.view][1]));
+                    x0::logf("pcompass.create view=%d uid=0x%x mark=%u state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
+                             "cell=%u",
+                             op.view, static_cast<uint32_t>(uid), static_cast<unsigned>(mark), st0, st1,
+                             pos[op.view][0], pos[op.view][1], pos[op.view][2],
+                             pcomp::cell(pos[op.view][0], pos[op.view][1]));
                 }
                 else
                 {
@@ -745,13 +773,13 @@ void tick()
                             ok = false;
                             break;
                         }
-                        if (!add_seh(m, uid))
+                        if (!add_seh(m, uid, mark))
                         {
                             fail("recreate_add", op.view);
                             ok = false;
                             break;
                         }
-                        n = find_recs(m, recs, firstUid);
+                        n = find_recs(m, recs, firstUid, mark);
                         if (n < 0 || !recs[op.view])
                         {
                             fail("recreate_lookup", op.view);
@@ -806,7 +834,7 @@ void init()
 {
     x0::every(x0::Mod::bodies, "pcompass", x0::Rate::t100, [] { tick(); });
     x0::status(x0::Mod::bodies, [] {
-        return "pcompass: on=" + std::to_string(F_pcompass.on() ? 1 : 0) +
+        return "pcompass: on=" + std::to_string(F_pcompass.on() ? 1 : 0) + " mark=" + std::to_string(cur_mark()) +
                " dead_active=" + std::to_string(g.deadActive) + " dead_add=" + std::to_string(g.deadAdded) +
                " dead_del=" + std::to_string(g.deadDel) + " dead_dedup=" + std::to_string(g.deadNativeDedup) +
                " dead_fails=" + std::to_string(g.deadFails);
@@ -843,7 +871,7 @@ extern "C" void s2m_pcompass_before_save()
     {
         uint64_t recs[pcomp::kViews];
         int32_t firstUid = 0;
-        if (find_recs(m, recs, firstUid) >= 0)
+        if (find_recs(m, recs, firstUid, cur_mark()) >= 0)
             for (int v = 0; v < pcomp::kViews; ++v)
                 if (recs[v] && del_seh(m, pcomp::uid_for(v)))
                 {

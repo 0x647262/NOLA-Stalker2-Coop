@@ -813,10 +813,10 @@ std::string l_out()
         alive = x0::call_b(pw, L"IsAlive", true);
     }
     const char *st = "a";
-    if (!alive || hp == 0)
-        st = "d";
-    else if (x0::now() < DI.downUntil)
+    if (LF.down || x0::now() < DI.downUntil)
         st = "w";
+    else if (!alive || hp == 0)
+        st = "d";
     return fmt("#L:%s,%.0f,%.0f", st, hp, mx);
 }
 
