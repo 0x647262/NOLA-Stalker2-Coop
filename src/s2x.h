@@ -131,6 +131,7 @@ namespace x0
     std::vector<Ref> all_of_any(const wchar_t* const* cls, size_t n, double ttl_s = 0);
     Ref first_of(const wchar_t* cls);
     uint64_t local_world_epoch();
+    uint64_t cache_gen();
     Ref find_path(const wchar_t* path);
     std::string class_name(const Ref& r);
     std::string full_name(const Ref& r);
@@ -185,6 +186,33 @@ namespace x0
     double call_d(const Ref& self, const wchar_t* fn, double def);
     Ref call_o(const Ref& self, const wchar_t* fn);
     bool call_v(const Ref& self, const wchar_t* fn, Vec3& out);
+    struct FastCall
+    {
+        struct Slot
+        {
+            const void* cls = nullptr;
+            void* fn = nullptr;
+            uint16_t parmsSize = 0;
+            uint16_t retOff = 0;
+            uint16_t arg0Off = 0;
+            uint16_t arg1Off = 0;
+            uint8_t retMask = 0;
+            uint8_t arg1Mask = 0;
+            uint8_t retSize = 0;
+            bool retBool = false;
+            bool hasRet = false;
+            bool hasArgs = false;
+        };
+        Slot slots[2]{};
+        uint64_t gen = 0;
+        uint8_t next = 0;
+
+        bool call_v(const Ref& self, const wchar_t* fn, Vec3& out);
+        bool call_r(const Ref& self, const wchar_t* fn, Rot& out);
+        bool call_b(const Ref& self, const wchar_t* fn, bool& out);
+        bool call_f(const Ref& self, const wchar_t* fn, float& out);
+        bool call_set_rot(const Ref& self, const wchar_t* fn, const Rot& rot, bool teleportPhysics);
+    };
     Ref world();
     std::string fname_str(uint64_t raw);
     bool trace_line(const Vec3& a, const Vec3& b, bool& hit, Vec3& impact);

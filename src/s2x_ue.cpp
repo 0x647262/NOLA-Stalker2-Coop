@@ -72,6 +72,73 @@ namespace x0::in
         std::string g_level;
         bool g_hasLevel = false;
         bool g_keyed = false;
+        bool g_perfSibChecked = false;
+        bool g_perfSibPresent = false;
+        uint64_t g_perfCvarEpoch = 0;
+
+        bool file_present(const std::wstring& p)
+        {
+            DWORD a = GetFileAttributesW(p.c_str());
+            return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+        }
+
+        void check_perf_sibling()
+        {
+            if (g_perfSibChecked) return;
+            g_perfSibChecked = true;
+            wchar_t exe[1024]{};
+            DWORD n = GetModuleFileNameW(nullptr, exe, (DWORD)(sizeof(exe) / sizeof(exe[0])));
+            if (n == 0 || n >= sizeof(exe) / sizeof(exe[0])) return;
+            std::wstring dir(exe, n);
+            size_t sep = dir.find_last_of(L"\\/");
+            if (sep == std::wstring::npos) return;
+            dir.resize(sep);
+            const bool hasVer = file_present(dir + L"\\version.dll");
+            const bool hasIni = file_present(dir + L"\\Stalker2PerfFix.ini");
+            const bool hasLog = file_present(dir + L"\\Stalker2PerfFix.log");
+            if (hasVer && (hasIni || hasLog))
+            {
+                g_perfSibPresent = true;
+                logf("perf.sibling_detected mod=Stalker2PerfFix ini_present=%d log_present=%d", hasIni ? 1 : 0, hasLog ? 1 : 0);
+            }
+        }
+
+        void apply_perfcvar(const Ref& pawn)
+        {
+            if (g_perfSibPresent || fi("perfcvar", 1) != 1 || !pawn) return;
+            const uint64_t ep = local_world_epoch();
+            if (ep == g_perfCvarEpoch) return;
+            Ref ksl = find_path(L"/Script/Engine.Default__KismetSystemLibrary");
+            if (!ksl) return;
+            g_perfCvarEpoch = ep;
+            struct PerfCvar { const wchar_t* name; int stock; int want; };
+            static constexpr PerfCvar kTier1[] = {
+                {L"r.GPUScene.ParallelUpdate", 0, 1},
+                {L"FX.BatchAsync", 0, 1},
+                {L"FX.BatchAsyncBatchSize", 8, 64},
+                {L"fx.Niagara.SystemSimulation.TickBatchSize", 4, 16},
+                {L"au.DisableParallelSourceProcessing", 1, 0},
+                {L"gsc.Misc.ParticlePooling.ForceEnable", 0, 1},
+                {L"r.Emitter.FastPoolEnable", 0, 1},
+                {L"r.DistanceFields.ParallelUpdate", 0, 1},
+                {L"grass.GrassMap.UseAsyncFetch", 0, 1},
+            };
+            int applied = 0, skipped = 0;
+            for (const PerfCvar& cv : kTier1)
+            {
+                Call g(ksl, L"GetConsoleVariableIntValue");
+                g.s(L"VariableName", cv.name);
+                if (!g.run()) { ++skipped; continue; }
+                const int cur = (int)g.ri();
+                if (cur != cv.stock) { ++skipped; continue; }
+                std::wstring cmd(cv.name);
+                cmd.push_back(L' ');
+                cmd += std::to_wstring(cv.want);
+                if (Call(ksl, L"ExecuteConsoleCommand").o(L"WorldContextObject", pawn).s(L"Command", cmd).run())
+                    ++applied;
+            }
+            logf("perf.cvar_apply epoch=%llu applied=%d skipped=%d", (unsigned long long)ep, applied, skipped);
+        }
 
         Ref local_pawn() { return first_of(L"BP_Stalker2Character_C"); }
 
@@ -85,6 +152,7 @@ namespace x0::in
         {
             if (g_keyed) return;
             g_keyed = true;
+            check_perf_sibling();
             key(Mod::x0, VK_NUMPAD0, [] { toggle(); });
             auto& B = bridge();
             B.mbox.on = [] { return s2r::x0_mailbox(); };
@@ -212,6 +280,7 @@ namespace x0::in
         ++g_n;
         if (coop_lua_seen()) log_every(LogLevel::Warn, "x0_lua_dup", 60, "ue.lua_dup why=cpp_and_lua_both_active mod=NolaAlife");
         Ref pawn = local_pawn();
+        apply_perfcvar(pawn);
         autobridge(pawn);
         if (fi("beacon", 0) != 1 || g_n % 5 != 0) return;
         try { write_state(pawn); }

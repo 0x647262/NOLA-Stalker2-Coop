@@ -941,6 +941,219 @@ namespace x0
     Ref call_o(const Ref& self, const wchar_t* fn) { Call c(self, fn); return c.run() ? c.ro() : Ref{}; }
     bool call_v(const Ref& self, const wchar_t* fn, Vec3& out) { Call c(self, fn); return c.run() && c.rv(out); }
 
+    namespace
+    {
+        std::atomic<uint64_t> g_cacheGen{1};
+
+        bool run_pe_fast(UObject* o, UFunction* f, void* buf)
+        {
+            static Flag f_seh("x0seh");
+            if (f_seh.on())
+            {
+                if (!seh_pe(o, f, buf))
+                {
+                    if (++g_peFail == 1) log(LogLevel::Error, "ref.pe_fault why=seh_exception first=1");
+                    return false;
+                }
+                return true;
+            }
+            o->ProcessEvent(f, buf);
+            return true;
+        }
+
+        void bool_prop_masks(FBoolProperty* bp, int baseOff, int parmsSz, uint16_t& byteOff, uint8_t& readMask, uint8_t& writeBit)
+        {
+            byteOff = (uint16_t)baseOff;
+            readMask = 0xFF;
+            writeBit = 1;
+            if (!bp) return;
+            const int sz = std::clamp(bp->GetSize(), 1, 8);
+            uint8_t p0[8]{};
+            bp->SetPropertyValue(p0, true);
+            uint8_t p1[8];
+            std::memset(p1, 0xFF, sizeof(p1));
+            bp->SetPropertyValue(p1, false);
+            for (int i = 0; i < sz; ++i)
+            {
+                const uint8_t rm = (uint8_t)(~p1[i]);
+                if ((rm != 0 || p0[i] != 0) && baseOff + i < parmsSz)
+                {
+                    byteOff = (uint16_t)(baseOff + i);
+                    readMask = rm ? rm : p0[i];
+                    writeBit = p0[i] ? p0[i] : rm;
+                    return;
+                }
+            }
+        }
+
+        const FastCall::Slot* fc_resolve(FastCall& fc, UObject* o, const wchar_t* fn, bool needSetRot)
+        {
+            UClass* c = o->GetClassPrivate();
+            if (!c) return nullptr;
+            const uint64_t g = g_cacheGen.load(std::memory_order_relaxed);
+            if (fc.gen != g)
+            {
+                fc.slots[0] = {};
+                fc.slots[1] = {};
+                fc.gen = g;
+                fc.next = 0;
+            }
+            if (fc.slots[0].cls == c) return fc.slots[0].fn ? &fc.slots[0] : nullptr;
+            if (fc.slots[1].cls == c) return fc.slots[1].fn ? &fc.slots[1] : nullptr;
+            FastCall::Slot& s = fc.slots[fc.next & 1];
+            fc.next ^= 1;
+            s = {};
+            s.cls = c;
+            UFunction* f = fn_of(o, fn);
+            if (!f)
+            {
+                if (++g_noFn <= 5) logf(LogLevel::Warn, "ref.call_no_fn fn=%s cls=%s", lf_q(w2u(fn)).c_str(), lf_q(w2u(c->GetName())).c_str());
+                return nullptr;
+            }
+            int32_t ps = f->GetPropertiesSize();
+            if (ps < 0 || ps > 0xFFFF) return nullptr;
+            s.fn = f;
+            s.parmsSize = (uint16_t)ps;
+            if (needSetRot)
+            {
+                int o0 = 0, o1 = 0;
+                PropKind k1 = PropKind::other;
+                FProperty* p0 = PO(f, L"NewRotation", o0);
+                FProperty* p1 = PO(f, L"bTeleportPhysics", o1, &k1);
+                if (p0 && p0->GetSize() == 24 && o0 >= 0 && o0 + 24 <= ps && p1 && o1 >= 0 && o1 < ps)
+                {
+                    s.arg0Off = (uint16_t)o0;
+                    if (k1 == PropKind::bool_p)
+                    {
+                        uint8_t rm = 0;
+                        bool_prop_masks(static_cast<FBoolProperty*>(p1), o1, ps, s.arg1Off, rm, s.arg1Mask);
+                    }
+                    else
+                    {
+                        s.arg1Off = (uint16_t)o1;
+                        s.arg1Mask = 1;
+                    }
+                    s.hasArgs = true;
+                }
+            }
+            else
+            {
+                int ro = 0;
+                PropKind rk = PropKind::other;
+                FProperty* rp = PO(f, L"ReturnValue", ro, &rk);
+                if (rp && ro >= 0 && ro + rp->GetSize() <= ps)
+                {
+                    s.hasRet = true;
+                    s.retOff = (uint16_t)ro;
+                    s.retSize = (uint8_t)std::min(rp->GetSize(), 255);
+                    s.retBool = (rk == PropKind::bool_p);
+                    if (s.retBool)
+                    {
+                        uint8_t wb = 0;
+                        bool_prop_masks(static_cast<FBoolProperty*>(rp), ro, ps, s.retOff, s.retMask, wb);
+                    }
+                    else
+                    {
+                        s.retMask = 0xFF;
+                    }
+                }
+            }
+            return &s;
+        }
+    }
+
+    uint64_t cache_gen() { return g_cacheGen.load(std::memory_order_relaxed); }
+
+    bool FastCall::call_v(const Ref& self, const wchar_t* fn, Vec3& out)
+    {
+        UObject* o = self.get();
+        if (!o) return false;
+        const Slot* s = fc_resolve(*this, o, fn, false);
+        if (!s || !s->hasRet || s->retSize != 24) return false;
+        alignas(16) uint8_t buf[64];
+        if (s->parmsSize > sizeof(buf)) return x0::call_v(self, fn, out);
+        if (s->parmsSize > 0) std::memset(buf, 0, s->parmsSize);
+        if (!run_pe_fast(o, static_cast<UFunction*>(s->fn), buf)) return false;
+        const auto* q = reinterpret_cast<const double*>(buf + s->retOff);
+        out = {q[0], q[1], q[2]};
+        return true;
+    }
+
+    bool FastCall::call_r(const Ref& self, const wchar_t* fn, Rot& out)
+    {
+        UObject* o = self.get();
+        if (!o) return false;
+        const Slot* s = fc_resolve(*this, o, fn, false);
+        if (!s || !s->hasRet || s->retSize != 24) return false;
+        alignas(16) uint8_t buf[64];
+        if (s->parmsSize > sizeof(buf))
+        {
+            Call c(self, fn);
+            return c.run() && c.rr(out);
+        }
+        if (s->parmsSize > 0) std::memset(buf, 0, s->parmsSize);
+        if (!run_pe_fast(o, static_cast<UFunction*>(s->fn), buf)) return false;
+        const auto* q = reinterpret_cast<const double*>(buf + s->retOff);
+        out = {q[0], q[1], q[2]};
+        return true;
+    }
+
+    bool FastCall::call_b(const Ref& self, const wchar_t* fn, bool& out)
+    {
+        UObject* o = self.get();
+        if (!o) return false;
+        const Slot* s = fc_resolve(*this, o, fn, false);
+        if (!s || !s->hasRet) return false;
+        alignas(16) uint8_t buf[64];
+        if (s->parmsSize > sizeof(buf))
+        {
+            Call c(self, fn);
+            if (!c.run()) return false;
+            out = c.rb();
+            return true;
+        }
+        if (s->parmsSize > 0) std::memset(buf, 0, s->parmsSize);
+        if (!run_pe_fast(o, static_cast<UFunction*>(s->fn), buf)) return false;
+        out = (buf[s->retOff] & s->retMask) != 0;
+        return true;
+    }
+
+    bool FastCall::call_f(const Ref& self, const wchar_t* fn, float& out)
+    {
+        UObject* o = self.get();
+        if (!o) return false;
+        const Slot* s = fc_resolve(*this, o, fn, false);
+        if (!s || !s->hasRet || (s->retSize != 4 && s->retSize != 8)) return false;
+        alignas(16) uint8_t buf[64];
+        if (s->parmsSize > sizeof(buf))
+        {
+            Call c(self, fn);
+            if (!c.run()) return false;
+            out = c.rf();
+            return true;
+        }
+        if (s->parmsSize > 0) std::memset(buf, 0, s->parmsSize);
+        if (!run_pe_fast(o, static_cast<UFunction*>(s->fn), buf)) return false;
+        if (s->retSize == 4) out = *reinterpret_cast<const float*>(buf + s->retOff);
+        else out = (float)*reinterpret_cast<const double*>(buf + s->retOff);
+        return true;
+    }
+
+    bool FastCall::call_set_rot(const Ref& self, const wchar_t* fn, const Rot& rot, bool teleportPhysics)
+    {
+        UObject* o = self.get();
+        if (!o) return false;
+        const Slot* s = fc_resolve(*this, o, fn, true);
+        if (!s || !s->hasArgs) return Call(self, fn).r(L"NewRotation", rot).b(L"bTeleportPhysics", teleportPhysics).run();
+        alignas(16) uint8_t buf[64];
+        if (s->parmsSize > sizeof(buf)) return Call(self, fn).r(L"NewRotation", rot).b(L"bTeleportPhysics", teleportPhysics).run();
+        if (s->parmsSize > 0) std::memset(buf, 0, s->parmsSize);
+        auto* q = reinterpret_cast<double*>(buf + s->arg0Off);
+        q[0] = rot.pitch; q[1] = rot.yaw; q[2] = rot.roll;
+        if (teleportPhysics) buf[s->arg1Off] |= s->arg1Mask;
+        return run_pe_fast(o, static_cast<UFunction*>(s->fn), buf);
+    }
+
     Ref world()
     {
         Ref pc = first_of(L"PlayerController");
@@ -957,6 +1170,7 @@ namespace x0
         static int32_t lastIdx = -1, lastSerial = 0;
         static uint64_t lastName = 0;
         auto clear_caches = [] {
+            g_cacheGen.fetch_add(1, std::memory_order_relaxed);
             is_a_cache().clear();
             fn_cache().clear();
             brk_event_cache().clear();

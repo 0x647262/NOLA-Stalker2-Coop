@@ -1150,9 +1150,9 @@ namespace x0::in
         return false;
     }
 
-    std::string Bridge::make_x1(double t) { return make_x1(t, bridge_cfg()); }
+    const std::string& Bridge::make_x1(double t) { return make_x1(t, bridge_cfg()); }
 
-    std::string Bridge::make_x1(double t, const Cfg& c)
+    const std::string& Bridge::make_x1(double t, const Cfg& c)
     {
         const bool is_hub = hub_host();
         const int nv = is_hub ? views_n() : 1;
@@ -1265,7 +1265,7 @@ namespace x0::in
             sid = std::to_string((long long)(wall_ms() / 1000)) + "-" + std::to_string((unsigned long long)((r >> 33) % 100000ULL + 1));
         }
         ++f;
-        std::string x1 = make_x1(t, c);
+        const std::string& x1 = make_x1(t, c);
         std::string_view tm = "\"gt\":-1.0,\"wt\":-1.0,\"wx\":-1";
         if (auto* o = pseudo("@time")) if (!o->cache.empty()) tm = o->cache;
         std::string_view shots;

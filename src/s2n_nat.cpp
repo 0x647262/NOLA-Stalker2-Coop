@@ -364,6 +364,7 @@ namespace
     };
 
     std::unordered_map<void*, std::unordered_map<std::wstring, UFunction*, WStrHash, WStrEq>> g_fn;
+    uint64_t g_reflGen = 1;
     auto fn_of(UObject* o, const wchar_t* name) -> UFunction*
     {
         UClass* c = o ? o->GetClassPrivate() : nullptr;
@@ -565,6 +566,359 @@ namespace
     auto c_vec(UObject* o, const wchar_t* fnName, double& x, double& y, double& z) -> bool { Call c(o, fnName); return c.run() && c.rv(x, y, z); }
     auto c_set_bool(UObject* o, const wchar_t* fnName, const wchar_t* arg, bool v) -> bool { Call c(o, fnName); c.bl(arg, v); return c.run(); }
 
+    auto bool_masks_nat(FBoolProperty* bp, int baseOff, int limitSz, uint16_t& byteOff, uint8_t& readMask, uint8_t& writeBit) -> void
+    {
+        byteOff = (uint16_t)baseOff;
+        readMask = 0xFF;
+        writeBit = 1;
+        if (!bp) return;
+        const int sz = std::clamp(bp->GetSize(), 1, 8);
+        uint8_t p0[8]{};
+        bp->SetPropertyValue(p0, true);
+        uint8_t p1[8];
+        std::memset(p1, 0xFF, sizeof(p1));
+        bp->SetPropertyValue(p1, false);
+        for (int i = 0; i < sz; ++i)
+        {
+            const uint8_t rm = (uint8_t)(~p1[i]);
+            if ((rm != 0 || p0[i] != 0) && (limitSz <= 0 || baseOff + i < limitSz))
+            {
+                byteOff = (uint16_t)(baseOff + i);
+                readMask = rm ? rm : p0[i];
+                writeBit = p0[i] ? p0[i] : rm;
+                return;
+            }
+        }
+    }
+
+    auto rd_u8_seh(const uint8_t* p) -> int;
+    auto rd_p_seh(const uint8_t* p) -> UObject*;
+    auto off_of(UObject* o, const wchar_t* n) -> int;
+
+    struct FastFn
+    {
+        struct Slot
+        {
+            UClass* cls = nullptr;
+            UFunction* fn = nullptr;
+            uint16_t parmsSz = 0;
+            uint16_t retOff = 0;
+            uint8_t retMask = 0;
+            uint8_t retSz = 0;
+            bool hasRet = false;
+            uint16_t locOff = 0, rotOff = 0, swpOff = 0, telOff = 0;
+            uint8_t swpBit = 0, telBit = 0;
+            bool hasLoc = false, hasRot = false, hasSwp = false, hasTel = false;
+        };
+        Slot s[2]{};
+        uint64_t gen = 0;
+        uint8_t next = 0;
+
+        enum class Mode : uint8_t { Ret = 0, SetRot, SetLoc, SetLocRot };
+
+        const Slot* resolve(UObject* o, const wchar_t* fnName, Mode mode)
+        {
+            if (!o) return nullptr;
+            UClass* c = o->GetClassPrivate();
+            if (!c) return nullptr;
+            if (gen != g_reflGen)
+            {
+                s[0] = {};
+                s[1] = {};
+                gen = g_reflGen;
+                next = 0;
+            }
+            if (s[0].cls == c) return s[0].fn ? &s[0] : nullptr;
+            if (s[1].cls == c) return s[1].fn ? &s[1] : nullptr;
+            Slot& dst = s[next & 1];
+            next ^= 1;
+            dst = {};
+            dst.cls = c;
+            UFunction* f = fn_of(o, fnName);
+            if (!f) { ++g_noFn; return nullptr; }
+            int32_t ps = f->GetPropertiesSize();
+            if (ps < 0 || ps > 0xFFFF) return nullptr;
+            dst.fn = f;
+            dst.parmsSz = (uint16_t)ps;
+            auto bind_bool = [&](const wchar_t* pn, uint16_t& boff, uint8_t& wbit, bool& ok) {
+                FProperty* p = prop_cache(f, pn).prop;
+                if (!p) return;
+                int off = p->GetOffset_Internal();
+                if (off < 0 || off >= ps) return;
+                if (is_bool(p))
+                {
+                    uint8_t rm = 0;
+                    bool_masks_nat(static_cast<FBoolProperty*>(p), off, ps, boff, rm, wbit);
+                }
+                else
+                {
+                    boff = (uint16_t)off;
+                    wbit = 1;
+                }
+                ok = true;
+            };
+            if (mode == Mode::Ret)
+            {
+                FProperty* rp = prop_cache(f, STR("ReturnValue")).prop;
+                if (rp)
+                {
+                    int off = rp->GetOffset_Internal();
+                    if (off >= 0 && off + rp->GetSize() <= ps)
+                    {
+                        dst.hasRet = true;
+                        dst.retOff = (uint16_t)off;
+                        dst.retSz = (uint8_t)std::min(rp->GetSize(), 255);
+                        if (is_bool(rp))
+                        {
+                            uint8_t wb = 0;
+                            bool_masks_nat(static_cast<FBoolProperty*>(rp), off, ps, dst.retOff, dst.retMask, wb);
+                        }
+                        else dst.retMask = 0xFF;
+                    }
+                }
+            }
+            else if (mode == Mode::SetRot)
+            {
+                FProperty* pr = prop_cache(f, STR("NewRotation")).prop;
+                if (pr && pr->GetSize() == 24 && pr->GetOffset_Internal() >= 0 && pr->GetOffset_Internal() + 24 <= ps)
+                {
+                    dst.rotOff = (uint16_t)pr->GetOffset_Internal();
+                    dst.hasRot = true;
+                }
+                bind_bool(STR("bTeleportPhysics"), dst.telOff, dst.telBit, dst.hasTel);
+            }
+            else
+            {
+                FProperty* pl = prop_cache(f, STR("NewLocation")).prop;
+                if (pl && pl->GetSize() == 24 && pl->GetOffset_Internal() >= 0 && pl->GetOffset_Internal() + 24 <= ps)
+                {
+                    dst.locOff = (uint16_t)pl->GetOffset_Internal();
+                    dst.hasLoc = true;
+                }
+                if (mode == Mode::SetLocRot)
+                {
+                    FProperty* pr = prop_cache(f, STR("NewRotation")).prop;
+                    if (pr && pr->GetSize() == 24 && pr->GetOffset_Internal() >= 0 && pr->GetOffset_Internal() + 24 <= ps)
+                    {
+                        dst.rotOff = (uint16_t)pr->GetOffset_Internal();
+                        dst.hasRot = true;
+                    }
+                }
+                bind_bool(STR("bSweep"), dst.swpOff, dst.swpBit, dst.hasSwp);
+                bind_bool(STR("bTeleport"), dst.telOff, dst.telBit, dst.hasTel);
+            }
+            return &dst;
+        }
+
+        auto call_vec(UObject* o, const wchar_t* fnName, double& x, double& y, double& z) -> bool
+        {
+            const Slot* sl = resolve(o, fnName, Mode::Ret);
+            if (!sl || !sl->hasRet || sl->retSz != 24) return false;
+            alignas(16) uint8_t buf[32];
+            if (sl->parmsSz > sizeof(buf)) return c_vec(o, fnName, x, y, z);
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return false; }
+            const auto* q = reinterpret_cast<const double*>(buf + sl->retOff);
+            x = q[0]; y = q[1]; z = q[2];
+            return true;
+        }
+
+        auto call_bool(UObject* o, const wchar_t* fnName, bool def) -> bool
+        {
+            const Slot* sl = resolve(o, fnName, Mode::Ret);
+            if (!sl || !sl->hasRet) return def;
+            alignas(16) uint8_t buf[32];
+            if (sl->parmsSz > sizeof(buf)) return c_bool(o, fnName, def);
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return def; }
+            return (buf[sl->retOff] & sl->retMask) != 0;
+        }
+
+        auto call_u8(UObject* o, const wchar_t* fnName, int def) -> int
+        {
+            const Slot* sl = resolve(o, fnName, Mode::Ret);
+            if (!sl || !sl->hasRet) return def;
+            alignas(16) uint8_t buf[32];
+            if (sl->parmsSz > sizeof(buf))
+            {
+                Call c(o, fnName);
+                if (!c.run()) return def;
+                FProperty* p = c.P(STR("ReturnValue"));
+                return p ? (int)c.b[p->GetOffset_Internal()] : def;
+            }
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return def; }
+            return (int)buf[sl->retOff];
+        }
+
+        auto call_float(UObject* o, const wchar_t* fnName, float def) -> float
+        {
+            const Slot* sl = resolve(o, fnName, Mode::Ret);
+            if (!sl || !sl->hasRet || sl->retSz != 4) return def;
+            alignas(16) uint8_t buf[32];
+            if (sl->parmsSz > sizeof(buf)) return c_float(o, fnName, def);
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return def; }
+            return *reinterpret_cast<const float*>(buf + sl->retOff);
+        }
+
+        auto call_obj(UObject* o, const wchar_t* fnName) -> UObject*
+        {
+            const Slot* sl = resolve(o, fnName, Mode::Ret);
+            if (!sl || !sl->hasRet || sl->retSz != 8) return nullptr;
+            alignas(16) uint8_t buf[32];
+            if (sl->parmsSz > sizeof(buf)) return c_obj(o, fnName);
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return nullptr; }
+            return *reinterpret_cast<UObject* const*>(buf + sl->retOff);
+        }
+
+        auto call_set_rot(UObject* o, double yaw, bool teleportPhysics) -> bool
+        {
+            const Slot* sl = resolve(o, STR("K2_SetActorRotation"), Mode::SetRot);
+            if (!sl) return false;
+            alignas(16) uint8_t buf[32];
+            if (!sl->hasRot || !sl->hasTel || sl->parmsSz > sizeof(buf))
+            {
+                Call c(o, STR("K2_SetActorRotation"));
+                c.vec(STR("NewRotation"), 0, yaw, 0).bl(STR("bTeleportPhysics"), teleportPhysics);
+                return c.run();
+            }
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            auto* q = reinterpret_cast<double*>(buf + sl->rotOff);
+            q[0] = 0.0; q[1] = yaw; q[2] = 0.0;
+            if (teleportPhysics) buf[sl->telOff] |= sl->telBit;
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return false; }
+            return true;
+        }
+
+        auto call_set_loc(UObject* o, double x, double y, double z, bool sweep, bool teleport) -> bool
+        {
+            const Slot* sl = resolve(o, STR("K2_SetActorLocation"), Mode::SetLoc);
+            if (!sl) return false;
+            alignas(16) uint8_t buf[0x200];
+            if (!sl->hasLoc || !sl->hasSwp || !sl->hasTel || sl->parmsSz > sizeof(buf))
+            {
+                Call c(o, STR("K2_SetActorLocation"));
+                c.vec(STR("NewLocation"), x, y, z).bl(STR("bSweep"), sweep).bl(STR("bTeleport"), teleport);
+                return c.run();
+            }
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            auto* q = reinterpret_cast<double*>(buf + sl->locOff);
+            q[0] = x; q[1] = y; q[2] = z;
+            if (sweep) buf[sl->swpOff] |= sl->swpBit;
+            if (teleport) buf[sl->telOff] |= sl->telBit;
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return false; }
+            return true;
+        }
+
+        auto call_set_loc_rot(UObject* o, double x, double y, double z, double yaw, bool sweep, bool teleport) -> bool
+        {
+            const Slot* sl = resolve(o, STR("K2_SetActorLocationAndRotation"), Mode::SetLocRot);
+            if (!sl) return false;
+            alignas(16) uint8_t buf[0x200];
+            if (!sl->hasLoc || !sl->hasRot || !sl->hasSwp || !sl->hasTel || sl->parmsSz > sizeof(buf))
+            {
+                Call c(o, STR("K2_SetActorLocationAndRotation"));
+                c.vec(STR("NewLocation"), x, y, z).vec(STR("NewRotation"), 0, yaw, 0).bl(STR("bSweep"), sweep).bl(STR("bTeleport"), teleport);
+                return c.run();
+            }
+            if (sl->parmsSz > 0) std::memset(buf, 0, sl->parmsSz);
+            auto* ql = reinterpret_cast<double*>(buf + sl->locOff);
+            ql[0] = x; ql[1] = y; ql[2] = z;
+            auto* qr = reinterpret_cast<double*>(buf + sl->rotOff);
+            qr[0] = 0.0; qr[1] = yaw; qr[2] = 0.0;
+            if (sweep) buf[sl->swpOff] |= sl->swpBit;
+            if (teleport) buf[sl->telOff] |= sl->telBit;
+            if (!pe_seh(o, sl->fn, buf)) { ++g_peFail; pe_note(sl->fn); return false; }
+            return true;
+        }
+    };
+
+    struct FastProp
+    {
+        struct Slot
+        {
+            UClass* cls = nullptr;
+            int off = -1;
+            int sz = 0;
+            uint16_t boolByteOff = 0;
+            uint8_t boolMask = 0xFF;
+            bool hasBool = false;
+        };
+        Slot s[2]{};
+        uint64_t gen = 0;
+        uint8_t next = 0;
+
+        const Slot* resolve(UObject* o, const wchar_t* name, bool wantBool)
+        {
+            if (!o) return nullptr;
+            UClass* c = o->GetClassPrivate();
+            if (!c) return nullptr;
+            if (gen != g_reflGen)
+            {
+                s[0] = {};
+                s[1] = {};
+                gen = g_reflGen;
+                next = 0;
+            }
+            if (s[0].cls == c) return &s[0];
+            if (s[1].cls == c) return &s[1];
+            Slot& dst = s[next & 1];
+            next ^= 1;
+            dst = {};
+            dst.cls = c;
+            if (wantBool)
+            {
+                FProperty* p = class_prop(o, name).prop;
+                if (p)
+                {
+                    dst.off = p->GetOffset_Internal();
+                    dst.sz = p->GetSize();
+                    if (dst.off >= 0 && dst.off <= 0xFFFF)
+                    {
+                        dst.hasBool = true;
+                        if (is_bool(p))
+                        {
+                            uint8_t wb = 0;
+                            bool_masks_nat(static_cast<FBoolProperty*>(p), dst.off, 0, dst.boolByteOff, dst.boolMask, wb);
+                        }
+                        else
+                        {
+                            dst.boolByteOff = (uint16_t)dst.off;
+                            dst.boolMask = 0xFF;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                dst.off = off_of(o, name);
+            }
+            return &dst;
+        }
+
+        auto off(UObject* o, const wchar_t* name) -> int
+        {
+            const Slot* sl = resolve(o, name, false);
+            return sl ? sl->off : -1;
+        }
+
+        auto obj(UObject* o, const wchar_t* name) -> UObject*
+        {
+            const Slot* sl = resolve(o, name, false);
+            return (sl && sl->off >= 0) ? rd_p_seh(reinterpret_cast<const uint8_t*>(o) + sl->off) : nullptr;
+        }
+
+        auto bl(UObject* o, const wchar_t* name, bool def) -> bool
+        {
+            const Slot* sl = resolve(o, name, true);
+            if (!sl || !sl->hasBool) return def;
+            int v = rd_u8_seh(reinterpret_cast<const uint8_t*>(o) + sl->boolByteOff);
+            return v >= 0 ? ((v & sl->boolMask) != 0) : def;
+        }
+    };
+
     auto prop_obj(UObject* o, const wchar_t* n) -> UObject*
     {
         if (!o) return nullptr;
@@ -596,9 +950,9 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 
-    auto loc_of(UObject* a, double& x, double& y, double& z) -> bool { return c_vec(a, STR("K2_GetActorLocation"), x, y, z); }
-    auto yaw_of(UObject* a) -> double { double p = 0, yw = 0, r = 0; c_vec(a, STR("K2_GetActorRotation"), p, yw, r); return yw; }
-    auto alive_of(UObject* a) -> bool { return c_bool(a, STR("IsAlive"), false); }
+    auto loc_of(UObject* a, double& x, double& y, double& z) -> bool { static FastFn ff; return ff.call_vec(a, STR("K2_GetActorLocation"), x, y, z); }
+    auto yaw_of(UObject* a) -> double { static FastFn ff; double p = 0, yw = 0, r = 0; ff.call_vec(a, STR("K2_GetActorRotation"), p, yw, r); return yw; }
+    auto alive_of(UObject* a) -> bool { static FastFn ff; return ff.call_bool(a, STR("IsAlive"), false); }
     auto pooled(double x, double y) -> bool { return std::fabs(x) < 100 && std::fabs(y) < 100; }
 
     struct NCls { std::wstring cls; bool mut = false; std::wstring sid; double hpmax = 0; s2ngait::Spd spd; bool invis = false; bool dyn = false; };
@@ -668,19 +1022,14 @@ namespace
     auto local_garbage(UObject* r) -> bool;
     auto pawn_scan_cached(std::vector<UObject*>& out) -> void
     {
-        static std::vector<UObject*> cache;
-        static double cacheAt = -1e9;
-        double now = now_s();
         out.clear();
-        if (now - cacheAt >= 0.20)
+        std::vector<x0::Ref> refs = x0::all_of(L"Pawn", 0.5);
+        out.reserve(refs.size());
+        for (const x0::Ref& r : refs)
         {
-            cache.clear();
-            UObjectGlobals::FindAllOf(STR("Pawn"), cache);
-            cacheAt = now;
-        }
-        out.reserve(cache.size());
-        for (UObject* o : cache)
+            UObject* o = r.get();
             if (o && !o->HasAnyFlags(RF_ClassDefaultObject) && !local_garbage(o)) out.push_back(o);
+        }
     }
     auto cls_all(std::vector<UObject*>& out, std::vector<UObject*>* rawPawns = nullptr) -> void
     {
@@ -2223,6 +2572,7 @@ namespace
     int g_faceFm = -1, g_faceCm = -1;
     auto clear_refl_caches() -> void
     {
+        ++g_reflGen;
         g_fn.clear();
         g_fnProps.clear();
         g_clsProps.clear();
@@ -3555,7 +3905,8 @@ namespace
             if (pooled(x, y)) return;
             double yaw = yaw_of(o);
             double vx = 0, vy = 0, vz = 0;
-            c_vec(o, STR("GetVelocity"), vx, vy, vz);
+            static FastFn ffVel;
+            ffVel.call_vec(o, STR("GetVelocity"), vx, vy, vz);
             if (s.pt >= 0 && now - s.pt >= 0.03 && now - s.pt <= 1.0 && vx * vx + vy * vy < 25)
             { vx = (x - s.px) / (now - s.pt); vy = (y - s.py) / (now - s.pt); }
             s.px = x; s.py = y; s.pt = now;
@@ -3577,7 +3928,8 @@ namespace
             }
             const bool al = aliveNow;
             uint32_t fl = 0;
-            bool hd = prop_bool(o, STR("bHidden"), false);
+            static FastProp fpHidden;
+            bool hd = fpHidden.bl(o, STR("bHidden"), false);
             if (hd) fl |= kHostHid;
             if (hd != s.hid)
             {
@@ -3587,13 +3939,14 @@ namespace
                     logl("npc.vis_host uid=" + std::to_string(s.uid) + " nm=" + s.nm + " hidden=" + (hd ? "1" : "0") + " n=" + std::to_string(g_visHostN));
             }
             UObject* foc = nullptr;
+            static FastFn ffMovBeh, ffCrouch, ffAim, ffShoot, ffThreat;
             if (al && s.mut)
             {
                 fl |= 1;
                 if (std::sqrt(vx * vx + vy * vy) > C.natrun) fl |= 128;
                 if (C.natgait)
                 {
-                    int mb = c_u8(o, STR("GetMovementBehaviour"), -1);
+                    int mb = ffMovBeh.call_u8(o, STR("GetMovementBehaviour"), -1);
                     ++g_hMb[std::clamp(mb + 1, 0, 6)];
                     if (mb >= 0 && mb <= 5) fl |= (1u << 19) | ((uint32_t)mb << 16);
                 }
@@ -3601,10 +3954,10 @@ namespace
             else if (al)
             {
                 fl |= 1;
-                if (c_bool(o, STR("IsCrouching"), false)) fl |= 2;
-                if (c_bool(o, STR("IsAiming"), false)) fl |= 4;
-                if (c_bool(o, STR("IsShooting"), false)) fl |= 8;
-                if (c_bool(o, STR("IsInThreat"), false)) fl |= 16;
+                if (ffCrouch.call_bool(o, STR("IsCrouching"), false)) fl |= 2;
+                if (ffAim.call_bool(o, STR("IsAiming"), false)) fl |= 4;
+                if (ffShoot.call_bool(o, STR("IsShooting"), false)) fl |= 8;
+                if (ffThreat.call_bool(o, STR("IsInThreat"), false)) fl |= 16;
                 foc = focus_of(o);
                 if (UObject* f = foc)
                 {
@@ -3615,7 +3968,7 @@ namespace
                 if (std::sqrt(vx * vx + vy * vy) > C.natrun) fl |= 128;
                 if (C.natmbh)
                 {
-                    int mb = c_u8(o, STR("GetMovementBehaviour"), -1);
+                    int mb = ffMovBeh.call_u8(o, STR("GetMovementBehaviour"), -1);
                     if (vx * vx + vy * vy > 2500) ++g_hMbH[std::clamp(mb + 1, 0, 6)];
                     if (mb >= 0 && mb <= 5) fl |= (1u << 19) | ((uint32_t)mb << 16);
                 }
@@ -3623,8 +3976,9 @@ namespace
             else { vx = vy = 0; }
             if (C.natlegs && al && vx * vx + vy * vy > 2500) { double lr = 0; if (legs_step(s.lg, o, now, lr, g_lgOffH)) { g_lgHost.add(lr); if (s.lg.sk == 1) g_lgHostM.add(lr); } }
             else s.lg.t = -1;
-            float hp = c_float(o, STR("GetHP"), 0.f);
-            if (s.maxHp <= 0.f || now - s.maxHpAt >= 3.0) { s.maxHp = c_float(o, STR("GetMaxHP"), 1.f); s.maxHpAt = now; }
+            static FastFn ffHp, ffMaxHp;
+            float hp = ffHp.call_float(o, STR("GetHP"), 0.f);
+            if (s.maxHp <= 0.f || now - s.maxHpAt >= 3.0) { s.maxHp = ffMaxHp.call_float(o, STR("GetMaxHP"), 1.f); s.maxHpAt = now; }
             float mh = s.maxHp > 0.f ? s.maxHp : 1.f;
             int hpp = s2nmc::hp_wire(hp, mh, g_cpHp == 1);
             if (s.mut) { fl |= 1024; ++H.nMutSent; }
@@ -3633,9 +3987,11 @@ namespace
             UObject* wpnComp = nullptr;
             if (!s.mut)
             {
-                wpnComp = c_obj(o, STR("GetWeaponInHandsMeshComponent"));
-                UObject* wm = wpnComp ? c_obj(wpnComp, STR("GetSkeletalMeshAsset")) : nullptr;
-                UObject* wc = wpnComp ? prop_obj(wpnComp, STR("AnimClass")) : nullptr;
+                static FastFn ffWpnComp, ffSkelAsset;
+                static FastProp fpAnimCls;
+                wpnComp = ffWpnComp.call_obj(o, STR("GetWeaponInHandsMeshComponent"));
+                UObject* wm = wpnComp ? ffSkelAsset.call_obj(wpnComp, STR("GetSkeletalMeshAsset")) : nullptr;
+                UObject* wc = wpnComp ? fpAnimCls.obj(wpnComp, STR("AnimClass")) : nullptr;
                 if (wm != s.wMesh || wc != s.wCls) { if (!s.look.empty()) { wchg = true; ++g_wpReread; } s.wMesh = wm; s.wCls = wc; }
             }
             bool mutLook = s.mut && C.natmutlook && C.natlook && !(s.ci >= 0 && s.ci < (int)g_cls.size() ? g_cls[s.ci].invis : off_of(o, STR("InvisibilityComponent")) >= 0);
@@ -3661,8 +4017,10 @@ namespace
             if (C.natmab && al && s.mut) host_mab(s, o, now, fl, bs, mm, c.mre);
             if (C.natcb && al && !s.mut)
             {
-                eq = c_u8(o, STR("GetMainHandEquipType"), -1);
-                UObject* mesh = obj_at(o, STR("Mesh"));
+                static FastFn ffEqType, ffReload, ffChgWpn, ffWound, ffKnock;
+                static FastProp fpMesh, fpStateData, fpLookAtData;
+                eq = ffEqType.call_u8(o, STR("GetMainHandEquipType"), -1);
+                UObject* mesh = fpMesh.obj(o, STR("Mesh"));
                 if (!mesh) mesh = prop_obj(o, STR("Mesh"));
                 UObject* ai = anim_fast(mesh);
                 AnimSt as;
@@ -3673,7 +4031,7 @@ namespace
                 if (ai)
                 {
                     auto* ab = reinterpret_cast<const uint8_t*>(ai);
-                    int sd = off_of(ai, STR("StateData")), la = off_of(ai, STR("LookAtData"));
+                    int sd = fpStateData.off(ai, STR("StateData")), la = fpLookAtData.off(ai, STR("LookAtData"));
                     if (la >= 0 && rd_u8_seh(ab + la + 0x13C) > 0) cb |= 1 << 16;
                     if (sd >= 0 && rd_u8_seh(ab + sd + 0x36) > 0) cb |= 1 << 17;
                     cb |= 1 << 18;
@@ -3683,10 +4041,10 @@ namespace
                         if (lset >= 0 && lty >= 0) { cb |= 1 << 20; if (lset > 0 && lty != 3) cb |= 1 << 19; }
                     }
                 }
-                if (c_bool(o, STR("IsReloadAnimationActive"), false)) cb |= 4;
-                if (c_bool(o, STR("IsChangingWeapon"), false)) cb |= 8;
-                if (c_u8(o, STR("GetWoundedState_BP"), 0) > 0) cb |= 16;
-                if (c_u8(o, STR("GetKnockedDownState"), 0) > 0) cb |= 32;
+                if (ffReload.call_bool(o, STR("IsReloadAnimationActive"), false)) cb |= 4;
+                if (ffChgWpn.call_bool(o, STR("IsChangingWeapon"), false)) cb |= 8;
+                if (ffWound.call_u8(o, STR("GetWoundedState_BP"), 0) > 0) cb |= 16;
+                if (ffKnock.call_u8(o, STR("GetKnockedDownState"), 0) > 0) cb |= 32;
                 if (as.hitPart >= 0)
                 {
                     if (s.hitPart >= 0 && (as.hitPart != s.hitPart || std::fabs(as.hitDir - s.hitDir) > 0.5f || std::fabs(as.hitV - s.hitV) > 0.5f)) { ++s.hitN; ++H.hits; }
@@ -4335,6 +4693,8 @@ namespace
         KSmp ks[16]; int kn = 0;
         bool kOn = false;
         double kx = 0, ky = 0, kz = 0, kyaw = 0, kAt = -1, kmx = 0, kmy = 0, kmt = -1, kcsp = 0;
+        bool kHasLast = false;
+        double kLastX = 0, kLastY = 0, kLastZ = 0, kLastYaw = 0;
         float kmws0 = -1, rms0 = -1;
         double rmAt = -100;
         bool rmPin = false;
@@ -4677,8 +5037,14 @@ namespace
     auto client_bullet(const std::string& e, double recv) -> void;
     auto cli_r() -> double { return C.natrhost && K.hostR > 0 ? K.hostR : C.natr; }
     auto host_knows(int32_t uid) -> bool;
+    bool g_cpDirty = true;
+    bool g_nwDirty = true;
+    uint64_t g_cpBuiltAt = 0;
+    uint64_t g_nwBuiltAt = 0;
+    auto mark_cp_nw_dirty() -> void { g_cpDirty = true; g_nwDirty = true; }
+
     auto cli_lost(const HRec& h, double now) -> bool { return now - h.recv > C.natlost || s2nmc::cli_gone(C.natrhost != 0, K.nnFull, h.gen, K.nnGen, K.lostSeen.has(K.nnGen, h.uid)); }
-    auto parse_nn(const std::string& s, double now) -> void
+    auto parse_nn(std::string_view s, double now) -> void
     {
         size_t i = 0;
         double recv = now;
@@ -4689,8 +5055,8 @@ namespace
         while (i < s.size())
         {
             size_t j = s.find(';', i);
-            if (j == std::string::npos) j = s.size();
-            std::string e = s.substr(i, j - i);
+            if (j == std::string_view::npos) j = s.size();
+            std::string e(s.substr(i, j - i));
             i = j + 1;
             if (!e.empty() && e[0] == 't')
             {
@@ -4816,15 +5182,16 @@ namespace
             E.h.ext = nr >= 20;
             if (E.h.ext) { E.h.eq = eq; E.h.ls = ls; E.h.cb = cb; E.h.bs = bs; E.h.ws = ws; E.h.fx = fx; E.h.fy = fy; E.h.fz = fz; }
         }
+        mark_cp_nw_dirty();
     }
-    auto parse_nl(const std::string& s) -> void
+    auto parse_nl(std::string_view s) -> void
     {
         size_t i = 0;
         while (i < s.size())
         {
             size_t j = s.find(';', i);
-            if (j == std::string::npos) j = s.size();
-            std::string e = s.substr(i, j - i);
+            if (j == std::string_view::npos) j = s.size();
+            std::string e(s.substr(i, j - i));
             i = j + 1;
             size_t q = e.find('=');
             if (q == std::string::npos) continue;
@@ -6591,7 +6958,7 @@ namespace
         losDiag = crouch ? 2 : 3;
         return false;
     }
-    auto dmg_client(const std::string& s, double now) -> void
+    auto dmg_client(std::string_view s, double now) -> void
     {
         if (now - g_dcPruneAt >= 1)
         {
@@ -6611,8 +6978,8 @@ namespace
         while (i < s.size())
         {
             size_t j = s.find(';', i);
-            if (j == std::string::npos) j = s.size();
-            std::string e = s.substr(i, j - i);
+            if (j == std::string_view::npos) j = s.size();
+            std::string e(s.substr(i, j - i));
             i = j + 1;
             ++g_dcRx;
             double v[19]; int k = 0;
@@ -7579,8 +7946,9 @@ namespace
             else set_hidden(a, true);
             if (!e.vend) { rel_zero(e, me, pup, tgt); sh = shooter_off(a); uk = unkillable(e.luid, true); }
             ai_on(a);
-            if (how != CopyHow::kAdoptFull) teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw);
+            if (how != CopyHow::kAdoptFull) { teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw); e.kHasLast = false; }
         }
+        mark_cp_nw_dirty();
         e.sh0 = sh; e.uk0 = uk; e.mws0 = -1;
         e.rmAt = -100; e.pinHit = 0; e.rmPin = false;
         e.rmMode0 = -1; e.rmTalkRestored = false; e.pinWinN = 0; e.rmEscalate = false; e.rmEscStage = 0; e.rmEscAt = -100;
@@ -7719,8 +8087,10 @@ namespace
     }
     auto kin_release(Ent& e) -> void
     {
+        e.kHasLast = false;
         if (!e.kOn) return;
         e.kOn = false; e.kAt = -1; e.kmt = -1; ++g_kRel;
+        mark_cp_nw_dirty();
         UObject* a = e.body.get();
         if (!e.rmPin) root_lock(e, a, false);
         if (!a) { e.kmws0 = -1; return; }
@@ -7825,6 +8195,7 @@ namespace
     auto release(Ent& e, const char* why, double now) -> void
     {
         kin_release(e);
+        mark_cp_nw_dirty();
         UObject* a = e.body.get();
         if (e.rmPin) { e.rmPin = false; root_lock(e, a, false); }
         rm_mode_set(e, a, now, false);
@@ -8193,7 +8564,7 @@ namespace
     auto park_back(Ent& e, UObject* a, double now, UObject* me, UObject* pup, UObject* tgt) -> void
     {
         int ad = K.adopt, tk = K.takes, kf = K.keptFull, sp = K.spawns;
-        if (e.how == 4) { teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw); set_hidden(a, false); }
+        if (e.how == 4) { teleport(a, e.h.x, e.h.y, e.h.zg + e.hh, e.h.yaw); e.kHasLast = false; set_hidden(a, false); }
         double pa = e.parkAt;
         take(e, a, e.how, now, me, pup, tgt);
         K.adopt = ad; K.takes = tk; K.keptFull = kf; K.spawns = sp;
@@ -8270,6 +8641,7 @@ namespace
         thr_clear_all();
         bown_clear();
         K.E.clear();
+        mark_cp_nw_dirty();
         K.rel.clear();
         if (!K.deadMask.empty()) logl("npc.deadmask act=clear_all count=" + std::to_string(K.deadMask.size()) + " mask_gen=" + std::to_string(K.maskGen));
         K.deadMask.clear();
@@ -9538,9 +9910,15 @@ namespace
         double sp = std::hypot(e.h.vx, e.h.vy);
         bool moving = sp > C.natstill;
         double cvx = 0, cvy = 0, cvz = 0;
-        c_vec(a, STR("GetVelocity"), cvx, cvy, cvz);
-        e.csp = std::hypot(cvx, cvy);
+        bool hasVel = false;
+        auto ensure_vel = [&]() {
+            if (hasVel) return;
+            hasVel = true;
+            static FastFn ffVel;
+            ffVel.call_vec(a, STR("GetVelocity"), cvx, cvy, cvz);
+        };
         if (kin && e.kOn && e.kmt >= 0) e.csp = e.kcsp;
+        else { ensure_vel(); e.csp = std::hypot(cvx, cvy); }
         K.errSum += err; ++K.errN; K.errMax = std::max(K.errMax, err);
         int bk = std::min(40, (int)(err / 25));
         if (moving) { ++K.hMov[bk]; K.mvSum += err; ++K.mvN; } else { ++K.hStill[bk]; K.stSum += err; ++K.stN; }
@@ -9569,6 +9947,7 @@ namespace
             if (!e.shown || err > 2.5 * C.natsnap || now - e.snapSince >= C.natsnapt)
             {
                 teleport(a, hx, hy, e.h.zg + e.hh, e.h.yaw);
+                e.kHasLast = false;
                 ++K.tele; ++K.snapNow; e.ordAt = -100; e.snapSince = -1;
                 return;
             }
@@ -9582,6 +9961,7 @@ namespace
                 if (UObject* bai = body_ai(e, a, now)) mont_stop_all(bai, nullptr, 0, 0.1f);
                 rm_off(e, a, now, true);
                 teleport(a, hx, hy, e.h.zg + e.hh, e.h.yaw);
+                e.kHasLast = false;
                 ++K.tele; ++K.snapNow; e.ordAt = -100; e.snapSince = -1;
                 return;
             }
@@ -9619,7 +9999,7 @@ namespace
             ki.gait = gait; ki.og = e.ogait; ki.lead = C.natkinlead; ki.re = C.natre; ki.ang = C.natang; ki.succ = C.natsucc;
             s2ngait::KoOut ko = s2ngait::kin_order(ki);
             kwhy = ko.why;
-            bool kre = moving && dT >= C.natkeep && std::hypot(cvx, cvy) < 0.3 * sp;
+            bool kre = moving && dT >= C.natkeep && (ensure_vel(), std::hypot(cvx, cvy) < 0.3 * sp);
             farT = kwhy != s2ngait::KO_NONE || kre || (C.natcb && wst != e.ows && e.ows >= 0);
             keep = kre && kwhy == s2ngait::KO_NONE;
             tx = ko.tx; ty = ko.ty;
@@ -9627,6 +10007,7 @@ namespace
         }
         if (C.natlog && err > 150 && now - e.desyncAt >= 10 && g_natDesyncLog < 240)
         {
+            ensure_vel();
             e.desyncAt = now;
             ++g_natDesyncLog;
             bool legs = kin ? legs_seen(a) : false;
@@ -9675,12 +10056,13 @@ namespace
                 else { ++g_turnFail; e.turnOk = false; }
             }
         }
-        e.lgait = (C.natgaitcp && kin && e.kOn && !inCov) ? (moving || !atRest ? std::clamp(gait, 2, 4) : (now - e.turnAt < 1.8 ? 0 : 1)) : 0;
+        int newLgait = (C.natgaitcp && kin && e.kOn && !inCov) ? (moving || !atRest ? std::clamp(gait, 2, 4) : (now - e.turnAt < 1.8 ? 0 : 1)) : 0;
+        if (newLgait != e.lgait) { e.lgait = newLgait; g_cpDirty = true; }
         e.lx = x; e.ly = y; e.lz = z;
         if (C.natlegs && kin && e.kOn && moving && sp > 50)
         {
             double lr = 0;
-            if (legs_step(e.lg, a, now, lr, g_lgOff)) legs_note(e, a, now, sp, std::hypot(cvx, cvy), lr, mut);
+            if (legs_step(e.lg, a, now, lr, g_lgOff)) { ensure_vel(); legs_note(e, a, now, sp, std::hypot(cvx, cvy), lr, mut); }
         }
         else e.lg.t = -1;
         double nrate = moving ? C.natnudge : C.natnudges;
@@ -9694,17 +10076,18 @@ namespace
             if (step > 1)
             {
                 double ux = (hx - x) / err, uy = (hy - y) / err;
-                Call c(a, STR("K2_SetActorLocation"));
-                c.vec(STR("NewLocation"), x + ux * step, y + uy * step, z).bl(STR("bSweep"), true).bl(STR("bTeleport"), false);
-                if (c.run()) { ++K.nudges; if (!moving) ++K.nudgeS; }
+                static FastFn ffSetLoc;
+                if (ffSetLoc.call_set_loc(a, x + ux * step, y + uy * step, z, true, false)) { ++K.nudges; if (!moving) ++K.nudgeS; }
             }
         }
         e.nudgeAt = now;
         if (!moving) e.mwsW = -1;
         if (C.natcb && C.natspd && moving && !soft && !kin && !inCov)
-            if (UObject* cmc = obj_at(a, STR("CharacterMovement")))
+        {
+            static FastProp fpCmc, fpMaxSpd;
+            if (UObject* cmc = fpCmc.obj(a, STR("CharacterMovement")))
             {
-                int o = off_of(cmc, STR("MaxWalkSpeed"));
+                int o = fpMaxSpd.off(cmc, STR("MaxWalkSpeed"));
                 double vcap = e.ogait <= 2 ? C.natspdw : (e.ogait == 3 ? C.natspdr : 0.0);
                 if (vcap <= 0) vcap = C.natspdmax;
                 double v = std::clamp(sp * 1.05 + std::min(err, 300.0), 100.0, std::min(C.natspdmax, std::max(100.0, vcap)));
@@ -9717,6 +10100,7 @@ namespace
                     if (wr_f_seh(reinterpret_cast<uint8_t*>(cmc) + o, (float)v)) { ++K.spdSet; e.mwsW = (float)v; }
                 }
             }
+        }
         auto tfc = Clock::now();
         bool faceOk = C.natfacemv || e.csp < 60;
         if (hc && C.natface && !soft && !faceOk) ++K.faceSkip;
@@ -9728,9 +10112,8 @@ namespace
             {
                 double dd = std::remainder(e.h.yaw - cy, 360.0), stp = std::max(5.0, C.natfacer * 0.1);
                 double ny = std::fabs(dd) <= stp ? e.h.yaw : cy + (dd > 0 ? stp : -stp);
-                Call c(a, STR("K2_SetActorRotation"));
-                c.vec(STR("NewRotation"), 0, ny, 0).bl(STR("bTeleportPhysics"), false);
-                if (c.run()) ++K.faceFix;
+                static FastFn ffSetRot;
+                if (ffSetRot.call_set_rot(a, ny, false)) ++K.faceFix;
             }
         }
         bool cr = (e.h.fl & 2) != 0, am = (e.h.fl & (4 | 8)) != 0;
@@ -9780,7 +10163,7 @@ namespace
         if (ns != K.plSet) { K.plSet = std::move(ns); ++K.plGen; }
     }
 
-    auto client_run(int mode, const std::string& nn, const std::string& nl, uint64_t meA, uint64_t pupA, uint64_t tgtA, int busy, int via) -> bool
+    auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA, uint64_t pupA, uint64_t tgtA, int busy, int via) -> bool
     {
         double now = now_s();
         if (mode != 1)
@@ -9847,7 +10230,7 @@ namespace
             g_wsArmAt.clear();
             g_in.clear();
             g_dsBy.clear();
-            K.idxAt = -100;
+            K.idxAt = now - 0.65;
             clear_refl_caches();
         }
         if (!K.idxList.empty()) wpn_tick(now, &K.idxList);
@@ -9879,8 +10262,8 @@ namespace
         if (via == 2) ++g_viaP; else if (via == 1) ++K.viaBr; else ++K.viaT;
         K.talkTo = c_obj(me, STR("GetInteractedActor"));
         auto tp = Clock::now();
-        if (nn != K.lastNN) { K.lastNN = nn; parse_nn(nn, now); }
-        if (nl != K.lastNL) { K.lastNL = nl; parse_nl(nl); }
+        if (nn != K.lastNN) { K.lastNN.assign(nn); parse_nn(nn, now); }
+        if (nl != K.lastNL) { K.lastNL.assign(nl); parse_nl(nl); }
         sec_add(T_PARSE, tp);
         pend_fast_scan(now, me, pup, tgt);
         bool waits = K.pending;
@@ -9973,7 +10356,7 @@ namespace
                 for (auto j = K.E.begin(); j != K.E.end(); ++j) if (j->second.lostDead && (old == K.E.end() || j->second.killAt < old->second.killAt)) old = j;
                 if (old == K.E.end()) break;
                 release(old->second, "corpse_cap", now);
-                K.E.erase(old); --nd; ++K.corpseCap;
+                K.E.erase(old); mark_cp_nw_dirty(); --nd; ++K.corpseCap;
             }
         }
         sec_add(T_IDX, tp);
@@ -9995,13 +10378,13 @@ namespace
                     cov_unmark(e);
                     e.body.reset(); ++K.parkOut;
                     logl("npc.park_drop uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=missing_dead_or_pooled");
-                    it = K.E.erase(it); continue;
+                    it = K.E.erase(it); mark_cp_nw_dirty(); continue;
                 }
                 if (!cli_lost(e.h, now)) { park_back(e, a, now, me, pup, tgt); ++it; continue; }
                 if (!C.natpark || !host_knows(e.h.uid))
                 {
                     park_out(e, C.natpark ? "host_dropped_uid" : "natpark=0", now);
-                    it = K.E.erase(it); continue;
+                    it = K.E.erase(it); mark_cp_nw_dirty(); continue;
                 }
                 park_hold(a, e.luid, e.holdAt, now);
                 ++it; continue;
@@ -10016,7 +10399,7 @@ namespace
                 if (e.st == LIVE || e.st == DEAD) release(e, now - e.h.recv > C.natlost ? "host_timeout" : "outside_host_snapshot", now);
                 if (e.st == PEND) K.pending = false;
                 unhide_local_uid(e.h.uid);
-                it = K.E.erase(it);
+                it = K.E.erase(it); mark_cp_nw_dirty();
                 continue;
             }
             if (e.st == KEPT) { if (now - e.keptChk > 5) { e.st = NONE; if (!host_hid(e)) try_body(e, it->first, now, busy, me, pup, tgt); } ++it; continue; }
@@ -10643,14 +11026,14 @@ namespace
         if (q2 == std::string::npos) { ++g_pollBad; return; }
         g_poll.ft = fa.ftLastWriteTime;
         ++g_pollRead;
-        std::string x1 = t.substr(q + 1, q2 - q - 1);
-        auto part = [&](const char* tag) -> std::string
+        std::string_view x1(t.data() + q + 1, q2 - q - 1);
+        auto part = [&](std::string_view tag) -> std::string_view
         {
             size_t i = x1.find(tag);
-            if (i == std::string::npos) return {};
-            i += std::strlen(tag);
+            if (i == std::string_view::npos) return {};
+            i += tag.size();
             size_t j = x1.find('#', i);
-            return x1.substr(i, j == std::string::npos ? std::string::npos : j - i);
+            return x1.substr(i, j == std::string_view::npos ? std::string_view::npos : j - i);
         };
         g_pollMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
         if (client_run(1, part("#NN:"), part("#NL:"), g_poll.meA, g_poll.pupA, g_poll.tgtA, g_poll.busy, 2)) g_poll.lastRun = now;
@@ -10665,6 +11048,8 @@ namespace
         if (!run) { if (g_kAny) { for (auto& [k, e] : K.E) kin_release(e); g_kAny = false; } return; }
         auto t0 = Clock::now();
         int n = 0;
+        static FastProp fpMesh, fpAnimInst, fpCmc, fpReqVel, fpHasReq, fpMaxSpd;
+        static FastFn ffSetLocRot;
         for (auto& [k, e] : K.E)
         {
             UObject* a = e.st == LIVE ? e.body.get() : nullptr;
@@ -10672,8 +11057,8 @@ namespace
             if (K.talkTo == a) continue;
             UObject* animI = nullptr;
             {
-                UObject* mesh = obj_at(a, STR("Mesh"));
-                animI = mesh ? obj_at(mesh, STR("AnimScriptInstance")) : nullptr;
+                UObject* mesh = fpMesh.obj(a, STR("Mesh"));
+                animI = mesh ? fpAnimInst.obj(mesh, STR("AnimScriptInstance")) : nullptr;
                 if (!animI) { ++g_kNoAnim; kin_release(e); continue; }
             }
             double tx, ty, tz, tyaw, tvx, tvy;
@@ -10681,41 +11066,50 @@ namespace
             tz += e.hh;
             if (!e.kOn)
             {
-                e.kOn = true; e.kAt = -1; e.kmt = -1; ++g_kTake; g_kAny = true;
+                e.kOn = true; e.kAt = -1; e.kmt = -1; e.kHasLast = false; ++g_kTake; g_kAny = true;
+                mark_cp_nw_dirty();
                 if (C.natkinstop)
                     if (UObject* ctl = obj_at(a, STR("Controller"))) { Call c(ctl, STR("StopMovement")); c.run(); }
             }
+            bool hasActual = false;
+            double ax = 0, ay = 0, az = 0;
             if (e.kAt < 0)
             {
                 double x, y, z;
                 if (!loc_of(a, x, y, z)) continue;
+                hasActual = true; ax = x; ay = y; az = z;
                 e.kx = x; e.ky = y; e.kz = z; e.kyaw = yaw_of(a);
+                e.kHasLast = false;
             }
             else if (C.natrmoff)
             {
                 double px, py, pz;
                 double pdist = 0;
-                if (loc_of(a, px, py, pz) && (pdist = std::hypot(px - e.kx, py - e.ky)) > C.natrmpin)
+                if (loc_of(a, px, py, pz))
                 {
-                    ++g_rmHit; ++e.pinHit;
-                    rm_off(e, a, now, true);
-                    if (pdist > 200.0)
+                    hasActual = true; ax = px; ay = py; az = pz;
+                    if ((pdist = std::hypot(px - e.kx, py - e.ky)) > C.natrmpin)
                     {
-                        int w = 0;
-                        for (int i = 0; i < e.pinWinN; ++i)
-                            if (now - e.pinWin[i] <= 5.0) e.pinWin[w++] = e.pinWin[i];
-                        if (w < 4) e.pinWin[w++] = now;
-                        else { e.pinWin[0] = e.pinWin[1]; e.pinWin[1] = e.pinWin[2]; e.pinWin[2] = e.pinWin[3]; e.pinWin[3] = now; w = 4; }
-                        e.pinWinN = w;
-                        if (e.pinWinN >= 3) e.rmEscalate = true;
-                    }
-                    if (g_rmLog < 40 && (e.pinHit == 1 || e.pinHit % 120 == 0))
-                    {
-                        ++g_rmLog;
-                        char pb[320];
-                        snprintf(pb, sizeof pb, "npc.rm_snap uid=%d nm=%s how=%s wrote=%.0f,%.0f read=%.0f,%.0f dist_cm=%.0f hits=%d",
-                                 e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.kx, e.ky, px, py, pdist, e.pinHit);
-                        logl(pb);
+                        ++g_rmHit; ++e.pinHit;
+                        rm_off(e, a, now, true);
+                        if (pdist > 200.0)
+                        {
+                            int w = 0;
+                            for (int i = 0; i < e.pinWinN; ++i)
+                                if (now - e.pinWin[i] <= 5.0) e.pinWin[w++] = e.pinWin[i];
+                            if (w < 4) e.pinWin[w++] = now;
+                            else { e.pinWin[0] = e.pinWin[1]; e.pinWin[1] = e.pinWin[2]; e.pinWin[2] = e.pinWin[3]; e.pinWin[3] = now; w = 4; }
+                            e.pinWinN = w;
+                            if (e.pinWinN >= 3) e.rmEscalate = true;
+                        }
+                        if (g_rmLog < 40 && (e.pinHit == 1 || e.pinHit % 120 == 0))
+                        {
+                            ++g_rmLog;
+                            char pb[320];
+                            snprintf(pb, sizeof pb, "npc.rm_snap uid=%d nm=%s how=%s wrote=%.0f,%.0f read=%.0f,%.0f dist_cm=%.0f hits=%d",
+                                     e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.kx, e.ky, px, py, pdist, e.pinHit);
+                            logl(pb);
+                        }
                     }
                 }
             }
@@ -10726,7 +11120,8 @@ namespace
             e.kz += (tz - e.kz) * (1 - std::exp(-dt * 12));
             if (std::fabs(tz - e.kz) > 150) e.kz = tz;
             bool yhold = false;
-            bool ycalm = C.natturn && std::hypot(tvx, tvy) <= C.natstill && !e.h.mut() && !(C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16)));
+            double sp = std::hypot(tvx, tvy);
+            bool ycalm = C.natturn && sp <= C.natstill && !e.h.mut() && !(C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16)));
             bool ystart = (e.turnOk && std::fabs(std::remainder(e.h.yaw - e.kyaw, 360.0)) > 30) || now - e.turnAt < 1.8;
             if (ycalm && (ystart || (e.yawHoldAt >= 0 && e.turnOk && std::fabs(std::remainder(tyaw - e.kyaw, 360.0)) > 5)))
             {
@@ -10738,17 +11133,37 @@ namespace
             else e.kyaw += std::remainder(tyaw - e.kyaw, 360.0) * (1 - std::exp(-dt * 12));
             e.kAt = now;
             {
-                Call c(a, STR("K2_SetActorLocationAndRotation"));
-                c.vec(STR("NewLocation"), e.kx, e.ky, e.kz).vec(STR("NewRotation"), 0, e.kyaw, 0).bl(STR("bSweep"), false).bl(STR("bTeleport"), false);
-                c.run() ? ++g_kW : ++g_kFail;
-            }
-            if (C.natkinreq)
-                if (UObject* cmc = obj_at(a, STR("CharacterMovement")))
+                bool skipWrite = false;
+                if (e.kHasLast &&
+                    std::fabs(e.kx - e.kLastX) < 0.05 &&
+                    std::fabs(e.ky - e.kLastY) < 0.05 &&
+                    std::fabs(e.kz - e.kLastZ) < 0.05 &&
+                    std::fabs(std::remainder(e.kyaw - e.kLastYaw, 360.0)) < 0.05)
                 {
-                    double sp = std::hypot(tvx, tvy);
+                    if (!hasActual) hasActual = loc_of(a, ax, ay, az);
+                    if (hasActual &&
+                        std::fabs(ax - e.kx) < 0.5 &&
+                        std::fabs(ay - e.ky) < 0.5 &&
+                        std::fabs(az - e.kz) < 0.5)
+                        skipWrite = true;
+                }
+                if (!skipWrite)
+                {
+                    if (ffSetLocRot.call_set_loc_rot(a, e.kx, e.ky, e.kz, e.kyaw, false, false))
+                    {
+                        ++g_kW;
+                        e.kHasLast = true;
+                        e.kLastX = e.kx; e.kLastY = e.ky; e.kLastZ = e.kz; e.kLastYaw = e.kyaw;
+                    }
+                    else ++g_kFail;
+                }
+            }
+            if (C.natkinreq && sp > 20)
+                if (UObject* cmc = fpCmc.obj(a, STR("CharacterMovement")))
+                {
                     auto* b = reinterpret_cast<uint8_t*>(cmc);
-                    int orv = off_of(cmc, STR("RequestedVelocity")), ob = off_of(cmc, STR("bHasRequestedVelocity")), om = off_of(cmc, STR("MaxWalkSpeed"));
-                    if (sp > 20 && orv >= 0 && ob >= 0)
+                    int orv = fpReqVel.off(cmc, STR("RequestedVelocity")), ob = fpHasReq.off(cmc, STR("bHasRequestedVelocity")), om = fpMaxSpd.off(cmc, STR("MaxWalkSpeed"));
+                    if (orv >= 0 && ob >= 0)
                     {
                         wr_v3_seh(b + orv, tvx, tvy, 0);
                         int v = rd_u8_seh(b + ob);
@@ -10775,74 +11190,80 @@ namespace
     {
         if (!g_ddDet && !g_gsDet && !g_luDet && !g_tbDet && !g_wpDet && !g_sp2Det) return;
         if (g_luDet) lu_tags();
-        uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
-        CpSnap& dst = g_cpRing[next];
-        const int cap = std::clamp(C.natcpcap, 64, kCpCap);
-        int32_t n = 0;
-        bool trunc = false;
-        for (auto& [k, e] : K.E)
+        const uint64_t tickNow = GetTickCount64();
+        if (g_cpDirty || tickNow - g_cpBuiltAt >= 200)
         {
-            if (e.st != LIVE) continue;
-            if (n >= cap) { trunc = true; break; }
-            UObject* a = e.body.get();
-            if (!a) continue;
-            uint32_t id = 0;
-            uintptr_t p = dd_ent_seh(a, &id);
-            if (!p) continue;
-            CpRow& r = dst.rows[n];
-            r.e = p;
-            r.id = id;
-            r.u = e.h.uid;
-            r.g = e.lgait;
-            r.a = reinterpret_cast<uintptr_t>(a);
-            r.sp = (int32_t)std::lround(std::hypot(e.h.vx, e.h.vy));
-            r.hc = (C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
-            r.xh = r.xm = r.cmc = 0;
-            if (e.kOn)
+            g_cpDirty = false;
+            uint32_t next = (g_cpCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
+            CpSnap& dst = g_cpRing[next];
+            const int cap = std::clamp(C.natcpcap, 64, kCpCap);
+            int32_t n = 0;
+            bool trunc = false;
+            for (auto& [k, e] : K.E)
             {
-                uintptr_t u = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xac8)), u2 = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xad0));
-                r.xh = u ? u + 0x620 : 0;
-                r.xm = u2 ? u2 + 0x450 : 0;
-                r.cmc = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
+                if (e.st != LIVE) continue;
+                if (n >= cap) { trunc = true; break; }
+                UObject* a = e.body.get();
+                if (!a) continue;
+                uint32_t id = 0;
+                uintptr_t p = dd_ent_seh(a, &id);
+                if (!p) continue;
+                CpRow& r = dst.rows[n];
+                r.e = p;
+                r.id = id;
+                r.u = e.h.uid;
+                r.g = e.lgait;
+                r.a = reinterpret_cast<uintptr_t>(a);
+                r.sp = (int32_t)std::lround(std::hypot(e.h.vx, e.h.vy));
+                r.hc = (C.natcb && e.h.ext && ((e.h.cb & 1) || (e.h.fl & 16))) ? 1 : 0;
+                r.xh = r.xm = r.cmc = 0;
+                if (e.kOn)
+                {
+                    uintptr_t u = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xac8)), u2 = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0xad0));
+                    r.xh = u ? u + 0x620 : 0;
+                    r.xm = u2 ? u2 + 0x450 : 0;
+                    r.cmc = reinterpret_cast<uintptr_t>(rd_p_seh(reinterpret_cast<uint8_t*>(a) + 0x338));
+                }
+                r.vx = (float)e.h.vx;
+                r.vy = (float)e.h.vy;
+                r.hpMax = e.hpMax > 0.f ? e.hpMax : 60.f;
+                ++n;
             }
-            r.vx = (float)e.h.vx;
-            r.vy = (float)e.h.vy;
-            r.hpMax = e.hpMax > 0.f ? e.hpMax : 60.f;
-            ++n;
-        }
-        if (trunc) g_profCpTrunc.fetch_add(1, std::memory_order_relaxed);
-        std::sort(dst.rows, dst.rows + n, [](const CpRow& a, const CpRow& b) { return a.e < b.e; });
-        int32_t tbN = 0;
-        for (int32_t i = 0; i < n; ++i)
-        {
-            if (dst.rows[i].xh && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xh, (uint16_t)i};
-            if (dst.rows[i].xm && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xm, (uint16_t)i};
-        }
-        std::sort(dst.tb, dst.tb + tbN, [](const CpPtrIdx& a, const CpPtrIdx& b) { return a.p < b.p; });
-        dst.n = n;
-        dst.tbN = tbN;
-        dst.at = GetTickCount64();
-        g_cpCur.store(next, std::memory_order_release);
-        if (n > g_cpMaxN) g_cpMaxN = n;
-        if (nola::diag::enabled())
-        {
-            double now = now_s();
-            if (now - g_profAt >= 10.0)
+            if (trunc) g_profCpTrunc.fetch_add(1, std::memory_order_relaxed);
+            std::sort(dst.rows, dst.rows + n, [](const CpRow& a, const CpRow& b) { return a.e < b.e; });
+            int32_t tbN = 0;
+            for (int32_t i = 0; i < n; ++i)
             {
-                g_profAt = now;
-                uint64_t cl = g_profCpLook.exchange(0, std::memory_order_relaxed);
-                uint64_t ch = g_profCpHit.exchange(0, std::memory_order_relaxed);
-                uint64_t nl = g_profNwLook.exchange(0, std::memory_order_relaxed);
-                uint64_t nh = g_profNwHit.exchange(0, std::memory_order_relaxed);
-                uint64_t tr = g_profCpTrunc.exchange(0, std::memory_order_relaxed);
-                size_t dynN = g_cls.size() > g_clsBaseN ? g_cls.size() - g_clsBaseN : 0;
-                nola::diag::note("PROF|natcp", std::to_string(n) + "/" + std::to_string(cap), now, [&] {
-                    char b[256];
-                    std::snprintf(b, sizeof b, "npc.cp_prof n=%d cap=%d max=%ld trunc=%llu cp_hit=%llu cp_look=%llu nw_hit=%llu nw_look=%llu dyn_cls=%zu",
-                                  n, cap, (long)g_cpMaxN, (unsigned long long)tr, (unsigned long long)ch, (unsigned long long)cl,
-                                  (unsigned long long)nh, (unsigned long long)nl, dynN);
-                    return std::string(b);
-                });
+                if (dst.rows[i].xh && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xh, (uint16_t)i};
+                if (dst.rows[i].xm && tbN < kCpCap * 2) dst.tb[tbN++] = {dst.rows[i].xm, (uint16_t)i};
+            }
+            std::sort(dst.tb, dst.tb + tbN, [](const CpPtrIdx& a, const CpPtrIdx& b) { return a.p < b.p; });
+            dst.n = n;
+            dst.tbN = tbN;
+            dst.at = tickNow;
+            g_cpBuiltAt = tickNow;
+            g_cpCur.store(next, std::memory_order_release);
+            if (n > g_cpMaxN) g_cpMaxN = n;
+            if (nola::diag::enabled())
+            {
+                double now = now_s();
+                if (now - g_profAt >= 10.0)
+                {
+                    g_profAt = now;
+                    uint64_t cl = g_profCpLook.exchange(0, std::memory_order_relaxed);
+                    uint64_t ch = g_profCpHit.exchange(0, std::memory_order_relaxed);
+                    uint64_t nl = g_profNwLook.exchange(0, std::memory_order_relaxed);
+                    uint64_t nh = g_profNwHit.exchange(0, std::memory_order_relaxed);
+                    uint64_t tr = g_profCpTrunc.exchange(0, std::memory_order_relaxed);
+                    size_t dynN = g_cls.size() > g_clsBaseN ? g_cls.size() - g_clsBaseN : 0;
+                    nola::diag::note("PROF|natcp", std::to_string(n) + "/" + std::to_string(cap), now, [&] {
+                        char b[256];
+                        std::snprintf(b, sizeof b, "npc.cp_prof n=%d cap=%d max=%ld trunc=%llu cp_hit=%llu cp_look=%llu nw_hit=%llu nw_look=%llu dyn_cls=%zu",
+                                      n, cap, (long)g_cpMaxN, (unsigned long long)tr, (unsigned long long)ch, (unsigned long long)cl,
+                                      (unsigned long long)nh, (unsigned long long)nl, dynN);
+                        return std::string(b);
+                    });
+                }
             }
         }
         cp_log_flush();
@@ -10850,6 +11271,9 @@ namespace
     auto nw_refresh() -> void
     {
         if (!g_nwDet) return;
+        const uint64_t tickNow = GetTickCount64();
+        if (!g_nwDirty && tickNow - g_nwBuiltAt < 200) return;
+        g_nwDirty = false;
         uint32_t next = (g_nwCur.load(std::memory_order_relaxed) + 1u) & (kDetRing - 1u);
         NwSnap& dst = g_nwRing[next];
         const int cap = std::clamp(C.natcpcap, 64, kCpCap);
@@ -10865,7 +11289,8 @@ namespace
         }
         std::sort(dst.cmc, dst.cmc + n);
         dst.n = n;
-        dst.at = GetTickCount64();
+        dst.at = tickNow;
+        g_nwBuiltAt = tickNow;
         g_nwCur.store(next, std::memory_order_release);
         if (n > g_nwMaxN) g_nwMaxN = n;
     }
@@ -11125,6 +11550,7 @@ namespace s2nat
         C.natdcap = cfg.natdcap;
         C.natwoundfix = cfg.natwoundfix ? 1 : 0;
         C.natdeathfx = cfg.natdeathfx ? 1 : 0;
+        mark_cp_nw_dirty();
     }
     void cfg_mc(int on) { C.natmc = on == 1 ? 1 : 0; }
     int mc_on() { return C.natmc; }
@@ -11434,6 +11860,7 @@ namespace s2nat
     bool qr_npc(const std::string& sid, std::string& guid) { return qr_npc_api(sid, guid); }
     std::string b164_status() { return b164_status_api(); }
     void feed_mode(bool on) { if (g_feedOn != on) { g_feedOn = on; g_feedNew = false; g_feedText.clear(); } }
+    bool poll_fresh() { return C.natpoll && g_poll.mode == 1 && now_s() - g_poll.lastRun < 0.30; }
     void feed(std::string text, double now)
     {
         if (!g_feedOn) return;
@@ -11444,6 +11871,7 @@ namespace s2nat
                 return "npc.feed bytes=" + std::to_string(g_feedText.size());
             });
     }
+    void feed(std::string text) { feed(std::move(text), now_s()); }
     double last_tick_ms(const char*& top_name, double& top_ms)
     {
         top_name = (g_tcbLastTopIdx >= 0 && g_tcbLastTopIdx < kTcbN) ? kTcbNames[g_tcbLastTopIdx] : "-";

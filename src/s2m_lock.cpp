@@ -1488,16 +1488,63 @@ namespace s2m_lock
 #include "s2m_ixtap.h"
 extern "C" bool s2m_solo_scene_take();
 extern "C" bool s2m_solo_host_scene_open();
+extern "C" bool s2m_qbranch_dlg_active();
 bool s2m_travel_frozen();
 bool s2m_travel_remote_cine();
 namespace s2m_lock
 {
     x0::Ref dialog_on_screen(double ttl_s)
     {
-        x0::Ref on;
-        for (const x0::Ref& w : x0::all_of(L"W_DialogueView_C", ttl_s))
-            if (s2m_dlgview::shown(x0::call_b(w, L"IsInViewport", false), x0::call_b(w, L"IsVisible", false))) on = w;
-        return on;
+        static std::vector<x0::Ref> g_dlgRefs;
+        static double g_dlgScanAt = -1e9;
+        static uint64_t g_dlgGen = 0;
+        static bool g_prevQb = false;
+        static uint64_t g_prevIx = 0;
+        static double g_ixAt = -1e9;
+        static x0::FastCall g_fcInVp, g_fcVis;
+
+        const double now = x0::now();
+        const uint64_t gen = x0::cache_gen();
+        const bool qb = s2m_qbranch_dlg_active();
+        std::string ixActor;
+        const uint64_t ixSeq = s2m_ixtap::peek(ixActor);
+
+        bool forceRefresh = (gen != g_dlgGen);
+        if (qb && !g_prevQb) forceRefresh = true;
+        if (ixSeq != g_prevIx)
+        {
+            g_prevIx = ixSeq;
+            g_ixAt = now;
+            forceRefresh = true;
+        }
+        g_prevQb = qb;
+
+        auto find_shown = [&]() -> x0::Ref {
+            x0::Ref on;
+            for (const x0::Ref& w : g_dlgRefs)
+            {
+                if (!w.valid()) continue;
+                bool inVp = false, vis = false;
+                g_fcInVp.call_b(w, L"IsInViewport", inVp);
+                g_fcVis.call_b(w, L"IsVisible", vis);
+                if (s2m_dlgview::shown(inVp, vis)) on = w;
+            }
+            return on;
+        };
+
+        if (!forceRefresh && now - g_dlgScanAt < 2.5)
+        {
+            x0::Ref on = find_shown();
+            if (on) return on;
+            const bool activeWin = qb || (now - g_ixAt < 2.0);
+            const double effectiveTtl = activeWin ? std::max(ttl_s, 0.25) : std::max(ttl_s, 2.5);
+            if (now - g_dlgScanAt < effectiveTtl) return {};
+        }
+
+        g_dlgGen = gen;
+        g_dlgScanAt = now;
+        g_dlgRefs = x0::all_of(L"W_DialogueView_C", forceRefresh ? 0.0 : 2.5);
+        return find_shown();
     }
 }
 
@@ -1569,7 +1616,7 @@ namespace s2m_lock
 
             Ref vend_view() override
             {
-                return dialog_on_screen(0.2);
+                return dialog_on_screen(2.5);
             }
 
             bool interacted_actor(Vec3* pos) override

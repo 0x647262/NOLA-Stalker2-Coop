@@ -36,6 +36,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 extern "C" uint64_t s2x_load_asset(const wchar_t* path);
@@ -435,6 +436,9 @@ namespace s2m_wshot
             int vrecN = 0;
             std::map<std::string, std::optional<std::string>> vfix;
             std::optional<double> vfixAt;
+            std::unordered_map<std::string, std::string> vfixMap;
+            uint64_t vfixEpoch = 0;
+            bool vfixBuilt = false;
             std::map<std::string, std::string> vx;
             std::map<std::string, std::optional<std::string>> vma;
             int vmaN = 0;
@@ -654,17 +658,29 @@ namespace s2m_wshot
             if (valid(x0::find_path(wide(PFX() + p + "." + nm).c_str()))) { W.s.vok++; return p; }
             auto c = W.vfix.find(sid);
             if (c != W.vfix.end()) return c->second ? *c->second : p;
-            if (W.vfixAt && now - *W.vfixAt < 2) return p;
-            W.vfixAt = now;
-            std::string q;
-            for (const Ref& o : x0::all_of(L"AkAudioEvent", 2))
-                if (valid(o) && x0::obj_name(o) == nm) { q = strip_class(x0::full_name(o)); break; }
-            if (q.compare(0, PFX().size(), PFX()) == 0)
+            const uint64_t ep = x0::local_world_epoch();
+            if (!W.vfixBuilt || (ep && W.vfixEpoch != ep))
             {
-                q = strip_dot(q.substr(PFX().size()));
-                W.vfix[sid] = q;
+                if (W.vfixAt && now - *W.vfixAt < 2) return p;
+                W.vfixAt = now;
+                W.vfixMap.clear();
+                W.vfixEpoch = ep;
+                W.vfixBuilt = true;
+                const std::string& pfx = PFX();
+                for (const Ref& o : x0::all_of(L"AkAudioEvent", 2))
+                {
+                    if (!valid(o)) continue;
+                    std::string q = strip_class(x0::full_name(o));
+                    if (q.compare(0, pfx.size(), pfx) != 0) continue;
+                    W.vfixMap.emplace(x0::obj_name(o), strip_dot(q.substr(pfx.size())));
+                }
+            }
+            auto it = W.vfixMap.find(nm);
+            if (it != W.vfixMap.end())
+            {
+                W.vfix[sid] = it->second;
                 W.s.vfind++;
-                return q;
+                return it->second;
             }
             W.vfix[sid] = std::nullopt;
             W.s.vmiss++;
@@ -695,31 +711,30 @@ namespace s2m_wshot
             {
                 if (hum.size() >= mx || hum.size() + oth.size() >= 40) break;
                 if (!valid(o) || skip.count(o.address())) continue;
-                if (!x0::call_b(o, L"IsAlive", true)) continue;
                 Vec3 q;
                 if (!loc(o, q)) continue;
+                if (q.x == 0 && q.y == 0) continue;
                 bool near = false;
                 for (const x0::Snap* r : rs)
-                    if (d2(q.x, q.y, r->x, r->y) <= R2) near = true;
-                if (!(q.x == 0 && q.y == 0) && near)
+                    if (d2(q.x, q.y, r->x, r->y) <= R2) { near = true; break; }
+                if (!near) continue;
+                if (!x0::call_b(o, L"IsAlive", true)) continue;
+                VEnt e;
+                e.o = o;
+                e.ad = o.address();
+                e.nm = x0::obj_name(o);
+                if (x0::fi("wvface", 0) == 1)
                 {
-                    VEnt e;
-                    e.o = o;
-                    e.ad = o.address();
-                    e.nm = x0::obj_name(o);
-                    if (x0::fi("wvface", 0) == 1)
+                    Ref bi = ocall(pref(o, "Mesh"), L"GetAnimInstance");
+                    if (valid(bi))
                     {
-                        Ref bi = ocall(pref(o, "Mesh"), L"GetAnimInstance");
-                        if (valid(bi))
-                        {
-                            e.bi = bi;
-                            Ref fm = pref(bi, "FaceData.FaceMeshComponent");
-                            Ref fa = ocall(fm, L"GetAnimInstance");
-                            if (valid(fa)) e.fa = fa;
-                        }
+                        e.bi = bi;
+                        Ref fm = pref(bi, "FaceData.FaceMeshComponent");
+                        Ref fa = ocall(fm, L"GetAnimInstance");
+                        if (valid(fa)) e.fa = fa;
                     }
-                    (valid(e.fa) ? hum : oth).push_back(e);
                 }
+                (valid(e.fa) ? hum : oth).push_back(e);
             }
             for (auto& e : oth)
             {
@@ -728,22 +743,29 @@ namespace s2m_wshot
             }
             if (x0::fi("wvspk", 0) == 1)
             {
-                std::map<uint64_t, size_t> byAd;
-                for (size_t i = 0; i < hum.size(); ++i) byAd[hum[i].ad] = i;
-                int ns = 0;
-                for (const Ref& vc : x0::all_of(L"VoiceoverSpeechComponent", 0.9))
+                if (hum.empty())
                 {
-                    ns++;
-                    if (ns > 64) break;
-                    if (!valid(vc)) continue;
-                    Ref spk = pref(vc, "AkVoiceoverSpeakerComponent");
-                    if (!valid(spk)) continue;
-                    Ref ow = ocall(spk, L"GetOwner");
-                    if (!valid(ow)) continue;
-                    auto it = byAd.find(ow.address());
-                    if (it != byAd.end()) hum[it->second].spk = spk;
+                    W.vsc = 0;
                 }
-                W.vsc = ns;
+                else
+                {
+                    std::map<uint64_t, size_t> byAd;
+                    for (size_t i = 0; i < hum.size(); ++i) byAd[hum[i].ad] = i;
+                    int ns = 0;
+                    for (const Ref& vc : x0::all_of(L"VoiceoverSpeechComponent", 1.5))
+                    {
+                        ns++;
+                        if (ns > 64) break;
+                        if (!valid(vc)) continue;
+                        Ref spk = pref(vc, "AkVoiceoverSpeakerComponent");
+                        if (!valid(spk)) continue;
+                        Ref ow = ocall(spk, L"GetOwner");
+                        if (!valid(ow)) continue;
+                        auto it = byAd.find(ow.address());
+                        if (it != byAd.end()) hum[it->second].spk = spk;
+                    }
+                    W.vsc = ns;
+                }
             }
             W.vlist = hum;
         }
@@ -1052,6 +1074,10 @@ namespace s2m_wshot
                 W.fxq.clear();
                 W.fxPending.clear();
                 W.fxDone.clear();
+                W.vfix.clear();
+                W.vfixMap.clear();
+                W.vfixBuilt = false;
+                W.vfixEpoch = 0;
             }
             if (ep) W.worldEpoch = ep;
             if (W.fxq.empty()) return;

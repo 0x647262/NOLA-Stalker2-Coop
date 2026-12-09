@@ -15,6 +15,7 @@
 #include <cstring>
 #include <exception>
 #include <set>
+#include <unordered_map>
 
 #undef near
 #undef far
@@ -455,6 +456,7 @@ namespace s2m_quest
         {
             std::string sid, q;
             double x = 0, y = 0, z = 0, yaw = 0, sx = 100, sy = 100, sz = 100;
+            double bound = 0;
             std::string shape = "Box";
             std::string guid;
             bool cond = false;
@@ -501,17 +503,22 @@ namespace s2m_quest
             std::vector<TrigRt> rt;
             std::vector<TrigPend> pend;
             bool rowsLoaded = false;
+            bool indexBuilt = false;
             std::vector<TrigRow> rows;
-            std::map<std::string, bool> inside;
+            std::unordered_map<std::string, size_t> bySid;
+            std::vector<size_t> normRows, condRows;
+            std::vector<uint8_t> insideIdx;
+            std::vector<double> condReIdx;
             std::vector<TrigOut> out;
-            std::map<std::string, double> sent, seen, qseen, fired, selfLog, hfire, condRe;
+            std::map<std::string, double> sent, seen, qseen, fired, selfLog, hfire;
             std::map<std::string, CondIn> condIn;
             double condAt = -100;
             std::map<std::string, DistIn> distIn;
             double distAt = -100;
             long long qn = 0;
             bool joinWait = false;
-            double nearAt = -100, tickAt = 0;
+            double nearAt = -100, nearCondAt = -100, tickAt = 0;
+            V3 nearCondPos{};
             int sessV[4] = {-1, -1, -1, -1};
             uint64_t worldEpoch = 0;
             std::string qnRaw[4];
@@ -520,7 +527,7 @@ namespace s2m_quest
             size_t qnMaxB = 0;
             double dupAt = -1e9, dupLogAt = -1e9;
             long long dupN = 0;
-            std::vector<size_t> near;
+            std::vector<size_t> near, nearCond;
         };
 
         struct QdPend
@@ -920,11 +927,29 @@ namespace s2m_quest
                         if (c.size() >= 11 && c[10].size() == 32) r.guid = c[10];
                         r.dist = isDist(r.sid);
                         r.cond = r.dist || r.sid.find("_CondTrigger") != std::string::npos;
+                        r.bound = r.dist ? std::fabs(r.sx) : (r.shape == "Box" ? std::hypot(r.sx, r.sy) : std::fabs(r.sx));
                         rows.push_back(std::move(r));
                     }
                 }
             }
             log("quest.trig_load ok=1 count=" + std::to_string(rows.size()) + " file=s2u_triggers.tsv");
+        }
+
+        void trigBuildIndex(Trig& T)
+        {
+            T.bySid.clear();
+            T.bySid.reserve(T.rows.size());
+            T.normRows.clear();
+            T.condRows.clear();
+            for (size_t i = 0; i < T.rows.size(); ++i)
+            {
+                T.bySid.emplace(T.rows[i].sid, i);
+                if (T.rows[i].cond || T.rows[i].dist) T.condRows.push_back(i);
+                else T.normRows.push_back(i);
+            }
+            T.insideIdx.assign(T.rows.size(), 0);
+            T.condReIdx.assign(T.rows.size(), 0.0);
+            T.indexBuilt = true;
         }
 
         std::vector<TrigRow>& trigRows(Trig& T)
@@ -933,6 +958,11 @@ namespace s2m_quest
             {
                 T.rowsLoaded = true;
                 trigLoad(T.rows);
+                trigBuildIndex(T);
+            }
+            else if (!T.indexBuilt)
+            {
+                trigBuildIndex(T);
             }
             return T.rows;
         }
@@ -974,8 +1004,9 @@ namespace s2m_quest
 
         const TrigRow* condRow(Trig& T, const std::string& sid)
         {
-            for (auto& r : trigRows(T))
-                if (r.cond && r.sid == sid) return &r;
+            auto& rows = trigRows(T);
+            auto it = T.bySid.find(sid);
+            if (it != T.bySid.end() && rows[it->second].cond) return &rows[it->second];
             return nullptr;
         }
 
@@ -1219,8 +1250,9 @@ namespace s2m_quest
             if (!d.views.insert(v).second) return;
             if (first) d.rc = kTrigUnset;
             double rad = 0;
-            for (auto& r : trigRows(T))
-                if (r.dist && r.sid == sid) { rad = r.sx; break; }
+            auto& rows = trigRows(T);
+            auto rit = T.bySid.find(sid);
+            if (rit != T.bySid.end() && rows[rit->second].dist) rad = rows[rit->second].sx;
             log(nola::LogLevel::Debug, F("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(), vwho(v).c_str(), rad,
                   static_cast<int>(d.views.size())));
             distFire(sid, d, now());
@@ -1356,7 +1388,8 @@ namespace s2m_quest
             const uint64_t epoch = E->localEpoch();
             if (epoch && T.worldEpoch && epoch != T.worldEpoch)
             {
-                T.inside.clear();
+                std::fill(T.insideIdx.begin(), T.insideIdx.end(), 0);
+                std::fill(T.condReIdx.begin(), T.condReIdx.end(), 0.0);
                 T.out.clear();
                 T.sent.clear();
                 T.seen.clear();
@@ -1364,7 +1397,6 @@ namespace s2m_quest
                 T.fired.clear();
                 T.selfLog.clear();
                 T.hfire.clear();
-                T.condRe.clear();
                 T.condIn.clear();
                 condSyncHold(T);
                 T.distIn.clear();
@@ -1373,7 +1405,9 @@ namespace s2m_quest
                 for (auto& r : T.qnRaw) r.clear();
                 T.joinWait = false;
                 T.nearAt = -100;
+                T.nearCondAt = -100;
                 T.near.clear();
+                T.nearCond.clear();
                 T.tickAt = 0;
                 T.condAt = -100;
                 T.distAt = -100;
@@ -1547,8 +1581,9 @@ namespace s2m_quest
                                     const int n0 = fl("qhact", 1) == 1 ? haCount(sid) : -1;
                                     const size_t qn0 = S.qs.log.size();
                                     std::string qid, guid;
-                                    for (auto& rw : trigRows(T))
-                                        if (rw.sid == sid) { qid = rw.q; guid = rw.guid; break; }
+                                    auto& rows = trigRows(T);
+                                    auto rit = T.bySid.find(sid);
+                                    if (rit != T.bySid.end()) { qid = rows[rit->second].q; guid = rows[rit->second].guid; }
                                     bool ok = false;
                                     std::string how;
                                     int tr = kTrigNoGuid;
@@ -1687,82 +1722,107 @@ namespace s2m_quest
             {
                 T.joinWait = false;
                 T.nearAt = -1e9;
+                T.nearCondAt = -1e9;
                 log("quest.trig_ready why=join_done");
             }
             V3 q;
             if (!E->pos(pw, q)) return;
+            double margin = fl("trigmargin", 150);
+            double tn = fl("trignear", 40000);
+            auto& rows = trigRows(T);
             if (t - T.nearAt > 5)
             {
                 T.nearAt = t;
                 T.near.clear();
-                double tn = fl("trignear", 40000);
-                double r2 = tn * tn;
-                auto& rows = trigRows(T);
-                const bool condOn = fl("qcondtrig", 1) == 1;
-                for (size_t i = 0; i < rows.size(); ++i)
+                const double r2 = tn * tn;
+                for (size_t i : T.normRows)
                 {
-                    if (rows[i].dist)
+                    const TrigRow& rw = rows[i];
+                    const double dx = rw.x - q.x, dy = rw.y - q.y;
+                    if (dx * dx + dy * dy < r2) T.near.push_back(i);
+                }
+            }
+            const double moveLim = std::min(5000.0, 0.25 * tn);
+            const double mdx = q.x - T.nearCondPos.x, mdy = q.y - T.nearCondPos.y;
+            if (t - T.nearCondAt > 5 || mdx * mdx + mdy * mdy > moveLim * moveLim)
+            {
+                T.nearCondAt = t;
+                T.nearCondPos = q;
+                T.nearCond.clear();
+                const bool condOn = fl("qcondtrig", 1) == 1;
+                const bool distOn = !host() && fl("qdist", 1) == 1;
+                for (size_t i : T.condRows)
+                {
+                    const TrigRow& rw = rows[i];
+                    const double dx = rw.x - q.x, dy = rw.y - q.y;
+                    const double d2 = dx * dx + dy * dy;
+                    if (rw.dist)
                     {
-                        if (!host() && fl("qdist", 1) == 1) T.near.push_back(i);
+                        if (distOn)
+                        {
+                            const double lim = tn + rw.bound;
+                            if (T.insideIdx[i] || d2 <= lim * lim) T.nearCond.push_back(i);
+                        }
                         else if (!host())
                         {
-                            auto in = T.inside.find(rows[i].sid);
-                            if (in != T.inside.end() && in->second)
+                            if (T.insideIdx[i])
                             {
-                                in->second = false;
+                                T.insideIdx[i] = 0;
                                 T.qn += 1;
-                                T.out.push_back({rows[i].sid, t, T.qn, -1, true});
+                                T.out.push_back({rw.sid, t, T.qn, -1, true});
                             }
                         }
                     }
-                    else if (rows[i].cond)
+                    else if (condOn)
                     {
-                        if (condOn) T.near.push_back(i);
+                        const double lim = tn + rw.bound + 2.0 * margin;
+                        if (T.insideIdx[i] || d2 <= lim * lim) T.nearCond.push_back(i);
                     }
-                    else if ((rows[i].x - q.x) * (rows[i].x - q.x) + (rows[i].y - q.y) * (rows[i].y - q.y) < r2) T.near.push_back(i);
                 }
             }
-            double margin = fl("trigmargin", 150);
-            for (size_t idx : T.near)
-            {
-                const TrigRow& r = T.rows[idx];
-                bool inside = trigInside(r, q, margin);
-                auto in = T.inside.find(r.sid);
-                const bool was = in != T.inside.end() && in->second;
-                if (r.cond)
+            auto evalNear = [&](const std::vector<size_t>& list) {
+                for (size_t idx : list)
                 {
-                    if (inside != was)
+                    const TrigRow& r = T.rows[idx];
+                    bool inside = trigInside(r, q, margin);
+                    const bool was = T.insideIdx[idx] != 0;
+                    if (r.cond)
                     {
-                        T.qn += 1;
-                        T.condRe[r.sid] = t;
-                        if (!host()) T.out.push_back({r.sid, t, T.qn, -1, !inside});
-                        log(nola::LogLevel::Debug, F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave", r.sid.c_str(), r.q.c_str()));
-                    }
-                    else if (inside && !host() && t - T.condRe[r.sid] >= fl("qcondre", 5))
-                    {
-                        T.qn += 1;
-                        T.condRe[r.sid] = t;
-                        T.out.push_back({r.sid, t, T.qn, -1, false});
-                    }
-                }
-                else if (inside && !was)
-                {
-                    auto sv = T.sent.find(r.sid);
-                    if (t - (sv == T.sent.end() ? -1000.0 : sv->second) > fl("trigre", 30))
-                    {
-                        T.qn += 1;
-                        T.sent[r.sid] = t;
-                        if (!host()) T.out.push_back({r.sid, t, T.qn});
-                        if (!trLate(T, r.sid, t))
+                        if (inside != was)
                         {
-                            try { E->trig_entered(r.sid, r.x, r.y, r.z); } catch (...) {}
+                            T.qn += 1;
+                            T.condReIdx[idx] = t;
+                            if (!host()) T.out.push_back({r.sid, t, T.qn, -1, !inside});
+                            log(nola::LogLevel::Debug, F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave", r.sid.c_str(), r.q.c_str()));
                         }
-                        log(F("quest.trig_enter sid=%s quest=%s dist_cm=%.0f", r.sid.c_str(), r.q.c_str(),
-                              std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y))));
+                        else if (inside && !host() && t - T.condReIdx[idx] >= fl("qcondre", 5))
+                        {
+                            T.qn += 1;
+                            T.condReIdx[idx] = t;
+                            T.out.push_back({r.sid, t, T.qn, -1, false});
+                        }
                     }
+                    else if (inside && !was)
+                    {
+                        auto sv = T.sent.find(r.sid);
+                        if (t - (sv == T.sent.end() ? -1000.0 : sv->second) > fl("trigre", 30))
+                        {
+                            T.qn += 1;
+                            T.sent[r.sid] = t;
+                            if (!host()) T.out.push_back({r.sid, t, T.qn});
+                            if (!trLate(T, r.sid, t))
+                            {
+                                try { E->trig_entered(r.sid, r.x, r.y, r.z); } catch (...) {}
+                            }
+                            log(F("quest.trig_enter sid=%s quest=%s dist_cm=%.0f", r.sid.c_str(), r.q.c_str(),
+                                  std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y))));
+                        }
+                    }
+                    T.insideIdx[idx] = inside ? 1 : 0;
                 }
-                T.inside[r.sid] = inside;
-            }
+            };
+            evalNear(T.near);
+            evalNear(T.nearCond);
         }
 
         std::string trigOut()
@@ -2189,7 +2249,9 @@ namespace s2m_quest
                     if (S.trig && rsid && *rsid != "-")
                     {
                         S.trig->sent.erase(*rsid);
-                        S.trig->inside.erase(*rsid);
+                        auto it = S.trig->bySid.find(*rsid);
+                        if (it != S.trig->bySid.end() && it->second < S.trig->insideIdx.size())
+                            S.trig->insideIdx[it->second] = 0;
                     }
                     if (S.trig && fl("qdroll1", 1) == 1 && !S.trig->sent.empty())
                     {

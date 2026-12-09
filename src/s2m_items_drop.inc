@@ -330,10 +330,11 @@ void dropScan(Obj pw, double now)
     V3 pp;
     if (!E().loc(pw, pp)) return;
     double R = F("idropr", 500);
+    const double R2 = sq(R);
     struct Cd
     {
         Obj o;
-        std::string key, mesh;
+        std::string mesh;
         V3 q;
     };
     std::vector<Cd> cds;
@@ -345,18 +346,17 @@ void dropScan(Obj pw, double now)
         if (E().hidden(o, h) && h) continue;
         V3 q;
         if (!E().loc(o, q)) continue;
-        std::string key = dKey(o);
         bool far = std::fabs(q.x) + std::fabs(q.y) > 1000;
-        if (windowStart) D.winKnown.insert(key);
-        auto it = D.known.find(key);
+        if (windowStart) D.winKnown.insert(o);
+        auto it = D.known.find(o);
         bool was = it != D.known.end() && it->second;
-        D.known[key] = far;
-        if (!D.armed || !far || was || D.winKnown.count(key) || dropHas(o)) continue;
-        if (dDist(q, pp) > R) continue;
+        D.known[o] = far;
+        if (!D.armed || !far || was || D.winKnown.count(o) || dropHas(o)) continue;
+        if (sq(q.x - pp.x) + sq(q.y - pp.y) + sq(q.z - pp.z) > R2) continue;
         bool spawning = false;
         for (auto& L : D.loc) if (L.wait && !L.o && sq(q.x - L.p.x) + sq(q.y - L.p.y) < sq(300)) spawning = true;
         if (spawning) continue;
-        cds.push_back(Cd{o, key, meshOf(o), q});
+        cds.push_back(Cd{o, meshOf(o), q});
     }
     D.armed = true;
     if (cds.empty()) return;
@@ -415,9 +415,9 @@ void dropScan(Obj pw, double now)
         }
         if (!ok)
         {
-            int& r = D.rej[cds[i].key];
+            int& r = D.rej[cds[i].o];
             r += 1;
-            if ((m != D.m2s.end() || isOn()) && r < 6) D.known[cds[i].key] = false;
+            if ((m != D.m2s.end() || isOn()) && r < 6) D.known[cds[i].o] = false;
         }
     }
     std::map<std::string, std::vector<size_t>> bySid;
@@ -901,7 +901,7 @@ bool dropAdopt(DLoc& L)
     L.before.clear();
     L.last = bq;
     L.tries = 0;
-    D.known[dKey(found)] = true;
+    D.known[found] = true;
     LOG(sf("drop.adopt id=%s actor=%s mesh=%s dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(), meshOf(found).c_str(), bd));
     dropIset(L);
     return true;

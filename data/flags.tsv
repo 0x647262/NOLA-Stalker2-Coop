@@ -680,6 +680,7 @@ peerbye	i	1			internal	0
 peerleft	f	60			internal	0
 peerleftmsg	i	10			internal	0
 peersilent	i	10			internal	0
+perfcvar	i	1			user	0
 playergod	i	0			dev	0
 ptake	i	1			internal	1
 pupabpstill	i	1			internal	0

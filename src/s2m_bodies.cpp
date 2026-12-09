@@ -467,12 +467,11 @@ namespace
     std::string ostr(const std::optional<int64_t>& v) { return v ? lg::inum(*v) : std::string("nil"); }
     std::string ostrd(const std::optional<double>& v) { return v ? num(*v) : std::string("nil"); }
 
-    bool loc(const Ref& r, Vec3& v) { return valid(r) && x0::call_v(r, L"K2_GetActorLocation", v); }
+    bool loc(const Ref& r, Vec3& v) { static x0::FastCall fc; return valid(r) && fc.call_v(r, L"K2_GetActorLocation", v); }
     bool rot(const Ref& r, Rot& o)
     {
-        if (!valid(r)) return false;
-        Call c(r, L"K2_GetActorRotation");
-        return c.run() && c.rr(o);
+        static x0::FastCall fc;
+        return valid(r) && fc.call_r(r, L"K2_GetActorRotation", o);
     }
     bool hide_actor(const Ref& r, bool h) { return valid(r) && Call(r, L"SetActorHiddenInGame").b(L"bNewHidden", h).run(); }
     void wake_audio(const Ref& r)
@@ -494,7 +493,7 @@ namespace
         }
     }
     bool set_loc(const Ref& r, const Vec3& v) { return valid(r) && Call(r, L"K2_SetActorLocation").v(L"NewLocation", v).b(L"bSweep", false).b(L"bTeleport", true).run(); }
-    bool set_yaw(const Ref& r, double yaw) { return valid(r) && Call(r, L"K2_SetActorRotation").r(L"NewRotation", Rot{0, yaw, 0}).b(L"bTeleportPhysics", false).run(); }
+    bool set_yaw(const Ref& r, double yaw) { static x0::FastCall fc; return valid(r) && fc.call_set_rot(r, L"K2_SetActorRotation", Rot{0, yaw, 0}, false); }
     bool no_collision(const Ref& r) { return valid(r) && Call(r, L"SetActorEnableCollision").b(L"bNewActorEnableCollision", false).run(); }
     bool destroy_actor(const Ref& r) { return valid(r) && x0::call0(r, L"K2_DestroyActor"); }
     bool fcall(const Ref& r, const wchar_t* fn, float& out)
@@ -835,6 +834,10 @@ namespace
         int set = 0, again = 0;
         bool saved = false;
         std::map<std::string, CvSaved> sv;
+        uint64_t doneEpoch = 0;
+        int doneWant = -1;
+        double recheckAt = -1;
+        bool rechecked = false;
     };
     struct SelfLook
     {
@@ -887,6 +890,10 @@ namespace
         HlStat hl;
         int dgN = 0;
         double dgSweepAt = 0;
+        uint64_t dgEpoch = 0;
+        struct DgHpEnt { int32_t idx = -1; int32_t serial = 0; double mh = 0; };
+        std::unordered_map<uint64_t, DgHpEnt> dgHpCache;
+        uint64_t dgHpGen = 0;
         std::unordered_set<uint64_t> nocol;
         std::optional<lg::Quiet> quiet;
         std::optional<lg::Shot> shot;
@@ -1784,7 +1791,8 @@ namespace
         std::optional<double> own;
         Ref cap = pref(P.pawn, "CapsuleComponent");
         float h = 0;
-        if (valid(cap) && fcall(cap, L"GetScaledCapsuleHalfHeight", h)) own = h;
+        static x0::FastCall fcHalfH;
+        if (valid(cap) && fcHalfH.call_f(cap, L"GetScaledCapsuleHalfHeight", h)) own = h;
         return lg::pf_z(C, r.z, rpart("FH"), own, P.pfH, V().pf);
     }
     std::optional<double> pa_yaw(Body& P, const lg::RSnap& r, double speed, double now)
@@ -3256,10 +3264,15 @@ namespace
         bool own = owns_avatar();
         double now = x0::now();
         int nv = multi() ? x0::kMaxClients : 1;
-        if (nola::diag::enabled())
+        static int lastDiagKey = -1;
+        const int diagKey = (own ? 1 : 0) | ((snap ? 1 : 0) << 1) | (nv << 2);
+        if (diagKey != lastDiagKey && nola::diag::enabled())
+        {
+            lastDiagKey = diagKey;
             nola::diag::note("P1|bodies|avatar", own ? "on" : "off", now, [&] {
                 return fmt("body.avatar_mode mode=%s views=%d snap=%d", own ? "on" : "off", nv, snap ? 1 : 0);
             });
+        }
         if (!own) return;
         for (int v = 0; v < nv; ++v)
         {
@@ -4670,6 +4683,16 @@ namespace
         St& s = S();
         if (FL("bodysafe", 1) == 1 && !s.wg.open) return;
         int nv = multi() ? x0::kMaxClients : 1;
+        bool anySpawnWin = false;
+        const bool pupRetry = FL("pupretry", 1) == 1;
+        for (int v = 0; v < nv; ++v)
+        {
+            Pl& p = s.pl[v];
+            if (p.tgt.spawnAt && p.tgt.hasBefore && p.tgt.hasSx) anySpawnWin = true;
+            if (!pupRetry && p.pup.spawnAt && p.pup.hasBefore && p.pup.hasSx) anySpawnWin = true;
+        }
+        std::vector<Ref> pawns;
+        if (anySpawnWin) pawns = x0::all_of(L"Pawn");
         for (int v = 0; v < nv; ++v)
         {
             CvScope cv(v);
@@ -4680,17 +4703,18 @@ namespace
             if (body_held(T)) dup_hide(T.pawn, "hidden_target", x0::obj_name(T.pawn));
             for (Body* Q : {&T, &P})
             {
-                if (!(Q->spawnAt && Q->hasBefore && Q->hasSx && !(FL("pupretry", 1) == 1 && Q == &P))) continue;
-                for (const Ref& o : x0::all_of(L"Pawn"))
+                if (!(Q->spawnAt && Q->hasBefore && Q->hasSx && !(pupRetry && Q == &P))) continue;
+                for (const Ref& o : pawns)
                 {
                     if (!valid(o) || is_body(o)) continue;
+                    Vec3 q;
+                    if (!loc(o, q)) continue;
+                    if ((q.x - Q->sx) * (q.x - Q->sx) + (q.y - Q->sy) * (q.y - Q->sy) >= 800.0 * 800.0) continue;
                     std::string full = x0::full_name(o);
                     if (Q->before.count(full) || full.find("BP_AI_Human_C") == std::string::npos || loot_body(o)) continue;
                     double mh;
                     if (!max_hp(o, mh) || mh < Q->hpLo || mh > Q->hpHi) continue;
-                    Vec3 q;
-                    if (!loc(o, q)) continue;
-                    if ((q.x - Q->sx) * (q.x - Q->sx) + (q.y - Q->sy) * (q.y - Q->sy) < 800.0 * 800.0) dup_hide(o, "pre_adopt", x0::obj_name(o));
+                    dup_hide(o, "pre_adopt", x0::obj_name(o));
                 }
             }
             bool farOn = F.on;
@@ -4698,6 +4722,14 @@ namespace
             if (!farOn && valid(F.actor)) dup_hide(F.actor, "near_farbody");
         }
         double now = x0::now();
+        const uint64_t ep = x0::local_world_epoch();
+        if (s.dgEpoch != ep)
+        {
+            s.dgEpoch = ep;
+            s.dgSweepAt = now + 0.15;
+            s.dgHpCache.clear();
+            return;
+        }
         if (now < s.dgSweepAt) return;
         s.dgSweepAt = now + 2;
         std::vector<lg::RSnap> rs;
@@ -4711,6 +4743,12 @@ namespace
             if (!body_held(V().pup)) allHeld = false;
         }
         if (rs.empty()) return;
+        const uint64_t cgen = x0::cache_gen();
+        if (s.dgHpGen != cgen || s.dgHpCache.size() > 1024)
+        {
+            s.dgHpGen = cgen;
+            s.dgHpCache.clear();
+        }
         for (const Ref& o : x0::all_of(L"BP_AI_Human_C"))
         {
             if (!valid(o)) continue;
@@ -4721,15 +4759,25 @@ namespace
                 continue;
             }
             if (is_body(o)) continue;
-            if (FL("pupretry", 1) == 1)
+            if (pupRetry)
             {
                 bool fresh = false;
                 for (const Pl& p : s.pl)
                     if (p.pup.spawnAt && p.pup.hasBefore && !p.pup.before.count(x0::full_name(o))) fresh = true;
                 if (fresh) continue;
             }
-            double mh;
-            if (!max_hp(o, mh)) continue;
+            const uint64_t addr = o.address();
+            auto hit = s.dgHpCache.find(addr);
+            double mh = 0;
+            if (hit != s.dgHpCache.end() && hit->second.idx == o.idx && hit->second.serial == o.serial)
+            {
+                mh = hit->second.mh;
+            }
+            else
+            {
+                if (!max_hp(o, mh)) continue;
+                if (mh != 100000 && mh != 5000) s.dgHpCache[addr] = St::DgHpEnt{o.idx, o.serial, mh};
+            }
             if (mh == 100000 || mh == 5000)
             {
                 Vec3 q;
@@ -5272,6 +5320,12 @@ namespace
         if (k > 0)
         {
             int want = lg::offt_want(k);
+            const uint64_t ep = x0::local_world_epoch();
+            const double now = x0::now();
+            if (O.saved && O.doneEpoch == ep && O.doneWant == want)
+            {
+                if (O.rechecked || now < O.recheckAt) return;
+            }
             if (!O.saved)
             {
                 O.saved = true;
@@ -5287,6 +5341,7 @@ namespace
                 LOG(fmt("body.offtick_save mid=%s far=%s rate=%s want=%d", fmtv(O.sv[lg::kOfftCv[0].name]).c_str(), fmtv(O.sv[lg::kOfftCv[1].name]).c_str(),
                         lf_quote(FS("offtick")).c_str(), want));
             }
+            bool allOk = true;
             for (const auto& cv : lg::kOfftCv)
             {
                 double cur = 0;
@@ -5295,10 +5350,27 @@ namespace
                 put(cv.name, lg::inum(want));
                 double nw = 0;
                 bool hn = get(cv.name, nw);
+                if (!(hn && nw == want)) allOk = false;
                 if (O.set >= (int)(sizeof lg::kOfftCv / sizeof lg::kOfftCv[0])) O.again++;
                 O.set++;
                 if (O.set <= 20 || O.set % 100 == 0)
                     LOG(fmt("body.offtick_set ok=%s cvar=%s from=%s to=%s want=%d reapply=%d", (hn && nw == want) ? "true" : "false", cv.name, hc ? num(cur).c_str() : "nil", hn ? num(nw).c_str() : "nil", want, O.again));
+            }
+            if (allOk)
+            {
+                if (O.doneEpoch == ep && O.doneWant == want) O.rechecked = true;
+                else
+                {
+                    O.doneEpoch = ep;
+                    O.doneWant = want;
+                    O.recheckAt = now + 5.0;
+                    O.rechecked = false;
+                }
+            }
+            else
+            {
+                O.doneEpoch = 0;
+                O.doneWant = -1;
             }
         }
         else
@@ -5314,6 +5386,10 @@ namespace
             O.saved = false;
             O.sv.clear();
             O.set = 0;
+            O.doneEpoch = 0;
+            O.doneWant = -1;
+            O.recheckAt = -1;
+            O.rechecked = false;
         }
     }
 
@@ -5620,28 +5696,29 @@ namespace
         Ref pawn = local_pawn();
         if (!valid(pawn)) return "";
         Ref cm = pref(pawn, "CharacterMovement");
+        static x0::FastCall fcCrouch, fcCmCrouch, fcAim, fcFall, fcJump, fcCmFall, fcLeanL, fcLeanR, fcClimb, fcFlash;
         bool b = false;
         int c = 0, a = 0;
-        if (bcall(pawn, L"IsCrouching", b)) c = b ? 1 : 0;
-        else if (bcall(cm, L"IsCrouching", b)) c = b ? 1 : 0;
-        if (bcall(pawn, L"IsAiming", b)) a = b ? 1 : 0;
+        if (fcCrouch.call_b(pawn, L"IsCrouching", b)) c = b ? 1 : 0;
+        else if (valid(cm) && fcCmCrouch.call_b(cm, L"IsCrouching", b)) c = b ? 1 : 0;
+        if (fcAim.call_b(pawn, L"IsAiming", b)) a = b ? 1 : 0;
         if (!a && g_hRelax) a = 2;
         if (FL("pupanim", 0) == 1)
         {
             int f = 0;
             bool got = false;
-            if (bcall(pawn, L"IsFalling", b))
+            if (fcFall.call_b(pawn, L"IsFalling", b))
             {
                 if (b) { f = 1; got = true; }
-                else if (bcall(pawn, L"IsJumping", b)) { f = b ? 1 : 0; got = true; }
+                else if (fcJump.call_b(pawn, L"IsJumping", b)) { f = b ? 1 : 0; got = true; }
             }
-            if (!got && bcall(cm, L"IsFalling", b)) f = b ? 1 : 0;
+            if (!got && valid(cm) && fcCmFall.call_b(cm, L"IsFalling", b)) f = b ? 1 : 0;
             std::string at = ac_poll(pawn);
             int ln = 0;
             if (FL("palean", 1) == 1)
             {
-                if (bcall(pawn, L"IsLeaningLeft", b) && b) ln = -1;
-                else if (bcall(pawn, L"IsLeaningRight", b) && b) ln = 1;
+                if (fcLeanL.call_b(pawn, L"IsLeaningLeft", b) && b) ln = -1;
+                else if (fcLeanR.call_b(pawn, L"IsLeaningRight", b) && b) ln = 1;
             }
             if (ln != g_lnTx)
             {
@@ -5649,10 +5726,10 @@ namespace
                 g_lnN++;
                 if (g_lnN <= 50 || g_lnN % 50 == 0) LOG(fmt("body.local_lean dir=%s n=%d", ln < 0 ? "left" : ln > 0 ? "right" : "none", g_lnN));
             }
-            int l = (FL("paladder", 1) == 1 && bcall(pawn, L"IsClimbing", b) && b) ? 1 : 0;
+            int l = (FL("paladder", 1) == 1 && fcClimb.call_b(pawn, L"IsClimbing", b) && b) ? 1 : 0;
             if (l) f = 0;
             bool fl = false;
-            bcall(pawn, L"IsEnabledFlashlight", fl);
+            fcFlash.call_b(pawn, L"IsEnabledFlashlight", fl);
             if (fl != g_flTx)
             {
                 g_flTx = fl;
@@ -5670,7 +5747,8 @@ namespace
         if (FL("pupfeet", 0) != 1) return "";
         Ref cap = pref(local_pawn(), "CapsuleComponent");
         float h = 0;
-        if (valid(cap) && fcall(cap, L"GetScaledCapsuleHalfHeight", h) && h > 1) return fmt("#FH:%.1f", (double)h);
+        static x0::FastCall fcHalfH;
+        if (valid(cap) && fcHalfH.call_f(cap, L"GetScaledCapsuleHalfHeight", h) && h > 1) return fmt("#FH:%.1f", (double)h);
         return "";
     }
 }
@@ -5836,6 +5914,13 @@ X0_MODULE(bodies)
     x0::own_tag(MOD, "DB", [] { return s2m_audio::out_db(); });
     x0::every(MOD, "bodies100", x0::Rate::t100, [] { tick100(); });
     x0::every(MOD, "bodies1000", x0::Rate::t1000, [] { tick1000(); });
+    x0::on_flag(MOD, "offtick", [](const std::string&, const x0::Val&, const x0::Val&) {
+        Offt& O = S().offt;
+        O.doneEpoch = 0;
+        O.doneWant = -1;
+        O.recheckAt = -1;
+        O.rechecked = false;
+    });
     x0::every(MOD, "bodiesFrame", x0::Rate::frame, [] { tick_frame(); pup_frame(); vz_frame(); s2m_audio::db_frame(); });
     x0::bodies_v().puppet = [](int v) { return m01::puppet(v); };
     x0::bodies_v().target = [](int v) { return m01::target(v); };

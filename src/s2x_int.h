@@ -411,8 +411,8 @@ namespace x0::in
         void roster_step(double now);
         std::string personal(int v) const;
         const Own* pseudo(std::string_view tag) const;
-        std::string make_x1(double now);
-        std::string make_x1(double now, const Cfg& c);
+        const std::string& make_x1(double now);
+        const std::string& make_x1(double now, const Cfg& c);
         std::string make_body(const LocalIn& L, double now);
         std::string make_body(const LocalIn& L, double now, const Cfg& c);
         bool io_step(const LocalIn& L, double now);

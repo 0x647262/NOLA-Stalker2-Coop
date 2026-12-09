@@ -316,6 +316,10 @@ class XEnv : public Env
     uint64_t invKeyGen_ = 0;
     uint64_t liveQuestEpoch_ = 0;
     std::unordered_set<std::string> liveQuestSids_;
+    uint64_t wkAddr_ = 0;
+    int32_t wkSerial_ = 0;
+    uint64_t wkEpoch_ = 0;
+    std::string wkStr_;
     void bumpInvKey() { ++invKeyGen_; }
 
     Obj to_s(const x0::Ref& r)
@@ -876,7 +880,20 @@ class XEnv : public Env
     {
         x0::Ref pw = pawnRef();
         if (!pw.valid()) return std::string();
-        return std::to_string(pw.address()) + "|" + x0::full_name(pw);
+        const uint64_t addr = pw.address();
+        const int32_t ser = pw.serial;
+        const uint64_t ep = x0::local_world_epoch();
+        if (addr != wkAddr_ || ser != wkSerial_ || ep != wkEpoch_ || wkStr_.empty())
+        {
+            wkAddr_ = addr;
+            wkSerial_ = ser;
+            wkEpoch_ = ep;
+            char buf[64];
+            int n = std::snprintf(buf, sizeof buf, "%llu|%d|%llu",
+                                  (unsigned long long)addr, ser, (unsigned long long)ep);
+            wkStr_.assign(buf, n > 0 ? (size_t)n : 0);
+        }
+        return wkStr_;
     }
     bool worldOpen() override { return m01::body_gate(); }
     bool storyNpc(Obj o) override

@@ -1594,23 +1594,30 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     int n_all = 0, n_w = 0;
     std::vector<Ref> all;
     env_.list_class("DestructibleObject", all);
+    const double r_alive = std::sqrt(r2) + 500.0;
+    const double r_alive2 = r_alive * r_alive;
     for (Ref o : all)
     {
         ++n_all;
-        if (!env_.valid(o) || dobj_hidden(o)) continue;
+        if (!env_.valid(o)) continue;
         const uint64_t rk = ref_key(o);
         auto cit = cache.find(rk);
-        std::string name;
+        if (cit != cache.end() && cit->second.movable) continue;
+        if (dobj_hidden(o)) continue;
         Vec3 q;
+        if (!env_.location(o, q)) continue;
+        double dx = q.x - lpos.x, dy = q.y - lpos.y;
+        double d2 = dx * dx + dy * dy;
+        if (d2 > r2)
+        {
+            if (cit != cache.end() && d2 <= r_alive2) by_name[cit->second.name] = o;
+            continue;
+        }
+        std::string name;
         DCls c;
         if (cit != cache.end())
         {
-            if (cit->second.movable) continue;
             name = cit->second.name;
-            by_name[name] = o;
-            if (!env_.location(o, q)) continue;
-            double dx = q.x - lpos.x, dy = q.y - lpos.y;
-            if (dx * dx + dy * dy > r2) continue;
             auto ct = B.cls.find(name);
             c = ct != B.cls.end() ? ct->second : dg_info(o, name);
             if (c.k == "movable")
@@ -1621,9 +1628,6 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
         }
         else
         {
-            if (!env_.location(o, q)) continue;
-            double dx = q.x - lpos.x, dy = q.y - lpos.y;
-            if (dx * dx + dy * dy > r2) continue;
             name = dg_name(o);
             if (name.empty()) continue;
             auto ct = B.cls.find(name);
@@ -1631,8 +1635,8 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
             bool mov = (c.k == "movable");
             cache[rk] = DobjCacheEnt{name, mov};
             if (mov) continue;
-            by_name[name] = o;
         }
+        by_name[name] = o;
         auto h = B.home.find(name);
         std::string k;
         if (h == B.home.end()) { k = key_of(q); B.home[name] = k; }

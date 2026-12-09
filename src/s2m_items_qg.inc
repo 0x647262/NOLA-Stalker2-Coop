@@ -23,12 +23,17 @@
             }
             LOG(sf("qshare.load marks=%d fresh=%d file=%s", (int)Q.mine.size(), Q.fresh ? 1 : 0, qgMineFile()));
         }
-        void qgMark(const std::string& tag, const std::string& k)
+        void qgMark(const std::string& tag, const std::string& k, std::string* batch = nullptr)
         {
             Qg& Q = S().qg;
             std::string m = tag + "|" + k;
             if (!Q.mine.insert(m).second) return;
-            E().appendText(qgMineFile(), m + "\n");
+            if (batch)
+            {
+                *batch += m;
+                *batch += '\n';
+            }
+            else E().appendText(qgMineFile(), m + "\n");
         }
         void qgReset(const char* why)
         {
@@ -122,6 +127,7 @@
                     }
                 }
             }
+            std::string markBatch;
             while (Q.ix < st.tk.list.size())
             {
                 const std::string& k = st.tk.list[Q.ix++];
@@ -132,11 +138,12 @@
                 if (old && !Q.mine.count("c|" + src + ";" + sid))
                 {
                     if (!Q.mine.count("o|" + k)) LOG("qshare.old key=" + lf_q(k) + " why=fresh_mine_file");
-                    qgMark("o", k);
+                    qgMark("o", k, &markBatch);
                     continue;
                 }
                 Q.todo.push_back(k);
             }
+            if (!markBatch.empty()) E().appendText(qgMineFile(), markBatch);
         }
         void qgClaim(const std::string& k, int pid)
         {
@@ -204,6 +211,7 @@
         {
             State& st = S();
             Qg& Q = st.qg;
+            std::string markBatch;
             if (win)
             {
                 auto it = Q.rel.find(*win);
@@ -216,7 +224,7 @@
                         long long n = 0, tot = 0;
                         if (!qgParse(k, kind, src, sid, n, tot, who)) continue;
                         if (Q.mine.count("r|" + k)) continue;
-                        if (qgRelease(src, sid, n, win)) qgMark("r", k);
+                        if (qgRelease(src, sid, n, win)) qgMark("r", k, &markBatch);
                         else rkeep.push_back(k);
                     }
                     if (rkeep.empty()) Q.rel.erase(it);
@@ -234,7 +242,7 @@
                 {
                     if (Q.mine.count("c|" + lk) && !Q.mine.count("s|" + k))
                     {
-                        qgMark("s", k);
+                        qgMark("s", k, &markBatch);
                         LOG("qshare.self key=" + lf_q(k) + " act=skip");
                     }
                     continue;
@@ -247,7 +255,7 @@
                     bool ok = g <= 0 || E().createItem(sid, 0, g);
                     if (ok)
                     {
-                        qgMark("g", k);
+                        qgMark("g", k, &markBatch);
                         gd = true;
                         if (g > 0)
                         {
@@ -263,12 +271,13 @@
                 bool rd = Q.mine.count("r|" + k) != 0;
                 if (!rd && qgRelease(src, sid, n, win))
                 {
-                    qgMark("r", k);
+                    qgMark("r", k, &markBatch);
                     rd = true;
                 }
                 if (!gd) keep.push_back(k);
                 else if (!rd) Q.rel[src].push_back(k);
             }
+            if (!markBatch.empty()) E().appendText(qgMineFile(), markBatch);
             Q.todo = keep;
         }
         void qgTick()

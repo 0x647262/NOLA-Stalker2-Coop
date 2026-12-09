@@ -365,6 +365,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::set<std::string> applied, base;
             double checkAt = 0;
             bool init = false;
+            size_t ix = 0;
+            std::vector<std::string> retry;
         };
         struct LsRow
         {
@@ -744,9 +746,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             std::map<uint32_t, s2x_is::Inst> binst;
             std::map<std::string, std::set<uint32_t>> tbi;
 
-            std::map<std::string, bool> known;
-            std::set<std::string> winKnown;
-            std::map<std::string, int> rej;
+            std::unordered_map<Obj, bool> known;
+            std::unordered_set<Obj> winKnown;
+            std::unordered_map<Obj, int> rej;
             std::vector<DPre> pre;
             std::vector<DLoc> loc;
             std::vector<DEnt> ents;
@@ -1543,6 +1545,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             T.list.clear();
             ++T.gen;
             S().pt.base.clear();
+            S().pt.ix = 0;
+            S().pt.retry.clear();
             if (!HOST()) return;
             std::string text;
             if (E().readText("taken.txt", text))
@@ -1647,6 +1651,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             st.pt.applied.clear();
             st.pt.base.clear();
             st.pt.init = false;
+            st.pt.ix = 0;
+            st.pt.retry.clear();
             Ls& L = st.ls;
             L.canon.clear();
             L.mine.clear();
@@ -3433,25 +3439,111 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             Pt& P = st.pt;
             double now = NOW();
             if (now < P.checkAt) return;
-            P.checkAt = now + 1;
-            if (!st.tk.loaded) return;
+            if (!st.tk.loaded)
+            {
+                P.checkAt = now + 1;
+                return;
+            }
             if (!P.init)
             {
                 P.init = true;
-                if (HOST()) for (auto& k : st.tk.list) if (startsWith(k, "ctake@")) P.applied.insert(k);
+                P.ix = 0;
+                P.retry.clear();
+                if (HOST())
+                {
+                    for (const auto& k : st.tk.list)
+                        if (startsWith(k, "ctake@")) P.applied.insert(k);
+                    P.ix = st.tk.list.size();
+                }
             }
-            std::vector<std::string> TL = st.tk.list;
-            for (auto& k : TL)
+            if (P.ix > st.tk.list.size())
             {
-                if (!startsWith(k, "ctake@") || P.applied.count(k) || lsHold(k)) continue;
-                P.applied.insert(k);
+                P.ix = 0;
+                P.retry.clear();
+            }
+            constexpr int kBudget = 8;
+            int used = 0;
+            bool backlog = false;
+            size_t rKeep = 0;
+            for (size_t i = 0; i < P.retry.size(); ++i)
+            {
+                const std::string& k = P.retry[i];
+                if (P.applied.count(k)) continue;
+                if (lsHold(k))
+                {
+                    if (rKeep != i) P.retry[rKeep] = std::move(P.retry[i]);
+                    ++rKeep;
+                    continue;
+                }
                 std::string sid, items;
                 if (keyCtake(k, sid, items))
                 {
-                    for (auto& it : xItems(items)) rmC(sid, it.sid, it.n);
+                    auto parsed = xItems(items);
+                    const int cost = (int)parsed.size();
+                    if (used >= kBudget || (used > 0 && used + cost > kBudget))
+                    {
+                        backlog = true;
+                        for (size_t j = i; j < P.retry.size(); ++j)
+                        {
+                            if (rKeep != j) P.retry[rKeep] = std::move(P.retry[j]);
+                            ++rKeep;
+                        }
+                        break;
+                    }
+                    P.applied.insert(k);
+                    for (const auto& it : parsed)
+                    {
+                        rmC(sid, it.sid, it.n);
+                        ++used;
+                    }
                     LOG("items.ptake_apply key=" + lf_q(k));
                 }
+                else
+                {
+                    P.applied.insert(k);
+                }
             }
+            P.retry.resize(rKeep);
+            while (!backlog && P.ix < st.tk.list.size())
+            {
+                const std::string& k = st.tk.list[P.ix];
+                if (!startsWith(k, "ctake@") || P.applied.count(k))
+                {
+                    ++P.ix;
+                    continue;
+                }
+                if (lsHold(k))
+                {
+                    P.retry.push_back(k);
+                    ++P.ix;
+                    continue;
+                }
+                std::string sid, items;
+                if (keyCtake(k, sid, items))
+                {
+                    auto parsed = xItems(items);
+                    const int cost = (int)parsed.size();
+                    if (used >= kBudget || (used > 0 && used + cost > kBudget))
+                    {
+                        backlog = true;
+                        break;
+                    }
+                    P.applied.insert(k);
+                    ++P.ix;
+                    for (const auto& it : parsed)
+                    {
+                        rmC(sid, it.sid, it.n);
+                        ++used;
+                    }
+                    LOG("items.ptake_apply key=" + lf_q(k));
+                }
+                else
+                {
+                    P.applied.insert(k);
+                    ++P.ix;
+                }
+            }
+            P.checkAt = backlog ? now : (now + 1);
         }
 
         const std::map<std::string, LsRow>& lsRows()

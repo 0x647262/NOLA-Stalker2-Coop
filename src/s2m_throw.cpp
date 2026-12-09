@@ -74,6 +74,7 @@ namespace s2m_throw
             std::string raw;
             std::vector<lg::Ent> ents;
             int sess = -1;
+            uint64_t lastSeq = ~0ULL;
         };
         struct St
         {
@@ -498,27 +499,45 @@ namespace s2m_throw
             }
             for (int v = 0; v < nv; ++v)
             {
-                std::string part;
-                bool got = x0::rpart("TH", part, v);
-                if (!got) part.clear();
                 RxCache& C = g.rxc[v];
                 const int sess = x0::peer(v).sessions;
+                const uint64_t rseq = x0::remote(v).seq;
                 if (C.sess != sess)
                 {
                     const int prevSess = C.sess;
                     C.sess = sess;
+                    C.lastSeq = ~0ULL;
                     C.raw.clear();
                     C.ents.clear();
                     clear_view(v);
                     if (prevSess >= 0) ++g.rxSess;
                 }
-                if (part != C.raw)
+                if (rseq == C.lastSeq && C.ents.empty())
                 {
-                    C.raw = part;
-                    C.ents = lg::parse(part);
-                    ++g.rxParses;
-                    if (C.ents.size() > g.rxMaxEnts) g.rxMaxEnts = C.ents.size();
-                    if (part.size() > g.rxMaxB) g.rxMaxB = part.size();
+                    auto vit = g.rx.find(v);
+                    const bool idleView = (vit == g.rx.end()) || (vit->second.cm.empty() && vit->second.done.empty() && vit->second.maxSeq == 0);
+                    if (idleView)
+                    {
+                        ++g.rxHits;
+                        continue;
+                    }
+                }
+                if (rseq != C.lastSeq)
+                {
+                    C.lastSeq = rseq;
+                    std::string part;
+                    bool got = x0::rpart("TH", part, v);
+                    if (!got) part.clear();
+                    if (part != C.raw)
+                    {
+                        C.raw = std::move(part);
+                        C.ents = lg::parse(C.raw);
+                        ++g.rxParses;
+                        if (C.ents.size() > g.rxMaxEnts) g.rxMaxEnts = C.ents.size();
+                        if (C.raw.size() > g.rxMaxB) g.rxMaxB = C.raw.size();
+                    }
+                    else
+                        ++g.rxHits;
                 }
                 else
                     ++g.rxHits;

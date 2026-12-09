@@ -19,6 +19,7 @@ extern "C" bool s2n_nat_is_listed_uid(int32_t uid) { return s2nat::listed(uid); 
 extern "C" bool s2n_nat_park_twin(uint64_t a, long long uid) { return s2nat::park_twin(a, (int32_t)uid); }
 extern "C" bool s2n_nat_inert(uint64_t a, long long uid, int on) { return s2nat::inert(a, (int32_t)uid, on); }
 extern "C" void s2n_nat_host_view_reset(int view);
+namespace s2nat { bool poll_fresh(); }
 
 namespace x0::in
 {
@@ -146,7 +147,7 @@ namespace x0::in
         {
             bool on = fi("natnpc", 0) == 1;
             std::string nn, nl;
-            if (on) { rpart("NN", nn); rpart("NL", nl); }
+            if (on && !s2nat::poll_fresh()) { rpart("NN", nn); rpart("NL", nl); }
             client_bodies();
             auto& lp = m01::ext().loot_pending;
             bool busy = m01::adopt_pending() || m01::world_held() || (lp && lp());

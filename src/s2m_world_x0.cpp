@@ -190,7 +190,8 @@ class XEnv : public Env
     void list_class(const char* cls, std::vector<Ref>& out) override
     {
         out.clear();
-        for (const x0::Ref& r : x0::all_of(W(cls).c_str(), 0.1))
+        const double ttl = (cls && std::strcmp(cls, "DestructibleObject") == 0) ? 0.35 : 0.1;
+        for (const x0::Ref& r : x0::all_of(W(cls).c_str(), ttl))
         {
             Ref s = to_s(r);
             if (s) out.push_back(s);
@@ -368,7 +369,28 @@ class XEnv : public Env
     {
         out.clear();
         x0::Ref a = to_x(actor);
-        if (!a.valid()) return;
+        if (!a.valid() || !comp_class || !*comp_class) return;
+        std::wstring path = (comp_class[0] == '/')
+            ? W(comp_class)
+            : (std::wstring(L"/Script/Stalker2.") + W(comp_class));
+        x0::Ref cls = x0::find_path(path.c_str());
+        if (cls.valid())
+        {
+            x0::Call c(a, L"K2_GetComponentsByClass");
+            c.o(L"ComponentClass", cls);
+            if (c.run())
+            {
+                for (const x0::Ref& comp : c.rarr())
+                {
+                    if (!comp.valid()) continue;
+                    NamedRef n;
+                    n.name = x0::obj_name(comp);
+                    n.ref = to_s(comp);
+                    out.push_back(std::move(n));
+                }
+                return;
+            }
+        }
         for (const x0::Ref& c : x0::all_of(W(comp_class).c_str(), 0.5))
         {
             x0::Ref own = x0::call_o(c, L"GetOwner");
@@ -376,7 +398,7 @@ class XEnv : public Env
             NamedRef n;
             n.name = x0::obj_name(c);
             n.ref = to_s(c);
-            out.push_back(n);
+            out.push_back(std::move(n));
         }
     }
     bool set_anim_door_state(Ref actor, const char* comp_prop, int value) override
