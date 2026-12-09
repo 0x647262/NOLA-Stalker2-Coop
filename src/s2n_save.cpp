@@ -4,6 +4,7 @@
 #include <string>
 #include <cwctype>
 #include <Windows.h>
+#include "s2n_save_api.h"
 
 namespace s2n_save
 {

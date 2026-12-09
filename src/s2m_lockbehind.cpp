@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "nola_utf.h"
+#include "s2m_lockbehind_api.h"
 #include "s2m_lockbehind_logic.h"
 #include "s2x.h"
 #include "s2x_hot.h"

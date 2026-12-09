@@ -1,6 +1,7 @@
 #include "s2m_throw_logic.h"
 #include "s2m_bodies.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_math.h"
 #include "nola_utf.h"
@@ -21,10 +22,6 @@
 #include <set>
 #include <string>
 #include <vector>
-
-extern "C" uint64_t s2x_load_asset(const wchar_t *path);
-extern "C" uint64_t s2x_spawn_actor(const wchar_t *cls, double x, double y, double z, double pitch, double yaw,
-                                    double roll);
 
 namespace s2m_throw
 {

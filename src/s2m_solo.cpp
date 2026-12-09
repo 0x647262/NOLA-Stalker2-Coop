@@ -18,22 +18,18 @@
 #include "s2x_hot.h"
 
 #include "s2m_bodies.h"
+#include "s2m_lockbehind_api.h"
+#include "s2m_pcompass.h"
+#include "s2m_qbranch.h"
+#include "s2m_solo_api.h"
 #include "s2m_solo_logic.h"
 #include "s2n_equip_raw.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_seh.h"
 #include "nola_utf.h"
 
-extern "C" bool s2m_lock_dialog_shown();
-extern "C" unsigned long long s2m_lock_dialog_view();
-extern "C" bool s2m_lock_in_vendor();
-extern "C" bool s2m_qbranch_dlg_active();
-extern "C" bool s2m_qbranch_close_active_dlg();
-extern "C" void s2m_pcompass_before_save();
-extern "C" bool s2m_lockbehind_hold(const wchar_t *nodeLower);
-extern "C" bool s2m_lockbehind_on();
-extern "C" void s2m_lockbehind_before_save();
 bool s2m_travel_cine_on();
 
 namespace

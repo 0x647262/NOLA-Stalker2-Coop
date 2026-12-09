@@ -1816,9 +1816,9 @@ std::string story_guid(const Ref &npc)
 #ifndef S2M_LOCK_TEST
 #include "nola_time.h"
 #include "s2m_ixtap.h"
-extern "C" bool s2m_solo_scene_take();
-extern "C" bool s2m_solo_host_scene_open();
-extern "C" bool s2m_qbranch_dlg_active();
+#include "s2m_qbranch.h"
+#include "s2m_solo_api.h"
+#include "s2x_extern.h"
 bool s2m_travel_frozen();
 bool s2m_travel_remote_cine();
 namespace s2m_lock
@@ -1893,7 +1893,7 @@ extern "C" bool s2m_lock_in_vendor()
     return s2m_lock::in_vendor();
 }
 
-extern "C" unsigned long long s2m_lock_dialog_view()
+extern "C" uint64_t s2m_lock_dialog_view()
 {
     const x0::Ref r = s2m_lock::dialog_on_screen(0.5);
     return r ? (r.address() ^ ((unsigned long long)(unsigned)r.serial << 48)) : 0ull;

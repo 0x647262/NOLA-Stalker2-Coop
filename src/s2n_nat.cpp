@@ -6,6 +6,7 @@
 #endif
 #include <Windows.h>
 #include <intrin.h>
+#include "s2n_ai.h"
 #include "s2n_dsdrop.h"
 #include "s2n_ag.h"
 #include "s2n_peframe.h"
@@ -20,6 +21,7 @@
 #include "s2m_inter.h"
 #include "s2x.h"
 #include "s2x_buildchk.h"
+#include "s2x_extern.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
 #include "nola_strmap.h"
@@ -60,17 +62,6 @@
 
 using namespace RC;
 using namespace RC::Unreal;
-
-int s2n_moveto_native(uint32_t uid, double x, double y, double z, int gait, float succ, int prio, int flags,
-                      int wstate);
-int s2n_moveto_native_rot(uint32_t uid, double x, double y, double z, int gait, float succ, int prio, int flags,
-                          int wstate, double yaw);
-int s2n_goal_snap(uint32_t uid, char *out, int n);
-
-extern "C" bool s2x_nd_send_ok();
-extern "C" bool s2x_nd_apply_ok();
-extern "C" void s2x_nd_sent(double amount);
-extern "C" void s2x_nd_applied(double amount, double hp0, double hp1);
 
 namespace
 {

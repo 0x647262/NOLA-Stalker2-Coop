@@ -9,11 +9,9 @@
 #include "s2m_ixtap.h"
 #include "s2m_qobj.h"
 #include "s2m_qobj_logic.h"
+#include "s2m_solo_api.h"
 #include "s2m_text.h"
 #include "s2x.h"
-
-extern "C" bool s2m_solo_quest_muted(const char *quest);
-extern "C" bool s2m_solo_quest_hostonly(const char *quest);
 
 namespace
 {

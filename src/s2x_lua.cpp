@@ -9,8 +9,7 @@
 #include "nola_watchdog.h"
 #include "s2r_x0.h"
 #include "s2r_steam.h"
-
-extern "C" bool s2m_lshold_busy();
+#include "s2m_lshold_api.h"
 
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <LuaMadeSimple/LuaMadeSimple.hpp>

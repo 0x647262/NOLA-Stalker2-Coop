@@ -15,3 +15,9 @@ bool close_active_dlg();
 bool skip_dialog_line();
 bool has_shown_answers();
 } // namespace s2m_qbranch
+
+extern "C"
+{
+    bool s2m_qbranch_dlg_active();
+    bool s2m_qbranch_close_active_dlg();
+}

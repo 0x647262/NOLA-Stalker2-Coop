@@ -32,3 +32,11 @@ struct HeldWpn
 };
 auto held_weapon(uintptr_t pawn, const std::string &handSid, HeldWpn &out) -> bool;
 } // namespace s2x_isn
+
+extern "C"
+{
+    bool s2x_isn_create_in_pawn(uint64_t pawn, const std::string *sid, uint32_t *uid);
+    bool s2x_isn_is_quest_item(uint32_t uid);
+    bool s2x_isn_remove_in_pawn(uint64_t pawn, const std::string *sid, int count, int *done);
+    bool s2x_isn_pawn_quest_sids(uint64_t pawn, std::vector<std::string> *out);
+}

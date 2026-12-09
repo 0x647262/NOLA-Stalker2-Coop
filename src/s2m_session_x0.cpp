@@ -1,4 +1,5 @@
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2x_int.h"
 #include "s2m_session.h"
 #include "s2m_mod_detail.h"

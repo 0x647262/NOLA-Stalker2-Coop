@@ -28,6 +28,7 @@
 #include <Unreal/UObjectArray.hpp>
 #include <Unreal/UObjectGlobals.hpp>
 
+#include "s2m_lockbehind_api.h"
 #include "s2m_menu_logic.h"
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
@@ -40,8 +41,6 @@
 
 using namespace RC;
 using namespace RC::Unreal;
-
-extern "C" void s2m_lockbehind_world_exit();
 
 namespace
 {

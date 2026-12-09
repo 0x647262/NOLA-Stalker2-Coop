@@ -1,7 +1,3 @@
-}
-#include "s2n_equip_raw.h"
-namespace
-{
     using WsInternFn = uint32_t (*)(void*, const wchar_t*, char);
     using WsEquipFn = uint8_t (*)(void*, uint32_t, uint32_t*);
     using WsRecFn = uint8_t* (*)(void*, uint32_t);

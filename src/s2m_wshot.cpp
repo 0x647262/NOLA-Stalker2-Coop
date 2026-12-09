@@ -11,7 +11,9 @@
 
 #include "s2m_wshot.h"
 #include "s2m_bodies.h"
+#include "s2n_join_api.h"
 #include "s2n_nat_api.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_math.h"
 #include "nola_time.h"
@@ -39,9 +41,6 @@
 #include <unordered_map>
 #include <vector>
 
-extern "C" uint64_t s2x_load_asset(const wchar_t *path);
-extern "C" bool s2n_hand_sid(char *out, int cap);
-extern "C" bool s2x_isn_hand_suppressed(uint64_t pawn, const char *handSid);
 extern "C" bool s2m_wshot_hand_sid_none(char *, int)
 {
     return false;

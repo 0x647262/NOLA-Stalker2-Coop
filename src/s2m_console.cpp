@@ -3,9 +3,11 @@
 #include "nola_diag.h"
 
 #ifndef S2M_CONSOLE_PURE
+#include "s2m_lshold_api.h"
 #include "s2m_menu_logic.h"
 #include "s2m_travel.h"
 #include "s2m_vault.h"
+#include "s2x_extern.h"
 namespace x0::in
 {
 void sync_log_flags();
@@ -21,11 +23,6 @@ std::string peers_command(const std::vector<std::string> &parts);
 std::string debug_command(const std::vector<std::string> &parts);
 std::string perf_command(std::string_view action);
 } // namespace s2m_console
-extern "C" void s2m_session_clock_ping();
-extern "C" void s2m_session_clock_state(char *out, int n);
-extern "C" bool s2m_session_hc_adopted(const char *key);
-extern "C" bool s2m_session_em_resume_manual();
-extern "C" bool s2m_lshold_busy();
 #endif
 
 #include <string>

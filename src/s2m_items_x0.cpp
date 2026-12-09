@@ -16,10 +16,9 @@
 #include "s2m_cgc.h"
 #include "s2m_inter.h"
 #include "s2m_pcompass.h"
+#include "s2n_join_api.h"
+#include "s2x_extern.h"
 #include "s2x_istate_nat.h"
-
-extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string *out);
-extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string *out);
 
 #include <algorithm>
 #include <cstring>

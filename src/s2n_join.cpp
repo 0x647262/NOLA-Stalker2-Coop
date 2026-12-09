@@ -4,6 +4,8 @@
 #include <Windows.h>
 #include "s2n_peframe.h"
 #include "s2n_equip_raw.h"
+#include "s2n_join_api.h"
+#include "s2n_save_api.h"
 #include "s2m_wpkg.h"
 #include "s2m_savefile.h"
 #include "s2x_fr.h"
@@ -24,8 +26,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-extern "C" bool s2n_save_api_folder(std::wstring *out);
-extern "C" void s2n_join_shutdown();
 #ifndef S2N_JOIN_TEST
 #include <condition_variable>
 #include <functional>
@@ -1999,8 +1999,6 @@ void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, s
     }
 }
 } // namespace s2n_join_wsp
-
-extern "C" void s2n_join_api_wspcancel();
 
 extern "C" void s2n_join_api_wsp_pos(int has, float x, float y, float z)
 {

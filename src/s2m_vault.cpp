@@ -3,9 +3,11 @@
 #include "s2m_save.h"
 #include "s2m_text.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
 #include "s2x_modsub.h"
+#include "s2n_join_api.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -18,12 +20,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-extern "C" bool s2n_join_api_unequip(uint64_t pawn, int slot, std::string *err);
-extern "C" bool s2n_join_api_equip(uint64_t pawn, const std::string *sid, int slot, std::string *err);
-extern "C" bool s2n_join_api_equip_uid(uint64_t pawn, uint32_t uid, int slot, std::string *err);
-extern "C" bool s2m_items_open_stash(uintptr_t *outCtr, uint64_t *outWidget);
-extern "C" bool s2m_items_refresh_widget(uint64_t widgetAddr);
 
 namespace s2m_vault
 {

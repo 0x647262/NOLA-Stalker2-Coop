@@ -3,6 +3,7 @@
 #include <cstring>
 #include <string>
 #include <Windows.h>
+#include "s2n_ai.h"
 #include "s2n_peframe.h"
 #include <Unreal/FMemory.hpp>
 

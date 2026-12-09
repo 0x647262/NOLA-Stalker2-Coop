@@ -8,5 +8,7 @@ cl /nologo /utf-8 /std:c++latest /EHsc /W4 /O2 /Fo%O%\ /Fe%O%\test_nbot_play.exe
 if errorlevel 1 exit /b 1
 %O%\test_nbot_play.exe quest_goals.tsv
 if errorlevel 1 exit /b 1
-cl /nologo /utf-8 /O2 /MT /EHsc /std:c++latest /DWIN32_LEAN_AND_MEAN /DNOMINMAX /IC:\modding\s2dev\plugins /IC:\modding\s2dev\plugins\nbot /LD nbot.cpp /Fo%O%\ /Fe%O%\nbot_check.dll
+if exist "C:\modding\s2dev\plugins\s2dev_api.h" (
+    cl /nologo /utf-8 /O2 /MT /EHsc /std:c++latest /DWIN32_LEAN_AND_MEAN /DNOMINMAX /IC:\modding\s2dev\plugins /IC:\modding\s2dev\plugins\nbot /LD nbot.cpp /Fo%O%\ /Fe%O%\nbot_check.dll
+)
 exit /b %errorlevel%

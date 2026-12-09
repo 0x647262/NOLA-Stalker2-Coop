@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include "s2x_extern.h"
 #include "s2x_istate_nat.h"
 #include "s2n_equip_raw.h"
 #include "s2n_offsets.h"

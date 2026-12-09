@@ -399,7 +399,9 @@ inline std::vector<std::string> canonicalize_picks(const std::string &suitGen, c
 #include "s2x_hot.h"
 #include "s2m_damage.h"
 #include "s2m_items.h"
+#include "s2x_extern.h"
 #include "s2x_istate_nat.h"
+#include "s2n_join_api.h"
 #include "s2n_offsets.h"
 #include "nola_diag.h"
 #include "nola_math.h"
@@ -418,21 +420,14 @@ inline std::vector<std::string> canonicalize_picks(const std::string &suitGen, c
 #undef far
 #undef near
 
-extern "C" uint64_t s2x_load_asset(const wchar_t *path);
 extern "C" uint64_t s2m_bodies_load_asset_none(const wchar_t *)
 {
     return 0;
 }
-extern "C" uint64_t s2x_spawn_actor(const wchar_t *cls, double x, double y, double z, double pitch, double yaw,
-                                    double roll);
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t *, double, double, double, double, double, double)
 {
     return 0;
 }
-extern "C" bool s2n_join_api_worn(uint64_t pawn, std::string *out);
-extern "C" bool s2n_nat_redress(uint64_t actor, const char *meshGenSid);
-extern "C" bool s2n_nat_redress_ex(uint64_t actor, const char *meshGenSid, const char *helmetMeshSid, bool force,
-                                   char *picksOut, int picksCap, int *noopOut);
 extern "C" bool s2m_bodies_worn_none(uint64_t, std::string *)
 {
     return false;

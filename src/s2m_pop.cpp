@@ -1,5 +1,6 @@
 #include "s2m_pop.h"
 #include "s2m_hubs.h"
+#include "s2x_extern.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +17,6 @@ extern "C"
     void s2m_pop_unmute_noop(uint64_t)
     {
     }
-    void s2m_pop_unmute_audio(uint64_t);
 }
 #pragma comment(linker, "/alternatename:s2m_pop_unmute_audio=s2m_pop_unmute_noop")
 

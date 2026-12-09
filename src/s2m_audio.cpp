@@ -10,6 +10,7 @@
 #include "s2m_bodies.h"
 #include "s2m_bodies_logic.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2x_hot.h"
 
 #include <algorithm>
@@ -21,7 +22,6 @@
 #include <string_view>
 #include <vector>
 
-extern "C" uint64_t s2x_load_asset(const wchar_t *path);
 extern "C" uint64_t s2m_audio_load_asset_none(const wchar_t *)
 {
     return 0;

@@ -1,4 +1,5 @@
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
 #include "s2m_lock.h"
@@ -15,9 +16,7 @@
 
 extern "C"
 {
-    unsigned long long s2m_travel_spawn_source(double x, double y, double z);
-    bool s2m_session_em_god();
-    unsigned long long s2m_travel_false_spawn(double, double, double)
+    uint64_t s2m_travel_false_spawn(double, double, double)
     {
         return 0;
     }

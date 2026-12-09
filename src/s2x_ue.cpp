@@ -6,6 +6,7 @@
 #endif
 #include <Windows.h>
 #include "s2x_int.h"
+#include "s2x_extern.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include <cstring>
@@ -452,7 +453,7 @@ extern "C" bool s2m_trace_line(double ax, double ay, double az, double bx, doubl
     }
 }
 
-extern "C" unsigned long long s2m_travel_spawn_source(double x, double y, double z)
+extern "C" uint64_t s2m_travel_spawn_source(double x, double y, double z)
 {
     using namespace x0::in;
     try

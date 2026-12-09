@@ -1,13 +1,18 @@
 #include "s2m_quest.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2x_fr.h"
+#include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
 #include "s2m_items.h"
 #include "s2m_lock.h"
+#include "s2m_lockbehind_api.h"
 #include "s2m_pop.h"
 #include "s2m_qbranch.h"
+#include "s2m_solo_api.h"
 #include "s2m_travel.h"
 #include "s2m_worn.h"
+#include "s2n_join_api.h"
 
 #include <algorithm>
 #include <climits>
@@ -15,17 +20,6 @@
 #include <random>
 #include <unordered_set>
 #include <windows.h>
-
-extern "C" bool s2m_solo_quest_muted(const char *quest);
-extern "C" bool s2m_solo_scene_take();
-double s2m_solo_scene_start_at();
-std::string s2m_solo_scene_node();
-extern "C" void s2m_lockbehind_tick();
-
-extern "C" bool s2m_ls_before_load();
-extern "C" bool s2n_join_api_worn_extra(uint64_t pawn, std::string *out);
-extern "C" bool s2x_isn_remove_in_pawn(uint64_t pawn, const std::string *sid, int count, int *done);
-extern "C" bool s2x_isn_pawn_quest_sids(uint64_t pawn, std::vector<std::string> *out);
 
 namespace s2m_quest
 {

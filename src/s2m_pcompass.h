@@ -13,3 +13,8 @@ struct DeadMark
 void set_dead_markers(const std::vector<DeadMark> &list);
 void clear_dead_markers();
 } // namespace s2m_pcompass
+
+extern "C"
+{
+    void s2m_pcompass_before_save();
+}

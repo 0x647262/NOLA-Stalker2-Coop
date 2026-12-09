@@ -12,12 +12,10 @@
 #include "s2x_hot.h"
 
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2m_cgc.h"
 #include "s2m_cgcmc_logic.h"
 #include "nola_seh.h"
-
-extern "C" bool s2m_alife_disarm_unit(void *unit, const char *site);
-extern "C" bool s2m_alife_unit_bad98(void *unit, const char *site);
 
 namespace
 {

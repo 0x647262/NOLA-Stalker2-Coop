@@ -33,7 +33,6 @@ extern "C" bool s2n_nat_inert(uint64_t a, long long uid, int on)
 {
     return s2nat::inert(a, (int32_t)uid, on);
 }
-extern "C" void s2n_nat_host_view_reset(int view);
 namespace s2nat
 {
 bool poll_fresh();

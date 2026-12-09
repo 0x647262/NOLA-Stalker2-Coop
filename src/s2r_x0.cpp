@@ -5,8 +5,10 @@
 #include "s2m_text.h"
 #include "s2r_steam.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "s2x_fr.h"
+#include "s2n_join_api.h"
 
 #include <Windows.h>
 #include <cstdio>
@@ -20,8 +22,6 @@ extern "C"
     void s2r_x0_no_void()
     {
     }
-    void s2n_join_shutdown();
-    void s2m_wshot_unroot_all();
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_wshot_unroot_all=s2r_x0_no_void")

@@ -12,10 +12,8 @@
 #include "nola_utf.h"
 #include "s2m_csave_logic.h"
 #include "s2n_offsets.h"
+#include "s2n_save_api.h"
 #include "s2x.h"
-
-extern "C" void s2n_save_api_set_folder(const std::wstring *f);
-extern "C" bool s2n_save_api_info(std::string *dir, std::string *stamp, std::string *plat, std::string *newest);
 
 namespace
 {

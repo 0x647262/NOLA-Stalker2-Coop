@@ -14,6 +14,7 @@
 #include "nola_time.h"
 #include "s2x_hot.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 
 namespace
 {
