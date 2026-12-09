@@ -20,19 +20,15 @@
 #include <random>
 #include <unordered_set>
 #include <windows.h>
+#include "nola_utf.h"
 
 namespace s2m_quest
 {
 namespace
 {
-std::wstring W(const std::string &s)
+std::wstring W(std::string_view s)
 {
-    if (s.empty())
-        return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
+    return nola::utf::u2w(s);
 }
 
 x0::Ref R(Id a)

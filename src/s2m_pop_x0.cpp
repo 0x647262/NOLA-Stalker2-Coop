@@ -10,6 +10,7 @@
 #include "s2x.h"
 #include "s2m_bodies.h"
 #include "s2x_extern.h"
+#include "nola_utf.h"
 
 #include <cstring>
 #include <map>
@@ -59,15 +60,7 @@ namespace
 
 std::wstring widen(const char *s)
 {
-    if (!s || !*s)
-        return {};
-    int len = static_cast<int>(std::strlen(s));
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, nullptr, 0);
-    if (n <= 0)
-        return {};
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s, len, w.data(), n);
-    return w;
+    return nola::utf::u2w(s);
 }
 
 class XEnv : public Env

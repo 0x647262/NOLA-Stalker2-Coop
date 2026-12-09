@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace nola
@@ -75,5 +76,41 @@ inline bool parse_log_level(std::string_view s, LogLevel &out)
         return true;
     }
     return false;
+}
+
+inline std::string lf_q(std::string_view s)
+{
+    if (s.empty())
+        return "\"\"";
+    bool need = false;
+    for (unsigned char c : s)
+        if (c <= 0x20 || c == 0x7F || c == '"' || c == '\\')
+        {
+            need = true;
+            break;
+        }
+    if (!need)
+        return std::string(s);
+    std::string o;
+    o.reserve(s.size() + 2);
+    o.push_back('"');
+    for (unsigned char c : s)
+    {
+        if (c == '"' || c == '\\')
+        {
+            o.push_back('\\');
+            o.push_back(static_cast<char>(c));
+        }
+        else if (c == '\n')
+            o += "\\n";
+        else if (c == '\r')
+            o += "\\r";
+        else if (c == '\t')
+            o += "\\t";
+        else
+            o.push_back(static_cast<char>(c));
+    }
+    o.push_back('"');
+    return o;
 }
 } // namespace nola

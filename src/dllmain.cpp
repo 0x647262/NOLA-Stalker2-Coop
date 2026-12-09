@@ -12,54 +12,9 @@
 #include "s2x_buildchk.h"
 #include "s2x_hot.h"
 #include "s2m_damage.h"
+#include "nola_utf.h"
 
 using namespace RC;
-
-static auto wide_to_utf8(std::wstring_view w) -> std::string
-{
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-static auto lf_q(std::string_view s) -> std::string
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
 
 namespace x0
 {
@@ -108,7 +63,7 @@ class NolaNative : public RC::CppUserModBase
         for (auto *h : hook_luas)
             reg(*h);
         x0::dll_lua_mod_started(std::wstring(mod_name).c_str());
-        x0::log(x0::LogLevel::Debug, "boot.lua_bridge mod=" + lf_q(wide_to_utf8(std::wstring_view(mod_name))));
+        x0::log(x0::LogLevel::Debug, "boot.lua_bridge mod=" + nola::lf_q(nola::utf::w2u(std::wstring_view(mod_name))));
     }
 };
 

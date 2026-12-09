@@ -24,6 +24,11 @@ inline std::wstring u2w(std::string_view s)
     return w;
 }
 
+inline std::wstring u2w(const char *s)
+{
+    return (s && *s) ? u2w(std::string_view(s)) : std::wstring{};
+}
+
 inline std::string w2u(std::wstring_view w)
 {
     if (w.empty())
@@ -34,5 +39,10 @@ inline std::string w2u(std::wstring_view w)
     std::string s(static_cast<size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
     return s;
+}
+
+inline std::string w2u(const wchar_t *w)
+{
+    return (w && *w) ? w2u(std::wstring_view(w)) : std::string{};
 }
 } // namespace nola::utf

@@ -73,41 +73,7 @@ static auto widen(const std::string &s) -> std::wstring
 {
     return nola::utf::u2w(s);
 }
-static auto lf_q(std::string_view s) -> std::string
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 enum class JoinHostStatus : uint8_t
 {

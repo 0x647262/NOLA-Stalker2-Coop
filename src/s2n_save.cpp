@@ -5,6 +5,7 @@
 #include <cwctype>
 #include <Windows.h>
 #include "s2n_save_api.h"
+#include "nola_utf.h"
 
 namespace s2n_save
 {
@@ -21,12 +22,7 @@ static auto folder() -> std::wstring
 
 static auto narrow(const std::wstring &w) -> std::string
 {
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    return nola::utf::w2u(w);
 }
 
 static auto suffix() -> std::wstring

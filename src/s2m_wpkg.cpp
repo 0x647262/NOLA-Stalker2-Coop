@@ -5,6 +5,7 @@
 
 #include "s2m_wpkg.h"
 #include "s2m_savefile.h"
+#include "nola_utf.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,21 +19,11 @@ namespace
 {
 auto narrow(const std::wstring &w) -> std::string
 {
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    return nola::utf::w2u(w);
 }
 auto widen(const std::string &s) -> std::wstring
 {
-    if (s.empty())
-        return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
+    return nola::utf::u2w(s);
 }
 auto slash(const std::wstring &d) -> std::wstring
 {

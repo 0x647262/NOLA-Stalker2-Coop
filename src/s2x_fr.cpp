@@ -18,46 +18,13 @@
 #include "s2x_hot.h"
 #include "s2x_fr.h"
 #include "s2x_fr_core.h"
+#include "nola_utf.h"
 
 namespace
 {
 using namespace frc;
 
-std::string lf_q(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 std::atomic<int> g_state{0};
 std::atomic<bool> g_on{false};
@@ -132,25 +99,8 @@ void put(uint8_t kind, uint8_t fam, int peer, std::string_view tag, uint32_t seq
     g_ring.put(c.qpc, c.wall_us, kind, fam, peer, tag, seq, hash, size, aux, text, level);
 }
 
-std::string w2u(const std::wstring &w)
-{
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string o((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), o.data(), n, nullptr, nullptr);
-    return o;
-}
-
-std::wstring u2w(std::string_view s)
-{
-    if (s.empty())
-        return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring o((size_t)n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), o.data(), n);
-    return o;
-}
+using nola::utf::u2w;
+using nola::utf::w2u;
 
 std::string clean(std::string_view s, size_t max)
 {

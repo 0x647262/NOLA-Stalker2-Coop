@@ -8,6 +8,7 @@
 // per-key summary at session end. The key map is capped at kMaxKeys: distinct
 // keys past the cap share an "overflow" bucket, so the summary stays bounded.
 // Thread-safe: game-thread items and relay-thread net items may both call it.
+#include "nola_loglevel.h"
 #include "nola_strmap.h"
 #include <atomic>
 #include <chrono>
@@ -214,38 +215,7 @@ class Gate
   private:
     static std::string qv(std::string_view s)
     {
-        if (s.empty())
-            return "\"\"";
-        bool need = false;
-        for (unsigned char c : s)
-            if (c <= ' ' || c == '"' || c == '\\')
-            {
-                need = true;
-                break;
-            }
-        if (!need)
-            return std::string(s);
-        std::string o;
-        o.reserve(s.size() + 2);
-        o.push_back('"');
-        for (unsigned char c : s)
-        {
-            if (c == '"' || c == '\\')
-            {
-                o.push_back('\\');
-                o.push_back((char)c);
-            }
-            else if (c == '\n')
-                o += "\\n";
-            else if (c == '\r')
-                o += "\\r";
-            else if (c == '\t')
-                o += "\\t";
-            else
-                o.push_back((char)c);
-        }
-        o.push_back('"');
-        return o;
+        return nola::lf_q(s);
     }
 
     mutable std::mutex mu_;

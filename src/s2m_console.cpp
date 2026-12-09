@@ -454,6 +454,7 @@ bool handle(std::string_view full, std::string *reply = nullptr)
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <windows.h>
 #include "nola_seh.h"
+#include "nola_utf.h"
 
 using namespace RC;
 #include "s2x_hot.h"
@@ -465,41 +466,7 @@ std::string perf_command(std::string_view action)
     return x0::in::perf_report(action);
 }
 
-std::string lf_q(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 namespace
 {
@@ -1837,18 +1804,6 @@ void dbg_init()
 
 namespace
 {
-std::string utf8(const wchar_t *w)
-{
-    if (!w || !*w)
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    if (n <= 1)
-        return {};
-    std::string s((size_t)n - 1, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
-    return s;
-}
-
 void console_init()
 {
     bool ok = true;
@@ -1860,7 +1815,7 @@ void console_init()
         x0::hot::cb(RC::Unreal::Hook::RegisterProcessConsoleExecCallback(
             [](auto &info, RC::Unreal::UObject *, const RC::Unreal::TCHAR *cmd, RC::Unreal::FOutputDevice &ar,
                RC::Unreal::UObject *) {
-                std::string text = utf8(reinterpret_cast<const wchar_t *>(cmd));
+                std::string text = nola::utf::w2u(reinterpret_cast<const wchar_t *>(cmd));
                 auto wds = s2m_console::words(text);
                 if (!wds.empty() && s2m_console::lower(wds[0]) == "s2q" && !x0::port(x0::Mod::quest))
                     return;

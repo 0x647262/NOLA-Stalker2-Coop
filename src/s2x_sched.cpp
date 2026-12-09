@@ -18,41 +18,7 @@ namespace
 {
 const char *kNames[] = {"x0",  "bodies", "damage", "npc",  "items",  "world",
                         "pop", "quest",  "lock",   "save", "travel", "session"};
-std::string lf_q(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 DWORD g_gameThread = 0;
 double g_fStart = -1, g_prevMod = 0, g_prevTopMs = 0;
 std::string g_prevTop;

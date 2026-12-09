@@ -38,6 +38,7 @@
 #include "s2x.h"
 #include "nola_diag.h"
 #include "nola_seh.h"
+#include "nola_utf.h"
 
 using namespace RC;
 using namespace RC::Unreal;
@@ -55,41 +56,7 @@ constexpr const char *menu_btn_name(MenuBtn b)
     return b == MenuBtn::Host ? "host" : "join";
 }
 
-std::string lf_q(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= ' ' || c == '"' || c == '\\')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 uint8_t *exe()
 {
@@ -865,13 +832,7 @@ bool title_fail(const char *why)
 
 std::string u8(const std::wstring &w)
 {
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(n > 0 ? n : 0, '\0');
-    if (n > 0)
-        WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    return nola::utf::w2u(w);
 }
 
 const std::wstring &title_png()

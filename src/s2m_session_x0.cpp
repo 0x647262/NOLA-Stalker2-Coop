@@ -23,6 +23,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "nola_utf.h"
 
 namespace
 {
@@ -39,12 +40,7 @@ std::wstring W(const char *s)
 
 std::string u8(const std::wstring &w)
 {
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    return nola::utf::w2u(w);
 }
 
 std::wstring module_file()
@@ -164,41 +160,7 @@ bool hash_path(const std::wstring &path, unsigned long long &size, uint64_t &dig
     return hash_path_buf(path, buf, size, digest);
 }
 
-std::string lf_q(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vector<char> &buf,
               std::vector<std::string> &lines, unsigned long long &unread, std::string &firstUnread, int depth)

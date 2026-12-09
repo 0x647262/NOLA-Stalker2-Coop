@@ -31,6 +31,8 @@
 #include <Unreal/UnrealFlags.hpp>
 #include <Unreal/World.hpp>
 
+#include "nola_utf.h"
+
 namespace x0::modsub
 {
 namespace
@@ -86,55 +88,8 @@ uint64_t name_key(const FName &n)
     return static_cast<uint64_t>(n.GetComparisonIndex().ToUnstableInt()) | (static_cast<uint64_t>(n.GetNumber()) << 32);
 }
 
-std::string w2u(std::wstring_view w)
-{
-    if (w.empty())
-        return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (n <= 0)
-        return {};
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-std::string lf_q(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-    {
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    }
-    if (!need)
-        return std::string(s);
-    std::string out;
-    out.reserve(s.size() + 2);
-    out.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out.push_back('\\');
-            out.push_back(static_cast<char>(c));
-        }
-        else if (c == '\n')
-            out += "\\n";
-        else if (c == '\r')
-            out += "\\r";
-        else if (c == '\t')
-            out += "\\t";
-        else
-            out.push_back(static_cast<char>(c));
-    }
-    out.push_back('"');
-    return out;
-}
+using nola::lf_q;
+using nola::utf::w2u;
 
 bool buildchk_ident_ok(const uint8_t *base)
 {
