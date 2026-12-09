@@ -203,14 +203,17 @@ def scan_literals(src_dir):
         if not fn.endswith((".cpp", ".h", ".inc")) or fn == SELF_INC:
             continue
         text = open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace").read()
-        for ln, line in enumerate(text.split("\n"), 1):
-            for m in LIT.finditer(line):
-                v = int(m.group(1), 16)
-                if v < MIN_RVA:
-                    continue
-                before = line[:m.start()]
-                ctx = next((n for n, rx in CONTEXTS if rx.search(before)), None)
-                out.append({"rva": v, "file": fn, "line": ln, "ctx": ctx, "text": line.strip()[:120]})
+        for m in LIT.finditer(text):
+            v = int(m.group(1), 16)
+            if v < MIN_RVA:
+                continue
+            before = text[max(0, m.start() - 160):m.start()]
+            ctx = next((n for n, rx in CONTEXTS if rx.search(before)), None)
+            ln = text.count("\n", 0, m.start()) + 1
+            ls = text.rfind("\n", 0, m.start()) + 1
+            le = text.find("\n", m.end())
+            line = text[ls:] if le < 0 else text[ls:le]
+            out.append({"rva": v, "file": fn, "line": ln, "ctx": ctx, "text": line.strip()[:120]})
     return out
 
 
