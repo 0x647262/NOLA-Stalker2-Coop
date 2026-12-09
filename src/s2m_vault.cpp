@@ -1520,6 +1520,8 @@ bool client_capture(std::string &payload, int &wornN, int &packN, long long &mon
     x0::Ref pw = local_pawn();
     if (!pw || !s2x_isn::ready())
         return false;
+    if (!x0::call_b(pw, L"IsAlive", true))
+        return false;
     uintptr_t ctr = s2x_isn::pawnCtr(pw.address());
     if (!ctr)
         return false;

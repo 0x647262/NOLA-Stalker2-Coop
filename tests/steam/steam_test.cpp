@@ -463,10 +463,13 @@ int main()
           wait_for([&] { return LB.state() == st::State::ready; }, 5) && !LB.hosting() && LB.lobby() == 0);
     check("ready log names the Steam user",
           la.has("steam.ready user=HostGuy id=76561198000000001 app=1643320 role=host overlay=1"));
-    check("Steam startup logs net_cfg with raised SendRateMax and SendBufferSize",
-          la.has("steam.net_cfg send_rate_max=" + std::to_string(st::SDR_SEND_RATE_MAX_BPS) +
+    constexpr int32_t kSdrSendRateMinBps = st::SDR_SEND_RATE_MIN_BPS;
+    check("Steam startup logs net_cfg with raised SendRateMin, SendRateMax and SendBufferSize",
+          la.has("steam.net_cfg send_rate_min=" + std::to_string(kSdrSendRateMinBps) +
+                 " send_rate_max=" + std::to_string(st::SDR_SEND_RATE_MAX_BPS) +
                  " send_buf=" + std::to_string(st::SDR_SEND_BUFFER_SIZE_B) + " ok=1") &&
-              lb.has("steam.net_cfg send_rate_max=" + std::to_string(st::SDR_SEND_RATE_MAX_BPS) +
+              lb.has("steam.net_cfg send_rate_min=" + std::to_string(kSdrSendRateMinBps) +
+                     " send_rate_max=" + std::to_string(st::SDR_SEND_RATE_MAX_BPS) +
                      " send_buf=" + std::to_string(st::SDR_SEND_BUFFER_SIZE_B) + " ok=1"));
 
     LB.invite();
@@ -783,13 +786,15 @@ int main()
           "A calls=" + std::to_string(ka.api_calls) + " off=" + std::to_string(ka.off_pump) +
               " B calls=" + std::to_string(kb.api_calls) + " off=" + std::to_string(kb.off_pump));
     check("relay access initialised once per start", ka.relay_init == 1 && kb.relay_init == 2);
-    check("ISteamNetworkingUtils::SetConfigValue called for SendRateMax and SendBufferSize (Global, Int32)",
-          ka.cfg_calls == 2 && kb.cfg_calls == 4 && ka.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS &&
-              ka.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B && kb.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS &&
-              kb.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B && ka.cfg_last_scope == st::NET_CFG_SCOPE_GLOBAL &&
-              ka.cfg_last_type == st::NET_CFG_TYPE_INT32,
-          "A cfg=" + std::to_string(ka.cfg_calls) + " rate=" + std::to_string(ka.cfg_send_rate_max) +
-              " buf=" + std::to_string(ka.cfg_send_buf_size));
+    check(
+        "ISteamNetworkingUtils::SetConfigValue called for SendRateMin, SendRateMax and SendBufferSize (Global, Int32)",
+        ka.cfg_calls == 3 && kb.cfg_calls == 6 && ka.cfg_send_rate_min == kSdrSendRateMinBps &&
+            ka.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS && ka.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B &&
+            kb.cfg_send_rate_min == kSdrSendRateMinBps && kb.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS &&
+            kb.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B && ka.cfg_last_scope == st::NET_CFG_SCOPE_GLOBAL &&
+            ka.cfg_last_type == st::NET_CFG_TYPE_INT32,
+        "A cfg=" + std::to_string(ka.cfg_calls) + " min=" + std::to_string(ka.cfg_send_rate_min) +
+            " rate=" + std::to_string(ka.cfg_send_rate_max) + " buf=" + std::to_string(ka.cfg_send_buf_size));
     check("no failure callbacks in the happy path", fail_a == 0 && fail_b == 0);
 
     {

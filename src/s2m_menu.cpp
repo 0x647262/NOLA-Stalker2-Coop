@@ -2095,6 +2095,30 @@ void tick()
     if (!g_det && !g_tried)
         return;
     s2r::steam_set_live_peer(x0::coop());
+    if (!g_world && F_menu.on() && g_det && !pawn() && !g_sv.valid())
+    {
+        static double g_hotProbeAt = -1e9;
+        double now = x0::now();
+        if (now - g_hotProbeAt >= 1.0)
+        {
+            g_hotProbeAt = now;
+            uint8_t fst = 0xff;
+            const bool flowOk = !rd_seh(exe() + kFlowState, &fst, 1) || fst == kFlowMainMenu;
+            if (flowOk)
+            {
+                for (const x0::Ref &sv : x0::all_of(L"MainMenuSubView", 0.0))
+                {
+                    if (sv.valid() && x0::is_a(sv, L"MainMenuSubView") && x0::call_b(sv, L"IsInViewport", false))
+                    {
+                        g_sv = sv;
+                        x0::logf("menu.hot_rediscover ok=1 sv=0x%llx", (unsigned long long)sv.address());
+                        refresh_menu("hot_rediscover", true);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     if (g_title.valid() || g_titleOv.valid() || (g_sv.valid() && g_titleErrs < 5))
         ensure_title();
     steam_tick();

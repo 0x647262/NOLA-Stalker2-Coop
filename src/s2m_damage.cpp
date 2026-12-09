@@ -1969,11 +1969,11 @@ void shots_out_tick()
 {
     if (F_shotdetect.i() != 1)
         return;
-    Ref pawn = local_pawn();
-    if (!pawn)
-        return;
     int n = SO.pending;
     if (n == 0)
+        return;
+    Ref pawn = local_pawn();
+    if (!pawn)
         return;
     SO.pending = 0;
     Vec3 o, d;
@@ -4807,6 +4807,12 @@ void md_send(double now, bool on)
     std::vector<MdHit> hs;
     if (g_links.md_take)
         hs = g_links.md_take();
+    if (hs.empty())
+    {
+        while (!MD.q.empty() && (now - MD.q.front().t > 1.0 || MD.q.size() > 64))
+            MD.q.erase(MD.q.begin());
+        return;
+    }
     struct TaggedHit
     {
         MdHit h;
@@ -5184,8 +5190,8 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             const double rz = snapRs.o.z + snapRs.d.z * t;
             const double dh = std::hypot(q.x - rx, q.y - ry);
             const bool isMut = contains(full, "BP_AI_") && !contains(full, "BP_AI_Human");
-            const double coneFloor = isMut ? 450.0 : 250.0;
-            const double cone = std::max(coneFloor, tPos * 0.08);
+            const double coneFloor = isMut ? 800.0 : 600.0;
+            const double cone = std::max(coneFloor, tPos * 0.18);
             if (dh > cone)
             {
                 if (nola::diag::enabled())
@@ -5215,7 +5221,7 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             else
             {
                 const double tf = tPos / 30000.0;
-                const double dropAllow = std::max(coneFloor, 0.5 * 980.0 * tf * tf + tPos * 0.08);
+                const double dropAllow = std::max(coneFloor, 0.5 * 980.0 * tf * tf + tPos * 0.18);
                 if (-dz > dropAllow)
                 {
                     if (nola::diag::enabled())
@@ -5653,6 +5659,10 @@ X0_MODULE(damage)
     x0::every(x0::Mod::damage, "dmgIn", x0::Rate::t100, [] { dmg_in(); });
     x0::every(x0::Mod::damage, "ff", x0::Rate::t100, [] { ff_tick(); });
     x0::every(x0::Mod::damage, "md", x0::Rate::t100, [] { md_tick(); });
+    x0::every(x0::Mod::damage, "mdSend", x0::Rate::frame, [] {
+        if (x0::coop() && !x0::is_host())
+            md_send(x0::now(), md_on());
+    });
     x0::every(x0::Mod::damage, "shotsOut", x0::Rate::t50, [] { shots_out_tick(); });
     x0::every(x0::Mod::damage, "shotsIn", x0::Rate::t50, [] { shots_in(); });
     x0::every(x0::Mod::damage, "cadeia", x0::Rate::t100, [] { chain_tick(); });

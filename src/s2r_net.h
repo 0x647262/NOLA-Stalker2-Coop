@@ -408,7 +408,7 @@ struct Config
     double dx = 0;
     double loss = 0;
     std::wstring record;
-    int loop_ms = 20;
+    int loop_ms = 2;
     bool files = false;
     int maxclients = 1;
     bool local_only = false;

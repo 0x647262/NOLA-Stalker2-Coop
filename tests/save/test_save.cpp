@@ -132,6 +132,7 @@ struct World : Env
     bool wpPollOk = true;
     std::string wpPollGuid = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     int vaultLoadN = 0;
+    bool lsholdBusyFlag = false;
     int lsholdRearmN = 0;
     int loadLastSaveN = 0;
     bool alive = true;
@@ -403,6 +404,10 @@ struct World : Env
         guid = ok ? wpPollGuid : std::string();
         err = (wpPollDone && !wpPollOk) ? std::string("freeze_failed") : std::string();
         return true;
+    }
+    bool lsholdBusy() override
+    {
+        return lsholdBusyFlag;
     }
     void lsholdRearm() override
     {
@@ -1408,6 +1413,155 @@ static int runUnitTests()
                 sink.str().find("STUB forcedAutoSave") == std::string::npos &&
                 sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load hl=2") != std::string::npos,
             "R5-audit9: hostinvFollow skips pre_autosave when pawn is dead and executes load immediately");
+    }
+
+    // 14. Round 5.1 (1a): Recycled-pointer Host reload (pw -> 0 -> same Id) triggers save.host_load & bumps N.hl
+    // (does NOT fire save.host_save)
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t14_r51_host_recycled_pawn", sink);
+        w.host = true;
+        w.flags["hostinvsave"] = 0;
+        w.flags["wpkg"] = 0;
+        w.flags["sxjoin"] = 0;
+        w.pw = 100;
+        w.kh = 3;
+        w.gen = 10;
+        w.stamp = "STEAM=1:1;NULL=-";
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // arms first N.pend
+        w.t += 12.0;
+        tick100(); // host_ready (hl=0, hs=0)
+        std::string b0 = n7B();
+        chk(b0.find(",0,0,3,") == 0, "R5.1-1a.setup: initial host_ready sets hl=0 hs=0");
+
+        // Stamp changes right before reload, then pawn unloads (pw=0) and returns at exact same Id (pw=100)
+        w.stamp = "STEAM=2:2;NULL=-";
+        w.t += 3.0;
+        tick100(); // arms N.sv pending host_save
+        w.pw = 0;
+        w.t += 1.0;
+        tick100();  // sees !valid(pw) -> sets N.lostPawn = true
+        w.pw = 100; // recycled exact same pointer!
+        w.t += 1.0;
+        tick100(); // sees N.lostPawn -> enters reload branch, resets N.sv, arms N.pend
+        w.t += 12.0;
+        tick100(); // settles -> bumps hl=1 (must NOT fire save.host_save!)
+        std::string b1 = n7B();
+        chk(b1.find(",1,0,3,") == 0 && sink.str().find("save.host_load hl=1") != std::string::npos &&
+                sink.str().find("save.host_save") == std::string::npos,
+            "R5.1-1a: recycled-pointer Host reload triggers save.host_load, bumps hl=1, no false host_save");
+    }
+
+    // 15. Round 5.1 (1b): loadBegins() increment while pw stays identical triggers save.host_load & bumps N.hl
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t15_r51_host_loadbegins_seq", sink);
+        w.host = true;
+        w.flags["hostinvsave"] = 0;
+        w.flags["wpkg"] = 0;
+        w.flags["sxjoin"] = 0;
+        w.pw = 100;
+        w.kh = 4;
+        w.gen = 11;
+        w.loadN = 1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // first pawn captures hldReloadSeq=1
+        w.t += 12.0;
+        tick100(); // host_ready (hl=0)
+        chk(n7B().find(",0,0,4,") == 0, "R5.1-1b.setup: initial host_ready sets hl=0");
+
+        // loadBegins() increments to 2 while still on OLD pawn: must cancel N.sv without premature hl bump
+        w.loadN = 2;
+        w.t += 1.0;
+        tick100();
+        w.t += 12.0;
+        tick100(); // still on old pawn -> must NOT bump hl prematurely!
+        chk(n7B().find(",0,0,4,") == 0, "R5.1-1b.old: loadBegins on old pawn does not prematurely bump hl");
+        // Now old pawn unloads briefly (0.1 s) and returns at identical recycled pointer (100)
+        w.pw = 0;
+        w.t += 0.1;
+        tick100();
+        w.pw = 100;
+        w.t += 0.1;
+        tick100(); // hldReloadPend + lostPawn -> arms N.pend on new pawn!
+        w.t += 12.0;
+        tick100(); // settles -> bumps hl=1
+        chk(n7B().find(",1,0,4,") == 0 && sink.str().find("save.host_load hl=1 gen=11 kh=4") != std::string::npos,
+            "R5.1-1b: loadBegins() + brief unload at identical pw triggers save.host_load & bumps hl=1");
+    }
+
+    // 16. Round 5.1 (2): hostinvFollow cooldown + load_in_flight guards prevent concurrent XLoadLastSave spam
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t16_r51_hostinv_guards", sink);
+        w.flags["hostinvsave"] = 1;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // init session
+
+        // 1) Blocked when !valid(pawn())
+        w.pw = 0;
+        w.t += 1.0;
+        n7Follow();
+        chk(w.loadLastSaveN == 0 && w.lsholdRearmN == 0 &&
+                sink.str().find("save.host_load act=skip why=load_in_flight src=qdiv lshold=0 pawn=0") !=
+                    std::string::npos,
+            "R5.1-2a: hostinvFollow blocked when pawn is invalid");
+
+        // 2) Blocked when lsholdBusy() is true
+        w.pw = 1000;
+        w.lsholdBusyFlag = true;
+        w.t += 1.0;
+        n7Follow();
+        chk(w.loadLastSaveN == 0 && w.lsholdRearmN == 0 &&
+                sink.str().find("save.host_load act=skip why=load_in_flight src=qdiv lshold=1 pawn=1") !=
+                    std::string::npos,
+            "R5.1-2b: hostinvFollow blocked when lsholdBusy is true");
+
+        // 3) Calling hostinvFollow("qdiv") 4 times in a row calls loadLastSave() only ONCE; next 3 hit load_cooldown
+        w.lsholdBusyFlag = false;
+        w.t += 1.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            n7Follow();
+            w.t += 0.5;
+        }
+        size_t cdCount = 0;
+        {
+            std::string s = sink.str();
+            size_t pos = 0;
+            const std::string needle = "save.host_load act=skip why=load_cooldown src=qdiv";
+            while ((pos = s.find(needle, pos)) != std::string::npos)
+            {
+                ++cdCount;
+                pos += needle.size();
+            }
+        }
+        chk(w.loadLastSaveN == 1 && w.lsholdRearmN == 1 && cdCount == 3,
+            "R5.1-2c: 4 consecutive hostinvFollow('qdiv') calls run loadLastSave once and skip 3 via load_cooldown");
+
+        // 4) Pawn unload + return clears cooldown via n7Client() tick
+        w.pw = 0;
+        tick100();   // hostinvSawUnload = true
+        w.pw = 1000; // even recycled pointer!
+        tick100();   // clears hostinvLoadAt cooldown
+        w.t += 0.5;
+        n7Follow();
+        chk(w.loadLastSaveN == 2 && w.lsholdRearmN == 2,
+            "R5.1-2d: pawn unload+return clears hostinvLoadAt cooldown so subsequent load proceeds");
     }
 
     fs::remove_all(base, ec);

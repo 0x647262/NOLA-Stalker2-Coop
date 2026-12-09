@@ -202,8 +202,8 @@ Config x0_config_role(bool host)
     c.loss = x0::fd("netloss", 0);
     if (x0::fi("netrecord", 0) == 1)
         c.record = x0::bridge_file(L"relay_record.txt");
-    int64_t lp = x0::fi("netloop", 20);
-    c.loop_ms = (int)(lp >= 1 && lp <= 1000 ? lp : 20);
+    int64_t lp = x0::fi("netloop", 2);
+    c.loop_ms = (int)(lp >= 1 && lp <= 1000 ? lp : 2);
     c.files = x0::fi("netfiles", 0) == 1;
     int64_t mc = x0::fi("maxclients", 4);
     c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);

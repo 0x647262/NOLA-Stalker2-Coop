@@ -492,7 +492,7 @@ netfiles	i	0			dev	0
 netlisten	i	0			user	0
 netlocal	i	0			internal	0
 netlockkeep	i	60			internal	0
-netloop	i	10			internal	0
+netloop	i	2			internal	0
 netloss	f	0			dev	0
 netpeer	s	127.0.0.1			user	0
 netpeerport	i	0			user	0

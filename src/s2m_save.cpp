@@ -137,6 +137,10 @@ struct N7
     bool pathInit = false;
     std::optional<std::string> path;
     std::optional<Id> addr;
+    bool lostPawn = false;
+    double lostPawnAt = -1e9;
+    int hldReloadSeq = 0;
+    bool hldReloadPend = false;
     std::optional<double> pend;
     bool first = false;
     std::optional<SvPend> sv;
@@ -168,6 +172,9 @@ struct N7
     std::string hostinvPendWhy;
     std::optional<double> hostinvPendAt;
     int hostinvPendHl = 0;
+    double hostinvLoadAt = -1e9;
+    Id hostinvLoadPawn = 0;
+    bool hostinvSawUnload = false;
     std::optional<Early> early;
     bool again = false;
     int hldN = 0, hldKh = -1;
@@ -2075,8 +2082,21 @@ bool hostinvHasLocalSave()
     return !firstGuid32(E->saveList()).empty();
 }
 
-bool hostinvExecLoad(const char *why, int hl)
+bool hostinvExecLoad(const char *why, int hl, bool checkCooldown = true)
 {
+    Id cpw = pawn();
+    if (E->lsholdBusy() || !valid(cpw))
+    {
+        L(F("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
+            E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
+        return false;
+    }
+    if (checkCooldown && now() - N.hostinvLoadAt < 25.0 && cpw == N.hostinvLoadPawn)
+    {
+        L(F("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
+            now() - N.hostinvLoadAt));
+        return false;
+    }
     N.stage = "idle";
     N.snap.reset();
     N.svPend.reset();
@@ -2089,13 +2109,33 @@ bool hostinvExecLoad(const char *why, int hl)
     std::string err;
     E->lsholdRearm();
     bool ldo = E->loadLastSave(err);
+    if (ldo)
+    {
+        N.hostinvLoadAt = now();
+        N.hostinvLoadPawn = cpw;
+        N.hostinvSawUnload = false;
+    }
     L(F("save.host_load act=lshold_rearm ok=%d why=%s hl=%d%s", ldo ? 1 : 0, why ? why : "-", hl,
         err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
     return ldo;
 }
 
-bool hostinvFollow(const char *why)
+bool hostinvFollow(const char *why, bool checkCooldown = true, int wantHl = -1)
 {
+    const int effHl = wantHl >= 0 ? wantHl : N.hl;
+    Id cpw = pawn();
+    if (E->lsholdBusy() || !valid(cpw))
+    {
+        L(F("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
+            E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
+        return false;
+    }
+    if (checkCooldown && now() - N.hostinvLoadAt < 25.0 && cpw == N.hostinvLoadPawn)
+    {
+        L(F("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
+            now() - N.hostinvLoadAt));
+        return false;
+    }
     if (!hostinvHasLocalSave())
     {
         if (!E->pawnAlive(pawn()))
@@ -2103,13 +2143,13 @@ bool hostinvFollow(const char *why)
             L("save.host_load act=skip_pre_autosave why=pawn_dead");
             N.hostinvPendAt.reset();
             N.hostinvPendWhy.clear();
-            return hostinvExecLoad(why, N.hl);
+            return hostinvExecLoad(why, effHl, checkCooldown);
         }
         if (!N.hostinvPendAt)
         {
             N.hostinvPendWhy = why ? why : "host_load";
             N.hostinvPendAt = now();
-            N.hostinvPendHl = N.hl;
+            N.hostinvPendHl = effHl;
             std::string err;
             bool ok = true;
             if (!Q.csWait)
@@ -2120,26 +2160,30 @@ bool hostinvFollow(const char *why)
         else
         {
             N.hostinvPendWhy = why ? why : N.hostinvPendWhy;
-            N.hostinvPendHl = N.hl;
+            N.hostinvPendHl = effHl;
         }
         return false;
     }
     N.hostinvPendAt.reset();
     N.hostinvPendWhy.clear();
-    return hostinvExecLoad(why, N.hl);
+    return hostinvExecLoad(why, effHl, checkCooldown);
 }
 
 void hostinvPendPoll(double t)
 {
     if (!N.hostinvPendAt)
         return;
+    if (E->lsholdBusy() || !valid(pawn()))
+        return;
     if (hostinvHasLocalSave())
     {
         std::string why = N.hostinvPendWhy;
         int phl = N.hostinvPendHl;
-        N.hostinvPendAt.reset();
-        N.hostinvPendWhy.clear();
-        hostinvExecLoad(why.c_str(), phl);
+        if (hostinvExecLoad(why.c_str(), phl, false))
+        {
+            N.hostinvPendAt.reset();
+            N.hostinvPendWhy.clear();
+        }
         return;
     }
     double elapsed = t - *N.hostinvPendAt;
@@ -2147,10 +2191,12 @@ void hostinvPendPoll(double t)
     {
         std::string why = N.hostinvPendWhy;
         int phl = N.hostinvPendHl;
-        N.hostinvPendAt.reset();
-        N.hostinvPendWhy.clear();
         Lw(F("save.host_load act=pre_autosave_timeout why=%s elapsed_s=%.1f", why.c_str(), elapsed));
-        hostinvExecLoad(why.c_str(), phl);
+        if (hostinvExecLoad(why.c_str(), phl, false))
+        {
+            N.hostinvPendAt.reset();
+            N.hostinvPendWhy.clear();
+        }
     }
 }
 
@@ -2633,6 +2679,18 @@ void wspTick(double t)
 
 void n7Client()
 {
+    Id cpw = pawn();
+    if (N.hostinvLoadAt > -1e8)
+    {
+        if (!valid(cpw))
+            N.hostinvSawUnload = true;
+        else if (N.hostinvSawUnload || (N.hostinvLoadPawn && cpw != N.hostinvLoadPawn))
+        {
+            N.hostinvLoadAt = -1e9;
+            N.hostinvLoadPawn = 0;
+            N.hostinvSawUnload = false;
+        }
+    }
     auto bp = part("B");
     std::string b = bp ? *bp : std::string();
     long long g = 0;
@@ -2661,6 +2719,9 @@ void n7Client()
         N.hldPendingAt.reset();
         N.hostinvPendAt.reset();
         N.hostinvPendWhy.clear();
+        N.hostinvLoadAt = -1e9;
+        N.hostinvLoadPawn = 0;
+        N.hostinvSawUnload = false;
         N.early.reset();
         N.again = false;
         N.g = g;
@@ -2760,22 +2821,33 @@ void n7Client()
             L(F("save.host_load act=follow why=both_died hl=%d", hl));
         else if (!cut && always)
             L(F("save.host_load act=follow why=n7always hl=%d gen=%lld", hl, g));
-        N.hl = hl;
-        N.g = g;
-        if (!cut && !always)
-            L(F("save.host_load act=skip why=no_step_loss hl=%d gen=%lld", hl, g));
-        else if (!his && N.stage != "idle")
-            L(F("save.host_load act=skip why=busy hl=%d", hl));
-        else if (!ok)
-            L(F("save.host_load act=skip why=shared_dir hl=%d gen=%lld", hl, g));
-        else if (fl("csave") != 1 || fl("qrollback") != 1)
-            L(F("save.host_load act=skip why=flags_off hl=%d", hl));
-        else if (his)
+        if (his && cut && ok && fl("csave") == 1 && fl("qrollback") == 1)
         {
-            hostinvFollow(die ? "both_died" : "host_load");
+            if (E->lsholdBusy() || !valid(cpw))
+            {
+                if (die)
+                    N.dieGo = true;
+                return;
+            }
+            N.hl = hl;
+            N.g = g;
+            hostinvFollow(die ? "both_died" : "host_load", false, hl);
         }
         else
-            n7FollowImpl();
+        {
+            N.hl = hl;
+            N.g = g;
+            if (!cut && !always)
+                L(F("save.host_load act=skip why=no_step_loss hl=%d gen=%lld", hl, g));
+            else if (!his && N.stage != "idle")
+                L(F("save.host_load act=skip why=busy hl=%d", hl));
+            else if (!ok)
+                L(F("save.host_load act=skip why=shared_dir hl=%d gen=%lld", hl, g));
+            else if (fl("csave") != 1 || fl("qrollback") != 1)
+                L(F("save.host_load act=skip why=flags_off hl=%d", hl));
+            else
+                n7FollowImpl();
+        }
     }
     else if (hl < N.hl)
         N.hl = hl;
@@ -2788,9 +2860,26 @@ void n7Host()
     double t = now();
     wpFreezePoll();
     std::string hst = fl("sxjoin") == 1 ? E->sxHost((N.sxLd || N.pend) ? -1 : (N.kh ? *N.kh : -1)) : std::string();
+    std::string lbGuid;
+    int curLb = E->loadBegins(lbGuid);
+    if (N.addr && curLb > N.hldReloadSeq)
+    {
+        N.hldReloadSeq = curLb;
+        N.hldReloadPend = true;
+        N.sxLd = true;
+        N.sv.reset();
+        ++N.wpGen;
+    }
     Id pw = pawn();
     if (!valid(pw))
+    {
+        if (N.addr && !N.lostPawn)
+        {
+            N.lostPawn = true;
+            N.lostPawnAt = t;
+        }
         return;
+    }
     if (!N.path)
         N.path = n7Path();
     if (!N.addr)
@@ -2798,18 +2887,31 @@ void n7Host()
         N.addr = pw;
         N.pend = t;
         N.first = true;
+        N.lostPawn = false;
+        N.lostPawnAt = -1e9;
+        N.hldReloadSeq = curLb;
+        N.hldReloadPend = false;
     }
-    else if (pw != *N.addr)
+    else if (pw != *N.addr || (N.lostPawn && (N.hldReloadPend || (t - N.lostPawnAt) >= 0.8)))
     {
         N.addr = pw;
         N.pend = t;
         N.first = false;
+        N.lostPawn = false;
+        N.lostPawnAt = -1e9;
+        N.hldReloadSeq = curLb;
+        N.hldReloadPend = false;
         N.sxLd = true;
         N.sv.reset();
         N.hsvKhT = -1;
         N.hsvSigT.reset();
         N.hsvAt = -1;
         ++N.wpGen;
+    }
+    else if (N.lostPawn)
+    {
+        N.lostPawn = false;
+        N.lostPawnAt = -1e9;
     }
     if (N.pend && t >= *N.pend + 11 && !Q.rbCheckPending && qlSettled())
     {

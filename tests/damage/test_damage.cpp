@@ -55,6 +55,8 @@ bool TAKEOK = true;
 bool PARKED = false, CINE = false, CINEFZ = false;
 m01::Dmg DMG;
 std::map<std::string, std::function<void()>> ROWS;
+std::map<std::string, x0::Rate> ROWRATES;
+int IO_URGENT_MD = 0;
 std::map<std::string, x0::Producer> TAGS;
 std::vector<std::pair<void (*)(), std::string>> INITS;
 bool LOGON = false;
@@ -879,13 +881,16 @@ bool own_tag(Mod, std::string_view tag, Producer p)
     TAGS[std::string(tag)] = std::move(p);
     return true;
 }
-int every(Mod, const char *name, Rate, std::function<void()> fn)
+int every(Mod, const char *name, Rate r, std::function<void()> fn)
 {
     ROWS[name] = std::move(fn);
+    ROWRATES[name] = r;
     return 1;
 }
-void io_urgent(const char *)
+void io_urgent(const char *tag)
 {
+    if (tag && std::string(tag) == "md_out")
+        IO_URGENT_MD++;
 }
 int hook(Mod, const wchar_t *, bool, std::function<void(const Ref &)> fn)
 {
@@ -1495,10 +1500,10 @@ int main(int argc, char **argv)
         X1["MD"] = "502,424242,35,1,1.5,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
         ROWS["md"]();
         bool envBehindRej = (mdCalls == 1);
-        // Upward +400cm at 10m -> rejected (asymmetric Z)
+        // Upward +700cm at 10m -> rejected (> 600cm human coneFloor, asymmetric Z)
         W[npc].x = 1000.0;
         W[npc].y = 0.0;
-        W[npc].z = 400.0;
+        W[npc].z = 700.0;
         X1["MD"] = "503,424242,35,1,1.5,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,501";
         ROWS["md"]();
         bool envUpRej = (mdCalls == 1);
@@ -1775,7 +1780,7 @@ int main(int argc, char **argv)
                "R3.1 #10: downed move_off calls StopMovementImmediately and lifeGuard re-freezes on mm!=0 or vel>5");
         }
 
-        // R3.1 #11: Host md_env raises cone floor to 450cm for non-human mutants while keeping humans at 250cm
+        // R5.1: Host md_env uses widened cone floors (800cm mutant, 600cm human) and 0.18*tPos scaling
         {
             ROLE = "host";
             NVIEWS = 1;
@@ -1805,36 +1810,69 @@ int main(int argc, char **argv)
             SNAP.shots = "701;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
             ROWS["shotsIn"]();
             SNAP.shots.clear();
-            // Mutant at 10m forward, 404cm lateral -> accepted (<= 450cm mutant floor)
+            // Mutant at 10m forward, 750cm lateral -> accepted (<= 800cm mutant floor)
             W[snork].x = 1000.0;
-            W[snork].y = 404.0;
+            W[snork].y = 750.0;
             W[snork].z = 0.0;
             X1["MD"] = "701,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
             ROWS["md"]();
             bool mutLatOk = (mdCalls == 1);
-            // Mutant at 10m forward, +400cm upward leap -> accepted (<= 450cm mutant floor)
+            // Mutant at 10m forward, +750cm upward leap -> accepted (<= 800cm mutant floor)
             W[snork].x = 1000.0;
             W[snork].y = 0.0;
-            W[snork].z = 400.0;
+            W[snork].z = 750.0;
             X1["MD"] = "702,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
             ROWS["md"]();
             bool mutUpOk = (mdCalls == 2);
-            // Mutant at 10m forward, 460cm lateral -> rejected (> 450cm)
+            // Mutant at 10m forward, 820cm lateral -> rejected (> 800cm)
             W[snork].x = 1000.0;
-            W[snork].y = 460.0;
+            W[snork].y = 820.0;
             W[snork].z = 0.0;
             X1["MD"] = "703,555777,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
             ROWS["md"]();
             bool mutFarRej = (mdCalls == 2);
-            // Human at 10m forward, 300cm lateral -> rejected (> 250cm human floor)
+            // Human at 10m forward, 550cm lateral -> accepted (<= 600cm human floor)
             W[npc].x = 1000.0;
-            W[npc].y = 300.0;
+            W[npc].y = 550.0;
             W[npc].z = 0.0;
             X1["MD"] = "704,424242,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
             ROWS["md"]();
-            bool humLatRej = (mdCalls == 2);
-            ck(mutLatOk && mutUpOk && mutFarRej && humLatRej, "R3.1 #11: host md_env accepts mutant within 450cm cone "
-                                                              "(lat/up) and rejects mutant>450cm / human>250cm");
+            bool humLatOk = (mdCalls == 3);
+            // Human at 10m forward, 620cm lateral -> rejected (> 600cm human floor)
+            W[npc].x = 1000.0;
+            W[npc].y = 620.0;
+            W[npc].z = 0.0;
+            X1["MD"] = "705,424242,30,0,0,0,0,6,2,1,0,0,0,0,0,0,0,0,jnt_spine_02,701";
+            ROWS["md"]();
+            bool humLatRej = (mdCalls == 3);
+            ck(mutLatOk && mutUpOk && mutFarRej && humLatOk && humLatRej,
+               "R5.1: host md_env accepts mutant<=800cm (lat/up) and human<=600cm, rejects mutant>800cm / human>600cm");
+        }
+
+        // R5.1: mdSend runs at Rate::frame on Client, drains MDQ immediately, fires io_urgent("md_out")
+        {
+            bool hasRow = ROWS.count("mdSend") && ROWRATES["mdSend"] == x0::Rate::frame;
+            ROLE = "client";
+            PEER.state = x0::Peer::up;
+            FL["meleesync"] = x0::Val::I(1);
+            NOW = 370.0;
+            MDQ.clear();
+            IO_URGENT_MD = 0;
+            ROWS["mdSend"]();
+            bool idleNoUrgent = (IO_URGENT_MD == 0);
+            s2m::damage::MdHit mh{};
+            mh.uid = 424242;
+            mh.f[0] = 35.0;
+            mh.ty = 6;
+            mh.src = 2;
+            mh.bone = "jnt_spine_02";
+            MDQ.push_back(mh);
+            ROWS["mdSend"]();
+            bool drained = MDQ.empty() && IO_URGENT_MD == 1;
+            std::string mdWire = TAGS["MD"]();
+            bool wireHasHit = mdWire.rfind("#MD:", 0) == 0 && mdWire.find(",424242,") != std::string::npos;
+            ck(hasRow && idleNoUrgent && drained && wireHasHit,
+               "R5.1: mdSend registered at Rate::frame drains client MDQ and triggers io_urgent(md_out)");
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

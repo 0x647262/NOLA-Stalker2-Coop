@@ -666,7 +666,9 @@ EXP bool SteamAPI_ISteamNetworkingUtils_SetConfigValue(void *, int eValue, int e
     ctr.cfg_calls++;
     ctr.cfg_last_scope = eScopeType;
     ctr.cfg_last_type = eDataType;
-    if (eValue == 11)
+    if (eValue == 10)
+        ctr.cfg_send_rate_min = v;
+    else if (eValue == 11)
         ctr.cfg_send_rate_max = v;
     else if (eValue == 9)
         ctr.cfg_send_buf_size = v;

@@ -880,14 +880,17 @@ struct Link::Impl
         {
             if (api.SetConfigValue)
             {
+                int32_t rate_min = SDR_SEND_RATE_MIN_BPS;
                 int32_t rate_max = SDR_SEND_RATE_MAX_BPS;
                 int32_t buf_sz = SDR_SEND_BUFFER_SIZE_B;
+                bool ok_min = api.SetConfigValue(nu, NET_CFG_SEND_RATE_MIN, NET_CFG_SCOPE_GLOBAL, 0, NET_CFG_TYPE_INT32,
+                                                 &rate_min);
                 bool ok_rate = api.SetConfigValue(nu, NET_CFG_SEND_RATE_MAX, NET_CFG_SCOPE_GLOBAL, 0,
                                                   NET_CFG_TYPE_INT32, &rate_max);
                 bool ok_buf = api.SetConfigValue(nu, NET_CFG_SEND_BUFFER_SIZE, NET_CFG_SCOPE_GLOBAL, 0,
                                                  NET_CFG_TYPE_INT32, &buf_sz);
-                say(fmt("steam.net_cfg send_rate_max=%d send_buf=%d ok=%d", rate_max, buf_sz,
-                        (ok_rate && ok_buf) ? 1 : 0));
+                say(fmt("steam.net_cfg send_rate_min=%d send_rate_max=%d send_buf=%d ok=%d", rate_min, rate_max, buf_sz,
+                        (ok_min && ok_rate && ok_buf) ? 1 : 0));
             }
             api.InitRelay(nu);
         }

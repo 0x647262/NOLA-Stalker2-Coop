@@ -37,6 +37,7 @@ struct FakeCounters
     uint64_t closes;
     uint64_t relay_init;
     uint64_t cfg_calls;
+    int32_t cfg_send_rate_min;
     int32_t cfg_send_rate_max;
     int32_t cfg_send_buf_size;
     int32_t cfg_last_scope;
