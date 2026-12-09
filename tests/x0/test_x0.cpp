@@ -5,6 +5,7 @@
 #include "tables_check.h"
 #include "nola_diag.h"
 #include "nola_hash.h"
+#include "nola_parse.h"
 #include <Windows.h>
 #include <algorithm>
 #include <cstdio>
@@ -1419,6 +1420,52 @@ static void t_modsub()
           "modsub vault restore archive only scheduled when apply succeeds");
 }
 
+static void t_parse()
+{
+    int64_t i64 = 77;
+    check(nola::parse_i64("0", i64) && i64 == 0, "parse_i64 zero");
+    check(nola::parse_i64("42", i64) && i64 == 42, "parse_i64 positive");
+    check(nola::parse_i64("-1234567890123", i64) && i64 == -1234567890123LL, "parse_i64 negative");
+    check(nola::parse_i64("9223372036854775807", i64) && i64 == INT64_MAX, "parse_i64 INT64_MAX");
+    check(nola::parse_i64("-9223372036854775808", i64) && i64 == INT64_MIN, "parse_i64 INT64_MIN");
+    i64 = 99;
+    check(!nola::parse_i64("", i64) && i64 == 99, "parse_i64 empty");
+    check(!nola::parse_i64("12abc", i64) && i64 == 99, "parse_i64 trailing garbage preserves out");
+    check(!nola::parse_i64(" 12", i64) && i64 == 99, "parse_i64 leading space");
+    check(!nola::parse_i64("+12", i64) && i64 == 99, "parse_i64 leading plus");
+    check(!nola::parse_i64("12 ", i64) && i64 == 99, "parse_i64 trailing space");
+    check(!nola::parse_i64("9223372036854775808", i64) && i64 == 99, "parse_i64 overflow positive");
+    check(!nola::parse_i64("-9223372036854775809", i64) && i64 == 99, "parse_i64 overflow negative");
+    check(!nola::parse_i64("abc", i64) && i64 == 99, "parse_i64 non-numeric");
+    check(!nola::parse_i64("-", i64) && i64 == 99, "parse_i64 bare minus");
+
+    int32_t i32 = 77;
+    check(nola::parse_i32("0", i32) && i32 == 0, "parse_i32 zero");
+    check(nola::parse_i32("-42", i32) && i32 == -42, "parse_i32 negative");
+    check(nola::parse_i32("2147483647", i32) && i32 == INT32_MAX, "parse_i32 INT32_MAX");
+    check(nola::parse_i32("-2147483648", i32) && i32 == INT32_MIN, "parse_i32 INT32_MIN");
+    i32 = 55;
+    check(!nola::parse_i32("", i32) && i32 == 55, "parse_i32 empty");
+    check(!nola::parse_i32("12abc", i32) && i32 == 55, "parse_i32 trailing garbage preserves out");
+    check(!nola::parse_i32(" 12", i32) && i32 == 55, "parse_i32 leading space");
+    check(!nola::parse_i32("2147483648", i32) && i32 == 55, "parse_i32 overflow positive");
+    check(!nola::parse_i32("-2147483649", i32) && i32 == 55, "parse_i32 overflow negative");
+    check(!nola::parse_i32("xyz", i32) && i32 == 55, "parse_i32 non-numeric");
+
+    double f64 = 7.5;
+    check(nola::parse_f64("0", f64) && f64 == 0.0, "parse_f64 zero");
+    check(nola::parse_f64("12.5", f64) && f64 == 12.5, "parse_f64 decimal");
+    check(nola::parse_f64("-3.25", f64) && f64 == -3.25, "parse_f64 negative");
+    check(nola::parse_f64("1.5e-2", f64) && f64 == 0.015, "parse_f64 scientific");
+    f64 = 3.5;
+    check(!nola::parse_f64("", f64) && f64 == 3.5, "parse_f64 empty");
+    check(!nola::parse_f64("12.5abc", f64) && f64 == 3.5, "parse_f64 trailing garbage preserves out");
+    check(!nola::parse_f64(" 1.5", f64) && f64 == 3.5, "parse_f64 leading space");
+    check(!nola::parse_f64("+1.5", f64) && f64 == 3.5, "parse_f64 leading plus");
+    check(!nola::parse_f64("1e999", f64) && f64 == 3.5, "parse_f64 overflow");
+    check(!nola::parse_f64("notanumber", f64) && f64 == 3.5, "parse_f64 non-numeric");
+}
+
 int main(int argc, char** argv)
 {
     std::wstring dir = tmpdir();
@@ -1433,6 +1480,7 @@ int main(int argc, char** argv)
     t_log();
     t_diag();
     t_hash();
+    t_parse();
     t_bye_and_reset();
     t_w43_parser_and_idx();
     t_sched();

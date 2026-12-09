@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_parse.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -160,7 +161,9 @@ namespace qobj
         {
             if (f[3].empty() || f[3].size() > 2) return false;
             for (char c : f[3]) if (c < '0' || c > '9') return false;
-            o.st = std::stoi(f[3]);
+            int32_t st = 0;
+            if (!nola::parse_i32(f[3], st)) return false;
+            o.st = st;
         }
         o.hid = v[0];
         o.en = v[1];

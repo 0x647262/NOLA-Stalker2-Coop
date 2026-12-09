@@ -1,5 +1,6 @@
 #include "s2m_world.h"
 #include "nola_diag.h"
+#include "nola_strmap.h"
 #include "nola_time.h"
 
 #include <algorithm>
@@ -77,7 +78,7 @@ uint64_t ref_key(Ref r)
 struct WorldAux
 {
     std::unordered_map<uint64_t, DobjCacheEnt> dobj_cache;
-    const std::unordered_map<std::string, Ref>* scan_by_name = nullptr;
+    const nola::StrMap<Ref>* scan_by_name = nullptr;
     std::optional<std::string> door_wkey;
     std::optional<std::string> door_level;
     std::optional<std::string> ien_wkey;
@@ -94,9 +95,9 @@ WorldAux& aux_of(const World* w) { return world_aux_map()[w]; }
 
 struct ByNameScope
 {
-    const std::unordered_map<std::string, Ref>*& slot;
-    const std::unordered_map<std::string, Ref>* prev;
-    ByNameScope(const std::unordered_map<std::string, Ref>*& s, const std::unordered_map<std::string, Ref>* p) : slot(s), prev(s) { slot = p; }
+    const nola::StrMap<Ref>*& slot;
+    const nola::StrMap<Ref>* prev;
+    ByNameScope(const nola::StrMap<Ref>*& s, const nola::StrMap<Ref>* p) : slot(s), prev(s) { slot = p; }
     ~ByNameScope() { slot = prev; }
 };
 
@@ -724,9 +725,9 @@ void World::door_tick()
         }
     }
     std::vector<std::pair<std::string, std::string>> ents;
-    std::unordered_set<std::string> have;
+    nola::StrSet have;
     std::vector<std::pair<std::string, char>> lents;
-    std::unordered_set<std::string> lhave;
+    nola::StrSet lhave;
     bool lon = lock_on();
     std::string rem;
     if (mc_on() ? rem_merge("O", rem, vm_o_, true) : env_.remote("O", rem))
@@ -1345,7 +1346,7 @@ void World::dobj_receive(double now)
     };
     bool indexed = false;
     std::vector<RecvEnt> rentries;
-    std::unordered_map<std::string, size_t> rby_key;
+    nola::StrMap<size_t> rby_key;
     auto ensure_index = [&]() {
         if (indexed) return;
         indexed = true;
@@ -1523,7 +1524,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen>& cur, double now, const V
     }
     int need = fast ? (int)env_.flag("dobjfmiss", 1) : (int)env_.flag("dobjmiss", 3);
     auto& aux = aux_of(this);
-    std::unordered_map<std::string, Ref> poll_by_name;
+    nola::StrMap<Ref> poll_by_name;
     bool poll_indexed = false;
     for (auto it = B.miss.begin(); it != B.miss.end();)
     {
@@ -1590,7 +1591,7 @@ void World::dobj_scan(double now, const Vec3& lpos, double r2)
     auto& cache = aux.dobj_cache;
     double t0 = env_.now();
     std::map<std::string, DSeen> cur;
-    std::unordered_map<std::string, Ref> by_name;
+    nola::StrMap<Ref> by_name;
     int n_all = 0, n_w = 0;
     std::vector<Ref> all;
     env_.list_class("DestructibleObject", all);
@@ -1917,7 +1918,7 @@ void World::ien_receive(double now)
         else ++it;
     }
     std::string rem;
-    std::unordered_set<std::string> bhave;
+    nola::StrSet bhave;
     bool got_rem = mc_on() ? rem_merge("P", rem, vm_p_, false) : env_.remote("P", rem);
     for (auto& ent : split_nonempty(got_rem ? rem : std::string(), '|'))
     {

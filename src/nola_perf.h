@@ -4,13 +4,14 @@
 //
 // Scope has zero overhead when nola::diag::enabled() is false (one relaxed atomic load).
 #include "nola_diag.h"
+#include "nola_strmap.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,11 +32,12 @@ namespace nola::perf
             return r;
         }
 
-        void add(const char* name, double ms)
+        void add(std::string_view name, double ms)
         {
-            if (!name) return;
             std::lock_guard<std::mutex> g(mu_);
-            auto& r = m_[name];
+            auto it = m_.find(name);
+            if (it == m_.end()) it = m_.emplace(std::string(name), Row{}).first;
+            auto& r = it->second;
             ++r.n;
             r.ms += ms;
             if (ms > r.mx) r.mx = ms;
@@ -54,7 +56,7 @@ namespace nola::perf
 
       private:
         std::mutex mu_;
-        std::unordered_map<std::string, Row> m_;
+        nola::StrMap<Row> m_;
     };
 
     class Scope

@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_parse.h"
 #include <cstdint>
 #include <cstdio>
 #include <tuple>
@@ -85,9 +86,10 @@ namespace x0::hot::logic
         Kept r;
         if (s.substr(0, 3) != "v1 ") return r;
         size_t e = s.find('\n');
-        std::string head(s.substr(3, e == std::string_view::npos ? std::string_view::npos : e - 3));
-        if (head.empty() || head.size() > 18 || head.find_first_not_of("0123456789") != std::string::npos) return r;
-        r.seq = std::stoll(head);
+        std::string_view head = s.substr(3, e == std::string_view::npos ? std::string_view::npos : e - 3);
+        int64_t seq = 0;
+        if (head.empty() || head.size() > 18 || head.find_first_not_of("0123456789") != std::string_view::npos || !nola::parse_i64(head, seq)) return r;
+        r.seq = seq;
         r.ok = true;
         while (e != std::string_view::npos)
         {
@@ -147,13 +149,22 @@ namespace x0::hot::logic
         for (auto& l : k.keys)
         {
             auto p = qix_split(l);
-            try
+            if (p[0] == "B" && p.size() == 2) x.based = p[1] == "1";
+            else if (p[0] == "S" && p.size() == 4)
             {
-                if (p[0] == "B" && p.size() == 2) x.based = p[1] == "1";
-                else if (p[0] == "S" && p.size() == 4) x.sent.emplace_back(p[1], std::stod(p[2]), std::stoi(p[3]));
-                else if (p[0] == "O" && p.size() == 3) x.out.emplace_back(p[1], p[2] != "-", p[2] == "-" ? 0.0 : std::stod(p[2]));
+                double at = 0.0;
+                int32_t n = 0;
+                if (nola::parse_f64(p[2], at) && nola::parse_i32(p[3], n)) x.sent.emplace_back(p[1], at, n);
             }
-            catch (...) {}
+            else if (p[0] == "O" && p.size() == 3)
+            {
+                if (p[2] == "-") x.out.emplace_back(p[1], false, 0.0);
+                else
+                {
+                    double t = 0.0;
+                    if (nola::parse_f64(p[2], t)) x.out.emplace_back(p[1], true, t);
+                }
+            }
         }
         return x;
     }
@@ -180,8 +191,9 @@ namespace x0::hot::logic
     inline long long cur_gen()
     {
         std::string g = env_get(env_name("GEN"));
-        if (g.empty() || g.size() > 9 || g.find_first_not_of("0123456789") != std::string::npos) return 0;
-        return std::stoll(g);
+        int64_t v = 0;
+        if (g.empty() || g.size() > 9 || g.find_first_not_of("0123456789") != std::string::npos || !nola::parse_i64(g, v)) return 0;
+        return v;
     }
 
     inline bool slot_matches(const void* at_slot, const void* f, int idx) { return f != nullptr && idx >= 0 && at_slot == f; }
@@ -202,7 +214,8 @@ namespace x0::hot::logic
         std::string o = env_get(n);
         size_t e = o.find('\n');
         if (e == std::string_view::npos || e == 0 || e > 9 || o.find_first_not_of("0123456789") < e) return {};
-        if (std::stoll(o.substr(0, e)) >= cur_gen()) return {};
+        int64_t gen = 0;
+        if (!nola::parse_i64(std::string_view(o).substr(0, e), gen) || gen >= cur_gen()) return {};
         ::SetEnvironmentVariableA(n.c_str(), nullptr);
         return o.substr(e + 1);
     }

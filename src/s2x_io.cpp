@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "s2x_fr.h"
 #include "nola_diag.h"
+#include "nola_utf.h"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -40,22 +41,8 @@ namespace x0
 
 namespace x0::in
 {
-    std::string w2u(std::wstring_view w)
-    {
-        if (w.empty()) return {};
-        int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-        std::string s(n, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
-        return s;
-    }
-    std::wstring u2w(std::string_view s)
-    {
-        if (s.empty()) return {};
-        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-        std::wstring w(n, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-        return w;
-    }
+    std::string w2u(std::wstring_view w) { return nola::utf::w2u(w); }
+    std::wstring u2w(std::string_view s) { return nola::utf::u2w(s); }
 
     LogSink& log_sink()
     {
@@ -774,7 +761,7 @@ namespace x0
 
     void log(LogLevel lvl, std::string_view text) { emit_line(lvl, text, false); }
     void log(std::string_view text) { emit_line(LogLevel::Info, text, false); }
-    void logf(LogLevel lvl, const char* fmt, ...)
+    void logf(LogLevel lvl, _Printf_format_string_ const char* fmt, ...)
     {
         if (!should_format(lvl)) return;
         va_list a;
@@ -782,7 +769,7 @@ namespace x0
         vlogf_to(lvl, {}, 0.0, fmt, a);
         va_end(a);
     }
-    void logf(const char* fmt, ...)
+    void logf(_Printf_format_string_ const char* fmt, ...)
     {
         if (!should_format(LogLevel::Info)) return;
         va_list a;
@@ -794,11 +781,13 @@ namespace x0
     {
         if (!should_format(lvl)) return;
         static std::mutex g_everyMu;
-        static std::unordered_map<std::string, std::pair<double, int>> m;
+        static nola::StrMap<std::pair<double, int>> m;
         int dropped = 0;
         {
             std::lock_guard<std::mutex> lk(g_everyMu);
-            auto& e = m[std::string(key)];
+            auto it = m.find(key);
+            if (it == m.end()) it = m.emplace(std::string(key), std::pair<double, int>{0.0, 0}).first;
+            auto& e = it->second;
             double t = now();
             if (e.first != 0 && t - e.first < secs) { ++e.second; return; }
             dropped = e.second;
@@ -812,7 +801,7 @@ namespace x0
     {
         log_every(LogLevel::Info, key, secs, text);
     }
-    void log_everyf(LogLevel lvl, std::string_view key, double secs, const char* fmt, ...)
+    void log_everyf(LogLevel lvl, std::string_view key, double secs, _Printf_format_string_ const char* fmt, ...)
     {
         if (!should_format(lvl)) return;
         va_list a;

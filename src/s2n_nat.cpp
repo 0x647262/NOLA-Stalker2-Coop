@@ -22,6 +22,7 @@
 #include "s2x_buildchk.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
+#include "nola_strmap.h"
 #include "nola_time.h"
 #include <algorithm>
 #include <atomic>
@@ -351,20 +352,7 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return false; }
     }
 
-    struct WStrHash
-    {
-        using is_transparent = void;
-        size_t operator()(std::wstring_view s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-        size_t operator()(const std::wstring& s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-        size_t operator()(const wchar_t* s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-    };
-    struct WStrEq
-    {
-        using is_transparent = void;
-        bool operator()(std::wstring_view a, std::wstring_view b) const noexcept { return a == b; }
-    };
-
-    std::unordered_map<void*, std::unordered_map<std::wstring, UFunction*, WStrHash, WStrEq>> g_fn;
+    std::unordered_map<void*, nola::WStrMap<UFunction*>> g_fn;
     uint64_t g_reflGen = 1;
     auto fn_of(UObject* o, const wchar_t* name) -> UFunction*
     {
@@ -384,8 +372,8 @@ namespace
         int offset = 0;
         uint8_t kind = 0;
     };
-    std::unordered_map<void*, std::unordered_map<std::wstring, PropHit, WStrHash, WStrEq>> g_fnProps;
-    std::unordered_map<void*, std::unordered_map<std::wstring, PropHit, WStrHash, WStrEq>> g_clsProps;
+    std::unordered_map<void*, nola::WStrMap<PropHit>> g_fnProps;
+    std::unordered_map<void*, nola::WStrMap<PropHit>> g_clsProps;
     std::unordered_map<FProperty*, bool> g_boolProps;
     uint64_t g_propLookups = 0, g_propHits = 0, g_propMisses = 0;
     std::map<std::string, int> g_propMissWho;
@@ -1517,8 +1505,10 @@ namespace
     }
     auto comps_of(UObject* a, const wchar_t* clsPath, std::vector<UObject*>& out) -> void
     {
-        static std::unordered_map<std::wstring, WRef> clsCache;
-        auto& cr = clsCache[clsPath];
+        static nola::WStrMap<WRef> clsCache;
+        auto it = clsCache.find(std::wstring_view(clsPath));
+        if (it == clsCache.end()) it = clsCache.emplace(std::wstring(clsPath), WRef{}).first;
+        auto& cr = it->second;
         UObject* cls = cr.get();
         if (!cls) { cls = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, clsPath); cr.set(cls); }
         if (!cls) return;
@@ -1660,7 +1650,7 @@ namespace
         return p ? (int)c.b[p->GetOffset_Internal()] : def;
     }
     auto anim_of(UObject* comp) -> UObject* { return comp ? c_obj(comp, STR("GetAnimInstance")) : nullptr; }
-    std::unordered_map<void*, std::unordered_map<std::wstring, int, WStrHash, WStrEq>> g_off168;
+    std::unordered_map<void*, nola::WStrMap<int>> g_off168;
     auto off_of(UObject* o, const wchar_t* n) -> int
     {
         UClass* c = o ? o->GetClassPrivate() : nullptr;
@@ -2004,7 +1994,7 @@ namespace
         if (!ok) { delete g_foDet; g_foDet = nullptr; g_foTramp = 0; }
     }
 
-    std::unordered_map<std::wstring, WRef> g_assets;
+    nola::WStrMap<WRef> g_assets;
     int g_assetMiss = 0, g_assetReload = 0, g_assetRooted = 0;
     auto find_asset(const std::wstring& path) -> UObject*
     {
@@ -2026,7 +2016,7 @@ namespace
         r.set(o);
         return o;
     }
-    std::unordered_set<std::wstring> g_assetNeg;
+    nola::WStrSet g_assetNeg;
     auto find_asset_once(const std::wstring& path) -> UObject*
     {
         if (g_assetNeg.count(path)) return nullptr;
@@ -2469,7 +2459,7 @@ namespace
         return k.rfind("WeaponInHandsMesh", 0) == 0 || k.rfind("SkeletalMeshComponent", 0) == 0 || k.rfind("CharacterMesh0", 0) == 0;
     }
     auto body_key(const std::string& k) -> bool { return k.rfind("CharacterMesh0", 0) == 0; }
-    std::unordered_map<std::string, WRef> g_hostSkel;
+    nola::StrMap<WRef> g_hostSkel;
     auto host_skel(const std::string& mesh) -> UObject*
     {
         if (mesh.empty()) return nullptr;
@@ -4738,9 +4728,9 @@ namespace
         std::unordered_map<int32_t, UObject*> byUid;
         std::unordered_map<int32_t, std::vector<UObject*>> byUidAll;
         std::unordered_map<int32_t, uint32_t> byUidGen;
-        std::unordered_map<std::string, UObject*> byQg;
-        std::unordered_map<std::string, std::pair<int32_t, uint32_t>> rowQg;
-        std::unordered_map<std::string, double> hq;
+        nola::StrMap<UObject*> byQg;
+        nola::StrMap<std::pair<int32_t, uint32_t>> rowQg;
+        nola::StrMap<double> hq;
         int fdRows = 0;
         int qgAdopt = 0, qgAdoptW = 0, qgRowsRx = 0, qgTwin = 0, qgListed = 0, qgPendSkip = 0, qgWait = 0, qgKeep = 0;
         std::unordered_set<UObject*> idxList;

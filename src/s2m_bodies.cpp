@@ -339,6 +339,7 @@ namespace s2m_armor
 #include "nola_diag.h"
 #include "nola_math.h"
 #include "nola_seh.h"
+#include "nola_strmap.h"
 #include "nola_time.h"
 
 #include <array>
@@ -393,12 +394,12 @@ namespace
     int g_shN[x0::kMaxClients] = {};
     bool g_inv = false;
     bool multi() { return x0::max_clients() > 1; }
-    std::string lf_quote(const std::string& s)
+    std::string lf_quote(std::string_view s)
     {
         bool need = s.empty();
         for (unsigned char c : s)
             if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=') { need = true; break; }
-        if (!need) return s;
+        if (!need) return std::string(s);
         std::string out;
         out.reserve(s.size() + 2);
         out += '"';
@@ -420,7 +421,7 @@ namespace
     void LOG_LVL(uint8_t lv, const std::string& s) { LOG(static_cast<x0::LogLevel>(lv), s); }
     const lg::Ctx C{&FL, &FS, &LOG, &LOG_LVL};
 
-    std::wstring W(const std::string& s)
+    std::wstring W(std::string_view s)
     {
         std::wstring o;
         size_t i = 0;
@@ -566,9 +567,9 @@ namespace
         return Call(c, L"K2_AttachToComponent").o(L"Parent", parent).n(L"SocketName", ws.c_str()).i(L"LocationRule", 2).i(L"RotationRule", 2).i(L"ScaleRule", 2).b(L"bWeldSimulatedBodies", false).run();
     }
 
-    std::unordered_map<std::string, Ref> g_seqs;
-    std::unordered_set<std::string> g_paMiss;
-    Ref asset(const std::string& path)
+    nola::StrMap<Ref> g_seqs;
+    nola::StrSet g_paMiss;
+    Ref asset(std::string_view path)
     {
         std::wstring w = W(path);
         Ref a = x0::find_path(w.c_str());
@@ -578,12 +579,13 @@ namespace
         if (!valid(a)) a = x0::find_path(w.c_str());
         return valid(a) ? a : Ref{};
     }
-    Ref seq_asset(const std::string& key, const std::string& path)
+    Ref seq_asset(std::string_view key, std::string_view path)
     {
         auto it = g_seqs.find(key);
         if (it != g_seqs.end() && valid(it->second)) return it->second;
         Ref q = asset(path);
-        g_seqs[key] = q;
+        if (it != g_seqs.end()) it->second = q;
+        else g_seqs.emplace(std::string(key), q);
         return q;
     }
 
@@ -641,7 +643,7 @@ namespace
         int tgtCrouchN = 0;
         std::optional<double> spawnAt;
         bool hasBefore = false;
-        std::unordered_set<std::string> before;
+        nola::StrSet before;
         std::string pendSeen;
         int asks = 0;
         std::optional<int> rounds;
@@ -668,7 +670,7 @@ namespace
         std::optional<lg::PupPos> pmW;
         bool nsYaw = false;
         bool broken = false;
-        std::unordered_set<std::string> bad;
+        nola::StrSet bad;
         std::optional<double> pfH;
         std::string paFace;
         std::optional<std::string> paSt;
@@ -809,7 +811,7 @@ namespace
     {
         bool reg = false;
         double next = 0;
-        std::unordered_set<std::string> seen;
+        nola::StrSet seen;
         int nseen = 0;
         std::map<std::string, std::vector<double>> kill;
         std::map<std::string, double> cap;
@@ -1957,14 +1959,18 @@ namespace
     }
 
     Ref pa_asset(const std::string& rel);
-    Ref seq_asset(const std::string& full)
+    Ref seq_asset(std::string_view full)
     {
         auto it = g_seqs.find(full);
         if (it != g_seqs.end() && valid(it->second)) return it->second;
         if (g_paMiss.count(full)) return Ref{};
         Ref q = asset(full);
-        if (valid(q)) g_seqs[full] = q;
-        else { g_paMiss.insert(full); LOG("body.anim_clip ok=0 path=" + lf_quote(full)); }
+        if (valid(q))
+        {
+            if (it != g_seqs.end()) it->second = q;
+            else g_seqs.emplace(std::string(full), q);
+        }
+        else { g_paMiss.emplace(full); LOG("body.anim_clip ok=0 path=" + lf_quote(full)); }
         return q;
     }
     bool wrl_play(Body& P, double at)

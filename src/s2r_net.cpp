@@ -2,6 +2,7 @@
 #include "s2r_net.h"
 #include "s2r_budget_logic.h"
 #include "nola_diag.h"
+#include "nola_strmap.h"
 
 #include <algorithm>
 #include <atomic>
@@ -3433,7 +3434,7 @@ namespace s2r
                 uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
                 int sx_win = proto::SX_WIN;
                 double sx_until = 0.0, sx_backoff = 0.0;
-                std::map<std::string, double> fwd;
+                nola::StrMap<double> fwd;
             };
             struct PreFrag
             {
@@ -3455,9 +3456,9 @@ namespace s2r
             std::function<void(int, const std::string&, bool)> view_bye;
             std::function<void(const Roster&)> publish;
             std::vector<Conn> c;
-            std::map<std::string, int> by_addr;
-            std::map<std::string, PreFrag> pre_frag;
-            std::map<std::string, double> refused;
+            nola::StrMap<int> by_addr;
+            nola::StrMap<PreFrag> pre_frag;
+            nola::StrMap<double> refused;
             std::string nonce;
             std::string sid;
             bool roster_dirty = true;
@@ -4027,14 +4028,14 @@ namespace s2r
                         {
                             size_t e = ns.find(',', s);
                             if (e == std::string::npos) e = ns.size();
-                            std::string hh = ns.substr(s, e - s);
+                            std::string_view hh(ns.data() + s, e - s);
                             s = e + 1;
                             if (hh.empty()) continue;
                             auto fi = j.fwd.find(hh);
                             if (fi != j.fwd.end() && now - fi->second < proto::APP_MIN_GAP) continue;
                             sk.clear();
                             sk.push_back('s');
-                            sk += hh;
+                            sk.append(hh);
                             for (auto& k : c)
                             {
                                 if (&k == &j || !k.used) continue;
@@ -4047,17 +4048,18 @@ namespace s2r
                                     pi = packed.emplace(sk, proto::pack(proto::T_APP, a->second)).first;
                                     if (nola::diag::enabled())
                                         nola::diag::note("P1|net|appcache|miss", "miss", p1_now(), [&] {
-                                            return "net.diag act=appcache_miss pid=" + std::to_string(k.pid) + " app=" + hh + " wire_b=" + std::to_string(pi->second.size());
+                                            return "net.diag act=appcache_miss pid=" + std::to_string(k.pid) + " app=" + std::string(hh) + " wire_b=" + std::to_string(pi->second.size());
                                         });
                                 }
                                 else if (nola::diag::enabled())
                                     nola::diag::note("P1|net|appcache|hit", "hit", p1_now(), [&] {
-                                        return "net.diag act=appcache_hit pid=" + std::to_string(k.pid) + " app=" + hh + " wire_b=" + std::to_string(pi->second.size());
+                                        return "net.diag act=appcache_hit pid=" + std::to_string(k.pid) + " app=" + std::string(hh) + " wire_b=" + std::to_string(pi->second.size());
                                     });
                                 if (proto::send_maybe_frag(pi->second, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
                                                            [&](const std::string& wdg) { return send(wdg, j.addr); }))
                                     ++app_fwd;
-                                j.fwd[hh] = now;
+                                if (fi != j.fwd.end()) fi->second = now;
+                                else j.fwd.emplace(std::string(hh), now);
                                 ++sent;
                                 break;
                             }

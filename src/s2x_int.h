@@ -1,5 +1,6 @@
 #pragma once
 #include "s2x.h"
+#include "nola_strmap.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -67,20 +68,12 @@ namespace x0::in
     };
     std::vector<FlagLine> parse_flags_text(std::string_view text);
 
-    struct StringHash
-    {
-        using is_transparent = void;
-        size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
-    };
-    struct StringEq
-    {
-        using is_transparent = void;
-        bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
-    };
+    using nola::StringHash;
+    using nola::StringEq;
 
     struct Flags
     {
-        std::unordered_map<std::string, FlagEnt, StringHash, StringEq> m;
+        nola::StrMap<FlagEnt> m;
         std::map<std::string, Val> own;
         std::map<std::string, Val> ad;
         std::string last_dup_sig;
@@ -153,9 +146,9 @@ namespace x0::in
             double at = 0;
         };
         int64_t n = 0, ack = 0, ins = 0;
-        std::unordered_map<std::string, Q> p;
+        nola::StrMap<Q> p;
         std::vector<std::pair<std::string, int64_t>> q;
-        std::unordered_map<std::string, double> seen;
+        nola::StrMap<double> seen;
         std::vector<Hold> hold;
         bool has_pid = false;
         std::string pid;

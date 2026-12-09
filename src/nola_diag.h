@@ -8,14 +8,15 @@
 // per-key summary at session end. The key map is capped at kMaxKeys: distinct
 // keys past the cap share an "overflow" bucket, so the summary stays bounded.
 // Thread-safe: game-thread items and relay-thread net items may both call it.
+#include "nola_strmap.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
-#include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -67,7 +68,7 @@ namespace nola::diag
         // First sighting and transitions always emit. Same key+cause emits at most once
         // per heartbeat window; the message builder runs only when a line is emitted.
         template <class F>
-        void note(const std::string& key, const std::string& cause, double now, F&& msg)
+        void note(std::string_view key, std::string_view cause, double now, F&& msg)
         {
             if (!enabled_.load(std::memory_order_relaxed)) return;
             enum class Mode { None, First, Trans, Heartbeat };
@@ -79,27 +80,36 @@ namespace nola::diag
             {
                 std::lock_guard<std::mutex> lk(mu_);
                 if (!enabled_.load(std::memory_order_relaxed)) return;
-                std::string k = key;
-                std::string c = cause;
-                if (!m_.count(k) && m_.size() + 1 >= kMaxKeys)
+                std::string_view c = cause;
+                auto it = m_.find(key);
+                if (it == m_.end())
                 {
-                    k = "overflow";
-                    c = "overflow";
+                    if (m_.size() + 1 >= kMaxKeys)
+                    {
+                        c = "overflow";
+                        it = m_.find(std::string_view("overflow"));
+                        if (it == m_.end())
+                            it = m_.emplace(std::string("overflow"), Entry{}).first;
+                    }
+                    else
+                    {
+                        it = m_.emplace(std::string(key), Entry{}).first;
+                    }
                 }
-                Entry& e = m_[k];
+                Entry& e = it->second;
                 ++e.total;
                 if (e.total == 1)
                 {
                     e.first = e.last = now;
-                    e.cause = c;
+                    e.cause.assign(c);
                     ++e.logged;
                     mode = Mode::First;
                     sink = sink_;
                 }
-                else if (c != e.cause)
+                else if (e.cause != c)
                 {
-                    was = e.cause;
-                    e.cause = c;
+                    was = std::move(e.cause);
+                    e.cause.assign(c);
                     e.last = now;
                     ++e.logged;
                     total = e.total;
@@ -179,13 +189,13 @@ namespace nola::diag
         }
 
       private:
-        static std::string qv(const std::string& s)
+        static std::string qv(std::string_view s)
         {
             if (s.empty()) return "\"\"";
             bool need = false;
             for (unsigned char c : s)
                 if (c <= ' ' || c == '"' || c == '\\') { need = true; break; }
-            if (!need) return s;
+            if (!need) return std::string(s);
             std::string o;
             o.reserve(s.size() + 2);
             o.push_back('"');
@@ -205,7 +215,7 @@ namespace nola::diag
         Sink sink_;
         Sink summary_sink_;
         std::atomic<bool> enabled_{false};
-        std::map<std::string, Entry> m_;
+        nola::StrMap<Entry> m_;
     };
 
     inline Gate& gate()
@@ -221,7 +231,7 @@ namespace nola::diag
     inline bool empty() { return gate().empty(); }
 
     template <class F>
-    inline void note(const std::string& key, const std::string& cause, double now, F&& msg)
+    inline void note(std::string_view key, std::string_view cause, double now, F&& msg)
     {
         gate().note(key, cause, now, std::forward<F>(msg));
     }

@@ -5,6 +5,7 @@
 #include "s2x_fr.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
+#include "nola_strmap.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -290,6 +291,7 @@ namespace s2m_quest
         struct QiTab
         {
             std::map<std::string, int> S;
+            nola::StrMap<int> S_idx;
             std::set<std::string> norm;
             std::map<std::string, double> skip;
             struct Pos
@@ -299,6 +301,11 @@ namespace s2m_quest
             };
             std::vector<Pos> pos;
             std::vector<std::string> list;
+            void set_S(const std::string& k, int v)
+            {
+                S[k] = v;
+                S_idx[k] = v;
+            }
         };
 
         struct D1Row
@@ -373,7 +380,7 @@ namespace s2m_quest
             bool hasS = false;
             for (auto& r : rows)
             {
-                if (r.key.size() >= 2 && r.key[0] == "S") { double v = 0; tonum(r.v, v); T.S[r.key[1]] = static_cast<int>(v); hasS = true; }
+                if (r.key.size() >= 2 && r.key[0] == "S") { double v = 0; tonum(r.v, v); T.set_S(r.key[1], static_cast<int>(v)); hasS = true; }
                 else if (r.key.size() >= 2 && r.key[0] == "norm") T.norm.insert(r.key[1]);
                 else if (r.key.size() >= 2 && r.key[0] == "skip") { double v = 0; tonum(r.v, v); T.skip[r.key[1]] = v; }
                 else if (r.key.size() >= 3 && r.key[0] == "pos")
@@ -505,7 +512,7 @@ namespace s2m_quest
             bool rowsLoaded = false;
             bool indexBuilt = false;
             std::vector<TrigRow> rows;
-            std::unordered_map<std::string, size_t> bySid;
+            nola::StrMap<size_t> bySid;
             std::vector<size_t> normRows, condRows;
             std::vector<uint8_t> insideIdx;
             std::vector<double> condReIdx;
@@ -1002,7 +1009,7 @@ namespace s2m_quest
             return true;
         }
 
-        const TrigRow* condRow(Trig& T, const std::string& sid)
+        const TrigRow* condRow(Trig& T, std::string_view sid)
         {
             auto& rows = trigRows(T);
             auto it = T.bySid.find(sid);
@@ -5150,7 +5157,7 @@ namespace s2m_quest
                             for (const auto& kv : hinv)
                             {
                                 keys.insert(kv.first);
-                                if (!T.S.count(kv.first)) T.S[kv.first] = std::max(1, kv.second);
+                                if (!T.S.count(kv.first)) T.set_S(kv.first, std::max(1, kv.second));
                             }
                             if (snap.has)
                             {
@@ -5179,7 +5186,7 @@ namespace s2m_quest
                 int cnt = 0;
                 if (authMode && host() && parseQiClaim(ent, seq, sid, cnt))
                 {
-                    if (!T.S.count(sid)) T.S[sid] = std::max(1, cnt);
+                    if (!T.S.count(sid)) T.set_S(sid, std::max(1, cnt));
                     Id pw = E->pawn();
                     int have = pw ? qiCount(pw, sid) : 0;
                     if (cnt > have) qmApply(T, Q, sid, cnt, "c" + seq, t);
@@ -5223,7 +5230,7 @@ namespace s2m_quest
                     for (const auto& s : liveQ)
                         if (!T.S.count(s))
                         {
-                            T.S[s] = 1;
+                            T.set_S(s, 1);
                             T.list.push_back(s);
                             nL = T.list.size();
                         }
@@ -6282,15 +6289,15 @@ namespace s2m_quest
     {
         if (!E) return false;
         QiTab* T = qiTab();
-        return T && T->S.count(std::string(sid)) > 0;
+        return T && T->S_idx.count(sid) > 0;
     }
     int qi_need(std::string_view sid)
     {
         if (!E) return 0;
         QiTab* T = qiTab();
         if (!T) return 0;
-        auto it = T->S.find(std::string(sid));
-        return it == T->S.end() ? 0 : it->second;
+        auto it = T->S_idx.find(sid);
+        return it == T->S_idx.end() ? 0 : it->second;
     }
     const std::vector<std::string>& qi_list()
     {

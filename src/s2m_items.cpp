@@ -6,6 +6,7 @@
 #include "s2m_equip_parse.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
+#include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
 
@@ -1338,11 +1339,13 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 for (char c : f[(size_t)i])
                     if (c < '0' || c > '9') return false;
             if (f[2].size() > 9 || f[3].size() > 9) return false;
+            int64_t nv = 0, totv = 0;
+            if (!nola::parse_i64(f[2], nv) || !nola::parse_i64(f[3], totv)) return false;
             kind = k.substr(0, 2);
             src = f[0];
             sid = f[1];
-            n = std::stoll(f[2]);
-            tot = std::stoll(f[3]);
+            n = nv;
+            tot = totv;
             who = f[4];
             return n > 0;
         }
@@ -7394,7 +7397,9 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
             size_t i = 2;
             while (i < t.size() && t[i] >= '0' && t[i] <= '9') ++i;
             if (i == 2 || i >= t.size() || t[i] != '~') return false;
-            num = std::stoll(t.substr(2, i - 2));
+            int64_t v = 0;
+            if (!nola::parse_i64(std::string_view(t).substr(2, i - 2), v)) return false;
+            num = v;
             at = i + 1;
             return true;
         }
@@ -7436,7 +7441,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                 if (lc != std::string::npos)
                 {
                     size_t jc = lc + 1;
-                    if (digitsAt(hs, jc) && jc == hs.size() && jc > lc + 1) cutRows = std::stoll(hs.substr(lc + 1));
+                    int64_t v = 0;
+                    if (digitsAt(hs, jc) && jc == hs.size() && jc > lc + 1 && nola::parse_i64(std::string_view(hs).substr(lc + 1), v)) cutRows = v;
                     hs.resize(lc);
                 }
             }
@@ -7478,7 +7484,8 @@ std::string ST() { return nola::time::st((long long)std::llround(E().wallSecs() 
                         size_t s1 = ++j;
                         if (digitsAt(B, j))
                         {
-                            bn = std::stoll(B.substr(s1, j - s1));
+                            int64_t v = 0;
+                            if (nola::parse_i64(std::string_view(B).substr(s1, j - s1), v)) bn = v;
                             if (j < B.size() && B[j] == ',')
                             {
                                 size_t s2 = ++j;

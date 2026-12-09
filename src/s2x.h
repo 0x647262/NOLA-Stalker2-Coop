@@ -7,6 +7,13 @@
 #include <string_view>
 #include <vector>
 #include "nola_loglevel.h"
+#ifdef _MSC_VER
+#include <sal.h>
+#else
+#ifndef _Printf_format_string_
+#define _Printf_format_string_
+#endif
+#endif
 
 namespace RC::Unreal
 {
@@ -54,11 +61,11 @@ namespace x0
 
     void log(std::string_view text);
     void log(LogLevel lvl, std::string_view text);
-    void logf(const char* fmt, ...);
-    void logf(LogLevel lvl, const char* fmt, ...);
+    void logf(_Printf_format_string_ const char* fmt, ...);
+    void logf(LogLevel lvl, _Printf_format_string_ const char* fmt, ...);
     void log_every(std::string_view key, double secs, std::string_view text);
     void log_every(LogLevel lvl, std::string_view key, double secs, std::string_view text);
-    void log_everyf(LogLevel lvl, std::string_view key, double secs, const char* fmt, ...);
+    void log_everyf(LogLevel lvl, std::string_view key, double secs, _Printf_format_string_ const char* fmt, ...);
     bool log_n(int& counter, int max, std::string_view text);
     bool log_n(LogLevel lvl, int& counter, int max, std::string_view text);
 

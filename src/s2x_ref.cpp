@@ -9,6 +9,7 @@
 #include "s2x_hot.h"
 #include "s2n_peframe.h"
 #include "nola_diag.h"
+#include "nola_strmap.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -251,22 +252,10 @@ namespace x0
 
     namespace
     {
-        struct WStringHash
-        {
-            using is_transparent = void;
-            size_t operator()(std::wstring_view s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-            size_t operator()(const std::wstring& s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-            size_t operator()(const wchar_t* s) const noexcept { return std::hash<std::wstring_view>{}(s); }
-        };
-        struct WStringEq
-        {
-            using is_transparent = void;
-            bool operator()(std::wstring_view a, std::wstring_view b) const noexcept { return a == b; }
-        };
         template <class V>
-        using WMap = std::unordered_map<std::wstring, V, WStringHash, WStringEq>;
+        using WMap = nola::WStrMap<V>;
         template <class V>
-        using SMap = std::unordered_map<std::string, V, x0::in::StringHash, x0::in::StringEq>;
+        using SMap = nola::StrMap<V>;
 
         struct AllEnt { std::vector<Ref> refs; double at = -1e9; };
         WMap<AllEnt>& all_cache()

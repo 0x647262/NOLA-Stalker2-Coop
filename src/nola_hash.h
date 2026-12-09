@@ -1,11 +1,14 @@
 #pragma once
 // Minimal XXH64 (streaming + one-shot) for the build ID and the mod-set digest.
 // Header-only so the adapter and any test can use it without a new TU.
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace nola::hash
 {
@@ -15,7 +18,6 @@ namespace nola::hash
     constexpr uint64_t P4 = 9650029242287828579ULL;
     constexpr uint64_t P5 = 2870177450012600261ULL;
 
-    inline uint64_t rotl64(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
     inline uint64_t read64(const void* p)
     {
         uint64_t v;
@@ -28,7 +30,7 @@ namespace nola::hash
         std::memcpy(&v, p, 4);
         return v;
     }
-    inline uint64_t round64(uint64_t acc, uint64_t input) { return rotl64(acc + input * P2, 31) * P1; }
+    inline uint64_t round64(uint64_t acc, uint64_t input) { return std::rotl(acc + input * P2, 31) * P1; }
     inline uint64_t merge64(uint64_t acc, uint64_t val) { return (acc ^ round64(0, val)) * P1 + P4; }
 
     class Xxh64
@@ -76,10 +78,12 @@ namespace nola::hash
                 mem_ = len;
             }
         }
+        void update(std::span<const uint8_t> data) { update(data.data(), data.size()); }
+        void update(std::string_view sv) { update(sv.data(), sv.size()); }
         uint64_t digest() const
         {
             uint64_t h;
-            if (total_ >= 32) h = rotl64(v1_, 1) + rotl64(v2_, 7) + rotl64(v3_, 12) + rotl64(v4_, 18);
+            if (total_ >= 32) h = std::rotl(v1_, 1) + std::rotl(v2_, 7) + std::rotl(v3_, 12) + std::rotl(v4_, 18);
             else h = v3_ + P5;
             if (total_ >= 32)
             {
@@ -94,19 +98,19 @@ namespace nola::hash
             while (p + 8 <= end)
             {
                 h ^= round64(0, read64(p));
-                h = rotl64(h, 27) * P1 + P4;
+                h = std::rotl(h, 27) * P1 + P4;
                 p += 8;
             }
             if (p + 4 <= end)
             {
                 h ^= (uint64_t)read32(p) * P1;
-                h = rotl64(h, 23) * P2 + P3;
+                h = std::rotl(h, 23) * P2 + P3;
                 p += 4;
             }
             while (p < end)
             {
                 h ^= (uint64_t)(*p) * P5;
-                h = rotl64(h, 11) * P1;
+                h = std::rotl(h, 11) * P1;
                 ++p;
             }
             h ^= h >> 33;

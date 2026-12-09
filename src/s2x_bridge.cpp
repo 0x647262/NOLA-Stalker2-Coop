@@ -490,10 +490,10 @@ namespace x0::in
             {
                 for (auto kv : split_nonempty(rs, '`'))
                 {
-                    kbuf.assign(kv);
-                    if (seen.count(kbuf)) ++s.dup;
+                    if (seen.count(kv)) ++s.dup;
                     else
                     {
+                        kbuf.assign(kv);
                         seen[kbuf] = now;
                         hold.push_back({kbuf, now});
                         ++s.rin;
@@ -537,7 +537,7 @@ namespace x0::in
             return x1;
         }
         std::vector<std::string> order;
-        std::unordered_map<std::string, std::vector<std::string>> add;
+        nola::StrMap<std::vector<std::string>> add;
         std::vector<Hold> keep;
         keep.reserve(hold.size());
         for (auto& h : hold)
@@ -549,9 +549,14 @@ namespace x0::in
                 for (size_t j = 1; ok && j < eq; ++j) if (!tag_ch(h.k[j])) ok = false;
                 if (ok)
                 {
-                    std::string tag = h.k.substr(0, eq);
-                    auto [ait, ins_tag] = add.try_emplace(tag);
-                    if (ins_tag) order.push_back(std::move(tag));
+                    std::string_view tag_sv(h.k.data(), eq);
+                    auto ait = add.find(tag_sv);
+                    if (ait == add.end())
+                    {
+                        auto [ins_it, _] = add.emplace(std::string(tag_sv), std::vector<std::string>{});
+                        ait = ins_it;
+                        order.push_back(ins_it->first);
+                    }
                     ait->second.push_back(h.k.substr(eq + 1));
                 }
                 keep.push_back(std::move(h));

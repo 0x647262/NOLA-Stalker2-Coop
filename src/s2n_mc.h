@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_parse.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -452,15 +453,14 @@ namespace s2nmc
             size_t e = s.find('\n', a + 1);
             std::string l = s.substr(a + 1, e == std::string::npos ? std::string::npos : e - a - 1);
             a = e;
-            long long f[5];
+            int64_t f[5];
             size_t p = 0;
             bool ok = true;
             for (int i = 0; i < 5 && ok; ++i)
             {
                 size_t t = l.find('\t', p);
-                std::string w = l.substr(p, t == std::string::npos ? std::string::npos : t - p);
-                ok = !w.empty() && w.find_first_not_of("-0123456789") == std::string::npos && (i == 4 ? t == std::string::npos : t != std::string::npos);
-                if (ok) f[i] = std::stoll(w);
+                std::string_view w = std::string_view(l).substr(p, t == std::string::npos ? std::string_view::npos : t - p);
+                ok = (i == 4 ? t == std::string::npos : t != std::string::npos) && nola::parse_i64(w, f[i]);
                 p = t == std::string::npos ? l.size() : t + 1;
             }
             if (!ok) continue;
