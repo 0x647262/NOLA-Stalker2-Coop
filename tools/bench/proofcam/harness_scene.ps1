@@ -2,7 +2,7 @@ $PROOFCAM = Join-Path $PSScriptRoot 'proofcam.ps1'
 if (-not (Test-Path -LiteralPath $PROOFCAM)) { $PROOFCAM = "$G\ModWork\tools\proofcam\proofcam.ps1" }
 . $PROOFCAM
 $SCENEDIR = "$H\scenes"
-$NOLATEXTS = 'D:\modding\cpp\wt\ps1\data\nola_texts.tsv'
+$NOLATEXTS = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\data\nola_texts.tsv'))
 foreach ($cand in @("$G\ModWork\s2coop\data\nola_texts.tsv", "$H\scenes\nola_texts.tsv")) { if (-not (Test-Path -LiteralPath $NOLATEXTS) -and (Test-Path -LiteralPath $cand)) { $NOLATEXTS = $cand } }
 
 function Side-Of([string]$s) {

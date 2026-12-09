@@ -44,19 +44,6 @@ jobs:
         shell: pwsh
         run: uv run --no-project python -I tools/check_ci_data.py
 
-      - name: MSVC at the BuildTools path the test scripts call
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw 'no Visual Studio with the C++ tools on this runner' }
-          $real = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-          $dir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build"
-          if (-not (Test-Path "$dir\vcvars64.bat")) {
-            New-Item -ItemType Directory -Force $dir | Out-Null
-            Set-Content "$dir\vcvars64.bat" "@call `"$real`" %*" -Encoding ascii
-          }
-          Write-Host "vcvars64 -> $real"
-
       - name: Dev-machine paths the tests read
         shell: pwsh
         run: |

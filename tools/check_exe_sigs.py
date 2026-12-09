@@ -12,8 +12,12 @@ import re
 import struct
 import sys
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
-DEFAULT_UE4SS = os.environ.get("RE_UE4SS_DIR", r"C:\Users\drb\modding\cpp\RE-UE4SS")
+DEFAULT_UE4SS = os.environ.get(
+    "NOLA_RE_UE4SS_DIR",
+    os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
+)
 RET_RE = re.compile(r'function\s+Register\s*\(\s*\).*?return\s+"([^"]+)"', re.S)
 
 

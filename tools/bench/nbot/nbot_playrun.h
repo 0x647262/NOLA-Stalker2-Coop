@@ -68,8 +68,17 @@ static std::string g_stagesPath;
 static bool LoadStages()
 {
   if (!g_stages.empty()) return true;
-  const char* cands[] = { "C:\\modding\\s2dev\\plugins\\nbot\\quest_goals.tsv", "C:\\modding\\s2harness\\bench\\quest_goals.tsv" };
-  for (auto c : cands) { std::string t; if (ReadFile2(c, t) && !t.empty()) { g_stages = npl::load_goals(t); g_stagesPath = c; break; } }
+  char envBench[MAX_PATH] = {0};
+  DWORD envLen = GetEnvironmentVariableA("NOLA_BENCH_DIR", envBench, sizeof envBench);
+  std::vector<std::string> cands;
+  if (envLen > 0 && envLen < sizeof envBench) {
+    cands.push_back(BenchDir() + "\\quest_goals.tsv");
+    cands.push_back("C:\\modding\\s2dev\\plugins\\nbot\\quest_goals.tsv");
+  } else {
+    cands.push_back("C:\\modding\\s2dev\\plugins\\nbot\\quest_goals.tsv");
+    cands.push_back(BenchDir() + "\\quest_goals.tsv");
+  }
+  for (const auto& c : cands) { std::string t; if (ReadFile2(c.c_str(), t) && !t.empty()) { g_stages = npl::load_goals(t); g_stagesPath = c; break; } }
   return !g_stages.empty();
 }
 

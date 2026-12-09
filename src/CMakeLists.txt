@@ -38,6 +38,13 @@ if(NOLA_MODS_DIR)
             string(APPEND NOLA_MODS_SIG "${mp}|${mp_sz}|${mp_ts}\n")
         endif()
     endforeach()
+    # Also stamp repo data/ tables so changes to flags.tsv, nola_runtime.tsv, or vanilla tables invalidate mod_data/.
+    file(GLOB NOLA_REPO_DATA CONFIGURE_DEPENDS "${NOLA_REPO_ROOT}/data/*.tsv" "${NOLA_REPO_ROOT}/data/*.txt")
+    list(SORT NOLA_REPO_DATA)
+    foreach(df ${NOLA_REPO_DATA})
+        file(SHA256 "${df}" df_sha)
+        string(APPEND NOLA_MODS_SIG "data:${df}|${df_sha}\n")
+    endforeach()
     string(SHA256 NOLA_MODS_STAMP "${NOLA_MODS_SIG}")
     set(NOLA_OLD_STAMP "")
     if(EXISTS "${NOLA_MODS_STAMP_FILE}")
@@ -87,12 +94,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${S2X_DATA_RC}")
 set_source_files_properties("${S2X_DATA_RC}" PROPERTIES OBJECT_DEPENDS "${S2X_DATA_FILES}")
 
 add_library(${TARGET} SHARED ${S2N_SOURCES} ${S2X_SOURCES} ${S2M_SOURCES} ${S2R_SOURCES})
+target_compile_features(${TARGET} PRIVATE cxx_std_23)
 target_compile_definitions(${TARGET} PRIVATE NOMINMAX S2X_DEVCMD S2X_FR)
 target_include_directories(${TARGET} PRIVATE .)
 target_link_libraries(${TARGET} PUBLIC UE4SS ws2_32 user32)
 target_link_options(${TARGET} PRIVATE "/PDBALTPATH:$<TARGET_PDB_FILE_NAME:${TARGET}>")
 if(MSVC)
     target_compile_options(${TARGET} PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/Zc:__cplusplus;/w14477>
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>>:/arch:AVX2;/Ob3;/Gw>
     )
     if(NOLA_LTO AND NOT CMAKE_CXX_COMPILER_LAUNCHER)

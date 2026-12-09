@@ -7,21 +7,88 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Main = if ($env:WT_MAIN) { $env:WT_MAIN } else { 'D:\modding\cpp\S2CoopPort' }
-$Root = if ($env:WT_ROOT) { $env:WT_ROOT } else { 'D:\modding\cpp\wt' }
+$Main = if ($env:WT_MAIN) { $env:WT_MAIN } else { Split-Path -Parent $PSScriptRoot }
+$ParentDir = Split-Path -Parent $Main
+$Root = if ($env:WT_ROOT) { $env:WT_ROOT } else { [IO.Path]::Combine($ParentDir, 'wt') }
 
 function MGit { & git.exe -C $Main @args; if ($LASTEXITCODE -ne 0) { throw "git $args failed ($LASTEXITCODE)" } }
 
 if ($Cmd -ne 'list') {
     if (-not $Worker -or $Worker -notmatch '^[A-Za-z0-9_-]+$') { throw 'worker name required: letters, digits, _ or -' }
 }
-$UE4SS = if ($env:WT_UE4SS) { $env:WT_UE4SS } else { 'D:\modding\cpp\RE-UE4SS' }
-$Cache = if ($env:WT_CACHE) { $env:WT_CACHE } else { 'D:\modding\cpp\ue4ss_cache' }
-$VsRoot = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
-$Rustc = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\rustc.exe"
+$SiblingUE4SS = [IO.Path]::Combine($ParentDir, 'RE-UE4SS')
+$UE4SS = if ($env:WT_UE4SS) { $env:WT_UE4SS }
+         elseif ($env:NOLA_RE_UE4SS_DIR) { $env:NOLA_RE_UE4SS_DIR }
+         elseif (Test-Path "$SiblingUE4SS\CMakeLists.txt") { $SiblingUE4SS }
+         else { 'D:\modding\cpp\RE-UE4SS' }
+$Cache = if ($env:WT_CACHE) { $env:WT_CACHE } else { [IO.Path]::Combine($ParentDir, 'ue4ss_cache') }
+
+function Find-VsInfo {
+    $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vsw)) { $vsw = "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe" }
+    $vsPath = $null
+    $vsVer = $null
+    if (Test-Path $vsw) {
+        $raw = & $vsw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json 2>$null
+        if ($raw) {
+            try {
+                $items = ($raw -join "`n") | ConvertFrom-Json
+                $item = if ($items -is [System.Array] -and $items.Count -gt 0) { $items[0] } else { $items }
+                if ($item -and $item.installationPath -and (Test-Path "$($item.installationPath)\VC\Auxiliary\Build\vcvars64.bat")) {
+                    $vsPath = [string]$item.installationPath
+                    $vsVer = [string]$item.installationVersion
+                }
+            } catch { }
+        }
+    }
+    if (-not $vsPath) {
+        foreach ($cand in @(
+            "${env:ProgramFiles}\Microsoft Visual Studio\18\Community",
+            "${env:ProgramFiles}\Microsoft Visual Studio\18\Professional",
+            "${env:ProgramFiles}\Microsoft Visual Studio\18\Enterprise",
+            "${env:ProgramFiles}\Microsoft Visual Studio\18\BuildTools",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools",
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools"
+        )) {
+            if (Test-Path "$cand\VC\Auxiliary\Build\vcvars64.bat") { $vsPath = $cand; break }
+        }
+    }
+    $gen = 'Visual Studio 17 2022'
+    if ($vsVer -and $vsVer -match '^(\d+)\.') {
+        switch ([int]$Matches[1]) {
+            { $_ -ge 18 } { $gen = 'Visual Studio 18 2026' }
+            17 { $gen = 'Visual Studio 17 2022' }
+            16 { $gen = 'Visual Studio 16 2019' }
+        }
+    } elseif ($vsPath -and $vsPath -match '\\18\\') {
+        $gen = 'Visual Studio 18 2026'
+    }
+    $cmake = $null
+    if ($vsPath) {
+        $bundled = "$vsPath\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+        if (Test-Path $bundled) { $cmake = $bundled }
+    }
+    if (-not $cmake) {
+        $cmd = Get-Command cmake.exe -ErrorAction SilentlyContinue
+        if ($cmd) { $cmake = $cmd.Source }
+    }
+    @{ Root = $vsPath; Version = $vsVer; Generator = $gen; CMake = $cmake }
+}
+
+$VsInfo = Find-VsInfo
+$VsRoot = $VsInfo.Root
+$VsGen = $VsInfo.Generator
+$CmakeExe = $VsInfo.CMake
+$RustcCmd = Get-Command rustc.exe -ErrorAction SilentlyContinue
+$Rustc = if ($RustcCmd) { $RustcCmd.Source }
+         elseif (Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe") { "$env:USERPROFILE\.cargo\bin\rustc.exe" }
+         else { "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\rustc.exe" }
 $ToolsDir = $PSScriptRoot
 $Sccache = if ($env:WT_SCCACHE) { $env:WT_SCCACHE } else { 'D:\modding\tools\sccache\sccache.exe' }
-$SccacheDir = if ($env:WT_SCCACHE_DIR) { $env:WT_SCCACHE_DIR } else { 'D:\modding\cpp\sccache' }
+$SccacheDir = if ($env:WT_SCCACHE_DIR) { $env:WT_SCCACHE_DIR } else { [IO.Path]::Combine($ParentDir, 'sccache') }
 $FastLinker = if ($env:WT_FAST_LINKER) { $env:WT_FAST_LINKER } else { 'D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe' }
 $FastLink = if ($env:WT_FAST_LINK) { $env:WT_FAST_LINK } else { '/DEBUG:GHASH;/OPT:NOREF;/OPT:NOICF;/INCREMENTAL:NO' }
 
@@ -36,6 +103,7 @@ function Get-TopLines([string]$cppbuild) {
 
 function Get-CacheInfo([string]$cppbuild) {
     try {
+        if (-not $VsRoot -or -not $CmakeExe) { return $null }
         $ugit = @('-c', 'safe.directory=*', '-C', $UE4SS)
         $head = (& git.exe @ugit rev-parse HEAD).Trim()
         $subs = (& git.exe @ugit submodule status --recursive) -join "`n"
@@ -43,10 +111,10 @@ function Get-CacheInfo([string]$cppbuild) {
         $diff = (& git.exe @ugit diff HEAD) -join "`n"
         $cl = (Get-Content "$VsRoot\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
         $sdk = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name | Select-Object -Last 1).Name
-        $cm = (& "$VsRoot\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --version | Select-Object -First 1)
+        $cm = (& $CmakeExe --version | Select-Object -First 1)
         $rc = (& $Rustc --version)
         $top = (Get-TopLines $cppbuild) -join "`n"
-        $gen = 'gen=Visual Studio 17 2022;arch=x64;config=Game__Shipping__Win64;target=UE4SS;script=1'
+        $gen = "gen=$VsGen;arch=x64;config=Game__Shipping__Win64;target=UE4SS;script=1"
         $lines = @("ue4ss=$head", "submodules=$(Get-Sha $subs)", "dirty=$(Get-Sha ($dirty + $diff))", "msvc=$cl", "sdk=$sdk", "cmake=$cm", "rustc=$rc", "toplevel=$(Get-Sha $top)", $gen)
         @{ Key = (Get-Sha ($lines -join "`n")).Substring(0, 16); Lines = $lines; Top = $top }
     } catch { $null }
@@ -75,7 +143,7 @@ function Ensure-Cache($info) {
         Set-Content "$kd\inputs.txt" $info.Lines
         $env:MSBUILDDISABLENODEREUSE = '1'
         for ($try = 1; $try -le 2; $try++) {
-            & cmd.exe /c "`"$ToolsDir\ue4ss_cache_build.bat`" `"$kd`" > `"$kd\cache_build_$try.log`" 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --cache-ue4ss `"$kd`" --re-ue4ss `"$UE4SS`" > `"$kd\cache_build_$try.log`" 2>&1"
             if ($LASTEXITCODE -eq 0) { break }
         }
         if ($LASTEXITCODE -ne 0) { return $false }
@@ -94,7 +162,7 @@ function Get-CachedArgs([string]$kd) {
     $a -join ' '
 }
 $Branch = "w/$Worker"
-$Dir = Join-Path $Root $Worker
+$Dir = if ($Worker) { [IO.Path]::Combine($Root, $Worker) } else { '' }
 
 switch ($Cmd) {
     'list' {
@@ -110,7 +178,7 @@ switch ($Cmd) {
         Write-Output "base $(& git.exe -C $Dir rev-parse --short HEAD)"
     }
     'build' {
-        if (-not (Test-Path "$Dir\cppbuild\build.bat")) { throw "no worktree at $Dir" }
+        if (-not (Test-Path "$Dir\cppbuild\CMakeLists.txt")) { throw "no worktree at $Dir" }
         $marks = & git -C $Dir grep -n -E '^(<<<<<<< |>>>>>>> )' -- src data tools tests
         if ($marks) { throw "merge conflict markers left in the tree:`n$($marks -join "`n")" }
         $log = "$Dir\cppbuild\build_wt.log"
@@ -136,7 +204,7 @@ switch ($Cmd) {
                 & cmd.exe /c "`"$Sccache`" --stop-server >nul 2>&1"
                 Set-Content $bdFile $env:SCCACHE_BASEDIRS
             }
-            & cmd.exe /c "`"$ToolsDir\nola_build_fast.bat`" `"$Dir\cppbuild`" `"$($kd.Replace([string][char]92, '/'))`" > `"$log`" 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --fast `"$Dir\cppbuild`" `"$($kd.Replace([string][char]92, '/'))`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
             $rc = $LASTEXITCODE
             $sw.Stop()
             if ($rc -ne 0) {
@@ -174,9 +242,9 @@ switch ($Cmd) {
         if ($useCache) {
             New-Item -ItemType Directory -Force "$Dir\cppbuild\Output" | Out-Null
             Set-Content $marker $info.Key
-            & cmd.exe /c "`"$ToolsDir\nola_build_cached.bat`" `"$Dir\cppbuild`" `"$kd`" > $log 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --cached `"$Dir\cppbuild`" `"$kd`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
         } else {
-            & cmd.exe /c "$Dir\cppbuild\build.bat > $log 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --cppbuild-dir `"$Dir\cppbuild`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
         }
         $rc = $LASTEXITCODE
         $sw.Stop()

@@ -1,0 +1,4 @@
+BasedOnStyle: Microsoft
+# Never reorder #include lines: <winsock2.h> must precede <mstcpip.h>/<windows.h>
+# (src/s2r_sock.h) and pure headers must precede <windows.h> (near/far/NOMINMAX).
+SortIncludes: Never

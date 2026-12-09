@@ -1,0 +1,9 @@
+# Generated and inline-included fragments (checked byte-for-byte by buildchk/gen_texts/gen_x0_order)
+src/*.inc
+
+# Build & test output trees
+cppbuild/Output/**
+tests/**/out/**
+tests/**/build/**
+tests/.run/**
+.tools/**

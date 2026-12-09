@@ -1,4 +1,4 @@
-param([Parameter(Position = 0)][string]$Mode = '', [Parameter(Position = 1)][string]$A1, [Parameter(Position = 2)][string]$A2, [string]$Texts = 'D:\modding\cpp\wt\ps1\data\nola_texts.tsv')
+param([Parameter(Position = 0)][string]$Mode = '', [Parameter(Position = 1)][string]$A1, [Parameter(Position = 2)][string]$A2, [string]$Texts = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\data\nola_texts.tsv')))
 Add-Type -AssemblyName System.Drawing
 if (-not ('PCap' -as [type])) {
   Add-Type @"

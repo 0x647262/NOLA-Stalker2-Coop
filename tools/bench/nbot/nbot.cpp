@@ -433,10 +433,19 @@ static void Snapshot(const char* ev)
   V3 p{}, r{}; Pos(p); Rot(r);
   RecWrite(ev, Fmt("\"p\":%s,\"pitch\":%.1f,\"yaw\":%.1f,\"mode\":%d,\"cmode\":%d,\"crouch\":%d,\"equip\":\"%s\",\"seg\":\"%s\"", PosJ(p).c_str(), r.x, r.y, GetInt("CharacterMovement.MovementMode"), GetInt("CharacterMovement.CustomMovementMode"), GetInt("bIsCrouched"), EquipNow().c_str(), g_seg.c_str()));
 }
+static std::string BenchDir()
+{
+  char b[MAX_PATH] = {0};
+  DWORD n = GetEnvironmentVariableA("NOLA_BENCH_DIR", b, sizeof b);
+  std::string d = (n > 0 && n < sizeof b) ? std::string(b) : std::string("C:\\modding\\s2harness\\bench");
+  while (!d.empty() && (d.back() == '\\' || d.back() == '/')) d.pop_back();
+  return d.empty() ? std::string("C:\\modding\\s2harness\\bench") : d;
+}
 static std::string RecStart(const std::string& name)
 {
   if (R.on) return "err already recording " + R.path;
-  std::string dir = "C:\\modding\\s2harness\\bench\\rec"; CreateDirectoryA(dir.c_str(), nullptr);
+  std::string base = BenchDir(); CreateDirectoryA(base.c_str(), nullptr);
+  std::string dir = base + "\\rec"; CreateDirectoryA(dir.c_str(), nullptr);
   dir += Fmt("\\%d", g_port); CreateDirectoryA(dir.c_str(), nullptr);
   SYSTEMTIME t; GetLocalTime(&t);
   R = Rec(); R.path = dir + Fmt("\\rec_%04d%02d%02d_%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond) + (name.empty() ? "" : "_" + name) + ".jsonl";
@@ -821,8 +830,9 @@ S2_EXPORT int S2PluginInit(const S2Api* a)
   char ps[16] = {0}; GetEnvironmentVariableA("S2DEV_PORT", ps, sizeof ps); g_port = atoi(ps);
   g_on = g_port == 27062 || g_port == 27063 || g_port == 27064 || g_port == 27065 || g_port == 27066;
   if (!g_on) { api->log("nbot inert on port %d (pairs 2 and 3 only)", g_port); return 1; }
-  g_io = Fmt("C:\\modding\\s2harness\\bench\\io\\%d", g_port);
-  CreateDirectoryA("C:\\modding\\s2harness\\bench", nullptr); CreateDirectoryA("C:\\modding\\s2harness\\bench\\io", nullptr); CreateDirectoryA(g_io.c_str(), nullptr);
+  std::string bench = BenchDir();
+  g_io = Fmt("%s\\io\\%d", bench.c_str(), g_port);
+  CreateDirectoryA(bench.c_str(), nullptr); CreateDirectoryA((bench + "\\io").c_str(), nullptr); CreateDirectoryA(g_io.c_str(), nullptr);
   { char bb[MAX_PATH] = {0}; GetEnvironmentVariableA("S2_BRIDGE", bb, sizeof bb); g_bridge = bb; if (!g_bridge.empty() && g_bridge.back() != '\\') g_bridge += '\\'; }
   api->log("nbot on port %d io %s bridge %s", g_port, g_io.c_str(), g_bridge.c_str()); Log("nbot loaded port %d bridge %s", g_port, g_bridge.c_str()); Nat();
   return 1;

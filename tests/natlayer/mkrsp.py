@@ -42,7 +42,7 @@ def main():
         rsp.append('/I"%s"' % i.rstrip(chr(92) + "."))
     rsp += ["/I" + chr(34) + x + chr(34) for x in re.findall(r"/external:I\s+\"([^\"]+)\"", opts)]
     rsp.append(re.sub(r"/external:I\s+\"[^\"]+\"", "", opts))
-    rsp += ["/std:c++latest", "/EHsc", "/MD", "/O1", "/bigobj", "/W1", "/nologo", "/wd4005", "/wd4251", "/wd4068", "/wd4201", "/wd4244", "/wd4267", "/wd4996"]
+    rsp += ["/utf-8", "/std:c++latest", "/EHsc", "/MD", "/O1", "/bigobj", "/W1", "/nologo", "/wd4005", "/wd4251", "/wd4068", "/wd4201", "/wd4244", "/wd4267", "/wd4996"]
     open(os.path.join(OUT, "cl.rsp"), "w", encoding="utf-8", newline="\n").write("\n".join(rsp) + "\n")
     libdir = os.path.join(REPO, "cppbuild", "Output", CONFIG, "lib")
     libs = []

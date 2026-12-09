@@ -18,7 +18,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(REPO, "data")
 TITLE_SRC = os.path.join(REPO, "assets", "nola_title.png")
 DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
-DEFAULT_UE4SS_SRC = os.environ.get("RE_UE4SS_DIR", r"C:\Users\drb\modding\cpp\RE-UE4SS")
+DEFAULT_UE4SS_SRC = os.environ.get(
+    "NOLA_RE_UE4SS_DIR",
+    os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
+)
 SIGNATURES = (
     "FName_ToString.lua",
     "GMalloc.lua",
