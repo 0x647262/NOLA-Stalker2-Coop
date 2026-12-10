@@ -31,6 +31,10 @@ sBP_ExpulsionAnomaly_C	scd	i	4
 sBP_ExpulsionAnomaly_C	sh	i	200
 sBP_ExpulsionAnomaly_C	sn	s	ExpulsionAnomaly
 sBP_ExpulsionAnomaly_C	sr	i	300
+sBP_FireBallAnomaly_C	scd	i	3
+sBP_FireBallAnomaly_C	sh	i	100
+sBP_FireBallAnomaly_C	sn	s	FireBallAnomaly
+sBP_FireBallAnomaly_C	sr	i	100
 sBP_FlycatcherAnomaly_C	scd	i	0
 sBP_FlycatcherAnomaly_C	sh	i	200
 sBP_FlycatcherAnomaly_C	sn	s	FlycatcherAnomaly
@@ -71,11 +75,3 @@ sBP_ToxicCloudAnomaly_C	scd	i	3
 sBP_ToxicCloudAnomaly_C	sh	i	250
 sBP_ToxicCloudAnomaly_C	sn	s	ToxicCloudAnomaly
 sBP_ToxicCloudAnomaly_C	sr	i	300
-sBP_VortexAnomaly_C	scd	i	4
-sBP_VortexAnomaly_C	sh	i	250
-sBP_VortexAnomaly_C	sn	s	VortexAnomaly
-sBP_VortexAnomaly_C	sr	i	300
-sBP_WhirlwindAnomaly_C	scd	i	4
-sBP_WhirlwindAnomaly_C	sh	i	250
-sBP_WhirlwindAnomaly_C	sn	s	WhirlwindAnomaly
-sBP_WhirlwindAnomaly_C	sr	i	300

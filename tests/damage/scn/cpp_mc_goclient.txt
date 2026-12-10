@@ -40,6 +40,10 @@ hp me
 t 3.1
 do lifeGuard
 do rvStr
+t 4.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -56,6 +60,10 @@ hp me
 t 11.1
 do lifeGuard
 do rvStr
+t 12.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -70,6 +78,10 @@ t 21
 do lifeGuard
 hp me
 t 21.1
+do lifeGuard
+t 22.6
+do lifeGuard
+hp me
 do lifeGuard
 flag bothdie 0
 newpawn

@@ -364,9 +364,32 @@ std::string fs(std::string_view key, std::string_view def)
     return v.k == Val::nil ? std::string(def) : v.str();
 }
 
-bool fon(std::string_view key)
+inline bool fon(std::string_view key)
 {
     return fi(key, 0) == 1;
+}
+inline const void *Flag::res() const
+{
+    return nullptr;
+}
+inline int64_t Flag::i() const
+{
+    return fi(key_, defI_);
+}
+inline double Flag::d() const
+{
+    return fd(key_, defD_);
+}
+inline std::string Flag::s() const
+{
+    return fs(key_, {});
+}
+inline bool Flag::on() const
+{
+    Val v = flag(key_);
+    if (v.k == Val::nil)
+        return defD_ == 1.0;
+    return v.k != Val::s && v.num() == 1.0;
 }
 
 void fset(std::string_view key, const Val &v, std::string_view)

@@ -399,6 +399,54 @@ int main(int argc, char **argv)
         check(freeze(br2w, (store / "Data" / (gOld + ".sav")).wstring(), gOld, 7, 2, "camp2", e) &&
                   !fs::exists(br2 / "wp_host_camp.sav"),
               "freeze without CampaignsSave.sav removes stale wp_host_camp.sav");
+
+        // Round 6 #3a: SHA-256, local cache (wp_cache.sav / wp_cache.txt), cache-hit pack (0 B .sav payload), &
+        // fulfill_cached
+        check(sha256_hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "R6-#3a: sha256_hex empty vector matches FIPS 180-4");
+        check(sha256_hex("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "R6-#3a: sha256_hex 'abc' matches FIPS 180-4");
+        Frozen fSha;
+        e.clear();
+        check(frozen(br2w, fSha, nullptr, e) && fSha.sha256 == sha256_hex(sav) && fSha.hash == pkg_hash(sav),
+              "R6-#3a: wp_host.txt stores sha256 and pkg_hash (" + e + ")");
+
+        fs::path cliCacheBr = root / "cli_cache";
+        fs::create_directories(cliCacheBr);
+        std::wstring cliW = cliCacheBr.wstring();
+        std::string fullOut;
+        bool wasHit = true;
+        e.clear();
+        check(pack_world_or_hit(br2w, "91760000000060", log, "p_1", 0, -1, "", fullOut, fSha, wasHit, e) && !wasHit,
+              "R6-#3a: pack_world_or_hit sends full payload on cache miss");
+        Pkg fullPkg;
+        e.clear();
+        check(parse(fullOut, fullPkg, e) && !fullPkg.hit && fullPkg.data == sav && cache_save(cliW, fullPkg, e),
+              "R6-#3a: client caches received world package to wp_cache.sav + wp_cache.txt " + e);
+        check(cache_matches(cliW, fSha.hash, fSha.size, fSha.sha256),
+              "R6-#3a: cache_matches confirms cached save matches host hash+size+sha256");
+
+        std::string hitOut;
+        wasHit = false;
+        e.clear();
+        check(pack_world_or_hit(br2w, "91760000000061", log, "p_1", fSha.hash, fSha.size, fSha.sha256, hitOut, fSha,
+                                wasHit, e) &&
+                  wasHit && hitOut.size() < 1024,
+              "R6-#3a: matching hash produces tiny 0-byte-sav hit package (" + std::to_string(hitOut.size()) + " B)");
+        Pkg hitPkg;
+        e.clear();
+        check(parse(hitOut, hitPkg, e) && hitPkg.hit && hitPkg.data.empty() && fulfill_cached(cliW, hitPkg, e) &&
+                  !hitPkg.hit && hitPkg.data == sav,
+              "R6-#3a: fulfill_cached reconstructs full save locally from wp_cache.sav " + e);
+
+        // Corrupt wp_cache.sav -> fulfill_cached & cache_load must refuse cleanly
+        std::string badCache = sav;
+        badCache[10] ^= 0x55;
+        wr(cliCacheBr / "wp_cache.sav", badCache);
+        Pkg hitBad;
+        e.clear();
+        check(parse(hitOut, hitBad, e) && !fulfill_cached(cliW, hitBad, e),
+              "R6-#3a: corrupted wp_cache.sav is rejected by fulfill_cached (" + e + ")");
     }
 
     fs::remove_all(root);

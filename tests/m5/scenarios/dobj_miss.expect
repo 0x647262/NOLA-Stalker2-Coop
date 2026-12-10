@@ -12,7 +12,7 @@ OUT #Z:30,0,0|30,0,0
 TICK 7
 OUT #Z:30,0,0|30,0,0
 TICK 8
-LOG world.dobj_stat scans=8 avg_ms=0.00 loaded=1 near=1 watched=1 lists=7 entries=0 dg_find=0 dg_alive=1 dg_entries=1
+LOG world.dobj_stat scans=8 avg_ms=0.00 loaded=1 near=1 watched=1 lists=5 entries=0 dg_find=0 dg_alive=1 dg_entries=1
 OUT #Z:30,0,0
 TICK 9
 OUT #Z:30,0,0

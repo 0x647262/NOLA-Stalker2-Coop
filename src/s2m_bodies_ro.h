@@ -110,7 +110,7 @@ inline std::string rh_fam(const std::string &w)
     return "";
 }
 inline std::vector<std::string> fams(const lg::Ctx &C, const std::string &rh, bool det, const std::string &use,
-                                     bool isAc, bool detBase)
+                                     bool isAc, bool detBase, bool art = false, bool artBase = false)
 {
     std::vector<std::string> v;
     if (C.f("paro", 1) != 1 || isAc)
@@ -118,6 +118,12 @@ inline std::vector<std::string> fams(const lg::Ctx &C, const std::string &rh, bo
     if (lg::pa_lad(use) || use == "fall" ||
         (use.size() == 4 && (use.compare(0, 2, "eq") == 0 || use.compare(0, 2, "uq") == 0)))
         return v;
+    if (art && C.f("paart", 1) == 1)
+    {
+        if (!artBase)
+            v.push_back(C.s("paartmode") == "echo" ? "de" : "bo");
+        return v;
+    }
     if (rh == "pt" && det)
         v.push_back("pt");
     if ((rh == "kn" || rh == "bt") && det && C.f("paroarm", 0) == 1)

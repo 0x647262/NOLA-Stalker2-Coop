@@ -1,613 +1,613 @@
-sid	mesh	max_stack	kind
-A012A	SM_amm_bulletbox_01_12x70_ap	900	Ammo
-A012D	SM_amm_bulletbox_01_12x70_fmj	900	Ammo
-A012E	SM_amm_bulletbox_01_12x70_hp	900	Ammo
-A045A	SM_amm_bulletbox_01_45acp_ap	900	Ammo
-A045D	SM_amm_bulletbox_01_45acp_fmj	900	Ammo
-A045E	SM_amm_bulletbox_01_45acp_hp	900	Ammo
-A545A	SM_amm_bulletbox_01_545x39_ap	900	Ammo
-A545D	SM_amm_bulletbox_01_545x39_fmj	900	Ammo
-A545E	SM_amm_bulletbox_01_545x39_hp	900	Ammo
-A556A	SM_amm_bulletbox_01_5x56_ap	900	Ammo
-A556D	SM_amm_bulletbox_01_5x56_fmj	900	Ammo
-A556E	SM_amm_bulletbox_01_5x56_hp	900	Ammo
-A556S	SM_amm_bulletbox_01_5x56_ss	900	Ammo
-A762A	SM_amm_bulletbox_01_762x39_ap	900	Ammo
-A762D	SM_amm_bulletbox_01_762x39_fmj	900	Ammo
-A762E	SM_amm_bulletbox_01_762x39_hp	900	Ammo
-A762NATOA	SM_amm_bulletbox_01_762x51_ap	900	Ammo
-A762NATOD	SM_amm_bulletbox_01_762x51_fmj	900	Ammo
-A762NATOS	SM_amm_bulletbox_01_762x51_ss	900	Ammo
-A762SniperA	SM_amm_bulletbox_01_762x54_ap	900	Ammo
-A762SniperD	SM_amm_bulletbox_01_762x54_fmj	900	Ammo
-A762SniperS	SM_amm_bulletbox_01_762x54_ss	900	Ammo
-A918A	SM_amm_bulletbox_01_9x18_ap	900	Ammo
-A918D	SM_amm_bulletbox_01_9x18_fmj	900	Ammo
-A919A	SM_amm_bulletbox_01_9x19_ap	900	Ammo
-A919D	SM_amm_bulletbox_01_9x19_fmj	900	Ammo
-A939A	SM_amm_bulletbox_01_9x39_ap	900	Ammo
-A939D	SM_amm_bulletbox_01_9x39_fmj	900	Ammo
-A939E	SM_amm_bulletbox_01_9x39_hp	900	Ammo
-A939S	SM_amm_bulletbox_01_9x39_ss	900	Ammo
-AArtifactWeirdBall	SM_cha_bpa_01	1	Artifact
-AArtifactWeirdBolt	SM_cha_bpa_01	1	Artifact
-AArtifactWeirdFlower	SM_cha_bpa_01	1	Artifact
-AArtifactWeirdKettle	SM_cha_bpa_01	1	Artifact
-AArtifactWeirdNut	SM_cha_bpa_01	1	Artifact
-AArtifactWeirdWater	SM_cha_bpa_01	1	Artifact
-AGA	SM_sr_gauss_mag_full	900	Ammo
-AHEDP	SM_amm_gl_40mm_m406_charge	900	Ammo
-AK74_DefaultMuz	SM_ar_ak74_sp	999	Attach
-AKU_DefaultMuz	SM_smg_aku_sp	999	Attach
-APG7V	SM_amm_rpg7	900	Ammo
-AVOG	SM_amm_gl_40mm_vog25_charge	900	Ammo
-Anomaly_Scientific_Armor	SM_fol_sci_17	999	Armor
-Anomaly_Scientific_Armor_PSY_preinstalled	SM_fol_sci_17	999	Armor
-AntiRad	SM_cns_injector_antirad_wrap	999	Consumable
-ArmyMedkit	SM_cns_healthbox_01	999	Consumable
-Bandage	SM_cns_bandage_01	999	Consumable
-BattleExoskeleton_Varta_Armor	SM_fol_war_02	999	Armor
-Battle_Dolg_Armor	SM_fol_dol_01	999	Armor
-Battle_Dolg_End_Armor	SM_fol_dol_01	999	Armor
-Battle_Military_Helmet	SM_fol_hea_mil_04_a_fac_30_02	999	Armor
-Battle_Monolith_Armor	SM_fol_mon_01	999	Armor
-Battle_Spark_Armor	SM_fol_dol_01	999	Armor
-Battle_Svoboda_Armor	SM_fol_dol_01	999	Armor
-Battle_Varta_Armor	SM_fol_war_01	999	Armor
-Bear	SM_dev_detector_bear	1	Detector
-Beer	SM_cns_beer_c	999	Consumable
-Binoculars_01	SM_dev_Binocular_01	1	Binoculars
-Binoculars_02	SM_dev_Binocular_02	1	Binoculars
-Binoculars_03	SM_dev_Binocular_03	1	Binoculars
-BlinddogLoot	SM_bpt_Blinddog_NoseGland_01	300000	MutantLoot
-BloodsuckerLoot	SM_bpt_Bloodsucker_Tentacle_01	300000	MutantLoot
-BoarLoot	SM_bpt_Boar_Tusk_01	300000	MutantLoot
-BottomRailM701	SM_rail_bot_m701	999	Attach
-Bread	SM_cns_bread_01_d	999	Consumable
-BurerLoot	SM_bpt_Burer_FootFinger_01	300000	MutantLoot
-CArtifactBouncyBall	SM_Kanifol01	999	Artifact
-CArtifactBouncyBall_Fake	SM_Kanifol01	999	Artifact
-CArtifactBubble	SM_Kanifol01	999	Artifact
-CArtifactBubble_Fake	SM_Kanifol01	999	Artifact
-CArtifactBun	SM_Kanifol01	999	Artifact
-CArtifactBun_Fake	SM_Kanifol01	999	Artifact
-CArtifactBung	SM_Kanifol01	999	Artifact
-CArtifactBung_Fake	SM_Kanifol01	999	Artifact
-CArtifactChunkMeat	SM_Kanifol01	999	Artifact
-CArtifactChunkMeat_Fake	SM_Kanifol01	999	Artifact
-CArtifactCottonWool	SM_Kanifol01	999	Artifact
-CArtifactCottonWool_Fake	SM_Kanifol01	999	Artifact
-CArtifactCrystalThorn	SM_Kanifol01	999	Artifact
-CArtifactCrystalThorn_Fake	SM_Kanifol01	999	Artifact
-CArtifactDevilsMushroom	SM_Kanifol01	999	Artifact
-CArtifactDevilsMushroom_Fake	SM_Kanifol01	999	Artifact
-CArtifactEchinus	SM_Kanifol01	999	Artifact
-CArtifactEchinus_Fake	SM_Kanifol01	999	Artifact
-CArtifactKryptonite	SM_Kanifol01	999	Artifact
-CArtifactKryptonite_Fake	SM_Kanifol01	999	Artifact
-CArtifactLiquidStone	SM_Kanifol01	999	Artifact
-CArtifactLiquidStone_Fake	SM_Kanifol01	999	Artifact
-CArtifactMica	SM_Kanifol01	999	Artifact
-CArtifactMica_Fake	SM_Kanifol01	999	Artifact
-CArtifactPellicle	SM_art_acid_film	999	Artifact
-CArtifactPellicle_Fake	SM_art_acid_film	999	Artifact
-CArtifactPlasticine	SM_Kanifol01	999	Artifact
-CArtifactPlasticine_Fake	SM_Kanifol01	999	Artifact
-CArtifactRosin	SM_Kanifol01	999	Artifact
-CArtifactRosin_Fake	SM_Kanifol01	999	Artifact
-CArtifactSlime	SM_Kanifol01	999	Artifact
-CArtifactSlime_Fake	SM_Kanifol01	999	Artifact
-CArtifactSlug	SM_Kanifol01	999	Artifact
-CArtifactSlug_Fake	SM_Kanifol01	999	Artifact
-CArtifactThorn	SM_Kanifol01	999	Artifact
-CArtifactThorn_Fake	SM_Kanifol01	999	Artifact
-CPrologArtifactSlug	SM_Kanifol01	999	Artifact
-CannedFood	SM_cns_canned_food_g	999	Consumable
-CatLoot	SM_bpt_BayunTheCat_Whiskers_01	300000	MutantLoot
-ChimeraLoot	SM_bpt_Chimera_Ear_01	300000	MutantLoot
-Cinnamon	SM_cns_pills_01_e	999	Consumable
-ControllerLoot	SM_bpt_Controller_BitOfBrain_01	300000	MutantLoot
-DeerLoot	SM_bpt_Deer_Horn_01	300000	MutantLoot
-DefaultScopeGrim	SM_ar_grim0_rail_default	999	Attach
-Default_Military_Armor	SM_fol_mil_01	999	Armor
-Deluxe_GunAK74_ST	SM_AK74	999	Weapon
-Dnipro_DefaultMuz	SM_ar_dnipro_sp	999	Attach
-EArtifactAtom	SM_Kanifol01	999	Artifact
-EArtifactAtom_Fake	SM_Kanifol01	999	Artifact
-EArtifactBattery	SM_Kanifol01	999	Artifact
-EArtifactBattery_Fake	SM_Kanifol01	999	Artifact
-EArtifactChocolate	SM_Kanifol01	999	Artifact
-EArtifactChocolate_Fake	SM_Kanifol01	999	Artifact
-EArtifactCloud	SM_Kanifol01	999	Artifact
-EArtifactCloud_Fake	SM_Kanifol01	999	Artifact
-EArtifactCrystalGlass	SM_Kanifol01	999	Artifact
-EArtifactCrystalGlass_Fake	SM_Kanifol01	999	Artifact
-EArtifactDope	SM_Kanifol01	999	Artifact
-EArtifactDope_Fake	SM_Kanifol01	999	Artifact
-EArtifactDummy	SM_Kanifol01	999	Artifact
-EArtifactDummy_Fake	SM_Kanifol01	999	Artifact
-EArtifactFlash	SM_Kanifol01	999	Artifact
-EArtifactFlash_Fake	SM_Kanifol01	999	Artifact
-EArtifactJellyFish	SM_Kanifol01	999	Artifact
-EArtifactJellyFish_Fake	SM_Kanifol01	999	Artifact
-EArtifactMoonlight	SM_Kanifol01	999	Artifact
-EArtifactMoonlight_Fake	SM_Kanifol01	999	Artifact
-EArtifactRazor	SM_Kanifol01	999	Artifact
-EArtifactRazor_Fake	SM_Kanifol01	999	Artifact
-EArtifactSnowflake	SM_Kanifol01	999	Artifact
-EArtifactSnowflake_Fake	SM_Kanifol01	999	Artifact
-EArtifactSoul	SM_Kanifol01	999	Artifact
-EArtifactSoul_Fake	SM_Kanifol01	999	Artifact
-EArtifactSparkler	SM_Kanifol01	999	Artifact
-EArtifactSparkler_Fake	SM_Kanifol01	999	Artifact
-EArtifactThunderHedgehog	SM_Kanifol01	999	Artifact
-EArtifactThunderHedgehog_Fake	SM_Kanifol01	999	Artifact
-EArtifactTow	SM_Kanifol01	999	Artifact
-EArtifactTow_Fake	SM_Kanifol01	999	Artifact
-EArtifactWorm	SM_Kanifol01	999	Artifact
-EArtifactWorm_Fake	SM_Kanifol01	999	Artifact
-EN_AutMuz_1	SM_sp06_en_autmuz_1	999	Attach
-EN_AutMuz_2	SM_sp07_en_autmuz_2	999	Attach
-EN_BuckLaunch_1	SM_BuckLaunch	999	Attach
-EN_BuckLaunch_Data	SM_ar_ak74_SM_ak_74_1ID	999	Weapon
-EN_ColimScope_1	SM_rds01_en_colimscope_1	999	Attach
-EN_GLaunch_1	SM_EN_GLaunch	999	Attach
-EN_GoloScope_1	SM_rds02_en_goloscope_1	999	Attach
-EN_Grip_1	SM_gp01_en_grip_1	999	Attach
-EN_Grip_2	SM_gp01_en_grip_2	999	Attach
-EN_Grip_3	SM_gp01_en_grip_3	999	Attach
-EN_Laser_1	SM_ls01_en_laser_01	999	Attach
-EN_Silen_1	SM_sc01_en_silen_1	999	Attach
-EN_Silen_2	SM_sc02_en_silen_2	999	Attach
-EN_Silen_3	SM_sc03_en_silen_3	999	Attach
-EN_Silen_4	SM_sc04_en_silen_4	999	Attach
-EN_SinMuz_1	SM_sp01_en_sinmuz_1_a	999	Attach
-EN_SinMuz_2	SM_sp02_en_sinmuz_2	999	Attach
-EN_SinMuz_3	SM_sp03_en_sinmuz_3	999	Attach
-EN_SinMuz_4	SM_sp04_en_sinmuz_4	999	Attach
-EN_SinMuz_5	SM_sp05_en_sinmuz_5	999	Attach
-EN_X2Scope_1	SM_as01_en_x2scope_1	999	Attach
-EN_X3Scope_1	SM_Wpn_ScopeX3_En_01	999	Attach
-EN_X4Scope_1	SM_as02_en_x4scope_1	999	Attach
-EN_X8Scope_1	SM_ss01_en_x8scope_1	999	Attach
-Echo	SM_dev_detector_echo	1	Detector
-EcoMedkit	SM_cns_healthbox_02	999	Consumable
-Energetic	SM_cns_energy_drink	999	Consumable
-Energetic_Limited	SM_cns_energy_drink	999	Consumable
-Exoskeleton_Dolg_Armor	SM_fol_sta_05	999	Armor
-Exoskeleton_Mercenaries_Armor	SM_fol_sta_05	999	Armor
-Exoskeleton_Monolith_Armor	SM_fol_sta_05	999	Armor
-Exoskeleton_Neutral_Armor	SM_fol_sta_05	999	Armor
-Exoskeleton_Svoboda_Armor	SM_fol_sta_05	999	Armor
-FArtifactBakedBolts	SM_Artf_Bakedbolts	999	Artifact
-FArtifactBakedBolts_Fake	SM_Artf_Bakedbolts	999	Artifact
-FArtifactBurntHunk	SM_Kanifol01	999	Artifact
-FArtifactBurntHunk_Fake	SM_Kanifol01	999	Artifact
-FArtifactCandle	SM_Kanifol01	999	Artifact
-FArtifactCandle_Fake	SM_Kanifol01	999	Artifact
-FArtifactCore	SM_Kanifol01	999	Artifact
-FArtifactCore_Fake	SM_Kanifol01	999	Artifact
-FArtifactCrystal	SM_Kanifol01	999	Artifact
-FArtifactCrystal_Fake	SM_Kanifol01	999	Artifact
-FArtifactDeadSponge	SM_Kanifol01	999	Artifact
-FArtifactDeadSponge_Fake	SM_Kanifol01	999	Artifact
-FArtifactDrops	SM_Kanifol01	999	Artifact
-FArtifactDrops_Fake	SM_Kanifol01	999	Artifact
-FArtifactEye	SM_Kanifol01	999	Artifact
-FArtifactEye_Fake	SM_Kanifol01	999	Artifact
-FArtifactFireBall	SM_Kanifol01	999	Artifact
-FArtifactFireBall_Fake	SM_Kanifol01	999	Artifact
-FArtifactFireworks	SM_Kanifol01	999	Artifact
-FArtifactFireworks_Fake	SM_Kanifol01	999	Artifact
-FArtifactGlass	SM_Kanifol01	999	Artifact
-FArtifactGlass_Fake	SM_Kanifol01	999	Artifact
-FArtifactHellishHedgehog	SM_Kanifol01	999	Artifact
-FArtifactHellishHedgehog_Fake	SM_Kanifol01	999	Artifact
-FArtifactMomsBeads	SM_Kanifol01	999	Artifact
-FArtifactMomsBeads_Fake	SM_Kanifol01	999	Artifact
-FArtifactPlasma	SM_Kanifol01	999	Artifact
-FArtifactPlasma_Fake	SM_Kanifol01	999	Artifact
-FArtifactResin	SM_Kanifol01	999	Artifact
-FArtifactResin_Fake	SM_Kanifol01	999	Artifact
-FArtifactRingOmnipotence	SM_Kanifol01	999	Artifact
-FArtifactRingOmnipotence_Fake	SM_Kanifol01	999	Artifact
-FArtifactSteak	SM_Kanifol01	999	Artifact
-FArtifactSteak_Fake	SM_Kanifol01	999	Artifact
-FleshLoot	SM_bpt_flesh_01_a	300000	MutantLoot
-Fora_DefaultMuz	SM_ar_fora0_sp	999	Attach
-G37_BottomRail	SM_ar_gp3_forend_bottom_rails	999	Attach
-G37_DefaultMuz	SM_ar_gp3_sp	999	Attach
-G37_IronSight	SM_ar_gp3_is_rear	999	Attach
-G37_ScopeRail	SM_ar_gp3_rail_scope	999	Attach
-GArtifactBloodStone	SM_Kanifol01	999	Artifact
-GArtifactBloodStone_Fake	SM_Kanifol01	999	Artifact
-GArtifactBud	SM_Kanifol01	999	Artifact
-GArtifactBud_Fake	SM_Kanifol01	999	Artifact
-GArtifactCompass	SM_Kanifol01	999	Artifact
-GArtifactCompass_Fake	SM_Kanifol01	999	Artifact
-GArtifactGoldFish	SM_Kanifol01	999	Artifact
-GArtifactGoldFish_Fake	SM_Kanifol01	999	Artifact
-GArtifactGraphiteBlock	SM_Kanifol01	999	Artifact
-GArtifactGraphiteBlock_Fake	SM_Kanifol01	999	Artifact
-GArtifactGravy	SM_Kanifol01	999	Artifact
-GArtifactGravy_Fake	SM_Kanifol01	999	Artifact
-GArtifactHedgehog	SM_Kanifol01	999	Artifact
-GArtifactHedgehog_Fake	SM_Kanifol01	999	Artifact
-GArtifactLandSlug	SM_Kanifol01	999	Artifact
-GArtifactLandSlug_Fake	SM_Kanifol01	999	Artifact
-GArtifactNightStar	SM_Kanifol01	999	Artifact
-GArtifactNightStar_Fake	SM_Kanifol01	999	Artifact
-GArtifactPlane	SM_Kanifol01	999	Artifact
-GArtifactPlane_Fake	SM_Kanifol01	999	Artifact
-GArtifactRubiksCube	SM_Kanifol01	999	Artifact
-GArtifactRubiksCube_Fake	SM_Kanifol01	999	Artifact
-GArtifactSplitStone	SM_Kanifol01	999	Artifact
-GArtifactSplitStone_Fake	SM_Kanifol01	999	Artifact
-GArtifactSponge	SM_Kanifol01	999	Artifact
-GArtifactSponge_Fake	SM_Kanifol01	999	Artifact
-GArtifactSpring	SM_Kanifol01	999	Artifact
-GArtifactSpring_Fake	SM_Kanifol01	999	Artifact
-GArtifactStoneDrop	SM_Kanifol01	999	Artifact
-GArtifactStoneDrop_Fake	SM_Kanifol01	999	Artifact
-GArtifactTrunk	SM_Kanifol01	999	Artifact
-GArtifactTrunk_Fake	SM_Kanifol01	999	Artifact
-GArtifactWrenched	SM_Kanifol01	999	Artifact
-GArtifactWrenched_Fake	SM_Kanifol01	999	Artifact
-GP3A_Ironsight	SM_Wpn_Gp3a_ISFront_01	999	Attach
-Gauss_DefaultMuz	SM_sr_gauss_sp	999	Attach
-Gauss_Scope	SM_ss_gauss_scope	999	Attach
-Gilka	SM_dev_detector_gilka	1	Detector
-GrenadeF1	SM_gre_f1	300000	Grenade
-GrenadeRGD5	SM_gre_rgd5	300000	Grenade
-GuardGunAK74_ST	SM_AK74	999	Weapon
-GuardGunAKU_PP	SM_AKU	999	Weapon
-GuardGunAPB_HG	SM_APB	999	Weapon
-GuardGunBucket_PP	SM_bucket0	999	Weapon
-GuardGunD12_SG	SM_d1200	999	Weapon
-GuardGunDnipro_ST	SM_dnipr	999	Weapon
-GuardGunFora_ST	SM_fora0	999	Weapon
-GuardGunG37_ST	SM_GP3	999	Weapon
-GuardGunGP3A_DMR	SM_Wpn_Gp3a_01	999	Weapon
-GuardGunGrim_ST	SM_grim0	999	Weapon
-GuardGunGvintar_ST	SM_gvintar0	999	Weapon
-GuardGunIntegral_PP	SM_integ	999	Weapon
-GuardGunKharod_ST	SM_kha	999	Weapon
-GuardGunLavina_ST	SM_lav	999	Weapon
-GuardGunM10_HG	SM_m1000	999	Weapon
-GuardGunM16_ST	SM_M16	999	Weapon
-GuardGunM701_SP	SM_m701	999	Weapon
-GuardGunM860_SG	SM_m86000	999	Weapon
-GuardGunMark_SP	SM_mar	999	Weapon
-GuardGunObrez_SG	SM_Obrez	999	Weapon
-GuardGunPKP_MG	SM_PKP	999	Weapon
-GuardGunPM_HG	SM_PM	999	Weapon
-GuardGunRam2_SG	SM_ram2	999	Weapon
-GuardGunRhino_HG	SM_Rhin	999	Weapon
-GuardGunSKP_DMR	SM_SKP	999	Weapon
-GuardGunSPSA_SG	SM_spsa00	999	Weapon
-GuardGunSVDM_SP	SM_svm	999	Weapon
-GuardGunSVU_SP	SM_SVU	999	Weapon
-GuardGunTOZ_SG	SM_Toz	999	Weapon
-GuardGunUDP_HG	SM_udp	999	Weapon
-GuardGunViper_PP	SM_vip	999	Weapon
-GuardGunZubr_PP	SM_zubr0	999	Weapon
-GunAK74_Korshunov_ST	SM_AK74	999	Weapon
-GunAK74_MagDefault	SM_ak_mag_full	999	Attach
-GunAK74_MagIncreased	SM_ar_ak_bigmag_full	999	Attach
-GunAK74_Phantom_ST	SM_AK74	999	Weapon
-GunAK74_ST	SM_AK74	999	Weapon
-GunAK74_Strelok_ST	SM_AK74	999	Weapon
-GunAKU_MagDefault	SM_ak_mag_full	999	Attach
-GunAKU_PP	SM_AKU	999	Weapon
-GunAKU_Silence_MagDefault	SM_aku_Silence_mag_full	999	Attach
-GunAK_MagPaired	SM_ak_twinmag_full	999	Attach
-GunAPB_HG	SM_APB	999	Weapon
-GunAPB_MagDefault	SM_pt_apb_mag_full	999	Attach
-GunAPB_MagIncreased	SM_pt_apb_increased_full	999	Attach
-GunArevPrecise_AR	SM_Wpn_Arev_StaticMesh	999	Weapon
-GunArevPrecise_MagDefault	SM_Wpn_ArevPrecise_Mag_Full_01	999	Attach
-GunArev_DefaultMuz	SM_Wpn_Arev_Muzzle_01	999	Attach
-GunArev_MagDefault	SM_Wpn_Arev_Mag_Full_01	999	Attach
-GunArev_ST	SM_Wpn_Arev_StaticMesh	999	Weapon
-GunBucket_MagDefault	SM_pp_bucket0_mag_full	999	Attach
-GunBucket_MagIncreased	SM_pp_bucket0_increased_full	999	Attach
-GunBucket_PP	SM_bucket0	999	Weapon
-GunBucket_TopRail	SM_smg_bucket0_SM_pp_bucket0_top_rail	999	Attach
-GunD12_MagDefault	SM_shg_d1200_mag_full	999	Attach
-GunD12_MagIncreased	SM_shg_d1200_bigmag_full	999	Attach
-GunD12_MagLarge	SM_shg_d1200_drumag_full	999	Attach
-GunD12_MagPaired	SM_shg_d1200_twinmag_full	999	Attach
-GunD12_SG	SM_d1200	999	Weapon
-GunDecider_MagDefault	SM_ar_decider_mag_full	999	Attach
-GunDnipro_MagDefault	SM_ar_dni_mag_full	999	Attach
-GunDnipro_MagPaired	SM_ar_dni_twinmag_full	999	Attach
-GunDnipro_ST	SM_dnipr	999	Weapon
-GunDrowned_GLaunch	SM_Ru_GLaunch	999	Attach
-GunDrowned_MagPaired	SM_ak_twinmag_full	999	Attach
-GunFora230_DefaultMuz	SM_Wpn_Fora230_Muzzle_01	999	Attach
-GunFora230_MagDefault	SM_Wpn_Fora230_Mag_Full_01	999	Attach
-GunFora230_MagIncreased	SM_Wpn_Fora230_Mag_Increased_Full_01	999	Attach
-GunFora230_PP	SM_Fora230	999	Weapon
-GunFora_MagDefault	SM_ar_fora0_mag_full	999	Attach
-GunFora_MagIncreased	SM_ar_kharod000_bigmag_full	999	Attach
-GunFora_ST	SM_fora0	999	Weapon
-GunG37V2_MagPaired	SM_ar_gp3_twin_mag_full	999	Attach
-GunG37V2_ST	SM_GP3	999	Weapon
-GunG37V2_Scope	SM_as01_en_x2scope_1	999	Attach
-GunG37_ST	SM_GP3	999	Weapon
-GunGP37_MagDefault	SM_ar_gp3_mag_full	999	Attach
-GunGP37_MagLarge	SM_ar_gp3_round_mag	999	Attach
-GunGP37_MagPaired	SM_ar_gp3_twin_mag_full	999	Attach
-GunGP3A_DMR	SM_Wpn_Gp3a_01	999	Weapon
-GunGP3A_DefaultMuz	SM_Wpn_Gp3a_Muzzle_01	999	Attach
-GunGP3A_MagDefault	SM_Wpn_Gp3a_MagDefault_Full_01	999	Attach
-GunGP3A_MagIncreased	SM_Wpn_Gp3a_MagIncreased_Full_01	999	Attach
-GunGP3A_MagLarge	SM_Wpn_Gp3a_MagHuge_Full_01	999	Attach
-GunGauss_MagDefault	SM_sr_gauss_mag_full	999	Attach
-GunGauss_MagIncreased	SM_sr_gauss_mag_increased_full	999	Attach
-GunGauss_SP	SM_Gauss	999	Weapon
-GunGauss_Scar_MagHuge	SM_sr_gauss_mag_increased_full	999	Attach
-GunGauss_Scar_SP	SM_Gauss	999	Weapon
-GunGonta_SP	SM_ThreeLine	999	Weapon
-GunGrim_GLaunch	SM_grim0_GLaunch	999	Attach
-GunGrim_MagDefault	SM_ar_grim0_mag_full	999	Attach
-GunGrim_MagIncreased	SM_ar_grim0_bigmag_full	999	Attach
-GunGrim_MagLarge	SM_ar_grim0_drumag_full	999	Attach
-GunGrim_ST	SM_grim0	999	Weapon
-GunGvintar_MagDefault	SM_sr_gvintar0_mag_full	999	Attach
-GunGvintar_MagIncreased	SM_ar_lav_mag_full	999	Attach
-GunGvintar_ST	SM_gvintar0	999	Weapon
-GunIntegral_FrontExtension	SM_smg_integ_planka_a	999	Attach
-GunIntegral_MagDefault	SM_smg_integ_mag_full	999	Attach
-GunIntegral_MagIncreased	SM_smg_integ_increased_full	999	Attach
-GunIntegral_PP	SM_integ	999	Weapon
-GunKharod_MagDefault	SM_ar_m160_mag_full	999	Attach
-GunKharod_MagPaired	SM_ar_kharod000_twin_mag_full	999	Attach
-GunKharod_ST	SM_kha	999	Weapon
-GunKora_HG	SM_kora	999	Weapon
-GunKora_MagDefault	SM_kora_mag_full	999	Attach
-GunKora_MagIncreased	SM_kora_mag_increased_full	999	Attach
-GunLavina_MagDefault	SM_ar_lav_mag_full	999	Attach
-GunLavina_MagIncreased	SM_ar_lav_increased_full	999	Attach
-GunLavina_ST	SM_lav	999	Weapon
-GunM10_HG	SM_m1000	999	Weapon
-GunM10_MagDefault	SM_smg_m1000_mag_full	999	Attach
-GunM10_MagIncreased	SM_smg_m1000_increased_full	999	Attach
-GunM16_MagDefault	SM_ar_m160_mag_full	999	Attach
-GunM16_MagIncreased	SM_ar_m160_bigmag_full	999	Attach
-GunM16_ST	SM_M16	999	Weapon
-GunM701_MagDefault	SM_sr_m701_mag_full	999	Attach
-GunM701_SP	SM_m701	999	Weapon
-GunM860_MagLarge	SM_shg_m86000_bigmag_full	999	Attach
-GunM860_SG	SM_m86000	999	Weapon
-GunMark_MagDefault	SM_sr_carabine_mar_mag_full	999	Attach
-GunMark_MagIncreased	SM_sr_carabine_mar_bigmag_full	999	Attach
-GunMark_SP	SM_mar	999	Weapon
-GunNightStalker_HG	SM_nightstalker	999	Weapon
-GunNightStalker_MagIncreased	SM_nightstalker_mag_increased_full	999	Attach
-GunNovator_MagDefault	SM_ar_novator_mag_full	999	Attach
-GunObrez_SG	SM_Obrez	999	Weapon
-GunPKP_Korshunov_MG	SM_PKP	999	Weapon
-GunPKP_Korshunov_MagLarge	SM_PKP_Mag_Large	999	Attach
-GunPKP_MG	SM_PKP	999	Weapon
-GunPKP_MagDefault	SM_PKP_Mag_Default	999	Attach
-GunPKP_MagIncreased	SM_PKP_Mag_Increased	999	Attach
-GunPKP_MagLarge	SM_PKP_Mag_Large	999	Attach
-GunPM_HG	SM_PM	999	Weapon
-GunPM_MagDefault	SM_pt_pm_mag_full	999	Attach
-GunPM_MagIncreased	SM_pt_pm_increased_full	999	Attach
-GunPM_PDA_Tutorial_HG	SM_PM	999	Weapon
-GunPM_Screw	SM_sc02_ru_screw_thread_pm	999	Attach
-GunRam2_SG	SM_ram2	999	Weapon
-GunRhino_HG	SM_Rhin	999	Weapon
-GunRpg7_GL	SM_RPG	999	Weapon
-GunS15_MagDefault	SM_ar_s15_mag_full	999	Attach
-GunSKP_DMR	SM_SKP	999	Weapon
-GunSKP_MagDefault	SM_Wpn_SKP_MagDefault_Full_01	999	Attach
-GunSKP_MagIncreased	SM_Wpn_SKP_Magincreased_Full_01	999	Attach
-GunSPSA_SG	SM_spsa00	999	Weapon
-GunSVDM_MagDefault	SM_sr_svm_mag_full	999	Attach
-GunSVDM_SP	SM_svm	999	Weapon
-GunSVU_MagDefault	SM_sr_svu_mag_full	999	Attach
-GunSVU_MagIncreased	SM_sr_svu_mag_increased_full	999	Attach
-GunSVU_SP	SM_SVU	999	Weapon
-GunSVU_ScopeRail	SM_rail_top_svu	999	Attach
-GunSVU_Sniper_Duga_SP	SM_SVU	999	Weapon
-GunSotnyk_MagDefault	SM_ar_dnipro_skin_centurion_attachments_mag_empty	999	Attach
-GunSpitfire_MagDefault	SM_smg_aku_mag_skin_spitfire_full	999	Attach
-GunTOZ_Gonta	SM_Toz	999	Weapon
-GunTOZ_SG	SM_Toz	999	Weapon
-GunTank_MagLarge	SM_PKP_Mag_Large	999	Attach
-GunThreeLine_SP	SM_ThreeLine	999	Weapon
-GunThreeLine_Scope	SM_sr_threeline_scope	999	Attach
-GunUDP_HG	SM_udp	999	Weapon
-GunUDP_MagDefault	SM_pt_udp_mag_full	999	Attach
-GunUDP_MagIncreased	SM_pt_udp_increasedmag_full	999	Attach
-GunVeteran_MagDefault	SM_sr_veneran_mag_full	999	Attach
-GunViper_MagDefault	SM_smg_vip_mag_full	999	Attach
-GunViper_MagIncreased	SM_smg_vip_bigmag_full	999	Attach
-GunViper_PP	SM_vip	999	Weapon
-GunZubr_MagDefault	SM_smg_zubr0_mag_full	999	Attach
-GunZubr_MagIncreased	SM_smg_zubr0_magincreased_full	999	Attach
-GunZubr_PP	SM_zubr0	999	Weapon
-Gun_Cavalier_SR	SM_m701	999	Weapon
-Gun_Combatant_AR	SM_AK74	999	Weapon
-Gun_Deadeye_HG	SM_udp_Faust	999	Weapon
-Gun_Decider_AR	SM_fora0	999	Weapon
-Gun_Drowned_AR	SM_AK74	999	Weapon
-Gun_Encourage_HG	SM_APB	999	Weapon
-Gun_GStreet_HG	SM_m1000	999	Weapon
-Gun_GStreet_MagIncreased	SM_smg_m1000_increased_full	999	Attach
-Gun_Gabion_AR	SM_Lavina_Gabion	999	Weapon
-Gun_Krivenko_HG	SM_udp	999	Weapon
-Gun_Logarithm_SMG	SM_integ	999	Weapon
-Gun_Lummox_AR	SM_AK74	999	Weapon
-Gun_Lynx_SR	SM_svm	999	Weapon
-Gun_Margach_SG	SM_D12_Margach	999	Weapon
-Gun_Merc_AR	SM_gvintar0	999	Weapon
-Gun_ModelSpecial_HG	SM_Rhino_Modcomp	999	Weapon
-Gun_Novator_AR	SM_fora_Novator	999	Weapon
-Gun_Novator_ConversionKit	SM_ar_fora_skin_lullaby_attachments	999	Attach
-Gun_Partner_SR	SM_mar	999	Weapon
-Gun_PistolMonolith_HG	SM_PM	999	Weapon
-Gun_Predator_SG	SM_m86000	999	Weapon
-Gun_ProjectY_HG	SM_PM	999	Weapon
-Gun_Rail_SG	SM_Toz	999	Weapon
-Gun_RatKiller_MagDefault	SM_smg_RatKiller_mag_full	999	Attach
-Gun_RatKiller_SMG	SM_zubr0	999	Weapon
-Gun_RifleMonolith_AR	SM_M16	999	Weapon
-Gun_S15_AR	SM_grim0	999	Weapon
-Gun_SMGMonolith_SMG	SM_vip	999	Weapon
-Gun_SOFMOD_AR	SM_M16	999	Weapon
-Gun_Shakh_MagIncreased	SM_smg_vip_bigmag_full	999	Attach
-Gun_Shakh_SMG	SM_vip	999	Weapon
-Gun_Sharpshooter_AR	SM_M16	999	Weapon
-Gun_ShotgunMonolith_SG	SM_m86000	999	Weapon
-Gun_Silence_ColimScope	SM_rds1_ru_colimscope_mini_01	999	Attach
-Gun_Silence_SMG	SM_AKU	999	Weapon
-Gun_Silence_Silen	SM_sc02_ru_silen_2	999	Attach
-Gun_SkifGun_HG	SM_PM	999	Weapon
-Gun_Sledgehammer_SG	SM_spsa00	999	Weapon
-Gun_Sledgehummer_GoloScope	SM_rds02_en_goloscope_1	999	Attach
-Gun_Sotnyk_AR	SM_dnipr	999	Weapon
-Gun_Sotnyk_ColimScope	SM_ar_dnipro_skin_centurion_attachments_scope	999	Attach
-Gun_Spitfire_SMG	SM_AKU	999	Weapon
-Gun_Spitter_SMG	SM_bucket0	999	Weapon
-Gun_Star_HG	SM_PM	999	Weapon
-Gun_Tank_MG	SM_PKP	999	Weapon
-Gun_Texas_SG	SM_ram2	999	Weapon
-Gun_Trophy_AR	SM_lav	999	Weapon
-Gun_Unknown_AR	SM_M16	999	Weapon
-Gun_Veteran_AR	SM_gvintar0	999	Weapon
-Gun_Veteran_ConversionKit	SM_sr_gvintar_skin_veteran_attachments	999	Attach
-Gun_Whip_SR	SM_SVU	999	Weapon
-Gun_Zvirolov_SR	SM_m701_Trapper	999	Weapon
-Gvintar_Scope	SM_as02_ru_x4scope_1	999	Attach
-HP_Laser_1	SM_ls02_en_laser_right	999	Attach
-HP_Laser_2	SM_ls02_hp_laser_2	999	Attach
-Heavy2_Military_Armor	SM_fol_mil_04	999	Armor
-HeavyAnomaly_Monolith_Armor	SM_fol_mon_04	999	Armor
-HeavyAnomaly_SIRCA_Armor	SM_fol_sci_18	999	Armor
-HeavyAnomaly_Scientific_Armor	SM_fol_sci_18	999	Armor
-HeavyAnomaly_Spark_Armor	SM_fol_sci_18	999	Armor
-HeavyBattle_Spark_Armor	SM_fol_dol_03_a	999	Armor
-HeavyExoskeleton_Dolg_Armor	SM_fol_dol_04	999	Armor
-HeavyExoskeleton_Monolith_Armor	SM_fol_mon_05	999	Armor
-HeavyExoskeleton_Svoboda_Armor	SM_fol_svo_03	999	Armor
-HeavyExoskeleton_Varta_Armor	SM_fol_war_02	999	Armor
-Heavy_Dolg_Armor	SM_fol_dol_03_a	999	Armor
-Heavy_Duty_Helmet	SM_fol_hea_dol_03_a_fac_30_05	999	Armor
-Heavy_Mercenaries_Armor	SM_fol_dol_03_a	999	Armor
-Heavy_Military_Helmet	SM_fol_hea_mil_04_b_fac_30_04	999	Armor
-Heavy_Svoboda_Armor	SM_fol_svo_02	999	Armor
-Heavy_Svoboda_Helmet	SM_fol_svo_02_b_fac_30_08	999	Armor
-Heavy_Varta_Helmet	SM_fol_fac_30_08_mas_03_a	999	Armor
-Hercules	SM_cns_pills_01_d	999	Consumable
-Ironsights_01	SM_is_is01_fab_is_fab_rear	999	Attach
-Ironsights_02	SM_is_is02_rear_open	999	Attach
-Ironsights_03	SM_is_is03_back	999	Attach
-Ironsights_04	SM_ar_dnipro_is_back	999	Attach
-Ironsights_05	SM_Wpn_Arev_IronSight_Rear_01	999	Attach
-Jacket_Bandit_Armor	SM_fol_ban_01	999	Armor
-Jemmy_Neutral_Armor	SM_fol_sta_09	999	Armor
-Kharod_DefaultMuz	SM_ar_kharod000_sp	999	Attach
-Light_Bandit_Helmet	SM_fol_fac_30_08_mas_04_a	999	Armor
-Light_Duty_Helmet	SM_fol_fac_20_00_mas_01_a	999	Armor
-Light_Mercenaries_Armor	SM_fol_mer_01	999	Armor
-Light_Mercenaries_Helmet	SM_fol_hea_mer_01_b_fac_30_04	999	Armor
-Light_Military_Helmet	SM_fol_mas_mil_01_a_fac_30_04	999	Armor
-Light_Neutral_Helmet	SM_fol_mas_sta_03_d_fac_30_04	999	Armor
-M16_DefaultMuz	SM_ar_m160_sp	999	Attach
-M701_Colim_Scope	SM_rds01_en_colimscope_1	999	Attach
-M701_Scope	SM_ss01_en_x8scope_1	999	Attach
-M860LongGrip	SM_shg_m86000_grip_long	999	Attach
-M860ShortGrip	SM_shg_m86000_grip_short	999	Attach
-MagFedM860	SM_shg_m86000_mag_fed	999	Attach
-Mark_DefaultMuz	SM_sr_carabine_mar_sp	999	Attach
-Medkit	SM_cns_healthbox_03	999	Consumable
-MeleeShovel	SM_ar_ak74_SM_ak_74_1ID	999	Weapon
-MeleeStub	SM_ar_ak74_SM_ak_74_1ID	999	Weapon
-Middle_Bandit_Armor	SM_fol_ban_06	999	Armor
-Milk	SM_cns_canned_milk_b	999	Consumable
-NVG_Gen1	SM_dev_nvg_body_gen1	1	NightVisionGoggles
-NVG_Gen2	SM_dev_nvg_body_gen2	1	NightVisionGoggles
-NVG_Gen3	SM_dev_nvg_body_gen3	1	NightVisionGoggles
-NVG_Gen3_WP	SM_dev_nvg_body_gen3	1	NightVisionGoggles
-Nasos_Neutral_Armor	SM_fol_sta_01	999	Armor
-Newbee_Neutral_Armor	SM_fol_sta_22	999	Armor
-NightStalker_Silen	SM_sc05_en_silen_5	999	Attach
-PArtifactBrain	SM_Kanifol01	999	Artifact
-PArtifactBrain_Fake	SM_Kanifol01	999	Artifact
-PQuestArtifactScraper	SM_cha_bpa_01	999	Artifact
-PQuestArtifactScraper_Fake	SM_cha_bpa_01	999	Artifact
-PSYBlocker	SM_cns_pills_01_f	999	Consumable
-PoltergeistLoot	SM_bpt_Poltergeist_AbstractOuterOrgan_01	300000	MutantLoot
-PseudodogLoot	SM_bpt_Pseudodog_RollOfPelt_01	300000	MutantLoot
-PseudogiantLoot	SM_bpt_Pseudogiant_Nail_01	300000	MutantLoot
-RU_AutMuz_1	SM_sp06_ru_autmuz_1	999	Attach
-RU_AutMuz_2	SM_sp07_ru_autmuz_2	999	Attach
-RU_AutMuz_3	SM_sp08_ru_autmuz_3	999	Attach
-RU_ColimScope_1	SM_rds1_ru_colimscope_mini_01	999	Attach
-RU_ColimScope_2	SM_Wpn_ColimScope_Ru_02_02	999	Attach
-RU_GLaunch_1	SM_Ru_GLaunch	999	Attach
-RU_Grip_1	SM_gp01_ru_grip_1	999	Attach
-RU_Grip_2	SM_gp01_ru_grip_2	999	Attach
-RU_Grip_3	SM_gp01_ru_grip_3	999	Attach
-RU_Laser_1	SM_ls01_ru_laser_1	999	Attach
-RU_Silen_1	SM_sc01_ru_silen_1	999	Attach
-RU_Silen_2	SM_sc02_ru_silen_2	999	Attach
-RU_Silen_3	SM_sc03_ru_silen_3	999	Attach
-RU_SinMuz_1	SM_sp01_ru_sinmuz_1	999	Attach
-RU_SinMuz_2	SM_sp02_ru_sinmuz_2	999	Attach
-RU_SinMuz_3	SM_sp03_ru_sinmuz_3	999	Attach
-RU_SinMuz_4	SM_sp04_ru_sinmuz_4	999	Attach
-RU_SinMuz_5	SM_sp05_ru_sinmuz_5	999	Attach
-RU_X2Scope_1	SM_as01_ru_x2scope_1	999	Attach
-RU_X4Scope_1	SM_as02_ru_x4scope_1	999	Attach
-RU_X8Scope_1	SM_ss01_ru_x8scope_1	999	Attach
-RailPicatiniGP37	SM_ar_gp3_toprail	999	Attach
-Ram2_SinMuz_1	SM_shg_ram2_sp	999	Attach
-Rook_Dolg_Armor	SM_fol_svo_01	999	Armor
-Rook_Svoboda_Armor	SM_fol_svo_01	999	Armor
-SEVA_Dolg_Armor	SM_fol_sta_04	999	Armor
-SEVA_Monolith_Armor	SM_fol_mon_03	999	Armor
-SEVA_Neutral_Armor	SM_fol_sta_04	999	Armor
-SEVA_Spark_Armor	SM_fol_sci_19	999	Armor
-SEVA_Svoboda_Armor	SM_fol_sta_04	999	Armor
-SVDM_DefaultMuz	SM_sr_svm_SM_sr_svm_mazzle	999	Attach
-SVDM_Scope	SM_as02_ru_x4scope_1	999	Attach
-SVU_DefaultMuz	SM_sr_svm_SM_sr_svm_mazzle	999	Attach
-SVU_Scope	SM_ss01_ru_x8scope_1	999	Attach
-Sausage	SM_cns_sausage_02_d	999	Consumable
-SciSEVA_Scientific_Armor	SM_fol_sci_19	999	Armor
-Sharpshooter_Silen	SM_sc04_en_silen_4	999	Attach
-SkinJacket_Bandit_Armor	SM_fol_ban_10	999	Armor
-SnorkLoot	SM_bpt_Snork_Vertebra_01	300000	MutantLoot
-Sofmod_Silen	SM_sc05_en_silen_5	999	Attach
-TopRailAKU	SM_rail_m	999	Attach
-TopRailAPB	SM_rail_m	999	Attach
-TopRailD12	SM_rail_m	999	Attach
-TopRailGP3A	SM_Wpn_Gp3a_TopRail_01	999	Attach
-TopRailGrim	SM_ar_grim0_rail_custom	999	Attach
-TopRailKora	SM_pt_kora_rail_top	999	Attach
-TopRailLavina	SM_rail_m	999	Attach
-TopRailM10	SM_smg_m1000_rail	999	Attach
-TopRailM860	SM_shg_m86000000000_rail	999	Attach
-TopRailMark	SM_rail_top_mar	999	Attach
-TopRailPKP	SM_rail_m	999	Attach
-TopRailRhino	SM_pt_rhino00000_rail	999	Attach
-TopRailSKP	SM_Wpn_SKP_ScopeRail_01	999	Attach
-TopRailSPSA	SM_shg_spsa00_toprail	999	Attach
-TopRailViper	SM_vip_toprail	999	Attach
-TopRailZubr	SM_rail_m	999	Attach
-TushkanLoot	SM_bpt_Tushkano_Foot_01	300000	MutantLoot
-UA_GLaunch_Weapon_Data_En	SM_ar_ak74_SM_ak_74_1ID	999	Weapon
-UA_GLaunch_Weapon_Data_Ru	SM_ar_ak74_SM_ak_74_1ID	999	Weapon
-UDP_Deadeye_Colim	SM_pt_ups_skin_deadeye_scope	999	Attach
-UltraLight_Mercenaries_Armor	SM_fol_mer_01	999	Armor
-Veles	SM_dev_detector_veles	1	Detector
-Vodka	SM_cns_cossacks_vodka_01_c	999	Consumable
-Water	SM_cns_water_c	999	Consumable
-Zorya_Neutral_Armor	SM_fol_sta_03	999	Armor
-Zorya_Tourist_Armor	SM_fol_skif_03	999	Armor
-Zubr_SinMuz	SM_smg_zubr0_sp	999	Attach
+sid	mesh	max_stack	kind	bp
+A012A	SM_amm_bulletbox_01_12x70_ap	900	Ammo	
+A012D	SM_amm_bulletbox_01_12x70_fmj	900	Ammo	
+A012E	SM_amm_bulletbox_01_12x70_hp	900	Ammo	
+A045A	SM_amm_bulletbox_01_45acp_ap	900	Ammo	
+A045D	SM_amm_bulletbox_01_45acp_fmj	900	Ammo	
+A045E	SM_amm_bulletbox_01_45acp_hp	900	Ammo	
+A545A	SM_amm_bulletbox_01_545x39_ap	900	Ammo	
+A545D	SM_amm_bulletbox_01_545x39_fmj	900	Ammo	
+A545E	SM_amm_bulletbox_01_545x39_hp	900	Ammo	
+A556A	SM_amm_bulletbox_01_5x56_ap	900	Ammo	
+A556D	SM_amm_bulletbox_01_5x56_fmj	900	Ammo	
+A556E	SM_amm_bulletbox_01_5x56_hp	900	Ammo	
+A556S	SM_amm_bulletbox_01_5x56_ss	900	Ammo	
+A762A	SM_amm_bulletbox_01_762x39_ap	900	Ammo	
+A762D	SM_amm_bulletbox_01_762x39_fmj	900	Ammo	
+A762E	SM_amm_bulletbox_01_762x39_hp	900	Ammo	
+A762NATOA	SM_amm_bulletbox_01_762x51_ap	900	Ammo	
+A762NATOD	SM_amm_bulletbox_01_762x51_fmj	900	Ammo	
+A762NATOS	SM_amm_bulletbox_01_762x51_ss	900	Ammo	
+A762SniperA	SM_amm_bulletbox_01_762x54_ap	900	Ammo	
+A762SniperD	SM_amm_bulletbox_01_762x54_fmj	900	Ammo	
+A762SniperS	SM_amm_bulletbox_01_762x54_ss	900	Ammo	
+A918A	SM_amm_bulletbox_01_9x18_ap	900	Ammo	
+A918D	SM_amm_bulletbox_01_9x18_fmj	900	Ammo	
+A919A	SM_amm_bulletbox_01_9x19_ap	900	Ammo	
+A919D	SM_amm_bulletbox_01_9x19_fmj	900	Ammo	
+A939A	SM_amm_bulletbox_01_9x39_ap	900	Ammo	
+A939D	SM_amm_bulletbox_01_9x39_fmj	900	Ammo	
+A939E	SM_amm_bulletbox_01_9x39_hp	900	Ammo	
+A939S	SM_amm_bulletbox_01_9x39_ss	900	Ammo	
+AArtifactWeirdBall	SM_cha_bpa_01	1	Artifact	BP_AArtifactBall_C
+AArtifactWeirdBolt	SM_cha_bpa_01	1	Artifact	BP_AArtifactBolt_C
+AArtifactWeirdFlower	SM_cha_bpa_01	1	Artifact	BP_AArtifactFlower_C
+AArtifactWeirdKettle	SM_cha_bpa_01	1	Artifact	BP_AArtifactKettle_C
+AArtifactWeirdNut	SM_cha_bpa_01	1	Artifact	BP_AArtifactNut_C
+AArtifactWeirdWater	SM_cha_bpa_01	1	Artifact	BP_AArtifactWater_C
+AGA	SM_sr_gauss_mag_full	900	Ammo	
+AHEDP	SM_amm_gl_40mm_m406_charge	900	Ammo	
+AK74_DefaultMuz	SM_ar_ak74_sp	999	Attach	
+AKU_DefaultMuz	SM_smg_aku_sp	999	Attach	
+APG7V	SM_amm_rpg7	900	Ammo	
+AVOG	SM_amm_gl_40mm_vog25_charge	900	Ammo	
+Anomaly_Scientific_Armor	SM_fol_sci_17	999	Armor	
+Anomaly_Scientific_Armor_PSY_preinstalled	SM_fol_sci_17	999	Armor	
+AntiRad	SM_cns_injector_antirad_wrap	999	Consumable	
+ArmyMedkit	SM_cns_healthbox_01	999	Consumable	
+Bandage	SM_cns_bandage_01	999	Consumable	
+BattleExoskeleton_Varta_Armor	SM_fol_war_02	999	Armor	
+Battle_Dolg_Armor	SM_fol_dol_01	999	Armor	
+Battle_Dolg_End_Armor	SM_fol_dol_01	999	Armor	
+Battle_Military_Helmet	SM_fol_hea_mil_04_a_fac_30_02	999	Armor	
+Battle_Monolith_Armor	SM_fol_mon_01	999	Armor	
+Battle_Spark_Armor	SM_fol_dol_01	999	Armor	
+Battle_Svoboda_Armor	SM_fol_dol_01	999	Armor	
+Battle_Varta_Armor	SM_fol_war_01	999	Armor	
+Bear	SM_dev_detector_bear	1	Detector	
+Beer	SM_cns_beer_c	999	Consumable	
+Binoculars_01	SM_dev_Binocular_01	1	Binoculars	
+Binoculars_02	SM_dev_Binocular_02	1	Binoculars	
+Binoculars_03	SM_dev_Binocular_03	1	Binoculars	
+BlinddogLoot	SM_bpt_Blinddog_NoseGland_01	300000	MutantLoot	
+BloodsuckerLoot	SM_bpt_Bloodsucker_Tentacle_01	300000	MutantLoot	
+BoarLoot	SM_bpt_Boar_Tusk_01	300000	MutantLoot	
+BottomRailM701	SM_rail_bot_m701	999	Attach	
+Bread	SM_cns_bread_01_d	999	Consumable	
+BurerLoot	SM_bpt_Burer_FootFinger_01	300000	MutantLoot	
+CArtifactBouncyBall	SM_Kanifol01	999	Artifact	BP_CArtifactBouncyBall_C
+CArtifactBouncyBall_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactBouncyBall_C
+CArtifactBubble	SM_Kanifol01	999	Artifact	BP_CArtifactBubble_C
+CArtifactBubble_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactBubble_C
+CArtifactBun	SM_Kanifol01	999	Artifact	BP_CArtifactBun_C
+CArtifactBun_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactBun_C
+CArtifactBung	SM_Kanifol01	999	Artifact	BP_CArtifactBung_C
+CArtifactBung_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactBung_C
+CArtifactChunkMeat	SM_Kanifol01	999	Artifact	BP_CArtifactChunkMeat_C
+CArtifactChunkMeat_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactChunkMeat_C
+CArtifactCottonWool	SM_Kanifol01	999	Artifact	BP_CArtifactCottonWool_C
+CArtifactCottonWool_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactCottonWool_C
+CArtifactCrystalThorn	SM_Kanifol01	999	Artifact	BP_CArtifactCrystalThorn_C
+CArtifactCrystalThorn_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactCrystalThorn_C
+CArtifactDevilsMushroom	SM_Kanifol01	999	Artifact	BP_CArtifactDevilsMushroom_C
+CArtifactDevilsMushroom_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactDevilsMushroom_C
+CArtifactEchinus	SM_Kanifol01	999	Artifact	BP_CArtifactEchinus_C
+CArtifactEchinus_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactEchinus_C
+CArtifactKryptonite	SM_Kanifol01	999	Artifact	BP_CArtifactKryptonite_C
+CArtifactKryptonite_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactKryptonite_C
+CArtifactLiquidStone	SM_Kanifol01	999	Artifact	BP_CArtifactLiquidStone_C
+CArtifactLiquidStone_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactLiquidStone_C
+CArtifactMica	SM_Kanifol01	999	Artifact	BP_CArtifactMica_C
+CArtifactMica_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactMica_C
+CArtifactPellicle	SM_art_acid_film	999	Artifact	BP_CArtifactPellicle_C
+CArtifactPellicle_Fake	SM_art_acid_film	999	Artifact	BP_CArtifactPellicle_C
+CArtifactPlasticine	SM_Kanifol01	999	Artifact	BP_CArtifactPlasticine_C
+CArtifactPlasticine_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactPlasticine_C
+CArtifactRosin	SM_Kanifol01	999	Artifact	BP_CArtifactRosin_C
+CArtifactRosin_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactRosin_C
+CArtifactSlime	SM_Kanifol01	999	Artifact	BP_CArtifactSlime_C
+CArtifactSlime_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactSlime_C
+CArtifactSlug	SM_Kanifol01	999	Artifact	BP_CArtifactSlug_C
+CArtifactSlug_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactSlug_C
+CArtifactThorn	SM_Kanifol01	999	Artifact	BP_CArtifactThorn_C
+CArtifactThorn_Fake	SM_Kanifol01	999	Artifact	BP_CArtifactThorn_C
+CPrologArtifactSlug	SM_Kanifol01	999	Artifact	BP_CPrologArtifactSlug_C
+CannedFood	SM_cns_canned_food_g	999	Consumable	
+CatLoot	SM_bpt_BayunTheCat_Whiskers_01	300000	MutantLoot	
+ChimeraLoot	SM_bpt_Chimera_Ear_01	300000	MutantLoot	
+Cinnamon	SM_cns_pills_01_e	999	Consumable	
+ControllerLoot	SM_bpt_Controller_BitOfBrain_01	300000	MutantLoot	
+DeerLoot	SM_bpt_Deer_Horn_01	300000	MutantLoot	
+DefaultScopeGrim	SM_ar_grim0_rail_default	999	Attach	
+Default_Military_Armor	SM_fol_mil_01	999	Armor	
+Deluxe_GunAK74_ST	SM_AK74	999	Weapon	
+Dnipro_DefaultMuz	SM_ar_dnipro_sp	999	Attach	
+EArtifactAtom	SM_Kanifol01	999	Artifact	BP_EArtifactAtom_C
+EArtifactAtom_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactAtom_C
+EArtifactBattery	SM_Kanifol01	999	Artifact	BP_EArtifactBattery_C
+EArtifactBattery_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactBattery_C
+EArtifactChocolate	SM_Kanifol01	999	Artifact	BP_EArtifactChocolate_C
+EArtifactChocolate_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactChocolate_C
+EArtifactCloud	SM_Kanifol01	999	Artifact	BP_EArtifactCloud_C
+EArtifactCloud_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactCloud_C
+EArtifactCrystalGlass	SM_Kanifol01	999	Artifact	BP_EArtifactCrystalGlass_C
+EArtifactCrystalGlass_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactCrystalGlass_C
+EArtifactDope	SM_Kanifol01	999	Artifact	BP_EArtifactDope_C
+EArtifactDope_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactDope_C
+EArtifactDummy	SM_Kanifol01	999	Artifact	BP_EArtifactDummy_C
+EArtifactDummy_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactDummy_C
+EArtifactFlash	SM_Kanifol01	999	Artifact	BP_EArtifactFlash_C
+EArtifactFlash_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactFlash_C
+EArtifactJellyFish	SM_Kanifol01	999	Artifact	BP_EArtifactJellyFish_C
+EArtifactJellyFish_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactJellyFish_C
+EArtifactMoonlight	SM_Kanifol01	999	Artifact	BP_EArtifactMoonlight_C
+EArtifactMoonlight_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactMoonlight_C
+EArtifactRazor	SM_Kanifol01	999	Artifact	BP_EArtifactRazor_C
+EArtifactRazor_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactRazor_C
+EArtifactSnowflake	SM_Kanifol01	999	Artifact	BP_EArtifactSnowflake_C
+EArtifactSnowflake_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactSnowflake_C
+EArtifactSoul	SM_Kanifol01	999	Artifact	BP_EArtifactSoul_C
+EArtifactSoul_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactSoul_C
+EArtifactSparkler	SM_Kanifol01	999	Artifact	BP_EArtifactSparkler_C
+EArtifactSparkler_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactSparkler_C
+EArtifactThunderHedgehog	SM_Kanifol01	999	Artifact	BP_EArtifactThunderHedgehog_C
+EArtifactThunderHedgehog_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactThunderHedgehog_C
+EArtifactTow	SM_Kanifol01	999	Artifact	BP_EArtifactTow_C
+EArtifactTow_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactTow_C
+EArtifactWorm	SM_Kanifol01	999	Artifact	BP_EArtifactWorm_C
+EArtifactWorm_Fake	SM_Kanifol01	999	Artifact	BP_EArtifactWorm_C
+EN_AutMuz_1	SM_sp06_en_autmuz_1	999	Attach	
+EN_AutMuz_2	SM_sp07_en_autmuz_2	999	Attach	
+EN_BuckLaunch_1	SM_BuckLaunch	999	Attach	
+EN_BuckLaunch_Data	SM_ar_ak74_SM_ak_74_1ID	999	Weapon	
+EN_ColimScope_1	SM_rds01_en_colimscope_1	999	Attach	
+EN_GLaunch_1	SM_EN_GLaunch	999	Attach	
+EN_GoloScope_1	SM_rds02_en_goloscope_1	999	Attach	
+EN_Grip_1	SM_gp01_en_grip_1	999	Attach	
+EN_Grip_2	SM_gp01_en_grip_2	999	Attach	
+EN_Grip_3	SM_gp01_en_grip_3	999	Attach	
+EN_Laser_1	SM_ls01_en_laser_01	999	Attach	
+EN_Silen_1	SM_sc01_en_silen_1	999	Attach	
+EN_Silen_2	SM_sc02_en_silen_2	999	Attach	
+EN_Silen_3	SM_sc03_en_silen_3	999	Attach	
+EN_Silen_4	SM_sc04_en_silen_4	999	Attach	
+EN_SinMuz_1	SM_sp01_en_sinmuz_1_a	999	Attach	
+EN_SinMuz_2	SM_sp02_en_sinmuz_2	999	Attach	
+EN_SinMuz_3	SM_sp03_en_sinmuz_3	999	Attach	
+EN_SinMuz_4	SM_sp04_en_sinmuz_4	999	Attach	
+EN_SinMuz_5	SM_sp05_en_sinmuz_5	999	Attach	
+EN_X2Scope_1	SM_as01_en_x2scope_1	999	Attach	
+EN_X3Scope_1	SM_Wpn_ScopeX3_En_01	999	Attach	
+EN_X4Scope_1	SM_as02_en_x4scope_1	999	Attach	
+EN_X8Scope_1	SM_ss01_en_x8scope_1	999	Attach	
+Echo	SM_dev_detector_echo	1	Detector	
+EcoMedkit	SM_cns_healthbox_02	999	Consumable	
+Energetic	SM_cns_energy_drink	999	Consumable	
+Energetic_Limited	SM_cns_energy_drink	999	Consumable	
+Exoskeleton_Dolg_Armor	SM_fol_sta_05	999	Armor	
+Exoskeleton_Mercenaries_Armor	SM_fol_sta_05	999	Armor	
+Exoskeleton_Monolith_Armor	SM_fol_sta_05	999	Armor	
+Exoskeleton_Neutral_Armor	SM_fol_sta_05	999	Armor	
+Exoskeleton_Svoboda_Armor	SM_fol_sta_05	999	Armor	
+FArtifactBakedBolts	SM_Artf_Bakedbolts	999	Artifact	BP_FArtifactBakedBolts_C
+FArtifactBakedBolts_Fake	SM_Artf_Bakedbolts	999	Artifact	BP_FArtifactBakedBolts_C
+FArtifactBurntHunk	SM_Kanifol01	999	Artifact	BP_FArtifactBurntHunk_C
+FArtifactBurntHunk_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactBurntHunk_C
+FArtifactCandle	SM_Kanifol01	999	Artifact	BP_FArtifactCandle_C
+FArtifactCandle_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactCandle_C
+FArtifactCore	SM_Kanifol01	999	Artifact	BP_FArtifactCore_C
+FArtifactCore_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactCore_C
+FArtifactCrystal	SM_Kanifol01	999	Artifact	BP_FArtifactCrystal_C
+FArtifactCrystal_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactCrystal_C
+FArtifactDeadSponge	SM_Kanifol01	999	Artifact	BP_FArtifactDeadSponge_C
+FArtifactDeadSponge_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactDeadSponge_C
+FArtifactDrops	SM_Kanifol01	999	Artifact	BP_FArtifactDrops_C
+FArtifactDrops_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactDrops_C
+FArtifactEye	SM_Kanifol01	999	Artifact	BP_FArtifactEye_C
+FArtifactEye_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactEye_C
+FArtifactFireBall	SM_Kanifol01	999	Artifact	BP_FArtifactFireBall_C
+FArtifactFireBall_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactFireBall_C
+FArtifactFireworks	SM_Kanifol01	999	Artifact	BP_FArtifactFireworks_C
+FArtifactFireworks_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactFireworks_C
+FArtifactGlass	SM_Kanifol01	999	Artifact	BP_FArtifactGlass_C
+FArtifactGlass_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactGlass_C
+FArtifactHellishHedgehog	SM_Kanifol01	999	Artifact	BP_FArtifactHellishHedgehog_C
+FArtifactHellishHedgehog_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactHellishHedgehog_C
+FArtifactMomsBeads	SM_Kanifol01	999	Artifact	BP_FArtifactMomsBeads_C
+FArtifactMomsBeads_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactMomsBeads_C
+FArtifactPlasma	SM_Kanifol01	999	Artifact	BP_FArtifactPlasma_C
+FArtifactPlasma_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactPlasma_C
+FArtifactResin	SM_Kanifol01	999	Artifact	BP_FArtifactResin_C
+FArtifactResin_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactResin_C
+FArtifactRingOmnipotence	SM_Kanifol01	999	Artifact	BP_FArtifactRingOmnipotence_C
+FArtifactRingOmnipotence_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactRingOmnipotence_C
+FArtifactSteak	SM_Kanifol01	999	Artifact	BP_FArtifactSteak_C
+FArtifactSteak_Fake	SM_Kanifol01	999	Artifact	BP_FArtifactSteak_C
+FleshLoot	SM_bpt_flesh_01_a	300000	MutantLoot	
+Fora_DefaultMuz	SM_ar_fora0_sp	999	Attach	
+G37_BottomRail	SM_ar_gp3_forend_bottom_rails	999	Attach	
+G37_DefaultMuz	SM_ar_gp3_sp	999	Attach	
+G37_IronSight	SM_ar_gp3_is_rear	999	Attach	
+G37_ScopeRail	SM_ar_gp3_rail_scope	999	Attach	
+GArtifactBloodStone	SM_Kanifol01	999	Artifact	BP_GArtifactBloodStone_C
+GArtifactBloodStone_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactBloodStone_C
+GArtifactBud	SM_Kanifol01	999	Artifact	BP_GArtifactBud_C
+GArtifactBud_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactBud_C
+GArtifactCompass	SM_Kanifol01	999	Artifact	BP_GArtifactCompass_C
+GArtifactCompass_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactCompass_C
+GArtifactGoldFish	SM_Kanifol01	999	Artifact	BP_GArtifactGoldFish_C
+GArtifactGoldFish_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactGoldFish_C
+GArtifactGraphiteBlock	SM_Kanifol01	999	Artifact	BP_GArtifactGraphiteBlock_C
+GArtifactGraphiteBlock_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactGraphiteBlock_C
+GArtifactGravy	SM_Kanifol01	999	Artifact	BP_GArtifactGravy_C
+GArtifactGravy_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactGravy_C
+GArtifactHedgehog	SM_Kanifol01	999	Artifact	BP_GArtifactHedgehog_C
+GArtifactHedgehog_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactHedgehog_C
+GArtifactLandSlug	SM_Kanifol01	999	Artifact	BP_GArtifactLandSlug_C
+GArtifactLandSlug_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactLandSlug_C
+GArtifactNightStar	SM_Kanifol01	999	Artifact	BP_GArtifactNightStar_C
+GArtifactNightStar_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactNightStar_C
+GArtifactPlane	SM_Kanifol01	999	Artifact	BP_GArtifactPlane_C
+GArtifactPlane_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactPlane_C
+GArtifactRubiksCube	SM_Kanifol01	999	Artifact	BP_GArtifactRubiksCube_C
+GArtifactRubiksCube_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactRubiksCube_C
+GArtifactSplitStone	SM_Kanifol01	999	Artifact	BP_GArtifactSplitStone_C
+GArtifactSplitStone_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactSplitStone_C
+GArtifactSponge	SM_Kanifol01	999	Artifact	BP_GArtifactSponge_C
+GArtifactSponge_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactSponge_C
+GArtifactSpring	SM_Kanifol01	999	Artifact	BP_GArtifactSpring_C
+GArtifactSpring_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactSpring_C
+GArtifactStoneDrop	SM_Kanifol01	999	Artifact	BP_GArtifactStoneDrop_C
+GArtifactStoneDrop_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactStoneDrop_C
+GArtifactTrunk	SM_Kanifol01	999	Artifact	BP_GArtifactTrunk_C
+GArtifactTrunk_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactTrunk_C
+GArtifactWrenched	SM_Kanifol01	999	Artifact	BP_GArtifactWrenched_C
+GArtifactWrenched_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactWrenched_C
+GP3A_Ironsight	SM_Wpn_Gp3a_ISFront_01	999	Attach	
+Gauss_DefaultMuz	SM_sr_gauss_sp	999	Attach	
+Gauss_Scope	SM_ss_gauss_scope	999	Attach	
+Gilka	SM_dev_detector_gilka	1	Detector	
+GrenadeF1	SM_gre_f1	300000	Grenade	BP_Grenade_C
+GrenadeRGD5	SM_gre_rgd5	300000	Grenade	BP_Grenade_C
+GuardGunAK74_ST	SM_AK74	999	Weapon	
+GuardGunAKU_PP	SM_AKU	999	Weapon	
+GuardGunAPB_HG	SM_APB	999	Weapon	
+GuardGunBucket_PP	SM_bucket0	999	Weapon	
+GuardGunD12_SG	SM_d1200	999	Weapon	
+GuardGunDnipro_ST	SM_dnipr	999	Weapon	
+GuardGunFora_ST	SM_fora0	999	Weapon	
+GuardGunG37_ST	SM_GP3	999	Weapon	
+GuardGunGP3A_DMR	SM_Wpn_Gp3a_01	999	Weapon	
+GuardGunGrim_ST	SM_grim0	999	Weapon	
+GuardGunGvintar_ST	SM_gvintar0	999	Weapon	
+GuardGunIntegral_PP	SM_integ	999	Weapon	
+GuardGunKharod_ST	SM_kha	999	Weapon	
+GuardGunLavina_ST	SM_lav	999	Weapon	
+GuardGunM10_HG	SM_m1000	999	Weapon	
+GuardGunM16_ST	SM_M16	999	Weapon	
+GuardGunM701_SP	SM_m701	999	Weapon	
+GuardGunM860_SG	SM_m86000	999	Weapon	
+GuardGunMark_SP	SM_mar	999	Weapon	
+GuardGunObrez_SG	SM_Obrez	999	Weapon	
+GuardGunPKP_MG	SM_PKP	999	Weapon	
+GuardGunPM_HG	SM_PM	999	Weapon	
+GuardGunRam2_SG	SM_ram2	999	Weapon	
+GuardGunRhino_HG	SM_Rhin	999	Weapon	
+GuardGunSKP_DMR	SM_SKP	999	Weapon	
+GuardGunSPSA_SG	SM_spsa00	999	Weapon	
+GuardGunSVDM_SP	SM_svm	999	Weapon	
+GuardGunSVU_SP	SM_SVU	999	Weapon	
+GuardGunTOZ_SG	SM_Toz	999	Weapon	
+GuardGunUDP_HG	SM_udp	999	Weapon	
+GuardGunViper_PP	SM_vip	999	Weapon	
+GuardGunZubr_PP	SM_zubr0	999	Weapon	
+GunAK74_Korshunov_ST	SM_AK74	999	Weapon	
+GunAK74_MagDefault	SM_ak_mag_full	999	Attach	
+GunAK74_MagIncreased	SM_ar_ak_bigmag_full	999	Attach	
+GunAK74_Phantom_ST	SM_AK74	999	Weapon	
+GunAK74_ST	SM_AK74	999	Weapon	
+GunAK74_Strelok_ST	SM_AK74	999	Weapon	
+GunAKU_MagDefault	SM_ak_mag_full	999	Attach	
+GunAKU_PP	SM_AKU	999	Weapon	
+GunAKU_Silence_MagDefault	SM_aku_Silence_mag_full	999	Attach	
+GunAK_MagPaired	SM_ak_twinmag_full	999	Attach	
+GunAPB_HG	SM_APB	999	Weapon	
+GunAPB_MagDefault	SM_pt_apb_mag_full	999	Attach	
+GunAPB_MagIncreased	SM_pt_apb_increased_full	999	Attach	
+GunArevPrecise_AR	SM_Wpn_Arev_StaticMesh	999	Weapon	
+GunArevPrecise_MagDefault	SM_Wpn_ArevPrecise_Mag_Full_01	999	Attach	
+GunArev_DefaultMuz	SM_Wpn_Arev_Muzzle_01	999	Attach	
+GunArev_MagDefault	SM_Wpn_Arev_Mag_Full_01	999	Attach	
+GunArev_ST	SM_Wpn_Arev_StaticMesh	999	Weapon	
+GunBucket_MagDefault	SM_pp_bucket0_mag_full	999	Attach	
+GunBucket_MagIncreased	SM_pp_bucket0_increased_full	999	Attach	
+GunBucket_PP	SM_bucket0	999	Weapon	
+GunBucket_TopRail	SM_smg_bucket0_SM_pp_bucket0_top_rail	999	Attach	
+GunD12_MagDefault	SM_shg_d1200_mag_full	999	Attach	
+GunD12_MagIncreased	SM_shg_d1200_bigmag_full	999	Attach	
+GunD12_MagLarge	SM_shg_d1200_drumag_full	999	Attach	
+GunD12_MagPaired	SM_shg_d1200_twinmag_full	999	Attach	
+GunD12_SG	SM_d1200	999	Weapon	
+GunDecider_MagDefault	SM_ar_decider_mag_full	999	Attach	
+GunDnipro_MagDefault	SM_ar_dni_mag_full	999	Attach	
+GunDnipro_MagPaired	SM_ar_dni_twinmag_full	999	Attach	
+GunDnipro_ST	SM_dnipr	999	Weapon	
+GunDrowned_GLaunch	SM_Ru_GLaunch	999	Attach	
+GunDrowned_MagPaired	SM_ak_twinmag_full	999	Attach	
+GunFora230_DefaultMuz	SM_Wpn_Fora230_Muzzle_01	999	Attach	
+GunFora230_MagDefault	SM_Wpn_Fora230_Mag_Full_01	999	Attach	
+GunFora230_MagIncreased	SM_Wpn_Fora230_Mag_Increased_Full_01	999	Attach	
+GunFora230_PP	SM_Fora230	999	Weapon	
+GunFora_MagDefault	SM_ar_fora0_mag_full	999	Attach	
+GunFora_MagIncreased	SM_ar_kharod000_bigmag_full	999	Attach	
+GunFora_ST	SM_fora0	999	Weapon	
+GunG37V2_MagPaired	SM_ar_gp3_twin_mag_full	999	Attach	
+GunG37V2_ST	SM_GP3	999	Weapon	
+GunG37V2_Scope	SM_as01_en_x2scope_1	999	Attach	
+GunG37_ST	SM_GP3	999	Weapon	
+GunGP37_MagDefault	SM_ar_gp3_mag_full	999	Attach	
+GunGP37_MagLarge	SM_ar_gp3_round_mag	999	Attach	
+GunGP37_MagPaired	SM_ar_gp3_twin_mag_full	999	Attach	
+GunGP3A_DMR	SM_Wpn_Gp3a_01	999	Weapon	
+GunGP3A_DefaultMuz	SM_Wpn_Gp3a_Muzzle_01	999	Attach	
+GunGP3A_MagDefault	SM_Wpn_Gp3a_MagDefault_Full_01	999	Attach	
+GunGP3A_MagIncreased	SM_Wpn_Gp3a_MagIncreased_Full_01	999	Attach	
+GunGP3A_MagLarge	SM_Wpn_Gp3a_MagHuge_Full_01	999	Attach	
+GunGauss_MagDefault	SM_sr_gauss_mag_full	999	Attach	
+GunGauss_MagIncreased	SM_sr_gauss_mag_increased_full	999	Attach	
+GunGauss_SP	SM_Gauss	999	Weapon	
+GunGauss_Scar_MagHuge	SM_sr_gauss_mag_increased_full	999	Attach	
+GunGauss_Scar_SP	SM_Gauss	999	Weapon	
+GunGonta_SP	SM_ThreeLine	999	Weapon	
+GunGrim_GLaunch	SM_grim0_GLaunch	999	Attach	
+GunGrim_MagDefault	SM_ar_grim0_mag_full	999	Attach	
+GunGrim_MagIncreased	SM_ar_grim0_bigmag_full	999	Attach	
+GunGrim_MagLarge	SM_ar_grim0_drumag_full	999	Attach	
+GunGrim_ST	SM_grim0	999	Weapon	
+GunGvintar_MagDefault	SM_sr_gvintar0_mag_full	999	Attach	
+GunGvintar_MagIncreased	SM_ar_lav_mag_full	999	Attach	
+GunGvintar_ST	SM_gvintar0	999	Weapon	
+GunIntegral_FrontExtension	SM_smg_integ_planka_a	999	Attach	
+GunIntegral_MagDefault	SM_smg_integ_mag_full	999	Attach	
+GunIntegral_MagIncreased	SM_smg_integ_increased_full	999	Attach	
+GunIntegral_PP	SM_integ	999	Weapon	
+GunKharod_MagDefault	SM_ar_m160_mag_full	999	Attach	
+GunKharod_MagPaired	SM_ar_kharod000_twin_mag_full	999	Attach	
+GunKharod_ST	SM_kha	999	Weapon	
+GunKora_HG	SM_kora	999	Weapon	
+GunKora_MagDefault	SM_kora_mag_full	999	Attach	
+GunKora_MagIncreased	SM_kora_mag_increased_full	999	Attach	
+GunLavina_MagDefault	SM_ar_lav_mag_full	999	Attach	
+GunLavina_MagIncreased	SM_ar_lav_increased_full	999	Attach	
+GunLavina_ST	SM_lav	999	Weapon	
+GunM10_HG	SM_m1000	999	Weapon	
+GunM10_MagDefault	SM_smg_m1000_mag_full	999	Attach	
+GunM10_MagIncreased	SM_smg_m1000_increased_full	999	Attach	
+GunM16_MagDefault	SM_ar_m160_mag_full	999	Attach	
+GunM16_MagIncreased	SM_ar_m160_bigmag_full	999	Attach	
+GunM16_ST	SM_M16	999	Weapon	
+GunM701_MagDefault	SM_sr_m701_mag_full	999	Attach	
+GunM701_SP	SM_m701	999	Weapon	
+GunM860_MagLarge	SM_shg_m86000_bigmag_full	999	Attach	
+GunM860_SG	SM_m86000	999	Weapon	
+GunMark_MagDefault	SM_sr_carabine_mar_mag_full	999	Attach	
+GunMark_MagIncreased	SM_sr_carabine_mar_bigmag_full	999	Attach	
+GunMark_SP	SM_mar	999	Weapon	
+GunNightStalker_HG	SM_nightstalker	999	Weapon	
+GunNightStalker_MagIncreased	SM_nightstalker_mag_increased_full	999	Attach	
+GunNovator_MagDefault	SM_ar_novator_mag_full	999	Attach	
+GunObrez_SG	SM_Obrez	999	Weapon	
+GunPKP_Korshunov_MG	SM_PKP	999	Weapon	
+GunPKP_Korshunov_MagLarge	SM_PKP_Mag_Large	999	Attach	
+GunPKP_MG	SM_PKP	999	Weapon	
+GunPKP_MagDefault	SM_PKP_Mag_Default	999	Attach	
+GunPKP_MagIncreased	SM_PKP_Mag_Increased	999	Attach	
+GunPKP_MagLarge	SM_PKP_Mag_Large	999	Attach	
+GunPM_HG	SM_PM	999	Weapon	
+GunPM_MagDefault	SM_pt_pm_mag_full	999	Attach	
+GunPM_MagIncreased	SM_pt_pm_increased_full	999	Attach	
+GunPM_PDA_Tutorial_HG	SM_PM	999	Weapon	
+GunPM_Screw	SM_sc02_ru_screw_thread_pm	999	Attach	
+GunRam2_SG	SM_ram2	999	Weapon	
+GunRhino_HG	SM_Rhin	999	Weapon	
+GunRpg7_GL	SM_RPG	999	Weapon	
+GunS15_MagDefault	SM_ar_s15_mag_full	999	Attach	
+GunSKP_DMR	SM_SKP	999	Weapon	
+GunSKP_MagDefault	SM_Wpn_SKP_MagDefault_Full_01	999	Attach	
+GunSKP_MagIncreased	SM_Wpn_SKP_Magincreased_Full_01	999	Attach	
+GunSPSA_SG	SM_spsa00	999	Weapon	
+GunSVDM_MagDefault	SM_sr_svm_mag_full	999	Attach	
+GunSVDM_SP	SM_svm	999	Weapon	
+GunSVU_MagDefault	SM_sr_svu_mag_full	999	Attach	
+GunSVU_MagIncreased	SM_sr_svu_mag_increased_full	999	Attach	
+GunSVU_SP	SM_SVU	999	Weapon	
+GunSVU_ScopeRail	SM_rail_top_svu	999	Attach	
+GunSVU_Sniper_Duga_SP	SM_SVU	999	Weapon	
+GunSotnyk_MagDefault	SM_ar_dnipro_skin_centurion_attachments_mag_empty	999	Attach	
+GunSpitfire_MagDefault	SM_smg_aku_mag_skin_spitfire_full	999	Attach	
+GunTOZ_Gonta	SM_Toz	999	Weapon	
+GunTOZ_SG	SM_Toz	999	Weapon	
+GunTank_MagLarge	SM_PKP_Mag_Large	999	Attach	
+GunThreeLine_SP	SM_ThreeLine	999	Weapon	
+GunThreeLine_Scope	SM_sr_threeline_scope	999	Attach	
+GunUDP_HG	SM_udp	999	Weapon	
+GunUDP_MagDefault	SM_pt_udp_mag_full	999	Attach	
+GunUDP_MagIncreased	SM_pt_udp_increasedmag_full	999	Attach	
+GunVeteran_MagDefault	SM_sr_veneran_mag_full	999	Attach	
+GunViper_MagDefault	SM_smg_vip_mag_full	999	Attach	
+GunViper_MagIncreased	SM_smg_vip_bigmag_full	999	Attach	
+GunViper_PP	SM_vip	999	Weapon	
+GunZubr_MagDefault	SM_smg_zubr0_mag_full	999	Attach	
+GunZubr_MagIncreased	SM_smg_zubr0_magincreased_full	999	Attach	
+GunZubr_PP	SM_zubr0	999	Weapon	
+Gun_Cavalier_SR	SM_m701	999	Weapon	
+Gun_Combatant_AR	SM_AK74	999	Weapon	
+Gun_Deadeye_HG	SM_udp_Faust	999	Weapon	
+Gun_Decider_AR	SM_fora0	999	Weapon	
+Gun_Drowned_AR	SM_AK74	999	Weapon	
+Gun_Encourage_HG	SM_APB	999	Weapon	
+Gun_GStreet_HG	SM_m1000	999	Weapon	
+Gun_GStreet_MagIncreased	SM_smg_m1000_increased_full	999	Attach	
+Gun_Gabion_AR	SM_Lavina_Gabion	999	Weapon	
+Gun_Krivenko_HG	SM_udp	999	Weapon	
+Gun_Logarithm_SMG	SM_integ	999	Weapon	
+Gun_Lummox_AR	SM_AK74	999	Weapon	
+Gun_Lynx_SR	SM_svm	999	Weapon	
+Gun_Margach_SG	SM_D12_Margach	999	Weapon	
+Gun_Merc_AR	SM_gvintar0	999	Weapon	
+Gun_ModelSpecial_HG	SM_Rhino_Modcomp	999	Weapon	
+Gun_Novator_AR	SM_fora_Novator	999	Weapon	
+Gun_Novator_ConversionKit	SM_ar_fora_skin_lullaby_attachments	999	Attach	
+Gun_Partner_SR	SM_mar	999	Weapon	
+Gun_PistolMonolith_HG	SM_PM	999	Weapon	
+Gun_Predator_SG	SM_m86000	999	Weapon	
+Gun_ProjectY_HG	SM_PM	999	Weapon	
+Gun_Rail_SG	SM_Toz	999	Weapon	
+Gun_RatKiller_MagDefault	SM_smg_RatKiller_mag_full	999	Attach	
+Gun_RatKiller_SMG	SM_zubr0	999	Weapon	
+Gun_RifleMonolith_AR	SM_M16	999	Weapon	
+Gun_S15_AR	SM_grim0	999	Weapon	
+Gun_SMGMonolith_SMG	SM_vip	999	Weapon	
+Gun_SOFMOD_AR	SM_M16	999	Weapon	
+Gun_Shakh_MagIncreased	SM_smg_vip_bigmag_full	999	Attach	
+Gun_Shakh_SMG	SM_vip	999	Weapon	
+Gun_Sharpshooter_AR	SM_M16	999	Weapon	
+Gun_ShotgunMonolith_SG	SM_m86000	999	Weapon	
+Gun_Silence_ColimScope	SM_rds1_ru_colimscope_mini_01	999	Attach	
+Gun_Silence_SMG	SM_AKU	999	Weapon	
+Gun_Silence_Silen	SM_sc02_ru_silen_2	999	Attach	
+Gun_SkifGun_HG	SM_PM	999	Weapon	
+Gun_Sledgehammer_SG	SM_spsa00	999	Weapon	
+Gun_Sledgehummer_GoloScope	SM_rds02_en_goloscope_1	999	Attach	
+Gun_Sotnyk_AR	SM_dnipr	999	Weapon	
+Gun_Sotnyk_ColimScope	SM_ar_dnipro_skin_centurion_attachments_scope	999	Attach	
+Gun_Spitfire_SMG	SM_AKU	999	Weapon	
+Gun_Spitter_SMG	SM_bucket0	999	Weapon	
+Gun_Star_HG	SM_PM	999	Weapon	
+Gun_Tank_MG	SM_PKP	999	Weapon	
+Gun_Texas_SG	SM_ram2	999	Weapon	
+Gun_Trophy_AR	SM_lav	999	Weapon	
+Gun_Unknown_AR	SM_M16	999	Weapon	
+Gun_Veteran_AR	SM_gvintar0	999	Weapon	
+Gun_Veteran_ConversionKit	SM_sr_gvintar_skin_veteran_attachments	999	Attach	
+Gun_Whip_SR	SM_SVU	999	Weapon	
+Gun_Zvirolov_SR	SM_m701_Trapper	999	Weapon	
+Gvintar_Scope	SM_as02_ru_x4scope_1	999	Attach	
+HP_Laser_1	SM_ls02_en_laser_right	999	Attach	
+HP_Laser_2	SM_ls02_hp_laser_2	999	Attach	
+Heavy2_Military_Armor	SM_fol_mil_04	999	Armor	
+HeavyAnomaly_Monolith_Armor	SM_fol_mon_04	999	Armor	
+HeavyAnomaly_SIRCA_Armor	SM_fol_sci_18	999	Armor	
+HeavyAnomaly_Scientific_Armor	SM_fol_sci_18	999	Armor	
+HeavyAnomaly_Spark_Armor	SM_fol_sci_18	999	Armor	
+HeavyBattle_Spark_Armor	SM_fol_dol_03_a	999	Armor	
+HeavyExoskeleton_Dolg_Armor	SM_fol_dol_04	999	Armor	
+HeavyExoskeleton_Monolith_Armor	SM_fol_mon_05	999	Armor	
+HeavyExoskeleton_Svoboda_Armor	SM_fol_svo_03	999	Armor	
+HeavyExoskeleton_Varta_Armor	SM_fol_war_02	999	Armor	
+Heavy_Dolg_Armor	SM_fol_dol_03_a	999	Armor	
+Heavy_Duty_Helmet	SM_fol_hea_dol_03_a_fac_30_05	999	Armor	
+Heavy_Mercenaries_Armor	SM_fol_dol_03_a	999	Armor	
+Heavy_Military_Helmet	SM_fol_hea_mil_04_b_fac_30_04	999	Armor	
+Heavy_Svoboda_Armor	SM_fol_svo_02	999	Armor	
+Heavy_Svoboda_Helmet	SM_fol_svo_02_b_fac_30_08	999	Armor	
+Heavy_Varta_Helmet	SM_fol_fac_30_08_mas_03_a	999	Armor	
+Hercules	SM_cns_pills_01_d	999	Consumable	
+Ironsights_01	SM_is_is01_fab_is_fab_rear	999	Attach	
+Ironsights_02	SM_is_is02_rear_open	999	Attach	
+Ironsights_03	SM_is_is03_back	999	Attach	
+Ironsights_04	SM_ar_dnipro_is_back	999	Attach	
+Ironsights_05	SM_Wpn_Arev_IronSight_Rear_01	999	Attach	
+Jacket_Bandit_Armor	SM_fol_ban_01	999	Armor	
+Jemmy_Neutral_Armor	SM_fol_sta_09	999	Armor	
+Kharod_DefaultMuz	SM_ar_kharod000_sp	999	Attach	
+Light_Bandit_Helmet	SM_fol_fac_30_08_mas_04_a	999	Armor	
+Light_Duty_Helmet	SM_fol_fac_20_00_mas_01_a	999	Armor	
+Light_Mercenaries_Armor	SM_fol_mer_01	999	Armor	
+Light_Mercenaries_Helmet	SM_fol_hea_mer_01_b_fac_30_04	999	Armor	
+Light_Military_Helmet	SM_fol_mas_mil_01_a_fac_30_04	999	Armor	
+Light_Neutral_Helmet	SM_fol_mas_sta_03_d_fac_30_04	999	Armor	
+M16_DefaultMuz	SM_ar_m160_sp	999	Attach	
+M701_Colim_Scope	SM_rds01_en_colimscope_1	999	Attach	
+M701_Scope	SM_ss01_en_x8scope_1	999	Attach	
+M860LongGrip	SM_shg_m86000_grip_long	999	Attach	
+M860ShortGrip	SM_shg_m86000_grip_short	999	Attach	
+MagFedM860	SM_shg_m86000_mag_fed	999	Attach	
+Mark_DefaultMuz	SM_sr_carabine_mar_sp	999	Attach	
+Medkit	SM_cns_healthbox_03	999	Consumable	
+MeleeShovel	SM_ar_ak74_SM_ak_74_1ID	999	Weapon	
+MeleeStub	SM_ar_ak74_SM_ak_74_1ID	999	Weapon	
+Middle_Bandit_Armor	SM_fol_ban_06	999	Armor	
+Milk	SM_cns_canned_milk_b	999	Consumable	
+NVG_Gen1	SM_dev_nvg_body_gen1	1	NightVisionGoggles	
+NVG_Gen2	SM_dev_nvg_body_gen2	1	NightVisionGoggles	
+NVG_Gen3	SM_dev_nvg_body_gen3	1	NightVisionGoggles	
+NVG_Gen3_WP	SM_dev_nvg_body_gen3	1	NightVisionGoggles	
+Nasos_Neutral_Armor	SM_fol_sta_01	999	Armor	
+Newbee_Neutral_Armor	SM_fol_sta_22	999	Armor	
+NightStalker_Silen	SM_sc05_en_silen_5	999	Attach	
+PArtifactBrain	SM_Kanifol01	999	Artifact	BP_GArtifactNightStar_C
+PArtifactBrain_Fake	SM_Kanifol01	999	Artifact	BP_GArtifactNightStar_C
+PQuestArtifactScraper	SM_cha_bpa_01	999	Artifact	BP_FArtifactEye_C
+PQuestArtifactScraper_Fake	SM_cha_bpa_01	999	Artifact	BP_FArtifactEye_C
+PSYBlocker	SM_cns_pills_01_f	999	Consumable	
+PoltergeistLoot	SM_bpt_Poltergeist_AbstractOuterOrgan_01	300000	MutantLoot	
+PseudodogLoot	SM_bpt_Pseudodog_RollOfPelt_01	300000	MutantLoot	
+PseudogiantLoot	SM_bpt_Pseudogiant_Nail_01	300000	MutantLoot	
+RU_AutMuz_1	SM_sp06_ru_autmuz_1	999	Attach	
+RU_AutMuz_2	SM_sp07_ru_autmuz_2	999	Attach	
+RU_AutMuz_3	SM_sp08_ru_autmuz_3	999	Attach	
+RU_ColimScope_1	SM_rds1_ru_colimscope_mini_01	999	Attach	
+RU_ColimScope_2	SM_Wpn_ColimScope_Ru_02_02	999	Attach	
+RU_GLaunch_1	SM_Ru_GLaunch	999	Attach	
+RU_Grip_1	SM_gp01_ru_grip_1	999	Attach	
+RU_Grip_2	SM_gp01_ru_grip_2	999	Attach	
+RU_Grip_3	SM_gp01_ru_grip_3	999	Attach	
+RU_Laser_1	SM_ls01_ru_laser_1	999	Attach	
+RU_Silen_1	SM_sc01_ru_silen_1	999	Attach	
+RU_Silen_2	SM_sc02_ru_silen_2	999	Attach	
+RU_Silen_3	SM_sc03_ru_silen_3	999	Attach	
+RU_SinMuz_1	SM_sp01_ru_sinmuz_1	999	Attach	
+RU_SinMuz_2	SM_sp02_ru_sinmuz_2	999	Attach	
+RU_SinMuz_3	SM_sp03_ru_sinmuz_3	999	Attach	
+RU_SinMuz_4	SM_sp04_ru_sinmuz_4	999	Attach	
+RU_SinMuz_5	SM_sp05_ru_sinmuz_5	999	Attach	
+RU_X2Scope_1	SM_as01_ru_x2scope_1	999	Attach	
+RU_X4Scope_1	SM_as02_ru_x4scope_1	999	Attach	
+RU_X8Scope_1	SM_ss01_ru_x8scope_1	999	Attach	
+RailPicatiniGP37	SM_ar_gp3_toprail	999	Attach	
+Ram2_SinMuz_1	SM_shg_ram2_sp	999	Attach	
+Rook_Dolg_Armor	SM_fol_svo_01	999	Armor	
+Rook_Svoboda_Armor	SM_fol_svo_01	999	Armor	
+SEVA_Dolg_Armor	SM_fol_sta_04	999	Armor	
+SEVA_Monolith_Armor	SM_fol_mon_03	999	Armor	
+SEVA_Neutral_Armor	SM_fol_sta_04	999	Armor	
+SEVA_Spark_Armor	SM_fol_sci_19	999	Armor	
+SEVA_Svoboda_Armor	SM_fol_sta_04	999	Armor	
+SVDM_DefaultMuz	SM_sr_svm_SM_sr_svm_mazzle	999	Attach	
+SVDM_Scope	SM_as02_ru_x4scope_1	999	Attach	
+SVU_DefaultMuz	SM_sr_svm_SM_sr_svm_mazzle	999	Attach	
+SVU_Scope	SM_ss01_ru_x8scope_1	999	Attach	
+Sausage	SM_cns_sausage_02_d	999	Consumable	
+SciSEVA_Scientific_Armor	SM_fol_sci_19	999	Armor	
+Sharpshooter_Silen	SM_sc04_en_silen_4	999	Attach	
+SkinJacket_Bandit_Armor	SM_fol_ban_10	999	Armor	
+SnorkLoot	SM_bpt_Snork_Vertebra_01	300000	MutantLoot	
+Sofmod_Silen	SM_sc05_en_silen_5	999	Attach	
+TopRailAKU	SM_rail_m	999	Attach	
+TopRailAPB	SM_rail_m	999	Attach	
+TopRailD12	SM_rail_m	999	Attach	
+TopRailGP3A	SM_Wpn_Gp3a_TopRail_01	999	Attach	
+TopRailGrim	SM_ar_grim0_rail_custom	999	Attach	
+TopRailKora	SM_pt_kora_rail_top	999	Attach	
+TopRailLavina	SM_rail_m	999	Attach	
+TopRailM10	SM_smg_m1000_rail	999	Attach	
+TopRailM860	SM_shg_m86000000000_rail	999	Attach	
+TopRailMark	SM_rail_top_mar	999	Attach	
+TopRailPKP	SM_rail_m	999	Attach	
+TopRailRhino	SM_pt_rhino00000_rail	999	Attach	
+TopRailSKP	SM_Wpn_SKP_ScopeRail_01	999	Attach	
+TopRailSPSA	SM_shg_spsa00_toprail	999	Attach	
+TopRailViper	SM_vip_toprail	999	Attach	
+TopRailZubr	SM_rail_m	999	Attach	
+TushkanLoot	SM_bpt_Tushkano_Foot_01	300000	MutantLoot	
+UA_GLaunch_Weapon_Data_En	SM_ar_ak74_SM_ak_74_1ID	999	Weapon	
+UA_GLaunch_Weapon_Data_Ru	SM_ar_ak74_SM_ak_74_1ID	999	Weapon	
+UDP_Deadeye_Colim	SM_pt_ups_skin_deadeye_scope	999	Attach	
+UltraLight_Mercenaries_Armor	SM_fol_mer_01	999	Armor	
+Veles	SM_dev_detector_veles	1	Detector	
+Vodka	SM_cns_cossacks_vodka_01_c	999	Consumable	
+Water	SM_cns_water_c	999	Consumable	
+Zorya_Neutral_Armor	SM_fol_sta_03	999	Armor	
+Zorya_Tourist_Armor	SM_fol_skif_03	999	Armor	
+Zubr_SinMuz	SM_smg_zubr0_sp	999	Attach	

@@ -32,20 +32,32 @@
 #include <Unreal/UObjectGlobals.hpp>
 
 #include "s2m_csave.h"
+#include "s2m_loadscreen_logic.h"
 #include "s2m_lockbehind_api.h"
 #include "s2m_lshold_api.h"
+#include "s2m_lshold_logic.h"
 #include "s2m_menu_logic.h"
+#include "s2m_session.h"
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
 #include "s2m_title_logic.h"
 #include "s2m_wpkg.h"
 #include "s2n_join_api.h"
 #include "s2r_net.h"
+#include "s2r_steam.h"
 #include "s2r_x0.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
+#include "nola_hash.h"
 #include "nola_seh.h"
 #include "nola_utf.h"
+
+namespace s2r
+{
+void x0_set_hot_retry(bool on);
+uint32_t x0_hot_epoch();
+} // namespace s2r
 
 using namespace RC;
 using namespace RC::Unreal;
@@ -178,6 +190,33 @@ int g_fullN = 0;
 int g_fullMax = 0;
 double g_joinAt = -1;
 bool g_peerSeen = false;
+bool g_joinHostReady = true;
+bool g_joinFromSteam = false;
+bool g_joinHostLeft = false;
+double g_joinWaitLogAt = -1e9;
+int64_t g_flowObj = 0;
+uint64_t g_steamLobby = 0;
+uint64_t g_steamPeers[4] = {};
+int g_steamPeerCount = 0;
+bool g_wireRetryShown = false;
+bool g_wireMisShown = false;
+uint32_t g_hrjRxEpoch = 0;
+double g_hrjTxUntil = -1e9;
+uint32_t g_hrjTxEpoch = 0;
+
+struct RejoinPending
+{
+    bool on = false;
+    bool fromSteam = false;
+    uint64_t lobby = 0;
+    std::string ip;
+    int port = 0;
+    std::string name;
+    int n = 0;
+    int max = 0;
+    double at = 0;
+};
+RejoinPending g_rejoin;
 
 struct JoinBoot
 {
@@ -189,6 +228,8 @@ struct JoinBoot
     int n = 0;
     int max = 0;
     double t0 = 0;
+    double waitBase = 0;
+    double logAt = -1e9;
     bool writing = false;
 };
 JoinBoot g_boot;
@@ -220,6 +261,38 @@ void join_bootstrap_io_shutdown()
     }
     if (t.joinable())
         t.join();
+}
+
+bool menu_host_lost()
+{
+    const x0::Peer &p = x0::peer();
+    return nola::host_lost(s2r::x0_active(), p.left, p.local, g_joinFromSteam && g_joinHostLeft);
+}
+
+std::string host_lost_diag()
+{
+    const x0::Peer &p = x0::peer();
+    char b[96];
+    std::snprintf(b, sizeof b, "active=%d left=%d local=%d steam_left=%d", s2r::x0_active() ? 1 : 0, p.left ? 1 : 0,
+                  p.local ? 1 : 0, (g_joinFromSteam && g_joinHostLeft) ? 1 : 0);
+    return b;
+}
+
+bool menu_host_wait(double now, double t0, bool &advWait)
+{
+    advWait = false;
+    if (menu_host_lost())
+        return false;
+    s2r::Roster ros;
+    const lsx::Hw hw = s2r::x0_roster(ros) ? lsx::hw_parse(ros.world, nullptr) : lsx::Hw::none;
+    if (lsx::host_loading(hw))
+        return (now - t0) <= x0::fd("lsholdhostmax", 600.0);
+    if (hw == lsx::Hw::none && (!g_joinHostReady || (g_joinFromSteam && !s2r::steam_peer_ready())))
+    {
+        advWait = true;
+        return (now - t0) <= x0::fd("joinreadywait", 10.0);
+    }
+    return false;
 }
 
 void join_bootstrap_cancel(const char *why);
@@ -369,7 +442,7 @@ bool host_default_on()
 
 csx::Store default_host_store()
 {
-    return x0::fi("hostcoopsave", 1) == 1 ? csx::Store::coop_host : csx::Store::normal;
+    return csx::Store::coop_host;
 }
 
 csx::Store host_store()
@@ -529,6 +602,10 @@ void park_at_menu(const char *why, bool keepPendingSteamJoin, bool settleIt = tr
     g_hostFailWorld = false;
     g_joinAt = -1;
     g_peerSeen = false;
+    g_joinHostReady = true;
+    g_joinFromSteam = false;
+    g_joinHostLeft = false;
+    g_joinWaitLogAt = -1e9;
     if (!keepPendingSteamJoin)
     {
         g_sjoinOn = false;
@@ -1267,7 +1344,7 @@ bool popup(const std::string &title, const std::string &desc)
 
 void say(const std::string &s, double secs = 6)
 {
-    x0::ui_msg("nola", s, secs);
+    x0::ui_msg("nola_host", s, secs);
 }
 
 void refresh_menu(const char *why, bool force = false)
@@ -1383,6 +1460,21 @@ struct Scan
     int port = 0;
 };
 
+struct IpScanCache
+{
+    std::mutex mu;
+    std::vector<s2r::disc::Host> hosts;
+    std::string err;
+    int port = 0;
+};
+
+// Immortal heap singleton: detached scan threads may finish during DLL unload.
+IpScanCache &ip_cache()
+{
+    static IpScanCache *p = new IpScanCache();
+    return *p;
+}
+
 Scan scan_now(const std::string &forced)
 {
     Scan r;
@@ -1423,6 +1515,29 @@ Scan scan_now(const std::string &forced)
             if (low(h.name).find(nf) != std::string::npos || low(h.addr()).find(nf) != std::string::npos)
                 filt.push_back(std::move(h));
         r.hosts = std::move(filt);
+    }
+    {
+        IpScanCache &c = ip_cache();
+        std::lock_guard<std::mutex> lk(c.mu);
+        c.port = r.port;
+        c.err = r.err;
+        if (forced.empty())
+        {
+            c.hosts = r.hosts;
+        }
+        else
+        {
+            for (const auto &h : r.hosts)
+            {
+                const std::string addr = h.addr();
+                auto it = std::find_if(c.hosts.begin(), c.hosts.end(),
+                                       [&](const s2r::disc::Host &cur) { return cur.addr() == addr; });
+                if (it != c.hosts.end())
+                    *it = h;
+                else
+                    c.hosts.push_back(h);
+            }
+        }
     }
     return r;
 }
@@ -1472,6 +1587,30 @@ void join_bootstrap_wait_index(int gen, int tries)
     int hs = ready ? x0::save_store_has_save() : -1;
     if (ready && hs == 1)
     {
+        if (menu_host_lost())
+        {
+            x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=host_left id=%s %s", g_boot.reqId.c_str(),
+                     host_lost_diag().c_str());
+            park_at_menu("host_left", false);
+            popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (host disconnected)");
+            return;
+        }
+        bool advWait = false;
+        const double now = x0::now();
+        if (menu_host_wait(now, g_boot.t0, advWait))
+        {
+            if (now >= g_boot.logAt)
+            {
+                g_boot.logAt = now + 10.0;
+                x0::logf("menu.join_bootstrap act=wait_host why=%s msg=\"Waiting for Host to finish loading...\"",
+                         advWait ? "adv_not_ready" : "host_loading");
+            }
+            say(nola_text::fmt(tx(nola_text::T::ls_wait_host),
+                               {{"s", std::to_string((long long)std::llround(now - g_boot.t0))}}),
+                10);
+            x0::after(x0::Mod::session, 0.25, [gen, tries] { join_bootstrap_wait_index(gen, tries); });
+            return;
+        }
         refresh_menu("join_bootstrap", true);
         std::string reqId = g_boot.reqId;
         std::string name = g_boot.name;
@@ -1529,6 +1668,32 @@ void join_bootstrap_poll(int gen)
     }
     if (g_boot.writing)
         return;
+    if (menu_host_lost())
+    {
+        x0::logf(x0::LogLevel::Warn, "menu.join_bootstrap ok=0 why=host_left id=%s %s", g_boot.reqId.c_str(),
+                 host_lost_diag().c_str());
+        park_at_menu("host_left", false);
+        popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (host disconnected)");
+        return;
+    }
+    const double now = x0::now();
+    bool advWait = false;
+    const bool waitHost = menu_host_wait(now, g_boot.t0, advWait);
+    g_boot.waitBase = lsh::host_wait_base(now, g_boot.t0, g_boot.waitBase, waitHost, x0::fd("lsholdhostmax", 600.0));
+    if (waitHost)
+    {
+        if (now >= g_boot.logAt)
+        {
+            g_boot.logAt = now + 10.0;
+            x0::logf("menu.join_bootstrap act=wait_host why=%s id=%s msg=\"Waiting for Host to finish loading...\"",
+                     advWait ? "adv_not_ready" : "host_loading", g_boot.reqId.c_str());
+        }
+        say(nola_text::fmt(tx(nola_text::T::ls_wait_host),
+                           {{"s", std::to_string((long long)std::llround(now - g_boot.t0))}}),
+            10);
+        x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_poll(gen); });
+        return;
+    }
     std::wstring br = x0::bridge_dir();
     std::string st, detail;
     if (!br.empty())
@@ -1607,6 +1772,14 @@ void join_bootstrap_poll(int gen)
                 }
                 else if (k.id != reqId)
                     err = "req_id_mismatch";
+                else if (k.hit && !s2m_wpkg::fulfill_cached(br, k, err))
+                {
+                    if (err.empty())
+                        err = "fulfill_cached_failed";
+                    DeleteFileW((br + L"wp_cache.txt").c_str());
+                    DeleteFileW((br + L"wp_cache.sav").c_str());
+                    DeleteFileW((br + L"wp_cache_camp.sav").c_str());
+                }
                 else if (k.camp.empty())
                     err = "no_campaign_save";
                 else if (k.data.empty() || !boot_guid_ok(k.guid))
@@ -1696,7 +1869,7 @@ void join_bootstrap_poll(int gen)
             nw.join();
         return;
     }
-    if (x0::now() - g_boot.t0 > x0::fd("lsholdwait", 120))
+    if (now - g_boot.waitBase > x0::fd("lsholdwait", 120))
     {
         std::string name = g_boot.name;
         int n = g_boot.n;
@@ -1737,6 +1910,8 @@ void join_bootstrap_start(const std::string &name, int n, int max)
     g_boot.n = n;
     g_boot.max = max;
     g_boot.t0 = x0::now();
+    g_boot.waitBase = g_boot.t0;
+    g_boot.logAt = -1e9;
     g_boot.writing = false;
     say(nola::fmt(tx(nola_text::T::say_joining), name, n, max), 30);
     x0::logf("menu.join_bootstrap act=start id=%s name=%s", reqId.c_str(), lf_q(name).c_str());
@@ -1744,16 +1919,43 @@ void join_bootstrap_start(const std::string &name, int n, int max)
     x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_poll(gen); });
 }
 
-void join_continue(std::string name, int n, int max, int tries)
+void join_continue(std::string name, int n, int max, int tries, int clickGen)
 {
-    if (g_mode != nola::Mode::join)
+    if (g_mode != nola::Mode::join || clickGen != g_clicks.load() || pawn())
         return;
     if (!x0::save_store_ready() && tries > 0)
     {
         nola::diag::note("C5|continue|" + name, "store_not_ready", x0::now(), [&] {
             return "menu.join_wait why=store_not_ready name=" + lf_q(name) + " tries=" + std::to_string(tries);
         });
-        x0::after(x0::Mod::session, 0.25, [name, n, max, tries] { join_continue(name, n, max, tries - 1); });
+        x0::after(x0::Mod::session, 0.25,
+                  [name, n, max, tries, clickGen] { join_continue(name, n, max, tries - 1, clickGen); });
+        return;
+    }
+    const double now = x0::now();
+    const double waitT0 = g_joinAt >= 0 ? g_joinAt : now;
+    if (menu_host_lost())
+    {
+        x0::logf(x0::LogLevel::Warn, "menu.join_continue ok=0 why=host_left name=%s %s", lf_q(name).c_str(),
+                 host_lost_diag().c_str());
+        park_at_menu("host_left", false);
+        popup(tx(nola_text::T::popup_title_join), tx(nola_text::T::popup_fail) + " (host disconnected)");
+        return;
+    }
+    bool advWait = false;
+    if (menu_host_wait(now, waitT0, advWait))
+    {
+        if (now >= g_joinWaitLogAt)
+        {
+            g_joinWaitLogAt = now + 10.0;
+            x0::logf("menu.join_wait why=%s name=%s msg=\"Waiting for Host to finish loading...\"",
+                     advWait ? "adv_not_ready" : "host_loading", lf_q(name).c_str());
+        }
+        say(nola_text::fmt(tx(nola_text::T::ls_wait_host),
+                           {{"s", std::to_string((long long)std::llround(now - waitT0))}}),
+            10);
+        x0::after(x0::Mod::session, 0.25,
+                  [name, n, max, tries, clickGen] { join_continue(name, n, max, tries, clickGen); });
         return;
     }
     if (!x0::save_store_ready())
@@ -1801,7 +2003,7 @@ void join_continue(std::string name, int n, int max, int tries)
 }
 
 bool begin_join(const std::string &ip, int port, const std::string &name, int n, int max, uint64_t lobby,
-                const char *via, bool fromSteam)
+                const char *via, bool fromSteam, bool hostReady = true)
 {
     if (g_boot.on)
         join_bootstrap_cancel("begin_join");
@@ -1821,6 +2023,10 @@ bool begin_join(const std::string &ip, int port, const std::string &name, int n,
     g_hostFailWorld = false;
     g_joinAt = x0::now();
     g_peerSeen = false;
+    g_joinHostReady = hostReady;
+    g_joinFromSteam = fromSteam;
+    g_joinHostLeft = false;
+    g_joinWaitLogAt = -1e9;
     s2r::Stats st;
     g_full0 = s2r::x0_stats(st) ? st.full_rx : 0;
     g_fullN = n;
@@ -1831,13 +2037,13 @@ bool begin_join(const std::string &ip, int port, const std::string &name, int n,
     if (!host_default_on())
         relabel(MenuBtn::Host);
     if (fromSteam)
-        x0::logf("menu.join via=steam name=%s lobby=%llu players=%d max=%d reason=%s", lf_q(name).c_str(),
-                 (unsigned long long)lobby, n, max, lf_q(via).c_str());
+        x0::logf("menu.join via=steam name=%s lobby=%llu players=%d max=%d ready=%d reason=%s", lf_q(name).c_str(),
+                 (unsigned long long)lobby, n, max, hostReady ? 1 : 0, lf_q(via).c_str());
     else
-        x0::logf("menu.join via=lan name=%s ip=%s port=%d players=%d max=%d reason=%s", lf_q(name).c_str(), ip.c_str(),
-                 port, n, max, lf_q(via).c_str());
+        x0::logf("menu.join via=lan name=%s ip=%s port=%d players=%d max=%d ready=%d reason=%s", lf_q(name).c_str(),
+                 ip.c_str(), port, n, max, hostReady ? 1 : 0, lf_q(via).c_str());
     s2m_csave::want_store(csx::Store::coop_client);
-    join_continue(name, n, max, 40);
+    join_continue(name, n, max, 40, g_clicks.load());
     return true;
 }
 
@@ -1876,7 +2082,22 @@ void join_result(const Scan &s, int gen)
         return;
     }
     const auto &h = s.hosts[(size_t)pk.i];
-    begin_join(h.ip, h.port, h.name, h.n, h.max, 0, "LAN", false);
+    if (x0::fi("wirechk", 1) == 1 && !h.wire.empty())
+    {
+        const std::string localWire = nola::hash::self_build_id(x0::fs("build_md5", ""));
+        if (!localWire.empty() && h.wire != localWire)
+        {
+            x0::logf(x0::LogLevel::Warn, "menu.wire_mismatch via=lan local=%s peer=%s host=%s", localWire.c_str(),
+                     h.wire.c_str(), lf_q(h.name).c_str());
+            g_mode = default_mode();
+            const std::string wireMsg = tx(nola_text::T::wire_mismatch);
+            x0::ui_msg("nola_wire", wireMsg, 10.0);
+            if (!pawn())
+                popup(tx(nola_text::T::popup_title_join), wireMsg);
+            return;
+        }
+    }
+    begin_join(h.ip, h.port, h.name, h.n, h.max, 0, "LAN", false, h.ready);
 }
 
 void start_join(const std::string &forced)
@@ -1905,17 +2126,80 @@ void start_join(const std::string &forced)
 void steam_connect(const s2r::SteamNote &n)
 {
     g_sjoinOn = false;
-    begin_join("127.0.0.1", n.port, n.name, n.n, n.max, n.lobby, n.why.empty() ? "Steam" : n.why.c_str(), true);
+    begin_join("127.0.0.1", n.port, n.name, n.n, n.max, n.lobby, n.why.empty() ? "Steam" : n.why.c_str(), true,
+               n.host_ready);
 }
 
 void steam_note(const s2r::SteamNote &n)
 {
     using K = s2r::SteamNote::Kind;
+    auto add_steam_peer = [](uint64_t id) {
+        if (!id)
+            return;
+        for (int i = 0; i < g_steamPeerCount; ++i)
+            if (g_steamPeers[i] == id)
+                return;
+        if (g_steamPeerCount < 4)
+            g_steamPeers[g_steamPeerCount++] = id;
+    };
+    auto rm_steam_peer = [](uint64_t id) {
+        for (int i = 0; i < g_steamPeerCount; ++i)
+        {
+            if (g_steamPeers[i] == id)
+            {
+                for (int j = i + 1; j < g_steamPeerCount; ++j)
+                    g_steamPeers[j - 1] = g_steamPeers[j];
+                if (g_steamPeerCount > 0)
+                    g_steamPeers[--g_steamPeerCount] = 0;
+                return;
+            }
+        }
+    };
+    if (n.kind == K::hosting || n.kind == K::joined)
+    {
+        if (n.lobby)
+            g_steamLobby = n.lobby;
+        if (n.kind == K::joined)
+            add_steam_peer(n.id);
+    }
+    else if (n.kind == K::member_in)
+        add_steam_peer(n.id);
+    else if (n.kind == K::member_out)
+        rm_steam_peer(n.id);
+    else if (n.kind == K::closed || n.kind == K::host_left)
+    {
+        if (!n.lobby || n.lobby == g_steamLobby)
+        {
+            g_steamLobby = 0;
+            g_steamPeerCount = 0;
+            for (int i = 0; i < 4; ++i)
+                g_steamPeers[i] = 0;
+        }
+    }
+    if (n.kind == K::wire_mismatch || (n.kind == K::join_fail && n.code == s2r::steam::ENTER_WIRE_MISMATCH))
+    {
+        if (g_sfind)
+            g_busy = false;
+        g_sfind = false;
+        if (g_mode != nola::Mode::join)
+            g_mode = default_mode();
+        const std::string wireMsg = tx(nola_text::T::wire_mismatch);
+        x0::logf(x0::LogLevel::Warn, "menu.wire_mismatch via=steam code=%d lobby=%llu", n.code,
+                 static_cast<unsigned long long>(n.lobby));
+        x0::ui_msg("nola_wire", wireMsg, 10.0);
+        if (!pawn())
+            popup(tx(nola_text::T::popup_title_join), wireMsg);
+        return;
+    }
     std::string m = nola_steam::text(n, nola_text::cur(), x0::fi("steamdev", 0) == 1);
     x0::logf("menu.steam_note kind=%d name=%s lobby=%llu msg=%s", (int)n.kind, lf_q(n.name).c_str(),
              (unsigned long long)n.lobby, m.empty() ? "none" : lf_q(m).c_str());
-    if (n.kind == K::host_left && g_sjoinOn && n.lobby == g_sjoin.lobby)
-        g_sjoinOn = false;
+    if (n.kind == K::host_left)
+    {
+        g_joinHostLeft = true;
+        if (g_sjoinOn && n.lobby == g_sjoin.lobby)
+            g_sjoinOn = false;
+    }
     if (n.kind == K::none || n.kind == K::unavailable)
     {
         bool f = g_sfind;
@@ -1936,7 +2220,10 @@ void steam_note(const s2r::SteamNote &n)
         g_sfind = false;
         if (g_mode != nola::Mode::join)
             g_mode = default_mode();
-        popup(tx(nola_text::T::popup_title_join), m);
+        if (!pawn())
+            popup(tx(nola_text::T::popup_title_join), m);
+        else if (!m.empty())
+            say(m, 8);
         return;
     }
     if (n.kind == K::join_deferred)
@@ -1968,10 +2255,16 @@ void steam_note(const s2r::SteamNote &n)
         steam_connect(n);
         return;
     }
-    if (n.kind == K::hosting && host_default_on() && x0::fi("steamdev", 0) != 1)
+    if ((n.kind == K::hosting || (n.kind == K::closed && !g_forcedOff)) && host_default_on() &&
+        x0::fi("steamdev", 0) != 1)
         return;
     if (!m.empty())
-        say(m, 8);
+    {
+        if (n.kind == K::member_in || n.kind == K::member_out)
+            x0::ui_msg("nola_member", m, 8);
+        else
+            say(m, 8);
+    }
 }
 
 bool steam_join_click()
@@ -2090,10 +2383,126 @@ bool pawn()
     return x0::first_of(L"BP_Stalker2Character_C").valid();
 }
 
+bool call_flow_seh(int64_t gf, uint8_t req)
+{
+    if (!gf)
+        return false;
+    FlowFn fn = g_flowTramp ? reinterpret_cast<FlowFn>(g_flowTramp) : reinterpret_cast<FlowFn>(exe() + kFlow);
+    __try
+    {
+        fn(gf, req);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+void go_to_main_menu_for_rejoin()
+{
+    bool ok = call_flow_seh(g_flowObj, kFlowMainMenu);
+    if (!ok)
+    {
+        x0::Ref ps = x0::first_of(L"PresentationSubsystem");
+        ok = ps && x0::call0(ps, L"GoToMainMenu");
+        x0::logf("menu.hot_rejoin act=go_main_menu via=presentation ok=%d", ok ? 1 : 0);
+    }
+    else
+    {
+        x0::logf("menu.hot_rejoin act=go_main_menu via=flow obj=0x%llx ok=1",
+                 static_cast<unsigned long long>(g_flowObj));
+    }
+}
+
+uint64_t parse_lobby_from_status()
+{
+    std::string st = s2r::steam_status();
+    size_t p = st.find("lobby=");
+    if (p == std::string::npos)
+        return 0;
+    return std::strtoull(st.c_str() + p + 6, nullptr, 10);
+}
+
 void tick()
 {
     if (!g_det && !g_tried)
         return;
+    if (g_rejoin.on)
+    {
+        if (!pawn() && g_sv.valid())
+        {
+            RejoinPending r = g_rejoin;
+            g_rejoin = RejoinPending{};
+            x0::logf("menu.hot_rejoin act=execute steam=%d lobby=%llu peer=%s:%d", r.fromSteam ? 1 : 0,
+                     static_cast<unsigned long long>(r.lobby), r.ip.c_str(), r.port);
+            if (r.fromSteam && r.lobby != 0)
+                s2r::steam_join(r.lobby);
+            else if (!r.ip.empty() && r.port > 0)
+                begin_join(r.ip, r.port, r.name.empty() ? std::string("host") : r.name, r.n > 0 ? r.n : 1,
+                           r.max > 0 ? r.max : 2, 0, "hot_rejoin", false, true);
+            return;
+        }
+        if (x0::now() - g_rejoin.at > 30.0)
+        {
+            g_rejoin.on = false;
+            x0::log(x0::LogLevel::Warn, "menu.hot_rejoin ok=0 why=main_menu_timeout");
+        }
+    }
+    {
+        s2r::Stats wst;
+        if (s2r::x0_stats(wst))
+        {
+            if (wst.wire_retrying)
+            {
+                if (!g_wireRetryShown)
+                {
+                    g_wireRetryShown = true;
+                    g_wireMisShown = false;
+                    x0::logf("menu.wire_retry age_s=%.1f peer=%s", wst.wire_retry_age,
+                             wst.wire_peer.empty() ? "-" : wst.wire_peer.c_str());
+                }
+                const int rem = std::max(1, static_cast<int>(std::ceil(120.0 - wst.wire_retry_age)));
+                x0::ui_msg("nola_wire", nola_text::fmt(tx(nola_text::T::wire_retry), {{"s", std::to_string(rem)}}),
+                           4.0);
+                s2r::steam_set_hot_retry(true);
+            }
+            else if (wst.wire_mismatch)
+            {
+                g_wireRetryShown = false;
+                if (!g_wireMisShown)
+                {
+                    g_wireMisShown = true;
+                    x0::logf(x0::LogLevel::Warn, "menu.wire_mismatch via=relay mode=%s peer=%s",
+                             nola::mode_name(g_mode), wst.wire_peer.empty() ? "-" : wst.wire_peer.c_str());
+                }
+                const std::string wireMsg = tx(nola_text::T::wire_mismatch);
+                x0::ui_msg("nola_wire", wireMsg, 10.0);
+                if (g_mode == nola::Mode::join)
+                {
+                    park_at_menu("wire_mismatch", false, !pawn());
+                    if (!pawn())
+                        popup(tx(nola_text::T::popup_title_join), wireMsg);
+                    return;
+                }
+            }
+            else
+            {
+                if (g_wireRetryShown && wst.wire_hello_ok)
+                {
+                    g_wireRetryShown = false;
+                    g_wireMisShown = false;
+                    x0::screen_text_clear("nola_wire");
+                    s2r::steam_set_hot_retry(false);
+                    x0::log("menu.wire_ok act=resumed");
+                }
+                else if (!wst.wire_mismatch)
+                {
+                    g_wireMisShown = false;
+                }
+            }
+        }
+    }
     s2r::steam_set_live_peer(x0::coop());
     if (!g_world && F_menu.on() && g_det && !pawn() && !g_sv.valid())
     {
@@ -2139,6 +2548,12 @@ void tick()
     {
         g_world = true;
         x0::logf("menu.world_load mode=%s", nola::mode_name(g_mode));
+    }
+    if (!g_relay && s2r::x0_active() &&
+        ((g_mode == nola::Mode::host && s2r::x0_session_mode() == 1) ||
+         (g_mode == nola::Mode::join && s2r::x0_session_mode() == 2)))
+    {
+        g_relay = true;
     }
     if (g_mode == nola::Mode::host && g_world && !g_relay && !g_hostFailWorld)
     {
@@ -2189,6 +2604,8 @@ void world_exit(uint8_t from)
     x0::logf("menu.world_exit n=%d req=%d from=%d mode=%s store=%s", g_exits, (int)kFlowMainMenu, (int)from,
              nola::mode_name(g_mode), store_name(s2m_csave::active_store()));
     x0::save_store_world_exit();
+    if (x0::is_host())
+        s2m_save_host_session_end();
     ui_end();
     park_at_menu("world_exit", true, false);
     if (g_sdeferOn)
@@ -2201,6 +2618,8 @@ void world_exit(uint8_t from)
 
 void flow_detour(int64_t gf, uint8_t req)
 {
+    if (gf)
+        g_flowObj = gf;
     FlowFn orig = reinterpret_cast<FlowFn>(g_flowTramp);
     bool leave = false;
     uint8_t from = 0xff;
@@ -2294,25 +2713,18 @@ std::string status_line()
                                : g_titleSrc == 1 ? "last"
                                                  : "stock")
                             : "-") +
-           " peer=" + s2r::x0_session_peer();
+           " name=" + lf_q(s2m_session::local_name()) + " peer=" + s2r::x0_session_peer();
 }
 
 std::string status_text()
 {
     const std::string peer = s2r::x0_session_peer();
-    std::string out =
-        std::string("NOLA status:\n") + "  mode: " + nola::mode_name(g_mode) + "\n" + "  role: " + x0::role() + "\n" +
-        "  boot role: " + x0::boot_role() + "\n" + "  menu role: " + std::to_string(x0::fi("menurole", 1)) + "\n" +
-        "  world: " + (g_world ? "1" : "0") + "\n" + "  relay: " + (g_relay ? "1" : "0") + "\n" +
-        "  menu builds: " + std::to_string(g_builds) + "\n" + "  menu entries added: " + std::to_string(g_added) +
-        "\n" + "  menu refreshes: " + std::to_string(g_refreshes) + "\n" +
-        "  clicks: " + std::to_string(g_clicks.load()) + "\n" + "  title: " + (g_title.valid() ? "1" : "0") + "\n" +
-        "  title position: " +
-        (g_title.valid() ? (g_titleSrc == 2   ? "badge"
-                            : g_titleSrc == 1 ? "last"
-                                              : "stock")
-                         : "-") +
-        "\n" + "  peer: " + (peer.empty() ? "-" : peer) + "\n" + "  my_pid: " + std::to_string(x0::my_pid());
+    const std::string localName = s2m_session::local_name();
+    const std::string localNameSrc = s2m_session::local_name_source();
+    std::string out = std::string("NOLA status: mode=") + nola::mode_name(g_mode) + " role=" + x0::role() +
+                      " pid=" + std::to_string(x0::my_pid()) + " name=" + localName + " (" + localNameSrc + ")\n" +
+                      "  world=" + (g_world ? "1" : "0") + " relay=" + (g_relay ? "1" : "0") +
+                      " peer=" + (peer.empty() ? "-" : peer);
     int n = x0::hub() ? x0::views() : 1;
     std::vector<std::string> rows;
     for (int v = 0; v < n; ++v)
@@ -2325,25 +2737,24 @@ std::string status_text()
         if (pid < 0)
             pid = p.pid;
         const char *st = p.state == x0::Peer::up ? "up" : (p.state == x0::Peer::silent ? "silent" : "none");
-        char buf[256];
+        const std::string pnm = s2m_session::peer_name(v);
+        const std::string qnm = pnm.empty() ? std::string("-") : lf_q(pnm);
+        char buf[340];
         if (s.ok && s.has_pos)
-            std::snprintf(buf, sizeof buf, "    pid=%d view=%d role=%s sid=%s state=%s live=%d pos=%.0f,%.0f,%.0f", pid,
-                          v, p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(),
-                          p.sid.empty() ? "-" : p.sid.c_str(), st, p.live ? 1 : 0, s.x, s.y, s.z);
+            std::snprintf(buf, sizeof buf, "  peer[%d]: pid=%d role=%s name=%s sid=%s state=%s pos=%.0f,%.0f,%.0f", v,
+                          pid, p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(), qnm.c_str(),
+                          p.sid.empty() ? "-" : p.sid.c_str(), st, s.x, s.y, s.z);
         else
-            std::snprintf(buf, sizeof buf, "    pid=%d view=%d role=%s sid=%s state=%s live=%d pos=-", pid, v,
-                          p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(),
-                          p.sid.empty() ? "-" : p.sid.c_str(), st, p.live ? 1 : 0);
+            std::snprintf(buf, sizeof buf, "  peer[%d]: pid=%d role=%s name=%s sid=%s state=%s pos=-", v, pid,
+                          p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(), qnm.c_str(),
+                          p.sid.empty() ? "-" : p.sid.c_str(), st);
         rows.emplace_back(buf);
     }
     if (rows.empty())
-        out += "\n  peers: none";
+        out += " peers=0";
     else
-    {
-        out += "\n  peers (" + std::to_string(rows.size()) + "):";
         for (const auto &r : rows)
             out += "\n" + r;
-    }
     return out;
 }
 
@@ -2431,14 +2842,94 @@ std::string cmd(const std::vector<std::string> &a)
 
 void menu_init()
 {
-    g_mode = default_mode();
-    if (g_mode == nola::Mode::host && default_host_store() != csx::Store::normal)
-        s2m_csave::want_store(default_host_store());
+    x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
+        const bool active = (g_mode != nola::Mode::none) && (g_relay || g_world || s2r::x0_session_mode() != 0);
+        if (active)
+        {
+            h.active = true;
+            if (h.role.empty())
+                h.role = (g_mode == nola::Mode::host) ? "host" : "client";
+        }
+        h.world_loaded = g_world || pawn();
+        h.force_rejoin = x0::fi("hotrejoin", 0) == 1;
+        h.flow_obj = static_cast<uint64_t>(g_flowObj);
+        h.steam_lobby = g_steamLobby ? g_steamLobby : parse_lobby_from_status();
+        h.steam_peer_count = g_steamPeerCount;
+        for (int i = 0; i < 4; ++i)
+            h.steam_peer_ids[i] = g_steamPeers[i];
+    });
+    x0::own_tag(x0::Mod::session, "HRJ", []() -> std::string {
+        if (g_mode == nola::Mode::host && g_hrjTxEpoch > 0 && x0::now() <= g_hrjTxUntil)
+            return std::to_string(g_hrjTxEpoch);
+        return {};
+    });
+    x0::on_tag(x0::Mod::session, "HRJ", [](std::string_view val, const x0::Snap &) {
+        if (g_mode != nola::Mode::join || val.empty() || !g_world || !pawn() || g_rejoin.on)
+            return;
+        uint32_t ep = static_cast<uint32_t>(std::strtoul(std::string(val).c_str(), nullptr, 10));
+        if (ep == 0 || ep <= g_hrjRxEpoch)
+            return;
+        g_hrjRxEpoch = ep;
+        std::string sp = s2r::x0_session_peer();
+        std::string ip;
+        int port = 0;
+        size_t col = sp.rfind(':');
+        if (col != std::string::npos)
+        {
+            ip = sp.substr(0, col);
+            port = std::atoi(sp.substr(col + 1).c_str());
+        }
+        g_rejoin = RejoinPending{true, g_steamLobby != 0, g_steamLobby, ip, port, "host", 1, 2, x0::now()};
+        x0::logf("menu.hot_rejoin act=hrj_tag epoch=%u lobby=%llu peer=%s:%d", ep,
+                 static_cast<unsigned long long>(g_steamLobby), ip.c_str(), port);
+        go_to_main_menu_for_rejoin();
+    });
+    const auto &h = x0::hot::handoff::take();
+    if (h.flow_obj != 0)
+        g_flowObj = static_cast<int64_t>(h.flow_obj);
+    if (h.steam_lobby != 0)
+        g_steamLobby = h.steam_lobby;
+    g_steamPeerCount = std::clamp(h.steam_peer_count, 0, 4);
+    for (int i = 0; i < 4; ++i)
+        g_steamPeers[i] = h.steam_peer_ids[i];
+    if (h.active)
+    {
+        g_forcedOff = false;
+        g_mode = h.role == "host" ? nola::Mode::host : h.role == "client" ? nola::Mode::join : default_mode();
+        g_world = h.world_loaded;
+        g_relay = s2r::x0_active();
+        if (g_mode == nola::Mode::host && h.force_rejoin && h.hot_epoch > 0)
+        {
+            g_hrjTxEpoch = h.hot_epoch;
+            g_hrjTxUntil = x0::now() + 15.0;
+        }
+        if (g_mode == nola::Mode::join)
+        {
+            g_joinAt = x0::now();
+            g_joinFromSteam = (h.steam_lobby != 0);
+            g_peerSeen = h.world_loaded;
+            if (h.force_rejoin && h.world_loaded)
+            {
+                g_rejoin = RejoinPending{true, h.steam_lobby != 0, h.steam_lobby, h.ip_peer, h.ip_port, "host", 1,
+                                         2,    x0::now()};
+                go_to_main_menu_for_rejoin();
+            }
+        }
+        x0::logf("menu.hot_restore active=1 mode=%s world=%d relay=%d flow=0x%llx force_rejoin=%d",
+                 nola::mode_name(g_mode), g_world ? 1 : 0, g_relay ? 1 : 0, static_cast<unsigned long long>(g_flowObj),
+                 h.force_rejoin ? 1 : 0);
+    }
+    else
+    {
+        g_mode = default_mode();
+        if (g_mode == nola::Mode::host && default_host_store() != csx::Store::normal)
+            s2m_csave::want_store(default_host_store());
+    }
+    install();
     x0::every(x0::Mod::session, "nolamenu1000", x0::Rate::t1000, [] {
         install();
         tick();
     });
-    x0::cmd(x0::Mod::session, "nola", &cmd);
     s2r::steam_menu(&steam_note);
     x0::status(x0::Mod::session, [] { return status_line(); });
 }
@@ -2448,6 +2939,13 @@ void menu_init()
 
 namespace s2m_menu
 {
+std::vector<s2r::disc::Host> ip_scan_snaps()
+{
+    IpScanCache &c = ip_cache();
+    std::lock_guard<std::mutex> lk(c.mu);
+    return c.hosts;
+}
+
 std::string console(std::string_view full)
 {
     std::vector<std::string> a;

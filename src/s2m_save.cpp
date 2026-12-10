@@ -3,6 +3,7 @@
 #endif
 #include "s2m_save.h"
 #include "s2m_text.h"
+#include "s2m_vault.h"
 #include "s2m_worn.h"
 #include "s2m_equip_parse.h"
 #include "nola_diag.h"
@@ -117,6 +118,9 @@ struct Early
     int n = 0, kh = -1;
     std::string guid;
     double at = 0;
+    bool his = false;
+    bool rearmed = false;
+    bool completed = false;
 };
 struct Wsp
 {
@@ -208,6 +212,11 @@ struct N7
     bool wpFreezing = false;
     uint64_t wpGen = 0;
     std::deque<WpJob> wpJobs;
+    double cidPollAt = -1e9;
+    bool tlInit = false;
+    std::string tlCid;
+    int tlKh = -1;
+    bool tlBusy = false;
 };
 struct Join
 {
@@ -250,6 +259,7 @@ std::unordered_set<std::string> liveEquipSids_;
 std::vector<std::string> LOOT;
 uint64_t pairSerial = 0;
 uint64_t uiDeferSerial = 0;
+double csSpawnAt = -1e9;
 int errs = 0;
 const char *CSFMT = "#S2CA 1";
 
@@ -2097,12 +2107,14 @@ bool hostinvExecLoad(const char *why, int hl, bool checkCooldown = true)
             now() - N.hostinvLoadAt));
         return false;
     }
+    const bool isEarly = why && std::strcmp(why, "host_load_early") == 0;
     N.stage = "idle";
     N.snap.reset();
     N.svPend.reset();
     N.svGo = false;
     N.svDie = false;
-    N.early.reset();
+    if (!isEarly)
+        N.early.reset();
     N.again = false;
     Q.rbWait.reset();
     Q.rbQueue.reset();
@@ -2192,11 +2204,9 @@ void hostinvPendPoll(double t)
         std::string why = N.hostinvPendWhy;
         int phl = N.hostinvPendHl;
         Lw(F("save.host_load act=pre_autosave_timeout why=%s elapsed_s=%.1f", why.c_str(), elapsed));
-        if (hostinvExecLoad(why.c_str(), phl, false))
-        {
-            N.hostinvPendAt.reset();
-            N.hostinvPendWhy.clear();
-        }
+        hostinvExecLoad(why.c_str(), phl, false);
+        N.hostinvPendAt.reset();
+        N.hostinvPendWhy.clear();
     }
 }
 
@@ -2260,10 +2270,11 @@ void n7Boot(const std::string &cid, int kh)
                 p.cid = cid;
                 p.at = now();
                 Q.n7Pair = p;
-                if (Q.csNext > now() + 2.0)
-                    Q.csNext = now() + 2.0;
-                L(F("save.csave1 act=arm_initial save=%s kh=%d delay_s=2", diskNw.empty() ? "-" : sub8(diskNw).c_str(),
-                    kh));
+                const double soon = std::max(now() + 2.0, csSpawnAt + fl("cscalm", 15));
+                if (Q.csNext > soon)
+                    Q.csNext = soon;
+                L(F("save.csave1 act=arm_initial save=%s kh=%d delay_s=%.0f",
+                    diskNw.empty() ? "-" : sub8(diskNw).c_str(), kh, std::max(0.0, Q.csNext - now())));
             }
         }
         return;
@@ -2334,15 +2345,65 @@ void n7Early(double t, bool ok)
         return;
     }
     N.hldSeen = n;
+    std::string g8 = guid.substr(0, 8);
     if (fl("hostinvsave", 1) == 1)
     {
+        if (fl("n7early") != 1)
+        {
+            N.hldPendingAt = t;
+            L(F("save.early act=defer why=hostinvsave_n7early_off save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+            return;
+        }
+        if (!ok || fl("csave") != 1 || fl("qrollback") != 1)
+        {
+            L(F("save.early act=skip why=blocked seq=%d", n));
+            return;
+        }
+        const bool loadRecent = N.hostinvLoadAt > -1e8 && (t - N.hostinvLoadAt) < 25.0;
+        if ((N.early && N.early->his) || E->lsholdBusy() || N.hostinvPendAt.has_value() || loadRecent)
+        {
+            N.hldPendingAt = t;
+            Early e;
+            e.n = n;
+            e.kh = kh;
+            e.guid = guid;
+            e.at = t;
+            e.his = true;
+            e.rearmed = true;
+            N.early = e;
+            L(F("save.early act=rearm why=hostinvsave_in_flight save=%s seq=%d kh=%d lshold=%d", g8.c_str(), n, kh,
+                E->lsholdBusy() ? 1 : 0));
+            return;
+        }
+        if ((Q.bootRec && !Q.bootRec->done) || !valid(pawn()) || joinBusy())
+        {
+            N.hldPendingAt = t;
+            L(F("save.early act=defer why=hostinvsave_boot save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+            return;
+        }
+        const bool started = hostinvFollow("host_load_early", false, N.hl);
         N.hldPendingAt = t;
-        L(F("save.early act=defer why=hostinvsave save=%s seq=%d kh=%d", guid.substr(0, 8).c_str(), n, kh));
+        if (started || N.hostinvPendAt.has_value())
+        {
+            Early e;
+            e.n = n;
+            e.kh = kh;
+            e.guid = guid;
+            e.at = t;
+            e.his = true;
+            e.rearmed = !started;
+            N.early = e;
+            L(F("save.early act=follow why=hostinvsave save=%s seq=%d kh=%d pend=%d", g8.c_str(), n, kh,
+                N.hostinvPendAt.has_value() ? 1 : 0));
+        }
+        else
+        {
+            L(F("save.early act=defer why=hostinvsave_load_fail save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+        }
         return;
     }
     if (fl("n7early") != 1)
         return;
-    std::string g8 = guid.substr(0, 8);
     bool always = fl("n7always") == 1;
     if (!N.dieGo && !always)
     {
@@ -2689,6 +2750,13 @@ void n7Client()
             N.hostinvLoadAt = -1e9;
             N.hostinvLoadPawn = 0;
             N.hostinvSawUnload = false;
+            if (N.early && N.early->his && !N.early->rearmed)
+            {
+                N.early->completed = true;
+                N.early->kh = -1;
+            }
+            if (!N.early || !N.early->rearmed)
+                N.hldPendingAt.reset();
         }
     }
     auto bp = part("B");
@@ -2697,7 +2765,7 @@ void n7Client()
     std::string cid, tag;
     int hl = 0, hs = 0, kh = 0;
     double t = now();
-    if (N.hldPendingAt && t - *N.hldPendingAt >= 60.0)
+    if (N.hldPendingAt && t - *N.hldPendingAt >= 60.0 && !(N.early && N.early->his && E->lsholdBusy()))
         N.hldPendingAt.reset();
     if (!parseB(b, g, cid, hl, hs, kh, tag))
     {
@@ -2705,6 +2773,13 @@ void n7Client()
         {
             N.warned = true;
             Lw("save.n7 ok=0 why=missing_b_fields");
+        }
+        if (E->peerState() == peerNone)
+        {
+            N.hostinvPendAt.reset();
+            N.hostinvPendWhy.clear();
+            N.early.reset();
+            N.hldPendingAt.reset();
         }
         hostinvPendPoll(t);
         if (N.stage != "idle")
@@ -2790,11 +2865,32 @@ void n7Client()
     if (hl > N.hl && N.early)
     {
         N.hldPendingAt.reset();
+        N.dieGo = false;
         Early e = *N.early;
         N.early.reset();
         N.hl = hl;
         N.g = g;
-        if (kh == e.kh)
+        if (e.his)
+        {
+            const bool loadRecent = N.hostinvLoadAt > -1e8 && (t - N.hostinvLoadAt) < 25.0;
+            const bool inFlight = E->lsholdBusy() || N.hostinvPendAt.has_value() || loadRecent;
+            const bool forceRearmed = e.rearmed && !inFlight;
+            if (!forceRearmed && (kh == e.kh || e.completed))
+                L(F("save.early act=matched hl=%d kh=%d elapsed_s=%.1f his=1 in_flight=%d", hl, kh, t - e.at,
+                    inFlight ? 1 : 0));
+            else if (!forceRearmed && e.kh >= 0 && kh > e.kh && fl("n7samepair", 1) == 1)
+                L(F("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d his=1 in_flight=%d", hl, kh, e.kh,
+                    kh - e.kh, inFlight ? 1 : 0));
+            else if (inFlight)
+                L(F("save.early act=matched_in_flight hl=%d kh=%d early_kh=%d elapsed_s=%.1f", hl, kh, e.kh, t - e.at));
+            else if (ok && fl("csave") == 1 && fl("qrollback") == 1)
+            {
+                L(F("save.early act=retry_hostinv hl=%d kh=%d early_kh=%d%s", hl, kh, e.kh,
+                    forceRearmed ? " why=rearmed" : ""));
+                hostinvFollow("host_load_early_retry", false, hl);
+            }
+        }
+        else if (kh == e.kh)
             L(F("save.early act=matched hl=%d kh=%d elapsed_s=%.1f", hl, kh, t - e.at));
         else if (e.kh >= 0 && kh > e.kh && fl("n7samepair", 1) == 1)
             L(F("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d", hl, kh, e.kh, kh - e.kh));
@@ -2855,11 +2951,49 @@ void n7Client()
         n7Stage();
 }
 
+std::string hostReadCid()
+{
+    std::string raw;
+    if (!E || !E->readText("quest_log.id", raw))
+        return {};
+    size_t e = raw.find('\n');
+    std::string s = e == std::string::npos ? raw : raw.substr(0, e);
+    while (!s.empty() && (s.back() == '\r' || s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    if (s.empty() || s.size() > 64)
+        return {};
+    for (char c : s)
+        if (!(std::isalnum((unsigned char)c) || c == '_' || c == '-'))
+            return {};
+    return s;
+}
+
+void syncHostTimeline()
+{
+    const std::string cid = N.cid.value_or("");
+    const int kh = N.kh.value_or(-1);
+    const bool busy = N.pend.has_value() || N.wpFreezing || N.hldReloadPend;
+    if (!N.tlInit || cid != N.tlCid || kh != N.tlKh || busy != N.tlBusy)
+    {
+        N.tlInit = true;
+        N.tlCid = cid;
+        N.tlKh = kh;
+        N.tlBusy = busy;
+        s2m_vault::host_set_timeline(cid, kh, busy);
+    }
+}
+
 void n7Host()
 {
+    struct TimelineSyncGuard
+    {
+        ~TimelineSyncGuard()
+        {
+            syncHostTimeline();
+        }
+    } tlGuard;
     double t = now();
     wpFreezePoll();
-    std::string hst = fl("sxjoin") == 1 ? E->sxHost((N.sxLd || N.pend) ? -1 : (N.kh ? *N.kh : -1)) : std::string();
     std::string lbGuid;
     int curLb = E->loadBegins(lbGuid);
     if (N.addr && curLb > N.hldReloadSeq)
@@ -2870,7 +3004,22 @@ void n7Host()
         N.sv.reset();
         ++N.wpGen;
     }
+    if (!N.cid || t >= N.cidPollAt)
+    {
+        N.cidPollAt = t + 2.0;
+        std::string hc = hostReadCid();
+        if (!hc.empty())
+            N.cid = hc;
+    }
     Id pw = pawn();
+    if (valid(pw) && N.addr && pw == *N.addr && N.lostPawn && !N.hldReloadPend && (t - N.lostPawnAt) < 0.8)
+    {
+        N.lostPawn = false;
+        N.lostPawnAt = -1e9;
+    }
+    const bool holdSx =
+        !valid(pw) || N.sxLd || N.pend || N.wpFreezing || N.lostPawn || N.hldReloadPend || !E->lsHostUp();
+    std::string hst = fl("sxjoin") == 1 ? E->sxHost(holdSx ? -1 : (N.kh ? *N.kh : -1)) : std::string();
     if (!valid(pw))
     {
         if (N.addr && !N.lostPawn)
@@ -2917,6 +3066,8 @@ void n7Host()
     {
         N.pend.reset();
         N.kh = E->hostLogSize();
+        if (std::string hc = hostReadCid(); !hc.empty())
+            N.cid = hc;
         N.sxLd = true;
         N.sig = n7Sig();
         const bool wasFirst = N.first;
@@ -2939,12 +3090,19 @@ void n7Host()
             std::string want = (loadedGuid.size() == 32 && loadedGuid != "none")
                                    ? loadedGuid
                                    : ((N.hldGuid.size() == 32 && N.hldGuid != "none") ? N.hldGuid : std::string());
-            wpFreezeBegin(want, true, deferHl);
+            if (fl("wpkg", 1) == 1 && fl("sxjoin") == 1)
+                wpFreezeBegin(want, true, deferHl);
+            else
+            {
+                N.sxLd = false;
+                E->vaultHostLoad(want);
+            }
         }
         return;
     }
-    if (N.sxLd && !N.wpFreezing && !N.pend && !N.sv && parseJoinHostStatus(hst) == JoinHostStatus::Refused &&
-        fl("sxhsave", 1) == 1 && (N.hsvAt < 0 || t >= N.hsvAt + fl("sxhsavegap", 20)))
+    if (N.sxLd && !N.wpFreezing && !N.pend && !N.sv && !N.lostPawn && !N.hldReloadPend && E->lsHostUp() &&
+        parseJoinHostStatus(hst) == JoinHostStatus::Refused && fl("sxhsave", 1) == 1 &&
+        (N.hsvAt < 0 || t >= N.hsvAt + fl("sxhsavegap", 20)))
     {
         N.hsvAt = t;
         N.hsvN += 1;
@@ -2988,6 +3146,8 @@ void n7Host()
         {
             N.hs += 1;
             N.kh = E->hostLogSize();
+            if (std::string hc = hostReadCid(); !hc.empty())
+                N.cid = hc;
             N.sxLd = false;
             L(F("save.host_save hs=%d kh=%d", N.hs, *N.kh));
             if (N.hsvKhT >= 0)
@@ -3108,6 +3268,7 @@ void reset()
     liveEquipSids_.clear();
     pairSerial = 0;
     uiDeferSerial = 0;
+    csSpawnAt = -1e9;
 }
 void roleChanged()
 {
@@ -3121,6 +3282,7 @@ void roleChanged()
         E->leashDrop("join_park", "role changed");
         if (N.wsp && N.wsp->run)
             E->wspCancel();
+        s2m_vault::host_set_timeline("", -1, false);
     }
     const uint64_t nextWpGen = N.wpGen + 1;
     Q = QState{};
@@ -3132,6 +3294,38 @@ void roleChanged()
     liveEquipSids_.clear();
     pairSerial = 0;
     uiDeferSerial = 0;
+    csSpawnAt = -1e9;
+}
+void host_session_end()
+{
+    N.addr.reset();
+    N.cid.reset();
+    N.kh.reset();
+    N.pend.reset();
+    N.sxLd = false;
+    N.wpJobs.clear();
+    N.wpFreezing = false;
+    N.lostPawn = false;
+    N.lostPawnAt = -1e9;
+    N.hldReloadPend = false;
+    N.sv.reset();
+    N.sig.reset();
+    N.hsvAt = -1;
+    N.hsvN = 0;
+    N.hsvKhT = -1;
+    N.hsvKhA = -1;
+    N.hsvSigT.reset();
+    N.hsvSigA.reset();
+    N.tlInit = false;
+    N.tlCid.clear();
+    N.tlKh = -1;
+    N.tlBusy = false;
+    ++N.wpGen;
+    if (E)
+    {
+        s2m_vault::host_set_timeline("", -1, false);
+        E->sxHost(-1);
+    }
 }
 void setLootSids(std::vector<std::string> sids)
 {
@@ -3557,6 +3751,7 @@ void csTick()
     if (Q.csAddr != std::optional<Id>(pw))
     {
         Q.csAddr = pw;
+        csSpawnAt = t;
         Q.csNext = t + 20;
         Q.csPeerWas.clear();
         Q.csLeave = false;
@@ -3852,6 +4047,9 @@ std::string n7HL()
         N.hldN = n;
         N.hldKh = N.kh ? *N.kh : -1;
         N.hldGuid = guid.empty() ? std::string("none") : guid;
+        N.sxLd = true;
+        if (fl("sxjoin") == 1)
+            E->sxHost(-1);
         L(F("save.hld act=notify seq=%d save=%s kh=%d", n, N.hldGuid.substr(0, 8).c_str(), N.hldKh));
     }
     return F("%d,%d,%s", N.hldN, N.hldKh, N.hldGuid.c_str());
@@ -3887,7 +4085,7 @@ void n7Follow()
     n7St();
     if (fl("hostinvsave", 1) == 1)
     {
-        if (N.hldPendingAt && now() - *N.hldPendingAt < 60.0)
+        if ((N.hldPendingAt && now() - *N.hldPendingAt < 60.0) || (N.early && N.early->his))
         {
             L("save.follow act=defer why=hostinvsave_hld_pending");
             return;
@@ -3960,6 +4158,10 @@ void vaultArchiveSave()
         return;
     if (Q.csWait)
         return;
+    const double t = now();
+    const double gap = fl("clientarchgap", 90);
+    if (gap > 0 && Q.n7SavedAt.has_value() && (t - *Q.n7SavedAt) < gap)
+        return;
     Pair p;
     p.kind = Pair::table;
     p.serial = ++pairSerial;
@@ -3968,7 +4170,7 @@ void vaultArchiveSave()
     p.cid = N.cid ? *N.cid : std::string();
     p.at = now();
     Q.n7Pair = p;
-    double soon = now() + 1.0;
+    const double soon = std::max(now() + 1.0, csSpawnAt + fl("cscalm", 15));
     if (Q.csNext > soon)
         Q.csNext = soon;
 }

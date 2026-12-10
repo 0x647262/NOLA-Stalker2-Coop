@@ -283,6 +283,14 @@ int main()
     check(wops.size() == 1 && wops[0].action == WpAction::Remove && wops[0].view == 2,
           "plan_wp: ghost waypoint after load removed");
 
+    // 9D-#5: synthetic UID ranges vs non-synthetic HubLeader (30) markers
+    check(kHubLeader == 30 && marker_type(30) == 30, "kHubLeader is 30 and marker_type(30) keeps 30");
+    check(!is_any_synthetic(0x1234u) && !is_any_synthetic(0x0BA00000u) && !is_any_synthetic(0x0BB00004u) &&
+              !is_any_synthetic(0x0BB40000u),
+          "non-synthetic and out-of-range 0x0BB UIDs are not is_any_synthetic");
+    check((0x0BB00004u & 0xFFF00000u) == 0x0BB00000u && (0x1234u & 0xFFF00000u) != 0x0BB00000u,
+          "0x0BB prefix isolates orphaned synthetic UIDs without touching stock HubLeader UIDs");
+
     if (fails == 0)
         std::printf("ok test_pcompass\n");
     return fails ? 1 : 0;

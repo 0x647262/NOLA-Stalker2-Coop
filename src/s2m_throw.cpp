@@ -2,15 +2,24 @@
 #include "s2m_bodies.h"
 #include "s2x.h"
 #include "s2x_extern.h"
+#include "s2x_hot_reg.h"
 #include "nola_diag.h"
 #include "nola_math.h"
 #include "nola_utf.h"
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
+#define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
+#endif
 #include <windows.h>
 #undef near
 #undef far
+
+#ifndef S2M_CONSOLE_PURE
+#include <Unreal/UObject.hpp>
+#include <Unreal/UObjectArray.hpp>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -31,6 +40,18 @@ using x0::Call;
 using x0::Ref;
 using x0::Vec3;
 constexpr x0::Mod MOD = x0::Mod::bodies;
+x0::Flag F_thr("thr", int64_t(1));
+x0::Flag F_thrnear("thrnear", 400.0);
+x0::Flag F_thrown("thrown", int64_t(1));
+x0::Flag F_thrhot("thrhot", 3.0);
+x0::Flag F_thrvel("thrvel", int64_t(1));
+x0::Flag F_thrlife("thrlife", 8.0);
+x0::Flag F_thridle("thridle", 0.5);
+x0::Flag F_thrkeep("thrkeep", 6.0);
+x0::Flag F_threset("threset", 3.0);
+x0::Flag F_pupmove("pupmove", 0.0);
+x0::Flag F_pupanim("pupanim", int64_t(0));
+x0::Flag F_pathr("pathr", int64_t(1));
 const char *const kSfx = "/Game/_STALKER2/Audio/WwiseAudio/Events/Weapons/Grenades/Default_Grenade/Grenade_Explosion/"
                          "SFX_Grenade_Explosion.SFX_Grenade_Explosion";
 const char *const kNs = "/Game/_Stalker_2/VFX/Explosions/Niagara/NS_GrenadeRGD5_Explo.NS_GrenadeRGD5_Explo";
@@ -63,17 +84,70 @@ Ref asset(const std::string &path)
     if (path.empty())
         return Ref{};
     std::wstring w = wide(path);
-    Ref a = x0::find_path(w.c_str());
-    if (valid(a))
+    Ref a;
+    x0::PathState st = x0::find_path_state(w.c_str(), a);
+    if (st == x0::PathState::Ready)
         return a;
+    if (st == x0::PathState::InFlight)
+        return Ref{};
     uint64_t p = s2x_load_asset(w.c_str());
     if (p)
         a = Ref::addr(p);
-    return valid(a) ? a : Ref{};
+    return x0::asset_ready(a) ? a : Ref{};
 }
 Ref local_pawn()
 {
     return x0::first_of(L"BP_Stalker2Character_C");
+}
+
+// Keep the throwing static meshes resident across idle gaps so the remote copy never has to
+// reload them mid-flight (see L1: SM_bolt unloads during idle, the first throw's resolve comes
+// back empty). Every pinned object is unrooted by pins_clear() from x0::hot::on_shutdown, so a
+// DLL hot reload never leaves a root-set leak behind.
+constexpr size_t kMaxPins = 8;
+std::vector<Ref> g_pins;
+
+void pins_clear()
+{
+    if (x0::on_game_thread())
+    {
+#ifndef S2M_CONSOLE_PURE
+        for (const Ref &r : g_pins)
+        {
+            if (!x0::asset_ready(r))
+                continue; // already destroyed (level unload): nothing left to unroot
+            RC::Unreal::UObject *o = r.get();
+            if (!o)
+                continue;
+            RC::Unreal::FUObjectItem *it = RC::Unreal::FUObjectArray::IndexToObject(o->GetInternalIndex());
+            if (it && it->GetUObject() == o && it->IsRootSet())
+                it->UnsetRootSet();
+        }
+#endif
+    }
+    g_pins.clear();
+}
+
+void pin(const Ref &a)
+{
+#ifndef S2M_CONSOLE_PURE
+    if (!valid(a) || !x0::asset_ready(a) || g_pins.size() >= kMaxPins)
+        return;
+    const uint64_t addr = a.address();
+    for (const Ref &r : g_pins)
+        if (r.address() == addr)
+            return;
+    RC::Unreal::UObject *o = a.get();
+    if (!o)
+        return;
+    RC::Unreal::FUObjectItem *it = RC::Unreal::FUObjectArray::IndexToObject(o->GetInternalIndex());
+    if (!it || it->GetUObject() != o || it->IsRootSet())
+        return; // engine-owned root-set asset or already pinned
+    it->SetRootSet();
+    g_pins.push_back(a);
+#else
+    (void)a;
+#endif
 }
 
 struct Own
@@ -99,13 +173,18 @@ struct St
     bool primed = false;
     bool holdThr = false;
     double eqAt = -1e9;
+    uint64_t lastLp = 0;
     std::vector<Own> own;
     int seq = 0;
     double scanAt = 0, hotUntil = 0;
+    size_t coldIdx = 0;
+    int coldPasses = 0;
     std::map<int, lg::RxView> rx;
     std::map<int, RxCache> rxc;
     std::map<int, std::map<int, Ref>> actors;
+    std::map<int, std::map<int, lg::MeshWait>> pend;
     int sent = 0, spawned = 0, flown = 0, fx = 0, noMesh = 0, err = 0, scans = 0, foreign = 0;
+    int waited = 0, missed = 0;
     double scanMs = 0, scanMax = 0, logAt = 0;
     double diagAt = -1e9;
     unsigned long long rxHits = 0, rxParses = 0, rxSess = 0;
@@ -203,24 +282,53 @@ int owner_match(const Ref &r, const Ref &pawn)
     return any ? 0 : -1;
 }
 
-void scan(double now)
+bool get_vel(const Ref &a, char k, Vec3 &vel)
+{
+    if (x0::call_v(a, L"GetVelocity", vel) && std::fabs(vel.x) + std::fabs(vel.y) + std::fabs(vel.z) >= 1.0)
+        return true;
+    Ref c = pref(a, k == 'b' ? "BoltComponent" : "StaticMeshComponent");
+    if (valid(c) && x0::call_v(c, L"GetPhysicsLinearVelocity", vel) &&
+        std::fabs(vel.x) + std::fabs(vel.y) + std::fabs(vel.z) >= 1.0)
+        return true;
+    Ref rc = x0::call_o(a, L"K2_GetRootComponent");
+    if (valid(rc) && !rc.same(c) && x0::call_v(rc, L"GetPhysicsLinearVelocity", vel) &&
+        std::fabs(vel.x) + std::fabs(vel.y) + std::fabs(vel.z) >= 1.0)
+        return true;
+    return false;
+}
+
+bool scan(const Ref &pawn, double now, bool hot)
 {
     const double t0 = x0::now();
     static constexpr const wchar_t *kCls[4] = {L"Bolt", L"BP_Bolt_C", L"Grenade", L"BP_Grenade_C"};
     std::vector<std::pair<Ref, char>> found;
-    for (auto &r : x0::all_of_any(kCls, 4, 0.10))
+    const bool catchUp = hot && !g.primed;
+    if (hot)
     {
-        char k = (x0::is_a(r, L"Bolt") || x0::is_a(r, L"BP_Bolt_C")) ? 'b' : 'g';
-        found.push_back({r, k});
+        for (auto &r : x0::all_of_any(kCls, 4, 0.03))
+        {
+            char k = (x0::is_a(r, L"Bolt") || x0::is_a(r, L"BP_Bolt_C")) ? 'b' : 'g';
+            found.push_back({r, k});
+        }
+    }
+    else
+    {
+        const size_t idx = g.coldIdx % 4;
+        g.coldIdx = (g.coldIdx + 1) % 4;
+        const char k = idx < 2 ? 'b' : 'g';
+        for (auto &r : x0::all_of(kCls[idx], 0.10))
+            found.push_back({r, k});
+        if (g.coldPasses < 4)
+            ++g.coldPasses;
     }
     const double ms = (x0::now() - t0) * 1000.0;
     g.scans++;
     g.scanMs += ms;
     if (ms > g.scanMax)
         g.scanMax = ms;
-    Ref pawn = local_pawn();
     Vec3 pp;
     bool hasP = loc(pawn, pp);
+    bool spawned = false;
     for (auto &[r, k] : found)
     {
         if (!g.seen.insert(r.address()).second)
@@ -230,14 +338,13 @@ void scan(double now)
         Vec3 v;
         if (!loc(r, v))
             continue;
-        double nearR = x0::fd("thrnear", 400);
+        double nearR = F_thrnear.d();
         if (k == 'b' && nearR < 800)
             nearR = 800;
         if (!lg::mine(pp.x, pp.y, pp.z, v.x, v.y, v.z, nearR))
             continue;
         int om = owner_match(r, pawn);
-        if (x0::fi("thrown", 1) == 1 && !(k == 'b' && om != 0) &&
-            !lg::own_ok(om, now, m01::last_th_at(), x0::fd("thrhot", 3)))
+        if (F_thrown.i() == 1 && !(k == 'b' && om != 0) && !lg::own_ok(om, now, m01::last_th_at(), F_thrhot.d()))
         {
             if (++g.foreign <= 20)
                 x0::log(lg::fmt_line("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f",
@@ -252,16 +359,19 @@ void scan(double now)
         o.e.st = 'f';
         o.e.x = v.x, o.e.y = v.y, o.e.z = v.z;
         Vec3 vel;
-        if (x0::call_v(r, L"GetVelocity", vel))
+        if (get_vel(r, k, vel))
             o.e.vx = vel.x, o.e.vy = vel.y, o.e.vz = vel.z;
         o.e.path = mesh_of(r, k);
-        o.ready = lg::tx_ready(o.e, x0::fi("thrvel", 1) == 1);
+        if (k == 'b' && !o.e.path.empty())
+            pin(asset(o.e.path)); // warm: keep SM_bolt resident so a later remote copy never reloads it
+        o.ready = lg::tx_ready(o.e, F_thrvel.i() == 1);
         o.prev = v;
         o.prevAt = now;
         o.t0 = now;
         o.stillAt = now;
         g.own.push_back(o);
         g.sent++;
+        spawned = true;
         m01::note_throw();
         if (g.sent <= 40)
             x0::log(lg::fmt_line(
@@ -269,14 +379,14 @@ void scan(double now)
                 o.e.seq, k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz,
                 lf_quote(o.e.path).c_str()));
     }
-    g.primed = true;
-    if (g.seen.size() > 4000)
+    if (catchUp || g.coldPasses >= 4)
     {
-        std::set<uint64_t> keep;
-        for (auto &[r, k] : found)
-            keep.insert(r.address());
-        g.seen.swap(keep);
+        g.coldPasses = 4;
+        g.primed = true;
     }
+    if (g.seen.size() > 4000)
+        std::erase_if(g.seen, [](uint64_t addr) { return !valid(Ref::addr(addr)); });
+    return spawned;
 }
 
 void track(double now)
@@ -296,21 +406,48 @@ void track(double now)
             continue;
         }
         double dt = now - o.prevAt;
-        Vec3 vel;
-        bool hv = x0::call_v(o.a, L"GetVelocity", vel);
+        Vec3 vel{};
+        bool hv = get_vel(o.a, o.e.k, vel);
         double mv = std::sqrt((v.x - o.prev.x) * (v.x - o.prev.x) + (v.y - o.prev.y) * (v.y - o.prev.y) +
                               (v.z - o.prev.z) * (v.z - o.prev.z));
-        if ((!hv || std::fabs(vel.x) + std::fabs(vel.y) + std::fabs(vel.z) < 1) && dt > 0.01 && mv > 2)
-            vel = Vec3{(v.x - o.prev.x) / dt, (v.y - o.prev.y) / dt, (v.z - o.prev.z) / dt}, hv = true;
+        bool holdPrev = false;
         if (!hv)
-            vel = Vec3{};
+        {
+            if (dt < 0.03)
+            {
+                holdPrev = true;
+            }
+            else if (mv > 2.0)
+            {
+                double spd = mv / dt;
+                if (!o.ready && spd > 4500.0)
+                {
+                    // Reject first hand-to-camera release snap frame; re-seed baseline for clean flight sample.
+                    o.prev = v;
+                    o.prevAt = now;
+                    holdPrev = true;
+                }
+                else
+                {
+                    double maxSpd = o.e.k == 'b' ? 4000.0 : 3500.0;
+                    double scale = spd > maxSpd ? (maxSpd / spd) : 1.0;
+                    vel = Vec3{(v.x - o.prev.x) / dt * scale, (v.y - o.prev.y) / dt * scale,
+                               (v.z - o.prev.z) / dt * scale};
+                    hv = true;
+                }
+            }
+        }
         o.e.x = v.x, o.e.y = v.y, o.e.z = v.z;
         o.e.vx = vel.x, o.e.vy = vel.y, o.e.vz = vel.z;
-        o.prev = v;
-        o.prevAt = now;
-        if (!o.ready && lg::tx_ready(o.e, x0::fi("thrvel", 1) == 1))
+        if (!holdPrev)
+        {
+            o.prev = v;
+            o.prevAt = now;
+        }
+        if (!o.ready && lg::tx_ready(o.e, F_thrvel.i() == 1))
         {
             o.ready = true;
+            x0::io_urgent("th");
             x0::log(lg::fmt_line("throw.local_ready seq=%d age_s=%.2f x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f",
                                  o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
         }
@@ -319,7 +456,7 @@ void track(double now)
         if (mv > 3)
             o.stillAt = now;
         bool rest = o.e.k == 'b' && now - o.stillAt > 1.0;
-        if (rest || now - o.t0 > x0::fd("thrlife", 8))
+        if (rest || now - o.t0 > F_thrlife.d())
         {
             o.e.st = 'r';
             o.e.vx = o.e.vy = o.e.vz = 0;
@@ -337,41 +474,75 @@ void track(double now)
 
 void tick_tx()
 {
-    if (x0::fi("thr", 1) != 1)
+    if (F_thr.i() != 1)
         return;
     double now = x0::now();
-    const double thrHot = x0::fd("thrhot", 3);
+    const double thrHot = F_thrhot.d();
     g.hotUntil = std::max(g.hotUntil, m01::last_th_at() + thrHot);
     const bool idle = g.primed && now >= g.hotUntil && g.own.empty();
-    if (!idle || now - g.eqAt >= 0.25)
+    static Ref s_lp;
+    if (!valid(s_lp) || !idle || now - g.eqAt >= 0.25)
     {
+        if (!valid(s_lp) && now - g.eqAt < 0.25 && g.own.empty())
+            return;
         g.eqAt = now;
+        s_lp = local_pawn();
         bool ht = false;
-        Ref lp = local_pawn();
-        if (valid(lp))
+        if (valid(s_lp))
         {
-            Call et(lp, L"GetMainHandEquipType");
+            if (s_lp.address() != g.lastLp)
+            {
+                g.lastLp = s_lp.address();
+                g.primed = false;
+                g.coldIdx = 0;
+                g.coldPasses = 0;
+            }
+            Call et(s_lp, L"GetMainHandEquipType");
             int64_t t = et.run() ? et.ri() : -1;
             ht = (t == 5 || t == 6);
         }
+        else
+            g.lastLp = 0;
         g.holdThr = ht;
+    }
+    if (!valid(s_lp))
+    {
+        g.primed = false;
+        g.holdThr = false;
+        g.coldIdx = 0;
+        g.coldPasses = 0;
+        if (!g.own.empty())
+        {
+            try
+            {
+                track(now);
+            }
+            catch (const std::exception &ex)
+            {
+                err("track", ex.what());
+            }
+        }
+        return;
     }
     const bool throwInput = (g.holdThr && (x0::key_down(VK_LBUTTON) || x0::key_down(VK_RBUTTON))) || x0::key_down('G');
     if (throwInput)
         g.hotUntil = std::max(g.hotUntil, now + thrHot);
     const bool hot = now < g.hotUntil || !g.own.empty() || throwInput;
-    if (hot && g.scanAt > now + 0.09)
+    if (hot && g.scanAt > now + 0.03)
         g.scanAt = now;
     if (!g.primed || now >= g.scanAt)
     {
-        double idleInt = x0::fd("thridle", 0.5);
-        const bool fastTrig = x0::fd("pupmove", 0) > 0 && x0::fi("pupanim", 0) == 1 && x0::fi("pathr", 1) == 1;
+        double idleInt = F_thridle.d();
+        const bool fastTrig = F_pupmove.d() > 0 && F_pupanim.i() == 1 && F_pathr.i() == 1;
         if (fastTrig && idleInt < 3.5)
             idleInt = 3.5;
-        g.scanAt = now + (hot ? 0.15 : idleInt);
+        if (!g.primed && !hot && idleInt > 0.1)
+            idleInt = 0.1;
+        g.scanAt = now + (hot ? 0.03 : idleInt);
         try
         {
-            scan(now);
+            if (scan(s_lp, now, hot))
+                x0::io_urgent("th");
         }
         catch (const std::exception &ex)
         {
@@ -390,7 +561,7 @@ void tick_tx()
 
 std::string out_th()
 {
-    if (x0::fi("thr", 1) != 1 || g.own.empty())
+    if (F_thr.i() != 1 || g.own.empty())
         return "";
     std::vector<lg::Ent> v;
     for (auto &o : g.own)
@@ -421,7 +592,8 @@ void boom(const Ref &a, const lg::Ent &e)
     x0::Rot R{};
     Ref ns = asset(e.path.find("NS_") != std::string::npos ? e.path : std::string(kNs));
     Ref nf = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
-    if (valid(ns) && valid(nf))
+    const bool fxReady = valid(ctx) && valid(nf) && x0::asset_ready(ns) && x0::is_a(ns, L"NiagaraSystem");
+    if (fxReady)
     {
         Call s(nf, L"SpawnSystemAtLocation");
         s.o(L"WorldContextObject", ctx).o(L"SystemTemplate", ns).v(L"Location", L).r(L"Rotation", R);
@@ -434,7 +606,7 @@ void boom(const Ref &a, const lg::Ent &e)
     }
     Ref ev = asset(kSfx);
     Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
-    if (valid(ev) && valid(ak))
+    if (valid(ctx) && valid(ev) && valid(ak))
         Call(ak, L"PostEventAtLocation")
             .o(L"AkEvent", ev)
             .v(L"Location", L)
@@ -442,7 +614,7 @@ void boom(const Ref &a, const lg::Ent &e)
             .o(L"WorldContextObject", ctx)
             .run();
     g.fx++;
-    x0::log(lg::fmt_line("throw.remote_boom seq=%d fx=%d sfx=%d x=%.0f y=%.0f z=%.0f", e.seq, valid(ns) ? 1 : 0,
+    x0::log(lg::fmt_line("throw.remote_boom seq=%d fx=%d sfx=%d x=%.0f y=%.0f z=%.0f", e.seq, fxReady ? 1 : 0,
                          valid(ev) ? 1 : 0, e.x, e.y, e.z));
 }
 
@@ -462,14 +634,11 @@ void bolt_sfx(const char *path, const Vec3 &L, const Ref &a)
             .run();
 }
 
-Ref spawn_copy(const lg::Ent &e)
+Ref spawn_copy(const lg::Ent &e, const Ref &mesh)
 {
-    Ref mesh = asset(e.path);
     if (!valid(mesh))
-    {
-        g.noMesh++;
         return Ref{};
-    }
+    pin(mesh);
     uint64_t p = s2x_spawn_actor(L"/Script/Engine.StaticMeshActor", e.x, e.y, e.z, 0, 0, 0);
     Ref a = p ? Ref::addr(p) : Ref{};
     if (!valid(a))
@@ -513,23 +682,135 @@ void place(const Ref &a, const lg::RxCopy &c, double now)
     }
 }
 
+void fly_log(int view, const lg::Ent &e, double retryMs)
+{
+    if (retryMs > 0)
+        x0::log(lg::fmt_line(
+            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
+            "mesh=%s retry_ms=%.0f",
+            e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
+            lf_quote(e.path).c_str(), retryMs));
+    else
+        x0::log(lg::fmt_line(
+            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
+            e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
+            lf_quote(e.path).c_str()));
+}
+
+// The mesh asset can be absent on the first resolve after an idle gap (unloaded/GC'd) and only
+// come back once the package streams in. Instead of dropping the throw, remember it and retry
+// for a couple of seconds; the normal per-frame place() keeps it on the flight path once spawned.
+void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
+{
+    auto pit = g.pend.find(view);
+    if (pit == g.pend.end())
+        return;
+    auto &P = pit->second;
+    for (auto it = P.begin(); it != P.end();)
+    {
+        const int s = it->first;
+        auto cit = V.cm.find(s);
+        auto ait = act.find(s);
+        if (cit == V.cm.end() || (ait != act.end() && valid(ait->second)))
+        {
+            it = P.erase(it);
+            continue;
+        }
+        const lg::RxCopy &c = cit->second;
+        const lg::Ent &e = c.e;
+        if (c.endAt >= 0)
+        {
+            g.noMesh++;
+            if (++g.missed <= 20)
+                x0::log(x0::LogLevel::Warn,
+                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=ended_before_mesh age_ms=%.0f",
+                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade", it->second.age_ms(now)));
+            it = P.erase(it);
+            continue;
+        }
+        if (!it->second.due(now))
+        {
+            ++it;
+            continue;
+        }
+        Ref mesh = asset(e.path);
+        Ref a = spawn_copy(e, mesh);
+        if (valid(a))
+        {
+            act[s] = a;
+            g.flown++;
+            if (e.k == 'b')
+                bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
+            fly_log(view, e, it->second.age_ms(now));
+            it = P.erase(it);
+            continue;
+        }
+        if (valid(mesh))
+        {
+            // The mesh is resident, so retrying cannot help: the actor spawn itself failed.
+            if (++g.missed <= 20)
+                x0::log(x0::LogLevel::Warn,
+                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed", e.seq, view,
+                                     e.k == 'b' ? "bolt" : "grenade"));
+            it = P.erase(it);
+            continue;
+        }
+        if (it->second.expired(now))
+        {
+            g.noMesh++;
+            if (++g.missed <= 20)
+                x0::log(x0::LogLevel::Warn,
+                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=mesh_timeout tries=%d mesh=%s",
+                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade", it->second.tries,
+                                     lf_quote(e.path).c_str()));
+            it = P.erase(it);
+            continue;
+        }
+        it->second.next(now);
+        ++it;
+    }
+    if (P.empty())
+        g.pend.erase(pit);
+}
+
 void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
 {
     auto &V = g.rx[view];
     auto &act = g.actors[view];
-    lg::RxOut o = lg::rx_step(V, parsed, now, x0::fd("thrkeep", 6), x0::fd("threset", 3));
+    lg::RxOut o = lg::rx_step(V, parsed, now, F_thrkeep.d(), F_threset.d());
     for (int s : o.spawn)
     {
         const lg::Ent &e = V.cm[s].e;
-        Ref a = spawn_copy(e);
-        act[s] = a;
-        g.flown++;
-        if (e.k == 'b')
-            bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
-        x0::log(lg::fmt_line(
-            "throw.remote_fly ok=%d seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
-            valid(a) ? 1 : 0, e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
-            lf_quote(e.path).c_str()));
+        Ref mesh = asset(e.path);
+        Ref a = spawn_copy(e, mesh);
+        if (valid(a))
+        {
+            act[s] = a;
+            g.flown++;
+            if (e.k == 'b')
+                bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
+            fly_log(view, e, 0);
+            continue;
+        }
+        if (valid(mesh))
+        {
+            if (++g.missed <= 20)
+                x0::log(x0::LogLevel::Warn,
+                        lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=spawn_failed", e.seq, view,
+                                     e.k == 'b' ? "bolt" : "grenade"));
+            continue;
+        }
+        if (!lg::path_ok(e.path) || e.path.empty())
+        {
+            g.noMesh++;
+            x0::log(x0::LogLevel::Warn,
+                    lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset", e.seq, view,
+                                 e.k == 'b' ? "bolt" : "grenade"));
+            continue;
+        }
+        if (g.pend[view][s].arm(now) && ++g.waited <= 20)
+            x0::log(lg::fmt_line("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq,
+                                 view, e.k == 'b' ? "bolt" : "grenade", lf_quote(e.path).c_str()));
     }
     for (int s : o.boom)
     {
@@ -556,6 +837,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
             act.erase(it);
         }
     }
+    retry_spawns(view, V, act, now);
     for (auto &[s, c] : V.cm)
         if (c.endAt < 0)
             place(act[s], c, now);
@@ -563,6 +845,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
 
 void clear_view(int v)
 {
+    g.pend.erase(v);
     auto ait = g.actors.find(v);
     if (ait != g.actors.end())
     {
@@ -581,13 +864,14 @@ void clear_all()
     g.actors.clear();
     g.rx.clear();
     g.rxc.clear();
+    g.pend.clear();
 }
 
 void tick_rx()
 {
-    if (x0::fi("thr", 1) != 1)
+    if (F_thr.i() != 1)
     {
-        if (!g.actors.empty() || !g.rx.empty() || !g.rxc.empty())
+        if (!g.actors.empty() || !g.rx.empty() || !g.rxc.empty() || !g.pend.empty())
             clear_all();
         return;
     }
@@ -615,6 +899,13 @@ void tick_rx()
     {
         if (it->first >= nv)
             it = g.rxc.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = g.pend.begin(); it != g.pend.end();)
+    {
+        if (it->first >= nv)
+            it = g.pend.erase(it);
         else
             ++it;
     }
@@ -667,6 +958,14 @@ void tick_rx()
         }
         else
             ++g.rxHits;
+        if (C.ents.empty())
+        {
+            auto vit = g.rx.find(v);
+            const bool idleView =
+                (vit == g.rx.end()) || (vit->second.cm.empty() && vit->second.done.empty() && vit->second.maxSeq == 0);
+            if (idleView)
+                continue;
+        }
         try
         {
             rx_view(v, C.ents, now);
@@ -690,13 +989,21 @@ void tick_rx()
     {
         if (g.sent + g.flown + g.err > 0)
             x0::log(lg::fmt_line("throw.stat10 sent=%d flown=%d spawned=%d fx=%d no_mesh=%d err=%d scans=%d "
-                                 "scan_avg_ms=%.2f scan_max_ms=%.2f",
-                                 g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err, g.scans,
+                                 "waited=%d missed=%d scan_avg_ms=%.2f scan_max_ms=%.2f",
+                                 g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err, g.scans, g.waited, g.missed,
                                  g.scans ? g.scanMs / g.scans : 0.0, g.scanMax));
         g.sent = g.flown = g.spawned = g.fx = g.noMesh = g.err = g.scans = 0;
+        g.waited = g.missed = 0;
         g.scanMs = g.scanMax = 0;
         g.logAt = now;
     }
+}
+
+void shutdown()
+{
+    pins_clear();
+    g.pend.clear();
+    g.waited = g.missed = 0;
 }
 } // namespace
 
@@ -708,8 +1015,9 @@ void throw_init()
 {
     constexpr x0::Mod M = x0::Mod::bodies;
     x0::own_tag(M, "TH", [] { return s2m_throw::out_th(); });
-    x0::every(M, "throwTx", x0::Rate::t100, [] { s2m_throw::tick_tx(); });
+    x0::every(M, "throwTx", x0::Rate::frame, [] { s2m_throw::tick_tx(); });
     x0::every(M, "throwRx", x0::Rate::frame, [] { s2m_throw::tick_rx(); });
+    x0::hot::on_shutdown([] { s2m_throw::shutdown(); });
 }
 ::x0::ModReg g_throw_reg(::x0::Mod::bodies, "throw", &throw_init);
 } // namespace

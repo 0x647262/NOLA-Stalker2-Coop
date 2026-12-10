@@ -25,6 +25,7 @@ struct Act
 {
     std::string name, cls;
     V3 pos;
+    Rot3 rot{};
     bool alive = true;
     bool live = true;
     bool hid = false;
@@ -1539,7 +1540,7 @@ struct Node
 std::string x1Of()
 {
     return outK() + outLoot() + outGround() + outU() + outStash() + outArt() + outCl() + outKH() + outGH() + outGC() +
-           outGR() + outUR() + outYR() + outCLH() + outIDR() + outIDS() + outIDU();
+           outGR() + outUR() + outYR() + outCLH() + outIDR() + outIDM() + outIDS() + outIDU();
 }
 
 std::map<std::string, std::string> tagsOf(const std::string &x1)
@@ -2625,7 +2626,7 @@ static int round31Fixes()
         w.files["taken.txt"] = pre;
         w.step(1.0);
         std::string x0 = outLoot();
-        check(x0 == "#X:k00|k01|k02|k03",
+        check(x0 == "#X:k00|k01|k02|k03|k04|k05|k06|k07|k08|k09|k10|k11",
               "R3.1-#3a: startup taken.txt replay uses normal round-robin without flooding xUrgent");
 
         // Trigger a live takenAdd inside the 0.45 s kXPeriod cooldown via local ground pickup.
@@ -2740,21 +2741,23 @@ static int round31Fixes()
         w.parts["AL"] = "1";
         w.step(2.0);
         check(w.acts[art].hid, "R3.1-#9a: default artrad=3500 matches artifact 30 m from place and hides it");
-        check(std::fabs(w.acts[art].pos.x - 8000.0) < 1e-3 && std::fabs(w.acts[art].pos.y - 300.0) < 1e-3 &&
+        check(std::fabs(w.acts[art].pos.x - 58000.0) < 1e-3 && std::fabs(w.acts[art].pos.y - 50300.0) < 1e-3 &&
                   std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
-              "R3.1-#9b: hidden taken artifact is parked +50000 cm in Z while keeping X/Y unchanged");
+              "R3.1-#9b: hidden taken artifact is parked +50000 cm in X/Y/Z so detector Dist2D == 0 never pings");
 
-        // Drift artifact outside artrad (4500 cm from Place55) while still hidden: T.place must stay sticky (no wake).
-        w.acts[art].pos.x = 9500;
+        // Drift artifact while still hidden: T.place must stay sticky (no wake) and repark X/Y/Z.
+        w.acts[art].pos = {9500, 300, 120};
         w.step(4.0);
-        check(w.acts[art].hid && std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
-              "R3.1-#9c: sticky T.place keeps muted artifact hidden and parked even if it drifts outside artrad");
+        check(w.acts[art].hid && std::fabs(w.acts[art].pos.x - 58000.0) < 1e-3 &&
+                  std::fabs(w.acts[art].pos.y - 50300.0) < 1e-3 && std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "R3.1-#9c: sticky T.place keeps muted artifact hidden and XY+Z parked");
 
-        // Place reopens (#AL cleared): artifact wakes up and restores original Z (120).
+        // Place reopens (#AL cleared): artifact wakes up and restores full original X/Y/Z (8000, 300, 120).
         w.parts["AL"] = "";
         w.step(6.0);
-        check(!w.acts[art].hid && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
-              "R3.1-#9d: waking artifact restores original Z and unhides cleanly");
+        check(!w.acts[art].hid && std::fabs(w.acts[art].pos.x - 8000.0) < 1e-3 &&
+                  std::fabs(w.acts[art].pos.y - 300.0) < 1e-3 && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "R3.1-#9d: waking artifact restores original X/Y/Z and unhides cleanly");
     }
 
     // #14a: gFind keeps m.o = o when matched ground actor has hid == true and is not already hidden by NOLA.
@@ -2883,7 +2886,2644 @@ static int round31Fixes()
               "A1-#7g: waking previously sky-parked artifact restores it cleanly to placeZ");
     }
 
+    // H1.1a: host lootTickRun with cloot=1 clears L.corpses and skips E().all("Pawn"),
+    // and toggling cloot=0 dynamically resumes scanning immediately.
+    {
+        struct H11aWorld : public R31World
+        {
+            int pawnAllCalls = 0;
+            std::vector<Obj> all(const char *cls) override
+            {
+                if (std::string(cls) == "Pawn")
+                    ++pawnAllCalls;
+                return R31World::all(cls);
+            }
+        } w;
+        w.isHost = true;
+        w.fl["loot"] = FlagV{true, 1, ""};
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 300, 10};
+        Act corpse;
+        corpse.name = "BP_AI_Human_C_701";
+        corpse.cls = "BP_AI_Human_C";
+        corpse.pos = {5100, 300, 10};
+        corpse.alive = false;
+        corpse.lb = false;
+        w.acts.push_back(corpse);
+        w.byName[corpse.name] = 1;
+        w.order.push_back(1);
+        w.step(1.0);
+        w.step(2.0);
+        // clHostScan runs at t=1.0 and t=2.0 (2 Pawn scans); lootTickRun must add 0 Pawn scans and keep #C empty.
+        check(w.pawnAllCalls == 2 && outLoot().find("#C:") == std::string::npos,
+              "H1.1a: host with cloot=1 skips lootTickRun Pawn scan and keeps #C empty");
+
+        w.fl["cloot"] = FlagV{true, 0, ""};
+        w.step(3.0);
+        // clTick skips clHostScan when cloot=0; lootTickRun resumes Pawn scan (+1 -> 3) and populates #C.
+        check(w.pawnAllCalls == 3 && outLoot().find("#C:BP_AI_Human_C_701") != std::string::npos,
+              "H1.1a: toggling cloot=0 dynamically resumes Pawn scan immediately");
+
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.step(3.2);
+        // Dynamic toggle back to cloot=1 clears L.corpses immediately even within the 1s scan window.
+        check(outLoot().find("#C:") == std::string::npos,
+              "H1.1a: toggling cloot=1 clears L.corpses immediately even within 1s scan window");
+    }
+
+    // R7.4: clStep keeps spawned proxy hidden + no collision until !alive, then unhides + enables collision BEFORE
+    // clFill1.
+    {
+        struct R74ClWorld : public R31World
+        {
+            bool holdKill = true;
+            std::vector<std::string> events;
+            bool dataText(const std::string &n, std::string &out) override
+            {
+                if (n == "loot_sids.tsv")
+                {
+                    out = "k1\tt\tv\ni1\ts\tBread\n";
+                    return true;
+                }
+                return R31World::dataText(n, out);
+            }
+            bool killUid(long long u) override
+            {
+                if (holdKill)
+                    return true; // simulate async death transition taking >1 tick
+                return R31World::killUid(u);
+            }
+            bool setHidden(Obj o, bool on) override
+            {
+                if (o >= BASE)
+                    events.push_back(std::string("hid:") + (on ? "1" : "0"));
+                return R31World::setHidden(o, on);
+            }
+            bool setCollision(Obj o, bool on) override
+            {
+                if (o >= BASE)
+                    events.push_back(std::string("coll:") + (on ? "1" : "0"));
+                return R31World::setCollision(o, on);
+            }
+            bool destroyModel(long long u) override
+            {
+                events.push_back("destroy:" + std::to_string(u));
+                return R31World::destroyModel(u);
+            }
+            bool createItem(const std::string &sid, long long uid, long long n) override
+            {
+                events.push_back("create:" + sid);
+                return R31World::createItem(sid, uid, n);
+            }
+        } w;
+        w.isHost = false;
+        w.fakeSp = true;
+        w.fl["loot"] = FlagV{true, 1, ""};
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clammo"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 100, 0};
+        w.parts["CL"] = "BP_AI_Human_C_host9,5100,100,0,2999,1,0,Bread*1";
+        w.step(1.0);
+        w.step(2.0);
+        check(w.acts.size() == 2, "R7.4 clStep spawned proxy body");
+        check(w.acts[1].hid && !w.coll[w.objOf(1)],
+              "R7.4 clStep keeps newly bound proxy hidden + no collision while alive");
+
+        // Now kill completes; unhiding + collision must precede createItem inside clFill1.
+        w.acts[1].alive = false;
+        w.events.clear();
+        w.step(2.5);
+        check(!w.acts[1].hid && w.coll[w.objOf(1)], "R7.4 clStep unhides and enables collision once !alive");
+        auto itHid0 = std::find(w.events.begin(), w.events.end(), "hid:0");
+        auto itColl1 = std::find(w.events.begin(), w.events.end(), "coll:1");
+        auto itCreate = std::find(w.events.begin(), w.events.end(), "create:Bread");
+        check(itHid0 != w.events.end() && itColl1 != w.events.end() && itCreate != w.events.end() &&
+                  itHid0 < itCreate && itColl1 < itCreate,
+              "R7.4 clStep unhides and restores collision BEFORE clFill1 creates items");
+
+        // R7.4b: If a newly bound proxy streams out while still alive, destroyModel must run so no orphan sticks.
+        R74ClWorld wv;
+        wv.isHost = false;
+        wv.fakeSp = true;
+        wv.fl["loot"] = FlagV{true, 1, ""};
+        wv.fl["cloot"] = FlagV{true, 1, ""};
+        wv.acts[0].pos = {5000, 100, 0};
+        wv.parts["CL"] = "BP_AI_Human_C_host10,5100,100,0,2999,1,0,Bread*1";
+        wv.step(1.0);
+        wv.step(2.0);
+        check(wv.acts.size() == 2 && wv.acts[1].hid, "R7.4b proxy spawned & hidden while alive");
+        long long proxyUid = wv.acts[1].uid;
+        wv.acts.pop_back(); // simulate proxy streaming out before !alive
+        wv.events.clear();
+        wv.step(2.5);
+        check(std::find(wv.events.begin(), wv.events.end(), "destroy:" + std::to_string(proxyUid)) != wv.events.end(),
+              "R7.4b clStep destroys unloaded alive proxy model instead of leaking C.own/hidden");
+    }
+
     std::printf("round3.1 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+static int track8AFixes()
+{
+    int before = fails;
+
+    struct Track8AWorld : public GroundWorld
+    {
+        int spawnCalls = 0;
+        bool delaySpawn = false;
+        int hideCalls = 0;
+        std::map<Obj, bool> coll;
+        std::vector<std::string> logs;
+        std::string detTsv;
+        std::string drop5Tsv;
+        std::map<std::string, std::string> artBp;
+        std::map<Obj, bool> inter;
+        std::map<Obj, int> quietCalls;
+        std::map<Obj, int> wakeCalls;
+        std::map<Obj, bool> actorTick;
+        bool spawnArtHidden = false;
+        uint64_t epochVal = 1;
+
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        uint64_t localEpoch() override
+        {
+            return epochVal;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_detector.tsv" && !detTsv.empty())
+            {
+                out = detTsv;
+                return true;
+            }
+            if (n == "s2u_drop.tsv" && !drop5Tsv.empty())
+            {
+                out = drop5Tsv;
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\n"
+                      "i1\ts\tEArtifactChocolate\n"
+                      "i2\ts\tAArtifactWeirdBall\n"
+                      "i3\ts\tPArtifactBrain\n"
+                      "i4\ts\tPArtifactBrain_Fake\n";
+                return true;
+            }
+            return GroundWorld::dataText(n, out);
+        }
+        bool setHidden(Obj o, bool on) override
+        {
+            if (on && !hideFails)
+                ++hideCalls;
+            return GroundWorld::setHidden(o, on);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+        std::vector<Obj> all(const char *cls) override
+        {
+            std::string c = cls;
+            if (c == "Artifact" || c == "BP_StaticItemContainer_C")
+            {
+                std::vector<Obj> r;
+                for (size_t i = 1; i < acts.size(); ++i)
+                {
+                    if (!acts[i].live)
+                        continue;
+                    if (c == "Artifact")
+                    {
+                        if (acts[i].cls == "Artifact" ||
+                            (acts[i].cls.rfind("BP_", 0) == 0 && acts[i].cls.find("Artifact") != std::string::npos))
+                            r.push_back(objOf((int)i));
+                    }
+                    else if (acts[i].cls == c)
+                    {
+                        r.push_back(objOf((int)i));
+                    }
+                }
+                return r;
+            }
+            return GroundWorld::all(cls);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            if (delaySpawn)
+                return true;
+            auto it = artBp.find(sid);
+            if (it != artBp.end())
+            {
+                Act a;
+                a.name = it->second + "_s" + std::to_string(++spawned);
+                a.cls = it->second;
+                a.mesh = sid2mesh.count(sid) ? sid2mesh[sid] : "ArtMesh";
+                a.pos = {x, y, z};
+                a.hid = spawnArtHidden;
+                a.inv[sid] = 1;
+                acts.push_back(a);
+                int idx = (int)acts.size() - 1;
+                byName[a.name] = idx;
+                Obj o = objOf(idx);
+                coll[o] = !spawnArtHidden;
+                inter[o] = !spawnArtHidden;
+                return true;
+            }
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        int setInteraction(Obj o, bool on) override
+        {
+            inter[o] = on;
+            return GroundWorld::setInteraction(o, on);
+        }
+        bool setActorTick(Obj o, bool on) override
+        {
+            actorTick[o] = on;
+            return GroundWorld::setActorTick(o, on);
+        }
+        std::vector<Obj> comps(Obj o, const char *path) override
+        {
+            Act *a = act(o);
+            if (a &&
+                (a->cls == "Artifact" || (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+            {
+                std::string p = path;
+                if (p == "/Script/AkAudio.AkComponent" || p == "/Script/Niagara.NiagaraComponent" ||
+                    p == "/Script/Stalker2.PhysicsInteractionComponent" ||
+                    p == "/Script/Stalker2.ArtifactInteractableComponent")
+                    return {o};
+            }
+            return GroundWorld::comps(o, path);
+        }
+        bool compActive(Obj, bool &out) override
+        {
+            out = true;
+            return true;
+        }
+        bool compQuiet(Obj c, bool) override
+        {
+            ++quietCalls[c];
+            return true;
+        }
+        bool compWake(Obj c, bool) override
+        {
+            ++wakeCalls[c];
+            return true;
+        }
+        int spawnArt(double x, double y, double z, const std::string &clsName, const std::string &mesh = "ArtMesh")
+        {
+            Act a;
+            a.name = clsName + "_" + std::to_string(acts.size());
+            a.cls = clsName;
+            a.mesh = mesh;
+            a.pos = {x, y, z};
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            return idx;
+        }
+    };
+
+    // 8A-1: s2u_detector.tsv work_radius=60000 -> detSuppressRad=75000 + parkZ=origZ+75000.
+    {
+        Track8AWorld w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.fl["artdetmult"] = FlagV{true, 1.25, ""};
+        w.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                   "GilkaMod\tGilka\t60000\t250\t100\n";
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+
+        int art = w.spawnArt(8000, 300, 120, "Artifact");
+        Obj oa = w.objOf(art);
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(w.acts[art].hid && !w.coll[oa] && std::fabs(w.acts[art].pos.z - 75120.0) < 1e-3,
+              "8A-1a: work_radius=60000 * 1.25 = 75000 parks taken artifact at origZ + 75000 (75120)");
+
+        // Drop below parkOffset * 0.5 (37500) -> next apTick re-parks at 75120.
+        w.acts[art].pos.z = 120.0;
+        w.step(4.0);
+        check(w.acts[art].hid && std::fabs(w.acts[art].pos.z - 75120.0) < 1e-3,
+              "8A-1b: artifact dropped below parkOffset*0.5 re-parks to origZ + 75000");
+
+        // Reopen place -> restores origZ (120).
+        w.parts["AL"] = "";
+        w.step(6.0);
+        check(!w.acts[art].hid && w.coll[oa] && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "8A-1c: reopened artifact restores origZ (120) cleanly");
+    }
+
+    const std::string drop5 = "sid\tmesh\tmax_stack\tkind\tbp\n"
+                              "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
+                              "AArtifactWeirdBall\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBall_C\n"
+                              "PArtifactBrain\tSM_Kanifol01\t999\tArtifact\tBP_GArtifactNightStar_C\n"
+                              "PArtifactBrain_Fake\tSM_Kanifol01\t999\tArtifact\tBP_GArtifactNightStar_C\n";
+
+    std::string places45;
+    for (int i = 1; i <= 44; ++i)
+    {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "AA0000%02X\tgrav\t%d\t100000\t100\n", i, i * 10000);
+        places45 += buf;
+    }
+    places45 += "BB000045\tgrav\t5000\t300\t100\n";
+
+    // 8A-2a: Client dropping Artifact actors (BP_EArtifactChocolate_C, BP_AArtifactBall_C, BP_GArtifactNightStar_C)
+    // inside active muted anomaly zone (place=45) without being sky-parked by apTick().
+    {
+        Track8AWorld w;
+        w.isHost = false;
+        w.drop5Tsv = drop5;
+        w.files["s2u_artspawn.tsv"] = places45;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.fl["idropsettle"] = FlagV{true, 0.5, ""};
+        w.acts[0].pos = {5000, 300, 100};
+        w.acts[0].inv["EArtifactChocolate"] = 1;
+        w.acts[0].inv["AArtifactWeirdBall"] = 1;
+        w.acts[0].inv["PArtifactBrain"] = 1;
+        w.vis = true; // Inventory open so dropScan samples D.base and arms
+        w.parts["AL"] = "45";
+        w.step(1.0);
+
+        // Drop all 3 artifacts inside muted place=45; meshOf returns "?" to prove BP class resolution works.
+        w.acts[0].inv.erase("EArtifactChocolate");
+        w.acts[0].inv.erase("AArtifactWeirdBall");
+        w.acts[0].inv.erase("PArtifactBrain");
+        int d1 = w.spawnArt(5010, 300, 100, "BP_EArtifactChocolate_C", "?");
+        int d2 = w.spawnArt(5030, 300, 100, "BP_AArtifactBall_C", "?");
+        int d3 = w.spawnArt(5050, 300, 100, "BP_GArtifactNightStar_C", "?");
+        w.step(1.6);
+        w.step(2.5);
+        std::string idr = outIDR();
+        check(!w.acts[d1].hid && std::fabs(w.acts[d1].pos.z - 100.0) < 1e-3 && !w.acts[d2].hid &&
+                  std::fabs(w.acts[d2].pos.z - 100.0) < 1e-3 && !w.acts[d3].hid &&
+                  std::fabs(w.acts[d3].pos.z - 100.0) < 1e-3,
+              "8A-2a1: dropped Artifact actors inside muted place=45 are NOT sky-parked or hidden by apTick");
+        check(idr.find(";EArtifactChocolate;") != std::string::npos &&
+                  idr.find(";AArtifactWeirdBall;") != std::string::npos &&
+                  idr.find(";PArtifactBrain;") != std::string::npos &&
+                  idr.find(";PArtifactBrain_Fake;") == std::string::npos,
+              "8A-2a2: dropScan resolves BP_*Artifact*_C via D.bp2s (preferring real PArtifactBrain over _Fake) and "
+              "sends #IDR");
+    }
+
+    // 8A-2b: Host/Client spawning & binding remote dropped Artifact inside active muted anomaly zone (place=45),
+    // including 1-tick async spawn delay where apTick must skip pending L.wait before dropBind runs.
+    {
+        Track8AWorld w;
+        w.isHost = true;
+        w.drop5Tsv = drop5;
+        w.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        w.files["s2u_artspawn.tsv"] = places45;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 300, 100};
+        // Pre-mark place=45 taken by host so place=45 is actively muting.
+        w.files["art_taken.txt"] = "45\t999999\t1\t0\n";
+        w.delaySpawn = true;
+        w.parts["IDR"] = "1;EArtifactChocolate;1;5020;300;100;?";
+        w.step(1.0);
+        w.parts.clear();
+        check(w.spawnCalls == 1, "8A-2b1: host spawned remote dropped artifact inside muted place=45");
+
+        // Next tick: actor spawns hidden & quiet, apTick must not sky-park it, and dropBind wakes & unhides it.
+        int spArt = w.spawnArt(5025, 300, 100, "BP_EArtifactChocolate_C", "?");
+        Obj osp = w.objOf(spArt);
+        w.inter[osp] = false;
+        w.step(1.1);
+        check(w.hasLog("drop.bind id=1.0.1 actor=" + w.acts[spArt].name),
+              "8A-2b2: dropBind binds remote dropped BP_EArtifactChocolate_C cleanly");
+        check(!w.acts[spArt].hid && w.coll[osp] && w.inter[osp] && w.wakeCalls[osp] > 0 &&
+                  std::fabs(w.acts[spArt].pos.z - 100.0) < 1e-3,
+              "8A-2b3: dropBind unhides, enables collision/interaction, wakes comps, and avoids sky-park");
+    }
+
+    // 8A-3: artsync=3 mirror spawn, >15 cm position update, "AA" single-winner claim + loser removeItem,
+    // and artsync 3->2->0 cleanup.
+    {
+        // Step A: Client receives #AR, suppresses local native inside detSuppressRad, spawns mirror,
+        // exempts idrop artifact, moves mirror >15 cm, claims via "AA", and cleans up 3->2->0.
+        Track8AWorld c;
+        c.isHost = false;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                   "Gilka\tGilka\t10000\t250\t100\n";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.fl["artdetmult"] = FlagV{true, 1.25, ""};
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.acts[0].inv["AArtifactWeirdBall"] = 1;
+        c.vis = true;
+        c.step(1.0); // dropScan arms and samples AArtifactWeirdBall
+
+        // Local native artifact inside detSuppressRad (12500) + local dropped artifact.
+        int natArt = c.spawnArt(6000, 300, 120, "BP_FArtifactEye_C", "ArtMesh");
+        Obj onat = c.objOf(natArt);
+        // Drop during idropscan 0.5s throttle window (t=1.2 < 1.0+0.5): apFlushNearbyDrop flushes dropScan before
+        // apHostAuthTick parks it!
+        c.acts[0].inv.erase("AArtifactWeirdBall");
+        int dropArt = c.spawnArt(5010, 300, 100, "BP_AArtifactBall_C", "?");
+        c.parts["AR"] = "1;EArtifactChocolate;5050;300;100";
+        c.step(1.2);
+
+        check(c.acts[natArt].hid && !c.coll[onat] && std::fabs(c.acts[natArt].pos.z - 50120.0) < 1e-3,
+              "8A-3a: artsync=3 parks & mutes local native artifact inside detSuppressRad");
+        check(!c.acts[dropArt].hid && std::fabs(c.acts[dropArt].pos.z - 100.0) < 1e-3,
+              "8A-3b: artsync=3 exempts idrop dropped artifact even within 0.5s idropscan window");
+        int mirArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                mirArt = (int)i;
+        check(mirArt > 0 && !c.acts[mirArt].hid && std::fabs(c.acts[mirArt].pos.x - 5050.0) < 1e-3,
+              "8A-3c: artsync=3 client spawns and keeps mirror artifact visible");
+
+        // Host moves artifact > 15 cm -> mirror updates position.
+        c.parts["AR"] = "1;EArtifactChocolate;5085;300;100";
+        c.step(1.8);
+        check(std::fabs(c.acts[mirArt].pos.x - 5085.0) < 1e-3,
+              "8A-3d: artsync=3 updates mirror actor position when host artifact moves > 15 cm");
+
+        // Client picks up mirror -> sends "AA",1,EArtifactChocolate,1.
+        c.acts[0].pos = {5070, 300, 100};
+        c.acts[mirArt].live = false;
+        c.step(2.0);
+        check(outU().find(",AA,1,EArtifactChocolate,1") != std::string::npos,
+              "8A-3e: picking up artsync=3 mirror emits #U AA claim");
+
+        // Switch artsync 3 -> 2 -> 0: restores parked local native artifact cleanly.
+        c.fl["artsync"] = FlagV{true, 2, ""};
+        c.step(3.0);
+        check(!c.acts[natArt].hid && c.coll[onat] && std::fabs(c.acts[natArt].pos.z - 120.0) < 1e-3,
+              "8A-3f: artsync 3->2 restores parked local native artifact");
+        c.fl["artsync"] = FlagV{true, 0, ""};
+        c.step(4.0);
+        check(!c.acts[natArt].hid && c.coll[onat] && std::fabs(c.acts[natArt].pos.z - 120.0) < 1e-3,
+              "8A-3g: artsync 2->0 keeps restored native artifact clean");
+    }
+
+    // Step B: Host single-winner "AA" claim arbitration + #UR exemption + targeted loser "AL" -> Client removeItem.
+    {
+        Track8AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 2;
+        h.drop5Tsv = drop5;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.fl["itake"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int hostArt = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C", "ArtMesh");
+        Obj oh = h.objOf(hostArt);
+        h.step(1.0);
+        check(outArtAR() == "#AR:1;EArtifactChocolate;5050;300;100",
+              "8A-3h: host emits #AR: with monotonic hostKey and artifact pos");
+
+        // Both c1 (view 0, pid 1) and c2 (view 1, pid 2) claim hostKey=1 simultaneously.
+        h.parts["U"] = "1,AA,1,EArtifactChocolate,1";
+        h.vparts[1]["U"] = "1,AA,1,EArtifactChocolate,1";
+        h.step(1.2);
+        std::string alOut = outArt();
+        std::string arOut = outArtAR();
+        std::string urOut = outUR();
+        check(h.acts[hostArt].hid && !h.coll[oh] && arOut == "#AR:",
+              "8A-3i: host hides/parks won artifact and emits empty '#AR:' (not '')");
+        check(urOut.find(",AA,") == std::string::npos, "8A-3j: host exempts 'AA' claims from #UR: rebroadcast");
+        check(alOut.find("#AL:") != std::string::npos && alOut.find(";2;") != std::string::npos &&
+                  alOut.find(";1;1;EArtifactChocolate") == std::string::npos,
+              "8A-3k: host sends targeted loser revoke #AL only to losing pid=2");
+
+        // Host leaves range (authParked clears on actor unload), then returns -> claimed actor re-parks without
+        // re-registering (must run before c2 rebinds global s2m_items state).
+        h.acts[hostArt].live = false;
+        h.step(2.0);
+        h.acts[hostArt].live = true;
+        h.acts[hostArt].hid = false;
+        h.coll[oh] = true;
+        h.acts[hostArt].pos = {5050, 300, 100};
+        h.step(2.5);
+        check(h.acts[hostArt].hid && !h.coll[oh] && std::fabs(h.acts[hostArt].pos.z - 50100.0) < 1e-3 &&
+                  outArtAR() == "#AR:",
+              "8A-3m: host re-parks claimed artifact on stream-back-in without re-exposing in #AR:");
+
+        // Feed #AL: to losing client c2 (pid=2) who has EArtifactChocolate in inventory -> removeItem removes it.
+        Track8AWorld c2;
+        c2.isHost = false;
+        c2.me = 2;
+        c2.drop5Tsv = drop5;
+        c2.fl["artsync"] = FlagV{true, 3, ""};
+        c2.acts[0].pos = {5050, 300, 100};
+        c2.acts[0].inv["EArtifactChocolate"] = 1;
+        c2.parts["AL"] = alOut.substr(4); // strip "#AL:"
+        c2.step(1.0);
+        check(c2.acts[0].inv.count("EArtifactChocolate") == 0,
+              "8A-3l: losing client pid=2 processes #AL revoke via removeItem and drops duplicate artifact");
+    }
+
+    std::printf("track 8A fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+static int track9AFixes()
+{
+    int before = fails;
+
+    struct Track9AWorld : public GroundWorld
+    {
+        int spawnCalls = 0;
+        bool delaySpawn = false;
+        std::map<Obj, bool> coll;
+        std::map<Obj, bool> inter;
+        std::map<Obj, bool> phys;
+        std::map<Obj, bool> artVis;
+        std::map<Obj, bool> artRevMap;
+        bool useArtRevMap = false;
+        std::map<Obj, int> wakeCalls;
+        std::map<Obj, int> quietCalls;
+        std::map<Obj, int> setLocCalls;
+        std::map<Obj, int> locCalls;
+        std::vector<std::string> callSeq;
+        std::vector<std::string> logs;
+        std::vector<std::string> urgents;
+        struct ScreenRec
+        {
+            std::string id;
+            std::string text;
+            double secs = 0;
+        };
+        std::vector<ScreenRec> screens;
+        bool hasRay = false;
+        V3 rayOrigin{};
+        V3 rayDir{1, 0, 0};
+        std::string detTsv;
+        std::string drop5Tsv;
+        std::map<std::string, std::string> artBp;
+        bool detOn = false;
+        std::string detSid;
+        std::map<int, std::string> remoteDet;
+        std::map<Obj, bool> detReqMap;
+        int mistOffCalls = 0;
+        bool enableRot = false;
+        int allCalls = 0;
+        bool inspOn = false;
+        std::set<Obj> attachedToMe;
+        std::map<int, V3> vpos3;
+        uint64_t epochVal = 1;
+
+        void stepFrame(double time)
+        {
+            t = time;
+            bind(this);
+            frameTick();
+        }
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        uint64_t localEpoch() override
+        {
+            return epochVal;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_detector.tsv" && !detTsv.empty())
+            {
+                out = detTsv;
+                return true;
+            }
+            if (n == "s2u_drop.tsv" && !drop5Tsv.empty())
+            {
+                out = drop5Tsv;
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\n"
+                      "i1\ts\tEArtifactChocolate\n"
+                      "i2\ts\tAArtifactWeirdBall\n"
+                      "i3\ts\tFArtifactDrops\n"
+                      "i4\ts\tMedkit\n";
+                return true;
+            }
+            return GroundWorld::dataText(n, out);
+        }
+        bool loc(Obj o, V3 &out) override
+        {
+            ++locCalls[o];
+            return GroundWorld::loc(o, out);
+        }
+        bool setLoc(Obj o, const V3 &v) override
+        {
+            ++setLocCalls[o];
+            return GroundWorld::setLoc(o, v);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+        int setInteraction(Obj o, bool on) override
+        {
+            inter[o] = on;
+            callSeq.push_back(std::string("inter:") + (on ? "1" : "0"));
+            return GroundWorld::setInteraction(o, on);
+        }
+        bool setArtifactPhysics(Obj o, bool on) override
+        {
+            phys[o] = on;
+            callSeq.push_back(std::string("phys:") + (on ? "1" : "0"));
+            return true;
+        }
+        bool artRevealed(Obj o, bool &out) override
+        {
+            if (useArtRevMap)
+            {
+                auto it = artRevMap.find(o);
+                out = (it != artRevMap.end()) ? it->second : false;
+                return true;
+            }
+            return GroundWorld::artRevealed(o, out);
+        }
+        bool setArtVisible(Obj o, bool on) override
+        {
+            artVis[o] = on;
+            callSeq.push_back(std::string("vis:") + (on ? "1" : "0"));
+            return true;
+        }
+        bool remoteDetector(int view, std::string &outSid) override
+        {
+            auto it = remoteDet.find(view);
+            if (it != remoteDet.end() && !it->second.empty())
+            {
+                outSid = it->second;
+                return true;
+            }
+            outSid.clear();
+            return false;
+        }
+        bool artDetectorRequired(Obj o, bool &out) override
+        {
+            auto it = detReqMap.find(o);
+            if (it != detReqMap.end())
+            {
+                out = it->second;
+                return true;
+            }
+            out = true;
+            return false;
+        }
+        bool disableMistTeleport() override
+        {
+            ++mistOffCalls;
+            return true;
+        }
+        bool rot(Obj o, Rot3 &out) override
+        {
+            if (!enableRot)
+                return false;
+            Act *a = act(o);
+            if (!a)
+                return false;
+            out = a->rot;
+            return true;
+        }
+        bool setRot(Obj o, const Rot3 &r) override
+        {
+            if (!enableRot)
+                return false;
+            Act *a = act(o);
+            if (!a)
+                return false;
+            a->rot = r;
+            return true;
+        }
+        bool detectorInHands(Obj, std::string &outSid) override
+        {
+            outSid = detOn ? detSid : "";
+            return detOn;
+        }
+        void ioUrgent(const char *why) override
+        {
+            urgents.push_back(why ? why : "");
+        }
+        void screen(const char *id, const std::string &text, double secs) override
+        {
+            screens.push_back({id ? id : "", text, secs});
+        }
+        bool cameraRay(V3 &origin, V3 &dir) override
+        {
+            if (!hasRay)
+                return false;
+            origin = rayOrigin;
+            dir = rayDir;
+            return true;
+        }
+        bool remoteV3(int v, double &x, double &y, double &z, double &recv) override
+        {
+            auto f = vpos3.find(v);
+            if (f != vpos3.end() && !vdown[v])
+            {
+                x = f->second.x;
+                y = f->second.y;
+                z = f->second.z;
+                recv = t;
+                return true;
+            }
+            return GroundWorld::remoteV3(v, x, y, z, recv);
+        }
+        bool pawnInspectingArtifact(Obj) override
+        {
+            return inspOn;
+        }
+        bool actorAttachedToPawn(Obj art, Obj) override
+        {
+            return attachedToMe.count(art) != 0;
+        }
+        std::vector<Obj> all(const char *cls) override
+        {
+            ++allCalls;
+            std::string c = cls;
+            if (c == "Artifact" || c == "BP_StaticItemContainer_C")
+            {
+                std::vector<Obj> r;
+                for (size_t i = 1; i < acts.size(); ++i)
+                {
+                    if (!acts[i].live)
+                        continue;
+                    if (c == "Artifact")
+                    {
+                        if (acts[i].cls == "Artifact" ||
+                            (acts[i].cls.rfind("BP_", 0) == 0 && acts[i].cls.find("Artifact") != std::string::npos))
+                            r.push_back(objOf((int)i));
+                    }
+                    else if (acts[i].cls == c)
+                    {
+                        r.push_back(objOf((int)i));
+                    }
+                }
+                return r;
+            }
+            return GroundWorld::all(cls);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            if (delaySpawn)
+                return true;
+            auto it = artBp.find(sid);
+            if (it != artBp.end())
+            {
+                Act a;
+                a.name = it->second + "_s" + std::to_string(++spawned);
+                a.cls = it->second;
+                a.mesh = sid2mesh.count(sid) ? sid2mesh[sid] : "ArtMesh";
+                a.pos = {x, y, z};
+                a.inv[sid] = 1;
+                acts.push_back(a);
+                int idx = (int)acts.size() - 1;
+                byName[a.name] = idx;
+                Obj o = objOf(idx);
+                coll[o] = true;
+                inter[o] = true;
+                artVis[o] = true;
+                return true;
+            }
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        std::vector<Obj> comps(Obj o, const char *path) override
+        {
+            Act *a = act(o);
+            if (a &&
+                (a->cls == "Artifact" || (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+            {
+                std::string p = path;
+                if (p == "/Script/AkAudio.AkComponent" || p == "/Script/Niagara.NiagaraComponent" ||
+                    p == "/Script/Stalker2.PhysicsInteractionComponent" ||
+                    p == "/Script/Stalker2.ArtifactInteractableComponent")
+                    return {o};
+            }
+            return GroundWorld::comps(o, path);
+        }
+        bool compActive(Obj, bool &out) override
+        {
+            out = true;
+            return true;
+        }
+        bool compQuiet(Obj c, bool) override
+        {
+            ++quietCalls[c];
+            callSeq.push_back("quiet");
+            return true;
+        }
+        bool compWake(Obj c, bool) override
+        {
+            ++wakeCalls[c];
+            callSeq.push_back("wake");
+            return true;
+        }
+        int spawnArt(double x, double y, double z, const std::string &clsName, const std::string &mesh = "ArtMesh")
+        {
+            Act a;
+            a.name = clsName + "_" + std::to_string(acts.size());
+            a.cls = clsName;
+            a.mesh = mesh;
+            a.pos = {x, y, z};
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            artVis[o] = true;
+            return idx;
+        }
+    };
+
+    const std::string drop5 = "sid\tmesh\tmax_stack\tkind\tbp\n"
+                              "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
+                              "AArtifactWeirdBall\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBall_C\n"
+                              "FArtifactDrops\tSM_Kanifol01\t999\tArtifact\tBP_FArtifactDrops_C\n"
+                              "Medkit\tSM_Medkit\t999\tConsumable\t\n";
+
+    // #6: lockTick skips loose ground pickups (!partialSid && busyKind==0) & contKey rejects BP_StaticItemContainer_C@
+    // / Artifact.
+    {
+        Track9AWorld w;
+        w.isHost = true;
+        w.fl["locks"] = FlagV{true, 1, ""};
+        w.fl["ptake"] = FlagV{true, 1, ""};
+        w.fl["lootshare"] = FlagV{true, 1, ""};
+        w.fl["lscont"] = FlagV{true, 1, ""};
+        w.fl["contall"] = FlagV{true, 1, ""};
+        w.step(0.5);
+        check(!contSidId("BP_StaticItemContainer_C@520,30,1").has_value() &&
+                  !s2m_items::contSidPos(5200, 300, 10).has_value() &&
+                  !contKey("BP_StaticItemContainer_C@520,30,1").has_value() &&
+                  !contKey("BP_EArtifactChocolate_C@520,30,1").has_value(),
+              "9A-#6a: contKey rejects BP_StaticItemContainer_C@ and Artifact keys without partialSid");
+
+        int looseDrop = w.item(5020, "SM_Medkit", "BP_StaticItemContainer_C");
+        int looseArt = w.spawnArt(5040, 300, 10, "BP_EArtifactChocolate_C", "ArtMesh");
+        w.vis = true;
+        w.ia = looseDrop;
+        w.step(1.0);
+        check(!lockMine().has_value(), "9A-#6b: lockTick skips loose BP_StaticItemContainer_C pickup");
+        w.ia = looseArt;
+        w.step(1.1);
+        check(!lockMine().has_value(), "9A-#6c: lockTick skips loose Artifact pickup");
+
+        Act box;
+        box.name = "BP_Box_C_1";
+        box.cls = "BP_Box_C";
+        box.pos = {5200, 300, 10};
+        box.cont = true;
+        box.cc = true;
+        w.acts.push_back(box);
+        w.ia = (int)w.acts.size() - 1;
+        w.step(1.2);
+        check(lockMine().has_value() && *lockMine() == "BP_Box_C@520,30,1",
+              "9A-#6d: lockTick still locks real container with ItemContainerInteractionComponent");
+    }
+
+    // #9: idropmaxwait (default 2.5s) + 15 cm artifact settle deadband (vs 5 cm non-artifact).
+    {
+        Track9AWorld w;
+        w.isHost = true;
+        w.drop5Tsv = drop5;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.fl["idropsettle"] = FlagV{true, 1.0, ""};
+        w.acts[0].pos = {5000, 300, 100};
+        w.acts[0].inv["EArtifactChocolate"] = 1;
+        w.acts[0].inv["Medkit"] = 1;
+        w.vis = true;
+        w.step(1.0);
+
+        w.acts[0].inv.erase("EArtifactChocolate");
+        w.acts[0].inv.erase("Medkit");
+        int art = w.spawnArt(5010, 300, 100, "BP_EArtifactChocolate_C", "SM_EArtifactChocolate");
+        int med = w.item(5030, "SM_Medkit", "BP_StaticItemContainer_C");
+        w.acts[med].pos.z = 100;
+        w.step(1.5); // dropScan sees both at t=1.5
+
+        // Move both by 10 cm at t=2.0: art <= 15 cm deadband keeps since=1.5; med > 5 cm resets since=2.0.
+        w.acts[art].pos.x += 10.0;
+        w.acts[med].pos.x += 10.0;
+        w.step(2.6); // 2.6 - 1.5 = 1.1 >= 1.0 -> artifact settles; 2.6 - 2.0 = 0.6 < 1.0 -> med still waiting
+        std::string ids1 = outIDS();
+        check(ids1.find(";EArtifactChocolate;") != std::string::npos && ids1.find(";Medkit;") == std::string::npos,
+              "9A-#9a: artifact 15 cm deadband settles 10 cm jitter within 1.0s while non-artifact resets settle");
+
+        // Keep medkit jittering 10 cm at t=3.2 -> registers via default idropmaxwait=2.5 (4.1 - 1.5 = 2.6 > 2.5).
+        w.acts[med].pos.x += 10.0;
+        w.step(3.2);
+        w.acts[med].pos.x += 10.0;
+        w.step(4.1);
+        check(outIDS().find(";Medkit;") != std::string::npos,
+              "9A-#9b: oscillating drop registers after default idropmaxwait=2.5s (not 15s)");
+    }
+
+    // #10 & #13: dropRetireHidden + Z-park on gone dropped artifact, dropWakeArtifact physics, and idroppos=1 sync.
+    {
+        Track9AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.drop5Tsv = drop5;
+        h.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        h.fl["idrop"] = FlagV{true, 1, ""};
+        h.fl["idropui"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        h.parts["IDR"] = "1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        h.step(1.0);
+        h.parts.clear();
+
+        int hArt = -1;
+        for (size_t i = 1; i < h.acts.size(); ++i)
+            if (h.acts[i].cls == "BP_EArtifactChocolate_C")
+                hArt = (int)i;
+        Obj ohArt = h.objOf(hArt);
+        check(hArt > 0 && h.phys[ohArt], "9A-#13a: dropBind calls dropWakeArtifact -> setArtifactPhysics(true)");
+
+        // Before 1.5s bindAt gate (spawned at z=130 vs DEnt z=100): must NOT emit false move!
+        h.step(2.0);
+        check(outIDS().find("P;1.0.1;") == std::string::npos,
+              "9A-#13b: idropz=+30 cm spawn offset does not trigger false pos sync before/at 1.5s bindAt");
+
+        // Wait past 1.5s so posBase snapshots at (5020, 300, 130), then move > 15 cm and settle -> Host updates DEnt.
+        h.step(2.6);
+        h.acts[hArt].pos = {5220, 300, 130};
+        h.step(3.0);
+        h.step(3.4);
+        std::string idsPos = outIDS();
+        check(idsPos.find("E;1.0.1;1;1;EArtifactChocolate;1;5220;300;130;") != std::string::npos &&
+                  idsPos.find("P;1.0.1;1;0") != std::string::npos,
+              "9A-#13c: Host post-settle >15 cm move updates DEnt and emits P;id;posSeq;movePid on #IDS");
+
+        // Client side: receives #IDS, spawns/binds, applies Host pos, moves locally > 15 cm -> sends M; on #IDR ->
+        // receives ack with movePid==me without echoing setLoc back!
+        Track9AWorld c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep1;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        Obj ocArt = c.objOf(cArt);
+        check(cArt > 0 && c.phys[ocArt], "9A-#13d: Client dropBind enables artifact physics");
+
+        // Snapshot posBase past 1.5s, then receive Host move P;1.0.1;1;0.
+        c.step(2.6);
+        c.parts["IDS"] = "V;ep1;2|E;1.0.1;1;1;EArtifactChocolate;1;5220;300;130;SM_EArtifactChocolate|P;1.0.1;1;0";
+        c.step(3.0);
+        check(std::fabs(c.acts[cArt].pos.x - 5220.0) < 1e-3 && outIDM().find("M;1.0.1;") == std::string::npos,
+              "9A-#13e: Client applies Host move without echo-back fighting");
+
+        // Wait past suppressMoveUntil (3.0 + 1.0 = 4.0), then Client moves artifact to 5450 -> emits M; on #IDR.
+        c.acts[cArt].pos = {5450, 300, 130};
+        c.step(4.2);
+        c.step(4.6);
+        std::string idmMove = outIDM();
+        check(idmMove.find("M;1.0.1;1;5450;300;130") != std::string::npos,
+              "9A-#13f: Client settled move emits M;id;posSeq;x;y;z on #IDM");
+
+        // Host acks Client's move (movePid=1 == me): Client clears pending move without calling setLoc again.
+        int setLocBeforeAck = c.setLocCalls[ocArt];
+        c.parts["IDS"] = "V;ep1;3|E;1.0.1;1;1;EArtifactChocolate;1;5450;300;130;SM_EArtifactChocolate|P;1.0.1;2;1";
+        c.step(4.8);
+        check(outIDM().find("M;1.0.1;") == std::string::npos && c.setLocCalls[ocArt] == setLocBeforeAck,
+              "9A-#13g: Client clears pending M; move on Host ack (movePid==me) without fighting setLoc");
+
+        // #10: Host removes item from #IDS (claimed by another player) -> dropRetireHidden hides, disables
+        // inter/physics, silences, retires from ap, and Z-parks +50000 cm; re-parks if it falls, and excluded from
+        // dropScan/apTick.
+        c.parts["IDS"] = "V;ep1;4|T;1.0.1;0";
+        c.step(5.0);
+        check(c.acts[ocArt ? cArt : 0].hid && !c.coll[ocArt] && !c.inter[ocArt] && !c.phys[ocArt] &&
+                  c.quietCalls[ocArt] > 0 && std::fabs(c.acts[cArt].pos.z - 50130.0) < 1e-3,
+              "9A-#10a: dropRetireHidden hides, disables collision/inter/physics, silences, and Z-parks dropped "
+              "artifact");
+        c.acts[cArt].pos.z = 130.0;
+        c.step(5.2);
+        check(!c.phys[ocArt] && std::fabs(c.acts[cArt].pos.z - 50130.0) < 1e-3,
+              "9A-#10b: dropSync keeps D.parked artifact re-parked overhead with physics disabled");
+    }
+
+    // Track 10E: idroppos self-echo while artifact keeps rolling (>15cm drift from echoed pos):
+    // Client must NEVER snap E().setLoc back onto our stale echoed position!
+    {
+        Track9AWorld c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep2;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        Obj ocArt = c.objOf(cArt);
+        c.step(2.6);
+        c.acts[cArt].pos = {5600, 300, 130};
+        c.step(3.0);
+        c.step(3.4);
+        std::string idmRoll = outIDM();
+        check(idmRoll.find("M;1.0.1;1;5600;300;130") != std::string::npos,
+              "10E-#1a: rolling artifact emits M;1.0.1;1;5600;300;130 on #IDM");
+        // Artifact keeps rolling to 5750 before Host ack for 5600 arrives.
+        c.acts[cArt].pos = {5750, 300, 130};
+        int setLocBeforeRollAck = c.setLocCalls[ocArt];
+        c.parts["IDS"] = "V;ep2;2|E;1.0.1;1;1;EArtifactChocolate;1;5600;300;130;SM_EArtifactChocolate|P;1.0.1;1;1";
+        c.step(3.5);
+        check(c.setLocCalls[ocArt] == setLocBeforeRollAck && std::fabs(c.acts[cArt].pos.x - 5750.0) < 1e-3,
+              "10E-#1b: idroppos self-echo (movePid==me) never snaps rolling artifact back to stale pos");
+        c.step(4.0);
+        std::string idmRoll2 = outIDM();
+        check(idmRoll2.find("M;1.0.1;2;5750;300;130") != std::string::npos,
+              "10E-#1d: selfEcho of seq 1 keeps movePending/posBase intact so newer roll 5750 still emits");
+        // Peer (movePid=0 != me) move still snaps if drifted >15cm.
+        c.parts["IDS"] = "V;ep2;3|E;1.0.1;1;1;EArtifactChocolate;1;5900;300;130;SM_EArtifactChocolate|P;1.0.1;2;0";
+        c.step(4.1);
+        check(c.setLocCalls[ocArt] == setLocBeforeRollAck + 1 && std::fabs(c.acts[cArt].pos.x - 5900.0) < 1e-3,
+              "10E-#1c: remote peer idroppos move (movePid!=me) still applies setLoc");
+    }
+
+    // #11: artauthhid=1 stealth, detector reveal, itemsFrame <=50m + ioUrgent + smooth interp, and Client flee parity.
+    {
+        // Part A: Host unrevealed hidden artifact (artauthhid=1) + itemsFrame 50m gate + ioUrgent + Client flee parity.
+        Track9AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = drop5;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.fl["artfastdist"] = FlagV{true, 5000, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C", "ArtMesh");
+        Obj oa = h.objOf(art);
+        h.acts[art].hid = true;
+        h.useArtRevMap = true;
+        h.artRevMap[oa] = false;
+        h.step(1.0);
+        check(outArtAR() == "#AR:1;EArtifactChocolate;5050;300;100;0",
+              "9A-#11a: artauthhid=1 registers hidden unrevealed field artifact with rev=0 (;0)");
+
+        // Move Host > 50m away (and Client absent): itemsFrame must NOT sample E().loc(oa).
+        h.acts[0].pos = {20000, 300, 100};
+        h.locCalls[oa] = 0;
+        h.stepFrame(1.016);
+        check(h.locCalls[oa] == 0, "9A-#11b: Host itemsFrame skips E().loc when Host and Client > 50m away");
+
+        // Move Host back within 50m; move artifact +5 cm -> throttled >=0.1s; jump +30 cm -> immediate ioUrgent("ar").
+        h.acts[0].pos = {5000, 300, 100};
+        h.acts[art].pos = {5055, 300, 100};
+        h.stepFrame(1.032);
+        h.stepFrame(1.048); // < 0.1s from initial frame? No, arUrgentAt=-1e9 so first 5cm at 1.032 fires, second
+                            // at 1.048 must NOT!
+        size_t u1 = h.urgents.size();
+        h.acts[art].pos = {5060, 300, 100};
+        h.stepFrame(1.064); // 1.064 - 1.032 = 0.032 < 0.1 -> throttled!
+        check(u1 == 1 && h.urgents.size() == 1,
+              "9A-#11c: Host itemsFrame throttles small >2 cm moves to >= 0.1s (no 60 Hz spam)");
+
+        h.acts[art].pos = {5400, 300, 100}; // > 15 cm jump!
+        h.stepFrame(1.080);                 // 1.080 - 1.032 = 0.048 < 0.1 -> throttled even on jump!
+        check(h.urgents.size() == 1,
+              "9A-#11d: Host itemsFrame throttles >15 cm jump within 0.1s floor (no anyJump storm)");
+        h.stepFrame(1.135); // >= 0.1s -> fires! (moveLogPos updates at t=1.2)
+        h.acts[art].pos = {5420, 300, 100};
+        h.stepFrame(1.140);
+        check(h.urgents.size() == 2 && h.urgents.back() == "ar",
+              "9A-#11d2: Host itemsFrame triggers ioUrgent('ar') once >= 0.1s elapsed");
+
+        // Record second hopPoint at 5420 (> 200 cm from 5050), then Client with detector approaches -> Host steps
+        // artifact to 5050!
+        h.step(1.2); // apHostAuthTick records hopPoints={5050, 5420} and logs items.art_auth_move
+        check(h.hasLog("items.art_auth_move hostKey=1"), "9A-#11e: Host logs items.art_auth_move on >15 cm move");
+        h.remoteDet[0] = "Gilka";
+        h.vpos3[0] = {5350, 300, 100}; // Client with detector within flee radius of (5420, 300, 100)
+        h.step(1.4);
+        check(std::fabs(h.acts[art].pos.x - 5060.0) < 20.0 && h.hasLog("items.art_flee hostKey=1"),
+              "9A-#11f: Client flee parity steps Host artifact to farthest hopPoint when Client approaches with "
+              "detector");
+
+        // Part B: Client stealth spawn, apSilence FIRST then setArtVisible(false)/setInteraction(false),
+        // detector reveal (Gilka 250*1.25=312.5 & DetectorOko fallback 250*1.25), and itemsFrame smooth interp + >400
+        // snap.
+        Track9AWorld c;
+        c.isHost = false;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                   "Gilka\tGilka\t10000\t250\t100\n";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100}; // 500 cm from (5500, 300, 100) -> outside Gilka 312.5 cm reveal radius
+        c.detOn = true;
+        c.detSid = "Gilka";
+        c.parts["AR"] = "1;EArtifactChocolate;5500;300;100;0";
+        c.step(1.0);
+
+        int mir = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                mir = (int)i;
+        Obj om = c.objOf(mir);
+        check(mir > 0 && !c.acts[mir].hid && !c.artVis[om] && !c.inter[om] && c.wakeCalls[om] > 0,
+              "9A-#11g: unrevealed mirror wakes detector comps while keeping artVis=0 and inter=0");
+        // Verify "wake" preceded "vis:0" and "inter:0" in callSeq!
+        int wakePos = -1, vis0Pos = -1, inter0Pos = -1;
+        for (int k = 0; k < (int)c.callSeq.size(); ++k)
+        {
+            if (c.callSeq[(size_t)k] == "wake" && wakePos < 0)
+                wakePos = k;
+            if (c.callSeq[(size_t)k] == "vis:0" && vis0Pos < 0)
+                vis0Pos = k;
+            if (c.callSeq[(size_t)k] == "inter:0" && inter0Pos < 0)
+                inter0Pos = k;
+        }
+        check(wakePos >= 0 && vis0Pos > wakePos && inter0Pos > wakePos,
+              "9A-#11h: apSilence(..., false) runs BEFORE setArtVisible(false) and setInteraction(false)");
+
+        // Approach within 312.5 cm (dist=280 cm) with DetectorOko (fallback 250*1.25=312.5 cm) -> reveals!
+        c.detSid = "DetectorOko";
+        c.acts[0].pos = {5220, 300, 100};
+        c.step(1.1);
+        check(c.artVis[om] && c.inter[om] && c.coll[om] && c.phys[om],
+              "9A-#11i: Client reveals stealth mirror when detectorInHands within show_radius*1.25 (250 fallback)");
+
+        // Client itemsFrame smooth interpolation (<= 400 cm) and > 400 cm snap.
+        c.stepFrame(1.116);
+        c.parts["AR"] = "1;EArtifactChocolate;5700;300;100;1"; // +200 cm (<= 400 cm)
+        c.step(1.2);
+        c.stepFrame(1.216);
+        check(c.acts[mir].pos.x > 5505.0 && c.acts[mir].pos.x < 5695.0,
+              "9A-#11j: Client itemsFrame smoothly interpolates <=400 cm mirror move");
+        c.parts["AR"] = "1;EArtifactChocolate;6300;300;100;1"; // > 400 cm -> snaps!
+        c.step(1.3);
+        c.stepFrame(1.316);
+        check(std::fabs(c.acts[mir].pos.x - 6300.0) < 1e-3,
+              "9A-#11k: Client itemsFrame snaps immediately on >400 cm jump");
+    }
+
+    // #16 Step 1: 1P Hand-Inspect Guard (Host frame-0 race eviction without AuthWinner + Client frame-0 unpark +
+    // dropScan skip).
+    {
+        // Host frame-0 race + pre-existing ground artifact protection.
+        Track9AWorld h;
+        h.isHost = true;
+        h.drop5Tsv = drop5;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {623735, 614674, 1750};
+        // Pre-existing ground artifact 150 cm away, dz = -80 (floor height) at t=0.5.
+        int groundArt = h.spawnArt(623600, 614674, 1670, "BP_EArtifactChocolate_C", "ArtMesh");
+        h.step(0.5);
+
+        // At t=1.0, 1P inspect artifact spawns at (623624, 614643, 1822) (dist2D=115, dz=+72) BEFORE
+        // IsInspectingArtifact latches!
+        int inspArt = h.spawnArt(623624, 614643, 1822, "BP_FArtifactDrops_C", "ArtMesh");
+        h.step(1.0);
+        check(outArtAR().find("FArtifactDrops") != std::string::npos,
+              "9A-#16a: frame-0 before IsInspectingArtifact latches registers in #AR");
+
+        // At t=1.1, IsInspectingArtifact turns true -> Host evicts inspArt from #AR WITHOUT AuthWinner, keeps
+        // groundArt!
+        h.inspOn = true;
+        h.step(1.1);
+        std::string arAfter = outArtAR();
+        check(arAfter.find("FArtifactDrops") == std::string::npos &&
+                  arAfter.find("EArtifactChocolate") != std::string::npos,
+              "9A-#16b: Host evicts 1P inspect artifact from #AR without touching pre-existing ground artifact");
+        // Verify no AuthWinner was recorded for the evicted inspect key (AA claim would fail/revoke instead of matching
+        // winner).
+        check(arAfter == "#AR:1;EArtifactChocolate;623600;614674;1670",
+              "9A-#16c: Host #AR keeps exact pre-existing ground artifact key");
+
+        // Client frame-0 race: inspArt spawns at t=1.0 while inspOn=false -> Client Step 4 sky-parks it (+50000 Z).
+        // At t=1.1, inspOn turns true -> Client Step 4 unparks it via apUnparkActor back to origZ (1822)!
+        Track9AWorld c;
+        c.isHost = false;
+        c.drop5Tsv = drop5;
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {623735, 614674, 1750};
+        c.step(0.5);
+
+        int cInsp = c.spawnArt(623624, 614643, 1822, "BP_FArtifactDrops_C", "SM_Kanifol01");
+        Obj ocInsp = c.objOf(cInsp);
+        c.step(1.0);
+        check(c.acts[cInsp].hid && std::fabs(c.acts[cInsp].pos.z - 51822.0) < 1e-3,
+              "9A-#16d: Client frame-0 before IsInspectingArtifact latches parks artifact");
+
+        c.inspOn = true;
+        c.step(1.1);
+        check(!c.acts[cInsp].hid && c.coll[ocInsp] && std::fabs(c.acts[cInsp].pos.z - 1822.0) < 1e-3,
+              "9A-#16e: Client frame-0 recovery unparks 1P inspect artifact to origZ");
+
+        // Also verify idrop dropScan skips 1P inspect artifact even when inventory count drops by -1 during inspect.
+        Track9AWorld cd;
+        cd.isHost = false;
+        cd.drop5Tsv = drop5;
+        cd.fl["artsync"] = FlagV{true, 3, ""};
+        cd.fl["artmute"] = FlagV{true, 1, ""};
+        cd.fl["idrop"] = FlagV{true, 1, ""};
+        cd.fl["idropui"] = FlagV{true, 1, ""};
+        cd.acts[0].pos = {623735, 614674, 1750};
+        cd.acts[0].inv["FArtifactDrops"] = 1;
+        cd.vis = true;
+        cd.step(0.5);
+        cd.vis = false;
+        cd.acts[0].inv.erase("FArtifactDrops");
+        cd.inspOn = true;
+        int cdInsp = cd.spawnArt(623624, 614643, 1822, "BP_FArtifactDrops_C", "SM_Kanifol01");
+        cd.step(1.0);
+        cd.step(2.5);
+        check(!cd.acts[cdInsp].hid && outIDR().find("FArtifactDrops") == std::string::npos,
+              "9A-#16f: dropScan skips 1P inspect artifact when IsInspectingArtifact is active");
+
+        // Frame-0 dropPre race: dropScan grabs inspArt at t=1.0 before inspOn latches -> at t=1.1 inspOn latches
+        // and apUpdateInspectActor + dropPre cancel D.pre before it ever registers on #IDR.
+        Track9AWorld cp;
+        cp.isHost = false;
+        cp.drop5Tsv = drop5;
+        cp.fl["artsync"] = FlagV{true, 3, ""};
+        cp.fl["artmute"] = FlagV{true, 1, ""};
+        cp.fl["idrop"] = FlagV{true, 1, ""};
+        cp.fl["idropui"] = FlagV{true, 1, ""};
+        cp.acts[0].pos = {623735, 614674, 1750};
+        cp.acts[0].inv["FArtifactDrops"] = 1;
+        cp.vis = true;
+        cp.step(0.5);
+        cp.vis = false;
+        cp.acts[0].inv.erase("FArtifactDrops");
+        int cpInsp = cp.spawnArt(623624, 614643, 1822, "BP_FArtifactDrops_C", "SM_Kanifol01");
+        cp.step(1.0);
+        cp.inspOn = true;
+        cp.step(1.1);
+        cp.step(2.5);
+        check(!cp.acts[cpInsp].hid && outIDR().find("FArtifactDrops") == std::string::npos,
+              "9A-#16g: frame-0 dropPre race cancels pending 1P inspect artifact once IsInspectingArtifact latches");
+    }
+
+    // Track 10E: items.lock_deny reactive toast + raw-'F' aim-cone McOff toast ("lock_loot", debounced 3.0s)
+    // plus io_urgent("item_claim") on #K state changes.
+    {
+        Track9AWorld w;
+        w.isHost = false;
+        w.mcWorld = true;
+        w.fl["locks"] = FlagV{true, 1, ""};
+        w.fl["cbusy"] = FlagV{true, 1, ""};
+        w.fl["lockfirst"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 300, 100};
+        w.hasRay = true;
+        w.rayOrigin = {5000, 300, 160};
+        w.rayDir = {1, 0, 0};
+
+        int box = w.spawnArt(5180, 300, 100, "BP_StaticItemContainer_C", "BoxMesh");
+        w.acts[box].cc = true;
+        Obj obox = w.objOf(box);
+        w.inter[obox] = true;
+        std::string boxKey = pure::lockId("BP_StaticItemContainer_C", 5180, 300, 100);
+
+        // Peer holds box -> busyApplyTick disables interaction (adds to M.koff).
+        w.parts["K"] = boxKey;
+        w.step(1.0);
+        check(w.inter[obox] == false, "10E-#2a: peer #K disables container into McOff");
+
+        // Pressing 'F' looking away (dir={-1,0,0}) must NOT toast.
+        w.rayDir = {-1, 0, 0};
+        onInteractKey();
+        check(w.screens.empty(), "10E-#2b: raw-'F' looking away from McOff container does not toast");
+
+        // Pressing 'F' looking at the locked container triggers "lock_loot" toast.
+        w.rayDir = {1, 0, 0};
+        onInteractKey();
+        check(w.screens.size() == 1 && w.screens[0].id == "lock_loot",
+              "10E-#2c: raw-'F' aimed at McOff container triggers lock_loot toast");
+
+        // Debounced within 3.0s; re-fires after >= 3.0s.
+        w.step(2.0);
+        onInteractKey();
+        check(w.screens.size() == 1, "10E-#2d: lock_loot toast is debounced within 3.0s");
+        w.step(4.1);
+        onInteractKey();
+        check(w.screens.size() == 2 && w.screens[1].id == "lock_loot",
+              "10E-#2e: lock_loot toast fires again after 3.0s debounce");
+
+        // Reactive items.lock_deny also fires lock_loot toast (and respects 3.0s debounce).
+        w.step(8.0);
+        w.inter[obox] = true;
+        w.parts["K"] = boxKey;
+        w.ia = box;
+        w.vis = true;
+        w.step(8.1);
+        check(w.hasLog("items.lock_deny") && w.screens.size() == 3 && w.screens[2].id == "lock_loot",
+              "10E-#2f: reactive items.lock_deny emits lock_loot toast");
+
+        // Granting local lock emits io_urgent("item_claim").
+        w.vis = false;
+        w.ia = -1;
+        w.parts.clear();
+        w.step(8.5);
+        w.urgents.clear();
+        int box2 = w.spawnArt(5200, 500, 100, "BP_StaticItemContainer_C", "Box2Mesh");
+        w.acts[box2].cc = true;
+        w.ia = box2;
+        w.vis = true;
+        w.step(8.6);
+        bool sawClaimUrgent = false;
+        for (const auto &u : w.urgents)
+            if (u == "item_claim")
+                sawClaimUrgent = true;
+        check(sawClaimUrgent, "10E-#2g: #K lock grant emits io_urgent(\"item_claim\")");
+    }
+
+    // Track 10E: cloot=1 peer-locked corpse resolves C.B/C.K uint64_t ad (!= Obj handle) via clGet -> lock_loot toast.
+    {
+        struct ClLockWorld : public Track9AWorld
+        {
+            std::map<std::string, uint64_t> natBodies;
+            bool natOn() override
+            {
+                return !natBodies.empty();
+            }
+            uint64_t natBody(const std::string &hid, int &st) override
+            {
+                auto it = natBodies.find(hid);
+                if (it == natBodies.end())
+                    return 0;
+                st = 3;
+                return it->second;
+            }
+        };
+        ClLockWorld cw;
+        roleChanged();
+        cw.isHost = false;
+        cw.fl["cloot"] = FlagV{true, 1, ""};
+        cw.fl["clnat"] = FlagV{true, 1, ""};
+        cw.acts[0].pos = {5000, 100, 0};
+        cw.hasRay = true;
+        cw.rayOrigin = {5000, 100, 60};
+        cw.rayDir = {1, 0, 0};
+
+        int cbi = (int)cw.acts.size();
+        {
+            Act body;
+            body.name = "BP_AI_Human_C_localLock1";
+            body.cls = "BP_AI_Human_C";
+            body.pos = {5180, 100, 0};
+            body.alive = false;
+            body.lb = true;
+            body.uid = 3301;
+            body.inv["Medkit"] = 1;
+            cw.acts.push_back(body);
+            cw.byName[body.name] = cbi;
+            cw.order.push_back(cbi);
+        }
+        Obj cbObj = cw.objOf(cbi);
+        cw.natBodies["BP_AI_Human_C_hostLock1"] = cw.addr(cbObj); // 16 * cbObj != cbObj
+        cw.parts["CL"] = "BP_AI_Human_C_hostLock1,5900,100,0,3301,1,0,Medkit*1";
+        cw.step(1.0);
+        cw.step(2.0);
+        cw.step(3.0);
+        cw.parts["CL"] = "BP_AI_Human_C_hostLock1,5900,100,0,3301,1,1,Medkit*1";
+        cw.step(4.0);
+        cw.screens.clear();
+        onInteractKey();
+        check(cw.screens.size() == 1 && cw.screens[0].id == "lock_loot",
+              "10E-#2h: Client C.B live corpse resolves uint64_t ad (!= Obj) via clGet for lock_loot toast");
+
+        // Host C.K resolves uint64_t ad (!= Obj) via clGet when cached C.K pos is out of range (>450cm).
+        ClLockWorld hw;
+        roleChanged();
+        hw.isHost = true;
+        hw.remOn = true;
+        hw.remX = 5050;
+        hw.remY = 100;
+        hw.fl["cloot"] = FlagV{true, 1, ""};
+        hw.acts[0].pos = {5000, 100, 0};
+        hw.hasRay = true;
+        hw.rayOrigin = {5000, 100, 60};
+        hw.rayDir = {1, 0, 0};
+        int hbi = (int)hw.acts.size();
+        {
+            Act body;
+            body.name = "BP_AI_Human_C_hostK1";
+            body.cls = "BP_AI_Human_C";
+            body.pos = {5900, 100, 0};
+            body.alive = false;
+            body.lb = true;
+            body.uid = 3302;
+            body.inv["Medkit"] = 1;
+            hw.acts.push_back(body);
+            hw.byName[body.name] = hbi;
+            hw.order.push_back(hbi);
+        }
+        hw.parts["CO"] = "BP_AI_Human_C_hostK1";
+        hw.step(1.0);
+        hw.acts[hbi].pos = {5180, 100, 0};
+        hw.t = 1.2;
+        hw.screens.clear();
+        onInteractKey();
+        check(hw.screens.size() == 1 && hw.screens[0].id == "lock_loot",
+              "10E-#2i: Host C.K resolves uint64_t ad (!= Obj) via clGet for lock_loot toast");
+    }
+
+    // Track 11E: artperplayer=1 + Client bHidden artifact + smooth idroppos frameTick lerp
+    {
+        Track9AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.fl["artsync"] = FlagV{true, 2, ""};
+        h.fl["artperplayer"] = FlagV{true, 1, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.nviews = 1;
+        h.acts[0].pos = {5000, 100, 0};
+        Act sp;
+        sp.name = "BP_EArtifactSpawner_C_11e";
+        sp.cls = "BP_EArtifactSpawner_C";
+        sp.pos = {5100, 100, 0};
+        h.acts.push_back(sp);
+        h.byName[sp.name] = (int)h.acts.size() - 1;
+        h.step(1.0);
+        check(!h.logs.empty(), "11E-items: artsync=2 artperplayer=1 runs cleanly with 1 active view");
+    }
+
+    {
+        Track9AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.drop5Tsv = drop5;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.nviews = 1;
+        h.acts[0].pos = {5000, 100, 0};
+        int art = h.spawnArt(5200, 100, 50, "BP_EArtifactChocolate_C", "SM_EArtifactChocolate");
+        h.acts[art].hid = true; // bHidden!
+        h.acts[art].inv["EArtifactChocolate"] = 1;
+        h.step(1.0);
+        check(outArtAR().find("EArtifactChocolate") != std::string::npos,
+              "11E-items: Host detects bHidden ground artifact cleanly");
+    }
+
+    {
+        Track9AWorld c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep11;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        c.step(2.6);
+        // Remote Host move (movePid=0 != me=1) updates target -> frameTick exponentially interpolates toward target
+        c.parts["IDS"] = "V;ep11;2|E;1.0.1;1;1;EArtifactChocolate;1;5120;300;100;SM_EArtifactChocolate|P;1.0.1;1;0";
+        c.step(3.0);
+        c.stepFrame(3.02);
+        const double posX = cArt > 0 ? c.acts[cArt].pos.x : 0.0;
+        check(posX > 5020.0 && posX <= 5120.0,
+              "11E-items: frameTick smoothly interpolates remote idroppos toward target");
+    }
+
+    // Round 11.1: dropped-item roll TX 25 Hz from frameTick (no 5 Hz T100 aliasing) + constant-velocity RX interp.
+    {
+        Track9AWorld c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep111;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        c.step(2.6);
+        double x = 5600;
+        c.acts[cArt].pos = {x, 300, 130};
+        c.step(3.0); // T100 wakes the rest item (first send, rolling=true)
+        c.stepFrame(3.0);
+        size_t u0 = 0;
+        for (const auto &u : c.urgents)
+            u0 += (u == "idrop");
+        double tt = 3.0;
+        for (int k = 1; k <= 60; ++k) // ~1 s @ 60 fps, ~6 T100 ticks interleaved
+        {
+            tt = 3.0 + k * 0.0167;
+            x += 3.0;
+            c.acts[cArt].pos = {x, 300, 130};
+            c.stepFrame(tt);
+            if (k % 6 == 0)
+                c.step(tt);
+        }
+        size_t u1 = 0;
+        for (const auto &u : c.urgents)
+            u1 += (u == "idrop");
+        const size_t sends = u1 - u0;
+        check(sends >= 15 && sends <= 26, "11.1-#2a: rolling item TX ~20-25 Hz via frameTick (was 5 Hz aliasing)");
+    }
+    {
+        Track9AWorld c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep112;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        c.step(2.6);
+        c.stepFrame(2.9);
+        // Host sends a 20 cm step every 40 ms (500 cm/s); Client renders at 60 fps.
+        double lastX = c.acts[cArt].pos.x, minD = 1e9, maxD = 0;
+        int frames = 0;
+        for (int k = 1; k <= 20; ++k)
+        {
+            const double tp = 3.0 + k * 0.04;
+            c.parts["IDS"] = "V;ep112;" + std::to_string(k + 1) + "|E;1.0.1;1;1;EArtifactChocolate;1;" +
+                             std::to_string(5020 + 20 * k) + ";300;100;SM_EArtifactChocolate|P;1.0.1;" +
+                             std::to_string(k) + ";0";
+            c.step(tp);
+            for (double f : {0.0167, 0.0333})
+            {
+                c.stepFrame(tp + f);
+                const double nx = c.acts[cArt].pos.x;
+                if (k > 5) // warm-up: first packets use the clamped 0.25 s span
+                {
+                    minD = std::min(minD, nx - lastX);
+                    maxD = std::max(maxD, nx - lastX);
+                    ++frames;
+                }
+                lastX = nx;
+            }
+        }
+        check(frames > 20 && minD > 4.0 && maxD < 13.0,
+              "11.1-#2b: remote roll rendered at constant velocity (no sawtooth stall between 25 Hz packets)");
+    }
+
+    // Round 11.1: far artifact must not flip false->true on steady-state tick (EArtifactSoul revealed from 60 m).
+    {
+        Track9AWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = drop5;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(11000, 300, 100, "BP_EArtifactChocolate_C", "ArtMesh"); // 60 m away
+        Obj oa = h.objOf(art);
+        h.useArtRevMap = true;
+        h.artRevMap[oa] = true;
+        h.step(1.0);
+        check(outArtAR() == "#AR:1;EArtifactChocolate;11000;300;100;0", "11.1-#3a: far artifact registers rev=0");
+        h.step(1.2);
+        check(outArtAR() == "#AR:1;EArtifactChocolate;11000;300;100;0",
+              "11.1-#3b: steady-state tick does not flip far artifact false->true (stays rev=0 at 60 m)");
+        h.acts[0].pos = {10800, 300, 100};
+        h.step(1.4);
+        check(outArtAR() == "#AR:1;EArtifactChocolate;11000;300;100",
+              "11.1-#3c: artifact reveals when a player is within 12 m");
+    }
+
+    std::printf("track 9A fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+static int r12Fixes()
+{
+    int before = fails;
+
+    struct R12World : public GroundWorld
+    {
+        int spawnCalls = 0;
+        std::map<Obj, bool> coll, inter, phys, artVis, artRevMap, detReqMap;
+        bool useArtRevMap = false;
+        std::map<Obj, int> wakeCalls, quietCalls, setLocCalls;
+        std::vector<std::string> logs, urgents;
+        std::string detTsv, drop5Tsv;
+        std::map<std::string, std::string> artBp;
+        bool detOn = false;
+        std::string detSid;
+        std::map<int, std::string> remoteDet;
+        std::map<int, V3> vpos3;
+        int mistOffCalls = 0;
+        bool enableRot = false;
+        int allCalls = 0;
+        int sessCount = 1;
+
+        void stepFrame(double time)
+        {
+            t = time;
+            bind(this);
+            frameTick();
+        }
+        int peerSessions() override
+        {
+            return sessCount;
+        }
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_detector.tsv" && !detTsv.empty())
+            {
+                out = detTsv;
+                return true;
+            }
+            if (n == "s2u_drop.tsv" && !drop5Tsv.empty())
+            {
+                out = drop5Tsv;
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tEArtifactChocolate\ni2\ts\tAArtifactWeirdBall\ni3\ts\tAArtifactWeirdBolt\ni4\ts"
+                      "\tAArtifactWeirdKettle\n";
+                return true;
+            }
+            return GroundWorld::dataText(n, out);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+        int setInteraction(Obj o, bool on) override
+        {
+            inter[o] = on;
+            return GroundWorld::setInteraction(o, on);
+        }
+        bool setArtifactPhysics(Obj o, bool on) override
+        {
+            phys[o] = on;
+            return true;
+        }
+        bool artRevealed(Obj o, bool &out) override
+        {
+            if (useArtRevMap)
+            {
+                auto it = artRevMap.find(o);
+                out = it != artRevMap.end() ? it->second : false;
+                return true;
+            }
+            return GroundWorld::artRevealed(o, out);
+        }
+        bool artDetectorRequired(Obj o, bool &out) override
+        {
+            auto it = detReqMap.find(o);
+            if (it != detReqMap.end())
+            {
+                out = it->second;
+                return true;
+            }
+            out = true;
+            return false;
+        }
+        bool disableMistTeleport() override
+        {
+            ++mistOffCalls;
+            return true;
+        }
+        bool setArtVisible(Obj o, bool on) override
+        {
+            artVis[o] = on;
+            return true;
+        }
+        bool detectorInHands(Obj, std::string &outSid) override
+        {
+            outSid = detOn ? detSid : "";
+            return detOn;
+        }
+        bool remoteDetector(int view, std::string &outSid) override
+        {
+            auto it = remoteDet.find(view);
+            if (it != remoteDet.end() && !it->second.empty())
+            {
+                outSid = it->second;
+                return true;
+            }
+            outSid.clear();
+            return false;
+        }
+        void ioUrgent(const char *why) override
+        {
+            urgents.push_back(why ? why : "");
+        }
+        bool remoteV3(int v, double &x, double &y, double &z, double &recv) override
+        {
+            auto f = vpos3.find(v);
+            if (f != vpos3.end() && !vdown[v])
+            {
+                x = f->second.x;
+                y = f->second.y;
+                z = f->second.z;
+                recv = t;
+                return true;
+            }
+            return GroundWorld::remoteV3(v, x, y, z, recv);
+        }
+        bool rot(Obj o, Rot3 &out) override
+        {
+            if (!enableRot)
+                return false;
+            Act *a = act(o);
+            if (!a)
+                return false;
+            out = a->rot;
+            return true;
+        }
+        bool setRot(Obj o, const Rot3 &r) override
+        {
+            if (!enableRot)
+                return false;
+            Act *a = act(o);
+            if (!a)
+                return false;
+            a->rot = r;
+            return true;
+        }
+        bool setLoc(Obj o, const V3 &v) override
+        {
+            ++setLocCalls[o];
+            return GroundWorld::setLoc(o, v);
+        }
+        std::vector<Obj> all(const char *cls) override
+        {
+            ++allCalls;
+            std::string c = cls;
+            if (c == "Artifact")
+            {
+                std::vector<Obj> r;
+                for (size_t i = 1; i < acts.size(); ++i)
+                    if (acts[i].live &&
+                        (acts[i].cls == "Artifact" ||
+                         (acts[i].cls.rfind("BP_", 0) == 0 && acts[i].cls.find("Artifact") != std::string::npos)))
+                        r.push_back(objOf((int)i));
+                return r;
+            }
+            return GroundWorld::all(cls);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            auto it = artBp.find(sid);
+            if (it != artBp.end())
+            {
+                Act a;
+                a.name = it->second + "_s" + std::to_string(acts.size());
+                a.cls = it->second;
+                a.mesh = "SM_cha_bpa_01";
+                a.pos = {x, y, z};
+                a.inv[sid] = 1;
+                acts.push_back(a);
+                int idx = (int)acts.size() - 1;
+                byName[a.name] = idx;
+                Obj o = objOf(idx);
+                coll[o] = true;
+                inter[o] = true;
+                artVis[o] = true;
+                return true;
+            }
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        std::vector<Obj> comps(Obj o, const char *path) override
+        {
+            Act *a = act(o);
+            if (a &&
+                (a->cls == "Artifact" || (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+                return {o};
+            return GroundWorld::comps(o, path);
+        }
+        bool compActive(Obj, bool &out) override
+        {
+            out = true;
+            return true;
+        }
+        bool compQuiet(Obj c, bool) override
+        {
+            ++quietCalls[c];
+            return true;
+        }
+        bool compWake(Obj c, bool) override
+        {
+            ++wakeCalls[c];
+            return true;
+        }
+        int spawnArt(double x, double y, double z, const std::string &clsName,
+                     const std::string &mesh = "SM_cha_bpa_01")
+        {
+            Act a;
+            a.name = clsName + "_" + std::to_string(acts.size());
+            a.cls = clsName;
+            a.mesh = mesh;
+            a.pos = {x, y, z};
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            artVis[o] = true;
+            return idx;
+        }
+    };
+
+    const std::string dropR12 = "sid\tmesh\tmax_stack\tkind\tbp\n"
+                                "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
+                                "AArtifactWeirdBall\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBall_C\n"
+                                "AArtifactWeirdBolt\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBolt_C\n"
+                                "AArtifactWeirdKettle\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactKettle_C\n";
+
+    // R12-1a: Weird items forced rev=1 at registration (>600cm) and steady-state (>1200cm), plus
+    // artDetectorRequired==false.
+    {
+        R12World h;
+        h.isHost = true;
+        h.drop5Tsv = dropR12;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int wb = h.spawnArt(8000, 300, 100, "BP_AArtifactBall_C"); // 30m away (>600 and >1200)
+        int custom = h.spawnArt(8200, 300, 100, "BP_EArtifactChocolate_C", "SM_EArtifactChocolate");
+        h.useArtRevMap = true;
+        h.artRevMap[h.objOf(wb)] = false;
+        h.artRevMap[h.objOf(custom)] = false;
+        h.detReqMap[h.objOf(custom)] = false;
+        h.step(1.0);
+        std::string ar1 = outArtAR();
+        check(ar1.find("1;AArtifactWeirdBall;8000;300;100") != std::string::npos && ar1.find(";0") == std::string::npos,
+              "R12-1a: WeirdBall and bDetectorRequired==false register rev=1 beyond 600 cm");
+        h.step(1.2);
+        std::string ar2 = outArtAR();
+        check(ar2.find(";0") == std::string::npos,
+              "R12-1b: WeirdBall and bDetectorRequired==false stay rev=1 on steady-state beyond 1200 cm");
+    }
+
+    // R12-1c: Client WeirdBolt safety: no spawnItem, no park, claim uses lastLocalPos vs Host pos 80m away.
+    {
+        R12World c;
+        c.isHost = false;
+        c.drop5Tsv = dropR12;
+        c.artBp["AArtifactWeirdBolt"] = "BP_AArtifactBolt_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        int localBolt = c.spawnArt(5100, 300, 100, "BP_AArtifactBolt_C"); // 100cm from Client
+        c.parts["AR"] = "7;AArtifactWeirdBolt;13000;300;100";             // Host Tornado 80m away!
+        c.step(1.0);
+        check(c.spawnCalls == 0 && !c.acts[localBolt].hid && std::fabs(c.acts[localBolt].pos.x - 5100.0) < 1e-3,
+              "R12-1c: Client skips spawnItem and never parks native WeirdBolt");
+        // Client picks up local WeirdBolt -> claims using lastLocalPos (5100) despite Host M.pos at 13000!
+        c.acts[localBolt].live = false;
+        c.step(1.1);
+        check(outU().find("AA,7,AArtifactWeirdBolt,1") != std::string::npos,
+              "R12-1d: Client claims WeirdBolt using lastLocalPos even when Host M.pos is 80m away");
+    }
+
+    // R12-1e: artsync=2 Weird spawner sets single=true, until=1e15, never reopens on tick.
+    {
+        R12World h;
+        h.isHost = true;
+        h.fl["artsync"] = FlagV{true, 2, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.fl["artcool"] = FlagV{true, 5400, ""};
+        h.gs = 1000.0;
+        h.files["s2u_artspawn.tsv"] = "sid\tproto\tx\ty\tz\tonstart\n484C79DF466E41A9462B50AE199636B9\tWeirdKettleArtif"
+                                      "actSpawner\t227864\t652083\t252\ttrue\n";
+        h.acts[0].pos = {227864, 652083, 252};
+        int k = h.spawnArt(227864, 652083, 252, "BP_AArtifactKettle_C");
+        h.step(1.0);
+        h.t = 30.0; // past artquiet=20
+        h.step(30.0);
+        h.acts[k].live = false;
+        h.step(31.0);
+        check(outArt() == "#AL:1" && h.mistOffCalls == 1,
+              "R12-1e/3a: artsync=2 WeirdKettle spawner marks taken and disables Mist teleport");
+        h.gs = 20000.0;
+        h.step(32.5);
+        check(outArt() == "#AL:1" && !h.hasLog("items.art_reopen place=1"),
+              "R12-1f: artsync=2 single Weird spawner never reopens when 1e15 - gs > cool + 60");
+    }
+
+    // R12-2a/b: Normal artifact flees 2-8 hops ONLY with detector out, reveals when fleeLeft==0, then re-hides out of
+    // range.
+    {
+        R12World h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = dropR12;
+        h.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\nGilka\tGilka\t10000\t250\t100\n";
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(9000, 300, 100, "BP_EArtifactChocolate_C", "SM_EArtifactChocolate");
+        Obj oa = h.objOf(art);
+        h.useArtRevMap = true;
+        h.artRevMap[oa] = false;
+        h.step(1.0);
+
+        // Client WITHOUT detector inside 200cm -> must NOT flee or reveal!
+        h.vpos3[0] = {8950, 300, 100};
+        h.step(1.2);
+        check(std::fabs(h.acts[art].pos.x - 9000.0) < 1e-3 && outArtAR().find(";0") != std::string::npos,
+              "R12-2a: normal artifact does NOT flee or reveal without detector");
+
+        // Client WITH detector chases artifact until all 2-8 flee hops exhaust and it reveals!
+        h.remoteDet[0] = "Gilka";
+        int flees = 0;
+        double tt = 2.0;
+        for (int step = 0; step < 12; ++step)
+        {
+            h.vpos3[0] = {h.acts[art].pos.x - 100.0, h.acts[art].pos.y, h.acts[art].pos.z};
+            double prevX = h.acts[art].pos.x;
+            h.step(tt);
+            if (std::fabs(h.acts[art].pos.x - prevX) > 200.0)
+                ++flees;
+            if (outArtAR().find(";0") == std::string::npos)
+                break;
+            tt += 1.6;
+        }
+        check(flees >= 2 && flees <= 8 && outArtAR().find(";0") == std::string::npos,
+              "R12-2b: normal artifact flees 2-8 hops with detector out before revealing");
+
+        // Out-of-range re-hide: move Client > 250 * 1.35 = 337.5 cm away -> re-hides!
+        h.vpos3[0] = {h.acts[art].pos.x - 400.0, h.acts[art].pos.y, h.acts[art].pos.z};
+        h.urgents.clear();
+        h.step(tt + 1.0);
+        check(!h.artVis[oa] && !h.inter[oa] && !h.phys[oa] && outArtAR().find(";0") != std::string::npos &&
+                  !h.urgents.empty() && h.urgents.back() == "ar",
+              "R12-2c: remoteDetRev artifact re-hides and sends ioUrgent('ar') when detector leaves showRad*1.35");
+    }
+
+    // R12-2d: Client art_mute 10 Hz oscillation fixed by testing origPos instead of +50000 parked pos.
+    {
+        R12World c;
+        c.isHost = false;
+        c.drop5Tsv = dropR12;
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        int nat = c.spawnArt(5200, 300, 100, "BP_EArtifactChocolate_C", "SM_EArtifactChocolate");
+        Obj on = c.objOf(nat);
+        c.step(1.0); // parks at +50000
+        int q0 = c.quietCalls[on], w0 = c.wakeCalls[on];
+        c.step(1.1);
+        c.step(1.2);
+        c.step(1.3);
+        check(c.acts[nat].hid && c.quietCalls[on] == q0 && c.wakeCalls[on] == w0,
+              "R12-2d: Client parked artifact does not oscillate mute/wake across 10 Hz ticks");
+    }
+
+    // R12-3b: WeirdKettle claimed/removed on Client & claimed on Host invokes disableMistTeleport().
+    {
+        R12World c;
+        c.isHost = false;
+        c.drop5Tsv = dropR12;
+        c.artBp["AArtifactWeirdKettle"] = "BP_AArtifactKettle_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["AR"] = "9;AArtifactWeirdKettle;5050;300;100";
+        c.step(1.0);
+        c.parts["AR"] = ""; // Host removed Kettle from #AR while Client within 1200cm -> disableMistTeleport!
+        c.step(1.1);
+        check(c.mistOffCalls == 1, "R12-3b: removing WeirdKettle from #AR near player invokes disableMistTeleport");
+
+        // Host cell unload (>150m away from Kettle, no player near) must NOT prematurely disable Mist teleport.
+        R12World cf;
+        cf.isHost = false;
+        cf.drop5Tsv = dropR12;
+        cf.artBp["AArtifactWeirdKettle"] = "BP_AArtifactKettle_C";
+        cf.fl["artsync"] = FlagV{true, 3, ""};
+        cf.fl["artmute"] = FlagV{true, 1, ""};
+        cf.acts[0].pos = {20000, 300, 100};
+        cf.parts["AR"] = "9;AArtifactWeirdKettle;5050;300;100";
+        cf.step(1.0);
+        cf.parts["AR"] = "";
+        cf.step(1.1);
+        check(cf.mistOffCalls == 0,
+              "R12-3b2: removing WeirdKettle from #AR when all players far away does NOT disable Mist teleport");
+
+        R12World h;
+        h.isHost = true;
+        h.drop5Tsv = dropR12;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.fl["itake"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        h.spawnArt(5500, 300, 100, "BP_AArtifactKettle_C");
+        h.step(1.0);
+        h.parts["U"] = "1,AA,1,AArtifactWeirdKettle,1";
+        h.step(1.1);
+        check(h.mistOffCalls == 1 && h.hasLog("items.art_auth_win hostKey=1"),
+              "R12-3c: Host artAuthClaim for WeirdKettle invokes disableMistTeleport");
+    }
+
+    // R12-4a: 25 Hz dropPosRxDrain + quantized rotation + shortest-arc nlerp + steep-slope post-settle rebase.
+    {
+        R12World c;
+        c.isHost = false;
+        c.me = 1;
+        c.enableRot = true;
+        c.drop5Tsv = dropR12;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;epr12;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                cArt = (int)i;
+        c.step(2.6);
+        // Set initial yaw = +170 deg, then receive #IDS between tick100s with yaw = -170 deg (shortest-arc crosses 180
+        // -> +180/-180, NOT 0!).
+        c.acts[cArt].rot = Rot3{0, 170.0, 0};
+        c.stepFrame(2.9);
+        int allBefore = c.allCalls;
+        c.parts["IDS"] =
+            "V;epr12;2|E;1.0.1;1;1;EArtifactChocolate;1;5120;300;100;SM_EArtifactChocolate|P;1.0.1;1;0;0;-1700;0";
+        c.stepFrame(3.00);
+        check(c.allCalls == allBefore, "R12-4a: frameTick dropPosRxDrain never runs FindAllOf");
+        c.parts["IDS"] =
+            "V;epr12;3|E;1.0.1;1;1;EArtifactChocolate;1;5220;300;100;SM_EArtifactChocolate|P;1.0.1;2;0;0;-1700;0";
+        c.stepFrame(3.04);
+        c.stepFrame(3.06);
+        check(std::fabs(c.acts[cArt].rot.yaw) > 160.0,
+              "R12-4b: shortest-arc quaternion nlerp crosses +-180 wrap instead of spinning through 0");
+
+        // Steep-slope post-settle rebase: finish settle at 3.5 -> physPaused clears with +0.5s suppress +
+        // rebaseAfterSuppress.
+        c.parts["IDS"] =
+            "V;epr12;4|E;1.0.1;1;1;EArtifactChocolate;1;5220;300;100;SM_EArtifactChocolate|P;1.0.1;3;0;0;-1700;0";
+        c.stepFrame(3.50);
+        for (double tf = 3.55; tf <= 3.96; tf += 0.05)
+            c.stepFrame(tf); // converge visPos <= 0.5cm and clear physPaused at >= 3.90 -> suppressMoveUntil=4.45
+        c.acts[cArt].pos = {5245, 300, 95}; // Chaos slope settle (+25cm!) right after waking physics!
+        c.step(4.20);
+        check(outIDM().find("M;1.0.1;") == std::string::npos,
+              "R12-4c: Chaos slope settle during +0.5s post-wake window is suppressed");
+        c.step(4.60); // past suppressMoveUntil -> rebaseAfterSuppress snaps L.posBase = q without emitting M;!
+        check(outIDM().find("M;1.0.1;") == std::string::npos,
+              "R12-4d: rebaseAfterSuppress snaps L.posBase=q without false M; move");
+    }
+
+    // R12-4e: items.taken_sync burst on peer session bump (24 keys/0.1s/600B -> 12 keys/0.45s/400B).
+    {
+        R12World h;
+        h.isHost = true;
+        std::string pre;
+        for (int i = 0; i < 60; ++i)
+            pre += "k" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "\n";
+        h.files["taken.txt"] = pre;
+        h.sessCount = 1;
+        h.step(1.0); // steady initial (12 keys)
+        std::string xs0 = outLoot();
+        h.sessCount = 2; // peer session bump!
+        h.step(1.1);
+        std::string xs1 = outLoot();
+        h.step(1.2); // 0.10s burst period!
+        std::string xs2 = outLoot();
+        check(xs0 == "#X:k00|k01|k02|k03|k04|k05|k06|k07|k08|k09|k10|k11" && xs1.find("k35") != std::string::npos &&
+                  xs2.find("k59") != std::string::npos,
+              "R12-4e: peer session bump bursts 24 keys every 0.10s (vs steady 12 keys / 0.45s)");
+    }
+
+    std::printf("R12 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+static int round13Fixes()
+{
+    int before = fails;
+
+    struct R13World : public GroundWorld
+    {
+        std::map<Obj, bool> coll, inter, phys, artVis, shoot, artRevMap;
+        bool useArtRevMap = false;
+        std::map<Obj, int> setLocCalls, wakeCalls, quietCalls;
+        std::vector<std::string> logs, urgents;
+        std::string detTsv, drop5Tsv;
+        std::map<std::string, std::string> artBp;
+        bool detOn = false;
+        std::string detSid;
+        std::map<int, std::string> remoteDet;
+        std::map<int, V3> vpos3;
+        bool inspOn = false;
+        std::set<Obj> attached;
+        int spawnCalls = 0;
+        std::map<std::string, uint64_t> natBodies;
+
+        void stepFrame(double time)
+        {
+            t = time;
+            bind(this);
+            frameTick();
+        }
+        uint64_t natBody(const std::string &hid, int &st) override
+        {
+            auto it = natBodies.find(hid);
+            if (it == natBodies.end())
+                return 0;
+            st = 3;
+            return it->second;
+        }
+        bool natDead(const std::string &) override
+        {
+            return true;
+        }
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_detector.tsv" && !detTsv.empty())
+            {
+                out = detTsv;
+                return true;
+            }
+            if (n == "s2u_drop.tsv" && !drop5Tsv.empty())
+            {
+                out = drop5Tsv;
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tEArtifactChocolate\ni2\ts\tAArtifactWeirdBall\ni3\ts\tBread\n";
+                return true;
+            }
+            return GroundWorld::dataText(n, out);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+        int setInteraction(Obj o, bool on) override
+        {
+            inter[o] = on;
+            return GroundWorld::setInteraction(o, on);
+        }
+        bool setArtifactPhysics(Obj o, bool on) override
+        {
+            phys[o] = on;
+            return true;
+        }
+        bool setArtShootable(Obj o) override
+        {
+            shoot[o] = true;
+            return true;
+        }
+        bool setArtVisible(Obj o, bool on) override
+        {
+            artVis[o] = on;
+            return true;
+        }
+        bool artRevealed(Obj o, bool &out) override
+        {
+            if (useArtRevMap)
+            {
+                auto it = artRevMap.find(o);
+                out = it != artRevMap.end() ? it->second : false;
+                return true;
+            }
+            return GroundWorld::artRevealed(o, out);
+        }
+        bool artDetectorRequired(Obj, bool &out) override
+        {
+            out = true;
+            return false;
+        }
+        bool detectorInHands(Obj, std::string &outSid) override
+        {
+            outSid = detOn ? detSid : "";
+            return detOn;
+        }
+        bool remoteDetector(int view, std::string &outSid) override
+        {
+            auto it = remoteDet.find(view);
+            if (it != remoteDet.end() && !it->second.empty())
+            {
+                outSid = it->second;
+                return true;
+            }
+            outSid.clear();
+            return false;
+        }
+        bool remoteV3(int v, double &x, double &y, double &z, double &recv) override
+        {
+            auto f = vpos3.find(v);
+            if (f != vpos3.end() && !vdown[v])
+            {
+                x = f->second.x;
+                y = f->second.y;
+                z = f->second.z;
+                recv = t;
+                return true;
+            }
+            return GroundWorld::remoteV3(v, x, y, z, recv);
+        }
+        void ioUrgent(const char *why) override
+        {
+            urgents.push_back(why ? why : "");
+        }
+        bool pawnInspectingArtifact(Obj) override
+        {
+            return inspOn;
+        }
+        bool actorAttachedToPawn(Obj art, Obj) override
+        {
+            return attached.count(art) != 0;
+        }
+        bool setLoc(Obj o, const V3 &v) override
+        {
+            ++setLocCalls[o];
+            return GroundWorld::setLoc(o, v);
+        }
+        std::vector<Obj> all(const char *cls) override
+        {
+            if (std::string(cls) == "Artifact")
+            {
+                std::vector<Obj> r;
+                for (size_t i = 1; i < acts.size(); ++i)
+                    if (acts[i].live &&
+                        (acts[i].cls == "Artifact" ||
+                         (acts[i].cls.rfind("BP_", 0) == 0 && acts[i].cls.find("Artifact") != std::string::npos)))
+                        r.push_back(objOf((int)i));
+                return r;
+            }
+            return GroundWorld::all(cls);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            auto it = artBp.find(sid);
+            if (it != artBp.end())
+            {
+                Act a;
+                a.name = it->second + "_s" + std::to_string(acts.size());
+                a.cls = it->second;
+                a.mesh = "SM_EArtifactChocolate";
+                a.pos = {x, y, z};
+                a.inv[sid] = 1;
+                acts.push_back(a);
+                int idx = (int)acts.size() - 1;
+                byName[a.name] = idx;
+                Obj o = objOf(idx);
+                coll[o] = true;
+                inter[o] = true;
+                artVis[o] = true;
+                return true;
+            }
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+        std::vector<Obj> comps(Obj o, const char *path) override
+        {
+            Act *a = act(o);
+            if (a && (a->cls == "Artifact" ||
+                      (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+                return {o};
+            return GroundWorld::comps(o, path);
+        }
+        bool compActive(Obj, bool &out) override
+        {
+            out = true;
+            return true;
+        }
+        bool compQuiet(Obj c, bool) override
+        {
+            ++quietCalls[c];
+            return true;
+        }
+        bool compWake(Obj c, bool) override
+        {
+            ++wakeCalls[c];
+            return true;
+        }
+        int spawnArt(double x, double y, double z, const std::string &clsName,
+                     const std::string &mesh = "SM_EArtifactChocolate")
+        {
+            Act a;
+            a.name = clsName + "_" + std::to_string(acts.size());
+            a.cls = clsName;
+            a.mesh = mesh;
+            a.pos = {x, y, z};
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            artVis[o] = true;
+            return idx;
+        }
+        int artIdx(const std::string &clsName, int from = 0) const
+        {
+            for (size_t i = (size_t)from; i < acts.size(); ++i)
+                if (acts[i].cls == clsName)
+                    return (int)i;
+            return -1;
+        }
+    };
+
+    const std::string drop13 = "sid\tmesh\tmax_stack\tkind\tbp\n"
+                               "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n";
+    const std::string det13 = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                              "Gilka\tGilka\t10000\t250\t100\n";
+
+    // R13 F1 (empty hand on pickup): the host holsters nothing; the client's detector goes to
+    // the back during the ~2s pickup animation, so #AR rev=0 arrives while the artifact is in
+    // the local pawn's hands. The mirror must not be hidden then.
+    {
+        R13World c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop13;
+        c.detTsv = det13;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detOn = true;
+        c.detSid = "Gilka";
+        c.parts["AR"] = "1;EArtifactChocolate;5200;300;100;0";
+        c.step(1.0);
+        int mir = c.artIdx("BP_EArtifactChocolate_C");
+        Obj om = c.objOf(mir);
+        check(mir > 0 && c.artVis[om] && c.inter[om],
+              "R13-F1a: client detector reveal inside show_radius*1.25 shows the #AR mirror");
+
+        // Pickup starts: detector holstered, artifact attached to the pawn, host sends rev=0.
+        c.detOn = false;
+        c.inspOn = true;
+        c.attached.insert(om);
+        c.step(1.1);
+        check(c.artVis[om] && c.inter[om] && c.coll[om],
+              "R13-F1b: mirror held by the local pickup animation is never hidden (empty-hand fix)");
+
+        c.inspOn = false;
+        c.attached.clear();
+        c.step(1.2);
+        check(!c.artVis[om] && !c.inter[om],
+              "R13-F1c: after the pickup ends the stale rev=0 mirror hides again");
+    }
+
+    // R13 F1 (invisible hops): the host used to flee at 450 cm while the client only reveals at
+    // show_radius (250) -> every hop happened before the artifact was visible. Hops must only
+    // fire once the client can see it, and stay inside the 400 cm mirror lerp window.
+    {
+        R13World h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = drop13;
+        h.detTsv = det13;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C");
+        h.acts[art].hid = true; // unrevealed artifact
+        h.remoteDet[0] = "Gilka";
+        h.vpos3[0] = {5450, 300, 100}; // 400 cm: inside the old 450 flee floor, outside reveal
+        h.step(1.0);
+        check(std::fabs(h.acts[art].pos.x - 5050.0) < 1e-3 && !h.hasLog("items.art_flee"),
+              "R13-F1d: unrevealed artifact does not flee while the client is outside reveal range");
+
+        h.vpos3[0] = {5250, 300, 100}; // 200 cm: inside the 250 cm client reveal radius
+        h.step(1.4);
+        const double hop = std::hypot(h.acts[art].pos.x - 5050.0, h.acts[art].pos.y - 300.0);
+        check(h.hasLog("items.art_flee") && std::fabs(hop - 380.0) < 1.0,
+              "R13-F1e: visible flee hop is clamped to 380 cm so the client sees it arc instead of snapping");
+    }
+
+    // R13 F1 (failed re-hide): only detector reveals used to re-hide, so a host-detector reveal
+    // stayed visible forever after both players left.
+    {
+        R13World h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 0;
+        h.drop5Tsv = drop13;
+        h.detTsv = det13;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C");
+        h.acts[art].hid = true;
+        h.step(1.0);
+        check(outArtAR().find(";0") != std::string::npos, "R13-F1f: hidden artifact registers rev=0");
+        h.acts[art].hid = false;
+        h.detOn = true;
+        h.detSid = "Gilka";
+        h.step(1.4);
+        check(outArtAR().find(";0") == std::string::npos,
+              "R13-F1g: host detector reveal registers rev=1");
+        h.detOn = false;
+        h.acts[0].pos = {9000, 300, 100};
+        h.step(1.8);
+        check(!h.artVis[h.objOf(art)] && h.hasLog("items.art_auth_hide"),
+              "R13-F1h: host-detector reveal re-hides once every detector leaves (unified re-hide)");
+    }
+
+    // R13 F6: XSpawnObjBySID-spawned dropped artifacts must be shootable.
+    {
+        R13World h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.drop5Tsv = drop13;
+        h.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        h.fl["idrop"] = FlagV{true, 1, ""};
+        h.fl["idropui"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        h.parts["IDR"] = "1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        h.step(1.0);
+        int hArt = h.artIdx("BP_EArtifactChocolate_C");
+        check(hArt > 0 && h.shoot[h.objOf(hArt)] && h.phys[h.objOf(hArt)],
+              "R13-F6: dropWakeArtifact gives a spawned dropped artifact the shootable drop profile");
+    }
+
+    // R13 L2c: a #IDM move from the client lands in the host registry like the old #IDR M; did.
+    {
+        R13World hw;
+        hw.isHost = true;
+        hw.mcOn = true;
+        hw.drop5Tsv = drop13;
+        hw.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        hw.fl["idrop"] = FlagV{true, 1, ""};
+        hw.fl["idropui"] = FlagV{true, 1, ""};
+        hw.acts[0].pos = {5000, 300, 100};
+        hw.parts["IDR"] = "1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        hw.step(1.0);
+        hw.parts["IDM"] = "M;1.0.1;7;5300;300;110";
+        hw.step(1.1);
+        hw.stepFrame(1.12);
+        check(hw.hasLog("drop.pos_recv") && outIDS().find("5300;300;110;") != std::string::npos,
+              "R13-L2c: host consumes rolling M; from #IDM into the drop registry");
+    }
+
+    // R13 L2: rolling 25 Hz drop positions must leave the reliable #IDR queue for #IDM.
+    {
+        R13World c;
+        c.isHost = false;
+        c.me = 1;
+        c.drop5Tsv = drop13;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.parts["IDS"] = "V;ep13;1|E;1.0.1;1;1;EArtifactChocolate;1;5020;300;100;SM_EArtifactChocolate";
+        c.step(1.0);
+        int cArt = c.artIdx("BP_EArtifactChocolate_C");
+        c.step(2.6);
+        c.acts[cArt].pos = {5600, 300, 130};
+        c.step(3.0);
+        c.step(3.4);
+        std::string idm = outIDM();
+        std::string idr = outIDR();
+        check(idm.find("#IDM:M;1.0.1;1;5600;300;130") != std::string::npos && idr.find("M;") == std::string::npos,
+              "R13-L2a: rolling drop positions ride unreliable #IDM and never reliable #IDR");
+    }
+
+    // R13 F3: a proxy corpse spawned during a dead_pose remake gap must rebind to the native
+    // corpse once it appears instead of staying stuck on the human proxy.
+    {
+        R13World w;
+        w.isHost = false;
+        w.fakeSp = true;
+        w.fl["loot"] = FlagV{true, 1, ""};
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clnat"] = FlagV{true, 1, ""};
+        w.fl["cllog"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 100, 0};
+        w.parts["CL"] = "BP_AI_Human_C_r13,5100,100,0,2999,1,0,Bread*1";
+        w.step(1.0);
+        w.step(2.0);
+        check(w.acts.size() == 2, "R13-F3a: remake gap falls back to a proxy corpse");
+        w.acts[1].alive = false;
+        w.step(2.5);
+        // Replacement native corpse for the same hold id appears.
+        int ni = (int)w.acts.size();
+        {
+            Act b;
+            b.name = "BP_AI_Native_r13";
+            b.cls = "BP_AI_Human_C";
+            b.pos = {5100, 100, 0};
+            b.alive = false;
+            b.lb = true;
+            b.uid = 3301;
+            b.inv["Bread"] = 1;
+            w.acts.push_back(b);
+            w.byName[b.name] = ni;
+            w.order.push_back(ni);
+        }
+        w.natStub = true;
+        w.natBodies["BP_AI_Human_C_r13"] = w.addr(w.objOf(ni));
+        w.step(3.0);
+        check(w.hasLog("loot.cl_nat_rebind"),
+              "R13-F3b: proxy loot entry rebinds to the replacement native corpse");
+        check(w.acts[1].hid && !w.acts[1].live,
+              "R13-F3c: rebound proxy is made inert and its model destroyed");
+    }
+
+    std::printf("R13 fixes: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
 
@@ -2897,5 +5537,9 @@ int main(int argc, char **argv)
     int a = a4Logic();
     int r4 = run4Fixes();
     int r31 = round31Fixes();
-    return u || r || g || a || r4 || r31 ? 1 : 0;
+    int t8a = track8AFixes();
+    int t9a = track9AFixes();
+    int r12 = r12Fixes();
+    int r13 = round13Fixes();
+    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 ? 1 : 0;
 }

@@ -6,7 +6,14 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.normpath(os.path.join(ROOT, ".."))
 SRC = os.path.join(PORT, "modwork", "s2coop", "tools", "s2fake", "mc_tags.tsv")
 OUT = os.path.join(PORT, "data", "mc_tags.tsv")
-COLS = (("module", "s"), ("from", "s"), ("scope", "s"), ("relay", "i"), ("rule", "s"))
+COLS = (
+    ("module", "s"),
+    ("from", "s"),
+    ("scope", "s"),
+    ("relay", "i"),
+    ("rule", "s"),
+    ("lane", "i"),
+)
 SCOPES = ("peer", "host", "personal")
 
 
@@ -25,7 +32,7 @@ def main(argv=None):
     with open(a.src, encoding="utf-8") as f:
         lines = f.read().splitlines()
     head = lines[0].split("\t")
-    if head[:6] != ["tag", "module", "from", "scope", "relay", "rule"]:
+    if head[:7] != ["tag", "module", "from", "scope", "relay", "rule", "lane"]:
         raise SystemExit("unexpected header: %r" % head)
     out = ["k1\tk2\tt\tv"]
     seen = set()
@@ -33,7 +40,7 @@ def main(argv=None):
         if not ln.strip():
             continue
         f = ln.split("\t")
-        while len(f) < 6:
+        while len(f) < 7:
             f.append("")
         tag = f[0]
         if not tag or tag in seen:
@@ -42,8 +49,10 @@ def main(argv=None):
             raise SystemExit("line %d: scope %r not in %s" % (n, f[3], SCOPES))
         if f[4] not in ("0", "1"):
             raise SystemExit("line %d: relay %r is not 0/1" % (n, f[4]))
+        if f[6] not in ("0", "1", "2"):
+            raise SystemExit("line %d: lane %r is not 0/1/2" % (n, f[6]))
         seen.add(tag)
-        for (col, t), v in zip(COLS, f[1:6]):
+        for (col, t), v in zip(COLS, f[1:7]):
             if "\t" in v:
                 raise SystemExit("line %d: tab in %s" % (n, col))
             out.append("s%s\ts%s\t%s\t%s" % (tag, col, t, v))

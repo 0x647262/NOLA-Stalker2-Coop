@@ -14,6 +14,7 @@ c1 LOG drop.local_id seq=1 id=1.0.1
 MARK t=dropped
 h LOG drop.claim_host ok=1 id=1.0.1
 c1 STUB hide dropv 1
+c1 STUB inter dropv 0
 c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
 h LOG drop.settle ok=1 act=exact id=1.0.1 sid=GunAK74_ST got=1
 MARK t=picked
@@ -32,8 +33,10 @@ h LOG drop.adopt id=1.0.1 actor=BP_StaticItemContainer_C_s2 mesh=SM_AK74 dist_cm
 h LOG drop.mirror_state where=ground id=1.0.1 exact=1 ops=""
 h LOG drop.rb_reapply id=1.0.1 gt_s=700 take_gt_s=500
 h STUB hide BP_StaticItemContainer_C_s2 1
+h STUB inter BP_StaticItemContainer_C_s2 0
 h LOG drop.local_hide why=gone_from_registry id=1.0.1
 c1 STUB hide BP_StaticItemContainer_C_s1 1
+c1 STUB inter BP_StaticItemContainer_C_s1 0
 c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
 MARK t=newer
 h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=0 loc=0 claims=0 pre=0 registered=1 spawned=2 took=1 lost=0 fixed=0 mc: pid=0 views=1 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

@@ -9,11 +9,60 @@
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 
 #include <cstdlib>
 #include <mutex>
 #include <string>
 #include <vector>
+
+extern "C" bool s2r_steam_no_true()
+{
+    return true;
+}
+extern "C" int s2r_steam_no_eos_i0()
+{
+    return 0;
+}
+extern "C" void s2r_steam_no_eos_v0()
+{
+}
+extern "C" void s2r_steam_no_eos_wire(const char *, int)
+{
+}
+extern "C" int s2r_steam_no_eos_host(int *)
+{
+    return 0;
+}
+extern "C" void s2r_steam_no_eos_sess(int, int)
+{
+}
+extern "C" void s2r_steam_no_eos_stat(char *b, int cap)
+{
+    if (b && cap > 0)
+        std::snprintf(b, static_cast<size_t>(cap), "%s", "eos pending (LAN only)");
+}
+#pragma comment(linker, "/alternatename:s2m_ls_host_up=s2r_steam_no_true")
+#pragma comment(linker, "/alternatename:nola_eos_c_auto_start=s2r_steam_no_eos_i0")
+#pragma comment(linker, "/alternatename:nola_eos_c_stop=s2r_steam_no_eos_v0")
+#pragma comment(linker, "/alternatename:nola_eos_c_invite_copy=s2r_steam_no_eos_i0")
+#pragma comment(linker, "/alternatename:nola_eos_c_set_wire=s2r_steam_no_eos_wire")
+#pragma comment(linker, "/alternatename:nola_eos_c_host_peer=s2r_steam_no_eos_host")
+#pragma comment(linker, "/alternatename:nola_eos_c_session=s2r_steam_no_eos_sess")
+#pragma comment(linker, "/alternatename:nola_eos_c_status=s2r_steam_no_eos_stat")
+#pragma comment(linker, "/alternatename:nola_eos_c_proxy_active=s2r_steam_no_eos_i0")
+
+extern "C"
+{
+int nola_eos_c_auto_start();
+void nola_eos_c_stop();
+int nola_eos_c_invite_copy();
+void nola_eos_c_set_wire(const char *w, int chk);
+int nola_eos_c_host_peer(int *port_out);
+void nola_eos_c_session(int mode, int listen_port);
+void nola_eos_c_status(char *buf, int cap);
+int nola_eos_c_proxy_active();
+}
 
 namespace s2r
 {
@@ -26,8 +75,21 @@ bool g_hooked = false;
 bool g_invited = false;
 bool g_cppNetOff = false;
 bool g_livePeer = false;
+bool g_hostReady = false;
+std::string g_wireVer;
+int g_wireChk = 1;
+bool g_hotRetry = false;
+struct PendHotRestore
+{
+    bool active = false;
+    uint64_t lobby = 0;
+    bool hosting = false;
+    uint32_t epoch = 0;
+};
+PendHotRestore g_pendHot;
 steam::Net g_resolved = steam::Net::ip;
 std::string g_routeWhy;
+std::string g_personaName;
 SteamNoteFn g_menu;
 
 void say(const std::string &s)
@@ -84,7 +146,11 @@ std::string status_locked()
     if (g_cppNetOff)
         return "steam off (cpp_net=0)";
     if (g_resolved == steam::Net::eos)
-        return "eos pending (LAN only)";
+    {
+        char eb[256] = {};
+        nola_eos_c_status(eb, sizeof eb);
+        return std::string(eb);
+    }
     if (g_resolved == steam::Net::ip)
         return "steam off (auto->ip: no SDK)";
     return "steam off";
@@ -99,6 +165,7 @@ steam::HostOpts host_opts(int listen = 0)
     o.open = x0::fi("steamdev", 0) == 1;
     o.tag = x0::fs("steamtag", "nola-dev");
     o.relay_port = listen > 0 ? listen : c.listen;
+    o.ready = s2m_ls_host_up();
     return o;
 }
 
@@ -126,10 +193,14 @@ void handle(const steam::Event &e)
     n.n = e.n;
     n.max = e.max;
     n.code = e.code;
+    n.host_ready = e.host_ready;
     n.why = e.why;
     switch (e.kind)
     {
-    case K::ready:
+    case K::ready: {
+        std::lock_guard<std::mutex> g(g_smu);
+        g_personaName = e.name;
+    }
         return;
     case K::hosting: {
         n.kind = SteamNote::Kind::hosting;
@@ -196,6 +267,10 @@ void handle(const steam::Event &e)
         n.kind = SteamNote::Kind::join_deferred;
         note(n);
         return;
+    case K::wire_mismatch:
+        n.kind = SteamNote::Kind::wire_mismatch;
+        note(n);
+        return;
     }
 }
 
@@ -210,6 +285,7 @@ void on_fail()
         {
             std::lock_guard<std::mutex> g(g_smu);
             g_failed = true;
+            g_personaName.clear();
         }
         SteamNote n;
         n.kind = SteamNote::Kind::unavailable;
@@ -224,6 +300,7 @@ void restart()
         if (g_link && g_link->running())
             g_link->stop();
         g_failed = false;
+        g_personaName.clear();
     }
     if (!x0::fon("cpp_net"))
     {
@@ -247,7 +324,11 @@ void restart()
     }
     if (r == steam::Net::eos)
     {
-        x0::logf("steam.route mode=eos why=%s fallback=ip", lf_quote(why).c_str());
+        int started = nola_eos_c_auto_start();
+        if (started)
+            x0::logf("steam.route mode=eos why=%s active=1", lf_quote(why).c_str());
+        else
+            x0::logf("steam.route mode=eos why=%s fallback=ip", lf_quote(why).c_str());
         return;
     }
     if (r == steam::Net::ip)
@@ -272,6 +353,9 @@ void restart()
     if (!g_link)
         g_link = new steam::Link();
     g_link->set_log_lvl(say_lvl);
+    g_link->set_sdr_metric_fn([](uint16_t local_port, int ping_ms, float quality_min) {
+        x0_set_link_metrics_port(local_port, ping_ms, quality_min, true);
+    });
     if (!g_link->start(sc, say, on_fail, on_event))
     {
         g_failed = true;
@@ -279,8 +363,26 @@ void restart()
         return;
     }
     g_link->set_live_peer(g_livePeer);
-    if (host)
+    if (!g_wireVer.empty() || g_wireChk != 1)
+        g_link->set_wire(g_wireVer, g_wireChk);
+    if (g_hotRetry)
+        g_link->set_hot_retry(true);
+    if (g_pendHot.active)
+    {
+        PendHotRestore pr = g_pendHot;
+        g_pendHot = {};
+        if (pr.hosting)
+        {
+            g_hostReady = ho.ready;
+            g_link->set_ready(ho.ready);
+        }
+        g_link->hot_restore(pr.lobby, pr.hosting, g_wireVer, pr.epoch, g_wireChk);
+    }
+    else if (host)
+    {
+        g_hostReady = ho.ready;
         g_link->host_open(ho);
+    }
     x0::log("steam.service ok=1 state=on");
 }
 } // namespace
@@ -322,66 +424,186 @@ void steam_set_live_peer(bool v)
         g_link->set_live_peer(v);
 }
 
+void steam_set_ready(bool v)
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    if (g_hostReady == v)
+        return;
+    g_hostReady = v;
+    if (g_link && g_link->running())
+        g_link->set_ready(v);
+}
+
+bool steam_peer_ready()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    return !g_link || !g_link->running() || g_link->peer_host_ready();
+}
+
 void steam_session(int mode, const std::string &peer, int port, int listen_port)
 {
+    const int lp = listen_port > 0 ? listen_port : x0_config().listen;
     steam::Link *l = nullptr;
     {
         std::lock_guard<std::mutex> g(g_smu);
         if (g_link && g_link->running())
             l = g_link;
     }
-    if (!l)
-        return;
-    const int lp = listen_port > 0 ? listen_port : x0_config().listen;
-    if (mode == 1)
+    if (l)
     {
-        g_invited = false;
-        l->host_open(host_opts(lp));
-        return;
+        if (mode == 1)
+        {
+            g_invited = false;
+            steam::HostOpts o = host_opts(lp);
+            {
+                std::lock_guard<std::mutex> g(g_smu);
+                g_hostReady = o.ready;
+            }
+            l->host_open(o);
+        }
+        else if (mode == 0)
+        {
+            l->host_close();
+            l->leave();
+        }
+        else if (peer == "127.0.0.1" && port == l->port())
+            l->set_relay_port(lp);
+        else
+        {
+            l->host_close();
+            l->leave();
+        }
     }
-    if (mode == 0)
-    {
-        l->host_close();
-        l->leave();
-        return;
-    }
-    if (peer == "127.0.0.1" && port == l->port())
-        l->set_relay_port(lp);
-    else
-    {
-        l->host_close();
-        l->leave();
-    }
+    nola_eos_c_session(mode, lp);
 }
 
 bool steam_host_peer(std::string &host, int &port)
 {
-    std::lock_guard<std::mutex> g(g_smu);
-    if (!g_link || !g_link->running() || !g_link->hosting() || g_link->multi() || !g_link->peer())
-        return false;
-    host = "127.0.0.1";
-    port = g_link->port();
-    return true;
+    {
+        std::lock_guard<std::mutex> g(g_smu);
+        if (g_link && g_link->running() && g_link->hosting() && !g_link->multi() && g_link->peer())
+        {
+            host = "127.0.0.1";
+            port = g_link->port();
+            return true;
+        }
+    }
+    int ep = 0;
+    if (nola_eos_c_host_peer(&ep) && ep > 0)
+    {
+        host = "127.0.0.1";
+        port = ep;
+        return true;
+    }
+    return false;
 }
 
 void steam_stop()
 {
-    std::lock_guard<std::mutex> g(g_smu);
-    if (g_link && g_link->running())
-        g_link->stop();
+    {
+        std::lock_guard<std::mutex> g(g_smu);
+        g_personaName.clear();
+        if (g_link && g_link->running())
+            g_link->stop();
+    }
+    nola_eos_c_stop();
 }
 
 int steam_stop_exit()
 {
+    nola_eos_c_stop();
     std::lock_guard<std::mutex> g(g_smu);
+    g_personaName.clear();
     if (!g_link || !g_link->running())
         return 0;
     return g_link->stop_bounded() ? 1 : 2;
 }
 
+int steam_stop_hot_keep_lobby()
+{
+    nola_eos_c_stop();
+    std::lock_guard<std::mutex> g(g_smu);
+    g_personaName.clear();
+    if (!g_link || !g_link->running())
+        return 0;
+    return g_link->stop_hot_keep_lobby() ? 1 : 2;
+}
+
+void steam_set_wire(const std::string &wire, int wire_chk)
+{
+    nola_eos_c_set_wire(wire.c_str(), wire_chk);
+    std::lock_guard<std::mutex> g(g_smu);
+    g_wireVer = wire;
+    g_wireChk = wire_chk;
+    if (g_link && g_link->running())
+        g_link->set_wire(wire, wire_chk);
+}
+
+void steam_set_hot_retry(bool on)
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    g_hotRetry = on;
+    if (g_link && g_link->running())
+        g_link->set_hot_retry(on);
+}
+
+void steam_hot_restore(uint64_t lobby, bool hosting, const std::string &wire, uint32_t epoch, int wire_chk)
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    g_wireVer = wire;
+    g_wireChk = wire_chk;
+    if (g_link && g_link->running())
+        g_link->hot_restore(lobby, hosting, wire, epoch, wire_chk);
+    else if (lobby != 0)
+        g_pendHot = {true, lobby, hosting, epoch};
+}
+
+bool steam_invite_user(uint64_t steam_id)
+{
+    steam::Link *l = link_ready();
+    if (!l || !l->hosting() || !steam_id)
+        return false;
+    l->invite_user(steam_id);
+    return true;
+}
+
+std::vector<FriendSnap> steam_friend_snaps()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    if (!g_link || !g_link->running())
+        return {};
+    return g_link->friend_snaps();
+}
+
+void steam_refresh_friends()
+{
+    steam::Link *l = link_ready();
+    if (l)
+        l->refresh_friends();
+}
+
+uint64_t steam_lobby_id()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    return (g_link && g_link->running()) ? g_link->lobby() : 0;
+}
+
+uint64_t steam_self_id()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    return (g_link && g_link->running()) ? g_link->self() : 0;
+}
+
+bool steam_is_hosting()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    return g_link && g_link->running() && g_link->hosting();
+}
+
 void steam_invite()
 {
     steam::Link *l = nullptr;
+    bool eosInvite = false;
     {
         std::lock_guard<std::mutex> g(g_smu);
         if (!g_link || !g_link->running())
@@ -389,29 +611,70 @@ void steam_invite()
             if (g_cppNetOff)
                 x0::log("steam.invite ok=0 why=cpp_net_off");
             else if (g_resolved == steam::Net::eos)
-                x0::log("steam.invite ok=0 why=eos_unimplemented");
+                eosInvite = true;
             else if (g_resolved == steam::Net::ip)
                 x0::log("steam.invite ok=0 why=no_steam_sdk");
             else
                 x0::log("steam.invite ok=0 why=unavailable");
-            return;
+            if (!eosInvite)
+                return;
         }
-        l = g_link;
+        else
+            l = g_link;
+    }
+    if (eosInvite)
+    {
+        nola_eos_c_invite_copy();
+        return;
     }
     if (!l->hosting() && x0_session_mode() == 0 && x0::fi("hostdefault", 1) == 1)
     {
         std::string msg = nola_text::tx(nola_text::T::steam_invite_need_world);
         x0::log("steam.invite ok=0 why=need_world");
-        x0::ui_msg("nola", msg, 6);
+        x0::ui_msg("nola_clip", msg, 6);
+        return;
+    }
+    if (x0::is_host() && !s2m_ls_host_up())
+    {
+        std::string msg = nola_text::tx(nola_text::T::steam_invite_need_world);
+        x0::log("steam.invite ok=0 why=host_loading");
+        x0::ui_msg("nola_clip", msg, 6);
         return;
     }
     l->invite();
+}
+
+void steam_restart()
+{
+    restart();
+}
+
+bool steam_proxy_active()
+{
+    bool check_eos = false;
+    {
+        std::lock_guard<std::mutex> g(g_smu);
+        if (g_cppNetOff || g_failed)
+            return false;
+        if (g_resolved == steam::Net::steam)
+            return g_link && g_link->running();
+        check_eos = (g_resolved == steam::Net::eos);
+    }
+    return check_eos && nola_eos_c_proxy_active() != 0;
 }
 
 std::string steam_status()
 {
     std::lock_guard<std::mutex> g(g_smu);
     return status_locked();
+}
+
+std::string steam_persona_name()
+{
+    std::lock_guard<std::mutex> g(g_smu);
+    if (g_cppNetOff || g_failed || !g_link || !g_link->ready())
+        return {};
+    return g_personaName;
 }
 
 namespace
@@ -453,6 +716,7 @@ void apply_host()
         return;
     steam::HostOpts o = host_opts();
     std::lock_guard<std::mutex> g(g_smu);
+    g_hostReady = o.ready;
     if (g_link && g_link->running() && g_link->hosting())
         g_link->host_open(o);
 }
@@ -494,3 +758,11 @@ void reg_init()
 ::x0::ModReg g_reg(::x0::Mod::x0, "steam", &reg_init);
 } // namespace
 } // namespace s2r
+
+extern "C" void nola_steam_c_emit_note(const void *p)
+{
+    if (!p)
+        return;
+    const auto &n = *static_cast<const s2r::SteamNote *>(p);
+    s2r::note(n);
+}

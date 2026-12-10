@@ -21,6 +21,10 @@ struct FakeBackend
                 int max);
     int (*friends)(void *ctx, uint64_t user, uint64_t *out, int max);
     bool (*friend_game)(void *ctx, uint64_t user, uint64_t *game, uint64_t *lobby);
+    int (*friend_state)(void *ctx, uint64_t user);
+    const char *(*player_nick)(void *ctx, uint64_t user);
+    bool (*req_lobby_data)(void *ctx, uint64_t lobby);
+    bool (*invite_user)(void *ctx, uint64_t user, uint64_t lobby, uint64_t target);
 };
 
 struct FakeCounters

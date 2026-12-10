@@ -28,7 +28,7 @@ One row for every file the DLL reads or writes:
 
 ## Developer & diagnostic features (unified GPLv3 build)
 
-There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic tools (`flightrec`, `hotreload`, `devinv`, `devwh`, `devstate`, `s2x_data\` loose overrides, console commands) are compiled into the single DLL and **safe-off by default** in `data/flags.tsv`.
+There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic tools (`flightrec`, `hotreload`, `devinv`, `devwh`, `devstate`, `s2x_data\` loose overrides, console commands) are compiled into the single DLL and **safe-off by default** in `data/flags.tsv` (while runtime performance helpers like `logasync=1` stay enabled cleanly). Shipping `nola_dist` builds enable LTO; `--fast` dev builds auto-disable LTO when linking via `lld-link`.
 
 ## Regenerating tables & pak for a new game patch
 

@@ -34,7 +34,7 @@
 #include <thread>
 #include "s2m_oodle.h"
 #include "s2m_wsplice.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
@@ -481,6 +481,7 @@ struct HostWorker
     bool shutdownRegistered = false;
     bool hostQueued = false;
     int lastHostKh = -999999;
+    std::atomic<int> latestHostKh{-1};
     std::string hostSt = host_status(JoinHostStatus::Idle);
     uint64_t wpNextSeq = 0;
     uint64_t wpEvictedSeq = 0;
@@ -534,6 +535,9 @@ static auto worker_loop() -> void
             std::lock_guard<std::mutex> lk(w.mu);
             w.hostSt = std::move(st);
             w.hostQueued = false;
+            if (w.hostSt == host_status(JoinHostStatus::Refused, "host must save") &&
+                w.latestHostKh.load(std::memory_order_acquire) >= 0)
+                w.lastHostKh = -999999;
             ++w.hostRuns;
             w.hostLastMs = ms;
             if (ms > w.hostMaxMs)
@@ -636,6 +640,7 @@ static auto host_tick(const std::wstring &br, int kh, double nowS) -> std::strin
     return g_hostSt;
 #else
     HostWorker &w = worker();
+    w.latestHostKh.store(kh, std::memory_order_release);
     std::string cur;
     bool wantEnqueue = false;
     {
@@ -721,15 +726,61 @@ static auto drop_old_request(const std::wstring &br) -> void
     if (DeleteFileW(p.c_str()))
         note_async("join.req act=drop_stale req=" + lf_q(req));
 }
+static auto parse_sx_req_line(const std::string &line, std::string &reqId, uint64_t &hash, long long &size,
+                              std::string &sha256) -> bool
+{
+    reqId.clear();
+    hash = 0;
+    size = -1;
+    sha256.clear();
+    size_t sp = line.find(' ');
+    reqId = sp == std::string::npos ? line : line.substr(0, sp);
+    if (!tok_ok(reqId))
+        return false;
+    if (sp == std::string::npos)
+        return true;
+    std::string rest = line.substr(sp);
+    std::string hs = s2m_wpkg::field(rest, "hash");
+    std::string ss = s2m_wpkg::field(rest, "size");
+    std::string sh = s2m_wpkg::field(rest, "sha256");
+    if (!hs.empty() && !ss.empty())
+    {
+        char *endH = nullptr;
+        char *endS = nullptr;
+        unsigned long long hv = std::strtoull(hs.c_str(), &endH, 16);
+        long long sv = std::strtoll(ss.c_str(), &endS, 10);
+        if (endH == hs.c_str() + hs.size() && endS == ss.c_str() + ss.size() && sv > 0)
+        {
+            hash = (uint64_t)hv;
+            size = sv;
+        }
+    }
+    if (sh.size() == 64 && tok_ok(sh))
+        sha256 = sh;
+    return true;
+}
+static auto host_kh_blocked(int kh) -> bool
+{
+#ifdef S2N_JOIN_TEST
+    return kh < 0;
+#else
+    return kh < 0 || worker().latestHostKh.load(std::memory_order_acquire) < 0;
+#endif
+}
 static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std::string
 {
     drop_old_request(br);
-    std::string req = first_line(br + L"sx_req.txt");
-    if (req.empty())
+    if (host_kh_blocked(kh))
+        return host_status(JoinHostStatus::Refused, "host must save");
+    std::string rawReq = first_line(br + L"sx_req.txt");
+    if (rawReq.empty())
         return host_status(JoinHostStatus::Idle);
-    if (!tok_ok(req))
+    std::string req, wantSha;
+    uint64_t wantHash = 0;
+    long long wantSize = -1;
+    if (!parse_sx_req_line(rawReq, req, wantHash, wantSize, wantSha))
         return host_status(JoinHostStatus::InvalidRequest);
-    if (req == g_packed)
+    if (rawReq == g_packed)
         return host_status(JoinHostStatus::Served, req);
     if (s2m_wpkg::is_world_id(req))
     {
@@ -745,8 +796,10 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
         }
         std::string log, out, err;
         s2m_wpkg::Frozen f;
+        bool wasHit = false;
         read_file(br + L"quest_log.txt", log);
-        if (!s2m_wpkg::pack_world(br, req, log, std::string(), out, f, err, hostPos))
+        if (!s2m_wpkg::pack_world_or_hit(br, req, log, std::string(), wantHash, wantSize, wantSha, out, f, wasHit, err,
+                                         hostPos))
         {
             if (g_refused != req)
             {
@@ -755,12 +808,14 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
             }
             return host_status(JoinHostStatus::WorldRefused, err);
         }
+        if (host_kh_blocked(kh))
+            return host_status(JoinHostStatus::Refused, "host must save");
         if (!write_cache_atomic(br + L"sx_out.pkg", out))
         {
             note_async(nola::LogLevel::Warn, "join.world ok=0 why=write_fail req=" + lf_q(req));
             return host_status(JoinHostStatus::WriteError);
         }
-        g_packed = req;
+        g_packed = rawReq;
         std::string hposLog;
         if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
         {
@@ -770,7 +825,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
         }
         note_async("join.world ok=1 req=" + lf_q(req) + " save=" + f.guid.substr(0, 8) + " hs=" + std::to_string(f.hs) +
                    " kh=" + std::to_string(f.kh) + " cid=" + (f.cid.empty() ? "-" : f.cid) +
-                   " bytes=" + std::to_string(f.size) + hposLog);
+                   " bytes=" + std::to_string(f.size) + (wasHit ? " cache_hit=1" : "") + hposLog);
         return host_status(JoinHostStatus::PackedWorld, req);
     }
     if (kh < 0)
@@ -822,12 +877,14 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
         k.hostPos[1] = hostPos[1];
         k.hostPos[2] = hostPos[2];
     }
+    if (host_kh_blocked(kh))
+        return host_status(JoinHostStatus::Refused, "host must save");
     if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k)))
     {
         note_async(nola::LogLevel::Warn, "join.pack ok=0 why=write_fail req=" + lf_q(req));
         return host_status(JoinHostStatus::WriteError);
     }
-    g_packed = req;
+    g_packed = rawReq;
     note_async("join.pack ok=1 req=" + lf_q(req) + " save=" + k.guid.substr(0, 8) + " kh=" + std::to_string(kh) +
                " cid=" + (k.cid.empty() ? "-" : k.cid) + " bytes=" + std::to_string(k.data.size()));
     return host_status(JoinHostStatus::Packaged, req);
@@ -887,6 +944,7 @@ static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::stri
         return false;
     }
     uint64_t h = fnv64(d.data(), d.size());
+    std::string sha = s2m_wpkg::sha256_hex(d);
     if (!write_cache_atomic(brs + L"wp_host.sav", d))
     {
         err = "wp_host.sav not written";
@@ -926,7 +984,7 @@ static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::stri
         DeleteFileW((brs + L"wp_host_camp.sav").c_str());
     std::string hd = "#S2WP 1 guid=" + guid + " kh=" + std::to_string(kh) + " hs=" + std::to_string(hs) +
                      " cid=" + (cid.empty() ? std::string("-") : cid) + " size=" + std::to_string((long long)d.size()) +
-                     " hash=" + hex16(h);
+                     " hash=" + hex16(h) + " sha256=" + sha;
     if (newest.size() == 32 && tok_ok(newest))
         hd += " newest=" + newest;
     if (campSize > 0)
@@ -980,6 +1038,17 @@ static auto install(const std::wstring &br, const std::string &id, std::string &
         err = "package of another request (" + k.id + ")";
         return false;
     }
+    const bool wasHit = k.hit;
+    if (wasHit && !s2m_wpkg::fulfill_cached(br, k, err))
+    {
+        std::wstring brs = br;
+        if (!brs.empty() && brs.back() != L'\\' && brs.back() != L'/')
+            brs += L'\\';
+        DeleteFileW((brs + L"wp_cache.txt").c_str());
+        DeleteFileW((brs + L"wp_cache.sav").c_str());
+        DeleteFileW((brs + L"wp_cache_camp.sav").c_str());
+        return false;
+    }
     std::wstring dd = data_dir();
     guid = newest_guid(dd);
     if (guid.empty())
@@ -1019,6 +1088,11 @@ static auto install(const std::wstring &br, const std::string &id, std::string &
     }
     kh = k.kh;
     cid = k.cid;
+    if (!wasHit && k.hs >= 0)
+    {
+        std::string ce;
+        s2m_wpkg::cache_save(br, k, ce);
+    }
     note("join.install ok=1 save=" + guid.substr(0, 8) + " host_save=" + k.guid.substr(0, 8) +
          " kh=" + std::to_string(kh) + " cid=" + (cid.empty() ? "-" : cid) + " bytes=" + std::to_string(k.data.size()));
     return true;

@@ -195,6 +195,8 @@ struct Engine::Impl
     std::map<std::string, std::set<std::string>> offk;
 
     std::unordered_set<uint64_t> off;
+    std::unordered_map<uint64_t, Vec3> off_pos;
+    double npc_toast_at = -1e9;
 
     bool led_loaded = false;
     std::map<std::string, int64_t> led_n, led_u;
@@ -870,6 +872,7 @@ struct Engine::Impl
         }
         int gone = (int)off.size();
         off.clear();
+        off_pos.clear();
         x0::log(sf("lock.blk_free why=%s restored=%d gone=%d", lf_q(why).c_str(), n, gone));
     }
 
@@ -903,10 +906,15 @@ struct Engine::Impl
                 {
                     W.set_active(s.comp, true);
                     off.erase(s.addr);
+                    off_pos.erase(s.addr);
                     ++back;
                 }
-                else if (s.active)
-                    W.set_active(s.comp, false);
+                else
+                {
+                    off_pos[s.addr] = s.pos;
+                    if (s.active)
+                        W.set_active(s.comp, false);
+                }
                 continue;
             }
             if (!s.alive || s.is_local || s.own)
@@ -921,6 +929,7 @@ struct Engine::Impl
                 continue;
             W.set_active(s.comp, false);
             off.insert(s.addr);
+            off_pos[s.addr] = s.pos;
             ++n;
             lg_note('N', s.ref);
         }
@@ -1104,7 +1113,7 @@ struct Engine::Impl
             wv = x0::Val::I(8);
         std::string first = wv.str();
         std::string second = wv.k == x0::Val::i ? std::to_string(wv.iv + 25) : x0::Val::F(wv.num() + 25).str();
-        lg_scan(fint("ldsave", 1) >= 2, sf("pawn%d_+%ss", led_loads, (!led_passes.empty() ? first : second).c_str()));
+        lg_scan(fint("ldsave", 1) >= 1, sf("pawn%d_+%ss", led_loads, (!led_passes.empty() ? first : second).c_str()));
     }
 
     bool guid_cand_match(const Ref &best, const std::string &hex)
@@ -1494,19 +1503,87 @@ struct Engine::Impl
         kc.clear();
         ch_log_at.clear();
         offk.clear();
+        reload_ledger();
+        g_mq = MqSeen{};
+    }
+
+    void reload_ledger()
+    {
+        led_loaded = false;
+        led_n.clear();
+        led_u.clear();
         led_has_addr = false;
         led_addr = 0;
         led_passes.clear();
-        g_mq = MqSeen{};
+    }
+
+    bool ld_blk_aim_hit(const Vec3 &origin, const Vec3 &dir, const Vec3 *pawn_pos, double now)
+    {
+        if (off.empty() || now - npc_toast_at < 3.0)
+            return false;
+        const double dirXy = std::hypot(dir.x, dir.y);
+        for (uint64_t addr : off)
+        {
+            auto it = off_pos.find(addr);
+            if (it == off_pos.end())
+                continue;
+            const Vec3 &pos = it->second;
+            if (pawn_pos)
+            {
+                const double pdx = pos.x - pawn_pos->x;
+                const double pdy = pos.y - pawn_pos->y;
+                const double pdz = pos.z - pawn_pos->z;
+                if (pdx * pdx + pdy * pdy + pdz * pdz > 450.0 * 450.0)
+                    continue;
+            }
+            const double dx = pos.x - origin.x;
+            const double dy = pos.y - origin.y;
+            const double dz = pos.z - origin.z;
+            const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 1.0 || len > 450.0)
+                continue;
+            const double dot3 = (dx * dir.x + dy * dir.y + dz * dir.z) / len;
+            const double xy = std::hypot(dx, dy);
+            const double dot2 = (xy > 1.0 && dirXy > 0.1) ? (dx * dir.x + dy * dir.y) / (xy * dirXy) : dot3;
+            if (dot3 >= 0.82 || (dot2 >= 0.90 && std::fabs(dz) <= 220.0))
+            {
+                npc_toast_at = now;
+                return true;
+            }
+        }
+        return false;
     }
 };
 
 namespace detail
 {
+namespace
+{
+using AimHitFn = std::function<bool(const x0::Vec3 &, const x0::Vec3 &, const x0::Vec3 *, double)>;
+std::unordered_map<const Engine *, AimHitFn> &engine_aim_fns()
+{
+    static auto *m = new std::unordered_map<const Engine *, AimHitFn>();
+    return *m;
+}
+} // namespace
+
 Engine::Engine(World &w) : p_(new Impl(w))
 {
+    Impl *impl = p_.get();
+    engine_aim_fns()[this] = [impl](const x0::Vec3 &o, const x0::Vec3 &d, const x0::Vec3 *p, double now) {
+        return impl->ld_blk_aim_hit(o, d, p, now);
+    };
 }
-Engine::~Engine() = default;
+Engine::~Engine()
+{
+    engine_aim_fns().erase(this);
+}
+bool ld_blk_aim_hit(Engine &eng, const x0::Vec3 &origin, const x0::Vec3 &dir, const x0::Vec3 *pawn_pos, double now)
+{
+    auto &m = engine_aim_fns();
+    auto it = m.find(&eng);
+    return it != m.end() && it->second(origin, dir, pawn_pos, now);
+}
 void Engine::vend_trade_tick()
 {
     p_->vend_trade_tick();
@@ -1609,6 +1686,10 @@ void Engine::set_beds_probe(std::function<bool()> fn)
 void Engine::role_changed()
 {
     p_->role_changed();
+}
+void Engine::reload_ledger()
+{
+    p_->reload_ledger();
 }
 void bind(Engine *e)
 {
@@ -1778,6 +1859,11 @@ std::string story_guid(const Ref &npc)
         return {};
     }
 }
+void reload_ledger()
+{
+    if (live())
+        g_eng->reload_ledger();
+}
 } // namespace s2m_lock
 
 #ifndef S2M_LOCK_TEST
@@ -1785,6 +1871,7 @@ std::string story_guid(const Ref &npc)
 #include "s2m_ixtap.h"
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
+#include "s2m_text.h"
 #include "s2x_extern.h"
 bool s2m_travel_frozen();
 bool s2m_travel_remote_cine();
@@ -2319,12 +2406,36 @@ X0_MODULE(lock)
         s2m_lock::g_world.vw_at_ = -99;
         s2m_lock::g_vtd.active = false;
     });
-    x0::every(Mod::lock, "vendTrade", Rate::t100, [] { s2m_lock::g_engine->vend_trade_tick(); });
-    x0::every(Mod::lock, "vendTapDiag", Rate::t100, [] { s2m_lock::vend_tap_diag_tick(); });
-    x0::every(Mod::lock, "ldTick", Rate::t100, [] { s2m_lock::g_engine->ld_tick(); });
+    x0::every(Mod::lock, "vendTrade", Rate::t250, [] { s2m_lock::g_engine->vend_trade_tick(); });
+    x0::every(Mod::lock, "vendTapDiag", Rate::t250, [] { s2m_lock::vend_tap_diag_tick(); });
+    x0::every(Mod::lock, "ldTick", Rate::t250, [] { s2m_lock::g_engine->ld_tick(); });
     x0::every(Mod::lock, "chUse", Rate::t1000, [] { s2m_lock::g_engine->ch_use_tick(); });
     x0::every(Mod::lock, "ldBlk", Rate::t1000, [] { s2m_lock::g_engine->ld_blk_tick(); });
     x0::every(Mod::lock, "ldSave", Rate::t1000, [] { s2m_lock::g_engine->lg_tick(); });
+    x0::key(Mod::lock, 'F', [] {
+        if (!s2m_lock::g_engine || s2m_lock::dialog_on_screen(0.05))
+            return;
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref cm;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "PlayerCameraManager", cm) || !cm.valid())
+            return;
+        x0::Vec3 o, lp;
+        x0::Rot r;
+        x0::Call cl(cm, L"GetCameraLocation");
+        if (!cl.run() || !cl.rv(o))
+            return;
+        x0::Call cr(cm, L"GetCameraRotation");
+        if (!cr.run() || !cr.rr(r))
+            return;
+        constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+        const double cp = std::cos(r.pitch * kDeg2Rad);
+        const double yw = r.yaw * kDeg2Rad;
+        const x0::Vec3 dir{cp * std::cos(yw), cp * std::sin(yw), std::sin(r.pitch * kDeg2Rad)};
+        uint64_t la = 0;
+        const bool hasLp = s2m_lock::g_world.local_pawn(la, lp);
+        if (s2m_lock::detail::ld_blk_aim_hit(*s2m_lock::g_engine, o, dir, hasLp ? &lp : nullptr, x0::now()))
+            x0::ui_msg("lock_npc", nola_text::tx(nola_text::T::npc_in_use), 3.0);
+    });
     x0::own_tag(Mod::lock, "LK", [] { return s2m_lock::g_engine->ld_out(); });
     x0::own_tag(Mod::lock, "LO", [] { return s2m_lock::g_engine->lo_out(); });
     x0::iface().story_locked = [] { return s2m_lock::peer_leads(); };

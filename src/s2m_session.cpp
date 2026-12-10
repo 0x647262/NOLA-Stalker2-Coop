@@ -241,7 +241,7 @@ std::string modDiff(const std::string &mine, const std::string &there)
     add("there_only", gone);
     add("changed", changed);
     if (o.empty())
-        return trunc ? "mode=summary truncated=1 match=1" : std::string();
+        return trunc ? "mode=summary truncated=1 prefix_match=1" : std::string();
     return std::string("mode=") + (ga ? "summary" : "files") + (trunc ? " truncated=1" : "") + o;
 }
 
@@ -286,9 +286,32 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
     const bool primary = (v == 0);
     const int pid = primary ? 0 : env.viewPid(v);
     const double silentSec = env.fnum("peersilent", 10);
+    const double dt = (P.lastTick > -1e8) ? (now - P.lastTick) : 0.0;
+    P.lastTick = now;
+    const std::string loadScr = primary ? std::string("s2m_session_wait_load") : fmt("s2m_session_wait_load_v%d", v);
     bool fresh = have && !r.left && (now - r.recv) < silentSec;
     if (!fresh)
     {
+        const double rxAge = env.viewLastRxAge(v);
+        const bool transportAlive = (rxAge >= 0.0 && rxAge < silentSec) || env.sxBusy();
+        const bool localStall = dt > silentSec * 0.5;
+        if (P.state == "up" && !r.left && (transportAlive || localStall))
+        {
+            if (!P.loading)
+            {
+                P.loading = true;
+                env.log(fmt("session.peer_loading pid=%d view=%d rx_age=%.1f sx_busy=%d dt=%.1f",
+                            primary ? env.viewPid(0) : pid, v, rxAge, env.sxBusy() ? 1 : 0, dt));
+            }
+            env.screen(loadScr.c_str(), tx((!env.host() && primary) ? T::sess_wait_host_load : T::sess_wait_peer_load),
+                       0);
+            return;
+        }
+        if (P.loading)
+        {
+            P.loading = false;
+            env.screenClear(loadScr.c_str());
+        }
         if (P.state == "up")
         {
             P.state = "silent";
@@ -363,6 +386,12 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
         nonce = f[4];
     }
     std::string id = r.sid + "/" + (P.helloOk ? nonce : "nil");
+    if (P.loading)
+    {
+        P.loading = false;
+        env.screenClear(loadScr.c_str());
+        env.log(fmt("session.peer_loaded pid=%d view=%d", primary ? env.viewPid(0) : pid, v));
+    }
     std::string was = P.state;
     if (was != "up")
     {
@@ -383,7 +412,8 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
                 env.screen(scr, nola_text::fmt(T::sess_view_back, {{"pid", std::to_string(pid)}}), 6);
         }
     }
-    auto nz = [&](const std::string &s) { return P.helloOk ? s : std::string("nil"); };
+    auto nz = [&](const std::string &s) { return (P.helloOk && !s.empty()) ? s : std::string("nil"); };
+    auto nzRaw = [](const std::string &s) { return s.empty() ? std::string("nil") : s; };
     if (!P.hasId || id != P.id)
     {
         bool first = !P.hasId;
@@ -397,6 +427,7 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
         P.diff = diff;
         P.manifest = r.manifest;
         P.detail = r.detail;
+        P.name.clear();
         P.detailChecked = false;
         P.modWarned = false;
         P.sessAt = now;
@@ -405,9 +436,22 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
         P.warned = false;
         if (primary)
             env.onNewSession();
-        env.log(fmt("session.peer_session pid=%d view=%d n=%d relaunch=%d role=%s mod=%s core=%s diff=%s id=%s",
+        env.log(fmt("session.peer_session pid=%d view=%d n=%d relaunch=%d role=%s mod=%s core=%s diff=%s id=%s "
+                    "self_id=%s peer_id=%s",
                     primary ? env.viewPid(0) : pid, v, P.sessions, first ? 0 : 1, nz(role).c_str(), nz(mod).c_str(),
-                    nz(core).c_str(), nz(diff).c_str(), lfQuote(id).c_str()));
+                    nz(core).c_str(), nz(diff).c_str(), lfQuote(id).c_str(), nzRaw(env.myNonce()).c_str(),
+                    nz(nonce).c_str()));
+    }
+    std::string nmRaw;
+    if (env.x1partView(v, "NM", nmRaw) && !nmRaw.empty())
+    {
+        std::string nm = sanitize_player_name(pct_decode(nmRaw), 48);
+        if (!nm.empty() && nm != P.name)
+        {
+            P.name = std::move(nm);
+            env.log(fmt("session.peer_name pid=%d view=%d name=%s", primary ? env.viewPid(0) : pid, v,
+                        lfQuote(P.name).c_str()));
+        }
     }
     const std::string who = fmt("pid=%d view=%d", primary ? env.viewPid(0) : pid, v);
     if (!P.warned)
@@ -508,7 +552,8 @@ const char *Session::kHcKeys =
     "sharedstash artsync artperplayer idrop qshare "
     "emsync cine doors dobj dobjgen dobjfx ien ientab ienprompt ienanim ienlamp ienhatch ientoggle lockbrk anomsync "
     "vendmir vendone "
-    "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait downgod downdie reviveitem "
+    "lifeguard downhp downsecs revivehp reviveheal reviveradius revivesecs revwait revholdsecs downgod downdie "
+    "reviveitem "
     "reviveextra bothdie lifegod bothdown dieload nopause ftfollow sleepsync sleepmode difficulty friendlyfire ffscale "
     "modstrict vaultmodsub vaultmodsub_deny";
 
@@ -771,6 +816,7 @@ void Session::viewsTick()
             if (P.state != "none")
             {
                 env_.screenClear(scr.c_str());
+                env_.screenClear(fmt("s2m_session_wait_load_v%d", v).c_str());
                 P = Peer{};
             }
             continue;
@@ -809,16 +855,33 @@ std::string Session::outManifestDetail()
         mdWasOn_ = false;
         log(fmt("session.mh_burst act=arm total_tx=%d pulses=%d", mdTxCount_, mdPulseCount_));
     }
+    bool anyActive = false;
+    bool allChecked = true;
+    auto checkPeer = [&](const Peer &p) {
+        if (p.state == "up")
+        {
+            anyActive = true;
+            if (!p.detailChecked)
+                allChecked = false;
+        }
+    };
+    checkPeer(peer_);
+    for (int v = 1; v < env_.views() && v < kViews; ++v)
+        checkPeer(vpeer_[v]);
+    const bool suppressPeriodic = anyActive && allChecked;
     const double dt = now - mdBurstStart_;
     const bool burst = dt >= 0.0 && ((dt < 0.20) || (dt >= 1.0 && dt < 1.20) || (dt >= 2.0 && dt < 2.20));
     bool periodic = false;
     if (now >= mdNext_)
     {
-        mdPeriodicUntil_ = now + 0.20;
         mdNext_ = now + 30.0;
-        periodic = true;
+        if (!suppressPeriodic)
+        {
+            mdPeriodicUntil_ = now + 0.20;
+            periodic = true;
+        }
     }
-    else if (now < mdPeriodicUntil_)
+    else if (now < mdPeriodicUntil_ && !suppressPeriodic)
     {
         periodic = true;
     }
@@ -1217,10 +1280,90 @@ bool Session::emResumeManual()
     return ok;
 }
 
+std::string Session::localNameSource() const
+{
+    if (!sanitize_player_name(env_.customName(), 48).empty())
+        return "custom";
+    if (!sanitize_player_name(env_.steamName(), 48).empty())
+        return "steam";
+    return "default";
+}
+
+std::string Session::localName() const
+{
+    std::string c = sanitize_player_name(env_.customName(), 48);
+    if (!c.empty())
+        return c;
+    std::string s = sanitize_player_name(env_.steamName(), 48);
+    if (!s.empty())
+        return s;
+    return default_player_name(env_.myPid(), env_.nameSeed());
+}
+
+std::string Session::outName() const
+{
+    return pct_encode(localName(), 192);
+}
+
+std::string Session::peerName(int view) const
+{
+    if (view == 0)
+        return peer_.state == "none" ? std::string() : peer_.name;
+    if (view > 0 && view < kViews)
+        return vpeer_[view].state == "none" ? std::string() : vpeer_[view].name;
+    return {};
+}
+
 std::string Session::status() const
 {
-    return fmt("session peer=%s em paused=%d hold=%d ron=%d retries=%d wt_back_blk=%d mh_tx=%d", peer_.state.c_str(),
-               em_.paused ? 1 : 0, em_.saveHold ? 1 : 0, em_.ron ? 1 : 0, em_.pauseRetries, wtBackBlk_, mdTxCount_);
+    return fmt("session peer=%s name=%s em paused=%d hold=%d ron=%d retries=%d wt_back_blk=%d mh_tx=%d",
+               peer_.state.c_str(), lfQuote(localName()).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0,
+               em_.ron ? 1 : 0, em_.pauseRetries, wtBackBlk_, mdTxCount_);
+}
+
+std::string Session::modStatus() const
+{
+    const std::string mine = env_.modManifest();
+    const std::string detail = env_.modDetail();
+    const std::string pak = env_.overlayPakSig();
+    const std::string bins = env_.binMods();
+    const bool strict = env_.fnum("modstrict", 0) == 1;
+    std::string out = "NOLA mods:\n";
+    out += "  manifest: " + (mine.empty() ? std::string("scanning/none") : mine) +
+           " modstrict=" + (strict ? "1" : "0") + " pak_sig=" + (pak.empty() ? std::string("none") : pak) +
+           " bin_mods=" + (bins.empty() ? std::string("none") : bins);
+    bool anyPeer = false;
+    auto addPeer = [&](int view, const Peer &p) {
+        if (p.state == "none")
+            return;
+        anyPeer = true;
+        const int pid = env_.viewPid(view);
+        const std::string pnm = p.name.empty() ? ("pid" + std::to_string(pid)) : p.name;
+        std::string st;
+        if (p.loopback)
+            st = "loopback";
+        else if (p.manifest.empty())
+            st = "no_manifest";
+        else if (mine.empty())
+            st = "local_pending";
+        else if (p.manifest == mine)
+            st = "match";
+        else if (!p.detail.empty() && !detail.empty())
+        {
+            std::string d = modDiff(detail, p.detail);
+            st = d.empty() ? "mismatch" : ("mismatch(" + d + ")");
+        }
+        else
+            st = "mismatch(no_detail)";
+        out += "\n  peer pid=" + std::to_string(pid) + " " + lfQuote(pnm) + " state=" + p.state + " " + st +
+               " manifest=" + (p.manifest.empty() ? std::string("none") : p.manifest);
+    };
+    addPeer(0, peer_);
+    for (int v = 1; v < env_.views() && v < kViews; ++v)
+        addPeer(v, vpeer_[v]);
+    if (!anyPeer)
+        out += "\n  peers: none";
+    return out;
 }
 
 std::string Session::outEm()
@@ -1888,6 +2031,11 @@ void Session::slAsk(double now, const std::string &key, int seq, long long ts, s
     f.phase = "start";
     slAnswer(f, 'Y', now);
     bool ok = env_.cmdStartSleep();
+    if (ok && !f.toastShown)
+    {
+        f.toastShown = true;
+        env_.screen("s2m_session_sleep", tx(T::sleep_synced), 4.5);
+    }
     log(fmt("session.sleep_req ok=%d act=start_sleep mode=1 seq=%d cmd=XStartSleep", ok ? 1 : 0, seq));
 }
 
@@ -2093,7 +2241,16 @@ void Session::sleepStep()
         if (c)
         {
             if (S.pre.valid && c->gs - S.pre.c.gs > (now - S.pre.at) + 300)
+            {
                 S.jumpAt = now;
+                if (!env_.host() && S.fol && S.fol->virt && !S.fol->nat && !S.fol->wfJump)
+                {
+                    S.fol->wfJump = true;
+                    const bool wf = env_.applyWeirdFlowerWakeEffect();
+                    log(fmt("session.sleep_follow act=virt_jump role=client seq=%d weird_flower=%d", S.fol->seq,
+                            wf ? 1 : 0));
+                }
+            }
             S.prePrev = S.pre;
             S.pre.valid = true;
             S.pre.c = *c;
@@ -2111,6 +2268,11 @@ void Session::sleepStep()
                 log(fmt("session.sleep_follow act=native_after_virt seq=%d", Fo->seq));
             Fo->phase = "sleep";
             Fo->nat = now;
+            if (!Fo->toastShown)
+            {
+                Fo->toastShown = true;
+                env_.screen("s2m_session_sleep", tx(T::sleep_synced), 4.5);
+            }
             slAnswer(*Fo, 'Y', now);
             log(fmt("session.sleep_follow act=native_start seq=%d dt_s=%.1f", Fo->seq, now - Fo->t0));
         }
@@ -2211,8 +2373,14 @@ void Session::sleepStep()
                 Fo.phase = "done";
                 Fo.doneAt = now;
                 S.coolUntil = now + F("sleepcool", 30);
+                const bool wf = env_.applyWeirdFlowerWakeEffect();
+                if (!Fo.toastShown)
+                {
+                    Fo.toastShown = true;
+                    env_.screen("s2m_session_sleep", tx(T::sleep_synced), 4.5);
+                }
                 slAnswer(Fo, 'D', now);
-                log(fmt("session.sleep_follow act=virt_done role=client seq=%d", Fo.seq));
+                log(fmt("session.sleep_follow act=virt_done role=client seq=%d weird_flower=%d", Fo.seq, wf ? 1 : 0));
             }
             else if (Fo.h)
             {
@@ -2224,9 +2392,15 @@ void Session::sleepStep()
                 Fo.phase = "done";
                 Fo.doneAt = now;
                 S.coolUntil = now + F("sleepcool", 30);
+                const bool wf = ok && env_.applyWeirdFlowerWakeEffect();
+                if (!Fo.toastShown)
+                {
+                    Fo.toastShown = true;
+                    env_.screen("s2m_session_sleep", tx(T::sleep_synced), 4.5);
+                }
                 slAnswer(Fo, 'D', now);
-                log(fmt("session.sleep_follow act=virt_done role=host ok=%d seq=%d hours=%.2f %s", ok ? 1 : 0, Fo.seq,
-                        *Fo.h, how.c_str()));
+                log(fmt("session.sleep_follow act=virt_done role=host ok=%d seq=%d hours=%.2f %s weird_flower=%d",
+                        ok ? 1 : 0, Fo.seq, *Fo.h, how.c_str(), wf ? 1 : 0));
             }
             else if (now - Fo.t0 > cap)
             {
@@ -2374,20 +2548,6 @@ std::string Session::outHc()
     if (!forced && cur == hc_.lastSent && now - hc_.lastSentAt < keyGap)
     {
         ++hc_.omitN;
-        if (nola::diag::enabled() && now - hc_.logAt >= 1.0)
-        {
-            hc_.logAt = now;
-            long long st = 0;
-            const bool hasSt = sentinelLocal(env_.wallMs(), st);
-            char b[220];
-            if (hasSt)
-                std::snprintf(b, sizeof b, "session.hc_tx act=omit len_b=%zu omit_s=%.1f key_gap_s=%.1f st=%lld",
-                              cur.size(), now - hc_.lastSentAt, keyGap, st);
-            else
-                std::snprintf(b, sizeof b, "session.hc_tx act=omit len_b=%zu omit_s=%.1f key_gap_s=%.1f", cur.size(),
-                              now - hc_.lastSentAt, keyGap);
-            env_.log(nola::LogLevel::Debug, b);
-        }
         return {};
     }
     const bool initial = hc_.lastSent.empty();
@@ -2399,8 +2559,11 @@ std::string Session::outHc()
     if (hc_.omitN || forced || changed)
     {
         const bool important = initial || changed;
-        if (important || nola::diag::enabled())
+        const bool steadyKeyframe = !important && !forced;
+        if (important || (nola::diag::enabled() && (!steadyKeyframe || now - hc_.logAt >= 30.0)))
         {
+            if (steadyKeyframe)
+                hc_.logAt = now;
             const char *reason = initial ? "initial" : (changed ? "changed" : (forced ? "session" : "keyframe"));
             long long st = 0;
             const bool hasSt = sentinelLocal(env_.wallMs(), st);
@@ -3002,7 +3165,7 @@ void Session::hcTick()
     }
     if (!got)
     {
-        if (peer_.state == "up" && peer_.live != -1 && !peer_.loopback)
+        if (peer_.state == "up" && peer_.live == 1 && !peer_.loopback)
         {
             if (!H.noAt)
                 H.noAt = now;

@@ -108,6 +108,9 @@ def decide_quest_pak_rebuild(
     repak: str | None = None,
     list_pak_fn=None,
     touched_subtables: list[str] | None = None,
+    quest_vanilla_mutated: bool | None = None,
+    extra_meta_dirs: list[str] | None = None,
+    read_pak_file_fn=None,
 ) -> tuple[bool, list[str], list[str]]:
     """Decide whether zzzzzz_Nola_P.pak must be rebuilt.
 
@@ -119,17 +122,31 @@ def decide_quest_pak_rebuild(
     if mod_quests_files:
         reasons.append(f"mod_quests.txt found ({len(mod_quests_files)} file(s))")
 
-    quest_paks: list[str] = []
-    if touched_subtables is not None and "QuestNodePrototypes" in touched_subtables:
-        reasons.append("QuestNodePrototypes overridden in mod overlay")
-    if touched_subtables is None or list_pak_fn is not None:
-        quest_paks = inspect_paks_for_quest_overrides(
-            mods_dir, repak=repak, list_pak_fn=list_pak_fn
-        )
-        if quest_paks:
-            reasons.append(
-                "QuestNodePrototypes overridden in: " + ", ".join(quest_paks)
+    meta_mirror, _ = gen_pak.resolve_mod_meta_quests(
+        mod_data_dir=mod_data_dir,
+        extra_meta_dirs=extra_meta_dirs,
+        mods_dir=mods_dir,
+        repak=repak,
+        list_pak_fn=list_pak_fn,
+        read_pak_file_fn=read_pak_file_fn,
+    )
+    if meta_mirror:
+        reasons.append(f"mod_meta.tsv quest mirror ({len(meta_mirror)} quest(s))")
+
+    if quest_vanilla_mutated is True:
+        reasons.append("vanilla QuestNodePrototypes mutated in mod overlay")
+    elif quest_vanilla_mutated is None:
+        quest_paks: list[str] = []
+        if touched_subtables is not None and "QuestNodePrototypes" in touched_subtables:
+            reasons.append("QuestNodePrototypes overridden in mod overlay")
+        if touched_subtables is None or list_pak_fn is not None:
+            quest_paks = inspect_paks_for_quest_overrides(
+                mods_dir, repak=repak, list_pak_fn=list_pak_fn
             )
+            if quest_paks:
+                reasons.append(
+                    "QuestNodePrototypes overridden in: " + ", ".join(quest_paks)
+                )
 
     if force_pak:
         reasons.append("--force-pak requested")
@@ -263,6 +280,7 @@ def sync_modpack(
     py = [sys.executable, "-I"]
 
     touched_subtables: list[str] | None = None
+    quest_vanilla_mutated: bool | None = None
     changed_tables: list[str] = []
 
     if dry_run:
@@ -289,6 +307,9 @@ def sync_modpack(
         if rc != 0:
             raise SystemExit(f"ERROR: refresh_gamedata.py failed ({rc})")
         touched_subtables = _parse_kv_line(out, "subtables_touched")
+        qvm_vals = _parse_kv_line(out, "quest_vanilla_mutated")
+        if qvm_vals:
+            quest_vanilla_mutated = qvm_vals[0] == "1"
         parsed_changed = _parse_kv_line(out, "changed_tables")
         if parsed_changed is not None:
             changed_tables = sorted(parsed_changed)
@@ -300,12 +321,14 @@ def sync_modpack(
                 and fn.lower() != "pack_manifest.txt"
             )
 
-    need_pak, reasons, mod_quests_files = decide_quest_pak_rebuild(
+    need_pak, reasons, _mod_quests_files = decide_quest_pak_rebuild(
         mods_dir=mods_dir,
         mod_dir=mod_dir,
         force_pak=force_pak,
         list_pak_fn=list_pak_fn,
         touched_subtables=touched_subtables,
+        quest_vanilla_mutated=quest_vanilla_mutated,
+        extra_meta_dirs=[overlay_out],
     )
 
     pak_out = os.path.join(mods_dir, "zzzzzz_Nola_P.pak")
@@ -333,7 +356,7 @@ def sync_modpack(
             elif gamedata:
                 pak_cmd += ["--gamedata", os.path.abspath(gamedata)]
             mod_data_dir = os.path.join(mod_dir, "mod_data")
-            if mod_quests_files and os.path.isdir(mod_data_dir):
+            if os.path.isdir(mod_data_dir):
                 pak_cmd += ["--mod-data-dir", mod_data_dir]
             if skip_bad_bin:
                 pak_cmd += ["--skip-bad-bin"]

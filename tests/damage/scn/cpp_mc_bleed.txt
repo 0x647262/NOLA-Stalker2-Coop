@@ -34,6 +34,10 @@ vx1 2 RV 0,1,0
 t 1.2
 do lifeGuard
 do goStr
+t 2.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -45,3 +49,6 @@ vx1 2 RV 0,2,0
 t 71
 do lifeGuard
 do goStr
+t 72.6
+do lifeGuard
+hp me

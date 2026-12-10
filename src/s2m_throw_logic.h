@@ -154,10 +154,10 @@ inline bool tx_ready(const Ent &e, bool on)
     return !on || e.st != 'f' || std::fabs(e.vx) + std::fabs(e.vy) + std::fabs(e.vz) >= 1;
 }
 
-inline bool mine(double px, double py, double pz, double ax, double ay, double az, double near)
+inline bool mine(double px, double py, double pz, double ax, double ay, double az, double nearR)
 {
     double dx = ax - px, dy = ay - py, dz = az - pz;
-    return dx * dx + dy * dy + dz * dz <= near * near;
+    return dx * dx + dy * dy + dz * dz <= nearR * nearR;
 }
 
 inline bool own_ok(int ownerMatch, double now, double lastThAt, double win)
@@ -168,6 +168,44 @@ inline bool own_ok(int ownerMatch, double now, double lastThAt, double win)
         return false;
     return now - lastThAt < win;
 }
+
+// Short bounded retry window for a static mesh that is not resident yet (unloaded/GC'd
+// during an idle gap). The first asset resolve after an idle gap can come back empty
+// while the package streams in; dropping the throw there loses the remote bolt.
+struct MeshWait
+{
+    static constexpr double step = 0.20;
+    static constexpr double maxAge = 2.00;
+    double t0 = -1, at = 0;
+    int tries = 0;
+
+    bool arm(double now)
+    {
+        if (t0 >= 0)
+            return false;
+        t0 = now;
+        at = now + step;
+        tries = 1;
+        return true;
+    }
+    bool due(double now) const
+    {
+        return t0 >= 0 && now >= at;
+    }
+    bool expired(double now) const
+    {
+        return t0 >= 0 && now - t0 >= maxAge;
+    }
+    void next(double now)
+    {
+        at = now + step;
+        ++tries;
+    }
+    double age_ms(double now) const
+    {
+        return t0 < 0 ? 0.0 : (now - t0) * 1000.0;
+    }
+};
 
 struct RxCopy
 {

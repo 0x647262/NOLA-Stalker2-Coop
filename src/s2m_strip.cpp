@@ -309,8 +309,8 @@ struct R
         skip(48);
         if (ver() >= s2m_savefile::kVersion6b8Arr)
         {
-            uint32_t n = u32();
-            for (uint32_t i = 0; i < n; ++i)
+            uint32_t cnt = u32();
+            for (uint32_t i = 0; i < cnt; ++i)
             {
                 skip(16);
                 u32();
@@ -3462,6 +3462,27 @@ auto parse_all(const std::string &raw, Parsed &P, bool skipTapeIfClean) -> void
                 recordRest = true;
                 break;
             }
+        if (!recordRest)
+        {
+            uint32_t s0 = 0, body = 0, e0 = 0;
+            bounds(P, kSecs[S_Marker].name, s0, body, e0);
+            R mr{P.b, P.n, body, nullptr, &P.nt};
+            uint32_t cnt = mr.u32();
+            for (uint32_t idx = 0; idx < cnt && !recordRest; ++idx)
+            {
+                uint8_t pr = mr.u8();
+                if (pr == 0)
+                    continue;
+                if (pr != 1)
+                    break;
+                uint32_t o = 0;
+                is::marker(mr, o);
+                if (pcomp::synthetic(static_cast<int32_t>(o)) ||
+                    pcomp::is_dead_synthetic(static_cast<int32_t>(o)) || pcomp::is_map_synthetic(o) ||
+                    pcomp::is_wp_synthetic(o))
+                    recordRest = true;
+            }
+        }
     }
     for (int k = 1; k < S_Count; ++k)
         parse_section(P, k, P.secs[k], recordRest);
@@ -4079,7 +4100,7 @@ auto strip(const std::string &raw, Report &rep, std::string &err, bool copyClean
         rep.puppets.assign(rm.U.begin(), rm.U.end());
         std::sort(rep.puppets.begin(), rep.puppets.end());
         rep.ntoIn = P.nto;
-        if (rm.U.empty())
+        if (rm.U.empty() && rm.marker.empty())
         {
             rep.ntoOut = P.nto;
             rep.outSize = raw.size();

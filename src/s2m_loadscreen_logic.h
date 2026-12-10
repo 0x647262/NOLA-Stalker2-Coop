@@ -229,6 +229,7 @@ struct In
     int frames = 0;
     bool partB = false, partNN = false, natnpc = false;
     bool joinBusy = false;
+    bool peerLeft = false;
     double wait = 120, tpcap = 20, sync = 10, silent = 20;
 };
 
@@ -242,11 +243,28 @@ inline bool host_ok(Hw h)
     return h == Hw::up || h == Hw::none;
 }
 
+inline bool host_loading(Hw h)
+{
+    return h == Hw::loading || h == Hw::held;
+}
+
+inline bool host_up_state(Hw st, bool pressHeld, bool pawnValid)
+{
+    return st == Hw::up && !pressHeld && pawnValid;
+}
+
+inline bool jg_active(bool client, bool lsgateHold, bool joinBusy, bool tpfBusy)
+{
+    return client && (lsgateHold || joinBusy || tpfBusy);
+}
+
 inline Hold gate(const In &i)
 {
     if (i.flag != 1 || !i.client || !i.relay)
         return Hold::off;
-    if (i.t - i.rxAt > i.silent)
+    if (i.peerLeft)
+        return Hold::gone;
+    if (!(i.host == Hw::loading || i.host == Hw::held) && i.t - i.rxAt > i.silent)
         return Hold::gone;
     if (i.host == Hw::loading)
         return i.t - (i.hostAt > i.t0 ? i.hostAt : i.t0) > i.wait ? Hold::gone : Hold::host;

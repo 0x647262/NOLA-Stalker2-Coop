@@ -52,6 +52,7 @@ struct World
     std::vector<std::pair<x0::Mod, void (*)()>> inits;
     int nviews = 1, you = 1;
     std::string vx1[4];
+    x0::Peer vpeer[4];
     std::map<int, Obj *> pup, pupw;
 };
 World &W();

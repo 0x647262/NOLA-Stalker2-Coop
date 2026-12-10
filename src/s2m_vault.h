@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -16,10 +17,25 @@ namespace s2m_vault
 {
 void host_on_load(const std::string &hguid);
 void host_on_save(const std::string &hguid);
+void host_set_timeline(const std::string &cid, int kh, bool loadBusy);
+bool vault_enqueue_write(std::wstring relPath, std::string payload, bool requestLocalPrune = false);
+bool vault_enqueue_delete(std::wstring relPath);
+bool vault_read_cached(const std::wstring &relPath, std::string &out);
+void vault_flush_sync();
+bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
+void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh);
 void client_push_now(const std::string &why);
 bool client_upload_busy();
 bool client_restore_pending();
+bool client_hydration_busy();
+void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen);
+std::string client_cdc_base_hguid();
+bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignOut, bool &hasClientPosOut,
+                                   double clientPosOut[3]);
+bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::string &cidOut, int &hsOut, int &khOut,
+                           std::string &apOut, bool &hasPosOut, double hostPosOut[3], std::string &outRaw,
+                           std::string &err);
 void cloud_restore_on_boot();
 void cloud_mirror_async(const std::wstring &localRel, const std::string &bytes);
 void cloud_mirror_file_async(const std::wstring &localRel);
@@ -209,7 +225,8 @@ inline size_t prune_mirror_vault(const std::filesystem::path &mirrorDir, size_t 
         std::wstring_view stem = std::wstring_view(nm).substr(6, nm.size() - 10);
         if (!safe_stem(stem))
             continue;
-        if ((stem.size() >= 7 && same_ci(stem.substr(0, 7), L"latest_")) || same_ci(stem, L"shared_stash"))
+        if ((stem.size() >= 7 && same_ci(stem.substr(0, 7), L"latest_")) ||
+            (stem.size() >= 5 && same_ci(stem.substr(0, 5), L"meta_")) || same_ci(stem, L"shared_stash"))
             continue;
         std::error_code mtEc;
         auto mt = fs::last_write_time(it->path(), mtEc);
@@ -261,30 +278,60 @@ inline bool mirror_file(const std::filesystem::path &bridgeDir, const std::files
 struct PendingOp
 {
     bool remove = false;
+    bool writeLocal = false;
+    uint64_t gen = 0;
+    double enqueuedAt = 0.0;
     std::optional<std::string> bytes;
     std::optional<std::filesystem::file_time_type> mtime;
 };
 
-inline void apply_batch(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir,
-                        const std::unordered_map<std::wstring, PendingOp> &batch, bool doPrune, size_t maxKeep)
+struct BatchStats
 {
+    size_t ok = 0;
+    size_t fail = 0;
+    size_t pruned = 0;
+};
+
+inline BatchStats apply_batch_stats(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir,
+                                    const std::unordered_map<std::wstring, PendingOp> &batch, bool doPrune,
+                                    size_t maxKeep)
+{
+    BatchStats st;
     for (const auto &kv : batch)
     {
+        std::wstring savName;
+        const bool mirrorable = local_to_mirror_name(kv.first, savName);
         if (kv.second.remove)
         {
             remove_mirror_file(mirrorDir, kv.first);
         }
         else if (kv.second.bytes.has_value())
         {
-            mirror_bytes(mirrorDir, kv.first, *kv.second.bytes, kv.second.mtime);
+            if (mirrorable)
+            {
+                if (mirror_bytes(mirrorDir, kv.first, *kv.second.bytes, kv.second.mtime))
+                    ++st.ok;
+                else
+                    ++st.fail;
+            }
         }
-        else
+        else if (mirrorable)
         {
-            mirror_file(bridgeDir, mirrorDir, kv.first);
+            if (mirror_file(bridgeDir, mirrorDir, kv.first))
+                ++st.ok;
+            else
+                ++st.fail;
         }
     }
     if (doPrune)
-        prune_mirror_vault(mirrorDir, maxKeep);
+        st.pruned = prune_mirror_vault(mirrorDir, maxKeep);
+    return st;
+}
+
+inline void apply_batch(const std::filesystem::path &bridgeDir, const std::filesystem::path &mirrorDir,
+                        const std::unordered_map<std::wstring, PendingOp> &batch, bool doPrune, size_t maxKeep)
+{
+    (void)apply_batch_stats(bridgeDir, mirrorDir, batch, doPrune, maxKeep);
 }
 
 inline std::string ascii_rel(const std::wstring &w)

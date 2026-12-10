@@ -14,6 +14,7 @@ c3 MCOUT |||
 c1 LOG items.ground_take act=local key=1;5200,300,10;BP_ItemContainer_C;?
 h LOG items.taken_add key=item@5200,300,10;BP_ItemContainer_C;? total=1
 h STUB hide it1 1
+h STUB inter it1 0
 h LOG items.ground_got ok=1 actor=it1 dist_cm=0 key=1;5200,300,10;BP_ItemContainer_C;?
 h LOG items.mc_rel kind=ground pid=1 key=BP_ItemContainer_C@520,30,1 held_s=0.5
 h LOG items.mc_grant kind=ground pid=2 key=BP_ItemContainer_C@520,30,1
@@ -23,6 +24,7 @@ c2 LOG items.taken_add key=item@5200,300,10;BP_ItemContainer_C;? total=1
 c2 LOG items.taken_sync count=1 total=1
 c2 LOG items.ground_take act=relay pid=1 key=1;5200,300,10;BP_ItemContainer_C;?
 c2 STUB hide it1 1
+c2 STUB inter it1 0
 c2 LOG items.ground_got ok=1 actor=it1 dist_cm=0 key=1;5200,300,10;BP_ItemContainer_C;?
 c2 STUB inter it1 1
 c2 LOG items.ground_rel why=free key=BP_ItemContainer_C@520,30,1
@@ -30,6 +32,7 @@ c3 LOG items.taken_add key=item@5200,300,10;BP_ItemContainer_C;? total=1
 c3 LOG items.taken_sync count=1 total=1
 c3 LOG items.ground_take act=relay pid=1 key=1;5200,300,10;BP_ItemContainer_C;?
 c3 STUB hide it1 1
+c3 STUB inter it1 0
 c3 LOG items.ground_got ok=1 actor=it1 dist_cm=0 key=1;5200,300,10;BP_ItemContainer_C;?
 h LOG items.mc_rel kind=ground pid=2 key=BP_ItemContainer_C@520,30,1 held_s=0.2
 h STUB inter it1 1

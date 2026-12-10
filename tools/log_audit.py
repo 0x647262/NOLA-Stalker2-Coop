@@ -415,11 +415,42 @@ class PeerDigest:
     session_mod_whys: Counter = field(default_factory=Counter)
     session_mod_manifest: str = ""
 
+    threads_windows: int = 0
+    threads_net_splice_n: int = 0
+    threads_net_splice_max_ms: float = 0.0
+    threads_net_idle_skip: int = 0
+    threads_mi_hold_max_us: int = 0
+    threads_flag_dyn: int = 0
+    threads_flag_epoch_rebind: int = 0
+    threads_vault_hwm_max: int = 0
+    threads_vault_writes: int = 0
+    threads_vault_mem_hits: int = 0
+    threads_vault_max_ms: float = 0.0
+    threads_log_hwm_max: int = 0
+    threads_log_sent: int = 0
+    threads_log_drop_max: int = 0
+    threads_log_max_ms: float = 0.0
+    threads_manifest_last: str = ""
+
+    net_splice_slow_n: int = 0
+    vault_io_slow_n: int = 0
+    log_async_drop_events: int = 0
+    log_async_drop_total: int = 0
+    flags_unpinned_hot: Counter = field(default_factory=Counter)
+
     event_counts: Counter = field(default_factory=Counter)
     lint_non_logfmt: int = 0
     lint_dup_keys: int = 0
     lint_dup_events: Counter = field(default_factory=Counter)
     lint_samples: list[LintViolation] = field(default_factory=list)
+
+    log_file_path: str = ""
+    log_session_id: str = ""
+    log_hardlink: int = 0
+    log_fallback: int = 0
+    hot_log_count: int = 0
+    self_ids: list[str] = field(default_factory=list)
+    peer_ids: list[str] = field(default_factory=list)
 
     lvl_counts: Counter = field(default_factory=Counter)
     warn_events: Counter = field(default_factory=Counter)
@@ -687,6 +718,73 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
             elif kv.get("ok") == "0":
                 d.session_mod_fail += 1
                 d.session_mod_whys[kv.get("why", "unknown")] += 1
+        elif event == "perf.threads60":
+            d.threads_windows += 1
+            d.threads_net_splice_n = max(d.threads_net_splice_n, _int(kv, "net_splice_n"))
+            d.threads_net_splice_max_ms = max(
+                d.threads_net_splice_max_ms, _float(kv, "net_splice_max_ms")
+            )
+            d.threads_net_idle_skip = max(
+                d.threads_net_idle_skip, _int(kv, "net_idle_skip")
+            )
+            d.threads_mi_hold_max_us = max(
+                d.threads_mi_hold_max_us, _int(kv, "mi_hold_max_us")
+            )
+            d.threads_flag_dyn = max(d.threads_flag_dyn, _int(kv, "flag_dyn"))
+            d.threads_flag_epoch_rebind = max(
+                d.threads_flag_epoch_rebind, _int(kv, "flag_epoch_rebind")
+            )
+            d.threads_vault_hwm_max = max(
+                d.threads_vault_hwm_max, _int(kv, "vault_hwm")
+            )
+            d.threads_vault_writes = max(
+                d.threads_vault_writes, _int(kv, "vault_writes")
+            )
+            d.threads_vault_mem_hits = max(
+                d.threads_vault_mem_hits, _int(kv, "vault_mem_hits")
+            )
+            d.threads_vault_max_ms = max(
+                d.threads_vault_max_ms, _float(kv, "vault_max_ms")
+            )
+            d.threads_log_hwm_max = max(d.threads_log_hwm_max, _int(kv, "log_hwm"))
+            d.threads_log_sent = max(d.threads_log_sent, _int(kv, "log_sent"))
+            d.threads_log_drop_max = max(d.threads_log_drop_max, _int(kv, "log_drop"))
+            d.threads_log_max_ms = max(d.threads_log_max_ms, _float(kv, "log_max_ms"))
+            mf = kv.get("manifest", "")
+            if mf:
+                d.threads_manifest_last = mf
+        elif event == "net.splice_slow":
+            d.net_splice_slow_n += 1
+        elif event == "vault.io_slow":
+            d.vault_io_slow_n += 1
+        elif event == "log.async_drop":
+            d.log_async_drop_events += 1
+            d.log_async_drop_total += _int(kv, "dropped")
+            d.threads_log_hwm_max = max(d.threads_log_hwm_max, _int(kv, "hwm"))
+        elif event == "boot.log_file":
+            d.log_file_path = kv.get("path", d.log_file_path)
+            d.log_session_id = kv.get("id", d.log_session_id)
+            d.log_hardlink = _int(kv, "hardlink")
+            d.log_fallback = _int(kv, "fallback")
+        elif event == "boot.hot_log":
+            d.hot_log_count += 1
+            if not d.log_file_path:
+                d.log_file_path = kv.get("path", "")
+            if not d.log_session_id:
+                d.log_session_id = kv.get("id", "")
+        elif event == "session.peer_session":
+            sid = kv.get("self_id", "")
+            pid = kv.get("peer_id", "")
+            if sid and sid not in d.self_ids:
+                d.self_ids.append(sid)
+            if pid and pid not in d.peer_ids:
+                d.peer_ids.append(pid)
+        elif event == "flags.unpinned_hot":
+            fk = kv.get("key", "")
+            if fk:
+                d.flags_unpinned_hot[fk] = max(
+                    d.flags_unpinned_hot[fk], _int(kv, "calls", default=1)
+                )
     return d
 
 
@@ -709,6 +807,19 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         clk_parts.append(f"skew={d.wall_skew_ms:.0f}ms")
     clk = (" | clock " + " ".join(clk_parts)) if clk_parts else ""
     print(f"ROLE: {d.role} | lines={d.lines:,} (nola={d.nola_lines:,}){clk}")
+    if d.log_file_path or d.log_session_id or d.hot_log_count or d.self_ids or d.peer_ids:
+        lp_parts: list[str] = []
+        if d.log_session_id:
+            lp_parts.append(f"id={d.log_session_id}")
+        if d.log_file_path:
+            lp_parts.append(f"path={d.log_file_path}")
+        if d.hot_log_count:
+            lp_parts.append(f"hot_reattach={d.hot_log_count}")
+        if d.self_ids:
+            lp_parts.append(f"self_id={','.join(d.self_ids)}")
+        if d.peer_ids:
+            lp_parts.append(f"peer_id={','.join(d.peer_ids)}")
+        print("SESSION LOG: " + " | ".join(lp_parts))
 
     if d.role_switches:
         sw = ", ".join(f"{f}->{t}({w})" for _, f, t, w, _ in d.role_switches)
@@ -877,6 +988,29 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
     if gv_parts:
         print("GAMEPLAY / VISUAL: " + " | ".join(gv_parts))
 
+    if (
+        d.threads_windows
+        or d.net_splice_slow_n
+        or d.vault_io_slow_n
+        or d.log_async_drop_events
+        or d.flags_unpinned_hot
+    ):
+        log_drop_tot = max(d.threads_log_drop_max, d.log_async_drop_total)
+        unp = ""
+        if d.flags_unpinned_hot:
+            top_unp = ", ".join(
+                f"{k}({v})" for k, v in d.flags_unpinned_hot.most_common(5)
+            )
+            unp = f" unpinned=[{top_unp}]"
+        mf_s = d.threads_manifest_last or "-"
+        print(
+            f"THREADING & ASYNC I/O: mi_hold_max_us={d.threads_mi_hold_max_us} "
+            f"net_splice={d.threads_net_splice_n}(max={d.threads_net_splice_max_ms:.2f}ms,slow={d.net_splice_slow_n},idle_skip={d.threads_net_idle_skip}) "
+            f"vault=hwm:{d.threads_vault_hwm_max}/writes:{d.threads_vault_writes}/mem_hits:{d.threads_vault_mem_hits}/max:{d.threads_vault_max_ms:.1f}ms/slow:{d.vault_io_slow_n} "
+            f"log=hwm:{d.threads_log_hwm_max}/sent:{d.threads_log_sent}/drop:{log_drop_tot}/max:{d.threads_log_max_ms:.1f}ms "
+            f"flag_dyn={d.threads_flag_dyn} rebind={d.threads_flag_epoch_rebind}{unp} manifest={mf_s}"
+        )
+
     if d.event_counts:
         top5 = ", ".join(f"{k}={v}" for k, v in d.event_counts.most_common(5))
         print(f"TOP EVENTS (volume): {top5}")
@@ -916,7 +1050,10 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
 
 def self_test() -> int:
     sample = [
+        '[2026-12-08 20:00:00.100] [NOLA:none] boot.log_file path="C:/game/ue4ss/logs/nola-1765224000-0123456789abcdef.log" id=0123456789abcdef hardlink=1 fallback=0 keep=20',
+        '[2026-12-08 20:00:00.200] [NOLA:none] boot.hot_log path="C:/game/ue4ss/logs/nola-1765224000-0123456789abcdef.log" id=0123456789abcdef',
         '[2026-12-08 20:00:01.100] [NOLA:host] role.switch from=client to=host why="coop host start" boot=host',
+        "[2026-12-08 20:00:01.500] [NOLA:host] session.peer_session pid=1 view=0 self_id=0123456789abcdef peer_id=fedcba9876543210",
         "[2026-12-08 20:00:02.000] [NOLA:host] clock.sync offset_ms=-4.5 rtt_ms=28.2 jitter_ms=1.7 wall_skew_ms=-12",
         "[2026-12-08 20:00:10.000] [NOLA:host] perf.framegap10 frames=600 max_ms=42.5 b0=550 b1=40 b2=8 b3=2 b4=0 nola_avg_ms=0.85 nola_max_ms=3.4",
         "[2026-12-08 20:00:12.500] [NOLA:host] [WARN] perf.stall ms=145.2 mod_ms=4.1 top=npc_tick top_ms=3.2 nat_ms=1.5 nat_top=npc_step nat_top_ms=1.1",
@@ -936,6 +1073,11 @@ def self_test() -> int:
         "[2026-12-08 20:01:30.960] [NOLA:host] vault.upload ok=1 seq=7 save=abc12345 chunks=3",
         "[2026-12-08 20:01:30.970] [NOLA:host] session.mod ok=1 pid=1 view=0 manifest=1,xxh64,203,F3E3F7CBD320A162",
         "[2026-12-08 20:01:31.000] [NOLA:host] [DBG] net.diag act=x1_tags view=0 len_b=128 tags=4",
+        "[2026-12-08 20:01:31.100] [NOLA:host] perf.threads60 net_splice_n=42 net_splice_max_ms=1.25 net_idle_skip=900 mi_hold_max_us=18 flag_dyn=12 flag_epoch_rebind=0 vault_q=1 vault_hwm=4 vault_writes=17 vault_mem_hits=3 vault_max_ms=8.5 log_q=0 log_hwm=64 log_sent=512 log_drop=5 log_max_ms=1.2 manifest=done",
+        "[2026-12-08 20:01:31.200] [NOLA:host] [WARN] net.splice_slow view=0 npcs=28 in_bytes=4096 out_bytes=12800 splice_ms=2.45 mi_hold_us=22",
+        "[2026-12-08 20:01:31.300] [NOLA:host] [WARN] vault.io_slow files=3 local_ok=3 mirror_ok=2 fail=0 pruned=1 q_wait_ms=1.2 io_ms=34.5",
+        "[2026-12-08 20:01:31.400] [NOLA:host] [WARN] log.async_drop dropped=5 hwm=8200 cap=8192 kept_warn_err=1",
+        "[2026-12-08 20:01:31.500] [NOLA:host] [DBG] flags.unpinned_hot key=natdebug on_gt=0 tid=4242 calls=310 hint=use_x0_Flag",
         "[2026-12-08 20:01:32.000] [NOLA:host] [ERR] net.err act=wsa_init err=wsastartup_failed",
         "[2026-12-08 20:01:33.000] [NOLA:host] [WARN] steam.fail ok=0 why=user_not_ready wait_s=60",
         "unrelated engine line without NOLA envelope",
@@ -943,9 +1085,9 @@ def self_test() -> int:
     d = parse_lines(sample, path="self_test.log")
     assert d.role == "host", d.role
     assert d.lines == len(sample) and d.nola_lines == len(sample) - 1
-    assert d.lvl_counts["INF"] == 18, d.lvl_counts
-    assert d.lvl_counts["DBG"] == 1, d.lvl_counts
-    assert d.lvl_counts["WARN"] == 2, d.lvl_counts
+    assert d.lvl_counts["INF"] == 22, d.lvl_counts
+    assert d.lvl_counts["DBG"] == 2, d.lvl_counts
+    assert d.lvl_counts["WARN"] == 5, d.lvl_counts
     assert d.lvl_counts["ERR"] == 1, d.lvl_counts
     assert d.err_events["net.err"] == 1
     assert d.warn_events["perf.stall"] == 1 and d.warn_events["steam.fail"] == 1
@@ -1032,9 +1174,31 @@ def self_test() -> int:
         and d.session_mod_fail == 0
         and d.session_mod_manifest == "1,xxh64,203,F3E3F7CBD320A162"
     )
+    assert (
+        d.threads_windows == 1
+        and d.threads_mi_hold_max_us == 18
+        and d.threads_vault_hwm_max == 4
+        and d.threads_vault_mem_hits == 3
+        and d.threads_log_hwm_max == 8200
+        and d.threads_log_drop_max == 5
+        and d.log_async_drop_total == 5
+        and d.net_splice_slow_n == 1
+        and d.vault_io_slow_n == 1
+        and d.flags_unpinned_hot["natdebug"] == 310
+        and d.threads_manifest_last == "done"
+    )
     # Volume & clean lint assertions
     assert d.event_counts["sys.stat60"] == 2 and d.event_counts["net.sx"] == 2
     assert d.lint_non_logfmt == 0 and d.lint_dup_keys == 0
+    assert d.log_session_id == "0123456789abcdef" and d.hot_log_count == 1
+    assert d.self_ids == ["0123456789abcdef"] and d.peer_ids == ["fedcba9876543210"]
+
+    peer_sample = [
+        "[2026-12-08 20:00:00.100] [NOLA:client] session.peer_session pid=0 view=0 self_id=fedcba9876543210 peer_id=0123456789abcdef",
+    ]
+    d_peer = parse_lines(peer_sample, path="peer.log")
+    matches = find_peer_matches([d, d_peer])
+    assert len(matches) == 1 and matches[0]["bidirectional"] is True, matches
 
     # Lint PASS case (UE4SS + .expect format)
     checked_ok, viol_ok = lint_lines(sample, path="clean.log")
@@ -1077,6 +1241,59 @@ def self_test() -> int:
 
     print_digest(d, top_n=5)
     print("SELF-TEST PASS")
+    return 0
+
+
+def find_peer_matches(digests: list[PeerDigest]) -> list[dict]:
+    """Correlate logs via `session.peer_session` `self_id` / `peer_id` fields."""
+    by_self: dict[str, list[PeerDigest]] = defaultdict(list)
+    for d in digests:
+        for sid in d.self_ids:
+            by_self[sid].append(d)
+    pairs: list[dict] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for d in digests:
+        for sid in d.self_ids or [d.log_session_id or "?"]:
+            for pid in d.peer_ids:
+                for peer_d in by_self.get(pid, []):
+                    if peer_d is d:
+                        continue
+                    key = tuple(sorted((d.path, peer_d.path)))
+                    if key in seen_pairs:
+                        continue
+                    seen_pairs.add(key)
+                    bidir = sid != "?" and sid in peer_d.peer_ids
+                    pairs.append(
+                        {
+                            "a": d.path,
+                            "a_role": d.role,
+                            "a_id": sid,
+                            "b": peer_d.path,
+                            "b_role": peer_d.role,
+                            "b_id": pid,
+                            "bidirectional": bidir,
+                        }
+                    )
+    return pairs
+
+
+def print_peer_matches(digests: list[PeerDigest]) -> int:
+    print("=" * 76)
+    print("PEER SESSION CORRELATION:")
+    for d in digests:
+        sids = ",".join(d.self_ids) or d.log_session_id or "-"
+        pids = ",".join(d.peer_ids) or "-"
+        print(f"  {os.path.basename(d.path)} ({d.role}): self_id={sids} peer_id={pids}")
+    matches = find_peer_matches(digests)
+    if not matches:
+        print("  no matching self_id <-> peer_id pairs found")
+        return 0
+    for m in matches:
+        status = "bidirectional" if m["bidirectional"] else "one-way"
+        print(
+            f"  MATCH [{status}]: {os.path.basename(m['a'])} ({m['a_role']}:{m['a_id']}) "
+            f"<-> {os.path.basename(m['b'])} ({m['b_role']}:{m['b_id']})"
+        )
     return 0
 
 
@@ -1131,6 +1348,11 @@ def main() -> int:
         help="Validate strict logfmt syntax and unique keys (exit 1 on violations)",
     )
     ap.add_argument(
+        "--match-peers",
+        action="store_true",
+        help="Correlate multiple session logs using session.peer_session self_id/peer_id",
+    )
+    ap.add_argument(
         "--self-test",
         action="store_true",
         help="Run built-in logfmt parser & linter self-test",
@@ -1143,11 +1365,17 @@ def main() -> int:
         ap.error("provide one or more log files or pass --self-test")
     if args.lint:
         return run_lint(args.logs)
+    digests: list[PeerDigest] = []
     for p in args.logs:
         if not os.path.isfile(p):
             print(f"ERROR: file not found: {p}", file=sys.stderr)
             return 2
-        print_digest(parse_log(p), args.top)
+        d = parse_log(p)
+        digests.append(d)
+        if not args.match_peers:
+            print_digest(d, args.top)
+    if args.match_peers:
+        return print_peer_matches(digests)
     return 0
 
 

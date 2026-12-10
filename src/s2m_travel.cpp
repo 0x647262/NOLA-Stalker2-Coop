@@ -1065,6 +1065,9 @@ bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, c
     J.next = now + 1;
     J.stage = "wait";
     J.src = src;
+    J.srcX = x;
+    J.srcY = y;
+    J.srcZ = z + 500;
     tpf_.job = J;
     log(fmt("travel.tpf_start ok=1 tag=%s n=%d x=%.0f y=%.0f z=%.0f", lfQuote(why).c_str(), tpf_.n, x, y, z));
     return true;
@@ -1164,8 +1167,7 @@ void Travel::tpfStep(TpfJob &J, double now)
     {
         J.w += 1;
         Remote r;
-        if (env_->remoteIn("tpfloor", r) && now - r.recv < 2 &&
-            (r.x - J.x) * (r.x - J.x) + (r.y - J.y) * (r.y - J.y) < 1e8)
+        if (env_->remoteIn("tpfloor", r) && now - r.recv < 2 && env_->inWorld(r.x, r.y, r.z))
         {
             J.x = r.x;
             J.y = r.y;
@@ -1174,6 +1176,16 @@ void Travel::tpfStep(TpfJob &J, double now)
             {
                 J.yaw = r.yaw;
                 J.hasYaw = true;
+            }
+            double dx = J.x - J.srcX, dy = J.y - J.srcY;
+            if (J.src && dx * dx + dy * dy > 1500.0 * 1500.0)
+            {
+                if (env_->moveActor(J.src, J.x, J.y, J.z + 500))
+                {
+                    J.srcX = J.x;
+                    J.srcY = J.y;
+                    J.srcZ = J.z + 500;
+                }
             }
         }
         bool loaded = tpfFloor(J.x, J.y, J.z).has_value();
@@ -1251,6 +1263,117 @@ void Travel::tpfStep(TpfJob &J, double now)
         FitResult f = tpfFit(J.x, J.y, J.z, jy, true, J.why + "_floor_ready");
         if (f.ok)
             q = {f.x, f.y, f.z};
+    }
+    if (!g && J.aside)
+    {
+        Remote r;
+        if (env_->remoteIn("tpfloor", r) && now - r.recv < 2 && env_->inWorld(r.x, r.y, r.z))
+        {
+            std::optional<double> jy =
+                r.hasYaw ? std::optional<double>(r.yaw) : (J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt);
+            std::optional<double> rf = tpfFloor(r.x, r.y, r.z);
+            double rfx = r.x, rfy = r.y;
+            bool rfCand = false;
+            if (!rf)
+            {
+                for (const Cand &c : tpfCands(r.x, r.y, jy))
+                {
+                    if (c.x != r.x || c.y != r.y)
+                    {
+                        TraceHit w = env_->trace(r.x, r.y, r.z + 60, c.x, c.y, r.z + 60);
+                        if (w.ok && w.hit)
+                            continue;
+                    }
+                    TraceHit ft = env_->trace(c.x, c.y, r.z + 80, c.x, c.y, r.z - 350);
+                    if (ft.ok && ft.hit && ft.hasZ && std::fabs(ft.z - (r.z - 90)) <= 220)
+                    {
+                        rf = ft.z;
+                        rfx = c.x;
+                        rfy = c.y;
+                        rfCand = true;
+                        break;
+                    }
+                }
+            }
+            bool moved = dist3(q, r.x, r.y, r.z) > 500.0;
+            if (rf || moved)
+            {
+                J.x = r.x;
+                J.y = r.y;
+                J.z = r.z;
+                if (r.hasYaw)
+                {
+                    J.yaw = r.yaw;
+                    J.hasYaw = true;
+                }
+                jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
+                if (rf)
+                {
+                    double landZ = rfCand ? (*rf + 90) : J.z;
+                    if (fl("tpfit", 0) == 1)
+                    {
+                        FitResult f = tpfFit(rfx, rfy, landZ, jy, true, J.why + "_floor_ready");
+                        if (f.ok)
+                            q = {f.x, f.y, f.z};
+                        else
+                        {
+                            Spot s =
+                                rfCand ? Spot{rfx, rfy, landZ, "cand_floor", "elevated"} : tpfSpot(J.x, J.y, J.z, jy);
+                            env_->pawnSetLocation(s.x, s.y, s.z);
+                            q = {s.x, s.y, s.z};
+                        }
+                    }
+                    else
+                    {
+                        Spot s = rfCand ? Spot{rfx, rfy, landZ, "cand_floor", "elevated"} : tpfSpot(J.x, J.y, J.z, jy);
+                        env_->pawnSetLocation(s.x, s.y, s.z);
+                        q = {s.x, s.y, s.z};
+                    }
+                    g = rf;
+                }
+                else
+                {
+                    J.tx = J.x;
+                    J.ty = J.y;
+                    J.tz = J.z + 10;
+                    env_->pawnSetLocation(J.tx, J.ty, J.tz);
+                    env_->setMovementMode(5);
+                    q = {J.tx, J.ty, J.tz};
+                }
+            }
+        }
+        if (!g)
+        {
+            TraceHit dt = env_->trace(q.x, q.y, q.z + 60, q.x, q.y, q.z - 20000);
+            if (dt.ok && dt.hit && dt.hasZ)
+            {
+                double landZ = dt.z + 90;
+                Remote r2;
+                double oz = (env_->remoteIn("tpfloor", r2) && now - r2.recv < 2) ? r2.z : J.z;
+                // Hold FLY near peer_z for ~8s so elevated StaticMesh roofs stream in before dropping to deep terrain.
+                if (std::fabs(landZ - oz) <= 250.0 || J.m >= 8)
+                {
+                    std::optional<double> jy = J.hasYaw ? std::optional<double>(J.yaw) : std::nullopt;
+                    if (fl("tpfit", 0) == 1)
+                    {
+                        FitResult f = tpfFit(q.x, q.y, landZ, jy, true, J.why + "_deep_floor");
+                        if (f.ok)
+                            q = {f.x, f.y, f.z};
+                        else
+                        {
+                            env_->pawnSetLocation(q.x, q.y, landZ);
+                            q.z = landZ;
+                        }
+                    }
+                    else
+                    {
+                        env_->pawnSetLocation(q.x, q.y, landZ);
+                        q.z = landZ;
+                    }
+                    g = dt.z;
+                }
+            }
+        }
     }
     if (g || J.m >= 60)
     {
@@ -1652,6 +1775,7 @@ void Travel::ftInV(double now, int v, const std::string &sg)
     P.view = v;
     ft_.pend = P;
     log(fmt("travel.ft_in act=follow seq=%s sid=%s%s", seq.c_str(), lfQuote(sid).c_str(), pidKv.c_str()));
+    env_->screen("s2m_travel_ft", "", 4.5);
     if (nv > 1)
     {
         ft_.seq += 1;

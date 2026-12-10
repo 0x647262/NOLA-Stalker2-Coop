@@ -1,0 +1,46 @@
+# Skadovsk / hub autodoor & OnTriggerExit exemption across #QN, _S2C, and trigLoad
+role client
+pawn 100
+flag qnode 1
+flag qworld 1
+t 1
+# Client enters Skadovsk entryway triggers (door 1/2/3) and NoonBase / RookieVillage doors: zero #QN emitted
+pos 665580 618040 352.5
+run 1
+pos 663020 617910 872.5
+run 1
+pos 662120 618960 760
+run 1
+pos 500030 530220 790.5
+run 1
+pos 442949 654430 -2942.5
+run 1
+# Client receives Skadovsk_Radio / Shevchenko_Radio / NoonBase_Radio / RookieVillage_DoorOpener SendSignal via _S2C: skipped locally
+applylive W,Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOn
+applylive W,Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOff
+applylive W,Shevchenko_Radio_SendSignal_5_4_BP_BunkerDoor_07_hub_door_1.ReceiverOn
+applylive W,NoonBase_Radio_SendSignal_Lodochka_BunkerDoor_06.ReceiverOff
+applylive W,RookieVillage_DoorOpener_SendSignal_BP_BunkerDoor_06.ReceiverOn
+# ConcretePlant_Hub BP_DoorView: Open/Close receivers skipped locally, Lock/Unlock/Force NOT skipped
+applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1
+applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver
+applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver
+applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver
+applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver
+# Host ignores stale/older-client #QN for OnTriggerExit and Skadovsk_Radio*, while keeping normal enter triggers
+reset
+role host
+pawn 1
+t 5
+pos 0 0 0
+part QN c,1,Skadovsk_Radio_OnTriggerEnterEvent_1|c,2,Skadovsk_Radio_OnTriggerExitEvent|c,3,Skadovsk_Radio_TeleportCharacter_BP_SquadPlaceholder_SkadovskGuard5_Pin_0_CondTrigger|c,4,E07_MQ03_OnTriggerExitEvent|c,5,ANCQ01_OnTriggerEnterEvent_Roof
+run 1
+# Host does not log/relay repeatable hub autodoor SendSignal nodes
+s2q W Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOn
+s2q W Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOff
+s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1
+s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver
+s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver
+s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver
+s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver
+out

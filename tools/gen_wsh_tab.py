@@ -157,6 +157,21 @@ def main():
         ln = float(q[0]["Properties"].get("SequenceLength", 0))
         wm = monts.get(leaf(wp)) if wp else None
         ws = seg0(wm) if wm else None
+        ws_ok = bool(ws and seqs.get(leaf(ws)))
+        if ws_ok:
+            ws_skel = seq_skel(seqs, monts, wp)
+            if ws_skel != skel:
+                skipped.append(
+                    name
+                    + " (weapon shoot clip "
+                    + leaf(ws)
+                    + " skeleton "
+                    + str(ws_skel)
+                    + " != "
+                    + skel
+                    + ")"
+                )
+                ws_ok = False
         mp_ = m[0]["Properties"]
         bi = float((mp_.get("BlendIn") or {}).get("BlendTime", 0.025))
         bo = float((mp_.get("BlendOut") or {}).get("BlendTime", 0.05))
@@ -167,7 +182,7 @@ def main():
             ln,
             float(sh.get("PlayRate", 1.0)),
             name,
-            game_path(ws) if ws and seqs.get(leaf(ws)) else "",
+            game_path(ws) if ws_ok else "",
             bi,
             bo,
         )

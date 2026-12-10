@@ -1,6 +1,6 @@
 # Option 6B: Host-Side `UWorldPartitionStreamingSourceComponent` for Remote Players
 
-Status: **Deferred / Future Experiment** (Run 3 mitigation landed as Option 6A client-side `#ND` LOS filter: `sndlos=1`, `sndlosr=12000`).
+Status: **Deferred / Future Experiment** (Run 3 mitigation landed as client-side `#ND` LOS filter: `ndlos=1`, default `1`, in `data/flags.tsv` / `FLAGS.md`).
 
 ## Problem
 
@@ -10,11 +10,11 @@ In NOLA coop, Host's `alifemc` (`corpsemc`) forces A-Life NPCs online around eac
 - **Wallbangs (Run 3, 265 m separation)**: Host World Partition unloaded building wall collision around Client's `Nola_RemoteTarget`. Host NPCs saw and shot straight through unloaded buildings into `Nola_RemoteTarget` (`nd_enviados=26`, `nd_aplicados=23`, 90.1 HP lost while local client `clinert` recorded 0 hits).
 - **Unloaded triggers (Run 3)**: Client local triggers (`IKARCamp_*`, `E05_SQ03`) fired while Host's `TriggerManager` returned `r=-6` (`gatilho nao carregado`), causing 11 quest divergences (`qdiv`) on Host reload.
 
-Option 6A (`sndlos=1` in `src/s2n_nat.cpp`) blocks bullet damage on Client when Client's loaded world geometry blocks LOS, but does not stop Host AI from aggroing/firing through unloaded walls or fix unloaded Host triggers.
+The client-side LOS check (`ndlos=1` in `src/s2n_nat.cpp`) blocks bullet damage on Client when Client's loaded world geometry blocks LOS, but does not stop Host AI from aggroing/firing through unloaded walls or fix unloaded Host triggers.
 
 ## Proposed Design (Option 6B)
 
-NOLA already has working UE5 `WorldPartitionStreamingSourceComponent` creation code in [`src/s2x_ue.cpp:275-301`](../src/s2x_ue.cpp) (`s2m_travel_spawn_source()`), which spawns an `/Script/Engine.TargetPoint` with an enabled `WorldPartitionStreamingSourceComponent` (`bStreamingSourceEnabled = true`, `TargetState = 1`).
+NOLA already has working UE5 `WorldPartitionStreamingSourceComponent` creation code in [`src/s2x_ue.cpp`](../src/s2x_ue.cpp) (`bStreamingSourceEnabled = true`, `TargetState = 1`).
 
 For Option 6B (behind a runtime kill-switch flag, e.g. `shostwpss=0` default off until soak-tested):
 1. **Attach / follow remote target**: On Host (`src/s2m_bodies.cpp`), maintain one `WorldPartitionStreamingSourceComponent` per active remote view (attached to `Nola_RemoteTarget` or a dedicated `TargetPoint` teleported throttled at 1 Hz when Host–Client distance > `100 m`, destroyed when Client disconnects or returns within `80 m`).

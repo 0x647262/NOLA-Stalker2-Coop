@@ -10,7 +10,7 @@
 #include "s2r_x0.h"
 #include "s2x.h"
 #include "s2x_buildchk.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #include "s2m_damage.h"
 #include "nola_utf.h"
 
@@ -21,8 +21,10 @@ namespace x0
 namespace in
 {
 void sink_init();
+void stop_ue4ss_log_sink(const char *reason);
 }
 void dll_register_lua(void *lua_state_wrapper);
+void dll_unregister_lua(void *lua_state_wrapper);
 void dll_unreal_init();
 void dll_lua_mod_started(const wchar_t *mod_name);
 } // namespace x0
@@ -42,6 +44,7 @@ class NolaNative : public RC::CppUserModBase
     {
         s2m_downview_unload();
         s2r::x0_stop();
+        x0::in::stop_ue4ss_log_sink("shutdown");
     }
 
     static void reg(LuaMadeSimple::Lua &l)
@@ -55,15 +58,25 @@ class NolaNative : public RC::CppUserModBase
     }
 
     auto on_lua_start(StringViewType mod_name, LuaMadeSimple::Lua &lua, LuaMadeSimple::Lua &main_lua,
-                      LuaMadeSimple::Lua &async_lua, std::vector<LuaMadeSimple::Lua *> &hook_luas) -> void override
+                      LuaMadeSimple::Lua &async_lua, LuaMadeSimple::Lua *hook_lua) -> void override
     {
         reg(lua);
         reg(main_lua);
         reg(async_lua);
-        for (auto *h : hook_luas)
-            reg(*h);
+        if (hook_lua)
+            reg(*hook_lua);
         x0::dll_lua_mod_started(std::wstring(mod_name).c_str());
         x0::log(x0::LogLevel::Debug, "boot.lua_bridge mod=" + nola::lf_q(nola::utf::w2u(std::wstring_view(mod_name))));
+    }
+
+    auto on_lua_stop(StringViewType, LuaMadeSimple::Lua &lua, LuaMadeSimple::Lua &main_lua,
+                     LuaMadeSimple::Lua &async_lua, LuaMadeSimple::Lua *hook_lua) -> void override
+    {
+        x0::dll_unregister_lua(&lua);
+        x0::dll_unregister_lua(&main_lua);
+        x0::dll_unregister_lua(&async_lua);
+        if (hook_lua)
+            x0::dll_unregister_lua(hook_lua);
     }
 };
 
@@ -76,6 +89,10 @@ class NolaOff : public RC::CppUserModBase
         ModVersion = STR("0.1");
         ModDescription = STR("NOLA is off: unsupported game build");
         ModAuthors = STR("NOLA");
+    }
+    ~NolaOff() override
+    {
+        x0::in::stop_ue4ss_log_sink("shutdown");
     }
 };
 

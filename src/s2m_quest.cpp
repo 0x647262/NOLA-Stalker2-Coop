@@ -3,6 +3,7 @@
 #include "s2m_evstream.h"
 #include "s2m_text.h"
 #include "s2x_fr.h"
+#include "s2x_extern.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
 #include "nola_strmap.h"
@@ -632,8 +633,6 @@ struct Qi
     int ldN = 0;
     std::map<std::string, bool> keep;
     bool hotIn = false;
-    std::string hotKept;
-    std::string hotKeptX;
     uint64_t authVer = 0;
     std::map<std::string, int> authInv;
     std::string authOut;
@@ -696,7 +695,7 @@ struct Trig
     nola::StrMap<size_t> bySid;
     std::vector<size_t> normRows, condRows;
     std::vector<uint8_t> insideIdx;
-    std::vector<double> condReIdx;
+    std::set<std::string> condPres;
     std::vector<TrigOut> out;
     std::map<std::string, double> sent, seen, qseen, fired, selfLog, hfire;
     std::map<std::string, CondIn> condIn;
@@ -709,7 +708,7 @@ struct Trig
     V3 nearCondPos{};
     int sessV[4] = {-1, -1, -1, -1};
     uint64_t worldEpoch = 0;
-    std::string qnRaw[4];
+    std::string qnRaw[4], qncRaw[4];
     double qnCacheLogAt = -1e9;
     unsigned long long qnHits = 0, qnMisses = 0;
     size_t qnMaxB = 0;
@@ -923,7 +922,6 @@ struct Rw
     std::map<std::string, std::vector<RwCredit>> rxCredit;
     double snapAt = 0;
     bool hotIn = false;
-    std::string hotKept;
     bool ledLoaded = false;
     std::vector<RwLed> ledger;
     bool seenLoaded = false;
@@ -1029,6 +1027,7 @@ struct Qb
     size_t txMine = 0, txPicks = 0;
     int txPeerKey = -1;
     double txPulseAt = -1e9;
+    std::string txOut;
     int txEmit = 0, txSkip = 0;
     double ffAt = -1e9;
     int ffCount = 0, ffTotal = 0;
@@ -1117,6 +1116,71 @@ bool isDist(const std::string &sid)
     return sid.size() > 9 && sid.compare(sid.size() - 9, 9, "_CondDist") == 0;
 }
 
+bool isExitTriggerSid(std::string_view sid)
+{
+    return sid.find("OnTriggerExit") != std::string_view::npos;
+}
+
+bool isHubAutoDoorQuest(std::string_view q)
+{
+    return q == "Skadovsk_Radio" || q == "Shevchenko_Radio" || q == "NoonBase_Radio" || q == "RookieVillage_DoorOpener";
+}
+
+bool isHubAutoDoorTriggerSid(std::string_view sid)
+{
+    return starts(sid, "Skadovsk_Radio_") || starts(sid, "Shevchenko_Radio_") || starts(sid, "NoonBase_Radio_") ||
+           starts(sid, "RookieVillage_DoorOpener_") || sid == "NoonBase_Hub_Trigger_Player_29408" ||
+           sid == "NoonBase_Hub_Trigger_Player_1";
+}
+
+bool isHubAutoDoorNodeSid(std::string_view sid)
+{
+    if (sid.find("Lock") != std::string_view::npos || sid.find("Unlock") != std::string_view::npos ||
+        sid.find("Force") != std::string_view::npos)
+        return false;
+    if (starts(sid, "ConcretePlant_Hub_SendSignal_BP_DoorView"))
+        return sid.find("OpenDoorReceiver") != std::string_view::npos ||
+               sid.find("CloseDoorReceiver") != std::string_view::npos;
+    if (starts(sid, "RookieVillage_Hub_SendSignal_BP_BunkerDoor_06.ReceiverOff"))
+        return true;
+    const std::string_view base = sid.substr(0, sid.find('.'));
+    if (base == "IKARCamp_Hub_SendSignal_10" || base == "IKARCamp_Hub_SendSignal_11" ||
+        base == "IKARCamp_Hub_SendSignal_12" || base == "IKARCamp_Hub_SendSignal_13" ||
+        base == "IKARCamp_Hub_SendSignal_25" || base == "IKARCamp_Hub_SendSignal_28" ||
+        base == "IKARCamp_Hub_SendSignal_4" || base == "Zalesie_Hub_SendSignal" || base == "Zalesie_Hub_SendSignal_1" ||
+        base == "Zalesie_Hub_SendSignal_2" || base == "Zalesie_Hub_SendSignal_3" ||
+        base == "Zalesie_Hub_SendSignal_4" || base == "Zalesie_Hub_SendSignal_5" || base == "Zalesie_Hub_SendSignal_6")
+        return true;
+    if (sid.find("CloseDoorReceiver") != std::string_view::npos)
+    {
+        static constexpr std::string_view kHubClosePrefixes[] = {
+            "RookieVillage_Hub_SendSignal_BP_DoorView",
+            "IKARCamp_Hub_SendSignal_BP_DoorView",
+            "NoonBase_Hub_",
+            "Rostok_Radio_",
+            "Rostok_Hub_",
+            "Yanov_Hub_",
+            "Terricon_Hub_",
+            "DKEnergetic_Hub_",
+            "Himzavod_Hub_",
+            "ConcretePlant_Hub_",
+            "Shevchenko_Hub_",
+        };
+        for (std::string_view p : kHubClosePrefixes)
+        {
+            if (starts(sid, p))
+                return true;
+        }
+    }
+    if (sid.find("BunkerDoor") == std::string_view::npos)
+        return false;
+    if (starts(sid, "Skadovsk_Radio_SendSignal_"))
+        return sid.find("hub_door_4") == std::string_view::npos;
+    return starts(sid, "Shevchenko_Radio_SendSignal_") || starts(sid, "NoonBase_Radio_SendSignal_") ||
+           starts(sid, "RookieVillage_DoorOpener_SendSignal_") ||
+           starts(sid, "NoonBase_Hub_SendSignal_Lodochka_BunkerDoor_06");
+}
+
 void trigLoad(std::vector<TrigRow> &rows)
 {
     std::string text;
@@ -1128,6 +1192,10 @@ void trigLoad(std::vector<TrigRow> &rows)
             double x, y, z;
             if (c.size() >= 5 && tonum(c[2], x) && tonum(c[3], y) && tonum(c[4], z))
             {
+                const bool dist = isDist(c[0]);
+                const bool cond = dist || c[0].find("_CondTrigger") != std::string::npos;
+                if ((!cond && isExitTriggerSid(c[0])) || isHubAutoDoorQuest(c[1]) || isHubAutoDoorTriggerSid(c[0]))
+                    continue;
                 TrigRow r;
                 r.sid = c[0];
                 r.q = c[1];
@@ -1142,8 +1210,8 @@ void trigLoad(std::vector<TrigRow> &rows)
                 r.shape = c.size() >= 10 ? c[9] : std::string("Box");
                 if (c.size() >= 11 && c[10].size() == 32)
                     r.guid = c[10];
-                r.dist = isDist(r.sid);
-                r.cond = r.dist || r.sid.find("_CondTrigger") != std::string::npos;
+                r.dist = dist;
+                r.cond = cond;
                 r.bound = r.dist ? std::fabs(r.sx) : (r.shape == "Box" ? std::hypot(r.sx, r.sy) : std::fabs(r.sx));
                 rows.push_back(std::move(r));
             }
@@ -1167,7 +1235,7 @@ void trigBuildIndex(Trig &T)
             T.normRows.push_back(i);
     }
     T.insideIdx.assign(T.rows.size(), 0);
-    T.condReIdx.assign(T.rows.size(), 0.0);
+    T.condPres.clear();
     T.indexBuilt = true;
 }
 
@@ -1318,6 +1386,8 @@ void condTick(Trig &T, double t, int NV)
             }
             log(F("quest.qcond act=drop why=%s sid=%s%s in=%d", live ? "peer_down" : "flag_off", it->first.c_str(),
                   vwho(*v).c_str(), static_cast<int>(c.views.size()) - 1));
+            if (*v >= 0 && *v < 4)
+                T.qncRaw[*v].clear();
             v = c.views.erase(v);
         }
         if (c.views.empty())
@@ -1400,6 +1470,11 @@ int haRelayN(const std::string &sid);
 bool haEchoEnd(const std::string &sid, double t);
 void haZ(const std::string &sid);
 
+double evReWindow(std::string_view sid)
+{
+    return sid == "MistAnomalyQuest_OnSignalReceived" ? 2.5 : fl("trigre", 30);
+}
+
 bool evEcho(Trig &T, const std::string &sid, const std::string &seq, double t)
 {
     const EvRow *r = evRow(sid);
@@ -1408,7 +1483,7 @@ bool evEcho(Trig &T, const std::string &sid, const std::string &seq, double t)
     auto h = T.hfire.find(sid);
     if (h == T.hfire.end())
         return false;
-    if (r->rep && t - h->second > fl("trigre", 30))
+    if (r->rep && t - h->second > evReWindow(sid))
         return false;
     log(F("quest.qev_skip why=host_fired sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - h->second));
     return true;
@@ -1456,7 +1531,7 @@ void evCmd(const std::vector<std::string> &w)
         return;
     }
     auto sv = T.sent.find(sid);
-    if (t - (sv == T.sent.end() ? -1000.0 : sv->second) <= fl("trigre", 30))
+    if (t - (sv == T.sent.end() ? -1000.0 : sv->second) <= evReWindow(sid))
     {
         log(F("quest.qev_skip why=cooldown sid=%s age_s=%.1f", sid.c_str(), t - sv->second));
         return;
@@ -1556,6 +1631,8 @@ void distTick(Trig &T, double t, int NV)
             log(nola::LogLevel::Debug,
                 F("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off",
                   distNode(it->first).c_str(), vwho(*v).c_str(), static_cast<int>(d.views.size()) - 1));
+            if (*v >= 0 && *v < 4)
+                T.qncRaw[*v].clear();
             v = d.views.erase(v);
         }
         if (d.views.empty())
@@ -1650,8 +1727,9 @@ void trigPendTick(Trig &T, double t)
             // step that never ran (double progression/lost progression).
             // Leave the graph untouched and let the client copy/recovery own
             // the presentation; the receipt stays deduped so it cannot loop.
-            log(nola::LogLevel::Warn, F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s%s tries=%d",
-                                        trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str(), p.tries + 1));
+            log(tr == kTrigNotLoaded ? nola::LogLevel::Info : nola::LogLevel::Warn,
+                F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s%s tries=%d", trig_rc_name(tr), p.sid.c_str(),
+                  p.seq.c_str(), p.who.c_str(), p.tries + 1));
             nola::diag::note("B2|trig|" + p.sid, "retry-giveup-" + std::to_string(tr), t, [&] {
                 return F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(),
                          p.seq.c_str(), p.view);
@@ -1680,7 +1758,7 @@ void trigTick()
     if (epoch && T.worldEpoch && epoch != T.worldEpoch)
     {
         std::fill(T.insideIdx.begin(), T.insideIdx.end(), 0);
-        std::fill(T.condReIdx.begin(), T.condReIdx.end(), 0.0);
+        T.condPres.clear();
         T.out.clear();
         T.sent.clear();
         T.seen.clear();
@@ -1694,6 +1772,8 @@ void trigTick()
         T.rt.clear();
         T.pend.clear();
         for (auto &r : T.qnRaw)
+            r.clear();
+        for (auto &r : T.qncRaw)
             r.clear();
         T.joinWait = false;
         T.nearAt = -100;
@@ -1752,6 +1832,7 @@ void trigTick()
             }
             condSyncHold(T);
             T.qnRaw[v].clear();
+            T.qncRaw[v].clear();
             T.pend.erase(std::remove_if(T.pend.begin(), T.pend.end(), [v](const TrigPend &p) { return p.view == v; }),
                          T.pend.end());
             if (nvNow <= 1)
@@ -1825,6 +1906,48 @@ void trigTick()
         distTick(T, t, NV);
         for (int v = 0; v < NV; ++v)
         {
+            const bool vUp = (v == 0 ? E->peer_state() == 1 : E->peer_state_v(v) == 1);
+            if (!vUp)
+            {
+                T.qncRaw[v].clear();
+            }
+            else
+            {
+                std::string qnc = partv(v, "QNC");
+                if (qnc != T.qncRaw[v])
+                {
+                    std::set<std::string> prev, curr;
+                    for (auto &sid : gm(T.qncRaw[v], '|'))
+                        if (!sid.empty())
+                            prev.insert(sid);
+                    T.qncRaw[v] = qnc;
+                    for (auto &sid : gm(qnc, '|'))
+                        if (!sid.empty())
+                            curr.insert(sid);
+                    for (const auto &sid : curr)
+                    {
+                        if (prev.count(sid))
+                            continue;
+                        if (isDist(sid))
+                        {
+                            if (fl("qdist", 1) == 1)
+                                distEnter(T, v, sid);
+                        }
+                        else if (fl("qcondtrig", 1) == 1 && sid.find("_CondTrigger") != std::string::npos &&
+                                 !isHubAutoDoorTriggerSid(sid))
+                            condEnter(T, v, sid);
+                    }
+                    for (const auto &sid : prev)
+                    {
+                        if (curr.count(sid))
+                            continue;
+                        if (isDist(sid))
+                            distLeave(T, v, sid);
+                        else if (fl("qcondtrig", 1) == 1)
+                            condLeave(T, v, sid);
+                    }
+                }
+            }
             std::string qn = partv(v, "QN");
             if (qn == T.qnRaw[v])
             {
@@ -1880,7 +2003,12 @@ void trigTick()
                                 distEnter(T, v, sid);
                         }
                         else if (fl("qcondtrig", 1) == 1 && sid.find("_CondTrigger") != std::string::npos)
-                            condEnter(T, v, sid);
+                        {
+                            if (!isHubAutoDoorTriggerSid(sid))
+                                condEnter(T, v, sid);
+                        }
+                        else if (isExitTriggerSid(sid) || isHubAutoDoorTriggerSid(sid))
+                            T.seen[sid] = t;
                         else if (fl("qhstale", 1) == 1 && fl("qhact", 1) == 1 && haStale(sid, rn))
                         {
                             S.ha.dropped += 1;
@@ -1896,7 +2024,7 @@ void trigTick()
                         else
                         {
                             auto sv = T.seen.find(sid);
-                            if (t - (sv == T.seen.end() ? -1000.0 : sv->second) > fl("trigre", 30))
+                            if (t - (sv == T.seen.end() ? -1000.0 : sv->second) > evReWindow(sid))
                             {
                                 T.seen[sid] = t;
                                 T.fired[sid] = t;
@@ -2144,23 +2272,24 @@ void trigTick()
                 if (inside != was)
                 {
                     T.qn += 1;
-                    T.condReIdx[idx] = t;
                     if (!host())
+                    {
                         T.out.push_back({r.sid, t, T.qn, -1, !inside});
+                        if (inside)
+                            T.condPres.insert(r.sid);
+                        else
+                            T.condPres.erase(r.sid);
+                    }
                     log(nola::LogLevel::Debug, F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave",
                                                  r.sid.c_str(), r.q.c_str()));
                 }
-                else if (inside && !host() && t - T.condReIdx[idx] >= fl("qcondre", 5))
-                {
-                    T.qn += 1;
-                    T.condReIdx[idx] = t;
-                    T.out.push_back({r.sid, t, T.qn, -1, false});
-                }
+                else if (inside && !host())
+                    T.condPres.insert(r.sid);
             }
             else if (inside && !was)
             {
                 auto sv = T.sent.find(r.sid);
-                if (t - (sv == T.sent.end() ? -1000.0 : sv->second) > fl("trigre", 30))
+                if (t - (sv == T.sent.end() ? -1000.0 : sv->second) > evReWindow(r.sid))
                 {
                     T.qn += 1;
                     T.sent[r.sid] = t;
@@ -2209,6 +2338,25 @@ std::string trigOut()
                     : e.n >= 0 ? F("c,%lld,%s@%d", e.seq, e.sid.c_str(), e.n)
                                : F("c,%lld,%s", e.seq, e.sid.c_str()));
     return "#QN:" + join(q, "|");
+}
+
+std::string condPresOut()
+{
+    if (!S.trig || host() || fl("ctrig", 1) != 1 || fl("qrelay", 1) != 1)
+        return "";
+    const Trig &T = *S.trig;
+    if (T.condPres.empty())
+        return "";
+    std::string out = "#QNC:";
+    bool first = true;
+    for (const auto &sid : T.condPres)
+    {
+        if (!first)
+            out.push_back('|');
+        first = false;
+        out.append(sid);
+    }
+    return out;
 }
 
 void qlogLoad();
@@ -2509,7 +2657,7 @@ void qdHost(Qd &D, double t)
         {
             auto h = S.trig->hfire.find(sid);
             const EvRow *er = h != S.trig->hfire.end() ? evRow(sid) : nullptr;
-            own = er && (!er->rep || stepT - h->second <= fl("trigre", 30));
+            own = er && (!er->rep || stepT - h->second <= evReWindow(sid));
         }
         if (qdOpen(D, cd.v))
         {
@@ -4065,16 +4213,17 @@ std::string qbOut()
         B.txPicks = 0;
         B.txPeerKey = psk;
         B.txPulseAt = -1e9;
+        B.txOut.clear();
         return "";
     }
     const bool changed =
         (B.epoch != B.txEpoch || B.seq != B.txSeq || B.mine.size() != B.txMine || B.picks.size() != B.txPicks);
     const bool peerChanged = (psk != B.txPeerKey);
-    const double pulse = fl("qbkeypulse", 0.15);
     const double period = fl("qbperiod", 2.5);
     const bool duePeriodic = (!changed && !peerChanged && !hostReload && (t - B.txPulseAt >= period - 1e-3));
     if (changed || peerChanged || hostReload || duePeriodic)
     {
+        const size_t mine0 = B.mine.size(), picks0 = B.picks.size();
         qbTrim(B.mine, t);
         qbTrim(B.picks, t);
         if (B.mine.empty() && B.picks.empty())
@@ -4085,7 +4234,20 @@ std::string qbOut()
             B.txPicks = 0;
             B.txPeerKey = psk;
             B.txPulseAt = -1e9;
+            B.txOut.clear();
             return "";
+        }
+        const bool trimmed = (B.mine.size() != mine0 || B.picks.size() != picks0);
+        if (changed || peerChanged || hostReload || trimmed || B.txOut.empty())
+        {
+            std::vector<std::string> a, b;
+            for (auto &r : B.mine)
+                a.push_back(F("%lld:%08x:%d:%d:%d", r.seq, qcHash(r.node), r.pin, r.fin ? 1 : 0,
+                              static_cast<int>(std::floor(t - r.tp))));
+            for (auto &r : B.picks)
+                b.push_back(F("%lld:%08x:%d", r.seq, qcHash(r.node), static_cast<int>(std::floor(t - r.tp))));
+            B.txOut = F("#QB:%lld;%s;%s", B.epoch, join(a, "|").c_str(), join(b, "|").c_str());
+            ++B.txEmit;
         }
         B.txEpoch = B.epoch;
         B.txSeq = B.seq;
@@ -4096,19 +4258,9 @@ std::string qbOut()
         if (duePeriodic)
             ++B.ntxPulse;
     }
-    if (t - B.txPulseAt > pulse + 1e-6)
-    {
+    else
         ++B.txSkip;
-        return "";
-    }
-    ++B.txEmit;
-    std::vector<std::string> a, b;
-    for (auto &r : B.mine)
-        a.push_back(F("%lld:%08x:%d:%d:%d", r.seq, qcHash(r.node), r.pin, r.fin ? 1 : 0,
-                      static_cast<int>(std::floor(t - r.tp))));
-    for (auto &r : B.picks)
-        b.push_back(F("%lld:%08x:%d", r.seq, qcHash(r.node), static_cast<int>(std::floor(t - r.tp))));
-    return F("#QB:%lld;%s;%s", B.epoch, join(a, "|").c_str(), join(b, "|").c_str());
+    return B.txOut;
 }
 
 void qdLog(Qd &D, double t)
@@ -4505,6 +4657,8 @@ void questCmd(std::string_view full)
     }
     Q.got += 1;
     if (fl("qsync", 0) != 1)
+        return;
+    if (kind == "W" && t.size() >= 2 && isHubAutoDoorNodeSid(t[1]))
         return;
     if (host() && kind == "H" && t.size() >= 3 && t[2] == "r" && fl("qrearm", 1) != 1)
         return;
@@ -5178,6 +5332,8 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
         return ret(-1, std::string("already_ran_qpick"));
     if (qskip(sid) && !(live && fl("qskipcatch", 1) == 1))
         return ret(-1, std::string("s2c_skip"));
+    if (sid && isHubAutoDoorNodeSid(*sid))
+        return ret(-1, std::string("hub_autodoor_local"));
     bool cp = copyKind(kind);
     if (cp)
     {
@@ -5914,12 +6070,7 @@ template <class T> void hotIn(T &X, const char *name, double t)
 
 template <class T> void hotOut(T &X, const char *name)
 {
-    if (x0::hot::logic::cur_gen() <= 0)
-        return;
     std::string p = x0::hot::logic::pack(X.seq, x0::hot::logic::keys_of(X.seen));
-    if (p == X.hotKept)
-        return;
-    X.hotKept = p;
     if (!x0::hot::logic::keep(name, p))
         log(nola::LogLevel::Warn,
             F("quest.hot_out ok=0 why=over_limit name=%s bytes=%d", name, static_cast<int>(p.size())));
@@ -5942,8 +6093,6 @@ void qixIn(Qi &Q)
 
 void qixOut(Qi &Q)
 {
-    if (x0::hot::logic::cur_gen() <= 0)
-        return;
     x0::hot::logic::QiX x;
     x.based = Q.based;
     for (auto &[sid, s] : Q.sent)
@@ -5951,9 +6100,6 @@ void qixOut(Qi &Q)
     for (auto &o : Q.out)
         x.out.emplace_back(o.e, o.untilT.has_value(), o.untilT.value_or(0.0));
     std::string p = x0::hot::logic::qix_pack(x);
-    if (p == Q.hotKeptX)
-        return;
-    Q.hotKeptX = p;
     if (!x0::hot::logic::keep("QIX", p))
         log(nola::LogLevel::Warn, F("quest.hot_out ok=0 why=over_limit name=QIX bytes=%d", static_cast<int>(p.size())));
 }
@@ -6634,8 +6780,6 @@ void qiTick()
     if (first)
         qixIn(S.qi);
     qiTickRun();
-    hotOut(S.qi, "QI");
-    qixOut(S.qi);
 }
 
 std::string qiOut()
@@ -6950,7 +7094,6 @@ void rewardTick()
         return;
     hotIn(rwInit(), "RW", now());
     rewardTickRun();
-    hotOut(rwInit(), "RW");
 }
 
 void rwLedgerLoad(Rw &R)
@@ -7557,6 +7700,10 @@ std::string out_qn()
 {
     return E ? trigOut() : std::string();
 }
+std::string out_qnc()
+{
+    return E ? condPresOut() : std::string();
+}
 std::string out_w()
 {
     return E ? rewardOut() : std::string();
@@ -7880,4 +8027,25 @@ void qbOnRx(std::string_view val)
     B.hasRx = true;
     B.nrxLatch += 1;
 }
+void hotFlush()
+{
+    if (!E)
+        return;
+    if (S.qi.hotIn)
+    {
+        hotOut(S.qi, "QI");
+        qixOut(S.qi);
+    }
+    if (S.rw && S.rw->hotIn)
+        hotOut(*S.rw, "RW");
+}
+bool is_hub_autodoor_node_sid(std::string_view sid)
+{
+    return isHubAutoDoorNodeSid(sid);
+}
 } // namespace s2m_quest
+
+extern "C" void s2m_quest_hot_flush()
+{
+    s2m_quest::hotFlush();
+}

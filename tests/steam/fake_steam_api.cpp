@@ -501,6 +501,26 @@ EXP bool SteamAPI_ISteamFriends_GetFriendGamePlayed(void *, uint64_t id, FakeFri
     out->lobby = lobby;
     return true;
 }
+EXP int SteamAPI_ISteamFriends_GetFriendPersonaState(void *, uint64_t id)
+{
+    on_api();
+    return (have_be && be.friend_state) ? be.friend_state(be.ctx, id) : 0;
+}
+EXP const char *SteamAPI_ISteamFriends_GetPlayerNickname(void *, uint64_t id)
+{
+    on_api();
+    return (have_be && be.player_nick) ? be.player_nick(be.ctx, id) : "";
+}
+EXP bool SteamAPI_ISteamMatchmaking_RequestLobbyData(void *, uint64_t lobby)
+{
+    on_api();
+    return (have_be && be.req_lobby_data) ? be.req_lobby_data(be.ctx, lobby) : false;
+}
+EXP bool SteamAPI_ISteamMatchmaking_InviteUserToLobby(void *, uint64_t lobby, uint64_t target)
+{
+    on_api();
+    return (have_be && be.invite_user) ? be.invite_user(be.ctx, self_id, lobby, target) : false;
+}
 EXP bool SteamAPI_ISteamUtils_IsOverlayEnabled(void *)
 {
     return overlay != 0;

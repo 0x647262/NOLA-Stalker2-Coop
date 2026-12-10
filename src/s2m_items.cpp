@@ -4,6 +4,7 @@
 #endif
 #include "s2m_worn.h"
 #include "s2m_equip_parse.h"
+#include "s2x_extern.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
 #include "nola_parse.h"
@@ -399,6 +400,9 @@ struct Loot
     long long xi = 0;
     double xAt = 0;
     double xWinAt = -1e9;
+    double xFastUntil = -1e9;
+    double tkLogAt = -1e9;
+    int tkLogBatch = 0;
     std::string xCached;
     std::deque<std::pair<std::string, double>> xUrgent;
     long long xBatches = 0;
@@ -407,7 +411,6 @@ struct Loot
     double reqSeen = 0;
     std::optional<double> latchUsed;
     bool hotIn = false;
-    std::string hotKept;
 };
 struct TOut
 {
@@ -539,6 +542,7 @@ struct Lock
     bool hasWorn = false;
     bool psnapInf = false;
     long long denies = 0, grants = 0;
+    double toastAt = -1e9;
     std::optional<Counts> cfirst, clast, plast;
     Counts plastWorn;
     bool hasPlastWorn = false;
@@ -590,7 +594,9 @@ struct Ss
 struct ApPlace
 {
     std::string sid;
+    std::string proto;
     double x = 0, y = 0, z = 0;
+    bool single = false;
 };
 struct ApTrack
 {
@@ -604,17 +610,106 @@ struct ApTake
     int count = 0;
     int myCount = 0;
 };
+struct AuthArt
+{
+    std::string hostKey;
+    std::string actorName;
+    Obj o = 0;
+    std::string sid;
+    std::string cls;
+    V3 pos;
+    V3 moveLogPos;
+    double t = 0;
+    bool revealed = true;
+    std::vector<V3> hopPoints;
+    double fleeAt = -1e9;
+    bool weird = false;
+    bool remoteDetRev = false;
+    bool detByHost = false;
+    bool hidByUs = false;
+    double revAt = -1e9;
+    int fleeLeft = 0;
+    double moveLogAt = -1e9;
+};
+struct AuthWinner
+{
+    int pid = 0;
+    std::string sid;
+    double t = 0;
+};
+struct AuthRevoke
+{
+    long long seq = 0;
+    int pid = 0;
+    std::string tok;
+    std::string hostKey;
+    std::string sid;
+    double t = 0;
+};
+struct AuthMirror
+{
+    std::string hostKey;
+    std::string sid;
+    Obj o = 0;
+    V3 pos;
+    V3 spawnPos;
+    V3 visPos;
+    bool hasVisPos = false;
+    bool wait = false;
+    bool hostRev = true;
+    bool clientDetRevealed = false;
+    bool revealed = true;
+    bool weird = false;
+    double spawnT = 0;
+    std::set<std::string> before;
+    Obj localObj = 0;
+    V3 lastLocalPos{};
+    bool hasLastLocalPos = false;
+};
+struct AuthParked
+{
+    Obj o = 0;
+    V3 origPos{};
+};
 struct Ap
 {
     bool init = false;
+    double maxDetWork = 10000.0;
+    std::map<std::string, double> detShowRad;
+    int lastMode = 0;
+    uint64_t authEpoch = 0;
+    std::string authWk;
+    long long authSeq = 0;
+    long long authRevSeq = 0;
+    double arUrgentAt = -1e9;
+    double lastFrameAt = -1e9;
+    double prevFrameAt = -1e9;
+    bool inspOn = false;
+    double inspStartAt = -1e9;
+    std::string inspActorName;
+    std::map<std::string, double> firstSeenAt;
+    uint64_t inspEpoch = 0;
+    std::string inspWk;
     std::vector<ApPlace> places;
     std::map<int, ApTake> taken;
     std::map<int, int> myCount;
     std::map<int, std::pair<int, double>> myPend;
     std::map<std::string, ApTrack> track;
     std::map<std::string, Obj> hid;
-    std::map<std::string, double> origZ;
+    std::map<std::string, V3> origPos;
     std::map<std::string, std::map<std::string, std::vector<bool>>> was;
+    std::map<std::string, AuthArt> authLive;
+    std::map<std::string, std::string> authByActor;
+    std::set<std::string> authClaimedActors;
+    std::map<std::string, AuthWinner> authWinners;
+    std::vector<AuthRevoke> authRevokes;
+    std::map<std::string, AuthMirror> authMirrors;
+    std::unordered_set<Obj> authMirrorObjs;
+    std::map<std::string, double> authClaimedKeys;
+    std::map<std::string, AuthParked> authParked;
+    std::map<std::string, double> authRevSeen;
+    std::set<std::string> retiredMirrors;
+    std::set<std::string> authSkippedActors;
     double at = 0, quiet = 0;
     std::optional<V3> pp;
     std::optional<uint64_t> paddr;
@@ -659,7 +754,7 @@ struct ClB
     bool hasGv = false;
     Counts gv, held;
     bool nat = false;
-    double at = 0, rcAt = 0;
+    double at = 0, rcAt = 0, natAt = -1e9;
 };
 struct ClM
 {
@@ -804,6 +899,11 @@ struct DEnt
     int owner = -1;
     long long seq = 0, n = 1;
     double x = 0, y = 0, z = 0, t = 0, gs = -1;
+    Rot3 rot{};
+    bool hasRot = false;
+    long long posSeq = 0;
+    int movePid = -1;
+    double posLogAt = -1e9;
 };
 struct DTake
 {
@@ -835,6 +935,13 @@ struct DLoc
     long long n = 1;
     V3 p, last;
     double born = 0, nextT = 0, spawnT = 0;
+    double bindAt = -1e9, posSendAt = -1e9, suppressMoveUntil = -1e9, moveSince = 0, moveBorn = 0, moveSendT = -1e9;
+    V3 moveAnchor, movePos, posBase, visPos{}, prevVisPos{};
+    Rot3 rot{}, moveRot{}, visRot{}, prevVisRot{};
+    bool movePending = false, posBaseSet = false, hasVisPos = false, physPaused = false, rolling = false;
+    bool hasRot = false, hasVisRot = false, rebaseAfterSuppress = false;
+    long long posSeq = 0, appliedPosSeq = 0, sentPosSeq = 0;
+    double lastRollAt = -1e9, recvAt = -1e9, prevRecvAt = -1e9, posLogAt = -1e9;
     int tries = 0;
     std::set<std::string> before;
 };
@@ -867,10 +974,14 @@ struct Drop
     bool wornWarn = false;
     std::string snapEpoch;
     std::string lastBody, lastRaw;
+    std::map<int, std::string> frameIdrRaw;
+    std::map<int, std::string> frameIdmRaw;
     long long snapSeq = 0, snapSeen = -1;
     double silentAt = -1e9;
     std::map<std::string, std::vector<std::string>> m2s;
     std::map<std::string, std::string> s2m;
+    std::map<std::string, std::vector<std::string>> bp2s;
+    std::map<std::string, std::string> s2bp;
     std::string wk;
     double lastOpen = -1e9, scanAt = 0, baseAt = -1e9;
     int wState = -1;
@@ -889,9 +1000,13 @@ struct Drop
     double rbAt = 0;
     double rbGs = 0;
     bool rbGsOk = false;
+    double lastFrameAt = -1e9;
+    double prevFrameAt = -1e9;
     std::vector<DClaim> cl;
     std::map<std::string, double> rseen, useen, fail;
     std::map<Obj, double> done;
+    std::map<std::string, AuthParked> parked;
+    std::unordered_set<Obj> parkedObjs;
     long long seq = 0, cseq = 0, nReg = 0, nSpawn = 0, nTake = 0, nLose = 0, nFix = 0;
     int err = 0;
 };
@@ -1992,6 +2107,9 @@ void tkReset(const std::string &why)
         E().writeText("ss_box.txt", "");
     st.loot.xi = 0;
     st.loot.xWinAt = -1e9;
+    st.loot.xFastUntil = -1e9;
+    st.loot.tkLogAt = -1e9;
+    st.loot.tkLogBatch = 0;
     st.loot.xCached.clear();
     st.loot.xUrgent.clear();
     st.loot.given.clear();
@@ -2097,9 +2215,8 @@ void lootHotIn(Loot &L)
 
 void lootHotOut(Loot &L)
 {
-    if (x0::hot::logic::cur_gen() <= 0)
-        return;
     std::vector<std::string> keys;
+    keys.reserve(L.done.size() + L.applied.size() + L.given.size() + L.qkeep.size());
     for (auto &kv : L.done)
         keys.push_back("d" + lld((long long)kv.first));
     for (auto &kv : L.applied)
@@ -2109,9 +2226,6 @@ void lootHotOut(Loot &L)
     for (auto &q : L.qkeep)
         keys.push_back("k" + q);
     std::string p = x0::hot::logic::pack(L.seq, keys);
-    if (p == L.hotKept)
-        return;
-    L.hotKept = p;
     if (!x0::hot::logic::keep("LOOT", p))
         LOGW(sf("items.hot_keep ok=0 why=env_limit_trunc len_b=%d", (int)p.size()));
 }
@@ -2122,7 +2236,6 @@ void lootTick()
 {
     lootHotIn(S().loot);
     lootTickRun();
-    lootHotOut(S().loot);
 }
 
 void lootTickRun()
@@ -2140,7 +2253,9 @@ void lootTickRun()
         return;
     if (HOST())
     {
-        if (now - L.lastScan >= 1)
+        if (F("cloot", 0) == 1)
+            L.corpses.clear();
+        else if (now - L.lastScan >= 1)
         {
             L.lastScan = now;
             V3 lpos;
@@ -2300,7 +2415,13 @@ void lootTickRun()
             if (!takenHas(k) && takenAdd(k))
                 ++tkAdded;
         if (tkAdded > 0)
-            LOG(sf("items.taken_sync count=%d total=%zu", tkAdded, st.tk.list.size()));
+            L.tkLogBatch += tkAdded;
+        if (L.tkLogBatch > 0 && now - L.tkLogAt >= 1.0)
+        {
+            LOG(sf("items.taken_sync count=%d total=%zu", L.tkLogBatch, st.tk.list.size()));
+            L.tkLogAt = now;
+            L.tkLogBatch = 0;
+        }
         bool down = E().keyDownG();
         auto latch = E().keyLatch();
         bool latched = latch && (now - *latch) < 1.0 && (!L.latchUsed || *L.latchUsed != *latch);
@@ -2391,11 +2512,13 @@ std::string lootOutI()
         }
         else
         {
+            const bool fast = (now < L.xFastUntil);
             constexpr double kXPulse = 0.25;
-            constexpr double kXPeriod = 0.45;
-            constexpr size_t kXMaxBytes = 400;
+            const double xPeriod = fast ? 0.10 : 0.45;
+            const long long xMaxKeys = fast ? 24 : 12;
+            const size_t xMaxBytes = fast ? 600 : 400;
             const double elapsed = now - L.xWinAt;
-            if (L.xWinAt < -1e8 || elapsed < 0 || elapsed >= kXPeriod)
+            if (L.xWinAt < -1e8 || elapsed < 0 || elapsed >= xPeriod - 1e-6)
             {
                 std::vector<std::string> part;
                 size_t bytes = 3; // "#X:"
@@ -2425,7 +2548,7 @@ std::string lootOutI()
                         continue;
                     }
                     size_t add = (part.empty() ? 0 : 1) + u.first.size();
-                    if (emitted > 0 && bytes + add > kXMaxBytes)
+                    if (emitted > 0 && bytes + add > xMaxBytes)
                         break;
                     bytes += add;
                     part.push_back(u.first);
@@ -2436,13 +2559,13 @@ std::string lootOutI()
                 }
                 for (auto &u : requeue)
                     L.xUrgent.push_back(std::move(u));
-                if (!TL.empty() && emitted < 4)
+                if (!TL.empty() && emitted < xMaxKeys)
                 {
                     long long n = (long long)TL.size();
                     if (L.xi < 0 || L.xi >= n)
                         L.xi = 0;
                     long long stepped = 0;
-                    for (long long i = 0; i < n && emitted < 4; ++i)
+                    for (long long i = 0; i < n && emitted < xMaxKeys; ++i)
                     {
                         const std::string &ent = TL[(size_t)((L.xi + i) % n)];
                         if (included.count(ent))
@@ -2451,7 +2574,7 @@ std::string lootOutI()
                             continue;
                         }
                         size_t add = (part.empty() ? 0 : 1) + ent.size();
-                        if (emitted > 0 && bytes + add > kXMaxBytes)
+                        if (emitted > 0 && bytes + add > xMaxBytes)
                             break;
                         bytes += add;
                         part.push_back(ent);
@@ -2535,6 +2658,7 @@ bool gHide(Obj o)
     if (!E().setHidden(o, true))
         return false;
     E().setCollision(o, false);
+    E().setInteraction(o, false);
     bool hidden = false;
     return E().hidden(o, hidden) && hidden;
 }
@@ -2693,6 +2817,14 @@ GMatch gPickBest(const std::vector<GMatch> &copies, const V3 &at, const std::str
     }
     return best;
 }
+GMatch gPickScatter50(const std::vector<GMatch> &cand50, const V3 &at)
+{
+    if (cand50.size() != 1)
+        return {};
+    GMatch m = cand50[0];
+    m.d = gDist(m.pos, at);
+    return m.d <= 50.0 ? m : GMatch{};
+}
 GMatch gFindSweep(double x, double y, double z, const std::string &cls, const std::string &mesh, GSweepIndex &idx)
 {
     std::string key = gKey(x, y, z, cls, mesh);
@@ -2712,7 +2844,9 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
     if (bound != G.used.end() && (!actors || actors->empty()))
         return GMatch{0, bound->second.local, bound->second.pos};
     std::vector<GMatch> copies;
+    std::vector<GMatch> cand50;
     std::set<std::string> present;
+    const bool allow50 = (cls == "BP_StaticItemContainer_C");
     if (actors)
     {
         for (const auto &a : *actors)
@@ -2726,7 +2860,10 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
                     hid = true;
                 q = u->second.pos;
             }
-            if (!(gDist(q, at) <= G_RADIUS + G_MARGIN))
+            const double dist = gDist(q, at);
+            if (allow50 && dist <= 50.0 && !hid && a.o != 0 && !G.usedLocal.count(a.local))
+                cand50.push_back(GMatch{a.o, a.local, q});
+            if (!(dist <= G_RADIUS + G_MARGIN))
                 continue;
             const bool alreadyDone = hid && G.usedLocal.count(a.local) != 0;
             if (hid)
@@ -2764,6 +2901,12 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
             if (replacement.d <= G_RADIUS)
                 return replacement;
         }
+        if (allow50 && copies.empty())
+        {
+            GMatch s50 = gPickScatter50(cand50, at);
+            if (s50.o)
+                return s50;
+        }
         return done;
     }
     auto gci = idx.goneByClsMesh.find(cls);
@@ -2779,7 +2922,10 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
             }
         }
     }
-    return gPickBest(copies, at, key);
+    GMatch best = gPickBest(copies, at, key);
+    if (best.local.empty() && !best.ambiguous && allow50 && copies.empty())
+        return gPickScatter50(cand50, at);
+    return best;
 }
 GMatch gFind(double x, double y, double z, const std::string &cls, const std::string &mesh,
              const std::vector<Obj> *pre = nullptr)
@@ -2790,7 +2936,9 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
     Ground &G = S().ground;
     const V3 at{x, y, z};
     std::vector<GMatch> copies;
+    std::vector<GMatch> cand50;
     std::set<std::string> present;
+    const bool allow50 = (cls == "BP_StaticItemContainer_C");
     std::vector<Obj> owned;
     const std::vector<Obj> *list = pre;
     if (!list)
@@ -2814,7 +2962,10 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
                 hid = true;
             q = u->second.pos;
         }
-        if (!(gDist(q, at) <= G_RADIUS + G_MARGIN))
+        const double dist = gDist(q, at);
+        if (allow50 && dist <= 50.0 && !hid && !G.usedLocal.count(local))
+            cand50.push_back(GMatch{o, local, q});
+        if (!(dist <= G_RADIUS + G_MARGIN))
             continue;
         const bool alreadyDone = hid && G.usedLocal.count(local) != 0;
         if (hid)
@@ -2848,6 +2999,12 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
             if (replacement.d <= G_RADIUS)
                 return replacement;
         }
+        if (allow50 && copies.empty())
+        {
+            GMatch s50 = gPickScatter50(cand50, at);
+            if (s50.o)
+                return s50;
+        }
         return done;
     }
     for (const auto &kv : G.gone)
@@ -2856,7 +3013,10 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
             gDist(kv.second.pos, at) <= G_RADIUS + G_MARGIN)
             copies.push_back(GMatch{0, kv.first, kv.second.pos});
     }
-    return gPickBest(copies, at, key);
+    GMatch best = gPickBest(copies, at, key);
+    if (best.local.empty() && !best.ambiguous && allow50 && copies.empty())
+        return gPickScatter50(cand50, at);
+    return best;
 }
 void gClear()
 {
@@ -2899,6 +3059,40 @@ bool gParse(const std::string &s, std::string xyz[3], std::string &cls, std::str
     cls = f[1];
     mesh = f[2];
     return true;
+}
+
+bool sameHolds(const std::vector<McHold> &a, const std::vector<McHold> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].pid != b[i].pid || a[i].key != b[i].key)
+            return false;
+    return true;
+}
+
+void notifyLootLocked(double now)
+{
+    Lock &K = S().lock;
+    if (now >= K.toastAt && now - K.toastAt < 3.0)
+        return;
+    K.toastAt = now;
+    E().screen("lock_loot", "", 3.0);
+}
+
+bool aimConeHit(const V3 &origin, const V3 &dir, const V3 &pos)
+{
+    const double dx = pos.x - origin.x;
+    const double dy = pos.y - origin.y;
+    const double dz = pos.z - origin.z;
+    const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1.0 || len > 450.0)
+        return false;
+    const double dot3 = (dx * dir.x + dy * dir.y + dz * dir.z) / len;
+    const double xy = std::hypot(dx, dy);
+    const double dirXy = std::hypot(dir.x, dir.y);
+    const double dot2 = (xy > 1.0 && dirXy > 0.1) ? (dx * dir.x + dy * dir.y) / (xy * dirXy) : dot3;
+    return dot3 >= 0.82 || (dot2 >= 0.90 && std::fabs(dz) <= 220.0);
 }
 
 void mcArb(std::vector<McHold> &H, std::vector<std::pair<int, std::string>> claims, bool hostWins, const char *what)
@@ -3308,6 +3502,8 @@ void groundTick()
             it = G.seen.erase(it);
         else
             ++it;
+    V3 ppPend{};
+    const bool hasPpPend = VAL(pw) && E().loc(pw, ppPend);
     for (size_t i = G.pend.size(); i-- > 0;)
     {
         GPend &p = G.pend[i];
@@ -3330,12 +3526,16 @@ void groundTick()
         {
             std::string e = p.e;
             G.pend.erase(G.pend.begin() + (long)i);
-            LOGW("items.ground_got ok=0 why=timeout wait_s=60 key=" + lf_q(e));
+            const double farDist = hasPpPend ? std::hypot(p.x - ppPend.x, p.y - ppPend.y) : 0.0;
+            if (FON("taken") && hasPpPend && farDist > 15000.0)
+                LOG(sf("items.ground_got act=far_deferred dist_cm=%.0f key=%s", farDist, lf_q(e).c_str()));
+            else
+                LOGW("items.ground_got ok=0 why=timeout wait_s=60 key=" + lf_q(e));
         }
     }
     if (FON("taken") && st.tk.loaded && now >= G.sweepAt)
     {
-        G.sweepAt = now + 5;
+        G.sweepAt = now + 1.5;
         if (G.sweepTkGen != st.tk.gen)
         {
             G.sweepTkGen = st.tk.gen;
@@ -3365,7 +3565,7 @@ void groundTick()
             const bool hasPp = E().loc(pw, pp);
             const double sweepR = F("gsweepr", 25000.0);
             const double sweepR2 = sweepR > 0.0 ? sweepR * sweepR : 0.0;
-            const double actorR2 = sweepR > 0.0 ? sq(sweepR + G_RADIUS + G_MARGIN) : 0.0;
+            const double actorR2 = sweepR > 0.0 ? sq(sweepR + 50.0) : 0.0;
             std::vector<const Ground::SweepKey *> activeKeys;
             std::unordered_map<std::string, std::unordered_set<std::string>> wantedMeshes;
             activeKeys.reserve(G.sweepKeys.size());
@@ -3515,12 +3715,14 @@ void mcGroundTick()
         if (now - kv.second.t < 1.0 && (!best || kv.second.t > best->t))
             best = &kv.second;
     }
+    const std::optional<std::string> prevGc = M.gc;
     if (best)
         M.gc = lockId(best->cls, best->x, best->y, best->z);
     else
         M.gc.reset();
     if (M.gc && M.kclaim && *M.gc == *M.kclaim)
         M.gc.reset();
+    bool claimChanged = (M.gc != prevGc);
     std::vector<McHold> H;
     if (HOST())
     {
@@ -3533,7 +3735,10 @@ void mcGroundTick()
             if (PARTV("GC", s, v) && !s.empty())
                 claims.push_back({E().viewPid(v), s});
         }
+        const std::vector<McHold> prevGh = M.gh;
         mcArb(M.gh, claims, false, "ground");
+        if (!sameHolds(prevGh, M.gh))
+            claimChanged = true;
         H = M.gh;
     }
     else
@@ -3542,6 +3747,8 @@ void mcGroundTick()
         PART("GH", s);
         H = mcHoldIn(s);
     }
+    if (claimChanged)
+        E().ioUrgent("item_claim");
     int me = E().myPid();
     std::string raw;
     for (auto &h : H)
@@ -3679,7 +3886,9 @@ std::optional<std::string> contSidOfId(const std::string &id)
     return contSidXYZ(a * 10, b * 10, c * 10);
 }
 bool artTaken(int i, const std::string &who);
-bool itQueue(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC)
+bool artAuthClaim(const std::string &hostKey, const std::string &sid, int pid);
+bool itQueue(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC,
+             int pid = -1)
 {
     It &I = S().it;
     if (kind == "P")
@@ -3719,6 +3928,12 @@ bool itQueue(const std::string &kind, const std::string &a, const std::string &b
         if (!i)
             return false;
         return artTaken((int)*i, "client");
+    }
+    if (kind == "AA")
+    {
+        if (!HOST() || pid < 0 || !hasC)
+            return false;
+        return artAuthClaim(a, b, pid);
     }
     return false;
 }
@@ -4060,6 +4275,101 @@ void isFix(const std::string &name, Obj o, InvWhere where, const std::vector<s2x
         LOG(sf("items.istate_miss where=%s cont=%s missing=%d", inv_where_name(where), name.c_str(),
                (int)p.create.size()));
 }
+bool apIsFakeSid(const std::string &s)
+{
+    return s.size() >= 5 && s.compare(s.size() - 5, 5, "_Fake") == 0;
+}
+bool apIsWeirdSid(const std::string &s)
+{
+    return s.rfind("AArtifactWeird", 0) == 0;
+}
+struct Quat4
+{
+    double x = 0, y = 0, z = 0, w = 1;
+};
+Quat4 rotQuat(const Rot3 &r)
+{
+    constexpr double h = 3.14159265358979323846 / 360.0;
+    double sp = std::sin(r.pitch * h), cp = std::cos(r.pitch * h);
+    double sy = std::sin(r.yaw * h), cy = std::cos(r.yaw * h);
+    double sr = std::sin(r.roll * h), cr = std::cos(r.roll * h);
+    return Quat4{cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy, cr * cp * sy - sr * sp * cy,
+                 cr * cp * cy + sr * sp * sy};
+}
+Rot3 quatRot(const Quat4 &q)
+{
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    double st = q.z * q.x - q.w * q.y;
+    double yawY = 2.0 * (q.w * q.z + q.x * q.y);
+    double yawX = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    Rot3 out;
+    out.yaw = std::atan2(yawY, yawX) * kRadToDeg;
+    if (st < -0.4999995)
+    {
+        out.pitch = -90.0;
+        out.roll = std::remainder(-out.yaw - 2.0 * std::atan2(q.x, q.w) * kRadToDeg, 360.0);
+    }
+    else if (st > 0.4999995)
+    {
+        out.pitch = 90.0;
+        out.roll = std::remainder(out.yaw - 2.0 * std::atan2(q.x, q.w) * kRadToDeg, 360.0);
+    }
+    else
+    {
+        double s2 = 2.0 * st;
+        if (s2 < -1.0)
+            s2 = -1.0;
+        if (s2 > 1.0)
+            s2 = 1.0;
+        out.pitch = std::asin(s2) * kRadToDeg;
+        out.roll = std::atan2(-2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y)) * kRadToDeg;
+    }
+    return out;
+}
+Rot3 nlerpRot(const Rot3 &a, const Rot3 &b, double t)
+{
+    Quat4 qa = rotQuat(a);
+    Quat4 qb = rotQuat(b);
+    double dot = qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w;
+    if (dot < 0.0)
+    {
+        qb.x = -qb.x;
+        qb.y = -qb.y;
+        qb.z = -qb.z;
+        qb.w = -qb.w;
+    }
+    Quat4 r{qa.x + (qb.x - qa.x) * t, qa.y + (qb.y - qa.y) * t, qa.z + (qb.z - qa.z) * t, qa.w + (qb.w - qa.w) * t};
+    double n = std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+    if (n > 1e-12)
+    {
+        r.x /= n;
+        r.y /= n;
+        r.z /= n;
+        r.w /= n;
+    }
+    return quatRot(r);
+}
+double rotAngleDeg(const Rot3 &a, const Rot3 &b)
+{
+    Quat4 qa = rotQuat(a);
+    Quat4 qb = rotQuat(b);
+    double dot = std::fabs(qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w);
+    if (dot > 1.0)
+        dot = 1.0;
+    return 2.0 * std::acos(dot) * (180.0 / 3.14159265358979323846);
+}
+long long quantDeg10(double deg)
+{
+    if (!std::isfinite(deg))
+        return 0;
+    return std::llround(std::remainder(deg, 360.0) * 10.0);
+}
+double apDetSuppressRad(const Ap &P);
+bool apIsInspectActor(const Ap &P, Obj o, const std::string &name, Obj pw);
+void apSilence(Ap &P, const std::string &id, Obj o, bool on);
+V3 apParkPos(const V3 &orig, double parkOffset);
+bool apNeedsRepark(const V3 &q, const V3 &orig, double parkThresh);
+bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *outOrig = nullptr);
 #include "s2m_items_drop.inc"
 bool itemSendI(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC)
 {
@@ -4067,7 +4377,8 @@ bool itemSendI(const std::string &kind, const std::string &a, const std::string 
     if (!FON("itake"))
         return false;
     bool okC = hasC && tokOk(c);
-    if (!(tokOk(a) && tokOk(b) && (kind == "P" || ((kind == "C" || kind == "T" || kind == "A") && okC))))
+    if (!(tokOk(a) && tokOk(b) &&
+          (kind == "P" || ((kind == "C" || kind == "T" || kind == "A" || kind == "AA") && okC))))
     {
         LOGW("items.itake_send ok=0 why=invalid_args");
         return false;
@@ -4134,7 +4445,7 @@ void itIn()
             if (was)
                 return false;
             auto at = [&](size_t i) { return o + i < f.size() ? f[o + i] : std::string(); };
-            bool ok = f.size() >= o + 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= o + 5);
+            bool ok = f.size() >= o + 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= o + 5, pid);
             if (ok)
                 I.applied += 1;
             M.uIn += 1;
@@ -4156,7 +4467,7 @@ void itIn()
                     auto f = splitNE(ev, ',');
                     if (f.empty() || !tonum(f[0]))
                         continue;
-                    if (apply(tok + ":" + f[0], f, 0, pid, ev) && !(f.size() >= 2 && f[1] == "A"))
+                    if (apply(tok + ":" + f[0], f, 0, pid, ev) && !(f.size() >= 2 && (f[1] == "A" || f[1] == "AA")))
                         M.ur.push_back(McRel{now, tok + "," + ev});
                 }
             }
@@ -4180,6 +4491,7 @@ void itIn()
         us = mcRelIn("U");
     else
         PART("U", us);
+    int singlePid = HOST() && !MC() ? E().viewPid(0) : -1;
     for (auto &ev : splitNE(us, '|'))
     {
         auto f = splitNE(ev, ',');
@@ -4188,7 +4500,7 @@ void itIn()
         {
             I.seen[*seq] = now;
             auto at = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
-            bool ok = f.size() >= 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= 5);
+            bool ok = f.size() >= 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= 5, singlePid);
             if (ok)
                 I.applied += 1;
             LOG(sf("items.itake_recv ok=%d seq=%lld ev=%s queued=%d", ok ? 1 : 0, (long long)*seq, lf_q(ev).c_str(),
@@ -4241,11 +4553,13 @@ bool depOn()
 {
     return FON("cdeposit") && FON("ptake") && FON("lootshare") && FON("lscont") && FON("taken");
 }
-std::optional<std::string> contKey(const std::string &id)
+std::optional<std::string> contKeyI(const std::string &id)
 {
+    if (id.empty() || startsWith(id, "BP_StaticItemContainer_C@") || has(id, "Artifact"))
+        return std::nullopt;
     if (auto t = partialSid(id))
         return t;
-    if (!contGenOn() || id.empty() || has(id, "PlayerStash") || startsWith(id, "BP_AI_Human_C"))
+    if (!contGenOn() || has(id, "PlayerStash") || startsWith(id, "BP_AI_Human_C"))
         return std::nullopt;
     double x, y, z;
     if (!idCoords(id, x, y, z))
@@ -5388,7 +5702,7 @@ bool busyOn()
 {
     return FON("cbusy") && FON("locks");
 }
-int busyKind(Obj a, const std::string &cls)
+int busyKindProbe(Obj a, const std::string &cls, bool logCls)
 {
     Mc &M = S().mc;
     auto f = M.kcls.find(cls);
@@ -5400,11 +5714,18 @@ int busyKind(Obj a, const std::string &cls)
         k = 1;
     else if (!E().comps(a, "/Script/Stalker2.DeadBody").empty())
         k = 2;
-    if (M.kcls.size() > 512)
-        M.kcls.clear();
-    M.kcls[cls] = k;
-    LOG(sf("items.cbusy_cls cls=%s kind=%s", cls.c_str(), k == 1 ? "container" : k == 2 ? "body" : "other"));
+    if (logCls)
+    {
+        if (M.kcls.size() > 512)
+            M.kcls.clear();
+        M.kcls[cls] = k;
+        LOG(sf("items.cbusy_cls cls=%s kind=%s", cls.c_str(), k == 1 ? "container" : k == 2 ? "body" : "other"));
+    }
     return k;
+}
+int busyKind(Obj a, const std::string &cls)
+{
+    return busyKindProbe(a, cls, true);
 }
 bool busyIs(Obj a, const std::string &cls, const std::string &id)
 {
@@ -5423,15 +5744,26 @@ bool busyIs(Obj a, const std::string &cls, const std::string &id)
 void busyClaimTick()
 {
     Mc &M = S().mc;
+    const std::optional<std::string> prev = M.kclaim;
     M.kclaim.reset();
     if (!busyOn())
+    {
+        if (prev.has_value())
+            E().ioUrgent("item_claim");
         return;
+    }
     Obj pw = E().pawn();
     if (!VAL(pw))
+    {
+        if (prev.has_value())
+            E().ioUrgent("item_claim");
         return;
+    }
     if (S().lock.mine)
     {
         M.kclaim = S().lock.mine;
+        if (M.kclaim != prev)
+            E().ioUrgent("item_claim");
         return;
     }
     // interacted() alone points at whatever the player looks at. Only a player
@@ -5439,15 +5771,25 @@ void busyClaimTick()
     Obj w = lootWin();
     bool vis = false;
     if (!VAL(w) || !E().visible(w, vis) || !vis)
+    {
+        if (prev.has_value())
+            E().ioUrgent("item_claim");
         return;
+    }
     Obj a = interacted(pw);
     V3 q;
     if (!a || !E().loc(a, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
+    {
+        if (prev.has_value())
+            E().ioUrgent("item_claim");
         return;
+    }
     std::string cls = firstTok(E().full(a));
     std::string id = lockId(cls, q.x, q.y, q.z);
     if (busyIs(a, cls, id))
         M.kclaim = id;
+    if (M.kclaim != prev)
+        E().ioUrgent("item_claim");
 }
 void busyRestore(McOff &f, const char *why)
 {
@@ -5579,9 +5921,14 @@ void mcKTick()
                                     [&](const auto &c) { return M.kexp.count(sf("%d|", c.first) + c.second) != 0; }),
                      claims.end());
     }
+    const std::vector<McHold> prevKh = M.kh;
     mcArb(M.kh, claims, !FON("lockfirst") && !busy, "container");
     if (!busy)
+    {
+        if (!sameHolds(prevKh, M.kh))
+            E().ioUrgent("item_claim");
         return;
+    }
     double now = NOW(), mx = F("cbusymax", 600);
     for (auto it = M.kh.begin(); it != M.kh.end();)
     {
@@ -5597,6 +5944,8 @@ void mcKTick()
                 lf_q(it->key).c_str()));
         it = M.kh.erase(it);
     }
+    if (!sameHolds(prevKh, M.kh))
+        E().ioUrgent("item_claim");
 }
 void depReset(Lock &K)
 {
@@ -5805,7 +6154,14 @@ void lockTick()
             else if (FON("sharedstash") && has(c, "PlayerStash"))
                 id.reset();
             else
-                id = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);
+            {
+                std::string cand = lockId(c.empty() ? std::string("?") : c, q.x, q.y, q.z);
+                if (!startsWith(c, "BP_AI_") && busyKindProbe(a, c, false) == 0 &&
+                    (startsWith(c, "BP_StaticItemContainer_C") || has(c, "Artifact") || !partialSid(cand)))
+                    id.reset();
+                else
+                    id = std::move(cand);
+            }
         }
     }
     if (id && clIs(pw))
@@ -5859,11 +6215,13 @@ void lockTick()
             bool ok = E().closeLoot(pw);
             NOLA_CEN_EV("lootclose", "lock_deny", *id);
             LOGW(sf("items.lock_deny ok=%d why=held_by_peer key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
+            notifyLootLocked(NOW());
         }
         else
         {
             K.mine = id;
             K.grants += 1;
+            E().ioUrgent("item_claim");
             LOG("items.lock_req key=" + lf_q(*id));
             LOG(sf("items.lock_grant conflict=%d key=%s", held ? 1 : 0, lf_q(*id).c_str()));
             K.psid = contKey(*id);
@@ -5913,7 +6271,9 @@ void lockTick()
         }
         else
             LOGW("items.lock_deny ok=0 why=host_wins_conflict key=" + lf_q(*K.mine));
+        notifyLootLocked(NOW());
         K.mine.reset();
+        E().ioUrgent("item_claim");
         K.psid.reset();
         K.psnap.reset();
         K.wornSnap.clear();
@@ -5930,6 +6290,7 @@ void lockTick()
         {
             std::string mine = *K.mine;
             LOG("items.lock_rel key=" + lf_q(mine));
+            E().ioUrgent("item_claim");
             const uint64_t curAddr = E().addr(pw);
             const bool hasSnap = K.psid && K.psnap;
             const bool unbound = hasSnap && !K.snapAddr;
@@ -6561,6 +6922,10 @@ void ssTick()
 const char *ART_QUIET[] = {"/Script/AkAudio.AkComponent", "/Script/Niagara.NiagaraComponent",
                            "/Script/Stalker2.PhysicsInteractionComponent",
                            "/Script/Stalker2.ArtifactInteractableComponent"};
+static bool isSpawnerSid(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
 Ap &apInit()
 {
     Ap &P = S().ap;
@@ -6572,14 +6937,44 @@ Ap &apInit()
         for (auto &l : lines(text))
         {
             auto f = splitAll(l, '\t');
-            if (f.size() < 5 || !allOf(f[0], isX))
+            if (f.size() < 5 || f[0].empty() || f[0] == "sid" || !allOf(f[0], isSpawnerSid))
                 continue;
             ApPlace p;
             if (!fullNum(f[2], p.x) || !fullNum(f[3], p.y) || !numPrefix(f[4], p.z))
                 continue;
             p.sid = f[0];
+            p.proto = f[1];
+            p.single = f[1].rfind("Weird", 0) == 0;
             P.places.push_back(p);
         }
+    double maxDet = 0.0;
+    std::string detText;
+    if (E().dataText("s2u_detector.tsv", detText) || E().readText("s2u_detector.tsv", detText))
+    {
+        detText.erase(std::remove(detText.begin(), detText.end(), '\r'), detText.end());
+        for (auto &l : lines(detText))
+        {
+            auto f = splitAll(l, '\t');
+            if (f.size() < 3 || f[0].empty() || f[0] == "sid")
+                continue;
+            std::string w = f[2];
+            while (!w.empty() && (w.back() == 'f' || w.back() == 'F'))
+                w.pop_back();
+            double wr = 0.0;
+            if (fullNum(w, wr) && std::isfinite(wr) && wr > maxDet)
+                maxDet = wr;
+            if (f.size() >= 4 && !f[3].empty())
+            {
+                std::string sr = f[3];
+                while (!sr.empty() && (sr.back() == 'f' || sr.back() == 'F'))
+                    sr.pop_back();
+                double srv = 0.0;
+                if (fullNum(sr, srv) && std::isfinite(srv) && srv > 0.0)
+                    P.detShowRad[f[0]] = srv;
+            }
+        }
+    }
+    P.maxDetWork = maxDet > 0.0 ? maxDet : 10000.0;
     if (HOST())
     {
         s2m_vault_cloud_ensure_restored();
@@ -6605,6 +7000,287 @@ Ap &apInit()
     }
     LOG("items.art_load ok=1 file=s2u_artspawn.tsv places=" + std::to_string(P.places.size()));
     return P;
+}
+double apDetSuppressRad(const Ap &P)
+{
+    double mult = F("artdetmult", 1.25);
+    if (!std::isfinite(mult) || mult <= 0.0)
+        mult = 1.25;
+    double det = (std::isfinite(P.maxDetWork) && P.maxDetWork > 0.0) ? P.maxDetWork : 10000.0;
+    return det * mult;
+}
+double apDetShowRad(const Ap &P, const std::string &sid)
+{
+    if (!sid.empty())
+    {
+        auto it = P.detShowRad.find(sid);
+        if (it != P.detShowRad.end() && it->second > 0.0)
+            return it->second;
+    }
+    return 250.0;
+}
+bool apDropPendingArtifact(Obj o, const V3 &q)
+{
+    if (dropSeen(o))
+        return true;
+    const std::string dk = dKey(o);
+    for (const auto &L : S().drop.loc)
+    {
+        if (L.wait && !L.o && !L.before.count(dk) && sq(q.x - L.p.x) + sq(q.y - L.p.y) <= sq(250.0))
+            return true;
+    }
+    return false;
+}
+V3 apParkPos(const V3 &orig, double parkOffset)
+{
+    return V3{orig.x + parkOffset, orig.y + parkOffset, orig.z + parkOffset};
+}
+bool apNeedsRepark(const V3 &q, const V3 &orig, double parkThresh)
+{
+    return q.z < orig.z + parkThresh || q.x < orig.x + parkThresh || q.y < orig.y + parkThresh;
+}
+bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *outOrig)
+{
+    if (!VAL(o))
+        return false;
+    gHide(o);
+    E().setArtifactPhysics(o, false);
+    apSilence(P, nm, o, true);
+    V3 q;
+    if (E().loc(o, q) && std::fabs(q.x) + std::fabs(q.y) >= 1000)
+    {
+        if (outOrig)
+            *outOrig = q;
+        E().setLoc(o, apParkPos(q, parkOffset));
+    }
+    return E().destroyActor(o);
+}
+void apUnparkActor(Ap &P, const std::string &id, Obj o, const V3 &orig)
+{
+    V3 q;
+    if (E().loc(o, q) && dDist(q, orig) > 1.0)
+        E().setLoc(o, orig);
+    apSilence(P, id, o, false);
+    E().setHidden(o, false);
+    E().setCollision(o, true);
+    E().setArtifactPhysics(o, true);
+}
+void apUpdateInspectActor(Ap &P, Obj pw, const V3 &ppv, bool hasPp, double now)
+{
+    const uint64_t ep = E().localEpoch();
+    const std::string wk = E().worldKey();
+    if ((ep && P.inspEpoch && ep != P.inspEpoch) || (!P.inspWk.empty() && !wk.empty() && wk != P.inspWk))
+    {
+        P.inspOn = false;
+        P.inspStartAt = -1e9;
+        P.inspActorName.clear();
+        P.firstSeenAt.clear();
+    }
+    if (ep)
+        P.inspEpoch = ep;
+    if (!wk.empty())
+        P.inspWk = wk;
+
+    if (!VAL(pw))
+    {
+        P.inspOn = false;
+        P.inspActorName.clear();
+        return;
+    }
+
+    const std::vector<Obj> arts = E().all("Artifact");
+    std::set<std::string> present;
+    struct Cand
+    {
+        Obj o;
+        std::string nm;
+        V3 q;
+        double seenAt;
+    };
+    std::vector<Cand> cands;
+    cands.reserve(arts.size());
+    const Drop &D = S().drop;
+    for (Obj o : arts)
+    {
+        if (!VAL(o))
+            continue;
+        std::string nm = E().name(o);
+        if (nm.empty())
+            continue;
+        present.insert(nm);
+        if (!P.firstSeenAt.count(nm))
+            P.firstSeenAt[nm] = now;
+        if (P.authMirrorObjs.count(o) || P.retiredMirrors.count(nm) || D.parked.count(nm) || D.parkedObjs.count(o))
+            continue;
+        V3 q;
+        if (!E().loc(o, q))
+            continue;
+        if (auto pit = P.authParked.find(nm); pit != P.authParked.end())
+            q = pit->second.origPos;
+        else if (auto oit = P.origPos.find(nm); oit != P.origPos.end())
+            q = oit->second;
+        cands.push_back(Cand{o, nm, q, P.firstSeenAt[nm]});
+    }
+    for (auto it = P.firstSeenAt.begin(); it != P.firstSeenAt.end();)
+        if (!present.count(it->first))
+            it = P.firstSeenAt.erase(it);
+        else
+            ++it;
+
+    const bool on = E().pawnInspectingArtifact(pw);
+    if (!on)
+    {
+        P.inspOn = false;
+        P.inspActorName.clear();
+        return;
+    }
+    if (!P.inspOn)
+    {
+        P.inspOn = true;
+        P.inspStartAt = now;
+        P.inspActorName.clear();
+    }
+    if (!P.inspActorName.empty() && present.count(P.inspActorName))
+        return;
+    P.inspActorName.clear();
+
+    for (const Cand &c : cands)
+    {
+        if (E().actorAttachedToPawn(c.o, pw))
+        {
+            P.inspActorName = c.nm;
+            return;
+        }
+    }
+    if (!hasPp)
+        return;
+    bool bestAttached = false;
+    double bestD2 = 1e18;
+    std::string bestNm;
+    for (const Cand &c : cands)
+    {
+        bool inDrop = false;
+        for (const auto &L : D.loc)
+        {
+            if (L.o == c.o)
+            {
+                inDrop = true;
+                break;
+            }
+            if (L.wait && !L.o && dDist(c.q, L.p) <= 120.0)
+            {
+                inDrop = true;
+                break;
+            }
+        }
+        if (inDrop || D.done.count(c.o))
+            continue;
+        bool attached = E().actorAttachedToPawn(c.o, pw);
+        if (!attached && c.seenAt < P.inspStartAt - 0.35)
+            continue;
+        double d2 = sq(c.q.x - ppv.x) + sq(c.q.y - ppv.y);
+        double dz = c.q.z - ppv.z;
+        if (!attached && (d2 > sq(180.0) || dz < -20.0 || dz > 160.0))
+            continue;
+        if ((attached && !bestAttached) || (attached == bestAttached && d2 < bestD2))
+        {
+            bestAttached = attached;
+            bestD2 = d2;
+            bestNm = c.nm;
+        }
+    }
+    P.inspActorName = bestNm;
+}
+bool apIsInspectActor(const Ap &P, Obj o, const std::string &name, Obj pw)
+{
+    if (VAL(pw) && E().actorAttachedToPawn(o, pw))
+        return true;
+    return P.inspOn && !P.inspActorName.empty() && name == P.inspActorName;
+}
+void apAddHopPoint(std::vector<V3> &hops, const V3 &q)
+{
+    if (hops.size() >= 16)
+        return;
+    for (const V3 &hp : hops)
+    {
+        if (std::sqrt(sq(q.x - hp.x) + sq(q.y - hp.y) + sq(q.z - hp.z)) <= 100.0)
+            return;
+    }
+    hops.push_back(q);
+}
+void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasPp, bool initialBind)
+{
+    if (!M.o || !VAL(M.o))
+        return;
+    bool detInRange = false;
+    const bool hopLerping = M.hasVisPos && dDist(M.visPos, M.pos) > 5.0;
+    if (!M.hostRev && hasPp)
+    {
+        std::string detSid;
+        if (E().detectorInHands(pw, detSid))
+        {
+            const double detRad = apDetShowRad(P, detSid) * 1.25;
+            if (dDist(ppv, M.pos) <= detRad || (hopLerping && dDist(ppv, M.visPos) <= detRad))
+                detInRange = true;
+        }
+    }
+    M.clientDetRevealed = detInRange;
+    // Keep the mirror visible while its 400 cm hop arc is still lerping away from the client.
+    const bool hopping = M.revealed && hopLerping;
+    bool nextRev = M.weird || M.hostRev || M.clientDetRevealed || hopping;
+    // R13 F1: the ~2 s 1P pickup/inspect animation takes the artifact into the local pawn's
+    // hands while the host's remote detector goes false (the detector is holstered) and its
+    // #AR goes rev=0. Hiding the mirror then empties the hand mid-animation. Keep it
+    // revealed while it is the local inspect/attached actor.
+    bool held = false;
+    if (!nextRev && (initialBind || M.revealed))
+    {
+        const std::string hnm = E().name(M.o);
+        held = apIsInspectActor(P, M.o, hnm, pw) || (P.inspOn && hasPp && dDist(ppv, M.pos) <= 250.0);
+    }
+    nextRev = nextRev || held;
+    const bool changed = (M.revealed != nextRev);
+    const bool transitioned = (!M.revealed && nextRev);
+    M.revealed = nextRev;
+    if (!initialBind && !changed)
+        return;
+    std::string nm = E().name(M.o);
+    E().setHidden(M.o, false);
+    apSilence(P, nm, M.o, false);
+    if (M.revealed)
+    {
+        E().setCollision(M.o, true);
+        E().setArtVisible(M.o, true);
+        E().setInteraction(M.o, true);
+        if (M.sid != "AArtifactWeirdBolt")
+            E().setArtifactPhysics(M.o, true);
+        if (transitioned)
+            LOG(sf("items.art_auth_reveal hostKey=%s sid=%s by=%s", M.hostKey.c_str(), M.sid.c_str(),
+                   M.hostRev ? "host" : "detector"));
+    }
+    else
+    {
+        E().setCollision(M.o, false);
+        E().setArtVisible(M.o, false);
+        E().setInteraction(M.o, false);
+        E().setArtifactPhysics(M.o, false);
+    }
+}
+void apFlushNearbyDrop(Obj pw, double now, const V3 &ppv, bool hasPp, bool &flushed, Obj o, const V3 &q)
+{
+    if (flushed || !hasPp || !VAL(pw) || !FON("idrop"))
+        return;
+    const Drop &D = S().drop;
+    if (!D.armed || dropHas(o) || D.known.count(o))
+        return;
+    bool h = false;
+    if (E().hidden(o, h) && h)
+        return;
+    const double r = F("idropr", 500);
+    if (sq(q.x - ppv.x) + sq(q.y - ppv.y) + sq(q.z - ppv.z) > sq(r))
+        return;
+    flushed = true;
+    dropScan(pw, now, true);
 }
 double apClock()
 {
@@ -6642,8 +7318,9 @@ bool artTaken(int i, const std::string &who)
     Ap &P = apInit();
     if (i < 1 || i > (int)P.places.size())
         return false;
+    const ApPlace &pl = P.places[(size_t)(i - 1)];
     ApTake &tk = P.taken[i];
-    tk.until = apClock() + F("artcool", 5400);
+    tk.until = pl.single ? 1e15 : (apClock() + F("artcool", 5400));
     tk.count += 1;
     if (who == "host")
     {
@@ -6651,8 +7328,10 @@ bool artTaken(int i, const std::string &who)
         tk.myCount = P.myCount[i];
     }
     apSave(P);
-    LOG(sf("items.art_empty place=%d sid=%s who=%s n=%d cool_s=%lld", i, P.places[i - 1].sid.substr(0, 8).c_str(),
-           who.c_str(), tk.count, FI("artcool", 5400)));
+    if (pl.proto == "WeirdKettleArtifactSpawner")
+        E().disableMistTeleport();
+    LOG(sf("items.art_empty place=%d sid=%s who=%s n=%d cool_s=%lld", i, pl.sid.substr(0, 8).c_str(), who.c_str(),
+           tk.count, FI("artcool", 5400)));
     return true;
 }
 std::string apOut()
@@ -6738,7 +7417,9 @@ void apTick()
         double cool = F("artcool", 5400);
         for (auto it = P.taken.begin(); it != P.taken.end();)
         {
-            if (gs >= it->second.until || it->second.until - gs > cool + 60)
+            const bool single =
+                it->first >= 1 && it->first <= (int)P.places.size() && P.places[(size_t)(it->first - 1)].single;
+            if (!single && (gs >= it->second.until || it->second.until - gs > cool + 60))
             {
                 int i = it->first;
                 it = P.taken.erase(it);
@@ -6838,17 +7519,54 @@ void apTick()
         std::string id;
         Obj o;
     };
+    const double detSuppressRad = apDetSuppressRad(P);
+    const double parkOffset = std::max(50000.0, detSuppressRad);
+    const double parkThresh = parkOffset * 0.5;
     std::map<int, std::vector<LiveArt>> byPlace;
     std::vector<LiveArt> noPlace;
+    bool flushedDrop = false;
     for (Obj o : E().all("Artifact"))
     {
         if (!VAL(o))
             continue;
         std::string id = E().name(o);
-        live.insert(id);
+        if (P.retiredMirrors.count(id) || S().drop.parked.count(id))
+            continue;
+        if (apIsInspectActor(P, o, id, pw))
+        {
+            if (P.hid.count(id))
+            {
+                P.hid.erase(id);
+                auto oit = P.origPos.find(id);
+                if (oit != P.origPos.end())
+                {
+                    V3 orig = oit->second;
+                    P.origPos.erase(oit);
+                    apUnparkActor(P, id, o, orig);
+                }
+                else
+                {
+                    apSilence(P, id, o, false);
+                    E().setHidden(o, false);
+                    E().setCollision(o, true);
+                    E().setArtifactPhysics(o, true);
+                }
+                P.track.erase(id);
+            }
+            continue;
+        }
         V3 q;
         if (!E().loc(o, q))
             continue;
+        apFlushNearbyDrop(pw, now, ppv, hasPp, flushedDrop, o, q);
+        if (dropHas(o) || dropSeen(o))
+            continue;
+        bool h = false;
+        if (!P.hid.count(id) && E().hidden(o, h) && h)
+            continue;
+        if (apDropPendingArtifact(o, q))
+            continue;
+        live.insert(id);
         auto Tf = P.track.find(id);
         if (std::fabs(q.x) + std::fabs(q.y) < 1000)
         {
@@ -6869,14 +7587,18 @@ void apTick()
             noPlace.push_back(LiveArt{id, o});
     }
     auto restoreZ = [&](const std::string &id, Obj o) {
-        auto oit = P.origZ.find(id);
-        if (oit != P.origZ.end())
+        auto oit = P.origPos.find(id);
+        if (oit != P.origPos.end())
         {
-            double oz = oit->second;
-            P.origZ.erase(oit);
-            V3 q;
-            if (E().loc(o, q))
-                E().setLoc(o, V3{q.x, q.y, oz});
+            V3 orig = oit->second;
+            P.origPos.erase(oit);
+            apUnparkActor(P, id, o, orig);
+        }
+        else
+        {
+            apSilence(P, id, o, false);
+            E().setHidden(o, false);
+            E().setCollision(o, true);
         }
     };
     for (auto it = P.track.begin(); it != P.track.end();)
@@ -6887,7 +7609,7 @@ void apTick()
                 recordPickup(it->first, it->second, "left_world");
             P.hid.erase(it->first);
             P.was.erase(it->first);
-            P.origZ.erase(it->first);
+            P.origPos.erase(it->first);
             it = P.track.erase(it);
         }
         else
@@ -6899,9 +7621,6 @@ void apTick()
         {
             P.hid.erase(a.id);
             restoreZ(a.id, a.o);
-            apSilence(P, a.id, a.o, false);
-            E().setHidden(a.o, false);
-            E().setCollision(a.o, true);
         }
     }
     const bool perPlayer = FI("artperplayer", 0) == 1;
@@ -6920,9 +7639,7 @@ void apTick()
         }
         auto mit = P.myCount.find(place);
         int mine = mit != P.myCount.end() ? mit->second : 0;
-        int hideTarget = std::max(0, totalTaken - mine);
-        if (perPlayer && mine >= 1)
-            hideTarget = (int)list.size();
+        int hideTarget = perPlayer ? (mine >= 1 ? (int)list.size() : 0) : std::max(0, totalTaken - mine);
         if (hideTarget > (int)list.size())
             hideTarget = (int)list.size();
 
@@ -6941,30 +7658,30 @@ void apTick()
                     continue;
                 P.hid[a.id] = a.o;
                 gHide(a.o);
+                E().setArtifactPhysics(a.o, false);
                 apSilence(P, a.id, a.o, true);
                 {
                     V3 q;
                     if (E().loc(a.o, q))
                     {
-                        double oz = q.z;
-                        auto oit = P.origZ.find(a.id);
-                        if (oit != P.origZ.end())
+                        V3 orig = q;
+                        auto oit = P.origPos.find(a.id);
+                        if (oit != P.origPos.end())
                         {
-                            oz = oit->second;
+                            orig = oit->second;
                         }
                         else
                         {
                             if (place >= 1 && place <= (int)P.places.size())
                             {
                                 double placeZ = P.places[(size_t)(place - 1)].z;
-                                if (std::isfinite(placeZ) && q.z > placeZ + 25000.0)
-                                    oz = placeZ;
+                                if (std::isfinite(placeZ) && q.z > placeZ + parkThresh)
+                                    orig.z = placeZ;
                             }
-                            P.origZ[a.id] = oz;
+                            P.origPos[a.id] = orig;
                         }
-                        const double parkZ = oz + 50000.0;
-                        if (std::fabs(q.z - parkZ) > 1.0 && !E().setLoc(a.o, V3{q.x, q.y, parkZ}))
-                            P.origZ.erase(a.id);
+                        if (apNeedsRepark(q, orig, parkThresh) && !E().setLoc(a.o, apParkPos(orig, parkOffset)))
+                            P.origPos.erase(a.id);
                     }
                 }
                 ++curHid;
@@ -6979,9 +7696,6 @@ void apTick()
                     continue;
                 P.hid.erase(a.id);
                 restoreZ(a.id, a.o);
-                apSilence(P, a.id, a.o, false);
-                E().setHidden(a.o, false);
-                E().setCollision(a.o, true);
                 --curHid;
             }
         }
@@ -6989,13 +7703,1053 @@ void apTick()
         {
             if (!P.hid.count(a.id))
                 continue;
-            auto oit = P.origZ.find(a.id);
-            if (oit == P.origZ.end())
+            auto oit = P.origPos.find(a.id);
+            if (oit == P.origPos.end())
                 continue;
             V3 q;
-            if (E().loc(a.o, q) && q.z < oit->second + 25000.0)
-                E().setLoc(a.o, V3{q.x, q.y, oit->second + 50000.0});
+            if (E().loc(a.o, q) && apNeedsRepark(q, oit->second, parkThresh))
+            {
+                E().setArtifactPhysics(a.o, false);
+                E().setLoc(a.o, apParkPos(oit->second, parkOffset));
+            }
         }
+    }
+}
+
+void apAuthClear(Ap &P, const char *why, bool restoreParked)
+{
+    if (restoreParked)
+    {
+        for (const auto &kv : P.authParked)
+        {
+            Obj o = kv.second.o;
+            if (!VAL(o))
+                continue;
+            apUnparkActor(P, kv.first, o, kv.second.origPos);
+        }
+        P.authParked.clear();
+    }
+    const double parkOffset = std::max(50000.0, apDetSuppressRad(P));
+    for (const auto &kv : P.authMirrors)
+    {
+        Obj mo = kv.second.o;
+        if (mo && VAL(mo))
+        {
+            std::string nm = E().name(mo);
+            apRetireActor(P, nm, mo, parkOffset);
+            P.retiredMirrors.insert(nm);
+        }
+    }
+    if (!P.authMirrors.empty() || !P.authLive.empty() || !P.authParked.empty())
+        LOG(sf("items.art_auth_clear why=%s mirrors=%d live=%d parked=%d", lf_q(why).c_str(), (int)P.authMirrors.size(),
+               (int)P.authLive.size(), (int)P.authParked.size()));
+    P.authMirrors.clear();
+    P.authMirrorObjs.clear();
+    P.authClaimedKeys.clear();
+    P.authRevSeen.clear();
+    P.authLive.clear();
+    P.authByActor.clear();
+    P.authClaimedActors.clear();
+    P.authWinners.clear();
+    P.authRevokes.clear();
+    P.authSkippedActors.clear();
+    if (why && std::strcmp(why, "epoch_or_world_changed") == 0)
+        P.retiredMirrors.clear();
+}
+
+void apModeSwitch(Ap &P, int newMode)
+{
+    if (P.lastMode == newMode)
+        return;
+    int oldMode = P.lastMode;
+    if (oldMode == 2)
+    {
+        for (const auto &kv : P.hid)
+        {
+            Obj o = kv.second;
+            if (!VAL(o))
+                continue;
+            auto oit = P.origPos.find(kv.first);
+            if (oit != P.origPos.end())
+                apUnparkActor(P, kv.first, o, oit->second);
+            else
+            {
+                apSilence(P, kv.first, o, false);
+                E().setHidden(o, false);
+                E().setCollision(o, true);
+            }
+        }
+        P.hid.clear();
+        P.origPos.clear();
+        P.track.clear();
+        P.myPend.clear();
+    }
+    else if (oldMode == 3)
+    {
+        apAuthClear(P, "mode_switch", true);
+    }
+    P.lastMode = newMode;
+    LOG(sf("items.art_mode from=%d to=%d", oldMode, newMode));
+}
+
+std::string apAuthTokForPid(int pid)
+{
+    for (int v = 0; v < E().views(); ++v)
+        if (E().viewPid(v) == pid)
+            return vTok(v);
+    return std::to_string(pid);
+}
+
+bool artAuthClaim(const std::string &hostKey, const std::string &sid, int pid)
+{
+    if (F("artsync", 0) != 3 || !HOST())
+        return false;
+    if (!allOf(hostKey, isD) || !s2x_is::sidOk(sid))
+        return false;
+    Ap &P = apInit();
+    double now = NOW();
+    auto lit = P.authLive.find(hostKey);
+    if (lit != P.authLive.end())
+    {
+        AuthArt a = lit->second;
+        P.authLive.erase(lit);
+        P.authByActor.erase(a.actorName);
+        P.authWinners[hostKey] = AuthWinner{pid, a.sid, now};
+        P.authClaimedActors.insert(a.actorName);
+        if (VAL(a.o))
+        {
+            const double parkOffset = std::max(50000.0, apDetSuppressRad(P));
+            V3 orig = a.pos;
+            const bool destroyed = apRetireActor(P, a.actorName, a.o, parkOffset, &orig);
+            if (!destroyed)
+                P.authParked[a.actorName] = AuthParked{a.o, orig};
+        }
+        if (a.sid == "AArtifactWeirdKettle")
+            E().disableMistTeleport();
+        LOG(sf("items.art_auth_win hostKey=%s pid=%d sid=%s", hostKey.c_str(), pid, a.sid.c_str()));
+        return true;
+    }
+    auto wit = P.authWinners.find(hostKey);
+    if (wit != P.authWinners.end() && wit->second.pid == pid)
+        return true;
+    long long rseq = ++P.authRevSeq;
+    std::string tok = apAuthTokForPid(pid);
+    P.authRevokes.push_back(AuthRevoke{rseq, pid, tok, hostKey, sid, now});
+    LOG(sf("items.art_auth_lose hostKey=%s pid=%d tok=%s sid=%s rev=%lld", hostKey.c_str(), pid, tok.c_str(),
+           sid.c_str(), rseq));
+    return true;
+}
+
+std::string apAuthOutAR()
+{
+    Ap &P = apInit();
+    if (!HOST() || F("artsync", 0) != 3)
+        return "";
+    std::vector<std::string> items;
+    for (const auto &kv : P.authLive)
+    {
+        const AuthArt &a = kv.second;
+        if (a.revealed)
+            items.push_back(sf("%s;%s;%.0f;%.0f;%.0f", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
+        else
+            items.push_back(sf("%s;%s;%.0f;%.0f;%.0f;0", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
+    }
+    return "#AR:" + join(items, "|");
+}
+
+std::string apAuthOutAL()
+{
+    Ap &P = apInit();
+    if (!HOST() || F("artsync", 0) != 3)
+        return "";
+    double now = NOW();
+    double win = F("resend", 6);
+    std::vector<AuthRevoke> keep;
+    std::vector<std::string> items;
+    for (const auto &r : P.authRevokes)
+    {
+        if (now - r.t >= win)
+            continue;
+        keep.push_back(r);
+        items.push_back(sf("%lld;%d;%s;%s;%s", r.seq, r.pid, r.tok.c_str(), r.hostKey.c_str(), r.sid.c_str()));
+    }
+    P.authRevokes = std::move(keep);
+    return items.empty() ? std::string() : "#AL:" + join(items, "|");
+}
+
+double apMinPlayerDist(const V3 &ppv, bool hasPp, const V3 &q, double now)
+{
+    double d = hasPp ? dDist(ppv, q) : 1e9;
+    for (int v = 0; v < E().views(); ++v)
+    {
+        double rx = 0, ry = 0, rz = 0, recv = -1;
+        if (E().remoteV3(v, rx, ry, rz, recv) && recv >= 0 && now - recv <= 5.0)
+            d = std::min(d, dDist(V3{rx, ry, rz}, q));
+    }
+    return d;
+}
+
+void apHostAuthTick()
+{
+    Ap &P = apInit();
+    dropTbl();
+    const uint64_t ep = E().localEpoch();
+    const std::string wk = E().worldKey();
+    if ((ep && P.authEpoch && ep != P.authEpoch) || (!P.authWk.empty() && !wk.empty() && wk != P.authWk))
+        apAuthClear(P, "epoch_or_world_changed", true);
+    if (ep)
+        P.authEpoch = ep;
+    if (!wk.empty())
+        P.authWk = wk;
+
+    double now = NOW();
+    Obj pw = E().pawn();
+    if (!VAL(pw))
+        return;
+    V3 ppv;
+    bool hasPp = E().loc(pw, ppv);
+    const double detSuppressRad = std::max(10000.0, apDetSuppressRad(P));
+    const double parkOffset = std::max(50000.0, detSuppressRad);
+    const double parkThresh = parkOffset * 0.5;
+    if (HOST())
+    {
+        double win = F("resend", 6);
+        for (size_t i = P.authRevokes.size(); i-- > 0;)
+            if (now - P.authRevokes[i].t >= win)
+                P.authRevokes.erase(P.authRevokes.begin() + (long)i);
+        for (auto it = P.authWinners.begin(); it != P.authWinners.end();)
+            if (now - it->second.t > 60.0)
+                it = P.authWinners.erase(it);
+            else
+                ++it;
+
+        auto pickNonFake = [&](const std::vector<std::string> &sids) -> std::string {
+            std::string pick;
+            for (const auto &s : sids)
+            {
+                if (qs(s))
+                    continue;
+                if (pick.empty() || (apIsFakeSid(pick) && !apIsFakeSid(s)))
+                    pick = s;
+            }
+            return pick;
+        };
+        auto resolveArtSid = [&](Obj o, const std::string &cls) -> std::string {
+            if (isOn())
+            {
+                bool gok = false;
+                auto ginst = isRead(o, InvWhere::Ground, gok, false);
+                if (gok && !ginst.empty())
+                {
+                    std::string pick;
+                    for (const auto &gi : ginst)
+                    {
+                        if (gi.st.sid.empty() || qs(gi.st.sid) || !s2x_is::sidOk(gi.st.sid))
+                            continue;
+                        if (pick.empty() || (apIsFakeSid(pick) && !apIsFakeSid(gi.st.sid)))
+                            pick = gi.st.sid;
+                    }
+                    if (!pick.empty())
+                        return pick;
+                }
+            }
+            const Drop &D = S().drop;
+            if (!cls.empty())
+            {
+                auto bp = D.bp2s.find(cls);
+                if (bp != D.bp2s.end())
+                {
+                    std::string pick = pickNonFake(bp->second);
+                    if (!pick.empty())
+                        return pick;
+                }
+            }
+            std::string m = meshOf(o);
+            auto mit = D.m2s.find(m);
+            if (mit != D.m2s.end())
+            {
+                std::string pick = pickNonFake(mit->second);
+                if (!pick.empty())
+                    return pick;
+            }
+            return {};
+        };
+
+        std::set<std::string> liveActors;
+        std::set<std::string> allArtNames;
+        bool flushedDrop = false;
+        for (Obj o : E().all("Artifact"))
+        {
+            if (!VAL(o))
+                continue;
+            std::string name = E().name(o);
+            allArtNames.insert(name);
+            if (P.retiredMirrors.count(name) || S().drop.parked.count(name))
+                continue;
+            if (apIsInspectActor(P, o, name, pw))
+            {
+                if (auto bit = P.authByActor.find(name); bit != P.authByActor.end())
+                {
+                    P.authLive.erase(bit->second);
+                    P.authByActor.erase(bit);
+                }
+                continue;
+            }
+            if (P.authClaimedActors.count(name))
+            {
+                if (!P.authParked.count(name))
+                {
+                    V3 q;
+                    if (E().loc(o, q) && std::fabs(q.x) + std::fabs(q.y) >= 1000)
+                    {
+                        V3 orig = q;
+                        if (!apRetireActor(P, name, o, parkOffset, &orig))
+                            P.authParked[name] = AuthParked{o, orig};
+                    }
+                }
+                continue;
+            }
+            if (P.authParked.count(name))
+                continue;
+            bool h = false;
+            if (E().hidden(o, h) && h && F("artauthhid", 1) != 1)
+                continue;
+            V3 q;
+            if (!E().loc(o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
+                continue;
+            apFlushNearbyDrop(pw, now, ppv, hasPp, flushedDrop, o, q);
+            if (dropHas(o) || dropSeen(o))
+                continue;
+            if (apDropPendingArtifact(o, q))
+                continue;
+            bool rev = !h;
+            bool ar = false;
+            if (E().artRevealed(o, ar))
+                rev = ar;
+            liveActors.insert(name);
+            auto bit = P.authByActor.find(name);
+            if (bit != P.authByActor.end())
+            {
+                auto ait = P.authLive.find(bit->second);
+                if (ait != P.authLive.end())
+                {
+                    AuthArt &A = ait->second;
+                    A.o = o;
+                    // steady-state false->true wake-up from afar is a stale detect: keep hidden unless a player is near
+                    if (A.weird)
+                        rev = true;
+                    else if (A.remoteDetRev)
+                        rev = true;
+                    else if (A.hidByUs)
+                        rev = false; // we re-hid it: stay hidden until a detector comes back
+                    else if (!A.revealed && rev && apMinPlayerDist(ppv, hasPp, q, now) > 1200.0)
+                        rev = false;
+                    // Remember a host-detector reveal so the unified re-hide also covers
+                    // artifacts the host's own native detector popped out (R13 F1).
+                    if (!A.revealed && rev && hasPp)
+                    {
+                        std::string hd;
+                        if (E().detectorInHands(pw, hd) && dDist(ppv, q) <= apDetShowRad(P, hd))
+                            A.detByHost = true;
+                    }
+                    A.revealed = rev;
+                    A.t = now;
+                    apAddHopPoint(A.hopPoints, q);
+                    if (dDist(q, A.moveLogPos) > 15.0 && now - A.moveLogAt >= 1.0)
+                    {
+                        LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
+                               A.hostKey.c_str(), A.sid.c_str(), A.moveLogPos.x, A.moveLogPos.y, A.moveLogPos.z, q.x,
+                               q.y, q.z));
+                        A.moveLogPos = q;
+                        A.moveLogAt = now;
+                    }
+                    A.pos = q;
+                    continue;
+                }
+            }
+            std::string cls = E().cls(o);
+            std::string sid = resolveArtSid(o, cls);
+            if (sid.empty())
+            {
+                if (P.authSkippedActors.insert(name).second)
+                    LOG(sf("items.art_auth_skip why=no_sid actor=%s cls=%s", lf_q(name).c_str(), lf_q(cls).c_str()));
+                continue;
+            }
+            bool detReq = true;
+            const bool weird = apIsWeirdSid(sid) || (E().artDetectorRequired(o, detReq) && !detReq);
+            double minPlayerDist = apMinPlayerDist(ppv, hasPp, q, now);
+            if (weird)
+                rev = true;
+            else if (rev && minPlayerDist > 600.0)
+                rev = false;
+            std::vector<V3> hops{q};
+            for (Obj ao : E().all("Anomaly"))
+            {
+                V3 aq;
+                if (VAL(ao) && E().loc(ao, aq) && dDist(aq, q) > 200.0 && dDist(aq, q) <= 1500.0)
+                    apAddHopPoint(hops, aq);
+            }
+            for (const ApPlace &pl : P.places)
+            {
+                V3 pq{pl.x, pl.y, pl.z};
+                if (dDist(pq, q) > 200.0 && dDist(pq, q) <= 1500.0)
+                    apAddHopPoint(hops, pq);
+            }
+            std::string hk = std::to_string(++P.authSeq);
+            uint32_t fhash = 2166136261u;
+            for (unsigned char c : name)
+            {
+                fhash ^= c;
+                fhash *= 16777619u;
+            }
+            for (unsigned char c : sid)
+            {
+                fhash ^= c;
+                fhash *= 16777619u;
+            }
+            AuthArt A;
+            A.hostKey = hk;
+            A.actorName = name;
+            A.o = o;
+            A.sid = sid;
+            A.cls = cls;
+            A.pos = q;
+            A.moveLogPos = q;
+            A.t = now;
+            A.revealed = rev;
+            A.hopPoints = std::move(hops);
+            A.fleeAt = -1e9;
+            A.weird = weird;
+            A.fleeLeft = weird ? 0 : (2 + (int)(fhash % 7u));
+            P.authLive[hk] = std::move(A);
+            P.authByActor[name] = hk;
+            LOG(sf("items.art_auth_reg hostKey=%s sid=%s rev=%d pos=%.0f,%.0f,%.0f", hk.c_str(), sid.c_str(),
+                   rev ? 1 : 0, q.x, q.y, q.z));
+        }
+        for (auto it = P.authParked.begin(); it != P.authParked.end();)
+        {
+            if (!allArtNames.count(it->first) || !VAL(it->second.o))
+            {
+                P.was.erase(it->first);
+                it = P.authParked.erase(it);
+                continue;
+            }
+            V3 q;
+            if (E().loc(it->second.o, q) && apNeedsRepark(q, it->second.origPos, parkThresh))
+            {
+                E().setArtifactPhysics(it->second.o, false);
+                E().setLoc(it->second.o, apParkPos(it->second.origPos, parkOffset));
+            }
+            ++it;
+        }
+        for (auto it = P.authByActor.begin(); it != P.authByActor.end();)
+        {
+            if (!liveActors.count(it->first))
+            {
+                std::string hk = it->second;
+                auto lit = P.authLive.find(hk);
+                if (lit != P.authLive.end())
+                {
+                    if (lit->second.sid == "AArtifactWeirdKettle")
+                    {
+                        long long kcnt = 0;
+                        const bool hasK =
+                            E().invReadable(pw) && E().count(pw, "AArtifactWeirdKettle", kcnt) && kcnt > 0;
+                        const bool nearK = hasPp && dDist(ppv, lit->second.pos) <= F("artreach", 600);
+                        if (hasK || nearK)
+                            E().disableMistTeleport();
+                    }
+                    P.authWinners[hk] = AuthWinner{0, lit->second.sid, now};
+                    P.authLive.erase(lit);
+                }
+                it = P.authByActor.erase(it);
+            }
+            else
+                ++it;
+        }
+        // Client flee + remote_detector reveal + out-of-range re-hide parity on Host.
+        for (auto &kv : P.authLive)
+        {
+            AuthArt &a = kv.second;
+            if (!VAL(a.o))
+                continue;
+            if (a.revealed)
+            {
+                // R13 F1: unified re-hide for both detector reveals. It used to run only for
+                // client detector reveals (remoteDetRev), so a host-detector reveal stayed
+                // visible forever once both players left the field (the native AArtifact never
+                // re-hides by itself). Only artifacts a detector actually popped out are
+                // re-hidden; a natively visible artifact is left alone.
+                if (!a.weird && !a.hidByUs && (a.remoteDetRev || a.detByHost))
+                {
+                    bool keepVis = false;
+                    std::string hDetSid;
+                    if (hasPp && E().detectorInHands(pw, hDetSid) &&
+                        dDist(ppv, a.pos) <= apDetShowRad(P, hDetSid) * 1.35)
+                        keepVis = true;
+                    for (int v = 0; !keepVis && v < E().views(); ++v)
+                    {
+                        double rx = 0, ry = 0, rz = 0, recv = -1;
+                        if (!E().remoteV3(v, rx, ry, rz, recv) || recv < 0 || now - recv > 5.0)
+                            continue;
+                        std::string detSid;
+                        if (E().remoteDetector(v, detSid) &&
+                            dDist(V3{rx, ry, rz}, a.pos) <= apDetShowRad(P, detSid) * 1.35)
+                            keepVis = true;
+                    }
+                    if (!keepVis)
+                    {
+                        E().setArtVisible(a.o, false);
+                        E().setInteraction(a.o, false);
+                        E().setArtifactPhysics(a.o, false);
+                        a.revealed = false;
+                        a.remoteDetRev = false;
+                        a.detByHost = false;
+                        a.hidByUs = true;
+                        E().ioUrgent("ar");
+                        LOG(sf("items.art_auth_hide hostKey=%s sid=%s why=out_of_range", a.hostKey.c_str(),
+                               a.sid.c_str()));
+                    }
+                }
+                continue;
+            }
+            auto revealArt = [&](int v) {
+                a.revealed = true;
+                a.remoteDetRev = true;
+                a.detByHost = (v < 0);
+                a.hidByUs = false;
+                a.revAt = now;
+                E().setArtVisible(a.o, true);
+                E().setInteraction(a.o, true);
+                E().setArtifactPhysics(a.o, true);
+                E().ioUrgent("ar");
+                LOG(sf("items.art_auth_reveal hostKey=%s sid=%s by=remote_detector view=%d", a.hostKey.c_str(),
+                       a.sid.c_str(), v));
+            };
+            // A re-hidden artifact must come back for the host's own detector too.
+            // Throttled: the native state can lag our reveal by a few ticks.
+            if (a.hidByUs && hasPp && now - a.revAt >= 1.0)
+            {
+                std::string hDetSid;
+                if (E().detectorInHands(pw, hDetSid) && dDist(ppv, a.pos) <= apDetShowRad(P, hDetSid))
+                {
+                    revealArt(-1);
+                    continue;
+                }
+            }
+            for (int v = 0; v < E().views(); ++v)
+            {
+                double rx = 0, ry = 0, rz = 0, recv = -1;
+                if (!E().remoteV3(v, rx, ry, rz, recv) || recv < 0 || now - recv > 5.0)
+                    continue;
+                V3 cpos{rx, ry, rz};
+                std::string detSid;
+                const bool hasDet = E().remoteDetector(v, detSid);
+                if (!hasDet)
+                    continue;
+                const double dist = dDist(cpos, a.pos);
+                const double showRad = apDetShowRad(P, detSid);
+                // R13 F1: the client reveals at showRad*1.25, so fleeing at the old 450 cm
+                // floor teleported the artifact away before it was ever visible. This loop
+                // only runs when !a.revealed, so gate flee strictly on dist <= showRad.
+                if (!a.weird && a.fleeLeft > 0 && dist <= showRad)
+                {
+                    if (now - a.fleeAt >= 1.5)
+                    {
+                        V3 farthest = a.pos;
+                        if (a.hopPoints.size() >= 2)
+                        {
+                            double bestClientDist = -1.0;
+                            for (const V3 &hp : a.hopPoints)
+                            {
+                                double dc = dDist(hp, cpos);
+                                if (dc > bestClientDist)
+                                {
+                                    bestClientDist = dc;
+                                    farthest = hp;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            const double dx = a.pos.x - cpos.x;
+                            const double dy = a.pos.y - cpos.y;
+                            const double len = std::hypot(dx, dy);
+                            const double ux = len > 1.0 ? dx / len : 1.0;
+                            const double uy = len > 1.0 ? dy / len : 0.0;
+                            farthest = V3{a.pos.x + ux * 500.0, a.pos.y + uy * 500.0, a.pos.z};
+                            apAddHopPoint(a.hopPoints, farthest);
+                        }
+                        if (dDist(farthest, a.pos) > 200.0)
+                        {
+                            // Keep each hop inside the client mirror's 400 cm smooth-lerp
+                            // window so the client sees it arc away instead of snapping out
+                            // of view (R13 F1).
+                            V3 tgt = farthest;
+                            const double hopDist = dDist(tgt, a.pos);
+                            if (hopDist > 380.0)
+                            {
+                                const double k = 380.0 / hopDist;
+                                tgt = V3{a.pos.x + (tgt.x - a.pos.x) * k, a.pos.y + (tgt.y - a.pos.y) * k,
+                                         a.pos.z + (tgt.z - a.pos.z) * k};
+                            }
+                            E().setLoc(a.o, tgt);
+                            a.pos = tgt;
+                            a.fleeAt = now;
+                            a.fleeLeft -= 1;
+                            E().ioUrgent("ar");
+                            LOG(sf("items.art_flee hostKey=%s sid=%s view=%d left=%d to=%.0f,%.0f,%.0f",
+                                   a.hostKey.c_str(), a.sid.c_str(), v, a.fleeLeft, tgt.x, tgt.y, tgt.z));
+                            break;
+                        }
+                        if (dist <= showRad)
+                        {
+                            revealArt(v);
+                            break;
+                        }
+                    }
+                }
+                else if (dist <= showRad && (a.weird || a.fleeLeft <= 0))
+                {
+                    revealArt(v);
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    // Client path
+    if (E().peerSilent())
+    {
+        apAuthClear(P, "peer_silent", true);
+        return;
+    }
+
+    // 1. Targeted loser revokes from #AL:
+    {
+        std::string al;
+        if (PART("AL", al) && !al.empty())
+        {
+            int me = E().myPid();
+            for (const auto &ent : splitNE(al, '|'))
+            {
+                auto f = splitAll(ent, ';');
+                double rseq = 0, rpid = -1;
+                if (f.size() != 5 || !fullInt(f[0], rseq) || !fullInt(f[1], rpid))
+                    continue;
+                if ((int)rpid != me || f[3].empty() || !s2x_is::sidOk(f[4]))
+                    continue;
+                std::string rkey = std::to_string((long long)rseq) + ":" + f[3];
+                if (P.authRevSeen.count(rkey))
+                    continue;
+                long long rm = 0;
+                bool ok = E().removeItem(pw, f[4], 1, rm);
+                if (ok)
+                    P.authRevSeen[rkey] = now;
+                LOG(sf("items.art_auth_revoke hostKey=%s sid=%s ok=%d rm=%lld", f[3].c_str(), f[4].c_str(), ok ? 1 : 0,
+                       rm));
+            }
+        }
+        for (auto it = P.authRevSeen.begin(); it != P.authRevSeen.end();)
+            if (now - it->second > 60.0)
+                it = P.authRevSeen.erase(it);
+            else
+                ++it;
+    }
+
+    // 2. Detect mirror pickups before applying #AR:
+    for (auto it = P.authMirrors.begin(); it != P.authMirrors.end();)
+    {
+        AuthMirror &M = it->second;
+        if (!M.o)
+        {
+            if (M.sid == "AArtifactWeirdBolt" && M.localObj)
+            {
+                V3 q;
+                bool gone = !VAL(M.localObj) || (E().loc(M.localObj, q) && std::fabs(q.x) + std::fabs(q.y) < 1000);
+                if (!gone)
+                {
+                    M.lastLocalPos = q;
+                    M.hasLastLocalPos = true;
+                    ++it;
+                    continue;
+                }
+                M.localObj = 0;
+                if (hasPp && M.hasLastLocalPos && dDist(ppv, M.lastLocalPos) <= F("artreach", 600))
+                {
+                    itemSendI("AA", M.hostKey, "AArtifactWeirdBolt", "1", true);
+                    P.authClaimedKeys[M.hostKey] = now;
+                    LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), M.sid.c_str()));
+                    it = P.authMirrors.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+            continue;
+        }
+        V3 q;
+        bool gone = !VAL(M.o) || (E().loc(M.o, q) && std::fabs(q.x) + std::fabs(q.y) < 1000);
+        if (!gone)
+        {
+            ++it;
+            continue;
+        }
+        P.authMirrorObjs.erase(M.o);
+        M.o = 0;
+        M.wait = false;
+        if (hasPp && dDist(ppv, M.pos) <= F("artreach", 600))
+        {
+            itemSendI("AA", M.hostKey, M.sid, "1", true);
+            P.authClaimedKeys[M.hostKey] = now;
+            if (M.sid == "AArtifactWeirdKettle")
+                E().disableMistTeleport();
+            LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), M.sid.c_str()));
+            it = P.authMirrors.erase(it);
+            continue;
+        }
+        ++it;
+    }
+    for (auto it = P.authClaimedKeys.begin(); it != P.authClaimedKeys.end();)
+        if (now - it->second > 30.0)
+            it = P.authClaimedKeys.erase(it);
+        else
+            ++it;
+
+    // 3. Reconcile #AR: snapshot from Host
+    auto tryBindMirror = [&](AuthMirror &M) -> bool {
+        const Drop &D = S().drop;
+        auto bpIt = D.s2bp.find(M.sid);
+        Obj found = 0;
+        double bd = 0;
+        bool foundBp = false;
+        V3 bq{};
+        for (Obj o : E().all("Artifact"))
+        {
+            if (!VAL(o) || dropHas(o) || dropSeen(o) || P.authMirrorObjs.count(o))
+                continue;
+            std::string nm = E().name(o);
+            if (P.authParked.count(nm) || P.retiredMirrors.count(nm))
+                continue;
+            if (M.before.count(dKey(o)))
+                continue;
+            bool h = false;
+            if (E().hidden(o, h) && h)
+                continue;
+            V3 q;
+            if (!dFar(o, q))
+                continue;
+            double d = std::sqrt(sq(q.x - M.spawnPos.x) + sq(q.y - M.spawnPos.y));
+            if (d > 250.0)
+                continue;
+            bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
+            if (found)
+            {
+                if (foundBp && !bpMatch)
+                    continue;
+                if (foundBp == bpMatch && d >= bd)
+                    continue;
+            }
+            found = o;
+            bd = d;
+            foundBp = bpMatch;
+            bq = q;
+        }
+        if (!found)
+            return false;
+        M.o = found;
+        M.wait = false;
+        M.before.clear();
+        M.pos = bq;
+        M.visPos = bq;
+        M.hasVisPos = true;
+        M.clientDetRevealed = false;
+        M.weird = M.weird || apIsWeirdSid(M.sid);
+        M.revealed = M.weird || M.hostRev;
+        P.authMirrorObjs.insert(found);
+        apApplyMirrorStealth(P, M, pw, ppv, hasPp, true);
+        LOG(sf("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
+               E().name(found).c_str(), M.revealed ? 1 : 0, bd));
+        return true;
+    };
+
+    const bool frameActive = (P.lastFrameAt >= 0.0 && now - P.lastFrameAt < 0.5);
+    std::string ar;
+    if (PART("AR", ar))
+    {
+        struct SnapE
+        {
+            std::string sid;
+            V3 pos;
+            bool rev = true;
+        };
+        std::map<std::string, SnapE> snap;
+        for (const auto &ent : splitNE(ar, '|'))
+        {
+            auto f = splitAll(ent, ';');
+            double x = 0, y = 0, z = 0;
+            if ((f.size() != 5 && f.size() != 6) || !allOf(f[0], isD) || !s2x_is::sidOk(f[1]) || !fullNum(f[2], x) ||
+                !fullNum(f[3], y) || !fullNum(f[4], z))
+                continue;
+            bool rev = true;
+            if (f.size() == 6)
+            {
+                if (f[5] == "0")
+                    rev = false;
+                else if (f[5] == "1")
+                    rev = true;
+                else
+                    continue;
+            }
+            snap[f[0]] = SnapE{f[1], V3{x, y, z}, rev};
+        }
+        for (auto it = P.authMirrors.begin(); it != P.authMirrors.end();)
+        {
+            if (snap.count(it->first))
+            {
+                ++it;
+                continue;
+            }
+            if (it->second.sid == "AArtifactWeirdKettle")
+            {
+                long long kcnt = 0;
+                bool nearK = E().invReadable(pw) && E().count(pw, "AArtifactWeirdKettle", kcnt) && kcnt > 0;
+                if (!nearK && hasPp && dDist(ppv, it->second.pos) <= 1200.0)
+                    nearK = true;
+                for (int v = 0; !nearK && v < E().views(); ++v)
+                {
+                    double rx = 0, ry = 0, rz = 0, recv = -1;
+                    if (E().remoteV3(v, rx, ry, rz, recv) && recv >= 0 && now - recv <= 5.0 &&
+                        dDist(V3{rx, ry, rz}, it->second.pos) <= 1200.0)
+                        nearK = true;
+                }
+                if (nearK)
+                    E().disableMistTeleport();
+            }
+            Obj mo = it->second.o;
+            if (mo)
+            {
+                P.authMirrorObjs.erase(mo);
+                if (VAL(mo))
+                {
+                    std::string nm = E().name(mo);
+                    apRetireActor(P, nm, mo, parkOffset);
+                    P.retiredMirrors.insert(nm);
+                }
+            }
+            else if (it->second.sid == "AArtifactWeirdBolt" && it->second.localObj && VAL(it->second.localObj))
+            {
+                std::string nm = E().name(it->second.localObj);
+                apRetireActor(P, nm, it->second.localObj, parkOffset);
+                P.retiredMirrors.insert(nm);
+            }
+            it = P.authMirrors.erase(it);
+        }
+        for (const auto &kv : snap)
+        {
+            const std::string &hk = kv.first;
+            const SnapE &se = kv.second;
+            if (P.authClaimedKeys.count(hk))
+                continue;
+            auto mit = P.authMirrors.find(hk);
+            if (mit == P.authMirrors.end())
+            {
+                AuthMirror m;
+                m.hostKey = hk;
+                m.sid = se.sid;
+                m.pos = se.pos;
+                m.spawnPos = se.pos;
+                m.visPos = se.pos;
+                m.hasVisPos = true;
+                m.weird = apIsWeirdSid(se.sid);
+                m.hostRev = se.rev || m.weird;
+                m.revealed = m.hostRev;
+                P.authMirrors[hk] = m;
+            }
+            else
+            {
+                AuthMirror &M = mit->second;
+                M.weird = M.weird || apIsWeirdSid(M.sid);
+                M.hostRev = se.rev || M.weird;
+                if (M.o && VAL(M.o))
+                {
+                    if (frameActive)
+                    {
+                        M.pos = se.pos;
+                        if (M.revealed && dDist(M.visPos, M.pos) <= 1.0)
+                        {
+                            V3 curQ;
+                            if (E().loc(M.o, curQ) && dDist(curQ, M.pos) > 15.0)
+                                E().setLoc(M.o, M.pos);
+                        }
+                    }
+                    else if (dDist(se.pos, M.pos) > 15.0)
+                    {
+                        M.pos = se.pos;
+                        M.visPos = se.pos;
+                        M.hasVisPos = true;
+                        E().setLoc(M.o, M.pos);
+                    }
+                    else
+                    {
+                        V3 curQ;
+                        if (E().loc(M.o, curQ) && dDist(curQ, M.pos) > 15.0)
+                            E().setLoc(M.o, M.pos);
+                    }
+                }
+                else
+                {
+                    M.pos = se.pos;
+                    M.visPos = se.pos;
+                }
+            }
+        }
+        const double spawnR = std::max(15000.0, detSuppressRad);
+        for (auto &kv : P.authMirrors)
+        {
+            AuthMirror &M = kv.second;
+            if (M.o || M.sid == "AArtifactWeirdBolt")
+                continue;
+            if (!M.wait)
+            {
+                if (!E().worldOpen() || !hasPp || dDist(M.pos, ppv) > spawnR)
+                    continue;
+                M.before.clear();
+                for (Obj o : E().all("Artifact"))
+                    if (VAL(o))
+                        M.before.insert(dKey(o));
+                if (E().spawnItem(M.sid, M.pos.x, M.pos.y, M.pos.z))
+                {
+                    M.spawnPos = M.pos;
+                    M.wait = true;
+                    M.spawnT = now;
+                    tryBindMirror(M);
+                }
+            }
+            else
+            {
+                if (!tryBindMirror(M) && now - M.spawnT > 5.0)
+                    M.wait = false;
+            }
+        }
+    }
+    for (auto &kv : P.authMirrors)
+    {
+        AuthMirror &M = kv.second;
+        if (!M.o || !VAL(M.o))
+            continue;
+        apApplyMirrorStealth(P, M, pw, ppv, hasPp, false);
+        if (!M.revealed)
+        {
+            E().setArtVisible(M.o, false);
+            E().setInteraction(M.o, false);
+        }
+    }
+
+    // 4. Suppress non-mirror local native artifacts within detSuppressRad on Client
+    std::set<std::string> liveNatives;
+    bool flushedDrop = false;
+    auto apIsWeirdBoltActor = [&](Obj ao) -> bool {
+        std::string c = E().cls(ao);
+        if (c == "BP_AArtifactBolt_C")
+            return true;
+        auto sbit = S().drop.s2bp.find("AArtifactWeirdBolt");
+        return sbit != S().drop.s2bp.end() && !sbit->second.empty() && c == sbit->second;
+    };
+    for (Obj o : E().all("Artifact"))
+    {
+        if (!VAL(o))
+            continue;
+        if (P.authMirrorObjs.count(o))
+            continue;
+        std::string nm = E().name(o);
+        if (P.retiredMirrors.count(nm) || S().drop.parked.count(nm))
+            continue;
+        if (apIsInspectActor(P, o, nm, pw))
+        {
+            if (auto pit = P.authParked.find(nm); pit != P.authParked.end())
+            {
+                V3 orig = pit->second.origPos;
+                P.authParked.erase(pit);
+                apUnparkActor(P, nm, o, orig);
+            }
+            continue;
+        }
+        V3 q;
+        if (!E().loc(o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
+            continue;
+        apFlushNearbyDrop(pw, now, ppv, hasPp, flushedDrop, o, q);
+        if (dropHas(o) || dropSeen(o))
+            continue;
+        if (apDropPendingArtifact(o, q))
+            continue;
+        const std::string dk = dKey(o);
+        bool mirPending = false;
+        for (const auto &kv : P.authMirrors)
+        {
+            const AuthMirror &M = kv.second;
+            if (M.wait && !M.o && !M.before.count(dk) && sq(q.x - M.spawnPos.x) + sq(q.y - M.spawnPos.y) <= sq(250.0))
+            {
+                mirPending = true;
+                break;
+            }
+        }
+        if (mirPending)
+            continue;
+        liveNatives.insert(nm);
+        auto pit = P.authParked.find(nm);
+        const V3 checkPos = (pit != P.authParked.end()) ? pit->second.origPos : q;
+        const bool isWeirdBolt = apIsWeirdBoltActor(o);
+        if (isWeirdBolt)
+        {
+            for (auto &mkv : P.authMirrors)
+            {
+                if (mkv.second.sid == "AArtifactWeirdBolt")
+                {
+                    mkv.second.localObj = o;
+                    mkv.second.lastLocalPos = checkPos;
+                    mkv.second.hasLastLocalPos = true;
+                }
+            }
+        }
+        bool inRad = !isWeirdBolt && hasPp && (sq(checkPos.x - ppv.x) + sq(checkPos.y - ppv.y) <= sq(detSuppressRad));
+        if (inRad)
+        {
+            if (pit == P.authParked.end())
+            {
+                P.authParked[nm] = AuthParked{o, q};
+                gHide(o);
+                E().setArtifactPhysics(o, false);
+                apSilence(P, nm, o, true);
+                if (!E().setLoc(o, apParkPos(q, parkOffset)))
+                    P.authParked.erase(nm);
+            }
+            else
+            {
+                pit->second.o = o;
+                if (apNeedsRepark(q, pit->second.origPos, parkThresh))
+                {
+                    E().setArtifactPhysics(o, false);
+                    E().setLoc(o, apParkPos(pit->second.origPos, parkOffset));
+                }
+            }
+        }
+        else if (pit != P.authParked.end())
+        {
+            V3 orig = pit->second.origPos;
+            P.authParked.erase(pit);
+            apUnparkActor(P, nm, o, orig);
+        }
+    }
+    for (auto it = P.authParked.begin(); it != P.authParked.end();)
+    {
+        if (!liveNatives.count(it->first))
+        {
+            P.was.erase(it->first);
+            it = P.authParked.erase(it);
+        }
+        else
+            ++it;
     }
 }
 
@@ -7004,10 +8758,10 @@ void apBeforeSave()
     if (!g_env || !g_st)
         return;
     Ap &P = g_st->ap;
-    if (P.origZ.empty())
+    if (P.origPos.empty() && P.authParked.empty())
         return;
     int restored = 0;
-    for (const auto &kv : P.origZ)
+    for (const auto &kv : P.origPos)
     {
         auto hit = P.hid.find(kv.first);
         if (hit == P.hid.end())
@@ -7016,9 +8770,21 @@ void apBeforeSave()
         if (!VAL(o))
             continue;
         V3 q;
-        if (E().loc(o, q) && std::fabs(q.z - kv.second) > 1.0)
+        if (E().loc(o, q) && dDist(q, kv.second) > 1.0)
         {
-            if (E().setLoc(o, V3{q.x, q.y, kv.second}))
+            if (E().setLoc(o, kv.second))
+                ++restored;
+        }
+    }
+    for (const auto &kv : P.authParked)
+    {
+        Obj o = kv.second.o;
+        if (!VAL(o))
+            continue;
+        V3 q;
+        if (E().loc(o, q) && dDist(q, kv.second.origPos) > 1.0)
+        {
+            if (E().setLoc(o, kv.second.origPos))
                 ++restored;
         }
     }
@@ -7079,6 +8845,7 @@ uint64_t fnv64(const std::string &s)
     }
     return h ? h : 1;
 }
+Obj clGet(Cl &C, double now, uint64_t ad, const std::string &nm);
 void clPushDeadMarks(Cl &C)
 {
     if (HOST())
@@ -7086,11 +8853,37 @@ void clPushDeadMarks(Cl &C)
     std::vector<DeadMark> marks;
     if (!C.silent)
     {
+        const double now = NOW();
         for (const auto &kv : C.R)
         {
             const ClR &R = kv.second;
             if (!R.gone && R.str != "-" && clVis(R.str))
-                marks.push_back(DeadMark{fnv64(kv.first), R.x, R.y, R.z});
+            {
+                double mx = R.x, my = R.y, mz = R.z;
+                int32_t luid = 0;
+                auto bi = C.B.find(kv.first);
+                if (bi != C.B.end() && bi->second.st == "live" && bi->second.ad)
+                {
+                    Obj o = clGet(C, now, bi->second.ad, bi->second.nm);
+                    if (VAL(o))
+                    {
+                        V3 q;
+                        if (E().loc(o, q) && std::fabs(q.x) + std::fabs(q.y) >= 100.0)
+                        {
+                            mx = q.x;
+                            my = q.y;
+                            mz = q.z;
+                        }
+                        if (auto g = E().guid(o); g && *g > 0 && *g <= 0x7fffffffLL)
+                            luid = static_cast<int32_t>(*g);
+                    }
+                    if (luid == 0 && bi->second.uid && *bi->second.uid > 0 && *bi->second.uid <= 0x7fffffffLL)
+                        luid = static_cast<int32_t>(*bi->second.uid);
+                }
+                if (luid == 0 && R.uid > 0 && R.uid <= 0x7fffffffLL)
+                    luid = static_cast<int32_t>(R.uid);
+                marks.push_back(DeadMark{fnv64(kv.first), mx, my, mz, luid});
+            }
         }
     }
     E().setDeadMarkers(marks);
@@ -7503,6 +9296,44 @@ bool clAdopt(Cl &C, const std::string &hid, const ClW &W, Obj o, double now)
                uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
     return true;
 }
+// R13 F3: when a corpse remake gap forced loot.cl onto a mode=proxy human stand-in, the
+// entry stayed on that proxy forever even after the replacement native corpse appeared, so
+// the real corpse was never lootable on the client. Poll for the native corpse and rebind.
+bool clRebindNative(Cl &C, const std::string &hid, const ClW &W, double now)
+{
+    auto bf = C.B.find(hid);
+    if (bf == C.B.end())
+        return false;
+    ClB &B = bf->second;
+    if (B.nat || B.st != "live")
+        return false;
+    if (now - B.natAt < F("clnatpoll", 2.0))
+        return false;
+    B.natAt = now;
+    // Never tear down the proxy corpse while the local player currently has its loot UI open.
+    Obj lp = E().pawn();
+    if (auto openAd = lp ? clOpenAddr(lp) : std::nullopt; openAd && *openAd == B.ad)
+        return false;
+    bool wait = false;
+    Obj o = clNative(C, hid, now, wait);
+    if (!o)
+        return false;
+    const uint64_t pAd = B.ad;
+    const std::string pNm = B.nm;
+    const std::optional<long long> pUid = B.uid;
+    if (!clAdopt(C, hid, W, o, now))
+        return false;
+    // Only release the proxy after the native bind succeeded: a failed bind keeps it.
+    Obj po = clGet(C, now, pAd, pNm);
+    if (po)
+        clInert(po);
+    if (pUid)
+        E().destroyModel(*pUid);
+    if (FON("cllog"))
+        LOG(sf("loot.cl_nat_rebind hid=%s proxy=%s actor=%s", hid.c_str(), po ? pNm.c_str() : "gone",
+               C.B[hid].nm.c_str()));
+    return true;
+}
 void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
 {
     Obj o = clGet(C, now, B.ad, B.nm);
@@ -7820,8 +9651,8 @@ void clStep(Cl &C, Obj lp, double now)
         B.ver = P.ver;
         B.uid = E().guid(best);
         C.own[B.ad] = B.nm;
-        E().setHidden(best, false);
-        E().setCollision(best, true);
+        E().setHidden(best, true);
+        E().setCollision(best, false);
         E().setInteraction(best, false);
         B.mh = clMeshHide(hid) || (b164on() && C.tw && C.tw->count(hid));
         if (B.mh)
@@ -7850,7 +9681,12 @@ void clStep(Cl &C, Obj lp, double now)
     {
         C.pend.reset();
         if (bf != C.B.end())
+        {
+            if (!bf->second.nat && bf->second.uid)
+                E().destroyModel(*bf->second.uid);
+            C.own.erase(bf->second.ad);
             C.B.erase(bf);
+        }
         C.fail[hid] = now + 10;
         C.s.fail += 1;
         LOGW("loot.cl_vanished ok=0 hid=" + hid);
@@ -7862,6 +9698,8 @@ void clStep(Cl &C, Obj lp, double now)
         bool alive = aliveOr(o, true);
         if (!alive)
         {
+            E().setHidden(o, false);
+            E().setCollision(o, true);
             if (FI("clammo", 0) >= 1)
             {
                 clFill1(C, P, B, now);
@@ -8144,7 +9982,10 @@ void clLight(Cl &C, Obj lp, double now)
             if (!co.empty())
                 claims.push_back({pid, co});
         }
+        const std::vector<McHold> prevCo = S().mc.co;
         mcArb(S().mc.co, claims, false, "corpse");
+        if (!sameHolds(prevCo, S().mc.co))
+            E().ioUrgent("item_claim");
         C.co.reset();
     }
     else if (host)
@@ -8298,6 +10139,7 @@ void clLight(Cl &C, Obj lp, double now)
                     kind = std::string("c");
                 }
     }
+    const std::optional<std::string> prevOpen = C.open;
     if (C.open && (!hid || *C.open != *hid))
     {
         auto bf = C.B.find(*C.open);
@@ -8316,7 +10158,10 @@ void clLight(Cl &C, Obj lp, double now)
             other = (R != C.R.end() && R->second.o) || clByOther(*hid);
         }
         if (other)
+        {
             clClose(lp, C, *hid, "peer_open");
+            notifyLootLocked(now);
+        }
         else
         {
             C.open = hid;
@@ -8328,6 +10173,7 @@ void clLight(Cl &C, Obj lp, double now)
     else if (hid && !host && C.R.count(*hid) && (C.R[*hid].o || clByOther(*hid)))
     {
         clClose(lp, C, *hid, C.R[*hid].o ? "host_wins_open" : "other_peer_open");
+        notifyLootLocked(now);
         auto bf = C.B.find(*hid);
         if (bf != C.B.end())
             bf->second.open = false;
@@ -8335,6 +10181,8 @@ void clLight(Cl &C, Obj lp, double now)
         C.open.reset();
         C.openK.reset();
     }
+    if (C.open != prevOpen)
+        E().ioUrgent("item_claim");
     if (C.cnt && now >= C.cnt->at)
     {
         ClCnt c = *C.cnt;
@@ -8638,7 +10486,10 @@ void clBodies(Cl &C, Obj lp, double now)
             else
             {
                 bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr);
-                E().setInteraction(o, on);
+                if (B.nat && on && B.st == "live")
+                    E().setInteractionDeadBody(o, true);
+                else
+                    E().setInteraction(o, on);
                 if (!HOST() && on && B.nat && !B.hstr.empty() && (!C.open || *C.open != hid) &&
                     (!C.cnt || C.cnt->hid != hid) && d2(*W) <= sq(F("clpollr", 600)) &&
                     now - B.rcAt >= F("clpolls", 1.0) && E().invReadable(o))
@@ -8678,6 +10529,25 @@ void clBodies(Cl &C, Obj lp, double now)
     bool nat = !HOST() && clNatOn();
     if (!canSpawn && !nat)
         return;
+    if (nat)
+    {
+        // R13 F3: hand a proxy-mode corpse back to the replacement native corpse once it
+        // exists. Capped like new adopts so a full scene cannot burst.
+        int rebinds = 0;
+        for (auto &kv : C.B)
+        {
+            if (rebinds >= 2)
+                break;
+            ClB &B = kv.second;
+            if (B.nat || B.st != "live" || !B.uid || C.natNo.count(kv.first))
+                continue;
+            auto wf = w.find(kv.first);
+            if (wf == w.end() || wf->second.block || wf->second.str == "-" || !clVis(wf->second.str))
+                continue;
+            if (clRebindNative(C, kv.first, wf->second, now))
+                ++rebinds;
+        }
+    }
     std::vector<std::pair<double, std::string>> cand;
     double clr2 = sq(clRange());
     for (auto &kv : w)
@@ -9514,7 +11384,12 @@ void roleChanged()
     };
     static const RoleState kRoleState[] = {
         {"stash", [](State &s) { s.ss = Ss{}; }},
-        {"art2", [](State &s) { s.ap = Ap{}; }},
+        {"art2",
+         [](State &s) {
+             if (s.ap.init)
+                 apModeSwitch(s.ap, 0);
+             s.ap = Ap{};
+         }},
         {"ptake", [](State &s) { s.pt = Pt{}; }},
     };
     std::string names;
@@ -9556,6 +11431,11 @@ void onPeer()
     else if (n != st.peerSessions)
     {
         st.peerSessions = n;
+        if (HOST() && n > 0)
+        {
+            st.loot.xFastUntil = NOW() + 5.0;
+            st.loot.xWinAt = -1e9;
+        }
         st.it.seen.clear();
         st.it.pruneAt.reset();
         st.ss.seen.clear();
@@ -9566,6 +11446,8 @@ void onPeer()
         D.rseen.clear();
         D.useen.clear();
         D.fail.clear();
+        D.frameIdrRaw.clear();
+        D.frameIdmRaw.clear();
         if (!HOST())
         {
             D.snap = false;
@@ -9576,6 +11458,8 @@ void onPeer()
             D.lastBody.clear();
             D.lastRaw.clear();
         }
+        if (st.ap.init)
+            apAuthClear(st.ap, "peer_changed", !HOST());
     }
     if (!HOST() && becameSilent)
     {
@@ -9585,6 +11469,8 @@ void onPeer()
         st.drop.lastRaw.clear();
         st.drop.cl.clear();
         E().setDeadMarkers({});
+        if (st.ap.init)
+            apAuthClear(st.ap, "peer_silent", true);
     }
 }
 
@@ -9594,14 +11480,29 @@ void tick100()
         return;
     State &st = S();
     onPeer();
+    guarded("inspectActor", st.b6err, [&] {
+        Obj pw = E().pawn();
+        V3 ppv;
+        bool hasPp = VAL(pw) && E().loc(pw, ppv);
+        apUpdateInspectActor(st.ap, pw, ppv, hasPp, NOW());
+    });
     guarded("invUiTick", st.b6err, [] { invUiTick(); });
     if (E().cuOn())
         guarded("catchupIn", st.b6err, [] { catchupInI(); });
     guarded("itIn", st.b6err, [] { itIn(); });
     guarded("ssTick", st.b6err, [] { ssTick(); });
-    guarded("artTick", st.b6err, [] {
-        if (F("artsync", 0) == 2)
+    guarded("dropTick", st.drop.err, [] { dropTick(); });
+    guarded("artTick", st.b6err, [&] {
+        int mode = (int)F("artsync", 0);
+        if (mode != 2 && mode != 3 && !st.ap.init)
+            return;
+        Ap &P = apInit();
+        if (mode != P.lastMode)
+            apModeSwitch(P, mode);
+        if (mode == 2)
             apTick();
+        else if (mode == 3)
+            apHostAuthTick();
     });
     guarded("itRun", st.b6err, [] { itRun(); });
     int dummy = 99;
@@ -9612,7 +11513,6 @@ void tick100()
     guarded("lockTick", dummy, [] { lockTick(); });
     guarded("busyApplyTick", st.b6err, [] { busyApplyTick(); });
     guarded("lootTick", st.lootErr, [] { lootTick(); });
-    guarded("dropTick", st.drop.err, [] { dropTick(); });
     guarded("groundTick", st.gErr, [] { groundTick(); });
     if (mc)
         guarded("mcGroundTick", st.gErr, [] { mcGroundTick(); });
@@ -9629,6 +11529,306 @@ void tick100()
     guarded("lsTick", st.b6err, [] { lsTick(); });
     guarded("clTick", st.b6err, [] { clTick(); });
     guarded("qgTick", st.qg.err, [] { qgTick(); });
+}
+
+void onInteractKey()
+{
+    if (!g_env)
+        return;
+    const Mc &M = S().mc;
+    const bool hasMcOff = !M.koff.empty() || !M.goff.empty();
+    const bool hasCl = F("cloot", 0) == 1 && S().cl.has_value();
+    if (!hasMcOff && !hasCl)
+        return;
+    if (invOpen() || stashOpen())
+        return;
+    V3 origin, dir;
+    if (!E().cameraRay(origin, dir))
+        return;
+    Obj pw = E().pawn();
+    V3 pp{};
+    const bool hasPp = VAL(pw) && E().loc(pw, pp);
+    const double now = NOW();
+    auto hitPos = [&](const V3 &pos) -> bool {
+        if (hasPp && dDist(pp, pos) > 450.0)
+            return false;
+        if (!aimConeHit(origin, dir, pos))
+            return false;
+        notifyLootLocked(now);
+        return true;
+    };
+    auto scan = [&](const std::vector<McOff> &list) -> bool {
+        for (const McOff &f : list)
+        {
+            if (!VAL(f.o))
+                continue;
+            V3 pos;
+            if (!E().loc(f.o, pos))
+                continue;
+            if (hitPos(pos))
+                return true;
+        }
+        return false;
+    };
+    if (scan(M.koff) || scan(M.goff))
+        return;
+    if (!hasCl)
+        return;
+    Cl &C = *S().cl;
+    if (HOST())
+    {
+        for (const auto &kv : C.K)
+        {
+            if (!clByClient(C, kv.first))
+                continue;
+            V3 pos{kv.second.x, kv.second.y, kv.second.z};
+            Obj o = kv.second.ad ? clGet(C, now, kv.second.ad, kv.first) : 0;
+            if (VAL(o))
+                E().loc(o, pos);
+            if (hitPos(pos))
+                return;
+        }
+        return;
+    }
+    for (const auto &kv : C.R)
+    {
+        if (kv.second.gone.has_value())
+            continue;
+        if (!kv.second.o && !clByOther(kv.first))
+            continue;
+        V3 pos{kv.second.x, kv.second.y, kv.second.z};
+        auto bi = C.B.find(kv.first);
+        if (bi != C.B.end() && bi->second.st == "live" && bi->second.ad)
+        {
+            Obj o = clGet(C, now, bi->second.ad, bi->second.nm);
+            if (VAL(o))
+                E().loc(o, pos);
+        }
+        if (hitPos(pos))
+            return;
+    }
+    for (const auto &kv : C.B)
+    {
+        if (kv.second.st != "live" || !kv.second.ad)
+            continue;
+        if (C.R.count(kv.first) || !clByOther(kv.first))
+            continue;
+        Obj o = clGet(C, now, kv.second.ad, kv.second.nm);
+        V3 pos{};
+        if (VAL(o) && E().loc(o, pos) && hitPos(pos))
+            return;
+    }
+}
+
+void frameTick()
+{
+    if (!g_env)
+        return;
+    const bool doArt = (F("artsync", 0) == 3);
+    const bool doDrop = FON("idrop") && F("idroppos", 1) == 1;
+    if (!doArt && !doDrop)
+        return;
+    double now = NOW();
+    if (doDrop)
+    {
+        Drop &D = S().drop;
+        double ddt = (D.prevFrameAt >= 0.0) ? std::max(0.001, std::min(0.1, now - D.prevFrameAt)) : 0.016;
+        D.lastFrameAt = now;
+        D.prevFrameAt = now;
+        dropPosRxDrain(now);
+        int me = E().myPid();
+        if (HOST() || D.snap)
+            dropPosTx(now, true);
+        for (auto &L : D.loc)
+        {
+            if (L.id.empty() || !L.o || !VAL(L.o))
+                continue;
+            const DEnt *e = dEnt(L.id);
+            if (!e || e->movePid == me || now >= L.suppressMoveUntil)
+            {
+                if (L.physPaused && now - L.recvAt >= 0.4)
+                {
+                    E().setPhysSim(L.o, true);
+                    L.physPaused = false;
+                    L.suppressMoveUntil = std::max(L.suppressMoveUntil, now + 0.5);
+                    L.rebaseAfterSuppress = true;
+                }
+                continue;
+            }
+            if (!L.hasVisPos)
+            {
+                if (!E().loc(L.o, L.visPos))
+                    L.visPos = L.p;
+                L.prevVisPos = L.visPos;
+                L.hasVisPos = true;
+            }
+            if (L.hasRot && !L.hasVisRot)
+            {
+                if (!E().rot(L.o, L.visRot))
+                    L.visRot = L.rot;
+                L.prevVisRot = L.visRot;
+                L.hasVisRot = true;
+            }
+            double d = dDist(L.visPos, L.p);
+            const double span = std::max(0.04, std::min(0.25, L.recvAt - L.prevRecvAt));
+            const double t = (now - L.recvAt) / span;
+            if (d > 400.0)
+            {
+                L.visPos = L.p;
+                L.prevVisPos = L.p;
+                E().setLoc(L.o, L.visPos);
+                if (L.hasRot)
+                {
+                    L.visRot = L.rot;
+                    L.prevVisRot = L.rot;
+                    L.hasVisRot = true;
+                    E().setRot(L.o, L.visRot);
+                }
+            }
+            else if (t < 1.0)
+            {
+                // constant-velocity snapshot interpolation: prevVisPos -> p over the observed packet interval
+                L.visPos.x = L.prevVisPos.x + (L.p.x - L.prevVisPos.x) * t;
+                L.visPos.y = L.prevVisPos.y + (L.p.y - L.prevVisPos.y) * t;
+                L.visPos.z = L.prevVisPos.z + (L.p.z - L.prevVisPos.z) * t;
+                E().setLoc(L.o, L.visPos);
+                if (L.physPaused && L.hasRot && L.hasVisRot)
+                {
+                    L.visRot = nlerpRot(L.prevVisRot, L.rot, t);
+                    E().setRot(L.o, L.visRot);
+                }
+            }
+            else
+            {
+                if (d > 0.5)
+                {
+                    double alpha = 1.0 - std::exp(-15.0 * ddt);
+                    L.visPos.x += (L.p.x - L.visPos.x) * alpha;
+                    L.visPos.y += (L.p.y - L.visPos.y) * alpha;
+                    L.visPos.z += (L.p.z - L.visPos.z) * alpha;
+                    E().setLoc(L.o, L.visPos);
+                }
+                if (L.physPaused && L.hasRot && L.hasVisRot && rotAngleDeg(L.visRot, L.rot) > 0.5)
+                {
+                    double alpha = 1.0 - std::exp(-15.0 * ddt);
+                    L.visRot = nlerpRot(L.visRot, L.rot, alpha);
+                    E().setRot(L.o, L.visRot);
+                }
+            }
+            const double rotDiff = (L.hasRot && L.hasVisRot) ? rotAngleDeg(L.visRot, L.rot) : 0.0;
+            if (L.physPaused && d <= 0.5 && rotDiff <= 1.0 && now - L.recvAt >= 0.4)
+            {
+                if (L.hasRot)
+                {
+                    L.visRot = L.rot;
+                    E().setRot(L.o, L.rot);
+                }
+                E().setPhysSim(L.o, true);
+                L.physPaused = false;
+                L.suppressMoveUntil = std::max(L.suppressMoveUntil, now + 0.5);
+                L.rebaseAfterSuppress = true;
+            }
+        }
+    }
+    if (!doArt)
+        return;
+    Ap &P = S().ap;
+    if (!P.init)
+        return;
+    double dt = (P.prevFrameAt >= 0.0) ? std::max(0.001, std::min(0.1, now - P.prevFrameAt)) : 0.016;
+    P.lastFrameAt = now;
+    P.prevFrameAt = now;
+    if (HOST())
+    {
+        if (P.authLive.empty())
+            return;
+        const double fastDist = F("artfastdist", 5000.0);
+        V3 hpos;
+        bool hasHost = false;
+        {
+            Obj pw = E().pawn();
+            if (VAL(pw))
+                hasHost = E().loc(pw, hpos);
+        }
+        std::vector<V3> cpos;
+        const int nv = E().views();
+        for (int v = 0; v < nv; ++v)
+        {
+            double rx = 0, ry = 0, rz = 0, recv = -1;
+            if (E().remoteV3(v, rx, ry, rz, recv) && recv >= 0 && now - recv <= 5.0)
+                cpos.push_back(V3{rx, ry, rz});
+        }
+        auto nearAny = [&](const V3 &p) {
+            if (hasHost && dDist(hpos, p) <= fastDist)
+                return true;
+            for (const V3 &cp : cpos)
+                if (dDist(cp, p) <= fastDist)
+                    return true;
+            return false;
+        };
+        bool anyMoved = false;
+        bool anyJump = false;
+        for (auto &kv : P.authLive)
+        {
+            AuthArt &a = kv.second;
+            if (!VAL(a.o) || !nearAny(a.pos))
+                continue;
+            V3 q;
+            if (!E().loc(a.o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
+                continue;
+            double d = dDist(q, a.pos);
+            if (d > 2.0)
+            {
+                if (dDist(q, a.moveLogPos) > 15.0 && now - a.moveLogAt >= 1.0)
+                {
+                    LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
+                           a.hostKey.c_str(), a.sid.c_str(), a.moveLogPos.x, a.moveLogPos.y, a.moveLogPos.z, q.x, q.y,
+                           q.z));
+                    a.moveLogPos = q;
+                    a.moveLogAt = now;
+                }
+                a.pos = q;
+                a.t = now;
+                apAddHopPoint(a.hopPoints, q);
+                anyMoved = true;
+                if (d > 15.0)
+                    anyJump = true;
+            }
+        }
+        if ((anyJump || anyMoved) && now - P.arUrgentAt >= 0.1)
+        {
+            P.arUrgentAt = now;
+            E().ioUrgent("ar");
+        }
+        return;
+    }
+
+    for (auto &kv : P.authMirrors)
+    {
+        AuthMirror &M = kv.second;
+        if (!M.o || !VAL(M.o))
+            continue;
+        if (!M.hasVisPos)
+        {
+            if (!E().loc(M.o, M.visPos))
+                M.visPos = M.pos;
+            M.hasVisPos = true;
+        }
+        double d = dDist(M.visPos, M.pos);
+        if (d > 400.0)
+        {
+            M.visPos = M.pos;
+            E().setLoc(M.o, M.visPos);
+        }
+        else if (d > 0.5)
+        {
+            double alpha = 1.0 - std::exp(-15.0 * dt);
+            M.visPos.x += (M.pos.x - M.visPos.x) * alpha;
+            M.visPos.y += (M.pos.y - M.visPos.y) * alpha;
+            M.visPos.z += (M.pos.z - M.visPos.z) * alpha;
+            E().setLoc(M.o, M.visPos);
+        }
+    }
 }
 
 void catchupIn()
@@ -9668,7 +11868,20 @@ std::string outStash()
 }
 std::string outArt()
 {
-    return g_env && F("artsync", 0) == 2 ? outGuard([] { return apOut(); }) : "";
+    if (!g_env)
+        return "";
+    int mode = (int)F("artsync", 0);
+    if (mode == 2)
+        return outGuard([] { return apOut(); });
+    if (mode == 3)
+        return outGuard([] { return apAuthOutAL(); });
+    return "";
+}
+std::string outArtAR()
+{
+    if (!g_env || !HOST() || F("artsync", 0) != 3)
+        return "";
+    return outGuard([] { return apAuthOutAR(); });
 }
 std::string outCl()
 {
@@ -9726,6 +11939,10 @@ std::string outGC()
 std::string outIDR()
 {
     return g_env ? outGuard([] { return dropOutR(); }) : "";
+}
+std::string outIDM()
+{
+    return g_env ? outGuard([] { return dropOutM(); }) : "";
 }
 std::string outIDS()
 {
@@ -9815,6 +12032,10 @@ std::optional<std::string> contSidId(const std::string &id)
 std::optional<std::string> contSidPos(double x, double y, double z)
 {
     return contSidXYZ(x, y, z);
+}
+std::optional<std::string> contKey(const std::string &id)
+{
+    return g_env ? contKeyI(id) : std::nullopt;
 }
 bool artPlaceTaken(int place, const std::string &who)
 {
@@ -10054,9 +12275,20 @@ void beforeSave()
 {
     apBeforeSave();
 }
+void hotFlush()
+{
+    if (!g_env)
+        return;
+    if (S().loot.hotIn)
+        lootHotOut(S().loot);
+}
 } // namespace s2m_items
 
 extern "C" void s2m_items_before_save()
 {
     s2m_items::beforeSave();
+}
+extern "C" void s2m_items_hot_flush()
+{
+    s2m_items::hotFlush();
 }

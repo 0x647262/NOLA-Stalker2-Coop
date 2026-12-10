@@ -2,17 +2,25 @@
 
 One command builds and runs every suite and prints one table:
 
-    powershell -NoProfile -File tools\run_tests.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_tests.ps1 --all
 
 It exits 0 when there is no new failure and 1 when there is at least one. A failure that is listed in
 `tests\baseline.tsv` is shown as "known" and does not fail the run.
+
+Additional targeted standalone tests can be invoked directly when `cppbuild\Output` or local fixtures are
+in another path: `tests\save\build_vault_timeline.bat`, `tests\orphans\build_test.bat` (`out\test_orphans.exe console`),
+`tests\strip\out\test_strip.exe --unit`, `tests\nat\build\test_nat_bin.exe`, `tests\net\build_sxreq.bat`,
+`tests\net\build_test.bat` + `udp_test.py` + `hub_world.py`, `tests\steam\build_test.bat`,
+`tests\eos\build_test.bat` (ABI + fake-SDK + optional `smoke_real_dll`), `tests\log\build_test.bat`, and
+`tests\wpkg\build_test.bat <host_save.sav>`.
 
 ## Options
 
 | option | meaning |
 |---|---|
-| `--only a,b` | run only these suites |
+| `--only a,b` | run only these suites (`python tests\run_tests.py --only ...` also works directly) |
 | `--skip a,b` | skip these suites |
+| `--all` | run all non-`full` suites in `tests\suites.tsv` |
 | `--list` | print the manifest and exit |
 | `--full` | also run the slow `full` group (`strip_full`, all strip files instead of 30) |
 | `--jobs N` | parallel suites, default min(8, cores) |

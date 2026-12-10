@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 namespace s2m_oodle
 {
@@ -108,25 +109,42 @@ int g_state = 0;
 std::string g_err;
 std::once_flag g_once;
 
-void probe()
+int g_decState = 0;
+std::string g_decErr;
+std::once_flag g_decOnce;
+
+bool probe_sig(const Sig &s, std::string &err)
 {
     uint8_t *b = exe();
-    for (auto &s : kSigs)
+    if (!b)
     {
-        uint8_t got[24] = {};
-        if (!rd_seh(b + s.rva, got, s.n))
+        err = "no exe base";
+        return false;
+    }
+    uint8_t got[24] = {};
+    if (!rd_seh(b + s.rva, got, s.n))
+    {
+        err = std::string(s.name) + " not readable";
+        return false;
+    }
+    for (size_t i = 0; i < s.n; ++i)
+        if (s.m[i] && got[i] != s.b[i])
         {
-            g_err = std::string(s.name) + " not readable";
+            err = std::string("Oodle ") + s.name + " bytes differ (new exe?)";
+            return false;
+        }
+    return true;
+}
+
+void probe()
+{
+    for (const auto &s : kSigs)
+    {
+        if (!probe_sig(s, g_err))
+        {
             g_state = 2;
             return;
         }
-        for (size_t i = 0; i < s.n; ++i)
-            if (s.m[i] && got[i] != s.b[i])
-            {
-                g_err = std::string("Oodle ") + s.name + " bytes differ (new exe?)";
-                g_state = 2;
-                return;
-            }
     }
     g_state = 1;
 }
@@ -136,7 +154,62 @@ bool check()
     std::call_once(g_once, probe);
     return g_state == 1;
 }
+
+bool check_dec()
+{
+    std::call_once(g_decOnce, [] { g_decState = probe_sig(kSigs[0], g_decErr) ? 1 : 2; });
+    return g_decState == 1;
+}
+
+bool pak_oodle_dec_adapter(const void *src, size_t srcLen, void *dst, size_t rawLen)
+{
+    return decompress_block(src, srcLen, dst, rawLen, nullptr);
+}
 } // namespace
+
+extern "C" void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen));
+extern "C" void s2m_oodle_io_reg_nop(bool (*)(const void *, size_t, void *, size_t))
+{
+}
+#pragma comment(linker, "/alternatename:s2x_io_set_oodle_dec=s2m_oodle_io_reg_nop")
+
+namespace
+{
+struct IoOodleReg
+{
+    IoOodleReg()
+    {
+        s2x_io_set_oodle_dec(&pak_oodle_dec_adapter);
+    }
+} g_ioOodleReg;
+} // namespace
+
+bool decompress_block(const void *src, size_t srcLen, void *dst, size_t rawLen, std::string *err)
+{
+    auto fail = [&](std::string msg) {
+        if (err)
+            *err = std::move(msg);
+        return false;
+    };
+    if (!src || srcLen == 0 || !dst || rawLen == 0)
+        return fail("invalid decompress arguments");
+    if (rawLen > kMaxDecompressBlockBytes)
+        return fail("decompress block exceeds 4 MB cap");
+    if (!check_dec())
+        return fail(g_decErr);
+    uint8_t *base = exe();
+    if (!base)
+        return fail("no exe base");
+    std::vector<uint8_t> scratch(rawLen + 64, 0);
+    bool ok = false;
+    if (!dec_seh(reinterpret_cast<DecFn>(base + kDec), scratch.data(), static_cast<int64_t>(rawLen), src,
+                 static_cast<int64_t>(srcLen), ok))
+        return fail("Oodle decode faulted");
+    if (!ok)
+        return fail("Oodle decode returned false");
+    std::memcpy(dst, scratch.data(), rawLen);
+    return true;
+}
 
 auto ready(std::string &err) -> bool
 {

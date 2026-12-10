@@ -14,6 +14,24 @@ PLAYER = s2cfg.PLAYER_GUID
 HEX32 = s2cfg.HEX32_RE
 CT_SUFFIX = "_CondTrigger"
 CD_SUFFIX = "_CondDist"
+HUB_AUTODOOR_QUESTS = frozenset(
+    (
+        "Skadovsk_Radio",
+        "Shevchenko_Radio",
+        "NoonBase_Radio",
+        "RookieVillage_DoorOpener",
+    )
+)
+HUB_AUTODOOR_NODES = frozenset(
+    (
+        "NoonBase_Hub_Trigger_Player_29408",
+        "NoonBase_Hub_Trigger_Player_1",
+    )
+)
+
+
+def _is_hub_autodoor(node_sid: str, qsid: str) -> bool:
+    return qsid in HUB_AUTODOOR_QUESTS or node_sid in HUB_AUTODOOR_NODES
 
 
 def _valid_guid(g: str) -> bool:
@@ -44,6 +62,8 @@ def build_triggers(gd: str) -> tuple[list[str], dict[str, int]]:
         qsid = ""
         tguid = ""
         target = ""
+        ev = ""
+        ta = ""
         armed = False
         ncond = 0
         ndist = 0
@@ -63,6 +83,10 @@ def build_triggers(gd: str) -> tuple[list[str], dict[str, int]]:
                 tguid = fv.upper()
             elif fk == "TargetQuestGuid" and not target:
                 target = fv.upper()
+            elif fk == "EventType" and not ev:
+                ev = fv.split("::")[-1]
+            elif fk == "TriggerAction" and not ta:
+                ta = fv
             elif fk == "ConditionType":
                 ncond += 1
                 if fv.endswith("::DistanceToPoint"):
@@ -72,7 +96,11 @@ def build_triggers(gd: str) -> tuple[list[str], dict[str, int]]:
             elif fk == "Trigger" and armed:
                 armed = False
                 g = fv.upper()
-                if _valid_guid(g) and g not in cond_trigs:
+                if (
+                    not _is_hub_autodoor(k, qsid)
+                    and _valid_guid(g)
+                    and g not in cond_trigs
+                ):
                     cond_trigs[g] = (k, qsid)
                     needed_guids.add(g)
             elif fk == "ConditionComparance" or fk == "ConditionCheckType":
@@ -80,7 +108,14 @@ def build_triggers(gd: str) -> tuple[list[str], dict[str, int]]:
             elif fk in ("TargetCharacter", "NumericValue", "X", "Y", "Z"):
                 dp.setdefault(fk, fv)
 
-        if nt == "Trigger" and target == PLAYER and _valid_guid(tguid):
+        if (
+            nt == "Trigger"
+            and target == PLAYER
+            and _valid_guid(tguid)
+            and ev != "OnTriggerExit"
+            and ta != "1"
+            and not _is_hub_autodoor(k, qsid)
+        ):
             base_nodes[k] = (qsid, tguid)
             needed_guids.add(tguid)
 

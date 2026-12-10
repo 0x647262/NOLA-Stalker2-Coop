@@ -87,9 +87,20 @@ $Rustc = if ($RustcCmd) { $RustcCmd.Source }
          elseif (Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe") { "$env:USERPROFILE\.cargo\bin\rustc.exe" }
          else { "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\rustc.exe" }
 $ToolsDir = $PSScriptRoot
-$Sccache = if ($env:WT_SCCACHE) { $env:WT_SCCACHE } else { 'D:\modding\tools\sccache\sccache.exe' }
+$SccacheCmd = Get-Command sccache.exe -ErrorAction SilentlyContinue
+$Sccache = if ($env:WT_SCCACHE) { $env:WT_SCCACHE }
+           elseif ($SccacheCmd) { $SccacheCmd.Source }
+           elseif (Test-Path 'D:\modding\tools\sccache\sccache.exe') { 'D:\modding\tools\sccache\sccache.exe' }
+           else { $null }
 $SccacheDir = if ($env:WT_SCCACHE_DIR) { $env:WT_SCCACHE_DIR } else { [IO.Path]::Combine($ParentDir, 'sccache') }
-$FastLinker = if ($env:WT_FAST_LINKER) { $env:WT_FAST_LINKER } else { 'D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe' }
+$LldCmd = Get-Command lld-link.exe -ErrorAction SilentlyContinue
+$VsLld = if ($VsRoot) { "$VsRoot\VC\Tools\Llvm\x64\bin\lld-link.exe" } else { $null }
+$LegacyLld = 'D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe'
+$FastLinker = if ($env:WT_FAST_LINKER) { $env:WT_FAST_LINKER }
+              elseif ($LldCmd) { $LldCmd.Source }
+              elseif ($VsLld -and (Test-Path $VsLld)) { $VsLld }
+              elseif (Test-Path $LegacyLld) { $LegacyLld }
+              else { $null }
 $FastLink = if ($env:WT_FAST_LINK) { $env:WT_FAST_LINK } else { '/DEBUG:GHASH;/OPT:NOREF;/OPT:NOICF;/INCREMENTAL:NO' }
 
 function Get-Sha([string]$text) {
@@ -191,18 +202,28 @@ switch ($Cmd) {
             if (-not $info -or -not (Ensure-Cache $info)) { throw 'UE4SS cache not available; -Fast links against the cached UE4SS libs' }
             $kd = Join-Path $Cache $info.Key
             $env:NOLA_CMAKE_ARGS = Get-CachedArgs $kd
-            $env:NOLA_SCCACHE = $Sccache.Replace([string][char]92, '/')
-            $env:NOLA_SCCACHE_DIR = $SccacheDir
-            $env:NOLA_LINKER = $FastLinker.Replace([string][char]92, '/')
-            $env:NOLA_FAST_LINK = $FastLink
-            $bases = @($Main) + @(Get-ChildItem $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-            $env:SCCACHE_BASEDIRS = ($bases | Sort-Object -Unique) -join ';'
-            New-Item -ItemType Directory -Force $SccacheDir | Out-Null
-            $bdFile = "$SccacheDir\basedirs.txt"
-            $bdOld = if (Test-Path $bdFile) { (Get-Content $bdFile -Raw).Trim() } else { '' }
-            if ($bdOld -ne $env:SCCACHE_BASEDIRS) {
-                & cmd.exe /c "`"$Sccache`" --stop-server >nul 2>&1"
-                Set-Content $bdFile $env:SCCACHE_BASEDIRS
+            if ($Sccache -and (Test-Path $Sccache)) {
+                $env:NOLA_SCCACHE = $Sccache.Replace([string][char]92, '/')
+                $env:NOLA_SCCACHE_DIR = $SccacheDir
+                $bases = @($Main) + @(Get-ChildItem $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+                $env:SCCACHE_BASEDIRS = ($bases | Sort-Object -Unique) -join ';'
+                New-Item -ItemType Directory -Force $SccacheDir | Out-Null
+                $bdFile = "$SccacheDir\basedirs.txt"
+                $bdOld = if (Test-Path $bdFile) { (Get-Content $bdFile -Raw).Trim() } else { '' }
+                if ($bdOld -ne $env:SCCACHE_BASEDIRS) {
+                    & cmd.exe /c "`"$Sccache`" --stop-server >nul 2>&1"
+                    Set-Content $bdFile $env:SCCACHE_BASEDIRS
+                }
+            } else {
+                Remove-Item Env:NOLA_SCCACHE -ErrorAction SilentlyContinue
+                Remove-Item Env:NOLA_SCCACHE_DIR -ErrorAction SilentlyContinue
+            }
+            if ($FastLinker -and (Test-Path $FastLinker)) {
+                $env:NOLA_LINKER = $FastLinker.Replace([string][char]92, '/')
+                $env:NOLA_FAST_LINK = $FastLink
+            } else {
+                Remove-Item Env:NOLA_LINKER -ErrorAction SilentlyContinue
+                Remove-Item Env:NOLA_FAST_LINK -ErrorAction SilentlyContinue
             }
             & cmd.exe /c "python `"$ToolsDir\build.py`" --fast `"$Dir\cppbuild`" `"$($kd.Replace([string][char]92, '/'))`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
             $rc = $LASTEXITCODE
@@ -213,12 +234,14 @@ switch ($Cmd) {
             }
             $dll = "$Dir\cppbuild\OutFast\NolaNative\NolaNative.dll"
             $f = Get-Item $dll
+            $linkerNote = if ($FastLinker -and (Test-Path $FastLinker)) { "$([IO.Path]::GetFileName($FastLinker)) $FastLink" } else { 'link.exe' }
+            $cacheToolNote = if ($Sccache -and (Test-Path $Sccache)) { 'sccache' } else { 'pch' }
             Write-Output "branch $Branch $(& git.exe -C $Dir rev-parse --short HEAD)"
             Write-Output "dll $dll"
             Write-Output "md5 $((Get-FileHash $dll -Algorithm MD5).Hash.ToLower())"
             Write-Output "size $($f.Length) built $($f.LastWriteTime.ToString('s')) in $([int]$sw.Elapsed.TotalSeconds)s"
             Write-Output "log $log"
-            Write-Output "fast dev build (Ninja, /Z7, sccache, $([IO.Path]::GetFileName($FastLinker)) $FastLink), cache $($info.Key)"
+            Write-Output "fast dev build (Ninja, /Z7, $cacheToolNote, $linkerNote), cache $($info.Key)"
             break
         }
         $cacheNote = 'cache off'
@@ -239,12 +262,13 @@ switch ($Cmd) {
             }
         }
         if ($env:NOLA_CMAKE_ARGS) { $env:NOLA_CMAKE_ARGS = $env:NOLA_CMAKE_ARGS.Trim() }
+        $ltoArg = if ($Release) { ' --cmake-arg -DNOLA_LTO=ON' } else { '' }
         if ($useCache) {
             New-Item -ItemType Directory -Force "$Dir\cppbuild\Output" | Out-Null
             Set-Content $marker $info.Key
-            & cmd.exe /c "python `"$ToolsDir\build.py`" --cached `"$Dir\cppbuild`" `"$kd`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --cached `"$Dir\cppbuild`" `"$kd`" --re-ue4ss `"$UE4SS`"$ltoArg > `"$log`" 2>&1"
         } else {
-            & cmd.exe /c "python `"$ToolsDir\build.py`" --cppbuild-dir `"$Dir\cppbuild`" --re-ue4ss `"$UE4SS`" > `"$log`" 2>&1"
+            & cmd.exe /c "python `"$ToolsDir\build.py`" --cppbuild-dir `"$Dir\cppbuild`" --re-ue4ss `"$UE4SS`"$ltoArg > `"$log`" 2>&1"
         }
         $rc = $LASTEXITCODE
         $sw.Stop()

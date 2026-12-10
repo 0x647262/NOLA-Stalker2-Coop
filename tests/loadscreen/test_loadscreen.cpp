@@ -272,6 +272,26 @@ int main()
         check(lsx::gate(i) == Hold::enter,
               "host waits on its own press-any-key screen: the client waits too, no timeout while the relay answers");
         i.rxAt = 979;
+        check(lsx::gate(i) == Hold::enter,
+              "A3-#1: Hw::held does not trip Hold::gone on lssilent while peerLeft is false");
+        i.peerLeft = true;
+        check(lsx::gate(i) == Hold::gone, "A3-#1: Hw::held trips Hold::gone immediately on peerLeft");
+        i = in0();
+        i.host = Hw::loading;
+        i.t = 150;
+        i.hostAt = 140;
+        i.rxAt = 100;
+        check(lsx::gate(i) == Hold::host,
+              "A3-#1: Hw::loading does not trip Hold::gone on lssilent while within lsholdwait");
+        i = in0();
+        i.host = Hw::loading;
+        i.peerLeft = true;
+        check(lsx::gate(i) == Hold::gone, "R6-#13: host left / cancelled during HLD triggers Hold::gone");
+        i = in0();
+        i.host = Hw::up;
+        i.up = true;
+        i.t = 1000;
+        i.rxAt = 979;
         check(lsx::gate(i) == Hold::gone, "relay silent for lssilent: gone");
     }
     {
@@ -293,6 +313,26 @@ int main()
         i.joinBusy = false;
         i.t = 106;
         check(lsx::gate(i) == Hold::go, "teleport done: go");
+    }
+    {
+        // R7.1 & R7.2: host_ok(Hw::none), host_loading, host_up_state, jg_active
+        check(lsx::host_ok(Hw::none) && lsx::host_ok(Hw::up), "R7.1: host_ok allows none (maxclients=1) and up");
+        check(!lsx::host_ok(Hw::loading) && !lsx::host_ok(Hw::held), "R7.1: host_ok rejects loading and held");
+        check(lsx::host_loading(Hw::loading) && lsx::host_loading(Hw::held),
+              "R7.1: host_loading true for loading/held");
+        check(!lsx::host_loading(Hw::none) && !lsx::host_loading(Hw::up), "R7.1: host_loading false for none/up");
+        check(lsx::host_up_state(Hw::up, false, true),
+              "R7.1: host_up_state true only when up, no pressHeld, pawn valid");
+        check(!lsx::host_up_state(Hw::loading, false, true) && !lsx::host_up_state(Hw::held, false, true) &&
+                  !lsx::host_up_state(Hw::none, false, true),
+              "R7.1: host_up_state false when Hw != up");
+        check(!lsx::host_up_state(Hw::up, true, true), "R7.1: host_up_state false while press-any-key widget valid");
+        check(!lsx::host_up_state(Hw::up, false, false), "R7.1: host_up_state false when local pawn invalid");
+        check(lsx::jg_active(true, true, false, false) && lsx::jg_active(true, false, true, false) &&
+                  lsx::jg_active(true, false, false, true),
+              "R7.2: #JG:1 active when client in lsgate, joinBusy, or tpfBusy");
+        check(!lsx::jg_active(true, false, false, false) && !lsx::jg_active(false, true, true, true),
+              "R7.2: #JG cleared when client settled or when host");
     }
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;

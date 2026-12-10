@@ -15,7 +15,7 @@
 
 namespace x0::in
 {
-static std::recursive_mutex g_flags_mu;
+std::recursive_mutex g_flags_mu;
 static bool is_lua_space(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
@@ -254,10 +254,56 @@ bool dev_locked(std::string_view)
     return false;
 }
 
+static std::atomic<uint32_t> g_flagMapEpoch{1};
+static std::atomic<uint64_t> g_flagDynCalls{0};
+// Keep replaced flag maps alive under g_flags_mu so transient FlagEnt* pointers
+// observed by lock-free Flag readers before an epoch bump remain valid.
+static std::deque<nola::StrMap<FlagEnt>> g_retiredFlagMaps;
+
 Flags &flags()
 {
     static Flags f;
     return f;
+}
+
+Flags &Flags::operator=(const Flags &o)
+{
+    if (this != &o)
+    {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        if (this == &flags())
+        {
+            g_flagMapEpoch.fetch_add(1, std::memory_order_acq_rel);
+            if (!m.empty())
+                g_retiredFlagMaps.push_back(std::move(m));
+        }
+        m = o.m;
+        own = o.own;
+        ad = o.ad;
+        last_dup_sig = o.last_dup_sig;
+        dup_defaults = o.dup_defaults;
+    }
+    return *this;
+}
+
+Flags &Flags::operator=(Flags &&o) noexcept
+{
+    if (this != &o)
+    {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        if (this == &flags())
+        {
+            g_flagMapEpoch.fetch_add(1, std::memory_order_acq_rel);
+            if (!m.empty())
+                g_retiredFlagMaps.push_back(std::move(m));
+        }
+        m = std::move(o.m);
+        own = std::move(o.own);
+        ad = std::move(o.ad);
+        last_dup_sig = std::move(o.last_dup_sig);
+        dup_defaults = std::move(o.dup_defaults);
+    }
+    return *this;
 }
 
 FlagEnt &Flags::ent(std::string_view k)
@@ -354,7 +400,7 @@ static Val coerce(const Val &cur, const Val &def, bool has_def, const std::strin
 
 static bool is_deprecated_flag(std::string_view k)
 {
-    return k == "net";
+    return k == "net" || k == "hostcoopsave";
 }
 
 int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, bool all)
@@ -474,6 +520,72 @@ bool Flags::set(std::string_view k, const Val &v, std::vector<std::string> *logs
     }
     if (changed && cb)
         cb(note.k, note.before, note.after);
+    return changed;
+}
+
+bool Flags::reset_to_default(std::string_view k, std::vector<std::string> *logs, std::string_view why)
+{
+    FlagNote note;
+    FlagNotify cb;
+    bool changed = false;
+    bool notify = false;
+    {
+        std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+        if (dev_locked(k))
+            return false;
+        auto it = m.find(k);
+        if (it == m.end() || !it->second.has_def)
+            return false;
+        FlagEnt &en = it->second;
+        const std::string ks(k);
+        const bool adopted = ad.count(ks) != 0;
+        bool ext_adopted = false;
+        Val ext_own;
+        if (!adopted && g_hc_hook.get_own && g_hc_hook.get_own(ks, ext_own))
+            ext_adopted = true;
+        if (adopted)
+        {
+            auto oi = own.find(ks);
+            Val cur = oi != own.end() ? oi->second : en.v;
+            if (cur == en.def && cur.k == en.def.k)
+                return false;
+            own[ks] = en.def;
+            if (logs)
+                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(cur.str()) + " to=" + lf_q(en.def.str()) +
+                                " why=" + lf_q(why) + " adopted=1");
+            return true;
+        }
+        if (ext_adopted)
+        {
+            if (ext_own == en.def && ext_own.k == en.def.k)
+                return false;
+            if (g_hc_hook.set_own)
+                g_hc_hook.set_own(ks, en.def);
+            if (logs)
+                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(ext_own.str()) +
+                                " to=" + lf_q(en.def.str()) + " why=" + lf_q(why) + " adopted=1");
+            return true;
+        }
+        if (en.v == en.def && en.v.k == en.def.k)
+            return false;
+        Val before = en.v;
+        en.v = en.def;
+        en.sync_atomics();
+        if (logs)
+            logs->push_back("flags.reset key=" + ks + " from=" + lf_q(before.str()) + " to=" + lf_q(en.def.str()) +
+                            " why=" + lf_q(why));
+        note = {ks, std::move(before), en.def};
+        cb = g_notify;
+        changed = true;
+        notify = true;
+    }
+    if (notify)
+    {
+        if (cb)
+            cb(note.k, note.before, note.after);
+        else if ((k == "nloglvl" || k == "nlogdebug") && this == &flags())
+            sync_log_flags();
+    }
     return changed;
 }
 
@@ -889,10 +1001,43 @@ void flush_logs()
         log(l);
     v.clear();
 }
-double g_lastRead = -100, g_lastStat = -100;
-uint64_t g_sig = 0;
+struct FlagFileSig
+{
+    bool exists = false;
+    uint64_t mtime = 0;
+    uint64_t size = 0;
+    bool operator==(const FlagFileSig &) const = default;
+};
+
+FlagFileSig stat_flags_file()
+{
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
+        return {};
+    return {true, ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime,
+            ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow};
+}
+
+double g_lastStat = -100;
+FlagFileSig g_sig{};
 bool g_loaded = false;
 bool g_applied = false;
+
+void note_dyn_flag(std::string_view key)
+{
+    in::g_flagDynCalls.fetch_add(1, std::memory_order_relaxed);
+    if (!nola::diag::enabled() || on_game_thread())
+        return;
+    thread_local bool in_note = false;
+    if (in_note)
+        return;
+    in_note = true;
+    nola::diag::note("FLG|hot|" + std::string(key), "off_gt", now(), [&] {
+        return "flags.unpinned_hot key=" + in::lf_q(key) + " on_gt=0 tid=" + std::to_string(GetCurrentThreadId()) +
+               " hint=use_x0_Flag";
+    });
+    in_note = false;
+}
 std::string summary_line()
 {
     static const char *const ks[] = {"clientalife", "playergod", "godtoggle", "godtest", "godlayers",  "autocontinue",
@@ -919,6 +1064,7 @@ Val flag(std::string_view key)
 }
 int64_t fi(std::string_view key, int64_t def)
 {
+    note_dyn_flag(key);
     auto &f = in::flags();
     std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
     auto it = f.m.find(key);
@@ -926,6 +1072,7 @@ int64_t fi(std::string_view key, int64_t def)
 }
 double fd(std::string_view key, double def)
 {
+    note_dyn_flag(key);
     auto &f = in::flags();
     std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
     auto it = f.m.find(key);
@@ -940,6 +1087,7 @@ std::string fs(std::string_view key, std::string_view def)
 }
 bool fon(std::string_view key)
 {
+    note_dyn_flag(key);
     auto &f = in::flags();
     std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
     auto it = f.m.find(key);
@@ -951,6 +1099,13 @@ void fset(std::string_view key, const Val &v, std::string_view why)
     in::flags().set(key, v, &flag_logs(), why);
     flush_logs();
 }
+bool freset(std::string_view key, std::string_view why)
+{
+    ensure_notify();
+    bool ok = in::flags().reset_to_default(key, &flag_logs(), why);
+    flush_logs();
+    return ok;
+}
 void on_flag(Mod m, std::string_view key, FlagCb cb)
 {
     ensure_notify();
@@ -958,12 +1113,16 @@ void on_flag(Mod m, std::string_view key, FlagCb cb)
 }
 const void *Flag::res() const
 {
+    const uint32_t curEp = in::g_flagMapEpoch.load(std::memory_order_acquire);
+    const uint32_t myEp = epoch_.load(std::memory_order_acquire);
     const void *p = p_.load(std::memory_order_acquire);
-    if (!p)
-    {
-        p = &in::flags().ent(key_);
-        p_.store(p, std::memory_order_release);
-    }
+    if (p && myEp == curEp)
+        return p;
+    std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+    const uint32_t ep2 = in::g_flagMapEpoch.load(std::memory_order_acquire);
+    p = &in::flags().ent(key_);
+    p_.store(p, std::memory_order_release);
+    epoch_.store(ep2, std::memory_order_release);
     return p;
 }
 int64_t Flag::i() const
@@ -975,6 +1134,14 @@ double Flag::d() const
 {
     const auto *e = static_cast<const in::FlagEnt *>(res());
     return e->ak.load(std::memory_order_acquire) == Val::nil ? defD_ : e->ad.load(std::memory_order_relaxed);
+}
+bool Flag::on() const
+{
+    const auto *e = static_cast<const in::FlagEnt *>(res());
+    const uint8_t k = e->ak.load(std::memory_order_acquire);
+    if (k == Val::nil)
+        return defD_ == 1.0;
+    return k != Val::s && e->ad.load(std::memory_order_relaxed) == 1.0;
 }
 std::string Flag::s() const
 {
@@ -1052,6 +1219,25 @@ void sync_log_flags()
     set_log_level(eff);
 }
 
+void flags_reset()
+{
+    std::lock_guard<std::recursive_mutex> g(g_flags_mu);
+    g_flagMapEpoch.fetch_add(1, std::memory_order_acq_rel);
+    Flags &f = flags();
+    if (!f.m.empty())
+        g_retiredFlagMaps.push_back(std::move(f.m));
+    f.m.clear();
+    f.own.clear();
+    f.ad.clear();
+    f.last_dup_sig.clear();
+    f.dup_defaults.clear();
+    g_tablesLoaded = false;
+    g_loaded = false;
+    g_applied = false;
+    g_lastStat = -100;
+    g_sig = {};
+}
+
 void flags_poll(double t, bool force)
 {
     ensure_notify();
@@ -1069,44 +1255,28 @@ void flags_poll(double t, bool force)
         force = true;
     }
     bool read = force;
-    uint64_t stat_sig = g_sig;
+    FlagFileSig stat_sig = g_sig;
     bool have_stat = false;
     if (!read && t - g_lastStat >= 1)
     {
         g_lastStat = t;
         have_stat = true;
-        WIN32_FILE_ATTRIBUTE_DATA a{};
-        stat_sig = 0;
-        if (GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
-            stat_sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^
-                       ((uint64_t)a.nFileSizeLow << 7);
+        stat_sig = stat_flags_file();
         if (stat_sig != g_sig)
             read = true;
     }
     if (read)
     {
-        g_lastRead = t;
         g_lastStat = t;
-        if (have_stat)
-        {
-            g_sig = stat_sig;
-        }
-        else
-        {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            if (GetFileAttributesExW(bridge_file(L"flags.txt").c_str(), GetFileExInfoStandard, &a))
-                g_sig = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime) ^
-                        ((uint64_t)a.nFileSizeLow << 7);
-            else
-                g_sig = 0;
-        }
+        g_sig = have_stat ? stat_sig : stat_flags_file();
+        static const Flag f_cpp_port{"cpp_port"};
         std::string text;
         if (read_text(bridge_file(L"flags.txt"), text))
-            F.apply_text(text, &flag_logs(), g_applied && Flag{"cpp_port"}.i() == 1);
+            F.apply_text(text, &flag_logs(), g_applied && f_cpp_port.i() == 1);
         if (!g_applied)
         {
             g_applied = true;
-            if (Flag{"cpp_port"}.i() == 1)
+            if (f_cpp_port.i() == 1)
                 flag_logs().push_back(summary_line());
         }
     }

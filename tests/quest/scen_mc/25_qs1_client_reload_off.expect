@@ -4,7 +4,7 @@ CMD peer up 1 0
 CMD t 1
 CMD pos 0 0 0
 CMD run 2
-LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318

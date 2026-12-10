@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace s2r
@@ -32,4 +33,12 @@ bool x0_dormant();
 bool x0_stats(Stats &out);
 void x0_world(const std::string &w);
 void x0_set_netbin(bool on);
+std::string x0_wire_ver();
+void x0_set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_min, bool proxy_active = true);
+using SxBuildFn = std::function<bool(const std::string &wid, const std::string &base_hguid, std::string &out_buf)>;
+using SxRecvFn = std::function<void(const std::string &wid, std::string data)>;
+void x0_set_sx_ram_builder(SxBuildFn fn);
+void x0_put_sx_pkg(std::string wid, std::string data, std::string base_hguid = {});
+void x0_set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done);
+void x0_clear_sx_raw_want();
 } // namespace s2r

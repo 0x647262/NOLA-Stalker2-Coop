@@ -48,6 +48,7 @@ def parse_text(text, nodes):
                     "q": "",
                     "type": "",
                     "event": "",
+                    "action": "",
                     "guid": "",
                     "recv": "",
                     "from": [],
@@ -72,6 +73,8 @@ def parse_text(text, nodes):
                 node["type"] = v.split("::")[-1]
             elif k == "EventType":
                 node["event"] = v.split("::")[-1]
+            elif k == "TriggerAction":
+                node["action"] = v
             elif k == "TriggerQuestGuid":
                 node["guid"] = v.upper()
             elif k == "SignalReceiverGuid":
@@ -87,6 +90,8 @@ def parse(path, nodes):
 
 def is_enter_trigger(n):
     if n["type"] != "Trigger" or not n["guid"].strip("0A"):
+        return False
+    if n.get("action") == "1":
         return False
     return n["event"] in ("", "OnTriggerEnter")
 

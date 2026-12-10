@@ -1,11 +1,23 @@
 #include "fake_or.h"
 #include "s2m_wshot.h"
+#include "s2x_extern.h"
 
 #include <cstdio>
 #include <string>
 
 using fo::Obj;
 using fo::W;
+
+static bool g_fakeNatBulletOn = false;
+static uint64_t g_fakeNatBulletCov = 0;
+extern "C" bool s2n_nat_bullet_on()
+{
+    return g_fakeNatBulletOn;
+}
+extern "C" bool s2n_nat_bullet_covered(uint64_t a)
+{
+    return g_fakeNatBulletCov != 0 && a == g_fakeNatBulletCov;
+}
 
 namespace
 {
@@ -43,6 +55,10 @@ void reset(const char *role, int nviews, int you)
     W().you = you;
     W().pup.clear();
     W().pupw.clear();
+    g_fakeNatBulletOn = false;
+    g_fakeNatBulletCov = 0;
+    for (auto &vp : W().vpeer)
+        vp = x0::Peer{};
     for (auto &s : W().vx1)
         s.clear();
     W().x1.clear();
@@ -293,6 +309,125 @@ int main()
     tick();
     tick();
     ck(out_ws().find("PLY1,s,SK_AK74,2,d5.0:45.0") != std::string::npos, "host relay keeps the shooter's direction");
+
+    reset("client", 1, 1);
+    W().flags["wsfx"] = x0::Val::I(1);
+    Obj *natNpc = with_weapon(pawn("BP_AI_Human_C", "NatNpc"), "SK_AK74");
+    natNpc->loc = {500, 600, 0};
+    s2m_wshot_nat_bullet(reinterpret_cast<uint64_t>(natNpc), 510, 600, 140, 1, 0, 0);
+    ck(count("PostEventAtLocation SFX_AK74_Oneshot 510.0 600.0 140.0 at=NatNpc") == 1 &&
+           count("SpawnSystemAtLocation NS_MuzzleTP_AssaultR 510.0 600.0 140.0 0.0") == 1 &&
+           count("NS_Projectile_NPC") == 0,
+       "s2m_wshot_nat_bullet plays audio and muzzle VFX without tracer on client");
+    W().trace.clear();
+    s2m_wshot_nat_bullet(reinterpret_cast<uint64_t>(natNpc), 510, 600, 140, 0, 0, 0);
+    ck(count("PostEventAtLocation") == 0, "s2m_wshot_nat_bullet ignores zero-length direction");
+    W().flags["wsfx"] = x0::Val::I(0);
+    s2m_wshot_nat_bullet(reinterpret_cast<uint64_t>(natNpc), 510, 600, 140, 1, 0, 0);
+    ck(count("PostEventAtLocation") == 0, "s2m_wshot_nat_bullet ignores wsfx=0");
+    reset("host", 1, 0);
+    W().flags["wsfx"] = x0::Val::I(1);
+    s2m_wshot_nat_bullet(reinterpret_cast<uint64_t>(natNpc), 510, 600, 140, 1, 0, 0);
+    ck(count("PostEventAtLocation") == 0, "s2m_wshot_nat_bullet ignores host");
+
+    reset("host", 1, 0);
+    W().flags["wshot"] = x0::Val::I(0);
+    W().flags["wsply"] = x0::Val::I(0);
+    W().flags["wvoice"] = x0::Val::I(1);
+    W().flags["wvface"] = x0::Val::I(1);
+    W().snap.has_pos = true;
+    W().snap.x = 1000;
+    W().snap.y = 1000;
+    W().snap.z = 0;
+    fo::make("AkAudioEvent", "VO_123", true,
+             "/Game/_STALKER2/Audio/WwiseAudio/Events/Voiceover/Zalissya/VO_Bark/VO_123.VO_123");
+    for (int i = 0; i < 40; ++i)
+    {
+        Obj *mut = pawn("BP_AI_Bloodsucker_C", "Mut_" + std::to_string(i));
+        mut->loc = {1000.0 + i, 1000, 0};
+        mut->mesh = fo::make("SkeletalMeshComponent", "MutMesh_" + std::to_string(i));
+        mut->mesh->owner = mut;
+        mut->ai = fo::make("AnimInstance", "MutAi_" + std::to_string(i));
+        mut->mesh->ai = mut->ai;
+        mut->ai->face = fo::make("SkeletalMeshComponent", "MutFace_" + std::to_string(i));
+        mut->ai->face->ai = fo::make("AnimInstance", "MutFai_" + std::to_string(i));
+    }
+    Obj *ht = pawn("BP_AI_Human_C", "HumanTalker");
+    ht->loc = {1050, 1000, 0};
+    ht->mesh = fo::make("SkeletalMeshComponent", "HtMesh");
+    ht->mesh->owner = ht;
+    ht->ai = fo::make("AnimInstance", "HtAi");
+    ht->mesh->ai = ht->ai;
+    ht->ai->face = fo::make("SkeletalMeshComponent", "HtFace");
+    ht->ai->face->ai = fo::make("AnimInstance", "HtFai");
+    tick();
+    Obj *mut0 = W().byName["Mut_0"];
+    mut0->ai->face->ai->mont =
+        fo::make("AnimMontage", "AS_FAC_EN_VoiceA_123", false,
+                 "/Game/_STALKER2/Animations/CharacterHead/Zalissya/Bark/EN/AS_FAC_EN_VoiceA_123.AS_FAC_EN_VoiceA_123");
+    ht->ai->face->ai->mont = mut0->ai->face->ai->mont;
+    tick();
+    std::string wsVo = out_ws();
+    ck(wsVo.find("HumanTalker,v,Voiceover/Zalissya/VO_Bark/VO_123") != std::string::npos &&
+           wsVo.find("Mut_0,v,") == std::string::npos,
+       "wv_scan skips BP_AI_Bloodsucker_C mutants before 40-pawn cap without crowding humans");
+
+    reset("host", 2, 0);
+    W().flags["wshot"] = x0::Val::I(1);
+    W().flags["wsply"] = x0::Val::I(0);
+    g_fakeNatBulletOn = true;
+    W().vpeer[0].live = true;
+    W().vpeer[0].state = x0::Peer::up;
+    W().vpeer[1].live = true;
+    W().vpeer[1].state = x0::Peer::up;
+    W().x1 = "#NB:1";
+    W().vx1[1] = "#NB:1";
+    Obj *covHum = with_weapon(pawn("BP_AI_Human_C", "CovHum"), "SK_AK74");
+    covHum->loc = {100, 100, 0};
+    g_fakeNatBulletCov = reinterpret_cast<uint64_t>(covHum);
+    shot(covHum);
+    tick();
+    ck(out_ws().empty(), "ws_shot retires #WS: when all active clients have NB=1 and actor is covered");
+
+    // Disconnected / silent hub slot (sticky p.live=true, state=silent, left=true) must NOT block active peer #NB=1.
+    W().vpeer[1].state = x0::Peer::silent;
+    W().vpeer[1].left = true;
+    W().vx1[1].clear();
+    shot(covHum);
+    tick();
+    ck(out_ws().empty(), "ws_shot still retires #WS: when an unused hub slot has stale live=true after disconnect");
+
+    // Newly joined Peer::up client without live=true yet still blocks retirement until it advertises NB=1.
+    W().vpeer[1] = x0::Peer{};
+    W().vpeer[1].state = x0::Peer::up;
+    W().vpeer[1].live = false;
+    shot(covHum);
+    tick();
+    ck(out_ws().find("CovHum,s,SK_AK74,1") != std::string::npos,
+       "ws_shot keeps #WS: when newly Peer::up client has not reported NB=1 yet");
+    W().vpeer[1].live = true;
+
+    Obj *rpgHum = with_weapon(pawn("BP_AI_Human_C", "RpgHum"), "SK_rpg7");
+    rpgHum->loc = {100, 100, 0};
+    g_fakeNatBulletCov = reinterpret_cast<uint64_t>(rpgHum);
+    shot(rpgHum);
+    tick();
+    ck(out_ws().find("RpgHum,s,SK_rpg7,1") != std::string::npos, "ws_shot never retires SK_rpg7");
+
+    g_fakeNatBulletCov = reinterpret_cast<uint64_t>(covHum);
+    W().vx1[1] = "#NB:0";
+    shot(covHum);
+    tick();
+    ck(out_ws().find("CovHum,s,SK_AK74,1") != std::string::npos,
+       "ws_shot keeps #WS: when any live client reports NB=0");
+
+    W().vx1[1] = "#NB:1";
+    Obj *uncovMut = with_weapon(pawn("BP_AI_Bloodsucker_C", "UncovMut"), "SK_AK74");
+    uncovMut->loc = {100, 100, 0};
+    shot(uncovMut);
+    tick();
+    ck(out_ws().find("UncovMut,s,SK_AK74,1") != std::string::npos,
+       "ws_shot keeps #WS: when actor is not covered (e.g. mutant)");
 
     std::printf("%d/%d passed\n", g_n - g_fail, g_n);
     return g_fail ? 1 : 0;

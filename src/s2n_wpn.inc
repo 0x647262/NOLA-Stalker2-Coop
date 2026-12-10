@@ -19,13 +19,15 @@
     {
         std::string want, tried;
         void* body = nullptr;
-        double seen = 0, at = -100, gaveAt = -100;
-        int fails = 0;
-        bool pend = false, made = false, gave = false;
+        double seen = 0, at = -100, gaveAt = -100, madeAt = -100;
+        int fails = 0, nativeFails = 0;
+        bool pend = false, made = false, gave = false, nativeDead = false;
     };
     std::unordered_map<int32_t, WsHost> g_wsHost;
     std::unordered_map<int32_t, WsCli> g_wsCli;
     int g_wsArmOn = 1;
+    int g_wsNativeDead = 0;
+    constexpr double kWsCreate = 10.0;
     int g_wsArmN = 0, g_wsArmOk = 0, g_wsArmNoGate = 0, g_wsArmStale = 0, g_wsArmNoFlag = 0, g_wsArmHid = 0, g_wsArmNoAi = 0, g_wsArmLines = 0;
     std::unordered_map<int32_t, double> g_wsArmAt;
     struct WsArmRaw { int has = -1, osd = -1, eqt = -1; void* wmesh = nullptr; void* comp = nullptr; void* cache = nullptr; };
@@ -121,8 +123,8 @@
         if (C.natlog && any)
         {
             char b[520];
-            snprintf(b, sizeof b, "wpn.sid10 on=%d state=%s h_read=%d h_chg=%d h_sent=%d h_bad=%d h_npcs=%d c_rx=%d c_try=%d c_made=%d c_made_fail=%d c_ok=%d c_fail=%d c_skip=%d c_off=%d c_give=%d c_copies=%d",
-                     g_wsOn, g_wsState, g_wsHRead, g_wsHChg, g_wsHSent, g_wsHBad, (int)g_wsHost.size(), g_wsRx, g_wsTry, g_wsMade, g_wsMadeFail, g_wsOk, g_wsFail, g_wsSkip, g_wsOff, g_wsGive, (int)g_wsCli.size());
+            snprintf(b, sizeof b, "wpn.sid10 on=%d state=%s h_read=%d h_chg=%d h_sent=%d h_bad=%d h_npcs=%d c_rx=%d c_try=%d c_made=%d c_made_fail=%d c_ok=%d c_fail=%d c_skip=%d c_off=%d c_give=%d c_copies=%d nat_dead=%d",
+                     g_wsOn, g_wsState, g_wsHRead, g_wsHChg, g_wsHSent, g_wsHBad, (int)g_wsHost.size(), g_wsRx, g_wsTry, g_wsMade, g_wsMadeFail, g_wsOk, g_wsFail, g_wsSkip, g_wsOff, g_wsGive, (int)g_wsCli.size(), g_wsNativeDead);
             logl(b);
         }
         for (auto it = g_wsArmAt.begin(); it != g_wsArmAt.end();) it = now - it->second > 120 ? g_wsArmAt.erase(it) : std::next(it);
@@ -246,9 +248,14 @@
         if (!g_wsOn || !a || huid == 0) return 0;
         ws_log(now);
         auto it = g_wsCli.find(huid);
-        if (it == g_wsCli.end() || it->second.want.empty()) return 0;
+        if (it == g_wsCli.end()) return 0;
         WsCli& w = it->second;
         w.seen = now;
+        if (hostEq == 0 || w.want.empty())
+        {
+            w.tried.clear(); w.fails = 0; w.pend = false; w.made = false; w.gave = false;
+            return 0;
+        }
         if (w.body != a) { w.body = a; w.tried.clear(); w.fails = 0; w.pend = false; w.made = false; w.gave = false; w.at = -100; }
         if (w.tried != w.want) { w.tried = w.want; w.fails = 0; w.pend = false; w.made = false; w.gave = false; w.at = -100; }
         if (hostEq < 1 || hostEq > 3) { ++g_wsSkip; return 0; }
@@ -261,9 +268,23 @@
         {
             if (w.pend) { ++g_wsOk; w.pend = false; }
             w.fails = 0;
+            w.nativeFails = 0;
             return 0;
         }
         if (w.pend && now - w.at >= kWsCheck) { w.pend = false; ++g_wsFail; ++w.fails; }
+        // L3: on a churning NPC the copy body is re-taken every ~3 s, which is
+        // shorter than kWsCheck, so a pending native equip is never verified and
+        // nothing else gets a chance to run. Round 12 client totals: c_try=25,
+        // c_made=19, c_ok=3, and every npc.wpn_nofx was how=spawned with
+        // copy_eq=0. XsEquip answers 1 for these pooled copies yet the main-hand
+        // slot and the weapon mesh component stay empty; after two unconfirmed
+        // equips stop trusting it and let ChangeMainHandWeapon own this uid.
+        if (!w.pend && !w.nativeDead && cur != w.want && w.nativeFails >= 2 && now - w.at >= kWsCheck)
+        {
+            w.nativeDead = true;
+            ++g_wsNativeDead;
+            logl("wpn.native_dead uid=" + std::to_string(huid) + " want=" + w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.nativeFails));
+        }
         if (w.gave)
         {
             if (now - w.gaveAt < kWsGiveFor) return 0;
@@ -276,6 +297,7 @@
             return 0;
         }
         if (w.pend || now - w.at < kWsGap) return 0;
+        if (w.nativeDead) { ++g_wsSkip; return 0; }
         UObject* mesh = prop_obj(a, STR("Mesh"));
         if (!mesh || !prop_obj(mesh, STR("AnimScriptInstance"))) { ++g_wsSkip; return 0; }
         if (!alive_of(a) || c_bool(a, STR("IsChangingWeapon"), false)) { ++g_wsSkip; return 0; }
@@ -283,16 +305,36 @@
         if (!core) { ++g_wsSkip; return 0; }
         w.at = now;
         ++g_wsTry;
-        std::wstring ws = u2w(w.want);
-        int r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
-        if (r == 0 && !w.made)
+        // L3: a Nola_NpcCopy taken from the pool has no weapon item, so create it
+        // before the first native equip instead of only after a failed attempt
+        // (Round 12 created it late, 19 of 25 attempts, and none settled).
+        if (!w.made)
         {
             w.made = true;
-            if (!ws_create(luid, w.want)) { ++g_wsMadeFail; ++g_wsFail; ++w.fails; return 0; }
-            ++g_wsMade;
-            r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
+            w.madeAt = now;
+            if (ws_create(luid, w.want)) ++g_wsMade;
+            else ++g_wsMadeFail;
         }
+        std::wstring ws = u2w(w.want);
+        int r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
+        if (r == 0) r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
+        if (r > 0) ++w.nativeFails;
         if (r <= 0) { ++g_wsFail; ++w.fails; return 0; }
         w.pend = true;
         return 1;
+    }
+    // L3: (re)create the wanted item for the engine equip path (ChangeMainHandWeapon
+    // equips out of the copy's inventory, which a spawned copy does not have).
+    auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool
+    {
+        if (!g_wsOn || !luid || !huid) return false;
+        auto it = g_wsCli.find(huid);
+        if (it == g_wsCli.end() || it->second.want.empty()) return false;
+        WsCli& w = it->second;
+        if (w.made && now - w.madeAt < kWsCreate) return true;
+        w.made = true;
+        w.madeAt = now;
+        if (ws_create(luid, w.want)) { ++g_wsMade; return true; }
+        ++g_wsMadeFail;
+        return false;
     }

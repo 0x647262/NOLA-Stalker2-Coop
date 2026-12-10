@@ -61,6 +61,7 @@ static void check(bool ok, const char *what)
 }
 
 static void rc1_shoot(const lg::Ctx &C);
+static void r711_pose_clip();
 
 static const m01::lg::WrlEnt *pmw_probe()
 {
@@ -262,6 +263,7 @@ int main()
     check(lg::pa_ov(C, "idle", "pt", std::string(), false, true).size() == 1,
           "PD1 unknown detector mesh still layers the pistol arm");
     rc1_shoot(C);
+    r711_pose_clip();
     std::printf(fails ? "wsock: %d FAIL\n" : "wsock: all ok\n", fails);
     return fails ? 1 : 0;
 }
@@ -369,4 +371,37 @@ static void rc1_shoot(const lg::Ctx &C)
                     own, fb, none);
         check(n > 100 && bad == 0, "RC1 every equippable weapon SID resolves a shoot clip");
     }
+}
+
+static void r711_pose_clip()
+{
+    for (const auto &e : lg::kWrl)
+    {
+        const char *p = lg::w_pose_clip(e.skel);
+        check(p != nullptr && *p != '\0' && std::strcmp(p, e.wpn) == 0,
+              "R7.11 w_pose_clip prefers exact wrl_ent weapon clip across all kWrl rows");
+    }
+    const char *fora = lg::w_pose_clip("SKEL_fora0");
+    check(fora && std::strstr(fora, "AS_fora_tp_ar_combat_reload"),
+          "R7.11 SKEL_fora0 resolves AS_fora_tp_ar_combat_reload");
+    const char *dnipro = lg::w_pose_clip("SK_dnipro_Skeleton");
+    check(dnipro && std::strstr(dnipro, "AS_dnipro_tp_ar_combat_reload") && !std::strstr(dnipro, "lavina"),
+          "R7.11 SK_dnipro_Skeleton resolves dnipro reload, never wsh_tab lavina mismatch");
+    const char *kharod = lg::w_pose_clip("SK_kharod000_Skeleton");
+    check(kharod && std::strstr(kharod, "AS_kharod_tp_ar_combat_reload"),
+          "R7.11 SK_kharod000_Skeleton resolves AS_kharod_tp_ar_combat_reload");
+    const char *grim = lg::w_pose_clip("SK_grim0_Skeleton");
+    check(grim && std::strstr(grim, "AS_grim_tp_ar_combat_reload"),
+          "R7.11 SK_grim0_Skeleton resolves AS_grim_tp_ar_combat_reload");
+    const char *svu = lg::w_pose_clip("SK_svu_Skeleton");
+    check(svu && std::strstr(svu, "AS_svu_tp_ar_combat_reload"),
+          "R7.11 SK_svu_Skeleton resolves AS_svu_tp_ar_combat_reload");
+    const lg::WrlEnt *arevWrl = lg::wrl_ent("Sk_arev_Skeleton");
+    const char *arev = lg::w_pose_clip("Sk_arev_Skeleton");
+    check(arevWrl != nullptr && arevWrl->add == 0 && std::fabs(arevWrl->len - 4.4) < 0.001 && arev &&
+              std::strstr(arev, "AS_arev_tp_ar_combat_reload"),
+          "R7.11 Sk_arev_Skeleton resolves AS_arev_tp_ar_combat_reload in wrl_ent");
+    check(lg::w_pose_clip("SK_rpg7_Skeleton") == nullptr, "R7.11 SK_rpg7_Skeleton has no pose clip");
+    check(lg::w_pose_clip("SK_unknown_Skeleton") == nullptr, "R7.11 unknown skeleton has no pose clip");
+    check(lg::w_pose_clip("") == nullptr, "R7.11 empty skeleton has no pose clip");
 }

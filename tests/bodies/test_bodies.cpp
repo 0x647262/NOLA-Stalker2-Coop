@@ -136,6 +136,7 @@ int main(int argc, char **argv)
     NsT ns;
     PfxT pfx;
     g_fl["paaimmv"] = FlagV{0, true};
+    g_fl["pabhloco"] = FlagV{0, true};
     g_fl["pacwalk"] = FlagV{0, true};
     g_fl["paladder"] = FlagV{0, true};
     g_fl["paequip"] = FlagV{0, true};

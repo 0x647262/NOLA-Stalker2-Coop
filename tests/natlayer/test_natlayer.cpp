@@ -64,6 +64,7 @@ static void expect(const char *name, bool ok, const char *extra = "")
     else
         ++g_fail;
     std::printf("%s %s %s\n", ok ? "PASS" : "FAIL", name, extra);
+    std::fflush(stdout);
 }
 
 static const uint8_t kA[] = {0x3B, 0x05, 0xF7, 0xB6, 0x3E, 0x09, 0x0F, 0x84, 0x6F, 0x05, 0x00, 0x00, 0x31, 0xC0};
@@ -202,11 +203,31 @@ static void test_ag_good_bytes()
     drop_fake_exe();
 }
 
+static void test_pushout_math()
+{
+    PushoutOut noneFar = compute_player_pushout({200.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.016});
+    expect("pushout skips when dist >= minDist", !noneFar.overlap);
+
+    PushoutOut noneZ = compute_player_pushout({10.0, 0.0, 200.0, 88.0, 38.0, 0.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.016});
+    expect("pushout skips when Z-separated across floors", !noneZ.overlap);
+
+    PushoutOut mild = compute_player_pushout({70.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.016});
+    expect("pushout triggers on mild overlap and pushes +X", mild.overlap && mild.dx > 0.25 && mild.dy == 0.0);
+    expect("pushout step is gentle and clamped", std::hypot(mild.dx, mild.dy) <= 18.0);
+
+    PushoutOut deep = compute_player_pushout({0.0, 0.0, 0.0, 88.0, 38.0, 0.0, 0.0, 0.0, 88.0, 38.0, 90.0, 0.016});
+    expect("pushout handles zero-dist overlap deterministically along yaw",
+           deep.overlap && std::fabs(deep.dx) < 1e-6 && deep.dy > 0.25 && deep.dy <= 18.0);
+
+    expect("interaction_on handles nullptr safely", interaction_on(nullptr) == 0);
+}
+
 int main()
 {
     test_cfg_api();
     test_feed();
     test_clown();
+    test_pushout_math();
     test_ag_bad_bytes();
     test_ag_good_bytes();
     std::printf("natlayer %d pass, %d fail\n", g_pass, g_fail);

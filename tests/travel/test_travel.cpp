@@ -751,6 +751,7 @@ static void test_ft_follow_client()
     e.x1["FT"] = "7,sultansk,665202,617990,252," + std::to_string(e.unixTime());
     T.tickB();
     CHECK(e.hasLog("travel.ft_in act=follow seq=7 sid=sultansk"));
+    CHECK(e.screens.size() == 1 && e.screens[0].id == "s2m_travel_ft");
     CHECK(e.hasLog("travel.ft_follow act=leash sid=sultansk leash_m=30"));
     CHECK(e.hasLog("travel.leash_set name=ft req_m=30 dur_s=1 why=sultansk eff_m=30"));
     CHECK(T.ft().fol.has_value());
@@ -1102,6 +1103,173 @@ static void test_cine_god_handoff()
     CHECK(!T.godHeld());
 }
 
+static void test_tpf_noclip_over_1km()
+{
+    struct MoveEnv : FakeEnv
+    {
+        struct MoveRec
+        {
+            ActorRef ref;
+            double x, y, z;
+        };
+        std::vector<MoveRec> moves;
+        bool moveActor(ActorRef ref, double x, double y, double z) override
+        {
+            moves.push_back({ref, x, y, z});
+            calls.push_back("move " + std::to_string((long)x) + "," + std::to_string((long)y) + "," +
+                            std::to_string((long)z));
+            return true;
+        }
+    } e;
+    e.flags["tpfloor"] = 1;
+    e.flags["tpfit"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {100000, 0, 500, 90, true, e.t};
+    bool hostLanded = false;
+    e.traceFn = [&](double ax, double ay, double az, double bx, double by, double bz) {
+        if (!hostLanded)
+            return TraceHit{true, false, false, 0};
+        // Ground exists only near Host's landed z=500 (surface 410), not at old high z=2010
+        if (az < 1000)
+            return floorAt(410, ax, ay, az, bx, by, bz);
+        return TraceHit{true, false, false, 0};
+    };
+    Travel T(&e);
+    T.leashCheck(e.remote, e.pos);
+    CHECK(T.tpf().job.has_value());
+    CHECK(e.moves.empty());
+
+    // Host noclips > 1 km away in "wait" stage -> J.x/y/z updates and J.src moves!
+    e.advance(1.1);
+    e.remote = {250000, 50000, 2000, 90, true, e.t};
+    T.tickB();
+    CHECK(T.tpf().job && T.tpf().job->stage == "wait");
+    CHECK(T.tpf().job->x == 250000 && T.tpf().job->y == 50000 && T.tpf().job->z == 2000);
+    CHECK(e.moves.size() == 1 && e.moves[0].x == 250000 && e.moves[0].y == 50000 && e.moves[0].z == 2500);
+
+    // Small shift <= 1500 cm does not re-move J.src
+    e.advance(1.1);
+    e.remote = {250500, 50000, 2000, 90, true, e.t};
+    T.tickB();
+    CHECK(e.moves.size() == 1);
+
+    // Another > 1500 cm shift moves J.src again
+    e.advance(1.1);
+    e.remote = {253000, 50000, 2000, 90, true, e.t};
+    T.tickB();
+    CHECK(e.moves.size() == 2 && e.moves[1].x == 253000);
+
+    // Streaming ready while still airborne -> enters "land" with J.aside = true (mm5)
+    e.stream = 1;
+    e.advance(1.1);
+    e.remote.recv = e.t;
+    T.tickB();
+    CHECK(T.tpf().job && T.tpf().job->stage == "land" && T.tpf().job->aside);
+    CHECK(e.hasCall("mm5"));
+
+    // Host moves > 500 cm while still flying -> Client tracks Host instead of staying stuck
+    e.advance(1.1);
+    e.remote = {254000, 50000, 2000, 90, true, e.t};
+    T.tickB();
+    CHECK(T.tpf().job.has_value());
+    CHECK(e.pos.x == 254000 && e.pos.y == 50000 && e.pos.z == 2010);
+
+    // Host lands on ground at z=500 -> Client lands near Host with mm1 immediately (no 60s hover)
+    hostLanded = true;
+    e.advance(1.1);
+    e.remote = {254100, 50000, 500, 90, true, e.t};
+    T.tickB();
+    CHECK(!T.tpf().job);
+    CHECK(e.hasCall("mm1"));
+    CHECK(e.hasLog("travel.tpf_arrive why=leash"));
+    CHECK(e.hasLog("floor=1 same_floor=1"));
+}
+
+static void test_tpf_aside_deep_ground()
+{
+    FakeEnv e;
+    e.flags["tpfloor"] = 1;
+    e.flags["tpfit"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {1000, 2000, 5000, 0, true, e.t};
+    e.traceFn = [](double ax, double ay, double az, double bx, double by, double bz) {
+        (void)ax;
+        (void)ay;
+        (void)bx;
+        (void)by;
+        // Ground surface at z=100; only deep trace or low tpfFit near z=190 reaches it
+        if (bz < az - 100 && az >= 100 && bz <= 100)
+            return TraceHit{true, true, true, 100};
+        return TraceHit{true, false, false, 0};
+    };
+    Travel T(&e);
+    // Host is 50m in the air so tpfFloor(1000, 2000, 5000) fails -> enters "land" with J.aside = true
+    CHECK(T.tpfNow(1000, 2000, 5000, 0.0, "deep_fly"));
+    CHECK(T.tpf().job && T.tpf().job->stage == "land" && T.tpf().job->aside);
+    CHECK(e.hasCall("mm5"));
+
+    // Holds FLY near peer_z for J.m < 8 before falling back to -20000cm deep ground trace.
+    for (int i = 0; i < 7; ++i)
+    {
+        e.advance(1.1);
+        e.remote.recv = e.t;
+        T.tickB();
+        CHECK(T.tpf().job && T.tpf().job->stage == "land");
+    }
+    e.advance(1.1);
+    e.remote.recv = e.t;
+    T.tickB();
+    CHECK(!T.tpf().job);
+    CHECK(e.hasCall("mm1"));
+    CHECK(e.hasLog("travel.tpf_fit ok=1 why=deep_fly_deep_floor"));
+    CHECK(e.pos.z == 200);
+    CHECK(e.hasLog("travel.tpf_arrive why=deep_fly"));
+    CHECK(e.hasLog("floor=1"));
+}
+
+static void test_tpf_elevated_roof_hold()
+{
+    FakeEnv e;
+    e.flags["tpfloor"] = 1;
+    e.flags["tpfit"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {1000, 2000, 3000, 0, true, e.t};
+    bool roofLoaded = false;
+    e.traceFn = [&](double ax, double ay, double az, double bx, double by, double bz) {
+        (void)bx;
+        (void)by;
+        // Elevated roof at candidate behind (900, 2000) loads after 3 ticks; base terrain at z=100 is always loaded.
+        if (roofLoaded && ax == 900 && ay == 2000 && az >= 2900 && bz <= 2900)
+            return TraceHit{true, true, true, 2900};
+        if (bz < az - 100 && az >= 100 && bz <= 100)
+            return TraceHit{true, true, true, 100};
+        return TraceHit{true, false, false, 0};
+    };
+    Travel T(&e);
+    CHECK(T.tpfNow(1000, 2000, 3000, 0.0, "leash"));
+    CHECK(T.tpf().job && T.tpf().job->stage == "land" && T.tpf().job->aside);
+    for (int i = 0; i < 2; ++i)
+    {
+        e.advance(1.1);
+        e.remote.recv = e.t;
+        T.tickB();
+        CHECK(T.tpf().job.has_value());
+        CHECK(!e.hasLog("deep_floor"));
+    }
+    roofLoaded = true;
+    e.advance(1.1);
+    e.remote.recv = e.t;
+    T.tickB();
+    CHECK(!T.tpf().job);
+    CHECK(e.hasCall("mm1"));
+    CHECK(e.hasLog("travel.tpf_arrive why=leash"));
+    CHECK(e.hasLog("same_floor=1"));
+    CHECK(std::fabs(e.pos.z - 3000) <= 20);
+}
+
 int main()
 {
     test_tsv();
@@ -1125,6 +1293,9 @@ int main()
     test_tpf_stream_ready();
     test_tpf_stream_unknown();
     test_tpf_fit_no_floor();
+    test_tpf_noclip_over_1km();
+    test_tpf_aside_deep_ground();
+    test_tpf_elevated_roof_hold();
     test_ft_client_travel();
     test_ft_ignores();
     test_ft_follow_client();

@@ -333,6 +333,10 @@ class Env
     {
         return true;
     }
+    virtual bool lsHostUp() const
+    {
+        return true;
+    }
     virtual void leashSet(const std::string &name, double m, double secs, const std::string &why, bool hard) = 0;
     virtual void leashDrop(const std::string &name, const std::string &why) = 0;
     virtual bool leashPull(const std::string &name, double m, double secs, const std::string &why) = 0;
@@ -350,6 +354,7 @@ Env *env();
 QState &qs();
 void reset();
 void roleChanged();
+void host_session_end();
 void setLootSids(std::vector<std::string> sids);
 const std::vector<std::string> &lootSids();
 

@@ -8,6 +8,7 @@ strip_be	par	60	D:\modding\offline\testsave\be_26123434,D:\modding\offline\tests
 wsplice	par	150	D:\modding\offline\s1\reA\dec	bat wsplice/build_test.bat	
 net	par	60	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat ;; bat net/build_sxreq.bat	
 x0	par	45		bat x0/build_test.bat ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/baseline.tsv;cppbuild/*
+modbus	par	10		bat modbus/build_test.bat	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
 lock	par	40		bat lock/build_test.bat ;; bat lock/build_prod_check.bat	
 damage	par	30		bat damage/build_test.bat	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv;tools/gen_mc_tags.py
 items	par	40		bat items/build_test.bat ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
@@ -29,7 +30,7 @@ pcompass	par	10		bat pcompass/build_test.bat	src/s2m_pcompass*
 text	par	10		bat text/build_test.bat ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
 wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	bat wpkg/build_test.bat	
 nat	par	10		bat nat/build.bat	data/nat_classes.tsv;tools/gen_nat_classes.py;tools/patch_nat_api.py;src/s2n_dsdrop.h
-net_udp	excl	130	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat ;; py net/udp_test.py ;; py net/hub_world.py	
+net_udp	excl	130	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat --if-missing ;; py net/udp_test.py ;; py net/hub_world.py	
 strip_full	full	600	D:\modding\offline\s1\port\oracle	bat strip/build_test.bat	
 natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	bat natlayer/build_test.bat	tools/patch_nat_api.py
 paknodes	par	15	{repo}\modwork\s2coop\paksrc	py paknodes/check.py	
@@ -43,3 +44,6 @@ hot	par	10		bat hot/build_test.bat ;; py hot/coverage.py	src/*.cpp;src/*.h;src/*
 worn	par	10		bat worn/build_test.bat	
 lockbehind	par	5		py lockbehind/test_gen_lockbehind.py	tools/gen_lockbehind.py;data/s2u_lockbehind.tsv;src/s2m_lockbehind*
 mod_overlay	par	5		py mod_overlay/test_mod_overlay.py	tools/mod_overlay.py;tests/mod_overlay/*
+mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests/mod_patch/*
+log	par	5		bat log/build_test.bat	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
+eos	par	10		bat eos/build_test.bat	src/s2r_eos*;tests/eos/*

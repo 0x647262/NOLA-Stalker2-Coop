@@ -22,26 +22,57 @@ struct SteamNote
         none,
         host_left,
         unavailable,
-        join_deferred
+        join_deferred,
+        wire_mismatch
     };
     Kind kind = Kind::none;
     uint64_t lobby = 0, id = 0;
     std::string name;
     int n = 0, max = 0, code = 0, port = 0;
+    bool host_ready = true;
     std::string why;
 };
 using SteamNoteFn = std::function<void(const SteamNote &)>;
+
+struct FriendSnap
+{
+    uint64_t id = 0;
+    std::string name;
+    std::string nick;
+    int persona_state = 0;
+    bool in_this_game = false;
+    uint64_t lobby = 0;
+    bool is_nola = false;
+    int members = 0;
+    int max_members = 0;
+    double updated_s = 0;
+};
 
 void steam_menu(SteamNoteFn fn);
 bool steam_find();
 void steam_join(uint64_t lobby);
 void steam_set_live_peer(bool v);
+void steam_set_ready(bool v);
+bool steam_peer_ready();
 void steam_session(int mode, const std::string &peer, int port, int listen_port = 0);
 bool steam_host_peer(std::string &host, int &port);
 void steam_stop();
 int steam_stop_exit();
+int steam_stop_hot_keep_lobby();
+void steam_set_wire(const std::string &wire, int wire_chk = 1);
+void steam_set_hot_retry(bool on);
+void steam_hot_restore(uint64_t lobby, bool hosting, const std::string &wire, uint32_t epoch, int wire_chk = 1);
 void steam_invite();
+bool steam_invite_user(uint64_t steam_id);
+std::vector<FriendSnap> steam_friend_snaps();
+void steam_refresh_friends();
+uint64_t steam_lobby_id();
+uint64_t steam_self_id();
+bool steam_is_hosting();
 std::string steam_status();
+std::string steam_persona_name();
+void steam_restart();
+bool steam_proxy_active();
 } // namespace s2r
 
 namespace s2r::steam
@@ -69,6 +100,7 @@ constexpr int ENTER_ERROR = 5;
 constexpr int ENTER_LIMITED = 7;
 constexpr int ENTER_NOT_NOLA = 100;
 constexpr int ENTER_NO_HOST = 101;
+constexpr int ENTER_WIRE_MISMATCH = 102;
 constexpr int FRIEND_FLAG_IMMEDIATE = 4;
 constexpr int LOBBY_CMP_EQUAL = 0;
 constexpr int LOBBY_DIST_WORLDWIDE = 3;
@@ -87,6 +119,9 @@ constexpr const char *KEY_HOST = "host";
 constexpr const char *KEY_MAX = "max";
 constexpr const char *KEY_NAME = "name";
 constexpr const char *KEY_DEV = "nola_dev";
+constexpr const char *KEY_READY = "ready";
+constexpr const char *KEY_WIRE = "nola_wire";
+constexpr const char *KEY_EPOCH = "nola_hot_epoch";
 
 class CbBase
 {
@@ -140,6 +175,8 @@ struct Api
     void (*InviteDialog)(void *, uint64_t) = nullptr;
     const char *(*PersonaName)(void *) = nullptr;
     const char *(*FriendPersonaName)(void *, uint64_t) = nullptr;
+    int (*FriendPersonaState)(void *, uint64_t) = nullptr;
+    const char *(*PlayerNickname)(void *, uint64_t) = nullptr;
     int (*FriendCount)(void *, int) = nullptr;
     uint64_t (*FriendByIndex)(void *, int, int) = nullptr;
     bool (*FriendGamePlayed)(void *, uint64_t, FriendGame *) = nullptr;
@@ -151,6 +188,8 @@ struct Api
     uint64_t (*MemberByIndex)(void *, uint64_t, int) = nullptr;
     bool (*SetLobbyData)(void *, uint64_t, const char *, const char *) = nullptr;
     const char *(*GetLobbyData)(void *, uint64_t, const char *) = nullptr;
+    bool (*RequestLobbyData)(void *, uint64_t) = nullptr;
+    bool (*InviteUserToLobby)(void *, uint64_t, uint64_t) = nullptr;
     uint64_t (*LobbyOwner)(void *, uint64_t) = nullptr;
     bool (*SetMemberLimit)(void *, uint64_t, int) = nullptr;
     int (*GetMemberLimit)(void *, uint64_t) = nullptr;
@@ -238,6 +277,7 @@ struct HostOpts
     bool open = false;
     std::string tag;
     int relay_port = 0;
+    bool ready = true;
 };
 
 struct FindOpts
@@ -260,12 +300,14 @@ struct Event
         join_fail,
         found,
         host_left,
-        join_deferred
+        join_deferred,
+        wire_mismatch
     };
     Kind kind = Kind::ready;
     uint64_t lobby = 0, id = 0;
     std::string name;
     int n = 0, max = 0, code = 0;
+    bool host_ready = true;
     std::string why;
 };
 
@@ -286,6 +328,7 @@ using LogFn = std::function<void(const std::string &)>;
 using LogLvlFn = std::function<void(uint8_t, const std::string &)>;
 using FailFn = std::function<void()>;
 using EventFn = std::function<void(const Event &)>;
+using SdrMetricFn = std::function<void(uint16_t local_port, int ping_ms, float quality_min)>;
 
 class Link
 {
@@ -295,9 +338,14 @@ class Link
     Link(const Link &) = delete;
     Link &operator=(const Link &) = delete;
     void set_log_lvl(LogLvlFn fn);
+    void set_sdr_metric_fn(SdrMetricFn fn);
     bool start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event = {});
     void stop();
     bool stop_bounded();
+    bool stop_hot_keep_lobby();
+    void set_wire(const std::string &wire, int wire_chk = 1);
+    void set_hot_retry(bool on);
+    void hot_restore(uint64_t lobby, bool hosting, const std::string &wire, uint32_t epoch, int wire_chk = 1);
     bool running() const;
     bool ready() const;
     int port() const;
@@ -307,8 +355,13 @@ class Link
     void host_open(const HostOpts &o);
     void host_close();
     void host_limit(int members, bool multi);
+    void set_ready(bool v);
+    bool peer_host_ready() const;
     void find(const FindOpts &o);
+    void refresh_friends();
+    std::vector<FriendSnap> friend_snaps() const;
     void invite();
+    void invite_user(uint64_t steam_id);
     void join(uint64_t lobby);
     void leave();
     State state() const;

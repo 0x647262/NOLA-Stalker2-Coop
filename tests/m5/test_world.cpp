@@ -1,5 +1,16 @@
 #include "../../src/s2m_world.h"
 
+namespace s2m
+{
+void dobj_hook_notify(const World *w, bool armed, Ref actor);
+void dobj_hook_pre(const World *w, Ref actor);
+} // namespace s2m
+
+namespace s2m_quest
+{
+bool is_hub_autodoor_node_sid(std::string_view sid);
+} // namespace s2m_quest
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +20,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace s2m;
@@ -101,6 +113,7 @@ class FakeEnv : public Env
     std::set<std::string> deny;
     std::map<std::string, int> assets;
     int flushes = 0;
+    int p0_flushes = 0;
     int list_calls = 0;
     int pawn_calls = 0;
     std::vector<std::string> quiets;
@@ -289,6 +302,16 @@ class FakeEnv : public Env
         out = o->pos;
         return true;
     }
+    bool set_location(Ref r, const Vec3 &pos) override
+    {
+        Obj *o = live(r);
+        if (!o)
+            return false;
+        o->has_pos = true;
+        o->pos = pos;
+        rec("SETLOC " + o->id + " " + str_num(pos.x) + "," + str_num(pos.y) + "," + str_num(pos.z));
+        return true;
+    }
     std::string full_name(Ref r) override
     {
         Obj *o = live(r);
@@ -405,6 +428,12 @@ class FakeEnv : public Env
         auto m = methods().find(o.kind);
         if (m != methods().end() && m->second.count(f))
             return true;
+        if (o.kind == "door" && std::find(o.anc.begin(), o.anc.end(), "InteractableObject") != o.anc.end())
+        {
+            auto im = methods().find("inter");
+            if (im != methods().end() && im->second.count(f))
+                return true;
+        }
         if ((o.kind == "inter" || o.kind == "lamp") && f.rfind("BndEvt__", 0) == 0)
             return true;
         if (o.kind == "door" && o.pb.count("bLocked") && (f == "LockDoor" || f == "UnlockDoor"))
@@ -569,6 +598,11 @@ class FakeEnv : public Env
     }
     void flush_out() override
     {
+        ++flushes;
+    }
+    void flush_out_p0() override
+    {
+        ++p0_flushes;
         ++flushes;
     }
     void note_anom_quiet(double x, double y, double r, double until) override
@@ -852,6 +886,16 @@ struct Runner
             o.dead = true;
             o.listed = false;
         }
+        else if (c == "hook_pre")
+        {
+            int oi = idx(1);
+            dobj_hook_pre(w, oi >= 0 ? FakeEnv::ref(oi) : Ref{});
+        }
+        else if (c == "hook_post")
+        {
+            int oi = (t[1] == "-") ? -1 : idx(1);
+            dobj_hook_notify(w, true, oi >= 0 ? FakeEnv::ref(oi) : Ref{});
+        }
         else if (c == "kill")
             e.objs[(size_t)idx(1)].dead = true;
         else if (c == "deny")
@@ -1096,6 +1140,696 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("time 7.8");
         r.exec("tick");
         check(r.env.list_calls == 5, "client >=10m move wakes scan immediately");
+    }
+
+    // 3. Hub autodoor exemption: BP_BunkerDoor_07_C + BP_BunkerDoor_06_C at Rookie Village / NoonBase
+    //    vs non-hub BP_BunkerDoor_06_C quest door.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",
+            "flag doors 1",
+            "flag doorfix 1",
+            "flag doorsec 1",
+            "flag ien 1",
+            "flag iensec 1",
+            "flag ienr 2500",
+            "flag ientab 0",
+            "flag ienprompt 0",
+            "flag dobj 0",
+            "obj D7 BP_BunkerDoor_07_C DoorView,InteractableObject door 500 0 0",
+            "prop D7 bEnabled 0",
+            "yaw D7 0",
+            "obj D_RV BP_BunkerDoor_06_C DoorView,InteractableObject door 442949 654430 -2942",
+            "prop D_RV bEnabled 0",
+            "yaw D_RV 0",
+            "obj D_NB BP_BunkerDoor_06_C DoorView,InteractableObject door 500030 530220 790",
+            "prop D_NB bEnabled 0",
+            "yaw D_NB 0",
+            "obj D_Q BP_BunkerDoor_06_C DoorView,InteractableObject door 100000 100000 0",
+            "prop D_Q bEnabled 0",
+            "yaw D_Q 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+
+        // Baseline scan near each door, then mutate state and verify only D_Q emits #P:/#O:
+        r.exec("pawn 0 0 0");
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("prop D7 bEnabled 1");
+        r.exec("setyaw D7 90");
+        r.exec("time 2");
+        r.exec("tick");
+        check(!r.any_since("OUT #P:") && !r.any_since("OUT #O:"), "BP_BunkerDoor_07_C skips #P:/#O:");
+
+        r.exec("pawn 442900 654400 -2942");
+        r.exec("time 3");
+        r.exec("tick");
+        r.exec("prop D_RV bEnabled 1");
+        r.exec("setyaw D_RV 90");
+        r.exec("time 4");
+        r.exec("tick");
+        check(!r.any_since("OUT #P:") && !r.any_since("OUT #O:"), "Rookie Village BP_BunkerDoor_06_C skips #P:/#O:");
+
+        r.exec("pawn 500000 530200 790");
+        r.exec("time 5");
+        r.exec("tick");
+        r.exec("prop D_NB bEnabled 1");
+        r.exec("setyaw D_NB 90");
+        r.exec("time 6");
+        r.exec("tick");
+        check(!r.any_since("OUT #P:") && !r.any_since("OUT #O:"), "NoonBase BP_BunkerDoor_06_C skips #P:/#O:");
+
+        r.exec("pawn 100000 100000 0");
+        r.exec("time 7");
+        r.exec("tick");
+        r.exec("prop D_Q bEnabled 1");
+        r.exec("setyaw D_Q 90");
+        r.exec("time 8");
+        r.exec("tick");
+        check(r.any_since("OUT #P:10000,10000,0;1") && r.any_since("OUT #O:10000,10000,0;1"),
+              "non-hub BP_BunkerDoor_06_C emits #P:/#O:");
+
+        // Remote receive: hub doors skip with world.ien_skip why=hub_autodoor; D_Q applies
+        r.exec("remote P 50,0,0;0|44295,65443,-294;0|50003,53022,79;0|10000,10000,0;0");
+        r.exec("remote O 50,0,0;0|44295,65443,-294;0|50003,53022,79;0|10000,10000,0;0");
+        r.exec("time 9");
+        r.exec("tick");
+        check(r.any_since("world.ien_skip why=hub_autodoor key=50,0,0"), "BP_BunkerDoor_07_C logs hub_autodoor skip");
+        check(r.any_since("world.ien_skip why=hub_autodoor key=44295,65443,-294"),
+              "Rookie Village BP_BunkerDoor_06_C logs hub_autodoor skip");
+        check(r.any_since("world.ien_skip why=hub_autodoor key=50003,53022,79"),
+              "NoonBase BP_BunkerDoor_06_C logs hub_autodoor skip");
+        check(r.any_since("CALL D_Q.Toggle()"), "non-hub BP_BunkerDoor_06_C applies remote #P:");
+        check(r.any_since("CALL D_Q.ForceCloseDoor()"), "non-hub BP_BunkerDoor_06_C applies remote #O:");
+    }
+
+    // 4. StartDestructActions pre-hook captures un-scanned instant-destroy and multi-phase actors.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",       "flag dobj 1",        "flag doors 0",   "flag dobjgen 1",
+            "flag dobjfast 1", "flag dobjfsec 0.15", "flag dobjsec 1", "flag dobjfx 0",
+            "flag meshsafe 1", "level LvlA",         "gate k1 1",      "pawn 0 0 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+
+        r.exec("time 1");
+        r.exec("tick");
+        // Arm hook and spawn two un-scanned actors while scan is throttled (idle 5s)
+        r.exec("hook_post -");
+        r.exec("obj P_INST BP_DestructibleObject_C DestructibleObject destr 300 0 0");
+        r.exec("mesh P_INST SM_foo_potato_01_c");
+        r.exec("obj P_MULTI BP_DestructibleObject_C DestructibleObject destr 800 0 0");
+        r.exec("mesh P_MULTI SM_gen_parcel_01_c_solid");
+        r.exec("phase P_MULTI 0");
+
+        r.exec("hook_pre P_INST");
+        r.exec("destroy P_INST");
+        r.exec("hook_post -");
+        r.exec("time 1.2");
+        r.exec("tick");
+        check(r.any_since("world.dobj_broken dry=0 key=30,0,0 why=hook_gone"),
+              "un-scanned instant-destroyed actor reports hook_gone via pre-hook");
+        check(r.any_since("OUT #Z:30,0,0"), "un-scanned instant-destroyed actor emits #Z:");
+
+        r.exec("hook_pre P_MULTI");
+        r.exec("phase P_MULTI 1");
+        r.exec("hook_post P_MULTI");
+        r.exec("time 1.4");
+        r.exec("tick");
+        check(r.any_since("world.dobj_broken dry=0 key=80,0,0@1 why=hook_sig"),
+              "un-scanned multi-phase watched actor reports hook_sig via pre-hook");
+        check(r.any_since("OUT #Z:30,0,0|30,0,0|80,0,0@1|80,0,0@1"), "un-scanned multi-phase actor emits #Z:@1");
+    }
+
+    // 5. door_apply(st=="1") deferred y0 & doorrot pruning beyond doorr.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client",
+            "flag doors 1",
+            "flag doorfix 1",
+            "flag doorre 1",
+            "pawn 0 0 0",
+            "pawnid 5",
+            "obj D1 DoorView - door 500 0 0",
+            "yaw D1 10",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("remote O 50,0,0;1");
+        r.exec("tick");
+        r.exec("time 2");
+        r.exec("tick");
+        r.exec("pawnid 6");
+        r.exec("time 3");
+        r.exec("tick");
+        r.exec("time 4");
+        r.exec("tick");
+        r.exec("time 6");
+        r.exec("tick");
+        check(!r.any_since("world.door_state") && !r.any_since("OUT #O:"),
+              "door_apply(1) after reset defers y0 capture without false close");
+        r.exec("time 7");
+        r.exec("tick");
+        check(!r.any_since("world.door_state") && !r.any_since("OUT #O:"),
+              "door_apply(1) stays open on subsequent scan while yaw remains open");
+        r.exec("setyaw D1 10");
+        r.exec("time 8");
+        r.exec("tick");
+        check(r.any_since("world.door_state key=50,0,0 open=0") && r.any_since("OUT #O:50,0,0;0"),
+              "door_apply(1) still detects genuine local close after deferred y0");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",       "flag doors 1",
+            "flag doorfix 1",  "flag doorrot 1",
+            "flag doorr 2000", "flag doorhold 2",
+            "flag ien 0",      "flag dobj 0",
+            "pawn 0 0 0",      "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",        "obj D2 DoorView - door 600 0 0",
+            "yaw D2 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("setyaw D1 90");
+        r.exec("setyaw D2 90");
+        r.exec("time 2");
+        r.exec("tick");
+        r.exec("setyaw D2 0");
+        r.exec("time 3");
+        r.exec("tick");
+        r.exec("time 6");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;1|60,0,0;0"), "doorrot emits nearby open and closed-changed doors");
+        r.exec("pawn 5000 0 0");
+        r.exec("time 8.5");
+        r.exec("tick");
+        check(!r.any_since("50,0,0") && !r.any_since("60,0,0"), "doorrot prunes open and closed entries beyond doorr");
+        r.exec("pawn 0 0 0");
+        r.exec("time 11");
+        r.exec("tick");
+        check(!r.any_since("60,0,0;0"), "pruned closed door does not resume rotating on return");
+        check(r.any_since("50,0,0;1"), "still-open door resumes rotating cleanly without y0 corruption");
+    }
+
+    // 6. H2.4d door_tick & ien_scan idle vs active throttle.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",
+            "flag doors 1",
+            "flag doorsec 1",
+            "flag ien 1",
+            "flag iensec 1",
+            "flag qobjsync 0",
+            "flag dobj 0",
+            "flag anomsync 0",
+            "pawn 0 0 0",
+            "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",
+            "obj LV1 BP_Lever_Vertical_C InteractableObject inter 600 0 0",
+            "prop LV1 bEnabled 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        check(r.env.list_calls == 2, "H2.4d host initial scan lists DoorView + InteractableObject");
+        r.exec("time 2");
+        r.exec("tick");
+        r.exec("time 3");
+        r.exec("tick");
+        r.exec("time 4");
+        r.exec("tick");
+        check(r.env.list_calls == 8, "H2.4d host grace window preserves 1s cadence up to +3s");
+        r.exec("time 5");
+        r.exec("tick");
+        r.exec("time 6");
+        r.exec("tick");
+        check(r.env.list_calls == 8, "H2.4d host idle stationary throttles past 1s after grace window");
+        r.exec("time 6.5");
+        r.exec("tick");
+        check(r.env.list_calls == 10, "H2.4d host throttled scan fires at +2.5s");
+        r.exec("time 7.5");
+        r.exec("tick");
+        check(r.env.list_calls == 10, "H2.4d host stays throttled at +1.0s after throttled scan");
+        r.exec("pawn 1100 0 0");
+        r.exec("time 7.7");
+        r.exec("tick");
+        check(r.env.list_calls == 12, "H2.4d >=10m move wakes door_tick and ien_scan immediately");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client",
+            "flag doors 1",
+            "flag doorsec 1",
+            "flag ien 1",
+            "flag iensec 1",
+            "flag qobjsync 0",
+            "flag dobj 0",
+            "flag anomsync 0",
+            "pawn 0 0 0",
+            "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",
+            "obj LV1 BP_Lever_Vertical_C InteractableObject inter 600 0 0",
+            "prop LV1 bEnabled 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("time 4");
+        r.exec("tick");
+        int base_lists = r.env.list_calls;
+        r.exec("time 6.9");
+        r.exec("tick");
+        check(r.env.list_calls == base_lists, "H2.4d client idle throttles at +2.9s");
+        r.exec("time 7.0");
+        r.exec("tick");
+        check(r.env.list_calls == base_lists + 2, "H2.4d client idle scan fires at +3.0s");
+    }
+
+    // 7. World::frame() drains #AN: on frame 0, flush_out counts on hook/clicker TX, nlogdebug st_ms/src=.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role client");
+        r.exec("flag anomsync 1");
+        r.exec("flag nlogdebug 1");
+        r.exec("pawn 0 0 0");
+        r.exec("obj AN1 BP_ElectroAnomaly_C Anomaly anom 10 0 0");
+        r.exec("remote AN 1;BP_ElectroAnomaly_C;10,0,0");
+        r.exec("time 1.25");
+        r.tick_from = r.env.trace.size();
+        w.frame();
+        check(r.any_since("world.anom_tab ok=1"), "anom_ensure_tab loads anomaly table on frame 0");
+        check(r.any_since("CALL AN1.ForceActivateOnce()"), "World::frame() drains #AN: without tick100()");
+        check(r.any_since("world.anom_rx ok=1") && r.any_since("src=frame") && r.any_since("st_ms=1250"),
+              "World::frame() logs src=frame and st_ms under nlogdebug=1");
+        check(r.env.list_calls == 1, "World::frame() only lists Anomaly for #AN: rx, not anom_tick scan");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag anomsync 1");
+        r.exec("flag nlogdebug 1");
+        r.exec("pawn 0 0 0");
+        r.exec("obj AN1 BP_ElectroAnomaly_C Anomaly anom 200 0 0");
+        r.exec("time 2.5");
+        r.tick_from = r.env.trace.size();
+        w.anom_clicker_hit(Vec3{100, 0, 0});
+        check(r.env.flushes == 1 && r.env.p0_flushes == 1, "anom_clicker_hit calls flush_out_p0()");
+        check(r.any_since("world.anom_clicker_tx") && r.any_since("src=clicker") && r.any_since("st_ms=2500"),
+              "anom_clicker_hit logs src=clicker and st_ms under nlogdebug=1");
+        r.tick_from = r.env.trace.size();
+        w.anom_on_activate(FakeEnv::ref(r.env.find("AN1")), "OnActivationStateStarted", false);
+        check(r.env.flushes == 2 && r.env.p0_flushes == 2, "anom_on_activate calls flush_out_p0()");
+        check(r.any_since("world.anom_hook_tx src=OnActivationStateStarted") && r.any_since("stage=act") &&
+                  r.any_since("st_ms=2500"),
+              "anom_on_activate logs src=, stage=act, and st_ms under nlogdebug=1");
+        // stage=2 is its own event: the trailing OnActiveStateStarted of a cycle now sends ;2. It used to be
+        // swallowed by the Activation limiter (which is why active_tx stayed at 0 on every live peer).
+        r.exec("flag anomcd 0");
+        r.exec("time 3.1");
+        r.tick_from = r.env.trace.size();
+        w.anom_on_activate(FakeEnv::ref(r.env.find("AN1")), "OnActiveStateStarted", true);
+        std::string an = w.out_an();
+        check(an.find("BP_ClickerAnomaly_C") != std::string::npos &&
+                  an.find("BP_ElectroAnomaly_C;200,0,0;2") != std::string::npos && r.any_since("stage=active"),
+              "trailing Active after Activation emits ;2 stage tag and logs stage=active");
+        // The ;2 limiter is per key too: a second Active inside the cooldown window emits nothing.
+        std::string before = w.out_an();
+        r.exec("time 3.3");
+        r.tick_from = r.env.trace.size();
+        w.anom_on_activate(FakeEnv::ref(r.env.find("AN1")), "OnActiveStateStarted", true);
+        check(w.out_an() == before && !r.any_since("world.anom_hook_tx"),
+              "second Active inside the ;2 cooldown window emits no #AN entry");
+        // Direct Active with no prior ;2 for the key past the cooldown window emits ;2 again.
+        r.exec("time 6.5");
+        r.tick_from = r.env.trace.size();
+        w.anom_on_activate(FakeEnv::ref(r.env.find("AN1")), "OnActiveStateStarted", true);
+        an = w.out_an();
+        check(an.find("BP_ElectroAnomaly_C;200,0,0;2") != std::string::npos && r.any_since("stage=active"),
+              "direct Active emits ;2 stage tag and logs stage=active");
+    }
+    {
+        // F4: our own copy is already in its active phase -> do not queue a second ForceActivateOnce behind the
+        // native state machine (825..1998 ms stall). Report the skip instead.
+        Runner sr;
+        sr.env.datadir = datadir;
+        World sw(sr.env);
+        sr.w = &sw;
+        sr.exec("role client");
+        sr.exec("flag anomsync 1");
+        sr.exec("pawn 0 0 0");
+        sr.exec("obj AN1 BP_ElectroAnomaly_C Anomaly anom 10 0 0");
+        sr.exec("time 1.0");
+        sw.anom_on_activate(FakeEnv::ref(sr.env.find("AN1")), "OnActiveStateStarted", true);
+        sw.out_an();
+        sr.exec("remote AN 9;BP_ElectroAnomaly_C;10,0,0");
+        sr.exec("time 1.2");
+        sr.tick_from = sr.env.trace.size();
+        sw.frame();
+        check(!sr.any_since("CALL AN1.ForceActivateOnce()") && sr.any_since("act=skip why=recent_cycle"),
+              "recent local cycle skips #AN ForceActivateOnce and logs why=recent_cycle");
+        check(sw.anom_stats().skip_active == 1, "skip_active stat counts the skipped force");
+        // A ;2 that arrives while our own force is in flight is a phase confirmation, not a second force.
+        Runner cr2;
+        cr2.env.datadir = datadir;
+        World cw2(cr2.env);
+        cr2.w = &cw2;
+        cr2.exec("role client");
+        cr2.exec("flag anomsync 1");
+        cr2.exec("pawn 0 0 0");
+        cr2.exec("obj AN1 BP_ElectroAnomaly_C Anomaly anom 10 0 0");
+        cr2.exec("remote AN 1;BP_ElectroAnomaly_C;10,0,0");
+        cr2.exec("time 1.0");
+        cw2.frame();
+        cr2.exec("remote AN 2;BP_ElectroAnomaly_C;10,0,0;2");
+        cr2.exec("time 1.15");
+        cr2.tick_from = cr2.env.trace.size();
+        cw2.frame();
+        int forced = 0;
+        for (size_t i = 0; i < cr2.env.trace.size(); ++i)
+            if (cr2.env.trace[i] == "CALL AN1.ForceActivateOnce()")
+                ++forced;
+        check(forced == 1 && cr2.any_since("stage=active why=confirm") && cw2.anom_stats().stage2_confirm == 1,
+              ";2 after our own force confirms the active stage without a second ForceActivateOnce");
+    }
+    {
+        Runner cr;
+        cr.env.datadir = datadir;
+        World cw(cr.env);
+        cr.w = &cw;
+        cr.exec("role client");
+        cr.exec("flag anomsync 1");
+        cr.exec("pawn 0 0 0");
+        cr.exec("obj AN1 BP_ElectroAnomaly_C Anomaly anom 10 0 0");
+        cr.exec("remote AN 1;BP_ElectroAnomaly_C;10,0,0;2");
+        cr.exec("time 1.0");
+        cr.tick_from = cr.env.trace.size();
+        cw.frame();
+        check(cr.any_since("CALL AN1.ForceActivateOnce()") && cr.any_since("stage=active"),
+              "client accepts ;2 direct Active #AN entry and logs stage=active");
+        cr.exec("time 1.6");
+        cr.tick_from = cr.env.trace.size();
+        cw.anom_on_activate(FakeEnv::ref(cr.env.find("AN1")), "OnActivationStateStarted", false);
+        cw.anom_on_activate(FakeEnv::ref(cr.env.find("AN1")), "OnActiveStateStarted", true);
+        check(cr.any_since("world.anom_hook_forced cls=BP_ElectroAnomaly_C stage=act") &&
+                  cr.any_since("forced_dt_ms=600") && cr.any_since("stage=active"),
+              "forcedUntil logs stage=act|active and forced_dt_ms without echoing #AN");
+    }
+
+    // 8. isHubAutoDoorNodeSid coverage across Icarus, Zalesie, RV, and hubs.
+    {
+        using s2m_quest::is_hub_autodoor_node_sid;
+        const char *yes[] = {
+            "Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOn",
+            "Shevchenko_Radio_SendSignal_5_4_BP_BunkerDoor_07_hub_door_1.ReceiverOn",
+            "NoonBase_Radio_SendSignal_Lodochka_BunkerDoor_06.ReceiverOff",
+            "NoonBase_Hub_SendSignal_Lodochka_BunkerDoor_06.ReceiverOn",
+            "RookieVillage_DoorOpener_SendSignal_BP_BunkerDoor_06.ReceiverOn",
+            "RookieVillage_Hub_SendSignal_BP_BunkerDoor_06.ReceiverOff",
+            "RookieVillage_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "RookieVillage_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1",
+            "IKARCamp_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "IKARCamp_Hub_SendSignal_BP_DoorView_2.CloseDoorReceiver_1",
+            "IKARCamp_Hub_SendSignal_10",
+            "IKARCamp_Hub_SendSignal_10.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_11.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_12.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_13.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_25.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_28.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_4.ReceiverOff",
+            "Zalesie_Hub_SendSignal",
+            "Zalesie_Hub_SendSignal.ReceiverOff",
+            "Zalesie_Hub_SendSignal_1.ReceiverOff",
+            "Zalesie_Hub_SendSignal_2.ReceiverOff",
+            "Zalesie_Hub_SendSignal_3.ReceiverOff",
+            "Zalesie_Hub_SendSignal_4.ReceiverOff",
+            "Zalesie_Hub_SendSignal_5.ReceiverOff",
+            "Zalesie_Hub_SendSignal_6.ReceiverOff",
+            "NoonBase_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Rostok_Radio_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Rostok_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Yanov_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Terricon_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "DKEnergetic_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Himzavod_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1",
+            "ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver",
+            "Shevchenko_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+        };
+        for (const char *s : yes)
+            check(is_hub_autodoor_node_sid(s), s);
+        const char *no[] = {
+            "Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_4.ReceiverOn",
+            "RookieVillage_Hub_SendSignal_BP_BunkerDoor_06.ReceiverOn",
+            "IKARCamp_Hub_SendSignal_BP_DoorView.OpenDoorReceiver",
+            "IKARCamp_Hub_SendSignal_40.ReceiverOff",
+            "IKARCamp_Hub_SendSignal_100.ReceiverOff",
+            "Zalesie_Hub_SendSignal_7.ReceiverOff",
+            "ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver",
+            "ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver",
+            "ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver",
+            "Shevchenko_Hub_SendSignal_BP_DoorView.LockDoorReceiver",
+            "Yanov_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver",
+            "IKARCamp_Hub_SendSignal_BP_DoorView.ForceCloseDoorReceiver",
+            "E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "SQ01_SendSignal_BP_DoorView.CloseDoorReceiver_1",
+        };
+        for (const char *s : no)
+            check(!is_hub_autodoor_node_sid(s), s);
+    }
+
+    // 9. dobjhookr=9000 hook radius vs dobjr=2500 poll radius + note_ixtap edge flush.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag dobj 1");
+        r.exec("flag dobjgen 1");
+        r.exec("flag dobjr 2500");
+        r.exec("flag dobjhookr 9000");
+        r.exec("flag dobjfx 0");
+        r.exec("flag meshsafe 1");
+        r.exec("flag doors 0");
+        r.exec("flag ien 0");
+        r.exec("level LvlH");
+        r.exec("gate kh 1");
+        r.exec("pawn 0 0 0");
+        r.exec("time 1.0");
+        r.exec("tick");
+        r.exec("obj H_IN BP_DestructibleObject_C DestructibleObject destr 6000 0 0");
+        r.exec("mesh H_IN SM_foo_potato_01_c");
+        r.exec("obj H_OUT BP_DestructibleObject_C DestructibleObject destr 9500 0 0");
+        r.exec("mesh H_OUT SM_foo_potato_01_c");
+        r.exec("hook_pre H_IN");
+        r.exec("hook_pre H_OUT");
+        r.exec("destroy H_IN");
+        r.exec("destroy H_OUT");
+        r.exec("hook_post -");
+        r.tick_from = r.env.trace.size();
+        r.exec("time 1.2");
+        r.exec("tick");
+        check(r.any_since("key=600,0,0") && !r.any_since("key=950,0,0"),
+              "dobjhookr=9000 accepts 60m hook break and rejects 95m hook break");
+        check(r.env.flushes == 1 && r.env.p0_flushes == 0,
+              "dobj_hook_ev break calls lane-safe flush_out() (not p0_only)");
+
+        Runner dr;
+        dr.env.datadir = datadir;
+        World dw(dr.env);
+        dr.w = &dw;
+        dr.exec("role host");
+        dr.exec("flag doors 1");
+        dr.exec("flag dobj 0");
+        dr.exec("flag ien 0");
+        dr.exec("pawn 0 0 0");
+        dr.exec("obj D1 BP_DoorView_C DoorView door 100 0 0");
+        dr.exec("yaw D1 0");
+        dr.exec("time 1.0");
+        dr.exec("tick");
+        dr.exec("yaw D1 90");
+        dr.exec("time 1.1");
+        dw.note_ixtap(1.1);
+        dr.tick_from = dr.env.trace.size();
+        dr.exec("tick");
+        check(dr.any_since("world.door_state key=10,0,0 open=1") && dr.env.flushes == 1 && dr.env.p0_flushes == 0,
+              "note_ixtap triggers immediate door scan + lane-safe flush_out() (not p0_only)");
+    }
+
+    // 10. Track 11D: dobj_broken export/restore + BP_FireBallAnomaly_C moving-anomaly sync & matchR=2000.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag dobj 1");
+        r.exec("flag dobjgen 1");
+        r.exec("flag doors 0");
+        r.exec("flag ien 0");
+        w.restore_dobj_broken({"50,0,0"});
+        check(w.export_dobj_broken() == std::vector<std::string>{"50,0,0"},
+              "dobj_broken export reflects restored keys before init");
+        r.exec("level Lvl1");
+        r.exec("gate kh 1");
+        r.exec("pawn 0 0 0");
+        r.exec("obj CRATE BP_DestructibleObject_C DestructibleObject destr 500 0 0");
+        r.exec("time 1.0");
+        r.exec("tick");
+        check(r.any_since("world.dobj_rehide key=50,0,0"),
+              "restored dobj_broken survives init/level/pawn dobj_reset and hides crate");
+        check(w.out_z().find("50,0,0") != std::string::npos, "restored dobj_broken is queued in #Z");
+
+        // Watched @1 loot crate export/restore also inserts stripped "x,y,z" so Host rehides intact crate on reload
+        Runner wr1;
+        wr1.env.datadir = datadir;
+        World ww1(wr1.env);
+        wr1.w = &ww1;
+        wr1.exec("role host");
+        wr1.exec("flag dobj 1");
+        wr1.exec("flag dobjgen 1");
+        wr1.exec("flag doors 0");
+        wr1.exec("flag ien 0");
+        wr1.exec("level Lvl1");
+        wr1.exec("gate kh 1");
+        wr1.exec("pawn 0 0 0");
+        wr1.exec("obj P4 BP_DestructibleObject_C DestructibleObject destr 600 0 0");
+        wr1.exec("mesh P4 SM_ele_lamp_06");
+        wr1.exec("phase P4 1");
+        wr1.exec("time 1.0");
+        wr1.exec("tick");
+        wr1.exec("mesh P4 SM_ele_lamp_06_a");
+        wr1.exec("time 2.0");
+        wr1.exec("tick");
+        auto wexp1 = ww1.export_dobj_broken();
+        check(std::find(wexp1.begin(), wexp1.end(), "60,0,0@1") != wexp1.end(),
+              "watched crate exports @1 key when smashed");
+
+        Runner wr;
+        wr.env.datadir = datadir;
+        World ww(wr.env);
+        wr.w = &ww;
+        wr.exec("role host");
+        wr.exec("flag dobj 1");
+        wr.exec("flag dobjgen 1");
+        wr.exec("flag doors 0");
+        wr.exec("flag ien 0");
+        ww.restore_dobj_broken(wexp1);
+        auto wexp = ww.export_dobj_broken();
+        check(std::find(wexp.begin(), wexp.end(), "60,0,0") != wexp.end() &&
+                  std::find(wexp.begin(), wexp.end(), "60,0,0@1") != wexp.end(),
+              "restore_dobj_broken keeps @1 key and inserts base x,y,z key for Host rehide");
+        wr.exec("level Lvl1");
+        wr.exec("gate kh 1");
+        wr.exec("pawn 0 0 0");
+        wr.exec("obj P4 BP_DestructibleObject_C DestructibleObject destr 600 0 0");
+        wr.exec("mesh P4 SM_ele_lamp_06");
+        wr.exec("phase P4 1");
+        wr.exec("time 1.0");
+        wr.exec("tick");
+        check(wr.any_since("world.dobj_rehide key=60,0,0"),
+              "watched @1 restore hides intact crate at base x,y,z after reload");
+
+        Runner hr;
+        hr.env.datadir = datadir;
+        World hw(hr.env);
+        hr.w = &hw;
+        hr.exec("role host");
+        hr.exec("flag anomsync 1");
+        hr.exec("flag pwrldiag 1");
+        hr.exec("pawn 0 0 0");
+        hr.exec("obj FB BP_FireBallAnomaly_C Anomaly anom 1200 300 0");
+        hr.exec("obj FB2 BP_FireBallAnomaly_C Anomaly anom 4000 300 0");
+        hr.exec("time 1.0");
+        hr.env.flushes = 0;
+        hr.env.p0_flushes = 0;
+        hw.anom_tick();
+        std::string han = hw.out_an();
+        check(han.find("BP_FireBallAnomaly_C;1200,300,0;M") != std::string::npos &&
+                  han.find("BP_FireBallAnomaly_C;4000,300,0;M") != std::string::npos && hr.env.flushes == 0 &&
+                  hr.env.p0_flushes == 0,
+              "host anom_tick emits distinct multi-orb ;M entries without urgent flush");
+        // Round 11.2: a wandering orb moving through the player never emits anom_enter (it was re-sent every 3 s as
+        // its key changed, so the Host force-activated it again and again); #AN ;M pose sync stays.
+        hr.env.objs[(size_t)hr.env.find("FB")].pos = Vec3{0, 0, 0};
+        hr.exec("time 1.3");
+        hw.anom_tick();
+        hr.exec("time 5.0");
+        hw.anom_tick();
+        check(!hr.any_since("world.anom_enter") && hr.env.p0_flushes == 0,
+              "moving anomaly refreshes A.list coords but never emits anom_enter");
+        size_t probes = 0;
+        for (const auto &t : hr.env.trace)
+            if (t.find("world.anom_move_probe cls=BP_FireBallAnomaly_C") != std::string::npos)
+                ++probes;
+        check(probes == 2, "anom_move_probe logs once per moving actor (2 orbs), not per tick");
+        hr.env.p0_flushes = 0;
+        hw.anom_on_activate(FakeEnv::ref(hr.env.find("FB")), "OnActiveStateStarted", true);
+        hw.anom_on_activate(FakeEnv::ref(hr.env.find("FB")), "OnActivationStateStarted", false);
+        check(hr.env.p0_flushes == 0 && !hr.any_since("world.anom_hook_tx"),
+              "moving anomaly hook activations never push #AN or log anom_hook_tx");
+
+        Runner cr;
+        cr.env.datadir = datadir;
+        World cw(cr.env);
+        cr.w = &cw;
+        cr.exec("role client");
+        cr.exec("flag anomsync 1");
+        cr.exec("pawn 0 0 0");
+        cr.exec("obj FB BP_FireBallAnomaly_C Anomaly anom 0 0 0");
+        cr.exec("obj FB2 BP_FireBallAnomaly_C Anomaly anom 4000 0 0");
+        // Test relaxed matchR (1200cm apart > 300cm static radius) before moving sync updates location
+        cr.exec("remote AN 1;BP_FireBallAnomaly_C;1200,0,0");
+        cr.exec("time 1.0");
+        cw.frame();
+        check(!cr.any_since("CALL FB.ForceActivateOnce()") && cr.any_since("why=moving_cls"),
+              "moving anomaly #AN enter is never force-activated");
+        // Test ;M moving pose sync updates two distinct FireBall orbs independently
+        cr.exec("remote AN 2;BP_FireBallAnomaly_C;1200,300,0;M|3;BP_FireBallAnomaly_C;4200,500,0;M");
+        cr.exec("time 1.1");
+        cw.frame();
+        Obj *fb = cr.env.get(FakeEnv::ref(cr.env.find("FB")));
+        Obj *fb2 = cr.env.get(FakeEnv::ref(cr.env.find("FB2")));
+        check(fb && fb->pos.x == 1200.0 && fb->pos.y == 300.0 && fb2 && fb2->pos.x == 4200.0 && fb2->pos.y == 500.0,
+              "client applies multi-orb #AN ;M pose sync independently to both BP_FireBallAnomaly_C orbs");
     }
 
     std::printf("SELFTEST %s fails=%d\n", fails ? "FAIL" : "OK", fails);

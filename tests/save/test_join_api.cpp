@@ -536,6 +536,36 @@ int main(int argc, char **argv)
         ferr.clear();
         check(s2n_join_api_wpfreeze_guid(&r5b, 6, 2, &gOld, &gotGuid, &ferr) && !fs::exists(r5H / "B/wp_host_camp.sav"),
               "R5-audit10: wp_freeze_do deletes stale wp_host_camp.sav when CampaignsSave.sav not written");
+
+        // Round 6 #3a: sx_req.txt with matching hash/size triggers 0-byte-sav cache-hit package
+        s2m_wpkg::Frozen fHit;
+        std::string fErr;
+        check(s2m_wpkg::frozen(r5b, fHit, nullptr, fErr) && !fHit.sha256.empty(),
+              "R6-#3a: wp_freeze_do writes sha256 into wp_host.txt");
+        put(r5H / "B/sx_req.txt", "91760000000102 hash=" + s2m_wpkg::hex16(fHit.hash) +
+                                      " size=" + std::to_string(fHit.size) + " sha256=" + fHit.sha256 + "\n");
+        hOut.clear();
+        check(s2n_join_api_host(&r5b, 2, 102.0, &hOut) && hOut == "packed world 91760000000102",
+              "R6-#3a: host_do handles sx_req.txt with hash/size/sha256");
+        std::string hitBlob = get(r5H / "B/sx_out.pkg");
+        s2m_wpkg::Pkg hitParsed;
+        pErr.clear();
+        check(hitBlob.size() < 512 && s2m_wpkg::parse(hitBlob, hitParsed, pErr) && hitParsed.hit &&
+                  hitParsed.data.empty() && hitParsed.hash == fHit.hash && hitParsed.size == fHit.size,
+              "R6-#3a: sx_out.pkg is tiny hit=1 metadata package without .sav payload");
+
+        // Audit 3 #3: install() wipes wp_cache.* when fulfill_cached fails
+        put(r5H / "B/sx_in.pkg", hitBlob);
+        put(r5H / "B/wp_cache.txt", "#S2WPC 1 bad\n");
+        put(r5H / "B/wp_cache.sav", "corrupt_cache_bytes");
+        put(r5H / "B/wp_cache_camp.sav", "corrupt_camp_bytes");
+        std::string iReq = "91760000000102", iGuid, iCid, iErr;
+        int iKh = -1;
+        check(!s2n_join_api_install(&r5b, &iReq, &iGuid, &iKh, &iCid, &iErr),
+              "A3-#3: install fails on corrupted cache hit");
+        check(!fs::exists(r5H / "B/wp_cache.txt") && !fs::exists(r5H / "B/wp_cache.sav") &&
+                  !fs::exists(r5H / "B/wp_cache_camp.sav"),
+              "A3-#3: install wipes wp_cache.txt, wp_cache.sav, and wp_cache_camp.sav on cache miss");
     }
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

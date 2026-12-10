@@ -72,9 +72,11 @@ def main():
         g["inc"] == inc,
         "src/s2x_buildchk_tab.inc is up to date (rerun tools/gen_buildchk.py)",
     )
+    _, mrows = G.read_manifest(G.MANIFEST)
     check(
-        g["manifest"] == 95 and g["extra"] > 0,
-        "table has the 95 hook manifest rows and %d source rows" % g["extra"],
+        g["manifest"] == len(mrows) and g["manifest"] >= 97 and g["extra"] > 0,
+        "table has the %d hook manifest rows and %d source rows"
+        % (len(mrows), g["extra"]),
     )
     with tempfile.TemporaryDirectory() as td:
         t1, t2 = os.path.join(td, "buildchk.tsv"), os.path.join(td, "tab.inc")

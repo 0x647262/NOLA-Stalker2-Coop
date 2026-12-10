@@ -12,6 +12,7 @@ Pipeline:
 """
 
 import argparse
+import concurrent.futures
 import glob
 import os
 import shutil
@@ -35,6 +36,13 @@ OVERLAY_DENYLIST = frozenset(
         "mc_tags.tsv",
         "nola_runtime.tsv",
         "s2x_data.rc",
+    )
+)
+WAVE2_GENERATORS = frozenset(
+    (
+        "gen_drop_data.py",
+        "gen_lockbehind.py",
+        "gen_qbranch.py",
     )
 )
 
@@ -150,12 +158,35 @@ def iter_mod_paks(mods_dir):
     return entries
 
 
+_PAK_FULL_HASH_LIMIT = 16 * 1024 * 1024
+_PAK_SAMPLE_BYTES = 64 * 1024
+
+
+def _pak_content_xxh64(path, size):
+    """Compute XXH64 seed=0 content hash matching C++ x0::overlay::PakEntry."""
+    with open(path, "rb") as fh:
+        if size <= _PAK_FULL_HASH_LIMIT:
+            return xxh64(fh.read(), 0)
+        b0 = fh.read(_PAK_SAMPLE_BYTES)
+        mid_off = (size // 2) - (_PAK_SAMPLE_BYTES // 2)
+        fh.seek(mid_off)
+        b1 = fh.read(_PAK_SAMPLE_BYTES)
+        fh.seek(max(0, size - _PAK_SAMPLE_BYTES))
+        b2 = fh.read(_PAK_SAMPLE_BYTES)
+        return xxh64(b0 + b1 + b2, 0)
+
+
 def compute_pak_sig(mods_dir):
     """Compute canonical (pak_sig, pak_count) over non-NOLA .pak files in mods_dir."""
     entries = iter_mod_paks(mods_dir)
     if not entries:
         return ("vanilla", 0)
-    payload = "".join(f"{rel}|{size}\n" for rel, _, size in entries).encode("utf-8")
+    hashed = [
+        (rel, size, _pak_content_xxh64(full, size)) for rel, full, size in entries
+    ]
+    hashed.sort(key=lambda e: (e[0], e[1], e[2]))
+    lines = [f"{rel}|{size}|{content_h:016X}\n" for rel, size, content_h in hashed]
+    payload = "".join(lines).encode("utf-8")
     return (f"{xxh64(payload, 0):016X}", len(entries))
 
 
@@ -214,6 +245,42 @@ def run(cmd, cwd=None, check=True):
     if check and r.returncode != 0:
         sys.exit("ERROR: command failed (%d): %s" % (r.returncode, " ".join(cmd)))
     return r.returncode
+
+
+def _run_generator_captured(cmd):
+    return subprocess.run(
+        cmd,
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def run_generator_wave(wave_cmds):
+    failed = []
+    if not wave_cmds:
+        return failed
+    workers = min(8, os.cpu_count() or 4, len(wave_cmds))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = [
+            (name, ex.submit(_run_generator_captured, cmd)) for name, cmd in wave_cmds
+        ]
+        for name, fut in futures:
+            print("Running %s..." % name)
+            r = fut.result()
+            if r.stdout:
+                sys.stdout.write(r.stdout)
+                if not r.stdout.endswith("\n"):
+                    sys.stdout.write("\n")
+            if r.stderr:
+                sys.stderr.write(r.stderr)
+                if not r.stderr.endswith("\n"):
+                    sys.stderr.write("\n")
+            if r.returncode != 0:
+                failed.append((name, r.returncode))
+    return failed
 
 
 def unpack_and_decode(repak, game_dir, work_dir):
@@ -317,6 +384,17 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
                 os.path.join(out_data, "loot_sids.tsv"),
                 "--out",
                 os.path.join(out_data, "s2u_drop.tsv"),
+            ],
+        ),
+        (
+            "gen_detector.py",
+            py
+            + [
+                gpath("gen_detector.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "s2u_detector.tsv"),
             ],
         ),
         (
@@ -428,6 +506,22 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
                 os.path.join(out_data, "s2u_b164.tsv"),
             ],
         ),
+        (
+            "gen_nat_classes.py",
+            py
+            + [
+                gpath("gen_nat_classes.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "nat_classes.tsv"),
+                "--no-mont",
+            ],
+        ),
+        (
+            "gen_world_data.py",
+            py + [gpath("gen_world_data.py"), "--gamedata", gd, "--out", out_data],
+        ),
     ]
 
     if include_pinned:
@@ -435,12 +529,6 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
             (
                 "gen_choice.py",
                 py + [gpath("gen_choice.py"), "--gamedata", gd, "--out", out_data],
-            )
-        )
-        cmds.append(
-            (
-                "gen_world_data.py",
-                py + [gpath("gen_world_data.py"), "--gamedata", gd, "--out", out_data],
             )
         )
 
@@ -556,6 +644,7 @@ def main():
 
     merged_meta_dir = ""
     touched_subtables = []
+    quest_vanilla_mutated = False
     if a.mods_dir:
         if not os.path.isdir(a.mods_dir):
             sys.exit("ERROR: --mods-dir not found: " + a.mods_dir)
@@ -572,6 +661,7 @@ def main():
         )
         mod_overlay.print_report(rep)
         touched_subtables = list(rep.get("subtables_touched") or [])
+        quest_vanilla_mutated = bool(rep.get("quest_vanilla_mutated"))
         gd = merged_gd
         merged_meta_dir = os.path.dirname(merged_gd)
 
@@ -599,17 +689,18 @@ def main():
                     if os.path.isfile(mp):
                         shutil.copy2(mp, os.path.join(gen_target, meta_fn))
 
-        cmds = build_generator_commands(
-            gd, gen_target, is_custom_out, a.check, a.include_pinned
-        )
-        failed = []
-        for name, cmd in cmds:
-            if not os.path.isfile(os.path.join(TOOLS, name)):
-                continue
-            print("Running %s..." % name)
-            rc = run(cmd, cwd=REPO, check=False)
-            if rc != 0:
-                failed.append((name, rc))
+        cmds = [
+            (name, cmd)
+            for name, cmd in build_generator_commands(
+                gd, gen_target, is_custom_out, a.check, a.include_pinned
+            )
+            if os.path.isfile(os.path.join(TOOLS, name))
+        ]
+        wave1 = [(n, c) for n, c in cmds if n not in WAVE2_GENERATORS]
+        wave2 = [(n, c) for n, c in cmds if n in WAVE2_GENERATORS]
+        failed = run_generator_wave(wave1)
+        if not failed:
+            failed.extend(run_generator_wave(wave2))
 
         if failed:
             sys.exit("FAILED generators: " + ", ".join("%s(%d)" % x for x in failed))
@@ -637,6 +728,7 @@ def main():
                     cwd=REPO,
                 )
             print("subtables_touched=%s" % ",".join(touched_subtables))
+            print("quest_vanilla_mutated=%d" % (1 if quest_vanilla_mutated else 0))
             print("changed_tables=%s" % ",".join(diff_res["written"]))
             print(
                 "PASS: overlay pak_sig=%s wrote %d changed table(s) into %s (unchanged=%d, denied=%d)"

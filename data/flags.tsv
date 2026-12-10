@@ -7,6 +7,7 @@ aimask	i	203647		0	internal	0
 aiwatch	i	0	1		internal	0
 aiwatchm	i	4194303			internal	0
 aiwatchs	i	10			internal	0
+alifeclgate	i	1			internal	0
 alifekeephubs	i	1			internal	0
 alifekeepnat	i	1			internal	0
 alifekeepquest	i	1			internal	0
@@ -19,13 +20,16 @@ anomcd	i	3			internal	0
 anomr	i	6000			internal	0
 anomsync	i	1			internal	1
 appsper	i	2			internal	0
+artauthhid	i	1			internal	0
 artcool	i	5400			internal	0
+artdetmult	f	1.25			user	1
+artfastdist	f	5000			internal	0
 artmute	i	1			internal	0
 artperplayer	i	0			user	1
 artquiet	i	20			internal	0
 artrad	i	3500			internal	0
 artreach	i	600			internal	0
-artsync	i	2			user	1
+artsync	i	3			user	1
 autobridge	i	1			internal	0
 autocontinue	i	0			dev	0
 autowalk	i	0			dev	0
@@ -94,6 +98,7 @@ clgone	i	4			internal	0
 clholdmax	i	120			internal	0
 clhostgc	i	1			internal	0
 clientalife	i	0			internal	0
+clientarchgap	f	90			internal	0
 clinert	i	1			internal	0
 clkeep	i	1			internal	0
 clkeepmax	i	12			internal	0
@@ -105,6 +110,7 @@ cllog	i	0			dev	0
 clmax	i	6			internal	0
 clmir	i	1			internal	0
 clnat	i	1			internal	0
+clnatpoll	f	2			internal	0
 clnatwait	i	5			internal	0
 clnoint	i	1			internal	0
 cloot	i	1			internal	0
@@ -190,6 +196,7 @@ dobjfx	i	1			internal	1
 dobjfxmax	i	4			internal	0
 dobjgen	i	1			internal	1
 dobjhold	i	6			internal	0
+dobjhookr	i	9000			internal	0
 dobjmiss	i	2			internal	0
 dobjnear	f	120			internal	0
 dobjquiet	f	6			internal	0
@@ -199,7 +206,7 @@ dobjsec	f	1.0			internal	0
 dobjstat	i	1			internal	0
 doorfix	i	1			internal	0
 doorhold	i	6			internal	0
-doorr	i	2000			internal	0
+doorr	i	4500			internal	0
 doorre	i	1			internal	0
 doorrot	i	1			internal	0
 doors	i	1			internal	1
@@ -226,6 +233,8 @@ emstopgap	i	60			internal	0
 emsync	i	1			internal	1
 emtest	i	0			dev	0
 emwait	i	20			internal	0
+eospeers	s				user	0
+eosrelay	i	1			user	0
 farbody	i	1			internal	0
 ffscale	f	1.0			user	1
 ffswallow	i	1			internal	0
@@ -259,9 +268,9 @@ hidnpcd	i	0			internal	0
 hidnpchp	i	4999			internal	0
 hidnpcvia	i	1			internal	0
 hostcfg	i	1			internal	0
-hostcoopsave	i	1			user	0
 hostdefault	i	1			internal	0
 hostinvsave	i	1			internal	0
+hotrejoin	i	0			dev	0
 hotreload	i	0			dev	0
 hz	i	10			internal	0
 icmax	i	1000			internal	0
@@ -272,9 +281,11 @@ idropfix	f	0.8			internal	0
 idropgrp	i	1			internal	0
 idropidle	i	60			internal	0
 idropmax	i	60			internal	0
+idropmaxwait	f	2.5			internal	0
 idropnear	i	600			internal	0
 idroppeak	i	1			internal	0
-idropr	i	500			internal	0
+idroppos	i	1			internal	0
+idropr	i	800			internal	0
 idroprb	i	1			internal	0
 idroprbsec	i	3			internal	0
 idropscan	f	0.5			internal	0
@@ -292,7 +303,7 @@ ienhatch	i	0			internal	1
 ienhold	i	6			internal	0
 ienlamp	i	1			internal	1
 ienprompt	i	1			internal	1
-ienr	i	2500			internal	0
+ienr	i	4500			internal	0
 iensec	i	1			internal	0
 ientab	i	1			internal	1
 ientoggle	i	1			internal	1
@@ -307,6 +318,7 @@ itest	i	0			dev	0
 joinm	i	10			internal	0
 joinmenu	i	1			internal	0
 joinport	i	1			internal	0
+joinreadywait	f	10			internal	0
 keyfix	i	0			internal	0
 keytol	i	1			internal	0
 killz	i	-20000			internal	0
@@ -342,6 +354,9 @@ lockbrk	i	1			internal	1
 lockfirst	i	0	1		internal	0
 locks	i	1			internal	1
 locktest	i	0			dev	0
+logasync	i	1			dev	0
+logkeep	i	20			internal	0
+logue4ssall	i	0			dev	0
 look	i	1			internal	0
 loot	i	1			internal	1
 lootr	i	700			internal	0
@@ -353,6 +368,7 @@ lscrlf	i	1			internal	0
 lsctake	f	0.3			internal	0
 lsgate	i	1			internal	0
 lshold	i	1			internal	0
+lsholdhostmax	f	600			internal	0
 lsholdwait	f	120			internal	0
 lshostcap	f	90			internal	0
 lshostskip	i	1			internal	0
@@ -408,6 +424,7 @@ n7sv	i	1			internal	0
 n7wait	i	5			internal	0
 natadopt_kept	i	1			internal	0
 natbroff	i	0			internal	0
+natclir	i	18000			internal	0
 natcloak	i	1			internal	0
 natcopy	i	1			internal	0
 natcover	i	1			internal	0
@@ -444,6 +461,7 @@ natkinpin	i	1			internal	0
 natkinreq	i	1			internal	0
 natkinstop	i	0			internal	0
 natlegs	i	0			dev	0
+natlistgap	f	0.25			internal	0
 natloco	i	1			internal	0
 natlocofl	i	1			internal	0
 natlocoprm	i	1			internal	0
@@ -488,6 +506,7 @@ ndlos	i	1			internal	0
 ndlosr	f	12000			internal	0
 netbin	i	1			user	1
 netdx	f	0			dev	0
+neteoswait	f	30			internal	0
 netfiles	i	0			dev	0
 netlisten	i	0			user	0
 netlocal	i	0			internal	0
@@ -552,9 +571,21 @@ paaddbo	f	0.25			internal	0
 paaddslot	s	ContextualSlot			internal	0
 paaimdef	i	1			internal	0
 paaimmv	i	1			internal	0
+paart	i	1			internal	0
+paartaudio	i	1			internal	0
+paartmode	s	dalin			internal	0
+paartp	f	0			internal	0
+paartr	f	0			internal	0
+paartsock	s	jnt_item			internal	0
+paartw	f	0			internal	0
+paartx	f	0			internal	0
+paarty	f	0			internal	0
+paartz	f	0			internal	0
 pabarm	i	1			internal	0
 pabdet	i	1			internal	0
 pabh	i	0			internal	0
+pabhloco	i	1			internal	0
+pabhsquat	i	0			internal	0
 pablendearly	i	1			internal	0
 pablendin	f	0.2			internal	0
 pablendout	f	0.25			internal	0
@@ -567,6 +598,7 @@ pabx	f	7			internal	0
 paby	f	0			internal	0
 pabz	f	-5			internal	0
 pacmax	f	3.5			internal	0
+pacustom	i	1			internal	0
 pacwalk	i	0			internal	0
 pacwin	f	2			internal	0
 padet	i	1			internal	0
@@ -587,6 +619,7 @@ padetz	f	0			internal	0
 paeqt	f	0.8			internal	0
 paequip	i	1			internal	0
 pafall	i	1			internal	0
+pafallhold	f	0.12			internal	0
 paguitar	i	1			internal	0
 pahit	i	1			internal	0
 pahitbi	f	0.1			internal	0
@@ -636,7 +669,10 @@ palt	i	1			internal	0
 palthold	i	1			internal	0
 pamaxr	f	1.25			internal	0
 paml	i	1			internal	0
+papda	i	1			internal	0
 papt	i	1			internal	0
+paptov	i	1			internal	0
+paptovprof	s	upper_body_blend_mask			internal	0
 parl	i	1			internal	0
 paro	i	1			internal	0
 paroarm	i	0			internal	0
@@ -650,6 +686,7 @@ parosampt	f	1.5			internal	0
 parosock	i	1			internal	0
 pashbi	f	-1			internal	0
 pashbo	f	-1			internal	0
+pashcancel	i	1			internal	0
 pashdiag	i	0			dev	0
 pashdiagn	i	0			internal	0
 pashdiagnd	f	1			internal	0
@@ -702,7 +739,7 @@ pupanimfix	i	1			internal	0
 puparmor	i	1			internal	0
 pupback	i	60			internal	0
 pupcmoff	i	1			internal	0
-pupfar	i	10500			internal	0
+pupfar	i	11500			internal	0
 pupfeet	i	1			internal	0
 pupfix	i	1			internal	0
 pupfixcm	i	150			internal	0
@@ -919,6 +956,7 @@ repfoe	i	1			internal	0
 repsync	i	1			internal	0
 resend	i	12			internal	0
 revalidate	i	1			internal	0
+revholdsecs	f	0			user	1
 reviveextra	s				user	1
 reviveheal	i	1			user	1
 revivehp	i	30			user	1
@@ -926,8 +964,9 @@ reviveitem	i	1			user	1
 reviveradius	i	300			user	1
 revivesecs	i	3			user	1
 revmsg	i	1			internal	0
+revnative	i	1			internal	0
 revnobag	i	1			internal	0
-revwait	i	3			internal	1
+revwait	f	3.3			internal	1
 rolemute	i	1			internal	0
 rolereset	i	1			internal	0
 rolesave	i	1			internal	0
@@ -970,6 +1009,7 @@ steamdev	i	0			internal	0
 steamexitstop	i	1			internal	0
 steaminvite	i	0			internal	0
 steamjoin	i	1			internal	0
+steampeers	s				user	0
 steamtag	s	nola-dev			internal	0
 sxhsave	i	1			internal	0
 sxhsavegap	f	20			internal	0
@@ -979,6 +1019,7 @@ sxsave	i	25			internal	0
 sxscope	i	1			internal	0
 sxtries	i	3			internal	0
 sxwait	i	180			internal	0
+sxwankbps	i	256			internal	0
 sxworn	i	1			internal	0
 syncback	i	0			internal	0
 syncbackwt	i	1			internal	0
@@ -991,12 +1032,16 @@ taball	i	1			dev	0
 taken	i	1			internal	1
 takenown	i	1			internal	1
 testgod	i	0			internal	0
+tgtcrdrop	f	40			internal	0
+tgtcrouch	i	1			internal	0
 tgtdiag	i	0			dev	0
 tgtgod	i	1			internal	0
 tgtgodwait	i	2			internal	0
+tgthb	i	1			internal	0
 tgtnoint	i	1			internal	0
 tgtnone	i	1			internal	0
 tgtpark	i	1			internal	0
+tgtpose	i	1			internal	0
 tgtsafe	i	0			internal	0
 tgtstill	i	1			internal	0
 tgtwalk	i	1			internal	0
@@ -1030,14 +1075,16 @@ uiq	i	1			internal	0
 uiqmax	i	4			internal	0
 uitut	i	1			internal	0
 uitutwait	i	2			internal	0
+uiurgentp0	i	1			internal	0
 vaultmodsub	i	1			user	1
-vaultmodsub_deny	s	PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C			user	1
+vaultmodsub_deny	s	PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C			user	1
 velwrite	i	0			internal	0
 vendmir	i	1			internal	1
 vendone	i	1			internal	1
 vendr	i	4000			internal	0
 vendtr	i	1500			internal	0
 vendtrade	i	1			internal	0
+wirechk	i	1			internal	0
 wpkg	i	1			internal	0
 wpkgwait	i	180			internal	0
 wsaim	i	1			internal	0
@@ -1054,7 +1101,7 @@ wsplicewait	i	120			internal	0
 wsply	i	2			internal	0
 wsplynmax	i	8			internal	0
 wspos	i	1			internal	0
-wsr	i	6000			internal	0
+wsr	i	11000			internal	0
 wsretry	f	1.2			internal	0
 wstraim	f	3000			internal	0
 wstrdir	i	1			internal	0

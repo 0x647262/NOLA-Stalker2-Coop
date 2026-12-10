@@ -7,7 +7,8 @@ namespace lg = m01::lg;
 namespace ro = m01::ro;
 
 static int fails = 0;
-static double g_ro = 1, g_fist = 1, g_det = 1, g_barm = 1, g_bdet = 1;
+static double g_ro = 1, g_fist = 1, g_det = 1, g_barm = 1, g_bdet = 1, g_art = 1;
+static std::string g_artmode = "dalin";
 static double fl(const char *k, double d)
 {
     return std::strcmp(k, "pabdet") == 0     ? g_bdet
@@ -15,7 +16,12 @@ static double fl(const char *k, double d)
            : std::strcmp(k, "paro") == 0     ? g_ro
            : std::strcmp(k, "parofist") == 0 ? g_fist
            : std::strcmp(k, "parodet") == 0  ? g_det
+           : std::strcmp(k, "paart") == 0    ? g_art
                                              : d;
+}
+static std::string fs(const char *k)
+{
+    return std::strcmp(k, "paartmode") == 0 ? g_artmode : std::string("nil");
 }
 static void check(bool ok, const char *what)
 {
@@ -64,7 +70,7 @@ static bool near(double a, double b)
 
 int main()
 {
-    lg::Ctx C{&fl, nullptr, nullptr};
+    lg::Ctx C{&fl, &fs, nullptr};
     const std::string pm = "/Game/_STALKER2/SkeletalMeshes/weapons/pt/pm/SK_pm.SK_pm";
     const std::string knife = "/Game/_STALKER2/SkeletalMeshes/weapons/knifes/knife/SK_knife.SK_knife";
     const std::string bolt = "/Game/_STALKER2/SkeletalMeshes/weapons/bolt/SK_bolt.SK_bolt";
@@ -367,6 +373,25 @@ int main()
         std::vector<ro::Tf> old = run(true, ro::fams(C, "bt", true, "idle", false, true));
         check(item_on(old, 6), "DW1 pabdet 0: old behaviour, jnt_item pulled to the right hand");
         g_bdet = 1;
+    }
+    {
+        check(ro::fams(C, "pt", true, "idle", false, false, true, true).empty(),
+              "PA1 art standing (artBase=true): full clip, no bone override");
+        check(ro::fams(C, "pt", true, "walk", false, false, true, false) == std::vector<std::string>{"bo"},
+              "PA1 art walking (artBase=false): bo right-palm override alone even with pt+det");
+        g_artmode = "echo";
+        check(ro::fams(C, "pt", true, "walk", false, false, true, false) == std::vector<std::string>{"de"},
+              "PA1 art walking paartmode=echo: de override alone");
+        g_artmode = "dalin";
+        check(ro::fams(C, "pt", true, "acrl", true, false, true, false).empty() &&
+                  ro::fams(C, "pt", true, "ladder", false, false, true, false).empty() &&
+                  ro::fams(C, "pt", true, "fall", false, false, true, false).empty(),
+              "PA1 art action/ladder/fall: no bone override");
+        g_art = 0;
+        auto dis = ro::fams(C, "pt", true, "walk", false, false, true, false);
+        check(dis.size() == 2 && has(dis, "pt") && has(dis, "de"),
+              "PA1 paart=0 falls back to normal pt+det overrides");
+        g_art = 1;
     }
     std::printf(fails ? "ro: %d FAIL\n" : "ro: all ok\n", fails);
     return fails ? 1 : 0;

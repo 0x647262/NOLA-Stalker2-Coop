@@ -1,5 +1,5 @@
 TICK 1
-LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=20
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
 TICK 2
 CALL AN1.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0 dist_cm=10

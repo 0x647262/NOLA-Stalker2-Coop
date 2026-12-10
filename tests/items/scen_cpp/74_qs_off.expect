@@ -18,7 +18,6 @@ h LOG items.taken_add key=lsc@AB12;A012Ax5 total=2
 h LOG loot.ls_canon act=will_sync sid=AB12 list=A012Ax5
 h LOG loot.ls_loaded count=1 total=1
 c1 LOG items.taken_add key=lsc@AB12;A012Ax5 total=2
-c1 LOG items.taken_sync count=1 total=2
 MARK t=c1-took
 c1 LOG items.lock_rel key=BP_Box_C@520,30,1
 c1 LOG items.taken_add key=ctake@AB12;c1001;A012Ax3 total=3
@@ -26,6 +25,7 @@ c1 LOG items.ptake_take sid=AB12 items=A012Ax3
 h LOG items.mc_rel kind=container pid=1 key=BP_Box_C@520,30,1 held_s=1.5
 h LOG items.taken_add key=ctake@AB12;c1001;A012Ax3 total=3
 h LOG items.taken_sync count=1 total=3
+c1 LOG items.taken_sync count=1 total=3
 h LOG loot.ls_cont_load ok=1 file=s2u_contk.tsv conts=1
 c1 LOG loot.ls_canon act=already_match sid=AB12 list=A012Ax5
 c1 LOG loot.ls_loaded count=1 total=1

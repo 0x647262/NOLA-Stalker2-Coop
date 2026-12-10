@@ -1,4 +1,5 @@
 #include "s2m_lshold_logic.h"
+#include "s2m_loadscreen_logic.h"
 #include <limits>
 #include <string>
 #include "s2m_solo_logic.h"
@@ -178,6 +179,33 @@ int main()
     check(lsh::step(121, 0, 120, 120, 20) == lsh::Step::timeout, "past lsholdwait: timeout");
     check(lsh::step(30, 0, 120, 5, 20) == lsh::Step::silent, "host silent 25 s: release");
 
+    // Round 6 #13: host_wait_base pauses lsholdwait while Host is loading/held (slow SSD) up to hostMax
+    {
+        double wb = 100.0;
+        wb = lsh::host_wait_base(250.0, 100.0, wb, true, 600.0);
+        check(wb == 250.0 && lsh::step(250.0, wb, 120.0, 250.0, 20.0) == lsh::Step::wait,
+              "R6-#13: slow host load (150s > 120s lsholdwait) pauses waitBase while Hw::loading");
+        wb = lsh::host_wait_base(260.0, 100.0, wb, false, 600.0);
+        check(wb == 250.0 && lsh::step(369.0, wb, 120.0, 369.0, 20.0) == lsh::Step::wait,
+              "R6-#13: after host finishes loading, client gets full 120s lsholdwait window");
+        check(lsh::step(371.0, wb, 120.0, 371.0, 20.0) == lsh::Step::timeout,
+              "R6-#13: timeout triggers once 120s elapses after host stopped loading");
+        wb = lsh::host_wait_base(750.0, 100.0, wb, true, 600.0);
+        check(wb == 250.0, "R6-#13: hostMax cap stops advancing waitBase if host stuck loading > 600s");
+    }
+    {
+        // A3-#1: control packets keep rxAt fresh during slow host load
+        double wb = 100.0;
+        double rxAt = 100.0;
+        for (double t = 110.0; t <= 260.0; t += 10.0)
+        {
+            wb = lsh::host_wait_base(t, 100.0, wb, true, 600.0);
+            rxAt = t; // T_ROSTER / T_PEER keepalive advances rxAt
+            check(lsh::step(t, wb, 120.0, rxAt, 20.0) == lsh::Step::wait,
+                  "A3-#1: slow host load stays in Step::wait when rxAt advances");
+        }
+    }
+
     lsh::Ap a = lsh::parse_ap("#S2CA 1 abc123\nW\tabc123\n3\tq_a\n2\tq_b\n");
     check(a.stamped && a.cid && *a.cid == "abc123" && a.w && *a.w == "abc123" && a.n == 5,
           "stamped record with campaign");
@@ -194,6 +222,25 @@ int main()
     lsh::Ap e = lsh::parse_ap("#S2CA 1 abc123\n7\tq_a\n");
     check(lsh::is_other(e, "abc123", 1) && !lsh::is_other(e, "abc123", 0),
           "no W line: other only with cswc (as n7boot)");
+    {
+        // Round 11.1: NOLA_CDC1 client_applied.txt is s2m_wpkg::build_ap(env quest_log, kh, cid), so Host quest
+        // catchup sees every historical event as applied (cli_n == kh) instead of replaying them.
+        std::string qlog;
+        for (int i = 0; i < 3302; ++i)
+            qlog += std::to_string(i + 1) + ".5\t" + (i % 3 == 0 ? "dlg_a" : "tp_b") + "\r\n";
+        int have = 0;
+        std::string ap = s2m_wpkg::build_ap(qlog, 3302, "camp1", have);
+        lsh::Ap pa = lsh::parse_ap(ap);
+        check(have == 3302 && pa.stamped && pa.cid && *pa.cid == "camp1" && pa.n == 3302 &&
+                  !lsh::is_other(pa, "camp1", 1),
+              "11.1 cdc ap: 3302-event quest_log gives n == kh, same campaign");
+        int haveCap = 0;
+        lsh::Ap pc = lsh::parse_ap(s2m_wpkg::build_ap(qlog, 100, "camp1", haveCap));
+        check(haveCap == 100 && pc.n == 100, "11.1 cdc ap: events past kh are not counted");
+        int haveNone = 0;
+        lsh::Ap pn = lsh::parse_ap(s2m_wpkg::build_ap("", 0, "", haveNone));
+        check(haveNone == 0 && pn.stamped && pn.n == 0, "11.1 cdc ap: empty log + kh 0 stays a stamped empty record");
+    }
     std::string wid = s2m_wpkg::world_id(lsh::epoch_ms());
     std::printf("     world request id now: %s\n", wid.c_str());
     check(wid.size() == 14 && s2m_wpkg::is_world_id(wid),
@@ -506,6 +553,47 @@ int main()
             out = lsh::decide_spawn_pos(g);
             check(out.hasPos && std::string(out.src) == "host_live", "A1#1 negative maxDzCm forces host_live");
         }
+    }
+
+    // R7.1: lshold holds take_pkg() on Hw::loading / Hw::held, never on Hw::none (maxclients=1) or Hw::up
+    {
+        check(lsx::host_ok(lsx::Hw::none) && !lsx::host_loading(lsx::Hw::none),
+              "R7.1: Hw::none (maxclients=1 / no roster) never holds take_pkg");
+        check(lsx::host_ok(lsx::Hw::up) && !lsx::host_loading(lsx::Hw::up), "R7.1: Hw::up allows take_pkg");
+        check(!lsx::host_ok(lsx::Hw::loading) && lsx::host_loading(lsx::Hw::loading),
+              "R7.1: Hw::loading holds take_pkg even when pkg state=ready");
+        check(!lsx::host_ok(lsx::Hw::held) && lsx::host_loading(lsx::Hw::held),
+              "R7.1: Hw::held holds take_pkg even when pkg state=ready");
+        double wb = lsh::host_wait_base(180.0, 100.0, 100.0, lsx::host_loading(lsx::Hw::held), 600.0);
+        check(wb == 180.0 && lsh::step(180.0, wb, 120.0, 180.0, 20.0) == lsh::Step::wait,
+              "R7.1: host_wait_base extends lsholdwait while host_loading(Hw::held)");
+    }
+
+    // L5: the tick runs the engine save deserialize on the GameThread (~6.1 s in the 12:44:00.454 join), so
+    // the hold must stay single-shot and the mod must keep reporting "busy" for the whole deserialize.
+    {
+        using lsh::Kind;
+        check(lsh::next_kind(lsh::TickIn{false, false, 0}) == Kind::idle, "L5: no hold ticks the join tracking only");
+        check(lsh::next_kind(lsh::TickIn{false, true, 1}) == Kind::idle,
+              "L5: a released hold never resumes again even with a published job");
+        check(lsh::next_kind(lsh::TickIn{true, false, 0}) == Kind::hold, "L5: holding without a worker polls the host");
+        check(lsh::next_kind(lsh::TickIn{true, true, 0}) == Kind::spliceWait, "L5: worker running keeps the hold parked");
+        check(lsh::next_kind(lsh::TickIn{true, true, 1}) == Kind::spliceReady, "L5: spliced save is applied exactly once");
+        check(lsh::next_kind(lsh::TickIn{true, true, 2}) == Kind::spliceFail, "L5: failed splice releases the own save");
+        check(lsh::next_kind(lsh::TickIn{true, true, -3}) == Kind::spliceFail, "L5: any non-1 job state is a failure");
+
+        check(!lsh::busy(lsh::BusyIn{false, false}), "L5: idle client is not busy");
+        check(lsh::busy(lsh::BusyIn{true, false}), "L5: holding the join load is busy");
+        check(lsh::busy(lsh::BusyIn{false, true}),
+              "L5: the engine deserialize right after release is still busy (watchdog loading gate, no bogus hang)");
+        check(lsh::busy(lsh::BusyIn{true, true}), "L5: hold plus deserialize is busy");
+
+        check(lsh::fits_in_place((const void *)0x1000, 4096, 4096), "L5: payload equal to the engine buffer fits");
+        check(lsh::fits_in_place((const void *)0x1000, 4096, 1), "L5: small payload fits");
+        check(!lsh::fits_in_place((const void *)0x1000, 4096, 4097), "L5: payload past the engine buffer is not installed");
+        check(!lsh::fits_in_place(nullptr, 4096, 16), "L5: no engine buffer means no in-place install");
+        check(!lsh::fits_in_place((const void *)0x1000, 0, 16), "L5: zero capacity means no in-place install");
+        check(!lsh::fits_in_place((const void *)0x1000, 10, 0), "L5: empty payload is not installed");
     }
 
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);

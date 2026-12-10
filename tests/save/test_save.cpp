@@ -1,4 +1,8 @@
 #include "s2m_save.h"
+#include "nola_fastcdc.h"
+#include "s2m_lshold_logic.h"
+#include "s2m_vault.h"
+#include "s2m_vault_meta.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +16,28 @@
 
 namespace fs = std::filesystem;
 using namespace s2m_save;
+
+namespace
+{
+struct TimelineStub
+{
+    int calls = 0;
+    std::string cid;
+    int kh = -1;
+    bool busy = false;
+} g_tlStub;
+} // namespace
+
+namespace s2m_vault
+{
+void host_set_timeline(const std::string &cid, int kh, bool loadBusy)
+{
+    ++g_tlStub.calls;
+    g_tlStub.cid = cid;
+    g_tlStub.kh = kh;
+    g_tlStub.busy = loadBusy;
+}
+} // namespace s2m_vault
 
 static std::string unesc(const std::string &s)
 {
@@ -140,6 +166,7 @@ struct World : Env
     int wpTakeKh = -1, wpTakeHs = -1;
     std::string wpTakeCid;
     long long wpTakeSz = 100;
+    bool hostUp = true;
 
     std::string mask(std::string s)
     {
@@ -311,8 +338,10 @@ struct World : Env
     }
 
     std::string sxHostSt = "ok";
+    std::vector<int> sxHostArgs;
     std::string sxHost(int k) override
     {
+        sxHostArgs.push_back(k);
         stub("sxHost " + std::to_string(k) + (sxHostSt == "ok" ? std::string() : " -> " + sxHostSt));
         if (sxHostSt.rfind("recusado:", 0) == 0)
             return "refused:" + sxHostSt.substr(9);
@@ -663,6 +692,10 @@ struct World : Env
     void emSaveEnd(const char *) override
     {
         ++emSaveEndN;
+    }
+    bool lsHostUp() const override
+    {
+        return hostUp;
     }
     void leashSet(const std::string &name, double m, double secs, const std::string &why, bool hard) override
     {
@@ -1216,11 +1249,11 @@ static int runUnitTests()
         chk(pares.find(G2) != std::string::npos, "A2-#11f: svPollPendingRec finished recording G2 into n7sv_pares.txt");
     }
 
-    // 7. Round 5 Component 2b: n7Follow() under hostinvsave=1 defers on HLD pending, then hl > N.hl follows (even on
-    // same gen)
+    // 7. Round 6 Item #13: n7Early() under hostinvsave=1 triggers hostinvFollow("host_load_early") immediately,
+    // prevents premature n7Follow qdiv, and avoids duplicate reload when hl > N.hl arrives
     {
         std::ostringstream sink;
-        World w = makeWorld("t7_hostinv_hld_defer", sink);
+        World w = makeWorld("t7_hostinv_hld_immediate", sink);
         w.flags["hostinvsave"] = 1;
         w.flags["n7early"] = 1;
         rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
@@ -1233,27 +1266,41 @@ static int runUnitTests()
         tick100(); // init session (hl=1, g=5)
         w.t += 1.0;
         tick100(); // baseline hldSeen=1
-        // Host begins reload -> HLD seq increments to 2 -> sets N.hldPendingAt
+        // Host begins reload -> HLD seq increments to 2 -> immediately triggers hostinvFollow("host_load_early")
         w.t += 1.0;
         w.parts["HLD"] = "2,3," + G2;
         tick100();
-        chk(sink.str().find("save.early act=defer why=hostinvsave") != std::string::npos,
-            "R5-2b.1a: n7Early defers and arms hldPendingAt under hostinvsave=1");
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.early act=follow why=hostinvsave save=") != std::string::npos &&
+                sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load_early") != std::string::npos,
+            "R6-13.1a: n7Early under hostinvsave=1 fires hostinvFollow immediately on HLD");
 
-        // Premature qdiv triggers n7Follow() while HLD is pending -> must defer, NEVER lock N.stage="load"
+        // Premature qdiv triggers n7Follow() while early load is in flight -> must defer, NEVER lock N.stage="load"
         w.t += 1.0;
         n7Follow();
-        chk(n7Idle() && w.loadLastSaveN == 0 && w.lsholdRearmN == 0 &&
+        chk(n7Idle() && w.loadLastSaveN == 1 && w.lsholdRearmN == 1 &&
                 sink.str().find("save.follow act=defer why=hostinvsave_hld_pending") != std::string::npos,
-            "R5-2b.1b: n7Follow defers while HLD pending and keeps N.stage idle");
+            "R6-13.1b: n7Follow defers while early HLD load is pending and keeps N.stage idle");
 
-        // Subsequent hl > N.hl with SAME gen (g=5, no_step_loss) must still follow via lsholdRearm + loadLastSave!
-        w.t += 5.0;
-        w.parts["B"] = "5,3," + CID + ",2,0,3,abc";
+        // Host double-loads (HLD seq=3) while Client is parked in lsholdBusy -> rearms N.early without calling
+        // loadLastSave again
+        w.lsholdBusyFlag = true;
+        w.t += 1.0;
+        w.parts["HLD"] = "3,4," + G1;
         tick100();
         chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
-                sink.str().find("save.host_load act=lshold_rearm ok=1 why=host_load hl=2") != std::string::npos,
-            "R5-2b.2: hl > N.hl under hostinvsave=1 follows even when N.g == g (no_step_loss)");
+                sink.str().find("save.early act=rearm why=hostinvsave_in_flight") != std::string::npos,
+            "R6-13.1c: Host double-load while lsholdBusy rearms early state without duplicate loadLastSave");
+
+        // Subsequent hl > N.hl arrives (matching seq=3 kh=4, even with SAME gen g=5) -> must NOT trigger a second
+        // reload!
+        w.t += 5.0;
+        w.parts["B"] = "5,4," + CID + ",2,0,4,abc";
+        tick100();
+        w.lsholdBusyFlag = false;
+        chk(w.lsholdRearmN == 1 && w.loadLastSaveN == 1 &&
+                sink.str().find("save.early act=matched hl=2 kh=4") != std::string::npos,
+            "R6-13.1d: hl > N.hl after early HLD load matches without triggering a second reload");
     }
 
     // 8. Round 5 Component 2b: n7Follow() with no HLD pending under hostinvsave=1 runs lsholdRearm + loadLastSave (not
@@ -1553,7 +1600,7 @@ static int runUnitTests()
         chk(w.loadLastSaveN == 1 && w.lsholdRearmN == 1 && cdCount == 3,
             "R5.1-2c: 4 consecutive hostinvFollow('qdiv') calls run loadLastSave once and skip 3 via load_cooldown");
 
-        // 4) Pawn unload + return clears cooldown via n7Client() tick
+        // 4) Pawn unload+return clears cooldown via n7Client() tick
         w.pw = 0;
         tick100();   // hostinvSawUnload = true
         w.pw = 1000; // even recycled pointer!
@@ -1562,6 +1609,440 @@ static int runUnitTests()
         n7Follow();
         chk(w.loadLastSaveN == 2 && w.lsholdRearmN == 2,
             "R5.1-2d: pawn unload+return clears hostinvLoadAt cooldown so subsequent load proceeds");
+    }
+
+    // 17. Round 6 Item #12/#13: n7Host() keeps s2m_vault::host_set_timeline updated and refuses sxHost on curLb tick
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t17_r6_host_timeline_and_epoch", sink);
+        w.host = true;
+        w.wpAsync = true;
+        w.wpPollDone = false;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.pw = 100;
+        w.kh = 4;
+        w.gen = 10;
+        w.loadN = 1;
+        rawWrite(w.root / "B" / "quest_log.id", CID + "\n");
+        g_tlStub = TimelineStub{};
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // N.pend armed -> busy=true, cid=CID, kh=-1
+        chk(g_tlStub.calls >= 1 && g_tlStub.cid == CID && g_tlStub.kh == -1 && g_tlStub.busy,
+            "R6-12a: host_set_timeline receives cid and busy=true while N.pend is active");
+
+        w.t += 12.0;
+        tick100(); // settles -> starts async wpFreezeStart -> wpFreezing=true, kh=4, busy=true
+        chk(g_tlStub.cid == CID && g_tlStub.kh == 4 && g_tlStub.busy,
+            "R6-12b: host_set_timeline updates kh=4 while wpFreezing=true");
+
+        w.wpPollDone = true;
+        w.t += 1.0;
+        tick100(); // freeze finishes -> busy=false
+        chk(g_tlStub.cid == CID && g_tlStub.kh == 4 && !g_tlStub.busy,
+            "R6-12c: host_set_timeline clears busy=false once wpFreeze completes");
+
+        // Now loadBegins increments on old pawn -> sxHost MUST receive kh=-1 on that exact tick & timeline busy=true
+        w.sxHostArgs.clear();
+        w.loadN = 2;
+        w.t += 1.0;
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1 && g_tlStub.busy,
+            "R6-13.2: curLb > hldReloadSeq forces sxHost(-1) on the exact same tick and marks timeline busy=true");
+    }
+
+    // 18. Audit 3 #4: n7HL() sets N.sxLd = true and calls E->sxHost(-1) when sxjoin=1 before returning #HLD
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t18_a3_4_n7hl_sxhost", sink);
+        w.host = true;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.flags["n7early"] = 1;
+        w.pw = 100;
+        w.kh = 5;
+        w.loadN = 1;
+        w.loadGuid = G1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // arm N.pend
+        w.t += 12.0;
+        tick100(); // host_ready
+        w.wpAsync = true;
+        w.wpPollDone = true;
+        w.t += 12.0;
+        // Baseline n7HL at loadN=1
+        std::string h0 = n7HL();
+        chk(h0.rfind("1,", 0) == 0, "A3-#4a: baseline n7HL reflects loadN=1");
+        w.sxHostArgs.clear();
+        w.loadN = 2;
+        w.loadGuid = G2;
+        std::string h1 = n7HL();
+        chk(h1.rfind("2,", 0) == 0 && !w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "A3-#4b: n7HL immediately calls E->sxHost(-1) when loadBegins increments");
+    }
+
+    // 19. Audit 3 #5: n7Early rearmed + !inFlight forces hostinvFollow on hl > N.hl and clears N.dieGo
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t19_a3_5_rearmed_early", sink);
+        w.flags["hostinvsave"] = 1;
+        w.flags["n7early"] = 1;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        w.parts["HLD"] = "1,3," + G1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // hl=1
+        w.t += 1.0;
+        tick100(); // hldSeen=1
+        // Client starts a normal host_load at t=2 (hl=2)
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",2,0,3,abc";
+        tick100();
+        chk(w.loadLastSaveN == 1, "A3-#5a: initial hl=2 loadLastSave fired");
+        // While loadRecent is true, HLD=2 arrives -> act=rearm (skipped reload!)
+        w.t += 1.0;
+        w.parts["HLD"] = "2,3," + G2;
+        tick100();
+        chk(w.loadLastSaveN == 1 &&
+                sink.str().find("save.early act=rearm why=hostinvsave_in_flight") != std::string::npos,
+            "A3-#5b: HLD while loadRecent rearms without loading");
+        // Client finishes the hl=2 load (new pawn) -> clears hostinvLoadAt (inFlight=false), and dieGo armed
+        w.t += 1.0;
+        w.pw = 200;
+        n7DieFollow();
+        tick100();
+        // Now hl=3 arrives with SAME kh=3 as rearmed HLD -> must force hostinvFollow and clear dieGo!
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",3,0,3,abc";
+        tick100();
+        chk(w.loadLastSaveN == 2 && w.lsholdRearmN == 2 &&
+                sink.str().find("save.early act=retry_hostinv hl=3 kh=3 early_kh=3 why=rearmed") != std::string::npos,
+            "A3-#5c: rearmed early with !inFlight forces hostinvFollow even when kh == e.kh");
+        // Verify dieGo was cleared by arming n7DieFollow again -> must log save.die act=arm
+        sink.str("");
+        n7DieFollow();
+        chk(sink.str().find("save.die act=arm") != std::string::npos,
+            "A3-#5d: N.dieGo was cleared on hl > N.hl && N.early branch");
+    }
+
+    // 20. Audit 3 #6: syncHostTimeline not stuck busy when wpkg=0 || sxjoin=0, and calls vaultHostLoad directly
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t20_a3_6_wpkg_off_timeline", sink);
+        w.host = true;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 0;
+        w.flags["sxjoin"] = 0;
+        w.pw = 100;
+        w.kh = 4;
+        w.loadN = 1;
+        w.loadGuid = G1;
+        g_tlStub = TimelineStub{};
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // arms N.pend -> busy=true
+        chk(g_tlStub.busy, "A3-#6a: timeline busy=true while N.pend active");
+        w.t += 12.0;
+        tick100(); // resolves N.pend with wpkg=0, sxjoin=0 -> calls vaultHostLoad directly and busy=false
+        chk(w.vaultLoadN == 1 && !g_tlStub.busy,
+            "A3-#6b: wpkg=0/sxjoin=0 calls vaultHostLoad directly and timeline clears busy=false");
+    }
+
+    // 21. Audit 3 #7: hostinvPendPoll clears N.hostinvPendAt unconditionally after 15s timeout even if loadLastSave
+    // fails
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t21_a3_7_pend_timeout_clear", sink);
+        w.flags["hostinvsave"] = 1;
+        w.loadOk = false; // make loadLastSave fail!
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",1,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // hl=1
+        w.t += 1.0;
+        w.parts["B"] = "5,3," + CID + ",2,0,3,abc"; // hl=2, no local save -> pre_autosave arms hostinvPendAt
+        tick100();
+        chk(sink.str().find("save.host_load act=pre_autosave ok=1") != std::string::npos,
+            "A3-#7a: pre_autosave armed hostinvPendAt");
+        w.t += 16.0;
+        tick100(); // 15s timeout fires, hostinvExecLoad fails (w.loadOk=false)
+        chk(w.loadLastSaveN == 1 && sink.str().find("save.host_load act=pre_autosave_timeout") != std::string::npos,
+            "A3-#7b: 15s timeout fires once");
+        sink.str("");
+        w.t += 1.0;
+        tick100(); // must NOT re-trigger pre_autosave_timeout!
+        chk(w.loadLastSaveN == 1 && sink.str().find("pre_autosave_timeout") == std::string::npos,
+            "A3-#7c: hostinvPendAt cleared unconditionally so timeout does not spam");
+    }
+
+    // 22. R7.1: lsHostUp() gates E->sxHost while N.pend/vaultHostLoad still advance, !valid(pw) forces -1,
+    // and host_session_end() clears N.addr/N.kh/N.pend/N.sxLd and calls E->sxHost(-1).
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t22_r7_1_host_up_and_session_end", sink);
+        w.host = true;
+        w.hostUp = false;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.pw = 100;
+        w.kh = 7;
+        w.loadN = 1;
+        w.loadGuid = G1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        w.wpAsync = true;
+        w.wpPollDone = true;
+        tick100(); // arms N.pend
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1, "R7.1a: sxHost(-1) while N.pend active");
+        w.t += 12.0;
+        w.sxHostArgs.clear();
+        tick100(); // resolves N.pend -> starts wpFreezeBegin (completes synchronously with wpPollDone)
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "R7.1b: sxHost(-1) even on N.pend resolution when lsHostUp=false");
+        w.t += 1.0;
+        w.sxHostArgs.clear();
+        tick100(); // wpFreezeFinish ran -> vaultHostLoad ran & N.sxLd=false, STILL lsHostUp=false!
+        chk(w.vaultLoadN == 1 && !w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "R7.1c: vaultHostLoad still prepared in background while sxHost remains gated at -1 until lsHostUp=true");
+        w.hostUp = true;
+        w.t += 1.0;
+        w.sxHostArgs.clear();
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == 7,
+            "R7.1d: once lsHostUp=true, sxHost immediately receives *N.kh (7)");
+        // Losing pawn immediately forces sxHost(-1) on the exact tick !valid(pw)
+        w.pw = 0;
+        w.t += 1.0;
+        w.sxHostArgs.clear();
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "R7.1e: !valid(pw) immediately passes -1 to sxHost on that tick");
+        // Restore pawn and test host_session_end() clearing N.addr / N.kh / N.pend / N.sxLd
+        w.pw = 100;
+        w.t += 0.2;
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == 7, "R7.1f: pawn recovered -> sxHost(7) active");
+        w.sxHostArgs.clear();
+        host_session_end();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "R7.1g: host_session_end() immediately calls E->sxHost(-1)");
+        // Subsequent session with same pawn address must treat it as fresh N.pend (no leaked N.kh=7!)
+        w.kh = 12;
+        w.t += 1.0;
+        w.sxHostArgs.clear();
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == -1,
+            "R7.1h: after host_session_end(), same pawn address re-arms N.pend and refuses old N.kh");
+        w.t += 12.0;
+        w.sxHostArgs.clear();
+        tick100();
+        w.t += 1.0;
+        w.sxHostArgs.clear();
+        tick100();
+        chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() == 12, "R7.1i: new session settles with new N.kh=12");
+    }
+
+    // Track 11E: Clean-Sheet Save & Vault Phases 0-2 unit tests
+    {
+        // 1. nola_tlv round-trip, unknown tag forward-compat skip, and XXH64 tamper rejection
+        s2m_vault::meta::EnvEnvelope env;
+        env.header.hguid = "0123456789ABCDEF0123456789ABCDEF";
+        env.header.cid = "camp11";
+        env.header.kh = 42;
+        env.header.pak_sig = "sig_abc";
+        env.header.host_ckey = "hostkey001";
+        env.world.quest_log = "q1\nq2\n";
+        env.world.dobj_broken = {"Bench_1", "Crate_2"};
+        s2m_vault::meta::EnvPlayer pl;
+        pl.ckey = "cli123";
+        pl.hp = 88.5f;
+        pl.radiation = 0.25f;
+        pl.bleeding = 0.1f;
+        pl.hunger = 12.0f;
+        pl.sleepiness = 5.0f;
+        pl.thirst = 3.0f;
+        pl.money = 9999;
+        pl.active_hand_slot = 3;
+        pl.worn.push_back({12, 15, "Medkit"});
+        pl.pack.push_back({2, "AK74"});
+        env.players[pl.ckey] = pl;
+
+        std::vector<uint8_t> bin = s2m_vault::meta::encode_envelope(env);
+        // Append an unknown tag inside a fresh TLV frame to test forward-compat skip
+        std::span<const uint8_t> topBody;
+        std::string err;
+        chk(nola::tlv::unpack_frame(bin, topBody, nullptr, &err), "11E-tlv: unpack encoded envelope");
+        nola::tlv::Writer fwdW;
+        fwdW.write_span(0x7FE0, std::vector<uint8_t>{1, 2, 3, 4});
+        std::vector<uint8_t> combined(topBody.begin(), topBody.end());
+        combined.insert(combined.end(), fwdW.bytes().begin(), fwdW.bytes().end());
+        std::vector<uint8_t> fwdBin = nola::tlv::pack_frame(combined);
+
+        s2m_vault::meta::EnvEnvelope dec;
+        chk(s2m_vault::meta::decode_envelope(fwdBin, dec, &err) && dec.header.kh == 42 &&
+                dec.world.dobj_broken.size() == 2 && dec.players["cli123"].worn.size() == 1 &&
+                dec.players["cli123"].worn[0].stack_count == 15 && dec.players["cli123"].active_hand_slot == 3,
+            "11E-tlv: round-trip preserves quickslot stack_count=15, hand slot, dobj_broken & skips unknown tags");
+
+        fwdBin[fwdBin.size() - 1] ^= 0x55;
+        chk(!s2m_vault::meta::decode_envelope(fwdBin, dec, &err) && err == "bad_xxh64",
+            "11E-tlv: XXH64 rejects tampered frame");
+
+        // 2. FastCDC delta test: 22 MB synthetic save, insert 37 bytes near start -> < 3% literal & bit-exact rebuild
+        const size_t k22Mb = 22u * 1024u * 1024u;
+        std::vector<uint8_t> baseBuf(k22Mb);
+        uint64_t rng = 0x123456789ABCDEF0ULL;
+        for (size_t i = 0; i < k22Mb; i += 8)
+        {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            uint64_t v = rng * 0x2545F4914F6CDD1DULL;
+            size_t rem = std::min<size_t>(8, k22Mb - i);
+            std::memcpy(baseBuf.data() + i, &v, rem);
+        }
+        std::vector<uint8_t> targetBuf;
+        targetBuf.reserve(k22Mb + 37u);
+        targetBuf.insert(targetBuf.end(), baseBuf.begin(), baseBuf.begin() + 256);
+        for (int k = 0; k < 37; ++k)
+            targetBuf.push_back(static_cast<uint8_t>('A' + (k % 26)));
+        targetBuf.insert(targetBuf.end(), baseBuf.begin() + 256, baseBuf.end());
+
+        auto baseIdx = nola::cdc::build_index("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", baseBuf);
+        auto targetIdx = nola::cdc::build_index("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", targetBuf);
+        nola::cdc::Codec idCodec{[](const std::string &in, std::string &out, std::string &) {
+                                     out = in;
+                                     return true;
+                                 },
+                                 [](const std::string &in, uint32_t, std::string &out, std::string &) {
+                                     out = in;
+                                     return true;
+                                 }};
+        std::vector<uint8_t> dframe;
+        nola::cdc::DeltaStats dst;
+        chk(nola::cdc::encode_delta(targetIdx, &baseIdx, &idCodec, dframe, &dst, &err),
+            "11E-cdc: encode_delta 22MB succeeds");
+        const double litPct = (100.0 * static_cast<double>(dst.literalBytes)) / static_cast<double>(targetBuf.size());
+        chk(litPct < 3.0 && dst.hitChunks > 1000, "11E-cdc: 37B insert emits < 3% literal bytes");
+        std::vector<uint8_t> rebuilt;
+        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, baseIdx.hguid, &idCodec, rebuilt, &err) &&
+                rebuilt == targetBuf,
+            "11E-cdc: bit-exact 22MB reconstruction from delta");
+        std::string lowerBase = baseIdx.hguid;
+        for (char &ch : lowerBase)
+            if (ch >= 'A' && ch <= 'Z')
+                ch = static_cast<char>(ch - 'A' + 'a');
+        std::vector<uint8_t> rebuiltCase;
+        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, lowerBase, &idCodec, rebuiltCase, &err) &&
+                rebuiltCase == targetBuf,
+            "11E-cdc-case: lowercase base_hguid decodes uppercase delta base");
+
+        // 3. 5-gate 0xBF forward-compat decision
+        lsh::Gate lg{};
+        lg.flag = 1;
+        lg.sxjoin = 1;
+        lg.wpkg = 1;
+        lg.client = true;
+        lg.loadDelegate = true;
+        lg.loadBegan = true;
+        lg.code = 0;
+        lg.rawNum = 22000000;
+        lg.rawHead = 0xBF;
+        lg.relay = true;
+        lg.joined = false;
+        chk(lsh::decide(lg) == lsh::Why::hold && lsh::strip_wanted(lg, 1),
+            "11E-5gate: ver=0xBF accepted by lsh::decide and strip_wanted");
+        lg.rawHead = 0x55;
+        chk(lsh::decide(lg) == lsh::Why::badbuf && !lsh::strip_wanted(lg, 1),
+            "11E-5gate: implausible ver=0x55 rejected");
+
+        // 4. Store-aware .sav-linked GC safety
+        std::unordered_set<std::string> dataSavs = {"H_LIVE1", "H_LIVE2"};
+        std::vector<s2m_vault::meta::MetaGcEntry> metas;
+        for (int i = 1; i <= 7; ++i)
+            metas.push_back({"ORPHAN_" + std::to_string(i), static_cast<uint64_t>(100 + i)});
+        metas.push_back({"H_LIVE1", 50});
+        chk(s2m_vault::meta::select_nola_meta_gc_deletes(false, 1, dataSavs, metas, 5).empty(),
+            "11E-gc: Main Menu SaveGames (isHostStore=false) deletes 0");
+        chk(s2m_vault::meta::select_nola_meta_gc_deletes(true, 0, dataSavs, metas, 5).empty(),
+            "11E-gc: coopsaves=0 disables GC completely");
+        chk(s2m_vault::meta::select_nola_meta_gc_deletes(true, 1, {}, metas, 5).empty(),
+            "11E-gc: empty Data\\*.sav set aborts GC safely");
+        auto dels = s2m_vault::meta::select_nola_meta_gc_deletes(true, 1, dataSavs, metas, 5);
+        std::sort(dels.begin(), dels.end());
+        chk(dels.size() == 2 && dels[0] == "ORPHAN_1" && dels[1] == "ORPHAN_2",
+            "11E-gc: Host store retains matched .sav + 5 newest orphans and deletes 2 oldest orphans");
+
+        // 5. clientarchgap=90 throttle
+        World w2;
+        reset();
+        bind(&w2);
+        w2.host = false;
+        w2.flags["csave"] = 1;
+        w2.flags["clientarchgap"] = 90;
+        w2.t = 100.0;
+        qs().n7SavedAt = 80.0; // only 20s elapsed < 90s
+        vaultArchiveSave();
+        chk(qs().n7Pair.kind == Pair::none, "11E-archgap: vaultArchiveSave throttled within 90s window");
+        w2.t = 175.0; // 95s elapsed >= 90s
+        vaultArchiveSave();
+        chk(qs().n7Pair.kind == Pair::table, "11E-archgap: vaultArchiveSave fires once >= clientarchgap(90s)");
+
+        // 6. Round 11 #86 Bug 6: completed host_load_early on rollback (kh < e.kh) must NOT retry when hl advances
+        {
+            std::ostringstream sink;
+            World w = makeWorld("t_11e_early_rollback", sink);
+            w.flags["hostinvsave"] = 1;
+            w.flags["n7early"] = 1;
+            rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n5\tJ,q1,n1,go,s1\n");
+            rawWrite(w.root / "saved/STEAM/SaveGames/Data" / (G1 + ".sav"), "AAAAAAAAAAAAAAAAAAAAAAAA-one");
+            w.parts["B"] = "5,5," + CID + ",1,0,5,abc";
+            w.parts["HLD"] = "1,5," + G1;
+            reset();
+            bind(&w);
+            setLootSids({});
+            tick100(); // hl=1, kh=5
+            w.t += 1.0;
+            tick100(); // hldSeen=1
+            // Host rolls back to earlier save (kh=2 < old kh=5) -> HLD=2 triggers host_load_early
+            w.t += 1.0;
+            w.parts["HLD"] = "2,2," + G2;
+            tick100();
+            chk(w.loadLastSaveN == 1, "11E-early-rb-a: HLD=2 (kh=2) fires initial host_load_early");
+            // Client completes load -> new pawn (w.pw=200) clears hostinvLoadAt & marks Early::completed
+            w.t += 1.0;
+            w.pw = 200;
+            tick100();
+            // Host B updates to hl=2, kh=2 -> must match Early::completed WITHOUT retry_hostinv!
+            w.t += 1.0;
+            w.parts["B"] = "5,2," + CID + ",2,0,2,abc";
+            tick100();
+            chk(w.loadLastSaveN == 1 && sink.str().find("save.early act=matched hl=2 kh=2") != std::string::npos &&
+                    sink.str().find("retry_hostinv") == std::string::npos,
+                "11E-early-rb-b: completed host_load_early on rollback matches hl=2 kh=2 without duplicate reload");
+        }
     }
 
     fs::remove_all(base, ec);

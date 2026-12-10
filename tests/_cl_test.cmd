@@ -17,6 +17,8 @@ for %%F in ("%_EXE%") do set "_OBJ=%%~nF"
 if not exist "out\%_OBJ%" mkdir "out\%_OBJ%"
 set "_OPT=%NOLA_TEST_OPT%"
 if not defined _OPT set "_OPT=/O2"
+set "_MP=%NOLA_CL_MP%"
+if not defined _MP set "_MP=/MP"
 set "_ARGS="
 set "_RARGS="
 :collect
@@ -39,7 +41,7 @@ set "_RARGS=%_RARGS% "%~1""
 shift /1
 goto :collect_run
 :compile
-cl /nologo /utf-8 /std:c++latest /EHsc /W4 /MP %_OPT% /I..\..\src /Fo:out\%_OBJ%\ /Fe:%_EXE% %_ARGS% || exit /b 1
+cl /nologo /utf-8 /std:c++latest /EHsc /W4 %_MP% %_OPT% /I..\..\src /Fo:out\%_OBJ%\ /Fe:%_EXE% %_ARGS% || exit /b 1
 if "%_RUN%"=="1" (
   "%_EXE%"%_RARGS% || exit /b 1
 )

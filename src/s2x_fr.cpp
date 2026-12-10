@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "s2x.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #include "s2x_fr.h"
 #include "s2x_fr_core.h"
 #include "nola_utf.h"
@@ -43,6 +43,7 @@ double g_lastDump = -1e9;
 std::string g_lastFile;
 uint64_t g_freq = 0;
 std::wstring g_logSrc;
+bool g_logIsNola = false;
 uint64_t g_logOff = 0;
 std::mutex g_logMu;
 
@@ -193,7 +194,7 @@ void mirror_log()
         CloseHandle(in);
         return;
     }
-    std::wstring dst = g_dir + L"UE4SS.log";
+    std::wstring dst = g_dir + (g_logIsNola ? L"nola.log" : L"UE4SS.log");
     if ((uint64_t)sz.QuadPart < g_logOff)
     {
         g_logOff = 0;
@@ -273,7 +274,19 @@ bool open_ring()
     DWORD pid = GetCurrentProcessId();
     g_path = g_dir + L"fr_" + std::to_wstring(pid) + L".ring";
     if (x0::fi("dbglogcopy", 1) == 1)
-        g_logSrc = ue4ss_log();
+    {
+        std::wstring np = x0::log_file_wpath();
+        if (!np.empty())
+        {
+            g_logSrc = np;
+            g_logIsNola = true;
+        }
+        else
+        {
+            g_logSrc = ue4ss_log();
+            g_logIsNola = false;
+        }
+    }
     size_t bytes = bytes_for(cap);
     g_file = CreateFileW(g_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);

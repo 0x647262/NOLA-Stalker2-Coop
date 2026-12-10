@@ -1,5 +1,9 @@
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <algorithm>
 #include <array>
 #include <string>
@@ -9,6 +13,27 @@
 
 #include "s2x.h"
 #include "s2m_text.h"
+
+#ifdef NOLA_TEXT_EXTERN
+namespace nola_text
+{
+namespace
+{
+constexpr Row kRows[] = {
+#define X(id, en, uk, ar, cs, fr, de, it, ja, ko, pl, pt, ru, sr, zh_Hans, zh_Hant, es, tr)                            \
+    {#id, {en, uk, ar, cs, fr, de, it, ja, ko, pl, pt, ru, sr, zh_Hans, zh_Hant, es, tr}},
+#include "s2m_text_tab.inc"
+#undef X
+};
+static_assert(sizeof(kRows) / sizeof(kRows[0]) == kCount, "text table and enum out of step");
+} // namespace
+
+const Row *rows() noexcept
+{
+    return kRows;
+}
+} // namespace nola_text
+#endif
 
 namespace
 {

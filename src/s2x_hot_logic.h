@@ -233,24 +233,26 @@ inline bool slot_matches(const void *at_slot, const void *f, int idx)
 
 inline bool keep(const char *name, const std::string &v)
 {
-    if (cur_gen() <= 0)
-        return true;
     constexpr size_t kMax = 32000;
     bool whole = v.size() <= kMax;
-    std::string c = whole ? v : v.substr(0, v.rfind('\n', kMax));
+    size_t nl = whole ? 0 : v.rfind('\n', kMax);
+    std::string c = whole ? v : (nl == std::string::npos ? v.substr(0, kMax) : v.substr(0, nl));
     ::SetEnvironmentVariableA(env_name(name).c_str(), (std::to_string(cur_gen()) + "\n" + c).c_str());
     return whole;
 }
 
 inline std::string take(const char *name)
 {
+    long long cg = cur_gen();
+    if (cg <= 0)
+        return {};
     std::string n = env_name(name);
     std::string o = env_get(n);
     size_t e = o.find('\n');
     if (e == std::string_view::npos || e == 0 || e > 9 || o.find_first_not_of("0123456789") < e)
         return {};
     int64_t gen = 0;
-    if (!nola::parse_i64(std::string_view(o).substr(0, e), gen) || gen >= cur_gen())
+    if (!nola::parse_i64(std::string_view(o).substr(0, e), gen) || gen >= cg)
         return {};
     ::SetEnvironmentVariableA(n.c_str(), nullptr);
     return o.substr(e + 1);

@@ -7,10 +7,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <mutex>
 #include <random>
 
 namespace x0::in
 {
+namespace
+{
+std::mutex g_npcBinMu;
+std::string g_pendingNpcBin;
+} // namespace
+
+void set_npc_bin_blob(std::string blob)
+{
+    std::lock_guard<std::mutex> lk(g_npcBinMu);
+    g_pendingNpcBin = std::move(blob);
+}
 static bool up_az(char c)
 {
     return c >= 'A' && c <= 'Z';
@@ -602,6 +614,7 @@ bool NetRel::sess(const std::string *peer_id)
         merged_is_raw = false;
         raw.clear();
         merged.clear();
+        as_ka_at = -1e9;
     }
     return peer_id != nullptr;
 }
@@ -802,20 +815,37 @@ std::string NetRel::out(const std::string &sx, double now, const std::string &re
     }
     x1in(remote_x1, now, peer_id, peer_ok, my_nonce, hold_s, seen_s, nrdoor);
     bool known = sess(peer_id);
-    ++n;
+    std::vector<TagSpan> sx_tags;
+    bool parsed_sx = false;
+    bool has_nr = false;
+    if (known)
+    {
+        sx_tags = x1_tags(sx);
+        parsed_sx = true;
+        for (const auto &t : sx_tags)
+        {
+            if (nr_tag(t.tag, nrdoor))
+            {
+                has_nr = true;
+                break;
+            }
+        }
+    }
+    const bool need_n = has_nr || !p.empty() || (!acked && (n == 0 || now - as_ka_at >= 1.0));
+    if (need_n)
+    {
+        ++n;
+        as_ka_at = now;
+    }
     for (auto &[k, qq] : p)
         if (qq.run && !qq.done && ack >= qq.n0)
         {
             qq.done = true;
             qq.run = false;
         }
-    std::vector<TagSpan> sx_tags;
-    bool parsed_sx = false;
     std::string kbuf;
     if (known)
     {
-        sx_tags = x1_tags(sx);
-        parsed_sx = true;
         for (auto &t : sx_tags)
         {
             if (!nr_tag(t.tag, nrdoor))
@@ -883,34 +913,37 @@ std::string NetRel::out(const std::string &sx, double now, const std::string &re
             q.emplace_back(std::move(k), qo);
         }
     }
-    std::vector<std::pair<std::string, int64_t>> keepq;
-    keepq.reserve(q.size());
     std::vector<std::string> t;
     size_t len = 0;
-    bool full = false;
-    for (auto &[k, qo] : q)
+    if (peer_ok)
     {
-        auto it = p.find(k);
-        if (it == p.end() || it->second.o != qo || it->second.done)
-            continue;
-        if ((int)t.size() >= per || (!t.empty() && len + k.size() > 3000))
-            full = true;
-        if (!full)
+        std::vector<std::pair<std::string, int64_t>> keepq;
+        keepq.reserve(q.size());
+        bool full = false;
+        for (auto &[k, qo] : q)
         {
-            t.push_back(k);
-            len += k.size() + 1;
-            it->second.inc = true;
-            if (!it->second.rs)
+            auto it = p.find(k);
+            if (it == p.end() || it->second.o != qo || it->second.done)
+                continue;
+            if ((int)t.size() >= per || (!t.empty() && len + k.size() > 3000))
+                full = true;
+            if (!full)
             {
-                it->second.rs = true;
-                ++s.rs;
-                if (s.rs <= 20 && logs)
-                    logs->push_back("net.rel_resend item=" + lf_q(cut(k, 160)));
+                t.push_back(k);
+                len += k.size() + 1;
+                it->second.inc = true;
+                if (!it->second.rs)
+                {
+                    it->second.rs = true;
+                    ++s.rs;
+                    if (s.rs <= 20 && logs)
+                        logs->push_back("net.rel_resend item=" + lf_q(cut(k, 160)));
+                }
             }
+            keepq.emplace_back(std::move(k), qo);
         }
-        keepq.emplace_back(std::move(k), qo);
+        q = std::move(keepq);
     }
-    q = std::move(keepq);
     std::string outs;
     if (!q.empty())
     {
@@ -986,7 +1019,7 @@ std::string NetRel::out(const std::string &sx, double now, const std::string &re
     {
         if (qq.done)
             continue;
-        if (qq.cur_n == n || qq.inc)
+        if (peer_ok && (qq.cur_n == n || qq.inc))
         {
             if (!qq.run)
             {
@@ -1036,6 +1069,54 @@ std::string NetRel::out(const std::string &sx, double now, const std::string &re
     return outs;
 }
 
+namespace
+{
+using NetProbeFn = bool (*)(int view, double *last_rx_age, bool *sx_busy);
+std::atomic<NetProbeFn> g_netProbe{nullptr};
+using LanesProbeFn = bool (*)(int view);
+std::atomic<LanesProbeFn> g_lanesProbe{nullptr};
+
+struct PeerAux
+{
+    bool has_tick = false;
+    double last_tick = 0.0;
+};
+
+struct PeerAuxStore
+{
+    std::mutex mu;
+    std::unordered_map<const PeerMirror *, PeerAux> map;
+    static std::atomic<int> &life_state()
+    {
+        static std::atomic<int> a{0}; // 0=uninit, 1=alive, 2=destroyed
+        return a;
+    }
+    PeerAuxStore()
+    {
+        life_state().store(1, std::memory_order_release);
+    }
+    ~PeerAuxStore()
+    {
+        life_state().store(2, std::memory_order_release);
+    }
+};
+
+PeerAuxStore &peer_aux_store()
+{
+    static PeerAuxStore s;
+    return s;
+}
+
+int view_of_peer_mirror(const PeerMirror *pm)
+{
+    const Bridge &b = bridge();
+    for (int i = 0; i < kMaxClients; ++i)
+        if (&b.vw[(size_t)i].peer == pm)
+            return i;
+    return 0;
+}
+} // namespace
+
 void PeerMirror::on_bye(double now, const std::string &sid, bool real)
 {
     if (real)
@@ -1078,11 +1159,31 @@ void PeerMirror::on_local_end(double now)
 
 void PeerMirror::update(const Snap &sn, double now, double silent_s, double left_s, const std::string &my_nonce)
 {
-    bool fresh = sn.recv >= 0 && (now - sn.recv) < silent_s && !(bye_has && sn.sid == bye_sid);
+    double dt = 0.0;
+    if (PeerAuxStore::life_state().load(std::memory_order_acquire) != 2)
+    {
+        auto &ps = peer_aux_store();
+        std::lock_guard<std::mutex> lk(ps.mu);
+        PeerAux &ax = ps.map[this];
+        if (ax.has_tick)
+            dt = now - ax.last_tick;
+        ax.has_tick = true;
+        ax.last_tick = now;
+    }
+    const bool bye_hit = bye_has && sn.sid == bye_sid;
+    bool fresh = sn.recv >= 0 && (now - sn.recv) < silent_s && !bye_hit;
     if (!fresh)
     {
-        if (p.state == Peer::up)
+        if (p.state == Peer::up && !bye_hit)
         {
+            double rx_age = -1.0;
+            bool sx_busy = false;
+            NetProbeFn probe = g_netProbe.load(std::memory_order_acquire);
+            const bool probed = probe && probe(view_of_peer_mirror(this), &rx_age, &sx_busy);
+            const bool transport_alive = probed && ((rx_age >= 0.0 && rx_age < silent_s) || sx_busy);
+            const bool local_stall = (dt > silent_s * 0.5);
+            if (transport_alive || local_stall)
+                return;
             p.state = Peer::silent;
             p.silent_at = now;
         }
@@ -1284,6 +1385,8 @@ double slow_key_phase(std::string_view tag)
         return 2.7;
     if (tag == "IDS")
         return 3.9;
+    if (tag == "QO")
+        return 4.3;
     return 0.0;
 }
 
@@ -1304,8 +1407,9 @@ double slow_prod_ttl(std::string_view tag)
     // - SS intentionally excluded: shared-stash lock handshake uses io_urgent("vault") and needs full 30 Hz
     //   responsiveness without 100 ms cache lag.
     // - HLD intentionally excluded: urgent host-load-begin signal; caching delays client load-screen gating.
-    if (tag == "EV" || tag == "IDS" || tag == "B" || tag == "CL" || tag == "AL" || tag == "FH" || tag == "HM" ||
-        tag == "QD" || tag == "QF" || tag == "QH" || tag == "SB")
+    // - AR intentionally excluded: low-latency reload/action signal must not be delayed by 100 ms cache.
+    if (tag == "EV" || tag == "IDS" || tag == "QO" || tag == "B" || tag == "CL" || tag == "AL" || tag == "FH" ||
+        tag == "HM" || tag == "QD" || tag == "QF" || tag == "QH" || tag == "SB")
         return 0.100;
     return 0.0;
 }
@@ -1316,11 +1420,12 @@ bool is_slow_omit_tag(std::string_view tag)
     // - EV:  s2m_quest.cpp ignores absent EV.
     // - QB:  s2m_quest_x0.cpp + s2m_quest.cpp ignore absent QB.
     // - IDS: s2m_items_drop.inc returns immediately when IDS is absent.
+    // - QO:  s2m_world.cpp handles absent QO cleanly.
     // MH is intentionally NOT omitted because Session::outManifestDetail() already
     // self-throttles to 0.20 s bursts every 30 s, and #MH is first dropped under MTU pressure.
     // QI is intentionally NOT omitted because it is in nr_tag() (NetRel); omitting it
     // before NetRel triggers spurious #RS: resends on every emit and 2.5 s keyframe.
-    return tag == "EV" || tag == "QB" || tag == "IDS";
+    return tag == "EV" || tag == "QB" || tag == "IDS" || tag == "QO";
 }
 
 struct SlowEmitSlot
@@ -1433,15 +1538,10 @@ std::string all_peer_key(const Bridge &b, int nv)
     return k;
 }
 
-bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std::string &val, double t,
-                      const std::string &pkey)
+bool slow_should_emit_locked(SlowBridge &sb, const std::string &tag, int v, const std::string &val, double t,
+                             const std::string &pkey)
 {
-    if (!is_slow_omit_tag(tag))
-        return !val.empty();
-    if (v < 0 || v >= kMaxClients)
-        return !val.empty();
-    std::lock_guard<std::mutex> lk(slow_mu());
-    auto &slot = slow_bridge_locked(b).tags[tag].emit[(size_t)v];
+    auto &slot = sb.tags[tag].emit[(size_t)v];
     if (val.empty())
     {
         slot.lastSent.clear();
@@ -1468,10 +1568,47 @@ bool slow_should_emit(const Bridge &b, const std::string &tag, int v, const std:
         return true;
     return false;
 }
+
+bool is_lane0_tag(std::string_view tag)
+{
+    static const nola::StrSet lane0 = [] {
+        nola::StrSet s;
+        std::vector<TsvRow> rows;
+        bool hasLane = false;
+        if (data_tsv("mc_tags.tsv", rows))
+        {
+            for (const auto &r : rows)
+            {
+                if (r.key.size() >= 2 && r.key[1] == "lane")
+                {
+                    hasLane = true;
+                    if (r.v == "0" && !r.key[0].empty())
+                        s.insert(r.key[0]);
+                }
+            }
+        }
+        if (!hasLane)
+        {
+            static const char *const kDef[] = {"H",  "CK", "CR", "@time", "@W", "MV",  "FH", "@shots", "MD", "D",
+                                               "Dv", "ND", "FF", "L",     "RV", "RVA", "GO", "WS",     "TH", "AN"};
+            for (const char *t : kDef)
+                s.insert(t);
+        }
+        return s;
+    }();
+    return lane0.count(tag) != 0;
+}
 } // namespace
 
 Bridge::~Bridge()
 {
+    if (PeerAuxStore::life_state().load(std::memory_order_acquire) == 1)
+    {
+        auto &ps = peer_aux_store();
+        std::lock_guard<std::mutex> lk(ps.mu);
+        for (const auto &w : vw)
+            ps.map.erase(&w.peer);
+    }
     if (!SlowStore::alive().load(std::memory_order_acquire))
         return;
     std::lock_guard<std::mutex> lk(slow_mu());
@@ -1512,42 +1649,56 @@ void Bridge::run_producers()
         }
         return allKey;
     };
-    for (auto &o : own)
+    std::vector<uint8_t> skip(own.size(), 0);
+    std::vector<double> ttls(own.size(), 0.0);
+    bool anySlow = false;
+    for (size_t idx = 0; idx < own.size(); ++idx)
     {
-        const double prodTtl = slow_prod_ttl(o.tag);
-        const bool slowCache = prodTtl > 0.0;
+        ttls[idx] = slow_prod_ttl(own[idx].tag);
+        if (ttls[idx] > 0.0)
+            anySlow = true;
+    }
+    if (anySlow)
+    {
+        const std::string &pk = getAllKey();
+        std::lock_guard<std::mutex> lk(slow_mu());
+        auto &sb = slow_bridge_locked(*this);
+        for (size_t idx = 0; idx < own.size(); ++idx)
+        {
+            if (ttls[idx] <= 0.0)
+                continue;
+            const auto &o = own[idx];
+            if (!port(o.m))
+            {
+                sb.tags.erase(o.tag);
+                continue;
+            }
+            const bool useHubP = hubv && (bool)o.pv;
+            auto it = sb.tags.find(o.tag);
+            if (it != sb.tags.end())
+            {
+                const auto &sc = it->second;
+                const bool haveVal = useHubP ? o.vhas[0] : o.has;
+                if (haveVal && sc.prodHubv == useHubP && sc.prodNvh == nvh && sc.prodPeerKey == pk &&
+                    pnow >= sc.prodAt && (pnow - sc.prodAt) < ttls[idx])
+                    skip[idx] = 1;
+            }
+        }
+    }
+    std::vector<size_t> ranSlow;
+    for (size_t idx = 0; idx < own.size(); ++idx)
+    {
+        auto &o = own[idx];
+        const bool slowCache = ttls[idx] > 0.0;
         if (!port(o.m))
         {
-            if (slowCache)
-            {
-                std::lock_guard<std::mutex> lk(slow_mu());
-                slow_bridge_locked(*this).tags.erase(o.tag);
-            }
             o.has = false;
             o.vhas.fill(false);
             continue;
         }
+        if (skip[idx])
+            continue;
         const bool useHubP = hubv && (bool)o.pv;
-        if (slowCache)
-        {
-            const std::string &pk = getAllKey();
-            bool cached = false;
-            {
-                std::lock_guard<std::mutex> lk(slow_mu());
-                auto &sb = slow_bridge_locked(*this);
-                auto it = sb.tags.find(o.tag);
-                if (it != sb.tags.end())
-                {
-                    const auto &sc = it->second;
-                    const bool haveVal = useHubP ? o.vhas[0] : o.has;
-                    if (haveVal && sc.prodHubv == useHubP && sc.prodNvh == nvh && sc.prodPeerKey == pk &&
-                        pnow >= sc.prodAt && (pnow - sc.prodAt) < prodTtl)
-                        cached = true;
-                }
-            }
-            if (cached)
-                continue;
-        }
         if (useHubP)
         {
             auto p0 = std::chrono::steady_clock::now();
@@ -1573,14 +1724,7 @@ void Bridge::run_producers()
             o.has = o.vhas[0];
             o.cache = o.vcache[0];
             if (slowCache)
-            {
-                std::lock_guard<std::mutex> lk(slow_mu());
-                auto &sc = slow_bridge_locked(*this).tags[o.tag];
-                sc.prodAt = o.off ? -1e9 : pnow;
-                sc.prodHubv = true;
-                sc.prodNvh = nvh;
-                sc.prodPeerKey = getAllKey();
-            }
+                ranSlow.push_back(idx);
             continue;
         }
         o.vhas.fill(false);
@@ -1597,13 +1741,21 @@ void Bridge::run_producers()
             o.has = false;
         rec(o.tag, p0);
         if (slowCache)
+            ranSlow.push_back(idx);
+    }
+    if (!ranSlow.empty())
+    {
+        const std::string &pk = getAllKey();
+        std::lock_guard<std::mutex> lk(slow_mu());
+        auto &sb = slow_bridge_locked(*this);
+        for (size_t idx : ranSlow)
         {
-            std::lock_guard<std::mutex> lk(slow_mu());
-            auto &sc = slow_bridge_locked(*this).tags[o.tag];
+            const auto &o = own[idx];
+            auto &sc = sb.tags[o.tag];
             sc.prodAt = o.off ? -1e9 : pnow;
-            sc.prodHubv = false;
+            sc.prodHubv = hubv && (bool)o.pv;
             sc.prodNvh = nvh;
-            sc.prodPeerKey = getAllKey();
+            sc.prodPeerKey = pk;
         }
     }
     int nv = hub_host() ? views_n() : 1;
@@ -1665,30 +1817,35 @@ std::string Bridge::apps_out(double t, int appsper)
 std::string Bridge::apps_out(double t, int appsper, int &count)
 {
     std::vector<std::string> out;
-    for (auto it = lapps.begin(); it != lapps.end();)
-    {
-        LApp &a = it->second;
-        if (t - a.used > 120)
+    auto is_ql = [](const LApp &a) { return a.js.find("\"mesh\":\"@x\"") != std::string::npos; };
+    auto emit_pass = [&](bool want_ql) {
+        for (auto it = lapps.begin(); it != lapps.end();)
         {
-            it = lapps.erase(it);
-            continue;
-        }
-        if (t - a.used < 2)
-        {
-            bool burst = t - a.sent < 0.25;
-            if (!burst && count < appsper && (a.sent < 0 || (rneed.count(a.h) && t - a.sent >= 1)))
+            LApp &a = it->second;
+            if (t - a.used > 120)
             {
-                a.sent = t;
-                burst = true;
+                it = lapps.erase(it);
+                continue;
             }
-            if (burst)
+            if (is_ql(a) == want_ql && t - a.used < 2)
             {
-                out.push_back(a.js);
-                ++count;
+                bool burst = t - a.sent < 0.25;
+                if (!burst && count < appsper && (a.sent < 0 || (rneed.count(a.h) && t - a.sent >= 1)))
+                {
+                    a.sent = t;
+                    burst = true;
+                }
+                if (burst)
+                {
+                    out.push_back(a.js);
+                    ++count;
+                }
             }
+            ++it;
         }
-        ++it;
-    }
+    };
+    emit_pass(false); // Pass 1: non-QL equipment/burst entries
+    emit_pass(true);  // Pass 2: QL @x chunks
     std::string o;
     for (size_t i = 0; i < out.size(); ++i)
         o += (i ? "," : "") + out[i];
@@ -1809,29 +1966,111 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
             has_slow_omit = true;
             break;
         }
-    const bool per_view = hubv || (has_slow_omit && nv > 1);
-    std::string nx;
-    if (!per_view)
+    const auto lanesProbe = g_lanesProbe.load(std::memory_order_acquire);
+    bool needSlowEmit = has_slow_omit;
+    if (needSlowEmit && lanesProbe)
     {
-        const std::string pkey0 = has_slow_omit ? view_peer_key(*this, 0) : std::string();
-        size_t est = lead ? lead->cache.size() : 0;
-        for (const auto &o : own)
+        needSlowEmit = false;
+        for (int v = 0; v < nv && v < kMaxClients; ++v)
         {
-            if (o.tag.empty() || o.tag[0] == '@' || !o.has || !port(o.m))
-                continue;
-            est += o.cache.size();
+            if (!lanesProbe(v))
+            {
+                needSlowEmit = true;
+                break;
+            }
         }
-        nx.reserve(est);
-        if (lead)
-            nx.append(lead->cache);
-        for (const auto &o : own)
+    }
+    const bool per_view = hubv || (has_slow_omit && nv > 1);
+    std::string pkeys[kMaxClients];
+    if (needSlowEmit)
+    {
+        if (per_view)
         {
-            if (o.tag.empty() || o.tag[0] == '@' || !o.has || !port(o.m))
-                continue;
-            if (slow_should_emit(*this, o.tag, 0, o.cache, t, pkey0))
-                nx.append(o.cache);
+            for (int v = 0; v < nv && v < kMaxClients; ++v)
+                pkeys[(size_t)v] = view_peer_key(*this, v);
         }
-        extract_nonce(nx);
+        else
+            pkeys[0] = view_peer_key(*this, 0);
+    }
+    std::string nx;
+    std::vector<std::string> view_xvs;
+    if (per_view)
+        view_xvs.resize((size_t)nv);
+    {
+        std::unique_lock<std::mutex> slowLk(slow_mu(), std::defer_lock);
+        SlowBridge *sb = nullptr;
+        if (needSlowEmit)
+        {
+            slowLk.lock();
+            sb = &slow_bridge_locked(*this);
+        }
+        auto emit_tag = [&](const std::string &tag, int v, const std::string &val, const std::string &pkey) {
+            if (!is_slow_omit_tag(tag) || v < 0 || v >= kMaxClients)
+                return !val.empty();
+            if (lanesProbe && lanesProbe(v))
+                return !val.empty();
+            return slow_should_emit_locked(*sb, tag, v, val, t, pkey);
+        };
+        if (!per_view)
+        {
+            size_t est = lead ? lead->cache.size() : 0;
+            for (const auto &o : own)
+            {
+                if (o.tag.empty() || o.tag[0] == '@' || !o.has || !port(o.m))
+                    continue;
+                est += o.cache.size();
+            }
+            nx.reserve(est);
+            if (lead)
+                nx.append(lead->cache);
+            for (const auto &o : own)
+            {
+                if (o.tag.empty() || o.tag[0] == '@' || !o.has || !port(o.m))
+                    continue;
+                if (emit_tag(o.tag, 0, o.cache, pkeys[0]))
+                    nx.append(o.cache);
+            }
+            extract_nonce(nx);
+        }
+        else
+        {
+            for (int v = 0; v < nv; ++v)
+            {
+                std::string &xv = view_xvs[(size_t)v];
+                const std::string &pkey = pkeys[(size_t)v];
+                size_t est = (lead ? lead->cache.size() : 0) + personal_len(v);
+                for (const auto &o : own)
+                {
+                    if (o.tag.empty() || o.tag[0] == '@' || !port(o.m))
+                        continue;
+                    if (hubv && o.pv)
+                    {
+                        if (o.vhas[(size_t)v])
+                            est += o.vcache[(size_t)v].size();
+                    }
+                    else if (o.has)
+                        est += o.cache.size();
+                }
+                xv.reserve(est);
+                if (lead)
+                    xv.append(lead->cache);
+                for (const auto &o : own)
+                {
+                    if (o.tag.empty() || o.tag[0] == '@' || !port(o.m))
+                        continue;
+                    if (hubv && o.pv)
+                    {
+                        if (o.vhas[(size_t)v] && emit_tag(o.tag, v, o.vcache[(size_t)v], pkey))
+                            xv.append(o.vcache[(size_t)v]);
+                    }
+                    else if (o.has && emit_tag(o.tag, v, o.cache, pkey))
+                        xv.append(o.cache);
+                }
+                if (v == 0)
+                    extract_nonce(xv);
+                append_personal(v, xv);
+            }
+        }
     }
     vx1.clear();
     if (nv > 1)
@@ -1841,40 +2080,7 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
         View &w = vw[(size_t)v];
         std::string xv;
         if (per_view)
-        {
-            const std::string pkey = has_slow_omit ? view_peer_key(*this, v) : std::string();
-            size_t est = (lead ? lead->cache.size() : 0) + personal_len(v);
-            for (const auto &o : own)
-            {
-                if (o.tag.empty() || o.tag[0] == '@' || !port(o.m))
-                    continue;
-                if (hubv && o.pv)
-                {
-                    if (o.vhas[(size_t)v])
-                        est += o.vcache[(size_t)v].size();
-                }
-                else if (o.has)
-                    est += o.cache.size();
-            }
-            xv.reserve(est);
-            if (lead)
-                xv.append(lead->cache);
-            for (const auto &o : own)
-            {
-                if (o.tag.empty() || o.tag[0] == '@' || !port(o.m))
-                    continue;
-                if (hubv && o.pv)
-                {
-                    if (o.vhas[(size_t)v] && slow_should_emit(*this, o.tag, v, o.vcache[(size_t)v], t, pkey))
-                        xv.append(o.vcache[(size_t)v]);
-                }
-                else if (o.has && slow_should_emit(*this, o.tag, v, o.cache, t, pkey))
-                    xv.append(o.cache);
-            }
-            if (v == 0)
-                extract_nonce(xv);
-            append_personal(v, xv);
-        }
+            xv = std::move(view_xvs[(size_t)v]);
         else if (nv == 1)
         {
             size_t plen = personal_len(v);
@@ -1994,6 +2200,10 @@ bool Bridge::io_step(const LocalIn &L, double t)
         ++nopawn;
         return false;
     }
+    {
+        std::lock_guard<std::recursive_mutex> g(mu);
+        last_local = L;
+    }
     roster_step(t);
     const Cfg cfg = bridge_cfg();
     if (mbox.bye)
@@ -2015,19 +2225,52 @@ bool Bridge::io_step(const LocalIn &L, double t)
         }
     }
     std::string body = make_body(L, t, cfg);
+    std::string npc_bin;
+    {
+        std::lock_guard<std::mutex> lk(g_npcBinMu);
+        npc_bin.swap(g_pendingNpcBin);
+    }
     const bool use_mb = mbox.on && mbox.on();
     std::string text;
     bool have0 = false;
+    bool changed = false;
     if (use_mb)
     {
+        if (!npc_bin.empty() && npc_bin.size() <= 0x7fffffffu)
+        {
+            const uint32_t blen = (uint32_t)npc_bin.size();
+            const uint8_t hdr[11] = {0,
+                                     'S',
+                                     '2',
+                                     'B',
+                                     'I',
+                                     'N',
+                                     '1',
+                                     (uint8_t)(blen & 0xffu),
+                                     (uint8_t)((blen >> 8) & 0xffu),
+                                     (uint8_t)((blen >> 16) & 0xffu),
+                                     (uint8_t)((blen >> 24) & 0xffu)};
+            body.reserve(body.size() + sizeof(hdr) + npc_bin.size());
+            body.append(reinterpret_cast<const char *>(hdr), sizeof(hdr));
+            body.append(npc_bin);
+        }
         mbox.put(std::move(body));
         ++outs;
         std::string nx;
         if (mbox.get(nx))
+        {
             mb_last = std::move(nx);
-        if (mb_last.empty())
+            if (mb_last.empty())
+                ++noin;
+            else
+            {
+                text = mb_last;
+                have0 = true;
+            }
+        }
+        else if (mb_last.empty())
             ++noin;
-        else
+        else if (!touch_idle_view(0, t, cfg))
         {
             text = mb_last;
             have0 = true;
@@ -2044,7 +2287,6 @@ bool Bridge::io_step(const LocalIn &L, double t)
         else
             have0 = true;
     }
-    bool changed = false;
     if (have0)
     {
         size_t z = text.find('\x1a');
@@ -2080,10 +2322,18 @@ bool Bridge::io_step(const LocalIn &L, double t)
         {
             std::string nx;
             if (mbox.vget && mbox.vget(v, nx))
+            {
                 w.mb_last = std::move(nx);
-            if (w.mb_last.empty())
+                if (w.mb_last.empty())
+                    continue;
+                tv = w.mb_last;
+            }
+            else if (w.mb_last.empty())
                 continue;
-            tv = w.mb_last;
+            else if (touch_idle_view(v, t, cfg))
+                continue;
+            else
+                tv = w.mb_last;
         }
         else if (!read_all(bridge_file(L"in_v" + std::to_wstring(v) + L".json"), tv))
             continue;
@@ -2097,6 +2347,222 @@ bool Bridge::io_step(const LocalIn &L, double t)
     return changed;
 }
 
+void Bridge::run_producers_p0()
+{
+    std::lock_guard<std::recursive_mutex> g(mu);
+    const bool hubv = hub_host();
+    const int nvh = hubv ? views_n() : 1;
+    for (auto &o : own)
+    {
+        if (!is_lane0_tag(o.tag))
+            continue;
+        if (!port(o.m))
+        {
+            o.has = false;
+            o.vhas.fill(false);
+            continue;
+        }
+        if (hubv && o.pv)
+        {
+            for (int v = 0; v < kMaxClients; ++v)
+            {
+                if (v >= nvh)
+                {
+                    o.vhas[(size_t)v] = false;
+                    continue;
+                }
+                std::string r;
+                if (sched().guard(("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
+                {
+                    if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
+                        r = "#" + o.tag + ":" + r;
+                    o.vcache[(size_t)v] = r;
+                    o.vhas[(size_t)v] = true;
+                }
+                else if (o.off)
+                    o.vhas.fill(false);
+            }
+            o.has = o.vhas[0];
+            o.cache = o.vcache[0];
+            continue;
+        }
+        o.vhas.fill(false);
+        std::string r;
+        if (sched().guard(("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
+        {
+            if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
+                r = "#" + o.tag + ":" + r;
+            o.cache = r;
+            o.has = true;
+        }
+        else if (o.off)
+            o.has = false;
+    }
+    const int nv = hubv ? views_n() : 1;
+    for (auto &o : ownv)
+    {
+        if (!is_lane0_tag(o.tag))
+            continue;
+        if (!port(o.m))
+        {
+            o.has.fill(false);
+            continue;
+        }
+        for (int v = 0; v < kMaxClients; ++v)
+        {
+            if (v >= nv)
+            {
+                o.has[(size_t)v] = false;
+                continue;
+            }
+            std::string r;
+            if (sched().guard(("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
+            {
+                if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
+                    r = "#" + o.tag + ":" + r;
+                o.cache[(size_t)v] = r;
+                o.has[(size_t)v] = true;
+            }
+            else if (o.off)
+                o.has.fill(false);
+        }
+    }
+}
+
+static std::string build_x1_p0_views(const Bridge &b, std::vector<std::string> *vx1_out)
+{
+    const bool is_hub = b.hub_host();
+    const int nv = is_hub ? b.views_n() : 1;
+    const Bridge::Own *lead = is_lane0_tag("@W") ? b.pseudo("@W") : nullptr;
+    if (vx1_out)
+    {
+        vx1_out->clear();
+        if (nv > 1)
+            vx1_out->reserve((size_t)(nv - 1));
+    }
+    std::string x0_out;
+    for (int v = 0; v < nv; ++v)
+    {
+        std::string xv;
+        if (lead)
+            xv.append(lead->cache);
+        for (const auto &o : b.own)
+        {
+            if (o.tag.empty() || o.tag[0] == '@' || !port(o.m) || !is_lane0_tag(o.tag))
+                continue;
+            if (is_hub && o.pv)
+            {
+                if (o.vhas[(size_t)v])
+                    xv.append(o.vcache[(size_t)v]);
+            }
+            else if (o.has)
+                xv.append(o.cache);
+        }
+        for (const auto &p : b.ownv)
+        {
+            if (p.has[(size_t)v] && port(p.m) && is_lane0_tag(p.tag))
+                xv.append(p.cache[(size_t)v]);
+        }
+        if (v == 0)
+            x0_out = std::move(xv);
+        else if (vx1_out)
+            vx1_out->push_back(std::move(xv));
+    }
+    return x0_out;
+}
+
+std::string Bridge::make_x1_p0(double, const Cfg &)
+{
+    std::lock_guard<std::recursive_mutex> g(mu);
+    return build_x1_p0_views(*this, nullptr);
+}
+
+std::string Bridge::make_body_p0(const LocalIn &L, double t, const Cfg &)
+{
+    std::lock_guard<std::recursive_mutex> g(mu);
+    if (sid.empty())
+    {
+        uint64_t r = (uint64_t)wall_ms() * 6364136223846793005ULL + 1442695040888963407ULL;
+        sid = std::to_string((long long)(wall_ms() / 1000)) + "-" +
+              std::to_string((unsigned long long)((r >> 33) % 100000ULL + 1));
+    }
+    ++f;
+    std::vector<std::string> p0_vx1;
+    std::string x1 = build_x1_p0_views(*this, &p0_vx1);
+    std::string_view tm = "\"gt\":-1.0,\"wt\":-1.0,\"wx\":-1";
+    if (is_lane0_tag("@time"))
+        if (auto *o = pseudo("@time"))
+            if (!o->cache.empty())
+                tm = o->cache;
+    std::string_view shots;
+    if (is_lane0_tag("@shots"))
+        if (auto *o = pseudo("@shots"))
+            shots = o->cache;
+    char b[512];
+    int blen = std::snprintf(b, sizeof b,
+                             "{\"v\":2,\"p0_only\":1,\"sid\":\"%s\",\"f\":%lld,\"t\":%.3f,\"x\":%.1f,\"y\":%.1f,"
+                             "\"z\":%.1f,\"vx\":%.1f,\"vy\":%.1f,\"yaw\":%.1f,\"pt\":%.1f,",
+                             sid.c_str(), (long long)f, t, L.x, L.y, L.z, L.vx, L.vy, L.yaw, L.pt);
+    size_t head_len = blen > 0 ? std::min<size_t>((size_t)blen, sizeof(b) - 1) : 0;
+    size_t vx_est = 0;
+    if (!p0_vx1.empty())
+    {
+        vx_est = 9;
+        for (const auto &xv : p0_vx1)
+            vx_est += xv.size() + 3;
+    }
+    std::string body;
+    body.reserve(head_len + tm.size() + x1.size() + shots.size() + vx_est + 96);
+    body.append(b, head_len);
+    body.append(tm);
+    body.append(",\"avmesh\":\"\",\"avparts\":\"\",\"x1\":\"");
+    body.append(x1);
+    body.append("\",\"shots\":\"");
+    body.append(shots);
+    body.append("\",\"need\":\"\",\"apps\":[],\"npcs\":[]");
+    if (!p0_vx1.empty())
+    {
+        body.append(",\"vx1\":[");
+        for (size_t i = 0; i < p0_vx1.size(); ++i)
+        {
+            if (i)
+                body.push_back(',');
+            body.push_back('"');
+            body.append(p0_vx1[i]);
+            body.push_back('"');
+        }
+        body.push_back(']');
+    }
+    body.push_back('}');
+    return body;
+}
+
+bool Bridge::io_step_p0(double t)
+{
+    LocalIn L;
+    {
+        std::lock_guard<std::recursive_mutex> g(mu);
+        if (!last_local.ok)
+            return false;
+        L = last_local;
+    }
+    run_producers_p0();
+    std::string body = make_body_p0(L, t, bridge_cfg());
+    if (mbox.on && mbox.on())
+    {
+        mbox.put(std::move(body));
+        ++outs;
+    }
+    else
+    {
+        if (!write_atomic(bridge_file(L"out.json"), body))
+            ++outfail;
+        else
+            ++outs;
+    }
+    return true;
+}
+
 std::string Bridge::take_in(const std::string &text, double t, bool &changed)
 {
     return take_in_view(0, text, t, changed, bridge_cfg());
@@ -2105,6 +2571,35 @@ std::string Bridge::take_in(const std::string &text, double t, bool &changed)
 std::string Bridge::take_in_view(int v, const std::string &text, double t, bool &changed)
 {
     return take_in_view(v, text, t, changed, bridge_cfg());
+}
+
+void Bridge::touch_idle_locked(View &w, double t, const Cfg &c)
+{
+    w.peer.update(w.snap, t, c.peersilent, c.peerleft, nonce);
+    if (w.peer.p.state != Peer::silent)
+        for (const auto &ak : w.app_keys)
+        {
+            auto it = rapps.find(ak);
+            if (it != rapps.end())
+                it->second.at = t;
+        }
+    for (auto it = rapps.begin(); it != rapps.end();)
+        if (t - it->second.at > 120)
+            it = rapps.erase(it);
+        else
+            ++it;
+}
+
+bool Bridge::touch_idle_view(int v, double t, const Cfg &c)
+{
+    std::lock_guard<std::recursive_mutex> g(mu);
+    if (v < 0 || v >= kMaxClients)
+        return false;
+    View &w = vw[(size_t)v];
+    if (!w.snap.ok)
+        return false;
+    touch_idle_locked(w, t, c);
+    return true;
 }
 
 std::string Bridge::take_in_view(int v, const std::string &text, double t, bool &changed, const Cfg &c)
@@ -2116,19 +2611,7 @@ std::string Bridge::take_in_view(int v, const std::string &text, double t, bool 
     View &w = vw[(size_t)v];
     if (!text.empty() && w.snap.ok && text == w.last_in_text)
     {
-        w.peer.update(w.snap, t, c.peersilent, c.peerleft, nonce);
-        if (w.peer.p.state != Peer::silent)
-            for (const auto &ak : w.app_keys)
-            {
-                auto it = rapps.find(ak);
-                if (it != rapps.end())
-                    it->second.at = t;
-            }
-        for (auto it = rapps.begin(); it != rapps.end();)
-            if (t - it->second.at > 120)
-                it = rapps.erase(it);
-            else
-                ++it;
+        touch_idle_locked(w, t, c);
         changed = false;
         return w.has_merged ? w.merged_text : std::string();
     }
@@ -2209,11 +2692,12 @@ std::string Bridge::take_in_view(int v, const std::string &text, double t, bool 
         mx = w.nr.x1in(s.x1raw, t, pid, ok, nonce, c.netrelhold, c.netrelseen, c.nrdoor);
     }
     s.x1 = mx;
-    bool rebuild_idx = !w.snap.ok || s.x1 != w.snap.x1;
+    const bool x1_changed = w.snap.ok && s.x1 != w.snap.x1;
+    const bool rebuild_idx = !w.snap.ok || x1_changed;
     w.snap = std::move(s);
     if (rebuild_idx)
         build_x1_idx(w.snap.x1, w.x1_idx);
-    if (changed)
+    if (changed || x1_changed)
         w.pending = true;
     w.last_in_text = text;
     if (mx == w.snap.x1raw)
@@ -2488,6 +2972,30 @@ void coop_session_reset()
     {
         std::lock_guard<std::mutex> slk(in::slow_mu());
         in::slow_map().erase(&B);
+    }
+    if (in::PeerAuxStore::life_state().load(std::memory_order_acquire) == 1)
+    {
+        auto &ps = in::peer_aux_store();
+        std::lock_guard<std::mutex> plk(ps.mu);
+        for (const auto &w : B.vw)
+            ps.map.erase(&w.peer);
+    }
+}
+void coop_session_begin()
+{
+    auto &B = in::bridge();
+    std::lock_guard<std::recursive_mutex> g(B.mu);
+    for (auto &w : B.vw)
+    {
+        // coop_session_reset() ended the previous session with left=local=true; a new session must not inherit it.
+        auto &p = w.peer.p;
+        p.left = false;
+        p.local = false;
+        p.bye = false;
+        p.state = Peer::none;
+        p.silent_at = 0;
+        w.peer.bye_has = false;
+        w.peer.bye_sid.clear();
     }
 }
 const Snap &remote(int view)
@@ -2784,3 +3292,12 @@ std::string state_json(bool in_world, const double *hp, const double *mx, const 
     return o;
 }
 } // namespace x0::in
+
+extern "C" void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy))
+{
+    x0::in::g_netProbe.store(fn, std::memory_order_release);
+}
+extern "C" void s2x_bridge_set_lanes_probe(bool (*fn)(int view))
+{
+    x0::in::g_lanesProbe.store(fn, std::memory_order_release);
+}

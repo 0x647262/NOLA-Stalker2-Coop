@@ -206,6 +206,7 @@ bool cs_detour(uint64_t slm, uint32_t type)
 uint64_t w1_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 {
     InterlockedIncrement(&g_w1N);
+    s2m_pcompass_before_save();
     s2m_lockbehind_before_save();
     mask_stock(a);
     uint64_t r = reinterpret_cast<Pass4Fn>(g_w1Tr)(a, b, c, d);
@@ -216,6 +217,7 @@ uint64_t w1_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 uint64_t w2_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 {
     InterlockedIncrement(&g_w2N);
+    s2m_pcompass_before_save();
     s2m_lockbehind_before_save();
     mask_stock(a);
     uint64_t r = reinterpret_cast<Pass4Fn>(g_w2Tr)(a, b, c, d);
@@ -657,9 +659,20 @@ bool sweep_chunk(const char *when, int pend, size_t budget)
     return true;
 }
 
+#define SOLO_FI(k, defv)                                                                                               \
+    ([]() -> int64_t {                                                                                                 \
+        static const x0::Flag f_{(k), static_cast<int64_t>(defv)};                                                     \
+        return f_.i();                                                                                                 \
+    }())
+#define SOLO_FD(k, defv)                                                                                               \
+    ([]() -> double {                                                                                                  \
+        static const x0::Flag f_{(k), static_cast<double>(defv)};                                                      \
+        return f_.d();                                                                                                 \
+    }())
+
 void sweep_tick()
 {
-    if (!g.muteOk || g_md.empty() || !g_mute || !g_muteQ || x0::fi("qmuteact", 1) != 1)
+    if (!g.muteOk || g_md.empty() || !g_mute || !g_muteQ || SOLO_FI("qmuteact", 1) != 1)
         return;
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     uint64_t a = pw.valid() ? pw.address() : 0;
@@ -679,9 +692,9 @@ void sweep_tick()
     int pend = m01::quests_held();
     if (pend < 0)
         return;
-    const bool spread = x0::fi("qmutespread", 1) == 1;
+    const bool spread = SOLO_FI("qmutespread", 1) == 1;
     const size_t budget =
-        spread ? static_cast<size_t>(std::max(1, static_cast<int>(x0::fi("qmutebudget", 150)))) : g_md.size();
+        spread ? static_cast<size_t>(std::max(1, static_cast<int>(SOLO_FI("qmutebudget", 150)))) : g_md.size();
     if (pend > 0)
     {
         g_sw.held = true;
@@ -689,7 +702,7 @@ void sweep_tick()
             g_sw.heldDone = true;
         return;
     }
-    const int passes = spread ? std::max(1, static_cast<int>(x0::fi("qmutepasses", 3))) : 1;
+    const int passes = spread ? std::max(1, static_cast<int>(SOLO_FI("qmutepasses", 3))) : 1;
     if (g_sw.passes >= passes)
     {
         g_sw.playDone = true;
@@ -700,7 +713,7 @@ void sweep_tick()
     if (!sweep_chunk(g_sw.held ? "post_load_release" : "fresh_load", pend, budget))
         return;
     g_sw.passes += 1;
-    g_sw.passAt = x0::now() + static_cast<double>(std::max(0, static_cast<int>(x0::fi("qmutegap", 2000)))) / 1000.0;
+    g_sw.passAt = x0::now() + static_cast<double>(std::max(0, static_cast<int>(SOLO_FI("qmutegap", 2000)))) / 1000.0;
     if (g_sw.passes >= passes)
         g_sw.playDone = true;
 }
@@ -721,56 +734,97 @@ uint16_t why_id(const std::string &w)
 bool load_muted()
 {
     std::string text;
-    if (!x0::data("qmute_client.txt", text))
-        return false;
-    size_t p = 0;
-    while (p < text.size())
+    if (x0::data("qmute_client.txt", text))
     {
-        size_t e = text.find('\n', p);
-        if (e == std::string::npos)
-            e = text.size();
-        std::string ln = text.substr(p, e - p);
-        p = e + 1;
-        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t'))
-            ln.pop_back();
-        if (ln.empty())
-            continue;
-        std::vector<std::string> f;
-        size_t a = 0;
-        while (true)
+        size_t p = 0;
+        while (p < text.size())
         {
-            size_t t = ln.find('\t', a);
-            f.push_back(ln.substr(a, t == std::string::npos ? std::string::npos : t - a));
-            if (t == std::string::npos)
-                break;
-            a = t + 1;
-        }
-        if (f.size() == 1)
-        {
-            g_mn[lower_w(f[0])] = why_id("list");
-            continue;
-        }
-        std::string why = f.size() >= 3 ? f[2] : std::string("-");
-        if (f[0] == "Q")
-            g_mq[lower_w(f[1])] = why_id("host_only:" + f[1] + ":" + why);
-        else if (f[0] == "N")
-            g_mn[lower_w(f[1])] = why_id(why);
-        else if (f[0] == "P")
-            g_mp.push_back(lower_w(f[1]));
-        else if (f[0] == "D")
-        {
-            std::wstring lw = lower_w(f[1]);
-            if (is_vendor_dialog_sid(lw))
+            size_t e = text.find('\n', p);
+            if (e == std::string::npos)
+                e = text.size();
+            std::string ln = text.substr(p, e - p);
+            p = e + 1;
+            while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t'))
+                ln.pop_back();
+            if (ln.empty())
+                continue;
+            std::vector<std::string> f;
+            size_t a = 0;
+            while (true)
             {
-                ++g_mdKept;
+                size_t t = ln.find('\t', a);
+                f.push_back(ln.substr(a, t == std::string::npos ? std::string::npos : t - a));
+                if (t == std::string::npos)
+                    break;
+                a = t + 1;
+            }
+            if (f.size() == 1)
+            {
+                g_mn[lower_w(f[0])] = why_id("list");
                 continue;
             }
-            g_md.push_back(std::wstring(f[1].begin(), f[1].end()));
-            g_mdLow.push_back(lw);
-            g_mdSet.insert(std::move(lw));
+            std::string why = f.size() >= 3 ? f[2] : std::string("-");
+            if (f[0] == "Q")
+                g_mq[lower_w(f[1])] = why_id("host_only:" + f[1] + ":" + why);
+            else if (f[0] == "N")
+                g_mn[lower_w(f[1])] = why_id(why);
+            else if (f[0] == "P")
+                g_mp.push_back(lower_w(f[1]));
+            else if (f[0] == "D")
+            {
+                std::wstring lw = lower_w(f[1]);
+                if (is_vendor_dialog_sid(lw))
+                {
+                    ++g_mdKept;
+                    continue;
+                }
+                g_md.push_back(std::wstring(f[1].begin(), f[1].end()));
+                g_mdLow.push_back(lw);
+                g_mdSet.insert(std::move(lw));
+            }
+            else if (f[0] == "S" || f[0] == "T" || f[0] == "V")
+                g_scn[lower_w(f[1])] = ScnRow{std::wstring(f[1].begin(), f[1].end()), f[0][0]};
         }
-        else if (f[0] == "S" || f[0] == "T" || f[0] == "V")
-            g_scn[lower_w(f[1])] = ScnRow{std::wstring(f[1].begin(), f[1].end()), f[0][0]};
+    }
+    std::string metaText;
+    if (x0::data("mod_meta.tsv", metaText))
+    {
+        size_t p = 0;
+        while (p < metaText.size())
+        {
+            size_t e = metaText.find('\n', p);
+            if (e == std::string::npos)
+                e = metaText.size();
+            std::string ln = metaText.substr(p, e - p);
+            p = e + 1;
+            while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ' || ln.back() == '\t'))
+                ln.pop_back();
+            size_t lead = 0;
+            while (lead < ln.size() && (ln[lead] == ' ' || ln[lead] == '\t'))
+                ++lead;
+            if (lead >= ln.size() || ln[lead] == '#')
+                continue;
+            std::vector<std::string> f;
+            size_t a = 0;
+            while (true)
+            {
+                size_t t = ln.find('\t', a);
+                f.push_back(ln.substr(a, t == std::string::npos ? std::string::npos : t - a));
+                if (t == std::string::npos)
+                    break;
+                a = t + 1;
+            }
+            if (f.size() < 3 || f[0] != "quest" || f[1].empty())
+                continue;
+            const std::wstring key = lower_w(f[1]);
+            if (f[2] == "host_only")
+            {
+                const std::string extra = (f.size() >= 4 && !f[3].empty()) ? f[3] : std::string("mod_meta");
+                g_mq[key] = why_id("host_only:" + f[1] + ":" + extra);
+            }
+            else if (f[2] == "mirror" || f[2] == "local")
+                g_mq.erase(key);
+        }
     }
     return !g_mn.empty() || !g_mq.empty();
 }
@@ -918,7 +972,7 @@ void scene_end(const char *why)
 
 void scene_tick()
 {
-    const bool on = x0::coop() && x0::fi("qscene", 1) == 1 && g.muteOk;
+    const bool on = x0::coop() && SOLO_FI("qscene", 1) == 1 && g.muteOk;
     const bool host = on && x0::is_host();
     InterlockedExchange(&g_scHost, host && !g_scn.empty() ? 1 : 0);
     std::vector<std::wstring> ev;
@@ -928,7 +982,7 @@ void scene_tick()
     double now = x0::now();
     if (host)
     {
-        const bool dlgMgrOn = x0::fi("qscenedlgmgr", 1) == 1 && s2m_qbranch_dlg_active();
+        const bool dlgMgrOn = SOLO_FI("qscenedlgmgr", 1) == 1 && s2m_qbranch_dlg_active();
         const bool shown = !g_scn.empty() && (s2m_lock_dialog_shown() || dlgMgrOn);
         const unsigned long long view = shown ? s2m_lock_dialog_view() : 0ull;
         for (auto &e : ev)
@@ -936,7 +990,7 @@ void scene_tick()
             std::string n = w2u_solo(e);
             auto it = g_scn.find(lower_w(n));
             char k = it == g_scn.end() ? 'S' : it->second.kind;
-            if ((k == 'T' && x0::fi("qscenenpc", 1) != 1) || (k == 'V' && x0::fi("qscenevid", 1) != 1))
+            if ((k == 'T' && SOLO_FI("qscenenpc", 1) != 1) || (k == 'V' && SOLO_FI("qscenevid", 1) != 1))
                 continue;
             if (g_sc.hSt != 0 && lower_w(n) == lower_w(g_sc.hNode) && now - g_sc.hAt < 2.0)
                 continue;
@@ -950,16 +1004,16 @@ void scene_tick()
         }
         g_sc.hPrev = shown;
         g_sc.hPrevView = view;
-        const bool cine = x0::fi("qscenecine", 1) == 1 && s2m_travel_cine_on();
+        const bool cine = SOLO_FI("qscenecine", 1) == 1 && s2m_travel_cine_on();
         if (g_sc.hSt != 0)
         {
             if (g_sc.hSt == 1)
             {
                 if (!shown)
                     g_sc.hClosed = true;
-                else if (g_sc.hClosed || (x0::fi("qsceneview", 1) == 1 && view != g_sc.hView))
+                else if (g_sc.hClosed || (SOLO_FI("qsceneview", 1) == 1 && view != g_sc.hView))
                     g_sc.hSt = 2;
-                if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > x0::fd("qscenewait", 8))
+                if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > SOLO_FD("qscenewait", 8))
                 {
                     nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
                         char b[160];
@@ -974,7 +1028,7 @@ void scene_tick()
             {
                 if (g_sc.hCloseAt <= 0)
                     g_sc.hCloseAt = now;
-                if (now - g_sc.hCloseAt >= x0::fd("qscenedeb", 0.7))
+                if (now - g_sc.hCloseAt >= SOLO_FD("qscenedeb", 0.7))
                 {
                     g_sc.hSt = 0;
                     g_sc.hCloseAt = 0;
@@ -982,7 +1036,7 @@ void scene_tick()
             }
             else
                 g_sc.hCloseAt = 0;
-            if (g_sc.hSt != 0 && now - g_sc.hAt > x0::fd("qscenecap", 600))
+            if (g_sc.hSt != 0 && now - g_sc.hAt > SOLO_FD("qscenecap", 600))
                 g_sc.hSt = 0;
         }
         InterlockedExchange(&g_scHostOpen, g_sc.hSt == 2 ? 1 : 0);
@@ -995,7 +1049,7 @@ void scene_tick()
         }
         return;
     }
-    const bool fresh = x0::fi("qscenefresh", 1) == 1;
+    const bool fresh = SOLO_FI("qscenefresh", 1) == 1;
     if (!on || !x0::is_client())
     {
         if (!g_sc.node.empty())
@@ -1005,7 +1059,7 @@ void scene_tick()
         g_sc.seen = false;
         g_sc.t0 = 0;
         if (x0::coop() && x0::is_client())
-            sc_why(x0::fi("qscene", 1) != 1 ? "qscene_off" : "mute_not_ready");
+            sc_why(SOLO_FI("qscene", 1) != 1 ? "qscene_off" : "mute_not_ready");
         return;
     }
     if (g_sc.t0 <= 0)
@@ -1097,8 +1151,8 @@ void scene_tick()
         std::wstring w(a.begin(), a.end());
         auto kr = g_scn.find(lower_w(a));
         bool isVid = kr != g_scn.end() && kr->second.kind == 'V';
-        const bool allowed = kr != g_scn.end() && (kr->second.kind != 'T' || x0::fi("qscenenpc", 1) == 1) &&
-                             (!isVid || x0::fi("qscenevid", 1) == 1);
+        const bool allowed = kr != g_scn.end() && (kr->second.kind != 'T' || SOLO_FI("qscenenpc", 1) == 1) &&
+                             (!isVid || SOLO_FI("qscenevid", 1) == 1);
         if (!allowed)
         {
             x0::logf("solo.scene_skip why=%s seq=%d node=%s",
@@ -1141,8 +1195,8 @@ void scene_tick()
         x0::logf("solo.scene_start ok=%d seq=%d node=%s", ok ? 1 : 0, seq, lf_q(nd).c_str());
         if (!ok)
         {
-            const int maxTries = (int)std::max(1.0, x0::fd("qscenetries", 3));
-            const double gap = std::max(0.5, x0::fd("qsceneretry", 2.0));
+            const int maxTries = (int)std::max(1.0, SOLO_FD("qscenetries", 3));
+            const double gap = std::max(0.5, SOLO_FD("qsceneretry", 2.0));
             g_sc.retryTries += 1;
             g_sc.retrySeq = seq;
             if (g_sc.retryTries >= maxTries)
@@ -1198,13 +1252,13 @@ void scene_tick()
     }
     if (g_sc.vid)
     {
-        if (now - g_sc.at > x0::fd("qscenemax", 180))
+        if (now - g_sc.at > SOLO_FD("qscenemax", 180))
             scene_end("timeout");
         return;
     }
     if (open)
         g_sc.sawOpen = true;
-    if (alive >= 0 && x0::fi("qscenecine", 1) == 1)
+    if (alive >= 0 && SOLO_FI("qscenecine", 1) == 1)
     {
         if (!alive)
             scene_end(g_sc.sawOpen ? "host_closed_scene" : "host_ended_no_dialog");
@@ -1212,7 +1266,7 @@ void scene_tick()
     }
     if (g_sc.sawOpen && !open)
         scene_end("host_closed_dialog");
-    else if (!g_sc.sawOpen && now - g_sc.at > x0::fd("qscenewait", 8))
+    else if (!g_sc.sawOpen && now - g_sc.at > SOLO_FD("qscenewait", 8))
     {
         nola::diag::note("B4|client|" + std::to_string(g_sc.cSeq), "wait-expired", now, [&] {
             char b[160];
@@ -1221,7 +1275,7 @@ void scene_tick()
         });
         scene_end("host_no_dialog");
     }
-    else if (now - g_sc.at > x0::fd("qscenemax", 180))
+    else if (now - g_sc.at > SOLO_FD("qscenemax", 180))
         scene_end("timeout");
 }
 
@@ -1254,10 +1308,10 @@ void tick()
     }
     bool co = x0::coop();
     LONG pol = polStock;
-    if (co && x0::fi("rolesave", 1) == 1)
+    if (co && SOLO_FI("rolesave", 1) == 1)
         pol = x0::is_host() ? polHost : polClient;
-    LONG mute = (co && x0::is_client() && x0::fi("rolemute", 1) == 1 && g.muteOk) ? 1 : 0;
-    LONG muteQ = x0::fi("qmuteq", 1) == 1 ? 1 : 0;
+    LONG mute = (co && x0::is_client() && SOLO_FI("rolemute", 1) == 1 && g.muteOk) ? 1 : 0;
+    LONG muteQ = SOLO_FI("qmuteq", 1) == 1 ? 1 : 0;
     InterlockedExchange(&g_pol, pol);
     InterlockedExchange(&g_mute, mute);
     InterlockedExchange(&g_muteQ, muteQ);

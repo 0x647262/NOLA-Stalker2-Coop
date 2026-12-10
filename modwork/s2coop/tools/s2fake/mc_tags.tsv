@@ -1,78 +1,102 @@
-tag	module	from	scope	relay	rule
-H	session	both	peer	1	roster
-HM	session	both	peer	1	mod_set_digest
-MH	session	both	peer	1	mod_set_detail
-@time	session	host	host	0	follow_host
-E	session	host	host	0	follow_host
-SL	session	both	peer	1	sleep_all_confirm
-SB	session	both	peer	1	bed_any_busy
-HC	session	host	host	0	follow_host
-@W	bodies	both	peer	1	puppet_per_peer
-MV	bodies	both	peer	1	puppet_per_peer
-FH	bodies	both	peer	1	puppet_per_peer
-D	damage	host	personal	0	per_client_target
-L	damage	both	peer	1	all_down_host_decides
-RV	damage	both	peer	1	revive_names_target_pid
-GO	damage	host	host	0	game_over_broadcast
-@shots	damage	client	host	0	host_resolves_per_client
-K	items	both	peer	1	deny_if_any_holder
-X	items	host	host	0	host_list
-T	items	host	host	0	host_list
-C	items	host	host	0	empty_on_main
-R	items	host	host	0	empty_on_main
-Q	items	host	host	0	empty_on_main
-G	items	client	host	0	host_takes_then_taken_list
-U	items	both	peer	1	symmetric_mirror
-Y	items	both	peer	1	symmetric_mirror
-YL	items	host	host	0	empty_on_main
-AL	items	host	host	0	host_list
-CL	items	both	personal	0	lease_holder_pid
-CO	items	host	host	0	empty_on_main
-CLT	items	host	host	0	empty_on_main
-LK	lock	both	peer	1	lead_owner_pid
-KH	items	host	host	0	host_arbitrated_holder_pid
-GH	items	host	host	0	host_arbitrated_holder_pid
-GC	items	client	host	0	claim_to_host
-GR	items	host	host	0	host_relay_per_pid
-UR	items	host	host	0	host_relay_per_pid
-YR	items	host	host	0	host_relay_per_pid
-CLH	items	host	host	0	host_arbitrated_holder_pid
-LO	lock	host	host	0	lead_owner_pid
-QN	quest	client	host	0	origin_pid
-W	quest	host	host	0	host_list
-J	quest	host	host	0	host_list
-QD	quest	both	host	0	origin_pid
-S	quest	host	personal	0	catchup_per_client_need
-B	quest	host	host	0	host_list
-QI	quest	both	host	0	origin_pid
-QP	quest	client	host	0	origin_pid
-N	save	client	host	0	per_client_load_counter
-HLD	save	host	host	0	follow_host
-V	travel	host	host	0	follow_host
-FT	travel	both	peer	1	travel_all_follow
-O	world	both	peer	1	symmetric_mirror
-Z	world	both	peer	1	symmetric_mirror
-P	world	both	peer	1	symmetric_mirror
-AN	world	both	peer	1	symmetric_mirror
-NN	nat	host	personal	0	per_view_relevance_union_nearest_owner
-NL	nat	host	personal	0	per_view_look_budget
-ND	nat	host	personal	0	view0_target_only
-WS	wshot	host	host	0	follow_host
-AS	netrel	both	personal	0	ack_per_peer
-AK	netrel	both	personal	0	ack_per_peer
-RS	netrel	both	personal	0	ack_per_peer
-FF	damage	both	peer	1	friendly_fire_target_pid
-IDR	items	client	host	0	claim_register_to_host
-IDU	items	client	host	0	take_claim_to_host
-IDS	items	host	host	0	host_registry_snapshot
-MD	damage	client	host	0	host_applies_melee_explosive_per_client
-EV	quest	host	personal	0	monotonic_campaign_stream_per_peer
-EA	quest	client	host	0	monotonic_campaign_ack_to_host
-VA	save	host	personal	0	host_vault_per_client
-VB	save	client	host	0	client_vault_to_host
-DC	x0	client	host	0	client_debug_cmd_to_host
-DA	x0	host	personal	0	host_debug_ack_per_client
-SS	vault	host	host	0	shared_stash_lock
-SC	vault	client	host	0	shared_stash_claim
-DB	bodies	both	peer	1	puppet_per_peer
-WP	bodies	both	peer	1	pda_waypoint_per_peer
+tag	module	from	scope	relay	rule	lane
+H	session	both	peer	1	roster	0
+HM	session	both	peer	1	mod_set_digest	1
+MH	session	both	peer	1	mod_set_detail	2
+@time	session	host	host	0	follow_host	0
+E	session	host	host	0	follow_host	1
+SL	session	both	peer	1	sleep_all_confirm	1
+SB	session	both	peer	1	bed_any_busy	1
+HC	session	host	host	0	follow_host	2
+@W	bodies	both	peer	1	puppet_per_peer	0
+MV	bodies	both	peer	1	puppet_per_peer	0
+FH	bodies	both	peer	1	puppet_per_peer	0
+D	damage	host	personal	0	per_client_target	0
+L	damage	both	peer	1	all_down_host_decides	0
+RV	damage	both	peer	1	revive_names_target_pid	0
+GO	damage	host	host	0	game_over_broadcast	0
+@shots	damage	client	host	0	host_resolves_per_client	0
+K	items	both	peer	1	deny_if_any_holder	1
+X	items	host	host	0	host_list	2
+T	items	host	host	0	host_list	1
+C	items	host	host	0	empty_on_main	2
+R	items	host	host	0	empty_on_main	2
+Q	items	host	host	0	empty_on_main	2
+G	items	client	host	0	host_takes_then_taken_list	1
+U	items	both	peer	1	symmetric_mirror	1
+Y	items	both	peer	1	symmetric_mirror	1
+YL	items	host	host	0	empty_on_main	2
+AL	items	host	host	0	host_list	1
+CL	items	both	personal	0	lease_holder_pid	2
+CO	items	host	host	0	empty_on_main	2
+CLT	items	host	host	0	empty_on_main	2
+LK	lock	both	peer	1	lead_owner_pid	1
+KH	items	host	host	0	host_arbitrated_holder_pid	1
+GH	items	host	host	0	host_arbitrated_holder_pid	1
+GC	items	client	host	0	claim_to_host	1
+GR	items	host	host	0	host_relay_per_pid	1
+UR	items	host	host	0	host_relay_per_pid	1
+YR	items	host	host	0	host_relay_per_pid	1
+CLH	items	host	host	0	host_arbitrated_holder_pid	1
+LO	lock	host	host	0	lead_owner_pid	1
+QN	quest	client	host	0	origin_pid	1
+W	quest	host	host	0	host_list	1
+J	quest	host	host	0	host_list	1
+QD	quest	both	host	0	origin_pid	1
+S	quest	host	personal	0	catchup_per_client_need	2
+B	quest	host	host	0	host_list	2
+QI	quest	both	host	0	origin_pid	1
+QP	quest	client	host	0	origin_pid	1
+N	save	client	host	0	per_client_load_counter	1
+HLD	save	host	host	0	follow_host	1
+V	travel	host	host	0	follow_host	1
+FT	travel	both	peer	1	travel_all_follow	1
+O	world	both	peer	1	symmetric_mirror	1
+Z	world	both	peer	1	symmetric_mirror	1
+P	world	both	peer	1	symmetric_mirror	1
+AN	world	both	peer	1	symmetric_mirror	0
+NN	nat	host	personal	0	per_view_relevance_union_nearest_owner	2
+NL	nat	host	personal	0	per_view_look_budget	2
+ND	nat	host	personal	0	view0_target_only	0
+WS	wshot	host	host	0	follow_host	0
+AS	netrel	both	personal	0	ack_per_peer	1
+AK	netrel	both	personal	0	ack_per_peer	1
+RS	netrel	both	personal	0	ack_per_peer	1
+FF	damage	both	peer	1	friendly_fire_target_pid	0
+IDR	items	client	host	0	claim_register_to_host	1
+IDM	items	client	host	0	drop_rolling_pos	1
+IDU	items	client	host	0	take_claim_to_host	1
+IDS	items	host	host	0	host_registry_snapshot	2
+MD	damage	client	host	0	host_applies_melee_explosive_per_client	0
+EV	quest	host	personal	0	monotonic_campaign_stream_per_peer	2
+EA	quest	client	host	0	monotonic_campaign_ack_to_host	2
+VA	save	host	personal	0	host_vault_per_client	2
+VB	save	client	host	0	client_vault_to_host	2
+DC	x0	client	host	0	client_debug_cmd_to_host	1
+DA	x0	host	personal	0	host_debug_ack_per_client	1
+SS	vault	host	host	0	shared_stash_lock	1
+SC	vault	client	host	0	shared_stash_claim	1
+DB	bodies	both	peer	1	puppet_per_peer	0
+WP	bodies	both	peer	1	pda_waypoint_per_peer	1
+AR	items	host	host	0	host_artifact_snapshot	1
+NM	session	both	peer	1	player_display_name	1
+NB	nat	client	host	0	client_natbullet_cap	1
+AB	bodies	both	peer	1	puppet_per_peer	1
+CK	session	both	personal	0	clock_sync_per_peer	0
+CLX	items	host	host	0	empty_on_main	2
+CR	session	both	personal	0	clock_reply_per_peer	0
+Dv	damage	host	personal	0	per_client_target_view	0
+EQ	bodies	both	peer	1	puppet_per_peer	1
+GT	items	host	host	0	host_ground_taken_list	1
+HRJ	session	host	host	0	host_rejoin_epoch	1
+JG	session	both	peer	1	join_guard	1
+NNV	nat	host	personal	0	per_view_relevance_union_nearest_owner	2
+QB	quest	host	host	0	quest_branch_choice	2
+QF	quest	host	host	0	quest_cond_cache	1
+QH	quest	host	host	0	quest_host_actors	1
+QNC	quest	client	host	0	cond_dist_presence	1
+QO	world	host	host	0	host_quest_objects	2
+QS	session	host	host	0	solo_scene_state	1
+RVA	damage	both	peer	1	revive_ack_per_peer	0
+TH	bodies	both	peer	1	thrown_projectile_per_peer	0
+VS	vault	client	host	0	client_shadow_snapshot	2
+XM	x0	both	peer	1	mod_event_state_bus	2

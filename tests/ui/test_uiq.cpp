@@ -278,6 +278,17 @@ static void t_clear_prefix()
     c.show("s2m_session_peer", "x", 0, 0.0, false, 4);
     c.clear_prefix("s2m_session_", 1.0, false, 4);
     check(c.lines() == 0 && g.live.empty(), "clear prefix: old per-id mode removes the widget");
+    Fake h;
+    Board d(h.be());
+    d.show("revpartner", "Revive", 0, 0.0, true, 4);
+    d.show("revwipe", "Wipe", 0, 0.0, true, 4);
+    d.show("lock_loot", "Loot", 0, 0.0, true, 4);
+    d.show("s2m_travel_ft", "Travel", 0, 0.0, true, 4);
+    d.show("nola_clip", "Keep", 6, 0.0, true, 4);
+    d.clear_prefix("rev", 1.0, true, 4);
+    d.clear_prefix("lock_", 1.0, true, 4);
+    d.clear_prefix("s2m_travel_", 1.0, true, 4);
+    check(d.lines() == 1 && h.only_text() == "Keep", "clear prefix: rev, lock_, s2m_travel_ cleared");
 }
 
 static void t_prio()
@@ -286,6 +297,12 @@ static void t_prio()
           "prio: save and removed ids");
     check(prio_of("s2m_session_peer_v3") == 50 && prio_of("s2m_session_role") == 70 && prio_of("x") == 40,
           "prio: session and default");
+    check(prio_of("revwipe") == 72 && prio_of("revpartner") == 68 && prio_of("revdone") == 68 &&
+              prio_of("revloadblk") == 68,
+          "prio: revwipe=72, rev*=68");
+    check(prio_of("s2m_travel_ft") == 55 && prio_of("s2m_session_sleep") == 55 && prio_of("lock_loot") == 48 &&
+              prio_of("lock_npc") == 48,
+          "prio: travel_ft=55, session_sleep=55, lock_=48");
 }
 
 int main()

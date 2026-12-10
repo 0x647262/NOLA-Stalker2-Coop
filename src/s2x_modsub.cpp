@@ -8,7 +8,7 @@
 #include "s2x_modsub.h"
 #include "s2x.h"
 #include "s2x_buildchk.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #include "s2n_peframe.h"
 
 #include <algorithm>
@@ -124,6 +124,20 @@ bool seh_read_bool_prop(UObject *sub, FBoolProperty *prop, bool *outVal)
     __try
     {
         *outVal = prop->GetPropertyValueInContainer(sub);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+__declspec(noinline) bool seh_zero_arr_num(UeTArrayU8 *arr)
+{
+    __try
+    {
+        if (arr && arr->Num >= 0 && arr->Max >= arr->Num)
+            arr->Num = 0;
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -275,25 +289,56 @@ struct LiveSub
     std::string class_path;
 };
 
-std::vector<LiveSub> collect_live_subsystems(const std::vector<std::string> &denyTokens, int &deniedCount)
+struct CachedSub
 {
-    deniedCount = 0;
-    std::vector<LiveSub> out;
-    UClass *baseCls = g_modSubClass.load(std::memory_order_acquire);
-    if (!baseCls || !g_shouldSaveProp)
-        return out;
+    x0::Ref ref;
+    std::string class_path;
+};
 
-    auto *curWorld = static_cast<UWorld *>(x0::world().get());
-    if (!curWorld)
-        return out;
+UObject *g_cacheWorld = nullptr;
+int32_t g_cacheWorldIdx = -1;
+int32_t g_cacheWorldSerial = 0;
+uint64_t g_cacheWorldEpoch = 0;
+bool g_cacheValid = false;
+std::vector<CachedSub> g_cacheSubs;
 
+std::vector<std::string> effective_deny_tokens()
+{
+    std::string meta;
+    (void)x0::data("mod_meta.tsv", meta);
+    return resolve_world_deny_tokens(x0::fs("vaultmodsub_deny", kDefaultVaultModSubDeny), meta);
+}
+
+bool refresh_cache_subs(UClass *baseCls, const x0::Ref &worldRef, UWorld *curWorld)
+{
+    const uint64_t wEpoch = x0::local_world_epoch();
+    if (g_cacheValid && g_cacheWorld == curWorld && g_cacheWorldIdx == worldRef.idx &&
+        g_cacheWorldSerial == worldRef.serial && g_cacheWorldEpoch == wEpoch)
+    {
+        bool allOk = true;
+        for (const auto &cs : g_cacheSubs)
+        {
+            UObject *o = cs.ref.get();
+            if (!o || o->HasAnyFlags(RC::Unreal::RF_ClassDefaultObject) ||
+                o->GetOuterPrivate() != static_cast<UObject *>(curWorld) || !o->IsA(baseCls))
+            {
+                allOk = false;
+                break;
+            }
+        }
+        if (allOk)
+            return true;
+    }
+
+    g_cacheSubs.clear();
     std::vector<UObject *> objs;
     UObjectGlobals::FindAllOf(baseCls->GetNamePrivate(), objs);
     for (UObject *o : objs)
     {
         if (!o)
             continue;
-        if (!x0::Ref::of(o).valid())
+        x0::Ref r = x0::Ref::of(o);
+        if (!r.valid())
             continue;
         if (o->HasAnyFlags(RC::Unreal::RF_ClassDefaultObject))
             continue;
@@ -305,24 +350,58 @@ std::vector<LiveSub> collect_live_subsystems(const std::vector<std::string> &den
         if (!o->IsA(baseCls))
             continue;
 
-        bool shouldSave = false;
-        if (!seh_read_bool_prop(o, g_shouldSaveProp, &shouldSave) || !shouldSave)
-            continue;
-
         UClass *cls = o->GetClassPrivate();
         if (!cls)
             continue;
         std::string clsPath = w2u(cls->GetPathName());
         if (!class_path_valid(clsPath))
             continue;
-        if (is_denied(clsPath, denyTokens))
+        g_cacheSubs.push_back({r, std::move(clsPath)});
+    }
+    std::sort(g_cacheSubs.begin(), g_cacheSubs.end(),
+              [](const CachedSub &a, const CachedSub &b) { return a.class_path < b.class_path; });
+    g_cacheWorld = curWorld;
+    g_cacheWorldIdx = worldRef.idx;
+    g_cacheWorldSerial = worldRef.serial;
+    g_cacheWorldEpoch = wEpoch;
+    g_cacheValid = true;
+    return false;
+}
+
+std::vector<LiveSub> collect_live_subsystems(const std::vector<std::string> &denyTokens, int &deniedCount)
+{
+    deniedCount = 0;
+    std::vector<LiveSub> out;
+    UClass *baseCls = g_modSubClass.load(std::memory_order_acquire);
+    if (!baseCls || !g_shouldSaveProp)
+        return out;
+
+    const x0::Ref worldRef = x0::world();
+    auto *curWorld = static_cast<UWorld *>(worldRef.get());
+    if (!curWorld)
+    {
+        g_cacheValid = false;
+        g_cacheSubs.clear();
+        g_cacheWorld = nullptr;
+        return out;
+    }
+
+    (void)refresh_cache_subs(baseCls, worldRef, curWorld);
+    for (const auto &cs : g_cacheSubs)
+    {
+        UObject *o = cs.ref.get();
+        if (!o)
+            continue;
+        bool shouldSave = false;
+        if (!seh_read_bool_prop(o, g_shouldSaveProp, &shouldSave) || !shouldSave)
+            continue;
+        if (is_denied(cs.class_path, denyTokens))
         {
             ++deniedCount;
             continue;
         }
-        out.push_back({o, std::move(clsPath)});
+        out.push_back({o, cs.class_path});
     }
-    std::sort(out.begin(), out.end(), [](const LiveSub &a, const LiveSub &b) { return a.class_path < b.class_path; });
     return out;
 }
 
@@ -347,6 +426,8 @@ void on_process_event_pre(RC::Unreal::Hook::TCallbackIterationData<void> &iter, 
         return;
 
     iter.PreventOriginalFunctionCall();
+    auto *arr = reinterpret_cast<UeTArrayU8 *>(reinterpret_cast<uint8_t *>(ctx) + kDataForSaveOff);
+    (void)seh_zero_arr_num(arr);
     g_suppressedCount.fetch_add(1, std::memory_order_relaxed);
     x0::logf("modsub.suppress act=prevent class=%s", lf_q(clsPath).c_str());
 }
@@ -357,7 +438,12 @@ void init()
     if (g_inited)
         return;
     g_inited = true;
-    x0::hot::on_shutdown([] { disarm_client_load_guard(); });
+    x0::hot::on_shutdown([] {
+        disarm_client_load_guard();
+        g_cacheValid = false;
+        g_cacheSubs.clear();
+        g_cacheWorld = nullptr;
+    });
     if (!check_binary())
         return;
     try
@@ -386,8 +472,7 @@ void arm_client_load_guard()
         g_armed.store(false, std::memory_order_release);
         return;
     }
-    g_armedDeny = parse_deny_list(
-        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
+    g_armedDeny = effective_deny_tokens();
     g_armTid.store(GetCurrentThreadId(), std::memory_order_relaxed);
     g_suppressedCount.store(0, std::memory_order_relaxed);
     g_armed.store(true, std::memory_order_release);
@@ -411,8 +496,7 @@ bool capture_all(std::vector<Entry> &out)
     if (!g_binOk || !resolve_layout())
         return false;
 
-    const auto denyTokens = parse_deny_list(
-        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
+    const auto denyTokens = effective_deny_tokens();
     int deniedCount = 0;
     const auto live = collect_live_subsystems(denyTokens, deniedCount);
     int emptyCount = 0, failCount = 0;
@@ -505,8 +589,7 @@ void restore_all(const std::vector<Entry> &saved)
     if (byClass.empty())
         return;
 
-    const auto denyTokens = parse_deny_list(
-        x0::fs("vaultmodsub_deny", "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C"));
+    const auto denyTokens = effective_deny_tokens();
     int deniedCount = 0;
     const auto live = collect_live_subsystems(denyTokens, deniedCount);
 
@@ -560,5 +643,56 @@ void restore_all(const std::vector<Entry> &saved)
     x0::logf(failCount > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
              "modsub.restore ok=%d live=%zu matched=%d restored=%d skipped_missing=%d denied=%d fail=%d",
              failCount == 0 ? 1 : 0, live.size(), matchedCount, restoredCount, skippedMissing, deniedCount, failCount);
+}
+
+void dispatch_mod_event(int sender_pid, std::string_view mod_id, std::string_view key, std::string_view payload)
+{
+    if (!x0::on_game_thread())
+    {
+        x0::post([sender_pid, m = std::string(mod_id), k = std::string(key), p = std::string(payload)] {
+            dispatch_mod_event(sender_pid, m, k, p);
+        });
+        return;
+    }
+
+    UClass *baseCls = g_modSubClass.load(std::memory_order_acquire);
+    if (!baseCls)
+    {
+        baseCls = find_modsub_class();
+        if (baseCls)
+            g_modSubClass.store(baseCls, std::memory_order_release);
+    }
+    if (!baseCls)
+        return;
+
+    const x0::Ref worldRef = x0::world();
+    auto *curWorld = static_cast<UWorld *>(worldRef.get());
+    if (!curWorld)
+    {
+        g_cacheValid = false;
+        g_cacheSubs.clear();
+        g_cacheWorld = nullptr;
+        return;
+    }
+
+    (void)refresh_cache_subs(baseCls, worldRef, curWorld);
+    if (g_cacheSubs.empty())
+        return;
+
+    const std::wstring wMod = nola::utf::u2w(mod_id);
+    const std::wstring wKey = nola::utf::u2w(key);
+    const std::wstring wPay = nola::utf::u2w(payload);
+    for (const auto &cs : g_cacheSubs)
+    {
+        UObject *o = cs.ref.get();
+        if (!o || o->GetFunctionByNameInChain(STR("OnNolaModEvent")) == nullptr)
+            continue;
+        x0::Call(cs.ref, L"OnNolaModEvent")
+            .i(L"SenderPid", sender_pid)
+            .s(L"ModId", wMod)
+            .s(L"Key", wKey)
+            .s(L"Payload", wPay)
+            .run();
+    }
 }
 } // namespace x0::modsub

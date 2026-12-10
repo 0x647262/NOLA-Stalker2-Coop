@@ -12,8 +12,8 @@ PORT = os.path.normpath(os.path.join(ROOT, ".."))
 CFG = s2cfg.default_gamedata()
 OUT = os.path.join(PORT, "data", "nat_classes.tsv")
 MONT = os.path.join(PORT, "tests", "nat", "mab_montages.tsv")
-ANY_MONT = re.compile(r"AnimMontage'(/Game/[^']*)'")
-ANY_BP = re.compile(r"Blueprint'(/Game/GameLite/Blueprints/Characters/[^']*)'")
+ANY_MONT = re.compile(r"AnimMontage'(/[A-Za-z0-9_-]+/[^']*)'")
+ANY_BP = re.compile(r"Blueprint'(/[A-Za-z0-9_-]+/[^']*)'")
 TOP = re.compile(r"^(\S+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 OPEN = re.compile(r"^\s*(\S+)\s*:\s*struct\.begin")
 END = re.compile(r"^\s*struct\.end")
@@ -37,6 +37,33 @@ def kind_of(bp):
         return "mutant"
     if "/npc/" in p:
         return "human"
+    return "other"
+
+
+def infer_kind(bp, s=None, cache=None):
+    k = kind_of(bp)
+    if k != "other":
+        return k
+    if s is not None and cache is not None:
+        cur = parent(s, cache)
+        seen = set()
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            abp = cur.get("bp")
+            if abp:
+                ak = kind_of(abp)
+                if ak in KINDS:
+                    return ak
+                if ak == "player":
+                    return "player"
+            cur = parent(cur, cache)
+    stem = bp.rsplit(".", 1)[-1].lower()
+    if stem.startswith("bp_ai_") and "/player/" not in bp.lower():
+        if "phantom" in stem:
+            return "mutant_phantom"
+        if "human" in stem:
+            return "human"
+        return "mutant"
     return "other"
 
 
@@ -158,12 +185,22 @@ def resolved(s, field, cache):
     return None
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cfg", "--gamedata", dest="cfg", default=CFG)
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--mont", default=MONT)
-    a = ap.parse_args()
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify --out matches generated content without writing",
+    )
+    ap.add_argument(
+        "--no-mont",
+        action="store_true",
+        help="Skip generating ability montage dump (used by modpack refreshes)",
+    )
+    a = ap.parse_args(argv)
     gd = s2cfg.normalize_gamedata(a.cfg)
     cache = {}
     cls = {}
@@ -172,8 +209,9 @@ def main():
         _, order = parse(p, cache)
         for s in order:
             for bp in s["bpall"]:
-                if kind_of(bp) in KINDS:
-                    cls.setdefault(bp, {"own": [], "inh": []})
+                k = infer_kind(bp, s if bp == s.get("bp") else None, cache)
+                if k in KINDS:
+                    cls.setdefault(bp, {"own": [], "inh": [], "kind": k})
     par = set()
     for p in obj_files:
         _, order = parse(p, cache)
@@ -206,59 +244,59 @@ def main():
         hps = [e[1] for e in all_ if e[1] is not None]
         sp = pick[0][3] if pick else (None, None, None)
         iv = pick[0][4] if pick else (None, None)
-        rows.append(
-            (name, kind_of(bp), sid, max(hps) if hps else 0.0, len(all_), sp, iv)
-        )
+        rows.append((name, v["kind"], sid, max(hps) if hps else 0.0, len(all_), sp, iv))
     order = {k: i for i, k in enumerate(KINDS)}
     rows.sort(key=lambda r: (order[r[1]], r[0]))
-    if os.path.dirname(os.path.abspath(a.out)):
-        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("k1\tk2\tt\tv\n")
-        for name, kind, sid, hp, n, sp, iv in rows:
-            f.write("s%s\tskind\ts\t%s\n" % (name, kind))
-            if sid:
-                f.write("s%s\tssid\ts\t%s\n" % (name, sid))
-            f.write("s%s\tshpmax\tf\t%g\n" % (name, hp))
-            for (_, fld), v in zip(SPEEDS, sp):
-                if v is not None:
-                    f.write("s%s\ts%s\tf\t%g\n" % (name, fld, v))
-            if iv[0] is not None:
-                for (_, fld), v in zip(INVIS, iv):
-                    if v is not None:
-                        f.write("s%s\ts%s\tf\t%g\n" % (name, fld, v))
+    lines = ["k1\tk2\tt\tv"]
     for name, kind, sid, hp, n, sp, iv in rows:
-        inv = " invis=%g/%g" % (iv[0], iv[1] or 0) if iv[0] is not None else ""
-        print(
-            "%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s"
-            % (
-                name,
-                kind,
-                sid or "-",
-                hp,
-                n,
-                "/".join("-" if v is None else "%g" % v for v in sp),
-                inv,
+        lines.append("s%s\tskind\ts\t%s" % (name, kind))
+        if sid:
+            lines.append("s%s\tssid\ts\t%s" % (name, sid))
+        lines.append("s%s\tshpmax\tf\t%g" % (name, hp))
+        for (_, fld), v in zip(SPEEDS, sp):
+            if v is not None:
+                lines.append("s%s\ts%s\tf\t%g" % (name, fld, v))
+        if iv[0] is not None:
+            for (_, fld), v in zip(INVIS, iv):
+                if v is not None:
+                    lines.append("s%s\ts%s\tf\t%g" % (name, fld, v))
+    rendered = "\n".join(lines) + "\n"
+    if s2cfg.write_or_check(a.out, rendered, a.check):
+        return 1
+    if not a.check:
+        for name, kind, sid, hp, n, sp, iv in rows:
+            inv = " invis=%g/%g" % (iv[0], iv[1] or 0) if iv[0] is not None else ""
+            print(
+                "%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s"
+                % (
+                    name,
+                    kind,
+                    sid or "-",
+                    hp,
+                    n,
+                    "/".join("-" if v is None else "%g" % v for v in sp),
+                    inv,
+                )
             )
+        print("classes=%d out=%s" % (len(rows), a.out))
+    if not a.no_mont and not a.check:
+        mont = set()
+        for p in s2cfg.cfg_sources(gd, "AbilityPrototypes"):
+            src_name = os.path.basename(p)[:-4]
+            with open(p, encoding="utf-8-sig", errors="replace") as g:
+                for ln in g:
+                    for m in ANY_MONT.finditer(ln):
+                        mont.add((src_name, m.group(1)))
+        if os.path.dirname(os.path.abspath(a.mont)):
+            os.makedirs(os.path.dirname(os.path.abspath(a.mont)), exist_ok=True)
+        with open(a.mont, "w", encoding="utf-8", newline="\n") as f:
+            f.write("file\tmontage\n")
+            for fn, p in sorted(mont):
+                f.write("%s\t%s\n" % (fn, p))
+        print(
+            "ability_montages=%d files=%d out=%s"
+            % (len(mont), len({m[0] for m in mont}), a.mont)
         )
-    print("classes=%d out=%s" % (len(rows), a.out))
-    mont = set()
-    for p in s2cfg.cfg_sources(gd, "AbilityPrototypes"):
-        src_name = os.path.basename(p)[:-4]
-        with open(p, encoding="utf-8-sig", errors="replace") as g:
-            for ln in g:
-                for m in ANY_MONT.finditer(ln):
-                    mont.add((src_name, m.group(1)))
-    if os.path.dirname(os.path.abspath(a.mont)):
-        os.makedirs(os.path.dirname(os.path.abspath(a.mont)), exist_ok=True)
-    with open(a.mont, "w", encoding="utf-8", newline="\n") as f:
-        f.write("file\tmontage\n")
-        for fn, p in sorted(mont):
-            f.write("%s\t%s\n" % (fn, p))
-    print(
-        "ability_montages=%d files=%d out=%s"
-        % (len(mont), len({m[0] for m in mont}), a.mont)
-    )
     return 0
 
 

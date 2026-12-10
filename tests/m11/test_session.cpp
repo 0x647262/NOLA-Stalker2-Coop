@@ -42,6 +42,7 @@ struct Fake : Env
     std::vector<Bed> bedList;
     std::map<std::string, int> bedSets;
     std::string lock;
+    std::string customName_, steamName_, nameSeed_;
     bool paused = false;
     bool cine = false, dead = false, down = false, frozen = false;
     long long wall = 5000000;
@@ -80,6 +81,18 @@ struct Fake : Env
     int myPid() override
     {
         return isHost ? 0 : mypid;
+    }
+    std::string customName() override
+    {
+        return customName_;
+    }
+    std::string steamName() override
+    {
+        return steamName_;
+    }
+    std::string nameSeed() override
+    {
+        return nameSeed_;
     }
 
     double clock() override
@@ -186,6 +199,16 @@ struct Fake : Env
     std::string buildMd5() override
     {
         return md5;
+    }
+    double rxAge = -1.0;
+    bool sxBusyFlag = false;
+    double viewLastRxAge(int) override
+    {
+        return rxAge;
+    }
+    bool sxBusy() override
+    {
+        return sxBusyFlag;
     }
     std::string modManifest() override
     {
@@ -312,9 +335,17 @@ struct Fake : Env
         v = sleepiness;
         return true;
     }
+    bool weirdFlowerEquipped = false;
     bool setSleepiness(double v) override
     {
         sleepiness = v;
+        return true;
+    }
+    bool applyWeirdFlowerWakeEffect() override
+    {
+        if (!weirdFlowerEquipped)
+            return false;
+        calls.push_back("XApplyEffectOnPlayer FlairDistanceModifierEffect");
         return true;
     }
     bool getHunger(double &v) override
@@ -382,9 +413,16 @@ struct Fake : Env
     {
         return cine;
     }
-    std::vector<std::string> screens;
-    void screen(const char *, const std::string &m, double) override
+    std::string pakSig;
+    std::string overlayPakSig() override
     {
+        return pakSig;
+    }
+    std::vector<std::string> screens;
+    std::vector<std::string> screenIds;
+    void screen(const char *id, const std::string &m, double) override
+    {
+        screenIds.push_back(id ? id : "");
         screens.push_back(m);
     }
     bool shown(const std::string &s)
@@ -1393,11 +1431,13 @@ static void tSleepFollower()
     CHECK(s.outTail().find(",Y") != std::string::npos);
     run(f, s, 5);
     CHECK(f.has("session.sleep_follow act=virt_fallback ok=1 seq=4") && f.has("sleepiness_from=80 sleepiness_to=0"));
+    f.weirdFlowerEquipped = true;
     f.x1["SL"] = peerSl(4, 'W', 7.0, ts, 0, 0, '-');
     f.clk.gs = 150 * 20;
     f.clk.wt = 3600 * 5;
     run(f, s, 1);
-    CHECK(f.has("session.sleep_follow act=virt_done role=host ok=1 seq=4 hours=7.00"));
+    CHECK(f.has("session.sleep_follow act=virt_done role=host ok=1 seq=4 hours=7.00") && f.has("weird_flower=1"));
+    CHECK(f.called("XApplyEffectOnPlayer FlairDistanceModifierEffect"));
     CHECK(f.called("SetTime"));
     CHECK(s.outTail().find(",D") != std::string::npos);
     f.x1["SL"] = peerSl(4, 'A', 7.0, ts, 0, 0, '-');
@@ -1653,6 +1693,61 @@ static void tPeer()
     Session s4(k);
     run(k, s4, 1);
     CHECK(k.has("session.peer_hello ok=0 why=no_hello"));
+    CHECK(f.has("self_id=AAA peer_id=BBB"));
+    CHECK(k.has("self_id=AAA peer_id=nil"));
+}
+
+static void tPeerLoadingAndIds()
+{
+    // #2: keep P.state == "up" + P.loading = true while rxAge < silentSec, sxBusy, or dt > silentSec*0.5
+    {
+        Fake c;
+        defaults(c);
+        c.isHost = false;
+        c.rxAge = 1.0;
+        Session s(c);
+        run(c, s, 1.0);
+        CHECK(s.peer().state == "up" && !s.peer().loading);
+
+        // Stale snapshot recv, but relay T_PING keeps rxAge < silentSec (10s)
+        c.ri.recv = c.t - 20.0;
+        c.rxAge = 2.0;
+        run(c, s, 0.2);
+        CHECK(s.peer().state == "up" && s.peer().loading);
+        CHECK(c.silent == 0 && c.shown("Waiting for host to load"));
+
+        // sx_busy keeps P.state == "up" even if rxAge >= silentSec
+        c.rxAge = 25.0;
+        c.sxBusyFlag = true;
+        run(c, s, 0.2);
+        CHECK(s.peer().state == "up" && s.peer().loading);
+        CHECK(c.silent == 0);
+
+        // Local stall dt > silentSec * 0.5 keeps P.state == "up" on that frame
+        c.sxBusyFlag = false;
+        c.t += 6.0;
+        s.tick100();
+        CHECK(s.peer().state == "up" && s.peer().loading);
+        CHECK(c.silent == 0);
+
+        // Once transport is truly silent and normal tick dt resumes, transitions to silent
+        run(c, s, 0.2);
+        CHECK(s.peer().state == "silent" && !s.peer().loading);
+        CHECK(c.silent == 1);
+    }
+    // Host sees "Waiting for peer to load..."
+    {
+        Fake h;
+        defaults(h);
+        h.isHost = true;
+        h.rxAge = 1.0;
+        Session s(h);
+        run(h, s, 1.0);
+        h.ri.recv = h.t - 20.0;
+        h.rxAge = 1.5;
+        run(h, s, 0.2);
+        CHECK(s.peer().state == "up" && s.peer().loading && h.shown("Waiting for peer to load"));
+    }
 }
 
 static void tManifest()
@@ -1726,7 +1821,16 @@ static void tManifest()
     Session s6(y);
     run(y, s6, 1);
     CHECK(y.has("session.mod_diff") && y.has("mode=summary"));
-    CHECK(y.has("truncated=1"));
+    CHECK(y.has("truncated=1") && y.has("changed=A"));
+    Fake y2;
+    defaults(y2);
+    y2.manifest = "1,xxh64,1,EEEEEEEEEEEEEEEE";
+    y2.detail = "T;A=1=3333;";
+    y2.ri.manifest = "1,xxh64,1,FFFFFFFFFFFFFFFF";
+    y2.ri.detail = "G;A=1=3333;";
+    Session s6b(y2);
+    run(y2, s6b, 1);
+    CHECK(y2.has("truncated=1") && y2.has("prefix_match=1"));
 }
 
 static void tModDetailVariants()
@@ -1749,6 +1853,18 @@ static void tModDetailVariants()
     CHECK(!w.fullComplete && w.full.empty());
     CHECK(!w.group.empty() && w.group.back() == ';');
     CHECK(moddetail::build(std::vector<std::string>{}, 700).full.empty());
+
+    // Lowercase ue4ss/mods/ and binaries/win64/ue4ss/mods/ paths (as emitted by scan_dir) must group by mod folder.
+    std::vector<std::string> lowerLines;
+    for (int i = 0; i < 60; ++i)
+        lowerLines.push_back("ue4ss\\mods\\mod_alpha\\scripts\\f" + std::to_string(i) + ".lua\t12\t0123456789abcdef");
+    for (int i = 0; i < 60; ++i)
+        lowerLines.push_back("binaries\\win64\\ue4ss\\mods\\mod_beta\\sub\\f" + std::to_string(i) +
+                             ".lua\t12\t0123456789abcdef");
+    auto lv = moddetail::build(lowerLines, 700);
+    CHECK(!lv.fullComplete && lv.group.rfind("G;", 0) == 0);
+    CHECK(lv.group.find("ue4ss/mods/mod_alpha=60=") != std::string::npos);
+    CHECK(lv.group.find("binaries/win64/ue4ss/mods/mod_beta=60=") != std::string::npos);
 
     Fake f;
     defaults(f);
@@ -2185,9 +2301,205 @@ static void tEmissionHygiene()
     CHECK(st.find("wt_back_blk=") != std::string::npos);
 }
 
+static void tPlayerNames()
+{
+    // pct_encode / pct_decode round-trip with x1/JSON delimiters and UTF-8
+    const std::string tricky = "Skif #1 \"Zone\" \\a;b|c%9 Дмитро";
+    const std::string enc = pct_encode(tricky, 192);
+    CHECK(enc.find('#') == std::string::npos);
+    CHECK(enc.find('"') == std::string::npos);
+    CHECK(enc.find('\\') == std::string::npos);
+    CHECK(enc.find(';') == std::string::npos);
+    CHECK(enc.find('|') == std::string::npos);
+    CHECK(pct_decode(enc) == tricky);
+
+    // sanitize_player_name trims whitespace + matching quotes, strips CR/LF/control chars, caps UTF-8 safely
+    CHECK(sanitize_player_name("  \"Strider\r\n\x07 Wolf\"  ") == "Strider Wolf");
+    CHECK(sanitize_player_name(" 'Richter' ") == "Richter");
+    CHECK(sanitize_player_name("\"unmatched") == "\"unmatched");
+    // 17 * 3-byte UTF-8 chars (51 bytes) -> truncated cleanly to 16 chars (48 bytes), no partial sequence
+    std::string cjk17;
+    for (int i = 0; i < 17; ++i)
+        cjk17 += "\xE6\xBD\x9B";
+    std::string capped = sanitize_player_name(cjk17, 48);
+    CHECK(capped.size() == 48);
+
+    // Display name resolution priority: custom (nola_name.txt) > Steam > STALKER pool
+    Fake f;
+    defaults(f);
+    f.isHost = true;
+    f.nameSeed_ = "TEST-RIG";
+    Session s(f);
+    const std::string def0 = s.localName();
+    CHECK(s.localNameSource() == "default" && !def0.empty());
+    f.isHost = false;
+    f.mypid = 1;
+    const std::string def1 = s.localName();
+    CHECK(def1 != def0);
+
+    f.steamName_ = "SteamStalker";
+    CHECK(s.localNameSource() == "steam" && s.localName() == "SteamStalker");
+
+    f.customName_ = " \"Marked One\" \n";
+    CHECK(s.localNameSource() == "custom" && s.localName() == "Marked One");
+    CHECK(pct_decode(s.outName()) == "Marked One");
+
+    // #NM: tag parsing on remote views (v=0 and hub v=1), live updates, sanitization, and reset
+    struct MultiFake : Fake
+    {
+        bool remoteView(int v, RemoteInfo &out) override
+        {
+            return v < nviews && remote(out);
+        }
+    } h;
+    defaults(h);
+    h.isHost = true;
+    h.nviews = 2;
+    h.vstate[1] = 1;
+    h.x1["NM"] = pct_encode("Дмитро #1", 192);
+    h.vx1[1]["NM"] = pct_encode("Bad\nName|2", 192);
+    Session sh(h);
+    run(h, sh, 1);
+    CHECK(sh.peerName(0) == "Дмитро #1");
+    CHECK(sh.peerName(1) == "BadName|2");
+    CHECK(h.has("session.peer_name pid=1 view=0 name="));
+
+    // Mid-session rename updates peerName live
+    h.x1["NM"] = pct_encode("Ghost", 192);
+    run(h, sh, 1);
+    CHECK(sh.peerName(0) == "Ghost");
+
+    // View count shrinks -> cleared
+    h.nviews = 1;
+    run(h, sh, 1);
+    CHECK(sh.peerName(1).empty());
+}
+
+static void tTrack10ESession()
+{
+    // 1. Suppress 30s periodic #MH once all active views have detailChecked==true; re-arm on new peer session
+    {
+        Fake f;
+        defaults(f);
+        f.detail = "F;A=1;";
+        f.ri.manifest = f.manifest; // matches -> modCheck sets detailChecked=true
+        Session s(f);
+        run(f, s, 1);
+        CHECK(!s.outManifestDetail().empty()); // initial burst
+        f.t += 3.0;
+        CHECK(s.outManifestDetail().empty()); // burst finished
+        f.t += 35.0;
+        CHECK(s.outManifestDetail().empty()); // 30s periodic suppressed when all views detailChecked
+        // New peer session re-arms burst & periodic until checked
+        f.ri.sid = "S2";
+        f.ri.manifest = "1,xxh64,1,1111111111111111"; // mismatch with no detail yet -> detailChecked stays false
+        f.ri.detail.clear();
+        f.ri.recv = f.t;
+        run(f, s, 0.3);
+        CHECK(!s.outManifestDetail().empty()); // re-armed burst on new session
+        f.t += 3.0;
+        CHECK(s.outManifestDetail().empty());
+        f.t += 35.0;
+        CHECK(!s.outManifestDetail().empty()); // periodic runs while detailChecked==false
+    }
+
+    // 2. revholdsecs in kHcKeys
+    CHECK(std::string(Session::kHcKeys).find("revholdsecs") != std::string::npos);
+
+    // 3. modStatus() exposes manifest, overlay_pak_sig, modstrict, and per-peer modDiff
+    {
+        Fake f;
+        defaults(f);
+        f.manifest = "1,xxh64,2,abcdef";
+        f.detail = "F;a=1;b=2;";
+        f.pakSig = "pak123";
+        f.setNum("modstrict", 1);
+        f.ri.manifest = "1,xxh64,2,999999";
+        f.ri.detail = "F;a=1;c=3;";
+        Session s(f);
+        run(f, s, 1);
+        std::string ms = s.modStatus();
+        CHECK(ms.find("1,xxh64,2,abcdef") != std::string::npos);
+        CHECK(ms.find("pak_sig=pak123") != std::string::npos);
+        CHECK(ms.find("modstrict=1") != std::string::npos);
+        CHECK(ms.find("mismatch(") != std::string::npos);
+    }
+
+    // 4. Sleep toast ("s2m_session_sleep"): not on wait_bed (mode=2), emitted once on actual sleep start / virt_done
+    {
+        auto countSleepToasts = [](const Fake &fk) {
+            int n = 0;
+            for (const auto &id : fk.screenIds)
+                if (id == "s2m_session_sleep")
+                    ++n;
+            return n;
+        };
+
+        // mode=2: wait_bed does NOT emit toast; native sleep rise emits ONCE
+        Fake fm2;
+        defaults(fm2);
+        fm2.setNum("sleepmode", 2);
+        Session sm2(fm2);
+        run(fm2, sm2, 3);
+        long long ts = fm2.unix_;
+        fm2.x1["SL"] = peerSl(1, 'S', 0, ts, 0, 0, '-');
+        run(fm2, sm2, 1);
+        CHECK(fm2.has("session.sleep_req act=wait_bed"));
+        CHECK(countSleepToasts(fm2) == 0);
+        fm2.sleeping = true;
+        run(fm2, sm2, 1);
+        CHECK(countSleepToasts(fm2) == 1);
+
+        // mode=1: XStartSleep emits ONCE, and subsequent virt_done / native_start does NOT emit a second time
+        Fake fm1;
+        defaults(fm1);
+        fm1.isHost = true;
+        Session sm1(fm1);
+        run(fm1, sm1, 3);
+        const long long ts1 = fm1.unix_;
+        fm1.x1["SL"] = peerSl(4, 'S', 0, ts1, 0, 0, '-');
+        run(fm1, sm1, 1);
+        CHECK(countSleepToasts(fm1) == 1);
+        run(fm1, sm1, 5);
+        fm1.x1["SL"] = peerSl(4, 'W', 7.0, ts1, 0, 0, '-');
+        fm1.clk.gs = 150 * 20;
+        fm1.clk.wt = 3600 * 5;
+        run(fm1, sm1, 1);
+        CHECK(fm1.has("session.sleep_follow act=virt_done"));
+        CHECK(countSleepToasts(fm1) == 1);
+
+        // Client virt fallback followed by Host #@time jump re-applies Weird Flower wake effect ONCE at jumpAt == now
+        Fake fwf;
+        defaults(fwf);
+        fwf.isHost = false;
+        fwf.weirdFlowerEquipped = true;
+        Session swf(fwf);
+        run(fwf, swf, 3);
+        const long long tswf = fwf.unix_;
+        fwf.x1["SL"] = peerSl(9, 'S', 0, tswf, 0, 0, '-');
+        run(fwf, swf, 5.5);
+        CHECK(fwf.has("session.sleep_follow act=virt_done role=client seq=9 weird_flower=1"));
+        auto wfCount = [&]() {
+            int n = 0;
+            for (const auto &c : fwf.calls)
+                if (c == "XApplyEffectOnPlayer FlairDistanceModifierEffect")
+                    ++n;
+            return n;
+        };
+        CHECK(wfCount() == 1);
+        fwf.clk.gs += 150 * 7; // Host #@time clock jump after Host finishes sleeping
+        run(fwf, swf, 1.0);
+        CHECK(fwf.has("session.sleep_follow act=virt_jump role=client seq=9 weird_flower=1"));
+        CHECK(wfCount() == 2);
+        run(fwf, swf, 2.0);
+        CHECK(wfCount() == 2);
+    }
+}
+
 int main()
 {
     tPeer();
+    tPeerLoadingAndIds();
     tManifest();
     tModDetailVariants();
     tPeerLocalEnd();
@@ -2222,6 +2534,8 @@ int main()
     tBudget();
     tRegressions();
     tClockFields();
+    tPlayerNames();
+    tTrack10ESession();
     printf(fails ? "FAILED %d\n" : "ALL PASS\n", fails);
     return fails ? 1 : 0;
 }

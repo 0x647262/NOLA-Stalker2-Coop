@@ -12,12 +12,14 @@
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
 #include "s2m_qobj.h"
+#include "s2m_ixtap.h"
 #include "nola_seh.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,6 +27,12 @@
 #include <tuple>
 #include <unordered_map>
 #include <vector>
+
+namespace s2m
+{
+void dobj_hook_notify(const World *w, bool armed, Ref actor);
+void dobj_hook_pre(const World *w, Ref actor);
+} // namespace s2m
 
 namespace
 {
@@ -76,6 +84,14 @@ class XEnv : public Env
     x0::Ref clickerWorld_;
     std::unordered_map<std::string, std::pair<bool, std::pair<int, int>>> anomShapeCache_;
     uint64_t anomShapeEpoch_ = 0;
+    struct FlagCacheEnt
+    {
+        const char *key = nullptr;
+        double def = 0.0;
+        const x0::Flag *flag = nullptr;
+    };
+    std::deque<x0::Flag> flagStorage_;
+    std::vector<FlagCacheEnt> flagCache_;
 
     Ref to_s(const x0::Ref &r)
     {
@@ -134,6 +150,21 @@ class XEnv : public Env
     }
     double flag(const char *name, double def) override
     {
+        if (!name)
+            return def;
+        for (const auto &e : flagCache_)
+            if (e.key == name && e.def == def)
+                return e.flag->d();
+        for (const auto &e : flagCache_)
+            if (e.def == def && std::strcmp(e.key, name) == 0)
+                return e.flag->d();
+        if (flagCache_.size() < 128)
+        {
+            flagStorage_.emplace_back(name, def);
+            const x0::Flag *f = &flagStorage_.back();
+            flagCache_.push_back(FlagCacheEnt{f->key(), def, f});
+            return f->d();
+        }
         x0::Val v = x0::flag(name);
         return v.k == x0::Val::i || v.k == x0::Val::f ? v.num() : def;
     }
@@ -237,8 +268,33 @@ class XEnv : public Env
     void list_class(const char *cls, std::vector<Ref> &out) override
     {
         out.clear();
-        const double ttl = (cls && std::strcmp(cls, "DestructibleObject") == 0) ? 0.35 : 0.1;
-        for (const x0::Ref &r : x0::all_of(W(cls).c_str(), ttl))
+        if (!cls || !*cls)
+            return;
+        const wchar_t *wcls = nullptr;
+        double ttl = 0.1;
+        if (std::strcmp(cls, "DestructibleObject") == 0)
+        {
+            wcls = L"DestructibleObject";
+            ttl = 0.35;
+        }
+        else if (std::strcmp(cls, "InteractableObject") == 0)
+        {
+            wcls = L"InteractableObject";
+            ttl = 0.25;
+        }
+        else if (std::strcmp(cls, "DoorView") == 0)
+            wcls = L"DoorView";
+        else if (std::strcmp(cls, "Anomaly") == 0)
+            wcls = L"Anomaly";
+        else if (std::strcmp(cls, "Artifact") == 0)
+            wcls = L"Artifact";
+        std::wstring dyn;
+        if (!wcls)
+        {
+            dyn = W(cls);
+            wcls = dyn.c_str();
+        }
+        for (const x0::Ref &r : x0::all_of(wcls, ttl))
         {
             Ref s = to_s(r);
             if (s)
@@ -256,6 +312,17 @@ class XEnv : public Env
             return false;
         out = {v.x, v.y, v.z};
         return true;
+    }
+    bool set_location(Ref r, const Vec3 &v) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        return x0::Call(x, L"K2_SetActorLocation")
+            .v(L"NewLocation", x0::Vec3{v.x, v.y, v.z})
+            .b(L"bSweep", false)
+            .b(L"bTeleport", true)
+            .run();
     }
     std::string full_name(Ref r) override
     {
@@ -459,7 +526,7 @@ class XEnv : public Env
         std::wstring path =
             (comp_class[0] == '/') ? W(comp_class) : (std::wstring(L"/Script/Stalker2.") + W(comp_class));
         x0::Ref cls = x0::find_path(path.c_str());
-        if (cls.valid())
+        if (cls.valid() && x0::class_is_a(cls, L"ActorComponent"))
         {
             x0::Call c(a, L"K2_GetComponentsByClass");
             c.o(L"ComponentClass", cls);
@@ -477,6 +544,8 @@ class XEnv : public Env
                 return;
             }
         }
+        if (comp_class[0] == '/') // all_of() takes short class names, not /Script paths
+            return;
         for (const x0::Ref &c : x0::all_of(W(comp_class).c_str(), 0.5))
         {
             x0::Ref own = x0::call_o(c, L"GetOwner");
@@ -501,6 +570,14 @@ class XEnv : public Env
         if (x0::prop<uint8_t>(ai, "DoorState", u8))
             return x0::prop_set<uint8_t>(ai, "DoorState", (uint8_t)value);
         return false;
+    }
+    void flush_out() override
+    {
+        x0::io_urgent("world");
+    }
+    void flush_out_p0() override
+    {
+        x0::io_urgent_p0("world");
     }
     void note_anom_quiet(double x, double y, double r, double until) override
     {
@@ -778,6 +855,7 @@ std::atomic<bool> g_anomQHas{false};
 std::atomic<int> g_anomHookDrop{0};
 std::atomic<bool> g_anomHooksLive{false};
 std::atomic<bool> g_anomSyncOn{false};
+x0::Flag F_anomsync("anomsync", int64_t(0));
 
 using ClickerSetStateFn = void(__fastcall *)(void *p, void *ns, void *sfx, uint8_t bExploding);
 using AnomalyStateFn = void(__fastcall *)(void *anomalyActor);
@@ -956,7 +1034,7 @@ void anom_drain_queue(World *w)
         batch.swap(g_anomQ);
         g_anomQHas.store(false, std::memory_order_release);
     }
-    if (x0::fi("anomsync", 0) != 1)
+    if (F_anomsync.i() != 1)
         return;
     for (const AnomHookEv &ev : batch)
     {
@@ -989,7 +1067,7 @@ void anom_drain_queue(World *w)
 
 void anom_diag_summary(const World *w)
 {
-    if (!w || x0::fi("anomsync", 0) != 1)
+    if (!w || F_anomsync.i() != 1)
         return;
     double now = x0::now();
     if (g_anomStatAt <= 0)
@@ -1034,6 +1112,20 @@ void census(std::vector<s2m::World::CenRow> &out)
 } // namespace s2m_world_cen
 #endif
 
+namespace s2m
+{
+std::vector<std::string> world_export_dobj_broken()
+{
+    return g_world ? g_world->export_dobj_broken() : std::vector<std::string>{};
+}
+
+void world_restore_dobj_broken(const std::vector<std::string> &keys)
+{
+    if (g_world)
+        g_world->restore_dobj_broken(keys);
+}
+} // namespace s2m
+
 X0_MODULE(world)
 {
     g_world = std::make_unique<World>(g_env);
@@ -1042,6 +1134,31 @@ X0_MODULE(world)
         x0::Ref x = g_env.to_x(hit);
         return x.valid() && s2m_lock::use_deny(x, key);
     });
+    x0::hook(x0::Mod::world, L"/Script/Stalker2.DestructibleObject:StartDestructActions", false,
+             [w](const x0::Ref &self) {
+                 if (!x0::port(x0::Mod::world) || self.idx < 0 || !self.raw)
+                     return;
+                 s2m::Ref s = g_env.to_s(self);
+                 if (self.valid())
+                     s2m::dobj_hook_pre(w, s);
+                 else
+                     s2m::dobj_hook_notify(w, true, s);
+             });
+    x0::hook(x0::Mod::world, L"/Script/Stalker2.DestructibleObject:StartDestructActions", true,
+             [w](const x0::Ref &self) {
+                 if (!x0::port(x0::Mod::world) || self.idx < 0 || !self.raw)
+                     return;
+                 s2m::dobj_hook_notify(w, true, g_env.to_s(self));
+             });
+    x0::every(
+        x0::Mod::world, "worldAnomDrain", x0::Rate::frame,
+        [w] {
+            if (!x0::port(x0::Mod::world))
+                return;
+            anom_install_native_hooks();
+            anom_drain_queue(w);
+        },
+        -10);
     x0::every(x0::Mod::world, "worldFrame", x0::Rate::frame, [w] {
         if (!x0::port(x0::Mod::world))
             return;
@@ -1050,20 +1167,57 @@ X0_MODULE(world)
     });
     x0::every(x0::Mod::world, "worldT100", x0::Rate::t100, [w] {
         const bool portOn = x0::port(x0::Mod::world);
-        g_anomSyncOn.store(portOn && x0::fi("anomsync", 0) == 1, std::memory_order_relaxed);
+        g_anomSyncOn.store(portOn && F_anomsync.i() == 1, std::memory_order_relaxed);
         if (!portOn)
             return;
+        static bool dobjHookArmed = false;
+        static double dobjHookCheckAt = -1e9;
+        if (!dobjHookArmed)
+        {
+            const double now = x0::now();
+            if (now - dobjHookCheckAt >= 1.0)
+            {
+                dobjHookCheckAt = now;
+                if (x0::find_path(L"/Script/Stalker2.DestructibleObject").valid())
+                {
+                    dobjHookArmed = true;
+                    s2m::dobj_hook_notify(w, true, s2m::Ref{});
+                    x0::log("world.dobj_hook ok=1 fn=DestructibleObject:StartDestructActions fallback_scan_s=5.0 "
+                            "fallback_poll_s=1.0");
+                }
+            }
+        }
         anom_install_native_hooks();
         anom_drain_queue(w);
+        static uint64_t lastIxSeq = 0;
+        std::string ixActor;
+        const uint64_t ixSeq = s2m_ixtap::peek(ixActor);
+        if (ixSeq != 0 && ixSeq != lastIxSeq)
+        {
+            lastIxSeq = ixSeq;
+            w->note_ixtap(x0::now());
+        }
         w->tick100();
         anom_diag_summary(w);
     });
     x0::every(x0::Mod::world, "worldPrune", x0::Rate::t1000, [] { g_env.prune(); });
     x0::own_tag(x0::Mod::world, "O", [w] { return w->out_o(); });
+    x0::on_tag_view(x0::Mod::world, "O", [w](std::string_view v, const x0::Snap &, int) {
+        if (!v.empty() && x0::port(x0::Mod::world))
+            w->door_tick();
+    });
     x0::own_tag(x0::Mod::world, "Z", [w] { return w->out_z(); });
+    x0::on_tag_view(x0::Mod::world, "Z", [w](std::string_view v, const x0::Snap &, int) {
+        if (!v.empty() && x0::port(x0::Mod::world))
+            w->dobj_rx();
+    });
     x0::own_tag(x0::Mod::world, "P", [w] { return w->out_p(); });
     x0::own_tag(x0::Mod::world, "QO", [w] { return w->out_qo(); });
     x0::own_tag(x0::Mod::world, "AN", [w] { return w->out_an(); });
+    x0::on_tag_view(x0::Mod::world, "AN", [w](std::string_view v, const x0::Snap &, int) {
+        if (!v.empty() && x0::port(x0::Mod::world))
+            w->anom_frame_rx();
+    });
     x0::status(x0::Mod::world, [w] {
         return w->status() + " anom.hdrop=" + std::to_string(g_anomHookDrop.load(std::memory_order_relaxed));
     });

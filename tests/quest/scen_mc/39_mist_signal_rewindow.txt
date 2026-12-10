@@ -1,0 +1,29 @@
+# MistAnomalyQuest_OnSignalReceived uses 2.5s per-SID re-window while other rep=1 events keep trigre=30s
+flag qevent 1
+role client
+pawn 1
+t 10
+s2q E MistAnomalyQuest_OnSignalReceived
+t 12
+s2q E MistAnomalyQuest_OnSignalReceived
+t 13
+s2q E MistAnomalyQuest_OnSignalReceived
+t 20
+s2q E NoonBase_Hub_OnSignalReceived
+t 23
+s2q E NoonBase_Hub_OnSignalReceived
+t 30
+# Host echo window also 2.5s for MistAnomalyQuest_OnSignalReceived
+reset
+flag qevent 1
+role host
+pawn 1
+peer up 1
+t 40
+s2q E MistAnomalyQuest_OnSignalReceived
+t 42
+part QN 1,MistAnomalyQuest_OnSignalReceived,1,1
+run 1
+t 44
+part QN 2,MistAnomalyQuest_OnSignalReceived,1,1
+run 1

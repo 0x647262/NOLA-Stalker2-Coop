@@ -28,7 +28,8 @@ constexpr uint32_t kMapUidBase = 0x0BB20000u;
 constexpr uint32_t kWpUidBase = 0x0BB30000u;
 constexpr uint32_t kUidNoObject = 0x8000000u;
 constexpr uint32_t kUidReserved = 0xfffffff0u;
-constexpr double kDeadNativeDedupeCm = 200.0;
+constexpr double kDeadNativeDedupeCm = 450.0;
+constexpr double kCellHystCm = 300.0;
 constexpr double kDeadMoveCm = 100.0;
 constexpr double kWpMoveCm = 100.0;
 constexpr double kWpMaxCoordCm = 1e7;
@@ -135,6 +136,26 @@ inline uint32_t cell(double x, double y)
 inline bool cell_valid(uint32_t c)
 {
     return c < static_cast<uint32_t>(kGridCells);
+}
+
+inline bool cell_crossed_hyst(uint32_t curCell, double x, double y, double hystCm = kCellHystCm)
+{
+    if (!cell_valid(curCell))
+        return true;
+    int cx = static_cast<int>(curCell % static_cast<uint32_t>(kGridSide));
+    int cy = static_cast<int>(curCell / static_cast<uint32_t>(kGridSide));
+    int nx = grid_axis(x);
+    int ny = grid_axis(y);
+    if (nx == cx && ny == cy)
+        return false;
+    if (std::abs(nx - cx) > 1 || std::abs(ny - cy) > 1)
+        return true;
+    auto axis_past = [hystCm](int c, double v) {
+        double lo = (c <= 0) ? -1e18 : static_cast<double>(c) * kGridCell;
+        double hi = (c >= kGridSide - 1) ? 1e18 : static_cast<double>(c + 1) * kGridCell;
+        return v <= lo - hystCm || v >= hi + hystCm;
+    };
+    return (nx != cx && axis_past(cx, x)) || (ny != cy && axis_past(cy, y));
 }
 
 inline uint8_t marker_type(int v)

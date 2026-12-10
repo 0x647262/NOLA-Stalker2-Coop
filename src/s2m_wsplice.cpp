@@ -13,7 +13,15 @@ using namespace s2m_savefile;
 // crafted header from forcing a multi-GiB allocation in the codec.
 constexpr uint32_t kMaxRawSize = 256u * 1024u * 1024u;
 
-auto decode(const std::string &file, const Codec &c, std::string &raw, std::string &err) -> bool
+namespace
+{
+bool plausible_version(uint32_t v)
+{
+    return known_version(v) || (v >= 0xBF && v <= 0x1FF);
+}
+
+auto decode_impl(const std::string &file, const Codec &c, bool allowUnknownVer, std::string &raw, std::string &err)
+    -> bool
 {
     uint32_t rs = 0;
     std::string st;
@@ -40,12 +48,19 @@ auto decode(const std::string &file, const Codec &c, std::string &raw, std::stri
         err = "decoded " + std::to_string(raw.size()) + " B, header says " + std::to_string(rs);
         return false;
     }
-    if (!known_version(u32at(raw, 0)))
+    const uint32_t ver = u32at(raw, 0);
+    if (!known_version(ver) && !(allowUnknownVer && plausible_version(ver)))
     {
         err = "raw does not start with the save version";
         return false;
     }
     return true;
+}
+} // namespace
+
+auto decode(const std::string &file, const Codec &c, std::string &raw, std::string &err) -> bool
+{
+    return decode_impl(file, c, false, raw, err);
 }
 
 auto encode(const std::string &raw, const Codec &c, std::string &file, std::string &err) -> bool
@@ -95,23 +110,33 @@ auto run_raw(const std::string &rc, const std::string &worldFile, const Codec &c
         return s;
     };
     std::string rw, e;
-    if (!decode(worldFile, c, rw, e))
+    if (!decode_impl(worldFile, c, fresh, rw, e))
     {
         err = "host world: " + e;
         return false;
     }
+    const uint32_t worldVer = u32at(rw, 0);
+    const bool unknownVer = !known_version(worldVer);
     out.clientRaw = rc.size();
     out.worldRaw = rw.size();
     if (o.strip)
     {
         s2m_strip::Report sr;
         int sc = s2m_strip::strip(rw, sr, e);
-        if (sc == s2m_strip::kParse && u32at(rw, 0) == kVersionU21)
-            out.strip = "not stripped (save version be, " + e + ")";
+        if (sc == s2m_strip::kParse && (worldVer == kVersionU21 || (fresh && unknownVer)))
+            out.strip = unknownVer ? "not stripped (unknown save version, passthrough)"
+                                   : "not stripped (save version be, " + e + ")";
         else if (sc != s2m_strip::kOk)
         {
-            err = "puppet strip refused the host world (" + std::to_string(sc) + "): " + e;
-            return false;
+            if (fresh && unknownVer)
+            {
+                out.strip = "not stripped (unknown save version, passthrough: " + e + ")";
+            }
+            else
+            {
+                err = "puppet strip refused the host world (" + std::to_string(sc) + "): " + e;
+                return false;
+            }
         }
         else
         {
@@ -168,10 +193,37 @@ auto run_raw(const std::string &rc, const std::string &worldFile, const Codec &c
                     ++out.remapUntracked;
         }
     }
+    catch (const Unk &x)
+    {
+        if (fresh)
+        {
+            if (out.strip.empty())
+                out.strip = std::string("unknown save version passthrough (") + x.what() + ")";
+            out.items = 0;
+            out.money = 0;
+            raw = std::move(rw);
+        }
+        else
+        {
+            err = std::string("splice: ") + x.what();
+            return false;
+        }
+    }
     catch (const std::exception &x)
     {
-        err = std::string("splice: ") + x.what();
-        return false;
+        if (fresh && unknownVer)
+        {
+            if (out.strip.empty())
+                out.strip = std::string("unknown save version passthrough (") + x.what() + ")";
+            out.items = 0;
+            out.money = 0;
+            raw = std::move(rw);
+        }
+        else
+        {
+            err = std::string("splice: ") + x.what();
+            return false;
+        }
     }
     out.outRaw = raw.size();
     return true;

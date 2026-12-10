@@ -1,0 +1,49 @@
+# Track 10D: qcondre split to non-NetRel #QNC + #QB steady latched output
+role client
+pawn 1
+t 5
+pos 404300 550600 713
+run 1
+qnc
+t 12
+run 1
+qnc
+t 14
+pos 0 0 0
+run 1
+qnc
+
+reset
+role host
+pawn 1
+t 20
+pos 0 0 0
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+vpart 0 QNC E02_MQ03_Technical_Pin_0_CondTrigger
+run 1
+t 21
+vpeer 0 silent 1
+run 1
+t 22
+vpeer 0 up 1
+run 1
+t 23
+vnopart 0 QNC
+run 1
+
+reset
+role host
+pawn 1
+t 100
+peer up 1
+fire ANCQ03_If_Distance True fin
+t 105
+qb
+t 106
+qb
+t 108
+qb
+t 1100
+qb

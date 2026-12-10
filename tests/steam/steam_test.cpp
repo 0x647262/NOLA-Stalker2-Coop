@@ -869,6 +869,126 @@ int main()
         wait_for([&] { return pb.n.load() > r0 + 20; }, 2);
         check("inert callbacks dispatched safely", true);
     }
+    {
+        // Round 9: WireVersion check, hot_restore (preserve lobby), FriendSnap + InviteUserToLobby
+        w.lobbies.clear();
+        w.friends[A_ID] = {B_ID};
+        w.friends[B_ID] = {A_ID};
+        w.nicks[B_ID] = "NickB";
+        w.states[B_ID] = 3;
+        w.direct_invites.clear();
+        w.lobby_data_reqs.clear();
+        w.playing.clear();
+
+        A.init(&w.be, A_ID, 1, 1, 1);
+        B.init(&w.be, B_ID, 1, 1, 1);
+        pa.hold = false;
+        pb.hold = false;
+
+        std::mutex wm;
+        std::vector<st::Event> w_ev;
+        auto push_ev = [&](const st::Event &e) {
+            std::lock_guard<std::mutex> g(wm);
+            w_ev.push_back(e);
+        };
+
+        st::Link HA, CB;
+        HA.set_wire("wireA_1", 1);
+        CB.set_wire("wireB_OLD", 1);
+        st::Config r9a = ca;
+        r9a.hook = 0;
+        r9a.module = A.mod;
+        r9a.pump_slot = aslot;
+        r9a.net_port = free_port();
+        r9a.cmdline.clear();
+        st::Config r9b = cb;
+        r9b.hook = 1;
+        r9b.module = B.mod;
+        r9b.pump_slot = &bslot;
+        r9b.net_port = free_port();
+        r9b.cmdline.clear();
+        check("HA starts for Round 9 wire & hot-reload tests", HA.start(r9a, lf.fn("R9H"), {}, {}));
+        check("CB starts for Round 9 wire & hot-reload tests", CB.start(r9b, lf.fn("R9C"), {}, push_ev));
+        wait_for([&] { return HA.ready() && CB.ready(); }, 4);
+
+        st::HostOpts ho;
+        ho.open = false;
+        ho.members = 2;
+        HA.host_open(ho);
+        wait_for([&] { return HA.state() == st::State::hosting && HA.lobby() != 0; }, 4);
+        const uint64_t lb = HA.lobby();
+        uint32_t curApp = reinterpret_cast<uint32_t (*)(void *)>(GetProcAddress(A.mod, "SteamAPI_ISteamUtils_GetAppID"))(nullptr);
+        w.playing[A_ID] = {curApp, lb};
+
+        // 1. Mismatch emits wire_mismatch + leaves lobby cleanly without joined
+        CB.join(lb);
+        bool sawMis = wait_for(
+            [&] {
+                std::lock_guard<std::mutex> g(wm);
+                for (auto &e : w_ev)
+                    if (e.kind == st::Event::Kind::wire_mismatch && e.code == st::ENTER_WIRE_MISMATCH)
+                        return true;
+                return false;
+            },
+            4);
+        check("wire mismatch emits Event::Kind::wire_mismatch (code 102) without joining",
+              sawMis && CB.state() == st::State::ready && !w.member_of(lb, B_ID));
+
+        // 2. FriendSnap cache + InviteUserToLobby
+        CB.refresh_friends();
+        wait_for(
+            [&] {
+                for (auto &fs : CB.friend_snaps())
+                    if (fs.id == A_ID && fs.lobby == lb && fs.is_nola)
+                        return true;
+                return false;
+            },
+            4);
+        auto snaps = CB.friend_snaps();
+        bool foundHost = false;
+        for (auto &fs : snaps)
+        {
+            if (fs.id == A_ID && fs.lobby == lb && fs.is_nola && fs.members == 1 && fs.max_members == 2)
+                foundHost = true;
+        }
+        check("FriendSnap reflects live lobby + RequestLobbyData", foundHost && !w.lobby_data_reqs.empty());
+        HA.invite_user(B_ID);
+        bool invited = wait_for([&] { return !w.direct_invites.empty(); }, 4);
+        check("InviteUserToLobby invoked directly on pump thread",
+              invited && std::get<2>(w.direct_invites.front()) == B_ID);
+
+        // 3. Match + stop_hot_keep_lobby + hot_restore
+        CB.set_wire("wireA_1", 1);
+        {
+            std::lock_guard<std::mutex> g(wm);
+            w_ev.clear();
+        }
+        CB.join(lb);
+        wait_for([&] { return CB.state() == st::State::joined && HA.peer() == B_ID; }, 4);
+        check("matching wire_ver joins cleanly and publishes KEY_WIRE",
+              std::string(w.be.get_data(w.be.ctx, lb, st::KEY_WIRE)) == "wireA_1");
+
+        check("stop_hot_keep_lobby returns true and preserves lobby membership",
+              HA.stop_hot_keep_lobby() && w.member_of(lb, A_ID));
+        check("re-attach via hot_restore restores hosting state without LeaveLobby",
+              HA.start(r9a, lf.fn("R9H2"), {}, {}));
+        HA.hot_restore(lb, true, "wireA_2", 7, 1);
+        check("hot_restore re-attaches existing lobby + writes KEY_EPOCH=7 and KEY_WIRE=wireA_2",
+              wait_for([&] { return HA.state() == st::State::hosting && HA.lobby() == lb; }, 4) &&
+                  std::string(w.be.get_data(w.be.ctx, lb, st::KEY_EPOCH)) == "7" &&
+                  std::string(w.be.get_data(w.be.ctx, lb, st::KEY_WIRE)) == "wireA_2");
+
+        CB.stop();
+        HA.stop();
+    }
+    {
+        // detect_sdk() should recognize Steam via env even if ThirdParty\EOSSDK exists, and ignore dormant Steamworks
+        SetEnvironmentVariableW(L"SteamAppId", L"1643320");
+        std::string why;
+        auto sdk = st::detect_sdk(&why);
+        SetEnvironmentVariableW(L"SteamAppId", nullptr);
+        check("detect_sdk sees SteamAppId env as active Steam", sdk == st::Sdk::steam);
+    }
     pa.stop();
     pb.stop();
     std::printf("STEAM TEST %s: %d passed, %d failed\n", g_fail ? "FAIL" : "OK", g_pass, g_fail);

@@ -13,6 +13,11 @@
 #include <utility>
 #include <vector>
 
+namespace s2r
+{
+bool x0_peek_in(std::string &text);
+} // namespace s2r
+
 extern "C" bool s2n_nat_is_own(uint64_t a)
 {
     return s2nat::own(a);
@@ -33,13 +38,27 @@ extern "C" bool s2n_nat_inert(uint64_t a, long long uid, int on)
 {
     return s2nat::inert(a, (int32_t)uid, on);
 }
+extern "C" bool s2n_nat_bullet_on()
+{
+    return s2nat::bullet_on();
+}
+extern "C" bool s2n_nat_bullet_covered(uint64_t actorAddr)
+{
+    return s2nat::host_bullet_covered(actorAddr);
+}
 namespace s2nat
 {
 bool poll_fresh();
-}
+std::string host_bin(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt,
+                     std::string &bin_out);
+std::string host_views_bin(uint64_t me, const std::vector<Player> &pl, std::string &bin_out);
+std::string host_nd();
+void client_nd(std::string_view s);
+} // namespace s2nat
 
 namespace x0::in
 {
+void set_npc_bin_blob(std::string blob);
 namespace
 {
 int g_err = 0;
@@ -68,7 +87,8 @@ void err(const char *where)
 
 bool mc_mode()
 {
-    return hub() && views() > 1 && fi("natmc", 1) == 1;
+    static const Flag f_natmc{"natmc", int64_t{1}};
+    return hub() && views() > 1 && f_natmc.i() == 1;
 }
 
 Ref body_of(bool tgt, int v)
@@ -82,13 +102,20 @@ Ref body_of(bool tgt, int v)
     return tgt ? m01::target() : m01::puppet();
 }
 
+const Flag &f_natnpc()
+{
+    static const Flag f{"natnpc", int64_t{0}};
+    return f;
+}
+
 std::string host_view_out(int v)
 {
-    if (!mc_mode() || fi("natnpc", 0) != 1 || !is_host())
+    if (!mc_mode() || f_natnpc().i() != 1 || !is_host())
     {
         if (v == 0 && g_hostMcWasOn)
         {
             g_hostMcWasOn = false;
+            set_npc_bin_blob({});
             try
             {
                 s2nat::host_views(local_pawn(), {});
@@ -119,6 +146,14 @@ std::string host_view_out(int v)
         });
         try
         {
+            if (s2r::x0_mailbox())
+            {
+                std::string bin_blob;
+                std::string out = s2nat::host_views_bin(local_pawn(), pl, bin_blob);
+                set_npc_bin_blob(std::move(bin_blob));
+                return out;
+            }
+            set_npc_bin_blob({});
             s2nat::host_views(local_pawn(), pl);
         }
         catch (...)
@@ -143,13 +178,29 @@ void client_bodies()
     s2nat::bodies(my_pid(), o);
 }
 
+std::string host_nd_out()
+{
+    if (f_natnpc().i() != 1 || !is_host())
+        return std::string();
+    try
+    {
+        return s2nat::host_nd();
+    }
+    catch (...)
+    {
+        err("host_nd");
+        return std::string();
+    }
+}
+
 std::string host_out()
 {
-    if (fi("natnpc", 0) != 1 || !is_host() || mc_mode())
+    if (f_natnpc().i() != 1 || !is_host() || mc_mode())
     {
         if (g_hostWasOn)
         {
             g_hostWasOn = false;
+            set_npc_bin_blob({});
             try
             {
                 s2nat::host(0, 0, 0, 0, 0, 0, 0);
@@ -168,6 +219,7 @@ std::string host_out()
         if (g_hostWasOn)
         {
             g_hostWasOn = false;
+            set_npc_bin_blob({});
             try
             {
                 s2nat::host(0, 0, 0, 0, 0, 0, 0);
@@ -182,6 +234,15 @@ std::string host_out()
     g_hostWasOn = true;
     try
     {
+        if (s2r::x0_mailbox())
+        {
+            std::string bin_blob;
+            std::string out =
+                s2nat::host_bin(1, local_pawn(), r.x, r.y, r.z, addr(m01::puppet()), addr(m01::target()), bin_blob);
+            set_npc_bin_blob(std::move(bin_blob));
+            return out;
+        }
+        set_npc_bin_blob({});
         return s2nat::host(1, local_pawn(), r.x, r.y, r.z, addr(m01::puppet()), addr(m01::target()));
     }
     catch (...)
@@ -193,7 +254,7 @@ std::string host_out()
 
 void client(int via)
 {
-    bool on = fi("natnpc", 0) == 1;
+    bool on = f_natnpc().i() == 1;
     std::string nn, nl;
     if (on && !s2nat::poll_fresh())
     {
@@ -218,10 +279,22 @@ void client(int via)
 
 bool br_on()
 {
-    return fi("natbroff", 0) != 1 && s2nat::natbr() == 1;
+    static const Flag f_natbroff{"natbroff", int64_t{0}};
+    return f_natbroff.i() != 1 && s2nat::natbr() == 1;
 }
 
 bool g_flagsDirty = true;
+
+#define NAT_FI(k, defv)                                                                                                \
+    ([]() -> int64_t {                                                                                                 \
+        static const Flag f_{(k), static_cast<int64_t>(defv)};                                                         \
+        return f_.i();                                                                                                 \
+    }())
+#define NAT_FD(k, defv)                                                                                                \
+    ([]() -> double {                                                                                                  \
+        static const Flag f_{(k), static_cast<double>(defv)};                                                          \
+        return f_.d();                                                                                                 \
+    }())
 
 void tick100()
 {
@@ -229,87 +302,87 @@ void tick100()
     {
         g_flagsDirty = false;
         s2nat::Config cfg;
-        cfg.natcb = fi("b168off", 0) == 1 ? 0 : 1;
-        cfg.natlookst = (int)fi("natlookst", 0);
-        cfg.natpark = (int)fi("natpark", 0);
-        cfg.nathys = fd("nathys", 1.0);
-        cfg.natparkage = fd("natparkage", 10.0);
-        cfg.natmut = (int)fi("natmut", 1);
-        cfg.natadopt_kept = (int)fi("natadopt_kept", 1);
-        cfg.offanim = (int)fi("offanim", 1);
-        cfg.offvb = (int)fi("offvb", 1);
-        cfg.natwpnsid = (int)fi("natwpnsid", 0);
-        cfg.natwpnarm = (int)fi("natwpnarm", 1);
-        cfg.natcpdmg = std::clamp((int)fi("natcpdmg", 2), 0, 2);
-        cfg.natcphp = fi("natcphp", 1) == 1 ? 1 : 0;
-        cfg.natcover = fi("natcover", 1) == 1 ? 1 : 0;
-        cfg.natmsec = fi("natmsec", 1) == 1 ? 1 : 0;
-        cfg.natmre = fi("natmre", 1) == 1 ? 1 : 0;
-        cfg.natgenmre = fi("natgenmre", 1) == 1 ? 1 : 0;
-        cfg.natmloop = fi("natmloop", 1) == 1 ? 1 : 0;
-        cfg.natmsecq = fi("natmsecq", 1) == 1 ? 1 : 0;
-        cfg.natmkeep = fi("natmkeep", 1) == 1 ? 1 : 0;
-        cfg.natmovl = fi("natmovl", 1) == 1 ? 1 : 0;
-        cfg.natrmoff = fi("natrmoff", 1) == 1 ? 1 : 0;
-        cfg.natnavw = fi("natnavw", 1) == 1 ? 1 : 0;
-        cfg.natwpnhid = fi("natwpnhid", 1) == 1 ? 1 : 0;
-        cfg.natlooksec = fi("natlooksec", 1) == 1 ? 1 : 0;
-        cfg.natmutlook = fi("natmutlook", 1) == 1 ? 1 : 0;
-        cfg.natgenmk = fi("natgenmk", 1) == 1 ? 1 : 0;
-        cfg.natmidsc = fi("natmidsc", 1) == 1 ? 1 : 0;
-        cfg.natdmg = fi("natdmg", 0) == 1 ? 1 : 0;
-        cfg.natmc = fi("natmc", 1) == 1 ? 1 : 0;
-        cfg.natgait = (int)std::clamp<int64_t>(fi("natgait", 1), 0, 2);
-        cfg.natmab = (int)std::clamp<int64_t>(fi("natmab", 3), 0, 3);
-        cfg.natcloak = fi("natcloak", 1) == 1 ? 1 : 0;
-        cfg.natcopy = fi("natcopy", 1) == 1 ? 1 : 0;
-        cfg.natlegs = fi("natlegs", 1) == 1 ? 1 : 0;
-        cfg.natmbh = fi("natmbh", 1) == 1 ? 1 : 0;
-        cfg.natqgsafe = fi("natqgsafe", 1) == 1 ? 1 : 0;
-        cfg.natlostfix = fi("natlostfix", 1) == 1 ? 1 : 0;
-        cfg.nateqfix = fi("nateqfix", 1) == 1 ? 1 : 0;
-        cfg.natkinmv = fi("natkinmv", 1) == 1 ? 1 : 0;
-        cfg.nateqsync = fi("nateqsync", 1) == 1 ? 1 : 0;
-        cfg.natturn = fi("natturn", 1) == 1 ? 1 : 0;
-        cfg.natkin = fi("natkin", 1) == 1 ? 1 : 0;
-        cfg.natkinord = fi("natkinord", 1) == 1 ? 1 : 0;
-        cfg.natkinstop = fi("natkinstop", 0) == 1 ? 1 : 0;
-        cfg.natkinreq = fi("natkinreq", 1) == 1 ? 1 : 0;
-        cfg.natkinpin = fi("natkinpin", 1) == 1 ? 1 : 0;
-        cfg.natgaitcp = fi("natgaitcp", 1) == 1 ? 1 : 0;
-        cfg.natloco = fi("natloco", 1) == 1 ? 1 : 0;
-        cfg.natlocoprm = fi("natlocoprm", 1) == 1 ? 1 : 0;
-        cfg.natlocofl = fi("natlocofl", 1) == 1 ? 1 : 0;
-        cfg.nattraj = fi("nattraj", 1) == 1 ? 1 : 0;
-        cfg.nattrajv = fi("nattrajv", 1) == 1 ? 1 : 0;
-        cfg.natlocosf = fi("natlocosf", 1) == 1 ? 1 : 0;
-        cfg.nattrajown = fi("nattrajown", 1) == 1 ? 1 : 0;
-        cfg.natcpvel = fi("natcpvel", 1) == 1 ? 1 : 0;
-        cfg.natprops = fi("natprops", 1) == 1 ? 1 : 0;
-        cfg.natdupfix = fi("natdupfix", 1) == 1 ? 1 : 0;
-        cfg.natwpnlocal = fi("natwpnlocal", 1) == 1 ? 1 : 0;
-        cfg.npcvis = fi("npcvis", 1) == 1 ? 1 : 0;
-        cfg.natqg = fi("natqg", 1) == 1 ? 1 : 0;
-        cfg.natfd = fi("natfd", 1) == 1 ? 1 : 0;
-        cfg.natdeadall = fi("natdeadall", 1) == 1 ? 1 : 0;
-        cfg.nathotkeep = fi("nathotkeep", 1) == 1 ? 1 : 0;
-        cfg.natdeadkeep = fi("natdeadkeep", 1) == 1 ? 1 : 0;
-        cfg.natdeadpos = fi("natdeadpos", 1) == 1 ? 1 : 0;
-        cfg.natwide = fi("natwide", 1) == 1 ? 1 : 0;
-        cfg.natfar = fi("natfar", 1) == 1 ? 1 : 0;
-        cfg.natfardead = fd("natfardead", 4500.0);
-        cfg.natrhost = fi("natrhost", 1) == 1 ? 1 : 0;
-        cfg.natcpcap = (int)std::clamp<int64_t>(fi("natcpcap", 256), 64, 512);
-        cfg.natdyncls = fi("natdyncls", 1) == 1 ? 1 : 0;
-        cfg.natlog = fi("natlog", 0) == 1 ? 1 : 0;
-        cfg.natkind = fd("natkind", 60.0);
-        cfg.natdmax = fd("natdmax", 500.0);
-        cfg.natdcap = fd("natdcap", 1000.0);
-        cfg.natwoundfix = fi("natwoundfix", 1) == 1 ? 1 : 0;
-        cfg.natdeathfx = fi("natdeathfx", 1) == 1 ? 1 : 0;
+        cfg.natcb = NAT_FI("b168off", 0) == 1 ? 0 : 1;
+        cfg.natlookst = (int)NAT_FI("natlookst", 0);
+        cfg.natpark = (int)NAT_FI("natpark", 0);
+        cfg.nathys = NAT_FD("nathys", 1.0);
+        cfg.natparkage = NAT_FD("natparkage", 10.0);
+        cfg.natmut = (int)NAT_FI("natmut", 1);
+        cfg.natadopt_kept = (int)NAT_FI("natadopt_kept", 1);
+        cfg.offanim = (int)NAT_FI("offanim", 1);
+        cfg.offvb = (int)NAT_FI("offvb", 1);
+        cfg.natwpnsid = (int)NAT_FI("natwpnsid", 0);
+        cfg.natwpnarm = (int)NAT_FI("natwpnarm", 1);
+        cfg.natcpdmg = std::clamp((int)NAT_FI("natcpdmg", 2), 0, 2);
+        cfg.natcphp = NAT_FI("natcphp", 1) == 1 ? 1 : 0;
+        cfg.natcover = NAT_FI("natcover", 1) == 1 ? 1 : 0;
+        cfg.natmsec = NAT_FI("natmsec", 1) == 1 ? 1 : 0;
+        cfg.natmre = NAT_FI("natmre", 1) == 1 ? 1 : 0;
+        cfg.natgenmre = NAT_FI("natgenmre", 1) == 1 ? 1 : 0;
+        cfg.natmloop = NAT_FI("natmloop", 1) == 1 ? 1 : 0;
+        cfg.natmsecq = NAT_FI("natmsecq", 1) == 1 ? 1 : 0;
+        cfg.natmkeep = NAT_FI("natmkeep", 1) == 1 ? 1 : 0;
+        cfg.natmovl = NAT_FI("natmovl", 1) == 1 ? 1 : 0;
+        cfg.natrmoff = NAT_FI("natrmoff", 1) == 1 ? 1 : 0;
+        cfg.natnavw = NAT_FI("natnavw", 1) == 1 ? 1 : 0;
+        cfg.natwpnhid = NAT_FI("natwpnhid", 1) == 1 ? 1 : 0;
+        cfg.natlooksec = NAT_FI("natlooksec", 1) == 1 ? 1 : 0;
+        cfg.natmutlook = NAT_FI("natmutlook", 1) == 1 ? 1 : 0;
+        cfg.natgenmk = NAT_FI("natgenmk", 1) == 1 ? 1 : 0;
+        cfg.natmidsc = NAT_FI("natmidsc", 1) == 1 ? 1 : 0;
+        cfg.natdmg = NAT_FI("natdmg", 0) == 1 ? 1 : 0;
+        cfg.natmc = NAT_FI("natmc", 1) == 1 ? 1 : 0;
+        cfg.natgait = (int)std::clamp<int64_t>(NAT_FI("natgait", 1), 0, 2);
+        cfg.natmab = (int)std::clamp<int64_t>(NAT_FI("natmab", 3), 0, 3);
+        cfg.natcloak = NAT_FI("natcloak", 1) == 1 ? 1 : 0;
+        cfg.natcopy = NAT_FI("natcopy", 1) == 1 ? 1 : 0;
+        cfg.natlegs = NAT_FI("natlegs", 1) == 1 ? 1 : 0;
+        cfg.natmbh = NAT_FI("natmbh", 1) == 1 ? 1 : 0;
+        cfg.natqgsafe = NAT_FI("natqgsafe", 1) == 1 ? 1 : 0;
+        cfg.natlostfix = NAT_FI("natlostfix", 1) == 1 ? 1 : 0;
+        cfg.nateqfix = NAT_FI("nateqfix", 1) == 1 ? 1 : 0;
+        cfg.natkinmv = NAT_FI("natkinmv", 1) == 1 ? 1 : 0;
+        cfg.nateqsync = NAT_FI("nateqsync", 1) == 1 ? 1 : 0;
+        cfg.natturn = NAT_FI("natturn", 1) == 1 ? 1 : 0;
+        cfg.natkin = NAT_FI("natkin", 1) == 1 ? 1 : 0;
+        cfg.natkinord = NAT_FI("natkinord", 1) == 1 ? 1 : 0;
+        cfg.natkinstop = NAT_FI("natkinstop", 0) == 1 ? 1 : 0;
+        cfg.natkinreq = NAT_FI("natkinreq", 1) == 1 ? 1 : 0;
+        cfg.natkinpin = NAT_FI("natkinpin", 1) == 1 ? 1 : 0;
+        cfg.natgaitcp = NAT_FI("natgaitcp", 1) == 1 ? 1 : 0;
+        cfg.natloco = NAT_FI("natloco", 1) == 1 ? 1 : 0;
+        cfg.natlocoprm = NAT_FI("natlocoprm", 1) == 1 ? 1 : 0;
+        cfg.natlocofl = NAT_FI("natlocofl", 1) == 1 ? 1 : 0;
+        cfg.nattraj = NAT_FI("nattraj", 1) == 1 ? 1 : 0;
+        cfg.nattrajv = NAT_FI("nattrajv", 1) == 1 ? 1 : 0;
+        cfg.natlocosf = NAT_FI("natlocosf", 1) == 1 ? 1 : 0;
+        cfg.nattrajown = NAT_FI("nattrajown", 1) == 1 ? 1 : 0;
+        cfg.natcpvel = NAT_FI("natcpvel", 1) == 1 ? 1 : 0;
+        cfg.natprops = NAT_FI("natprops", 1) == 1 ? 1 : 0;
+        cfg.natdupfix = NAT_FI("natdupfix", 1) == 1 ? 1 : 0;
+        cfg.natwpnlocal = NAT_FI("natwpnlocal", 1) == 1 ? 1 : 0;
+        cfg.npcvis = NAT_FI("npcvis", 1) == 1 ? 1 : 0;
+        cfg.natqg = NAT_FI("natqg", 1) == 1 ? 1 : 0;
+        cfg.natfd = NAT_FI("natfd", 1) == 1 ? 1 : 0;
+        cfg.natdeadall = NAT_FI("natdeadall", 1) == 1 ? 1 : 0;
+        cfg.nathotkeep = NAT_FI("nathotkeep", 1) == 1 ? 1 : 0;
+        cfg.natdeadkeep = NAT_FI("natdeadkeep", 1) == 1 ? 1 : 0;
+        cfg.natdeadpos = NAT_FI("natdeadpos", 1) == 1 ? 1 : 0;
+        cfg.natwide = NAT_FI("natwide", 1) == 1 ? 1 : 0;
+        cfg.natfar = NAT_FI("natfar", 1) == 1 ? 1 : 0;
+        cfg.natfardead = NAT_FD("natfardead", 4500.0);
+        cfg.natrhost = NAT_FI("natrhost", 1) == 1 ? 1 : 0;
+        cfg.natcpcap = (int)std::clamp<int64_t>(NAT_FI("natcpcap", 256), 64, 512);
+        cfg.natdyncls = NAT_FI("natdyncls", 1) == 1 ? 1 : 0;
+        cfg.natlog = NAT_FI("natlog", 0) == 1 ? 1 : 0;
+        cfg.natkind = NAT_FD("natkind", 60.0);
+        cfg.natdmax = NAT_FD("natdmax", 500.0);
+        cfg.natdcap = NAT_FD("natdcap", 1000.0);
+        cfg.natwoundfix = NAT_FI("natwoundfix", 1) == 1 ? 1 : 0;
+        cfg.natdeathfx = NAT_FI("natdeathfx", 1) == 1 ? 1 : 0;
         s2nat::apply_config(cfg);
 
-        int lre = (int)fi("natlookre", 0);
+        int lre = (int)NAT_FI("natlookre", 0);
         if (lre != g_lre)
         {
             g_lre = lre;
@@ -318,7 +391,7 @@ void tick100()
         }
     }
     bool cli = !is_host() && coop();
-    int ci = cli && fi("clinert", 1) == 1 ? 1 : 0, cs = cli && fi("cldmgsrc", 1) == 1 ? 1 : 0;
+    int ci = cli && NAT_FI("clinert", 1) == 1 ? 1 : 0, cs = cli && NAT_FI("cldmgsrc", 1) == 1 ? 1 : 0;
     s2nat::cfg_inert(ci, cs, ci || cs ? local_pawn() : 0, ci || cs ? addr(m01::puppet()) : 0,
                      ci || cs ? addr(m01::target()) : 0);
     if (ci != g_ci || cs != g_cs)
@@ -327,8 +400,9 @@ void tick100()
         g_cs = cs;
         logf(LogLevel::Debug, "npc.clinert clinert=%d cldmgsrc=%d", ci, cs);
     }
-    if ((!is_host() || fi("natnpc", 0) != 1) && (g_hostWasOn || g_hostMcWasOn))
+    if ((!is_host() || f_natnpc().i() != 1) && (g_hostWasOn || g_hostMcWasOn))
     {
+        set_npc_bin_blob({});
         if (g_hostWasOn)
         {
             g_hostWasOn = false;
@@ -429,6 +503,16 @@ void init()
     load_classes();
     own_tag(Mod::x0, "NN", [] { return host_out(); });
     own_tag_view(Mod::x0, "NNV", [](int v) { return host_view_out(v); });
+    own_tag(Mod::x0, "ND", [] { return host_nd_out(); });
+    on_tag(Mod::x0, "ND", [](std::string_view v, const Snap &) {
+        if (!is_host() && f_natnpc().i() == 1 && !s2nat::poll_fresh() && !v.empty())
+            s2nat::client_nd(v);
+    });
+    own_tag(Mod::x0, "NB", []() -> std::string {
+        if (is_host())
+            return {};
+        return (f_natnpc().i() == 1 && s2nat::bullet_on()) ? "1" : "0";
+    });
     on_view_session(Mod::x0, [](int v, const Peer &) {
         if (is_host())
             s2n_nat_host_view_reset(v);
@@ -634,11 +718,9 @@ void nat_feed_tick()
     s2nat::feed_mode(mb);
     if (!mb)
         return;
-    auto &B = bridge();
     std::string t;
-    if (!s2r::x0_in(t))
+    if (!s2r::x0_peek_in(t))
         return;
-    B.mb_last = t;
     size_t z = t.find('\x1a');
     if (z != std::string::npos)
         t.resize(z);

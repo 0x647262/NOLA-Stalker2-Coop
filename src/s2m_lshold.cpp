@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include "s2x_hot.h"
 
 #include "s2m_lshold_logic.h"
+#include "s2m_loadscreen_logic.h"
 #include "s2m_oodle.h"
 #include "s2m_quest.h"
 #include "s2m_strip.h"
@@ -102,6 +104,7 @@ uint64_t g_tramp = 0;
 PLH::x64Detour *g_det = nullptr;
 bool g_tried = false;
 bool g_pass = false;
+std::atomic<bool> g_resume{false};
 bool g_joined = false;
 uint64_t g_rearmPawn = 0;
 double g_rearmUntil = 0;
@@ -110,13 +113,24 @@ std::string g_sess;
 int g_n = 0;
 std::string g_prefetchId;
 double g_prefetchAt = -1e9;
+long long g_lastReqMs = 0;
 constexpr double kPrefetchMaxAge = 60.0;
+
+std::string next_world_id()
+{
+    long long ms = lsh::epoch_ms();
+    if (ms <= g_lastReqMs)
+        ms = g_lastReqMs + 1;
+    g_lastReqMs = ms;
+    return s2m_wpkg::world_id(ms);
+}
 
 struct Job
 {
     std::mutex m;
     uint64_t gen = 0;
     int st = 0;
+    bool installed = false; // raw was already moved into the engine's own save buffer
     std::string raw, detail;
     std::thread worker;
     bool shutdownReg = false;
@@ -129,8 +143,10 @@ struct Hold
     uint64_t code = 0;
     Arr raw{};
     std::string id;
-    double t0 = 0, logAt = 0, rxAt = 0, pollAt = 0;
+    double t0 = 0, waitBase = 0, logAt = 0, rxAt = 0, pollAt = 0;
     uint64_t rx = 0;
+    lsx::Hw host = lsx::Hw::none;
+    bool hostSeenWorld = false;
     bool splicing = false;
     std::string ap, cid, hguid;
     int kh = -1, hs = -1;
@@ -140,6 +156,13 @@ struct Hold
 Hold g_h;
 nola::perf::Waterfall g_wf;
 Job g_job;
+struct RamPkg
+{
+    std::mutex m;
+    bool ready = false;
+    std::string id;
+    std::string data;
+} g_ramPkg;
 std::string g_last = "none";
 int g_stripN = 0, g_stripBodies = 0;
 std::string g_stripLast = "none";
@@ -176,7 +199,7 @@ void strip_load(Arr *raw)
         x0::logf(x0::LogLevel::Warn, "lshold.strip ok=0 rc=%d ver=0x%x ms=%llu err=%s", rc, ver, ms, lf_q(err).c_str());
         return;
     }
-    if (rep.removed[0] == 0 || rep.raw.empty())
+    if ((rep.removed[0] == 0 && rep.removed[3] == 0) || rep.raw.empty())
     {
         g_stripLast = "clean";
         x0::logf("lshold.strip ok=1 bodies=0 ver=0x%x ms=%llu", ver, ms);
@@ -205,13 +228,40 @@ bool relay_rx(uint64_t &rx)
     s2r::Stats st;
     if (!s2r::x0_stats(st))
         return false;
-    rx = st.tot_recv;
+    rx = st.tot_recv + st.roster_rx + st.peer_rx;
     return true;
 }
 
 std::string sess_key()
 {
     return std::to_string(s2r::x0_session_mode()) + "|" + s2r::x0_session_peer();
+}
+
+void arm_ram_want(const std::string &reqId)
+{
+    if (reqId.empty() || x0::fi("hostinvsave", 1) != 1)
+        return;
+    {
+        std::lock_guard<std::mutex> lk(g_ramPkg.m);
+        g_ramPkg.ready = false;
+        g_ramPkg.id.clear();
+        g_ramPkg.data.clear();
+    }
+    s2r::x0_set_sx_raw_want(reqId, s2m_vault::client_cdc_base_hguid(), [](const std::string &wid, std::string data) {
+        std::lock_guard<std::mutex> lk(g_ramPkg.m);
+        g_ramPkg.ready = true;
+        g_ramPkg.id = wid;
+        g_ramPkg.data = std::move(data);
+    });
+}
+
+void clear_ram_want()
+{
+    s2r::x0_clear_sx_raw_want();
+    std::lock_guard<std::mutex> lk(g_ramPkg.m);
+    g_ramPkg.ready = false;
+    g_ramPkg.id.clear();
+    g_ramPkg.data.clear();
 }
 
 void clear_prefetch(bool cancelWant)
@@ -221,6 +271,7 @@ void clear_prefetch(bool cancelWant)
     g_prefetchAt = -1e9;
     if (cancelWant && had && !g_h.on)
     {
+        clear_ram_want();
         std::wstring br = x0::bridge_dir();
         if (!br.empty())
         {
@@ -297,6 +348,7 @@ void resume(Arr a, const char *how)
         std::lock_guard<std::mutex> l(g_job.m);
         ++g_job.gen;
         g_job.st = 0;
+        g_job.installed = false;
         g_job.raw.clear();
         g_job.detail.clear();
     }
@@ -307,10 +359,13 @@ void resume(Arr a, const char *how)
     x0::logf("lshold.release seq=%d how=%s held_s=%.1f raw_b=%d", g_n, how, held, a.num);
     const auto deserT0 = std::chrono::steady_clock::now();
     g_pass = true;
-    // Synchronous UE5 save deserialization (~21 MB on loading screen) runs inside save/lshold;
-    // suppress spurious perf.stall attribution and log deser_ms + expected_stall=1 instead.
-    x0::suppress_stall_frame();
+    // Synchronous UE5 save deserialization (~25 MB at join) runs here on the GameThread and cannot be
+    // offloaded: it IS the load. g_resume keeps lsh::busy() true for its whole duration so the hang
+    // watchdog (loadingFn = s2m_lshold_busy) and the save/bodies gates treat it as loading instead of
+    // counting a multi-second mod hang.
+    g_resume.store(true, std::memory_order_relaxed);
     reinterpret_cast<GateFn>(g_tramp)(d, g_h.code, &a);
+    g_resume.store(false, std::memory_order_relaxed);
     x0::suppress_stall_frame();
     g_pass = false;
     const double deserMs =
@@ -321,6 +376,7 @@ void resume(Arr a, const char *how)
 
 void release_stock(const std::string &why)
 {
+    clear_ram_want();
     clear_prefetch(false);
     std::wstring br = x0::bridge_dir();
     std::string none;
@@ -332,24 +388,31 @@ void release_stock(const std::string &why)
     resume(g_h.raw, "own_save");
 }
 
-void apply_splice(const std::string &raw, const std::string &detail)
+// Runs on the GameThread with the payload the worker already prepared: client_applied.txt is written
+// and, when it fits, the spliced bytes sit in the buffer the engine allocated for the client's own
+// save. Nothing here allocates, copies or touches the disk, so the only blocking work left on this
+// frame is the engine deserialize itself.
+void apply_splice(const std::string &raw, const std::string &detail, bool installed)
 {
-    std::wstring br = x0::bridge_dir();
-    void *p = reinterpret_cast<MallocFn>(exe() + kMalloc)((uint64_t)raw.size(), 0);
-    if (!p)
+    Arr a{};
+    if (installed && g_h.raw.data)
     {
-        release_stock("FMemory::Malloc of the spliced save failed");
-        return;
+        a = Arr{g_h.raw.data, (int32_t)raw.size(), g_h.raw.max};
     }
-    std::memcpy(p, raw.data(), raw.size());
-    if (!s2m_wpkg::write_atomic(br + L"client_applied.txt", g_h.ap))
+    else
     {
-        reinterpret_cast<FreeFn>(exe() + kFree)(p);
-        release_stock("client_applied.txt not written");
-        return;
+        void *p = reinterpret_cast<MallocFn>(exe() + kMalloc)((uint64_t)raw.size(), 0);
+        if (!p)
+        {
+            release_stock("FMemory::Malloc of the spliced save failed");
+            return;
+        }
+        std::memcpy(p, raw.data(), raw.size());
+        if (g_h.raw.data)
+            reinterpret_cast<FreeFn>(exe() + kFree)(g_h.raw.data);
+        a = Arr{static_cast<uint8_t *>(p), (int32_t)raw.size(), (int32_t)raw.size()};
     }
-    reinterpret_cast<FreeFn>(exe() + kFree)(g_h.raw.data);
-    Arr a{static_cast<uint8_t *>(p), (int32_t)raw.size(), (int32_t)raw.size()};
+    g_h.raw = Arr{};
     g_last = "host world " + g_h.id;
     x0::logf("lshold.apply ok=1 mode=%s hs=%d kh=%d cid=%s detail=%s", g_h.fresh ? "host_player" : "client_char",
              g_h.hs, g_h.kh, g_h.cid.c_str(), lf_q(detail).c_str());
@@ -358,58 +421,75 @@ void apply_splice(const std::string &raw, const std::string &detail)
     resume(a, g_h.fresh ? "host_world" : "host_world_spliced");
 }
 
-void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool own, bool strip, bool keepHostQ,
-          std::set<std::string> qSids, lsh::SpawnPosInput spIn)
+// Worker thread: splice, write client_applied.txt and stage the bytes (in place in the engine's own
+// save buffer when they fit). Everything that allocates, copies or hits the disk happens here, so the
+// join frame on the GameThread only swaps pointers before the engine deserialize.
+void work(uint64_t myGen, const uint8_t *cli, int32_t cliN, std::string world, bool fresh, bool own, bool strip,
+          bool keepHostQ, std::set<std::string> qSids, lsh::SpawnPosInput spIn, std::string ap, std::wstring br,
+          uint8_t *dst, int32_t cap)
 {
-    std::string raw, err, d;
-    if (spIn.allowClientPos && spIn.sameCampaign && (spIn.hasHostLive || spIn.hasHostPkg))
-    {
-        float cpos[3] = {};
-        if (lsh::read_raw_player_pos(rc, cpos))
-        {
-            spIn.hasClientPos = true;
-            spIn.clientPos[0] = cpos[0];
-            spIn.clientPos[1] = cpos[1];
-            spIn.clientPos[2] = cpos[2];
-        }
-    }
-    const lsh::SpawnPosOut sp = lsh::decide_spawn_pos(spIn);
-    s2m_savefile::Opt o;
-    o.keepPos = !own;
-    o.vitals = true;
-    o.strip = strip;
-    o.keepHostQuestItems = keepHostQ;
-    o.questSids = std::move(qSids);
-    o.hasOverridePos = sp.hasPos;
-    if (sp.hasPos)
-    {
-        o.overridePos[0] = sp.pos[0];
-        o.overridePos[1] = sp.pos[1];
-        o.overridePos[2] = sp.pos[2];
-    }
-    s2m_wsplice::Out out;
+    std::string rc, raw, err, d;
+    bool installed = false;
     int st = 2;
     try
     {
+        // The client's own save stays in the buffer the engine allocated: copy it here, not on the
+        // GameThread. The in-place install below happens last, so `dst` is still the client save here.
+        if (cli && cliN > 0)
+            rc.assign(reinterpret_cast<const char *>(cli), (size_t)cliN);
+        if (spIn.allowClientPos && spIn.sameCampaign && (spIn.hasHostLive || spIn.hasHostPkg))
+        {
+            float cpos[3] = {};
+            if (lsh::read_raw_player_pos(rc, cpos))
+            {
+                spIn.hasClientPos = true;
+                spIn.clientPos[0] = cpos[0];
+                spIn.clientPos[1] = cpos[1];
+                spIn.clientPos[2] = cpos[2];
+            }
+        }
+        const lsh::SpawnPosOut sp = lsh::decide_spawn_pos(spIn);
+        s2m_savefile::Opt o;
+        o.keepPos = !own;
+        o.vitals = true;
+        o.strip = strip;
+        o.keepHostQuestItems = keepHostQ;
+        o.questSids = std::move(qSids);
+        o.hasOverridePos = sp.hasPos;
+        if (sp.hasPos)
+        {
+            o.overridePos[0] = sp.pos[0];
+            o.overridePos[1] = sp.pos[1];
+            o.overridePos[2] = sp.pos[2];
+        }
+        s2m_wsplice::Out out;
         auto t0 = GetTickCount64();
         if (s2m_wsplice::run_raw(rc, world, s2m_oodle::codec(), o, fresh, out, raw, err))
         {
-            st = 1;
-            char b[480];
-            if (sp.distM >= 0.0)
-                std::snprintf(
-                    b, sizeof b,
-                    "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s(%.0fm), %s, %llu ms",
-                    out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src, sp.distM,
-                    out.strip.empty() ? "not stripped" : out.strip.c_str(),
-                    (unsigned long long)(GetTickCount64() - t0));
+            if (!s2m_wpkg::write_atomic(br + L"client_applied.txt", ap))
+            {
+                d = "client_applied.txt not written";
+            }
             else
-                std::snprintf(b, sizeof b,
-                              "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s, %s, %llu ms",
-                              out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src,
-                              out.strip.empty() ? "not stripped" : out.strip.c_str(),
-                              (unsigned long long)(GetTickCount64() - t0));
-            d = b;
+            {
+                st = 1;
+                char b[480];
+                if (sp.distM >= 0.0)
+                    std::snprintf(
+                        b, sizeof b,
+                        "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s(%.0fm), %s, %llu ms",
+                        out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src, sp.distM,
+                        out.strip.empty() ? "not stripped" : out.strip.c_str(),
+                        (unsigned long long)(GetTickCount64() - t0));
+                else
+                    std::snprintf(
+                        b, sizeof b,
+                        "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s, %s, %llu ms",
+                        out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src,
+                        out.strip.empty() ? "not stripped" : out.strip.c_str(),
+                        (unsigned long long)(GetTickCount64() - t0));
+                d = b;
+            }
         }
         else
             d = err;
@@ -425,24 +505,262 @@ void work(uint64_t myGen, std::string rc, std::string world, bool fresh, bool ow
     std::lock_guard<std::mutex> l(g_job.m);
     if (myGen != g_job.gen)
         return;
+    // Last step under g_job.m after verifying myGen == g_job.gen so a stale/cancelled worker
+    // never mutates dst, and a failure above never hands a half-written save to release_stock.
+    if (st == 1)
+    {
+        installed = lsh::fits_in_place(dst, cap, raw.size());
+        if (installed)
+            std::memmove(dst, raw.data(), raw.size());
+    }
     g_job.raw = std::move(raw);
     g_job.detail = d;
+    g_job.installed = installed;
     g_job.st = st;
 }
 
-void take_pkg()
+void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput spIn, std::string ap, std::wstring br,
+                  uint8_t *dst, int32_t cap)
+{
+    std::string detail;
+    bool installed = false;
+    int st = 2;
+    try
+    {
+        const auto t0 = GetTickCount64();
+        const lsh::SpawnPosOut sp = lsh::decide_spawn_pos(spIn);
+        std::string stripStr = "not stripped";
+        if (strip)
+        {
+            s2m_strip::Report sr;
+            std::string e;
+            int sc = s2m_strip::strip(rw, sr, e);
+            if (sc == s2m_strip::kOk)
+            {
+                stripStr = sr.summary();
+                rw = std::move(sr.raw);
+            }
+            else
+            {
+                stripStr = "passthrough (" + e + ")";
+            }
+        }
+        bool patchedPos = false;
+        try
+        {
+            s2m_savefile::Parsed wP = s2m_savefile::parse(rw, false);
+            if (sp.hasPos && wP.unit.atPos > 0)
+            {
+                float pos[3] = {sp.pos[0], sp.pos[1], sp.pos[2]};
+                s2m_savefile::patch_pos(rw, wP.unit.atPos, pos);
+                patchedPos = true;
+            }
+        }
+        catch (const std::exception &)
+        {
+            patchedPos = false;
+        }
+        if (!s2m_wpkg::write_atomic(br + L"client_applied.txt", ap))
+        {
+            detail = "client_applied.txt not written";
+        }
+        else
+        {
+            char b[320];
+            std::snprintf(b, sizeof b, "ram_cdc %zu B, spawn=%s%s, %s, %llu ms", rw.size(), sp.src,
+                          patchedPos ? "" : "_post", stripStr.c_str(), (unsigned long long)(GetTickCount64() - t0));
+            detail = b;
+            st = 1;
+        }
+    }
+    catch (const std::exception &x)
+    {
+        detail = std::string("ram_cdc exception: ") + x.what();
+    }
+    catch (...)
+    {
+        detail = "ram_cdc exception";
+    }
+    std::lock_guard<std::mutex> l(g_job.m);
+    if (myGen != g_job.gen)
+        return;
+    if (st == 1)
+    {
+        installed = lsh::fits_in_place(dst, cap, rw.size());
+        if (installed)
+            std::memmove(dst, rw.data(), rw.size());
+    }
+    g_job.raw = std::move(rw);
+    g_job.detail = std::move(detail);
+    g_job.installed = installed;
+    g_job.st = st;
+}
+
+void take_pkg_from_blob(std::string blob, bool fromRam)
 {
     std::wstring br = x0::bridge_dir();
-    std::string blob, e;
+    std::string e;
+    if (blob.rfind("NOLA_CDC1", 0) == 0)
+    {
+        std::string hguid, cid, ap, rw, err;
+        int hs = 0, kh = 0;
+        bool hasPos = false;
+        double hpos[3] = {};
+        if (!s2m_vault::client_take_raw_world(blob, hguid, cid, hs, kh, ap, hasPos, hpos, rw, err))
+        {
+            release_stock("cdc decode failed (" + err + ")");
+            return;
+        }
+        DeleteFileW((br + L"sx_in.pkg").c_str());
+        std::string none;
+        s2n_join_api_want(&br, &none);
+        clear_ram_want();
+
+        g_h.fresh = true;
+        g_h.ap = std::move(ap);
+        g_h.cid = cid.empty() ? "-" : cid;
+        g_h.hguid = std::move(hguid);
+        g_h.kh = kh;
+        g_h.hs = hs;
+
+        uint64_t myGen = 0;
+        std::thread oldTh;
+        bool regShutdown = false;
+        {
+            std::lock_guard<std::mutex> l(g_job.m);
+            oldTh = std::move(g_job.worker);
+            myGen = ++g_job.gen;
+            g_job.st = 0;
+            g_job.installed = false;
+            g_job.raw.clear();
+            g_job.detail.clear();
+            if (!g_job.shutdownReg)
+            {
+                g_job.shutdownReg = true;
+                regShutdown = true;
+            }
+        }
+        if (oldTh.joinable())
+            oldTh.join();
+        if (regShutdown)
+            x0::hot::on_shutdown([] {
+                clear_ram_want();
+                std::thread t;
+                {
+                    std::lock_guard<std::mutex> l(g_job.m);
+                    ++g_job.gen;
+                    t = std::move(g_job.worker);
+                }
+                if (t.joinable())
+                    t.join();
+            });
+        g_h.splicing = true;
+        const x0::Snap &sn = x0::remote(0);
+        const double now = x0::now();
+        const double xyMax = x0::fd("kzxy", 5000000.0);
+        const double zMin = x0::fd("killz", -20000.0);
+        const double zMax = x0::fd("kztop", 1000000.0);
+        lsh::OverridePosInput ovIn;
+        ovIn.ok = sn.ok;
+        ovIn.has_pos = sn.has_pos;
+        ovIn.recv = sn.recv;
+        ovIn.now = now;
+        ovIn.x = sn.x;
+        ovIn.y = sn.y;
+        ovIn.z = sn.z;
+        ovIn.xyMax = xyMax;
+        ovIn.zMin = zMin;
+        ovIn.zMax = zMax;
+        const bool hasLivePos = lsh::override_pos_ok(ovIn);
+        const bool hasPkgPos = hasPos && lsh::pos_in_world(hpos[0], hpos[1], hpos[2], xyMax, zMin, zMax);
+        bool sameCid = false, hasClientPos = false;
+        double cliPos[3] = {};
+        if (s2m_vault::client_prefetched_spawn_input(g_h.hguid, sameCid, hasClientPos, cliPos))
+            hasClientPos = hasClientPos && lsh::pos_in_world(cliPos[0], cliPos[1], cliPos[2], xyMax, zMin, zMax);
+        lsh::SpawnPosInput spIn;
+        spIn.hasHostLive = hasLivePos;
+        if (hasLivePos)
+        {
+            spIn.hostLive[0] = sn.x;
+            spIn.hostLive[1] = sn.y;
+            spIn.hostLive[2] = sn.z;
+        }
+        spIn.hasHostPkg = hasPkgPos;
+        if (hasPkgPos)
+        {
+            spIn.hostPkg[0] = hpos[0];
+            spIn.hostPkg[1] = hpos[1];
+            spIn.hostPkg[2] = hpos[2];
+        }
+        spIn.sameCampaign = sameCid;
+        spIn.allowClientPos = (x0::fi("wspos", 1) == 1) && sameCid && hasClientPos;
+        spIn.hasClientPos = hasClientPos;
+        if (hasClientPos)
+        {
+            spIn.clientPos[0] = static_cast<float>(cliPos[0]);
+            spIn.clientPos[1] = static_cast<float>(cliPos[1]);
+            spIn.clientPos[2] = static_cast<float>(cliPos[2]);
+        }
+        spIn.leashM = x0::fd("leashm", 350.0);
+        spIn.xyMax = xyMax;
+        spIn.zMin = zMin;
+        spIn.zMax = zMax;
+        x0::logf("lshold.cdc_apply id=%s save=%s raw_b=%zu wire_b=%zu ram=%d", g_h.id.c_str(),
+                 g_h.hguid.empty() ? "-" : g_h.hguid.substr(0, 8).c_str(), rw.size(), blob.size(), fromRam ? 1 : 0);
+        std::thread nw(work_raw_ram, myGen, std::move(rw), x0::fi("wstrip", 1) == 1, spIn, g_h.ap, br, g_h.raw.data,
+                       g_h.raw.max);
+        {
+            std::lock_guard<std::mutex> l(g_job.m);
+            g_job.worker = std::move(nw);
+        }
+        return;
+    }
+
     s2m_wpkg::Pkg k;
-    if (!s2m_wpkg::read_file(br + L"sx_in.pkg", blob) || !s2m_wpkg::parse(blob, k, e) || k.id != g_h.id)
+    if (!s2m_wpkg::parse(blob, k, e) || k.id != g_h.id)
     {
         release_stock("host world package unreadable (" + (e.empty() ? std::string("sx_in.pkg") : e) + ")");
+        return;
+    }
+    const bool wasHit = k.hit;
+    if (wasHit && !s2m_wpkg::fulfill_cached(br, k, e))
+    {
+        DeleteFileW((br + L"sx_in.pkg").c_str());
+        DeleteFileW((br + L"wp_cache.txt").c_str());
+        DeleteFileW((br + L"wp_cache.sav").c_str());
+        DeleteFileW((br + L"wp_cache_camp.sav").c_str());
+        const std::string oldId = g_h.id;
+        std::string newId = next_world_id();
+        if (!s2n_join_api_want(&br, &newId))
+        {
+            x0::logf(x0::LogLevel::Warn, "lshold.cache_miss old_id=%s new_id=%s err=%s act=release_stock",
+                     oldId.c_str(), newId.c_str(), lf_q(e).c_str());
+            release_stock("host world cache miss (" + e + ")");
+            return;
+        }
+        g_h.id = std::move(newId);
+        arm_ram_want(g_h.id);
+        g_h.pollAt = 0;
+        x0::logf(x0::LogLevel::Warn, "lshold.cache_miss old_id=%s new_id=%s err=%s act=retry_full", oldId.c_str(),
+                 g_h.id.c_str(), lf_q(e).c_str());
         return;
     }
     DeleteFileW((br + L"sx_in.pkg").c_str());
     std::string none;
     s2n_join_api_want(&br, &none);
+    clear_ram_want();
+    if (!wasHit)
+    {
+        std::string ce;
+        if (!s2m_wpkg::cache_save(br, k, ce))
+            x0::logf(x0::LogLevel::Warn, "wpkg.cache ok=0 err=%s", lf_q(ce).c_str());
+        else
+            x0::logf("wpkg.cache ok=1 bytes=%zu hash=%s", k.data.size(), s2m_wpkg::hex16(k.hash).c_str());
+    }
+    else
+    {
+        x0::logf("wpkg.cache act=hit bytes=%zu hash=%s", k.data.size(), s2m_wpkg::hex16(k.hash).c_str());
+    }
     std::string ape;
     bool apOk = x0::fi("lscrlf", 1) == 1 ? x0::read_text(br + L"client_applied.txt", ape)
                                          : s2m_wpkg::read_file(br + L"client_applied.txt", ape);
@@ -461,7 +779,6 @@ void take_pkg()
         release_stock("Oodle not ready: " + e);
         return;
     }
-    std::string rc(reinterpret_cast<const char *>(g_h.raw.data), (size_t)g_h.raw.num);
     uint64_t myGen = 0;
     std::thread oldTh;
     bool regShutdown = false;
@@ -470,6 +787,7 @@ void take_pkg()
         oldTh = std::move(g_job.worker);
         myGen = ++g_job.gen;
         g_job.st = 0;
+        g_job.installed = false;
         g_job.raw.clear();
         g_job.detail.clear();
         if (!g_job.shutdownReg)
@@ -482,6 +800,7 @@ void take_pkg()
         oldTh.join();
     if (regShutdown)
         x0::hot::on_shutdown([] {
+            clear_ram_want();
             std::thread t;
             {
                 std::lock_guard<std::mutex> l(g_job.m);
@@ -549,18 +868,32 @@ void take_pkg()
              k.id.c_str(), g_h.fresh ? "host_player" : "splice", k.hs, k.kh, g_h.cid.c_str(), k.data.size(),
              a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, (hasLivePos || hasPkgPos) ? 1 : 0,
              hasPkgPos ? 1 : 0, snAge, sameCid ? 1 : 0, leashM);
-    std::thread nw(work, myGen, std::move(rc), std::move(k.data), g_h.fresh, ownPos, x0::fi("wstrip", 1) == 1,
-                   keepQ && !qSids.empty(), std::move(qSids), spIn);
+    std::thread nw(work, myGen, g_h.raw.data, g_h.raw.num, std::move(k.data), g_h.fresh, ownPos,
+                   x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids), spIn, g_h.ap, br,
+                   g_h.raw.data, g_h.raw.max);
     {
         std::lock_guard<std::mutex> l(g_job.m);
         g_job.worker = std::move(nw);
     }
 }
 
+void take_pkg()
+{
+    std::wstring br = x0::bridge_dir();
+    std::string blob;
+    if (!s2m_wpkg::read_file(br + L"sx_in.pkg", blob))
+    {
+        release_stock("host world package unreadable (sx_in.pkg)");
+        return;
+    }
+    take_pkg_from_blob(std::move(blob), false);
+}
+
 void tick()
 {
     s2m_savefile::g_acceptU21 = x0::fi("savebe", 1) == 1;
-    if (!g_h.on)
+    const lsh::Kind kind = lsh::next_kind(lsh::TickIn{g_h.on, g_h.splicing, 0});
+    if (kind == lsh::Kind::idle)
     {
         track_joined();
         if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, x0::now(), kPrefetchMaxAge))
@@ -568,9 +901,10 @@ void tick()
         return;
     }
     double t = x0::now();
-    if (g_h.splicing)
+    if (kind == lsh::Kind::spliceWait)
     {
         int st = 0;
+        bool installed = false;
         std::string raw, d;
         std::thread doneTh;
         {
@@ -580,18 +914,21 @@ void tick()
             {
                 raw.swap(g_job.raw);
                 d = g_job.detail;
+                installed = g_job.installed;
                 g_job.st = 0;
+                g_job.installed = false;
                 doneTh = std::move(g_job.worker);
             }
         }
-        if (!st)
+        const lsh::Kind done = lsh::next_kind(lsh::TickIn{g_h.on, true, st});
+        if (done == lsh::Kind::spliceWait)
             return;
         if (doneTh.joinable())
             doneTh.join();
         g_h.splicing = false;
-        if (st == 1)
+        if (done == lsh::Kind::spliceReady)
         {
-            apply_splice(raw, d);
+            apply_splice(raw, d, installed);
             if (g_wf.active())
                 x0::log(g_wf.finish("splice_apply"));
         }
@@ -603,13 +940,43 @@ void tick()
         }
         return;
     }
+    if (!s2r::x0_active() || x0::peer().left)
+    {
+        release_stock("host left session");
+        if (g_wf.active())
+            x0::log(g_wf.finish("host_left"));
+        return;
+    }
+    {
+        s2r::Roster r;
+        uint32_t ep = 0;
+        lsx::Hw hw = s2r::x0_roster(r) ? lsx::hw_parse(r.world, &ep) : lsx::Hw::none;
+        if (hw != lsx::Hw::none)
+            g_h.hostSeenWorld = true;
+        if (hw != g_h.host)
+        {
+            x0::logf("lshold.host_world seq=%d from=%s to=%s epoch=%u held_s=%.1f", g_n, lsx::hw_name(g_h.host),
+                     lsx::hw_name(hw), ep, t - g_h.t0);
+            if (g_h.host == lsx::Hw::loading && hw == lsx::Hw::none && g_h.hostSeenWorld &&
+                x0::peer().state != x0::Peer::up)
+            {
+                release_stock("host cancelled load");
+                if (g_wf.active())
+                    x0::log(g_wf.finish("host_cancelled"));
+                return;
+            }
+            g_h.host = hw;
+        }
+        g_h.waitBase = lsh::host_wait_base(t, g_h.t0, g_h.waitBase, hw == lsx::Hw::loading || hw == lsx::Hw::held,
+                                           x0::fd("lsholdhostmax", 600));
+    }
     uint64_t rx = 0;
     if (relay_rx(rx) && rx != g_h.rx)
     {
         g_h.rx = rx;
         g_h.rxAt = t;
     }
-    lsh::Step s = lsh::step(t, g_h.t0, x0::fd("lsholdwait", 120), g_h.rxAt, 20);
+    lsh::Step s = lsh::step(t, g_h.waitBase, x0::fd("lsholdwait", 120), g_h.rxAt, 20);
     if (s == lsh::Step::timeout)
     {
         release_stock("no host world after " + std::to_string((int)(t - g_h.t0)) + " s");
@@ -627,12 +994,56 @@ void tick()
     if (t < g_h.pollAt)
         return;
     g_h.pollAt = t + 0.5;
+    {
+        std::string ramBlob;
+        bool hasRam = false;
+        {
+            std::lock_guard<std::mutex> lk(g_ramPkg.m);
+            if (g_ramPkg.ready && g_ramPkg.id == g_h.id)
+            {
+                ramBlob = std::move(g_ramPkg.data);
+                g_ramPkg.ready = false;
+                g_ramPkg.id.clear();
+                hasRam = true;
+            }
+        }
+        if (hasRam)
+        {
+            if (lsx::host_loading(g_h.host))
+            {
+                std::lock_guard<std::mutex> lk(g_ramPkg.m);
+                g_ramPkg.ready = true;
+                g_ramPkg.id = g_h.id;
+                g_ramPkg.data = std::move(ramBlob);
+                if (t >= g_h.logAt)
+                {
+                    g_h.logAt = t + 10;
+                    x0::logf("lshold.wait seq=%d id=%s state=ram_ready_host_%s held_s=%.0f", g_n, g_h.id.c_str(),
+                             lsx::hw_name(g_h.host), t - g_h.t0);
+                }
+                return;
+            }
+            g_wf.mark("sx_xfer");
+            take_pkg_from_blob(std::move(ramBlob), true);
+            return;
+        }
+    }
     std::wstring br = x0::bridge_dir();
     std::string st, d;
     if (!s2n_join_api_in(&br, &g_h.id, &st, &d) && st.empty())
         st = "none";
     if (st == "ready")
     {
+        if (lsx::host_loading(g_h.host))
+        {
+            if (t >= g_h.logAt)
+            {
+                g_h.logAt = t + 10;
+                x0::logf("lshold.wait seq=%d id=%s state=pkg_ready_host_%s held_s=%.0f", g_n, g_h.id.c_str(),
+                         lsx::hw_name(g_h.host), t - g_h.t0);
+            }
+            return;
+        }
         g_wf.mark("sx_xfer");
         take_pkg();
         return;
@@ -695,7 +1106,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     {
         if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
             clear_prefetch(true);
-        reqId = s2m_wpkg::world_id(lsh::epoch_ms());
+        reqId = next_world_id();
         std::wstring br = x0::bridge_dir();
         if (!s2n_join_api_want(&br, &reqId))
         {
@@ -703,6 +1114,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
             reinterpret_cast<GateFn>(g_tramp)(del, code, raw);
             return;
         }
+        arm_ram_want(reqId);
     }
     ++g_n;
     g_rearmUntil = 0;
@@ -718,6 +1130,12 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     raw->num = 0;
     raw->max = 0;
     g_h.t0 = now;
+    g_h.waitBase = now;
+    {
+        s2r::Roster r;
+        g_h.host = s2r::x0_roster(r) ? lsx::hw_parse(r.world, nullptr) : lsx::Hw::none;
+        g_h.hostSeenWorld = g_h.host != lsx::Hw::none;
+    }
     g_wf.begin("join_load");
     g_h.rxAt = g_h.t0;
     relay_rx(g_h.rx);
@@ -773,7 +1191,9 @@ void init()
 
 extern "C" bool s2m_lshold_busy()
 {
-    return g_h.on;
+    // True while holding AND while the engine deserializes the spliced save: the hang watchdog uses
+    // this as its loading predicate, so a multi-second join deserialize must not read as a mod hang.
+    return lsh::busy(lsh::BusyIn{g_h.on, g_resume.load(std::memory_order_relaxed)});
 }
 extern "C" void s2m_lshold_rearm()
 {
@@ -792,6 +1212,7 @@ extern "C" void s2m_lshold_adopt_prefetch(const std::string *reqId)
     g_sess = sess_key();
     g_prefetchId = *reqId;
     g_prefetchAt = x0::now();
+    arm_ram_want(g_prefetchId);
     x0::logf("lshold.adopt_prefetch id=%s", g_prefetchId.c_str());
 }
 extern "C" void s2m_lshold_prefetch()
@@ -817,7 +1238,7 @@ extern "C" void s2m_lshold_prefetch()
     std::wstring br = x0::bridge_dir();
     if (br.empty())
         return;
-    std::string id = s2m_wpkg::world_id(lsh::epoch_ms());
+    std::string id = next_world_id();
     if (!s2n_join_api_want(&br, &id))
     {
         x0::logf(x0::LogLevel::Warn, "lshold.prefetch ok=0 id=%s why=write_fail", id.c_str());
@@ -825,5 +1246,6 @@ extern "C" void s2m_lshold_prefetch()
     }
     g_prefetchId = std::move(id);
     g_prefetchAt = now;
+    arm_ram_want(g_prefetchId);
     x0::logf("lshold.prefetch ok=1 id=%s", g_prefetchId.c_str());
 }

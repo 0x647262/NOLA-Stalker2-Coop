@@ -1,10 +1,12 @@
 #pragma once
 #include "nola_loglevel.h"
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace s2m
@@ -130,6 +132,15 @@ class SessionEnv
     {
         return v == 0 ? 1 : 0;
     }
+    virtual double viewLastRxAge(int v)
+    {
+        (void)v;
+        return -1.0;
+    }
+    virtual bool sxBusy()
+    {
+        return false;
+    }
     virtual int myPid()
     {
         return host() ? 0 : 1;
@@ -141,6 +152,14 @@ class SessionEnv
     virtual std::string coreVer() = 0;
     virtual std::string buildMd5() = 0;
     virtual std::string modManifest() = 0;
+    virtual std::string overlayPakSig()
+    {
+        return {};
+    }
+    virtual std::string binMods()
+    {
+        return {};
+    }
     virtual std::string modDetail()
     {
         return {};
@@ -176,6 +195,10 @@ class SessionEnv
     virtual bool pawnGuid(std::string &uid) = 0;
     virtual bool getSleepiness(double &v) = 0;
     virtual bool setSleepiness(double v) = 0;
+    virtual bool applyWeirdFlowerWakeEffect()
+    {
+        return false;
+    }
     virtual bool getHunger(double &v) = 0;
     virtual bool forceSetHp(double v) = 0;
     virtual bool localPos(double &x, double &y, double &z) = 0;
@@ -196,6 +219,18 @@ class SessionEnv
     {
         return {};
     }
+    virtual std::string customName()
+    {
+        return {};
+    }
+    virtual std::string steamName()
+    {
+        return {};
+    }
+    virtual std::string nameSeed()
+    {
+        return {};
+    }
 };
 using Env = SessionEnv;
 
@@ -209,7 +244,7 @@ struct Peer
     bool helloOk = false;
     std::optional<double> firstT;
     bool hasId = false;
-    std::string id, sid, nonce, role, mod, core, diff, manifest, detail;
+    std::string id, sid, nonce, role, mod, core, diff, manifest, detail, name;
     bool detailChecked = false, modWarned = false;
     double sessAt = -1e9;
     int detailBad = 0;
@@ -218,6 +253,8 @@ struct Peer
     int lefts = 0;
     double silentAt = 0;
     double leftAt = 0;
+    bool loading = false;
+    double lastTick = -1e9;
 };
 
 struct Stats
@@ -261,6 +298,8 @@ struct Fol
     std::string phase;
     std::optional<double> virt, nat, cancel, closed, undone, doneAt;
     bool skip = false;
+    bool toastShown = false;
+    bool wfJump = false;
     int view = 0;
     int pid = -1;
 };
@@ -345,6 +384,11 @@ class Session
         return wtBackBlk_;
     }
     std::string status() const;
+    std::string modStatus() const;
+    std::string localName() const;
+    std::string localNameSource() const;
+    std::string outName() const;
+    std::string peerName(int view) const;
     const Peer &peer() const
     {
         return peer_;
@@ -610,4 +654,173 @@ class Session
 
 std::unique_ptr<Session> session_create(Env &env);
 
+inline bool pct_safe_char(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
+           c == '.' || c == ',' || c == ':' || c == '=' || c == '+' || c == '-';
+}
+
+inline std::string pct_encode(std::string_view s, size_t maxOut = SIZE_MAX)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(std::min(s.size(), maxOut));
+    for (unsigned char c : s)
+    {
+        if (pct_safe_char(c))
+        {
+            if (out.size() + 1 > maxOut)
+                break;
+            out.push_back((char)c);
+        }
+        else
+        {
+            if (out.size() + 3 > maxOut)
+                break;
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0xF]);
+            out.push_back(kHex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+inline int pct_hex_val(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    return -1;
+}
+
+inline std::string pct_decode(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+        if (s[i] == '%' && i + 2 < s.size())
+        {
+            int hi = pct_hex_val(s[i + 1]);
+            int lo = pct_hex_val(s[i + 2]);
+            if (hi >= 0 && lo >= 0)
+            {
+                out.push_back((char)((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+inline std::string sanitize_player_name(std::string_view raw, size_t maxBytes = 48)
+{
+    auto is_ws = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+    };
+    auto trim = [&](std::string_view v) {
+        while (!v.empty() && is_ws((unsigned char)v.front()))
+            v.remove_prefix(1);
+        while (!v.empty() && is_ws((unsigned char)v.back()))
+            v.remove_suffix(1);
+        return v;
+    };
+    std::string_view s = trim(raw);
+    if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\'')))
+    {
+        s.remove_prefix(1);
+        s.remove_suffix(1);
+        s = trim(s);
+    }
+
+    std::string out;
+    out.reserve(std::min(s.size(), maxBytes));
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n)
+    {
+        unsigned char b = (unsigned char)s[i];
+        if (b < 0x80)
+        {
+            ++i;
+            if (b < 0x20 || b == 0x7F)
+                continue;
+            if (out.empty() && b == ' ')
+                continue;
+            if (out.size() + 1 > maxBytes)
+                break;
+            out.push_back((char)b);
+            continue;
+        }
+        size_t seqLen = 0;
+        if (b >= 0xC2 && b <= 0xDF && i + 1 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80)
+            seqLen = 2;
+        else if (b >= 0xE0 && b <= 0xEF && i + 2 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80 &&
+                 ((unsigned char)s[i + 2] & 0xC0) == 0x80)
+        {
+            unsigned char b1 = (unsigned char)s[i + 1];
+            if ((b == 0xE0 && b1 < 0xA0) || (b == 0xED && b1 >= 0xA0))
+                seqLen = 0;
+            else
+                seqLen = 3;
+        }
+        else if (b >= 0xF0 && b <= 0xF4 && i + 3 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80 &&
+                 ((unsigned char)s[i + 2] & 0xC0) == 0x80 && ((unsigned char)s[i + 3] & 0xC0) == 0x80)
+        {
+            unsigned char b1 = (unsigned char)s[i + 1];
+            if ((b == 0xF0 && b1 < 0x90) || (b == 0xF4 && b1 > 0x8F))
+                seqLen = 0;
+            else
+                seqLen = 4;
+        }
+        if (seqLen == 0)
+        {
+            ++i;
+            continue;
+        }
+        if (out.size() + seqLen > maxBytes)
+            break;
+        out.append(s.substr(i, seqLen));
+        i += seqLen;
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
+inline std::string default_player_name(int pid, std::string_view seed = {})
+{
+    static constexpr const char *kPool[] = {
+        "Skif", "Strider", "Richter", "Strelok", "Scar", "Korshunov", "Degtyarev", "Nimble",
+    };
+    static constexpr size_t kPoolN = sizeof(kPool) / sizeof(kPool[0]);
+    uint32_t h = 0;
+    if (!seed.empty())
+    {
+        h = 2166136261u;
+        for (unsigned char c : seed)
+        {
+            h ^= c;
+            h *= 16777619u;
+        }
+    }
+    uint32_t idx = (h + static_cast<uint32_t>(pid < 0 ? 0 : pid)) % static_cast<uint32_t>(kPoolN);
+    return kPool[idx];
+}
+
 } // namespace s2m
+
+namespace s2m_session
+{
+std::string local_name();
+std::string local_name_source();
+std::string custom_name();
+void reload_custom_name();
+std::string peer_name(int view);
+std::string mod_status();
+} // namespace s2m_session

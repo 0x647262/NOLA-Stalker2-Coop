@@ -6,7 +6,9 @@
 #include "../../src/s2r_net.h"
 #include "../../src/s2r_steam.h"
 #include "../../src/s2r_x0.h"
+#include "../../src/nola_hash.h"
 #include "../../src/s2x.h"
+#include "../../src/s2x_hot.h"
 #include "fake_world.h"
 
 #include <atomic>
@@ -163,6 +165,30 @@ bool fon(std::string_view key)
 {
     return fi(key, 0) == 1;
 }
+const void *Flag::res() const
+{
+    return nullptr;
+}
+int64_t Flag::i() const
+{
+    return fi(key_, defI_);
+}
+double Flag::d() const
+{
+    return fd(key_, defD_);
+}
+std::string Flag::s() const
+{
+    return fs(key_, {});
+}
+bool Flag::on() const
+{
+    auto it = stub::flags.find(key_);
+    if (it == stub::flags.end())
+        return defD_ == 1.0;
+    return std::atof(it->second.c_str()) == 1.0 && !it->second.empty() &&
+           ((it->second[0] >= '0' && it->second[0] <= '9') || it->second[0] == '-');
+}
 void on_flag(Mod, std::string_view key, FlagCb cb)
 {
     stub::cbs[std::string(key)].push_back(std::move(cb));
@@ -173,6 +199,10 @@ void status(Mod, std::function<std::string()> line)
 }
 void after(Mod, double, std::function<void()>)
 {
+}
+int every(Mod, const char *, Rate, std::function<void()>)
+{
+    return 0;
 }
 int key(Mod, int vk, std::function<void()> on_press, std::initializer_list<int>, bool)
 {
@@ -199,10 +229,24 @@ void coop_session_reset()
 void ui_session_begin()
 {
 }
+void coop_session_begin()
+{
+}
 void ui_msg(std::string_view, std::string_view text, double)
 {
     stub::last_ui = std::string(text);
 }
+namespace hot::handoff
+{
+void register_capturer(std::function<void(HotSessionHandoff &)>)
+{
+}
+const HotSessionHandoff &take()
+{
+    static HotSessionHandoff empty;
+    return empty;
+}
+} // namespace hot::handoff
 } // namespace x0
 
 static void pump()
@@ -336,7 +380,8 @@ int main()
     check("Home key and steam command registered, auto SDK resolves to steam",
           stub::keys.count(VK_HOME) == 1 && stub::cmds.count("steam") == 1 && has_log("steam.route mode=steam"));
     check("boot: relay dormant (solo until the menu), Steam service waits for the game's steam_api64",
-          s2r::x0_dormant() && !s2r::x0_active() && st_is("waiting_for_steam"), s2r::steam_status());
+          s2r::x0_dormant() && !s2r::x0_active() && st_is("waiting_for_steam") && s2r::steam_persona_name().empty(),
+          s2r::steam_status());
 
     World w;
     FakeDll A;
@@ -358,8 +403,10 @@ int main()
             Sleep(2);
         }
     });
-    check("Steam service ready at the main menu, no lobby yet (role chosen in the menu)",
-          wait_for([&] { return st_is("ready"); }, 5) && w.lobbies.empty(), s2r::steam_status());
+    const bool menu_ready =
+        wait_for([&] { return st_is("ready") && s2r::steam_persona_name() == "HostGuy"; }, 5) && w.lobbies.empty();
+    check("Steam service ready at the main menu, no lobby yet (role chosen in the menu)", menu_ready,
+          s2r::steam_status());
 
     stub::last_ui.clear();
     stub::keys[VK_HOME]();
@@ -457,6 +504,7 @@ int main()
     w.be.set_data(&w, S_ID, hl, "host", std::to_string(S_ID).c_str());
     w.be.set_data(&w, S_ID, hl, "name", "HostPal");
     w.be.set_data(&w, S_ID, hl, "nola_dev", "glue");
+    w.be.set_data(&w, S_ID, hl, s2r::steam::KEY_WIRE, nola::hash::self_build_id("").c_str());
     notes.clear();
     {
         std::string d(16, '\0');
@@ -670,8 +718,10 @@ int main()
     });
     stub::cmds["steam"]({"steam", "restart"});
     pump();
-    check("injected EOS SDK -> eos pending (LAN only), Steam service off",
-          s2r::steam_status() == "eos pending (LAN only)" && has_log("steam.route mode=eos why=test:eos fallback=ip"),
+    check("injected EOS SDK -> live EOS route (fast-fail on missing credentials -> IP fallback)",
+          s2r::steam_status() == "eos off (missing_credentials; LAN fallback)" &&
+              has_log("eos.config ok=0 why=missing_credentials fallback=ip") &&
+              has_log("steam.route mode=eos why=test:eos fallback=ip"),
           s2r::steam_status());
 
     s2r::steam::set_sdk_detector_for_test([](std::string *why) {
@@ -682,7 +732,8 @@ int main()
     stub::cmds["steam"]({"steam", "restart"});
     pump();
     check("injected no-SDK -> auto IP/LAN fallback, Steam service off",
-          s2r::steam_status() == "steam off (auto->ip: no SDK)" && has_log("steam.route mode=ip why=test:none"),
+          s2r::steam_status() == "steam off (auto->ip: no SDK)" && has_log("steam.route mode=ip why=test:none") &&
+              s2r::steam_persona_name().empty(),
           s2r::steam_status());
     {
         size_t n0;
@@ -709,6 +760,7 @@ int main()
     stub::flags.erase("menurole");
 
     s2r::steam_stop();
+    check("steam_stop clears cached steam_persona_name", s2r::steam_persona_name().empty(), s2r::steam_persona_name());
     s2r::x0_stop();
     pump();
     auto k = A.counters();

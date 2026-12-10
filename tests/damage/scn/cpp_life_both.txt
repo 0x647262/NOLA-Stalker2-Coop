@@ -46,6 +46,10 @@ do rvStr
 t 21.2
 do lifeGuard
 do rvStr
+t 22.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -58,6 +62,10 @@ do lifeGuard
 t 31.1
 do lifeGuard
 do rvStr
+t 32.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -77,6 +85,7 @@ hp me
 t 46.1
 do lifeGuard
 do rvStr
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -140,6 +149,10 @@ hp me
 t 121.1
 do lifeGuard
 do rvStr
+t 122.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 t 130
 do lifeGuard

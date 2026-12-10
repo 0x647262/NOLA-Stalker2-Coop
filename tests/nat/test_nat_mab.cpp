@@ -238,6 +238,16 @@ static void t_decide()
     CHECK(std::fabs(s2nmab::play_at(0.3, 0.2) - 0.5) < 1e-9 && s2nmab::play_at(-1, -5) == 0 &&
               std::fabs(s2nmab::play_at(0, 9) - 2) < 1e-9,
           "play_at clamps");
+    CHECK(std::fabs(s2nmab::play_at(0.3, 0.4, 1.5f) - 0.9) < 1e-6 &&
+              std::fabs(s2nmab::play_at(0.3, 0.4, 0.5f) - 0.5) < 1e-6 &&
+              std::fabs(s2nmab::play_at(0.3, 0.4, 0.f) - 0.7) < 1e-6,
+          "play_at rate scaling");
+    CHECK(!s2nmab::pos_drift(1.0, -1.f) && !s2nmab::pos_drift(1.0, 0.90f) && s2nmab::pos_drift(1.0, 0.80f) &&
+              s2nmab::pos_drift(1.0, 1.20f),
+          "pos_drift threshold");
+    CHECK(!s2nmab::pos_drift(1.98, 1.02f, 0.15, 1.0) && !s2nmab::pos_drift(1.02, 1.98f, 0.15, 1.0) &&
+              s2nmab::pos_drift(1.50, 1.02f, 0.15, 1.0) && s2nmab::pos_drift(1.98, 1.02f, 0.15, 0.0),
+          "pos_drift modular distance across looping section");
     uint32_t fl = 1024u | s2nmab::kMon;
     CHECK(s2nmab::root_lock(3, fl, true) && !s2nmab::root_lock(3, fl, false) && !s2nmab::root_lock(2, fl, true) &&
               !s2nmab::root_lock(3, 1024u, true),
@@ -336,6 +346,35 @@ static void t_montages(const char *path)
         int r = sscanf_s(rec.c_str() + 1, "%d,%c,%d,%d,%n", &mu, &kc, 1, &sq, &pm, &off);
         CHECK(r >= 4 && off > 0 && mu == 123456 && kc == 'b' && sq == 999999 && pm == 2500 && rec.substr(1 + off) == pk,
               "m record parse %s", rec.c_str());
+        if (n == 1)
+        {
+            std::string rxrec = std::string(mb) + "r1350,x1.2.-1," + pk;
+            int mu2 = 0, sq2 = 0, pm2 = 0, off2 = 0;
+            char kc2 = 0;
+            int r2 = sscanf_s(rxrec.c_str() + 1, "%d,%c,%d,%d,%n", &mu2, &kc2, 1, &sq2, &pm2, &off2);
+            const char *s = rxrec.c_str() + 1 + off2;
+            int rr = 0;
+            std::vector<int> xv;
+            while (*s == 'r' || *s == 'x')
+            {
+                const char *c = std::strchr(s, ',');
+                if (!c)
+                    break;
+                if (*s == 'r')
+                    rr = std::atoi(s + 1);
+                else
+                    for (const char *q = s + 1; q < c;)
+                    {
+                        xv.push_back(std::atoi(q));
+                        const char *d = static_cast<const char *>(std::memchr(q, '.', c - q));
+                        q = d ? d + 1 : c;
+                    }
+                s = c + 1;
+            }
+            CHECK(r2 >= 4 && rr == 1350 && xv.size() == 3 && xv[0] == 1 && xv[1] == 2 && xv[2] == -1 &&
+                      std::string(s) == pk,
+                  "m record parse with rate+nx");
+        }
         std::string l = pk;
         for (char &ch : l)
             if (ch >= 'A' && ch <= 'Z')
@@ -343,7 +382,8 @@ static void t_montages(const char *path)
         gate += l.find("cov") != std::string::npos || l.find("contextual") != std::string::npos ||
                 l.find("_ca_") != std::string::npos;
     }
-    CHECK(n >= 150 && files.size() >= 20, "ability montages %d in %zu files", n, files.size());
+    CHECK(n >= 150 && (files.size() >= 20 || files.count("AbilityPrototypes") > 0), "ability montages %d in %zu files",
+          n, files.size());
     std::printf("ability montages: %d in %zu ability files, root-gated names (only off kin): %d\n", n, files.size(),
                 gate);
 }

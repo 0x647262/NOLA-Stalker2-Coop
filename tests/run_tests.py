@@ -279,11 +279,15 @@ def parse(text):
     return fails, passes
 
 
-def bootstrap_vsenv(suites, opt):
+def bootstrap_vsenv(suites, opt, jobs=1):
     env = os.environ.copy()
     env.setdefault("NOLA_TEST_OPT", "/O2" if opt else "/Od")
     if opt:
         env["NOLA_TEST_OPT"] = "/O2"
+    par_count = len([s for s in suites if s["group"] != "excl"])
+    active = max(1, min(jobs, par_count if par_count else len(suites)))
+    cl_mp = max(1, (os.cpu_count() or 4) // active)
+    env.setdefault("NOLA_CL_MP", f"/MP{cl_mp}")
     if "VSCMD_VER" in env:
         return env
     needs_vs = any(
@@ -312,6 +316,7 @@ def bootstrap_vsenv(suites, opt):
             out[k] = v
     if "VSCMD_VER" in out:
         out["NOLA_TEST_OPT"] = env["NOLA_TEST_OPT"]
+        out["NOLA_CL_MP"] = env["NOLA_CL_MP"]
         return out
     return env
 
@@ -455,7 +460,7 @@ def main():
     )
     excl = [s for s in suites if s["group"] == "excl"]
     t0 = time.time()
-    base_env = bootstrap_vsenv(suites, args.opt)
+    base_env = bootstrap_vsenv(suites, args.opt, args.jobs)
     results = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
         futs = [ex.submit(run_suite, s, args.timeout, base_env) for s in par]

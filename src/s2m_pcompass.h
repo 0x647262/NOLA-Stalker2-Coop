@@ -8,6 +8,7 @@ struct DeadMark
 {
     uint64_t key = 0;
     double x = 0, y = 0, z = 0;
+    int32_t localUid = 0;
 };
 
 void set_dead_markers(const std::vector<DeadMark> &list);

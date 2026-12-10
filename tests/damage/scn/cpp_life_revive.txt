@@ -118,6 +118,10 @@ hp me
 t 71.1
 do lifeGuard
 hp me
+t 72.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -137,6 +141,7 @@ do lifeGuard
 t 83.1
 do lifeGuard
 hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 10
@@ -151,6 +156,10 @@ t 91.1
 do lifeGuard
 hp me
 godq
+t 92.6
+do lifeGuard
+hp me
+do lifeGuard
 newpawn
 set me alive 1
 set me hp 100
@@ -168,5 +177,8 @@ do lifeGuard
 x1 RV 1,1
 flag bothdie 1
 t 103
+do lifeGuard
+hp me
+t 104.6
 do lifeGuard
 hp me

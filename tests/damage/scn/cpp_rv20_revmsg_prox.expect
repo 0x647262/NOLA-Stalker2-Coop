@@ -23,5 +23,5 @@ OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you.
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 28 s 0
 OUT ui TOP revdown You are down! A partner staying near you for 3 s revives you. You die in 27 s 0
 OUT ui TOPCLEAR revdown
-OUT ui TOP revdone Revived by your partner! 4
+OUT ui MSG revdone You have been revived 4
 OUT me hp=30.0 alive=true

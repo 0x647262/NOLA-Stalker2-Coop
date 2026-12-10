@@ -7,9 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "nola_math.h"
@@ -186,9 +189,10 @@ inline std::string pa_path(const std::string &rel)
 {
     size_t k = rel.find_last_of('/');
     std::string leaf = k == std::string::npos ? rel : rel.substr(k + 1);
-    if (rel.compare(0, 6, "/Game/") == 0)
-        return rel + "." + leaf;
-    return std::string(kPaDir) + rel + "." + leaf;
+    std::string base = (!rel.empty() && rel[0] == '/') ? rel : (std::string(kPaDir) + rel);
+    if (leaf.find('.') == std::string::npos)
+        return base + "." + leaf;
+    return base;
 }
 inline std::string leaf_of(const std::string &s, char sep)
 {
@@ -389,6 +393,9 @@ inline const PaEnt kPaDet[] = {
     {"dtidle", "gilka", "bh/Contextual/stand/tp_bh_ca_detectors/gilka/AS_tp_bh_ca_detector_gilka_idle_a", 0.0, false},
     {"dtidle", "veles", "bh/Contextual/stand/tp_bh_ca_detectors/veles/AS_tp_bh_ca_detector_veles_idle_a", 0.0, false},
 };
+static inline const PaEnt kPaArt[] = {
+    {"artidle", "dalin", "bh/Contextual/stand/tp_bh_ca_dalin_bolt/AS_tp_bh_ca_dalin_bolt_idle", 0.0, false},
+};
 inline constexpr const char *kDetDef =
     "/Game/_STALKER2/SkeletalMeshes/weapons/items/detector_echo/SK_detector_echo.SK_detector_echo";
 inline std::string det_lower(std::string s)
@@ -418,20 +425,251 @@ inline std::string det_model(const std::string &p)
         return "gilka";
     return "echo";
 }
-inline bool w_det(std::string &x1, std::string &det)
+inline bool w_ext_tag(std::string &x1, char code, std::string &val)
 {
-    det.clear();
+    val.clear();
     if (x1.compare(0, 3, "W1~") != 0)
         return false;
     size_t k = x1.find('~', 3);
     if (k == std::string::npos)
         return false;
-    size_t d = x1.find('~', k + 1);
-    if (d == std::string::npos || d + 1 >= x1.size() || x1[d + 1] != 'D')
+    size_t pos = x1.find('~', k + 1);
+    while (pos != std::string::npos)
+    {
+        size_t next = x1.find('~', pos + 1);
+        size_t end = next == std::string::npos ? x1.size() : next;
+        if (pos + 1 < x1.size() && x1[pos + 1] == code)
+        {
+            val = x1.substr(pos + 2, end - (pos + 2));
+            x1.erase(pos, end - pos);
+            return true;
+        }
+        pos = next;
+    }
+    return false;
+}
+inline bool w_det(std::string &x1, std::string &det)
+{
+    return w_ext_tag(x1, 'D', det);
+}
+inline bool w_art(std::string &x1, std::string &art)
+{
+    return w_ext_tag(x1, 'A', art);
+}
+inline bool w2_parse(std::string_view raw, std::string &hash, std::string &fam)
+{
+    hash.clear();
+    fam.clear();
+    if (raw.compare(0, 3, "W2~") != 0)
         return false;
-    det = x1.substr(d + 2);
-    x1.erase(d);
+    std::string_view rest = raw.substr(3);
+    size_t sep = rest.find('~');
+    if (sep == std::string_view::npos)
+    {
+        hash = std::string(rest);
+        return !hash.empty();
+    }
+    std::string_view f = rest.substr(0, sep);
+    std::string_view h = rest.substr(sep + 1);
+    if (h.empty())
+        return false;
+    if (f == "ar" || f == "pt" || f == "bh")
+        fam = std::string(f);
+    hash = std::string(h);
     return true;
+}
+struct ArtMesh
+{
+    bool skel = false;
+    std::string path;
+    std::vector<std::string> mats;
+    double tx = 0, ty = 0, tz = 0, rp = 0, ry = 0, rr = 0, sx = 1, sy = 1, sz = 1;
+};
+struct ArtVfx
+{
+    std::string path;
+    double tx = 0, ty = 0, tz = 0, rp = 0, ry = 0, rr = 0, sx = 1, sy = 1, sz = 1;
+};
+struct ArtVis
+{
+    std::vector<ArtMesh> meshes;
+    std::vector<ArtVfx> vfx;
+};
+inline bool art_bad_str(std::string_view s)
+{
+    for (unsigned char c : s)
+        if (c < 0x20 || c == '"' || c == '\\' || c == '~' || c == '#' || c == '|' || c == '>' || c == ',')
+            return true;
+    return false;
+}
+inline std::string art_encode(const ArtVis &vis)
+{
+    auto finite9 = [](double a, double b, double c, double d, double e, double f, double g, double h, double i) {
+        return std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d) && std::isfinite(e) &&
+               std::isfinite(f) && std::isfinite(g) && std::isfinite(h) && std::isfinite(i);
+    };
+    std::string out;
+    size_t nm = 0;
+    for (const ArtMesh &m : vis.meshes)
+    {
+        if (nm >= 8)
+            break;
+        if (m.path.empty() || art_bad_str(m.path) || !finite9(m.tx, m.ty, m.tz, m.rp, m.ry, m.rr, m.sx, m.sy, m.sz))
+            continue;
+        std::string mats;
+        for (size_t i = 0; i < m.mats.size() && i < 8; ++i)
+        {
+            if (i)
+                mats += ',';
+            if (!m.mats[i].empty() && !art_bad_str(m.mats[i]))
+                mats += m.mats[i];
+        }
+        if (!out.empty())
+            out += '|';
+        out += fmt("%c>%s>%s>%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f", m.skel ? 'S' : 'M', m.path.c_str(),
+                   mats.c_str(), m.tx, m.ty, m.tz, m.rp, m.ry, m.rr, m.sx, m.sy, m.sz);
+        ++nm;
+    }
+    size_t nv = 0;
+    for (const ArtVfx &v : vis.vfx)
+    {
+        if (nv >= 6)
+            break;
+        if (v.path.empty() || art_bad_str(v.path) || !finite9(v.tx, v.ty, v.tz, v.rp, v.ry, v.rr, v.sx, v.sy, v.sz))
+            continue;
+        if (!out.empty())
+            out += '|';
+        out += fmt("N>%s>%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f", v.path.c_str(), v.tx, v.ty, v.tz, v.rp, v.ry,
+                   v.rr, v.sx, v.sy, v.sz);
+        ++nv;
+    }
+    return out;
+}
+inline ArtVis art_decode(std::string_view raw)
+{
+    ArtVis vis;
+    if (raw.empty() || raw.find_first_of("\"\\~#") != std::string_view::npos)
+        return vis;
+    auto parse9 = [](std::string_view tr, double &tx, double &ty, double &tz, double &rp, double &ry, double &rr,
+                     double &sx, double &sy, double &sz) {
+        double vals[9]{};
+        int n = 0;
+        size_t i = 0;
+        while (i <= tr.size() && n < 10)
+        {
+            size_t j = tr.find(',', i);
+            if (j == std::string_view::npos)
+                j = tr.size();
+            if (j == i)
+                return false;
+            auto v = tonum(std::string(tr.substr(i, j - i)));
+            if (!v || !std::isfinite(*v))
+                return false;
+            if (n < 9)
+                vals[n] = *v;
+            ++n;
+            if (j == tr.size())
+                break;
+            i = j + 1;
+        }
+        if (n != 9)
+            return false;
+        tx = vals[0];
+        ty = vals[1];
+        tz = vals[2];
+        rp = vals[3];
+        ry = vals[4];
+        rr = vals[5];
+        sx = vals[6];
+        sy = vals[7];
+        sz = vals[8];
+        return true;
+    };
+    size_t pos = 0;
+    while (pos < raw.size())
+    {
+        size_t bar = raw.find('|', pos);
+        std::string_view tok = bar == std::string_view::npos ? raw.substr(pos) : raw.substr(pos, bar - pos);
+        pos = bar == std::string_view::npos ? raw.size() : bar + 1;
+        if (tok.size() < 4 || tok[1] != '>')
+            continue;
+        if (tok[0] == 'M' || tok[0] == 'S')
+        {
+            if (vis.meshes.size() >= 8)
+                continue;
+            size_t p1 = tok.find('>', 2);
+            if (p1 == std::string_view::npos)
+                continue;
+            size_t p2 = tok.find('>', p1 + 1);
+            if (p2 == std::string_view::npos)
+                continue;
+            std::string_view path = tok.substr(2, p1 - 2);
+            if (path.empty() || art_bad_str(path))
+                continue;
+            std::string_view matsStr = tok.substr(p1 + 1, p2 - (p1 + 1));
+            std::string_view tr = tok.substr(p2 + 1);
+            ArtMesh am;
+            am.skel = (tok[0] == 'S');
+            am.path = std::string(path);
+            if (!parse9(tr, am.tx, am.ty, am.tz, am.rp, am.ry, am.rr, am.sx, am.sy, am.sz))
+                continue;
+            if (!matsStr.empty())
+            {
+                bool matsOk = true;
+                size_t mp = 0;
+                while (mp <= matsStr.size())
+                {
+                    size_t c = matsStr.find(',', mp);
+                    std::string_view ms = c == std::string_view::npos ? matsStr.substr(mp) : matsStr.substr(mp, c - mp);
+                    if (!ms.empty() && art_bad_str(ms))
+                    {
+                        matsOk = false;
+                        break;
+                    }
+                    if (am.mats.size() < 8)
+                        am.mats.emplace_back(ms);
+                    if (c == std::string_view::npos)
+                        break;
+                    mp = c + 1;
+                }
+                if (!matsOk)
+                    continue;
+            }
+            vis.meshes.push_back(std::move(am));
+        }
+        else if (tok[0] == 'N')
+        {
+            if (vis.vfx.size() >= 6)
+                continue;
+            size_t p1 = tok.find('>', 2);
+            if (p1 == std::string_view::npos)
+                continue;
+            std::string_view path = tok.substr(2, p1 - 2);
+            if (path.empty() || art_bad_str(path))
+                continue;
+            std::string_view tr = tok.substr(p1 + 1);
+            ArtVfx av;
+            av.path = std::string(path);
+            if (!parse9(tr, av.tx, av.ty, av.tz, av.rp, av.ry, av.rr, av.sx, av.sy, av.sz))
+                continue;
+            vis.vfx.push_back(std::move(av));
+        }
+    }
+    return vis;
+}
+inline const PaEnt *pa_art(const Ctx &C, const std::string &use, const std::optional<std::string> &art)
+{
+    if (C.f("paart", 1) != 1 || !art)
+        return nullptr;
+    if (use != "idle" && use != "aidle" && use != "turnl" && use != "turnr")
+        return nullptr;
+    if (C.s("paartmode") == "echo")
+    {
+        for (const auto &e : kPaDet)
+            if (std::strcmp(e.fam, "echo") == 0)
+                return &e;
+    }
+    return &kPaArt[0];
 }
 inline std::string det_tag(bool on, const std::string &path)
 {
@@ -462,22 +700,37 @@ inline std::string ov_slot(const Ctx &C, const char *k, const char *d)
     return (s.empty() || s == "nil") ? std::string(d) : s;
 }
 inline std::vector<PaOv> pa_ov(const Ctx &C, const std::string &use, const std::string &fam,
-                               const std::optional<std::string> &det, bool isAc, bool detBase)
+                               const std::optional<std::string> &det, bool isAc, bool detBase, bool art = false)
 {
     std::vector<PaOv> v;
-    if (C.f("padetov", 1) != 1 || C.f("padet", 1) != 1 || !det || isAc)
+    if (art || isAc)
         return v;
     if (pa_lad(use) || use == "fall" ||
         (use.size() == 4 && (use.compare(0, 2, "eq") == 0 || use.compare(0, 2, "uq") == 0)))
         return v;
-    if (fam == "pt")
-        v.push_back({kPaOvPt, "right_hand_blend_mask", ov_slot(C, "padetrslot", "ContextualSlot")});
-    if (!detBase)
+    if (det)
     {
-        std::string m = det_model(det->empty() ? std::string(kDetDef) : *det);
-        for (const auto &e : kPaDet)
-            if (m == e.fam)
-                v.push_back({e.rel, "left_hand_blend_mask", ov_slot(C, "padetlslot", "MainActionSlot")});
+        if (C.f("padetov", 1) != 1 || C.f("padet", 1) != 1)
+            return v;
+        if (fam == "pt")
+            v.push_back({kPaOvPt, "right_hand_blend_mask", ov_slot(C, "padetrslot", "ContextualSlot")});
+        if (!detBase)
+        {
+            std::string m = det_model(det->empty() ? std::string(kDetDef) : *det);
+            for (const auto &e : kPaDet)
+                if (m == e.fam)
+                    v.push_back({e.rel, "left_hand_blend_mask", ov_slot(C, "padetlslot", "MainActionSlot")});
+        }
+        return v;
+    }
+    if (fam == "pt" && C.f("paptov", 1) == 1)
+    {
+        const bool aimWalk = (use == "awalk") && C.f("paaimmv", 1) == 1;
+        const bool arStrafe = C.f("papt", 1) != 1 &&
+                              (use == "left" || use == "right" || use == "bleft" || use == "bright" || use == "back");
+        if (aimWalk || arStrafe)
+            v.push_back({kPaOvPt, ov_slot(C, "paptovprof", "upper_body_blend_mask"),
+                         ov_slot(C, "padetrslot", "ContextualSlot")});
     }
     return v;
 }
@@ -505,6 +758,9 @@ inline const PaEnt kPaAct[] = {
     {"acli", "any", "bh/Contextual/stand/tp_bh_ca_search/AS_tp_bh_ca_search_in", 0.0, false},
     {"aclh", "any", "bh/Contextual/stand/tp_bh_ca_search/AS_tp_bh_ca_search_action_a", 0.0, false},
     {"aclo", "any", "bh/Contextual/stand/tp_bh_ca_search/AS_tp_bh_ca_search_out", 0.0, false},
+    {"acpi", "any", "bh/Contextual/stand/tp_bh_ca_pda/AS_tp_bh_ca_pda_in", 0.0, false},
+    {"acph", "any", "bh/Contextual/stand/tp_bh_ca_pda/AS_tp_bh_ca_pda_idle", 0.0, false},
+    {"acpo", "any", "bh/Contextual/stand/tp_bh_ca_pda/AS_tp_bh_ca_pda_out", 0.0, false},
     {"acpk", "any", "bh/Contextual/stand/tp_bh_ca_shelf_search_down/AS_tp_bh_ca_shelf_search_down_action_a", 0.0,
      false},
     {"acgf", "ar", "ar/combat/critical_hit/AS_tp_ar_combat_hit_critical_head_front", 0.0, false},
@@ -532,16 +788,319 @@ inline const PaEnt kPaAct[] = {
     {"acvt", "any", "bossfight/Korshunov/AS_tp_ar_combat_korshunov_jump_in", 0.0, false},
 };
 inline const char *const kAcKey[][2] = {
-    {"revive", "hi"},  {"reload", "rl"},    {"melee", "ml"},    {"kick", "ml"},       {"throw", "th"},
-    {"grenade", "th"}, {"bandage", "hl"},   {"medkit", "hi"},   {"pills", "hl"},      {"injector", "hi"},
-    {"antirad", "hl"}, {"hercules", "hl"},  {"cinnamon", "hl"}, {"psyblocker", "hl"}, {"food", "hf"},
-    {"bread", "hf"},   {"sausage", "hf"},   {"canned", "hf"},   {"drink", "hd"},      {"vodka", "hd"},
-    {"water", "hd"},   {"beer", "hd"},      {"milk", "hd"},     {"energ", "hd"},      {"loot", "lt"},
-    {"stash", "lt"},   {"dead_body", "lt"}, {"pickup", "pk"},   {"lever", "ia"},      {"button", "ia"},
-    {"valve", "ia"},   {"hatch", "ia"},     {"door", "ia"},     {"interact", "ia"},   {"cardlock", "ia"},
+    {"revive", "hi"},        {"reload", "rl"},         {"melee", "ml"},         {"kick", "ml"},
+    {"break_bullet", "rl"},  {"breakbullet", "rl"},    {"stealth_kill", "ml"},  {"failed_landing", "qi"},
+    {"grenlaunch_in", "ia"}, {"grenlaunch_out", "ia"}, {"bucklaunch_in", "ia"}, {"bucklaunch_out", "ia"},
+    {"throw", "th"},         {"grenade", "th"},        {"bandage", "hl"},       {"medkit", "hi"},
+    {"pills", "hl"},         {"injector", "hi"},       {"antirad", "hl"},       {"hercules", "hl"},
+    {"cinnamon", "hl"},      {"psyblocker", "hl"},     {"food", "hf"},          {"bread", "hf"},
+    {"sausage", "hf"},       {"canned", "hf"},         {"drink", "hd"},         {"vodka", "hd"},
+    {"water", "hd"},         {"beer", "hd"},           {"milk", "hd"},          {"energ", "hd"},
+    {"loot", "lt"},          {"stash", "lt"},          {"dead_body", "lt"},     {"pickup", "pk"},
+    {"lever", "ia"},         {"button", "ia"},         {"valve", "ia"},         {"hatch", "ia"},
+    {"door", "ia"},          {"interact", "ia"},       {"cardlock", "ia"},
 };
+inline bool is_custom_ac(std::string_view id)
+{
+    return id.size() == 2 && (id[0] == 'x' || id[0] == 'y') &&
+           ((id[1] >= '0' && id[1] <= '9') || (id[1] >= 'a' && id[1] <= 'z'));
+}
+inline int custom_slot_idx(std::string_view id)
+{
+    if (!is_custom_ac(id))
+        return -1;
+    int p = (id[0] == 'x') ? 0 : 1;
+    int d = (id[1] >= '0' && id[1] <= '9') ? (id[1] - '0') : (10 + (id[1] - 'a'));
+    return p * 36 + d;
+}
+inline std::string custom_slot_at(int idx)
+{
+    if (idx < 0 || idx >= 72)
+        return std::string();
+    int p = idx / 36;
+    int d = idx % 36;
+    char c0 = (p == 0) ? 'x' : 'y';
+    char c1 = (d < 10) ? static_cast<char>('0' + d) : static_cast<char>('a' + (d - 10));
+    return std::string{c0, c1};
+}
+struct ActRule
+{
+    std::string match, fam, slot;
+    double dur = 0.0;
+};
+struct PaDyn
+{
+    std::string st, fam, rel;
+    double dur = 0.0;
+    bool add = false;
+    PaEnt view{};
+};
+struct WrlEnt
+{
+    const char *skel;
+    const char *chr;
+    const char *wpn;
+    int add;
+    double len;
+    double rate;
+};
+struct WshEnt
+{
+    const char *skel;
+    const char *chr;
+    int add;
+    double len;
+    double rate;
+    const char *wpn;
+    double bi;
+    double bo;
+};
+struct WrlDyn
+{
+    std::string skel, chr, wpn;
+    int add = 1;
+    double len = 3.6667, rate = 1.0;
+    WrlEnt view{};
+};
+struct WshDyn
+{
+    std::string skel, chr, wpn;
+    int add = 2;
+    double len = 0.1333, rate = 1.0, bi = 0.025, bo = 0.025;
+    WshEnt view{};
+};
+struct AnimOv
+{
+    std::vector<ActRule> rules;
+    std::deque<PaDyn> acts;
+    std::deque<WrlDyn> wrl;
+    std::deque<WshDyn> wsh;
+    std::map<std::string, double> customDur;
+};
+inline AnimOv &anim_ov()
+{
+    static AnimOv ov;
+    return ov;
+}
+inline void ov_clear()
+{
+    anim_ov() = AnimOv{};
+}
+inline std::vector<std::string> ov_tabs(std::string_view line)
+{
+    std::vector<std::string> cols;
+    size_t pos = 0;
+    while (pos <= line.size())
+    {
+        size_t tab = line.find('\t', pos);
+        if (tab == std::string_view::npos)
+        {
+            cols.emplace_back(line.substr(pos));
+            break;
+        }
+        cols.emplace_back(line.substr(pos, tab - pos));
+        pos = tab + 1;
+    }
+    return cols;
+}
+inline double ov_dbl(const std::string &s, double def)
+{
+    if (s.empty())
+        return def;
+    char *end = nullptr;
+    double v = std::strtod(s.c_str(), &end);
+    return (end != s.c_str() && std::isfinite(v)) ? v : def;
+}
+inline int ov_int(const std::string &s, int def)
+{
+    if (s.empty())
+        return def;
+    char *end = nullptr;
+    long v = std::strtol(s.c_str(), &end, 10);
+    return end != s.c_str() ? static_cast<int>(v) : def;
+}
+inline void ov_load_actions(std::string_view tsv)
+{
+    struct Row
+    {
+        std::string match, fam, target, slotHint;
+        double dur = 0.0;
+        bool isPath = false;
+    };
+    std::vector<Row> rows;
+    bool first = true;
+    size_t pos = 0;
+    while (pos <= tsv.size())
+    {
+        size_t nl = tsv.find('\n', pos);
+        std::string_view ln = (nl == std::string_view::npos) ? tsv.substr(pos) : tsv.substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? tsv.size() + 1 : nl + 1;
+        if (!ln.empty() && ln.back() == '\r')
+            ln.remove_suffix(1);
+        if (ln.empty() || ln[0] == '#')
+            continue;
+        auto cols = ov_tabs(ln);
+        if (first)
+        {
+            first = false;
+            if (!cols.empty() && det_lower(cols[0]) == "match")
+                continue;
+        }
+        if (cols.size() < 3 || cols[0].empty() || cols[2].empty())
+            continue;
+        Row r;
+        r.match = det_lower(cols[0]);
+        r.fam = (cols[1].empty() || cols[1] == "*") ? std::string("any") : det_lower(cols[1]);
+        r.target = cols[2];
+        r.slotHint = cols.size() >= 4 ? det_lower(cols[3]) : std::string();
+        r.dur = cols.size() >= 5 ? ov_dbl(cols[4], 0.0) : 0.0;
+        r.isPath = (r.target.find('/') != std::string::npos);
+        rows.push_back(std::move(r));
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.match.size() != b.match.size())
+            return a.match.size() > b.match.size();
+        if (a.match != b.match)
+            return a.match < b.match;
+        return a.fam < b.fam;
+    });
+    AnimOv &ov = anim_ov();
+    ov.rules.clear();
+    ov.acts.clear();
+    ov.customDur.clear();
+    bool used[72]{};
+    for (const Row &r : rows)
+    {
+        if (r.isPath)
+        {
+            int idx = custom_slot_idx(r.slotHint);
+            if (idx >= 0)
+                used[idx] = true;
+        }
+    }
+    int nextAuto = 0;
+    std::map<std::string, std::string> matchAutoSlot;
+    for (const Row &r : rows)
+    {
+        std::string slot;
+        if (!r.isPath)
+        {
+            std::string t = det_lower(r.target);
+            if (t.size() == 2 &&
+                (is_custom_ac(t) || (std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]))))
+                slot = t;
+        }
+        else
+        {
+            if (is_custom_ac(r.slotHint))
+                slot = r.slotHint;
+            else if (auto it = matchAutoSlot.find(r.match); it != matchAutoSlot.end())
+                slot = it->second;
+            else
+            {
+                while (nextAuto < 72 && used[nextAuto])
+                    ++nextAuto;
+                if (nextAuto < 72)
+                {
+                    used[nextAuto] = true;
+                    slot = custom_slot_at(nextAuto++);
+                }
+            }
+            if (!slot.empty())
+            {
+                matchAutoSlot.try_emplace(r.match, slot);
+                ov.acts.emplace_back();
+                PaDyn &d = ov.acts.back();
+                d.st = "ac" + slot;
+                d.fam = r.fam;
+                d.rel = r.target;
+                d.dur = r.dur > 0.0 ? r.dur : 0.0;
+                d.add = false;
+                d.view = PaEnt{d.st.c_str(), d.fam.c_str(), d.rel.c_str(), d.dur, d.add};
+                if (r.dur > 0.0)
+                    ov.customDur[slot] = r.dur;
+            }
+        }
+        if (!slot.empty() && (ov.rules.empty() || ov.rules.back().match != r.match || ov.rules.back().slot != slot))
+            ov.rules.push_back(ActRule{r.match, r.fam, slot, r.dur});
+    }
+}
+inline void ov_load_wreload(std::string_view tsv)
+{
+    AnimOv &ov = anim_ov();
+    ov.wrl.clear();
+    bool first = true;
+    size_t pos = 0;
+    while (pos <= tsv.size())
+    {
+        size_t nl = tsv.find('\n', pos);
+        std::string_view ln = (nl == std::string_view::npos) ? tsv.substr(pos) : tsv.substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? tsv.size() + 1 : nl + 1;
+        if (!ln.empty() && ln.back() == '\r')
+            ln.remove_suffix(1);
+        if (ln.empty() || ln[0] == '#')
+            continue;
+        auto cols = ov_tabs(ln);
+        if (first)
+        {
+            first = false;
+            if (!cols.empty() && det_lower(cols[0]) == "skel")
+                continue;
+        }
+        if (cols.size() < 2 || cols[0].empty() || cols[1].empty())
+            continue;
+        ov.wrl.emplace_back();
+        WrlDyn &d = ov.wrl.back();
+        d.skel = cols[0];
+        d.chr = pa_path(cols[1]);
+        d.wpn = (cols.size() >= 3 && !cols[2].empty()) ? pa_path(cols[2]) : std::string();
+        d.add = cols.size() >= 4 ? ov_int(cols[3], 1) : 1;
+        d.len = cols.size() >= 5 ? ov_dbl(cols[4], 3.6667) : 3.6667;
+        d.rate = cols.size() >= 6 ? ov_dbl(cols[5], 1.0) : 1.0;
+        d.view = WrlEnt{d.skel.c_str(), d.chr.c_str(), d.wpn.c_str(), d.add, d.len, d.rate};
+    }
+}
+inline void ov_load_wshot(std::string_view tsv)
+{
+    AnimOv &ov = anim_ov();
+    ov.wsh.clear();
+    bool first = true;
+    size_t pos = 0;
+    while (pos <= tsv.size())
+    {
+        size_t nl = tsv.find('\n', pos);
+        std::string_view ln = (nl == std::string_view::npos) ? tsv.substr(pos) : tsv.substr(pos, nl - pos);
+        pos = (nl == std::string_view::npos) ? tsv.size() + 1 : nl + 1;
+        if (!ln.empty() && ln.back() == '\r')
+            ln.remove_suffix(1);
+        if (ln.empty() || ln[0] == '#')
+            continue;
+        auto cols = ov_tabs(ln);
+        if (first)
+        {
+            first = false;
+            if (!cols.empty() && det_lower(cols[0]) == "skel")
+                continue;
+        }
+        if (cols.size() < 2 || cols[0].empty() || cols[1].empty())
+            continue;
+        ov.wsh.emplace_back();
+        WshDyn &d = ov.wsh.back();
+        d.skel = cols[0];
+        d.chr = pa_path(cols[1]);
+        d.add = cols.size() >= 3 ? ov_int(cols[2], 2) : 2;
+        d.len = cols.size() >= 4 ? ov_dbl(cols[3], 0.1333) : 0.1333;
+        d.rate = cols.size() >= 5 ? ov_dbl(cols[4], 1.0) : 1.0;
+        d.wpn = (cols.size() >= 6 && !cols[5].empty()) ? pa_path(cols[5]) : std::string();
+        d.bi = cols.size() >= 7 ? ov_dbl(cols[6], 0.025) : 0.025;
+        d.bo = cols.size() >= 8 ? ov_dbl(cols[7], 0.025) : 0.025;
+        d.view = WshEnt{d.skel.c_str(), d.chr.c_str(), d.add, d.len, d.rate, d.wpn.c_str(), d.bi, d.bo};
+    }
+}
 inline const char *ac_flag(const std::string &id)
 {
+    if (is_custom_ac(id))
+        return "pacustom";
     if (id == "rl")
         return "parl";
     if (id == "ml")
@@ -558,6 +1117,10 @@ inline const char *ac_flag(const std::string &id)
         return "pahit";
     if (id == "vt")
         return "pavt";
+    if (id == "pd" || id == "pi" || id == "ph" || id == "po")
+        return "papda";
+    if (id == "rv")
+        return "revnative";
     return nullptr;
 }
 inline bool ac_on(const Ctx &C, const std::string &id)
@@ -570,6 +1133,9 @@ inline std::optional<std::string> ac_of(const Ctx &C, const std::string &mont)
     std::string s = mont;
     for (char &ch : s)
         ch = (char)std::tolower((unsigned char)ch);
+    for (const auto &r : anim_ov().rules)
+        if (!r.match.empty() && s.find(r.match) != std::string::npos)
+            return ac_on(C, r.slot) ? std::optional<std::string>(r.slot) : std::nullopt;
     for (const auto &k : kAcKey)
         if (s.find(k[0]) != std::string::npos)
             return ac_on(C, k[1]) ? std::optional<std::string>(k[1]) : std::nullopt;
@@ -577,9 +1143,16 @@ inline std::optional<std::string> ac_of(const Ctx &C, const std::string &mont)
 }
 inline const PaEnt *ac_ent(const std::string &st, const std::string &fam)
 {
+    const auto &dyn = anim_ov().acts;
+    for (auto it = dyn.rbegin(); it != dyn.rend(); ++it)
+        if (st == it->st && fam == it->fam)
+            return &it->view;
     for (const auto &e : kPaAct)
         if (st == e.st && fam == e.fam)
             return &e;
+    for (auto it = dyn.rbegin(); it != dyn.rend(); ++it)
+        if (st == it->st && it->fam == "any")
+            return &it->view;
     for (const auto &e : kPaAct)
         if (st == e.st && std::strcmp(e.fam, "any") == 0)
             return &e;
@@ -600,6 +1173,7 @@ struct AcTx
     bool lhOn = false, lhSeen = false, lhInit = false;
     double lhX = 0, lhY = 0, lhHp = -1, lhEnd = -100;
     std::string lhName;
+    bool pdOn = false, pdPrev = false;
 };
 inline bool ac_world(const std::string &id)
 {
@@ -910,17 +1484,53 @@ inline const char *lh_tick(const Ctx &C, AcTx &T, bool open, bool hasPos, double
     }
     return why;
 }
+inline const char *ac_pda_tick(const Ctx &C, AcTx &T, bool pdaOpen, double now)
+{
+    if (C.f("papda", 1) != 1 || !pdaOpen)
+    {
+        T.pdPrev = false;
+        if (T.pdOn)
+        {
+            T.pdOn = false;
+            if (T.id && *T.id == "pd")
+                T.id.reset();
+            return C.f("papda", 1) != 1 ? "disabled" : "closed";
+        }
+        return nullptr;
+    }
+    if (T.pdOn && (!T.id || *T.id != "pd"))
+        T.pdOn = false;
+    if (!T.pdPrev)
+    {
+        T.pdPrev = true;
+        if (!T.lhOn)
+        {
+            T.pdOn = true;
+            T.seq = T.seq % 999 + 1;
+            T.id = std::string("pd");
+            T.at = now;
+            return "start";
+        }
+    }
+    return nullptr;
+}
 inline std::string ac_token(const Ctx &C, const AcTx &T, double now)
 {
     if (T.id && *T.id == "lh")
         return T.lhOn && ac_on(C, "lh") ? *T.id + inum(T.seq) : std::string();
+    if (T.id && *T.id == "pd")
+        return T.pdOn && ac_on(C, "pd") ? *T.id + inum(T.seq) : std::string();
     if (!T.id || now - T.at >= C.f("pacwin", 2) || !ac_on(C, *T.id))
         return std::string();
     return *T.id + inum(T.seq);
 }
 inline bool ac_tok_ok(const std::string &t)
 {
-    if (t.size() < 3 || t.size() > 5 || !std::islower((unsigned char)t[0]) || !std::islower((unsigned char)t[1]))
+    if (t.size() < 3 || t.size() > 5)
+        return false;
+    bool okHead = is_custom_ac(std::string_view(t).substr(0, 2)) ||
+                  (std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]));
+    if (!okHead)
         return false;
     for (size_t i = 2; i < t.size(); i++)
         if (t[i] < '0' || t[i] > '9')
@@ -968,9 +1578,17 @@ inline bool lh_is(const std::string &st)
 {
     return st == "acli" || st == "aclh" || st == "aclo";
 }
+inline const char *pd_st(int ph)
+{
+    return ph == 1 ? "acpi" : ph == 2 ? "acph" : ph == 3 ? "acpo" : nullptr;
+}
+inline bool pd_is(const std::string &st)
+{
+    return st == "acpi" || st == "acph" || st == "acpo";
+}
 inline bool ac_loop(const std::string &st)
 {
-    return st == "aclh";
+    return st == "aclh" || st == "acph";
 }
 inline double lh_len(const Ctx &C, double len)
 {
@@ -1027,7 +1645,7 @@ inline std::string pa_use(const std::string &base, const std::optional<std::stri
     return base;
 }
 inline std::optional<ClipPick> pa_clip(const Ctx &C, std::string st, const std::string &fam,
-                                       const std::function<bool(const PaEnt &)> &load)
+                                       const std::function<bool(const PaEnt &)> &load, bool bhHeldItem = true)
 {
     if (st.size() == 4 && st.compare(0, 2, "ac") == 0)
     {
@@ -1063,6 +1681,13 @@ inline std::optional<ClipPick> pa_clip(const Ctx &C, std::string st, const std::
         const PaEnt *e = nullptr;
         if (fam == "bh" && C.f("pabh", 0) == 1)
             e = pa_ent(st, "bhn");
+        else if (fam == "bh" && C.f("pabhloco", 1) == 1)
+        {
+            if (st == "cidle")
+                e = (bhHeldItem || C.f("pabhsquat", 0) != 1) ? pa_ent("cidle", "pt") : pa_ent("cidle", "bhn");
+            else
+                e = pa_ent(st, "bhn");
+        }
         if (!e)
             e = pa_ent(st, fam.c_str());
         if (!e && fam == "pt" && C.f("papt", 1) == 1)
@@ -1404,16 +2029,56 @@ inline std::string pa_pistol_run(const Ctx &C, const std::string &st, const std:
                                  const std::string &fam)
 {
     const char *ps = pa_sec(sec);
-    if (C.f("papt", 1) == 1 && C.f("pabh", 0) != 1 && speed >= kWalkMax && ps && st == ps && fam == "pt")
-        return "r" + st;
+    if (C.f("pabh", 0) != 1 && speed >= kWalkMax && ps && st == ps)
+    {
+        if ((fam == "pt" && C.f("papt", 1) == 1) || (fam == "bh" && C.f("pabhloco", 1) == 1))
+            return "r" + st;
+    }
     return st;
+}
+inline double bhn_nat_speed(const char *rel)
+{
+    if (!rel)
+        return 0.0;
+    if (std::strstr(rel, "AS_tp_bh_walk_") != nullptr)
+        return 114.0;
+    if (std::strstr(rel, "AS_tp_bh_run_") != nullptr)
+        return 285.0;
+    return 0.0;
 }
 inline double pa_rate(const Ctx &C, const PaEnt &e, double speed)
 {
+    double nat = e.has_nat ? e.nat : 0.0;
+    if (nat <= 0.0 && C.f("pabh", 0) != 1 && C.f("pabhloco", 1) == 1)
+        nat = bhn_nat_speed(e.rel);
     double rate = 1.0;
-    if (e.has_nat && speed >= 30)
-        rate = std::max(0.6, std::min(C.f("pamaxr", 2.5), speed / e.nat));
+    if (nat > 0.0 && speed >= 30)
+        rate = std::max(0.6, std::min(C.f("pamaxr", 2.5), speed / nat));
     return rate;
+}
+inline int fall_hold(const Ctx &C, double &fallSince, bool falling, bool jumping, bool ladder, double now)
+{
+    if (ladder)
+    {
+        fallSince = -1.0;
+        return 0;
+    }
+    if (jumping)
+    {
+        fallSince = 0.0;
+        return 1;
+    }
+    if (falling)
+    {
+        if (fallSince < 0.0)
+            fallSince = now;
+        if (fallSince == 0.0)
+            return 1;
+        const double hold = C.f("pafallhold", 0.12);
+        return (hold <= 0.0 || now - fallSince + 1e-9 >= hold) ? 1 : 0;
+    }
+    fallSince = -1.0;
+    return 0;
 }
 
 struct PfState
@@ -1463,6 +2128,53 @@ inline std::optional<bool> tgt_cmc(const Ctx &C, std::optional<bool> active, boo
     if (C.f("tgtnone", 1) == 1)
         return *active ? std::optional<bool>(false) : std::nullopt;
     return !*active && ours ? std::optional<bool>(true) : std::nullopt;
+}
+
+// The invisible target hit proxy keeps CharacterMovement deactivated, so ACharacter::Crouch() is a
+// silent no-op. Crouch is applied to the capsule directly: half-height shrinks by `drop` and the
+// mesh is lifted by the same amount, which keeps the feet on the ground while the capsule top (and
+// with it the head/shoulder hit volume) drops with the remote player.
+struct CrouchPose
+{
+    double hh = 0;
+    double mesh_dz = 0;
+    bool clamped = false;
+};
+
+inline CrouchPose tgt_crouch_pose(double baseHh, double drop, bool crouch)
+{
+    CrouchPose o;
+    if (!(baseHh > 1) || !(drop > 0))
+    {
+        o.hh = baseHh;
+        return o;
+    }
+    const double minHh = baseHh * 0.5;
+    const double want = crouch ? baseHh - drop : baseHh;
+    o.clamped = want < minHh;
+    o.hh = o.clamped ? minHh : want;
+    o.mesh_dz = baseHh - o.hh;
+    return o;
+}
+
+// A hit-target that is one of our own body proxies (the visual puppet or the co-located invisible
+// target) is not "some other actor": counting it as such restored the downed-peer prompt's NameText
+// between polls and let the empty-NameTextKey error string through.
+inline bool wd_other_actor(bool hasTgt, bool tgtBody, bool hasAct, bool actBody, bool hasComp, bool compBody)
+{
+    return (hasTgt && !tgtBody) || (hasAct && !actBody) || (hasComp && !compBody);
+}
+
+// `matched`: an interaction target is the wounded pawn itself. `fallback`: a downed peer is within
+// reach. `other`: the player is hovering a third-party actor. `viewVisible`: the prompt widget is
+// on screen. The prompt belongs to us only when nothing else claims the reticle.
+inline bool wd_prompt_show(bool matched, bool fallback, bool other, bool viewVisible)
+{
+    if (matched)
+        return true;
+    if (other || !fallback)
+        return false;
+    return viewVisible;
 }
 
 struct RSnap
@@ -1730,6 +2442,12 @@ inline std::optional<PathPt> ns_path(const Ctx &C, NB &B, Mover &K, double now)
                               vz};
             }
             return PathPt{L.x, L.y, L.z, 0.9, L.x - P.x, L.y - P.y, 0.0, 0.0, 0.0};
+        }
+        if (n == 1 && K.fr && C.f("nsxcap", 1.0) > 0 && now - K.st < 0.6)
+        {
+            double vx = K.vx, vy = K.vy, vz = 0.0;
+            clamp_v(vx, vy, vz);
+            return PathPt{L.x, L.y, L.z, 0.9, 0, 0, vx, vy, vz};
         }
         return PathPt{L.x, L.y, L.z, 0.9, 0, 0, 0.0, 0.0, 0.0};
     }
@@ -2062,6 +2780,17 @@ inline PupStepOut pup_step(const Ctx &C, PupPos &pos, std::optional<double> &yaw
     {
         vx = 0;
         vy = 0;
+    }
+    else
+    {
+        const double vmax = C.f("nsvmax", 1500);
+        const double v2 = vx * vx + vy * vy;
+        if (vmax > 0 && v2 > vmax * vmax)
+        {
+            const double s = vmax / std::sqrt(v2);
+            vx *= s;
+            vy *= s;
+        }
     }
     double ex = std::min(age, C.f("smooth", 0) == 1 ? 0.6 : 0.3) + C.f("avlead", 200) / 1000;
     double tx = in.rx + vx * ex + C.f("avoffx", 0) + in.offx, ty = in.ry + vy * ex + in.offy, tz = in.tz;
@@ -2417,15 +3146,6 @@ inline bool ac_layer(const Ctx &C, int addType)
 {
     return C.f("paadd", 1) == 1 && addType > 0;
 }
-struct WrlEnt
-{
-    const char *skel;
-    const char *chr;
-    const char *wpn;
-    int add;
-    double len;
-    double rate;
-};
 inline const WrlEnt kWrl[] = {
 #define X(a, b, c, d, e, f) {a, b, c, d, e, f},
 #include "s2m_wrl_tab.inc"
@@ -2435,6 +3155,10 @@ inline const WrlEnt *wrl_ent(const std::string &skel)
 {
     if (skel.empty())
         return nullptr;
+    const auto &dyn = anim_ov().wrl;
+    for (auto it = dyn.rbegin(); it != dyn.rend(); ++it)
+        if (skel == it->skel)
+            return &it->view;
     for (const auto &e : kWrl)
         if (skel == e.skel)
             return &e;
@@ -2464,17 +3188,6 @@ inline const char *wrl_body(const Ctx &C, const WrlEnt *e, const std::string &fa
         return nullptr;
     return e->chr;
 }
-struct WshEnt
-{
-    const char *skel;
-    const char *chr;
-    int add;
-    double len;
-    double rate;
-    const char *wpn;
-    double bi;
-    double bo;
-};
 inline const WshEnt kWsh[] = {
 #define X(a, b, c, d, e, f, g, h) {a, b, c, d, e, f, g, h},
 #include "s2m_wsh_tab.inc"
@@ -2484,9 +3197,21 @@ inline const WshEnt *wsh_ent(const std::string &skel)
 {
     if (skel.empty())
         return nullptr;
+    const auto &dyn = anim_ov().wsh;
+    for (auto it = dyn.rbegin(); it != dyn.rend(); ++it)
+        if (skel == it->skel)
+            return &it->view;
     for (const auto &e : kWsh)
         if (skel == e.skel)
             return &e;
+    return nullptr;
+}
+inline const char *w_pose_clip(const std::string &skel)
+{
+    if (const WrlEnt *r = wrl_ent(skel))
+        return (r->wpn && *r->wpn) ? r->wpn : nullptr;
+    if (const WshEnt *s = wsh_ent(skel))
+        return (s->wpn && *s->wpn) ? s->wpn : nullptr;
     return nullptr;
 }
 inline const WshEnt *wsh_pick(const Ctx &C, const std::string &skel, const std::string &fam)
@@ -2558,6 +3283,10 @@ inline bool w_knife(const Ctx &C, const std::string &pth)
 }
 inline double ac_dur(const Ctx &C, const std::string &id, bool knife, double d)
 {
+    const auto &cd = anim_ov().customDur;
+    auto it = cd.find(id);
+    if (it != cd.end() && it->second > 0.0)
+        return it->second;
     double k = C.f("paknml", 1.5);
     return (id == "ml" && knife && k > 0) ? std::min(d, k) : d;
 }
@@ -2763,6 +3492,25 @@ inline const char *view_why(bool multi, int v, int views, bool snapOk, bool left
     return nullptr;
 }
 
+// Latched downed but the pawn stands (state 0) or wake-up is running (3): true once that lasted > secs.
+inline bool wd_stuck(double &since, int st, double now, double secs = 1.0)
+{
+    if (st != 0 && st != 3)
+    {
+        since = 0;
+        return false;
+    }
+    if (since <= 0)
+    {
+        since = now;
+        return false;
+    }
+    if (now - since <= secs)
+        return false;
+    since = 0;
+    return true;
+}
+
 struct WdWatch
 {
     double at = -1;
@@ -2809,5 +3557,96 @@ inline bool spawn_turn(int me, const bool *spawning, int n)
         if (v != me && spawning[v])
             return false;
     return true;
+}
+
+inline void ns_jump_reset(Mover &K)
+{
+    K.h.clear();
+    K.T.reset();
+    K.dx.reset();
+    K.dy.reset();
+    K.nbvx.reset();
+    K.nbvy.reset();
+    K.svx = 0;
+    K.svy = 0;
+    K.svz = 0;
+}
+
+inline double next_spawn_poll(double askedAt, double now)
+{
+    static constexpr double kSteps[] = {0.3, 0.6, 1.0, 1.5};
+    for (double s : kSteps)
+    {
+        if (askedAt + s > now + 1e-3)
+            return askedAt + s;
+    }
+    return now + 1.0;
+}
+
+struct JgGate
+{
+    std::optional<double> at;
+    std::optional<int> ses;
+    bool capped = false;
+};
+inline bool jg_hold(JgGate &g, bool tagOn, int ses, double now, double cap_s = 15.0, bool *justCapped = nullptr)
+{
+    if (justCapped)
+        *justCapped = false;
+    if (!g.ses || *g.ses != ses)
+    {
+        g.ses = ses;
+        g.at.reset();
+        g.capped = false;
+    }
+    if (!tagOn)
+    {
+        g.at.reset();
+        g.capped = false;
+        return false;
+    }
+    if (!g.at)
+        g.at = now;
+    if (g.capped || now - *g.at >= cap_s)
+    {
+        if (!g.capped)
+        {
+            g.capped = true;
+            if (justCapped)
+                *justCapped = true;
+        }
+        return false;
+    }
+    return true;
+}
+
+inline double clamp_pupfar(double v)
+{
+    if (!std::isfinite(v))
+        return 11500.0;
+    return std::max(1500.0, std::min(v, 11500.0));
+}
+
+enum class NullMeshAct
+{
+    ok,
+    redress,
+    recycle
+};
+inline NullMeshAct null_mesh_step(std::optional<double> &nullAt, bool hasAsset, double now, double grace = 2.0)
+{
+    if (hasAsset)
+    {
+        nullAt.reset();
+        return NullMeshAct::ok;
+    }
+    if (!nullAt)
+    {
+        nullAt = now;
+        return NullMeshAct::redress;
+    }
+    if (now - *nullAt >= grace)
+        return NullMeshAct::recycle;
+    return NullMeshAct::ok;
 }
 } // namespace m01::lg

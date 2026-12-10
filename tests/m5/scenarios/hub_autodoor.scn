@@ -1,0 +1,72 @@
+role host
+flag doors 1
+flag doorfix 1
+flag doorsec 1
+flag ien 1
+flag iensec 1
+flag ienr 2500
+flag ientab 0
+flag ienprompt 0
+obj D7 BP_BunkerDoor_07_C DoorView,InteractableObject door 500 0 0
+prop D7 bEnabled 0
+yaw D7 0
+obj D7C BP_BunkerDoor_07_Child_C BP_BunkerDoor_07_C,DoorView,InteractableObject door 600 0 0
+prop D7C bEnabled 0
+yaw D7C 0
+obj D_RV BP_BunkerDoor_06_C DoorView,InteractableObject door 442949 654430 -2942
+prop D_RV bEnabled 0
+yaw D_RV 0
+obj D_NB BP_BunkerDoor_06_C DoorView,InteractableObject door 500030 530220 790
+prop D_NB bEnabled 0
+yaw D_NB 0
+obj D_Q BP_BunkerDoor_06_C DoorView,InteractableObject door 100000 100000 0
+prop D_Q bEnabled 0
+yaw D_Q 0
+pawn 0 0 0
+time 1
+tick
+prop D7 bEnabled 1
+setyaw D7 90
+prop D7C bEnabled 1
+setyaw D7C 90
+time 2
+tick
+expect_none OUT #P:
+expect_none OUT #O:
+pawn 442900 654400 -2942
+time 3
+tick
+prop D_RV bEnabled 1
+setyaw D_RV 90
+time 4
+tick
+expect_none OUT #P:
+expect_none OUT #O:
+pawn 500000 530200 790
+time 5
+tick
+prop D_NB bEnabled 1
+setyaw D_NB 90
+time 6
+tick
+expect_none OUT #P:
+expect_none OUT #O:
+pawn 100000 100000 0
+time 7
+tick
+prop D_Q bEnabled 1
+setyaw D_Q 90
+time 8
+tick
+expect_new OUT #P:10000,10000,0;1
+expect_new OUT #O:10000,10000,0;1
+remote P 50,0,0;0|60,0,0;0|44295,65443,-294;0|50003,53022,79;0|10000,10000,0;0
+remote O 50,0,0;0|60,0,0;0|44295,65443,-294;0|50003,53022,79;0|10000,10000,0;0
+time 9
+tick
+expect_new world.ien_skip why=hub_autodoor key=50,0,0
+expect_new world.ien_skip why=hub_autodoor key=60,0,0
+expect_new world.ien_skip why=hub_autodoor key=44295,65443,-294
+expect_new world.ien_skip why=hub_autodoor key=50003,53022,79
+expect_new CALL D_Q.Toggle()
+expect_new CALL D_Q.ForceCloseDoor()

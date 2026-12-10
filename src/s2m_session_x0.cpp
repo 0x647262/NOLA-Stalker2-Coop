@@ -1,15 +1,22 @@
 #include "s2x.h"
 #include "s2x_extern.h"
+#include "s2x_hot_logic.h"
+#include "s2x_hot_reg.h"
 #include "s2x_int.h"
+#include "s2x_istate_nat.h"
 #include "s2m_session.h"
 #include "s2m_mod_detail.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
+#include "s2r_net.h"
+#include "s2r_steam.h"
+#include "s2r_x0.h"
 #include "nola_hash.h"
 #include "nola_time.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cwctype>
 #include <map>
 #include <memory>
@@ -111,19 +118,24 @@ std::wstring ue4ss_dir(const std::wstring &root)
     return root + L"\\Binaries\\Win64\\ue4ss";
 }
 
-bool skip_name(const std::wstring &n)
+bool skip_name(const std::wstring &n, bool inNolaDlls = false)
 {
     std::wstring l = lower_ws(n);
     auto ends = [&](const wchar_t *e) {
         size_t k = wcslen(e);
         return l.size() >= k && l.compare(l.size() - k, k, e) == 0;
     };
+    if (inNolaDlls && (l.find(L".prev") != std::wstring::npos || ends(L".new") || x0::hot::logic::is_copy_name(l)))
+        return true;
     return l == L"thumbs.db" || l == L".ds_store" || ends(L".log") || ends(L".tmp") || ends(L".bak") ||
            ends(L".disabled");
 }
 
-bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned long long &size, uint64_t &digest)
+bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned long long &size, uint64_t &digest,
+                   const std::atomic<bool> *stopReq = nullptr)
 {
+    if (stopReq && stopReq->load(std::memory_order_relaxed))
+        return false;
     std::wstring lp = long_path(path);
     HANDLE h = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -139,6 +151,11 @@ bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned lo
     nola::hash::Xxh64 xx;
     for (;;)
     {
+        if (stopReq && stopReq->load(std::memory_order_relaxed))
+        {
+            CloseHandle(h);
+            return false;
+        }
         DWORD got = 0;
         if (!ReadFile(h, buf.data(), (DWORD)buf.size(), &got, nullptr))
         {
@@ -154,18 +171,13 @@ bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned lo
     return true;
 }
 
-bool hash_path(const std::wstring &path, unsigned long long &size, uint64_t &digest)
-{
-    std::vector<char> buf(1u << 20);
-    return hash_path_buf(path, buf, size, digest);
-}
-
 using nola::lf_q;
 
 void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vector<char> &buf,
-              std::vector<std::string> &lines, unsigned long long &unread, std::string &firstUnread, int depth)
+              std::vector<std::string> &lines, unsigned long long &unread, std::string &firstUnread,
+              unsigned long long &scannedBytes, int depth, const std::atomic<bool> *stopReq)
 {
-    if (depth > 16)
+    if (depth > 16 || (stopReq && stopReq->load(std::memory_order_relaxed)))
         return;
     WIN32_FIND_DATAW fd{};
     std::wstring pat = long_path(dir + L"\\*");
@@ -174,6 +186,8 @@ void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vecto
         return;
     do
     {
+        if (stopReq && stopReq->load(std::memory_order_relaxed))
+            break;
         std::wstring nm = fd.cFileName;
         if (nm == L"." || nm == L"..")
             continue;
@@ -183,20 +197,27 @@ void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vecto
         std::wstring rel = relPrefix.empty() ? nm : (relPrefix + L"\\" + nm);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
-            scan_dir(full, rel, buf, lines, unread, firstUnread, depth + 1);
+            scan_dir(full, rel, buf, lines, unread, firstUnread, scannedBytes, depth + 1, stopReq);
             continue;
         }
-        if (skip_name(nm))
+        const bool inNolaDlls = lower_ws(relPrefix).rfind(L"ue4ss\\mods\\nolanative\\dlls", 0) == 0;
+        if (skip_name(nm, inNolaDlls))
             continue;
         unsigned long long sz = 0;
         uint64_t dg = 0;
-        if (!hash_path_buf(full, buf, sz, dg))
+        if (!hash_path_buf(full, buf, sz, dg, stopReq))
         {
+            if (stopReq && stopReq->load(std::memory_order_relaxed))
+                break;
             sz = 0;
             dg = 0;
             ++unread;
             if (firstUnread.empty())
                 firstUnread = u8(rel);
+        }
+        else
+        {
+            scannedBytes += sz;
         }
         lines.push_back(u8(lower_ws(rel)) + "\t" + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
     } while (FindNextFileW(h, &fd));
@@ -206,6 +227,7 @@ void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vecto
 struct ManifestData
 {
     std::vector<std::string> lines;
+    std::vector<std::string> binMods;
     std::string digest;
     moddetail::Variants variants;
     std::string joined;
@@ -214,97 +236,230 @@ struct ManifestData
     unsigned long long unread = 0;
 };
 
-struct ManifestAsync
+void scan_win64_mods(const std::wstring &win64Dir, std::vector<char> &buf, std::vector<std::string> &lines,
+                     std::vector<std::string> &binMods, unsigned long long &unread, std::string &firstUnread,
+                     unsigned long long &scannedBytes, const std::atomic<bool> *stopReq)
 {
-    std::once_flag started;
+    if (!dir_exists(win64Dir))
+        return;
+    auto add_hashed = [&](const wchar_t *name, const char *rel) {
+        std::wstring full = win64Dir + L"\\" + name;
+        if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES)
+            return false;
+        unsigned long long sz = 0;
+        uint64_t dg = 0;
+        if (hash_path_buf(full, buf, sz, dg, stopReq))
+        {
+            scannedBytes += sz;
+            lines.push_back(std::string(rel) + "\t" + std::to_string(sz) + "\t" + nola::hash::hex64(dg));
+        }
+        else if (!(stopReq && stopReq->load(std::memory_order_relaxed)))
+        {
+            ++unread;
+            if (firstUnread.empty())
+                firstUnread = rel;
+        }
+        return true;
+    };
+    if (add_hashed(L"hid.dll", "binaries\\win64\\hid.dll"))
+        add_hashed(L"TrueLedgeGrab.ini", "binaries\\win64\\trueledgegrab.ini");
+
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(long_path(win64Dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do
+    {
+        if (stopReq && stopReq->load(std::memory_order_relaxed))
+            break;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        std::wstring l = lower_ws(fd.cFileName);
+        auto isProxy = [&]() {
+            return l == L"version.dll" || l == L"dxgi.dll" || l == L"stalker2perffix.ini" ||
+                   l.rfind(L"amd_fidelityfx_", 0) == 0 || l == L"hid.dll" || l == L"trueledgegrab.ini" ||
+                   l == L"dinput8.dll" || l == L"winmm.dll" || l == L"xinput1_3.dll";
+        };
+        if (isProxy())
+            binMods.push_back(u8(l));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(binMods.begin(), binMods.end());
+}
+
+struct ManifestState
+{
     std::atomic<bool> ready{false};
+    std::atomic<bool> stopReq{false};
+    std::atomic<bool> started{false};
     bool logged = false;
     ManifestData data;
-    void ensure()
-    {
-        std::call_once(started, [this] {
-            std::thread([this] {
-                ManifestData m;
-                std::wstring root = install_root();
-                if (root.empty())
-                    m.rootEmpty = true;
-                else
-                {
-                    std::vector<char> buf(1u << 20);
-                    unsigned long long unread = 0;
-                    scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread,
-                             m.firstUnread, 0);
-                    std::wstring udir = ue4ss_dir(root);
-                    scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, m.firstUnread, 0);
-                    // ue4ss\Mods\mods.txt is already hashed by scan_dir(udir + L"\\Mods") above.
-                    // Only hash legacy ue4ss\mods.txt when present so modern UE4SS layouts do not warn unread=1.
-                    const std::wstring legacyModsTxt = udir + L"\\mods.txt";
-                    if (GetFileAttributesW(legacyModsTxt.c_str()) != INVALID_FILE_ATTRIBUTES)
-                    {
-                        unsigned long long sz = 0;
-                        uint64_t dg = 0;
-                        if (hash_path_buf(legacyModsTxt, buf, sz, dg))
-                            m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" +
-                                              nola::hash::hex64(dg));
-                        else
-                        {
-                            ++unread;
-                            if (m.firstUnread.empty())
-                                m.firstUnread = "ue4ss\\mods.txt";
-                        }
-                    }
-                    m.unread = unread;
-                    std::sort(m.lines.begin(), m.lines.end());
-                    for (auto &l : m.lines)
-                    {
-                        m.joined += l;
-                        m.joined += '\n';
-                    }
-                    m.digest = "1,xxh64," + std::to_string(m.lines.size()) + "," +
-                               nola::hash::hex64(nola::hash::xxh64(m.joined.data(), m.joined.size()));
-                    m.variants = moddetail::build(m.lines);
-                }
-                data = std::move(m);
-                ready.store(true, std::memory_order_release);
-            }).detach();
-        });
-    }
+    std::mutex thMu;
+    std::thread th;
 };
 
-ManifestAsync &manifest_async()
+std::shared_ptr<ManifestState> &manifest_state()
 {
-    static ManifestAsync a;
-    return a;
+    static auto *g_man = new std::shared_ptr<ManifestState>(std::make_shared<ManifestState>());
+    return *g_man;
+}
+
+std::string mod_bin_list()
+{
+    auto st = manifest_state();
+    if (!st || !st->ready.load(std::memory_order_acquire))
+        return {};
+    std::string list;
+    for (size_t i = 0; i < st->data.binMods.size(); ++i)
+        list += (i ? "," : "") + st->data.binMods[i];
+    return list;
+}
+
+void manifest_shutdown()
+{
+    auto st = manifest_state();
+    if (!st || !st->started.load(std::memory_order_acquire))
+        return;
+    st->stopReq.store(true, std::memory_order_release);
+    std::thread th;
+    {
+        std::lock_guard<std::mutex> lk(st->thMu);
+        if (!st->th.joinable())
+            return;
+        th = std::move(st->th);
+    }
+    HANDLE h = reinterpret_cast<HANDLE>(th.native_handle());
+    if (h && WaitForSingleObject(h, 250) == WAIT_OBJECT_0)
+        th.join();
+    else
+        th.detach();
+}
+
+std::shared_ptr<ManifestState> ensure_manifest()
+{
+    auto st = manifest_state();
+    static std::once_flag once;
+    std::call_once(once, [st] {
+        nola::threads::stats().manifest.store(static_cast<uint8_t>(nola::threads::ManifestStateKind::run),
+                                              std::memory_order_relaxed);
+        st->started.store(true, std::memory_order_release);
+        x0::hot::on_shutdown([] { manifest_shutdown(); });
+        std::lock_guard<std::mutex> lk(st->thMu);
+        st->th = std::thread([st] {
+            const auto t0 = std::chrono::steady_clock::now();
+            ManifestData m;
+            unsigned long long scannedBytes = 0;
+            std::wstring root = install_root();
+            if (root.empty())
+                m.rootEmpty = true;
+            else
+            {
+                std::vector<char> buf(1u << 20);
+                unsigned long long unread = 0;
+                scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, m.firstUnread,
+                         scannedBytes, 0, &st->stopReq);
+                scan_dir(root + L"\\Content\\Paks\\LogicMods", L"content\\paks\\logicmods", buf, m.lines, unread,
+                         m.firstUnread, scannedBytes, 0, &st->stopReq);
+                scan_win64_mods(root + L"\\Binaries\\Win64", buf, m.lines, m.binMods, unread, m.firstUnread,
+                                scannedBytes, &st->stopReq);
+                std::wstring udir = ue4ss_dir(root);
+                scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, m.firstUnread, scannedBytes, 0,
+                         &st->stopReq);
+                // ue4ss\Mods\mods.txt is already hashed by scan_dir(udir + L"\\Mods") above.
+                // Only hash legacy ue4ss\mods.txt when present so modern UE4SS layouts do not warn unread=1.
+                const std::wstring legacyModsTxt = udir + L"\\mods.txt";
+                if (!st->stopReq.load(std::memory_order_relaxed) &&
+                    GetFileAttributesW(legacyModsTxt.c_str()) != INVALID_FILE_ATTRIBUTES)
+                {
+                    unsigned long long sz = 0;
+                    uint64_t dg = 0;
+                    if (hash_path_buf(legacyModsTxt, buf, sz, dg, &st->stopReq))
+                    {
+                        scannedBytes += sz;
+                        m.lines.push_back(std::string("ue4ss\\mods.txt\t") + std::to_string(sz) + "\t" +
+                                          nola::hash::hex64(dg));
+                    }
+                    else if (!st->stopReq.load(std::memory_order_relaxed))
+                    {
+                        ++unread;
+                        if (m.firstUnread.empty())
+                            m.firstUnread = "ue4ss\\mods.txt";
+                    }
+                }
+                if (st->stopReq.load(std::memory_order_relaxed))
+                {
+                    double ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    nola::threads::stats().manifest.store(static_cast<uint8_t>(nola::threads::ManifestStateKind::abort),
+                                                          std::memory_order_relaxed);
+                    x0::logf("session.manifest_abort why=shutdown files=%zu ms=%.1f", m.lines.size(), ms);
+                    return;
+                }
+                m.unread = unread;
+                std::sort(m.lines.begin(), m.lines.end());
+                for (auto &l : m.lines)
+                {
+                    m.joined += l;
+                    m.joined += '\n';
+                }
+                m.digest = "1,xxh64," + std::to_string(m.lines.size()) + "," +
+                           nola::hash::hex64(nola::hash::xxh64(m.joined.data(), m.joined.size()));
+                m.variants = moddetail::build(m.lines);
+            }
+            if (st->stopReq.load(std::memory_order_relaxed))
+            {
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                nola::threads::stats().manifest.store(static_cast<uint8_t>(nola::threads::ManifestStateKind::abort),
+                                                      std::memory_order_relaxed);
+                x0::logf("session.manifest_abort why=shutdown files=%zu ms=%.1f", m.lines.size(), ms);
+                return;
+            }
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            x0::logf("session.manifest_done files=%zu unread=%llu scanned_mb=%.1f ms=%.1f digest=%s", m.lines.size(),
+                     m.unread, static_cast<double>(scannedBytes) / (1024.0 * 1024.0), ms,
+                     lf_q(m.digest.empty() ? "-" : m.digest).c_str());
+            st->data = std::move(m);
+            st->ready.store(true, std::memory_order_release);
+            nola::threads::stats().manifest.store(static_cast<uint8_t>(nola::threads::ManifestStateKind::done),
+                                                  std::memory_order_relaxed);
+        });
+    });
+    return st;
 }
 
 std::string mod_manifest()
 {
-    auto &a = manifest_async();
-    a.ensure();
-    if (!a.ready.load(std::memory_order_acquire))
+    auto st = ensure_manifest();
+    if (!st->ready.load(std::memory_order_acquire))
         return {};
-    if (!a.logged)
+    if (!st->logged)
     {
-        a.logged = true;
-        if (a.data.rootEmpty)
+        st->logged = true;
+        if (st->data.rootEmpty)
             x0::log(x0::LogLevel::Warn, "session.manifest ok=0 why=install_root_unresolved");
-        else if (a.data.unread)
+        else if (st->data.unread)
             x0::logf(x0::LogLevel::Warn, "session.manifest ok=0 why=unreadable_files unread=%llu file=%s",
-                     a.data.unread, lf_q(a.data.firstUnread).c_str());
-        if (!a.data.joined.empty())
-            x0::write_text(x0::bridge_file(L"mod_manifest.txt"), a.data.joined);
+                     st->data.unread, lf_q(st->data.firstUnread).c_str());
+        if (!st->data.binMods.empty())
+        {
+            std::string list;
+            for (size_t i = 0; i < st->data.binMods.size(); ++i)
+                list += (i ? "," : "") + st->data.binMods[i];
+            x0::logf("session.bin_mods count=%zu files=%s", st->data.binMods.size(), lf_q(list).c_str());
+        }
+        if (!st->data.joined.empty())
+            x0::write_text(x0::bridge_file(L"mod_manifest.txt"), st->data.joined);
     }
-    return a.data.digest;
+    return st->data.digest;
 }
 
 std::string mod_detail()
 {
-    auto &a = manifest_async();
-    a.ensure();
-    if (!a.ready.load(std::memory_order_acquire))
+    auto st = ensure_manifest();
+    if (!st->ready.load(std::memory_order_acquire))
         return {};
     // Fixed-cap full/group variant; relay split_n strips #MH per-view if a header crosses MTU_SAFE.
-    return moddetail::pick(a.data.variants, 0x7fffffff);
+    return moddetail::pick(st->data.variants, 0x7fffffff);
 }
 
 std::string mod_detail(int)
@@ -314,26 +469,15 @@ std::string mod_detail(int)
 
 std::string build_id()
 {
-    static std::string cached;
-    if (!cached.empty())
-        return cached;
-    std::string ov = x0::fs("build_md5", "");
-    if (!ov.empty())
+    bool usedFallback = false;
+    std::string id = nola::hash::self_build_id(x0::fs("build_md5", ""), &usedFallback);
+    static bool warned = false;
+    if (usedFallback && !warned)
     {
-        cached = ov;
-        return cached;
-    }
-    std::wstring m = module_file();
-    unsigned long long sz = 0;
-    uint64_t dg = 0;
-    if (!m.empty() && hash_path(m, sz, dg))
-        cached = nola::hash::hex64(dg);
-    else
-    {
-        cached = nola::hash::hex64(nola::hash::xxh64(__DATE__ " " __TIME__));
+        warned = true;
         x0::log(x0::LogLevel::Warn, "session.build_id ok=0 why=module_hash_unavailable fallback=compile_time");
     }
-    return cached;
+    return id;
 }
 
 class XEnv : public Env
@@ -518,6 +662,18 @@ class XEnv : public Env
     {
         return static_cast<int>(x0::peer(v).state);
     }
+    double viewLastRxAge(int v) override
+    {
+        s2r::Stats st;
+        if (!s2r::x0_stats(st) || v < 0 || v >= s2r::proto::MAXV)
+            return -1.0;
+        return st.view_last_rx_age[v];
+    }
+    bool sxBusy() override
+    {
+        s2r::Stats st;
+        return s2r::x0_stats(st) && st.sx_busy;
+    }
     int myPid() override
     {
         return x0::my_pid();
@@ -605,6 +761,14 @@ class XEnv : public Env
     std::string modManifest() override
     {
         return mod_manifest();
+    }
+    std::string overlayPakSig() override
+    {
+        return x0::in::overlay_pak_sig();
+    }
+    std::string binMods() override
+    {
+        return mod_bin_list();
     }
     std::string modDetail() override
     {
@@ -802,6 +966,36 @@ class XEnv : public Env
         c.f(L"SleepinessPoints", (float)v);
         return c.run();
     }
+    bool applyWeirdFlowerWakeEffect() override
+    {
+        Ref p = ioRef();
+        if (!p || !s2x_isn::ready())
+            return false;
+        uint32_t eqIds[17] = {};
+        if (!s2x_isn::eq_uids(static_cast<uintptr_t>(p.address()), eqIds))
+            return false;
+        bool hasWeirdFlower = false;
+        for (int s = 1; s <= 16; ++s)
+        {
+            const uint32_t uid = eqIds[s];
+            if (uid == 0 || uid >= 0xfffffff0u)
+                continue;
+            s2x_is::IState st;
+            if (s2x_isn::capture(uid, st) && st.sid == "AArtifactWeirdFlower")
+            {
+                hasWeirdFlower = true;
+                break;
+            }
+        }
+        if (!hasWeirdFlower)
+            return false;
+        Ref rk = x0::first_of(L"CustomConsoleManagerRK");
+        if (!rk)
+            return false;
+        x0::Call c(rk, L"XApplyEffectOnPlayer");
+        c.s(L"EffectPrototypeSID", L"FlairDistanceModifierEffect");
+        return c.run();
+    }
     bool getHunger(double &v) override
     {
         return callF(L"GetCurrentHungerPoints", v);
@@ -893,6 +1087,12 @@ class XEnv : public Env
     {
         return x0::in::hc_keys();
     }
+    std::string customName() override;
+    std::string steamName() override
+    {
+        return s2r::steam_persona_name();
+    }
+    std::string nameSeed() override;
     bool gamePaused(bool &paused) override
     {
         Ref w = worldRef();
@@ -930,7 +1130,136 @@ class XEnv : public Env
 
 XEnv g_env;
 std::unique_ptr<Session> g_session;
+
+struct CustomNameCache
+{
+    std::mutex mu;
+    bool loaded = false;
+    bool existed = false;
+    uint64_t stamp = 0;
+    uint32_t size = 0;
+    double nextAt = -1e9;
+    std::string name;
+};
+CustomNameCache &custom_name_cache()
+{
+    static CustomNameCache c;
+    return c;
+}
+
+std::string machine_name_seed()
+{
+    static std::string seed = [] {
+        wchar_t buf[256]{};
+        DWORD n = GetEnvironmentVariableW(L"COMPUTERNAME", buf, (DWORD)(sizeof buf / sizeof buf[0]));
+        if (n == 0 || n >= sizeof buf / sizeof buf[0])
+            return std::string();
+        return nola::utf::w2u(std::wstring_view(buf, n));
+    }();
+    return seed;
+}
+
+std::string read_custom_name_cached(bool force)
+{
+    CustomNameCache &c = custom_name_cache();
+    std::lock_guard<std::mutex> lk(c.mu);
+    const double now = x0::now();
+    if (!force && c.loaded && now < c.nextAt)
+        return c.name;
+    c.nextAt = now + 2.0;
+    const std::wstring path = x0::bridge_file(L"nola_name.txt");
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    const bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) &&
+                        !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    const uint64_t stamp =
+        exists ? ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | fad.ftLastWriteTime.dwLowDateTime : 0;
+    const uint32_t size = exists ? fad.nFileSizeLow : 0;
+    if (!force && c.loaded && exists == c.existed && (!exists || (stamp == c.stamp && size == c.size)))
+        return c.name;
+    c.existed = exists;
+    c.stamp = stamp;
+    c.size = size;
+    c.loaded = true;
+    if (!exists)
+    {
+        c.name.clear();
+        return c.name;
+    }
+    std::string raw;
+    if (!x0::read_text(path, raw))
+        return c.name;
+    if (raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB &&
+        (unsigned char)raw[2] == 0xBF)
+        raw.erase(0, 3);
+    c.name = sanitize_player_name(raw, 48);
+    return c.name;
+}
+
+std::string XEnv::customName()
+{
+    return read_custom_name_cached(false);
+}
+
+std::string XEnv::nameSeed()
+{
+    return machine_name_seed();
+}
 } // namespace
+
+namespace s2m_session
+{
+std::string local_name()
+{
+    if (g_session)
+        return g_session->localName();
+    std::string c = s2m::sanitize_player_name(read_custom_name_cached(false), 48);
+    if (!c.empty())
+        return c;
+    std::string s = s2m::sanitize_player_name(s2r::steam_persona_name(), 48);
+    if (!s.empty())
+        return s;
+    return s2m::default_player_name(x0::my_pid(), machine_name_seed());
+}
+
+std::string local_name_source()
+{
+    if (g_session)
+        return g_session->localNameSource();
+    if (!s2m::sanitize_player_name(read_custom_name_cached(false), 48).empty())
+        return "custom";
+    if (!s2m::sanitize_player_name(s2r::steam_persona_name(), 48).empty())
+        return "steam";
+    return "default";
+}
+
+std::string custom_name()
+{
+    return read_custom_name_cached(false);
+}
+
+void reload_custom_name()
+{
+    read_custom_name_cached(true);
+}
+
+std::string peer_name(int view)
+{
+    return g_session ? g_session->peerName(view) : std::string();
+}
+
+std::string mod_status()
+{
+    if (g_session)
+        return g_session->modStatus();
+    const std::string mine = mod_manifest();
+    const std::string pak = x0::in::overlay_pak_sig();
+    const std::string bins = mod_bin_list();
+    const bool strict = x0::fi("modstrict", 0) == 1;
+    return "NOLA mods:\n  manifest: " + (mine.empty() ? std::string("scanning/none") : mine) +
+           " modstrict=" + (strict ? "1" : "0") + " pak_sig=" + (pak.empty() ? std::string("none") : pak) +
+           " bin_mods=" + (bins.empty() ? std::string("none") : bins) + "\n  peers: session_inactive";
+}
+} // namespace s2m_session
 
 extern "C" bool s2m_session_em_nosave()
 {
@@ -1025,6 +1354,7 @@ X0_MODULE(session)
     x0::own_tag(x0::Mod::session, "H", [s] { return s->outHello().substr(3); });
     x0::own_tag(x0::Mod::session, "HM", [s] { return s->outManifest(); });
     x0::own_tag(x0::Mod::session, "MH", [s] { return s->outManifestDetail(); });
+    x0::own_tag(x0::Mod::session, "NM", [s] { return s->outName(); });
     x0::own_tag(x0::Mod::session, "@time", [s] { return s->headTimeFields(); });
     x0::own_tag(x0::Mod::session, "E", [s] {
         std::string o = s->outEm();

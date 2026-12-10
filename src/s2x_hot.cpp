@@ -19,22 +19,31 @@
 #include <atomic>
 #include <set>
 
+#include "nola_perf.h"
 #include "nola_utf.h"
 #include "s2m_damage.h"
 #include "s2r_steam.h"
 #include "s2r_x0.h"
 #include "s2x.h"
+#include "s2x_extern.h"
 #include "s2x_hot.h"
 #include "s2x_hot_logic.h"
 
 using namespace RC;
 using namespace RC::Unreal;
 
+namespace s2r
+{
+void x0_notify_reloading();
+} // namespace s2r
+
 namespace x0::hot
 {
 namespace
 {
 bool g_down = false;
+std::mutex g_capMu;
+std::vector<std::function<void(HotSessionHandoff &)>> g_capturers;
 
 std::string w2u_hot(const std::wstring &w)
 {
@@ -79,8 +88,55 @@ int shutdown_all()
     if (g_down)
         return 0;
     g_down = true;
+    nola::perf::Waterfall wf;
+    wf.begin("hot_shutdown");
     int n = 0;
     int errs = 0;
+    try
+    {
+        s2m_items_hot_flush();
+        s2m_quest_hot_flush();
+        ++n;
+    }
+    catch (...)
+    {
+        ++errs;
+        say(x0::LogLevel::Error, "hot.shutdown_err step=items_q_flush err=exception");
+    }
+    wf.mark("items_q_flush");
+    HotSessionHandoff handoffState;
+    try
+    {
+        std::vector<std::function<void(HotSessionHandoff &)>> caps;
+        {
+            std::lock_guard<std::mutex> g(g_capMu);
+            caps = g_capturers;
+        }
+        const HotSessionHandoff &prev = handoff::take();
+        const long long ng = logic::cur_gen() + 1;
+        handoffState.target_gen = ng;
+        handoffState.hot_epoch = std::max<uint32_t>(prev.hot_epoch + 1, static_cast<uint32_t>(ng));
+        handoffState.bridge_on = x0::bridge_on();
+        for (const auto &cap : caps)
+            cap(handoffState);
+        if (!handoffState.shadow_path.empty())
+            handoffState.shadow_epoch = handoffState.hot_epoch;
+        if (handoffState.active)
+            s2r::x0_notify_reloading();
+        std::string encoded = handoff::serialize(handoffState);
+        SetEnvironmentVariableA("NOLA_HOT_HANDOFF", encoded.c_str());
+        say("hot.handoff_save active=" + std::to_string(handoffState.active ? 1 : 0) +
+            " role=" + (handoffState.role.empty() ? "-" : handoffState.role) + " world=" +
+            std::to_string(handoffState.world_loaded ? 1 : 0) + " epoch=" + std::to_string(handoffState.hot_epoch) +
+            " lobby=" + std::to_string(static_cast<unsigned long long>(handoffState.steam_lobby)));
+        ++n;
+    }
+    catch (...)
+    {
+        ++errs;
+        say(x0::LogLevel::Error, "hot.shutdown_err step=handoff_save err=exception");
+    }
+    wf.mark("handoff");
     try
     {
         s2r::x0_stop();
@@ -91,16 +147,21 @@ int shutdown_all()
         ++errs;
         say(x0::LogLevel::Error, "hot.shutdown_err step=x0_stop err=exception");
     }
+    wf.mark("net");
     try
     {
-        s2r::steam_stop_exit();
+        if (handoffState.active || handoffState.steam_lobby != 0)
+            s2r::steam_stop_hot_keep_lobby();
+        else
+            s2r::steam_stop_exit();
         ++n;
     }
     catch (...)
     {
         ++errs;
-        say(x0::LogLevel::Error, "hot.shutdown_err step=steam_stop_exit err=exception");
+        say(x0::LogLevel::Error, "hot.shutdown_err step=steam_stop err=exception");
     }
+    wf.mark("steam");
     try
     {
         s2m_downview_unload();
@@ -111,10 +172,11 @@ int shutdown_all()
         ++errs;
         say(x0::LogLevel::Error, "hot.shutdown_err step=downview_unload err=exception");
     }
+    wf.mark("downview");
     std::vector<std::function<void()>> d;
     std::vector<uint64_t> c;
     std::vector<Reg::Ufn> u;
-    std::vector<Detour *> h;
+    std::vector<DetourHandle *> h;
     {
         std::lock_guard<std::mutex> g(reg().mu);
         d = reg().downs;
@@ -134,6 +196,7 @@ int shutdown_all()
             ++errs;
         }
     }
+    wf.mark("on_shutdown");
     for (uint64_t id : c)
         if (Unreal::Hook::UnregisterCallback(id))
             ++n;
@@ -155,13 +218,15 @@ int shutdown_all()
             ++errs;
         }
     }
+    wf.mark("cbs");
     if (gone)
         say(x0::LogLevel::Warn, "hot.shutdown_gc count=" + std::to_string(gone));
     if (errs)
         say(x0::LogLevel::Error, "hot.shutdown_err count=" + std::to_string(errs));
     for (auto it = h.rbegin(); it != h.rend(); ++it)
-        if ((*it)->isHooked() && (*it)->unHook())
+        if ((*it)->is_hooked() && (*it)->unhook_safe())
             ++n;
+    say(wf.finish("detours"));
     return n;
 }
 
@@ -177,7 +242,7 @@ struct LuaRec
     LuaMadeSimple::Lua *lua;
     LuaMadeSimple::Lua *main;
     LuaMadeSimple::Lua *async;
-    std::vector<LuaMadeSimple::Lua *> hooks;
+    LuaMadeSimple::Lua *hook = nullptr;
 };
 
 std::atomic<bool> g_hold{false};
@@ -234,19 +299,31 @@ std::wstring self_dir()
     return s == std::wstring::npos ? std::wstring() : p.substr(0, s + 1);
 }
 
-std::string read_small(const std::wstring &p)
+bool file_stamp(const std::wstring &p, uint64_t &mtime, uint32_t &size)
 {
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &attr) ||
+        (attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        return false;
+    mtime = (static_cast<uint64_t>(attr.ftLastWriteTime.dwHighDateTime) << 32) | attr.ftLastWriteTime.dwLowDateTime;
+    size = attr.nFileSizeLow;
+    return true;
+}
+
+bool read_small(const std::wstring &p, std::string &out)
+{
+    out.clear();
     HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
-        return {};
+        return false;
     char b[512];
     DWORD r = 0;
-    std::string o;
-    if (ReadFile(h, b, sizeof b, &r, nullptr) && r > 0)
-        o.assign(b, r);
+    const BOOL ok = ReadFile(h, b, sizeof b, &r, nullptr);
+    if (ok && r > 0)
+        out.assign(b, r);
     CloseHandle(h);
-    return o;
+    return ok != FALSE;
 }
 
 std::vector<std::wstring> stale_copies(const std::wstring &dir)
@@ -275,14 +352,24 @@ class Stub : public RC::CppUserModBase
         ModAuthors = inner->ModAuthors;
         dir_ = self_dir();
         hot_ = x0::bridge_dir() + L"hot\\";
-        token_ = logic::trim(read_small(hot_ + L"go"));
+        go_ = hot_ + L"go";
+        nextDll_ = hot_ + L"next.dll";
+        hasGo_ = file_stamp(go_, goMtime_, goSize_);
+        if (hasGo_)
+        {
+            std::string raw;
+            if (read_small(go_, raw))
+                token_ = logic::trim(raw);
+            else
+                hasGo_ = false;
+        }
         std::vector<std::wstring> old = stale_copies(dir_);
         int del = 0;
         for (auto &f : old)
             if (DeleteFileW((dir_ + f).c_str()))
                 ++del;
-        say("hot.stub_init gen=0 trigger=" + lf_q(w2u_hot(hot_ + L"go")) +
-            " payload=" + lf_q(w2u_hot(hot_ + L"next.dll")) + " stale_removed=" + std::to_string(del));
+        say("hot.stub_init gen=0 trigger=" + lf_q(w2u_hot(go_)) + " payload=" + lf_q(w2u_hot(nextDll_)) +
+            " stale_removed=" + std::to_string(del));
         g_stub = this;
     }
 
@@ -331,21 +418,19 @@ class Stub : public RC::CppUserModBase
             cur_->on_cpp_mods_loaded();
     }
 
-#pragma warning(push)
-#pragma warning(disable : 4996)
     auto on_lua_start(StringViewType mod_name, LuaMadeSimple::Lua &lua, LuaMadeSimple::Lua &main_lua,
-                      LuaMadeSimple::Lua &async_lua, std::vector<LuaMadeSimple::Lua *> &hook_luas) -> void override
+                      LuaMadeSimple::Lua &async_lua, LuaMadeSimple::Lua *hook_lua) -> void override
     {
         {
             std::lock_guard<std::mutex> g(lmu_);
-            luas_.push_back({std::wstring(mod_name), &lua, &main_lua, &async_lua, hook_luas});
+            luas_.push_back({std::wstring(mod_name), &lua, &main_lua, &async_lua, hook_lua});
         }
         if (cur_)
-            cur_->on_lua_start(mod_name, lua, main_lua, async_lua, hook_luas);
+            cur_->on_lua_start(mod_name, lua, main_lua, async_lua, hook_lua);
     }
 
     auto on_lua_stop(StringViewType mod_name, LuaMadeSimple::Lua &lua, LuaMadeSimple::Lua &main_lua,
-                     LuaMadeSimple::Lua &async_lua, std::vector<LuaMadeSimple::Lua *> &hook_luas) -> void override
+                     LuaMadeSimple::Lua &async_lua, LuaMadeSimple::Lua *hook_lua) -> void override
     {
         {
             std::lock_guard<std::mutex> g(lmu_);
@@ -353,9 +438,8 @@ class Stub : public RC::CppUserModBase
                         luas_.end());
         }
         if (cur_)
-            cur_->on_lua_stop(mod_name, lua, main_lua, async_lua, hook_luas);
+            cur_->on_lua_stop(mod_name, lua, main_lua, async_lua, hook_lua);
     }
-#pragma warning(pop)
 
     void poll()
     {
@@ -365,7 +449,23 @@ class Stub : public RC::CppUserModBase
         next_ = t + std::chrono::milliseconds(500);
         if (luaPend_ && cur_)
             replay_lua();
-        std::string tok = logic::trim(read_small(hot_ + L"go"));
+        uint64_t mt = 0;
+        uint32_t sz = 0;
+        if (!file_stamp(go_, mt, sz))
+        {
+            hasGo_ = false;
+            return;
+        }
+        if (hasGo_ && mt == goMtime_ && sz == goSize_)
+            return;
+        std::string raw;
+        const bool ok = read_small(go_, raw);
+        if (!ok && sz != 0)
+            return;
+        hasGo_ = true;
+        goMtime_ = mt;
+        goSize_ = sz;
+        std::string tok = logic::trim(raw);
         if (tok.empty() || tok == token_)
             return;
         token_ = tok;
@@ -380,7 +480,7 @@ class Stub : public RC::CppUserModBase
         auto t0 = std::chrono::steady_clock::now();
         int ng = gen_ + 1;
         std::wstring dst = dir_ + logic::copy_name(GetCurrentProcessId(), ng);
-        std::wstring src = hot_ + L"next.dll";
+        const std::wstring &src = nextDll_;
         if (!CopyFileW(src.c_str(), dst.c_str(), FALSE))
         {
             say(x0::LogLevel::Error,
@@ -467,14 +567,8 @@ class Stub : public RC::CppUserModBase
         }
         if (quiet)
         {
-#pragma warning(push)
-#pragma warning(disable : 4996)
             for (auto &r : recs)
-            {
-                std::vector<LuaMadeSimple::Lua *> hooks = r.hooks;
-                cur_->on_lua_start(r.name, *r.lua, *r.main, *r.async, hooks);
-            }
-#pragma warning(pop)
+                cur_->on_lua_start(r.name, *r.lua, *r.main, *r.async, r.hook);
         }
         for (auto &p : prev)
             lua_sethook(p.L, p.h, p.mask, p.count);
@@ -499,8 +593,11 @@ class Stub : public RC::CppUserModBase
     std::mutex lmu_;
     bool luaPend_ = false;
     int luaTries_ = 0;
-    std::wstring dir_, hot_;
+    std::wstring dir_, hot_, go_, nextDll_;
     std::string token_;
+    uint64_t goMtime_ = 0;
+    uint32_t goSize_ = 0;
+    bool hasGo_ = false;
     std::chrono::steady_clock::time_point next_{};
     int gen_ = 0;
     bool unreal_ = false;
@@ -516,6 +613,79 @@ RC::CppUserModBase *wrap(RC::CppUserModBase *m)
     }
     return new Stub(m);
 }
+namespace handoff
+{
+void register_capturer(std::function<void(HotSessionHandoff &)> fn)
+{
+    if (!fn)
+        return;
+    std::lock_guard<std::mutex> g(g_capMu);
+    g_capturers.push_back(std::move(fn));
+}
+
+const HotSessionHandoff &take()
+{
+    static std::once_flag once;
+    static HotSessionHandoff cached;
+    std::call_once(once, [] {
+        const long long cg = logic::cur_gen();
+        std::string raw = logic::env_get("NOLA_HOT_HANDOFF");
+        SetEnvironmentVariableA("NOLA_HOT_HANDOFF", nullptr);
+        if (cg <= 0 || raw.empty())
+        {
+            x0::remove_file(x0::bridge_file(L"hot_shadow.bin"));
+            return;
+        }
+        HotSessionHandoff parsed;
+        if (deserialize(raw, parsed) && (parsed.target_gen == 0 || parsed.target_gen == cg))
+            cached = std::move(parsed);
+        else
+            x0::remove_file(x0::bridge_file(L"hot_shadow.bin"));
+    });
+    return cached;
+}
+
+bool save_shadow_blob(HotSessionHandoff &h, const void *data, size_t len)
+{
+    const std::wstring path = x0::bridge_file(L"hot_shadow.bin");
+    if (!data || len == 0)
+    {
+        h.shadow_path.clear();
+        h.shadow_epoch = 0;
+        x0::remove_file(path);
+        return false;
+    }
+    const std::string_view bytes(static_cast<const char *>(data), len);
+    if (!x0::write_bin(path, bytes, true))
+        return false;
+    h.shadow_path = w2u_hot(path);
+    h.shadow_epoch = h.hot_epoch;
+    return true;
+}
+
+bool take_shadow_blob(const HotSessionHandoff &h, std::vector<uint8_t> &out)
+{
+    out.clear();
+    const std::wstring defPath = x0::bridge_file(L"hot_shadow.bin");
+    const std::wstring path = h.shadow_path.empty() ? defPath : nola::utf::u2w(h.shadow_path);
+    if (h.shadow_path.empty() || h.shadow_epoch == 0 || h.shadow_epoch != h.hot_epoch)
+    {
+        x0::remove_file(path);
+        if (path != defPath)
+            x0::remove_file(defPath);
+        return false;
+    }
+    std::string bytes;
+    const bool ok = x0::read_bin(path, bytes);
+    x0::remove_file(path);
+    if (path != defPath)
+        x0::remove_file(defPath);
+    if (!ok || bytes.empty())
+        return false;
+    out.assign(bytes.begin(), bytes.end());
+    return true;
+}
+} // namespace handoff
 } // namespace x0::hot
 
 extern "C" __declspec(dllexport) int nola_hot_shutdown()

@@ -24,7 +24,7 @@
 #include "s2m_lock.h"
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #include <Unreal/UObject.hpp>
 #include <Unreal/UObjectArray.hpp>
 #endif
@@ -52,8 +52,18 @@ extern "C" bool s2m_wshot_hand_sup_none(uint64_t, const char *)
 {
     return false;
 }
+extern "C" bool s2m_wshot_nat_bullet_on_none()
+{
+    return false;
+}
+extern "C" bool s2m_wshot_nat_bullet_cov_none(uint64_t)
+{
+    return false;
+}
 #pragma comment(linker, "/alternatename:s2n_hand_sid=s2m_wshot_hand_sid_none")
 #pragma comment(linker, "/alternatename:s2x_isn_hand_suppressed=s2m_wshot_hand_sup_none")
+#pragma comment(linker, "/alternatename:s2n_nat_bullet_on=s2m_wshot_nat_bullet_on_none")
+#pragma comment(linker, "/alternatename:s2n_nat_bullet_covered=s2m_wshot_nat_bullet_cov_none")
 
 namespace s2m_wshot::pure
 {
@@ -409,16 +419,25 @@ std::wstring wide(const std::string &s)
 {
     return nola::utf::u2w(s);
 }
-Ref asset(const std::string &path)
+Ref asset(const std::string &path, bool *inFlight = nullptr)
 {
+    if (inFlight)
+        *inFlight = false;
     std::wstring w = wide(path);
-    Ref a = x0::find_path(w.c_str());
-    if (valid(a))
+    Ref a;
+    x0::PathState st = x0::find_path_state(w.c_str(), a);
+    if (st == x0::PathState::Ready)
         return a;
+    if (st == x0::PathState::InFlight)
+    {
+        if (inFlight)
+            *inFlight = true;
+        return {};
+    }
     uint64_t p = s2x_load_asset(w.c_str());
     if (p)
         a = Ref::addr(p);
-    return valid(a) ? a : Ref{};
+    return x0::asset_ready(a) ? a : Ref{};
 }
 bool sock_exists(const Ref &c, const std::string &s)
 {
@@ -555,6 +574,27 @@ struct Ws
         double t0 = 0;
     };
     std::vector<Tr> tr;
+    struct SilKey
+    {
+        uint64_t copy = 0;
+        uint64_t wpn = 0;
+        bool operator==(const SilKey &o) const = default;
+    };
+    struct SilKeyHash
+    {
+        size_t operator()(const SilKey &k) const noexcept
+        {
+            uint64_t h = k.copy * 0x9E3779B97F4A7C15ULL;
+            h ^= k.wpn + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+            return static_cast<size_t>(h);
+        }
+    };
+    struct SilCacheEnt
+    {
+        double at = -100.0;
+        bool sil = false;
+    };
+    std::unordered_map<SilKey, SilCacheEnt, SilKeyHash> npcSil;
     uint64_t worldEpoch = 0;
 };
 std::optional<Ws> g_ws;
@@ -629,6 +669,45 @@ bool has_sil_tok(std::string s)
             c = (char)(c - 'A' + 'a');
     return s.find("silen") != std::string::npos || s.find("suppr") != std::string::npos;
 }
+bool attached_silencer_visible(const Ref &pawn, const Ref &w)
+{
+    if (!valid(pawn) || !valid(w))
+        return false;
+    const uint64_t wa = w.address();
+    Ref cls = x0::find_path(L"/Script/Engine.StaticMeshComponent");
+    if (!valid(cls))
+        return false;
+    Call gc(pawn, L"K2_GetComponentsByClass");
+    gc.o(L"ComponentClass", cls);
+    if (!gc.run())
+        return false;
+    for (const Ref &sc : gc.rarr())
+    {
+        if (!valid(sc) || !x0::call_b(sc, L"IsVisible", false))
+            continue;
+        Ref par = ocall(sc, L"GetAttachParent");
+        if (!valid(par) || par.address() != wa)
+            continue;
+        Ref sm = pref(sc, "StaticMesh");
+        if (valid(sm) && has_sil_tok(x0::obj_name(sm)))
+            return true;
+    }
+    return false;
+}
+bool npc_silenced(Ws &W, const Ref &wc, const Ref &w, double now)
+{
+    if (!valid(wc) || !valid(w))
+        return false;
+    const Ws::SilKey key{wc.address(), w.address()};
+    auto it = W.npcSil.find(key);
+    if (it != W.npcSil.end() && now - it->second.at < 0.5)
+        return it->second.sil;
+    const bool sil = attached_silencer_visible(wc, w);
+    if (W.npcSil.size() > 512)
+        W.npcSil.clear();
+    W.npcSil[key] = Ws::SilCacheEnt{now, sil};
+    return sil;
+}
 bool local_suppressed(const Ref &lp, const Ref &w)
 {
     static uint64_t cPawn = 0, cWpn = 0;
@@ -648,34 +727,42 @@ bool local_suppressed(const Ref &lp, const Ref &w)
         cVal = true;
         return true;
     }
-    if (valid(w))
+    if (attached_silencer_visible(lp, w))
     {
-        Ref cls = x0::find_path(L"/Script/Engine.StaticMeshComponent");
-        if (valid(cls))
-        {
-            Call gc(lp, L"K2_GetComponentsByClass");
-            gc.o(L"ComponentClass", cls);
-            if (gc.run())
-            {
-                for (const Ref &sc : gc.rarr())
-                {
-                    if (!valid(sc) || !x0::call_b(sc, L"IsVisible", false))
-                        continue;
-                    Ref par = ocall(sc, L"GetAttachParent");
-                    if (!valid(par) || par.address() != wa)
-                        continue;
-                    Ref sm = pref(sc, "StaticMesh");
-                    if (valid(sm) && has_sil_tok(x0::obj_name(sm)))
-                    {
-                        cVal = true;
-                        return true;
-                    }
-                }
-            }
-        }
+        cVal = true;
+        return true;
     }
     return cVal;
 }
+bool all_clients_nat_bullet()
+{
+    if (!s2n_nat_bullet_on())
+        return false;
+    bool anyLive = false;
+    const int nv = std::min(x0::views(), (int)x0::kMaxClients);
+    for (int v = 0; v < nv; ++v)
+    {
+        const auto &p = x0::peer(v);
+        if (p.left || p.state != x0::Peer::up)
+            continue;
+        anyLive = true;
+        std::string nb;
+        if (!x0::rpart("NB", nb, v) || nb != "1")
+            return false;
+    }
+    return anyLive;
+}
+
+#define WS_FI(k, defv)                                                                                                 \
+    ([]() -> int64_t {                                                                                                 \
+        static const x0::Flag f_{(k), static_cast<int64_t>(defv)};                                                     \
+        return f_.i();                                                                                                 \
+    }())
+#define WS_FD(k, defv)                                                                                                 \
+    ([]() -> double {                                                                                                  \
+        static const x0::Flag f_{(k), static_cast<double>(defv)};                                                      \
+        return f_.d();                                                                                                 \
+    }())
 
 void ws_shot(Ws &W, const Ref &self)
 {
@@ -691,7 +778,7 @@ void ws_shot(Ws &W, const Ref &self)
     uint64_t ad = ow.address();
     Ref lp = local_pawn();
     bool mine = valid(lp) && lp.address() == ad;
-    if (mine && x0::fi("wsply", 2) >= 1)
+    if (mine && WS_FI("wsply", 2) >= 1)
     {
         std::string sk = "-";
         Ref w = ocall(lp, L"GetWeaponInHandsMeshComponent");
@@ -711,14 +798,14 @@ void ws_shot(Ws &W, const Ref &self)
             W.psil.insert(key);
         Rot cr;
         Call cc(lp, L"GetControlRotation");
-        if (x0::fi("wstrdir", 1) == 1 && cc.run() && cc.rr(cr))
+        if (WS_FI("wstrdir", 1) == 1 && cc.run() && cc.rr(cr))
         {
             double pp = std::fmod(cr.pitch + 540.0, 360.0) - 180.0, yy = std::fmod(cr.yaw + 540.0, 360.0) - 180.0;
             W.pdir[key] = {pp, yy};
         }
         return;
     }
-    if (!x0::is_host() || x0::fi("wshot", 0) != 1)
+    if (!x0::is_host() || WS_FI("wshot", 0) != 1)
         return;
     for (int v = 0; v < x0::views() && !mine; ++v)
     {
@@ -748,7 +835,7 @@ void ws_shot(Ws &W, const Ref &self)
         }
         Vec3 q;
         bool anyR = false, near = false;
-        double R2 = std::pow(x0::fd("wsr", 6000), 2);
+        double R2 = std::pow(WS_FD("wsr", 11000), 2);
         bool hq = loc(ow, q);
         for (int v = 0; v < x0::views() && hq; ++v)
         {
@@ -779,6 +866,8 @@ void ws_shot(Ws &W, const Ref &self)
         return;
     }
     if (!(ws_safe(c.nm) && ws_safe(c.sk)))
+        return;
+    if (c.sk != "SK_rpg7" && all_clients_nat_bullet() && s2n_nat_bullet_covered(ad))
         return;
     W.s.npc++;
     W.pend[c.nm + ",s," + c.sk] += 1;
@@ -855,6 +944,19 @@ std::string wv_fix(Ws &W, const std::string &p, const std::string &sid, double n
     return p;
 }
 
+bool wv_human_pawn(const Ref &o)
+{
+    static constexpr const wchar_t *kHumanClasses[] = {
+        L"BP_AI_Human_C",        L"BP_AI_Faust_C",     L"BP_AI_Faust_Clone_C",
+        L"BP_AI_Human_PSYNPC_C", L"BP_AI_Korshunov_C", L"BP_AI_PsyPhantomHuman_C",
+        L"BP_AI_Scar_C",         L"BP_AI_Strelok_C",   L"BP_AI_Supersoldier_C",
+    };
+    for (const wchar_t *cls : kHumanClasses)
+        if (x0::is_a(o, cls))
+            return true;
+    return false;
+}
+
 void wv_scan(Ws &W)
 {
     std::vector<VEnt> hum, oth;
@@ -880,35 +982,45 @@ void wv_scan(Ws &W)
         if (valid(pup))
             skip.insert(pup.address());
     }
-    double R2 = std::pow(x0::fd("wsr", 6000), 2);
-    size_t mx = (size_t)x0::fi("wvmaxn", 12);
+    double R2 = std::pow(WS_FD("wsr", 11000), 2);
+    size_t mx = (size_t)WS_FI("wvmaxn", 12);
+    struct Cand
+    {
+        double dist2;
+        Ref o;
+    };
+    std::vector<Cand> cands;
     for (const Ref &o : x0::all_of(L"Pawn"))
     {
-        if (hum.size() >= mx || hum.size() + oth.size() >= 40)
-            break;
         if (!valid(o) || skip.count(o.address()))
+            continue;
+        if (!wv_human_pawn(o))
             continue;
         Vec3 q;
         if (!loc(o, q))
             continue;
         if (q.x == 0 && q.y == 0)
             continue;
-        bool near = false;
+        double best = R2 + 1.0;
         for (const x0::Snap *r : rs)
-            if (d2(q.x, q.y, r->x, r->y) <= R2)
-            {
-                near = true;
-                break;
-            }
-        if (!near)
+            best = std::min(best, d2(q.x, q.y, r->x, r->y));
+        if (best > R2)
             continue;
         if (!x0::call_b(o, L"IsAlive", true))
             continue;
+        cands.push_back({best, o});
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.dist2 < b.dist2; });
+    for (const Cand &c : cands)
+    {
+        if (hum.size() >= mx || hum.size() + oth.size() >= 40)
+            break;
+        const Ref &o = c.o;
         VEnt e;
         e.o = o;
         e.ad = o.address();
         e.nm = x0::obj_name(o);
-        if (x0::fi("wvface", 0) == 1)
+        if (WS_FI("wvface", 0) == 1)
         {
             Ref bi = ocall(pref(o, "Mesh"), L"GetAnimInstance");
             if (valid(bi))
@@ -928,7 +1040,7 @@ void wv_scan(Ws &W)
             break;
         hum.push_back(e);
     }
-    if (x0::fi("wvspk", 0) == 1)
+    if (WS_FI("wvspk", 0) == 1)
     {
         if (hum.empty())
         {
@@ -1131,7 +1243,7 @@ std::vector<Ref> g_rooted;
 void ws_pin(const Ref &a)
 {
 #ifndef S2M_CONSOLE_PURE
-    if (!valid(a) || g_rooted.size() >= kMaxRooted)
+    if (!x0::asset_ready(a) || g_rooted.size() >= kMaxRooted)
         return;
     RC::Unreal::UObject *o = a.get();
     if (!o)
@@ -1162,31 +1274,40 @@ void ws_unroot_all_i()
     g_rooted.clear();
 }
 
-Ref ws_asset(Ws &W, const std::string &p, bool pin = false)
+Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = false)
 {
     const bool allowPin = pin && p.rfind("/Game/", 0) == 0 && p.find("VO_") == std::string::npos;
     auto it = W.ev.find(p);
-    if (it != W.ev.end() && valid(it->second))
+    if (it != W.ev.end() && x0::asset_ready(it->second))
     {
+        if (needNiagara && !x0::is_a(it->second, L"NiagaraSystem"))
+            return {};
         if (allowPin)
             ws_pin(it->second);
         return it->second;
     }
     if (W.evMiss.count(p))
         return {};
-    Ref a = asset(p);
-    if (valid(a))
+    bool inFlight = false;
+    Ref a = asset(p, &inFlight);
+    if (x0::asset_ready(a))
     {
+        if (needNiagara && !x0::is_a(a, L"NiagaraSystem"))
+        {
+            W.ev.erase(p);
+            W.evMiss.insert(p);
+            return {};
+        }
         W.ev[p] = a;
         if (allowPin)
             ws_pin(a);
+        return a;
     }
-    else
-    {
-        W.ev.erase(p);
+    W.ev.erase(p);
+    // In-flight async packages are transient; avoid caching them in evMiss so the next shot retries.
+    if (!inFlight)
         W.evMiss.insert(p);
-    }
-    return a;
+    return {};
 }
 
 bool target_i(const std::string &nm, Ref &a, Ref &w, Ref &b)
@@ -1278,6 +1399,8 @@ void muzzle(Ws &W, const Ref &a, const Ref &w, const Ref &body, const std::strin
 
 Ref spawn_fx(const Ref &lib, const Ref &a, const Ref &ns, const Vec3 &L, const Rot &R)
 {
+    if (!valid(lib) || !valid(a) || !x0::asset_ready(ns) || !x0::is_a(ns, L"NiagaraSystem"))
+        return {};
     Call c(lib, L"SpawnSystemAtLocation");
     c.o(L"WorldContextObject", a).o(L"SystemTemplate", ns).v(L"Location", L).r(L"Rotation", R);
     c.v(L"Scale", Vec3{1, 1, 1})
@@ -1311,7 +1434,7 @@ void tr_tick(Ws &W)
 {
     if (W.tr.empty())
         return;
-    double now = x0::now(), spd = x0::fd("wstrspd", 32000), life = x0::fd("wstrlife", 0.45);
+    double now = x0::now(), spd = WS_FD("wstrspd", 32000), life = WS_FD("wstrlife", 0.45);
     std::vector<Ws::Tr> keep;
     for (auto &t : W.tr)
     {
@@ -1355,6 +1478,7 @@ void ws_retry_tick(Ws &W, double now)
         W.vfixMap.clear();
         W.vfixBuilt = false;
         W.vfixEpoch = 0;
+        W.npcSil.clear();
     }
     if (ep)
         W.worldEpoch = ep;
@@ -1456,7 +1580,7 @@ bool ws_far_body(const std::string &nm)
     if (!sn.ok || !sn.has_pos || !valid(lp) || !loc(lp, q))
         return false;
     const double dx = sn.x - q.x, dy = sn.y - q.y, dz = sn.z - q.z;
-    const double lim = std::max(1000.0, x0::fd("wsfar", 12000));
+    const double lim = std::max(1000.0, WS_FD("wsfar", 12000));
     return fx::classify_far(std::sqrt(dx * dx + dy * dy + dz * dz), lim) != 0.0;
 }
 
@@ -1527,7 +1651,7 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
         W.budAt = now;
         W.bud = 0;
     }
-    if (W.bud >= x0::fi("wsmax", 30))
+    if (W.bud >= WS_FI("wsmax", 30))
     {
         W.s.cap++;
         return;
@@ -1573,11 +1697,11 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
             small
                 ? "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Small.NS_MuzzleFlash_Silencer_Small"
                 : "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Medium.NS_MuzzleFlash_Silencer_Medium",
-            true);
+            true, true);
     }
     if (!valid(ns))
         ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first,
-                      true);
+                      true, true);
     if (valid(ns))
         spawn_fx(nf, wc, ns, L, R);
     if (tr)
@@ -1585,7 +1709,7 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
         Ref ts = ws_asset(W,
                           "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second +
                               ".NS_Projectile_NPC_" + fam.second,
-                          true);
+                          true, true);
         if (valid(ts))
         {
             Rot TR = R;
@@ -1594,9 +1718,9 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
                 Vec3 eye = L;
                 Vec3 q;
                 if (!far && loc(wc, q))
-                    eye = Vec3{q.x, q.y, q.z + x0::fd("wstreye", 64)};
+                    eye = Vec3{q.x, q.y, q.z + WS_FD("wstreye", 64)};
                 double p = nola::math::deg_to_rad(aim->first), y = nola::math::deg_to_rad(aim->second),
-                       D = x0::fd("wstraim", 3000);
+                       D = WS_FD("wstraim", 3000);
                 Vec3 t{eye.x + std::cos(p) * std::cos(y) * D, eye.y + std::cos(p) * std::sin(y) * D,
                        eye.z + std::sin(p) * D};
                 double dx = t.x - L.x, dy = t.y - L.y, dz = t.z - L.z, h = std::sqrt(dx * dx + dy * dy);
@@ -1604,7 +1728,7 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
                 W.s.pdir++;
             }
             Ref c = spawn_fx(nf, wc, ts, L, TR);
-            if (x0::fi("wstrfly", 1) == 1)
+            if (WS_FI("wstrfly", 1) == 1)
                 tr_add(W, c, L, TR);
         }
         if (ply && valid(ts))
@@ -1655,7 +1779,7 @@ bool ws_far_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
             *why = "pos";
         return false;
     }
-    auto a = fx::far_anchor(sn.ok, sn.has_pos, sn.x, sn.y, sn.z, sn.has_pt, sn.pt, sn.yaw, x0::fd("wseye", 140));
+    auto a = fx::far_anchor(sn.ok, sn.has_pos, sn.x, sn.y, sn.z, sn.has_pt, sn.pt, sn.yaw, WS_FD("wseye", 140));
     if (!a.ok)
     {
         if (why)
@@ -1722,7 +1846,7 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
             if (retry && (!ply || ply_view(nm) >= 0) && !W.fxPending.count(fxq) && W.fxq.size() < 24)
             {
                 FxPend p;
-                p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
+                p.until = now + std::max(0.2, WS_FD("wsretry", 1.2));
                 p.next = now + 0.1;
                 p.nm = nm;
                 p.sk = sk;
@@ -1764,7 +1888,7 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
         if (retry && (!ply || ply_view(nm) >= 0) && !W.fxPending.count(fxq) && W.fxq.size() < 24)
         {
             FxPend p;
-            p.until = now + std::max(0.2, x0::fd("wsretry", 1.2));
+            p.until = now + std::max(0.2, WS_FD("wsretry", 1.2));
             p.next = now + 0.1;
             p.nm = nm;
             p.sk = sk;
@@ -1808,7 +1932,7 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
     Vec3 L;
     Rot R;
     muzzle(W, a, w, body, sk, L, R);
-    if (ply && x0::fi("wsaim", 1) == 1)
+    if (ply && WS_FI("wsaim", 1) == 1)
     {
         int pv = ply_view(nm);
         if (pv >= 0)
@@ -1857,7 +1981,7 @@ bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const 
 
 void wv_play(Ws &W, const WsEnt &e, double now)
 {
-    if (x0::fi("wvoice", 0) < 1)
+    if (WS_FI("wvoice", 0) < 1)
         return;
     auto g = W.vgap.find(e.nm);
     if (now - (g != W.vgap.end() ? g->second : -100) < 1.5)
@@ -1909,7 +2033,7 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     }
     Ref G = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
     bool hasVx = e.n >= 48 && e.n <= 90;
-    if (x0::fi("wvsw", 0) == 1 && hasVx)
+    if (WS_FI("wvsw", 0) == 1 && hasVx)
     {
         bool r = false;
         try
@@ -1942,7 +2066,7 @@ void wv_play(Ws &W, const WsEnt &e, double now)
 void ws_play(Ws &W, const WsEnt &e, double now, int v)
 {
     bool ply = is_ply(e.nm);
-    int lvl = (int)(ply ? x0::fi("wsply", 2) : x0::fi("wsfx", 0));
+    int lvl = (int)(ply ? WS_FI("wsply", 2) : WS_FI("wsfx", 0));
     if (lvl < 1)
         return;
     if (e.k == "v")
@@ -1951,13 +2075,13 @@ void ws_play(Ws &W, const WsEnt &e, double now, int v)
         return;
     }
     const WsRow &row = shot_row(e.pl);
-    int n = (int)std::min<double>(e.n, (double)x0::fi(ply ? "wsplynmax" : "wsnmax", ply ? 8 : 4));
+    int n = (int)std::min<double>(e.n, (double)(ply ? WS_FI("wsplynmax", 8) : WS_FI("wsnmax", 4)));
     double fi = std::max(row.fi, 0.05);
     if (ply && n > 1)
         fi = std::min(fi, 0.18 / (n - 1));
     bool tr = lvl >= 2;
     std::optional<std::pair<double, double>> aim;
-    if (e.dir && x0::fi("wstrdir", 1) == 1)
+    if (e.dir && WS_FI("wstrdir", 1) == 1)
         aim = std::make_pair(e.ap, e.ay);
     const uint64_t peer = is_ply(e.nm) ? (uint64_t)(ply_view(e.nm) + 1) : 1;
     uint64_t sessMix = (v >= 0 && v < x0::kMaxClients) ? (W.seqGen[v] * 0xBF58476D1CE4E5B9ULL) : 0ULL;
@@ -2049,9 +2173,9 @@ void ws_client(Ws &W, double now)
             {
                 ws_err(W, "play", what(ex));
             }
-            if (host && x0::views() > 1 && x0::fi("wsply", 2) >= 1 && W.pend.size() < 64)
+            if (host && x0::views() > 1 && WS_FI("wsply", 2) >= 1 && W.pend.size() < 64)
             {
-                double cap = (double)x0::fi("wsplynmax", 8);
+                double cap = (double)WS_FI("wsplynmax", 8);
                 std::string rk = e.nm + ",s," + e.pl;
                 W.pend[rk] += std::min(e.n, cap);
                 if (e.dir)
@@ -2065,11 +2189,11 @@ void ws_client(Ws &W, double now)
 
 void ws_tick_i()
 {
-    if (x0::fi("wshot", 0) != 1 && x0::fi("wsfx", 0) < 1 && x0::fi("wvoice", 0) < 1 && x0::fi("wsply", 2) < 1)
+    if (WS_FI("wshot", 0) != 1 && WS_FI("wsfx", 0) < 1 && WS_FI("wvoice", 0) < 1 && WS_FI("wsply", 2) < 1)
         return;
     Ws &W = WS();
     double now = x0::now();
-    if (x0::is_host() && x0::fi("wvoice", 0) == 1)
+    if (x0::is_host() && WS_FI("wvoice", 0) == 1)
     {
         try
         {
@@ -2093,7 +2217,7 @@ void ws_tick_i()
     {
         ws_err(W, "retry", "exception");
     }
-    if (!x0::is_host() || x0::fi("wsply", 2) >= 1)
+    if (!x0::is_host() || WS_FI("wsply", 2) >= 1)
     {
         try
         {
@@ -2150,7 +2274,7 @@ std::string out_ws()
 
 void on_shot(const x0::Ref &self)
 {
-    if (!(x0::fi("wshot", 0) == 1 && x0::is_host()) && x0::fi("wsply", 2) < 1)
+    if (!(WS_FI("wshot", 0) == 1 && x0::is_host()) && WS_FI("wsply", 2) < 1)
         return;
     Ws &W = WS();
     try
@@ -2190,11 +2314,59 @@ void unroot_all()
 {
     ws_unroot_all_i();
 }
+void nat_bullet(uint64_t copyAddr, double sx, double sy, double sz, double dx, double dy, double dz)
+{
+    if (x0::is_host() || WS_FI("wsfx", 0) < 1)
+        return;
+    double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(len > 1e-6))
+        return;
+    dx /= len;
+    dy /= len;
+    dz /= len;
+    const Ref wc = Ref::addr(copyAddr);
+    if (!valid(wc))
+        return;
+    Ws &W = WS();
+    try
+    {
+        std::string nm = x0::obj_name(wc);
+        if (!ws_safe(nm))
+            nm = "-";
+        std::string sk = "-";
+        Ref w = ocall(wc, L"GetWeaponInHandsMeshComponent");
+        if (valid(w))
+        {
+            Ref m = ocall(w, L"GetSkeletalMeshAsset");
+            if (valid(m))
+                sk = x0::obj_name(m);
+        }
+        if (!ws_safe(sk))
+            sk = "-";
+        const bool sil = npc_silenced(W, wc, w, x0::now());
+        const double h = std::sqrt(dx * dx + dy * dy);
+        Rot R{nola::math::rad_to_deg(std::atan2(dz, h)), nola::math::rad_to_deg(std::atan2(dy, dx)), 0};
+        fx_emit(W, false, nm, sk, false, std::nullopt, wc, w, Ref{}, Vec3{sx, sy, sz}, R, false, sil);
+    }
+    catch (const std::exception &ex)
+    {
+        ws_err(W, "nat_bullet", what(ex));
+    }
+    catch (...)
+    {
+        ws_err(W, "nat_bullet", "exception");
+    }
+}
 } // namespace s2m_wshot
 
 extern "C" void s2m_wshot_unroot_all()
 {
     s2m_wshot::unroot_all();
+}
+extern "C" void s2m_wshot_nat_bullet(uint64_t copyAddr, double sx, double sy, double sz, double dx, double dy,
+                                     double dz)
+{
+    s2m_wshot::nat_bullet(copyAddr, sx, sy, sz, dx, dy, dz);
 }
 
 namespace

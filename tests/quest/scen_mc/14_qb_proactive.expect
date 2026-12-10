@@ -3,7 +3,7 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick
-LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318

@@ -268,6 +268,7 @@ void console(std::string_view full);
 void key_d_pressed();
 
 std::string out_qn();
+std::string out_qnc();
 std::string out_w();
 std::string out_j();
 std::string out_qd();

@@ -2,8 +2,17 @@
 setlocal
 call "%~dp0..\_vsenv.cmd" || exit /b 1
 cd /d "%~dp0"
+if "%~1"=="--if-missing" (
+  if exist "out\net_tool.exe" if exist "out\glue_test.exe" exit /b 0
+)
 if not exist out mkdir out
-cl /nologo /utf-8 /std:c++latest /EHsc /O2 /W3 /MD /Foout\ /Feout\net_tool.exe net_tool.cpp ..\..\src\s2r_bin.cpp ..\..\src\s2r_net.cpp ws2_32.lib || exit /b 1
+if not exist out\shared mkdir out\shared
+set "_OPT=%NOLA_TEST_OPT%"
+if not defined _OPT set "_OPT=/Od"
+set "_MP=%NOLA_CL_MP%"
+if not defined _MP set "_MP=/MP"
+cl /nologo /c /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /I..\..\src /Foout\shared\ ..\..\src\s2r_bin.cpp ..\..\src\s2r_net.cpp || exit /b 1
+cl /nologo /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /Foout\ /Feout\net_tool.exe net_tool.cpp out\shared\s2r_bin.obj out\shared\s2r_net.obj ws2_32.lib || exit /b 1
 set "_BD="
 if defined NOLA_BUILD_DIR if exist "%NOLA_BUILD_DIR%\_deps\polyhook2-src" set "_BD=%NOLA_BUILD_DIR%"
 if not defined _BD if exist "..\..\cppbuild\Output\_deps\polyhook2-src" set "_BD=..\..\cppbuild\Output"
@@ -15,4 +24,4 @@ if not defined _BD (
 )
 set PH=/I"%_BD%\_deps\polyhook2-src" /I"%_BD%\_deps\polyhook2-src\asmjit\src" /I"%_BD%\_deps\polyhook2-src\asmtk\src" /I"%_BD%\_deps\zydis-src\include" /I"%_BD%\_deps\zydis-src\dependencies\zycore\include" /DZYDIS_STATIC_BUILD /DZYCORE_STATIC_BUILD /DASMJIT_STATIC
 set PHL="%_BD%\Game__Shipping__Win64\lib\PolyHook_2.lib" "%_BD%\Game__Shipping__Win64\lib\asmtk.lib" "%_BD%\Game__Shipping__Win64\lib\asmjit.lib" "%_BD%\Game__Shipping__Win64\lib\Zydis.lib" "%_BD%\Game__Shipping__Win64\lib\Zycore.lib"
-cl /nologo /utf-8 /std:c++latest /EHsc /O2 /W3 /MD /I..\..\src %PH% /Foout\ /Feout\glue_test.exe glue_test.cpp ..\..\src\s2r_x0.cpp ..\..\src\s2r_bin.cpp ..\..\src\s2r_net.cpp ws2_32.lib %PHL% || exit /b 1
+cl /nologo /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /I..\..\src %PH% /Foout\ /Feout\glue_test.exe glue_test.cpp ..\..\src\s2r_x0.cpp out\shared\s2r_bin.obj out\shared\s2r_net.obj ws2_32.lib %PHL% || exit /b 1

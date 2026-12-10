@@ -58,6 +58,12 @@ bool gm_mask(uint8_t v)
     p[kGmMask] = v;
     VirtualProtect(p + kGmMask, 1, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p + kGmMask, 1);
+    static bool regDown = false;
+    if (!regDown)
+    {
+        regDown = true;
+        x0::hot::on_shutdown([] { gm_mask(0x06); });
+    }
     return p[kGmMask] == v;
 }
 

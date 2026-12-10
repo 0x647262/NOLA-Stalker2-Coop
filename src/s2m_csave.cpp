@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include "s2n_offsets.h"
 #include "s2n_save_api.h"
 #include "s2x.h"
+#include "s2x_hot.h"
 
 namespace
 {
@@ -482,7 +484,7 @@ void step()
     if (b != csx::Block::ok)
     {
         if (b != s.lastBlock || w != s.lastWant)
-            x0::logf("csave.wait to=%s why=%s", csx::store_name(w), csx::block_name(b));
+            x0::logf("csave.wait to=%s why=%s", csx::store_name(w), lf_q(csx::block_name(b)).c_str());
         s.lastBlock = b;
         s.lastWant = w;
         return;
@@ -508,6 +510,18 @@ std::string status_line()
 
 void csave_init()
 {
+    x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
+        h.csave_store = static_cast<int>(S().active);
+    });
+    const auto &h = x0::hot::handoff::take();
+    if (h.active || h.csave_store != 0)
+    {
+        const int st = std::clamp(h.csave_store, 0, 2);
+        S().apiWant = static_cast<csx::Store>(st);
+        x0::logf("csave.hot_restore want=%s", csx::store_name(S().apiWant));
+        if (x0::on_game_thread())
+            step();
+    }
     x0::every(x0::Mod::save, "csave", x0::Rate::t1000, [] { step(); });
     x0::cmd(x0::Mod::save, "savestore", [](const std::vector<std::string> &args) {
         St &s = S();

@@ -11,11 +11,9 @@ CALL LV3.StateChange()
 LOG world.ien_apply ok=1 act=Toggle+StateChange want=0 key=170,10,0
 LOG world.ien_miss why=not_found key=999,9,9
 TICK 3
-LOG world.ien_miss why=not_found key=999,9,9
 TICK 4
 CALL C1.SetInteractionActive(false)
 LOG world.ien_prompt key=100,0,0 mask=01 changed=1
-LOG world.ien_miss why=not_found key=999,9,9
 TICK 5
 CALL LV1.Toggle()
 CALL LV1.StateChange()

@@ -55,6 +55,7 @@ struct Links
     std::function<int(double &)> last_cause;
     std::function<bool()> god_other;
     std::function<bool(const std::string &sid)> item_take;
+    std::function<bool(const std::string &sid)> item_give;
     std::function<std::string()> item_refresh;
     std::function<void()> die_follow;
     std::function<void(bool on, const std::vector<FfBody> &bodies)> ff_bodies;
@@ -92,6 +93,12 @@ bool nd_send_allowed(int view);
 bool nd_apply_allowed();
 void nd_sent(double amount);
 void nd_applied(double amount, double hp0, double hp1);
+
+// Mutant vs human classification used by damage.repfoe / aggro attribution.
+// `full` is an x0::full_name() class path. Human archetypes are the
+// data/nat_classes.tsv kind=human set; every other mutant archetype
+// (BP_AI_E_Poltergeist_C, BP_AI_Snork_C, RatSwarm, ...) returns true.
+bool mutant_class(const std::string &full);
 } // namespace s2m::damage
 
 extern "C" bool s2m_damage_life_frozen();

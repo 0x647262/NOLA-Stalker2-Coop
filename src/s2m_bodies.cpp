@@ -11,6 +11,7 @@
 #include "s2m_cgcmc_logic.h"
 #include "s2m_equip_parse.h"
 #include "s2m_ixtap.h"
+#include "s2m_session.h"
 
 #include <polyhook2/Detour/x64Detour.hpp>
 #include "s2x_hot.h"
@@ -19,6 +20,7 @@
 #include "s2x_extern.h"
 #include "s2x_istate_nat.h"
 #include "s2n_join_api.h"
+#include "s2m_lshold_api.h"
 #include "s2n_offsets.h"
 #include "nola_diag.h"
 #include "nola_math.h"
@@ -63,6 +65,8 @@ extern "C" bool s2m_bodies_redress_ex_none(uint64_t, const char *, const char *,
 #pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
 #pragma comment(linker, "/alternatename:s2n_nat_redress_ex=s2m_bodies_redress_ex_none")
 
+bool s2m_travel_tpf_busy();
+
 namespace
 {
 using x0::Call;
@@ -75,10 +79,15 @@ using lg::num;
 using lg::tf;
 constexpr x0::Mod MOD = x0::Mod::bodies;
 
-double FL(const char *k, double d)
+double FL_dyn(const char *k, double d)
 {
     return x0::fd(k, d);
 }
+#define FL(k, defv)                                                                                                    \
+    ([]() -> double {                                                                                                  \
+        static const x0::Flag f_{(k), static_cast<double>(defv)};                                                      \
+        return f_.d();                                                                                                 \
+    }())
 std::string FS(const char *k)
 {
     x0::Val v = x0::flag(k);
@@ -139,7 +148,7 @@ void LOG_LVL(uint8_t lv, const std::string &s)
 {
     LOG(static_cast<x0::LogLevel>(lv), s);
 }
-const lg::Ctx C{&FL, &FS, &LOG, &LOG_LVL};
+const lg::Ctx C{&FL_dyn, &FS, &LOG, &LOG_LVL};
 
 std::wstring W(std::string_view s)
 {
@@ -365,6 +374,11 @@ std::vector<Ref> comps(const Ref &o, const wchar_t *cls)
     Ref c = x0::find_path(cls);
     if (!valid(c) || !valid(o))
         return {};
+    if (!x0::class_is_a(c, L"ActorComponent"))
+    {
+        x0::log_everyf(x0::LogLevel::Warn, "bodies.comps_nc", 300.0, "bodies.comps_not_component cls=%ls", cls);
+        return {};
+    }
     Call k(o, L"K2_GetComponentsByClass");
     k.o(L"ComponentClass", c);
     if (!k.run())
@@ -480,7 +494,9 @@ struct Body
     std::vector<Ref> wcomps;
     std::vector<Ref> oldW;
     std::optional<std::string> wstr;
+    std::string pendFam;
     std::optional<std::string> det;
+    std::optional<std::string> art;
     std::optional<std::string> eqStr;
     std::string armorGen;
     std::string armorKey;
@@ -488,6 +504,11 @@ struct Body
     int armorFails = 0;
     std::optional<bool> tgtCrouch;
     int tgtCrouchN = 0;
+    Ref tgtCapFor, tgtMeshFor, tgtPoseFor, tgtPoseMesh;
+    double tgtHh0 = 0, tgtMeshZ = 0, tgtCrAt = 0, tgtCrDz = 0, tgtHitAt = 0, tgtPoseAt = 0;
+    int tgtHitParts = 0, tgtPoseN = 0;
+    bool tgtPoseOk = false;
+    std::vector<uint64_t> tgtHbFor;
     std::optional<double> spawnAt;
     bool hasBefore = false;
     nola::StrSet before;
@@ -509,7 +530,9 @@ struct Body
     bool hidden = false;
     bool closeHide = false;
     bool tgtNoColl = false;
-    Ref abpFor, naFor, uroFor;
+    bool tgtMoved = false;
+    bool tgtSpineLogged = false;
+    Ref abpFor, naFor, uroFor, uroMesh;
     bool uroBool = true;
     uint8_t uroVis = 1;
     std::optional<double> yaw, lastT;
@@ -519,6 +542,7 @@ struct Body
     std::optional<lg::PupPos> pmW;
     bool nsYaw = false;
     bool broken = false;
+    std::optional<double> nullMeshAt;
     nola::StrSet bad;
     std::optional<double> pfH;
     std::string paFace;
@@ -535,7 +559,8 @@ struct Body
     lg::VzScan vzS;
     std::optional<std::string> vzTok;
     lg::AcRx acRx;
-    lg::LhRx lh;
+    lg::LhRx lh, pda;
+    Ref pdaComp;
     std::optional<std::string> hitTok;
     int hitSeq = 0;
     double hitAt = -100;
@@ -548,12 +573,18 @@ struct Body
     std::vector<uint64_t> ladHid;
     Pm pm;
     bool wd = false, wdOut = false, wdGod = false;
+    bool wdPromptReady = false, wdHealed = false, wdBarkMuted = false;
+    double wdBaseHoldSecs = 0.0, wdHealUntil = 0.0;
+    Ref whc;
+    bool revAnim = false;
+    double revUntil = 0.0;
+    Ref revMon, injComp, injMon;
     bool sleepAnim = false, sleepFail = false;
     Ref sleepMon;
     Ref wdFor;
     int wdTry = 0;
     double wdAt = 0, wwAt = 0;
-    double wdNext = 0, wdLogAt = 0, wdDeadAt = -1;
+    double wdNext = 0, wdLogAt = 0, wdDeadAt = -1, wdBadSince = 0;
     lg::WdWatch ww;
     double wsnap = 0;
     std::string wsock;
@@ -569,7 +600,8 @@ struct Body
     Vec3 rlKL{};
     Rot rlKR{};
     double rlKT0 = -1;
-    std::string wskel, wrlPath;
+    std::string wskel, wrlPath, wrlSlot;
+    Ref wrlMon;
     double wrlT0 = 0, wrlUntil = 0;
     int shSeen = -1, shN = 0;
     KickD shd;
@@ -617,6 +649,8 @@ struct LookE
     std::string path;
     std::vector<std::string> mats;
     bool main = false;
+    Ref sk;
+    std::vector<Ref> matRefs;
 };
 struct Far
 {
@@ -626,6 +660,7 @@ struct Far
     std::optional<std::string> state;
     lg::FarPos fp;
     double retryAt = 0;
+    size_t buildIdx = 0;
 };
 struct Gate
 {
@@ -708,11 +743,13 @@ struct SelfLook
     int emptyRescans = 0;
     std::map<std::string, LastStatics> lastStatics;
     int64_t eqType = -2;
+    uint64_t lastPawn = 0;
 };
 struct Pl
 {
     Body pup, tgt;
     Far far;
+    lg::JgGate jg;
     bool hasCmo = false;
     Cmo cmo;
     lg::NB nb;
@@ -769,6 +806,10 @@ struct St
     bool hasFarLook = false;
     std::vector<LookE> farLook;
     SelfLook self;
+    double eqNextAt = 0;
+    uint64_t eqLastPawn = 0;
+    std::string eqCached;
+    bool wasGateBusy = false;
     std::vector<std::pair<x0::Mod, m01::OwnCheck>> own;
     m01::Ext ext;
 };
@@ -1009,6 +1050,19 @@ void far_hide(Far &F)
         hide_actor(F.actor, true);
     F.hidden = true;
 }
+void pup_smoother_reset(Pl &s, int v)
+{
+    Body &P = s.pup;
+    P.pos = lg::PupPos{};
+    P.pmW.reset();
+    P.lastT.reset();
+    P.yaw.reset();
+    s.far.fp.has = false;
+    s.rvel = lg::RVel{};
+    s.sm = lg::SmStat{};
+    s.nb = lg::NB{};
+    S().ns.k.erase(pup_key(v));
+}
 bool lock_npc_flashlight(uint64_t pawnAddr)
 {
     if (!pawnAddr)
@@ -1155,9 +1209,251 @@ Ref pm_ai(const Body &P)
 
 bool body_remove(Body &B, const char *what);
 
+void destroy_comp_item(const Ref &c)
+{
+    if (x0::is_a(c, L"NiagaraComponent"))
+        x0::call0(c, L"Deactivate");
+    Call(c, L"K2_DestroyComponent").o(L"Object", c).run();
+}
+
+void comp_no_coll(const Ref &c)
+{
+    if (!valid(c))
+        return;
+    if (x0::is_a(c, L"PrimitiveComponent"))
+    {
+        Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run();
+        Call(c, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run();
+    }
+    destroy_comp_item(c);
+}
+
+void pup_pda_clear(Body &B)
+{
+    B.pda = lg::LhRx{};
+    if (B.acSt && lg::pd_is(*B.acSt))
+    {
+        B.acSt.reset();
+        B.acTok.reset();
+        B.acUntil = 0;
+        B.acRel = nullptr;
+    }
+    if (has(B.pdaComp))
+    {
+        comp_no_coll(B.pdaComp);
+        B.pdaComp.reset();
+    }
+}
+
+void pup_inj_clear(Body &B)
+{
+    if (has(B.injComp))
+    {
+        comp_no_coll(B.injComp);
+        B.injComp.reset();
+    }
+    B.injMon.reset();
+}
+
+void pup_rev_stop(Body &B, bool stopMontage = true)
+{
+    if (stopMontage && B.revAnim && valid(B.pawn) && valid(B.revMon))
+    {
+        Ref ai = pm_ai(B);
+        if (valid(ai))
+            Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.2f).o(L"Montage", B.revMon).run();
+    }
+    B.revAnim = false;
+    B.revUntil = 0.0;
+    B.revMon.reset();
+    pup_inj_clear(B);
+}
+
+void pup_mute_bark(Body &B, bool mute)
+{
+    if (!valid(B.pawn))
+    {
+        B.wdBarkMuted = false;
+        return;
+    }
+    if (!mute && !B.wdBarkMuted)
+        return;
+    std::vector<Ref> spks = comps(B.pawn, L"/Script/Stalker2.AkVoiceoverSpeakerComponent");
+    // VoiceoverSpeechComponent is a UObject, not a UActorComponent: K2_GetComponentsByClass AVs on it.
+    for (const Ref &vc : x0::all_of(L"VoiceoverSpeechComponent", 1.5))
+    {
+        Ref spk = pref(vc, "AkVoiceoverSpeakerComponent");
+        if (valid(spk) && ocall(spk, L"GetOwner").same(B.pawn))
+            spks.push_back(spk);
+    }
+    for (const Ref &spk : spks)
+    {
+        if (!valid(spk))
+            continue;
+        if (mute)
+            x0::call0(spk, L"Stop");
+        Call(spk, L"SetOutputBusVolume").f(L"BusVolume", mute ? 0.0f : 1.0f).run();
+    }
+    B.wdBarkMuted = mute;
+}
+
+bool read_whc_hold_seh(const uint8_t *p, float &out)
+{
+    __try
+    {
+        float v = *reinterpret_cast<const float *>(p + 0x250);
+        if (!(v >= 0.05f && v <= 30.0f))
+            return false;
+        out = v;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+bool write_whc_hold_seh(uint8_t *p, float val)
+{
+    __try
+    {
+        float cur = *reinterpret_cast<const float *>(p + 0x250);
+        if (!(cur >= 0.05f && cur <= 30.0f))
+            return false;
+        *reinterpret_cast<float *>(p + 0x250) = val;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+void whc_apply_hold(Body &P, const Ref &whc)
+{
+    if (!valid(whc))
+        return;
+    float base = 0.0f;
+    bool got = x0::prop<float>(whc, "InteractionProgressFillTimeInSeconds", base);
+    if (!got && x0::is_a(whc, L"HoldComponent") && whc.get())
+        got = read_whc_hold_seh(reinterpret_cast<const uint8_t *>(whc.get()), base);
+    if (P.wdBaseHoldSecs <= 0.0 && got && base >= 0.05f && base <= 30.0f)
+        P.wdBaseHoldSecs = (double)base;
+    const double ov = FL("revholdsecs", 0.0);
+    const float want =
+        ov > 0.0 ? std::clamp((float)ov, 0.2f, 15.0f) : (float)(P.wdBaseHoldSecs > 0.0 ? P.wdBaseHoldSecs : 1.0);
+    if (!x0::prop_set<float>(whc, "InteractionProgressFillTimeInSeconds", want) && x0::is_a(whc, L"HoldComponent") &&
+        whc.get())
+        write_whc_hold_seh(reinterpret_cast<uint8_t *>(whc.get()), want);
+}
+
+void pup_wounded_iso(Body &P, bool on)
+{
+    if (!on)
+    {
+        P.wdPromptReady = false;
+        if (valid(P.whc))
+            Call(P.whc, L"SetInteractionActive").b(L"bActive", false).run();
+        if (valid(P.pawn))
+        {
+            for (const char *cn : {"CapsuleComponent", "Mesh"})
+            {
+                Ref pc = pref(P.pawn, cn);
+                if (valid(pc))
+                {
+                    Call(pc, L"SetCollisionEnabled").i(L"NewType", 0).run();
+                    Call(pc, L"SetCollisionResponseToAllChannels").i(L"NewResponse", 0).run();
+                }
+            }
+            no_collision(P.pawn);
+        }
+        P.whc.reset();
+        return;
+    }
+    if (!valid(P.pawn))
+        return;
+    Ref whc = pref(P.pawn, "WoundedHoldComponent");
+    if (!valid(whc))
+        return;
+    P.whc = whc;
+    for (const Ref &ic : comps(P.pawn, L"/Script/Stalker2.InteractionComponent"))
+    {
+        if (valid(ic) && !ic.same(whc))
+            Call(ic, L"SetInteractionActive").b(L"bActive", false).run();
+    }
+    for (const Ref &pc : comps(P.pawn, L"/Script/Engine.PrimitiveComponent"))
+    {
+        if (!valid(pc))
+            continue;
+        Call(pc, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run();
+        Call(pc, L"SetCollisionResponseToAllChannels").i(L"NewResponse", 0).run();
+    }
+    for (const char *cn : {"CapsuleComponent", "Mesh"})
+    {
+        Ref pc = pref(P.pawn, cn);
+        if (valid(pc))
+        {
+            Call(pc, L"SetCollisionEnabled").i(L"NewType", 1).run();
+            Call(pc, L"SetCollisionResponseToChannel").i(L"Channel", 15).i(L"NewResponse", 2).run();
+        }
+    }
+    set_collision(P.pawn, true);
+    whc_apply_hold(P, whc);
+    Call(whc, L"SetInteractionActive").b(L"bActive", true).run();
+    P.wdPromptReady = true;
+}
+
+bool whc_transform_locked(const Body &P, double now)
+{
+    if (!(P.wd || P.wdHealed) || !valid(P.pawn))
+        return false;
+    if (now < P.wdHealUntil)
+        return true;
+    if (valid(P.whc))
+    {
+        Ref cur = pref(P.whc, "CurrentInteractingActor");
+        if (valid(cur))
+            return true;
+    }
+    return false;
+}
+
+void destroy_wcomps(Body &B)
+{
+    for (auto it = B.wcomps.rbegin(); it != B.wcomps.rend(); ++it)
+        if (valid(*it) && (!valid(B.pawn) || ocall(*it, L"GetOwner").same(B.pawn)))
+            destroy_comp_item(*it);
+    for (auto it = B.oldW.rbegin(); it != B.oldW.rend(); ++it)
+        if (valid(*it) && valid(B.pawn) && ocall(*it, L"GetOwner").same(B.pawn))
+            destroy_comp_item(*it);
+    B.wcomps.clear();
+    B.oldW.clear();
+}
+
+void tgt_pose_clear(Body &T, const char *why)
+{
+    if (!T.tgtPoseFor)
+        return;
+    Ref tm = valid(T.pawn) ? pref(T.pawn, "Mesh") : T.tgtPoseMesh;
+    if (valid(tm))
+        Call(tm, L"SetLeaderPoseComponent")
+            .o(L"NewLeaderBoneComponent", Ref{})
+            .b(L"bForceUpdate", true)
+            .b(L"bInFollowerShouldTickPose", true)
+            .run();
+    T.tgtPoseFor.reset();
+    T.tgtPoseMesh.reset();
+    T.tgtPoseOk = false;
+    LOG(std::string("body.target_pose on=0 why=") + why);
+}
+
 void drop_body(Body &B)
 {
     pup_flash_reset(B);
+    pup_pda_clear(B);
+    pup_rev_stop(B, false);
+    pup_wounded_iso(B, false);
+    pup_mute_bark(B, false);
     B.pawn.reset();
     B.path.reset();
     B.setup = false;
@@ -1169,34 +1465,72 @@ void drop_body(Body &B)
     B.rlAmmo = false;
     B.wcomps.clear();
     B.wstr.reset();
+    B.pendFam.clear();
     B.wskel.clear();
     B.wrlPath.clear();
+    B.wrlSlot.clear();
+    B.wrlMon.reset();
     B.wrlUntil = 0;
     B.det.reset();
+    B.art.reset();
+    B.eqStr.reset();
+    B.armorGen.clear();
+    B.armorKey.clear();
+    B.armorTryAt = 0;
+    B.armorFails = 0;
     B.spawnAt.reset();
     B.hasBefore = false;
     B.before.clear();
+    B.pendSeen.clear();
     B.asks = 0;
     B.rounds.reset();
     B.gaveUp = false;
     B.retryAt = 0;
     B.adoptOnly = false;
     B.findAt = 0;
+    B.askedAt.reset();
+    B.hasSx = false;
+    B.force = false;
     B.uid.reset();
     B.hidden = false;
     B.closeHide = false;
     B.tgtNoColl = false;
+    B.tgtCapFor.reset();
+    B.tgtMeshFor.reset();
+    B.tgtPoseFor.reset();
+    B.tgtPoseMesh.reset();
+    B.tgtHh0 = 0;
+    B.tgtMeshZ = 0;
+    B.tgtCrAt = 0;
+    B.tgtCrDz = 0;
+    B.tgtHitAt = 0;
+    B.tgtPoseAt = 0;
+    B.tgtHitParts = 0;
+    B.tgtPoseN = 0;
+    B.tgtPoseOk = false;
+    B.tgtHbFor.clear();
+    B.tgtCrouch.reset();
     B.abpFor.reset();
     B.naFor.reset();
     B.uroFor.reset();
+    B.uroMesh.reset();
+    B.nullMeshAt.reset();
     B.pm = Pm{};
     B.wdFor.reset();
     B.wd = false;
+    B.wdOut = false;
+    B.wdGod = false;
+    B.wdPromptReady = false;
+    B.wdHealed = false;
+    B.wdBaseHoldSecs = 0.0;
+    B.wdHealUntil = 0.0;
+    B.whc.reset();
     B.sleepAnim = false;
     B.sleepFail = false;
     B.sleepMon.reset();
     B.lnFor.reset();
     B.vzMesh.reset();
+    B.kidMesh = 0;
     B.vzOn = false;
     B.vzCur = 0;
     B.yawF.reset();
@@ -1267,7 +1601,11 @@ bool body_gate()
             }
             drop_body(P);
             drop_body(T);
+            P.lastSpawn.reset();
+            T.lastSpawn.reset();
             F.actor.reset();
+            F.main.reset();
+            F.buildIdx = 0;
             F.main.reset();
             F.on = false;
             F.hidden.reset();
@@ -1386,7 +1724,6 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
     {
         if (now < *P.spawnAt)
             return;
-        P.spawnAt = now + 1;
         Ref best;
         bool bdSet = false;
         double bd = 0;
@@ -1432,7 +1769,10 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
             }
             double win = adopt ? FL("pupwin", 60) : 20;
             if (now - P.askedAt.value_or(now) < win)
+            {
+                P.spawnAt = lg::next_spawn_poll(P.askedAt.value_or(now), now);
                 return;
+            }
             P.spawnAt.reset();
             P.hasBefore = false;
             P.before.clear();
@@ -1458,7 +1798,9 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.pos = lg::PupPos{};
         P.yaw.reset();
         P.wstr.reset();
+        P.pendFam.clear();
         P.det.reset();
+        P.art.reset();
         P.eqStr.reset();
         P.armorGen.clear();
         P.armorKey.clear();
@@ -1469,10 +1811,10 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         if (FL("pupwfree", 1) == 1)
             P.oldW.insert(P.oldW.end(), P.wcomps.begin(), P.wcomps.end());
         P.rlAmmo = false;
-        for (const Ref &c : P.oldW)
-            if (valid(c) && ocall(c, L"GetOwner").same(best))
+        for (auto it = P.oldW.rbegin(); it != P.oldW.rend(); ++it)
+            if (valid(*it) && ocall(*it, L"GetOwner").same(best))
             {
-                Call(c, L"K2_DestroyComponent").o(L"Object", c).run();
+                destroy_comp_item(*it);
                 freed++;
             }
         if (freed)
@@ -1480,9 +1822,35 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.oldW.clear();
         P.wcomps.clear();
         P.wskel.clear();
+        P.wrlSlot.clear();
+        P.wrlMon.reset();
         P.wrlUntil = 0;
+        pup_pda_clear(P);
+        pup_rev_stop(P, false);
+        pup_wounded_iso(P, false);
+        pup_mute_bark(P, false);
+        P.wdHealed = false;
+        P.wdHealUntil = 0.0;
+        P.wdBaseHoldSecs = 0.0;
         P.ref.reset();
         P.uid = guid_of(best);
+        P.uroFor.reset();
+        P.uroMesh.reset();
+        P.nullMeshAt.reset();
+        P.tgtCapFor.reset();
+        P.tgtMeshFor.reset();
+        P.tgtPoseFor.reset();
+        P.tgtPoseMesh.reset();
+        P.tgtHh0 = 0;
+        P.tgtMeshZ = 0;
+        P.tgtCrAt = 0;
+        P.tgtCrDz = 0;
+        P.tgtHitAt = 0;
+        P.tgtPoseAt = 0;
+        P.tgtHitParts = 0;
+        P.tgtPoseN = 0;
+        P.tgtPoseOk = false;
+        P.tgtHbFor.clear();
         P.sleepAnim = false;
         P.sleepFail = false;
         P.sleepMon.reset();
@@ -1493,7 +1861,8 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         if (isPup)
         {
             set_loc(best, Vec3{r.x, r.y, r.z});
-            hide_actor(best, false);
+            bool okH = hide_actor(best, false);
+            P.hidden = !okH;
             wake_audio(best);
             bool okC = no_collision(best);
             LOG(fmt("body.puppet_nocoll ok=%d", okC ? 1 : 0));
@@ -1519,6 +1888,7 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.rounds.reset();
         P.gaveUp = false;
         P.retryAt = 0;
+        P.lastSpawn.reset();
     }
     if (other_spawning())
         return;
@@ -1600,8 +1970,8 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
                                .f(L"Roll", 0.f)
                                .run();
     LOG(fmt("body.spawn_req ok=%d kind=%s sid=%s", ok ? 1 : 0, tag, sid));
-    P.spawnAt = now + 1.5;
     P.askedAt = now;
+    P.spawnAt = lg::next_spawn_poll(now, now);
     P.asks++;
     P.gaveUp = false;
 }
@@ -1609,6 +1979,26 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
 std::wstring far_file()
 {
     return x0::bridge_file(L"farlook.txt");
+}
+int far_mesh_prio(const LookE &e)
+{
+    if (e.main)
+        return 0;
+    std::string low = lg::det_lower(e.path);
+    if (low.find("head") != std::string::npos || low.find("face") != std::string::npos ||
+        low.find("hair") != std::string::npos)
+        return 1;
+    if (low.find("helmet") != std::string::npos || low.find("mask") != std::string::npos ||
+        low.find("hood") != std::string::npos)
+        return 2;
+    return 3;
+}
+void far_trim_list(std::vector<LookE> &list)
+{
+    std::stable_sort(list.begin(), list.end(),
+                     [](const LookE &x, const LookE &y) { return far_mesh_prio(x) < far_mesh_prio(y); });
+    if (list.size() > 3)
+        list.resize(3);
 }
 bool far_capture(const Ref &pawn)
 {
@@ -1639,7 +2029,7 @@ bool far_capture(const Ref &pawn)
     }
     if (list.empty())
         return false;
-    std::stable_sort(list.begin(), list.end(), [](const LookE &x, const LookE &y) { return x.main && !y.main; });
+    far_trim_list(list);
     std::string text;
     for (size_t i = 0; i < list.size(); i++)
     {
@@ -1677,57 +2067,78 @@ bool far_load()
     }
     if (list.empty())
         return false;
+    far_trim_list(list);
     s.farLook = list;
     s.hasFarLook = true;
+    return true;
+}
+bool far_build_step(Far &F)
+{
+    St &s = S();
+    size_t cap = std::min<size_t>(s.farLook.size(), 3);
+    if (!valid(F.actor) || F.buildIdx >= cap)
+        return false;
+    LookE &e = s.farLook[F.buildIdx++];
+    if (!valid(e.sk))
+        e.sk = asset(e.path);
+    if (valid(e.sk))
+    {
+        Ref c = add_comp(F.actor, L"/Script/Engine.SkeletalMeshComponent", false);
+        if (valid(c))
+        {
+            Call(c, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", e.sk).b(L"bReinitPose", true).run();
+            if (e.matRefs.size() != e.mats.size())
+                e.matRefs.resize(e.mats.size());
+            for (size_t mi = 0; mi < e.mats.size(); mi++)
+            {
+                if (!valid(e.matRefs[mi]))
+                    e.matRefs[mi] = asset(e.mats[mi]);
+                if (valid(e.matRefs[mi]))
+                    Call(c, L"SetMaterial").i(L"ElementIndex", (int64_t)mi).o(L"Material", e.matRefs[mi]).run();
+            }
+            Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run();
+            x0::prop_set<uint8_t>(c, "VisibilityBasedAnimTickOption", (uint8_t)0);
+            if (!has(F.main))
+                F.main = c;
+            else
+                Call(c, L"SetLeaderPoseComponent")
+                    .o(L"NewLeaderBoneComponent", F.main)
+                    .b(L"bForceUpdate", true)
+                    .b(L"bInFollowerShouldTickPose", true)
+                    .run();
+        }
+    }
+    if (F.buildIdx >= cap)
+    {
+        if (!has(F.main))
+        {
+            destroy_actor(F.actor);
+            F.actor.reset();
+            F.buildIdx = 0;
+            return false;
+        }
+        LOG(fmt("body.farbody_create meshes=%d", (int)cap));
+    }
     return true;
 }
 bool far_build(Far &F, const Vec3 &pos)
 {
     St &s = S();
+    if (s.farLook.empty())
+        return false;
     uint64_t p = s2x_spawn_actor(L"/Script/Engine.Actor", pos.x, pos.y, pos.z, 0, 0, 0);
     Ref a = p ? Ref::addr(p) : Ref{};
     if (!valid(a))
         return false;
-    Ref main;
-    for (const LookE &e : s.farLook)
-    {
-        Ref sk = asset(e.path);
-        if (!valid(sk))
-            continue;
-        Ref c = add_comp(a, L"/Script/Engine.SkeletalMeshComponent", false);
-        if (!valid(c))
-            continue;
-        Call(c, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", sk).b(L"bReinitPose", true).run();
-        for (size_t mi = 0; mi < e.mats.size(); mi++)
-        {
-            Ref m = asset(e.mats[mi]);
-            if (valid(m))
-                Call(c, L"SetMaterial").i(L"ElementIndex", (int64_t)mi).o(L"Material", m).run();
-        }
-        Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run();
-        x0::prop_set<uint8_t>(c, "VisibilityBasedAnimTickOption", (uint8_t)0);
-        if (!has(main))
-            main = c;
-        else
-            Call(c, L"SetLeaderPoseComponent")
-                .o(L"NewLeaderBoneComponent", main)
-                .b(L"bForceUpdate", true)
-                .b(L"bInFollowerShouldTickPose", true)
-                .run();
-    }
-    if (!has(main))
-    {
-        destroy_actor(a);
-        return false;
-    }
     F.actor = a;
-    F.main = main;
+    F.main.reset();
     F.state.reset();
     F.fp.has = false;
-    LOG(fmt("body.farbody_create meshes=%d", (int)s.farLook.size()));
-    return true;
+    F.buildIdx = 0;
+    far_build_step(F);
+    return valid(F.actor);
 }
-void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
+void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now, bool jgHold = false)
 {
     St &g = S();
     Pl &s = V();
@@ -1737,11 +2148,17 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
         if (!g.hasFarLook)
             far_capture(P.pawn);
         pup_flash_clear(P);
+        pup_pda_clear(P);
+        pup_rev_stop(P);
+        pup_wounded_iso(P, false);
+        pup_mute_bark(P, false);
         if (!P.hidden)
         {
             P.hidden = true;
             hide_actor(P.pawn, true);
         }
+        tgt_pose_clear(s.tgt, "far_destroy_pup");
+        destroy_wcomps(P);
         bool dok = false;
         if (P.uid && *P.uid > 0)
             dok = destroy_model(*P.uid);
@@ -1749,25 +2166,17 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
             dok = destroy_actor(P.pawn);
         if (P.path)
             P.bad.insert(*P.path);
-        P.pawn.reset();
-        P.path.reset();
-        P.state.reset();
-        P.pos = lg::PupPos{};
-        P.uid.reset();
-        P.hidden = false;
-        P.closeHide = false;
-        P.sleepAnim = false;
-        P.sleepFail = false;
-        P.sleepMon.reset();
-        P.tgtNoColl = false;
-        publish_keep_uids();
-        P.eqStr.reset();
-        P.armorGen.clear();
-        P.armorKey.clear();
-        P.armorTryAt = 0;
-        P.armorFails = 0;
         LOG(fmt("body.farbody_destroy_pup ok=%d target_kept=%d", dok ? 1 : 0, x0::is_host() ? 1 : 0));
     }
+    else
+    {
+        pup_pda_clear(P);
+        pup_rev_stop(P, false);
+        pup_wounded_iso(P, false);
+        destroy_wcomps(P);
+    }
+    drop_body(P);
+    P.oldW.clear();
     if (!x0::is_host() && has(s.tgt.pawn))
     {
         body_remove(s.tgt, "target");
@@ -1779,24 +2188,24 @@ void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now)
             LOG("body.farbody_load ok=1 file=farlook.txt");
     }
     if (!g.hasFarLook)
-    {
-        if (!body_ok(P) && FL("avatar", 1) == 1 && now - r.recv < 5)
-        {
-            P.force = true;
-            pup_spawn(P, r, lp, now, "Nola_RemotePlayer", 90000, 1e9, "puppet");
-        }
         return;
-    }
     double age = now - r.recv;
     auto life = remote_life();
-    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || any_cine();
+    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || any_cine() || jgHold;
     if (!valid(F.actor))
     {
         F.actor.reset();
+        F.main.reset();
+        F.buildIdx = 0;
         if (away || now < F.retryAt)
             return;
         F.retryAt = now + 5;
         if (!far_build(F, Vec3{r.x, r.y, r.z - 90}))
+            return;
+    }
+    else if (!away && F.buildIdx < std::min<size_t>(g.farLook.size(), 3))
+    {
+        if (!far_build_step(F) && !valid(F.actor))
             return;
     }
     if (away != F.hidden.value_or(false))
@@ -2067,19 +2476,19 @@ void cm_off(Body &P, double now)
 void pup_uro(Body &P)
 {
     bool want = FL("avuro", 1) == 1;
-    bool have = P.uroFor.same(P.pawn);
-    if (want == have)
-        return;
     Ref m = pref(P.pawn, "Mesh");
     if (!valid(m))
         return;
     if (want)
     {
+        if (P.uroFor.same(P.pawn) && P.uroMesh.same(m))
+            return;
         P.uroBool = true;
         P.uroVis = 1;
         x0::prop(m, "bEnableUpdateRateOptimizations", P.uroBool);
         x0::prop(m, "VisibilityBasedAnimTickOption", P.uroVis);
         P.uroFor = P.pawn;
+        P.uroMesh = m;
         bool a = x0::prop_set<bool>(m, "bEnableUpdateRateOptimizations", false);
         bool b = x0::prop_set<uint8_t>(m, "VisibilityBasedAnimTickOption", (uint8_t)0);
         LOG(fmt("body.puppet_uro act=disable uro_from=%d uro_ok=%d vis_from=%d vis_ok=%d", (int)P.uroBool, (int)a,
@@ -2087,9 +2496,15 @@ void pup_uro(Body &P)
     }
     else
     {
-        x0::prop_set<bool>(m, "bEnableUpdateRateOptimizations", P.uroBool);
-        x0::prop_set<uint8_t>(m, "VisibilityBasedAnimTickOption", P.uroVis);
+        if (!P.uroFor.same(P.pawn))
+            return;
+        if (P.uroMesh.same(m))
+        {
+            x0::prop_set<bool>(m, "bEnableUpdateRateOptimizations", P.uroBool);
+            x0::prop_set<uint8_t>(m, "VisibilityBasedAnimTickOption", P.uroVis);
+        }
         P.uroFor.reset();
+        P.uroMesh.reset();
         LOG(fmt("body.puppet_uro act=restore uro=%d vis=%d", (int)P.uroBool, (int)P.uroVis));
     }
 }
@@ -2123,6 +2538,8 @@ void pm_clip_stop(Pm &Q, const Ref &ai)
 {
     if (valid(ai))
     {
+        if (valid(Q.mon) && x0::is_a(Q.mon, L"AnimMontage"))
+            Call(ai, L"Montage_Stop").f(L"InBlendOutTime", (float)FL("pablendout", 0.25)).o(L"Montage", Q.mon).run();
         std::wstring slot = W(x0::fs("pupmvslot", "DefaultSlot"));
         Call(ai, L"StopSlotAnimation")
             .f(L"InBlendOutTime", (float)FL("pablendout", 0.25))
@@ -2208,7 +2625,7 @@ bool wsh_gun_play(Body &P, const char *path, double rate)
     Call pc(P.wcomps[0], L"PlayAnimation");
     pc.o(L"NewAnimToPlay", wq).b(L"bLooping", false);
     bool ok = pc.run();
-    if (ok && std::abs(rate - 1.0) > 1e-3)
+    if (ok)
         Call(P.wcomps[0], L"SetPlayRate").f(L"Rate", (float)rate).run();
     return ok;
 }
@@ -2216,6 +2633,8 @@ void wrl_start(Body &P, const lg::WrlEnt &e, const std::string &tok, const std::
 {
     double now = x0::now();
     P.wrlPath = e.wpn;
+    P.wrlSlot.clear();
+    P.wrlMon.reset();
     P.wrlT0 = now;
     P.wrlUntil = now + e.len / (e.rate > 0 ? e.rate : 1.0);
     bool ok = wrl_play(P, 0);
@@ -2401,11 +2820,6 @@ bool fin_install()
         LOG("body.fin_hook ok=0 why=detour_failed rva=0x96a08");
         return false;
     }
-    x0::hot::on_shutdown([] {
-        g_finShuttingDown.store(true, std::memory_order_release);
-        if (g_finDet && g_finDet->isHooked())
-            g_finDet->unHook();
-    });
     LOG("body.fin_hook ok=1 rva=0x96a08");
     return true;
 }
@@ -2555,12 +2969,12 @@ const ro::Skel *ro_skel(const Ref &mesh)
     sk.bad = false;
     return &sk.k;
 }
-void ro_tick(Body &P, const std::string &rh, bool detBase, const std::string &use, bool isAc)
+void ro_tick(Body &P, const std::string &rh, bool detBase, const std::string &use, bool isAc, bool artBase = false)
 {
     double now = x0::now();
     double dt = P.roAt > 0 ? std::min(0.2, now - P.roAt) : 0;
     P.roAt = now;
-    std::vector<std::string> want = ro::fams(C, rh, P.det.has_value(), use, isAc, detBase);
+    std::vector<std::string> want = ro::fams(C, rh, P.det.has_value(), use, isAc, detBase, P.art.has_value(), artBase);
     std::string sf;
     std::string samp = FS("parosamp");
     if (ro::samp_clip(samp))
@@ -2588,7 +3002,7 @@ void ro_tick(Body &P, const std::string &rh, bool detBase, const std::string &us
                 continue;
             auto ci = g_roCap.find(f);
             std::vector<ro::Tgt> t = ro::targets(*sk, f, ci != g_roCap.end() ? &ci->second : nullptr, cm);
-            if (ro::item_free(C, f, P.det.has_value()))
+            if (ro::item_free(C, f, P.det.has_value() && !P.art.has_value()))
                 ro::drop_bone(t, sk->idx("jnt_item"));
             for (auto &x : t)
                 x.w = a;
@@ -2678,12 +3092,230 @@ void lad_hide(Body &P, bool on)
     P.ladHid = now;
 }
 void sh_diag(Body &P, bool start);
+void rl_hand(Body &P);
+void pup_pda_prop(Body &P, bool show)
+{
+    if (!show || !valid(P.pawn))
+    {
+        if (has(P.pdaComp))
+        {
+            comp_no_coll(P.pdaComp);
+            P.pdaComp.reset();
+        }
+        return;
+    }
+    if (valid(P.pdaComp))
+        return;
+    Ref mesh = pref(P.pawn, "Mesh");
+    Ref pa = asset("/Game/_STALKER2/SkeletalMeshes/item/pda/tp/SK_pda_tp.SK_pda_tp");
+    if (!valid(mesh) || !valid(pa))
+        return;
+    Ref pc = add_comp(P.pawn, L"/Script/Engine.SkeletalMeshComponent", true);
+    if (!valid(pc))
+        return;
+    Call(pc, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", pa).b(L"bReinitPose", true).run();
+    Call(pc, L"SetCollisionEnabled").i(L"NewType", 0).run();
+    Call(pc, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run();
+    attach(pc, mesh, "jnt_item");
+    P.pdaComp = pc;
+}
+struct RevTarget
+{
+    int view = -1;
+    Vec3 pos{};
+    bool found = false;
+};
+RevTarget pup_rev_closest(const Body &P, const Vec3 &pp, double maxDistCm)
+{
+    RevTarget out;
+    double bestD2 = maxDistCm * maxDistCm;
+    auto consider = [&](int view, const Ref &pawn) {
+        Vec3 tp{};
+        if (!loc(pawn, tp))
+            return;
+        double d2 = (tp.x - pp.x) * (tp.x - pp.x) + (tp.y - pp.y) * (tp.y - pp.y);
+        if (d2 > 1.0 && (!out.found ? d2 <= bestD2 : d2 < bestD2))
+        {
+            bestD2 = d2;
+            out.view = view;
+            out.pos = tp;
+            out.found = true;
+        }
+    };
+    if (s2m::damage::local_downed())
+    {
+        Ref lp = local_pawn();
+        if (valid(lp))
+            consider(-1, lp);
+    }
+    for (int v = 0; v < x0::kMaxClients; ++v)
+    {
+        const Body &D = S().pl[v].pup;
+        if (&D == &P || !D.wd || D.wdHealed || !valid(D.pawn))
+            continue;
+        consider(v, D.pawn);
+    }
+    return out;
+}
+void pup_rev_face(Body &P)
+{
+    if (!valid(P.pawn))
+        return;
+    Vec3 pp{};
+    if (!loc(P.pawn, pp))
+        return;
+    RevTarget tgt = pup_rev_closest(P, pp, 400.0);
+    if (tgt.found)
+        set_yaw(P.pawn, lg::datan2(tgt.pos.y - pp.y, tgt.pos.x - pp.x));
+}
+void pup_rev_start(Body &P, Pm &Q, const Ref &ai, double now)
+{
+    pm_clip_stop(Q, ai);
+    P.lh = lg::LhRx{};
+    pup_pda_clear(P);
+    P.acSt.reset();
+    P.acTok.reset();
+    P.acUntil = 0;
+    P.acRel = nullptr;
+    pa_overlay(Q, ai, {});
+    pup_rev_stop(P, true);
+    P.revAnim = true;
+    P.revUntil = now + 6.3;
+    lad_hide(P, true);
+    pup_rev_face(P);
+    Vec3 pp{};
+    if (loc(P.pawn, pp))
+    {
+        RevTarget tgt = pup_rev_closest(P, pp, 300.0);
+        if (tgt.found && tgt.view >= 0)
+        {
+            Body &D = S().pl[tgt.view].pup;
+            D.wdHealed = true;
+            D.wdHealUntil = now + 6.3;
+            pup_wounded_iso(D, false);
+            pup_mute_bark(D, true);
+            Call(D.pawn, L"WakeUpWounded").b(L"bHeal", true).run();
+        }
+    }
+    static constexpr std::string_view kRevMon =
+        "/Game/_STALKER2/Animations/Characters/AnimSequences/ar/common/knock/MG_tp_bh_ca_wounded_give_heal."
+        "MG_tp_bh_ca_wounded_give_heal";
+    Ref mon = seq_asset(kRevMon);
+    bool mok = false;
+    if (valid(mon) && valid(ai))
+    {
+        Call play(ai, L"Montage_Play");
+        play.o(L"MontageToPlay", mon)
+            .f(L"InPlayRate", 1.0f)
+            .i(L"ReturnValueType", 0)
+            .f(L"InTimeToStartMontageAt", 0.0f)
+            .b(L"bStopAllMontages", true);
+        mok = play.run() && play.rf() > 0.0f;
+        if (mok)
+            P.revMon = mon;
+    }
+    bool iok = false;
+    Ref mesh = pref(P.pawn, "Mesh");
+    Ref injMesh = asset("/Game/_STALKER2/SkeletalMeshes/item/injector/fp/SK_injector.SK_injector");
+    static constexpr std::string_view kInjMon =
+        "/Game/_STALKER2/Animations/item/Injector/tp/AnimSequences/MG_injector_tp_bh_ca_wounded_give_heal."
+        "MG_injector_tp_bh_ca_wounded_give_heal";
+    if (valid(mesh) && valid(injMesh))
+    {
+        Ref ic = add_comp(P.pawn, L"/Script/Engine.SkeletalMeshComponent", true);
+        if (valid(ic))
+        {
+            Call(ic, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", injMesh).b(L"bReinitPose", true).run();
+            Call(ic, L"SetCollisionEnabled").i(L"NewType", 0).run();
+            Call(ic, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run();
+            attach(ic, mesh, "jnt_r_hand");
+            P.injComp = ic;
+            Ref imon = seq_asset(kInjMon);
+            if (valid(imon))
+            {
+                Ref iai = ocall(ic, L"GetAnimInstance");
+                if (valid(iai))
+                {
+                    Call ip(iai, L"Montage_Play");
+                    ip.o(L"MontageToPlay", imon)
+                        .f(L"InPlayRate", 1.0f)
+                        .i(L"ReturnValueType", 0)
+                        .f(L"InTimeToStartMontageAt", 0.0f)
+                        .b(L"bStopAllMontages", true);
+                    iok = ip.run() && ip.rf() > 0.0f;
+                }
+                if (!iok)
+                    iok = Call(ic, L"PlayAnimation").o(L"NewAnimToPlay", imon).b(L"bLooping", false).run();
+                if (iok)
+                    P.injMon = imon;
+            }
+        }
+    }
+    LOG(fmt("body.puppet_rev_anim ok=%d inj=%d", mok ? 1 : 0, iok ? 1 : 0));
+}
+void pup_rev_tick(Body &P, double now)
+{
+    if (!P.revAnim)
+        return;
+    if (!valid(P.pawn) || P.hidden || P.wd || P.sleepAnim || now >= P.revUntil)
+    {
+        pup_rev_stop(P, true);
+        lad_hide(P, P.pda.ph != 0);
+        return;
+    }
+    pup_rev_face(P);
+    if (valid(P.revMon) && now - (P.revUntil - 6.3) > 0.25)
+    {
+        Ref ai = pm_ai(P);
+        Call isP(ai, L"Montage_IsPlaying");
+        isP.o(L"Montage", P.revMon);
+        if (valid(ai) && isP.run() && !isP.rb())
+        {
+            pup_rev_stop(P, false);
+            lad_hide(P, P.pda.ph != 0);
+        }
+    }
+}
 double lh_clip(const char *st, const std::string &fam, double def)
 {
     const lg::PaEnt *e = lg::ac_ent(st, fam);
     Ref q = e ? pa_asset(e->rel) : Ref{};
     float len = 0;
     return valid(q) && fcall(q, L"GetPlayLength", len) && len > 0.1f ? (double)len : def;
+}
+bool pa_play_anim(const Ref &ai, const Ref &q, const std::string &slotName, float bi, float bo, float rate,
+                  int loopCount, Ref &outMon, bool stopAll = false)
+{
+    outMon.reset();
+    if (!(valid(ai) && valid(q)))
+        return false;
+    if (x0::is_a(q, L"AnimMontage"))
+    {
+        Call mc(ai, L"Montage_Play");
+        mc.o(L"MontageToPlay", q)
+            .f(L"InPlayRate", rate)
+            .i(L"ReturnValueType", 0)
+            .f(L"InTimeToStartMontageAt", 0.0f)
+            .b(L"bStopAllMontages", stopAll);
+        if (!mc.run() || mc.rf() <= 0.0f)
+            return false;
+        outMon = q;
+        return true;
+    }
+    std::wstring sw = W(slotName);
+    Call c(ai, L"PlaySlotAnimationAsDynamicMontage");
+    c.o(L"Asset", q)
+        .n(L"SlotNodeName", sw.c_str())
+        .f(L"BlendInTime", bi)
+        .f(L"BlendOutTime", bo)
+        .f(L"InPlayRate", rate)
+        .i(L"LoopCount", loopCount)
+        .f(L"BlendOutTriggerTime", -1.0f)
+        .f(L"InTimeToStartMontageAt", 0.0f);
+    if (!c.run())
+        return false;
+    outMon = c.ro();
+    return valid(outMon);
 }
 void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy, const lg::RSnap &r)
 {
@@ -2694,7 +3326,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     auto turn = lg::yaw_hold_turn(C, P.yh, lg::pa_turn_now(Q.pa, now));
     lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
     std::string sec = lg::pa_sector(r.yaw, vx, vy, speed);
-    std::string fam = lg::pa_famc(C, P.wstr.value_or(""));
+    std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : (!P.pendFam.empty() ? P.pendFam : std::string("bh"));
     auto pk = lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", lg::pa_aim_mv(C, mv.a, fam, speed), mv.f && *mv.f == "1",
                           turn, lg::mv_ladder(mv));
     std::string st = lg::pa_pistol_run(C, pk.first, sec, speed, fam);
@@ -2714,27 +3346,30 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         Ref aq = ae ? pa_asset(ae->rel) : Ref{};
         if (valid(aq))
         {
-            std::wstring hs = W(x0::fs("pahitslot", "ContextualSlot"));
-            Call hc(ai, L"PlaySlotAnimationAsDynamicMontage");
-            hc.o(L"Asset", aq)
-                .n(L"SlotNodeName", hs.c_str())
-                .f(L"BlendInTime", (float)FL("pahitbi", 0.1))
-                .f(L"BlendOutTime", (float)FL("pahitbo", 0.3))
-                .f(L"InPlayRate", 1.0f)
-                .i(L"LoopCount", 1)
-                .f(L"BlendOutTriggerTime", -1.0f)
-                .f(L"InTimeToStartMontageAt", 0.0f);
-            bool hok = hc.run();
+            std::string hslot = x0::fs("pahitslot", "ContextualSlot");
+            Ref hmon;
+            bool hok = pa_play_anim(ai, aq, hslot, (float)FL("pahitbi", 0.1), (float)FL("pahitbo", 0.3), 1.0f, 1, hmon);
+            if (hok)
+                Q.ov.erase(hslot);
             LOG(fmt("body.anim_hit ok=%d tok=%s fam=%s slot=%s clip=%s mon=%d", hok ? 1 : 0, atok->c_str(), fam.c_str(),
-                    x0::fs("pahitslot", "ContextualSlot").c_str(), lg::leaf_of(ae->rel, '/').c_str(),
-                    (hok && valid(hc.ro())) ? 1 : 0));
+                    hslot.c_str(), lg::leaf_of(ae->rel, '/').c_str(), valid(hmon) ? 1 : 0));
         }
         else
             LOG(fmt("body.anim_hit ok=0 why=no_clip tok=%s fam=%s", atok->c_str(), fam.c_str()));
         id.reset();
     }
+    if (id && *id == "rv")
+    {
+        pup_rev_start(P, Q, ai, now);
+        return;
+    }
     if (id && *id == "lh")
     {
+        if (P.pda.ph)
+        {
+            LOG(fmt("body.anim_pda_cut pda_tok=%s by_tok=%s", P.pda.tok.c_str(), atok.value_or("unknown").c_str()));
+            pup_pda_clear(P);
+        }
         double il = lh_clip("acli", fam, 2.4);
         lg::lh_go(P.lh, atok.value_or(""), now, lg::lh_len(C, il));
         LOG(fmt("body.anim_loot_start tok=%s intro_s=%.2f fam=%s", atok->c_str(), il, fam.c_str()));
@@ -2744,6 +3379,18 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     {
         LOG(fmt("body.anim_loot_cut loot_tok=%s by_tok=%s", P.lh.tok.c_str(), atok.value_or("unknown").c_str()));
         P.lh = lg::LhRx{};
+    }
+    if (id && *id == "pd")
+    {
+        double il = lh_clip("acpi", fam, 3.07);
+        lg::lh_go(P.pda, atok.value_or(""), now, lg::lh_len(C, il));
+        LOG(fmt("body.anim_pda_start tok=%s intro_s=%.2f fam=%s", atok->c_str(), il, fam.c_str()));
+        id.reset();
+    }
+    else if (id && P.pda.ph)
+    {
+        LOG(fmt("body.anim_pda_cut pda_tok=%s by_tok=%s", P.pda.tok.c_str(), atok.value_or("unknown").c_str()));
+        pup_pda_clear(P);
     }
     const lg::WrlEnt *we = id ? lg::wrl_pick(C, *id, P.wskel) : nullptr;
     if (we)
@@ -2767,20 +3414,16 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         if (valid(lq) && (ms || lg::ac_layer(C, hasAt ? (int)at : 0)))
         {
             std::string ls = ms ? x0::fs("pwrlslot", "FullBody") : x0::fs("paaddslot", "ContextualSlot");
-            std::wstring lw = W(ls);
-            Call lc(ai, L"PlaySlotAnimationAsDynamicMontage");
-            lc.o(L"Asset", lq)
-                .n(L"SlotNodeName", lw.c_str())
-                .f(L"BlendInTime", (float)FL("paaddbi", 0.2))
-                .f(L"BlendOutTime", (float)FL("paaddbo", 0.25))
-                .f(L"InPlayRate", 1.0f)
-                .i(L"LoopCount", 1)
-                .f(L"BlendOutTriggerTime", -1.0f)
-                .f(L"InTimeToStartMontageAt", 0.0f);
-            bool lok = lc.run();
+            Ref lmon;
+            bool lok = pa_play_anim(ai, lq, ls, (float)FL("paaddbi", 0.2), (float)FL("paaddbo", 0.25), 1.0f, 1, lmon);
+            if (lok && *id == "rl")
+            {
+                P.wrlSlot = ls;
+                if (valid(lmon) && x0::is_a(lmon, L"AnimMontage"))
+                    P.wrlMon = lmon;
+            }
             LOG(fmt("body.anim_act_add ok=%d tok=%s id=ac%s fam=%s add_type=%d slot=%s clip=%s mon=%d", lok ? 1 : 0,
-                    atok->c_str(), id->c_str(), fam.c_str(), (int)at, ls.c_str(), lname.c_str(),
-                    (lok && valid(lc.ro())) ? 1 : 0));
+                    atok->c_str(), id->c_str(), fam.c_str(), (int)at, ls.c_str(), lname.c_str(), valid(lmon) ? 1 : 0));
             id.reset();
         }
     }
@@ -2843,6 +3486,33 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
             }
         }
     }
+    if (P.pda.ph)
+    {
+        int ph0 = P.pda.ph;
+        const char *why = lg::lh_rx(C, P.pda, mv.act, now - r.recv, now, lg::lh_len(C, lh_clip("acpo", fam, 3.23)));
+        const char *ps = lg::pd_st(P.pda.ph);
+        if (ps && !lg::pa_ac_live(C, ps, fam, *Q.pa.st))
+        {
+            why = "ladder_or_fall";
+            P.pda.ph = 0;
+            ps = nullptr;
+        }
+        if (why)
+            LOG(fmt("body.anim_pda_phase tok=%s from=%d to=%d why=%s dt_s=%.1f", P.pda.tok.c_str(), ph0, P.pda.ph,
+                    lf_quote(why).c_str(), now - P.pda.t0));
+        if (ps)
+        {
+            P.acSt = std::string(ps);
+            P.acTok = P.pda.tok;
+            P.acUntil = P.pda.ph == 2 ? now + 1 : P.pda.until;
+            P.acRel = nullptr;
+        }
+        else
+        {
+            pup_pda_clear(P);
+        }
+    }
+    pup_pda_prop(P, P.pda.ph == 1 || P.pda.ph == 2);
     if (P.acSt && !lg::pa_ac_live(C, *P.acSt, fam, *Q.pa.st))
     {
         P.acSt.reset();
@@ -2863,29 +3533,50 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     }
     else
         P.lad = lg::LadSt{};
-    lad_hide(P, lad && FL("paladhide", 1) == 1);
+    lad_hide(P, (lad && FL("paladhide", 1) == 1) || (P.pda.ph != 0) || P.revAnim);
     bool shNew = lg::wsh_new(P.shSeen, g_shN[g_cv]);
     sh_diag(P, shNew);
     if (shNew && FL("pashoot", 1) == 1)
     {
         const lg::WshEnt *se = lg::wsh_pick(C, P.wskel, fam);
+        if (se && FL("pashcancel", 1) == 1 && !lad && (!isAc || *P.acSt == "acrl") &&
+            (now < P.wrlUntil || (P.acSt && *P.acSt == "acrl")))
+        {
+            P.wrlUntil = 0;
+            P.wrlAdd = false;
+            if (!P.wrlSlot.empty())
+            {
+                std::wstring rslot = W(P.wrlSlot);
+                Call(ai, L"StopSlotAnimation").f(L"InBlendOutTime", 0.1f).n(L"SlotNodeName", rslot.c_str()).run();
+                P.wrlSlot.clear();
+            }
+            if (valid(P.wrlMon))
+            {
+                Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", P.wrlMon).run();
+                P.wrlMon.reset();
+            }
+            if (P.acSt && *P.acSt == "acrl")
+            {
+                P.acSt.reset();
+                P.acTok.reset();
+                P.acUntil = 0;
+                P.acRel = nullptr;
+            }
+            use = lg::pa_use(lg::pa_rl_base(C, *Q.pa.st, false), P.eqSt, P.eqUntil, P.acSt, P.acUntil, now);
+            isAc = P.acSt && use == *P.acSt;
+            P.rlWant = lg::w_rl_hand(C, P.acSt, isAc, fam);
+            if (!P.wcomps.empty() && valid(P.wcomps[0]))
+                rl_hand(P);
+        }
         bool go = se && lg::wsh_go(now, P.wrlUntil, isAc, lad);
         Ref sq = go ? seq_asset(se->chr) : Ref{};
         bool sok = false, gok = false;
         double srate = (se && se->rate > 0 ? se->rate : 1.0) * FL("pashrk", 1.0);
         if (valid(sq))
         {
-            std::wstring sw = W(x0::fs("pashslot", "FullBody"));
-            Call sc(ai, L"PlaySlotAnimationAsDynamicMontage");
-            sc.o(L"Asset", sq)
-                .n(L"SlotNodeName", sw.c_str())
-                .f(L"BlendInTime", (float)lg::wsh_blend(C, "pashbi", se->bi))
-                .f(L"BlendOutTime", (float)lg::wsh_blend(C, "pashbo", se->bo))
-                .f(L"InPlayRate", (float)srate)
-                .i(L"LoopCount", 1)
-                .f(L"BlendOutTriggerTime", -1.0f)
-                .f(L"InTimeToStartMontageAt", 0.0f);
-            sok = sc.run() && valid(sc.ro());
+            Ref smon;
+            sok = pa_play_anim(ai, sq, x0::fs("pashslot", "FullBody"), (float)lg::wsh_blend(C, "pashbi", se->bi),
+                               (float)lg::wsh_blend(C, "pashbo", se->bo), (float)srate, 1, smon);
         }
         const char *gp = go ? lg::wsh_gun(C, se, P.wskel) : nullptr;
         if (gp)
@@ -2903,12 +3594,34 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     Ref q;
     P.rlWant = lg::w_rl_hand(C, P.acSt, isAc, fam);
     std::optional<lg::ClipPick> pick;
-    if (const lg::PaEnt *de = isAc ? nullptr : lg::pa_det(C, use, P.det))
+    if (const lg::PaEnt *ae = isAc ? nullptr : lg::pa_art(C, use, P.art))
     {
-        q = pa_asset(de->rel);
+        q = pa_asset(ae->rel);
+        if (!valid(q))
+        {
+            for (const auto &de : lg::kPaDet)
+            {
+                if (std::strcmp(de.fam, "echo") == 0)
+                {
+                    q = pa_asset(de.rel);
+                    if (valid(q))
+                    {
+                        ae = &de;
+                        break;
+                    }
+                }
+            }
+        }
         if (valid(q))
-            pick = lg::ClipPick{de, de->st};
+            pick = lg::ClipPick{ae, ae->st};
     }
+    if (!pick)
+        if (const lg::PaEnt *de = isAc ? nullptr : lg::pa_det(C, use, P.det))
+        {
+            q = pa_asset(de->rel);
+            if (valid(q))
+                pick = lg::ClipPick{de, de->st};
+        }
     static lg::PaEnt sEnt{"samp", "any", "", 0.0, false};
     if (const char *sc = ro::samp_clip(FS("parosamp")))
     {
@@ -2934,11 +3647,16 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
             pick = lg::ClipPick{&rEnt, use};
         }
     }
+    const bool bhHeld =
+        P.det.has_value() || P.art.has_value() || (P.pda.ph != 0) || !ro::rh_fam(P.wstr.value_or("")).empty();
     if (!pick)
-        pick = lg::pa_clip(C, use, fam, [&](const lg::PaEnt &e) {
-            q = pa_asset(e.rel);
-            return valid(q);
-        });
+        pick = lg::pa_clip(
+            C, use, fam,
+            [&](const lg::PaEnt &e) {
+                q = pa_asset(e.rel);
+                return valid(q);
+            },
+            bhHeld);
     if (!pick && isAc)
     {
         P.acSt.reset();
@@ -2947,10 +3665,13 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         P.acRel = nullptr;
         isAc = false;
         use = lg::pa_use(*Q.pa.st, P.eqSt, P.eqUntil, P.acSt, P.acUntil, now);
-        pick = lg::pa_clip(C, use, fam, [&](const lg::PaEnt &e) {
-            q = pa_asset(e.rel);
-            return valid(q);
-        });
+        pick = lg::pa_clip(
+            C, use, fam,
+            [&](const lg::PaEnt &e) {
+                q = pa_asset(e.rel);
+                return valid(q);
+            },
+            bhHeld);
     }
     if (!pick)
     {
@@ -2960,8 +3681,10 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         return;
     }
     const lg::PaEnt &e = *pick->e;
-    pa_overlay(Q, ai, lg::pa_ov(C, use, fam, P.det, isAc, pick->st == "dtidle"));
-    ro_tick(P, ro::rh_fam(P.wstr.value_or("")), pick->st == "dtidle", use, isAc);
+    const bool artBase = P.art.has_value() && (pick->st == "artidle" || pick->st == "dtidle");
+    const bool detBase = !P.art.has_value() && pick->st == "dtidle";
+    pa_overlay(Q, ai, lg::pa_ov(C, use, fam, P.det, isAc, detBase, P.art.has_value()));
+    ro_tick(P, ro::rh_fam(P.wstr.value_or("")), detBase, use, isAc, artBase);
     double rate = lg::pa_rate(C, e, speed);
     if (isAc)
         rate = 1.0;
@@ -2971,20 +3694,14 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     uint64_t aa = ai.address();
     if (!Q.clip || ck != *Q.clip || aa != Q.clipAI || (!isAc && !valid(Q.mon)))
     {
-        std::wstring slot = W(x0::fs("pupmvslot", "DefaultSlot"));
-        Call c(ai, L"PlaySlotAnimationAsDynamicMontage");
-        c.o(L"Asset", q)
-            .n(L"SlotNodeName", slot.c_str())
-            .f(L"BlendInTime", (float)(lad ? FL("paladbi", 0.1) : FL("pablendin", 0.2)))
-            .f(L"BlendOutTime", (float)FL("pablendout", 0.25))
-            .f(L"InPlayRate", (float)rate)
-            .i(L"LoopCount", isAc && !lg::ac_loop(use) ? 1 : 100000)
-            .f(L"BlendOutTriggerTime", -1.0f)
-            .f(L"InTimeToStartMontageAt", 0.0f);
-        bool ok = c.run();
-        Ref mon = ok ? c.ro() : Ref{};
+        if (aa == Q.clipAI && valid(Q.mon) && x0::is_a(Q.mon, L"AnimMontage"))
+            Call(ai, L"Montage_Stop").f(L"InBlendOutTime", (float)FL("pablendout", 0.25)).o(L"Montage", Q.mon).run();
+        Ref mon;
+        bool ok = pa_play_anim(ai, q, x0::fs("pupmvslot", "DefaultSlot"),
+                               (float)(lad ? FL("paladbi", 0.1) : FL("pablendin", 0.2)), (float)FL("pablendout", 0.25),
+                               (float)rate, isAc && !lg::ac_loop(use) ? 1 : 100000, mon);
         Q.clipN++;
-        if (!(ok && valid(mon)))
+        if (!ok && !x0::is_a(q, L"AnimMontage"))
             Q.clipBad++;
         if (Q.clipN <= 30 || Q.clipN % 50 == 0 || Q.clipBad == 5)
         {
@@ -3661,23 +4378,39 @@ void pup_move(Body &P, double vx, double vy, double speed, double now, const lg:
         s.pmVelLog = true;
         LOG(fmt("body.pupmove_vel mode=%d fallback=mover", (int)mv));
     }
-    bool nsOn = ns_pup(P, &r, now);
-    if (nsOn)
+    const bool locked = whc_transform_locked(P, now);
+    if (locked)
+    {
+        auto it = S().ns.k.find(pup_key(g_cv));
+        if (it != S().ns.k.end() && valid(it->second.pmc))
+            ns_stop(it->second);
         P.pmW.reset();
+    }
     else
     {
-        set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z});
-        P.pmW = P.pos;
+        bool nsOn = ns_pup(P, &r, now);
+        if (nsOn)
+            P.pmW.reset();
+        else
+        {
+            set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z});
+            P.pmW = P.pos;
+        }
+        if (!P.nsYaw && P.yaw && !yaw_frame(P, now) && !P.revAnim)
+            set_yaw(P.pawn, *P.yaw);
     }
-    if (!P.nsYaw && P.yaw && !yaw_frame(P, now))
-        set_yaw(P.pawn, *P.yaw);
     pa_lean(P, now);
-    if (clips && valid(ai) && !P.wd && !P.sleepAnim)
+    if (P.revAnim)
+    {
+        pup_rev_tick(P, now);
+        lad_hide(P, P.revAnim || (P.pda.ph != 0));
+    }
+    if (clips && valid(ai) && !P.wd && !P.sleepAnim && !P.revAnim)
     {
         if (FL("pupanim", 0) == 1)
             pa_clips(P, Q, ai, speed, vx, vy, r);
     }
-    else if (Q.clip && !P.sleepAnim)
+    else if (Q.clip && !P.sleepAnim && !P.revAnim)
         pm_clip_stop(Q, ai);
 }
 
@@ -3687,9 +4420,14 @@ bool pup_recycle(const char *why)
     if (!has(P.pawn))
         return false;
     pup_flash_clear(P);
+    pup_pda_clear(P);
+    pup_rev_stop(P);
+    pup_wounded_iso(P, false);
+    pup_mute_bark(P, false);
     std::string how = "already_invalid", name = "unknown";
     bool ok = true;
     double now = x0::now();
+    tgt_pose_clear(V().tgt, "pup_recycle");
     if (valid(P.pawn) && (!P.path || sfull(P.pawn) == *P.path))
     {
         name = x0::obj_name(P.pawn);
@@ -3723,7 +4461,20 @@ bool pup_recycle(const char *why)
     P.tgtNoColl = false;
     P.abpFor.reset();
     P.naFor.reset();
+    P.uroFor.reset();
+    P.uroMesh.reset();
+    P.nullMeshAt.reset();
     P.uid.reset();
+    P.wrlSlot.clear();
+    P.wrlMon.reset();
+    P.wd = false;
+    P.wdOut = false;
+    P.wdGod = false;
+    P.wdPromptReady = false;
+    P.wdHealed = false;
+    P.wdBaseHoldSecs = 0.0;
+    P.wdHealUntil = 0.0;
+    P.whc.reset();
     P.sleepAnim = false;
     P.sleepFail = false;
     P.sleepMon.reset();
@@ -3834,7 +4585,7 @@ void rl_hand(Body &P)
         P.wsComp = wc.address();
         P.wsHand = false;
     }
-    std::string fam = lg::pa_famc(C, P.wstr.value_or(""));
+    std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : (!P.pendFam.empty() ? P.pendFam : std::string("bh"));
     bool live = x0::now() < P.wrlUntil;
     bool stk = lg::w_rl_stock(C, live, fam);
     bool ar = !stk && lg::w_rl_ar(C, fam, live);
@@ -4077,6 +4828,7 @@ void knife_place(Body &P)
 }
 void pup_gun(Body &P, const std::string &x1);
 void pup_det(Body &P, const std::string &det);
+void pup_art(Body &P, const std::string &spec);
 bool rd_sock(const Ref &c, const char *s, Vec3 &v)
 {
     std::wstring w = W(s);
@@ -4272,7 +5024,7 @@ void rl_ammo(Body &P)
 {
     double now = x0::now();
     bool live = now < P.wrlUntil && !P.wcomps.empty() && valid(P.wcomps[0]);
-    std::string fam = lg::pa_famc(C, P.wstr.value_or(""));
+    std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : (!P.pendFam.empty() ? P.pendFam : std::string("bh"));
     bool rifle = live && !fam.empty() && fam != "pt";
     bool wantAmmo = rifle && FL("pwrlammo", 0) == 1 && FL("pupammo", 1) == 1;
     if (wantAmmo != P.rlAmmo)
@@ -4310,13 +5062,24 @@ void pup_weapon(Body &P)
     size_t h = x1.find('#');
     if (h != std::string::npos)
         x1 = x1.substr(0, h);
-    if (x1.compare(0, 3, "W2~") == 0)
+    std::string wHash, wFam;
+    if (lg::w2_parse(x1, wHash, wFam))
     {
+        P.pendFam = wFam;
         std::string t;
-        x1 = x0::look_get(x1.substr(3), t) ? t : std::string();
+        x1 = x0::look_get(wHash, t) ? t : std::string();
+        if (!x1.empty())
+            P.pendFam.clear();
+    }
+    else if (x1.compare(0, 3, "W1~") == 0)
+    {
+        P.pendFam.clear();
     }
     if (FL("pupweapon", 1) != 1)
+    {
         x1 = "W1~~";
+        P.pendFam.clear();
+    }
     if (x1.empty() || (P.wstr && x1 == *P.wstr))
         return;
     double wnow = x0::now();
@@ -4336,22 +5099,133 @@ void pup_weapon(Body &P)
         }
     }
     P.wstr = x1;
-    for (const Ref &c : P.wcomps)
-        if (valid(c))
-            Call(c, L"K2_DestroyComponent").o(L"Object", c).run();
+    for (auto it = P.wcomps.rbegin(); it != P.wcomps.rend(); ++it)
+        if (valid(*it))
+            destroy_comp_item(*it);
     P.wcomps.clear();
     P.rlAmmo = false;
+    std::string art;
+    bool hasArt = lg::w_art(x1, art) && FL("paart", 1) == 1;
+    if (hasArt)
+        P.art = art;
+    else
+        P.art.reset();
     std::string det;
     bool hasDet = lg::w_det(x1, det) && FL("padet", 1) == 1;
-    if (hasDet)
+    if (hasDet && !hasArt)
         P.det = det;
     else
         P.det.reset();
     pup_gun(P, x1);
     if (wnow < P.wrlUntil)
         wrl_play(P, wnow - P.wrlT0);
-    if (hasDet)
+    if (hasArt)
+        pup_art(P, art);
+    else if (hasDet)
         pup_det(P, det);
+}
+
+void pup_art(Body &P, const std::string &spec)
+{
+    lg::ArtVis vis = lg::art_decode(spec);
+    if (vis.meshes.empty() && vis.vfx.empty())
+        return;
+    Ref mesh = pref(P.pawn, "Mesh");
+    if (!valid(mesh))
+        return;
+    std::string sock = FS("paartsock");
+    if (sock.empty() || sock == "nil")
+        sock = "jnt_item";
+    bool hasSock = false;
+    {
+        std::wstring ws = W(sock);
+        Call d(mesh, L"DoesSocketExist");
+        d.n(L"InSocketName", ws.c_str());
+        if (d.run())
+            hasSock = d.rb();
+    }
+    Ref root = add_comp(P.pawn, L"/Script/Engine.SceneComponent", true);
+    if (!valid(root))
+    {
+        LOG("body.puppet_art ok=0 why=add_comp_failed");
+        return;
+    }
+    attach(root, mesh, sock);
+    Call(root, L"K2_SetRelativeLocationAndRotation")
+        .v(L"NewLocation", Vec3{FL("paartx", 0), FL("paarty", 0), FL("paartz", 0)})
+        .r(L"NewRotation", Rot{FL("paartp", 0), FL("paartw", 0), FL("paartr", 0)})
+        .b(L"bSweep", false)
+        .b(L"bTeleport", true)
+        .run();
+    P.wcomps.push_back(root);
+    int nMesh = 0, nVfx = 0;
+    for (const lg::ArtMesh &m : vis.meshes)
+    {
+        Ref ma = asset(m.path);
+        if (!valid(ma))
+            continue;
+        Ref sc = add_comp(
+            P.pawn, m.skel ? L"/Script/Engine.PoseableMeshComponent" : L"/Script/Engine.StaticMeshComponent", true);
+        if (!valid(sc))
+            continue;
+        if (m.skel)
+            Call(sc, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", ma).b(L"bReinitPose", true).run();
+        else
+            Call(sc, L"SetStaticMesh").o(L"NewMesh", ma).run();
+        Call(sc, L"SetCollisionEnabled").i(L"NewType", 0).run();
+        Call(sc, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run();
+        for (size_t i = 0; i < m.mats.size(); ++i)
+        {
+            if (m.mats[i].empty())
+                continue;
+            Ref mat = asset(m.mats[i]);
+            if (valid(mat))
+                Call(sc, L"SetMaterial").i(L"ElementIndex", (int64_t)i).o(L"Material", mat).run();
+        }
+        attach(sc, root, "None");
+        Call(sc, L"K2_SetRelativeLocationAndRotation")
+            .v(L"NewLocation", Vec3{m.tx, m.ty, m.tz})
+            .r(L"NewRotation", Rot{m.rp, m.ry, m.rr})
+            .b(L"bSweep", false)
+            .b(L"bTeleport", true)
+            .run();
+        Call(sc, L"SetRelativeScale3D").v(L"NewScale3D", Vec3{m.sx, m.sy, m.sz}).run();
+        P.wcomps.push_back(sc);
+        nMesh++;
+    }
+    if (!vis.vfx.empty())
+    {
+        Ref nfl = x0::find_path(L"/Script/Niagara.Default__NiagaraFunctionLibrary");
+        if (valid(nfl))
+        {
+            for (const lg::ArtVfx &v : vis.vfx)
+            {
+                Ref sys = asset(v.path);
+                if (!valid(sys))
+                    continue;
+                Call sp(nfl, L"SpawnSystemAttached");
+                sp.o(L"SystemTemplate", sys)
+                    .o(L"AttachToComponent", root)
+                    .n(L"AttachPointName", L"None")
+                    .v(L"Location", Vec3{v.tx, v.ty, v.tz})
+                    .r(L"Rotation", Rot{v.rp, v.ry, v.rr})
+                    .i(L"LocationType", 0)
+                    .b(L"bAutoDestroy", false)
+                    .b(L"bAutoActivate", true)
+                    .i(L"PoolingMethod", 0)
+                    .b(L"bPreCullCheck", true);
+                Ref nc = sp.run() ? sp.ro() : Ref{};
+                if (valid(nc))
+                {
+                    Call(nc, L"SetRelativeScale3D").v(L"NewScale3D", Vec3{v.sx, v.sy, v.sz}).run();
+                    P.wcomps.push_back(nc);
+                    nVfx++;
+                }
+            }
+        }
+    }
+    LOG(fmt("body.puppet_art ok=1 meshes=%d vfx=%d sock=%s sock_exists=%d", nMesh, nVfx, lf_quote(sock).c_str(),
+            hasSock ? 1 : 0));
 }
 
 void pup_det(Body &P, const std::string &det)
@@ -4435,10 +5309,24 @@ void pup_gun(Body &P, const std::string &x1)
         return;
     }
     Call(wc, L"SetSkinnedAssetAndUpdate").o(L"NewMesh", wa).b(L"bReinitPose", true).run();
-    if (x0::is_a(wc, L"SkeletalMeshComponent"))
-        Call(wc, L"SetCollisionEnabled").i(L"NewType", 0).run();
     Ref wsk = ocall(wa, L"GetSkeleton");
     P.wskel = valid(wsk) ? x0::obj_name(wsk) : std::string();
+    if (x0::is_a(wc, L"SkeletalMeshComponent"))
+    {
+        Call(wc, L"SetCollisionEnabled").i(L"NewType", 0).run();
+        x0::prop_set<uint8_t>(wc, "VisibilityBasedAnimTickOption", (uint8_t)0);
+        x0::prop_set<bool>(wc, "bPauseAnims", false);
+        if (!(x0::now() < P.wrlUntil))
+        {
+            const char *posePath = lg::w_pose_clip(P.wskel);
+            Ref sq = posePath ? seq_asset(posePath) : Ref{};
+            if (valid(sq) && Call(wc, L"PlayAnimation").o(L"NewAnimToPlay", sq).b(L"bLooping", false).run())
+            {
+                Call(wc, L"SetPosition").f(L"InPos", 0.0f).b(L"bFireNotifies", false).run();
+                Call(wc, L"SetPlayRate").f(L"Rate", 0.0f).run();
+            }
+        }
+    }
     attach(wc, mesh, sock);
     P.wBolt = lg::w_bolt(C, wp.pth);
     P.wKnife = lg::w_knife(C, wp.pth);
@@ -4537,7 +5425,12 @@ void pup_down(Body &P, bool down, const char *why, double now)
     if (!P.wdFor.same(P.pawn))
     {
         P.wdFor = P.pawn;
-        P.wd = P.wdOut = P.wdGod = false;
+        P.wd = P.wdOut = P.wdGod = P.wdPromptReady = P.wdHealed = false;
+        P.wdBadSince = 0;
+        P.wdBaseHoldSecs = 0.0;
+        P.wdHealUntil = 0.0;
+        P.whc.reset();
+        pup_mute_bark(P, false);
         P.wdTry = 0;
         P.wdNext = P.wdLogAt = 0;
         if (valid(P.pawn) && !down)
@@ -4560,9 +5453,28 @@ void pup_down(Body &P, bool down, const char *why, double now)
     {
         if (now < P.wdNext)
             return;
+        if (wd_state(P.pawn) == 3)
+        {
+            P.wdNext = now + 0.35; // wake-up still running: FallWounded would be ignored
+            return;
+        }
         int ty = (int)FL("downanimtype", 2);
         bool god = pup_god(P, true);
         bool ok = Call(P.pawn, L"FallWounded").i(L"NewWoundedType", ty).run();
+        const int stAfter = ok ? wd_state(P.pawn) : -1;
+        if (ok && stAfter != 1 && stAfter != 2)
+        {
+            if (now >= P.wdLogAt)
+            {
+                P.wdLogAt = now + 2.0;
+                LOG(fmt("body.puppet_fall ok=0 why=state_ignored type=%d state=%d hp=%.0f uid=%s", ty, stAfter,
+                        pup_hp(P.pawn), ostr(P.uid).c_str()));
+            }
+            if (god)
+                pup_god(P, false);
+            P.wdNext = now + 0.5;
+            return;
+        }
         if (!ok)
         {
             if (god)
@@ -4578,17 +5490,43 @@ void pup_down(Body &P, bool down, const char *why, double now)
         }
         P.wdNext = 0;
         P.wd = true;
+        P.wdBadSince = 0;
         P.wdOut = false;
+        P.wdHealed = false;
+        P.wdHealUntil = 0.0;
         if (P.pm.clip)
             pm_clip_stop(P.pm, pm_ai(P));
-        LOG(fmt("body.puppet_fall ok=1 type=%d state=%d hp=%.0f god=%d uid=%s", ty, wd_state(P.pawn), pup_hp(P.pawn),
-                god ? 1 : 0, ostr(P.uid).c_str()));
+        if (FL("reviveitem", 1) == 1 && FL("revnative", 1) == 1)
+            pup_wounded_iso(P, true);
+        LOG(fmt("body.puppet_fall ok=1 type=%d state=%d hp=%.0f god=%d uid=%s prompt=%d", ty, wd_state(P.pawn),
+                pup_hp(P.pawn), god ? 1 : 0, ostr(P.uid).c_str(), P.wdPromptReady ? 1 : 0));
         lg::wd_arm(P.ww, now);
         P.wwAt = now + 0.5;
         return;
     }
     if (want && P.wd)
     {
+        if (!P.wdHealed)
+        {
+            const int st = wd_state(P.pawn);
+            if (lg::wd_stuck(P.wdBadSince, st, now))
+            {
+                P.wd = false;
+                pup_wounded_iso(P, false);
+                if (P.wdGod)
+                    pup_god(P, false);
+                P.wdNext = now + 0.5;
+                LOG(fmt("body.puppet_down_recover state=%d hp=%.0f uid=%s", st, pup_hp(P.pawn), ostr(P.uid).c_str()));
+                return;
+            }
+        }
+        const bool wantIso = !P.wdHealed && FL("reviveitem", 1) == 1 && FL("revnative", 1) == 1;
+        if (wantIso && !P.wdPromptReady)
+            pup_wounded_iso(P, true);
+        else if (!wantIso && P.wdPromptReady)
+            pup_wounded_iso(P, false);
+        else if (P.wdPromptReady && valid(P.whc))
+            whc_apply_hold(P, P.whc);
         if (FL("downwatch", 1) == 1 && now >= P.wwAt)
         {
             P.wwAt = now + 0.5;
@@ -4605,25 +5543,45 @@ void pup_down(Body &P, bool down, const char *why, double now)
         P.wdTry = 0;
         P.wdAt = 0;
         P.wdNext = P.wdLogAt = 0;
+        pup_wounded_iso(P, false);
         double mh = 0;
         bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
         bool god = P.wdGod ? pup_god(P, false) : true;
-        LOG(fmt("body.puppet_down_end why=%s hp=%.0f hp_ok=%d god_off_ok=%d", lf_quote(why).c_str(), mh, hpOk ? 1 : 0,
-                god ? 1 : 0));
+        LOG(fmt("body.puppet_down_end why=%s hp=%.0f hp_ok=%d god_off_ok=%d heal=%d", lf_quote(why).c_str(), mh,
+                hpOk ? 1 : 0, god ? 1 : 0, P.wdHealed ? 1 : 0));
     }
-    if (!P.wdOut || now < P.wdAt)
+    if (!P.wdOut)
+    {
+        if (P.wdHealed && now >= P.wdHealUntil)
+        {
+            P.wdHealed = false;
+            pup_mute_bark(P, false);
+        }
+        return;
+    }
+    if (now < P.wdAt)
         return;
     int st = wd_state(P.pawn);
-    if (st == 0 || st == 3 || st < 0 || P.wdTry >= 10)
+    if (st == 0 || st == 3 || st < 0 || P.wdTry >= 10 || (P.wdHealed && st == 2 && now >= P.wdHealUntil))
     {
         P.wdOut = false;
+        if (now >= P.wdHealUntil)
+        {
+            P.wdHealed = false;
+            pup_mute_bark(P, false);
+        }
         LOG(fmt("body.puppet_wake_done state=%d tries=%d", st, P.wdTry));
         return;
     }
-    bool ok = Call(P.pawn, L"WakeUpWounded").b(L"bHeal", false).run();
+    if (P.wdHealed && st != 1)
+    {
+        P.wdAt = now + 0.25;
+        return;
+    }
+    bool ok = Call(P.pawn, L"WakeUpWounded").b(L"bHeal", P.wdHealed).run();
     P.wdTry++;
     P.wdAt = now + 0.5;
-    LOG(fmt("body.puppet_wake_try ok=%d prev_state=%d try=%d", ok ? 1 : 0, st, P.wdTry));
+    LOG(fmt("body.puppet_wake_try ok=%d prev_state=%d try=%d heal=%d", ok ? 1 : 0, st, P.wdTry, P.wdHealed ? 1 : 0));
 }
 
 constexpr double kSleepMaxSpeed = 50.0; // cm/s: a moving/sprinting peer is never asleep in bed
@@ -4922,39 +5880,57 @@ bool read_local_worn(uint64_t pa, s2m_worn::Worn &out)
     }
     return true;
 }
+void refresh_self_scan()
+{
+    St &s = S();
+    bool busy = s2m_lshold_busy() || s2m_save_join_busy() || s2m_travel_tpf_busy();
+    if (s.wasGateBusy && !busy)
+    {
+        s.self.at = 0;
+        s.self.wname.clear();
+        s.eqNextAt = 0;
+    }
+    s.wasGateBusy = busy;
+}
+
 std::string eq_str()
 {
     if (FL("puparmor", 0) != 1)
         return "";
-    static double nextAt = 0;
-    static uint64_t lastPawn = 0;
-    static std::string cached;
+    refresh_self_scan();
+    St &s = S();
     Ref pawn = local_pawn();
     if (!valid(pawn))
     {
-        cached.clear();
-        lastPawn = 0;
+        s.eqCached.clear();
+        s.eqLastPawn = 0;
+        s.eqNextAt = 0;
         return "";
     }
     double now = x0::now();
     uint64_t pa = pawn.address();
-    if (pa == lastPawn && now < nextAt)
-        return cached;
-    lastPawn = pa;
-    nextAt = now + 0.5;
+    if (pa != s.eqLastPawn)
+    {
+        s.eqLastPawn = pa;
+        s.eqNextAt = 0;
+        s.self.at = 0;
+    }
+    if (now < s.eqNextAt)
+        return s.eqCached;
+    s.eqNextAt = now + 0.5;
     s2m_worn::Worn parsed;
     if (!read_local_worn(pa, parsed))
-        return cached;
+        return s.eqCached;
     s2m_worn::Worn filt = s2m_armor::filter_worn_armor(parsed, armor_sids());
     std::string out = s2m_worn::str(filt);
     if (out.empty())
         out = "-";
-    if (out != cached)
+    if (out != s.eqCached)
     {
-        cached = out;
+        s.eqCached = out;
         LOG("body.armor_local eq=" + lf_quote(out));
     }
-    return cached;
+    return s.eqCached;
 }
 void pup_armor(Body &P)
 {
@@ -4995,6 +5971,8 @@ void pup_armor(Body &P)
         P.armorKey = wantKey;
         P.armorFails = 0;
         P.state.reset();
+        P.uroFor.reset();
+        P.uroMesh.reset();
         P.flRedressAt = now;
         S().hasFarLook = false;
         int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
@@ -5216,12 +6194,17 @@ void pup_tick()
                    nola::time::st(x0::wall_ms());
         });
     };
+    auto jg = rpart("JG");
+    bool jgCap = false;
+    bool jgHold = lg::jg_hold(s.jg, jg && *jg == "1", x0::peer(g_cv).sessions, now, 15.0, &jgCap);
+    if (jgCap)
+        LOG(fmt("body.jg_timeout view=%d wait_s=15", g_cv));
     if (FL("farbody", 0) == 1)
     {
         double d2 = (r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y);
         if (FL("kzsafe", 0) == 1)
             d2 += (r.z - lp.z) * (r.z - lp.z);
-        double pf = FL("pupfar", 10500);
+        double pf = lg::clamp_pupfar(FL("pupfar", 11500));
         if (!F.on && d2 > pf * pf)
         {
             F.on = true;
@@ -5231,6 +6214,7 @@ void pup_tick()
         {
             F.on = false;
             far_hide(F);
+            pup_smoother_reset(s, g_cv);
             P.force = false;
             LOG(fmt("body.farbody_mode on=0 dist_cm=%.0f", std::sqrt(d2)));
         }
@@ -5239,12 +6223,13 @@ void pup_tick()
     {
         F.on = false;
         far_hide(F);
+        pup_smoother_reset(s, g_cv);
     }
     if (F.on)
     {
         pup_flash(P, F);
         pup_diag("far");
-        far_tick(F, r, lp, now);
+        far_tick(F, r, lp, now, jgHold);
         return;
     }
     bool meshOk = true;
@@ -5259,7 +6244,8 @@ void pup_tick()
         LOG("body.puppet_drop why=null_mesh");
         pup_recycle("null_mesh");
         P.broken = false;
-        body_lost();
+        if (!valid(local_pawn()))
+            body_lost();
     }
     if (!body_ok(P))
     {
@@ -5270,9 +6256,19 @@ void pup_tick()
             if (!valid(local_pawn()))
                 body_lost();
         }
-        if (FL("avatar", 1) == 1 && now - r.recv < 5)
+        if (!jgHold && FL("avatar", 1) == 1 && now - r.recv < 5)
             pup_spawn(P, r, lp, now, "Nola_RemotePlayer", 90000, 1e9, "puppet");
-        return;
+        if (!body_ok(P))
+            return;
+    }
+    if (!P.uid || *P.uid <= 0)
+    {
+        auto u = guid_of(P.pawn);
+        if (u && *u > 0)
+        {
+            P.uid = u;
+            publish_keep_uids();
+        }
     }
     pup_uro(P);
     cm_off(P, now);
@@ -5297,31 +6293,101 @@ void pup_tick()
     else if (P.closeHide && (dxy > 40.0 || dz > 140.0))
         P.closeHide = false;
     const bool cine = any_cine();
-    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || cine || P.closeHide;
-    if (away != P.hidden)
+    bool away = age > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || cine || P.closeHide || jgHold;
     {
-        P.hidden = away;
-        bool ok = hide_actor(P.pawn, away);
-        LOG(std::string("body.puppet_hide ok=") + tf(ok) + " hidden=" + tf(away));
+        bool actualHid = P.hidden;
+        bool hasHid = x0::prop<bool>(P.pawn, "bHidden", actualHid);
+        if (away != P.hidden || (hasHid && actualHid != away))
+        {
+            bool ok = hide_actor(P.pawn, away);
+            if (ok)
+                P.hidden = away;
+            LOG(std::string("body.puppet_hide ok=") + tf(ok) + " hidden=" + tf(away));
+        }
     }
+    if (!away)
+    {
+        Ref m = pref(P.pawn, "Mesh");
+        if (valid(m))
+        {
+            bool hig = false;
+            if (x0::prop<bool>(m, "bHiddenInGame", hig) && hig)
+                Call(m, L"SetHiddenInGame").b(L"NewHidden", false).b(L"bPropagateToChildren", true).run();
+            bool vis = true;
+            if (bcall(m, L"IsVisible", vis) && !vis)
+                Call(m, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", true).run();
+            bool ons = false;
+            if (x0::prop<bool>(m, "bOwnerNoSee", ons) && ons)
+                x0::prop_set<bool>(m, "bOwnerNoSee", false);
+            bool pa = false;
+            if (x0::prop<bool>(m, "bPauseAnims", pa) && pa)
+                x0::prop_set<bool>(m, "bPauseAnims", false);
+            bool hasAsset = valid(ocall(m, L"GetSkeletalMeshAsset"));
+            switch (lg::null_mesh_step(P.nullMeshAt, hasAsset, now, 2.0))
+            {
+            case lg::NullMeshAct::redress:
+                P.eqStr.reset();
+                P.armorKey.clear();
+                break;
+            case lg::NullMeshAct::recycle:
+                LOG("body.puppet_drop why=null_mesh_asset");
+                pup_recycle("null_mesh");
+                if (!valid(local_pawn()))
+                    body_lost();
+                return;
+            case lg::NullMeshAct::ok:
+                break;
+            }
+        }
+    }
+    else
+        P.nullMeshAt.reset();
     {
         const char *why = FL("downanim", 1) != 1   ? "downanim_off"
                           : (life && *life == "d") ? "dead"
                           : age > 5                ? "stale_remote"
                           : cine                   ? "cinematic"
                           : P.closeHide            ? "overlap"
+                          : jgHold                 ? "join_gate"
                           : FL("avatar", 1) != 1   ? "avatar_off"
                                                    : "revived";
         pup_down(P, dn && !away, why, now);
     }
-    pup_diag(away ? ((life && *life == "d") ? "dead" : cine ? "cine" : P.closeHide ? "overlap" : "away") : "puppet");
+    pup_diag(away ? ((life && *life == "d") ? "dead"
+                     : cine                 ? "cine"
+                     : P.closeHide          ? "overlap"
+                     : jgHold               ? "jg"
+                                            : "away")
+                  : "puppet");
     if (away)
     {
         pup_sleep(P, false);
-        pup_flash(P, F);
+        pup_pda_clear(P);
+        pup_rev_stop(P);
         return;
     }
     ab_tick(P);
+    auto v = lg::r_vel(C, s.rvel, r, now);
+    const double rSpeed = now - r.recv > 0.6 ? 0.0 : std::sqrt(v.first * v.first + v.second * v.second);
+    pup_sleep(P, remote_sleeping() && !dn, rSpeed);
+    vault_lift(P, now);
+}
+
+void pup_fast()
+{
+    Pl &s = V();
+    Body &P = s.pup;
+    if (s.far.on || !body_ok(P) || P.hidden || FL("avatar", 1) != 1 || any_cine())
+        return;
+    lg::RSnap r;
+    if (!remote_snap(r))
+        return;
+    double now = x0::now();
+    if (now - r.recv > 5.0 || (FL("kzsafe", 0) == 1 && !remote_in(r, "puppet")))
+        return;
+    auto life = remote_life();
+    if (life && *life == "d")
+        return;
     auto v = lg::r_vel(C, s.rvel, r, now);
     const double rSpeed = now - r.recv > 0.6 ? 0.0 : std::sqrt(v.first * v.first + v.second * v.second);
     lg::PupStepIn in;
@@ -5335,36 +6401,53 @@ void pup_tick()
     in.tz = pf_z(P, r);
     in.pa_yaw = pa_yaw(P, r, rSpeed, now);
     lg::PupStepOut o = lg::pup_step(C, P.pos, P.yaw, P.lastT, in);
-    pup_sleep(P, remote_sleeping() && !dn, std::max(rSpeed, o.speed));
+    const bool locked = whc_transform_locked(P, now);
     if (o.jump)
     {
         s.jumpUntil = now + 1.5;
         LOG(fmt("body.puppet_jump dist_cm=%.0f pause_s=1.5", o.jump_m * 100.0));
+        auto it = S().ns.k.find(pup_key(g_cv));
+        if (it != S().ns.k.end())
+            lg::ns_jump_reset(it->second.k);
+        if (!locked)
+            set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z});
     }
     lg::sm_stat(C, s.sm, r.recv, now, o.step);
     if (FL("pupfix", 0) == 1 && pfx_tick(P, o.speed, now))
         return;
     if (FL("pupmove", 0) > 0 && FL("pupanimbp", 0) == 1)
+    {
         pup_move(P, o.vx, o.vy, o.speed, now, r);
+        vault_lift(P, now);
+    }
     else
     {
         if (P.pm.on)
             pm_off(P);
-        bool nsOn = ns_pup(P, &r, now);
-        if (!nsOn && !set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z}))
-            return;
-        if (!P.nsYaw && P.yaw && !yaw_frame(P, now))
-            set_yaw(P.pawn, *P.yaw);
-        pup_anim(P);
-        if (!nsOn)
-            P.pmW = P.pos;
-        else
+        pup_pda_clear(P);
+        pup_rev_stop(P);
+        if (locked)
+        {
+            auto it = S().ns.k.find(pup_key(g_cv));
+            if (it != S().ns.k.end() && valid(it->second.pmc))
+                ns_stop(it->second);
             P.pmW.reset();
+        }
+        else
+        {
+            bool nsOn = ns_pup(P, &r, now);
+            if (!nsOn && !set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z}))
+                return;
+            if (!P.nsYaw && P.yaw && !yaw_frame(P, now) && !P.revAnim)
+                set_yaw(P.pawn, *P.yaw);
+            pup_anim(P);
+            if (!nsOn)
+                P.pmW = P.pos;
+            else
+                P.pmW.reset();
+        }
     }
-    vault_lift(P, now);
     pup_weapon(P);
-    pup_armor(P);
-    pup_flash(P, F);
 }
 
 int g_hitN = 0;
@@ -5534,9 +6617,215 @@ void tgt_cmc(Body &T)
                 lf_quote(x0::obj_name(T.pawn)).c_str(), T.cmcN));
 }
 
+struct HitCfg
+{
+    int parts = 0, tick = 0, paOff = 0, visOk = 0, coll = 0, joints = 0, phys = 0, prof = 0, paN = 0;
+    std::string profName;
+};
+
+// Every modular SkeletalMeshComponent on the invisible target (head, torso armour, arms, legs) needs
+// its own collision + physics state: only the main mesh was being enabled, so a shot that missed its
+// jnt_spine_01 body had nothing left to hit. Kinematic PhysicsAsset bodies also need
+// bUpdateJointsFromAnimation, otherwise they stay parked at the bind pose while the pawn animates.
+bool tgt_hb_seen(const Body &T, uint64_t a)
+{
+    return std::find(T.tgtHbFor.begin(), T.tgtHbFor.end(), a) != T.tgtHbFor.end();
+}
+
+void tgt_hb_mark(Body &T, uint64_t a)
+{
+    if (tgt_hb_seen(T, a))
+        return;
+    if (T.tgtHbFor.size() >= 64)
+        T.tgtHbFor.clear();
+    T.tgtHbFor.push_back(a);
+}
+
+HitCfg tgt_hitbox_setup(Body &T)
+{
+    HitCfg o;
+    Ref mesh = pref(T.pawn, "Mesh");
+    std::vector<Ref> sms = comps(T.pawn, L"/Script/Engine.SkeletalMeshComponent");
+    if (valid(mesh) && std::none_of(sms.begin(), sms.end(), [&](const Ref &c) { return c.same(mesh); }))
+        sms.push_back(mesh);
+    if (valid(mesh))
+    {
+        Call g(mesh, L"GetCollisionProfileName");
+        if (g.run())
+            o.profName = g.rn();
+    }
+    const bool copyProf = !o.profName.empty() && o.profName != "NoCollision";
+    const bool collide = FL("tgthb", 1) == 1;
+    for (const Ref &sm : sms)
+    {
+        if (!valid(sm))
+            continue;
+        o.parts++;
+        if (x0::prop_set<bool>(sm, "bPauseAnims", false))
+            o.paOff++;
+        if (Call(sm, L"SetComponentTickEnabled").b(L"bEnabled", true).run())
+            o.tick++;
+        x0::prop_set<bool>(sm, "bEnableUpdateRateOptimizations", false);
+        x0::prop_set<bool>(sm, "bNoSkeletonUpdate", false);
+        if (x0::prop_set<uint8_t>(sm, "VisibilityBasedAnimTickOption", (uint8_t)0))
+            o.visOk++;
+        if (!collide)
+            continue;
+        if (valid(ocall(sm, L"GetPhysicsAsset")))
+            o.paN++;
+        if (x0::prop_set<bool>(sm, "bUpdateJointsFromAnimation", true))
+            o.joints++;
+        if (x0::prop_set<bool>(sm, "bAlwaysCreatePhysicsState", true))
+            o.phys++;
+        // Profile copy recreates the physics state, so it runs once per component; collision type is
+        // re-read instead (cheap) and only re-forced when the game turned it back off.
+        if (copyProf && !sm.same(mesh) && !tgt_hb_seen(T, sm.address()))
+        {
+            std::wstring w = W(o.profName);
+            if (Call(sm, L"SetCollisionProfileName").n(L"InCollisionProfileName", w.c_str()).run())
+            {
+                o.prof++;
+                tgt_hb_mark(T, sm.address());
+            }
+        }
+        Call gc(sm, L"GetCollisionEnabled");
+        const int ce = gc.run() ? (int)gc.ri() : -1;
+        if (ce != 3 && Call(sm, L"SetCollisionEnabled").i(L"NewType", 3).run())
+            o.coll++;
+    }
+    return o;
+}
+
+// The visible puppet runs the real animation state machine (crouch/aim/run clips); the invisible
+// target does not. Leader-posing the target's mesh to the puppet keeps every PhysicsAsset body on
+// the pose the shooter actually sees. Cleared as soon as the puppet is gone so nothing dangles.
+void tgt_pose_sync(Body &T, Body &P, double now)
+{
+    if (FL("tgtpose", 1) != 1)
+        return;
+    Ref tm = pref(T.pawn, "Mesh");
+    if (!valid(tm))
+        return;
+    const bool havePup = body_ok(P) && !V().far.on;
+    Ref pm = havePup ? pref(P.pawn, "Mesh") : Ref{};
+    const bool want = valid(pm) && !pm.same(tm);
+    if (!want)
+    {
+        tgt_pose_clear(T, valid(pm) ? "same_mesh" : "no_puppet");
+        return;
+    }
+    if (T.tgtPoseFor.same(pm) && T.tgtPoseMesh.same(tm))
+        return;
+    Ref aa = ocall(tm, L"GetSkeletalMeshAsset");
+    Ref ab = ocall(pm, L"GetSkeletalMeshAsset");
+    Ref skA, skB;
+    bool skSame = false;
+    if (valid(aa) && valid(ab))
+        skSame = aa.same(ab) || (x0::prop<Ref>(aa, "Skeleton", skA) && x0::prop<Ref>(ab, "Skeleton", skB) &&
+                                 valid(skA) && skA.same(skB));
+    if (!skSame)
+    {
+        if (T.tgtPoseN <= 3)
+        {
+            T.tgtPoseN++;
+            LOG("body.target_pose on=0 why=skeleton_mismatch");
+        }
+        return;
+    }
+    bool ok = Call(tm, L"SetLeaderPoseComponent")
+                  .o(L"NewLeaderBoneComponent", pm)
+                  .b(L"bForceUpdate", true)
+                  .b(L"bInFollowerShouldTickPose", false)
+                  .run();
+    if (ok)
+    {
+        T.tgtPoseFor = pm;
+        T.tgtPoseMesh = tm;
+    }
+    else
+    {
+        T.tgtPoseAt = now + 30; // do not hammer a rejected leader every 0.5 s
+    }
+    const bool prevOk = T.tgtPoseOk;
+    T.tgtPoseOk = ok;
+    if (T.tgtPoseN <= 3 || ok != prevOk)
+    {
+        T.tgtPoseN++;
+        LOG(fmt("body.target_pose on=1 ok=%s leader=%s same_asset=%d", tf(ok), lf_quote(x0::obj_name(pm)).c_str(),
+                aa.same(ab) ? 1 : 0));
+    }
+}
+
+// ACharacter::Crouch() cannot move a pawn whose CharacterMovement is deactivated, so the crouch is
+// written straight onto the capsule/mesh: half-height shrinks by `drop`, the mesh lifts by the same
+// amount (feet stay planted) and bIsCrouched is published for the anim BP. No CMC re-activation, so
+// no locomotion drift comes back.
+void tgt_crouch(Body &T, bool want, double now)
+{
+    Ref cap = pref(T.pawn, "CapsuleComponent");
+    Ref mesh = pref(T.pawn, "Mesh");
+    float hh = 0;
+    const bool gotHh = valid(cap) && fcall(cap, L"GetScaledCapsuleHalfHeight", hh);
+    if (!T.tgtCapFor.same(cap) || !(T.tgtHh0 > 1))
+    {
+        T.tgtCapFor = cap;
+        T.tgtHh0 = gotHh && hh > 10 ? (double)hh : 88.0;
+        T.tgtCrouch.reset();
+        T.tgtCrAt = 0;
+    }
+    const bool cur = T.tgtCrouch.value_or(false);
+    if (gotHh && !cur && (double)hh > T.tgtHh0 + 0.5)
+        T.tgtHh0 = hh;
+    if (FL("tgtcrouch", 1) != 1)
+        return;
+    if (valid(mesh) && !T.tgtMeshFor.same(mesh))
+    {
+        Vec3 b;
+        T.tgtMeshFor = mesh;
+        T.tgtMeshZ = x0::prop<Vec3>(mesh, "RelativeLocation", b) ? b.z : 0;
+    }
+    const double drop = FL("tgtcrdrop", 40);
+    lg::CrouchPose cp = lg::tgt_crouch_pose(T.tgtHh0, drop, want);
+    // The mesh lift is UE's ACharacter crouch compensation (actor drops by the shrink, mesh rises by it,
+    // so the feet stay planted). It is only correct when the skeleton actually folds into a crouch --
+    // i.e. when the pose leader drives the crouch clip; otherwise the hit proxy would float.
+    const double meshDz = T.tgtPoseOk ? cp.mesh_dz : 0.0;
+    if (cur == want && std::fabs(T.tgtCrDz - meshDz) < 0.01 && now - T.tgtCrAt < 2.0)
+        return;
+    bool ok = true;
+    if (valid(cap))
+        ok = Call(cap, L"SetCapsuleHalfHeight").f(L"HalfHeight", (float)cp.hh).b(L"bUpdateOverlaps", false).run();
+    Vec3 ml;
+    if (valid(mesh) && x0::prop<Vec3>(mesh, "RelativeLocation", ml))
+    {
+        const double wantZ = T.tgtMeshZ + meshDz;
+        if (std::fabs(ml.z - wantZ) > 0.05)
+            Call(mesh, L"K2_SetRelativeLocation")
+                .v(L"NewLocation", Vec3{ml.x, ml.y, wantZ})
+                .b(L"bSweep", false)
+                .b(L"bTeleport", true)
+                .run();
+    }
+    x0::prop_set<bool>(T.pawn, "bIsCrouched", want);
+    T.tgtCrouch = want;
+    T.tgtCrAt = now;
+    T.tgtCrDz = meshDz;
+    T.tgtCrouchN++;
+    if (T.tgtCrouchN <= 8 || T.tgtCrouchN % 50 == 0)
+    {
+        bool isCr = false;
+        x0::prop<bool>(T.pawn, "bIsCrouched", isCr);
+        float nowHh = 0;
+        fcall(cap, L"GetScaledCapsuleHalfHeight", nowHh);
+        LOG(fmt("body.target_crouch ok=%s want=%d cur=%d hh_cm=%.1f n=%d mode=capsule base_cm=%.1f drop_cm=%.0f "
+                "mesh_dz_cm=%.1f pose=%d",
+                tf(ok), want ? 1 : 0, isCr ? 1 : 0, nowHh, T.tgtCrouchN, T.tgtHh0, drop, meshDz,
+                T.tgtPoseOk ? 1 : 0));
+    }
+}
+
 void tgt_tick()
 {
-    St &g = S();
     Pl &s = V();
     Body &T = s.tgt;
     Body &P = s.pup;
@@ -5588,6 +6877,8 @@ void tgt_tick()
             T.uid.reset();
             T.setup = false;
             T.tgtNoColl = false;
+            T.tgtMoved = false;
+            T.tgtSpineLogged = false;
             T.retryAt = now + 2;
             publish_keep_uids();
             if (!valid(local_pawn()))
@@ -5600,17 +6891,66 @@ void tgt_tick()
             pup_spawn(T, r, lp, now, "Nola_RemoteTarget", 4000, 6000, "target");
         return;
     }
-    if (!T.setup)
+    const bool fresh = !T.setup;
+    bool okH = false, tickOn = false;
+    int ovOff = 0, visOk = 0, paOff = 0, smTick = 0, meshColl = -1;
+    HitCfg hb;
+    if (fresh)
     {
         T.setup = true;
         T.tgtNoColl = false;
+        T.tgtMoved = false;
+        T.tgtSpineLogged = false;
         T.god = false;
         T.godAt = 0;
         T.deadAt.reset();
         pup_flash_reset(T);
         tg_note("ready", -1);
-        bool okH = hide_actor(T.pawn, true);
-        LOG(std::string("body.target_hide ok=") + tf(okH));
+        okH = hide_actor(T.pawn, true);
+        tickOn = Call(T.pawn, L"SetActorTickEnabled").b(L"bEnabled", true).run();
+        for (const Ref &pc : comps(T.pawn, L"/Script/Engine.PrimitiveComponent"))
+        {
+            if (valid(pc) && Call(pc, L"SetGenerateOverlapEvents").b(L"bInGenerateOverlapEvents", false).run())
+                ovOff++;
+        }
+        // Hidden actor skips RefreshBoneTransforms: keep bone hitboxes (PhysicsAsset) following the pawn.
+        hb = tgt_hitbox_setup(T);
+        visOk = hb.visOk;
+        paOff = hb.paOff;
+        smTick = hb.tick;
+        T.tgtHitParts = hb.parts;
+        T.tgtHitAt = now;
+        tgt_pose_sync(T, P, now);
+        {
+            Ref mesh = pref(T.pawn, "Mesh");
+            Call gc(mesh, L"GetCollisionEnabled");
+            if (gc.run())
+                meshColl = (int)gc.ri();
+        }
+        LOG(fmt("body.target_hitbox parts=%d pa=%d coll=%d joints=%d phys=%d prof=%s prof_n=%d pose=%d", hb.parts,
+                hb.paN, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.prof, T.tgtPoseOk ? 1 : 0));
+    }
+    else if (now - T.tgtHitAt >= 2.0)
+    {
+        // Modular parts keep arriving after the spawn (armour/head slots), so re-scan and re-enable.
+        T.tgtHitAt = now;
+        // The hit proxy must never become visible (a leader-posed mesh would render a second body).
+        bool hig = false;
+        if (x0::prop<bool>(T.pawn, "bHidden", hig) && !hig && hide_actor(T.pawn, true))
+            LOG("body.target_hide again=1 why=unhidden");
+        HitCfg rc = tgt_hitbox_setup(T);
+        if (rc.parts != T.tgtHitParts)
+        {
+            LOG(fmt("body.target_hitbox parts=%d new=%d pa=%d coll=%d joints=%d phys=%d pose=%d", rc.parts,
+                    rc.parts - T.tgtHitParts, rc.paN, rc.coll, rc.joints, rc.phys, T.tgtPoseOk ? 1 : 0));
+            T.tgtHitParts = rc.parts;
+        }
+    }
+    if (!fresh && now - T.tgtPoseAt >= 0.5)
+    {
+        // Cheap: only re-poses when the puppet changes or disappears, so a dead leader is dropped fast.
+        T.tgtPoseAt = now;
+        tgt_pose_sync(T, P, now);
     }
     // Prevent night AI from turning on a phantom floating headlamp on the invisible remote target pawn
     if (!T.flFor.same(T.pawn))
@@ -5665,24 +7005,7 @@ void tgt_tick()
     tgt_cmc(T);
     {
         lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
-        bool wantCr = mv.c && *mv.c == "1";
-        if (!T.tgtCrouch || *T.tgtCrouch != wantCr)
-        {
-            bool ok = Call(T.pawn, wantCr ? L"Crouch" : L"UnCrouch").b(L"bClientSimulation", false).run();
-            T.tgtCrouch = wantCr;
-            T.tgtCrouchN++;
-            if (T.tgtCrouchN <= 8 || T.tgtCrouchN % 50 == 0)
-            {
-                bool isCr = false;
-                x0::prop<bool>(T.pawn, "bIsCrouched", isCr);
-                Ref cap = pref(T.pawn, "CapsuleComponent");
-                float hh = 0;
-                if (valid(cap))
-                    fcall(cap, L"GetScaledCapsuleHalfHeight", hh);
-                LOG(fmt("body.target_crouch ok=%s want=%d cur=%d hh_cm=%.1f n=%d", tf(ok), wantCr ? 1 : 0, isCr ? 1 : 0,
-                        hh, T.tgtCrouchN));
-            }
-        }
+        tgt_crouch(T, mv.c && *mv.c == "1", now);
     }
     lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;
     if (!pos.has)
@@ -5695,15 +7018,56 @@ void tgt_tick()
         const double dxy = std::hypot(lp.x - pos.x, lp.y - pos.y);
         const double dz = std::fabs(lp.z - pos.z);
         const bool wantNoColl = T.tgtNoColl ? (dxy < 95.0 && dz < 200.0) : (dxy < 75.0 && dz < 180.0);
-        if (wantNoColl != T.tgtNoColl)
+        if (wantNoColl != T.tgtNoColl || fresh)
         {
             set_collision(T.pawn, !wantNoColl);
             T.tgtNoColl = wantNoColl;
             LOG(fmt("body.target_coll on=%d why=%s", wantNoColl ? 0 : 1, wantNoColl ? "overlap" : "clear"));
         }
+        if (fresh)
+            LOG(fmt("body.target_hide ok=%s overlap_off=%d vis_ok=%d pa_off=%d sm_tick=%d actor_tick=%d mesh_coll=%d "
+                    "coll=%d",
+                    tf(okH), ovOff, visOk, paOff, smTick, tickOn ? 1 : 0, meshColl, wantNoColl ? 0 : 1));
+        if (!fresh && T.tgtMoved && !T.tgtSpineLogged)
+        {
+            Ref mesh = pref(T.pawn, "Mesh");
+            Vec3 aloc{}, sloc{};
+            if (valid(mesh) && loc(T.pawn, aloc) && rd_sock(mesh, "jnt_spine_01", sloc))
+            {
+                T.tgtSpineLogged = true;
+                LOG(fmt("body.target_spine d_cm=%.1f dz_cm=%.1f actor_z=%.0f spine_z=%.0f", rd_dist(aloc, sloc),
+                        sloc.z - aloc.z, aloc.z, sloc.z));
+            }
+        }
+    }
+}
+
+void tgt_fast()
+{
+    St &g = S();
+    Pl &s = V();
+    Body &T = s.tgt;
+    Body &P = s.pup;
+    if ((s.far.on && !x0::is_host()) || any_cine() || !body_ok(T) || !T.setup || T.parkOn)
+        return;
+    lg::RSnap r;
+    if (!remote_snap(r))
+        return;
+    if (FL("kzsafe", 0) == 1 && !remote_in(r, "target"))
+        return;
+    double now = x0::now();
+    lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;
+    if (!pos.has)
+    {
+        pos.x = r.x;
+        pos.y = r.y;
+        pos.z = r.z;
     }
     if (!set_loc(T.pawn, Vec3{pos.x, pos.y, pos.z}))
         return;
+    T.tgtMoved = true;
+    if (const auto yw = (!s.far.on && body_ok(P) && P.yaw) ? P.yaw : r.yaw)
+        set_yaw(T.pawn, *yw);
     float hpf = 0;
     if (!fcall(T.pawn, L"GetHP", hpf))
         return;
@@ -5774,6 +7138,7 @@ void tgt_tick()
             D.seq++;
             D.total += amount;
             D.list.push_back(m01::DmgEvent{D.seq, amount, now});
+            x0::io_urgent("dmg_out");
             hit_tgt(P, T, r, amount, now);
             bool al = false;
             bcall(T.pawn, L"IsAlive", al);
@@ -6070,33 +7435,42 @@ void pup_frame()
             continue;
         }
         CvScope cv(v);
+        const bool locked = whc_transform_locked(P, now);
         auto it = N.k.find(pup_key(v));
         if (it != N.k.end())
         {
             GM &g = it->second;
             if (g.addr == P.pawn.address())
             {
-                if (!s.pl[v].gone && !s.pl[v].far.on)
+                if (locked)
                 {
-                    lg::RSnap r;
-                    if (remote_snap(r) && !(FL("kzsafe", 0) == 1 && !remote_in(r, "puppet")))
+                    if (valid(g.pmc))
+                        ns_stop(g);
+                }
+                else
+                {
+                    if (!s.pl[v].gone && !s.pl[v].far.on)
                     {
-                        if (!g.k.rt || *g.k.rt != r.recv)
+                        lg::RSnap r;
+                        if (remote_snap(r) && !(FL("kzsafe", 0) == 1 && !remote_in(r, "puppet")))
                         {
-                            auto rv = lg::r_vel(C, s.pl[v].rvel, r, now);
-                            g.k.rt = r.recv;
-                            N.s.smp++;
-                            N.s.smp20++;
-                            lg::ns_sample(C, g.k, r.x + FL("avoffx", 0), r.y, pf_z(P, r), std::nullopt, r.t, r.recv,
-                                          rv.first, rv.second, 0.0, false);
+                            if (!g.k.rt || *g.k.rt != r.recv)
+                            {
+                                auto rv = lg::r_vel(C, s.pl[v].rvel, r, now);
+                                g.k.rt = r.recv;
+                                N.s.smp++;
+                                N.s.smp20++;
+                                lg::ns_sample(C, g.k, r.x + FL("avoffx", 0), r.y, pf_z(P, r), std::nullopt, r.t, r.recv,
+                                              rv.first, rv.second, 0.0, false);
+                            }
                         }
                     }
+                    if (g.k.has && !g.k.stopped && g.k.at && now - *g.k.at <= 0.15)
+                        ns_drive(N, g, P.pawn, now);
                 }
-                if (g.k.has && !g.k.stopped && g.k.at && now - *g.k.at <= 0.15)
-                    ns_drive(N, g, P.pawn, now);
             }
         }
-        if (yaw_frame(P, now) && P.yaw && !P.nsYaw)
+        if (!locked && !P.revAnim && yaw_frame(P, now) && P.yaw && !P.nsYaw)
         {
             if (!P.yawFor.same(P.pawn) || !P.yawF)
             {
@@ -6131,6 +7505,10 @@ bool body_remove(Body &B, const char *what)
     if (!has(B.pawn))
         return false;
     pup_flash_clear(B);
+    pup_pda_clear(B);
+    pup_rev_stop(B, false);
+    pup_wounded_iso(B, false);
+    pup_mute_bark(B, false);
     std::string how = "already_invalid", name = "?";
     bool ok = true;
     if (valid(B.pawn))
@@ -6195,10 +7573,184 @@ bool view_check()
     return true;
 }
 
+bool g_ovInit = false;
+void ensure_anim_ov()
+{
+    if (g_ovInit)
+        return;
+    g_ovInit = true;
+    lg::ov_clear();
+    std::string txt;
+    if (x0::data("pup_actions.tsv", txt))
+        lg::ov_load_actions(txt);
+    if (x0::data("pup_wshot_anim.tsv", txt))
+        lg::ov_load_wshot(txt);
+    if (x0::data("pup_wreload_anim.tsv", txt))
+        lg::ov_load_wreload(txt);
+}
+std::vector<Ref> g_wdViews;
+double g_wdViewsAt = -1e9;
+std::vector<Ref> g_wdNameTbs;
+std::vector<int> g_wdNamePrevVis;
+bool g_wdNameHidden = false;
+
+int wd_name_slot(const Ref &tb)
+{
+    for (size_t i = 0; i < g_wdNameTbs.size(); ++i)
+        if (g_wdNameTbs[i].same(tb))
+            return (int)i;
+    return -1;
+}
+
+void wounded_prompt_name_restore()
+{
+    if (!g_wdNameHidden)
+        return;
+    g_wdNameHidden = false;
+    for (size_t i = 0; i < g_wdNameTbs.size(); ++i)
+        if (valid(g_wdNameTbs[i]))
+            Call(g_wdNameTbs[i], L"SetVisibility").i(L"InVisibility", g_wdNamePrevVis[i]).run();
+    g_wdNameTbs.clear();
+    g_wdNamePrevVis.clear();
+}
+
+// UE rewrites the prompt text from the prototype's NameTextKey every frame, so blanking at 20 Hz can
+// never win the race (the error string flashes back between polls). Re-apply the collapse each frame.
+void wounded_prompt_name_frame()
+{
+    if (!g_wdNameHidden)
+        return;
+    for (const Ref &tb : g_wdNameTbs)
+    {
+        if (!valid(tb))
+            continue;
+        x0::text_set(tb, "");
+        Call(tb, L"SetVisibility").i(L"InVisibility", 1).run();
+    }
+}
+
+// Downed peer's prompt has no NameTextKey (game shows an error string): blank + collapse NameText, restore after.
+void wounded_prompt_name_tick(double now)
+{
+    int readyCount = 0;
+    for (int v = 0; v < x0::kMaxClients; ++v)
+        if (m01::wounded_prompt_ready(v))
+            ++readyCount;
+    Ref lp = local_pawn();
+    if (readyCount == 0 || !valid(lp))
+    {
+        wounded_prompt_name_restore();
+        return;
+    }
+    Ref tgt = ocall(lp, L"GetInteractionTarget");
+    Ref ia = ocall(lp, L"GetInteractedActor");
+    Ref ic = ocall(lp, L"GetInteractedComponent");
+    Ref icOwn = valid(ic) ? ocall(ic, L"GetOwner") : Ref{};
+    int matchedV = -1, fallbackV = -1;
+    Vec3 me;
+    const bool hasMe = local_pos(me);
+    for (int v = 0; v < x0::kMaxClients; ++v)
+    {
+        if (!m01::wounded_prompt_ready(v))
+            continue;
+        const Body &P = VW(v).pup;
+        if ((valid(tgt) && tgt.same(P.pawn)) || (valid(ia) && ia.same(P.pawn)) || (valid(ic) && ic.same(P.whc)) ||
+            (valid(icOwn) && icOwn.same(P.pawn)))
+        {
+            matchedV = v;
+            break;
+        }
+        // fallback: GetInteractionTarget may not report the wounded pawn; a downed peer within 350 cm counts
+        if (fallbackV < 0 && hasMe && P.pos.has && std::hypot(me.x - P.pos.x, me.y - P.pos.y) < 350.0 &&
+            std::fabs(me.z - P.pos.z) < 200.0)
+            fallbackV = v;
+    }
+    // F8: the co-located Nola_RemoteTarget hit proxy is one of our own bodies, not "another actor".
+    // Treating it as one restored the widget text every poll and let the empty-NameTextKey string in.
+    const bool other = lg::wd_other_actor(valid(tgt), valid(tgt) && is_body(tgt), valid(ia), valid(ia) && is_body(ia),
+                                          valid(icOwn), valid(icOwn) && is_body(icOwn));
+    if (now - g_wdViewsAt >= 0.25)
+    {
+        g_wdViewsAt = now;
+        g_wdViews = x0::all_of(L"InteractView");
+    }
+    bool anyVisible = false;
+    for (const Ref &iv : g_wdViews)
+        if (valid(iv) && x0::call_b(iv, L"IsVisible", false))
+        {
+            anyVisible = true;
+            break;
+        }
+    if (!lg::wd_prompt_show(matchedV >= 0, fallbackV >= 0, other, anyVisible))
+    {
+        wounded_prompt_name_restore();
+        return;
+    }
+    // Blank + collapse NameText on every prompt instance the player can see; the game also mirrors the
+    // HUD in more than one widget tree, so a single first_of() instance was not always the live one.
+    bool found = false;
+    for (const Ref &iv : g_wdViews)
+    {
+        if (!valid(iv))
+            continue;
+        Ref nameTb = pref(iv, "NameText");
+        if (!valid(nameTb))
+            continue;
+        const bool ours = wd_name_slot(nameTb) >= 0;
+        Call gv(nameTb, L"GetVisibility");
+        const int vis = gv.run() ? (int)gv.ri() : 3;
+        if (ours && vis == 1)
+        {
+            found = true;
+            continue;
+        }
+        if (!ours && vis == 1)
+            continue;
+        if (!x0::call_b(iv, L"IsVisible", false))
+            continue;
+        found = true;
+        if (ours)
+            continue;
+        if ((int)g_wdNameTbs.size() < 8)
+        {
+            g_wdNameTbs.push_back(nameTb);
+            g_wdNamePrevVis.push_back(vis);
+        }
+    }
+    if (!found)
+    {
+        wounded_prompt_name_restore();
+        return;
+    }
+    g_wdNameHidden = true;
+    wounded_prompt_name_frame();
+}
+void tick50()
+{
+    ensure_anim_ov();
+    refresh_self_scan();
+    bool gateOk = body_gate();
+    if (!gateOk || !owns_avatar())
+    {
+        wounded_prompt_name_restore();
+        return;
+    }
+    for (int v = 0; v < x0::kMaxClients; ++v)
+    {
+        CvScope cv(v);
+        Pl &p = V();
+        if (p.gone)
+            continue;
+        if (FL("coretarget", 0) == 1)
+            tgt_fast();
+        pup_fast();
+    }
+    wounded_prompt_name_tick(x0::now());
+}
+
 void tick100()
 {
     bool gateOk = body_gate();
-    dup_guard();
     for (int v = 0; v < x0::kMaxClients; ++v)
     {
         CvScope cv(v);
@@ -6219,6 +7771,33 @@ void tick100()
         }
     }
     ns_tick();
+}
+
+void tick250()
+{
+    dup_guard();
+    if (!body_gate() || !owns_avatar())
+        return;
+    for (int v = 0; v < x0::kMaxClients; ++v)
+    {
+        CvScope cv(v);
+        Pl &p = V();
+        if (!p.gone)
+            pup_flash(p.pup, p.far);
+    }
+}
+
+void tick500()
+{
+    if (!body_gate() || !owns_avatar())
+        return;
+    for (int v = 0; v < x0::kMaxClients; ++v)
+    {
+        CvScope cv(v);
+        Pl &p = V();
+        if (!p.gone && !p.far.on && !p.pup.hidden)
+            pup_armor(p.pup);
+    }
 }
 
 void no_interact()
@@ -6425,7 +8004,13 @@ void abp_guard()
             Body &P = s.pl[a.v < 0 ? 0 : a.v].pup;
             Body &T = s.pl[a.v < 0 ? 0 : a.v].tgt;
             if (role == "puppet" && a.o.same(P.pawn))
+            {
                 pup_flash_clear(P);
+                pup_pda_clear(P);
+                pup_rev_stop(P, false);
+                pup_wounded_iso(P, false);
+                pup_mute_bark(P, false);
+            }
             else if (role == "target" && a.o.same(T.pawn))
                 pup_flash_clear(T);
             hide_actor(a.o, true);
@@ -6437,6 +8022,16 @@ void abp_guard()
                 P.path.reset();
                 P.state.reset();
                 P.uid.reset();
+                P.wrlSlot.clear();
+                P.wrlMon.reset();
+                P.wd = false;
+                P.wdOut = false;
+                P.wdGod = false;
+                P.wdPromptReady = false;
+                P.wdHealed = false;
+                P.wdBaseHoldSecs = 0.0;
+                P.wdHealUntil = 0.0;
+                P.whc.reset();
                 P.hidden = false;
                 P.closeHide = false;
                 P.sleepAnim = false;
@@ -6446,7 +8041,8 @@ void abp_guard()
                 P.abpFor.reset();
                 P.retryAt = now + 2;
                 publish_keep_uids();
-                body_lost();
+                if (!valid(local_pawn()))
+                    body_lost();
             }
             else if (role == "target")
             {
@@ -6458,7 +8054,8 @@ void abp_guard()
                 T.tgtNoColl = false;
                 T.retryAt = now + 2;
                 publish_keep_uids();
-                body_lost();
+                if (!valid(local_pawn()))
+                    body_lost();
             }
             LOG(fmt("body.abp_recycle ok=%s role=%s obj=%s n=%d cap=%d win_s=600", tf(okD), role.c_str(),
                     lf_quote(a.name).c_str(), (int)G.kill[role].size(), (int)cap));
@@ -6562,6 +8159,11 @@ void pup_ai()
     Wp.kill.push_back(now);
     std::string full = sfull(P.pawn);
     pup_flash_clear(P);
+    pup_pda_clear(P);
+    pup_rev_stop(P, false);
+    pup_wounded_iso(P, false);
+    pup_mute_bark(P, false);
+    tgt_pose_clear(V().tgt, "pupai_recycle");
     hide_actor(P.pawn, true);
     std::string how = "destroy_actor";
     bool ok = false;
@@ -6587,13 +8189,27 @@ void pup_ai()
     P.tgtNoColl = false;
     P.abpFor.reset();
     P.naFor.reset();
+    P.uroFor.reset();
+    P.uroMesh.reset();
+    P.nullMeshAt.reset();
     P.uid.reset();
+    P.wrlSlot.clear();
+    P.wrlMon.reset();
+    P.wd = false;
+    P.wdOut = false;
+    P.wdGod = false;
+    P.wdPromptReady = false;
+    P.wdHealed = false;
+    P.wdBaseHoldSecs = 0.0;
+    P.wdHealUntil = 0.0;
+    P.whc.reset();
     P.sleepAnim = false;
     P.sleepFail = false;
     P.sleepMon.reset();
     P.retryAt = now + 2;
     publish_keep_uids();
-    body_lost();
+    if (!valid(local_pawn()))
+        body_lost();
     Wp.hasBody = false;
     Wp.t0.reset();
     Wp.on.reset();
@@ -6799,6 +8415,203 @@ std::string det_find(const Ref &pawn)
     return lg::det_tag(on, g_detPath);
 }
 
+std::string g_artSpec;
+bool g_artOn = false;
+double g_artAt = 0;
+bool art_find(const Ref &pawn)
+{
+    static x0::FastCall fcInsp;
+    bool on = false;
+    if (FL("paart", 1) != 1 || !fcInsp.call_b(pawn, L"IsInspectingArtifact", on))
+        on = false;
+    s2m_audio::db_note_local_art_inspect(on);
+    double now = x0::now();
+    if (on && (!g_artOn || (g_artSpec.empty() && now >= g_artAt)))
+    {
+        Ref act;
+        Call ga(pawn, L"GetAttachedActors");
+        ga.b(L"bResetArray", true);
+        if (ga.run())
+        {
+            for (const Ref &a : ga.rarr(L"OutActors"))
+            {
+                if (valid(a) && x0::is_a(a, L"Artifact"))
+                {
+                    act = a;
+                    break;
+                }
+            }
+        }
+        if (!valid(act))
+        {
+            Vec3 pp{};
+            bool hasPp = loc(pawn, pp);
+            double bestD2 = 1e30;
+            for (const Ref &a : x0::all_of(L"Artifact", 0.0))
+            {
+                if (!valid(a))
+                    continue;
+                Ref par = ocall(a, L"GetAttachParentActor");
+                Ref own = ocall(a, L"GetOwner");
+                if (par.same(pawn) || own.same(pawn))
+                {
+                    act = a;
+                    break;
+                }
+                if (!hasPp)
+                    continue;
+                bool hid = false;
+                if (x0::prop<bool>(a, "bHidden", hid) && hid)
+                    continue;
+                Vec3 ap{};
+                if (!loc(a, ap))
+                    continue;
+                double dz = ap.z - pp.z;
+                if (dz < -20.0 || dz > 160.0)
+                    continue;
+                double d2 = (ap.x - pp.x) * (ap.x - pp.x) + (ap.y - pp.y) * (ap.y - pp.y);
+                if (d2 <= 180.0 * 180.0 && d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    act = a;
+                }
+            }
+        }
+        if (valid(act))
+        {
+            lg::ArtVis vis;
+            auto read_xf = [](const Ref &c, Vec3 &l, Rot &r, Vec3 &s) {
+                return x0::prop<Vec3>(c, "RelativeLocation", l) && x0::prop<Rot>(c, "RelativeRotation", r) &&
+                       x0::prop<Vec3>(c, "RelativeScale3D", s);
+            };
+            auto read_mats = [](const Ref &c, std::vector<std::string> &mats) {
+                Call nm(c, L"GetNumMaterials");
+                if (!nm.run())
+                    return;
+                int n = std::min((int)nm.ri(), 8);
+                mats.reserve((size_t)n);
+                for (int i = 0; i < n; ++i)
+                {
+                    Call gm(c, L"GetMaterial");
+                    gm.i(L"ElementIndex", i);
+                    Ref m = gm.run() ? gm.ro() : Ref{};
+                    mats.push_back(valid(m) ? sfull(m) : std::string());
+                }
+            };
+            for (const Ref &sc : comps(act, L"/Script/Engine.StaticMeshComponent"))
+            {
+                bool visOk = false;
+                if (!valid(sc) || !bcall(sc, L"IsVisible", visOk) || !visOk)
+                    continue;
+                Ref sm = pref(sc, "StaticMesh");
+                if (!valid(sm))
+                    continue;
+                std::string mp = sfull(sm);
+                if (mp.find("SM_cha_bpa_01") != std::string::npos)
+                    continue;
+                Vec3 l{}, s{1, 1, 1};
+                Rot r{};
+                if (!read_xf(sc, l, r, s))
+                    continue;
+                lg::ArtMesh am;
+                am.skel = false;
+                am.path = std::move(mp);
+                read_mats(sc, am.mats);
+                am.tx = l.x;
+                am.ty = l.y;
+                am.tz = l.z;
+                am.rp = r.pitch;
+                am.ry = r.yaw;
+                am.rr = r.roll;
+                am.sx = s.x;
+                am.sy = s.y;
+                am.sz = s.z;
+                vis.meshes.push_back(std::move(am));
+                if (vis.meshes.size() >= 8)
+                    break;
+            }
+            if (vis.meshes.size() < 8)
+            {
+                for (const Ref &sc : comps(act, L"/Script/Engine.SkeletalMeshComponent"))
+                {
+                    bool visOk = false;
+                    if (!valid(sc) || !bcall(sc, L"IsVisible", visOk) || !visOk)
+                        continue;
+                    Ref sm = ocall(sc, L"GetSkeletalMeshAsset");
+                    if (!valid(sm))
+                        continue;
+                    Vec3 l{}, s{1, 1, 1};
+                    Rot r{};
+                    if (!read_xf(sc, l, r, s))
+                        continue;
+                    lg::ArtMesh am;
+                    am.skel = true;
+                    am.path = sfull(sm);
+                    read_mats(sc, am.mats);
+                    am.tx = l.x;
+                    am.ty = l.y;
+                    am.tz = l.z;
+                    am.rp = r.pitch;
+                    am.ry = r.yaw;
+                    am.rr = r.roll;
+                    am.sx = s.x;
+                    am.sy = s.y;
+                    am.sz = s.z;
+                    vis.meshes.push_back(std::move(am));
+                    if (vis.meshes.size() >= 8)
+                        break;
+                }
+            }
+            for (const Ref &nc : comps(act, L"/Script/Niagara.NiagaraComponent"))
+            {
+                bool actv = false;
+                if (!valid(nc) || !bcall(nc, L"IsActive", actv) || !actv)
+                    continue;
+                std::string ncn = x0::obj_name(nc);
+                if (ncn.find("Strafe") != std::string::npos || ncn.find("Fake") != std::string::npos)
+                    continue;
+                Ref sys = ocall(nc, L"GetAsset");
+                if (!valid(sys))
+                    continue;
+                Vec3 l{}, s{1, 1, 1};
+                Rot r{};
+                if (!read_xf(nc, l, r, s))
+                    continue;
+                lg::ArtVfx av;
+                av.path = sfull(sys);
+                av.tx = l.x;
+                av.ty = l.y;
+                av.tz = l.z;
+                av.rp = r.pitch;
+                av.ry = r.yaw;
+                av.rr = r.roll;
+                av.sx = s.x;
+                av.sy = s.y;
+                av.sz = s.z;
+                vis.vfx.push_back(std::move(av));
+                if (vis.vfx.size() >= 6)
+                    break;
+            }
+            g_artSpec = lg::art_encode(vis);
+            LOG(fmt("body.local_art on=1 actor=%s meshes=%d vfx=%d", lf_quote(x0::obj_name(act)).c_str(),
+                    (int)vis.meshes.size(), (int)vis.vfx.size()));
+        }
+        g_artAt = now + 0.2;
+    }
+    if (!on && g_artOn)
+    {
+        g_artSpec.clear();
+        g_artAt = 0;
+        LOG("body.local_art on=0");
+    }
+    else if (!on)
+    {
+        g_artSpec.clear();
+    }
+    g_artOn = on;
+    return on;
+}
+
 bool hr_rd(const void *p, void *out, size_t n)
 {
     return rd_seh(p, out, n);
@@ -6819,10 +8632,40 @@ std::string weapon_str()
     St &s = S();
     if (FL("pupweapon", 1) != 1)
         return "";
+    refresh_self_scan();
     Ref pawn = local_pawn();
     if (!valid(pawn))
+    {
+        s.self.lastPawn = 0;
+        s.self.has = false;
+        s.self.wname.clear();
+        s.self.str.clear();
+        s.self.at = 0;
+        s.self.eqType = -2;
+        s.eqNextAt = 0;
+        g_artOn = false;
+        g_artSpec.clear();
+        g_artAt = 0;
+        s2m_audio::db_note_local_art_inspect(false);
         return "";
+    }
+    uint64_t pa = pawn.address();
+    if (pa != s.self.lastPawn)
+    {
+        s.self.lastPawn = pa;
+        s.self.has = false;
+        s.self.wname.clear();
+        s.self.str.clear();
+        s.self.at = 0;
+        s.self.eqType = -2;
+        s.eqNextAt = 0;
+    }
     std::string dt = det_find(pawn);
+    if (art_find(pawn))
+    {
+        g_hRelax = false;
+        return "W2~bh~" + x0::look_put("W1~~~A" + g_artSpec);
+    }
     if (FL("pathold", 1) == 1)
     {
         Call et(pawn, L"GetMainHandEquipType");
@@ -6859,8 +8702,8 @@ std::string weapon_str()
             LOG(std::string("body.local_holster relax=") + tf(rx) + " flags=" + lg::inum(g_hrF));
         g_hRelax = rx;
         if (rx)
-            return "W2~" + x0::look_put(s.self.str);
-        return dt.empty() ? std::string("W1~~") : "W2~" + x0::look_put("W1~~" + dt);
+            return "W2~" + lg::pa_famc(C, s.self.str) + "~" + x0::look_put(s.self.str);
+        return dt.empty() ? std::string("W1~~") : "W2~bh~" + x0::look_put("W1~~" + dt);
     }
     g_hRelax = false;
     std::string wname = x0::obj_name(w);
@@ -6983,9 +8826,12 @@ std::string weapon_str()
             LOG("body.local_wpn part=" + lf_quote(lead_at(part)) + " statics=" + lg::inum((int64_t)statics.size()) +
                 " bytes_b=" + lg::inum((int64_t)c.str.size()));
     }
-    return "W2~" + x0::look_put(c.str + dt);
+    std::string ws = c.str + dt;
+    return "W2~" + lg::pa_famc(C, ws) + "~" + x0::look_put(ws);
 }
 lg::AcTx g_acTx;
+double g_lastRvAt = -1.0;
+double g_fallSince = -1.0;
 Ref g_acPawn;
 std::vector<Ref> g_acComps;
 double g_acCompAt = 0;
@@ -7021,6 +8867,7 @@ std::string ix_probe()
 }
 std::string ac_poll(const Ref &pawn)
 {
+    ensure_anim_ov();
     double now = x0::now();
     if (FL("paix", 1) == 1 && s2m_ixtap::install(&ix_probe))
     {
@@ -7063,37 +8910,63 @@ std::string ac_poll(const Ref &pawn)
     if (FL("pavt", 1) == 1 && loc(pawn, vp) && lg::vz_track(g_vzLocal, v, vp.z, now) && ++g_vzLocalN <= 50)
         LOG(fmt("body.vaultz_local_end z0_cm=%.0f min_cm=%.0f max_cm=%.0f rise_cm=%.0f dur_s=%.2f", g_vzLocal.z0,
                 g_vzLocal.lo, g_vzLocal.hi, g_vzLocal.hi - g_vzLocal.z0, now - g_vzLocal.t0));
+    bool pdaOpen = false;
+    if (FL("papda", 1) == 1)
+    {
+        static x0::FastCall fcPda;
+        fcPda.call_b(pawn, L"IsUsingPDA", pdaOpen);
+    }
+    if (const char *pdaWhy = lg::ac_pda_tick(C, g_acTx, pdaOpen, now))
+        LOG(fmt("body.local_pda act=%s seq=%d", pdaWhy, g_acTx.seq));
     std::string key, name;
     double rvAt = s2m::damage::revive_start_at();
-    if (rvAt > 0 && now - rvAt < 1)
+    bool suppressRevMontage = false;
+    if (rvAt > 0 && now - rvAt < 4.1 && FL("revnative", 1) == 1)
+    {
+        suppressRevMontage = true;
+        if (rvAt != g_lastRvAt && now - rvAt < 1.0)
+        {
+            g_lastRvAt = rvAt;
+            if (lg::ac_force(C, g_acTx, "rv", now, 0.5))
+            {
+                g_acN++;
+                if (g_acN <= 50 || g_acN % 50 == 0)
+                    LOG(fmt("body.local_act act=rv%d src=revive_native n=%d", g_acTx.seq, g_acN));
+            }
+        }
+    }
+    else if (rvAt > 0 && now - rvAt < 1)
     {
         key = "rv" + lg::inum((int64_t)(rvAt * 1000));
         name = "revive";
     }
-    for (const Ref &c : g_acComps)
+    if (!suppressRevMontage)
     {
-        if (!key.empty())
+        for (const Ref &c : g_acComps)
+        {
+            if (!key.empty())
+                break;
+            if (!valid(c))
+                continue;
+            Ref ai = ocall(c, L"GetAnimInstance");
+            if (!valid(ai))
+                continue;
+            Ref mo = ocall(ai, L"GetCurrentActiveMontage");
+            if (!valid(mo))
+                continue;
+            name = x0::obj_name(mo);
+            if (!lg::ac_of(C, name))
+                continue;
+            key = lg::inum((int64_t)mo.address()) + ":" + name;
             break;
-        if (!valid(c))
-            continue;
-        Ref ai = ocall(c, L"GetAnimInstance");
-        if (!valid(ai))
-            continue;
-        Ref mo = ocall(ai, L"GetCurrentActiveMontage");
-        if (!valid(mo))
-            continue;
-        name = x0::obj_name(mo);
-        if (!lg::ac_of(C, name))
-            continue;
-        key = lg::inum((int64_t)mo.address()) + ":" + name;
-        break;
-    }
-    if (lg::ac_feed(C, g_acTx, key, name, now))
-    {
-        g_acN++;
-        if (g_acN <= 50 || g_acN % 50 == 0)
-            LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_quote(name).c_str(),
-                    g_acN));
+        }
+        if (lg::ac_feed(C, g_acTx, key, name, now))
+        {
+            g_acN++;
+            if (g_acN <= 50 || g_acN % 50 == 0)
+                LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_quote(name).c_str(),
+                        g_acN));
+        }
     }
     return lg::ac_token(C, g_acTx, now);
 }
@@ -7102,10 +8975,16 @@ bool g_flTx = false;
 std::string mv_str()
 {
     if (FL("pupmove", 0) <= 0)
+    {
+        g_fallSince = -1.0;
         return "";
+    }
     Ref pawn = local_pawn();
     if (!valid(pawn))
+    {
+        g_fallSince = -1.0;
         return "";
+    }
     Ref cm = pref(pawn, "CharacterMovement");
     static x0::FastCall fcCrouch, fcCmCrouch, fcAim, fcFall, fcJump, fcCmFall, fcLeanL, fcLeanR, fcClimb, fcFlash;
     bool b = false;
@@ -7120,23 +8999,15 @@ std::string mv_str()
         a = 2;
     if (FL("pupanim", 0) == 1)
     {
-        int f = 0;
-        bool got = false;
+        int l = (FL("paladder", 1) == 1 && fcClimb.call_b(pawn, L"IsClimbing", b) && b) ? 1 : 0;
+        bool falling = false, jumping = false;
+        if (fcJump.call_b(pawn, L"IsJumping", b))
+            jumping = b;
         if (fcFall.call_b(pawn, L"IsFalling", b))
-        {
-            if (b)
-            {
-                f = 1;
-                got = true;
-            }
-            else if (fcJump.call_b(pawn, L"IsJumping", b))
-            {
-                f = b ? 1 : 0;
-                got = true;
-            }
-        }
-        if (!got && valid(cm) && fcCmFall.call_b(cm, L"IsFalling", b))
-            f = b ? 1 : 0;
+            falling = b;
+        else if (valid(cm) && fcCmFall.call_b(cm, L"IsFalling", b))
+            falling = b;
+        int f = lg::fall_hold(C, g_fallSince, falling, jumping, l == 1, x0::now());
         std::string at = ac_poll(pawn);
         int ln = 0;
         if (FL("palean", 1) == 1)
@@ -7153,9 +9024,6 @@ std::string mv_str()
             if (g_lnN <= 50 || g_lnN % 50 == 0)
                 LOG(fmt("body.local_lean dir=%s n=%d", ln < 0 ? "left" : ln > 0 ? "right" : "none", g_lnN));
         }
-        int l = (FL("paladder", 1) == 1 && fcClimb.call_b(pawn, L"IsClimbing", b) && b) ? 1 : 0;
-        if (l)
-            f = 0;
         bool fl = false;
         fcFlash.call_b(pawn, L"IsEnabledFlashlight", fl);
         if (fl != g_flTx)
@@ -7170,6 +9038,7 @@ std::string mv_str()
             return fmt("#MV:%d,%d,%d,%d", c, a, f, lc);
         return fmt("#MV:%d,%d,%d", c, a, f);
     }
+    g_fallSince = -1.0;
     return fmt("#MV:%d,%d", c, a);
 }
 std::string fh_str()
@@ -7250,6 +9119,66 @@ void note_partner_shot(int view)
 {
     if (view >= 0 && view < x0::kMaxClients)
         g_shN[view]++;
+}
+bool wounded_prompt_ready(int view)
+{
+    const Body &P = VW(view).pup;
+    return FL("revnative", 1) == 1 && P.wd && P.wdPromptReady && valid(P.pawn) && valid(P.whc);
+}
+x0::Ref wounded_hold_comp(int view)
+{
+    const Body &P = VW(view).pup;
+    return (P.wd && valid(P.whc)) ? P.whc : x0::Ref{};
+}
+void note_wounded_heal(int view)
+{
+    CvScope cv(view);
+    Body &P = V().pup;
+    const double now = x0::now();
+    P.wdHealed = true;
+    P.wdHealUntil = now + 6.3;
+    pup_wounded_iso(P, false);
+    pup_mute_bark(P, true);
+    LOG(fmt("body.puppet_heal_native view=%d", view));
+}
+bool remote_detector(int view, std::string &detSid)
+{
+    detSid.clear();
+    if (!view_live(view) || x0::peer(view).state != x0::Peer::up)
+        return false;
+    const Pl &pl = VW(view);
+    std::optional<std::string> det = pl.pup.det;
+    if (!det && (!valid(pl.pup.pawn) || pl.far.on) && FL("padet", 1) == 1)
+    {
+        std::string x1;
+        if (x0::rpart("@W", x1, view))
+        {
+            size_t h = x1.find('#');
+            if (h != std::string::npos)
+                x1.resize(h);
+            std::string wHash, wFam;
+            if (lg::w2_parse(x1, wHash, wFam))
+            {
+                std::string t;
+                x1 = x0::look_get(wHash, t) ? t : std::string();
+            }
+            std::string d, art;
+            if (!x1.empty() && !(FL("paart", 1) == 1 && lg::w_art(x1, art)) && lg::w_det(x1, d))
+                det = d;
+        }
+    }
+    if (!det)
+        return false;
+    std::string m = lg::det_model(det->empty() ? std::string(lg::kDetDef) : *det);
+    if (m == "bear")
+        detSid = "Bear";
+    else if (m == "veles")
+        detSid = "Veles";
+    else if (m == "gilka")
+        detSid = "Gilka";
+    else
+        detSid = "Echo";
+    return true;
 }
 x0::Ref far_body(int view)
 {
@@ -7477,6 +9406,48 @@ Ext &ext()
 
 X0_MODULE(bodies)
 {
+    x0::hot::on_shutdown([] {
+        g_finShuttingDown.store(true, std::memory_order_release);
+        s2m_audio::db_note_local_art_inspect(false);
+        s2m_audio::db_note_local_det(false);
+        g_acTx = lg::AcTx{};
+        g_lastRvAt = -1.0;
+        g_fallSince = -1.0;
+        g_wdViews.clear();
+        g_wdViewsAt = -1e9;
+        lg::ov_clear();
+        g_ovInit = false;
+        if (!x0::on_game_thread())
+            return;
+        wounded_prompt_name_restore();
+        for (LookE &le : S().farLook)
+        {
+            le.sk.reset();
+            le.matRefs.clear();
+        }
+        for (Pl &pl : S().pl)
+        {
+            pup_pda_clear(pl.pup);
+            pup_rev_stop(pl.pup, false);
+            pup_wounded_iso(pl.pup, false);
+            pup_mute_bark(pl.pup, false);
+            destroy_wcomps(pl.pup);
+            body_remove(pl.tgt, "target");
+            body_remove(pl.pup, "puppet");
+            if (valid(pl.far.actor))
+                destroy_actor(pl.far.actor);
+            drop_body(pl.pup);
+            drop_body(pl.tgt);
+            pl.far = Far{};
+        }
+        g_artOn = false;
+        g_artSpec.clear();
+        g_artAt = 0;
+        g_detOn = false;
+        g_detPath.clear();
+        g_detAt = 0;
+        S().self = SelfLook{};
+    });
     auto &I = x0::iface();
     I.puppet = [] { return m01::puppet(); };
     I.target = [] { return m01::target(); };
@@ -7488,7 +9459,10 @@ X0_MODULE(bodies)
     x0::own_tag(MOD, "AB", [] { return ab_str(); });
     x0::own_tag(MOD, "EQ", [] { return eq_str(); });
     x0::own_tag(MOD, "DB", [] { return s2m_audio::out_db(); });
+    x0::every(MOD, "bodies50", x0::Rate::t50, [] { tick50(); });
     x0::every(MOD, "bodies100", x0::Rate::t100, [] { tick100(); });
+    x0::every(MOD, "bodies250", x0::Rate::t250, [] { tick250(); });
+    x0::every(MOD, "bodies500", x0::Rate::t500, [] { tick500(); });
     x0::every(MOD, "bodies1000", x0::Rate::t1000, [] { tick1000(); });
     x0::on_flag(MOD, "offtick", [](const std::string &, const x0::Val &, const x0::Val &) {
         Offt &O = S().offt;
@@ -7501,6 +9475,7 @@ X0_MODULE(bodies)
         tick_frame();
         pup_frame();
         vz_frame();
+        wounded_prompt_name_frame();
         s2m_audio::db_frame();
     });
     x0::bodies_v().puppet = [](int v) { return m01::puppet(v); };

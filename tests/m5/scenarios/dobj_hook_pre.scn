@@ -1,0 +1,33 @@
+role host
+flag dobj 1
+flag dobjgen 1
+flag dobjfast 1
+flag dobjfsec 0.15
+flag dobjsec 1
+flag dobjfx 0
+flag meshsafe 1
+level LvlA
+gate k1 1
+pawn 0 0 0
+time 1
+tick
+hook_post -
+obj P_INST BP_DestructibleObject_C DestructibleObject destr 300 0 0
+mesh P_INST SM_foo_potato_01_c
+obj P_MULTI BP_DestructibleObject_C DestructibleObject destr 800 0 0
+mesh P_MULTI SM_gen_parcel_01_c_solid
+phase P_MULTI 0
+hook_pre P_INST
+destroy P_INST
+hook_post -
+time 1.2
+tick
+expect_new world.dobj_broken dry=0 key=30,0,0 why=hook_gone
+expect_new OUT #Z:30,0,0
+hook_pre P_MULTI
+phase P_MULTI 1
+hook_post P_MULTI
+time 1.4
+tick
+expect_new world.dobj_broken dry=0 key=80,0,0@1 why=hook_sig
+expect_new OUT #Z:30,0,0|30,0,0|80,0,0@1|80,0,0@1

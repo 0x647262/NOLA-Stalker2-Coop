@@ -277,6 +277,10 @@ bool Api::load(void *module, std::string &missing)
     ok &= get(m, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog", InviteDialog, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetPersonaName", PersonaName, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendPersonaName", FriendPersonaName, missing);
+    FriendPersonaState = reinterpret_cast<decltype(FriendPersonaState)>(
+        GetProcAddress(m, "SteamAPI_ISteamFriends_GetFriendPersonaState"));
+    PlayerNickname = reinterpret_cast<decltype(PlayerNickname)>(
+        GetProcAddress(m, "SteamAPI_ISteamFriends_GetPlayerNickname"));
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendCount", FriendCount, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendByIndex", FriendByIndex, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendGamePlayed", FriendGamePlayed, missing);
@@ -294,6 +298,10 @@ bool Api::load(void *module, std::string &missing)
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex", MemberByIndex, missing);
     ok &= get(m, "SteamAPI_ISteamMatchmaking_SetLobbyData", SetLobbyData, missing);
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyData", GetLobbyData, missing);
+    RequestLobbyData = reinterpret_cast<decltype(RequestLobbyData)>(
+        GetProcAddress(m, "SteamAPI_ISteamMatchmaking_RequestLobbyData"));
+    InviteUserToLobby = reinterpret_cast<decltype(InviteUserToLobby)>(
+        GetProcAddress(m, "SteamAPI_ISteamMatchmaking_InviteUserToLobby"));
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyOwner", LobbyOwner, missing);
     ok &= get(m, "SteamAPI_SteamUtils_v010", Utils, missing);
     ok &= get(m, "SteamAPI_ISteamUtils_GetAppID", AppID, missing);
@@ -367,13 +375,38 @@ Sdk detect_sdk(std::string *why)
             *why = msg;
         return r;
     };
-    if (GetModuleHandleW(L"steam_api64.dll"))
-        return set("steam_api64.dll loaded", Sdk::steam);
-    if (GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll"))
-        return set("EOSSDK-Win64-Shipping.dll loaded", Sdk::eos);
+    auto env_nonempty = [](const wchar_t *name) {
+        wchar_t buf[64] = {};
+        DWORD n = GetEnvironmentVariableW(name, buf, (DWORD)std::size(buf));
+        return n > 0 && n < std::size(buf) && buf[0] != L'\0';
+    };
 
     std::wstring exe_dir = module_dir(nullptr);
     std::wstring game_root = exe_dir.empty() ? std::wstring{} : parent_dir(parent_dir(parent_dir(exe_dir)));
+
+    // Run ALL active Steam checks BEFORE checking EOSSDK-Win64-Shipping.dll;
+    // ignore dormant Engine\Binaries\ThirdParty\Steamworks on Epic/GOG installs.
+    if (GetModuleHandleW(L"steam_api64.dll"))
+        return set("steam_api64.dll loaded", Sdk::steam);
+    if (env_nonempty(L"SteamAppId") || env_nonempty(L"SteamGameId"))
+        return set("SteamAppId env set", Sdk::steam);
+    if (!exe_dir.empty() &&
+        (file_exists(exe_dir + L"\\steam_appid.txt") || file_exists(exe_dir + L"\\steam_api64.dll")))
+    {
+        return set("steam_api64.dll or steam_appid.txt in exe_dir", Sdk::steam);
+    }
+    if (!exe_dir.empty())
+    {
+        std::wstring low = exe_dir;
+        for (wchar_t &ch : low)
+            if (ch >= L'A' && ch <= L'Z')
+                ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        if (low.find(L"\\steamapps\\common\\") != std::wstring::npos)
+            return set("steamapps\\common install path", Sdk::steam);
+    }
+
+    if (GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll"))
+        return set("EOSSDK-Win64-Shipping.dll loaded", Sdk::eos);
 
     HMODULE selfMod = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -381,18 +414,12 @@ Sdk detect_sdk(std::string *why)
     std::wstring dll_dir = selfMod ? module_dir(selfMod) : std::wstring{};
     std::wstring dll_parent = dll_dir.empty() ? std::wstring{} : parent_dir(dll_dir);
 
-    if ((!exe_dir.empty() && file_exists(exe_dir + L"\\steam_api64.dll")) ||
-        (!game_root.empty() &&
-         find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\Steamworks", L"\\Win64\\steam_api64.dll")))
-    {
-        return set("steam_api64.dll present", Sdk::steam);
-    }
-
     if ((!dll_dir.empty() && file_exists(dll_dir + L"\\EOSSDK-Win64-Shipping.dll")) ||
         (!dll_parent.empty() && file_exists(dll_parent + L"\\EOSSDK-Win64-Shipping.dll")) ||
         (!exe_dir.empty() && file_exists(exe_dir + L"\\EOSSDK-Win64-Shipping.dll")) ||
         (!game_root.empty() &&
-         (find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\EOSSDK",
+         (file_exists(game_root + L"\\Engine\\Binaries\\Win64\\EOSSDK-Win64-Shipping.dll") ||
+          find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\EOSSDK",
                           L"\\Win64\\EOSSDK-Win64-Shipping.dll") ||
           find_in_subdirs(game_root + L"\\Engine\\Binaries\\ThirdParty\\EOSSDK", L"\\Bin\\EOSSDK-Win64-Shipping.dll"))))
     {
@@ -539,6 +566,12 @@ const char *enter_text(int code)
         return "a lobby member blocked you";
     case ENTER_YOU_BLOCKED_MEMBER:
         return "you blocked a lobby member";
+    case ENTER_NOT_NOLA:
+        return "not a NOLA co-op lobby";
+    case ENTER_NO_HOST:
+        return "the host is not in the lobby";
+    case ENTER_WIRE_MISMATCH:
+        return "NOLA version mismatch! Cannot join peer";
     }
     return "unknown Steam response";
 }
@@ -613,7 +646,22 @@ struct Link::Impl
         c_host_open,
         c_host_close,
         c_host_limit,
-        c_find
+        c_host_ready,
+        c_find,
+        c_set_wire,
+        c_hot_retry,
+        c_hot_restore,
+        c_refresh_friends,
+        c_invite_user
+    };
+    struct RestoreReq
+    {
+        bool active = false;
+        uint64_t lobby = 0;
+        bool hosting = false;
+        std::string wire;
+        uint32_t epoch = 0;
+        int wire_chk = 1;
     };
     struct Q
     {
@@ -621,6 +669,8 @@ struct Link::Impl
         uint64_t v = 0;
         HostOpts h;
         FindOpts f;
+        RestoreReq r;
+        bool on = false;
     };
 
     Config cfg;
@@ -628,6 +678,7 @@ struct Link::Impl
     LogLvlFn log_lvl;
     FailFn on_fail;
     EventFn on_ev;
+    SdrMetricFn sdr_metric_fn;
     Api api;
     std::thread th;
     std::atomic<bool> alive{false};
@@ -646,7 +697,21 @@ struct Link::Impl
     std::atomic<uint64_t> self_id{0}, lobby_id{0}, peer_id{0};
     std::atomic<void *> msgs{nullptr};
     std::atomic<bool> ready{false}, unhook_req{false}, unhook_done{false}, failed{false};
-    std::atomic<bool> host_on{false}, multi_on{false}, live_peer{false};
+    std::atomic<bool> preserve_lobby_on_exit{false};
+    std::atomic<bool> hot_restore_queued{false};
+    std::atomic<bool> host_on{false}, multi_on{false}, live_peer{false}, peer_host_ready{true};
+    mutable std::mutex wmu;
+    std::string wire_ver;
+    int wire_chk = 1;
+    uint32_t hot_epoch = 0;
+    std::atomic<bool> hot_retry_on{false};
+    uint64_t hot_retry_lobby = 0;
+    double hot_retry_deadline = 0;
+    double hot_retry_next = 0;
+    double next_friend_poll = 0;
+    std::map<uint64_t, double> lobby_req_at;
+    mutable std::mutex fmu;
+    std::vector<FriendSnap> friend_snaps;
     std::atomic<int> relay_port{0}, lmax{0};
     std::atomic<uint64_t> pumps{0};
     std::atomic<DWORD> pump_tid{0};
@@ -835,8 +900,42 @@ struct Link::Impl
                     do_host_close("game_close");
                 else if (c.c == c_host_limit)
                     do_host_limit(c.h.members, c.h.multi);
+                else if (c.c == c_host_ready)
+                    do_host_ready(c.h.ready);
                 else if (c.c == c_find)
                     do_find(c.f);
+                else if (c.c == c_set_wire)
+                {
+                    std::string wv;
+                    int wc = 1;
+                    {
+                        std::lock_guard<std::mutex> g(wmu);
+                        wire_ver = c.r.wire;
+                        wire_chk = c.r.wire_chk;
+                        wv = wire_ver;
+                        wc = wire_chk;
+                    }
+                    uint64_t lb = lobby_id.load();
+                    if (want_host && lb && !wv.empty())
+                        api.SetLobbyData(mm, lb, KEY_WIRE, wv.c_str());
+                    (void)wc;
+                }
+                else if (c.c == c_hot_retry)
+                {
+                    hot_retry_on.store(c.on);
+                    if (!c.on)
+                    {
+                        hot_retry_lobby = 0;
+                        hot_retry_deadline = 0;
+                        hot_retry_next = 0;
+                    }
+                }
+                else if (c.c == c_hot_restore)
+                    do_hot_restore(c.r);
+                else if (c.c == c_refresh_friends)
+                    refresh_friends_locked(t);
+                else if (c.c == c_invite_user)
+                    do_invite_user(c.v);
             }
             if (t >= next_poll)
             {
@@ -905,6 +1004,8 @@ struct Link::Impl
         e.id = me;
         e.name = pn ? pn : "";
         emit(e);
+        if (hot_restore_queued.load())
+            return;
         uint64_t l = 0;
         if (parse_connect_lobby(cfg.cmdline, l))
         {
@@ -913,8 +1014,94 @@ struct Link::Impl
         }
     }
 
+    void refresh_friends_locked(double t)
+    {
+        if (!fr || !mm || !ut)
+            return;
+        next_friend_poll = t + 2.0;
+        uint32_t app = api.AppID(ut);
+        int n = api.FriendCount(fr, FRIEND_FLAG_IMMEDIATE);
+        std::vector<FriendSnap> out;
+        out.reserve((size_t)(n > 0 ? std::min(n, 2000) : 0));
+        for (int i = 0; i < n && i < 2000; ++i)
+        {
+            uint64_t id = api.FriendByIndex(fr, i, FRIEND_FLAG_IMMEDIATE);
+            if (!id)
+                continue;
+            FriendSnap fs;
+            fs.id = id;
+            const char *pn = api.FriendPersonaName(fr, id);
+            fs.name = (pn && *pn) ? pn : "?";
+            if (api.PlayerNickname)
+            {
+                const char *nk = api.PlayerNickname(fr, id);
+                if (nk && *nk)
+                    fs.nick = nk;
+            }
+            if (api.FriendPersonaState)
+                fs.persona_state = api.FriendPersonaState(fr, id);
+            FriendGame g{};
+            if (api.FriendGamePlayed(fr, id, &g))
+            {
+                fs.in_this_game = ((uint32_t)(g.game & 0xffffff) == app);
+                if (fs.in_this_game && g.lobby)
+                {
+                    fs.lobby = g.lobby;
+                    if (api.RequestLobbyData)
+                    {
+                        double lastReq = lobby_req_at[g.lobby];
+                        if (lastReq <= 0 || t - lastReq >= 10.0)
+                        {
+                            lobby_req_at[g.lobby] = t;
+                            api.RequestLobbyData(mm, g.lobby);
+                        }
+                    }
+                    const char *v = api.GetLobbyData(mm, g.lobby, LOBBY_KEY);
+                    fs.is_nola = (v && std::strcmp(v, LOBBY_VAL) == 0);
+                    if (fs.is_nola)
+                    {
+                        fs.members = api.NumMembers(mm, g.lobby);
+                        fs.max_members = api.GetMemberLimit(mm, g.lobby);
+                    }
+                }
+            }
+            fs.updated_s = t;
+            out.push_back(std::move(fs));
+        }
+        std::lock_guard<std::mutex> g(fmu);
+        friend_snaps = std::move(out);
+    }
+
     void poll(double t)
     {
+        if (t >= next_friend_poll)
+            refresh_friends_locked(t);
+        if (hot_retry_on.load() && hot_retry_lobby && !joining && st.load() != State::joined)
+        {
+            if (t <= hot_retry_deadline)
+            {
+                if (t >= hot_retry_next)
+                {
+                    hot_retry_next = t + 2.0;
+                    do_join(hot_retry_lobby, 0, "hot_retry");
+                }
+            }
+            else
+            {
+                uint64_t rlb = hot_retry_lobby;
+                hot_retry_on.store(false);
+                hot_retry_lobby = 0;
+                hot_retry_deadline = 0;
+                hot_retry_next = 0;
+                emit_log(2, fmt("steam.join_fail ok=0 why=hot_retry_timeout lobby=%llu", (unsigned long long)rlb));
+                Event e;
+                e.kind = Event::Kind::wire_mismatch;
+                e.lobby = rlb;
+                e.code = ENTER_WIRE_MISMATCH;
+                e.why = enter_text(ENTER_WIRE_MISMATCH);
+                emit(e);
+            }
+        }
         if (want_host)
         {
             host_poll(t);
@@ -1017,7 +1204,11 @@ struct Link::Impl
         if (!lb)
             return;
         if (host && host_present(lb, host))
+        {
+            const char *rd = api.GetLobbyData(mm, lb, KEY_READY);
+            peer_host_ready.store(!(rd && std::strcmp(rd, "0") == 0));
             return;
+        }
         std::string nm;
         {
             std::lock_guard<std::mutex> g(pmu);
@@ -1050,6 +1241,177 @@ struct Link::Impl
             say("steam.invite act=overlay_off");
         api.InviteDialog(fr, lb);
         say(fmt("steam.invite ok=1 lobby=%llu", (unsigned long long)lb));
+    }
+
+    void do_invite_user(uint64_t steam_id)
+    {
+        if (!steam_id)
+            return;
+        invites.fetch_add(1);
+        uint64_t lb = lobby_id.load();
+        if (!want_host || !lb)
+        {
+            say(fmt("steam.invite ok=0 why=%s target=%llu", !want_host ? "not_hosting" : "lobby_not_ready",
+                    (unsigned long long)steam_id));
+            return;
+        }
+        if (api.InviteUserToLobby)
+        {
+            bool ok = api.InviteUserToLobby(mm, lb, steam_id);
+            say(fmt("steam.invite ok=%d direct=1 lobby=%llu target=%llu", ok ? 1 : 0, (unsigned long long)lb,
+                    (unsigned long long)steam_id));
+            if (ok)
+                return;
+        }
+        do_invite();
+    }
+
+    void do_hot_restore(const RestoreReq &r)
+    {
+        std::string wv;
+        int wc = 1;
+        {
+            std::lock_guard<std::mutex> g(wmu);
+            wire_ver = r.wire;
+            wire_chk = r.wire_chk;
+            wv = wire_ver;
+            wc = wire_chk;
+        }
+        hot_epoch = r.epoch;
+        if (!r.lobby)
+            return;
+        int memCnt = api.NumMembers(mm, r.lobby);
+        if (memCnt <= 0)
+        {
+            say(fmt("steam.hot_attach ok=0 why=lobby_gone fallback=%s lobby=%llu hosting=%d",
+                    r.hosting ? "reopen" : "rejoin", (unsigned long long)r.lobby, r.hosting ? 1 : 0));
+            if (r.hosting)
+            {
+                want_host = true;
+                host_on.store(true);
+                multi_on.store(hopt.multi);
+                create_lobby(now_s());
+            }
+            else
+            {
+                do_join(r.lobby, 0, "hot_restore_rejoin");
+            }
+            return;
+        }
+        lobby_id.store(r.lobby);
+        want_host = r.hosting;
+        host_on.store(r.hosting);
+        st.store(r.hosting ? State::hosting : State::joined);
+        uint64_t me = self_id.load();
+        cur_mem.clear();
+        for (uint64_t mb : lobby_members(r.lobby))
+            if (mb != me && !has(cur_mem, mb))
+                cur_mem.push_back(mb);
+        publish_mem(cur_mem);
+        void *ms = msgs.load();
+        if (ms)
+        {
+            for (uint64_t mb : cur_mem)
+            {
+                Identity o{};
+                api.IdClear(&o);
+                api.IdSet(&o, mb);
+                api.Accept(ms, &o);
+            }
+        }
+        int mx = api.GetMemberLimit(mm, r.lobby);
+        if (mx > 0)
+            lmax.store(mx);
+        if (r.hosting)
+        {
+            multi_on.store(hopt.multi || mx > 2);
+            if (!wv.empty())
+                api.SetLobbyData(mm, r.lobby, KEY_WIRE, wv.c_str());
+            if (hot_epoch > 0)
+                api.SetLobbyData(mm, r.lobby, KEY_EPOCH, std::to_string(hot_epoch).c_str());
+            uint64_t first = cur_mem.empty() ? 0 : cur_mem.front();
+            if (!multi_on.load())
+                set_peer(first, first ? name_of(first) : std::string());
+            else
+                set_peer(0, std::string());
+            say(fmt("steam.hot_attach ok=1 lobby=%llu hosting=1 epoch=%u members=%d", (unsigned long long)r.lobby,
+                    hot_epoch, memCnt));
+            const char *pn = api.PersonaName(fr);
+            Event e;
+            e.kind = Event::Kind::hosting;
+            e.lobby = r.lobby;
+            e.id = me;
+            e.name = pn ? pn : "";
+            e.n = memCnt;
+            e.max = mx > 0 ? mx : hopt.members;
+            emit(e);
+            return;
+        }
+        if (wc == 1 && !wv.empty())
+        {
+            const char *pw = api.GetLobbyData(mm, r.lobby, KEY_WIRE);
+            if (!pw || wv != pw)
+            {
+                api.LeaveLobby(mm, r.lobby);
+                lobby_id.store(0);
+                say(fmt("steam.hot_attach ok=0 why=wire_mismatch lobby=%llu local_wire=%s peer_wire=%s",
+                        (unsigned long long)r.lobby, lf_quote(wv).c_str(), lf_quote(pw ? pw : "").c_str()));
+                if (hot_retry_on.load())
+                {
+                    double now = now_s();
+                    if (hot_retry_deadline == 0 || hot_retry_lobby != r.lobby)
+                    {
+                        hot_retry_lobby = r.lobby;
+                        hot_retry_deadline = now + 120.0;
+                    }
+                    if (now <= hot_retry_deadline)
+                    {
+                        hot_retry_next = now + 2.0;
+                        st.store(State::ready);
+                        return;
+                    }
+                    hot_retry_on.store(false);
+                    hot_retry_lobby = 0;
+                    hot_retry_deadline = 0;
+                    hot_retry_next = 0;
+                }
+                st.store(State::ready);
+                Event e;
+                e.kind = Event::Kind::wire_mismatch;
+                e.lobby = r.lobby;
+                e.code = ENTER_WIRE_MISMATCH;
+                e.why = enter_text(ENTER_WIRE_MISMATCH);
+                emit(e);
+                return;
+            }
+        }
+        const char *hs = api.GetLobbyData(mm, r.lobby, KEY_HOST);
+        uint64_t host = hs && *hs ? std::strtoull(hs, nullptr, 10) : 0;
+        if (!host)
+            host = api.LobbyOwner(mm, r.lobby);
+        std::string nm = host ? name_of(host) : "?";
+        if (nm == "?")
+        {
+            const char *ln = api.GetLobbyData(mm, r.lobby, KEY_NAME);
+            if (ln && *ln)
+                nm = ln;
+        }
+        set_peer(host, nm);
+        const char *rd = api.GetLobbyData(mm, r.lobby, KEY_READY);
+        const bool hr = !(rd && std::strcmp(rd, "0") == 0);
+        peer_host_ready.store(hr);
+        say(fmt("steam.hot_attach ok=1 lobby=%llu hosting=0 epoch=%u peer=%llu", (unsigned long long)r.lobby, hot_epoch,
+                (unsigned long long)host));
+        Event e;
+        e.kind = Event::Kind::joined;
+        e.lobby = r.lobby;
+        e.id = host;
+        e.name = nm;
+        e.n = memCnt;
+        e.max = mx > 0 ? mx : 2;
+        e.host_ready = hr;
+        e.why = "hot_attach";
+        emit(e);
     }
 
     void cancel_find()
@@ -1088,6 +1450,11 @@ struct Link::Impl
         if (had && old.open == hopt.open && old.tag == hopt.tag)
         {
             do_host_limit(hopt.members, hopt.multi);
+            if (old.ready != hopt.ready)
+            {
+                hopt.ready = old.ready;
+                do_host_ready(o.ready);
+            }
             return;
         }
         if (had || creating)
@@ -1156,6 +1523,16 @@ struct Link::Impl
         publish_mem(cur_mem);
     }
 
+    void do_host_ready(bool v)
+    {
+        hopt.ready = v;
+        if (!want_host)
+            return;
+        uint64_t lb = lobby_id.load();
+        if (lb)
+            api.SetLobbyData(mm, lb, KEY_READY, v ? "1" : "0");
+    }
+
     void join_failed(uint64_t lb, int code, const std::string &why)
     {
         last_code = code;
@@ -1216,6 +1593,9 @@ struct Link::Impl
             }
             e.n = api.NumMembers(mm, lb);
             e.max = api.GetMemberLimit(mm, lb);
+            const char *rd = api.GetLobbyData(mm, lb, KEY_READY);
+            e.host_ready = !(rd && std::strcmp(rd, "0") == 0);
+            peer_host_ready.store(e.host_ready);
             emit(e);
             return;
         }
@@ -1261,6 +1641,7 @@ struct Link::Impl
         if (!want_host)
         {
             set_peer(0, std::string());
+            peer_host_ready.store(true);
             st.store(State::ready);
         }
         if (lb)
@@ -1447,6 +1828,14 @@ struct Link::Impl
         api.SetLobbyData(mm, lb, KEY_HOST, std::to_string(me).c_str());
         api.SetLobbyData(mm, lb, KEY_MAX, std::to_string(hopt.members).c_str());
         api.SetLobbyData(mm, lb, KEY_NAME, pn && *pn ? pn : "host");
+        api.SetLobbyData(mm, lb, KEY_READY, hopt.ready ? "1" : "0");
+        {
+            std::lock_guard<std::mutex> g(wmu);
+            if (!wire_ver.empty())
+                api.SetLobbyData(mm, lb, KEY_WIRE, wire_ver.c_str());
+        }
+        if (hot_epoch > 0)
+            api.SetLobbyData(mm, lb, KEY_EPOCH, std::to_string(hot_epoch).c_str());
         if (hopt.open)
             api.SetLobbyData(mm, lb, KEY_DEV, hopt.tag.c_str());
         lobby_id.store(lb);
@@ -1481,6 +1870,28 @@ struct Link::Impl
         {
             int code = io ? ENTER_ERROR : (int)resp;
             std::string why = io ? std::string("Steam io failure") : enter_text(code);
+            if (hot_retry_on.load() && joining_id != 0 &&
+                (code == ENTER_DOESNT_EXIST || code == ENTER_ERROR))
+            {
+                double now = now_s();
+                if (hot_retry_deadline == 0 || hot_retry_lobby != joining_id)
+                {
+                    hot_retry_lobby = joining_id;
+                    hot_retry_deadline = now + 120.0;
+                }
+                if (now <= hot_retry_deadline)
+                {
+                    hot_retry_next = now + 2.0;
+                    st.store(State::ready);
+                    say(fmt("steam.join_retry lobby=%llu code=%d rem_s=%.0f", (unsigned long long)joining_id, code,
+                            hot_retry_deadline - now));
+                    return;
+                }
+                hot_retry_on.store(false);
+                hot_retry_lobby = 0;
+                hot_retry_deadline = 0;
+                hot_retry_next = 0;
+            }
             emit_log(2, fmt("steam.join_fail ok=0 lobby=%llu code=%d io=%d why=%s", (unsigned long long)joining_id,
                             code, (int)io, lf_quote(why).c_str()));
             join_failed(joining_id, code, why);
@@ -1496,6 +1907,57 @@ struct Link::Impl
             join_failed(lb, ENTER_NOT_NOLA, "not a NOLA co-op lobby");
             return;
         }
+        std::string wv;
+        int wc = 1;
+        {
+            std::lock_guard<std::mutex> g(wmu);
+            wv = wire_ver;
+            wc = wire_chk;
+        }
+        if (wc == 1 && !wv.empty())
+        {
+            const char *pw = api.GetLobbyData(mm, lb, KEY_WIRE);
+            if (!pw || wv != pw)
+            {
+                api.LeaveLobby(mm, lb);
+                emit_log(2, fmt("steam.join_fail ok=0 why=wire_mismatch lobby=%llu local_wire=%s peer_wire=%s",
+                                (unsigned long long)lb, lf_quote(wv).c_str(), lf_quote(pw ? pw : "").c_str()));
+                if (hot_retry_on.load())
+                {
+                    double now = now_s();
+                    if (hot_retry_deadline == 0 || hot_retry_lobby != lb)
+                    {
+                        hot_retry_lobby = lb;
+                        hot_retry_deadline = now + 120.0;
+                    }
+                    if (now <= hot_retry_deadline)
+                    {
+                        hot_retry_next = now + 2.0;
+                        st.store(State::ready);
+                        return;
+                    }
+                    hot_retry_on.store(false);
+                    hot_retry_lobby = 0;
+                    hot_retry_deadline = 0;
+                    hot_retry_next = 0;
+                }
+                st.store(State::ready);
+                cands.clear();
+                cand_i = 0;
+                find_mode = false;
+                Event e;
+                e.kind = Event::Kind::wire_mismatch;
+                e.lobby = lb;
+                e.code = ENTER_WIRE_MISMATCH;
+                e.why = enter_text(ENTER_WIRE_MISMATCH);
+                emit(e);
+                return;
+            }
+        }
+        hot_retry_on.store(false);
+        hot_retry_lobby = 0;
+        hot_retry_deadline = 0;
+        hot_retry_next = 0;
         const char *hs = api.GetLobbyData(mm, lb, KEY_HOST);
         uint64_t host = hs && *hs ? std::strtoull(hs, nullptr, 10) : 0;
         if (!host)
@@ -1521,8 +1983,11 @@ struct Link::Impl
         cand_i = 0;
         find_mode = false;
         int n = api.NumMembers(mm, lb), mx = api.GetMemberLimit(mm, lb);
-        say(fmt("steam.join_ok ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d via=%s", (unsigned long long)lb,
-                (unsigned long long)host, lf_quote(nm).c_str(), n, mx, lf_quote(joining_via).c_str()));
+        const char *rd = api.GetLobbyData(mm, lb, KEY_READY);
+        const bool hr = !(rd && std::strcmp(rd, "0") == 0);
+        peer_host_ready.store(hr);
+        say(fmt("steam.join_ok ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d via=%s ready=%d", (unsigned long long)lb,
+                (unsigned long long)host, lf_quote(nm).c_str(), n, mx, lf_quote(joining_via).c_str(), hr ? 1 : 0));
         Event e;
         e.kind = Event::Kind::joined;
         e.lobby = lb;
@@ -1530,6 +1995,7 @@ struct Link::Impl
         e.name = nm;
         e.n = n;
         e.max = mx;
+        e.host_ready = hr;
         e.why = joining_via;
         emit(e);
     }
@@ -1558,7 +2024,7 @@ struct Link::Impl
             listing = false;
         }
         uint64_t lb = lobby_id.exchange(0);
-        if (lb && mm)
+        if (lb && mm && !preserve_lobby_on_exit.load())
             api.LeaveLobby(mm, lb);
         unhook_done.store(true);
     }
@@ -1888,44 +2354,64 @@ struct Link::Impl
                     break;
             }
             stt.socks = (int)socks.size();
-            if (ms && api.GetSessionConnectionInfo && t - sdr_poll_at >= 10.0)
+            if (ms && api.GetSessionConnectionInfo && t - sdr_poll_at >= 2.5)
             {
                 sdr_poll_at = t;
-                uint64_t qid = pr ? pr : (!socks.empty() ? socks.begin()->first : 0);
-                if (qid != 0)
+                std::vector<std::pair<uint64_t, uint16_t>> qpeers;
+                for (const auto &sk : socks)
+                    if (sk.second.close_at == 0 && sk.first != 0)
+                        qpeers.emplace_back(sk.first, static_cast<uint16_t>(sk.second.port));
+                if (pr != 0 && socks.find(pr) == socks.end())
+                    qpeers.emplace_back(pr, static_cast<uint16_t>(0));
+                if (!qpeers.empty())
                 {
-                    Identity o{};
-                    api.IdClear(&o);
-                    api.IdSet(&o, qid);
-                    // Oversized zeroed buffer for ABI safety across Steamworks SDK versions; read only stable leading
-                    // fields.
-                    alignas(8) uint8_t rts[512] = {};
-                    int rc = api.GetSessionConnectionInfo(ms, &o, nullptr, rts);
-                    int32_t stv = 0, ping = -1;
-                    float qloc = -1.f, qrem = -1.f;
-                    std::memcpy(&stv, rts + 0, sizeof stv);
-                    std::memcpy(&ping, rts + 4, sizeof ping);
-                    std::memcpy(&qloc, rts + 8, sizeof qloc);
-                    std::memcpy(&qrem, rts + 12, sizeof qrem);
-                    if (rc >= 0 && rc <= 5)
-                        stv = rc;
-                    if (stv < 0 || stv > 5)
-                        stv = 0;
-                    if (ping < -1 || ping > 60000)
-                        ping = -1;
-                    if (!(qloc >= -1.f && qloc <= 1.01f))
-                        qloc = -1.f;
-                    if (!(qrem >= -1.f && qrem <= 1.01f))
-                        qrem = -1.f;
-                    stt.sdr_state = stv;
-                    stt.sdr_ping = ping;
-                    stt.sdr_qloc = qloc;
-                    stt.sdr_qrem = qrem;
-                    if (stv == 3 && t - sdr_log_at >= 30.0)
+                    bool first = true;
+                    for (const auto &[qid, qport] : qpeers)
                     {
-                        sdr_log_at = t;
-                        say(fmt("net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu", ping,
-                                qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
+                        Identity o{};
+                        api.IdClear(&o);
+                        api.IdSet(&o, qid);
+                        // Oversized zeroed buffer for ABI safety across Steamworks SDK versions; read only stable
+                        // leading fields.
+                        alignas(8) uint8_t rts[512] = {};
+                        int rc = api.GetSessionConnectionInfo(ms, &o, nullptr, rts);
+                        int32_t stv = 0, ping = -1;
+                        float qloc = -1.f, qrem = -1.f;
+                        std::memcpy(&stv, rts + 0, sizeof stv);
+                        std::memcpy(&ping, rts + 4, sizeof ping);
+                        std::memcpy(&qloc, rts + 8, sizeof qloc);
+                        std::memcpy(&qrem, rts + 12, sizeof qrem);
+                        if (rc >= 0 && rc <= 5)
+                            stv = rc;
+                        if (stv < 0 || stv > 5)
+                            stv = 0;
+                        if (ping < -1 || ping > 60000)
+                            ping = -1;
+                        if (!(qloc >= -1.f && qloc <= 1.01f))
+                            qloc = -1.f;
+                        if (!(qrem >= -1.f && qrem <= 1.01f))
+                            qrem = -1.f;
+                        if (first)
+                        {
+                            stt.sdr_state = stv;
+                            stt.sdr_ping = ping;
+                            stt.sdr_qloc = qloc;
+                            stt.sdr_qrem = qrem;
+                            first = false;
+                        }
+                        if (stv == 3)
+                        {
+                            const float qmin = (qloc >= 0.f && qrem >= 0.f) ? (std::min)(qloc, qrem)
+                                                                            : (std::max)(qloc, qrem);
+                            if (sdr_metric_fn)
+                                sdr_metric_fn(qport, ping, qmin);
+                            if (t - sdr_log_at >= 30.0)
+                            {
+                                sdr_log_at = t;
+                                say(fmt("net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu",
+                                        ping, qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
+                            }
+                        }
                     }
                 }
                 else
@@ -1963,14 +2449,18 @@ struct Link::Impl
             for (auto &[id, m] : socks)
                 pump_sock(m.s, ms, m.id, true);
         }
-        if (ms && last_peer)
-            close_sess(ms, last_peer);
-        for (auto &[id, m] : socks)
+        if (ms && !preserve_lobby_on_exit.load())
         {
-            if (id != last_peer)
-                close_sess(ms, id);
-            closesocket(m.s);
+            if (last_peer)
+                close_sess(ms, last_peer);
+            for (auto &[id, m] : socks)
+            {
+                if (id != last_peer)
+                    close_sess(ms, id);
+            }
         }
+        for (auto &[id, m] : socks)
+            closesocket(m.s);
         socks.clear();
         stt.socks = 0;
         publish(stt);
@@ -2008,6 +2498,11 @@ void Link::set_log_lvl(LogLvlFn fn)
     p_->log_lvl = std::move(fn);
 }
 
+void Link::set_sdr_metric_fn(SdrMetricFn fn)
+{
+    p_->sdr_metric_fn = std::move(fn);
+}
+
 bool Link::start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event)
 {
     stop();
@@ -2032,6 +2527,8 @@ bool Link::start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event)
     I.ready = false;
     I.unhook_req = false;
     I.unhook_done = false;
+    I.preserve_lobby_on_exit = false;
+    I.hot_restore_queued = false;
     I.failed = false;
     I.pumps = 0;
     I.invites = 0;
@@ -2057,6 +2554,12 @@ bool Link::start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event)
     I.last_code = 0;
     I.last_why.clear();
     I.next_poll = I.retry_at = 0;
+    I.next_friend_poll = 0;
+    I.lobby_req_at.clear();
+    {
+        std::lock_guard<std::mutex> g(I.fmu);
+        I.friend_snaps.clear();
+    }
     I.last_warn.clear();
     {
         std::lock_guard<std::mutex> g(I.qmu);
@@ -2138,6 +2641,50 @@ bool Link::stop_bounded()
     return halt(true);
 }
 
+bool Link::stop_hot_keep_lobby()
+{
+    if (p_)
+        p_->preserve_lobby_on_exit.store(true);
+    return halt(true);
+}
+
+void Link::set_wire(const std::string &wire, int wire_chk)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->wmu);
+        p_->wire_ver = wire;
+        p_->wire_chk = wire_chk;
+    }
+    Impl::Q x;
+    x.c = Impl::c_set_wire;
+    x.r.wire = wire;
+    x.r.wire_chk = wire_chk;
+    p_->push(std::move(x));
+}
+
+void Link::set_hot_retry(bool on)
+{
+    p_->hot_retry_on.store(on);
+    Impl::Q x;
+    x.c = Impl::c_hot_retry;
+    x.on = on;
+    p_->push(std::move(x));
+}
+
+void Link::hot_restore(uint64_t lobby, bool hosting, const std::string &wire, uint32_t epoch, int wire_chk)
+{
+    Impl::Q x;
+    x.c = Impl::c_hot_restore;
+    x.r.active = true;
+    x.r.lobby = lobby;
+    x.r.hosting = hosting;
+    x.r.wire = wire;
+    x.r.epoch = epoch;
+    x.r.wire_chk = wire_chk;
+    p_->hot_restore_queued.store(true);
+    p_->push(std::move(x));
+}
+
 bool Link::halt(bool bounded)
 {
     if (!p_)
@@ -2209,6 +2756,7 @@ bool Link::halt(bool bounded)
         I.host_on = false;
         I.multi_on = false;
         I.live_peer = false;
+        I.peer_host_ready = true;
         I.want_host = false;
     }
     return joined;
@@ -2265,6 +2813,19 @@ void Link::host_limit(int members, bool multi)
     p_->push(std::move(x));
 }
 
+void Link::set_ready(bool v)
+{
+    Impl::Q x;
+    x.c = Impl::c_host_ready;
+    x.h.ready = v;
+    p_->push(std::move(x));
+}
+
+bool Link::peer_host_ready() const
+{
+    return p_->peer_host_ready.load();
+}
+
 void Link::find(const FindOpts &o)
 {
     Impl::Q x;
@@ -2273,10 +2834,31 @@ void Link::find(const FindOpts &o)
     p_->push(std::move(x));
 }
 
+void Link::refresh_friends()
+{
+    Impl::Q x;
+    x.c = Impl::c_refresh_friends;
+    p_->push(std::move(x));
+}
+
+std::vector<FriendSnap> Link::friend_snaps() const
+{
+    std::lock_guard<std::mutex> g(p_->fmu);
+    return p_->friend_snaps;
+}
+
 void Link::invite()
 {
     Impl::Q x;
     x.c = Impl::c_invite;
+    p_->push(std::move(x));
+}
+
+void Link::invite_user(uint64_t steam_id)
+{
+    Impl::Q x;
+    x.c = Impl::c_invite_user;
+    x.v = steam_id;
     p_->push(std::move(x));
 }
 

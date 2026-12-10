@@ -233,10 +233,10 @@ struct FakeEnv final : Env
     bool data(const char *name, std::string &out) override
     {
         bool ok;
-        out = rd(DATA / name, ok);
+        out = rd(BR / name, ok);
         if (ok)
             return true;
-        out = rd(BR / name, ok);
+        out = rd(DATA / name, ok);
         return ok;
     }
     int64_t unix_time() override
@@ -766,6 +766,8 @@ int main(int argc, char **argv)
             emit("QF " + out_qf());
         else if (c == "qb")
             emit("QB " + out_qb());
+        else if (c == "qnc")
+            emit("QNC " + out_qnc());
         else if (c == "qbact")
             for (auto &x : a)
                 Wd.qbAct.insert(x);

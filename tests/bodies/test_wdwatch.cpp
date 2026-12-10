@@ -40,6 +40,16 @@ int main()
           "wake below 35 not blamed on regen");
     lg::wd_arm(w, 400);
     check(lg::wd_watch(w, -1, -1, 401, 35).empty(), "unknown state before 2 s quiet");
+    double since = 0;
+    check(!lg::wd_stuck(since, 2, 10, 1.0) && since == 0, "wd_stuck: wounded state 2 is healthy");
+    check(!lg::wd_stuck(since, 3, 10, 1.0) && since == 10, "wd_stuck: state 3 starts the clock");
+    check(!lg::wd_stuck(since, 3, 10.9, 1.0), "wd_stuck: within 1 s quiet");
+    check(lg::wd_stuck(since, 3, 11.2, 1.0) && since == 0,
+          "wd_stuck: ignored FallWounded (state 3) recovers after 1 s");
+    check(!lg::wd_stuck(since, 0, 20, 1.0) && lg::wd_stuck(since, 0, 21.5, 1.0),
+          "wd_stuck: standing puppet (state 0) recovers");
+    check(!lg::wd_stuck(since, 0, 30, 1.0) && !lg::wd_stuck(since, 1, 30.5, 1.0) && since == 0,
+          "wd_stuck: valid state resets the clock");
     std::printf("wdwatch: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }

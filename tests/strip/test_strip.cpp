@@ -224,7 +224,7 @@ void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withI
 }
 
 auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu,
-                         bool corruptBark = false) -> std::string
+                         bool corruptBark = false, bool withSyntheticMarker = false) -> std::string
 {
     constexpr uint32_t kNull = 0xffffffffu;
     constexpr uint64_t kSubj = 0x1122334455667788ULL;
@@ -260,7 +260,25 @@ auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0
     w.u32(0);
     w.u16(0);
     w.sec("struct FModelMarker");
-    w.u32(0);
+    if (withSyntheticMarker)
+    {
+        w.u32(1);
+        w.u8(1);
+        w.zeros(12);
+        w.u32(0x0BB00000u); // synthetic party marker UID
+        w.u32(kNull);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        w.u8(0);
+        w.u16(0);
+        w.u16(0);
+        w.u8(0);
+        w.u8(0);
+    }
+    else
+        w.u32(0);
     w.sec("struct FModelSquad");
     w.u32(0);
 
@@ -584,6 +602,21 @@ auto run_unit_tests() -> int
         std::string err;
         int rc = s2m_strip::strip(raw, rep, err);
         chk(rc == s2m_strip::kUnhandled, "unhandled decoded ref triggers kUnhandled");
+    }
+
+    // 6. 0 puppets + synthetic FModelMarker -> still strips S_Marker even when copyClean=false (Host save #5)
+    {
+        std::string raw = make_synthetic_save(false, 0u, 0xffffffffu, false, true);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err, false);
+        chk(rc == s2m_strip::kOk && rep.removed[0] == 0 && rep.removed[3] == 1 && !rep.raw.empty(),
+            "marker-only save (0 puppets) strips synthetic S_Marker with copyClean=false");
+        s2m_strip::Report r2;
+        std::string e2;
+        int rc2 = s2m_strip::strip(rep.raw, r2, e2, false);
+        chk(rc2 == s2m_strip::kOk && r2.removed[0] == 0 && r2.removed[3] == 0 && r2.raw.empty(),
+            "re-stripping marker-cleaned save is clean");
     }
 
     std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);

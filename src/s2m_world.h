@@ -101,6 +101,10 @@ class Env
     virtual void list_class(const char *cls, std::vector<Ref> &out) = 0;
     virtual bool valid(Ref r) = 0;
     virtual bool location(Ref r, Vec3 &out) = 0;
+    virtual bool set_location(Ref, const Vec3 &)
+    {
+        return false;
+    }
     virtual std::string full_name(Ref r) = 0;
     virtual std::string class_name(Ref r) = 0;
     virtual bool class_chain_has(Ref r, const char *cls, int depth) = 0;
@@ -126,6 +130,10 @@ class Env
     virtual bool set_anim_door_state(Ref actor, const char *comp_prop, int value) = 0;
     virtual void flush_out()
     {
+    }
+    virtual void flush_out_p0()
+    {
+        flush_out();
     }
     virtual void note_anom_quiet(double, double, double, double)
     {
@@ -258,7 +266,10 @@ class World
     void tick100();
     void door_tick();
     void dobj_tick();
+    void dobj_rx();
+    void note_ixtap(double now);
     void ien_tick();
+    void anom_frame_rx();
     void anom_tick();
     void anom_on_activate(Ref actor, const char *src, bool is_active_state = false);
     void anom_clicker_hit(const Vec3 &q);
@@ -274,6 +285,8 @@ class World
         int hook_echo = 0;
         int hook_far = 0;
         int rx_miss = 0;
+        int skip_active = 0;    // #AN force skipped: local anomaly already in its active phase
+        int stage2_confirm = 0; // ;2 arrived while our own force was still in flight (no second force)
     };
     const AnomStats &anom_stats() const
     {
@@ -290,6 +303,8 @@ class World
         use_deny_ = std::move(f);
     }
     std::string status();
+    std::vector<std::string> export_dobj_broken() const;
+    void restore_dobj_broken(const std::vector<std::string> &keys);
     const Tables &tables() const
     {
         return tab_;
@@ -311,6 +326,7 @@ class World
         bool chg = false;
         double quiet_until = 0;
         bool has_y0 = true;
+        bool y0_open = false;
     };
     struct OutEnt
     {
@@ -401,6 +417,7 @@ class World
         std::optional<std::string> wkey;
         std::optional<std::string> level;
         std::unordered_set<std::string> broken;
+        std::vector<std::string> restored_broken;
         std::map<std::string, DSeen> seen;
         std::map<std::string, DMiss> miss;
         std::vector<DOut> out;
@@ -468,6 +485,7 @@ class World
     {
         std::string key;
         std::string cls;
+        Ref ref;
         double x = 0, y = 0, z = 0, r = 0, h = 0, cd = 0;
     };
     struct AnomOut
@@ -483,6 +501,21 @@ class World
     {
         double x = 0, y = 0, z = 0, at = 0;
     };
+    struct MoveEnt
+    {
+        Ref ref;
+        std::string cls;
+        double txAt = -1e9;
+        Vec3 txPos{};
+        bool hasTx = false;
+        int lastSeq = 0;
+    };
+    struct MoveTarget
+    {
+        std::string cls;
+        Vec3 pos{};
+        double until = 0;
+    };
     struct Anom
     {
         int seq = 0;
@@ -493,11 +526,24 @@ class World
         std::unordered_map<std::string, bool> inside;
         std::unordered_map<std::string, double> sent;
         std::vector<ClickerSent> clickerSent;
+        std::vector<MoveEnt> moveRefs;
+        std::vector<MoveTarget> moveTargets;
         AnomQuiet quiet;
         double diagAt = 0;
         std::string diagCause;
         std::unordered_map<uintptr_t, double> forcedUntil;
+        std::unordered_map<uintptr_t, double> forcedAt;
+        // Local (native) activation timeline per anomaly actor, recorded from the OnActivationStateStarted /
+        // OnActiveStateStarted hooks even when the event itself is suppressed as a ForceActivateOnce echo.
+        std::unordered_map<uintptr_t, double> localActAt;
+        std::unordered_map<uintptr_t, double> localActiveAt;
+        // stage=2 (";2") rate limit; kept apart from `sent` so the trailing OnActiveStateStarted of a cycle is
+        // not eaten by the Activation limiter (that is why active_tx stayed at 0 on live peers).
+        std::unordered_map<std::string, double> activeSent;
         std::unordered_set<std::string> unseenLogged;
+        std::unordered_set<uint64_t> moveProbed; // actors already dumped by world.anom_move_probe (pwrldiag=1)
+        int64_t nearScanPid = -1;                // pawn already dumped by world.anom_near (pwrldiag>=2)
+        Vec3 nearScanPos{};                      // pawn position of that dump (re-runs after 30 m of travel)
         bool hasScanPos = false;
         Vec3 scanPos{};
         int hookTx = 0;
@@ -560,7 +606,9 @@ class World
     bool rem_merge(const char *tag, std::string &out, ViewMerge &vm, bool door);
     bool rem_union(const char *tag, std::string &out);
     int sessions_all();
-    void anom_recv(const std::string &rem, const std::string &pre, double now);
+    bool key_beyond(const std::string &k, const Vec3 &pos, double r2) const;
+    void anom_ensure_tab();
+    void anom_recv(const std::string &rem, const std::string &pre, double now, const char *src = "frame");
 
     Env &env_;
     Tables tab_;
@@ -574,5 +622,8 @@ class World
     ViewMerge vm_o_, vm_p_;
     UseDeny use_deny_;
 };
+
+std::vector<std::string> world_export_dobj_broken();
+void world_restore_dobj_broken(const std::vector<std::string> &keys);
 
 } // namespace s2m

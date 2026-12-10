@@ -49,7 +49,7 @@ std::string full = x0::full_name(actor);
 ```
 
 #### Enumerating Components (`K2_GetComponentsByClass`)
-Use `K2_GetComponentsByClass` instead of guessing component property names when a class can hold multiple components (audio, shapes, meshes):
+Use `K2_GetComponentsByClass` instead of guessing component property names when a class can hold multiple components (audio, shapes, meshes). **Guardrail:** `ComponentClass` MUST be a `UActorComponent` subclass (`x0::class_is_a(cls, L"ActorComponent")` — passing an `AActor` class like `DeadBody` is invalid and rejected by `comps_of` in `src/s2n_nat.cpp`):
 ```cpp
 x0::Ref cls = x0::find_path(L"/Script/Engine.SphereComponent");
 x0::Call c(actor, L"K2_GetComponentsByClass");
@@ -134,6 +134,7 @@ When replacing a static class-to-callback table (as done for `s2u_lockbrk.tsv` i
 ### 1.4 GC, Threading, Caching & SEH Rules
 
 - **Game thread only**: Never call `x0::all_of`, `x0::prop`, `x0::Call`, or `ProcessEvent` from background worker threads (relay, save `HostWorker`, scan threads). Guard entry points with `x0::on_game_thread()` and marshal callbacks back via `x0::post(...)`.
+- **`x0::TextKeep` ownership (`src/s2x.h`, `src/s2x_ui.cpp`)**: `x0::TextKeep` is an opaque `0x30`-byte handle whose rule-of-5 copy/move/destructor delegate to `FText::StealFromBuffer` and `FText::ValueOpsProperty->CopyCompleteValue` inside `s2x_ui.cpp` (keeping `<Unreal/FText.hpp>` out of `s2x.h`). Never `memcpy` a `TextKeep` raw or overwrite `.b` without `text_keep`/`~TextKeep` releasing the engine refcount.
 - **Invalidate `UClass*` / `UStruct*` caches on map change**: Clear per-class reflection caches inside `clear_caches()` (triggered when `x0::local_world_epoch()` increments) so unloaded Blueprint `UClass*` pointers can never alias freshly allocated classes after GC.
 - **SEH leaf helpers only**: MSVC forbids C++ objects with destructors (`std::string`, `std::vector`) inside `__try`/`__except`. Keep SEH reads in tiny POD leaf functions (`rd_seh`, `ctListSeh`, `invReadableSeh`).
 - **MSVC 32-bit `long` clamp trap**: On Windows, `std::lround` returns 32-bit `long`. Always clamp as `double` **before** calling `std::lround` (`(int)std::lround(std::clamp(v, 50.0, 1200.0))`) so huge floats cannot overflow to `LONG_MIN`.

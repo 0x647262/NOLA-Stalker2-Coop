@@ -43,6 +43,13 @@ struct Fake : Env
     std::map<Id, long long> inr;
     bool inertOk = true;
     int inOff = 0;
+    int humanPawnCalls = 0;
+    std::vector<std::vector<long long>> blockSyncs;
+
+    void syncBlockUids(const std::vector<long long> &uids) override
+    {
+        blockSyncs.push_back(uids);
+    }
 
     double now() override
     {
@@ -79,6 +86,8 @@ struct Fake : Env
     }
     void pawns(PawnClass c, std::vector<Id> &out) override
     {
+        if (c == PawnClass::Humans)
+            ++humanPawnCalls;
         for (auto &kv : ps)
             if (c == PawnClass::All || kv.second.human)
                 out.push_back(kv.first);
@@ -783,7 +792,7 @@ int main(int argc, char **argv)
                      "hidden=1 nocoll=1 nointer=1 alife_act=hide_only alife_why=adopted_body uid=900"),
               "orphan log");
         check(!f.ps[10].hidden && !f.ps[12].hidden, "adopted and real NPC untouched");
-        f.t = 10;
+        f.t = 17;
         P o2;
         o2.maxhp = 5000;
         o2.uid = 900;
@@ -805,7 +814,7 @@ int main(int argc, char **argv)
         o3.at = {2500, 2600, 0};
         f.ps[14] = o3;
         f.flags["orphsweep"] = 2;
-        f.t = 20;
+        f.t = 25;
         tick1000();
         check(!f.ps[14].hidden && has(f, "dry_run=1 plan=hide_nocoll_nointer_alife uid=900"), "dry run does not hide");
     }
@@ -840,7 +849,7 @@ int main(int argc, char **argv)
         tick1000();
         check(!f.ps[11].hidden, "unknown guid and prototype not yet proven: not ours");
         f.ps[11].uid = 900;
-        f.t = 5;
+        f.t = 20;
         tick1000();
         check(f.ps[11].hidden, "orphan sharing the adopted guid is hidden");
         check(has(f, "alife_act=hide_only alife_why=adopted_body uid=900"), "adopted guid protected from removal");
@@ -980,6 +989,207 @@ int main(int argc, char **argv)
         f.t = 20;
         tick1000();
         qfArm("teste");
+    }
+
+    // H1.5c: orphSweep skips Pawns scan when idle & stationary, triggers on >1500 cm move or >=15s idle
+    {
+        Fake f;
+        f.flags["orphsweep"] = 1;
+        f.flags["orphrm"] = 3;
+        f.flags["orphsec"] = 5;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        f.ps[1].human = false;
+        f.ps[1].at = {0, 0, 0};
+        P t;
+        t.maxhp = 5000;
+        t.uid = 900;
+        t.proto = 55;
+        t.name = "Tgt_A";
+        t.at = {1000, 1000, 0};
+        f.ps[10] = t;
+        f.tg.ok = true;
+        f.tg.pawn = 10;
+        f.tg.hasUid = true;
+        f.tg.uid = 900;
+        init(&f);
+        f.t = 1;
+        tick1000();
+        check(f.humanPawnCalls == 1, "H1.5c initial sweep scans Humans once");
+
+        P o1;
+        o1.maxhp = 5000;
+        o1.uid = 900;
+        o1.proto = 55;
+        o1.name = "Tgt_Idle";
+        o1.at = {2000, 2000, 0};
+        f.ps[11] = o1;
+        f.t = 7;
+        tick1000();
+        check(f.humanPawnCalls == 1 && !f.ps[11].hidden,
+              "H1.5c stationary player with no state change skips Humans scan at +6s");
+
+        // Small move (<= 1500 cm) still skips
+        f.ps[1].at = {1000, 0, 0};
+        f.t = 8;
+        tick1000();
+        check(f.humanPawnCalls == 1 && !f.ps[11].hidden, "H1.5c <=1500 cm move still skips Humans scan");
+
+        // Move > 1500 cm from last sweep origin (0,0) -> immediate sweep!
+        f.ps[1].at = {1600, 0, 0};
+        f.t = 9;
+        tick1000();
+        check(f.humanPawnCalls == 2 && f.ps[11].hidden, "H1.5c >1500 cm move triggers immediate sweep before 15s idle");
+
+        // Idle fallback after >= 15.0 s on stationary player
+        P o2;
+        o2.maxhp = 5000;
+        o2.uid = 900;
+        o2.proto = 55;
+        o2.name = "Tgt_Idle2";
+        o2.at = {2100, 2000, 0};
+        f.ps[12] = o2;
+        f.t = 15;
+        tick1000();
+        check(f.humanPawnCalls == 2 && !f.ps[12].hidden, "H1.5c <15s stationary skips Humans scan");
+        f.t = 24;
+        tick1000();
+        check(f.humanPawnCalls == 3 && f.ps[12].hidden, "H1.5c >=15s stationary triggers idle fallback sweep");
+    }
+
+    // 9D-#3a: Post-load new_local_pawn grace window delays alife hide/inert, while natOwn restores collision only if
+    // visible
+    {
+        Fake f;
+        f.flags["alifeoff"] = 1;
+        f.flags["alifekeepnat"] = 0;
+        f.flags["alifeloadgrace"] = 4;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player_1";
+        f.ps[1].at = {0, 0, 0};
+        P pre;
+        pre.at = {900000, 900000, 0};
+        pre.name = "Pre_NPC";
+        f.ps[2] = pre;
+        P natHid;
+        natHid.at = {905000, 905000, 0};
+        natHid.name = "NatHid_NPC";
+        f.ps[3] = natHid;
+        P ownHid;
+        ownHid.at = {906000, 906000, 0};
+        ownHid.name = "OwnHid_NPC";
+        f.ps[4] = ownHid;
+        init(&f);
+        f.t = 1;
+        tick1000();
+        tick1000();
+        check(f.ps[2].hidden && !f.ps[2].coll && f.ps[3].hidden && !f.ps[3].coll && f.ps[4].hidden && !f.ps[4].coll,
+              "9D-#3a initial startup (hasPawn=false) hides immediately");
+
+        // Now NPCs 2, 3, 4 are claimed:
+        // 2: natOwn + visible -> collision restored
+        // 3: natOwn + hidden (e.g. cl_swap / nat-hidden) -> collision stays false
+        // 4: ownBody + hidden -> collision restored unconditionally
+        f.ps[2].nat = true;
+        f.ps[2].hidden = false;
+        f.ps[3].nat = true;
+        f.ps[3].hidden = true;
+        f.ps[4].own = true;
+        f.ps[4].hidden = true;
+        f.t = 2;
+        tick1000();
+        tick1000();
+        check(f.ps[2].coll, "9D-#3a natOwn visible NPC gets collision restored");
+        check(!f.ps[3].coll, "9D-#3a natOwn hidden NPC does NOT gain invisible collision");
+        check(f.ps[4].coll, "9D-#3a ownBody restores collision unconditionally");
+
+        // Simulate post-load local pawn change (hasPawn=true && lp != A.pawn) -> arm 4s load grace
+        f.ps[100] = P();
+        f.ps[100].name = "BP_Player_2";
+        f.ps[100].at = {0, 0, 0};
+        f.lp = 100;
+        P freshClaimed;
+        freshClaimed.at = {910000, 910000, 0};
+        freshClaimed.name = "Fresh_Nat";
+        P freshUnclaimed;
+        freshUnclaimed.at = {920000, 920000, 0};
+        freshUnclaimed.name = "Fresh_Extra";
+        f.ps[5] = freshClaimed;
+        f.ps[6] = freshUnclaimed;
+        f.t = 10;
+        tick1000();
+        tick1000();
+        check(has(f, "pop.alife act=reapply why=new_local_pawn"), "9D-#3a logs new_local_pawn reapply");
+        check(!f.ps[5].hidden && f.ps[5].coll && !f.inr.count(5),
+              "9D-#3a during load grace: NPC 5 not hidden/coll-off/inert");
+        check(!f.ps[6].hidden && f.ps[6].coll && !f.inr.count(6),
+              "9D-#3a during load grace: NPC 6 not hidden/coll-off/inert");
+
+        // #NN arrives at t=12 (before t=14 grace end) and claims NPC 5
+        f.ps[5].nat = true;
+        f.t = 12;
+        tick1000();
+        tick1000();
+        check(!f.ps[5].hidden && f.ps[5].coll && !f.ps[6].hidden, "9D-#3a still in grace at t=12");
+
+        // Grace expires at t=15 -> claimed NPC 5 stays visible/collidable, unclaimed NPC 6 gets hidden
+        f.t = 15;
+        tick1000();
+        tick1000();
+        check(!f.ps[5].hidden && f.ps[5].coll, "9D-#3a claimed NPC 5 stays visible and collidable after grace");
+        check(f.ps[6].hidden && !f.ps[6].coll, "9D-#3a unclaimed NPC 6 hidden after grace");
+    }
+
+    // Track 11E: Client alifeclgate blockUids + natListedUid unblock + tickAlifeFast fastActive dedupe
+    {
+        Fake f;
+        f.host = false;
+        f.flags["alifeoff"] = 1;
+        f.flags["alifekeepnat"] = 0;
+        f.flags["alifeclgate"] = 1;
+        f.flags["alifelive"] = 0;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player_1";
+        f.ps[1].at = {0, 0, 0};
+        P commonNpc;
+        commonNpc.name = "Bandit_1";
+        commonNpc.at = {900000, 900000, 0};
+        commonNpc.uid = 9001;
+        f.ps[2] = commonNpc;
+        init(&f);
+        f.t = 1;
+        tickAlifeFast();
+        tickAlifeFast();
+        check(!f.blockSyncs.empty() && f.blockSyncs.back().size() == 1 && f.blockSyncs.back()[0] == 9001,
+              "11E-pop: Client alifeclgate adds hidden HN_COMMON uid=9001 to blockUids");
+
+        // tick1000 skips duplicate alifeTick once tickAlifeFast set fastActive=true
+        const int beforeCalls = f.humanPawnCalls;
+        f.t = 2;
+        tick1000();
+        check(f.humanPawnCalls == beforeCalls,
+              "11E-pop: tick1000 skips duplicate alifeTick when tickAlifeFast is active");
+
+        // natListedUid (e.g. #NN arrives claiming 9001) unblocks 9001
+        f.listedUid.insert(9001);
+        f.t = 2.5;
+        tickAlifeFast();
+        check(!f.blockSyncs.empty() && f.blockSyncs.back().empty(),
+              "11E-pop: natListedUid immediately removes uid=9001 from blockUids");
+
+        // Host NEVER populates blockUids
+        Fake hf;
+        hf.host = true;
+        hf.flags["alifeoff"] = 1;
+        hf.flags["alifeclgate"] = 1;
+        hf.ps[1] = P();
+        hf.ps[1].name = "BP_Host_1";
+        hf.ps[2] = commonNpc;
+        init(&hf);
+        hf.t = 1;
+        tickAlifeFast();
+        tickAlifeFast();
+        check(hf.blockSyncs.empty(), "11E-pop: Host never populates Client blockUids");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

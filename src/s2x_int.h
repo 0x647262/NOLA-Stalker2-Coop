@@ -77,17 +77,25 @@ struct Flags
     std::map<std::string, Val> ad;
     std::string last_dup_sig;
     std::vector<std::pair<std::string, std::string>> dup_defaults;
+    Flags() = default;
+    Flags(const Flags &) = default;
+    Flags(Flags &&) = default;
+    Flags &operator=(const Flags &o);
+    Flags &operator=(Flags &&o) noexcept;
     FlagEnt &ent(std::string_view k);
     const Val *find(std::string_view k) const;
     void set_default(std::string_view k, const Val &v, bool lua_known);
     int apply_text(std::string_view text, std::vector<std::string> *logs, bool all = false);
     bool set(std::string_view k, const Val &v, std::vector<std::string> *logs, std::string_view why);
+    bool reset_to_default(std::string_view k, std::vector<std::string> *logs, std::string_view why);
     int hc_adopt(std::string_view rest, const std::string &hc_keys, std::vector<std::string> *logs,
                  const std::string &peer_id, std::string &sum_key);
     void hc_give_back(std::string_view why, std::string_view only, std::vector<std::string> *logs);
     std::string hc_keys() const;
 };
+extern std::recursive_mutex g_flags_mu;
 Flags &flags();
+void flags_reset();
 std::string hc_keys();
 bool load_default_tables(Flags &f, std::vector<std::string> *logs);
 int flags_role_switch(Flags &f, const std::string &to, std::vector<std::string> *logs);
@@ -159,7 +167,7 @@ struct NetRel
     bool has_raw = false;
     bool merged_is_raw = false;
     std::string raw, merged;
-    double raw_t = 0, prune_at = -1e9;
+    double raw_t = 0, prune_at = -1e9, as_ka_at = -1e9;
     struct S
     {
         int rs = 0, rin = 0, dup = 0, gone = 0;
@@ -219,11 +227,15 @@ struct Sched
     std::mutex qmu;
     std::deque<std::function<void()>> posted;
     int64_t dropped = 0;
-    double last = -1, a50 = 0, a100 = 0, a1000 = 0;
+    double last = -1, a50 = 0, a100 = 0, a1000 = 0, aIo = 0, a250 = 0, a500 = 0;
     bool ioUrgent = false;
     double ioUrgentAt = -1e9;
     int64_t ioUrgentN = 0;
     std::string ioUrgentWhy;
+    bool ioUrgentP0 = false;
+    double ioUrgentP0At = -1e9;
+    int64_t ioUrgentP0N = 0;
+    std::string ioUrgentP0Why;
     int errmax = 5;
     std::vector<std::string> *logs = nullptr;
     std::function<bool(Mod)> active;
@@ -292,7 +304,10 @@ std::string perf_report(std::string_view sub);
 using NetStatusFn = std::string (*)();
 NetStatusFn &net_status_fn();
 NetStatusFn &steam_status_fn();
+NetStatusFn &eos_status_fn();
 NetStatusFn &detour_status_fn();
+using ConsoleHandleFn = bool (*)(std::string_view full, std::string *reply);
+ConsoleHandleFn &console_handle_fn();
 
 struct ModEnt
 {
@@ -457,6 +472,7 @@ struct Bridge
         bool ok = false;
         double x = 0, y = 0, z = 0, vx = 0, vy = 0, yaw = 0, pt = 0;
     };
+    LocalIn last_local;
     std::string sid;
     int64_t f = 0;
     double proto_log_at = -100;
@@ -491,9 +507,15 @@ struct Bridge
     std::string make_body(const LocalIn &L, double now);
     std::string make_body(const LocalIn &L, double now, const Cfg &c);
     bool io_step(const LocalIn &L, double now);
+    void run_producers_p0();
+    std::string make_x1_p0(double now, const Cfg &c);
+    std::string make_body_p0(const LocalIn &L, double now, const Cfg &c);
+    bool io_step_p0(double now);
     std::string take_in(const std::string &text, double now, bool &changed);
     std::string take_in_view(int v, const std::string &text, double now, bool &changed);
     std::string take_in_view(int v, const std::string &text, double now, bool &changed, const Cfg &c);
+    bool touch_idle_view(int v, double now, const Cfg &c);
+    void touch_idle_locked(View &w, double now, const Cfg &c);
     void run_producers();
     void dispatch();
     void dispatch_view(int v);
@@ -519,6 +541,7 @@ bool off_game_thread();
 bool data_res(std::string_view name, std::string &out);
 std::vector<std::string> data_res_names();
 std::string cmd_run(const std::string &line);
+std::string cmd_run_args(const std::vector<std::string> &args);
 void cmd_poll();
 void flags_poll(double now, bool force);
 std::string status_text(std::string_view mod);

@@ -432,7 +432,14 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
 
             sig, count = rg.compute_pak_sig(td)
             self.assertEqual(count, 2)
-            self.assertEqual(sig, "D0EDAC1A4ED60B14")
+            self.assertEqual(sig, "AA89F9F9044C8763")
+
+            # Identical path & size with different bytes MUST produce a different pak_sig
+            with open(os.path.join(td, "A.PAK"), "wb") as fh:
+                fh.write(b"x" * 123)
+            sig2, count2 = rg.compute_pak_sig(td)
+            self.assertEqual(count2, 2)
+            self.assertNotEqual(sig2, sig)
 
     def test_diff_only_overlay_filtering_and_denylist(self):
         with tempfile.TemporaryDirectory() as td:
@@ -946,6 +953,298 @@ struct.end
             self.assertIn("Deluxe_GunAK74_ST", loot_sids)
             self.assertNotIn("QuestOnlyArmor", loot_sids)
             self.assertNotIn("DLC00_QuestNote", loot_sids)
+
+
+class TestRound11ModSdkPhase1(unittest.TestCase):
+    def test_mod_overlay_ability_groups_and_quest_vanilla_mutated(self):
+        self.assertIn("AbilityPrototypes", mo.TOP_GROUPS)
+        self.assertIn("AbilityPrototypes", mo.ALL_SUBTABLES)
+        with tempfile.TemporaryDirectory() as td:
+            base_gd = os.path.join(td, "base", "GameData")
+            mods_dir = os.path.join(td, "~mods")
+            qp_dir = os.path.join(base_gd, "QuestNodePrototypes")
+            os.makedirs(qp_dir)
+            os.makedirs(mods_dir)
+            with open(os.path.join(qp_dir, "MQ01.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "VNode_01 : struct.begin\n"
+                    "   SID = VNode_01\n"
+                    "   QuestSID = VanillaMQ01\n"
+                    "struct.end\n"
+                    "VNode_02 : struct.begin\n"
+                    "   SID = VNode_02\n"
+                    "   QuestSID = VanillaMQ01\n"
+                    "struct.end\n"
+                )
+            van_sids = {"VNode_01", "VNode_02"}
+            van_roots = {"VanillaMQ01"}
+            db = mo.load_subtables(base_gd, ["QuestNodePrototypes"])
+            self.assertEqual(set(db["QuestNodePrototypes"].keys()), van_sids)
+            # Standalone custom QuestSID (not in van_roots) leaves vanilla quests clean
+            mod_only = {
+                "ModNode_01": mo.CfgStruct("ModNode_01"),
+            }
+            mod_only["ModNode_01"].items["QuestSID"] = "MyCustomQuest"
+            self.assertNotIn(mod_only["ModNode_01"].items["QuestSID"], van_roots)
+            # Check decide_quest_pak_rebuild honors quest_vanilla_mutated=False vs True + mod_meta
+            mod_dir = os.path.join(td, "NolaNative")
+            need_f, _, _ = sm.decide_quest_pak_rebuild(
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                touched_subtables=["QuestNodePrototypes"],
+                quest_vanilla_mutated=False,
+            )
+            self.assertFalse(need_f)
+            need_t, reasons_t, _ = sm.decide_quest_pak_rebuild(
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                touched_subtables=["QuestNodePrototypes"],
+                quest_vanilla_mutated=True,
+            )
+            self.assertTrue(need_t)
+            self.assertTrue(any("vanilla QuestNodePrototypes" in r for r in reasons_t))
+
+    def test_gen_pak_mod_meta_quest_directives_and_sync_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            mods_dir = os.path.join(td, "~mods")
+            mod_dir = os.path.join(td, "NolaNative")
+            meta_sub = os.path.join(mod_dir, "mod_data", "CustomStory")
+            os.makedirs(mods_dir)
+            os.makedirs(meta_sub)
+            meta_path = os.path.join(meta_sub, "mod_meta.tsv")
+            with open(meta_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(
+                    "# kind\ttarget\tmode\textra\n"
+                    "subsystem\tMyMod_World_C\tworld\t\n"
+                    "quest\tStory_Custom01\tmirror\t\n"
+                    "quest\tStory_LocalOnly\tlocal\t\n"
+                )
+            mirror, local = gen_pak.parse_mod_meta_quests(meta_path)
+            self.assertEqual(mirror, {"Story_Custom01"})
+            self.assertEqual(local, {"Story_LocalOnly"})
+            allowed = gen_pak.load_mod_quests(
+                mod_quests_arg="Story_LocalOnly,Story_Extra",
+                mod_data_dir=os.path.join(mod_dir, "mod_data"),
+            )
+            self.assertEqual(allowed, {"Story_Custom01", "Story_Extra"})
+            need, reasons, _ = sm.decide_quest_pak_rebuild(
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                quest_vanilla_mutated=False,
+            )
+            self.assertTrue(need)
+            self.assertTrue(any("mod_meta.tsv quest mirror" in r for r in reasons))
+
+    def test_gen_nat_classes_plugin_bp_and_no_mont(self):
+        import gen_nat_classes as gnc
+
+        with tempfile.TemporaryDirectory() as td:
+            gd = os.path.join(td, "GameData")
+            obj_dir = os.path.join(gd, "ObjPrototypes")
+            ab_dir = os.path.join(gd, "AbilityPrototypes")
+            os.makedirs(obj_dir)
+            os.makedirs(ab_dir)
+            with open(os.path.join(obj_dir, "Test.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "BaseBandit : struct.begin\n"
+                    "   SID = BaseBandit\n"
+                    "   Blueprint = Blueprint'/Game/GameLite/Blueprints/Characters/NPC/Bandit/BP_AI_Bandit.BP_AI_Bandit'\n"
+                    "   VitalParams : struct.begin\n"
+                    "      MaxHP = 120\n"
+                    "   struct.end\n"
+                    "struct.end\n"
+                    "PluginMerc : struct.begin {refkey=BaseBandit}\n"
+                    "   SID = PluginMerc\n"
+                    "   Blueprint = Blueprint'/MyPluginMod/Custom/BP_Mercenary.BP_Mercenary'\n"
+                    "   VitalParams : struct.begin\n"
+                    "      MaxHP = 180\n"
+                    "   struct.end\n"
+                    "struct.end\n"
+                    "PluginPhantom : struct.begin\n"
+                    "   SID = PluginPhantom\n"
+                    "   Blueprint = Blueprint'/AnotherMod/Monsters/BP_AI_PhantomBeast.BP_AI_PhantomBeast'\n"
+                    "struct.end\n"
+                )
+            with open(os.path.join(ab_dir, "Ab.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "Dummy : struct.begin\n"
+                    "   Montage = AnimMontage'/MyPluginMod/Anim/AM_Test.AM_Test'\n"
+                    "struct.end\n"
+                )
+            out_tsv = os.path.join(td, "nat_classes.tsv")
+            mont_tsv = os.path.join(td, "mab_montages.tsv")
+            rc = gnc.main(
+                ["--gamedata", gd, "--out", out_tsv, "--mont", mont_tsv, "--no-mont"]
+            )
+            self.assertEqual(rc, 0)
+            self.assertFalse(os.path.exists(mont_tsv))
+            with open(out_tsv, encoding="utf-8") as fh:
+                txt = fh.read()
+            self.assertIn("sBP_Mercenary_C\tskind\ts\thuman\n", txt)
+            self.assertIn("sBP_AI_PhantomBeast_C\tskind\ts\tmutant_phantom\n", txt)
+
+    def test_gen_world_data_fireball_and_artspawn_index_preserve(self):
+        import gen_world_data as gwd
+
+        self.assertIn("BP_FireBallAnomaly_C", gwd.MANUAL_ARCH_ANOMALIES)
+        self.assertEqual(
+            gwd.MANUAL_ARCH_ANOMALIES["BP_FireBallAnomaly_C"],
+            (3, 100, "FireBallAnomaly", 100),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            gd = os.path.join(td, "GameData")
+            sp_dir = os.path.join(gd, "SpawnActorPrototypes")
+            an_dir = os.path.join(gd, "AnomalyPrototypes")
+            os.makedirs(sp_dir)
+            os.makedirs(an_dir)
+            seed_tsv = os.path.join(td, "seed_artspawn.tsv")
+            # Intentionally unsorted seed order Z before A; B modded at end
+            with open(seed_tsv, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(
+                    "sid\tproto\tx\ty\tz\tonstart\n"
+                    "ZZZZ1111ZZZZ1111ZZZZ1111ZZZZ1111\tUniversalArtifactSpawner\t1\t2\t3\ttrue\n"
+                    "AAAA0000AAAA0000AAAA0000AAAA0000\tUniversalArtifactSpawner\t4\t5\t6\ttrue\n"
+                )
+            with open(os.path.join(sp_dir, "Art.cfg"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "ModSpawner_Custom_01 : struct.begin\n"
+                    "   SpawnType = ESpawnType::ArtifactSpawner\n"
+                    "   SpawnedPrototypeSID = UniversalArtifactSpawner\n"
+                    "   PositionX = 7\n"
+                    "   PositionY = 8\n"
+                    "   PositionZ = 9\n"
+                    "   SpawnOnStart = true\n"
+                    "   LevelName = WorldMap_WP\n"
+                    "struct.end\n"
+                    "AAAA0000AAAA0000AAAA0000AAAA0000 : struct.begin\n"
+                    "   SpawnType = ESpawnType::ArtifactSpawner\n"
+                    "   SpawnedPrototypeSID = UniversalArtifactSpawner\n"
+                    "   PositionX = 4\n"
+                    "   PositionY = 5\n"
+                    "   PositionZ = 6\n"
+                    "   SpawnOnStart = true\n"
+                    "   LevelName = WorldMap_WP\n"
+                    "struct.end\n"
+                    "ZZZZ1111ZZZZ1111ZZZZ1111ZZZZ1111 : struct.begin\n"
+                    "   SpawnType = ESpawnType::ArtifactSpawner\n"
+                    "   SpawnedPrototypeSID = UniversalArtifactSpawner\n"
+                    "   PositionX = 1\n"
+                    "   PositionY = 2\n"
+                    "   PositionZ = 3\n"
+                    "   SpawnOnStart = true\n"
+                    "   LevelName = WorldMap_WP\n"
+                    "struct.end\n"
+                )
+            with open(os.path.join(an_dir, "An.cfg"), "w", encoding="utf-8") as fh:
+                fh.write("Empty : struct.begin\nstruct.end\n")
+            rows = gwd.build_artspawn(gd, seed_path=seed_tsv)
+            self.assertEqual(
+                [r[0] for r in rows],
+                [
+                    "ZZZZ1111ZZZZ1111ZZZZ1111ZZZZ1111",
+                    "AAAA0000AAAA0000AAAA0000AAAA0000",
+                    "ModSpawner_Custom_01",
+                ],
+            )
+            anom = gwd.build_anomaly(gd)
+            self.assertEqual(
+                anom["BP_FireBallAnomaly_C"], (3, 100, "FireBallAnomaly", 100)
+            )
+
+    def test_inpak_mod_meta_discovery_and_layer_precedence(self):
+        # 1. Path extraction parity with src/s2x_overlay_logic.h extract_pak_nola_target
+        self.assertEqual(
+            mo.extract_pak_nola_target("NOLA/MyStory/mod_meta.tsv"),
+            ("MyStory", "mod_meta.tsv"),
+        )
+        self.assertEqual(
+            mo.extract_pak_nola_target("Stalker2/Content/NOLA/MyStory/mod_meta.tsv"),
+            ("MyStory", "mod_meta.tsv"),
+        )
+        self.assertEqual(
+            mo.extract_pak_nola_target(
+                "Content/GameLite/ModGameData/ZoneKitMod/NOLA/mod_meta.tsv"
+            ),
+            ("ZoneKitMod", "mod_meta.tsv"),
+        )
+        self.assertEqual(
+            mo.extract_pak_nola_target(
+                "mod_meta.tsv", "../../../Stalker2/Content/NOLA/MountedMod/"
+            ),
+            ("MountedMod", "mod_meta.tsv"),
+        )
+        self.assertIsNone(mo.extract_pak_nola_target("NOLA/mod_meta.tsv"))
+
+        # 2. Zero-loose-files pak declaring quest mirror triggers rebuild; L3b local overrides L3a
+        with tempfile.TemporaryDirectory() as td:
+            mods_dir = os.path.join(td, "~mods")
+            mod_dir = os.path.join(td, "NolaNative")
+            os.makedirs(mods_dir)
+            os.makedirs(mod_dir)
+            base_pak = os.path.join(mods_dir, "A_Story.pak")
+            patch_pak = os.path.join(mods_dir, "A_Story_P.pak")
+            for p in (base_pak, patch_pak):
+                with open(p, "wb") as fh:
+                    fh.write(b"pak" * 200)
+
+            entries = {
+                base_pak: {
+                    "Content/GameLite/ModGameData/AStory/NOLA/mod_meta.tsv": (
+                        "quest\tInPak_Q1\tmirror\t\nquest\tInPak_OverrideMe\tmirror\t\n"
+                    )
+                },
+                patch_pak: {
+                    "Stalker2/Content/NOLA/AStoryPatch/mod_meta.tsv": (
+                        "quest\tInPak_Q1\tlocal\t\nquest\tInPak_PatchMirror\tmirror\t\n"
+                    )
+                },
+            }
+
+            def fake_list(p):
+                return list(entries.get(p, {}).keys())
+
+            def fake_read(p, ep):
+                return entries.get(p, {}).get(ep, "")
+
+            # L3a _P pak overrides non-_P pak: InPak_Q1 becomes local; PatchMirror & OverrideMe active
+            need, reasons, _ = sm.decide_quest_pak_rebuild(
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                list_pak_fn=fake_list,
+                read_pak_file_fn=fake_read,
+                quest_vanilla_mutated=False,
+            )
+            self.assertTrue(need)
+            self.assertTrue(any("mod_meta.tsv quest mirror" in r for r in reasons))
+
+            allowed = gen_pak.load_mod_quests(
+                mods_dir=mods_dir,
+                list_pak_fn=fake_list,
+                read_pak_file_fn=fake_read,
+            )
+            self.assertEqual(allowed, {"InPak_OverrideMe", "InPak_PatchMirror"})
+
+            # Loose L3b mod_data/*/mod_meta.tsv overrides both remaining L3a mirror quests to local
+            l3b_dir = os.path.join(mod_dir, "mod_data", "Z_UserHotfix")
+            os.makedirs(l3b_dir)
+            with open(
+                os.path.join(l3b_dir, "mod_meta.tsv"),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            ) as fh:
+                fh.write(
+                    "quest\tInPak_OverrideMe\tlocal\t\n"
+                    "quest\tInPak_PatchMirror\tlocal\t\n"
+                )
+            need2, _, _ = sm.decide_quest_pak_rebuild(
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                list_pak_fn=fake_list,
+                read_pak_file_fn=fake_read,
+                quest_vanilla_mutated=False,
+            )
+            self.assertFalse(need2)
 
 
 if __name__ == "__main__":

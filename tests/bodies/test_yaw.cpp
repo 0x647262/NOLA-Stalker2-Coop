@@ -1,4 +1,5 @@
 #include "s2m_bodies_logic.h"
+#include "s2m_pcompass_logic.h"
 #include "s2m_throw_logic.h"
 
 #include <cmath>
@@ -1076,6 +1077,234 @@ int main()
         auto ptFloor = lg::ns_path(C, nb, K, 10.2);
         // D = max(0.010, 0.025) + 0.05 = 0.075 -> rt = 10.125 -> x = 125.0
         check(ptFloor && std::fabs(ptFloor->x - 125.0) < 0.01, "ns_path: sub-25 ms K.T clamps at 25 ms floor");
+    }
+    {
+        g_fl.clear();
+        // Round 10 Track 10C: pup_step velocity clamp to nsvmax=1500
+        lg::PupPos pos;
+        std::optional<double> yaw, lastT;
+        lg::PupStepIn pin;
+        pin.now = 10.0;
+        pin.recv = 10.0;
+        pin.rx = 100.0;
+        pin.ry = 200.0;
+        pin.vx = 4999.0;
+        pin.vy = 0.0;
+        pin.tz = 50.0;
+        auto po = lg::pup_step(C, pos, yaw, lastT, pin);
+        check(std::fabs(po.vx - 1500.0) < 0.01 && std::fabs(po.vy) < 0.01 && std::fabs(po.speed - 1500.0) < 0.01,
+              "pup_step clamps (4999,0) velocity to nsvmax=1500");
+
+        // pabhloco=1: bh lateral/back promotion + bhn stride rate + item-aware lowcrouch
+        check(lg::pa_pistol_run(C, "left", "l", 260.0, "bh") == "rleft", "pabhloco=1 promotes bh left->rleft at >=230");
+        check(lg::pa_pistol_run(C, "left", "l", 260.0, "ar") == "left", "pabhloco=1 does not alter ar strafe");
+        auto bhnWalk = lg::pa_clip(C, "left", "bh", all, true);
+        auto bhnRun = lg::pa_clip(C, "rleft", "bh", all, true);
+        check(bhnWalk && std::string(bhnWalk->e->rel).find("AS_tp_bh_walk_l_90") != std::string::npos,
+              "pabhloco=1 bh left picks bhn walk");
+        check(bhnRun && std::string(bhnRun->e->rel).find("AS_tp_bh_run_l_90") != std::string::npos,
+              "pabhloco=1 bh rleft picks bhn run");
+        check(std::fabs(lg::pa_rate(C, *bhnWalk->e, 171.0) - 1.5) < 0.01, "pabhloco=1 bhn walk uses 114 stride rate");
+        check(std::fabs(lg::pa_rate(C, *bhnRun->e, 427.5) - 1.5) < 0.01, "pabhloco=1 bhn run uses 285 stride rate");
+        g_fl["pabh"] = 1;
+        check(std::fabs(lg::pa_rate(C, *bhnWalk->e, 171.0) - 1.0) < 0.01,
+              "pabh=1 gates bhn_nat_speed off (rate stays 1.0)");
+        g_fl["pabh"] = 0;
+        auto bhCrouchHeld = lg::pa_clip(C, "cidle", "bh", all, true);
+        check(bhCrouchHeld && std::string(bhCrouchHeld->e->rel).find("AS_tp_pt_lowcrouch_idle") != std::string::npos,
+              "pabhloco=1 bh cidle with held item uses AS_tp_pt_lowcrouch_idle");
+        g_fl["pabhsquat"] = 1;
+        auto bhCrouchBare = lg::pa_clip(C, "cidle", "bh", all, false);
+        check(bhCrouchBare && std::string(bhCrouchBare->e->rel).find("AS_tp_bh_ca_squatting_idle") != std::string::npos,
+              "pabhsquat=1 bare bh cidle uses AS_tp_bh_ca_squatting_idle");
+        g_fl["pabhsquat"] = 0;
+
+        // paptov=1 independent of padetov=0, gated on paaimmv=1
+        g_fl["padetov"] = 0;
+        g_fl["paaimmv"] = 1;
+        auto ptOv = lg::pa_ov(C, "awalk", "pt", std::nullopt, false, false, false);
+        check(ptOv.size() == 1 && ptOv[0].rel == lg::kPaOvPt && ptOv[0].prof == "upper_body_blend_mask",
+              "paptov=1 applies upper_body_blend_mask on pt awalk even when padetov=0");
+        g_fl["paaimmv"] = 0;
+        check(lg::pa_ov(C, "awalk", "pt", std::nullopt, false, false, false).empty(),
+              "paptov=1 gates awalk on paaimmv==1");
+        g_fl["paaimmv"] = 1;
+
+        // fall_hold (-1.0 grounded / 0.0 confirmed airborne)
+        double fallSince = -1.0;
+        check(lg::fall_hold(C, fallSince, false, false, false, 10.0) == 0 && fallSince == -1.0,
+              "fall_hold grounded stays -1.0");
+        check(lg::fall_hold(C, fallSince, true, false, false, 10.0) == 0 && fallSince == 10.0,
+              "fall_hold passive drop holds 0 at t=0");
+        check(lg::fall_hold(C, fallSince, true, false, false, 10.10) == 0, "fall_hold passive drop holds 0 at +100ms");
+        check(lg::fall_hold(C, fallSince, true, false, false, 10.12) == 1,
+              "fall_hold passive drop triggers 1 at +120ms");
+        check(lg::fall_hold(C, fallSince, true, false, true, 10.15) == 0 && fallSince == -1.0,
+              "fall_hold ladder resets fallSince to -1.0");
+        check(lg::fall_hold(C, fallSince, false, true, false, 0.02) == 1 && fallSince == 0.0,
+              "fall_hold jumping confirms airborne (0.0) immediately");
+        check(lg::fall_hold(C, fallSince, true, false, false, 0.05) == 1,
+              "fall_hold confirmed airborne stays 1 even at t<hold");
+
+        // kAcKey additions before throw/grenade
+        check(lg::ac_of(C, "MG_fp_ak74_break_bullet") == std::optional<std::string>("rl"), "kAcKey break_bullet->rl");
+        check(lg::ac_of(C, "MG_FP_Player_Arev_BreakBullet_01") == std::optional<std::string>("rl"),
+              "kAcKey BreakBullet->rl");
+        check(lg::ac_of(C, "MG_fp_knife_stealth_kill_sit_ground") == std::optional<std::string>("ml"),
+              "kAcKey stealth_kill->ml");
+        check(lg::ac_of(C, "MG_fp_ar_failed_landing") == std::optional<std::string>("qi"), "kAcKey failed_landing->qi");
+        check(lg::ac_of(C, "MG_fp_ar_grenlaunch_in_throw") == std::optional<std::string>("ia"),
+              "kAcKey grenlaunch_in->ia before throw");
+        check(lg::ac_of(C, "MG_fp_ar_grenlaunch_out") == std::optional<std::string>("ia"), "kAcKey grenlaunch_out->ia");
+        check(lg::ac_of(C, "MG_fp_shg_bucklaunch_in") == std::optional<std::string>("ia"), "kAcKey bucklaunch_in->ia");
+        check(lg::ac_of(C, "MG_fp_shg_bucklaunch_out") == std::optional<std::string>("ia"),
+              "kAcKey bucklaunch_out->ia");
+
+        // papda=1 3-phase PDA + rising-edge pdPrev latch
+        lg::AcTx pdaTx;
+        check(lg::ac_pda_tick(C, pdaTx, true, 20.0) != nullptr && lg::ac_token(C, pdaTx, 25.0) == "pd1",
+              "papda=1 opens with pd1 without 2s pacwin expiry");
+        check(lg::ac_force(C, pdaTx, "rl", 26.0, 0.5) && lg::ac_pda_tick(C, pdaTx, true, 26.1) == nullptr &&
+                  !pdaTx.pdOn && pdaTx.pdPrev,
+              "papda=1 rising-edge pdPrev prevents re-latch while held open after interrupt");
+        check(lg::ac_pda_tick(C, pdaTx, false, 27.0) == nullptr && !pdaTx.pdPrev, "papda=1 clears pdPrev on close");
+        check(lg::ac_pda_tick(C, pdaTx, true, 28.0) != nullptr && lg::ac_token(C, pdaTx, 28.1) == "pd3",
+              "papda=1 re-latches on next open");
+        check(lg::ac_pda_tick(C, pdaTx, false, 29.0) != nullptr && lg::ac_token(C, pdaTx, 29.0).empty(),
+              "papda=1 clears ac_token immediately when !pdaOpen");
+
+        lg::LhRx pdaRx;
+        lg::lh_go(pdaRx, "pd3", 30.0, 2.8);
+        check(std::string(lg::pd_st(pdaRx.ph)) == "acpi" && lg::ac_loop("acph"), "papda=1 rx starts in acpi");
+        lg::lh_rx(C, pdaRx, std::optional<std::string>("pd3"), 0.0, 32.9, 3.0);
+        check(std::string(lg::pd_st(pdaRx.ph)) == "acph", "papda=1 rx enters acph loop");
+        lg::lh_rx(C, pdaRx, std::nullopt, 0.0, 33.5, 3.0);
+        check(std::string(lg::pd_st(pdaRx.ph)) == "acpo", "papda=1 rx enters acpo out");
+        lg::lh_rx(C, pdaRx, std::nullopt, 0.0, 36.6, 3.0);
+        check(pdaRx.ph == 0, "papda=1 rx finishes back to 0");
+
+        // Track 11C Mod SDK Phase 3: pa_path plugin roots & .Asset suffix guard
+        check(lg::pa_path("ar/common/AS_foo") == std::string(lg::kPaDir) + "ar/common/AS_foo.AS_foo",
+              "pa_path relative path prefixes kPaDir + leaf suffix");
+        check(lg::pa_path("/Game/Anims/AS_bar") == "/Game/Anims/AS_bar.AS_bar", "pa_path /Game/ adds leaf suffix");
+        check(lg::pa_path("/Player_Gestures/Anims/AS_tp_wave") == "/Player_Gestures/Anims/AS_tp_wave.AS_tp_wave",
+              "pa_path accepts non-/Game plugin root");
+        check(lg::pa_path("/Player_Gestures/Anims/MG_tp_wave.MG_tp_wave") ==
+                  "/Player_Gestures/Anims/MG_tp_wave.MG_tp_wave",
+              "pa_path preserves pre-suffixed .Asset path");
+        check(lg::pa_path("ar/common/MG_baz.MG_baz") == std::string(lg::kPaDir) + "ar/common/MG_baz.MG_baz",
+              "pa_path preserves pre-suffixed relative path");
+
+        // Collision-free custom slots x0..xz, y0..yz (NOT m*/n*) + pacustom=1
+        check(lg::is_custom_ac("x0") && lg::is_custom_ac("x9") && lg::is_custom_ac("xa") && lg::is_custom_ac("xz") &&
+                  lg::is_custom_ac("y0") && lg::is_custom_ac("yz"),
+              "is_custom_ac accepts 72 x*/y* slots");
+        check(!lg::is_custom_ac("m0") && !lg::is_custom_ac("n0") && !lg::is_custom_ac("ml") &&
+                  !lg::is_custom_ac("z0") && !lg::is_custom_ac("x_"),
+              "is_custom_ac rejects m*/n*/ml/invalid");
+        check(lg::ac_tok_ok("x01") && lg::ac_tok_ok("xz999") && lg::ac_tok_ok("y042") && !lg::ac_tok_ok("m01") &&
+                  !lg::ac_tok_ok("n01") && !lg::ac_tok_ok("x0"),
+              "ac_tok_ok validates x*/y* + digits and rejects m*/n*");
+        check(std::string(lg::ac_flag("x0")) == "pacustom" && std::string(lg::ac_flag("yz")) == "pacustom",
+              "ac_flag maps x*/y* to pacustom");
+        {
+            g_fl["pacustom"] = 1;
+            lg::AcRx crx;
+            check(lg::ac_rx(C, crx, std::string("x01")) == std::optional<std::string>("x0"),
+                  "ac_rx accepts custom slot x0 when pacustom=1");
+            check(lg::ac_rx(C, crx, std::string("y012")) == std::optional<std::string>("y0"),
+                  "ac_rx accepts custom slot y0 when pacustom=1");
+            g_fl["pacustom"] = 0;
+            check(!lg::ac_rx(C, crx, std::string("xz7")).has_value(), "ac_rx blocks custom slots when pacustom=0");
+            g_fl["pacustom"] = 1;
+        }
+
+        // Overlayable pup_actions.tsv / pup_wreload_anim.tsv / pup_wshot_anim.tsv
+        lg::ov_clear();
+        lg::ov_load_actions("match\tfam\ttarget\tslot\tdur\n"
+                            "# comment row\n"
+                            "gesture_z\tany\t/ModA/Anims/MG_z\t\t2.5\n"
+                            "gesture_a\tar\t/ModA/Anims/AS_a\t\t1.2\n"
+                            "gesture_greet\tany\thi\n"
+                            "gesture_custom\tpt\t/ModB/MG_c\ty5\t3.0\n"
+                            "gesture_dual\tar\t/ModA/AS_dual_ar\n"
+                            "gesture_dual\tpt\t/ModA/AS_dual_pt\n"
+                            "reload\tany\t/ModA/AS_short_rl\n"
+                            "reload_tactical\tany\t/ModA/AS_long_rl\n");
+        auto sA = lg::ac_of(C, "AM_fp_gesture_a_Montage");
+        auto sZ = lg::ac_of(C, "AM_fp_gesture_z_Montage");
+        auto sG = lg::ac_of(C, "AM_fp_gesture_greet");
+        auto sC = lg::ac_of(C, "AM_fp_gesture_custom");
+        auto sDual = lg::ac_of(C, "AM_fp_gesture_dual");
+        auto sShortRl = lg::ac_of(C, "AM_fp_reload_Montage");
+        auto sLongRl = lg::ac_of(C, "AM_fp_reload_tactical_Montage");
+        check(sA == std::optional<std::string>("x2") && sZ == std::optional<std::string>("x3"),
+              "pup_actions.tsv assigns auto slots longest-match-first");
+        check(sG == std::optional<std::string>("hi"), "pup_actions.tsv maps built-in 2-char token target");
+        check(sC == std::optional<std::string>("y5"), "pup_actions.tsv honors explicit custom slot hint y5");
+        check(sDual == std::optional<std::string>("x1"),
+              "pup_actions.tsv shares one auto slot across multi-family rows with same match");
+        check(sLongRl == std::optional<std::string>("x0") && sShortRl == std::optional<std::string>("x4"),
+              "pup_actions.tsv matches longer prefix before shorter prefix");
+        const lg::PaEnt *eA = lg::ac_ent("acx2", "ar");
+        const lg::PaEnt *eC = lg::ac_ent("acy5", "pt");
+        const lg::PaEnt *eDualAr = lg::ac_ent("acx1", "ar");
+        const lg::PaEnt *eDualPt = lg::ac_ent("acx1", "pt");
+        check(eA && std::string(eA->rel) == "/ModA/Anims/AS_a", "ac_ent resolves custom acx2 path");
+        check(eC && std::string(eC->rel) == "/ModB/MG_c", "ac_ent resolves custom acy5 path");
+        check(eDualAr && std::string(eDualAr->rel) == "/ModA/AS_dual_ar" && eDualPt &&
+                  std::string(eDualPt->rel) == "/ModA/AS_dual_pt",
+              "ac_ent resolves distinct family paths on shared custom slot");
+        check(lg::pa_ac_live(C, "acx2", "ar", "idle") && lg::pa_ac_live(C, "acy5", "pt", "walk"),
+              "pa_ac_live allows custom acx*/acy* actions");
+        check(std::fabs(lg::ac_dur(C, "x3", false, 3.5) - 2.5) < 0.01 &&
+                  std::fabs(lg::ac_dur(C, "x2", false, 3.5) - 1.2) < 0.01,
+              "ac_dur uses pup_actions.tsv dur override");
+        auto pickC = lg::pa_clip(C, "acy5", "pt", [](const lg::PaEnt &) { return true; }, true);
+        check(pickC && std::string(pickC->e->rel) == "/ModB/MG_c" && pickC->st == "acy5",
+              "pa_clip dispatches custom slot acy5");
+
+        lg::ov_load_wreload(
+            "skel\tchr\twpn\tadd\tlen\trate\n"
+            "SK_ModGun_Skeleton\t/ModW/Anims/AS_tp_reload\t/ModW/Anims/AS_gun_reload\t0\t3.5\t1.1\n"
+            "SK_AK74_Skeleton\t/ModW/Anims/MG_ak_reload.MG_ak_reload\t/ModW/Anims/AS_ak_wpn\t1\t2.8\t1.0\n");
+        const lg::WrlEnt *wMod = lg::wrl_pick(C, "rl", "SK_ModGun_Skeleton");
+        const lg::WrlEnt *wOv = lg::wrl_ent("SK_AK74_Skeleton");
+        check(wMod && std::string(wMod->chr) == "/ModW/Anims/AS_tp_reload.AS_tp_reload" &&
+                  std::string(wMod->wpn) == "/ModW/Anims/AS_gun_reload.AS_gun_reload" && wMod->add == 0 &&
+                  std::fabs(wMod->len - 3.5) < 0.01,
+              "pup_wreload_anim.tsv adds custom skeleton with pa_path normalization");
+        check(wOv && std::string(wOv->chr) == "/ModW/Anims/MG_ak_reload.MG_ak_reload" &&
+                  std::fabs(wOv->len - 2.8) < 0.01,
+              "pup_wreload_anim.tsv overrides compiled kWrl");
+
+        lg::ov_load_wshot(
+            "skel\tchr\tadd\tlen\trate\twpn\tbi\tbo\n"
+            "SK_ModGun_Skeleton\t/ModW/Anims/AS_tp_shoot\t2\t0.15\t1.2\t/ModW/Anims/AS_gun_shoot\t0.02\t0.04\n");
+        const lg::WshEnt *sMod = lg::wsh_pick(C, "SK_ModGun_Skeleton", "ar");
+        check(sMod && std::string(sMod->chr) == "/ModW/Anims/AS_tp_shoot.AS_tp_shoot" &&
+                  std::string(sMod->wpn) == "/ModW/Anims/AS_gun_shoot.AS_gun_shoot" && sMod->add == 2 &&
+                  std::fabs(sMod->rate - 1.2) < 0.01 && lg::wsh_gun(C, sMod, "SK_ModGun_Skeleton") == sMod->wpn,
+              "pup_wshot_anim.tsv adds custom weapon shoot skeleton");
+        lg::ov_clear();
+        check(lg::wrl_ent("SK_ModGun_Skeleton") == nullptr &&
+                  std::string(lg::wrl_ent("SK_AK74_Skeleton")->chr).find("AS_tp_ar_combat_ak74_reload") !=
+                      std::string::npos,
+              "ov_clear restores built-in tables");
+
+        // s2m_pcompass_logic.h Track 11C constants & cell-boundary hysteresis
+        check(pcomp::kDeadNativeDedupeCm == 450.0, "kDeadNativeDedupeCm widened to 450 cm");
+        check(pcomp::kCellHystCm == 300.0, "kCellHystCm is 300 cm");
+        uint32_t c11 = pcomp::cell(15000.0, 15000.0);
+        check(!pcomp::cell_crossed_hyst(c11, 20305.0, 15000.0), "hyst holds +5 cm past X boundary");
+        check(!pcomp::cell_crossed_hyst(c11, 20599.0, 15000.0), "hyst holds +299 cm past X boundary");
+        check(pcomp::cell_crossed_hyst(c11, 20600.0, 15000.0), "hyst triggers +300 cm past X boundary");
+        check(!pcomp::cell_crossed_hyst(c11, 9851.0, 15000.0), "hyst holds -299 cm past X boundary");
+        check(pcomp::cell_crossed_hyst(c11, 9850.0, 15000.0), "hyst triggers -300 cm past X boundary");
+        check(!pcomp::cell_crossed_hyst(c11, 15000.0, 20599.0), "hyst holds +299 cm past Y boundary");
+        check(pcomp::cell_crossed_hyst(c11, 15000.0, 20600.0), "hyst triggers +300 cm past Y boundary");
+        check(pcomp::cell_crossed_hyst(pcomp::kNoCell, 15000.0, 15000.0), "invalid cell triggers recreate");
+        check(pcomp::cell_crossed_hyst(c11, 35000.0, 15000.0), "multi-cell jump triggers immediately");
     }
     std::printf(fails ? "yaw: %d FAIL\n" : "yaw: all ok\n", fails);
     return fails ? 1 : 0;

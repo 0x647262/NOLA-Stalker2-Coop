@@ -60,11 +60,12 @@ struct Pick
 
 inline Pick pick(const std::vector<Pt> &cs, const std::vector<Item> &items, double R, double hys, int max,
                  const std::vector<std::unordered_set<uintptr_t>> &prev, const std::function<bool(uintptr_t)> &drop,
-                 const std::unordered_set<uintptr_t> *free = nullptr, const Pt *also = nullptr)
+                 const std::unordered_set<uintptr_t> *free = nullptr, const Pt *also = nullptr, double cliR = 0.0)
 {
     Pick out;
     out.per.resize(cs.size());
     const double hy = (std::max)(1.0, hys), R2 = R * R, Rh = R * hy, Rh2 = Rh * Rh;
+    const double cliR2 = cliR > 0.0 ? cliR * cliR : 1e300;
     std::unordered_set<uintptr_t> inAll;
     for (size_t c = 0; c < cs.size(); ++c)
     {
@@ -77,7 +78,10 @@ inline Pick pick(const std::vector<Pt> &cs, const std::vector<Item> &items, doub
         const std::unordered_set<uintptr_t> *pv = c < prev.size() ? &prev[c] : nullptr;
         for (const Item &it : items)
         {
-            double d = d2(cs[c], it.x, it.y);
+            const double dc = d2(cs[c], it.x, it.y);
+            if (dc > cliR2)
+                continue;
+            double d = dc;
             if (also)
                 d = (std::min)(d, d2(*also, it.x, it.y));
             bool was = pv && pv->count(it.key) > 0;
@@ -97,6 +101,37 @@ inline Pick pick(const std::vector<Pt> &cs, const std::vector<Item> &items, doub
             if (!fr)
                 ++capped;
             out.per[c].push_back(k.k);
+            if (inAll.insert(k.k).second)
+                out.all.push_back(k.k);
+        }
+    }
+    if (also && cliR > 0.0)
+    {
+        struct Cand
+        {
+            uintptr_t k;
+            double d;
+        };
+        std::vector<Cand> hv;
+        for (const Item &it : items)
+        {
+            const double dh = d2(*also, it.x, it.y);
+            const bool fr = free && free->count(it.key) > 0;
+            if (dh > (fr ? Rh2 : R2))
+                continue;
+            hv.push_back({it.key, dh});
+        }
+        std::sort(hv.begin(), hv.end(), [](const Cand &a, const Cand &b) { return a.d < b.d; });
+        int capped = 0;
+        for (const Cand &k : hv)
+        {
+            const bool fr = free && free->count(k.k) > 0;
+            if (!fr && capped >= max)
+                continue;
+            if (drop && drop(k.k))
+                continue;
+            if (!fr)
+                ++capped;
             if (inAll.insert(k.k).second)
                 out.all.push_back(k.k);
         }
@@ -808,9 +843,51 @@ inline bool pick_garbage(bool garbage, bool unreachable)
     return garbage || unreachable;
 }
 
-inline bool dead_corpse_ok(bool on, float distCm, float halfHeightCm)
+inline bool dead_corpse_ok(bool on, float distCm, float halfHeightCm, bool mut = false)
 {
-    return !on || distCm <= 1.75f * halfHeightCm;
+    if (!on)
+        return true;
+    const float tol = mut ? std::max(300.0f, 3.0f * halfHeightCm) : (1.75f * halfHeightCm);
+    return distCm <= tol;
+}
+
+inline std::string encode_nl_name(std::string_view s)
+{
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (unsigned char c : s)
+    {
+        out.push_back(kHex[(c >> 4) & 0xF]);
+        out.push_back(kHex[c & 0xF]);
+    }
+    return out;
+}
+
+inline std::string decode_nl_name(std::string_view hex)
+{
+    if (hex.empty() || (hex.size() & 1u) != 0)
+        return {};
+    auto nib = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9')
+            return ch - '0';
+        if (ch >= 'a' && ch <= 'f')
+            return 10 + (ch - 'a');
+        if (ch >= 'A' && ch <= 'F')
+            return 10 + (ch - 'A');
+        return -1;
+    };
+    std::string out;
+    out.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2)
+    {
+        int hi = nib(hex[i]);
+        int lo = nib(hex[i + 1]);
+        if (hi < 0 || lo < 0)
+            return {};
+        out.push_back(static_cast<char>((hi << 4) | lo));
+    }
+    return out;
 }
 
 inline bool released_dead_visible(int how, bool dead)
@@ -836,5 +913,10 @@ inline bool host_dead_row(bool on, bool dead, double sinceDead, double natdead)
 inline bool host_row_drop(bool on, bool dead, double sinceDead, double natdead)
 {
     return !host_dead_row(on, dead, sinceDead, natdead);
+}
+
+inline bool zomb_fake_early_kill(bool zombFakeDown, bool hostZombFake, double deadAge, bool localAlive)
+{
+    return !zombFakeDown && hostZombFake && deadAge >= 2.0 && localAlive;
 }
 } // namespace s2nmc

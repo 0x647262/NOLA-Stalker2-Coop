@@ -44,6 +44,9 @@ extern "C"
     {
         return false;
     }
+    void s2m_pop_false_block(const uint32_t *, size_t)
+    {
+    }
 }
 #pragma comment(linker, "/alternatename:s2n_nat_is_own=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_addr=s2m_pop_false_addr")
@@ -52,6 +55,9 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2n_nat_inert=s2m_pop_false_inert")
 #pragma comment(linker, "/alternatename:s2m_story_npc=s2m_pop_false_story")
 #pragma comment(linker, "/alternatename:s2m_trace_line=s2m_pop_false_trace")
+#pragma comment(linker, "/alternatename:s2m_cgcmc_set_block_uids=s2m_pop_false_block")
+
+extern "C" void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n);
 
 namespace s2m_pop
 {
@@ -165,7 +171,7 @@ class XEnv : public Env
     }
     void pawns(PawnClass c, std::vector<Id> &out) override
     {
-        for (const x0::Ref &r : x0::all_of(c == PawnClass::Humans ? L"BP_AI_Human_C" : L"Pawn"))
+        for (const x0::Ref &r : x0::all_of(c == PawnClass::Humans ? L"BP_AI_Human_C" : L"Pawn", 0.15))
             out.push_back(idOf(r));
     }
     bool valid(Id p) override
@@ -319,6 +325,12 @@ class XEnv : public Env
             return;
         quietAudio(r, false);
         setPauseAnims(r, false);
+    }
+    void unpauseAnims(Id p)
+    {
+        x0::Ref r = ref(p);
+        if (r.valid())
+            setPauseAnims(r, false);
     }
     bool setHidden(Id p, bool h) override
     {
@@ -516,6 +528,15 @@ class XEnv : public Env
                                 .b(L"bTeleport", true)
                                 .run();
     }
+    void syncBlockUids(const std::vector<long long> &uids) override
+    {
+        std::vector<uint32_t> tmp;
+        tmp.reserve(uids.size());
+        for (long long u : uids)
+            if (u > 0)
+                tmp.push_back(static_cast<uint32_t>(u) & 0x7ffffffu);
+        s2m_cgcmc_set_block_uids(tmp.empty() ? nullptr : tmp.data(), tmp.size());
+    }
 };
 
 XEnv g_xenv;
@@ -528,6 +549,11 @@ extern "C" void s2m_pop_unmute_audio(uint64_t p)
     s2m_pop::g_xenv.unmuteAudio(p);
 }
 
+extern "C" void s2m_pop_unpause_anims(uint64_t p)
+{
+    s2m_pop::g_xenv.unpauseAnims(p);
+}
+
 X0_MODULE(pop)
 {
     s2m_pop::init(&s2m_pop::g_xenv);
@@ -535,10 +561,7 @@ X0_MODULE(pop)
         s2m_pop::g_xenv.beginTick();
         s2m_pop::tick1000();
     });
-    x0::every(x0::Mod::pop, "pop_alife", x0::Rate::t100, [] {
-        static int s_beat = 0;
-        if ((++s_beat & 1) != 0)
-            return;
+    x0::every(x0::Mod::pop, "pop_alife", x0::Rate::t250, [] {
         s2m_pop::g_xenv.beginTick();
         s2m_pop::tickAlifeFast();
     });

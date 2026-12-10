@@ -51,15 +51,24 @@ struct Row
     const char *t[kLangCount];
 };
 
+inline constexpr size_t kCount = static_cast<size_t>(T::count_);
+
+#ifdef NOLA_TEXT_EXTERN
+const Row *rows() noexcept;
+#else
 inline constexpr Row kRows[] = {
 #define X(id, en, uk, ar, cs, fr, de, it, ja, ko, pl, pt, ru, sr, zh_Hans, zh_Hant, es, tr)                            \
     {#id, {en, uk, ar, cs, fr, de, it, ja, ko, pl, pt, ru, sr, zh_Hans, zh_Hant, es, tr}},
 #include "s2m_text_tab.inc"
 #undef X
 };
+static_assert(sizeof(kRows) / sizeof(kRows[0]) == kCount, "text table and enum out of step");
 
-inline constexpr size_t kCount = sizeof(kRows) / sizeof(kRows[0]);
-static_assert(kCount == static_cast<size_t>(T::count_), "text table and enum out of step");
+inline const Row *rows() noexcept
+{
+    return kRows;
+}
+#endif
 
 namespace detail
 {
@@ -200,21 +209,23 @@ inline const char *get(T id, Lang l)
     size_t li = static_cast<size_t>(l);
     if (li >= kLangCount)
         li = 0;
-    const char *s = kRows[idx].t[li];
-    return (s && s[0]) ? s : kRows[idx].t[0];
+    const Row *tab = rows();
+    const char *s = tab[idx].t[li];
+    return (s && s[0]) ? s : tab[idx].t[0];
 }
 
 inline std::string_view raw_en(T id)
 {
     size_t idx = static_cast<size_t>(id);
-    return idx < kCount ? std::string_view(kRows[idx].t[0]) : std::string_view{};
+    return idx < kCount ? std::string_view(rows()[idx].t[0]) : std::string_view{};
 }
 
 inline std::optional<T> find_id(std::string_view id)
 {
+    const Row *tab = rows();
     for (size_t i = 0; i < kCount; ++i)
     {
-        if (id == kRows[i].id)
+        if (id == tab[i].id)
             return static_cast<T>(i);
     }
     return std::nullopt;

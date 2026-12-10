@@ -5,7 +5,7 @@ CMD views 2
 CMD vpeer 0 up 1
 CMD vpeer 1 up 1
 CMD run 3
-LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok

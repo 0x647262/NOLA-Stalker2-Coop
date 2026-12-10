@@ -13,9 +13,9 @@ template <class IsA> inline bool stockOwned(IsA isA)
     return false;
 }
 
-inline bool flip(bool owned, bool has, bool act, bool on)
+inline bool flip(bool owned, bool has, bool act, bool on, bool allowOwnedOn = false)
 {
-    if (owned)
+    if (owned && !(allowOwnedOn && on))
         return false;
     return (has && act) != on;
 }

@@ -61,7 +61,7 @@ inline constexpr uintptr_t kStrTabNegBank = 0x20090;
 inline constexpr uintptr_t kStrTabEntryStride = 0x20;
 inline constexpr uintptr_t kStrTabEntryLen = 0x08;
 
-// CampaignManager / SaveLoadManager field offsets (s2m_csave.cpp)
+// CampaignManager / SaveLoadManager field offsets & save commit hook (s2m_csave.cpp, s2m_vault.cpp)
 inline constexpr uint32_t kCmPath = 0xE0;
 inline constexpr uint32_t kSlmPath = 0x118;
 inline constexpr uint32_t kCmCount = 0x148;
@@ -70,6 +70,10 @@ inline constexpr uint32_t kCmWriting = 0x238;
 inline constexpr uint32_t kCmWriteAgain = 0x239;
 
 // Native function & global RVAs
+inline constexpr uintptr_t kFnSlmEnqueueSave = 0x2f1fcd2;
+inline constexpr uint8_t kSlmEnqueueSavePro[24] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+                                                   0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xe8,
+                                                   0x01, 0x00, 0x00, 0x4c, 0x89, 0xc6, 0x48, 0x89};
 inline constexpr uintptr_t kFnFlagGet = 0xf73f18;
 inline constexpr uintptr_t kFnFlagSet = 0x3491a6a;
 inline constexpr uintptr_t kFnRemoveBySid = 0x35f488c;

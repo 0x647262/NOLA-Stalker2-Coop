@@ -46,8 +46,12 @@ m01::Dmg DMGV[x0::kMaxClients];
 std::map<std::string, x0::ProducerV> TAGV;
 x0::Iface IF;
 int MED = -1, PC = -1, ME = -1, TGT = -1, PUP = -1, BLD = -1, RK = -1, MH = -1, CAM = -1, WPN = -1;
-std::function<void(const x0::Ref &)> SHOT_HOOK;
+int WD_WHC = -1;
+bool WD_PROMPT_READY = false;
+int WD_HEALED = 0;
+std::function<void(const x0::Ref &)> SHOT_HOOK, WOUNDED_HOOK;
 bool OTHERGOD = false;
+std::string TEST_PEER_NAME;
 std::map<std::string, int> INV;
 std::function<void()> KEYF;
 bool KEYDOWN = false;
@@ -56,7 +60,7 @@ bool PARKED = false, CINE = false, CINEFZ = false;
 m01::Dmg DMG;
 std::map<std::string, std::function<void()>> ROWS;
 std::map<std::string, x0::Rate> ROWRATES;
-int IO_URGENT_MD = 0;
+int IO_URGENT_MD = 0, IO_URGENT_LIFE = 0;
 std::map<std::string, x0::Producer> TAGS;
 std::vector<std::pair<void (*)(), std::string>> INITS;
 bool LOGON = false;
@@ -564,15 +568,25 @@ const void *Flag::res() const
 }
 int64_t Flag::i() const
 {
-    return static_cast<const Val *>(res())->integer();
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? defI_ : v->integer();
 }
 double Flag::d() const
 {
-    return static_cast<const Val *>(res())->num();
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? defD_ : v->num();
 }
 std::string Flag::s() const
 {
-    return static_cast<const Val *>(res())->str();
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? std::string() : v->str();
+}
+bool Flag::on() const
+{
+    const Val *v = static_cast<const Val *>(res());
+    if (v->k == Val::nil)
+        return defD_ == 1.0;
+    return v->k != Val::s && v->num() == 1.0;
 }
 
 UObject *Ref::get() const
@@ -871,6 +885,11 @@ bool own_tag_view(Mod, std::string_view tag, ProducerV p)
     TAGV[std::string(tag)] = std::move(p);
     return true;
 }
+std::map<std::string, std::function<void(std::string_view, const x0::Snap &)>> ONTAG;
+void on_tag(Mod, std::string_view tag, std::function<void(std::string_view, const Snap &)> cb)
+{
+    ONTAG[std::string(tag)] = std::move(cb);
+}
 std::map<std::string, std::function<void(std::string_view, const Snap &, int)>> ONTAGV;
 void on_tag_view(Mod, std::string_view tag, std::function<void(std::string_view, const Snap &, int)> cb)
 {
@@ -891,10 +910,14 @@ void io_urgent(const char *tag)
 {
     if (tag && std::string(tag) == "md_out")
         IO_URGENT_MD++;
+    else if (tag && std::string(tag) == "life_edge")
+        IO_URGENT_LIFE++;
 }
-int hook(Mod, const wchar_t *, bool, std::function<void(const Ref &)> fn)
+int hook(Mod, const wchar_t *path, bool, std::function<void(const Ref &)> fn)
 {
-    if (!SHOT_HOOK)
+    if (path && ws2s(path).find("OnRunAction") != std::string::npos)
+        WOUNDED_HOOK = std::move(fn);
+    else if (!SHOT_HOOK)
         SHOT_HOOK = std::move(fn);
     return 1;
 }
@@ -1040,7 +1063,33 @@ void note_local_shot(const x0::Vec3 &, const x0::Vec3 &)
 void ff_flinch(int, double, const std::string &)
 {
 }
+bool wounded_prompt_ready(int)
+{
+    return WD_PROMPT_READY && FL["revnative"].integer() == 1;
+}
+x0::Ref wounded_hold_comp(int)
+{
+    return ref_of(WD_WHC);
+}
+void note_wounded_heal(int)
+{
+    WD_HEALED++;
+}
 } // namespace m01
+
+namespace s2m_session
+{
+std::string peer_name(int view)
+{
+    return view == 0 ? TEST_PEER_NAME : std::string();
+}
+} // namespace s2m_session
+
+namespace s2m::damage
+{
+void wh_detour_test_set(bool on);
+void wh_on_run_test(const x0::Ref &comp);
+} // namespace s2m::damage
 
 extern "C" bool s2m_life_gm_keep(bool on)
 {
@@ -1111,6 +1160,20 @@ int main(int argc, char **argv)
         s2m::damage::links().god_other = [] { return false; };
         s2m::damage::links().nd_on = [] { return false; };
         s2m::damage::links().shot_deny = [](const x0::Ref &) { return false; };
+        int itemTakeCalls = 0, itemGiveCalls = 0;
+        std::string lastGiveSid;
+        s2m::damage::links().item_take = [&](const std::string &sid) {
+            itemTakeCalls++;
+            if (INV[sid] > 0)
+                INV[sid]--;
+            return TAKEOK;
+        };
+        s2m::damage::links().item_give = [&](const std::string &sid) {
+            itemGiveCalls++;
+            lastGiveSid = sid;
+            INV[sid]++;
+            return true;
+        };
         s2m::damage::links().last_cause = [](double &age) {
             age = 1e9;
             return 0;
@@ -1582,7 +1645,8 @@ int main(int argc, char **argv)
         bool fbWhenUnrep = (RDS_CALLS == 1);
         ck(supWhenRep && fbWhenUnrep, "M1c: 1.2s TSV fallback suppressed when replicated, active when un-replicated");
 
-        // R3 #2: Downed-partner persistent ui_top banner, 50cm hysteresis, throttle, F feedback, prox mode, clear
+        // R3 #2 + Track 10D: Downed-partner ui_msg banner, 20s refresh, 1.0s dist throttle, hysteresis, F feedback,
+        // clear
         ROLE = "client";
         NVIEWS = 1;
         MAXC = 1;
@@ -1613,68 +1677,76 @@ int main(int argc, char **argv)
         X1["L"] = "w,15,100";
         ROWS["revive"]();
         bool uiFar15 =
-            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (15 m) 0";
-        // Distance change 0.2s later is throttled
+            !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner HOST is down! Revive with F + medkit (15 m) 20";
+        // Distance change 0.6s later is throttled (< 1.0s dist throttle)
         x0::UIREC.clear();
-        NOW = 300.2;
-        SNAP.recv = 300.2;
+        NOW = 300.6;
+        SNAP.recv = 300.6;
         SNAP.x = 1400.0;
         ROWS["revive"]();
         bool uiThrottled = x0::UIREC.empty();
-        // Distance change >= 0.5s later updates
-        NOW = 300.6;
-        SNAP.recv = 300.6;
+        // Distance change >= 1.0s later updates
+        NOW = 301.1;
+        SNAP.recv = 301.1;
         ROWS["revive"]();
         bool uiDist14 =
-            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (14 m) 0";
+            !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner HOST is down! Revive with F + medkit (14 m) 20";
+        // 20s refresh at static distance redraws cleanly
+        x0::UIREC.clear();
+        NOW = 321.1;
+        SNAP.recv = 321.1;
+        ROWS["revive"]();
+        bool uiRefresh20 =
+            !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner HOST is down! Revive with F + medkit (14 m) 20";
         // Enter <= 300cm: immediate switch to Press F prompt
         x0::UIREC.clear();
-        NOW = 300.7;
-        SNAP.recv = 300.7;
+        NOW = 321.2;
+        SNAP.recv = 321.2;
         SNAP.x = 290.0;
         ROWS["revive"]();
-        bool uiNearIn = !x0::UIREC.empty() && x0::UIREC.back().find("TOP revpartner Press F to revive HOST") == 0;
+        bool uiNearIn = !x0::UIREC.empty() && x0::UIREC.back().find("MSG revpartner Press F to revive HOST") == 0;
         // Wobble to 330cm (<= 350cm hysteresis): stays in prompt, zero flicker
         x0::UIREC.clear();
-        NOW = 301.5;
-        SNAP.recv = 301.5;
+        NOW = 322.0;
+        SNAP.recv = 322.0;
         SNAP.x = 330.0;
         ROWS["revive"]();
         bool uiHystHold = x0::UIREC.empty();
         // Exit > 350cm: immediately switches back to distance banner
-        NOW = 301.6;
-        SNAP.recv = 301.6;
+        NOW = 322.1;
+        SNAP.recv = 322.1;
         SNAP.x = 360.0;
         ROWS["revive"]();
         bool uiHystExit =
-            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Revive with F + medkit (4 m) 0";
-        // Re-enter <= 300cm and press F with no medkit -> feedback routed via ui_top("revpartner", ..., 3)
+            !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner HOST is down! Revive with F + medkit (4 m) 20";
+        // Re-enter <= 300cm and press F with no medkit -> feedback routed via ui_msg("revpartner", ..., 3)
         x0::UIREC.clear();
-        NOW = 302.0;
-        SNAP.recv = 302.0;
+        NOW = 322.5;
+        SNAP.recv = 322.5;
         SNAP.x = 200.0;
         if (KEYF)
             KEYF();
         ROWS["revive"]();
-        bool uiNeedTop = !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner You need a medkit to revive HOST 3";
+        bool uiNeedTop = !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner You need a medkit to revive HOST 3";
         // After 3s feedback expires, switch to prox mode at 12m -> shows prox banner
         x0::UIREC.clear();
         FL["reviveitem"] = x0::Val::I(0);
-        NOW = 306.0;
-        SNAP.recv = 306.0;
+        NOW = 326.5;
+        SNAP.recv = 326.5;
         SNAP.x = 1200.0;
         ROWS["revive"]();
         bool uiProx =
-            !x0::UIREC.empty() && x0::UIREC.back() == "TOP revpartner HOST is down! Stand close to revive (12 m) 0";
-        // Partner stands up -> immediate TOPCLEAR revpartner
+            !x0::UIREC.empty() && x0::UIREC.back() == "MSG revpartner HOST is down! Stand close to revive (12 m) 20";
+        // Partner stands up -> immediate CLEAR revpartner
         x0::UIREC.clear();
         X1["L"] = "a,50,100";
-        NOW = 306.1;
-        SNAP.recv = 306.1;
+        NOW = 326.6;
+        SNAP.recv = 326.6;
         ROWS["revive"]();
-        bool uiClear = !x0::UIREC.empty() && x0::UIREC.back() == "TOPCLEAR revpartner";
-        ck(uiFar15 && uiThrottled && uiDist14 && uiNearIn && uiHystHold && uiHystExit && uiNeedTop && uiProx && uiClear,
-           "R3 #2: downed-partner ui_top banner, 50cm hysteresis, throttle, F feedback, prox mode, and clear");
+        bool uiClear = !x0::UIREC.empty() && x0::UIREC.back() == "CLEAR revpartner";
+        ck(uiFar15 && uiThrottled && uiDist14 && uiRefresh20 && uiNearIn && uiHystHold && uiHystExit && uiNeedTop &&
+               uiProx && uiClear,
+           "R3 #2 + Track 10D: revpartner ui_msg, 1.0s dist throttle, 20s refresh, hysteresis, F feedback, clear");
 
         // R3 #4: 2.5s post-revive stand-up grace prevents instant 97ms redown during DoT
         FL["lifeguard"] = x0::Val::I(1);
@@ -1780,6 +1852,31 @@ int main(int argc, char **argv)
                "R3.1 #10: downed move_off calls StopMovementImmediately and lifeGuard re-freezes on mm!=0 or vel>5");
         }
 
+        // L6: repfoe mutant classifier keeps Poltergeist/Snork/RatSwarm mutants and
+        // the nat_classes.tsv human archetypes (Faust/Scar/Strelok/...) humans.
+        // The relation-foe override (kind=host_foe_rel_*) needs the live s2rel
+        // table, so only the pure classifier is covered offline.
+        {
+            const bool l6Mut =
+                s2m::damage::mutant_class("/Game/Characters/Poltergeist/BP_AI_E_Poltergeist.BP_AI_E_Poltergeist_C") &&
+                s2m::damage::mutant_class("/Game/Characters/Mutants/Snork/BP_AI_Snork.BP_AI_Snork_C") &&
+                s2m::damage::mutant_class("/Game/Characters/Mutants/Bloodsucker/BP_AI_Bloodsucker.BP_AI_Bloodsucker_C") &&
+                s2m::damage::mutant_class("/Game/Characters/Mutants/Poltergeist/BP_AI_Poltergeist.BP_AI_Poltergeist_C") &&
+                s2m::damage::mutant_class("RatSwarm_C /Game:PersistentLevel.RatSwarm_C_1");
+            const bool l6Human =
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Human.BP_AI_Human_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Human_PSYNPC.BP_AI_Human_PSYNPC_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Scar.BP_AI_Scar_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust.BP_AI_Faust_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust_Clone.BP_AI_Faust_Clone_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Korshunov.BP_AI_Korshunov_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Strelok.BP_AI_Strelok_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_Supersoldier.BP_AI_Supersoldier_C") &&
+                !s2m::damage::mutant_class("/Game/AI/BP_AI_PsyPhantomHuman.BP_AI_PsyPhantomHuman_C");
+            ck(l6Mut && l6Human, "L6: repfoe classifies Poltergeist/Snork/Bloodsucker/RatSwarm as mutants and "
+                                 "Faust/Scar/Strelok/Korshunov/Supersoldier as humans");
+        }
+
         // R5.1: Host md_env uses widened cone floors (800cm mutant, 600cm human) and 0.18*tPos scaling
         {
             ROLE = "host";
@@ -1875,6 +1972,322 @@ int main(int argc, char **argv)
                "R5.1: mdSend registered at Rate::frame drains client MDQ and triggers io_urgent(md_out)");
         }
 
+        // Track 10D: native OnRunAction snap + refund, revdone ui_msg, downBeingRev (downsecs<=0), revwipe 1.5s,
+        // revloadblk 3.5s debounce, on_tag D/L/RV
+        {
+            // Restore standing state cleanly after prior test (R3.1 #10 left ME downed)
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downsecs"] = x0::Val::F(0.0);
+            FL["downdie"] = x0::Val::I(0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["revwait"] = x0::Val::F(3.3);
+            FL["revmsg"] = x0::Val::I(1);
+            FL["revnative"] = x0::Val::I(1);
+            FL["bothdown"] = x0::Val::I(1);
+            FL["bothdie"] = x0::Val::I(1);
+            FL["dieload"] = x0::Val::I(1);
+            ROLE = "client";
+            PEER.state = x0::Peer::up;
+            PEER.sessions = 12;
+            PEER.id = "r10d";
+            SNAP.ok = true;
+            SNAP.has_pos = true;
+            SNAP.x = 150.0;
+            SNAP.y = 0.0;
+            SNAP.z = 0.0;
+            X1["RV"] = "3,0";
+            X1["L"] = "a,100,100";
+            NOW = 380.0;
+            SNAP.recv = 380.0;
+            ROWS["lifeGuard"](); // receives RV=3 while downed -> starts 3.3s revwait
+            NOW = 383.5;
+            SNAP.recv = 383.5;
+            ROWS["lifeGuard"](); // completes revive (revGraceUntil = 386.0)
+            // Advance past 2.5s stand-up grace, then go down with downsecs<=0
+            NOW = 387.0;
+            SNAP.recv = 387.0;
+            W[ME].alive = true;
+            W[ME].hp = 10.0;
+            x0::UIREC.clear();
+            ROWS["lifeGuard"]();
+            bool noTimerMsg = !x0::UIREC.empty() && x0::UIREC.back().find("TOP revdown") == 0;
+            x0::UIREC.clear();
+            X1["RV"] = "4,0";
+            NOW = 387.1;
+            SNAP.recv = 387.1;
+            ROWS["lifeGuard"]();
+            bool beingRevMsg = false;
+            for (const auto &u : x0::UIREC)
+                if (u.find("TOP revdown Being revived by ") == 0)
+                    beingRevMsg = true;
+            // Stand up after revwait (3.3s), then advance past 4.0s kGetupMax -> revdone via ui_msg
+            NOW = 390.6;
+            SNAP.recv = 390.6;
+            ROWS["lifeGuard"]();
+            NOW = 394.8;
+            SNAP.recv = 394.8;
+            x0::UIREC.clear();
+            ROWS["lifeGuard"]();
+            bool revDoneUi = !x0::UIREC.empty() && x0::UIREC.back() == "MSG revdone You have been revived 4";
+
+            // 2p both-down revwipe + 1.5s kill beat (enter downed first past 2.5s grace, then partner goes 'w')
+            NOW = 396.0;
+            SNAP.recv = 396.0;
+            W[ME].hp = 10.0;
+            FL["downsecs"] = x0::Val::F(30.0);
+            FL["downdie"] = x0::Val::I(1);
+            ROWS["lifeGuard"](); // enters downed
+            X1["L"] = "w,15,100";
+            NOW = 397.0;
+            SNAP.recv = 397.0;
+            x0::UIREC.clear();
+            ROWS["lifeGuard"](); // partner also 'w' -> both_down + revwipe + 1.5s killAt
+            bool wipeToast = false;
+            for (const auto &u : x0::UIREC)
+                if (u == "MSG revwipe All stalkers are down! 6")
+                    wipeToast = true;
+            bool beatHeld = W[ME].alive && W[ME].hp > 0.0;
+            NOW = 398.6;
+            SNAP.recv = 398.6;
+            ROWS["lifeGuard"]();
+            bool beatKills = !W[ME].alive || W[ME].hp <= 0.0;
+            ROWS["lifeGuard"](); // death_watch observes dead pawn and calls life_reset()
+
+            // revloadblk debounced 3.5s on load_tries increment while dead
+            x0::UIREC.clear();
+            LOADTRIES = 1;
+            NOW = 399.0;
+            SNAP.recv = 399.0;
+            ROWS["lifeGuard"]();
+            bool loadToast1 =
+                !x0::UIREC.empty() && x0::UIREC.back() == "MSG revloadblk Only the host can load saves in co-op 3";
+            LOADTRIES = 2;
+            NOW = 400.5;
+            SNAP.recv = 400.5;
+            x0::UIREC.clear();
+            ROWS["lifeGuard"]();
+            bool loadDebounced = x0::UIREC.empty();
+            LOADTRIES = 3;
+            NOW = 403.0;
+            SNAP.recv = 403.0;
+            ROWS["lifeGuard"]();
+            bool loadToast2 =
+                !x0::UIREC.empty() && x0::UIREC.back() == "MSG revloadblk Only the host can load saves in co-op 3";
+
+            // Native OnRunAction suppress/snapshot/refund
+            ME = add("me2", "BP_Stalker2Character_C /Game:PersistentLevel.me2", true);
+            W[ME].alive = true;
+            W[ME].hp = 100.0;
+            W[ME].x = 0.0;
+            W[ME].y = 0.0;
+            W[ME].z = 0.0;
+            WD_WHC = add("whc", "WoundedHoldComponent /Game:PersistentLevel.pup.whc", false);
+            WD_PROMPT_READY = true;
+            WD_HEALED = 0;
+            INV.clear();
+            INV["Medkit"] = 2;
+            itemTakeCalls = 0;
+            itemGiveCalls = 0;
+            PEER.sessions = 13;
+            NOW = 410.0;
+            SNAP.recv = 410.0;
+            SNAP.x = 120.0;
+            X1["L"] = "w,15,100";
+            X1["RV"] = "4,0";
+            ROWS["lifeGuard"]();
+            x0::UIREC.clear();
+            ROWS["revive"](); // populates itemSnap and suppresses revpartner when nativeReady
+            bool revUiSuppressed = true;
+            for (const auto &u : x0::UIREC)
+                if (u.find("MSG revpartner") == 0)
+                    revUiSuppressed = false;
+            std::string rvBefore = TAGS["RV"]();
+            if (KEYF)
+                KEYF();
+            ROWS["revive"](); // raw 'F' suppressed while wounded_prompt_ready
+            bool rawFSuppressed = (TAGS["RV"]() == rvBefore);
+            // Simulate vanilla OnRunAction consuming 1 Medkit -> emits #RV, notes heal, ack=0 refunds via item_give
+            INV["Medkit"] = 1;
+            IO_URGENT_LIFE = 0;
+            s2m::damage::wh_on_run_test(ref_of(WD_WHC));
+            std::string rvAfter = TAGS["RV"]();
+            bool nativeReqSent = (rvAfter != rvBefore) && WD_HEALED == 1 && IO_URGENT_LIFE > 0;
+            X1["RVA"] = rvAfter.substr(4, rvAfter.find(',') - 4) + ",0,1,100,100,0,0,0,100,0,0,snap";
+            if (x0::ONTAGV.count("RVA"))
+                x0::ONTAGV["RVA"](X1["RVA"], SNAP, 0);
+            ROWS["revive"]();
+            bool refundOnRefuse =
+                (itemTakeCalls == 0 && itemGiveCalls == 1 && lastGiveSid == "Medkit" && INV["Medkit"] == 2);
+            // Outer native heal band (320cm, RV.ctx == false) still warms itemSnap and triggers #RV + refund
+            SNAP.x = 320.0;
+            NOW = 412.0;
+            SNAP.recv = 412.0;
+            WD_HEALED = 0;
+            itemGiveCalls = 0;
+            ROWS["revive"](); // RV.ctx becomes false (>300cm), yet itemSnap stays warm up to rr+150 (450cm)
+            std::string rvOuterBefore = TAGS["RV"]();
+            INV["Medkit"] = 1;
+            s2m::damage::wh_on_run_test(ref_of(WD_WHC));
+            std::string rvOuterAfter = TAGS["RV"]();
+            bool outerBandSent = (rvOuterAfter != rvOuterBefore) && WD_HEALED == 1;
+            X1["RVA"] = rvOuterAfter.substr(4, rvOuterAfter.find(',') - 4) + ",0,1,100,100,0,0,0,100,0,0,snap";
+            if (x0::ONTAGV.count("RVA"))
+                x0::ONTAGV["RVA"](X1["RVA"], SNAP, 0);
+            ROWS["revive"]();
+            bool outerBandRefund = (itemGiveCalls == 1 && INV["Medkit"] == 2);
+            // Modded medkit consumed (vanilla item counts unchanged) -> fallback "Medkit" + sends #RV
+            NOW = 414.0;
+            SNAP.recv = 414.0;
+            SNAP.x = 120.0;
+            WD_HEALED = 0;
+            ROWS["revive"]();
+            std::string rvModBefore = TAGS["RV"]();
+            s2m::damage::wh_on_run_test(ref_of(WD_WHC));
+            std::string rvModAfter = TAGS["RV"]();
+            bool moddedFallbackSent = (rvModAfter != rvModBefore) && WD_HEALED == 1;
+            // Clear pending revive seq via ack=1 before testing detour-inactive fallback
+            X1["RVA"] = rvModAfter.substr(4, rvModAfter.find(',') - 4) + ",1,1,100,100,0,0,0,100,0,0,snap";
+            if (x0::ONTAGV.count("RVA"))
+                x0::ONTAGV["RVA"](X1["RVA"], SNAP, 0);
+            ROWS["revive"]();
+            // Detour inactive -> nativeReady == false -> [F] revpartner UI + key F active; peer_name overrides HOST
+            NOW = 420.0;
+            SNAP.recv = 420.0;
+            TEST_PEER_NAME = "Sasha";
+            s2m::damage::wh_detour_test_set(false);
+            x0::UIREC.clear();
+            ROWS["revive"]();
+            bool detourFallbackUi =
+                !x0::UIREC.empty() && x0::UIREC.back().find("MSG revpartner Press F to revive Sasha") == 0;
+            std::string rvFbBefore = TAGS["RV"]();
+            if (KEYF)
+                KEYF();
+            ROWS["revive"]();
+            bool detourFallbackF = (TAGS["RV"]() != rvFbBefore);
+            s2m::damage::wh_detour_test_set(true);
+            TEST_PEER_NAME.clear();
+            // Tag RX registrations & dead InteractionComponent:OnRunAction x0::hook removed
+            bool deadHookGone = !WOUNDED_HOOK;
+            bool tagRegs = x0::ONTAG.count("D") && x0::ONTAGV.count("L") && x0::ONTAGV.count("RV");
+            WD_PROMPT_READY = false;
+            ck(noTimerMsg && beingRevMsg && revDoneUi && wipeToast && beatHeld && beatKills && loadToast1 &&
+                   loadDebounced && loadToast2 && revUiSuppressed && rawFSuppressed && nativeReqSent &&
+                   refundOnRefuse && outerBandSent && outerBandRefund && moddedFallbackSent && detourFallbackUi &&
+                   detourFallbackF && deadHookGone && tagRegs,
+               "Track 10D+11D: native OnRunAction/refund, modded fallback, detour gate, peer_name, dead hook removed, "
+               "toasts, on_tag");
+        }
+
+        // F7: revive keeps the down-freeze movement lock through DV.getup and
+        // releases it only at damage.getup_end. A redown during the getup, or a
+        // getup that never starts, must never leak the lock.
+        {
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downfreeze"] = x0::Val::I(1);
+            FL["downhold"] = x0::Val::I(1);
+            FL["downcam"] = x0::Val::I(1);
+            FL["downhp"] = x0::Val::F(15.0);
+            FL["downsecs"] = x0::Val::F(30.0);
+            FL["downdie"] = x0::Val::I(0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["revwait"] = x0::Val::F(0.0);
+            FL["revivehp"] = x0::Val::F(30.0);
+            FL["testgod"] = x0::Val::I(0);
+            ROLE = "client";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            PEER.state = x0::Peer::up;
+            PEER.left = false;
+            PEER.sessions = 41;
+            PEER.id = "f7";
+            SNAP.ok = true;
+            SNAP.has_pos = true;
+            SNAP.x = 150.0;
+            SNAP.y = 0.0;
+            SNAP.z = 0.0;
+            X1["L"] = "a,100,100";
+            X1["RV"] = "20,0";
+            // Fresh pawn + movement component: earlier blocks re-add ME without one.
+            ME = add("me7", "BP_Stalker2Character_C /Game:PersistentLevel.me7", true);
+            meCm = add("me7.cm", "CharacterMovementComponent /Game:PersistentLevel.me7.cm", false);
+            W[ME].cm = meCm;
+            W[meCm].pwn = ME;
+            W[meCm].mm = 1;
+            W[ME].alive = true;
+            W[ME].hp = 100.0;
+            W[ME].uid = 7007;
+            // Settle any down/getup inherited from the previous block.
+            NOW = 900.0;
+            SNAP.recv = 900.0;
+            ROWS["lifeGuard"]();
+            NOW = 905.0;
+            SNAP.recv = 905.0;
+            ROWS["lifeGuard"]();
+            bool f7Reset = !s2m::damage::life_frozen_now() && W[meCm].mm == 1;
+            // Cycle 1: revive -> locked while the stand-up plays -> unlocked at its end.
+            W[ME].hp = 10.0;
+            NOW = 920.0;
+            SNAP.recv = 920.0;
+            ROWS["lifeGuard"]();
+            bool f7Down = s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            X1["RV"] = "21,0";
+            NOW = 920.6;
+            SNAP.recv = 920.6;
+            ROWS["lifeGuard"]();
+            bool f7Locked = !s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            NOW = 923.6;
+            SNAP.recv = 923.6;
+            ROWS["lifeGuard"]();
+            bool f7Held3s = s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            NOW = 924.8;
+            SNAP.recv = 924.8;
+            ROWS["lifeGuard"]();
+            bool f7Released = !s2m::damage::life_frozen_now() && W[meCm].mm == 1;
+            // Cycle 2: redown during the getup keeps the lock; the second revive
+            // releases it only after its own getup ends.
+            W[ME].hp = 10.0;
+            NOW = 940.0;
+            SNAP.recv = 940.0;
+            ROWS["lifeGuard"]();
+            X1["RV"] = "22,0";
+            NOW = 940.6;
+            SNAP.recv = 940.6;
+            ROWS["lifeGuard"]();
+            bool f7Up2 = !s2m::damage::local_downed() && s2m::damage::life_frozen_now();
+            W[ME].hp = 10.0;
+            NOW = 943.6;
+            SNAP.recv = 943.6;
+            ROWS["lifeGuard"]();
+            bool f7RedownLocked =
+                s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            X1["RV"] = "23,0";
+            NOW = 943.7;
+            SNAP.recv = 943.7;
+            ROWS["lifeGuard"]();
+            NOW = 948.2;
+            SNAP.recv = 948.2;
+            ROWS["lifeGuard"]();
+            bool f7Released2 = !s2m::damage::local_downed() && !s2m::damage::life_frozen_now() && W[meCm].mm == 1;
+            // Cycle 3: downhold off -> no stand-up animation -> restored at once.
+            FL["downhold"] = x0::Val::I(0);
+            W[ME].hp = 10.0;
+            NOW = 960.0;
+            SNAP.recv = 960.0;
+            ROWS["lifeGuard"]();
+            bool f7Down3 = s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            X1["RV"] = "24,0";
+            NOW = 960.6;
+            SNAP.recv = 960.6;
+            ROWS["lifeGuard"]();
+            bool f7SkipRestored = !s2m::damage::local_downed() && !s2m::damage::life_frozen_now() && W[meCm].mm == 1;
+            FL["downhold"] = x0::Val::I(1);
+            ck(f7Reset && f7Down && f7Locked && f7Held3s && f7Released && f7Up2 && f7RedownLocked && f7Released2 &&
+                   f7Down3 && f7SkipRestored,
+               "F7: revive holds the down-freeze movement lock through DV.getup and releases it at getup end "
+               "(redown / missing-getup paths never leak)");
+        }
+
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
         return sf ? 1 : 0;
     }
@@ -1898,6 +2311,11 @@ int main(int argc, char **argv)
         if (TAKEOK && INV[sid] > 0)
             INV[sid]--;
         return TAKEOK;
+    };
+    s2m::damage::links().item_give = [](const std::string &sid) {
+        out("CALL itemGive P " + sid + " 1 -> true");
+        INV[sid]++;
+        return true;
     };
     s2m::damage::links().shot_deny = [](const x0::Ref &) { return false; };
     s2m::damage::links().last_cause = [](double &age) {

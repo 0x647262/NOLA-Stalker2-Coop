@@ -13,15 +13,16 @@ static_assert(kTier0MaxCm == 4000.0 && kTier1MaxCm == 8000.0 && kTier2MaxCm == 1
 
 std::string format_bin_stats(const RecipientEncoder::Stats &es, const LaneScheduler::Stats &ls, size_t str_count)
 {
-    char b[256];
-    std::snprintf(b, sizeof b,
-                  "key=%llu delta=%llu skip=%llu wake=%llu despawn=%llu str=%zu "
-                  "p0=%llu/%lluB p1=%llu/%lluB p2=%llu/%lluB p2_save=%llu",
-                  (unsigned long long)es.npcs_key, (unsigned long long)es.npcs_delta,
-                  (unsigned long long)es.npcs_skipped, (unsigned long long)es.wakes, (unsigned long long)es.despawns,
-                  str_count, (unsigned long long)ls.p0_tx, (unsigned long long)ls.p0_bytes,
-                  (unsigned long long)ls.p1_tx, (unsigned long long)ls.p1_bytes, (unsigned long long)ls.p2_tx,
-                  (unsigned long long)ls.p2_bytes, (unsigned long long)ls.p2_starve_saves);
+    char b[320];
+    std::snprintf(
+        b, sizeof b,
+        "key=%llu delta=%llu skip=%llu sleep_skip=%llu settled_skip=%llu wake=%llu despawn=%llu str=%zu "
+        "p0=%llu/%lluB p1=%llu/%lluB p2=%llu/%lluB p2_save=%llu",
+        (unsigned long long)es.npcs_key, (unsigned long long)es.npcs_delta, (unsigned long long)es.npcs_skipped,
+        (unsigned long long)es.npcs_sleep_skip, (unsigned long long)es.npcs_settled_skip, (unsigned long long)es.wakes,
+        (unsigned long long)es.despawns, str_count, (unsigned long long)ls.p0_tx, (unsigned long long)ls.p0_bytes,
+        (unsigned long long)ls.p1_tx, (unsigned long long)ls.p1_bytes, (unsigned long long)ls.p2_tx,
+        (unsigned long long)ls.p2_bytes, (unsigned long long)ls.p2_starve_saves);
     return b;
 }
 

@@ -6,6 +6,7 @@
 #include "../../src/s2r_net.h"
 #include "../../src/s2r_x0.h"
 #include "../../src/s2x.h"
+#include "../../src/s2x_hot.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -154,6 +155,30 @@ bool fon(std::string_view key)
 {
     return fi(key, 0) == 1;
 }
+const void *Flag::res() const
+{
+    return nullptr;
+}
+int64_t Flag::i() const
+{
+    return fi(key_, defI_);
+}
+double Flag::d() const
+{
+    return fd(key_, defD_);
+}
+std::string Flag::s() const
+{
+    return fs(key_, {});
+}
+bool Flag::on() const
+{
+    auto it = stub::flags.find(key_);
+    if (it == stub::flags.end())
+        return defD_ == 1.0;
+    return std::atof(it->second.c_str()) == 1.0 && !it->second.empty() &&
+           ((it->second[0] >= '0' && it->second[0] <= '9') || it->second[0] == '-');
+}
 void on_flag(Mod, std::string_view key, FlagCb cb)
 {
     stub::cbs[std::string(key)].push_back(std::move(cb));
@@ -197,6 +222,9 @@ void coop_session_reset()
 void ui_session_begin()
 {
 }
+void coop_session_begin()
+{
+}
 } // namespace x0
 
 namespace s2r
@@ -213,7 +241,32 @@ int steam_stop_exit()
 {
     return 0;
 }
+void steam_set_wire(const std::string &, int)
+{
+}
+void steam_set_hot_retry(bool)
+{
+}
+void steam_hot_restore(uint64_t, bool, const std::string &, uint32_t, int)
+{
+}
+bool steam_proxy_active()
+{
+    return false;
+}
 } // namespace s2r
+
+namespace x0::hot::handoff
+{
+void register_capturer(std::function<void(HotSessionHandoff &)>)
+{
+}
+const HotSessionHandoff &take()
+{
+    static HotSessionHandoff h;
+    return h;
+}
+} // namespace x0::hot::handoff
 
 static void pump()
 {
@@ -273,6 +326,8 @@ int main(int argc, char **argv)
     int rc = 0;
     stub::flags["joinmenu"] = "0";
     stub::flags["cpp_net"] = "0";
+    // Reference relay_v2.py in udp_test.py does not implement T_HELLO WireVersion handshake.
+    stub::flags["wirechk"] = "0";
     for (auto f : stub::inits)
         f();
     pump();

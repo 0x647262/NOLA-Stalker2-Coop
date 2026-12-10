@@ -36,15 +36,14 @@ Hub player stashes (`PlayerStash`) are synchronized as an authoritative full-`IS
 
 ---
 
-## 2. Count-Based Artifact Sync (`src/s2m_items.cpp:5150-5465`)
+## 2. Artifact Sync (`src/s2m_items.cpp`)
 
-Artifact spawner sites are mapped to 1-based row indices (`1..85`) in `data/s2u_artspawn.tsv` (matched within `artrad`, default `2500` cm).
+Artifact spawner sites are mapped to 1-based row indices (`1..85` vanilla preserved, `86+` appended) in `data/s2u_artspawn.tsv` (matched within `artrad`, default `3500` cm).
 
 - **Modes & flags**:
   - `artsync=0`: disabled.
-  - `artsync=1`: legacy sync.
-  - `artsync=2` (default in host/client role TSVs): count-based spawner tracking over `#AL`.
-  - `artperplayer`: when `0`, each client hides `max(0, totalTaken - mine)` live `Artifact` actors at that place (deterministically sorted by actor name) so multi-artifact sites deplete 1-for-1 across the squad; when `1`, picking up one artifact (`mine >= 1`) hides all remaining artifacts at that site for the picker.
+  - `artsync=2`: count-based spawner tracking over `#AL` (`artperplayer=1` hides remaining site artifacts once `mine >= 1`).
+  - `artsync=3` (default): authoritative spawner + field artifact sync — tracks individual field artifacts (`bHidden` bypass removed on Client suppression), suppresses local Client artifacts inside `detSuppressRad`, permanently reveals Weird/Altered items (`AArtifactWeird*` / `bDetectorRequired == false`, never fled; `AArtifactWeirdBolt` skips physics + uses Client local Tornado position), gives normal unrevealed artifacts a `2–8` detector flee-hop budget (`AuthArt::fleeLeft`) via Host `hopPoints` + remote `#H` detector (`m01::remote_detector`) and re-hides out-of-range (`showRad * 1.35`) `remoteDetRev` artifacts, fixes Client `art_mute` join oscillation using `authParked.origPos`, permanently retires claimed/picked mirrors (`destroyActor` + XY+Z park), and preserves `spawnPos` across binding hops.
 - **Wire format**:
   - Host → Clients: `#AL:<place>` (when `count == 1`) or `#AL:<place>:<count>` (when `count > 1`), `.`-separated.
   - Client → Host: `itemSendI("A", place, "x", "1", true)` increments host `P.taken[place].count` and refreshes cooldown (`artcool`, default `5400` game seconds).
@@ -56,7 +55,7 @@ Artifact spawner sites are mapped to 1-based row indices (`1..85`) in `data/s2u_
 
 ## 3. Wwise `AK::SoundEngine::PostEvent` Audio Sync (`src/s2m_audio.cpp`)
 
-Detector beeps and player campfire guitar audio are synchronized via a single native detour on `AK::SoundEngine::PostEvent` and carried on wire tag `#DB:<idx>,<seq>;...` (registered in `data/mc_tags.tsv`, 0.6 s transmit window, capped at 8 queued entries).
+Detector beeps and player campfire guitar audio are synchronized via a single native detour on `AK::SoundEngine::PostEvent` and carried on wire tag `#DB:<idx>,<seq>;...` (`slane=0` urgent lane in `data/mc_tags.tsv`, 0.6 s transmit window, capped at 8 queued entries).
 
 - **Hook installation (`db_install`)**: Resolves the mangled Wwise export `?PostEvent@SoundEngine@AK@@...` via `GetProcAddress`, falling back to signature-verified RVA `0x271aed0` (`data/buildchk.tsv`). Cleanly unhooks on shutdown (`g_dbShuttingDown`).
 - **49-entry compile-time FNV-1 table (`kDbEvs`, `static_assert(kDbEvCount == 49)`)**:
@@ -69,15 +68,16 @@ Detector beeps and player campfire guitar audio are synchronized via a single na
 
 ---
 
-## 4. Async Host Save Pipeline & Client UI Protection (`src/s2n_join.cpp`, `src/s2m_save.cpp`, `src/s2m_save_x0.cpp`)
+## 4. Async Host Save Pipeline, 3-Store Timeline, `wp_cache` & Client UI Protection (`src/s2n_join.cpp`, `src/s2m_save.cpp`, `src/s2m_save_x0.cpp`, `src/s2m_vault.cpp`, `src/s2m_wpkg.cpp`)
 
-- **Serialized `HostWorker` FIFO thread (`src/s2n_join.cpp:317-446`)**: Heavy host save operations — join-snapshot packaging (`Job::HostDo` → `host_do`) and world-package save freezes (`Job::WpFreeze` → `wp_freeze_do`) — execute sequentially on a single dedicated worker thread backed by a mutex/condvar `std::deque<Job>`. This keeps disk I/O, Oodle compression, and save stripping completely off the game thread while guaranteeing that `host_do` and `wpFreeze` never race on save files.
-- **Non-blocking game-thread polling**: `s2m_save.cpp` initiates freezes via `wpFreezeBegin()` and polls completion via `wpFreezePoll()` (`src/s2m_save.cpp:1644-1686`). Completed results are retained in `wpDone` (capped at 64 entries in `wpDoneOrder`).
-- **Client `uiBusy()` autosave deferral (`src/s2m_save_x0.cpp:701-704`, `src/s2m_save.cpp:2079`)**: Before triggering a client SP-backup autosave in response to a host save, `s2m_save.cpp` checks:
-  ```cpp
-  s2m_lock::vend_trade_open() || s2m_lock::in_vendor() || s2m_lock::host_dlg_open() || s2m_items::invOpen()
-  ```
-  If any vendor, technician upgrade, dialog, or inventory UI is active, the autosave is deferred until the UI closes, preventing mid-upgrade/trade state loss or UI lockups.
+- **Serialized `HostWorker` FIFO thread & `latestHostKh` cancellation (`src/s2n_join.cpp`):** Heavy host save operations — join-snapshot packaging (`Job::HostDo` → `host_do`) and world-package save freezes (`Job::WpFreeze` → `wp_freeze_do`) — execute sequentially on a single dedicated worker thread backed by a mutex/condvar `std::deque<Job>`. This keeps disk I/O, Oodle compression, and save stripping completely off the game thread while guaranteeing that `host_do` and `wpFreeze` never race on save files. `host_tick()` updates `latestHostKh` atomically so any reload into `#HLD` (`sxHost(-1)`) aborts stale in-flight join packages before packing or writing `sx_out.pkg`.
+- **SHA-256 `wp_cache` `0-B` save-transfer hits (`src/s2m_wpkg.{h,cpp}`, `src/s2r_net.cpp`, `src/s2m_lshold.cpp`, `src/s2m_menu.cpp`):** Clients persist `wp_cache.sav` + SHA-256 metadata (`wp_cache.txt`) and negotiate `T_SXW` / `sx_req.txt`. When host and client match, `pack_world_or_hit` serves a 0-byte payload hit and `fulfill_cached()` reconstructs the local save directly (wiping poisoned cache files and retrying full transfer on mismatch).
+- **Immediate `#HLD` host reload follow (`src/s2m_save.cpp`):** Receiving `#HLD` triggers `hostinvFollow("host_load_early")` (`hostinvsave=1`) so clients enter the loading screen immediately alongside the host, while blocking host readiness past "Press any key" screens and protecting `n7Early::rearmed` equal-`kh` retries.
+- **3-store Vault timeline & async local writes (`src/s2m_vault.cpp`):** Co-op stores stay separated across `Store::normal`, `Store::coop_host`, and `Store::coop_client` under `coopsavedir=SaveGamesNOLA` (`coopsaves=1`). Local vault writes and deletes execute asynchronously on `PTP_WORK` with `CM.inFlight` / tombstone masking (`vault_read_cached`) and strict `CM.ioMu -> CM.mu` lock order (including `!CM.accepting` shutdown fallbacks). `host_set_timeline()` gates pre-client historical saves (`kh < first_kh` or mismatched campaign) to `E|` clone restores without overwriting `latest_<ckey>`.
+- **Non-blocking game-thread polling & `uiBusy()` autosave deferral (`src/s2m_save.cpp`, `src/s2m_save_x0.cpp`):** `wpFreezeBegin()` / `wpFreezePoll()` track up to 64 completed freezes (`wpDoneOrder`), and client SP-backup autosaves defer whenever `vend_trade_open() || in_vendor() || host_dlg_open() || invOpen()`.
+- **Clean-sheet single-envelope save vault & FastCDC streaming (`Host\NolaMeta\nola_<hguid>.sav`, `src/nola_tlv.h`, `src/s2m_vault.cpp`, `src/s2m_lshold.cpp`, `src/s2m_loadscreen.cpp`):**
+  - Host intercepts `SaveLoadManager::EnqueueSaveWrite` (`0x2f1fcd2`) to atomically write `SaveGamesNOLA\Host\NolaMeta\nola_<hguid>.sav` (`NENV` TLV framing via `nola_tlv.h`), capturing Host's own character alongside `Host.world` (`taken`, `art_taken`, `stash_ledger`, `dobj_broken`, quests/locks/rewards) and continuous RAM `Host.shadow[cid][ckey]` (fed by Client debounced `#VS` snapshots on `slane=2` and chunked `player_mod_blobs`, backed by `bridge_dir()/hot_shadow.bin` across `hotreload=1`). Legacy `vault\*.txt` files remain read-only upgrade inputs until post-soak cleanup.
+  - FastCDC gear rolling chunks over raw uncompressed `.sav` bytes negotiate `base_hguid` in `T_SXW` and stream missing Oodle-compressed literals (`sxwankbps=256` default) via `SaveXfer`, while `s2m_lshold`/`s2m_wsplice` apply 5 relaxed version gates (`0xBF+`) and a 2-stage loading curtain (`client_hydration_busy`) restores location, 6 vitals (`HP`, `Money`, `Bleeding`, `Radiation`, `HungerPoints`, `SleepinessPoints` + `ThirstPoints`), `stack_count` equipment/quickslots, and `player_mod_blobs` behind `s2m_loadscreen` (`clientarchgap=90` s solo backup throttle; store-aware GC).
 
 ---
 
@@ -103,19 +103,27 @@ Implemented across `src/s2n_nat.cpp:1053-1111, 7254, 9776`, `src/s2m_pop_x0.cpp:
 - **S1.3 (`silentCorpse`)**: Suppresses loud death-FX playback when killing newly-adopted or still-hidden copies (`now - e.takeAt < 0.5 || !e.shown`).
 - **S1.4 (`IsAlive` unmute guards)**: Prevents corpses or dead A-Life actors from ever being unmuted during visibility transitions.
 
-### 5.5 Doors (`src/s2m_world.cpp:756-1010`)
+### 5.5 Doors & Hub Auto-Doors (`src/s2m_world.cpp`, `src/s2m_quest.cpp`, `tools/gen_triggers.py`, `tools/gen_lockbehind.py`)
 - **`doorrot=1`**: Host rotates batches of `kDoorRotBatch = 4` changed/open doors every 2 s into `#O:` so doors that were opened before a peer streamed into a World Partition cell converge automatically.
 - **`quiet_until` & deferred `y0`**: Applying a remote `ForceOpenDoor` / `ForceCloseDoor` sets `s.quiet_until = now + 2.0` so the door's swing animation is not re-detected as a local toggle. If `ForceCloseDoor` runs on a previously unseen door, baseline leaf yaw capture (`y0`, `has_y0 = false`) is deferred until after the 2 s settle window.
+- **Hub auto-doors & exit trigger suppression (`is_hub_autodoor`)**: `is_hub_autodoor()` handles `BP_BunkerDoor_07_C` and hub-proximal `BP_BunkerDoor_06_C` (within `1500 cm` of Rookie Village / NoonBase), while `s2m_quest.cpp` exempts hub radio auto-door quests/nodes (`Skadovsk_Radio`, `Shevchenko_Radio`, `NoonBase_Radio`, `RookieVillage_DoorOpener`, keeping `hub_door_4` synced) and generators exclude `OnTriggerExit` / `TriggerAction=1` exit triggers.
 
-### 5.6 Glass & Destructibles (`src/s2m_world.cpp:1097-1102`)
-- `dobj_hidden(o)` checks `bHidden` (falling back to `IsHidden()`) consistently across destructible discovery, pending verification, fast-path checks, and re-hide scans (`lines 1268, 1286, 1433, 1449, 1490, 1580, 1668`), preventing already-broken glass panes from re-triggering or flickering.
+### 5.6 Glass & Destructibles (`src/s2m_world.cpp`, `src/s2m_world_x0.cpp`)
+- `dobj_hidden(o)` checks `bHidden` (falling back to `IsHidden()`) consistently across destructible discovery, pending verification, fast-path checks, and re-hide scans, preventing already-broken glass panes from re-triggering or flickering.
+- **`StartDestructActions` pre-hook (`post=false`)**: `dobj_hook_pre()` captures `{ref, name, key, loc, pre_p, pre_m, watched, movable}` before UE5 tears down instant-destroyed destructibles so `dobj_tick()` immediately replicates `why=hook_gone` / `hook_hide` / `hook_sig`.
 
 ### 5.7 Host & Companion Compass Marker Cleanup (`src/s2m_pcompass.cpp`, `src/s2m_strip.cpp`)
 - **Save stripping (`src/s2m_strip.cpp:2060`)**: Strips both synthetic `PartyLeader` markers (`pcomp::synthetic`) and synthetic `DeadBody` markers (`pcomp::is_dead_synthetic`) from `S_Marker` when preparing world-package saves so stale markers never bake into client saves.
 - **Live deduplication & recreation (`src/s2m_pcompass.cpp`)**:
   - `find_recs()` detects and deletes duplicate synthetic `PartyLeader` records per view.
   - `s2m_pcompass_before_save()` is guarded to the game thread and holds marker creation for `kSaveHold = 2.0 s` across saves.
-  - **On jumps `> 25 m` (`2500 cm`) or World Partition cell rebucket**, markers are deleted and recreated (`recreate-del` + `recreate-add`, throttled to 1 s) so the compass/world-map UI never strands a marker in an old cell.
+  - **On jumps `> 25 m` (`2500 cm`) or World Partition cell rebucket**, markers use a `300 cm` grid-cell boundary hysteresis and same-tick atomic recreate (`recreate-del` + `recreate-add`) without flickers; `tick_dead()` deduplicates companion `DeadMark` entries by `localUid` first (populated from bound local corpses in `clPushDeadMarks()`) with a `450 cm` spatial fallback and `<PeerName>` PDA WorldMap tooltips.
+### 5.8 Client A-Life UID Denylist, Revive & Multi-Lane Scheduler (`alifeclgate`, `0x6843842`, pre-`io` drain)
+  - **Hybrid Client A-Life UID denylist (`src/s2m_cgcmc_x0.cpp`):** `alifeclgate=1` filters non-host ambient `HN_COMMON` UIDs via `0x704a76` / `0x221f7d8` (`g_blockUids`), preventing `clinert` ghosts while leaving story/vendor/host-listed NPCs intact.
+  - **Native revive parity (`src/s2m_damage.cpp`, `0x6843842`):** `kWhOnRunAction` detours the real `UWoundedHoldComponent` heal delegate handler (`0x6843842`) without dead `x0::hook` scans, pairing `wh_detour_active()`, `revholdsecs`, `s2m_session::peer_name()` prompts, and `Mesh` channel-15 isolation (`pup_wounded_iso`).
+  - **Pre-`io` anomaly urgency & 3-lane network scheduling (`src/s2x_sched.cpp`, `src/s2r_net.cpp`):** `mc_tags` `slane` (`0`/`1`/`2`) routes urgent control/audio (`P0`, `x0::io_urgent_p0()` + negative-order `Rate::frame` pre-`io` drains like `worldAnomDrain` at `order=-10`), gameplay (`P1`), and bulk vault/quest (`P2`) traffic independently, alongside `BP_FireBallAnomaly_C` moving-anomaly sync.
+- **Anomaly activation stage sync & Arch Anomalies (`src/s2m_world.cpp`, `src/s2m_quest.cpp`, `tools/gen_world_data.py`):** `#AN` emits standard 3-field `<seq>;<cls>;<x,y,z>` on `Activation` and `<seq>;<cls>;<x,y,z>;2` on direct `Active` (no `Activation` in prior `2.0 s`), logging `stage=act|active` and `forced_dt_ms` during `forcedUntil`. Dynamic `#AA` Arch Anomaly phase/spline setters (Fire Whirl, Bulba, Tornado, Wandering Lights) remain **deferred** pending live/IDA `FModel*` authority probes; dead `BP_VortexAnomaly_C`/`BP_WhirlwindAnomaly_C` rows are removed from `data/s2u_anomaly.tsv` (`19` rows), while Mist (`SetTeleportationEnabled(false)` + `2.5 s` signal debounce) and Poppy Field sync via `artsync=3` / quest / leash rules.
+- **Combat VFX async readiness, throw clamp & target hitboxes (`src/s2m_wshot.cpp`, `src/s2m_throw.cpp`, `src/s2m_pop.cpp`, `src/s2m_bodies.cpp`):** `wshot` and `throw` resolve Niagara VFX through `x0::find_path_state` / `x0::asset_ready` + `x0::is_a(L"NiagaraSystem")`, skipping `InFlight` async packages without poisoning `evMiss` or calling blocking `s2x_load_asset`. `s2m_throw` falls back to `BoltComponent`/`RootComponent` `GetPhysicsLinearVelocity`, rejects first-frame snap jumps `> 4500 cm/s` (`dt >= 0.03`), and clamps finite-diff speeds to `4000`/`3500 cm/s`. `ownBody` rescue in `s2m_pop` and `tgt_tick` in `s2m_bodies` always clear `bPauseAnims = false`, enable actor/mesh tick + `VisibilityBasedAnimTickOption = 0`, and restore `QueryAndPhysics` collision so `PhysicsAsset` bone hitboxes track `Nola_RemoteTarget`.
 
 ---
 
@@ -129,17 +137,29 @@ Implemented across `src/s2m_lshold.cpp`, `src/s2m_lshold_logic.h`, `src/s2m_wspl
 
 ---
 
-## 7. ZoneKit `UModWorldSubsystem` Co-op Isolation (`src/s2x_modsub.cpp`, `src/s2m_vault.cpp`)
+## 7. ZoneKit `UModWorldSubsystem` Co-op Isolation (`src/s2x_modsub.cpp`, `src/s2x_overlay_logic.h`, `src/s2m_vault.cpp`)
 
-To support UE5 ZoneKit mods cleanly in co-op (see [MOD_SUPPORT.md](MOD_SUPPORT.md#5-zonekit-umodworldsubsystem-co-op-isolation)):
+To support UE5 ZoneKit mods cleanly in co-op (see [MOD_SUPPORT.md](MOD_SUPPORT.md#5-zonekit-umodworldsubsystem-mod_metatsv--built-in-survival-vitals)):
 
-- **`vaultmodsub=1` (`hc=1`):** On clients, NOLA intercepts `OnSaveDataLoaded` for non-denied `UModWorldSubsystem` classes so the host's `.sav` subsystem blobs do not clobber per-player client state (e.g., Backpacks PoNR `#2022`).
-- **Vault V1 persistence:** Client subsystem blobs are serialized alongside inventory/vital records in the host's Vault V1 payload as `;M|<ClassPath>|bin|<Base64Url>` entries and restored automatically on rejoin or reload.
-- **`vaultmodsub_deny` (`hc=1`, default `PIR_ModWorldSubSystem_StashRework_C`):** Comma-separated class-name or path-segment substrings (restricted to `[A-Za-z0-9._-,:]` — no `/`, `;`, or spaces) identifying world-scoped subsystems that should keep the host's `.sav` state.
+- **`vaultmodsub=1` (`hc=1`) & `mod_meta.tsv`:** Subsystems resolve `player` vs `world` scope declaratively from `data/mod_meta.tsv` (`Mode::KeyedTsv, 2, false`) + explicit `vaultmodsub_deny` overrides (`PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C`; `MWS_MCM_C` and `BP_BackpacksPackInit_C` default to `player`).
+- **Suppression & `.sav` zeroing:** On clients, NOLA suppresses `OnSaveDataLoaded` for `player`-scoped `UModWorldSubsystem` classes and zeroes `DataForSave.Num` (`+0x48` under SEH) so host `.sav` blobs never leak onto clients.
+- **Vault TLV persistence:** Client subsystem blobs persist per-player as raw binary `player_mod_blobs` inside `Host.shadow` / `Host\NolaMeta\nola_<hguid>.sav` (hashed independently via `mod_hash64` and chunk-synced only when changed), eliminating Base64 expansion.
+- **`#XM` Mod Event & State Bus (`src/s2x_modbus.{h,cpp}`, `src/s2m_console.cpp`):** Bidirectional `slane=2` peer-relayed bus (`<= 256 B` Base64URL deltas, `4 KB/s` per-mod token bucket, `64` keys / `16 KB` cap per `(scope, mod_id)`) replicating `world` and `player` latched KV state (`world_mod_kv` / `player_mod_kv` in `nola_<hguid>.sav`), exposed to ZoneKit (`nola_mod_emit`, `nola_mod_state`, `nola_mod_world_state` -> `OnNolaModEvent`), UE4SS Lua, and native C++ (`NolaModApiV1`).
 
 ---
 
-## 8. Steam SDR Save-Transfer Tuning & Performance Coexistence
+## 8. Steam SDR Throughput, Async Logging & Performance Coexistence
 
-- **Steam SDR throughput (`src/s2r_steam.cpp`, `src/s2r_net.cpp`):** Globally tunes `ISteamNetworkingUtils::SetConfigValue` to `SendRateMax = 4 MB/s` (`SDR_SEND_RATE_MAX_BPS`) and `SendBufferSize = 2 MB` (`SDR_SEND_BUFFER_SIZE_B`), combined with bounded in-flight `SaveXfer` pacing (`serve_checked` / `tick_checked`) and `MTU_SAFE = 1150` (`FRAG_SLICE = 1140`) for fast, drop-free join save transfers over Steam SDR and VPN tunnels.
+- **Steam SDR throughput (`src/s2r_steam.cpp`, `src/s2r_net.cpp`):** Globally tunes `ISteamNetworkingUtils::SetConfigValue` to `SendRateMin = 1 MB/s` (`1048576`), `SendRateMax = 4 MB/s` (`SDR_SEND_RATE_MAX_BPS`), and `SendBufferSize = 2 MB` (`SDR_SEND_BUFFER_SIZE_B`), combined with bounded in-flight `SaveXfer` pacing (`serve_checked` / `tick_checked`), `netloop=2` ms relay wake latency, and `MTU_SAFE = 1150` (`FRAG_SLICE = 1140`) for fast, drop-free transfers over Steam SDR and VPN tunnels.
+- **Off-game-thread persistent logging & async mod manifest (`src/s2x_log_sink.h`, `src/s2x_lua.cpp`, `src/s2m_session_x0.cpp`):** `AsyncLogSink` (`logasync=1`, `logkeep=20`) batches UTF-8 session logs to `ue4ss\logs\nola-<epoch>-<id>.log` (+ `nola.log` NTFS hardlink, preserved across `hotreload=1` via `NOLA_LOG_ACTIVE_PATH`) while mirroring `Warn`/`Error`/`boot.log_file` (or `logue4ssall=1`) to `UE4SS.log`, with non-blocking `watchdog` `try_flush_ue4ss_log_sink()`, and `ManifestAsync` hashes mods cooperatively off the game thread with `stopReq` shutdown join.
 - **Tier-1 Performance CVars & `Stalker2PerfFix` coexistence (`src/s2x_ue.cpp`):** `perfcvar=1` (`hc=0`) applies 9 safe UE5 parallel render/FX/audio CVars once per world epoch via `KismetSystemLibrary` (0 new EXE RVAs) only when each CVar still holds its stock value. If `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini` or `Stalker2PerfFix.log` next to `Stalker2-Win64-Shipping.exe`) is detected, NOLA logs `perf.sibling_detected mod=Stalker2PerfFix` and yields automatically.
+
+---
+
+## 9. Binary Quantized NPC Wire, Tiers & Animation Sync (`src/s2r_bin.{h,cpp}`, `src/s2n_nat.cpp`, `src/s2n_mab.h`, `src/s2r_x0.cpp`)
+
+- **Quantized binary replication (`netbin=1`, `iohz=30`):** Host interns dynamic strings via `T_STR` and encodes NPC poses/states into `T_NPCB` packets across 4 per-recipient distance priority tiers (`<40m / <80m / <120m / >=120m`) with `P0..P2` budget scheduling and non-consuming `Net::peek_in()` / `s2r::x0_peek_in()` binary splice readers (`s2x_nat.cpp` + `Bridge::io_step()`).
+- **Multi-client & bandwidth scaling:**
+  - `encode_shared` / `prepare_shared_snap` caches keyed binary slices across views while keeping per-recipient `first_seen || join_wake` looks and clean flag masks (`~(kF_TierMask | kF_Sleep | kF_Settled)`).
+  - Stationary living NPCs enter exponential sleep backoff (`kF_Sleep`) with `1 Hz` heartbeat and instant wake on state change; settled dead NPCs emit rest pulses then drop to `0.2 Hz` `kF_Settled` keepalives; stale `pres_flags` clear on `BinDeltaBatch::merge`.
+- **Stance, wounded recovery & mutant montage sync (`src/s2n_nat.cpp`, `src/s2n_mab.h`):** Replicates calm weapon-down facing & `StateTag` reconciliation, `cw >= 1` `WakeUpWounded` / knockdown recovery (`ForceSetHP` clamp), `natfloor=1` height snapping, and modular looping mutant montage `s2nmab::pos_drift()` / rate sync.

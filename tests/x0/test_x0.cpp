@@ -1,11 +1,15 @@
 #include "s2x_int.h"
 #include "s2x_overlay_logic.h"
-#include "s2x_modsub_logic.h"
+#include "s2x_modsub.h"
+#include "s2x_hot.h"
+#include "s2m_oodle.h"
 #include "s2m_csave_logic.h"
 #include "tables_check.h"
 #include "nola_diag.h"
 #include "nola_hash.h"
 #include "nola_parse.h"
+#include "nola_tlv.h"
+#include "nola_zlib.h"
 #include <Windows.h>
 #include <algorithm>
 #include <cstdio>
@@ -161,6 +165,7 @@ static void t_flags_poll(const std::wstring &dir)
     check(fi("natnpc", 0) == 1, "dup last wins");
     check(fi("coopsaves", 0) == 1 && fs("coopsavedir") == "SaveGamesNOLA", "coop saves defaults");
     check(flag("zzunknown").k == Val::nil, "key without a default ignored (Lua FL[k] == nil)");
+    check(flag("hostcoopsave").k == Val::nil, "hostcoopsave retired from flags.tsv");
     check(flag("fpscap").k == Val::nil && flag("fpsenemy").k == Val::nil && flag("fpsver").k == Val::nil,
           "fpscap removed");
     check(fi("clmir", 0) == 1 && fi("dmgin", 0) == 1 && fi("repsync", 0) == 1 && fi("lead", 0) == 1 &&
@@ -175,7 +180,7 @@ static void t_flags_poll(const std::wstring &dir)
           "S1 wsplice flag rows");
     check(fi("uitut", 0) == 1 && fi("uitutwait", 0) == 2, "UM1 uitut flag rows");
     check(fi("vaultmodsub", 0) == 1 &&
-              fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C",
+              fs("vaultmodsub_deny") == "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C",
           "ZK modsub vault flags");
     check(fi("pupyawhold", 0) == 1 && flag("pupyawmax").k != Val::nil && flag("pupyawdone").k != Val::nil &&
               flag("pupyawt").k != Val::nil && fi("paidlee", 1) == 0,
@@ -252,8 +257,17 @@ static void t_flags_poll(const std::wstring &dir)
     g_log.clear();
     flags_poll(20, true);
     check(!has_log("flags.change "), "no log without change");
+    write_text(fp, "beacon=1\nnatnpc=1\nhostcoopsave=0\n", false);
+    g_log.clear();
+    flags_poll(35, true);
+    check(has_log("flags.deprecated key=hostcoopsave action=ignored") && flag("hostcoopsave").k == Val::nil,
+          "deprecated hostcoopsave logged once and ignored");
+    g_log.clear();
+    write_text(fp, "beacon=1\nnatnpc=1\nhostcoopsave=1\n", false);
+    flags_poll(36, true);
+    check(!has_log("flags.deprecated key=hostcoopsave"), "deprecated hostcoopsave only logged once");
     write_text(fp, "beacon=1\nnatnpc=1\n", false);
-    flags_poll(30, true);
+    flags_poll(37, true);
     check(fs("pahitslot") == "ContextualSlot" && flag("pahitslot").k == Val::s, "HIT7 pahitslot string default row");
     g_log.clear();
     write_text(fp, "beacon=1\nnatnpc=1\npahitslot=MainActionSlot\n", false);
@@ -370,9 +384,12 @@ static void t_sched()
     every(Mod::x0, "rbT", Rate::t100, [&] { seq.push_back("rb"); }, ord::t100_rbTick);
     every(Mod::x0, "itemsT100", Rate::t100, [&] { seq.push_back("cu"); });
     every(Mod::x0, "saveIn", Rate::t100, [&] { seq.push_back("qin"); });
-    int n50 = 0, n100 = 0, n1000 = 0, nframe = 0, nthrow = 0;
+    int n50 = 0, nio = 0, n100 = 0, n250 = 0, n500 = 0, n1000 = 0, nframe = 0, nthrow = 0;
+    every(Mod::x0, "io", Rate::t50, [&] { ++nio; });
     every(Mod::x0, "c50", Rate::t50, [&] { ++n50; });
     every(Mod::x0, "c100", Rate::t100, [&] { ++n100; });
+    every(Mod::x0, "c250", Rate::t250, [&] { ++n250; });
+    every(Mod::x0, "c500", Rate::t500, [&] { ++n500; });
     every(Mod::x0, "c1000", Rate::t1000, [&] { ++n1000; });
     every(Mod::x0, "cframe", Rate::frame, [&] { ++nframe; });
     every(Mod::x0, "thrower", Rate::frame, [&] {
@@ -383,26 +400,35 @@ static void t_sched()
     every(Mod::bodies, "gated", Rate::frame, [&] { ++gated; });
     S.active = [](Mod m) { return m != Mod::bodies; };
     S.last = -1;
+    S.aIo = 0;
     S.a50 = 0;
     S.a100 = 0;
+    S.a250 = 0;
+    S.a500 = 0;
     S.a1000 = 0;
     S.ioUrgent = false;
     S.ioUrgentAt = -1e9;
+    S.ioUrgentP0 = false;
+    S.ioUrgentP0At = -1e9;
     double t = 100;
     S.tick(t);
     seq.clear();
-    n50 = n100 = n1000 = nframe = 0;
+    n50 = nio = n100 = n250 = n500 = n1000 = nframe = 0;
     for (int i = 1; i <= 600; ++i)
         S.tick(t + i / 60.0);
     check(nframe == 600, "frame rows every tick");
     int want50 = (int)(10 * std::clamp<int64_t>(fi("iohz", 30), 10, 60));
     check(n50 >= want50 - 1 && n50 <= want50 + 1, "t50 cadence " + std::to_string(n50));
+    check(nio >= want50 - 1 && nio <= want50 + 1, "io cadence " + std::to_string(nio));
     check(n100 >= 99 && n100 <= 101, "t100 cadence " + std::to_string(n100));
+    check(n250 >= 39 && n250 <= 41, "t250 cadence " + std::to_string(n250));
+    check(n500 >= 19 && n500 <= 21, "t500 cadence " + std::to_string(n500));
     check(n1000 >= 9 && n1000 <= 10, "t1000 cadence " + std::to_string(n1000));
     int beforeUrg = n50;
+    int beforeIo = nio;
     io_urgent("test_kill");
     S.tick(t + 10.02);
-    check(n50 == beforeUrg + 1, "io_urgent fires t50 on next frame");
+    check(nio == beforeIo + 1 && n50 == beforeUrg, "io_urgent fires decoupled x0/io without firing t50");
     check(nthrow == 5, "thrower off after x0errmax " + std::to_string(nthrow));
     check(gated == 0, "inactive module rows skipped");
     check(
@@ -1183,6 +1209,17 @@ static void t_bye_and_reset()
     check(gB.rneed.empty() && gB.need.empty() && gB.lapps.empty() && gB.rapps.empty() && gB.put_text.empty() &&
               gB.put_h.empty() && gB.my_x1.empty() && gB.vx1.empty() && gB.proto_err.empty(),
           "coop_session_reset clears Bridge caches");
+    // Round 11.2: leave -> rejoin must not leave a stale left=true that aborts the join as host_left.
+    gB.vw[0].peer.p.state = Peer::up;
+    gB.vw[0].peer.p.left = false;
+    coop_session_reset();
+    check(gB.vw[0].peer.p.left && gB.vw[0].peer.p.local, "coop_session_reset: local leave marks left+local");
+    gB.vw[0].peer.bye_has = true;
+    gB.vw[0].peer.bye_sid = "oldsid";
+    coop_session_begin();
+    check(!gB.vw[0].peer.p.left && !gB.vw[0].peer.p.local && !gB.vw[0].peer.p.bye &&
+              gB.vw[0].peer.p.state == Peer::none && !gB.vw[0].peer.bye_has && gB.vw[0].peer.bye_sid.empty(),
+          "coop_session_begin clears the previous session's left/local/bye state");
     gB.vw[0].peer.p.live = savedLive;
     gB.vw[0].peer.has_first = savedHF;
 
@@ -1379,6 +1416,29 @@ static void t_flag_atomics_and_reentry()
     fset("test_reentry_a", Val::I(7), "t");
     check(nested_seen == 1 && Flag("test_reentry_b").i() == 7,
           "on_flag fires outside lock and handles re-entrant fset/on_flag");
+
+    // Wave T2: Flag::on() parity with fon() + flags_reset() epoch rebinding
+    Flag f_on_i("test_on_i"), f_on_f1("test_on_f1"), f_on_f15("test_on_f15"), f_on_s("test_on_s"),
+        f_on_nil("test_on_nil"), f_on_def1("test_on_def1", int64_t{1});
+    fset("test_on_i", Val::I(1), "t");
+    fset("test_on_f1", Val::F(1.0), "t");
+    fset("test_on_f15", Val::F(1.5), "t");
+    fset("test_on_s", Val::S("1"), "t");
+    check(f_on_i.on() && fon("test_on_i"), "Flag::on() true for int 1");
+    check(f_on_f1.on() && fon("test_on_f1"), "Flag::on() true for float 1.0");
+    check(!f_on_f15.on() && !fon("test_on_f15"), "Flag::on() false for float 1.5 (matches fon)");
+    check(!f_on_s.on() && !fon("test_on_s"), "Flag::on() false for string \"1\" (matches fon)");
+    check(!f_on_nil.on() && !fon("test_on_nil"), "Flag::on() false for unset nil");
+    check(f_on_def1.on(), "Flag::on() respects explicit int64_t(1) default when nil");
+
+    static const Flag f_epoch_test{"test_epoch_rebind", int64_t{9}};
+    fset("test_epoch_rebind", Val::I(77), "t");
+    check(f_epoch_test.i() == 77, "static Flag reads 77 before flags_reset()");
+    flags_reset();
+    load_default_tables(flags(), nullptr);
+    check(f_epoch_test.i() == 9, "static Flag falls back to default after flags_reset()");
+    fset("test_epoch_rebind", Val::I(123), "t");
+    check(f_epoch_test.i() == 123, "static Flag rebinds to new FlagEnt after flags_reset()");
 }
 
 static void rm_tree_test(const std::wstring &root)
@@ -1407,25 +1467,45 @@ static void t_overlay(const std::wstring &dir)
 {
     using namespace x0::overlay;
 
-    // 1. pak_sig unit tests + canonical test vector
+    // 1. pak_sig unit tests + content-hash canonical test vector + Round 11B schemas
     check(compute_pak_sig({}) == "vanilla", "overlay pak_sig empty -> vanilla");
     check(compute_pak_sig({{"zzzzzz_Nola_P.pak", 1234}, {"sub/zzzzzz_nola_patch.pak", 55}, {"readme.txt", 10}}) ==
               "vanilla",
           "overlay pak_sig only NOLA paks & non-paks -> vanilla");
-    const std::string canon = "a.pak|123\nb/c.pak|456\n";
-    const std::string expect_vec = "D0EDAC1A4ED60B14";
-    check(nola::hash::hex64(nola::hash::xxh64(canon.data(), canon.size(), 0)) == expect_vec,
-          "overlay pak_sig xxh64 pinned literal");
-    const std::string got_vec = compute_pak_sig({{"a.pak", 123}, {"b/c.pak", 456}});
-    check(got_vec == expect_vec && got_vec.size() == 16, "overlay pak_sig canonical vector " + got_vec);
+    const std::string canonZero = "a.pak|123|0000000000000000\nb/c.pak|456|0000000000000000\n";
+    const std::string expectZero = "7ADB988E5638E097";
+    check(nola::hash::hex64(nola::hash::xxh64(canonZero.data(), canonZero.size(), 0)) == expectZero,
+          "overlay pak_sig xxh64 pinned literal (zero content hash)");
+    check(compute_pak_sig({{"a.pak", 123}, {"b/c.pak", 456}}) == expectZero,
+          "overlay pak_sig default content_xxh64=0 vector");
+    const std::string aBytes(123, 'x');
+    const std::string bcBytes(456, 'y');
+    const uint64_t hA = nola::hash::xxh64(aBytes.data(), aBytes.size(), 0);
+    const uint64_t hBC = nola::hash::xxh64(bcBytes.data(), bcBytes.size(), 0);
+    const std::string canonContent =
+        "a.pak|123|" + nola::hash::hex64(hA) + "\nb/c.pak|456|" + nola::hash::hex64(hBC) + "\n";
+    const std::string expect_vec = nola::hash::hex64(nola::hash::xxh64(canonContent.data(), canonContent.size(), 0));
+    const std::string got_vec = compute_pak_sig({{"a.pak", 123, hA}, {"b/c.pak", 456, hBC}});
+    check(got_vec == expect_vec && got_vec.size() == 16, "overlay pak_sig content-hashed vector " + got_vec);
+    const std::string altBytes(123, 'z');
+    const uint64_t hAlt = nola::hash::xxh64(altBytes.data(), altBytes.size(), 0);
+    check(compute_pak_sig({{"a.pak", 123, hAlt}, {"b/c.pak", 456, hBC}}) != expect_vec,
+          "overlay pak_sig equal-size pak different content produces distinct pak_sig");
     const std::string got_norm = compute_pak_sig({
-        {"B\\C.PAK", 456},
-        {"zzzzzz_Nola_P.pak", 99999},
-        {"sub\\zzzzzz_nola_compat.pak", 777},
-        {"A.pak", 123},
-        {"notes.txt", 42},
+        {"B\\C.PAK", 456, hBC},
+        {"zzzzzz_Nola_P.pak", 99999, 1},
+        {"sub\\zzzzzz_nola_compat.pak", 777, 2},
+        {"A.pak", 123, hA},
+        {"notes.txt", 42, 3},
     });
     check(got_norm == expect_vec, "overlay pak_sig normalizes case/slashes, sorts, excludes zzzzzz*_nola*");
+    check(schema_for("mod_meta.tsv").mode == Mode::KeyedTsv && schema_for("mod_meta.tsv").key_cols == 2 &&
+              !schema_for("mod_meta.tsv").has_header,
+          "11B schema_for mod_meta.tsv");
+    for (const char *pupTbl : {"pup_actions.tsv", "pup_wshot_anim.tsv", "pup_wreload_anim.tsv"})
+        check(schema_for(pupTbl).mode == Mode::KeyedTsv && schema_for(pupTbl).key_cols == 1 &&
+                  schema_for(pupTbl).has_header,
+              std::string("11B schema_for ") + pupTbl);
 
     // 2. Deny-list tests
     check(is_denied("flags.tsv") && is_denied("mc_tags.tsv") && is_denied("nola_runtime.tsv") && is_denied("FLAGS.TSV"),
@@ -1486,6 +1566,19 @@ static void t_overlay(const std::wstring &dir)
         check(apply_overlay("s2u_drop.tsv", dropBase, dropPatch, out) &&
                   out == "sid\tmesh\tmax_stack\tkind\nA012A\tM1_NEW\t500\tAmmo\nModAmmo\tMM\t300\tAmmo\n",
               "overlay keyed_tsv 1-col with header preserves header + upsert + delete");
+
+        const std::string detBase = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                                    "Echo\tEcho\t5000\t230\t230\n"
+                                    "Gilka\tGilka\t10000\t250\t100\n";
+        const std::string detPatch = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                                     "Gilka\tGilka\t15000\t400\t100\n"
+                                     "ModDet\tVeles\t20000\t500\t300\n";
+        check(apply_overlay("s2u_detector.tsv", detBase, detPatch, out) &&
+                  out == "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                         "Echo\tEcho\t5000\t230\t230\n"
+                         "Gilka\tGilka\t15000\t400\t100\n"
+                         "ModDet\tVeles\t20000\t500\t300\n",
+              "overlay keyed_tsv s2u_detector.tsv preserves header + upserts");
 
         const std::string b164Base = "add\tNodeA\n"
                                      "add\tNodeB\n"
@@ -1587,8 +1680,8 @@ static void t_overlay(const std::wstring &dir)
         CreateDirectoryW((modDir + L"\\pack_data").c_str(), nullptr);
         CreateDirectoryW((modDir + L"\\mod_data").c_str(), nullptr);
 
-        write_bin(modsPak + L"\\a.pak", std::string(123, 'x'), false);
-        write_bin(modsPak + L"\\b\\c.pak", std::string(456, 'y'), false);
+        write_bin(modsPak + L"\\a.pak", aBytes, false);
+        write_bin(modsPak + L"\\b\\c.pak", bcBytes, false);
         write_bin(modsPak + L"\\zzzzzz_Nola_P.pak", std::string(99, 'z'), false);
 
         std::wstring packSigDir = modDir + L"\\pack_data\\" + u2w(expect_vec);
@@ -1625,7 +1718,8 @@ static void t_overlay(const std::wstring &dir)
               "e2e 4-layer stack resolves pack_data -> 01_alpha -> 02_beta via x0::data()");
         check(table("s2u_kit.tsv", gotKitTab) && gotKitTab == gotKit, "e2e 4-layer stack identical via x0::table()");
         check(overlay_pak_sig() == expect_vec, "e2e computed pak_sig matches test vector");
-        check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 mods=2"), "e2e logs io.overlay once in logfmt");
+        check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 pak_nola=0 mods=2"),
+              "e2e logs io.overlay once in logfmt");
 
         // Layer 1 (dev bridge) still wins over pack_data + mod_data
         write_text(dir + L"s2u_kit.tsv", "DevWin\t99\n", false);
@@ -1805,7 +1899,7 @@ static void t_slow_x1_tags()
     H.vw[0].peer.p.sessions = 1;
 
     int cH = 0, cEV = 0, cQB = 0, cQI = 0, cMH = 0, cIDS = 0, cHC = 0, cCR = 0, cB = 0, cHM = 0;
-    int cSS = 0, cHLD = 0, cCL = 0, cAL = 0, cFH = 0, cQD = 0, cQF = 0, cQH = 0, cSB = 0;
+    int cSS = 0, cHLD = 0, cCL = 0, cAL = 0, cAR = 0, cFH = 0, cQD = 0, cQF = 0, cQH = 0, cSB = 0;
     std::string vEV = "1,0;1:evA", vQB = "1;1:deadbeef:0:1:0;", vQI = "v,1,KeyA=1", vMH = "mod1=aaa",
                 vIDS = "V;ep1;1|E;1.1;0;1;Med;1;0;0;0;m", vB = "1,5,campA", vHM = "mhash123";
     bool hcEmitNext = true;
@@ -1899,6 +1993,12 @@ static void t_slow_x1_tags()
                          return std::string("al1");
                      },
                      "", false});
+    H.own.push_back({Mod::x0, "AR",
+                     [&] {
+                         ++cAR;
+                         return std::string("ar1");
+                     },
+                     "", false});
     H.own.push_back({Mod::x0, "FH",
                      [&] {
                          ++cFH;
@@ -1934,8 +2034,8 @@ static void t_slow_x1_tags()
     H.run_producers();
     std::string x0_0 = H.make_x1(clk);
     check(cH == 1 && cHC == 1 && cCR == 1 && cMH == 1 && cQB == 1 && cSS == 1 && cHLD == 1 && cQI == 1 && cB == 1 &&
-              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cFH == 1 && cQD == 1 && cQF == 1 &&
-              cQH == 1 && cSB == 1,
+              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cAR == 1 && cFH == 1 && cQD == 1 &&
+              cQF == 1 && cQH == 1 && cSB == 1,
           "#18 slow tags: initial tick calls every producer once");
     std::string tmp;
     check(x1_first(x0_0, "HC", tmp) && tmp == "deadbeef;lead=1" && x1_first(x0_0, "EV", tmp) && tmp == vEV &&
@@ -1945,7 +2045,7 @@ static void t_slow_x1_tags()
           "#18 slow tags: initial tick emits HC/EV/QB/QI/MH/IDS/B/HM");
 
     // t = 10.033 and 10.066 (< 100 ms, inside 0.07 s pulse):
-    // - H/HC/CR/MH/QB/SS/HLD are NOT cached (called every tick); HC omits on tick 2 (no repeated 1 KB keyframe!)
+    // - H/HC/CR/MH/QB/SS/HLD/AR are NOT cached (called every tick); HC omits on tick 2 (no repeated 1 KB keyframe!)
     // - 10 Hz (EV/IDS/B/CL/AL/FH/HM/QD/QF/QH/SB) and 4 Hz (QI) producers stay cached
     // - EV/QB/IDS continue pulsing during 0.07 s window
     clk = 10.033;
@@ -1955,9 +2055,9 @@ static void t_slow_x1_tags()
     H.run_producers();
     std::string x0_2 = H.make_x1(clk);
     check(cH == 3 && cHC == 3 && cCR == 3 && cMH == 3 && cQB == 3 && cSS == 3 && cHLD == 3 && cQI == 1 && cB == 1 &&
-              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cFH == 1 && cQD == 1 && cQF == 1 &&
-              cQH == 1 && cSB == 1,
-          "#18 slow tags: H/HC/CR/MH/QB/SS/HLD uncached; 10 Hz and 4 Hz (QI) producers cached within 100 ms");
+              cHM == 1 && cEV == 1 && cIDS == 1 && cCL == 1 && cAL == 1 && cAR == 3 && cFH == 1 && cQD == 1 &&
+              cQF == 1 && cQH == 1 && cSB == 1,
+          "#18 slow tags: H/HC/CR/MH/QB/SS/HLD/AR uncached; 10 Hz and 4 Hz (QI) producers cached within 100 ms");
     check(!x1_first(x0_1, "HC", tmp) && !x1_first(x0_2, "HC", tmp),
           "#18 slow tags: self-omitting HC does NOT repeat keyframe on subsequent ticks");
     check(x1_first(x0_1, "EV", tmp) && tmp == vEV && x1_first(x0_1, "QB", tmp) && tmp == vQB &&
@@ -1974,9 +2074,9 @@ static void t_slow_x1_tags()
     H.run_producers();
     std::string x0_3 = H.make_x1(clk);
     check(cMH == 4 && cQB == 4 && cSS == 4 && cHLD == 4 && cB == 2 && cHM == 2 && cEV == 2 && cIDS == 2 && cCL == 2 &&
-              cAL == 2 && cFH == 2 && cQD == 2 && cQF == 2 && cQH == 2 && cSB == 2 && cQI == 1,
-          "#18 slow tags: 10 Hz tags refresh at 105 ms while QI (4 Hz) stays cached under 250 ms and MH/QB/SS/HLD stay "
-          "uncached");
+              cAL == 2 && cAR == 4 && cFH == 2 && cQD == 2 && cQF == 2 && cQH == 2 && cSB == 2 && cQI == 1,
+          "#18 slow tags: 10 Hz tags refresh at 105 ms while QI (4 Hz) stays cached under 250 ms and MH/QB/SS/HLD/AR "
+          "stay uncached");
     check(!x1_first(x0_3, "EV", tmp) && !x1_first(x0_3, "QB", tmp) && !x1_first(x0_3, "IDS", tmp) &&
               x1_first(x0_3, "MH", tmp) && tmp == vMH && x1_first(x0_3, "QI", tmp) && tmp == vQI &&
               x1_first(x0_3, "B", tmp) && tmp == vB && x1_first(x0_3, "HM", tmp) && tmp == vHM,
@@ -2169,6 +2269,1124 @@ static void t_slow_x1_tags()
 
     sched().clock = nullptr;
     fset("netrel", Val::I(1), "test");
+
+    // Wave T3: Bridge::io_step idle mailbox path skips mb_last copy/memcmp while preserving peer silent/left + rapps
+    {
+        Bridge bi;
+        bi.sid = "503-idle";
+        bi.nonce = "idle55";
+        double idle_clk = 10.0;
+        sched().clock = [&] { return idle_clk; };
+        fset("peersilent", Val::F(2.0), "t");
+        fset("peerleft", Val::F(5.0), "t");
+        std::string snap0 = "{\"v\":2,\"sid\":\"remote-idle\",\"f\":1,\"t\":10.0,\"x\":1,\"y\":2,\"z\":3,\"yaw\":0,"
+                            "\"x1\":\"#H:client,v37,c1,Medium,rnonce\",\"need\":\"\",\"apps\":[],\"npcs\":[]}";
+        int gets = 0;
+        bi.mbox.on = [] { return true; };
+        bi.mbox.put = [](std::string) {};
+        bi.mbox.get = [&](std::string &out) {
+            if (gets++ == 0)
+            {
+                out = snap0;
+                return true;
+            }
+            return false;
+        };
+        Bridge::LocalIn L;
+        L.ok = true;
+        bi.io_step(L, idle_clk);
+        check(bi.peer.p.state == Peer::up && !bi.peer.p.left && bi.reads == 1,
+              "T3 idle mailbox: initial frame sets Peer::up");
+        bi.rapps["a1"] = {"parts1", idle_clk};
+        bi.vw[0].app_keys.push_back("a1");
+
+        idle_clk = 11.0; // < peersilent (2.0), mbox.get returns false -> touch_idle_view refreshes rapps
+        bi.io_step(L, idle_clk);
+        check(bi.peer.p.state == Peer::up && bi.reads == 1 && bi.rapps["a1"].at == 11.0,
+              "T3 idle mailbox: mbox.get=false refreshes rapps without re-parsing");
+
+        idle_clk = 11.8;
+        bi.io_step(L, idle_clk);
+        idle_clk = 12.5; // >= peersilent (2.0) -> silent transition via touch_idle_view
+        bi.io_step(L, idle_clk);
+        check(bi.peer.p.state == Peer::silent && !bi.peer.p.left,
+              "T3 idle mailbox: mbox.get=false triggers Peer::silent");
+
+        for (int step = 0; step < 11; ++step)
+        {
+            idle_clk += 0.5;
+            bi.io_step(L, idle_clk);
+        } // 18.0 - 12.5 >= peerleft (5.0) -> left transition via touch_idle_view
+        check(bi.peer.p.left, "T3 idle mailbox: mbox.get=false triggers Peer::left");
+        sched().clock = nullptr;
+    }
+}
+
+extern "C" void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
+extern "C" void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
+
+static double g_testRxAge = -1.0;
+static bool g_testSxBusy = false;
+static bool test_net_probe(int, double *age, bool *sx)
+{
+    if (age)
+        *age = g_testRxAge;
+    if (sx)
+        *sx = g_testSxBusy;
+    return true;
+}
+
+static void t_round9e_bridge()
+{
+    // #7 apps_out() 2-pass prioritization: non-QL equipment entries beat QL @x chunks under appsper budget
+    {
+        Bridge B;
+        B.lapps["0_ql_1"] = {"p1", "0_ql_1", "{\"a\":\"0_ql_1\",\"mesh\":\"@x\",\"parts\":\"p1\"}", -100, 10.0};
+        B.lapps["0_ql_2"] = {"p2", "0_ql_2", "{\"a\":\"0_ql_2\",\"mesh\":\"@x\",\"parts\":\"p2\"}", -100, 10.0};
+        B.lapps["z_eq_1"] = {"eq", "z_eq_1", "{\"a\":\"z_eq_1\",\"mesh\":\"AK74\",\"parts\":\"\"}", -100, 10.0};
+        int cnt = 0;
+        std::string out = B.apps_out(10.5, 1, cnt);
+        check(cnt == 1 && out.find("AK74") != std::string::npos && out.find("@x") == std::string::npos,
+              "#7 apps_out: Pass 1 prioritizes non-QL equipment entry over QL @x chunks");
+    }
+
+    // #2 PeerMirror loading/stall guard via s2x_bridge_set_net_probe
+    {
+        s2x_bridge_set_net_probe(&test_net_probe);
+        auto &B = bridge();
+        B.vw[0] = Bridge::View{};
+        Snap sn;
+        sn.ok = true;
+        sn.sid = "S1";
+        sn.t = 1.0;
+        sn.recv = 10.0;
+        sn.x1raw = "#H:host,v37-b53,b205,Medium,BBB";
+        B.vw[0].peer.update(sn, 10.1, 5.0, 60.0, "AAA");
+        check(B.vw[0].peer.p.state == Peer::up, "#2 PeerMirror: initial fresh snap sets Peer::up");
+
+        // Fresh rx_age keeps Peer::up even when snap.recv is stale (> 5s)
+        g_testRxAge = 1.5;
+        g_testSxBusy = false;
+        B.vw[0].peer.update(sn, 16.0, 5.0, 60.0, "AAA");
+        check(B.vw[0].peer.p.state == Peer::up, "#2 PeerMirror: fresh relay rx_age keeps Peer::up during load");
+
+        // sx_busy keeps Peer::up even when rx_age is stale
+        g_testRxAge = 20.0;
+        g_testSxBusy = true;
+        B.vw[0].peer.update(sn, 16.2, 5.0, 60.0, "AAA");
+        check(B.vw[0].peer.p.state == Peer::up, "#2 PeerMirror: sx_busy keeps Peer::up");
+
+        // Local stall dt > silent_s * 0.5 keeps Peer::up for that frame
+        g_testRxAge = 20.0;
+        g_testSxBusy = false;
+        B.vw[0].peer.update(sn, 19.5, 5.0, 60.0, "AAA"); // dt = 3.3 > 2.5
+        check(B.vw[0].peer.p.state == Peer::up, "#2 PeerMirror: local stall dt > silent_s*0.5 suppresses false silent");
+
+        // When transport is truly dead and dt is normal, Peer transitions to silent and then left
+        B.vw[0].peer.update(sn, 19.6, 5.0, 60.0, "AAA"); // dt = 0.1
+        check(B.vw[0].peer.p.state == Peer::silent && !B.vw[0].peer.p.left,
+              "#2 PeerMirror: dead transport transitions to Peer::silent");
+        B.vw[0].peer.update(sn, 80.0, 5.0, 60.0, "AAA");
+        check(B.vw[0].peer.p.left, "#2 PeerMirror: peerleft (60s) preserved when transport stays dead");
+        s2x_bridge_set_net_probe(nullptr);
+    }
+}
+
+static void t_round10b()
+{
+    // 1. Scheduler phase staggering for independent t100 (~8 slots) & t1000 (~24 slots) preserving ord:: groups.
+    {
+        auto &S = sched();
+        const size_t base = S.rows.size();
+        std::set<int> f100, f1000;
+        int frameIdx = 0;
+        std::vector<int> ordLog;
+        every(Mod::x0, "ordA", Rate::t100, [&] { ordLog.push_back(1); }, ord::t100_joinTick);
+        every(Mod::x0, "ordB", Rate::t100, [&] { ordLog.push_back(2); }, ord::t100_rbTick);
+        for (int k = 0; k < 16; ++k)
+        {
+            std::string nm = "stag100_" + std::to_string(k);
+            every(Mod::x0, nm.c_str(), Rate::t100, [&, k] { f100.insert(frameIdx); });
+        }
+        for (int k = 0; k < 24; ++k)
+        {
+            std::string nm = "stag1000_" + std::to_string(k);
+            every(Mod::x0, nm.c_str(), Rate::t1000, [&, k] { f1000.insert(frameIdx); });
+        }
+        S.last = -1;
+        S.aIo = 0;
+        S.a50 = 0;
+        double t0 = 500.0;
+        S.tick(t0);
+        for (int i = 1; i <= 6; ++i)
+        {
+            frameIdx = i;
+            S.tick(t0 + i / 60.0);
+        }
+        check(f100.size() >= 5, "10B sched: independent t100 staggered across >=5 of first 6 frames (got " +
+                                    std::to_string(f100.size()) + ")");
+        for (int i = 7; i <= 60; ++i)
+        {
+            frameIdx = i;
+            S.tick(t0 + i / 60.0);
+        }
+        check(f1000.size() >= 12, "10B sched: independent t1000 staggered across >=12 frames in 1s (got " +
+                                      std::to_string(f1000.size()) + ")");
+        bool ordOk = ordLog.size() >= 18 && (ordLog.size() % 2) == 0;
+        for (size_t i = 0; i + 1 < ordLog.size(); i += 2)
+            if (ordLog[i] != 1 || ordLog[i + 1] != 2)
+                ordOk = false;
+        check(ordOk, "10B sched: explicit ord:: group kept synchronous and ordered");
+        for (size_t i = base; i < S.rows.size(); ++i)
+            S.rows[i].off = true;
+    }
+
+    // 2. Decoupled io_urgent_p0: no a50 reset, emits "p0_only":1, ignores non-slane-0 producers, respects uiurgentp0.
+    {
+        fset("uiurgentp0", Val::I(1), "test");
+        fset("iohz", Val::I(30), "test");
+        Bridge &B = bridge();
+        coop_session_reset();
+        B.own.clear();
+        B.ownv.clear();
+        B.sid = "10b-p0";
+        B.nonce = "p00001";
+        int dCalls = 0, jCalls = 0;
+        B.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,p00001"); }, "", false});
+        B.own.push_back({Mod::x0, "D",
+                         [&] {
+                             ++dCalls;
+                             return std::string("hit1");
+                         },
+                         "", false});
+        B.own.push_back({Mod::x0, "J",
+                         [&] {
+                             ++jCalls;
+                             return std::string("ev1");
+                         },
+                         "", false});
+        std::vector<std::string> puts;
+        B.mbox.on = [] { return true; };
+        B.mbox.put = [&](std::string s) { puts.push_back(std::move(s)); };
+        B.mbox.get = [](std::string &) { return false; };
+        Bridge::LocalIn L;
+        L.ok = true;
+        L.x = 42.0;
+        B.run_producers();
+        B.io_step(L, 100.0);
+        const int jAfterFull = jCalls;
+        const int dAfterFull = dCalls;
+        puts.clear();
+
+        auto &S = sched();
+        const size_t base = S.rows.size();
+        int c50Calls = 0;
+        every(Mod::x0, "c50_p0test", Rate::t50, [&] { ++c50Calls; });
+        S.last = -1;
+        S.aIo = 0;
+        S.a50 = 0;
+        S.ioUrgent = false;
+        S.ioUrgentAt = -1e9;
+        S.ioUrgentP0 = false;
+        S.ioUrgentP0At = -1e9;
+        S.tick(100.0);
+        S.tick(100.020);
+        const double a50Before = S.a50;
+        const int c50Before = c50Calls;
+        io_urgent_p0("dmg_out");
+        S.tick(100.022);
+        check(S.a50 > a50Before && std::abs(S.a50 - (a50Before + 0.002)) < 1e-6, "10B io_urgent_p0 does not reset a50");
+        check(c50Calls == c50Before, "10B io_urgent_p0 does not trigger Rate::t50");
+        check(puts.size() == 1 && puts[0].find("\"p0_only\":1") != std::string::npos &&
+                  puts[0].find("#D:hit1") != std::string::npos && puts[0].find("#J:") == std::string::npos,
+              "10B io_urgent_p0 emits p0_only=1 with slane=0 tags only");
+        check(dCalls == dAfterFull + 1 && jCalls == jAfterFull, "10B io_urgent_p0 runs slane=0 producers only");
+        S.tick(100.035);
+        check(c50Calls == c50Before + 1, "10B Rate::t50 still fires on its own cadence after io_urgent_p0");
+
+        fset("uiurgentp0", Val::I(0), "test");
+        io_urgent_p0("fallback");
+        check(S.ioUrgent && !S.ioUrgentP0, "10B uiurgentp0=0 falls back to io_urgent");
+        S.ioUrgent = false;
+        fset("uiurgentp0", Val::I(1), "test");
+
+        for (size_t i = base; i < S.rows.size(); ++i)
+            S.rows[i].off = true;
+        coop_session_reset();
+        B.own.clear();
+        B.mbox = Bridge::Mbox{};
+    }
+
+    // 3. NetRel::out silent !peer_ok #RS suppression, if (known) intake, and idle #AS ++n suppression.
+    {
+        NetRel nr;
+        std::string pid = "sp/silent";
+        std::string o0 = nr.out("", 1.0, "#H:c,v,b,M,b10001#AS:b10001.1", &pid, true, "a10001", 120, 40, 6, 300, false);
+        check(!nr.acked && nr.n == 1 && o0.find("#AS:a10001.1") != std::string::npos,
+              "10B NetRel: initial tick sends #AS:a10001.1");
+        std::string o1 =
+            nr.out("", 1.05, "#H:c,v,b,M,b10001#AS:b10001.1#AK:a10001.1", &pid, true, "a10001", 120, 40, 6, 300, false);
+        check(nr.acked && nr.n == 1 && o1.find("#AS:a10001.1") != std::string::npos,
+              "10B NetRel: initial tick acks and keeps #AS:a10001.1");
+        std::string o2 =
+            nr.out("", 1.1, "#H:c,v,b,M,b10001#AS:b10001.1#AK:a10001.1", &pid, true, "a10001", 120, 40, 6, 300, false);
+        std::string o3 =
+            nr.out("", 2.5, "#H:c,v,b,M,b10001#AS:b10001.1#AK:a10001.1", &pid, true, "a10001", 120, 40, 6, 300, false);
+        check(nr.n == 1 && o2 == o3 && o2.find("#AS:a10001.1") != std::string::npos,
+              "10B NetRel: idle p.empty() with no nr_tag suppresses ++n churn");
+
+        nr.out("#J:evA", 3.0, "#H:c,v,b,M,b10001#AS:b10001.1#AK:a10001.1", &pid, true, "a10001", 120, 40, 6, 300,
+               false);
+        std::string silentOut = nr.out("", 3.1, "#H:c,v,b,M,b10001", &pid, false, "a10001", 120, 40, 6, 300, false);
+        check(silentOut.find("#RS:") == std::string::npos && nr.p.count("J=evA") == 1 && !nr.p["J=evA"].run,
+              "10B NetRel: !peer_ok suppresses #RS: and sets qq.run=false");
+        std::string gapIn = nr.out("#J:evGap", 3.2, "#H:c,v,b,M,b10001", &pid, false, "a10001", 120, 40, 6, 300, false);
+        std::string gapFlush = nr.out("", 3.3, "#H:c,v,b,M,b10001", &pid, false, "a10001", 120, 40, 6, 300, false);
+        check(gapIn.find("#RS:") == std::string::npos && gapFlush.find("#RS:") == std::string::npos &&
+                  nr.p.count("J=evGap") == 1,
+              "10B NetRel: if (known) buffers nr_tag during !peer_ok without emitting #RS:");
+        std::string resumeOut = nr.out("", 3.4, "#H:c,v,b,M,b10001", &pid, true, "a10001", 120, 40, 6, 300, false);
+        check(resumeOut.find("#RS:") != std::string::npos && resumeOut.find("J=evA") != std::string::npos &&
+                  resumeOut.find("J=evGap") != std::string::npos && nr.p["J=evA"].run && nr.p["J=evGap"].run,
+              "10B NetRel: resuming peer_ok emits buffered #RS: items and sets qq.run=true");
+        int64_t nAck = nr.n;
+        std::string ackMsg = "#H:c,v,b,M,b10001#AK:a10001." + std::to_string((long long)nAck);
+        nr.out("", 3.5, ackMsg, &pid, true, "a10001", 120, 40, 6, 300, false);
+        const int64_t nAfterAck = nr.n;
+        nr.out("", 3.6, ackMsg, &pid, true, "a10001", 120, 40, 6, 300, false);
+        check(nr.p.empty() && nr.n == nAfterAck, "10B NetRel: after ack drain, idle n stops incrementing again");
+    }
+
+    // 4. Bridge::take_in_view sets w.pending=true on s.x1 != w.snap.x1 without falsely bumping s.recv.
+    {
+        Bridge B;
+        bool ch = false;
+        B.take_in_view(0, "{\"v\":2,\"sid\":\"x1p\",\"t\":5.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:c,v1,b1,Medium,n1\"}",
+                       10.0, ch);
+        check(ch && B.vw[0].snap.recv == 10.0, "10B take_in_view initial snap sets recv=10.0");
+        B.vw[0].pending = false;
+        B.take_in_view(
+            0, "{\"v\":2,\"sid\":\"x1p\",\"t\":5.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:c,v1,b1,Medium,n1#K:it1\"}",
+            12.0, ch);
+        check(!ch && B.vw[0].snap.recv == 10.0 && B.vw[0].pending,
+              "10B take_in_view x1 change with same t sets w.pending=true without bumping s.recv");
+        std::string gotK;
+        B.cons.push_back({Mod::x0, "K", [&](std::string_view v, const Snap &) { gotK = std::string(v); }});
+        B.dispatch_view(0);
+        check(gotK == "it1" && !B.vw[0].pending, "10B dispatch_view fires on_tag on x1-driven pending");
+    }
+
+    // 5. SlowStore QO: 100 ms prod TTL + 5 s keyframe + 4.3 s phase + 70 ms pulse.
+    {
+        fset("netrel", Val::I(0), "test");
+        double clk = 10.0;
+        auto savedClock = sched().clock;
+        sched().clock = [&] { return clk; };
+        Bridge B;
+        B.sid = "qo-1";
+        B.nonce = "qq0001";
+        int cQO = 0;
+        B.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,qq0001"); }, "", false});
+        B.own.push_back({Mod::x0, "QO",
+                         [&] {
+                             ++cQO;
+                             return std::string("100,200,300");
+                         },
+                         "", false});
+        B.run_producers();
+        std::string x0 = B.make_x1(clk);
+        std::string tmp;
+        check(cQO == 1 && x1_first(x0, "QO", tmp) && tmp == "100,200,300", "10B QO emits on tick 0");
+        clk = 10.05;
+        B.run_producers();
+        check(cQO == 1, "10B QO producer cached <100 ms");
+        clk = 10.12;
+        B.run_producers();
+        std::string x1 = B.make_x1(clk);
+        check(cQO == 2 && !x1_first(x1, "QO", tmp), "10B QO refreshes at >=100 ms and omits after 70 ms pulse");
+        clk = 19.30;
+        B.run_producers();
+        std::string x2 = B.make_x1(clk);
+        check(x1_first(x2, "QO", tmp) && tmp == "100,200,300", "10B QO keyframes at +9.3 s (phase 4.3)");
+        sched().clock = savedClock;
+        fset("netrel", Val::I(1), "test");
+    }
+
+    // 6. Flags::reset_to_default / x0::freset with !has_def, hostcfg ad/own, g_hc_hook, and sync_log_flags.
+    {
+        check(!freset("no_such_flag_xyz", "test"), "10B freset unknown returns false");
+        fset("maxdist", Val::F(777.0), "test");
+        check(freset("maxdist", "test") && fd("maxdist", -1) != 777.0, "10B freset restores default");
+        check(!freset("maxdist", "test"), "10B freset when already default returns false");
+
+        std::string sum;
+        fset("beacon", Val::I(0), "test");
+        in::flags().hc_adopt("beacon=2", "beacon", nullptr, "host1", sum);
+        check(fi("beacon", -1) == 2 && in::flags().own["beacon"].integer() == 0, "10B hostcfg adopted beacon=2");
+        check(freset("beacon", "console"), "10B freset resets own under hostcfg");
+        check(fi("beacon", -1) == 2 && in::flags().own["beacon"].integer() == 1,
+              "10B freset under hostcfg preserves adopted v while resetting own");
+        in::flags().hc_give_back("test_end", "", nullptr);
+        freset("beacon", "test");
+
+        bool hookSet = false;
+        Val hookVal;
+        in::flags_set_hc_hook({
+            [](const std::string &k, Val &out) {
+                if (k == "beacon")
+                {
+                    out = Val::I(0);
+                    return true;
+                }
+                return false;
+            },
+            [&](const std::string &k, const Val &v) {
+                if (k == "beacon")
+                {
+                    hookSet = true;
+                    hookVal = v;
+                }
+            },
+        });
+        fset("beacon", Val::I(2), "test");
+        check(freset("beacon", "console") && hookSet && hookVal.integer() == 1 && fi("beacon", -1) == 2,
+              "10B freset respects g_hc_hook without overwriting active adopted value");
+        in::flags_set_hc_hook({});
+        freset("beacon", "test");
+
+        fset("nloglvl", Val::S("debug"), "test");
+        check(log_level() == LogLevel::Debug, "10B nloglvl=debug sets Debug");
+        check(freset("nloglvl", "test") && log_level() == LogLevel::Info,
+              "10B freset nloglvl triggers sync_log_flags back to Info");
+    }
+
+    // 7. cmd_run_args, console_handle_fn + in_nola recursion guard, multi-line status_text.
+    {
+        std::string rArgs = in::cmd_run_args({"flags", "maxdist"});
+        check(rArgs.rfind("maxdist=", 0) == 0, "10B cmd_run_args flags maxdist");
+        in::console_handle_fn() = [](std::string_view full, std::string *reply) -> bool {
+            if (reply)
+                *reply = "echo:" + std::string(full) + "|rec:" + in::cmd_run("nola loop");
+            return true;
+        };
+        std::string rRec = in::cmd_run("nola hello");
+        in::console_handle_fn() = nullptr;
+        check(rRec == "echo:nola hello|rec:error: recursive nola command",
+              "10B console_handle_fn + in_nola recursion guard (" + rRec + ")");
+        std::string stAll = in::status_text("all");
+        check(stAll.find('\n') != std::string::npos, "10B status_text formats multi-line output");
+    }
+
+    // 8. s2x_bridge_set_lanes_probe disables slow_should_emit_locked per-view while keeping slow_prod_ttl.
+    {
+        fset("netrel", Val::I(0), "test");
+        double clk = 10.0;
+        auto savedClock = sched().clock;
+        sched().clock = [&] { return clk; };
+        Bridge B;
+        B.sid = "lanes-1";
+        B.nonce = "aa2233";
+        Roster ro;
+        ro.on = true;
+        ro.max = 2;
+        ro.seq = 1;
+        B.mbox.roster = [&](Roster &r) {
+            r = ro;
+            return true;
+        };
+        B.ros = ro;
+        int cEV = 0;
+        B.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,aa2233"); }, "", false});
+        B.own.push_back({Mod::x0, "EV",
+                         [&] {
+                             ++cEV;
+                             return std::string("1,0;1:evL");
+                         },
+                         "", false});
+        s2x_bridge_set_lanes_probe([](int view) { return view == 0; });
+        B.run_producers();
+        std::string x0 = B.make_x1(clk);
+        std::string tmp0, tmp1;
+        check(cEV == 1 && x1_first(x0, "EV", tmp0) && !B.vx1.empty() && x1_first(B.vx1[0], "EV", tmp1),
+              "10B lanes_probe: initial tick emits EV on both views");
+        clk = 10.05;
+        B.run_producers();
+        check(cEV == 1, "10B lanes_probe: slow_prod_ttl still caches producer <100 ms");
+        clk = 10.12;
+        B.run_producers();
+        std::string x2 = B.make_x1(clk);
+        check(cEV == 2 && x1_first(x2, "EV", tmp0) && tmp0 == "1,0;1:evL" && !x1_first(B.vx1[0], "EV", tmp1),
+              "10B lanes_probe: view 0 (peer_lanes=1) disables slow omission while view 1 (legacy) omits past 70 ms");
+        s2x_bridge_set_lanes_probe(nullptr);
+        sched().clock = savedClock;
+        fset("netrel", Val::I(1), "test");
+    }
+}
+
+extern "C" void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen));
+
+namespace
+{
+void append_u8_pak(std::string &out, uint8_t v)
+{
+    out.push_back(static_cast<char>(v));
+}
+void append_u32_pak(std::string &out, uint32_t v)
+{
+    const char b[4] = {static_cast<char>(v & 0xFFu), static_cast<char>((v >> 8) & 0xFFu),
+                       static_cast<char>((v >> 16) & 0xFFu), static_cast<char>((v >> 24) & 0xFFu)};
+    out.append(b, 4);
+}
+void append_i32_pak(std::string &out, int32_t v)
+{
+    append_u32_pak(out, static_cast<uint32_t>(v));
+}
+void append_u64_pak(std::string &out, uint64_t v)
+{
+    for (int i = 0; i < 8; ++i)
+        out.push_back(static_cast<char>((v >> (i * 8)) & 0xFFu));
+}
+void append_fstr_pak(std::string &out, std::string_view s)
+{
+    append_i32_pak(out, static_cast<int32_t>(s.size() + 1));
+    out.append(s.data(), s.size());
+    out.push_back('\0');
+}
+std::string make_zlib_stored_block(std::string_view raw)
+{
+    std::string z;
+    z.push_back(0x78);
+    z.push_back(0x01);
+    z.push_back(0x01); // BFINAL=1, BTYPE=00 (stored)
+    const uint16_t n = static_cast<uint16_t>(raw.size());
+    const uint16_t nn = static_cast<uint16_t>(~n);
+    z.push_back(static_cast<char>(n & 0xFFu));
+    z.push_back(static_cast<char>((n >> 8) & 0xFFu));
+    z.push_back(static_cast<char>(nn & 0xFFu));
+    z.push_back(static_cast<char>((nn >> 8) & 0xFFu));
+    z.append(raw.data(), raw.size());
+    const uint32_t a = nola::zlib::adler32(raw);
+    z.push_back(static_cast<char>((a >> 24) & 0xFFu));
+    z.push_back(static_cast<char>((a >> 16) & 0xFFu));
+    z.push_back(static_cast<char>((a >> 8) & 0xFFu));
+    z.push_back(static_cast<char>(a & 0xFFu));
+    return z;
+}
+struct LegacyPakItem
+{
+    std::string path;
+    bool compressed = false;
+    uint64_t uncomp_sz = 0;
+    uint32_t blk_sz = 0;
+    std::vector<std::string> raw_or_comp_blocks;
+};
+std::string build_test_pak_legacy(uint32_t version, bool method_u8, int comp_slots, std::string_view method_name,
+                                  std::string_view mount_point, const std::vector<LegacyPakItem> &items)
+{
+    std::string pak;
+    struct RecMeta
+    {
+        uint64_t entry_off = 0;
+        uint64_t comp_total = 0;
+        std::vector<std::pair<int64_t, int64_t>> blocks;
+    };
+    std::vector<RecMeta> metas(items.size());
+    const uint64_t fixed_sz = method_u8 ? 50ull : 53ull;
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        const auto &it = items[i];
+        RecMeta &m = metas[i];
+        m.entry_off = pak.size();
+        const uint32_t method_idx = it.compressed ? 1u : 0u;
+        for (const auto &b : it.raw_or_comp_blocks)
+            m.comp_total += b.size();
+        const uint64_t inline_hdr = fixed_sz + (method_idx ? (4ull + 16ull * it.raw_or_comp_blocks.size()) : 0ull);
+
+        append_u64_pak(pak, 0);
+        append_u64_pak(pak, it.compressed ? m.comp_total : it.uncomp_sz);
+        append_u64_pak(pak, it.uncomp_sz);
+        if (method_u8)
+            append_u8_pak(pak, static_cast<uint8_t>(method_idx));
+        else
+            append_u32_pak(pak, method_idx);
+        pak.append(20, '\0');
+        if (it.compressed)
+        {
+            const uint64_t base = (version >= 5) ? 0ull : m.entry_off;
+            uint64_t cur = base + inline_hdr;
+            append_u32_pak(pak, static_cast<uint32_t>(it.raw_or_comp_blocks.size()));
+            for (const auto &b : it.raw_or_comp_blocks)
+            {
+                const int64_t bs = static_cast<int64_t>(cur);
+                cur += b.size();
+                const int64_t be = static_cast<int64_t>(cur);
+                m.blocks.push_back({bs, be});
+                append_u64_pak(pak, static_cast<uint64_t>(bs));
+                append_u64_pak(pak, static_cast<uint64_t>(be));
+            }
+        }
+        append_u8_pak(pak, 0);
+        append_u32_pak(pak, it.blk_sz);
+        for (const auto &b : it.raw_or_comp_blocks)
+            pak += b;
+    }
+
+    const uint64_t idx_off = pak.size();
+    std::string idx;
+    append_fstr_pak(idx, mount_point);
+    append_i32_pak(idx, static_cast<int32_t>(items.size()));
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        const auto &it = items[i];
+        const auto &m = metas[i];
+        const uint32_t method_idx = it.compressed ? 1u : 0u;
+        append_fstr_pak(idx, it.path);
+        append_u64_pak(idx, m.entry_off);
+        append_u64_pak(idx, it.compressed ? m.comp_total : it.uncomp_sz);
+        append_u64_pak(idx, it.uncomp_sz);
+        if (method_u8)
+            append_u8_pak(idx, static_cast<uint8_t>(method_idx));
+        else
+            append_u32_pak(idx, method_idx);
+        idx.append(20, '\0');
+        if (it.compressed)
+        {
+            append_u32_pak(idx, static_cast<uint32_t>(m.blocks.size()));
+            for (const auto &blk : m.blocks)
+            {
+                append_u64_pak(idx, static_cast<uint64_t>(blk.first));
+                append_u64_pak(idx, static_cast<uint64_t>(blk.second));
+            }
+        }
+        append_u8_pak(idx, 0);
+        append_u32_pak(idx, it.blk_sz);
+    }
+    const uint64_t idx_sz = idx.size();
+    pak += idx;
+
+    if (version >= 7)
+        pak.append(16, '\0'); // Guid
+    if (version >= 4)
+        append_u8_pak(pak, 0); // bEncryptedIndex
+    append_u32_pak(pak, 0x5A6F12E1u);
+    append_u32_pak(pak, version);
+    append_u64_pak(pak, idx_off);
+    append_u64_pak(pak, idx_sz);
+    pak.append(20, '\0'); // IndexHash
+    for (int s = 0; s < comp_slots; ++s)
+    {
+        std::string slot(32, '\0');
+        if (s == 0 && !method_name.empty())
+            std::memcpy(slot.data(), method_name.data(), std::min<size_t>(method_name.size(), 31));
+        pak += slot;
+    }
+    return pak;
+}
+std::string build_test_pak_v3(std::string_view mount_point, std::string_view entry_path, uint64_t uncomp_sz,
+                              const std::string &payload_bytes)
+{
+    std::string pak;
+    // Inline FPakEntry (53B) for uncompressed entry + payload
+    const uint64_t entry_off = 0;
+    append_u64_pak(pak, 0);
+    append_u64_pak(pak, uncomp_sz);
+    append_u64_pak(pak, uncomp_sz);
+    append_u32_pak(pak, 0); // method = None
+    pak.append(20, '\0');   // SHA1
+    append_u8_pak(pak, 0);  // flags
+    append_u32_pak(pak, 0); // block size
+    pak.append(payload_bytes);
+
+    const uint64_t idx_off = pak.size();
+    std::string idx;
+    append_fstr_pak(idx, mount_point);
+    append_i32_pak(idx, 1);
+    append_fstr_pak(idx, entry_path);
+    append_u64_pak(idx, entry_off);
+    append_u64_pak(idx, uncomp_sz);
+    append_u64_pak(idx, uncomp_sz);
+    append_u32_pak(idx, 0);
+    idx.append(20, '\0');
+    append_u8_pak(idx, 0);
+    append_u32_pak(idx, 0);
+    const uint64_t idx_sz = idx.size();
+    pak += idx;
+
+    // V3 Footer (44B)
+    append_u32_pak(pak, 0x5A6F12E1u);
+    append_u32_pak(pak, 3);
+    append_u64_pak(pak, idx_off);
+    append_u64_pak(pak, idx_sz);
+    pak.append(20, '\0');
+    return pak;
+}
+std::string build_test_pak_v11(std::string_view mount_point, std::string_view dir_name, std::string_view file_name,
+                               std::string_view method_name, uint32_t blk_sz,
+                               const std::vector<std::string> &comp_blocks, uint64_t uncomp_sz)
+{
+    std::string pak;
+    const uint64_t entry_off = 0;
+    const uint32_t method_idx = method_name.empty() ? 0u : 1u;
+    uint64_t comp_total = 0;
+    for (const auto &b : comp_blocks)
+        comp_total += b.size();
+    const uint64_t inline_hdr_sz = 53ull + (method_idx != 0 ? (4ull + 16ull * comp_blocks.size()) : 0ull);
+
+    append_u64_pak(pak, 0);
+    append_u64_pak(pak, method_idx ? comp_total : uncomp_sz);
+    append_u64_pak(pak, uncomp_sz);
+    append_u32_pak(pak, method_idx);
+    pak.append(20, '\0');
+    if (method_idx != 0)
+    {
+        append_u32_pak(pak, static_cast<uint32_t>(comp_blocks.size()));
+        uint64_t cur = inline_hdr_sz;
+        for (const auto &b : comp_blocks)
+        {
+            append_u64_pak(pak, cur);
+            cur += b.size();
+            append_u64_pak(pak, cur);
+        }
+    }
+    append_u8_pak(pak, 0);
+    append_u32_pak(pak, blk_sz);
+    for (const auto &b : comp_blocks)
+        pak += b;
+
+    const uint64_t pdi_off = pak.size();
+    std::string pdi;
+    append_i32_pak(pdi, 1); // 1 dir
+    append_fstr_pak(pdi, dir_name);
+    append_i32_pak(pdi, 1); // 1 file
+    append_fstr_pak(pdi, file_name);
+    append_i32_pak(pdi, 0); // enc_off = 0
+    pak += pdi;
+    const uint64_t pdi_sz = pdi.size();
+
+    std::string enc;
+    uint32_t eflags = 0x80000000u | 0x40000000u | 0x20000000u | ((method_idx & 0x3Fu) << 23) |
+                      ((static_cast<uint32_t>(comp_blocks.size()) & 0xFFFFu) << 6) | 0x3Fu;
+    append_u32_pak(enc, eflags);
+    append_u32_pak(enc, static_cast<uint32_t>(entry_off));
+    append_u32_pak(enc, static_cast<uint32_t>(uncomp_sz));
+    if (method_idx != 0)
+    {
+        append_u32_pak(enc, static_cast<uint32_t>(comp_total));
+        if (comp_blocks.size() > 1)
+        {
+            for (const auto &b : comp_blocks)
+                append_u32_pak(enc, static_cast<uint32_t>(b.size()));
+        }
+    }
+    append_u32_pak(enc, blk_sz);
+
+    const uint64_t idx_off = pak.size();
+    std::string idx;
+    append_fstr_pak(idx, mount_point);
+    append_i32_pak(idx, 1);
+    append_u64_pak(idx, 0); // PathHashSeed
+    append_i32_pak(idx, 0); // has_phi = 0
+    append_i32_pak(idx, 1); // has_pdi = 1
+    append_u64_pak(idx, pdi_off);
+    append_u64_pak(idx, pdi_sz);
+    idx.append(20, '\0');
+    append_i32_pak(idx, static_cast<int32_t>(enc.size()));
+    idx += enc;
+    const uint64_t idx_sz = idx.size();
+    pak += idx;
+
+    // V11 Footer (221B)
+    pak.append(16, '\0');  // Guid
+    append_u8_pak(pak, 0); // bEncryptedIndex
+    append_u32_pak(pak, 0x5A6F12E1u);
+    append_u32_pak(pak, 11);
+    append_u64_pak(pak, idx_off);
+    append_u64_pak(pak, idx_sz);
+    pak.append(20, '\0'); // IndexHash
+    for (int slot = 0; slot < 5; ++slot)
+    {
+        std::string s(32, '\0');
+        if (slot == 0 && !method_name.empty())
+            std::memcpy(s.data(), method_name.data(), std::min<size_t>(method_name.size(), 31));
+        pak += s;
+    }
+    return pak;
+}
+bool mock_oodle_xor5a(const void *src, size_t srcLen, void *dst, size_t rawLen)
+{
+    if (!src || !dst || srcLen != rawLen)
+        return false;
+    const auto *sp = static_cast<const uint8_t *>(src);
+    auto *dp = static_cast<uint8_t *>(dst);
+    for (size_t i = 0; i < rawLen; ++i)
+        dp[i] = sp[i] ^ 0x5Au;
+    return true;
+}
+} // namespace
+
+static void t_round11b(const std::wstring &dir)
+{
+    // 1. nola_tlv.h round-trip, unknown-tag skip, XXH64 tamper & truncation rejection.
+    {
+        nola::tlv::Writer w;
+        w.write_u8(1, 0x7Fu);
+        w.write_u16(2, 0x1234u);
+        w.write_u32(3, 0xCAFEBABEu);
+        w.write_u64(4, 0x0102030405060708ull);
+        w.write_i32(5, -42);
+        w.write_i64(6, -9000000000000LL);
+        w.write_f32(7, 3.25f);
+        w.write_f64(8, -125.5);
+        w.write_str(9, "stalker2");
+        w.write_str(0x9999u, "future_unknown_payload");
+
+        auto frame = nola::tlv::pack_frame(w.bytes(), nola::tlv::kFlagCompressed);
+        std::span<const uint8_t> body;
+        uint16_t flags = 0;
+        std::string err;
+        check(nola::tlv::unpack_frame(frame, body, &flags, &err) && flags == nola::tlv::kFlagCompressed,
+              "11B TLV unpack_frame succeeds: " + err);
+        const std::vector<uint8_t> validBody(body.begin(), body.end());
+
+        nola::tlv::Reader r(body);
+        uint16_t tag = 0;
+        std::span<const uint8_t> val;
+        uint8_t vu8 = 0;
+        uint16_t vu16 = 0;
+        uint32_t vu32 = 0;
+        uint64_t vu64 = 0;
+        int32_t vi32 = 0;
+        int64_t vi64 = 0;
+        float vf32 = 0;
+        double vf64 = 0;
+        std::string vstr;
+        int unknownSkipped = 0;
+        while (r.next(tag, val))
+        {
+            if (tag == 1)
+                nola::tlv::Reader::as_u8(val, vu8);
+            else if (tag == 2)
+                nola::tlv::Reader::as_u16(val, vu16);
+            else if (tag == 3)
+                nola::tlv::Reader::as_u32(val, vu32);
+            else if (tag == 4)
+                nola::tlv::Reader::as_u64(val, vu64);
+            else if (tag == 5)
+                nola::tlv::Reader::as_i32(val, vi32);
+            else if (tag == 6)
+                nola::tlv::Reader::as_i64(val, vi64);
+            else if (tag == 7)
+                nola::tlv::Reader::as_f32(val, vf32);
+            else if (tag == 8)
+                nola::tlv::Reader::as_f64(val, vf64);
+            else if (tag == 9)
+                vstr = std::string(nola::tlv::Reader::as_str(val));
+            else
+                ++unknownSkipped;
+        }
+        check(r.eof() && !r.corrupt() && unknownSkipped == 1 && vu8 == 0x7Fu && vu16 == 0x1234u &&
+                  vu32 == 0xCAFEBABEu && vu64 == 0x0102030405060708ull && vi32 == -42 && vi64 == -9000000000000LL &&
+                  vf32 == 3.25f && vf64 == -125.5 && vstr == "stalker2",
+              "11B TLV Reader round-trip & unknown-tag skip");
+
+        auto tampered = frame;
+        tampered.back() ^= 0x01u;
+        check(!nola::tlv::unpack_frame(tampered, body, nullptr, &err) && err == "bad_xxh64",
+              "11B TLV rejects XXH64 mismatch");
+        auto truncFrame = std::span<const uint8_t>(frame).first(frame.size() - 1);
+        check(!nola::tlv::unpack_frame(truncFrame, body, nullptr, &err) && err == "bad_length",
+              "11B TLV rejects truncated frame length");
+        nola::tlv::Reader truncTlv(std::span<const uint8_t>(validBody).first(validBody.size() - 2));
+        while (truncTlv.next(tag, val))
+        {
+        }
+        check(truncTlv.corrupt(), "11B TLV Reader flags truncated record corrupt");
+    }
+
+    // 2. HotSessionHandoff shadow_path / shadow_epoch round-trip
+    {
+        x0::hot::HotSessionHandoff in;
+        in.active = true;
+        in.role = "host";
+        in.world_loaded = true;
+        in.hot_epoch = 7;
+        in.target_gen = 99;
+        in.shadow_path = "C:\\bridge\\hot_shadow.bin";
+        in.shadow_epoch = 7;
+        x0::hot::HotSessionHandoff out;
+        check(x0::hot::handoff::deserialize(x0::hot::handoff::serialize(in), out) && out.shadow_epoch == 7 &&
+                  out.shadow_path == in.shadow_path && out.hot_epoch == 7 && out.target_gen == 99,
+              "11B HotSessionHandoff shadow fields round-trip");
+    }
+
+    // 3. s2m_oodle::decompress_block offline guards (4 MB cap, null args, no exe base)
+    {
+        uint8_t src[4]{1, 2, 3, 4};
+        std::vector<uint8_t> dst(16, 0);
+        std::string err;
+        check(!s2m_oodle::decompress_block(nullptr, 4, dst.data(), 4, &err), "11B oodle null src rejected");
+        check(!s2m_oodle::decompress_block(src, 4, dst.data(), s2m_oodle::kMaxDecompressBlockBytes + 1, &err) &&
+                  err.find("4 MB") != std::string::npos,
+              "11B oodle >4MB cap rejected");
+        check(!s2m_oodle::decompress_block(src, 4, dst.data(), 8, &err) && !err.empty(),
+              "11B oodle standalone test binary returns false cleanly without exe");
+    }
+
+    // 4. Pre-io negative-order frame row triggers same-frame io_step_p0 before order >= 0 rows
+    {
+        fset("uiurgentp0", Val::I(1), "test");
+        fset("iohz", Val::I(30), "test");
+        Bridge &B = bridge();
+        coop_session_reset();
+        B.own.clear();
+        B.ownv.clear();
+        B.sid = "11b-preio";
+        B.nonce = "p11b01";
+        B.own.push_back({Mod::x0, "H", [] { return std::string("#H:host,v37,c1,Medium,p11b01"); }, "", false});
+        B.own.push_back({Mod::x0, "D", [] { return std::string("hit_same_frame"); }, "", false});
+        std::vector<std::string> puts;
+        B.mbox.on = [] { return true; };
+        B.mbox.put = [&](std::string s) { puts.push_back(std::move(s)); };
+        B.mbox.get = [](std::string &) { return false; };
+        Bridge::LocalIn L;
+        L.ok = true;
+        L.x = 77.0;
+        B.run_producers();
+        B.io_step(L, 200.0);
+        puts.clear();
+
+        auto &S = sched();
+        const size_t base = S.rows.size();
+        bool preRan = false;
+        bool postSawEmit = false;
+        every(
+            Mod::x0, "pre_io_urg", Rate::frame,
+            [&] {
+                if (!preRan)
+                {
+                    preRan = true;
+                    io_urgent_p0("pre_io_hit");
+                }
+            },
+            -10);
+        every(
+            Mod::x0, "post_io_chk", Rate::frame,
+            [&] {
+                if (preRan && !postSawEmit && !puts.empty())
+                    postSawEmit = true;
+            },
+            10);
+        S.last = -1;
+        S.aIo = 0;
+        S.a50 = 0;
+        S.ioUrgent = false;
+        S.ioUrgentP0 = false;
+        S.tick(200.0);
+        S.tick(200.005);
+        check(preRan && postSawEmit && puts.size() == 1 && puts[0].find("#D:hit_same_frame") != std::string::npos &&
+                  puts[0].find("\"p0_only\":1") != std::string::npos,
+              "11B order=-10 pre-io row triggers same-frame io_step_p0 before order>=0 rows");
+        check(std::abs(S.a50 - 0.005) < 1e-6, "11B pre-io io_urgent_p0 leaves a50 untouched");
+        for (size_t i = base; i < S.rows.size(); ++i)
+            S.rows[i].off = true;
+        coop_session_reset();
+        B.own.clear();
+        B.mbox = Bridge::Mbox{};
+    }
+
+    // 5. mod_meta.tsv subsystem world/player resolution
+    {
+        std::string metaRes;
+        check(data("mod_meta.tsv", metaRes) && metaRes.find("PIR_ModWorldSubSystem_Main_C\tworld") != std::string::npos,
+              "11B mod_meta.tsv embedded in RCDATA");
+        const auto toks = x0::modsub::resolve_world_deny_tokens(
+            x0::modsub::kDefaultVaultModSubDeny,
+            "# kind\ttarget\tmode\textra\n subsystem \tCustomWorldSub_C\t world \tmod\n"
+            "subsystem\tCustomPlayerSub_C\tplayer\tmod\nsubsystem\tMWS_MCM_C\tplayer\tbuiltin\n");
+        check(x0::modsub::is_denied("/Game/PIR_ModWorldSubSystem_Main_C", toks) &&
+                  x0::modsub::is_denied("/Mod/CustomWorldSub_C", toks) &&
+                  !x0::modsub::is_denied("/Mod/CustomPlayerSub_C", toks) &&
+                  !x0::modsub::is_denied("/MCM/MWS_MCM_C", toks),
+              "11B modsub resolves mod_meta.tsv world/player scopes");
+    }
+
+    // 6. In-Pak NOLA/ path matching, mount sort, V3/V11 Zlib & multi-block Oodle + L4->L3a->L2->L3b->L1
+    {
+        using namespace x0::overlay;
+        std::string modOut, fileOut;
+        check(extract_pak_nola_target("../../../", "Stalker2/Content/NOLA/CoolMod/s2u_kit.tsv", modOut, fileOut) &&
+                  modOut == "CoolMod" && fileOut == "s2u_kit.tsv",
+              "11B extract_pak_nola_target Stalker2/Content/NOLA/<Mod>/<file>");
+        check(extract_pak_nola_target("../../../", "NOLA/ShortMod/mod_meta.tsv", modOut, fileOut) &&
+                  modOut == "ShortMod" && fileOut == "mod_meta.tsv",
+              "11B extract_pak_nola_target NOLA/<Mod>/<file>");
+        check(extract_pak_nola_target("../../../", "Content/GameLite/ModGameData/PIR/NOLA/pup_actions.tsv", modOut,
+                                      fileOut) &&
+                  modOut == "PIR" && fileOut == "pup_actions.tsv",
+              "11B extract_pak_nola_target ModGameData/<Mod>/NOLA/<file>");
+        check(extract_pak_nola_target("../../../",
+                                      "Stalker2/Mods/CoolPlugin/Content/GameLite/ModGameData/CoolMod/NOLA/mod_meta.tsv",
+                                      modOut, fileOut) &&
+                  modOut == "CoolMod" && fileOut == "mod_meta.tsv",
+              "12 extract_pak_nola_target Stalker2/Mods/<Plugin>/Content/GameLite/ModGameData/<Mod>/NOLA/<file>");
+        check(extract_pak_nola_target("../../../",
+                                      "Mods/CoolPlugin/Content/GameLite/ModGameData/CoolMod/NOLA/pup_actions.tsv",
+                                      modOut, fileOut) &&
+                  modOut == "CoolMod" && fileOut == "pup_actions.tsv",
+              "12 extract_pak_nola_target Mods/<Plugin>/Content/GameLite/ModGameData/<Mod>/NOLA/<file>");
+        check(!extract_pak_nola_target("../../../",
+                                       "Stalker2/Mods/CoolPlugin/Content/GameLite/ModGameData/CoolMod/NOLA/flags.tsv",
+                                       modOut, fileOut),
+              "12 extract_pak_nola_target ZoneKit blocks denied flags.tsv");
+        check(!extract_pak_nola_target("../../../",
+                                       "Stalker2/Mods//Content/GameLite/ModGameData/CoolMod/NOLA/mod_meta.tsv", modOut,
+                                       fileOut),
+              "12 extract_pak_nola_target ZoneKit rejects empty plugin");
+        check(!extract_pak_nola_target("../../../", "Stalker2/Content/NOLA/CoolMod/flags.tsv", modOut, fileOut),
+              "11B extract_pak_nola_target blocks denied flags.tsv");
+        check(!extract_pak_nola_target("../../../", "Stalker2/Content/NOLA/CoolMod/sub/bad.tsv", modOut, fileOut),
+              "11B extract_pak_nola_target rejects nested subdir");
+        check(pak_mount_less("alpha.pak", "zzz.pak") && pak_mount_less("zzz.pak", "aaa_P.pak") &&
+                  pak_mount_less("aaa_P.pak", "zzz_p.pak"),
+              "11B UE5 mount sort non-_P alphabetical before *_P alphabetical");
+
+        std::wstring root = dir + L"r11b_pak";
+        rm_tree_test(root);
+        std::wstring modsPak = root + L"\\~mods";
+        std::wstring modDir = root + L"\\mod";
+        CreateDirectoryW(root.c_str(), nullptr);
+        CreateDirectoryW(modsPak.c_str(), nullptr);
+        CreateDirectoryW(modDir.c_str(), nullptr);
+        CreateDirectoryW((modDir + L"\\pack_data").c_str(), nullptr);
+        CreateDirectoryW((modDir + L"\\mod_data").c_str(), nullptr);
+
+        // V3 uncompressed: alpha.pak (mounts 1st)
+        const std::string kitAlpha = "PakAlphaItem\t11\nSharedPak\t1\n";
+        const std::string pakAlpha =
+            build_test_pak_v3("../../../", "Stalker2/Content/NOLA/ModA/s2u_kit.tsv", kitAlpha.size(), kitAlpha);
+        // V11 Zlib: beta_P.pak (mounts 2nd because _P)
+        const std::string kitBeta = "SharedPak\t2\nPakBetaItem\t22\n";
+        const std::string zBeta = make_zlib_stored_block(kitBeta);
+        const std::string pakBeta = build_test_pak_v11("../../../", "Content/GameLite/ModGameData/ModB/NOLA/",
+                                                       "s2u_kit.tsv", "Zlib", 65536, {zBeta}, kitBeta.size());
+        // V11 multi-block Oodle: gamma_P.pak (mounts 3rd, splits 42B payload across 2 equal 21B CompressionBlocks,
+        // dir_name without trailing '/' to exercise V11 PDI join)
+        const std::string metaGamma = "subsystem\tPakGammaWorldSub_C\tworld\tmod123\n";
+        const size_t splitAt = metaGamma.size() / 2;
+        std::string blk0 = metaGamma.substr(0, splitAt), blk1 = metaGamma.substr(splitAt);
+        for (char &c : blk0)
+            c = static_cast<char>(static_cast<uint8_t>(c) ^ 0x5Au);
+        for (char &c : blk1)
+            c = static_cast<char>(static_cast<uint8_t>(c) ^ 0x5Au);
+        const std::string pakGamma = build_test_pak_v11("../../../", "NOLA/ModC", "mod_meta.tsv", "Oodle",
+                                                        static_cast<uint32_t>(splitAt), {blk0, blk1}, metaGamma.size());
+        // Oversize >4 MB entry in V3 header must be safely skipped
+        const std::string pakHuge =
+            build_test_pak_v3("../../../", "NOLA/ModHuge/s2u_kit.tsv", 4ull * 1024ull * 1024ull + 1ull, "ignored");
+
+        write_bin(modsPak + L"\\alpha.pak", pakAlpha, false);
+        write_bin(modsPak + L"\\beta_P.pak", pakBeta, false);
+        write_bin(modsPak + L"\\gamma_P.pak", pakGamma, false);
+        write_bin(modsPak + L"\\huge.pak", pakHuge, false);
+
+        s2x_io_set_oodle_dec(&mock_oodle_xor5a);
+        set_overlay_dirs_for_test(modDir, modsPak);
+        const std::string sig = overlay_pak_sig();
+        reset_overlay_for_test();
+
+        // Write Layer 2 for s2u_kit.tsv only (leaving mod_meta.tsv purely L4 -> L3a) and Layer 3b mod_data
+        std::wstring packDir = modDir + L"\\pack_data\\" + u2w(sig);
+        std::wstring looseDir = modDir + L"\\mod_data\\01_loose";
+        CreateDirectoryW(packDir.c_str(), nullptr);
+        CreateDirectoryW(looseDir.c_str(), nullptr);
+        write_bin(packDir + L"\\s2u_kit.tsv", "PackWinItem\t50\nLooseTarget\t1\n", false);
+        write_bin(looseDir + L"\\s2u_kit.tsv", "LooseTarget\t99\nLooseAdd\t5\n", false);
+
+        set_overlay_dirs_for_test(modDir, modsPak);
+        std::string gotMeta, gotKit;
+        check(data("mod_meta.tsv", gotMeta) &&
+                  gotMeta.find("subsystem\tPakGammaWorldSub_C\tworld\tmod123") != std::string::npos &&
+                  gotMeta.find("PIR_ModWorldSubSystem_Main_C") != std::string::npos,
+              "11B Pak V11 multi-block Oodle merges L4 -> L3a");
+        check(data("s2u_kit.tsv", gotKit) && gotKit == "PackWinItem\t50\nLooseTarget\t99\nLooseAdd\t5\n",
+              "11B L2 overrides L3a and L3b overlays on L2");
+
+        // Now remove pack_data\s2u_kit.tsv so L3a (alpha.pak V3 + beta_P.pak V11 Zlib) flows through to L3b
+        reset_overlay_for_test();
+        DeleteFileW((packDir + L"\\s2u_kit.tsv").c_str());
+        set_overlay_dirs_for_test(modDir, modsPak);
+        std::string gotKitL3a;
+        check(data("s2u_kit.tsv", gotKitL3a) && gotKitL3a.find("PakAlphaItem\t11") != std::string::npos &&
+                  gotKitL3a.find("SharedPak\t2") != std::string::npos &&
+                  gotKitL3a.find("SharedPak\t1") == std::string::npos &&
+                  gotKitL3a.find("PakBetaItem\t22") != std::string::npos &&
+                  gotKitL3a.find("LooseAdd\t5") != std::string::npos,
+              "11B Pak V3 + V11 Zlib L3a mount order (beta_P wins over alpha) + L3b merge");
+
+        // Layer 1 (data_file) wins over all
+        const std::wstring s2xDataDir = bridge_dir() + L"s2x_data";
+        CreateDirectoryW(s2xDataDir.c_str(), nullptr);
+        write_bin(data_file(L"s2u_kit.tsv"), "L1DataWin\t777\n", false);
+        std::string gotL1;
+        check(data("s2u_kit.tsv", gotL1) && gotL1 == "L1DataWin\t777\n", "11B Layer 1 data_file wins over L3a/L2/L3b");
+        remove_file(data_file(L"s2u_kit.tsv"));
+        RemoveDirectoryW(s2xDataDir.c_str());
+
+        reset_overlay_for_test();
+
+        // Subtest: multi-file (entry_off > 0) Pak V4, V5 (relative block offsets), and V8A (u8 method, 189B footer)
+        {
+            std::wstring legRoot = dir + L"r11b_legacy_pak";
+            rm_tree_test(legRoot);
+            std::wstring legPaks = legRoot + L"\\~mods";
+            std::wstring legMod = legRoot + L"\\mod";
+            CreateDirectoryW(legRoot.c_str(), nullptr);
+            CreateDirectoryW(legPaks.c_str(), nullptr);
+            CreateDirectoryW(legMod.c_str(), nullptr);
+
+            const std::string dummyPad(64, 'P');
+            const std::string kitV4 = "PakV4Item\t4\n";
+            const std::string pakV4 =
+                build_test_pak_legacy(4, false, 0, "", "../../../",
+                                      {{"Other/dummy_pad.bin", false, dummyPad.size(), 0, {dummyPad}},
+                                       {"Stalker2/Content/NOLA/ModV4/s2u_kit.tsv", false, kitV4.size(), 0, {kitV4}}});
+
+            const std::string kitV5Part1 = "PakV5ItemA\t5\n";
+            const std::string kitV5Part2 = "PakV5ItemB\t6\n";
+            const std::string kitV5 = kitV5Part1 + kitV5Part2;
+            const std::string pakV5 =
+                build_test_pak_legacy(5, false, 0, "Zlib", "../../../",
+                                      {{"Other/dummy_v5.bin", false, dummyPad.size(), 0, {dummyPad}},
+                                       {"NOLA/ModV5/s2u_kit.tsv",
+                                        true,
+                                        kitV5.size(),
+                                        static_cast<uint32_t>(kitV5Part1.size()),
+                                        {make_zlib_stored_block(kitV5Part1), make_zlib_stored_block(kitV5Part2)}}});
+
+            const std::string kitV8a = "PakV8AItem\t8\n";
+            const std::string pakV8a = build_test_pak_legacy(
+                8, true, 4, "Zlib", "../../../",
+                {{"Other/dummy_v8a.bin", false, dummyPad.size(), 0, {dummyPad}},
+                 {"NOLA/ModV8A/s2u_kit.tsv", true, kitV8a.size(), 65536, {make_zlib_stored_block(kitV8a)}}});
+
+            write_bin(legPaks + L"\\01_v4.pak", pakV4, false);
+            write_bin(legPaks + L"\\02_v5.pak", pakV5, false);
+            write_bin(legPaks + L"\\03_v8a_P.pak", pakV8a, false);
+
+            set_overlay_dirs_for_test(legMod, legPaks);
+            std::string gotLegKit;
+            check(data("s2u_kit.tsv", gotLegKit) && gotLegKit.find("PakV4Item\t4") != std::string::npos &&
+                      gotLegKit.find("PakV5ItemA\t5") != std::string::npos &&
+                      gotLegKit.find("PakV5ItemB\t6") != std::string::npos &&
+                      gotLegKit.find("PakV8AItem\t8") != std::string::npos,
+                  "11B multi-file (entry_off>0) Pak V4 + V5 relative blocks + V8A u8 method");
+            reset_overlay_for_test();
+            rm_tree_test(legRoot);
+        }
+
+        s2x_io_set_oodle_dec(nullptr);
+        rm_tree_test(root);
+    }
 }
 
 int main(int argc, char **argv)
@@ -2202,6 +3420,9 @@ int main(int argc, char **argv)
     t_hub_tag();
     t_views_ur();
     t_slow_x1_tags();
+    t_round9e_bridge();
+    t_round10b();
+    t_round11b(dir);
     t_csave();
     t_flag_atomics_and_reentry();
     t_io_atomic(dir);

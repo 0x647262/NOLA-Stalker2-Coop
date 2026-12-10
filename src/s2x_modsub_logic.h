@@ -12,6 +12,9 @@ constexpr size_t kMaxEntryBytes = 8 * 1024;
 constexpr size_t kMaxTotalModBytes = 24 * 1024;
 constexpr size_t kVaultMaxBytes = 100000;
 constexpr size_t kMaxEntries = 32;
+// Binary TLV envelope (zstd, on disk / SaveXfer, never UDP text) is not bound by the legacy text caps above.
+constexpr size_t kBinMaxEntryBytes = 1024 * 1024;
+constexpr size_t kBinMaxTotalModBytes = 2 * 1024 * 1024;
 
 struct Entry
 {
@@ -210,11 +213,14 @@ inline bool is_denied_csv(std::string_view class_path, std::string_view csv)
 }
 
 inline AppendResult append_mod_entries(std::string &payload, const std::vector<Entry> &entries,
-                                       std::vector<std::string> *dropped_paths = nullptr)
+                                       std::vector<std::string> *dropped_paths = nullptr, bool binary = false)
 {
     AppendResult res;
-    const size_t budget =
-        payload.size() >= kVaultMaxBytes ? 0 : std::min(kMaxTotalModBytes, kVaultMaxBytes - payload.size());
+    const size_t entryCap = binary ? kBinMaxEntryBytes : kMaxEntryBytes;
+    const size_t budget = binary ? kBinMaxTotalModBytes
+                          : payload.size() >= kVaultMaxBytes
+                              ? 0
+                              : std::min(kMaxTotalModBytes, kVaultMaxBytes - payload.size());
     for (const auto &e : entries)
     {
         if (!class_path_valid(e.class_path) || e.fmt != "bin" || e.b64_data.empty())
@@ -244,7 +250,7 @@ inline AppendResult append_mod_entries(std::string &payload, const std::vector<E
         rec += e.fmt;
         rec += '|';
         rec += e.b64_data;
-        if (res.appended >= kMaxEntries || rec.size() > kMaxEntryBytes || res.mod_bytes + rec.size() > budget)
+        if (res.appended >= kMaxEntries || rec.size() > entryCap || res.mod_bytes + rec.size() > budget)
         {
             ++res.dropped_cap;
             if (dropped_paths)
@@ -258,13 +264,13 @@ inline AppendResult append_mod_entries(std::string &payload, const std::vector<E
     return res;
 }
 
-inline bool parse_mod_record(const std::vector<std::string> &fields, Entry &out)
+inline bool parse_mod_record(const std::vector<std::string> &fields, Entry &out, bool binary = false)
 {
     if (fields.size() < 4 || fields[0] != "M")
         return false;
     if (!class_path_valid(fields[1]) || fields[2] != "bin" || fields[3].empty())
         return false;
-    if (fields[3].size() > kMaxEntryBytes)
+    if (fields[3].size() > (binary ? kBinMaxEntryBytes : kMaxEntryBytes))
         return false;
     for (char c : fields[3])
         if (!b64url_char_ok(c))

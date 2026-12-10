@@ -133,6 +133,11 @@ std::vector<Ref> comps(const Ref &o, const wchar_t *cls)
     Ref c = x0::find_path(cls);
     if (!valid(c) || !valid(o))
         return {};
+    if (!x0::class_is_a(c, L"ActorComponent"))
+    {
+        x0::log_everyf(x0::LogLevel::Warn, "audio.comps_nc", 300.0, "audio.comps_not_component cls=%ls", cls);
+        return {};
+    }
     Call k(o, L"K2_GetComponentsByClass");
     k.o(L"ComponentClass", c);
     if (!k.run())
@@ -159,7 +164,7 @@ constexpr uint32_t ak_fnv1(const char *s)
 struct DbEvRow
 {
     uint32_t shortId;
-    uint8_t kind; // 1=det_art, 2=det_anom, 3=guitar_foley, 4=guitar_play
+    uint8_t kind; // 1=det_art, 2=det_anom, 3=guitar_foley, 4=guitar_play, 5=art_inspect
     const wchar_t *assetPath;
 };
 
@@ -338,10 +343,25 @@ static constexpr DbEvRow kDbEvs[] = {
     {ak_fnv1("SFX_GP_Chords_F_dies_minor_Gliss"), 4,
      L"/Game/_STALKER2/Audio/WwiseAudio/Events/Playing_Guitar/Gliss/F_dies_minor/"
      L"SFX_GP_Chords_F_dies_minor_Gliss.SFX_GP_Chords_F_dies_minor_Gliss"},
+    /* 49 */
+    {ak_fnv1("SFX_Artifact_Inspect_In"), 5,
+     L"/Game/_STALKER2/Audio/WwiseAudio/Events/Artifacts/SFX_Artifact_Inspect_In.SFX_Artifact_Inspect_In"},
+    /* 50 */
+    {ak_fnv1("SFX_Artifact_Inspect_Out"), 5,
+     L"/Game/_STALKER2/Audio/WwiseAudio/Events/Artifacts/SFX_Artifact_Inspect_Out.SFX_Artifact_Inspect_Out"},
+    /* 51 */
+    {ak_fnv1("SFX_Artifact_HandGrab"), 5,
+     L"/Game/_STALKER2/Audio/WwiseAudio/Events/Artifacts/SFX_Artifact_HandGrab.SFX_Artifact_HandGrab"},
+    /* 52 */
+    {ak_fnv1("SFX_Artifact_GrabReaction"), 5,
+     L"/Game/_STALKER2/Audio/WwiseAudio/Events/Artifacts/SFX_Artifact_GrabReaction.SFX_Artifact_GrabReaction"},
 };
 constexpr uint16_t kDbEvCount = static_cast<uint16_t>(sizeof(kDbEvs) / sizeof(kDbEvs[0]));
-static_assert(kDbEvCount == 49, "expected 6 detector + 43 guitar Wwise events");
+static_assert(kDbEvCount == 53, "expected 6 detector + 43 guitar + 4 artifact inspect Wwise events");
 constexpr uint16_t kDbGuitarFirst = 6;
+constexpr uint16_t kDbGuitarEnd = 49;
+constexpr uint16_t kDbArtInspectInIdx = 49;
+constexpr uint16_t kDbArtInspectOutIdx = 50;
 constexpr uint16_t kDbGuitarTakeIdx = 31;
 constexpr uint16_t kDbGuitarSitIdx = 36;
 
@@ -368,7 +388,10 @@ thread_local bool t_dbInMirror = false;
 std::atomic<bool> g_dbAllowDetArt{true};
 std::atomic<bool> g_dbAllowDetAnom{true};
 std::atomic<bool> g_dbAllowGuitar{true};
+std::atomic<bool> g_dbAllowArtInspect{true};
 std::atomic<bool> g_dbLocalDetOn{false};
+std::atomic<bool> g_dbLocalArtInspectOn{false};
+std::atomic<bool> g_dbHasLocalPawn{false};
 
 constexpr int kDbMaxAkObjs = 16;
 struct DbAkSnap
@@ -423,6 +446,8 @@ uint32_t db_post_event_detour(uint32_t in_eventID, uint64_t in_gameObjectID, uin
         return ret;
     if ((kind == 3 || kind == 4) && !g_dbAllowGuitar.load(std::memory_order_relaxed))
         return ret;
+    if (kind == 5 && !g_dbAllowArtInspect.load(std::memory_order_relaxed))
+        return ret;
 
     const int bi = g_dbAkIdx.load(std::memory_order_acquire);
     const DbAkSnap &snap = g_dbAkBuf[bi];
@@ -447,6 +472,21 @@ uint32_t db_post_event_detour(uint32_t in_eventID, uint64_t in_gameObjectID, uin
     {
         if (!objMatch && !(g_dbLocalDetOn.load(std::memory_order_relaxed) && akN == 0))
             return ret;
+    }
+    else if (kind == 5)
+    {
+        const bool isInspInOut = (idx == kDbArtInspectInIdx || idx == kDbArtInspectOutIdx);
+        if (isInspInOut)
+        {
+            if (!g_dbHasLocalPawn.load(std::memory_order_relaxed))
+                return ret;
+        }
+        else
+        {
+            if (!objMatch && !g_dbLocalArtInspectOn.load(std::memory_order_relaxed) &&
+                !g_dbLocalDetOn.load(std::memory_order_relaxed))
+                return ret;
+        }
     }
     else
     {
@@ -524,12 +564,8 @@ bool db_install()
                     static_cast<unsigned long long>(target - base)));
         return false;
     }
-    x0::hot::on_shutdown([] {
-        g_dbShuttingDown.store(true, std::memory_order_release);
-        if (g_dbDet && g_dbDet->isHooked())
-            g_dbDet->unHook();
-    });
-    LOG(fmt("audio.hook ok=1 fn=AK::SoundEngine::PostEvent src=%s rva=0x%llx events=%u det=6 guitar=43", src,
+    x0::hot::on_shutdown([] { g_dbShuttingDown.store(true, std::memory_order_release); });
+    LOG(fmt("audio.hook ok=1 fn=AK::SoundEngine::PostEvent src=%s rva=0x%llx events=%u det=6 guitar=43 art=4", src,
             static_cast<unsigned long long>(target - base), static_cast<unsigned>(kDbEvCount)));
     return true;
 }
@@ -562,7 +598,8 @@ struct DbState
     double preloadNextAt = 0;
     int preloadLoaded = 0;
     int latUid = 0;
-    int detTx = 0, detRx = 0, anomTx = 0, anomRx = 0, gitTx = 0, gitRx = 0, noAsset = 0, dropped = 0;
+    int detTx = 0, detRx = 0, anomTx = 0, anomRx = 0, gitTx = 0, gitRx = 0, artTx = 0, artRx = 0, noAsset = 0,
+        dropped = 0;
     double logAt = 0;
 };
 DbState g_db;
@@ -572,12 +609,15 @@ void db_refresh_local_ak(double now)
     const bool allowArt = x0::fi("padetbeep", 1) == 1;
     const bool allowAnom = x0::fi("padetanombeep", 1) == 1;
     const bool allowGit = x0::fi("paguitar", 1) == 1;
+    const bool allowArtInsp = x0::fi("paartaudio", 1) == 1;
     g_dbAllowDetArt.store(allowArt, std::memory_order_relaxed);
     g_dbAllowDetAnom.store(allowAnom, std::memory_order_relaxed);
     g_dbAllowGuitar.store(allowGit, std::memory_order_relaxed);
+    g_dbAllowArtInspect.store(allowArtInsp, std::memory_order_relaxed);
 
     Ref lp = local_pawn();
     const uint64_t pa = valid(lp) ? lp.address() : 0;
+    g_dbHasLocalPawn.store(pa != 0, std::memory_order_relaxed);
     if (pa == g_db.akPawn && now - g_db.akAt < 0.25)
         return;
     g_db.akPawn = pa;
@@ -631,7 +671,6 @@ void db_refresh_local_ak(double now)
 
 void db_drain_tx(double now)
 {
-    bool pushed = false;
     for (uint32_t steps = 0; steps < kDbRingSize; ++steps)
     {
         const uint32_t r = g_dbRingRead.load(std::memory_order_relaxed);
@@ -645,12 +684,13 @@ void db_drain_tx(double now)
         if (idx >= kDbEvCount)
             continue;
         g_db.txQ.push_back(DbTxEnt{idx, seq, now});
-        pushed = true;
         const uint8_t kind = kDbEvs[idx].kind;
         if (kind == 1)
             g_db.detTx++;
         else if (kind == 2)
             g_db.anomTx++;
+        else if (kind == 5)
+            g_db.artTx++;
         else
             g_db.gitTx++;
     }
@@ -661,8 +701,6 @@ void db_drain_tx(double now)
     while (keep.size() > 8)
         keep.erase(keep.begin());
     g_db.txQ.swap(keep);
-    if (pushed)
-        x0::io_urgent("db");
 }
 
 Ref db_load_ev(uint16_t idx)
@@ -695,7 +733,7 @@ void db_start_guitar_preload()
     if (g_db.preloadDone)
     {
         bool allOk = true;
-        for (uint16_t i = kDbGuitarFirst; i < kDbEvCount; ++i)
+        for (uint16_t i = kDbGuitarFirst; i < kDbGuitarEnd; ++i)
         {
             if (!valid(g_db.assets[i]) && !g_db.miss[i])
             {
@@ -719,7 +757,7 @@ void db_preload_step(double now)
         return;
     g_db.preloadNextAt = now + 0.08; // ~3 events per 80 ms => 43 guitar events in ~1.2-1.5 s
     int loadedThisStep = 0;
-    while (g_db.preloadCursor < kDbEvCount && loadedThisStep < 3)
+    while (g_db.preloadCursor < kDbGuitarEnd && loadedThisStep < 3)
     {
         const uint16_t idx = g_db.preloadCursor++;
         if (valid(g_db.assets[idx]))
@@ -734,7 +772,7 @@ void db_preload_step(double now)
             g_db.preloadLoaded++;
         ++loadedThisStep;
     }
-    if (g_db.preloadCursor >= kDbEvCount)
+    if (g_db.preloadCursor >= kDbGuitarEnd)
     {
         g_db.preloadActive = false;
         g_db.preloadDone = true;
@@ -753,6 +791,8 @@ void db_play_remote(int v, uint16_t idx)
         return;
     if ((kind == 3 || kind == 4) && x0::fi("paguitar", 1) != 1)
         return;
+    if (kind == 5 && x0::fi("paartaudio", 1) != 1)
+        return;
 
     if (kind == 3 || kind == 4)
     {
@@ -768,14 +808,15 @@ void db_play_remote(int v, uint16_t idx)
     Vec3 L{};
     Rot R{};
     bool gotPos = false;
+    const bool spatial = (kind == 1 || kind == 2 || kind == 5);
     if (valid(pup))
     {
-        if (kind == 1 || kind == 2)
+        if (spatial)
         {
             Ref mesh = pref(pup, "Mesh");
             if (valid(mesh))
             {
-                std::string sock = FS("padetsock");
+                std::string sock = FS(kind == 5 ? "paartsock" : "padetsock");
                 if (sock.empty() || sock == "nil")
                     sock = "jnt_item";
                 std::wstring ws = W(sock);
@@ -792,7 +833,7 @@ void db_play_remote(int v, uint16_t idx)
         }
         if (!gotPos && loc(pup, L))
         {
-            if (kind == 1 || kind == 2)
+            if (spatial)
                 L.z += 40.0;
             gotPos = true;
         }
@@ -803,14 +844,14 @@ void db_play_remote(int v, uint16_t idx)
         const x0::Snap &sn = x0::remote(v);
         if (!sn.ok || !sn.has_pos)
             return;
-        L = Vec3{sn.x, sn.y, sn.z + ((kind == 1 || kind == 2) ? 40.0 : 0.0)};
+        L = Vec3{sn.x, sn.y, sn.z + (spatial ? 40.0 : 0.0)};
         R = Rot{0.0, sn.yaw, 0.0};
         gotPos = true;
     }
 
     bool atten = false;
     float detVol = 0.65f;
-    if (kind == 1 || kind == 2)
+    if (spatial)
     {
         Vec3 myPos{};
         if (loc(local_pawn(), myPos))
@@ -824,8 +865,9 @@ void db_play_remote(int v, uint16_t idx)
                 g_db.dropped++;
                 return;
             }
+            const double baseVol = (kind == 5) ? 0.85 : 0.65;
             const double t = std::clamp((dist_cm - 150.0) / 1650.0, 0.0, 1.0);
-            detVol = static_cast<float>(0.65 * (1.0 - t) * (1.0 - t));
+            detVol = static_cast<float>(baseVol * (1.0 - t) * (1.0 - t));
             atten = true;
         }
     }
@@ -892,6 +934,8 @@ void db_play_remote(int v, uint16_t idx)
         g_db.detRx++;
     else if (kind == 2)
         g_db.anomRx++;
+    else if (kind == 5)
+        g_db.artRx++;
     else
         g_db.gitRx++;
 }
@@ -979,6 +1023,11 @@ void db_note_local_det(bool on)
     g_dbLocalDetOn.store(on, std::memory_order_relaxed);
 }
 
+void db_note_local_art_inspect(bool on)
+{
+    g_dbLocalArtInspectOn.store(on, std::memory_order_relaxed);
+}
+
 std::string out_db()
 {
     const double now = x0::now();
@@ -1000,13 +1049,15 @@ std::string out_db()
 
 void db_frame()
 {
-    const bool anyOn =
-        (x0::fi("padetbeep", 1) == 1) || (x0::fi("padetanombeep", 1) == 1) || (x0::fi("paguitar", 1) == 1);
+    const bool anyOn = (x0::fi("padetbeep", 1) == 1) || (x0::fi("padetanombeep", 1) == 1) ||
+                       (x0::fi("paguitar", 1) == 1) || (x0::fi("paartaudio", 1) == 1);
     if (!anyOn)
     {
         g_dbAllowDetArt.store(false, std::memory_order_relaxed);
         g_dbAllowDetAnom.store(false, std::memory_order_relaxed);
         g_dbAllowGuitar.store(false, std::memory_order_relaxed);
+        g_dbAllowArtInspect.store(false, std::memory_order_relaxed);
+        g_dbHasLocalPawn.store(false, std::memory_order_relaxed);
         return;
     }
     if (!g_dbDet && !g_dbTried)
@@ -1025,15 +1076,16 @@ void db_log_10s(double now)
     if (now - g_db.logAt < 10.0)
         return;
     const uint32_t drops = g_dbDropCount.exchange(0, std::memory_order_relaxed);
-    if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.noAsset ||
-        g_db.dropped || drops)
+    if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.artTx ||
+        g_db.artRx || g_db.noAsset || g_db.dropped || drops)
     {
         const int akN = g_dbAkBuf[g_dbAkIdx.load(std::memory_order_acquire)].n;
-        LOG(fmt("audio.stat10 hook=%d det_tx=%d det_rx=%d anom_tx=%d anom_rx=%d guitar_tx=%d guitar_rx=%d preload=%d "
-                "preload_total=43 miss=%d drop=%u far_drop=%d ak=%d",
+        LOG(fmt("audio.stat10 hook=%d det_tx=%d det_rx=%d anom_tx=%d anom_rx=%d guitar_tx=%d guitar_rx=%d art_tx=%d "
+                "art_rx=%d preload=%d preload_total=43 miss=%d drop=%u far_drop=%d ak=%d",
                 (g_dbDet && g_dbDet->isHooked()) ? 1 : 0, g_db.detTx, g_db.detRx, g_db.anomTx, g_db.anomRx, g_db.gitTx,
-                g_db.gitRx, g_db.preloadLoaded, g_db.noAsset, drops, g_db.dropped, akN));
-        g_db.detTx = g_db.detRx = g_db.anomTx = g_db.anomRx = g_db.gitTx = g_db.gitRx = g_db.noAsset = g_db.dropped = 0;
+                g_db.gitRx, g_db.artTx, g_db.artRx, g_db.preloadLoaded, g_db.noAsset, drops, g_db.dropped, akN));
+        g_db.detTx = g_db.detRx = g_db.anomTx = g_db.anomRx = g_db.gitTx = g_db.gitRx = g_db.artTx = g_db.artRx =
+            g_db.noAsset = g_db.dropped = 0;
     }
     g_db.logAt = now;
 }

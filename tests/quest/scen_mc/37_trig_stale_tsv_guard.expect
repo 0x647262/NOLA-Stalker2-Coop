@@ -1,0 +1,21 @@
+CMD file s2u_triggers.tsv Skadovsk_Radio_OnTriggerEnterEvent_1\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nSkadovsk_Radio_OnTriggerExitEvent\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nSkadovsk_Radio_TeleportCharacter_BP_SquadPlaceholder_SkadovskGuard5_Pin_0_CondTrigger\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nE07_MQ03_OnTriggerExitEvent\tE07_MQ03\t190807\t520369\t-1677\t0\t50\t367\t115\tBox\t030477EE48D78430409341BC05F0D5EE\nANCQ01_OnTriggerEnterEvent_Roof\tANCQ01\t430490\t520620\t1570\t0\t187.5\t412.5\t50\tBox\t35EA13774575CF2337E7258DEDB14432\n
+CMD role client
+CMD pawn 100
+CMD t 1
+CMD pos 665580 618040 352.5
+CMD run 1
+LOG quest.trig_load ok=1 count=1 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT 
+CMD pos 190807 520369 -1677
+CMD run 1
+OUT 
+CMD t 10
+CMD pos 430490 520620 1570
+CMD run 1
+STUB ldTrig ANCQ01_OnTriggerEnterEvent_Roof
+LOG quest.trig_enter sid=ANCQ01_OnTriggerEnterEvent_Roof quest=ANCQ01 dist_cm=0
+OUT #QN:c,1,ANCQ01_OnTriggerEnterEvent_Roof

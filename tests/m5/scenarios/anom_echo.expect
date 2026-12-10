@@ -1,5 +1,5 @@
 TICK 1
-LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=20
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
 LOG world.anom_enter ent=1;BP_ElectroAnomaly_C;0,0,0
 OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
 TICK 2
@@ -12,4 +12,4 @@ TICK 5
 CALL AN1.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=3;BP_ElectroAnomaly_C;0,0,0 dist_cm=0
 QUIET 0,0,500,43
-END fails=0 flushes=0
+END fails=0 flushes=1

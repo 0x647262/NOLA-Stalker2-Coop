@@ -5,6 +5,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include "s2m_csave_logic.h"
 #include "s2m_menu_logic.h"
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
@@ -246,8 +247,30 @@ static void test_wire()
     check(!disc::is_probe(rp, nonce), "reply is not a probe");
     nonce = 0;
     check(disc::parse_reply(rp, h, nonce) && nonce == 77 && h.name == "PC-HOST" && h.id == "1730000000-42" &&
-              h.n == 2 && h.max == 5 && h.port == 7799 && h.hub,
-          "reply: round trip of name, id, players, port, hub");
+              h.n == 2 && h.max == 5 && h.port == 7799 && h.hub && h.ready,
+          "reply: round trip of name, id, players, port, hub, ready");
+    {
+        disc::Info ir = in;
+        ir.ready = false;
+        std::string r0 = disc::reply(ir, 88);
+        disc::Host h0;
+        int64_t n0 = 0;
+        check(disc::parse_reply(r0, h0, n0) && n0 == 88 && !h0.ready, "R7.1 reply: ready=false round trip");
+        // Backward compatibility: reply without "ready" field defaults to ready=true
+        js::V legacy = js::V::Object();
+        legacy.set("nola", js::V::Int(1));
+        legacy.set("nonce", js::V::Int(99));
+        legacy.set("name", js::V::Str("OLD-HOST"));
+        legacy.set("id", js::V::Str("old"));
+        legacy.set("n", js::V::Int(1));
+        legacy.set("max", js::V::Int(2));
+        legacy.set("port", js::V::Int(7777));
+        legacy.set("hub", js::V::Int(0));
+        disc::Host ho;
+        int64_t no = 0;
+        check(disc::parse_reply(proto::pack(proto::T_DISCR, legacy), ho, no) && no == 99 && ho.ready,
+              "R7.1 reply: missing ready key defaults to ready=true");
+    }
     check(!h.full(), "reply: 2/5 is not full");
     in.n = 5;
     disc::parse_reply(disc::reply(in, 1), h, nonce);
@@ -405,6 +428,51 @@ static void test_run()
     auto bc = disc::run(disc::targets({a.port}, {}, true), 500, &err);
     check(bc.size() == 1 && bc[0].name == "FAKE-A",
           "run: default targets (broadcast + loopback) reach the loopback host once");
+    {
+        // R7.1: Real Net host discovery reflects put_world() loading/held (ready=false) vs up/empty (ready=true)
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in sa{};
+            sa.sin_family = AF_INET;
+            sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            sa.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&sa), sizeof(sa));
+            int al = sizeof(sa);
+            getsockname(s, reinterpret_cast<sockaddr *>(&sa), &al);
+            int p = ntohs(sa.sin_port);
+            closesocket(s);
+            return p;
+        };
+        const int hp = pick_port(), cp = pick_port();
+        Config nc;
+        nc.role = "host";
+        nc.listen = hp;
+        nc.peer_host = "127.0.0.1";
+        nc.peer_port = cp;
+        nc.maxclients = 4;
+        nc.loop_ms = 5;
+        nc.local_only = true;
+        nc.disc_name = "R7-HOST";
+        Net host;
+        check(host.start(nc, [](const std::string &) {}), "R7.1 disc: Net host started");
+        host.put_world("0,1");
+        Sleep(20);
+        auto hs1 = disc::run({{"127.0.0.1", hp}}, 300, &err);
+        check(hs1.size() == 1 && !hs1[0].ready, "R7.1 disc: Hw::loading advertises ready=false");
+        host.put_world("0,2");
+        Sleep(20);
+        auto hs2 = disc::run({{"127.0.0.1", hp}}, 300, &err);
+        check(hs2.size() == 1 && !hs2[0].ready, "R7.1 disc: Hw::held advertises ready=false");
+        host.put_world("1,3");
+        Sleep(20);
+        auto hs3 = disc::run({{"127.0.0.1", hp}}, 300, &err);
+        check(hs3.size() == 1 && hs3[0].ready, "R7.1 disc: Hw::up advertises ready=true");
+        host.put_world("");
+        Sleep(20);
+        auto hs0 = disc::run({{"127.0.0.1", hp}}, 300, &err);
+        check(hs0.size() == 1 && hs0[0].ready, "R7.1 disc: empty world defaults ready=true");
+        host.stop();
+    }
     WSACleanup();
 }
 
@@ -420,6 +488,12 @@ static void test_peer_pick()
 }
 static void test_peers()
 {
+    check(nola::host_lost(true, true, false, false), "host_lost: remote left aborts the join");
+    check(!nola::host_lost(true, true, true, false),
+          "host_lost: local leave then rejoin (left+local) is not host_left");
+    check(nola::host_lost(false, false, false, false) && nola::host_lost(true, false, false, true),
+          "host_lost: relay down or Steam host left still abort");
+    check(!nola::host_lost(true, false, false, false), "host_lost: healthy session continues");
     check(nola::peers("10.0.1.20") == std::vector<std::string>{"10.0.1.20"}, "peers: one address");
     check(nola::peers("10.0.1.20,26.1.2.3; 192.168.0.5  host-b") ==
               std::vector<std::string>{"10.0.1.20", "26.1.2.3", "192.168.0.5", "host-b"},
@@ -429,12 +503,24 @@ static void test_peers()
     check(nola::peers("").empty() && nola::peers(" , ").empty(), "peers: empty list");
 }
 
+static void test_host_store_paths()
+{
+    std::wstring out;
+    check(csx::store_path(L"SaveGames\\", L"SaveGamesNOLA", csx::Store::coop_host, out) &&
+              out == L"SaveGamesNOLA\\Host\\",
+          "store_path: host coop store resolves to SaveGamesNOLA\\Host\\");
+    check(csx::store_path(L"SaveGames\\", L"SaveGamesNOLA", csx::Store::coop_client, out) &&
+              out == L"SaveGamesNOLA\\Client\\",
+          "store_path: client coop store resolves to SaveGamesNOLA\\Client\\");
+}
+
 int main()
 {
     test_peers();
     test_peer_pick();
     test_plan();
     test_both();
+    test_host_store_paths();
     test_texts();
     test_steam_texts();
     test_wire();

@@ -131,7 +131,10 @@
             if (gone)
             {
                 set_hidden(s, false);
-                interaction_off(s);
+                if (alive_of(s))
+                    interaction_on(s);
+                else
+                    interaction_off(s);
                 ++g_unswN;
                 logl("npc.b164_unswap hid=" + it->hid + " src=" + lf_q(w2u(s->GetName())));
                 it = g_sw.erase(it);

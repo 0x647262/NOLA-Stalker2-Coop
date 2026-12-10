@@ -1,4 +1,5 @@
 #include "s2x_hot_logic.h"
+#include "s2x_hot.h"
 
 #include <cstdio>
 
@@ -16,13 +17,15 @@ int main()
 {
     check(trim("  abc \r\n") == "abc", "trim strips spaces and CRLF");
     check(trim(" \r\n").empty(), "trim of blanks is empty");
-    check(enabled(""), "no flags file text: hot reload on (default on)");
-    check(enabled("role=host\njoinmenu=0\n"), "flag absent: on");
+    check(!enabled(""), "no flags file text: hot reload off (default off)");
+    check(!enabled("role=host\njoinmenu=0\n"), "flag absent: off");
     check(!enabled("role=host\r\nhotreload=0\r\n"), "hotreload=0 (CRLF): off");
     check(!enabled("hotreload=0"), "hotreload=0 last line without newline: off");
     check(enabled("hotreload=1\n"), "hotreload=1: on");
+    check(enabled("\xEF\xBB\xBFhotreload=1\n"), "UTF-8 BOM before hotreload=1: on");
     check(enabled("hotreload=0\nhotreload=1\n"), "last value wins: on");
-    check(enabled("xhotreload=0\n"), "other key ending in hotreload is ignored");
+    check(!enabled("xhotreload=1\n") && enabled("hotreload=1\nxhotreload=0\n"),
+          "other key ending in hotreload is ignored");
     check(copy_name(1234, 3) == L"hot_1234_3.dll", "copy name hot_<pid>_<gen>.dll");
     check(is_copy_name(copy_name(1234, 3)), "copy name round trip");
     check(is_copy_name(L"hot_1_1.dll"), "shortest copy name");
@@ -79,6 +82,38 @@ int main()
     std::string huge(40000, 'x');
     check(!keep("TEST2", "a\n" + huge + "\n" + huge), "oversized stash reports the cut");
     check(keep("TEST3", "a\nb"), "small stash reports whole");
+    std::string nolines(40000, 'y');
+    check(!keep("TEST4", nolines), "oversized newline-less stash reports the cut");
+    ::SetEnvironmentVariableA("NOLA_HOT_GEN", "3");
+    std::string t4 = take("TEST4");
+    check(t4.size() == 32000, "oversized newline-less stash caps at 32000 bytes without npos overflow");
+
+    x0::hot::HotSessionHandoff ho;
+    ho.active = true;
+    ho.role = "client";
+    ho.world_loaded = true;
+    ho.force_rejoin = true;
+    ho.hot_epoch = 7;
+    ho.steam_lobby = 109775241000123456ULL;
+    ho.steam_peer_ids[0] = 76561198000000001ULL;
+    ho.steam_peer_ids[1] = 76561198000000002ULL;
+    ho.steam_peer_count = 2;
+    ho.ip_peer = "192.168.1.42";
+    ho.ip_port = 7779;
+    ho.csave_store = 2;
+    ho.flow_obj = 0x123456789ABCDEF0ULL;
+    ho.bridge_on = true;
+    ho.target_gen = 3;
+    x0::hot::HotSessionHandoff ho2;
+    check(x0::hot::handoff::deserialize(x0::hot::handoff::serialize(ho), ho2) && ho2.active == ho.active &&
+              ho2.role == ho.role && ho2.world_loaded == ho.world_loaded && ho2.force_rejoin == ho.force_rejoin &&
+              ho2.hot_epoch == ho.hot_epoch && ho2.steam_lobby == ho.steam_lobby &&
+              ho2.steam_peer_count == ho.steam_peer_count && ho2.steam_peer_ids[0] == ho.steam_peer_ids[0] &&
+              ho2.steam_peer_ids[1] == ho.steam_peer_ids[1] && ho2.ip_peer == ho.ip_peer &&
+              ho2.ip_port == ho.ip_port && ho2.csave_store == ho.csave_store && ho2.flow_obj == ho.flow_obj &&
+              ho2.bridge_on == ho.bridge_on && ho2.target_gen == ho.target_gen,
+          "HotSessionHandoff serialize/deserialize round trip");
+    check(!x0::hot::handoff::deserialize("garbage", ho2), "HotSessionHandoff rejects invalid header");
     std::printf("%s hot logic: %d failures\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

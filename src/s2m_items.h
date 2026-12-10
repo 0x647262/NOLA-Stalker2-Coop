@@ -31,10 +31,16 @@ struct V3
     double x = 0, y = 0, z = 0;
 };
 
+struct Rot3
+{
+    double pitch = 0, yaw = 0, roll = 0;
+};
+
 struct DeadMark
 {
     uint64_t key = 0;
     double x = 0, y = 0, z = 0;
+    int32_t localUid = 0;
 };
 
 class Env
@@ -88,6 +94,18 @@ class Env
     virtual std::string full(Obj o) = 0;
     virtual bool loc(Obj o, V3 &out) = 0;
     virtual bool setLoc(Obj o, const V3 &v) = 0;
+    virtual bool rot(Obj o, Rot3 &out)
+    {
+        (void)o;
+        (void)out;
+        return false;
+    }
+    virtual bool setRot(Obj o, const Rot3 &r)
+    {
+        (void)o;
+        (void)r;
+        return false;
+    }
     virtual bool alive(Obj o, bool &out) = 0;
     virtual bool maxHp(Obj o, double &out) = 0;
     virtual bool hidden(Obj o, bool &out) = 0;
@@ -123,10 +141,94 @@ class Env
     virtual bool meshVisible(Obj o, bool &out) = 0;
     virtual bool setMeshVisible(Obj o, bool on) = 0;
     virtual int setInteraction(Obj o, bool on) = 0;
+    virtual int setInteractionDeadBody(Obj o, bool on)
+    {
+        return setInteraction(o, on);
+    }
+    virtual bool destroyActor(Obj o)
+    {
+        (void)o;
+        return false;
+    }
+    virtual bool setPhysSim(Obj o, bool on)
+    {
+        return setArtifactPhysics(o, on);
+    }
+    virtual bool remoteDetector(int view, std::string &outSid)
+    {
+        (void)view;
+        outSid.clear();
+        return false;
+    }
     virtual std::vector<Obj> comps(Obj o, const char *clsPath) = 0;
     virtual bool compActive(Obj c, bool &out) = 0;
     virtual bool compQuiet(Obj c, bool stopAudio) = 0;
     virtual bool compWake(Obj c, bool activate) = 0;
+    virtual bool setArtifactPhysics(Obj o, bool on)
+    {
+        (void)o;
+        (void)on;
+        return false;
+    }
+    virtual bool artRevealed(Obj o, bool &out)
+    {
+        (void)o;
+        out = true;
+        return false;
+    }
+    virtual bool artDetectorRequired(Obj o, bool &out)
+    {
+        (void)o;
+        out = true;
+        return false;
+    }
+    virtual bool disableMistTeleport()
+    {
+        return false;
+    }
+    virtual bool setArtVisible(Obj o, bool on)
+    {
+        (void)o;
+        (void)on;
+        return false;
+    }
+    // Make a spawned artifact mirror behave like an inventory-dropped artifact for
+    // weapon/projectile traces (physics + block-all-channels on its primitives).
+    virtual bool setArtShootable(Obj o)
+    {
+        (void)o;
+        return false;
+    }
+    virtual bool detectorInHands(Obj pw, std::string &outSid)
+    {
+        (void)pw;
+        outSid.clear();
+        return false;
+    }
+    virtual void ioUrgent(const char *why)
+    {
+        (void)why;
+    }
+    virtual void screen(const char *, const std::string &, double)
+    {
+    }
+    virtual bool cameraRay(V3 &origin, V3 &dir)
+    {
+        (void)origin;
+        (void)dir;
+        return false;
+    }
+    virtual bool pawnInspectingArtifact(Obj pawn)
+    {
+        (void)pawn;
+        return false;
+    }
+    virtual bool actorAttachedToPawn(Obj art, Obj pawn)
+    {
+        (void)art;
+        (void)pawn;
+        return false;
+    }
 
     virtual bool startNode(const std::string &sid, std::string &err) = 0;
     virtual bool createItem(const std::string &sid, long long uid, long long n) = 0;
@@ -181,6 +283,11 @@ class Env
     virtual int myPid() = 0;
     virtual bool partV(const char *tag, std::string &out, int v) = 0;
     virtual bool remoteV(int v, double &x, double &y, double &recv) = 0;
+    virtual bool remoteV3(int v, double &x, double &y, double &z, double &recv)
+    {
+        z = 0.0;
+        return remoteV(v, x, y, recv);
+    }
     virtual int viewSessions(int v) = 0;
     virtual void setDeadMarkers(const std::vector<DeadMark> &)
     {
@@ -212,6 +319,8 @@ void reset();
 void *swapState(void *st);
 
 void tick100();
+void frameTick();
+void onInteractKey();
 void catchupIn();
 void onPeer();
 void campaignRotated();
@@ -224,12 +333,14 @@ std::string outGroundT();
 std::string outU();
 std::string outStash();
 std::string outArt();
+std::string outArtAR();
 std::string outCl();
 std::string outKH();
 std::string outGH();
 std::string outGC();
 std::string outGR();
 std::string outIDR();
+std::string outIDM();
 std::string outIDS();
 std::string outIDU();
 std::string outUR();
@@ -246,6 +357,7 @@ std::string refreshUI();
 bool itemSend(const std::string &kind, const std::string &a, const std::string &b, const std::string &c);
 std::optional<std::string> contSidId(const std::string &id);
 std::optional<std::string> contSidPos(double x, double y, double z);
+std::optional<std::string> contKey(const std::string &id);
 bool artPlaceTaken(int place, const std::string &who);
 std::string stashNote(const std::string &ops);
 bool runBusy();

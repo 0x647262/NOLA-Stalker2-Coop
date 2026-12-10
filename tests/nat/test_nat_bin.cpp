@@ -909,6 +909,476 @@ static void test_audit_regressions()
     }
 }
 
+static void test_encode_shared_sleep_and_settled_corpse()
+{
+    // #5A: Snapshot wire round-trip + prepare_shared_snap once + multi-client slice-memcpy encode_shared
+    {
+        NpcSnapshot s1;
+        s1.host_ms = 910000;
+        s1.has_radius = true;
+        s1.host_r = 15000.0;
+        s1.hp_scale = 10000;
+        s1.join_wake_epoch = 4;
+
+        auto n901 = make_npc(901, 500, 0, 0, 90, 0, 0, kFlAlive, 10000, "Shared_Both");
+        n901.view_mask = 0x03u; // visible to Client 0 and Client 1
+        auto n902 = make_npc(902, 1500, 0, 0, 45, 0, 0, kFlAlive, 10000, "Only_View0");
+        n902.view_mask = 0x01u; // view 0 only
+        auto n903 = make_npc(903, 9000, 0, 0, 180, 0, 0, kFlAlive, 10000, "Only_View1");
+        n903.view_mask = 0x02u; // view 1 only (<120m)
+        s1.npcs = {n901, n902, n903};
+        s1.looks = {{901, "Suit_A", 0x03u}, {902, "Suit_B", 0x01u}, {903, "Suit_C", 0x02u}};
+
+        std::string wire = serialize_snapshot(s1);
+        NpcSnapshot parsed;
+        check(!wire.empty() && deserialize_snapshot(wire, parsed), "#5A serialize_snapshot / deserialize_snapshot ok");
+        check(parsed.join_wake_epoch == 4 && parsed.npcs.size() == 3 && parsed.npcs[1].view_mask == 0x01u &&
+                  parsed.npcs[2].view_mask == 0x02u,
+              "#5A snapshot wire preserves join_wake_epoch and per-NPC view_mask");
+
+        StrInterner interner;
+        SharedSnapCache shared;
+        std::unordered_map<int32_t, std::string> look_cache;
+        for (const auto &lr : parsed.looks)
+            look_cache[lr.uid] = lr.look;
+        prepare_shared_snap(parsed, interner, shared, &look_cache);
+
+        RecipientEncoder enc0, enc1;
+        StrTable cstr0, cstr1;
+        NpcBinDecoder dec0, dec1;
+        auto feed_vecs = [](const std::vector<std::string> &v, StrTable &st, NpcBinDecoder &dec, double now) {
+            for (const auto &d : v)
+            {
+                uint8_t tp = 0;
+                if (is_bin_pkt(d, tp))
+                    (tp == kTypeStr) ? (void)st.feed_defs(d) : (void)dec.feed(d, st, now);
+            }
+        };
+
+        std::vector<std::string> p0, p1, p2;
+        enc0.encode_shared(shared, 0, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        feed_vecs(p0, cstr0, dec0, 1.0);
+        feed_vecs(p1, cstr0, dec0, 1.0);
+        feed_vecs(p2, cstr0, dec0, 1.0);
+
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        enc1.encode_shared(shared, 1, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        feed_vecs(p0, cstr1, dec1, 1.0);
+        feed_vecs(p1, cstr1, dec1, 1.0);
+        feed_vecs(p2, cstr1, dec1, 1.0);
+
+        check(dec0.find(901) != nullptr && dec0.find(902) != nullptr && dec0.find(903) == nullptr,
+              "#5A view 0 receives only view 0 NPCs (901, 902) via encode_shared");
+        check(dec1.find(901) != nullptr && dec1.find(903) != nullptr && dec1.find(902) == nullptr,
+              "#5A view 1 receives only view 1 NPCs (901, 903) via encode_shared");
+
+        // Second tick: small move on 901 replicates via delta to both views cleanly
+        s1.host_ms = 910035;
+        s1.npcs[0].x += 50;
+        s1.looks.clear();
+        prepare_shared_snap(s1, interner, shared, &look_cache);
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        enc0.encode_shared(shared, 0, interner, 0, 0, 0, 1.04, p0, p1, p2);
+        feed_vecs(p0, cstr0, dec0, 1.04);
+        p0.clear();
+        p1.clear();
+        p2.clear();
+        enc1.encode_shared(shared, 1, interner, 0, 0, 0, 1.04, p0, p1, p2);
+        feed_vecs(p0, cstr1, dec1, 1.04);
+        check(dec0.find(901)->x == 550 && dec1.find(901)->x == 550,
+              "#5A encode_shared delta tick updates shared NPC 901 across both views");
+    }
+
+    // #6: Stationary-NPC Delta Sleep (2s->1Hz, <40m@15s->0.5Hz, <80m@30s->0.2Hz, >=80m->0.1Hz) & 0ms Wake
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        SharedSnapCache shared;
+        StrTable cstr;
+        NpcBinDecoder dec;
+
+        NpcSnapshot snap;
+        snap.host_ms = 10000;
+        snap.has_radius = true;
+        snap.host_r = 15000.0;
+        // Near (<40m @ 5m), Mid (<80m @ 55m), Far (>=80m @ 95m)
+        snap.npcs.push_back(make_npc(1001, 500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Near_Guard"));
+        snap.npcs.push_back(make_npc(1002, 5500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Mid_Guard"));
+        snap.npcs.push_back(make_npc(1003, 9500, 0, 0, 0, 0, 0, kFlAlive, 10000, "Far_Guard"));
+
+        auto step_at = [&](double t, std::vector<std::string> &all_npcb, BinDeltaBatch &batch) {
+            snap.host_ms = static_cast<int64_t>(t * 1000.0);
+            prepare_shared_snap(snap, interner, shared, nullptr);
+            std::vector<std::string> p0, p1, p2;
+            enc.encode_shared(shared, -1, interner, 0, 0, 0, t, p0, p1, p2);
+            all_npcb.clear();
+            auto consume = [&](const std::vector<std::string> &v) {
+                for (const auto &d : v)
+                {
+                    uint8_t tp = 0;
+                    if (!is_bin_pkt(d, tp))
+                        continue;
+                    if (tp == kTypeStr)
+                        (void)cstr.feed_defs(d);
+                    else
+                    {
+                        all_npcb.push_back(d);
+                        (void)dec.feed(d, cstr, t);
+                    }
+                }
+            };
+            consume(p0);
+            consume(p1);
+            consume(p2);
+            dec.extract_batch(batch);
+        };
+
+        std::vector<std::string> pkts;
+        BinDeltaBatch b0;
+        // t = 10.0: initial keyframe
+        step_at(10.0, pkts, b0);
+        check(!pkts.empty() && !dec.find(1001)->sleeping, "#6 initial living NPC is awake (not sleeping)");
+
+        // t = 10.5 (still 0.5s < 2s): Near (<40m) still active at 30 Hz
+        BinDeltaBatch b_active;
+        step_at(10.5, pkts, b_active);
+        check(b_active.dirty_rows.count(1001) == 1 && !b_active.dirty_rows[1001].sleeping,
+              "#6 stationary < 2s stays awake at active rate");
+
+        // t = 12.1 (still 2.1s): enters sleep (1 Hz), emits sleeping record
+        BinDeltaBatch b_sleep1;
+        step_at(12.1, pkts, b_sleep1);
+        check(b_sleep1.dirty_rows.count(1001) == 1 && b_sleep1.dirty_rows[1001].sleeping,
+              "#6 stationary >= 2s transitions to sleeping (kF_Sleep)");
+
+        // t = 12.2 (0.1s after sleep packet): skipped!
+        BinDeltaBatch b_skip1;
+        step_at(12.2, pkts, b_skip1);
+        check(b_skip1.dirty_rows.count(1001) == 0 && b_skip1.dirty_rows.count(1002) == 0 &&
+                  b_skip1.dirty_rows.count(1003) == 0,
+              "#6 sleeping NPCs suppress redundant live delta updates");
+        check(enc.stats.npcs_sleep_skip >= 3, "#6 npcs_sleep_skip counter incremented");
+
+        // t = 13.15 (1.05s after 12.1): 1 Hz heartbeat arrives
+        BinDeltaBatch b_hb1;
+        step_at(13.15, pkts, b_hb1);
+        check(b_hb1.dirty_rows.count(1001) == 1, "#6 sleeping NPC at >=2s emits 1 Hz heartbeat");
+
+        // Advance to t = 26.0 (>15s still): Near (<40m) backoff -> 0.5 Hz (2.0s)
+        BinDeltaBatch b_t26;
+        step_at(26.0, pkts, b_t26);
+        check(b_t26.dirty_rows.count(1001) == 1, "#6 <40m emits at 26.0s");
+        BinDeltaBatch b_t271;
+        step_at(27.1, pkts, b_t271); // only 1.1s elapsed (< 2.0s) -> skipped!
+        check(b_t271.dirty_rows.count(1001) == 0, "#6 <40m after 15s backs off to 0.5 Hz (skips at +1.1s)");
+
+        // Advance past 30s still: Mid (<80m) -> 5s, Far (>=80m) -> 10s
+        BinDeltaBatch b_t42;
+        step_at(42.0, pkts, b_t42);
+        check(b_t42.dirty_rows.count(1002) == 1 && b_t42.dirty_rows.count(1003) == 1,
+              "#6 Mid (<80m) & Far (>=80m) emit at 42.0s");
+        BinDeltaBatch b_t445;
+        step_at(44.5, pkts, b_t445); // +2.5s -> Mid (5s) and Far (10s) both skip
+        BinDeltaBatch b_t475;
+        step_at(47.5, pkts, b_t475); // +5.5s -> Mid (5s) fires, Far (10s) skips!
+        check(b_t445.dirty_rows.count(1002) == 0 && b_t475.dirty_rows.count(1002) == 1 &&
+                  b_t475.dirty_rows.count(1003) == 0,
+              "#6 after 30s: Mid (<80m)=0.2 Hz (5s) and Far (>=80m)=0.1 Hz (10s)");
+        BinDeltaBatch b_t525;
+        step_at(52.5, pkts, b_t525); // +10.5s -> Far fires!
+        check(b_t525.dirty_rows.count(1003) == 1, "#6 Far (>=80m) fires at 10s interval");
+
+        // Stale timeout guard: sleeping Far NPC @ 10s backoff has 25s stale window
+        check(tier_lost_timeout(2, 3.0, true, false) >= 20.0 && tier_lost_timeout(2, 3.0, false, true) >= 15.0,
+              "#6/#8 tier_lost_timeout extends stale guard past 10s sleep & 5s corpse backoff");
+
+        // Render batch check for ;s / ;z...:s keepalive suffix
+        b_sleep1.presence[1001] = 0;
+        b_sleep1.pres_flags[1001] = 0x01u;
+        std::string r_nn, r_nl;
+        b_sleep1.render(r_nn, r_nl);
+        check(r_nn.find(";z1001:") != std::string::npos && r_nn.find("s") != std::string::npos,
+              "#6 render emits sleep flag on ;z/:k for client stale guard");
+
+        // 0 ms wake on 1 cm movement of sleeping Far NPC
+        snap.npcs[2].x += 1;
+        BinDeltaBatch b_wake;
+        step_at(52.6, pkts, b_wake); // 0.1s after last Far heartbeat (well inside 10s window!)
+        check(b_wake.dirty_rows.count(1003) == 1 && !b_wake.dirty_rows[1003].sleeping &&
+                  b_wake.dirty_rows[1003].x == 9501,
+              "#6 1 cm movement wakes >=80m sleeping NPC in 0 ms and clears kF_Sleep");
+
+        // 0 ms wake on join_wake_epoch bump
+        snap.join_wake_epoch = 2;
+        BinDeltaBatch b_jwake;
+        step_at(52.65, pkts, b_jwake);
+        check(b_jwake.dirty_rows.count(1001) == 1 && b_jwake.dirty_rows.count(1002) == 1 &&
+                  !b_jwake.dirty_rows[1001].sleeping,
+              "#6 join_wake_epoch bump wakes sleeping NPCs in 0 ms");
+    }
+
+    // #8: Settled-Corpse Stop-Stream (3x rest pose pulses -> 0.2 Hz 6B keepalive -> wake on revive or >=5 cm move)
+    {
+        StrInterner interner;
+        RecipientEncoder enc;
+        SharedSnapCache shared;
+        StrTable cstr;
+        NpcBinDecoder dec;
+
+        NpcSnapshot snap;
+        snap.host_ms = 200000;
+        snap.has_radius = true;
+        snap.host_r = 12000.0;
+        auto corpse = make_npc(1101, 400, 0, 0, 30, 0, 0, 0 /* dead */, 0, "Dead_Bandit");
+        corpse.settled = true;
+        snap.npcs.push_back(corpse);
+
+        int full_pulses = 0;
+        int keepalive_pulses = 0;
+        auto step_corpse = [&](double t, BinDeltaBatch &batch) {
+            snap.host_ms = static_cast<int64_t>(t * 1000.0);
+            prepare_shared_snap(snap, interner, shared, nullptr);
+            std::vector<std::string> p0, p1, p2;
+            enc.encode_shared(shared, -1, interner, 0, 0, 0, t, p0, p1, p2);
+            auto consume = [&](const std::vector<std::string> &v) {
+                for (const auto &d : v)
+                {
+                    uint8_t tp = 0;
+                    if (!is_bin_pkt(d, tp))
+                        continue;
+                    if (tp == kTypeStr)
+                        (void)cstr.feed_defs(d);
+                    else
+                        (void)dec.feed(d, cstr, t);
+                }
+            };
+            consume(p0);
+            consume(p1);
+            consume(p2);
+            dec.extract_batch(batch);
+            if (batch.dirty_rows.count(1101))
+                ++full_pulses;
+            else if (batch.presence.count(1101) && (batch.pres_flags[1101] & 0x02u))
+                ++keepalive_pulses;
+        };
+
+        // 3 rest pose pulses at 200.0, 200.1, 200.2
+        BinDeltaBatch b1, b2, b3;
+        step_corpse(200.0, b1);
+        step_corpse(200.1, b2);
+        step_corpse(200.2, b3);
+        check(full_pulses == 3 && dec.find(1101)->settled, "#8 settled corpse emits 3 rest-pose pulses");
+
+        // Between 200.3 and 204.5: stopped! No full pulses and not in 1 Hz ;k!
+        for (double t = 200.3; t <= 204.5; t += 0.5)
+        {
+            BinDeltaBatch bs;
+            step_corpse(t, bs);
+            check(bs.dirty_rows.count(1101) == 0 && bs.presence.count(1101) == 0,
+                  "#8 settled corpse suppressed after 3 pulses & omitted from 1 Hz ;k");
+        }
+        check(enc.stats.npcs_settled_skip > 0, "#8 npcs_settled_skip counter incremented");
+
+        // At 205.5 (>5.0s after pulse 3): 0.2 Hz compact settled keepalive fires
+        BinDeltaBatch b_ka;
+        step_corpse(205.5, b_ka);
+        check(keepalive_pulses == 1 && b_ka.dirty_rows.count(1101) == 0 && b_ka.presence.count(1101) == 1 &&
+                  (b_ka.pres_flags[1101] & 0x02u) != 0,
+              "#8 settled corpse emits 0.2 Hz keepalive with settled flag");
+
+        // Wake immediately on revive or >= 5 cm corpse move
+        snap.npcs[0].x += 6;
+        snap.npcs[0].fl = kFlAlive;
+        snap.npcs[0].hp = 5000;
+        snap.npcs[0].settled = false;
+        BinDeltaBatch b_revive;
+        step_corpse(205.6, b_revive);
+        check(b_revive.dirty_rows.count(1101) == 1 && !b_revive.dirty_rows[1101].settled &&
+                  b_revive.dirty_rows[1101].x == 406 && (b_revive.dirty_rows[1101].fl & kFlAlive) != 0,
+              "#8 revived/moved corpse wakes in 0 ms and resumes live updates");
+
+        // Audit 4 #2: BinDeltaBatch::merge clears stale pres_flags ('c'/'s') on wake/revive
+        {
+            BinDeltaBatch m1, m2;
+            m1.dirty = true;
+            m1.presence[2201] = 2;
+            m1.pres_flags[2201] = 0x02u; // 'c' settled
+            m1.presence[2202] = 1;
+            m1.pres_flags[2202] = 0x01u; // 's' sleeping
+
+            m2.dirty = true;
+            m2.presence[2201] = 0; // active presence without pres_flags -> must clear 'c'
+            NpcState wake_st = make_npc(2202, 100, 200, 0, 0.0, 10, 0, kFlAlive, 10000, "Bandit");
+            wake_st.sleeping = false;
+            wake_st.settled = false;
+            wake_st.last_host_ms = 500;
+            m2.dirty_rows[2202] = wake_st; // wake dirty_row without presence -> must clear 's'
+
+            m1.merge(std::move(m2));
+            check(m1.pres_flags.count(2201) == 0 && m1.pres_flags.count(2202) == 0,
+                  "Audit 4 #2 BinDeltaBatch::merge clears pres_flags on active presence and dirty_rows wake");
+            std::string nn, nl;
+            check(m1.render(nn, nl) && nn.find("2201:0") != std::string::npos &&
+                      nn.find("2201:0c") == std::string::npos && nn.find("2202:1s") == std::string::npos,
+                  "Audit 4 #2 rendered ;k omits stale c/s after wake/revive");
+        }
+
+        // Audit 4 #4: prepare_shared_snap clears settled on key_rec, encode_shared masks kF_Settled/kF_Sleep,
+        // and join_wake resends late_join_looks
+        {
+            NpcSnapshot js;
+            js.host_ms = 300000;
+            js.has_radius = true;
+            js.host_r = 12000.0;
+            js.hp_scale = 10000;
+            NpcState jn = make_npc(3301, 200, 300, 0, 0.0, 0, 0, kFlAlive, 10000, "Bandit");
+            jn.settled = true; // stale settled bit on living NPC must not leak into key_rec or encoded packet
+            js.npcs.push_back(jn);
+
+            StrInterner jint;
+            SharedSnapCache jshared;
+            RecipientEncoder jenc;
+            StrTable jstr;
+            NpcBinDecoder jdec;
+            std::unordered_map<int32_t, std::string> lcache;
+            lcache[3301] = "Suit:/Game/LateJoinSuit";
+
+            prepare_shared_snap(js, jint, jshared, &lcache);
+            uint16_t krec_mask = 0;
+            if (jshared.npcs[0].key_rec.size() >= 6)
+                krec_mask = static_cast<uint16_t>(static_cast<uint8_t>(jshared.npcs[0].key_rec[4])) |
+                            (static_cast<uint16_t>(static_cast<uint8_t>(jshared.npcs[0].key_rec[5])) << 8);
+            check((krec_mask & (kF_Sleep | kF_Settled)) == 0,
+                  "Audit 4 #4 prepare_shared_snap keeps key_rec free of kF_Sleep and kF_Settled");
+
+            // First encode at join_wake_epoch = 1
+            jshared.join_wake_epoch = 1;
+            std::vector<std::string> p0, p1, p2;
+            jenc.encode_shared(jshared, -1, jint, 0, 0, 0, 300.0, p0, p1, p2);
+            auto feed_all = [&](const std::vector<std::string> &v) {
+                for (const auto &pkt : v)
+                {
+                    uint8_t tp = 0;
+                    if (is_bin_pkt(pkt, tp))
+                    {
+                        if (tp == kTypeStr)
+                            (void)jstr.feed_defs(pkt);
+                        else
+                            (void)jdec.feed(pkt, jstr, 300.0);
+                    }
+                }
+            };
+            feed_all(p0);
+            feed_all(p1);
+            feed_all(p2);
+            BinDeltaBatch jb1;
+            jdec.extract_batch(jb1);
+            check(jdec.find(3301) != nullptr && !jdec.find(3301)->settled && jb1.looks.size() == 1,
+                  "Audit 4 #4 initial keyframe does not leak kF_Settled and emits look");
+
+            // Reconnect join_wake_epoch = 2 without snap.looks: late_join_looks must resend
+            jshared.join_wake_epoch = 2;
+            p0.clear();
+            p1.clear();
+            p2.clear();
+            jenc.encode_shared(jshared, -1, jint, 0, 0, 0, 300.1, p0, p1, p2);
+            feed_all(p0);
+            feed_all(p1);
+            feed_all(p2);
+            BinDeltaBatch jb2;
+            jdec.extract_batch(jb2);
+            check(jb2.looks.size() == 1 && jb2.looks[0].look == "Suit:/Game/LateJoinSuit",
+                  "Audit 4 #4 join_wake resends late_join_looks from look_cache");
+        }
+    }
+}
+
+static void test_zomb_fake_pelvis_revive_roundtrip()
+{
+    StrInterner interner;
+    RecipientEncoder enc;
+    SharedSnapCache shared;
+    StrTable cstr;
+    NpcBinDecoder dec;
+
+    auto feed_step = [&](NpcSnapshot &snap, double t, BinDeltaBatch &batch, std::string &nn, std::string &nl) {
+        snap.host_ms = static_cast<int64_t>(t * 1000.0);
+        prepare_shared_snap(snap, interner, shared, nullptr);
+        std::vector<std::string> p0, p1, p2;
+        enc.encode_shared(shared, -1, interner, 0, 0, 0, t, p0, p1, p2);
+        auto consume = [&](const std::vector<std::string> &v) {
+            for (const auto &d : v)
+            {
+                uint8_t tp = 0;
+                if (!is_bin_pkt(d, tp))
+                    continue;
+                if (tp == kTypeStr)
+                    (void)cstr.feed_defs(d);
+                else
+                    (void)dec.feed(d, cstr, t);
+            }
+        };
+        consume(p0);
+        consume(p1);
+        consume(p2);
+        dec.take_rendered_tags(nn, nl);
+        dec.extract_batch(batch);
+    };
+
+    // Tick 1: live zombie standing at (1000, 2000, 100)
+    NpcSnapshot snap;
+    snap.has_radius = true;
+    snap.host_r = 12000.0;
+    snap.hp_scale = 10000;
+    NpcState z = make_npc(4401, 1000, 2000, 100, 90.0, 0, 0, kFlAlive | kFlZombie, 10000, "Zomb");
+    snap.npcs.push_back(z);
+
+    BinDeltaBatch b1;
+    std::string nn1, nl1;
+    feed_step(snap, 10.0, b1, nn1, nl1);
+    const NpcState *r1 = dec.find(4401);
+    check(r1 != nullptr && (r1->fl & (kFlAlive | kFlZombie)) == (kFlAlive | kFlZombie) && (r1->fl & kFlZombFake) == 0 &&
+              r1->x == 1000 && r1->y == 2000 && r1->zg == 100,
+          "R7.3 roundtrip tick 1: live zombie decoded at standing pose");
+
+    // Tick 2: zombie fake-death -> pelvis pose (1045, 2030, 82), kFlZombFake set, kFlAlive cleared
+    snap.npcs[0].x = 1045;
+    snap.npcs[0].y = 2030;
+    snap.npcs[0].zg = 82;
+    snap.npcs[0].yaw_q = quantize_yaw(125.0);
+    snap.npcs[0].fl = kFlZombie | kFlZombFake;
+    snap.npcs[0].hp = 0;
+    snap.npcs[0].settled = false;
+    BinDeltaBatch b2;
+    std::string nn2, nl2;
+    feed_step(snap, 10.1, b2, nn2, nl2);
+    const NpcState *r2 = dec.find(4401);
+    check(r2 != nullptr && (r2->fl & kFlAlive) == 0 && (r2->fl & kFlZombie) != 0 && (r2->fl & kFlZombFake) != 0 &&
+              r2->x == 1045 && r2->y == 2030 && r2->zg == 82 && r2->yaw_q == quantize_yaw(125.0),
+          "R7.3 roundtrip tick 2: fake-death decodes kFlZombFake and pelvis coords");
+    check(nn2.find(";z4401:") != std::string::npos, "R7.3 roundtrip tick 2: rendered ;z row emitted for pelvis update");
+
+    // Tick 3: zombie revives -> kFlAlive | kFlZombie, kFlZombFake cleared, standing pose (1050, 2035, 100)
+    snap.npcs[0].x = 1050;
+    snap.npcs[0].y = 2035;
+    snap.npcs[0].zg = 100;
+    snap.npcs[0].yaw_q = quantize_yaw(130.0);
+    snap.npcs[0].fl = kFlAlive | kFlZombie;
+    snap.npcs[0].hp = 8500;
+    snap.npcs[0].settled = false;
+    BinDeltaBatch b3;
+    std::string nn3, nl3;
+    feed_step(snap, 11.5, b3, nn3, nl3);
+    const NpcState *r3 = dec.find(4401);
+    check(r3 != nullptr && (r3->fl & kFlAlive) != 0 && (r3->fl & kFlZombie) != 0 && (r3->fl & kFlZombFake) == 0 &&
+              r3->x == 1050 && r3->y == 2035 && r3->zg == 100 && r3->yaw_q == quantize_yaw(130.0),
+          "R7.3 roundtrip tick 3: revived zombie clears kFlZombFake and restores standing coords");
+}
+
 int main()
 {
     test_quantization_and_delta_overflow();
@@ -918,6 +1388,8 @@ int main()
     test_p0_unfragmented_budget_and_anti_starvation();
     test_nn_nl_extract_and_full_subrecord_roundtrip();
     test_audit_regressions();
+    test_encode_shared_sleep_and_settled_corpse();
+    test_zomb_fake_pelvis_revive_roundtrip();
     std::printf("test_nat_bin: %s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

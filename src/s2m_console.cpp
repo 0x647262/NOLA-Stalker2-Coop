@@ -1,32 +1,55 @@
 #include "s2x.h"
 #include "s2m_quest.h"
+#include "s2m_session.h"
 #include "nola_diag.h"
+#include "s2m_console_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
 #include "s2m_lshold_api.h"
 #include "s2m_menu_logic.h"
 #include "s2m_travel.h"
 #include "s2m_vault.h"
+#include "s2r_eos.h"
+#include "s2r_net.h"
+#include "s2r_steam.h"
+#include "s2r_x0.h"
 #include "s2x_extern.h"
+#include "s2x_modbus.h"
 namespace x0::in
 {
 void sync_log_flags();
-}
+std::string w2u(std::wstring_view w);
+} // namespace x0::in
 namespace s2m_menu
 {
+std::vector<s2r::disc::Host> ip_scan_snaps();
 std::string console(std::string_view full);
-}
+} // namespace s2m_menu
+namespace s2r
+{
+std::string x0_wire_ver();
+void steam_restart();
+bool eos_restart();
+uint32_t x0_hot_epoch();
+} // namespace s2r
+namespace s2m_session
+{
+std::string mod_status();
+} // namespace s2m_session
 namespace s2m_console
 {
 std::string config_command(std::string_view full);
 std::string peers_command(const std::vector<std::string> &parts);
 std::string debug_command(const std::vector<std::string> &parts);
+std::string status_command(const std::vector<std::string> &parts);
 std::string perf_command(std::string_view action);
+void log_console_cmd(const char *canonicalSub, std::string_view full);
 } // namespace s2m_console
 #endif
 
 #include <string>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -39,192 +62,18 @@ std::string perf_command(std::string_view action);
 
 namespace s2m_console
 {
-std::vector<std::string> words(std::string_view full)
-{
-    std::vector<std::string> parts;
-    std::string cur;
-    for (char c : full)
-    {
-        if (c == ' ' || c == '\t')
-        {
-            if (!cur.empty())
-                parts.push_back(cur);
-            cur.clear();
-            continue;
-        }
-        cur.push_back(c);
-    }
-    if (!cur.empty())
-        parts.push_back(cur);
-    return parts;
-}
-
-std::string lower(std::string s)
-{
-    for (char &c : s)
-        if (c >= 'A' && c <= 'Z')
-            c = (char)(c - 'A' + 'a');
-    return s;
-}
-
-std::string cmd_name(std::string_view full)
-{
-    auto parts = words(full);
-    if (parts.size() > 1)
-        return parts[0];
-    return std::string(full);
-}
-
-std::string nola_help(std::string_view topic)
-{
-    const std::string t = lower(std::string(topic));
-    if (t.empty() || t == "help" || t == "all")
-    {
-        return "NOLA console commands:\n"
-               "  nola help [command]     show this help or help for one command\n"
-               "  nola logging <action>   diagnostics: debug, off, status\n"
-               "  nola host               same as the Host co-op menu entry\n"
-               "  nola join [filter]      same as Join co-op; optional host filter\n"
-               "  nola off                end co-op and return to solo\n"
-               "  nola scan [filter]      run a join scan without joining\n"
-               "  nola peers [action]     manage direct IP peers: list, add, remove, clear, join\n"
-               "  nola status             show co-op mode, role and peer\n"
-               "  nola perf [sub]         live perf dashboard: top, all, sys, net, reset\n"
-               "  nola clock               sample the peer clock now and print sentinel state\n"
-               "  nola emresume            resume scheduled emissions (unstick paused save)\n"
-               "  nola difficulty <name>  host Easy|Normal|Hard|Stalker (Normal=Medium)\n"
-               "  nola config <action>    list/get/set/reload/file/cli for flags.txt\n"
-               "  nola debug <action>     debug tools: tptohost, tphosttome, tpto <client>, peers, pos, anoms\n"
-               "Use nola help <command> for details.";
-    }
-    if (t == "logging")
-    {
-        return "NOLA logging:\n"
-               "  nola logging <mode>     set log level: debug | info | warn | error | silent\n"
-               "  nola logging level <m>  same as above (also accepts off/none for silent)\n"
-               "  nola logging debug      enable keyed diagnostics and persist it\n"
-               "  nola logging off        disable diagnostics, dump totals and persist off\n"
-               "  nola logging status     show active level and diagnostics state (ON/OFF)\n"
-               "  nola logging dump       write current keyed totals to UE4SS.log\n"
-               "Settings persist in flags.txt as nloglvl / nlogdebug and write to UE4SS.log.";
-    }
-    if (t == "difficulty")
-    {
-        return "NOLA difficulty:\n"
-               "  nola difficulty <name>  set host difficulty (clients adopt it)\n"
-               "  names: Easy, Normal (Medium), Hard, Stalker\n"
-               "  default: Normal/Medium\n"
-               "  Host-only; clients adopt the host value via hostcfg.";
-    }
-    if (t == "host")
-    {
-        return "NOLA host:\n"
-               "  nola host\n"
-               "Selects host co-op at the main menu, exactly like the Host co-op\n"
-               "menu entry: sets host role and the co-op save store. Then load or\n"
-               "continue a world. Options: none.";
-    }
-    if (t == "join")
-    {
-        return "NOLA join:\n"
-               "  nola join [filter]\n"
-               "Starts the same join flow as the Join co-op menu entry. The optional\n"
-               "filter is passed to the host scan (name or address). With no filter,\n"
-               "Steam is tried first, then a LAN scan. Use nola off to cancel.";
-    }
-    if (t == "off")
-    {
-        return "NOLA off:\n"
-               "  nola off\n"
-               "Ends the current co-op session and returns to a solo game.\n"
-               "Options: none.";
-    }
-    if (t == "scan")
-    {
-        return "NOLA scan:\n"
-               "  nola scan [filter]\n"
-               "Runs a join scan without joining. The optional filter narrows the\n"
-               "host name/address search. Results are written to the UE4SS log.";
-    }
-    if (t == "peers" || t == "peer")
-    {
-        return "NOLA peers:\n"
-               "  nola peers                      list configured direct IP peers ([1]: ...)\n"
-               "  nola peers add <addr...>        add one or more host IPs/names to netpeer\n"
-               "  nola peers remove <#|addr>      remove a peer by 1-based index or address (aliases: rm, del)\n"
-               "  nola peers clear                clear all configured direct peers\n"
-               "  nola peers join <#>             join direct peer by 1-based index\n"
-               "Changes update netpeer live and persist to flags.txt.";
-    }
-    if (t == "clock")
-    {
-        return "NOLA clock:\n"
-               "  nola clock\n"
-               "Samples the peer clock (#CK/#CR) now and prints rtt_ms, offset_ms,\n"
-               "wall skew and the current sentinel. The exchange also runs at session\n"
-               "start and every 30 s. No raw wall deltas are used.";
-    }
-    if (t == "emresume")
-    {
-        return "NOLA emresume:\n"
-               "  nola emresume\n"
-               "Calls XResumeScheduledEmission immediately to unstick scheduled\n"
-               "emissions if a save was previously saved while paused.";
-    }
-    if (t == "status")
-    {
-        return "NOLA status:\n"
-               "  nola status\n"
-               "Prints the current co-op mode, role, world/relay state and peer.\n"
-               "For diagnostics state use: nola logging status";
-    }
-    if (t == "perf")
-    {
-        return "NOLA perf:\n"
-               "  nola perf [top]   live FPS, frame buckets, top x0/nat rows, FindAllOf, sys, net\n"
-               "  nola perf all     all x0 rows, all 9 nat tick_cb steps, top 8 FindAllOf scans\n"
-               "  nola perf sys     process RAM, handles, UObjects, entity and map counts\n"
-               "  nola perf net     relay, Steam transport, and netrel queue counts\n"
-               "  nola perf reset   reset windowed performance counters";
-    }
-    if (t == "config" || t == "cfg")
-    {
-        return "NOLA config:\n"
-               "  nola config list [all|prefix]   list user options (or all / matching prefix)\n"
-               "  nola config get <key>           show one option and its default\n"
-               "  nola config set <key> <value>   set live and append/update flags.txt\n"
-               "  nola config reload              re-read flags.txt now\n"
-               "  nola config file                show the flags.txt path\n"
-               "  nola config cli                 show startup-only command-line options\n"
-               "All known options can be changed live and persist to flags.txt.\n"
-               "Host-config adoption may override a shared option while connected\n"
-               "to a host.";
-    }
-    if (t == "debug" || t == "dbg")
-    {
-        return "NOLA debug:\n"
-               "  nola debug tptohost          teleport local player to the host\n"
-               "  nola debug tphosttome        client: request the host to teleport to your position\n"
-               "  nola debug tpto [client]     teleport local player to a connected peer (pid or sid; omit if only 1)\n"
-               "  nola debug tpto<client>      shorthand for tpto <client> (e.g. nola debug tpto1)\n"
-               "  nola debug peers             list connected peers (pid, role, sid, state, pos, dist)\n"
-               "  nola debug pos               print local player position and yaw\n"
-               "  nola debug anoms [radius]    list nearby anomalies within radius cm (default 3000)\n"
-               "  nola debug vault push        client: push inventory snapshot to host vault now";
-    }
-    return "NOLA: unknown help topic '" + std::string(topic) + "'\n" + nola_help("");
-}
-
 bool handle(std::string_view full, std::string *reply = nullptr)
 {
-    auto parts = words(full);
-    if (parts.empty())
+    auto toks = tokenize(full);
+    if (toks.empty())
         return false;
-    const std::string cmd = lower(parts[0]);
+    const std::string cmd = lower(toks[0].text);
     auto say = [&](std::string s) {
         if (reply)
             *reply = std::move(s);
     };
+    if (reply)
+        reply->clear();
     if (cmd == "s2q")
     {
         try
@@ -236,22 +85,77 @@ bool handle(std::string_view full, std::string *reply = nullptr)
         }
         return true;
     }
-    if (cmd != "nola")
+    if (cmd == "nola_mod_emit" || cmd == "nola_mod_state" || cmd == "nola_mod_world_state")
     {
-        return false;
+        if (toks.size() < 3)
+        {
+            say("Usage: " + cmd + " <mod_id> <key> [value]");
+            return true;
+        }
+        const std::string &modId = toks[1].text;
+        const std::string &key = toks[2].text;
+        const std::string val = raw_remainder_after(full, 3);
+#ifndef S2M_CONSOLE_PURE
+        if (cmd == "nola_mod_emit")
+        {
+            if (!s2x_modbus::emit_event(modId, key, val))
+                say("NOLA: mod_emit failed (invalid id/size or rate-limited)");
+        }
+        else if (cmd == "nola_mod_state")
+        {
+            if (!s2x_modbus::set_player_state(modId, key, val))
+                say("NOLA: mod_state failed (invalid id/size, quota, or rate-limited)");
+        }
+        else if (x0::is_host() && !s2x_modbus::set_world_state(modId, key, val))
+        {
+            say("NOLA: mod_world_state failed (invalid id/size, quota, or rate-limited)");
+        }
+#else
+        (void)modId;
+        (void)key;
+        (void)val;
+#endif
+        return true;
     }
-    if (parts.size() < 2)
+    if (cmd != "nola")
+        return false;
+    if (toks.size() < 2)
     {
+#ifndef S2M_CONSOLE_PURE
+        log_console_cmd("help", full);
+#endif
         say(nola_help(""));
         return true;
     }
-    const std::string sub = lower(parts[1]);
-    if (sub == "help")
+
+    Verb verb = Verb::help;
+    const char *canonicalSub = "unknown";
+    if (!resolve_verb(toks[1].text, verb, canonicalSub))
+    {
+#ifndef S2M_CONSOLE_PURE
+        log_console_cmd("unknown", full);
+#endif
+        const std::string sug = suggest_verb(toks[1].text);
+        say("NOLA: unknown subcommand '" + toks[1].text + "'" +
+            (sug.empty() ? std::string() : " (did you mean '" + sug + "'?)") + "\n" + nola_help(""));
+        return true;
+    }
+
+#ifndef S2M_CONSOLE_PURE
+    log_console_cmd(canonicalSub, full);
+#endif
+
+    std::vector<std::string> parts;
+    parts.reserve(toks.size());
+    for (const auto &t : toks)
+        parts.push_back(t.text);
+
+    if (verb == Verb::help)
     {
         say(nola_help(parts.size() >= 3 ? parts[2] : ""));
         return true;
     }
-    if (sub == "logging")
+    if (verb == Verb::log)
     {
         const std::string action = parts.size() >= 3 ? lower(parts[2]) : "";
         auto curLevelName = []() -> const char * {
@@ -261,22 +165,41 @@ bool handle(std::string_view full, std::string *reply = nullptr)
             return nola::diag::enabled() ? "debug" : "info";
 #endif
         };
+        auto curLogPath = []() -> std::string {
+#ifndef S2M_CONSOLE_PURE
+            std::string p = x0::log_file_path();
+            return p.empty() ? std::string("ue4ss/logs/nola.log") : p;
+#else
+            return "ue4ss/logs/nola.log";
+#endif
+        };
+        auto curSessId = []() -> std::string {
+#ifndef S2M_CONSOLE_PURE
+            return x0::log_session_id();
+#else
+            return {};
+#endif
+        };
         if (action.empty() || action == "status")
         {
-            say(std::string("NOLA diagnostics:\n  level: ") + curLevelName() + "\n  state: " +
-                (nola::diag::enabled() ? "ON" : "OFF") + "\n  output: UE4SS.log\n  clear: nola logging off");
+            const std::string logOut = curLogPath();
+            const std::string sid = curSessId();
+            say(std::string("NOLA diagnostics:\n  level: ") + curLevelName() +
+                "\n  state: " + (nola::diag::enabled() ? "ON" : "OFF") + "\n  output: " + logOut +
+                (sid.empty() ? std::string() : " (session=" + sid + ")") +
+                " (warn/err -> UE4SS.log)\n  clear: nola log off");
             return true;
         }
         if (action == "help")
         {
-            say(nola_help("logging"));
+            say(nola_help("log"));
             return true;
         }
         if (action == "dump")
         {
             if (!nola::diag::enabled())
             {
-                say("NOLA diagnostics:\n  state: OFF\n  dump: nothing (enable: nola logging debug)");
+                say("NOLA diagnostics:\n  state: OFF\n  dump: nothing (enable: nola log debug)");
                 return true;
             }
             if (nola::diag::empty())
@@ -285,7 +208,9 @@ bool handle(std::string_view full, std::string *reply = nullptr)
                 return true;
             }
             nola::diag::summary();
-            say("NOLA diagnostics:\n  dump: UE4SS.log");
+            const std::string sid = curSessId();
+            say("NOLA diagnostics:\n  dump: " + curLogPath() +
+                (sid.empty() ? std::string() : " (session=" + sid + ")"));
             return true;
         }
         if (action == "debug" || action == "on" || action == "1")
@@ -297,8 +222,8 @@ bool handle(std::string_view full, std::string *reply = nullptr)
             std::string out = config_command("nola config set nlogdebug 1");
             saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
-            say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: UE4SS.log\n  persistent: " + saved +
-                "\n  disable: nola logging off");
+            say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: " + curLogPath() +
+                "\n  persistent: " + saved + "\n  disable: nola log off");
             return true;
         }
         if (action == "off" || action == "0")
@@ -317,11 +242,12 @@ bool handle(std::string_view full, std::string *reply = nullptr)
             x0::in::sync_log_flags();
             saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
+            const std::string logOut = curLogPath();
             say(had ? std::string("NOLA diagnostics:\n  level: ") + curLevelName() +
-                          "\n  state: OFF\n  dumped: keyed totals to UE4SS.log\n  persistent: " + saved +
-                          "\n  enable: nola logging debug"
+                          "\n  state: OFF\n  dumped: keyed totals to " + logOut + "\n  persistent: " + saved +
+                          "\n  enable: nola log debug"
                     : std::string("NOLA diagnostics:\n  level: ") + curLevelName() +
-                          "\n  state: OFF\n  persistent: " + saved + "\n  enable: nola logging debug");
+                          "\n  state: OFF\n  persistent: " + saved + "\n  enable: nola log debug");
             return true;
         }
         std::string modeArg = (action == "level" && parts.size() >= 4) ? lower(parts[3]) : action;
@@ -339,8 +265,8 @@ bool handle(std::string_view full, std::string *reply = nullptr)
                 std::string out = config_command("nola config set nloglvl debug");
                 saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
-                say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: UE4SS.log\n  persistent: " + saved +
-                    "\n  disable: nola logging off");
+                say("NOLA diagnostics:\n  level: debug\n  state: ON\n  output: " + curLogPath() +
+                    "\n  persistent: " + saved + "\n  disable: nola log off");
                 return true;
             }
             bool was = nola::diag::enabled();
@@ -355,24 +281,139 @@ bool handle(std::string_view full, std::string *reply = nullptr)
             x0::in::sync_log_flags();
             saved = out.find("saved:") != std::string::npos ? "saved" : "save failed";
 #endif
-            say(std::string("NOLA diagnostics:\n  level: ") + cname +
-                "\n  state: OFF\n  output: UE4SS.log\n  persistent: " + saved);
+            say(std::string("NOLA diagnostics:\n  level: ") + cname + "\n  state: OFF\n  output: " + curLogPath() +
+                "\n  persistent: " + saved);
             return true;
         }
-        say(nola_help("logging"));
+        say(nola_help("log"));
         return true;
     }
 #ifndef S2M_CONSOLE_PURE
-    if (sub == "clock")
+    switch (verb)
     {
-        s2m_session_clock_ping();
-        char b[1024] = {};
-        s2m_session_clock_state(b, (int)sizeof b);
-        say(std::string("NOLA clock:\n  ") + b);
+    case Verb::status:
+        if (parts.size() >= 3 && lower(parts[2]) == "help")
+            say(nola_help("status"));
+        else
+            say(s2m_console::status_command(parts));
+        return true;
+    case Verb::mods:
+        say(s2m_console::status_command({"nola", "status", "mods"}));
+        return true;
+    case Verb::host:
+        if (parts.size() >= 3 && lower(parts[2]) == "help")
+        {
+            say(nola_help("host"));
+            return true;
+        }
+        if (parts.size() >= 3 && lower(parts[2]) == "eos")
+        {
+            std::string menuOut = s2m_menu::console("nola host");
+            s2r::Config c = s2r::x0_config();
+            s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, c.listen);
+            std::string code = s2r::eos_join_code();
+            say(menuOut + "\n" +
+                (code.empty() ? std::string("NOLA eos: starting host lobby...")
+                              : ("NOLA eos: code=" + code + " puid=" + s2r::eos_puid())));
+            return true;
+        }
+        say(s2m_menu::console("nola host"));
+        return true;
+    case Verb::join:
+        if (parts.size() >= 3 && lower(parts[2]) == "help")
+        {
+            say(nola_help("join"));
+            return true;
+        }
+        if (parts.size() >= 3)
+        {
+            std::vector<std::string> fwd = {"nola", "peer", "join"};
+            fwd.insert(fwd.end(), parts.begin() + 2, parts.end());
+            say(s2m_console::peers_command(fwd));
+            return true;
+        }
+        say(s2m_menu::console("nola join"));
+        return true;
+    case Verb::leave:
+        if (parts.size() >= 3 && lower(parts[2]) == "help")
+        {
+            say(nola_help("leave"));
+            return true;
+        }
+        say(s2m_menu::console("nola off"));
+        return true;
+    case Verb::peer:
+        say(s2m_console::peers_command(parts));
+        return true;
+    case Verb::scan: {
+        std::vector<std::string> fwd = {"nola", "peer", "scan"};
+        fwd.insert(fwd.end(), parts.begin() + 2, parts.end());
+        say(s2m_console::peers_command(fwd));
         return true;
     }
-    if (sub == "perf")
-    {
+    case Verb::name: {
+        const bool singleUnquoted = (toks.size() == 3 && !toks[2].quoted);
+        const std::string lowTok = singleUnquoted ? lower(toks[2].text) : std::string();
+        const std::wstring path = x0::bridge_file(L"nola_name.txt");
+        const std::string pathU8 = x0::in::w2u(path);
+        if (singleUnquoted && lowTok == "help")
+        {
+            say(nola_help("name"));
+            return true;
+        }
+        if (toks.size() < 3 || (singleUnquoted && lowTok == "show"))
+        {
+            const std::string active = s2m_session::local_name();
+            const std::string src = s2m_session::local_name_source();
+            const std::string custom = s2m_session::custom_name();
+            say("NOLA name:\n  active: " + active + " (" + src +
+                ")\n  custom: " + (custom.empty() ? "(none)" : custom) + "\n  file: " + pathU8);
+            return true;
+        }
+        if (singleUnquoted && lowTok == "clear")
+        {
+            if (x0::file_exists(path) && !x0::remove_file(path))
+            {
+                say("NOLA name:\n  error: remove failed, win32=" + std::to_string(x0::last_io_error()));
+                return true;
+            }
+            s2m_session::reload_custom_name();
+            const std::string active = s2m_session::local_name();
+            const std::string src = s2m_session::local_name_source();
+            x0::logf("console.name act=clear active=%s src=%s", nola::lf_q(active).c_str(), src.c_str());
+            say("NOLA name:\n  cleared custom name\n  active: " + active + " (" + src + ")\n  file: " + pathU8);
+            return true;
+        }
+        const std::string rawArg = (toks.size() == 3 && toks[2].quoted) ? toks[2].text : raw_remainder_after(full, 2);
+        const std::string clean = s2m::sanitize_player_name(rawArg, 48);
+        if (clean.empty())
+        {
+            say("NOLA name: invalid or empty name (use 'nola name clear' to reset)");
+            return true;
+        }
+        if (!x0::write_text(path, clean + "\n", true))
+        {
+            say("NOLA name:\n  error: write failed, win32=" + std::to_string(x0::last_io_error()));
+            return true;
+        }
+        s2m_session::reload_custom_name();
+        x0::logf("console.name act=set name=%s", nola::lf_q(clean).c_str());
+        say("NOLA name:\n  active: " + s2m_session::local_name() + " (" + s2m_session::local_name_source() +
+            ")\n  saved: " + pathU8);
+        return true;
+    }
+    case Verb::config:
+        say(s2m_console::config_command(full));
+        return true;
+    case Verb::difficulty:
+        if (parts.size() < 3)
+            say(s2m_console::config_command("nola config get difficulty"));
+        else if (lower(parts[2]) == "help")
+            say(nola_help("difficulty"));
+        else
+            say(s2m_console::config_command("nola config set difficulty " + parts[2]));
+        return true;
+    case Verb::perf: {
         const std::string action = parts.size() >= 3 ? lower(parts[2]) : "top";
         if (action == "help")
         {
@@ -382,67 +423,23 @@ bool handle(std::string_view full, std::string *reply = nullptr)
         say(s2m_console::perf_command(action));
         return true;
     }
-    if (sub == "emresume")
-    {
-        bool ok = s2m_session_em_resume_manual();
-        say(std::string("NOLA emresume: XResumeScheduledEmission ok=") + (ok ? "true" : "false"));
-        return true;
-    }
-    if (sub == "difficulty")
-    {
-        if (parts.size() < 3)
-        {
-            say("NOLA difficulty: usage: nola difficulty Easy|Normal|Hard|Stalker");
-            return true;
-        }
-        if (x0::is_client())
-        {
-            say("NOLA difficulty: host controls difficulty; clients adopt the host value via hostcfg");
-            return true;
-        }
-        std::string d = lower(parts[2]);
-        std::string canonical;
-        if (d == "easy")
-            canonical = "Easy";
-        else if (d == "normal" || d == "medium")
-            canonical = "Medium";
-        else if (d == "hard")
-            canonical = "Hard";
-        else if (d == "stalker" || d == "master")
-            canonical = "Stalker";
-        else
-        {
-            say("NOLA difficulty: error: use Easy|Normal|Hard|Stalker");
-            return true;
-        }
-        say(s2m_console::config_command("nola config set difficulty " + canonical) +
-            "\n  scope: host-shared; clients adopt the host value via hostcfg");
-        return true;
-    }
-    if (sub == "config" || sub == "cfg")
-    {
-        say(s2m_console::config_command(full));
-        return true;
-    }
-    if (sub == "peers" || sub == "peer")
-    {
-        say(s2m_console::peers_command(parts));
-        return true;
-    }
-    if (sub == "debug" || sub == "dbg")
-    {
+    case Verb::debug:
         say(s2m_console::debug_command(parts));
         return true;
-    }
-    // Reuse the menu entry commands: same mode switch, role, save store and
-    // join scan as clicking Host co-op / Join co-op.
-    if (sub == "host" || sub == "join" || sub == "scan" || sub == "off" || sub == "status")
-    {
-        say(s2m_menu::console(full));
+    case Verb::clock:
+        say(s2m_console::debug_command({"nola", "debug", "clock"}));
         return true;
+    case Verb::emresume:
+        say(s2m_console::debug_command({"nola", "debug", "unstick", "emission"}));
+        return true;
+    case Verb::help:
+    case Verb::log:
+        break;
     }
+#else
+    say("NOLA: '" + parts[1] + "' requires full build");
+    return true;
 #endif
-    say("NOLA: unknown subcommand '" + parts[1] + "'\n" + nola_help(""));
     return true;
 }
 } // namespace s2m_console
@@ -457,13 +454,19 @@ bool handle(std::string_view full, std::string *reply = nullptr)
 #include "nola_utf.h"
 
 using namespace RC;
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 
 namespace s2m_console
 {
 std::string perf_command(std::string_view action)
 {
     return x0::in::perf_report(action);
+}
+
+void log_console_cmd(const char *canonicalSub, std::string_view full)
+{
+    const std::string clean = sanitize_cmd_raw(full, 160);
+    x0::logf("console.cmd sub=%s raw=%s", canonicalSub ? canonicalSub : "unknown", nola::lf_q(clean).c_str());
 }
 
 using nola::lf_q;
@@ -681,69 +684,8 @@ x0::Ref local_pawn_ref()
     return pw.valid() ? pw : x0::Ref{};
 }
 
-bool da_safe_char(unsigned char c)
-{
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
-           c == '.' || c == ',' || c == ':' || c == '=' || c == '+' || c == '-';
-}
-
-std::string pct_encode(std::string_view s, size_t maxOut)
-{
-    static constexpr char kHex[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(std::min(s.size(), maxOut));
-    for (unsigned char c : s)
-    {
-        if (da_safe_char(c))
-        {
-            if (out.size() + 1 > maxOut)
-                break;
-            out.push_back((char)c);
-        }
-        else
-        {
-            if (out.size() + 3 > maxOut)
-                break;
-            out.push_back('%');
-            out.push_back(kHex[(c >> 4) & 0xF]);
-            out.push_back(kHex[c & 0xF]);
-        }
-    }
-    return out;
-}
-
-int hex_val(char c)
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    return -1;
-}
-
-std::string pct_decode(std::string_view s)
-{
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i)
-    {
-        if (s[i] == '%' && i + 2 < s.size())
-        {
-            int hi = hex_val(s[i + 1]);
-            int lo = hex_val(s[i + 2]);
-            if (hi >= 0 && lo >= 0)
-            {
-                out.push_back((char)((hi << 4) | lo));
-                i += 2;
-                continue;
-            }
-        }
-        out.push_back(s[i]);
-    }
-    return out;
-}
+using s2m::pct_decode;
+using s2m::pct_encode;
 
 bool parse_u32_strict(std::string_view s, uint32_t &out)
 {
@@ -1071,17 +1013,22 @@ std::string config_command(std::string_view full)
     if (sub == "list")
     {
         const std::string arg = a.size() > base + 1 ? lower(a[base + 1]) : "";
+        if (arg == "changed")
+            return config_command("nola config diff");
         const bool showAll = (arg == "all");
         const bool userOnly = arg.empty();
         const std::string prefix = (showAll || userOnly) ? "" : arg;
         std::vector<std::string> rows;
-        for (auto &[k, e] : F.m)
         {
-            if (userOnly && e.scope != "user")
-                continue;
-            if (!prefix.empty() && k.rfind(prefix, 0) != 0)
-                continue;
-            rows.push_back("  " + k + "=" + e.v.str());
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            for (auto &[k, e] : F.m)
+            {
+                if (userOnly && e.scope != "user")
+                    continue;
+                if (!prefix.empty() && k.rfind(prefix, 0) != 0)
+                    continue;
+                rows.push_back("  " + k + "=" + e.v.str());
+            }
         }
         std::sort(rows.begin(), rows.end());
         std::string out = userOnly ? "NOLA config (user options):\n" : "NOLA config:\n";
@@ -1098,18 +1045,79 @@ std::string config_command(std::string_view full)
         out += "  file: " + file;
         return out;
     }
+    if (sub == "diff")
+    {
+        std::vector<std::string> rows;
+        {
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            for (auto &[k, e] : F.m)
+            {
+                const bool adopted = F.ad.count(k) != 0 || s2m_session_hc_adopted(k.c_str());
+                const bool changed = e.has_def && e.v != e.def;
+                if (!changed && !adopted)
+                    continue;
+                const std::string def = e.has_def ? e.def.str() : "-";
+                rows.push_back("  " + k + "=" + e.v.str() + " (def=" + def + (adopted ? ", hostcfg" : "") + ")");
+            }
+        }
+        std::sort(rows.begin(), rows.end());
+        if (rows.empty())
+            return "NOLA config diff: all options match defaults";
+        std::string out = "NOLA config diff (" + std::to_string(rows.size()) + "):";
+        const size_t lim = std::min<size_t>(rows.size(), 12);
+        for (size_t i = 0; i < lim; ++i)
+            out += "\n" + rows[i];
+        if (rows.size() > lim)
+            out += "\n  ... (" + std::to_string(rows.size() - lim) + " more)";
+        return out;
+    }
+    if (sub == "reset" || sub == "unset")
+    {
+        if (a.size() <= base + 1)
+            return "NOLA config:\n  usage: nola config reset <key>";
+        const std::string key = lower(a[base + 1]);
+        {
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            if (F.m.find(key) == F.m.end())
+                return "NOLA config:\n  key: " + key + "\n  error: unknown option";
+        }
+        if (x0::in::dev_locked(key))
+            return "NOLA config:\n  key: " + key + "\n  error: dev-locked in this build";
+        const x0::Val before = x0::flag(key);
+        x0::freset(key, "console");
+        const x0::Val after = x0::flag(key);
+        bool adopted = s2m_session_hc_adopted(key.c_str());
+        {
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            adopted = F.ad.count(key) != 0 || adopted;
+        }
+        std::string err;
+        const bool rmOk = remove_flag_line(key, err);
+        std::string out = "NOLA config:\n  key: " + key + "\n  previous: " + before.str() +
+                          "\n  effective: " + after.str() +
+                          (rmOk ? ("\n  saved: removed from " + file) : ("\n  save error: " + err));
+        if (adopted)
+            out += "\n  note: hostcfg currently overrides this option";
+        return out;
+    }
     if (sub == "get")
     {
         if (a.size() <= base + 1)
             return "NOLA config:\n  usage: nola config get <key>";
         const std::string key = lower(a[base + 1]);
-        auto it = F.m.find(key);
-        if (it == F.m.end())
-            return "NOLA config:\n  key: " + key + "\n  error: unknown option";
-        const auto &e = it->second;
-        const bool adopted = F.ad.count(key) != 0 || s2m_session_hc_adopted(key.c_str());
-        const std::string def = e.has_def ? e.def.str() : "-";
-        std::string out = "NOLA config:\n  key: " + key + "\n  value: " + e.v.str() + "\n  default: " + def +
+        std::string valStr, defStr;
+        bool adopted = s2m_session_hc_adopted(key.c_str());
+        {
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            auto it = F.m.find(key);
+            if (it == F.m.end())
+                return "NOLA config:\n  key: " + key + "\n  error: unknown option";
+            const auto &e = it->second;
+            adopted = F.ad.count(key) != 0 || adopted;
+            defStr = e.has_def ? e.def.str() : "-";
+            valStr = e.v.str();
+        }
+        std::string out = "NOLA config:\n  key: " + key + "\n  value: " + valStr + "\n  default: " + defStr +
                           "\n  writable: " + (x0::in::dev_locked(key) ? "no (dev-locked)" : "yes") +
                           "\n  adopted: " + (adopted ? "yes" : "no") + "\n  file: " + file;
         return out;
@@ -1133,14 +1141,19 @@ std::string config_command(std::string_view full)
         if (!safe)
             return "NOLA config:\n  key: " + key +
                    "\n  error: value contains characters flags.txt cannot store (letters, digits, _ . - , :)";
-        auto it = F.m.find(key);
-        if (it == F.m.end())
+        x0::Val::Kind expectKind = x0::Val::nil;
         {
-            std::string out = "NOLA config:\n  key: " + key + "\n  error: unknown option";
-            if (key == "saveddirsuffix" || key == "-saveddirsuffix" || key == "connect_lobby" ||
-                key == "+connect_lobby")
-                out += "\n  note: startup-only option; use nola config cli";
-            return out;
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            auto it = F.m.find(key);
+            if (it == F.m.end())
+            {
+                std::string out = "NOLA config:\n  key: " + key + "\n  error: unknown option";
+                if (key == "saveddirsuffix" || key == "-saveddirsuffix" || key == "connect_lobby" ||
+                    key == "+connect_lobby")
+                    out += "\n  note: startup-only option; use nola config cli";
+                return out;
+            }
+            expectKind = it->second.has_def ? it->second.def.k : it->second.v.k;
         }
         if (x0::in::dev_locked(key))
             return "NOLA config:\n  key: " + key + "\n  error: dev-locked in this build";
@@ -1162,7 +1175,6 @@ std::string config_command(std::string_view full)
                 return "NOLA config:\n  key: difficulty\n  error: use Easy|Normal|Hard|Stalker";
         }
         x0::Val v;
-        const auto expectKind = it->second.has_def ? it->second.def.k : it->second.v.k;
         if (expectKind == x0::Val::s)
         {
             v = x0::Val::S(raw);
@@ -1179,7 +1191,11 @@ std::string config_command(std::string_view full)
         const x0::Val before = x0::flag(key);
         x0::fset(key, v, "console");
         const x0::Val after = x0::flag(key);
-        const bool adopted = F.ad.count(key) != 0 || s2m_session_hc_adopted(key.c_str());
+        bool adopted = s2m_session_hc_adopted(key.c_str());
+        {
+            std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
+            adopted = F.ad.count(key) != 0 || adopted;
+        }
         std::string err, out = "NOLA config:\n  key: " + key + "\n  previous: " + before.str() +
                                "\n  requested: " + v.str() + "\n  effective: " + after.str();
         if (persist_flag(key, v, err))
@@ -1197,157 +1213,1175 @@ std::string config_command(std::string_view full)
     return "NOLA config:\n  unknown action '" + sub + "'\n" + nola_help("config");
 }
 
+namespace
+{
+struct PeerRowEntry
+{
+    int index = 0;
+    std::string transport; // "steam" | "eos" | "ip"
+    std::string name;
+    std::string id; // SteamID64, PUID, or IP[:port]
+    std::string status;
+    std::string source;
+    uint64_t steam_id = 0;
+    uint64_t steam_lobby = 0;
+    std::string eos_code;
+};
+
+struct SavedIdAlias
+{
+    std::string id;
+    std::string alias;
+};
+
+std::mutex g_peerTblMu;
+std::vector<PeerRowEntry> g_lastPeerTable;
+std::string g_lastJoinTransport;
+std::string g_lastJoinTarget;
+std::atomic<uint64_t> g_reconnectGen{0};
+
+SessionDecision probe_session_state(uint64_t *steamLobbyOut = nullptr)
+{
+    const x0::CoopMode cm = x0::coop_mode();
+    const uint64_t steamLobby = s2r::steam_lobby_id();
+    if (steamLobbyOut)
+        *steamLobbyOut = steamLobby;
+    SessionProbe sp;
+    sp.coop_mode = (cm == x0::CoopMode::host) ? 1 : (cm == x0::CoopMode::join ? 2 : 0);
+    sp.x0_session_mode = s2r::x0_session_mode();
+    sp.steam_hosting = s2r::steam_is_hosting();
+    sp.eos_hosting = s2r::eos_hosting();
+    sp.has_steam_lobby = (steamLobby != 0);
+    sp.raw_ip_live = (x0::fi("joinmenu", 1) == 0 && s2r::x0_active());
+    sp.boot_host = x0::is_host();
+    sp.boot_client = x0::is_client();
+    return classify_session(sp);
+}
+
+bool is_reserved_peer_kw(std::string_view low)
+{
+    static const char *const kKw[] = {
+        "status", "remove", "rm",   "del",   "delete", "invite",  "clear",     "list",
+        "ls",     "scan",   "join", "add",   "code",   "id",      "eos",       "steam",
+        "ip",     "all",    "host", "leave", "help",   "restart", "reconnect", "force",
+    };
+    for (const char *k : kKw)
+        if (low == k)
+            return true;
+    return false;
+}
+
+bool is_all_digits(std::string_view s)
+{
+    if (s.empty())
+        return false;
+    for (unsigned char c : s)
+        if (!std::isdigit(c))
+            return false;
+    return true;
+}
+
+bool is_steam_id64(std::string_view s)
+{
+    return s.size() == 17 && is_all_digits(s) && s[0] == '7';
+}
+
+std::vector<SavedIdAlias> parse_id_alias_csv(std::string_view raw)
+{
+    std::vector<SavedIdAlias> out;
+    size_t i = 0;
+    while (i < raw.size())
+    {
+        size_t comma = raw.find(',', i);
+        if (comma == std::string_view::npos)
+            comma = raw.size();
+        std::string_view tok = raw.substr(i, comma - i);
+        while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t'))
+            tok.remove_prefix(1);
+        while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t'))
+            tok.remove_suffix(1);
+        if (!tok.empty())
+        {
+            size_t colon = tok.find(':');
+            if (colon != std::string_view::npos)
+                out.push_back({std::string(tok.substr(0, colon)), std::string(tok.substr(colon + 1))});
+            else
+                out.push_back({std::string(tok), {}});
+        }
+        i = comma + 1;
+    }
+    return out;
+}
+
+std::string join_id_alias_csv(const std::vector<SavedIdAlias> &v)
+{
+    std::string out;
+    for (const auto &e : v)
+    {
+        if (!out.empty())
+            out.push_back(',');
+        out += e.id;
+        if (!e.alias.empty())
+        {
+            out.push_back(':');
+            out += e.alias;
+        }
+    }
+    return out;
+}
+
+bool valid_alias_text(std::string_view s)
+{
+    if (s.empty() || s.size() > 32)
+        return false;
+    if (is_reserved_peer_kw(lower(std::string(s))))
+        return false;
+    for (unsigned char c : s)
+        if (!std::isalnum(c) && c != '_' && c != '-' && c != '.')
+            return false;
+    return true;
+}
+
+std::string sanitize_alias_text(std::string_view raw)
+{
+    std::string out;
+    out.reserve(std::min<size_t>(raw.size(), 32));
+    for (unsigned char c : raw)
+    {
+        if (out.size() >= 32)
+            break;
+        if (std::isalnum(c) || c == '_' || c == '-' || c == '.')
+            out.push_back(static_cast<char>(c));
+        else if (std::isspace(c) && !out.empty() && out.back() != '_')
+            out.push_back('_');
+    }
+    while (!out.empty() && out.back() == '_')
+        out.pop_back();
+    if (!valid_alias_text(out))
+        return {};
+    return out;
+}
+
+bool copy_clip_text(std::string_view u8)
+{
+    std::wstring w = x0::in::u2w(u8);
+    if (w.empty() || !OpenClipboard(nullptr))
+        return false;
+    EmptyClipboard();
+    size_t bytes = (w.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hg)
+    {
+        CloseClipboard();
+        return false;
+    }
+    void *p = GlobalLock(hg);
+    if (!p)
+    {
+        GlobalFree(hg);
+        CloseClipboard();
+        return false;
+    }
+    std::memcpy(p, w.c_str(), bytes);
+    GlobalUnlock(hg);
+    SetClipboardData(CF_UNICODETEXT, hg);
+    CloseClipboard();
+    return true;
+}
+} // namespace
+
 std::string peers_command(const std::vector<std::string> &parts)
 {
-    std::vector<std::string> ps = nola::peers(x0::fs("netpeer", ""));
-    if (parts.size() < 3)
-        return format_peer_list(ps);
-    const std::string act = lower(parts[2]);
-    if (act == "help")
-        return nola_help("peers");
-    if (act == "list" || act == "ls")
-        return format_peer_list(ps);
-
-    auto save_peers = [&](const std::vector<std::string> &next, const std::string &note) -> std::string {
-        const std::string csv = join_peers_csv(next);
-        x0::fset("netpeer", x0::Val::S(csv), "console");
-        std::string err;
-        bool ok = next.empty() ? remove_flag_line("netpeer", err) : persist_flag("netpeer", x0::Val::S(csv), err);
-        std::string out = note + "\n" + format_peer_list(next);
-        if (!ok)
-            out += "\nsave error: " + err;
+    auto format_connected_peers = []() -> std::string {
+        int n = x0::hub() ? x0::views() : 1;
+        std::string out;
+        for (int v = 0; v < n; ++v)
+        {
+            const x0::Peer &p = x0::peer(v);
+            const x0::Snap &s = x0::remote(v);
+            if (p.state == x0::Peer::none && !s.ok)
+                continue;
+            int pid = x0::view_pid(v);
+            if (pid < 0)
+                pid = p.pid;
+            const char *st = p.state == x0::Peer::up ? "up" : (p.state == x0::Peer::silent ? "silent" : "none");
+            const std::string role = p.role.empty() ? (pid == 0 ? "host" : "client") : p.role;
+            const std::string pnm = s2m_session::peer_name(v);
+            char b[280];
+            std::snprintf(b, sizeof b, "\n  connected: pid=%d view=%d role=%s name=%s state=%s sid=%s", pid, v,
+                          role.c_str(), pnm.empty() ? "-" : lf_q(pnm).c_str(), st, p.sid.empty() ? "-" : p.sid.c_str());
+            out += b;
+        }
         return out;
     };
 
-    if (act == "add")
-    {
-        if (parts.size() < 4)
-            return "NOLA peers: usage: nola peers add <addr...>";
-        std::vector<std::string> toAdd;
-        for (size_t i = 3; i < parts.size(); ++i)
+    auto save_flag_list = [&](const char *key, const std::string &csv, std::string &errOut) -> bool {
+        x0::fset(key, x0::Val::S(csv), "console");
+        return csv.empty() ? remove_flag_line(key, errOut) : persist_flag(key, x0::Val::S(csv), errOut);
+    };
+
+    auto build_rows = [&](std::string_view scope) -> std::vector<PeerRowEntry> {
+        std::vector<PeerRowEntry> rows;
+        const bool wantSteam = scope.empty() || scope == "all" || scope == "steam";
+        const bool wantEos = scope.empty() || scope == "all" || scope == "eos";
+        const bool wantIp = scope.empty() || scope == "all" || scope == "ip";
+
+        if (wantSteam)
         {
-            for (const auto &tok : nola::peers(parts[i]))
+            auto savedSteam = parse_id_alias_csv(x0::fs("steampeers", ""));
+            auto snaps = s2r::steam_friend_snaps();
+            auto find_snap = [&](uint64_t sid) -> const s2r::FriendSnap * {
+                for (const auto &fs : snaps)
+                    if (fs.id == sid)
+                        return &fs;
+                return nullptr;
+            };
+            auto steam_status_of = [](const s2r::FriendSnap &fs) -> std::string {
+                if (fs.lobby && fs.is_nola)
+                    return "HOSTING (" + std::to_string(fs.members) + "/" + std::to_string(fs.max_members) + ")";
+                if (fs.in_this_game)
+                    return "in STALKER 2 (solo)";
+                if (fs.persona_state == 0)
+                    return "offline";
+                return "online";
+            };
+            std::vector<uint64_t> seenSteam;
+            for (const auto &sp : savedSteam)
             {
-                if (!valid_peer_addr(tok))
-                    return "NOLA peers: invalid address '" + tok + "' (use letters, digits, . - _ :)";
-                toAdd.push_back(tok);
+                uint64_t sid = std::strtoull(sp.id.c_str(), nullptr, 10);
+                seenSteam.push_back(sid);
+                const s2r::FriendSnap *fs = find_snap(sid);
+                PeerRowEntry row;
+                row.transport = "steam";
+                row.id = sp.id;
+                row.steam_id = sid;
+                row.name = !sp.alias.empty() ? sp.alias : (fs && !fs->name.empty() ? fs->name : sp.id);
+                row.status = fs ? steam_status_of(*fs) : "saved";
+                row.steam_lobby = fs ? fs->lobby : 0;
+                row.source = fs ? "friend+pinned" : "saved";
+                rows.push_back(std::move(row));
+            }
+            for (const auto &fs : snaps)
+            {
+                if (std::find(seenSteam.begin(), seenSteam.end(), fs.id) != seenSteam.end())
+                    continue;
+                if (!fs.in_this_game && fs.persona_state == 0)
+                    continue;
+                PeerRowEntry row;
+                row.transport = "steam";
+                row.id = std::to_string(static_cast<unsigned long long>(fs.id));
+                row.steam_id = fs.id;
+                row.name = !fs.nick.empty() ? fs.nick : (!fs.name.empty() ? fs.name : row.id);
+                row.status = steam_status_of(fs);
+                row.steam_lobby = fs.lobby;
+                row.source = "friend";
+                rows.push_back(std::move(row));
             }
         }
-        if (toAdd.empty())
-            return "NOLA peers: no valid addresses provided";
-        // Replace untouched default loopback placeholder when adding a non-loopback peer.
-        if (ps.size() == 1 && ps[0] == "127.0.0.1")
+
+        if (wantEos)
         {
-            bool addingLoop = false;
-            for (const auto &a : toAdd)
-                if (a == "127.0.0.1")
-                    addingLoop = true;
-            if (!addingLoop)
+            auto savedEos = parse_id_alias_csv(x0::fs("eospeers", ""));
+            auto snaps = s2r::eos_peer_snaps();
+            const bool pending = s2r::eos_scan_pending();
+            auto find_snap = [&](const std::string &puid) -> const s2r::EosPeerSnap * {
+                for (const auto &es : snaps)
+                    if (es.puid == puid)
+                        return &es;
+                return nullptr;
+            };
+            std::vector<std::string> seenEos;
+            for (const auto &ep : savedEos)
             {
-                std::string ftxt;
-                bool explicitInFile = false;
-                if (x0::read_text(x0::bridge_file(L"flags.txt"), ftxt))
+                std::string norm;
+                s2r::eos_looks_like_puid(ep.id, &norm);
+                std::string key = norm.empty() ? ep.id : norm;
+                seenEos.push_back(key);
+                const s2r::EosPeerSnap *es = find_snap(key);
+                PeerRowEntry row;
+                row.transport = "eos";
+                row.id = key;
+                row.name =
+                    !ep.alias.empty() ? ep.alias : (es && !es->host_name.empty() ? es->host_name : key.substr(0, 8));
+                if (es && es->in_lobby)
                 {
-                    size_t pos = 0;
-                    while (pos < ftxt.size())
-                    {
-                        size_t nl = ftxt.find('\n', pos);
-                        std::string ln = ftxt.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
-                        if (line_key(ln) == "netpeer")
-                        {
-                            explicitInFile = true;
-                            break;
-                        }
-                        if (nl == std::string::npos)
-                            break;
-                        pos = nl + 1;
-                    }
+                    row.status = "HOSTING \"" + es->host_name + "\" (" + std::to_string(es->members) + "/" +
+                                 std::to_string(es->max_members) +
+                                 (es->join_code.empty() ? ")" : (", code " + es->join_code + ")"));
+                    row.eos_code = es->join_code;
                 }
-                if (!explicitInFile)
-                    ps.clear();
+                else if (pending && !es)
+                    row.status = "scanning...";
+                else if (es)
+                    row.status = "offline / solo";
+                else
+                    row.status = "saved (run nola peer scan)";
+                row.source = "saved";
+                rows.push_back(std::move(row));
+            }
+            for (const auto &es : snaps)
+            {
+                if (!es.in_lobby || std::find(seenEos.begin(), seenEos.end(), es.puid) != seenEos.end())
+                    continue;
+                PeerRowEntry row;
+                row.transport = "eos";
+                row.id = es.puid;
+                row.name = !es.host_name.empty() ? es.host_name : es.join_code;
+                row.eos_code = es.join_code;
+                row.status = "HOSTING \"" + es.host_name + "\" (" + std::to_string(es.members) + "/" +
+                             std::to_string(es.max_members) +
+                             (es.join_code.empty() ? ")" : (", code " + es.join_code + ")"));
+                row.source = "probe";
+                rows.push_back(std::move(row));
             }
         }
-        int added = 0;
-        for (const auto &a : toAdd)
+
+        if (wantIp)
         {
-            bool dup = false;
-            for (const auto &x : ps)
-                if (x == a)
+            std::vector<std::string> ips = nola::peers(x0::fs("netpeer", ""));
+            auto lanSnaps = s2m_menu::ip_scan_snaps();
+            auto find_lan = [&](const std::string &ip) -> const s2r::disc::Host * {
+                for (const auto &h : lanSnaps)
                 {
-                    dup = true;
+                    if (h.addr() == ip || (ip.find(':') == std::string::npos && h.ip == ip))
+                        return &h;
+                }
+                return nullptr;
+            };
+            std::vector<std::string> seenAddr;
+            for (const auto &ip : ips)
+            {
+                const s2r::disc::Host *lh = find_lan(ip);
+                PeerRowEntry row;
+                row.transport = "ip";
+                row.id = lh ? lh->addr() : ip;
+                row.name = lh && !lh->name.empty() ? lh->name : ip;
+                if (lh)
+                {
+                    row.status = "HOSTING \"" + lh->name + "\" (" + std::to_string(lh->n) + "/" +
+                                 std::to_string(lh->max) + ", " + std::to_string(static_cast<int>(lh->ms)) + "ms)";
+                    row.source = "saved+lan";
+                    seenAddr.push_back(lh->addr());
+                }
+                else
+                {
+                    row.status = "direct";
+                    row.source = "saved";
+                }
+                rows.push_back(std::move(row));
+            }
+            for (const auto &lh : lanSnaps)
+            {
+                const std::string addr = lh.addr();
+                if (std::find(seenAddr.begin(), seenAddr.end(), addr) != seenAddr.end())
+                    continue;
+                PeerRowEntry row;
+                row.transport = "ip";
+                row.name = !lh.name.empty() ? lh.name : lh.ip;
+                row.id = addr;
+                row.status = "HOSTING \"" + lh.name + "\" (" + std::to_string(lh.n) + "/" + std::to_string(lh.max) +
+                             ", " + std::to_string(static_cast<int>(lh.ms)) + "ms)";
+                row.source = "lan";
+                rows.push_back(std::move(row));
+            }
+        }
+
+        for (size_t i = 0; i < rows.size(); ++i)
+            rows[i].index = static_cast<int>(i + 1);
+        return rows;
+    };
+
+    auto render_rows = [&](const std::vector<PeerRowEntry> &rows, std::string_view scope) -> std::string {
+        {
+            std::lock_guard<std::mutex> g(g_peerTblMu);
+            g_lastPeerTable = rows;
+        }
+        uint64_t sid = s2r::steam_self_id();
+        std::string ep = s2r::eos_puid();
+        std::string ecode = s2r::eos_join_code();
+        std::string hdr = "NOLA peers (self:";
+        if (sid)
+            hdr += " steam=" + std::to_string(static_cast<unsigned long long>(sid));
+        if (!ep.empty())
+            hdr += " eos=" + ep;
+        if (!ecode.empty())
+            hdr += " eos_code=" + ecode;
+        if (!sid && ep.empty())
+            hdr += " ip=" + x0::fs("netpeer", "");
+        hdr += "):";
+        if (rows.empty())
+        {
+            std::string sc = scope.empty() ? "all" : std::string(scope);
+            return hdr + "\n  (none for scope=" + sc + ")" + format_connected_peers();
+        }
+        std::string out = hdr;
+        for (const auto &r : rows)
+        {
+            out += '\n';
+            out += format_peer_row(r.index, r.transport, r.name, r.id, r.status, r.source);
+        }
+        out += format_connected_peers();
+        return out;
+    };
+
+    // Parse optional transport prefix: `nola peer <eos|steam|ip> <action...>`
+    std::string scope;
+    size_t idxArg = 2;
+    if (idxArg < parts.size())
+    {
+        std::string first = lower(parts[idxArg]);
+        if (first == "eos" || first == "steam" || first == "ip")
+        {
+            scope = first;
+            ++idxArg;
+        }
+    }
+
+    std::string act = idxArg < parts.size() ? lower(parts[idxArg]) : "list";
+    // Support `nola peer eos <code|puid>` shorthand
+    std::string codeTmp, puidTmp;
+    if (!scope.empty() && act != "list" && act != "ls" && act != "scan" && act != "join" && act != "add" &&
+        act != "remove" && act != "rm" && act != "del" && act != "delete" && act != "clear" && act != "invite" &&
+        act != "code" && act != "id" && act != "host" && act != "leave" && act != "status" && act != "restart" &&
+        act != "reconnect" && act != "help")
+    {
+        if (scope == "eos" && (s2r::eos_looks_like_join_code(parts[idxArg], &codeTmp) ||
+                               s2r::eos_looks_like_puid(parts[idxArg], &puidTmp)))
+        {
+            if (s2r::eos_join_code_or_puid(parts[idxArg]))
+            {
+                std::lock_guard<std::mutex> g(g_peerTblMu);
+                g_lastJoinTransport = "eos";
+                g_lastJoinTarget = parts[idxArg];
+                return "NOLA peer: joining eos " + parts[idxArg];
+            }
+            return "NOLA peer: EOS not ready or invalid target";
+        }
+        if (scope == "steam" && is_steam_id64(parts[idxArg]))
+        {
+            act = "join";
+            --idxArg; // so parts[idxArg + 1] points to target
+        }
+        if (scope == "ip")
+        {
+            act = "join";
+            --idxArg;
+        }
+    }
+
+    if (act == "help")
+        return nola_help("peer");
+
+    if (act == "list" || act == "ls")
+    {
+        if (idxArg + 1 < parts.size() && scope.empty())
+        {
+            std::string s2 = lower(parts[idxArg + 1]);
+            if (s2 == "eos" || s2 == "steam" || s2 == "ip" || s2 == "all")
+                scope = s2;
+        }
+        return render_rows(build_rows(scope), scope);
+    }
+
+    if (act == "status")
+    {
+        if (scope == "eos")
+            return s2r::eos_status();
+        if (scope == "steam")
+            return s2r::steam_status();
+        return s2m_menu::console("nola status");
+    }
+
+    if (act == "host")
+    {
+        if (scope == "eos")
+        {
+            s2r::Config c = s2r::x0_config();
+            s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, c.listen);
+            std::string code = s2r::eos_join_code();
+            return code.empty() ? "NOLA peer: starting EOS host lobby..."
+                                : ("NOLA peer: EOS hosting code=" + code + " puid=" + s2r::eos_puid());
+        }
+        return s2m_menu::console("nola host");
+    }
+
+    if (act == "leave")
+    {
+        if (scope == "eos")
+        {
+            s2r::eos_leave();
+            return "NOLA peer: left EOS lobby";
+        }
+        return s2m_menu::console("nola off");
+    }
+
+    if (act == "scan")
+    {
+        std::string target = idxArg + 1 < parts.size() ? parts[idxArg + 1] : "";
+        std::string tLow = lower(target);
+        if (scope.empty() && (tLow == "eos" || tLow == "steam" || tLow == "ip" || tLow == "all"))
+        {
+            scope = tLow;
+            target.clear();
+        }
+        std::string probedCode;
+        if (s2r::eos_looks_like_join_code(target, &probedCode))
+        {
+            bool ok = s2r::eos_probe_code(probedCode);
+            return ok ? ("NOLA peer scan started (eos code=" + probedCode +
+                         "); run 'nola peer list' in ~1s to view results.")
+                      : "NOLA peer scan: failed to start EOS probe (missing credentials?)";
+        }
+        const bool doSteam = scope.empty() || scope == "all" || scope == "steam";
+        const bool doEos = scope.empty() || scope == "all" || scope == "eos";
+        const bool doIp = scope.empty() || scope == "all" || scope == "ip";
+        if (doSteam)
+            s2r::steam_refresh_friends();
+        if (doEos)
+        {
+            auto eosSaved = parse_id_alias_csv(x0::fs("eospeers", ""));
+            std::vector<std::pair<std::string, std::string>> pairs;
+            if (!target.empty() && s2r::eos_looks_like_puid(target, &puidTmp))
+                pairs.emplace_back(puidTmp, "");
+            for (const auto &sp : eosSaved)
+                pairs.emplace_back(sp.id, sp.alias);
+            if (!pairs.empty())
+                s2r::eos_scan(pairs);
+        }
+        if (doIp)
+            s2m_menu::console(target.empty() ? "nola scan" : ("nola scan " + target));
+        return "NOLA peer scan started (" + (scope.empty() ? std::string("all") : scope) +
+               "); run 'nola peer list' in ~1s to view results.";
+    }
+
+    if (act == "code")
+    {
+        bool copy = idxArg + 1 < parts.size() && lower(parts[idxArg + 1]) == "copy";
+        if (!s2r::eos_hosting())
+        {
+            s2r::Config c = s2r::x0_config();
+            s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, c.listen);
+        }
+        std::string code = s2r::eos_join_code();
+        if (code.empty())
+            return "NOLA peer code: starting EOS host lobby (check 'nola peer code' in ~1s or ensure eos.ini "
+                   "credentials exist)";
+        if (copy)
+            copy_clip_text(code);
+        return "NOLA eos code=" + code + (copy ? " (copied)" : "");
+    }
+
+    if (act == "id")
+    {
+        bool copy = false;
+        std::string which = scope;
+        for (size_t i = idxArg + 1; i < parts.size(); ++i)
+        {
+            std::string a = lower(parts[i]);
+            if (a == "copy")
+                copy = true;
+            else if (a == "eos" || a == "steam")
+                which = a;
+        }
+        uint64_t sid = s2r::steam_self_id();
+        std::string ep = s2r::eos_puid();
+        if (which == "eos" && ep.empty())
+        {
+            s2r::eos_ensure_started();
+            ep = s2r::eos_puid();
+        }
+        std::string out = "NOLA id:";
+        if (which != "eos")
+            out += " steam=" + (sid ? std::to_string(static_cast<unsigned long long>(sid)) : "off");
+        if (which != "steam")
+            out += " eos=" + (ep.empty() ? "off" : ep);
+        if (copy)
+        {
+            std::string cval =
+                (which == "eos" || (!sid && !ep.empty())) ? ep : std::to_string(static_cast<unsigned long long>(sid));
+            if (!cval.empty() && copy_clip_text(cval))
+                out += " (copied)";
+        }
+        return out;
+    }
+
+    if (act == "invite")
+    {
+        std::string target = idxArg + 1 < parts.size() ? parts[idxArg + 1] : "";
+        if (target.empty())
+        {
+            if (scope == "eos" || (!s2r::steam_is_hosting() && s2r::eos_hosting()))
+            {
+                s2r::eos_copy_code_toast();
+                std::string c = s2r::eos_join_code();
+                return c.empty() ? "NOLA peer invite: no active EOS lobby" : ("NOLA peer invite: copied EOS code " + c);
+            }
+            s2r::steam_invite();
+            return "NOLA peer invite: overlay dialog queued";
+        }
+        uint64_t targetSid = 0;
+        if (is_all_digits(target) && !is_steam_id64(target))
+        {
+            long long n = std::atoll(target.c_str());
+            std::lock_guard<std::mutex> g(g_peerTblMu);
+            if (n >= 1 && static_cast<size_t>(n) <= g_lastPeerTable.size())
+                targetSid = g_lastPeerTable[static_cast<size_t>(n - 1)].steam_id;
+        }
+        else if (is_steam_id64(target))
+        {
+            targetSid = std::strtoull(target.c_str(), nullptr, 10);
+        }
+        else
+        {
+            std::string tl = lower(target);
+            for (const auto &fs : s2r::steam_friend_snaps())
+            {
+                if (lower(fs.name) == tl || lower(fs.nick) == tl)
+                {
+                    targetSid = fs.id;
                     break;
                 }
-            if (!dup)
+            }
+            if (!targetSid)
             {
-                ps.push_back(a);
-                ++added;
+                for (const auto &sp : parse_id_alias_csv(x0::fs("steampeers", "")))
+                    if (lower(sp.alias) == tl)
+                        targetSid = std::strtoull(sp.id.c_str(), nullptr, 10);
             }
         }
-        if (added == 0)
-            return "NOLA peers: already listed\n" + format_peer_list(ps);
-        return save_peers(ps, "NOLA peers: added " + std::to_string(added));
+        if (!targetSid)
+            return "NOLA peer invite: Steam friend '" + target + "' not found";
+        return s2r::steam_invite_user(targetSid) ? ("NOLA peer invite: sent Steam invite to " +
+                                                    std::to_string(static_cast<unsigned long long>(targetSid)))
+                                                 : "NOLA peer invite: not currently hosting on Steam";
+    }
+
+    if (act == "add")
+    {
+        if (idxArg + 1 >= parts.size())
+            return "NOLA peer: usage: nola peer add [eos|steam|ip] <id|ip|@slot> [alias]";
+        size_t aIdx = idxArg + 1;
+        std::string tr = scope;
+        if (tr.empty())
+        {
+            std::string firstLow = lower(parts[aIdx]);
+            if ((firstLow == "eos" || firstLow == "steam" || firstLow == "ip") && aIdx + 1 < parts.size())
+            {
+                tr = firstLow;
+                ++aIdx;
+            }
+        }
+        std::string target = parts[aIdx];
+        std::string alias = (aIdx + 1 < parts.size()) ? parts[aIdx + 1] : "";
+        if (!alias.empty() && !valid_alias_text(alias))
+            return "NOLA peer add: invalid or reserved alias '" + alias + "'";
+
+        const bool isSlotRef =
+            (target.size() >= 2 && (target[0] == '@' || target[0] == '#') && is_all_digits(target.substr(1))) ||
+            (is_all_digits(target) && !is_steam_id64(target));
+        if (isSlotRef)
+        {
+            const std::string numStr = (target[0] == '@' || target[0] == '#') ? target.substr(1) : target;
+            long long slot = std::atoll(numStr.c_str());
+            PeerRowEntry picked;
+            bool ok = false;
+            {
+                std::lock_guard<std::mutex> g(g_peerTblMu);
+                if (slot >= 1 && static_cast<size_t>(slot) <= g_lastPeerTable.size())
+                {
+                    picked = g_lastPeerTable[static_cast<size_t>(slot - 1)];
+                    ok = true;
+                }
+            }
+            if (!ok)
+                return "NOLA peer add: slot " + target + " not found (run 'nola peer list' first)";
+            tr = picked.transport;
+            target = picked.id;
+            if (tr == "ip" && !alias.empty())
+                return "NOLA peer add: aliases are not supported for ip rows";
+            if (tr != "ip" && alias.empty())
+                alias = sanitize_alias_text(picked.name);
+        }
+
+        std::string normPuid;
+        if (tr.empty())
+        {
+            if (s2r::eos_looks_like_puid(target, &normPuid))
+                tr = "eos";
+            else if (is_steam_id64(target))
+                tr = "steam";
+            else
+                tr = "ip";
+        }
+        if (tr == "ip" && !alias.empty())
+            return "NOLA peer add: aliases are not supported for ip rows";
+        if (tr == "eos")
+        {
+            if (!s2r::eos_looks_like_puid(target, &normPuid))
+                return "NOLA peer add: expected 32-hex EOS ProductUserId";
+            auto cur = parse_id_alias_csv(x0::fs("eospeers", ""));
+            bool updated = false;
+            for (auto &e : cur)
+            {
+                if (lower(e.id) == normPuid)
+                {
+                    e.alias = alias;
+                    updated = true;
+                }
+            }
+            if (!updated)
+                cur.push_back({normPuid, alias});
+            std::string err;
+            bool ok = save_flag_list("eospeers", join_id_alias_csv(cur), err);
+            return (ok ? "NOLA peer: saved eos " + normPuid : "save error: " + err) + "\n" +
+                   render_rows(build_rows(""), "");
+        }
+        if (tr == "steam")
+        {
+            if (!is_steam_id64(target))
+                return "NOLA peer add: expected 17-digit SteamID64";
+            auto cur = parse_id_alias_csv(x0::fs("steampeers", ""));
+            bool updated = false;
+            for (auto &e : cur)
+            {
+                if (e.id == target)
+                {
+                    e.alias = alias;
+                    updated = true;
+                }
+            }
+            if (!updated)
+                cur.push_back({target, alias});
+            std::string err;
+            bool ok = save_flag_list("steampeers", join_id_alias_csv(cur), err);
+            return (ok ? "NOLA peer: saved steam " + target : "save error: " + err) + "\n" +
+                   render_rows(build_rows(""), "");
+        }
+        // Direct IP peer (`netpeer`)
+        if (!valid_peer_addr(target))
+            return "NOLA peer: invalid IP/host '" + target + "'";
+        auto cur = nola::peers(x0::fs("netpeer", ""));
+        if (cur.size() == 1 && cur[0] == "127.0.0.1" && target != "127.0.0.1")
+            cur.clear();
+        if (std::find(cur.begin(), cur.end(), target) == cur.end())
+            cur.push_back(target);
+        std::string err;
+        bool ok = save_flag_list("netpeer", join_peers_csv(cur), err);
+        return (ok ? "NOLA peer: saved ip " + target : "save error: " + err) + "\n" + render_rows(build_rows(""), "");
     }
 
     if (act == "remove" || act == "rm" || act == "del" || act == "delete")
     {
-        if (parts.size() < 4)
-            return "NOLA peers: usage: nola peers remove <index|addr>";
-        const std::string &arg = parts[3];
-        bool allDigits = !arg.empty();
-        for (unsigned char c : arg)
-            if (!std::isdigit(c))
-                allDigits = false;
-        size_t idx = std::string::npos;
-        if (allDigits)
+        if (idxArg + 1 >= parts.size())
+            return "NOLA peer: usage: nola peer remove <#|alias|id|ip>";
+        const std::string &arg = parts[idxArg + 1];
+        std::string matchTr = scope, matchId = arg;
+        if (is_all_digits(arg) && !is_steam_id64(arg))
         {
             long long n = std::atoll(arg.c_str());
-            if (n >= 1 && (size_t)n <= ps.size())
-                idx = (size_t)(n - 1);
+            std::lock_guard<std::mutex> g(g_peerTblMu);
+            if (n >= 1 && static_cast<size_t>(n) <= g_lastPeerTable.size())
+            {
+                matchTr = g_lastPeerTable[static_cast<size_t>(n - 1)].transport;
+                matchId = g_lastPeerTable[static_cast<size_t>(n - 1)].id;
+            }
             else
-                return "NOLA peers: index " + arg + " out of range (1.." + std::to_string(ps.size()) + ")";
-        }
-        else
-        {
-            for (size_t i = 0; i < ps.size(); ++i)
-                if (ps[i] == arg)
+            {
+                auto ips = nola::peers(x0::fs("netpeer", ""));
+                if (n >= 1 && static_cast<size_t>(n) <= ips.size())
                 {
-                    idx = i;
-                    break;
+                    matchTr = "ip";
+                    matchId = ips[static_cast<size_t>(n - 1)];
                 }
-            if (idx == std::string::npos)
-                return "NOLA peers: '" + arg + "' not found\n" + format_peer_list(ps);
+                else
+                    return "NOLA peer remove: index " + arg + " out of range";
+            }
         }
-        std::string gone = ps[idx];
-        ps.erase(ps.begin() + (std::ptrdiff_t)idx);
-        return save_peers(ps, "NOLA peers: removed " + gone);
+        std::string ml = lower(matchId);
+        bool removed = false;
+        std::string err;
+        if (matchTr.empty() || matchTr == "eos")
+        {
+            auto cur = parse_id_alias_csv(x0::fs("eospeers", ""));
+            size_t before = cur.size();
+            cur.erase(std::remove_if(cur.begin(), cur.end(),
+                                     [&](const SavedIdAlias &e) { return lower(e.id) == ml || lower(e.alias) == ml; }),
+                      cur.end());
+            if (cur.size() != before)
+            {
+                save_flag_list("eospeers", join_id_alias_csv(cur), err);
+                removed = true;
+            }
+        }
+        if (matchTr.empty() || matchTr == "steam")
+        {
+            auto cur = parse_id_alias_csv(x0::fs("steampeers", ""));
+            size_t before = cur.size();
+            cur.erase(std::remove_if(cur.begin(), cur.end(),
+                                     [&](const SavedIdAlias &e) { return e.id == matchId || lower(e.alias) == ml; }),
+                      cur.end());
+            if (cur.size() != before)
+            {
+                save_flag_list("steampeers", join_id_alias_csv(cur), err);
+                removed = true;
+            }
+        }
+        if (matchTr.empty() || matchTr == "ip")
+        {
+            auto cur = nola::peers(x0::fs("netpeer", ""));
+            size_t before = cur.size();
+            cur.erase(std::remove(cur.begin(), cur.end(), matchId), cur.end());
+            if (cur.size() != before)
+            {
+                save_flag_list("netpeer", join_peers_csv(cur), err);
+                removed = true;
+            }
+        }
+        if (!removed)
+            return "NOLA peer remove: '" + arg + "' not found";
+        return "NOLA peer: removed " + matchId + "\n" + render_rows(build_rows(scope), scope);
     }
 
     if (act == "clear")
     {
-        if (ps.empty())
-            return "NOLA peers: already empty";
-        ps.clear();
-        return save_peers(ps, "NOLA peers: cleared");
+        std::string which = !scope.empty() ? scope : (idxArg + 1 < parts.size() ? lower(parts[idxArg + 1]) : "");
+        if (which != "eos" && which != "steam" && which != "ip" && which != "all")
+            return "NOLA peer clear: specify scope <eos|steam|ip|all>";
+        std::string err;
+        if (which == "eos" || which == "all")
+            save_flag_list("eospeers", "", err);
+        if (which == "steam" || which == "all")
+            save_flag_list("steampeers", "", err);
+        if (which == "ip" || which == "all")
+            save_flag_list("netpeer", "", err);
+        return "NOLA peer: cleared " + which + "\n" + render_rows(build_rows(""), "");
     }
 
     if (act == "join")
     {
-        if (parts.size() < 4)
-            return "NOLA peers: usage: nola peers join <index>";
-        const std::string &arg = parts[3];
-        bool allDigits = !arg.empty();
-        for (unsigned char c : arg)
-            if (!std::isdigit(c))
-                allDigits = false;
-        if (!allDigits)
-            return "NOLA peers: expected 1-based index (e.g. nola peers join 1)";
-        long long n = std::atoll(arg.c_str());
-        if (n < 1 || (size_t)n > ps.size())
-            return "NOLA peers: index " + arg + " out of range (1.." + std::to_string(ps.size()) + ")";
-        return s2m_menu::console("nola join " + ps[(size_t)(n - 1)]);
+        if (idxArg + 1 >= parts.size())
+            return s2m_menu::console("nola join");
+        const std::string &target = parts[idxArg + 1];
+        // 1. Latched [#] index (fallback to netpeer 1-based index if table empty)
+        if (is_all_digits(target) && !is_steam_id64(target))
+        {
+            long long n = std::atoll(target.c_str());
+            PeerRowEntry picked;
+            bool ok = false;
+            {
+                std::lock_guard<std::mutex> g(g_peerTblMu);
+                if (n >= 1 && static_cast<size_t>(n) <= g_lastPeerTable.size())
+                {
+                    picked = g_lastPeerTable[static_cast<size_t>(n - 1)];
+                    ok = true;
+                }
+            }
+            if (!ok)
+            {
+                auto ips = nola::peers(x0::fs("netpeer", ""));
+                if (n >= 1 && static_cast<size_t>(n) <= ips.size())
+                {
+                    picked.index = static_cast<int>(n);
+                    picked.transport = "ip";
+                    picked.id = ips[static_cast<size_t>(n - 1)];
+                    picked.name = picked.id;
+                    ok = true;
+                }
+            }
+            if (!ok)
+                return "NOLA peer join: index " + target + " out of range (run nola peer list)";
+            if (picked.transport == "eos")
+            {
+                std::string t = !picked.eos_code.empty() ? picked.eos_code : picked.id;
+                if (s2r::eos_join_code_or_puid(t))
+                {
+                    std::lock_guard<std::mutex> g(g_peerTblMu);
+                    g_lastJoinTransport = "eos";
+                    g_lastJoinTarget = t;
+                    return "joining [" + std::to_string(picked.index) + "] eos " + picked.name + " (" + t + ")";
+                }
+                return "NOLA peer join: failed to join EOS peer";
+            }
+            if (picked.transport == "steam")
+            {
+                if (picked.steam_lobby)
+                {
+                    {
+                        std::lock_guard<std::mutex> g(g_peerTblMu);
+                        g_lastJoinTransport = "steam";
+                        g_lastJoinTarget = std::to_string(static_cast<unsigned long long>(picked.steam_lobby));
+                    }
+                    s2r::steam_join(picked.steam_lobby);
+                    return "joining [" + std::to_string(picked.index) + "] steam " + picked.name;
+                }
+                return "NOLA peer join: [" + std::to_string(picked.index) + "] steam " + picked.name +
+                       " is not currently hosting";
+            }
+            {
+                std::lock_guard<std::mutex> g(g_peerTblMu);
+                g_lastJoinTransport = "ip";
+                g_lastJoinTarget = picked.id;
+            }
+            return "joining [" + std::to_string(picked.index) + "] ip " + picked.id + "\n" +
+                   s2m_menu::console("nola join " + picked.id);
+        }
+        // 2. 6-char EOS Join Code or 32-hex EOS PUID
+        if (s2r::eos_looks_like_join_code(target, &codeTmp) || s2r::eos_looks_like_puid(target, &puidTmp))
+        {
+            if (s2r::eos_join_code_or_puid(target))
+            {
+                std::lock_guard<std::mutex> g(g_peerTblMu);
+                g_lastJoinTransport = "eos";
+                g_lastJoinTarget = target;
+                return "NOLA peer: joining eos " + target;
+            }
+            return "NOLA peer: EOS not ready or invalid target";
+        }
+        // 3. 17-digit SteamID64
+        if (is_steam_id64(target))
+        {
+            uint64_t sid = std::strtoull(target.c_str(), nullptr, 10);
+            for (const auto &fs : s2r::steam_friend_snaps())
+            {
+                if (fs.id == sid && fs.lobby)
+                {
+                    {
+                        std::lock_guard<std::mutex> g(g_peerTblMu);
+                        g_lastJoinTransport = "steam";
+                        g_lastJoinTarget = std::to_string(static_cast<unsigned long long>(fs.lobby));
+                    }
+                    s2r::steam_join(fs.lobby);
+                    return "NOLA peer: joining steam " + fs.name;
+                }
+            }
+            return "NOLA peer: Steam user " + target + " is not in an active NOLA lobby";
+        }
+        // 4. Saved alias or friend name match across eos/steam
+        std::string tl = lower(target);
+        for (const auto &ep : parse_id_alias_csv(x0::fs("eospeers", "")))
+        {
+            if (lower(ep.alias) == tl)
+            {
+                if (s2r::eos_join_code_or_puid(ep.id))
+                {
+                    std::lock_guard<std::mutex> g(g_peerTblMu);
+                    g_lastJoinTransport = "eos";
+                    g_lastJoinTarget = ep.id;
+                    return "NOLA peer: joining eos " + ep.alias;
+                }
+                return "NOLA peer: EOS not ready";
+            }
+        }
+        for (const auto &fs : s2r::steam_friend_snaps())
+        {
+            if ((lower(fs.name) == tl || lower(fs.nick) == tl) && fs.lobby)
+            {
+                {
+                    std::lock_guard<std::mutex> g(g_peerTblMu);
+                    g_lastJoinTransport = "steam";
+                    g_lastJoinTarget = std::to_string(static_cast<unsigned long long>(fs.lobby));
+                }
+                s2r::steam_join(fs.lobby);
+                return "NOLA peer: joining steam " + fs.name;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> g(g_peerTblMu);
+            g_lastJoinTransport = "ip";
+            g_lastJoinTarget = target;
+        }
+        return s2m_menu::console("nola join " + target);
     }
 
-    return "NOLA peers: unknown action '" + parts[2] + "'\n" + nola_help("peers");
+    if (act == "restart")
+    {
+        std::string which = scope;
+        bool force = false;
+        for (size_t i = idxArg + 1; i < parts.size(); ++i)
+        {
+            std::string a = lower(parts[i]);
+            if (a == "force")
+                force = true;
+            else if (a == "steam" || a == "eos" || a == "all")
+                which = a;
+            else
+                return "NOLA peer restart: usage: nola peer restart [steam|eos] [force]";
+        }
+        const bool inSession = probe_session_state().in_session;
+        if (inSession && !force)
+            return "NOLA peer restart: active co-op session; run 'nola leave' first (or pass 'force')";
+        if (inSession && force)
+        {
+            s2m_menu::console("nola off");
+            if (s2r::eos_running())
+                s2r::eos_leave();
+        }
+        if (which.empty())
+            which = (s2r::eos_running() && s2r::steam_self_id() == 0) ? "eos" : "steam";
+        std::string out = "NOLA peer restart (" + which + "):";
+        if (which == "steam" || which == "all")
+        {
+            s2r::steam_restart();
+            out += "\n  steam: " + s2r::steam_status();
+        }
+        if (which == "eos" || which == "all")
+        {
+            bool ok = s2r::eos_restart();
+            out += "\n  eos: " + std::string(ok ? "ok " : "err ") + s2r::eos_status();
+        }
+        return out;
+    }
+
+    if (act == "reconnect")
+    {
+        uint64_t steamLobby = 0;
+        const SessionDecision sd = probe_session_state(&steamLobby);
+        const bool isHost = sd.is_host;
+        const bool isJoin = sd.is_join;
+        if (!sd.in_session || (!isHost && !isJoin))
+            return "NOLA peer reconnect: not currently in a co-op session";
+
+        const bool wasSteamHost = isHost && s2r::steam_is_hosting();
+        const bool wasEosHost = isHost && s2r::eos_hosting();
+        const std::string ipPeer = s2r::x0_session_peer();
+        std::string lastTr, lastTarget;
+        {
+            std::lock_guard<std::mutex> g(g_peerTblMu);
+            lastTr = g_lastJoinTransport;
+            lastTarget = g_lastJoinTarget;
+        }
+        const bool wasSteamJoin = isJoin && (steamLobby != 0 || lastTr == "steam");
+        const bool wasEosJoin = isJoin && !wasSteamJoin && (lastTr == "eos" && !lastTarget.empty());
+        const char *trName = (wasEosHost || wasEosJoin) ? "eos" : ((wasSteamHost || wasSteamJoin) ? "steam" : "ip");
+
+        s2m_menu::console("nola off");
+        if (wasEosHost || wasEosJoin)
+            s2r::eos_leave();
+        if (wasSteamHost || wasSteamJoin)
+            s2r::steam_restart();
+        else if (wasEosHost || wasEosJoin)
+            s2r::eos_restart();
+
+        const uint64_t gen = g_reconnectGen.fetch_add(1, std::memory_order_relaxed) + 1;
+        x0::after(x0::Mod::session, 0.25,
+                  [gen, isHost, wasEosHost, wasSteamJoin, wasEosJoin, steamLobby, ipPeer, lastTarget] {
+                      if (g_reconnectGen.load(std::memory_order_relaxed) != gen)
+                          return;
+                      if (isHost)
+                      {
+                          s2m_menu::console("nola host");
+                          if (wasEosHost)
+                          {
+                              s2r::Config c = s2r::x0_config();
+                              s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, c.listen);
+                          }
+                          return;
+                      }
+                      if (wasSteamJoin && steamLobby != 0)
+                          s2r::steam_join(steamLobby);
+                      else if (wasEosJoin && !lastTarget.empty())
+                          s2r::eos_join_code_or_puid(lastTarget);
+                      else if (!ipPeer.empty() && ipPeer.rfind("127.0.0.1:", 0) != 0)
+                          s2m_menu::console("nola join " + ipPeer);
+                      else if (!lastTarget.empty())
+                          peers_command({"nola", "peer", "join", lastTarget});
+                      else
+                          s2m_menu::console("nola join");
+                  });
+        return std::string("NOLA peer reconnect: captured ") + (isHost ? "host" : "client") + " (" + trName +
+               "); leaving, restarting transport, and reconnecting...";
+    }
+
+    return "NOLA peer: unknown action '" + parts[idxArg] + "'\n" + nola_help("peer");
+}
+
+std::string status_command(const std::vector<std::string> &parts)
+{
+    const std::string sub = parts.size() >= 3 ? lower(parts[2]) : "";
+    if (sub == "mods")
+        return s2m_session::mod_status();
+    if (sub == "net")
+        return "NOLA status net:\n" + x0::in::perf_report("net") + "\n  x0: " + x0::in::status_text("x0");
+    if (sub == "save")
+    {
+        std::string s = x0::in::status_text("save");
+        return s.empty() ? "NOLA status save: (none)" : ("NOLA status save:\n  " + s);
+    }
+    if (!sub.empty() && sub != "all")
+    {
+        std::string s = x0::in::status_text(sub);
+        return s.empty() ? ("NOLA status: unknown module '" + sub + "'") : ("NOLA status " + sub + ":\n" + s);
+    }
+
+    const std::string wire = s2r::x0_wire_ver();
+    const char *sdk = s2r::steam_self_id() != 0 ? "steam" : (s2r::eos_running() ? "eos" : "ip");
+    const uint32_t hotGen = s2r::x0_hot_epoch();
+    const std::string pakSig = x0::in::overlay_pak_sig();
+    const x0::CoopMode cm = x0::coop_mode();
+    const char *modeStr = cm == x0::CoopMode::host ? "host" : (cm == x0::CoopMode::join ? "join" : "solo");
+    const std::string name = s2m_session::local_name();
+    const std::string diff = x0::fs("difficulty", "Medium");
+    const char *storeStr = x0::save_store() == x0::SaveStore::coop ? "coop" : "normal";
+    std::string saveLine = x0::in::status_text("save");
+    if (saveLine.size() > 110)
+        saveLine.resize(110);
+    char clk[256] = {};
+    s2m_session_clock_state(clk, static_cast<int>(sizeof clk));
+    const std::string peerAddr = s2r::x0_session_peer();
+
+    std::string out = "NOLA status: wire=" + (wire.empty() ? std::string("-") : wire) + " sdk=" + sdk +
+                      " hot_gen=" + std::to_string(hotGen) +
+                      " pak_sig=" + (pakSig.empty() ? std::string("none") : pakSig);
+    out += "\n  mode=" + std::string(modeStr) + " role=" + x0::role() + " pid=" + std::to_string(x0::my_pid()) +
+           " name=" + lf_q(name) + " diff=" + diff;
+    out += "\n  save: store=" + std::string(storeStr) + (saveLine.empty() ? "" : (" " + saveLine));
+    out += "\n  net: peer=" + (peerAddr.empty() ? std::string("-") : peerAddr) +
+           (clk[0] ? (std::string(" clk=") + clk) : "");
+
+    x0::Vec3 lp{};
+    bool hasLp = false;
+    if (x0::Ref pw = local_pawn_ref(); pw.valid() && x0::call_v(pw, L"K2_GetActorLocation", lp))
+        hasLp = true;
+
+    int n = x0::hub() ? x0::views() : 1;
+    int shown = 0;
+    for (int v = 0; v < n && shown < 4; ++v)
+    {
+        const x0::Peer &p = x0::peer(v);
+        const x0::Snap &s = x0::remote(v);
+        if (p.state == x0::Peer::none && !s.ok)
+            continue;
+        int pid = x0::view_pid(v);
+        if (pid < 0)
+            pid = p.pid;
+        const char *st = p.state == x0::Peer::up ? "up" : (p.state == x0::Peer::silent ? "silent" : "none");
+        const std::string pnm = s2m_session::peer_name(v);
+        char distBuf[32] = "-";
+        if (hasLp && s.ok && s.has_pos)
+        {
+            double dm =
+                std::sqrt((s.x - lp.x) * (s.x - lp.x) + (s.y - lp.y) * (s.y - lp.y) + (s.z - lp.z) * (s.z - lp.z)) /
+                100.0;
+            std::snprintf(distBuf, sizeof distBuf, "%.1fm", dm);
+        }
+        char row[256];
+        std::snprintf(row, sizeof row, "\n  peer[%d]: pid=%d role=%s name=%s state=%s dist=%s mod=%s", v, pid,
+                      p.role.empty() ? (pid == 0 ? "host" : "client") : p.role.c_str(),
+                      pnm.empty() ? "-" : lf_q(pnm).c_str(), st, distBuf, p.mod.empty() ? "-" : p.mod.c_str());
+        out += row;
+        ++shown;
+    }
+    if (shown == 0)
+        out += "\n  peers: none";
+
+    if (sub == "all")
+    {
+        std::string allMods = x0::in::status_text("");
+        if (!allMods.empty())
+            out += "\n--- modules ---\n" + allMods;
+        out += "\n--- mods ---\n" + s2m_session::mod_status();
+    }
+    return out;
 }
 
 std::string debug_command(const std::vector<std::string> &parts)
@@ -1447,42 +2481,41 @@ std::string debug_command(const std::vector<std::string> &parts)
         return b;
     }
 
-    if (act == "peers")
+    if (act == "fr" || act == "census" || act == "inv" || act == "savestore")
     {
-        auto rows = list_peers();
-        if (rows.empty())
-            return "NOLA debug peers: none connected";
-        x0::Vec3 lp{};
-        bool hasLp = false;
-        x0::Ref pw = local_pawn();
-        if (pw && x0::call_v(pw, L"K2_GetActorLocation", lp))
-            hasLp = true;
-        std::string out = "NOLA debug peers (" + std::to_string(rows.size()) + "):";
-        for (const auto &r : rows)
-        {
-            const char *st = r.state == x0::Peer::up ? "up" : (r.state == x0::Peer::silent ? "silent" : "none");
-            char b[280];
-            if (r.hasPos && hasLp)
-            {
-                double dm =
-                    std::sqrt((r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y) + (r.z - lp.z) * (r.z - lp.z)) /
-                    100.0;
-                std::snprintf(b, sizeof b,
-                              "\n  pid=%d view=%d role=%s sid=%s state=%s live=%d pos=%.0f,%.0f,%.0f dist=%.1fm", r.pid,
-                              r.view, r.role.c_str(), r.sid.empty() ? "-" : r.sid.c_str(), st, r.live ? 1 : 0, r.x, r.y,
-                              r.z, dm);
-            }
-            else if (r.hasPos)
-                std::snprintf(b, sizeof b, "\n  pid=%d view=%d role=%s sid=%s state=%s live=%d pos=%.0f,%.0f,%.0f",
-                              r.pid, r.view, r.role.c_str(), r.sid.empty() ? "-" : r.sid.c_str(), st, r.live ? 1 : 0,
-                              r.x, r.y, r.z);
-            else
-                std::snprintf(b, sizeof b, "\n  pid=%d view=%d role=%s sid=%s state=%s live=%d pos=-", r.pid, r.view,
-                              r.role.c_str(), r.sid.empty() ? "-" : r.sid.c_str(), st, r.live ? 1 : 0);
-            out += b;
-        }
-        return out;
+        std::vector<std::string> args = {act};
+        args.insert(args.end(), parts.begin() + 3, parts.end());
+        return x0::in::cmd_run_args(args);
     }
+
+    if (act == "clock")
+    {
+        s2m_session_clock_ping();
+        char b[1024] = {};
+        s2m_session_clock_state(b, static_cast<int>(sizeof b));
+        return std::string("NOLA clock:\n  ") + b;
+    }
+
+    if (act == "unstick")
+    {
+        const std::string what = parts.size() >= 4 ? lower(parts[3]) : "";
+        if (what == "emission" || what == "em")
+        {
+            bool ok = s2m_session_em_resume_manual();
+            return std::string("NOLA debug unstick emission: ok=") + (ok ? "true" : "false");
+        }
+        if (what == "vault")
+        {
+            if (!x0::is_client())
+                return "NOLA debug unstick vault: client-only";
+            s2m_vault::client_push_now("console");
+            return "NOLA debug unstick vault: client inventory push queued";
+        }
+        return "NOLA debug unstick: usage: nola debug unstick <emission|vault>";
+    }
+
+    if (act == "peers")
+        return status_command({"nola", "status"});
 
     if (act == "vault")
     {
@@ -1618,28 +2651,41 @@ std::string debug_command(const std::vector<std::string> &parts)
         return out;
     }
 
-    if (act == "tptohost")
+    if (act == "tp" || act == "tptohost")
     {
-        if (x0::is_host())
-            return "NOLA debug tptohost: you are the host";
-        auto rows = list_peers();
-        const PeerRow *host = nullptr;
-        for (const auto &r : rows)
-            if (r.pid == 0 || lower(r.role) == "host")
-            {
-                host = &r;
-                break;
-            }
-        if (!host && !rows.empty())
-            host = &rows[0];
-        if (!host || host->state != x0::Peer::up)
-            return "NOLA debug tptohost: host not connected";
-        if (!host->hasPos)
-            return "NOLA debug tptohost: host position not available yet";
-        return tp_to(host->x, host->y, host->z, host->yaw, "host");
+        const std::string tpArg = (act == "tp" && parts.size() >= 4) ? parts[3] : std::string();
+        const std::string tpLow = lower(tpArg);
+        if (act == "tptohost" || tpLow == "host")
+        {
+            if (x0::is_host())
+                return "NOLA debug tp: you are the host";
+            auto rows = list_peers();
+            const PeerRow *host = nullptr;
+            for (const auto &r : rows)
+                if (r.pid == 0 || lower(r.role) == "host")
+                {
+                    host = &r;
+                    break;
+                }
+            if (!host && !rows.empty())
+                host = &rows[0];
+            if (!host || host->state != x0::Peer::up)
+                return "NOLA debug tp: host not connected";
+            if (!host->hasPos)
+                return "NOLA debug tp: host position not available yet";
+            return tp_to(host->x, host->y, host->z, host->yaw, "host");
+        }
+        if (tpLow != "me")
+        {
+            std::vector<std::string> fwd = {"nola", "debug", "tpto"};
+            if (!tpArg.empty())
+                fwd.push_back(tpArg);
+            return debug_command(fwd);
+        }
+        // tp me -> fall through to tphosttome logic below
     }
 
-    if (act == "tphosttome")
+    if (act == "tphosttome" || (act == "tp" && parts.size() >= 4 && lower(parts[3]) == "me"))
     {
         if (!x0::is_client())
             return "NOLA debug tphosttome: tphosttome is client-only";
@@ -1749,6 +2795,31 @@ std::string debug_command(const std::vector<std::string> &parts)
             }
             if (!pick)
             {
+                // Exact or prefix match on peer display name
+                for (const auto &r : rows)
+                {
+                    const std::string pnm = lower(s2m_session::peer_name(r.view));
+                    if (!pnm.empty() && pnm == tl)
+                    {
+                        pick = &r;
+                        break;
+                    }
+                }
+            }
+            if (!pick)
+            {
+                for (const auto &r : rows)
+                {
+                    const std::string pnm = lower(s2m_session::peer_name(r.view));
+                    if (!pnm.empty() && pnm.rfind(tl, 0) == 0)
+                    {
+                        pick = &r;
+                        break;
+                    }
+                }
+            }
+            if (!pick)
+            {
                 // Exact or prefix match on peer SID
                 for (const auto &r : rows)
                     if (!r.sid.empty() && lower(r.sid) == tl)
@@ -1796,7 +2867,7 @@ void dbg_init()
     x0::own_tag_view(x0::Mod::x0, "DA", [](int v) { return dbg_host_out(v); });
     x0::on_tag_view(x0::Mod::x0, "DC", [](std::string_view val, const x0::Snap &, int v) { dbg_host_rx(v, val); });
     x0::on_tag(x0::Mod::x0, "DA", [](std::string_view val, const x0::Snap &) { dbg_client_rx(val); });
-    x0::every(x0::Mod::x0, "dbgremTick", x0::Rate::t100, [] { dbg_tick(); });
+    x0::every(x0::Mod::x0, "dbgremTick", x0::Rate::t250, [] { dbg_tick(); });
     x0::on_role(x0::Mod::x0, [](const std::string &, const std::string &) { dbg_reset(); });
 }
 
@@ -1810,6 +2881,7 @@ void console_init()
     std::string err;
     x0::in::sync_log_flags();
     s2m_console::dbg_init();
+    x0::in::console_handle_fn() = &s2m_console::handle;
     try
     {
         x0::hot::cb(RC::Unreal::Hook::RegisterProcessConsoleExecCallback(

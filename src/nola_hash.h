@@ -6,9 +6,25 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
 
 namespace nola::hash
 {
@@ -167,5 +183,67 @@ inline std::string hex64(uint64_t v)
     char b[17];
     std::snprintf(b, sizeof b, "%016llX", (unsigned long long)v);
     return std::string(b);
+}
+
+inline std::string self_build_id(const std::string &overrideMd5 = {}, bool *used_fallback = nullptr)
+{
+    if (!overrideMd5.empty())
+    {
+        if (used_fallback)
+            *used_fallback = false;
+        return overrideMd5;
+    }
+    static std::once_flag once;
+    static std::string cached;
+    static bool fallback = false;
+    std::call_once(once, [] {
+        HMODULE h = nullptr;
+        wchar_t path[32768];
+        DWORD n = 0;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&self_build_id), &h) &&
+            h)
+        {
+            n = GetModuleFileNameW(h, path, static_cast<DWORD>(sizeof(path) / sizeof(path[0])));
+        }
+        if (n > 0 && n < static_cast<DWORD>(sizeof(path) / sizeof(path[0])))
+        {
+            std::wstring lp(path, n);
+            if (lp.size() >= 240 && lp.rfind(L"\\\\?\\", 0) != 0)
+                lp = (lp.size() >= 2 && lp[0] == L'\\' && lp[1] == L'\\') ? (L"\\\\?\\UNC\\" + lp.substr(2))
+                                                                           : (L"\\\\?\\" + lp);
+            HANDLE fh = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (fh != INVALID_HANDLE_VALUE)
+            {
+                std::vector<char> buf(1u << 16);
+                Xxh64 xx;
+                bool ok = true;
+                for (;;)
+                {
+                    DWORD got = 0;
+                    if (!ReadFile(fh, buf.data(), static_cast<DWORD>(buf.size()), &got, nullptr))
+                    {
+                        ok = false;
+                        break;
+                    }
+                    if (!got)
+                        break;
+                    xx.update(buf.data(), got);
+                }
+                CloseHandle(fh);
+                if (ok)
+                {
+                    cached = hex64(xx.digest());
+                    return;
+                }
+            }
+        }
+        fallback = true;
+        cached = hex64(xxh64(__DATE__ " " __TIME__));
+    });
+    if (used_fallback)
+        *used_fallback = fallback;
+    return cached;
 }
 } // namespace nola::hash

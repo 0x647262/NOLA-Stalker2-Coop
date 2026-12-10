@@ -689,8 +689,113 @@ def discover_mod_quests_files(mod_data_dir):
     return found
 
 
-def load_mod_quests(mod_quests_arg="off", mod_quests_files=None, mod_data_dir=""):
-    """Merge custom QuestSIDs from --mod-quests, --mod-quests-file (repeatable), and --mod-data-dir."""
+def parse_mod_meta_quest_text(text):
+    """Read quest <QuestSID> mirror|local directives from mod_meta.tsv text."""
+    mirror, local = set(), set()
+    for raw in text.splitlines():
+        line = raw.rstrip("\r\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 3 or cols[0].strip() != "quest":
+            continue
+        qsid, mode = cols[1].strip(), cols[2].strip()
+        if not qsid:
+            continue
+        if mode == "mirror":
+            mirror.add(qsid)
+            local.discard(qsid)
+        elif mode == "local":
+            local.add(qsid)
+            mirror.discard(qsid)
+    return mirror, local
+
+
+def parse_mod_meta_quests(path):
+    """Read quest <QuestSID> mirror|local directives from a mod_meta.tsv file."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return parse_mod_meta_quest_text(fh.read())
+
+
+def discover_mod_meta_files(mod_data_dir, extra_dirs=None):
+    """Return sorted mod_meta.tsv paths under extra_dirs, mod_data_dir, and mod_data_dir/*/."""
+    found = []
+    seen = set()
+
+    def add_if(p):
+        norm = os.path.normcase(os.path.normpath(p))
+        if norm not in seen and os.path.isfile(p):
+            seen.add(norm)
+            found.append(p)
+
+    for d in extra_dirs or ():
+        if d and os.path.isdir(d):
+            add_if(os.path.join(d, "mod_meta.tsv"))
+    if mod_data_dir and os.path.isdir(mod_data_dir):
+        add_if(os.path.join(mod_data_dir, "mod_meta.tsv"))
+        for entry in sorted(os.listdir(mod_data_dir)):
+            sub = os.path.join(mod_data_dir, entry)
+            if os.path.isdir(sub):
+                add_if(os.path.join(sub, "mod_meta.tsv"))
+    return found
+
+
+def resolve_mod_meta_quests(
+    mod_data_dir="",
+    extra_meta_dirs=None,
+    mods_dir="",
+    repak=None,
+    list_pak_fn=None,
+    read_pak_file_fn=None,
+    inpak_meta_texts=None,
+):
+    """Resolve net (mirror, local) quest SID sets across Layer 3a (in-pak NOLA/) then Layer 3b (mod_data/)."""
+    mirror, local = set(), set()
+
+    def apply_text(txt):
+        m, loc = parse_mod_meta_quest_text(txt)
+        for q in m:
+            mirror.add(q)
+            local.discard(q)
+        for q in loc:
+            local.add(q)
+            mirror.discard(q)
+
+    if inpak_meta_texts is None and mods_dir and os.path.isdir(mods_dir):
+        sys.path.insert(0, TOOLS)
+        import mod_overlay
+
+        inpak_meta_texts = [
+            txt
+            for _, _, txt in mod_overlay.discover_inpak_mod_meta(
+                mods_dir,
+                repak=repak,
+                list_pak_fn=list_pak_fn,
+                read_pak_file_fn=read_pak_file_fn,
+            )
+        ]
+    for txt in inpak_meta_texts or ():
+        apply_text(txt)
+
+    for fp in discover_mod_meta_files(mod_data_dir, extra_dirs=extra_meta_dirs):
+        with open(fp, encoding="utf-8-sig") as fh:
+            apply_text(fh.read())
+
+    return mirror, local
+
+
+def load_mod_quests(
+    mod_quests_arg="off",
+    mod_quests_files=None,
+    mod_data_dir="",
+    extra_meta_dirs=None,
+    mods_dir="",
+    repak=None,
+    list_pak_fn=None,
+    read_pak_file_fn=None,
+    inpak_meta_texts=None,
+):
+    """Merge custom QuestSIDs from --mod-quests, mod_quests.txt, and L3a/L3b mod_meta.tsv."""
     sids = set()
     if mod_quests_arg and mod_quests_arg.strip().lower() != "off":
         sids.update(x.strip() for x in mod_quests_arg.split(",") if x.strip())
@@ -700,6 +805,17 @@ def load_mod_quests(mod_quests_arg="off", mod_quests_files=None, mod_data_dir=""
         sids.update(parse_mod_quests_file(fp))
     for fp in discover_mod_quests_files(mod_data_dir):
         sids.update(parse_mod_quests_file(fp))
+    mirror, local = resolve_mod_meta_quests(
+        mod_data_dir=mod_data_dir,
+        extra_meta_dirs=extra_meta_dirs,
+        mods_dir=mods_dir,
+        repak=repak,
+        list_pak_fn=list_pak_fn,
+        read_pak_file_fn=read_pak_file_fn,
+        inpak_meta_texts=inpak_meta_texts,
+    )
+    sids.update(mirror)
+    sids.difference_update(local)
     return sids
 
 
@@ -783,6 +899,9 @@ def main():
         mod_quests_arg=a.mod_quests,
         mod_quests_files=a.mod_quests_file,
         mod_data_dir=a.mod_data_dir,
+        extra_meta_dirs=[a.data] if a.data else None,
+        mods_dir=a.mods_dir,
+        repak=repak,
     )
     if allow_mod_quests:
         print(

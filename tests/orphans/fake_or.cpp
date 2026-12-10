@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 #include <sstream>
 #include <type_traits>
@@ -638,6 +639,34 @@ int64_t fi(std::string_view key, int64_t def)
     Val v = flag(key);
     return v.k == Val::nil ? def : v.integer();
 }
+const void *Flag::res() const
+{
+    static const Val nil;
+    auto it = fo::W().flags.find(key_);
+    return it == fo::W().flags.end() ? &nil : &it->second;
+}
+int64_t Flag::i() const
+{
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? defI_ : v->integer();
+}
+double Flag::d() const
+{
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? defD_ : v->num();
+}
+std::string Flag::s() const
+{
+    const Val *v = static_cast<const Val *>(res());
+    return v->k == Val::nil ? std::string() : v->str();
+}
+bool Flag::on() const
+{
+    const Val *v = static_cast<const Val *>(res());
+    if (v->k == Val::nil)
+        return defD_ == 1.0;
+    return v->k != Val::s && v->num() == 1.0;
+}
 
 Ref Ref::of(const UObject *o)
 {
@@ -674,6 +703,19 @@ Ref first_of(const wchar_t *cls)
             return fo::ref(o.get());
     return Ref{};
 }
+bool uobj_ready(const void *uobj)
+{
+    return uobj != nullptr;
+}
+bool asset_ready(const Ref &r)
+{
+    return r.valid();
+}
+PathState find_path_state(const wchar_t *path, Ref &out)
+{
+    out = find_path(path);
+    return out.valid() ? PathState::Ready : PathState::Absent;
+}
 Ref find_path(const wchar_t *path)
 {
     auto it = fo::W().paths.find(path);
@@ -695,6 +737,13 @@ std::string obj_name(const Ref &r)
 {
     Obj *o = O(r);
     return o ? o->name : std::string();
+}
+bool is_a(const Ref &r, const wchar_t *cls)
+{
+    Obj *o = O(r);
+    if (!o || !cls)
+        return false;
+    return wd(o->cls) == cls || (std::wcscmp(cls, L"BP_AI_Human_C") == 0 && o->cls == "BP_NPC_C");
 }
 bool is_own_body(const Ref &)
 {
@@ -966,10 +1015,10 @@ const Snap &remote()
 {
     return fo::W().snap;
 }
-const Peer &peer(int)
+const Peer &peer(int v)
 {
-    static Peer p;
-    return p;
+    static const Peer none{};
+    return (v >= 0 && v < 4) ? fo::W().vpeer[v] : none;
 }
 int64_t wall_ms()
 {
@@ -1027,14 +1076,17 @@ bool rpart(std::string_view tag, std::string &out, int view)
     auto &w = fo::W();
     if (view < 0 || view >= w.nviews)
         return false;
+    const x0::Peer &p = w.vpeer[view];
+    if (p.left || p.state == x0::Peer::silent)
+        return false;
     if (view == 0)
         return rpart(tag, out);
     std::string k = "#" + std::string(tag) + ":";
     const std::string &x = w.vx1[view];
-    size_t p = x.find(k);
-    if (p == std::string::npos)
+    size_t pos = x.find(k);
+    if (pos == std::string::npos)
         return false;
-    size_t b = p + k.size(), e = x.find('#', b);
+    size_t b = pos + k.size(), e = x.find('#', b);
     out = x.substr(b, e == std::string::npos ? std::string::npos : e - b);
     return true;
 }

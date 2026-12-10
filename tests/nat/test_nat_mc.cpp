@@ -355,6 +355,17 @@ static void t_pick()
           pk.all.size());
     pk = s2nmc::pick({{0, 0}}, spread, 7000, 1.0, 1 << 30, {}, nullptr);
     CHECK(pk.all.empty(), "old 70 m radius drops the NPC at 90 m");
+    // cliR = 18000 (180 m): host corpse at 305 m stays in pk.all for H.fd, excluded from pk.per[0]; 160 m sightline
+    // stays in pk.per[0].
+    pk = s2nmc::pick({{0, 0}}, spread, 10070, 1.0, 1 << 30, {}, nullptr, nullptr, &host, 18000.0);
+    CHECK(pk.all.size() == 2 && pk.per[0].size() == 1 && pk.per[0][0] == 2,
+          "cliR=18000: 305m host-adjacent NPC preserved in pk.all (%zu) and excluded from pk.per[0] (%zu)",
+          pk.all.size(), pk.per[0].size());
+    std::vector<s2nmc::Item> sight = {{4, 16000, 0}, {5, 30500, 0}};
+    s2nmc::Pt hostSight{17000, 0};
+    pk = s2nmc::pick({{0, 0}}, sight, 10070, 1.0, 1 << 30, {}, nullptr, nullptr, &hostSight, 18000.0);
+    CHECK(pk.per[0].size() == 1 && pk.per[0][0] == 4,
+          "cliR=18000: 160m sightline NPC near host included in pk.per[0] (%zu)", pk.per[0].size());
 }
 
 static void t_hdr()
@@ -1396,6 +1407,10 @@ static void t_deadpos()
     CHECK(!s2nmc::dead_corpse_ok(true, 155, 88) && !s2nmc::dead_corpse_ok(true, 3500, 88),
           "deadpos: a corpse farther than 1.75 x half-height is re-made at the host corpse (B5)");
     CHECK(s2nmc::dead_corpse_ok(false, 3500, 88), "deadpos: natdeadpos=0 keeps the old rule");
+    CHECK(s2nmc::dead_corpse_ok(true, 300, 50, true) && !s2nmc::dead_corpse_ok(true, 301, 50, true),
+          "deadpos: mutant corpse gets max(300, 3*hh) floor (300 cm when hh=50)");
+    CHECK(s2nmc::dead_corpse_ok(true, 360, 120, true) && !s2nmc::dead_corpse_ok(true, 361, 120, true),
+          "deadpos: tall mutant corpse uses 3*hh (360 cm when hh=120)");
     CHECK(!s2nmc::released_dead_visible(3, true) && !s2nmc::released_dead_visible(4, true) &&
               s2nmc::released_dead_visible(4, false),
           "deadpos: a released dead b162/b169 copy is hidden, a live one stays visible");
@@ -1427,10 +1442,36 @@ static void t_l1_rows()
     CHECK(kd.size() == 1 && kd[0] == 1, "l1: among dead duplicates the nearest row is kept");
 }
 
+static void t_zomb_fake()
+{
+    CHECK(s2nmc::zomb_fake_early_kill(false, true, 2.0, true),
+          "zomb_fake: early kill fires when fake kill never downed the zombie after 2s");
+    CHECK(!s2nmc::zomb_fake_early_kill(true, true, 2.0, true),
+          "zomb_fake: once zombFakeDown latched, early local stand-up is NOT perma-killed");
+    CHECK(!s2nmc::zomb_fake_early_kill(true, true, 5.0, true),
+          "zomb_fake: zombFakeDown protects recovering zombie past 5s");
+    CHECK(!s2nmc::zomb_fake_early_kill(false, false, 3.0, true), "zomb_fake: requires hostZombFake flag");
+    CHECK(!s2nmc::zomb_fake_early_kill(false, true, 1.99, true), "zomb_fake: requires deadAge >= 2.0s");
+    CHECK(!s2nmc::zomb_fake_early_kill(false, true, 2.5, false), "zomb_fake: requires localAlive");
+}
+
+static void t_nl_name()
+{
+    const std::string raw = "Sidorovich;@#|\xD0\x9A\xD0\xBE\xD0\xBB\xD1\x8F";
+    const std::string hex = s2nmc::encode_nl_name(raw);
+    CHECK(!hex.empty() && hex.find_first_of(";|#@") == std::string::npos,
+          "nl_name: hex encoding strips wire delimiters");
+    CHECK(s2nmc::decode_nl_name(hex) == raw, "nl_name: decode restores exact UTF-8 + delimiter text");
+    CHECK(s2nmc::decode_nl_name("") == "" && s2nmc::decode_nl_name("abc") == "" && s2nmc::decode_nl_name("zz") == "",
+          "nl_name: invalid/odd/empty hex returns empty");
+}
+
 int main()
 {
     t_l1_rows();
+    t_zomb_fake();
     t_deadpos();
+    t_nl_name();
     t_hotdead();
     t_deadkeep();
     t_deadall();

@@ -60,6 +60,11 @@ struct Gate
     uint32_t rawHead = 0;
 };
 
+inline bool plausible_sav_version(uint32_t v)
+{
+    return s2m_savefile::known_version(v) || (v >= 0xBF && v <= 0x1FF);
+}
+
 inline Why decide(const Gate &g)
 {
     if (g.flag != 1 || g.sxjoin != 1 || g.wpkg != 1)
@@ -70,7 +75,7 @@ inline Why decide(const Gate &g)
         return Why::notload;
     if (!g.loadBegan)
         return Why::nobegin;
-    if (g.code != 0 || g.rawNum < 1024 || !s2m_savefile::known_version(g.rawHead))
+    if (g.code != 0 || g.rawNum < 1024 || !plausible_sav_version(g.rawHead))
         return Why::badbuf;
     if (!g.relay)
         return Why::norelay;
@@ -82,7 +87,58 @@ inline Why decide(const Gate &g)
 inline bool strip_wanted(const Gate &g, int64_t flag)
 {
     return flag == 1 && g.loadDelegate && g.loadBegan && g.code == 0 && g.rawNum >= 1024 &&
-           s2m_savefile::known_version(g.rawHead);
+           plausible_sav_version(g.rawHead);
+}
+
+// What one GameThread tick does with the hold. The engine deserialize runs exactly once per hold:
+// re-arming spliceReady after a resume would re-parse the 20-25 MB save (another multi-second freeze)
+// and re-apply the spliced items/quests.
+enum class Kind : uint8_t
+{
+    idle = 0,    // not holding: track_joined + prefetch expiry only
+    hold,        // holding, no worker: poll for the host world
+    spliceWait,  // worker building the spliced save
+    spliceReady, // worker produced a save: install it and run the one engine deserialize
+    spliceFail   // worker refused: release the client's own save
+};
+
+struct TickIn
+{
+    bool holding = false; // g_h.on
+    bool splicing = false; // g_h.splicing
+    int jobState = 0;     // Job::st: 0 still running, 1 spliced, anything else failed
+};
+
+inline Kind next_kind(const TickIn &in)
+{
+    if (!in.holding)
+        return Kind::idle;
+    if (!in.splicing)
+        return Kind::hold;
+    if (in.jobState == 0)
+        return Kind::spliceWait;
+    return in.jobState == 1 ? Kind::spliceReady : Kind::spliceFail;
+}
+
+// The UE5 save deserialize of the spliced save runs on the GameThread (~6 s for a 25 MB join save)
+// and cannot be offloaded, so the mod must keep advertising "busy" for its whole duration: the hang
+// watchdog skips its reports while loading, and the save/bodies hooks stay out of the load.
+struct BusyIn
+{
+    bool holding = false;  // g_h.on: we intercepted the load and are waiting/splicing
+    bool resuming = false; // g_resume: the engine is deserializing the save we handed back
+};
+
+inline bool busy(const BusyIn &b)
+{
+    return b.holding || b.resuming;
+}
+
+// The spliced save can be moved into the buffer the engine already allocated for the client's own
+// save, which keeps the join frame free of a ~25 MB allocation and of the matching free.
+inline bool fits_in_place(const void *dst, int32_t cap, size_t bytes)
+{
+    return dst != nullptr && cap > 0 && bytes > 0 && bytes <= (size_t)cap;
 }
 
 inline long long epoch_ms()
@@ -105,6 +161,15 @@ inline Step step(double t, double t0, double wait, double rxAt, double silentMax
     if (t - rxAt > silentMax)
         return Step::silent;
     return Step::wait;
+}
+
+inline double host_wait_base(double t, double t0, double curBase, bool hostLoadingOrHeld, double hostMax = 600.0)
+{
+    if (curBase < t0)
+        curBase = t0;
+    if (hostLoadingOrHeld && std::isfinite(t) && std::isfinite(t0) && (t - t0) <= hostMax)
+        return t > curBase ? t : curBase;
+    return curBase;
 }
 
 struct Ap

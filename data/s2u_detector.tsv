@@ -1,0 +1,6 @@
+sid	detector_type	work_radius	show_radius	min_detect_radius
+Bear	Bear	5000	300	300
+Echo	Echo	5000	230	230
+EchoE01	Echo	5000	230	230
+Gilka	Gilka	10000	250	100
+Veles	Veles	6000	400	400

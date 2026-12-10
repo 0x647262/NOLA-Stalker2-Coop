@@ -9,12 +9,15 @@
 #include <windows.h>
 
 #include "s2r_net.h"
+#include "nola_zlib.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
@@ -45,6 +48,7 @@ static std::string get(const fs::path &p)
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     fs::path d = fs::temp_directory_path() / "s2r_sxreq_test";
     std::error_code ec;
     fs::remove_all(d, ec);
@@ -651,12 +655,39 @@ int main()
                   hst.dg_max[proto::T_HDR] <= proto::MTU_SAFE && hst.p0_tx >= 1,
               "T5a: netbin=1 keeps T_HDR unfragmented on P0 and emits T_NPCB + T_STR");
 
+        // T5a-bundle (#7): Small T_HDR + T_NPCB (<= 1150 B combined) pack into a single T_BUNDLE datagram
+        {
+            uint64_t b0 = hst.dg_n[proto::T_BUNDLE];
+            uint64_t s0 = hst.tot_sent;
+            std::string small_x1 = "#H:host,v37,b205,Medium,hst1#SH:bnd1#NN:t555010;r12000;h4;"
+                                   "1001,1,50001,250,150,0,40,50,-20,1,9000,1234abcd,2,1,5,1,0,0,0,0,Bandit_T5_1";
+            send_host_frame(2, 2.5, small_x1);
+            bool saw_bnd = false;
+            t0 = clock_s();
+            while (clock_s() - t0 < 2.0)
+            {
+                std::string tmp;
+                if (client.take_in(tmp, seq))
+                {
+                    if (tmp.find("#SH:bnd1") != std::string::npos && tmp.find("#NN:p1;") != std::string::npos)
+                    {
+                        saw_bnd = true;
+                        break;
+                    }
+                }
+                Sleep(5);
+            }
+            Stats hst2 = host.stats();
+            check(saw_bnd && hst2.dg_n[proto::T_BUNDLE] > b0 && (hst2.tot_sent - s0) == 1,
+                  "T5a-bundle (#7): T_HDR + T_NPCB <= 1150 B pack into 1 T_BUNDLE datagram");
+        }
+
         // T5b: Live rollback to netbin=0 -> ASCII NN parity with no p1 marker
         host.set_netbin(false);
         Sleep(20);
         std::string ascii_x1 = "#H:host,v37,b205,Medium,hst1#NN:t555099;r12000;h4;"
                                "2001,1,99901,100,200,0,90,0,0,1,10000,abcd1234,2,0,0,0,0,0,0,0,Legacy_Npc";
-        send_host_frame(2, 3.0, ascii_x1);
+        send_host_frame(3, 3.0, ascii_x1);
         bool saw_legacy = false;
         t0 = clock_s();
         while (clock_s() - t0 < 2.0)
@@ -680,7 +711,7 @@ int main()
         Sleep(25);
         std::string re_x1 = "#H:host,v37,b205,Medium,hst1#SH:rebin#NN:t555200;r12000;h4;"
                             "2002,1,99902,300,400,0,180,10,0,1,9500,abcd1234,2,0,0,0,0,0,0,0,Reenabled_Npc";
-        send_host_frame(3, 4.0, re_x1);
+        send_host_frame(4, 4.0, re_x1);
         bool saw_reenabled = false;
         t0 = clock_s();
         while (clock_s() - t0 < 2.0)
@@ -709,12 +740,19 @@ int main()
         std::string f4_x1 = "#H:host,v37,b205,Medium,hst1#SH:f4_bin#NN:t555300;r12000;h4;"
                             "3001,1,99903,500,600,0,45,0,0,1,8888,11223344,2,0,0,70001,131079,0,0,0,Survive_Npc;"
                             "b3001,77,10,500,600,150,100,1,600,700,150#NL:3001=Look:/Game/T5d_Suit";
-        send_host_frame(4, 5.0, f4_x1);
-        // Wait for Client network thread to receive & render Frame 4 WITHOUT calling client.take_in()!
+        send_host_frame(5, 5.0, f4_x1);
+        // Wait for Client network thread to receive & render Frame 5 WITHOUT calling client.take_in()!
         Sleep(50);
-        // Now send Frame 5 (T_HDR only, NO #NN:/#NL:) BEFORE game thread calls client.take_in()!
-        send_host_frame(5, 5.05, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f5");
-        // Wait for Client network thread to receive Frame 5 T_HDR and update in_text!
+        // Send a second T_NPCB frame (NPC 3002) BEFORE take_in() to verify multi-packet BinDeltaBatch coalescing!
+        std::string f5b_x1 = "#H:host,v37,b205,Medium,hst1#SH:f5b_bin#NN:t555305;r12000;h4;"
+                             "3001,1,99903,500,600,0,45,0,0,1,8888,11223344,2,0,0,70001,131079,0,0,0,Survive_Npc;"
+                             "3002,1,99904,700,800,0,90,0,0,1,7777,11223344,2,0,0,70002,131079,0,0,0,Coalesce_Npc"
+                             "#NL:3001=Look:/Game/T5d_Suit";
+        send_host_frame(6, 5.02, f5b_x1);
+        Sleep(50);
+        // Now send Frame 7 (T_HDR only, NO #NN:/#NL:) BEFORE game thread calls client.take_in()!
+        send_host_frame(7, 5.05, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f5");
+        // Wait for Client network thread to receive Frame 7 T_HDR and update in_text!
         Sleep(50);
 
         bool got_merged_f5 = false;
@@ -725,7 +763,8 @@ int main()
             if (client.take_in(tmp, seq))
             {
                 if (tmp.find("#SH:hdr_only_f5") != std::string::npos && tmp.find("#NN:p1;") != std::string::npos &&
-                    tmp.find("Survive_Npc") != std::string::npos && tmp.find(";b3001,77,") != std::string::npos &&
+                    tmp.find("Survive_Npc") != std::string::npos && tmp.find("Coalesce_Npc") != std::string::npos &&
+                    tmp.find(";b3001,77,") != std::string::npos &&
                     tmp.find("#NL:3001=Look:/Game/T5d_Suit") != std::string::npos)
                 {
                     got_merged_f5 = true;
@@ -734,11 +773,11 @@ int main()
             }
             Sleep(5);
         }
-        check(got_merged_f5,
-              "T5d: unread T_NPCB #NN:/#NL: (NPC+bullet+look) survives subsequent T_HDR overwrite until take_in()");
+        check(got_merged_f5, "T5d: unread T_NPCB #NN:/#NL: (multi-packet NPC+bullet+look) survives subsequent T_HDR "
+                             "overwrite until take_in()");
 
-        // Send Frame 6 (T_HDR only): already-consumed Frame 4 deltas MUST NOT re-emit!
-        send_host_frame(6, 5.10, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f6");
+        // Send Frame 8 (T_HDR only): already-consumed deltas MUST NOT re-emit!
+        send_host_frame(8, 5.10, "#H:host,v37,b205,Medium,hst1#SH:hdr_only_f6");
         bool got_clean_f6 = false;
         t0 = clock_s();
         while (clock_s() - t0 < 2.0)
@@ -774,6 +813,1499 @@ int main()
         }
         auto rtags = relay_tags_d1(tsv);
         check(!tsv.empty() && rtags.count("WP") == 1, "T6: data/mc_tags.tsv enables Hub relay=1 for #WP: waypoints");
+    }
+    // T7 (#3a): SaveXfer wp_cache hash negotiation over UDP (0-B .sav hit + mismatch full fallback + Hub)
+    {
+        auto clock_s = [] { return double(GetTickCount64()) / 1000.0; };
+        auto pick_port = []() -> int {
+            WSADATA wd{};
+            WSAStartup(MAKEWORD(2, 2), &wd);
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+
+        fs::path t7h = d / "t7_h", t7c = d / "t7_c";
+        fs::create_directories(t7h);
+        fs::create_directories(t7c);
+        const int hport = pick_port(), cport = pick_port();
+
+        // Write valid wp_cache.sav + wp_cache.txt on client
+        std::string fake_sav(65536, 'Z');
+        for (size_t i = 0; i < fake_sav.size(); ++i)
+            fake_sav[i] = (char)('A' + (i % 26));
+        put(t7c / "wp_cache.sav", fake_sav);
+        const std::string c_hash = "0123456789abcdef";
+        const std::string c_sha(64, 'a');
+        put(t7c / "wp_cache.txt",
+            "#S2WPC 1 guid=TESTGUID kh=1 hs=1 cid=- size=65536 hash=" + c_hash + " sha256=" + c_sha + "\n");
+
+        Config hc;
+        hc.role = "host";
+        hc.listen = hport;
+        hc.peer_host = "127.0.0.1";
+        hc.peer_port = cport;
+        hc.dir = t7h.wstring();
+        hc.loop_ms = 5;
+        hc.local_only = true;
+        Config cc = hc;
+        cc.role = "client";
+        cc.listen = cport;
+        cc.peer_port = hport;
+        cc.dir = t7c.wstring();
+
+        Net host, client;
+        check(host.start(hc, [](const std::string &) {}) && client.start(cc, [](const std::string &) {}),
+              "T7: host and client started for SaveXfer hash negotiation");
+
+        // Cache-hit transfer (990001)
+        put(t7c / "sx_want.txt", "990001\n");
+        std::string req_got;
+        double t0 = clock_s();
+        while (clock_s() - t0 < 3.0)
+        {
+            if (fs::exists(t7h / "sx_req.txt"))
+            {
+                req_got = get(t7h / "sx_req.txt");
+                if (req_got.find("990001") != std::string::npos)
+                    break;
+            }
+            Sleep(5);
+        }
+        check(req_got.find("990001 hash=" + c_hash + " size=65536 sha256=" + c_sha) != std::string::npos,
+              "T7a: Client wp_cache.txt/sav -> Host sx_req.txt carries hash/size/sha256");
+
+        std::string tiny_hit = "#S2WP_PKG 1 id=990001 hit=1 hash=" + c_hash + " size=65536 sha256=" + c_sha + "\n";
+        put(t7h / "sx_out.pkg", tiny_hit);
+        t0 = clock_s();
+        bool done_hit = false;
+        while (clock_s() - t0 < 3.0)
+        {
+            if (fs::exists(t7c / "sx_in.prog") && get(t7c / "sx_in.prog").find("990001 ") != std::string::npos &&
+                get(t7c / "sx_in.prog").find("done") != std::string::npos)
+            {
+                done_hit = true;
+                break;
+            }
+            Sleep(5);
+        }
+        Stats hst_after_hit = host.stats();
+        check(done_hit && fs::exists(t7c / "sx_in.pkg") && get(t7c / "sx_in.pkg") == tiny_hit &&
+                  hst_after_hit.dg_n[proto::T_SXC] <= 2,
+              "T7a: Cache hit transfers tiny hit=1 package (0-B .sav wire transfer)");
+
+        // Hash mismatch fallback (990002): Host ignores hit and serves full 65 KB package
+        std::string full_pkg = "#S2WP_PKG 1 id=990002 size=65536\n" + fake_sav;
+        put(t7c / "sx_want.txt", "990002\n");
+        t0 = clock_s();
+        while (clock_s() - t0 < 3.0)
+        {
+            if (fs::exists(t7h / "sx_req.txt") && get(t7h / "sx_req.txt").find("990002") != std::string::npos)
+                break;
+            Sleep(5);
+        }
+        put(t7h / "sx_out.pkg", full_pkg);
+        t0 = clock_s();
+        bool done_miss = false;
+        while (clock_s() - t0 < 3.0)
+        {
+            if (fs::exists(t7c / "sx_in.prog") && get(t7c / "sx_in.prog").find("990002 ") != std::string::npos &&
+                get(t7c / "sx_in.prog").find("done") != std::string::npos)
+            {
+                done_miss = true;
+                break;
+            }
+            Sleep(5);
+        }
+        check(done_miss && get(t7c / "sx_in.pkg") == full_pkg,
+              "T7b: Cache miss falls back to full 65 KB package transfer cleanly");
+
+        host.stop();
+        client.stop();
+
+        // Hub SaveXfer hash forwarding check (T7c)
+        fs::path th = d / "t7_hub", tc = d / "t7_hubc";
+        fs::create_directories(th);
+        fs::create_directories(tc);
+        put(tc / "wp_cache.sav", fake_sav);
+        put(tc / "wp_cache.txt",
+            "#S2WPC 1 guid=HUBG kh=1 hs=1 cid=- size=65536 hash=" + c_hash + " sha256=" + c_sha + "\n");
+        const int hubp = pick_port(), cp2 = pick_port();
+        Config hubc;
+        hubc.role = "host";
+        hubc.listen = hubp;
+        hubc.peer_host = "127.0.0.1";
+        hubc.peer_port = cp2;
+        hubc.maxclients = 4;
+        hubc.dir = th.wstring();
+        hubc.loop_ms = 5;
+        hubc.local_only = true;
+        Config hubcli = hubc;
+        hubcli.role = "client";
+        hubcli.listen = cp2;
+        hubcli.maxclients = 1;
+        hubcli.peer_host = "127.0.0.1";
+        hubcli.peer_port = hubp;
+        hubcli.dir = tc.wstring();
+        Net hnet, cnet;
+        check(hnet.start(hubc, [](const std::string &) {}) && cnet.start(hubcli, [](const std::string &) {}),
+              "T7c: Hub and client started");
+        {
+            js::V doc = js::V::Object();
+            doc.set("v", js::V::Int(proto::PROTO));
+            doc.set("sid", js::V::Str("t7-hubc"));
+            doc.set("f", js::V::Int(1));
+            doc.set("t", js::V::Real(1.0));
+            doc.set("x", js::V::Real(0.0));
+            doc.set("y", js::V::Real(0.0));
+            doc.set("z", js::V::Real(0.0));
+            doc.set("x1", js::V::Str("#H:hubc,v37,b205,Medium,hc"));
+            doc.set("need", js::V::Str(""));
+            doc.set("apps", js::V::Arr());
+            doc.set("npcs", js::V::Arr());
+            cnet.put_out(js::dumps(doc, true));
+            double tw = clock_s();
+            while (hnet.stats().conns < 1 && clock_s() - tw < 2.0)
+                Sleep(5);
+        }
+        put(tc / "sx_want.txt", "990003\n");
+        std::string hreq;
+        t0 = clock_s();
+        while (clock_s() - t0 < 3.0)
+        {
+            if (fs::exists(th / "sx_req.txt"))
+            {
+                hreq = get(th / "sx_req.txt");
+                if (hreq.find("990003") != std::string::npos)
+                    break;
+            }
+            Sleep(5);
+        }
+        check(hreq.find("990003 hash=" + c_hash + " size=65536 sha256=" + c_sha) != std::string::npos,
+              "T7c: Hub sx_req.txt also receives validated hash/size/sha256");
+        hnet.stop();
+        cnet.stop();
+    }
+    // T8 (#5A): S2BIN1 trailer encode-once slice-memcpy path over Hub (mixed netbin=1 & netbin=0 views)
+    {
+        auto clock_s = [] { return double(GetTickCount64()) / 1000.0; };
+        auto pick_port = []() -> int {
+            WSADATA wd{};
+            WSAStartup(MAKEWORD(2, 2), &wd);
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+
+        fs::path hd = d / "t8_h", c0d = d / "t8_c0", c1d = d / "t8_c1";
+        fs::create_directories(hd);
+        fs::create_directories(c0d);
+        fs::create_directories(c1d);
+        const int hp = pick_port(), p0 = pick_port(), p1 = pick_port();
+
+        Config hc;
+        hc.role = "host";
+        hc.listen = hp;
+        hc.peer_host = "127.0.0.1";
+        hc.peer_port = p0;
+        hc.maxclients = 4;
+        hc.dir = hd.wstring();
+        hc.loop_ms = 5;
+        hc.local_only = true;
+        hc.netbin = true;
+
+        Config cc0 = hc;
+        cc0.role = "client";
+        cc0.maxclients = 1;
+        cc0.peer_host = "127.0.0.1";
+        cc0.peer_port = hp;
+        cc0.listen = p0;
+        cc0.dir = c0d.wstring();
+        cc0.netbin = true;
+
+        Config cc1 = cc0;
+        cc1.listen = p1;
+        cc1.dir = c1d.wstring();
+        cc1.netbin = false; // legacy fallback view simultaneously!
+
+        Net host, c0, c1;
+        check(host.start(hc, [](const std::string &) {}) && c0.start(cc0, [](const std::string &) {}) &&
+                  c1.start(cc1, [](const std::string &) {}),
+              "T8: Hub and 2 clients (netbin=1 & netbin=0) started");
+
+        auto hello_cli = [](Net &n, const char *sid, const char *tag) {
+            js::V doc = js::V::Object();
+            doc.set("v", js::V::Int(proto::PROTO));
+            doc.set("sid", js::V::Str(sid));
+            doc.set("f", js::V::Int(1));
+            doc.set("t", js::V::Real(1.0));
+            doc.set("x", js::V::Real(0.0));
+            doc.set("y", js::V::Real(0.0));
+            doc.set("z", js::V::Real(0.0));
+            doc.set("x1", js::V::Str(tag));
+            doc.set("need", js::V::Str(""));
+            doc.set("apps", js::V::Arr());
+            doc.set("npcs", js::V::Arr());
+            n.put_out(js::dumps(doc, true));
+        };
+        hello_cli(c0, "t8-c0", "#H:c0,v37,b205,Medium,c0");
+        {
+            double tw = clock_s();
+            while (host.stats().conns < 1 && clock_s() - tw < 2.0)
+                Sleep(5);
+        }
+        hello_cli(c1, "t8-c1", "#H:c1,v37,b205,Medium,c1");
+        {
+            double tw = clock_s();
+            while (host.stats().conns < 2 && clock_s() - tw < 2.0)
+                Sleep(5);
+        }
+        Sleep(20);
+
+        // Build S2BIN1 snapshot (4001 view 0 only, 4002 views 0 & 1)
+        bin::NpcSnapshot snap;
+        snap.host_ms = 777001;
+        snap.has_radius = true;
+        snap.host_r = 12000.0;
+        snap.hp_scale = 10000;
+        {
+            bin::NpcState n1;
+            n1.uid = 4001;
+            n1.pid = 1;
+            n1.nm = "70001";
+            n1.x = 300;
+            n1.y = 400;
+            n1.zg = 0;
+            n1.fl = bin::kFlAlive;
+            n1.hp = 9000;
+            n1.lk = 0x11223344u;
+            n1.ext = true;
+            n1.sid = "BinTrailer_V0Only";
+            n1.view_mask = 0x01u;
+            snap.npcs.push_back(n1);
+        }
+        {
+            bin::NpcState n2;
+            n2.uid = 4002;
+            n2.pid = 1;
+            n2.nm = "70002";
+            n2.x = 600;
+            n2.y = 800;
+            n2.zg = 0;
+            n2.fl = bin::kFlAlive;
+            n2.hp = 8500;
+            n2.lk = 0x55667788u;
+            n2.ext = true;
+            n2.sid = "BinTrailer_Shared";
+            n2.view_mask = 0x03u;
+            snap.npcs.push_back(n2);
+        }
+        snap.looks.push_back({4002, "Suit:/Game/SharedSuit", 0x03u});
+        std::string bin_blob = bin::serialize_snapshot(snap);
+
+        js::V hdoc = js::V::Object();
+        hdoc.set("v", js::V::Int(proto::PROTO));
+        hdoc.set("sid", js::V::Str("t8-host"));
+        hdoc.set("f", js::V::Int(2));
+        hdoc.set("t", js::V::Real(2.0));
+        hdoc.set("x", js::V::Real(0.0));
+        hdoc.set("y", js::V::Real(0.0));
+        hdoc.set("z", js::V::Real(0.0));
+        hdoc.set("x1", js::V::Str("#H:host,v37,b205,Medium,h8#SH:t8_ok"));
+        hdoc.set("need", js::V::Str(""));
+        hdoc.set("apps", js::V::Arr());
+        hdoc.set("npcs", js::V::Arr());
+        std::string wire_msg = js::dumps(hdoc, true);
+        const uint32_t blen = (uint32_t)bin_blob.size();
+        const uint8_t hdr[11] = {0,
+                                 'S',
+                                 '2',
+                                 'B',
+                                 'I',
+                                 'N',
+                                 '1',
+                                 (uint8_t)(blen & 0xffu),
+                                 (uint8_t)((blen >> 8) & 0xffu),
+                                 (uint8_t)((blen >> 16) & 0xffu),
+                                 (uint8_t)((blen >> 24) & 0xffu)};
+        wire_msg.append(reinterpret_cast<const char *>(hdr), sizeof(hdr));
+        wire_msg.append(bin_blob);
+        host.put_out(wire_msg);
+
+        uint64_t seq0 = 0, seq1 = 0;
+        bool c0_ok = false, c1_ok = false;
+        double t0 = clock_s();
+        while (clock_s() - t0 < 3.0)
+        {
+            std::string t;
+            if (c0.take_in(t, seq0))
+            {
+                if (t.find("#SH:t8_ok") != std::string::npos && t.find("#NN:p1;") != std::string::npos &&
+                    t.find("BinTrailer_V0Only") != std::string::npos &&
+                    t.find("BinTrailer_Shared") != std::string::npos)
+                    c0_ok = true;
+            }
+            if (c1.take_in(t, seq1))
+            {
+                if (t.find("#SH:t8_ok") != std::string::npos && t.find("#NN:t777001;") != std::string::npos &&
+                    t.find("BinTrailer_Shared") != std::string::npos &&
+                    t.find("BinTrailer_V0Only") == std::string::npos &&
+                    t.find("#NL:4002=Suit:/Game/SharedSuit") != std::string::npos)
+                    c1_ok = true;
+            }
+            if (c0_ok && c1_ok)
+                break;
+            Sleep(5);
+        }
+        Stats hst8 = host.stats();
+        check(c0_ok && hst8.dg_n[proto::T_NPCB] >= 1,
+              "T8a: S2BIN1 trailer delivers Hub netbin=1 slice-memcpy T_NPCB per view_mask");
+        check(c1_ok, "T8b: Hub simultaneously renders legacy #NN:/#NL: fallback for netbin=0 client");
+
+        host.stop();
+        c0.stop();
+        c1.stop();
+    }
+    // T9: Audit 4 #1 (Net::peek_in non-destructive), Audit 4 #5 (Hub NAT move peer_netbin transition),
+    //     Audit 3 #1 (tot_recv advances on T_SXI wp_cache hit)
+    {
+        auto clock_s = [] { return double(GetTickCount64()) / 1000.0; };
+        auto pick_port = []() -> int {
+            WSADATA wd{};
+            WSAStartup(MAKEWORD(2, 2), &wd);
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+
+        // T9a: Net::peek_in does not touch take_in seq or drain vin_bin[0]
+        fs::path hd = d / "t9_h", cd = d / "t9_c";
+        fs::create_directories(hd);
+        fs::create_directories(cd);
+        const int hp = pick_port(), cp = pick_port();
+        Config hc;
+        hc.role = "host";
+        hc.listen = hp;
+        hc.peer_host = "127.0.0.1";
+        hc.peer_port = cp;
+        hc.maxclients = 1;
+        hc.dir = hd.wstring();
+        hc.loop_ms = 5;
+        hc.local_only = true;
+        hc.netbin = true;
+        Config cc = hc;
+        cc.role = "client";
+        cc.listen = cp;
+        cc.peer_port = hp;
+        cc.dir = cd.wstring();
+        Net host, cli;
+        check(host.start(hc, [](const std::string &) {}) && cli.start(cc, [](const std::string &) {}),
+              "T9a: 1v1 host & client started");
+
+        auto send_hello = [](Net &n, const char *sid, int64_t f) {
+            js::V doc = js::V::Object();
+            doc.set("v", js::V::Int(proto::PROTO));
+            doc.set("sid", js::V::Str(sid));
+            doc.set("f", js::V::Int(f));
+            doc.set("t", js::V::Real((double)f));
+            doc.set("x", js::V::Real(0.0));
+            doc.set("y", js::V::Real(0.0));
+            doc.set("z", js::V::Real(0.0));
+            doc.set("x1", js::V::Str("#H:p,v37,b205,Medium,p"));
+            doc.set("need", js::V::Str(""));
+            doc.set("apps", js::V::Arr());
+            doc.set("npcs", js::V::Arr());
+            n.put_out(js::dumps(doc, true));
+        };
+        send_hello(cli, "t9-cli", 1);
+        for (int ms = 0; ms < 500 && host.stats().tot_recv < 1; ms += 5)
+            Sleep(5);
+
+        bin::NpcSnapshot snap;
+        snap.host_ms = 888001;
+        snap.has_radius = true;
+        snap.host_r = 12000.0;
+        snap.hp_scale = 10000;
+        bin::NpcState n1;
+        n1.uid = 5001;
+        n1.pid = 1;
+        n1.nm = "80001";
+        n1.x = 100;
+        n1.y = 200;
+        n1.zg = 0;
+        n1.fl = bin::kFlAlive;
+        n1.hp = 9000;
+        n1.ext = true;
+        n1.sid = "PeekIn_TestNpc";
+        snap.npcs.push_back(n1);
+        std::string bin_blob = bin::serialize_snapshot(snap);
+
+        js::V hdoc = js::V::Object();
+        hdoc.set("v", js::V::Int(proto::PROTO));
+        hdoc.set("sid", js::V::Str("t9-host"));
+        hdoc.set("f", js::V::Int(2));
+        hdoc.set("t", js::V::Real(2.0));
+        hdoc.set("x", js::V::Real(0.0));
+        hdoc.set("y", js::V::Real(0.0));
+        hdoc.set("z", js::V::Real(0.0));
+        hdoc.set("x1", js::V::Str("#H:host,v37,b205,Medium,h9"));
+        hdoc.set("need", js::V::Str(""));
+        hdoc.set("apps", js::V::Arr());
+        hdoc.set("npcs", js::V::Arr());
+        std::string wire_msg = js::dumps(hdoc, true);
+        const uint32_t blen = (uint32_t)bin_blob.size();
+        const uint8_t hdr[11] = {0,
+                                 'S',
+                                 '2',
+                                 'B',
+                                 'I',
+                                 'N',
+                                 '1',
+                                 (uint8_t)(blen & 0xffu),
+                                 (uint8_t)((blen >> 8) & 0xffu),
+                                 (uint8_t)((blen >> 16) & 0xffu),
+                                 (uint8_t)((blen >> 24) & 0xffu)};
+        wire_msg.append(reinterpret_cast<const char *>(hdr), sizeof(hdr));
+        wire_msg.append(bin_blob);
+        host.put_out(wire_msg);
+
+        uint64_t peek_seq = 0, take_seq = 0;
+        std::string peeked, taken;
+        double t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            if (cli.peek_in(peeked, peek_seq) && peeked.find("PeekIn_TestNpc") != std::string::npos)
+                break;
+            Sleep(5);
+        }
+        check(peek_seq > 0 && peeked.find("#NN:p1;") != std::string::npos &&
+                  peeked.find("PeekIn_TestNpc") != std::string::npos,
+              "T9a: Net::peek_in sees spliced #NN: bin frame");
+        check(take_seq == 0 && cli.take_in(taken, take_seq) && taken.find("#NN:p1;") != std::string::npos &&
+                  taken.find("PeekIn_TestNpc") != std::string::npos,
+              "T9a: Net::take_in still receives full spliced #NN: frame after peek_in");
+
+        // T9c: T_SXI wp_cache hit advances tot_recv
+        const std::string c_hash = "0123456789abcdef";
+        const std::string c_sha(64, 'a');
+        const std::string fake_sav(4096, 'Z');
+        const std::string tiny_hit = "#S2WP_PKG 1 id=990004 hit=1 hash=" + c_hash + " size=4096 sha256=" + c_sha + "\n";
+        put(hd / "sx_out.pkg", tiny_hit);
+        put(cd / "wp_cache.sav", fake_sav);
+        put(cd / "wp_cache.txt",
+            "#S2WPC 1 guid=T9G kh=1 hs=1 cid=- size=4096 hash=" + c_hash + " sha256=" + c_sha + "\n");
+        const uint64_t rx_before = cli.stats().tot_recv;
+        put(cd / "sx_want.txt", "990004\n");
+        bool sxi_done = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            if (fs::exists(cd / "sx_in.prog") && get(cd / "sx_in.prog").find("990004 ") != std::string::npos &&
+                get(cd / "sx_in.prog").find("done") != std::string::npos)
+            {
+                sxi_done = true;
+                break;
+            }
+            Sleep(5);
+        }
+        check(sxi_done && cli.stats().tot_recv > rx_before, "T9c: T_SXI wp_cache hit advances tot_recv");
+        host.stop();
+        cli.stop();
+
+        // T9b: Hub NAT move transitioning netbin 0 -> 1 resets bin_enc and delivers binary T_NPCB
+        fs::path mhd = d / "t9b_h", mcd = d / "t9b_c";
+        fs::create_directories(mhd);
+        fs::create_directories(mcd);
+        const int mhp = pick_port(), mcp1 = pick_port(), mcp2 = pick_port();
+        Config mhc;
+        mhc.role = "host";
+        mhc.listen = mhp;
+        mhc.peer_host = "127.0.0.1";
+        mhc.peer_port = mcp1;
+        mhc.maxclients = 4;
+        mhc.dir = mhd.wstring();
+        mhc.loop_ms = 5;
+        mhc.local_only = true;
+        mhc.netbin = true;
+        Net mhub;
+        check(mhub.start(mhc, [](const std::string &) {}), "T9b: Hub started");
+
+        // Phase 1: client connects on mcp1 with netbin=0
+        Config mcc1 = mhc;
+        mcc1.role = "client";
+        mcc1.maxclients = 1;
+        mcc1.listen = mcp1;
+        mcc1.peer_port = mhp;
+        mcc1.dir = mcd.wstring();
+        mcc1.netbin = false;
+        {
+            Net mc1;
+            check(mc1.start(mcc1, [](const std::string &) {}), "T9b: Client phase 1 (netbin=0) started");
+            send_hello(mc1, "t9b-cli", 1);
+            double tw = clock_s();
+            while (mhub.stats().conns < 1 && clock_s() - tw < 2.0)
+                Sleep(5);
+            mc1.stop();
+        }
+
+        // Phase 2: same sid moves to mcp2 with netbin=1 (without waiting for hub slot expiry)
+        Config mcc2 = mcc1;
+        mcc2.listen = mcp2;
+        mcc2.netbin = true;
+        Net mc2;
+        check(mc2.start(mcc2, [](const std::string &) {}), "T9b: Client phase 2 (move, netbin=1) started");
+        const uint64_t mhub_rx_before = mhub.stats().tot_recv;
+        send_hello(mc2, "t9b-cli", 2);
+        for (int ms = 0; ms < 500 && mhub.stats().tot_recv <= mhub_rx_before; ms += 5)
+            Sleep(5);
+        mhub.put_out(wire_msg);
+        uint64_t mseq = 0;
+        std::string mgot;
+        bool move_ok = false;
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0)
+        {
+            if (mc2.take_in(mgot, mseq) && mgot.find("#NN:p1;") != std::string::npos &&
+                mgot.find("PeekIn_TestNpc") != std::string::npos)
+            {
+                move_ok = true;
+                break;
+            }
+            Sleep(5);
+        }
+        check(move_ok, "T9b: Hub NAT move 0->1 transitions peer_netbin and delivers T_NPCB");
+        mc2.stop();
+        mhub.stop();
+
+        // T10 (R7.1): Hub::want holds sx_req.txt when hub->world is loading (1) or held (2), and queues once up (3)
+        fs::path r7h = d / "r7_hub", r7c = d / "r7_cli";
+        fs::create_directories(r7h);
+        fs::create_directories(r7c);
+        const int r7hp = pick_port(), r7cp = pick_port();
+        Config r7hc;
+        r7hc.role = "host";
+        r7hc.listen = r7hp;
+        r7hc.peer_host = "127.0.0.1";
+        r7hc.peer_port = r7cp;
+        r7hc.maxclients = 4;
+        r7hc.dir = r7h.wstring();
+        r7hc.loop_ms = 5;
+        r7hc.local_only = true;
+        Config r7cc = r7hc;
+        r7cc.role = "client";
+        r7cc.maxclients = 1;
+        r7cc.listen = r7cp;
+        r7cc.peer_port = r7hp;
+        r7cc.dir = r7c.wstring();
+        Net r7hub, r7cli;
+        check(r7hub.start(r7hc, [](const std::string &) {}) && r7cli.start(r7cc, [](const std::string &) {}),
+              "T10: Hub and client started for R7.1 Hub::want gate");
+        r7hub.put_world("0,1");
+        send_hello(r7cli, "r7-cli", 1);
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0 && r7cli.roster().you < 1)
+            Sleep(5);
+        check(r7cli.roster().you >= 1, "T10: Client admitted to Hub");
+        put(r7c / "sx_want.txt", "91792417739901\n");
+        Sleep(150);
+        check(!fs::exists(r7h / "sx_req.txt"), "T10: Hub::want does NOT queue sx_req.txt while world=0,1 (loading)");
+        r7hub.put_world("0,2");
+        Sleep(150);
+        check(!fs::exists(r7h / "sx_req.txt"), "T10: Hub::want does NOT queue sx_req.txt while world=0,2 (held)");
+        r7hub.put_world("1,3");
+        t0 = clock_s();
+        while (clock_s() - t0 < 2.0 && !fs::exists(r7h / "sx_req.txt"))
+            Sleep(5);
+        check(fs::exists(r7h / "sx_req.txt") && get(r7h / "sx_req.txt").rfind("91792417739901", 0) == 0,
+              "T10: Hub::want queues sx_req.txt once world transitions to 1,3 (up)");
+        r7cli.stop();
+        r7hub.stop();
+
+        // T11 (Round 9E): WireVersion T_HELLO, T_PING last_rx_age, T_DISCR wire, and kLaneP1 non-QL T_APP
+        {
+            disc::Info di;
+            di.name = "H";
+            di.id = "S1";
+            di.port = 7779;
+            di.wire = "DEADBEEF01234567";
+            int64_t dn = 0;
+            disc::Host dh;
+            check(disc::parse_reply(disc::reply(di, 99), dh, dn) && dn == 99 && dh.wire == "DEADBEEF01234567",
+                  "T11a: T_DISCR round-trips wire field");
+
+            js::V doc = js::V::Object();
+            doc.set("v", js::V::Int(proto::PROTO));
+            doc.set("sid", js::V::Str("S1"));
+            doc.set("f", js::V::Int(1));
+            doc.set("t", js::V::Real(1.0));
+            doc.set("x", js::V::Real(0));
+            doc.set("y", js::V::Real(0));
+            doc.set("z", js::V::Real(0));
+            doc.set("yaw", js::V::Real(0));
+            doc.set("pt", js::V::Real(0));
+            doc.set("x1", js::V::Str("#H:host,v37-b53,b205,Medium,AAA"));
+            doc.set("need", js::V::Str(""));
+            doc.set("npcs", js::V::Arr());
+            js::V apps = js::V::Arr();
+            js::V a_eq = js::V::Object();
+            a_eq.set("a", js::V::Str("eq1"));
+            a_eq.set("mesh", js::V::Str("AK74"));
+            js::V a_ql = js::V::Object();
+            a_ql.set("a", js::V::Str("ql1"));
+            a_ql.set("mesh", js::V::Str("@x"));
+            apps.a.push_back(a_eq);
+            apps.a.push_back(a_ql);
+            doc.set("apps", apps);
+            proto::Sender lsnd;
+            proto::AppCache lac;
+            std::vector<const proto::AppCache *> lhaves{&lac};
+            std::vector<std::string> lcom, lhdrs;
+            std::string lmsg;
+            auto lerr = lsnd.split_n(js::dumps(doc, true), 10.0, lhaves, lcom, lhdrs, lmsg);
+            check(lerr == proto::Sender::Err::none && lsnd.common_lanes().size() == 2 &&
+                      lsnd.common_lanes()[0] == bin::kLaneP1 && lsnd.common_lanes()[1] == bin::kLaneP2,
+                  "T11b: non-QL T_APP routes to kLaneP1 while QL @x routes to kLaneP2");
+
+            // Cold wire_ver mismatch rejects without Hub admission
+            fs::path wh = d / "w_hub", wc = d / "w_cli";
+            fs::create_directories(wh);
+            fs::create_directories(wc);
+            const int whp = pick_port(), wcp = pick_port();
+            Config whc;
+            whc.role = "host";
+            whc.listen = whp;
+            whc.peer_host = "127.0.0.1";
+            whc.peer_port = wcp;
+            whc.maxclients = 4;
+            whc.dir = wh.wstring();
+            whc.loop_ms = 5;
+            whc.local_only = true;
+            whc.wire_ver = "AAAA1111BBBB2222";
+            whc.wire_chk = 1;
+            Config wcc = whc;
+            wcc.role = "client";
+            wcc.maxclients = 1;
+            wcc.listen = wcp;
+            wcc.peer_port = whp;
+            wcc.dir = wc.wstring();
+            wcc.wire_ver = "CCCC3333DDDD4444";
+            Net whub, wcli;
+            check(whub.start(whc, [](const std::string &) {}) && wcli.start(wcc, [](const std::string &) {}),
+                  "T11c: Hub + cold mismatched client started");
+            send_hello(wcli, "w-bad", 1);
+            t0 = clock_s();
+            while (clock_s() - t0 < 2.0 && !wcli.stats().wire_mismatch)
+                Sleep(10);
+            check(wcli.stats().wire_mismatch && !wcli.stats().wire_retrying && whub.stats().conns == 0,
+                  "T11c: cold wire_ver mismatch sets wire_mismatch immediately and blocks Hub::admit");
+            wcli.stop();
+
+            // Hot-reload mismatch (hot_epoch > 0) enters 120 s retry window without immediate wire_mismatch
+            wcc.hot_epoch = 2;
+            wcc.hot_retry = true;
+            Net rcli;
+            check(rcli.start(wcc, [](const std::string &) {}), "T11d: hot-reloaded mismatched client started");
+            t0 = clock_s();
+            while (clock_s() - t0 < 2.0 && !rcli.stats().wire_retrying)
+                Sleep(10);
+            check(rcli.stats().wire_retrying && !rcli.stats().wire_mismatch,
+                  "T11d: hot_epoch > 0 mismatch enters wire_retrying window instead of aborting");
+            rcli.stop();
+
+            // Matching wire_ver passes handshake, admits Hub client, and T_PING keeps view_last_rx_age fresh
+            wcc.wire_ver = whc.wire_ver;
+            wcc.hot_epoch = 0;
+            wcc.hot_retry = false;
+            Net ocli;
+            check(ocli.start(wcc, [](const std::string &) {}), "T11e: matching wire_ver client started");
+            t0 = clock_s();
+            while (clock_s() - t0 < 2.0 && !ocli.stats().wire_hello_ok)
+                Sleep(10);
+            check(ocli.stats().wire_hello_ok && !ocli.stats().wire_mismatch,
+                  "T11e: matching wire_ver completes T_HELLO before any snapshot");
+            send_hello(ocli, "w-ok", 1);
+            t0 = clock_s();
+            while (clock_s() - t0 < 2.0 && ocli.roster().you < 1)
+                Sleep(10);
+            Sleep(100);
+            const Stats ost = ocli.stats();
+            const Stats hst = whub.stats();
+            check(ocli.roster().you >= 1 && ost.view_last_rx_age[0] >= 0.0 && ost.view_last_rx_age[0] < 3.0 &&
+                      hst.view_last_rx_age[0] >= 0.0 && hst.view_last_rx_age[0] < 3.0,
+                  "T11e: matching client admitted and view_last_rx_age[0] is fresh");
+            ocli.stop();
+            whub.stop();
+        }
+    }
+
+    // T12: Track 10A time-based LaneScheduler token bucket (256 KB/s, 16 KB burst, 0.5x degraded, P0 unconditional)
+    {
+        bin::LaneScheduler sched;
+        sched.token_bucket = true;
+        const std::string p0_2kb(2048, '0');
+        const std::string p1_1kb(1024, '1');
+        for (int i = 0; i < 2; ++i)
+            sched.push(bin::kLaneP0, p0_2kb);
+        for (int i = 0; i < 20; ++i)
+            sched.push(bin::kLaneP1, p1_1kb);
+        std::vector<uint8_t> drained_lanes;
+        sched.drain(10.0, sched.default_tick_budget,
+                    [&](const std::string &, uint8_t l) { drained_lanes.push_back(l); });
+        // 16 KB burst -> 4 KB P0 leaves 12 KB tokens -> 12 x 1 KB P1 drained, 8 x 1 KB P1 left queued
+        check(sched.queued(bin::kLaneP0) == 0 && sched.queued(bin::kLaneP1) == 8 && drained_lanes.size() == 14,
+              "T12a: LaneScheduler drains P0 unconditionally and throttles P1 at 16 KB burst");
+        // Drain tokens completely to 0, then verify P0 still drains unconditionally without going negative
+        for (int i = 0; i < 8; ++i)
+            sched.push(bin::kLaneP1, p1_1kb);
+        sched.drain(10.020, sched.default_tick_budget, [&](const std::string &, uint8_t) {});
+        const double tok_before_p0 = sched.available_tokens(10.020);
+        sched.push(bin::kLaneP0, std::string(4096, '0'));
+        sched.drain(10.020, sched.default_tick_budget, [&](const std::string &, uint8_t) {});
+        check(sched.queued(bin::kLaneP0) == 0 && sched.available_tokens(10.020) >= 0.0 && tok_before_p0 >= 0.0,
+              "T12b: LaneScheduler P0 drains when tokens=0 and deducts to floor >= 0");
+        // Verify quality_min < 0.90 halves refill rate (128 KB/s vs 256 KB/s)
+        bin::LaneScheduler norm_s, deg_s;
+        norm_s.token_bucket = true;
+        deg_s.token_bucket = true;
+        deg_s.quality_min = 0.80f;
+        for (int i = 0; i < 32; ++i)
+        {
+            norm_s.push(bin::kLaneP1, p1_1kb);
+            deg_s.push(bin::kLaneP1, p1_1kb);
+        }
+        size_t norm_cnt = 0, deg_cnt = 0;
+        norm_s.drain(10.0, norm_s.default_tick_budget, [&](const std::string &, uint8_t) {});
+        deg_s.drain(10.0, deg_s.default_tick_budget, [&](const std::string &, uint8_t) {});
+        norm_s.drain(10.040, norm_s.default_tick_budget, [&](const std::string &, uint8_t) { ++norm_cnt; });
+        deg_s.drain(10.040, deg_s.default_tick_budget, [&](const std::string &, uint8_t) { ++deg_cnt; });
+        check(norm_cnt >= 9 && deg_cnt >= 4 && deg_cnt <= 6 && deg_cnt < norm_cnt,
+              "T12c: quality_min < 0.90 halves LaneScheduler refill rate");
+    }
+
+    // T13: LinkMetrics loopback proxy exclusion + T_PING {"ts","pong":1} RTT + legacy {} T_PING compat
+    {
+        proto::LinkMetrics lm;
+        lm.is_loopback = true;
+        lm.proxy_active = false;
+        lm.rtt_ms = -1.0;
+        check(lm.is_lan(), "T13a: LinkMetrics non-proxy loopback is LAN tier");
+        lm.proxy_active = true;
+        lm.rtt_ms = 60.0;
+        check(!lm.is_lan(), "T13b: LinkMetrics proxy_active=true on loopback with rtt=60 is WAN tier (not LAN)");
+        lm.rtt_ms = -1.0;
+        check(!lm.is_lan(), "T13c: LinkMetrics proxy_active=true on loopback with unmeasured rtt is WAN tier");
+        lm.rtt_ms = 2.0;
+        check(lm.is_lan(), "T13d: LinkMetrics rtt <= 3ms is LAN tier even behind proxy");
+
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto clock_s = [] { return double(GetTickCount64()) / 1000.0; };
+        const int hp = pick_port(), cp = pick_port();
+        fs::path hd = d / "t13_h", cd = d / "t13_c";
+        fs::create_directories(hd);
+        fs::create_directories(cd);
+        Config hc;
+        hc.role = "host";
+        hc.listen = hp;
+        hc.peer_host = "127.0.0.1";
+        hc.peer_port = cp;
+        hc.dir = hd.wstring();
+        hc.loop_ms = 5;
+        hc.local_only = true;
+        Config cc = hc;
+        cc.role = "client";
+        cc.listen = cp;
+        cc.peer_port = hp;
+        cc.dir = cd.wstring();
+        Net hnet, cnet;
+        check(hnet.start(hc, [](const std::string &) {}) && cnet.start(cc, [](const std::string &) {}),
+              "T13e: ping RTT 1v1 pair started");
+        double t0 = clock_s();
+        while (clock_s() - t0 < 2.5 && (hnet.stats().rtt_ms < 0.0 || cnet.stats().rtt_ms < 0.0))
+            Sleep(10);
+        const Stats hst = hnet.stats(), cst = cnet.stats();
+        check(hst.rtt_ms >= 0.0 && hst.rtt_ms < 50.0 && cst.rtt_ms >= 0.0 && cst.rtt_ms < 50.0,
+              "T13f: T_PING {\"ts\",\"pong\":1} populates real sub-50ms loopback rtt_ms");
+        // Send a legacy empty {} T_PING directly -> 0 badpeer
+        {
+            SOCKET raw = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst.sin_port = htons((u_short)hp);
+            std::string lping = proto::pack(proto::T_PING, js::V::Object());
+            sendto(raw, lping.data(), (int)lping.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            closesocket(raw);
+            Sleep(30);
+        }
+        check(hnet.stats().badpeer == 0 && cnet.stats().badpeer == 0, "T13g: legacy {} T_PING triggers 0 badpeer");
+        hnet.stop();
+        cnet.stop();
+    }
+
+    // T14: Merged SxSendCursor sliding-window + 1,750 KB/s LAN + 128 KB/s shared WAN pool + T_SXI "rate" hint
+    {
+        auto pkg = std::make_shared<std::string>(6u * 1024u * 1024u, 'Z');
+        const uint32_t crc = z::crc32(*pkg);
+        const uint32_t total = static_cast<uint32_t>((pkg->size() + proto::SX_CH - 1) / proto::SX_CH);
+
+        // T14a: Incremental 10 ms overlapping T_SXW bursts never overwrite queued chunks; 1,750 KB/s LAN < 4.0s
+        proto::SxSendCursor cur;
+        proto::SxStats sxst;
+        std::vector<uint8_t> seen(total, 0);
+        uint32_t unique_rx = 0, dup_rx = 0, sxi_rate_seen = 0;
+        double sim_t = 100.0;
+        uint32_t win_lo = 0;
+        double last_want_t = -1.0;
+        auto send_ok = [&](const std::string &dg) -> bool {
+            if (dg.size() >= 4 && (uint8_t)dg[3] == proto::T_SXI)
+            {
+                uint8_t typ = 0;
+                js::V o;
+                std::string err;
+                if (proto::unpack(dg, typ, o, err) == proto::Unpack::ok)
+                    if (const js::V *rv = o.get("rate"); rv && rv->is_num())
+                        sxi_rate_seen = static_cast<uint32_t>(rv->num());
+                return true;
+            }
+            if (dg.size() >= 16 && (uint8_t)dg[3] == proto::T_SXC)
+            {
+                uint32_t idx = 0;
+                std::memcpy(&idx, dg.data() + 12, 4);
+                if (idx < total)
+                {
+                    if (!seen[idx])
+                    {
+                        seen[idx] = 1;
+                        ++unique_rx;
+                    }
+                    else
+                        ++dup_rx;
+                }
+            }
+            return true;
+        };
+        while (sim_t - 100.0 < 4.5 && unique_rx < total)
+        {
+            if (win_lo < total && sim_t - last_want_t >= 0.0099)
+            {
+                last_want_t = sim_t;
+                js::V w = js::V::Object();
+                w.set("id", js::V::Str("4242"));
+                js::V rs = js::V::Arr();
+                js::V pair = js::V::Arr();
+                pair.a.push_back(js::V::Int(win_lo));
+                pair.a.push_back(js::V::Int(std::min<uint32_t>(total - 1, win_lo + 63)));
+                rs.a.push_back(std::move(pair));
+                w.set("r", std::move(rs));
+                cur.enqueue("4242", pkg, crc, w, sim_t, 1750ll * 1024ll, send_ok);
+                win_lo += 32; // 50% overlap every 10 ms!
+            }
+            cur.drain(sim_t, 1750.0 * 1024.0, 12.0 * 1024.0, send_ok, sxst);
+            sim_t += 0.002;
+        }
+        check(
+            unique_rx == total && dup_rx == 0 && !cur.active() && (sim_t - 100.0) < 3.8 &&
+                sxi_rate_seen == 1750u * 1024u,
+            "T14a: SxSendCursor merges overlapping 10ms T_SXW bursts with 0 drops/dups and finishes 6 MB in <3.8s LAN");
+
+        // T14b: End-to-end SaveXfer + SxSendCursor::drain at 32 KB/s (4x WAN share) with T_SXI "rate" hint +
+        // retry_floor_
+        fs::path sxd = d / "t14_cli";
+        fs::create_directories(sxd);
+        auto pkg160 = std::make_shared<std::string>(160u * 1024u, 'W');
+        for (size_t k = 0; k < pkg160->size(); ++k)
+            (*pkg160)[k] = static_cast<char>('A' + (k % 26));
+        const uint32_t crc160 = z::crc32(*pkg160);
+        const uint32_t tot160 = static_cast<uint32_t>((pkg160->size() + proto::SX_CH - 1) / proto::SX_CH);
+        proto::SaveXfer cli_sx(sxd.wstring(), [](const std::string &) {});
+        proto::SxSendCursor srv_cur;
+        proto::SxStats srv_sxst;
+        int64_t init_req_span = 0, max_req_span = 0;
+        double wan_t = 10.0;
+        std::deque<std::pair<double, std::string>> to_cli;
+        auto srv_send = [&](const std::string &dg) -> bool {
+            to_cli.emplace_back(wan_t + 0.040, dg); // 40 ms one-way latency
+            return true;
+        };
+        auto cli_send = [&](const std::string &dg) -> bool {
+            uint8_t typ = 0;
+            js::V o;
+            std::string err;
+            if (proto::unpack(dg, typ, o, err) == proto::Unpack::ok && typ == proto::T_SXW)
+            {
+                if (const js::V *rv = o.get("r"); rv && rv->t == js::V::array)
+                {
+                    int64_t span = 0;
+                    for (const auto &p : rv->a)
+                        if (p.t == js::V::array && p.a.size() == 2)
+                            span += (int64_t)(p.a[1].num() - p.a[0].num() + 1);
+                    if (init_req_span == 0)
+                        init_req_span = span;
+                    max_req_span = std::max(max_req_span, span);
+                }
+                srv_cur.enqueue("9001", pkg160, crc160, o, wan_t + 0.040, 32768, srv_send);
+            }
+            return true;
+        };
+        put(sxd / "sx_want.txt", "9001\n");
+        while (wan_t < 22.0 && !fs::exists(sxd / "sx_in.pkg"))
+        {
+            while (!to_cli.empty() && to_cli.front().first <= wan_t)
+            {
+                cli_sx.feed_checked(to_cli.front().second, cli_send);
+                to_cli.pop_front();
+            }
+            cli_sx.tick_checked(wan_t, cli_send);
+            srv_cur.drain(wan_t, 32768.0, 12.0 * 1024.0, srv_send, srv_sxst);
+            wan_t += 0.005;
+        }
+        std::printf("  [T14b] exists=%d init=%lld max_span=%lld dup=%llu done=%llu wan_t=%.2f\n",
+                    (int)fs::exists(sxd / "sx_in.pkg"), (long long)init_req_span, (long long)max_req_span,
+                    (unsigned long long)cli_sx.stats.dup, (unsigned long long)cli_sx.stats.done, wan_t);
+        check(
+            fs::exists(sxd / "sx_in.pkg") && get(sxd / "sx_in.pkg") == *pkg160 && init_req_span == proto::SX_WIN_MIN &&
+                max_req_span > 0 && max_req_span <= 14 && cli_sx.stats.dup == 0 && cli_sx.stats.done == 1 &&
+                cli_sx.stats.recv == tot160,
+            "T14b: 32 KB/s WAN end-to-end SaveXfer + SxSendCursor completes byte-identical with 0 dups and cap <= 14");
+    }
+
+    // T15: Phase-3 LaneDeltaTx + Assembler fuzz (cumulative ACK #23, hold_until_ack #HC, >=1.5*rtt pacing,
+    //      "p0_only":1 pass-through, and 3-client Hub::fan_out bundled 30 Hz T_PEER)
+    {
+        // T15a: Cumulative-ACK safety (#23) + hold_until_ack + RTO pacing under 5% loss / 80ms RTT / 30ms jitter
+        proto::LaneDeltaTx tx;
+        tx.lane = 2;
+        proto::Assembler rx;
+        std::mt19937 rng(20261209u);
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
+        // Step 1: exact #23 repro — seq=1 (#A:1) dropped, seq=2 triggered by #B:2 before RTO -> MUST still include #A:1
+        std::string pkt1, pkt2;
+        bool e1 = tx.update_and_collect({{"A", "1"}}, 1.000, 0.080, pkt1);
+        bool e2 = tx.update_and_collect({{"A", "1"}, {"B", "2"}}, 1.020, 0.080, pkt2);
+        std::string rx_err;
+        // Drop pkt1, deliver pkt2 -> rx must reconstruct base T_HDR + pkt2 and retain BOTH A=1 and B=2
+        js::V base_hdr = js::V::Object();
+        base_hdr.set("sid", js::V::Str("fuz"));
+        base_hdr.set("f", js::V::Int(1));
+        base_hdr.set("t", js::V::Real(1.0));
+        base_hdr.set("x", js::V::Real(0.0));
+        base_hdr.set("y", js::V::Real(0.0));
+        base_hdr.set("z", js::V::Real(0.0));
+        base_hdr.set("frag", js::V::Int(4));
+        base_hdr.set("x1", js::V::Str("#H:h,v1,b1,Medium,s1"));
+        base_hdr.set("ids", js::V::Arr());
+        rx.feed(proto::pack(proto::T_HDR, base_hdr), 1.0, rx_err);
+        auto feed_rc = rx.feed(pkt2, 1.040, rx_err);
+        std::string out_json;
+        rx.render({}, 1.040, 0.0, out_json);
+        tx.on_ack(rx.rx_seq(2));
+        check(e1 && e2 && feed_rc == proto::Assembler::Err::none && rx.rx_seq(2) == 2 &&
+                  out_json.find("#A:1") != std::string::npos && out_json.find("#B:2") != std::string::npos,
+              "T15a: LaneDeltaTx includes prior unacked slots so cumulative ACK never drops A after B");
+
+        // Step 2: Fuzz 1-tick #HC under 5% loss, 80ms RTT, 30ms jitter + verify RTO pacing >= 1.5*rtt (0.120s)
+        struct InFlight
+        {
+            double deliver_at;
+            std::string pkt;
+        };
+        std::vector<InFlight> wire_to_rx;
+        std::vector<std::pair<double, uint32_t>> wire_acks;
+        bool saw_hc_at_rx = false;
+        double last_retrans_at = -1.0;
+        double min_retrans_gap = 1e9;
+        for (int step = 0; step < 150; ++step)
+        {
+            double now = 2.0 + step * 0.033;
+            // Deliver due ACKs
+            for (auto it = wire_acks.begin(); it != wire_acks.end();)
+            {
+                if (now >= it->first)
+                {
+                    tx.on_ack(it->second);
+                    it = wire_acks.erase(it);
+                }
+                else
+                    ++it;
+            }
+            // Deliver due packets
+            for (auto it = wire_to_rx.begin(); it != wire_to_rx.end();)
+            {
+                if (now >= it->deliver_at)
+                {
+                    std::string err;
+                    rx.feed(it->pkt, now, err);
+                    std::string ren;
+                    if (rx.render({}, now, 0.0, ren) && ren.find("#HC:hit_pulse") != std::string::npos)
+                        saw_hc_at_rx = true;
+                    wire_acks.push_back({now + 0.040 + 0.015 * u01(rng), rx.rx_seq(2)});
+                    it = wire_to_rx.erase(it);
+                }
+                else
+                    ++it;
+            }
+            std::vector<std::pair<std::string, std::string>> cur;
+            cur.push_back({"A", "1"});
+            if (step == 5)
+                cur.push_back({"HC", "hit_pulse"}); // 1-tick pulse!
+            if (step >= 10 && step <= 14)
+                cur.push_back({"K", "lock1"});
+            std::string pkt;
+            if (tx.update_and_collect(cur, now, 0.080, pkt))
+            {
+                // Drop step 5's initial #HC packet deterministically + 5% random loss afterwards
+                bool drop_pkt = (step == 5) || (u01(rng) < 0.05);
+                if (!drop_pkt)
+                    wire_to_rx.push_back({now + 0.040 + 0.030 * u01(rng), pkt});
+                if (step > 5 && step < 10)
+                {
+                    if (last_retrans_at > 0.0)
+                        min_retrans_gap = std::min(min_retrans_gap, now - last_retrans_at);
+                    last_retrans_at = now;
+                }
+            }
+        }
+        std::string final_ren;
+        rx.render({}, 8.0, 0.0, final_ren);
+        check(saw_hc_at_rx && final_ren.find("#HC:") == std::string::npos &&
+                  final_ren.find("#K:") == std::string::npos && min_retrans_gap >= 0.119,
+              "T15b: 1-tick #HC survives loss (hold_until_ack), RTO >= 1.5*rtt pacing, #K tombstone never sticks");
+
+        // T15c: "p0_only": 1 pass-through skips P1/P2 emission and strips wire-only keys on render
+        js::V p0doc = js::V::Object();
+        p0doc.set("v", js::V::Int(proto::PROTO));
+        p0doc.set("sid", js::V::Str("fuz"));
+        p0doc.set("f", js::V::Int(2));
+        p0doc.set("t", js::V::Real(2.0));
+        p0doc.set("x", js::V::Real(1.0));
+        p0doc.set("y", js::V::Real(2.0));
+        p0doc.set("z", js::V::Real(3.0));
+        p0doc.set("p0_only", js::V::Int(1));
+        p0doc.set("x1", js::V::Str("#H:h,v1,b1,Medium,s1#ND:shot1#K:sticky"));
+        p0doc.set("need", js::V::Str(""));
+        p0doc.set("apps", js::V::Arr());
+        p0doc.set("npcs", js::V::Arr());
+        proto::Sender psnd;
+        proto::AppCache pac;
+        std::vector<const proto::AppCache *> phv{&pac};
+        std::vector<bool> plviews{true};
+        std::vector<std::string> pcom, phdrs;
+        std::vector<std::vector<std::pair<std::string, std::string>>> pp1, pp2;
+        bool is_p0 = false;
+        std::string pmsg;
+        auto perr = psnd.split_n(js::dumps(p0doc, true), 2.0, phv, pcom, phdrs, pmsg, nullptr, nullptr, false, nullptr,
+                                 nullptr, nullptr, true, nullptr, &plviews, nullptr, &pp1, &pp2, nullptr, &is_p0);
+        check(perr == proto::Sender::Err::none && is_p0 && pp1[0].empty() && pp2[0].empty() && pcom.empty(),
+              "T15c: p0_only=1 passes T_HDR through without running P1/P2 delta tags or apps/npcs");
+
+        // T15d: 3-client Hub::fan_out bundles 30 Hz T_PEER inside <= 120 m
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto clock_s = [] { return double(GetTickCount64()) / 1000.0; };
+        const int hport = pick_port(), cp1 = pick_port(), cp2 = pick_port(), cp3 = pick_port();
+        fs::path hdir = d / "t15_h", d1 = d / "t15_c1", d2 = d / "t15_c2", d3 = d / "t15_c3";
+        fs::create_directories(hdir);
+        fs::create_directories(d1);
+        fs::create_directories(d2);
+        fs::create_directories(d3);
+        Config hcfg;
+        hcfg.role = "host";
+        hcfg.maxclients = 3;
+        hcfg.listen = hport;
+        hcfg.peer_host = "127.0.0.1";
+        hcfg.peer_port = cp1;
+        hcfg.dir = hdir.wstring();
+        hcfg.loop_ms = 5;
+        hcfg.local_only = true;
+        hcfg.netbin = true;
+        auto mk_cli = [&](int lp, const fs::path &cd) {
+            Config c = hcfg;
+            c.role = "client";
+            c.maxclients = 1;
+            c.listen = lp;
+            c.peer_port = hport;
+            c.dir = cd.wstring();
+            return c;
+        };
+        Net hub3, c1, c2, c3;
+        hub3.start(hcfg, [](const std::string &) {});
+        c1.start(mk_cli(cp1, d1), [](const std::string &) {});
+        c2.start(mk_cli(cp2, d2), [](const std::string &) {});
+        c3.start(mk_cli(cp3, d3), [](const std::string &) {});
+        auto send_cli = [&](Net &n, const char *sid, int fnum, double xcm) {
+            js::V o = js::V::Object();
+            o.set("v", js::V::Int(proto::PROTO));
+            o.set("sid", js::V::Str(sid));
+            o.set("f", js::V::Int(fnum));
+            o.set("t", js::V::Real((double)fnum * 0.033));
+            o.set("x", js::V::Real(xcm));
+            o.set("y", js::V::Real(0.0));
+            o.set("z", js::V::Real(0.0));
+            o.set("x1", js::V::Str("#H:cli,v1,b1,Medium,s1"));
+            o.set("need", js::V::Str(""));
+            o.set("apps", js::V::Arr());
+            o.set("npcs", js::V::Arr());
+            n.put_out(js::dumps(o, true));
+        };
+        send_cli(hub3, "h3", 1, 0.0);
+        send_cli(c1, "c1", 1, 100.0);
+        send_cli(c2, "c2", 1, 200.0);
+        send_cli(c3, "c3", 1, 300.0);
+        double tw = clock_s(), nudgedAt = tw;
+        while (clock_s() - tw < 2.5 && hub3.stats().conns < 3)
+        {
+            if (clock_s() - nudgedAt >= 0.05)
+            {
+                nudgedAt = clock_s();
+                send_cli(c1, "c1", 1, 100.0);
+                send_cli(c2, "c2", 1, 200.0);
+                send_cli(c3, "c3", 1, 300.0);
+            }
+            Sleep(10);
+        }
+        send_cli(hub3, "h3", 2, 0.0);
+        for (int f = 2; f <= 16; ++f)
+        {
+            send_cli(c1, "c1", f, 100.0 + f * 5.0);
+            send_cli(c2, "c2", f, 200.0 + f * 5.0);
+            send_cli(hub3, "h3", f + 1, 0.0);
+            Sleep(35);
+        }
+        Sleep(100);
+        const Stats h3st = hub3.stats();
+        const Stats c2st = c2.stats(), c3st = c3.stats();
+        std::printf(
+            "  [T15d] conns=%d h_lanes=%d peer_tx=%llu bundle=%llu c2_prx=%llu c3_prx=%llu c2_lanes=%d c3_lanes=%d\n",
+            h3st.conns, (int)h3st.view_peer_lanes[0], (unsigned long long)h3st.peer_tx,
+            (unsigned long long)h3st.dg_n[proto::T_BUNDLE], (unsigned long long)c2st.peer_rx,
+            (unsigned long long)c3st.peer_rx, (int)c2st.view_peer_lanes[0], (int)c3st.view_peer_lanes[0]);
+        check(h3st.conns == 3 && h3st.view_peer_lanes[0] && h3st.peer_tx >= 20 && h3st.dg_n[proto::T_BUNDLE] >= 1 &&
+                  c2st.peer_rx >= 8 && c3st.peer_rx >= 8 && c2st.view_peer_lanes[0] && c3st.view_peer_lanes[0],
+              "T15d: 3-client Hub::fan_out bundles close-tier (>10Hz) T_PEER and exposes view_peer_lanes");
+        c1.stop();
+        c2.stop();
+        c3.stop();
+        hub3.stop();
+    }
+    // T13h: LinkMetrics SDR ping override & Config::sx_wan_kbps=256 default
+    {
+        Config def;
+        check(def.sx_wan_kbps == 256, "T13h: Config::sx_wan_kbps defaults to 256 KB/s");
+
+        proto::LinkMetrics lm;
+        check(lm.sdr_ping_ms < 0.0 && !lm.is_lan(), "T13h: default LinkMetrics (sdr_ping_ms=-1, rtt_ms=-1) is WAN");
+
+        lm.proxy_active = true;
+        lm.is_loopback = true;
+        lm.rtt_ms = 4.5;
+        lm.sdr_ping_ms = 0.0;
+        check(lm.is_lan(), "T13h: (proxy_active=true, rtt_ms=4.5, sdr_ping_ms=0.0) classifies as LAN");
+
+        lm.sdr_ping_ms = 40.0;
+        check(!lm.is_lan(), "T13h: (proxy_active=true, rtt_ms=4.5, sdr_ping_ms=40.0) classifies as WAN");
+
+        lm.sdr_ping_ms = -1.0;
+        lm.rtt_ms = 20.0;
+        check(!lm.is_lan(), "T13h: sdr_ping_ms=-1 falls back to rtt_ms (20ms -> WAN)");
+
+        lm.rtt_ms = 4.5;
+        check(lm.is_lan(), "T13h: sdr_ping_ms=-1 falls back to rtt_ms (4.5ms -> LAN)");
+
+        lm.proxy_active = true;
+        lm.is_loopback = false;
+        lm.rtt_ms = -1.0;
+        lm.sdr_ping_ms = 8.0;
+        check(lm.is_lan(), "T13h: sdr_ping_ms=8.0 boundary -> LAN");
+        lm.sdr_ping_ms = 8.1;
+        check(!lm.is_lan(), "T13h: sdr_ping_ms=8.1 boundary -> WAN");
+
+        lm.sdr_ping_ms = -1.0;
+        lm.rtt_ms = 12.0;
+        check(lm.is_lan(), "T13h: rtt_ms=12.0 boundary -> LAN");
+        lm.rtt_ms = 12.1;
+        check(!lm.is_lan(), "T13h: rtt_ms=12.1 boundary -> WAN");
+
+        lm.rtt_ms = -1.0;
+        lm.sdr_ping_ms = 50.0;
+        check(lm.rtt_s() > 0.049 && lm.rtt_s() < 0.051,
+              "T13h: rtt_s() falls back to sdr_ping_ms * 0.001 when rtt_ms < 0");
+    }
+    // T16: nola::zlib inflate + base_hguid T_SXW + RAM SaveXfer delta transfer (1v1 + Hub)
+    {
+        // 16a: nola::zlib stored-block roundtrip & guard checks
+        const std::string src_payload = "NOLA_ZLIB_TEST_PAYLOAD_0123456789";
+        const uint16_t plen = static_cast<uint16_t>(src_payload.size());
+        const uint16_t nlen = static_cast<uint16_t>(~plen);
+        std::string zblob;
+        zblob.push_back(static_cast<char>(0x78));
+        zblob.push_back(static_cast<char>(0x01));
+        zblob.push_back(static_cast<char>(0x01));
+        zblob.push_back(static_cast<char>(plen & 0xFF));
+        zblob.push_back(static_cast<char>((plen >> 8) & 0xFF));
+        zblob.push_back(static_cast<char>(nlen & 0xFF));
+        zblob.push_back(static_cast<char>((nlen >> 8) & 0xFF));
+        zblob.append(src_payload);
+        const uint32_t adl = nola::zlib::adler32(src_payload);
+        zblob.push_back(static_cast<char>((adl >> 24) & 0xFF));
+        zblob.push_back(static_cast<char>((adl >> 16) & 0xFF));
+        zblob.push_back(static_cast<char>((adl >> 8) & 0xFF));
+        zblob.push_back(static_cast<char>(adl & 0xFF));
+
+        std::string zout, zerr;
+        std::string dbuf(plen, '\0');
+        check(nola::zlib::inflate_zlib(zblob, zout, &zerr, 1024) && zout == src_payload &&
+                  nola::zlib::decompress_block(zblob.data(), zblob.size(), dbuf.data(), dbuf.size(), &zerr) &&
+                  dbuf == src_payload,
+              "T16a: nola::zlib::{inflate_zlib,decompress_block} roundtrip valid RFC 1950 payload");
+        check(!nola::zlib::inflate_zlib(zblob, zout, &zerr, plen - 1),
+              "T16a: nola::zlib::inflate_zlib rejects output > max_out");
+        std::string zbad = zblob;
+        zbad.back() ^= 0xFF;
+        check(!nola::zlib::decompress_block(zbad.data(), zbad.size(), dbuf.data(), dbuf.size(), &zerr),
+              "T16a: nola::zlib::decompress_block rejects corrupt Adler-32");
+
+        // 16b: build_sx_req_line + disk fallback base_hguid= propagation
+        const std::string bh1 = "0123456789abcdef0123456789abcdef";
+        const std::string bh2 = "fedcba9876543210fedcba9876543210";
+        {
+            fs::path hd = d / "t16_disk_h", cd = d / "t16_disk_c";
+            fs::create_directories(hd);
+            fs::create_directories(cd);
+            put(cd / "sx_want.txt", "5002 base_hguid=" + bh2 + "\n");
+            proto::SaveXfer hx(hd.wstring(), [](const std::string &) {});
+            proto::SaveXfer cx(cd.wstring(), [](const std::string &) {});
+            std::vector<std::string> w2h, h2w;
+            cx.tick(10.0, [&](const std::string &dg) { w2h.push_back(dg); });
+            for (const auto &dg : w2h)
+                hx.feed(dg, [&](const std::string &dg2) { h2w.push_back(dg2); });
+            const std::string req_txt = get(hd / "sx_req.txt");
+            check(req_txt.find("5002") != std::string::npos && req_txt.find("base_hguid=" + bh2) != std::string::npos,
+                  "T16b: sx_want.txt base_hguid= propagates via T_SXW into host sx_req.txt");
+        }
+
+        // 16b2: case-insensitive base_hguid key lookup + SaveXfer::put_pkg cap (<= 8 entries)
+        {
+            fs::path hd = d / "t16_ram_h";
+            fs::create_directories(hd);
+            proto::SaveXfer hx(hd.wstring(), [](const std::string &) {});
+            const std::string bh_upper = "0123456789ABCDEF0123456789ABCDEF";
+            hx.put_pkg("5010", std::string(64, 'A'), bh_upper);
+            for (int k = 1; k <= 9; ++k)
+                hx.put_pkg(std::to_string(5020 + k), std::string(64, 'B'), {});
+            auto ask_for = [&](const std::string &wid, const std::string &bh) {
+                js::V o = js::V::Object();
+                o.set("id", js::V::Str(wid));
+                if (!bh.empty())
+                    o.set("base_hguid", js::V::Str(bh));
+                js::V r = js::V::Arr();
+                js::V pr = js::V::Arr();
+                pr.a.push_back(js::V::Int(0));
+                pr.a.push_back(js::V::Int(0));
+                r.a.push_back(std::move(pr));
+                o.set("r", std::move(r));
+                std::vector<std::string> tx;
+                hx.feed(proto::pack(proto::T_SXW, o), [&](const std::string &dg) { tx.push_back(dg); });
+                return tx.size();
+            };
+            // After putting 5010 + 9 more (total 10, cap 8), 5010 should be evicted and 5029 kept;
+            // also verify lowercase bh1 matches uppercase put_pkg key before eviction.
+            proto::SaveXfer hx2(hd.wstring(), [](const std::string &) {});
+            hx2.put_pkg("5010", std::string(64, 'A'), bh_upper);
+            std::vector<std::string> tx2;
+            {
+                js::V o = js::V::Object();
+                o.set("id", js::V::Str("5010"));
+                o.set("base_hguid", js::V::Str(bh1));
+                js::V r = js::V::Arr();
+                js::V pr = js::V::Arr();
+                pr.a.push_back(js::V::Int(0));
+                pr.a.push_back(js::V::Int(0));
+                r.a.push_back(std::move(pr));
+                o.set("r", std::move(r));
+                hx2.feed(proto::pack(proto::T_SXW, o), [&](const std::string &dg) { tx2.push_back(dg); });
+            }
+            check(tx2.size() == 2 && ask_for("5010", bh1) == 1 && ask_for("5029", {}) == 2,
+                  "T16b2: case-insensitive base_hguid key matches and SaveXfer ram_pkgs_ evicts > 8");
+        }
+
+        // 16c: Live UDP 1v1 + Hub RAM SaveXfer delta transfer with zero disk sx_* files
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto run_ram_sx = [&](int maxclients, const char *tag) {
+            const int hp = pick_port(), cp = pick_port();
+            fs::path hd = d / (std::string(tag) + "_h"), cd = d / (std::string(tag) + "_c");
+            fs::create_directories(hd);
+            fs::create_directories(cd);
+
+            Config hc;
+            hc.role = "host";
+            hc.maxclients = maxclients;
+            hc.listen = hp;
+            hc.peer_host = "127.0.0.1";
+            hc.peer_port = cp;
+            hc.dir = hd.wstring();
+            hc.loop_ms = 5;
+            hc.local_only = true;
+            hc.netbin = true;
+
+            Config cc = hc;
+            cc.role = "client";
+            cc.maxclients = 1;
+            cc.listen = cp;
+            cc.peer_port = hp;
+            cc.dir = cd.wstring();
+
+            std::string expected(20 * 1024, '\0');
+            for (size_t i = 0; i < expected.size(); ++i)
+                expected[i] = static_cast<char>((i * 131 + 17) & 0xFF);
+
+            Net host, cli;
+            std::mutex m_cb;
+            std::atomic<int> builder_calls{0};
+            std::string seen_wid, seen_bh;
+            host.set_sx_ram_builder([&](const std::string &wid, const std::string &bh, std::string &out_buf) {
+                {
+                    std::lock_guard<std::mutex> g(m_cb);
+                    seen_wid = wid;
+                    seen_bh = bh;
+                }
+                const int call_n = ++builder_calls;
+                if (call_n == 1)
+                {
+                    out_buf = "WAIT";
+                    return false;
+                }
+                if (wid == "5001" && bh == bh1)
+                {
+                    out_buf = expected;
+                    return true;
+                }
+                return false;
+            });
+            host.start(hc, [](const std::string &) {});
+            cli.start(cc, [](const std::string &) {});
+
+            // Trigger handshake so client learns host peer before T_SXW
+            auto put_frame = [](Net &n, const char *sid, int f) {
+                js::V o = js::V::Object();
+                o.set("v", js::V::Int(proto::PROTO));
+                o.set("sid", js::V::Str(sid));
+                o.set("f", js::V::Int(f));
+                o.set("t", js::V::Real((double)f * 0.05));
+                o.set("x", js::V::Real(0.0));
+                o.set("y", js::V::Real(0.0));
+                o.set("z", js::V::Real(0.0));
+                o.set("x1", js::V::Str("#H:p,v1,b1,Medium,s"));
+                o.set("need", js::V::Str(""));
+                o.set("apps", js::V::Arr());
+                o.set("npcs", js::V::Arr());
+                n.put_out(js::dumps(o, true));
+            };
+            put_frame(host, "h", 1);
+            put_frame(cli, "c", 1);
+
+            std::atomic<int> done_calls{0};
+            std::string got_wid, got_buf;
+            cli.set_sx_raw_want("5001", bh1, [&](const std::string &w, std::string data) {
+                {
+                    std::lock_guard<std::mutex> g(m_cb);
+                    got_wid = w;
+                    got_buf = std::move(data);
+                }
+                ++done_calls;
+            });
+
+            const DWORD t0 = GetTickCount();
+            while (done_calls.load() == 0 && GetTickCount() - t0 < 5000)
+                Sleep(10);
+
+            const bool no_disk = !fs::exists(cd / "sx_in.pkg") && !fs::exists(cd / "sx_in.part") &&
+                                 !fs::exists(cd / "sx_in.map") && !fs::exists(hd / "sx_req.txt") &&
+                                 !fs::exists(hd / "sx_out.pkg");
+            std::string snap_gw, snap_gb, snap_sw, snap_sb;
+            {
+                std::lock_guard<std::mutex> g(m_cb);
+                snap_gw = got_wid;
+                snap_gb = got_buf;
+                snap_sw = seen_wid;
+                snap_sb = seen_bh;
+            }
+            std::string msg =
+                std::string(tag) + ": RAM SaveXfer delivered 20KB delta with base_hguid and 0 disk sx_* files";
+            check(done_calls.load() == 1 && snap_gw == "5001" && snap_gb == expected && builder_calls.load() >= 1 &&
+                      snap_sw == "5001" && snap_sb == bh1 && no_disk,
+                  msg.c_str());
+
+            const int calls_before_restart = builder_calls.load();
+            cli.stop();
+            cli.start(cc, [](const std::string &) {});
+            put_frame(cli, "c", 2);
+            Sleep(250);
+            std::string rmsg =
+                std::string(tag) + ": restarting cli after done triggers 0 extra on_done or builder_calls";
+            check(done_calls.load() == 1 && builder_calls.load() == calls_before_restart, rmsg.c_str());
+
+            cli.stop();
+            host.stop();
+        };
+        run_ram_sx(1, "T16c_1v1");
+        run_ram_sx(2, "T16c_hub");
     }
     fs::remove_all(d, ec);
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);

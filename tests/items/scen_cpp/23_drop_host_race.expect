@@ -18,6 +18,7 @@ c1 LOG drop.claim_req id=0.0.1 seq=1
 h LOG drop.take ok=0 why=late pid=1 id=0.0.1 winner_pid=0
 c1 LOG drop.verdict ok=0 id=0.0.1 res=lost
 c2 STUB hide BP_StaticItemContainer_C_s1 1
+c2 STUB inter BP_StaticItemContainer_C_s1 0
 c2 LOG drop.local_hide why=gone_from_registry id=0.0.1
 h LOG drop.settle ok=1 act=exact id=0.0.1 sid=Beer got=2
 c1 LOG items.itake_local ok=1 kind=P a=Beer b=1 c=nil queued=1

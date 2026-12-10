@@ -20,24 +20,30 @@ def main():
             continue
         ia = colls[name][0].get("Properties", {}).get("InternalAnimations", {})
         pick = None
-        for st in ia.get("Reloading") or []:
-            if st.get("Key") != "EAnimationStates::Stand":
-                continue
-            for mag in st.get("Value", {}).get("MagazineReload", []) or []:
-                for ra in (
-                    mag.get("Value", {}).get("MagazineReloadAnimations", []) or []
-                ):
-                    v = ra.get("Value", {})
-                    if (
-                        ra.get("Key") == "EAnimationReloadTypes::Full"
-                        and v.get("Character")
-                        and v.get("Weapon")
+        for rtype in (
+            "EAnimationReloadTypes::Full",
+            "EAnimationReloadTypes::Tactical",
+        ):
+            for st in ia.get("Reloading") or []:
+                if st.get("Key") != "EAnimationStates::Stand":
+                    continue
+                for mag in st.get("Value", {}).get("MagazineReload", []) or []:
+                    for ra in (
+                        mag.get("Value", {}).get("MagazineReloadAnimations", []) or []
                     ):
-                        pick = (
-                            v["Character"]["ObjectPath"],
-                            v["Weapon"]["ObjectPath"],
-                            float(v.get("PlayRate", 1.0)),
-                        )
+                        v = ra.get("Value", {})
+                        if (
+                            ra.get("Key") == rtype
+                            and v.get("Character")
+                            and v.get("Weapon")
+                        ):
+                            pick = (
+                                v["Character"]["ObjectPath"],
+                                v["Weapon"]["ObjectPath"],
+                                float(v.get("PlayRate", 1.0)),
+                            )
+                            break
+                    if pick:
                         break
                 if pick:
                     break

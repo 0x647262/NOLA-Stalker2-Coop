@@ -19,12 +19,9 @@
 
 #include "s2m_qbranch.h"
 #include "s2m_quest.h"
-#include "s2m_text.h"
 #include "s2n_equip_raw.h"
 #include "s2x.h"
-#include "s2x_ui.h"
 #include "nola_seh.h"
-#include "nola_utf.h"
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -212,16 +209,111 @@ int skip_phrase_seh(uint64_t m)
 
 struct Shown
 {
-    uint64_t w = 0, dlg = 0;
+    uint64_t w = 0, owner = 0, dlg = 0;
     uint32_t h = 0;
     std::string s;
     double t = 0;
 };
 
+struct SimPick
+{
+    uint64_t seq = 0;
+    uint32_t h = 0;
+    uint32_t expectedH = 0;
+    uint64_t dlg = 0;
+    uint64_t w = 0;
+    uint64_t owner = 0;
+    std::string phrase;
+    bool active = false;
+    bool committed = false;
+};
+
 uint64_t g_endTr = 0, g_pinTr = 0, g_ansTr = 0, g_showTr = 0;
 std::map<std::string, Shown> g_shown;
+SimPick g_sim;
+uint64_t g_simSeq = 0;
+bool g_simInConfirm = false;
+bool g_shuttingDown = false;
+bool g_shutReg = false;
 uint32_t g_forceH = 0;
 bool g_ended = false, g_ready = false, g_tried = false;
+
+void erase_dlg_shown(uint64_t d)
+{
+    if (!d)
+        return;
+    for (auto it = g_shown.begin(); it != g_shown.end();)
+        it = (it->second.dlg == d) ? g_shown.erase(it) : std::next(it);
+}
+
+void sim_clear()
+{
+    if (g_sim.h)
+    {
+        uint32_t h = g_sim.h;
+        g_sim.h = 0;
+        release(&h);
+    }
+    g_sim.expectedH = 0;
+    g_sim.dlg = 0;
+    g_sim.w = 0;
+    g_sim.owner = 0;
+    g_sim.phrase.clear();
+    g_sim.active = false;
+    g_sim.committed = false;
+}
+
+bool find_slot_index(const x0::Ref &ownerRef, uint64_t wAddr, int &outIdx, int &outCount)
+{
+    outIdx = -1;
+    outCount = 0;
+    if (!ownerRef || wAddr < 0x10000)
+        return false;
+    x0::Ref ac;
+    if (!x0::prop<x0::Ref>(ownerRef, "AnswerContainer", ac) || !ac)
+        return false;
+    x0::Call nCall(ac, L"GetChildrenCount");
+    if (!nCall.ok() || !nCall.run())
+        return false;
+    const int n = static_cast<int>(nCall.ri());
+    outCount = n;
+    for (int j = 0; j < n && j < 32; ++j)
+    {
+        x0::Call c(ac, L"GetChildAt");
+        c.i(L"Index", j);
+        if (!c.ok() || !c.run())
+            break;
+        if (c.ro().address() == wAddr)
+        {
+            outIdx = j;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool select_slot(const x0::Ref &ownerRef, uint64_t wAddr)
+{
+    int idx = -1, count = 0;
+    if (!find_slot_index(ownerRef, wAddr, idx, count) || idx < 0)
+        return false;
+    static constexpr const wchar_t *kIdxParams[] = {L"Index", L"InIndex", L"FolderIndex", L"SelectIndex",
+                                                    L"AnswerIndex"};
+    for (const wchar_t *pn : kIdxParams)
+    {
+        x0::Call cs(ownerRef, L"ChangeSelectFolder");
+        cs.i(pn, idx);
+        if (cs.ok() && cs.run())
+            return true;
+    }
+    for (int k = 0; k < count; ++k)
+        if (!x0::call0(ownerRef, L"UIDialogAnswerUp"))
+            return false;
+    for (int k = 0; k < idx; ++k)
+        if (!x0::call0(ownerRef, L"UIDialogAnswerDown"))
+            return false;
+    return true;
+}
 
 bool live()
 {
@@ -337,6 +429,22 @@ void pin_detour(uint64_t sm, uint32_t *q, uint32_t *n, uint32_t *p)
 
 void ans_detour(uint64_t mgr, uint32_t *h)
 {
+    if (g_simInConfirm)
+    {
+        const uint32_t expH = g_sim.expectedH ? g_sim.expectedH : g_sim.h;
+        if (!h || *h != expH)
+        {
+            x0::logf(x0::LogLevel::Warn, "qbranch.sim_pick mismatch expected=0x%08x got=0x%08x", expH,
+                     h ? *h : 0u);
+            if (h)
+                release(h);
+            return;
+        }
+        g_sim.committed = true;
+        erase_dlg_shown(cur_dlg());
+        reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
+        return;
+    }
     std::string ph;
     if (h && *h && live() && sid_str(*h, ph) && !s2m_quest::qb_answer(ph))
     {
@@ -344,9 +452,9 @@ void ans_detour(uint64_t mgr, uint32_t *h)
         return;
     }
     uint64_t d = cur_dlg();
-    if (d)
-        for (auto it = g_shown.begin(); it != g_shown.end();)
-            it = (it->second.dlg == d) ? g_shown.erase(it) : std::next(it);
+    if (g_sim.active && (!d || g_sim.dlg == d))
+        sim_clear();
+    erase_dlg_shown(d);
     reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
 }
 
@@ -361,8 +469,16 @@ void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
     if (g_shown.size() > 64)
         for (auto it = g_shown.begin(); it != g_shown.end();)
             it = t - it->second.t > 600 ? g_shown.erase(it) : std::next(it);
+    uint64_t ownerAddr = 0;
+    if (owner >= 0x10000)
+    {
+        x0::Ref ownerRef = x0::Ref::addr(owner);
+        if (ownerRef && x0::is_a(ownerRef, L"DialogSelectAnswer"))
+            ownerAddr = owner;
+    }
     Shown &s = g_shown[lc(ph)];
     s.w = w;
+    s.owner = ownerAddr;
     s.h = h;
     s.s = ph;
     s.dlg = cur_dlg();
@@ -406,6 +522,16 @@ void trig_install();
 void install()
 {
     g_tried = true;
+    g_shuttingDown = false;
+    if (!g_shutReg)
+    {
+        g_shutReg = true;
+        x0::hot::on_shutdown([] {
+            g_shuttingDown = true;
+            sim_clear();
+            g_shown.clear();
+        });
+    }
     bool base = eq_seh(exe() + kMake, kMakePro, sizeof kMakePro) &&
                 eq_seh(exe() + s2n::off::kFnSidRelease, kRelPro, sizeof kRelPro) && glob(kHash) != 0;
     bool sites = calls(kCallFin, kPin) && calls(kCallDlg1, kPin) && calls(kCallDlg2, kPin);
@@ -793,179 +919,6 @@ bool parse_guid(const std::string &s, uint32_t g[4])
     }
     return true;
 }
-
-std::string clean_rich_text(const std::string &in)
-{
-    std::string stripped;
-    stripped.reserve(in.size());
-    for (size_t i = 0; i < in.size();)
-    {
-        if (in[i] == '<')
-        {
-            size_t close = in.find('>', i + 1);
-            if (close != std::string::npos)
-            {
-                i = close + 1;
-                continue;
-            }
-        }
-        stripped.push_back(in[i]);
-        ++i;
-    }
-    std::string out;
-    out.reserve(stripped.size());
-    bool sp = true;
-    for (unsigned char c : stripped)
-    {
-        if (c == '\r' || c == '\n' || c == '\t' || c == ' ')
-        {
-            if (!sp)
-            {
-                out.push_back(' ');
-                sp = true;
-            }
-        }
-        else if (c >= 0x20)
-        {
-            out.push_back(static_cast<char>(c));
-            sp = false;
-        }
-    }
-    while (!out.empty() && out.back() == ' ')
-        out.pop_back();
-    return out;
-}
-
-bool is_index_badge(const std::string &s)
-{
-    if (s.empty() || s.size() > 4)
-        return false;
-    bool hasDigit = false;
-    for (unsigned char c : s)
-    {
-        if (c >= '0' && c <= '9')
-            hasDigit = true;
-        else if (c != '.' && c != ')' && c != '[' && c != ']')
-            return false;
-    }
-    return hasDigit;
-}
-
-std::string pick_best_text(const std::vector<std::string> &cands)
-{
-    const std::string *best = nullptr;
-    const std::string *fallback = nullptr;
-    for (const std::string &c : cands)
-    {
-        if (c.empty())
-            continue;
-        if (!fallback || c.size() > fallback->size())
-            fallback = &c;
-        if (!is_index_badge(c) && (!best || c.size() > best->size()))
-            best = &c;
-    }
-    return best ? *best : (fallback ? *fallback : std::string{});
-}
-
-std::string text_from_tb(const x0::Ref &tb)
-{
-    if (!tb || (!x0::is_a(tb, L"TextBlock") && !x0::is_a(tb, L"RichTextBlock")))
-        return {};
-    x0::TextKeep tk;
-    if (!x0::text_keep(tb, tk) || tk.n <= 0)
-        return {};
-    x0::Ref ktl = x0::find_path(L"/Script/Engine.Default__KismetTextLibrary");
-    if (!ktl)
-        return {};
-    x0::Call c(ktl, L"Conv_TextToString");
-    c.raw(L"InText", tk.b, tk.n);
-    if (!c.ok() || !c.run())
-        return {};
-    return clean_rich_text(nola::utf::w2u(c.rs()));
-}
-
-void collect_texts(const x0::Ref &w, int depth, int &budget, std::set<uint64_t> &seen, std::vector<std::string> &out)
-{
-    if (!w || depth < 0 || budget <= 0)
-        return;
-    const uint64_t addr = w.address();
-    if (!addr || !seen.insert(addr).second)
-        return;
-    --budget;
-    if (x0::is_a(w, L"TextBlock") || x0::is_a(w, L"RichTextBlock"))
-    {
-        std::string t = text_from_tb(w);
-        if (!t.empty())
-            out.push_back(std::move(t));
-        return;
-    }
-    if (x0::is_a(w, L"PanelWidget"))
-    {
-        x0::Call n(w, L"GetChildrenCount");
-        if (n.ok() && n.run())
-        {
-            const int64_t k = n.ri();
-            for (int64_t j = 0; j < k && j < 32 && budget > 0; ++j)
-            {
-                x0::Call c(w, L"GetChildAt");
-                c.i(L"Index", j);
-                if (!c.ok() || !c.run())
-                    break;
-                collect_texts(c.ro(), depth - 1, budget, seen, out);
-            }
-        }
-    }
-    if (x0::is_a(w, L"UserWidget"))
-    {
-        x0::Ref tree;
-        if (x0::prop<x0::Ref>(w, "WidgetTree", tree) && tree)
-        {
-            x0::Ref root;
-            if (x0::prop<x0::Ref>(tree, "RootWidget", root) && root)
-                collect_texts(root, depth - 1, budget, seen, out);
-        }
-    }
-}
-
-std::string extract_answer_text(uint64_t wAddr, uint32_t expectedH)
-{
-    if (!x0::on_game_thread() || wAddr < 0x10000)
-        return {};
-    uint32_t wh = 0;
-    if (!rd_seh(reinterpret_cast<void *>(wAddr + kWSid), &wh, 4) || wh != expectedH)
-        return {};
-    try
-    {
-        x0::Ref slot = x0::Ref::addr(wAddr);
-        if (!slot)
-            return {};
-        static constexpr const char *kDirectProps[] = {"TextWidget", "AnswerText", "AnswerTextWidget", "RichTextWidget",
-                                                       "TextBlock"};
-        for (const char *propName : kDirectProps)
-        {
-            x0::Ref tw;
-            if (x0::prop<x0::Ref>(slot, propName, tw) && tw)
-            {
-                std::vector<std::string> cands;
-                std::set<uint64_t> seen;
-                int budget = 32;
-                collect_texts(tw, 6, budget, seen, cands);
-                std::string best = pick_best_text(cands);
-                if (!best.empty())
-                    return best;
-            }
-        }
-        std::vector<std::string> cands;
-        std::set<uint64_t> seen;
-        int budget = 64;
-        collect_texts(slot, 8, budget, seen, cands);
-        return pick_best_text(cands);
-    }
-    catch (...)
-    {
-        return {};
-    }
-}
 } // namespace
 
 namespace s2m_qbranch
@@ -1039,21 +992,82 @@ bool pick(const std::string &phrase, std::string &err)
         err = "sid_make_failed";
         return false;
     }
-    uint64_t wAddr = it->second.w;
-    uint32_t expectedH = it->second.h;
-    std::string phraseSid = it->second.s;
-    std::string cleanText = extract_answer_text(wAddr, expectedH);
-    uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
-    g_shown.erase(it);
-    if (d)
-        for (auto sit = g_shown.begin(); sit != g_shown.end();)
-            sit = (sit->second.dlg == d) ? g_shown.erase(sit) : std::next(sit);
-    if (!cleanText.empty())
+    const uint64_t wAddr = it->second.w;
+    const uint64_t ownerAddr = it->second.owner;
+    const uint32_t expectedH = it->second.h;
+    const std::string phraseSid = it->second.s;
+    const uint64_t d = it->second.dlg ? it->second.dlg : cur_dlg();
+    uint32_t wh = 0;
+    const x0::Ref ownerRef = ownerAddr >= 0x10000 ? x0::Ref::addr(ownerAddr) : x0::Ref{};
+    const bool uiReady = d != 0 && ownerRef && x0::is_a(ownerRef, L"DialogSelectAnswer") && wAddr >= 0x10000 &&
+                         rd_seh(reinterpret_cast<void *>(wAddr + kWSid), &wh, 4) && wh == expectedH &&
+                         select_slot(ownerRef, wAddr);
+    if (!uiReady)
     {
-        x0::ui_top("qbchoice", nola_text::fmt(nola_text::T::qb_host_chose, {{"text", cleanText}}), 4.5);
-        x0::logf("qbranch.mirror_text phrase=%s text=%s", nola::lf_q(phraseSid).c_str(), nola::lf_q(cleanText).c_str());
+        g_shown.erase(it);
+        erase_dlg_shown(d);
+        reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
+        return true;
     }
-    reinterpret_cast<AnsFn>(g_ansTr)(m, &h);
+    if (g_sim.active)
+        sim_clear();
+    g_sim.seq = ++g_simSeq;
+    g_sim.h = h;
+    g_sim.expectedH = expectedH;
+    g_sim.dlg = d;
+    g_sim.w = wAddr;
+    g_sim.owner = ownerAddr;
+    g_sim.phrase = phraseSid;
+    g_sim.active = true;
+    g_sim.committed = false;
+    const uint64_t seq = g_sim.seq;
+    x0::after(x0::Mod::quest, 0.2, [seq]() {
+        if (g_shuttingDown || !g_sim.active || g_sim.seq != seq)
+            return;
+        const uint64_t m2 = glob(s2n::off::kGlobDialogMgr);
+        const uint64_t nowDlg = cur_dlg();
+        if (!live() || !m2 || !nowDlg || nowDlg != g_sim.dlg)
+        {
+            sim_clear();
+            return;
+        }
+        uint32_t wh2 = 0;
+        const x0::Ref o2 = g_sim.owner >= 0x10000 ? x0::Ref::addr(g_sim.owner) : x0::Ref{};
+        if (o2 && x0::is_a(o2, L"DialogSelectAnswer") && g_sim.w >= 0x10000 &&
+            rd_seh(reinterpret_cast<void *>(g_sim.w + kWSid), &wh2, 4) && wh2 == g_sim.expectedH &&
+            select_slot(o2, g_sim.w))
+        {
+            struct SimGuard
+            {
+                bool &flag;
+                explicit SimGuard(bool &f) : flag(f)
+                {
+                    flag = true;
+                }
+                ~SimGuard()
+                {
+                    flag = false;
+                }
+            } sg(g_simInConfirm);
+            x0::call0(o2, L"UIDialogAnswerConfirm");
+        }
+        if (g_sim.committed)
+        {
+            sim_clear();
+            return;
+        }
+        if (cur_dlg() == g_sim.dlg && m2 && g_ansTr)
+        {
+            erase_dlg_shown(g_sim.dlg);
+            uint32_t fh = g_sim.h;
+            g_sim.h = 0;
+            sim_clear();
+            if (fh)
+                reinterpret_cast<AnsFn>(g_ansTr)(m2, &fh);
+            return;
+        }
+        sim_clear();
+    });
     return true;
 }
 
@@ -1167,6 +1181,8 @@ bool has_shown_answers()
     uint64_t d = cur_dlg();
     if (!d)
         return false;
+    if (g_sim.active && g_sim.dlg == d)
+        return true;
     for (const auto &kv : g_shown)
     {
         const Shown &s = kv.second;

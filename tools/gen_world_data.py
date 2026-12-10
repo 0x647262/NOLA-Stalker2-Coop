@@ -13,11 +13,10 @@ if SCRIPT_DIR not in sys.path:
 
 import s2cfg
 
-# Three arch-anomalies without matching stationary Blueprint rows in AnomalyPrototypes.cfg.
+# Two wandering anomalies without matching stationary Blueprint rows in AnomalyPrototypes.cfg.
 MANUAL_ARCH_ANOMALIES: dict[str, tuple[int, int, str, int]] = {
+    "BP_FireBallAnomaly_C": (3, 100, "FireBallAnomaly", 100),
     "BP_LightningBallAnomaly_C": (3, 250, "LightningBallAnomaly", 300),
-    "BP_VortexAnomaly_C": (4, 250, "VortexAnomaly", 300),
-    "BP_WhirlwindAnomaly_C": (4, 250, "WhirlwindAnomaly", 300),
 }
 
 # Runtime sync overrides for anomalies whose raw cfg values (Cooldown=0 -> C++ ambient_skip,
@@ -118,7 +117,27 @@ def build_destruct(gd: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def build_artspawn(gd: str) -> list[tuple[str, str, str, str, str, str]]:
+def _load_artspawn_seed(path: str) -> dict[str, int]:
+    order: dict[str, int] = {}
+    if not os.path.isfile(path):
+        return order
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for idx, raw in enumerate(f):
+            ln = raw.strip()
+            if idx == 0 or not ln:
+                continue
+            sid = ln.split("\t", 1)[0].strip()
+            if sid and sid not in order:
+                order[sid] = len(order)
+    return order
+
+
+def build_artspawn(
+    gd: str, seed_path: str | None = None
+) -> list[tuple[str, str, str, str, str, str]]:
+    if seed_path is None:
+        seed_path = os.path.join(ROOT, "data", "s2u_artspawn.tsv")
+    seed_order = _load_artspawn_seed(seed_path)
     rows: list[tuple[str, str, str, str, str, str]] = []
     for key, _attrs, lines in s2cfg.iter_top_blocks(
         s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
@@ -141,7 +160,11 @@ def build_artspawn(gd: str) -> list[tuple[str, str, str, str, str, str]]:
                 level = ln.split("=", 1)[1].strip()
         if stype == "ESpawnType::ArtifactSpawner" and level.startswith("WorldMap_WP"):
             rows.append((key, psid, px, py, pz, ons))
-    rows.sort(key=lambda r: r[0])
+    rows.sort(
+        key=lambda r: (
+            (0, seed_order[r[0]], r[0]) if r[0] in seed_order else (1, 0, r[0])
+        )
+    )
     return rows
 
 

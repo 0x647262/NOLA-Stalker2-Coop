@@ -19,6 +19,7 @@ struct PakEntry
 {
     std::string relpath;
     uint64_t size = 0;
+    uint64_t content_xxh64 = 0;
 };
 
 inline std::string ascii_lower(std::string_view s)
@@ -67,6 +68,7 @@ inline std::string compute_pak_sig(const std::vector<PakEntry> &raw_entries)
     {
         std::string rel;
         uint64_t size = 0;
+        uint64_t content_xxh64 = 0;
     };
     std::vector<Norm> filtered;
     filtered.reserve(raw_entries.size());
@@ -77,22 +79,152 @@ inline std::string compute_pak_sig(const std::vector<PakEntry> &raw_entries)
             continue;
         if (is_nola_self_pak(rel))
             continue;
-        filtered.push_back({std::move(rel), e.size});
+        filtered.push_back({std::move(rel), e.size, e.content_xxh64});
     }
     if (filtered.empty())
         return "vanilla";
     std::sort(filtered.begin(), filtered.end(), [](const Norm &a, const Norm &b) {
         if (a.rel != b.rel)
             return a.rel < b.rel;
-        return a.size < b.size;
+        if (a.size != b.size)
+            return a.size < b.size;
+        return a.content_xxh64 < b.content_xxh64;
     });
     ::nola::hash::Xxh64 h(0);
     for (const auto &f : filtered)
     {
-        std::string line = f.rel + "|" + std::to_string(f.size) + "\n";
+        std::string line = f.rel + "|" + std::to_string(f.size) + "|" + ::nola::hash::hex64(f.content_xxh64) + "\n";
         h.update(line.data(), line.size());
     }
     return ::nola::hash::hex64(h.digest());
+}
+
+inline bool is_safe_table_name(std::string_view name);
+inline bool is_denied(std::string_view name);
+
+inline bool is_pak_patch_name(std::string_view relpath)
+{
+    std::string low = normalize_relpath(relpath);
+    return low.size() >= 6 && low.compare(low.size() - 6, 6, "_p.pak") == 0;
+}
+
+inline bool pak_mount_less(std::string_view a_rel, std::string_view b_rel)
+{
+    const bool ap = is_pak_patch_name(a_rel);
+    const bool bp = is_pak_patch_name(b_rel);
+    if (ap != bp)
+        return !ap;
+    return normalize_relpath(a_rel) < normalize_relpath(b_rel);
+}
+
+inline std::string strip_rel_prefix(std::string_view p)
+{
+    std::string s(p);
+    for (char &c : s)
+        if (c == '\\')
+            c = '/';
+    size_t pos = 0;
+    while (pos < s.size())
+    {
+        if (s[pos] == '/')
+        {
+            ++pos;
+            continue;
+        }
+        if (s.compare(pos, 3, "../") == 0)
+        {
+            pos += 3;
+            continue;
+        }
+        if (s.compare(pos, 2, "./") == 0)
+        {
+            pos += 2;
+            continue;
+        }
+        break;
+    }
+    return s.substr(pos);
+}
+
+inline bool extract_pak_nola_target(std::string_view mount_point, std::string_view entry_path, std::string &mod_out,
+                                    std::string &file_out)
+{
+    std::string mp = strip_rel_prefix(mount_point);
+    std::string ep = strip_rel_prefix(entry_path);
+    std::string full;
+    if (!mp.empty())
+    {
+        full = mp;
+        if (full.back() != '/' && !ep.empty())
+            full.push_back('/');
+        full += ep;
+    }
+    else
+    {
+        full = std::move(ep);
+    }
+    full = strip_rel_prefix(full);
+    if (full.empty())
+        return false;
+
+    std::string low = ascii_lower(full);
+    auto check_pair = [&](size_t m0, size_t m1, size_t f0) -> bool {
+        if (m1 <= m0 || f0 >= full.size())
+            return false;
+        std::string_view file(full.data() + f0, full.size() - f0);
+        if (file.empty() || file.find('/') != std::string_view::npos)
+            return false;
+        if (!is_safe_table_name(file) || is_denied(file))
+            return false;
+        mod_out.assign(full.data() + m0, m1 - m0);
+        file_out.assign(file);
+        return true;
+    };
+
+    constexpr std::string_view kModGameDataMid = "/content/gamelite/modgamedata/";
+    auto match_modgamedata_rest = [&](size_t m0) -> bool {
+        size_t sl1 = low.find('/', m0);
+        if (sl1 == std::string::npos || sl1 == m0)
+            return false;
+        constexpr std::string_view kMid = "/nola/";
+        if (low.compare(sl1, kMid.size(), kMid) != 0)
+            return false;
+        return check_pair(m0, sl1, sl1 + kMid.size());
+    };
+
+    for (std::string_view pref : {std::string_view("stalker2/content/gamelite/modgamedata/"),
+                                  std::string_view("content/gamelite/modgamedata/")})
+    {
+        if (low.compare(0, pref.size(), pref) == 0)
+            return match_modgamedata_rest(pref.size());
+    }
+
+    for (std::string_view pref : {std::string_view("stalker2/mods/"), std::string_view("mods/")})
+    {
+        if (low.compare(0, pref.size(), pref) == 0)
+        {
+            size_t p0 = pref.size();
+            size_t p1 = low.find('/', p0);
+            if (p1 == std::string::npos || p1 == p0)
+                return false;
+            if (low.compare(p1, kModGameDataMid.size(), kModGameDataMid) != 0)
+                return false;
+            return match_modgamedata_rest(p1 + kModGameDataMid.size());
+        }
+    }
+
+    for (std::string_view pref : {std::string_view("stalker2/content/nola/"), std::string_view("nola/")})
+    {
+        if (low.compare(0, pref.size(), pref) == 0)
+        {
+            size_t m0 = pref.size();
+            size_t sl1 = low.find('/', m0);
+            if (sl1 == std::string::npos || sl1 == m0)
+                return false;
+            return check_pair(m0, sl1, sl1 + 1);
+        }
+    }
+    return false;
 }
 
 inline bool is_safe_table_name(std::string_view name)
@@ -146,11 +278,12 @@ inline Schema schema_for(std::string_view name)
         return {Mode::KeyedTsv, 1, false};
 
     // Mode 2b: Keyed TSV (1 key col, with header).
-    if (low == "s2u_drop.tsv" || low == "s2u_qshare.tsv")
+    if (low == "s2u_drop.tsv" || low == "s2u_qshare.tsv" || low == "s2u_detector.tsv" || low == "pup_actions.tsv" ||
+        low == "pup_wshot_anim.tsv" || low == "pup_wreload_anim.tsv")
         return {Mode::KeyedTsv, 1, true};
 
     // Mode 2c: Keyed TSV (2 key cols, headerless).
-    if (low == "qmute_client.txt" || low == "s2u_b164.tsv" || low == "s2u_qbranch.tsv")
+    if (low == "qmute_client.txt" || low == "s2u_b164.tsv" || low == "s2u_qbranch.tsv" || low == "mod_meta.tsv")
         return {Mode::KeyedTsv, 2, false};
 
     // Mode 3: Line set.

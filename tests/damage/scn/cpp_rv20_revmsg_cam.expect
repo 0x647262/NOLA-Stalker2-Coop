@@ -32,5 +32,5 @@ OUT ui TOPCLEAR revdown
 CALL knock 0
 LOG damage.downcam_off rc=ok why=stand_up
 LOG damage.getup_end why=stand_up elapsed_s=1.6 rem_s=0.03
-OUT ui TOP revdone Revived by your partner! 4
+OUT ui MSG revdone You have been revived 4
 OUT me hp=30.0 alive=true

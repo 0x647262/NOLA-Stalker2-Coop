@@ -16,8 +16,10 @@
 #include "s2m_loadscreen_logic.h"
 #include "s2m_text.h"
 #include "s2r_net.h"
+#include "s2r_steam.h"
 #include "s2r_x0.h"
 #include "s2m_damage.h"
+#include "s2m_vault.h"
 #include "s2x_extern.h"
 
 bool s2m_travel_tpf_busy();
@@ -88,6 +90,7 @@ struct Hold
     double t0 = 0, hostAt = 0, logAt = 0, goneAt = -1, rxAt = 0;
     uint64_t rx = 0;
     lsx::Hw host = lsx::Hw::none;
+    bool hostSeenWorld = false;
     lsx::Up up;
     lsx::Hold last = lsx::Hold::off;
     std::string shown;
@@ -152,7 +155,7 @@ bool relay_rx(uint64_t &rx)
     s2r::Stats st;
     if (!s2r::x0_stats(st))
         return false;
-    rx = st.tot_recv;
+    rx = st.tot_recv + st.roster_rx + st.peer_rx;
     return true;
 }
 
@@ -235,6 +238,7 @@ void arm(int64_t w)
     g_h.rxAt = g_h.t0;
     relay_rx(g_h.rx);
     g_h.host = host_world(nullptr);
+    g_h.hostSeenWorld = g_h.host != lsx::Hw::none;
     g_h.hostAt = g_h.t0;
 }
 
@@ -273,6 +277,8 @@ void client_tick()
     }
     uint32_t ep = 0;
     lsx::Hw hw = host_world(&ep);
+    if (hw != lsx::Hw::none)
+        g_h.hostSeenWorld = true;
     if (hw != g_h.host)
     {
         x0::logf("loadscreen.host_world seq=%d from=%s to=%s epoch=%u held_s=%.1f", g_n, lsx::hw_name(g_h.host),
@@ -289,6 +295,7 @@ void client_tick()
     in.relay = s2r::x0_active();
     in.host = hw;
     in.up = up;
+    in.peerLeft = p.left || (g_h.hostSeenWorld && hw == lsx::Hw::none && !up);
     in.t = t;
     in.t0 = g_h.t0;
     in.hostAt = g_h.hostAt;
@@ -299,8 +306,8 @@ void client_tick()
     in.partB = x0::rpart("B", s);
     in.natnpc = x0::fi("natnpc", 0) == 1;
     in.partNN = in.natnpc && x0::rpart("NN", s);
-    bool jb = s2m_save_join_busy(), tb = s2m_travel_tpf_busy();
-    in.joinBusy = jb || tb;
+    bool jb = s2m_save_join_busy(), tb = s2m_travel_tpf_busy(), vb = s2m_vault::client_hydration_busy();
+    in.joinBusy = jb || tb || vb;
     in.wait = x0::fd("lsholdwait", 120);
     in.tpcap = x0::fd("lstpcap", 20);
     in.sync = x0::fd("lssync", 10);
@@ -310,9 +317,10 @@ void client_tick()
         g_h.joinSeen = true;
     if (r != g_h.last)
     {
-        x0::logf("loadscreen.gate seq=%d from=%s to=%s host=%s peer=%s frames=%d b=%d nn=%d join=%d tpf=%d held_s=%.1f",
+        x0::logf("loadscreen.gate seq=%d from=%s to=%s host=%s peer=%s frames=%d b=%d nn=%d join=%d tpf=%d vh=%d "
+                 "held_s=%.1f",
                  g_n, lsx::hold_name(g_h.last), lsx::hold_name(r), lsx::hw_name(hw), up ? "up" : "absent",
-                 g_h.up.frames, in.partB ? 1 : 0, in.partNN ? 1 : 0, jb ? 1 : 0, tb ? 1 : 0, t - g_h.t0);
+                 g_h.up.frames, in.partB ? 1 : 0, in.partNN ? 1 : 0, jb ? 1 : 0, tb ? 1 : 0, vb ? 1 : 0, t - g_h.t0);
         g_h.last = r;
     }
     if (r == lsx::Hold::go)
@@ -355,8 +363,13 @@ void host_tick()
 {
     if (!x0::is_host() || !s2r::x0_active())
     {
-        g_hostLsWr.reset();
+        if (!x0::is_host() || (g_hostLsWr.valid() && !x0::call_b(g_hostLsWr, L"IsInViewport", true)))
+            g_hostLsWr.reset();
         g_hwOut.clear();
+        g_hw.pawn = 0;
+        g_hw.st = lsx::Hw::loading;
+        g_hw.pressWas = false;
+        s2r::steam_set_ready(false);
         return;
     }
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
@@ -384,6 +397,7 @@ void host_tick()
     std::string o = lsx::hw_str(g_hw);
     s2r::x0_world(o);
     g_hwOut = o;
+    s2r::steam_set_ready(lsx::host_up_state(g_hw.st, g_hostLsWr.valid(), pw.valid()));
 }
 
 void press_detour(int64_t w)
@@ -512,6 +526,9 @@ void ls_init()
         else
             host_tick();
     });
+    x0::own_tag(x0::Mod::session, "JG", []() -> std::string {
+        return lsx::jg_active(x0::is_client(), g_h.on, s2m_save_join_busy(), s2m_travel_tpf_busy()) ? "1" : "";
+    });
     x0::status(x0::Mod::session, [] {
         return std::string("lsgate: ") + (g_pressDet ? "hooked" : "off") + " loads=" + std::to_string(g_n) +
                " holding=" + (g_h.on ? lsx::hold_name(g_h.last) : "no") + " last=" + g_last +
@@ -529,4 +546,9 @@ extern "C" bool s2m_ls_before_load()
         return false;
     release("new_save_load");
     return true;
+}
+
+extern "C" bool s2m_ls_host_up()
+{
+    return lsx::host_up_state(g_hw.st, g_hostLsWr.valid(), x0::first_of(L"BP_Stalker2Character_C").valid());
 }

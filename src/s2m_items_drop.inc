@@ -15,7 +15,7 @@ bool dropSeen(Obj o)
 bool dropTbl()
 {
     Drop& D = S().drop;
-    if (D.loaded) return !D.m2s.empty();
+    if (D.loaded) return !D.m2s.empty() || !D.bp2s.empty();
     D.loaded = true;
     std::string text;
     if (!E().dataText("s2u_drop.tsv", text))
@@ -29,9 +29,79 @@ bool dropTbl()
         if (f.size() < 2 || f[0].empty() || f[1].empty() || f[0] == "sid") continue;
         D.m2s[f[1]].push_back(f[0]);
         D.s2m[f[0]] = f[1];
+        if (f.size() >= 5 && !f[4].empty())
+        {
+            D.bp2s[f[4]].push_back(f[0]);
+            D.s2bp[f[0]] = f[4];
+        }
     }
     LOG(sf("drop.tbl ok=1 meshes=%d items=%d", (int)D.m2s.size(), (int)D.s2m.size()));
-    return !D.m2s.empty();
+    return !D.m2s.empty() || !D.bp2s.empty();
+}
+std::vector<Obj> dropActors()
+{
+    std::vector<Obj> out;
+    std::unordered_set<Obj> seen;
+    const Ap& P = S().ap;
+    const Drop& D = S().drop;
+    for (const char* cls : {"BP_StaticItemContainer_C", "Artifact"})
+    {
+        for (Obj o : E().all(cls))
+        {
+            if (P.authMirrorObjs.count(o) || D.parkedObjs.count(o)) continue;
+            if (!P.retiredMirrors.empty() || !D.parked.empty())
+            {
+                std::string nm = E().name(o);
+                if (P.retiredMirrors.count(nm) || D.parked.count(nm)) continue;
+            }
+            if (seen.insert(o).second) out.push_back(o);
+        }
+    }
+    return out;
+}
+bool isArtifactActor(Obj o)
+{
+    if (!o) return false;
+    for (Obj ao : E().all("Artifact"))
+        if (ao == o) return true;
+    return false;
+}
+void dropWakeArtifact(Obj o)
+{
+    if (!VAL(o) || !isArtifactActor(o)) return;
+    E().setHidden(o, false);
+    E().setCollision(o, true);
+    E().setInteraction(o, true);
+    E().setArtifactPhysics(o, true);
+    // R13 F6: an XSpawnObjBySID mirror keeps the anomaly-field collision profile and ignores
+    // the weapon/projectile trace channel, so peers could not shoot each other's dropped
+    // artifacts. Apply the vanilla dropped-artifact profile (physics + block-all-channels).
+    E().setArtShootable(o);
+    apSilence(S().ap, E().name(o), o, false);
+}
+void dropRetireHidden(Obj o, double now)
+{
+    if (!VAL(o)) return;
+    Drop& D = S().drop;
+    gHide(o);
+    D.done[o] = now;
+    if (!isArtifactActor(o))
+    {
+        E().destroyActor(o);
+        return;
+    }
+    std::string nm = E().name(o);
+    S().ap.retiredMirrors.insert(nm);
+    const double parkOffset = std::max(50000.0, apDetSuppressRad(S().ap));
+    V3 orig{};
+    const bool destroyed = apRetireActor(S().ap, nm, o, parkOffset, &orig);
+    if (!destroyed && (std::fabs(orig.x) + std::fabs(orig.y) >= 1000))
+    {
+        auto it = D.parked.find(nm);
+        if (it != D.parked.end()) orig = it->second.origPos;
+        D.parked[nm] = AuthParked{o, orig};
+        D.parkedObjs.insert(o);
+    }
 }
 std::string dKey(Obj o) { return sf("%llu|%s", (unsigned long long)E().addr(o), E().name(o).c_str()); }
 std::string dStOk(const std::string& s)
@@ -92,6 +162,7 @@ void dropIset(DLoc& L)
         lg.push_back("={" + s2x_is::show(hv[(size_t)a.first].st) + "}->{" + s2x_is::show(a.second) + "}" + (r ? "" : "(err)"));
     }
     LOG(sf("drop.mirror_state where=%s id=%s exact=%d ops=%s", inv_where_name(InvWhere::Ground), L.id.c_str(), p.keep.size() == want.size() ? 1 : 0, lf_q(join(lg, " ")).c_str()));
+    dropWakeArtifact(L.o);
 }
 std::vector<s2x_is::Inst> dNew(Obj pw, const DClaim& C, bool& ok)
 {
@@ -164,10 +235,12 @@ std::string dropHostAdd(int owner, long long seq, const std::string& tok, const 
 void dropClear(const char* why)
 {
     Drop& D = S().drop;
-    if (D.loc.empty() && D.ents.empty() && D.pre.empty() && D.cl.empty() && D.takes.empty())
+    if (D.loc.empty() && D.ents.empty() && D.pre.empty() && D.cl.empty() && D.takes.empty() && D.parked.empty())
     {
         D.lastBody.clear();
         D.lastRaw.clear();
+        D.frameIdrRaw.clear();
+        D.frameIdmRaw.clear();
         return;
     }
     LOG(sf("drop.clear why=%s local=%d reg=%d claims=%d", lf_q(why).c_str(), (int)D.loc.size(), (int)D.ents.size(), (int)D.cl.size()));
@@ -183,6 +256,8 @@ void dropClear(const char* why)
     D.winKnown.clear();
     D.rej.clear();
     D.done.clear();
+    D.parked.clear();
+    D.parkedObjs.clear();
     D.binst.clear();
     D.tbi.clear();
     D.armed = false;
@@ -192,6 +267,8 @@ void dropClear(const char* why)
     D.snapSeen = -1;
     D.lastBody.clear();
     D.lastRaw.clear();
+    D.frameIdrRaw.clear();
+    D.frameIdmRaw.clear();
     D.ever = false;
 }
 void dropRegister(DPre& p, double now)
@@ -209,6 +286,9 @@ void dropRegister(DPre& p, double now)
     L.p = p.p;
     L.last = p.p;
     L.born = now;
+    L.bindAt = now;
+    L.posBase = p.p;
+    L.posBaseSet = true;
     if (HOST()) L.id = dropHostAdd(0, L.seq, "0.0", L.sid, L.mesh, L.n, L.p.x, L.p.y, L.p.z, L.st);
     else LOG(sf("drop.send seq=%lld sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f", L.seq, L.sid.c_str(), L.n, L.mesh.c_str(), L.p.x, L.p.y, L.p.z));
     D.loc.push_back(L);
@@ -217,9 +297,16 @@ void dropPre(double now)
 {
     Drop& D = S().drop;
     double settle = F("idropsettle", 1.0);
+    double maxWait = F("idropmaxwait", 2.5);
+    Obj pw = E().pawn();
     for (size_t i = D.pre.size(); i-- > 0;)
     {
         DPre& p = D.pre[i];
+        if (VAL(p.o) && isArtifactActor(p.o) && apIsInspectActor(S().ap, p.o, E().name(p.o), pw))
+        {
+            D.pre.erase(D.pre.begin() + (long)i);
+            continue;
+        }
         V3 q;
         if (!VAL(p.o) || !E().loc(p.o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
         {
@@ -228,12 +315,13 @@ void dropPre(double now)
             D.pre.erase(D.pre.begin() + (long)i);
             continue;
         }
-        if (dDist(q, p.p) > 5)
+        double deadband = isArtifactActor(p.o) ? 15.0 : 5.0;
+        if (dDist(q, p.p) > deadband)
         {
             p.p = q;
             p.since = now;
         }
-        if (now - p.since >= settle || now - p.born > 15)
+        if (now - p.since >= settle || now - p.born > maxWait)
         {
             p.p = q;
             DPre c = p;
@@ -242,7 +330,7 @@ void dropPre(double now)
         }
     }
 }
-void dropScan(Obj pw, double now)
+void dropScan(Obj pw, double now, bool force = false)
 {
     Drop& D = S().drop;
     bool open = true;
@@ -325,7 +413,7 @@ void dropScan(Obj pw, double now)
         D.wornWarn = false;
         LOG("drop.worn ok=1 act=resume");
     }
-    if (now - D.scanAt < F("idropscan", 0.5)) return;
+    if (!force && now - D.scanAt < F("idropscan", 0.5)) return;
     D.scanAt = now;
     V3 pp;
     if (!E().loc(pw, pp)) return;
@@ -335,13 +423,15 @@ void dropScan(Obj pw, double now)
     {
         Obj o;
         std::string mesh;
+        std::string cls;
         V3 q;
     };
     std::vector<Cd> cds;
     const bool windowStart = !D.armed;
-    for (Obj o : E().all("BP_StaticItemContainer_C"))
+    for (Obj o : dropActors())
     {
         if (!VAL(o)) continue;
+        if (isArtifactActor(o) && apIsInspectActor(S().ap, o, E().name(o), pw)) continue;
         bool h = false;
         if (E().hidden(o, h) && h) continue;
         V3 q;
@@ -356,7 +446,7 @@ void dropScan(Obj pw, double now)
         bool spawning = false;
         for (auto& L : D.loc) if (L.wait && !L.o && sq(q.x - L.p.x) + sq(q.y - L.p.y) < sq(300)) spawning = true;
         if (spawning) continue;
-        cds.push_back(Cd{o, meshOf(o), q});
+        cds.push_back(Cd{o, meshOf(o), E().cls(o), q});
     }
     D.armed = true;
     if (cds.empty()) return;
@@ -365,6 +455,19 @@ void dropScan(Obj pw, double now)
         size_t ci;
         std::string sid;
         long long dec, cur;
+    };
+    auto pickList = [&](size_t ci, const std::vector<std::string>& sids, Pick& best) {
+        for (const auto& s : sids)
+        {
+            if (qs(s)) continue;
+            long long cur = 0;
+            if (!dCount(pw, s, cur)) continue;
+            cur += dWornN(wn, s);
+            long long dec = g0(D.base, s) - cur;
+            if (dec <= 0) continue;
+            if (dec > best.dec || (dec == best.dec && !best.sid.empty() && apIsFakeSid(best.sid) && !apIsFakeSid(s)))
+                best = Pick{ci, s, dec, cur};
+        }
     };
     std::vector<Pick> picks;
     for (size_t i = 0; i < cds.size(); ++i)
@@ -385,7 +488,9 @@ void dropScan(Obj pw, double now)
                     if (!dCount(pw, s, cur)) continue;
                     cur += dWornN(wn, s);
                     long long dec = g0(D.base, s) - cur;
-                    if (dec > best.dec) best = Pick{i, s, dec, cur};
+                    if (dec > best.dec ||
+                        (dec > 0 && dec == best.dec && !best.sid.empty() && apIsFakeSid(best.sid) && !apIsFakeSid(s)))
+                        best = Pick{i, s, dec, cur};
                 }
                 if (best.dec > 0)
                 {
@@ -394,19 +499,22 @@ void dropScan(Obj pw, double now)
                 }
             }
         }
+        auto bp = D.bp2s.find(cds[i].cls);
+        if (!ok && bp != D.bp2s.end())
+        {
+            Pick best{i, "", 0, 0};
+            pickList(i, bp->second, best);
+            if (best.dec > 0)
+            {
+                picks.push_back(best);
+                ok = true;
+            }
+        }
         auto m = D.m2s.find(cds[i].mesh);
         if (!ok && m != D.m2s.end())
         {
             Pick best{i, "", 0, 0};
-            for (auto& s : m->second)
-            {
-                if (qs(s)) continue;
-                long long cur = 0;
-                if (!dCount(pw, s, cur)) continue;
-                cur += dWornN(wn, s);
-                long long dec = g0(D.base, s) - cur;
-                if (dec > best.dec) best = Pick{i, s, dec, cur};
-            }
+            pickList(i, m->second, best);
             if (best.dec > 0)
             {
                 picks.push_back(best);
@@ -417,7 +525,7 @@ void dropScan(Obj pw, double now)
         {
             int& r = D.rej[cds[i].o];
             r += 1;
-            if ((m != D.m2s.end() || isOn()) && r < 6) D.known[cds[i].o] = false;
+            if ((bp != D.bp2s.end() || m != D.m2s.end() || isOn()) && r < 6) D.known[cds[i].o] = false;
         }
     }
     std::map<std::string, std::vector<size_t>> bySid;
@@ -449,18 +557,75 @@ void dropScan(Obj pw, double now)
     }
 }
 std::string dropTok(int v) { return vTok(v); }
+bool dropParseMoveFields(const std::vector<std::string>& f, double& x, double& y, double& z, Rot3& rr, bool& hasRr)
+{
+    if ((f.size() != 6 && f.size() != 9) || f[0] != "M" || f[1].empty())
+        return false;
+    double cseq = 0;
+    if (!fullInt(f[2], cseq) || !fullNum(f[3], x) || !fullNum(f[4], y) || !fullNum(f[5], z))
+        return false;
+    rr = Rot3{};
+    hasRr = false;
+    if (f.size() == 9)
+    {
+        double rp = 0, ry = 0, rrl = 0;
+        if (!fullInt(f[6], rp) || !fullInt(f[7], ry) || !fullInt(f[8], rrl))
+            return false;
+        rr = Rot3{rp * 0.1, ry * 0.1, rrl * 0.1};
+        hasRr = true;
+    }
+    return true;
+}
+void dropApplyMoveEnt(Drop& D, const std::string& tok, int pid, const std::vector<std::string>& f, double now, bool urgent)
+{
+    double x = 0, y = 0, z = 0;
+    Rot3 rr{};
+    bool hasRr = false;
+    if (!dropParseMoveFields(f, x, y, z, rr, hasRr))
+        return;
+    std::string key = tok + ":M:" + f[1] + ":" + f[2];
+    if (D.rseen.count(key))
+        return;
+    D.rseen[key] = now;
+    for (auto& e : D.ents)
+    {
+        if (e.id == f[1])
+        {
+            e.x = x;
+            e.y = y;
+            e.z = z;
+            e.rot = rr;
+            e.hasRot = hasRr;
+            e.posSeq += 1;
+            e.movePid = pid;
+            if (urgent)
+                E().ioUrgent("idrop");
+            if (now - e.posLogAt >= 0.5)
+            {
+                e.posLogAt = now;
+                LOG(sf("drop.pos_recv id=%s pid=%d seq=%lld pos=%.0f,%.0f,%.0f", e.id.c_str(), pid, e.posSeq, x, y, z));
+            }
+            break;
+        }
+    }
+}
 void dropIntake(double now)
 {
     Drop& D = S().drop;
-    for (int v = 0; v < E().views(); ++v)
-    {
+    auto intake = [&](int v, const char* tag) {
         std::string s;
-        if (!PARTV("IDR", s, v) || s.empty()) continue;
+        if (!PARTV(tag, s, v) || s.empty()) return;
         std::string tok = dropTok(v);
         int pid = E().viewPid(v);
         for (auto& ent : splitNE(s, '|'))
         {
             auto f = splitAll(ent, ';');
+            if ((f.size() == 6 || f.size() == 9) && f[0] == "M")
+            {
+                if (F("idroppos", 1) == 1)
+                    dropApplyMoveEnt(D, tok, pid, f, now, false);
+                continue;
+            }
             if (f.size() != 7 && f.size() != 8) continue;
             std::string key = tok + ":" + f[0];
             if (D.rseen.count(key)) continue;
@@ -470,6 +635,12 @@ void dropIntake(double now)
             if (n < 1 || n > 100000 || qs(f[1]) || (!isOn() && !D.s2m.count(f[1]))) continue;
             dropHostAdd(pid, (long long)seq, tok, f[1], f[6], (long long)n, x, y, z, f.size() == 8 ? dStOk(f[7]) : std::string());
         }
+    };
+    for (int v = 0; v < E().views(); ++v)
+    {
+        // R13 L2: rolling M; positions ride unreliable #IDM; legacy #IDR still parsed.
+        intake(v, "IDR");
+        intake(v, "IDM");
     }
 }
 void dropClaimsIn(double now)
@@ -540,6 +711,14 @@ void dropSnapIn()
     if (D.snap && s == D.lastRaw) return;
     std::vector<DEnt> ents;
     std::vector<DTake> takes;
+    struct PosMeta
+    {
+        long long seq = 0;
+        int movePid = -1;
+        Rot3 rot{};
+        bool hasRot = false;
+    };
+    std::map<std::string, PosMeta> posMeta;
     std::string epoch;
     long long seq = -1;
     bool hasVer = false;
@@ -575,6 +754,30 @@ void dropSnapIn()
                 if (f.size() == 11) e.st = dStOk(f[10]);
                 ents.push_back(e);
             }
+            else if ((f.size() == 4 || f.size() == 7) && f[0] == "P")
+            {
+                double ps = 0, mp = -1;
+                if (!f[1].empty() && fullInt(f[2], ps) && fullInt(f[3], mp))
+                {
+                    PosMeta pm{(long long)ps, (int)mp, Rot3{}, false};
+                    if (f.size() == 7)
+                    {
+                        double rp = 0, ry = 0, rrl = 0;
+                        if (fullInt(f[4], rp) && fullInt(f[5], ry) && fullInt(f[6], rrl))
+                        {
+                            pm.rot = Rot3{rp * 0.1, ry * 0.1, rrl * 0.1};
+                            pm.hasRot = true;
+                        }
+                        else
+                        {
+                            ++bad;
+                            continue;
+                        }
+                    }
+                    posMeta[f[1]] = pm;
+                }
+                else ++bad;
+            }
             else if (f.size() == 3 && f[0] == "T")
             {
                 double pid;
@@ -582,6 +785,17 @@ void dropSnapIn()
                 takes.push_back(DTake{f[1], (int)pid, now});
             }
             else ++bad;
+        }
+        for (auto& e : ents)
+        {
+            auto pm = posMeta.find(e.id);
+            if (pm != posMeta.end())
+            {
+                e.posSeq = pm->second.seq;
+                e.movePid = pm->second.movePid;
+                e.rot = pm->second.rot;
+                e.hasRot = pm->second.hasRot;
+            }
         }
     }
     const auto ver = a4::version_ok(hasVer, epoch, seq, D.snapEpoch, D.snapSeen);
@@ -873,7 +1087,8 @@ bool dropBind(DLoc& L)
     Obj found = 0;
     double bd = 0;
     bool foundMesh = false;
-    for (Obj o : E().all("BP_StaticItemContainer_C"))
+    auto bpIt = D.s2bp.find(L.sid);
+    for (Obj o : dropActors())
     {
         if (!VAL(o) || dropHas(o) || D.done.count(o)) continue;
         bool h = false;
@@ -883,7 +1098,8 @@ bool dropBind(DLoc& L)
         if (L.before.count(dKey(o))) continue;
         double d = std::sqrt(sq(q.x - L.p.x) + sq(q.y - L.p.y));
         if (d > 250) continue;
-        bool mMatch = !L.mesh.empty() && meshOf(o) == L.mesh;
+        bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
+        bool mMatch = bpMatch || (!L.mesh.empty() && meshOf(o) == L.mesh);
         if (found)
         {
             if (foundMesh && !mMatch) continue;
@@ -897,10 +1113,18 @@ bool dropBind(DLoc& L)
     L.o = found;
     L.wait = false;
     L.before.clear();
+    L.bindAt = NOW();
+    L.posBaseSet = false;
+    L.rebaseAfterSuppress = false;
+    L.hasRot = false;
+    L.hasVisRot = false;
+    L.suppressMoveUntil = -1e9;
+    L.sentPosSeq = 0;
     V3 q;
     if (E().loc(found, q)) L.last = q;
     std::string m = meshOf(found);
     LOG(sf("drop.bind id=%s actor=%s mesh=%s mesh_match=%d dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(), m.c_str(), m == L.mesh ? 1 : 0, bd));
+    dropWakeArtifact(found);
     dropIset(L);
     return true;
 }
@@ -910,7 +1134,8 @@ bool dropAdopt(DLoc& L)
     Obj found = 0;
     double bd = 0;
     V3 bq{};
-    for (Obj o : E().all("BP_StaticItemContainer_C"))
+    auto bpIt = D.s2bp.find(L.sid);
+    for (Obj o : dropActors())
     {
         if (!VAL(o) || dropHas(o) || D.done.count(o)) continue;
         bool h = false;
@@ -920,7 +1145,8 @@ bool dropAdopt(DLoc& L)
         double d = dDist(q, L.p);
         if (d > 150.0 || (found && d >= bd)) continue;
         std::string m = meshOf(o);
-        if (!L.mesh.empty() && m != L.mesh) continue;
+        bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
+        if (!bpMatch && !L.mesh.empty() && m != L.mesh) continue;
         if (isOn())
         {
             bool ok = false;
@@ -932,9 +1158,9 @@ bool dropAdopt(DLoc& L)
                     if (inst.st.sid == L.sid) { sidMatch = true; break; }
                 if (!sidMatch) continue;
             }
-            else if (L.mesh.empty()) continue;
+            else if (L.mesh.empty() && !bpMatch) continue;
         }
-        else if (L.mesh.empty()) continue;
+        else if (L.mesh.empty() && !bpMatch) continue;
         found = o;
         bd = d;
         bq = q;
@@ -944,15 +1170,317 @@ bool dropAdopt(DLoc& L)
     L.wait = false;
     L.before.clear();
     L.last = bq;
+    L.bindAt = NOW();
+    L.posBaseSet = false;
+    L.rebaseAfterSuppress = false;
+    L.hasRot = false;
+    L.hasVisRot = false;
+    L.suppressMoveUntil = -1e9;
+    L.sentPosSeq = 0;
     L.tries = 0;
     D.known[found] = true;
     LOG(sf("drop.adopt id=%s actor=%s mesh=%s dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(), meshOf(found).c_str(), bd));
+    dropWakeArtifact(found);
     dropIset(L);
     return true;
+}
+void dropPosTx(double now, bool fromFrame)
+{
+    Drop& D = S().drop;
+    const int me = E().myPid();
+    const bool frameActive = (D.lastFrameAt >= 0.0 && now - D.lastFrameAt < 0.5);
+    for (auto& L : D.loc)
+    {
+        if (frameActive && L.rolling != fromFrame && !L.rebaseAfterSuppress) continue; // frame owns active rolls (25 Hz); T100 only wakes rest items
+        if (!L.o || !VAL(L.o) || L.id.empty() || L.bindAt < 0 || now - L.bindAt < 0.2 || now < L.suppressMoveUntil) continue;
+        const DEnt* eCur = dEnt(L.id);
+        V3 q;
+        if (!E().loc(L.o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000) continue;
+        Rot3 qr{};
+        const bool hasQr = E().rot(L.o, qr);
+        if (L.rebaseAfterSuppress)
+        {
+            L.posBase = q;
+            L.posBaseSet = true;
+            if (hasQr)
+            {
+                L.rot = qr;
+                L.hasRot = true;
+            }
+            L.rebaseAfterSuppress = false;
+            continue;
+        }
+        if (!L.posBaseSet)
+        {
+            const DEnt* e0 = eCur;
+            const double xyDrift = e0 ? std::hypot(q.x - e0->x, q.y - e0->y) : 0.0;
+            if (e0 && xyDrift > 30.0)
+            {
+                L.posBase = V3{e0->x, e0->y, q.z};
+                L.posBaseSet = true;
+                if (hasQr)
+                {
+                    L.rot = e0->hasRot ? e0->rot : qr;
+                    L.hasRot = true;
+                }
+            }
+            else
+            {
+                L.posBase = q;
+                L.posBaseSet = true;
+                if (hasQr)
+                {
+                    L.rot = qr;
+                    L.hasRot = true;
+                }
+                continue;
+            }
+        }
+        const double moved = dDist(q, L.posBase);
+        const double rotMoved = (hasQr && L.hasRot) ? rotAngleDeg(qr, L.rot) : 0.0;
+        const bool settledFinal = (L.rolling && now - L.lastRollAt >= 0.4 && (moved > 0.5 || rotMoved > 1.0));
+        if (moved <= (L.rolling ? 1.0 : 3.0) && rotMoved <= (L.rolling ? 2.0 : 5.0) && !settledFinal)
+        {
+            if (L.rolling && now - L.lastRollAt >= 0.4)
+                L.rolling = false;
+            continue;
+        }
+        if (!settledFinal && now - L.posSendAt < (frameActive ? 0.04 : 0.08)) continue;
+        const bool finalLog = settledFinal;
+        if (settledFinal)
+            L.rolling = false;
+        else
+        {
+            L.rolling = true;
+            L.lastRollAt = now;
+        }
+        L.p = q;
+        L.posBase = q;
+        if (hasQr)
+        {
+            L.rot = qr;
+            L.hasRot = true;
+        }
+        L.posSendAt = now;
+        L.moveSince = 0;
+        L.posSeq += 1;
+        const bool doLog = finalLog || (now - L.posLogAt >= 0.5);
+        if (doLog)
+            L.posLogAt = now;
+        if (HOST())
+        {
+            for (auto& e : D.ents)
+            {
+                if (e.id == L.id)
+                {
+                    e.x = q.x;
+                    e.y = q.y;
+                    e.z = q.z;
+                    if (hasQr)
+                    {
+                        e.rot = qr;
+                        e.hasRot = true;
+                    }
+                    e.posSeq += 1;
+                    e.movePid = me;
+                    L.appliedPosSeq = e.posSeq;
+                    L.sentPosSeq = L.posSeq;
+                    E().ioUrgent("idrop");
+                    if (doLog)
+                        LOG(sf("drop.pos_update id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e.posSeq, me, q.x, q.y, q.z));
+                    break;
+                }
+            }
+        }
+        else
+        {
+            L.movePos = q;
+            if (hasQr)
+            {
+                L.moveRot = qr;
+                L.hasRot = true;
+            }
+            L.movePending = true;
+            L.moveSendT = now;
+            E().ioUrgent("idrop");
+            if (doLog)
+                LOG(sf("drop.pos_send id=%s seq=%lld pos=%.0f,%.0f,%.0f", L.id.c_str(), L.posSeq, q.x, q.y, q.z));
+        }
+    }
+}
+void dropApplyPosTargets(double now)
+{
+    Drop& D = S().drop;
+    if (F("idroppos", 1) != 1)
+        return;
+    const int me = E().myPid();
+    const bool frameActive = (D.lastFrameAt >= 0.0 && now - D.lastFrameAt < 0.5);
+    for (auto& L : D.loc)
+    {
+        if (L.id.empty()) continue;
+        const DEnt* e = dEnt(L.id);
+        if (!e || e->posSeq <= L.appliedPosSeq) continue;
+        L.appliedPosSeq = e->posSeq;
+        V3 tgt{e->x, e->y, e->z};
+        const bool selfEcho = (e->movePid == me && L.sentPosSeq > 0);
+        if (selfEcho)
+        {
+            if (L.posSeq <= L.sentPosSeq && dDist(tgt, L.movePos) <= 2.0)
+                L.movePending = false;
+            continue;
+        }
+        L.sentPosSeq = 0;
+        L.p = tgt;
+        L.posBase = tgt;
+        L.posBaseSet = true;
+        L.rebaseAfterSuppress = false;
+        if (e->hasRot)
+        {
+            L.rot = e->rot;
+            L.hasRot = true;
+        }
+        L.movePending = false;
+        L.moveSince = 0;
+        if (L.o && VAL(L.o))
+        {
+            V3 cur;
+            const bool hasCur = E().loc(L.o, cur);
+            const double dist = hasCur ? dDist(cur, tgt) : 9999.0;
+            const bool rotMoved = e->hasRot && (!L.hasVisRot || rotAngleDeg(L.visRot, e->rot) > 2.0);
+            if (e->movePid != me || dist > 15.0 || rotMoved)
+            {
+                L.suppressMoveUntil = now + 1.0;
+                L.prevRecvAt = L.recvAt;
+                L.recvAt = now;
+                if (frameActive && hasCur && dist <= 400.0)
+                {
+                    if (!L.physPaused)
+                    {
+                        E().setPhysSim(L.o, false);
+                        L.physPaused = true;
+                    }
+                    L.prevVisPos = L.hasVisPos ? L.visPos : cur;
+                    L.visPos = L.prevVisPos;
+                    L.hasVisPos = true;
+                    if (e->hasRot)
+                    {
+                        Rot3 curR{};
+                        if (L.hasVisRot)
+                            L.prevVisRot = L.visRot;
+                        else if (E().rot(L.o, curR))
+                            L.prevVisRot = curR;
+                        else
+                            L.prevVisRot = e->rot;
+                        L.visRot = L.prevVisRot;
+                        L.hasVisRot = true;
+                    }
+                }
+                else if (!hasCur || dist > 15.0 || rotMoved)
+                {
+                    E().setLoc(L.o, tgt);
+                    L.visPos = tgt;
+                    L.prevVisPos = tgt;
+                    L.hasVisPos = true;
+                    if (e->hasRot)
+                    {
+                        E().setRot(L.o, e->rot);
+                        L.visRot = e->rot;
+                        L.prevVisRot = e->rot;
+                        L.hasVisRot = true;
+                    }
+                }
+                L.last = tgt;
+                L.moveAnchor = tgt;
+                if (e->movePid != me && (!frameActive || now - L.posLogAt >= 0.5 || dist > 100.0))
+                {
+                    L.posLogAt = now;
+                    LOG(sf("drop.pos_apply id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e->posSeq, e->movePid, tgt.x, tgt.y, tgt.z));
+                }
+            }
+        }
+        else if (e->movePid != me)
+        {
+            L.suppressMoveUntil = now + 1.0;
+        }
+    }
+}
+void dropPosRxDrain(double now)
+{
+    Drop& D = S().drop;
+    if (!FON("idrop") || (!D.loaded && !isOn()))
+        return;
+    if (HOST())
+    {
+        for (int v = 0; v < E().views(); ++v)
+        {
+            // R13 L2: rolling positions arrive on unreliable #IDM (latest-wins), while
+            // legacy clients may still put M; on reliable #IDR.
+            std::string sm;
+            if (PARTV("IDM", sm, v) && !sm.empty())
+            {
+                auto fit = D.frameIdmRaw.find(v);
+                if (fit == D.frameIdmRaw.end() || fit->second != sm)
+                {
+                    D.frameIdmRaw[v] = sm;
+                    std::string tok = dropTok(v);
+                    int pid = E().viewPid(v);
+                    for (auto& ent : splitNE(sm, '|'))
+                    {
+                        auto f = splitAll(ent, ';');
+                        if ((f.size() == 6 || f.size() == 9) && f[0] == "M")
+                            dropApplyMoveEnt(D, tok, pid, f, now, true);
+                    }
+                }
+            }
+            std::string s;
+            if (!PARTV("IDR", s, v) || s.empty())
+                continue;
+            auto fit = D.frameIdrRaw.find(v);
+            if (fit != D.frameIdrRaw.end() && fit->second == s)
+                continue;
+            D.frameIdrRaw[v] = s;
+            std::string tok = dropTok(v);
+            int pid = E().viewPid(v);
+            for (auto& ent : splitNE(s, '|'))
+            {
+                auto f = splitAll(ent, ';');
+                if ((f.size() == 6 || f.size() == 9) && f[0] == "M")
+                    dropApplyMoveEnt(D, tok, pid, f, now, true);
+            }
+        }
+    }
+    else if (D.snap)
+    {
+        dropSnapIn();
+    }
+    if (HOST() || D.snap)
+        dropApplyPosTargets(now);
 }
 void dropSync(Obj pw, double now)
 {
     Drop& D = S().drop;
+    if (!D.parked.empty())
+    {
+        const double parkOffset = std::max(50000.0, apDetSuppressRad(S().ap));
+        const double parkThresh = parkOffset * 0.5;
+        for (auto it = D.parked.begin(); it != D.parked.end();)
+        {
+            Obj o = it->second.o;
+            V3 q;
+            if (!VAL(o) || !E().loc(o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
+            {
+                D.parkedObjs.erase(o);
+                it = D.parked.erase(it);
+                continue;
+            }
+            if (apNeedsRepark(q, it->second.origPos, parkThresh))
+            {
+                E().setArtifactPhysics(o, false);
+                E().setLoc(o, apParkPos(it->second.origPos, parkOffset));
+            }
+            ++it;
+        }
+    }
     if (D.loc.empty() && D.ents.empty() && D.fail.empty()) return;
     int me = E().myPid();
     bool valid = HOST() || D.snap;
@@ -974,13 +1502,11 @@ void dropSync(Obj pw, double now)
             DLoc& L = D.loc[i];
             if (L.id.empty() || dEnt(L.id)) continue;
             if (VAL(L.o))
-            {
-                gHide(L.o);
-                D.done[L.o] = now;
-            }
+                dropRetireHidden(L.o, now);
             LOG(sf("drop.local_hide why=gone_from_registry id=%s", L.id.c_str()));
             D.loc.erase(D.loc.begin() + (long)i);
         }
+        dropApplyPosTargets(now);
     }
     V3 pp;
     bool hp = E().loc(pw, pp);
@@ -1024,7 +1550,7 @@ void dropSync(Obj pw, double now)
             if (now < L.nextT || !open || !hp || dDist(L.p, pp) > F("idropspawn", 4000)) continue;
             if (dropAdopt(L)) continue;
             L.before.clear();
-            for (Obj o : E().all("BP_StaticItemContainer_C")) if (VAL(o)) L.before.insert(dKey(o));
+            for (Obj o : dropActors()) if (VAL(o)) L.before.insert(dKey(o));
             std::vector<s2x_is::IState> sw;
             bool si = isOn() && !L.st.empty() && s2x_is::decList(L.st, sw) && !sw.empty() && sw[0].sid == L.sid;
             bool sp = si ? E().natSpawnI(sw[0], L.p.x, L.p.y, L.p.z + F("idropz", 30)) : E().spawnItem(L.sid, L.p.x, L.p.y, L.p.z + F("idropz", 30));
@@ -1065,6 +1591,8 @@ void dropSync(Obj pw, double now)
             }
         }
     }
+    if (valid && F("idroppos", 1) == 1)
+        dropPosTx(now, false);
 }
 std::vector<DClaim*> dGroup(DClaim& C, bool& pend, double now)
 {
@@ -1274,6 +1802,8 @@ void dropTick()
             D.rej.clear();
             D.tb.clear();
             D.tbi.clear();
+            D.parked.clear();
+            D.parkedObjs.clear();
             D.baseAt = -1e9;
             D.armed = false;
         }
@@ -1282,6 +1812,8 @@ void dropTick()
         D.snapSeen = -1;
         D.lastBody.clear();
         D.lastRaw.clear();
+        D.frameIdrRaw.clear();
+        D.frameIdmRaw.clear();
         if (!D.wk.empty() && HOST() && dRbOn() && (!D.kept.empty() || !D.ents.empty()))
         {
             D.rbAt = now + F("idroprbsec", 3);
@@ -1339,6 +1871,7 @@ void dropTick()
                 long long c = 0;
                 if (getCount(s, c)) tb[s] = c;
             }
+            int reuseCnt = 0, fallCnt = 0;
             for (auto& s : pk)
             {
                 auto it = tb.find(s);
@@ -1346,22 +1879,24 @@ void dropTick()
                 if (it != tb.end())
                 {
                     c = it->second;
-                    if (nola::diag::enabled())
-                        nola::diag::note("P1|drop|tb", "reuse", NOW(), [&] {
-                            return "drop.tb act=reuse sid=" + s + " n=" + std::to_string(c);
-                        });
+                    ++reuseCnt;
                 }
                 else if (!getCount(s, c))
                     continue;
                 else
                 {
                     tb[s] = c;
-                    if (nola::diag::enabled())
-                        nola::diag::note("P1|drop|tb", "fallback", NOW(), [&] {
-                            return "drop.tb act=fallback sid=" + s + " n=" + std::to_string(c);
-                        });
+                    ++fallCnt;
                 }
                 for (auto& C : D.cl) if (!C.done && C.sid == s && c > C.peak) C.peak = c;
+            }
+            if (nola::diag::enabled() && (reuseCnt > 0 || fallCnt > 0))
+            {
+                std::string stTag = "r=" + std::to_string(reuseCnt) + ",f=" + std::to_string(fallCnt);
+                nola::diag::note("P1|drop|tb_sum", stTag, NOW(), [&] {
+                    return "drop.tb act=summary reuse=" + std::to_string(reuseCnt) +
+                           " fallback=" + std::to_string(fallCnt);
+                });
             }
         }
     }
@@ -1397,10 +1932,37 @@ std::string dropOutR()
     std::vector<std::string> r;
     for (auto& L : D.loc)
     {
-        if (!L.mine || !L.id.empty() || now - L.born > 20) continue;
-        r.push_back(sf("%lld;%s;%lld;%.0f;%.0f;%.0f;%s", L.seq, L.sid.c_str(), L.n, L.p.x, L.p.y, L.p.z, L.mesh.c_str()) + (L.st.empty() ? std::string() : ";" + L.st));
+        if (L.mine && L.id.empty() && now - L.born <= 20)
+            r.push_back(sf("%lld;%s;%lld;%.0f;%.0f;%.0f;%s", L.seq, L.sid.c_str(), L.n, L.p.x, L.p.y, L.p.z, L.mesh.c_str()) + (L.st.empty() ? std::string() : ";" + L.st));
     }
     return r.empty() ? std::string() : "#IDR:" + join(r, "|");
+}
+// R13 L2: rolling 25 Hz positions must not ride a reliable tag. #IDR is in nr_tag, so every
+// repeated M; entry for the same item queued as a resend (net.rel10 resend_max=948, 302
+// net.rel_resend lines). Positions are latest-wins by nature: send them on #IDM
+// (srelay=0, slane=1, NOT in nr_tag) and keep registration on reliable #IDR.
+std::string dropOutM()
+{
+    if (!g_env || HOST() || !FON("idrop") || F("idroppos", 1) != 1) return "";
+    Drop& D = S().drop;
+    double now = NOW();
+    std::vector<std::string> r;
+    for (auto& L : D.loc)
+    {
+        if (!L.movePending || L.id.empty()) continue;
+        if (now - L.moveSendT >= F("resend", 6))
+        {
+            L.movePending = false;
+            continue;
+        }
+        L.sentPosSeq = L.posSeq;
+        if (L.hasRot)
+            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y, L.movePos.z,
+                           quantDeg10(L.moveRot.pitch), quantDeg10(L.moveRot.yaw), quantDeg10(L.moveRot.roll)));
+        else
+            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y, L.movePos.z));
+    }
+    return r.empty() ? std::string() : "#IDM:" + join(r, "|");
 }
 std::string dropOutU()
 {
@@ -1424,7 +1986,18 @@ std::string dropOutS()
     Drop& D = S().drop;
     double now = NOW();
     std::vector<std::string> r;
-    for (auto& e : D.ents) r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, e.x, e.y, e.z, e.mesh.c_str()) + (e.st.empty() ? std::string() : ";" + e.st));
+    for (auto& e : D.ents)
+    {
+        r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, e.x, e.y, e.z, e.mesh.c_str()) + (e.st.empty() ? std::string() : ";" + e.st));
+        if (F("idroppos", 1) == 1 && e.posSeq > 0)
+        {
+            if (e.hasRot)
+                r.push_back(sf("P;%s;%lld;%d;%lld;%lld;%lld", e.id.c_str(), e.posSeq, e.movePid,
+                               quantDeg10(e.rot.pitch), quantDeg10(e.rot.yaw), quantDeg10(e.rot.roll)));
+            else
+                r.push_back(sf("P;%s;%lld;%d", e.id.c_str(), e.posSeq, e.movePid));
+        }
+    }
     for (auto& t : D.takes) if (now - t.t < 60) r.push_back(sf("T;%s;%d", t.id.c_str(), t.pid));
     if (r.empty() && !D.ever) return std::string();
     if (D.snapEpoch.empty()) D.snapEpoch = std::to_string((long long)(now * 1000.0)) + "-" + std::to_string((long long)E().addr(E().pawn()));

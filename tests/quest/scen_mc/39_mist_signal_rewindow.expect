@@ -1,0 +1,40 @@
+CMD role client
+CMD pawn 1
+CMD t 10
+CMD s2q E MistAnomalyQuest_OnSignalReceived
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qev_fire role=client sid=MistAnomalyQuest_OnSignalReceived seq=1 type=OnSignalReceived quest=MistAnomalyQuest
+CMD t 12
+CMD s2q E MistAnomalyQuest_OnSignalReceived
+LOG quest.qev_skip why=cooldown sid=MistAnomalyQuest_OnSignalReceived age_s=2.0
+CMD t 13
+CMD s2q E MistAnomalyQuest_OnSignalReceived
+LOG quest.qev_fire role=client sid=MistAnomalyQuest_OnSignalReceived seq=2 type=OnSignalReceived quest=MistAnomalyQuest
+CMD t 20
+CMD s2q E NoonBase_Hub_OnSignalReceived
+LOG quest.qev_fire role=client sid=NoonBase_Hub_OnSignalReceived seq=3 type=OnSignalReceived quest=NoonBase_Hub
+CMD t 23
+CMD s2q E NoonBase_Hub_OnSignalReceived
+LOG quest.qev_skip why=cooldown sid=NoonBase_Hub_OnSignalReceived age_s=3.0
+CMD t 30
+CMD reset
+CMD role host
+CMD pawn 1
+CMD peer up 1
+CMD t 40
+CMD s2q E MistAnomalyQuest_OnSignalReceived
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qev_fire role=host sid=MistAnomalyQuest_OnSignalReceived type=OnSignalReceived quest=MistAnomalyQuest
+CMD t 42
+CMD part QN 1,MistAnomalyQuest_OnSignalReceived,1,1
+CMD run 1
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD t 44
+CMD part QN 2,MistAnomalyQuest_OnSignalReceived,1,1
+CMD run 1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234

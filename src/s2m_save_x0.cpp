@@ -93,6 +93,10 @@ extern "C"
     {
         return false;
     }
+    bool s2m_save_no_true()
+    {
+        return true;
+    }
     bool s2m_save_no_wpfreeze(const std::wstring *, int, int, std::string *, std::string *err)
     {
         *err = "s2n_join without api";
@@ -189,6 +193,7 @@ extern "C"
 }
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
+#pragma comment(linker, "/alternatename:s2m_ls_host_up=s2m_save_no_true")
 #pragma comment(linker, "/alternatename:s2m_life_load_bypass=s2m_save_no_void_bool")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_guid=s2m_save_no_wpfreeze_guid")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_start=s2m_save_no_wpfreeze_start")
@@ -1249,6 +1254,10 @@ class XEnv : public Env
     {
         return !x0::save_store_switching();
     }
+    bool lsHostUp() const override
+    {
+        return s2m_ls_host_up();
+    }
     void leashSet(const std::string &name, double m, double secs, const std::string &why, bool hard) override
     {
         s2m_travel_lr_set(name, m, secs, why, hard);
@@ -1413,9 +1422,78 @@ void qh_install()
     }
 }
 
+struct UeTArrayU8
+{
+    const uint8_t *Data;
+    int32_t Num;
+    int32_t Max;
+};
+
+using SlmEnqueueSaveFn = void(__fastcall *)(void *slm, const uint8_t *saveDesc, const UeTArrayU8 *rawSaveBytes,
+                                            void *cb);
+uint64_t g_slmEnqueueTramp = 0;
+x0::hot::Detour *g_slmEnqueueDet = nullptr;
+bool g_slmEnqueueTried = false;
+std::atomic<bool> g_slmShutDown{false};
+
+bool slm_read_guid_seh(const uint8_t *saveDesc, char guid33[33])
+{
+    __try
+    {
+        uint32_t g[4] = {};
+        std::memcpy(g, saveDesc + 0x04, sizeof g);
+        std::snprintf(guid33, 33, "%08X%08X%08X%08X", g[0], g[1], g[2], g[3]);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+void __fastcall slm_enqueue_save_detour(void *slm, const uint8_t *saveDesc, const UeTArrayU8 *rawSaveBytes, void *cb)
+{
+    if (!g_slmShutDown.load(std::memory_order_acquire) && x0::on_game_thread() && x0::is_host() && saveDesc &&
+        rawSaveBytes && rawSaveBytes->Data && rawSaveBytes->Num >= 16)
+    {
+        char guid33[33] = {};
+        if (slm_read_guid_seh(saveDesc, guid33))
+            s2m_vault::host_on_enqueue_save(guid33, rawSaveBytes->Data, static_cast<size_t>(rawSaveBytes->Num));
+    }
+    if (g_slmEnqueueTramp != 0)
+        reinterpret_cast<SlmEnqueueSaveFn>(g_slmEnqueueTramp)(slm, saveDesc, rawSaveBytes, cb);
+}
+
+void slm_enqueue_install()
+{
+    if (g_slmEnqueueTried)
+        return;
+    g_slmEnqueueTried = true;
+    uint8_t *b = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
+    if (!qh_eq(b + s2n::off::kFnSlmEnqueueSave, s2n::off::kSlmEnqueueSavePro, sizeof s2n::off::kSlmEnqueueSavePro))
+    {
+        x0::logf(x0::LogLevel::Warn, "save.slm_enqueue_install ok=0 why=sig_mismatch rva=0x%llx",
+                 (unsigned long long)s2n::off::kFnSlmEnqueueSave);
+        return;
+    }
+    g_slmEnqueueDet = new x0::hot::Detour(reinterpret_cast<uint64_t>(b + s2n::off::kFnSlmEnqueueSave),
+                                          reinterpret_cast<uint64_t>(&slm_enqueue_save_detour), &g_slmEnqueueTramp);
+    if (!g_slmEnqueueDet->hook())
+    {
+        delete g_slmEnqueueDet;
+        g_slmEnqueueDet = nullptr;
+        g_slmEnqueueTramp = 0;
+        x0::logf(x0::LogLevel::Warn, "save.slm_enqueue_install ok=0 why=hook_fail rva=0x%llx",
+                 (unsigned long long)s2n::off::kFnSlmEnqueueSave);
+        return;
+    }
+    x0::logf("save.slm_enqueue_install ok=1 rva=0x%llx", (unsigned long long)s2n::off::kFnSlmEnqueueSave);
+}
+
 void qh_tick()
 {
     qh_install();
+    slm_enqueue_install();
     if (!g_held.self)
         return;
     const bool saveBusy = s2m_save::depsOk() && s2m_save::leaveWait();
@@ -1434,8 +1512,12 @@ void qh_tick()
 
 X0_MODULE(save)
 {
+    g_slmShutDown.store(false, std::memory_order_release);
     s2m_save::g_xenv.initAsync();
-    x0::hot::on_shutdown([] { s2m_save::g_xenv.shutdownAsync(); });
+    x0::hot::on_shutdown([] {
+        g_slmShutDown.store(true, std::memory_order_release);
+        s2m_save::g_xenv.shutdownAsync();
+    });
     s2m_save::bind(&s2m_save::g_xenv);
     x0::on_role(x0::Mod::save, [](const std::string &, const std::string &) { s2m_save::roleChanged(); });
     s2m::damage::links().die_follow = [] {
@@ -1447,7 +1529,7 @@ X0_MODULE(save)
             s2m_save::n7Go(std::string(v));
     });
     x0::every(
-        x0::Mod::save, "saveJoin", x0::Rate::t100,
+        x0::Mod::save, "saveJoin", x0::Rate::t250,
         [] {
             if (!s2m_save::depsOk())
             {
@@ -1467,13 +1549,13 @@ X0_MODULE(save)
         },
         x0::ord::t100_questIn);
     x0::every(
-        x0::Mod::save, "saveKit", x0::Rate::t100,
+        x0::Mod::save, "saveKit", x0::Rate::t500,
         [] {
             if (s2m_save::depsOk())
                 s2m_save::tick100_kit();
         },
         x0::ord::t100_kitTick);
-    x0::every(x0::Mod::save, "saveLeave", x0::Rate::t100, [] { qh_tick(); });
+    x0::every(x0::Mod::save, "saveLeave", x0::Rate::t250, [] { qh_tick(); });
     x0::own_tag(x0::Mod::save, "N", [] { return s2m_save::depsOk() ? s2m_save::csOut() : std::string(); });
     x0::own_tag(x0::Mod::save, "HLD", [] { return s2m_save::depsOk() ? s2m_save::n7HL() : std::string(); });
     x0::status(x0::Mod::save, [] {
@@ -1485,4 +1567,10 @@ X0_MODULE(save)
 extern "C" bool s2m_save_join_busy()
 {
     return s2m_save::depsOk() && s2m_save::joinBusy();
+}
+
+extern "C" void s2m_save_host_session_end()
+{
+    if (s2m_save::depsOk())
+        s2m_save::host_session_end();
 }

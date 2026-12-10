@@ -45,7 +45,7 @@ python tools/build.py
 # Build and cache prebuilt RE-UE4SS static libs once (speeds up incremental builds)
 python tools/build.py --cache-ue4ss <cache_dir>
 
-# Fast Ninja + sccache incremental build (links only NolaNative.dll against cached UE4SS libs)
+# Fast Ninja + sccache + lld-link dev build (auto-forces -DNOLA_LTO=OFF with lld-link; PCH + split data stamps)
 python tools/build.py --fast <cppbuild_dir> <ue4ss_build_dir>
 
 # Cached VS build reusing prebuilt UE4SS Output libs
@@ -55,9 +55,9 @@ python tools/build.py --cached <cppbuild_dir> <cache_dir>
 python tools/build.py --mods-dir "C:\path\to\~mods" [--mod-quests [QuestA,QuestB]]
 ```
 
-Useful options: `--re-ue4ss <path>`, `--cppbuild-dir <dir>`, `--build-dir <dir>`, `--target <name>` (e.g. `NolaNative`, `nola_pak`, `nola_dist`), `--check-env`, and `--dry-run`.
+Useful options: `--re-ue4ss <path>`, `--cppbuild-dir <dir>`, `--build-dir <dir>`, `--target <name>` (e.g. `NolaNative`, `nola_pak`, `nola_dist`), `--release` (enables LTO without `lld-link`), `--reconfigure`, `--check-env`, and `--dry-run`. Note that `--fast` links against cached UE4SS libraries via `lld-link` without MSVC `/GL` bitcode (`-DNOLA_LTO=OFF`) for fast incremental turnaround while keeping full `/O2 /Ob3 /arch:AVX2 /Gw` codegen; shipping `nola_dist` builds keep LTO enabled.
 
-The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` (staged as `main.dll` in the drop-in `Stalker2\` layout). All features ship in a single unified GPLv3 build with developer/diagnostic tools safe-off by default (`flightrec=0`, `hotreload=0`, `devinv=0`, `devwh=0`).
+The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` (or `cppbuild\OutFast\NolaNative\NolaNative.dll` in `--fast` mode, staged as `main.dll` in the drop-in `Stalker2\` layout). All features ship in a single unified GPLv3 build with developer/diagnostic tools safe-off by default (`flightrec=0`, `hotreload=0`, `devinv=0`, `devwh=0`).
 
 ## Automated game-patch refresh, modpack sync & drop-in packaging
 
@@ -92,22 +92,36 @@ uv run --no-project python -I tools\check_ci_data.py
 uv run --no-project python -I tools\log_audit.py --self-test
 uv run --no-project python -I tests\text\check.py
 
-# 2. All 26 clean portable offline C++/Python test suites (no game install or CMake build dir needed)
+# 2. All 28 clean portable offline C++/Python test suites (no game install or CMake build dir needed)
 # NOTE: tests/run_tests.py requires --only <comma-separated-list> (no positional suite names; world suite is `m5`)
-uv run --no-project python -I tests\run_tests.py --only x0,lock,damage,items,istate,save,bodies,m5,menu,m11,pop,travel,ui,pid,lshold,loadscreen,title,pcompass,text,flight,census,fuzz,nbot,buildchk_self,worn,mod_overlay
+uv run --no-project python -I tests\run_tests.py --only x0,lock,damage,items,istate,save,bodies,m5,menu,m11,pop,travel,ui,pid,lshold,loadscreen,title,pcompass,text,flight,census,fuzz,nbot,buildchk_self,hot,worn,lockbehind,mod_overlay
 
-# 3. Full runner across all 44 suites in tests/suites.tsv (missing local `needs` auto-SKIP)
+# 3. Full runner across suites in tests/suites.tsv (missing local `needs` auto-SKIP)
 powershell -File tools\run_tests.ps1 --all --jobs 4
 
-# 4. Audit multi-peer UE4SS.log files or lint logfmt syntax
-uv run --no-project python -I tools\log_audit.py path\to\host\UE4SS.log path\to\client\UE4SS.log
-uv run --no-project python -I tools\log_audit.py --lint path\to\UE4SS.log
+# 4. Standalone suites requiring a build dir, .sav fixture, or extra targets (when skipped under `--all`)
+cmd /c tests\save\build_vault_timeline.bat
+tests\nat\build\test_nat_bin.exe
+cmd /c tests\net\build_sxreq.bat
+tests\net\out\test_sxreq.exe
+cmd /c tests\net\build_test.bat
+uv run --no-project python -I tests\net\udp_test.py
+uv run --no-project python -I tests\net\hub_world.py
+cmd /c tests\steam\build_test.bat
+tests\steam\out\steam_test.exe
+tests\steam\out\glue_steam_test.exe
+cmd /c tests\wpkg\build_test.bat <path-to-host-save.sav>
 
-# 5. Verify modified .expect / _spec.txt baselines have zero non-LOG behavioral diffs
+# 5. Audit multi-peer NOLA session logs (`nola.log` / `UE4SS.log`), correlate peer IDs, or lint logfmt syntax
+uv run --no-project python -I tools\log_audit.py path\to\host\nola.log path\to\client\nola.log
+uv run --no-project python -I tools\log_audit.py --match-peers path\to\host\nola.log path\to\client\nola.log
+uv run --no-project python -I tools\log_audit.py --lint path\to\nola.log
+
+# 6. Verify modified .expect / _spec.txt baselines have zero non-LOG behavioral diffs
 uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **26** clean portable offline suites (including `bodies` with `test_avbones.exe`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\modwork\s2coop\paksrc`, no Steam `ModWork` junction). *(Note: `nat`, `hot`, and `lockbehind` currently carry pre-existing offline failures unrelated to fresh contributor changes.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
+The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **28** clean portable offline suites (including `bodies` with `test_avbones.exe`, `hot`, and `lockbehind`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\modwork\s2coop\paksrc`, no Steam `ModWork` junction). *(Note: `nat` still carries one pre-existing fixture-count mismatch at `test_nat_mab.cpp:385` when local `mab_montages.tsv` has only 1 file.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 
@@ -141,7 +155,7 @@ Use what you learn to write your own code. Don't commit decompiler output (see [
 - [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md): `x0` UE5 reflection playbook, dynamic `UClass`/`UFunction` scanning, GC/SEH rules, and MSVC `vcvars64` build/test workflows.
 - [docs/SYNC_ARCHITECTURE.md](docs/SYNC_ARCHITECTURE.md): multiplayer synchronization architecture across subsystems.
 - [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md): how the Steam P2P connection and loopback shim work.
-- [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md): planned cross-store Epic Online Services (EOS) P2P and lobby route.
+- [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md): Epic Online Services (EOS) cross-store P2P, 6-char Join Code lobby routing, and GameThread pump architecture.
 - [docs/WORLD_PARTITION_STREAMING_SOURCE.md](docs/WORLD_PARTITION_STREAMING_SOURCE.md): distant-player World Partition streaming design and client-side LOS mitigation (`ndlos`).
 
 ---

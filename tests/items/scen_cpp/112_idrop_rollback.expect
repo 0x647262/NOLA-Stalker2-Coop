@@ -14,6 +14,7 @@ c1 LOG drop.local_id seq=1 id=1.0.1
 MARK t=dropped
 h LOG drop.claim_host ok=1 id=1.0.1
 c1 STUB hide dropv 1
+c1 STUB inter dropv 0
 c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
 h LOG drop.settle ok=1 act=exact id=1.0.1 sid=GunAK74_ST got=1
 MARK t=picked

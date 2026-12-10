@@ -30,8 +30,8 @@ h STUB nput ANCQ04_LokotPDA -1 BP_AI_Human_C_7
 h STUB refresh
 h LOG qshare.release where=container sid=ANCQ04_LokotPDA n=1 src=wBP_AI_Human_C@520,30,1
 c1 LOG items.taken_add key=qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;1;1;c1.1 total=2
-c1 LOG items.taken_sync count=1 total=2
 c1 LOG qshare.self key=qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;1;1;c1.1 act=skip
+c1 LOG items.taken_sync count=1 total=2
 c1 LOG qshare.claim act=ask_host sid=ANCQ04_LokotPDA n=2 src=wBP_AI_Human_C@520,30,1 total=3
 h LOG items.taken_add key=qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;2;3;c1.2 total=3
 h LOG qshare.ledger act=add pid=1 sid=ANCQ04_LokotPDA n=2 src=wBP_AI_Human_C@520,30,1 who=c1
@@ -41,8 +41,8 @@ h STUB nput ANCQ04_LokotPDA -2 BP_AI_Human_C_7
 h STUB refresh
 h LOG qshare.release where=container sid=ANCQ04_LokotPDA n=2 src=wBP_AI_Human_C@520,30,1
 c1 LOG items.taken_add key=qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;2;3;c1.2 total=3
-c1 LOG items.taken_sync count=1 total=3
 c1 LOG qshare.self key=qg@wBP_AI_Human_C@520,30,1;ANCQ04_LokotPDA;2;3;c1.2 act=skip
+c1 LOG items.taken_sync count=1 total=3
 MARK t=c1-took-lokot-1-then-2
 h LOG items.lock_rel key=BP_AI_Human_C@520,30,1
 h LOG items.taken_add key=BP_AI_Human_C@520,30,1 total=4

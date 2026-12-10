@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -40,6 +41,74 @@ extern "C"
     bool s2m_session_hc_adopted(const char *key);
     bool s2m_save_join_busy();
     bool s2m_ls_before_load();
+    bool s2m_ls_host_up();
+    void s2m_save_host_session_end();
     void s2m_pop_unmute_audio(uint64_t p);
     void s2m_wshot_unroot_all();
+    bool s2n_nat_bullet_on();
+    bool s2n_nat_bullet_covered(uint64_t actorAddr);
+    void s2m_wshot_nat_bullet(uint64_t copyAddr, double sx, double sy, double sz, double dx, double dy, double dz);
+    void s2m_items_hot_flush();
+    void s2m_quest_hot_flush();
 }
+
+namespace nola::threads
+{
+enum class ManifestStateKind : uint8_t
+{
+    idle = 0,
+    run = 1,
+    done = 2,
+    abort = 3
+};
+
+inline const char *manifest_name(uint8_t s) noexcept
+{
+    switch (static_cast<ManifestStateKind>(s))
+    {
+    case ManifestStateKind::run:
+        return "run";
+    case ManifestStateKind::done:
+        return "done";
+    case ManifestStateKind::abort:
+        return "abort";
+    default:
+        return "idle";
+    }
+}
+
+struct Stats
+{
+    std::atomic<uint64_t> net_splice_n{0};
+    std::atomic<uint64_t> net_splice_max_us{0};
+    std::atomic<uint64_t> net_idle_skip{0};
+    std::atomic<uint64_t> mi_hold_max_us{0};
+    std::atomic<uint64_t> flag_dyn{0};
+    std::atomic<uint64_t> flag_epoch_rebind{0};
+    std::atomic<uint32_t> vault_q{0};
+    std::atomic<uint32_t> vault_hwm{0};
+    std::atomic<uint64_t> vault_writes{0};
+    std::atomic<uint64_t> vault_mem_hits{0};
+    std::atomic<uint64_t> vault_max_us{0};
+    std::atomic<uint32_t> log_q{0};
+    std::atomic<uint32_t> log_hwm{0};
+    std::atomic<uint64_t> log_sent{0};
+    std::atomic<uint64_t> log_drop{0};
+    std::atomic<uint64_t> log_max_us{0};
+    std::atomic<uint8_t> manifest{0};
+};
+
+inline Stats &stats() noexcept
+{
+    static Stats s;
+    return s;
+}
+
+template <typename T> inline void atomic_max(std::atomic<T> &dst, T v) noexcept
+{
+    T cur = dst.load(std::memory_order_relaxed);
+    while (v > cur && !dst.compare_exchange_weak(cur, v, std::memory_order_relaxed))
+    {
+    }
+}
+} // namespace nola::threads

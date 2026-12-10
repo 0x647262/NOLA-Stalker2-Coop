@@ -44,6 +44,9 @@ struct Env
     {
         log(line);
     }
+    virtual void screen(const char *, const std::string &, double)
+    {
+    }
     virtual bool flag(const char *name, double &out) = 0;
     virtual bool peerUp() = 0;
     virtual bool x1part(const char *tag, std::string &out) = 0;
@@ -101,6 +104,14 @@ struct Env
     virtual ActorRef spawnStreamingSource(double x, double y, double z) = 0;
     virtual int streamReady(double x, double y, double z, double radius) = 0;
     virtual void destroyActor(ActorRef ref) = 0;
+    virtual bool moveActor(ActorRef ref, double x, double y, double z)
+    {
+        (void)ref;
+        (void)x;
+        (void)y;
+        (void)z;
+        return false;
+    }
     virtual bool legacySafeTeleport(double x, double y, double z) = 0;
     virtual bool lifeDown() = 0;
     virtual bool lifeDownFrozen() = 0;
@@ -215,6 +226,7 @@ struct TpfJob
     int w = 0;
     int m = 0;
     ActorRef src = 0;
+    double srcX = 0, srcY = 0, srcZ = 0;
     double tx = 0, ty = 0, tz = 0;
     int falls = 0;
     bool aside = false;

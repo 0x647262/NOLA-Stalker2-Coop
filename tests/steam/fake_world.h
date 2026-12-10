@@ -66,8 +66,12 @@ struct World
     uint64_t next = 109775240000000000ULL;
     std::map<uint64_t, FakeDeliverFn> route;
     std::map<uint64_t, std::string> names;
+    std::map<uint64_t, std::string> nicks;
+    std::map<uint64_t, int> states;
     std::vector<Sent> sends;
     std::vector<std::pair<uint64_t, uint64_t>> invites;
+    std::vector<std::tuple<uint64_t, uint64_t, uint64_t>> direct_invites;
+    std::vector<uint64_t> lobby_data_reqs;
     bool record = false;
     FakeBackend be{};
 
@@ -236,6 +240,30 @@ struct World
             std::lock_guard<std::recursive_mutex> g(w.mu);
             auto it = w.names.find(u);
             return it == w.names.end() ? "" : it->second.c_str();
+        };
+        be.friend_state = [](void *c, uint64_t u) -> int {
+            World &w = *static_cast<World *>(c);
+            std::lock_guard<std::recursive_mutex> g(w.mu);
+            auto it = w.states.find(u);
+            return it == w.states.end() ? 1 : it->second;
+        };
+        be.player_nick = [](void *c, uint64_t u) -> const char * {
+            World &w = *static_cast<World *>(c);
+            std::lock_guard<std::recursive_mutex> g(w.mu);
+            auto it = w.nicks.find(u);
+            return it == w.nicks.end() ? "" : it->second.c_str();
+        };
+        be.req_lobby_data = [](void *c, uint64_t lb) -> bool {
+            World &w = *static_cast<World *>(c);
+            std::lock_guard<std::recursive_mutex> g(w.mu);
+            w.lobby_data_reqs.push_back(lb);
+            return w.lobbies.count(lb) > 0;
+        };
+        be.invite_user = [](void *c, uint64_t u, uint64_t lb, uint64_t target) -> bool {
+            World &w = *static_cast<World *>(c);
+            std::lock_guard<std::recursive_mutex> g(w.mu);
+            w.direct_invites.emplace_back(u, lb, target);
+            return w.lobbies.count(lb) > 0 && target != 0;
         };
     }
 

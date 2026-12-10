@@ -17,8 +17,13 @@ extern "C"
     void s2m_pop_unmute_noop(uint64_t)
     {
     }
+    void s2m_pop_unpause_noop(uint64_t)
+    {
+    }
+    void s2m_pop_unpause_anims(uint64_t p);
 }
 #pragma comment(linker, "/alternatename:s2m_pop_unmute_audio=s2m_pop_unmute_noop")
+#pragma comment(linker, "/alternatename:s2m_pop_unpause_anims=s2m_pop_unpause_noop")
 
 namespace s2m_pop
 {
@@ -82,11 +87,25 @@ struct Alife
         long long uid = 0;
         bool pool = false;
     };
+    struct HnCache
+    {
+        long long uid = -1;
+        int cat = 0;
+        double mh = 0;
+        std::string note;
+    };
     std::unordered_set<Id> hid;
     std::unordered_map<Id, HidRec> hm;
     std::unordered_map<Id, int> inr;
+    std::unordered_map<Id, HnCache> hnCache;
+    std::unordered_map<Id, bool> clsHuman;
+    std::set<long long> blockUids;
+    bool blockDirty = false;
+    bool fastActive = false;
+    double hiddenMaintAt = -1e9;
     int vn = 0;
     int inN = 0;
+    double loadGraceUntil = 0;
     Hn hn;
     bool tradeLoaded = false;
     std::vector<std::pair<double, double>> trade;
@@ -115,6 +134,12 @@ struct Orph
     std::set<long long> back;
     std::map<long long, Gone> gone;
     bool tk = false;
+    bool swept = false;
+    int lastMode = 0;
+    bool lastAllPup = false;
+    double lastSweepAt = 0;
+    bool hasLastLp = false;
+    V3 lastLp{};
 };
 
 struct QF
@@ -495,6 +520,56 @@ int hnCat(Id o, long long &uid, double &mh, std::string &note)
     return HN_COMMON;
 }
 
+int hnCatCached(Id o, long long &uid, double &mh, std::string &note)
+{
+    uid = 0;
+    if (!g_env->guid(o, uid) || uid < 0)
+        uid = 0;
+    auto it = A.hnCache.find(o);
+    if (it != A.hnCache.end() && it->second.uid == uid)
+    {
+        if (it->second.cat == HN_COMMON && uid > 0 && g_env->natListedUid(uid))
+        {
+            it->second.cat = HN_HOSTUID;
+            it->second.note.clear();
+        }
+        mh = it->second.mh;
+        note = it->second.note;
+        return it->second.cat;
+    }
+    int c = hnCat(o, uid, mh, note);
+    A.hnCache[o] = {uid, c, mh, note};
+    return c;
+}
+
+bool isHumanCached(Id o)
+{
+    auto it = A.clsHuman.find(o);
+    if (it != A.clsHuman.end())
+        return it->second;
+    bool h = g_env->className(o).find("BP_AI_Human") != std::string::npos;
+    A.clsHuman[o] = h;
+    return h;
+}
+
+void pushBlockUids()
+{
+    if (!A.blockDirty)
+        return;
+    A.blockDirty = false;
+    std::vector<long long> out(A.blockUids.begin(), A.blockUids.end());
+    g_env->syncBlockUids(out);
+}
+
+void clearBlockUids()
+{
+    if (A.blockUids.empty() && !A.blockDirty)
+        return;
+    A.blockUids.clear();
+    A.blockDirty = true;
+    pushBlockUids();
+}
+
 void inertSet(Id o, bool on)
 {
     auto it = A.inr.find(o);
@@ -515,7 +590,7 @@ void inertSet(Id o, bool on)
     long long uid;
     double mh;
     std::string note;
-    int c = hnCat(o, uid, mh, note);
+    int c = hnCatCached(o, uid, mh, note);
     if (!g_env->inert(o, uid, true))
         return;
     A.inr[o] = c;
@@ -547,7 +622,7 @@ void hnSafe(Id o, const V3 &lpAt)
     long long uid;
     double mh;
     std::string g;
-    int c = hnCat(o, uid, mh, g);
+    int c = hnCatCached(o, uid, mh, g);
     const HnRow &R = HN_ROWS[c];
     if (!R.kill && !R.tell)
         return;
@@ -680,22 +755,34 @@ void alifeTick()
 {
     g_vsValid = false;
     bool want = g_cfg.alifeoff == 1 && g_env->coop();
+    const bool clGate = want && !g_env->isHost() && fl("alifeclgate", 1) == 1;
     Id lp = 0;
     V3 lpAt;
     bool lpOk = g_env->localPawn(lp, lpAt);
     if (lpOk)
     {
-        if (A.hasPawn && lp != A.pawn && A.off)
+        if (A.hasPawn && lp != A.pawn)
         {
-            A.off = false;
-            A.hid.clear();
-            A.hm.clear();
-            inertClear();
-            g_env->log("pop.alife act=reapply why=new_local_pawn");
+            if (A.off)
+            {
+                A.off = false;
+                A.hid.clear();
+                A.hm.clear();
+                A.hnCache.clear();
+                A.clsHuman.clear();
+                clearBlockUids();
+                inertClear();
+                g_env->log("pop.alife act=reapply why=new_local_pawn");
+            }
+            double gw = fl("alifeloadgrace", 4.0);
+            if (gw > 0)
+                A.loadGraceUntil = g_env->now() + gw;
         }
         A.pawn = lp;
         A.hasPawn = true;
     }
+    if (!clGate && !A.blockUids.empty())
+        clearBlockUids();
     if (want != A.off && (lpOk || !want))
     {
         bool ok1 = g_env->aiFeatures(want, want ? (long long)g_cfg.aimask : AI_ALL);
@@ -736,6 +823,9 @@ void alifeTick()
             }
             A.hid.clear();
             A.hm.clear();
+            A.hnCache.clear();
+            A.clsHuman.clear();
+            clearBlockUids();
             inertClear();
         }
         if (!retry)
@@ -748,18 +838,38 @@ void alifeTick()
         }
     }
     if (!want || !lpOk)
+    {
+        if (!clGate && !A.blockUids.empty())
+            clearBlockUids();
         return;
+    }
     if (g_cfg.clinert != 1 && !A.inr.empty())
         inertClear();
+
+    const double now = g_env->now();
+    const bool doHiddenMaint = (now - A.hiddenMaintAt >= 1.0);
+    if (doHiddenMaint)
+        A.hiddenMaintAt = now;
+
+    if (clGate && !A.blockUids.empty())
+    {
+        for (auto it = A.blockUids.begin(); it != A.blockUids.end();)
+        {
+            if (g_env->natListedUid(*it))
+            {
+                it = A.blockUids.erase(it);
+                A.blockDirty = true;
+            }
+            else
+                ++it;
+        }
+    }
 
     long long nw = 0, total = 0;
     std::vector<std::string> names;
     std::vector<Id> ps;
     g_env->pawns(PawnClass::All, ps);
     std::unordered_set<Id> seen;
-    std::vector<Id> hv;
-    g_env->pawns(PawnClass::Humans, hv);
-    std::unordered_set<Id> humans(hv.begin(), hv.end());
     for (Id o : ps)
     {
         if (!g_env->valid(o))
@@ -772,10 +882,14 @@ void alifeTick()
         {
             hidDrop(o);
             inertSet(o, false);
+            if (ownBody(o) || !g_env->hiddenFlag(o))
+                g_env->setCollision(o, true);
             if (alive && !g_env->hiddenFlag(o))
                 s2m_pop_unmute_audio(o);
+            else if (ownBody(o))
+                s2m_pop_unpause_anims(o);
         }
-        if (A.hid.count(o) && !alive)
+        if (doHiddenMaint && A.hid.count(o) && !alive)
         {
             if (!g_env->hiddenFlag(o))
             {
@@ -801,9 +915,9 @@ void alifeTick()
             size_t row;
             double d;
             bool zones = g_cfg.alifekeepnat != 1;
-            keep = humans.count(o) && ((zones && g_cfg.alifekeephubs == 1 && nearHub(q.x, q.y)) ||
-                                       (zones && g_cfg.alifekeepquest == 1 && nearTrade(q.x, q.y)) ||
-                                       (g_cfg.vendmir > 0 && vendOf(o, q, row, d)));
+            keep = isHumanCached(o) && ((zones && g_cfg.alifekeephubs == 1 && nearHub(q.x, q.y)) ||
+                                        (zones && g_cfg.alifekeepquest == 1 && nearTrade(q.x, q.y)) ||
+                                        (g_cfg.vendmir > 0 && vendOf(o, q, row, d)));
             if (keep && A.hid.count(o))
             {
                 hidDrop(o);
@@ -814,7 +928,8 @@ void alifeTick()
             if (keep)
                 A.kept++;
         }
-        if (!keep && !A.hid.count(o))
+        const bool inLoadGrace = A.loadGraceUntil > 0 && now < A.loadGraceUntil;
+        if (!keep && !A.hid.count(o) && !inLoadGrace)
         {
             A.hid.insert(o);
             nw++;
@@ -823,12 +938,23 @@ void alifeTick()
             hidMark(o);
             if (names.size() < 4)
                 names.push_back(g_env->className(o));
+            if (clGate)
+            {
+                long long uid = 0;
+                double mh = 0;
+                std::string note;
+                if (hnCatCached(o, uid, mh, note) == HN_COMMON && uid > 0 && A.blockUids.insert(uid).second)
+                    A.blockDirty = true;
+            }
         }
-        else if (!keep && g_cfg.npcvis == 1)
+        else if (doHiddenMaint && !keep && A.hid.count(o) && g_cfg.npcvis == 1)
             visCheck(o);
         if (A.hid.count(o) && g_cfg.clinert == 1)
-            inertSet(o, true);
-        if (A.hid.count(o))
+        {
+            if (doHiddenMaint || !A.inr.count(o))
+                inertSet(o, true);
+        }
+        if (doHiddenMaint && A.hid.count(o))
             hnSafe(o, lpAt);
     }
     for (auto it = A.hid.begin(); it != A.hid.end();)
@@ -837,11 +963,25 @@ void alifeTick()
         {
             inertSet(*it, false);
             A.hm.erase(*it);
+            A.hnCache.erase(*it);
+            A.clsHuman.erase(*it);
             it = A.hid.erase(it);
         }
         else
             ++it;
     }
+    for (auto it = A.hnCache.begin(); it != A.hnCache.end();)
+    {
+        if (!seen.count(it->first))
+        {
+            A.clsHuman.erase(it->first);
+            it = A.hnCache.erase(it);
+        }
+        else
+            ++it;
+    }
+    if (clGate)
+        pushBlockUids();
     A.total = total;
     if (nw > 0)
     {
@@ -955,9 +1095,16 @@ void orphSweep()
         O.pidBad = false;
         O.done.clear();
         O.back.clear();
+        O.swept = false;
+        O.lastMode = 0;
+        O.lastAllPup = false;
+        O.lastSweepAt = 0;
+        O.hasLastLp = false;
+        O.lastLp = {0, 0, 0};
     }
     double now = g_env->now();
     std::unordered_set<Id> keep;
+    bool regChanged = false;
     struct KB
     {
         const Body *b;
@@ -977,6 +1124,7 @@ void orphSweep()
         keep.insert(b.pawn);
         if (O.ra.count(b.pawn))
             continue;
+        regChanged = true;
         O.ra[b.pawn] = kb.kind;
         if (b.hasUid)
         {
@@ -992,7 +1140,10 @@ void orphSweep()
             " uid=" + (b.hasUid ? std::to_string(b.uid) : "nil") + " proto=" + (hasId ? std::to_string(id) : "nil"));
     }
     bool tOk = T.ok && g_env->valid(T.pawn);
-    if (O.tk && !tOk)
+    bool tkLost = O.tk && !tOk;
+    if (tkLost || regChanged)
+        O.swept = false;
+    if (tkLost)
         O.at = 0;
     O.tk = tOk;
     if (now < O.at)
@@ -1008,11 +1159,23 @@ void orphSweep()
     for (int v = 0; v < nbv; ++v)
         if (g_env->bodyViewLive(v) && !(Ps[(size_t)v].ok && g_env->valid(Ps[(size_t)v].pawn)))
             allPup = false;
-    O.at = now + std::max(g_cfg.orphsec, 1.0);
-    bool pidOk = !O.pidBad && O.proof >= 3;
     Id lpId;
     V3 lpAt;
     bool hasLp = g_env->localPawn(lpId, lpAt);
+    const bool moved = hasLp && (!O.hasLastLp || ((lpAt.x - O.lastLp.x) * (lpAt.x - O.lastLp.x) +
+                                                  (lpAt.y - O.lastLp.y) * (lpAt.y - O.lastLp.y)) > 1500.0 * 1500.0);
+    if (O.swept && !tkLost && !regChanged && mode == O.lastMode && allPup == O.lastAllPup && !moved &&
+        now - O.lastSweepAt < 15.0)
+        return;
+    O.swept = true;
+    O.lastMode = mode;
+    O.lastAllPup = allPup;
+    O.lastSweepAt = now;
+    O.hasLastLp = hasLp;
+    if (hasLp)
+        O.lastLp = lpAt;
+    O.at = now + std::max(g_cfg.orphsec, 1.0);
+    bool pidOk = !O.pidBad && O.proof >= 3;
     struct Hit
     {
         Id o;
@@ -1511,6 +1674,8 @@ void init(Env *env)
 
 void shutdown()
 {
+    if (g_env)
+        clearBlockUids();
     g_env = nullptr;
 }
 
@@ -1534,7 +1699,7 @@ void tick1000()
     };
     static int eOrph = 0, eAlife = 0, eQf = 0;
     run_guard("orphSweep", eOrph, [] { orphSweep(); });
-    if (g_beat % 2 == 0)
+    if (!A.fastActive && g_beat % 2 == 0)
         run_guard("alifeTick", eAlife, [] { alifeTick(); });
     run_guard("qfTick", eQf, [] { qfTick(); });
 }
@@ -1543,6 +1708,7 @@ void tickAlifeFast()
 {
     if (!g_env)
         return;
+    A.fastActive = true;
     loadCfg();
     if (g_cfg.alifeoff != 1 || !g_env->coop())
         return;

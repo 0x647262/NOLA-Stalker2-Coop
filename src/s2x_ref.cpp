@@ -6,7 +6,7 @@
 #endif
 #include <Windows.h>
 #include "s2x_int.h"
-#include "s2x_hot.h"
+#include "s2x_hot_reg.h"
 #include "s2n_peframe.h"
 #include "nola_diag.h"
 #include "nola_strmap.h"
@@ -41,11 +41,19 @@ static uint64_t name_key(const FName &n)
     return (uint64_t)n.GetComparisonIndex().ToUnstableInt() | ((uint64_t)n.GetNumber() << 32);
 }
 
-static int seh_index(const UObject *o, int32_t *out)
+static int seh_obj_meta(const UObject *o, int32_t *idxOut, bool *destroyingOut, bool *notLoadedOut)
 {
     __try
     {
-        *out = o->GetInternalIndex();
+        UObject *mo = const_cast<UObject *>(o);
+        if (idxOut)
+            *idxOut = mo->GetInternalIndex();
+        if (destroyingOut)
+            *destroyingOut = mo->HasAnyFlags(static_cast<EObjectFlags>(0x18000));
+        if (notLoadedOut)
+            *notLoadedOut = !mo->GetClassPrivate() || mo->HasAnyFlags(static_cast<EObjectFlags>(0x1B400)) ||
+                            (mo->HasAnyFlags(static_cast<EObjectFlags>(0x80000)) &&
+                             !mo->HasAnyFlags(static_cast<EObjectFlags>(0x200000)));
         return 1;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -68,7 +76,9 @@ static SlotView slot(int32_t idx)
     s.ok = true;
     s.obj = o;
     s.serial = it->GetSerialNumber();
-    s.dead = it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)));
+    bool destroying = false;
+    s.dead = it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))) ||
+             !seh_obj_meta(o, nullptr, &destroying, nullptr) || destroying;
     if (s.dead)
         return s;
     s.cls = o->GetClassPrivate();
@@ -158,6 +168,7 @@ struct Hook
     std::function<void(const Ref &)> cb;
     bool done = false;
     double next = 0, wait = 1;
+    int tries = 0;
     int errs = 0;
     bool off = false;
 };
@@ -200,6 +211,15 @@ void hooks_tick()
         UFunction *f = UObjectGlobals::StaticFindObject<UFunction *>(nullptr, nullptr, h.path);
         if (!f)
         {
+            constexpr int kMaxHookTries = 8;
+            if (++h.tries >= kMaxHookTries)
+            {
+                h.done = true;
+                h.off = true;
+                logf(LogLevel::Warn, "ref.hook_giveup mod=%s path=%s tries=%d", mod_name(h.m),
+                     lf_q(w2u(h.path)).c_str(), h.tries);
+                continue;
+            }
             h.next = t + h.wait;
             h.wait = std::min(h.wait * 2, 30.0);
             continue;
@@ -238,7 +258,7 @@ Ref Ref::of(const UObject *o)
     if (!o)
         return r;
     int32_t i = -1;
-    if (!seh_index(o, &i))
+    if (!seh_obj_meta(o, &i, nullptr, nullptr))
         return r;
     SlotView s = slot(i);
     if (!s.ok || s.obj != o || s.dead || !s.cls)
@@ -482,21 +502,91 @@ Ref first_of(const wchar_t *cls)
         e.miss = t;
     return e.r;
 }
-Ref find_path(const wchar_t *path)
+bool uobj_ready(const void *uobj)
 {
+    if (!uobj)
+        return false;
+    const UObject *o = static_cast<const UObject *>(uobj);
+    int32_t idx = -1;
+    bool notLoaded = true;
+    if (!seh_obj_meta(o, &idx, nullptr, &notLoaded) || notLoaded)
+        return false;
+    if (idx < 0 || idx >= FUObjectArray::GetNumElements())
+        return false;
+    FUObjectItem *it = FUObjectArray::IndexToObject(idx);
+    if (!it || it->GetUObject() != o)
+        return false;
+    constexpr int32_t kBadInternal = static_cast<int32_t>(0xBC700000u);
+    if (it->HasAnyFlags(static_cast<EInternalObjectFlags>(kBadInternal)))
+        return false;
+    return true;
+}
+bool asset_ready(const Ref &r)
+{
+    UObject *o = r.get();
+    return o != nullptr && uobj_ready(o);
+}
+PathState find_path_state(const wchar_t *path, Ref &out)
+{
+    out.reset();
+    if (!path || !*path)
+        return PathState::Absent;
     std::wstring_view pv(path);
     auto &pc = path_cache();
     auto pit = pc.find(pv);
     if (pit == pc.end())
         pit = pc.emplace(std::wstring(pv), std::pair<Ref, double>{Ref{}, -1e9}).first;
     auto &e = pit->second;
-    if (e.first.get())
-        return e.first;
+    if (UObject *cached = e.first.get())
+    {
+        if (uobj_ready(cached))
+        {
+            out = e.first;
+            return PathState::Ready;
+        }
+        e.first.reset();
+    }
+    UObject *o = UObjectGlobals::StaticFindObject<UObject *>(nullptr, nullptr, std::wstring(pv));
+    if (!o)
+        return PathState::Absent;
+    if (!uobj_ready(o))
+        return PathState::InFlight;
+    Ref r = Ref::of(o);
+    if (!r.raw)
+        return PathState::InFlight;
+    e.first = r;
+    e.second = now();
+    out = r;
+    return PathState::Ready;
+}
+Ref find_path(const wchar_t *path)
+{
+    if (!path || !*path)
+        return Ref{};
+    std::wstring_view pv(path);
+    auto &pc = path_cache();
+    auto pit = pc.find(pv);
+    if (pit == pc.end())
+        pit = pc.emplace(std::wstring(pv), std::pair<Ref, double>{Ref{}, -1e9}).first;
+    auto &e = pit->second;
+    if (UObject *cached = e.first.get())
+    {
+        if (uobj_ready(cached))
+            return e.first;
+        e.first.reset();
+    }
     double t = now();
     if (t - e.second < 5 && e.second > -1)
         return Ref{};
+    UObject *o = UObjectGlobals::StaticFindObject<UObject *>(nullptr, nullptr, std::wstring(pv));
+    if (!o)
+    {
+        e.second = t;
+        return Ref{};
+    }
+    if (!uobj_ready(o))
+        return Ref{};
     e.second = t;
-    UObject *o = UObjectGlobals::StaticFindObject<UObject *>(nullptr, nullptr, std::wstring(path));
     e.first = Ref::of(o);
     return e.first;
 }
@@ -535,12 +625,10 @@ std::unordered_map<const void *, SMap<PropEnt>> &find_in_cache()
     return m;
 }
 } // namespace
-bool is_a(const Ref &r, const wchar_t *cls)
+static bool is_a_cls(UClass *c, const wchar_t *cls)
 {
-    UObject *o = r.get();
-    if (!o)
+    if (!c || !cls || !*cls)
         return false;
-    UClass *c = o->GetClassPrivate();
     auto &m = is_a_cache()[c];
     std::wstring_view cv(cls);
     auto it = m.find(cv);
@@ -555,6 +643,16 @@ bool is_a(const Ref &r, const wchar_t *cls)
         }
     m.emplace(std::wstring(cv), hit);
     return hit;
+}
+bool is_a(const Ref &r, const wchar_t *cls)
+{
+    UObject *o = r.get();
+    return o && is_a_cls(o->GetClassPrivate(), cls);
+}
+bool class_is_a(const Ref &cls, const wchar_t *base)
+{
+    UObject *o = cls.get();
+    return o && is_a(cls, L"Class") && is_a_cls(static_cast<UClass *>(o), base);
 }
 
 namespace

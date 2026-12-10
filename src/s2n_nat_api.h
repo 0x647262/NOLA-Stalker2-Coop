@@ -110,6 +110,8 @@ int mc_on();
 bool client(int mode, const std::string &nn, const std::string &nl, uint64_t me, uint64_t pup, uint64_t tgt, int busy,
             int via);
 bool own(uint64_t a);
+bool bullet_on();
+bool host_bullet_covered(uint64_t actorAddr);
 bool dead(const std::string &hid);
 uint64_t actor(const std::string &nm, uint64_t &weapon, uint64_t &mesh);
 bool listed(int32_t uid);

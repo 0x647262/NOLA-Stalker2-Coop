@@ -1,6 +1,7 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2m_travel.h"
+#include "s2m_text.h"
 #include "s2m_damage.h"
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
@@ -54,6 +55,13 @@ class XEnv : public s2t::Env
     void log(nola::LogLevel lvl, const std::string &line) override
     {
         x0::log(lvl, line);
+    }
+    void screen(const char *id, const std::string &text, double secs) override
+    {
+        if (id && std::strcmp(id, "s2m_travel_ft") == 0)
+            x0::ui_msg(id, nola_text::tx(nola_text::T::travel_following_guide), secs);
+        else if (id && *id)
+            x0::ui_msg(id, text, secs);
     }
     bool flag(const char *name, double &out) override
     {
@@ -471,6 +479,15 @@ class XEnv : public s2t::Env
         if (a)
             x0::call0(a, L"K2_DestroyActor");
     }
+    bool moveActor(s2t::ActorRef ref, double x, double y, double z) override
+    {
+        Ref a = Ref::addr(ref);
+        if (!a)
+            return false;
+        x0::Call c(a, L"K2_SetActorLocation");
+        c.v(L"NewLocation", {x, y, z}).b(L"bSweep", false).b(L"bTeleport", true);
+        return c.run();
+    }
     bool legacySafeTeleport(double x, double y, double z) override
     {
         return pawnSetLocation(x, y, z);
@@ -524,11 +541,11 @@ X0_MODULE(travel)
     std::string tsv;
     x0::data("s2u_cine.tsv", tsv);
     s2m_travel_init(&g_env, tsv);
-    x0::every(x0::Mod::travel, "travelA", x0::Rate::t100, [] {
+    x0::every(x0::Mod::travel, "travelA", x0::Rate::t250, [] {
         if (x0::port(x0::Mod::travel))
             s2m_travel_tick_a();
     });
-    x0::every(x0::Mod::travel, "travelB", x0::Rate::t100, [] {
+    x0::every(x0::Mod::travel, "travelB", x0::Rate::t250, [] {
         if (x0::port(x0::Mod::travel))
             s2m_travel_tick_b();
     });

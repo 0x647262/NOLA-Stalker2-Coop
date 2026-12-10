@@ -73,6 +73,9 @@ using LogLevel = ::nola::LogLevel;
 LogLevel log_level();
 void set_log_level(LogLevel lvl);
 bool log_enabled(LogLevel lvl);
+std::string log_file_path();
+std::wstring log_file_wpath();
+std::string log_session_id();
 
 void log(std::string_view text);
 void log(LogLevel lvl, std::string_view text);
@@ -121,6 +124,7 @@ double fd(std::string_view key, double def = 0);
 std::string fs(std::string_view key, std::string_view def = {});
 bool fon(std::string_view key);
 void fset(std::string_view key, const Val &v, std::string_view why);
+bool freset(std::string_view key, std::string_view why = "console");
 using FlagCb = std::function<void(const std::string &key, const Val &before, const Val &after)>;
 void on_flag(Mod m, std::string_view key, FlagCb cb);
 class Flag
@@ -138,10 +142,7 @@ class Flag
     int64_t i() const;
     double d() const;
     std::string s() const;
-    bool on() const
-    {
-        return i() == 1;
-    }
+    bool on() const;
     const char *key() const
     {
         return key_;
@@ -153,6 +154,7 @@ class Flag
     int64_t defI_ = 0;
     double defD_ = 0.0;
     mutable std::atomic<const void *> p_{nullptr};
+    mutable std::atomic<uint32_t> epoch_{0};
 };
 
 struct Ref
@@ -191,11 +193,21 @@ std::vector<Ref> all_of_any(const wchar_t *const *cls, size_t n, double ttl_s = 
 Ref first_of(const wchar_t *cls);
 uint64_t local_world_epoch();
 uint64_t cache_gen();
+enum class PathState : uint8_t
+{
+    Absent = 0,
+    InFlight = 1,
+    Ready = 2,
+};
+bool uobj_ready(const void *uobj);
+bool asset_ready(const Ref &r);
+PathState find_path_state(const wchar_t *path, Ref &out);
 Ref find_path(const wchar_t *path);
 std::string class_name(const Ref &r);
 std::string full_name(const Ref &r);
 std::string obj_name(const Ref &r);
 bool is_a(const Ref &r, const wchar_t *cls);
+bool class_is_a(const Ref &cls, const wchar_t *base); // cls is a UClass; true if base is cls or an ancestor
 std::string find_brk_event(const Ref &r);
 
 struct Vec3
@@ -348,6 +360,7 @@ enum class CoopMode : uint8_t
 };
 CoopMode coop_mode();
 void coop_session_reset();
+void coop_session_begin();
 
 constexpr int kMaxClients = 4;
 struct RosterEnt
@@ -405,7 +418,9 @@ enum class Rate : uint8_t
     frame = 0,
     t100,
     t1000,
-    t50
+    t50,
+    t250,
+    t500
 };
 namespace ord
 {
@@ -422,6 +437,7 @@ int every(Mod m, const char *name, Rate r, std::function<void()> fn, int order);
 void after(Mod m, double secs, std::function<void()> fn);
 void post(std::function<void()> fn);
 void io_urgent(const char *why);
+void io_urgent_p0(const char *why);
 
 int key(Mod m, int vk, std::function<void()> on_press, std::initializer_list<int> mods = {}, bool debug = false);
 int key_hold(Mod m, int vk, double secs, std::function<void()> on_hold, std::function<void()> on_release = {});
@@ -486,6 +502,13 @@ struct TextKeep
 {
     alignas(8) uint8_t b[0x30]{};
     int n = 0;
+
+    TextKeep() = default;
+    ~TextKeep();
+    TextKeep(const TextKeep &o);
+    TextKeep &operator=(const TextKeep &o);
+    TextKeep(TextKeep &&o) noexcept;
+    TextKeep &operator=(TextKeep &&o) noexcept;
 };
 bool text_keep(const Ref &tb, TextKeep &out);
 bool text_put(const Ref &tb, const TextKeep &k);

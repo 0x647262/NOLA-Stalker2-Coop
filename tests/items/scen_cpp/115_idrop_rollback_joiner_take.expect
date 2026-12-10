@@ -20,8 +20,10 @@ MARK t=dropped
 c2 LOG drop.claim_req id=1.0.1 seq=1
 h LOG drop.take ok=1 pid=2 id=1.0.1
 h STUB hide BP_StaticItemContainer_C_s1 1
+h STUB inter BP_StaticItemContainer_C_s1 0
 h LOG drop.local_hide why=gone_from_registry id=1.0.1
 c1 STUB hide dropv 1
+c1 STUB inter dropv 0
 c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
 c2 LOG drop.verdict ok=1 id=1.0.1 res=mine
 c2 LOG drop.settle ok=1 act=exact id=1.0.1 sid=GunAK74_ST got=1

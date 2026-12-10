@@ -4,6 +4,7 @@
 #include "nola_diag.h"
 #include "nola_strmap.h"
 #include "nola_utf.h"
+#include "nola_zlib.h"
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +21,7 @@
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace s2r
@@ -1062,32 +1064,14 @@ uint32_t crc32(std::string_view data, uint32_t crc)
 
 uint32_t adler32(std::string_view data, uint32_t a)
 {
-    uint32_t s1 = a & 0xFFFF, s2 = (a >> 16) & 0xFFFF;
-    size_t i = 0, n = data.size();
-    while (i < n)
-    {
-        size_t blk = std::min<size_t>(n - i, 5552);
-        for (size_t k = 0; k < blk; ++k)
-        {
-            s1 += (unsigned char)data[i + k];
-            s2 += s1;
-        }
-        s1 %= 65521;
-        s2 %= 65521;
-        i += blk;
-    }
-    return (s2 << 16) | s1;
+    return nola::zlib::adler32(data, a);
 }
 
-static const uint16_t LBASE[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
-                                   31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-static const uint8_t LEXT[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-static const uint16_t DBASE[30] = {1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
-                                   33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
-                                   1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-static const uint8_t DEXT[30] = {0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
-                                 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-static const uint8_t CLORD[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+#define LBASE nola::zlib::detail::kLBase
+#define LEXT nola::zlib::detail::kLExt
+#define DBASE nola::zlib::detail::kDBase
+#define DEXT nola::zlib::detail::kDExt
+#define CLORD nola::zlib::detail::kCLOrd
 
 struct BitW
 {
@@ -1306,29 +1290,29 @@ static void emit_block(BitW &w, const std::vector<Sym> &syms, size_t s0, size_t 
             while (run >= 11)
             {
                 size_t k = std::min<size_t>(run, 138);
-                rle[rlen++] = {18, (uint8_t)(k - 11)};
+                rle[rlen++] = {uint8_t{18}, (uint8_t)(k - 11)};
                 run -= k;
             }
             if (run >= 3)
             {
-                rle[rlen++] = {17, (uint8_t)(run - 3)};
+                rle[rlen++] = {uint8_t{17}, (uint8_t)(run - 3)};
                 run = 0;
             }
             while (run--)
-                rle[rlen++] = {0, 0};
+                rle[rlen++] = {uint8_t{0}, uint8_t{0}};
         }
         else
         {
-            rle[rlen++] = {v, 0};
+            rle[rlen++] = {v, uint8_t{0}};
             --run;
             while (run >= 3)
             {
                 size_t k = std::min<size_t>(run, 6);
-                rle[rlen++] = {16, (uint8_t)(k - 3)};
+                rle[rlen++] = {uint8_t{16}, (uint8_t)(k - 3)};
                 run -= k;
             }
             while (run--)
-                rle[rlen++] = {v, 0};
+                rle[rlen++] = {v, uint8_t{0}};
         }
         i = j;
     }
@@ -1443,12 +1427,37 @@ static void emit_block(BitW &w, const std::vector<Sym> &syms, size_t s0, size_t 
 
 static void compress_into(std::string_view data, int level, std::string &out)
 {
-    (void)level;
-    const int MAX_CHAIN = 128, GOOD = 8, NICE = 128, LAZY = 16;
+    const size_t n = data.size();
+    const uint8_t *d = reinterpret_cast<const uint8_t *>(data.data());
+    if (n < 80)
+    {
+        // RFC-1950 stored block (BTYPE=00): zero hash-table / Huffman cost on tiny datagrams.
+        out.reserve(out.size() + 2 + 5 + n + 4);
+        out.push_back((char)0x78);
+        out.push_back((char)(uint8_t)0x9C);
+        out.push_back((char)0x01); // BFINAL=1, BTYPE=00
+        const uint16_t len = (uint16_t)n;
+        const uint16_t nlen = (uint16_t)(len ^ 0xFFFFu);
+        out.push_back((char)(len & 0xFFu));
+        out.push_back((char)((len >> 8) & 0xFFu));
+        out.push_back((char)(nlen & 0xFFu));
+        out.push_back((char)((nlen >> 8) & 0xFFu));
+        if (n > 0)
+            out.append(data.data(), n);
+        const uint32_t ad = adler32(data);
+        out.push_back((char)(ad >> 24));
+        out.push_back((char)(ad >> 16));
+        out.push_back((char)(ad >> 8));
+        out.push_back((char)ad);
+        return;
+    }
+    const bool fast = level <= 2;
+    const int MAX_CHAIN = fast ? 16 : 128;
+    const int GOOD = fast ? 4 : 8;
+    const int NICE = fast ? 32 : 128;
+    const int LAZY = fast ? 0 : 16;
     const size_t WSIZE = 32768;
     const int HBITS = 15;
-    size_t n = data.size();
-    const uint8_t *d = reinterpret_cast<const uint8_t *>(data.data());
     struct ZScratch
     {
         std::array<int32_t, (size_t)1 << 15> head;
@@ -1524,46 +1533,73 @@ static void compress_into(std::string_view data, int level, std::string &out)
         return best;
     };
     size_t i = 0;
-    bool have_prev = false;
-    int prev_len = 0, prev_dist = 0;
-    while (i < n)
+    if (fast)
     {
-        insert(i);
-        int len = 0, dist = 0;
-        if (!have_prev || prev_len < LAZY)
-            len = longest(i, have_prev ? prev_len : 0, dist);
-        if (have_prev)
+        while (i < n)
         {
-            if (prev_len >= 3 && len <= prev_len)
+            insert(i);
+            int dist = 0;
+            int len = longest(i, 0, dist);
+            if (len >= 3)
             {
-                syms.push_back({(uint16_t)prev_len, (uint16_t)prev_dist});
-                sympos.push_back(i - 1);
-                size_t end = i - 1 + (size_t)prev_len;
+                syms.push_back({(uint16_t)len, (uint16_t)dist});
+                sympos.push_back(i);
+                size_t end = std::min(n, i + (size_t)len);
                 for (size_t j = i + 1; j < end; ++j)
                     insert(j);
                 i = end;
-                have_prev = false;
-                continue;
             }
-            syms.push_back({d[i - 1], 0});
-            sympos.push_back(i - 1);
+            else
+            {
+                syms.push_back({d[i], 0});
+                sympos.push_back(i);
+                ++i;
+            }
         }
-        prev_len = len;
-        prev_dist = dist;
-        have_prev = true;
-        ++i;
     }
-    if (have_prev)
+    else
     {
-        if (prev_len >= 3)
+        bool have_prev = false;
+        int prev_len = 0, prev_dist = 0;
+        while (i < n)
         {
-            syms.push_back({(uint16_t)prev_len, (uint16_t)prev_dist});
-            sympos.push_back(n - 1);
+            insert(i);
+            int len = 0, dist = 0;
+            if (!have_prev || prev_len < LAZY)
+                len = longest(i, have_prev ? prev_len : 0, dist);
+            if (have_prev)
+            {
+                if (prev_len >= 3 && len <= prev_len)
+                {
+                    syms.push_back({(uint16_t)prev_len, (uint16_t)prev_dist});
+                    sympos.push_back(i - 1);
+                    size_t end = i - 1 + (size_t)prev_len;
+                    for (size_t j = i + 1; j < end; ++j)
+                        insert(j);
+                    i = end;
+                    have_prev = false;
+                    continue;
+                }
+                syms.push_back({d[i - 1], 0});
+                sympos.push_back(i - 1);
+            }
+            prev_len = len;
+            prev_dist = dist;
+            have_prev = true;
+            ++i;
         }
-        else
+        if (have_prev)
         {
-            syms.push_back({d[n - 1], 0});
-            sympos.push_back(n - 1);
+            if (prev_len >= 3)
+            {
+                syms.push_back({(uint16_t)prev_len, (uint16_t)prev_dist});
+                sympos.push_back(n - 1);
+            }
+            else
+            {
+                syms.push_back({d[n - 1], 0});
+                sympos.push_back(n - 1);
+            }
         }
     }
     for (uint16_t h : touched)
@@ -1606,356 +1642,18 @@ std::string compress(std::string_view data, int level)
     return out;
 }
 
-struct BitR
-{
-    const uint8_t *p;
-    size_t n;
-    size_t pos = 0;
-    uint64_t acc = 0;
-    int cnt = 0;
-    bool err = false;
-    uint32_t bits(int need)
-    {
-        while (cnt < need)
-        {
-            if (pos >= n)
-            {
-                err = true;
-                return 0;
-            }
-            acc |= (uint64_t)p[pos++] << cnt;
-            cnt += 8;
-        }
-        uint32_t v = (uint32_t)(acc & ((1ull << need) - 1));
-        acc >>= need;
-        cnt -= need;
-        return v;
-    }
-    void align()
-    {
-        acc = 0;
-        cnt = 0;
-    }
-};
-
-struct Huff
-{
-    uint16_t count[16];
-    uint16_t sym[320];
-};
-
-enum class Kind : uint8_t
-{
-    codes,
-    lens,
-    dists,
-    fixed
-};
-
-static bool huff_build(Huff &h, const uint8_t *len, int n, Kind k)
-{
-    std::memset(h.count, 0, sizeof(h.count));
-    for (int i = 0; i < n; ++i)
-        h.count[len[i]]++;
-    if (h.count[0] == n)
-        return k == Kind::dists || k == Kind::fixed;
-    int left = 1, maxl = 0;
-    for (int b = 1; b < 16; ++b)
-    {
-        left <<= 1;
-        left -= h.count[b];
-        if (left < 0)
-            return false;
-        if (h.count[b])
-            maxl = b;
-    }
-    if (left > 0 && k != Kind::fixed && (k == Kind::codes || maxl != 1))
-        return false;
-    uint16_t offs[16];
-    offs[1] = 0;
-    for (int b = 1; b < 15; ++b)
-        offs[b + 1] = (uint16_t)(offs[b] + h.count[b]);
-    for (int i = 0; i < n; ++i)
-        if (len[i])
-            h.sym[offs[len[i]]++] = (uint16_t)i;
-    return true;
-}
-
-static int huff_decode(BitR &br, const Huff &h)
-{
-    int code = 0, first = 0, index = 0;
-    for (int l = 1; l < 16; ++l)
-    {
-        code |= (int)br.bits(1);
-        if (br.err)
-            return -1;
-        int count = h.count[l];
-        if (code - count < first)
-            return h.sym[index + (code - first)];
-        index += count;
-        first += count;
-        first <<= 1;
-        code <<= 1;
-    }
-    return -1;
-}
-
-static bool inflate_codes(BitR &br, std::string &out, const Huff &lc, const Huff &dc, std::string *err, size_t max_out)
-{
-    while (true)
-    {
-        int s = huff_decode(br, lc);
-        if (s < 0)
-        {
-            if (err)
-                *err = "invalid code";
-            return false;
-        }
-        if (s < 256)
-        {
-            if (out.size() + 1 > max_out)
-            {
-                if (err)
-                    *err = "output too large";
-                return false;
-            }
-            out.push_back((char)s);
-            continue;
-        }
-        if (s == 256)
-            return true;
-        s -= 257;
-        if (s >= 29)
-        {
-            if (err)
-                *err = "invalid literal/length code";
-            return false;
-        }
-        size_t l = LBASE[s] + br.bits(LEXT[s]);
-        int ds = huff_decode(br, dc);
-        if (ds < 0 || ds >= 30)
-        {
-            if (err)
-                *err = "invalid distance code";
-            return false;
-        }
-        size_t dist = DBASE[ds] + br.bits(DEXT[ds]);
-        if (br.err)
-        {
-            if (err)
-                *err = "incomplete or truncated stream";
-            return false;
-        }
-        if (dist > out.size())
-        {
-            if (err)
-                *err = "invalid distance too far back";
-            return false;
-        }
-        if (out.size() + l > max_out)
-        {
-            if (err)
-                *err = "output too large";
-            return false;
-        }
-        size_t from = out.size() - dist;
-        for (size_t k = 0; k < l; ++k)
-            out.push_back(out[from + k]);
-    }
-}
+#undef LBASE
+#undef LEXT
+#undef DBASE
+#undef DEXT
+#undef CLORD
 
 bool decompress(std::string_view data, std::string &out, std::string *err, size_t max_out)
 {
-    out.clear();
-    const uint8_t *p = reinterpret_cast<const uint8_t *>(data.data());
-    if (data.size() < 2)
-    {
-        if (err)
-            *err = "incomplete or truncated stream";
-        return false;
-    }
-    if ((p[0] & 0x0F) != 8 || (p[0] >> 4) > 7 || ((p[0] << 8) | p[1]) % 31 != 0 || (p[1] & 0x20))
-    {
-        if (err)
-            *err = "incorrect header check";
-        return false;
-    }
     constexpr size_t kReserveCap = 64 * 1024;
     const size_t guess = std::min(max_out, data.size() > (kReserveCap - 256) / 8 ? kReserveCap : data.size() * 8 + 256);
-    out.reserve(guess);
-    BitR br{p + 2, data.size() - 2};
-    bool final = false;
-    while (!final)
-    {
-        final = br.bits(1) != 0;
-        uint32_t type = br.bits(2);
-        if (br.err)
-        {
-            if (err)
-                *err = "incomplete or truncated stream";
-            return false;
-        }
-        if (type == 0)
-        {
-            br.align();
-            if (br.pos + 4 > br.n)
-            {
-                if (err)
-                    *err = "incomplete or truncated stream";
-                return false;
-            }
-            uint32_t len = br.p[br.pos] | (br.p[br.pos + 1] << 8);
-            uint32_t nlen = br.p[br.pos + 2] | (br.p[br.pos + 3] << 8);
-            br.pos += 4;
-            if ((len ^ 0xFFFF) != nlen)
-            {
-                if (err)
-                    *err = "invalid stored block lengths";
-                return false;
-            }
-            if (br.pos + len > br.n)
-            {
-                if (err)
-                    *err = "incomplete or truncated stream";
-                return false;
-            }
-            if (out.size() + len > max_out)
-            {
-                if (err)
-                    *err = "output too large";
-                return false;
-            }
-            out.append(reinterpret_cast<const char *>(br.p + br.pos), len);
-            br.pos += len;
-        }
-        else if (type == 1)
-        {
-            static Huff fl, fd;
-            static bool ready = [] {
-                uint8_t l[288], dl[30];
-                for (int i = 0; i < 288; ++i)
-                    l[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
-                for (int i = 0; i < 30; ++i)
-                    dl[i] = 5;
-                huff_build(fl, l, 288, Kind::fixed);
-                huff_build(fd, dl, 30, Kind::fixed);
-                return true;
-            }();
-            (void)ready;
-            if (!inflate_codes(br, out, fl, fd, err, max_out))
-                return false;
-        }
-        else if (type == 2)
-        {
-            int hlit = (int)br.bits(5) + 257, hdist = (int)br.bits(5) + 1, hclen = (int)br.bits(4) + 4;
-            if (br.err || hlit > 286 || hdist > 30)
-            {
-                if (err)
-                    *err = "too many length or distance symbols";
-                return false;
-            }
-            uint8_t cl[19] = {0};
-            for (int i = 0; i < hclen; ++i)
-                cl[CLORD[i]] = (uint8_t)br.bits(3);
-            Huff ch;
-            if (!huff_build(ch, cl, 19, Kind::codes))
-            {
-                if (err)
-                    *err = "invalid code lengths set";
-                return false;
-            }
-            uint8_t lens[316] = {0};
-            int idx = 0;
-            while (idx < hlit + hdist)
-            {
-                int s = huff_decode(br, ch);
-                if (s < 0)
-                {
-                    if (err)
-                        *err = "invalid code lengths set";
-                    return false;
-                }
-                if (s < 16)
-                {
-                    lens[idx++] = (uint8_t)s;
-                    continue;
-                }
-                uint8_t v = 0;
-                int rep;
-                if (s == 16)
-                {
-                    if (!idx)
-                    {
-                        if (err)
-                            *err = "invalid bit length repeat";
-                        return false;
-                    }
-                    v = lens[idx - 1];
-                    rep = 3 + (int)br.bits(2);
-                }
-                else if (s == 17)
-                    rep = 3 + (int)br.bits(3);
-                else
-                    rep = 11 + (int)br.bits(7);
-                if (idx + rep > hlit + hdist)
-                {
-                    if (err)
-                        *err = "invalid bit length repeat";
-                    return false;
-                }
-                while (rep--)
-                    lens[idx++] = v;
-            }
-            if (!lens[256])
-            {
-                if (err)
-                    *err = "invalid code -- missing end-of-block";
-                return false;
-            }
-            Huff lc, dc;
-            if (!huff_build(lc, lens, hlit, Kind::lens))
-            {
-                if (err)
-                    *err = "invalid literal/lengths set";
-                return false;
-            }
-            if (!huff_build(dc, lens + hlit, hdist, Kind::dists))
-            {
-                if (err)
-                    *err = "invalid distances set";
-                return false;
-            }
-            if (!inflate_codes(br, out, lc, dc, err, max_out))
-                return false;
-        }
-        else
-        {
-            if (err)
-                *err = "invalid block type";
-            return false;
-        }
-        if (br.err)
-        {
-            if (err)
-                *err = "incomplete or truncated stream";
-            return false;
-        }
-    }
-    br.align();
-    if (br.pos + 4 > br.n)
-    {
-        if (err)
-            *err = "incomplete or truncated stream";
+    if (!nola::zlib::inflate_zlib(data, out, err, max_out))
         return false;
-    }
-    uint32_t want = ((uint32_t)br.p[br.pos] << 24) | ((uint32_t)br.p[br.pos + 1] << 16) |
-                    ((uint32_t)br.p[br.pos + 2] << 8) | br.p[br.pos + 3];
-    if (want != adler32(out))
-    {
-        if (err)
-            *err = "incorrect data check";
-        return false;
-    }
     if (nola::diag::enabled() && out.size() > guess)
         nola::diag::note("P1|net|inflate|grow", "grow", p1_now(), [&] {
             return "net.diag act=inflate_grow out_b=" + std::to_string(out.size()) +
@@ -2188,7 +1886,7 @@ std::string pack(uint8_t typ, const V &obj)
     d.push_back((char)PROTO);
     d.push_back((char)typ);
     double t0 = clock_s();
-    z::compress_into(tl_body, 6, d);
+    z::compress_into(tl_body, 2, d);
     double dt = clock_s() - t0;
     g_zInBytes.fetch_add(tl_body.size(), std::memory_order_relaxed);
     g_zOutBytes.fetch_add(d.size() >= 4 ? d.size() - 4 : 0, std::memory_order_relaxed);
@@ -2513,11 +2211,300 @@ inline Sender::Err split_budget(Sender &snd, std::string_view txt, double now, c
                                 int &dropped, bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr,
                                 const std::vector<bool> *bin_views = nullptr,
                                 std::vector<std::pair<std::string, std::string>> *nn_nl_out = nullptr,
-                                bool netbin_cap = false)
+                                bool netbin_cap = false, const std::vector<std::string> *x1_append = nullptr,
+                                const std::vector<bool> *lane_views = nullptr,
+                                const std::unordered_map<std::string, uint8_t> *tag_lanes = nullptr,
+                                std::vector<std::vector<std::pair<std::string, std::string>>> *p1_tags_out = nullptr,
+                                std::vector<std::vector<std::pair<std::string, std::string>>> *p2_tags_out = nullptr,
+                                const std::vector<std::pair<uint32_t, uint32_t>> *ack_seqs = nullptr,
+                                bool *p0_only_out = nullptr)
 {
     dropped = 0;
     return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked, no_budget, bin_views,
-                       nn_nl_out, netbin_cap);
+                       nn_nl_out, netbin_cap, x1_append, lane_views, tag_lanes, p1_tags_out, p2_tags_out, ack_seqs,
+                       p0_only_out);
+}
+
+static uint8_t default_tag_lane(std::string_view tag)
+{
+    if (tag == "H" || tag == "CK" || tag == "CR" || tag == "@W" || tag == "MV" || tag == "FH" || tag == "D" ||
+        tag == "Dv" || tag == "ND" || tag == "L" || tag == "RV" || tag == "RVA" || tag == "GO" || tag == "WS" ||
+        tag == "FF" || tag == "MD" || tag == "TH" || tag == "AN")
+        return 0;
+    if (tag == "C" || tag == "R" || tag == "Q" || tag == "YL" || tag == "X" || tag == "CL" || tag == "CO" ||
+        tag == "CLT" || tag == "CLX" || tag == "S" || tag == "B" || tag == "NN" || tag == "NL" || tag == "IDS" ||
+        tag == "EV" || tag == "EA" || tag == "VA" || tag == "VB" || tag == "MH" || tag == "HC" || tag == "NNV" ||
+        tag == "QB" || tag == "QO")
+        return 2;
+    return 1;
+}
+
+static uint8_t lookup_tag_lane(std::string_view tag, const std::unordered_map<std::string, uint8_t> *tag_lanes)
+{
+    if (tag_lanes && !tag_lanes->empty())
+    {
+        auto it = tag_lanes->find(std::string(tag));
+        if (it != tag_lanes->end() && it->second <= 2)
+            return it->second;
+    }
+    return default_tag_lane(tag);
+}
+
+void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, uint8_t> *tag_lanes, std::string &p0_out,
+                    std::vector<std::pair<std::string, std::string>> &p1_out,
+                    std::vector<std::pair<std::string, std::string>> &p2_out)
+{
+    p0_out.clear();
+    p1_out.clear();
+    p2_out.clear();
+    if (x1.empty())
+        return;
+    size_t i = 0;
+    size_t first_tag = std::string_view::npos;
+    auto find_next_tag = [&](size_t from, size_t &colon_out) -> size_t {
+        size_t pos = from;
+        while ((pos = x1.find('#', pos)) != std::string_view::npos)
+        {
+            size_t j = pos + 1;
+            if (j < x1.size() && x1[j] >= 'A' && x1[j] <= 'Z')
+            {
+                while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9')))
+                    ++j;
+                if (j > pos + 1 && j < x1.size() && x1[j] == ':')
+                {
+                    colon_out = j;
+                    return pos;
+                }
+            }
+            pos = pos + 1;
+        }
+        return std::string_view::npos;
+    };
+    size_t colon = 0;
+    first_tag = find_next_tag(0, colon);
+    if (first_tag == std::string_view::npos)
+    {
+        p0_out.assign(x1);
+        return;
+    }
+    if (first_tag > 0)
+        p0_out.append(x1.data(), first_tag);
+    i = first_tag;
+    while (i < x1.size())
+    {
+        size_t pay_b = colon + 1;
+        size_t next_c = 0;
+        size_t next_t = find_next_tag(pay_b, next_c);
+        size_t pay_e = (next_t == std::string_view::npos) ? x1.size() : next_t;
+        std::string_view tag = x1.substr(i + 1, colon - i - 1);
+        std::string_view pay = x1.substr(pay_b, pay_e - pay_b);
+        uint8_t lane = (tag == "H") ? 0 : lookup_tag_lane(tag, tag_lanes);
+        if (lane == 0)
+            p0_out.append(x1.substr(i, pay_e - i));
+        else if (lane == 1)
+            p1_out.emplace_back(std::string(tag), std::string(pay));
+        else
+            p2_out.emplace_back(std::string(tag), std::string(pay));
+        if (next_t == std::string_view::npos)
+            break;
+        i = next_t;
+        colon = next_c;
+    }
+}
+
+std::string pack_x1_lane(uint8_t typ, uint32_t seq, std::string_view body)
+{
+    const bool zcomp = body.size() >= 256;
+    std::string d;
+    d.reserve(9 + (zcomp ? body.size() / 2 + 32 : body.size()));
+    d.append("S2", 2);
+    d.push_back((char)PROTO);
+    d.push_back((char)typ);
+    d.push_back((char)(seq & 0xFFu));
+    d.push_back((char)((seq >> 8) & 0xFFu));
+    d.push_back((char)((seq >> 16) & 0xFFu));
+    d.push_back((char)((seq >> 24) & 0xFFu));
+    d.push_back((char)(zcomp ? 1 : 0));
+    if (zcomp)
+    {
+        double t0 = clock_s();
+        z::compress_into(body, 2, d);
+        double dt = clock_s() - t0;
+        g_zInBytes.fetch_add(body.size(), std::memory_order_relaxed);
+        g_zOutBytes.fetch_add(d.size() >= 9 ? d.size() - 9 : 0, std::memory_order_relaxed);
+        if (dt > 0)
+            g_zUs.fetch_add((uint64_t)(dt * 1e6), std::memory_order_relaxed);
+    }
+    else
+    {
+        d.append(body.data(), body.size());
+    }
+    return d;
+}
+
+bool unpack_x1_lane(std::string_view dg, uint8_t &typ, uint32_t &seq, std::string &body, std::string &err)
+{
+    body.clear();
+    if (dg.size() < 9 || dg[0] != 'S' || dg[1] != '2' || (uint8_t)dg[2] != PROTO)
+    {
+        err = "bad_x1_lane_hdr";
+        return false;
+    }
+    typ = (uint8_t)dg[3];
+    if (typ != T_X1_P1 && typ != T_X1_P2)
+    {
+        err = "bad_x1_lane_typ";
+        return false;
+    }
+    seq = (uint32_t)(uint8_t)dg[4] | ((uint32_t)(uint8_t)dg[5] << 8) | ((uint32_t)(uint8_t)dg[6] << 16) |
+          ((uint32_t)(uint8_t)dg[7] << 24);
+    const uint8_t flags = (uint8_t)dg[8];
+    const std::string_view pay(dg.data() + 9, dg.size() - 9);
+    if (flags & 1u)
+    {
+        std::string zerr;
+        if (!z::decompress(pay, body, &zerr, (size_t)2 << 20))
+        {
+            err = "x1_lane_inflate(" + zerr + ")";
+            return false;
+        }
+    }
+    else
+    {
+        body.assign(pay.data(), pay.size());
+    }
+    if (!js::utf8_valid(body))
+    {
+        err = "UnicodeDecodeError('utf-8')";
+        return false;
+    }
+    return true;
+}
+
+static bool is_hold_tag(std::string_view tag)
+{
+    return tag == "HC" || tag == "MH" || tag == "HM";
+}
+
+void LaneDeltaTx::reset()
+{
+    tx_seq = 0;
+    peer_acked_seq = 0;
+    slots.clear();
+}
+
+void LaneDeltaTx::on_ack(uint32_t ack_seq)
+{
+    if (ack_seq > peer_acked_seq)
+        peer_acked_seq = ack_seq;
+    for (auto it = slots.begin(); it != slots.end();)
+    {
+        if (it->second.val.empty() && peer_acked_seq >= it->second.changed_seq)
+            it = slots.erase(it);
+        else
+            ++it;
+    }
+}
+
+bool LaneDeltaTx::update_and_collect(const std::vector<std::pair<std::string, std::string>> &cur_tags, double now,
+                                     double rtt_s, std::string &out_pkt)
+{
+    std::map<std::string, std::string> cur_map;
+    for (const auto &kv : cur_tags)
+        cur_map[kv.first] = kv.second;
+
+    for (const auto &kv : cur_map)
+    {
+        auto it = slots.find(kv.first);
+        if (it == slots.end())
+        {
+            if (kv.second.empty())
+                continue;
+            Slot sl;
+            sl.val = kv.second;
+            sl.changed_seq = tx_seq + 1;
+            sl.last_tx_at = -1e9;
+            sl.sent_once = false;
+            sl.hold_until_ack = is_hold_tag(kv.first);
+            slots.emplace(kv.first, std::move(sl));
+        }
+        else
+        {
+            Slot &sl = it->second;
+            if (kv.second != sl.val)
+            {
+                if (kv.second.empty() && sl.hold_until_ack && peer_acked_seq < sl.changed_seq)
+                    continue;
+                sl.val = kv.second;
+                sl.changed_seq = tx_seq + 1;
+                sl.last_tx_at = -1e9;
+                sl.sent_once = false;
+            }
+        }
+    }
+
+    for (auto &[tag, sl] : slots)
+    {
+        if (cur_map.count(tag))
+            continue;
+        if (!sl.val.empty())
+        {
+            if (sl.hold_until_ack && peer_acked_seq < sl.changed_seq)
+                continue;
+            sl.val.clear();
+            sl.changed_seq = tx_seq + 1;
+            sl.last_tx_at = -1e9;
+            sl.sent_once = false;
+        }
+    }
+
+    return poll_retransmit(now, rtt_s, out_pkt);
+}
+
+bool LaneDeltaTx::poll_retransmit(double now, double rtt_s, std::string &out_pkt)
+{
+    out_pkt.clear();
+    if (slots.empty())
+        return false;
+    const double rto = std::max(0.100, 1.5 * rtt_s);
+    std::vector<std::map<std::string, Slot>::iterator> unacked_its;
+    bool any_due = false;
+    for (auto it = slots.begin(); it != slots.end();)
+    {
+        Slot &sl = it->second;
+        if (sl.val.empty() && peer_acked_seq >= sl.changed_seq)
+        {
+            it = slots.erase(it);
+            continue;
+        }
+        if (sl.changed_seq > peer_acked_seq)
+        {
+            unacked_its.push_back(it);
+            if (!sl.sent_once || now - sl.last_tx_at >= rto)
+                any_due = true;
+        }
+        ++it;
+    }
+    if (!any_due || unacked_its.empty())
+        return false;
+
+    ++tx_seq;
+    if (tx_seq == 0)
+        tx_seq = 1;
+    std::string body;
+    for (auto it : unacked_its)
+    {
+        body.push_back('#');
+        body.append(it->first);
+        body.push_back(':');
+        body.append(it->second.val);
+        it->second.changed_seq = tx_seq;
+        it->second.sent_once = true;
+        it->second.last_tx_at = now;
+    }
+    const uint8_t typ = (lane == 1) ? T_X1_P1 : T_X1_P2;
+    out_pkt = pack_x1_lane(typ, tx_seq, body);
+    return true;
 }
 
 Sender::Err Sender::split(std::string_view txt, double now, const AppCache &have, std::vector<std::string> &out,
@@ -2540,12 +2527,24 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
                             std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
                             const std::vector<std::string> *strip_tags, int *budget_dropped, bool utf8_checked,
                             const std::vector<bool> *no_budget, const std::vector<bool> *bin_views,
-                            std::vector<std::pair<std::string, std::string>> *nn_nl_out, bool netbin_cap)
+                            std::vector<std::pair<std::string, std::string>> *nn_nl_out, bool netbin_cap,
+                            const std::vector<std::string> *x1_append, const std::vector<bool> *lane_views,
+                            const std::unordered_map<std::string, uint8_t> *tag_lanes,
+                            std::vector<std::vector<std::pair<std::string, std::string>>> *p1_tags_out,
+                            std::vector<std::vector<std::pair<std::string, std::string>>> *p2_tags_out,
+                            const std::vector<std::pair<uint32_t, uint32_t>> *ack_seqs, bool *p0_only_out)
 {
     common.clear();
+    common_lanes_.clear();
     hdrs.assign(haves.size(), std::string());
     if (nn_nl_out)
         nn_nl_out->assign(haves.size(), {});
+    if (p1_tags_out)
+        p1_tags_out->assign(haves.size(), {});
+    if (p2_tags_out)
+        p2_tags_out->assign(haves.size(), {});
+    if (p0_only_out)
+        *p0_only_out = false;
     V m;
     if (!(utf8_checked ? js::parse_checked(txt, m, nullptr) : js::parse(txt, m)))
         return Err::json;
@@ -2561,6 +2560,11 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
                   ver ? js::py_repr(*ver).c_str() : "None", PROTO);
         return Err::proto;
     }
+    const V *p0v = m.get("p0_only");
+    const bool p0_only = p0v && p0v->is_num() && p0v->num() != 0.0;
+    if (p0_only_out)
+        *p0_only_out = p0_only;
+    m.pop("p0_only", nullptr);
     V npcs = V::Arr(), apps = V::Arr();
     m.pop("npcs", &npcs);
     m.pop("apps", &apps);
@@ -2582,7 +2586,8 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
             s = c + 1;
         }
     }
-    local_need_ = std::set<std::string>(need.begin(), need.end());
+    if (!p0_only)
+        local_need_ = std::set<std::string>(need.begin(), need.end());
     if (npcs.t != V::array || apps.t != V::array)
     {
         msg = "local snapshot: npcs/apps are not lists";
@@ -2628,22 +2633,30 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
         host_z_ = vz_p->num();
     std::array<uint64_t, MAXV> cur_wseq{};
     for (size_t hi = 0; hi < haves.size() && hi < (size_t)MAXV; ++hi)
-        if (haves[hi])
-            cur_wseq[hi] = ++hdr_wseq_[hi];
+    {
+        if (!haves[hi])
+            continue;
+        if (p0_only && !(lane_views && hi < lane_views->size() && (*lane_views)[hi]))
+            continue;
+        cur_wseq[hi] = ++hdr_wseq_[hi];
+    }
+    std::string orig_x1;
+    if (const V *ox1 = m.get("x1"); ox1 && ox1->t == V::string)
+        orig_x1 = ox1->s;
     std::vector<std::string> bin_x1(haves.size());
     std::vector<bool> has_bin_x1(haves.size(), false);
-    if (bin_views)
+    if (!p0_only && bin_views)
     {
         for (size_t hi = 0; hi < haves.size(); ++hi)
         {
             if (!haves[hi] || hi >= bin_views->size() || !(*bin_views)[hi])
                 continue;
-            const V *xv = (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) ? &vx1.a[hi - 1]
-                                                                                                      : m.get("x1");
-            if (xv && xv->t == V::string && !xv->s.empty())
+            const std::string &src_x1 =
+                (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string) ? vx1.a[hi - 1].s : orig_x1;
+            if (!src_x1.empty())
             {
                 std::string stripped, nn_p, nl_p;
-                if (bin::extract_nn_nl(xv->s, stripped, nn_p, nl_p))
+                if (bin::extract_nn_nl(src_x1, stripped, nn_p, nl_p))
                 {
                     bin_x1[hi] = std::move(stripped);
                     has_bin_x1[hi] = true;
@@ -2656,80 +2669,120 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
             }
         }
     }
-    auto build_hdrs = [&](const std::vector<std::string> *st, bool skip_no_budget) {
-        for (size_t hi = 0; hi < haves.size(); ++hi)
-        {
-            const AppCache *have = haves[hi];
-            if (!have)
-                continue;
-            std::string joined;
-            bool first = true;
-            for (auto &h : need)
-            {
-                if (have->has("s" + h))
-                    continue;
-                if (!first)
-                    joined.push_back(',');
-                joined += h;
-                first = false;
-            }
-            V mm = m;
-            mm.set("need", V::Str(std::move(joined)));
-            mm.set("ids", ids);
-            mm.set("frag", V::Int(netbin_cap ? 2 : 1));
-            if (hi < (size_t)MAXV && cur_wseq[hi] > 0)
-                mm.set("ws", V::Int((int64_t)cur_wseq[hi]));
-            if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string)
-                mm.set("x1", vx1.a[hi - 1]);
-            if (has_bin_x1[hi])
-                mm.set("x1", V::Str(bin_x1[hi]));
-            std::string x1v;
-            if (const V *xv = mm.get("x1"); xv && xv->t == V::string)
-                x1v = xv->s;
-            const bool view_no_budget = skip_no_budget && no_budget && hi < no_budget->size() && (*no_budget)[hi];
-            if (!view_no_budget && st && !st->empty() && !x1v.empty())
-            {
-                bool changedX1 = false;
-                for (const std::string &stg : *st)
-                {
-                    std::string stripped = s2r_budget::strip(x1v, stg);
-                    if (stripped != x1v)
-                    {
-                        x1v = std::move(stripped);
-                        changedX1 = true;
-                    }
-                }
-                if (changedX1)
-                    mm.set("x1", V::Str(x1v));
-            }
-            size_t hx = (size_t)(hi < (size_t)MAXV ? hi : MAXV - 1);
-            x1_len_[hx] = x1v.size();
-            if (nola::diag::enabled())
-            {
-                auto &tags = x1_tags_[hx];
-                for (auto &kv : x1_tag_sizes(x1v))
-                    tags[kv.first] = std::max(tags[kv.first], kv.second);
-                nola::diag::note("P1|net|x1tags", "build", p1_now(), [&] {
-                    return "net.diag act=x1_tags view=" + std::to_string(hi) + " len_b=" + std::to_string(x1v.size()) +
-                           " tags=" + std::to_string(tags.size());
-                });
-            }
-            hdrs[hi] = pack(T_HDR, mm);
-        }
-    };
-    build_hdrs(strip_tags, false);
-    if (budget_dropped && headers_over(hdrs, no_budget))
+    m.set("ids", std::move(ids));
+    m.set("frag", V::Int(netbin_cap ? 4 : 1));
+    std::vector<std::string> present_tags;
+    bool have_present = false;
+    for (size_t hi = 0; hi < haves.size(); ++hi)
     {
-        std::vector<std::string> stripTags;
-        for (const std::string &tag : s2r_budget::present(txt))
+        const AppCache *have = haves[hi];
+        if (!have)
+            continue;
+        const bool use_lanes = lane_views && hi < lane_views->size() && (*lane_views)[hi];
+        if (p0_only && !use_lanes)
+            continue;
+        std::string joined;
+        bool first = true;
+        for (auto &h : need)
         {
-            stripTags.push_back(tag);
-            build_hdrs(&stripTags, true);
-            ++(*budget_dropped);
-            if (!headers_over(hdrs, no_budget))
-                break;
+            if (have->has("s" + h))
+                continue;
+            if (!first)
+                joined.push_back(',');
+            joined += h;
+            first = false;
+        }
+        // Mutate per-view fields in-place on `m` (zero V AST deep-copy across views).
+        m.set("need", V::Str(std::move(joined)));
+        if (hi < (size_t)MAXV && cur_wseq[hi] > 0)
+            m.set("ws", V::Int((int64_t)cur_wseq[hi]));
+        else
+            m.pop("ws", nullptr);
+        if (use_lanes && ack_seqs && hi < ack_seqs->size())
+        {
+            const uint32_t ap1 = (*ack_seqs)[hi].first;
+            const uint32_t ap2 = (*ack_seqs)[hi].second;
+            if (ap1 > 0)
+                m.set("ap1", V::Int((int64_t)ap1));
+            else
+                m.pop("ap1", nullptr);
+            if (ap2 > 0)
+                m.set("ap2", V::Int((int64_t)ap2));
+            else
+                m.pop("ap2", nullptr);
+        }
+        else
+        {
+            m.pop("ap1", nullptr);
+            m.pop("ap2", nullptr);
+        }
+        std::string x1v;
+        if (has_bin_x1[hi])
+            x1v = bin_x1[hi];
+        else if (hi > 0 && has_vx && hi - 1 < vx1.a.size() && vx1.a[hi - 1].t == V::string)
+            x1v = vx1.a[hi - 1].s;
+        else
+            x1v = orig_x1;
+        if (!p0_only && x1_append && hi < x1_append->size() && !(*x1_append)[hi].empty())
+            x1v += (*x1_append)[hi];
+        if (use_lanes || p0_only)
+        {
+            std::string p0_x1;
+            std::vector<std::pair<std::string, std::string>> p1_t, p2_t;
+            split_x1_lanes(x1v, tag_lanes, p0_x1, p1_t, p2_t);
+            x1v = std::move(p0_x1);
+            if (!p0_only && use_lanes)
+            {
+                if (p1_tags_out && hi < p1_tags_out->size())
+                    (*p1_tags_out)[hi] = std::move(p1_t);
+                if (p2_tags_out && hi < p2_tags_out->size())
+                    (*p2_tags_out)[hi] = std::move(p2_t);
+            }
+        }
+        if (strip_tags && !strip_tags->empty() && !x1v.empty())
+        {
+            for (const std::string &stg : *strip_tags)
+                x1v = s2r_budget::strip(x1v, stg);
+        }
+        m.set("x1", V::Str(x1v));
+        hdrs[hi] = pack(T_HDR, m);
+        const bool view_no_budget = no_budget && hi < no_budget->size() && (*no_budget)[hi];
+        if (!p0_only && !use_lanes && budget_dropped && !view_no_budget && hdrs[hi].size() > MTU_SAFE && !x1v.empty())
+        {
+            if (!have_present)
+            {
+                present_tags = s2r_budget::present(txt);
+                have_present = true;
+            }
+            for (const std::string &tag : present_tags)
+            {
+                std::string stripped = s2r_budget::strip(x1v, tag);
+                if (stripped != x1v)
+                {
+                    x1v = std::move(stripped);
+                    m.set("x1", V::Str(x1v));
+                    hdrs[hi] = pack(T_HDR, m);
+                    ++(*budget_dropped);
+                    if (hdrs[hi].size() <= MTU_SAFE)
+                        break;
+                }
+            }
+        }
+        size_t hx = (size_t)(hi < (size_t)MAXV ? hi : MAXV - 1);
+        x1_len_[hx] = x1v.size();
+        if (nola::diag::enabled())
+        {
+            auto &tags = x1_tags_[hx];
+            for (auto &kv : x1_tag_sizes(x1v))
+                tags[kv.first] = std::max(tags[kv.first], kv.second);
+            nola::diag::note("P1|net|x1tags", "build", p1_now(), [&] {
+                return "net.diag act=x1_tags view=" + std::to_string(hi) + " len_b=" + std::to_string(x1v.size()) +
+                       " tags=" + std::to_string(tags.size());
+            });
         }
     }
+    if (p0_only)
+        return Err::none;
     static const char *SIG[7] = {"x", "y", "z", "yaw", "a", "s", "wp"};
     for (size_t i = 0; i < npcs.a.size(); ++i)
     {
@@ -2752,6 +2805,7 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
         o.set("f", f);
         o.set("n", std::move(n));
         common.push_back(pack(T_NPC, o));
+        common_lanes_.push_back(bin::kLaneP2);
     }
     for (size_t i = 0; i < apps.a.size(); ++i)
     {
@@ -2761,6 +2815,7 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
             continue;
         app_sent_[akeys[i]] = now;
         common.push_back(pack(T_APP, apps.a[i]));
+        common_lanes_.push_back(app_is_ql(apps.a[i]) ? bin::kLaneP2 : bin::kLaneP1);
     }
     for (auto it = npc_sent_.begin(); it != npc_sent_.end();)
     {
@@ -2770,6 +2825,33 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
             ++it;
     }
     return Err::none;
+}
+
+void Assembler::reset_lanes()
+{
+    p0_x1_.clear();
+    rx_seq_[0] = rx_seq_[1] = rx_seq_[2] = 0;
+    rx_tags_[0].clear();
+    rx_tags_[1].clear();
+    rx_tags_[2].clear();
+}
+
+void Assembler::rebuild_merged_x1()
+{
+    if (!has_hdr_)
+        return;
+    std::string merged = p0_x1_;
+    for (int lane = 1; lane <= 2; ++lane)
+    {
+        for (const auto &kv : rx_tags_[lane])
+        {
+            merged.push_back('#');
+            merged.append(kv.first);
+            merged.push_back(':');
+            merged.append(kv.second);
+        }
+    }
+    hdr_.set("x1", V::Str(std::move(merged)));
 }
 
 Assembler::Err Assembler::feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out)
@@ -2804,6 +2886,67 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             return Err::none;
         }
     }
+    if (data.size() >= 9 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == PROTO &&
+        ((uint8_t)data[3] == T_X1_P1 || (uint8_t)data[3] == T_X1_P2))
+    {
+        uint8_t ltyp = 0;
+        uint32_t seq = 0;
+        std::string body;
+        if (!unpack_x1_lane(data, ltyp, seq, body, msg))
+            return Err::corrupt;
+        if (typ_out)
+            *typ_out = ltyp;
+        const int lane = (ltyp == T_X1_P1) ? 1 : 2;
+        if (seq == 0 || seq <= rx_seq_[lane])
+        {
+            ++stale;
+            return Err::none;
+        }
+        rx_seq_[lane] = seq;
+        auto find_next_tag = [&](size_t from, size_t &colon_out) -> size_t {
+            size_t pos = from;
+            while ((pos = body.find('#', pos)) != std::string::npos)
+            {
+                size_t j = pos + 1;
+                if (j < body.size() && body[j] >= 'A' && body[j] <= 'Z')
+                {
+                    while (j < body.size() &&
+                           ((body[j] >= 'A' && body[j] <= 'Z') || (body[j] >= '0' && body[j] <= '9')))
+                        ++j;
+                    if (j > pos + 1 && j < body.size() && body[j] == ':')
+                    {
+                        colon_out = j;
+                        return pos;
+                    }
+                }
+                pos = pos + 1;
+            }
+            return std::string::npos;
+        };
+        size_t colon = 0;
+        size_t ti = find_next_tag(0, colon);
+        while (ti != std::string::npos)
+        {
+            size_t pay_b = colon + 1;
+            size_t next_c = 0;
+            size_t next_t = find_next_tag(pay_b, next_c);
+            size_t pay_e = (next_t == std::string::npos) ? body.size() : next_t;
+            std::string tag = body.substr(ti + 1, colon - ti - 1);
+            std::string pay = body.substr(pay_b, pay_e - pay_b);
+            if (pay.empty())
+                rx_tags_[lane].erase(tag);
+            else
+                rx_tags_[lane][std::move(tag)] = std::move(pay);
+            ti = next_t;
+            colon = next_c;
+        }
+        if (has_hdr_)
+        {
+            rebuild_merged_x1();
+            ++hdr_n;
+        }
+        return Err::none;
+    }
     uint8_t typ = 0;
     V obj;
     Unpack u = unpack(data, typ, obj, msg);
@@ -2834,6 +2977,7 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
                 bin_dec_.reset();
                 bin_str_.reset(0);
                 bin_reset_pending_ = true;
+                reset_lanes();
                 has_ws_ = false;
                 last_hdr_at_ = -1;
                 last_iat_ms_ = 0;
@@ -2874,8 +3018,23 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             }
         }
         last_hdr_at_ = now;
+        int64_t frag_v = 0;
+        if (const V *fv = obj.get("frag"))
+            py_int(*fv, frag_v);
         hdr_ = std::move(obj);
         has_hdr_ = true;
+        if (frag_v >= 4)
+        {
+            if (const V *xv = hdr_.get("x1"); xv && xv->t == V::string)
+                p0_x1_ = xv->s;
+            else
+                p0_x1_.clear();
+            rebuild_merged_x1();
+        }
+        else
+        {
+            reset_lanes();
+        }
         ++hdr_n;
     }
     else if (typ == T_NPC)
@@ -3068,7 +3227,8 @@ bool Assembler::render_with_bin(const std::set<std::string> &local_need, double 
     };
     for (const auto &kv : hdr_.o)
     {
-        if (kv.first == "ids" || kv.first == "frag" || kv.first == "ws")
+        if (kv.first == "ids" || kv.first == "frag" || kv.first == "ws" || kv.first == "ap1" || kv.first == "ap2" ||
+            kv.first == "p0_only")
             continue;
         next_key(kv.first);
         if (pid >= 0 && kv.first == "pid")
@@ -3182,6 +3342,123 @@ std::wstring SaveXfer::p(const wchar_t *name) const
     return d + name;
 }
 
+static bool is_hex_tok(std::string_view s)
+{
+    if (s.empty())
+        return false;
+    for (unsigned char ch : s)
+    {
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
+            return false;
+    }
+    return true;
+}
+
+static std::string lower_ascii(std::string_view s)
+{
+    std::string out(s);
+    for (char &ch : out)
+        if (ch >= 'A' && ch <= 'Z')
+            ch = (char)(ch - 'A' + 'a');
+    return out;
+}
+
+static bool is_hex32(std::string_view s)
+{
+    return s.size() == 32 && is_hex_tok(s);
+}
+
+static std::string sx_pkg_key(const std::string &wid, const std::string &base_hguid)
+{
+    return base_hguid.empty() ? wid : (wid + "|" + lower_ascii(base_hguid));
+}
+
+static std::string build_sx_req_line(const std::string &wid, const V &obj)
+{
+    std::string line = wid;
+    const V *hv = obj.get("hash");
+    const V *sv = obj.get("size");
+    int64_t sz_val = 0;
+    if (sv && sv->t == V::integer)
+    {
+        auto res = std::from_chars(sv->s.data(), sv->s.data() + sv->s.size(), sz_val, 10);
+        if (res.ec != std::errc() || res.ptr != sv->s.data() + sv->s.size())
+            sz_val = 0;
+    }
+    if (hv && hv->t == V::string && hv->s.size() <= 16 && is_hex_tok(hv->s) && sz_val > 0)
+    {
+        line += " hash=" + lower_ascii(hv->s) + " size=" + std::to_string(sz_val);
+        const V *shv = obj.get("sha256");
+        if (shv && shv->t == V::string && shv->s.size() == 64 && is_hex_tok(shv->s))
+            line += " sha256=" + lower_ascii(shv->s);
+    }
+    if (const V *bhv = obj.get("base_hguid"); bhv && bhv->t == V::string && is_hex32(bhv->s))
+        line += " base_hguid=" + lower_ascii(bhv->s);
+    return line;
+}
+
+static bool read_wp_cache_meta(const std::wstring &txt_path, const std::wstring &sav_path, std::string &out_hash,
+                               int64_t &out_size, std::string &out_sha256)
+{
+    out_hash.clear();
+    out_size = 0;
+    out_sha256.clear();
+    int64_t mt = 0;
+    uint64_t sav_sz = 0;
+    if (!fs::stat(sav_path, mt, sav_sz) || sav_sz == 0)
+        return false;
+    std::string hdr;
+    if (!fs::read(txt_path, hdr))
+        return false;
+    size_t nl = hdr.find('\n');
+    if (nl != std::string::npos)
+        hdr.resize(nl);
+    if (!hdr.empty() && hdr.back() == '\r')
+        hdr.pop_back();
+    static constexpr std::string_view kMagic = "#S2WPC 1 ";
+    if (hdr.size() < kMagic.size() || hdr.compare(0, kMagic.size(), kMagic) != 0)
+        return false;
+    std::string hash_tok, sha_tok;
+    int64_t size_val = 0;
+    size_t i = kMagic.size();
+    while (i < hdr.size())
+    {
+        while (i < hdr.size() && (hdr[i] == ' ' || hdr[i] == '\t'))
+            ++i;
+        size_t s = i;
+        while (i < hdr.size() && hdr[i] != ' ' && hdr[i] != '\t')
+            ++i;
+        std::string_view kv(hdr.data() + s, i - s);
+        if (kv.compare(0, 5, "hash=") == 0)
+        {
+            std::string_view v = kv.substr(5);
+            if (v.size() <= 16 && is_hex_tok(v))
+                hash_tok = lower_ascii(v);
+        }
+        else if (kv.compare(0, 5, "size=") == 0)
+        {
+            std::string_view v = kv.substr(5);
+            uint64_t parsed = 0;
+            auto res = std::from_chars(v.data(), v.data() + v.size(), parsed, 10);
+            if (res.ec == std::errc() && res.ptr == v.data() + v.size() && parsed == sav_sz &&
+                parsed <= (uint64_t)(std::numeric_limits<int64_t>::max)())
+                size_val = (int64_t)parsed;
+        }
+        else if (kv.compare(0, 7, "sha256=") == 0)
+        {
+            std::string_view v = kv.substr(7);
+            if (v.size() == 64 && is_hex_tok(v))
+                sha_tok = lower_ascii(v);
+        }
+    }
+    if (hash_tok.empty() || size_val <= 0)
+        return false;
+    out_hash = std::move(hash_tok);
+    out_size = size_val;
+    out_sha256 = std::move(sha_tok);
+    return true;
+}
+
 static bool pkg_id_of(const std::string &b, std::string &id)
 {
     size_t nl = b.find('\n');
@@ -3217,6 +3494,7 @@ void SaveXfer::load_pkg()
     {
         has_pkg_ = false;
         pkg_.clear();
+        pkg_ptr_.reset();
         has_pkg_id_ = false;
         pkg_id_.clear();
         return;
@@ -3230,10 +3508,287 @@ void SaveXfer::load_pkg()
         return;
     has_pkg_id_ = pkg_id_of(b, pkg_id_);
     pkg_ = std::move(b);
+    pkg_ptr_ = std::make_shared<const std::string>(pkg_);
     pkg_mtime_ = mt;
     pkg_size_ = sz;
     has_pkg_ = true;
     pkg_crc_ = z::crc32(pkg_);
+}
+
+void SaveXfer::set_ram_builder(BuildPkgFn fn)
+{
+    ram_builder_ = std::move(fn);
+}
+
+void SaveXfer::put_pkg(const std::string &wid, std::string data, const std::string &base_hguid)
+{
+    const uint32_t crc = z::crc32(data);
+    const std::string key = sx_pkg_key(wid, is_hex32(base_hguid) ? base_hguid : std::string());
+    RamPkg rp;
+    rp.crc = crc;
+    rp.data = std::make_shared<const std::string>(std::move(data));
+    rp.seq = ++ram_seq_;
+    ram_pkgs_[key] = std::move(rp);
+    while (ram_pkgs_.size() > 8)
+    {
+        auto old = ram_pkgs_.begin();
+        for (auto it = ram_pkgs_.begin(); it != ram_pkgs_.end(); ++it)
+            if (it->second.seq < old->second.seq)
+                old = it;
+        ram_pkgs_.erase(old);
+    }
+}
+
+void SaveXfer::set_raw_want(std::string wid, std::string base_hguid, RecvPkgFn on_done)
+{
+    if (!mem_mode_ && part_)
+        save_map();
+    reset();
+    has_want_ = false;
+    want_id_.clear();
+    want_base_hguid_.clear();
+    raw_want_active_ = true;
+    raw_want_id_ = std::move(wid);
+    raw_base_hguid_ = is_hex32(base_hguid) ? std::move(base_hguid) : std::string();
+    on_raw_done_ = std::move(on_done);
+    want_chk_ = 0.0;
+}
+
+void SaveXfer::clear_raw_want()
+{
+    raw_want_active_ = false;
+    raw_want_id_.clear();
+    raw_base_hguid_.clear();
+    on_raw_done_ = nullptr;
+    want_chk_ = 0.0;
+}
+
+bool SaveXfer::on_want_cursor(const V &obj, const SendOk &send, SxSendCursor &cursor, double now,
+                              int64_t alloc_rate_bps)
+{
+    now_ = now;
+    const V *idv = obj.get("id");
+    std::string wid = idv ? js::py_str(*idv) : std::string();
+    if (!ascii_digits(wid))
+        return true;
+    last_serve_at_ = now_;
+    std::string base_hguid;
+    if (const V *bhv = obj.get("base_hguid"); bhv && bhv->t == V::string && is_hex32(bhv->s))
+        base_hguid = bhv->s;
+    const std::string key = sx_pkg_key(wid, base_hguid);
+    auto rpi = ram_pkgs_.find(key);
+    if (rpi == ram_pkgs_.end() && ram_builder_)
+    {
+        std::string rbuf;
+        if (ram_builder_(wid, base_hguid, rbuf))
+        {
+            put_pkg(wid, std::move(rbuf), base_hguid);
+            rpi = ram_pkgs_.find(key);
+        }
+        else if (rbuf == "WAIT")
+        {
+            V o = V::Object();
+            o.set("id", V::Str(wid));
+            o.set("st", V::Str("wait"));
+            send(pack(T_SXI, o));
+            return false;
+        }
+    }
+    if (rpi == ram_pkgs_.end() && !base_hguid.empty())
+        rpi = ram_pkgs_.find(wid);
+    if (rpi != ram_pkgs_.end() && rpi->second.data)
+    {
+        rpi->second.seq = ++ram_seq_;
+        cursor.enqueue(wid, rpi->second.data, rpi->second.crc, obj, now, alloc_rate_bps, send);
+        return true;
+    }
+    load_pkg();
+    if (!(has_pkg_id_ && pkg_id_ == wid && pkg_ptr_))
+    {
+        std::string want_line = build_sx_req_line(wid, obj);
+        std::string cur;
+        bool bad = false;
+        if (!read_text_strip(p(L"sx_req.txt"), cur, bad))
+            cur.clear();
+        if (bad)
+            throw SxError("UnicodeDecodeError('utf-8')");
+        if (cur != want_line)
+        {
+            if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(want_line + "\n")))
+                throw SxError("OSError('sx_req.txt.tmp')");
+            if (!fs::replace(p(L"sx_req.txt.tmp"), p(L"sx_req.txt")))
+                throw SxError("PermissionError('sx_req.txt')");
+            stats.req++;
+            say_(fmt("net.sx act=req_written req=%s file=sx_req.txt", wid.c_str()));
+        }
+        req_id_ = want_line;
+        req_at_ = now_;
+        V o = V::Object();
+        o.set("id", V::Str(wid));
+        o.set("st", V::Str("wait"));
+        send(pack(T_SXI, o));
+        return false;
+    }
+    cursor.enqueue(wid, pkg_ptr_, pkg_crc_, obj, now, alloc_rate_bps, send);
+    return true;
+}
+
+bool SaveXfer::feed_checked_cursor(std::string_view data, const SendOk &send, SxSendCursor &cursor, double now,
+                                   int64_t alloc_rate_bps)
+{
+    if (data.size() < 4)
+    {
+        stats.bad++;
+        return false;
+    }
+    uint8_t typ = (uint8_t)data[3];
+    if (typ == T_SXC)
+    {
+        on_chunk(data);
+        return false;
+    }
+    uint8_t t2;
+    V obj;
+    std::string err;
+    if (unpack(data, t2, obj, err) != Unpack::ok)
+        throw SxError(err);
+    if (obj.t != V::object)
+        throw SxError("AttributeError('not an object')");
+    if (typ == T_SXW)
+        return on_want_cursor(obj, send, cursor, now, alloc_rate_bps);
+    if (typ == T_SXI)
+        on_info(obj);
+    return false;
+}
+
+void SxSendCursor::reset()
+{
+    wid.clear();
+    wid_n = 0;
+    wid_ok = false;
+    pkg.reset();
+    crc = 0;
+    total_chunks = 0;
+    pending.clear();
+    queued_bm.clear();
+    until_at = 0.0;
+    backoff_s = 0.0;
+    last_want_at = -1e9;
+}
+
+bool SxSendCursor::enqueue(const std::string &w, std::shared_ptr<const std::string> p, uint32_t pkg_crc,
+                           const js::V &obj, double now, int64_t alloc_rate_bps, const SaveXfer::SendOk &send)
+{
+    if (!p)
+        return false;
+    const uint64_t n = (p->size() + SX_CH - 1) / SX_CH;
+    if (w != wid || p != pkg || pkg_crc != crc || n != total_chunks)
+    {
+        wid = w;
+        wid_n = 0;
+        auto pr = std::from_chars(wid.data(), wid.data() + wid.size(), wid_n);
+        wid_ok = !wid.empty() && pr.ec == std::errc() && pr.ptr == wid.data() + wid.size();
+        pkg = std::move(p);
+        crc = pkg_crc;
+        total_chunks = n;
+        pending.clear();
+        queued_bm.assign((size_t)std::min<uint64_t>(n, (uint64_t)SX_MAX_N), 0);
+        until_at = 0.0;
+        backoff_s = 0.0;
+    }
+    last_want_at = now;
+
+    V o = V::Object();
+    o.set("id", V::Str(wid));
+    o.set("st", V::Str("ok"));
+    o.set("size", V::Int((int64_t)pkg->size()));
+    o.set("crc", V::Int((int64_t)crc));
+    o.set("ch", V::Int((int64_t)SX_CH));
+    if (alloc_rate_bps > 0)
+        o.set("rate", V::Int(alloc_rate_bps));
+    if (!send(pack(T_SXI, o)))
+        return false;
+
+    const V *r = obj.get("r");
+    if (!r)
+        return true;
+    if (r->t != V::array)
+        throw SxError("TypeError('r')");
+    size_t lim = std::min<size_t>(r->a.size(), 16);
+    for (size_t ri = 0; ri < lim; ++ri)
+    {
+        const V &pair = r->a[ri];
+        if (pair.t != V::array || pair.a.size() != 2)
+            throw SxError("ValueError('r pair')");
+        int64_t a = 0, b = 0;
+        if (!py_int(pair.a[0], a) || !py_int(pair.a[1], b))
+            throw SxError("ValueError('r value')");
+        int64_t lo = std::max<int64_t>(0, a);
+        int64_t hi = std::min<int64_t>((int64_t)total_chunks, b + 1);
+        for (int64_t i = lo; i < hi; ++i)
+        {
+            if (!wid_ok || i > 0xFFFFFFFFll)
+                throw SxError("error('argument out of range')");
+            size_t idx = (size_t)i;
+            if (idx < queued_bm.size() && !queued_bm[idx])
+            {
+                queued_bm[idx] = 1;
+                pending.push_back((uint32_t)idx);
+            }
+        }
+    }
+    return true;
+}
+
+void SxSendCursor::drain(double now, double rate_bps, double max_burst_b, const SaveXfer::SendOk &send, SxStats &stats)
+{
+    if (last_refill_at < 0.0)
+    {
+        last_refill_at = now;
+        tokens_b = max_burst_b;
+    }
+    else
+    {
+        double dt = std::clamp(now - last_refill_at, 0.0, 0.5);
+        last_refill_at = now;
+        tokens_b = std::min(max_burst_b, tokens_b + dt * rate_bps);
+    }
+    if (pending.empty() || !pkg)
+        return;
+    if (until_at > 0.0 && now < until_at)
+        return;
+    while (!pending.empty())
+    {
+        const uint32_t i = pending.front();
+        const size_t off = (size_t)i * SX_CH;
+        const size_t plen = off < pkg->size() ? std::min<size_t>(SX_CH, pkg->size() - off) : 0;
+        const size_t wire_sz = 16 + plen;
+        if (tokens_b < std::min<double>((double)wire_sz, max_burst_b))
+            break;
+        std::string d = "S2";
+        d.reserve(wire_sz);
+        d.push_back((char)PROTO);
+        d.push_back((char)T_SXC);
+        for (int s = 0; s < 8; ++s)
+            d.push_back((char)((wid_n >> (8 * s)) & 0xFF));
+        for (int s = 0; s < 4; ++s)
+            d.push_back((char)((i >> (8 * s)) & 0xFF));
+        if (plen > 0)
+            d.append(*pkg, off, plen);
+        if (!send(d))
+        {
+            backoff_s = backoff_s > 0.0 ? std::min(SX_BACKOFF_MAX, backoff_s * 2.0) : 0.05;
+            until_at = now + backoff_s;
+            break;
+        }
+        pending.pop_front();
+        if (i < queued_bm.size())
+            queued_bm[i] = 0;
+        tokens_b = std::max(0.0, tokens_b - (double)wire_sz);
+        backoff_s = 0.0;
+        until_at = 0.0;
+        stats.sent++;
+    }
 }
 
 void SaveXfer::on_want(const V &obj, const SendOk &send)
@@ -3242,25 +3797,69 @@ void SaveXfer::on_want(const V &obj, const SendOk &send)
     std::string wid = idv ? js::py_str(*idv) : std::string();
     if (!ascii_digits(wid))
         return;
+    last_serve_at_ = now_;
+    std::string base_hguid;
+    if (const V *bhv = obj.get("base_hguid"); bhv && bhv->t == V::string && is_hex32(bhv->s))
+        base_hguid = bhv->s;
+    const std::string key = sx_pkg_key(wid, base_hguid);
+    auto rpi = ram_pkgs_.find(key);
+    if (rpi == ram_pkgs_.end() && ram_builder_)
+    {
+        std::string rbuf;
+        if (ram_builder_(wid, base_hguid, rbuf))
+        {
+            put_pkg(wid, std::move(rbuf), base_hguid);
+            rpi = ram_pkgs_.find(key);
+        }
+        else if (rbuf == "WAIT")
+        {
+            V o = V::Object();
+            o.set("id", V::Str(wid));
+            o.set("st", V::Str("wait"));
+            send(pack(T_SXI, o));
+            return;
+        }
+    }
+    if (rpi == ram_pkgs_.end() && !base_hguid.empty())
+        rpi = ram_pkgs_.find(wid);
+    if (rpi != ram_pkgs_.end() && rpi->second.data)
+    {
+        rpi->second.seq = ++ram_seq_;
+        if (serve_until_ > 0.0 && now_ < serve_until_)
+            return;
+        if (!serve_checked(wid, *rpi->second.data, rpi->second.crc, obj, send, stats, serve_win_))
+        {
+            serve_win_ = std::max(SX_WIN_MIN, serve_win_ / 2);
+            serve_backoff_ = serve_backoff_ > 0.0 ? std::min(SX_BACKOFF_MAX, serve_backoff_ * 2.0) : 0.05;
+            serve_until_ = now_ + serve_backoff_;
+        }
+        else
+        {
+            serve_backoff_ = 0.0;
+            serve_until_ = 0.0;
+        }
+        return;
+    }
     load_pkg();
     if (!(has_pkg_id_ && pkg_id_ == wid))
     {
+        std::string want_line = build_sx_req_line(wid, obj);
         std::string cur;
         bool bad = false;
         if (!read_text_strip(p(L"sx_req.txt"), cur, bad))
             cur.clear();
         if (bad)
             throw SxError("UnicodeDecodeError('utf-8')");
-        if (cur != wid)
+        if (cur != want_line)
         {
-            if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(wid + "\n")))
+            if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(want_line + "\n")))
                 throw SxError("OSError('sx_req.txt.tmp')");
             if (!fs::replace(p(L"sx_req.txt.tmp"), p(L"sx_req.txt")))
                 throw SxError("PermissionError('sx_req.txt')");
             stats.req++;
             say_(fmt("net.sx act=req_written req=%s file=sx_req.txt", wid.c_str()));
         }
-        req_id_ = wid;
+        req_id_ = want_line;
         req_at_ = now_;
         V o = V::Object();
         o.set("id", V::Str(wid));
@@ -3361,13 +3960,17 @@ void SaveXfer::reset()
         std::fclose((std::FILE *)part_);
         part_ = nullptr;
     }
+    mem_mode_ = false;
+    mem_buf_.clear();
     has_info_ = false;
     map_dirty_ = false;
     got_.clear();
     asked_.clear();
     cwnd_ = SX_WIN_INIT;
+    cwnd_cap_ = SX_WIN;
     cwnd_acc_ = 0;
     retry_s_ = SX_RETRY;
+    retry_floor_ = SX_RETRY;
     rtt_est_ = 0.0;
     last_cut_ = -1e9;
     want_backoff_ = 0.0;
@@ -3402,62 +4005,73 @@ void SaveXfer::start(const V &info)
     uint64_t n = ((uint64_t)size + (uint64_t)ch - 1) / (uint64_t)ch;
     std::string head = fmt("%s %lld %lld %lld\n", want_id_.c_str(), (long long)size, (long long)crc, (long long)ch);
     std::vector<uint8_t> got((size_t)n, 0);
-    std::string m;
-    if (fs::read(p(L"sx_in.map"), m))
+    if (raw_want_active_ && on_raw_done_)
     {
-        size_t nl = m.find('\n');
-        std::string mh = nl == std::string::npos ? std::string() : m.substr(0, nl + 1);
-        for (auto &ch2 : mh)
-            if ((uint8_t)ch2 >= 0x80)
-                ch2 = '?';
-        int64_t pm;
-        uint64_t psz;
-        if (nl != std::string::npos && mh == head && m.size() - nl - 1 == n)
+        mem_mode_ = true;
+        mem_buf_.assign((size_t)size, '\0');
+        part_ = nullptr;
+    }
+    else
+    {
+        mem_mode_ = false;
+        mem_buf_.clear();
+        std::string m;
+        if (fs::read(p(L"sx_in.map"), m))
         {
-            if (!fs::stat(p(L"sx_in.part"), pm, psz))
-                psz = UINT64_MAX;
-            if (psz == (uint64_t)size)
+            size_t nl = m.find('\n');
+            std::string mh = nl == std::string::npos ? std::string() : m.substr(0, nl + 1);
+            for (auto &ch2 : mh)
+                if ((uint8_t)ch2 >= 0x80)
+                    ch2 = '?';
+            int64_t pm;
+            uint64_t psz;
+            if (nl != std::string::npos && mh == head && m.size() - nl - 1 == n)
             {
-                got.assign(m.begin() + (ptrdiff_t)nl + 1, m.end());
-                uint64_t sum = 0;
-                for (auto &g : got)
+                if (!fs::stat(p(L"sx_in.part"), pm, psz))
+                    psz = UINT64_MAX;
+                if (psz == (uint64_t)size)
                 {
-                    if (g)
+                    got.assign(m.begin() + (ptrdiff_t)nl + 1, m.end());
+                    uint64_t sum = 0;
+                    for (auto &g : got)
                     {
-                        g = 1;
-                        ++sum;
+                        if (g)
+                        {
+                            g = 1;
+                            ++sum;
+                        }
                     }
+                    say_(fmt("net.sx act=resume req=%s got=%llu total=%llu", want_id_.c_str(), (unsigned long long)sum,
+                             (unsigned long long)n));
                 }
-                say_(fmt("net.sx act=resume req=%s got=%llu total=%llu", want_id_.c_str(), (unsigned long long)sum,
-                         (unsigned long long)n));
             }
         }
-    }
-    bool any = false;
-    for (auto g : got)
-        if (g)
+        bool any = false;
+        for (auto g : got)
+            if (g)
+            {
+                any = true;
+                break;
+            }
+        if (!any)
         {
-            any = true;
-            break;
+            HANDLE h = CreateFileW(p(L"sx_in.part").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE)
+                throw SxError("OSError('sx_in.part')");
+            LARGE_INTEGER li;
+            li.QuadPart = size;
+            bool ok = SetFilePointerEx(h, li, nullptr, FILE_BEGIN) && SetEndOfFile(h);
+            CloseHandle(h);
+            if (!ok)
+                throw SxError("OSError('sx_in.part truncate')");
         }
-    if (!any)
-    {
-        HANDLE h = CreateFileW(p(L"sx_in.part").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE)
-            throw SxError("OSError('sx_in.part')");
-        LARGE_INTEGER li;
-        li.QuadPart = size;
-        bool ok = SetFilePointerEx(h, li, nullptr, FILE_BEGIN) && SetEndOfFile(h);
-        CloseHandle(h);
-        if (!ok)
-            throw SxError("OSError('sx_in.part truncate')");
+        std::FILE *f = nullptr;
+        _wfopen_s(&f, p(L"sx_in.part").c_str(), L"r+b");
+        if (!f)
+            throw SxError("OSError('sx_in.part open')");
+        part_ = f;
     }
-    std::FILE *f = nullptr;
-    _wfopen_s(&f, p(L"sx_in.part").c_str(), L"r+b");
-    if (!f)
-        throw SxError("OSError('sx_in.part open')");
-    part_ = f;
     has_info_ = true;
     start_at_ = now_;
     size_ = (uint64_t)size;
@@ -3480,8 +4094,10 @@ void SaveXfer::start(const V &info)
                        std::to_string(ev) == want_id_;
     }
     cwnd_ = SX_WIN_INIT;
+    cwnd_cap_ = SX_WIN;
     cwnd_acc_ = 0;
     retry_s_ = SX_RETRY;
+    retry_floor_ = SX_RETRY;
     rtt_est_ = 0.0;
     last_cut_ = -1e9;
     want_backoff_ = 0.0;
@@ -3523,6 +4139,43 @@ void SaveXfer::finish()
     {
         std::fclose((std::FILE *)part_);
         part_ = nullptr;
+    }
+    if (mem_mode_)
+    {
+        if (z::crc32(mem_buf_) != crc_)
+        {
+            stats.crcbad++;
+            say_(fmt("net.sx act=crc_bad req=%s retry=%llu mem=1", want_id_.c_str(),
+                     (unsigned long long)(stats.crc_retry + 1)));
+            got_.assign((size_t)n_, 0);
+            remaining_ = n_;
+            stats.got = 0;
+            stats.asked = 0;
+            stats.crc_retry++;
+            last_recv_ = now_;
+            asked_.clear();
+            map_dirty_ = false;
+            return;
+        }
+        stats.done++;
+        double sx_el = std::max(0.001, now_ - start_at_);
+        double sx_kbps = (double)mem_buf_.size() / (1024.0 * sx_el);
+        say_(fmt("net.sx act=complete req=%s size_b=%llu dur_s=%.2f rate_kbps=%.1f dup=%llu crc_retry=%llu mem=1",
+                 want_id_.c_str(), (unsigned long long)mem_buf_.size(), sx_el, sx_kbps, (unsigned long long)stats.dup,
+                 (unsigned long long)stats.crc_retry));
+        std::string done_wid = want_id_;
+        std::string done_buf = std::move(mem_buf_);
+        RecvPkgFn cb = std::move(on_raw_done_);
+        raw_want_active_ = false;
+        raw_want_id_.clear();
+        raw_base_hguid_.clear();
+        on_raw_done_ = nullptr;
+        reset();
+        want_id_ = "done:" + done_wid;
+        want_base_hguid_.clear();
+        if (cb)
+            cb(done_wid, std::move(done_buf));
+        return;
     }
     std::string b;
     if (!fs::read(p(L"sx_in.part"), b))
@@ -3591,11 +4244,12 @@ void SaveXfer::finish()
              (unsigned long long)stats.crc_retry));
     reset();
     want_id_ = "done:" + want_id_;
+    want_base_hguid_.clear();
 }
 
 void SaveXfer::on_info(const V &obj)
 {
-    if (!has_want_ || has_info_ || want_id_.rfind("done:", 0) == 0)
+    if (!has_want_ || want_id_.rfind("done:", 0) == 0)
         return;
     const V *idv = obj.get("id");
     std::string id = idv ? js::py_str(*idv) : std::string("None");
@@ -3604,12 +4258,22 @@ void SaveXfer::on_info(const V &obj)
     const V *st = obj.get("st");
     if (!st || st->t != V::string || st->s != "ok")
         return;
-    start(obj);
+    if (!has_info_)
+        start(obj);
+    if (const V *rv = obj.get("rate"); rv && rv->is_num() && rv->num() > 0.0)
+    {
+        int cap = (int)std::lround(rv->num() * 0.45 / (double)SX_CH);
+        cwnd_cap_ = std::clamp(cap, SX_WIN_MIN, SX_WIN);
+        if (cwnd_ > cwnd_cap_)
+            cwnd_ = cwnd_cap_;
+        retry_floor_ = std::clamp((double)(cwnd_cap_ * (int)SX_CH) / rv->num() * 1.6 + 0.25, SX_RETRY, SX_RETRY_MAX);
+        retry_s_ = std::max(retry_s_, retry_floor_);
+    }
 }
 
 void SaveXfer::on_chunk(std::string_view data)
 {
-    if (!has_info_ || !part_ || data.size() < 16)
+    if (!has_info_ || (!mem_mode_ && !part_) || data.size() < 16)
     {
         stats.bad++;
         return;
@@ -3655,11 +4319,24 @@ void SaveXfer::on_chunk(std::string_view data)
         stats.bad++;
         return;
     }
-    std::FILE *f = (std::FILE *)part_;
-    if (_fseeki64(f, (int64_t)off, SEEK_SET) != 0 || std::fwrite(data.data() + 16, 1, (size_t)len, f) != (size_t)len)
+    if (mem_mode_)
     {
-        reset();
-        throw SxError("OSError('sx_in.part write')");
+        if (off + len > mem_buf_.size())
+        {
+            stats.bad++;
+            return;
+        }
+        std::memcpy(mem_buf_.data() + off, data.data() + 16, (size_t)len);
+    }
+    else
+    {
+        std::FILE *f = (std::FILE *)part_;
+        if (_fseeki64(f, (int64_t)off, SEEK_SET) != 0 ||
+            std::fwrite(data.data() + 16, 1, (size_t)len, f) != (size_t)len)
+        {
+            reset();
+            throw SxError("OSError('sx_in.part write')");
+        }
     }
     got_[i] = 1;
     if (remaining_)
@@ -3667,7 +4344,8 @@ void SaveXfer::on_chunk(std::string_view data)
     stats.got = n_ - remaining_;
     stats.recv++;
     last_recv_ = now_;
-    map_dirty_ = true;
+    if (!mem_mode_)
+        map_dirty_ = true;
     double sample = 0.0;
     bool had_ask = false;
     if (auto it = asked_.find(i); it != asked_.end())
@@ -3682,22 +4360,22 @@ void SaveXfer::on_chunk(std::string_view data)
             rtt_est_ = sample;
         else
             rtt_est_ = 0.875 * rtt_est_ + 0.125 * sample;
-        double want_retry = std::clamp(std::max(SX_RETRY, rtt_est_ * 2.5 + 0.15), SX_RETRY, SX_RETRY_MAX);
+        double want_retry = std::clamp(std::max(retry_floor_, rtt_est_ * 2.5 + 0.15), retry_floor_, SX_RETRY_MAX);
         if (want_retry > retry_s_)
             retry_s_ = want_retry;
         else
             retry_s_ = 0.95 * retry_s_ + 0.05 * want_retry;
     }
-    if (cwnd_ < SX_WIN)
+    if (cwnd_ < cwnd_cap_)
     {
         if (!had_ask || sample < 0.08)
         {
-            cwnd_ = std::min(SX_WIN, cwnd_ + 1);
+            cwnd_ = std::min(cwnd_cap_, cwnd_ + 1);
         }
         else if (++cwnd_acc_ >= 4)
         {
             cwnd_acc_ = 0;
-            cwnd_ = std::min(SX_WIN, cwnd_ + 1);
+            cwnd_ = std::min(cwnd_cap_, cwnd_ + 1);
         }
     }
     stats.asked = asked_.size();
@@ -3743,31 +4421,62 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
     if (now >= want_chk_)
     {
         want_chk_ = now + 0.25;
-        std::string wid;
-        bool bad = false;
-        if (!read_text_strip(p(L"sx_want.txt"), wid, bad))
-            wid.clear();
-        if (bad)
-            throw SxError("UnicodeDecodeError('utf-8')");
+        std::string wid, bh;
+        if (raw_want_active_)
+        {
+            wid = raw_want_id_;
+            bh = raw_base_hguid_;
+        }
+        else
+        {
+            std::string raw_line;
+            bool bad = false;
+            if (!read_text_strip(p(L"sx_want.txt"), raw_line, bad))
+                raw_line.clear();
+            if (bad)
+                throw SxError("UnicodeDecodeError('utf-8')");
+            auto sp = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+            size_t i = 0;
+            while (i < raw_line.size() && sp(raw_line[i]))
+                ++i;
+            size_t s = i;
+            while (i < raw_line.size() && !sp(raw_line[i]))
+                ++i;
+            wid = raw_line.substr(s, i - s);
+            while (i < raw_line.size())
+            {
+                while (i < raw_line.size() && sp(raw_line[i]))
+                    ++i;
+                size_t ks = i;
+                while (i < raw_line.size() && !sp(raw_line[i]))
+                    ++i;
+                std::string_view kv(raw_line.data() + ks, i - ks);
+                if (kv.rfind("base_hguid=", 0) == 0 && is_hex32(kv.substr(11)))
+                    bh.assign(kv.substr(11));
+            }
+        }
         bool none = !ascii_digits(wid);
         if (none)
         {
             if (has_want_ && !done())
             {
-                if (part_)
+                if (!mem_mode_ && part_)
                     save_map();
                 reset();
             }
             has_want_ = false;
             want_id_.clear();
+            want_base_hguid_.clear();
         }
-        else if ((!has_want_ || wid != want_id_) && !(has_want_ && want_id_ == "done:" + wid))
+        else if ((!has_want_ || wid != want_id_ || bh != want_base_hguid_) && !(has_want_ && want_id_ == "done:" + wid))
         {
-            if (part_)
+            if (!mem_mode_ && part_)
                 save_map();
             reset();
             has_want_ = true;
             want_id_ = wid;
+            want_base_hguid_ = bh;
+            start_at_ = now;
             say_(fmt("net.sx act=ask req=%s", wid.c_str()));
         }
     }
@@ -3781,16 +4490,30 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
             last_info_ask_ = now;
             V o = V::Object();
             o.set("id", V::Str(want_id_));
+            if (!want_base_hguid_.empty())
+                o.set("base_hguid", V::Str(want_base_hguid_));
             V r = V::Arr();
             V pr = V::Arr();
             pr.a.push_back(V::Int(0));
-            pr.a.push_back(V::Int(SX_WIN_INIT - 1));
+            pr.a.push_back(V::Int(SX_WIN_MIN - 1));
             r.a.push_back(std::move(pr));
             o.set("r", std::move(r));
+            if (!raw_want_active_)
+            {
+                std::string chash, csha256;
+                int64_t csize = 0;
+                if (read_wp_cache_meta(p(L"wp_cache.txt"), p(L"wp_cache.sav"), chash, csize, csha256))
+                {
+                    o.set("hash", V::Str(chash));
+                    o.set("size", V::Int(csize));
+                    if (!csha256.empty())
+                        o.set("sha256", V::Str(csha256));
+                }
+            }
             if (send(pack(T_SXW, o)))
             {
                 info_req_at_ = now;
-                info_req_n_ = (uint64_t)SX_WIN_INIT;
+                info_req_n_ = (uint64_t)SX_WIN_MIN;
                 want_backoff_ = 0.0;
             }
             else
@@ -3824,7 +4547,7 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
         retry_s_ = std::min(SX_RETRY_MAX, retry_s_ * 1.25);
         cwnd_acc_ = 0;
     }
-    const int budget = std::min(SX_WIN, cwnd_) - fresh_inflight;
+    const int budget = std::min(cwnd_cap_, cwnd_) - fresh_inflight;
     if (budget > 0)
     {
         V r = V::Arr();
@@ -3862,6 +4585,8 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
         {
             V o = V::Object();
             o.set("id", V::Str(want_id_));
+            if (!want_base_hguid_.empty())
+                o.set("base_hguid", V::Str(want_base_hguid_));
             o.set("r", std::move(r));
             if (send(pack(T_SXW, o)))
             {
@@ -3879,7 +4604,7 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
             stats.asked = asked_.size();
         }
     }
-    if (map_dirty_ && now >= map_at_)
+    if (!mem_mode_ && map_dirty_ && now >= map_at_)
     {
         map_at_ = now + 1.0;
         save_map();
@@ -3961,6 +4686,48 @@ std::set<std::string> relay_tags_d1(std::string_view tsv)
     return out;
 }
 
+std::unordered_map<std::string, uint8_t> tag_lanes_d1(std::string_view tsv)
+{
+    std::unordered_map<std::string, uint8_t> out;
+    size_t b = 0;
+    bool head = true;
+    while (b < tsv.size())
+    {
+        size_t e = tsv.find('\n', b);
+        if (e == std::string_view::npos)
+            e = tsv.size();
+        std::string_view ln = tsv.substr(b, e - b);
+        b = e + 1;
+        if (!ln.empty() && ln.back() == '\r')
+            ln.remove_suffix(1);
+        if (head)
+        {
+            head = false;
+            continue;
+        }
+        std::vector<std::string_view> f;
+        size_t s = 0;
+        while (true)
+        {
+            size_t t = ln.find('\t', s);
+            if (t == std::string_view::npos)
+            {
+                f.push_back(ln.substr(s));
+                break;
+            }
+            f.push_back(ln.substr(s, t - s));
+            s = t + 1;
+        }
+        if (f.size() < 4 || f[0].size() < 2 || f[0][0] != 's' || f[1] != "slane")
+            continue;
+        int lv = 1;
+        auto pr = std::from_chars(f[3].data(), f[3].data() + f[3].size(), lv);
+        if (pr.ec == std::errc() && lv >= 0 && lv <= 2)
+            out[std::string(f[0].substr(1))] = (uint8_t)lv;
+    }
+    return out;
+}
+
 static bool rt_up(char c)
 {
     return c >= 'A' && c <= 'Z';
@@ -4033,6 +4800,57 @@ bool hdr_netbin_val(const V &h, bool /*def*/)
     const V *v = h.get("frag");
     int64_t fv = 0;
     return v && py_int(*v, fv) && fv >= 2;
+}
+
+bool hdr_bundle_val(const V &h)
+{
+    const V *v = h.get("frag");
+    int64_t fv = 0;
+    return v && py_int(*v, fv) && fv >= 3;
+}
+
+bool hdr_lanes_val(const V &h)
+{
+    const V *v = h.get("frag");
+    int64_t fv = 0;
+    return v && py_int(*v, fv) && fv >= 4;
+}
+
+bool is_loopback_addr(const sockaddr_in &a)
+{
+    return (ntohl(a.sin_addr.s_addr) >> 24) == 127u;
+}
+
+std::string pack_ping_ts(double now)
+{
+    V o = V::Object();
+    o.set("ts", V::Real(now * 1000.0));
+    return proto::pack(proto::T_PING, o);
+}
+
+template <class ReplyFn>
+void handle_ping_pkt(std::string_view pkt, double now, proto::LinkMetrics &metrics, ReplyFn &&reply)
+{
+    uint8_t pt = 0;
+    V po;
+    std::string perr;
+    if (proto::unpack(pkt, pt, po, perr) != proto::Unpack::ok || po.t != V::object)
+        return;
+    if (const V *tsv = po.get("ts"); tsv && tsv->is_num())
+    {
+        const V *pv = po.get("pong");
+        if (pv && pv->is_num() && pv->num() != 0.0)
+        {
+            metrics.record_rtt_sample(now * 1000.0 - tsv->num());
+        }
+        else
+        {
+            V ro = V::Object();
+            ro.set("ts", *tsv);
+            ro.set("pong", V::Int(1));
+            reply(proto::pack(proto::T_PING, ro));
+        }
+    }
 }
 
 bool hdr_pos(const V *h, double &x, double &y, double &z)
@@ -4112,21 +4930,167 @@ bool tx_wire_account(const std::string &dg, int view, bool peer_frag, Stats &st,
                 conn->big++;
         }
         uint8_t dt = dg.size() > 3 && dg[0] == 'S' && dg[1] == '2' ? (uint8_t)dg[3] : 0;
-        if (dt < proto::DG_TYPES)
-        {
-            st.dg_n[dt]++;
-            st.dg_max[dt] = std::max<uint64_t>(st.dg_max[dt], dg.size());
-            if (conn)
+        auto bump_dt = [&](uint8_t t, size_t sz) {
+            if (t < proto::DG_TYPES)
             {
-                conn->dg_n[dt]++;
-                conn->dg_max[dt] = std::max<uint64_t>(conn->dg_max[dt], dg.size());
+                st.dg_n[t]++;
+                st.dg_max[t] = std::max<uint64_t>(st.dg_max[t], sz);
+                if (conn)
+                {
+                    conn->dg_n[t]++;
+                    conn->dg_max[t] = std::max<uint64_t>(conn->dg_max[t], sz);
+                }
             }
+        };
+        bump_dt(dt, dg.size());
+        if (dt == proto::T_BUNDLE)
+        {
+            proto::for_each_bundle_pkt(dg, [&](std::string_view sub) {
+                uint8_t styp = sub.size() > 3 && sub[0] == 'S' && sub[1] == '2' ? (uint8_t)sub[3] : 0;
+                bump_dt(styp, sub.size());
+            });
         }
         return true;
     }
     st.senderr++;
     return false;
 }
+
+static int parse_world_state(std::string_view s)
+{
+    size_t c = s.find(',');
+    if (c == std::string_view::npos || c == 0 || c + 2 != s.size())
+        return 0;
+    for (size_t i = 0; i < c; ++i)
+        if (s[i] < '0' || s[i] > '9')
+            return 0;
+    int v = s[c + 1] - '0';
+    return (v >= 1 && v <= 3) ? v : 0;
+}
+
+struct HelloMsg
+{
+    std::string wire;
+    uint32_t epoch = 0;
+    bool reloading = false;
+    int chk = 1;
+    int ok = -1;
+};
+
+static std::string pack_hello(const Config &cfg, bool reloading, int ok = -1)
+{
+    V o = V::Object();
+    o.set("wire", V::Str(cfg.wire_ver));
+    o.set("epoch", V::Int(static_cast<int64_t>(cfg.hot_epoch)));
+    o.set("reloading", V::Int(reloading ? 1 : 0));
+    o.set("chk", V::Int(cfg.wire_chk));
+    if (ok >= 0)
+        o.set("ok", V::Int(ok));
+    return proto::pack(proto::T_HELLO, o);
+}
+
+static bool parse_hello(std::string_view dg, HelloMsg &out)
+{
+    uint8_t typ = 0;
+    V obj;
+    std::string err;
+    if (proto::unpack(dg, typ, obj, err) != proto::Unpack::ok || typ != proto::T_HELLO || obj.t != V::object)
+        return false;
+    if (const V *w = obj.get("wire"); w && w->t == V::string)
+        out.wire = w->s.substr(0, 64);
+    int64_t ep = 0, rel = 0, chk = 1, ok = -1;
+    if (const V *v = obj.get("epoch"))
+        py_int(*v, ep);
+    if (const V *v = obj.get("reloading"))
+        py_int(*v, rel);
+    if (const V *v = obj.get("chk"))
+        py_int(*v, chk);
+    if (const V *v = obj.get("ok"))
+        py_int(*v, ok);
+    out.epoch = ep > 0 ? static_cast<uint32_t>(ep) : 0;
+    out.reloading = rel != 0;
+    out.chk = static_cast<int>(chk);
+    out.ok = static_cast<int>(ok);
+    return true;
+}
+
+struct WireGate
+{
+    static constexpr double kRetryWindowS = 120.0;
+    static constexpr double kRetryGapS = 3.0;
+    bool hello_ok = false;
+    bool had_verified = false;
+    bool mismatch = false;
+    bool retrying = false;
+    double retry_t0 = -1.0;
+    double last_hello_tx = -1e9;
+    double last_seen = -1e9;
+    std::string peer_wire;
+    uint32_t peer_epoch = 0;
+    bool peer_reloading = false;
+
+    static bool active_required(const Config &cfg)
+    {
+        return cfg.wire_chk != 0 && !cfg.wire_ver.empty();
+    }
+
+    bool allow_data(const Config &cfg) const
+    {
+        return !active_required(cfg) || hello_ok;
+    }
+
+    bool on_hello(const Config &cfg, const HelloMsg &hm, bool in_active_session, bool hot_retry_flag, double now)
+    {
+        last_seen = now;
+        peer_wire = hm.wire;
+        peer_epoch = hm.epoch;
+        peer_reloading = hm.reloading;
+        if (!active_required(cfg) || (!hm.wire.empty() && hm.wire == cfg.wire_ver))
+        {
+            hello_ok = true;
+            had_verified = true;
+            mismatch = false;
+            retrying = false;
+            retry_t0 = -1.0;
+            return true;
+        }
+        hello_ok = false;
+        const bool can_retry =
+            in_active_session || hot_retry_flag || cfg.hot_epoch > 0 || hm.epoch > 0 || hm.reloading || had_verified;
+        if (can_retry)
+        {
+            if (!retrying)
+            {
+                retrying = true;
+                retry_t0 = now;
+            }
+            if (now - retry_t0 >= kRetryWindowS)
+            {
+                retrying = false;
+                mismatch = true;
+            }
+            else
+            {
+                mismatch = false;
+            }
+        }
+        else
+        {
+            retrying = false;
+            mismatch = true;
+        }
+        return false;
+    }
+
+    void tick(double now)
+    {
+        if (retrying && retry_t0 >= 0.0 && now - retry_t0 >= kRetryWindowS)
+        {
+            retrying = false;
+            mismatch = true;
+        }
+    }
+};
 
 struct Hub
 {
@@ -4140,21 +5104,26 @@ struct Hub
         sockaddr_in addr{};
         std::string akey, sid, last_sid, want_id;
         proto::Assembler asmb;
-        double last_rx = -1, silent_at = 0, peer_at = -1e9, want_at = -1e9;
-        uint64_t peer_n = 0, rx = 0;
+        double last_rx = -1, silent_at = 0, want_at = -1e9, sx_until = 0;
+        double peer_at_to[proto::MAXV] = {-1e9, -1e9, -1e9, -1e9};
+        uint64_t peer_n_to[proto::MAXV] = {};
+        uint64_t rx = 0;
         uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
         uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
         size_t hdr_over = 0;
         bool peer_frag = (proto::PROTO >= 2);
         bool peer_netbin = false;
+        bool peer_bundle = false;
+        bool peer_lanes = false;
         proto::FragRing frag_rx;
         uint32_t frag_seq = 0;
         uint64_t frag_tx_msg = 0, frag_tx_dg = 0, frag_rx_ok = 0, frag_rx_drop = 0;
-        int sx_win = proto::SX_WIN;
-        double sx_until = 0.0, sx_backoff = 0.0;
         nola::StrMap<double> fwd;
         bin::RecipientEncoder bin_enc;
         bin::LaneScheduler lanes;
+        proto::LaneDeltaTx lane_tx[2];
+        proto::LinkMetrics metrics;
+        proto::SxSendCursor sx_cursor;
         double last_str_req_at = -1e9;
     };
     struct PreFrag
@@ -4164,7 +5133,7 @@ struct Hub
     };
     struct Pkg
     {
-        std::string b;
+        std::shared_ptr<const std::string> data;
         uint32_t crc = 0;
         double used = 0;
     };
@@ -4186,8 +5155,15 @@ struct Hub
     std::string world;
     double roster_at = -1e9, pkg_at = -1e9;
     uint64_t roster_seq = 0;
+    struct SxReq
+    {
+        std::string id;
+        std::string line;
+    };
     std::map<std::string, Pkg> pkgs;
-    std::deque<std::string> q;
+    std::map<std::string, Pkg> ram_pkgs;
+    proto::SaveXfer::BuildPkgFn ram_builder;
+    std::deque<SxReq> q;
     bool pkg_has = false;
     int64_t pkg_mtime = 0;
     uint64_t pkg_size = 0;
@@ -4195,8 +5171,15 @@ struct Hub
     uint64_t peer_tx = 0, roster_tx = 0, full_tx = 0, app_fwd = 0, byes_rx = 0;
     uint64_t pre_frag_rx_ok = 0, pre_frag_rx_drop = 0;
     bin::StrInterner bin_str;
+    bin::SharedSnapCache shared_snap;
+    std::unordered_map<int32_t, std::string> look_cache;
     std::string bin_sid;
     bool was_netbin = false;
+    bool hot_retry_on = false;
+    double ping_at = -1e9;
+    std::map<std::string, WireGate> gates;
+    double expired_mismatch_at = -1e9;
+    std::string expired_wire_peer;
 
     explicit Hub(const Config &k)
         : cfg(k), max(std::clamp(k.maxclients, 1, proto::MAXV)), c((size_t)std::clamp(k.maxclients, 1, proto::MAXV))
@@ -4219,11 +5202,11 @@ struct Hub
         return d + name;
     }
 
-    int free_slot(const std::string &sid) const
+    int free_slot(const std::string &peer_sid) const
     {
-        if (!sid.empty())
+        if (!peer_sid.empty())
             for (int i = 0; i < max; ++i)
-                if (!c[(size_t)i].used && c[(size_t)i].last_sid == sid)
+                if (!c[(size_t)i].used && c[(size_t)i].last_sid == peer_sid)
                     return i;
         for (int i = 0; i < max; ++i)
             if (!c[(size_t)i].used)
@@ -4231,7 +5214,7 @@ struct Hub
         return -1;
     }
 
-    void admit(int i, const sockaddr_in &from, const std::string &ak, const std::string &sid, double now)
+    void admit(int i, const sockaddr_in &from, const std::string &ak, const std::string &peer_sid, double now)
     {
         Conn &k = c[(size_t)i];
         std::string keep = k.last_sid;
@@ -4242,16 +5225,40 @@ struct Hub
         k.pid = i + 1;
         k.addr = from;
         k.akey = ak;
-        k.sid = sid;
+        k.sid = peer_sid;
         k.last_rx = now;
         k.peer_netbin = false;
+        k.peer_bundle = false;
+        k.peer_lanes = false;
         k.bin_enc.reset(bin_str.epoch());
         k.lanes.reset();
+        k.lanes.token_bucket = true;
+        k.lane_tx[0].lane = 1;
+        k.lane_tx[0].reset();
+        k.lane_tx[1].lane = 2;
+        k.lane_tx[1].reset();
+        k.metrics.reset();
+        k.metrics.proxy_active = cfg.proxy_active;
+        k.metrics.is_loopback = is_loopback_addr(from);
+        k.sx_cursor.reset();
+        for (int m = 0; m < proto::MAXV; ++m)
+        {
+            k.peer_at_to[m] = -1e9;
+            k.peer_n_to[m] = 0;
+            if (m < (int)c.size())
+            {
+                c[(size_t)m].peer_at_to[i] = -1e9;
+                c[(size_t)m].peer_n_to[i] = 0;
+            }
+        }
         by_addr[ak] = i;
         refused.erase(ak);
         roster_dirty = true;
+        k.metrics.ping_sent_initial = true;
+        k.metrics.last_ping_at = now;
+        send(pack_ping_ts(now), from);
         say(fmt("net.hub act=admit pid=%d addr=%s sid=%s players=%d max=%d", k.pid, ak.c_str(),
-                sid.empty() ? "-" : sid.c_str(), count(), max));
+                peer_sid.empty() ? "-" : peer_sid.c_str(), count(), max));
     }
 
     void drop(int i, const std::string &why)
@@ -4260,12 +5267,17 @@ struct Hub
         by_addr.erase(k.akey);
         std::string ls = k.sid.empty() ? k.last_sid : k.sid;
         int pid = k.pid;
-        std::string ak = k.akey, sid = k.sid;
+        std::string ak = k.akey, peer_sid = k.sid;
         k = Conn{};
         k.last_sid = ls;
+        for (int m = 0; m < (int)c.size(); ++m)
+        {
+            c[(size_t)m].peer_at_to[i] = -1e9;
+            c[(size_t)m].peer_n_to[i] = 0;
+        }
         roster_dirty = true;
         say(fmt("net.hub act=drop why=%s pid=%d sid=%s addr=%s players=%d max=%d", lf_quote(why).c_str(), pid,
-                sid.empty() ? "-" : sid.c_str(), ak.c_str(), count(), max));
+                peer_sid.empty() ? "-" : peer_sid.c_str(), ak.c_str(), count(), max));
     }
 
     void refuse(const sockaddr_in &from, const std::string &ak, double now)
@@ -4375,6 +5387,24 @@ struct Hub
             data = reasm;
             from_frag = true;
         }
+        if (proto::is_bundle(data))
+        {
+            const size_t outer_sz = from_frag ? wire_sz : data.size();
+            if (!proto::for_each_bundle_pkt(data, [&](std::string_view sub) {
+                    rx_pkt(sub, from, ak, i, from_frag, outer_sz, now, st, tot_recv);
+                }))
+            {
+                st.badpeer++;
+                warn("peer", "net.err act=corrupt err=corrupt_bundle");
+            }
+            return;
+        }
+        rx_pkt(data, from, ak, i, from_frag, wire_sz, now, st, tot_recv);
+    }
+
+    void rx_pkt(std::string_view data, const sockaddr_in &from, const std::string &ak, int &i, bool from_frag,
+                size_t wire_sz, double now, Stats &st, uint64_t &tot_recv)
+    {
         bool s2 = data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO;
         uint8_t typ = s2 ? (uint8_t)data[3] : 0;
         if (s2 && typ == proto::T_BYE)
@@ -4390,6 +5420,7 @@ struct Hub
             ++byes_rx;
             view_bye(i, bsid, true);
             drop(i, "bye");
+            i = -1;
             return;
         }
         if (!s2)
@@ -4401,6 +5432,90 @@ struct Hub
             st.badpeer++;
             warn("peer", "net.err act=unpack err=" + lf_quote(err));
             return;
+        }
+        if (typ == proto::T_HELLO)
+        {
+            HelloMsg hm;
+            if (!parse_hello(data, hm))
+            {
+                st.badpeer++;
+                warn("peer", "net.err act=hello_corrupt");
+                return;
+            }
+            WireGate &wg = gates[ak];
+            const bool in_sess = (i >= 0) || wg.had_verified || hot_retry_on;
+            const bool prev_ok = wg.hello_ok;
+            const bool prev_retry = wg.retrying;
+            const bool prev_mis = wg.mismatch;
+            const uint32_t prev_epoch = wg.peer_epoch;
+            const bool ok = wg.on_hello(cfg, hm, in_sess, hot_retry_on, now);
+            if (!ok)
+            {
+                if (wg.retrying && !prev_retry)
+                    say(fmt("net.wire act=retry addr=%s local=%s peer=%s epoch=%u", ak.c_str(), cfg.wire_ver.c_str(),
+                            hm.wire.empty() ? "-" : hm.wire.c_str(), hm.epoch));
+                else if (wg.mismatch && !prev_mis)
+                {
+                    say(fmt("net.wire act=reject addr=%s local=%s peer=%s why=%s", ak.c_str(), cfg.wire_ver.c_str(),
+                            hm.wire.empty() ? "-" : hm.wire.c_str(), in_sess ? "retry_expired" : "cold_mismatch"));
+                    if (in_sess)
+                    {
+                        expired_mismatch_at = now;
+                        expired_wire_peer = hm.wire;
+                    }
+                }
+                const bool peer_changed = hm.epoch != prev_epoch || hm.reloading;
+                if ((wg.retrying && !prev_retry) || peer_changed ||
+                    now - wg.last_hello_tx >= (wg.retrying ? WireGate::kRetryGapS : 0.5))
+                {
+                    wg.last_hello_tx = now;
+                    send(pack_hello(cfg, false, 0), from);
+                }
+                if (wg.mismatch && i >= 0)
+                {
+                    view_bye(i, c[(size_t)i].sid, false);
+                    drop(i, "wire_mismatch");
+                    i = -1;
+                }
+                return;
+            }
+            if (!prev_ok || prev_retry || (hm.ok != 1 && now - wg.last_hello_tx >= 0.5))
+            {
+                wg.last_hello_tx = now;
+                send(pack_hello(cfg, false, 1), from);
+            }
+            if (i >= 0)
+            {
+                Conn &kc = c[(size_t)i];
+                kc.last_rx = now;
+                if (!kc.metrics.ping_sent_initial)
+                {
+                    kc.metrics.ping_sent_initial = true;
+                    kc.metrics.last_ping_at = now;
+                    send(pack_ping_ts(now), from);
+                }
+            }
+            return;
+        }
+        if (WireGate::active_required(cfg))
+        {
+            auto git = gates.find(ak);
+            if (git == gates.end() || !git->second.allow_data(cfg))
+            {
+                if (typ == proto::T_HDR || typ == proto::T_SXW)
+                {
+                    WireGate &wg = gates[ak];
+                    wg.last_seen = now;
+                    if (now - wg.last_hello_tx >= 1.0)
+                    {
+                        wg.last_hello_tx = now;
+                        send(pack_hello(cfg, false, 0), from);
+                    }
+                    return;
+                }
+                if (i < 0)
+                    return;
+            }
         }
         if (i < 0)
         {
@@ -4415,17 +5530,18 @@ struct Hub
                     warn("peer", "net.err act=hdr_corrupt err=" + lf_quote(err));
                     return;
                 }
-                std::string sid = js::py_str(proto::get_or_null(obj, "sid"));
+                std::string peer_sid = js::py_str(proto::get_or_null(obj, "sid"));
                 for (int j = 0; j < max; ++j)
                 {
                     Conn &o = c[(size_t)j];
-                    if (!o.used || o.sid.empty() || o.sid != sid)
+                    if (!o.used || o.sid.empty() || o.sid != peer_sid)
                         continue;
                     say(fmt("net.hub act=move pid=%d from=%s to=%s sid=%s", o.pid, o.akey.c_str(), ak.c_str(),
-                            sid.c_str()));
+                            peer_sid.c_str()));
                     by_addr.erase(o.akey);
                     o.addr = from;
                     o.akey = ak;
+                    o.metrics.is_loopback = is_loopback_addr(from);
                     by_addr[ak] = j;
                     refused.erase(ak);
                     roster_dirty = true;
@@ -4434,18 +5550,19 @@ struct Hub
                 }
                 if (i < 0)
                 {
-                    int j = free_slot(sid);
+                    int j = free_slot(peer_sid);
                     if (j < 0)
                     {
                         refuse(from, ak, now);
                         return;
                     }
-                    admit(j, from, ak, sid, now);
+                    admit(j, from, ak, peer_sid, now);
                     i = j;
                 }
                 if (hdr_has_frag(obj))
                     c[(size_t)i].peer_frag = true;
-                c[(size_t)i].peer_netbin = hdr_netbin_val(obj, false);
+                c[(size_t)i].peer_bundle = hdr_bundle_val(obj);
+                c[(size_t)i].peer_lanes = hdr_lanes_val(obj);
             }
             else if (typ == proto::T_SXW)
             {
@@ -4478,7 +5595,7 @@ struct Hub
             }
         }
         else
-            k.rx_max = std::max<uint64_t>(k.rx_max, data.size());
+            k.rx_max = std::max<uint64_t>(k.rx_max, wire_sz);
         if (!k.up)
         {
             k.up = true;
@@ -4495,6 +5612,11 @@ struct Hub
             {
                 warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
             }
+            return;
+        }
+        if (typ == proto::T_PING)
+        {
+            handle_ping_pkt(data, now, k.metrics, [&](const std::string &rdg) { send(rdg, k.addr); });
             return;
         }
         if (typ == proto::T_SXI || typ == proto::T_SXC || typ == proto::T_PEER || typ == proto::T_ROSTER ||
@@ -4516,9 +5638,10 @@ struct Hub
                     return tx_wire_account(wdg, i, k.peer_frag, st, dummy_tot, &kst,
                                            [&](const std::string &dg) { return send(dg, k.addr); });
                 };
-                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
-                    proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
-                });
+                proto::drain_lanes_bundled(
+                    k.lanes, now, k.lanes.default_tick_budget, k.peer_bundle, [&](const std::string &dg) {
+                        proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
+                    });
             }
             return;
         }
@@ -4562,17 +5685,40 @@ struct Hub
                         if (new_pnb)
                             k.bin_enc.reset(bin_str.epoch());
                     }
-                    std::string sid = js::py_str(proto::get_or_null(*h, "sid"));
-                    if (sid != k.sid)
+                    k.peer_bundle = hdr_bundle_val(*h);
+                    const bool new_pl = hdr_lanes_val(*h);
+                    if (new_pl != k.peer_lanes)
+                    {
+                        k.peer_lanes = new_pl;
+                        k.lane_tx[0].reset();
+                        k.lane_tx[1].reset();
+                    }
+                    if (const V *v = h->get("ap1"))
+                    {
+                        int64_t av = 0;
+                        if (py_int(*v, av) && av > 0)
+                            k.lane_tx[0].on_ack((uint32_t)av);
+                    }
+                    if (const V *v = h->get("ap2"))
+                    {
+                        int64_t av = 0;
+                        if (py_int(*v, av) && av > 0)
+                            k.lane_tx[1].on_ack((uint32_t)av);
+                    }
+                    std::string peer_sid = js::py_str(proto::get_or_null(*h, "sid"));
+                    if (peer_sid != k.sid)
                     {
                         if (!k.sid.empty())
                         {
-                            say(fmt("net.hub act=new_sid pid=%d sid=%s prev_sid=%s", k.pid, sid.c_str(),
+                            say(fmt("net.hub act=new_sid pid=%d sid=%s prev_sid=%s", k.pid, peer_sid.c_str(),
                                     k.sid.c_str()));
                             k.bin_enc.reset(bin_str.epoch());
                             k.lanes.reset();
+                            k.lane_tx[0].reset();
+                            k.lane_tx[1].reset();
+                            k.sx_cursor.reset();
                         }
-                        k.sid = sid;
+                        k.sid = peer_sid;
                         roster_dirty = true;
                     }
                 }
@@ -4589,8 +5735,35 @@ struct Hub
         }
     }
 
+    double wan_pool_rate_for(const Conn &target, double now) const
+    {
+        if (target.metrics.is_lan())
+            return 1750.0 * 1024.0;
+        int active_wan = 0;
+        for (const auto &k : c)
+        {
+            if (!k.used)
+                continue;
+            if (!k.metrics.is_lan() && (&k == &target || k.sx_cursor.recently_active(now)))
+                ++active_wan;
+        }
+        if (active_wan < 1)
+            active_wan = 1;
+        const int wan_kbps = std::clamp(cfg.sx_wan_kbps, 8, 100000);
+        double r = (static_cast<double>(wan_kbps) * 1024.0) / static_cast<double>(active_wan);
+        if (target.metrics.is_degraded())
+            r *= 0.5;
+        return std::max(4096.0, r);
+    }
+
     void want(Conn &k, std::string_view data, double now)
     {
+        if (!k.metrics.ping_sent_initial)
+        {
+            k.metrics.ping_sent_initial = true;
+            k.metrics.last_ping_at = now;
+            send(pack_ping_ts(now), k.addr);
+        }
         uint8_t t2 = 0;
         V obj;
         std::string err;
@@ -4604,40 +5777,93 @@ struct Hub
             return;
         k.want_id = wid;
         k.want_at = now;
-        pkg_scan(now);
         sockaddr_in to = k.addr;
         auto snd = [&](const std::string &d) -> bool { return send(d, to); };
-        auto it = pkgs.find(wid);
-        if (it != pkgs.end())
+        const int ws = parse_world_state(world);
+        if (!world.empty() && (ws == 1 || ws == 2))
         {
-            it->second.used = now;
-            if (k.sx_until > 0.0 && now < k.sx_until)
-                return;
-            if (!proto::SaveXfer::serve_checked(wid, it->second.b, it->second.crc, obj, snd, sxs, k.sx_win))
-            {
-                k.sx_win = std::max(proto::SX_WIN_MIN, k.sx_win / 2);
-                k.sx_backoff = k.sx_backoff > 0.0 ? std::min(proto::SX_BACKOFF_MAX, k.sx_backoff * 2.0) : 0.05;
-                k.sx_until = now + k.sx_backoff;
-            }
-            else
-            {
-                k.sx_backoff = 0.0;
-                k.sx_until = 0.0;
-                k.sx_win = std::min(proto::SX_WIN, k.sx_win + 4);
-            }
+            V o = V::Object();
+            o.set("id", V::Str(wid));
+            o.set("st", V::Str("wait"));
+            snd(proto::pack(proto::T_SXI, o));
             return;
         }
-        if (std::find(q.begin(), q.end(), wid) == q.end())
+        std::string base_hguid;
+        if (const V *bhv = obj.get("base_hguid"); bhv && bhv->t == V::string && proto::is_hex32(bhv->s))
+            base_hguid = bhv->s;
+        const std::string key = proto::sx_pkg_key(wid, base_hguid);
+        auto rpi = ram_pkgs.find(key);
+        if (rpi == ram_pkgs.end() && ram_builder)
         {
-            q.push_back(wid);
+            std::string rbuf;
+            if (ram_builder(wid, base_hguid, rbuf))
+            {
+                put_ram_pkg(wid, std::move(rbuf), base_hguid, now);
+                rpi = ram_pkgs.find(key);
+            }
+            else if (rbuf == "WAIT")
+            {
+                V o = V::Object();
+                o.set("id", V::Str(wid));
+                o.set("st", V::Str("wait"));
+                snd(proto::pack(proto::T_SXI, o));
+                return;
+            }
+        }
+        if (rpi == ram_pkgs.end() && !base_hguid.empty())
+            rpi = ram_pkgs.find(wid);
+        if (rpi != ram_pkgs.end() && rpi->second.data)
+        {
+            rpi->second.used = now;
+            const int64_t alloc_bps = (int64_t)std::llround(wan_pool_rate_for(k, now));
+            k.sx_cursor.enqueue(wid, rpi->second.data, rpi->second.crc, obj, now, alloc_bps, snd);
+            return;
+        }
+        pkg_scan(now);
+        auto it = pkgs.find(wid);
+        if (it != pkgs.end() && it->second.data)
+        {
+            it->second.used = now;
+            const int64_t alloc_bps = (int64_t)std::llround(wan_pool_rate_for(k, now));
+            k.sx_cursor.enqueue(wid, it->second.data, it->second.crc, obj, now, alloc_bps, snd);
+            return;
+        }
+        std::string req_line = proto::build_sx_req_line(wid, obj);
+        auto qi = std::find_if(q.begin(), q.end(), [&](const SxReq &r) { return r.id == wid; });
+        if (qi == q.end())
+        {
+            q.push_back(SxReq{wid, std::move(req_line)});
             sxs.req++;
             say(fmt("net.sx act=hub_ask pid=%d req=%s queue=%d", k.pid, wid.c_str(), (int)q.size()));
+        }
+        else if (qi->line.size() == wid.size() && req_line.size() > wid.size())
+        {
+            qi->line = std::move(req_line);
         }
         pkg_next(now);
         V o = V::Object();
         o.set("id", V::Str(wid));
         o.set("st", V::Str("wait"));
         snd(proto::pack(proto::T_SXI, o));
+    }
+
+    void put_ram_pkg(const std::string &wid, std::string data, const std::string &base_hguid = {}, double now = 0.0)
+    {
+        const std::string bh = proto::is_hex32(base_hguid) ? std::string(base_hguid) : std::string();
+        const std::string key = proto::sx_pkg_key(wid, bh);
+        Pkg &g = ram_pkgs[key];
+        g.crc = z::crc32(data);
+        g.data = std::make_shared<const std::string>(std::move(data));
+        g.used = now;
+        const size_t lim = (size_t)std::max(4, max * 4 + 4);
+        while (ram_pkgs.size() > lim)
+        {
+            auto old = ram_pkgs.begin();
+            for (auto j = ram_pkgs.begin(); j != ram_pkgs.end(); ++j)
+                if (j->second.used < old->second.used)
+                    old = j;
+            ram_pkgs.erase(old);
+        }
     }
 
     void pkg_scan(double now)
@@ -4662,17 +5888,17 @@ struct Hub
             return;
         Pkg &g = pkgs[id];
         g.crc = z::crc32(b);
-        g.b = std::move(b);
+        g.data = std::make_shared<const std::string>(std::move(b));
         g.used = now;
-        auto qi = std::find(q.begin(), q.end(), id);
+        auto qi = std::find_if(q.begin(), q.end(), [&](const SxReq &r) { return r.id == id; });
         if (qi != q.end())
             q.erase(qi);
         int asking = 0;
         for (auto &k : c)
             if (k.used && k.want_id == id)
                 ++asking;
-        say(fmt("net.sx act=pkg_ready req=%s size_b=%llu asking=%d", id.c_str(), (unsigned long long)g.b.size(),
-                asking));
+        say(fmt("net.sx act=pkg_ready req=%s size_b=%llu asking=%d", id.c_str(),
+                (unsigned long long)(g.data ? g.data->size() : 0), asking));
         while ((int)pkgs.size() > max + 1)
         {
             auto old = pkgs.begin();
@@ -4690,14 +5916,14 @@ struct Hub
         {
             bool live = false;
             for (auto &k : c)
-                if (k.used && k.want_id == *j && now - k.want_at < 10)
+                if (k.used && k.want_id == j->id && now - k.want_at < 10)
                     live = true;
             if (live)
             {
                 ++j;
                 continue;
             }
-            say(fmt("net.sx act=queue_drop req=%s why=no_client", j->c_str()));
+            say(fmt("net.sx act=queue_drop req=%s why=no_client", j->id.c_str()));
             j = q.erase(j);
         }
         if (q.empty())
@@ -4708,20 +5934,20 @@ struct Hub
                 say(fmt("net.sx act=queue_empty req=%s", bad ? "?" : cur.c_str()));
             return;
         }
-        std::string head = q.front();
+        const SxReq &head = q.front();
         std::string cur;
         bool bad = false;
         if (!read_text_strip(p(L"sx_req.txt"), cur, bad))
             cur.clear();
         if (bad)
             throw std::runtime_error("UnicodeDecodeError('utf-8')");
-        if (cur == head)
+        if (cur == head.line)
             return;
-        if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(head + "\n")))
+        if (!fs::write(p(L"sx_req.txt.tmp"), fs::text_mode(head.line + "\n")))
             throw std::runtime_error("OSError('sx_req.txt.tmp')");
         if (!fs::replace(p(L"sx_req.txt.tmp"), p(L"sx_req.txt")))
             throw std::runtime_error("PermissionError('sx_req.txt')");
-        say(fmt("net.sx act=queue_head req=%s waiting=%d", head.c_str(), (int)q.size()));
+        say(fmt("net.sx act=queue_head req=%s waiting=%d", head.id.c_str(), (int)q.size()));
     }
 
     void sync_netbin(bool netbin_on)
@@ -4732,24 +5958,31 @@ struct Hub
             if (netbin_on)
             {
                 bin_str.reset();
+                look_cache.clear();
                 for (auto &k : c)
                     if (k.used)
                     {
                         k.bin_enc.reset(bin_str.epoch());
                         k.lanes.reset();
+                        k.lane_tx[0].reset();
+                        k.lane_tx[1].reset();
                     }
             }
             else
             {
                 for (auto &k : c)
                     if (k.used)
+                    {
                         k.lanes.reset();
+                        k.lane_tx[0].reset();
+                        k.lane_tx[1].reset();
+                    }
             }
         }
     }
 
     proto::Sender::Err out(proto::Sender &snd, const std::string &txt, double now, Stats &st, uint64_t &tot_sent,
-                           std::string &msg, bool netbin_on)
+                           std::string &msg, bool netbin_on, std::string_view bin_sv = {})
     {
         auto extract_nonce = [&] {
             size_t h = txt.find("#H:");
@@ -4787,34 +6020,79 @@ struct Hub
             return proto::Sender::Err::none;
         }
         sync_netbin(netbin_on);
+        bin::NpcSnapshot parsed_bin;
+        bool has_parsed_bin = false;
+        if (!bin_sv.empty())
+            has_parsed_bin = bin::deserialize_snapshot(bin_sv, parsed_bin);
         std::vector<const proto::AppCache *> hv((size_t)max, nullptr);
         std::vector<bool> no_budget((size_t)max, false);
         std::vector<bool> bin_views((size_t)max, false);
+        std::vector<bool> lane_views((size_t)max, false);
+        std::vector<std::pair<uint32_t, uint32_t>> ack_seqs((size_t)max, {0u, 0u});
+        std::vector<std::string> x1_append((size_t)max);
+        bool any_x1_append = false;
         for (int i = 0; i < max; ++i)
             if (c[(size_t)i].used)
             {
+                const bool active_lanes = netbin_on && c[(size_t)i].peer_lanes;
                 hv[(size_t)i] = &c[(size_t)i].asmb.apps;
-                no_budget[(size_t)i] = c[(size_t)i].peer_frag;
+                no_budget[(size_t)i] = c[(size_t)i].peer_frag && active_lanes;
                 bin_views[(size_t)i] = netbin_on && c[(size_t)i].peer_netbin;
+                lane_views[(size_t)i] = active_lanes;
+                ack_seqs[(size_t)i] = {c[(size_t)i].asmb.rx_seq(1), c[(size_t)i].asmb.rx_seq(2)};
+                if (has_parsed_bin && !bin_views[(size_t)i])
+                {
+                    std::string nn_l, nl_l;
+                    if (bin::render_legacy_nn_nl(parsed_bin, i, nn_l, nl_l))
+                    {
+                        x1_append[(size_t)i] = nn_l + nl_l;
+                        any_x1_append = true;
+                    }
+                }
             }
         std::vector<std::string> common, hdrs;
         std::vector<std::pair<std::string, std::string>> nn_nl;
+        std::vector<std::vector<std::pair<std::string, std::string>>> p1_tags, p2_tags;
+        bool p0_only = false;
         int dropped = 0;
+        const std::string prev_sid = sid;
         auto e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget, &bin_views,
-                                     &nn_nl, netbin_on);
+                                     &nn_nl, netbin_on, any_x1_append ? &x1_append : nullptr, &lane_views,
+                                     cfg.tag_lanes.empty() ? nullptr : &cfg.tag_lanes, &p1_tags, &p2_tags, &ack_seqs,
+                                     &p0_only);
         if (e != proto::Sender::Err::none)
             return e;
         sid = snd.sid();
+        if (!prev_sid.empty() && sid != prev_sid)
+        {
+            for (auto &k : c)
+                if (k.used)
+                {
+                    k.lane_tx[0].reset();
+                    k.lane_tx[1].reset();
+                }
+        }
         if (netbin_on && sid != bin_sid)
         {
             bin_sid = sid;
             bin_str.reset();
+            look_cache.clear();
             for (auto &k : c)
                 if (k.used)
                 {
                     k.bin_enc.reset(bin_str.epoch());
                     k.lanes.reset();
+                    k.lane_tx[0].reset();
+                    k.lane_tx[1].reset();
                 }
+        }
+        bool shared_ready = false;
+        if (netbin_on && has_parsed_bin && !p0_only)
+        {
+            for (const auto &lr : parsed_bin.looks)
+                look_cache[lr.uid] = lr.look;
+            bin::prepare_shared_snap(parsed_bin, bin_str, shared_snap, &look_cache);
+            shared_ready = true;
         }
         if (dropped)
         {
@@ -4827,6 +6105,9 @@ struct Hub
             Conn &k = c[(size_t)i];
             if (!k.used)
                 continue;
+            const bool active_lanes = netbin_on && k.peer_lanes;
+            if (p0_only && !active_lanes)
+                continue;
             const size_t hsz = hdrs[(size_t)i].size();
             if (hsz > k.hdr_over)
                 k.hdr_over = hsz;
@@ -4838,27 +6119,62 @@ struct Hub
             auto tx = [&](const std::string &dg) {
                 proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
             };
-            if (bin_views[(size_t)i])
+            const bool use_lanes = bin_views[(size_t)i] || active_lanes;
+            if (p0_only)
             {
+                tx(hdrs[(size_t)i]);
+                continue;
+            }
+            if (use_lanes)
+            {
+                k.lanes.quality_min = k.metrics.quality_min;
                 k.lanes.push(bin::kLaneP0, std::move(hdrs[(size_t)i]));
-                if ((size_t)i < nn_nl.size() && (!nn_nl[(size_t)i].first.empty() || !nn_nl[(size_t)i].second.empty()))
+                if (active_lanes)
                 {
-                    bin::NpcSnapshot snap;
-                    bin::parse_nn_nl(nn_nl[(size_t)i].first, nn_nl[(size_t)i].second, snap);
+                    std::string x1_pkt;
+                    if ((size_t)i < p1_tags.size() &&
+                        k.lane_tx[0].update_and_collect(p1_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt))
+                        k.lanes.push(bin::kLaneP1, std::move(x1_pkt));
+                    if ((size_t)i < p2_tags.size() &&
+                        k.lane_tx[1].update_and_collect(p2_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt))
+                        k.lanes.push(bin::kLaneP2, std::move(x1_pkt));
+                }
+                if (bin_views[(size_t)i])
+                {
                     double rx = snd.host_x(), ry = snd.host_y(), rz = snd.host_z();
                     hdr_pos(k.asmb.hdr(), rx, ry, rz);
-                    std::vector<std::string> p0, p1, p2;
-                    k.bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
-                    for (auto &d : p0)
-                        k.lanes.push(bin::kLaneP0, std::move(d));
-                    for (auto &d : p1)
-                        k.lanes.push(bin::kLaneP1, std::move(d));
-                    for (auto &d : p2)
-                        k.lanes.push(bin::kLaneP2, std::move(d));
+                    if (shared_ready)
+                    {
+                        std::vector<std::string> p0, p1, p2;
+                        k.bin_enc.encode_shared(shared_snap, i, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
+                        for (auto &d : p0)
+                            k.lanes.push(bin::kLaneP0, std::move(d));
+                        for (auto &d : p1)
+                            k.lanes.push(bin::kLaneP1, std::move(d));
+                        for (auto &d : p2)
+                            k.lanes.push(bin::kLaneP2, std::move(d));
+                    }
+                    else if ((size_t)i < nn_nl.size() &&
+                             (!nn_nl[(size_t)i].first.empty() || !nn_nl[(size_t)i].second.empty()))
+                    {
+                        bin::NpcSnapshot snap;
+                        bin::parse_nn_nl(nn_nl[(size_t)i].first, nn_nl[(size_t)i].second, snap);
+                        std::vector<std::string> p0, p1, p2;
+                        k.bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
+                        for (auto &d : p0)
+                            k.lanes.push(bin::kLaneP0, std::move(d));
+                        for (auto &d : p1)
+                            k.lanes.push(bin::kLaneP1, std::move(d));
+                        for (auto &d : p2)
+                            k.lanes.push(bin::kLaneP2, std::move(d));
+                    }
                 }
-                for (const auto &d : common)
-                    k.lanes.push(bin::kLaneP2, d);
-                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) { tx(dg); });
+                for (size_t ci = 0; ci < common.size(); ++ci)
+                {
+                    uint8_t lane = (ci < snd.common_lanes().size()) ? snd.common_lanes()[ci] : bin::kLaneP2;
+                    k.lanes.push(lane, common[ci]);
+                }
+                proto::drain_lanes_bundled(k.lanes, now, k.lanes.default_tick_budget, k.peer_bundle, tx);
             }
             else
             {
@@ -4880,29 +6196,71 @@ struct Hub
             return;
         static const char *const K[] = {"f", "t", "x", "y", "z", "yaw", "pt", "vx", "vy"};
         static const int64_t D[] = {0, -1, 0, 0, 0, 0, 0, 0, 0};
-        for (auto &k : c)
+        for (int ki = 0; ki < max; ++ki)
         {
+            Conn &k = c[(size_t)ki];
             if (!k.used || !k.up)
                 continue;
             const V *h = k.asmb.hdr();
-            if (!h || k.asmb.hdr_n == k.peer_n || now - k.peer_at < cfg.peer_gap)
+            if (!h)
                 continue;
-            V po = V::Object();
-            po.set("pid", V::Int(k.pid));
-            po.set("sid", proto::get_or_null(*h, "sid"));
-            for (size_t f = 0; f < 9; ++f)
-                po.set(K[f], num_or(*h, K[f], D[f]));
-            const V *x1 = h->get("x1");
-            po.set("x1", V::Str(x1_relay(x1 && x1->t == V::string ? std::string_view(x1->s) : std::string_view(),
-                                         cfg.relay_tags)));
-            std::string dg = proto::pack(proto::T_PEER, po);
-            for (auto &j : c)
-                if (&j != &k && j.used && j.up &&
-                    proto::send_maybe_frag(dg, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
-                                           [&](const std::string &wdg) { return send(wdg, j.addr); }))
+            double kx = 0, ky = 0, kz = 0;
+            const bool kh_ok = hdr_pos(h, kx, ky, kz);
+            std::string dg;
+            for (int ji = 0; ji < max; ++ji)
+            {
+                if (ji == ki)
+                    continue;
+                Conn &j = c[(size_t)ji];
+                if (!j.used || !j.up)
+                    continue;
+                if (k.asmb.hdr_n == k.peer_n_to[ji])
+                    continue;
+                double gap = 0.0;
+                if (cfg.peer_gap > 0.0)
+                {
+                    gap = 0.033;
+                    double jx = 0, jy = 0, jz = 0;
+                    if (kh_ok && hdr_pos(j.asmb.hdr(), jx, jy, jz))
+                    {
+                        const double dx = kx - jx, dy = ky - jy, dz = kz - jz;
+                        const double d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 > 30000.0 * 30000.0)
+                            gap = 0.200;
+                        else if (d2 > 12000.0 * 12000.0)
+                            gap = 0.066;
+                    }
+                }
+                if (now - k.peer_at_to[ji] < gap)
+                    continue;
+                if (dg.empty())
+                {
+                    V po = V::Object();
+                    po.set("pid", V::Int(k.pid));
+                    po.set("sid", proto::get_or_null(*h, "sid"));
+                    for (size_t f = 0; f < 9; ++f)
+                        po.set(K[f], num_or(*h, K[f], D[f]));
+                    const V *x1 = h->get("x1");
+                    po.set("x1",
+                           V::Str(x1_relay(x1 && x1->t == V::string ? std::string_view(x1->s) : std::string_view(),
+                                           cfg.relay_tags)));
+                    dg = proto::pack(proto::T_PEER, po);
+                }
+                if (j.peer_bundle && (was_netbin || j.peer_lanes))
+                {
+                    j.lanes.push(bin::kLaneP1, dg);
                     ++peer_tx;
-            k.peer_n = k.asmb.hdr_n;
-            k.peer_at = now;
+                    k.peer_n_to[ji] = k.asmb.hdr_n;
+                    k.peer_at_to[ji] = now;
+                }
+                else if (proto::send_maybe_frag(dg, j.peer_frag, j.frag_seq, &j.frag_tx_msg, &j.frag_tx_dg,
+                                                [&](const std::string &wdg) { return send(wdg, j.addr); }))
+                {
+                    ++peer_tx;
+                    k.peer_n_to[ji] = k.asmb.hdr_n;
+                    k.peer_at_to[ji] = now;
+                }
+            }
         }
     }
 
@@ -4961,7 +6319,8 @@ struct Hub
                         bool fwd_ok = false;
                         if (was_netbin && j.peer_netbin)
                         {
-                            j.lanes.push(bin::kLaneP2, pi->second);
+                            const uint8_t lane = proto::app_is_ql(a->second) ? bin::kLaneP2 : bin::kLaneP1;
+                            j.lanes.push(lane, pi->second);
                             fwd_ok = true;
                         }
                         else
@@ -5043,21 +6402,45 @@ struct Hub
 
     void tick(double now, Stats &st, uint64_t &tot_sent)
     {
+        fan_out(now);
+        forward_apps(now);
         for (int i = 0; i < max; ++i)
         {
             Conn &k = c[(size_t)i];
             if (!k.used)
                 continue;
+            if (was_netbin && k.peer_lanes)
+            {
+                std::string rpkt;
+                if (k.lane_tx[0].poll_retransmit(now, k.metrics.rtt_s(), rpkt))
+                    k.lanes.push(bin::kLaneP1, std::move(rpkt));
+                if (k.lane_tx[1].poll_retransmit(now, k.metrics.rtt_s(), rpkt))
+                    k.lanes.push(bin::kLaneP2, std::move(rpkt));
+            }
+            TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
+            auto tx_wire = [&](const std::string &dg) -> bool {
+                return tx_wire_account(dg, i, k.peer_frag, st, tot_sent, &kst,
+                                       [&](const std::string &wdg) { return send(wdg, k.addr); });
+            };
             if (!k.lanes.empty())
             {
-                TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
-                auto tx_wire = [&](const std::string &dg) -> bool {
-                    return tx_wire_account(dg, i, k.peer_frag, st, tot_sent, &kst,
-                                           [&](const std::string &wdg) { return send(wdg, k.addr); });
-                };
-                k.lanes.drain(now, k.lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
-                    proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
-                });
+                k.lanes.quality_min = k.metrics.quality_min;
+                proto::drain_lanes_bundled(
+                    k.lanes, now, k.lanes.default_tick_budget, k.peer_bundle, [&](const std::string &dg) {
+                        proto::send_maybe_frag(dg, k.peer_frag, k.frag_seq, &k.frag_tx_msg, &k.frag_tx_dg, tx_wire);
+                    });
+            }
+            if (k.sx_cursor.active())
+            {
+                const double rate_bps = wan_pool_rate_for(k, now);
+                const uint64_t s0 = sxs.sent;
+                k.sx_cursor.drain(
+                    now, rate_bps, 12.0 * 1024.0, [&](const std::string &cdg) { return send(cdg, k.addr); }, sxs);
+                if (sxs.sent > s0)
+                {
+                    k.sx_until = now + 0.05;
+                    tot_sent += (sxs.sent - s0);
+                }
             }
             uint64_t d0 = k.frag_rx.rx_drop;
             k.frag_rx.evict_expired(now);
@@ -5106,10 +6489,66 @@ struct Hub
                 warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
             }
         }
-        fan_out(now);
-        forward_apps(now);
+        if (now - ping_at >= 2.0)
+        {
+            ping_at = now;
+            std::string ping_dg = pack_ping_ts(now);
+            for (auto &k : c)
+                if (k.used)
+                {
+                    k.metrics.last_ping_at = now;
+                    send(ping_dg, k.addr);
+                }
+        }
+        for (auto git = gates.begin(); git != gates.end();)
+        {
+            WireGate &wg = git->second;
+            const bool was_retry = wg.retrying;
+            wg.tick(now);
+            auto ait = by_addr.find(git->first);
+            const int slot = ait == by_addr.end() ? -1 : ait->second;
+            if (was_retry && wg.mismatch)
+            {
+                say(fmt("net.wire act=reject addr=%s local=%s peer=%s why=retry_expired", git->first.c_str(),
+                        cfg.wire_ver.c_str(), wg.peer_wire.empty() ? "-" : wg.peer_wire.c_str()));
+                expired_mismatch_at = now;
+                expired_wire_peer = wg.peer_wire;
+                if (slot >= 0)
+                {
+                    view_bye(slot, c[(size_t)slot].sid, false);
+                    drop(slot, "wire_mismatch");
+                }
+            }
+            if (wg.retrying && slot >= 0 && now - wg.last_hello_tx >= WireGate::kRetryGapS)
+            {
+                wg.last_hello_tx = now;
+                send(pack_hello(cfg, false, 0), c[(size_t)slot].addr);
+            }
+            if (slot < 0 && now - wg.last_seen > 150.0)
+                git = gates.erase(git);
+            else
+                ++git;
+        }
         if (roster_dirty || now - roster_at >= 1.0)
             roster(now);
+    }
+
+    bool sx_busy(double now) const
+    {
+        if (!q.empty())
+            return true;
+        for (const auto &k : c)
+            if (k.used && ((k.want_at > 0 && now - k.want_at < 5.0) || now < k.sx_until || k.sx_cursor.active()))
+                return true;
+        return false;
+    }
+
+    bool sx_cursor_due(double now) const
+    {
+        for (const auto &k : c)
+            if (k.used && k.sx_cursor.active() && now >= k.sx_cursor.until_at)
+                return true;
+        return false;
     }
 
     void render_with_bin(const std::set<std::string> &need, double now, double dx,
@@ -5366,6 +6805,8 @@ struct Net::Impl
     std::atomic<bool> alive{false};
     std::atomic<bool> hubm{false};
     std::atomic<bool> netbin_on{false};
+    std::atomic<bool> hot_retry_on{false};
+    std::atomic<bool> reload_req{false};
     HANDLE wake = nullptr;
     std::mutex mo;
     std::string out_text;
@@ -5395,6 +6836,32 @@ struct Net::Impl
     proto::FragRing frag_rx;
     bool peer_frag = (proto::PROTO >= 2);
     uint32_t frag_seq = 0;
+    struct MetricUpdate
+    {
+        int pid = 0;
+        uint16_t port = 0;
+        int ping_ms = -1;
+        float quality_min = -1.0f;
+        bool has_proxy = false;
+        bool proxy_active = false;
+    };
+    std::mutex m_metrics;
+    std::vector<MetricUpdate> pending_metrics;
+    struct PendingSxPkg
+    {
+        std::string wid;
+        std::string data;
+        std::string base_hguid;
+    };
+    std::mutex m_sx;
+    uint64_t sx_builder_seq = 0;
+    SxBuildFn sx_ram_builder;
+    std::vector<PendingSxPkg> sx_pending_pkgs;
+    uint64_t sx_raw_seq = 0;
+    bool sx_raw_active = false;
+    std::string sx_raw_wid;
+    std::string sx_raw_base_hguid;
+    SxRecvFn sx_raw_cb;
     void run();
 };
 
@@ -5415,6 +6882,81 @@ void Net::set_log_lvl(LogLvlFn fn)
     p_->log_lvl = std::move(fn);
 }
 
+void Net::set_link_metrics(int pid_or_0, int ping_ms, float quality_min)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_metrics);
+        p_->pending_metrics.push_back(Impl::MetricUpdate{pid_or_0, 0, ping_ms, quality_min, false, false});
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_min, bool proxy_active)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_metrics);
+        p_->pending_metrics.push_back(Impl::MetricUpdate{0, local_port, ping_ms, quality_min, true, proxy_active});
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::set_sx_ram_builder(SxBuildFn fn)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_sx);
+        p_->sx_ram_builder = std::move(fn);
+        ++p_->sx_builder_seq;
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::put_sx_pkg(std::string wid, std::string data, std::string base_hguid)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_sx);
+        p_->sx_pending_pkgs.push_back(Impl::PendingSxPkg{std::move(wid), std::move(data), std::move(base_hguid)});
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done)
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_sx);
+        p_->sx_raw_active = true;
+        p_->sx_raw_wid = std::move(wid);
+        p_->sx_raw_base_hguid = std::move(base_hguid);
+        p_->sx_raw_cb = std::move(on_done);
+        ++p_->sx_raw_seq;
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::clear_sx_raw_want()
+{
+    {
+        std::lock_guard<std::mutex> g(p_->m_sx);
+        p_->sx_raw_active = false;
+        p_->sx_raw_wid.clear();
+        p_->sx_raw_base_hguid.clear();
+        p_->sx_raw_cb = nullptr;
+        ++p_->sx_raw_seq;
+    }
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::clear_sx_pending()
+{
+    std::lock_guard<std::mutex> g(p_->m_sx);
+    p_->sx_pending_pkgs.clear();
+}
+
 bool Net::start(const Config &c, LogFn log)
 {
     stop();
@@ -5429,6 +6971,8 @@ bool Net::start(const Config &c, LogFn log)
     p_->bye_done = false;
     p_->hubm = c.role == "host" && c.maxclients > 1;
     p_->netbin_on.store(c.netbin);
+    p_->hot_retry_on.store(c.hot_retry);
+    p_->reload_req.store(false);
     {
         std::lock_guard<std::mutex> g(p_->mo);
         p_->out_text.clear();
@@ -5438,6 +6982,10 @@ bool Net::start(const Config &c, LogFn log)
     {
         std::lock_guard<std::mutex> g(p_->ms);
         p_->pub = Stats{};
+    }
+    {
+        std::lock_guard<std::mutex> g(p_->m_metrics);
+        p_->pending_metrics.clear();
     }
     {
         std::lock_guard<std::mutex> g(p_->mi);
@@ -5512,41 +7060,63 @@ void Net::put_out(std::string text)
 
 bool Net::take_in(std::string &text, uint64_t &seq)
 {
-    std::lock_guard<std::mutex> g(p_->mi);
-    if (p_->in_seq == seq)
-        return false;
-    if (!p_->vin_bin[0].empty() && !p_->vin_x1[0].has_ascii_nn)
-    {
-        text = proto::apply_bin_tags_to_json(p_->in_text, p_->vin_x1[0], p_->vin_bin[0]);
-        p_->vin_bin[0].clear();
-    }
-    else
-    {
-        text = p_->in_text;
-    }
-    seq = p_->in_seq;
-    return true;
+    return take_in(0, text, seq);
 }
 
 bool Net::take_in(int view, std::string &text, uint64_t &seq)
 {
-    if (view == 0)
-        return take_in(text, seq);
     if (view < 0 || view >= proto::MAXV)
         return false;
-    std::lock_guard<std::mutex> g(p_->mi);
-    if (p_->vin_seq[view] == seq)
-        return false;
-    if (!p_->vin_bin[view].empty() && !p_->vin_x1[view].has_ascii_nn)
+    std::string base;
+    proto::RenderX1Slot slot;
+    bin::BinDeltaBatch batch;
+    bool need_splice = false;
     {
-        text = proto::apply_bin_tags_to_json(p_->vin_text[view], p_->vin_x1[view], p_->vin_bin[view]);
-        p_->vin_bin[view].clear();
+        std::lock_guard<std::mutex> g(p_->mi);
+        uint64_t &cur_seq = (view == 0) ? p_->in_seq : p_->vin_seq[view];
+        if (cur_seq == seq)
+            return false;
+        base = (view == 0) ? p_->in_text : p_->vin_text[view];
+        if (!p_->vin_bin[view].empty() && !p_->vin_x1[view].has_ascii_nn)
+        {
+            slot = p_->vin_x1[view];
+            batch = std::move(p_->vin_bin[view]);
+            p_->vin_bin[view].clear();
+            need_splice = true;
+        }
+        seq = cur_seq;
     }
+    if (need_splice)
+        text = proto::apply_bin_tags_to_json(base, slot, batch);
     else
+        text = std::move(base);
+    return true;
+}
+
+bool Net::peek_in(std::string &text, uint64_t &seq)
+{
+    std::string base;
+    proto::RenderX1Slot slot;
+    bin::BinDeltaBatch batch;
+    bool need_splice = false;
     {
-        text = p_->vin_text[view];
+        std::lock_guard<std::mutex> g(p_->mi);
+        const uint64_t cur_seq = p_->in_seq;
+        if (cur_seq == seq)
+            return false;
+        base = p_->in_text;
+        if (!p_->vin_bin[0].empty() && !p_->vin_x1[0].has_ascii_nn)
+        {
+            slot = p_->vin_x1[0];
+            batch = p_->vin_bin[0];
+            need_splice = true;
+        }
+        seq = cur_seq;
     }
-    seq = p_->vin_seq[view];
+    if (need_splice)
+        text = proto::apply_bin_tags_to_json(base, slot, batch);
+    else
+        text = std::move(base);
     return true;
 }
 
@@ -5636,6 +7206,24 @@ bool Net::netbin() const
     return p_->netbin_on.load();
 }
 
+void Net::set_hot_retry(bool on)
+{
+    p_->hot_retry_on.store(on);
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
+void Net::notify_reloading()
+{
+    if (!p_->alive.load())
+        return;
+    p_->reload_req.store(true);
+    if (p_->wake)
+        SetEvent(p_->wake);
+    for (int i = 0; i < 100 && p_->reload_req.load() && p_->alive.load(); ++i)
+        Sleep(1);
+}
+
 void Net::Impl::run()
 {
     auto emit_log = [&](uint8_t lv, const std::string &s) {
@@ -5719,11 +7307,23 @@ void Net::Impl::run()
         peer_frag = (proto::PROTO >= 2);
         frag_seq = 0;
         bool peer_netbin = false;
+        bool peer_bundle = false;
+        bool peer_lanes = false;
         bool was_netbin = false;
         bin::StrInterner bin_str;
         bin::RecipientEncoder bin_enc;
+        bin::SharedSnapCache shared_snap;
+        std::unordered_map<int32_t, std::string> look_cache;
         bin::LaneScheduler lanes;
+        lanes.token_bucket = true;
+        proto::LinkMetrics link_metrics;
+        link_metrics.proxy_active = cfg.proxy_active;
+        proto::SxSendCursor sx_cursor;
+        proto::LaneDeltaTx lane_tx[2];
+        lane_tx[0].lane = 1;
+        lane_tx[1].lane = 2;
         std::string bin_sid;
+        std::string last_1v1_sid;
         std::string peer_sid;
         double last_str_req_at = -1e9;
         std::mt19937_64 rng(std::random_device{}());
@@ -5734,7 +7334,9 @@ void Net::Impl::run()
         uint64_t tot_sent = 0, tot_recv = 0, tot_written = 0, byes_rx = 0, byes_tx = 0;
         uint64_t disc_rx = 0, disc_tx = 0;
         double last_rx = -1, last_in = -1, peer_seen = -1;
-        std::string last;
+        WireGate wg1v1;
+        double ping_at = -1e9;
+        std::string last, last_bin;
         bool has_last = false;
         std::set<std::string> last_need;
         bool has_last_need = false;
@@ -5911,19 +7513,133 @@ void Net::Impl::run()
         bool dirty_now = false;
         double npc_render_at = -1.0;
         double loop_max_ms = 0.0;
+        uint64_t applied_sx_builder_seq = 0;
+        uint64_t applied_sx_raw_seq = 0;
         while (!stop)
         {
             double now = clock_s();
             double iter_t0 = now;
+            {
+                bool has_b = false;
+                SxBuildFn bfn;
+                std::vector<PendingSxPkg> ppkgs;
+                bool has_rw = false, rw_on = false;
+                std::string rw_wid, rw_bh;
+                SxRecvFn rw_cb;
+                {
+                    std::lock_guard<std::mutex> g(m_sx);
+                    if (sx_builder_seq != applied_sx_builder_seq)
+                    {
+                        applied_sx_builder_seq = sx_builder_seq;
+                        has_b = true;
+                        bfn = sx_ram_builder;
+                    }
+                    if (!sx_pending_pkgs.empty())
+                        ppkgs.swap(sx_pending_pkgs);
+                    if (sx_raw_seq != applied_sx_raw_seq)
+                    {
+                        applied_sx_raw_seq = sx_raw_seq;
+                        has_rw = true;
+                        rw_on = sx_raw_active;
+                        rw_wid = sx_raw_wid;
+                        rw_bh = sx_raw_base_hguid;
+                        rw_cb = sx_raw_cb;
+                    }
+                }
+                if (has_b)
+                {
+                    if (hub)
+                        hub->ram_builder = std::move(bfn);
+                    else
+                        sx.set_ram_builder(std::move(bfn));
+                }
+                for (auto &pk : ppkgs)
+                {
+                    if (hub)
+                        hub->put_ram_pkg(pk.wid, std::move(pk.data), pk.base_hguid, now);
+                    else
+                        sx.put_pkg(pk.wid, std::move(pk.data), pk.base_hguid);
+                }
+                if (has_rw)
+                {
+                    if (rw_on)
+                    {
+                        const uint64_t req_seq = applied_sx_raw_seq;
+                        SxRecvFn inner_cb = std::move(rw_cb);
+                        sx.set_raw_want(std::move(rw_wid), std::move(rw_bh),
+                                        [this, req_seq, inner = std::move(inner_cb)](const std::string &w,
+                                                                                     std::string data) mutable {
+                                            {
+                                                std::lock_guard<std::mutex> g(m_sx);
+                                                if (sx_raw_seq == req_seq)
+                                                {
+                                                    sx_raw_active = false;
+                                                    sx_raw_wid.clear();
+                                                    sx_raw_base_hguid.clear();
+                                                    sx_raw_cb = nullptr;
+                                                }
+                                            }
+                                            if (inner)
+                                                inner(w, std::move(data));
+                                        });
+                    }
+                    else
+                    {
+                        sx.clear_raw_want();
+                    }
+                }
+            }
+            {
+                std::vector<MetricUpdate> mu;
+                {
+                    std::lock_guard<std::mutex> g(m_metrics);
+                    mu.swap(pending_metrics);
+                }
+                for (const auto &u : mu)
+                {
+                    auto apply_to = [&](proto::LinkMetrics &lm) {
+                        if (u.ping_ms >= 0)
+                            lm.sdr_ping_ms = static_cast<double>(u.ping_ms);
+                        if (u.quality_min >= 0.0f)
+                            lm.quality_min = u.quality_min;
+                        if (u.has_proxy)
+                            lm.proxy_active = u.proxy_active;
+                    };
+                    if (hub)
+                    {
+                        for (auto &k : hub->c)
+                        {
+                            if (!k.used)
+                                continue;
+                            if (u.port > 0)
+                            {
+                                if (ntohs(k.addr.sin_port) == u.port)
+                                    apply_to(k.metrics);
+                            }
+                            else if (u.pid <= 0 || k.pid == u.pid)
+                            {
+                                apply_to(k.metrics);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        apply_to(link_metrics);
+                    }
+                }
+            }
             const bool nb_loop = netbin_on.load();
             if (hub)
             {
                 hub->sync_netbin(nb_loop);
+                hub->hot_retry_on = hot_retry_on.load();
             }
             else if (nb_loop != was_netbin)
             {
                 was_netbin = nb_loop;
                 lanes.reset();
+                lane_tx[0].reset();
+                lane_tx[1].reset();
                 if (nb_loop)
                 {
                     bin_str.reset();
@@ -5943,6 +7659,8 @@ void Net::Impl::run()
             {
                 next_resolve = now + 5;
                 peer_ok = resolve();
+                if (peer_ok)
+                    link_metrics.is_loopback = is_loopback_addr(peer);
                 if (!peer_ok)
                     warn("resolve", fmt("net.err act=resolve peer=%s", lf_quote(cfg.peer_host).c_str()));
             }
@@ -5965,6 +7683,23 @@ void Net::Impl::run()
             }
             if (got)
             {
+                std::string bin_copy;
+                {
+                    size_t npos = txt.find('\0');
+                    if (npos != std::string::npos && npos + 11 <= txt.size() &&
+                        std::string_view(txt).substr(npos, 7) == std::string_view("\0S2BIN1", 7))
+                    {
+                        const uint8_t *lp = reinterpret_cast<const uint8_t *>(txt.data() + npos + 7);
+                        uint32_t blen = (uint32_t)lp[0] | ((uint32_t)lp[1] << 8) | ((uint32_t)lp[2] << 16) |
+                                        ((uint32_t)lp[3] << 24);
+                        if (npos + 11 + (size_t)blen == txt.size())
+                        {
+                            bin_copy.assign(txt.data() + npos + 11, blen);
+                            txt.resize(npos);
+                        }
+                    }
+                }
+                const std::string_view bin_sv = bin_copy;
                 bool utf_ok = js::utf8_valid(txt);
                 if (utf_ok)
                 {
@@ -5979,18 +7714,23 @@ void Net::Impl::run()
                     st.badlocal++;
                     warn("local", "net.err act=local err=invalid_utf8");
                 }
-                else if (!txt.empty() && (!has_last || txt != last))
+                else if (!txt.empty() && (!has_last || txt != last || bin_sv != last_bin))
                 {
                     last = txt;
+                    last_bin.assign(bin_sv);
                     has_last = true;
                     std::string msg;
                     proto::Sender::Err e;
                     const bool nb_now = netbin_on.load();
                     std::vector<std::pair<std::string, std::string>> nn_nl;
                     bool use_bin_1v1 = false;
+                    bin::NpcSnapshot parsed_bin_1v1;
+                    bool has_parsed_bin_1v1 = false;
+                    bool p0_only_1v1 = false;
+                    std::vector<std::vector<std::pair<std::string, std::string>>> p1_tags_1v1, p2_tags_1v1;
                     if (hub)
                     {
-                        e = hub->out(snd, txt, now, st, tot_sent, msg, nb_now);
+                        e = hub->out(snd, txt, now, st, tot_sent, msg, nb_now, bin_sv);
                     }
                     else
                     {
@@ -5998,20 +7738,41 @@ void Net::Impl::run()
                         {
                             was_netbin = nb_now;
                             lanes.reset();
+                            lane_tx[0].reset();
+                            lane_tx[1].reset();
                             if (nb_now)
                             {
                                 bin_str.reset();
+                                look_cache.clear();
                                 bin_enc.reset(bin_str.epoch());
                             }
                         }
                         use_bin_1v1 = nb_now && peer_netbin;
+                        if (!bin_sv.empty())
+                            has_parsed_bin_1v1 = bin::deserialize_snapshot(bin_sv, parsed_bin_1v1);
+                        std::vector<std::string> x1_append(1);
+                        bool has_x1_append = false;
+                        if (has_parsed_bin_1v1 && !use_bin_1v1)
+                        {
+                            std::string nn_l, nl_l;
+                            if (bin::render_legacy_nn_nl(parsed_bin_1v1, -1, nn_l, nl_l))
+                            {
+                                x1_append[0] = nn_l + nl_l;
+                                has_x1_append = true;
+                            }
+                        }
+                        const bool active_lanes_1v1 = nb_now && peer_lanes;
                         std::vector<const proto::AppCache *> hv{&asmb.apps};
-                        std::vector<bool> no_budget{peer_frag};
+                        std::vector<bool> no_budget{peer_frag && active_lanes_1v1};
                         std::vector<bool> bin_views{use_bin_1v1};
+                        std::vector<bool> lane_views{active_lanes_1v1};
+                        std::vector<std::pair<uint32_t, uint32_t>> ack_seqs{{asmb.rx_seq(1), asmb.rx_seq(2)}};
                         std::vector<std::string> common, hdrs;
                         int dropped = 0;
                         e = proto::split_budget(snd, txt, now, hv, common, hdrs, msg, dropped, true, &no_budget,
-                                                &bin_views, &nn_nl, nb_now);
+                                                &bin_views, &nn_nl, nb_now, has_x1_append ? &x1_append : nullptr,
+                                                &lane_views, cfg.tag_lanes.empty() ? nullptr : &cfg.tag_lanes,
+                                                &p1_tags_1v1, &p2_tags_1v1, &ack_seqs, &p0_only_1v1);
                         if (dropped)
                         {
                             st.tag_drop += (uint64_t)dropped;
@@ -6020,12 +7781,22 @@ void Net::Impl::run()
                         dgs.clear();
                         if (e == proto::Sender::Err::none)
                         {
+                            if (!last_1v1_sid.empty() && snd.sid() != last_1v1_sid)
+                            {
+                                lane_tx[0].reset();
+                                lane_tx[1].reset();
+                                sx_cursor.reset();
+                            }
+                            last_1v1_sid = snd.sid();
                             if (use_bin_1v1 && snd.sid() != bin_sid)
                             {
                                 bin_sid = snd.sid();
                                 bin_str.reset();
+                                look_cache.clear();
                                 bin_enc.reset(bin_str.epoch());
                                 lanes.reset();
+                                lane_tx[0].reset();
+                                lane_tx[1].reset();
                             }
                             dgs.reserve(common.size() + 1);
                             dgs.push_back(std::move(hdrs[0]));
@@ -6058,30 +7829,71 @@ void Net::Impl::run()
                                         return false;
                                     });
                             };
-                            if (use_bin_1v1 && !dgs.empty())
+                            const bool active_lanes_1v1 = nb_now && peer_lanes;
+                            if (p0_only_1v1)
                             {
+                                if (active_lanes_1v1 && !dgs.empty())
+                                    proto::send_maybe_frag(dgs[0], peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
+                                                           tx_wire);
+                            }
+                            else if ((use_bin_1v1 || active_lanes_1v1) && !dgs.empty())
+                            {
+                                lanes.quality_min = link_metrics.quality_min;
                                 lanes.push(bin::kLaneP0, std::move(dgs[0]));
-                                if (!nn_nl.empty() && (!nn_nl[0].first.empty() || !nn_nl[0].second.empty()))
+                                if (active_lanes_1v1)
                                 {
-                                    bin::NpcSnapshot snap;
-                                    bin::parse_nn_nl(nn_nl[0].first, nn_nl[0].second, snap);
+                                    std::string x1_pkt;
+                                    if (!p1_tags_1v1.empty() && lane_tx[0].update_and_collect(
+                                                                    p1_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt))
+                                        lanes.push(bin::kLaneP1, std::move(x1_pkt));
+                                    if (!p2_tags_1v1.empty() && lane_tx[1].update_and_collect(
+                                                                    p2_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt))
+                                        lanes.push(bin::kLaneP2, std::move(x1_pkt));
+                                }
+                                if (use_bin_1v1)
+                                {
                                     double rx = snd.host_x(), ry = snd.host_y(), rz = snd.host_z();
                                     hdr_pos(asmb.hdr(), rx, ry, rz);
-                                    std::vector<std::string> p0, p1, p2;
-                                    bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
-                                    for (auto &d : p0)
-                                        lanes.push(bin::kLaneP0, std::move(d));
-                                    for (auto &d : p1)
-                                        lanes.push(bin::kLaneP1, std::move(d));
-                                    for (auto &d : p2)
-                                        lanes.push(bin::kLaneP2, std::move(d));
+                                    if (has_parsed_bin_1v1)
+                                    {
+                                        for (const auto &lr : parsed_bin_1v1.looks)
+                                            look_cache[lr.uid] = lr.look;
+                                        bin::prepare_shared_snap(parsed_bin_1v1, bin_str, shared_snap, &look_cache);
+                                        std::vector<std::string> p0, p1, p2;
+                                        bin_enc.encode_shared(shared_snap, -1, bin_str, rx, ry, rz, now, p0, p1, p2,
+                                                              proto::MTU_SAFE);
+                                        for (auto &d : p0)
+                                            lanes.push(bin::kLaneP0, std::move(d));
+                                        for (auto &d : p1)
+                                            lanes.push(bin::kLaneP1, std::move(d));
+                                        for (auto &d : p2)
+                                            lanes.push(bin::kLaneP2, std::move(d));
+                                    }
+                                    else if (!nn_nl.empty() && (!nn_nl[0].first.empty() || !nn_nl[0].second.empty()))
+                                    {
+                                        bin::NpcSnapshot snap;
+                                        bin::parse_nn_nl(nn_nl[0].first, nn_nl[0].second, snap);
+                                        std::vector<std::string> p0, p1, p2;
+                                        bin_enc.encode(snap, bin_str, rx, ry, rz, now, p0, p1, p2, proto::MTU_SAFE);
+                                        for (auto &d : p0)
+                                            lanes.push(bin::kLaneP0, std::move(d));
+                                        for (auto &d : p1)
+                                            lanes.push(bin::kLaneP1, std::move(d));
+                                        for (auto &d : p2)
+                                            lanes.push(bin::kLaneP2, std::move(d));
+                                    }
                                 }
                                 for (size_t di = 1; di < dgs.size(); ++di)
-                                    lanes.push(bin::kLaneP2, std::move(dgs[di]));
-                                lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
-                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
-                                                           tx_wire);
-                                });
+                                {
+                                    uint8_t lane = (di - 1 < snd.common_lanes().size()) ? snd.common_lanes()[di - 1]
+                                                                                        : bin::kLaneP2;
+                                    lanes.push(lane, std::move(dgs[di]));
+                                }
+                                proto::drain_lanes_bundled(
+                                    lanes, now, lanes.default_tick_budget, peer_bundle, [&](const std::string &dg) {
+                                        proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
+                                                               tx_wire);
+                                    });
                             }
                             else
                             {
@@ -6158,6 +7970,14 @@ void Net::Impl::run()
                                 di.hub = hub != nullptr;
                                 di.max = hub ? hub->max + 1 : 2;
                                 di.n = 1 + (hub ? hub->count() : (peer_seen >= 0 && now - peer_seen < 5 ? 1 : 0));
+                                std::string cur_world;
+                                {
+                                    std::lock_guard<std::mutex> g(mo);
+                                    cur_world = world_out;
+                                }
+                                const int ws = parse_world_state(cur_world);
+                                di.ready = cur_world.empty() || (ws != 1 && ws != 2);
+                                di.wire = cfg.wire_ver;
                                 std::string dg = disc::reply(di, nonce);
                                 if (sendto(s.get(), dg.data(), (int)dg.size(), 0,
                                            reinterpret_cast<const sockaddr *>(&from), sizeof(from)) != SOCKET_ERROR)
@@ -6166,14 +7986,15 @@ void Net::Impl::run()
                         }
                         continue;
                     }
-                    last_rx = now;
                     if (hub)
                     {
+                        last_rx = now;
                         hub->rx(data, from, now, st, tot_recv);
                         continue;
                     }
                     std::string reasm;
                     bool from_frag = false;
+                    const size_t wire_sz = data.size();
                     if (proto::is_frag(data))
                     {
                         uint64_t ok0 = frag_rx.rx_ok, drop0 = frag_rx.rx_drop;
@@ -6186,6 +8007,8 @@ void Net::Impl::run()
                             warn("peer", "net.frag err=corrupt_frag");
                             continue;
                         }
+                        if (wg1v1.allow_data(cfg))
+                            last_rx = now;
                         peer_frag = true;
                         rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                         if (rc == 0)
@@ -6199,148 +8022,312 @@ void Net::Impl::run()
                         data = reasm;
                         from_frag = true;
                     }
-                    if (data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO &&
-                        (uint8_t)data[3] == proto::T_BYE)
-                    {
-                        uint8_t bt = 0;
-                        js::V bo;
-                        std::string berr;
-                        std::string bsid;
-                        if (proto::unpack(data, bt, bo, berr) == proto::Unpack::ok && bo.t == js::V::object)
-                            if (const js::V *v = bo.get("sid"))
-                                bsid = js::py_str(*v);
-                        bool dup = false;
+                    auto rx_pkt = [&](std::string_view pkt, size_t outer_sz) {
+                        if (pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' && (uint8_t)pkt[2] == proto::PROTO &&
+                            (uint8_t)pkt[3] == proto::T_PING)
                         {
-                            std::lock_guard<std::mutex> g(mi);
-                            dup = bye_n > 0 && bye_sid == bsid;
+                            if (wg1v1.allow_data(cfg))
+                                last_rx = now;
+                            handle_ping_pkt(pkt, now, link_metrics, [&](const std::string &reply_dg) {
+                                if (s.valid() && peer_ok)
+                                    sendto(s.get(), reply_dg.data(), (int)reply_dg.size(), 0,
+                                           reinterpret_cast<sockaddr *>(&peer), sizeof(peer));
+                            });
+                            return;
+                        }
+                        if (pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' && (uint8_t)pkt[2] == proto::PROTO &&
+                            (uint8_t)pkt[3] == proto::T_HELLO)
+                        {
+                            HelloMsg hm;
+                            if (!parse_hello(pkt, hm))
+                            {
+                                st.badpeer++;
+                                warn("peer", "net.err act=hello_corrupt");
+                                return;
+                            }
+                            const bool in_sess = wg1v1.had_verified || (peer_seen >= 0) || hot_retry_on.load();
+                            const bool prev_ok = wg1v1.hello_ok;
+                            const bool prev_retry = wg1v1.retrying;
+                            const bool prev_mis = wg1v1.mismatch;
+                            const uint32_t prev_epoch = wg1v1.peer_epoch;
+                            const bool ok = wg1v1.on_hello(cfg, hm, in_sess, hot_retry_on.load(), now);
+                            if (ok || wg1v1.retrying)
+                                last_rx = now;
+                            if (!ok)
+                            {
+                                if (wg1v1.retrying && !prev_retry)
+                                    say(fmt("net.wire act=retry local=%s peer=%s epoch=%u", cfg.wire_ver.c_str(),
+                                            hm.wire.empty() ? "-" : hm.wire.c_str(), hm.epoch));
+                                else if (wg1v1.mismatch && !prev_mis)
+                                    say(fmt("net.wire act=reject local=%s peer=%s why=%s", cfg.wire_ver.c_str(),
+                                            hm.wire.empty() ? "-" : hm.wire.c_str(),
+                                            in_sess ? "retry_expired" : "cold_mismatch"));
+                                const bool peer_changed = hm.epoch != prev_epoch || hm.reloading;
+                                if (s.valid() && peer_ok &&
+                                    ((wg1v1.retrying && !prev_retry) || peer_changed ||
+                                     now - wg1v1.last_hello_tx >= (wg1v1.retrying ? WireGate::kRetryGapS : 0.5)))
+                                {
+                                    wg1v1.last_hello_tx = now;
+                                    std::string hdg = pack_hello(cfg, false, 0);
+                                    sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                           sizeof(peer));
+                                }
+                                return;
+                            }
+                            if (s.valid() && peer_ok &&
+                                (!prev_ok || prev_retry || (hm.ok != 1 && now - wg1v1.last_hello_tx >= 0.5)))
+                            {
+                                wg1v1.last_hello_tx = now;
+                                std::string hdg = pack_hello(cfg, false, 1);
+                                sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                       sizeof(peer));
+                            }
+                            if (s.valid() && peer_ok && !link_metrics.ping_sent_initial)
+                            {
+                                link_metrics.ping_sent_initial = true;
+                                link_metrics.last_ping_at = now;
+                                std::string pdg = pack_ping_ts(now);
+                                sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                       sizeof(peer));
+                            }
+                            return;
+                        }
+                        if (pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' && (uint8_t)pkt[2] == proto::PROTO &&
+                            (uint8_t)pkt[3] == proto::T_BYE)
+                        {
+                            uint8_t bt = 0;
+                            js::V bo;
+                            std::string berr;
+                            std::string bsid;
+                            if (proto::unpack(pkt, bt, bo, berr) == proto::Unpack::ok && bo.t == js::V::object)
+                                if (const js::V *v = bo.get("sid"))
+                                    bsid = js::py_str(*v);
+                            bool dup = false;
+                            {
+                                std::lock_guard<std::mutex> g(mi);
+                                dup = bye_n > 0 && bye_sid == bsid;
+                                if (!dup)
+                                {
+                                    ++bye_n;
+                                    bye_sid = bsid;
+                                }
+                                bye_real = true;
+                            }
+                            ++byes_rx;
+                            bin_enc.reset(bin_str.epoch());
+                            lanes.reset();
+                            lane_tx[0].reset();
+                            lane_tx[1].reset();
+                            sx_cursor.reset();
+                            asmb.reset_lanes();
+                            peer_sid.clear();
+                            peer_bundle = false;
+                            peer_lanes = false;
                             if (!dup)
+                                say("net.bye act=recv sid=" + lf_quote(bsid));
+                            return;
+                        }
+                        if (!wg1v1.allow_data(cfg))
+                        {
+                            if (s.valid() && peer_ok && !wg1v1.mismatch && now - wg1v1.last_hello_tx >= 1.0)
                             {
-                                ++bye_n;
-                                bye_sid = bsid;
+                                wg1v1.last_hello_tx = now;
+                                std::string hdg = pack_hello(cfg, false);
+                                sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                       sizeof(peer));
                             }
-                            bye_real = true;
+                            return;
                         }
-                        ++byes_rx;
-                        bin_enc.reset(bin_str.epoch());
-                        lanes.reset();
-                        peer_sid.clear();
-                        if (!dup)
-                            say("net.bye act=recv sid=" + lf_quote(bsid));
-                        continue;
-                    }
-                    if (data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO &&
-                        ((uint8_t)data[3] == proto::T_SXW || (uint8_t)data[3] == proto::T_SXI ||
-                         (uint8_t)data[3] == proto::T_SXC))
-                    {
-                        try
+                        last_rx = now;
+                        if (client_on && pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' &&
+                            (uint8_t)pkt[2] == proto::PROTO && (uint8_t)pkt[3] == proto::T_FULL)
                         {
-                            sx.feed_checked(data, sx_send);
+                            crx.rx(pkt, (uint8_t)pkt[3], now, st);
+                            return;
                         }
-                        catch (const std::exception &ex)
+                        if (pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' && (uint8_t)pkt[2] == proto::PROTO &&
+                            ((uint8_t)pkt[3] == proto::T_SXW || (uint8_t)pkt[3] == proto::T_SXI ||
+                             (uint8_t)pkt[3] == proto::T_SXC))
                         {
-                            warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
-                        }
-                        continue;
-                    }
-                    if (client_on && data.size() >= 4 && data[0] == 'S' && data[1] == '2' &&
-                        (uint8_t)data[2] == proto::PROTO &&
-                        ((uint8_t)data[3] == proto::T_PEER || (uint8_t)data[3] == proto::T_ROSTER ||
-                         (uint8_t)data[3] == proto::T_FULL))
-                    {
-                        crx.rx(data, (uint8_t)data[3], now, st);
-                        continue;
-                    }
-                    if (bin::is_str_request(data))
-                    {
-                        if (was_netbin && peer_netbin && bin_enc.str_peer.on_request(data))
-                        {
-                            std::vector<std::string> p0, p1;
-                            bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
-                            for (auto &d : p0)
-                                lanes.push(bin::kLaneP0, std::move(d));
-                            for (auto &d : p1)
-                                lanes.push(bin::kLaneP1, std::move(d));
-                            if (s.valid() && peer_ok)
+                            try
                             {
-                                auto tx_wire = [&](const std::string &wdg) -> bool {
-                                    return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr,
-                                                           [&](const std::string &dg) {
-                                                               return sendto(s.get(), dg.data(), (int)dg.size(), 0,
-                                                                             reinterpret_cast<sockaddr *>(&peer),
-                                                                             sizeof(peer)) != SOCKET_ERROR;
-                                                           });
-                                };
-                                lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
-                                    proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg,
-                                                           tx_wire);
-                                });
-                            }
-                        }
-                        continue;
-                    }
-                    std::string msg;
-                    uint8_t ftyp = 0;
-                    auto e = asmb.feed(data, now, msg, &ftyp);
-                    if (e == proto::Assembler::Err::none)
-                    {
-                        if (!from_frag)
-                            rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
-                        if (ftyp == proto::T_HDR)
-                            if (const js::V *h = asmb.hdr())
-                            {
-                                if (hdr_has_frag(*h))
-                                    peer_frag = true;
-                                const bool new_pnb = hdr_netbin_val(*h, peer_netbin);
-                                if (new_pnb != peer_netbin)
+                                if ((uint8_t)pkt[3] == proto::T_SXW && !link_metrics.ping_sent_initial && s.valid() &&
+                                    peer_ok)
                                 {
-                                    peer_netbin = new_pnb;
-                                    lanes.reset();
-                                    if (new_pnb)
-                                        bin_enc.reset(bin_str.epoch());
+                                    link_metrics.ping_sent_initial = true;
+                                    link_metrics.last_ping_at = now;
+                                    std::string pdg = pack_ping_ts(now);
+                                    sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                           sizeof(peer));
                                 }
-                                std::string psid = js::py_str(proto::get_or_null(*h, "sid"));
-                                if (!psid.empty() && psid != peer_sid)
+                                const int64_t rate_bps =
+                                    link_metrics.is_lan()
+                                        ? (int64_t)(1750.0 * 1024.0)
+                                        : std::max<int64_t>(
+                                              4096,
+                                              (int64_t)std::llround((double)std::clamp(cfg.sx_wan_kbps, 8, 100000) *
+                                                                    1024.0 * (link_metrics.is_degraded() ? 0.5 : 1.0)));
+                                sx.feed_checked_cursor(pkt, sx_send, sx_cursor, now, rate_bps);
+                                if ((uint8_t)pkt[3] == proto::T_SXI || (uint8_t)pkt[3] == proto::T_SXC)
+                                    tot_recv++;
+                            }
+                            catch (const std::exception &ex)
+                            {
+                                warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
+                            }
+                            return;
+                        }
+                        if (client_on && pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' &&
+                            (uint8_t)pkt[2] == proto::PROTO &&
+                            ((uint8_t)pkt[3] == proto::T_PEER || (uint8_t)pkt[3] == proto::T_ROSTER ||
+                             (uint8_t)pkt[3] == proto::T_FULL))
+                        {
+                            crx.rx(pkt, (uint8_t)pkt[3], now, st);
+                            return;
+                        }
+                        if (bin::is_str_request(pkt))
+                        {
+                            if (was_netbin && peer_netbin && bin_enc.str_peer.on_request(pkt))
+                            {
+                                std::vector<std::string> p0, p1;
+                                bin_enc.str_peer.flush_defs(bin_str, p0, p1, proto::MTU_SAFE);
+                                for (auto &d : p0)
+                                    lanes.push(bin::kLaneP0, std::move(d));
+                                for (auto &d : p1)
+                                    lanes.push(bin::kLaneP1, std::move(d));
+                                if (s.valid() && peer_ok)
                                 {
-                                    if (!peer_sid.empty())
+                                    auto tx_wire = [&](const std::string &wdg) -> bool {
+                                        return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr,
+                                                               [&](const std::string &dg) {
+                                                                   return sendto(s.get(), dg.data(), (int)dg.size(), 0,
+                                                                                 reinterpret_cast<sockaddr *>(&peer),
+                                                                                 sizeof(peer)) != SOCKET_ERROR;
+                                                               });
+                                    };
+                                    proto::drain_lanes_bundled(
+                                        lanes, now, lanes.default_tick_budget, peer_bundle, [&](const std::string &dg) {
+                                            proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg,
+                                                                   &st.frag_tx_dg, tx_wire);
+                                        });
+                                }
+                            }
+                            return;
+                        }
+                        std::string msg;
+                        uint8_t ftyp = 0;
+                        auto e = asmb.feed(pkt, now, msg, &ftyp);
+                        if (e == proto::Assembler::Err::none)
+                        {
+                            if (!from_frag)
+                                rxmax_peer = std::max<uint64_t>(rxmax_peer, outer_sz);
+                            if (ftyp == proto::T_HDR)
+                                if (const js::V *h = asmb.hdr())
+                                {
+                                    if (hdr_has_frag(*h))
+                                        peer_frag = true;
+                                    const bool new_pnb = hdr_netbin_val(*h, peer_netbin);
+                                    if (new_pnb != peer_netbin)
                                     {
-                                        bin_enc.reset(bin_str.epoch());
+                                        peer_netbin = new_pnb;
                                         lanes.reset();
+                                        if (new_pnb)
+                                            bin_enc.reset(bin_str.epoch());
                                     }
-                                    peer_sid = std::move(psid);
+                                    peer_bundle = hdr_bundle_val(*h);
+                                    const bool new_pl = hdr_lanes_val(*h);
+                                    if (new_pl != peer_lanes)
+                                    {
+                                        peer_lanes = new_pl;
+                                        lane_tx[0].reset();
+                                        lane_tx[1].reset();
+                                    }
+                                    if (const js::V *v = h->get("ap1"))
+                                    {
+                                        int64_t av = 0;
+                                        if (py_int(*v, av) && av > 0)
+                                            lane_tx[0].on_ack((uint32_t)av);
+                                    }
+                                    if (const js::V *v = h->get("ap2"))
+                                    {
+                                        int64_t av = 0;
+                                        if (py_int(*v, av) && av > 0)
+                                            lane_tx[1].on_ack((uint32_t)av);
+                                    }
+                                    std::string psid = js::py_str(proto::get_or_null(*h, "sid"));
+                                    if (!psid.empty() && psid != peer_sid)
+                                    {
+                                        if (!peer_sid.empty())
+                                        {
+                                            bin_enc.reset(bin_str.epoch());
+                                            lanes.reset();
+                                            lane_tx[0].reset();
+                                            lane_tx[1].reset();
+                                            sx_cursor.reset();
+                                        }
+                                        peer_sid = std::move(psid);
+                                    }
+                                }
+                            st.recv++;
+                            tot_recv++;
+                            if (ftyp == proto::T_NPC || (ftyp == proto::T_NPCB && bin::npcb_lane(pkt) != bin::kLaneP0))
+                            {
+                                if (!dirty_now && npc_render_at < 0.0)
+                                    npc_render_at = now + kNpcCoalesceS;
+                            }
+                            else if (ftyp == proto::T_STR)
+                            {
+                                if (asmb.bin_dec_dirty())
+                                {
+                                    dirty_now = true;
+                                    npc_render_at = -1.0;
                                 }
                             }
-                        st.recv++;
-                        tot_recv++;
-                        if (ftyp == proto::T_NPC || (ftyp == proto::T_NPCB && bin::npcb_lane(data) != bin::kLaneP0))
-                        {
-                            if (!dirty_now && npc_render_at < 0.0)
-                                npc_render_at = now + kNpcCoalesceS;
-                        }
-                        else if (ftyp == proto::T_STR)
-                        {
-                            if (asmb.bin_dec_dirty())
+                            else
                             {
                                 dirty_now = true;
                                 npc_render_at = -1.0;
                             }
+                            peer_seen = now;
+                        }
+                        else if (e == proto::Assembler::Err::proto)
+                        {
+                            st.badpeer++;
+                            warn("peer", "net.err act=proto err=" + lf_quote(msg));
                         }
                         else
                         {
-                            dirty_now = true;
-                            npc_render_at = -1.0;
+                            st.badpeer++;
+                            warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
                         }
-                        peer_seen = now;
-                    }
-                    else if (e == proto::Assembler::Err::proto)
+                    };
+                    if (proto::is_bundle(data))
                     {
-                        st.badpeer++;
-                        warn("peer", "net.err act=proto err=" + lf_quote(msg));
+                        if (!proto::for_each_bundle_pkt(
+                                data, [&](std::string_view sub) { rx_pkt(sub, from_frag ? wire_sz : data.size()); }))
+                        {
+                            st.badpeer++;
+                            warn("peer", "net.err act=corrupt err=corrupt_bundle");
+                        }
                     }
                     else
                     {
-                        st.badpeer++;
-                        warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
+                        rx_pkt(data, data.size());
                     }
+                }
+            }
+            if (reload_req.exchange(false))
+            {
+                std::string hdg = pack_hello(cfg, true);
+                if (hub)
+                {
+                    for (auto &k : hub->c)
+                        if (k.used)
+                            hub->send(hdg, k.addr);
+                }
+                else if (s.valid() && peer_ok)
+                {
+                    sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer), sizeof(peer));
                 }
             }
             if (bye_req.load() && !bye_done.load())
@@ -6390,17 +8377,66 @@ void Net::Impl::run()
             }
             else
             {
+                const bool was_retry = wg1v1.retrying;
+                wg1v1.tick(now);
+                if (was_retry && wg1v1.mismatch)
+                    say(fmt("net.wire act=reject local=%s peer=%s why=retry_expired", cfg.wire_ver.c_str(),
+                            wg1v1.peer_wire.empty() ? "-" : wg1v1.peer_wire.c_str()));
+                if (s.valid() && peer_ok)
+                {
+                    if (now - ping_at >= 2.0)
+                    {
+                        ping_at = now;
+                        link_metrics.last_ping_at = now;
+                        std::string pdg = pack_ping_ts(now);
+                        sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                               sizeof(peer));
+                    }
+                    if (WireGate::active_required(cfg) && !wg1v1.hello_ok && !wg1v1.mismatch)
+                    {
+                        const double gap = wg1v1.retrying ? WireGate::kRetryGapS : 1.0;
+                        if (now - wg1v1.last_hello_tx >= gap)
+                        {
+                            wg1v1.last_hello_tx = now;
+                            std::string hdg = pack_hello(cfg, false);
+                            sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
+                                   sizeof(peer));
+                        }
+                    }
+                }
+                if (was_netbin && peer_lanes && s.valid() && peer_ok)
+                {
+                    std::string rpkt;
+                    if (lane_tx[0].poll_retransmit(now, link_metrics.rtt_s(), rpkt))
+                        lanes.push(bin::kLaneP1, std::move(rpkt));
+                    if (lane_tx[1].poll_retransmit(now, link_metrics.rtt_s(), rpkt))
+                        lanes.push(bin::kLaneP2, std::move(rpkt));
+                }
                 if (!lanes.empty() && s.valid() && peer_ok)
                 {
+                    lanes.quality_min = link_metrics.quality_min;
                     auto tx_wire = [&](const std::string &wdg) -> bool {
                         return tx_wire_account(wdg, 0, peer_frag, st, tot_sent, nullptr, [&](const std::string &dg) {
                             return sendto(s.get(), dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
                                           sizeof(peer)) != SOCKET_ERROR;
                         });
                     };
-                    lanes.drain(now, lanes.default_tick_budget, [&](const std::string &dg, uint8_t) {
-                        proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg, tx_wire);
-                    });
+                    proto::drain_lanes_bundled(
+                        lanes, now, lanes.default_tick_budget, peer_bundle, [&](const std::string &dg) {
+                            proto::send_maybe_frag(dg, peer_frag, frag_seq, &st.frag_tx_msg, &st.frag_tx_dg, tx_wire);
+                        });
+                }
+                if (sx_cursor.active() && s.valid() && peer_ok)
+                {
+                    const double rate_bps =
+                        link_metrics.is_lan()
+                            ? (1750.0 * 1024.0)
+                            : std::max(4096.0, static_cast<double>(std::clamp(cfg.sx_wan_kbps, 8, 100000)) * 1024.0 *
+                                                   (link_metrics.is_degraded() ? 0.5 : 1.0));
+                    const uint64_t s0 = sx.stats.sent;
+                    sx_cursor.drain(now, rate_bps, 12.0 * 1024.0, sx_send, sx.stats);
+                    if (sx.stats.sent > s0)
+                        tot_sent += (sx.stats.sent - s0);
                 }
                 if (asmb.bin_str_missing() && s.valid() && peer_ok && now - last_str_req_at >= 0.10)
                 {
@@ -6521,14 +8557,23 @@ void Net::Impl::run()
                 uint64_t zus = proto::g_zUs.exchange(0, std::memory_order_relaxed);
                 double zms = (double)zus / 1000.0;
                 double zpct = zin > 0 ? (100.0 * (double)zout / (double)zin) : 0.0;
+                double rtt_out = link_metrics.rtt_ms;
+                if (hub)
+                {
+                    rtt_out = -1.0;
+                    for (const auto &k : hub->c)
+                        if (k.used && k.metrics.rtt_ms >= 0.0 && (rtt_out < 0.0 || k.metrics.rtt_ms > rtt_out))
+                            rtt_out = k.metrics.rtt_ms;
+                }
+                st.rtt_ms = rtt_out;
                 std::string r10 =
                     fmt("net.relay10 tx=%llu tx_b=%llu tx_kbps=%.1f max_b=%llu rx=%llu rx_b=%llu rx_kbps=%.1f "
-                        "rx_max_b=%llu rtt_ms=-1.0 loss_pct=%.1f iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f "
+                        "rx_max_b=%llu rtt_ms=%.1f loss_pct=%.1f iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f "
                         "z_ms=%.1f z_pct=%.0f stale=%llu in_writes=%llu apps=%llu npcs=%llu",
                         (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps,
                         (unsigned long long)st.maxlen, (unsigned long long)st.recv, (unsigned long long)st.rx_bytes,
-                        rx_kbps, (unsigned long long)rx_max_b_w, loss_pct, iat_max_w, jit_w, loop_max_ms, zms, zpct,
-                        (unsigned long long)stale, (unsigned long long)st.written, (unsigned long long)apps_n,
+                        rx_kbps, (unsigned long long)rx_max_b_w, rtt_out, loss_pct, iat_max_w, jit_w, loop_max_ms, zms,
+                        zpct, (unsigned long long)stale, (unsigned long long)st.written, (unsigned long long)apps_n,
                         (unsigned long long)npcs_n);
                 if (st.big)
                     r10 += fmt(" over_mtu=%llu", (unsigned long long)st.big);
@@ -6556,8 +8601,10 @@ void Net::Impl::run()
                     r10 += fmt(" dropped_test=%llu", (unsigned long long)st.lost);
                 say(r10);
                 loop_max_ms = 0.0;
-                static const char *DT[] = {"-",    "HDR",    "NPC",  "APP",  "SXW",   "SXI",  "SXC",  "BYE",
-                                           "PEER", "ROSTER", "FULL", "DISC", "DISCR", "FRAG", "NPCB", "STR"};
+                static const char *DT[] = {"-",    "HDR",  "NPC",    "APP",  "SXW",   "SXI",   "SXC",
+                                           "BYE",  "PEER", "ROSTER", "FULL", "DISC",  "DISCR", "FRAG",
+                                           "NPCB", "STR",  "BUNDLE", "PING", "HELLO", "X1P1",  "X1P2"};
+                static_assert(sizeof(DT) / sizeof(DT[0]) == proto::DG_TYPES, "DT size mismatch");
                 auto dgstr = [](const uint64_t *n, const uint64_t *mx, std::string &o) {
                     for (int i = 1; i < proto::DG_TYPES; ++i)
                         if (n[i])
@@ -6732,9 +8779,39 @@ void Net::Impl::run()
                 pub.last_rx = last_rx;
                 pub.last_in = last_in;
                 for (int i = 0; i < proto::MAXV; ++i)
+                {
                     pub.x1budget[i] = 0;
+                    pub.view_last_rx_age[i] = -1.0;
+                    pub.view_peer_lanes[i] = false;
+                }
                 if (hub)
                 {
+                    double hrtt = -1.0;
+                    for (const auto &k : hub->c)
+                        if (k.used && k.metrics.rtt_ms >= 0.0 && (hrtt < 0.0 || k.metrics.rtt_ms > hrtt))
+                            hrtt = k.metrics.rtt_ms;
+                    pub.rtt_ms = hrtt;
+                    pub.sx_busy = hub->sx_busy(now);
+                    bool any_retry = false;
+                    double max_rage = 0.0;
+                    std::string rpeer;
+                    for (const auto &ge : hub->gates)
+                    {
+                        if (ge.second.retrying)
+                        {
+                            any_retry = true;
+                            if (ge.second.retry_t0 >= 0.0)
+                                max_rage = std::max(max_rage, now - ge.second.retry_t0);
+                            if (rpeer.empty())
+                                rpeer = ge.second.peer_wire;
+                        }
+                    }
+                    pub.wire_retrying = any_retry;
+                    pub.wire_retry_age = max_rage;
+                    pub.wire_mismatch =
+                        !any_retry && (hub->expired_mismatch_at > 0.0 && now - hub->expired_mismatch_at < 30.0);
+                    pub.wire_peer = any_retry ? rpeer : (pub.wire_mismatch ? hub->expired_wire_peer : std::string());
+                    pub.wire_hello_ok = !WireGate::active_required(cfg) || hub->count() > 0;
                     for (int i = 0; i < hub->max && i < proto::MAXV; ++i)
                     {
                         auto &k = hub->c[(size_t)i];
@@ -6743,14 +8820,47 @@ void Net::Impl::run()
                         pub.x1budget[i] =
                             k.peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)
                                         : (k.hdr_over < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - k.hdr_over) : 0);
+                        if (k.last_rx >= 0.0)
+                            pub.view_last_rx_age[i] = std::max(0.0, now - k.last_rx);
+                        pub.view_peer_lanes[i] = netbin_on.load() && k.peer_lanes;
                     }
                 }
                 else
                 {
+                    pub.rtt_ms = link_metrics.rtt_ms;
+                    pub.sx_busy = sx.busy(now) || sx_cursor.active();
+                    pub.view_peer_lanes[0] = netbin_on.load() && peer_lanes;
+                    pub.wire_mismatch = wg1v1.mismatch;
+                    pub.wire_retrying = wg1v1.retrying;
+                    pub.wire_hello_ok = wg1v1.allow_data(cfg);
+                    pub.wire_retry_age =
+                        (wg1v1.retrying && wg1v1.retry_t0 >= 0.0) ? std::max(0.0, now - wg1v1.retry_t0) : 0.0;
+                    pub.wire_peer = wg1v1.peer_wire;
                     pub.rxmax = rxmax_peer;
                     pub.x1budget[0] =
                         peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)
                                   : (hdr_over_peer < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - hdr_over_peer) : 0);
+                    if (last_rx >= 0.0)
+                        pub.view_last_rx_age[0] = std::max(0.0, now - last_rx);
+                    if (crx.you > 0)
+                    {
+                        Roster rsnap;
+                        {
+                            std::lock_guard<std::mutex> rg(mi);
+                            rsnap = ros;
+                        }
+                        for (int v = 1; v < proto::MAXV; ++v)
+                        {
+                            if (crx.cv[v].pid < 0)
+                                continue;
+                            for (const auto &re : rsnap.peers)
+                                if (re.pid == crx.cv[v].pid && re.st == "up" && last_rx >= 0.0)
+                                {
+                                    pub.view_last_rx_age[v] = std::max(0.0, now - last_rx);
+                                    break;
+                                }
+                        }
+                    }
                 }
             }
             double iter_ms = (clock_s() - iter_t0) * 1000.0;
@@ -6764,6 +8874,12 @@ void Net::Impl::run()
                 double hr = hub->next_render_at();
                 if (hr >= 0.0 && hr < deadline)
                     deadline = hr;
+                if (hub->sx_cursor_due(now) && now + 0.005 < deadline)
+                    deadline = now + 0.005;
+            }
+            else if (sx_cursor.active() && now >= sx_cursor.until_at && now + 0.005 < deadline)
+            {
+                deadline = now + 0.005;
             }
             if (cfg.files)
             {
@@ -6874,6 +8990,9 @@ std::string reply(const Info &i, int64_t nonce)
     o.set("max", js::V::Int(i.max));
     o.set("port", js::V::Int(i.port));
     o.set("hub", js::V::Int(i.hub ? 1 : 0));
+    o.set("ready", js::V::Int(i.ready ? 1 : 0));
+    if (!i.wire.empty())
+        o.set("wire", js::V::Str(i.wire));
     return proto::pack(proto::T_DISCR, o);
 }
 
@@ -6888,10 +9007,12 @@ bool parse_reply(std::string_view dg, Host &h, int64_t &nonce)
     Host r;
     r.name = sget(o, "name", 64);
     r.id = sget(o, "id", 64);
+    r.wire = sget(o, "wire", 64);
     r.port = (int)port;
     r.n = (int)n;
     r.max = (int)mx;
     r.hub = iget(o, "hub", 0) == 1;
+    r.ready = iget(o, "ready", 1) == 1;
     if (r.name.empty())
         r.name = "host";
     nonce = iget(o, "nonce", 0);

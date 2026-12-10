@@ -10,10 +10,12 @@
 #include "s2x_tut_logic.h"
 #include "s2x_uiq.h"
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include <Unreal/FProperty.hpp>
 #include <Unreal/FText.hpp>
 #include <Unreal/NameTypes.hpp>
 #include <Unreal/CoreUObject/UObject/Class.hpp>
@@ -410,7 +412,7 @@ void ui_tick()
 void ui_init()
 {
     cmd(Mod::x0, "ui", &ui_cmd);
-    every(Mod::x0, "uitut", Rate::t100, [] { ui_tick(); });
+    every(Mod::x0, "uitut", Rate::t250, [] { ui_tick(); });
     on_flag(Mod::x0, "uitut",
             [](const std::string &, const Val &, const Val &) { board().tick(now(), queue_on(), queue_max()); });
     status(Mod::x0, [] { return ui_status(); });
@@ -442,12 +444,77 @@ void screen_text(std::string_view id, std::string_view text)
     }
 }
 
+namespace
+{
+void text_keep_drop(TextKeep &k) noexcept
+{
+    if (k.n > 0)
+    {
+        (void)FText::StealFromBuffer(k.b);
+        k.n = 0;
+    }
+}
+
+void text_keep_copy(TextKeep &dst, const TextKeep &src)
+{
+    if (&dst == &src)
+        return;
+    text_keep_drop(dst);
+    if (src.n <= 0)
+        return;
+    const void *textData = *reinterpret_cast<const void *const *>(src.b);
+    if (FText::ValueOpsProperty && FText::StaticSize_Private > 0 && FText::StaticSize_Private <= (int)sizeof dst.b &&
+        src.n == FText::StaticSize_Private && textData)
+        FText::ValueOpsProperty->CopyCompleteValue(dst.b, src.b);
+    else
+        std::memcpy(dst.b, src.b, sizeof dst.b);
+    dst.n = src.n;
+}
+} // namespace
+
+TextKeep::~TextKeep()
+{
+    text_keep_drop(*this);
+}
+
+TextKeep::TextKeep(const TextKeep &o)
+{
+    text_keep_copy(*this, o);
+}
+
+TextKeep &TextKeep::operator=(const TextKeep &o)
+{
+    text_keep_copy(*this, o);
+    return *this;
+}
+
+TextKeep::TextKeep(TextKeep &&o) noexcept
+{
+    std::memcpy(b, o.b, sizeof b);
+    n = o.n;
+    std::memset(o.b, 0, sizeof o.b);
+    o.n = 0;
+}
+
+TextKeep &TextKeep::operator=(TextKeep &&o) noexcept
+{
+    if (this == &o)
+        return *this;
+    text_keep_drop(*this);
+    std::memcpy(b, o.b, sizeof b);
+    n = o.n;
+    std::memset(o.b, 0, sizeof o.b);
+    o.n = 0;
+    return *this;
+}
+
 bool text_keep(const Ref &tb, TextKeep &out)
 {
     int sz = FText::StaticSize();
     if (!tb || sz <= 0 || sz > (int)sizeof out.b)
         return false;
     Call c(tb, L"GetText");
+    text_keep_drop(out);
     if (!c.run() || !c.rraw(out.b, sz))
         return false;
     out.n = sz;
@@ -558,6 +625,9 @@ void ui_session_end()
     {
         in::clear_prefix("s2m_session_");
         in::clear_prefix("s2m_save_");
+        in::clear_prefix("rev");
+        in::clear_prefix("lock_");
+        in::clear_prefix("s2m_travel_");
     }
     catch (...)
     {

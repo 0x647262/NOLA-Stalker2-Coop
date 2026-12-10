@@ -10,6 +10,7 @@ MARK t=dropped
 c1 LOG drop.claim_req id=0.0.1 seq=1
 h LOG drop.take ok=1 pid=1 id=0.0.1
 h STUB hide drop1 1
+h STUB inter drop1 0
 h LOG drop.local_hide why=gone_from_registry id=0.0.1
 c1 LOG drop.verdict ok=1 id=0.0.1 res=mine
 c1 LOG drop.settle ok=1 act=exact id=0.0.1 sid=Vodka got=1

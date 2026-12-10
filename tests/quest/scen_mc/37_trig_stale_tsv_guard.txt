@@ -1,0 +1,12 @@
+# Defend trigLoad() against stale/custom s2u_triggers.tsv containing OnTriggerExit or hub autodoor rows
+file s2u_triggers.tsv Skadovsk_Radio_OnTriggerEnterEvent_1\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nSkadovsk_Radio_OnTriggerExitEvent\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nSkadovsk_Radio_TeleportCharacter_BP_SquadPlaceholder_SkadovskGuard5_Pin_0_CondTrigger\tSkadovsk_Radio\t665580\t618040\t352.5\t0\t275\t275\t162.5\tCylinder\t8E5C1EF3404680F6CE1CC2921FCA2A82\nE07_MQ03_OnTriggerExitEvent\tE07_MQ03\t190807\t520369\t-1677\t0\t50\t367\t115\tBox\t030477EE48D78430409341BC05F0D5EE\nANCQ01_OnTriggerEnterEvent_Roof\tANCQ01\t430490\t520620\t1570\t0\t187.5\t412.5\t50\tBox\t35EA13774575CF2337E7258DEDB14432\n
+role client
+pawn 100
+t 1
+pos 665580 618040 352.5
+run 1
+pos 190807 520369 -1677
+run 1
+t 10
+pos 430490 520620 1570
+run 1

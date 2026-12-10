@@ -122,6 +122,9 @@ class Env
     virtual bool trace(double ax, double ay, double az, double bx, double by, double bz, bool &hit, double &iz) = 0;
     virtual bool simPhysicsOff(Id p) = 0;
     virtual bool setLoc(Id p, double x, double y, double z) = 0;
+    virtual void syncBlockUids(const std::vector<long long> &)
+    {
+    }
 };
 
 struct QGuard

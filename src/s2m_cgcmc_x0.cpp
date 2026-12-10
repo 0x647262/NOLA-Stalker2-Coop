@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -66,6 +67,11 @@ size_t g_keepN = 0;
 volatile LONG g_keepOn = 0;
 volatile LONG64 g_keepHeld = 0;
 long long g_logKeepHeld = -1;
+
+SRWLOCK g_blockLk = SRWLOCK_INIT;
+std::vector<uint32_t> g_block;
+volatile LONG g_blockOn = 0;
+volatile LONG64 g_blockHeld = 0;
 
 bool corpse_seh(int64_t u, cgcmc::P &p)
 {
@@ -242,6 +248,46 @@ bool is_keep_uid(int64_t unit)
     return hit;
 }
 
+bool is_block_uid(int64_t unit)
+{
+    if (!g_blockOn)
+        return false;
+    uint32_t uid = 0;
+    if (!unit_uid_seh(unit, uid))
+        return false;
+    AcquireSRWLockShared(&g_blockLk);
+    bool hit = std::binary_search(g_block.begin(), g_block.end(), uid);
+    ReleaseSRWLockShared(&g_blockLk);
+    return hit && !is_keep_uid(unit);
+}
+
+bool grid_block_seh(int64_t out)
+{
+    __try
+    {
+        int64_t *d = *reinterpret_cast<int64_t **>(out);
+        int n = *reinterpret_cast<int *>(out + 8);
+        if (!d || n <= 0)
+            return true;
+        int w = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (d[i] && is_block_uid(d[i]))
+            {
+                InterlockedIncrement64(&g_blockHeld);
+                continue;
+            }
+            d[w++] = d[i];
+        }
+        *reinterpret_cast<int *>(out + 8) = w;
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
 uint64_t __fastcall far_detour(int64_t unit, float k)
 {
     if (unit)
@@ -252,6 +298,11 @@ uint64_t __fastcall far_detour(int64_t unit, float k)
     if (is_keep_uid(unit))
     {
         InterlockedIncrement64(&g_keepHeld);
+        return r & ~0xffull;
+    }
+    if (!x0::is_host() && g_blockOn && is_block_uid(unit))
+    {
+        InterlockedIncrement64(&g_blockHeld);
         return r & ~0xffull;
     }
     if (!g_aon)
@@ -295,6 +346,8 @@ bool grid_seh(int64_t out, const cgcmc::P &p, float r, int64_t ctx, int &added)
 void __fastcall grid_detour(int64_t out, float *c, float r, int64_t ctx)
 {
     reinterpret_cast<GridFn>(g_gtramp)(out, c, r, ctx);
+    if (!x0::is_host() && g_blockOn && out)
+        grid_block_seh(out);
     if (!g_aon || !out || !ctx)
         return;
     cgcmc::P cs[kMax];
@@ -414,10 +467,18 @@ void feed()
     }
     int n = (int)cs.size() < kMax ? (int)cs.size() : kMax;
     bool guard = x0::fi("alifenull", 1) == 1;
+    const bool clGate = !host && x0::coop() && x0::fi("alifeoff", 1) == 1 && x0::fi("alifeclgate", 1) == 1;
     if (((on && n > 0) || guard) && !install())
         on = false;
-    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard || g_keepOn != 0) && !install_alife())
+    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard || g_keepOn != 0 || clGate) && !install_alife())
         al = false;
+    if (!clGate && g_blockOn)
+    {
+        AcquireSRWLockExclusive(&g_blockLk);
+        g_block.clear();
+        ReleaseSRWLockExclusive(&g_blockLk);
+        InterlockedExchange(&g_blockOn, 0);
+    }
     if (!on && !al)
         n = 0;
     AcquireSRWLockExclusive(&g_lk);
@@ -475,8 +536,14 @@ void report()
 
 void init()
 {
-    x0::every(x0::Mod::bodies, "corpsemc", x0::Rate::t100, [] { feed(); });
+    x0::every(x0::Mod::bodies, "corpsemc", x0::Rate::t250, [] { feed(); });
     x0::every(x0::Mod::bodies, "corpsemcLog", x0::Rate::t1000, [] { report(); });
+    x0::hot::on_shutdown([] {
+        AcquireSRWLockExclusive(&g_blockLk);
+        g_block.clear();
+        ReleaseSRWLockExclusive(&g_blockLk);
+        InterlockedExchange(&g_blockOn, 0);
+    });
 }
 ::x0::ModReg g_reg(::x0::Mod::bodies, "corpsemc", &init);
 
@@ -505,6 +572,28 @@ void cgcmc::set_keep_uids(const uint32_t *uids, size_t n)
     g_keepN = cnt;
     ReleaseSRWLockExclusive(&g_keepLk);
     InterlockedExchange(&g_keepOn, cnt > 0 ? 1 : 0);
+}
+
+extern "C" void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n)
+{
+    std::vector<uint32_t> tmp;
+    if (uids && n > 0)
+    {
+        tmp.reserve(n);
+        for (size_t i = 0; i < n; i++)
+        {
+            uint32_t u = uids[i] & 0x7ffffffu;
+            if (u != 0)
+                tmp.push_back(u);
+        }
+        std::sort(tmp.begin(), tmp.end());
+        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+    }
+    const bool on = !tmp.empty();
+    AcquireSRWLockExclusive(&g_blockLk);
+    g_block.swap(tmp);
+    ReleaseSRWLockExclusive(&g_blockLk);
+    InterlockedExchange(&g_blockOn, on ? 1 : 0);
 }
 
 bool cgcmc::online_radius(float &r, float &k)

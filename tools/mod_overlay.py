@@ -84,6 +84,7 @@ TOP_GROUPS = {
     "NotePrototypes",
     "BackpackPrototypes",
     "DialogPoolPrototypes",
+    "AbilityPrototypes",
 }
 
 ALL_SUBTABLES = [st for st, _ in SUBTABLE_PATTERNS] + sorted(TOP_GROUPS)
@@ -401,8 +402,62 @@ def pak_sort_key(path):
     return (is_p, base, path.lower())
 
 
-def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
-    """Unpack all non-NOLA .pak files in mods_dir in UE5 precedence order."""
+def extract_pak_nola_target(entry_path, mount_point=""):
+    """Match src/s2x_overlay_logic.h extract_pak_nola_target(): return (mod_name, file_name) or None."""
+
+    def strip_rel(p):
+        p = (p or "").replace("\\", "/")
+        while p.startswith("./") or p.startswith("../") or p.startswith("/"):
+            if p.startswith("../"):
+                p = p[3:]
+            elif p.startswith("./"):
+                p = p[2:]
+            else:
+                p = p[1:]
+        return p
+
+    mp = strip_rel(mount_point)
+    ep = strip_rel(entry_path)
+    full = f"{mp.rstrip('/')}/{ep}" if mp and ep else (mp or ep)
+    full = strip_rel(full)
+    if not full:
+        return None
+    low = full.lower()
+
+    def check_pair(m0, m1, f0):
+        if m1 <= m0 or f0 >= len(full):
+            return None
+        fn = full[f0:]
+        if not fn or "/" in fn or "\\" in fn or ":" in fn or ".." in fn or "\x00" in fn:
+            return None
+        return (full[m0:m1], fn)
+
+    for pref in (
+        "stalker2/content/gamelite/modgamedata/",
+        "content/gamelite/modgamedata/",
+    ):
+        if low.startswith(pref):
+            m0 = len(pref)
+            sl1 = low.find("/", m0)
+            if sl1 < 0 or sl1 == m0 or not low.startswith("/nola/", sl1):
+                return None
+            return check_pair(m0, sl1, sl1 + len("/nola/"))
+
+    for pref in ("stalker2/content/nola/", "nola/"):
+        if low.startswith(pref):
+            m0 = len(pref)
+            sl1 = low.find("/", m0)
+            if sl1 < 0 or sl1 == m0:
+                return None
+            return check_pair(m0, sl1, sl1 + 1)
+
+    return None
+
+
+def iter_non_nola_paks(mods_dir):
+    """Yield non-NOLA .pak paths under mods_dir sorted in UE5 mount order (non-_P then _P)."""
+    if not mods_dir or not os.path.isdir(mods_dir):
+        return []
     paks = []
     for root, _, fs in os.walk(mods_dir):
         for fn in fs:
@@ -413,6 +468,83 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
                 continue
             paks.append(os.path.join(root, fn))
     paks.sort(key=pak_sort_key)
+    return paks
+
+
+def _repak_mount_point(repak, pak_path):
+    r = subprocess.run([repak, "info", pak_path], capture_output=True, text=True)
+    if r.returncode != 0:
+        return ""
+    for line in r.stdout.splitlines():
+        if line.lower().startswith("mount point:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def discover_inpak_mod_meta(
+    mods_dir, repak=None, list_pak_fn=None, read_pak_file_fn=None
+):
+    """Discover and read L3a NOLA/<Mod>/mod_meta.tsv entries from ~mods/*.pak in UE5 mount order."""
+    paks = iter_non_nola_paks(mods_dir)
+    if not paks:
+        return []
+
+    def ensure_repak():
+        nonlocal repak
+        if not repak:
+            sys.path.insert(0, TOOLS)
+            import repak_bootstrap
+
+            repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
+        return repak
+
+    if list_pak_fn is None:
+
+        def list_pak_fn(pak_path):
+            if os.path.getsize(pak_path) <= 500:
+                return []
+            r = subprocess.run(
+                [ensure_repak(), "list", pak_path], capture_output=True, text=True
+            )
+            return r.stdout.splitlines() if r.returncode == 0 else []
+
+    if read_pak_file_fn is None:
+
+        def read_pak_file_fn(pak_path, entry_path):
+            r = subprocess.run(
+                [ensure_repak(), "get", pak_path, entry_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8-sig",
+                errors="replace",
+            )
+            return r.stdout if r.returncode == 0 else ""
+
+    out = []
+    for pak in paks:
+        matches = []
+        mp = None
+        for ep in list_pak_fn(pak):
+            parsed = extract_pak_nola_target(ep, "")
+            if not parsed and repak is not None:
+                if mp is None:
+                    mp = _repak_mount_point(repak, pak)
+                if mp:
+                    parsed = extract_pak_nola_target(ep, mp)
+            if parsed and parsed[1].lower() == "mod_meta.tsv":
+                matches.append((parsed[0].lower(), parsed[0], ep))
+        matches.sort(key=lambda x: (x[0], x[2].lower()))
+        pname = os.path.basename(pak)
+        for _, mod_name, ep in matches:
+            txt = read_pak_file_fn(pak, ep)
+            if txt:
+                out.append((pname, mod_name, txt))
+    return out
+
+
+def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
+    """Unpack all non-NOLA .pak files in mods_dir in UE5 precedence order."""
+    paks = iter_non_nola_paks(mods_dir)
 
     pak_manifest = []
     mod_cfgs = []  # (pak_name, subtable, rel_path, text)
@@ -467,7 +599,8 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
                 sub = classify_subtable(rel)
                 if not sub:
                     continue
-                txt = open(full, encoding="utf-8-sig", errors="replace").read()
+                with open(full, encoding="utf-8-sig", errors="replace") as fh:
+                    txt = fh.read()
                 mod_cfgs.append((pname, sub, rel, txt))
     return pak_manifest, mod_cfgs
 
@@ -525,7 +658,8 @@ def load_subtables(gamedata, subtables):
     for st in subtables:
         store = collections.OrderedDict()
         for fp in base_files_for_subtable(gamedata, st):
-            txt = open(fp, encoding="utf-8-sig", errors="replace").read()
+            with open(fp, encoding="utf-8-sig", errors="replace") as fh:
+                txt = fh.read()
             for name, node in parse_cfg_text(txt):
                 if node == "__REMOVE__":
                     store.pop(name, None)
@@ -672,11 +806,17 @@ def merge_mods_into_gamedata(
 
         db = load_subtables(base_gamedata, load_list)
         vanilla_quest_sids = set(db.get("QuestNodePrototypes", {}).keys())
+        vanilla_quest_roots = {
+            n.items.get("QuestSID")
+            for n in db.get("QuestNodePrototypes", {}).values()
+            if isinstance(n.items.get("QuestSID"), str) and n.items.get("QuestSID")
+        }
 
         stats = collections.Counter()
         new_by_sub = collections.defaultdict(list)
         patched_by_sub = collections.defaultdict(set)
         replaced_by_sub = collections.defaultdict(set)
+        removed_by_sub = collections.defaultdict(set)
         missing_bpatch = collections.defaultdict(list)
         patch_templates = collections.defaultdict(
             dict
@@ -688,6 +828,7 @@ def merge_mods_into_gamedata(
                 if node == "__REMOVE__":
                     if name in store:
                         del store[name]
+                        removed_by_sub[sub].add(name)
                         stats["root_removed"] += 1
                     continue
 
@@ -732,6 +873,21 @@ def merge_mods_into_gamedata(
                         )
                         stats["new_proto"] += 1
 
+        q_patched = patched_by_sub.get("QuestNodePrototypes", set())
+        q_replaced = replaced_by_sub.get("QuestNodePrototypes", set())
+        q_removed = removed_by_sub.get("QuestNodePrototypes", set())
+        q_store = db.get("QuestNodePrototypes", {})
+        quest_vanilla_mutated = any(
+            sid in vanilla_quest_sids for sid in (q_patched | q_replaced | q_removed)
+        )
+        if not quest_vanilla_mutated and vanilla_quest_roots:
+            for sid, _, _ in new_by_sub.get("QuestNodePrototypes", ()):
+                node = q_store.get(sid)
+                qsid = node.items.get("QuestSID") if node is not None else None
+                if isinstance(qsid, str) and qsid in vanilla_quest_roots:
+                    quest_vanilla_mutated = True
+                    break
+
         report = {
             "paks_found": len(pak_manifest),
             "pak_manifest": pak_manifest,
@@ -741,6 +897,8 @@ def merge_mods_into_gamedata(
             "new_by_sub": {g: v for g, v in new_by_sub.items()},
             "patched_counts": {g: len(v) for g, v in patched_by_sub.items()},
             "replaced_counts": {g: len(v) for g, v in replaced_by_sub.items()},
+            "removed_counts": {g: len(v) for g, v in removed_by_sub.items()},
+            "quest_vanilla_mutated": quest_vanilla_mutated,
             "missing_bpatch": {g: v for g, v in missing_bpatch.items()},
         }
 

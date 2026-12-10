@@ -8,7 +8,7 @@ CMD vpart 1 QN c,5,ANCQ01_OnTriggerEnterEvent_Roof
 CMD trigcode -6 -6 -6
 CMD run 1
 LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
-LOG quest.trig_load ok=1 count=4014 file=s2u_triggers.tsv
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB trig 35EA13774575CF2337E7258DEDB14432 x
 LOG quest.qn_trig ok=0 rc=not_loaded sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 guid=35EA13774575CF2337E7258DEDB14432 pid=2 detail=fake
 LOG quest.qn_retry act=queue rc=not_loaded sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 view=1 pid=2 max=3 wait_s=1.0

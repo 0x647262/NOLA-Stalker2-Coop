@@ -116,14 +116,17 @@ inline Variants build(const std::vector<std::string> &lines, size_t cap = 700)
     if (!v.fullComplete)
         v.full.clear();
     auto group_path = [](const std::string &p) {
-        static const std::string ue1 = "Binaries\\Win64\\ue4ss\\Mods\\";
-        static const std::string ue2 = "ue4ss\\Mods\\";
-        static const std::string ue3 = "ue4ss/mods/";
-        for (const std::string &ue : {ue1, ue2, ue3})
+        std::string lp = p;
+        for (char &ch : lp)
+            if (ch >= 'A' && ch <= 'Z')
+                ch = (char)(ch - 'A' + 'a');
+        static const std::string ue1 = "binaries/win64/ue4ss/mods/";
+        static const std::string ue2 = "ue4ss/mods/";
+        for (const std::string &ue : {ue1, ue2})
         {
-            if (p.rfind(ue, 0) == 0)
+            if (lp.rfind(ue, 0) == 0)
             {
-                size_t e = p.find_first_of("\\/", ue.size());
+                size_t e = p.find('/', ue.size());
                 if (e != std::string::npos)
                     return p.substr(0, e);
             }
@@ -142,7 +145,7 @@ inline Variants build(const std::vector<std::string> &lines, size_t cap = 700)
         std::string path, hash;
         if (!field(line, path, hash))
             continue;
-        Group &g = groups[safe_path(group_path(path))];
+        Group &g = groups[group_path(safe_path(path))];
         ++g.n;
         g.h.update(line.data(), line.size());
         g.h.update("\n", 1);

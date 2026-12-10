@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_perf.h"
 #include "nola_time.h"
@@ -128,6 +129,7 @@ bool on_game_thread()
 }
 namespace in
 {
+double phase_offset(Mod m, std::string_view name, Rate r, int order);
 bool off_game_thread()
 {
     return g_gameThread != 0 && GetCurrentThreadId() != g_gameThread;
@@ -164,6 +166,7 @@ int every(Mod m, const char *name, Rate r, std::function<void()> fn, int order)
     row.r = r;
     row.fn = std::move(fn);
     row.order = order;
+    row.acc = in::phase_offset(m, row.name, r, order);
     S.rows.push_back(std::move(row));
     S.run.clear();
     return (int)S.rows.size() - 1;
@@ -193,6 +196,18 @@ void io_urgent(const char *why)
     auto &S = in::sched();
     S.ioUrgent = true;
     S.ioUrgentWhy = why ? why : "-";
+}
+void io_urgent_p0(const char *why)
+{
+    static const Flag f_uiurgentp0{"uiurgentp0", (int64_t)1};
+    if (f_uiurgentp0.i() != 1)
+    {
+        io_urgent(why);
+        return;
+    }
+    auto &S = in::sched();
+    S.ioUrgentP0 = true;
+    S.ioUrgentP0Why = why ? why : "-";
 }
 
 int key(Mod m, int vk, std::function<void()> on_press, std::initializer_list<int> mods, bool debug)
@@ -236,6 +251,48 @@ void status(Mod m, std::function<std::string()> line)
 
 namespace x0::in
 {
+double row_period(Rate r)
+{
+    switch (r)
+    {
+    case Rate::t100:
+        return 0.1;
+    case Rate::t250:
+        return 0.25;
+    case Rate::t500:
+        return 0.5;
+    case Rate::t1000:
+        return 1.0;
+    default:
+        return 0.0;
+    }
+}
+
+double phase_offset(Mod m, std::string_view name, Rate r, int order)
+{
+    if (order != ord::none)
+        return 0.0;
+    int slots = 1;
+    const double period = row_period(r);
+    if (r == Rate::t100)
+        slots = 8;
+    else if (r == Rate::t250)
+        slots = 8;
+    else if (r == Rate::t500)
+        slots = 12;
+    else if (r == Rate::t1000)
+        slots = 24;
+    else
+        return 0.0;
+    uint32_t h = 2166136261u;
+    for (unsigned char c : std::string_view(mod_name(m)))
+        h = (h ^ c) * 16777619u;
+    h = (h ^ (unsigned char)'/') * 16777619u;
+    for (unsigned char c : name)
+        h = (h ^ c) * 16777619u;
+    return (double)(h % (uint32_t)slots) * (period / (double)slots);
+}
+
 std::vector<ModEnt> &mod_regs()
 {
     static std::vector<ModEnt> v;
@@ -344,55 +401,28 @@ void Sched::tick(double t)
     errmax = (int)std::max<int64_t>(1, f_errmax.i());
     const bool io20 = f_io20.i() == 1;
     const int rateHz = !io20 ? 10 : (int)std::clamp<int64_t>(f_iohz.i(), 10, 60);
-    const double step50 = !io20 ? 0.1 : (1.0 / (double)rateHz);
+    const double stepIo = !io20 ? 0.1 : (1.0 / (double)rateHz);
+    const double step50 = stepIo;
+    aIo += dt;
     a50 += dt;
     a100 += dt;
+    a250 += dt;
+    a500 += dt;
     a1000 += dt;
+    bool doIo = aIo >= stepIo;
     bool do50 = a50 >= step50;
-    bool urgentFired = false;
-    if (!do50 && ioUrgent && (t - ioUrgentAt >= 0.016))
-    {
-        do50 = true;
-        urgentFired = true;
-        ioUrgent = false;
-        ioUrgentAt = t;
-        ++ioUrgentN;
-        a50 = 0;
-    }
-    else if (do50)
-    {
+    if (do50)
         a50 -= step50 * (int)(a50 / step50);
-        if (ioUrgent)
-        {
-            ioUrgent = false;
-            ioUrgentAt = t;
-        }
-    }
-    bool do100 = a100 >= 0.1, do1000 = a1000 >= 1.0;
-    if (do100)
+    if (doIo)
+        aIo -= stepIo * (int)(aIo / stepIo);
+    if (a100 >= 0.1)
         a100 -= 0.1 * (int)(a100 / 0.1);
-    if (do1000)
+    if (a250 >= 0.25)
+        a250 -= 0.25 * (int)(a250 / 0.25);
+    if (a500 >= 0.5)
+        a500 -= 0.5 * (int)(a500 / 0.5);
+    if (a1000 >= 1.0)
         a1000 -= 1.0 * (int)(a1000 / 1.0);
-    if (do50 && nola::diag::enabled())
-    {
-        char sig[16];
-        std::snprintf(sig, sizeof sig, "%dhz", rateHz);
-        nola::diag::note("SYNC|io|rate", sig, t, [&] {
-            char b[220];
-            std::snprintf(b, sizeof b, "sched.io_rate rate_hz=%d step_ms=%.1f urgent=%lld last_why=%s%s", rateHz,
-                          step50 * 1000.0, (long long)ioUrgentN, ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(),
-                          nola::time::st(wall_ms()).c_str());
-            return std::string(b);
-        });
-        if (urgentFired)
-            nola::diag::note("SYNC|io|urgent", ioUrgentWhy.empty() ? "-" : ioUrgentWhy, t, [&] {
-                char b[200];
-                std::snprintf(b, sizeof b, "sched.io_urgent why=%s count=%lld%s",
-                              ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), (long long)ioUrgentN,
-                              nola::time::st(wall_ms()).c_str());
-                return std::string(b);
-            });
-    }
     std::deque<std::function<void()>> q;
     {
         std::lock_guard<std::mutex> g(qmu);
@@ -444,18 +474,112 @@ void Sched::tick(double t)
             run[i] = i;
         std::stable_sort(run.begin(), run.end(), [this](size_t a, size_t b) { return rows[a].order < rows[b].order; });
     }
+    bool ioBoundaryDone = false;
+    auto drain_io_boundary = [&] {
+        if (ioBoundaryDone)
+            return;
+        ioBoundaryDone = true;
+        bool urgentFired = false;
+        if (!doIo && ioUrgent && (t - ioUrgentAt >= 0.016))
+        {
+            doIo = true;
+            urgentFired = true;
+            ioUrgent = false;
+            ioUrgentAt = t;
+            ++ioUrgentN;
+            aIo = 0;
+        }
+        else if (doIo && ioUrgent)
+        {
+            ioUrgent = false;
+            ioUrgentAt = t;
+        }
+        bool doUrgentP0 = false;
+        if (doIo)
+        {
+            if (ioUrgentP0)
+            {
+                ioUrgentP0 = false;
+                ioUrgentP0At = t;
+            }
+        }
+        else if (ioUrgentP0 && (t - ioUrgentP0At >= 0.016))
+        {
+            doUrgentP0 = true;
+            ioUrgentP0 = false;
+            ioUrgentP0At = t;
+            ++ioUrgentP0N;
+        }
+        if (doIo && nola::diag::enabled())
+        {
+            char sig[16];
+            std::snprintf(sig, sizeof sig, "%dhz", rateHz);
+            nola::diag::note("SYNC|io|rate", sig, t, [&] {
+                char b[220];
+                std::snprintf(b, sizeof b, "sched.io_rate rate_hz=%d step_ms=%.1f urgent=%lld last_why=%s%s", rateHz,
+                              stepIo * 1000.0, (long long)ioUrgentN,
+                              ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), nola::time::st(wall_ms()).c_str());
+                return std::string(b);
+            });
+            if (urgentFired)
+                nola::diag::note("SYNC|io|urgent", ioUrgentWhy.empty() ? "-" : ioUrgentWhy, t, [&] {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "sched.io_urgent why=%s count=%lld%s",
+                                  ioUrgentWhy.empty() ? "-" : lf_q(ioUrgentWhy).c_str(), (long long)ioUrgentN,
+                                  nola::time::st(wall_ms()).c_str());
+                    return std::string(b);
+                });
+        }
+        if (doUrgentP0)
+        {
+            if (nola::diag::enabled())
+            {
+                nola::diag::note("SYNC|io|urgent_p0", ioUrgentP0Why.empty() ? "-" : ioUrgentP0Why, t, [&] {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "sched.io_urgent_p0 why=%s count=%lld%s",
+                                  ioUrgentP0Why.empty() ? "-" : lf_q(ioUrgentP0Why).c_str(), (long long)ioUrgentP0N,
+                                  nola::time::st(wall_ms()).c_str());
+                    return std::string(b);
+                });
+            }
+            if (active ? active(Mod::x0) : port(Mod::x0))
+            {
+                nola::watchdog::Watchdog::get().set_phase("x0/io_p0");
+                int e = 0;
+                bool o = false;
+                auto c0 = std::chrono::steady_clock::now();
+                guard("io_p0", Mod::x0, e, o, [&] { bridge().io_step_p0(t); });
+                top("x0/io_p0", c0);
+            }
+        }
+    };
     for (size_t k = 0; k < run.size(); ++k)
     {
         size_t i = run[k];
+        if (!ioBoundaryDone && rows[i].order >= 0)
+            drain_io_boundary();
         Row &r = rows[i];
         if (r.off)
             continue;
-        if (r.r == Rate::t50 && !do50)
-            continue;
-        if (r.r == Rate::t100 && !do100)
-            continue;
-        if (r.r == Rate::t1000 && !do1000)
-            continue;
+        const bool isIoRow = (r.m == Mod::x0 && r.name == "io");
+        if (isIoRow)
+        {
+            if (!doIo)
+                continue;
+        }
+        else if (r.r == Rate::t50)
+        {
+            if (!do50)
+                continue;
+        }
+        else if (r.r == Rate::t100 || r.r == Rate::t250 || r.r == Rate::t500 || r.r == Rate::t1000)
+        {
+            const double period = row_period(r.r);
+            r.acc += dt;
+            if (r.acc < period)
+                continue;
+            r.acc -= period * (int)(r.acc / period);
+        }
         if (r.m != Mod::x0 && !(active ? active(r.m) : port(r.m)))
             continue;
         nola::watchdog::Watchdog::get().set_row(r.name.c_str());
@@ -490,6 +614,8 @@ void Sched::tick(double t)
         if (ms > 8)
             ++rr.dover;
     }
+    if (!ioBoundaryDone)
+        drain_io_boundary();
 }
 
 std::string status_text(std::string_view mod)
@@ -507,8 +633,10 @@ std::string status_text(std::string_view mod)
         if (activeOnly && r.dms < 0.5 && r.dover == 0 && r.errs == 0 && !r.off)
             continue;
         char b[240];
-        std::snprintf(b, sizeof b, "%s/%s n=%lld ms=%.1f(d%.1f) max=%.2f(d%.2f) over8=%d errs=%d%s; ", mod_name(r.m),
+        std::snprintf(b, sizeof b, "%s/%s n=%lld ms=%.1f(d%.1f) max=%.2f(d%.2f) over8=%d errs=%d%s", mod_name(r.m),
                       r.name.c_str(), (long long)r.n, r.ms, r.dms, r.mx, r.dmx, r.over, r.errs, r.off ? " OFF" : "");
+        if (!o.empty())
+            o += '\n';
         o += b;
     }
     for (auto &s : statuses())
@@ -522,7 +650,11 @@ std::string status_text(std::string_view mod)
         bool off = false;
         sched().guard("status", s.m, e, off, [&] { l = s.fn(); });
         if (!l.empty())
-            o += std::string(mod_name(s.m)) + ": " + l + "; ";
+        {
+            if (!o.empty())
+                o += '\n';
+            o += std::string(mod_name(s.m)) + ": " + l;
+        }
     }
     return o;
 }
@@ -552,9 +684,19 @@ NetStatusFn &steam_status_fn()
     static NetStatusFn fn = nullptr;
     return fn;
 }
+NetStatusFn &eos_status_fn()
+{
+    static NetStatusFn fn = nullptr;
+    return fn;
+}
 NetStatusFn &detour_status_fn()
 {
     static NetStatusFn fn = nullptr;
+    return fn;
+}
+ConsoleHandleFn &console_handle_fn()
+{
+    static ConsoleHandleFn fn = nullptr;
     return fn;
 }
 std::string sys_line()
@@ -610,6 +752,32 @@ std::string sys_line()
         np.copies_dead, np.copies_parked);
     return std::string(b);
 }
+std::string threads_line()
+{
+    const auto &st = nola::threads::stats();
+    char b[512];
+    std::snprintf(
+        b, sizeof b,
+        "perf.threads60 net_splice_n=%llu net_splice_max_ms=%.2f net_idle_skip=%llu mi_hold_max_us=%llu "
+        "flag_dyn=%llu flag_epoch_rebind=%llu vault_q=%u vault_hwm=%u vault_writes=%llu vault_mem_hits=%llu "
+        "vault_max_ms=%.1f log_q=%u log_hwm=%u log_sent=%llu log_drop=%llu log_max_ms=%.1f manifest=%s",
+        (unsigned long long)st.net_splice_n.load(std::memory_order_relaxed),
+        static_cast<double>(st.net_splice_max_us.load(std::memory_order_relaxed)) / 1000.0,
+        (unsigned long long)st.net_idle_skip.load(std::memory_order_relaxed),
+        (unsigned long long)st.mi_hold_max_us.load(std::memory_order_relaxed),
+        (unsigned long long)st.flag_dyn.load(std::memory_order_relaxed),
+        (unsigned long long)st.flag_epoch_rebind.load(std::memory_order_relaxed),
+        (unsigned)st.vault_q.load(std::memory_order_relaxed), (unsigned)st.vault_hwm.load(std::memory_order_relaxed),
+        (unsigned long long)st.vault_writes.load(std::memory_order_relaxed),
+        (unsigned long long)st.vault_mem_hits.load(std::memory_order_relaxed),
+        static_cast<double>(st.vault_max_us.load(std::memory_order_relaxed)) / 1000.0,
+        (unsigned)st.log_q.load(std::memory_order_relaxed), (unsigned)st.log_hwm.load(std::memory_order_relaxed),
+        (unsigned long long)st.log_sent.load(std::memory_order_relaxed),
+        (unsigned long long)st.log_drop.load(std::memory_order_relaxed),
+        static_cast<double>(st.log_max_us.load(std::memory_order_relaxed)) / 1000.0,
+        nola::threads::manifest_name(st.manifest.load(std::memory_order_relaxed)));
+    return std::string(b);
+}
 std::string perf_report(std::string_view sub)
 {
     if (sub == "reset")
@@ -619,6 +787,8 @@ std::string perf_report(std::string_view sub)
     }
     if (sub == "sys")
         return sys_line();
+    if (sub == "threads")
+        return threads_line();
     if (sub == "net")
     {
         std::string o = "NOLA perf net:\n";
@@ -626,6 +796,8 @@ std::string perf_report(std::string_view sub)
             o += "  relay: " + fn() + "\n";
         if (auto fn = steam_status_fn())
             o += "  steam: " + fn() + "\n";
+        if (auto fn = eos_status_fn())
+            o += "  eos: " + fn() + "\n";
         auto &B = bridge();
         size_t nrP = 0, nrSeen = 0;
         {
@@ -744,6 +916,8 @@ std::string perf_report(std::string_view sub)
         o += "\n  relay: " + fn();
     if (auto fn = steam_status_fn())
         o += "\n  steam: " + fn();
+    if (auto fn = eos_status_fn())
+        o += "\n  eos: " + fn();
     return o;
 }
 void record_phase(const char *name, double ms)
@@ -886,9 +1060,8 @@ void keys_tick()
     }
 }
 
-std::string cmd_run(const std::string &line)
+std::string cmd_run_args(const std::vector<std::string> &a)
 {
-    auto a = split(line, ' ', false);
     if (a.empty())
         return "";
     const std::string &c = a[0];
@@ -943,6 +1116,42 @@ std::string cmd_run(const std::string &line)
     return "unknown command " + c;
 }
 
+std::string cmd_run(const std::string &line)
+{
+    std::string_view sv(line);
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r'))
+        sv.remove_prefix(1);
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r'))
+        sv.remove_suffix(1);
+    if (sv.empty())
+        return "";
+    if (sv == "nola" || sv.rfind("nola ", 0) == 0 || sv.rfind("nola\t", 0) == 0)
+    {
+        if (auto fn = console_handle_fn())
+        {
+            thread_local bool in_nola = false;
+            if (in_nola)
+                return "error: recursive nola command";
+            in_nola = true;
+            std::string reply;
+            bool handled = false;
+            try
+            {
+                handled = fn(sv, &reply);
+            }
+            catch (...)
+            {
+                in_nola = false;
+                throw;
+            }
+            in_nola = false;
+            if (handled)
+                return reply;
+        }
+    }
+    return cmd_run_args(split(sv, ' ', false));
+}
+
 void cmd_poll()
 {
 #ifdef S2X_DEVCMD
@@ -964,6 +1173,10 @@ void cmd_poll()
     std::string out;
     for (auto &l : split(text, '\n', false))
     {
+        while (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        if (l.empty())
+            continue;
         std::string r = cmd_run(l);
         out += "> " + l + "\n" + r + "\n";
         log("x0.devcmd line=" + lf_q(l));
@@ -1076,6 +1289,7 @@ void x0_tick_frame()
             log(st.empty() ? std::string(b) : (std::string(b) + " rows=" + lf_q(st)));
             log(perf_window_line(true));
             log(sys_line());
+            log(threads_line());
         });
     }
     {

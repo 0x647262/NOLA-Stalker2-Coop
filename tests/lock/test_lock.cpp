@@ -821,6 +821,11 @@ struct PopEnv : s2m_pop::Env
 };
 } // namespace
 
+namespace s2m_lock::detail
+{
+bool ld_blk_aim_hit(Engine &eng, const x0::Vec3 &origin, const x0::Vec3 &dir, const x0::Vec3 *pawn_pos, double now);
+}
+
 int run_self_tests()
 {
     int fails = 0;
@@ -939,6 +944,88 @@ int run_self_tests()
         g_ms += 100;
         eng.ld_tick();
         chk(w.vis == 0, "peer_leads_restores_original_vis_0");
+    }
+
+    // 4. Default ldsave=1 repairs inactive NPCComponent from s2_blk_ledger.txt on load (+8s pass).
+    {
+        g_host = true;
+        g_ms = 0;
+        g_peer_set = false;
+        g_flags.clear();
+        g_fs.clear();
+        g_fs[x0::bridge_file(L"s2_blk_ledger.txt")] = "N\t9001\t1700000000\n";
+
+        FakeWorld w;
+        w.paddr = 2000;
+        w.pawn_ok = true;
+        FNpc npc;
+        npc.id = "n1";
+        npc.addr = 0x50000;
+        npc.alive = true;
+        npc.active = false;
+        npc.compok = true;
+        npc.own = false;
+        npc.guid = 9001;
+        npc.idx = 11;
+        w.npcs["n1"] = npc;
+
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        eng.lg_tick();
+        g_ms += 8100;
+        eng.lg_tick();
+        chk(w.npcs["n1"].active, "ldsave_default_1_repairs_ledger_npc");
+        std::string ledAfter;
+        x0::read_text(x0::bridge_file(L"s2_blk_ledger.txt"), ledAfter);
+        chk(ledAfter.find("9001") == std::string::npos, "ldsave_default_1_clears_repaired_ledger_entry");
+
+        // R12: reload_ledger clears cached led_loaded/led_n/led_u so rolled-back disk ledger is re-read
+        g_fs[x0::bridge_file(L"s2_blk_ledger.txt")] = "N\t9002\t1700000000\n";
+        s2m_lock::reload_ledger();
+        w.npcs["n1"].guid = 9002;
+        w.npcs["n1"].active = false;
+        eng.lg_tick();
+        g_ms += 8100;
+        eng.lg_tick();
+        chk(w.npcs["n1"].active, "reload_ledger_re_reads_rolled_back_ledger");
+    }
+    // Track 10E: ld_blk raw-'F' aim-cone check + 3.0s debounce
+    {
+        g_host = false;
+        g_peer_set = true;
+        g_peer = "h,5,1000,dlg,1000,2000,0";
+        g_ms = 50000;
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["ldblk"] = x0::Val::I(1);
+        g_flags["ldblkr"] = x0::Val::I(3000);
+        FakeWorld w;
+        w.paddr = 2000;
+        w.pawn_ok = true;
+        w.ppos = {1000, 2000, 100};
+        FNpc npc;
+        npc.id = "n1";
+        npc.addr = 0x50000;
+        npc.alive = true;
+        npc.active = true;
+        npc.compok = true;
+        npc.own = false;
+        npc.x = 1180;
+        npc.y = 2000;
+        npc.z = 100;
+        w.npcs["n1"] = npc;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+        eng.ld_blk_tick();
+        chk(!w.npcs["n1"].active, "10E_ld_blk_disables_npc_interaction");
+
+        x0::Vec3 orig{1000, 2000, 160};
+        x0::Vec3 away{-1, 0, 0};
+        x0::Vec3 toward{1, 0, 0};
+        chk(!s2m_lock::detail::ld_blk_aim_hit(eng, orig, away, &w.ppos, 50.0), "10E_ld_blk_aim_away_no_toast");
+        chk(s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 50.0), "10E_ld_blk_aim_hit_toasts");
+        chk(!s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 51.5), "10E_ld_blk_debounced_within_3s");
+        chk(s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 53.1), "10E_ld_blk_fires_again_after_3s");
     }
     return fails ? 1 : 0;
 }

@@ -81,6 +81,17 @@ struct FakeEnv : Env
     {
         logs.push_back(line);
     }
+    struct ScreenCall
+    {
+        std::string id;
+        std::string text;
+        double secs = 0;
+    };
+    std::vector<ScreenCall> screens;
+    void screen(const char *id, const std::string &text, double secs) override
+    {
+        screens.push_back({id ? id : "", text, secs});
+    }
     bool flag(const char *name, double &out) override
     {
         auto it = flags.find(name);

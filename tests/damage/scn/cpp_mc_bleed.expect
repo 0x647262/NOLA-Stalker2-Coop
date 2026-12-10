@@ -1,19 +1,37 @@
+CALL build XSetEntityUnkillableByUID 0 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=0
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
 LOG damage.gameover_raise seq=1 kind=bleed pid=2 go=1,bleed,2
 LOG damage.gameover_apply act=die_partner kind=bleed pid=2 me=0
-CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT #GO:1,bleed,2
-OUT me hp=0.0 alive=false
-LOG damage.death_echo_skip why=host_gameover
+OUT me hp=100.0 alive=true
 OUT #RV:0,0,0
 LOG damage.gameover_skip why=already_latched seq=1 kind=bleed pid=3
 OUT #GO:1,bleed,2
+CALL gm_keep 0
+LOG damage.life_gm_keep ok=1 on=0
+CALL build XSetEntityUnkillableByUID 0 false
+LOG damage.life_god ok=1 act=drop why=gameover uid=0
+CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
+LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
+OUT me hp=0.0 alive=false
+LOG damage.death_echo_skip why=host_gameover
+CALL build XSetEntityUnkillableByUID 0 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=0
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
 LOG damage.gameover_raise seq=2 kind=bleed pid=3 go=2,bleed,3
 LOG damage.gameover_apply act=die_partner kind=bleed pid=3 me=0
+OUT #GO:2,bleed,3
+CALL gm_keep 0
+LOG damage.life_gm_keep ok=1 on=0
+CALL build XSetEntityUnkillableByUID 0 false
+LOG damage.life_god ok=1 act=drop why=gameover uid=0
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
 LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
-OUT #GO:2,bleed,3
+OUT me hp=0.0 alive=false

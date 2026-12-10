@@ -1,4 +1,8 @@
 LOG damage.gameover_skip why=preexisting go=2,bleed,3
+CALL build XSetEntityUnkillableByUID 2 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=2
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
 OUT me hp=100.0 alive=true
@@ -6,56 +10,102 @@ LOG damage.gameover_recv seq=3 kind=bleed pid=2 go=3,bleed,2
 OUT me hp=100.0 alive=true
 LOG damage.gameover_recv seq=4 kind=bleed pid=0 go=4,bleed,0
 LOG damage.gameover_apply act=die_partner kind=bleed pid=0 me=2
-CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
-OUT me hp=0.0 alive=false
-LOG damage.death_echo_skip why=host_gameover
-CALL die_follow
+OUT me hp=100.0 alive=true
 OUT #RV:0,0,0
-CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG damage.noweap ok=1 act=cleanup why=new_pawn
-CALL me ForceSetHP 15
-CALL build XSetEntityUnkillableByUID 2 true
-CALL gm_keep 1
-LOG damage.life_gm_keep ok=1 on=1
-LOG damage.life_god ok=1 act=take mode=downed uid=2
-CALL me.cm DisableMovement
-LOG damage.life_down count=1 hp=10.0 thresh=15 mode=item on_timeout=die down_s=30 radius_cm=300
-CALL rk XApplyEffectOnPlayer Nola_DownedBlock
-LOG damage.noweap ok=1 on=1
-LOG damage.gameover_recv seq=5 kind=alldown pid=-1 go=5,alldown
-LOG damage.gameover_apply act=die_downed kind=alldown pid=-1 me=2
 CALL gm_keep 0
 LOG damage.life_gm_keep ok=1 on=0
 CALL build XSetEntityUnkillableByUID 2 false
 LOG damage.life_god ok=1 act=drop why=gameover uid=2
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
-LOG damage.bleedout_kill ok=1 kind=gameover down_s=0.9 hp_before=15.0 hp_after=0.0 alive=0 try=1
-CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
-LOG damage.noweap ok=1 on=0 why=dead
+LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT me hp=0.0 alive=false
 LOG damage.death_echo_skip why=host_gameover
 CALL die_follow
-LOG damage.life_died_downed hp=0.0 alive=0 down_s=1.0 bleed=0.0
+CALL load_block 1
+LOG damage.load_guard ok=1 block=1 why=client_dead
+CALL load_block 0
+LOG damage.load_guard ok=1 block=0 why=alive
+CALL build XSetEntityUnkillableByUID 2 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=2
+CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
+LOG damage.noweap ok=1 act=cleanup why=new_pawn
+CALL me ForceSetHP 15
+CALL me.cm DisableMovement
+LOG damage.life_down count=1 hp=10.0 thresh=15 mode=item on_timeout=die down_s=300 radius_cm=300
+CALL rk XApplyEffectOnPlayer Nola_DownedBlock
+LOG damage.noweap ok=1 on=1
+CALL knock 1
+CALL kdhold 1
+LOG damage.downcam_on ok=1 rc=ok hold=1
+LOG damage.gameover_recv seq=5 kind=alldown pid=-1 go=5,alldown
+LOG damage.gameover_apply act=die_downed kind=alldown pid=-1 me=2
+OUT me hp=15.0 alive=true
 OUT #RV:0,0,0
+CALL gm_keep 0
+LOG damage.life_gm_keep ok=1 on=0
+CALL build XSetEntityUnkillableByUID 2 false
+LOG damage.life_god ok=1 act=drop why=gameover uid=2
+CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
+LOG damage.bleedout_kill ok=1 kind=gameover down_s=2.5 hp_before=15.0 hp_after=0.0 alive=0 try=1
+CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
+LOG damage.noweap ok=1 on=0 why=dead
+CALL kdhold 0
+LOG damage.kdhold_restore rc=ok why=dead
+CALL knock 0
+LOG damage.downcam_off rc=ok why=dead
+OUT me hp=0.0 alive=false
+LOG damage.death_echo_skip why=host_gameover
+CALL die_follow
+CALL load_block 1
+LOG damage.load_guard ok=1 block=1 why=client_dead
+LOG damage.life_died_downed hp=0.0 alive=0 down_s=2.5 bleed=0.0
 LOG damage.gameover_skip why=preexisting go=5,alldown
+CALL load_block 0
+LOG damage.load_guard ok=1 block=0 why=alive
+CALL build XSetEntityUnkillableByUID 2 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=2
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
 LOG damage.gameover_recv seq=6 kind=bleed pid=1 go=6,bleed,1
 LOG damage.gameover_apply act=die_partner kind=bleed pid=1 me=2
+OUT me hp=100.0 alive=true
+CALL gm_keep 0
+LOG damage.life_gm_keep ok=1 on=0
+CALL build XSetEntityUnkillableByUID 2 false
+LOG damage.life_god ok=1 act=drop why=gameover uid=2
 CALL me RDS dmg=100000.00 ap=1.00 uid=- bone=None type=0 src=0
 LOG damage.partner_die_kill ok=1 kind=gameover hp_before=100.0 hp_after=0.0 alive=0 try=1
 OUT me hp=0.0 alive=false
 LOG damage.death_echo_skip why=host_gameover
 CALL die_follow
+CALL load_block 1
+LOG damage.load_guard ok=1 block=1 why=client_dead
 LOG damage.gameover_recv seq=7 kind=bleed pid=3 go=7,bleed,3
 LOG damage.gameover_skip why=bothdie_off kind=bleed pid=3
+CALL load_block 0
+LOG damage.load_guard ok=1 block=0 why=alive
+CALL build XSetEntityUnkillableByUID 2 true
+CALL gm_keep 1
+LOG damage.life_gm_keep ok=1 on=1
+LOG damage.life_god ok=1 act=take mode=always uid=2
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
 OUT me hp=100.0 alive=true
+CALL build XSetEntityUnkillableByUID 2 true
+LOG damage.life_god ok=1 act=take mode=always uid=2
 CALL mh XRemoveEffectFromPlayer Nola_DownedBlock
 LOG damage.noweap ok=1 act=cleanup why=new_pawn
-GAME hit me 100.0 -> hp=0.0 alive=false god=false
-LOG damage.death_local send=1 seq=1 pid=2 cause=direct hp=0.0
-CALL die_follow
-OUT #RV:0,1,0
+GAME hit me 100.0 -> hp=0.0 alive=true god=true
+CALL me ForceSetHP 15
+CALL me.cm DisableMovement
+LOG damage.life_down count=2 hp=0.0 thresh=15 mode=item on_timeout=die down_s=300 radius_cm=300
+CALL rk XApplyEffectOnPlayer Nola_DownedBlock
+LOG damage.noweap ok=1 on=1
+CALL knock 1
+CALL kdhold 1
+LOG damage.downcam_on ok=1 rc=ok hold=1
+OUT #RV:0,0,0

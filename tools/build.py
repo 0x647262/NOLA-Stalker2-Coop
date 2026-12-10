@@ -27,6 +27,12 @@ FAST_CFG_FLAGS = (
 )
 GIT_HTTPS_KEY = "url.https://github.com/.insteadOf"
 GIT_HTTPS_VAL = "git@github.com:"
+UE4SS_SLIM_DEFS = [
+    "-DUE4SS_VERSION_CHECK=OFF",
+    "-DUE4SS_PROJECTS=UE4SS",
+    "-DUE4SS_TARGET_TYPES=Game",
+    "-DUE4SS_CONFIGURATION_TYPES=Shipping;Dev",
+]
 
 
 def cmake_path(p: str | Path) -> str:
@@ -208,6 +214,95 @@ def find_re_ue4ss(cli_override: str | None, repo_root: Path) -> tuple[str | None
     return str(sibling), False
 
 
+def find_sccache(env: dict[str, str]) -> str | None:
+    override = env.get("NOLA_SCCACHE", "").strip()
+    if override:
+        return override if Path(override).is_file() else None
+    found = shutil.which("sccache", path=env.get("PATH"))
+    if found:
+        return found
+    legacy = Path(r"D:\modding\tools\sccache\sccache.exe")
+    if legacy.is_file():
+        return str(legacy)
+    return None
+
+
+def find_lld_link(vs_info: dict[str, str | None], env: dict[str, str]) -> str | None:
+    override = env.get("NOLA_LINKER", "").strip()
+    if override:
+        return override if Path(override).is_file() else None
+    found = shutil.which("lld-link", path=env.get("PATH"))
+    if found:
+        return found
+    vs_dir = vs_info.get("vs_dir")
+    if vs_dir:
+        cand = Path(vs_dir) / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "lld-link.exe"
+        if cand.is_file():
+            return str(cand)
+    legacy = Path(
+        r"D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe"
+    )
+    if legacy.is_file():
+        return str(legacy)
+    return None
+
+
+def has_populated_deps(build_path: Path) -> bool:
+    deps_dir = build_path / "_deps"
+    return deps_dir.is_dir() and any(
+        p.is_dir() and p.name.endswith("-src") for p in deps_dir.iterdir()
+    )
+
+
+def has_configured_vs(build_path: Path) -> bool:
+    if not (build_path / "CMakeCache.txt").is_file():
+        return False
+    return (build_path / "NolaNative" / "NolaNative.vcxproj").is_file() or any(
+        build_path.glob("*.sln*")
+    )
+
+
+def cache_var(build_path: Path, name: str) -> str | None:
+    cache_file = build_path / "CMakeCache.txt"
+    if not cache_file.is_file():
+        return None
+    prefix = f"{name}:"
+    try:
+        for line in cache_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith(prefix) and "=" in line:
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def cache_lto_enabled(build_path: Path) -> bool | None:
+    val = cache_var(build_path, "NOLA_LTO")
+    return None if val is None else (val.upper() == "ON")
+
+
+def cache_stale_inputs(build_path: Path, mods_dir: str | None) -> bool:
+    cache_file = build_path / "CMakeCache.txt"
+    if not cache_file.is_file():
+        return True
+    try:
+        cache_mtime = cache_file.stat().st_mtime
+        cmake_lists = REPO_ROOT / "src" / "CMakeLists.txt"
+        if cmake_lists.is_file() and cmake_lists.stat().st_mtime > cache_mtime:
+            return True
+        has_mods = bool(mods_dir) or bool(cache_var(build_path, "NOLA_MODS_DIR"))
+        if has_mods:
+            data_dir = REPO_ROOT / "data"
+            if data_dir.is_dir():
+                for p in data_dir.iterdir():
+                    if p.is_file() and p.suffix.lower() in (".tsv", ".txt"):
+                        if p.stat().st_mtime > cache_mtime:
+                            return True
+    except OSError:
+        return True
+    return False
+
+
 def apply_git_https_rewrite(env: dict[str, str]) -> bool:
     """Append SSH->HTTPS rewrite rule unless NOLA_GIT_SSH=1 is set.
 
@@ -248,9 +343,9 @@ def build_tool_env(
         )
         if not already_x64:
             sentinel = "__NOLA_VCVARS_ENV_START__"
-            cmd = f'call "{vcvars}" >nul && echo {sentinel} && set'
+            cmd_str = f'cmd.exe /d /s /c "call "{vcvars}" >nul && echo {sentinel} && set"'
             proc = subprocess.run(
-                ["cmd.exe", "/d", "/s", "/c", cmd],
+                cmd_str,
                 env=env,
                 capture_output=True,
                 text=True,
@@ -370,9 +465,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument(
         "--fast",
-        nargs=2,
-        metavar=("CPPBUILD_DIR", "UE4SS_BUILD_DIR"),
-        help="Fast Ninja + sccache dev build linking against cached UE4SS libs (replaces nola_build_fast.bat)",
+        nargs="*",
+        metavar="DIR",
+        help="Fast Ninja + sccache dev build linking against cached UE4SS libs (0, 1, or 2 paths: [CPPBUILD_DIR [UE4SS_BUILD_DIR]])",
     )
     mode.add_argument(
         "--cached",
@@ -445,6 +540,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Extra argument forwarded to CMake configure (repeatable)",
     )
     ap.add_argument(
+        "--release",
+        action="store_true",
+        help="Enable -DNOLA_LTO=ON for shipping release builds",
+    )
+    ap.add_argument(
+        "--reconfigure",
+        action="store_true",
+        help="Force running CMake configure even when CMakeCache.txt already exists",
+    )
+    ap.add_argument(
         "--check-env",
         action="store_true",
         help="Verify detected VS, CMake, Ninja, Rust, and RE-UE4SS paths without building",
@@ -454,7 +559,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print resolved CMake/build commands without executing them",
     )
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.fast is not None and len(args.fast) > 2:
+        ap.error("--fast accepts at most 2 paths (CPPBUILD_DIR [UE4SS_BUILD_DIR])")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -479,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        if args.fast and not vs_info["ninja"]:
+        if args.fast is not None and not vs_info["ninja"]:
             print(
                 "ERROR: ninja.exe not found (required for --fast mode).",
                 file=sys.stderr,
@@ -523,19 +631,57 @@ def main(argv: list[str] | None = None) -> int:
 
     env_cmake_args = split_windows_args(env.get("NOLA_CMAKE_ARGS", ""))
     extra_cmake_args = env_cmake_args + list(args.cmake_arg)
+    explicit_lto = any(a.startswith("-DNOLA_LTO=") for a in extra_cmake_args)
+    want_lto = bool(args.release or args.target == "nola_dist")
+    has_cfg_inputs = bool(
+        args.reconfigure
+        or args.mods_dir
+        or args.mod_quests is not None
+        or args.game_dir
+        or args.cmake_arg
+    )
 
-    if args.fast:
-        cppbuild_dir = Path(args.fast[0]).resolve()
-        ue4ss_build_dir = cmake_path(args.fast[1])
+    if args.fast is not None:
+        if len(args.fast) == 0:
+            cppbuild_dir = REPO_ROOT / "cppbuild"
+            ue4ss_build_dir = cmake_path(cppbuild_dir)
+        elif len(args.fast) == 1:
+            cppbuild_dir = Path(args.fast[0]).resolve()
+            ue4ss_build_dir = cmake_path(cppbuild_dir)
+        else:
+            cppbuild_dir = Path(args.fast[0]).resolve()
+            ue4ss_build_dir = cmake_path(Path(args.fast[1]).resolve())
         build_dir = args.build_dir or "OutFast"
         target = args.target or "NolaNative"
+
+        sccache = find_sccache(env)
+        lld_link = find_lld_link(vs_info, env)
+        using_lld_or_custom = bool(lld_link or env.get("NOLA_LINKER", "").strip())
+
+        if using_lld_or_custom:
+            fast_want_lto = False
+        elif explicit_lto:
+            lto_args = [a for a in extra_cmake_args if a.startswith("-DNOLA_LTO=")]
+            fast_want_lto = lto_args[-1].split("=", 1)[1].strip().upper() == "ON"
+        else:
+            fast_want_lto = want_lto
 
         env["SCCACHE_IGNORE_SERVER_IO_ERROR"] = "1"
         if env.get("NOLA_SCCACHE_DIR"):
             env["SCCACHE_DIR"] = env["NOLA_SCCACHE_DIR"]
 
-        build_ninja = cppbuild_dir / build_dir / "build.ninja"
-        if not build_ninja.is_file():
+        build_path = cppbuild_dir / build_dir
+        build_ninja = build_path / "build.ninja"
+        cur_lto = cache_lto_enabled(build_path)
+        cur_build_type = cache_var(build_path, "CMAKE_BUILD_TYPE")
+        lto_mismatch = (cur_lto is None) or (cur_lto != fast_want_lto)
+        build_type_mismatch = cur_build_type != args.config
+        if (
+            (not build_ninja.is_file())
+            or has_cfg_inputs
+            or lto_mismatch
+            or build_type_mismatch
+        ):
             cfg_cmd = [
                 cmake_exe,
                 "-S",
@@ -547,12 +693,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"-DCMAKE_BUILD_TYPE={args.config}",
                 "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded",
             ]
-            if env.get("NOLA_SCCACHE"):
-                cfg_cmd.append(
-                    f"-DCMAKE_CXX_COMPILER_LAUNCHER={cmake_path(env['NOLA_SCCACHE'])}"
+            if sccache:
+                cfg_cmd.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER={cmake_path(sccache)}")
+            if lld_link:
+                cfg_cmd.append(f"-DCMAKE_LINKER={cmake_path(lld_link)}")
+            fast_link = env.get("NOLA_FAST_LINK")
+            if fast_link is None:
+                fast_link = (
+                    "/DEBUG:GHASH;/OPT:NOREF;/OPT:NOICF;/INCREMENTAL:NO"
+                    if lld_link
+                    else ""
                 )
-            if env.get("NOLA_LINKER"):
-                cfg_cmd.append(f"-DCMAKE_LINKER={cmake_path(env['NOLA_LINKER'])}")
             cfg_cmd += [
                 f"-DNOLA_UE4SS_LIBDIR={ue4ss_build_dir}/Output/{args.config}/lib",
                 f"-DCMAKE_CXX_FLAGS={FAST_CXX_FLAGS}",
@@ -560,14 +711,25 @@ def main(argv: list[str] | None = None) -> int:
                 f"-DCMAKE_C_FLAGS_{args.config.upper()}={FAST_CFG_FLAGS}",
                 "-DCMAKE_SHARED_LINKER_FLAGS=/machine:x64",
                 "-DCMAKE_EXE_LINKER_FLAGS=/machine:x64",
-                f"-DNOLA_FAST_LINK={env.get('NOLA_FAST_LINK', '')}",
+                f"-DNOLA_FAST_LINK={fast_link}",
             ]
-            cfg_cmd += common_defs + extra_cmake_args
+            cfg_cmd += common_defs + UE4SS_SLIM_DEFS
+            if has_populated_deps(build_path):
+                cfg_cmd.append("-DFETCHCONTENT_UPDATES_DISCONNECTED=ON")
+            if using_lld_or_custom:
+                # lld-link cannot link MSVC /GL CIL objects; always force LTO off.
+                cfg_cmd += [
+                    a for a in extra_cmake_args if not a.startswith("-DNOLA_LTO=")
+                ]
+                cfg_cmd.append("-DNOLA_LTO=OFF")
+            else:
+                if not explicit_lto:
+                    cfg_cmd.append(f"-DNOLA_LTO={'ON' if fast_want_lto else 'OFF'}")
+                cfg_cmd += extra_cmake_args
             rc = run_step(cfg_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
             if rc != 0:
                 return rc
 
-        sccache = env.get("NOLA_SCCACHE", "").strip()
         if sccache and not args.dry_run and Path(sccache).is_file():
             subprocess.run(
                 [sccache, "--start-server"],
@@ -586,12 +748,37 @@ def main(argv: list[str] | None = None) -> int:
         cache_dir = Path(args.cached[1]).resolve()
         build_dir = args.build_dir or "Output"
         target = args.target or "NolaNative"
+        build_path = cppbuild_dir / build_dir
 
-        cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]
-        cfg_cmd += common_defs + extra_cmake_args
-        rc = run_step(cfg_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
-        if rc != 0:
-            return rc
+        cur_lto = cache_lto_enabled(build_path)
+        lto_mismatch = (not explicit_lto) and (
+            (want_lto and cur_lto is not True)
+            or (not want_lto and cur_lto is True)
+        )
+        stale_inputs = cache_stale_inputs(build_path, args.mods_dir)
+        if (
+            (not has_configured_vs(build_path))
+            or has_cfg_inputs
+            or lto_mismatch
+            or stale_inputs
+        ):
+            cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]
+            cfg_cmd += common_defs + UE4SS_SLIM_DEFS
+            if want_lto and not explicit_lto:
+                cfg_cmd.append("-DNOLA_LTO=ON")
+            elif not want_lto and not explicit_lto and cur_lto is True:
+                cfg_cmd.append("-DNOLA_LTO=OFF")
+            if has_populated_deps(build_path):
+                cfg_cmd.append("-DFETCHCONTENT_UPDATES_DISCONNECTED=ON")
+            cfg_cmd += extra_cmake_args
+            rc = run_step(cfg_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
+            if rc != 0:
+                return rc
+        else:
+            print(
+                f"[build.py] skipping cmake configure ({build_path / 'CMakeCache.txt'} exists; pass --reconfigure to force)",
+                flush=True,
+            )
 
         dst_cfg = cppbuild_dir / build_dir / args.config
         ue4ss_lib = dst_cfg / "lib" / "UE4SS.lib"
@@ -617,14 +804,16 @@ def main(argv: list[str] | None = None) -> int:
             target,
             "--",
             "/m",
-            "/p:BuildProjectReferences=false",
         ]
+        if target == "NolaNative":
+            build_cmd.append("/p:BuildProjectReferences=false")
         return run_step(build_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
 
     if args.cache_ue4ss:
         cache_dir = Path(args.cache_ue4ss).resolve()
         build_dir = args.build_dir or "Output"
         target = args.target or "UE4SS"
+        build_path = cache_dir / build_dir
 
         cfg_cmd = [
             cmake_exe,
@@ -637,7 +826,10 @@ def main(argv: list[str] | None = None) -> int:
             "-A",
             "x64",
         ]
-        cfg_cmd += common_defs + list(args.cmake_arg)
+        cfg_cmd += common_defs + UE4SS_SLIM_DEFS
+        if has_populated_deps(build_path):
+            cfg_cmd.append("-DFETCHCONTENT_UPDATES_DISCONNECTED=ON")
+        cfg_cmd += list(args.cmake_arg)
         rc = run_step(cfg_cmd, cwd=cache_dir, env=env, dry_run=args.dry_run)
         if rc != 0:
             return rc
@@ -663,12 +855,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     build_dir = args.build_dir or "Output"
     target = args.target or "NolaNative"
+    build_path = cppbuild_dir / build_dir
 
-    cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]
-    cfg_cmd += common_defs + extra_cmake_args
-    rc = run_step(cfg_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
-    if rc != 0:
-        return rc
+    cur_lto = cache_lto_enabled(build_path)
+    lto_mismatch = (not explicit_lto) and (
+        (want_lto and cur_lto is not True)
+        or (not want_lto and cur_lto is True)
+    )
+    if (not has_configured_vs(build_path)) or has_cfg_inputs or lto_mismatch:
+        cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]
+        cfg_cmd += common_defs + UE4SS_SLIM_DEFS
+        if want_lto and not explicit_lto:
+            cfg_cmd.append("-DNOLA_LTO=ON")
+        elif not want_lto and not explicit_lto and cur_lto is True:
+            cfg_cmd.append("-DNOLA_LTO=OFF")
+        if has_populated_deps(build_path):
+            cfg_cmd.append("-DFETCHCONTENT_UPDATES_DISCONNECTED=ON")
+        cfg_cmd += extra_cmake_args
+        rc = run_step(cfg_cmd, cwd=cppbuild_dir, env=env, dry_run=args.dry_run)
+        if rc != 0:
+            return rc
+    else:
+        print(
+            f"[build.py] skipping cmake configure ({build_path / 'CMakeCache.txt'} exists; pass --reconfigure to force)",
+            flush=True,
+        )
 
     build_cmd = [
         cmake_exe,

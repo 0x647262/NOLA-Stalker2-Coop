@@ -107,9 +107,23 @@ inline Act mon_act(const MIn &i)
     return i.mstop && i.cur ? STOP : KEEP;
 }
 
-inline double play_at(double pos, double age)
+inline double play_at(double pos, double age, float rate = 1.f)
 {
-    return std::max(0.0, pos + std::clamp(age, 0.0, 2.0));
+    const double r = rate > 0.f ? (double)rate : 1.0;
+    return std::max(0.0, pos + std::clamp(age, 0.0, 2.0) * r);
+}
+
+inline bool pos_drift(double want, float cur, double tol = 0.15, double loop_dur = 0.0)
+{
+    if (cur < 0.f)
+        return false;
+    double d = std::fabs((double)cur - want);
+    if (loop_dur > 0.01)
+    {
+        d = std::fmod(d, loop_dur);
+        d = std::min(d, loop_dur - d);
+    }
+    return d > tol;
 }
 
 inline bool root_lock(int mab, uint32_t fl, bool kin)

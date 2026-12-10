@@ -81,7 +81,9 @@ STUB lrDrop join_park parceiro de volta / descongelado
 LOG save.csave ok=1 why=file_changed events=6
 LOG save.csave1 ok=1 hs=2 kh=5 cid=c6ad219ea28b4 cli_n=6 next_hs=0
 LOG save.pair_rec ok=0 why=ambiguous changed=0
-LOG save.early act=defer why=hostinvsave save=AAAAAAAA seq=1 kh=5
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 why=host_load_early hl=0
+LOG save.early act=follow why=hostinvsave save=AAAAAAAA seq=1 kh=5 pend=0
 CMD t 53
 CMD diefollow
 LOG save.die act=arm
@@ -91,7 +93,7 @@ CMD t 54
 CMD part HLD 2,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.early act=defer why=hostinvsave save=22222222 seq=2 kh=5
+LOG save.early act=rearm why=hostinvsave_in_flight save=22222222 seq=2 kh=5 lshold=0
 CMD t 55
 CMD pawn 2000
 CMD tick
@@ -122,9 +124,9 @@ CMD t 70
 CMD part B 5,6,c6ad219ea28b4,2,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.host_load act=follow why=both_died hl=2
+LOG save.early act=retry_hostinv hl=2 kh=5 early_kh=5 why=rearmed
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=2
+LOG save.host_load act=lshold_rearm ok=1 why=host_load_early_retry hl=2
 CMD t 80
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -134,7 +136,7 @@ LOG save.die act=arm
 CMD part HLD 3,3,11111111000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.early act=defer why=hostinvsave save=11111111 seq=3 kh=3
+LOG save.early act=rearm why=hostinvsave_in_flight save=11111111 seq=3 kh=3 lshold=0
 CMD t 91
 CMD pawn 3000
 CMD tick
@@ -165,9 +167,9 @@ CMD t 110
 CMD part B 5,7,c6ad219ea28b4,3,2,5,abc
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.host_load act=follow why=both_died hl=3
+LOG save.early act=retry_hostinv hl=3 kh=5 early_kh=3 why=rearmed
 STUB loadLastSave
-LOG save.host_load act=lshold_rearm ok=1 why=both_died hl=3
+LOG save.host_load act=lshold_rearm ok=1 why=host_load_early_retry hl=3
 CMD pawn 4000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
@@ -206,17 +208,22 @@ CMD loadok 0
 CMD part HLD 4,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.early act=defer why=hostinvsave save=22222222 seq=4 kh=5
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=0 why=host_load_early hl=3 err=falhou
+LOG save.early act=defer why=hostinvsave_load_fail save=22222222 seq=4 kh=5
 CMD loadok 1
 CMD t 320
 CMD diefollow
 CMD part HLD 5,5,22222222000000000000000000000000
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
-LOG save.early act=defer why=hostinvsave save=22222222 seq=5 kh=5
+STUB loadLastSave
+LOG save.host_load act=lshold_rearm ok=1 why=host_load_early hl=3
+LOG save.early act=follow why=hostinvsave save=22222222 seq=5 kh=5 pend=0
 CMD t 600
 CMD tick
 STUB lrDrop join_park parceiro de volta / descongelado
+LOG save.early act=timeout elapsed_s=280
 CMD t 700
 CMD part B 5,9,c6ad219ea28b4,4,2,5,abc
 CMD tick

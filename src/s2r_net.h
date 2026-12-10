@@ -75,21 +75,101 @@ namespace proto
 {
 constexpr int PROTO = 2;
 constexpr uint8_t T_HDR = 1, T_NPC = 2, T_APP = 3, T_SXW = 4, T_SXI = 5, T_SXC = 6, T_BYE = 7, T_PEER = 8, T_ROSTER = 9,
-                  T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13, T_NPCB = 14, T_STR = 15;
+                  T_FULL = 10, T_DISC = 11, T_DISCR = 12, T_FRAG = 13, T_NPCB = 14, T_STR = 15, T_BUNDLE = 16,
+                  T_PING = 17, T_HELLO = 18, T_X1_P1 = 19, T_X1_P2 = 20;
 constexpr int MAXV = 4;
 constexpr size_t MTU_SAFE = 1150; // wire datagram size cap when peer supports T_FRAG (diagnostic threshold otherwise;
                                   // fits EOS 1170 B + VPN/PPPoE)
-constexpr int DG_TYPES = 16;
+constexpr int DG_TYPES = 21;
 constexpr size_t FRAG_HDR = 10;                    // "S2" | PROTO | T_FRAG | u32 msg_id (LE) | u8 idx | u8 total
 constexpr size_t FRAG_SLICE = MTU_SAFE - FRAG_HDR; // 1140 B max payload per TX wire fragment
 constexpr size_t FRAG_SLICE_RX_MAX = 1190;         // RX accepts legacy 1200 B MTU peers (1200 - FRAG_HDR)
 constexpr uint8_t FRAG_MAX_PARTS = 64;
-constexpr int FRAG_RING_SLOTS = 8;
+constexpr int FRAG_RING_SLOTS = 24;
 constexpr double FRAG_TTL = 0.25;
 
 inline bool is_frag(std::string_view dg)
 {
     return dg.size() >= 4 && dg[0] == 'S' && dg[1] == '2' && (uint8_t)dg[2] == PROTO && (uint8_t)dg[3] == T_FRAG;
+}
+inline bool is_bundle(std::string_view dg)
+{
+    return dg.size() >= 4 && dg[0] == 'S' && dg[1] == '2' && (uint8_t)dg[2] == PROTO && (uint8_t)dg[3] == T_BUNDLE;
+}
+template <class Fn> inline bool for_each_bundle_pkt(std::string_view dg, Fn &&fn)
+{
+    if (!is_bundle(dg) || dg.size() < 8)
+        return false;
+    size_t off = 4;
+    bool any = false;
+    while (off < dg.size())
+    {
+        if (off + 2 > dg.size())
+            return false;
+        uint16_t len = (uint16_t)(uint8_t)dg[off] | ((uint16_t)(uint8_t)dg[off + 1] << 8);
+        off += 2;
+        if (len < 4 || off + len > dg.size())
+            return false;
+        std::string_view sub(dg.data() + off, len);
+        off += len;
+        if (sub[0] != 'S' || sub[1] != '2' || (uint8_t)sub[2] != PROTO || (uint8_t)sub[3] == T_BUNDLE ||
+            (uint8_t)sub[3] == T_FRAG)
+            return false;
+        fn(sub);
+        any = true;
+    }
+    return any && off == dg.size();
+}
+template <class EmitFn>
+inline void drain_lanes_bundled(s2r::bin::LaneScheduler &lanes, double now, size_t budget, bool bundle_on,
+                                EmitFn &&emit)
+{
+    if (!bundle_on)
+    {
+        lanes.drain(now, budget, [&](const std::string &dg, uint8_t) { emit(dg); });
+        return;
+    }
+    std::vector<std::string> pending;
+    size_t cur_sz = 4;
+    auto flush = [&] {
+        if (pending.empty())
+            return;
+        if (pending.size() == 1)
+        {
+            emit(pending[0]);
+        }
+        else
+        {
+            std::string b;
+            b.reserve(cur_sz);
+            b.append("S2", 2);
+            b.push_back((char)PROTO);
+            b.push_back((char)T_BUNDLE);
+            for (const auto &s : pending)
+            {
+                uint16_t l = (uint16_t)s.size();
+                b.push_back((char)(l & 0xFFu));
+                b.push_back((char)((l >> 8) & 0xFFu));
+                b.append(s);
+            }
+            emit(b);
+        }
+        pending.clear();
+        cur_sz = 4;
+    };
+    lanes.drain(now, budget, [&](const std::string &dg, uint8_t) {
+        if (dg.size() > MTU_SAFE - 6 || is_frag(dg) || is_bundle(dg))
+        {
+            flush();
+            emit(dg);
+            return;
+        }
+        if (!pending.empty() && cur_sz + 2 + dg.size() > MTU_SAFE)
+            flush();
+        cur_sz += 2 + dg.size();
+        pending.push_back(dg);
+    });
+    flush();
 }
 bool frag_split(std::string_view dg, uint32_t msg_id, std::vector<std::string> &out);
 
@@ -135,6 +215,11 @@ constexpr double SX_BACKOFF_MAX = 0.5;
 constexpr double SX_REQ_LIVE = 10.0;
 
 std::string pack(uint8_t typ, const js::V &obj);
+inline bool app_is_ql(const js::V &obj)
+{
+    const js::V *m = obj.t == js::V::object ? obj.get("mesh") : nullptr;
+    return m && m->t == js::V::string && m->s == "@x";
+}
 enum class Unpack : uint8_t
 {
     ok = 0,
@@ -177,7 +262,12 @@ class Sender
                 const std::vector<std::string> *strip_tags = nullptr, int *budget_dropped = nullptr,
                 bool utf8_checked = false, const std::vector<bool> *no_budget = nullptr,
                 const std::vector<bool> *bin_views = nullptr,
-                std::vector<std::pair<std::string, std::string>> *nn_nl_out = nullptr, bool netbin_cap = false);
+                std::vector<std::pair<std::string, std::string>> *nn_nl_out = nullptr, bool netbin_cap = false,
+                const std::vector<std::string> *x1_append = nullptr, const std::vector<bool> *lane_views = nullptr,
+                const std::unordered_map<std::string, uint8_t> *tag_lanes = nullptr,
+                std::vector<std::vector<std::pair<std::string, std::string>>> *p1_tags_out = nullptr,
+                std::vector<std::vector<std::pair<std::string, std::string>>> *p2_tags_out = nullptr,
+                const std::vector<std::pair<uint32_t, uint32_t>> *ack_seqs = nullptr, bool *p0_only_out = nullptr);
     const std::set<std::string> &local_need() const
     {
         return local_need_;
@@ -215,6 +305,11 @@ class Sender
         x1_len_.fill(0);
     }
 
+    const std::vector<uint8_t> &common_lanes() const
+    {
+        return common_lanes_;
+    }
+
   private:
     struct Sent
     {
@@ -225,6 +320,7 @@ class Sender
     std::unordered_map<std::string, double> app_sent_;
     std::set<std::string> local_need_;
     std::string sid_;
+    std::vector<uint8_t> common_lanes_;
     std::array<std::map<std::string, size_t>, MAXV> x1_tags_{};
     std::array<size_t, MAXV> x1_len_{};
     std::array<uint64_t, MAXV> hdr_wseq_{};
@@ -241,6 +337,79 @@ struct RenderX1Slot
 
 std::string apply_bin_tags_to_json(const std::string &base_json, const RenderX1Slot &slot,
                                    const bin::BinDeltaBatch &batch);
+
+std::string pack_x1_lane(uint8_t typ, uint32_t seq, std::string_view body);
+bool unpack_x1_lane(std::string_view dg, uint8_t &typ, uint32_t &seq, std::string &body, std::string &err);
+void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, uint8_t> *tag_lanes, std::string &p0_out,
+                    std::vector<std::pair<std::string, std::string>> &p1_out,
+                    std::vector<std::pair<std::string, std::string>> &p2_out);
+
+struct LinkMetrics
+{
+    bool proxy_active = false;
+    bool is_loopback = false;
+    double rtt_ms = -1.0;
+    double sdr_ping_ms = -1.0;
+    float quality_min = -1.0f;
+    double metrics_at = -1e9;
+    bool ping_sent_initial = false;
+    double last_ping_at = -1e9;
+
+    double rtt_s() const
+    {
+        if (rtt_ms >= 0.0)
+            return rtt_ms * 0.001;
+        return sdr_ping_ms >= 0.0 ? sdr_ping_ms * 0.001 : 0.0;
+    }
+    bool is_lan() const
+    {
+        if (!proxy_active && is_loopback)
+            return true;
+        if (sdr_ping_ms >= 0.0)
+            return sdr_ping_ms <= 8.0;
+        return rtt_ms >= 0.0 && rtt_ms <= 12.0;
+    }
+    bool is_degraded() const
+    {
+        return quality_min > 0.0f && quality_min < 0.90f;
+    }
+    void record_rtt_sample(double sample_ms)
+    {
+        if (sample_ms < 0.0 || sample_ms > 60000.0)
+            return;
+        if (rtt_ms < 0.0)
+            rtt_ms = sample_ms;
+        else
+            rtt_ms = 0.875 * rtt_ms + 0.125 * sample_ms;
+    }
+    void reset()
+    {
+        *this = LinkMetrics{};
+    }
+};
+
+struct LaneDeltaTx
+{
+    struct Slot
+    {
+        std::string val;
+        uint32_t changed_seq = 0;
+        double last_tx_at = -1e9;
+        bool sent_once = false;
+        bool hold_until_ack = false;
+    };
+
+    uint8_t lane = 1; // 1 (T_X1_P1) or 2 (T_X1_P2)
+    uint32_t tx_seq = 0;
+    uint32_t peer_acked_seq = 0;
+    std::map<std::string, Slot> slots;
+
+    void reset();
+    void on_ack(uint32_t ack_seq);
+    bool update_and_collect(const std::vector<std::pair<std::string, std::string>> &cur_tags, double now, double rtt_s,
+                            std::string &out_pkt);
+    bool poll_retransmit(double now, double rtt_s, std::string &out_pkt);
+};
 
 class Assembler
 {
@@ -284,6 +453,11 @@ class Assembler
     {
         return has_hdr_ ? &hdr_ : nullptr;
     }
+    uint32_t rx_seq(int lane) const
+    {
+        return (lane >= 1 && lane <= 2) ? rx_seq_[lane] : 0;
+    }
+    void reset_lanes();
     uint64_t stale = 0;
     uint64_t hdr_n = 0;
     uint64_t hdr_lost = 0;
@@ -303,12 +477,16 @@ class Assembler
         js::V n;
         double at = 0;
     };
+    void rebuild_merged_x1();
     bool has_hdr_ = false;
     bool has_ws_ = false;
     int64_t last_ws_ = 0;
     double last_hdr_at_ = -1;
     double last_iat_ms_ = 0;
     js::V hdr_;
+    std::string p0_x1_;
+    uint32_t rx_seq_[3] = {};
+    std::map<std::string, std::string> rx_tags_[3];
     std::unordered_map<std::string, Npc> npcs_;
     bin::StrTable bin_str_;
     bin::NpcBinDecoder bin_dec_;
@@ -326,16 +504,26 @@ struct SxStats
     }
 };
 
+struct SxSendCursor;
+
 class SaveXfer
 {
   public:
     using Send = std::function<void(const std::string &)>;
     using SendOk = std::function<bool(const std::string &)>;
     using Say = std::function<void(const std::string &)>;
+    using BuildPkgFn = std::function<bool(const std::string &wid, const std::string &base_hguid, std::string &out_buf)>;
+    using RecvPkgFn = std::function<void(const std::string &wid, std::string data)>;
     explicit SaveXfer(std::wstring dir, Say say);
     ~SaveXfer();
+    void set_ram_builder(BuildPkgFn fn);
+    void put_pkg(const std::string &wid, std::string data, const std::string &base_hguid = {});
+    void set_raw_want(std::string wid, std::string base_hguid, RecvPkgFn on_done);
+    void clear_raw_want();
     void feed(std::string_view data, const Send &send);
     void feed_checked(std::string_view data, const SendOk &send);
+    bool feed_checked_cursor(std::string_view data, const SendOk &send, SxSendCursor &cursor, double now,
+                             int64_t alloc_rate_bps);
     void tick(double now, const Send &send);
     void tick_checked(double now, const SendOk &send);
     SxStats stats;
@@ -344,11 +532,17 @@ class SaveXfer
                       SxStats &stats);
     static bool serve_checked(const std::string &wid, const std::string &pkg, uint32_t crc, const js::V &obj,
                               const SendOk &send, SxStats &stats, int max_chunks = SX_WIN);
+    bool busy(double now) const
+    {
+        return (has_want_ && want_id_.rfind("done:", 0) != 0 && (now - std::max(last_recv_, start_at_)) < 10.0) ||
+               (last_serve_at_ > 0.0 && (now - last_serve_at_) < 5.0);
+    }
 
   private:
     std::wstring p(const wchar_t *name) const;
     void load_pkg();
     void on_want(const js::V &obj, const SendOk &send);
+    bool on_want_cursor(const js::V &obj, const SendOk &send, SxSendCursor &cursor, double now, int64_t alloc_rate_bps);
     void reset();
     void start(const js::V &info);
     void save_map();
@@ -359,6 +553,7 @@ class SaveXfer
     Say say_;
     bool has_want_ = false;
     std::string want_id_;
+    std::string want_base_hguid_;
     double want_chk_ = 0;
     bool has_info_ = false;
     bool map_dirty_ = false;
@@ -371,11 +566,13 @@ class SaveXfer
     uint64_t remaining_ = 0;
     uint64_t expected_wid_ = 0;
     bool expected_ok_ = false;
-    double last_recv_ = 0, last_stall_ = 0, start_at_ = 0;
+    double last_recv_ = 0, last_stall_ = 0, start_at_ = 0, last_serve_at_ = 0;
     std::map<uint64_t, double> asked_;
     int cwnd_ = SX_WIN_INIT;
+    int cwnd_cap_ = SX_WIN;
     int cwnd_acc_ = 0;
     double retry_s_ = SX_RETRY;
+    double retry_floor_ = SX_RETRY;
     double rtt_est_ = 0.0;
     double last_cut_ = -1e9;
     double want_backoff_ = 0.0;
@@ -385,6 +582,7 @@ class SaveXfer
     double next_want_ = 0, map_at_ = 0, last_info_ask_ = 0;
     bool has_pkg_ = false;
     std::string pkg_;
+    std::shared_ptr<const std::string> pkg_ptr_;
     int64_t pkg_mtime_ = 0;
     uint64_t pkg_size_ = 0;
     bool has_pkg_id_ = false;
@@ -395,6 +593,51 @@ class SaveXfer
     double serve_backoff_ = 0.0;
     std::string req_id_;
     double req_at_ = 0, now_ = 0;
+    BuildPkgFn ram_builder_;
+    struct RamPkg
+    {
+        std::shared_ptr<const std::string> data;
+        uint32_t crc = 0;
+        uint64_t seq = 0;
+    };
+    uint64_t ram_seq_ = 0;
+    std::unordered_map<std::string, RamPkg> ram_pkgs_;
+    bool raw_want_active_ = false;
+    std::string raw_want_id_;
+    std::string raw_base_hguid_;
+    RecvPkgFn on_raw_done_;
+    bool mem_mode_ = false;
+    std::string mem_buf_;
+};
+
+struct SxSendCursor
+{
+    std::string wid;
+    uint64_t wid_n = 0;
+    bool wid_ok = false;
+    std::shared_ptr<const std::string> pkg;
+    uint32_t crc = 0;
+    uint64_t total_chunks = 0;
+    std::deque<uint32_t> pending;
+    std::vector<uint8_t> queued_bm;
+    double tokens_b = 0.0;
+    double last_refill_at = -1.0;
+    double until_at = 0.0;
+    double backoff_s = 0.0;
+    double last_want_at = -1e9;
+
+    void reset();
+    bool active() const
+    {
+        return !pending.empty();
+    }
+    bool recently_active(double now, double window_s = 0.5) const
+    {
+        return !pending.empty() || (!wid.empty() && last_want_at > -1e8 && now - last_want_at < window_s);
+    }
+    bool enqueue(const std::string &w, std::shared_ptr<const std::string> p, uint32_t pkg_crc, const js::V &obj,
+                 double now, int64_t alloc_rate_bps, const SaveXfer::SendOk &send);
+    void drain(double now, double rate_bps, double max_burst_b, const SaveXfer::SendOk &send, SxStats &stats);
 };
 } // namespace proto
 
@@ -418,6 +661,13 @@ struct Config
     std::set<std::string> relay_tags;
     std::string disc_name;
     bool netbin = false;
+    std::string wire_ver;
+    int wire_chk = 1;
+    uint32_t hot_epoch = 0;
+    bool hot_retry = false;
+    bool proxy_active = false;
+    int sx_wan_kbps = 256;
+    std::unordered_map<std::string, uint8_t> tag_lanes;
 };
 
 struct RosterEnt
@@ -440,6 +690,7 @@ struct Roster
 };
 
 std::set<std::string> relay_tags_d1(std::string_view tsv);
+std::unordered_map<std::string, uint8_t> tag_lanes_d1(std::string_view tsv);
 std::string x1_relay(std::string_view x1, const std::set<std::string> &keep);
 
 struct Stats
@@ -447,7 +698,7 @@ struct Stats
     uint64_t sent = 0, bytes = 0, rx_bytes = 0, big = 0, maxlen = 0, recv = 0, lost = 0, senderr = 0, badlocal = 0,
              badpeer = 0, written = 0;
     uint64_t hdr_lost = 0, out_coalesce = 0;
-    double hdr_iat_max_ms = 0, hdr_jitter_ms = 0;
+    double hdr_iat_max_ms = 0, hdr_jitter_ms = 0, rtt_ms = -1.0;
     uint64_t stale = 0, apps = 0, npcs = 0;
     uint64_t tot_sent = 0, tot_recv = 0, tot_written = 0;
     uint64_t byes_rx = 0, byes_tx = 0;
@@ -463,6 +714,14 @@ struct Stats
     bool bound = false;
     double last_rx = -1;
     double last_in = -1;
+    double view_last_rx_age[proto::MAXV] = {-1, -1, -1, -1};
+    bool view_peer_lanes[proto::MAXV] = {};
+    bool sx_busy = false;
+    bool wire_mismatch = false;
+    bool wire_retrying = false;
+    bool wire_hello_ok = false;
+    double wire_retry_age = 0;
+    std::string wire_peer;
 };
 
 using LogFn = std::function<void(const std::string &)>;
@@ -483,6 +742,7 @@ class Net
     void put_world(std::string w);
     bool take_in(std::string &text, uint64_t &seq);
     bool take_in(int view, std::string &text, uint64_t &seq);
+    bool peek_in(std::string &text, uint64_t &seq);
     bool bye(int wait_ms);
     bool take_bye(uint64_t &seen, std::string &sid, bool *real = nullptr);
     bool take_bye(int view, uint64_t &seen, std::string &sid, bool *real = nullptr);
@@ -493,6 +753,17 @@ class Net
     const Config &config() const;
     void set_netbin(bool on);
     bool netbin() const;
+    void set_hot_retry(bool on);
+    void notify_reloading();
+    void set_link_metrics(int pid_or_0, int ping_ms, float quality_min);
+    void set_link_metrics_port(uint16_t peer_port, int ping_ms, float quality_min, bool proxy_active = true);
+    using SxBuildFn = proto::SaveXfer::BuildPkgFn;
+    using SxRecvFn = proto::SaveXfer::RecvPkgFn;
+    void set_sx_ram_builder(SxBuildFn fn);
+    void put_sx_pkg(std::string wid, std::string data, std::string base_hguid = {});
+    void set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done);
+    void clear_sx_raw_want();
+    void clear_sx_pending();
 
   private:
     struct Impl;
@@ -503,15 +774,17 @@ namespace disc
 {
 struct Info
 {
-    std::string name, id;
+    std::string name, id, wire;
     int n = 1, max = 2, port = 0;
     bool hub = false;
+    bool ready = true;
 };
 struct Host
 {
-    std::string ip, name, id;
+    std::string ip, name, id, wire;
     int port = 0, n = 0, max = 0;
     bool hub = false;
+    bool ready = true;
     double ms = 0;
     bool full() const
     {

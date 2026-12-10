@@ -72,6 +72,8 @@ inline std::string why(nola_text::Lang l, const s2r::SteamNote &n)
         return nola_text::tx(T::steam_why_not_nola, l);
     case s2r::steam::ENTER_NO_HOST:
         return nola_text::tx(T::steam_why_no_host, l);
+    case s2r::steam::ENTER_WIRE_MISMATCH:
+        return nola_text::tx(T::steam_why_wire, l);
     }
     return nola_text::tx(n.why.empty() ? T::steam_why_error : T::steam_why_unknown, l);
 }
@@ -97,6 +99,8 @@ inline std::string text(const s2r::SteamNote &n, nola_text::Lang l, bool dev)
         return fill(t(T::steam_fail), n, why(l, n));
     case K::unavailable:
         return t(T::steam_unavailable);
+    case K::wire_mismatch:
+        return t(T::wire_mismatch);
     case K::joined:
     case K::none:
         return {};

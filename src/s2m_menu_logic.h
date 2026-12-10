@@ -220,4 +220,9 @@ inline Pick choose(const std::vector<s2r::disc::Host> &v, const std::vector<std:
     p.why = p.i < 0 ? Why::full : Why::ok;
     return p;
 }
+// A local leave (PeerMirror::on_local_end: left && local) is not the Host leaving; only a remote left counts.
+inline bool host_lost(bool x0Active, bool peerLeft, bool peerLocal, bool steamHostLeft)
+{
+    return !x0Active || (peerLeft && !peerLocal) || steamHostLeft;
+}
 } // namespace nola

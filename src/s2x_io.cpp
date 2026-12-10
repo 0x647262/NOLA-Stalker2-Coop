@@ -3,12 +3,15 @@
 #include <algorithm>
 #include "s2x_fr.h"
 #include "nola_diag.h"
+#include "nola_hash.h"
 #include "nola_utf.h"
+#include "nola_zlib.h"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <unordered_set>
 #include <utility>
@@ -17,6 +20,17 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+
+namespace
+{
+using OodleDecFn = bool (*)(const void *src, size_t srcLen, void *dst, size_t rawLen);
+constinit std::atomic<OodleDecFn> g_oodleDec{nullptr};
+} // namespace
+
+extern "C" void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen))
+{
+    g_oodleDec.store(fn, std::memory_order_release);
+}
 
 namespace x0
 {
@@ -541,11 +555,19 @@ std::vector<std::string> data_res_names()
 
 namespace
 {
+struct PakNolaOverlay
+{
+    std::string mod_name;
+    std::string file_low;
+    std::string text;
+};
+
 struct OverlaySnap
 {
     std::string pak_sig;
     bool pack_hit = false;
     std::wstring pack_dir;
+    std::vector<PakNolaOverlay> pak_overlays;
     std::vector<std::pair<std::string, std::wstring>> mod_dirs;
 };
 
@@ -614,8 +636,585 @@ std::wstring detect_mods_pak_dir(const std::wstring &mod_file)
     return {};
 }
 
-void scan_pak_entries(const std::wstring &dir, const std::string &rel_prefix, std::vector<overlay::PakEntry> &out,
-                      int depth)
+struct ScannedPak
+{
+    overlay::PakEntry entry;
+    std::wstring full_path;
+};
+
+constexpr uint64_t kPakFullHashLimit = 16ull * 1024ull * 1024ull;
+constexpr uint64_t kPakSampleBytes = 64ull * 1024ull;
+constexpr size_t kMaxPakNolaEntryBytes = 4u * 1024u * 1024ull;
+constexpr size_t kMaxPakMetaBytes = 64u * 1024u * 1024u;
+
+struct UniqueFileHandle
+{
+    HANDLE h = INVALID_HANDLE_VALUE;
+    ~UniqueFileHandle()
+    {
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+    }
+};
+
+bool read_file_slice(HANDLE fh, uint64_t off, void *dst, size_t len)
+{
+    if (len == 0)
+        return true;
+    LARGE_INTEGER li{};
+    li.QuadPart = static_cast<LONGLONG>(off);
+    if (!SetFilePointerEx(fh, li, nullptr, FILE_BEGIN))
+        return false;
+    auto *p = static_cast<uint8_t *>(dst);
+    size_t got = 0;
+    while (got < len)
+    {
+        DWORD want = static_cast<DWORD>(std::min<size_t>(len - got, 1024u * 1024u));
+        DWORD nread = 0;
+        if (!ReadFile(fh, p + got, want, &nread, nullptr) || nread == 0)
+            return false;
+        got += nread;
+    }
+    return true;
+}
+
+bool hash_file_span(HANDLE fh, uint64_t off, uint64_t len, ::nola::hash::Xxh64 &h)
+{
+    LARGE_INTEGER li{};
+    li.QuadPart = static_cast<LONGLONG>(off);
+    if (!SetFilePointerEx(fh, li, nullptr, FILE_BEGIN))
+        return false;
+    std::vector<uint8_t> buf(static_cast<size_t>(std::min<uint64_t>(len, kPakSampleBytes)));
+    uint64_t rem = len;
+    while (rem > 0)
+    {
+        DWORD want = static_cast<DWORD>(std::min<uint64_t>(rem, buf.size()));
+        DWORD nread = 0;
+        if (!ReadFile(fh, buf.data(), want, &nread, nullptr) || nread == 0)
+            return false;
+        h.update(buf.data(), nread);
+        rem -= nread;
+    }
+    return true;
+}
+
+uint64_t compute_pak_content_xxh64(const std::wstring &path, uint64_t sz)
+{
+    if (sz == 0)
+        return ::nola::hash::xxh64(nullptr, 0, 0);
+    UniqueFileHandle f{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (f.h == INVALID_HANDLE_VALUE)
+        return 0;
+    ::nola::hash::Xxh64 h(0);
+    bool ok = false;
+    if (sz <= kPakFullHashLimit)
+    {
+        ok = hash_file_span(f.h, 0, sz, h);
+    }
+    else
+    {
+        const uint64_t mid = (sz / 2) - (kPakSampleBytes / 2);
+        const uint64_t tail = sz - kPakSampleBytes;
+        ok = hash_file_span(f.h, 0, kPakSampleBytes, h) && hash_file_span(f.h, mid, kPakSampleBytes, h) &&
+             hash_file_span(f.h, tail, kPakSampleBytes, h);
+    }
+    return ok ? h.digest() : 0;
+}
+
+struct BufR
+{
+    const uint8_t *p = nullptr;
+    size_t n = 0;
+    size_t pos = 0;
+
+    bool has(size_t k) const
+    {
+        return pos <= n && k <= n - pos;
+    }
+    bool skip(size_t k)
+    {
+        if (!has(k))
+            return false;
+        pos += k;
+        return true;
+    }
+    bool u8(uint8_t &v)
+    {
+        if (!has(1))
+            return false;
+        v = p[pos++];
+        return true;
+    }
+    bool u32(uint32_t &v)
+    {
+        if (!has(4))
+            return false;
+        std::memcpy(&v, p + pos, 4);
+        pos += 4;
+        return true;
+    }
+    bool i32(int32_t &v)
+    {
+        if (!has(4))
+            return false;
+        std::memcpy(&v, p + pos, 4);
+        pos += 4;
+        return true;
+    }
+    bool u64(uint64_t &v)
+    {
+        if (!has(8))
+            return false;
+        std::memcpy(&v, p + pos, 8);
+        pos += 8;
+        return true;
+    }
+    bool i64(int64_t &v)
+    {
+        if (!has(8))
+            return false;
+        std::memcpy(&v, p + pos, 8);
+        pos += 8;
+        return true;
+    }
+    bool fstring(std::string &out)
+    {
+        out.clear();
+        int32_t len = 0;
+        if (!i32(len))
+            return false;
+        if (len == 0)
+            return true;
+        if (len > 0)
+        {
+            const size_t nbytes = static_cast<size_t>(len);
+            if (nbytes > 1024u * 1024u || !has(nbytes))
+                return false;
+            size_t copy_n = (p[pos + nbytes - 1] == 0) ? (nbytes - 1) : nbytes;
+            out.assign(reinterpret_cast<const char *>(p + pos), copy_n);
+            pos += nbytes;
+            return true;
+        }
+        const int64_t wcount64 = -static_cast<int64_t>(len);
+        if (wcount64 <= 0 || wcount64 > 512LL * 1024)
+            return false;
+        const size_t wcount = static_cast<size_t>(wcount64);
+        if (!has(wcount * 2))
+            return false;
+        std::wstring ws(wcount, L'\0');
+        std::memcpy(ws.data(), p + pos, wcount * 2);
+        pos += wcount * 2;
+        while (!ws.empty() && ws.back() == L'\0')
+            ws.pop_back();
+        out = w2u(ws);
+        return true;
+    }
+};
+
+struct PakInfoParsed
+{
+    uint32_t version = 0;
+    uint64_t index_off = 0;
+    uint64_t index_size = 0;
+    uint64_t footer_off = 0;
+    bool method_u8 = false;
+    std::vector<std::string> comp_methods;
+};
+
+bool parse_pak_info(HANDLE fh, uint64_t fsize, PakInfoParsed &out)
+{
+    if (fsize < 44)
+        return false;
+    const size_t tail_sz = static_cast<size_t>(std::min<uint64_t>(fsize, 256));
+    std::vector<uint8_t> tail(tail_sz);
+    if (!read_file_slice(fh, fsize - tail_sz, tail.data(), tail_sz))
+        return false;
+
+    struct Spec
+    {
+        uint64_t total_size;
+        bool has_guid;
+        bool has_enc;
+        uint64_t frozen_bytes;
+        int comp_slots;
+        uint32_t min_ver;
+        uint32_t max_ver;
+    };
+    static constexpr Spec kSpecs[] = {
+        {221, true, true, 0, 5, 8, 11}, {189, true, true, 0, 4, 8, 8}, {222, true, true, 1, 5, 9, 9},
+        {190, true, true, 1, 4, 9, 9},  {61, true, true, 0, 0, 7, 7},  {45, false, true, 0, 0, 4, 6},
+        {44, false, false, 0, 0, 3, 3},
+    };
+
+    for (const auto &sp : kSpecs)
+    {
+        if (fsize < sp.total_size)
+            continue;
+        BufR r{tail.data(), tail.size(), tail.size() - static_cast<size_t>(sp.total_size)};
+        if (sp.has_guid && !r.skip(16))
+            continue;
+        uint8_t enc_idx = 0;
+        if (sp.has_enc && !r.u8(enc_idx))
+            continue;
+        uint32_t magic = 0, ver = 0;
+        int64_t ioff = 0, isz = 0;
+        if (!r.u32(magic) || magic != 0x5A6F12E1u)
+            continue;
+        if (!r.u32(ver) || ver < sp.min_ver || ver > sp.max_ver)
+            continue;
+        if (!r.i64(ioff) || !r.i64(isz))
+            continue;
+        if (!r.skip(20 + static_cast<size_t>(sp.frozen_bytes)))
+            continue;
+        if (enc_idx != 0)
+            return false;
+        if (ioff < 0 || isz <= 0 || static_cast<uint64_t>(isz) > kMaxPakMetaBytes)
+            continue;
+        const uint64_t data_end = fsize - sp.total_size;
+        if (static_cast<uint64_t>(ioff) > data_end ||
+            static_cast<uint64_t>(isz) > data_end - static_cast<uint64_t>(ioff))
+            continue;
+
+        out.version = ver;
+        out.index_off = static_cast<uint64_t>(ioff);
+        out.index_size = static_cast<uint64_t>(isz);
+        out.footer_off = data_end;
+        out.method_u8 = (ver == 8 && sp.comp_slots == 4);
+        out.comp_methods.clear();
+        for (int s = 0; s < sp.comp_slots; ++s)
+        {
+            if (!r.has(32))
+                return false;
+            const char *cp = reinterpret_cast<const char *>(r.p + r.pos);
+            size_t len = 0;
+            while (len < 32 && cp[len] != '\0')
+                ++len;
+            out.comp_methods.push_back(overlay::ascii_lower(std::string_view(cp, len)));
+            r.skip(32);
+        }
+        return true;
+    }
+    return false;
+}
+
+std::string pak_method_name(const PakInfoParsed &info, uint32_t method_idx)
+{
+    if (method_idx == 0)
+        return {};
+    if (info.version < 8)
+    {
+        if (method_idx == 1)
+            return "zlib";
+        if (method_idx == 2)
+            return "gzip";
+        return "custom";
+    }
+    if (method_idx - 1 < info.comp_methods.size())
+        return info.comp_methods[method_idx - 1];
+    return {};
+}
+
+bool decompress_pak_blocks(HANDLE fh, uint64_t data_limit, uint64_t block_base_off,
+                           const std::vector<std::pair<int64_t, int64_t>> &blocks, uint64_t uncomp_sz, uint32_t blk_sz,
+                           const std::string &method_low, std::string &out_text)
+{
+    if (uncomp_sz == 0 || uncomp_sz > kMaxPakNolaEntryBytes || blocks.empty())
+        return false;
+    out_text.assign(static_cast<size_t>(uncomp_sz), '\0');
+    uint64_t rem = uncomp_sz;
+    size_t out_pos = 0;
+    std::vector<uint8_t> comp_buf;
+    for (size_t i = 0; i < blocks.size(); ++i)
+    {
+        const int64_t bstart = blocks[i].first;
+        const int64_t bend = blocks[i].second;
+        if (bstart < 0 || bend <= bstart)
+            return false;
+        const uint64_t abs_s = block_base_off + static_cast<uint64_t>(bstart);
+        const uint64_t abs_e = block_base_off + static_cast<uint64_t>(bend);
+        if (abs_s > data_limit || abs_e > data_limit || abs_e < abs_s)
+            return false;
+        const uint64_t clen = abs_e - abs_s;
+        if (clen == 0 || clen > kMaxPakNolaEntryBytes + 4096)
+            return false;
+        const uint64_t raw_u64 = (blocks.size() == 1 || blk_sz == 0) ? rem : std::min<uint64_t>(blk_sz, rem);
+        if (raw_u64 == 0 || out_pos + raw_u64 > uncomp_sz)
+            return false;
+        const size_t raw_chunk = static_cast<size_t>(raw_u64);
+        comp_buf.resize(static_cast<size_t>(clen));
+        if (!read_file_slice(fh, abs_s, comp_buf.data(), comp_buf.size()))
+            return false;
+
+        if (method_low == "zlib")
+        {
+            if (!::nola::zlib::decompress_block(comp_buf.data(), comp_buf.size(), out_text.data() + out_pos, raw_chunk))
+                return false;
+        }
+        else if (method_low == "oodle")
+        {
+            OodleDecFn dec = g_oodleDec.load(std::memory_order_acquire);
+            if (!dec || !dec(comp_buf.data(), comp_buf.size(), out_text.data() + out_pos, raw_chunk))
+                return false;
+        }
+        else
+        {
+            return false;
+        }
+        out_pos += raw_chunk;
+        rem -= raw_u64;
+    }
+    return rem == 0 && out_pos == static_cast<size_t>(uncomp_sz);
+}
+
+bool read_pak_entry_payload(HANDLE fh, const PakInfoParsed &info, uint64_t entry_off, uint64_t uncomp_sz,
+                            uint32_t method_idx, const std::vector<std::pair<int64_t, int64_t>> *opt_blocks,
+                            uint32_t opt_blk_sz, std::string &out_text)
+{
+    if (uncomp_sz == 0 || uncomp_sz > kMaxPakNolaEntryBytes || entry_off >= info.index_off)
+        return false;
+    if (method_idx == 0)
+    {
+        const uint64_t hdr_sz = info.method_u8 ? 50ull : 53ull;
+        if (hdr_sz > info.index_off - entry_off)
+            return false;
+        const uint64_t payload_off = entry_off + hdr_sz;
+        if (uncomp_sz > info.index_off - payload_off)
+            return false;
+        out_text.assign(static_cast<size_t>(uncomp_sz), '\0');
+        return read_file_slice(fh, payload_off, out_text.data(), static_cast<size_t>(uncomp_sz));
+    }
+
+    const std::string method_low = pak_method_name(info, method_idx);
+    if (method_low != "zlib" && method_low != "oodle")
+        return false;
+
+    if (opt_blocks)
+    {
+        const uint64_t base_off = (info.version >= 5) ? entry_off : 0ull;
+        return decompress_pak_blocks(fh, info.index_off, base_off, *opt_blocks, uncomp_sz, opt_blk_sz, method_low,
+                                     out_text);
+    }
+
+    // V10/V11: read exact inline FPakEntry compression blocks from entry_off + 48.
+    uint8_t fixed_hdr[52]{};
+    if (52ull > info.index_off - entry_off || !read_file_slice(fh, entry_off, fixed_hdr, sizeof(fixed_hdr)))
+        return false;
+    uint32_t inline_nblocks = 0;
+    std::memcpy(&inline_nblocks, fixed_hdr + 48, 4);
+    if (inline_nblocks == 0 || inline_nblocks > 1024)
+        return false;
+    const size_t blk_bytes = static_cast<size_t>(inline_nblocks) * 16u + 5u;
+    if (52ull + blk_bytes > info.index_off - entry_off)
+        return false;
+    std::vector<uint8_t> blk_raw(blk_bytes);
+    if (!read_file_slice(fh, entry_off + 52ull, blk_raw.data(), blk_bytes))
+        return false;
+    BufR br{blk_raw.data(), blk_raw.size(), 0};
+    std::vector<std::pair<int64_t, int64_t>> blocks(inline_nblocks);
+    for (uint32_t i = 0; i < inline_nblocks; ++i)
+    {
+        if (!br.i64(blocks[i].first) || !br.i64(blocks[i].second))
+            return false;
+    }
+    uint8_t inline_flags = 0;
+    uint32_t inline_blk_sz = 0;
+    if (!br.u8(inline_flags) || !br.u32(inline_blk_sz))
+        return false;
+    if ((inline_flags & 3u) != 0)
+        return false;
+    return decompress_pak_blocks(fh, info.index_off, entry_off, blocks, uncomp_sz, inline_blk_sz, method_low, out_text);
+}
+
+void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out)
+{
+    UniqueFileHandle f{CreateFileW(pak_path.c_str(), GENERIC_READ,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (f.h == INVALID_HANDLE_VALUE)
+        return;
+    LARGE_INTEGER fsz_li{};
+    if (!GetFileSizeEx(f.h, &fsz_li) || fsz_li.QuadPart < 44)
+        return;
+    const uint64_t fsize = static_cast<uint64_t>(fsz_li.QuadPart);
+
+    PakInfoParsed info;
+    if (!parse_pak_info(f.h, fsize, info))
+        return;
+
+    std::vector<uint8_t> idx(static_cast<size_t>(info.index_size));
+    if (!read_file_slice(f.h, info.index_off, idx.data(), idx.size()))
+        return;
+
+    BufR ir{idx.data(), idx.size(), 0};
+    std::string mount_point;
+    int32_t record_count = 0;
+    if (!ir.fstring(mount_point) || !ir.i32(record_count) || record_count < 0)
+        return;
+
+    struct PendingItem
+    {
+        std::string mod_name;
+        std::string file_low;
+        std::string text;
+    };
+    std::vector<PendingItem> found;
+
+    if (info.version >= 10)
+    {
+        if (!ir.skip(8)) // PathHashSeed
+            return;
+        int32_t has_phi = 0;
+        if (!ir.i32(has_phi))
+            return;
+        if (has_phi && !ir.skip(16 + 20))
+            return;
+        int32_t has_pdi = 0;
+        int64_t pdi_off = 0, pdi_sz = 0;
+        if (!ir.i32(has_pdi) || !has_pdi || !ir.i64(pdi_off) || !ir.i64(pdi_sz) || !ir.skip(20))
+            return;
+        if (pdi_off < 0 || pdi_sz <= 0 || static_cast<uint64_t>(pdi_sz) > kMaxPakMetaBytes ||
+            static_cast<uint64_t>(pdi_off) > info.footer_off ||
+            static_cast<uint64_t>(pdi_sz) > info.footer_off - static_cast<uint64_t>(pdi_off))
+            return;
+        int32_t enc_sz = 0;
+        if (!ir.i32(enc_sz) || enc_sz < 0 || !ir.has(static_cast<size_t>(enc_sz)))
+            return;
+        const uint8_t *enc_ptr = ir.p + ir.pos;
+        const size_t enc_len = static_cast<size_t>(enc_sz);
+
+        std::vector<uint8_t> pdi(static_cast<size_t>(pdi_sz));
+        if (!read_file_slice(f.h, static_cast<uint64_t>(pdi_off), pdi.data(), pdi.size()))
+            return;
+        BufR pr{pdi.data(), pdi.size(), 0};
+        int32_t num_dirs = 0;
+        if (!pr.i32(num_dirs) || num_dirs < 0)
+            return;
+        for (int32_t d = 0; d < num_dirs; ++d)
+        {
+            std::string dir_name;
+            int32_t num_files = 0;
+            if (!pr.fstring(dir_name) || !pr.i32(num_files) || num_files < 0)
+                return;
+            for (int32_t fi = 0; fi < num_files; ++fi)
+            {
+                std::string fname;
+                int32_t enc_off = 0;
+                if (!pr.fstring(fname) || !pr.i32(enc_off))
+                    return;
+                std::string full_entry = dir_name;
+                if (!full_entry.empty() && full_entry.back() != '/' && full_entry.back() != '\\')
+                    full_entry.push_back('/');
+                full_entry += fname;
+                std::string mod_name, file_out;
+                if (!overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
+                    continue;
+                if (enc_off < 0 || static_cast<size_t>(enc_off) >= enc_len)
+                    continue;
+                BufR er{enc_ptr, enc_len, static_cast<size_t>(enc_off)};
+                uint32_t flags = 0;
+                if (!er.u32(flags))
+                    continue;
+                const bool bOffset32 = (flags & 0x80000000u) != 0;
+                const bool bUncomp32 = (flags & 0x40000000u) != 0;
+                const uint32_t method_idx = (flags >> 23) & 0x3Fu;
+                const bool bEncrypted = ((flags >> 22) & 1u) != 0;
+                if (bEncrypted)
+                    continue;
+                uint64_t entry_off = 0, uncomp_sz = 0;
+                if (bOffset32)
+                {
+                    uint32_t v = 0;
+                    if (!er.u32(v))
+                        continue;
+                    entry_off = v;
+                }
+                else if (!er.u64(entry_off))
+                {
+                    continue;
+                }
+                if (bUncomp32)
+                {
+                    uint32_t v = 0;
+                    if (!er.u32(v))
+                        continue;
+                    uncomp_sz = v;
+                }
+                else if (!er.u64(uncomp_sz))
+                {
+                    continue;
+                }
+                std::string text;
+                if (read_pak_entry_payload(f.h, info, entry_off, uncomp_sz, method_idx, nullptr, 0, text))
+                    found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+            }
+        }
+    }
+    else
+    {
+        for (int32_t i = 0; i < record_count; ++i)
+        {
+            std::string entry_path;
+            int64_t entry_off = 0, comp_sz = 0, uncomp_sz = 0;
+            uint32_t method_idx = 0;
+            if (!ir.fstring(entry_path) || !ir.i64(entry_off) || !ir.i64(comp_sz) || !ir.i64(uncomp_sz))
+                return;
+            if (info.method_u8)
+            {
+                uint8_t m8 = 0;
+                if (!ir.u8(m8))
+                    return;
+                method_idx = m8;
+            }
+            else if (!ir.u32(method_idx))
+            {
+                return;
+            }
+            (void)comp_sz;
+            if (!ir.skip(20)) // Hash
+                return;
+            std::vector<std::pair<int64_t, int64_t>> blocks;
+            if (method_idx != 0)
+            {
+                uint32_t nblk = 0;
+                if (!ir.u32(nblk) || nblk > 65536)
+                    return;
+                blocks.resize(nblk);
+                for (uint32_t b = 0; b < nblk; ++b)
+                {
+                    if (!ir.i64(blocks[b].first) || !ir.i64(blocks[b].second))
+                        return;
+                }
+            }
+            uint8_t flags = 0;
+            uint32_t blk_sz = 0;
+            if (!ir.u8(flags) || !ir.u32(blk_sz))
+                return;
+            if ((flags & 3u) != 0 || entry_off < 0 || uncomp_sz <= 0)
+                continue;
+            std::string mod_name, file_out;
+            if (!overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
+                continue;
+            std::string text;
+            const auto *blk_ptr = method_idx != 0 ? &blocks : nullptr;
+            if (read_pak_entry_payload(f.h, info, static_cast<uint64_t>(entry_off), static_cast<uint64_t>(uncomp_sz),
+                                       method_idx, blk_ptr, blk_sz, text))
+                found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+        }
+    }
+
+    std::sort(found.begin(), found.end(), [](const PendingItem &a, const PendingItem &b) {
+        std::string am = overlay::ascii_lower(a.mod_name);
+        std::string bm = overlay::ascii_lower(b.mod_name);
+        if (am != bm)
+            return am < bm;
+        return a.file_low < b.file_low;
+    });
+    for (auto &item : found)
+        out.push_back({std::move(item.mod_name), std::move(item.file_low), std::move(item.text)});
+}
+
+void scan_pak_entries(const std::wstring &dir, const std::string &rel_prefix, std::vector<ScannedPak> &out, int depth)
 {
     if (depth > 16 || dir.empty())
         return;
@@ -632,15 +1231,17 @@ void scan_pak_entries(const std::wstring &dir, const std::string &rel_prefix, st
             continue;
         std::string nm_u8 = w2u(nm);
         std::string rel = rel_prefix.empty() ? nm_u8 : (rel_prefix + "/" + nm_u8);
+        std::wstring full = dir + L"\\" + nm;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
-            scan_pak_entries(dir + L"\\" + nm, rel, out, depth + 1);
+            scan_pak_entries(full, rel, out, depth + 1);
             continue;
         }
         if (overlay::is_pak_ext(overlay::ascii_lower(nm_u8)))
         {
             uint64_t sz = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | static_cast<uint64_t>(fd.nFileSizeLow);
-            out.push_back({std::move(rel), sz});
+            uint64_t chash = compute_pak_content_xxh64(full, sz);
+            out.push_back({{std::move(rel), sz, chash}, std::move(full)});
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -693,11 +1294,25 @@ OverlaySnap overlay_snapshot()
                 mod_dir = detect_mod_dir(mf);
                 mods_pak_dir = detect_mods_pak_dir(mf);
             }
-            std::vector<overlay::PakEntry> paks;
+            std::vector<ScannedPak> scanned;
             if (!mods_pak_dir.empty() && dir_ok(mods_pak_dir))
-                scan_pak_entries(mods_pak_dir, {}, paks, 0);
+                scan_pak_entries(mods_pak_dir, {}, scanned, 0);
+            std::vector<overlay::PakEntry> paks;
+            paks.reserve(scanned.size());
+            for (const auto &sp : scanned)
+                paks.push_back(sp.entry);
             OverlaySnap s;
             s.pak_sig = overlay::compute_pak_sig(paks);
+            std::sort(scanned.begin(), scanned.end(), [](const ScannedPak &a, const ScannedPak &b) {
+                return overlay::pak_mount_less(a.entry.relpath, b.entry.relpath);
+            });
+            for (const auto &sp : scanned)
+            {
+                std::string rel_low = overlay::normalize_relpath(sp.entry.relpath);
+                if (!overlay::is_pak_ext(rel_low) || overlay::is_nola_self_pak(rel_low))
+                    continue;
+                extract_pak_nola_files(sp.full_path, s.pak_overlays);
+            }
             if (!mod_dir.empty() && s.pak_sig != "vanilla")
             {
                 std::wstring pd = mod_dir + L"\\pack_data\\" + u2w(s.pak_sig);
@@ -716,8 +1331,8 @@ OverlaySnap overlay_snapshot()
         snap = st.snap;
     }
     if (do_log)
-        x0::logf("io.overlay pak_sig=%s pack_hit=%d mods=%zu", snap.pak_sig.c_str(), snap.pack_hit ? 1 : 0,
-                 snap.mod_dirs.size());
+        x0::logf("io.overlay pak_sig=%s pack_hit=%d pak_nola=%zu mods=%zu", snap.pak_sig.c_str(), snap.pack_hit ? 1 : 0,
+                 snap.pak_overlays.size(), snap.mod_dirs.size());
     return snap;
 }
 } // namespace
@@ -1168,6 +1783,21 @@ bool data(std::string_view name, std::string &out)
 
     auto snap = in::overlay_snapshot();
     std::wstring wname = in::u2w(name);
+    const std::string low_name = overlay::ascii_lower(name);
+
+    // Layer 3a (in-pak NOLA/<Mod>/<file>, UE5 mount order)
+    for (const auto &pe : snap.pak_overlays)
+    {
+        if (pe.file_low == low_name && !pe.text.empty())
+        {
+            std::string merged;
+            if (overlay::apply_overlay(name, has ? std::string_view(cur) : std::string_view(), pe.text, merged))
+            {
+                cur = std::move(merged);
+                has = true;
+            }
+        }
+    }
 
     // Layer 2 (whole-modpack snapshot): <ModDir>\pack_data\<pak_sig>\<name>
     if (snap.pack_hit)
@@ -1180,7 +1810,7 @@ bool data(std::string_view name, std::string &out)
         }
     }
 
-    // Layer 3 (stackable mod-author compat patches): <ModDir>\mod_data\<ModName>\<name>
+    // Layer 3b (stackable mod-author compat patches): <ModDir>\mod_data\<ModName>\<name>
     for (const auto &md : snap.mod_dirs)
     {
         std::string patch_txt;

@@ -14,9 +14,9 @@
 3. Start the game. NOLA automatically creates its per-user state and settings folder at `%LOCALAPPDATA%\Stalker2\Saved\NOLA\` on first launch (and migrates any legacy `C:\nola_bridge\` files automatically).
 
 **Quick start**
-1. Start the game. With drop-in hosting on by default (`hostdefault=1`, `hostcoopsave=0`, `steaminvite=0`), your normal save is ready to host as soon as you load in, and the main menu adds **Join co-op** (set `hostdefault=0` if you prefer the separate **Host co-op** menu entry).
+1. Start the game. With drop-in hosting on by default (`hostdefault=1`, `steaminvite=0`), co-op saves stay isolated in `SaveGamesNOLA\` (`coopsaves=1`, `coopsavedir=SaveGamesNOLA`) on both host and joiners, your game is ready to host as soon as you load in, and the main menu adds **Join co-op** (set `hostdefault=0` if you prefer the separate **Host co-op** menu entry).
 2. **Host:** load any world (Continue, Load or New Game). Your session is ready in the background — press **Home** whenever you want to open the Steam invite overlay (or let friends click Join Game in Steam).
-3. **Joiners:** pick **Join co-op** in the main menu (or accept a Steam invite). For direct LAN/IP, run `nola join <ip[:port]>`, `nola scan`, or `nola peers add <ip>` in the UE4SS console.
+3. **Joiners:** pick **Join co-op** in the main menu (or accept a Steam invite). For direct LAN/IP, run `nola join <ip[:port]>`, `nola peer scan`, or `nola peer add <ip>` in the UE4SS console (`nola peer reconnect` recovers/rejoins a stalled session).
 4. **Playing solo:** just play normally without inviting anyone.
 
 **Playing with other mods**

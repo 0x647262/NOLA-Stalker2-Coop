@@ -10,13 +10,15 @@ JOBS = [
     (["cmd.exe", "/c", "build_test.bat"], None),
     (["cmd.exe", "/c", "build_views.bat"], None),
     (["cmd.exe", "/c", "build_wdwatch.bat"], None),
-    (["cmd.exe", "/c", "build_yaw.bat"], [os.path.join("out", "test_yaw.exe")]),
+    (["cmd.exe", "/c", "build_yaw.bat"], [os.path.join(HERE, "out", "test_yaw.exe")]),
     (["cmd.exe", "/c", "build_adapter.bat"], None),
-    (["cmd.exe", "/c", "build_pend.bat"], [os.path.join("out", "test_pend.exe")]),
-    (["cmd.exe", "/c", "build_wsock.bat"], [os.path.join("out", "test_wsock.exe")]),
-    (["cmd.exe", "/c", "build_ro.bat"], [os.path.join("out", "test_ro.exe")]),
-    (["cmd.exe", "/c", "build_cgcmc.bat"], [os.path.join("out", "test_cgcmc.exe")]),
-    (["cmd.exe", "/c", "build_avbones.bat"], [os.path.join("out", "test_avbones.exe")]),
+    (["cmd.exe", "/c", "build_pend.bat"], [os.path.join(HERE, "out", "test_pend.exe")]),
+    (["cmd.exe", "/c", "build_wsock.bat"], [os.path.join(HERE, "out", "test_wsock.exe")]),
+    (["cmd.exe", "/c", "build_ro.bat"], [os.path.join(HERE, "out", "test_ro.exe")]),
+    (["cmd.exe", "/c", "build_cgcmc.bat"], [os.path.join(HERE, "out", "test_cgcmc.exe")]),
+    (["cmd.exe", "/c", "build_avbones.bat"], [os.path.join(HERE, "out", "test_avbones.exe")]),
+    (["cmd.exe", "/c", "build_tgthb.bat"], [os.path.join(HERE, "out", "test_tgthb.exe")]),
+    (["cmd.exe", "/c", "build_r7b.bat"], None),
 ]
 
 

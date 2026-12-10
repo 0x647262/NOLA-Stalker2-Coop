@@ -61,7 +61,13 @@ def build(gd, loot_path):
         if not mesh:
             continue
         max_stack = str(m.get("MaxStackCount") or "1")
-        rows.append((sid, mesh, max_stack, kind))
+        bp_name = (
+            s2cfg.asset_name(m.get("Blueprint") or "")
+            if (kind == "Artifact" or m.get("Blueprint"))
+            else ""
+        )
+        bp = (bp_name + "_C") if bp_name else ""
+        rows.append((sid, mesh, max_stack, kind, bp))
     rows.sort()
     return rows
 
@@ -76,7 +82,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     rows = build(a.gamedata, a.loot)
-    txt = "sid\tmesh\tmax_stack\tkind\n" + "".join("\t".join(r) + "\n" for r in rows)
+    txt = "sid\tmesh\tmax_stack\tkind\tbp\n" + "".join("\t".join(r) + "\n" for r in rows)
     rc = s2cfg.write_or_check(a.out, txt, a.check)
     if not a.check and rc == 0:
         print("%s: %d rows" % (a.out, len(rows)))

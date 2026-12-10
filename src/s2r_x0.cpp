@@ -7,10 +7,13 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "nola_diag.h"
+#include "nola_hash.h"
 #include "s2x_fr.h"
+#include "s2x_hot_logic.h"
 #include "s2n_join_api.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -22,11 +25,23 @@ extern "C"
     void s2r_x0_no_void()
     {
     }
+    void s2r_x0_no_ptr(void *)
+    {
+    }
+    bool s2r_x0_no_lanes_probe(int)
+    {
+        return false;
+    }
     void s2m_menu_shutdown();
+    void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
+    void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_menu_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_wshot_unroot_all=s2r_x0_no_void")
+#pragma comment(linker, "/alternatename:s2m_save_host_session_end=s2r_x0_no_void")
+#pragma comment(linker, "/alternatename:s2x_bridge_set_net_probe=s2r_x0_no_ptr")
+#pragma comment(linker, "/alternatename:s2x_bridge_set_lanes_probe=s2r_x0_no_ptr")
 
 namespace s2r
 {
@@ -57,6 +72,8 @@ const char *session_mode_name(SessionMode m)
 std::mutex g_mu;
 Net *g_net = nullptr;
 uint64_t g_seq = 0;
+uint64_t g_peek_seq = 0;
+std::string g_peek_cache;
 uint64_t g_vseq[proto::MAXV] = {};
 bool g_hooked = false;
 SessionMode g_mode = SessionMode::Off;
@@ -68,10 +85,42 @@ double g_pstart = 0;
 bool g_ptick = false;
 long long g_pticks = 0;
 const char *g_pwhy = "-";
+uint32_t g_hotEpoch = 0;
+bool g_hotRetry = false;
+std::string g_wireVer;
+int g_wireChk = 1;
+
+bool bridge_net_probe(int view, double *last_rx_age, bool *sx_busy)
+{
+    Stats st;
+    if (!x0_stats(st) || view < 0 || view >= proto::MAXV)
+        return false;
+    if (last_rx_age)
+        *last_rx_age = st.view_last_rx_age[view];
+    if (sx_busy)
+        *sx_busy = st.sx_busy;
+    return true;
+}
+
+bool bridge_lanes_probe(int view)
+{
+    Stats st;
+    if (!x0_stats(st) || view < 0 || view >= proto::MAXV)
+        return false;
+    return st.view_peer_lanes[view];
+}
+
+void refresh_wire_cfg()
+{
+    g_wireVer = nola::hash::self_build_id(x0::fs("build_md5", ""));
+    g_wireChk = static_cast<int>(x0::fi("wirechk", 1));
+    steam_set_wire(g_wireVer, g_wireChk);
+}
 
 bool menu_on()
 {
-    return x0::fi("joinmenu", 1) == 1;
+    static const x0::Flag f_joinmenu{"joinmenu", int64_t{1}};
+    return f_joinmenu.i() == 1;
 }
 
 std::string host_name()
@@ -160,12 +209,13 @@ void x0_pre_exit()
     s2n_join_shutdown();
     s2m_menu_shutdown();
     s2m_wshot_unroot_all();
-    if (x0::fi("peerbye", 1) == 1)
+    static const x0::Flag f_peerbye{"peerbye", int64_t{1}}, f_steamexitstop{"steamexitstop", int64_t{1}};
+    if (f_peerbye.i() == 1)
     {
         bool ok = x0_bye(kByeShutdownMs);
         x0::logf("net.preexit ok=%d act=bye", ok ? 1 : 0);
     }
-    if (x0::fi("steamexitstop", 1) != 1)
+    if (f_steamexitstop.i() != 1)
         return;
     double t = clock_s();
     int r = steam_stop_exit();
@@ -185,8 +235,13 @@ Config x0_config_role(bool host)
 {
     Config c;
     c.role = host ? "host" : "client";
-    int64_t l = x0::fi("netlisten", 0);
-    int64_t p = x0::fi("netpeerport", 0);
+    static const x0::Flag f_netlisten{"netlisten", int64_t{0}}, f_netpeerport{"netpeerport", int64_t{0}},
+        f_netdx{"netdx", 0.0}, f_netloss{"netloss", 0.0}, f_netrecord{"netrecord", int64_t{0}},
+        f_netloop{"netloop", int64_t{2}}, f_netfiles{"netfiles", int64_t{0}}, f_maxclients{"maxclients", int64_t{4}},
+        f_netlocal{"netlocal", int64_t{0}}, f_netbin{"netbin", int64_t{1}}, f_peersilent{"peersilent", 5.0},
+        f_peerleft{"peerleft", 60.0};
+    int64_t l = f_netlisten.i();
+    int64_t p = f_netpeerport.i();
     c.listen = (int)(l > 0 ? l : (host ? 7779 : 7778));
     c.peer_port = (int)(p > 0 ? p : (host ? 7778 : 7779));
     auto ps = nola::peers(x0::fs("netpeer", "127.0.0.1"));
@@ -198,17 +253,17 @@ Config x0_config_role(bool host)
     }
     c.disc_name = host_name();
     c.dir = x0::bridge_dir();
-    c.dx = x0::fd("netdx", 0);
-    c.loss = x0::fd("netloss", 0);
-    if (x0::fi("netrecord", 0) == 1)
+    c.dx = f_netdx.d();
+    c.loss = f_netloss.d();
+    if (f_netrecord.i() == 1)
         c.record = x0::bridge_file(L"relay_record.txt");
-    int64_t lp = x0::fi("netloop", 2);
+    int64_t lp = f_netloop.i();
     c.loop_ms = (int)(lp >= 1 && lp <= 1000 ? lp : 2);
-    c.files = x0::fi("netfiles", 0) == 1;
-    int64_t mc = x0::fi("maxclients", 4);
+    c.files = f_netfiles.i() == 1;
+    int64_t mc = f_maxclients.i();
     c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
-    c.local_only = x0::fi("netlocal", 0) == 1;
-    c.netbin = x0::fi("netbin", 1) == 1;
+    c.local_only = f_netlocal.i() == 1;
+    c.netbin = f_netbin.i() == 1;
     if (g_mode == SessionMode::Host && c.maxclients <= 1)
     {
         std::string sh;
@@ -219,14 +274,23 @@ Config x0_config_role(bool host)
             c.peer_port = sp;
         }
     }
-    c.slot_silent = x0::fd("peersilent", 5);
-    c.slot_left = x0::fd("peerleft", 60);
-    if (c.maxclients > 1)
+    c.slot_silent = f_peersilent.d();
+    c.slot_left = f_peerleft.d();
+    c.wire_ver = g_wireVer.empty() ? nola::hash::self_build_id(x0::fs("build_md5", "")) : g_wireVer;
+    c.wire_chk = static_cast<int>(x0::fi("wirechk", 1));
+    c.hot_epoch = g_hotEpoch;
+    c.hot_retry = g_hotRetry;
+    c.proxy_active = steam_proxy_active();
+    c.sx_wan_kbps = static_cast<int>(std::clamp<int64_t>(x0::fi("sxwankbps", 256), 8, 100000));
     {
         std::string t;
         if (x0::data("mc_tags.tsv", t))
-            c.relay_tags = relay_tags_d1(t);
-        else
+        {
+            c.tag_lanes = tag_lanes_d1(t);
+            if (c.maxclients > 1)
+                c.relay_tags = relay_tags_d1(t);
+        }
+        else if (c.maxclients > 1)
             x0::log(x0::LogLevel::Warn, "net.hub ok=0 why=mc_tags_missing");
     }
     return c;
@@ -246,9 +310,12 @@ bool x0_start()
     std::lock_guard<std::mutex> g(g_mu);
     Net &n = net();
     g_seq = 0;
+    g_peek_seq = 0;
+    g_peek_cache.clear();
     for (auto &q : g_vseq)
         q = 0;
-    if (!x0::fon("cpp_net"))
+    static const x0::Flag f_cpp_net{"cpp_net"};
+    if (!f_cpp_net.on())
     {
         x0::log("net.start ok=0 why=cpp_net_off");
         return false;
@@ -295,7 +362,8 @@ bool x0_active()
 bool x0_mailbox()
 {
     std::lock_guard<std::mutex> g(g_mu);
-    if (x0::fon("cpp_net") && menu_on() && g_mode == SessionMode::Off)
+    static const x0::Flag f_cpp_net{"cpp_net"};
+    if (f_cpp_net.on() && menu_on() && g_mode == SessionMode::Off)
         return true;
     return g_net && g_net->running() && !g_net->config().files;
 }
@@ -312,7 +380,28 @@ bool x0_in(std::string &text)
     std::lock_guard<std::mutex> g(g_mu);
     if (!g_net || !g_net->running())
         return false;
-    return g_net->take_in(text, g_seq);
+    if (!g_net->take_in(text, g_seq))
+        return false;
+    if (g_peek_seq < g_seq)
+    {
+        g_peek_seq = g_seq;
+        g_peek_cache = text;
+    }
+    return true;
+}
+
+bool x0_peek_in(std::string &text)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (!g_peek_cache.empty())
+    {
+        text.swap(g_peek_cache);
+        g_peek_cache.clear();
+        return true;
+    }
+    if (!g_net || !g_net->running())
+        return false;
+    return g_net->peek_in(text, g_peek_seq);
 }
 
 bool x0_bye(int wait_ms)
@@ -402,7 +491,8 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
         return false;
     }
     const SessionMode m = static_cast<SessionMode>(mode);
-    bool rt = x0::fi("menurole", 1) == 1;
+    static const x0::Flag f_menurole{"menurole", int64_t{1}};
+    bool rt = f_menurole.i() == 1;
     if (!rt && m == SessionMode::Host && !x0::is_host())
     {
         why = nola_text::tx(nola_text::T::why_not_host);
@@ -438,14 +528,29 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
     if (was != m)
     {
         x0_stop();
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            if (g_net)
+            {
+                g_net->clear_sx_raw_want();
+                g_net->clear_sx_pending();
+            }
+        }
         x0::coop_session_reset();
     }
+    if (was == SessionMode::Host && m != SessionMode::Host)
+        s2m_save_host_session_end();
     // The Steam link opens its relay port before set_session_role runs below, so pass the
     // session-role listen port explicitly instead of reading the stale boot role.
     const int listen = x0_config_role(m == SessionMode::Host).listen;
     steam_session(mode, peer, port, listen);
     if (m == SessionMode::Off)
     {
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            g_hotRetry = false;
+        }
+        steam_set_hot_retry(false);
         x0_stop();
         if (rt)
             x0::set_session_role("", "coop_end");
@@ -454,6 +559,7 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
         return true;
     }
     x0::ui_session_begin();
+    x0::coop_session_begin();
     if (rt)
         x0::set_session_role(m == SessionMode::Host ? "host" : "client",
                              m == SessionMode::Host ? "coop_host" : "coop_join");
@@ -485,11 +591,24 @@ void x0_stop_relay_keep_steam()
         g_mode = SessionMode::Off;
         g_speer.clear();
         g_sport = 0;
+        g_hotRetry = false;
     }
+    steam_set_hot_retry(false);
     x0_stop();
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        if (g_net)
+        {
+            g_net->clear_sx_raw_want();
+            g_net->clear_sx_pending();
+        }
+    }
     if (was != SessionMode::Off)
         x0::coop_session_reset();
-    if (x0::fi("menurole", 1) == 1)
+    if (was == SessionMode::Host)
+        s2m_save_host_session_end();
+    static const x0::Flag f_menurole{"menurole", int64_t{1}};
+    if (f_menurole.i() == 1)
         x0::set_session_role("", "relay_stop_keep_steam");
     if (!menu_on())
         x0_start();
@@ -527,6 +646,43 @@ void x0_set_netbin(bool on)
         g_net->set_netbin(on);
 }
 
+std::string x0_wire_ver()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    return g_wireVer;
+}
+
+void x0_set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_min, bool proxy_active)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_net && g_net->running())
+        g_net->set_link_metrics_port(local_port, ping_ms, quality_min, proxy_active);
+}
+
+void x0_set_sx_ram_builder(SxBuildFn fn)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    net().set_sx_ram_builder(std::move(fn));
+}
+
+void x0_put_sx_pkg(std::string wid, std::string data, std::string base_hguid)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    net().put_sx_pkg(std::move(wid), std::move(data), std::move(base_hguid));
+}
+
+void x0_set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    net().set_sx_raw_want(std::move(wid), std::move(base_hguid), std::move(on_done));
+}
+
+void x0_clear_sx_raw_want()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    net().clear_sx_raw_want();
+}
+
 bool x0_stats(Stats &out)
 {
     std::lock_guard<std::mutex> g(g_mu);
@@ -555,15 +711,38 @@ void peer_tick()
             return;
         Stats s = g_net->stats();
         cur = g_pidx % ps.size();
-        nxt = nola::peer_pick(ps.size(), cur, clock_s(), g_pstart, s.last_rx, x0::fd("netpeerwait", 20));
+        static const x0::Flag f_netpeerwait{"netpeerwait", 20.0};
+        nxt = nola::peer_pick(ps.size(), cur, clock_s(), g_pstart, s.last_rx, f_netpeerwait.d());
         if (nxt == cur)
             return;
         g_pidx = nxt;
         g_pwhy = "moved";
     }
+    static const x0::Flag f_netpeerwait_log{"netpeerwait", 20.0};
     x0::logf("net.peer act=failover from=%s to=%s wait_s=%.0f idx=%d total=%d", ps[cur].c_str(), ps[nxt].c_str(),
-             x0::fd("netpeerwait", 20), (int)nxt + 1, (int)ps.size());
+             f_netpeerwait_log.d(), (int)nxt + 1, (int)ps.size());
     x0_start();
+}
+
+void x0_set_hot_retry(bool on)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    g_hotRetry = on;
+    if (g_net)
+        g_net->set_hot_retry(on);
+}
+
+void x0_notify_reloading()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_net && g_net->running())
+        g_net->notify_reloading();
+}
+
+uint32_t x0_hot_epoch()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    return g_hotEpoch;
 }
 
 void x0_init()
@@ -571,13 +750,66 @@ void x0_init()
     if (!g_hooked)
     {
         g_hooked = true;
+        s2x_bridge_set_net_probe(&bridge_net_probe);
+        s2x_bridge_set_lanes_probe(&bridge_lanes_probe);
+        x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
+            std::lock_guard<std::mutex> g(g_mu);
+            if (g_mode != SessionMode::Off)
+            {
+                h.active = true;
+                if (h.role.empty())
+                    h.role = g_mode == SessionMode::Host ? "host" : "client";
+            }
+            if (g_mode == SessionMode::Client)
+            {
+                h.ip_peer = g_speer;
+                h.ip_port = g_sport;
+            }
+            if (g_hotEpoch >= h.hot_epoch)
+                h.hot_epoch = g_hotEpoch + 1;
+        });
         for (const char *k : kKeys)
             x0::on_flag(x0::Mod::x0, k, [](const std::string &, const x0::Val &, const x0::Val &) { x0_start(); });
+        for (const char *k : {"wirechk", "build_md5"})
+            x0::on_flag(x0::Mod::x0, k, [](const std::string &, const x0::Val &, const x0::Val &) {
+                refresh_wire_cfg();
+                x0_start();
+            });
         x0::on_flag(x0::Mod::x0, "netbin", [](const std::string &, const x0::Val &, const x0::Val &) {
-            x0_set_netbin(x0::fi("netbin", 1) == 1);
+            static const x0::Flag f_netbin{"netbin", int64_t{1}};
+            x0_set_netbin(f_netbin.i() == 1);
         });
         x0::status(x0::Mod::x0, [] { return x0_status(); });
         pe_install();
+    }
+    {
+        const auto &h = x0::hot::handoff::take();
+        {
+            std::lock_guard<std::mutex> g(g_mu);
+            const uint32_t gen = static_cast<uint32_t>(std::max<long long>(0, x0::hot::logic::cur_gen()));
+            g_hotEpoch = h.hot_epoch > 0 ? h.hot_epoch : gen;
+            if (h.active)
+            {
+                g_mode = h.role == "host"     ? SessionMode::Host
+                         : h.role == "client" ? SessionMode::Client
+                                              : SessionMode::Off;
+                g_speer = g_mode == SessionMode::Client ? h.ip_peer : std::string();
+                g_sport = g_mode == SessionMode::Client ? h.ip_port : 0;
+                g_hotRetry = true;
+            }
+        }
+        refresh_wire_cfg();
+        if (h.active)
+        {
+            if (x0::fi("menurole", 1) == 1 && !h.role.empty())
+                x0::set_session_role(h.role, "hot_handoff");
+            steam_set_hot_retry(true);
+            if (h.steam_lobby != 0)
+                steam_hot_restore(h.steam_lobby, h.role == "host", g_wireVer, g_hotEpoch, g_wireChk);
+            x0::logf("net.hot_restore active=1 role=%s epoch=%u lobby=%llu peer=%s:%d",
+                     h.role.empty() ? "-" : h.role.c_str(), g_hotEpoch, static_cast<unsigned long long>(h.steam_lobby),
+                     h.ip_peer.empty() ? "-" : h.ip_peer.c_str(), h.ip_port);
+        }
     }
     if (!g_ptick)
     {

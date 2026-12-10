@@ -62,6 +62,13 @@ X_OnTriggerExitEvent : struct.begin
 \tEventType = EQuestEventType::OnTriggerExit
 \tTriggerQuestGuid = 22222222222222222222222222222222
 struct.end
+X_OnTriggerExitAction : struct.begin
+\tSID = X_OnTriggerExitAction
+\tQuestSID = X
+\tNodeType = EQuestNodeType::Trigger
+\tTriggerAction = 1
+\tTriggerQuestGuid = 33333333333333333333333333333333
+struct.end
 X_SendSignal_BP_DoorView.UnlockDoorReceiver : struct.begin
 \tSID = X_SendSignal_BP_DoorView.UnlockDoorReceiver
 \tQuestSID = X
@@ -88,6 +95,9 @@ X_SendSignal_Door_ForceClose : struct.begin
 \t\t\t\tstruct.end
 \t\t\t\t[1] : struct.begin
 \t\t\t\t\tSID = X_OnTriggerEnterEvent
+\t\t\t\tstruct.end
+\t\t\t\t[2] : struct.begin
+\t\t\t\t\tSID = X_OnTriggerExitAction
 \t\t\t\tstruct.end
 \t\t\tstruct.end
 \t\tstruct.end
@@ -166,7 +176,7 @@ def t_classify():
 def t_rows():
     nodes = {}
     g.parse_text(SAMPLE, nodes)
-    check(len(nodes) == 7, "7 nodes parsed (%d)" % len(nodes))
+    check(len(nodes) == 8, "8 nodes parsed (%d)" % len(nodes))
     check(
         nodes["E03_MQ02_SendSignal_CloseLabDoor"]["from"]
         == ["E03_MQ02_Trigger_ToLockDoor", "E03_MQ02_EnteredFirstCodelock"],
@@ -181,7 +191,18 @@ def t_rows():
         "OnTriggerEnter event is an enter trigger",
     )
     check(not g.is_enter_trigger(nodes["X_OnTriggerExitEvent"]), "OnTriggerExit is not")
-    rows = g.rows_of(nodes, {"E03_MQ02_Trigger_ToLockDoor"})
+    check(
+        not g.is_enter_trigger(nodes["X_OnTriggerExitAction"]),
+        "TriggerAction=1 exit trigger is not",
+    )
+    rows_filtered = g.rows_of(nodes, {"E03_MQ02_Trigger_ToLockDoor"})
+    check(
+        len(rows_filtered) == 1
+        and rows_filtered[0][1] == "E03_MQ02_Trigger_ToLockDoor"
+        and rows_filtered[0][2] == "E03_MQ02_SendSignal_CloseLabDoor",
+        "default rows_of filters to geo=1 close/restrictor rows",
+    )
+    rows = g.rows_of(nodes, {"E03_MQ02_Trigger_ToLockDoor"}, full=True)
     by = {(r[1], r[2]): r for r in rows}
     r = by.get(("E03_MQ02_Trigger_ToLockDoor", "E03_MQ02_SendSignal_CloseLabDoor"))
     check(
@@ -206,6 +227,10 @@ def t_rows():
     check(
         ("X_OnTriggerExitEvent", "X_SendSignal_Door_ForceClose") not in by,
         "exit triggers are not lock-behind",
+    )
+    check(
+        ("X_OnTriggerExitAction", "X_SendSignal_Door_ForceClose") not in by,
+        "TriggerAction=1 exit triggers are not lock-behind",
     )
     r = by.get(("X_OnTriggerEnterEvent", "X_ActivateRestrictor_Go"))
     check(

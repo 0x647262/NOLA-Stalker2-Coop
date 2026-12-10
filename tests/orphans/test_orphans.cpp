@@ -1,6 +1,7 @@
 #include "fake_or.h"
 #include "s2m_wshot.h"
 #include "nola_diag.h"
+#include "s2m_console_logic.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,7 +18,6 @@ void tick();
 }
 namespace s2m_console
 {
-std::string cmd_name(std::string_view full);
 bool handle(std::string_view full, std::string *reply);
 } // namespace s2m_console
 
@@ -358,38 +358,198 @@ int run_scen(const char *path)
 
 static int run_console()
 {
+    auto count_lines = [](const std::string &s) -> size_t {
+        if (s.empty())
+            return 0;
+        return 1 + static_cast<size_t>(std::count(s.begin(), s.end(), '\n'));
+    };
+
     nola::diag::set_enabled(false);
     std::string reply;
-    if (!s2m_console::handle("nola logging status", &reply) || reply.find("OFF") == std::string::npos ||
-        reply.find('\n') == std::string::npos)
+    if (!s2m_console::handle("nola log status", &reply) || reply.find("OFF") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos || reply.find('\n') == std::string::npos)
         return 1;
-    if (!s2m_console::handle("nola logging debug", &reply) || !nola::diag::enabled() ||
-        reply.find("ON") == std::string::npos || reply.find('\n') == std::string::npos)
+    if (!s2m_console::handle("nola logging status", &reply) || reply.find("OFF") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos)
+        return 101;
+    if (!s2m_console::handle("nola log debug", &reply) || !nola::diag::enabled() ||
+        reply.find("ON") == std::string::npos || reply.find("nola.log") == std::string::npos ||
+        reply.find("output: UE4SS.log") != std::string::npos)
         return 2;
-    if (!s2m_console::handle("nola logging status", &reply) || reply.find("ON") == std::string::npos)
+    if (!s2m_console::handle("nola log status", &reply) || reply.find("ON") == std::string::npos)
         return 3;
     if (!s2m_console::handle("nola logging off", &reply) || nola::diag::enabled() ||
-        reply.find('\n') == std::string::npos)
+        reply.find("to UE4SS.log") != std::string::npos || reply.find('\n') == std::string::npos)
         return 4;
-    if (!s2m_console::handle("nola logging warn", &reply) || reply.find("level: warn") == std::string::npos)
+    if (!s2m_console::handle("nola log warn", &reply) || reply.find("level: warn") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos || reply.find("output: UE4SS.log") != std::string::npos)
         return 11;
-    if (!s2m_console::handle("nola logging silent", &reply) || reply.find("level: silent") == std::string::npos)
+    if (!s2m_console::handle("nola logging silent", &reply) || reply.find("level: silent") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos)
         return 12;
-    if (!s2m_console::handle("nola logging level error", &reply) || reply.find("level: error") == std::string::npos)
+    if (!s2m_console::handle("nola log level error", &reply) || reply.find("level: error") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos)
         return 13;
-    if (!s2m_console::handle("nola logging info", &reply) || reply.find("level: info") == std::string::npos)
+    if (!s2m_console::handle("nola logging info", &reply) || reply.find("level: info") == std::string::npos ||
+        reply.find("nola.log") == std::string::npos)
         return 14;
+    if (!s2m_console::handle("nola log dump", &reply) || reply.find("state: OFF") == std::string::npos)
+        return 16;
+
+    // Bare `nola`, `nola help`, and unknown subcommands fit <= 13 lines and include `nola host`
+    if (!s2m_console::handle("nola", &reply) || reply.find("NOLA commands") == std::string::npos ||
+        reply.find("nola host") == std::string::npos || count_lines(reply) > 13)
+        return 17;
     if (!s2m_console::handle("nola ccc", &reply) || reply.find("nola host") == std::string::npos)
         return 5;
-    if (!s2m_console::handle("nola help", &reply) || reply.find("NOLA console commands:") == std::string::npos ||
-        reply.find('\n') == std::string::npos)
+    if (!s2m_console::handle("nola statsu", &reply) || reply.find("did you mean 'status'?") == std::string::npos ||
+        reply.find("nola host") == std::string::npos)
+        return 18;
+    if (!s2m_console::handle("nola help", &reply) || reply.find("NOLA commands") == std::string::npos ||
+        count_lines(reply) > 13)
         return 6;
-    if (!s2m_console::handle("nola help join", &reply) || reply.find("[filter]") == std::string::npos)
-        return 7;
-    if (!s2m_console::handle("nola logging help", &reply) || reply.find("nola logging debug") == std::string::npos)
-        return 8;
-    if (!s2m_console::handle("nola help config", &reply) || reply.find("nola config list") == std::string::npos)
-        return 9;
+
+    // All help topics + aliases
+    const std::pair<const char *, const char *> topics[] = {
+        {"nola help status", "nola status mods"},
+        {"nola help st", "nola status all"},
+        {"nola help mods", "nola status mods"},
+        {"nola help host", "nola host eos"},
+        {"nola help join", "[filter]"},
+        {"nola help leave", "aliases: off, disconnect"},
+        {"nola help off", "aliases: off, disconnect"},
+        {"nola help peer", "eos|steam|ip"},
+        {"nola help peers", "nola peer reconnect"},
+        {"nola help scan", "nola peer restart"},
+        {"nola help name", "Quote \"show\" or \"clear\""},
+        {"nola help config", "nola config diff"},
+        {"nola help cfg", "nola config reset"},
+        {"nola help difficulty", "nola difficulty"},
+        {"nola help log", "nola log debug"},
+        {"nola logging help", "nola log debug"},
+        {"nola help perf", "nola perf threads"},
+        {"nola help debug", "nola debug savestore"},
+        {"nola help dbg", "nola debug unstick"},
+        {"nola help clock", "nola debug fr"},
+        {"nola help emresume", "nola debug census"},
+        {"nola help bogus", "unknown help topic 'bogus'"},
+    };
+    int tcode = 20;
+    for (const auto &tc : topics)
+    {
+        if (!s2m_console::handle(tc.first, &reply) || reply.find(tc.second) == std::string::npos)
+            return tcode;
+        ++tcode;
+    }
+
+    // Quote-aware tokenizer & raw_remainder_after
+    {
+        auto qt = s2m_console::tokenize("nola peer join \"Strider Wolf\"");
+        if (qt.size() != 4 || qt[3].text != "Strider Wolf" || !qt[3].quoted)
+            return 50;
+        auto qt2 = s2m_console::tokenize("nola peer invite 'Wolf \\'Alpha\\''");
+        if (qt2.size() != 4 || qt2[3].text != "Wolf 'Alpha'" || !qt2[3].quoted)
+            return 51;
+        auto nq1 = s2m_console::tokenize("nola name \"show\"");
+        auto nq2 = s2m_console::tokenize("nola name show");
+        auto nq3 = s2m_console::tokenize("nola name \"clear\"");
+        if (nq1.size() != 3 || !nq1[2].quoted || nq1[2].text != "show")
+            return 52;
+        if (nq2.size() != 3 || nq2[2].quoted || nq2[2].text != "show")
+            return 53;
+        if (nq3.size() != 3 || !nq3[2].quoted || nq3[2].text != "clear")
+            return 54;
+        if (s2m_console::raw_remainder_after("nola name   Strider Wolf  ", 2) != "Strider Wolf")
+            return 55;
+        if (s2m_console::raw_remainder_after("nola name", 2) != "")
+            return 56;
+        if (s2m_console::raw_remainder_after("nola_mod_state MyMod MyKey \"\"", 3) != "")
+            return 67;
+        if (s2m_console::raw_remainder_after("nola_mod_emit MyMod MyKey \"hello world\"", 3) != "hello world")
+            return 68;
+        if (!s2m_console::handle("nola_mod_world_state MyMod Key val", &reply) || !reply.empty())
+            return 69;
+        if (!s2m_console::handle("nola_mod_emit", &reply) || reply.find("Usage:") == std::string::npos)
+            return 70;
+    }
+
+    // Verb resolution, alias parity & logfmt sanitizer
+    {
+        s2m_console::Verb v = s2m_console::Verb::help;
+        const char *canon = nullptr;
+        if (!s2m_console::resolve_verb("off", v, canon) || v != s2m_console::Verb::leave ||
+            std::string(canon) != "leave")
+            return 57;
+        if (!s2m_console::resolve_verb("disconnect", v, canon) || v != s2m_console::Verb::leave)
+            return 58;
+        if (!s2m_console::resolve_verb("st", v, canon) || v != s2m_console::Verb::status)
+            return 59;
+        if (!s2m_console::resolve_verb("logging", v, canon) || v != s2m_console::Verb::log)
+            return 60;
+        if (!s2m_console::resolve_verb("cfg", v, canon) || v != s2m_console::Verb::config)
+            return 61;
+        if (!s2m_console::resolve_verb("dbg", v, canon) || v != s2m_console::Verb::debug)
+            return 62;
+        if (s2m_console::sanitize_cmd_raw("nola\tstatus\r\n  mods\x07", 12) != "nola status")
+            return 63;
+        std::string row =
+            s2m_console::format_peer_row(1, "ip", "ZoneHost", "192.168.1.5:27777", "HOSTING (1/4, 2ms)", "lan");
+        if (row.find("[1] ip | ZoneHost | 192.168.1.5:27777 | HOSTING (1/4, 2ms) [lan]") == std::string::npos)
+            return 64;
+    }
+
+    // Session gating for peer restart / reconnect (solo boot_role != active session)
+    {
+        s2m_console::SessionProbe soloHost;
+        soloHost.boot_host = true;
+        auto dSolo = s2m_console::classify_session(soloHost);
+        if (dSolo.in_session || dSolo.is_host || dSolo.is_join)
+            return 66;
+
+        s2m_console::SessionProbe pendingSteamJoin;
+        pendingSteamJoin.boot_host = true;
+        pendingSteamJoin.has_steam_lobby = true;
+        auto dJoin = s2m_console::classify_session(pendingSteamJoin);
+        if (!dJoin.in_session || dJoin.is_host || !dJoin.is_join)
+            return 67;
+
+        s2m_console::SessionProbe rawIpClient;
+        rawIpClient.raw_ip_live = true;
+        rawIpClient.boot_client = true;
+        auto dIp = s2m_console::classify_session(rawIpClient);
+        if (!dIp.in_session || dIp.is_host || !dIp.is_join)
+            return 68;
+
+        s2m_console::SessionProbe eosHost;
+        eosHost.eos_hosting = true;
+        auto dEos = s2m_console::classify_session(eosHost);
+        if (!dEos.in_session || !dEos.is_host || dEos.is_join)
+            return 69;
+    }
+
+    // Debug action dispatch table (vault, anoms, tp, allowlisted cmds)
+    {
+        using s2m_console::DebugOp;
+        if (s2m_console::resolve_debug_op("vault") != DebugOp::vault ||
+            s2m_console::resolve_debug_op("anoms") != DebugOp::anoms ||
+            s2m_console::resolve_debug_op("tp") != DebugOp::tp ||
+            s2m_console::resolve_debug_op("tptohost") != DebugOp::tptohost ||
+            s2m_console::resolve_debug_op("tphosttome") != DebugOp::tphosttome ||
+            s2m_console::resolve_debug_op("tpto1") != DebugOp::tpto ||
+            s2m_console::resolve_debug_op("unstick") != DebugOp::unstick ||
+            s2m_console::resolve_debug_op("fr") != DebugOp::allowlisted_cmd ||
+            s2m_console::resolve_debug_op("census") != DebugOp::allowlisted_cmd ||
+            s2m_console::resolve_debug_op("inv") != DebugOp::allowlisted_cmd ||
+            s2m_console::resolve_debug_op("savestore") != DebugOp::allowlisted_cmd ||
+            s2m_console::resolve_debug_op("idropnow") != DebugOp::unknown)
+            return 70;
+    }
+
+    // s2q silent fast-path (no help output, returns true)
+    reply = "stale";
+    if (!s2m_console::handle("s2q H 1", &reply) || !reply.empty())
+        return 65;
+
     {
         auto v = s2m_wshot::pure::ws_parse("1,PLY,s,SK_AK74,1,d10.5:-20.0,s1;2,PLY,s,SK_PM,2");
         if (v.size() != 2 || !v[0].sil || !v[0].dir || v[1].sil)

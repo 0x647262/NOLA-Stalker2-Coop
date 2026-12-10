@@ -21,7 +21,15 @@ if ($Pair -eq 3) {
 } elseif ($Pair -ne 2) { throw 'hotreload: -Pair must be 2 or 3' }
 
 function Say($m) { Write-Host ('[' + (Get-Date -Format 'HH:mm:ss.fff') + '] ' + $m) }
-function LogOf($k) { Join-Path $Map[$k].Root 'Stalker2\Binaries\Win64\ue4ss\UE4SS.log' }
+function LogOf($k) {
+    $u = Join-Path $Map[$k].Root 'Stalker2\Binaries\Win64\ue4ss\UE4SS.log'
+    $n = Join-Path $Map[$k].Root 'Stalker2\Binaries\Win64\ue4ss\logs\nola.log'
+    if (Test-Path -LiteralPath $n) {
+        if (-not (Test-Path -LiteralPath $u)) { return $n }
+        if ((Get-Item -LiteralPath $n).LastWriteTime -ge (Get-Item -LiteralPath $u).LastWriteTime) { return $n }
+    }
+    $u
+}
 function DllsOf($k) {
     $ini = Join-Path $Map[$k].Root 'Stalker2\Binaries\Win64\ue4ss\UE4SS-settings.ini'
     $l = Get-Content -LiteralPath $ini | Where-Object { $_ -match '^ModsFolderPath\s*=' } | Select-Object -First 1

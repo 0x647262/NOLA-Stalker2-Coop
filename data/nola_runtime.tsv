@@ -14,6 +14,7 @@ file	s2u_drop.tsv	a	s2m_items_drop.inc dataText			item drop mirroring
 file	s2u_cont.tsv	a	s2m_items.cpp tabText			container positions; without it the stash window auto-closes for the next player (ST3)
 file	s2u_contk.tsv	a	s2m_items.cpp tabText			container keys of the shared container list (ST3)
 file	s2u_artspawn.tsv	a	s2m_items.cpp readText			artifact spawner positions; without it artifacts picked by one player stay in the other world (artsync)
+file	s2u_detector.tsv	a	s2m_items.cpp apInit			detector ranges (work_radius) for artifact suppression radius
 file	s2u_equip.tsv	a	s2m_items.cpp readText, s2m_save.cpp readText			equipment kinds and ammo; without it the save mirror and loot share treat weapons and armor as plain items
 file	s2u_kit.tsv	a	s2m_save.cpp readText			client post-tutorial start kit; without it the client gets nothing ("s2u_kit.tsv missing; nothing given")
 file	s2u_trade.tsv	a	s2m_pop.cpp readFile			trader places; without it the A-Life keep zones around traders are empty and traders can despawn
@@ -54,6 +55,7 @@ file	quest_log.slot	b	s2m_quest.cpp			quest log active campaign slot
 file	s2_blk_ledger.txt	b	s2m_lock.cpp			blocked object ledger
 file	farlook.txt	b	s2m_bodies.cpp			far body look captured from the live puppet
 file	nola_lasthost.txt	b	s2m_menu.cpp			last host for the join menu
+file	nola_name.txt	b	s2m_console.cpp			custom player display name
 file	nola_player.txt	b	s2m_pid.cpp			player id
 file	campaign.txt	b	s2m_pid.cpp			campaign id
 file	wp_host.txt	b	s2m_wpkg.cpp			world package info
@@ -92,3 +94,4 @@ file	nola_hang.txt	b	nola_watchdog.h			suspend-safe hang watchdog diagnostic rep
 file	s2u_lockbrk.tsv	c	s2m_world.cpp load_lockbrk			optional legacy override (replaced at runtime by UE reflection x0::find_brk_event)
 file	texts\*.tsv	b	s2m_text.cpp			optional player UI translation overlays
 file	s2u_b164.tsv	a	s2n_b164.inc data			NPC quest item add and NPC despawn/hide/teleport lookup table (b164)
+file	mod_meta.tsv	a	s2x_modsub.cpp, s2m_solo.cpp			declarative mod subsystem scopes (player/world) and quest overrides

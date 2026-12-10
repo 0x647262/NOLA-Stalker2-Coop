@@ -35,6 +35,7 @@ bool mq_ok(bool main_episode);
 bool mq_sid(std::string_view sid);
 std::string story_guid(const x0::Ref &npc);
 void set_beds_blocked_probe(std::function<bool()> fn);
+void reload_ledger();
 
 namespace detail
 {
@@ -131,6 +132,7 @@ class Engine
     std::string story_guid(const x0::Ref &npc);
     void set_beds_probe(std::function<bool()> fn);
     void role_changed();
+    void reload_ledger();
 
   private:
     struct Impl;

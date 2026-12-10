@@ -7,6 +7,7 @@
 #include "nola_utf.h"
 #include "s2n_equip_raw.h"
 #include "s2m_items.h"
+#include "s2m_text.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
 #include "s2m_lock.h"
@@ -21,6 +22,7 @@
 #include "s2x_istate_nat.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -639,6 +641,22 @@ class XEnv : public Env
                                 .b(L"bTeleport", true)
                                 .run();
     }
+    bool rot(Obj o, Rot3 &out) override
+    {
+        static x0::FastCall fcRot;
+        x0::Ref x = to_x(o);
+        x0::Rot r;
+        if (!x.valid() || !fcRot.call_r(x, L"K2_GetActorRotation", r))
+            return false;
+        out = {r.pitch, r.yaw, r.roll};
+        return true;
+    }
+    bool setRot(Obj o, const Rot3 &r) override
+    {
+        static x0::FastCall fcSetRot;
+        x0::Ref x = to_x(o);
+        return x.valid() && fcSetRot.call_set_rot(x, L"K2_SetActorRotation", x0::Rot{r.pitch, r.yaw, r.roll}, true);
+    }
     bool alive(Obj o, bool &out) override
     {
         x0::Ref x = to_x(o);
@@ -954,7 +972,7 @@ class XEnv : public Env
         return m.valid() &&
                x0::Call(m, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run();
     }
-    int setInteraction(Obj o, bool on) override
+    int setInteractionImpl(Obj o, bool on, bool allowDeadBody)
     {
         x0::Ref a = to_x(o);
         if (!a.valid())
@@ -974,7 +992,7 @@ class XEnv : public Env
             bool act = false;
             bool has = x0::prop<bool>(c, "bIsInteractionActive", act);
             bool owned = s2inter::stockOwned([&](const char *k) { return x0::is_a(c, W(k).c_str()); });
-            if (s2inter::flip(owned, has, act, on))
+            if (s2inter::flip(owned, has, act, on, allowDeadBody))
             {
                 if (x0::Call(c, L"SetInteractionActive").b(L"bActive", on).run())
                     n += 1;
@@ -982,11 +1000,33 @@ class XEnv : public Env
         }
         return n;
     }
+    int setInteraction(Obj o, bool on) override
+    {
+        return setInteractionImpl(o, on, false);
+    }
+    int setInteractionDeadBody(Obj o, bool on) override
+    {
+        return setInteractionImpl(o, on, true);
+    }
+    bool destroyActor(Obj o) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        if (x0::Call(a, L"K2_DestroyActor").run())
+            return true;
+        return x0::Call(a, L"SetLifeSpan").f(L"InLifespan", 0.01f).run();
+    }
     std::vector<x0::Ref> compsX(const x0::Ref &a, const wchar_t *path)
     {
         x0::Ref k = x0::find_path(path);
         if (!k.valid() || !a.valid())
             return {};
+        if (!x0::class_is_a(k, L"ActorComponent"))
+        {
+            x0::log_everyf(x0::LogLevel::Warn, "items.comps_nc", 300.0, "items.comps_not_component cls=%ls", path);
+            return {};
+        }
         x0::Call c(a, L"K2_GetComponentsByClass");
         c.o(L"ComponentClass", k);
         if (!c.run())
@@ -1038,6 +1078,370 @@ class XEnv : public Env
         if (activate)
             return x0::Call(x, L"SetActive").b(L"bNewActive", true).b(L"bReset", false).run();
         return true;
+    }
+    static void addCompUniq(std::vector<x0::Ref> &list, const x0::Ref &c)
+    {
+        if (!c.valid())
+            return;
+        for (const x0::Ref &e : list)
+            if (e.address() == c.address())
+                return;
+        list.push_back(c);
+    }
+    // AArtifact subclasses disagree on which component class holds the visuals: the R12
+    // diag on BP_EArtifactSoul_C / BP_FArtifactHellishHedgehog_C showed saw_m=0 nia=0 while
+    // the interaction component resolved fine, so the class-path guesses below are not the
+    // source of truth. Walk every ActorComponent, filter by the engine base class, and
+    // follow ChildActorComponents one level deep (the visual is often a nested child actor).
+    std::vector<x0::Ref> artComps(const x0::Ref &a, const wchar_t *base, int depth = 0)
+    {
+        std::vector<x0::Ref> list;
+        if (!a.valid() || depth > 2)
+            return list;
+        std::vector<x0::Ref> all = compsX(a, L"/Script/Engine.ActorComponent");
+        for (const x0::Ref &c : all)
+        {
+            if (!c.valid())
+                continue;
+            if (x0::is_a(c, base))
+                addCompUniq(list, c);
+            else if (x0::is_a(c, L"ChildActorComponent"))
+                for (const x0::Ref &cc : artComps(x0::call_o(c, L"GetChildActor"), base, depth + 1))
+                    addCompUniq(list, cc);
+        }
+        if (all.empty()) // stubs / pre-streaming: fall back to the full /Script/Engine.* class query
+        {
+            std::wstring fullPath =
+                (base && base[0] == L'/') ? std::wstring(base) : (std::wstring(L"/Script/Engine.") + base);
+            for (const x0::Ref &c : compsX(a, fullPath.c_str()))
+                addCompUniq(list, c);
+        }
+        return list;
+    }
+    std::string artCompSummary(const x0::Ref &a)
+    {
+        std::string out;
+        int n = 0;
+        for (const x0::Ref &c : compsX(a, L"/Script/Engine.ActorComponent"))
+        {
+            if (!c.valid())
+                continue;
+            std::string cn = x0::class_name(c);
+            if (cn.empty() || out.find(cn) != std::string::npos)
+                continue;
+            if (!out.empty())
+                out += ",";
+            out += cn;
+            if (++n >= 6)
+                break;
+        }
+        return out.empty() ? std::string("-") : out;
+    }
+    std::vector<x0::Ref> meshPhysComps(const x0::Ref &a)
+    {
+        std::vector<x0::Ref> list;
+        x0::Ref propComp;
+        if (x0::prop<x0::Ref>(a, "StaticMeshComponent", propComp))
+            addCompUniq(list, propComp);
+        if (x0::prop<x0::Ref>(a, "MeshComponent", propComp))
+            addCompUniq(list, propComp);
+        if (x0::prop<x0::Ref>(a, "ArtifactMesh", propComp))
+            addCompUniq(list, propComp);
+        std::vector<x0::Ref> prims = artComps(a, L"PrimitiveComponent");
+        for (const x0::Ref &c : prims)
+            if (!x0::is_a(c, L"ShapeComponent"))
+                addCompUniq(list, c);
+        if (list.empty())
+            for (const x0::Ref &c : prims)
+                addCompUniq(list, c);
+        return list;
+    }
+    bool setArtShootable(Obj o) override
+    {
+        // XSpawnObjBySID mirrors keep the anomaly-field collision profile: their primitives
+        // do not answer the weapon/projectile trace channel, so peers cannot shoot a dropped
+        // artifact. Match a vanilla inventory drop: real physics collision that blocks every
+        // channel. Pickup is distance/interaction driven, not trace driven, so looting still
+        // works after this.
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool any = false;
+        for (const x0::Ref &c : meshPhysComps(a))
+        {
+            if (x0::Call(c, L"SetCollisionEnabled").i(L"NewType", 3).run())
+                any = true;
+            if (x0::Call(c, L"SetCollisionResponseToAllChannels").i(L"NewResponse", 2).run())
+                any = true;
+            if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", true).run())
+                any = true;
+        }
+        return any;
+    }
+    bool setArtifactPhysics(Obj o, bool on) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool any = false;
+        for (const x0::Ref &c : meshPhysComps(a))
+        {
+            if (on)
+            {
+                if (x0::Call(c, L"SetCollisionEnabled").i(L"NewType", 3).run())
+                    any = true;
+                if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", true).run())
+                    any = true;
+            }
+            else
+            {
+                if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", false).run())
+                    any = true;
+                if (x0::Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run())
+                    any = true;
+            }
+        }
+        return any;
+    }
+    bool setPhysSim(Obj o, bool on) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool any = false;
+        for (const x0::Ref &c : meshPhysComps(a))
+            if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", on).run())
+                any = true;
+        return any;
+    }
+    bool artRevealed(Obj o, bool &out) override
+    {
+        out = false;
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool actorHid = false;
+        if (!x0::prop<bool>(a, "bHidden", actorHid))
+            actorHid = false;
+        bool sawInter = false;
+        bool interActive = false;
+        for (const x0::Ref &c : compsX(a, L"/Script/Stalker2.ArtifactInteractableComponent"))
+        {
+            if (!c.valid())
+                continue;
+            bool act = false;
+            if (x0::prop<bool>(c, "bIsInteractionActive", act))
+            {
+                sawInter = true;
+                if (act)
+                    interActive = true;
+            }
+        }
+        bool sawMesh = false;
+        bool primaryMeshVisible = false;
+        auto compVisible = [&](const x0::Ref &c) {
+            if (!c.valid())
+                return false;
+            x0::Call vis(c, L"IsVisible");
+            bool compHid = false;
+            return vis.run() && vis.rb() && !(x0::prop<bool>(c, "bHiddenInGame", compHid) && compHid);
+        };
+        auto meshVis = [&](const x0::Ref &c) {
+            if (!c.valid())
+                return false;
+            sawMesh = true;
+            return compVisible(c);
+        };
+        for (const char *pn : {"StaticMeshComponent", "MeshComponent", "ArtifactMesh"})
+        {
+            x0::Ref pc;
+            if (x0::prop<x0::Ref>(a, pn, pc) && pc.valid())
+            {
+                primaryMeshVisible = meshVis(pc);
+                break;
+            }
+        }
+        bool sawNiagara = false;
+        bool niagaraVisible = false;
+        // Walk rendering primitives (MeshComponent, NiagaraComponent/FXSystemComponent,
+        // custom visual PrimitiveComponents) and skip ShapeComponents/bare SceneComponents
+        // so DefaultSceneRoot or trigger spheres never false-positive as revealed. Always
+        // check Niagara/FX even when a named mesh property exists (mesh may be hidden while
+        // Niagara is visible).
+        const bool hadNamedMesh = sawMesh;
+        for (const x0::Ref &c : artComps(a, L"PrimitiveComponent"))
+        {
+            if (!c.valid() || x0::is_a(c, L"ShapeComponent"))
+                continue;
+            if (x0::is_a(c, L"NiagaraComponent") || x0::is_a(c, L"FXSystemComponent") ||
+                x0::is_a(c, L"ParticleSystemComponent"))
+            {
+                sawNiagara = true;
+                if (compVisible(c))
+                    niagaraVisible = true;
+            }
+            else if (!hadNamedMesh)
+            {
+                primaryMeshVisible = meshVis(c) || primaryMeshVisible;
+            }
+        }
+        // No visible visual component (mesh or Niagara) => unrevealed, never default to visible.
+        out = !actorHid && (primaryMeshVisible || niagaraVisible) && (!sawInter || interActive);
+        if (nola::diag::enabled() || x0::fi("artlog", 0) == 1)
+        {
+            static std::unordered_set<uint64_t> logged;
+            const uint64_t ad = static_cast<uint64_t>(a.address());
+            if (logged.size() < 32 && logged.insert(ad).second)
+            {
+                std::string extra = (!sawMesh && !sawNiagara) ? artCompSummary(a) : std::string("-");
+                x0::logf("items.art_rev_diag actor=%s hidden=%d mesh=%d saw_m=%d nia=%d inter=%d rev=%d comps=%s",
+                         x0::obj_name(a).c_str(), actorHid ? 1 : 0, primaryMeshVisible ? 1 : 0, sawMesh ? 1 : 0,
+                         niagaraVisible ? 1 : 0, interActive ? 1 : 0, out ? 1 : 0, extra.c_str());
+            }
+        }
+        return sawInter || sawMesh || sawNiagara;
+    }
+    bool artDetectorRequired(Obj o, bool &out) override
+    {
+        out = true;
+        x0::Ref a = to_x(o);
+        return a.valid() && x0::prop<bool>(a, "bDetectorRequired", out);
+    }
+    bool disableMistTeleport() override
+    {
+        bool any = false;
+        for (const x0::Ref &m : x0::all_of(L"MistAnomaly"))
+        {
+            if (m.valid() && x0::Call(m, L"SetTeleportationEnabled").b(L"InbTeleportationEnabled", false).run())
+                any = true;
+        }
+        return any;
+    }
+    bool setArtVisible(Obj o, bool on) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool any = false;
+        // Toggle visual primitives (meshes, Niagara/FX, custom visual primitives) and lights
+        // without blanking DefaultSceneRoot, trigger ShapeComponents, or AkComponents.
+        std::vector<x0::Ref> vis;
+        for (const x0::Ref &c : artComps(a, L"PrimitiveComponent"))
+            if (c.valid() && !x0::is_a(c, L"ShapeComponent"))
+                addCompUniq(vis, c);
+        for (const x0::Ref &c : artComps(a, L"LightComponent"))
+            if (c.valid())
+                addCompUniq(vis, c);
+        for (const x0::Ref &c : vis)
+        {
+            if (x0::Call(c, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run())
+                any = true;
+            if (x0::Call(c, L"SetHiddenInGame").b(L"NewHidden", !on).b(L"bPropagateToChildren", true).run())
+                any = true;
+        }
+        if (!any)
+        {
+            if (x0::Call(a, L"SetActorHiddenInGame").b(L"bNewHidden", !on).run())
+                any = true;
+            static std::unordered_set<uint64_t> logged;
+            const uint64_t ad = static_cast<uint64_t>(a.address());
+            if (logged.size() < 32 && logged.insert(ad).second)
+                x0::logf("items.art_vis_diag actor=%s comps=%d reveal=%d any=%d classes=%s",
+                         x0::obj_name(a).c_str(), (int)vis.size(), on ? 1 : 0, any ? 1 : 0,
+                         artCompSummary(a).c_str());
+        }
+        return any;
+    }
+    bool detectorInHands(Obj pw, std::string &outSid) override
+    {
+        outSid.clear();
+        x0::Ref p = to_x(pw);
+        if (!p.valid())
+            return false;
+        static x0::FastCall fcDet;
+        bool on = false;
+        if (!fcDet.call_b(p, L"IsDetectorInHands", on) || !on)
+            return false;
+        for (const x0::Ref &sc : compsX(p, L"/Script/Engine.SkeletalMeshComponent"))
+        {
+            if (!sc.valid())
+                continue;
+            x0::Ref sk = x0::call_o(sc, L"GetSkeletalMeshAsset");
+            if (!sk.valid())
+                continue;
+            std::string fn = x0::full_name(sk);
+            for (char &ch : fn)
+                if (ch >= 'A' && ch <= 'Z')
+                    ch = (char)(ch - 'A' + 'a');
+            if (fn.find("/weapons/items/detector") == std::string::npos && fn.find("detector") == std::string::npos)
+                continue;
+            if (fn.find("bear") != std::string::npos)
+                outSid = "Bear";
+            else if (fn.find("veles") != std::string::npos)
+                outSid = "Veles";
+            else if (fn.find("gilka") != std::string::npos || fn.find("sk_detector") != std::string::npos)
+                outSid = "Gilka";
+            else if (fn.find("echo") != std::string::npos)
+                outSid = "Echo";
+            else if (fn.find("oko") != std::string::npos)
+                outSid = "DetectorOko";
+            if (!outSid.empty())
+                break;
+        }
+        return true;
+    }
+    void ioUrgent(const char *why) override
+    {
+        x0::io_urgent(why);
+    }
+    void screen(const char *id, const std::string &text, double secs) override
+    {
+        if (id && std::strcmp(id, "lock_loot") == 0)
+            x0::ui_msg(id, nola_text::tx(nola_text::T::loot_in_use), secs);
+        else if (id && *id)
+            x0::ui_msg(id, text, secs);
+    }
+    bool cameraRay(V3 &origin, V3 &dir) override
+    {
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref cm;
+        if (!pc.valid() || !x0::prop<x0::Ref>(pc, "PlayerCameraManager", cm) || !cm.valid())
+            return false;
+        x0::Vec3 o;
+        x0::Rot r;
+        x0::Call cl(cm, L"GetCameraLocation");
+        if (!cl.run() || !cl.rv(o))
+            return false;
+        x0::Call cr(cm, L"GetCameraRotation");
+        if (!cr.run() || !cr.rr(r))
+            return false;
+        constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+        const double cp = std::cos(r.pitch * kDeg2Rad);
+        const double yw = r.yaw * kDeg2Rad;
+        origin = {o.x, o.y, o.z};
+        dir = {cp * std::cos(yw), cp * std::sin(yw), std::sin(r.pitch * kDeg2Rad)};
+        return true;
+    }
+    bool pawnInspectingArtifact(Obj pawn) override
+    {
+        x0::Ref p = to_x(pawn);
+        if (!p.valid())
+            return false;
+        static x0::FastCall fcInsp;
+        bool on = false;
+        return fcInsp.call_b(p, L"IsInspectingArtifact", on) && on;
+    }
+    bool actorAttachedToPawn(Obj art, Obj pawn) override
+    {
+        x0::Ref a = to_x(art);
+        if (!a.valid())
+            return false;
+        x0::Ref p = to_x(pawn);
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        auto matches = [&](const x0::Ref &r) {
+            return r.valid() && ((p.valid() && r.same(p)) || (pc.valid() && r.same(pc)));
+        };
+        return matches(x0::call_o(a, L"GetAttachParentActor")) || matches(x0::call_o(a, L"GetOwner"));
     }
 
     bool startNode(const std::string &sid, std::string &err) override
@@ -1375,16 +1779,31 @@ class XEnv : public Env
         recv = s.recv;
         return true;
     }
+    bool remoteV3(int v, double &x, double &y, double &z, double &recv) override
+    {
+        const x0::Snap &s = x0::remote(v);
+        if (!s.ok || !s.has_pos || s.recv < 0)
+            return false;
+        x = s.x;
+        y = s.y;
+        z = s.z;
+        recv = s.recv;
+        return true;
+    }
     int viewSessions(int v) override
     {
         return x0::peer(v).sessions;
+    }
+    bool remoteDetector(int view, std::string &outSid) override
+    {
+        return m01::remote_detector(view, outSid);
     }
     void setDeadMarkers(const std::vector<DeadMark> &marks) override
     {
         std::vector<s2m_pcompass::DeadMark> out;
         out.reserve(marks.size());
         for (const auto &m : marks)
-            out.push_back({m.key, m.x, m.y, m.z});
+            out.push_back({m.key, m.x, m.y, m.z, m.localUid});
         s2m_pcompass::set_dead_markers(out);
     }
     std::vector<Obj> invWidgets() override
@@ -1461,6 +1880,10 @@ bool on()
 X0_MODULE(items)
 {
     s2m_items::bind(&g_env);
+    x0::every(x0::Mod::items, "itemsFrame", x0::Rate::frame, [] {
+        if (on())
+            s2m_items::frameTick();
+    });
     x0::every(x0::Mod::items, "itemsT100", x0::Rate::t100, [] {
         if (on())
             s2m_items::tick100();
@@ -1473,10 +1896,15 @@ X0_MODULE(items)
     x0::key(x0::Mod::items, 'G', [] { g_env.latch(); });
     x0::key(x0::Mod::items, 'I', [] { g_env.bumpInvKey(); });
     x0::key(x0::Mod::items, VK_TAB, [] { g_env.bumpInvKey(); });
-    x0::key(x0::Mod::items, 'F', [] { g_env.bumpInvKey(); });
+    x0::key(x0::Mod::items, 'F', [] {
+        g_env.bumpInvKey();
+        if (on())
+            s2m_items::onInteractKey();
+    });
     s2m::damage::links().item_take = [](const std::string &sid) {
         return on() && s2m_items::itemRemove("P", sid, "1", "");
     };
+    s2m::damage::links().item_give = [](const std::string &sid) { return on() && g_env.createItem(sid, 0, 1); };
     s2m::damage::links().item_refresh = [] { return on() ? s2m_items::refreshUI() : std::string("items off"); };
     s2m_quest::hooks().campaign_rotated = [] {
         if (on())
@@ -1496,6 +1924,7 @@ X0_MODULE(items)
     x0::own_tag(x0::Mod::items, "Y", [] { return s2m_items::outStash(); });
     x0::own_tag(x0::Mod::items, "YL", [] { return std::string(); });
     x0::own_tag(x0::Mod::items, "AL", [] { return s2m_items::outArt(); });
+    x0::own_tag(x0::Mod::items, "AR", [] { return s2m_items::outArtAR(); });
     x0::own_tag(x0::Mod::items, "CL", [] { return s2m_items::outCl(); });
     for (const char *t : {"CO", "CLT", "CLX"})
         x0::own_tag(x0::Mod::items, t, [] { return std::string(); });
@@ -1505,6 +1934,7 @@ X0_MODULE(items)
     x0::own_tag(x0::Mod::items, "GR", [] { return s2m_items::outGR(); });
     x0::own_tag(x0::Mod::items, "UR", [] { return s2m_items::outUR(); });
     x0::own_tag(x0::Mod::items, "IDR", [] { return s2m_items::outIDR(); });
+    x0::own_tag(x0::Mod::items, "IDM", [] { return s2m_items::outIDM(); });
     x0::own_tag(x0::Mod::items, "IDS", [] { return s2m_items::outIDS(); });
     x0::own_tag(x0::Mod::items, "IDU", [] { return s2m_items::outIDU(); });
     x0::own_tag(x0::Mod::items, "YR", [] { return s2m_items::outYR(); });

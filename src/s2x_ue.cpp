@@ -7,6 +7,7 @@
 #include <Windows.h>
 #include "s2x_int.h"
 #include "s2x_extern.h"
+#include "s2x_hot.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
 #include <cstring>
@@ -208,7 +209,9 @@ void setup()
 
 void autobridge(const Ref &pawn)
 {
-    if (fi("autobridge", 0) != 1 || g_abDone)
+    const auto &h = x0::hot::handoff::take();
+    const bool hotBridge = h.active && h.bridge_on;
+    if ((fi("autobridge", 0) != 1 && !hotBridge) || g_abDone)
         return;
     double t = now();
     if (!pawn)
@@ -216,10 +219,13 @@ void autobridge(const Ref &pawn)
         g_abAt = -1;
         return;
     }
-    if (g_abAt < 0)
-        g_abAt = t + 5;
-    if (t < g_abAt)
-        return;
+    if (!hotBridge && s2r::x0_session_mode() == 0)
+    {
+        if (g_abAt < 0)
+            g_abAt = t + 5;
+        if (t < g_abAt)
+            return;
+    }
     g_abDone = true;
     if (g_on)
     {
@@ -227,7 +233,7 @@ void autobridge(const Ref &pawn)
         return;
     }
     toggle();
-    logf("ue.autobridge on=%d why=auto", g_on ? 1 : 0);
+    logf("ue.autobridge on=%d why=%s", g_on ? 1 : 0, hotBridge ? "hot_handoff" : "auto");
 }
 
 void write_state(const Ref &pawn)
@@ -295,6 +301,14 @@ void io_tick()
     if (!port(Mod::x0))
         return;
     setup();
+    Ref abPawn;
+    bool haveAbPawn = false;
+    if (!g_abDone && s2r::x0_session_mode() != 0)
+    {
+        abPawn = local_pawn();
+        haveAbPawn = true;
+        autobridge(abPawn);
+    }
     if (!g_on)
         return;
     auto &B = bridge();
@@ -321,7 +335,7 @@ void io_tick()
         io_np0 = B.nopawn;
         io_rd0 = B.reads;
     }
-    Ref pawn = local_pawn();
+    Ref pawn = haveAbPawn ? abPawn : local_pawn();
     Bridge::LocalIn L;
     if (pawn)
     {
