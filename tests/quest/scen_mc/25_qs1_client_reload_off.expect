@@ -4,6 +4,7 @@ CMD peer up 1 0
 CMD t 1
 CMD pos 0 0 0
 CMD run 2
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
@@ -152,4 +153,4 @@ OUT #QN:c,43,ANCQ01_OnTriggerEnterEvent_BlindDogs|c,44,ANCQ01_Technical_DogAttac
 CMD out
 OUT #QN:c,43,ANCQ01_OnTriggerEnterEvent_BlindDogs|c,44,ANCQ01_Technical_DogAttack_Pin_0_CondTrigger|x,45,ANCQ01_Technical_DogAttack_Pin_1_CondTrigger|c,46,ANCQ02_OnTriggerEnterEvent_Trigger1|c,47,ANCQ02_Trigger_Player_3|x,48,ANCQ01_Technical_DogAttack_Pin_0_CondTrigger|x,49,ANCQ01_P_Container_Pin_1_CondDist|x,50,ANCQ01_P_Protect_SpawnObject_HvorostContainer_Pin_0_CondDist|x,51,ANCQ01_P_SpawnBlindDogs_ANCQ01_Pin_0_CondDist|x,52,ANCQ01_P_SpawnObject_HvorostContainer_Pin_0_CondDist|x,53,ANCQ01_P_Technical_SausageSpawn_Pin_0_CondDist|x,54,ANCQ01_SaveGame_Pin_0_CondDist|x,55,ANCQ01_Technical_Distance_Pin_0_CondDist|c,56,ANCQ02_P_Container_Pin_0_CondDist|c,57,ANCQ02_SpawnObjectNPCMonster_Leshui_Pin_0_CondDist|c,58,ANCQ03_P_Container_Pin_1_CondDist|c,59,ANCQ03_P_Technical_Start_Pin_0_CondDist|x,60,EQ52_P_ReputationLocker_BP_NPC_EQ52_Ura_Fantomas_Pin_0_CondDist|x,61,EQ52_P_Technical_Pin_0_CondDist#QD:c,-,1;ANCQ01_OnTriggerEnterEvent_BlindDogs:3|E01_MQ01_OnSignalReceived_1:59|ANCQ01_OnTriggerEnterEvent_Roof:117
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=61 out=19 qdiv rn=0 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=61 out=19 qdiv rn=0 rep=0 roll=1 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

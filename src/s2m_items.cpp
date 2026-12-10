@@ -3899,16 +3899,6 @@ bool itQueue(const std::string &kind, const std::string &a, const std::string &b
     }
     if (kind == "C")
     {
-        if (hasC && c == "A")
-        {
-            if (FON("ionly1"))
-            {
-                LOGW("items.itake_deny ok=0 why=ionly1 kind=C arg=A");
-                return false;
-            }
-            I.run.push_back("S2U_C_" + a + "_" + b + "_A");
-            return true;
-        }
         long long n = hasC ? (long long)std::floor(numOr(c, 0)) : 0;
         if (n < 1)
             return false;
@@ -6814,20 +6804,6 @@ void ssTick()
         }
         ssOps(Sx.led, op);
         ssRecord(Sx, stripGuid(op));
-        std::optional<std::string> g;
-        {
-            size_t p = 0;
-            while ((p = op.find('@', p)) != std::string::npos)
-            {
-                size_t e;
-                if (hexRun(op, p + 1, e))
-                {
-                    g = op.substr(p + 1, e - p - 1);
-                    break;
-                }
-                ++p;
-            }
-        }
         bool boxDirty = false;
         for (auto &it : signItems(op))
         {
@@ -6840,16 +6816,10 @@ void ssTick()
                     boxDirty = true;
                 }
             }
-            else if (FON("ssremove") && g)
-            {
-                long long k = std::min<long long>(it.n, FI("icmax", 1000));
-                for (long long j = 0; j < k; ++j)
-                    st.it.run.push_back("S2U_SR_" + *g + "_" + it.sid + "_1");
-            }
         }
         if (boxDirty)
             boxSave();
-        LOG(sf("stash.apply_op ssremove=%d op=%s", FON("ssremove") ? 1 : 0, lf_q(op).c_str()));
+        LOG(sf("stash.apply_op op=%s", lf_q(op).c_str()));
     }
     if (!HOST() && E().lookOn())
     {
@@ -7228,7 +7198,7 @@ void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasP
     // Keep the mirror visible while its 400 cm hop arc is still lerping away from the client.
     const bool hopping = M.revealed && hopLerping;
     bool nextRev = M.weird || M.hostRev || M.clientDetRevealed || hopping;
-    // R13 F1: the ~2 s 1P pickup/inspect animation takes the artifact into the local pawn's
+    // The ~2 s 1P pickup/inspect animation takes the artifact into the local pawn's
     // hands while the host's remote detector goes false (the detector is holstered) and its
     // #AR goes rev=0. Hiding the mirror then empties the hand mid-animation. Keep it
     // revealed while it is the local inspect/attached actor.
@@ -8045,7 +8015,7 @@ void apHostAuthTick()
                     else if (!A.revealed && rev && apMinPlayerDist(ppv, hasPp, q, now) > 1200.0)
                         rev = false;
                     // Remember a host-detector reveal so the unified re-hide also covers
-                    // artifacts the host's own native detector popped out (R13 F1).
+                    // artifacts the host's own native detector popped out.
                     if (!A.revealed && rev && hasPp)
                     {
                         std::string hd;
@@ -8175,7 +8145,7 @@ void apHostAuthTick()
                 continue;
             if (a.revealed)
             {
-                // R13 F1: unified re-hide for both detector reveals. It used to run only for
+                // Unified re-hide for both detector reveals. It used to run only for
                 // client detector reveals (remoteDetRev), so a host-detector reveal stayed
                 // visible forever once both players left the field (the native AArtifact never
                 // re-hides by itself). Only artifacts a detector actually popped out are
@@ -8249,7 +8219,7 @@ void apHostAuthTick()
                     continue;
                 const double dist = dDist(cpos, a.pos);
                 const double showRad = apDetShowRad(P, detSid);
-                // R13 F1: the client reveals at showRad*1.25, so fleeing at the old 450 cm
+                // The client reveals at showRad*1.25, so fleeing at the old 450 cm
                 // floor teleported the artifact away before it was ever visible. This loop
                 // only runs when !a.revealed, so gate flee strictly on dist <= showRad.
                 if (!a.weird && a.fleeLeft > 0 && dist <= showRad)
@@ -8284,7 +8254,7 @@ void apHostAuthTick()
                         {
                             // Keep each hop inside the client mirror's 400 cm smooth-lerp
                             // window so the client sees it arc away instead of snapping out
-                            // of view (R13 F1).
+                            // of view.
                             V3 tgt = farthest;
                             const double hopDist = dDist(tgt, a.pos);
                             if (hopDist > 380.0)
@@ -9296,7 +9266,7 @@ bool clAdopt(Cl &C, const std::string &hid, const ClW &W, Obj o, double now)
                uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
     return true;
 }
-// R13 F3: when a corpse remake gap forced loot.cl onto a mode=proxy human stand-in, the
+// When a corpse remake gap forced loot.cl onto a mode=proxy human stand-in, the
 // entry stayed on that proxy forever even after the replacement native corpse appeared, so
 // the real corpse was never lootable on the client. Poll for the native corpse and rebind.
 bool clRebindNative(Cl &C, const std::string &hid, const ClW &W, double now)
@@ -9514,9 +9484,17 @@ void clSpawn(Cl &C, const std::string &hid, ClW W, double now)
             before.insert(addrKey(E().addr(o), E().name(o), "|"));
     C.gap = now + 1.5;
     C.s.spawn += 1;
-    std::string clsid = E().fstr("clsid", "Nola_RemoteTarget");
+    std::string clsid = E().fstr("clsid", "Nola_LootBody");
     std::string err;
-    if (!E().spawnObj(clsid, W.x, W.y, W.z + 50, err))
+    bool spawned = E().spawnObj(clsid, W.x, W.y, W.z + 50, err);
+    if (!spawned && clsid == "Nola_LootBody" && E().spawnObj("Nola_RemoteTarget", W.x, W.y, W.z + 50, err))
+    {
+        // schema-1 pak: the dedicated Nola_LootBody ObjPrototype does not exist yet.
+        LOGW("loot.cl_spawn act=fallback from=Nola_LootBody to=Nola_RemoteTarget hid=" + hid);
+        clsid = "Nola_RemoteTarget";
+        spawned = true;
+    }
+    if (!spawned)
     {
         C.fail[hid] = now + 10;
         C.s.fail += 1;
@@ -9605,7 +9583,7 @@ void clStep(Cl &C, Obj lp, double now)
             C.fail[hid] = nt >= 3 ? now + 1e9 : now + 10;
             C.s.fail += 1;
             LOGW(sf("loot.cl_spawn_timeout ok=0 hid=%s wait_s=6 tries=%d giveup=%d clsid=%s", hid.c_str(), nt,
-                    nt >= 3 ? 1 : 0, lf_q(E().fstr("clsid", "Nola_RemoteTarget")).c_str()));
+                    nt >= 3 ? 1 : 0, lf_q(E().fstr("clsid", "Nola_LootBody")).c_str()));
             if (F("cllate", 1) == 1)
             {
                 if (!C.late)
@@ -10531,7 +10509,7 @@ void clBodies(Cl &C, Obj lp, double now)
         return;
     if (nat)
     {
-        // R13 F3: hand a proxy-mode corpse back to the replacement native corpse once it
+        // Hand a proxy-mode corpse back to the replacement native corpse once it
         // exists. Capped like new adopts so a full scene cannot burst.
         int rebinds = 0;
         for (auto &kv : C.B)

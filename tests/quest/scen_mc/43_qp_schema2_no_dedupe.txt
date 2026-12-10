@@ -1,0 +1,12 @@
+# Schema-2 paks ship no _S2L twins, so repeats of the same node on one tick are real picks and must never be
+# swallowed by the schema-1 fold dedupe
+role client
+flag qpick 1
+schema 2
+pawn 1
+t 10
+s2q J E01_MQ01 E01_MQ01_FindBunker_Start Start E01_MQ01_FindBunker_Finish
+s2q L E01_MQ01_FindBunker_Finish
+s2q L E01_MQ01_FindBunker_Finish
+out
+status

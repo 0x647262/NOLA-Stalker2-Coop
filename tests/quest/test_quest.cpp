@@ -56,6 +56,8 @@ struct World
     bool aa = true, aaFail = false, dk = true, rk = true, mp = true, loadOk = true;
     std::string lead = "none";
     bool hostDlg = false, deny = false, settled = true, dead = false, keyd = false, invOpen = false, joinp = false;
+    bool vaultRestore = false; // vault.restore is applying/just applied items
+    int pakSchema = 2; // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
     std::string busy;
     std::vector<std::pair<bool, bool>> dlgViews;
     std::string n7stage = "idle";
@@ -491,6 +493,14 @@ struct FakeEnv final : Env
     {
         return Wd.muted.count(q) > 0;
     }
+    bool vault_restore_busy() override
+    {
+        return Wd.vaultRestore;
+    }
+    int nola_pak_schema() override
+    {
+        return Wd.pakSchema;
+    }
     void cp_flush(const char *why) override
     {
         stub(std::string("cpFlush ") + why);
@@ -553,7 +563,7 @@ static std::string unesc(const std::string &s)
 
 static std::string outs()
 {
-    return out_qn() + out_w() + out_j() + out_qd() + out_s() + out_b() + out_qi() + out_qp();
+    return out_qn() + out_w() + out_j() + out_qd() + out_s() + out_b() + out_qi();
 }
 
 static std::string tfs(bool b)
@@ -716,7 +726,7 @@ int main(int argc, char **argv)
                     Wd.t = Wd.t + 0.1;
                 }
                 tick1000();
-                emit("OUT " + out_qn() + out_w() + out_j() + out_b() + out_qi() + out_qp());
+                emit("OUT " + out_qn() + out_w() + out_j() + out_b() + out_qi());
                 for (int v = 0; v < Wd.nviews; ++v)
                     emit("VOUT " + std::to_string(v) + " QD=" + out_qd_v(v) + " S=" + out_s_v(v));
             }
@@ -799,6 +809,10 @@ int main(int argc, char **argv)
             Wd.settled = a[0] != "0";
         else if (c == "joinp")
             Wd.joinp = a[0] != "0";
+        else if (c == "vrestore")
+            Wd.vaultRestore = a[0] != "0";
+        else if (c == "schema")
+            Wd.pakSchema = std::atoi(a[0].c_str());
         else if (c == "n7stage")
             Wd.n7stage = a[0];
         else if (c == "followto")

@@ -43,6 +43,94 @@ inline bool is_nola_self_pak(std::string_view rel_lower)
     return base.size() >= 6 && base.compare(0, 6, "zzzzzz") == 0 && base.find("_nola") != std::string_view::npos;
 }
 
+// Stalker2/Content/NOLA/pak_meta.txt contract, written by tools/gen_pak.py.
+struct PakMeta
+{
+    int schema = 0;
+    bool s2p_folded = false;
+    bool loot_body_proto = false;
+    long long node_count = 0;
+    long long file_count = 0;
+    std::string static_sha16;
+};
+
+inline std::string_view trim_view(std::string_view s)
+{
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r'))
+        s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r'))
+        s.remove_suffix(1);
+    return s;
+}
+
+inline bool parse_sv_int(std::string_view v, long long &out)
+{
+    v = trim_view(v);
+    bool neg = false;
+    if (!v.empty() && (v.front() == '-' || v.front() == '+'))
+    {
+        neg = v.front() == '-';
+        v.remove_prefix(1);
+    }
+    if (v.empty())
+        return false;
+    long long n = 0;
+    for (char c : v)
+    {
+        if (c < '0' || c > '9')
+            return false;
+        n = n * 10 + (c - '0');
+    }
+    out = neg ? -n : n;
+    return true;
+}
+
+// Tolerant key=value parser: unknown keys, comments and malformed values are ignored, so an
+// older/newer pak can still report its schema instead of failing the whole boot check.
+inline PakMeta parse_nola_pak_meta(std::string_view text)
+{
+    PakMeta m;
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        size_t e = text.find('\n', pos);
+        std::string_view line =
+            text.substr(pos, (e == std::string_view::npos) ? std::string_view::npos : e - pos);
+        pos = (e == std::string_view::npos) ? text.size() : e + 1;
+        line = trim_view(line);
+        if (line.empty() || line.front() == '#')
+            continue;
+        size_t eq = line.find('=');
+        if (eq == std::string_view::npos)
+            continue;
+        std::string_view k = trim_view(line.substr(0, eq));
+        std::string_view v = trim_view(line.substr(eq + 1));
+        long long n = 0;
+        if (k == "pak_schema")
+        {
+            if (parse_sv_int(v, n))
+                m.schema = static_cast<int>(n);
+        }
+        else if (k == "s2p_folded")
+            m.s2p_folded = (v == "1" || v == "true");
+        else if (k == "loot_body_proto")
+            m.loot_body_proto = (v == "1" || v == "true");
+        else if (k == "node_count")
+        {
+            if (parse_sv_int(v, n))
+                m.node_count = n;
+        }
+        else if (k == "file_count")
+        {
+            if (parse_sv_int(v, n))
+                m.file_count = n;
+        }
+        else if (k == "static_sha16")
+            m.static_sha16.assign(v);
+    }
+    return m;
+}
+
 inline std::string normalize_relpath(std::string_view p)
 {
     std::string out;
@@ -144,6 +232,13 @@ inline std::string strip_rel_prefix(std::string_view p)
         break;
     }
     return s.substr(pos);
+}
+
+// Normalized match for the embedded NOLA metadata entry (mount prefix optional).
+inline bool is_nola_pak_meta_path(std::string_view relpath)
+{
+    std::string low = normalize_relpath(strip_rel_prefix(relpath));
+    return low == "stalker2/content/nola/pak_meta.txt" || low == "content/nola/pak_meta.txt";
 }
 
 inline bool extract_pak_nola_target(std::string_view mount_point, std::string_view entry_path, std::string &mod_out,

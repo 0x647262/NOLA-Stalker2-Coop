@@ -1,9 +1,10 @@
 """Generate zzzzzz_Nola_P.pak from decoded STALKER 2 GameData configs, data/*.tsv, and paksrc/static/.
 
-Merges all 7 handcrafted NOLA prototypes (including NolaNpcCopy/NolaCopy) and all generated
-QuestNodePrototypes (S2Q/S2C, S2SQ/S2SC, S2XQ/S2XC, S2P, S2E, S2U, S2QD, S2QI) into a single
-UE5 V3 pak using trumank's repak CLI, then verifies every required node family with
-modwork/s2coop/tools/check_pak_nodes.py.
+Merges the 5 handcrafted NOLA prototypes (NolaAvatar/NolaNpcCopy/NolaPuppet/NolaDowned/Threat)
+and all generated QuestNodePrototypes (S2Q/S2C, S2SQ/S2SC, S2XQ/S2XC, S2E, S2U, S2QD, S2QI)
+into a single UE5 V3 + Zlib pak using trumank's repak CLI, stamps Stalker2/Content/NOLA/pak_meta.txt
+for runtime staleness checks, then verifies every required node family with
+tools/check_pak_nodes.py.
 """
 
 import argparse
@@ -62,6 +63,115 @@ POW2_COUNTS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)
 TOP_RE = re.compile(r"^(\S+)\s*:\s*struct\.begin\b")
 KV_RE = re.compile(r"^([ \t]+)([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
 BLOCK_RE = re.compile(r"^([ \t]+)([A-Za-z0-9_\[\]]+)\s*:\s*struct\.begin\b")
+BEGIN_RE = re.compile(r":\s*struct\.begin(?:\s*\{[^}]*\})?\s*$")
+END_RE = re.compile(r"^struct\.end\s*$")
+GLUED_END_RE = re.compile(r"^(\s*)struct\.end(\S.*)$")
+
+PAK_SCHEMA = 2
+NOLA_META_REL = os.path.join("Stalker2", "Content", "NOLA", "pak_meta.txt")
+
+
+def strip_comment(ln):
+    """Drop a trailing // comment, ignoring // inside single- or double-quoted strings."""
+    quote = None
+    for i, c in enumerate(ln):
+        if quote:
+            if c == quote:
+                quote = None
+            continue
+        if c in ("'", '"'):
+            quote = c
+        elif c == "/" and ln[i : i + 2] == "//":
+            return ln[:i]
+    return ln
+
+
+def is_struct_begin(ln):
+    return bool(BEGIN_RE.search(strip_comment(ln).rstrip()))
+
+
+def is_struct_end(ln):
+    return bool(END_RE.match(strip_comment(ln).strip()))
+
+
+def split_glued_lines(ln):
+    """Split 'struct.end<rest>' (vanilla glued close, excluding '//' comments) into ['struct.end', '<rest>']."""
+    m = GLUED_END_RE.match(ln)
+    if not m or m.group(2).lstrip().startswith("//"):
+        return [ln]
+    return [m.group(1) + "struct.end", m.group(2)]
+
+
+def iter_cfg_lines(path, *, warn=True):
+    """Yield comment-safe, unglued lines of a .cfg file."""
+    with open(path, encoding="utf-8-sig", errors="replace") as fh:
+        for lineno, raw in enumerate(fh, 1):
+            ln = raw.rstrip("\r\n")
+            parts = split_glued_lines(ln)
+            if len(parts) > 1 and warn:
+                print(
+                    f"WARN gen_pak: {path}:{lineno}: glued struct.end "
+                    f"({ln.strip()[:80]!r}) -- splitting for vanilla parity",
+                    file=sys.stderr,
+                )
+            for part in parts:
+                yield part
+
+
+def cfg_paths(*dirs_and_files):
+    """Expand (dir, file) candidates into a sorted list of .cfg paths."""
+    out = []
+    for p in dirs_and_files:
+        if p and os.path.isdir(p):
+            for r, _, fs in os.walk(p):
+                out.extend(
+                    os.path.join(r, f) for f in sorted(fs) if f.lower().endswith(".cfg")
+                )
+        elif p and os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+def iter_top_blocks(paths, *, warn=True):
+    """Yield (top_sid, raw_lines) for every top-level '<sid> : struct.begin ... struct.end'."""
+    seen = set()
+    for path in paths:
+        depth = 0
+        cur_sid = None
+        cur_lines = []
+        for ln in iter_cfg_lines(path, warn=warn):
+            t = strip_comment(ln).strip()
+            if depth == 0:
+                if is_struct_end(ln):
+                    if warn:
+                        print(
+                            f"WARN gen_pak: {path}: stray struct.end at depth 0 "
+                            f"-- ignoring for vanilla parity",
+                            file=sys.stderr,
+                        )
+                    continue
+                m = TOP_RE.match(t)
+                if m:
+                    cur_sid = m.group(1)
+                    cur_lines = [ln]
+                    depth = 1
+                continue
+            cur_lines.append(ln)
+            if is_struct_begin(ln):
+                depth += 1
+            elif is_struct_end(ln):
+                depth -= 1
+                if depth == 0:
+                    if cur_sid and cur_sid not in seen:
+                        seen.add(cur_sid)
+                        yield cur_sid, cur_lines
+                    cur_sid = None
+                    cur_lines = []
+        if depth > 0 and warn:
+            print(
+                f"WARN gen_pak: {path}: unclosed block {cur_sid!r} (depth={depth}) at EOF",
+                file=sys.stderr,
+            )
 
 
 def read_tsv(path):
@@ -79,56 +189,37 @@ def cell(s):
     return s[1:] if s[:1] in ("s", "i") else s
 
 
-def iter_quest_node_blocks(gamedata):
-    """Yield (sid, raw_lines, props, launchers_block, conn_targets) from QuestNodePrototypes."""
-    cands = []
-    qnp_dir = os.path.join(gamedata, "QuestNodePrototypes")
-    qnp_mono = os.path.join(gamedata, "QuestNodePrototypes.cfg")
-    if os.path.isdir(qnp_dir):
-        for r, _, fs in os.walk(qnp_dir):
-            for f in sorted(fs):
-                if f.lower().endswith(".cfg"):
-                    cands.append(os.path.join(r, f))
-    if os.path.isfile(qnp_mono):
-        cands.append(qnp_mono)
-    # Also include DLC QuestNodePrototypes next to GameData (../DLCGameData/*/QuestNodePrototypes.cfg)
-    gl_root = os.path.dirname(gamedata)
-    dlc_root = os.path.join(gl_root, "DLCGameData")
-    if os.path.isdir(dlc_root):
-        for r, _, fs in os.walk(dlc_root):
-            for f in sorted(fs):
-                if f.lower() == "questnodeprototypes.cfg":
-                    cands.append(os.path.join(r, f))
+def dlc_root_of(gamedata):
+    """Return <GameLite>/DLCGameData for a <GameLite>/GameData path (or "" if absent)."""
+    d = os.path.join(os.path.dirname(gamedata), "DLCGameData")
+    return d if os.path.isdir(d) else ""
+
+
+def quest_node_paths(gamedata):
+    """All QuestNodePrototypes sources: base GameData (monolithic + split) then DLC (both layouts)."""
+    cands = cfg_paths(
+        os.path.join(gamedata, "QuestNodePrototypes.cfg"),
+        os.path.join(gamedata, "QuestNodePrototypes"),
+    )
+    dlc = dlc_root_of(gamedata)
+    if dlc:
+        for entry in sorted(os.listdir(dlc)):
+            d = os.path.join(dlc, entry)
+            if not os.path.isdir(d):
+                continue
+            cands += cfg_paths(
+                os.path.join(d, "QuestNodePrototypes.cfg"),
+                os.path.join(d, "QuestNodePrototypes"),
+            )
     if not cands:
         sys.exit("ERROR: no QuestNodePrototypes found under " + gamedata)
+    return cands
 
-    seen_sids = set()
-    for path in cands:
-        with open(path, encoding="utf-8-sig", errors="replace") as fh:
-            depth = 0
-            cur_sid = None
-            cur_lines = []
-            for raw in fh:
-                ln = raw.rstrip("\r\n")
-                t = ln.strip()
-                if depth == 0:
-                    m = TOP_RE.match(t)
-                    if m:
-                        cur_sid = m.group(1)
-                        cur_lines = [ln]
-                        depth = 1
-                    continue
-                cur_lines.append(ln)
-                if t.endswith("struct.begin"):
-                    depth += 1
-                elif t == "struct.end":
-                    depth -= 1
-                    if depth == 0:
-                        if cur_sid and cur_sid not in seen_sids:
-                            seen_sids.add(cur_sid)
-                            yield parse_node_block(cur_sid, cur_lines)
-                        cur_sid = None
-                        cur_lines = []
+
+def iter_quest_node_blocks(gamedata):
+    """Yield (sid, raw_lines, props, launchers_block, conn_targets) from QuestNodePrototypes."""
+    for sid, lines in iter_top_blocks(quest_node_paths(gamedata)):
+        yield parse_node_block(sid, lines)
 
 
 def parse_node_block(sid, lines):
@@ -154,13 +245,13 @@ def parse_node_block(sid, lines):
                 c_sid = t.split("=", 1)[1].strip()
             elif t.startswith("Name ="):
                 c_name = t.split("=", 1)[1].strip()
-            if t.endswith("struct.begin"):
+            if is_struct_begin(ln):
                 depth += 1
                 if depth == l_depth + 3:
                     in_conn = True
                     c_sid = ""
                     c_name = ""
-            elif t == "struct.end":
+            elif is_struct_end(ln):
                 if in_conn and depth == l_depth + 3:
                     if c_sid:
                         conns.append((c_sid, c_name))
@@ -188,9 +279,9 @@ def parse_node_block(sid, lines):
                 if k == "Launchers":
                     launchers = [ln]
                 continue
-        if t.endswith("struct.begin"):
+        if is_struct_begin(ln):
             depth += 1
-        elif t == "struct.end":
+        elif is_struct_end(ln):
             depth -= 1
 
     return sid, lines, props, launchers, conns
@@ -214,14 +305,15 @@ def strip_for_replay(sid, lines):
         "Launchers",
         "ExcludeAllNodesInContainer",
         "ContaineredQuestPrototypeSID",
+        "LaunchOnQuestStart",
+        "StartDelay",
     }
 
     for ln in lines[1:-1]:
-        t = ln.strip()
         if skip_depth:
-            if t.endswith("struct.begin"):
+            if is_struct_begin(ln):
                 depth += 1
-            elif t == "struct.end":
+            elif is_struct_end(ln):
                 depth -= 1
                 if depth < skip_depth:
                     skip_depth = 0
@@ -242,9 +334,9 @@ def strip_for_replay(sid, lines):
                     continue
                 out.append(ln)
                 continue
-        if t.endswith("struct.begin"):
+        if is_struct_begin(ln):
             depth += 1
-        elif t == "struct.end":
+        elif is_struct_end(ln):
             depth -= 1
         out.append(ln)
     out.append("struct.end")
@@ -319,15 +411,135 @@ def write_text(path, text):
         fh.write(text)
 
 
+def static_dir_sha16(static_dir):
+    """Deterministic sha256 prefix over paksrc/static/*.cfg (path + bytes, sorted)."""
+    h = hashlib.sha256()
+    for path in sorted(cfg_paths(static_dir)):
+        rel = os.path.relpath(path, static_dir).replace("\\", "/")
+        h.update(rel.encode("utf-8") + b"\n")
+        with open(path, "rb") as fh:
+            h.update(fh.read())
+        h.update(b"\n")
+    return h.hexdigest()[:16]
+
+
+def nola_pak_meta_text(node_count, file_count, static_sha16):
+    """Stalker2/Content/NOLA/pak_meta.txt payload (runtime staleness contract)."""
+    return (
+        f"pak_schema={PAK_SCHEMA}\n"
+        "s2p_folded=1\n"
+        "loot_body_proto=1\n"
+        f"node_count={node_count}\n"
+        f"file_count={file_count}\n"
+        f"static_sha16={static_sha16}\n"
+    )
+
+
+REL_PAIRS_RE = re.compile(r"^\s*([A-Za-z0-9_]+<->[A-Za-z0-9_]+)\s*=\s*(-?\d+)\s*$")
+
+
+def relation_paths(gamedata):
+    """RelationPrototypes sources: base (monolithic + split) then DLC (both layouts)."""
+    cands = cfg_paths(
+        os.path.join(gamedata, "RelationPrototypes.cfg"),
+        os.path.join(gamedata, "RelationPrototypes"),
+    )
+    dlc = dlc_root_of(gamedata)
+    if dlc:
+        for entry in sorted(os.listdir(dlc)):
+            d = os.path.join(dlc, entry)
+            if not os.path.isdir(d):
+                continue
+            cands += cfg_paths(
+                os.path.join(d, "RelationPrototypes.cfg"),
+                os.path.join(d, "RelationPrototypes"),
+            )
+    return cands
+
+
+def faction_sids(paths):
+    """Every faction SID declared in a 'Factions : struct.begin' block."""
+    out = set()
+    for _sid, lines in iter_top_blocks(paths):
+        depth = 1
+        f_depth = 0
+        for ln in lines[1:]:
+            if f_depth:
+                if is_struct_begin(ln):
+                    depth += 1
+                elif is_struct_end(ln):
+                    depth -= 1
+                    if depth < f_depth:
+                        f_depth = 0
+                    continue
+                m = KV_RE.match(ln)
+                if m:
+                    out.add(m.group(2))
+                continue
+            m = BLOCK_RE.match(ln)
+            if m:
+                depth += 1
+                if m.group(2) == "Factions":
+                    f_depth = depth
+                continue
+            if is_struct_begin(ln):
+                depth += 1
+            elif is_struct_end(ln):
+                depth -= 1
+    return out
+
+
+def relation_proto_text(seed_path, factions):
+    """Merge discovered factions into the hand-authored Default relation template.
+
+    Explicit template values (NolaPuppet<->Player = 800, NolaCopy<->*) are preserved; only
+    factions absent from the template get a 0 relation for both NOLA factions.
+    """
+    with open(seed_path, encoding="utf-8") as fh:
+        seed = fh.read()
+    pairs = {}
+    for ln in seed.splitlines():
+        m = REL_PAIRS_RE.match(ln)
+        if m:
+            pairs[m.group(1)] = m.group(2)
+    for f in sorted(factions):
+        for own in ("NolaPuppet", "NolaCopy"):
+            key = f"{own}<->{f}"
+            if key not in pairs:
+                pairs[key] = "0"
+    body = "\n".join(f"      {k} = {v}" for k, v in pairs.items())
+    return (
+        "Default : struct.begin {bpatch}\n"
+        "   SID = Default\n"
+        "   Factions : struct.begin {bpatch}\n"
+        "      NolaPuppet =\n"
+        "      NolaCopy =\n"
+        "   struct.end\n"
+        "   Relations : struct.begin {bpatch}\n"
+        f"{body}\n"
+        "   struct.end\n"
+        "struct.end\n"
+    )
+
+
 def generate_stage(
-    gamedata, data_dir, stage_root, vanilla_quest_sids=None, allow_mod_quests=None
+    gamedata,
+    data_dir,
+    stage_root,
+    vanilla_quest_sids=None,
+    allow_mod_quests=None,
+    split_files=False,
 ):
     gd_out = os.path.join(stage_root, GAMEDATA_REL)
     qnp_out = os.path.join(gd_out, "QuestNodePrototypes")
     os.makedirs(qnp_out, exist_ok=True)
     allow_mod_quests = allow_mod_quests or set()
+    # Never let a previous per-quest split run leak stale shards into a consolidated stage.
+    for f in sorted(os.listdir(qnp_out)):
+        if f.lower().startswith("zzzzzz_s2") and f.lower().endswith(".cfg"):
+            os.remove(os.path.join(qnp_out, f))
 
-    # 1. Copy static NOLA prototypes (avatar, puppet, downed, npccopy, relation)
+    # 1. Copy static NOLA prototypes (avatar, npccopy, puppet threat, downed, relation seed)
     static_count = 0
     if not os.path.isdir(STATIC_DIR):
         sys.exit("ERROR: static paksrc dir missing: " + STATIC_DIR)
@@ -342,6 +554,13 @@ def generate_stage(
             shutil.copy2(src, dst)
             static_count += 1
 
+    # 1b. Regenerate the Default relation prototype from the live faction table (keeps explicit values)
+    rel_seed = os.path.join(STATIC_DIR, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg")
+    write_text(
+        os.path.join(gd_out, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg"),
+        relation_proto_text(rel_seed, faction_sids(relation_paths(gamedata))),
+    )
+
     # 2. Scan all decoded stock QuestNodePrototypes
     by_q_s2q = collections.defaultdict(list)
     by_q_s2c = collections.defaultdict(list)
@@ -349,13 +568,7 @@ def generate_stage(
     by_q_s2sc = collections.defaultdict(list)
     by_q_s2xq = collections.defaultdict(list)
     by_q_s2xc = collections.defaultdict(list)
-    by_q_s2p = collections.defaultdict(list)
-
-    dialog_nodes = {}  # sid -> quest_sid
-    dialog_pins = collections.defaultdict(
-        list
-    )  # dialog_sid -> ordered unique pin names
-    dialog_pin_seen = collections.defaultdict(set)
+    node_broken_filter = {}  # node sid -> BrokenGameDataFilter (reused by _S2E relays)
 
     counts = collections.Counter()
 
@@ -373,18 +586,9 @@ def generate_stage(
             continue
         bf = props.get("BrokenGameDataFilter", "").strip()
         rep = props.get("Repeatable", "").strip().lower() == "true"
-
-        for c_sid, c_name in conns:
-            if c_name:
-                if c_name not in dialog_pin_seen[c_sid]:
-                    dialog_pin_seen[c_sid].add(c_name)
-                    dialog_pins[c_sid].append(c_name)
-
-        if nt == "EQuestNodeType::SetDialog":
-            dialog_nodes[sid] = qsid
+        node_broken_filter[sid] = bf
 
         # S2Q / S2C (Journal & GlobalVariable)
-        observed = False
         if nt in QUEST_TYPES:
             cmd = s2q_cmd(sid, props)
             by_q_s2q[qsid].append(
@@ -394,7 +598,6 @@ def generate_stage(
             )
             by_q_s2c[qsid].append(strip_for_replay(sid, lines))
             counts["s2q"] += 1
-            observed = True
         # S2SQ / S2SC (Scene — SetDialog only when StartForcedDialog=true)
         elif nt in SCENE_TYPES and (
             nt != "EQuestNodeType::SetDialog"
@@ -412,7 +615,6 @@ def generate_stage(
             )
             by_q_s2sc[qsid].append(strip_for_replay(sid, lines))
             counts["s2sq"] += 1
-            observed = True
         # S2XQ / S2XC (World)
         elif nt in WORLD_TYPES:
             by_q_s2xq[qsid].append(
@@ -427,51 +629,30 @@ def generate_stage(
             )
             by_q_s2xc[qsid].append(strip_for_replay(sid, lines))
             counts["s2xq"] += 1
-            observed = True
 
-        # S2P L (quest pick observer on observed nodes with launchers)
-        if observed and conns:
-            by_q_s2p[qsid].append(
-                observer_node(
-                    f"{sid}_S2L",
-                    qsid,
-                    launchers,
-                    f"s2q L {sid}",
-                    repeatable=rep,
-                    broken_filter=bf,
+    def emit_family(mapping, prefix, hdr):
+        """One merged .cfg per family (default) or one .cfg per key (--split-files)."""
+        if split_files:
+            for key, blocks in sorted(mapping.items()):
+                safe = re.sub(r"[^A-Za-z0-9_.\-]", "_", key)
+                write_text(
+                    os.path.join(qnp_out, f"zzzzzz_{prefix}_{safe}.cfg"),
+                    f"// {hdr} ({key})\n" + "\n".join(blocks) + "\n",
                 )
-            )
-            counts["s2p_l"] += 1
-
-    # S2P D (dialog branch observers for SetDialog output pins)
-    for dsid, qsid in sorted(dialog_nodes.items()):
-        pins = dialog_pins.get(dsid, [])
-        for idx, pname in enumerate(pins, 1):
-            by_q_s2p[qsid].append(
-                observer_node(
-                    f"{dsid}_S2D{idx}",
-                    qsid,
-                    conn_launcher(dsid, pname),
-                    f"s2q D {dsid} {idx}",
-                )
-            )
-            counts["s2p_d"] += 1
-
-    def flush_group(mapping, prefix, hdr):
-        for qsid, blocks in sorted(mapping.items()):
-            safe_q = re.sub(r"[^A-Za-z0-9_.\-]", "_", qsid)
+            return
+        blocks = [b for key in sorted(mapping) for b in mapping[key]]
+        if blocks:
             write_text(
-                os.path.join(qnp_out, f"zzzzzz_{prefix}_{safe_q}.cfg"),
-                f"// {hdr} ({qsid})\n" + "\n".join(blocks) + "\n",
+                os.path.join(qnp_out, f"zzzzzz_{prefix}.cfg"),
+                f"// {hdr}\n" + "\n".join(blocks) + "\n",
             )
 
-    flush_group(by_q_s2q, "S2Q", "NOLA quest observer (gen_pak.py)")
-    flush_group(by_q_s2c, "S2C", "NOLA quest replay (gen_pak.py)")
-    flush_group(by_q_s2sq, "S2SQ_scene", "NOLA scene observer (gen_pak.py)")
-    flush_group(by_q_s2sc, "S2SC_scene", "NOLA scene replay (gen_pak.py)")
-    flush_group(by_q_s2xq, "S2XQ_world", "NOLA world observer (gen_pak.py)")
-    flush_group(by_q_s2xc, "S2XC_world", "NOLA world replay (gen_pak.py)")
-    flush_group(by_q_s2p, "S2P", "NOLA quest/dialog pick observer (gen_pak.py)")
+    emit_family(by_q_s2q, "S2Q", "NOLA quest observer (gen_pak.py)")
+    emit_family(by_q_s2c, "S2C", "NOLA quest replay (gen_pak.py)")
+    emit_family(by_q_s2sq, "S2SQ_scene", "NOLA scene observer (gen_pak.py)")
+    emit_family(by_q_s2sc, "S2SC_scene", "NOLA scene replay (gen_pak.py)")
+    emit_family(by_q_s2xq, "S2XQ_world", "NOLA world observer (gen_pak.py)")
+    emit_family(by_q_s2xc, "S2XC_world", "NOLA world replay (gen_pak.py)")
 
     # 3. S2E from data/s2u_qevent.tsv
     by_q_s2e = collections.defaultdict(list)
@@ -489,10 +670,11 @@ def generate_stage(
                 conn_launcher(esid),
                 f"s2q E {esid}",
                 repeatable=rep,
+                broken_filter=node_broken_filter.get(esid, ""),
             )
         )
         counts["s2e"] += 1
-    flush_group(by_q_s2e, "S2E", "NOLA quest event relay (gen_pak.py)")
+    emit_family(by_q_s2e, "S2E", "NOLA quest event relay (gen_pak.py)")
 
     # 4. S2QD from data/s2u_qdrop.tsv
     qd_blocks = []
@@ -635,18 +817,34 @@ def generate_stage(
                 "struct.end"
             )
             counts["s2u_ck"] += 1
-    for reg, blocks in sorted(by_reg_c.items()):
-        write_text(
-            os.path.join(qnp_out, f"zzzzzz_S2U_C1_{reg}.cfg"),
-            f"// NOLA container remove {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n",
-        )
-    for reg, blocks in sorted(by_reg_k.items()):
-        write_text(
-            os.path.join(qnp_out, f"zzzzzz_S2U_K1_{reg}.cfg"),
-            f"// NOLA container add {reg} (gen_pak.py)\n" + "\n".join(blocks) + "\n",
-        )
+    emit_family(by_reg_c, "S2U_C1", "NOLA container remove (gen_pak.py)")
+    emit_family(by_reg_k, "S2U_K1", "NOLA container add (gen_pak.py)")
 
-    return static_count, counts
+    nodes_total = (
+        sum(len(v) for v in by_q_s2q.values())
+        + sum(len(v) for v in by_q_s2c.values())
+        + sum(len(v) for v in by_q_s2sq.values())
+        + sum(len(v) for v in by_q_s2sc.values())
+        + sum(len(v) for v in by_q_s2xq.values())
+        + sum(len(v) for v in by_q_s2xc.values())
+        + sum(len(v) for v in by_q_s2e.values())
+        + len(qd_blocks)
+        + len(qi_blocks)
+        + len(p_blocks)
+        + len(sa_blocks)
+        + sum(len(v) for v in by_reg_c.values())
+        + sum(len(v) for v in by_reg_k.values())
+    )
+
+    # 8. Runtime pak metadata (schema, node/file counts, static prototype hash)
+    entries = sum(len(fs) for _, _, fs in os.walk(stage_root))
+    sha16 = static_dir_sha16(STATIC_DIR)
+    write_text(
+        os.path.join(stage_root, NOLA_META_REL),
+        nola_pak_meta_text(nodes_total, entries + 1, sha16),
+    )
+    stats = {"nodes": nodes_total, "files": entries + 1, "static_sha16": sha16}
+    return static_count, counts, stats
 
 
 def sha256_file(path):
@@ -886,6 +1084,11 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "zzzzzz_Nola_P.pak"))
     ap.add_argument("--skip-verify", action="store_true")
     ap.add_argument("--skip-bad-bin", action="store_true")
+    ap.add_argument(
+        "--split-files",
+        action="store_true",
+        help="Emit one .cfg per quest/region instead of one merged .cfg per node family",
+    )
     a = ap.parse_args()
 
     sys.path.insert(0, TOOLS)
@@ -972,19 +1175,21 @@ def main():
         eff_data = prepare_effective_data_dir(a.data, work)
         stage = os.path.join(work, "zzzzzz_Nola_P")
         os.makedirs(stage)
-        st_n, counts = generate_stage(
+        st_n, counts, stats = generate_stage(
             gd,
             eff_data,
             stage,
             vanilla_quest_sids=vanilla_q_sids,
             allow_mod_quests=allow_mod_quests,
+            split_files=a.split_files,
         )
         print(
-            "Staged %d static cfgs + nodes: %s" % (st_n, dict(sorted(counts.items())))
+            "Staged %d static cfgs, %d pak entries, %d nodes: %s"
+            % (st_n, stats["files"], stats["nodes"], dict(sorted(counts.items())))
         )
 
         if not a.skip_verify:
-            sys.path.insert(0, os.path.join(REPO, "modwork", "s2coop", "tools"))
+            sys.path.insert(0, os.path.join(REPO, "tools"))
             import check_pak_nodes
 
             nodes, fails, info = check_pak_nodes.check_tree([stage], eff_data)
@@ -1003,6 +1208,8 @@ def main():
                 "-q",
                 "--version",
                 "V3",
+                "--compression",
+                "Zlib",
                 "--mount-point",
                 "../../../",
                 stage,

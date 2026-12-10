@@ -329,7 +329,8 @@ def main():
                     or os.environ.get("NOLA_PAK_DIR")
                     or os.path.join(a.game_dir, "Stalker2", "Content", "Paks", "~mods")
                 )
-                for pname in ("zzzzzz_Nola_P.pak", "zzzzzzz_NolaNpcCopy_P.pak"):
+                # Single-pak install: zzzzzz_Nola_P.pak already carries every NOLA prototype.
+                for pname in ("zzzzzz_Nola_P.pak",):
                     pp = os.path.join(pdir, pname)
                     if os.path.isfile(pp):
                         os.makedirs(mods_out, exist_ok=True)

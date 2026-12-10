@@ -40,4 +40,4 @@ LOG quest.qdiv act=host_win sid=S2QDIVTEST_C2 quest=S2QDIVTEST rn=1 ev=test_s1
 OUT #QD:h,-,1,S2QDIVTEST_C2,0;#B:0,0,c6553f1001234#QI:v,1;
 OUT #QD:h,-,1,S2QDIVTEST_C2,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=1 rep=0 roll=1 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=1 rep=0 roll=1 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

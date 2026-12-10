@@ -1,4 +1,4 @@
-STUB spawn Nola_RemoteTarget 100 0 50
+STUB spawn Nola_LootBody 100 0 50
 STUB hide BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 0
 STUB hide BP_AI_Human_C_5001 0

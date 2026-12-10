@@ -8,8 +8,9 @@ Features:
   - Unpacks .cfg/.cfg.bin from --mod-pak (+ optional --dep-pak) via repak + bin2cfg,
     runs NOLA generators against vanilla GameData when available, and emits strictly
     row-level minimal diffs matching src/s2x_overlay_logic.h schema_for().
-  - Scaffolds & validates pup_actions.tsv (x0..xz / y0..yz custom slots only),
-    pup_wreload_anim.tsv, pup_wshot_anim.tsv, mod_meta.tsv, and nat_classes.tsv.
+  - Scaffolds & validates pup_actions.tsv (7-col v2: blank slot auto-hashes to
+    z<4 base36>, explicit legacy x/y slots kept), pup_wreload_anim.tsv,
+    pup_wshot_anim.tsv, mod_meta.tsv, and nat_classes.tsv.
   - Writes loose patch files or packs companion Pak V11 (--pack-into) / --in-place.
 """
 
@@ -98,14 +99,45 @@ KEYED_2_NOHDR = frozenset(
 LINE_SET_TABLES = frozenset(("s2c_skip.txt", "s2u_questitems.txt"))
 APPEND_INDEXED_TABLES = frozenset(("loot_sids.tsv", "s2u_vendor.tsv"))
 
-CUSTOM_SLOTS = tuple(
-    f"{p}{c}" for p in ("x", "y") for c in "0123456789abcdefghijklmnopqrstuvwxyz"
-)
-CUSTOM_SLOT_SET = frozenset(CUSTOM_SLOTS)
-
-PUP_ACTIONS_HDR = "match\tfam\ttarget\tslot\tdur"
+PUP_ACTIONS_HDR = "match\tfam\ttarget\tslot\tdur\tmode\tlayer"
+PUP_ACTIONS_HDR_LEGACY = "match\tfam\ttarget\tslot\tdur"
 PUP_WRELOAD_HDR = "skel\tchr\twpn\tadd\tlen\trate"
 PUP_WSHOT_HDR = "skel\tchr\tadd\tlen\trate\twpn\tbi\tbo"
+
+_SLOT_RE = re.compile(r"^(?:[xy][0-9a-z]|z[0-9a-z]{4})$")
+_1P_CLIP_RE = re.compile(r"(?:^as_fp_|(?:^|[_/.\-])fp[_/.\-])", re.IGNORECASE)
+
+
+def _mont_key(stem: str) -> str:
+    """Normalize a montage asset stem for 3P clip pairing (mg_/pg_mg_/am_ prefixes dropped)."""
+    low = stem.lower()
+    for pre in ("pg_mg_", "mg_", "am_"):
+        if low.startswith(pre):
+            return low[len(pre) :]
+    return low
+
+
+def _clip_key(ue: str) -> str:
+    low = ue.rsplit(".", 1)[-1].lower()
+    return low[len("as_tp_") :] if low.startswith("as_tp_") else low
+
+
+def _pair_tp_clip(key: str, tp_clips: list[str]) -> str:
+    """Pick the mod's own 3P AS_tp_* clip for a montage key; short keys never substring match."""
+    if not key:
+        return ""
+    ordered = sorted(tp_clips)
+    for c in ordered:
+        if _clip_key(c) == key:
+            return c
+    if len(key) < 4:
+        return ""
+    for c in ordered:
+        ck = _clip_key(c)
+        if key in ck or ck in key:
+            return c
+    return ""
+
 
 _UTOC_MAGIC = b"-==--==--==--==-"
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -375,19 +407,23 @@ def parse_utoc_directory(utoc_path: str) -> tuple[str, list[str]]:
         blk_sz,
         meth_cnt,
         meth_len,
+        _comp_blk_sz,
         dir_sz,
         _part_cnt,
-    ) = struct.unpack_from("<B3xIIIIIIII", data, 16)
+    ) = struct.unpack_from("<B3xIIIIIIIII", data, 16)
     if ver != 8 or hdr_sz < 144 or dir_sz == 0:
         return "", []
-    cont_flags, seed_cnt = struct.unpack_from("<II", data, 80)
-    if (cont_flags & 2) != 0:  # Encrypted
-        return "", []
+    cont_flags = data[80]
+    if (cont_flags & 2) != 0 or (cont_flags & 4) != 0:
+        return "", []  # Encrypted / Signed (signature blocks shift the index)
+    (seed_cnt,) = struct.unpack_from("<I", data, 84)
+    (without_hash_cnt,) = struct.unpack_from("<I", data, 96)
     doff = (
         hdr_sz
         + entry_cnt * 12
         + entry_cnt * 10
         + seed_cnt * 4
+        + without_hash_cnt * 4
         + blk_cnt * blk_sz
         + meth_cnt * meth_len
     )
@@ -641,12 +677,27 @@ def build_scaffold_tables(
         out["mod_meta.tsv"] = "\n".join(lines) + "\n"
 
     if assets["anim_actions"]:
+        montages: list[str] = []
+        tp_clips: list[str] = []
+        for ue in assets["anim_actions"]:
+            stem = ue.rsplit(".", 1)[-1]
+            low = stem.lower()
+            if low.startswith("as_"):
+                if low.startswith("as_tp_"):
+                    tp_clips.append(ue)
+                continue
+            if low.startswith(("mg_", "pg_mg_", "am_")) or "montage" in low:
+                montages.append(ue)
         lines = [PUP_ACTIONS_HDR]
-        for idx, ue in enumerate(assets["anim_actions"]):
-            if idx >= len(CUSTOM_SLOTS):
-                break
-            asset_name = ue.rsplit(".", 1)[-1]
-            lines.append(f"{asset_name}\t*\t{ue}\t{CUSTOM_SLOTS[idx]}\t0.0")
+        for ue in montages:
+            stem = ue.rsplit(".", 1)[-1]
+            target = _pair_tp_clip(_mont_key(stem), tp_clips)
+            if target:
+                lines.append(f"{stem}\t*\t{target}\t\t0.0\tonce\tfull")
+            else:
+                lines.append(
+                    f"# TODO: map 3P AS_tp_* clip for {stem} (1P *_fp_* assets never fit puppets)"
+                )
         out["pup_actions.tsv"] = "\n".join(lines) + "\n"
 
     if assets["anim_wreload"]:
@@ -714,18 +765,42 @@ def validate_patch_dir(patch_dir: str) -> list[str]:
                     )
                 seen.add((kind, target))
         elif low == "pup_actions.tsv":
-            if not lines or lines[0] != PUP_ACTIONS_HDR:
-                errs.append(f"pup_actions.tsv: header must be {PUP_ACTIONS_HDR!r}")
+            hdr = lines[0] if lines else ""
+            if hdr not in (PUP_ACTIONS_HDR, PUP_ACTIONS_HDR_LEGACY):
+                errs.append(
+                    f"pup_actions.tsv: header must be {PUP_ACTIONS_HDR!r} "
+                    f"(legacy {PUP_ACTIONS_HDR_LEGACY!r} accepted)"
+                )
+            ncols = 5 if hdr == PUP_ACTIONS_HDR_LEGACY else 7
             for idx, ln in enumerate(lines[1:], 2):
                 cols = ln.split("\t")
                 if len(cols) < 3:
                     errs.append(f"pup_actions.tsv:{idx}: expected >=3 cols")
                     continue
-                slot = cols[3].lower() if len(cols) >= 4 else ""
-                if slot and slot not in CUSTOM_SLOT_SET:
+                if len(cols) > ncols:
                     errs.append(
-                        f"pup_actions.tsv:{idx}: invalid slot {slot!r} (must be x0..xz or y0..yz)"
+                        f"pup_actions.tsv:{idx}: expected <={ncols} cols, got {len(cols)}"
                     )
+                target = cols[2].strip()
+                slot = cols[3].lower() if len(cols) >= 4 and cols[3].strip() else ""
+                mode = cols[5].lower() if len(cols) >= 6 else ""
+                layer = cols[6].lower() if len(cols) >= 7 else ""
+                if not target:
+                    errs.append(f"pup_actions.tsv:{idx}: empty target")
+                elif target != "-" and _1P_CLIP_RE.search(target):
+                    errs.append(
+                        f"pup_actions.tsv:{idx}: 1P target {target!r} rejected "
+                        "(use a 3P AS_tp_* clip or '-' to suppress)"
+                    )
+                if slot and not _SLOT_RE.match(slot):
+                    errs.append(
+                        f"pup_actions.tsv:{idx}: invalid slot {slot!r} "
+                        "(must be x0..xz, y0..yz or z<4 base36>)"
+                    )
+                if mode not in ("", "once", "hold"):
+                    errs.append(f"pup_actions.tsv:{idx}: invalid mode {mode!r}")
+                if layer not in ("", "full", "upper"):
+                    errs.append(f"pup_actions.tsv:{idx}: invalid layer {layer!r}")
         elif low == "pup_wreload_anim.tsv":
             if not lines or lines[0] != PUP_WRELOAD_HDR:
                 errs.append(f"pup_wreload_anim.tsv: header must be {PUP_WRELOAD_HDR!r}")
@@ -940,7 +1015,7 @@ def pack_patch_v11(
                 shutil.copy2(src, os.path.join(rel_dir, fn))
         os.makedirs(os.path.dirname(os.path.abspath(out_pak)), exist_ok=True)
         subprocess.run(
-            [repak, "pack", "--version", "V11", td, out_pak],
+            [repak, "pack", "--version", "V11", "--compression", "Zlib", td, out_pak],
             check=True,
         )
 
@@ -1028,7 +1103,17 @@ def main(argv: list[str] | None = None) -> int:
             for fn in sorted(tables):
                 shutil.copy2(os.path.join(out_dir, fn), os.path.join(dst_nola, fn))
             subprocess.run(
-                [repak, "pack", "--version", "V11", unpack_dir, target_pak], check=True
+                [
+                    repak,
+                    "pack",
+                    "--version",
+                    "V11",
+                    "--compression",
+                    "Zlib",
+                    unpack_dir,
+                    target_pak,
+                ],
+                check=True,
             )
 
     print(

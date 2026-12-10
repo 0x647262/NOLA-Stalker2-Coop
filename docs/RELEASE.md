@@ -38,7 +38,7 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
    - Decodes `.cfg.bin` → plain `.cfg` via `tools/bin2cfg.py`.
    - Runs all `.cfg`-driven `tools/gen_*.py` generators + `tools/gen_x0_data.py --rc`.
 2. Run `uv run --no-project python -I tools/check_exe_sigs.py` (CMake `nola_check_exe` target) to statically verify all 6 `UE4SS_Signatures/*.lua` AOB patterns against the updated `Stalker2-Win64-Shipping.exe`.
-3. Run `uv run --no-project python -I tools/gen_pak.py` (CMake `nola_pak` target) to regenerate `zzzzzz_Nola_P.pak` from decoded `.cfg`s + `paksrc/static/` and verify with `modwork/s2coop/tools/check_pak_nodes.py`.
+3. Run `uv run --no-project python -I tools/gen_pak.py` (CMake `nola_pak` target) to regenerate `zzzzzz_Nola_P.pak` from decoded `.cfg`s + `paksrc/static/` and verify with `tools/check_pak_nodes.py`.
 4. Build `NolaNative` (+ `UE4SS` + `proxy`) via `python tools/build.py` and run `uv run --no-project python -I tools/stage_dist.py` (CMake `nola_dist` target) to emit the drop-in `Stalker2\` folder and `.zip`.
 
 ## Modpacks: zero-rebuild overlays vs. baked builds (`-DNOLA_MODS_DIR`)

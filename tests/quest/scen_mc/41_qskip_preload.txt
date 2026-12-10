@@ -1,0 +1,15 @@
+# s2c_skip.txt is loaded with the first client quest tick — before the trigger table settles
+# (quest.trig_ready) and before any #S/#Q replay drains — so the very first S2C apply is already gated.
+role client
+flag trigjoin 1
+flag qnode 1
+pawn 100
+peer up 1 0
+t 1
+pos 0 0 0
+joinp 1
+run 2
+joinp 0
+run 2
+apply W,E01_MQ01_SequenceStart
+apply W,ANCQ01_OnTriggerEnterEvent_Roof

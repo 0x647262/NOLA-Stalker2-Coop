@@ -318,8 +318,6 @@ int main(int argc, char **argv)
 {
     std::string dir = argc > 1 ? argv[1] : "../../data";
     std::ifstream in(dir + "/s2u_vendor.tsv", std::ios::binary);
-    if (!in.is_open() && argc <= 1)
-        in.open("D:/modding/cpp/S2CoopPort/data/s2u_vendor.tsv", std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
     std::string vtsv = ss.str();

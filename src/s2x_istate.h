@@ -29,6 +29,94 @@ struct Inst
 
 constexpr size_t kMaxText = 600;
 
+// Altered-item dynamic state: AArtifactWeird{Bolt,Flower,Ball} keep per-instance state that the plain item
+// record does not expose. It travels as optional single-letter `ext` tokens, so text written before a producer could
+// read them stays byte-identical (absent token == unknown), and `dec()` already round-trips unknown ext keys.
+// Ranges are the shipped prototype values (ItemPrototypes.cfg, template AArtifactWeird*):
+//   Bolt   MaxCharge = 300            (bUseCharge = false on this build, so charge is inert today)
+//   Flower EffectsDuration = 7200     (WakeUpEffectSIDs[0] = FlairDistanceModifierEffect)
+//   Ball   MinWeight = 0.5 kg .. MaxWeight = 7.5 kg
+inline constexpr char kExtBoltCharge = 'q';
+inline constexpr char kExtFlowerBloom = 'b';
+inline constexpr char kExtBallWeight = 'w';
+inline constexpr int kBoltChargeMax = 300;
+inline constexpr int kFlowerBloomMaxS = 7200;
+inline constexpr int kBallWeightMinG = 500;
+inline constexpr int kBallWeightMaxG = 7500;
+
+struct Altered
+{
+    bool hasCharge = false;
+    int charge = 0;
+    bool hasBloom = false;
+    int bloom = 0;
+    bool hasWeight = false;
+    int weightG = 0;
+};
+
+namespace altered_detail
+{
+inline auto find(const IState &s, char k) -> const std::string *
+{
+    for (const auto &e : s.ext)
+        if (e.first == k)
+            return &e.second;
+    return nullptr;
+}
+// Decimal only and range-checked: a malformed or out-of-range token means "unknown", never a clamped guess.
+inline auto num(const std::string &v, int lo, int hi, int &out) -> bool
+{
+    if (v.empty() || v.size() > 6)
+        return false;
+    int n = 0;
+    for (char c : v)
+    {
+        if (c < '0' || c > '9')
+            return false;
+        n = n * 10 + (c - '0');
+    }
+    if (n < lo || n > hi)
+        return false;
+    out = n;
+    return true;
+}
+inline void put(IState &s, char k, int v, bool has)
+{
+    for (auto it = s.ext.begin(); it != s.ext.end(); ++it)
+        if (it->first == k)
+        {
+            if (has)
+                it->second = std::to_string(v);
+            else
+                s.ext.erase(it);
+            return;
+        }
+    if (has)
+        s.ext.push_back({k, std::to_string(v)});
+}
+} // namespace altered_detail
+
+// Reads the three altered-item tokens; every field stays false when its token is absent or out of range.
+inline auto alteredOf(const IState &s) -> Altered
+{
+    Altered a;
+    if (const std::string *v = altered_detail::find(s, kExtBoltCharge))
+        a.hasCharge = altered_detail::num(*v, 0, kBoltChargeMax, a.charge);
+    if (const std::string *v = altered_detail::find(s, kExtFlowerBloom))
+        a.hasBloom = altered_detail::num(*v, 0, kFlowerBloomMaxS, a.bloom);
+    if (const std::string *v = altered_detail::find(s, kExtBallWeight))
+        a.hasWeight = altered_detail::num(*v, kBallWeightMinG, kBallWeightMaxG, a.weightG);
+    return a;
+}
+
+// Writes (or clears, when the matching has* is false) the altered-item tokens, keeping ext order stable.
+inline void alteredSet(IState &s, const Altered &a)
+{
+    altered_detail::put(s, kExtBoltCharge, a.charge, a.hasCharge);
+    altered_detail::put(s, kExtFlowerBloom, a.bloom, a.hasBloom);
+    altered_detail::put(s, kExtBallWeight, a.weightG, a.hasWeight);
+}
+
 auto durOf(float f) -> uint32_t;
 auto durF(uint32_t bits) -> float;
 auto sidOk(const std::string &s) -> bool;

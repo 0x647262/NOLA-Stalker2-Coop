@@ -21,7 +21,7 @@ Core DLL builds (`tools/build.py`) and portable offline tests work on a fresh Wi
 | `NOLA_GIT_SSH=1` | Opt out of `tools/build.py`'s default SSH→HTTPS rewrite (`url.https://github.com/.insteadOf=git@github.com:`) used so contributors without GitHub SSH keys can clone RE-UE4SS submodules. |
 | `NOLA_SCCACHE`, `NOLA_SCCACHE_DIR`, `NOLA_LINKER`, `NOLA_FAST_LINK` | Optional compiler-cache / linker overrides used by `tools/build.py` (`--fast` / `--cached`). |
 | `NOLA_GAMEDATA_DIR` / `S2_GAMEDATA` / `S2_ZONEKIT` | Unpacked vanilla STALKER 2 `GameData` path (resolved in that order by `tools/s2cfg.py` across all `.cfg` generators, automatically folding sibling `../DLCGameData/*/` overlays). |
-| `NOLA_PAKSRC` / `S2_PAKSRC` | Optional override for `s2cfg.default_paksrc()` (defaults to `modwork/s2coop/paksrc`). |
+| `NOLA_PAKSRC` / `S2_PAKSRC` | Optional override for `s2cfg.default_paksrc()` (defaults to `.tools/paksrc`). |
 | `REPAK` | Optional `repak_cli` executable path (`tools/repak_bootstrap.py` auto-caches into `.tools/repak` if unset). |
 | `NOLA_BENCH_DIR` | Optional local `nbot` benchmark/harness workspace directory. |
 | `WT_MAIN` / `WT_UE4SS` | Overrides for `tools/wt.ps1` worktree helper (`WT_MAIN` defaults to the current repo root). |
@@ -121,12 +121,12 @@ uv run --no-project python -I tools\log_audit.py --lint path\to\nola.log
 uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **28** clean portable offline suites (including `bodies` with `test_avbones.exe`, `hot`, and `lockbehind`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\modwork\s2coop\paksrc`, no Steam `ModWork` junction). *(Note: `nat` still carries one pre-existing fixture-count mismatch at `test_nat_mab.cpp:385` when local `mab_montages.tsv` has only 1 file.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
+The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **28** clean portable offline suites (including `bodies` with `test_avbones.exe`, `hot`, and `lockbehind`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam `ModWork` junction). *(Note: `nat` still carries one pre-existing fixture-count mismatch at `test_nat_mab.cpp:385` when local `mab_montages.tsv` has only 1 file.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 
-- `paksrc\static\` tracks the 7 small NOLA-authored `.cfg` prototypes (`NolaPuppet`, `NolaDowned`, `NolaAvatar`, `NolaNpcCopy`, `NolaCopy`).
-- `tools\gen_pak.py` generates `zzzzzz_Nola_P.pak` from decoded game `.cfg` files + `paksrc\static\` using `repak` (V3) and verifies node counts via `modwork\s2coop\tools\check_pak_nodes.py`.
+- `paksrc\static\` tracks the 5 small NOLA-authored `.cfg` prototypes (`NolaPuppet`, `NolaDowned`, `NolaAvatar` incl. `Nola_NpcCopy`/`Nola_LootBody`, `NolaPuppetThreat`, `RelationPrototypes` seed). `Nola_NpcCopy`/`NolaCopy` relations live in the 6-`z` files, never in retired 7-`z` shards.
+- `tools\gen_pak.py` generates the single `zzzzzz_Nola_P.pak` from decoded game `.cfg` files + `paksrc\static\` using `repak` (`V3` + `Zlib`, one merged `.cfg` per node family, `--split-files` fallback), stamps `Stalker2/Content/NOLA/pak_meta.txt` (`pak_schema`, `node_count`, `static_sha16`) for the DLL's startup staleness check, and verifies node counts via `tools\check_pak_nodes.py`.
 - `tools\stage_dist.py` assembles the drop-in `Stalker2\` directory and `.zip` ready to extract onto any S.T.A.L.K.E.R. 2 install root.
 
 ## Install a dev build

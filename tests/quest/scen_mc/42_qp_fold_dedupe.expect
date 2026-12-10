@@ -1,0 +1,23 @@
+CMD role client
+CMD schema 1
+CMD pawn 1
+CMD t 10
+CMD s2q J E01_MQ01 E01_MQ01_FindBunker_Start Start E01_MQ01_FindBunker_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_FindBunker_Finish count=1
+CMD s2q L E01_MQ01_FindBunker_Finish
+CMD s2q L E01_MQ01_FindBunker_Finish
+CMD out
+OUT 
+CMD t 11
+CMD s2q W E01_MQ01_Bunker_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_Bunker_Finish count=1
+CMD run 1
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT 
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

@@ -8,12 +8,8 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL = os.path.join(
-    os.path.dirname(os.path.dirname(HERE)), "modwork", "tools", "flight"
-)
-if not os.path.isdir(TOOL):
-    TOOL = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\tools\flight"
-sys.path.insert(0, TOOL)
+TOOLS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools")
+sys.path.insert(0, TOOLS)
 import flightmerge as fm
 
 OUT = os.path.join(HERE, "out")

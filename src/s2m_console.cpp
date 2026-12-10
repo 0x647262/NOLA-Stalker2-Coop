@@ -2334,6 +2334,7 @@ std::string status_command(const std::vector<std::string> &parts)
                       " pak_sig=" + (pakSig.empty() ? std::string("none") : pakSig);
     out += "\n  mode=" + std::string(modeStr) + " role=" + x0::role() + " pid=" + std::to_string(x0::my_pid()) +
            " name=" + lf_q(name) + " diff=" + diff;
+    out += "\n  pak: " + x0::in::nola_pak_status();
     out += "\n  save: store=" + std::string(storeStr) + (saveLine.empty() ? "" : (" " + saveLine));
     out += "\n  net: peer=" + (peerAddr.empty() ? std::string("-") : peerAddr) +
            (clk[0] ? (std::string(" clk=") + clk) : "");

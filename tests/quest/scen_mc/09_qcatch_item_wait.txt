@@ -21,7 +21,7 @@ part QF 2;d417fc23:41|fd62ac10:41
 tick1k
 status
 inv CPrologArtifactSlug 1
-s2q L E01_MQ01_FindArt_Finish
+s2q W E01_MQ01_FindArt_Finish
 t 171
 part QF 2;d417fc23:46|fd62ac10:46
 tick1k

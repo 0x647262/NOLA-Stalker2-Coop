@@ -82,7 +82,9 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     rows = build(a.gamedata, a.loot)
-    txt = "sid\tmesh\tmax_stack\tkind\tbp\n" + "".join("\t".join(r) + "\n" for r in rows)
+    txt = "sid\tmesh\tmax_stack\tkind\tbp\n" + "".join(
+        "\t".join(r) + "\n" for r in rows
+    )
     rc = s2cfg.write_or_check(a.out, txt, a.check)
     if not a.check and rc == 0:
         print("%s: %d rows" % (a.out, len(rows)))

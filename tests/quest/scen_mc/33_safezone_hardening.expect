@@ -33,13 +33,13 @@ CMD pawn 7
 CMD t 106
 CMD part V 1,1,c,1
 CMD tick
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 CMD applylive W,E05_MQ02_Spawn_SafeZone_E05_MQ02_Cutscene
-LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 STUB aa XStartQuestNodeBySID E05_MQ02_Spawn_SafeZone_E05_MQ02_Cutscene_S2C
 RET true true node:E05_MQ02_Spawn_SafeZone_E05_MQ02_Cutscene_S2C
 CMD part V 0,1,c,0

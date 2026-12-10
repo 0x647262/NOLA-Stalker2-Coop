@@ -19,6 +19,7 @@ cppbuild/*.log
 *.zip
 *.7z
 __pycache__/
+.ruff_cache/
 *.pyc
 tests/**/out/work/
 tests/*/out/
@@ -30,7 +31,7 @@ cppbuild/OutputRel/
 tests/flight/out/
 cppbuild/OutFast/
 tests/fuzz/out/
-!modwork/tools/worlddiff/fixtures/*.log
+!tools/worlddiff/fixtures/*.log
 
 .tools/
 dist/

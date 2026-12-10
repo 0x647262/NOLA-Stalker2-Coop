@@ -22,10 +22,3 @@ LOG quest.qimirror act=noop sid=ANCQ01_VadaHvorostPDA target=1 have=1 seq=1
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 LOG quest.qimirror act=base_ready native=0 items=566
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1
-CMD vpart 0 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
-CMD vpart 1 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
-CMD run 2
-LOG quest.qpick act=rx sid=ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pin=1 seq=1 pid=1 wait_s=8
-LOG quest.qpick act=rx sid=ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt pin=1 seq=1 pid=2 wait_s=8
-OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1
-OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;ANCQ01_VadaHvorostPDA=1

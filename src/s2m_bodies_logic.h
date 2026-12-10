@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -693,6 +694,8 @@ inline constexpr const char *kPaOvPt = "pt/combat/Idles/AS_tp_pt_combat_idle";
 struct PaOv
 {
     std::string rel, prof, slot;
+    int loop = 100000;
+    std::string keyExtra;
 };
 inline std::string ov_slot(const Ctx &C, const char *k, const char *d)
 {
@@ -700,7 +703,8 @@ inline std::string ov_slot(const Ctx &C, const char *k, const char *d)
     return (s.empty() || s == "nil") ? std::string(d) : s;
 }
 inline std::vector<PaOv> pa_ov(const Ctx &C, const std::string &use, const std::string &fam,
-                               const std::optional<std::string> &det, bool isAc, bool detBase, bool art = false)
+                               const std::optional<std::string> &det, bool isAc, bool detBase, bool art = false,
+                               const PaOv *customOv = nullptr)
 {
     std::vector<PaOv> v;
     if (art || isAc)
@@ -708,6 +712,12 @@ inline std::vector<PaOv> pa_ov(const Ctx &C, const std::string &use, const std::
     if (pa_lad(use) || use == "fall" ||
         (use.size() == 4 && (use.compare(0, 2, "eq") == 0 || use.compare(0, 2, "uq") == 0)))
         return v;
+    // A mod upper-body action owns ContextualSlot; kPaOvPt must never overwrite it.
+    if (customOv)
+    {
+        v.push_back(*customOv);
+        return v;
+    }
     if (det)
     {
         if (C.f("padetov", 1) != 1 || C.f("padet", 1) != 1)
@@ -800,33 +810,56 @@ inline const char *const kAcKey[][2] = {
     {"lever", "ia"},         {"button", "ia"},         {"valve", "ia"},         {"hatch", "ia"},
     {"door", "ia"},          {"interact", "ia"},       {"cardlock", "ia"},
 };
-inline bool is_custom_ac(std::string_view id)
+inline bool is_legacy_ac(std::string_view id)
 {
     return id.size() == 2 && (id[0] == 'x' || id[0] == 'y') &&
            ((id[1] >= '0' && id[1] <= '9') || (id[1] >= 'a' && id[1] <= 'z'));
 }
-inline int custom_slot_idx(std::string_view id)
+inline bool is_hash_ac(std::string_view id)
 {
-    if (!is_custom_ac(id))
-        return -1;
-    int p = (id[0] == 'x') ? 0 : 1;
-    int d = (id[1] >= '0' && id[1] <= '9') ? (id[1] - '0') : (10 + (id[1] - 'a'));
-    return p * 36 + d;
+    if (id.size() != 5 || id[0] != 'z')
+        return false;
+    for (size_t i = 1; i < id.size(); i++)
+        if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'z')))
+            return false;
+    return true;
 }
-inline std::string custom_slot_at(int idx)
+inline bool is_custom_ac(std::string_view id)
 {
-    if (idx < 0 || idx >= 72)
-        return std::string();
-    int p = idx / 36;
-    int d = idx % 36;
-    char c0 = (p == 0) ? 'x' : 'y';
-    char c1 = (d < 10) ? static_cast<char>('0' + d) : static_cast<char>('a' + (d - 10));
-    return std::string{c0, c1};
+    return is_legacy_ac(id) || is_hash_ac(id);
+}
+inline int ac_id_len(std::string_view tok)
+{
+    return (!tok.empty() && tok[0] == 'z') ? 5 : 2;
+}
+inline uint32_t ac_fnv1a32(std::string_view s)
+{
+    uint32_t h = 2166136261u;
+    for (char ch : s)
+    {
+        h ^= static_cast<uint32_t>(static_cast<unsigned char>(ch));
+        h *= 16777619u;
+    }
+    return h;
+}
+inline std::string ac_hash_id(std::string_view match)
+{
+    static constexpr char kBase36[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    uint32_t h = ac_fnv1a32(match);
+    std::string id(5, '0');
+    id[0] = 'z';
+    for (int i = 4; i >= 1; --i)
+    {
+        id[static_cast<size_t>(i)] = kBase36[h % 36u];
+        h /= 36u;
+    }
+    return id;
 }
 struct ActRule
 {
     std::string match, fam, slot;
     double dur = 0.0;
+    bool suppress = false, exact = false, hold = false, upper = false;
 };
 struct PaDyn
 {
@@ -876,6 +909,8 @@ struct AnimOv
     std::deque<WrlDyn> wrl;
     std::deque<WshDyn> wsh;
     std::map<std::string, double> customDur;
+    std::set<std::string> holdIds, upperIds;
+    std::vector<std::string> warnings;
 };
 inline AnimOv &anim_ov()
 {
@@ -919,13 +954,21 @@ inline int ov_int(const std::string &s, int def)
     long v = std::strtol(s.c_str(), &end, 10);
     return end != s.c_str() ? static_cast<int>(v) : def;
 }
+inline std::string ac_lf(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s)
+        out += ((ch > ' ' && ch < 0x7F && ch != '"' && ch != '\\' && ch != '=') ? ch : '_');
+    return out;
+}
 inline void ov_load_actions(std::string_view tsv)
 {
     struct Row
     {
         std::string match, fam, target, slotHint;
         double dur = 0.0;
-        bool isPath = false;
+        bool isPath = false, exact = false, suppress = false, hold = false, upper = false;
     };
     std::vector<Row> rows;
     bool first = true;
@@ -950,79 +993,108 @@ inline void ov_load_actions(std::string_view tsv)
             continue;
         Row r;
         r.match = det_lower(cols[0]);
+        if (!r.match.empty() && r.match[0] == '=')
+        {
+            r.match.erase(0, 1);
+            r.exact = true;
+        }
+        if (r.match.empty())
+            continue;
         r.fam = (cols[1].empty() || cols[1] == "*") ? std::string("any") : det_lower(cols[1]);
         r.target = cols[2];
+        r.suppress = (r.target == "-");
+        r.isPath = !r.suppress && r.target.find('/') != std::string::npos;
         r.slotHint = cols.size() >= 4 ? det_lower(cols[3]) : std::string();
         r.dur = cols.size() >= 5 ? ov_dbl(cols[4], 0.0) : 0.0;
-        r.isPath = (r.target.find('/') != std::string::npos);
+        r.hold = cols.size() >= 6 && det_lower(cols[5]) == "hold";
+        r.upper = cols.size() >= 7 && det_lower(cols[6]) == "upper";
         rows.push_back(std::move(r));
     }
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+        if (a.exact != b.exact)
+            return a.exact;
         if (a.match.size() != b.match.size())
             return a.match.size() > b.match.size();
         if (a.match != b.match)
             return a.match < b.match;
+        if (a.suppress != b.suppress)
+            return a.suppress;
         return a.fam < b.fam;
     });
     AnimOv &ov = anim_ov();
     ov.rules.clear();
     ov.acts.clear();
     ov.customDur.clear();
-    bool used[72]{};
-    for (const Row &r : rows)
-    {
-        if (r.isPath)
-        {
-            int idx = custom_slot_idx(r.slotHint);
-            if (idx >= 0)
-                used[idx] = true;
-        }
-    }
-    int nextAuto = 0;
-    std::map<std::string, std::string> matchAutoSlot;
+    ov.holdIds.clear();
+    ov.upperIds.clear();
+    ov.warnings.clear();
+    std::map<std::string, std::string> explicitOwner; // legacy x/y slot -> first match that claimed it
+    std::map<std::string, std::string> matchSlot;     // match -> stable custom slot id
     for (const Row &r : rows)
     {
         std::string slot;
         if (!r.isPath)
         {
-            std::string t = det_lower(r.target);
-            if (t.size() == 2 &&
-                (is_custom_ac(t) || (std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]))))
-                slot = t;
+            if (!r.suppress)
+            {
+                std::string t = det_lower(r.target);
+                if (t.size() == 2 &&
+                    (is_custom_ac(t) || (std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]))))
+                    slot = t;
+            }
         }
         else
         {
-            if (is_custom_ac(r.slotHint))
-                slot = r.slotHint;
-            else if (auto it = matchAutoSlot.find(r.match); it != matchAutoSlot.end())
-                slot = it->second;
+            auto own = matchSlot.find(r.match);
+            if (own != matchSlot.end())
+                slot = own->second;
             else
             {
-                while (nextAuto < 72 && used[nextAuto])
-                    ++nextAuto;
-                if (nextAuto < 72)
+                slot = r.slotHint;
+                if (!slot.empty() && !is_custom_ac(slot))
+                    slot.clear();
+                if (!slot.empty() && is_legacy_ac(slot))
                 {
-                    used[nextAuto] = true;
-                    slot = custom_slot_at(nextAuto++);
+                    auto it = explicitOwner.find(slot);
+                    if (it == explicitOwner.end())
+                        explicitOwner.emplace(slot, r.match);
+                    else if (it->second != r.match)
+                    {
+                        ov.warnings.push_back(fmt("slot=%s owner=%s claimant=%s fallback=%s", slot.c_str(),
+                                                  ac_lf(it->second).c_str(), ac_lf(r.match).c_str(),
+                                                  ac_hash_id(r.match).c_str()));
+                        slot.clear();
+                    }
                 }
+                if (slot.empty())
+                    slot = ac_hash_id(r.match);
+                matchSlot.emplace(r.match, slot);
             }
-            if (!slot.empty())
-            {
-                matchAutoSlot.try_emplace(r.match, slot);
-                ov.acts.emplace_back();
-                PaDyn &d = ov.acts.back();
-                d.st = "ac" + slot;
-                d.fam = r.fam;
-                d.rel = r.target;
-                d.dur = r.dur > 0.0 ? r.dur : 0.0;
-                d.add = false;
-                d.view = PaEnt{d.st.c_str(), d.fam.c_str(), d.rel.c_str(), d.dur, d.add};
-                if (r.dur > 0.0)
-                    ov.customDur[slot] = r.dur;
-            }
+            ov.acts.emplace_back();
+            PaDyn &d = ov.acts.back();
+            d.st = "ac" + slot;
+            d.fam = r.fam;
+            d.rel = r.target;
+            d.dur = r.dur > 0.0 ? r.dur : 0.0;
+            d.add = false;
+            d.view = PaEnt{d.st.c_str(), d.fam.c_str(), d.rel.c_str(), d.dur, d.add};
+            if (r.dur > 0.0)
+                ov.customDur[slot] = r.dur;
         }
-        if (!slot.empty() && (ov.rules.empty() || ov.rules.back().match != r.match || ov.rules.back().slot != slot))
-            ov.rules.push_back(ActRule{r.match, r.fam, slot, r.dur});
+        if (slot.empty())
+        {
+            const ActRule *back = ov.rules.empty() ? nullptr : &ov.rules.back();
+            if (r.suppress && (!back || back->match != r.match || !back->suppress))
+                ov.rules.push_back(ActRule{r.match, r.fam, std::string(), r.dur, true, r.exact, r.hold, r.upper});
+            continue;
+        }
+        if (r.hold)
+            ov.holdIds.insert(slot);
+        if (r.upper)
+            ov.upperIds.insert(slot);
+        const ActRule *back = ov.rules.empty() ? nullptr : &ov.rules.back();
+        if (!back || back->match != r.match || back->slot != slot || back->suppress)
+            ov.rules.push_back(ActRule{r.match, r.fam, slot, r.dur, false, r.exact, r.hold, r.upper});
     }
 }
 inline void ov_load_wreload(std::string_view tsv)
@@ -1128,18 +1200,48 @@ inline bool ac_on(const Ctx &C, const std::string &id)
     const char *f = ac_flag(id);
     return f && C.f(f, 1) == 1;
 }
+inline bool ac_is_hold(const std::string &id)
+{
+    return anim_ov().holdIds.count(id) != 0;
+}
+inline bool ac_is_upper(const std::string &id)
+{
+    return anim_ov().upperIds.count(id) != 0;
+}
 inline std::optional<std::string> ac_of(const Ctx &C, const std::string &mont)
 {
     std::string s = mont;
     for (char &ch : s)
         ch = (char)std::tolower((unsigned char)ch);
     for (const auto &r : anim_ov().rules)
-        if (!r.match.empty() && s.find(r.match) != std::string::npos)
-            return ac_on(C, r.slot) ? std::optional<std::string>(r.slot) : std::nullopt;
+    {
+        if (r.match.empty())
+            continue;
+        bool hit = r.exact ? (s == r.match) : (s.find(r.match) != std::string::npos);
+        if (!hit)
+            continue;
+        if (r.suppress)
+            return std::nullopt;
+        return ac_on(C, r.slot) ? std::optional<std::string>(r.slot) : std::nullopt;
+    }
     for (const auto &k : kAcKey)
         if (s.find(k[0]) != std::string::npos)
             return ac_on(C, k[1]) ? std::optional<std::string>(k[1]) : std::nullopt;
     return std::nullopt;
+}
+inline bool ac_suppressed(const std::string &mont)
+{
+    std::string s = mont;
+    for (char &ch : s)
+        ch = (char)std::tolower((unsigned char)ch);
+    for (const auto &r : anim_ov().rules)
+    {
+        if (!r.suppress || r.match.empty())
+            continue;
+        if (r.exact ? (s == r.match) : (s.find(r.match) != std::string::npos))
+            return true;
+    }
+    return false;
 }
 inline const PaEnt *ac_ent(const std::string &st, const std::string &fam)
 {
@@ -1158,6 +1260,11 @@ inline const PaEnt *ac_ent(const std::string &st, const std::string &fam)
             return &e;
     return nullptr;
 }
+inline std::optional<std::string> ac_rel(const std::string &id, const std::string &fam)
+{
+    const PaEnt *e = ac_ent("ac" + id, fam);
+    return e ? std::optional<std::string>(e->rel) : std::nullopt;
+}
 struct AcTx
 {
     std::string last;
@@ -1174,6 +1281,7 @@ struct AcTx
     double lhX = 0, lhY = 0, lhHp = -1, lhEnd = -100;
     std::string lhName;
     bool pdOn = false, pdPrev = false;
+    bool holdOn = false;
 };
 inline bool ac_world(const std::string &id)
 {
@@ -1520,19 +1628,32 @@ inline std::string ac_token(const Ctx &C, const AcTx &T, double now)
         return T.lhOn && ac_on(C, "lh") ? *T.id + inum(T.seq) : std::string();
     if (T.id && *T.id == "pd")
         return T.pdOn && ac_on(C, "pd") ? *T.id + inum(T.seq) : std::string();
+    // A hold action only ever emits while the hold is latched. Once the hold is dropped
+    // (montage_done / a suppress rule) it must not fall through to the pacwin timed tail, otherwise
+    // the remote keeps the hold token alive for up to pacwin after the montage is gone.
+    if (T.id && ac_is_hold(*T.id))
+        return T.holdOn && ac_on(C, *T.id) ? *T.id + inum(T.seq) : std::string();
     if (!T.id || now - T.at >= C.f("pacwin", 2) || !ac_on(C, *T.id))
         return std::string();
     return *T.id + inum(T.seq);
 }
+// A released or suppressed hold montage lingers as GetCurrentActiveMontage while it
+// blends out, so it may only replay the same hold once the release window has elapsed.
+inline bool ac_hold_replay(bool sameDone, bool playing, double sinceDone, double win)
+{
+    return sameDone && playing && sinceDone >= win;
+}
 inline bool ac_tok_ok(const std::string &t)
 {
-    if (t.size() < 3 || t.size() > 5)
+    const size_t n = static_cast<size_t>(ac_id_len(t));
+    if (t.size() < n + 1 || t.size() > n + 3)
         return false;
-    bool okHead = is_custom_ac(std::string_view(t).substr(0, 2)) ||
-                  (std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]));
+    std::string_view head(t.data(), n);
+    bool okHead = is_custom_ac(head) ||
+                  (n == 2 && std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]));
     if (!okHead)
         return false;
-    for (size_t i = 2; i < t.size(); i++)
+    for (size_t i = n; i < t.size(); i++)
         if (t[i] < '0' || t[i] > '9')
             return false;
     return true;
@@ -1548,7 +1669,7 @@ inline std::optional<std::string> ac_rx(const Ctx &C, AcRx &R, const std::option
     if (R.last && *R.last == *tok)
         return std::nullopt;
     R.last = tok;
-    std::string id = tok->substr(0, 2);
+    std::string id = tok->substr(0, static_cast<size_t>(ac_id_len(*tok)));
     if (!ac_on(C, id))
         return std::nullopt;
     return id;
@@ -1588,7 +1709,61 @@ inline bool pd_is(const std::string &st)
 }
 inline bool ac_loop(const std::string &st)
 {
-    return st == "aclh" || st == "acph";
+    if (st == "aclh" || st == "acph")
+        return true;
+    return st.size() >= 4 && st.compare(0, 2, "ac") == 0 && ac_is_hold(st.substr(2));
+}
+struct CustHoldRx
+{
+    bool on = false;
+    std::string id, tok;
+    double t0 = 0;
+    bool upper = false;
+    std::string done; // released token: never restart on the same wire token
+};
+inline const char *cust_hold_step(const Ctx &C, CustHoldRx &R, const std::optional<std::string> &cur, double age,
+                                  double now)
+{
+    std::string id, tok;
+    if (cur && ac_tok_ok(*cur))
+    {
+        tok = *cur;
+        id = tok.substr(0, static_cast<size_t>(ac_id_len(tok)));
+    }
+    if (!id.empty() && ac_is_hold(id))
+    {
+        if (R.tok == tok && tok == R.done)
+            return nullptr;
+        if (!R.on || R.tok != tok || R.id != id)
+        {
+            R.on = true;
+            R.id = id;
+            R.tok = tok;
+            R.t0 = now;
+            R.upper = ac_is_upper(id);
+            return "start";
+        }
+        if (age >= C.f("palhstale", 1.5))
+        {
+            R.on = false;
+            R.done = tok;
+            return "stale_remote";
+        }
+        if (now - R.t0 >= C.f("palhmax", 300.0))
+        {
+            R.on = false;
+            R.done = tok;
+            return "timeout";
+        }
+        return nullptr;
+    }
+    if (R.on)
+    {
+        R.on = false;
+        R.done = R.tok;
+        return id.empty() ? "window_closed" : "replaced";
+    }
+    return nullptr;
 }
 inline double lh_len(const Ctx &C, double len)
 {
@@ -1631,7 +1806,7 @@ inline const char *lh_rx(const Ctx &C, LhRx &R, const std::optional<std::string>
 }
 inline bool pa_ac_live(const Ctx &C, const std::string &st, const std::string &fam, const std::string &base)
 {
-    if (st.size() != 4 || base == "ladder" || (base == "fall" && st != "acvt"))
+    if (st.size() < 4 || st.compare(0, 2, "ac") != 0 || base == "ladder" || (base == "fall" && st != "acvt"))
         return false;
     return ac_on(C, st.substr(2)) && ac_ent(st, fam);
 }
@@ -1647,7 +1822,7 @@ inline std::string pa_use(const std::string &base, const std::optional<std::stri
 inline std::optional<ClipPick> pa_clip(const Ctx &C, std::string st, const std::string &fam,
                                        const std::function<bool(const PaEnt &)> &load, bool bhHeldItem = true)
 {
-    if (st.size() == 4 && st.compare(0, 2, "ac") == 0)
+    if (st.size() >= 4 && st.compare(0, 2, "ac") == 0)
     {
         const PaEnt *e = ac_on(C, st.substr(2)) ? ac_ent(st, fam) : nullptr;
         if (e && load(*e))

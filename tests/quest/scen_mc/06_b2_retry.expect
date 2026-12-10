@@ -27,11 +27,11 @@ OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 LOG quest.qimirror act=base_ready native=0 items=566
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
 CMD vpeer 1 up 2
 CMD run 1
 LOG quest.qn_reset why=session_changed
 LOG quest.qn_skip why=cooldown sid=ANCQ01_OnTriggerEnterEvent_Roof seq=5 pid=2 age_s=4.0
 OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

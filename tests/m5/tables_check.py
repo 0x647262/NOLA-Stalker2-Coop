@@ -6,10 +6,13 @@ from lupa import LuaRuntime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-MOD = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork"
-BRIDGE = MOD + r"\release\S2Coop\bridge"
+BRIDGE = os.environ.get("NOLA_LUA_BRIDGE", "")
 EXE = os.path.join(HERE, "build", "test_world.exe")
 DATA = os.path.join(ROOT, "data")
+
+if not os.path.isdir(BRIDGE):
+    print("SKIP: NOLA_LUA_BRIDGE (Lua-era bridge dir) is not set")
+    sys.exit(77)
 
 DUMP = r"""
 local function load(p) return dofile(p) end

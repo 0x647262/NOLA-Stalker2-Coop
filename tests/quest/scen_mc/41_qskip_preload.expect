@@ -1,0 +1,27 @@
+CMD role client
+CMD pawn 100
+CMD peer up 1 0
+CMD t 1
+CMD pos 0 0 0
+CMD joinp 1
+CMD run 2
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.trig_wait why=join_pending
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT #QD:c,-,0;
+OUT #QD:c,-,0;
+CMD joinp 0
+CMD run 2
+LOG quest.trig_ready why=join_done
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+OUT #QD:c,-,0;
+LOG quest.qimirror act=base_ready native=0 items=566
+OUT #QD:c,-,0;
+CMD apply W,E01_MQ01_SequenceStart
+RET true nil s2c_skip
+CMD apply W,ANCQ01_OnTriggerEnterEvent_Roof
+STUB aa XStartQuestNodeBySID ANCQ01_OnTriggerEnterEvent_Roof_S2C
+RET true true node:ANCQ01_OnTriggerEnterEvent_Roof_S2C

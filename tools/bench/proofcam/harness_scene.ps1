@@ -1,9 +1,7 @@
 $PROOFCAM = Join-Path $PSScriptRoot 'proofcam.ps1'
-if (-not (Test-Path -LiteralPath $PROOFCAM)) { $PROOFCAM = "$G\ModWork\tools\proofcam\proofcam.ps1" }
 . $PROOFCAM
 $SCENEDIR = "$H\scenes"
 $NOLATEXTS = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\data\nola_texts.tsv'))
-foreach ($cand in @("$G\ModWork\s2coop\data\nola_texts.tsv", "$H\scenes\nola_texts.tsv")) { if (-not (Test-Path -LiteralPath $NOLATEXTS) -and (Test-Path -LiteralPath $cand)) { $NOLATEXTS = $cand } }
 
 function Side-Of([string]$s) {
   switch ($s.ToUpper()) { 'C' { 'A' } 'A' { 'A' } 'D' { 'B' } 'B' { 'B' } 'E' { 'E' } default { Fail "unknown side $s (C|D|E or A|B|E)" } }

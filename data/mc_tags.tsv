@@ -275,12 +275,6 @@ sQI	sscope	s	host
 sQI	srelay	i	0
 sQI	srule	s	origin_pid
 sQI	slane	i	1
-sQP	smodule	s	quest
-sQP	sfrom	s	client
-sQP	sscope	s	host
-sQP	srelay	i	0
-sQP	srule	s	origin_pid
-sQP	slane	i	1
 sN	smodule	s	save
 sN	sfrom	s	client
 sN	sscope	s	host

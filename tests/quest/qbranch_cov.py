@@ -8,11 +8,7 @@ HERE = Path(__file__).resolve().parent
 PORT = HERE.parent.parent
 DATA = PORT / "data"
 GEN = PORT / "tools" / "gen_qbranch.py"
-GD = Path(
-    os.environ.get(
-        "S2_GD", r"D:\modding\offline\up5\zk_new\Stalker2\Content\GameLite\GameData"
-    )
-)
+GD = Path(os.environ["S2_GD"]) if os.environ.get("S2_GD") else None
 FAMILIES = [
     "quest",
     "radio",
@@ -30,8 +26,8 @@ GATED = [
 HELD = "E01_MQ01_SetDialog_E01_MQ01_Dialog_Herman_ArtOrDetector"
 
 fails = []
-if not GD.exists():
-    print("SKIP: missing external dependency " + str(GD))
+if GD is None or not GD.exists():
+    print("SKIP: missing external dependency " + (str(GD) if GD else "S2_GD"))
     sys.exit(77)
 
 

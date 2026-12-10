@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tempfile
 from collections.abc import Iterator
 from typing import Any
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_STEAM_PAKSRC = r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\ModWork\s2coop\paksrc"
 
 PLAYER_GUID = "A" * 32
 HEX32_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
@@ -20,7 +20,16 @@ TEST_QUEST_RE = re.compile(
 _TOP_RE = re.compile(r"^([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 _OPEN_RE = re.compile(r"^\s*([^\s:=]+)\s*:\s*struct\.begin(?:\s*\{([^}]*)\})?")
 _END_RE = re.compile(r"^\s*struct\.end\b")
+_GLUED_END_RE = re.compile(r"^(\s*)struct\.end(\S.*)$")
 _KV_RE = re.compile(r"^\s*([^\s=]+)\s*=\s*(.*)$")
+
+
+def split_glued_lines(ln: str) -> tuple[list[str], bool]:
+    """Split glued 'struct.end<rest>' (preserving 'struct.end//comment') into ['struct.end', '<rest>']."""
+    m = _GLUED_END_RE.match(ln)
+    if not m or m.group(2).lstrip().startswith("//"):
+        return [ln], False
+    return [m.group(1) + "struct.end", m.group(2)], True
 
 
 def default_gamedata() -> str:
@@ -56,10 +65,7 @@ def default_paksrc(subdir: str = "") -> str:
                 sub = os.path.join(v, *sub_parts)
                 return sub if os.path.isdir(sub) else v
             return v
-    repo_paksrc = os.path.join(_REPO_ROOT, "modwork", "s2coop", "paksrc", *sub_parts)
-    if os.path.isdir(repo_paksrc):
-        return repo_paksrc
-    return os.path.join(_STEAM_PAKSRC, *sub_parts)
+    return os.path.join(_REPO_ROOT, ".tools", "paksrc", *sub_parts)
 
 
 def normalize_gamedata(path: str) -> str:
@@ -273,6 +279,8 @@ def strip_comment(val: str) -> str:
 
 def iter_top_blocks(
     paths: list[str],
+    *,
+    warn: bool = True,
 ) -> Iterator[tuple[str, dict[str, Any], list[str]]]:
     """Stream top-level `Key : struct.begin ... struct.end` blocks without loading huge files into RAM."""
     for path in paths:
@@ -283,33 +291,57 @@ def iter_top_blocks(
             attrs: dict[str, Any] = {}
             buf: list[str] = []
             depth = 0
-            for raw in f:
-                s = raw.strip()
-                if not s or s.startswith("//"):
-                    continue
-                if key is None:
-                    m = _TOP_RE.match(s)
-                    if m:
-                        key = m.group(1)
-                        attrs = parse_attrs(m.group(2))
-                        buf = []
-                        depth = 1
-                    continue
-                if _END_RE.match(s):
-                    depth -= 1
-                    if depth <= 0:
-                        yield key, attrs, buf
-                        key = None
-                        attrs = {}
-                        buf = []
-                        depth = 0
-                    else:
-                        buf.append(s)
-                    continue
-                if ": struct.begin" in s or ":struct.begin" in s:
-                    if _OPEN_RE.match(s):
-                        depth += 1
-                buf.append(s)
+            for lineno, raw in enumerate(f, 1):
+                parts, was_glued = split_glued_lines(raw.rstrip("\r\n"))
+                if was_glued and warn:
+                    print(
+                        f"WARN s2cfg: {path}:{lineno}: glued struct.end "
+                        f"({raw.strip()[:80]!r}) -- splitting for vanilla parity",
+                        file=sys.stderr,
+                    )
+                for part in parts:
+                    s = part.strip()
+                    if not s or s.startswith("//"):
+                        continue
+                    code = strip_comment(s)
+                    if not code:
+                        continue
+                    if key is None:
+                        if _END_RE.match(code):
+                            if warn:
+                                print(
+                                    f"WARN s2cfg: {path}:{lineno}: stray struct.end "
+                                    f"at depth 0 -- ignoring for vanilla parity",
+                                    file=sys.stderr,
+                                )
+                            continue
+                        m = _TOP_RE.match(code)
+                        if m:
+                            key = m.group(1)
+                            attrs = parse_attrs(m.group(2))
+                            buf = []
+                            depth = 1
+                        continue
+                    if _END_RE.match(code):
+                        depth -= 1
+                        if depth <= 0:
+                            yield key, attrs, buf
+                            key = None
+                            attrs = {}
+                            buf = []
+                            depth = 0
+                        else:
+                            buf.append(s)
+                        continue
+                    if ": struct.begin" in code or ":struct.begin" in code:
+                        if _OPEN_RE.match(code):
+                            depth += 1
+                    buf.append(s)
+            if key is not None and warn:
+                print(
+                    f"WARN s2cfg: {path}: unclosed block {key!r} (depth={depth}) at EOF",
+                    file=sys.stderr,
+                )
 
 
 def parse_block(

@@ -35,7 +35,7 @@ IState full()
     s.hasAmmo = true;
     s.rounds = 17;
     s.ammo = "Ammo_545x39";
-    s.ext = {{'c', "3f800000"}, {'q', "2"}};
+    s.ext = {{'c', "3f800000"}, {'z', "2"}};
     return s;
 }
 Inst in(uint32_t uid, long long n, const IState &s)
@@ -52,7 +52,7 @@ int main()
 {
     IState f = full();
     std::string e = enc(f);
-    check(e == "d3eb33333~uUpg_A.Upg_B~aScope_PSO.GunAK74_MagExt~r17.Ammo_545x39~c3f800000~q2", "enc of every aspect");
+    check(e == "d3eb33333~uUpg_A.Upg_B~aScope_PSO.GunAK74_MagExt~r17.Ammo_545x39~c3f800000~z2", "enc of every aspect");
     IState g;
     g.sid = f.sid;
     check(dec(e, g) && same(f, g), "dec round trip of every aspect");
@@ -142,8 +142,60 @@ int main()
           "expand");
 
     check(show(f) ==
-              "GunAK74_ST dur=0.3500 upg=Upg_A.Upg_B att=Scope_PSO.GunAK74_MagExt ammo=17xAmmo_545x39 c=3f800000 q=2",
+              "GunAK74_ST dur=0.3500 upg=Upg_A.Upg_B att=Scope_PSO.GunAK74_MagExt ammo=17xAmmo_545x39 c=3f800000 z=2",
           "show");
+
+    // Altered-item dynamic state rides on optional ext tokens; text without them is unchanged.
+    {
+        IState b;
+        b.sid = "AArtifactWeirdBolt";
+        Altered none = alteredOf(b);
+        check(!none.hasCharge && !none.hasBloom && !none.hasWeight, "altered state absent by default");
+        check(encSid(b) == "AArtifactWeirdBolt=", "altered-free text carries no token");
+
+        Altered a;
+        a.hasCharge = true;
+        a.charge = kBoltChargeMax;
+        a.hasBloom = true;
+        a.bloom = kFlowerBloomMaxS;
+        a.hasWeight = true;
+        a.weightG = kBallWeightMaxG;
+        alteredSet(b, a);
+        check(enc(b) == "q300~b7200~w7500", "altered tokens encode in stable order");
+        IState br;
+        br.sid = b.sid;
+        check(dec(enc(b), br) && same(b, br), "altered tokens round trip");
+        Altered ar = alteredOf(br);
+        check(ar.hasCharge && ar.charge == 300 && ar.hasBloom && ar.bloom == 7200 && ar.hasWeight &&
+                  ar.weightG == 7500,
+              "altered values decode");
+
+        IState w = f;
+        alteredSet(w, a);
+        IState wr;
+        wr.sid = w.sid;
+        check(dec(enc(w), wr) && same(w, wr) && wr.rounds == 17 && alteredOf(wr).bloom == 7200,
+              "altered tokens coexist with the other aspects");
+
+        alteredSet(b, Altered{});
+        check(encSid(b) == "AArtifactWeirdBolt=" && !same(b, br), "clearing altered tokens restores legacy text");
+
+        IState bad;
+        bad.sid = "AArtifactWeirdBall";
+        bad.ext = {{kExtBallWeight, "8000"}, {kExtBoltCharge, "301"}, {kExtFlowerBloom, "72x0"}};
+        Altered ab = alteredOf(bad);
+        check(!ab.hasWeight && !ab.hasCharge && !ab.hasBloom, "out-of-range or malformed altered tokens are unknown");
+        bad.ext = {{kExtBallWeight, "499"}, {kExtBoltCharge, "0"}, {kExtFlowerBloom, "0"}};
+        ab = alteredOf(bad);
+        check(!ab.hasWeight && ab.hasCharge && ab.charge == 0 && ab.hasBloom && ab.bloom == 0,
+              "altered lower bounds: weight floor rejected, zero charge and zero bloom accepted");
+        bad.ext = {{kExtBallWeight, "500"}, {kExtBoltCharge, "q7"}};
+        ab = alteredOf(bad);
+        check(ab.hasWeight && ab.weightG == 500 && !ab.hasCharge, "altered weight floor accepted");
+
+        bad.ext = {{kExtBallWeight, "1234"}};
+        check(dec(enc(bad), bad) && alteredOf(bad).weightG == 1234, "altered token survives a real encode/decode cycle");
+    }
 
     std::printf("istate: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;

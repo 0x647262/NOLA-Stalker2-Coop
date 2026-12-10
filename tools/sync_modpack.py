@@ -332,6 +332,13 @@ def sync_modpack(
     )
 
     pak_out = os.path.join(mods_dir, "zzzzzz_Nola_P.pak")
+    legacy_pak = os.path.join(mods_dir, "zzzzzzz_NolaNpcCopy_P.pak")
+    if os.path.isfile(legacy_pak):
+        if dry_run:
+            print(f"sync_modpack [dry-run]: would delete legacy shadow {legacy_pak}")
+        else:
+            os.remove(legacy_pak)
+            print(f"sync_modpack: deleted legacy shadow {legacy_pak}")
     quest_pak_rebuilt = False
     if need_pak:
         reason_str = "; ".join(reasons)

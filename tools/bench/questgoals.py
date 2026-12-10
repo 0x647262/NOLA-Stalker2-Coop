@@ -2,8 +2,9 @@ import os
 import re
 import sys
 
-QDIR = r"C:\modding\s2update\gd\paks_d11a43b457411b559e574d402fc7a314\Stalker2\Content\GameLite_text\GameData\QuestNodePrototypes"
-TRIG = r"D:\modding\cpp\S2CoopPort\data\s2u_triggers.tsv"
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+QDIR = os.environ.get("NOLA_QNODES_DIR", "")
+TRIG = os.path.join(REPO, "data", "s2u_triggers.tsv")
 EVENT_TYPES = {
     "Trigger",
     "OnSignalReceived",
@@ -184,6 +185,8 @@ def main():
         )
     )
     qdir = sys.argv[2] if len(sys.argv) > 2 else QDIR
+    if not qdir:
+        sys.exit("ERROR: pass <qdir> or set NOLA_QNODES_DIR (QuestNodePrototypes dir)")
     rows = build(qdir, load_triggers(TRIG))
     rows.sort(key=lambda r: (r[0], r[1]))
     with open(out, "w", encoding="utf-8", newline="\n") as fp:

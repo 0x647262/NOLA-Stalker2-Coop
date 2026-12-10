@@ -12,7 +12,7 @@ tick1k
 t 130
 part QF 2;fd62ac10:22|d417fc23:26
 tick1k
-s2q L E01_MQ01_FindDetector_Finish
+s2q W E01_MQ01_FindDetector_Finish
 t 131
 part QF 2;fd62ac10:23|d417fc23:27
 tick1k
@@ -22,7 +22,7 @@ tick1k
 t 133
 part QF 2;fd62ac10:25|d417fc23:29
 tick1k
-s2q L E01_MQ01_FindArt_Finish
+s2q W E01_MQ01_FindArt_Finish
 t 134
 part QF 2;fd62ac10:26|d417fc23:30
 tick1k

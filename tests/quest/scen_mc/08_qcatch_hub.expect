@@ -15,7 +15,8 @@ CMD t 156
 CMD vpart 1 QF 1;f3c1fd2f:25
 CMD tick1k
 STUB aa XEndQuestNodeBySID E01_MQ01_OnTriggerEnterEvent_InsideBunker
-CMD s2q L E01_MQ01_Bunker_Finish
+CMD s2q W E01_MQ01_Bunker_Finish
+LOG quest.host ev=1,W,E01_MQ01_Bunker_Finish
 CMD t 157
 CMD vpart 1 QF 1;f3c1fd2f:26
 CMD tick1k

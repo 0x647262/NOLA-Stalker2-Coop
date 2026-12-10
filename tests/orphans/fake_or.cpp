@@ -1122,8 +1122,6 @@ bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err
 {
     std::ifstream f("..\\..\\data\\" + std::string(name), std::ios::binary);
     if (!f)
-        f.open("D:\\modding\\cpp\\S2CoopPort\\data\\" + std::string(name), std::ios::binary);
-    if (!f)
     {
         if (err)
             *err = "no data " + std::string(name);

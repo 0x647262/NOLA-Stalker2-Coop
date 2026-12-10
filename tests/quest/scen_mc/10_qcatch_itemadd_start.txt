@@ -10,7 +10,7 @@ tick1k
 t 151
 part QF 1;b79db1c3:26
 tick1k
-s2q L ANCQ103_P_ItemAdd_DocPDA_SQ103
+s2q W ANCQ103_P_ItemAdd_DocPDA_SQ103
 t 156
 part QF 1;b79db1c3:31
 tick1k
@@ -30,7 +30,7 @@ tick1k
 t 241
 part QF 2;b79db1c3:116|0f583b19:41
 tick1k
-s2q L E01_MQ01_ItemAdd_Scanner_1
+s2q W E01_MQ01_ItemAdd_Scanner_1
 t 246
 part QF 2;b79db1c3:121|0f583b19:46
 tick1k

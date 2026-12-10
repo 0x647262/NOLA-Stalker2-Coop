@@ -565,6 +565,9 @@ struct PakNolaOverlay
 struct OverlaySnap
 {
     std::string pak_sig;
+    bool nola_pak_found = false;
+    bool legacy_npccopy_pak = false;
+    overlay::PakMeta nola_meta;
     bool pack_hit = false;
     std::wstring pack_dir;
     std::vector<PakNolaOverlay> pak_overlays;
@@ -1026,7 +1029,8 @@ bool read_pak_entry_payload(HANDLE fh, const PakInfoParsed &info, uint64_t entry
     return decompress_pak_blocks(fh, info.index_off, entry_off, blocks, uncomp_sz, inline_blk_sz, method_low, out_text);
 }
 
-void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out)
+void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out,
+                            std::string *meta_out = nullptr)
 {
     UniqueFileHandle f{CreateFileW(pak_path.c_str(), GENERIC_READ,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -1106,8 +1110,9 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                 if (!full_entry.empty() && full_entry.back() != '/' && full_entry.back() != '\\')
                     full_entry.push_back('/');
                 full_entry += fname;
+                const bool meta_entry = overlay::is_nola_pak_meta_path(full_entry);
                 std::string mod_name, file_out;
-                if (!overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
+                if (!meta_entry && !overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
                     continue;
                 if (enc_off < 0 || static_cast<size_t>(enc_off) >= enc_len)
                     continue;
@@ -1146,7 +1151,15 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                 }
                 std::string text;
                 if (read_pak_entry_payload(f.h, info, entry_off, uncomp_sz, method_idx, nullptr, 0, text))
-                    found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+                {
+                    if (meta_entry)
+                    {
+                        if (meta_out)
+                            *meta_out = std::move(text);
+                    }
+                    else
+                        found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+                }
             }
         }
     }
@@ -1192,14 +1205,23 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                 return;
             if ((flags & 3u) != 0 || entry_off < 0 || uncomp_sz <= 0)
                 continue;
+            const bool meta_entry = overlay::is_nola_pak_meta_path(entry_path);
             std::string mod_name, file_out;
-            if (!overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
+            if (!meta_entry && !overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
                 continue;
             std::string text;
             const auto *blk_ptr = method_idx != 0 ? &blocks : nullptr;
             if (read_pak_entry_payload(f.h, info, static_cast<uint64_t>(entry_off), static_cast<uint64_t>(uncomp_sz),
                                        method_idx, blk_ptr, blk_sz, text))
-                found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+            {
+                if (meta_entry)
+                {
+                    if (meta_out)
+                        *meta_out = std::move(text);
+                }
+                else
+                    found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
+            }
         }
     }
 
@@ -1272,6 +1294,76 @@ std::vector<std::pair<std::string, std::wstring>> scan_mod_data_dirs(const std::
     return out;
 }
 
+constexpr int kExpectedNolaPakSchema = 2;
+
+// Single source of truth for the `io.nola_pak` line (startup log + `nola status`).
+std::string pak_reason(const OverlaySnap &snap)
+{
+    if (snap.legacy_npccopy_pak)
+        return "ok=0 why=legacy_npccopy_shadow file=zzzzzzz_NolaNpcCopy_P.pak";
+    if (!snap.nola_pak_found)
+        return "ok=0 why=missing";
+    if (snap.nola_meta.schema <= 0)
+        return "ok=0 why=no_meta";
+    if (snap.nola_meta.schema < kExpectedNolaPakSchema)
+        return "ok=0 why=stale_schema have=" + std::to_string(snap.nola_meta.schema) +
+               " want=" + std::to_string(kExpectedNolaPakSchema);
+    return "ok=1 schema=" + std::to_string(snap.nola_meta.schema);
+}
+
+std::string pak_leaf_lower(const std::string &rel_low)
+{
+    size_t sl = rel_low.find_last_of('/');
+    return sl == std::string::npos ? rel_low : rel_low.substr(sl + 1);
+}
+
+// Local startup pak sanity: zzzzzz_Nola_P.pak must be present and current, and the retired
+// zzzzzzz_NolaNpcCopy_P.pak (7 z's mounts above 6 z's) must not shadow its prototypes.
+// Pure state mutation: logging happens in log_nola_pak() after st.mu is released.
+void check_nola_pak(const std::vector<ScannedPak> &scanned, OverlaySnap &snap)
+{
+    for (const auto &sp : scanned)
+    {
+        std::string rel_low = overlay::normalize_relpath(sp.entry.relpath);
+        if (!overlay::is_nola_self_pak(rel_low))
+            continue;
+        std::string leaf = pak_leaf_lower(rel_low);
+        if (leaf == "zzzzzz_nola_p.pak")
+        {
+            snap.nola_pak_found = true;
+            std::vector<PakNolaOverlay> ignored;
+            std::string meta;
+            extract_pak_nola_files(sp.full_path, ignored, &meta);
+            if (!meta.empty())
+                snap.nola_meta = overlay::parse_nola_pak_meta(meta);
+            continue;
+        }
+        if (leaf == "zzzzzzz_nolanpccopy_p.pak")
+            snap.legacy_npccopy_pak = true;
+    }
+}
+
+// Emits the pak. / io.nola_pak lines for an already-computed snapshot. Must be called with no
+// lock held: x0::logf() may take locks of its own.
+void log_nola_pak(const OverlaySnap &snap)
+{
+    if (snap.legacy_npccopy_pak)
+        x0::logf(LogLevel::Warn, "pak.shadow_legacy file=zzzzzzz_NolaNpcCopy_P.pak action=delete");
+    if (!snap.nola_pak_found)
+        x0::logf(LogLevel::Error, "pak.missing file=zzzzzz_Nola_P.pak");
+    else if (snap.nola_meta.schema <= 0)
+        x0::logf(LogLevel::Warn, "pak.meta ok=0 why=missing_or_unreadable");
+    else
+    {
+        x0::logf("pak.meta schema=%d s2p_folded=%d loot_body_proto=%d nodes=%lld files=%lld static_sha16=%s",
+                 snap.nola_meta.schema, snap.nola_meta.s2p_folded ? 1 : 0, snap.nola_meta.loot_body_proto ? 1 : 0,
+                 snap.nola_meta.node_count, snap.nola_meta.file_count, snap.nola_meta.static_sha16.c_str());
+        if (snap.nola_meta.schema < kExpectedNolaPakSchema)
+            x0::logf(LogLevel::Warn, "pak.outdated have=%d want=%d", snap.nola_meta.schema, kExpectedNolaPakSchema);
+    }
+    x0::logf("io.nola_pak %s", pak_reason(snap).c_str());
+}
+
 OverlaySnap overlay_snapshot()
 {
     auto &st = ov_state();
@@ -1313,6 +1405,7 @@ OverlaySnap overlay_snapshot()
                     continue;
                 extract_pak_nola_files(sp.full_path, s.pak_overlays);
             }
+            check_nola_pak(scanned, s);
             if (!mod_dir.empty() && s.pak_sig != "vanilla")
             {
                 std::wstring pd = mod_dir + L"\\pack_data\\" + u2w(s.pak_sig);
@@ -1331,8 +1424,11 @@ OverlaySnap overlay_snapshot()
         snap = st.snap;
     }
     if (do_log)
+    {
+        log_nola_pak(snap);
         x0::logf("io.overlay pak_sig=%s pack_hit=%d pak_nola=%zu mods=%zu", snap.pak_sig.c_str(), snap.pack_hit ? 1 : 0,
                  snap.pak_overlays.size(), snap.mod_dirs.size());
+    }
     return snap;
 }
 } // namespace
@@ -1362,6 +1458,16 @@ void reset_overlay_for_test()
 std::string overlay_pak_sig()
 {
     return overlay_snapshot().pak_sig;
+}
+
+int nola_pak_schema()
+{
+    return overlay_snapshot().nola_meta.schema;
+}
+
+std::string nola_pak_status()
+{
+    return pak_reason(overlay_snapshot());
 }
 } // namespace x0::in
 

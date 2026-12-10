@@ -23,7 +23,6 @@ DETECTOR_COLS = (
     "min_detect_radius",
 )
 MC_TAGS_COLS = ("k1", "k2", "t", "v")
-S2FAKE_MC_TAGS_COLS = ("tag", "module", "from", "scope", "relay", "rule", "lane")
 HEX32_RE = re.compile(r"^[0-9A-F]{32}$")
 
 
@@ -206,11 +205,9 @@ def check_detector_tsv(path):
     return errs
 
 
-def check_mc_tags_tsv(d1_path, s2fake_path):
+def check_mc_tags_tsv(d1_path):
     if not os.path.isfile(d1_path):
         return ["missing %s" % d1_path]
-    if not os.path.isfile(s2fake_path):
-        return ["missing %s" % s2fake_path]
     errs = []
 
     d1_raw = open(d1_path, encoding="utf-8", newline="").read()
@@ -257,55 +254,11 @@ def check_mc_tags_tsv(d1_path, s2fake_path):
             errs.append("%s:%d duplicate %s.%s" % (d1_path, lineno, tag, k2))
         ent[k2] = val
 
-    s2_raw = open(s2fake_path, encoding="utf-8", newline="").read()
-    s2_lines = [ln.rstrip("\r") for ln in s2_raw.split("\n") if ln.strip()]
-    if not s2_lines:
-        return errs + ["%s is empty" % s2fake_path]
-    if tuple(s2_lines[0].split("\t")) != S2FAKE_MC_TAGS_COLS:
-        return errs + [
-            "%s header %s, expected %s"
-            % (s2fake_path, tuple(s2_lines[0].split("\t")), S2FAKE_MC_TAGS_COLS)
-        ]
-
-    s2_tags = {}
-    for lineno, line in enumerate(s2_lines[1:], 2):
-        cols = line.split("\t")
-        if len(cols) != 7:
-            errs.append(
-                "%s:%d expected 7 columns, got %d" % (s2fake_path, lineno, len(cols))
-            )
-            continue
-        tag, mod, frm, scope, relay, rule, lane = cols
-        if not tag or tag in s2_tags:
-            errs.append("%s:%d empty or duplicate tag %r" % (s2fake_path, lineno, tag))
-            continue
-        s2_tags[tag] = {
-            "smodule": mod,
-            "sfrom": frm,
-            "sscope": scope,
-            "srelay": relay,
-            "srule": rule,
-            "slane": lane,
-        }
-
-    if set(d1_tags.keys()) != set(s2_tags.keys()):
-        only_d1 = sorted(set(d1_tags.keys()) - set(s2_tags.keys()))
-        only_s2 = sorted(set(s2_tags.keys()) - set(d1_tags.keys()))
-        errs.append(
-            "mc_tags.tsv vs s2fake tag mismatch: only_d1=%s only_s2=%s"
-            % (only_d1, only_s2)
-        )
-
     for tag, ent in sorted(d1_tags.items()):
         missing_cols = sorted(set(expected_types.keys()) - set(ent.keys()))
         if missing_cols:
             errs.append("mc_tags.tsv %s missing columns: %s" % (tag, missing_cols))
             continue
-        if tag in s2_tags and ent != s2_tags[tag]:
-            errs.append(
-                "mc_tags.tsv vs s2fake mismatch for %s: %r != %r"
-                % (tag, ent, s2_tags[tag])
-            )
         if ent["sfrom"] not in ("both", "host", "client"):
             errs.append("mc_tags.tsv %s invalid sfrom %r" % (tag, ent["sfrom"]))
         if ent["sscope"] not in ("peer", "host", "personal"):
@@ -365,7 +318,7 @@ def check_mc_tags_tsv(d1_path, s2fake_path):
 
     if not errs:
         print(
-            "PASS mc_tags.tsv: %d tags valid, s2fake parity ok, %d src own_tag* covered"
+            "PASS mc_tags.tsv: %d tags valid, %d src own_tag* covered"
             % (len(d1_tags), len(src_tags))
         )
     return errs
@@ -480,12 +433,7 @@ def check_mod_meta_tsv(path):
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
-    errs.extend(
-        check_mc_tags_tsv(
-            os.path.join(DATA, "mc_tags.tsv"),
-            os.path.join(ROOT, "modwork", "s2coop", "tools", "s2fake", "mc_tags.tsv"),
-        )
-    )
+    errs.extend(check_mc_tags_tsv(os.path.join(DATA, "mc_tags.tsv")))
     errs.extend(check_mod_meta_tsv(os.path.join(DATA, "mod_meta.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_detector_tsv(os.path.join(DATA, "s2u_detector.tsv")))

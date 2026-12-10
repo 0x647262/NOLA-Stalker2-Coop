@@ -73,7 +73,7 @@ void dropWakeArtifact(Obj o)
     E().setCollision(o, true);
     E().setInteraction(o, true);
     E().setArtifactPhysics(o, true);
-    // R13 F6: an XSpawnObjBySID mirror keeps the anomaly-field collision profile and ignores
+    // An XSpawnObjBySID mirror keeps the anomaly-field collision profile and ignores
     // the weapon/projectile trace channel, so peers could not shoot each other's dropped
     // artifacts. Apply the vanilla dropped-artifact profile (physics + block-all-channels).
     E().setArtShootable(o);
@@ -638,7 +638,7 @@ void dropIntake(double now)
     };
     for (int v = 0; v < E().views(); ++v)
     {
-        // R13 L2: rolling M; positions ride unreliable #IDM; legacy #IDR still parsed.
+        // Rolling M; positions ride unreliable #IDM; legacy #IDR still parsed.
         intake(v, "IDR");
         intake(v, "IDM");
     }
@@ -1413,7 +1413,7 @@ void dropPosRxDrain(double now)
     {
         for (int v = 0; v < E().views(); ++v)
         {
-            // R13 L2: rolling positions arrive on unreliable #IDM (latest-wins), while
+            // Rolling positions arrive on unreliable #IDM (latest-wins), while
             // legacy clients may still put M; on reliable #IDR.
             std::string sm;
             if (PARTV("IDM", sm, v) && !sm.empty())
@@ -1937,7 +1937,7 @@ std::string dropOutR()
     }
     return r.empty() ? std::string() : "#IDR:" + join(r, "|");
 }
-// R13 L2: rolling 25 Hz positions must not ride a reliable tag. #IDR is in nr_tag, so every
+// Rolling 25 Hz positions must not ride a reliable tag. #IDR is in nr_tag, so every
 // repeated M; entry for the same item queued as a resend (net.rel10 resend_max=948, 302
 // net.rel_resend lines). Positions are latest-wins by nature: send them on #IDM
 // (srelay=0, slane=1, NOT in nr_tag) and keep registration on reliable #IDR.

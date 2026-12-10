@@ -1,4 +1,4 @@
-# qimirror and qpick from client 2 on a hub: per-pid seen key, forwarded to the others
+# qimirror from client 2 on a hub: per-pid seen key, forwarded to the others (#QP qpick hub retired)
 role host
 flag qimirror 1
 flag lead 1
@@ -11,7 +11,4 @@ vpeer 1 up 1
 run 3
 vpart 0 QI 1,ANCQ01_VadaHvorostPDA,1
 vpart 1 QI 1,ANCQ01_VadaHvorostPDA,1
-run 2
-vpart 0 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
-vpart 1 QP 1,ANCQ03_SetDialog_ANCQ03_Comment_AboutMoneyAlt,1
 run 2

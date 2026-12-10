@@ -2,6 +2,7 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2x_fr.h"
+#include "s2x_int.h"
 #include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
 #include "s2m_items.h"
@@ -11,6 +12,7 @@
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
 #include "s2m_travel.h"
+#include "s2m_vault.h"
 #include "s2m_worn.h"
 #include "s2n_join_api.h"
 
@@ -442,6 +444,14 @@ struct ProdEnv final : Env
     {
         return s2m_solo_quest_muted(q.c_str());
     }
+    bool vault_restore_busy() override
+    {
+        return s2m_vault::restore_suppress_active();
+    }
+    int nola_pak_schema() override
+    {
+        return x0::in::nola_pak_schema();
+    }
     std::optional<std::string> qr_npc(const std::string &sid) override
     {
         if (!hooks().qr_npc || !hooks().nat_guid_listed)
@@ -686,7 +696,6 @@ X0_MODULE(quest)
     x0::own_tag_hub(x0::Mod::quest, "S", [](int v) { return s2m_quest::out_s_v(v); });
     x0::own_tag(x0::Mod::quest, "B", [] { return s2m_quest::out_b(); });
     x0::own_tag(x0::Mod::quest, "QI", [] { return s2m_quest::out_qi(); });
-    x0::own_tag(x0::Mod::quest, "QP", [] { return s2m_quest::out_qp(); });
     x0::own_tag(x0::Mod::quest, "QF", [] { return s2m_quest::out_qf(); });
     x0::own_tag(x0::Mod::quest, "QB", [] { return s2m_quest::out_qb(); });
     x0::on_tag(x0::Mod::quest, "QB", [](std::string_view val, const x0::Snap &) {

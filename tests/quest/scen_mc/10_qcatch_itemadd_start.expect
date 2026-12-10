@@ -11,14 +11,14 @@ CMD part QF 1;b79db1c3:26
 CMD tick1k
 LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=ANCQ103_P_ItemAdd_DocPDA_SQ103:behind_26s
 STUB aa XStartQuestNodeBySID ANCQ103_P_ItemAdd_DocPDA_SQ103
-CMD s2q L ANCQ103_P_ItemAdd_DocPDA_SQ103
+CMD s2q W ANCQ103_P_ItemAdd_DocPDA_SQ103
 LOG quest.qpick act=local_node node=ANCQ103_P_ItemAdd_DocPDA_SQ103 count=1
 CMD t 156
 CMD part QF 1;b79db1c3:31
 CMD tick1k
 LOG quest.qcatch ok=1 why=caught_up role=client sid=ANCQ103_P_ItemAdd_DocPDA_SQ103 quest=ANCQ103_P age_s=31 rounds=0 nodes=- item_held=0 item_add=1
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=1 miss=0 defer=0 own=1 add=1 item=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=1 miss=0 defer=0 own=1 add=1 item=0
 CMD t 200
 CMD part QF 2;b79db1c3:75|0f583b19:0
 CMD tick1k
@@ -40,14 +40,14 @@ CMD t 241
 CMD part QF 2;b79db1c3:116|0f583b19:41
 CMD tick1k
 STUB aa XStartQuestNodeBySID E01_MQ01_ItemAdd_Scanner_1
-CMD s2q L E01_MQ01_ItemAdd_Scanner_1
+CMD s2q W E01_MQ01_ItemAdd_Scanner_1
 LOG quest.qpick act=local_node node=E01_MQ01_ItemAdd_Scanner_1 count=1
 CMD t 246
 CMD part QF 2;b79db1c3:121|0f583b19:46
 CMD tick1k
 LOG quest.qcatch ok=1 why=caught_up role=client sid=E01_MQ01_ItemAdd_Scanner_1 quest=E01_MQ01 age_s=46 rounds=3 nodes=E01_MQ01_OnSignalReceived_3 item_held=0 item_add=1
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=2 miss=0 defer=0 own=2 add=2 item=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=2 miss=0 defer=0 own=2 add=2 item=0
 CMD t 300
 CMD part QF 1;f3c1fd2f:0
 CMD tick1k
@@ -70,4 +70,4 @@ CMD part QF 1;f3c1fd2f:41
 CMD tick1k
 LOG quest.qcatch ok=0 why=no_active_node role=client sid=E01_MQ01_Bunker_Finish quest=E01_MQ01 age_s=41 rounds=3 nodes=E01_MQ01_OnTriggerEnterEvent_InsideBunker item_held=0 item_add=0
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=2 miss=1 defer=0 own=2 add=2 item=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=2 miss=1 defer=0 own=2 add=2 item=0

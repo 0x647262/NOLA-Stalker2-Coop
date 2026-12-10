@@ -1,0 +1,14 @@
+# folded J/G/W/N carries the pick signal: a schema-1 <sid>_S2L arriving on the same tick must not double-count
+role client
+flag qpick 1
+schema 1
+pawn 1
+t 10
+s2q J E01_MQ01 E01_MQ01_FindBunker_Start Start E01_MQ01_FindBunker_Finish
+s2q L E01_MQ01_FindBunker_Finish
+s2q L E01_MQ01_FindBunker_Finish
+out
+t 11
+s2q W E01_MQ01_Bunker_Finish
+run 1
+status

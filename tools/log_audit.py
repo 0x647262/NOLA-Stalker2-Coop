@@ -720,7 +720,9 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
                 d.session_mod_whys[kv.get("why", "unknown")] += 1
         elif event == "perf.threads60":
             d.threads_windows += 1
-            d.threads_net_splice_n = max(d.threads_net_splice_n, _int(kv, "net_splice_n"))
+            d.threads_net_splice_n = max(
+                d.threads_net_splice_n, _int(kv, "net_splice_n")
+            )
             d.threads_net_splice_max_ms = max(
                 d.threads_net_splice_max_ms, _float(kv, "net_splice_max_ms")
             )
@@ -807,7 +809,13 @@ def print_digest(d: PeerDigest, top_n: int) -> None:
         clk_parts.append(f"skew={d.wall_skew_ms:.0f}ms")
     clk = (" | clock " + " ".join(clk_parts)) if clk_parts else ""
     print(f"ROLE: {d.role} | lines={d.lines:,} (nola={d.nola_lines:,}){clk}")
-    if d.log_file_path or d.log_session_id or d.hot_log_count or d.self_ids or d.peer_ids:
+    if (
+        d.log_file_path
+        or d.log_session_id
+        or d.hot_log_count
+        or d.self_ids
+        or d.peer_ids
+    ):
         lp_parts: list[str] = []
         if d.log_session_id:
             lp_parts.append(f"id={d.log_session_id}")

@@ -5,7 +5,7 @@ LOG loot.cl_take_nat ok=0 why=native_remove_unavail hid=BP_AI_Human_C_7
 LOG loot.cl_swap hid=BP_AI_Human_C_7 act=proxy_fallback
 LOG loot.cl_take ok=1 hid=BP_AI_Human_C_7 ver=2 list=Sausage*1
 STUB inter BP_AI_Human_C_7 0
-STUB spawn Nola_RemoteTarget 100 0 50
+STUB spawn Nola_LootBody 100 0 50
 STUB inter BP_AI_Human_C_7 0
 STUB inter BP_AI_Human_C_7 0
 STUB inter BP_AI_Human_C_7 0

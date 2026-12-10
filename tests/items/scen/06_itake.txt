@@ -30,7 +30,6 @@ tick
 tick
 tick
 tick
-flag ionly1 0
 part U 9,C,0A1B,A045A,A
 t 7.3
 tick

@@ -4,6 +4,7 @@ CMD pawn 100
 CMD t 1
 CMD pos 665580 618040 352.5
 CMD run 1
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=1 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194

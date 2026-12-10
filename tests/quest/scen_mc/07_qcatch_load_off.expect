@@ -3,8 +3,10 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick1k
-CMD s2q L E01_MQ01_Bunker_Finish
-CMD s2q L S2Q_NOT_IN_TABLE
+CMD s2q W E01_MQ01_Bunker_Finish
+LOG quest.host ev=1,W,E01_MQ01_Bunker_Finish
+CMD s2q W S2Q_NOT_IN_TABLE
+LOG quest.host ev=2,W,S2Q_NOT_IN_TABLE
 CMD t 102
 CMD tick1k
 CMD qf
@@ -41,4 +43,4 @@ CMD tick1k
 CMD qf
 QF 
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=0 miss=0 defer=0 own=0
+STATUS quest: seq=2 got=2 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0

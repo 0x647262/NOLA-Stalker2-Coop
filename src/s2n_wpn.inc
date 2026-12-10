@@ -274,7 +274,7 @@
         if (w.pend && now - w.at >= kWsCheck) { w.pend = false; ++g_wsFail; ++w.fails; }
         // L3: on a churning NPC the copy body is re-taken every ~3 s, which is
         // shorter than kWsCheck, so a pending native equip is never verified and
-        // nothing else gets a chance to run. Round 12 client totals: c_try=25,
+        // nothing else gets a chance to run. Client totals: c_try=25,
         // c_made=19, c_ok=3, and every npc.wpn_nofx was how=spawned with
         // copy_eq=0. XsEquip answers 1 for these pooled copies yet the main-hand
         // slot and the weapon mesh component stay empty; after two unconfirmed
@@ -307,7 +307,7 @@
         ++g_wsTry;
         // L3: a Nola_NpcCopy taken from the pool has no weapon item, so create it
         // before the first native equip instead of only after a failed attempt
-        // (Round 12 created it late, 19 of 25 attempts, and none settled).
+        // (it used to be created late: 19 of 25 attempts, and none settled).
         if (!w.made)
         {
             w.made = true;

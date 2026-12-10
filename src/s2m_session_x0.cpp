@@ -974,7 +974,9 @@ class XEnv : public Env
         uint32_t eqIds[17] = {};
         if (!s2x_isn::eq_uids(static_cast<uintptr_t>(p.address()), eqIds))
             return false;
-        bool hasWeirdFlower = false;
+        // Equipped artifact slots only (1..16 of the native equip array); the backpack container is a separate list, so
+        // a flower carried but not worn correctly does not grant the wake bloom.
+        int slot = 0;
         for (int s = 1; s <= 16; ++s)
         {
             const uint32_t uid = eqIds[s];
@@ -983,18 +985,28 @@ class XEnv : public Env
             s2x_is::IState st;
             if (s2x_isn::capture(uid, st) && st.sid == "AArtifactWeirdFlower")
             {
-                hasWeirdFlower = true;
+                slot = s;
                 break;
             }
         }
-        if (!hasWeirdFlower)
+        if (!slot)
             return false;
+        // Apply the prototype's WakeUpEffectSIDs[0]. Never remove first: FlairDistanceModifierEffect is bIsPermanent
+        // with DuplicationType=KeepOld, so a repeat apply is a no-op that keeps the engine-owned instance (and its
+        // item-driven 7200 s EffectsDuration expiry) instead of orphaning it into a permanent buff.
         Ref rk = x0::first_of(L"CustomConsoleManagerRK");
         if (!rk)
+        {
+            x0::log(x0::LogLevel::Debug, "session.sleep_wf ok=0 slot=" + std::to_string(slot) + " why=no_console_mgr");
             return false;
+        }
         x0::Call c(rk, L"XApplyEffectOnPlayer");
         c.s(L"EffectPrototypeSID", L"FlairDistanceModifierEffect");
-        return c.run();
+        const bool ok = c.run();
+        x0::log(x0::LogLevel::Debug,
+                "session.sleep_wf ok=" + std::to_string(ok ? 1 : 0) + " slot=" + std::to_string(slot) +
+                    " sid=FlairDistanceModifierEffect");
+        return ok;
     }
     bool getHunger(double &v) override
     {

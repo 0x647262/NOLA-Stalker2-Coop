@@ -60,10 +60,9 @@ This repository holds the full source of the mod: the native UE4SS C++ mod, the 
 | `include/` | Public C ABI header (`nola_mod_api.h`) for third-party native RE-UE4SS mods |
 | `cppbuild/` | CMake build of the DLL |
 | `data/` | Tables the DLL embeds (IDs and rules, no game text) |
-| `tools/` | Generators for the data tables (`tools/s2cfg.py` and STALKER 2.1 `.cfg` generators), build and test helpers |
+| `tools/` | Generators for the data tables (`tools/s2cfg.py` and STALKER 2.1 `.cfg` generators), pak/node verification (`tools/check_pak_nodes.py`), offline simulation (`tools/s2fake`, `tools/worlddiff`), build and test helpers |
 | `tests/` | Offline tests, run by CI on every pull request |
 | `assets/` | NOLA's own art (title logo) |
-| `modwork/` | Pak verification and offline simulation/dev tools |
 | `re/` | Ghidra scripts and the name database builder (you generate the data from your own game) |
 | `docs/` | Design notes ([mod support](docs/MOD_SUPPORT.md), [release & tables](docs/RELEASE.md), [data design](docs/DATA_DESIGN.md), [UE reflection & MSVC](docs/UE_REFLECTION.md), [sync architecture](docs/SYNC_ARCHITECTURE.md), [Steam](docs/STEAM_DESIGN.md), [EOS](docs/EPIC_DESIGN.md), [World Partition](docs/WORLD_PARTITION_STREAMING_SOURCE.md)) |
 

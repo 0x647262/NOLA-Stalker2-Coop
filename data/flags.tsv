@@ -122,7 +122,7 @@ clqwait	f	12			internal	0
 clr	i	4000			internal	0
 clrc	i	5			internal	0
 clsend	i	4000			internal	0
-clsid	s	Nola_RemoteTarget			internal	0
+clsid	s	Nola_LootBody			internal	0
 clsweepdel	i	1			internal	0
 clvis	i	0			internal	0
 compvel	i	0			internal	0
@@ -310,7 +310,6 @@ ientoggle	i	1			internal	1
 inodes	i	4			internal	0
 io20	i	1			internal	0
 iohz	i	30			user	1
-ionly1	i	1			internal	0
 isame	i	0			internal	0
 istate	i	1			internal	1
 itake	i	1			internal	1
@@ -907,11 +906,7 @@ qntries	i	3			internal	0
 qobjsync	i	1			internal	0
 qonce	i	1			internal	0
 qpick	i	1			internal	1
-qpkeep	i	600			internal	0
-qplead	i	5			internal	0
 qplkeep	i	900			internal	0
-qpmax	i	120			internal	0
-qpwait	i	8			internal	0
 qrbdelay	i	12			internal	0
 qrbmax	i	240			internal	0
 qrbmode	i	1			internal	0
@@ -1001,7 +996,6 @@ smoothsnap	i	300			internal	0
 spawngap	i	10			internal	0
 ssbox	i	1			internal	0
 ssdelay	i	10			internal	0
-ssremove	i	0			internal	0
 ssstrict	i	1			internal	0
 sstash	i	0			internal	1
 stallms	i	250			internal	0

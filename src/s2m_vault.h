@@ -29,6 +29,11 @@ void client_push_now(const std::string &why);
 bool client_upload_busy();
 bool client_restore_pending();
 bool client_hydration_busy();
+// Client vault restore is applying items (or just settled) — quest item events must stay quiet.
+bool restore_suppress_active();
+// Timeline-gated snapshot membership (mirrors host_snapshot_envelope) for diagnostics/tests.
+bool host_env_player_snapshot(const std::string &hguid, const std::string &ckey, int64_t &moneyOut, int &firstKhOut,
+                              int &latestKhOut);
 void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen);
 std::string client_cdc_base_hguid();
 bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignOut, bool &hasClientPosOut,

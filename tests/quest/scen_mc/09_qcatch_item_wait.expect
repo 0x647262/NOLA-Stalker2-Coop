@@ -22,7 +22,7 @@ CMD tick1k
 CMD status
 STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=0 miss=0 defer=0 own=0 add=0 item=1 cur=E01_MQ01_FindArt_Finish
 CMD inv CPrologArtifactSlug 1
-CMD s2q L E01_MQ01_FindArt_Finish
+CMD s2q W E01_MQ01_FindArt_Finish
 LOG quest.qpick act=local_node node=E01_MQ01_FindArt_Finish count=1
 CMD t 171
 CMD part QF 2;d417fc23:46|fd62ac10:46
@@ -69,4 +69,4 @@ CMD t 231
 CMD part QF 2;d417fc23:106|fd62ac10:106
 CMD tick1k
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=1 miss=1 defer=0 own=1 add=0 item=2
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=1 miss=1 defer=0 own=1 add=0 item=2

@@ -1,0 +1,14 @@
+CMD role client
+CMD schema 2
+CMD pawn 1
+CMD t 10
+CMD s2q J E01_MQ01 E01_MQ01_FindBunker_Start Start E01_MQ01_FindBunker_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_FindBunker_Finish count=1
+CMD s2q L E01_MQ01_FindBunker_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_FindBunker_Finish count=2
+CMD s2q L E01_MQ01_FindBunker_Finish
+LOG quest.qpick act=local_node node=E01_MQ01_FindBunker_Finish count=3
+CMD out
+OUT 
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=1

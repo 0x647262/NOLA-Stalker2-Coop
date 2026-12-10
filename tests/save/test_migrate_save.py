@@ -45,7 +45,9 @@ class TestMigrateSave(unittest.TestCase):
     def test_basic_migration_order_timestamps_and_skips(self) -> None:
         saved = self._make_saved_tree("Saved", "STEAM")
         client_file = saved / "STEAM" / "SaveGamesNOLA" / "Client" / "CampaignsSave.sav"
-        meta_file = saved / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta" / "vault_main.sav"
+        meta_file = (
+            saved / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta" / "vault_main.sav"
+        )
         write_bytes(client_file, b"CLIENT_KEEP")
         write_bytes(meta_file, b"META_KEEP")
 
@@ -53,21 +55,28 @@ class TestMigrateSave(unittest.TestCase):
         orig_copy = migrate_save.copy_file_atomic
 
         def spy_copy(src: Path, dst: Path, overwrite: bool = True) -> bool:
-            order.append(dst.relative_to(saved / "STEAM" / "SaveGamesNOLA" / "Host").as_posix())
+            order.append(
+                dst.relative_to(saved / "STEAM" / "SaveGamesNOLA" / "Host").as_posix()
+            )
             return orig_copy(src, dst, overwrite=overwrite)
 
         with mock.patch.object(migrate_save, "copy_file_atomic", side_effect=spy_copy):
-            res = migrate_save.migrate_platform(saved / "STEAM", "SaveGamesNOLA", log=lambda _: None)
+            res = migrate_save.migrate_platform(
+                saved / "STEAM", "SaveGamesNOLA", log=lambda _: None
+            )
 
         self.assertEqual(res["copied"], 5)
         # Subdirs first, top-level files second, CampaignsSave.sav last
         self.assertEqual(order[-1], "CampaignsSave.sav")
         self.assertEqual(order[-2], "ExtraTop.cfg")
-        self.assertEqual(set(order[:3]), {
-            "Data/camp0.sav",
-            "TempCampaigns/temp0.sav",
-            "Thumbnails/thumb0.png",
-        })
+        self.assertEqual(
+            set(order[:3]),
+            {
+                "Data/camp0.sav",
+                "TempCampaigns/temp0.sav",
+                "Thumbnails/thumb0.png",
+            },
+        )
 
         host = saved / "STEAM" / "SaveGamesNOLA" / "Host"
         self.assertEqual((host / "Data" / "camp0.sav").read_bytes(), b"DATA_CAMP0")
@@ -75,7 +84,9 @@ class TestMigrateSave(unittest.TestCase):
         self.assertEqual((host / "TempCampaigns" / "temp0.sav").read_bytes(), b"TEMP0")
         self.assertEqual((host / "ExtraTop.cfg").read_bytes(), b"EXTRA")
         self.assertEqual((host / "CampaignsSave.sav").read_bytes(), b"SOLO_IDX")
-        self.assertAlmostEqual((host / "CampaignsSave.sav").stat().st_mtime, 1700000500.0, places=2)
+        self.assertAlmostEqual(
+            (host / "CampaignsSave.sav").stat().st_mtime, 1700000500.0, places=2
+        )
 
         # Skipped *.tmp and Host/Client/NolaMeta inside SaveGames
         self.assertFalse((host / "Data" / "stale.tmp").exists())
@@ -85,7 +96,10 @@ class TestMigrateSave(unittest.TestCase):
         self.assertFalse((host / "NolaMeta" / "ignored.sav").exists())
 
         # Untouched SaveGames, Client, and Host\NolaMeta
-        self.assertEqual((saved / "STEAM" / "SaveGames" / "CampaignsSave.sav").read_bytes(), b"SOLO_IDX")
+        self.assertEqual(
+            (saved / "STEAM" / "SaveGames" / "CampaignsSave.sav").read_bytes(),
+            b"SOLO_IDX",
+        )
         self.assertEqual(client_file.read_bytes(), b"CLIENT_KEEP")
         self.assertEqual(meta_file.read_bytes(), b"META_KEEP")
 
@@ -95,7 +109,9 @@ class TestMigrateSave(unittest.TestCase):
         write_bytes(host_idx, b"EXISTING_HOST")
 
         with self.assertRaises(migrate_save.MigrationError):
-            migrate_save.migrate_platform(saved / "STEAM", "SaveGamesNOLA", overwrite=False, log=lambda _: None)
+            migrate_save.migrate_platform(
+                saved / "STEAM", "SaveGamesNOLA", overwrite=False, log=lambda _: None
+            )
 
         self.assertEqual(host_idx.read_bytes(), b"EXISTING_HOST")
 
@@ -128,10 +144,16 @@ class TestMigrateSave(unittest.TestCase):
         self.assertEqual(backup_dir.parent, saved / "STEAM")
         self.assertNotIn("SaveGamesNOLA" + os.sep, str(backup_dir) + os.sep)
         self.assertEqual(backup_dir.name, "SaveGamesNOLA_backup_20261209_221530")
-        self.assertEqual((backup_dir / "CampaignsSave.sav").read_bytes(), b"OLD_HOST_IDX")
+        self.assertEqual(
+            (backup_dir / "CampaignsSave.sav").read_bytes(), b"OLD_HOST_IDX"
+        )
         self.assertEqual((backup_dir / "Data" / "old.sav").read_bytes(), b"OLD_DATA")
-        self.assertEqual((backup_dir / "Thumbnails" / "old.png").read_bytes(), b"OLD_THUMB")
-        self.assertEqual((backup_dir / "TempCampaigns" / "old.tmp.sav").read_bytes(), b"OLD_TEMP")
+        self.assertEqual(
+            (backup_dir / "Thumbnails" / "old.png").read_bytes(), b"OLD_THUMB"
+        )
+        self.assertEqual(
+            (backup_dir / "TempCampaigns" / "old.tmp.sav").read_bytes(), b"OLD_TEMP"
+        )
         self.assertFalse((backup_dir / "NolaMeta").exists())
 
         # Host updated, NolaMeta + Client preserved
@@ -168,7 +190,9 @@ class TestMigrateSave(unittest.TestCase):
         )
         self.assertEqual(migrate_save.read_coopsavedir_from_flags(saved), "CustomCoop")
 
-        with mock.patch.object(migrate_save, "find_running_stalker2_processes", return_value=[]):
+        with mock.patch.object(
+            migrate_save, "find_running_stalker2_processes", return_value=[]
+        ):
             rc = migrate_save.main(["--saved-dir", str(saved), "--platform", "NULL"])
         self.assertEqual(rc, 0)
         self.assertEqual(
@@ -176,8 +200,19 @@ class TestMigrateSave(unittest.TestCase):
             b"SOLO_IDX",
         )
 
-        with mock.patch.object(migrate_save, "find_running_stalker2_processes", return_value=[]):
-            rc2 = migrate_save.main(["--saved-dir", str(saved), "--platform", "NULL", "--coopsavedir", "CliCoop"])
+        with mock.patch.object(
+            migrate_save, "find_running_stalker2_processes", return_value=[]
+        ):
+            rc2 = migrate_save.main(
+                [
+                    "--saved-dir",
+                    str(saved),
+                    "--platform",
+                    "NULL",
+                    "--coopsavedir",
+                    "CliCoop",
+                ]
+            )
         self.assertEqual(rc2, 0)
         self.assertEqual(
             (saved / "NULL" / "CliCoop" / "Host" / "CampaignsSave.sav").read_bytes(),
@@ -187,28 +222,53 @@ class TestMigrateSave(unittest.TestCase):
     def test_refuses_while_stalker2_running_unless_force(self) -> None:
         saved = self._make_saved_tree("Saved", "STEAM")
         with mock.patch.object(
-            migrate_save, "find_running_stalker2_processes", return_value=["Stalker2-Win64-Shipping.exe"]
+            migrate_save,
+            "find_running_stalker2_processes",
+            return_value=["Stalker2-Win64-Shipping.exe"],
         ):
             rc = migrate_save.main(["--saved-dir", str(saved), "--platform", "STEAM"])
             self.assertEqual(rc, 1)
-            self.assertFalse((saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav").exists())
+            self.assertFalse(
+                (
+                    saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav"
+                ).exists()
+            )
 
-            rc_force = migrate_save.main(["--saved-dir", str(saved), "--platform", "STEAM", "--force"])
+            rc_force = migrate_save.main(
+                ["--saved-dir", str(saved), "--platform", "STEAM", "--force"]
+            )
             self.assertEqual(rc_force, 0)
-            self.assertTrue((saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav").is_file())
+            self.assertTrue(
+                (
+                    saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav"
+                ).is_file()
+            )
 
     def test_suffix_and_all_platforms_discovery(self) -> None:
         saved = self._make_saved_tree("Saved_qa", "STEAM")
         write_bytes(saved / "NULL" / "SaveGames" / "Data" / "n0.sav", b"NULL_DATA")
         write_bytes(saved / "NULL" / "SaveGames" / "CampaignsSave.sav", b"NULL_IDX")
 
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}), mock.patch.object(
-            migrate_save, "find_running_stalker2_processes", return_value=[]
+        with (
+            mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)}),
+            mock.patch.object(
+                migrate_save, "find_running_stalker2_processes", return_value=[]
+            ),
         ):
             rc = migrate_save.main(["--suffix", "qa", "--platform", "all"])
         self.assertEqual(rc, 0)
-        self.assertEqual((saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav").read_bytes(), b"SOLO_IDX")
-        self.assertEqual((saved / "NULL" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav").read_bytes(), b"NULL_IDX")
+        self.assertEqual(
+            (
+                saved / "STEAM" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav"
+            ).read_bytes(),
+            b"SOLO_IDX",
+        )
+        self.assertEqual(
+            (
+                saved / "NULL" / "SaveGamesNOLA" / "Host" / "CampaignsSave.sav"
+            ).read_bytes(),
+            b"NULL_IDX",
+        )
 
     def test_suffix_falls_back_to_base_flags_and_blocks_partial_host(self) -> None:
         base_saved = self._make_saved_tree("Saved", "STEAM")
@@ -217,9 +277,14 @@ class TestMigrateSave(unittest.TestCase):
         self.assertEqual(migrate_save.read_coopsavedir_from_flags(qa_saved), "BaseCoop")
 
         # Partial Host\Data without CampaignsSave.sav refuses unless --overwrite.
-        write_bytes(qa_saved / "STEAM" / "SaveGamesNOLA" / "Host" / "Data" / "partial.sav", b"PARTIAL")
+        write_bytes(
+            qa_saved / "STEAM" / "SaveGamesNOLA" / "Host" / "Data" / "partial.sav",
+            b"PARTIAL",
+        )
         with self.assertRaises(migrate_save.MigrationError):
-            migrate_save.migrate_platform(qa_saved / "STEAM", "SaveGamesNOLA", overwrite=False)
+            migrate_save.migrate_platform(
+                qa_saved / "STEAM", "SaveGamesNOLA", overwrite=False
+            )
 
 
 if __name__ == "__main__":

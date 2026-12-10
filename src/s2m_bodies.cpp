@@ -35,6 +35,7 @@
 #include <mutex>
 #include <deque>
 #include <set>
+#include <unordered_set>
 
 #undef far
 #undef near
@@ -551,6 +552,9 @@ struct Body
     double eqUntil = 0;
     std::optional<std::string> acSt, acTok;
     double acUntil = 0;
+    std::optional<std::string> ovAcSt, ovAcTok;
+    double ovAcUntil = 0;
+    lg::CustHoldRx ch;
     Ref vzMesh;
     Vec3 vzBase{};
     double vzCur = 0, vzUntil = 0, vzAt = 0, vzMax = 0, vzHh = 90, vzOx = 0, vzOy = 0, vzDx = 1, vzDy = 0;
@@ -2676,7 +2680,7 @@ void pa_overlay(Pm &Q, const Ref &ai, const std::vector<lg::PaOv> &want)
     {
         keep.insert(w.slot);
         Pm::Ov &o = Q.ov[w.slot];
-        std::string key = w.rel + "|" + w.prof;
+        std::string key = w.rel + "|" + w.prof + "|" + w.keyExtra;
         if (o.bad >= 5 || (o.key == key && o.ai == ai.address() && valid(o.mon)))
             continue;
         Ref q = pa_asset(w.rel);
@@ -2702,7 +2706,7 @@ void pa_overlay(Pm &Q, const Ref &ai, const std::vector<lg::PaOv> &want)
             .raw(L"BlendInSettings", in, 0x20)
             .raw(L"BlendOutSettings", out, 0x20)
             .f(L"InPlayRate", 1.0f)
-            .i(L"LoopCount", 100000)
+            .i(L"LoopCount", w.loop)
             .f(L"BlendOutTriggerTime", -1.0f)
             .f(L"InTimeToStartMontageAt", 0.0f);
         bool ok = c.run();
@@ -3177,6 +3181,10 @@ void pup_rev_start(Body &P, Pm &Q, const Ref &ai, double now)
     P.acTok.reset();
     P.acUntil = 0;
     P.acRel = nullptr;
+    P.ovAcSt.reset();
+    P.ovAcTok.reset();
+    P.ovAcUntil = 0;
+    P.ch = lg::CustHoldRx{};
     pa_overlay(Q, ai, {});
     pup_rev_stop(P, true);
     P.revAnim = true;
@@ -3338,6 +3346,49 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     if (!id && (id = lg::hit_local(C, P.hitTok)))
         atok = std::string(*id) + "h" + lg::inum(P.hitSeq);
     P.hitTok.reset();
+    if (const char *hw = lg::cust_hold_step(C, P.ch, mv.act, now - r.recv, now))
+        LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_quote(hw).c_str(),
+                P.ch.id.c_str(), P.ch.tok.c_str(), P.ch.upper ? 1 : 0, now - P.ch.t0));
+    if (P.ch.on)
+    {
+        std::string hs = "ac" + P.ch.id;
+        if (P.ch.upper)
+        {
+            P.ovAcSt = hs;
+            P.ovAcTok = P.ch.tok;
+            P.ovAcUntil = now + 1.0;
+        }
+        else
+        {
+            P.acSt = hs;
+            P.acTok = P.ch.tok;
+            P.acRel = nullptr;
+            P.acUntil = now + 1.0;
+        }
+        if (id && *id == P.ch.id)
+            id.reset();
+    }
+    else if (!P.ch.id.empty())
+    {
+        std::string hs = "ac" + P.ch.id;
+        if (P.ch.upper)
+        {
+            if (P.ovAcSt && *P.ovAcSt == hs)
+            {
+                P.ovAcSt.reset();
+                P.ovAcTok.reset();
+                P.ovAcUntil = 0;
+            }
+        }
+        else if (P.acSt && *P.acSt == hs)
+        {
+            P.acSt.reset();
+            P.acTok.reset();
+            P.acUntil = 0;
+            P.acRel = nullptr;
+        }
+        P.ch.id.clear();
+    }
     bool lightHit = id && id->size() == 2 && (*id)[0] == 'q' && FL("pahitup", 1) == 1;
     if (lightHit)
     {
@@ -3440,15 +3491,27 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         {
             float len = 0;
             double d = (fcall(aq, L"GetPlayLength", len) && len > 0.1f) ? (double)len : FL("pacmax", 3.5);
-            P.acSt = as;
-            P.acTok = atok;
-            P.acRel = br;
             double bo = FL("pablendout", 0.25);
             double dd = lg::ac_dur(C, *id, ro::rh_fam(P.wstr.value_or("")) == "kn", std::min(d, FL("pacmax", 3.5)));
-            P.acUntil = now + (FL("pablendearly", 1) == 1 && dd > 3.0 * bo ? dd - bo : dd);
-            LOG(fmt("body.anim_act tok=%s state=%s fam=%s clip=%s dur_s=%.2f src=%s", atok->c_str(), as.c_str(),
-                    fam.c_str(), br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(), P.acUntil - now,
-                    br ? "wpn_table" : "act_table"));
+            double until = now + (FL("pablendearly", 1) == 1 && dd > 3.0 * bo ? dd - bo : dd);
+            const bool upper = lg::ac_is_upper(*id);
+            if (upper)
+            {
+                P.ovAcSt = as;
+                P.ovAcTok = atok;
+                P.ovAcUntil = until;
+            }
+            else
+            {
+                P.acSt = as;
+                P.acTok = atok;
+                P.acRel = br;
+                P.acUntil = until;
+            }
+            LOG(fmt("body.anim_act tok=%s state=%s fam=%s clip=%s dur_s=%.2f src=%s layer=%s", atok->c_str(),
+                    as.c_str(), fam.c_str(),
+                    br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(), until - now,
+                    br ? "wpn_table" : "act_table", upper ? "upper" : "full"));
         }
         else
             LOG(fmt("body.anim_act ok=0 why=no_clip tok=%s fam=%s", atok->c_str(), fam.c_str()));
@@ -3519,6 +3582,12 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         P.acTok.reset();
         P.acUntil = 0;
         P.acRel = nullptr;
+    }
+    if (P.ovAcSt && (now >= P.ovAcUntil || !lg::pa_ac_live(C, *P.ovAcSt, fam, *Q.pa.st)))
+    {
+        P.ovAcSt.reset();
+        P.ovAcTok.reset();
+        P.ovAcUntil = 0;
     }
     std::string use = lg::pa_use(lg::pa_rl_base(C, *Q.pa.st, P.wrlAdd && x0::now() < P.wrlUntil), P.eqSt, P.eqUntil,
                                  P.acSt, P.acUntil, now);
@@ -3683,7 +3752,15 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     const lg::PaEnt &e = *pick->e;
     const bool artBase = P.art.has_value() && (pick->st == "artidle" || pick->st == "dtidle");
     const bool detBase = !P.art.has_value() && pick->st == "dtidle";
-    pa_overlay(Q, ai, lg::pa_ov(C, use, fam, P.det, isAc, detBase, P.art.has_value()));
+    std::optional<lg::PaOv> cuv;
+    if (!isAc && P.ovAcSt && now < P.ovAcUntil)
+    {
+        if (auto rel = lg::ac_rel(P.ovAcSt->substr(2), fam))
+            cuv = lg::PaOv{*rel, lg::ov_slot(C, "paptovprof", "upper_body_blend_mask"),
+                           lg::ov_slot(C, "padetrslot", "ContextualSlot"),
+                           lg::ac_loop(*P.ovAcSt) ? 100000 : 1, P.ovAcTok.value_or("")};
+    }
+    pa_overlay(Q, ai, lg::pa_ov(C, use, fam, P.det, isAc, detBase, P.art.has_value(), cuv ? &*cuv : nullptr));
     ro_tick(P, ro::rh_fam(P.wstr.value_or("")), detBase, use, isAc, artBase);
     double rate = lg::pa_rate(C, e, speed);
     if (isAc)
@@ -7574,15 +7651,36 @@ bool view_check()
 }
 
 bool g_ovInit = false;
+Ref g_holdMo, g_holdAi, g_holdDone;
+double g_holdDoneAt = -1e9;
+std::unordered_set<std::string> g_unmappedSeen;
+bool montage_playing(const Ref &ai, const Ref &mo)
+{
+    if (!valid(ai) || !valid(mo))
+        return false;
+    Call c(ai, L"Montage_IsPlaying");
+    c.o(L"Montage", mo);
+    return c.run() && c.rb();
+}
+void act_unmapped_note(const std::string &name, const Ref &comp)
+{
+    if (FL("nlogdebug", 0) == 0 || g_unmappedSeen.size() >= 256 || !g_unmappedSeen.insert(name).second)
+        return;
+    LOG(x0::LogLevel::Debug, fmt("body.local_act_unmapped montage=%s comp=%s", lf_quote(name).c_str(),
+                                 lf_quote(x0::obj_name(comp)).c_str()));
+}
 void ensure_anim_ov()
 {
     if (g_ovInit)
         return;
     g_ovInit = true;
     lg::ov_clear();
+    g_unmappedSeen.clear();
     std::string txt;
     if (x0::data("pup_actions.tsv", txt))
         lg::ov_load_actions(txt);
+    for (const auto &w : lg::anim_ov().warnings)
+        LOG("body.anim_slot_collision " + w);
     if (x0::data("pup_wshot_anim.tsv", txt))
         lg::ov_load_wshot(txt);
     if (x0::data("pup_wreload_anim.tsv", txt))
@@ -7665,7 +7763,7 @@ void wounded_prompt_name_tick(double now)
             std::fabs(me.z - P.pos.z) < 200.0)
             fallbackV = v;
     }
-    // F8: the co-located Nola_RemoteTarget hit proxy is one of our own bodies, not "another actor".
+    // The co-located Nola_RemoteTarget hit proxy is one of our own bodies, not "another actor".
     // Treating it as one restored the widget text every poll and let the empty-NameTextKey string in.
     const bool other = lg::wd_other_actor(valid(tgt), valid(tgt) && is_body(tgt), valid(ia), valid(ia) && is_body(ia),
                                           valid(icOwn), valid(icOwn) && is_body(icOwn));
@@ -8942,9 +9040,22 @@ std::string ac_poll(const Ref &pawn)
     }
     if (!suppressRevMontage)
     {
+        if (g_acTx.holdOn && !montage_playing(g_holdAi, g_holdMo))
+        {
+            g_holdDone = g_holdMo;
+            g_holdDoneAt = now;
+            g_acTx.holdOn = false;
+            g_acTx.id.reset();
+            g_holdMo.reset();
+            g_holdAi.reset();
+            LOG(fmt("body.local_act_hold_end why=montage_done seq=%d dur_s=%.1f", g_acTx.seq, now - g_acTx.at));
+        }
+        std::string hitId;
+        Ref hitMo, hitAi;
+        bool sup = false;
         for (const Ref &c : g_acComps)
         {
-            if (!key.empty())
+            if (!key.empty() || sup)
                 break;
             if (!valid(c))
                 continue;
@@ -8955,13 +9066,75 @@ std::string ac_poll(const Ref &pawn)
             if (!valid(mo))
                 continue;
             name = x0::obj_name(mo);
-            if (!lg::ac_of(C, name))
+            if (lg::ac_suppressed(name))
+            {
+                sup = true;
+                break;
+            }
+            auto acid = lg::ac_of(C, name);
+            if (!acid)
+            {
+                act_unmapped_note(name, c);
                 continue;
+            }
+            hitId = *acid;
+            hitMo = mo;
+            hitAi = ai;
             key = lg::inum((int64_t)mo.address()) + ":" + name;
             break;
         }
+        if (sup)
+        {
+            // The exit montage matched a suppress rule, so drop the hold now instead of
+            // waiting for the held montage's blend-out tail.
+            if (g_acTx.holdOn)
+            {
+                g_holdDone = g_holdMo;
+                g_holdDoneAt = now;
+                g_acTx.holdOn = false;
+                g_acTx.id.reset();
+                g_holdMo.reset();
+                g_holdAi.reset();
+                LOG(fmt("body.local_act_hold_end why=suppress montage=%s", lf_quote(name).c_str()));
+            }
+            key.clear();
+            name.clear();
+        }
+        else if (!key.empty() && lg::ac_is_hold(hitId))
+        {
+            // A released or suppressed montage lingers in GetCurrentActiveMontage
+            // during blend-out. Only a montage that stopped and came back after the release
+            // window may replay the hold; the blend-out tail can never re-latch it.
+            const bool replay = lg::ac_hold_replay(g_holdDone.same(hitMo), montage_playing(hitAi, hitMo),
+                                                   now - g_holdDoneAt, 0.5);
+            if (g_holdDone.same(hitMo) && !replay && now - g_holdDoneAt < 2.0)
+                key.clear();
+            else if (replay || !g_acTx.holdOn || !g_holdMo.same(hitMo))
+            {
+                g_holdMo = hitMo;
+                g_holdAi = hitAi;
+                g_holdDone.reset();
+                g_acTx.holdOn = true;
+                g_acTx.seq = g_acTx.seq % 999 + 1;
+                g_acTx.id = hitId;
+                g_acTx.at = now;
+                g_acN++;
+                if (g_acN <= 50 || g_acN % 50 == 0)
+                    LOG(fmt("body.local_act_hold act=%s%d src=%s n=%d", hitId.c_str(), g_acTx.seq,
+                            lf_quote(name).c_str(), g_acN));
+                key.clear();
+            }
+            else
+            {
+                g_holdMo = hitMo;
+                key.clear();
+            }
+        }
         if (lg::ac_feed(C, g_acTx, key, name, now))
         {
+            g_acTx.holdOn = false;
+            g_holdMo.reset();
+            g_holdAi.reset();
             g_acN++;
             if (g_acN <= 50 || g_acN % 50 == 0)
                 LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_quote(name).c_str(),
@@ -9411,6 +9584,11 @@ X0_MODULE(bodies)
         s2m_audio::db_note_local_art_inspect(false);
         s2m_audio::db_note_local_det(false);
         g_acTx = lg::AcTx{};
+        g_holdMo.reset();
+        g_holdAi.reset();
+        g_holdDone.reset();
+        g_holdDoneAt = -1e9;
+        g_unmappedSeen.clear();
         g_lastRvAt = -1.0;
         g_fallSince = -1.0;
         g_wdViews.clear();

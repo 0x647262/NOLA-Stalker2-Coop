@@ -63,7 +63,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Generate s2u_detector.tsv from ItemPrototypes"
     )
-    ap.add_argument("--gamedata", "--cfg", dest="gamedata", default=s2cfg.default_gamedata())
+    ap.add_argument(
+        "--gamedata", "--cfg", dest="gamedata", default=s2cfg.default_gamedata()
+    )
     ap.add_argument("--out", default=os.path.join(ROOT, "data", "s2u_detector.tsv"))
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)

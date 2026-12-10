@@ -838,29 +838,13 @@ struct QpOwn
     int n = 0;
     double at = 0;
 };
-struct QpOut
-{
-    std::string e;
-    double at = 0;
-};
-struct QpQ
-{
-    std::string sid;
-    long long k = 0;
-    std::string key, seq;
-    double at = 0;
-};
 struct Qp
 {
-    long long seq = 0;
-    std::vector<QpOut> out;
-    std::map<std::string, double> seen;
-    std::map<std::string, QpOwn> own;
-    std::map<std::string, double> ownS;
     std::map<std::string, QpOwn> loc;
-    std::vector<QpQ> q;
-    double leadUntil = -1e9, pruneAt = 0;
-    int nsent = 0, ran = 0, dup = 0, div = 0, skip = 0, nolead = 0;
+    std::string lastSid;
+    double lastAt = -1e9;
+    double pruneAt = 0;
+    int skip = 0;
 };
 
 struct Qdh
@@ -1489,6 +1473,14 @@ bool evEcho(Trig &T, const std::string &sid, const std::string &seq, double t)
     return true;
 }
 
+// Quest event kinds that a vault.restore re-materialises (carried items, money, modded attachments). Only
+// these are suppressed while a restore is applying — every other kind (radio signals, dialogs, ...) keeps flowing.
+bool vaultRestoreEvKind(const std::string &type)
+{
+    return type == "OnPlayerGetItem" || type == "OnPlayerLostItem" || type == "OnMoneyAmountReached" ||
+           type == "OnGetCompatibleAttachment";
+}
+
 void evCmd(const std::vector<std::string> &w)
 {
     if (fl("qevent", 0) != 1)
@@ -1512,6 +1504,15 @@ void evCmd(const std::vector<std::string> &w)
         T.sent[sid] = t;
         T.hfire[sid] = t;
         log(F("quest.qev_fire role=host sid=%s type=%s quest=%s", sid.c_str(), lf_q(r->type).c_str(),
+              lf_q(r->q).c_str()));
+        return;
+    }
+    // A vault.restore re-creates the items, money and modded attachments the player already carried before
+    // the save/load. Those re-materialisations fire vanilla inventory/money/attachment events that were never new
+    // progress for this timeline, so they must not be relayed to the Host (which would advance the quest branch).
+    if (vaultRestoreEvKind(r->type) && E->vault_restore_busy())
+    {
+        log(F("quest.qev_skip why=vault_restore sid=%s type=%s quest=%s", sid.c_str(), r->type.c_str(),
               lf_q(r->q).c_str()));
         return;
     }
@@ -4577,7 +4578,7 @@ void slotFlag()
     E->write("quest_log.slot", cur + "\n");
 }
 
-void qpCmd(const std::vector<std::string> &t);
+void qpLocalNode(const std::string &sid);
 void questFinishedI(const std::string &quest);
 
 void questCmd(std::string_view full)
@@ -4586,47 +4587,57 @@ void questCmd(std::string_view full)
     auto t = words(full);
     if (!t.empty() && t[0] == "s2q")
         t.erase(t.begin());
-    if (!host() && !t.empty() &&
-        (t[0] == "G" || t[0] == "J" || t[0] == "N" || t[0] == "W" || t[0] == "X" || t[0] == "Z" || copyKind(t[0])))
+    if (t.empty())
+    {
+        log(nola::LogLevel::Warn, "quest.cmd ok=0 why=invalid_line line=" + lf_q(full));
         return;
+    }
+    const std::string kind = t[0];
+    // The pak no longer ships _S2L/_S2D pick observers: the J/G/W/N node identity is the pick
+    // signal, so local reach tracking must run before the client-side forward gate below.
+    std::string node;
+    if ((kind == "J" || kind == "G") && t.size() >= 5)
+        node = t[4];
+    else if ((kind == "N" || kind == "W") && t.size() >= 2)
+        node = t[1];
     try
     {
-        std::optional<std::string> ms;
-        if (!t.empty() && t[0] == "G")
+        if (kind == "J" && t.size() >= 2)
+            E->mq_seen(t[1]);
+        if (!node.empty() && node != "-")
         {
-            if (t.size() >= 5)
-                ms = t[4];
+            E->mq_seen(node);
+            qcReach(node);
+            qpLocalNode(node);
         }
-        else if (t.size() >= 2)
-            ms = t[1];
-        if (ms)
-            E->mq_seen(*ms);
+        else if ((kind == "X" || kind == "Z" || copyKind(kind)) && t.size() >= 2)
+            E->mq_seen(t[1]);
     }
     catch (...)
     {
     }
-    if (t.size() >= 2 && t[0] == "L")
+    if (kind == "L")
     {
+        // Legacy schema-1 pak: <sid>_S2L still fires alongside <sid>_S2Q. Count it at most once.
         try
         {
-            qcReach(t[1]);
-        }
-        catch (...)
-        {
-        }
-    }
-    if (!t.empty() && (t[0] == "D" || t[0] == "L"))
-    {
-        try
-        {
-            qpCmd(t);
+            if (t.size() >= 2)
+            {
+                qcReach(t[1]);
+                qpLocalNode(t[1]);
+            }
         }
         catch (...)
         {
         }
         return;
     }
-    if (!t.empty() && t[0] == "E")
+    if (kind == "D")
+        return; // retired dialog-pin pickup (#QP removed); ignore stale pak notifications
+    if (!host() && (kind == "G" || kind == "J" || kind == "N" || kind == "W" || kind == "X" || kind == "Z" ||
+                    copyKind(kind)))
+        return;
+    if (kind == "E")
     {
         try
         {
@@ -4637,7 +4648,6 @@ void questCmd(std::string_view full)
         }
         return;
     }
-    std::string kind = t.empty() ? std::string() : t[0];
     std::string e;
     bool has = false;
     if ((kind == "J" || kind == "G") && t.size() >= 4)
@@ -4880,27 +4890,55 @@ std::string questOutJ()
     return "";
 }
 
+double g_qskipAt = -1e9; // last s2c_skip.txt read attempt (retry backoff until it is mounted)
+bool g_qskipErr = false;
+
+// Load `s2c_skip.txt`. Returns false while the overlay file is not available yet, so callers retry instead of
+// latching an empty table (which would silently bypass every skip entry for the whole session).
+bool qskipLoad()
+{
+    if (S.qskip)
+        return true;
+    if (!E)
+        return false;
+    const double t = now();
+    if (t - g_qskipAt < 5.0)
+        return false;
+    g_qskipAt = t;
+    std::string text;
+    if (!E->data("s2c_skip.txt", text))
+    {
+        if (!g_qskipErr)
+        {
+            g_qskipErr = true;
+            log(nola::LogLevel::Debug, "quest.skip_load ok=0 file=s2c_skip.txt why=not_found");
+        }
+        return false;
+    }
+    S.qskip.emplace();
+    for (auto &ln : lines(text))
+    {
+        auto w = words(ln);
+        if (!w.empty())
+            S.qskip->insert(w[0]);
+    }
+    log("quest.skip_load ok=1 count=" + std::to_string(S.qskip->size()) + " file=s2c_skip.txt");
+    return true;
+}
+
+// Hoist the skip table in before the trigger table settles (quest.trig_ready) and before the #S/#Q replay drains in
+// tick100_rb(). Client-side: s2c_skip names nodes that must never be started on a Client.
+void qskipWarm()
+{
+    if (!E || host() || S.qskip)
+        return;
+    (void)qskipLoad();
+}
+
 bool qskip(const std::optional<std::string> &sid)
 {
-    if (!S.qskip)
-    {
-        S.qskip.emplace();
-        int n = 0;
-        std::string text;
-        if (E->data("s2c_skip.txt", text))
-        {
-            for (auto &ln : lines(text))
-            {
-                auto w = words(ln);
-                if (!w.empty())
-                {
-                    S.qskip->insert(w[0]);
-                    ++n;
-                }
-            }
-        }
-        log("quest.skip_load ok=1 count=" + std::to_string(n) + " file=s2c_skip.txt");
-    }
+    if (!qskipLoad())
+        return false;
     return sid && S.qskip->count(*sid) > 0;
 }
 
@@ -5877,42 +5915,22 @@ Qp &qpSt()
     return *S.qp;
 }
 
-void qpCmd(const std::vector<std::string> &t)
+void qpLocalNode(const std::string &sid)
 {
-    if (fl("qpick", 0) != 1)
+    if (fl("qpick", 0) != 1 || host() || sid.empty() || sid == "-")
         return;
     Qp &P = qpSt();
     double tn = now();
-    if (t[0] == "L" && t.size() >= 2)
-    {
-        if (host())
-            return;
-        auto &e = P.loc[t[1]];
-        e.n += 1;
-        e.at = tn;
-        log(F("quest.qpick act=local_node node=%s count=%d", t[1].c_str(), e.n));
+    // Only schema-1 paks fold <sid>_S2L beside the folded J/G/W/N of the same node on one tick; the first
+    // arrival must win there. A schema-2 pak reports one node per pick, so rapid repeats are real and never folded.
+    if (E->nola_pak_schema() < 2 && P.lastSid == sid && tn - P.lastAt < 0.05)
         return;
-    }
-    double kd = 0;
-    if (t[0] != "D" || t.size() < 3 || !tonum(t[2], kd))
-        return;
-    std::string ks = num(kd);
-    std::string key = t[1] + "#" + ks;
-    if (host())
-    {
-        auto &o = P.own[key];
-        o.n += 1;
-        o.at = tn;
-        P.ownS[t[1]] = tn;
-        log(F("quest.qpick act=host_pin node=%s pin=%s", t[1].c_str(), ks.c_str()));
-        return;
-    }
-    if (qbOn())
-    {
-        log(F("quest.qpick act=skip why=qbranch_on node=%s pin=%s", t[1].c_str(), ks.c_str()));
-        return;
-    }
-    log(F("quest.qpick act=skip why=qpick_removed node=%s pin=%s", t[1].c_str(), ks.c_str()));
+    P.lastSid = sid;
+    P.lastAt = tn;
+    auto &e = P.loc[sid];
+    e.n += 1;
+    e.at = tn;
+    log(F("quest.qpick act=local_node node=%s count=%d", sid.c_str(), e.n));
 }
 
 bool qpSkipI(const std::optional<std::string> &sid)
@@ -5935,99 +5953,15 @@ bool qpSkipI(const std::optional<std::string> &sid)
     return true;
 }
 
-std::string qpOut()
-{
-    if (fl("qpick", 0) != 1 || host() || !S.qp)
-        return "";
-    Qp &P = *S.qp;
-    double t = now();
-    std::vector<QpOut> keep;
-    std::vector<std::string> r;
-    for (auto &o : P.out)
-        if (t - o.at < 3)
-        {
-            keep.push_back(o);
-            r.push_back(o.e);
-        }
-    P.out = keep;
-    return r.empty() ? std::string() : "#QP:" + join(r, "|");
-}
-
 void qpTick()
 {
     if (fl("qpick", 0) != 1)
         return;
     Qp &P = qpSt();
     double t = now();
-    if (!host())
-    {
-        if (E->lead_dlg())
-            P.leadUntil = t + fl("qplead", 5);
-    }
-    else
-    {
-        for (int v = 0, NV = nv(); v < NV; ++v)
-            for (auto &ent : gm(partv(v, "QP"), '|'))
-            {
-                std::string seq, sid, k;
-                if (!parse3(ent, seq, sid, k))
-                    continue;
-                std::string sk = vpfx(v) + seq + ":" + sid + "#" + k;
-                if (P.seen.count(sk))
-                    continue;
-                P.seen[sk] = t;
-                double kd = 0;
-                tonum(k, kd);
-                QpQ q;
-                q.sid = sid;
-                q.k = static_cast<long long>(kd);
-                q.key = sid + "#" + k;
-                q.seq = seq;
-                q.at = t;
-                P.q.push_back(q);
-                log(F("quest.qpick act=rx sid=%s pin=%s seq=%s%s wait_s=%s", sid.c_str(), k.c_str(), seq.c_str(),
-                      vwho(v).c_str(), num(fl("qpwait", 8)).c_str()));
-            }
-        std::vector<QpQ> keep;
-        for (auto &it : P.q)
-        {
-            bool done = false;
-            auto o = P.own.find(it.key);
-            auto os = P.ownS.find(it.sid);
-            if (o != P.own.end() && o->second.n > 0 && t - o->second.at <= fl("qpkeep", 600))
-            {
-                o->second.n -= 1;
-                P.dup += 1;
-                done = true;
-                log(F("quest.qpick act=dup sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k, it.seq.c_str()));
-            }
-            else if (os != P.ownS.end() && t - os->second <= fl("qpwait", 8) + (t - it.at))
-            {
-                P.div += 1;
-                done = true;
-                log(nola::LogLevel::Warn,
-                    F("quest.qpick act=div sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k, it.seq.c_str()));
-            }
-            else if (t - it.at >= fl("qpwait", 8) && !(E->host_dlg_open() && t - it.at < fl("qpmax", 120)))
-            {
-                done = true;
-                log(F("quest.qpick act=drop why=qpick_removed sid=%s pin=%lld seq=%s", it.sid.c_str(), it.k,
-                      it.seq.c_str()));
-            }
-            if (!done)
-                keep.push_back(it);
-        }
-        P.q = keep;
-    }
     if (t - P.pruneAt >= 5)
     {
         P.pruneAt = t;
-        for (auto it = P.seen.begin(); it != P.seen.end();)
-            it = t - it->second > 60 ? P.seen.erase(it) : std::next(it);
-        for (auto it = P.own.begin(); it != P.own.end();)
-            it = t - it->second.at > fl("qpkeep", 600) ? P.own.erase(it) : std::next(it);
-        for (auto it = P.ownS.begin(); it != P.ownS.end();)
-            it = t - it->second > fl("qpkeep", 600) ? P.ownS.erase(it) : std::next(it);
         for (auto it = P.loc.begin(); it != P.loc.end();)
             it = (it->second.n <= 0 || t - it->second.at > fl("qplkeep", 900)) ? P.loc.erase(it) : std::next(it);
     }
@@ -7440,6 +7374,8 @@ void reset()
     g_evLoaded = 0;
     g_ev.clear();
     g_cuApply = false;
+    g_qskipAt = -1e9;
+    g_qskipErr = false;
     if (E)
         E->reset_qg();
 }
@@ -7522,6 +7458,9 @@ void role_changed()
 
 void tick100()
 {
+    // The S2C skip table must exist before any quest event is applied — the #S/#Q replay drains inside
+    // tick100_rb(), i.e. before the trigger table settles (quest.trig_ready) and long before the first join replay.
+    qskipWarm();
     tick100_rb();
     tick100_trig();
     tick100_qp();
@@ -7739,10 +7678,6 @@ std::string out_b()
 std::string out_qi()
 {
     return E ? qiOut() : std::string();
-}
-std::string out_qp()
-{
-    return E ? qpOut() : std::string();
 }
 std::string out_qf()
 {
@@ -7983,7 +7918,7 @@ std::string status()
     if (S.qd)
         s += F(" qdiv rn=%lld rep=%d roll=%d", S.qd->rn, S.qd->nrep, S.qd->nroll);
     if (S.qp)
-        s += F(" qpick sent=%d ran=%d dup=%d div=%d skip=%d", S.qp->nsent, S.qp->ran, S.qp->dup, S.qp->div, S.qp->skip);
+        s += F(" qpick skip=%d", S.qp->skip);
     if (S.qc)
         s += F(" qcatch ok=%d miss=%d defer=%d own=%d%s%s", S.qc->nok, S.qc->nmiss, S.qc->ndefer,
                static_cast<int>(S.qc->own.size()),

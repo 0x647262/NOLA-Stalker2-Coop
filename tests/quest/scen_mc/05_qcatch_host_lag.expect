@@ -13,7 +13,8 @@ CMD part QF 2;fd62ac10:22|d417fc23:26
 CMD tick1k
 LOG quest.qdiv_stat state=diverged interval_s=30 rep=0 roll=0 peer=0 div=E01_MQ01_FindArt_Finish:behind_22s,E01_MQ01_FindDetector_Finish:behind_26s
 STUB aa XEndQuestNodeBySID E01_MQ01_OnPlayerGetItemEvent_EchoE01
-CMD s2q L E01_MQ01_FindDetector_Finish
+CMD s2q W E01_MQ01_FindDetector_Finish
+LOG quest.host ev=1,W,E01_MQ01_FindDetector_Finish
 CMD t 131
 CMD part QF 2;fd62ac10:23|d417fc23:27
 CMD tick1k
@@ -25,7 +26,8 @@ CMD t 133
 CMD part QF 2;fd62ac10:25|d417fc23:29
 CMD tick1k
 STUB aa XEndQuestNodeBySID E01_MQ01_OnPlayerGetItemEvent_CPrologArtifactSlug
-CMD s2q L E01_MQ01_FindArt_Finish
+CMD s2q W E01_MQ01_FindArt_Finish
+LOG quest.host ev=2,W,E01_MQ01_FindArt_Finish
 CMD t 134
 CMD part QF 2;fd62ac10:26|d417fc23:30
 CMD tick1k
@@ -37,4 +39,4 @@ CMD part QF 2;fd62ac10:192|d417fc23:196
 CMD tick1k
 LOG quest.qdiv_stat state=in_sync interval_s=30 rep=0 roll=0 peer=0
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qcatch ok=2 miss=0 defer=0 own=2
+STATUS quest: seq=2 got=2 sent=0 log=0 qi.seq=0 qi.out=0 qdiv rn=0 rep=0 roll=0 qcatch ok=2 miss=0 defer=0 own=2

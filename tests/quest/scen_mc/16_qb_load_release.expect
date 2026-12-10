@@ -3,6 +3,7 @@ CMD pawn 1
 CMD t 100
 CMD peer up 1
 CMD tick
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
@@ -42,4 +43,4 @@ LOG quest.qn_reset why=session_changed
 CMD fire ANCQ03_If_Distance False fin
 RET fire 0 -
 CMD status
-STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick sent=0 ran=0 dup=0 div=0 skip=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=4 force=2 rel=2 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qpick skip=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=4 force=2 rel=2 ref=0 mir=0 err=0 defer=0 dup=0 held=0

@@ -1331,6 +1331,8 @@ int main()
         G.isClient = false;
         G.flagsI["sharedstash"] = 1;
         G.roleCb("client", "host");
+        // A #VS merge is only trusted once the Host timeline has settled (curKh >= 0) — model the save load.
+        s2m_vault::host_set_timeline("campE", 1, false);
         if (G.vsConsumer && !vsPkt.empty())
             G.vsConsumer(vsPkt, sn, 0);
         if (G.vsConsumer && !vsModPkt.empty())
@@ -1454,7 +1456,7 @@ int main()
         G.mockPawnReady = false;
     }
 
-    // Round 12 Item 1 & 2: world-ledger rollback hole + world_mod_kv/player_mod_kv + tombstone non-resurrection
+    // World-ledger rollback hole + world_mod_kv/player_mod_kv + tombstone non-resurrection
     {
         const std::string gA = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         const std::string gB = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
@@ -1645,6 +1647,217 @@ int main()
                   "12-hot-kv: hot_restore imports world_mod_kv and host player_mod_kv into s2x_modbus");
         }
         G.mockPawnReady = false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Rollback to an un-archived save must not replay a future client loadout (cdc_env / H.shadow)
+    // -------------------------------------------------------------------------
+    reset_env(root / "r14");
+    {
+        const fs::path r14 = root / "r14";
+        G.saveApiDir = (r14 / "saved").string();
+        const fs::path hostMeta = r14 / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        fs::create_directories(hostMeta, ec);
+        fs::create_directories(r14 / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "Data", ec);
+
+        const std::string ckey = "r14rollbackck";
+        const std::string ckeyFwd = "r14forwardck";
+        const std::string hFuture = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";   // kh=3302, .nola_meta present
+        const std::string hPast = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";     // kh=1996, NO .nola_meta
+        const std::string hPastMeta = "cccccccccccccccccccccccccccccccc"; // kh=1996, .nola_meta present
+        const std::string hAhead = "dddddddddddddddddddddddddddddddd";    // kh=2500 save target
+
+        auto writeMeta = [&](const std::string &hguid, int kh, const std::string &who, int64_t money, int firstKh,
+                             int latestKh) {
+            s2m_vault::meta::EnvEnvelope env;
+            env.header.hguid = hguid;
+            env.header.cid = "campR";
+            env.header.kh = kh;
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = who;
+            ep.money = money;
+            ep.first_kh = firstKh;
+            ep.latest_kh = latestKh;
+            env.players[who] = ep;
+            auto bytes = s2m_vault::meta::encode_envelope(env);
+            raw_write_atomic(hostMeta / ("nola_" + hguid + ".sav"),
+                             std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+        };
+        // #VS I| upload straight into H.shadow (same wire form the Client emits).
+        auto pushInv = [&](const std::string &cid, const std::string &who, uint64_t seq, int64_t money) {
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = who;
+            ep.money = money;
+            std::vector<uint8_t> bin = s2m_vault::meta::encode_player_blob(ep);
+            std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+            x0::Snap sn;
+            G.vsConsumer("I|" + std::to_string(seq) + "|" + cid + "|" + who + "|0/1|" + b64, sn, 0);
+        };
+        // #VB P|<seq>|<hguid>|<ckey>: the Client's post-restore confirm that lifts the Host's #VS fence.
+        uint64_t syncSeq = 0;
+        auto peerSync = [&](const std::string &hguid, const std::string &who) {
+            send_vb("P|" + std::to_string(++syncSeq) + "|" + hguid + "|" + who);
+        };
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+
+        int64_t money = 0;
+        int firstKh = -1, latestKh = -1;
+
+        // (a-pre) Host sits on the future save kh=3302 with its .nola_meta: the client record is exact and visible.
+        writeMeta(hFuture, 3302, ckey, 35211, 3302, 3302);
+        s2m_vault::host_on_load(hFuture);
+        s2m_vault::host_set_timeline("campR", 3302, false);
+        check(s2m_vault::host_env_player_snapshot(hFuture, ckey, money, firstKh, latestKh) && money == 35211 &&
+                  latestKh == 3302,
+              "exact .nola_meta snapshot exposes the kh=3302 client record");
+
+        // (a) Roll back to kh=1996 WITHOUT .nola_meta: the stale future record must not survive.
+        clearLogs();
+        s2m_vault::host_on_load(hPast);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        const bool futureDropped = !s2m_vault::host_env_player_snapshot(hPast, ckey, money, firstKh, latestKh);
+        std::string out, src;
+        const bool legacyOpen = s2m_vault::host_load_payload(hPast, ckey, out, src);
+        check(futureDropped && sawLog("vault.timeline act=shadow_clear why=no_nola_meta"),
+              "rollback to an un-archived .sav clears the stale H.shadow bucket");
+        check(!legacyOpen, "rollback to an un-archived .sav serves no client vault payload (save-native loadout)");
+
+        // (b) Same kh=1996 but WITH .nola_meta: the archived snapshot is restored cleanly.
+        writeMeta(hPastMeta, 1996, ckeyFwd, 22120, 1996, 1996);
+        s2m_vault::host_on_load(hPastMeta);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        check(s2m_vault::host_env_player_snapshot(hPastMeta, ckeyFwd, money, firstKh, latestKh) && money == 22120,
+              "kh=1996 save WITH .nola_meta restores its exact client snapshot");
+
+        // (c) Timeline rewind with no load at all: the envelope gate drops the future record on its own.
+        s2m_vault::host_set_timeline("campR", 3302, false);
+        peerSync(hPastMeta, ckey); // the peer confirms it is on the Host's current save (lifts the load fence)
+        pushInv("campR", ckey, 1, 35211); // stamped latest_kh=3302 while the host sits at kh=3302
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        clearLogs();
+        const bool gateDrops = !s2m_vault::host_env_player_snapshot(hPast, ckey, money, firstKh, latestKh);
+        check(gateDrops && sawLog("vault.timeline act=gate_env") && sawLog("reason=future_kh"),
+              "host_snapshot_envelope gates a client record stamped ahead of the loaded kh");
+
+        // (d) Forward progress 1996 -> 2500 keeps normal persistence working.
+        peerSync(hPastMeta, ckeyFwd);
+        pushInv("campR", ckeyFwd, 2, 22120); // stamped at kh=1996
+        check(s2m_vault::host_env_player_snapshot(hPast, ckeyFwd, money, firstKh, latestKh) && money == 22120,
+              "a client record stamped at kh=1996 is visible at kh=1996");
+        s2m_vault::host_set_timeline("campR", 2500, false);
+        check(s2m_vault::host_env_player_snapshot(hAhead, ckeyFwd, money, firstKh, latestKh) && money == 22120,
+              "forward progress to kh=2500 keeps the client record in the snapshot");
+        const std::string gear = "V1|22120|100;I|1|AK74";
+        s2m_vault::host_save_payload(0, hAhead, ckeyFwd, gear);
+        s2m_vault::vault_flush_sync();
+        check(s2m_vault::host_load_payload(hAhead, ckeyFwd, out, src) && src == "exact" && out == gear,
+              "forward save/load at kh=2500 persists and restores the client vault exactly");
+
+        // ---------------------------------------------------------------------
+        // The two contamination windows a rollback opens. A stale #VS I| (Client still on kh=3302) must
+        // never be merged — neither while the Host timeline is unsettled nor after the rollback timeline is set
+        // but before the Client has loaded that save — and the stream must resume once the peer confirms H.curGuid.
+        // ---------------------------------------------------------------------
+        const std::string hRoll = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";   // kh=1996 rollback target, no .nola_meta
+        const std::string hNewer = "ffffffffffffffffffffffffffffffff";  // kh=1500 rollback target, no .nola_meta
+        const std::string ckeyStale = "r14staleck";
+        const std::string ckeyMod = "r14modonly";
+        // #VS M| only touches player_mod_blobs, so the record keeps latest_kh=-1 (no usable timeline stamp).
+        auto pushMod = [&](const std::string &cid, const std::string &who, uint64_t seq) {
+            x0::Snap sn;
+            G.vsConsumer("M|" + std::to_string(seq) + "|" + cid + "|" + who + "|0/1|AAECAwQF", sn, 0);
+        };
+
+        s2m_vault::host_on_load(hRoll);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+
+        // (a) Unsettled timeline: load begins, kh unknown. The stale #VS I| must not be merged or stamped.
+        clearLogs();
+        s2m_vault::host_set_timeline("campR", -1, true);
+        pushInv("campR", ckeyStale, 11, 41000);
+        check(!s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh) &&
+                  sawLog("vault.vs act=drop"),
+              "#VS I| while hostLoadBusy/kh=-1 is dropped instead of stamped into H.shadow");
+        s2m_vault::host_set_timeline("campR", 1996, false);
+
+        // (a2) A record that carries no timeline stamp at all is never replayed into a save without .nola_meta.
+        clearLogs();
+        peerSync(hRoll, ckeyMod);
+        pushMod("campR", ckeyMod, 12);
+        check(!s2m_vault::host_env_player_snapshot(hRoll, ckeyMod, money, firstKh, latestKh) &&
+                  sawLog("reason=unstamped_kh"),
+              "host_snapshot_envelope drops an unstamped (latest_kh=-1) record when !metaExact");
+
+        // (b) Fenced window: the rollback timeline is set, but this Client is still standing on the old save.
+        clearLogs();
+        G.nowS += 10.0; // past the drop-log rate limit so the trace below is observable
+        s2m_vault::host_on_load(hNewer);
+        s2m_vault::host_set_timeline("campR", 1500, false);
+        pushInv("campR", ckeyStale, 13, 55000);
+        check(!s2m_vault::host_env_player_snapshot(hNewer, ckeyStale, money, firstKh, latestKh) &&
+                  sawLog("vault.vs_fence act=set") && sawLog("fenced=1"),
+              "#VS I| after a rollback is dropped while the peer is fenced on the old save");
+
+        // (c) The peer's confirm lifts the fence and the same (retried) stream merges normally.
+        clearLogs();
+        peerSync(hNewer, ckeyStale);
+        pushInv("campR", ckeyStale, 13, 55000); // same seq the Client retries after its #VS tx timed out
+        check(sawLog("vault.vs_fence act=clear") &&
+                  s2m_vault::host_env_player_snapshot(hNewer, ckeyStale, money, firstKh, latestKh) && money == 55000 &&
+                  latestKh == 1500,
+              "the peer's #VB P confirm lifts the fence and its #VS I| merges again");
+
+        // (d) A confirm naming another save must not lift the fence for the current one.
+        clearLogs();
+        G.nowS += 10.0;
+        s2m_vault::host_on_load(hRoll);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        peerSync(hNewer, ckeyStale);
+        pushInv("campR", ckeyStale, 14, 66000);
+        check(!s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh) &&
+                  sawLog("vault.vs_fence act=hold") && sawLog("why=guid_mismatch"),
+              "a #VB P confirm for another save keeps the fence up");
+        peerSync(hRoll, ckeyStale);
+        pushInv("campR", ckeyStale, 14, 66000);
+        check(s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh) && money == 66000,
+              "the matching confirm lifts the fence and the retried #VS I| lands");
+
+        // (f) Safety valve: a lost confirm expires instead of muting the peer's stream for the session.
+        clearLogs();
+        s2m_vault::host_on_load(hRoll);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        pushInv("campR", ckeyStale, 15, 77000); // fenced: dropped
+        const bool stillFenced = !s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh);
+        G.nowS += 301.0;
+        G.vaultTick();
+        pushInv("campR", ckeyStale, 15, 77000);
+        check(stillFenced && sawLog("why=fence_timeout") &&
+                  s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh) && money == 77000,
+              "an unconfirmed fence expires instead of muting the peer forever");
+
+        // (g) A #VB S upload naming H.curGuid is an equally valid confirm (covers a lost #VB P datagram).
+        clearLogs();
+        s2m_vault::host_on_load(hRoll);
+        s2m_vault::host_set_timeline("campR", 1996, false);
+        pushInv("campR", ckeyStale, 16, 88000); // fenced: dropped
+        const bool fencedNoConfirm = !s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh);
+        send_vb("S|21|" + hRoll + "|" + ckeyStale + "|0/1|V1|88000|100");
+        pushInv("campR", ckeyStale, 16, 88000); // same retried seq now lands
+        check(fencedNoConfirm && sawLog("why=peer_upload_guid") &&
+                  s2m_vault::host_env_player_snapshot(hRoll, ckeyStale, money, firstKh, latestKh) && money == 88000,
+              "a #VB S upload for H.curGuid lifts the fence without the #VB P confirm");
+        // Later sections (11E post-shutdown re-load) read the Host store created above this block.
+        G.saveApiDir = (root / "saved").string();
     }
 
     // Shutdown drain check (must come AFTER host_on_enqueue_save so CDC.work drains before verifying post-shutdown

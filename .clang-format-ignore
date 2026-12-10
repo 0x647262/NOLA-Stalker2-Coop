@@ -1,5 +1,13 @@
-# Generated and inline-included fragments (checked byte-for-byte by buildchk/gen_texts/gen_x0_order)
-src/*.inc
+# Generated table fragments (checked byte-for-byte by buildchk/gen_texts/gen_x0_order)
+src/s2x_buildchk_tab.inc
+src/s2x_fr_tab.inc
+src/s2x_order.inc
+src/s2m_text_tab.inc
+src/s2m_bodies_pose.inc
+src/s2m_bodies_tab.inc
+src/s2m_wsh_tab.inc
+src/s2m_wrl_tab.inc
+src/s2m_census_inv.inc
 
 # Build & test output trees
 cppbuild/Output/**

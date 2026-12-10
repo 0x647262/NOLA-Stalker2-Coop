@@ -332,6 +332,8 @@ void set_role_for_test(const std::string &r, const std::wstring &dir);
 void set_overlay_dirs_for_test(const std::wstring &mod_dir, const std::wstring &mods_pak_dir);
 void reset_overlay_for_test();
 std::string overlay_pak_sig();
+int nola_pak_schema();
+std::string nola_pak_status();
 bool dev_locked(std::string_view k);
 
 bool tsv_parse(std::string_view text, std::vector<TsvRow> &rows, std::string *err);

@@ -3,6 +3,7 @@ CMD pawn 7
 CMD money 100
 CMD t 10
 CMD tick
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
@@ -16,7 +17,6 @@ CMD t 19
 CMD tick
 CMD t 20
 CMD applylive W,E05_MQ03_ItemAdd_FaustGun
-LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 STUB aa XStartQuestNodeBySID E05_MQ03_ItemAdd_FaustGun_S2C
 RET true true node:E05_MQ03_ItemAdd_FaustGun_S2C
 CMD inv Medkit 2
@@ -61,13 +61,13 @@ CMD role client
 CMD pawn 7
 CMD t 100
 CMD tick
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 CMD applylive W,E07_MQ01_ItemAdd_Medkit
-LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
 STUB aa XStartQuestNodeBySID E07_MQ01_ItemAdd_Medkit_S2C
 RET true true node:E07_MQ01_ItemAdd_Medkit_S2C
 CMD inv ArmyMedkit 2

@@ -1,0 +1,16 @@
+# Quest events caused by vault.restore re-creating carried items / money / modded attachments must not be
+# relayed to the Host, while every other quest event kind keeps flowing (SQ10/SQ20 radio relay stays intact).
+role client
+flag qevent 1
+pawn 100
+peer up 1 0
+t 1
+vrestore 1
+s2q E SQ20_OnPlayerGetItemEvent_RPG
+s2q E E16_Bossfight_Strelok_OnHit_OnPlayerLostItemEvent_ArmyMedkit
+s2q E QTC_OnMoneyAmountReachedEvent
+s2q E GDTQ00_BP_OnGetCompatibleAttachEvent
+s2q E E01_MQ01_OnSignalReceived_9
+vrestore 0
+s2q E SQ20_OnPlayerGetItemEvent_RPG
+s2q E QTC_OnMoneyAmountReachedEvent

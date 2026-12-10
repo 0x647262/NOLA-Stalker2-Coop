@@ -536,7 +536,7 @@ std::string hash_hex(std::string_view s)
 
 bool nr_tag(std::string_view t, bool nrdoor)
 {
-    static const char *k[] = {"J", "QN", "QP", "QI", "T", "G", "W", "U", "Y", "DR", "IDR", "IDU"};
+    static const char *k[] = {"J", "QN", "QI", "T", "G", "W", "U", "Y", "DR", "IDR", "IDU"};
     for (auto *x : k)
         if (t == x)
             return true;

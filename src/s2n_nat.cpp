@@ -7623,7 +7623,7 @@ struct Ent
     int32_t lastUid = 0;
     uint32_t actorGen = 0;
     uint32_t copyActorGen = 0;
-    // F5: park this entry instead of destroying it when the host keeps
+    // Park this entry instead of destroying it when the host keeps
     // re-creating the actor behind the same uid (identity churn).
     bool churnHold = false;
     double churnUntil = -100;
@@ -7795,7 +7795,7 @@ struct CliSt
     };
     std::vector<PendOrph> pendOrphs;
     double pendOrphScanAt = -100;
-    // F5: host actor-identity churn, per uid (survives entry teardown, which is
+    // Host actor-identity churn, per uid (survives entry teardown, which is
     // exactly what the lost path does between two re-listings).
     struct ReidRec
     {
@@ -8154,9 +8154,9 @@ auto mark_cp_nw_dirty() -> void
     g_nwDirty = true;
 }
 
-// F5: the host's corpse/keep manager can re-create the A-Life actor behind a
+// The host's corpse/keep manager can re-create the A-Life actor behind a
 // uid every few seconds, so the same uid keeps arriving under a new actor name
-// (Round 12: uid=1631 near the Circus cycled nm 2147384852 -> 2147384240 every
+// (uid=1631 near the Circus cycled nm 2147384852 -> 2147384240 every
 // ~3 s). Remember that per uid: the history outlives the entry, because the
 // lost path erases the entry between two listings.
 constexpr double kReidWin = 60.0;   // re-identifications inside this window count as churn
@@ -8178,7 +8178,7 @@ auto reid_note(int32_t uid, const std::string &nm, double now) -> int
     return r.n;
 }
 
-// F5: a spawned copy whose uid the host keeps re-identifying is parked (hidden,
+// A spawned copy whose uid the host keeps re-identifying is parked (hidden,
 // frozen) instead of destroyed, so the next listing resumes it in place. Only
 // our own generic copy qualifies: an adopted local actor has a real identity to
 // protect, and corpses must stay put for looting (F3).
@@ -8461,7 +8461,7 @@ auto parse_nn(std::string_view s, double now) -> void
         const int reidN = reid_note(uid, nm, recv);
         if (uid != 0 && !E.h.nm.empty() && E.h.nm != nm)
         {
-            // F5: our own spawned copy is a generic Nola_NpcCopy, so when the
+            // Our own spawned copy is a generic Nola_NpcCopy, so when the
             // host re-creates the actor behind the same uid in the same
             // neighbourhood we just re-bind it. Destroying and re-spawning it
             // here is the 3 s churn the playtest logged.
@@ -12803,7 +12803,7 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
              how == CopyHow::kAdoptSoft || e.vend ? "untouched" : (uk ? "ok" : "fail"), e.vend ? 1 : 0,
              (e.h.fl & 256) ? 1 : 0, qa ? " qg=" : "", qa ? e.h.qg.c_str() : "");
     logl(b);
-    // F9: ambient A-Life talkers ("Stepko Mender" by the Circus, uid=2477) are
+    // Ambient A-Life talkers ("Stepko Mender" by the Circus, uid=2477) are
     // neither vendors nor quest guides, so they arrive as generic spawned
     // puppets without Talk/dialog components and cannot be talked to on the
     // client. Log the uncovered case; widening adoption needs a live probe.
@@ -17518,10 +17518,10 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         double dch = dead_pose_log(e, a, &upStill, &pelvZ, &dxy);
                         const bool trulyDead = !alive_of(a) && c_float(a, STR("GetHP"), 1.f) <= 0.f;
                         const double dtol = e.h.mut() ? std::max(300.0, 3.0 * e.hh) : 1.75 * e.hh;
-                        // F3: hovering mutants (BP_AI_E_Poltergeist_C) collapse
+                        // Hovering mutants (BP_AI_E_Poltergeist_C) collapse
                         // vertically on death, so an unmeasurable pelvis plus a
                         // bogus 3D distance triggered deadpos_remake and destroyed
-                        // a loot-bound corpse (Round 12 uid=3318: dist_cm=343 and
+                        // a loot-bound corpse (uid=3318: dist_cm=343 and
                         // the replacement still 376 > 300). A vertical-only offset
                         // is not corruption, and a corpse the local player is
                         // looting must never be remade.

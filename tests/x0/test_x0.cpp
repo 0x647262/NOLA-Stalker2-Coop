@@ -1463,6 +1463,22 @@ static void rm_tree_test(const std::wstring &root)
     RemoveDirectoryW(root.c_str());
 }
 
+static bool run_pack_cmd(const std::wstring &cmdline)
+{
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::wstring cl = cmdline;
+    if (!CreateProcessW(nullptr, cl.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        return false;
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD rc = 1;
+    GetExitCodeProcess(pi.hProcess, &rc);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return rc == 0;
+}
+
 static void t_overlay(const std::wstring &dir)
 {
     using namespace x0::overlay;
@@ -1499,6 +1515,26 @@ static void t_overlay(const std::wstring &dir)
         {"notes.txt", 42, 3},
     });
     check(got_norm == expect_vec, "overlay pak_sig normalizes case/slashes, sorts, excludes zzzzzz*_nola*");
+    // 1b. NOLA pak_meta.txt contract (written by tools/gen_pak.py, checked at startup)
+    {
+        const PakMeta ok = parse_nola_pak_meta("pak_schema=2\ns2p_folded=1\nloot_body_proto=1\nnode_count=138566\n"
+                                               "file_count=19\nstatic_sha16=0123456789abcdef\n");
+        check(ok.schema == 2 && ok.s2p_folded && ok.loot_body_proto && ok.node_count == 138566 &&
+                  ok.file_count == 19 && ok.static_sha16 == "0123456789abcdef",
+              "pak_meta parses the full schema-2 contract");
+        check(parse_nola_pak_meta("").schema == 0, "pak_meta missing text -> schema 0");
+        check(parse_nola_pak_meta("garbage without separator\n").schema == 0, "pak_meta corrupt line -> schema 0");
+        check(parse_nola_pak_meta("pak_schema=zzz\nnode_count=12x\n").schema == 0 &&
+                  parse_nola_pak_meta("pak_schema=zzz\nnode_count=12x\n").node_count == 0,
+              "pak_meta malformed numbers are ignored, not fatal");
+        const PakMeta crlf = parse_nola_pak_meta("\r\n  # comment\r\n pak_schema = 1 \r\n");
+        check(crlf.schema == 1 && !crlf.s2p_folded, "pak_meta tolerates CRLF, spaces and comments");
+        check(is_nola_pak_meta_path("Stalker2/Content/NOLA/pak_meta.txt") &&
+                  is_nola_pak_meta_path("../../../Stalker2\\Content\\NOLA\\PAK_META.TXT") &&
+                  is_nola_pak_meta_path("/Stalker2/Content/NOLA/pak_meta.txt") &&
+                  !is_nola_pak_meta_path("Stalker2/Content/NOLA/flags.tsv"),
+              "pak_meta path matcher normalizes mount prefix, slashes and case");
+    }
     check(schema_for("mod_meta.tsv").mode == Mode::KeyedTsv && schema_for("mod_meta.tsv").key_cols == 2 &&
               !schema_for("mod_meta.tsv").has_header,
           "11B schema_for mod_meta.tsv");
@@ -1683,6 +1719,7 @@ static void t_overlay(const std::wstring &dir)
         write_bin(modsPak + L"\\a.pak", aBytes, false);
         write_bin(modsPak + L"\\b\\c.pak", bcBytes, false);
         write_bin(modsPak + L"\\zzzzzz_Nola_P.pak", std::string(99, 'z'), false);
+        write_bin(modsPak + L"\\zzzzzzz_NolaNpcCopy_P.pak", std::string(59, 'q'), false);
 
         std::wstring packSigDir = modDir + L"\\pack_data\\" + u2w(expect_vec);
         std::wstring modA = modDir + L"\\mod_data\\01_alpha";
@@ -1720,6 +1757,14 @@ static void t_overlay(const std::wstring &dir)
         check(overlay_pak_sig() == expect_vec, "e2e computed pak_sig matches test vector");
         check(has_log("io.overlay pak_sig=" + expect_vec + " pack_hit=1 pak_nola=0 mods=2"),
               "e2e logs io.overlay once in logfmt");
+        // NOLA self pak present but unreadable -> schema 0; legacy 7-z shadow pak is reported.
+        check(nola_pak_schema() == 0 && has_log("pak.meta ok=0 why=missing_or_unreadable"),
+              "e2e unreadable NOLA pak reports pak.meta ok=0");
+        check(has_log("pak.shadow_legacy file=zzzzzzz_NolaNpcCopy_P.pak action=delete") &&
+                  has_log("io.nola_pak ok=0 why=legacy_npccopy_shadow file=zzzzzzz_NolaNpcCopy_P.pak"),
+              "e2e legacy 7-z shadow pak is reported at startup");
+        check(nola_pak_status().rfind("ok=0 why=legacy_npccopy_shadow", 0) == 0,
+              "nola status pak line reports the legacy shadow: " + nola_pak_status());
 
         // Layer 1 (dev bridge) still wins over pack_data + mod_data
         write_text(dir + L"s2u_kit.tsv", "DevWin\t99\n", false);
@@ -1729,6 +1774,48 @@ static void t_overlay(const std::wstring &dir)
 
         reset_overlay_for_test();
         rm_tree_test(root);
+    }
+
+    // 1d. Real V3 + Zlib self-pak read (needs the repak CLI; skipped when it is not installed).
+    {
+        const std::wstring repak = L"..\\..\\.tools\\repak\\bin\\repak.exe";
+        if (file_exists(repak))
+        {
+            std::wstring base = tmpdir();
+            CreateDirectoryW(base.c_str(), nullptr); // the e2e block above may have removed it
+            std::wstring root = base + L"zl";
+            std::wstring mods = root + L"\\mods";
+            std::wstring modDir = root + L"\\mod";
+            std::wstring stage = mods + L"\\zzzzzz_Nola_P";
+            CreateDirectoryW(root.c_str(), nullptr);
+            CreateDirectoryW(mods.c_str(), nullptr);
+            CreateDirectoryW(modDir.c_str(), nullptr);
+            CreateDirectoryW(stage.c_str(), nullptr);
+            CreateDirectoryW((stage + L"\\Stalker2").c_str(), nullptr);
+            CreateDirectoryW((stage + L"\\Stalker2\\Content").c_str(), nullptr);
+            CreateDirectoryW((stage + L"\\Stalker2\\Content\\NOLA").c_str(), nullptr);
+            const std::string metaText = "pak_schema=2\ns2p_folded=1\nloot_body_proto=1\nnode_count=42\n"
+                                         "file_count=2\nstatic_sha16=deadbeefdeadbeef\n";
+            const bool packed = write_bin(stage + L"\\Stalker2\\Content\\NOLA\\pak_meta.txt", metaText, false) &&
+                                run_pack_cmd(L"\"" + repak + L"\" pack -q --version V3 --compression Zlib "
+                                                         L"--mount-point ../../../ \"" +
+                                       stage + L"\"");
+            check(packed, "V3+Zlib fixture pak built with repak");
+            if (packed)
+            {
+                g_log.clear();
+                set_overlay_dirs_for_test(modDir, mods);
+                check(nola_pak_schema() == 2, "V3+Zlib self pak pak_meta read -> schema 2");
+                check(has_log("pak.meta schema=2 s2p_folded=1 loot_body_proto=1 nodes=42 files=2 "
+                              "static_sha16=deadbeefdeadbeef"),
+                      "V3+Zlib self pak logs the parsed pak_meta");
+                check(has_log("io.nola_pak ok=1 schema=2"), "V3+Zlib self pak reports io.nola_pak ok=1");
+                check(overlay_pak_sig() == "vanilla", "self pak stays excluded from pak_sig");
+                check(nola_pak_status() == "ok=1 schema=2", "nola status pak line ok: " + nola_pak_status());
+                reset_overlay_for_test();
+            }
+            rm_tree_test(root);
+        }
     }
 }
 

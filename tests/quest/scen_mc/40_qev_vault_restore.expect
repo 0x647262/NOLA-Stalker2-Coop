@@ -1,0 +1,21 @@
+CMD role client
+CMD pawn 100
+CMD peer up 1 0
+CMD t 1
+CMD vrestore 1
+CMD s2q E SQ20_OnPlayerGetItemEvent_RPG
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qev_skip why=vault_restore sid=SQ20_OnPlayerGetItemEvent_RPG type=OnPlayerGetItem quest=SQ20
+CMD s2q E E16_Bossfight_Strelok_OnHit_OnPlayerLostItemEvent_ArmyMedkit
+LOG quest.qev_skip why=vault_restore sid=E16_Bossfight_Strelok_OnHit_OnPlayerLostItemEvent_ArmyMedkit type=OnPlayerLostItem quest=E16_Bossfight_Strelok_OnHit
+CMD s2q E QTC_OnMoneyAmountReachedEvent
+LOG quest.qev_skip why=vault_restore sid=QTC_OnMoneyAmountReachedEvent type=OnMoneyAmountReached quest=QTC
+CMD s2q E GDTQ00_BP_OnGetCompatibleAttachEvent
+LOG quest.qev_skip why=vault_restore sid=GDTQ00_BP_OnGetCompatibleAttachEvent type=OnGetCompatibleAttachment quest=GDTQ00_BP
+CMD s2q E E01_MQ01_OnSignalReceived_9
+LOG quest.qev_fire role=client sid=E01_MQ01_OnSignalReceived_9 seq=1 type=OnSignalReceived quest=E01_MQ01
+CMD vrestore 0
+CMD s2q E SQ20_OnPlayerGetItemEvent_RPG
+LOG quest.qev_fire role=client sid=SQ20_OnPlayerGetItemEvent_RPG seq=2 type=OnPlayerGetItem quest=SQ20
+CMD s2q E QTC_OnMoneyAmountReachedEvent
+LOG quest.qev_fire role=client sid=QTC_OnMoneyAmountReachedEvent seq=3 type=OnMoneyAmountReached quest=QTC

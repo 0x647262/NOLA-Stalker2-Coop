@@ -4,7 +4,7 @@ LOG items.equip_load ok=0 file=s2u_equip.tsv items=0
 LOG loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv
 STUB natown BP_AI_Human_C_8 0
 LOG loot.cl_nat_bind ok=0 why=native_remove_unavail hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8
-STUB spawn Nola_RemoteTarget 100 0 50
+STUB spawn Nola_LootBody 100 0 50
 STUB hide BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 0
 STUB hide BP_AI_Human_C_5001 0

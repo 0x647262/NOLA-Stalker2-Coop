@@ -1247,5 +1247,265 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
             self.assertFalse(need2)
 
 
+class TestPakGenerator(unittest.TestCase):
+    """tools/gen_pak.py stage layout + pak_meta.txt contract."""
+
+    def _fixture(self, tmp):
+        gd = os.path.join(tmp, "gamedata")
+        qnp = os.path.join(gd, "QuestNodePrototypes")
+        os.makedirs(qnp)
+        with open(
+            os.path.join(qnp, "a.cfg"), "w", encoding="utf-8", newline="\n"
+        ) as fh:
+            fh.write(
+                "N1 : struct.begin\n"
+                "   SID = N1\n"
+                "   QuestSID = SQ01\n"
+                "   NodeType = EQuestNodeType::SetJournal\n"
+                "   JournalQuestSID = SQ01\n"
+                "   JournalQuestStageSID = SQ01_Stage1\n"
+                "   JournalAction = EJournalAction::Start\n"
+                "   LaunchOnQuestStart = true\n"
+                "   BrokenGameDataFilter = QF_SQ01\n"
+                # vanilla 1,585,533 glued close: must not swallow rootgraph_OnTickEvent_5
+                "struct.endrootgraph_OnTickEvent_5 : struct.begin\n"
+                "   SID = rootgraph_OnTickEvent_5\n"
+                "   QuestSID = SQ02\n"
+                "   NodeType = EQuestNodeType::SendSignal\n"
+                "struct.end\n"
+            )
+        with open(
+            os.path.join(gd, "RelationPrototypes.cfg"),
+            "w",
+            encoding="utf-8",
+            newline="\n",
+        ) as fh:
+            fh.write(
+                "Default : struct.begin\n"
+                "   SID = Default\n"
+                "   Factions : struct.begin\n"
+                "      Humanoid =\n"
+                "      Player =\n"
+                "      Faction_With_Comment = // patched by a mod\n"
+                "   struct.end\n"
+                "struct.end\n"
+            )
+        data = os.path.join(tmp, "data")
+        os.makedirs(data)
+        tables = {
+            "s2u_qevent.tsv": "k1\tk2\tt\tv\nsev\tN1\ts\tSQ01 Event 0\n",
+            "s2u_qdrop.tsv": "k1\tk2\tt\tv\nsD\tQITEM1\ti\t1\n",
+            "s2u_qitems.tsv": "k1\tk2\tk3\tt\tv\nsS\tQITEM1\t\ti\t1\n",
+            "loot_sids.tsv": "k1\tt\tv\ni1\tA012A\tA012A\n",
+            "s2u_cont.tsv": "hdr\nGUID1\tItemContainer\tBigSafe\t1\t2\t3\tR01_00\t7\n",
+            "s2u_contk.tsv": "hdr\nGUID1\t1\t2\t3\tBigSafe\tA012A,A045A\n",
+        }
+        for name, text in tables.items():
+            with open(
+                os.path.join(data, name), "w", encoding="utf-8", newline="\n"
+            ) as fh:
+                fh.write(text)
+        return gd, data
+
+    def test_merged_families_and_pak_meta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gd, data = self._fixture(tmp)
+            stage = os.path.join(tmp, "stage")
+            os.makedirs(stage)
+            _static, counts, stats = gen_pak.generate_stage(gd, data, stage)
+
+            qnp = os.path.join(
+                stage,
+                "Stalker2",
+                "Content",
+                "GameLite",
+                "GameData",
+                "QuestNodePrototypes",
+            )
+            names = sorted(os.listdir(qnp))
+            for fam in (
+                "S2Q",
+                "S2C",
+                "S2XQ_world",
+                "S2XC_world",
+                "S2E",
+                "S2QD",
+                "S2QI_Client",
+            ):
+                self.assertIn("zzzzzz_%s.cfg" % fam, names)
+            self.assertEqual([n for n in names if n.startswith("zzzzzz_S2Q_")], [])
+            self.assertEqual([n for n in names if n.startswith("zzzzzz_S2P")], [])
+
+            blocks = 0
+            for _root, _dirs, files in os.walk(qnp):
+                for f in files:
+                    with open(os.path.join(_root, f), encoding="utf-8") as fh:
+                        text = fh.read()
+                    self.assertNotIn("_S2L", text)
+                    self.assertNotIn("_S2D", text)
+                    self.assertNotIn("s2q L ", text)
+                    blocks += sum(
+                        1
+                        for ln in text.splitlines()
+                        if not ln.startswith((" ", "\t"))
+                        and ln.endswith(" : struct.begin")
+                    )
+            self.assertEqual(stats["nodes"], blocks)
+            self.assertEqual(counts["s2q"], 1)
+
+            # Glued vanilla close is split, so both nodes survive with their own families.
+            with open(os.path.join(qnp, "zzzzzz_S2Q.cfg"), encoding="utf-8") as fh:
+                s2q = fh.read()
+            self.assertIn("N1_S2Q", s2q)
+            with open(
+                os.path.join(qnp, "zzzzzz_S2XQ_world.cfg"), encoding="utf-8"
+            ) as fh:
+                world = fh.read()
+            self.assertIn("rootgraph_OnTickEvent_5_S2Q", world)
+            self.assertIn("s2q W rootgraph_OnTickEvent_5", world)
+            with open(os.path.join(qnp, "zzzzzz_S2E.cfg"), encoding="utf-8") as fh:
+                self.assertIn("BrokenGameDataFilter = QF_SQ01", fh.read())
+            with open(os.path.join(qnp, "zzzzzz_S2C.cfg"), encoding="utf-8") as fh:
+                s2c = fh.read()
+            self.assertNotIn("LaunchOnQuestStart", s2c)
+            self.assertNotIn("StartDelay", s2c)
+            self.assertIn("BrokenGameDataFilter = QF_SQ01", s2c)
+
+            # Dynamic faction table keeps hand-authored values and appends discovered factions.
+            rel = os.path.join(
+                stage,
+                "Stalker2",
+                "Content",
+                "GameLite",
+                "GameData",
+                "RelationPrototypes",
+                "zzzzzz_NolaPuppet.cfg",
+            )
+            with open(rel, encoding="utf-8") as fh:
+                relations = fh.read()
+            self.assertIn("NolaPuppet<->Player = 800", relations)
+            self.assertIn("NolaCopy<->Player = 0", relations)
+            self.assertIn("NolaPuppet<->Faction_With_Comment = 0", relations)
+            self.assertIn("NolaCopy<->Humanoid = 0", relations)
+
+            meta_path = os.path.join(
+                stage, "Stalker2", "Content", "NOLA", "pak_meta.txt"
+            )
+            with open(meta_path, encoding="utf-8") as fh:
+                meta = dict(
+                    ln.split("=", 1) for ln in fh.read().splitlines() if "=" in ln
+                )
+            self.assertEqual(meta["pak_schema"], "2")
+            self.assertEqual(meta["s2p_folded"], "1")
+            self.assertEqual(meta["loot_body_proto"], "1")
+            self.assertEqual(int(meta["node_count"]), blocks)
+            self.assertEqual(int(meta["file_count"]), stats["files"])
+            self.assertEqual(len(meta["static_sha16"]), 16)
+            self.assertEqual(meta["static_sha16"], stats["static_sha16"])
+
+            obj = os.path.join(
+                stage,
+                "Stalker2",
+                "Content",
+                "GameLite",
+                "GameData",
+                "ObjPrototypes",
+                "zzzzzz_NolaAvatar.cfg",
+            )
+            with open(obj, encoding="utf-8") as fh:
+                proto = fh.read()
+            self.assertIn("Nola_LootBody : struct.begin", proto)
+            self.assertIn("Faction = Player", proto)
+            self.assertNotIn("zzzzzzz_NolaNpcCopy", proto)
+
+    def test_split_files_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gd, data = self._fixture(tmp)
+            stage = os.path.join(tmp, "stage")
+            os.makedirs(stage)
+            gen_pak.generate_stage(gd, data, stage, split_files=True)
+            qnp = os.path.join(
+                stage,
+                "Stalker2",
+                "Content",
+                "GameLite",
+                "GameData",
+                "QuestNodePrototypes",
+            )
+            names = sorted(os.listdir(qnp))
+            self.assertIn("zzzzzz_S2Q_SQ01.cfg", names)
+            self.assertNotIn("zzzzzz_S2Q.cfg", names)
+
+    def test_cfg_parsers_glued_end_stray_end_and_warnings(self):
+        import contextlib
+        import io
+
+        cfg = (
+            "rootgraph_AudioContainer : struct.begin\n"
+            "   SID = rootgraph_AudioContainer\n"
+            "   struct.endrootgraph_OnTickEvent_5 : struct.begin\n"
+            "      SID = rootgraph_OnTickEvent_5\n"
+            "   struct.end//inline comment after close\n"
+            "   rootgraph_Launcher_PostRelease : struct.begin\n"
+            "      SID = rootgraph_Launcher_PostRelease\n"
+            "   struct.end\n"
+            "struct.end\n"
+            "Rostok_GD_Start : struct.begin\n"
+            "   SID = Rostok_GD_Start\n"
+            "struct.end\n"
+        )
+        expected = [
+            "rootgraph_AudioContainer",
+            "rootgraph_OnTickEvent_5",
+            "rootgraph_Launcher_PostRelease",
+            "Rostok_GD_Start",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "QuestNodePrototypes.cfg")
+            with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(cfg)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                s2_keys = [k for k, _, _ in s2cfg.iter_top_blocks([p])]
+            self.assertEqual(s2_keys, expected)
+            self.assertIn("WARN s2cfg:", buf.getvalue())
+            self.assertIn("glued struct.end", buf.getvalue())
+            self.assertIn("stray struct.end", buf.getvalue())
+            self.assertNotIn("inline comment", buf.getvalue())
+
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                gp_keys = [k for k, _ in gen_pak.iter_top_blocks([p])]
+            self.assertEqual(gp_keys, expected)
+            self.assertIn("WARN gen_pak:", buf.getvalue())
+            self.assertIn("glued struct.end", buf.getvalue())
+            self.assertIn("stray struct.end", buf.getvalue())
+
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                mo_keys = [k for k, _ in mo.parse_cfg_text(cfg, source=p)]
+            self.assertEqual(mo_keys, expected)
+            self.assertIn("WARN mod_overlay:", buf.getvalue())
+            self.assertIn("glued struct.end", buf.getvalue())
+            self.assertIn("stray struct.end", buf.getvalue())
+
+            # Unclosed block at EOF warns cleanly
+            bad_p = os.path.join(tmp, "Unclosed.cfg")
+            bad_cfg = "BrokenNode : struct.begin\n   SID = BrokenNode\n"
+            with open(bad_p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(bad_cfg)
+            for label, fn in (
+                ("WARN s2cfg:", lambda: list(s2cfg.iter_top_blocks([bad_p]))),
+                ("WARN gen_pak:", lambda: list(gen_pak.iter_top_blocks([bad_p]))),
+                ("WARN mod_overlay:", lambda: mo.parse_cfg_text(bad_cfg, source=bad_p)),
+            ):
+                buf = io.StringIO()
+                with contextlib.redirect_stderr(buf):
+                    fn()
+                self.assertIn(label, buf.getvalue())
+                self.assertIn("unclosed block", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

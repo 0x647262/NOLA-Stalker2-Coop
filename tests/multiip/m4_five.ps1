@@ -1,6 +1,6 @@
 param([string]$HostBridge = 'C:\nola_inst\C', [string]$ClientBridge = 'C:\nola_inst\D', [int]$Port = 7799, [string]$Out = "$env:TEMP\nola_m4_five")
 $ErrorActionPreference = 'Stop'
-$fp = Join-Path $PSScriptRoot '..\..\modwork\s2coop\tools\s2fake\fakepeer.py'
+$fp = Join-Path $PSScriptRoot '..\..\tools\s2fake\fakepeer.py'
 New-Item -ItemType Directory -Force $Out | Out-Null
 Get-ChildItem $Out -File | Remove-Item
 

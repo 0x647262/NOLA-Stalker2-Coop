@@ -5327,7 +5327,7 @@ static int round13Fixes()
     const std::string det13 = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
                               "Gilka\tGilka\t10000\t250\t100\n";
 
-    // R13 F1 (empty hand on pickup): the host holsters nothing; the client's detector goes to
+    // Empty hand on pickup: the host holsters nothing; the client's detector goes to
     // the back during the ~2s pickup animation, so #AR rev=0 arrives while the artifact is in
     // the local pawn's hands. The mirror must not be hidden then.
     {
@@ -5348,7 +5348,7 @@ static int round13Fixes()
         int mir = c.artIdx("BP_EArtifactChocolate_C");
         Obj om = c.objOf(mir);
         check(mir > 0 && c.artVis[om] && c.inter[om],
-              "R13-F1a: client detector reveal inside show_radius*1.25 shows the #AR mirror");
+              "client detector reveal inside show_radius*1.25 shows the #AR mirror");
 
         // Pickup starts: detector holstered, artifact attached to the pawn, host sends rev=0.
         c.detOn = false;
@@ -5356,16 +5356,16 @@ static int round13Fixes()
         c.attached.insert(om);
         c.step(1.1);
         check(c.artVis[om] && c.inter[om] && c.coll[om],
-              "R13-F1b: mirror held by the local pickup animation is never hidden (empty-hand fix)");
+              "mirror held by the local pickup animation is never hidden (empty-hand fix)");
 
         c.inspOn = false;
         c.attached.clear();
         c.step(1.2);
         check(!c.artVis[om] && !c.inter[om],
-              "R13-F1c: after the pickup ends the stale rev=0 mirror hides again");
+              "after the pickup ends the stale rev=0 mirror hides again");
     }
 
-    // R13 F1 (invisible hops): the host used to flee at 450 cm while the client only reveals at
+    // Invisible hops: the host used to flee at 450 cm while the client only reveals at
     // show_radius (250) -> every hop happened before the artifact was visible. Hops must only
     // fire once the client can see it, and stay inside the 400 cm mirror lerp window.
     {
@@ -5384,16 +5384,16 @@ static int round13Fixes()
         h.vpos3[0] = {5450, 300, 100}; // 400 cm: inside the old 450 flee floor, outside reveal
         h.step(1.0);
         check(std::fabs(h.acts[art].pos.x - 5050.0) < 1e-3 && !h.hasLog("items.art_flee"),
-              "R13-F1d: unrevealed artifact does not flee while the client is outside reveal range");
+              "unrevealed artifact does not flee while the client is outside reveal range");
 
         h.vpos3[0] = {5250, 300, 100}; // 200 cm: inside the 250 cm client reveal radius
         h.step(1.4);
         const double hop = std::hypot(h.acts[art].pos.x - 5050.0, h.acts[art].pos.y - 300.0);
         check(h.hasLog("items.art_flee") && std::fabs(hop - 380.0) < 1.0,
-              "R13-F1e: visible flee hop is clamped to 380 cm so the client sees it arc instead of snapping");
+              "visible flee hop is clamped to 380 cm so the client sees it arc instead of snapping");
     }
 
-    // R13 F1 (failed re-hide): only detector reveals used to re-hide, so a host-detector reveal
+    // Failed re-hide: only detector reveals used to re-hide, so a host-detector reveal
     // stayed visible forever after both players left.
     {
         R13World h;
@@ -5408,21 +5408,21 @@ static int round13Fixes()
         int art = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C");
         h.acts[art].hid = true;
         h.step(1.0);
-        check(outArtAR().find(";0") != std::string::npos, "R13-F1f: hidden artifact registers rev=0");
+        check(outArtAR().find(";0") != std::string::npos, "hidden artifact registers rev=0");
         h.acts[art].hid = false;
         h.detOn = true;
         h.detSid = "Gilka";
         h.step(1.4);
         check(outArtAR().find(";0") == std::string::npos,
-              "R13-F1g: host detector reveal registers rev=1");
+              "host detector reveal registers rev=1");
         h.detOn = false;
         h.acts[0].pos = {9000, 300, 100};
         h.step(1.8);
         check(!h.artVis[h.objOf(art)] && h.hasLog("items.art_auth_hide"),
-              "R13-F1h: host-detector reveal re-hides once every detector leaves (unified re-hide)");
+              "host-detector reveal re-hides once every detector leaves (unified re-hide)");
     }
 
-    // R13 F6: XSpawnObjBySID-spawned dropped artifacts must be shootable.
+    // XSpawnObjBySID-spawned dropped artifacts must be shootable.
     {
         R13World h;
         h.isHost = true;
@@ -5436,10 +5436,10 @@ static int round13Fixes()
         h.step(1.0);
         int hArt = h.artIdx("BP_EArtifactChocolate_C");
         check(hArt > 0 && h.shoot[h.objOf(hArt)] && h.phys[h.objOf(hArt)],
-              "R13-F6: dropWakeArtifact gives a spawned dropped artifact the shootable drop profile");
+              "dropWakeArtifact gives a spawned dropped artifact the shootable drop profile");
     }
 
-    // R13 L2c: a #IDM move from the client lands in the host registry like the old #IDR M; did.
+    // A #IDM move from the client lands in the host registry like the old #IDR M; did.
     {
         R13World hw;
         hw.isHost = true;
@@ -5455,10 +5455,10 @@ static int round13Fixes()
         hw.step(1.1);
         hw.stepFrame(1.12);
         check(hw.hasLog("drop.pos_recv") && outIDS().find("5300;300;110;") != std::string::npos,
-              "R13-L2c: host consumes rolling M; from #IDM into the drop registry");
+              "host consumes rolling M; from #IDM into the drop registry");
     }
 
-    // R13 L2: rolling 25 Hz drop positions must leave the reliable #IDR queue for #IDM.
+    // Rolling 25 Hz drop positions must leave the reliable #IDR queue for #IDM.
     {
         R13World c;
         c.isHost = false;
@@ -5479,10 +5479,10 @@ static int round13Fixes()
         std::string idm = outIDM();
         std::string idr = outIDR();
         check(idm.find("#IDM:M;1.0.1;1;5600;300;130") != std::string::npos && idr.find("M;") == std::string::npos,
-              "R13-L2a: rolling drop positions ride unreliable #IDM and never reliable #IDR");
+              "rolling drop positions ride unreliable #IDM and never reliable #IDR");
     }
 
-    // R13 F3: a proxy corpse spawned during a dead_pose remake gap must rebind to the native
+    // A proxy corpse spawned during a dead_pose remake gap must rebind to the native
     // corpse once it appears instead of staying stuck on the human proxy.
     {
         R13World w;
@@ -5496,7 +5496,7 @@ static int round13Fixes()
         w.parts["CL"] = "BP_AI_Human_C_r13,5100,100,0,2999,1,0,Bread*1";
         w.step(1.0);
         w.step(2.0);
-        check(w.acts.size() == 2, "R13-F3a: remake gap falls back to a proxy corpse");
+        check(w.acts.size() == 2, "remake gap falls back to a proxy corpse");
         w.acts[1].alive = false;
         w.step(2.5);
         // Replacement native corpse for the same hold id appears.
@@ -5518,12 +5518,12 @@ static int round13Fixes()
         w.natBodies["BP_AI_Human_C_r13"] = w.addr(w.objOf(ni));
         w.step(3.0);
         check(w.hasLog("loot.cl_nat_rebind"),
-              "R13-F3b: proxy loot entry rebinds to the replacement native corpse");
+              "proxy loot entry rebinds to the replacement native corpse");
         check(w.acts[1].hid && !w.acts[1].live,
-              "R13-F3c: rebound proxy is made inert and its model destroyed");
+              "rebound proxy is made inert and its model destroyed");
     }
 
-    std::printf("R13 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    std::printf("artifact/drop/loot regression fixes: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
 

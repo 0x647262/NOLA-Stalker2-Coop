@@ -1238,27 +1238,33 @@ int main()
         auto sDual = lg::ac_of(C, "AM_fp_gesture_dual");
         auto sShortRl = lg::ac_of(C, "AM_fp_reload_Montage");
         auto sLongRl = lg::ac_of(C, "AM_fp_reload_tactical_Montage");
-        check(sA == std::optional<std::string>("x2") && sZ == std::optional<std::string>("x3"),
-              "pup_actions.tsv assigns auto slots longest-match-first");
+        auto hashA = lg::ac_hash_id("gesture_a");
+        auto hashZ = lg::ac_hash_id("gesture_z");
+        auto hashDual = lg::ac_hash_id("gesture_dual");
+        auto hashRl = lg::ac_hash_id("reload");
+        auto hashRlTac = lg::ac_hash_id("reload_tactical");
+        check(sA == std::optional<std::string>(hashA) && sZ == std::optional<std::string>(hashZ),
+              "pup_actions.tsv derives deterministic z<4 base36> slots for blank slots");
+        check(lg::is_hash_ac(hashA) && hashA != hashZ, "distinct matches get distinct hash slots");
         check(sG == std::optional<std::string>("hi"), "pup_actions.tsv maps built-in 2-char token target");
         check(sC == std::optional<std::string>("y5"), "pup_actions.tsv honors explicit custom slot hint y5");
-        check(sDual == std::optional<std::string>("x1"),
-              "pup_actions.tsv shares one auto slot across multi-family rows with same match");
-        check(sLongRl == std::optional<std::string>("x0") && sShortRl == std::optional<std::string>("x4"),
+        check(sDual == std::optional<std::string>(hashDual),
+              "pup_actions.tsv shares one hash slot across multi-family rows with same match");
+        check(sLongRl == std::optional<std::string>(hashRlTac) && sShortRl == std::optional<std::string>(hashRl),
               "pup_actions.tsv matches longer prefix before shorter prefix");
-        const lg::PaEnt *eA = lg::ac_ent("acx2", "ar");
+        const lg::PaEnt *eA = lg::ac_ent("ac" + hashA, "ar");
         const lg::PaEnt *eC = lg::ac_ent("acy5", "pt");
-        const lg::PaEnt *eDualAr = lg::ac_ent("acx1", "ar");
-        const lg::PaEnt *eDualPt = lg::ac_ent("acx1", "pt");
-        check(eA && std::string(eA->rel) == "/ModA/Anims/AS_a", "ac_ent resolves custom acx2 path");
+        const lg::PaEnt *eDualAr = lg::ac_ent("ac" + hashDual, "ar");
+        const lg::PaEnt *eDualPt = lg::ac_ent("ac" + hashDual, "pt");
+        check(eA && std::string(eA->rel) == "/ModA/Anims/AS_a", "ac_ent resolves the hashed custom action path");
         check(eC && std::string(eC->rel) == "/ModB/MG_c", "ac_ent resolves custom acy5 path");
         check(eDualAr && std::string(eDualAr->rel) == "/ModA/AS_dual_ar" && eDualPt &&
                   std::string(eDualPt->rel) == "/ModA/AS_dual_pt",
               "ac_ent resolves distinct family paths on shared custom slot");
-        check(lg::pa_ac_live(C, "acx2", "ar", "idle") && lg::pa_ac_live(C, "acy5", "pt", "walk"),
-              "pa_ac_live allows custom acx*/acy* actions");
-        check(std::fabs(lg::ac_dur(C, "x3", false, 3.5) - 2.5) < 0.01 &&
-                  std::fabs(lg::ac_dur(C, "x2", false, 3.5) - 1.2) < 0.01,
+        check(lg::pa_ac_live(C, "ac" + hashA, "ar", "idle") && lg::pa_ac_live(C, "acy5", "pt", "walk"),
+              "pa_ac_live allows hash and legacy custom actions");
+        check(std::fabs(lg::ac_dur(C, hashZ, false, 3.5) - 2.5) < 0.01 &&
+                  std::fabs(lg::ac_dur(C, hashA, false, 3.5) - 1.2) < 0.01,
               "ac_dur uses pup_actions.tsv dur override");
         auto pickC = lg::pa_clip(C, "acy5", "pt", [](const lg::PaEnt &) { return true; }, true);
         check(pickC && std::string(pickC->e->rel) == "/ModB/MG_c" && pickC->st == "acy5",

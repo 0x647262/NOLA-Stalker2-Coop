@@ -4,8 +4,8 @@ pawn 1
 t 100
 peer up 1
 tick1k
-s2q L E01_MQ01_Bunker_Finish
-s2q L S2Q_NOT_IN_TABLE
+s2q W E01_MQ01_Bunker_Finish
+s2q W S2Q_NOT_IN_TABLE
 t 102
 tick1k
 qf

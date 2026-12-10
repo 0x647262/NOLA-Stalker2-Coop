@@ -268,7 +268,9 @@ def cache_var(build_path: Path, name: str) -> str | None:
         return None
     prefix = f"{name}:"
     try:
-        for line in cache_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        for line in cache_file.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines():
             if line.startswith(prefix) and "=" in line:
                 return line.split("=", 1)[1].strip()
     except OSError:
@@ -343,7 +345,9 @@ def build_tool_env(
         )
         if not already_x64:
             sentinel = "__NOLA_VCVARS_ENV_START__"
-            cmd_str = f'cmd.exe /d /s /c "call "{vcvars}" >nul && echo {sentinel} && set"'
+            cmd_str = (
+                f'cmd.exe /d /s /c "call "{vcvars}" >nul && echo {sentinel} && set"'
+            )
             proc = subprocess.run(
                 cmd_str,
                 env=env,
@@ -752,8 +756,7 @@ def main(argv: list[str] | None = None) -> int:
 
         cur_lto = cache_lto_enabled(build_path)
         lto_mismatch = (not explicit_lto) and (
-            (want_lto and cur_lto is not True)
-            or (not want_lto and cur_lto is True)
+            (want_lto and cur_lto is not True) or (not want_lto and cur_lto is True)
         )
         stale_inputs = cache_stale_inputs(build_path, args.mods_dir)
         if (
@@ -762,7 +765,17 @@ def main(argv: list[str] | None = None) -> int:
             or lto_mismatch
             or stale_inputs
         ):
-            cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]
+            cfg_cmd = [
+                cmake_exe,
+                "-S",
+                ".",
+                "-B",
+                build_dir,
+                "-G",
+                generator,
+                "-A",
+                "x64",
+            ]
             cfg_cmd += common_defs + UE4SS_SLIM_DEFS
             if want_lto and not explicit_lto:
                 cfg_cmd.append("-DNOLA_LTO=ON")
@@ -859,8 +872,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cur_lto = cache_lto_enabled(build_path)
     lto_mismatch = (not explicit_lto) and (
-        (want_lto and cur_lto is not True)
-        or (not want_lto and cur_lto is True)
+        (want_lto and cur_lto is not True) or (not want_lto and cur_lto is True)
     )
     if (not has_configured_vs(build_path)) or has_cfg_inputs or lto_mismatch:
         cfg_cmd = [cmake_exe, "-S", ".", "-B", build_dir, "-G", generator, "-A", "x64"]

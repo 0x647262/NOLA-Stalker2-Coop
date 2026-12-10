@@ -208,6 +208,17 @@ class Env
     {
         return false;
     }
+    // Client vault restore (inventory re-materialisation) is applying items or just settled.
+    virtual bool vault_restore_busy()
+    {
+        return false;
+    }
+    // NOLA pak schema (1 = folded <sid>_S2L nodes beside J/G/W/N, 2 = one node per pick). Schema-2 paks can
+    // report the same repeatable node twice on one tick, so the 50 ms fold dedupe only applies below 2.
+    virtual int nola_pak_schema()
+    {
+        return 2;
+    }
     virtual void cp_flush(const char *why) = 0;
     virtual void campaign_rotated() = 0;
     virtual s2m_save::QState &sq() = 0;
@@ -276,7 +287,6 @@ std::string out_qh();
 std::string out_s();
 std::string out_b();
 std::string out_qi();
-std::string out_qp();
 std::string out_qf();
 std::string out_qb();
 std::string out_ev();

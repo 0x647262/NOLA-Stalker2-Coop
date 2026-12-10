@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOLS = os.path.join(REPO, "tools")
@@ -14,15 +15,81 @@ if TOOLS not in sys.path:
 
 import gen_mod_patch as gmp
 
+LIVE_UTOC = (
+    r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
+    r"\Stalker2\Content\Paks\pakchunk20-Windows.utoc"
+)
+
 
 def _build_fstr(s: str) -> bytes:
     b = s.encode("utf-8") + b"\x00"
     return struct.pack("<i", len(b)) + b
 
 
-def _build_synthetic_utoc_v8(mount: str, files: list[tuple[str, str]]) -> bytes:
+def _utoc_header(
+    hdr_sz: int,
+    entry_cnt: int,
+    blk_cnt: int,
+    blk_sz: int,
+    meth_cnt: int,
+    meth_len: int,
+    dir_sz: int,
+    cont_flags: int = 9,
+    seed_cnt: int = 0,
+    without_hash_cnt: int = 0,
+) -> bytearray:
+    """Build a UE 5.5 FIoStoreTocHeader (Version=8, 144 bytes) with exact field offsets."""
+    hdr = bytearray(hdr_sz)
+    hdr[:16] = b"-==--==--==--==-"
+    struct.pack_into(
+        "<B3xIIIIIIIII",
+        hdr,
+        16,
+        8,
+        hdr_sz,
+        entry_cnt,
+        blk_cnt,
+        blk_sz,
+        meth_cnt,
+        meth_len,
+        0x40000,  # CompressionBlockSize (off 44)
+        dir_sz,  # DirectoryIndexSize (off 48)
+        1,  # PartitionCount (off 52)
+    )
+    hdr[80] = cont_flags
+    struct.pack_into("<I", hdr, 84, seed_cnt)
+    struct.pack_into("<I", hdr, 96, without_hash_cnt)
+    return hdr
+
+
+def _utoc_pad(
+    entry_cnt: int,
+    blk_cnt: int,
+    blk_sz: int,
+    meth_cnt: int,
+    meth_len: int,
+    seed_cnt: int,
+    without_hash_cnt: int,
+) -> bytes:
+    return b"\x00" * (
+        entry_cnt * 12
+        + entry_cnt * 10
+        + seed_cnt * 4
+        + without_hash_cnt * 4
+        + blk_cnt * blk_sz
+        + meth_cnt * meth_len
+    )
+
+
+def _build_synthetic_utoc_v8(
+    mount: str,
+    files: list[tuple[str, str]],
+    *,
+    cont_flags: int = 9,
+    seed_cnt: int = 0,
+    without_hash_cnt: int = 0,
+) -> bytes:
     """Build minimal UE 5.5 .utoc v8 with FIoDirectoryIndexResource."""
-    # Directory tree: root dir (index 0) -> single child dir "" or flat files under root
     str_tab: list[str] = []
     str_idx: dict[str, int] = {}
 
@@ -56,16 +123,7 @@ def _build_synthetic_utoc_v8(mount: str, files: list[tuple[str, str]]) -> bytes:
     blk_sz = 12
     meth_cnt = 1
     meth_len = 32
-    seed_cnt = 0
-    cont_flags = 9
-
-    hdr = bytearray(hdr_sz)
-    hdr[:16] = b"-==--==--==--==-"
-    struct.pack_into(
-        "<B3xIIIIIIII",
-        hdr,
-        16,
-        8,
+    hdr = _utoc_header(
         hdr_sz,
         entry_cnt,
         blk_cnt,
@@ -73,18 +131,14 @@ def _build_synthetic_utoc_v8(mount: str, files: list[tuple[str, str]]) -> bytes:
         meth_cnt,
         meth_len,
         len(dir_buf),
-        1,
+        cont_flags=cont_flags,
+        seed_cnt=seed_cnt,
+        without_hash_cnt=without_hash_cnt,
     )
-    struct.pack_into("<II", hdr, 80, cont_flags, seed_cnt)
-
-    body_pad = b"\x00" * (
-        entry_cnt * 12
-        + entry_cnt * 10
-        + seed_cnt * 4
-        + blk_cnt * blk_sz
-        + meth_cnt * meth_len
+    pad = _utoc_pad(
+        entry_cnt, blk_cnt, blk_sz, meth_cnt, meth_len, seed_cnt, without_hash_cnt
     )
-    return bytes(hdr) + body_pad + bytes(dir_buf)
+    return bytes(hdr) + pad + bytes(dir_buf)
 
 
 def _build_asset_registry_names(names: list[str]) -> bytes:
@@ -102,6 +156,11 @@ def _build_asset_registry_names(names: list[str]) -> bytes:
     struct.pack_into("<IIIIQ", hdr, 16, 18, 1, len(names), len(strings), 0xC1640000)
     hashes = b"\x00" * (len(names) * 8)
     return bytes(hdr) + hashes + bytes(headers) + bytes(strings)
+
+
+def _write_patch(patch_dir: str, name: str, text: str) -> None:
+    with open(os.path.join(patch_dir, name), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
 
 
 class TestGenModPatch(unittest.TestCase):
@@ -202,19 +261,54 @@ class TestGenModPatch(unittest.TestCase):
         dir_buf += _build_fstr("f.uasset")
 
         hdr_sz = 144
-        hdr = bytearray(hdr_sz)
-        hdr[:16] = b"-==--==--==--==-"
-        struct.pack_into(
-            "<B3xIIIIIIII", hdr, 16, 8, hdr_sz, n, 1, 12, 1, 32, len(dir_buf), 1
-        )
-        struct.pack_into("<II", hdr, 80, 9, 0)
-        raw = bytes(hdr) + b"\x00" * (n * 12 + n * 10 + 12 + 32) + bytes(dir_buf)
+        hdr = _utoc_header(hdr_sz, n, 1, 12, 1, 32, len(dir_buf))
+        raw = bytes(hdr) + _utoc_pad(n, 1, 12, 1, 32, 0, 0) + bytes(dir_buf)
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "deep.utoc")
             with open(p, "wb") as fh:
                 fh.write(raw)
             _m, files = gmp.parse_utoc_directory(p)
             self.assertEqual(len(files), n)
+
+    def test_utoc_directory_index_offset(self):
+        # Directory index sits past seed and without-hash tables; index sizes > 256 KB must
+        # not be confused with CompressionBlockSize (off 44 vs off 48).
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "big.utoc")
+            with open(p, "wb") as fh:
+                fh.write(
+                    _build_synthetic_utoc_v8(
+                        "../../../Stalker2/Mods/Big/Content/",
+                        [("", "MWS_Big.uasset"), ("", "MG_Wave.uasset")],
+                        seed_cnt=17,
+                        without_hash_cnt=5,
+                    )
+                )
+            mount, files = gmp.parse_utoc_directory(p)
+            self.assertEqual(mount, "../../../Stalker2/Mods/Big/Content/")
+            self.assertEqual(len(files), 2)
+
+    def test_utoc_rejects_encrypted_and_signed(self):
+        with tempfile.TemporaryDirectory() as td:
+            for flags in (9 | 2, 9 | 4):
+                p = os.path.join(td, f"mod_{flags}.utoc")
+                with open(p, "wb") as fh:
+                    fh.write(
+                        _build_synthetic_utoc_v8(
+                            "../../../Stalker2/Mods/Crypt/Content/",
+                            [("", "MG_Crypt.uasset")],
+                            cont_flags=flags,
+                        )
+                    )
+                self.assertEqual(gmp.parse_utoc_directory(p), ("", []))
+
+    def test_utoc_live_pakchunk20(self):
+        if not os.path.isfile(LIVE_UTOC):
+            self.skipTest("live pakchunk20-Windows.utoc not present")
+        mount, files = gmp.parse_utoc_directory(LIVE_UTOC)
+        self.assertEqual(mount, "../../../Stalker2/")
+        self.assertGreater(len(files), 100000)
+        self.assertTrue(all(f.startswith("../../../Stalker2/") for f in files[:200]))
 
     def test_utoc_v8_and_asset_registry_scan(self):
         with tempfile.TemporaryDirectory() as td:
@@ -256,37 +350,145 @@ class TestGenModPatch(unittest.TestCase):
             self.assertIn("pup_wreload_anim.tsv", scaff)
             self.assertIn("pup_wshot_anim.tsv", scaff)
             self.assertIn("nat_classes.tsv", scaff)
-            self.assertIn("\tx0\t", scaff["pup_actions.tsv"])
+            self.assertEqual(
+                scaff["pup_actions.tsv"].split("\n")[0], gmp.PUP_ACTIONS_HDR
+            )
+            self.assertIn("# TODO: map 3P AS_tp_* clip", scaff["pup_actions.tsv"])
 
             patch_dir = os.path.join(td, "patch")
             os.makedirs(patch_dir)
             for fn, txt in scaff.items():
-                with open(
-                    os.path.join(patch_dir, fn), "w", encoding="utf-8", newline="\n"
-                ) as fh:
-                    fh.write(txt)
+                _write_patch(patch_dir, fn, txt)
             self.assertEqual(gmp.validate_patch_dir(patch_dir), [])
 
-            # Reject bad slot m0 in pup_actions.tsv & deny-listed flags.tsv
-            with open(
-                os.path.join(patch_dir, "pup_actions.tsv"),
-                "w",
-                encoding="utf-8",
-                newline="\n",
-            ) as fh:
-                fh.write(
-                    f"{gmp.PUP_ACTIONS_HDR}\nwave\t*\t/CoolMod/PG_MG_Wave.PG_MG_Wave\tm0\t1.0\n"
-                )
-            with open(
-                os.path.join(patch_dir, "flags.tsv"),
-                "w",
-                encoding="utf-8",
-                newline="\n",
-            ) as fh:
-                fh.write("bad\n")
-            errs = gmp.validate_patch_dir(patch_dir)
-            self.assertTrue(any("m0" in e for e in errs))
-            self.assertTrue(any("flags.tsv" in e for e in errs))
+    def test_scaffold_tables_v2_contract(self):
+        assets = {
+            "subsystems": [],
+            "anim_actions": [
+                "/CoolMod/AS_tp_wave_a.AS_tp_wave_a",
+                "/CoolMod/MG_wave_a.MG_wave_a",
+                "/CoolMod/PG_MG_fp_dialogue_applause.PG_MG_fp_dialogue_applause",
+                "/CoolMod/AS_fp_lonely.AS_fp_lonely",
+                "/CoolMod/AM_Special.AM_Special",
+            ],
+            "anim_wreload": [],
+            "anim_wshot": [],
+            "ai_classes": [],
+        }
+        txt = gmp.build_scaffold_tables(assets)["pup_actions.tsv"]
+        lines = txt.rstrip("\n").split("\n")
+        self.assertEqual(lines[0], "match\tfam\ttarget\tslot\tdur\tmode\tlayer")
+        rows = [ln for ln in lines[1:] if not ln.startswith("#") and ln.strip()]
+        # bare AS_* assets are never match rows
+        self.assertFalse([ln for ln in rows if ln.startswith("AS_")])
+        # the montage pairs with the mod's own 3P clip and leaves slot blank
+        self.assertIn(
+            "MG_wave_a\t*\t/CoolMod/AS_tp_wave_a.AS_tp_wave_a\t\t0.0\tonce\tfull",
+            rows,
+        )
+        # montage without a 3P clip gets a TODO placeholder, never a *_fp_* target
+        self.assertTrue(
+            any("TODO" in ln and "PG_MG_fp_dialogue_applause" in ln for ln in lines)
+        )
+        self.assertFalse(any("fp_" in ln.split("\t")[2] for ln in rows))
+        self.assertIn("AM_Special", txt)
+
+    def test_validate_patch_dir_v2_and_legacy(self):
+        with tempfile.TemporaryDirectory() as td:
+            # legacy 5-col TSV stays valid
+            _write_patch(
+                td,
+                "pup_actions.tsv",
+                f"{gmp.PUP_ACTIONS_HDR_LEGACY}\n"
+                "wave\t*\t/CoolMod/AS_tp_wave.AS_tp_wave\tx0\t1.0\n"
+                "sit\t*\t/CoolMod/AS_tp_sit.AS_tp_sit\tyz\t0.0\n",
+            )
+            self.assertEqual(gmp.validate_patch_dir(td), [])
+
+            # 7-col v2 TSV: hash slot, z-id, suppress rule, hold/upper
+            _write_patch(
+                td,
+                "pup_actions.tsv",
+                f"{gmp.PUP_ACTIONS_HDR}\n"
+                "=wave\t*\t/CoolMod/AS_tp_wave.AS_tp_wave\t\t0.0\tonce\tupper\n"
+                "=sit\t*\t/CoolMod/AS_tp_sit.AS_tp_sit\tz0abc\t0.0\thold\tfull\n"
+                "=MG_weapon_up\t*\t-\t\t0.0\tonce\tfull\n",
+            )
+            self.assertEqual(gmp.validate_patch_dir(td), [])
+
+            # 1P targets, invalid slots/mode/layer and 8 columns are rejected
+            _write_patch(
+                td,
+                "pup_actions.tsv",
+                f"{gmp.PUP_ACTIONS_HDR}\n"
+                "wave\t*\t/Game/_STALKER2/Animations/Player/AS_fp_wave.AS_fp_wave\t\t0.0\n"
+                "sit\t*\t/CoolMod/AS_tp_sit.AS_tp_sit\tm0\t0.0\n"
+                "clap\t*\t/CoolMod/AS_tp_clap.AS_tp_clap\tz01\t0.0\tloop\tfull\n"
+                "talk\t*\t/CoolMod/AS_tp_talk.AS_tp_talk\t\t0.0\tonce\tlower\textra\n",
+            )
+            errs = gmp.validate_patch_dir(td)
+            self.assertTrue(any("1P target" in e for e in errs), errs)
+            self.assertTrue(any("m0" in e for e in errs), errs)
+            self.assertTrue(any("invalid mode" in e for e in errs), errs)
+            self.assertTrue(any("invalid layer" in e for e in errs), errs)
+            self.assertTrue(any("<=7 cols" in e for e in errs), errs)
+
+    def test_pack_uses_zlib_compression(self):
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kw):
+            calls.append(list(argv))
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as td:
+            patch = os.path.join(td, "patch")
+            os.makedirs(patch)
+            _write_patch(patch, "mod_meta.tsv", "subsystem\tS_C\tworld\tauto\n")
+            out = os.path.join(td, "out.pak")
+            with mock.patch.object(gmp.subprocess, "run", fake_run):
+                gmp.pack_patch_v11("repak.exe", patch, "CoolMod", out)
+            pk = [c for c in calls if c[:2] == ["repak.exe", "pack"]]
+            self.assertEqual(len(pk), 1)
+            self.assertIn("--version", pk[0])
+            self.assertEqual(pk[0][pk[0].index("--version") + 1], "V11")
+            self.assertIn("--compression", pk[0])
+            self.assertEqual(pk[0][pk[0].index("--compression") + 1], "Zlib")
+
+    def test_in_place_repack_uses_zlib_compression(self):
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kw):
+            calls.append(list(argv))
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as td:
+            mod_pak = os.path.join(td, "CoolMod.pak")
+            _write_patch(td, "CoolMod.pak", "")
+            out_dir = os.path.join(td, "patch")
+            argv = [
+                "--mod-pak",
+                mod_pak,
+                "--mod-name",
+                "CoolMod",
+                "--out-dir",
+                out_dir,
+                "--in-place",
+                "--repak",
+                mod_pak,
+            ]
+            with (
+                mock.patch.object(gmp.subprocess, "run", fake_run),
+                mock.patch.object(
+                    gmp, "_unpack_pak_assets", return_value=([], [], False)
+                ),
+                mock.patch.object(gmp, "build_scaffold_tables", return_value={}),
+                mock.patch.object(gmp, "validate_patch_dir", return_value=[]),
+            ):
+                self.assertEqual(gmp.main(argv), 0)
+            pk = [c for c in calls if len(c) > 1 and c[1] == "pack"]
+            self.assertEqual(len(pk), 1)
+            self.assertEqual(pk[0][pk[0].index("--version") + 1], "V11")
+            self.assertEqual(pk[0][pk[0].index("--compression") + 1], "Zlib")
 
 
 if __name__ == "__main__":

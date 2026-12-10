@@ -1336,6 +1336,12 @@ struct HostView
     uint64_t vsLastMSeq = 0;
     std::string vsAckStr;
     double vsAckUntil = 0;
+    // Host fence. Set whenever the Host timeline moves under the peers (save load / rollback) and cleared
+    // only once this peer confirms it finished restoring onto Host's current H.curGuid (#VB P). While it stands,
+    // the peer's #VS I|/M| stream belongs to the previous save and must not be merged into H.shadow.
+    bool vsFence = false;
+    double vsFenceAt = 0;
+    double vsFenceLogAt = -1e9;
 };
 
 struct HostStash
@@ -1386,6 +1392,8 @@ struct HostState
     std::string cachedCurCid;
     int cachedCurKh = -1;
     int cachedSaveKh = -1; // kh of the newest saved/loaded .sav (CDC target), not the live kh
+    // Hguid of the exact .nola_meta the current H.shadow came from (empty when the loaded .sav had none).
+    std::string cachedMetaGuid;
     bool cachedLoadBusy = false;
     std::string cachedPakSig;
     std::string cachedModManifest;
@@ -1697,6 +1705,64 @@ void host_in_sc(int vi, std::string_view val)
     }
 }
 
+// Host-side #VS fence. A save load / rollback moves the timeline under every peer, so an in-flight #VS I|
+// from a Client still standing on the previous save would be stamped with the new H.curKh and contaminate
+// H.shadow (and the next envelope / .nola_meta) with a loadout that never existed in the rolled-back timeline.
+constexpr double kVsFenceMaxSec = 300.0; // safety valve: a lost confirm can never mute a peer for the session
+constexpr double kVsFenceLogGap = 5.0;
+constexpr double kVsTxTimeout = 5.0; // #VS payloads are <1 KB: re-send quickly when the Host drops without acking
+
+// No kh stamp can be trusted while a load begins/owns the timeline, or before the first kh is known.
+bool vs_timeline_unsettled()
+{
+    return H.hostLoadBusy || H.loadBeginsBusy || H.curKh < 0;
+}
+
+// Peer-latched fence on every view: abort half-reassembled payloads so nothing straddles the rollback.
+void host_fence_vs(const char *why)
+{
+    const double now = x0::now();
+    for (int i = 0; i < x0::kMaxClients; ++i)
+    {
+        HostView &hv = H.v[i];
+        // The aborted stream must never be accepted later: its seq is burnt even though it never completed.
+        if (hv.vsIRx.on && hv.vsIRx.id > hv.vsLastISeq)
+            hv.vsLastISeq = hv.vsIRx.id;
+        if (hv.vsMRx.on && hv.vsMRx.id > hv.vsLastMSeq)
+            hv.vsLastMSeq = hv.vsMRx.id;
+        hv.vsIRx.reset();
+        hv.vsMRx.reset();
+        hv.vsICid.clear();
+        hv.vsICkey.clear();
+        hv.vsMCid.clear();
+        hv.vsMCkey.clear();
+        hv.vsAckStr.clear();
+        hv.vsAckUntil = 0;
+        hv.vsFence = true;
+        hv.vsFenceAt = now;
+    }
+    x0::logf("vault.vs_fence act=set why=%s save=%s", why, sub8(H.curGuid).c_str());
+}
+
+void host_unfence_vs(int vi, const char *why, const std::string &guid)
+{
+    HostView &hv = H.v[vi];
+    if (!hv.vsFence)
+        return;
+    hv.vsFence = false;
+    hv.vsFenceAt = 0;
+    x0::logf("vault.vs_fence act=clear view=%d why=%s save=%s peer_save=%s", vi, why, sub8(H.curGuid).c_str(),
+             sub8(guid).c_str());
+}
+
+// Does the save guid the peer reports actually line up with the timeline the Host is serving?
+bool vs_peer_guid_matches(const std::string &guid)
+{
+    if (guid.empty() || H.curGuid.empty())
+        return false;
+    return ieq_ascii(guid, H.curGuid);
+}
+
 void host_in_vb(int vi, std::string_view val)
 {
     if (!x0::is_host() || vi < 0 || vi >= x0::kMaxClients || val.empty())
@@ -1822,6 +1888,26 @@ void host_in_vb(int vi, std::string_view val)
     if (!enabled())
         return;
 
+    if (op == "P" && f.size() >= 4)
+    {
+        // P|<seq>|<hguid>|<ckey> — peer finished restoring onto <hguid>; lift its #VS fence when it is our save.
+        uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
+        const std::string &hguid = f[2];
+        const std::string &ckey = f[3];
+        if (seq == 0 || hguid.empty() || !tok_ok(ckey, 32))
+            return;
+        hv.ckey = ckey;
+        if (vs_peer_guid_matches(hguid))
+            host_unfence_vs(vi, "peer_synced", hguid);
+        else if (hv.vsFence && now - hv.vsFenceLogAt >= kVsFenceLogGap)
+        {
+            hv.vsFenceLogAt = now;
+            x0::logf("vault.vs_fence act=hold view=%d why=guid_mismatch save=%s peer_save=%s", vi,
+                     sub8(H.curGuid).c_str(), sub8(hguid).c_str());
+        }
+        return;
+    }
+
     if (op == "N" && f.size() >= 2)
     {
         // N|<seq> (client periodic upload unchanged no-op reply)
@@ -1841,6 +1927,10 @@ void host_in_vb(int vi, std::string_view val)
         if (seq == 0 || !tok_ok(hguid, 40) || !tok_ok(ckey, 32) || !parse_chunk_hdr(f[4], idx, tot))
             return;
         hv.ckey = ckey;
+        // An upload naming Host's current save proves this peer already finished restoring onto it (the
+        // Client never uploads mid-restore) — lift the #VS fence even when the #VB P confirm was lost.
+        if (hv.vsFence && vs_peer_guid_matches(hguid))
+            host_unfence_vs(vi, "peer_upload_guid", hguid);
         std::string chunk = join_tail(f, 5);
 
         if (hv.askOn && hv.askSeq == seq)
@@ -1929,6 +2019,19 @@ void host_in_vs(int vi, std::string_view val)
         return;
     double now = x0::now();
     HostView &hv = H.v[vi];
+    // A merge is stamped with H.curKh, so while the timeline is unsettled the stamp is meaningless, and
+    // while the fence stands this peer is still live on the pre-rollback save. Drop without acking: the Client's
+    // #VS tx then times out and re-sends once the Host can take it (no silent loss, no contamination).
+    if (hv.vsFence || vs_timeline_unsettled())
+    {
+        if (now - hv.vsFenceLogAt >= kVsFenceLogGap)
+        {
+            hv.vsFenceLogAt = now;
+            x0::logf("vault.vs act=drop view=%d fenced=%d busy=%d kh=%d save=%s", vi, hv.vsFence ? 1 : 0,
+                     (H.hostLoadBusy || H.loadBeginsBusy) ? 1 : 0, H.curKh, sub8(H.curGuid).c_str());
+        }
+        return;
+    }
     auto f = split(val, '|');
     if (f.size() < 6)
         return;
@@ -1998,6 +2101,10 @@ void host_in_vs(int vi, std::string_view val)
                 np.first_kh = H.curKh;
             if (H.curKh > np.latest_kh)
                 np.latest_kh = H.curKh;
+            // Keep the snapshot header kh in step with the timeline stamp we just wrote, so the envelope
+            // gate never reads a stale-low header and drops this client's fresh record.
+            if (H.curKh > H.cachedCurKh)
+                H.cachedCurKh = H.curKh;
         }
         merge_shadow_player_locked(H.shadow[normCid], dstKey, std::move(np));
     }
@@ -2224,6 +2331,9 @@ void host_tick()
     {
         HostView &hv = H.v[vi];
         const x0::Peer &p = x0::peer(vi);
+        // Safety valve — a lost #VB P confirm must never leave this peer's #VS stream muted for the session.
+        if (hv.vsFence && now - hv.vsFenceAt > kVsFenceMaxSec)
+            host_unfence_vs(vi, "fence_timeout", H.curGuid);
         if (p.state != x0::Peer::up)
         {
             if (H.stash.lockHolder > 0 && (H.stash.lockView == vi || H.stash.lockHolder == x0::view_pid(vi)))
@@ -2248,6 +2358,10 @@ void host_tick()
             hv.vsMRx.reset();
             hv.vsAckStr.clear();
             hv.vsAckUntil = 0;
+            // A reconnecting Client restarts its #VS sequence at 1: drop the old high-water marks or every packet
+            // it sends this session would look stale. The fence itself stays until the new session confirms.
+            hv.vsLastISeq = 0;
+            hv.vsLastMSeq = 0;
             continue;
         }
         if (enabled())
@@ -2395,6 +2509,8 @@ struct ClientState
     double rAt = 0;
     double rSettleAt = 0;
     double rKickAt = 0;
+    // Quiet window after a completed vault.restore so recreated items never re-fire quest item events.
+    double restoreQuietUntil = 0;
 
     ClientStash stash;
 
@@ -2409,6 +2525,14 @@ struct ClientState
     double vsInvCheckAt = 0;
     double vsModCheckAt = 0;
     double vsForceUntil = 0;
+    // Post-restore sync confirm (#VB P|<seq>|<guid>|<ckey>) that lifts the Host's #VS fence for this peer.
+    std::string vsSyncGuid;
+    uint64_t vsSyncSeq = 0;
+    double vsSyncUntil = 0;
+    // Host advertised a save guid this Client has not loaded yet (#VA Q|<seq>|<guid>): hold #VS until the
+    // SaveXfer lands and C.rGuid catches up. Bounded so a missed transfer can never mute the stream for a session.
+    std::string vsHoldGuid;
+    double vsHoldUntil = 0;
     std::optional<meta::EnvEnvelope> prefetchedEnv;
 
     double archiveAt = 0;
@@ -2909,6 +3033,9 @@ bool apply_items_and_mods_common(const x0::Ref &pw, uintptr_t ctr, long long wan
         s2x_modsub::disarm_client_load_guard();
 
     ++C.restoresOk;
+    // The items recreated above are not "new" pickups — keep quest item events quiet for a short settle
+    // window so vault.restore never advances an OnPlayerGetItem quest branch.
+    C.restoreQuietUntil = x0::now() + 2.0;
     x0::logf("vault.restore ok=1 src=%s save=%s worn=%d/%zu created=%d fail=%d wiped=%d wipe_fail=%d unreq=%d "
              "kept_q=%d mods=%zu money_from=%lld money_to=%lld",
              logSrc ? logSrc : C.rSrc.c_str(), sub8(C.rGuid).c_str(), eqOk, worn.size(), created, createFail, wiped,
@@ -3044,6 +3171,17 @@ void client_finish_restore(bool scheduleArchive)
     x0::screen_text_clear("vault");
     if (scheduleArchive)
         C.archiveAt = x0::now() + 3.0;
+}
+
+// After a successful restore this peer is standing on H.curGuid, so tell the Host to lift its #VS fence
+// (#VB P). Repeated for a short burst because #VB is a single unreliable datagram.
+void client_arm_vs_sync()
+{
+    if (!x0::is_client() || !enabled())
+        return;
+    C.vsSyncGuid = C.rGuid.empty() ? std::string("latest") : C.rGuid;
+    C.vsSyncSeq = ++C.nextSeq;
+    C.vsSyncUntil = x0::now() + 2.0;
 }
 
 void client_in_ss(std::string_view val)
@@ -3207,6 +3345,13 @@ void client_in_va(std::string_view val)
         }
         if (C.rs != RState::none)
             return;
+        // The Host names a save this Client has not loaded (a rollback/advertised target). Its #VS would be
+        // stamped for the previous timeline, so hold until the restore lands and C.rGuid catches up.
+        if (tok_ok(hguid, 40) && !ieq_ascii(hguid, "latest") && !C.rGuid.empty() && !ieq_ascii(hguid, C.rGuid))
+        {
+            C.vsHoldGuid = hguid;
+            C.vsHoldUntil = now + 30.0;
+        }
         C.lastAskSeq = seq;
         client_start_upload(seq, hguid, hguid == "latest" ? "periodic" : "host_save");
         return;
@@ -3239,6 +3384,7 @@ void client_in_va(std::string_view val)
         x0::logf("vault.restore act=first_join_seed save=%s", sub8(hg).c_str());
         client_finish_restore(true);
         C.vsForceUntil = now + 2.0;
+        client_arm_vs_sync();
         client_start_upload(0, hg, "first_join_seed");
         return;
     }
@@ -3270,7 +3416,10 @@ void client_in_va(std::string_view val)
                 x0::logf(x0::LogLevel::Warn, "vault.restore ok=0 why=apply_fail bytes=%zu", full.size());
             client_finish_restore(s2x_modsub::should_schedule_archive(ok));
             if (ok)
+            {
                 C.vsForceUntil = now + 2.0;
+                client_arm_vs_sync();
+            }
         }
         return;
     }
@@ -3281,6 +3430,9 @@ std::string client_out_vb()
     if (!x0::is_client())
         return {};
     double now = x0::now();
+    // Post-restore sync confirm (#VB P|<seq>|<guid>|<ckey>) — lifts the Host's #VS fence for this peer.
+    if (C.rs == RState::none && C.vsSyncSeq != 0 && now < C.vsSyncUntil)
+        return "P|" + std::to_string(C.vsSyncSeq) + "|" + C.vsSyncGuid + "|" + client_key();
     if (enabled())
     {
         if (C.rs == RState::requesting)
@@ -3550,19 +3702,31 @@ void client_tick_vs(double now)
 {
     if (C.vsInvTx.on)
     {
-        if (C.vsInvTx.timed_out(now) || x0::peer().state != x0::Peer::up)
+        if (C.vsInvTx.timed_out(now, kVsTxTimeout) || x0::peer().state != x0::Peer::up)
+        {
             C.vsInvTx.reset();
+            // The Host drops #VS while its timeline is unsettled or fenced and does not ack. Re-arm the
+            // dedupe so the stream is re-sent instead of being swallowed by the unchanged-inventory hash.
+            C.vsLastInvHash = 0;
+        }
         else
             (void)C.vsInvTx.due_kick(now);
     }
     if (C.vsModTx.on)
     {
-        if (C.vsModTx.timed_out(now) || x0::peer().state != x0::Peer::up)
+        if (C.vsModTx.timed_out(now, kVsTxTimeout) || x0::peer().state != x0::Peer::up)
+        {
             C.vsModTx.reset();
+            C.vsLastModHash = 0;
+        }
         else
             (void)C.vsModTx.due_kick(now);
     }
     if (C.rs != RState::none || x0::peer().state != x0::Peer::up)
+        return;
+    // The Host named a save this Client has not loaded yet — stay silent rather than stamp the previous
+    // timeline's loadout with the new kh (bounded hold, see C.vsHoldUntil).
+    if (now < C.vsHoldUntil && !C.vsHoldGuid.empty() && !ieq_ascii(C.vsHoldGuid, C.rGuid))
         return;
 
     const bool forceNow = now < C.vsForceUntil;
@@ -3664,7 +3828,10 @@ void client_tick()
                     const bool ok = client_apply_env_player(pit->second);
                     C.prefetchedEnv.reset();
                     if (ok)
+                    {
                         C.vsForceUntil = now + 2.0;
+                        client_arm_vs_sync();
+                    }
                     client_finish_restore(s2x_modsub::should_schedule_archive(ok));
                     return;
                 }
@@ -3749,6 +3916,8 @@ meta::EnvEnvelope host_snapshot_envelope(const std::string &hguid, const meta::E
     env.header.hguid = hguid;
     env.header.unix_ms = static_cast<uint64_t>(x0::wall_ms());
     std::optional<meta::EnvPlayer> cachedHost;
+    int envKh = -1;
+    bool metaExact = false;
     {
         std::lock_guard<std::mutex> lk(g_shadowMu);
         env.header.cid = H.cachedCurCid;
@@ -3757,6 +3926,9 @@ meta::EnvEnvelope host_snapshot_envelope(const std::string &hguid, const meta::E
         env.header.mod_manifest = H.cachedModManifest;
         env.header.host_ckey = (extraHost && !extraHost->ckey.empty()) ? extraHost->ckey : H.cachedHostCkey;
         env.world = H.curWorld;
+        envKh = env.header.kh;
+        // The in-memory shadow is only timeless when it came from this exact save's .nola_meta.
+        metaExact = !H.cachedMetaGuid.empty() && !hguid.empty() && ieq_ascii(H.cachedMetaGuid, hguid);
         const std::string cidKey = env.header.cid.empty() ? std::string("default") : env.header.cid;
         auto it = H.shadow.find(cidKey);
         if (it == H.shadow.end() && !env.header.cid.empty())
@@ -3764,6 +3936,30 @@ meta::EnvEnvelope host_snapshot_envelope(const std::string &hguid, const meta::E
         if (it != H.shadow.end())
             env.players = it->second;
         cachedHost = H.cachedHostPlayer;
+    }
+    // Without an exact .nola_meta for this save the shadow may hold players carried over from a later
+    // timeline (a rollback to an un-archived .sav). Same invariants as host_load_payload(): a client record whose
+    // timeline is ahead of the loaded save must not be replayed into it — and neither may one that carries no
+    // timeline stamp at all (it cannot be proven to belong to this save).
+    if (!metaExact && envKh >= 0)
+    {
+        for (auto it = env.players.begin(); it != env.players.end();)
+        {
+            const meta::EnvPlayer &ep = it->second;
+            const bool hostKey = !env.header.host_ckey.empty() && ieq_ascii(it->first, env.header.host_ckey);
+            const bool future = !hostKey && ep.latest_kh > envKh;
+            const bool preClient = !hostKey && ep.first_kh > 0 && envKh < ep.first_kh;
+            const bool unstamped = !hostKey && ep.latest_kh < 0;
+            if (!future && !preClient && !unstamped)
+            {
+                ++it;
+                continue;
+            }
+            x0::logf("vault.timeline act=gate_env save=%s ckey=%s kh=%d first_kh=%d latest_kh=%d reason=%s",
+                     sub8(env.header.hguid).c_str(), it->first.c_str(), envKh, ep.first_kh, ep.latest_kh,
+                     future ? "future_kh" : (preClient ? "pre_client_kh" : "unstamped_kh"));
+            it = env.players.erase(it);
+        }
     }
     if (extraHost && !extraHost->ckey.empty())
         env.players[extraHost->ckey] = *extraHost;
@@ -4238,6 +4434,11 @@ void host_set_timeline(const std::string &cid, int kh, bool loadBusy)
         x0::logf("vault.timeline act=set cid=%s kh=%d busy=%d", H.curCid.empty() ? "-" : H.curCid.c_str(), H.curKh,
                  H.hostLoadBusy ? 1 : 0);
     }
+    // This timeline now differs from what the peers last saw (a load began, or it was rewound). Fence every
+    // peer's #VS stream until it confirms the restore onto H.curGuid (#VB P).
+    const bool rewound = H.curKh >= 0 && prevKh >= 0 && H.curKh < prevKh;
+    if ((loadBusy && !prevBusy) || rewound)
+        host_fence_vs(loadBusy ? "timeline_busy" : "timeline_rewind");
 }
 
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload)
@@ -4399,6 +4600,9 @@ void host_on_load(const std::string &hguid)
         }
         x0::logf("vault.host_load save=%s cid=%s kh=%d", sub8(H.curGuid).c_str(),
                  H.curCid.empty() ? "-" : H.curCid.c_str(), H.curKh);
+        // The timeline just moved under every peer. Fence their #VS streams so nothing stamped for the
+        // previous save can be merged (and persisted) into this one.
+        host_fence_vs("host_on_load");
 
         if (tok_ok(hguid, 40))
         {
@@ -4479,6 +4683,10 @@ void host_on_load(const std::string &hguid)
                         H.cachedModManifest = curMan;
                         H.cachedHostCkey = hkey;
                         H.cachedSaveKh = env.header.kh;
+                        H.cachedMetaGuid = hguid;
+                        // Host's own cached capture belongs to the pre-load pawn; force a fresh one.
+                        H.cachedHostPlayer.reset();
+                        H.cachedHostSnapAt = -1e9;
                         H.curWorld = std::move(env.world);
                         H.shadow[cidKey] = std::move(env.players);
                         playerCount = H.shadow[cidKey].size();
@@ -4493,13 +4701,40 @@ void host_on_load(const std::string &hguid)
                     (void)s2x_modbus::import_player_kv(-1, {});
                     meta::EnvWorld legacyW;
                     import_legacy_world_readonly(legacyW, true);
-                    std::lock_guard<std::mutex> lk(g_shadowMu);
-                    H.cachedCurGuid = H.curGuid;
-                    H.cachedPakSig = curPak;
-                    H.cachedModManifest = curMan;
-                    H.cachedHostCkey = hkey;
-                    H.cachedSaveKh = -1;
-                    H.curWorld = std::move(legacyW);
+                    size_t dropped = 0;
+                    {
+                        std::lock_guard<std::mutex> lk(g_shadowMu);
+                        H.cachedCurGuid = H.curGuid;
+                        H.cachedPakSig = curPak;
+                        H.cachedModManifest = curMan;
+                        H.cachedHostCkey = hkey;
+                        H.cachedSaveKh = -1;
+                        H.cachedMetaGuid.clear();
+                        H.cachedHostPlayer.reset();
+                        H.cachedHostSnapAt = -1e9;
+                        H.curWorld = std::move(legacyW);
+                        // This .sav carries no .nola_meta, so nothing in H.shadow can be proven to belong to
+                        // its timeline. Drop the whole cid bucket (players from a later, rolled-back timeline must
+                        // not survive into an un-archived save).
+                        const std::string cidKey = active_shadow_cid_locked();
+                        auto sit = H.shadow.find(cidKey);
+                        if (sit != H.shadow.end())
+                        {
+                            dropped += sit->second.size();
+                            H.shadow.erase(sit);
+                        }
+                        if (cidKey != "default")
+                        {
+                            auto dit = H.shadow.find("default");
+                            if (dit != H.shadow.end())
+                            {
+                                dropped += dit->second.size();
+                                H.shadow.erase(dit);
+                            }
+                        }
+                    }
+                    x0::logf("vault.timeline act=shadow_clear why=no_nola_meta save=%s players=%zu",
+                             sub8(hguid).c_str(), dropped);
                 }
 
                 // Queue background pre-index of Data\<hguid>.sav so FastCDC deltas work immediately after load
@@ -4632,6 +4867,11 @@ void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
     C.hydrationBusy = true;
     C.rAt = x0::now();
     C.archiveAt = 0;
+    // The previous restore's confirm/pause belong to the save being replaced.
+    C.vsSyncSeq = 0;
+    C.vsSyncUntil = 0;
+    C.vsHoldGuid.clear();
+    C.vsHoldUntil = 0;
     C.tx.reset();
     C.lastAckedGuid.clear();
     C.lastAckedHash64 = 0;
@@ -4667,6 +4907,33 @@ bool client_restore_pending()
 bool client_hydration_busy()
 {
     return x0::is_client() && enabled() && C.hydrationBusy;
+}
+
+bool restore_suppress_active()
+{
+    if (!x0::is_client() || !enabled())
+        return false;
+    // Covers the whole restore state machine plus a short settle window after vault.restore ok=1: items recreated
+    // there are re-materialisations of possessions, not new pickups.
+    return C.rs != RState::none || x0::now() < C.restoreQuietUntil;
+}
+
+bool host_env_player_snapshot(const std::string &hguid, const std::string &ckey, int64_t &moneyOut, int &firstKhOut,
+                              int &latestKhOut)
+{
+    moneyOut = 0;
+    firstKhOut = -1;
+    latestKhOut = -1;
+    if (!x0::is_host() || ckey.empty())
+        return false;
+    const meta::EnvEnvelope env = host_snapshot_envelope(hguid, nullptr);
+    auto it = env.players.find(ckey);
+    if (it == env.players.end())
+        return false;
+    moneyOut = it->second.money;
+    firstKhOut = it->second.first_kh;
+    latestKhOut = it->second.latest_kh;
+    return true;
 }
 
 void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen)
@@ -4707,6 +4974,8 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
         H.cachedPakSig = curPak;
         H.cachedModManifest = curMan;
         H.cachedHostCkey = hkey;
+        // The .nola_meta being written below belongs to this .sav, so its shadow is exact for this hguid.
+        H.cachedMetaGuid = hguid;
         if (hasHost)
             H.cachedHostPlayer = hostP;
         H.cachedHostSnapAt = x0::now();

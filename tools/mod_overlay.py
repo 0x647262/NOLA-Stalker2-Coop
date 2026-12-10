@@ -198,57 +198,86 @@ class CfgStruct:
         return f"[{mx + 1}]"
 
 
-def parse_cfg_text(text):
+_GLUED_END_RE = re.compile(r"^(\s*)struct\.end(\S.*)$")
+
+
+def parse_cfg_text(text, *, source="<memory>", warn=True):
     """Parse a STALKER 2 .cfg file into an ordered list of top-level (name, CfgStruct | '__REMOVE__')."""
     roots = []
     stack = []
     anon_counter = 0
 
-    for raw in text.splitlines():
-        line = strip_inline_comment(raw).strip()
-        if not line:
-            continue
-        if line == "struct.end":
-            if stack:
-                finished = stack.pop()
-                if not stack:
-                    roots.append((finished.name, finished))
-            continue
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        m_glued = _GLUED_END_RE.match(raw)
+        if m_glued and not m_glued.group(2).lstrip().startswith("//"):
+            if warn:
+                print(
+                    f"WARN mod_overlay: {source}:{lineno}: glued struct.end "
+                    f"({raw.strip()[:80]!r}) -- splitting for vanilla parity",
+                    file=sys.stderr,
+                )
+            parts = [m_glued.group(1) + "struct.end", m_glued.group(2)]
+        else:
+            parts = [raw]
 
-        m = STRUCT_BEGIN_RE.match(line)
-        if m:
-            key, meta_s = m.group(1), m.group(2)
-            node = CfgStruct(key, parse_meta(meta_s))
-            if stack:
-                parent = stack[-1]
-                store_key = key
-                if key == "[*]":
-                    anon_counter += 1
-                    store_key = f"[*#{anon_counter}]"
-                parent.items[store_key] = node
-            stack.append(node)
-            continue
+        for part in parts:
+            line = strip_inline_comment(part).strip()
+            if not line:
+                continue
+            if line == "struct.end":
+                if stack:
+                    finished = stack.pop()
+                    if not stack:
+                        roots.append((finished.name, finished))
+                elif warn:
+                    print(
+                        f"WARN mod_overlay: {source}:{lineno}: stray struct.end "
+                        f"at depth 0 -- ignoring for vanilla parity",
+                        file=sys.stderr,
+                    )
+                continue
 
-        rm = REMOVE_COLON_RE.match(line)
-        if rm:
-            key = rm.group(1)
-            if stack:
-                stack[-1].items[key] = "__REMOVE__"
-            else:
-                roots.append((key, "__REMOVE__"))
-            continue
+            m = STRUCT_BEGIN_RE.match(line)
+            if m:
+                key, meta_s = m.group(1), m.group(2)
+                node = CfgStruct(key, parse_meta(meta_s))
+                if stack:
+                    parent = stack[-1]
+                    store_key = key
+                    if key == "[*]":
+                        anon_counter += 1
+                        store_key = f"[*#{anon_counter}]"
+                    parent.items[store_key] = node
+                stack.append(node)
+                continue
 
-        km = KV_RE.match(line)
-        if km and stack:
-            k, v = km.group(1), km.group(2).strip()
-            if v.lower() == "removenode":
-                stack[-1].items[k] = "__REMOVE__"
-            else:
-                store_key = k
-                if k == "[*]":
-                    anon_counter += 1
-                    store_key = f"[*#{anon_counter}]"
-                stack[-1].items[store_key] = v
+            rm = REMOVE_COLON_RE.match(line)
+            if rm:
+                key = rm.group(1)
+                if stack:
+                    stack[-1].items[key] = "__REMOVE__"
+                else:
+                    roots.append((key, "__REMOVE__"))
+                continue
+
+            km = KV_RE.match(line)
+            if km and stack:
+                k, v = km.group(1), km.group(2).strip()
+                if v.lower() == "removenode":
+                    stack[-1].items[k] = "__REMOVE__"
+                else:
+                    store_key = k
+                    if k == "[*]":
+                        anon_counter += 1
+                        store_key = f"[*#{anon_counter}]"
+                    stack[-1].items[store_key] = v
+
+    if stack and warn:
+        print(
+            f"WARN mod_overlay: {source}: unclosed block {stack[0].name!r} "
+            f"(depth={len(stack)}) at EOF",
+            file=sys.stderr,
+        )
     return roots
 
 

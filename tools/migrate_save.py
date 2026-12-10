@@ -133,11 +133,20 @@ def find_running_stalker2_processes() -> list[str]:
 
     kernel32 = ctypes.windll.kernel32
     kernel32.CreateToolhelp32Snapshot.restype = ctypes.wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [ctypes.wintypes.DWORD, ctypes.wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.argtypes = [
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.DWORD,
+    ]
     kernel32.Process32FirstW.restype = ctypes.wintypes.BOOL
-    kernel32.Process32FirstW.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32FirstW.argtypes = [
+        ctypes.wintypes.HANDLE,
+        ctypes.POINTER(PROCESSENTRY32W),
+    ]
     kernel32.Process32NextW.restype = ctypes.wintypes.BOOL
-    kernel32.Process32NextW.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.argtypes = [
+        ctypes.wintypes.HANDLE,
+        ctypes.POINTER(PROCESSENTRY32W),
+    ]
     kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
 
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -193,7 +202,9 @@ def resolve_saved_dir(
         return default_saved
 
     if base.is_dir():
-        suffixed = sorted(d for d in base.iterdir() if d.is_dir() and d.name.startswith("Saved_"))
+        suffixed = sorted(
+            d for d in base.iterdir() if d.is_dir() and d.name.startswith("Saved_")
+        )
         if len(suffixed) == 1:
             return suffixed[0]
         if len(suffixed) > 1:
@@ -211,15 +222,23 @@ def discover_platforms(saved_dir: Path, platform_arg: str | None) -> list[str]:
     if platform_arg and platform_arg.lower() != "all":
         plat = platform_arg.upper()
         if plat not in PLATFORMS:
-            raise MigrationError(f"Unsupported platform {platform_arg!r}; expected STEAM, NULL, or all")
+            raise MigrationError(
+                f"Unsupported platform {platform_arg!r}; expected STEAM, NULL, or all"
+            )
         idx = saved_dir / plat / "SaveGames" / "CampaignsSave.sav"
         if not idx.is_file():
             raise MigrationError(f"No solo CampaignsSave.sav found at {idx}")
         return [plat]
 
-    found = [p for p in PLATFORMS if (saved_dir / p / "SaveGames" / "CampaignsSave.sav").is_file()]
+    found = [
+        p
+        for p in PLATFORMS
+        if (saved_dir / p / "SaveGames" / "CampaignsSave.sav").is_file()
+    ]
     if not found:
-        raise MigrationError(f"No solo SaveGames\\CampaignsSave.sav found under {saved_dir} (STEAM or NULL)")
+        raise MigrationError(
+            f"No solo SaveGames\\CampaignsSave.sav found under {saved_dir} (STEAM or NULL)"
+        )
     return found
 
 
@@ -227,7 +246,9 @@ def _is_tmp_file(name: str) -> bool:
     return name.lower().endswith(".tmp")
 
 
-def _collect_source_files(src_dir: Path) -> tuple[list[tuple[Path, Path]], list[tuple[Path, Path]], list[tuple[Path, Path]]]:
+def _collect_source_files(
+    src_dir: Path,
+) -> tuple[list[tuple[Path, Path]], list[tuple[Path, Path]], list[tuple[Path, Path]]]:
     """Return (sub_files, top_files, idx_files) relative pairs inside src_dir."""
     sub_files: list[tuple[Path, Path]] = []
     top_files: list[tuple[Path, Path]] = []
@@ -318,7 +339,9 @@ def copy_file_atomic(src: Path, dst: Path, overwrite: bool = True) -> bool:
                 pass
 
 
-def _unique_backup_dir(plat_dir: Path, coopsavedir: str, now: datetime.datetime | None = None) -> Path:
+def _unique_backup_dir(
+    plat_dir: Path, coopsavedir: str, now: datetime.datetime | None = None
+) -> Path:
     stamp = (now or datetime.datetime.now()).strftime("%Y%m%d_%H%M%S")
     base = plat_dir / f"{coopsavedir}_backup_{stamp}"
     if not base.exists():
@@ -351,7 +374,9 @@ def migrate_platform(
     host_dir = coop_root / "Host"
     host_idx = host_dir / "CampaignsSave.sav"
 
-    has_existing_host = host_idx.exists() or (host_dir.is_dir() and bool(_collect_backup_files(host_dir)))
+    has_existing_host = host_idx.exists() or (
+        host_dir.is_dir() and bool(_collect_backup_files(host_dir))
+    )
     if has_existing_host and not overwrite:
         raise MigrationError(
             f"Target {host_dir} already has save files; re-run with --overwrite (and optionally --backup) to replace them"
@@ -369,11 +394,15 @@ def migrate_platform(
             backup_dir = _unique_backup_dir(plat_dir, coopsavedir, now=now)
 
     total_files = len(sub_files) + len(top_files) + len(idx_files)
-    log(f"[migrate] platform={plat_dir.name} src={src_dir} dst={host_dir} files={total_files} dry_run={int(dry_run)}")
+    log(
+        f"[migrate] platform={plat_dir.name} src={src_dir} dst={host_dir} files={total_files} dry_run={int(dry_run)}"
+    )
 
     if dry_run:
         if backup_dir is not None:
-            log(f"[dry-run] would backup {len(backup_files)} Host\\ files (excluding NolaMeta\\) -> {backup_dir}")
+            log(
+                f"[dry-run] would backup {len(backup_files)} Host\\ files (excluding NolaMeta\\) -> {backup_dir}"
+            )
         for _, rel in sub_files + top_files + idx_files:
             log(f"[dry-run] copy {rel}")
         return {
@@ -389,7 +418,9 @@ def migrate_platform(
 
     backed_up = 0
     if backup_dir is not None:
-        log(f"[backup] copying {len(backup_files)} existing Host\\ files -> {backup_dir}")
+        log(
+            f"[backup] copying {len(backup_files)} existing Host\\ files -> {backup_dir}"
+        )
         for bsrc, brel in backup_files:
             if copy_file_atomic(bsrc, backup_dir / brel, overwrite=True):
                 backed_up += 1
@@ -406,7 +437,9 @@ def migrate_platform(
         if copy_file_atomic(src_file, host_dir / rel, overwrite=overwrite):
             copied += 1
 
-    log(f"[done] platform={plat_dir.name} copied={copied}/{total_files} backed_up={backed_up}")
+    log(
+        f"[done] platform={plat_dir.name} copied={copied}/{total_files} backed_up={backed_up}"
+    )
     return {
         "platform": plat_dir.name,
         "src": src_dir,
@@ -423,27 +456,45 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Copy solo Stalker 2 SaveGames into NOLA's isolated Host co-op save store."
     )
-    parser.add_argument("--suffix", default=None, help="Saved folder suffix (e.g. foo -> Saved_foo)")
+    parser.add_argument(
+        "--suffix", default=None, help="Saved folder suffix (e.g. foo -> Saved_foo)"
+    )
     parser.add_argument(
         "--platform",
         default="all",
         choices=["STEAM", "NULL", "all", "steam", "null"],
         help="Platform folder under Saved (default: all present with SaveGames\\CampaignsSave.sav)",
     )
-    parser.add_argument("--saved-dir", default=None, help="Explicit Stalker2 Saved[_suffix] directory path")
+    parser.add_argument(
+        "--saved-dir",
+        default=None,
+        help="Explicit Stalker2 Saved[_suffix] directory path",
+    )
     parser.add_argument(
         "--coopsavedir",
         default=None,
         help="Co-op save root folder name (default: coopsavedir= in <Saved>\\NOLA\\flags.txt or SaveGamesNOLA)",
     )
-    parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying any files")
-    parser.add_argument("--overwrite", action="store_true", help="Allow overwriting existing Host\\ saves")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show planned actions without modifying any files",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow overwriting existing Host\\ saves",
+    )
     parser.add_argument(
         "--backup",
         action="store_true",
         help="With --overwrite, back up existing Host\\ saves (excluding NolaMeta\\) outside <coopsavedir>",
     )
-    parser.add_argument("--force", action="store_true", help="Proceed even if Stalker2*.exe is currently running")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Proceed even if Stalker2*.exe is currently running",
+    )
     return parser
 
 
@@ -464,7 +515,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.coopsavedir is not None:
             coopsavedir = args.coopsavedir.strip()
             if not valid_segment(coopsavedir):
-                raise MigrationError(f"Invalid --coopsavedir value: {args.coopsavedir!r}")
+                raise MigrationError(
+                    f"Invalid --coopsavedir value: {args.coopsavedir!r}"
+                )
         else:
             coopsavedir = read_coopsavedir_from_flags(saved_dir)
 
