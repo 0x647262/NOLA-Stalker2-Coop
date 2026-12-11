@@ -51,12 +51,16 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2n_nat_is_own=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_addr=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_uid=s2m_pop_false_uid")
+#pragma comment(linker, "/alternatename:s2n_nat_story_addr=s2m_pop_false_addr")
+#pragma comment(linker, "/alternatename:s2n_nat_story_guid=s2m_pop_false_story")
 #pragma comment(linker, "/alternatename:s2n_nat_park_twin=s2m_pop_false_park")
 #pragma comment(linker, "/alternatename:s2n_nat_inert=s2m_pop_false_inert")
 #pragma comment(linker, "/alternatename:s2m_story_npc=s2m_pop_false_story")
 #pragma comment(linker, "/alternatename:s2m_trace_line=s2m_pop_false_trace")
 #pragma comment(linker, "/alternatename:s2m_cgcmc_set_block_uids=s2m_pop_false_block")
 
+extern "C" bool s2n_nat_story_addr(uint64_t a);
+extern "C" bool s2n_nat_story_guid(uint64_t a, char *buf, int cap);
 extern "C" void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n);
 
 namespace s2m_pop
@@ -247,6 +251,11 @@ class XEnv : public Env
     {
         return s2n_nat_is_listed_uid((int32_t)uid);
     }
+    bool natStory(Id p) override
+    {
+        x0::Ref r = ref(p);
+        return r.valid() && s2n_nat_story_addr(r.address());
+    }
     bool natPark(Id p, long long uid) override
     {
         x0::Ref r = ref(p);
@@ -267,11 +276,15 @@ class XEnv : public Env
     bool storyNpc(Id p, std::string &guid) override
     {
         x0::Ref r = ref(p);
-        char buf[96] = {0};
-        if (!r.valid() || !s2m_story_npc(r.address(), buf, sizeof buf))
+        if (!r.valid())
             return false;
-        guid = buf;
-        return true;
+        char buf[96] = {0};
+        if (s2m_story_npc(r.address(), buf, sizeof buf) || s2n_nat_story_guid(r.address(), buf, sizeof buf))
+        {
+            guid = buf;
+            return true;
+        }
+        return false;
     }
 
     void quietAudio(const x0::Ref &r, bool mute)

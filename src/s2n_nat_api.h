@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -51,6 +52,68 @@ inline bool host_talkable(bool alive, bool mutant, bool vendor, bool quest, bool
 inline bool talk_copy_wanted(bool talkable, bool vendor, bool quest, bool mutant)
 {
     return talkable && !vendor && !quest && !mutant;
+}
+// A host record may only adopt a native actor of its own species. A mutant
+// record never matches a human class (a dead Burer used to bind to an
+// unrelated dead human and vanish), and a human record never matches a
+// mutant. The published class sid is the spawn prototype: when both sides
+// carry one, the mutant species has to agree too.
+inline bool pick_species_ok(bool host_mut, const std::string &host_sid, bool cand_mut, const std::string &cand_sid)
+{
+    if (host_mut)
+    {
+        if (!cand_mut)
+            return false;
+        if (!host_sid.empty() && !cand_sid.empty())
+            return host_sid == cand_sid;
+        return true;
+    }
+    return !cand_mut;
+}
+// A mutant caught mid-lunge outruns the copy's positional correction, which
+// tops out at the native 450 cm/s run value; the ballistic arc then lags
+// metres behind and the corpse lands away from the host death spot.
+constexpr double kLeapSpeedCm = 450.0;
+constexpr double kLeapRateCm = 900.0;
+inline bool leap_fast(bool mutant, int movement_mode, double host_speed)
+{
+    return mutant && (movement_mode == 4 || movement_mode == 5 || host_speed > kLeapSpeedCm);
+}
+// Raise a movement/nudge rate cap while the mutant is airborne.
+inline double leap_rate_cap(bool mutant, int movement_mode, double host_speed, double cap)
+{
+    return leap_fast(mutant, movement_mode, host_speed) ? std::max(cap, kLeapRateCm) : cap;
+}
+// Mid-leap the copy can be a metre or more behind; the death position has to
+// be the host's, or the client corpse lands in the wrong room.
+inline bool leap_snap_needed(bool mutant, int movement_mode, double host_speed, double err_cm)
+{
+    if (!mutant)
+        return false;
+    return err_cm > 150.0 || (leap_fast(mutant, movement_mode, host_speed) && err_cm > 100.0);
+}
+// Recast NavMesh reports a standing height above the mesh, so a real floor
+// sits below the host's ground reference. A hit above the feet is an obstacle
+// the capsule already stands clear of, so the window is asymmetric.
+inline bool floor_snap_ok(double hitZ, double zg)
+{
+    return hitZ >= zg - 50.0 && hitZ <= zg + 12.0;
+}
+// Only a spawned client copy carries a hand weapon the client itself created;
+// native actors and host-authoritative drops keep their own weapon state.
+inline bool strip_weapon_before_kill(bool copy_body)
+{
+    return copy_body;
+}
+// The root CharacterMesh0 is the actor body itself: when the host reports a
+// different body mesh, it always has to be applied. The generator never makes
+// a copy of the body, so the "no copy yet" skip only applies to the modular
+// parts around it.
+inline bool look_mesh_skip(bool natg, bool special, bool body, bool mesh_differs, bool made)
+{
+    if (!natg || made || !mesh_differs || body)
+        return false;
+    return !special;
 }
 
 std::string host(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt);
@@ -162,6 +225,11 @@ bool dead(const std::string &hid);
 uint64_t actor(const std::string &nm, uint64_t &weapon, uint64_t &mesh);
 bool listed(int32_t uid);
 bool listed_addr(uint64_t a);
+// Story/adopted actors keep a nat-side hold after release: the population
+// layer must be able to ask whether an actor is story-owned even when it has
+// left the copy roster (Hermann invisibility came from that gap).
+bool story_addr(uint64_t a);
+std::string story_guid(uint64_t a);
 bool park_twin(uint64_t a, int32_t uid);
 bool corpse(const std::string &hid, double &x, double &y, double &z);
 int natbr();

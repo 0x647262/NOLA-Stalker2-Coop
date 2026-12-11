@@ -18,7 +18,7 @@ struct P
     std::string cls = "BP_AI_Human_C", name;
     long long uid = 0, proto = 0;
     std::string story, mesh;
-    bool nat = false, listed = false, own = false;
+    bool nat = false, listed = false, own = false, natstory = false;
 };
 
 struct Fake : Env
@@ -141,6 +141,10 @@ struct Fake : Env
     bool natListedUid(long long u) override
     {
         return listedUid.count(u) != 0;
+    }
+    bool natStory(Id p) override
+    {
+        return ps[p].natstory;
     }
     bool inert(Id p, long long u, bool on) override
     {
@@ -521,6 +525,72 @@ int main(int argc, char **argv)
         check(f.inr.empty(), "clinert=0: nothing inert");
         check(f.ps[2].hidden, "clinert=0: still hidden");
         check(has(f, "cat=story") && has(f, "keep=hidden_only"), "clinert=0: story NPC only hidden (old behaviour)");
+    }
+
+    {
+        Fake f;
+        f.flags["alifeoff"] = 1;
+        f.flags["alifekeepnat"] = 0;
+        f.ps[1] = P();
+        f.ps[1].at = {0, 0, 0};
+        f.ps[1].name = "BP_Player";
+        P qg;
+        qg.at = {3000, 0, 0};
+        qg.name = "Quest_Pseudogiant";
+        qg.cls = "BP_AI_Pseudogiant_C";
+        qg.maxhp = 2500;
+        qg.uid = 701;
+        qg.natstory = true;
+        P rel;
+        rel.at = {4000, 0, 0};
+        rel.name = "Hermann";
+        rel.uid = 702;
+        rel.listed = true;
+        P storyMut;
+        storyMut.at = {5000, 0, 0};
+        storyMut.name = "Quest_Mutant";
+        storyMut.cls = "BP_AI_Burer_C";
+        storyMut.maxhp = 400;
+        storyMut.uid = 703;
+        storyMut.story = "1843DCC1";
+        P commonMut;
+        commonMut.at = {6000, 0, 0};
+        commonMut.name = "Common_Burer";
+        commonMut.cls = "BP_AI_Burer_C";
+        commonMut.maxhp = 400;
+        commonMut.uid = 704;
+        f.ps[2] = qg;
+        f.ps[3] = rel;
+        f.ps[4] = storyMut;
+        f.ps[5] = commonMut;
+        init(&f);
+        tick1000();
+        tick1000();
+        check(!f.ps[2].hidden && !f.inr.count(2), "quest-guid mutant stays visible and never inert");
+        check(!f.ps[3].hidden && !f.inr.count(3), "released stay-visible story actor is never hidden");
+        bool killed = false;
+        for (auto &c : f.calls)
+            if (c.find("701") != std::string::npos || c.find("702") != std::string::npos ||
+                c.find("703") != std::string::npos)
+                killed = true;
+        check(!killed, "quest mutant, released story actor and story mutant are never killed");
+        bool blocked = false;
+        for (auto &b : f.blockSyncs)
+            for (auto u : b)
+                if (u == 701 || u == 703)
+                    blocked = true;
+        check(!blocked, "quest-guid mutants never enter the common block set");
+        check(!has(f, "cat=common uid=703") && !has(f, "cat=common uid=701"),
+              "quest-guid mutants are never classified as common");
+        check(f.ps[4].hidden && f.inr.count(4), "a story mutant is still hidden by the old offscreen rule");
+        bool common = false;
+        for (auto &b : f.blockSyncs)
+            for (auto u : b)
+                if (u == 704)
+                    common = true;
+        check(common, "an untagged mutant is still common and blocked");
+        check(has(f, "pop.inert cat=story uid=703 actor=Quest_Mutant cls=BP_AI_Burer_C choice=1843DCC1"),
+              "the story mutant classifies as story, not common");
     }
 
     {

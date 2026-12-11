@@ -512,4 +512,33 @@ auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool
     ++g_wsMadeFail;
     return false;
 }
+// A spawned copy carries a weapon item the client created for it. UE5's
+// death handler drops the equipped weapon as a real world item, which is how
+// killed illusion Ward soldiers left pickable rifles the host never had.
+// Holster the copy's hand slot (and forget the sync state so nothing
+// re-equips it) before the kill: slot 0 has no weapon in the hands to drop.
+auto wpn_strip_on_death(UObject *a, int32_t luid, int32_t huid, double now) -> bool
+{
+    if (!a || !huid)
+        return false;
+    g_wsCli.erase(huid);
+    bool ok = false;
+    // ChangeMainHandWeapon is the engine writer, not the native equip path, so
+    // the strip still works when the SID signatures failed to resolve.
+    if (g_gtid == 0 || GetCurrentThreadId() == g_gtid)
+    {
+        Call c(a, STR("ChangeMainHandWeapon"));
+        c.i(STR("MainHandEquipment"), 0).fl(STR("HideWeaponTimeLimit"), 0.f).bl(STR("bShouldSkipAnimation"), true);
+        ok = c.run();
+    }
+    static int s_stripLog = 0;
+    if (C.natlog && s_stripLog < 40)
+    {
+        ++s_stripLog;
+        char b[160];
+        snprintf(b, sizeof b, "npc.kill_wstrip uid=%d luid=%d ok=%d", huid, luid, ok ? 1 : 0);
+        logl(b);
+    }
+    return ok;
+}
 } // namespace s2nat_impl

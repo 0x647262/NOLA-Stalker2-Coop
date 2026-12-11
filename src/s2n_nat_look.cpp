@@ -1459,7 +1459,11 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
         if (!c.comp)
             continue;
         bool prop = special_key(h.key) && !body_key(h.key);
-        if (natg && !prop && h.mesh != c.mesh && !c.made)
+        // The body root (CharacterMesh0) is never a generator-made part, so
+        // the "no copy yet" guard used to leave Korshunov and the Ward
+        // soldiers on the default SK_ful_sta_03 body forever. The body always
+        // follows the host; only the modular parts wait for their copy.
+        if (s2nat::look_mesh_skip(natg, special_key(h.key), body_key(h.key), h.mesh != c.mesh, c.made))
             continue;
         bool meshSet = false;
         if (wpn_key(h.key))

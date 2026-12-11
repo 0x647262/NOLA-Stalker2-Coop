@@ -1,6 +1,7 @@
 #include "../../src/s2n_wpn_logic.h"
 
 #include <cstdio>
+#include <unordered_map>
 
 static int g_fail = 0;
 #define CHECK(c, ...)                                                                                                  \
@@ -80,12 +81,49 @@ static void t_unknown_and_agreement()
     CHECK(s2nwpn::eq_need(3, 2) == 3, "differing slot follows the host");
 }
 
+// The writers must follow the gated slot, not the raw host sample: while the
+// last settled slot is unarmed, a drawn sample inside its settle window must
+// never be applied to the copy.
+static void t_gate_holds_unarmed_over_bounce()
+{
+    s2nwpn::EqGate g;
+    int copy = 2;
+    s2nwpn::EqPick p = s2nwpn::eq_pick(g, 0, copy, true, true, 0.0);
+    CHECK(p.act && p.eq == 0, "an unarmed host sample holsters at once");
+    copy = p.eq;
+    p = s2nwpn::eq_pick(g, 0, copy, true, true, 1.3);
+    CHECK(!p.act && g.stable == 0, "the unarmed slot settles without a second hand change");
+    for (double t = 1.5; t < 2.7; t += 0.3)
+    {
+        const s2nwpn::EqPick b = s2nwpn::eq_pick(g, 2, copy, true, true, t);
+        CHECK(!b.act && b.eq != 2, "a sample inside its settle window never redraws the copy");
+    }
+    p = s2nwpn::eq_pick(g, 2, copy, true, true, 2.8);
+    CHECK(p.act && p.eq == 2, "the settled drawn sample applies after the cool window");
+}
+
+// A removed entity must not carry its stale cooldown into the next life of
+// the same uid: the map reset starts a fresh gate.
+static void t_gate_reset_clears_cooldown()
+{
+    std::unordered_map<int32_t, s2nwpn::EqGate> m;
+    s2nwpn::EqPick p = s2nwpn::eq_pick(m[5], 0, 2, true, true, 0.0);
+    CHECK(p.act && p.eq == 0, "the first unarmed request applies");
+    p = s2nwpn::eq_pick(m[5], 0, 2, true, true, 0.5);
+    CHECK(!p.act, "the shared cooldown blocks an immediate repeat");
+    m.clear();
+    p = s2nwpn::eq_pick(m[5], 0, 2, true, true, 0.5);
+    CHECK(p.act && p.eq == 0, "a cleared map starts with a fresh cooldown");
+}
+
 int main()
 {
     t_oscillation_holster_wins();
     t_draw_settles_and_syncs();
     t_shared_cool_window();
     t_unknown_and_agreement();
+    t_gate_holds_unarmed_over_bounce();
+    t_gate_reset_clears_cooldown();
     if (g_fail)
     {
         std::printf("test_nat_wpn: %d failure(s)\n", g_fail);

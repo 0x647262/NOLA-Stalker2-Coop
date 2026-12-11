@@ -660,11 +660,24 @@ auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, 
         void *d;
         int32_t n, m;
     } ign{ignoreActor ? skip : nullptr, ignoreActor ? 1 : 0, ignoreActor ? 1 : 0};
-    x0::Call c(ksl, L"LineTraceSingle");
+    // WorldStatic (ObjectTypeQuery1) and WorldDynamic (ObjectTypeQuery2) only:
+    // a visibility trace also hits the pawn's own attached weapons, nearby
+    // NPCs and railings, and those hits sit above the feet and lifted the
+    // copy into the air. The array is the reflected
+    // TArray<TEnumAsByte<EObjectTypeQuery>> (16 bytes: data, num, max).
+    // ObjectTypeQuery1 (WorldStatic) is 0-indexed 0, ObjectTypeQuery2
+    // (WorldDynamic) is 1; Pawn is 2 and must not be traced.
+    uint8_t types[2] = {0, 1};
+    struct ObjArr
+    {
+        void *d;
+        int32_t n, m;
+    } ots{types, 2, 2};
+    x0::Call c(ksl, L"LineTraceSingleForObjects");
     c.o(L"WorldContextObject", ctx)
-        .v(L"Start", x0::Vec3{x, y, zg + 40.0})
-        .v(L"End", x0::Vec3{x, y, zg - 40.0})
-        .i(L"TraceChannel", 0)
+        .v(L"Start", x0::Vec3{x, y, zg + 25.0})
+        .v(L"End", x0::Vec3{x, y, zg - 65.0})
+        .raw(L"ObjectTypes", &ots, static_cast<int>(sizeof ots))
         .b(L"bTraceComplex", false)
         .raw(L"ActorsToIgnore", &ign, static_cast<int>(sizeof ign))
         .i(L"DrawDebugType", 0)
@@ -2347,6 +2360,42 @@ int g_deadHoldLog = 0;
 std::unordered_set<int32_t> g_eqStuck;
 // Per-uid settle/cooldown for the two writers of the copy's main-hand slot.
 std::unordered_map<int32_t, s2nwpn::EqGate> g_eqGate;
+// Story and adopted actors keep their identity after the copy is released.
+// The population layer hides everything it classifies as common, so without
+// this hold a released quest actor (Hermann, the quest Pseudogiant) came back
+// as an unlisted native pawn and was hidden in the middle of its scene.
+struct StoryHold
+{
+    int32_t uid = 0;
+    std::string qg;
+    FName nm{};
+};
+std::unordered_map<uintptr_t, StoryHold> g_storyHold;
+std::unordered_map<int32_t, std::string> g_storyQg;
+auto story_hold_remember(Ent &e) -> void
+{
+    // 256 is the host's fixed-look flag (vendors and unique story looks);
+    // those actors exist for their look and must survive a release unhidden.
+    const bool quest = (e.h.fl & 256) != 0 || !e.h.qg.empty();
+    if (!quest && e.how != CopyHow::kAdoptFull)
+        return;
+    UObject *a = e.body.get();
+    if (!a || local_garbage(a))
+        return;
+    StoryHold &h = g_storyHold[reinterpret_cast<uintptr_t>(a)];
+    h.uid = e.h.uid;
+    h.qg = e.h.qg;
+    h.nm = a->GetNamePrivate();
+    if (e.h.uid && !e.h.qg.empty())
+        g_storyQg[e.h.uid] = e.h.qg;
+}
+auto story_hold_clear() -> void
+{
+    g_storyHold.clear();
+    g_storyQg.clear();
+}
+int g_leapSnapLog = 0;
+int g_wpnStripLog = 0;
 int g_kF = 0, g_kW = 0, g_kS = 0, g_kFail = 0, g_kTake = 0, g_kRel = 0, g_kMaxN = 0, g_kPush = 0;
 int g_kPin = 0, g_kPinFail = 0, g_kNoAnim = 0, g_kEqNoAnim = 0, g_mEqHold = 0;
 double g_kUs = 0, g_kUsMax = 0, g_kLast = -1;
@@ -2722,6 +2771,9 @@ auto vis_log(const Ent &e, const char *what) -> void
 }
 auto release(Ent &e, const char *why, double now) -> void
 {
+    story_hold_remember(e);
+    if (e.h.uid)
+        g_eqGate.erase(e.h.uid);
     kin_release(e);
     mark_cp_nw_dirty();
     UObject *a = e.body.get();
@@ -3418,6 +3470,8 @@ auto release_all(const char *why, double now) -> void
     thr_clear_all();
     bown_clear();
     K.E.clear();
+    g_eqGate.clear();
+    story_hold_clear();
     mark_cp_nw_dirty();
     K.rel.clear();
     if (!K.deadMask.empty())
@@ -3470,12 +3524,15 @@ auto hot_out() -> void
         v.push_back(h);
         K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
         cov_unmark(e);
+        g_eqGate.erase(e.h.uid);
         it = K.E.erase(it);
     }
     x0::hot::logic::keep("NATDEAD", s2nmc::hot_dead_pack(v));
     int rest = (int)K.E.size() + (int)K.twin.size();
     if (rest)
         release_all("hot reload (nathotkeep)", now);
+    else
+        story_hold_clear();
     logl("npc.hot act=out dead_kept=" + std::to_string(v.size()) + " released=" + std::to_string(rest));
 }
 
@@ -3683,6 +3740,25 @@ auto pick_real(Ent &e, UObject *me, UObject *pup, UObject *tgt, UObject *&a, flo
     {
         ++K.garbRej;
         return PK_NONE;
+    }
+    {
+        const int ci = cls_of(r);
+        const std::string cand_sid = w2u(cls_sid(ci));
+        if (!s2nat::pick_species_ok(e.h.mut(), e.h.sid, cls_mut(ci), cand_sid))
+        {
+            ++K.pkSpW;
+            uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 2) | 5u;
+            if (K.pkLogged.insert(k).second)
+            {
+                char sb[320];
+                snprintf(sb, sizeof sb,
+                         "npc.pick_species uid=%d nm=%s mut=%d host_sid=%s cand_mut=%d cand_sid=%s actor=%s act=skip",
+                         e.h.uid, e.h.nm.c_str(), e.h.mut() ? 1 : 0, lf_q(e.h.sid).c_str(), cls_mut(ci) ? 1 : 0,
+                         lf_q(cand_sid).c_str(), lf_q(w2u(r->GetName())).c_str());
+                logl(sb);
+            }
+            return PK_NONE;
+        }
     }
     e.qgAd = vq;
     a = r;
@@ -4476,7 +4552,12 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         const s2nwpn::EqPick pick = s2nwpn::eq_pick(g_eqGate[e.h.uid], e.h.eq, ceq, wcs.hasW > 0, hostHasW, now);
         const bool wantNow = pick.act && ceq >= 0;
         const bool wantFix = wantNow && C.nateqfix;
-        if (ceq >= 0 && ceq == e.h.eq && !wantNow)
+        // The gate answers with the slot the copy should hold; the raw host
+        // sample may still be oscillating inside its settle window. Every
+        // writer and the want/dead bookkeeping use the gated slot so neither
+        // takes turns re-equipping the same NPC on alternating samples.
+        const int eqAct = wantNow ? pick.eq : e.h.eq;
+        if (ceq >= 0 && ceq == eqAct && !wantNow)
         {
             e.eqWant = -1;
             e.eqDead = -1;
@@ -4489,10 +4570,10 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
             g_eqOwnLog = 0;
         }
         bool chgNow = wantFix && wpnSwapBusy;
-        bool noFx = wantFix && !chgNow && e.eqWant == e.h.eq;
-        if (noFx && e.eqDead != e.h.eq)
+        bool noFx = wantFix && !chgNow && e.eqWant == eqAct;
+        if (noFx && e.eqDead != eqAct)
         {
-            e.eqDead = e.h.eq;
+            e.eqDead = eqAct;
             e.eqDeadAt = now;
             ++g_eqNoFx;
             g_eqStuck.insert(e.h.uid);
@@ -4514,10 +4595,10 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         // wpn_apply has its own pacing, so it cannot feed the slot ping-pong.
         auto wci = g_wsCli.find(e.h.uid);
         const bool sidNew = wci != g_wsCli.end() && !wci->second.want.empty() && wci->second.tried != wci->second.want;
-        if ((wantNow || sidNew) && !wpnSwapBusy && wpn_apply(a, e.luid, e.h.uid, e.h.eq, now) > 0)
+        if ((wantNow || sidNew) && !wpnSwapBusy && wpn_apply(a, e.luid, e.h.uid, eqAct, now) > 0)
         {
             if (C.nateqsync)
-                e.eqWant = e.h.eq;
+                e.eqWant = eqAct;
             e.eqChg = now;
             e.wpnChk = now + 1.5;
             e.wpnAt = 0;
@@ -4533,11 +4614,11 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 logl(eb);
             }
         }
-        else if (wantFix && !wpnSwapBusy && !(e.eqDead == e.h.eq && (now - e.eqDeadAt) < 5.0))
+        else if (wantFix && !wpnSwapBusy && !(e.eqDead == eqAct && (now - e.eqDeadAt) < 5.0))
         {
-            if (e.eqDead == e.h.eq)
+            if (e.eqDead == eqAct)
                 e.eqDeadAt = now;
-            e.eqWant = e.h.eq;
+            e.eqWant = eqAct;
             // L3: ChangeMainHandWeapon equips from the copy's own inventory, and a
             // spawned Nola_NpcCopy has no weapon item. Create it so the engine
             // path has something to draw (the native XsEquip path above only ever
@@ -4549,7 +4630,7 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
             if (noAnim)
                 ++g_kEqNoAnim;
             Call c(a, STR("ChangeMainHandWeapon"));
-            c.i(STR("MainHandEquipment"), e.h.eq)
+            c.i(STR("MainHandEquipment"), eqAct)
                 .fl(STR("HideWeaponTimeLimit"), 0.f)
                 .bl(STR("bShouldSkipAnimation"), noAnim);
             ++t_wpnOurs;
@@ -5989,6 +6070,10 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     else
         e.lg.t = -1;
     double nrate = moving ? C.natnudge : C.natnudges;
+    // A lunge covers more ground per tick than the 450 cm/s correction can
+    // follow; let the nudge track the ballistic arc while the mutant is
+    // airborne instead of only catching up after it lands.
+    nrate = s2nat::leap_rate_cap(mut, e.lg.mmN, sp, nrate);
     bool nOn = C.natcb ? (!soft && nrate > 0 && err < C.natsnap && (moving ? err > 20 : err > C.natok))
                        : (C.natnudge > 0 && moving && err > 20 && err < 150 && !soft);
     if (nOn && !kin && !inCov && !standUpHold)
@@ -5997,7 +6082,10 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         double step = std::min(nrate * dt, err * 0.5);
         if (C.natcb && moving)
         {
-            double cap = C.natnudgek * e.csp * dt;
+            // The copy's own measured speed understates a leaping mutant, so
+            // the per-tick cap would still hold the nudge below the host arc.
+            const double base = s2nat::leap_fast(mut, e.lg.mmN, sp) ? std::max(e.csp, sp) : e.csp;
+            double cap = C.natnudgek * base * dt;
             if (cap < step)
             {
                 step = cap;
@@ -6028,6 +6116,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
             double vcap = e.ogait <= 2 ? C.natspdw : (e.ogait == 3 ? C.natspdr : 0.0);
             if (vcap <= 0)
                 vcap = C.natspdmax;
+            vcap = s2nat::leap_rate_cap(mut, e.lg.mmN, sp, vcap);
             double v =
                 std::clamp(sp * 1.05 + std::min(err, 300.0), 100.0, std::min(C.natspdmax, std::max(100.0, vcap)));
             if (o >= 0 && e.mws0 < 0)
@@ -6398,6 +6487,14 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 int p = pick_real(e, me, pup, tgt, rb, mh);
                 if (!rb || rb == e.body.get())
                     continue;
+                // The duplicate fixer must not bind a host record to a native
+                // actor of another species either: a dead Burer was matched to
+                // an unrelated dead human and released as "real_dead_appeared".
+                {
+                    const int ci = cls_of(rb);
+                    if (!s2nat::pick_species_ok(e.h.mut(), e.h.sid, cls_mut(ci), w2u(cls_sid(ci))))
+                        continue;
+                }
                 bool viaDup = !C.natpark && !e.qgAd;
                 if (viaDup && !C.natdupfix)
                     continue;
@@ -6527,6 +6624,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 cov_unmark(e);
                 e.body.reset();
+                g_eqGate.erase(e.h.uid);
                 ++K.parkOut;
                 logl("npc.park_drop uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=missing_dead_or_pooled");
                 it = K.E.erase(it);
@@ -6550,6 +6648,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             if (!C.natpark || !host_knows(e.h.uid))
             {
                 park_out(e, e.churnHold ? "churn_expired" : (C.natpark ? "host_dropped_uid" : "natpark=0"), now);
+                g_eqGate.erase(e.h.uid);
                 it = K.E.erase(it);
                 mark_cp_nw_dirty();
                 continue;
@@ -6611,7 +6710,10 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             }
             unhide_local_uid(e.h.uid);
             if (e.h.uid > 0)
+            {
                 K.despawned.erase(e.h.uid);
+                g_eqGate.erase(e.h.uid);
+            }
             it = K.E.erase(it);
             mark_cp_nw_dirty();
             continue;
@@ -6789,6 +6891,43 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         snprintf(sb, sizeof sb, "npc.silent_corpse uid=%d nm=%s age_s=%.2f shown=%d n=%d", e.h.uid,
                                  e.h.nm.c_str(), now - e.takeAt, e.shown ? 1 : 0, g_silentCorpseN);
                         logl(sb);
+                    }
+                }
+                // A spawned copy carries the weapon item the client itself
+                // created; the native death handler would drop it as a real
+                // pickable rifle. Holster it before the kill so only the host's
+                // authoritative drops and the synced corpse loot exist here.
+                if (a && s2nat::strip_weapon_before_kill(e.how == CopyHow::kSpawned))
+                    wpn_strip_on_death(a, e.luid, e.h.uid, now);
+                // A mutant killed mid-lunge dies where the client copy still
+                // was, metres behind the host. Move the body to the host death
+                // coordinates first so the ragdoll settles there.
+                if (a && e.h.mut())
+                {
+                    double ax = 0, ay = 0, az = 0;
+                    if (loc_of(a, ax, ay, az))
+                    {
+                        const double err = std::hypot(ax - e.h.x, ay - e.h.y);
+                        if (s2nat::leap_snap_needed(true, e.lg.mmN, std::hypot(e.h.vx, e.h.vy), err))
+                        {
+                            Call cs(a, STR("K2_SetActorLocationAndRotation"));
+                            cs.vec(STR("NewLocation"), e.h.x, e.h.y, az)
+                                .vec(STR("NewRotation"), 0, e.h.yaw, 0)
+                                .bl(STR("bSweep"), false)
+                                .bl(STR("bTeleport"), true);
+                            if (cs.run())
+                            {
+                                e.kHasLast = false;
+                                if (C.natlog && g_leapSnapLog < 40)
+                                {
+                                    ++g_leapSnapLog;
+                                    char lb[220];
+                                    snprintf(lb, sizeof lb, "npc.leap_snap uid=%d nm=%s err_cm=%.0f mm=%d v=%.0f",
+                                             e.h.uid, e.h.nm.c_str(), err, e.lg.mmN, std::hypot(e.h.vx, e.h.vy));
+                                    logl(lb);
+                                }
+                            }
+                        }
                     }
                 }
                 bool byGun = false;
@@ -7076,7 +7215,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         if (!(e.h.fl & kHostZombFake))
                         {
                             mute_ak(a, true);
-                            kill_copy(g_dc, a, e.luid, false, true);
+                            kill_copy(g_dc, a, e.luid, false, true, false, e.h.mut());
                             e.zombFake = false;
                             e.zombFakeDown = false;
                         }
@@ -7085,7 +7224,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         {
                             e.killTry = 1;
                             set_zombie_seh(a, false);
-                            kill_copy(g_dc, a, e.luid, true, true);
+                            kill_copy(g_dc, a, e.luid, true, true, false, e.h.mut());
                             e.zombFake = false;
                             e.zombFakeDown = false;
                         }
@@ -7219,8 +7358,12 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             {
                 Ent &e = *cands[i].e;
                 double hitZ = 0;
-                if (floor_trace_z(me, cands[i].a, e.kx, e.ky, e.h.zg, hitZ) && std::fabs(hitZ - e.h.zg) <= 20.0)
+                const bool hasHit = floor_trace_z(me, cands[i].a, e.kx, e.ky, e.h.zg, hitZ);
+                if (hasHit)
+                    K.flMaxDz = std::max(K.flMaxDz, std::fabs(hitZ - e.h.zg));
+                if (hasHit && s2nat::floor_snap_ok(hitZ, e.h.zg))
                 {
+                    ++K.flOk;
                     e.floorZ = hitZ;
                     e.hasFloor = true;
                     e.floorX = e.kx;
@@ -7229,6 +7372,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 else
                 {
+                    hasHit ? ++K.flRej : ++K.flMiss;
                     e.hasFloor = false;
                     e.floorAt = now;
                     e.floorX = e.kx;
@@ -7687,13 +7831,18 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                      K.rmModeSet, K.rmModeRest, K.rmEscKick, K.rmEscCopy, K.noAdoptUid.size(), K.combatEarlyUnhide,
                      K.lookBudgetExtra, K.pendFastN ? K.pendFastSum / K.pendFastN : -1.0, K.pendFastMax, K.pendFastN,
                      K.dupStaleHidSup);
+            char b24[200];
+            snprintf(b24, sizeof b24, " natfloor=%d fl_ok=%d fl_miss=%d fl_rej=%d fl_max_dz=%.0f pk_sp=%d", C.natfloor,
+                     K.flOk, K.flMiss, K.flRej, K.flMaxDz, K.pkSpW);
             logl(std::string(b) + hb + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13 + b15 + b14 + b16 +
-                 b17 + b18 + b19 + b20 + b20c + b21 + b22 + b23);
+                 b17 + b18 + b19 + b20 + b20c + b21 + b22 + b23 + b24);
             g_wpnWinHide = g_wpnWinShow = g_wpnWinSweeps = 0;
             g_wpnWinUs = g_wpnWinUsMax = 0;
             K.rmModeSet = K.rmModeRest = K.rmEscKick = K.rmEscCopy = 0;
             K.combatEarlyUnhide = K.lookBudgetExtra = K.pendFastN = K.dupStaleHidSup = 0;
             K.pendFastSum = K.pendFastMax = 0;
+            K.flOk = K.flMiss = K.flRej = K.pkSpW = 0;
+            K.flMaxDz = 0;
         }
         cp_uid_clear();
         for (auto dit = K.deadMask.begin(); dit != K.deadMask.end();)
@@ -8027,7 +8176,7 @@ auto kin_frame() -> void
         e.kvy = tvy;
         e.kvz = tvz;
         if (!mut && C.natfloor && e.hasFloor && now - e.floorAt < 2.0 && std::fabs(tvz) < 20.0 &&
-            std::hypot(e.kx - e.floorX, e.ky - e.floorY) <= 25.0 && std::fabs(e.floorZ - tz) <= 20.0)
+            std::hypot(e.kx - e.floorX, e.ky - e.floorY) <= 25.0 && s2nat::floor_snap_ok(e.floorZ, tz))
             tz = e.floorZ;
         tz += e.hh;
         if (!e.kOn)
@@ -8951,11 +9100,61 @@ uint64_t actor(const std::string &nm, uint64_t &weapon, uint64_t &mesh)
 }
 bool listed(int32_t uid)
 {
-    return listed_uid(uid);
+    return listed_uid(uid) || (uid != 0 && g_storyQg.count(uid) != 0);
 }
 bool listed_addr(uint64_t a)
 {
-    return listed_addr_api(a);
+    if (listed_addr_api(a))
+        return true;
+    if (!a)
+        return false;
+    UObject *o = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    if (local_garbage(o))
+        return false;
+    auto it = g_storyHold.find(static_cast<uintptr_t>(a));
+    if (it == g_storyHold.end())
+        return false;
+    if (!(o->GetNamePrivate() == it->second.nm))
+    {
+        g_storyHold.erase(it);
+        return false;
+    }
+    return true;
+}
+bool story_addr(uint64_t a)
+{
+    if (!a)
+        return false;
+    UObject *o = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    if (local_garbage(o))
+        return false;
+    auto it = g_storyHold.find(static_cast<uintptr_t>(a));
+    if (it != g_storyHold.end() && o->GetNamePrivate() == it->second.nm)
+        return true;
+    auto ix = K.idx.find(o);
+    if (ix == K.idx.end())
+        return false;
+    auto e = K.E.find(ix->second.uid);
+    return e != K.E.end() && ((e->second.h.fl & 256) != 0 || !e->second.h.qg.empty());
+}
+std::string story_guid(uint64_t a)
+{
+    if (!a)
+        return std::string();
+    UObject *o = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    if (local_garbage(o))
+        return std::string();
+    auto ix = K.idx.find(o);
+    if (ix != K.idx.end())
+    {
+        auto e = K.E.find(ix->second.uid);
+        if (e != K.E.end() && !e->second.h.qg.empty())
+            return e->second.h.qg;
+    }
+    auto it = g_storyHold.find(static_cast<uintptr_t>(a));
+    if (it != g_storyHold.end() && o->GetNamePrivate() == it->second.nm && !it->second.qg.empty())
+        return it->second.qg;
+    return qg_of(o);
 }
 bool corpse(const std::string &hid, double &x, double &y, double &z)
 {
@@ -9360,3 +9559,21 @@ Perf perf_snapshot(bool reset_win)
     return p;
 }
 } // namespace s2nat
+
+// Population-layer bridge: the population module is linked into the same
+// image and resolves these by name, with offline stubs for its own tests.
+extern "C" bool s2n_nat_story_addr(uint64_t a)
+{
+    return s2nat::story_addr(a);
+}
+extern "C" bool s2n_nat_story_guid(uint64_t a, char *buf, int cap)
+{
+    if (!buf || cap < 1)
+        return false;
+    buf[0] = 0;
+    std::string g = s2nat::story_guid(a);
+    if (g.empty() || (int)g.size() >= cap)
+        return false;
+    std::memcpy(buf, g.c_str(), g.size() + 1);
+    return true;
+}

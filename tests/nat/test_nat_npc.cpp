@@ -125,6 +125,59 @@ static void test_talk_copy_selection()
           "movement and alive bits do not disturb the selection");
 }
 
+static void test_pick_species()
+{
+    // A dead mutant host record must never bind to an unrelated dead human,
+    // and a mutant only to its own species when both sids are known.
+    CHECK(!s2nat::pick_species_ok(true, "Burer", false, ""), "a mutant record rejects a human candidate");
+    CHECK(s2nat::pick_species_ok(true, "Burer", true, "Burer"), "a mutant adopts its own species");
+    CHECK(!s2nat::pick_species_ok(true, "Burer", true, "Snork"), "a mutant rejects a different species");
+    CHECK(s2nat::pick_species_ok(true, "Burer", true, ""), "an unknown candidate sid still counts as a mutant");
+    CHECK(s2nat::pick_species_ok(true, "", true, "Snork"), "without a host sid any mutant species is acceptable");
+    CHECK(!s2nat::pick_species_ok(false, "", true, "Burer"), "a human record never matches a mutant");
+    CHECK(s2nat::pick_species_ok(false, "Human", false, "empty"), "a human record matches a human candidate");
+}
+
+static void test_floor_snap()
+{
+    const double zg = 1000.0;
+    CHECK(s2nat::floor_snap_ok(zg - 30.0, zg), "-30 cm NavMesh hover is a real floor");
+    CHECK(!s2nat::floor_snap_ok(zg - 55.0, zg), "-55 cm balcony drop is not the standing floor");
+    CHECK(!s2nat::floor_snap_ok(zg + 18.0, zg), "+18 cm overhead obstacle is not the floor");
+    CHECK(s2nat::floor_snap_ok(zg + 8.0, zg), "+8 cm slope step-up is a floor hit");
+    CHECK(!s2nat::floor_snap_ok(zg - 51.0, zg), "just below the downward window is rejected");
+    CHECK(!s2nat::floor_snap_ok(zg + 13.0, zg), "just above the upward window is rejected");
+}
+
+static void test_leap_tracking()
+{
+    CHECK(s2nat::leap_rate_cap(true, 4, 100.0, 450.0) > 450.0, "a falling leap lifts the correction cap");
+    CHECK(s2nat::leap_rate_cap(true, 5, 100.0, 450.0) > 450.0, "a custom-move leap lifts the correction cap");
+    CHECK(s2nat::leap_rate_cap(true, 2, 500.0, 450.0) > 450.0, "a host faster than 450 lifts the cap");
+    CHECK(s2nat::leap_rate_cap(true, 2, 300.0, 450.0) == 450.0, "a walking mutant keeps the native cap");
+    CHECK(s2nat::leap_rate_cap(false, 4, 900.0, 450.0) == 450.0, "a human never lifts the cap");
+    CHECK(s2nat::leap_snap_needed(true, 4, 200.0, 120.0), "a lagging leaping mutant snaps before death");
+    CHECK(!s2nat::leap_snap_needed(true, 2, 100.0, 120.0), "a grounded mutant inside 150 cm keeps its spot");
+    CHECK(s2nat::leap_snap_needed(true, 2, 100.0, 200.0), "a mutant anywhere past 150 cm snaps");
+    CHECK(!s2nat::leap_snap_needed(false, 4, 900.0, 500.0), "a human is never snapped by the leap rule");
+}
+
+static void test_kill_weapon_strip()
+{
+    CHECK(s2nat::strip_weapon_before_kill(true), "a client copy is stripped before the kill");
+    CHECK(!s2nat::strip_weapon_before_kill(false), "a native actor keeps its own weapon state");
+}
+
+static void test_look_body_mesh()
+{
+    CHECK(!s2nat::look_mesh_skip(true, true, true, true, false),
+          "the body root always follows the host mesh, even without a generator copy");
+    CHECK(s2nat::look_mesh_skip(true, false, false, true, false), "a modular part still waits for its generator copy");
+    CHECK(!s2nat::look_mesh_skip(true, true, false, true, false), "a special non-body part is not skipped");
+    CHECK(!s2nat::look_mesh_skip(false, false, false, true, false), "without the generator nothing is skipped");
+    CHECK(!s2nat::look_mesh_skip(true, false, false, true, true), "an already-made part follows the host");
+}
+
 int main()
 {
     test_standup_hold();
@@ -133,6 +186,11 @@ int main()
     test_talkable_flag();
     test_host_talkable();
     test_talk_copy_selection();
+    test_pick_species();
+    test_floor_snap();
+    test_leap_tracking();
+    test_kill_weapon_strip();
+    test_look_body_mesh();
     if (!fails)
         std::printf("nat npc copy logic: all checks passed\n");
     return fails ? 1 : 0;

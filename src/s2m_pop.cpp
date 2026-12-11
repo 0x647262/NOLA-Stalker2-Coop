@@ -511,7 +511,14 @@ int hnCat(Id o, long long &uid, double &mh, std::string &note)
         return HN_NOHP;
     if (mh >= g_cfg.hidnpchp)
         return HN_BOSS;
-    if (g_env->className(o).find("BP_AI_Human") != std::string::npos && g_env->storyNpc(o, note))
+    // Quest-tagged actors are story whether or not they are human: the quest
+    // Pseudogiant and other quest mutants must never be treated as common.
+    if (g_env->natStory(o))
+    {
+        note = "quest_guid";
+        return HN_STORY;
+    }
+    if (g_env->storyNpc(o, note))
         return HN_STORY;
     if (uid > 0 && g_env->natListedUid(uid))
         return HN_HOSTUID;
@@ -528,7 +535,8 @@ int hnCatCached(Id o, long long &uid, double &mh, std::string &note)
     auto it = A.hnCache.find(o);
     if (it != A.hnCache.end() && it->second.uid == uid)
     {
-        if (it->second.cat == HN_COMMON && uid > 0 && g_env->natListedUid(uid))
+        if (it->second.cat == HN_COMMON &&
+            ((uid > 0 && g_env->natListedUid(uid)) || g_env->natListed(o) || g_env->natStory(o)))
         {
             it->second.cat = HN_HOSTUID;
             it->second.note.clear();
@@ -878,7 +886,7 @@ void alifeTick()
         if (o == lp)
             continue;
         bool alive = g_env->alive(o);
-        if (A.hid.count(o) && (ownBody(o) || g_env->natOwn(o)))
+        if (A.hid.count(o) && (ownBody(o) || g_env->natOwn(o) || g_env->natListed(o)))
         {
             hidDrop(o);
             inertSet(o, false);
@@ -903,7 +911,7 @@ void alifeTick()
         }
         if (!alive && A.inr.count(o))
             inertSet(o, false);
-        if (!alive || ownBody(o) || g_env->natOwn(o))
+        if (!alive || ownBody(o) || g_env->natOwn(o) || g_env->natListed(o))
             continue;
         total++;
         bool keep = false;
@@ -918,15 +926,21 @@ void alifeTick()
             keep = isHumanCached(o) && ((zones && g_cfg.alifekeephubs == 1 && nearHub(q.x, q.y)) ||
                                         (zones && g_cfg.alifekeepquest == 1 && nearTrade(q.x, q.y)) ||
                                         (g_cfg.vendmir > 0 && vendOf(o, q, row, d)));
-            if (keep && A.hid.count(o))
-            {
-                hidDrop(o);
-                inertSet(o, false);
-                g_env->setHidden(o, false);
-                g_env->setCollision(o, true);
-            }
-            if (keep)
-                A.kept++;
+        }
+        // A quest-tagged actor stays where the scene put it even when it is
+        // far from a hub: hiding it made Hermann invisible mid-cutscene and
+        // dropped the quest Pseudogiant out of its encounter.
+        if (!keep && g_env->natStory(o))
+        {
+            keep = true;
+            A.kept++;
+        }
+        if (keep && A.hid.count(o))
+        {
+            hidDrop(o);
+            inertSet(o, false);
+            g_env->setHidden(o, false);
+            g_env->setCollision(o, true);
         }
         const bool inLoadGrace = A.loadGraceUntil > 0 && now < A.loadGraceUntil;
         if (!keep && !A.hid.count(o) && !inLoadGrace)

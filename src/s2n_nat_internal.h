@@ -769,6 +769,7 @@ auto wpn_host(UObject *o, int32_t uid, double now, std::string &mm) -> void;
 auto wpn_rx(const std::string &e, double now) -> void;
 auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int;
 auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool;
+auto wpn_strip_on_death(UObject *a, int32_t luid, int32_t huid, double now) -> bool;
 struct LkSlot
 {
     std::string key;
@@ -2218,6 +2219,8 @@ struct CliSt
     std::unordered_set<uintptr_t> noAdoptAddr;
     std::unordered_set<int32_t> noAdoptUid;
     int rmModeSet = 0, rmModeRest = 0, rmEscKick = 0, rmEscCopy = 0;
+    int flOk = 0, flMiss = 0, flRej = 0, pkSpW = 0;
+    double flMaxDz = 0;
     double lookTickUs = 0;
     int lookTickUsed = 0, lookTickGen = 0, lookBudgetExtra = 0, combatEarlyUnhide = 0;
     double pendScanAt = -100;

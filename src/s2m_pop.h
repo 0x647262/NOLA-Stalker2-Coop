@@ -70,6 +70,12 @@ class Env
     virtual bool natOwn(Id p) = 0;
     virtual bool natListed(Id p) = 0;
     virtual bool natListedUid(long long uid) = 0;
+    // Quest-owned or recently released story actor. The nat layer tracks the
+    // hold after the copy is released, which the listed set no longer covers.
+    virtual bool natStory(Id)
+    {
+        return false;
+    }
     virtual bool natPark(Id, long long)
     {
         return false;
