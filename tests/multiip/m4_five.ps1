@@ -1,3 +1,6 @@
+# Five-player hub check: one real host + one real client (bridge folders passed in) plus
+# three fake peers from tools/s2fake/fakepeer.py, then one more fake that must be refused
+# with HOST FULL. Hosts must run with devcmd answers enabled; writes only under -Out.
 param([string]$HostBridge = 'C:\nola_inst\C', [string]$ClientBridge = 'C:\nola_inst\D', [int]$Port = 7799, [string]$Out = "$env:TEMP\nola_m4_five")
 $ErrorActionPreference = 'Stop'
 $fp = Join-Path $PSScriptRoot '..\..\tools\s2fake\fakepeer.py'

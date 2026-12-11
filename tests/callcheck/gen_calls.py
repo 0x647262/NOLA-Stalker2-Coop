@@ -1,3 +1,13 @@
+"""Regenerate CALLS.tsv from the UE4SS ObjectDump.
+
+Every UFunction/class in the dump is mapped to the C++ module (MODFILES) that uses it, so a
+renamed or dropped reflected API shows up as a diff after a game patch. Read-only against the
+dump; only CALLS.tsv is rewritten.
+
+Usage: uv run --no-project python -I tests/callcheck/gen_calls.py
+Point NOLA_UE4SS_OBJECTDUMP at UE4SS_ObjectDump.txt when the game is not in the default Steam folder.
+"""
+
 import collections
 import os
 import re

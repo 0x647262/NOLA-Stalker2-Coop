@@ -8,7 +8,8 @@ It exits 0 when there is no new failure and 1 when there is at least one. A fail
 `tests\baseline.tsv` is shown as "known" and does not fail the run.
 
 Additional targeted standalone tests can be invoked directly when `cppbuild\Output` or local fixtures are
-in another path: `tests\save\build_vault_timeline.bat`, `tests\orphans\build_test.bat` (`out\test_orphans.exe console`),
+in another path: `tests\save\build_vault_timeline.bat`, `tests\orphans\build_test.bat` (`console-only` compiles
+and runs `out\test_orphans.exe console` without the `out\test_ply.exe` replay),
 `tests\strip\out\test_strip.exe --unit`, `tests\nat\build\test_nat_bin.exe`, `tests\net\build_sxreq.bat`,
 `tests\net\build_test.bat` + `udp_test.py` + `hub_world.py`, `tests\steam\build_test.bat`,
 `tests\eos\build_test.bat` (ABI + fake-SDK + optional `smoke_real_dll`), `tests\log\build_test.bat`, and
@@ -28,13 +29,19 @@ in another path: `tests\save\build_vault_timeline.bat`, `tests\orphans\build_tes
 | `--strict` | exit 2 when a baseline row no longer fails (stale row) |
 
 Each suite log is written to `tests\.run\<suite>.log`. Suites that need an unavailable input (the offline
-oracle dirs under `D:\modding\offline\s1`, the polyhook sources of a built worktree) are shown as SKIP.
+fixtures under `%NOLA_OFFLINE_DIR%`, the polyhook sources of a built worktree) are shown as SKIP.
 The `excl` group (`net_udp`) runs alone after the parallel suites because it uses fixed UDP ports and timing.
 
 ## Files
 
 `suites.tsv`: suite, group (`par`, `excl`, `full`), weight (longest first), needs (comma separated paths,
 `{repo}` is the worktree), steps (separated by `;;`: `bat`, `exe` or `py` followed by a path under `tests\`).
+
+A `needs` path may contain `%NAME%` environment placeholders. An unset variable leaves the placeholder
+verbatim, so the suite is skipped instead of resolving to a bogus path. The offline save/oracle suites read
+`NOLA_OFFLINE_DIR` (a root holding `s1\port\oracle`, `s1\reA`, `s1\s1c_oracle` and `testsave\be_*`) and
+`NOLA_OODLE_DLL` (path to `oo2core_9_win64.dll`); the matching `build*.bat` prints the missing variable and
+exits 2.
 
 `baseline.tsv`: suite, case, reason, since. `case` is a prefix of the failure text printed by the suite.
 When a baselined case passes again the runner prints "FIXED (remove from baseline.tsv)".

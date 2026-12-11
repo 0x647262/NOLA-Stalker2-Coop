@@ -1,0 +1,25 @@
+# Shared RE-UE4SS discovery for both configure trees (cppbuild/ and cppbuild/fast/).
+# Both live directly under cppbuild/, so a checkout sitting next to this repo resolves
+# identically from either one. Override with -DNOLA_RE_UE4SS_DIR=<path> or the
+# NOLA_RE_UE4SS_DIR environment variable.
+if(NOT DEFINED NOLA_RE_UE4SS_DIR OR NOLA_RE_UE4SS_DIR STREQUAL "")
+    if(DEFINED ENV{NOLA_RE_UE4SS_DIR} AND NOT "$ENV{NOLA_RE_UE4SS_DIR}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{NOLA_RE_UE4SS_DIR}" _nola_re_ue4ss_default)
+    else()
+        get_filename_component(_nola_re_ue4ss_sibling "${CMAKE_CURRENT_LIST_DIR}/../../RE-UE4SS" ABSOLUTE)
+        if(EXISTS "${_nola_re_ue4ss_sibling}/CMakeLists.txt")
+            set(_nola_re_ue4ss_default "${_nola_re_ue4ss_sibling}")
+        else()
+            set(_nola_re_ue4ss_default "")
+        endif()
+    endif()
+    if(_nola_re_ue4ss_default STREQUAL "")
+        message(FATAL_ERROR "RE-UE4SS not found. Pass -DNOLA_RE_UE4SS_DIR=<path>, set the NOLA_RE_UE4SS_DIR environment variable, or place an RE-UE4SS checkout next to this repo (../RE-UE4SS).")
+    endif()
+    set(NOLA_RE_UE4SS_DIR "${_nola_re_ue4ss_default}" CACHE PATH "Path to RE-UE4SS checkout")
+else()
+    file(TO_CMAKE_PATH "${NOLA_RE_UE4SS_DIR}" NOLA_RE_UE4SS_DIR)
+endif()
+if(NOT EXISTS "${NOLA_RE_UE4SS_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "RE-UE4SS not found at '${NOLA_RE_UE4SS_DIR}'. Pass -DNOLA_RE_UE4SS_DIR=<path>, set the NOLA_RE_UE4SS_DIR environment variable, or place an RE-UE4SS checkout next to this repo (../RE-UE4SS).")
+endif()

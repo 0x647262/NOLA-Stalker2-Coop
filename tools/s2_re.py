@@ -748,7 +748,7 @@ def cmd_writes(a):
     if disp < 0x80 and not a.callee:
         sys.exit(
             f"error: disp 0x{disp:x} is below 0x80; an unconstrained disp8 scan needs "
-            "re/ghidra_scripts/FindOffsetWrites.java (Python Capstone is 27-110 s "
+            "tools/re/ghidra_scripts/FindOffsetWrites.java (Python Capstone is 27-110 s "
             "there), or pass --callee <rva> to bound it"
         )
     capstone = _capstone()

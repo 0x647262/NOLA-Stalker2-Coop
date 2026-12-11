@@ -532,6 +532,9 @@ bool log_enabled(LogLevel)
 void io_urgent(const char *)
 {
 }
+void io_urgent_p0(const char *)
+{
+}
 void log(std::string_view text)
 {
     fo::tr("log " + std::string(text));

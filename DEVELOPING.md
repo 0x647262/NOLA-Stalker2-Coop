@@ -146,9 +146,9 @@ The repo has no decompile and no game symbols. Build them from your own copy of 
 
 1. Copy `Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe` somewhere else. Never work on the Steam file.
 2. Quick static inspection needs no Ghidra: `uv run tools/s2_re.py` (PEP 723, installs `capstone` on first run) exposes `pdata`, `disasm`, `pro` (unique prologue AOB for `data/hooks.tsv`), `ufunc`, `rtti`, `xref`, `writes`, `strings`, `qwords`, `aob`, `port-hooks` (migrate every `hooks.tsv`/`buildchk.tsv` pattern to a new game build) and `export-names`. Point `--exe` at your copy or set `S2_EXE`; RVAs and VAs are both accepted. `tools/pe_util.py` is the stdlib-only PE32+ reader behind it and behind `tools/gen_buildchk.py` / `tools/check_exe_sigs.py`.
-3. For native C pseudocode, import the copy into Ghidra 12.2+ (**JDK 25+**, about 32 GB RAM) headless with `re\ghidra_scripts\FastOpts.java` as a pre-script. Analysis takes hours.
+3. For native C pseudocode, import the copy into Ghidra 12.2+ (**JDK 25+**, about 32 GB RAM) headless with `tools\re\ghidra_scripts\FastOpts.java` as a pre-script. Analysis takes hours.
 4. Apply engine types from a live reflection dump with `ApplySdk.java`.
-5. `uv run tools/s2_re.py export-names --out names.tsv` converts `data/hooks.tsv` into the `rva<TAB>kind<TAB>name<TAB>source` TSV; apply it with `re\ghidra_scripts\apply_names.ps1 -ProjectDir <project> -NamesTsv names.tsv` (Ghidra is auto-discovered from `-GhidraHome`, `$env:GHIDRA_HOME`, or `~/Documents/ghidra_*`). Keep `names.tsv` local.
+5. `uv run tools/s2_re.py export-names --out names.tsv` converts `data/hooks.tsv` into the `rva<TAB>kind<TAB>name<TAB>source` TSV; apply it with `tools\re\ghidra_scripts\apply_names.ps1 -ProjectDir <project> -NamesTsv names.tsv` (Ghidra is auto-discovered from `-GhidraHome`, `$env:GHIDRA_HOME`, or `~/Documents/ghidra_*`). Keep `names.tsv` local.
 6. `DecompDump.java` dumps the decompile; index it with `uv run tools/s2_re.py index-decomp --root <dumpdir> --names names.tsv`, and emit debugger symbols with `export-symbols --names names.tsv --exe <copy> --out-dir <dir>` (`s2dev.x64dbg.txt` + `s2dev.map`). Keep all of it local.
 
 Use what you learn to write your own code. Don't commit decompiler output (see [CONTRIBUTING.md](CONTRIBUTING.md)).

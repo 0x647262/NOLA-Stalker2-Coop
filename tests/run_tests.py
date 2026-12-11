@@ -227,8 +227,25 @@ def load_baseline():
     return out
 
 
+ENV_VAR_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_.-]*)%")
+
+
+def expand_env(p):
+    """Replace %NAME% with the environment value, keeping unset names verbatim.
+
+    A verbatim placeholder is not a real path, so a suite that needs it is
+    skipped instead of silently resolving to a drive-root-relative path.
+    """
+
+    def sub(m):
+        v = os.environ.get(m.group(1))
+        return v if v else m.group(0)
+
+    return ENV_VAR_RE.sub(sub, p)
+
+
 def expand(p):
-    return p.replace("{repo}", REPO).replace("{tests}", HERE)
+    return expand_env(p.replace("{repo}", REPO).replace("{tests}", HERE))
 
 
 def step_cmd(step):
