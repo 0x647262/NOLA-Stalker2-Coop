@@ -1391,7 +1391,7 @@ class XEnv : public Env
         }
         // No visible visual component (mesh or Niagara) => unrevealed, never default to visible.
         out = !actorHid && (primaryMeshVisible || niagaraVisible) && (!sawInter || interActive);
-        if (nola::diag::enabled() || x0::fi("artlog", 0) == 1)
+        if (nola::diag::enabled())
         {
             static std::unordered_set<uint64_t> logged;
             const uint64_t ad = static_cast<uint64_t>(a.address());

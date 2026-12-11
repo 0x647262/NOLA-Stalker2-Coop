@@ -4509,12 +4509,11 @@ void tick100()
             apHostAuthTick();
     });
     guarded("itRun", st.b6err, [] { itRun(); });
-    int dummy = 99;
     bool mc = MC();
     guarded("busyClaimTick", st.b6err, [] { busyClaimTick(); });
     if (mc && HOST())
         guarded("mcKTick", st.b6err, [] { mcKTick(); });
-    guarded("lockTick", dummy, [] { lockTick(); });
+    guarded("lockTick", st.lockErr, [] { lockTick(); });
     guarded("busyApplyTick", st.b6err, [] { busyApplyTick(); });
     guarded("lootTick", st.lootErr, [] { lootTick(); });
     guarded("groundTick", st.gErr, [] { groundTick(); });

@@ -2772,6 +2772,13 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
         else
             ++it;
     }
+    for (auto it = app_sent_.begin(); it != app_sent_.end();)
+    {
+        if (now - it->second > 30)
+            it = app_sent_.erase(it);
+        else
+            ++it;
+    }
     return Err::none;
 }
 

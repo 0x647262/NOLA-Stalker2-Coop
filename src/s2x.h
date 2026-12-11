@@ -468,7 +468,6 @@ bool data(std::string_view name, std::string &out);
 bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err = nullptr);
 bool table_res(std::string_view name, std::string &out);
 bool table(std::string_view name, std::string &out);
-bool release_build();
 bool tsv_d1_text(std::string_view text, std::vector<TsvRow> &rows, std::string *err = nullptr);
 std::vector<std::string> data_names();
 

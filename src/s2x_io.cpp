@@ -2015,10 +2015,6 @@ bool table(std::string_view name, std::string &out)
         return true;
     return table_res(name, out);
 }
-bool release_build()
-{
-    return false;
-}
 std::vector<std::string> data_names()
 {
     return in::data_res_names();

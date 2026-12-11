@@ -40,10 +40,6 @@ extern "C"
     void s2m_vault_cloud_mirror_file(const char *rel);
     void s2m_vault_cloud_ensure_restored();
 }
-#if defined(_MSC_VER)
-#pragma comment(linker, "/alternatename:s2m_vault_cloud_mirror_file=s2m_items_no_cloud_mirror")
-#pragma comment(linker, "/alternatename:s2m_vault_cloud_ensure_restored=s2m_items_no_cloud_restore")
-#endif
 
 namespace s2m_items
 {
@@ -980,6 +976,7 @@ struct State
     std::optional<Cl> cl;
     int clOutErr = 0;
     int lootErr = 0, gErr = 0, c22err = 0, b6err = 0;
+    int lockErr = 0;
     int peerSessions = -1;
     bool peerWasSilent = false;
     bool sidsLoaded = false;

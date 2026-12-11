@@ -232,7 +232,10 @@ Config x0_config()
     return x0_config_role(x0::is_host());
 }
 
-Config x0_config_role(bool host)
+namespace
+{
+// Takes a snapshot of the session fields so net_start can call it while holding g_mu.
+Config role_config(bool host, SessionMode mode, const std::string &speer, int sport)
 {
     Config c;
     c.role = host ? "host" : "client";
@@ -247,10 +250,10 @@ Config x0_config_role(bool host)
     c.peer_port = (int)(p > 0 ? p : (host ? 7778 : 7779));
     auto ps = nola::peers(x0::fs("netpeer", "127.0.0.1"));
     c.peer_host = ps.empty() ? std::string() : ps[g_pidx % ps.size()];
-    if (g_mode == SessionMode::Client && !g_speer.empty() && g_sport > 0)
+    if (mode == SessionMode::Client && !speer.empty() && sport > 0)
     {
-        c.peer_host = g_speer;
-        c.peer_port = g_sport;
+        c.peer_host = speer;
+        c.peer_port = sport;
     }
     c.disc_name = host_name();
     c.dir = x0::bridge_dir();
@@ -265,7 +268,7 @@ Config x0_config_role(bool host)
     c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
     c.local_only = f_netlocal.i() == 1;
     c.netbin = f_netbin.i() == 1;
-    if (g_mode == SessionMode::Host && c.maxclients <= 1)
+    if (mode == SessionMode::Host && c.maxclients <= 1)
     {
         std::string sh;
         int sp = 0;
@@ -295,6 +298,21 @@ Config x0_config_role(bool host)
             x0::log(x0::LogLevel::Warn, "net.hub ok=0 why=mc_tags_missing");
     }
     return c;
+}
+} // namespace
+
+Config x0_config_role(bool host)
+{
+    SessionMode mode;
+    std::string speer;
+    int sport;
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        mode = g_mode;
+        speer = g_speer;
+        sport = g_sport;
+    }
+    return role_config(host, mode, speer, sport);
 }
 
 namespace
@@ -332,7 +350,8 @@ bool net_start(bool reset_coop)
         return false;
     }
     g_dormantLogged = false;
-    Config c = x0_config();
+    // g_mu is held here, so read the session fields directly instead of re-locking via x0_config_role().
+    Config c = role_config(x0::is_host(), g_mode, g_speer, g_sport);
     if (c.peer_host.empty())
     {
         x0::log(x0::LogLevel::Warn, "net.start ok=0 why=empty_peer");
