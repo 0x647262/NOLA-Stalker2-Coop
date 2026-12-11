@@ -1,4 +1,4 @@
-#include "../../src/s2r_net.cpp"
+#include "../../src/s2r_net_internal.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>

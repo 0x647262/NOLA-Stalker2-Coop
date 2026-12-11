@@ -14,7 +14,7 @@ THREADS = {
     "s2m_session_x0.cpp": "shared_ptr<ManifestState> + cooperative stopReq + bounded join/detach in x0::hot::on_shutdown",
     "s2m_vault.cpp": "cloud/vault PTP_WORK worker, drained & closed by cloud_shutdown_worker in x0::hot::on_shutdown",
     "s2n_join.cpp": "detached one-shot join world worker, runs to its end in the old image",
-    "s2r_net.cpp": "relay thread, joined by s2r::x0_stop in hot::shutdown_all",
+    "s2r_net_bridge.cpp": "relay thread, joined by s2r::x0_stop in hot::shutdown_all",
     "s2r_steam.cpp": "Steam link thread, stopped by s2r::steam_stop_exit in hot::shutdown_all",
     "s2x_fr.cpp": "flight-recorder IO worker, stopped & joined by stop_io_worker in s2x_fr.cpp x0::hot::on_shutdown",
     "s2x_log_sink.h": "async session log file + UE4SS Output::send worker, drained, stopped & joined by stop_ue4ss_log_sink in x0::hot::on_shutdown",

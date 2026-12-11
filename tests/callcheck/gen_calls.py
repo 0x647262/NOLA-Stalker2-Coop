@@ -53,7 +53,12 @@ MODFILES = {
     "M9 save": ["s2m_save.cpp", "s2m_save_x0.cpp"],
     "M10 travel": ["s2m_travel_x0.cpp", "s2m_travel.cpp"],
     "M11 session": ["s2m_session_x0.cpp", "s2m_session.cpp"],
-    "R1 relay": ["s2r_net.cpp", "s2r_x0.cpp"],
+    "R1 relay": [
+        "s2r_net_relay.cpp",
+        "s2r_net_hub.cpp",
+        "s2r_net_bridge.cpp",
+        "s2r_x0.cpp",
+    ],
 }
 
 ALIAS = {"W_DialogueView_C": "DialogueViewFolder"}
