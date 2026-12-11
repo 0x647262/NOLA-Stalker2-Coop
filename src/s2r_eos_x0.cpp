@@ -160,6 +160,9 @@ void on_eos_event(const steam::Event &e)
     case K::ready: {
         std::string pendJoinCode, pendJoinPuid, pendProbeCode;
         std::vector<std::pair<std::string, std::string>> pendScan;
+        // x0_session_mode() and x0_config() take g_mu, and net_start() reaches g_emu while holding it: read them first.
+        const bool hostMode = x0_session_mode() == 1;
+        const Config hostCfg = hostMode ? x0_config() : Config{};
         {
             std::lock_guard<std::mutex> g(g_emu);
             if (g_eosLink)
@@ -176,9 +179,9 @@ void on_eos_event(const steam::Event &e)
                     g_eosLink->join_code(pendJoinCode);
                 else if (!pendJoinPuid.empty())
                     g_eosLink->join_puid(pendJoinPuid);
-                else if (x0_session_mode() == 1 && !g_eosLink->hosting())
+                else if (hostMode && !g_eosLink->hosting())
                 {
-                    Config c = x0_config();
+                    const Config &c = hostCfg;
                     eos::HostOpts ho;
                     ho.members = c.maxclients + 1;
                     ho.multi = c.maxclients > 1;
@@ -243,7 +246,38 @@ void on_eos_event(const steam::Event &e)
     }
 }
 
-bool start_eos_locked(bool as_default)
+// Inputs start_eos_locked() needs from x0_config() and steam. Gathered before g_emu is taken: steam_persona_name()
+// takes g_smu, and g_smu must not be taken under g_emu.
+struct StartInputs
+{
+    int listen = 0;
+    std::string display_name;
+};
+
+StartInputs start_inputs(const Config &c)
+{
+    StartInputs in;
+    in.listen = c.listen;
+    std::string nm = steam_persona_name();
+    if (nm.empty())
+    {
+        wchar_t comp[64] = {};
+        DWORD cn = 63;
+        if (GetComputerNameW(comp, &cn) && cn > 0)
+        {
+            int u8len = WideCharToMultiByte(CP_UTF8, 0, comp, static_cast<int>(cn), nullptr, 0, nullptr, nullptr);
+            if (u8len > 0)
+            {
+                nm.resize(static_cast<size_t>(u8len));
+                WideCharToMultiByte(CP_UTF8, 0, comp, static_cast<int>(cn), nm.data(), u8len, nullptr, nullptr);
+            }
+        }
+    }
+    in.display_name = eos::clamp_utf8_display_name(nm, 32);
+    return in;
+}
+
+bool start_eos_locked(bool as_default, const StartInputs &in)
 {
     if (g_eosLink && g_eosLink->running())
         return true;
@@ -279,30 +313,14 @@ bool start_eos_locked(bool as_default)
         return false;
     }
 
-    Config c = x0_config();
     eos::Config ec;
     ec.role = x0::role();
-    ec.net_port = c.listen;
+    ec.net_port = in.listen;
     ec.relay_mode = static_cast<int>(x0::fi("eosrelay", 1));
     double ew = x0::fd("neteoswait", 30);
     ec.wait_s = ew > 0 ? ew : 30.0;
     ec.creds = std::move(creds);
-    std::string nm = steam_persona_name();
-    if (nm.empty())
-    {
-        wchar_t comp[64] = {};
-        DWORD cn = 63;
-        if (GetComputerNameW(comp, &cn) && cn > 0)
-        {
-            int u8len = WideCharToMultiByte(CP_UTF8, 0, comp, static_cast<int>(cn), nullptr, 0, nullptr, nullptr);
-            if (u8len > 0)
-            {
-                nm.resize(static_cast<size_t>(u8len));
-                WideCharToMultiByte(CP_UTF8, 0, comp, static_cast<int>(cn), nm.data(), u8len, nullptr, nullptr);
-            }
-        }
-    }
-    ec.display_name = eos::clamp_utf8_display_name(nm, 32);
+    ec.display_name = in.display_name;
 
     if (!g_eosLink)
         g_eosLink = new eos::Link();
@@ -355,14 +373,16 @@ void eos_menu(SteamNoteFn fn)
 
 bool eos_start_if_ready(bool as_default)
 {
+    const StartInputs in = start_inputs(x0_config());
     std::lock_guard<std::mutex> g(g_emu);
-    return start_eos_locked(as_default);
+    return start_eos_locked(as_default, in);
 }
 
 bool eos_ensure_started()
 {
+    const StartInputs in = start_inputs(x0_config());
     std::lock_guard<std::mutex> g(g_emu);
-    return start_eos_locked(false);
+    return start_eos_locked(false, in);
 }
 
 bool eos_running()
@@ -406,13 +426,15 @@ void eos_set_wire(const std::string &wire, int wire_chk)
 
 void eos_host_open(int members, bool multi, int relay_port)
 {
+    const Config c = x0_config();
+    const StartInputs in = start_inputs(c);
     std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false))
+    if (!start_eos_locked(false, in))
         return;
     eos::HostOpts o;
-    o.members = members > 1 ? members : (x0_config().maxclients + 1);
+    o.members = members > 1 ? members : (c.maxclients + 1);
     o.multi = multi;
-    o.relay_port = relay_port > 0 ? relay_port : x0_config().listen;
+    o.relay_port = relay_port > 0 ? relay_port : c.listen;
     g_eosLink->host_open(o);
 }
 
@@ -430,8 +452,9 @@ bool eos_join_code_or_puid(std::string_view target)
     bool isPuid = !isCode && eos::normalize_puid(target, puid);
     if (!isCode && !isPuid)
         return false;
+    const StartInputs in = start_inputs(x0_config());
     std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false))
+    if (!start_eos_locked(false, in))
         return false;
     if (!g_eosLink->ready())
     {
@@ -465,8 +488,9 @@ void eos_leave()
 
 void eos_scan(const std::vector<std::pair<std::string, std::string>> &saved_peers)
 {
+    const StartInputs in = start_inputs(x0_config());
     std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false))
+    if (!start_eos_locked(false, in))
         return;
     if (!g_eosLink->ready())
     {
@@ -481,8 +505,9 @@ bool eos_probe_code(std::string_view code)
     std::string norm;
     if (!eos::normalize_join_code(code, norm))
         return false;
+    const StartInputs in = start_inputs(x0_config());
     std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false))
+    if (!start_eos_locked(false, in))
         return false;
     if (!g_eosLink->ready())
     {

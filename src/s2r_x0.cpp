@@ -113,9 +113,13 @@ bool bridge_lanes_probe(int view)
 
 void refresh_wire_cfg()
 {
-    g_wireVer = nola::hash::self_build_id(x0::fs("build_md5", ""));
+    std::string ver = nola::hash::self_build_id(x0::fs("build_md5", ""));
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_wireVer = ver;
+    }
     g_wireChk = static_cast<int>(x0::fi("wirechk", 1));
-    steam_set_wire(g_wireVer, g_wireChk);
+    steam_set_wire(ver, g_wireChk);
 }
 
 bool menu_on()
@@ -234,8 +238,26 @@ Config x0_config()
 
 namespace
 {
-// Takes a snapshot of the session fields so net_start can call it while holding g_mu.
-Config role_config(bool host, SessionMode mode, const std::string &speer, int sport)
+// Session fields role_config() reads. role_config() reaches steam_host_peer() and steam_proxy_active(), which take
+// g_smu and g_emu, so it must run with g_mu released. Callers copy these fields under g_mu first.
+struct RoleSnap
+{
+    SessionMode mode = SessionMode::Off;
+    std::string speer;
+    int sport = 0;
+    size_t pidx = 0;
+    std::string wireVer;
+    uint32_t hotEpoch = 0;
+    bool hotRetry = false;
+};
+
+// Caller holds g_mu.
+RoleSnap role_snap_locked()
+{
+    return RoleSnap{g_mode, g_speer, g_sport, g_pidx, g_wireVer, g_hotEpoch, g_hotRetry};
+}
+
+Config role_config(bool host, const RoleSnap &s)
 {
     Config c;
     c.role = host ? "host" : "client";
@@ -249,11 +271,11 @@ Config role_config(bool host, SessionMode mode, const std::string &speer, int sp
     c.listen = (int)(l > 0 ? l : (host ? 7779 : 7778));
     c.peer_port = (int)(p > 0 ? p : (host ? 7778 : 7779));
     auto ps = nola::peers(x0::fs("netpeer", "127.0.0.1"));
-    c.peer_host = ps.empty() ? std::string() : ps[g_pidx % ps.size()];
-    if (mode == SessionMode::Client && !speer.empty() && sport > 0)
+    c.peer_host = ps.empty() ? std::string() : ps[s.pidx % ps.size()];
+    if (s.mode == SessionMode::Client && !s.speer.empty() && s.sport > 0)
     {
-        c.peer_host = speer;
-        c.peer_port = sport;
+        c.peer_host = s.speer;
+        c.peer_port = s.sport;
     }
     c.disc_name = host_name();
     c.dir = x0::bridge_dir();
@@ -268,7 +290,7 @@ Config role_config(bool host, SessionMode mode, const std::string &speer, int sp
     c.maxclients = (int)(mc < 1 ? 1 : mc > proto::MAXV ? proto::MAXV : mc);
     c.local_only = f_netlocal.i() == 1;
     c.netbin = f_netbin.i() == 1;
-    if (mode == SessionMode::Host && c.maxclients <= 1)
+    if (s.mode == SessionMode::Host && c.maxclients <= 1)
     {
         std::string sh;
         int sp = 0;
@@ -280,10 +302,10 @@ Config role_config(bool host, SessionMode mode, const std::string &speer, int sp
     }
     c.slot_silent = f_peersilent.d();
     c.slot_left = f_peerleft.d();
-    c.wire_ver = g_wireVer.empty() ? nola::hash::self_build_id(x0::fs("build_md5", "")) : g_wireVer;
+    c.wire_ver = s.wireVer.empty() ? nola::hash::self_build_id(x0::fs("build_md5", "")) : s.wireVer;
     c.wire_chk = static_cast<int>(x0::fi("wirechk", 1));
-    c.hot_epoch = g_hotEpoch;
-    c.hot_retry = g_hotRetry;
+    c.hot_epoch = s.hotEpoch;
+    c.hot_retry = s.hotRetry;
     c.proxy_active = steam_proxy_active();
     c.sx_wan_kbps = static_cast<int>(std::clamp<int64_t>(x0::fi("sxwankbps", 256), 8, 100000));
     {
@@ -303,16 +325,12 @@ Config role_config(bool host, SessionMode mode, const std::string &speer, int sp
 
 Config x0_config_role(bool host)
 {
-    SessionMode mode;
-    std::string speer;
-    int sport;
+    RoleSnap s;
     {
         std::lock_guard<std::mutex> g(g_mu);
-        mode = g_mode;
-        speer = g_speer;
-        sport = g_sport;
+        s = role_snap_locked();
     }
-    return role_config(host, mode, speer, sport);
+    return role_config(host, s);
 }
 
 namespace
@@ -329,34 +347,39 @@ bool net_start(bool reset_coop)
     }
     if (was && reset_coop)
         x0::coop_session_reset();
-    std::lock_guard<std::mutex> g(g_mu);
-    Net &n = net();
-    g_seq = 0;
-    g_peek_seq = 0;
-    g_peek_cache.clear();
-    for (auto &q : g_vseq)
-        q = 0;
-    static const x0::Flag f_cpp_net{"cpp_net"};
-    if (!f_cpp_net.on())
+    RoleSnap rs;
     {
-        x0::log("net.start ok=0 why=cpp_net_off");
-        return false;
+        std::lock_guard<std::mutex> g(g_mu);
+        g_seq = 0;
+        g_peek_seq = 0;
+        g_peek_cache.clear();
+        for (auto &q : g_vseq)
+            q = 0;
+        static const x0::Flag f_cpp_net{"cpp_net"};
+        if (!f_cpp_net.on())
+        {
+            x0::log("net.start ok=0 why=cpp_net_off");
+            return false;
+        }
+        if (menu_on() && g_mode == SessionMode::Off)
+        {
+            if (!g_dormantLogged)
+                x0::log("net.start ok=0 state=dormant why=joinmenu");
+            g_dormantLogged = true;
+            return false;
+        }
+        g_dormantLogged = false;
+        rs = role_snap_locked();
     }
-    if (menu_on() && g_mode == SessionMode::Off)
-    {
-        if (!g_dormantLogged)
-            x0::log("net.start ok=0 state=dormant why=joinmenu");
-        g_dormantLogged = true;
-        return false;
-    }
-    g_dormantLogged = false;
-    // g_mu is held here, so read the session fields directly instead of re-locking via x0_config_role().
-    Config c = role_config(x0::is_host(), g_mode, g_speer, g_sport);
+    // role_config() takes g_smu and g_emu via steam_host_peer()/steam_proxy_active(), so run it with g_mu released.
+    Config c = role_config(x0::is_host(), rs);
     if (c.peer_host.empty())
     {
         x0::log(x0::LogLevel::Warn, "net.start ok=0 why=empty_peer");
         return false;
     }
+    std::lock_guard<std::mutex> g(g_mu);
+    Net &n = net();
     n.set_log_lvl(say_lvl);
     bool ok = n.start(c, say);
     g_pstart = clock_s();

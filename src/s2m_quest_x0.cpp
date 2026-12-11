@@ -689,7 +689,7 @@ X0_MODULE(quest)
     x0::every(
         x0::Mod::quest, "questRb", x0::Rate::t250,
         [] {
-            X0_ASSERT_GAME_THREAD();
+            X0_ASSERT_GAME_THREAD_AT("quest.rb");
             s2m_quest::tick100_rb();
         },
         x0::ord::t100_rbTick);
@@ -699,7 +699,7 @@ X0_MODULE(quest)
     x0::every(x0::Mod::quest, "questQb", x0::Rate::t250, [] { s2m_quest::tick100_qb(); });
     x0::every(x0::Mod::quest, "lockbehind", x0::Rate::t250, [] { s2m_lockbehind_tick(); });
     x0::every(x0::Mod::quest, "quest1000", x0::Rate::t1000, [] {
-        X0_ASSERT_GAME_THREAD();
+        X0_ASSERT_GAME_THREAD_AT("quest.t1000");
         s2m_quest::tick1000();
     });
     S2FR(x0::fr::track("QB"));

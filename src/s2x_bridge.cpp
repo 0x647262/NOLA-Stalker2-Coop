@@ -1636,6 +1636,7 @@ static bool guard_unlocked(std::unique_lock<std::mutex> &lk, const char *what, M
 
 void Bridge::run_producers()
 {
+    X0_ASSERT_GAME_THREAD_AT("bridge.run_producers");
     std::unique_lock<std::mutex> g(mu);
     const size_t nOwn = own.size();
     const size_t nOwnV = ownv.size();
@@ -2411,6 +2412,7 @@ bool Bridge::io_rx_drain_fast(double t)
 
 void Bridge::run_producers_p0()
 {
+    X0_ASSERT_GAME_THREAD_AT("bridge.run_producers_p0");
     std::unique_lock<std::mutex> g(mu);
     const size_t nOwn = own.size();
     const size_t nOwnV = ownv.size();
@@ -2799,6 +2801,7 @@ void Bridge::dispatch()
 
 void Bridge::dispatch_view(int v)
 {
+    X0_ASSERT_GAME_THREAD_AT("bridge.dispatch_view");
     Snap s;
     std::vector<View::X1Span> spans;
     Peer pp;
@@ -3000,6 +3003,7 @@ const Roster &roster()
 }
 void coop_session_reset()
 {
+    X0_ASSERT_GAME_THREAD_AT("bridge.coop_session_reset");
     nola::diag::summary();
     nola::diag::reset();
     auto &B = in::bridge();

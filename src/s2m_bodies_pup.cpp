@@ -950,6 +950,7 @@ void destroy_wcomps(Body &B)
         if (valid(*it) && valid(B.pawn) && ocall(*it, L"GetOwner").same(B.pawn))
             destroy_comp_item(*it);
     B.wcomps.clear();
+    B.wsComp.reset();
     B.oldW.clear();
     B.wHidList.clear();
     B.wHidSeen = 0;
@@ -1430,6 +1431,7 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
             LOG(fmt("body.puppet_old_weapons freed=%d", freed));
         P.oldW.clear();
         P.wcomps.clear();
+        P.wsComp.reset();
         P.wskel.clear();
         P.wrlSlot.clear();
         P.wrlMon.reset();
@@ -3010,6 +3012,7 @@ void pup_weapon(Body &P)
         if (valid(*it))
             destroy_comp_item(*it);
     P.wcomps.clear();
+    P.wsComp.reset();
     P.wHidSeen = 0;
     P.rlAmmo = false;
     std::string art;

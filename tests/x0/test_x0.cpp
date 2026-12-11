@@ -3571,6 +3571,37 @@ static void t_bridge_nonrecursive_mu()
     b.snapcbs.push_back({Mod::x0, [](const Snap &) {}, 0, false});
     check(b.cb_size(b.snapcbs) == 2 && &b.cb_at(b.snapcbs, 0) == &first,
           "Bridge callback growth keeps earlier entries in place");
+    // Producers, snapshot callbacks and consumers run with mu released; each re-enters Bridge::mu via cb_size.
+    Bridge r;
+    bool prodRan = false, snapRan = false, consRan = false;
+    r.own.push_back({Mod::x0, "probe", [&]() -> std::string {
+                         (void)r.cb_size(r.snapcbs);
+                         prodRan = true;
+                         return "v";
+                     }});
+    r.snapcbs.push_back({Mod::x0,
+                         [&](const Snap &) {
+                             (void)r.cb_size(r.snapcbs);
+                             snapRan = true;
+                         },
+                         0, false});
+    r.cons.push_back({Mod::x0, "K", [&](std::string_view, const Snap &) {
+                          (void)r.cb_size(r.cons);
+                          consRan = true;
+                      }});
+    bool ch = false;
+    r.take_in_view(0, "{\"v\":2,\"sid\":\"x1p\",\"t\":5.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:c,v1,b1,Medium,n1\"}",
+                   10.0, ch);
+    r.vw[0].pending = false;
+    r.take_in_view(0,
+                   "{\"v\":2,\"sid\":\"x1p\",\"t\":5.0,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"#H:c,v1,b1,Medium,n1#K:it1\"}",
+                   12.0, ch);
+    r.run_producers();
+    r.run_producers_p0();
+    r.dispatch_view(0);
+    check(prodRan, "Bridge run_producers runs the producer, which re-enters mu");
+    check(snapRan, "Bridge dispatch_view runs the snap callback, which re-enters mu");
+    check(consRan, "Bridge dispatch_view runs the consumer, which re-enters mu");
 }
 
 int main(int argc, char **argv)

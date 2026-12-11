@@ -1276,7 +1276,7 @@ X0_MODULE(world)
         w->frame();
     });
     x0::every(x0::Mod::world, "worldT100", x0::Rate::t100, [w] {
-        X0_ASSERT_GAME_THREAD();
+        X0_ASSERT_GAME_THREAD_AT("world.t100");
         const bool portOn = x0::port(x0::Mod::world);
         g_anomSyncOn.store(portOn && F_anomsync.i() == 1, std::memory_order_relaxed);
         if (!portOn)

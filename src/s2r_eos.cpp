@@ -757,6 +757,7 @@ struct Link::Impl
     std::map<std::string, EosPeerSnap> snap_cache;
 
     uint64_t tx_pkts = 0, tx_bytes = 0, rx_pkts = 0, rx_bytes = 0, send_err = 0, q_full_warns = 0, foreign_drop = 0;
+    uint64_t oversize_drop = 0;
     EOS_EResult last_err = EOS_EResult::EOS_Success;
     s2r::sock::WarnThrottle warn_throttle{5.0};
 
@@ -1711,11 +1712,14 @@ struct Link::Impl
                 if (r == SOCKET_ERROR)
                 {
                     if (WSAGetLastError() == WSAEMSGSIZE)
+                    {
+                        ++oversize_drop;
                         continue;
+                    }
                     break;
                 }
-                // Accept only datagrams sent from the net relay port; the check is skipped while that port is unset.
-                if (rp > 0 && (from.sin_addr.s_addr != dst.sin_addr.s_addr || from.sin_port != dst.sin_port))
+                // Accept only datagrams from the relay endpoint (loopback:relay_port). An unset relay port drops all.
+                if (rp <= 0 || from.sin_addr.s_addr != dst.sin_addr.s_addr || from.sin_port != dst.sin_port)
                 {
                     ++foreign_drop;
                     continue;
@@ -2342,11 +2346,13 @@ std::string Link::status() const
 {
     std::lock_guard<std::mutex> g(p_->state_mu);
     return fmt(
-        "eos %s puid=%s code=%s lobby=%s peer=%s members=%zu socks=%zu port=%d tx=%llu rx=%llu err=%llu foreign=%llu",
+        "eos %s puid=%s code=%s lobby=%s peer=%s members=%zu socks=%zu port=%d tx=%llu rx=%llu err=%llu foreign=%llu "
+        "oversize=%llu",
         state_name(state()), p_->self_puid_str.c_str(), p_->join_code_str.c_str(), p_->lobby_str.c_str(),
         p_->primary_peer.c_str(), p_->cur_mem.size(), p_->socks.size(), p_->main_port,
         static_cast<unsigned long long>(p_->tx_pkts), static_cast<unsigned long long>(p_->rx_pkts),
-        static_cast<unsigned long long>(p_->send_err), static_cast<unsigned long long>(p_->foreign_drop));
+        static_cast<unsigned long long>(p_->send_err), static_cast<unsigned long long>(p_->foreign_drop),
+        static_cast<unsigned long long>(p_->oversize_drop));
 }
 
 } // namespace s2r::eos

@@ -8,6 +8,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cassert>
+#include <cctype>
+#include <mutex>
+#include <unordered_map>
+#include "s2x_hot_reg.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -137,6 +141,52 @@ bool off_game_thread()
     return g_gameThread != 0 && GetCurrentThreadId() != g_gameThread;
 }
 } // namespace in
+namespace
+{
+// Log reports and asserts are throttled per site: one per cooldown window, bounded site count.
+constexpr size_t kGtAssertMaxSites = 64;
+constexpr double kGtAssertCooldownS = 10.0;
+std::mutex g_gtAssertMu;
+std::unordered_map<std::string, double> g_gtAssertLast;
+
+void gt_assert_clear()
+{
+    std::lock_guard<std::mutex> g(g_gtAssertMu);
+    g_gtAssertLast.clear();
+}
+
+// Log-safe site token: no spaces or quotes, bounded length.
+std::string gt_assert_site(const char *site)
+{
+    std::string s = site ? site : "?";
+    if (s.size() > 64)
+        s.resize(64);
+    for (char &c : s)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '.')
+            c = '_';
+    return s;
+}
+
+bool gt_assert_should_report(const std::string &site)
+{
+    [[maybe_unused]] static const bool hooked = (hot::on_shutdown(gt_assert_clear), true);
+    std::lock_guard<std::mutex> g(g_gtAssertMu);
+    const double t = now();
+    auto it = g_gtAssertLast.find(site);
+    if (it == g_gtAssertLast.end())
+    {
+        if (g_gtAssertLast.size() >= kGtAssertMaxSites)
+            return false;
+        g_gtAssertLast.emplace(site, t);
+        return true;
+    }
+    if (t - it->second < kGtAssertCooldownS)
+        return false;
+    it->second = t;
+    return true;
+}
+} // namespace
+
 void assert_game_thread(const char *site)
 {
     const DWORD gt = g_gameThread;
@@ -145,20 +195,18 @@ void assert_game_thread(const char *site)
     const DWORD tid = GetCurrentThreadId();
     if (tid == gt)
         return;
-    const char *where = site ? site : "?";
+    const std::string where = gt_assert_site(site);
     if (in::GtAssertFn fn = g_gtAssertFn.load(std::memory_order_acquire))
     {
-        fn(where, tid, gt);
+        fn(where.c_str(), tid, gt);
         return;
     }
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-    {
-        char b[192];
-        std::snprintf(b, sizeof b, "sched.gt_assert site=%s tid=%lu gt=%lu", where, (unsigned long)tid,
-                      (unsigned long)gt);
-        log(LogLevel::Error, b);
-    }
+    if (!gt_assert_should_report(where))
+        return;
+    char b[192];
+    std::snprintf(b, sizeof b, "sched.gt_assert site=%s tid=%lu gt=%lu", where.c_str(), (unsigned long)tid,
+                  (unsigned long)gt);
+    log(LogLevel::Error, b);
 #if !defined(NDEBUG) || defined(NOLA_GT_ASSERT_FATAL)
     assert(false);
 #endif

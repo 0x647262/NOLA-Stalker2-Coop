@@ -63,6 +63,8 @@ bool on_game_thread();
 // is known.
 void assert_game_thread(const char *site);
 #define X0_ASSERT_GAME_THREAD() ::x0::assert_game_thread(__func__)
+// Lambdas report __func__ as "operator()", so they pass an explicit site token.
+#define X0_ASSERT_GAME_THREAD_AT(site) ::x0::assert_game_thread(site)
 const std::string &role();
 bool is_host();
 bool is_client();

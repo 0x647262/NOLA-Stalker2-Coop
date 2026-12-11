@@ -2594,6 +2594,7 @@ auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void
 auto host_api_bin(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA,
                   std::string &bin_out) -> std::string
 {
+    X0_ASSERT_GAME_THREAD();
     (void)rz;
     bin_out.clear();
     if (mode != 1)

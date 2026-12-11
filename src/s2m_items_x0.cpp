@@ -1994,7 +1994,7 @@ X0_MODULE(items)
             s2m_items::frameTick();
     });
     x0::every(x0::Mod::items, "itemsT100", x0::Rate::t100, [] {
-        X0_ASSERT_GAME_THREAD();
+        X0_ASSERT_GAME_THREAD_AT("items.t100");
         if (on())
             s2m_items::tick100();
     });
