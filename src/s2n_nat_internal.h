@@ -483,6 +483,9 @@ auto prop_bool(UObject *o, const wchar_t *n, bool def) -> bool;
 auto loc_of(UObject *a, double &x, double &y, double &z) -> bool;
 auto alive_of(UObject *a) -> bool;
 auto pooled(double x, double y) -> bool;
+auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string &mcls, double mx, double my, double mz,
+                   double now) -> void;
+auto tk_probe_disarm(const char *role) -> void;
 struct WRef
 {
     UObject *raw = nullptr;

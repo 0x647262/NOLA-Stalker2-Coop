@@ -2532,11 +2532,48 @@ inline double tgt_resync_gap(bool moving, bool action)
     return (moving || action) ? kTgtResyncActive : kTgtResyncIdle;
 }
 
-// Forearm telemetry: the larger of the two forearm-bone deltas is the one that decides whether a
-// bullet aimed at the visual arm can still find the proxy's physics capsule.
-inline double tgt_fa_cm(double dl, double dr)
+// Per-bone drift between the proxy and the puppet: one entry per sampled bone, in cm apart.
+struct BoneDelta
 {
-    return std::max(dl, dr);
+    std::string name;
+    double cm = 0.0;
+};
+
+struct BoneDiffSummary
+{
+    int n = 0;
+    double p95Cm = 0.0;
+    double maxCm = 0.0;
+    std::string top; // up to topK worst bones: "jnt_r_fore_arm:18.2,jnt_r_hand:14.1"
+};
+
+// Worst-first order (ties by name) keeps the summary deterministic. p95 is the value at index
+// floor(0.05*(n-1)) of that descending order: the worst bone for n <= 20, the fifth worst for n = 100.
+inline BoneDiffSummary summarize_bone_deltas(std::vector<BoneDelta> deltas, int topK = 3)
+{
+    BoneDiffSummary s;
+    if (deltas.empty())
+    {
+        s.top = "-";
+        return s;
+    }
+    std::sort(deltas.begin(), deltas.end(),
+              [](const BoneDelta &a, const BoneDelta &b) { return a.cm != b.cm ? a.cm > b.cm : a.name < b.name; });
+    s.n = (int)deltas.size();
+    s.maxCm = deltas[0].cm;
+    s.p95Cm = deltas[(size_t)std::floor(0.05 * (double)(deltas.size() - 1))].cm;
+    const size_t k = std::min(deltas.size(), (size_t)std::max(topK, 0));
+    for (size_t i = 0; i < k; i++)
+    {
+        char num[32];
+        std::snprintf(num, sizeof num, "%.1f", deltas[i].cm);
+        if (i)
+            s.top += ',';
+        s.top += deltas[i].name + ':' + num;
+    }
+    if (s.top.empty())
+        s.top = "-";
+    return s;
 }
 
 // One overlay slot the puppet is currently driving (detector pose, rifle-stance blend, a mod's

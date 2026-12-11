@@ -262,6 +262,18 @@ bool VAL(Obj o);
 bool PART(const char *tag, std::string &out);
 bool PARTV(const char *tag, std::string &out, int v);
 std::string vTok(int v);
+struct GFindDiag
+{
+    int nCls = 0, nMeshRej = 0, nDistRej = 0, nAmbig = 0;
+    double bestDist = -1.0;
+    std::string bestRej, bestMesh;
+};
+struct DropBindDiag
+{
+    int nCand = 0, nBefore = 0, nDistRej = 0, nMeshRej = 0;
+    double bestDist = -1.0;
+    std::string bestMesh;
+};
 struct Taken
 {
     bool loaded = false;

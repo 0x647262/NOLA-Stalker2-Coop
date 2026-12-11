@@ -21,6 +21,8 @@
 #include "s2m_session.h"
 #include "s2x.h"
 
+using nola::lf_q;
+
 namespace
 {
 uint8_t *exe()
@@ -152,6 +154,8 @@ struct St
     int32_t tipLastUid = 0;
     bool tipHadKeep = false;
     x0::TextKeep tipTitleKeep{};
+    std::string tipLastStage;
+    bool mapAny = false; // PDA or world-map page open at the last tooltip poll; read by the remove log
 };
 St g;
 const double kSaveHold = 2.0;
@@ -1350,6 +1354,7 @@ void reset_tip_cache()
     g.tipLastMarker = 0;
     g.tipLastUid = 0;
     g.tipHadKeep = false;
+    g.tipLastStage.clear();
 }
 
 // The map page can be opened directly with [M], where IsUsingPDA on the character stays false while
@@ -1389,45 +1394,57 @@ void tick_tooltip(uint64_t m, double now)
         pdaOpen = false;
     x0::Ref page = wm_page(now);
     const bool pageOpen = page.valid() && x0::call_b(page, L"IsVisible", false);
+    g.mapAny = pdaOpen || pageOpen;
     if (!pdaOpen && !pageOpen)
     {
         reset_tip_cache();
         return;
     }
-    auto note = [&](int tip, uint64_t hoverAddr, int nc, int32_t uid) {
-        if (!(now - g.tipDiagAt >= 5.0 || (hoverAddr && hoverAddr != g.tipLastHover)))
+    x0::Ref tooltip, wm, hover, titleTb, subTb;
+    int nc = 0, nTb = 0;
+    int32_t uid = 0;
+    bool tipVis = false;
+    // Throttled per stage: a stage change or a new hover logs at once, a steady stage every 5 s.
+    auto note = [&](const char *stage) {
+        const uint64_t hoverAddr = hover.valid() ? hover.address() : 0;
+        if (stage == g.tipLastStage && hoverAddr == g.tipLastHover && now - g.tipDiagAt < 5.0)
             return;
         g.tipDiagAt = now;
         g.tipLastHover = hoverAddr;
-        x0::logf(x0::LogLevel::Debug, "pcompass.tip_diag pda=%d page=%d tip=%d hover=%d cands=%d uid=0x%x",
-                 pdaOpen ? 1 : 0, pageOpen ? 1 : 0, tip, hoverAddr ? 1 : 0, nc, static_cast<uint32_t>(uid));
+        g.tipLastStage = stage;
+        x0::logf(x0::LogLevel::Debug,
+                 "pcompass.tip_diag stage=%s pda=%d page=%d tip=%d hover_cls=%s cands=%d uid=0x%x t_ok=%d s_ok=%d "
+                 "set=%d",
+                 stage, pdaOpen ? 1 : 0, pageOpen ? 1 : 0, tipVis ? 1 : 0,
+                 lf_q(hover.valid() ? x0::class_name(hover) : std::string("-")).c_str(), nc, static_cast<uint32_t>(uid),
+                 titleTb.valid() ? 1 : 0, subTb.valid() ? 1 : 0, nTb);
     };
-    x0::Ref tooltip;
-    if (!page.valid() || !x0::prop<x0::Ref>(page, "WorldMapTooltip", tooltip) || !tooltip.valid() ||
-        !x0::call_b(tooltip, L"IsVisible", false))
+    if (page.valid() && x0::prop<x0::Ref>(page, "WorldMapTooltip", tooltip) && tooltip.valid())
+        tipVis = x0::call_b(tooltip, L"IsVisible", false);
+    if (!tipVis)
     {
-        note(0, 0, 0, 0);
+        note("no_tip");
         reset_tip_cache();
         return;
     }
-    x0::Ref wm, hover;
     if (x0::prop<x0::Ref>(page, "WorldMap", wm) && wm.valid())
         x0::prop<x0::Ref>(wm, "CurrHoverMarker", hover);
     if (!hover.valid())
         x0::prop<x0::Ref>(page, "CachedHoveredMarker", hover);
     if (!hover.valid())
     {
-        note(1, 0, 0, 0);
+        note("no_hover");
         reset_tip_cache();
         return;
     }
     SynTipCand cands[pcomp::kViews * 3]{};
-    int nc = collect_syn_cands_seh(m, cands, pcomp::kViews * 3);
-    int32_t uid = nc > 0 ? match_hover_marker_seh(reinterpret_cast<const uint8_t *>(hover.get()), cands, nc) : 0;
-    note(1, hover.address(), nc, uid);
+    nc = collect_syn_cands_seh(m, cands, pcomp::kViews * 3);
+    uid = nc > 0 ? match_hover_marker_seh(reinterpret_cast<const uint8_t *>(hover.get()), cands, nc) : 0;
     if (!uid)
+    {
+        note("no_uid");
         return;
-    x0::Ref titleTb, subTb;
+    }
     x0::prop<x0::Ref>(tooltip, "TitleText", titleTb);
     x0::prop<x0::Ref>(tooltip, "SubTitleText", subTb);
     x0::TextKeep curKeep{};
@@ -1435,7 +1452,10 @@ void tick_tooltip(uint64_t m, double now)
     bool textChanged = !hasKeep || !g.tipHadKeep || curKeep.n != g.tipTitleKeep.n ||
                        std::memcmp(curKeep.b, g.tipTitleKeep.b, static_cast<size_t>(curKeep.n)) != 0;
     if (hover.address() == g.tipLastMarker && uid == g.tipLastUid && !textChanged)
+    {
+        note("cached");
         return;
+    }
     int v = mark_view_at(uid);
     if (v < 0)
         v = pcomp::map_view_of(uid);
@@ -1445,9 +1465,16 @@ void tick_tooltip(uint64_t m, double now)
     if (label.empty())
         label = "Co-op Partner";
     if (titleTb.valid())
+    {
         x0::text_set(titleTb, label);
+        nTb++;
+    }
     if (subTb.valid())
+    {
         x0::text_set(subTb, pcomp::is_wp_synthetic(static_cast<uint32_t>(uid)) ? "Co-op Waypoint" : "Co-op Partner");
+        nTb++;
+    }
+    note(nTb ? "applied" : "no_tb");
     g.tipLastMarker = hover.address();
     g.tipLastUid = uid;
     g.tipHadKeep = titleTb.valid() && x0::text_keep(titleTb, g.tipTitleKeep);
@@ -1603,8 +1630,8 @@ void tick()
                         vp = {};
                         vp.parity = keepParity;
                     }
-                    x0::logf("pcompass.remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid),
-                             on ? "peer_gone" : "flag_off");
+                    x0::logf("pcompass.remove view=%d uid=0x%x why=%s map_open=%d", op.view, static_cast<uint32_t>(uid),
+                             on ? "peer_gone" : "flag_off", g.mapAny ? 1 : 0);
                     n = find_recs(m, recs, firstUid, mark);
                     if (n < 0)
                     {
@@ -1668,6 +1695,8 @@ void tick()
                     vp.needRecreate = false;
                     vp.rebucketPend = false;
                     vp.cell = pcomp::cell(pos[op.view][0], pos[op.view][1]);
+                    x0::logf(x0::LogLevel::Debug, "pcompass.add view=%d uid=0x%x map_open=%d cell=%u", op.view,
+                             static_cast<uint32_t>(uid), g.mapAny ? 1 : 0, vp.cell);
                     x0::logf("pcompass.create view=%d uid=0x%x mark=%u state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
                              "cell=%u",
                              op.view, static_cast<uint32_t>(uid), static_cast<unsigned>(mark), st0, st1,

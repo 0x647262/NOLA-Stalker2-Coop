@@ -780,9 +780,10 @@ void tgt_crouch(Body &T, bool want, double now)
     }
 }
 
-// Bone-level proof that the proxy's hit bodies track the pose the shooter sees: samples head, hand and
-// thigh sockets on both meshes and reports the distance between them. A large delta means the proxy is
-// not being posed by the mirrored clip, so its PhysicsAsset bodies sit somewhere the bullets are not.
+// Bone-level proof that the proxy's skeleton tracks the pose the shooter sees: every bone the proxy and the
+// puppet share is sampled on both meshes and the distance recorded. The summary gives the spread across the
+// whole skeleton (p95, worst, top offenders), the root offset, and the overlay clips the proxy is driven by,
+// so a friendly-fire miss shows which bones lagged and under which animation.
 void tgt_bones(Body &T, Body &P, double now)
 {
     if (FL("tgtbones", 1) != 1 || now < T.tgtBoneAt)
@@ -793,26 +794,50 @@ void tgt_bones(Body &T, Body &P, double now)
     Ref tm = pref(T.pawn, "Mesh"), pm = pref(P.pawn, "Mesh");
     if (!(valid(tm) && valid(pm)))
         return;
-    const char *bones[] = {"jnt_head", "jnt_l_hand", "jnt_l_thigh"};
-    double d[3] = {};
-    for (int i = 0; i < 3; i++)
+    const uint64_t ep = x0::local_world_epoch();
+    if ((uintptr_t)tm.address() != T.tgtBoneTm || (uintptr_t)pm.address() != T.tgtBonePm || ep != T.tgtBoneEp)
     {
-        Vec3 a, b;
-        if (!(rd_sock(tm, bones[i], a) && rd_sock(pm, bones[i], b)))
-            return;
-        d[i] = rd_dist(a, b);
+        T.tgtBoneNames.clear();
+        Call cn(tm, L"GetNumBones");
+        const int nb = cn.run() ? std::min((int)cn.ri(), 1024) : 0;
+        for (int i = 0; i < nb; i++)
+        {
+            Call c(tm, L"GetBoneName");
+            c.i(L"BoneIndex", i);
+            if (c.run())
+            {
+                std::string nm = c.rn();
+                if (!nm.empty() && nm != "None")
+                    T.tgtBoneNames.push_back(std::move(nm));
+            }
+        }
+        T.tgtBoneTm = (uintptr_t)tm.address();
+        T.tgtBonePm = (uintptr_t)pm.address();
+        T.tgtBoneEp = ep;
     }
-    // The forearm capsules are what a shot aimed at the visual arm is expected to hit; report both
-    // sides so a friendly-fire miss proves whether the proxy's arm bones followed the pose.
-    double faL = -1, faR = -1;
-    Vec3 la, lb, ra, rb;
-    if (rd_sock(tm, "jnt_l_fore_arm", la) && rd_sock(pm, "jnt_l_fore_arm", lb))
-        faL = rd_dist(la, lb);
-    if (rd_sock(tm, "jnt_r_fore_arm", ra) && rd_sock(pm, "jnt_r_fore_arm", rb))
-        faR = rd_dist(ra, rb);
-    const double fa = (faL < 0 && faR < 0) ? -1.0 : lg::tgt_fa_cm(faL, faR);
-    LOG(fmt("body.target_bones d_head_cm=%.1f d_hand_cm=%.1f d_thigh_cm=%.1f d_fa_cm=%.1f pose=%d clip=%s", d[0], d[1],
-            d[2], fa, T.tgtPoseOk ? 1 : 0, lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str()));
+    std::vector<lg::BoneDelta> deltas;
+    deltas.reserve(T.tgtBoneNames.size());
+    for (const std::string &b : T.tgtBoneNames)
+    {
+        Vec3 a, q;
+        if (rd_sock(tm, b.c_str(), a) && rd_sock(pm, b.c_str(), q))
+            deltas.push_back({b, rd_dist(a, q)});
+    }
+    Vec3 ta, pa;
+    const double dRoot = (loc(T.pawn, ta) && loc(P.pawn, pa)) ? rd_dist(ta, pa) : -1.0;
+    std::string ov;
+    for (const auto &kv : P.pm.ov)
+    {
+        if (!ov.empty())
+            ov += ',';
+        ov += kv.first + ':' + lg::leaf_of(kv.second.key, '/');
+    }
+    if (ov.empty())
+        ov = "-";
+    const lg::BoneDiffSummary sum = lg::summarize_bone_deltas(std::move(deltas), 3);
+    LOG(fmt("body.target_bones n=%d d_root_cm=%.1f p95_cm=%.1f max_cm=%.1f top=%s pose=%d clip=%s ov=%s", sum.n, dRoot,
+            sum.p95Cm, sum.maxCm, lf_quote(sum.top).c_str(), T.tgtPoseOk ? 1 : 0,
+            lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str(), lf_quote(ov).c_str()));
 }
 
 void tgt_tick()

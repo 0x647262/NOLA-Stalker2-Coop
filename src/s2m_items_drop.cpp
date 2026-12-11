@@ -1259,14 +1259,23 @@ void dropGone(Obj pw, double now)
         D.loc.erase(D.loc.begin() + (long)i);
     }
 }
-bool dropBind(DLoc &L)
+bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
 {
     Drop &D = S().drop;
     Obj found = 0;
     double bd = 0;
     bool foundMesh = false;
     auto bpIt = D.s2bp.find(L.sid);
-    for (Obj o : dropActors())
+    const std::vector<Obj> actors = dropActors();
+    if (diag)
+        diag->nCand = (int)actors.size();
+    auto rej = [&](double d, const std::string &m) {
+        if (!diag || (diag->bestDist >= 0 && d >= diag->bestDist))
+            return;
+        diag->bestDist = d;
+        diag->bestMesh = m;
+    };
+    for (Obj o : actors)
     {
         if (!VAL(o) || dropHas(o) || D.done.count(o))
             continue;
@@ -1277,10 +1286,21 @@ bool dropBind(DLoc &L)
         if (!dFar(o, q))
             continue;
         if (L.before.count(dKey(o)))
+        {
+            if (diag)
+                ++diag->nBefore;
             continue;
+        }
         double d = std::sqrt(sq(q.x - L.p.x) + sq(q.y - L.p.y));
         if (d > 250)
+        {
+            if (diag)
+            {
+                ++diag->nDistRej;
+                rej(d, meshOf(o));
+            }
             continue;
+        }
         std::string gotMesh = meshOf(o);
         const bool knownWant = !L.mesh.empty();
         const bool knownGot = !gotMesh.empty() && gotMesh != "?";
@@ -1289,7 +1309,14 @@ bool dropBind(DLoc &L)
         // consumable drop, leaving the wrong item retired/duplicated), so only mesh strings that
         // agree -- or a side without a mesh to compare -- may bind.
         if (knownWant && knownGot && gotMesh != L.mesh)
+        {
+            if (diag)
+            {
+                ++diag->nMeshRej;
+                rej(d, gotMesh);
+            }
             continue;
+        }
         bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
         bool mMatch = bpMatch || (knownWant && gotMesh == L.mesh);
         if (found)
@@ -1813,14 +1840,20 @@ void dropSync(Obj pw, double now)
             L.nextT = now;
             D.nSpawn += 1;
         }
-        if (dropBind(L))
+        DropBindDiag diag;
+        const bool timedOut = now - L.spawnT > 5;
+        if (dropBind(L, timedOut ? &diag : nullptr))
             continue;
-        if (now - L.spawnT > 5)
+        if (timedOut)
         {
             L.wait = false;
             L.tries += 1;
             L.nextT = now + 2;
-            LOGW(sf("drop.spawn_timeout ok=0 id=%s wait_s=5 try=%d", L.id.c_str(), L.tries));
+            LOGW(sf("drop.spawn_timeout ok=0 id=%s wait_s=5 try=%d sid=%s want_mesh=%s n_cand=%d before=%d dist_rej=%d "
+                    "mesh_rej=%d best_d=%.0f best_mesh=%s",
+                    L.id.c_str(), L.tries, lf_q(L.sid).c_str(), lf_q(L.mesh.empty() ? "-" : L.mesh).c_str(), diag.nCand,
+                    diag.nBefore, diag.nDistRej, diag.nMeshRej, diag.bestDist,
+                    lf_q(diag.bestMesh.empty() ? "-" : diag.bestMesh).c_str()));
             if (L.tries >= 3)
             {
                 D.fail[L.id] = now + 30;

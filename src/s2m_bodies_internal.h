@@ -194,6 +194,9 @@ struct Body
     };
     std::map<std::string, TgtOv> tgtOv;
     double tgtPosePosAt = 0, tgtBoneAt = 0;
+    std::vector<std::string> tgtBoneNames; // proxy skeleton names, rebuilt when the meshes or world change
+    uintptr_t tgtBoneTm = 0, tgtBonePm = 0;
+    uint64_t tgtBoneEp = 0;
     std::vector<uint64_t> tgtHbFor;
     std::optional<double> spawnAt;
     bool hasBefore = false;

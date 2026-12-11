@@ -3470,6 +3470,7 @@ auto release_all(const char *why, double now) -> void
     thr_clear_all();
     bown_clear();
     K.E.clear();
+    tk_probe_disarm("client");
     g_eqGate.clear();
     story_hold_clear();
     mark_cp_nw_dirty();
@@ -6238,6 +6239,46 @@ auto pl_resolve() -> void
     }
 }
 
+auto tk_is_burer_or_polter(const std::string &s) -> bool
+{
+    std::string l = s;
+    for (char &ch : l)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return l.find("burer") != std::string::npos || l.find("poltergeist") != std::string::npos;
+}
+// Client side of the TK probe: same rows as the host, sourced from mutant-flagged K.E entries near the pawn.
+auto tk_client_probe(UObject *me, double now) -> void
+{
+    static double at = -100;
+    if (now - at < 0.5)
+        return;
+    at = now;
+    double mx = 0, my = 0, mz = 0;
+    if (!me || !loc_of(me, mx, my, mz))
+    {
+        tk_probe_disarm("client");
+        return;
+    }
+    for (auto &[uid, e] : K.E)
+    {
+        if (e.st != LIVE || !e.h.mut())
+            continue;
+        UObject *a = e.body.get();
+        double x = 0, y = 0, z = 0;
+        if (!a || !loc_of(a, x, y, z))
+            continue;
+        if (std::hypot(x - mx, y - my) > 6000.0 || std::fabs(z - mz) > 3000.0)
+            continue;
+        UClass *c = a->GetClassPrivate();
+        std::string cls = c ? w2u(c->GetName()) : std::string();
+        if (!tk_is_burer_or_polter(cls))
+            continue;
+        tk_probe_step("client", a, uid, cls, x, y, z, now);
+        return;
+    }
+    tk_probe_disarm("client");
+}
+
 auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA, uint64_t pupA, uint64_t tgtA,
                 int busy, int via) -> bool
 {
@@ -6446,6 +6487,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
     sec_add(T_PARSE, tp);
     pend_fast_scan(now, me, pup, tgt);
     pend_orph_sweep(now, me, pup, tgt);
+    tk_client_probe(me, now);
     bool waits = K.pending;
     for (auto &[k, e] : K.E)
         if (e.st == NONE || e.st == PEND)

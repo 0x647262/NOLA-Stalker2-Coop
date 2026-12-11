@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -877,6 +878,9 @@ struct Scene
     int retryTries = 0;
     double retryAt = 0;
     bool gaveUp = false;
+    std::string vidSnap; // Debug-only: last live-widget candidate list, logged on change
+    double vidProbeAt = 0;
+    int vidDiscSeq = -1; // hSeq the one-shot class-name scan ran for
 } g_sc;
 
 bool scene_following()
@@ -889,17 +893,65 @@ bool scene_following()
 // creates the `/Game/GameLite/FPS_Game/UI/Video/W_PlayVideo` widget blueprint. The player drops the
 // cinematic lock within a few hundred milliseconds of starting, so its live widget is the only
 // trustworthy "video still playing" signal.
-bool video_widget_live()
+// snapOut/cntOut are Debug-only: when set, every candidate is listed with its viewport and visible flags
+// and the result is computed over all of them, so a missed or stuck lock shows which class was seen.
+bool video_widget_live(std::string *snapOut = nullptr, int *cntOut = nullptr)
 {
     static const wchar_t *const kCls[] = {L"W_PlayVideo_C", L"PlayVideoWidget", L"VideoWidget"};
+    bool on = false;
     for (const x0::Ref &w : x0::all_of_any(kCls, 3, 0.2))
     {
         const bool vp = x0::call_b(w, L"IsInViewport", false);
         const bool vis = x0::call_b(w, L"IsVisible", false);
-        if (solo::video_widget_on(vp, vis))
-            return true;
+        const bool hit = solo::video_widget_on(vp, vis);
+        if (!snapOut)
+        {
+            if (hit)
+                return true;
+            continue;
+        }
+        if (cntOut)
+            ++*cntOut;
+        if (!snapOut->empty())
+            *snapOut += ',';
+        *snapOut += x0::class_name(w) + (vp ? ":1" : ":0") + (vis ? "/1" : "/0");
+        on = on || hit;
     }
-    return false;
+    return on;
+}
+
+// Debug-only probe trace: logs the candidates whenever they change (or every 2 s). With no candidate at all,
+// it runs one class-name scan per scene so a renamed video widget shows up in the log.
+void video_probe_log(double now, bool on, const std::string &snap, int cnt)
+{
+    if (snap != g_sc.vidSnap || now - g_sc.vidProbeAt >= 2.0)
+    {
+        x0::logf(x0::LogLevel::Debug, "solo.vid_probe seq=%d on=%d cands=%d snap=%s", g_sc.hSeq, on ? 1 : 0, cnt,
+                 lf_q(snap).c_str());
+        g_sc.vidSnap = snap;
+        g_sc.vidProbeAt = now;
+    }
+    if (cnt != 0 || g_sc.vidDiscSeq == g_sc.hSeq || now - g_sc.hst.at < 1.0)
+        return;
+    g_sc.vidDiscSeq = g_sc.hSeq;
+    std::string names;
+    int n = 0;
+    for (const x0::Ref &w : x0::all_of(L"UserWidget", 0.0))
+    {
+        std::string c = x0::class_name(w);
+        std::string lc = c;
+        std::transform(lc.begin(), lc.end(), lc.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+        if (lc.find("video") == std::string::npos && lc.find("movie") == std::string::npos &&
+            lc.find("bink") == std::string::npos && lc.find("cutscene") == std::string::npos)
+            continue;
+        if (n == 12)
+            break;
+        if (n)
+            names += ',';
+        names += c;
+        n++;
+    }
+    x0::logf(x0::LogLevel::Debug, "solo.vid_discover seq=%d matches=%d names=%s", g_sc.hSeq, n, lf_q(names).c_str());
 }
 
 std::wstring scene_active_low()
@@ -987,6 +1039,9 @@ void scene_end(const char *why)
     g_sc.at = 0;
     g_sc.sawOpen = false;
     g_sc.vid = false;
+    g_sc.vidSnap.clear();
+    g_sc.vidProbeAt = 0;
+    g_sc.vidDiscSeq = -1;
     AcquireSRWLockExclusive(&g_mlk);
     g_scAllow.clear();
     g_scAllowQuest.clear();
@@ -1036,7 +1091,13 @@ void scene_tick()
         cfg.cap = SOLO_FD("qscenecap", 600);
         cfg.viewChange = SOLO_FI("qsceneview", 1) == 1;
         cfg.minOpen = g_sc.hst.vid ? 2.0 : 0.0; // a video needs a startup window before a close is accepted
-        const bool vOn = g_sc.hst.vid && g_sc.hst.st != solo::scClosed && video_widget_live();
+        const bool probe = g_sc.hst.vid && g_sc.hst.st != solo::scClosed;
+        const bool dbg = probe && x0::log_enabled(x0::LogLevel::Debug);
+        std::string vidSnap;
+        int vidCnt = 0;
+        const bool vOn = probe && video_widget_live(dbg ? &vidSnap : nullptr, dbg ? &vidCnt : nullptr);
+        if (dbg)
+            video_probe_log(now, vOn, vidSnap, vidCnt);
         const solo::SceneHostEv he =
             solo::scene_host_step(g_sc.hst, solo::SceneHostTick{now, shown, view, cine, vOn}, cfg);
         if (he == solo::SceneHostEv::timeout)

@@ -2125,6 +2125,13 @@ int main()
                     l.find("act=purge_cache") != std::string::npos)
                     purge = true;
             check(purge, "cdc-recv: the purge is logged");
+            bool wantLogged = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.cdc_recv ok=0") != std::string::npos &&
+                    l.find("base_cid=" + cidStale) != std::string::npos &&
+                    l.find("want_cid=" + cidOld) != std::string::npos)
+                    wantLogged = true;
+            check(wantLogged, "cdc-recv: the purge line names the cached base and the base the package wants");
         }
 
         raw_write_atomic(bridge / "wp_raw_cache.bin",
@@ -2137,6 +2144,16 @@ int main()
             s2m_vault::client_take_raw_world(pkgHit, hguidOut, cidOut, hs, kh, apOut, hasPos, pos, outRaw, err);
         const std::string rawNewStr(reinterpret_cast<const char *>(rawNew.data()), rawNew.size());
         check(okBase && outRaw == rawNewStr, "cdc-recv: decoding against the matching base reconstructs the raw save");
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            bool applied = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.cdc_recv ok=1") != std::string::npos &&
+                    l.find("base_cid=" + cidOld) != std::string::npos &&
+                    l.find("want_cid=" + cidOld) != std::string::npos && l.find("act=apply") != std::string::npos)
+                    applied = true;
+            check(applied, "cdc-recv: the applied decode logs the matching base and want CIDs");
+        }
         check(s2m_vault::client_cdc_base_hguid() == cidNew,
               "cdc-recv: the received save becomes the next content-id base");
     }

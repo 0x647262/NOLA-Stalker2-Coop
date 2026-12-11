@@ -16,7 +16,8 @@ namespace
 {
 struct TkEnt
 {
-    double hz = 0;
+    bool hasOrig = false;
+    double ox = 0, oy = 0, oz = 0;
     bool logged = false;
 };
 struct TkState
@@ -26,11 +27,16 @@ struct TkState
     int armed = 0;
     std::unordered_map<UObject *, TkEnt> cache;
 };
-TkState g_tk;
+TkState g_tkHost, g_tkClient;
+auto tk_state(const char *role) -> TkState &
+{
+    return std::strcmp(role, "client") == 0 ? g_tkClient : g_tkHost;
+}
 } // namespace
 auto tk_reset() -> void
 {
-    g_tk = TkState{};
+    g_tkHost = TkState{};
+    g_tkClient = TkState{};
 }
 struct MmRd
 {
@@ -2243,9 +2249,54 @@ auto tk_within(UObject *a, double mx, double my, double mz, double r) -> bool
 
 // Burer/Poltergeist telekinesis leaves no actor class or component name in the existing #NB stream,
 // so a full sync cannot be written without guessing the hierarchy. This probe only observes: while a
-// tracked mutant is within 60 m it snapshots the resting height of nearby physics actors and logs the
+// tracked mutant is within 60 m it snapshots the resting position of nearby physics actors and logs the
 // first lift/velocity/shield event per actor. It never writes an actor, never sends wire data.
+// Host and client both log through tk_probe_step so their rows share one format.
 auto tk_probe(UObject *me, double now) -> void
+{
+    static double at = -100;
+    if (now - at < 0.5)
+        return;
+    at = now;
+    UObject *mut = nullptr;
+    int mutUid = 0;
+    std::string mcls;
+    double mx = 0, my = 0, mz = 0;
+    for (auto &kv : H.sel)
+    {
+        HSel &s = kv.second;
+        UObject *o = s.r.get();
+        if (!o || s.dead || !s.mut)
+            continue;
+        std::string c = tk_class(o);
+        if (!(tk_ci_has(c, "burer") || tk_ci_has(c, "poltergeist")))
+            continue;
+        double x = 0, y = 0, z = 0;
+        if (!loc_of(o, x, y, z))
+            continue;
+        double hx = 0, hy = 0, hz = 0;
+        if (!me || !loc_of(me, hx, hy, hz))
+            break;
+        if (std::hypot(x - hx, y - hy) > 6000.0 || std::fabs(z - hz) > 3000.0)
+            continue;
+        mut = o;
+        mutUid = s.uid;
+        mcls = std::move(c);
+        mx = x;
+        my = y;
+        mz = z;
+        break;
+    }
+    if (!mut)
+    {
+        tk_probe_disarm("host");
+        return;
+    }
+    tk_probe_step("host", mut, mutUid, mcls, mx, my, mz, now);
+}
+
+auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string &mcls, double mx, double my, double mz,
+                   double now) -> void
 {
     static bool reg = false;
     if (!reg)
@@ -2253,144 +2304,122 @@ auto tk_probe(UObject *me, double now) -> void
         reg = true;
         x0::hot::on_shutdown([] { tk_reset(); });
     }
-    if (now - g_tk.at < 0.5)
+    TkState &st = tk_state(role);
+    st.armed = 1;
+    if (now - st.at < 0.5)
         return;
-    g_tk.at = now;
-    if (g_tk.n >= 25)
+    st.at = now;
+    if (st.n >= 25)
         return;
-    if (!H.sel.empty())
-    {
-        UObject *mut = nullptr;
-        std::string mcls;
-        double mx = 0, my = 0, mz = 0;
-        for (auto &kv : H.sel)
-        {
-            HSel &s = kv.second;
-            UObject *o = s.r.get();
-            if (!o || s.dead || !s.mut)
-                continue;
-            std::string c = tk_class(o);
-            if (!(tk_ci_has(c, "burer") || tk_ci_has(c, "poltergeist")))
-                continue;
-            double x = 0, y = 0, z = 0;
-            if (!loc_of(o, x, y, z))
-                continue;
-            double hx = 0, hy = 0, hz = 0;
-            if (!me || !loc_of(me, hx, hy, hz))
-                break;
-            if (std::hypot(x - hx, y - hy) > 6000.0 || std::fabs(z - hz) > 3000.0)
-                continue;
-            mut = o;
-            mcls = std::move(c);
-            mx = x;
-            my = y;
-            mz = z;
-            break;
-        }
-        if (!mut)
-        {
-            if (g_tk.armed)
-            {
-                g_tk.armed = 0;
-                g_tk.cache.clear();
-                logl(x0::LogLevel::Debug, "nat.tk_probe act=disarm");
-            }
+    const std::string mutName = tk_name(mut);
+    auto emit = [&](UObject *a, const TkEnt &e, double x, double y, double z, double spd, UObject *mesh, int pc,
+                    int sim) {
+        if (st.n >= 25)
             return;
-        }
-        g_tk.armed = 1;
-        const std::string mutName = tk_name(mut);
-        auto emit = [&](UObject *a, double dz, double spd, UObject *mesh, int pc, int sim) {
-            if (g_tk.n >= 25)
-                return;
-            ++g_tk.n;
-            char b[512];
-            snprintf(b, sizeof b, "nat.tk_probe mut=%s cls=%s name=%s mesh=%s phys_comp=%d sim=%d dz_cm=%.0f spd=%.0f",
-                     lf_q(mcls).c_str(), lf_q(tk_class(a)).c_str(), lf_q(tk_name(a)).c_str(),
-                     lf_q(tk_name(mesh)).c_str(), pc, sim, dz, spd);
-            logl(x0::LogLevel::Debug, std::string(b));
-            nola::diag::note("NAT|tk_probe|" + mutName, "probe", now, [&] { return std::string(b); });
-        };
-        auto candidate = [&](UObject *a) {
-            if (!a || g_tk.n >= 25 || !tk_within(a, mx, my, mz, 3500.0))
-                return;
-            auto &e = g_tk.cache[a];
-            if (e.logged)
-                return;
-            double x = 0, y = 0, z = 0;
-            if (!loc_of(a, x, y, z))
-                return;
-            if (e.hz == 0)
-                e.hz = z;
-            UObject *mesh = prop_obj(a, STR("Mesh"));
-            if (!mesh)
-                mesh = obj_at(a, STR("Mesh"));
-            double vx = 0, vy = 0, vz = 0;
-            double spd = 0;
-            if (mesh)
-            {
-                Call v(mesh, STR("GetPhysicsLinearVelocity"));
-                if (v.run() && v.rv(vx, vy, vz))
-                    spd = std::sqrt(vx * vx + vy * vy + vz * vz);
-            }
-            const double dz = z - e.hz;
-            if (dz < 25.0 && spd < 80.0)
-                return;
-            std::vector<UObject *> ps;
-            props_of(a, ps);
-            int pc = 0;
-            for (UObject *p : ps)
-                if (tk_ci_has(tk_class(p), "PhysicsInteractionComponent"))
-                    ++pc;
-            bool sim = false;
-            if (mesh)
-            {
-                Call sp(mesh, STR("IsSimulatingPhysics"));
-                sp.nm(STR("BoneName"), FName());
-                sim = sp.run() && sp.rb();
-            }
-            e.logged = true;
-            emit(a, dz, spd, mesh, pc, sim ? 1 : 0);
-        };
-        for (const wchar_t *cls : {L"DestructibleObject", L"ItemContainer", L"BP_StaticItemContainer_C"})
-            for (const x0::Ref &r : x0::all_of(cls, 0.5))
-                if (g_tk.n < 25)
-                    candidate(r.get());
-        for (const x0::Ref &r : x0::all_of(L"PhysicsInteractionComponent", 0.5))
-            if (g_tk.n < 25)
-                candidate(c_obj(r.get(), STR("GetOwner")));
-        for (const x0::Ref &r : x0::all_of(L"TelekineticShield", 0.5))
+        ++st.n;
+        UObject *smObj = mesh ? prop_obj(mesh, STR("StaticMesh")) : nullptr;
+        const std::string sm = smObj ? w2u(smObj->GetPathName()) : std::string("-");
+        char b[1024];
+        snprintf(b, sizeof b,
+                 "nat.tk_probe role=%s mut=%s mut_uid=%d cls=%s name=%s sm=%s phys_comp=%d sim=%d orig=%.0f,%.0f,%.0f "
+                 "cur=%.0f,%.0f,%.0f dz_cm=%.0f spd=%.0f",
+                 lf_q(role).c_str(), lf_q(mcls).c_str(), mutUid, lf_q(tk_class(a)).c_str(), lf_q(tk_name(a)).c_str(),
+                 lf_q(sm).c_str(), pc, sim, e.ox, e.oy, e.oz, x, y, z, z - e.oz, spd);
+        logl(x0::LogLevel::Debug, std::string(b));
+        nola::diag::note("NAT|tk_probe|" + std::string(role) + "|" + mutName, "probe", now,
+                         [&] { return std::string(b); });
+    };
+    auto seen = [](TkEnt &e, double x, double y, double z) {
+        if (e.hasOrig)
+            return;
+        e.hasOrig = true;
+        e.ox = x;
+        e.oy = y;
+        e.oz = z;
+    };
+    auto candidate = [&](UObject *a) {
+        if (!a || st.n >= 25 || !tk_within(a, mx, my, mz, 3500.0))
+            return;
+        auto &e = st.cache[a];
+        if (e.logged)
+            return;
+        double x = 0, y = 0, z = 0;
+        if (!loc_of(a, x, y, z))
+            return;
+        seen(e, x, y, z);
+        UObject *mesh = prop_obj(a, STR("Mesh"));
+        if (!mesh)
+            mesh = obj_at(a, STR("Mesh"));
+        double vx = 0, vy = 0, vz = 0;
+        double spd = 0;
+        if (mesh)
         {
-            if (g_tk.n >= 25)
-                break;
-            UObject *sh = r.get();
-            if (!sh || !tk_within(sh, mx, my, mz, 6000.0))
-                continue;
-            auto &e = g_tk.cache[sh];
-            if (e.logged)
-                continue;
-            double x = 0, y = 0, z = 0;
-            if (!loc_of(sh, x, y, z))
-                continue;
-            e.logged = true;
-            e.hz = z;
-            emit(sh, 0.0, 0.0, sh, 0, 0);
+            Call v(mesh, STR("GetPhysicsLinearVelocity"));
+            if (v.run() && v.rv(vx, vy, vz))
+                spd = std::sqrt(vx * vx + vy * vy + vz * vz);
         }
-        if (g_tk.cache.size() > 192)
+        const double dz = z - e.oz;
+        if (dz < 25.0 && spd < 80.0)
+            return;
+        std::vector<UObject *> ps;
+        props_of(a, ps);
+        int pc = 0;
+        for (UObject *p : ps)
+            if (tk_ci_has(tk_class(p), "PhysicsInteractionComponent"))
+                ++pc;
+        bool sim = false;
+        if (mesh)
         {
-            std::unordered_map<UObject *, TkEnt> keep;
-            for (auto &kv : g_tk.cache)
-                if (kv.second.logged)
-                    keep.emplace(kv.first, kv.second);
-            g_tk.cache.swap(keep);
+            Call sp(mesh, STR("IsSimulatingPhysics"));
+            sp.nm(STR("BoneName"), FName());
+            sim = sp.run() && sp.rb();
         }
-        return;
-    }
-    if (g_tk.armed)
+        e.logged = true;
+        emit(a, e, x, y, z, spd, mesh, pc, sim ? 1 : 0);
+    };
+    for (const wchar_t *cls : {L"DestructibleObject", L"ItemContainer", L"BP_StaticItemContainer_C"})
+        for (const x0::Ref &r : x0::all_of(cls, 0.5))
+            if (st.n < 25)
+                candidate(r.get());
+    for (const x0::Ref &r : x0::all_of(L"PhysicsInteractionComponent", 0.5))
+        if (st.n < 25)
+            candidate(c_obj(r.get(), STR("GetOwner")));
+    for (const x0::Ref &r : x0::all_of(L"TelekineticShield", 0.5))
     {
-        g_tk.armed = 0;
-        g_tk.cache.clear();
-        logl(x0::LogLevel::Debug, "nat.tk_probe act=disarm");
+        if (st.n >= 25)
+            break;
+        UObject *sh = r.get();
+        if (!sh || !tk_within(sh, mx, my, mz, 6000.0))
+            continue;
+        auto &e = st.cache[sh];
+        if (e.logged)
+            continue;
+        double x = 0, y = 0, z = 0;
+        if (!loc_of(sh, x, y, z))
+            continue;
+        seen(e, x, y, z);
+        e.logged = true;
+        emit(sh, e, x, y, z, 0.0, sh, 0, 0);
     }
+    if (st.cache.size() > 192)
+    {
+        std::unordered_map<UObject *, TkEnt> keep;
+        for (auto &kv : st.cache)
+            if (kv.second.logged)
+                keep.emplace(kv.first, kv.second);
+        st.cache.swap(keep);
+    }
+}
+
+auto tk_probe_disarm(const char *role) -> void
+{
+    TkState &st = tk_state(role);
+    if (!st.armed)
+        return;
+    st.armed = 0;
+    st.n = 0;
+    st.cache.clear();
+    logl(x0::LogLevel::Debug, "nat.tk_probe role=" + lf_q(role) + " act=disarm");
 }
 
 auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA) -> std::string

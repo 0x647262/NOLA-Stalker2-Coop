@@ -4824,12 +4824,18 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
     auto oc = s2m_oodle::codec();
     nola::cdc::Codec cdcCodec{oc.enc, oc.dec};
     std::vector<uint8_t> outVec;
+    std::string wantCid;
+    size_t baseSz = 0;
+    std::string baseCid;
     bool decoded = false;
     {
         std::lock_guard<std::mutex> lk(g_cdcClientMu);
         if (!g_cdcClientRaw.empty() && g_cdcClientHguid.empty())
             g_cdcClientHguid = nola::cdc::content_id(g_cdcClientRaw);
-        decoded = nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err);
+        baseSz = g_cdcClientRaw.size();
+        baseCid = g_cdcClientHguid;
+        decoded =
+            nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err, &wantCid);
         if (decoded)
         {
             g_cdcClientHguid = nola::cdc::content_id(outVec);
@@ -4854,7 +4860,10 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
         }
         if (err.empty())
             err = "decode_failed";
-        x0::logf(x0::LogLevel::Warn, "vault.cdc_recv ok=0 err=%s act=purge_cache", err.c_str());
+        x0::logf(x0::LogLevel::Warn,
+                 "vault.cdc_recv ok=0 err=%s base_sz=%zu base_cid=%s want_cid=%s delta_sz=%zu out_sz=0 act=purge_cache",
+                 lf_q(err).c_str(), baseSz, lf_q(baseCid.empty() ? std::string("-") : baseCid).c_str(),
+                 lf_q(wantCid.empty() ? std::string("-") : wantCid).c_str(), deltaSpan.size());
         return false;
     }
     outRaw.assign(reinterpret_cast<const char *>(outVec.data()), outVec.size());
@@ -4894,6 +4903,9 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
         (void)x0::write_text(bdir + L"wp_raw_cache.hguid", hguidOut + "\n", true);
         (void)write_binary_atomic(bdir + L"wp_raw_cache.bin", outVec);
     }
+    x0::logf("vault.cdc_recv ok=1 base_sz=%zu base_cid=%s want_cid=%s delta_sz=%zu out_sz=%zu act=apply", baseSz,
+             lf_q(baseCid.empty() ? std::string("-") : baseCid).c_str(),
+             lf_q(wantCid.empty() ? std::string("-") : wantCid).c_str(), deltaSpan.size(), outVec.size());
     x0::logf("vault.cdc_recv ok=1 save=%s wire_b=%zu raw_b=%zu has_env=%d", sub8(hguidOut).c_str(), pkg.size(),
              outRaw.size(), C.prefetchedEnv.has_value() ? 1 : 0);
     return true;

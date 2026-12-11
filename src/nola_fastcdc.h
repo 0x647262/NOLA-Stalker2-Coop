@@ -281,7 +281,7 @@ inline bool encode_delta(const WorldIndex &target, const WorldIndex *base, const
 
 inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t> baseRaw,
                          std::string_view haveBaseHguid, const Codec *codec, std::vector<uint8_t> &outRaw,
-                         std::string *err = nullptr)
+                         std::string *err = nullptr, std::string *wantBaseOut = nullptr)
 {
     outRaw.clear();
     std::span<const uint8_t> body;
@@ -334,6 +334,8 @@ inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t
             *err = "corrupt_delta_tlv";
         return false;
     }
+    if (wantBaseOut)
+        *wantBaseOut = needBase;
     if (!needBase.empty() && !ieq_ascii(needBase, haveBaseHguid))
     {
         if (err)

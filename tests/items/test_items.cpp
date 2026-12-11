@@ -2196,6 +2196,24 @@ int groundIdentity()
               "ground: stacked copies take one key each and retire both actors");
     }
     {
+        // A pending take that times out names its nearest rejected candidate and why it was rejected.
+        GroundWorld w;
+        (void)w.item(5200, "Medkit");
+        (void)w.item(5240, "Bandage");
+        size_t mark = g_out.size();
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;Bandage";
+        w.step(1);
+        w.parts.clear();
+        w.step(70);
+        bool logged = false;
+        for (size_t i = mark; i < g_out.size(); ++i)
+            if (g_out[i].find("items.ground_got ok=0 why=timeout") != std::string::npos &&
+                g_out[i].find("n_cls=2 mesh_rej=1 dist_rej=1 best_d=0 best_mesh=Medkit best_rej=mesh") !=
+                    std::string::npos)
+                logged = true;
+        check(logged, "ground: timeout names the closest rejected candidate");
+    }
+    {
         GroundWorld w;
         int a = w.item(5200), b = w.item(5200.3);
         w.acts[a].hid = true;
@@ -2728,6 +2746,24 @@ static int lootAndArtifactRegressions()
         w.step(7.5);
         check(w.spawnCalls == 1 && !w.hasLog("drop.spawn_timeout"),
               "R3.1-#5a5: claimed drop does not time out or respawn a duplicate 5 s later");
+    }
+
+    // An unbound drop that times out reports its nearest rejected actor (wrong mesh 20 cm away, far one 400 cm).
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        w.parts["IDR"] = "3;PIR_cns_EnergyBar;1;5020;300;10;SM_EnergyBar";
+        w.step(1.0);
+        w.parts.clear();
+        (void)w.item(5040, "SM_Bread", "BP_StaticItemContainer_C");
+        (void)w.item(5420, "SM_EnergyBar", "BP_StaticItemContainer_C");
+        w.step(7.0);
+        check(w.hasLog("drop.spawn_timeout ok=0") &&
+                  w.hasLog("n_cand=2 before=0 dist_rej=1 mesh_rej=1 best_d=20 best_mesh=SM_Bread"),
+              "drop: spawn timeout names the nearest rejected actor and its reject counts");
     }
 
     // #5b: dropBind polls every 100 ms while L.wait is true and prefers exact mesh match over closer wrong mesh.

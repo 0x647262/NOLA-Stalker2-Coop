@@ -1223,7 +1223,7 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
     return best;
 }
 GMatch gFind(double x, double y, double z, const std::string &cls, const std::string &mesh,
-             const std::vector<Obj> *pre = nullptr)
+             const std::vector<Obj> *pre = nullptr, GFindDiag *diag = nullptr)
 {
     std::string key = gKey(x, y, z, cls, mesh);
     if (key.empty())
@@ -1241,10 +1241,36 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
         owned = E().all(cls.c_str());
         list = &owned;
     }
+    if (diag)
+        diag->nCls = (int)list->size();
+    auto rej = [&](bool meshRej, double d, const std::string &m) {
+        if (!diag)
+            return;
+        if (meshRej)
+            ++diag->nMeshRej;
+        else
+            ++diag->nDistRej;
+        if (d >= 0 && (diag->bestDist < 0 || d < diag->bestDist))
+        {
+            diag->bestDist = d;
+            diag->bestRej = meshRej ? "mesh" : "dist";
+            diag->bestMesh = m;
+        }
+    };
     for (Obj o : *list)
     {
-        if (!VAL(o) || dropHas(o) || meshOf(o) != mesh)
+        if (!VAL(o) || dropHas(o))
             continue;
+        const std::string om = meshOf(o);
+        if (om != mesh)
+        {
+            if (diag)
+            {
+                V3 mq;
+                rej(true, E().loc(o, mq) ? gDist(mq, at) : -1.0, om);
+            }
+            continue;
+        }
         bool hid = false;
         V3 q;
         if (!E().hidden(o, hid) || !E().loc(o, q) || gPos(q.x, q.y, q.z).empty())
@@ -1261,7 +1287,10 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
         if (allow50 && dist <= 50.0 && !hid && !G.usedLocal.count(local))
             cand50.push_back(GMatch{o, local, q});
         if (!(dist <= G_RADIUS + G_MARGIN))
+        {
+            rej(false, dist, mesh);
             continue;
+        }
         const bool alreadyDone = hid && G.usedLocal.count(local) != 0;
         if (hid)
             G.gone[local] = Ground::Copy{local, cls, mesh, q};
@@ -1309,6 +1338,8 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
             copies.push_back(GMatch{0, kv.first, kv.second.pos});
     }
     GMatch best = gPickBest(copies, at, key);
+    if (diag)
+        diag->nAmbig = best.ambiguous ? 1 : 0;
     if (best.local.empty() && !best.ambiguous && allow50 && copies.empty())
         return gPickScatter50(cand50, at);
     return best;
@@ -1810,13 +1841,22 @@ void groundTick()
         }
         else if (now > p.untilT)
         {
-            std::string e = p.e;
+            const GPend t = p;
             G.pend.erase(G.pend.begin() + (long)i);
-            const double farDist = hasPpPend ? std::hypot(p.x - ppPend.x, p.y - ppPend.y) : 0.0;
+            const std::string e = t.e;
+            const double farDist = hasPpPend ? std::hypot(t.x - ppPend.x, t.y - ppPend.y) : 0.0;
             if (FON("taken") && hasPpPend && farDist > 15000.0)
                 LOG(sf("items.ground_got act=far_deferred dist_cm=%.0f key=%s", farDist, lf_q(e).c_str()));
             else
-                LOGW("items.ground_got ok=0 why=timeout wait_s=60 key=" + lf_q(e));
+            {
+                GFindDiag diag;
+                gFind(t.x, t.y, t.z, t.cls, t.mesh, nullptr, &diag);
+                LOGW(sf("items.ground_got ok=0 why=timeout wait_s=60 key=%s n_cls=%d mesh_rej=%d dist_rej=%d "
+                        "best_d=%.0f best_mesh=%s best_rej=%s",
+                        lf_q(e).c_str(), diag.nCls, diag.nMeshRej, diag.nDistRej, diag.bestDist,
+                        lf_q(diag.bestMesh.empty() ? "-" : diag.bestMesh).c_str(),
+                        lf_q(diag.bestRej.empty() ? "-" : diag.bestRej).c_str()));
+            }
         }
     }
     if (FON("taken") && st.tk.loaded && now >= G.sweepAt)

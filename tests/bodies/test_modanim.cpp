@@ -300,8 +300,6 @@ static void test_tgt_mirror_plan()
     check(tgt_resync_gap(true, false) == kTgtResyncActive && tgt_resync_gap(false, true) == kTgtResyncActive,
           "pose resync: moving or an active action tightens the window");
     check(tgt_resync_gap(false, false) == kTgtResyncIdle, "pose resync: idle keeps the slow correction");
-    check(tgt_fa_cm(3.5, 1.0) == 3.5 && tgt_fa_cm(1.0, 4.25) == 4.25, "forearm delta reports the worse side");
-    check(tgt_fa_cm(-1.0, -1.0) < 0, "forearm delta stays negative when both bones are missing");
 
     std::vector<OvWant> want{{"ContextualSlot", "det|right_hand|x"}};
     std::map<std::string, OvCur> cur;
@@ -346,6 +344,32 @@ static void test_shoot_cancel()
           "shoot cancel: downed/revive and other actions keep their pose");
 }
 
+static void test_bone_summary()
+{
+    using namespace lg;
+    auto empty = summarize_bone_deltas({});
+    check(empty.n == 0 && empty.p95Cm == 0.0 && empty.maxCm == 0.0 && empty.top == "-",
+          "bone summary: empty input reports no bones");
+    auto one = summarize_bone_deltas({{"jnt_head", 4.7}});
+    check(one.n == 1 && one.p95Cm == 4.7 && one.maxCm == 4.7 && one.top == "jnt_head:4.7",
+          "bone summary: a single bone is both p95 and max");
+    auto tie = summarize_bone_deltas({{"jnt_r_hand", 9.0}, {"jnt_l_hand", 9.0}, {"jnt_head", 1.0}}, 2);
+    check(tie.top == "jnt_l_hand:9.0,jnt_r_hand:9.0", "bone summary: equal deltas order by name");
+    auto top = summarize_bone_deltas({{"a", 5.0}, {"b", 4.0}, {"c", 3.0}, {"d", 2.0}});
+    check(top.top == "a:5.0,b:4.0,c:3.0", "bone summary: top list keeps the three worst");
+    std::vector<BoneDelta> twenty, hundred;
+    for (int i = 1; i <= 100; i++)
+    {
+        hundred.push_back({"b" + std::to_string(i), (double)i});
+        if (i <= 20)
+            twenty.push_back({"b" + std::to_string(i), (double)i});
+    }
+    auto t20 = summarize_bone_deltas(twenty);
+    check(t20.n == 20 && t20.p95Cm == 20.0, "bone summary: p95 at n=20 is the worst bone");
+    auto h = summarize_bone_deltas(hundred);
+    check(h.n == 100 && h.maxCm == 100.0 && h.p95Cm == 96.0, "bone summary: p95 at n=100 is the fifth worst bone");
+}
+
 int main()
 {
     test_hash_ids();
@@ -356,6 +380,7 @@ int main()
     test_pa_ov_custom();
     test_tgt_mirror_plan();
     test_shoot_cancel();
+    test_bone_summary();
     std::printf("modanim: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }

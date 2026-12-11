@@ -372,6 +372,7 @@ class XEnv : public Env
     int meshNull_ = 0;
     long long clNtSkip_ = 0;
     double clNtSkipLogAt_ = -1e9;
+    std::unordered_map<uint64_t, double> deadInterLogAt_;
     uint64_t invKeyGen_ = 0;
     uint64_t liveQuestEpoch_ = 0;
     std::unordered_set<std::string> liveQuestSids_;
@@ -1041,7 +1042,8 @@ class XEnv : public Env
         }
         int ok = 0;
         std::string order;
-        for (const pure::InterOp &op : pure::interPlan(roles, active, on, forceOrder))
+        const auto plan = pure::interPlan(roles, active, on, forceOrder);
+        for (const pure::InterOp &op : plan)
         {
             if (op.slot < 0 || op.slot >= (int)comps.size())
                 continue;
@@ -1052,21 +1054,31 @@ class XEnv : public Env
             order += classes[op.slot];
             order += op.on ? ":1" : ":0";
         }
-        if (!comps.empty() && x0::log_enabled(x0::LogLevel::Debug))
+        if (allowDeadBody && !comps.empty() && x0::log_enabled(x0::LogLevel::Debug) &&
+            (!order.empty() || ok < (int)plan.size()))
         {
-            std::string desc;
-            for (size_t i = 0; i < comps.size(); ++i)
+            const uint64_t key = static_cast<uint64_t>(a.address());
+            const double t = x0::now();
+            auto it = deadInterLogAt_.find(key);
+            if (forceOrder || it == deadInterLogAt_.end() || t - it->second >= 2.0)
             {
-                if (!desc.empty())
-                    desc += ",";
-                desc += classes[i];
-                desc += ":";
-                desc += pure::interRoleName(roles[i]);
-                desc += active[i] ? ":1" : ":0";
+                if (deadInterLogAt_.size() > 64)
+                    deadInterLogAt_.clear();
+                deadInterLogAt_[key] = t;
+                std::string desc;
+                for (size_t i = 0; i < comps.size(); ++i)
+                {
+                    if (!desc.empty())
+                        desc += ",";
+                    desc += classes[i];
+                    desc += ":";
+                    desc += pure::interRoleName(roles[i]);
+                    desc += active[i] ? ":1" : ":0";
+                }
+                x0::logf(x0::LogLevel::Debug, "loot.inter_dead actor=%s force=%d ok=%d want=%d n=%d order=%s comps=%s",
+                         lf_q(x0::obj_name(a)).c_str(), forceOrder ? 1 : 0, ok, (int)plan.size(), (int)comps.size(),
+                         lf_q(order.empty() ? std::string("-") : order).c_str(), lf_q(desc).c_str());
             }
-            x0::log_everyf(x0::LogLevel::Debug, "loot.inter_dead", 5.0, "loot.inter_dead ok=%d n=%d order=%s comps=%s",
-                           ok, (int)comps.size(), lf_q(order.empty() ? std::string("-") : order).c_str(),
-                           lf_q(desc).c_str());
         }
         return ok;
     }
