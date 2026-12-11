@@ -1538,7 +1538,12 @@ static void t_overlay(const std::wstring &dir)
     check(schema_for("mod_meta.tsv").mode == Mode::KeyedTsv && schema_for("mod_meta.tsv").key_cols == 2 &&
               !schema_for("mod_meta.tsv").has_header,
           "11B schema_for mod_meta.tsv");
-    for (const char *pupTbl : {"pup_actions.tsv", "pup_wshot_anim.tsv", "pup_wreload_anim.tsv"})
+    {
+        const Schema pa = schema_for("pup_actions.tsv");
+        check(pa.mode == Mode::KeyedTsv && pa.key_cols == 2 && pa.has_header,
+              "11B schema_for pup_actions.tsv keys on (match, fam)");
+    }
+    for (const char *pupTbl : {"pup_wshot_anim.tsv", "pup_wreload_anim.tsv"})
         check(schema_for(pupTbl).mode == Mode::KeyedTsv && schema_for(pupTbl).key_cols == 1 &&
                   schema_for(pupTbl).has_header,
               std::string("11B schema_for ") + pupTbl);
@@ -1627,6 +1632,34 @@ static void t_overlay(const std::wstring &dir)
         check(apply_overlay("s2u_b164.tsv", b164Base, b164Patch, out) &&
                   out == "add\tNodeB\nrem\tNodeA\tFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\nadd\tModNode\n",
               "overlay keyed_tsv 2-col (s2u_b164.tsv) keys on (col0, col1)");
+    }
+
+    // 4b. pup_actions.tsv keys on (match, fam): per-family rows stack, same family upserts, headers widen
+    {
+        std::string out;
+        const std::string paHdr = "match\tfam\ttarget\tslot\tdur\tmode\tlayer\n";
+        const std::string paHdrLegacy = "match\tfam\ttarget\tslot\tdur\n";
+        const std::string paAr = "MG_down\tar\t/CoolMod/AS_tp_down_ar.AS_tp_down_ar\t\t0.0\tonce\tfull\n";
+        const std::string paPt = "MG_down\tpt\t/CoolMod/AS_tp_down_pt.AS_tp_down_pt\t\t0.0\tonce\tfull\n";
+        const std::string paAr5 = "MG_down\tar\t/CoolMod/AS_tp_down_ar.AS_tp_down_ar\t\t0.0\n";
+        const std::string paPt5 = "MG_down\tpt\t/CoolMod/AS_tp_down_pt.AS_tp_down_pt\t\t0.0\n";
+
+        check(apply_overlay("pup_actions.tsv", paHdr + paAr, paHdr + paPt, out) && out == paHdr + paAr + paPt,
+              "overlay pup_actions.tsv keeps both fam rows for one match");
+
+        const std::string paUpsert =
+            paHdr + "MG_down\tar\t/CoolMod/AS_tp_down_ar_v2.AS_tp_down_ar_v2\t\t0.0\thold\tupper\n-MG_down\tpt\n";
+        check(apply_overlay("pup_actions.tsv", paHdr + paAr + paPt, paUpsert, out) &&
+                  out == paHdr + "MG_down\tar\t/CoolMod/AS_tp_down_ar_v2.AS_tp_down_ar_v2\t\t0.0\thold\tupper\n",
+              "overlay pup_actions.tsv upserts (match, fam) in place and tombstones only that fam");
+
+        // 7-col v2 patch over a 5-col v1 base: no duplicate header row, header promotes to v2
+        check(apply_overlay("pup_actions.tsv", paHdrLegacy + paAr5, paHdr + paPt, out) && out == paHdr + paAr5 + paPt,
+              "overlay pup_actions.tsv v2 header over v1 base promotes header without a duplicate row");
+
+        // 5-col v1 patch over a 7-col v2 base: header stays v2, patch header is not emitted as data
+        check(apply_overlay("pup_actions.tsv", paHdr + paAr, paHdrLegacy + paPt5, out) && out == paHdr + paAr + paPt5,
+              "overlay pup_actions.tsv v1 header over v2 base keeps v2 header and emits no header row");
     }
 
     // 5. Mode 3: line_set

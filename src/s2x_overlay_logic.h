@@ -373,11 +373,16 @@ inline Schema schema_for(std::string_view name)
         return {Mode::KeyedTsv, 1, false};
 
     // Mode 2b: Keyed TSV (1 key col, with header).
-    if (low == "s2u_drop.tsv" || low == "s2u_qshare.tsv" || low == "s2u_detector.tsv" || low == "pup_actions.tsv" ||
-        low == "pup_wshot_anim.tsv" || low == "pup_wreload_anim.tsv")
+    if (low == "s2u_drop.tsv" || low == "s2u_qshare.tsv" || low == "s2u_detector.tsv" || low == "pup_wshot_anim.tsv" ||
+        low == "pup_wreload_anim.tsv")
         return {Mode::KeyedTsv, 1, true};
 
-    // Mode 2c: Keyed TSV (2 key cols, headerless).
+    // Mode 2c: Keyed TSV (2 key cols, with header). pup_actions.tsv keys on (match, fam) so per-family
+    // rows for the same montage stack instead of overwriting each other.
+    if (low == "pup_actions.tsv")
+        return {Mode::KeyedTsv, 2, true};
+
+    // Mode 2d: Keyed TSV (2 key cols, headerless).
     if (low == "qmute_client.txt" || low == "s2u_b164.tsv" || low == "s2u_qbranch.tsv" || low == "mod_meta.tsv")
         return {Mode::KeyedTsv, 2, false};
 
@@ -724,8 +729,25 @@ inline std::string merge_keyed_tsv(std::string_view base_raw, std::string_view p
             if (has_header && first_patch_line)
             {
                 first_patch_line = false;
-                if (!header.empty() && line == header)
-                    continue;
+                if (!header.empty())
+                {
+                    if (line == header)
+                        continue;
+                    // Mixed-width header (e.g. a 7-col v2 header over a 5-col v1 header): same leading
+                    // key columns means this is a header row, never data. Promote to the wider header.
+                    if (line[0] != '-')
+                    {
+                        auto hc = detail::split_tabs(header);
+                        auto lc = detail::split_tabs(line);
+                        if (static_cast<int>(hc.size()) >= key_cols && static_cast<int>(lc.size()) >= key_cols &&
+                            detail::make_col_key(hc, key_cols) == detail::make_col_key(lc, key_cols))
+                        {
+                            if (lc.size() > hc.size())
+                                header.assign(line);
+                            continue;
+                        }
+                    }
+                }
                 if (header.empty() && rows.empty() && line[0] != '-')
                 {
                     header.assign(line);
