@@ -1,0 +1,905 @@
+// Internal declarations shared by the .cpp files of this module.
+// Each definition lives in exactly one owning .cpp; the other .cpp files
+// only see these declarations.
+#pragma once
+
+#include "s2m_items.h"
+#include "s2m_worn.h"
+#include "s2m_equip_parse.h"
+#include "s2x_extern.h"
+#include "s2x_hot_logic.h"
+#include "nola_diag.h"
+#include "nola_parse.h"
+#include "nola_time.h"
+#include "s2m_items_a4_logic.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <exception>
+#include <stdexcept>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace s2m_items
+{
+
+namespace pure
+{
+std::string numStr(double v);
+std::string stripWs(const std::string &s);
+long long qgGive(long long n, long long tot, long long have);
+std::string qgKey(const char *kind, const std::string &src, const std::string &sid, long long n, long long tot,
+                  const std::string &who);
+bool qgParse(const std::string &k, std::string &kind, std::string &src, std::string &sid, long long &n, long long &tot,
+             std::string &who);
+} // namespace pure
+
+namespace detail
+{
+
+using namespace pure;
+
+extern Env *g_env;
+std::string sf(const char *fmt, ...);
+bool isW(char c);
+bool isD(char c);
+bool allOf(const std::string &s, bool (*f)(char));
+std::vector<std::string> splitAll(const std::string &s, char sep);
+std::vector<std::string> splitNE(const std::string &s, char sep);
+std::vector<std::string> lines(const std::string &text);
+bool has(const std::string &s, const char *p);
+std::string lld(long long v);
+double sq(double v);
+template <class M> int cnt(const M &m)
+{
+    return (int)m.size();
+}
+Env &E();
+double F(const char *k, double d);
+long long FI(const char *k, double d);
+bool FON(const char *k);
+bool HOST();
+inline const char *qgMineFile()
+{
+    return HOST() ? "qshare_mine.txt" : "client_qshare_mine.txt";
+}
+enum class InvWhere : int
+{
+    Pawn = 0,
+    Container = 1,
+    Ground = 2,
+};
+constexpr int inv_where_id(InvWhere w)
+{
+    return static_cast<int>(w);
+}
+constexpr const char *inv_where_name(int w)
+{
+    switch (static_cast<InvWhere>(w))
+    {
+    case InvWhere::Pawn:
+        return "pawn";
+    case InvWhere::Container:
+        return "container";
+    case InvWhere::Ground:
+        return "ground";
+    }
+    return "unknown";
+}
+constexpr const char *inv_where_name(InvWhere w)
+{
+    return inv_where_name(inv_where_id(w));
+}
+constexpr const char *inv_ui_state_name(int s)
+{
+    switch (s)
+    {
+    case 0:
+        return "none";
+    case 1:
+        return "hidden";
+    case 2:
+        return "visible";
+    case 3:
+        return "unreadable";
+    }
+    return "unknown";
+}
+using nola::lf_q;
+void LOG(const std::string &s);
+void LOGW(const std::string &s);
+double NOW();
+std::string ST();
+bool VAL(Obj o);
+bool PART(const char *tag, std::string &out);
+bool PARTV(const char *tag, std::string &out, int v);
+std::string vTok(int v);
+struct Taken
+{
+    bool loaded = false;
+    std::set<std::string> set;
+    std::vector<std::string> list;
+    uint64_t gen = 0;
+    bool mineLoaded = false;
+    std::set<std::string> mine;
+    std::optional<std::string> cid;
+};
+struct LootReply
+{
+    long long seq = 0;
+    std::string id, str;
+    std::optional<double> at;
+};
+struct LootReq
+{
+    long long seq = 0;
+    std::string id;
+    double untilT = 0;
+};
+struct Loot
+{
+    bool init = false;
+    long long seq = 0;
+    std::map<double, double> done, applied;
+    std::set<std::string> given, qkeep;
+    std::string corpses;
+    std::optional<LootReq> req;
+    bool keyDown = false;
+    double lastScan = 0;
+    std::deque<LootReply> replyQ;
+    long long xi = 0;
+    double xAt = 0;
+    double xWinAt = -1e9;
+    double xFastUntil = -1e9;
+    double tkLogAt = -1e9;
+    int tkLogBatch = 0;
+    std::string xCached;
+    std::deque<std::pair<std::string, double>> xUrgent;
+    long long xBatches = 0;
+    long long xSuppressed = 0;
+    size_t xPeakBytes = 0;
+    double reqSeen = 0;
+    std::optional<double> latchUsed;
+    bool hotIn = false;
+};
+struct TOut
+{
+    std::string id;
+    double untilT = 0;
+};
+struct GCand
+{
+    Obj o = 0;
+    std::string cls, local, dkey;
+    double x = 0, y = 0, z = 0, t = 0;
+    std::optional<std::string> mesh;
+};
+struct GOut
+{
+    std::string e;
+    double untilT = 0;
+};
+struct GTake
+{
+    std::string e;
+    double untilT = 0;
+};
+struct GPend
+{
+    double x = 0, y = 0, z = 0;
+    std::string cls, mesh, e;
+    double untilT = 0, nextT = 0;
+};
+struct Ground
+{
+    struct Copy
+    {
+        std::string local, cls, mesh;
+        V3 pos;
+    };
+    struct SweepKey
+    {
+        std::string raw, body, cls, mesh;
+        double x = 0, y = 0, z = 0;
+    };
+    long long seq = 0;
+    std::map<std::string, GCand> cand;
+    std::vector<GOut> out;
+    std::vector<GTake> takes;
+    std::map<std::string, double> seen;
+    std::vector<GPend> pend;
+    std::map<std::string, Copy> used;
+    std::unordered_set<std::string> usedLocal;
+    std::map<std::string, Copy> gone;
+    std::string wk;
+    double sweepAt = 0;
+    uint64_t sweepTkGen = UINT64_MAX;
+    std::vector<SweepKey> sweepKeys;
+    double dupAt = -1e9;
+    long long dupN = 0;
+    double unblockAt = -1e9;
+    long long unblockN = 0;
+};
+struct ContRow
+{
+    std::string sid;
+    std::string kind, cls; // diagnostic only: s2u_cont.tsv row kind/class
+    double x = 0, y = 0, z = 0;
+};
+struct ItOutE
+{
+    double t = 0;
+    std::string s;
+};
+struct It
+{
+    long long seq = 0;
+    std::vector<ItOutE> list;
+    std::map<double, double> seen;
+    std::optional<double> pruneAt;
+    std::deque<std::string> run;
+    long long sent = 0, applied = 0;
+    bool contLoaded = false;
+    bool contLogged = false;
+    std::vector<ContRow> cont;
+};
+struct Pt
+{
+    std::set<std::string> applied, base;
+    double checkAt = 0;
+    bool init = false;
+    size_t ix = 0;
+    std::vector<std::string> retry;
+};
+struct LsRow
+{
+    double x = 0, y = 0, z = 0;
+};
+struct CkRow
+{
+    double x = 0, y = 0, z = 0;
+    std::set<std::string> set;
+};
+struct LsRead
+{
+    std::string sid, id;
+    double ta = 0;
+    bool body = false;
+};
+struct Ls
+{
+    std::map<std::string, std::string> canon, mine, cb;
+    std::set<std::string> done, rc, emp;
+    size_t ix = 0;
+    std::map<std::string, bool> nog;
+    uint64_t worldEpoch = 0;
+    double at = 0;
+    int err = 0;
+    std::optional<LsRead> crd;
+    bool rowsLoaded = false;
+    std::map<std::string, LsRow> rows;
+    bool ckLoaded = false;
+    double ckAt = 0;
+    std::map<std::string, CkRow> ck;
+};
+struct Lock
+{
+    Obj widget = 0;
+    uint64_t snapAddr = 0; // diagnostic only: pawn address at the container snapshot
+    std::optional<std::string> mine, denied, psid;
+    std::optional<Counts> psnap;
+    Counts wornSnap;
+    bool hasWorn = false;
+    bool psnapInf = false;
+    long long denies = 0, grants = 0;
+    double toastAt = -1e9;
+    std::optional<Counts> cfirst, clast, plast;
+    Counts plastWorn;
+    bool hasPlastWorn = false;
+    Counts ceq, cpre;
+    size_t cix = 0;
+    std::optional<std::vector<s2x_is::Inst>> pinst;
+    std::vector<s2x_is::Inst> winst;
+};
+struct SsHist
+{
+    double t = 0;
+    std::string op;
+};
+struct SsYl
+{
+    std::vector<std::string> chunks, hashes;
+    size_t rr = 0;
+};
+struct SsOpen
+{
+    std::string id;
+    Counts snap;
+    Counts wornSnap;
+    bool hasWorn = false;
+    std::optional<std::string> guid;
+};
+struct Ss
+{
+    bool init = false;
+    Counts led;
+    long long seq = 0;
+    std::vector<ItOutE> out;
+    std::map<double, double> seen;
+    std::optional<double> pruneAt;
+    std::vector<SsHist> hist;
+    std::optional<SsYl> yl;
+    std::optional<uint64_t> addr;
+    double addrAt = 0;
+    long long addrN = 0;
+    std::optional<SsOpen> open;
+    double rbAt = 0;
+    std::optional<uint64_t> rbAddr, fillAddr;
+    std::optional<std::string> ylSeen;
+    bool ylOk = false;
+    bool boxLoaded = false;
+    Counts box;
+    bool suppressedLog = false;
+};
+struct ApPlace
+{
+    std::string sid;
+    std::string proto;
+    double x = 0, y = 0, z = 0;
+    bool single = false;
+};
+struct ApTrack
+{
+    std::optional<int> place;
+    bool done = false;
+    std::optional<double> pd;
+};
+struct ApTake
+{
+    double until = 0;
+    int count = 0;
+    int myCount = 0;
+};
+struct AuthArt
+{
+    std::string hostKey;
+    std::string actorName;
+    Obj o = 0;
+    std::string sid;
+    std::string cls;
+    V3 pos;
+    V3 moveLogPos;
+    double t = 0;
+    bool revealed = true;
+    std::vector<V3> hopPoints;
+    double fleeAt = -1e9;
+    bool weird = false;
+    bool remoteDetRev = false;
+    bool detByHost = false;
+    bool hidByUs = false;
+    double revAt = -1e9;
+    int fleeLeft = 0;
+    double moveLogAt = -1e9;
+    // Last native (engine) hop or teleport seen for this artifact; NOLA flee hops stay spaced at
+    // least 1.5 s after it so they do not stack on a settling native jump.
+    double natHopAt = -1e9;
+};
+struct AuthWinner
+{
+    int pid = 0;
+    std::string sid;
+    double t = 0;
+};
+struct AuthRevoke
+{
+    long long seq = 0;
+    int pid = 0;
+    std::string tok;
+    std::string hostKey;
+    std::string sid;
+    double t = 0;
+};
+struct AuthMirror
+{
+    std::string hostKey;
+    std::string sid;
+    Obj o = 0;
+    V3 pos;
+    V3 spawnPos;
+    V3 visPos;
+    bool hasVisPos = false;
+    bool wait = false;
+    bool hostRev = true;
+    bool clientDetRevealed = false;
+    bool revealed = true;
+    bool weird = false;
+    // Pickup/physics gate: interaction and artifact physics only turn on once the host stopped
+    // fleeing (`hostRev`) or the artifact ignores detectors (`weird`).
+    bool takeableOn = false;
+    // Chase hysteresis: a mirror revealed by a detector stays visible for at least 2 s after each
+    // detected move (>10 cm) and until the client walks past showRad * 1.35 + 450 cm.
+    double hopGraceUntil = -1e9;
+    V3 hopAnchor{};
+    bool hasHopAnchor = false;
+    // Smooth mirror arc (see pure::hopAdvance/hopAt): from -> to over arcLen cm.
+    V3 arcFrom{};
+    V3 arcTo{};
+    double arcLen = 0.0;
+    double arcT = 1.0;
+    double spawnT = 0;
+    std::set<std::string> before;
+    Obj localObj = 0;
+    V3 lastLocalPos{};
+    bool hasLastLocalPos = false;
+};
+struct AuthParked
+{
+    Obj o = 0;
+    V3 origPos{};
+};
+struct Ap
+{
+    bool init = false;
+    double maxDetWork = 10000.0;
+    std::map<std::string, double> detShowRad;
+    int lastMode = 0;
+    uint64_t authEpoch = 0;
+    std::string authWk;
+    long long authSeq = 0;
+    long long authRevSeq = 0;
+    double arUrgentAt = -1e9;
+    double lastFrameAt = -1e9;
+    double prevFrameAt = -1e9;
+    bool inspOn = false;
+    double inspStartAt = -1e9;
+    std::string inspActorName;
+    std::map<std::string, double> firstSeenAt;
+    uint64_t inspEpoch = 0;
+    std::string inspWk;
+    std::vector<ApPlace> places;
+    std::map<int, ApTake> taken;
+    std::map<int, int> myCount;
+    std::map<int, std::pair<int, double>> myPend;
+    std::map<std::string, ApTrack> track;
+    std::map<std::string, Obj> hid;
+    std::map<std::string, V3> origPos;
+    std::map<std::string, std::map<std::string, std::vector<bool>>> was;
+    std::map<std::string, AuthArt> authLive;
+    std::map<std::string, std::string> authByActor;
+    std::set<std::string> authClaimedActors;
+    std::map<std::string, AuthWinner> authWinners;
+    std::vector<AuthRevoke> authRevokes;
+    std::map<std::string, AuthMirror> authMirrors;
+    std::unordered_set<Obj> authMirrorObjs;
+    std::map<std::string, double> authClaimedKeys;
+    std::map<std::string, AuthParked> authParked;
+    std::map<std::string, double> authRevSeen;
+    std::set<std::string> retiredMirrors;
+    std::set<std::string> authSkippedActors;
+    double at = 0, quiet = 0;
+    std::optional<V3> pp;
+    std::optional<uint64_t> paddr;
+};
+struct ClE
+{
+    uint64_t ad = 0;
+    long long uid = 0;
+    long long ver = 1;
+    Counts canon, q;
+    std::string str;
+    double rc = 0;
+    double x = 0, y = 0, z = 0, d2 = 0;
+    bool hasD2 = false;
+    bool sw = false, off = false;
+};
+struct ClZ
+{
+    uint64_t ad = 0;
+    std::string nm;
+    std::optional<long long> uid;
+    double at = 0;
+};
+struct ClR
+{
+    double x = 0, y = 0, z = 0;
+    long long uid = 0, ver = 0;
+    bool o = false;
+    std::string str;
+    std::optional<double> gone;
+    int twTry = 0, cpTry = 0;
+    double first = 0;
+};
+struct ClB
+{
+    uint64_t ad = 0;
+    std::string nm, st, wstr, hstr;
+    long long ver = 0;
+    std::optional<long long> uid;
+    bool mh = false, open = false, sw = false;
+    bool hasGv = false;
+    Counts gv, held;
+    bool nat = false;
+    double at = 0, rcAt = 0, natAt = -1e9;
+};
+struct ClM
+{
+    uint64_t ad = 0;
+    std::string nm;
+    double at = 0;
+};
+struct ClTk
+{
+    std::string id, hid, str;
+    long long ver = 0;
+    double at = 0;
+};
+struct ClPend
+{
+    std::string hid, st, str;
+    double at = 0, x = 0, y = 0, z = 0, nx = 0;
+    long long ver = 0;
+    std::set<std::string> before;
+    int kills = 0;
+    Counts want;
+    std::set<std::string> am;
+};
+struct ClLate
+{
+    std::string hid;
+    std::set<std::string> before;
+    double x = 0, y = 0, to = 0;
+};
+struct ClCnt
+{
+    std::string hid, kind;
+    double at = 0;
+};
+struct ClStat
+{
+    double at = 0;
+    long long spawn = 0, live = 0, drop = 0, fail = 0, take = 0, tin = 0, trej = 0, rc = 0, deny = 0, copy = 0,
+              inert = 0, hold = 0;
+    long long nat = 0, rmv = 0, gone = 0, hrm = 0;
+    double ms = 0;
+};
+struct Cl
+{
+    std::string wk;
+    std::map<std::string, ClE> K;
+    std::map<std::string, ClR> R;
+    std::map<std::string, ClB> B;
+    std::map<std::string, ClZ> Z;
+    std::map<std::string, ClM> M;
+    std::map<std::string, uint64_t> L;
+    std::map<std::string, double> X, xdone;
+    std::string gcLast;
+    std::set<std::string> had;
+    std::set<std::string> left;
+    std::map<uint64_t, std::string> own;
+    std::vector<ClTk> T;
+    std::map<std::string, double> done, fail;
+    std::map<std::string, int> tries;
+    std::map<std::string, std::string> cp;
+    std::map<std::string, bool> lsb;
+    long long seq = 0;
+    double lt = 0, ht = 0, gap = 0;
+    std::string nonce;
+    ClStat s;
+    std::optional<ClPend> pend;
+    std::optional<std::string> co, raw, open, openK;
+    bool silent = false;
+    std::optional<ClCnt> cnt;
+    std::optional<std::vector<ClLate>> late;
+    std::optional<std::map<std::string, uint64_t>> tw;
+    int swN = 0;
+    std::optional<double> swAt;
+    std::set<std::string> natNo;
+    double denyLog = -1e9;
+    int err = 0;
+    bool mapOk = false;
+    double mapAt = -1;
+    std::unordered_map<uint64_t, Obj> map;
+};
+struct McRel
+{
+    double t = 0;
+    std::string s;
+};
+struct McHold
+{
+    int pid = 0;
+    std::string key;
+    double since = 0;
+};
+struct McGOwn
+{
+    int pid = 0;
+    double x = 0, y = 0, z = 0, t = 0;
+    std::string cls, mesh, local;
+};
+struct McOff
+{
+    Obj o = 0;
+    std::string key;
+    int n = 0;
+    int pid = -1;
+};
+struct Mc
+{
+    std::vector<McHold> kh, gh;
+    std::vector<McRel> ur, yr, gr;
+    std::map<std::string, double> useen, yseen;
+    std::vector<McGOwn> gown;
+    std::vector<McHold> co;
+    std::map<std::string, int> clh;
+    std::vector<McOff> goff;
+    std::vector<McOff> koff;
+    std::optional<std::string> kclaim;
+    std::map<std::string, int> kcls;
+    std::set<std::string> kexp;
+    std::string kbRaw;
+    double kbAt = -1e9;
+    std::string ghRaw;
+    double ghAt = -1e9;
+    std::optional<std::string> gc;
+    std::optional<double> uPrune, yPrune;
+    long long gdup = 0, kGive = 0, kKeep = 0, gGive = 0, uIn = 0, yIn = 0, grIn = 0, coGive = 0;
+    std::map<std::string, std::vector<std::string>> hq;
+    std::map<std::string, std::map<std::string, double>> hqSeen;
+    bool hqHeld = false;
+    long long hqParked = 0;
+};
+struct DEnt
+{
+    std::string id, sid, mesh, st;
+    int owner = -1;
+    long long seq = 0, n = 1;
+    double x = 0, y = 0, z = 0, t = 0, gs = -1;
+    Rot3 rot{};
+    bool hasRot = false;
+    long long posSeq = 0;
+    int movePid = -1;
+    double posLogAt = -1e9;
+};
+struct DTake
+{
+    std::string id;
+    int pid = 0;
+    double t = 0;
+};
+struct DKept
+{
+    DEnt e;
+    double gs = 0;
+    bool restored = false;
+};
+struct DPre
+{
+    Obj o = 0;
+    std::string sid, mesh, st;
+    long long n = 1;
+    V3 p;
+    double since = 0, born = 0;
+};
+struct DLoc
+{
+    std::string id;
+    long long seq = 0;
+    Obj o = 0;
+    bool mine = false, wait = false, gone = false, iset = false;
+    std::string sid, mesh, st;
+    long long n = 1;
+    V3 p, last;
+    double born = 0, nextT = 0, spawnT = 0;
+    double bindAt = -1e9, posSendAt = -1e9, suppressMoveUntil = -1e9, moveSince = 0, moveBorn = 0, moveSendT = -1e9;
+    V3 moveAnchor, movePos, posBase, visPos{}, prevVisPos{};
+    Rot3 rot{}, moveRot{}, visRot{}, prevVisRot{};
+    bool movePending = false, posBaseSet = false, hasVisPos = false, physPaused = false, rolling = false;
+    bool hasRot = false, hasVisRot = false, rebaseAfterSuppress = false;
+    long long posSeq = 0, appliedPosSeq = 0, sentPosSeq = 0;
+    double lastRollAt = -1e9, recvAt = -1e9, prevRecvAt = -1e9, posLogAt = -1e9;
+    int tries = 0;
+    std::set<std::string> before;
+};
+struct DClaim
+{
+    std::string id, sid, st;
+    long long n = 1, base = 0, cseq = 0, peak = 0;
+    double t = 0;
+    int verdict = 0;
+    bool done = false;
+    std::set<uint32_t> before;
+    bool hasBefore = false;
+    bool baseKnown = false;
+};
+struct InvUi
+{
+    std::vector<Obj> ws;
+    double scanAt = -1e9;
+    uint64_t keyGen = 0;
+    Obj lastIa = 0;
+    int state = 0;
+    bool open = false;
+    Obj visWidget = 0;
+    Obj stashWidget = 0;
+    uintptr_t stashCtr = 0;
+};
+struct Drop
+{
+    bool loaded = false, armed = false, wasOpen = false, ever = false, snap = false;
+    bool wornWarn = false;
+    std::string snapEpoch;
+    std::string lastBody, lastRaw;
+    std::map<int, std::string> frameIdrRaw;
+    std::map<int, std::string> frameIdmRaw;
+    long long snapSeq = 0, snapSeen = -1;
+    double silentAt = -1e9;
+    std::map<std::string, std::vector<std::string>> m2s;
+    std::map<std::string, std::string> s2m;
+    std::map<std::string, std::vector<std::string>> bp2s;
+    std::map<std::string, std::string> s2bp;
+    std::string wk;
+    double lastOpen = -1e9, scanAt = 0, baseAt = -1e9;
+    int wState = -1;
+    Counts base, tb;
+    std::map<uint32_t, s2x_is::Inst> binst;
+    std::map<std::string, std::set<uint32_t>> tbi;
+
+    std::unordered_map<Obj, bool> known;
+    std::unordered_set<Obj> winKnown;
+    std::unordered_map<Obj, int> rej;
+    std::vector<DPre> pre;
+    std::vector<DLoc> loc;
+    std::vector<DEnt> ents;
+    std::vector<DTake> takes;
+    std::vector<DKept> kept;
+    double rbAt = 0;
+    double rbGs = 0;
+    bool rbGsOk = false;
+    double lastFrameAt = -1e9;
+    double prevFrameAt = -1e9;
+    std::vector<DClaim> cl;
+    std::map<std::string, double> rseen, useen, fail;
+    std::map<Obj, double> done;
+    std::map<std::string, AuthParked> parked;
+    std::unordered_set<Obj> parkedObjs;
+    long long seq = 0, cseq = 0, nReg = 0, nSpawn = 0, nTake = 0, nLose = 0, nFix = 0;
+    int err = 0;
+};
+struct QgWin
+{
+    std::string src;
+    Counts c;
+    double at = 0;
+    bool hasC = false;
+};
+struct Qg
+{
+    bool loaded = false, based = false, nat = false, fresh = false, freshCid = false;
+    std::set<std::string> mine, seenC;
+    Counts base, put;
+    std::optional<uint64_t> pAddr;
+    double at = 0, waitT = 0, freshAt = -1e9;
+    size_t ix = 0;
+    std::optional<QgWin> win;
+    std::vector<std::pair<std::string, double>> g;
+    std::map<std::string, std::vector<std::string>> led;
+    std::map<std::string, double> hold;
+    std::vector<std::string> todo;
+    std::map<std::string, std::vector<std::string>> rel;
+    long long claims = 0, grants = 0, dups = 0, rms = 0, nosrc = 0;
+    int err = 0;
+};
+struct State
+{
+    Mc mc;
+    Taken tk;
+    Loot loot;
+    std::vector<TOut> tList;
+    std::optional<TOut> tOut;
+    Ground ground;
+    bool groundOn = false;
+    Drop drop;
+    It it;
+    Pt pt;
+    Ls ls;
+    Lock lock;
+    bool lockOn = false;
+    InvUi invUi;
+    Ss ss;
+    Ap ap;
+    std::optional<Cl> cl;
+    int clOutErr = 0;
+    int lootErr = 0, gErr = 0, c22err = 0, b6err = 0;
+    int peerSessions = -1;
+    bool peerWasSilent = false;
+    bool sidsLoaded = false;
+    std::vector<std::string> sids;
+    bool qtLoaded = false;
+    std::map<std::string, long long> qS;
+    std::vector<std::string> qList;
+    std::set<std::string> sidS;
+    std::set<std::string> qSh;
+    std::set<std::string> modSidLogged;
+    Qg qg;
+    bool eqLoaded = false;
+    std::map<std::string, pure::EqRow> eq;
+    long long invGuard = 0;
+    int lsErrLogs = 0;
+};
+extern State *g_st;
+State &S();
+const std::vector<std::string> &sids();
+bool qs(const std::string &sid);
+bool qsh(const std::string &sid);
+bool isOn();
+std::vector<s2x_is::Inst> isRead(Obj o, InvWhere where, bool &ok, bool state = true);
+Counts countAll(Obj o, bool all = true);
+bool wornCounts(Obj pw, Counts &out);
+bool fullNum(const std::string &f, double &v);
+bool fullInt(const std::string &f, double &v);
+bool wq(const std::string &s);
+std::string join(const std::vector<std::string> &v, const char *sep);
+long long g0(const Counts &c, const std::string &k);
+void takenLoad();
+bool takenAdd(const std::string &key);
+bool dropHas(Obj o);
+bool dropSeen(Obj o);
+std::string dKey(Obj o);
+bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, const std::string &dkey,
+                      double now);
+void dropClear(const char *why);
+void qgReset(const char *why);
+void qgClaim(const std::string &k, int pid);
+bool gHide(Obj o);
+std::string meshOf(Obj o);
+std::optional<std::string> contSidOfId(const std::string &id);
+void rmP(const std::string &sid, long long n);
+int invWidgetState();
+std::string isShow(const std::vector<s2x_is::IState> &v);
+long long isPutN(Obj o, InvWhere where, const std::string &sid, long long n, std::vector<s2x_is::IState> &sts,
+                 std::vector<std::string> &lg);
+long long isRmN(Obj o, InvWhere where, const std::string &sid, long long n, const std::vector<s2x_is::IState> &takes,
+                std::vector<s2x_is::Inst> &hv, std::vector<long long> &left, std::vector<std::string> &lg);
+bool apIsFakeSid(const std::string &s);
+double rotAngleDeg(const Rot3 &a, const Rot3 &b);
+long long quantDeg10(double deg);
+double apDetSuppressRad(const Ap &P);
+bool apIsInspectActor(const Ap &P, Obj o, const std::string &name, Obj pw);
+void apSilence(Ap &P, const std::string &id, Obj o, bool on);
+V3 apParkPos(const V3 &orig, double parkOffset);
+bool apNeedsRepark(const V3 &q, const V3 &orig, double parkThresh);
+bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *outOrig = nullptr);
+std::optional<std::string> lsCid(const std::string &id);
+Obj lootWin();
+bool dropTbl();
+bool dFar(Obj o, V3& q);
+double dDist(const V3& a, const V3& b);
+const DEnt* dEnt(const std::string& id);
+void dropClear(const char* why);
+void dropScan(Obj pw, double now, bool force);
+void dropPosTx(double now, bool fromFrame);
+void dropPosRxDrain(double now);
+void dropTick();
+std::string dropOutR();
+std::string dropOutM();
+std::string dropOutU();
+std::string dropOutS();
+void qgReset(const char* why);
+void qgClaim(const std::string& k, int pid);
+void qgTick();
+} // namespace detail
+} // namespace s2m_items

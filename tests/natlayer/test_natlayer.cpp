@@ -15,6 +15,8 @@ static HMODULE fake_module(const wchar_t *name)
 
 #define GetModuleHandleW fake_module
 #include "../../src/s2n_nat.cpp"
+#include "../../src/s2n_wpn.cpp"
+#include "../../src/s2n_b164.cpp"
 #undef GetModuleHandleW
 
 static int g_ndSent = 0;

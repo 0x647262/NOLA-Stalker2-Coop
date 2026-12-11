@@ -1,3 +1,7 @@
+#include "s2n_nat_internal.h"
+
+namespace s2nat_impl
+{
     auto obj_from_addr(uint64_t a) -> UObject*
     {
         auto p = static_cast<uintptr_t>(a);
@@ -24,7 +28,6 @@
         return n;
     }
 
-    struct LkSlot { std::string key; double since = 0; bool capLog = false, ageLog = false; };
     std::unordered_map<std::string, LkSlot> g_lk;
     auto lk_hold_api(const std::string& slot, const std::string& key, double age, double lease, double hmax) -> std::string
     {
@@ -44,7 +47,6 @@
         }
         return r;
     }
-    struct OffE { WRef r; double at = 0; };
     std::unordered_map<uintptr_t, OffE> g_off;
     auto lk_off_api(uint64_t a, int on, double lease) -> int
     {
@@ -76,7 +78,6 @@
         return n;
     }
 
-    struct SwE { WRef loot, src; std::string hid; bool nat = false; double at = 0; };
     std::vector<SwE> g_sw;
     int g_swN = 0, g_unswN = 0;
     auto swapped_src(UObject* a) -> bool
@@ -146,11 +147,6 @@
         return (int)g_sw.size();
     }
 
-    struct B164Tab
-    {
-        std::unordered_set<std::string> qi;
-        std::unordered_map<std::string, std::string> qr;
-    };
     auto b164_tab() -> const B164Tab&
     {
         static const B164Tab tab = [] {
@@ -212,3 +208,4 @@
                  (int)t.qi.size(), (int)t.qr.size());
         return b;
     }
+} // namespace s2nat_impl

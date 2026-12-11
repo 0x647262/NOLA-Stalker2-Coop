@@ -1,6 +1,7 @@
-    using WsInternFn = uint32_t (*)(void*, const wchar_t*, char);
-    using WsEquipFn = uint8_t (*)(void*, uint32_t, uint32_t*);
-    using WsRecFn = uint8_t* (*)(void*, uint32_t);
+#include "s2n_nat_internal.h"
+
+namespace s2nat_impl
+{
     int g_wsOn = 0;
     int g_wsInit = 0;
     const char* g_wsState = "not_init";
@@ -14,15 +15,6 @@
     constexpr double kWsGap = 5.0, kWsCheck = 4.0, kWsGiveFor = 60.0;
     constexpr int kWsMaxFail = 3;
 
-    struct WsHost { std::string sid; int left = 0; double at = -100, seen = 0; };
-    struct WsCli
-    {
-        std::string want, tried;
-        void* body = nullptr;
-        double seen = 0, at = -100, gaveAt = -100, madeAt = -100;
-        int fails = 0, nativeFails = 0;
-        bool pend = false, made = false, gave = false, nativeDead = false;
-    };
     std::unordered_map<int32_t, WsHost> g_wsHost;
     std::unordered_map<int32_t, WsCli> g_wsCli;
     int g_wsArmOn = 1;
@@ -30,7 +22,6 @@
     constexpr double kWsCreate = 10.0;
     int g_wsArmN = 0, g_wsArmOk = 0, g_wsArmNoGate = 0, g_wsArmStale = 0, g_wsArmNoFlag = 0, g_wsArmHid = 0, g_wsArmNoAi = 0, g_wsArmLines = 0;
     std::unordered_map<int32_t, double> g_wsArmAt;
-    struct WsArmRaw { int has = -1, osd = -1, eqt = -1; void* wmesh = nullptr; void* comp = nullptr; void* cache = nullptr; };
 
     auto ws_mem(const uint8_t* p, const uint8_t* b, size_t n) -> bool
     {
@@ -338,3 +329,4 @@
         ++g_wsMadeFail;
         return false;
     }
+} // namespace s2nat_impl

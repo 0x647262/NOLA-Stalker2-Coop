@@ -1,3 +1,9 @@
+#include "s2m_items_internal.h"
+
+namespace s2m_items
+{
+namespace detail
+{
 bool dropHas(Obj o)
 {
     if (!g_st) return false;
@@ -2010,3 +2016,5 @@ std::string dropOutS()
     std::string ver = "V;" + D.snapEpoch + ";" + std::to_string(D.snapSeq);
     return body.empty() ? "#IDS:" + ver : "#IDS:" + ver + "|" + body;
 }
+} // namespace detail
+} // namespace s2m_items
