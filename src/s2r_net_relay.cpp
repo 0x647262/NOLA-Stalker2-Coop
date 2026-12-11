@@ -3690,6 +3690,11 @@ bool SxSendCursor::enqueue(const std::string &w, std::shared_ptr<const std::stri
 
 void SxSendCursor::drain(double now, double rate_bps, double max_burst_b, const SaveXfer::SendOk &send, SxStats &stats)
 {
+    // A drain call happens at most once per app tick, and a tick can take tens
+    // of milliseconds while the disk is busy. Let the bucket accumulate a
+    // quarter second of the rate; the average rate is still enforced, so a slow
+    // path is paced the same and only a stalled loop can catch up.
+    max_burst_b = std::max(max_burst_b, std::clamp(rate_bps * 0.25, 16.0 * 1024.0, 128.0 * 1024.0));
     if (last_refill_at < 0.0)
     {
         last_refill_at = now;

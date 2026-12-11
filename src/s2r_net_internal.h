@@ -166,6 +166,15 @@ bool is_loopback_addr(const sockaddr_in &a)
     return (ntohl(a.sin_addr.s_addr) >> 24) == 127u;
 }
 
+// A peer on a private or link-local address has no routed hop between the two
+// ends, so link speed rather than measured path latency bounds a save transfer.
+// Proxied peers and public addresses keep the WAN pacing.
+bool direct_lan_addr(const sockaddr_in &a)
+{
+    const uint32_t v = ntohl(a.sin_addr.s_addr);
+    return (v >> 24) == 127 || (v >> 24) == 10 || (v >> 20) == 0xAC1 || (v >> 16) == 0xC0A8 || (v >> 16) == 0xA9FE;
+}
+
 std::string pack_ping_ts(double now)
 {
     V o = V::Object();
@@ -585,6 +594,7 @@ struct Hub
         k.metrics.reset();
         k.metrics.proxy_active = cfg.proxy_active;
         k.metrics.is_loopback = is_loopback_addr(from);
+        k.metrics.lan_addr = direct_lan_addr(from);
         k.sx_cursor.reset();
         for (int m = 0; m < proto::MAXV; ++m)
         {
@@ -887,6 +897,7 @@ struct Hub
                     o.addr = from;
                     o.akey = ak;
                     o.metrics.is_loopback = is_loopback_addr(from);
+                    o.metrics.lan_addr = direct_lan_addr(from);
                     by_addr[ak] = j;
                     refused.erase(ak);
                     roster_dirty = true;
@@ -1083,7 +1094,7 @@ struct Hub
     double wan_pool_rate_for(const Conn &target, double now) const
     {
         if (target.metrics.is_lan())
-            return 1750.0 * 1024.0;
+            return proto::sx_pace(target.metrics, cfg.sx_wan_kbps).rate_bps;
         int active_wan = 0;
         for (const auto &k : c)
         {
@@ -1780,7 +1791,8 @@ struct Hub
                 const double rate_bps = wan_pool_rate_for(k, now);
                 const uint64_t s0 = sxs.sent;
                 k.sx_cursor.drain(
-                    now, rate_bps, 12.0 * 1024.0, [&](const std::string &cdg) { return send(cdg, k.addr); }, sxs);
+                    now, rate_bps, proto::sx_burst_b(rate_bps),
+                    [&](const std::string &cdg) { return send(cdg, k.addr); }, sxs);
                 if (sxs.sent > s0)
                 {
                     k.sx_until = now + 0.05;

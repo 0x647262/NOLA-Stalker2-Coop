@@ -8,7 +8,7 @@ set "_OPT=%NOLA_TEST_OPT%"
 if not defined _OPT set "_OPT=/Od"
 set "_MP=%NOLA_CL_MP%"
 if not defined _MP set "_MP=/MP"
-for %%t in (mc gait mab dsdrop look qobj lockbehind l1 bin npc) do (
+for %%t in (mc gait mab dsdrop look qobj lockbehind l1 bin npc wpn hand) do (
   set "_EXTRA="
   if "%%t"=="mc" set "_EXTRA=..\..\src\s2n_ag.cpp"
   if "%%t"=="bin" set "_EXTRA=..\..\src\s2r_bin.cpp"

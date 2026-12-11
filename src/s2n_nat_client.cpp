@@ -7,6 +7,7 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include "s2n_nat_internal.h"
+#include "s2n_wpn_logic.h"
 
 namespace s2nat_impl
 {
@@ -2344,6 +2345,8 @@ int g_pdNear = 0, g_pdCls = 0, g_pdHp = 0, g_pdDead = 0, g_pdWorld = 0, g_pdTo =
 int g_eqNoFx = 0, g_eqNoFxLog = 0, g_eqOwnLog = 0, g_eqOwnFlag = -1, g_turnLog = 0;
 int g_deadHoldLog = 0;
 std::unordered_set<int32_t> g_eqStuck;
+// Per-uid settle/cooldown for the two writers of the copy's main-hand slot.
+std::unordered_map<int32_t, s2nwpn::EqGate> g_eqGate;
 int g_kF = 0, g_kW = 0, g_kS = 0, g_kFail = 0, g_kTake = 0, g_kRel = 0, g_kMaxN = 0, g_kPush = 0;
 int g_kPin = 0, g_kPinFail = 0, g_kNoAnim = 0, g_kEqNoAnim = 0, g_mEqHold = 0;
 double g_kUs = 0, g_kUsMax = 0, g_kLast = -1;
@@ -4467,9 +4470,13 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         AnimSt wcs;
         anim_state(body_ai(e, a, now), wcs);
         const bool hostHasW = ((e.h.cb >> 18) & 1) != 0 && (e.h.cb & 2) != 0;
-        const bool needDrawSync = (e.h.eq == 0 && wcs.hasW > 0 && now - e.eqChg >= 2.0) ||
-                                  (e.h.eq >= 1 && e.h.eq <= 3 && hostHasW && wcs.hasW == 0 && now - e.eqChg >= 2.0);
-        if (ceq >= 0 && ceq == e.h.eq && !needDrawSync)
+        // Both writers of the copy's main-hand slot share one gate per uid, so a
+        // host sample that alternates every few ticks cannot make them take
+        // turns re-equipping the same NPC.
+        const s2nwpn::EqPick pick = s2nwpn::eq_pick(g_eqGate[e.h.uid], e.h.eq, ceq, wcs.hasW > 0, hostHasW, now);
+        const bool wantNow = pick.act && ceq >= 0;
+        const bool wantFix = wantNow && C.nateqfix;
+        if (ceq >= 0 && ceq == e.h.eq && !wantNow)
         {
             e.eqWant = -1;
             e.eqDead = -1;
@@ -4481,8 +4488,8 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
             g_eqOwnFlag = C.nateqsync;
             g_eqOwnLog = 0;
         }
-        bool chgNow = C.nateqfix && ceq >= 0 && (ceq != e.h.eq || needDrawSync) && wpnSwapBusy;
-        bool noFx = C.nateqfix && ceq >= 0 && (ceq != e.h.eq || needDrawSync) && !chgNow && e.eqWant == e.h.eq;
+        bool chgNow = wantFix && wpnSwapBusy;
+        bool noFx = wantFix && !chgNow && e.eqWant == e.h.eq;
         if (noFx && e.eqDead != e.h.eq)
         {
             e.eqDead = e.h.eq;
@@ -4502,7 +4509,12 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 logl(b);
             }
         }
-        if (wpn_apply(a, e.luid, e.h.uid, e.h.eq, now) > 0)
+        // A weapon SID change must reach the native equip even when the copy
+        // already sits in the right slot; it is one call per host SID change and
+        // wpn_apply has its own pacing, so it cannot feed the slot ping-pong.
+        auto wci = g_wsCli.find(e.h.uid);
+        const bool sidNew = wci != g_wsCli.end() && !wci->second.want.empty() && wci->second.tried != wci->second.want;
+        if ((wantNow || sidNew) && !wpnSwapBusy && wpn_apply(a, e.luid, e.h.uid, e.h.eq, now) > 0)
         {
             if (C.nateqsync)
                 e.eqWant = e.h.eq;
@@ -4521,8 +4533,7 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
                 logl(eb);
             }
         }
-        else if (ceq >= 0 && (ceq != e.h.eq || needDrawSync) &&
-                 !(C.nateqfix && e.eqDead == e.h.eq && (now - e.eqDeadAt) < 5.0) && !wpnSwapBusy)
+        else if (wantFix && !wpnSwapBusy && !(e.eqDead == e.h.eq && (now - e.eqDeadAt) < 5.0))
         {
             if (e.eqDead == e.h.eq)
                 e.eqDeadAt = now;
@@ -7310,7 +7321,12 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             }
             {
                 int mutN = 0, mutD = 0, mutS = 0, humD = 0, conv = 0;
-                std::string w1, uidTel;
+                std::string w1;
+                // One npc.mut_snap line per mutant: several uid= blocks on a
+                // single line repeat the same keys, so the line cannot be read
+                // as key/value pairs. Four mutants per interval are enough to
+                // tell whether a copy mirrors the host.
+                std::vector<std::string> mutTel;
                 for (auto &[k, e] : K.E)
                 {
                     if (e.st != LIVE && e.st != DEAD)
@@ -7334,7 +7350,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         ++humD;
                     if (e.mism > 0 && w1.empty())
                         w1 = " first=" + lf_q("uid" + std::to_string(k) + e.why.substr(0, 220));
-                    if (e.h.mut() && uidTel.size() < 900)
+                    if (e.h.mut() && mutTel.size() < 4)
                     {
                         UObject *ca = e.body.get();
                         double cx = 0, cy = 0, cz = 0;
@@ -7342,13 +7358,13 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         float chp = ca ? c_float(ca, STR("GetHP"), -1.f) : -1.f;
                         char ub[260];
                         snprintf(ub, sizeof ub,
-                                 "%suid=%d hpos=%.0f,%.0f cpos=%.0f,%.0f err_cm=%.0f vel=%.0f,%.0f gait=%d ord=%d "
-                                 "hp=%d/%.0f hid=%d st=%d hits=%ld",
-                                 uidTel.empty() ? "" : " ", e.h.uid, e.h.x, e.h.y, cl ? cx : -1.0, cl ? cy : -1.0,
+                                 "npc.mut_snap uid=%d hpos=%.0f,%.0f cpos=%.0f,%.0f err_cm=%.0f vel=%.0f,%.0f gait=%d "
+                                 "ord=%d hp=%d/%.0f hid=%d st=%d hits=%ld",
+                                 e.h.uid, e.h.x, e.h.y, cl ? cx : -1.0, cl ? cy : -1.0,
                                  cl ? std::sqrt((cx - e.h.x) * (cx - e.h.x) + (cy - e.h.y) * (cy - e.h.y)) : -1.0,
                                  e.h.vx, e.h.vy, e.ogait, e.ordN, e.h.hp, chp, (e.h.fl & kHostHid) ? 1 : 0, e.st,
                                  cp_uid_hits(e.h.uid));
-                        uidTel += ub;
+                        mutTel.emplace_back(ub);
                     }
                 }
                 char lk[760];
@@ -7361,8 +7377,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                          C.natgenmk, g_genMk, g_genMkMade, g_genMkFail, g_genRemk, C.natmutlook, mutN, K.mutLook, mutD,
                          mutS, humD, conv, C.natmidsc, g_midSet, g_midDif, g_midFail, g_midHost);
                 logl(std::string(lk) + w1);
-                if (!uidTel.empty())
-                    logl("npc.mut_snap " + uidTel);
+                for (const std::string &mt : mutTel)
+                    logl(mt);
             }
             {
                 int dm = 0, dmB = 0, extra = 0, nearN = 0;
@@ -7588,7 +7604,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             snprintf(b15, sizeof b15,
                      " natthrsrc=%d th_st=%s th_keep=%ld th_nat=%ld nathol=%d ho_st=%s ho_skip=%d natstsrc=%d ss_w=%d "
                      "ss_clr=%d"
-                     " wp_set=%d wp_fail=%d wp_nocls=%d face_init=%d face_retire=%d face_skip=%d anim_lost=%d "
+                     " wp_set=%d wp_fail=%d wp_nocls=%d face_init=%d face_retire=%d face_sk=%d anim_lost=%d "
                      "natcover=%d cov_w=%d cov_clr=%d cov_mode=%d cov_mfail=%d cov_hold=%d cov_bad=%d cov_pose=%d "
                      "cv_st=%s m_sync=%d natmsec=%d ms_rate=%d ms_next=%d ms_mis=%d ms_fail=%d mx_wait=%d mx_end=%d "
                      "mx_short=%d mx_other=%d m_ref=%d ms_keep=%d ms_wrap=%d ms_clamp=%d"

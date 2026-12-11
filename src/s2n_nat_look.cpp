@@ -7,6 +7,7 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include "s2n_nat_internal.h"
+#include "s2n_hand_logic.h"
 
 namespace s2nat_impl
 {
@@ -923,6 +924,7 @@ uintptr_t g_genArmorPend = 0;
 bool g_genArmorActive = false;
 std::string g_genArmorSid, g_genArmorHelmet;
 int g_genRe = 0, g_genOk = 0, g_genFail = 0, g_genHook = 0, g_genDrop = 0, g_genSent = 0, g_genMre = 0;
+int g_handDrop = 0;
 double g_genMsMax = 0;
 auto gen_of(void *a) -> uintptr_t
 {
@@ -1202,18 +1204,6 @@ auto gen_armor_canonicalize(uintptr_t gen) -> void
         else
             canon.push_back(legPick);
     }
-    if (!handPick.empty())
-    {
-        if (handPick == "Glo_gen_01_g")
-            canon.push_back("Glo_gen_01_g");
-        else if (handPick.rfind("Glo_sci_01_", 0) == 0 || handPick == "Han_02_b")
-            canon.push_back("Glo_sci_01_a");
-        else if (handPick.rfind("Glo_tec_01_", 0) == 0)
-            canon.push_back("Glo_tec_01_a");
-        else
-            canon.push_back("Glo_gen_01_a");
-    }
-
     uint32_t outIds[48] = {};
     int outN = 0;
     for (const std::string &s : canon)
@@ -1223,6 +1213,21 @@ auto gen_armor_canonicalize(uintptr_t gen) -> void
         uint32_t id = g_genSid(g_genTab, u2w(s).c_str(), 1);
         if (id != 0)
             outIds[outN++] = id;
+    }
+    // The hand slot is resolved separately because a canonical glove SID is not
+    // guaranteed to exist in this generator's table. Dropping to no hand entry
+    // renders the NPC handless, so keep the rolled pick as the fallback.
+    if (!handPick.empty() && outN < 48)
+    {
+        auto lookup = [](const std::string &sid) -> uint32_t { return g_genSid(g_genTab, u2w(sid).c_str(), 1); };
+        const uint32_t id = s2nhand::resolve(handPick, lookup);
+        if (id != 0)
+            outIds[outN++] = id;
+        else if (C.natlog && g_handDrop < 8)
+        {
+            ++g_handDrop;
+            logl("hand_drop gen=" + lf_q(g_genArmorSid) + " roll=" + lf_q(handPick));
+        }
     }
     if (outN > 0 && gen_write_ids_seh(gen, outIds, outN))
         ++g_genHook;

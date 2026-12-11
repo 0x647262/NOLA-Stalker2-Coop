@@ -1,5 +1,6 @@
 #pragma once
 #include "s2r_bin.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -348,7 +349,9 @@ struct LinkMetrics
 {
     bool proxy_active = false;
     bool is_loopback = false;
+    bool lan_addr = false; // peer address is unrouted (private or link-local)
     double rtt_ms = -1.0;
+    double rtt_min_ms = -1.0; // floor of the samples: path latency without queueing
     double sdr_ping_ms = -1.0;
     float quality_min = -1.0f;
     double metrics_at = -1e9;
@@ -367,6 +370,17 @@ struct LinkMetrics
             return true;
         if (sdr_ping_ms >= 0.0)
             return sdr_ping_ms <= 8.0;
+        // The app-level RTT adds one tick on each peer, so a direct link reads
+        // tens of milliseconds even on a gigabit LAN while bulk data is queued.
+        // A peer on an unrouted address with no loss signal is therefore LAN
+        // speed; real loss still halves or cuts the rate through the bucket.
+        if (!proxy_active && lan_addr && (quality_min < 0.0f || quality_min >= 0.98f))
+            return true;
+        // Fall back to the RTT floor for links that carry no address hint (the
+        // one-to-one path): two app ticks of batching still sit under 40 ms,
+        // while a routed path keeps its propagation delay in the floor.
+        if (rtt_min_ms >= 0.0)
+            return rtt_min_ms <= 40.0;
         return rtt_ms >= 0.0 && rtt_ms <= 12.0;
     }
     bool is_degraded() const
@@ -381,12 +395,44 @@ struct LinkMetrics
             rtt_ms = sample_ms;
         else
             rtt_ms = 0.875 * rtt_ms + 0.125 * sample_ms;
+        if (rtt_min_ms < 0.0 || sample_ms < rtt_min_ms)
+            rtt_min_ms = sample_ms;
+        else
+            rtt_min_ms += (sample_ms - rtt_min_ms) * 0.01; // recovers if the path changes
     }
     void reset()
     {
         *this = LinkMetrics{};
     }
 };
+
+// Save-transfer pacing for one link. The rate follows the link class and is
+// halved when the quality signal says the path is losing packets; the burst
+// covers a quarter second of that rate because a drain only runs once per app
+// tick and a tick can take tens of milliseconds while the disk is busy. A fixed
+// per-tick datagram count would cap a gigabit LAN far below the rate it can
+// carry while still letting the bucket enforce the average on a slow path.
+struct SxPace
+{
+    double rate_bps = 0.0;
+    double burst_b = 0.0;
+};
+
+inline double sx_burst_b(double rate_bps)
+{
+    return std::clamp(rate_bps * 0.25, 16.0 * 1024.0, 128.0 * 1024.0);
+}
+
+inline SxPace sx_pace(const LinkMetrics &lm, int wan_kbps)
+{
+    const double lan_bps = 1750.0 * 1024.0;
+    const double base =
+        lm.is_lan() ? lan_bps : std::max(4096.0, static_cast<double>(std::clamp(wan_kbps, 8, 100000)) * 1024.0);
+    SxPace p;
+    p.rate_bps = lm.is_degraded() ? base * 0.5 : base;
+    p.burst_b = sx_burst_b(p.rate_bps);
+    return p;
+}
 
 struct LaneDeltaTx
 {

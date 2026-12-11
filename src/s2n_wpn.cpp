@@ -237,6 +237,10 @@ auto ws_arm(UObject *a, int32_t huid, int hostEq, double now) -> void
     {
         ++g_wsArmNoGate;
         why = "no_weapon_mesh";
+        // A copy playing an unarmed contextual idle has no hands mesh component,
+        // so an arm request can only be observed, never satisfied. Probe on the
+        // idle's own timescale instead of every couple of seconds per uid.
+        at = now + 9.0;
     }
     else if (r.wmesh != gate)
     {

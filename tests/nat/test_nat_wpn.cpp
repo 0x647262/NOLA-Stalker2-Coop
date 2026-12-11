@@ -1,0 +1,96 @@
+#include "../../src/s2n_wpn_logic.h"
+
+#include <cstdio>
+
+static int g_fail = 0;
+#define CHECK(c, ...)                                                                                                  \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            std::printf("FAIL %s:%d ", __FILE__, __LINE__);                                                            \
+            std::printf(__VA_ARGS__);                                                                                  \
+            std::printf("\n");                                                                                         \
+            ++g_fail;                                                                                                  \
+        }                                                                                                              \
+    } while (0)
+
+// A host that alternates between unarmed and a drawn slot while it plays a
+// contextual idle must not make both hand writers take turns: the copy ends
+// holstered and is never re-drawn while neither sample settles.
+static void t_oscillation_holster_wins()
+{
+    s2nwpn::EqGate g;
+    int copy = 2, to0 = 0, to2 = 0;
+    double t = 0.0;
+    for (int i = 0; i < 30; ++i, t += 0.3)
+    {
+        const int host = (i % 2) ? 2 : 0;
+        const s2nwpn::EqPick p = s2nwpn::eq_pick(g, host, copy, true, true, t);
+        if (!p.act)
+            continue;
+        CHECK(p.eq == 0, "oscillation only holsters, got eq=%d at t=%.1f", p.eq, t);
+        copy = p.eq;
+        ++(p.eq == 0 ? to0 : to2);
+    }
+    CHECK(to0 == 1, "one holster for the whole oscillation, got %d", to0);
+    CHECK(to2 == 0, "no redraw while the host oscillates, got %d", to2);
+    CHECK(copy == 0, "copy stays holstered, got %d", copy);
+}
+
+// A draw needs the sample to hold for the settle window; the copy agrees with a
+// stable slot and only the missing anim mesh re-issues the draw, once per cool.
+static void t_draw_settles_and_syncs()
+{
+    s2nwpn::EqGate g;
+    int copy = 0;
+    s2nwpn::EqPick p = s2nwpn::eq_pick(g, 2, copy, false, true, 0.0);
+    CHECK(!p.act, "a fresh draw sample does not act immediately");
+    p = s2nwpn::eq_pick(g, 2, copy, false, true, 1.3);
+    CHECK(p.act && p.eq == 2 && !p.draw, "settled draw changes the slot");
+    copy = 2;
+    p = s2nwpn::eq_pick(g, 2, copy, false, true, 1.6);
+    CHECK(!p.act, "draw sync waits for the cool window");
+    p = s2nwpn::eq_pick(g, 2, copy, false, true, 4.0);
+    CHECK(p.act && p.eq == 2 && p.draw, "missing anim mesh re-issues one draw after the cool window");
+    p = s2nwpn::eq_pick(g, 2, copy, true, true, 4.1);
+    CHECK(!p.act, "a copy that agrees with a drawn anim mesh is done");
+}
+
+// Both writers share the gate: an action to one slot blocks the opposite slot
+// until the cool window has passed.
+static void t_shared_cool_window()
+{
+    s2nwpn::EqGate g;
+    s2nwpn::EqPick p = s2nwpn::eq_pick(g, 0, 2, true, true, 0.0);
+    CHECK(p.act && p.eq == 0, "unarmed is applied at once");
+    p = s2nwpn::eq_pick(g, 0, 2, true, true, 1.5);
+    CHECK(!p.act, "a repeated request waits out the cool window");
+    p = s2nwpn::eq_pick(g, 0, 2, true, true, 2.6);
+    CHECK(p.act && p.eq == 0, "the same request applies after the cool window");
+}
+
+static void t_unknown_and_agreement()
+{
+    s2nwpn::EqGate g;
+    CHECK(!s2nwpn::eq_pick(g, -1, 2, true, true, 0.0).act, "unknown host slot never acts");
+    CHECK(!s2nwpn::eq_pick(g, 4, 2, true, true, 0.0).act, "out-of-range host slot never acts");
+    CHECK(s2nwpn::eq_need(-1, 2) < 0, "unknown slot needs nothing");
+    CHECK(s2nwpn::eq_need(3, 3) < 0, "matching slot needs nothing");
+    CHECK(s2nwpn::eq_need(3, 2) == 3, "differing slot follows the host");
+}
+
+int main()
+{
+    t_oscillation_holster_wins();
+    t_draw_settles_and_syncs();
+    t_shared_cool_window();
+    t_unknown_and_agreement();
+    if (g_fail)
+    {
+        std::printf("test_nat_wpn: %d failure(s)\n", g_fail);
+        return 1;
+    }
+    std::printf("test_nat_wpn: ok\n");
+    return 0;
+}

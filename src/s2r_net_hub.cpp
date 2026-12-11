@@ -564,7 +564,10 @@ void Net::Impl::run()
                 next_resolve = now + 5;
                 peer_ok = resolve();
                 if (peer_ok)
+                {
                     link_metrics.is_loopback = is_loopback_addr(peer);
+                    link_metrics.lan_addr = direct_lan_addr(peer);
+                }
                 if (!peer_ok)
                     warn("resolve", fmt("net.err act=resolve peer=%s", lf_quote(cfg.peer_host).c_str()));
             }
@@ -1065,12 +1068,7 @@ void Net::Impl::run()
                                            sizeof(peer));
                                 }
                                 const int64_t rate_bps =
-                                    link_metrics.is_lan()
-                                        ? (int64_t)(1750.0 * 1024.0)
-                                        : std::max<int64_t>(
-                                              4096,
-                                              (int64_t)std::llround((double)std::clamp(cfg.sx_wan_kbps, 8, 100000) *
-                                                                    1024.0 * (link_metrics.is_degraded() ? 0.5 : 1.0)));
+                                    (int64_t)std::llround(proto::sx_pace(link_metrics, cfg.sx_wan_kbps).rate_bps);
                                 sx.feed_checked_cursor(pkt, sx_send, sx_cursor, now, rate_bps);
                                 if ((uint8_t)pkt[3] == proto::T_SXI || (uint8_t)pkt[3] == proto::T_SXC)
                                     tot_recv++;
@@ -1332,13 +1330,9 @@ void Net::Impl::run()
                 }
                 if (sx_cursor.active() && s.valid() && peer_ok)
                 {
-                    const double rate_bps =
-                        link_metrics.is_lan()
-                            ? (1750.0 * 1024.0)
-                            : std::max(4096.0, static_cast<double>(std::clamp(cfg.sx_wan_kbps, 8, 100000)) * 1024.0 *
-                                                   (link_metrics.is_degraded() ? 0.5 : 1.0));
+                    const proto::SxPace pace = proto::sx_pace(link_metrics, cfg.sx_wan_kbps);
                     const uint64_t s0 = sx.stats.sent;
-                    sx_cursor.drain(now, rate_bps, 12.0 * 1024.0, sx_send, sx.stats);
+                    sx_cursor.drain(now, pace.rate_bps, pace.burst_b, sx_send, sx.stats);
                     if (sx.stats.sent > s0)
                         tot_sent += (sx.stats.sent - s0);
                 }
