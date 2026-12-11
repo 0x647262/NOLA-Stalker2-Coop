@@ -60,7 +60,7 @@ public class DecompDump extends GhidraScript {
             for (int i = 0; i < all.size() && fs.size() < sample; i += step) {
                 Function f = all.get(i);
                 fs.add(ex.submit(() -> {
-                    DecompInterface di = tl.get(); if (!dis.contains(di)) dis.add(di);
+                    DecompInterface di = tl.get(); synchronized (dis) { if (!dis.contains(di)) dis.add(di); }
                     DecompileResults r = di.decompileFunction(f, tmo, TaskMonitor.DUMMY);
                     if (r != null && r.decompileCompleted()) { ok.incrementAndGet(); bytes.addAndGet(r.getDecompiledFunction().getC().length()); }
                     else fail.incrementAndGet();
@@ -105,7 +105,7 @@ public class DecompDump extends GhidraScript {
                 }
                 final String tag = tag0; final List<Function> work = work0;
                 fs.add(ex.submit(() -> {
-                    DecompInterface di = tl.get(); if (!dis.contains(di)) dis.add(di);
+                    DecompInterface di = tl.get(); synchronized (dis) { if (!dis.contains(di)) dis.add(di); }
                     StringBuilder c = new StringBuilder(), ix = new StringBuilder(), fl = new StringBuilder();
                     int line = 1;
                     for (Function f : work) {
@@ -120,10 +120,12 @@ public class DecompDump extends GhidraScript {
                             String why = r == null ? "exception" : String.valueOf(r.getErrorMessage()).replaceAll("[\\r\\n\\t]+", " ");
                             fl.append(String.format("%x\t%s\t%s\n", rva, name, why)); failF.incrementAndGet();
                             body = "/* DECOMPILE FAILED: " + why.replace("*/", "* /") + " */\n";
-                            if (r == null || r.isTimedOut() || r.failedToStart()) { try { di.dispose(); } catch (Exception y) {} dis.remove(di); di = newDi(); tl.set(di); dis.add(di); }
+                            if (r == null || r.isTimedOut() || r.failedToStart()) { try { di.dispose(); } catch (Exception y) {} synchronized (dis) { dis.remove(di); } di = newDi(); tl.set(di); synchronized (dis) { dis.add(di); } }
                         }
-                        String hdr = String.format("// ==== %x %s size=%d callers=%d ====\n", rva, name, f.getBody().getNumAddresses(), callers(f));
-                        ix.append(String.format("%x\t%s\taddr/%s.c\t%d\t%d\t%d\n", rva, name, tag, line, f.getBody().getNumAddresses(), callers(f)));
+                        long bodySize = f.getBody().getNumAddresses();
+                        int nc = callers(f);
+                        String hdr = String.format("// ==== %x %s size=%d callers=%d ====\n", rva, name, bodySize, nc);
+                        ix.append(String.format("%x\t%s\taddr/%s.c\t%d\t%d\t%d\n", rva, name, tag, line, bodySize, nc));
                         c.append(hdr).append(body).append('\n');
                         line += countLines(hdr) + countLines(body) + 1;
                         doneF.incrementAndGet();

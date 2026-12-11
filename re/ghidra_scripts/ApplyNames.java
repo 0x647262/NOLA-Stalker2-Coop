@@ -1,4 +1,5 @@
-// Idempotent: applies names TSVs (rva<TAB>kind<TAB>name<TAB>source, rva hex from image base) to the program.
+// Idempotent: applies names TSVs (rva<TAB>kind<TAB>name<TAB>source, rva hex from the
+// program image base; produce them with `uv run tools/s2_re.py export-names`) to the program.
 // args: <out_summary.txt> <file1.tsv> [file2.tsv ...]   later files override earlier ones for the same rva.
 // "A::B::f" -> namespace A::B, function f. Function-like kinds (or an existing function at the address) rename the
 // function (creating it if missing); other kinds set the primary label. Unchanged names are skipped.
@@ -51,6 +52,8 @@ public class ApplyNames extends GhidraScript {
                         : NamespaceUtils.createNamespaceHierarchy(SymbolUtilities.replaceInvalidChars(nsPath, true).replace("_:_:", "::"), global, currentProgram, SourceType.IMPORTED);
                     Function f = fm.getFunctionAt(ad);
                     boolean funcKind = kind.matches(".*(func|impl|exec|vf|method|thunk|ctor|dtor|getter|setter).*");
+                    // data/read/global rows are pointer targets, not code: never disassemble or create a
+                    // function there. Only funcKind rows may create a function at an executable address.
                     if (funcKind && !blk.isExecute()) { bad++; log.println("notcode\t" + Long.toHexString(e.getKey()) + "\t" + full); continue; }
                     if (f == null && funcKind && blk.isExecute()) {
                         if (currentProgram.getListing().getInstructionAt(ad) == null) new DisassembleCommand(ad, null, true).applyTo(currentProgram, monitor);

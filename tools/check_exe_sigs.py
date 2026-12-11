@@ -10,10 +10,15 @@ import datetime
 import hashlib
 import os
 import re
-import struct
 import sys
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import pe_util
+
+REPO = os.path.dirname(HERE)
 DEFAULT_GAME = (
     r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
 )
@@ -22,40 +27,6 @@ DEFAULT_UE4SS = os.environ.get(
     os.environ.get("RE_UE4SS_DIR", os.path.join(os.path.dirname(REPO), "RE-UE4SS")),
 )
 RET_RE = re.compile(r'function\s+Register\s*\(\s*\).*?return\s+"([^"]+)"', re.DOTALL)
-
-
-def parse_pe_text(data):
-    if data[:2] != b"MZ":
-        raise SystemExit("ERROR: not a PE executable")
-    pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe : pe + 4] != b"PE\0\0":
-        raise SystemExit("ERROR: bad PE header")
-    nsec = struct.unpack_from("<H", data, pe + 6)[0]
-    ts = struct.unpack_from("<I", data, pe + 8)[0]
-    osz = struct.unpack_from("<H", data, pe + 20)[0]
-    so = pe + 24 + osz
-    text_sec = None
-    for i in range(nsec):
-        off = so + 40 * i
-        name = data[off : off + 8].rstrip(b"\x00").decode("ascii", "replace")
-        vsz, vad, rsz, rptr = struct.unpack_from("<IIII", data, off + 8)
-        if name == ".text":
-            text_sec = (vad, rptr, rsz)
-            break
-    if text_sec is None:
-        raise SystemExit("ERROR: .text section not found in PE")
-    return ts, text_sec
-
-
-def compile_aob(pattern):
-    parts = []
-    for tok in pattern.strip().split():
-        if tok in ("?", "??"):
-            parts.append(b".")
-        else:
-            b = bytes([int(tok, 16)])
-            parts.append(re.escape(b))
-    return re.compile(b"".join(parts), re.DOTALL)
 
 
 def main():
@@ -93,17 +64,26 @@ def main():
     if not os.path.isdir(sigs_dir):
         sys.exit("ERROR: UE4SS_Signatures folder not found: " + sigs_dir)
 
-    data = open(exe_path, "rb").read()
+    with open(exe_path, "rb") as f:
+        data = f.read()
     sha = hashlib.sha256(data).hexdigest().upper()
-    ts, (vad, rptr, rsz) = parse_pe_text(data)
+    try:
+        pe = pe_util.Pe(data)
+    except ValueError as exc:
+        sys.exit("ERROR: " + str(exc))
+    text = pe.section_by_name(".text")
+    if text is None:
+        sys.exit("ERROR: .text section not found in PE")
+    ts = pe.timestamp
+    vad, rptr, rsz = text[1], text[3], text[4]
     ts_str = datetime.datetime.fromtimestamp(ts, datetime.UTC).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )
-    print("EXE    %s" % exe_path)
-    print("SHA256 %s" % sha)
+    print(f"EXE    {exe_path}")
+    print(f"SHA256 {sha}")
     print(
-        "PE     TimeDateStamp=%s (0x%08X) .text RVA=0x%X size=%d bytes"
-        % (ts_str, ts, vad, rsz)
+        f"PE     TimeDateStamp={ts_str} (0x{ts:08X}) "
+        f".text RVA=0x{vad:X} size={rsz} bytes"
     )
 
     text_bytes = data[rptr : rptr + rsz]
@@ -113,30 +93,28 @@ def main():
 
     fails = 0
     for fn in lua_files:
-        src = open(
-            os.path.join(sigs_dir, fn), encoding="utf-8", errors="replace"
-        ).read()
+        with open(os.path.join(sigs_dir, fn), encoding="utf-8", errors="replace") as f:
+            src = f.read()
         m = RET_RE.search(src)
         if not m:
-            print("FAIL   %-32s could not parse Register() pattern" % fn)
+            print(f"FAIL   {fn:<32} could not parse Register() pattern")
             fails += 1
             continue
-        rx = compile_aob(m.group(1))
+        rx = pe_util.compile_aob(m.group(1))
         hits = [hm.start() for hm in rx.finditer(text_bytes)]
         if len(hits) == 1:
-            print("PASS   %-32s 1 match at RVA 0x%X" % (fn, vad + hits[0]))
+            print(f"PASS   {fn:<32} 1 match at RVA 0x{vad + hits[0]:X}")
         elif len(hits) == 0:
-            print("FAIL   %-32s 0 matches (signature broken on this EXE!)" % fn)
+            print(f"FAIL   {fn:<32} 0 matches (signature broken on this EXE!)")
             fails += 1
         else:
             print(
-                "WARN   %-32s %d matches (first RVA 0x%X)"
-                % (fn, len(hits), vad + hits[0])
+                f"WARN   {fn:<32} {len(hits)} matches (first RVA 0x{vad + hits[0]:X})"
             )
 
     print(
-        "RESULT %s (%d/%d signatures matched)"
-        % ("PASS" if fails == 0 else "FAIL", len(lua_files) - fails, len(lua_files))
+        f"RESULT {'PASS' if fails == 0 else 'FAIL'} "
+        f"({len(lua_files) - fails}/{len(lua_files)} signatures matched)"
     )
     sys.exit(1 if fails else 0)
 

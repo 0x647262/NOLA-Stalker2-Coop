@@ -52,7 +52,21 @@ def py_mismatch(pe, rows):
     return bad
 
 
+def run_pe_re():
+    r = subprocess.run(
+        [sys.executable, "-I", os.path.join(HERE, "test_pe_re.py")],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    for line in (r.stdout + r.stderr).splitlines():
+        if line.startswith(("PASS ", "FAIL ")):
+            print(f"{line[:4]} [pe_re] {line[5:]}")
+    check(r.returncode == 0, "test_pe_re.py offline pe_util/s2_re checks")
+
+
 def main():
+    run_pe_re()
     if not os.path.isfile(EXE):
         check(False, "test_buildchk.exe not built")
         return

@@ -9,7 +9,7 @@ For module boundaries, contributor invariants and sharp edges, read [AGENTS.md](
 - Windows 10/11 x64 and your own copy of S.T.A.L.K.E.R. 2 on Steam (game build 26123434) for live testing or pak/GameData generation (not needed for offline unit tests).
 - Visual Studio 2022 or VS 18 (2026) — any edition (Community, Professional, Enterprise, or Build Tools) with *Desktop development with C++* (MSVC x64, Windows SDK, CMake, Ninja; auto-discovered via `vswhere.exe`), plus Rust stable (`x86_64-pc-windows-msvc`, needed by RE-UE4SS `patternsleuth_bind`).
 - A [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) checkout (tested at `5e62799`), placed as sibling `../RE-UE4SS` or pointed to via `NOLA_RE_UE4SS_DIR`.
-- Python 3.10+ (or [uv](https://docs.astral.sh/uv/) — **zero third-party pip packages required** for core build/test/modpack scripts). Optional: `repak` (bootstrapped automatically via `tools/repak_bootstrap.py` or `REPAK`), `sccache` / `lld-link` for fast incremental builds, Node.js 20+ for `re/` scripts.
+- Python 3.11+ (or [uv](https://docs.astral.sh/uv/) — **zero third-party pip packages required** for core build/test/modpack scripts). Optional: `repak` (bootstrapped automatically via `tools/repak_bootstrap.py` or `REPAK`), `sccache` / `lld-link` for fast incremental builds. No Node.js is needed: the old `re/` Node scripts were replaced by `tools/s2_re.py`, and the author-local `tools/bench/rec_setup.ps1` benchmark helper calls an external `s2dev.js` only for recording analysis.
 
 ## Environment setup
 
@@ -145,10 +145,11 @@ For live debugging, [Game Crawler](https://github.com/Joaovitor404silva/Game-Cra
 The repo has no decompile and no game symbols. Build them from your own copy of the game:
 
 1. Copy `Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe` somewhere else. Never work on the Steam file.
-2. Import it into Ghidra 12.1.x (JDK 21, about 32 GB RAM) headless, with `re\ghidra_scripts\FastOpts.java` as a pre-script. Analysis takes hours.
-3. Apply engine types from a live reflection dump with `ApplySdk.java`.
-4. `node re\s2names\build_names.js` builds your local `names.tsv`; `re\ghidra_scripts\apply_names.ps1` applies it. Keep `names.tsv` local.
-5. `DecompDump.java` dumps the decompile, and `node re\s2decomp\build_index.js` indexes it. Keep it local.
+2. Quick static inspection needs no Ghidra: `uv run tools/s2_re.py` (PEP 723, installs `capstone` on first run) exposes `pdata`, `disasm`, `pro` (unique prologue AOB for `data/hooks.tsv`), `ufunc`, `rtti`, `xref`, `writes`, `strings`, `qwords`, `aob`, `port-hooks` (migrate every `hooks.tsv`/`buildchk.tsv` pattern to a new game build) and `export-names`. Point `--exe` at your copy or set `S2_EXE`; RVAs and VAs are both accepted. `tools/pe_util.py` is the stdlib-only PE32+ reader behind it and behind `tools/gen_buildchk.py` / `tools/check_exe_sigs.py`.
+3. For native C pseudocode, import the copy into Ghidra 12.2+ (**JDK 25+**, about 32 GB RAM) headless with `re\ghidra_scripts\FastOpts.java` as a pre-script. Analysis takes hours.
+4. Apply engine types from a live reflection dump with `ApplySdk.java`.
+5. `uv run tools/s2_re.py export-names --out names.tsv` converts `data/hooks.tsv` into the `rva<TAB>kind<TAB>name<TAB>source` TSV; apply it with `re\ghidra_scripts\apply_names.ps1 -ProjectDir <project> -NamesTsv names.tsv` (Ghidra is auto-discovered from `-GhidraHome`, `$env:GHIDRA_HOME`, or `~/Documents/ghidra_*`). Keep `names.tsv` local.
+6. `DecompDump.java` dumps the decompile; index it with `uv run tools/s2_re.py index-decomp --root <dumpdir> --names names.tsv`, and emit debugger symbols with `export-symbols --names names.tsv --exe <copy> --out-dir <dir>` (`s2dev.x64dbg.txt` + `s2dev.map`). Keep all of it local.
 
 Use what you learn to write your own code. Don't commit decompiler output (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
